@@ -6,6 +6,7 @@
 const { t } = require("../runtime/i18n");
 const { getCapability } = require("../runtime/capabilities");
 const { button } = require("./ui-kit");
+const { ensureKitStyles } = require("./kit-styles");
 
 // Review states: chip label and tone, and the title of the state's group on the Board.
 const REVIEW_STATES = Object.freeze({
@@ -40,6 +41,7 @@ function message(error) { return t(error instanceof Error ? error.message : Stri
 
 // A highlighter chip with the review state.
 function stateChip(parent, state, className = "") {
+  ensureKitStyles(parent, "review");
   const info = REVIEW_STATES[state];
   const node = el(parent, "span", `orbit-ui-chip orbit-review-state${className ? ` ${className}` : ""}`, t(info?.label || "Unknown"));
   node.dataset.tone = info?.tone || "gray"; node.dataset.state = state || "";
@@ -57,6 +59,7 @@ async function performStep(app, row, to) {
 // Kit buttons for the steps the person can take now (`steps`, by default the row's `next`); the first one is the primary
 // button and approval reads green. report(message, tone) receives the result, onDone(to) runs after a successful step.
 function reviewSteps(parent, row, { app, steps = row?.next || [], report = () => {}, onDone = null, small = true, focusKey = "" } = {}) {
+  ensureKitStyles(parent, "review");
   const group = el(parent, "div", "orbit-review-steps");
   const shown = STEP_ORDER.filter(to => steps.includes(to));
   shown.forEach((to, index) => {

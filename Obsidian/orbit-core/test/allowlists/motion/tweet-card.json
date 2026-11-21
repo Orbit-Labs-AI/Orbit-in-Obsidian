@@ -1,0 +1,8 @@
+[
+  "duration | tweet-card/styles.css | .tweet-card-host .tweet-card | transition: border-color 120ms ease, box-shadow 120ms ease",
+  "duration | tweet-card/styles.css | .tweet-card-host .tweet-card-menu | transition: opacity 120ms ease",
+  "duration | tweet-card/styles.css | .tweet-card-host .tweet-card-resize | transition: opacity 120ms ease",
+  "duration | tweet-card/styles.css | .tweet-card-resize::after | transition: background-color 120ms ease",
+  "duration | tweet-card/styles.css | .tweet-card__skeleton | animation: tweet-card-shimmer 1.4s ease-in-out infinite",
+  "keyframes | tweet-card/styles.css | @keyframes tweet-card-shimmer | background-position"
+]

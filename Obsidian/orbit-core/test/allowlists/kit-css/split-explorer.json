@@ -1,0 +1,14 @@
+[
+  "hidden | orbit-core/styles/split-explorer.css | .split-explorer-is-empty > .split-explorer-empty | display: block",
+  "hidden | orbit-core/styles/split-explorer.css | .split-explorer-label | display: flex",
+  "hidden | orbit-core/styles/split-explorer.css | .split-explorer-label-icon | display: flex",
+  "hidden | orbit-core/styles/split-explorer.css | .split-explorer-review-steps | display: flex",
+  "hidden | orbit-core/styles/split-explorer.css | .split-explorer-review-text | display: flex",
+  "hidden | orbit-core/styles/split-explorer.css | .split-explorer-row .split-explorer-actions | display: flex",
+  "hidden | orbit-core/styles/split-explorer.css | .split-explorer-row .split-explorer-pane-mark | display: flex",
+  "hidden | orbit-core/styles/split-explorer.css | .split-explorer-row .split-explorer-switcher | display: flex",
+  "hidden | orbit-core/styles/split-explorer.css | .split-explorer-row .split-explorer-switcher-wrap | display: flex",
+  "hidden | orbit-core/styles/split-explorer.css | .split-explorer-row | display: flex",
+  "hidden | orbit-core/styles/split-explorer.css | .split-explorer-stats | display: flex",
+  "hidden | orbit-core/styles/split-explorer.css | .split-explorer-status-head | display: flex"
+]

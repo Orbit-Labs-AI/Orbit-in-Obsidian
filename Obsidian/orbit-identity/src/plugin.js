@@ -15,6 +15,7 @@ const { ReminderService, LATE_CATEGORIES } = require("../../orbit-collab-core/re
 const { ReviewService } = require("../../orbit-collab-core/review");
 const { renderPerson, pickMember, pickMembers, validateAlias, personColor } = require("../../orbit-collab-core/people");
 const { t, configureI18n, registerCatalogs } = require("../../orbit-core/runtime/i18n");
+const { releaseKitStyles } = require("../../orbit-core/ui/kit-styles");
 
 registerCatalogs([
   require("../../orbit-core/locales/collab/common"),
@@ -1506,6 +1507,7 @@ class OrbitIdentityPlugin extends Plugin {
     this.textWidth?.dispose();
     // Consumers must reacquire app.plugins.plugins["orbit-identity"]?.api.
     this.app.workspace.trigger("orbit-identity:changed");
+    releaseKitStyles(this);
   }
 }
 

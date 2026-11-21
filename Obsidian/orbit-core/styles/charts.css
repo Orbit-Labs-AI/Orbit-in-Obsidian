@@ -11,7 +11,6 @@
    a tint over whatever lies under the grid; what must be opaque in it (a lifted tile, a sticky table head, the rings
    around dots) mixes the same tint into --orbit-ui-widget-page, which the grid sets to the sidebar's surface there. */
 body {
-  --orbit-ui-radius-xl: 18px;
   --orbit-ui-widget-min: 164px;
   --orbit-ui-widget-row: 148px;
   --orbit-ui-widget-gap: 12px;
@@ -113,15 +112,13 @@ body, .orbit-ui-widget, .orbit-ui-chart {
 .orbit-ui-widget-head { display: flex; flex: none; align-items: center; gap: 6px; height: 20px; min-width: 0; color: var(--text-muted); }
 .orbit-ui-widget-head > .orbit-ui-spacer { flex: 1 1 0; min-width: 0; }
 .orbit-ui-widget-icon { display: inline-flex; flex: none; color: var(--text-muted); }
-.orbit-ui-widget-icon svg { width: 14px; height: 14px; }
+body .orbit-ui-widget-icon svg { width: 14px; height: 14px; }
 body .orbit-ui-widget-title {
   flex: 0 1 auto; min-width: 0; margin: 0; padding: 0; overflow: hidden; color: var(--text-muted);
   font: 500 12.5px / 20px var(--font-interface); letter-spacing: 0; text-overflow: ellipsis; text-transform: none; white-space: nowrap;
 }
 .orbit-ui-widget-caption { flex: 0 100000 auto; min-width: 0; overflow: hidden; color: var(--orbit-ui-caption); font: 400 12px / 20px var(--font-interface); text-overflow: ellipsis; white-space: nowrap; }
 .orbit-ui-widget-caption::before { content: "·"; margin-inline-end: 6px; }
-.orbit-ui-widget-busy { display: none; }
-.orbit-ui-widget.is-busy .orbit-ui-widget-busy { display: inline-block; }
 /* Actions show on hover or focus, and while their menu is open; touch screens always show them. */
 .orbit-ui-widget-actions { display: inline-flex; flex: none; align-items: center; gap: 2px; margin: -2px -5px -2px 0; opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }
 .orbit-ui-widget-actions:empty { display: none; }
@@ -132,7 +129,6 @@ body .orbit-ui-widget-title {
   overflow: hidden auto; scrollbar-width: thin; container: orbit-ui-widget / inline-size;
 }
 .orbit-ui-widget-grid > .orbit-ui-widget > .orbit-ui-widget-body { container-type: size; }
-.orbit-ui-widget.is-busy > .orbit-ui-widget-body { opacity: .5; }
 .orbit-ui-widget.is-empty > .orbit-ui-widget-body { display: none; }
 .orbit-ui-widget-empty { display: flex; flex: 1 1 auto; align-items: center; justify-content: center; min-height: 0; padding: 4px; color: var(--text-faint); font-size: 12.5px; line-height: 1.4; text-align: center; }
 .orbit-ui-widget-foot { display: flex; flex: none; align-items: center; gap: 8px; min-width: 0; color: var(--text-muted); font-size: 12px; line-height: 1.35; }
@@ -153,19 +149,19 @@ body .orbit-ui-segmented.orbit-ui-widget-sizes > button { width: auto; min-width
 body .orbit-ui-segmented.orbit-ui-widget-sizes > button:hover:not(:disabled) { color: var(--text-muted); }
 body .orbit-ui-segmented.orbit-ui-widget-sizes > button[aria-checked="true"] { color: var(--text-normal); }
 .orbit-ui-widget-grid.is-editing > .orbit-ui-widget > button.orbit-ui-widget-remove { display: inline-flex; }
-body button.orbit-ui-icon-btn.orbit-ui-widget-remove {
+html body button.orbit-ui-icon-btn.orbit-ui-widget-remove {
   position: absolute; z-index: 2; top: -7px; inset-inline-start: -7px; width: 22px; height: 22px; min-width: 22px; border-radius: 50%;
   background: var(--orbit-ui-pop-bg); box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px var(--orbit-ui-border); color: var(--text-muted); cursor: pointer;
 }
-body button.orbit-ui-icon-btn.orbit-ui-widget-remove:hover:not(:disabled) { background: var(--orbit-ui-pop-bg); color: var(--text-error); box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px rgba(var(--color-red-rgb), .45); }
-body button.orbit-ui-icon-btn.orbit-ui-widget-remove svg { width: 12px; height: 12px; stroke-width: 2.5px; }
+html body button.orbit-ui-icon-btn.orbit-ui-widget-remove:hover:not(:disabled) { background: var(--orbit-ui-pop-bg); color: var(--text-error); box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px rgba(var(--color-red-rgb), .45); }
+html body button.orbit-ui-icon-btn.orbit-ui-widget-remove svg { width: 12px; height: 12px; stroke-width: 2.5px; }
 /* The dragged tile is lifted (opaque, --orbit-ui-shadow-pop, 2% larger) over a dashed slot where it will land. */
 .orbit-ui-widget-grid.is-dragging { cursor: grabbing; }
 .orbit-ui-widget-grid.is-editing > .orbit-ui-widget.is-lifted { z-index: 5; outline-color: transparent; background: var(--orbit-ui-chart-surface); box-shadow: var(--orbit-ui-shadow-pop); cursor: grabbing; }
 .orbit-ui-widget-slot {
   position: absolute; z-index: 0; top: 0; left: 0; box-sizing: border-box; border: 1.5px dashed hsla(var(--interactive-accent-hsl), .5);
   border-radius: var(--orbit-ui-radius-xl); background: hsla(var(--interactive-accent-hsl), .06); pointer-events: none;
-  transition: transform var(--orbit-ui-slow) var(--orbit-ui-ease), width var(--orbit-ui-slow) var(--orbit-ui-ease), height var(--orbit-ui-slow) var(--orbit-ui-ease);
+  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);
 }
 
 /* Stat: the value in the interface sans at 600 with proportional figures (28px in a one-cell tile, 40px in a larger one,
@@ -211,9 +207,9 @@ body button.orbit-ui-barlist-row:hover { background: transparent; }
 body button.orbit-ui-barlist-row:hover .orbit-ui-barlist-bar { background: color-mix(in srgb, var(--orbit-ui-bar) 30%, transparent); }
 body button.orbit-ui-barlist-row:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }
 .orbit-ui-barlist-track { position: relative; display: flex; align-items: center; gap: 6px; height: 100%; min-width: 0; padding-inline: 8px; }
-.orbit-ui-barlist-bar { position: absolute; inset-block: 0; inset-inline-start: 0; border-radius: 0 4px 4px 0; background: var(--orbit-ui-bar-wash); transition: width var(--orbit-ui-slow) var(--orbit-ui-ease), background-color var(--orbit-ui-fast) ease; }
+.orbit-ui-barlist-bar { position: absolute; inset-block: 0; inset-inline-start: 0; border-radius: 0 4px 4px 0; background: var(--orbit-ui-bar-wash); transition: background-color var(--orbit-ui-feedback) ease; }
 .orbit-ui-barlist-icon { position: relative; display: inline-flex; flex: none; color: var(--text-muted); }
-.orbit-ui-barlist-icon svg { width: 14px; height: 14px; }
+body .orbit-ui-barlist-icon svg { width: 14px; height: 14px; }
 .orbit-ui-barlist-label { position: relative; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orbit-ui-barlist-hint { color: var(--orbit-ui-caption); font-size: 12px; white-space: nowrap; }
 .orbit-ui-barlist-value { grid-column: 3; min-width: 2.4em; color: var(--text-normal); font-weight: 500; font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
@@ -246,14 +242,14 @@ body button.orbit-ui-barlist-more:focus-visible { outline: 2px solid var(--orbit
 
 /* Meter: an 8px fill on a track that is a lighter step of the same colour. */
 .orbit-ui-meter { --orbit-ui-meter: var(--orbit-ui-data-accent); position: relative; height: 8px; min-width: 0; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--orbit-ui-meter) 18%, transparent); }
-.orbit-ui-meter-fill { display: block; height: 100%; border-radius: inherit; background: var(--orbit-ui-meter); transition: width var(--orbit-ui-slow) var(--orbit-ui-ease); }
+.orbit-ui-meter-fill { display: block; height: 100%; border-radius: inherit; background: var(--orbit-ui-meter); }
 
 /* Legend: keys (a 12 × 3 line, an 8px square or dot) before muted names; toggles fade their series' key when off. */
 .orbit-ui-legend { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 2px 12px; min-width: 0; color: var(--text-muted); font: 400 12px / 20px var(--font-interface); }
 .orbit-ui-legend-item { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
 body button.orbit-ui-legend-item {
   height: 20px; padding: 0 4px; margin: 0 -4px; border: 0; border-radius: 4px; background: transparent; box-shadow: none;
-  color: inherit; font: inherit; cursor: pointer; transition: background-color var(--orbit-ui-fast) ease, color var(--orbit-ui-fast) ease;
+  color: inherit; font: inherit; cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;
 }
 body button.orbit-ui-legend-item:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }
 body button.orbit-ui-legend-item:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }
@@ -264,7 +260,7 @@ body button.orbit-ui-legend-item[aria-pressed="false"] { color: var(--text-faint
 .orbit-ui-legend-key[data-shape="dash"] { width: 12px; height: 3px; border-radius: 0; background: linear-gradient(90deg, var(--orbit-ui-key) 0 4px, transparent 4px 8px, var(--orbit-ui-key) 8px); }
 .orbit-ui-legend-key[data-shape="dot"] { border-radius: 50%; }
 .orbit-ui-legend-icon { display: inline-flex; flex: none; }
-.orbit-ui-legend-icon svg { width: 14px; height: 14px; }
+body .orbit-ui-legend-icon svg { width: 14px; height: 14px; }
 .orbit-ui-legend-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orbit-ui-legend-value { color: var(--text-normal); font-weight: 500; font-variant-numeric: tabular-nums; }
 
@@ -384,7 +380,7 @@ body button.orbit-ui-legend-item[aria-pressed="false"] { color: var(--text-faint
 .orbit-ui-cloud { --orbit-ui-cloud: var(--orbit-ui-data-accent); position: absolute; inset: 0; }
 .orbit-ui-cloud-word {
   position: absolute; display: flex; align-items: center; justify-content: center; box-sizing: border-box; border-radius: 4px;
-  font-family: var(--font-interface); line-height: 1; letter-spacing: -.01em; white-space: nowrap; transition: background-color var(--orbit-ui-fast) ease;
+  font-family: var(--font-interface); line-height: 1; letter-spacing: -.01em; white-space: nowrap; transition: background-color var(--orbit-ui-feedback) ease;
 }
 body button.orbit-ui-cloud-word { padding: 0; margin: 0; border: 0; background: transparent; box-shadow: none; cursor: pointer; }
 .orbit-ui-cloud-word.is-tier-1 { color: var(--orbit-ui-cloud); }
@@ -397,9 +393,15 @@ body button.orbit-ui-cloud-word { padding: 0; margin: 0; border: 0; background: 
 body .orbit-ui-cloud-word:hover { background: var(--orbit-ui-hover); }
 body button.orbit-ui-cloud-word:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }
 
-body :is(.orbit-ui-widget, .orbit-ui-widget-caption, .orbit-ui-stat-label, .orbit-ui-stat-unit, .orbit-ui-stat-caption, .orbit-ui-delta, .orbit-ui-barlist,
-  .orbit-ui-segbar, .orbit-ui-meter, .orbit-ui-legend, .orbit-ui-chart, .orbit-ui-widget-empty)[hidden] { display: none; }
 @media (prefers-reduced-motion: reduce) {
-  .orbit-ui-widget-actions, .orbit-ui-widget-slot, .orbit-ui-barlist-bar, .orbit-ui-segbar-part, .orbit-ui-meter-fill, body button.orbit-ui-legend-item,
+  .orbit-ui-widget-actions, .orbit-ui-widget-slot, .orbit-ui-barlist-bar, .orbit-ui-segbar-part, body button.orbit-ui-legend-item,
   .orbit-ui-net-link, .orbit-ui-net-node, .orbit-ui-net-icon, .orbit-ui-cloud-word { transition: none; }
 }
+body :is(.orbit-ui-widget-grid, .orbit-ui-widget, .orbit-ui-widget-head, .orbit-ui-widget-icon, .orbit-ui-widget-caption, .orbit-ui-widget-actions,
+  .orbit-ui-widget-body, .orbit-ui-widget-empty, .orbit-ui-widget-foot, .orbit-ui-widget-grid.is-editing > .orbit-ui-widget .orbit-ui-widget-grip,
+  .orbit-ui-widget-grid.is-editing > .orbit-ui-widget .orbit-ui-widget-sizes, .orbit-ui-widget-grid.is-editing > .orbit-ui-widget > button.orbit-ui-widget-remove,
+  .orbit-ui-stat, .orbit-ui-stat-label, .orbit-ui-stat-figure, .orbit-ui-stat-number, .orbit-ui-stat-unit, .orbit-ui-stat-caption, .orbit-ui-delta,
+  .orbit-ui-barlist, .orbit-ui-barlist-row, .orbit-ui-barlist-track, .orbit-ui-barlist-icon, .orbit-ui-segbar, .orbit-ui-segbar-part, .orbit-ui-meter,
+  .orbit-ui-meter-fill, .orbit-ui-legend, .orbit-ui-legend-item, .orbit-ui-legend-icon, .orbit-ui-chart-tip, .orbit-ui-chart-tip-row, .orbit-ui-th-cell,
+  .orbit-ui-chart, .orbit-ui-chart-svg, .orbit-ui-chart-empty, .orbit-ui-chart.mod-heatmap > .orbit-ui-chart-plot, .orbit-ui-heat-foot, .orbit-ui-net-icon,
+  .orbit-ui-cloud-word)[hidden] { display: none; }

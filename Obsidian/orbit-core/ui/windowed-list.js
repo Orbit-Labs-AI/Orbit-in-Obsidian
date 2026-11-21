@@ -11,6 +11,8 @@
 // (keyboard users, and hosts without IntersectionObserver, where the button is the only way). It runs once at a time; a
 // promise it returns is awaited. After `more` the caller calls update() again, which re-arms the observer, so a page
 // that still leaves the marker in view loads the next one. Nothing here reads layout or keeps a timer.
+const { ensureKitStyles } = require("./kit-styles");
+
 const PAGE = 30;
 const MARGIN = 600;
 
@@ -19,6 +21,7 @@ function nextCount(drawn, total, page = PAGE) { return Math.min(Math.max(0, tota
 
 function sentinel(parent, { root = null, margin = MARGIN, more, label } = {}) {
   const doc = parent.ownerDocument, win = doc.defaultView;
+  ensureKitStyles(doc, "lists");
   const el = doc.createElement("div"); el.className = "orbit-ui-sentinel"; el.hidden = true;
   const button = doc.createElement("button"); button.type = "button"; button.className = "orbit-ui-sentinel-more";
   el.appendChild(button); parent.appendChild(el);

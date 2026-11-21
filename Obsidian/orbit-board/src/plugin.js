@@ -6,6 +6,7 @@ const { mentions } = require("../../orbit-collab-core/markdown");
 const permissions = require("../../orbit-collab-core/permissions");
 const { canEdit, PERMISSIONS } = permissions;
 const { t, configureI18n, registerCatalogs, language } = require("../../orbit-core/runtime/i18n");
+const { releaseKitStyles } = require("../../orbit-core/ui/kit-styles");
 const { createLogger } = require("../../orbit-collab-core/diagnostics");
 const { frameBatched } = require("../../orbit-collab-core/schedule");
 const { PAGE, nextCount, sentinel } = require("../../orbit-collab-core/windowed-list");
@@ -1190,6 +1191,7 @@ class OrbitBoardPlugin extends Plugin {
     this.dragged = null;
     for (const modal of [...(this.modals || [])]) modal.close();
     this.subscribers?.clear();
+    releaseKitStyles(this);
     // An open board stays open: Obsidian opens its tab again when the plugin loads again (an update through Orbit Sync).
   }
 }

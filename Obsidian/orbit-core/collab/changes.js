@@ -46,7 +46,7 @@ const { personColor } = require("./person-style");
 const { sentinel, nextCount } = require("../ui/windowed-list");
 const { getCapability } = require("../runtime/capabilities");
 const { yieldTurn } = require("../runtime/schedule");
-const { uiState } = require("../ui/state");
+const { ensureKitStyles } = require("../ui/kit-styles");
 const { t, language } = require("../runtime/i18n");
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
@@ -54,7 +54,7 @@ const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, LOGIN = /^(?!.*--)[a-z0-9](?:[a-z
 // morning's editing reads as one entry even when it spanned several sessions.
 const VIEW_GAP = 30 * 60000, LIMIT = 100, HISTORY = 300, CONTEXT = 3, UNFOLD = 20, MIN_FOLD = 4, SEEN_KEY = "orbit-changes-seen", SEEN_MAX = 1000;
 const VIEW = "orbit-changes", HUB = "orbitChangesView", HOSTS = Object.freeze(["orbit-identity", "orbit-comments", "orbit-notify"]);
-const STYLE_ID = "orbit-changes-style", DISPLAY_KEY = "orbit-changes-display", DAY = 86400000;
+const DISPLAY_KEY = "orbit-changes-display", DAY = 86400000;
 // The rail's geometry (px): a node's row, the space between lanes and the graph's side padding. The diff shows old and
 // new side by side from WIDE px of view width; blocks of the diff render as they come near the viewport.
 const ROW = 44, LANE = 14, PAD = 11, WIDE = 900, LINE = 22, FIRST_ROWS = 160;
@@ -687,11 +687,8 @@ function compareStamps(a, b) {
 }
 function hubOf(app) {
   const hub = app[HUB];
-  if (hub === undefined || hub === null) return (app[HUB] = { version: 1, owners: [], active: null, docs: new Set() });
-  if (hub?.version === 1 && Array.isArray(hub.owners)) {
-    hub.docs ||= new Set();
-    return hub;
-  }
+  if (hub === undefined || hub === null) return (app[HUB] = { version: 1, owners: [], active: null });
+  if (hub?.version === 1 && Array.isArray(hub.owners)) return hub;
   return null;
 }
 function registerChangesView(plugin, options = {}) {
@@ -743,12 +740,6 @@ function release(app, owner) {
     .sort((a, b) => compareStamps(b.stamp, a.stamp))[0];
   if (next) { activate(app, hub, next); return; }
   if (owner.plugin?._userDisabled) { try { app.workspace.detachLeavesOfType(VIEW); } catch { /* Nothing open. */ } }
-  for (const doc of hub.docs || []) {
-    try { doc?.getElementById?.(STYLE_ID)?.remove(); } catch { /* Detached doc. */ }
-    const state = uiState(doc);
-    state.changesStyleRefs = 0;
-  }
-  try { globalThis.document?.getElementById(STYLE_ID)?.remove(); } catch { /* No page. */ }
   delete app[HUB];
 }
 // No plugin registered the view (a caller from before registerChangesView): the first loaded plugin of the suite that
@@ -802,25 +793,6 @@ let kitModule = null;
 // bundles load this module without drawing anything).
 const ui = () => (kitModule ||= require("./ui-kit"));
 const separator = () => (language() === "en" ? ", " : "、");
-function ensureStyle(app, doc) {
-  if (!doc) return;
-  const hub = app?.[HUB];
-  if (hub?.docs) hub.docs.add(doc);
-  const state = uiState(doc);
-  state.changesStyleRefs = (state.changesStyleRefs || 0) + 1;
-  let style = doc.getElementById(STYLE_ID);
-  if (style?.textContent === STYLE) return;
-  if (!style) { style = doc.createElement("style"); style.id = STYLE_ID; (doc.head || doc.documentElement)?.appendChild(style); }
-  style.textContent = STYLE;
-}
-function releaseStyle(app, doc) {
-  if (!doc) return;
-  const state = uiState(doc);
-  state.changesStyleRefs = Math.max(0, (state.changesStyleRefs || 0) - 1);
-  if (state.changesStyleRefs === 0 && !app?.[HUB]?.active) {
-    try { doc.getElementById(STYLE_ID)?.remove(); } catch { /* Ignore detached doc. */ }
-  }
-}
 function person(app, parent, login, options = {}) {
   if (login) { try { const node = identityApi(app)?.renderPerson?.(parent, login, options); if (node) return node; } catch { /* Drawn below. */ } }
   const node = parent.ownerDocument.createElement(options.onClick ? "button" : "span");
@@ -920,9 +892,11 @@ function viewClass() {
     async onOpen() {
       const kit = ui(), root = this.contentEl, doc = root.ownerDocument, win = doc.defaultView;
       this.closed = false;
-      this.doc = doc;
       root.replaceChildren(); root.classList.add("orbit-changes-view");
-      ensureStyle(this.app, doc);
+      ensureKitStyles(doc, "diff");
+      ensureKitStyles(doc, "people");
+      root.style.setProperty("--orbit-changes-row", `${ROW}px`);
+      root.style.setProperty("--orbit-changes-line", `${LINE}px`);
       this.bar = kit.toolbar(kit.el(root, "div", "orbit-changes-head"));
       this.heading = kit.el(this.bar.start, "div", "orbit-ui-toolbar-title orbit-changes-title");
       // The editors' filter is the kit's avatar filter (avatarFilter); renderPeople() gives it the editors. A change
@@ -979,8 +953,6 @@ function viewClass() {
       this.observer?.disconnect(); this.resizer?.disconnect(); this.more?.disconnect(); this.more = null;
       try { this.git?.dispose(); } catch { /* Already closed. */ }
       this.git = null; this.model = null; this.contentEl.replaceChildren();
-      releaseStyle(this.app, this.doc);
-      this.doc = null;
     }
     // The layout switch shows only from WIDE px: below that the diff has one column whatever the setting.
     onResize() {
@@ -1486,103 +1458,6 @@ function viewClass() {
   };
   return ChangesView;
 }
-
-// The view's own layout: the rail with its graph, and the diff. Controls, rows, chips, avatars and popovers are the UI
-// kit's, in Identity's stylesheet, which is loaded whenever a plugin that bundles this module runs (each needs Identity).
-const STYLE = `.orbit-changes-view.view-content { --orbit-changes-rail: 264px; display: flex; flex-direction: column; padding: 0; overflow: hidden; container-type: inline-size; }
-.orbit-changes-head { flex: none; padding: 6px 12px; border-bottom: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }
-/* The title keeps its width (up to 40% of the view, then an ellipsis), so a narrow row folds controls into More before it
-   cuts the note's name. */
-.orbit-ui-toolbar-title.orbit-changes-title { flex: none; max-width: 40cqi; }
-/* The editors' filter is the kit's avatar filter; in the toolbar it keeps a little room before the range. */
-.orbit-changes-people { margin-inline-end: 6px; }
-.orbit-changes-body { flex: 1 1 auto; display: grid; grid-template-columns: var(--orbit-changes-rail) minmax(0, 1fr); min-height: 0; }
-.orbit-changes-rail { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 6px 24px; border-inline-end: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }
-.orbit-changes-rail > .orbit-ui-empty { padding-top: 32px; }
-.orbit-changes-nodes { position: relative; padding-inline-start: var(--orbit-changes-graph, 22px); }
-.orbit-changes-graph { position: absolute; top: 0; inset-inline-start: 0; overflow: hidden; pointer-events: none; }
-.orbit-changes-nodes > .orbit-ui-row { grid-template-rows: 18px 16px; row-gap: 3px; align-content: center; height: ${ROW}px; column-gap: 6px; padding-inline: 6px 8px; user-select: none; }
-.orbit-changes-nodes > .orbit-ui-row > .mod-icon { grid-row: 1; }
-.orbit-changes-nodes > .orbit-ui-row .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }
-.orbit-changes-nodes > .orbit-ui-row .orbit-person.orbit-person-cjk { font-size: 9.5px; }
-.orbit-changes-nodes > .orbit-ui-row > .mod-title { font-weight: 500; }
-.orbit-changes-nodes > .orbit-ui-row.is-unseen > .mod-title { font-weight: 600; }
-.orbit-changes-nodes > .orbit-ui-row > .mod-meta { font-variant-numeric: tabular-nums; }
-.orbit-changes-nodes > .orbit-ui-row > .mod-detail { grid-column: 2 / -1; display: flex; align-items: center; gap: 6px; margin: 0; padding: 0; line-height: 16px; }
-.orbit-changes-nodes > .orbit-ui-row > .mod-detail:empty { display: block; }
-.orbit-changes-nodes > .orbit-ui-row > .mod-detail .orbit-ui-avatars > .orbit-person { width: 16px; height: 16px; min-width: 16px; font-size: 7px; box-shadow: 0 0 0 1.5px var(--background-primary); }
-.orbit-changes-detail-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-changes-nodes > .orbit-ui-row.is-dimmed > .orbit-ui-cell { opacity: .45; }
-.orbit-changes-since-icon { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: var(--orbit-ui-accent-soft, hsla(var(--interactive-accent-hsl), .12)); color: var(--text-accent); }
-.orbit-changes-since-icon svg { width: 12px; height: 12px; }
-.orbit-changes-stats { display: inline-flex; gap: 4px; font: 500 11.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums; }
-.orbit-changes-stats > .is-added { color: rgb(var(--color-green-rgb)); }
-.orbit-changes-stats > .is-removed { color: rgb(var(--color-red-rgb)); }
-.orbit-changes-stats:empty { display: none; }
-.orbit-changes-edge { fill: none; stroke: var(--background-modifier-border-hover); stroke-width: 2; stroke-linecap: round; }
-.orbit-changes-edge.is-branch { stroke: hsl(var(--orbit-person-hue, 215) 52% 58%); }
-.theme-dark .orbit-changes-edge.is-branch { stroke: hsl(var(--orbit-person-hue, 215) 45% 55%); }
-.orbit-changes-node { --orbit-changes-ink: hsl(var(--orbit-person-hue, 215) 58% 46%); transition: opacity var(--orbit-ui-fast, 120ms) ease; }
-.theme-dark .orbit-changes-node { --orbit-changes-ink: hsl(var(--orbit-person-hue, 215) 62% 66%); }
-.orbit-changes-node.is-unknown { --orbit-changes-ink: var(--text-faint); }
-.orbit-changes-node.is-since { --orbit-changes-ink: var(--interactive-accent); }
-.orbit-changes-mark { fill: var(--orbit-changes-ink); stroke: var(--background-primary); stroke-width: 2; }
-.orbit-changes-node.is-seen .orbit-changes-mark { fill: var(--background-primary); stroke: var(--orbit-changes-ink); stroke-width: 2; }
-.orbit-changes-halo { fill: none; stroke: var(--interactive-accent); stroke-width: 1.5; opacity: 0; }
-.orbit-changes-node.is-selected .orbit-changes-halo { opacity: 1; }
-.orbit-changes-node.is-dimmed { opacity: .3; }
-.orbit-changes-diff { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 0 48px; color: var(--text-normal); font-family: var(--font-text); font-size: 13px; transition: opacity var(--orbit-ui-fast, 120ms) ease; }
-.orbit-changes-diff.is-busy { opacity: .6; }
-.orbit-changes-loading { display: flex; align-items: center; gap: 8px; padding: 16px 18px; color: var(--text-muted); font: 13px / 1.4 var(--font-interface); }
-.orbit-changes-error { margin: 12px 16px; }
-.orbit-changes-caption { min-height: 32px; padding: 4px 16px 4px 18px; font-family: var(--font-interface); }
-.orbit-changes-caption-who { display: inline-flex; align-items: center; gap: 6px; }
-.orbit-changes-caption-who .orbit-person { width: 18px; height: 18px; min-width: 18px; font-size: 7.5px; }
-.orbit-changes-caption-title { color: var(--text-normal); font-weight: 500; }
-.orbit-changes-props { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 16px 10px 18px; border-bottom: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }
-.orbit-changes-props-label { margin-inline-end: 4px; color: var(--text-muted); font: 500 12px / 20px var(--font-interface); }
-.orbit-ui-chip.orbit-changes-prop { gap: 6px; max-width: 100%; font-weight: 500; }
-.orbit-changes-prop-key { color: var(--text-muted); }
-.orbit-changes-prop-value { min-width: 0; overflow: hidden; color: var(--text-normal); text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-.orbit-changes-block { margin-top: 6px; }
-.orbit-changes-block.is-pending { background: repeating-linear-gradient(transparent 0 ${LINE}px, var(--orbit-ui-well, var(--background-secondary)) ${LINE}px ${LINE + 1}px); }
-.orbit-changes-context { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 16px 0 22px; color: var(--text-muted); font: 500 12px / 1 var(--font-interface); }
-.orbit-changes-context > svg { flex: none; width: 13px; height: 13px; color: var(--text-faint); }
-.orbit-changes-trail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-changes-context > .orbit-ui-avatars { margin-inline-start: auto; }
-.orbit-changes-context > .orbit-ui-avatars > .orbit-person { width: 18px; height: 18px; min-width: 18px; font-size: 7.5px; }
-.orbit-changes-line, .orbit-changes-half { display: grid; grid-template-columns: 18px 40px minmax(0, 1fr); align-items: start; min-width: 0; line-height: ${LINE}px; }
-.orbit-changes-sign, .orbit-changes-num { color: var(--text-faint); font: 500 11.5px / ${LINE}px var(--font-interface); font-variant-numeric: tabular-nums; user-select: none; }
-.orbit-changes-sign { padding-inline-start: 4px; text-align: center; }
-.orbit-changes-num { padding-inline-end: 10px; text-align: end; }
-.orbit-changes-text { min-width: 0; padding-inline-end: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.orbit-changes-text :is(ins, del) { padding: 1px 0; border-radius: 3px; color: inherit; text-decoration: none; }
-.orbit-changes-line.is-added, .orbit-changes-half.is-added { background: rgba(var(--color-green-rgb), .09); box-shadow: inset 3px 0 0 rgb(var(--color-green-rgb)); }
-.orbit-changes-line.is-removed, .orbit-changes-half.is-removed { background: rgba(var(--color-red-rgb), .08); box-shadow: inset 3px 0 0 rgb(var(--color-red-rgb)); }
-:is(.orbit-changes-line, .orbit-changes-half).is-added > .orbit-changes-sign { color: rgb(var(--color-green-rgb)); }
-:is(.orbit-changes-line, .orbit-changes-half).is-removed > .orbit-changes-sign { color: rgb(var(--color-red-rgb)); }
-.orbit-changes-text ins { background: rgba(var(--color-green-rgb), .28); }
-.orbit-changes-text del { background: rgba(var(--color-red-rgb), .24); }
-.theme-dark .orbit-changes-text ins { background: rgba(var(--color-green-rgb), .32); }
-.theme-dark .orbit-changes-text del { background: rgba(var(--color-red-rgb), .3); }
-.orbit-changes-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-.orbit-changes-half + .orbit-changes-half { border-inline-start: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }
-.orbit-changes-half.is-empty { background: var(--orbit-ui-well, var(--background-secondary)); }
-body button.orbit-changes-fold {
-  display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; height: 26px; margin: 6px 0; padding: 0 16px 0 22px;
-  border: 0; border-radius: 0; background: var(--orbit-ui-well, var(--background-secondary)); box-shadow: none;
-  color: var(--text-muted); font: 500 12px / 1 var(--font-interface); cursor: pointer; transition: background-color var(--orbit-ui-fast, 120ms) ease, color var(--orbit-ui-fast, 120ms) ease;
-}
-body button.orbit-changes-fold:hover { background: var(--orbit-ui-hover, var(--background-modifier-hover)); color: var(--text-normal); }
-body button.orbit-changes-fold:focus-visible { outline: 2px solid var(--orbit-ui-focus-color, var(--interactive-accent)); outline-offset: -2px; }
-body button.orbit-changes-fold > svg { flex: none; width: 14px; height: 14px; }
-.orbit-changes-diff > .orbit-ui-empty { padding-top: 40px; }
-@container (max-width: 760px) { .orbit-changes-body { --orbit-changes-rail: 232px; } }
-@container (max-width: 560px) {
-  .orbit-changes-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(132px, 38%) minmax(0, 1fr); }
-  .orbit-changes-rail { border-inline-end: 0; border-bottom: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }
-}
-@media (prefers-reduced-motion: reduce) { .orbit-changes-node, .orbit-changes-diff, body button.orbit-changes-fold { transition: none; } }`;
 
 module.exports = {
   revealChange, openChanges, registerChangesView, listChanges, movedPaths, readChange, changeSizes, lastSeen, markSeen, headMarks, lineMap, sizes, validChange,

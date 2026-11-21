@@ -2,6 +2,7 @@
 
 const { Plugin, MarkdownView, Notice, EditorSuggest, TFile, setIcon } = require("obsidian");
 const { t, configureI18n, registerCatalogs } = require("../../orbit-core/runtime/i18n");
+const { releaseKitStyles } = require("../../orbit-core/ui/kit-styles");
 const { createLogger } = require("../../orbit-core/runtime/diagnostics");
 // Admins (Identity 0.0.9) pass the bundle's edit checks; builds of the core before 0.0.9 have no resolver to configure.
 const permissions = require("../../orbit-core/collab/permissions");
@@ -617,6 +618,7 @@ class OrbitDecisionsPlugin extends Plugin {
     openQuickVote()?.close();
     for (const modal of [...this.modals]) modal.close();
     for (const renderer of [...this.renderers]) renderer.unload();
+    releaseKitStyles(this);
   }
 }
 

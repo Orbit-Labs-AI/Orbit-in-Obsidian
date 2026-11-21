@@ -14,6 +14,7 @@ const { teamConfigPath, rootNames } = require("../../orbit-collab-core/vault-pat
 const { AccountState, deviceIdOf, reloadAccountStates } = require("../../orbit-collab-core/account-state");
 const { isPersonalTaskPath, parsePersonalTasks } = require("../../orbit-collab-core/personal-tasks");
 const { t, language, configureI18n, registerCatalogs } = require("../../orbit-core/runtime/i18n");
+const { releaseKitStyles } = require("../../orbit-core/ui/kit-styles");
 const { createLogger } = require("../../orbit-collab-core/diagnostics");
 const { useGitLogger, GitHistory, gitBinary } = require("../../orbit-collab-core/git-history");
 const { frameBatched } = require("../../orbit-collab-core/schedule");
@@ -134,6 +135,7 @@ const CORE_CATALOGS = [
   require("../../orbit-core/locales/collab/common"),
   require("../../orbit-core/locales/collab/ui-dialogs"),
   require("../../orbit-core/locales/collab/ui-widgets"),
+  require("../../orbit-core/locales/shared/loading"),
   LOCAL_CATALOG,
 ];
 
@@ -1449,6 +1451,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     // Orbit Sync), so an update no longer closes the panel or takes it out of the team layout.
     // Identity shows its fallback reminder count again (api is gone now).
     this.app.workspace.trigger("orbit-notify:changed");
+    releaseKitStyles(this);
   }
 };
 // The plugin's parts (0.1.0): the lists (todos.js), navigation (navigate.js), release records (releases.js), the team's

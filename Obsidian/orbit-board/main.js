@@ -34,6 +34,7 @@ const { mentions } = __orbitUse("orbit-collab-core/markdown.js");
 const permissions = __orbitUse("orbit-collab-core/permissions.js");
 const { canEdit, PERMISSIONS } = permissions;
 const { t, configureI18n, registerCatalogs, language } = __orbitUse("orbit-core/runtime/i18n.js");
+const { releaseKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
 const { createLogger } = __orbitUse("orbit-collab-core/diagnostics.js");
 const { frameBatched } = __orbitUse("orbit-collab-core/schedule.js");
 const { PAGE, nextCount, sentinel } = __orbitUse("orbit-collab-core/windowed-list.js");
@@ -41,7 +42,6 @@ const { PRIORITIES } = __orbitUse("orbit-core/collab/core-constants.js");
 const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
 const { safeNotePath } = __orbitUse("orbit-core/storage/vault-paths.js");
 const { LOCAL_CATALOG } = __orbitUse("orbit-board/src/catalog.js");
-// Register only the locale catalogs that Orbit Board and its UI dependencies actually read (`PERF-03`).
 registerCatalogs([
   __orbitUse("orbit-core/locales/collab/board.js"),
   __orbitUse("orbit-core/locales/collab/board-tasks.js"),
@@ -55,7 +55,6 @@ registerCatalogs([
   __orbitUse("orbit-core/locales/collab/discussion.js"),
   LOCAL_CATALOG,
 ]);
-// Some of these names are used only by the test suffixes appended to this file; keep them in scope.
 const {
   VIEW_TYPE, PERMISSION_LABELS, element, select, property, titleCase, conflicted, same, taskTitle, friendly, fieldLabel, fieldValue,
   recordEntries, hierarchy, emptyFilters, memberEntries, assigneesOf, hasOnlyUnregisteredAssignees, matches, compareTasks, between, COMMENTS_MISSING,
@@ -74,15 +73,10 @@ const { viewOptions, TABS, teamPrefsFrom } = __orbitUse("orbit-board/src/view-op
 const { reviewState } = __orbitUse("orbit-collab-core/review-state.js");
 const { pickTasks, taskItem } = __orbitUse("orbit-collab-core/pickers.js");
 const { followLayout } = __orbitUse("orbit-collab-core/store-layout.js");
-// Deleted pages (0.1.0): content tied to a deleted page leaves the active tabs while the page stays deleted.
 const { boundDecision, documentArchived, documentLifecycle } = __orbitUse("orbit-core/collab/notification-links.js");
 
-// Every tab starts on "Related to me": the symbolic @me, resolved to Identity's actor at each render, so an actor that
-// arrives late or changes applies at once (orbit-identity:changed re-renders) and no tab is left on All.
 const DEFAULT_MEMBER = "@me";
 const defaultFilters = () => ({ ...emptyFilters(), assignee: DEFAULT_MEMBER });
-// The data each tab draws (Board's redraw key): a change elsewhere updates the tab counts but not the list. Folder rules
-// (`access`) decide which rows the member may edit in place.
 const TAB_DATA = {
   tasks: ["provider", "workspace", "journal", "moves", "lifecycle", "identity", "layout", "boardLayout", "access"],
   mentions: ["provider", "workspace", "journal", "moves", "lifecycle", "identity", "layout"],
@@ -91,7 +85,6 @@ const TAB_DATA = {
   posts: ["provider", "comments", "journal", "workspace", "moves", "lifecycle", "identity", "layout"],
 };
 let viewSerial = 0;
-// Orbit Sync's view of a plugin's team settings ({managed, editable, maintainers, local}), or null without Orbit Sync.
 function teamSettings(app, id) {
   try { const value = app?.plugins?.plugins?.["orbit-sync"]?.api?.teamSettings?.(id); return value && typeof value === "object" ? value : null; }
   catch { return null; }
@@ -103,21 +96,17 @@ class OrbitBoardView extends ItemView {
     this.plugin = plugin;
     this.app = plugin.app || this.app;
     this.plugin.drafts ||= new Map();
-    // Grouping and the Tasks sort are view options (view-options.js): this device's choice, else the team's default.
     const view = this;
     this.state = { filters: defaultFilters(),
       get groupBy() { return view.opt("groupBy", "tasks"); }, set groupBy(value) { view.setOpt("groupBy", value, "tasks"); },
       get sortBy() { return view.opt("sort", "tasks"); }, set sortBy(value) { view.setOpt("sort", value, "tasks"); } };
     this.selectedViewId = "";
     this.mode = "tasks";
-    // Session-only folds: subtasks under their parent and expanded mention blocks. Group folds are view options.
     this.folded = new Map();
     this.discussions = new Map(); this.openedPosts = new Set();
     this.memberByTab = new Map(); this.uid = `orbit-board-${++viewSerial}`;
-    // Rows drawn per list (windowed-list.js) and the end markers of the lists on screen.
     this.pages = new Map(); this.sentinels = [];
     this.taskLists = new Map(); this.boardLanesByField = new Map(); this.panelLists = new Map();
-    // In-place edits not written yet: the row shows them until the task's revision changes (tasks-panel.js).
     this.optimistic = new Map();
   }
 
@@ -135,25 +124,21 @@ class OrbitBoardView extends ItemView {
     root.replaceChildren();
     root.classList.add("orbit-board");
     this.buildHeader(root);
-    // Errors from explicit Board actions appear here instead of a corner toast; confirmations fade on their own.
     this.statusLine = element(root, "div", "orbit-board-status orbit-ui-banner");
     this.statusLine.dataset.tone = "error"; this.statusLine.setAttribute("role", "alert"); this.statusLine.hidden = true;
     this.statusText = element(this.statusLine, "span", "orbit-board-status-text");
     kit.iconButton(this.statusLine, { icon: "x", label: t("Dismiss"), size: "small", onClick: () => this.showStatus("") });
-    // A status held by the pointer or focus fades once both have left it.
     this.statusLine.addEventListener("pointerleave", () => this.releaseStatus());
     this.statusLine.addEventListener("focusout", event => { if (!this.statusLine.contains(event.relatedTarget)) this.releaseStatus(); });
     this.banner = element(root, "div", "orbit-board-banner orbit-ui-banner");
     this.banner.dataset.tone = "warning"; this.banner.setAttribute("role", "status");
-    // Notes the workspace could not read (Identity's quarantine): one line naming them; everything else stays writable.
     this.quarantineLine = element(root, "div", "orbit-board-quarantine orbit-ui-banner");
     this.quarantineLine.dataset.tone = "warning"; this.quarantineLine.setAttribute("role", "status"); this.quarantineLine.hidden = true;
     this.diagnostics = element(root, "details", "orbit-board-diagnostics");
-    element(this.diagnostics, "summary", "", "Diagnostics · originals are never changed by the board");
+    element(this.diagnostics, "summary", "", "Diagnostics \u00b7 originals are never changed by the board");
     this.diagnosticBody = element(this.diagnostics, "pre", "orbit-board-plain");
     this.conflicts = element(root, "section", "orbit-board-conflict-list orbit-ui-banner");
     this.conflicts.dataset.tone = "warning"; this.conflicts.hidden = true;
-    // The content region: the only part that scrolls. Panels mark it is-scroll (one list) or is-lanes (side by side).
     this.board = element(root, "div", "orbit-board-columns is-scroll");
     this.board.setAttribute("role", "region");
     this.registerDomEvent(this.board, "compositionend", () => {
@@ -164,7 +149,6 @@ class OrbitBoardView extends ItemView {
     if (this.plugin.provider()) await this.plugin.run("Refresh board", async () => { await this.plugin.readyProvider(); this.plugin.notify(); }, null, this);
   }
 
-  // Typing redraws once the typing pauses (the search control's delay), never per keystroke or mid-composition.
   applySearch() {
     if (!this.search || this.state.filters.query === this.search.value) return;
     this.state.filters.query = this.search.value; this.renderData();
@@ -174,10 +158,6 @@ class OrbitBoardView extends ItemView {
     this.searchControl?.set(this.state.filters.query);
   }
 
-  // Draws `items` into `parent` a page at a time (windowed-list.js): 30 rows, then 30 more whenever the end of the list
-  // comes near the visible part of the board. The number drawn per list (`key`) survives redraws, and a list that holds
-  // the control that had keyboard focus, or the item an opener asked for (this.focusTargets), draws far enough to
-  // include it. Returns { next() }: the first item not drawn yet.
   pageRows(parent, key, items, draw, idOf = item => item.id) {
     let drawn = 0;
     const targets = this.focusTargets || [];
@@ -194,12 +174,10 @@ class OrbitBoardView extends ItemView {
     return { next: () => items[drawn] };
   }
 
-  // The list markers belong to the lists a redraw replaces.
   dropSentinels() {
     for (const end of this.sentinels.splice(0)) end.disconnect();
   }
 
-  // The next notify redraws everything (a Comments instance came or left, so every thread must mount again).
   invalidate() { this.disposeCachedPanels(); this.headerKey = this.bodyKey = this.layoutKey = this.frame = null; }
 
   exportCanvas() {
@@ -212,8 +190,6 @@ class OrbitBoardView extends ItemView {
     });
   }
 
-  // Background refreshes never raise toasts; a render failure stays visible in the status line. Without `force` only
-  // what changed redraws (renderData).
   refreshSafely(force = false) {
     try {
       this.renderData(force);
@@ -225,9 +201,6 @@ class OrbitBoardView extends ItemView {
     }
   }
 
-  // tone: error (stays until dismissed or replaced), info or success (fade after a few seconds). action { label, run }
-  // adds one button after the text (label shown as given; run's errors go to this line); such a status stays about
-  // 8 s, and longer while the pointer or keyboard focus is on the line.
   showStatus(message, tone = "error", action = null) {
     if (!this.statusLine) return;
     clearTimeout(this.statusTimer);
@@ -243,7 +216,6 @@ class OrbitBoardView extends ItemView {
     if (message && tone !== "error") this.fadeStatus(message, this.statusAction ? 8000 : 4000);
   }
 
-  // A fading status waits while it is hovered or focused, then leaves shortly after the pointer and focus do.
   fadeStatus(message, delay) {
     clearTimeout(this.statusTimer);
     this.statusTimer = setTimeout(() => {
@@ -259,9 +231,6 @@ class OrbitBoardView extends ItemView {
     if (message && this.statusText.textContent === message) this.fadeStatus(message, 1500);
   }
 
-  // Each tab keeps its own member filter; the active one lives in state.filters.assignee for every panel. `reset` (a
-  // personal board link) also clears the search and, for this visit only, the tab's filters: this device's own come
-  // back when the member leaves the tab.
   selectTab(mode, member, reset = false) {
     if (!TABS.some(([id]) => id === mode)) return;
     if (mode !== this.mode) { this.memberByTab.set(this.mode, this.state.filters.assignee); this.endVisit(this.mode); }
@@ -301,7 +270,6 @@ class OrbitBoardView extends ItemView {
 
   onClose() {
     clearTimeout(this.statusTimer); clearTimeout(this.decisionTimer);
-    // Whiteboard moves not saved yet are written when the view closes.
     if (this.wb?.pending.size) void this.wbSave();
     clearTimeout(this.wbTimer);
     this.wbDispose?.();
@@ -312,7 +280,6 @@ class OrbitBoardView extends ItemView {
     this.contentEl.replaceChildren();
   }
 
-  // Each thread belongs to the Comments instance that rendered it; drafts stay in the plugin's Maps.
   disposeDiscussions() {
     for (const entry of this.discussions.values()) entry.cleanup();
     this.discussions.clear(); this.renderDeferred = false;
@@ -320,7 +287,6 @@ class OrbitBoardView extends ItemView {
 
   discussion(parent, record, topicKind, slot = "", actions) {
     parent.dataset.orbitTopicId = record.id; parent.dataset.orbitTopicKind = topicKind;
-    // Orbit Comments renders the thread. Without it rows have no comment control; an unused entry is disposed.
     const comments = commentsApi(this.app || this.plugin.app);
     if (!comments) return;
     const key = `${topicKind}:${record.id}:${slot}`, sourcePath = record.source?.path || record.values.note || "";
@@ -331,7 +297,6 @@ class OrbitBoardView extends ItemView {
       const cleanup = comments.renderDiscussion(host, { app: this.app || this.plugin.app, owner: this, topicKind, topicId: record.id, sourcePath, drafts: this.plugin.drafts, notify: () => this.plugin.notify() });
       entry = { host, cleanup, sourcePath, api: comments }; this.discussions.set(key, entry);
     } else { parent.appendChild(entry.host); entry.cleanup.refresh?.(); }
-    // Older discussion modules float beside an anchor; the inline composer needs none.
     entry.cleanup.panel?.setAnchor?.(parent);
     if (actions && entry.cleanup.toggle) {
       actions.appendChild(entry.cleanup.toggle);
@@ -341,12 +306,8 @@ class OrbitBoardView extends ItemView {
     entry.used = true;
   }
 
-  // Tasks or mentions as listed for a member filter (default: the active one). The filters are the tab's (view options);
-  // `display` false ignores Show done and Show canceled (the progress counts every task the filters keep).
   visibleTasks(snapshot, mode = this.mode, member = this.state.filters.assignee, { display = true, sorted = true } = {}) {
     const mentionMode = mode === "mentions", query = this.state.filters.query.trim().toLocaleLowerCase(), own = this.filtersOf(mode);
-    // Mentions search their complete source block and document/heading context, not only the first line; only the
-    // priority filter applies to them.
     const filters = mentionMode ? { assignee: member, priority: own.priority || [], query: "" }
       : { assignee: member, status: own.status || [], priority: own.priority || [], label: own.labels || [], project: own.project || [], assignees: own.assignees || [],
         due: own.due || [], cycle: this.state.filters.cycle || "", query: this.state.filters.query };
@@ -363,7 +324,6 @@ class OrbitBoardView extends ItemView {
       const cached = idx.visibleCache.get(cacheKey);
       if (cached) return cached.slice();
     }
-    // A converted or linked mention lives in Tasks: Mentions neither lists nor counts it, under any member filter.
     const context = { ...relations(snapshot), broadcast };
     const matchFn = compileTaskFilter({ filters }, snapshot.actor, context);
     const list = snapshot.tasks;
@@ -386,7 +346,6 @@ class OrbitBoardView extends ItemView {
     return out;
   }
 
-  // Mentions keep document order inside their groups; Tasks follow the Tasks sort and its direction.
   taskOrder(mode) {
     if (mode !== "tasks") return compareTasks("rank");
     const times = new Map(), updatedAt = record => {
@@ -396,8 +355,6 @@ class OrbitBoardView extends ItemView {
     return compareTasks(this.state.sortBy, updatedAt, this.direction());
   }
 
-  // The task's own `updatedAt` (member task notes, from 0.1.0); else the latest journal change or, for a task scanned
-  // from a note, that note's modification time.
   updatedAt(record) {
     const own = Date.parse(record.values?.updatedAt || "");
     if (Number.isFinite(own)) return own;
@@ -406,19 +363,13 @@ class OrbitBoardView extends ItemView {
     return Math.max(journal, Number(file?.stat?.mtime) || 0);
   }
 
-  // The member filter a tab uses when it is shown: its remembered choice, else "Related to me".
   tabMember(tab) {
     if (tab === this.mode) return this.state.filters.assignee;
     return this.memberByTab.has(tab) ? this.memberByTab.get(tab) : DEFAULT_MEMBER;
   }
 
-  // The member filter an opener that targets one item starts from: All when the tab is on All, else "Related to me";
-  // the opener switches to All when that filter would hide the item.
   targetMember(tab) { return this.tabMember(tab) === "" ? "" : DEFAULT_MEMBER; }
 
-  // Tab counts, each for its tab's member filter, filters and the search, by the rules its list uses: open tasks,
-  // listed mentions, reviews waiting for the reader, drafts and running votes (and, under "Related to me", votes that
-  // wait for the reader) and discussion topics. Computed again only when the data or those inputs changed.
   renderCounts(snapshot, revisions) {
     const query = this.state.filters.query.trim().toLocaleLowerCase();
     const effectiveRevs = revisions ?? (typeof this.plugin.revisions === "function" ? this.plugin.revisions() : null);
@@ -447,9 +398,7 @@ class OrbitBoardView extends ItemView {
     const counts = {
       tasks: () => this.visibleTasks(snapshot, "tasks", this.tabMember("tasks"), { sorted: false }).filter(task => !["done", "canceled"].includes(task.values.status) && !task.values.archived).length,
       mentions: () => this.visibleTasks(snapshot, "mentions", this.tabMember("mentions"), { sorted: false }).length,
-      // Reviews waiting for the reader, whatever the member filter shows.
       reviews: () => this.reviewCount(snapshot),
-      // Drafts and votes still running by the computed state: a vote past its effective deadline has ended, written or not.
       decisions: () => {
         const member = this.tabMember("decisions"), context = this.decisionContext(snapshot);
         return snapshot.decisions.filter(record => {
@@ -467,8 +416,6 @@ class OrbitBoardView extends ItemView {
     }
   }
 
-  // Ballots, the team's vote settings, members and every decision's computed state, once per snapshot: lists and counts
-  // ask for them many times.
   decisionContext(snapshot) {
     const now = Date.now();
     if (this.decisionCache?.snapshot === snapshot && Math.abs(now - this.decisionCache.now) < 1000) return this.decisionCache;
@@ -497,8 +444,6 @@ class OrbitBoardView extends ItemView {
     return this.decisionCache;
   }
 
-  // The Decisions member filter, priority filter and search: "Related to me" by relevance.md's decision rule, a member
-  // avatar by the decision's people (owner, eligible voters, editors). Comments are not a relation.
   decisionMatches(record, snapshot, context, member = this.state.filters.assignee, query = this.state.filters.query.trim().toLocaleLowerCase()) {
     if (member === "@me" ? !decisionRelated(record, snapshot.actor, { ...context, state: context.states.get(record.id) }) : !this.memberMatches(record, "decision", snapshot, [], member)) return false;
     const priorities = this.filtersOf("decisions").priority || [];
@@ -506,8 +451,6 @@ class OrbitBoardView extends ItemView {
     return !query || [record.values.title, ...(record.values.options || []).map(option => option.label)].some(text => String(text || "").toLocaleLowerCase().includes(query));
   }
 
-  // Discussion topics for a member filter and search. Orbit Comments lists them; a member (or "Related to me") keeps the
-  // topics posts-panel's postRelated finds for them: their comments, mentions of them by others, their records.
   postTopics(snapshot, member, text) {
     const comments = commentsApi(this.app || this.plugin.app);
     if (typeof comments?.topics !== "function") return [];
@@ -519,7 +462,6 @@ class OrbitBoardView extends ItemView {
     return topics.filter(topic => postRelated(topic, login, comment => this.commentMentions(comment, members)));
   }
 
-  // The logins a comment mentions, cached by its text (members change rarely; the cache is dropped with them).
   commentMentions(comment, members) {
     const roster = JSON.stringify(members);
     if (this.mentionRoster !== roster || (this.mentionCache?.size || 0) > 2000) { this.mentionRoster = roster; this.mentionCache = new Map(); }
@@ -528,7 +470,6 @@ class OrbitBoardView extends ItemView {
     return this.mentionCache.get(text);
   }
 
-  // Conflicted tasks: one line naming them, outside the lists and counts.
   renderConflictList(snapshot) {
     const conflicts = snapshot.tasks.filter(conflicted), key = JSON.stringify(conflicts.map(task => [task.id, task.values?.title]));
     if (key === this.conflictsKey) return;
@@ -545,22 +486,16 @@ class OrbitBoardView extends ItemView {
     }
   }
 
-  // What the view shows, apart from the data: a redraw is needed when this or the data's revisions change.
   viewKey(snapshot) {
     return [this.mode, this.state, this.selectedViewId, this.device().tabs[this.mode], this.visitOf(this.mode), this.plugin.teamPrefs?.tabs?.[this.mode], this.includeBroadcast,
       this.mode === "posts" && this.filtersOf("posts").here?.length ? this.plugin.lastNote || "" : "", [...this.optimistic], snapshot.actor, snapshot.canWrite, snapshot.available, language()];
   }
 
-  // What a full redraw depends on; within one frame a Tasks list or table updates its rows in place.
   frameKey(snapshot) {
     return JSON.stringify([this.mode, this.layout, this.state.groupBy, this.opt("fields", "tasks"), this.opt("density"), snapshot.canWrite, snapshot.actor, snapshot.available, language()]);
   }
 
-  // Draws the view. `force` (every explicit change of the view) draws everything that changed; a background refresh
-  // (force false) draws the header only when the data or the view changed, and the list only when the data its tab
-  // shows changed (TAB_DATA), so scans, syncs and actions that change nothing shown cost nothing.
   renderData(force = true) {
-    // A host without revisions (no Board plugin around the view) redraws on every refresh.
     const snapshot = this.plugin.snapshot(), revisions = typeof this.plugin.revisions === "function" ? this.plugin.revisions() : null, view = this.viewKey(snapshot);
     force ||= !revisions;
     const whiteboard = this.mode === "tasks" && this.layout === "whiteboard";
@@ -584,7 +519,6 @@ class OrbitBoardView extends ItemView {
     }
   }
 
-  // Mounted threads follow their own changes; a refresh that redraws nothing still lets them check (they compare first).
   refreshThreads() {
     const board = this.board;
     if (!board) return;
@@ -595,15 +529,10 @@ class OrbitBoardView extends ItemView {
     }
   }
 
-  // The list of the active tab. Returns false when the draw waits (a drag in progress, an IME composition in a thread),
-  // so the next refresh draws it. A Tasks list or table within the same frame keeps its rows and updates only the rows
-  // whose data changed (tasks-panel.js); everything else is drawn again.
   renderBody(snapshot, tasks) {
     const mode = this.mode, board = this.board;
     const inside = (node, root) => { for (let p = node; p; p = p.parentNode) if (p === root) return true; return false; };
-    // Keep the native drag source mounted until drop/dragend; actions still revalidate the live provider.
     if (this.plugin.dragged) return false;
-    // Moving a discussion editor cancels an IME composition; compositionend renders the deferred refresh.
     this.renderDeferred = [...this.discussions.values()].some(entry => entry.cleanup.composing && inside(entry.host, board));
     if (this.renderDeferred) return false;
     const document = this.contentEl.ownerDocument, active = document.activeElement;
@@ -611,7 +540,6 @@ class OrbitBoardView extends ItemView {
     const focusedKey = activeInBoard ? active.dataset.focusKey :
       !active || active === document.body || active === document.documentElement ? this.pendingFocusKey : null;
     this.pendingFocusKey = null;
-    // Lists draw far enough to include the focused control and the item an opener asked for.
     this.focusTargets = [focusedKey, this.focusPost && `${this.focusPost.kind}:${this.focusPost.id}`, this.focusReview && `review:${this.focusReview}`].filter(Boolean);
     const frame = this.frameKey(snapshot);
     const keep = Boolean(snapshot.available) && frame === this.frame && (
@@ -622,7 +550,6 @@ class OrbitBoardView extends ItemView {
     );
     const retainedFocus = activeInBoard && [...this.discussions.values()].some(entry => inside(active, entry.host)) ? active : null;
     const selection = retainedFocus?.tagName === "TEXTAREA" ? [retainedFocus.selectionStart, retainedFocus.selectionEnd, retainedFocus.selectionDirection] : null;
-    // Lanes scroll on their own; remember each lane body's offset by its group (or position) so a refresh does not jump.
     const scrollLeft = board.scrollLeft, scrollTop = board.scrollTop;
     const laneBodies = () => board.classList.contains("is-lanes")
       ? [...board.children].filter(node => node.classList?.contains("orbit-board-lane")).map((lane, index) => [lane.dataset.group ?? String(index),
@@ -643,7 +570,6 @@ class OrbitBoardView extends ItemView {
     board.dataset.mode = mode;
     board.classList.toggle("is-compact", this.opt("density") === "compact");
     const finish = () => {
-      // A thread whose row left the list and cached panels is disposed; its draft stays in the plugin.
       const roots = this.retainedRoots();
       for (const [key, entry] of this.discussions) {
         let kept = false;
@@ -669,7 +595,6 @@ class OrbitBoardView extends ItemView {
     else if (mode === "posts") this.renderPosts(snapshot);
     else this.renderTasks(tasks, snapshot);
     finish();
-    // Every panel marks its controls with data-focus-key so keyboard focus survives a redraw.
     if (focusedKey && !retainedFocus && !this.board.contains(document.activeElement)) {
       const controls = [...this.board.querySelectorAll("[data-focus-key]")];
       const target = controls.find(node => node.dataset.focusKey === focusedKey) ||
@@ -685,14 +610,12 @@ class OrbitBoardView extends ItemView {
     if (!member) return false;
     const participants = kind === "decision" ? [...(record.values.eligible || []), ...(record.values.editors || [])] : assigneesOf(record);
     if (member === "@unassigned") return !participants.length;
-    // A vote without a voter list is open to every member, so it concerns each of them.
     if (kind === "decision" && !(record.values.eligible || []).length) return true;
     const members = (snapshot.members || []).map(item => ({ id: item.id, label: item.values?.label, aliases: item.values?.aliases || [] }));
     return record.values.owner === member || participants.includes(member) || comments.some(comment =>
       comment.values.owner === member || mentions(comment.values.text || "", members).includes(member));
   }
 
-  // Up to `max` avatars (+n) of the members among `logins`; references that are no member show as one quiet count.
   renderPeople(parent, logins, snapshot, { max = 3 } = {}) {
     const members = memberIndex(snapshot), known = logins.filter(id => members.has(id)), others = logins.filter(id => id && !members.has(id));
     const api = this.plugin.provider();
@@ -705,10 +628,8 @@ class OrbitBoardView extends ItemView {
   }
 }
 
-// Panel modules contribute tab-specific rendering methods.
 Object.assign(OrbitBoardView.prototype, viewOptions, tasksPanel, mentionsPanel, reviewsPanel, decisionsPanel, postsPanel, whiteboardPanel);
 
-// The Board view that owns a control, or the active Board view for control-less actions such as drops.
 function statusView(plugin, control) {
   const workspace = plugin.app?.workspace;
   const views = (workspace?.getLeavesOfType?.(VIEW_TYPE) || []).map(leaf => leaf.view).filter(view => typeof view?.showStatus === "function");
@@ -718,8 +639,6 @@ function statusView(plugin, control) {
 }
 
 
-// Notes the workspace quarantined (Identity 0.1.0-dev.5: unreadable notes keep their last records and refuse writes to
-// themselves only), as paths, or null from an older workspace, which stops every write while it reports any diagnostic.
 function quarantined(api) {
   const service = api?.workspace, value = service?.quarantined;
   if (value === undefined) return null;
@@ -729,7 +648,6 @@ function quarantined(api) {
   return [...new Set(items.map(item => typeof item === "string" ? item : item?.path).filter(path => typeof path === "string" && path))].sort();
 }
 const workspaceBlocks = api => quarantined(api) === null && (api?.workspace?.diagnostics || []).length > 0;
-// One number per Identity instance, so a reloaded provider redraws everything.
 const providers = new WeakMap();
 let providerSerial = 0;
 
@@ -737,40 +655,29 @@ class OrbitBoardPlugin extends Plugin {
   async onload() {
     this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-board", build: this.manifest?.version });
     configureI18n(() => this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language || "zh-CN");
-    // Admins (Identity 0.0.9+) pass the owner-only checks; an older permissions module has no resolver to set.
     permissions.configurePermissions?.({ isAdmin: login => { try { return this.app.plugins?.plugins?.["orbit-identity"]?.api?.isAdmin?.(login) === true; } catch { return false; } } });
     this.active = true;
     this.drafts = new Map();
     this.subscribers = new Set();
     this.modals = new Set();
     this.dragged = null;
-    // Counts of the change events whose source has no revision of its own (revisions()).
     this.serials = { workspace: 0, journal: 0, identity: 0, comments: 0, moves: 0, lifecycle: 0, reviews: 0, layout: 0, boardLayout: 0, access: 0 };
-    // data.json holds the team's default view (view-options.js), read before any Board view is created; each member's own
-    // choices live on their device.
     this.data = null; this.teamPrefs = teamPrefsFrom(null);
-    try { if (typeof this.loadData === "function") { this.data = await this.loadData(); this.teamPrefs = teamPrefsFrom(this.data); } } catch { /* Unreadable local data keeps the defaults. */ }
+    try { if (typeof this.loadData === "function") { this.data = await this.loadData(); this.teamPrefs = teamPrefsFrom(this.data); } } catch {}
     this.prefs = { projectRoot: this.teamPrefs.projectRoot };
-    // Store paths (the task Bases file, decision notes) follow the vault's store layout; a switch redraws the views.
     await followLayout(this, () => this.changed("layout"));
-    // Folder owners and edit permissions changed (Identity's api.access): rows show which tasks the member may edit.
     this.registerEvent(this.app.workspace.on("orbit-access:changed", () => this.changed("access")));
     this.registerView(VIEW_TYPE, (leaf) => new OrbitBoardView(leaf, this));
     this.registerEvent(this.app.workspace.on("orbit-collab:changed", () => this.changed("journal")));
     this.registerEvent(this.app.workspace.on("orbit-identity:changed", () => this.changed("identity")));
     this.registerEvent(this.app.workspace.on("orbit-workspace:changed", () => this.changed("workspace")));
     this.registerEvent(this.app.workspace.on("orbit-comments:changed", () => this.changed("comments")));
-    // Notify's rows give the Mentions order (latest mention notification); only a Mentions view whose order changed redraws.
     this.registerEvent(this.app.workspace.on("orbit-notify:changed", () => {
       for (const leaf of this.app.workspace.getLeavesOfType?.(VIEW_TYPE) || []) leaf.view?.mentionTimesChanged?.();
     }));
-    // Renamed or moved documents: related documents and source notes show and open at their current paths.
     this.registerEvent(this.app.workspace.on("orbit-moves:changed", () => this.changed("moves")));
-    // A page deleted or restored (Identity's document lifecycle): what it held leaves or comes back.
     this.registerEvent(this.app.workspace.on("orbit-identity:lifecycle", () => this.changed("lifecycle")));
-    // Reviews: steps taken here, and front matter edits of review pages by agents or other devices.
     this.registerEvent(this.app.workspace.on("orbit-reviews:changed", () => this.changed("reviews")));
-    // Whiteboard positions arrived or changed (Identity, when the fold of the board's position files changes).
     this.registerEvent(this.app.workspace.on("orbit-board-layout:changed", () => this.changed("boardLayout")));
     this.reviewSignatures = new Map();
     const cache = this.app.metadataCache, vault = this.app.vault;
@@ -779,18 +686,14 @@ class OrbitBoardPlugin extends Plugin {
       this.registerEvent(vault.on("delete", file => this.reviewPageChanged(file?.path, null)));
       this.registerEvent(vault.on("rename", (file, previous) => { this.reviewPageChanged(previous, null); this.reviewPageChanged(file?.path, cache?.getFileCache?.(file)?.frontmatter); }));
     }
-    // A ready or unloading Comments instance replaces every rendered thread.
     this.registerEvent(this.app.workspace.on("orbit-comments:ready", () => this.commentsChanged(false)));
     this.registerEvent(this.app.workspace.on("orbit-comments:unload", () => this.commentsChanged(true)));
-    // The note last open in an editor: the Discussions tab's "This note" filter follows it (only that filter redraws).
     this.lastNote = this.app.workspace.getActiveFile?.()?.path || "";
     this.registerEvent(this.app.workspace.on("file-open", file => {
       if (!file || file.extension?.toLowerCase?.() !== "md" || file.path === this.lastNote) return;
       this.lastNote = file.path;
       for (const leaf of this.app.workspace.getLeavesOfType?.(VIEW_TYPE) || []) if (leaf.view?.mode === "posts" && leaf.view.filtersOf?.("posts").here?.length) leaf.view.refreshSafely?.();
     }));
-    // obsidian://orbit-board?member=<login>&panel=tasks, &task=<id> for one task's details, or &review=<path> for a review
-    // card; a link without vault opens in the current vault.
     this.registerObsidianProtocolHandler("orbit-board", params => { void this.run(params.task ? "Open task" : params.review ? "Open reviews" : "Open personal board", async () => {
       if (params.vault && params.vault !== this.app.vault.getName()) throw new Error("This board link belongs to a different vault.");
       if (params.task) { await this.openBoard(); await this.openTask(params.task); return; }
@@ -804,31 +707,26 @@ class OrbitBoardPlugin extends Plugin {
     this.addCommand({ id: "open-board", name: t("Open board"), callback: () => { void this.run("Open board", () => this.openBoard()); } });
     this.addCommand({ id: "new-task", name: t("New task"), callback: () => { void this.run("New task", async () => { await this.readyProvider(true); new TaskEditorModal(this).open(); }); } });
     this.addCommand({ id: "refresh-board", name: t("Refresh shared tasks"), callback: () => { void this.run("Refresh shared tasks", async () => { await this.readyProvider(); this.notify(); }); } });
-    // openTask(id, { commentId }) and openThread({ topicKind, topicId, commentId }) resolve true once the target is shown,
-    // false after an inline error, so callers (Notify) mark a row read only after navigation succeeded.
     this.api = { version: 1, openTask: (id, options) => this.run("Open task", () => this.openTask(id, options)),
       openThread: options => this.run("Open discussion", () => this.openThread(options)),
-      // panel: tasks (default), mentions, decisions or posts; Identity's profile opens Mentions this way.
       openForMember: (member, panel) => this.openForMember(member, panel),
       openDiscussion: (id, options) => this.openDiscussion(id, options),
-      // Without a member: a search (Comments' "all comments" of a note) shows everyone's threads, else the tab's default.
       openPosts: async ({ member, text = "" } = {}) => {
         const view = await this.openBoard();
         if (view) { view.setSearch(text); view.selectTab("posts", member ?? (text ? "" : undefined)); }
       },
-      // The Reviews tab; with a page path, scrolled to and highlighting that page's card.
       openReviews: path => this.openReviews(path),
       personalLink: member => this.personalLink(member),
       query: filters => this.provider()?.workspace?.query(filters) || [],
       createTask: values => {
         const api = this.provider();
-        if (!api?.workspace) throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
+        if (!api?.workspace) throw new Error("Enable Orbit Identity v1 in Settings \u2192 Community plugins, then retry.");
         const target = taskCreateTargetPath(this.app, api, this.snapshot(), values) || `${MEMBER_ROOT}/`;
         return assertNoteAccess(this.app, api, target, { action: "edit" }).then(() => api.workspace.createTask(values));
       },
       updateTask: (id, patch, options) => {
         const api = this.provider();
-        if (!api) throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
+        if (!api) throw new Error("Enable Orbit Identity v1 in Settings \u2192 Community plugins, then retry.");
         const record = api.get?.("task", id);
         if (record?.source?.path) {
           return assertNoteAccess(this.app, api, record.source.path, { action: "edit", doc: docPolicyOf(record) }).then(() => api.mutate("task", id, patch, options));
@@ -840,8 +738,6 @@ class OrbitBoardPlugin extends Plugin {
     };
   }
 
-  // Obsidian calls this when data.json changed on disk (Orbit Sync applying the team settings): open boards take the
-  // team's new defaults at once, where the member has chosen nothing. Unreadable data is ignored.
   async onExternalSettingsChange() {
     if (!this.active || typeof this.loadData !== "function") return;
     let data;
@@ -857,7 +753,6 @@ class OrbitBoardPlugin extends Plugin {
     }
   }
 
-  // The team's default view: written only where Orbit Sync lets this device change Board's team settings (a maintainer).
   async saveTeamPrefs(values) {
     if (!this.teamEditable()) throw new Error("Only a maintainer can change the team's default view.");
     const data = { ...(this.data && typeof this.data === "object" ? this.data : {}), ...values };
@@ -865,7 +760,6 @@ class OrbitBoardPlugin extends Plugin {
     this.applyTeamData(data);
   }
 
-  // True when Orbit Sync shares Board's settings as team settings and this device may change them.
   teamEditable() { const team = teamSettings(this.app, "orbit-board"); return Boolean(team?.managed && team.editable); }
 
   provider() {
@@ -873,33 +767,26 @@ class OrbitBoardPlugin extends Plugin {
     return api?.version === 1 && api.workspace?.version === 1 ? api : null;
   }
 
-  // snapshot().canWrite without listing (and copying) every record: an actor, no journal errors and a workspace that
-  // does not block writes (quarantined notes refuse writes to themselves only).
   canWrite() {
     const api = this.provider();
     if (!api) return false;
     try { return Boolean(api.getActor()) && api.errors().length === 0 && !workspaceBlocks(api); } catch { return false; }
   }
 
-  // A change event: its count goes up (for sources without a revision of their own) and the views refresh.
   changed(source) {
     if (this.serials && source in this.serials) this.serials[source]++;
     this.notify();
   }
 
-  // The revision of each data source the Board draws: the workspace's and the journal's own revisions where Identity
-  // has them (0.1.0-dev.5 and 0.1.0), else the count of their change events; the other sources by their events.
   revisions() {
     const api = this.provider(), serials = this.serials || {}, revisions = { ...serials };
     if (api && !providers.has(api)) providers.set(api, ++providerSerial);
     revisions.provider = api ? providers.get(api) : 0;
-    try { if (Number.isFinite(api?.workspace?.revision)) revisions.workspace = `r${api.workspace.revision}`; } catch { /* Event counts stay. */ }
-    try { if (typeof api?.journalRevision === "function") revisions.journal = `r${api.journalRevision()}`; } catch { /* Event counts stay. */ }
+    try { if (Number.isFinite(api?.workspace?.revision)) revisions.workspace = `r${api.workspace.revision}`; } catch {}
+    try { if (typeof api?.journalRevision === "function") revisions.journal = `r${api.journalRevision()}`; } catch {}
     return revisions;
   }
 
-  // One snapshot per data revision and actor: the views, the dialogs and every action ask for it, and listing copies
-  // every record.
   snapshot() {
     const api = this.provider();
     let key = null;
@@ -912,7 +799,7 @@ class OrbitBoardPlugin extends Plugin {
 
   readSnapshot(api) {
     const empty = { available: false, actor: null, canWrite: false, tasks: [], members: [], views: [], decisions: [], comments: [], errors: [], quarantined: [] };
-    if (!api) return { ...empty, reason: "Orbit Identity v1 is unavailable. Enable or update Orbit Identity in Settings → Community plugins, then Refresh." };
+    if (!api) return { ...empty, reason: "Orbit Identity v1 is unavailable. Enable or update Orbit Identity in Settings \u2192 Community plugins, then Refresh." };
     try {
       const actor = api.getActor(), journal = api.errors(), blocked = workspaceBlocks(api);
       const errors = [...journal, ...(api.workspace?.diagnostics || [])];
@@ -927,10 +814,6 @@ class OrbitBoardPlugin extends Plugin {
     }
   }
 
-  // Decisions as the Board lists them: a document-bound decision of a deleted page (the review decision of a deleted
-  // agent page, or one whose block lived only in deleted pages) reads as archived, with `archived.derived`
-  // "document-deleted", so it leaves the lanes and counts for the Archived group at the end of Closed. Nothing is written,
-  // and a restored page brings it back.
   liveDecisions(records) {
     const lifecycle = documentLifecycle(this.app);
     if (!lifecycle) return records;
@@ -944,12 +827,10 @@ class OrbitBoardPlugin extends Plugin {
     return changed ? out : records;
   }
 
-  // Identity's stores, refreshed before an action. A refresh that finds something new fires its own change events, so
-  // nothing redraws here.
   async readyProvider(write = false) {
     if (!this.active) throw new Error("Orbit Board is no longer active. Re-enable it before retrying.");
     const api = this.provider();
-    if (!api) throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
+    if (!api) throw new Error("Enable Orbit Identity v1 in Settings \u2192 Community plugins, then retry.");
     await api.refresh();
     if (!this.active) throw new Error("Orbit Board was disabled during this action. No new action was started.");
     if (this.provider() !== api) throw new Error("Orbit Identity reloaded during this action. Retry with the current provider.");
@@ -958,7 +839,6 @@ class OrbitBoardPlugin extends Plugin {
     return api;
   }
 
-  // Dispose the threads of the previous Comments instance first, then re-render views and remount dialog threads.
   commentsChanged(unloading) {
     if (unloading) retireComments(this.app);
     for (const leaf of this.app.workspace.getLeavesOfType?.(VIEW_TYPE) || []) { leaf.view?.disposeDiscussions?.(); leaf.view?.invalidate?.(); }
@@ -970,9 +850,6 @@ class OrbitBoardPlugin extends Plugin {
     return () => this.subscribers.delete(callback);
   }
 
-  // Subscribers run on every background refresh, so failures are logged and shown inline, never as toasts. One change
-  // fires several workspace events; views refresh once per animation frame for all of them (0.1.0), and redraw only
-  // what changed (renderData).
   notify() {
     (this.notifySoon ||= frameBatched(() => this.notifyNow()))();
   }
@@ -985,9 +862,6 @@ class OrbitBoardPlugin extends Plugin {
     span?.end();
   }
 
-  // Errors of actions started inside a Board view go to that view's status line; other callers keep a Notice. Views and
-  // dialogs refresh after every action, and redraw only what changed (a no-op action draws nothing); a failed action
-  // redraws its view, whose controls may show an input that was not saved.
   async run(label, action, control, view = null) {
     if (control?.dataset.busy === "true") return false;
     const disabled = control?.disabled, target = view || statusView(this, control);
@@ -999,7 +873,7 @@ class OrbitBoardPlugin extends Plugin {
     } catch (error) {
       const source = error instanceof Error ? error.message : "The action could not be completed.";
       const message = t(source);
-      const localized = message !== source || /[㐀-鿿]/u.test(message) || this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language === "en";
+      const localized = message !== source || /[\u3400-\u9fff]/u.test(message) || this.app.plugins?.plugins?.["orbit-identity"]?.settings?.language === "en";
       const text = t("{field}: {value}", { field: t(label), value: friendly(localized ? message : t("The action could not be completed. Review the current item and diagnostics before retrying; your input is kept.")) });
       if (target) { target.showStatus(text); target.refreshSafely?.(true); } else new Notice(text);
       return false;
@@ -1009,7 +883,6 @@ class OrbitBoardPlugin extends Plugin {
     }
   }
 
-  // Returns the loaded Board view, or null when Obsidian could not create it.
   async openBoard() {
     let leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE)[0];
     if (!leaf) {
@@ -1017,11 +890,10 @@ class OrbitBoardPlugin extends Plugin {
       await leaf.setViewState({ type: VIEW_TYPE, active: true });
     }
     await this.app.workspace.revealLeaf(leaf);
-    if (typeof leaf.loadIfDeferred === "function") await leaf.loadIfDeferred(); // Obsidian 1.7+ deferred tabs.
+    if (typeof leaf.loadIfDeferred === "function") await leaf.loadIfDeferred();
     return typeof leaf.view?.selectTab === "function" ? leaf.view : null;
   }
 
-  // compact renders the controls without their own disclosure, for a panel that already provides one.
   documentControls(parent, record, { compact = false } = {}) {
     const api = this.provider();
     if (!record.source || record.source.managed || typeof api?.workspace?.updateDocument !== "function") return null;
@@ -1030,7 +902,6 @@ class OrbitBoardPlugin extends Plugin {
     element(section, "p", "orbit-board-help", "These properties apply to the whole source document. Contributors are separate from ownership; only the explicit owner can change permissions.");
     for (const [field, entries] of [["priority", PRIORITIES.map(id => [id, titleCase(id)])], ["permission", PERMISSIONS.map(id => [id, PERMISSION_LABELS[id]])]]) {
       const control = select(property(section, fieldLabel(field)), entries, record.values[field] || (field === "priority" ? "none" : "team"));
-      // Permissions: the owner and the team's admins (front matter, which every build reads; no journal gate).
       const policy = item => (permissions.canChangePolicy || ((value, actor) => canEdit(value, actor) && (value.values || value).owner === actor))(item, api.getActor());
       const accessRefusal = record.source?.path ? noteAccessRefusal(this.app, api, record.source.path, { action: "edit", actor: api.getActor(), doc: docPolicyOf(record) }) : null;
       control.disabled = !this.canWrite() || !canEdit(record, api.getActor()) || Boolean(accessRefusal) || (field === "permission" && !policy(record));
@@ -1056,18 +927,14 @@ class OrbitBoardPlugin extends Plugin {
     return `obsidian://orbit-board?vault=${encodeURIComponent(this.app.vault.getName())}&member=${encodeURIComponent(this.canonicalMember(member))}&panel=tasks`;
   }
 
-  // Opens the task's details dialog in the same vault; used by "Copy link" on cards.
   taskLink(id) {
     return `obsidian://orbit-board?vault=${encodeURIComponent(this.app.vault.getName())}&task=${encodeURIComponent(id)}`;
   }
 
-  // Opens the Board's Reviews tab on that page's card.
   reviewLink(path) {
     return `obsidian://orbit-board?vault=${encodeURIComponent(this.app.vault.getName())}&review=${encodeURIComponent(path)}`;
   }
 
-  // The Reviews tab; a page path is scrolled to and flashed, with the search cleared and the member filter on @me when
-  // that lists the page, else on All, so it shows.
   async openReviews(path = "") {
     if (path && (typeof path !== "string" || !safeNotePath(path))) throw new Error("Unsafe note path. Use an existing vault-relative Markdown path.");
     const view = await this.openBoard();
@@ -1083,7 +950,6 @@ class OrbitBoardPlugin extends Plugin {
     return view;
   }
 
-  // Front matter edits reach the Board through the metadata cache; only changes of a page's review state re-render.
   reviewPageChanged(path, frontmatter) {
     if (!path) return;
     let signature = "";
@@ -1094,7 +960,6 @@ class OrbitBoardPlugin extends Plugin {
     this.reviewTimer = setTimeout(() => { if (this.active) this.notify(); }, 200);
   }
 
-  // Personal board links: one member, filters reset, Tasks unless the link names another list.
   async openForMember(member, panel = "tasks") {
     member = this.canonicalMember(member);
     if (!TABS.some(([id]) => id === panel)) throw new Error("This board link names an unknown list.");
@@ -1109,16 +974,12 @@ class OrbitBoardPlugin extends Plugin {
     return api.proposeFromTask(id);
   }
 
-  // Converting a mention or request opens the task editor prefilled from it; null means the person cancelled.
   async promote(record) {
     const api = await this.readyProvider(true), current = api.get("task", record.id);
     if (!current || conflicted(current) || !same(current.heads, record.heads)) throw new Error("This source changed. Refresh and review it before creating a personal task.");
     return openConvertTask(this, current);
   }
 
-  // "Link to task": a mention joins an existing task (in a member task note) instead of becoming a new one. The task
-  // picker lists formal tasks; tasks outside member task notes, or that the member may not edit, show why they cannot
-  // take it. A refusal shows in the picker.
   async linkMention(record) {
     const api = await this.readyProvider(true), current = api.get("task", record.id);
     if (!current || conflicted(current) || !same(current.heads, record.heads)) throw new Error("This mention changed. Refresh and review it before linking it.");
@@ -1157,34 +1018,24 @@ class OrbitBoardPlugin extends Plugin {
         }
         return null;
       };
-      // With no card on screen to anchor to, the task's details dialog carries the same thread.
       if (!find()) return this.openTask(id);
       anchor = find; anchor.ownerDocument = find()?.ownerDocument;
     }
     return comments.openDiscussion({ app: this.app, owner: this, anchor, drafts: this.drafts, topicKind: "task", topicId: id, sourcePath: record.source?.path || record.values.note || "" });
   }
 
-  // options.commentId: the details dialog opens with the discussion scrolled to that comment and flashed.
   async openTask(id, options = {}) {
     const api = await this.readyProvider();
-    // An indexed task is checked without copying it (workspace.has, 0.1.0-dev.5); a journal task is read.
     const known = typeof id === "string" && ((typeof api.workspace?.has === "function" && api.workspace.has(id)) || Boolean(api.get("task", id)));
     if (!known) throw new Error("Task not found in the current shared journal. Refresh and review the source.");
     new TaskDetailModal(this, id, { commentId: options?.commentId }).open();
   }
 
-  // The Posts tab on one topic: kind and search filters cleared and the member filter on @me when that lists the
-  // topic, else on All, so it shows; its document group opened, the card
-  // scrolled into view and flashed, and with commentId that comment flashed in the card's thread. A topic the tab
-  // cannot show (Orbit Comments off, the thread gone) opens where it lives instead: a document thread in its note, a
-  // task or decision in its details.
   async openThread({ topicKind = "document", topicId = "", commentId = "" } = {}) {
     const kind = { mention: "task", request: "task" }[topicKind] || topicKind;
     if (!["task", "decision", "document"].includes(kind) || typeof topicId !== "string" || !topicId) throw new Error("This discussion is unavailable.");
     const view = await this.openBoard();
     if (view) {
-      // The Discussions filters and state open up for this visit, so the topic shows; this device's own stay saved and
-      // come back when the member leaves the tab.
       view.setVisit("posts", { filters: {}, state: "all" });
       view.setSearch("");
       view.focusPost = { kind, id: topicId };
@@ -1203,7 +1054,6 @@ class OrbitBoardPlugin extends Plugin {
 
   async openNote(path) {
     if (typeof path !== "string" || !safeNotePath(path)) throw new Error("Unsafe note path. Use an existing vault-relative Markdown path.");
-    // A stored path of a document that moved since opens the document where it lives now.
     const file = this.app.vault.getAbstractFileByPath(followPath(this.provider(), path));
     if (!(file instanceof TFile) || file.extension.toLowerCase() !== "md") throw new Error("The linked Markdown note does not exist. No file was created.");
     await this.app.workspace.getLeaf(false).openFile(file);
@@ -1218,7 +1068,7 @@ class OrbitBoardPlugin extends Plugin {
     this.dragged = null;
     for (const modal of [...(this.modals || [])]) modal.close();
     this.subscribers?.clear();
-    // An open board stays open: Obsidian opens its tab again when the plugin loads again (an update through Orbit Sync).
+    releaseKitStyles(this);
   }
 }
 
@@ -1228,15 +1078,8 @@ module.exports = OrbitBoardPlugin;
 "orbit-core/collab/notification-links.js": (module, exports) => {
 "use strict";
 
-/**
- * Synchronous, side-effect-free document lifecycle and link helpers split from notifications (`V2-ARCH-02`).
- * Readers use these to hide or archive discussions and decisions tied to deleted pages without pulling Journal or Notify state.
- */
-
 const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
 
-// Lifecycle hints: Identity computes them in memory; everything here is a view over what Identity reports.
-// A page that exists in the vault is never deleted, whatever the record says.
 const LIFECYCLE_EVENTS = new Set(["created", "moved", "archived", "deleted", "restored"]);
 
 function identityApi(app) {
@@ -1253,7 +1096,6 @@ const exists = (app, path) => {
   try { return Boolean(app?.vault?.getAbstractFileByPath?.(path)); } catch { return false; }
 };
 
-// `{path, at, by, commit}` of a deleted page (`at` in ms, `by` a login or ""), or null.
 function deletedDocument(app, path, lifecycle = documentLifecycle(app)) {
   if (!lifecycle || typeof path !== "string" || !path) return null;
   try {
@@ -1270,7 +1112,6 @@ function deletedDocument(app, path, lifecycle = documentLifecycle(app)) {
   } catch { return null; }
 }
 
-// The page's lifecycle entries, oldest first: `{event, path, to, at, by, commit}` (`at` in ms); [] without the API.
 function documentEvents(app, path, lifecycle = documentLifecycle(app)) {
   if (!lifecycle || typeof lifecycle.history !== "function" || typeof path !== "string" || !path) return [];
   try {
@@ -1289,18 +1130,15 @@ function documentEvents(app, path, lifecycle = documentLifecycle(app)) {
   } catch { return []; }
 }
 
-// The page a review decision reviews: the decision has the review shape (title "审阅：…", options approve and revise in
-// this order) and its rationale links the page (`审阅 [[path|title]]`, written by the review service). "" otherwise.
 const REVIEW_SHAPE = ["approve", "revise"].join(",");
 function reviewPagePath(values) {
-  if (!values || !String(values.title || "").startsWith("审阅：")) return "";
+  if (!values || !String(values.title || "").startsWith("\u5ba1\u9605\uff1a")) return "";
   if ((Array.isArray(values.options) ? values.options : []).map(option => option?.id).join(",") !== REVIEW_SHAPE) return "";
   const match = /\[\[([^\]|#^]+)(?:[|#^][^\]]*)?\]\]/.exec(String(values.rationale || ""));
   const target = match ? match[1].trim() : "";
   return !target ? "" : /\.md$/i.test(target) ? target : `${target}.md`;
 }
 
-// A document-bound decision of a deleted page: `{path, at, by, commit, reason}` or null.
 function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
   if (!lifecycle || !record || typeof record.id !== "string" || !record.values) return null;
   const page = reviewPagePath(record.values);
@@ -1315,13 +1153,11 @@ function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
   return { path: found.path, at: Number.isFinite(at) && at > 0 ? at : 0, by: validLogin(found.by) ? found.by : "", commit: typeof found.commit === "string" ? found.commit : "", reason: "block" };
 }
 
-// A document-bound decision of a deleted page counts as archived without writing anything.
 function documentArchived(record, bound) {
   if (!record || !bound || record.archived) return record;
   return { ...record, archived: { actor: bound.by || "", at: bound.at ? new Date(bound.at).toISOString() : "", derived: "document-deleted", path: bound.path } };
 }
 
-// A document comment thread whose page is deleted.
 function deletedThread(app, id, lifecycle = documentLifecycle(app)) {
   if (!lifecycle || typeof id !== "string" || !id) return null;
   let location = null;
@@ -1391,12 +1227,6 @@ module.exports = __orbitUse("orbit-core/collab/store-layout.js");
 },
 "orbit-core/collab/store-layout.js": (module, exports) => {
 "use strict";
-
-/**
- * Collab store layout paths (layout 1 `Agent/collaboration`, layout 2 `Collaboration/`).
- * Incorporates `V3-32` fixes: exact-first root resolution, TFolder filtering in `childNames`,
- * adapter verification in `layoutAt`, and canonical `"Collaboration"` default root spelling.
- */
 
 const { monthOf: baseMonthOf, monthFolder } = __orbitUse("orbit-core/storage/store-layout.js");
 
@@ -1557,7 +1387,7 @@ async function layoutAt(adapter, names = null) {
           const seg = String(entry).split("/").filter(Boolean).at(-1);
           if (seg) folders.add(seg);
         }
-      } catch { /* Ignore listing errors and probe candidates directly. */ }
+      } catch {}
     }
     const candidates = [];
     for (const candidate of folders) {
@@ -1651,7 +1481,7 @@ function recordFile(app, key, id, extension = "json") {
       const file = vault.getAbstractFileByPath(`${folder.path}/${id}.${extension}`);
       if (file) return file;
     }
-  } catch { /* An unloading vault has no index. */ }
+  } catch {}
   return null;
 }
 
@@ -1738,10 +1568,6 @@ Object.defineProperty(module.exports, "MARKER", { get: markerPath, enumerable: t
 "orbit-core/storage/store-layout.js": (module, exports) => {
 "use strict";
 
-/**
- * Shared suite-agnostic store path helpers (month bucketing and state file naming).
- */
-
 const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 const STATE_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const DEVICE_SEG = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/;
@@ -1809,7 +1635,6 @@ module.exports = __orbitUse("orbit-core/collab/pickers.js");
 "orbit-core/collab/pickers.js": (module, exports) => {
 "use strict";
 
-// Collab extensions to `../ui/pickers`: decision list items and `pickDecision`.
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const base = __orbitUse("orbit-core/ui/pickers.js");
 
@@ -1825,7 +1650,7 @@ function pickDecision(app, { decisions = [], selected = "", onApply, title } = {
   return openListPicker(app, {
     title: title || t("Choose a decision"),
     selected: selected ? [selected] : [],
-    placeholder: t("Find a decision…"),
+    placeholder: t("Find a decision\u2026"),
     empty: t("No decisions yet."),
     items: decisions.map(decisionItem),
     onApply,
@@ -1842,66 +1667,21 @@ module.exports = {
 },
 "orbit-core/ui/pickers.js": (module, exports) => {
 "use strict";
-// Field controls shared across Orbit plugins: each field gets the control its function needs instead of
-// free text. Contract (stable; feature-detect new exports):
-// - openListPicker(app, { title, items, multiple, selected, max, placeholder, empty, note, applyLabel, onApply })
-//   A searchable dialog. items: [{ id, title, meta, chip: { text, tone }, icon, disabled, search }]. Single: a click or
-//   Enter applies one id. Multiple: click rows to check several, then Add/Apply. onApply(id | ids) may be async; a
-//   thrown error shows inline and the dialog stays open.
-// - pickTasks(app, { tasks, selected, exclude, multiple, title, applyLabel, describe, onApply }) builds items from records (taskItem).
-// - pickNotes(app, { exclude, max, note, onApply }) multi-selects Markdown notes (never Archive, private, hidden or
-//   Orbit data); onApply(paths).
-// - chipList(parent, { items: [{ id, label, title, icon, tone, onOpen }], onRemove(id), empty, disabled }) removable chips,
-//   drawn as the UI kit's filter chips (value only; no field name).
-// - tokenField(parent, { value, suggestions, placeholder, label, onChange, disabled, maxLength }) multi-select labels:
-//   chips, typing creates, Enter/comma adds, Backspace on empty removes the last, × removes one. `.value` is an array.
-// - comboField(parent, { value, options, placeholder, label, createLabel, onChange, disabled }) single select with
-//   search, "New …" from the typed text and a clear button. `.value` is a string.
-// - frequencyField(parent, { value, onChange, disabled, label }) recurrence: canonical strings (daily, weekdays, weekly,
-//   biweekly, monthly, every N days|weeks|months); an unrecognized stored text shows as it is until replaced.
-// Every field element dispatches "change" after an explicit change and exposes `value` and `disabled` like a control.
 const obsidian = require("obsidian");
 const { Modal, setIcon } = obsidian;
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { getCapability } = __orbitUse("orbit-core/runtime/capabilities.js");
 const kit = __orbitUse("orbit-core/ui/ui-kit.js");
 const { uiState } = __orbitUse("orbit-core/ui/state.js");
+const { ensureKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
 const { archivedPath, within, safeNotePath } = __orbitUse("orbit-core/storage/vault-paths.js");
 
-// One tone per status and per priority for every chip that shows them (Board's cards, rows and dialogs, these pickers).
 const STATUS_TONES = { backlog: "gray", todo: "gray", "in-progress": "yellow", "in-review": "purple", done: "green", canceled: "gray", archived: "gray" };
 const PRIORITY_TONES = { urgent: "red", high: "orange", medium: "yellow", low: "blue" };
 const STATUS_LABELS = { backlog: "Backlog", todo: "Todo", "in-progress": "In progress", "in-review": "In review", done: "Done", canceled: "Canceled", archived: "Archived" };
 const MAX_ROWS = 150;
 const ORBIT_KINDS = ["personal-tasks", "personal-board"];
 
-function textHash(value) {
-  let hash = 2166136261;
-  for (let i = 0; i < value.length; i++) {
-    hash ^= value.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0).toString(36);
-}
-
-// One stylesheet per document, updated if the bundle CSS hash changes (`V2-COMP-04`).
-function ensureStyles(doc) {
-  if (!doc?.head) return;
-  const hash = textHash(CSS);
-  let style = doc.getElementById("orbit-pickers-style");
-  if (style) {
-    if (style.dataset.orbitHash !== hash) {
-      style.textContent = CSS;
-      style.dataset.orbitHash = hash;
-    }
-    return;
-  }
-  style = doc.createElement("style");
-  style.id = "orbit-pickers-style";
-  style.dataset.orbitHash = hash;
-  style.textContent = CSS;
-  doc.head.appendChild(style);
-}
 function node(parent, tag, className = "", text) {
   const el = parent.ownerDocument.createElement(tag);
   if (className) el.className = className;
@@ -1912,7 +1692,7 @@ function node(parent, tag, className = "", text) {
 function icon(parent, name, className = "orbit-picker-glyph") {
   const el = node(parent, "span", className);
   el.setAttribute("aria-hidden", "true");
-  try { setIcon?.(el, name); } catch { /* Icons are decoration. */ }
+  try { setIcon?.(el, name); } catch {}
   return el;
 }
 function chipEl(parent, text, tone = "gray") {
@@ -1920,7 +1700,6 @@ function chipEl(parent, text, tone = "gray") {
   el.dataset.tone = tone;
   return el;
 }
-// Markdown titles shown as one plain line: no emphasis markers, link syntax, IDs or Orbit markers.
 function plainText(text) {
   return String(text ?? "").replace(/<!--[\s\S]*?-->/g, "").replace(/\s+\^[\w-]+\s*$/, "")
     .replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (match, target, alias) => alias || target)
@@ -1928,7 +1707,6 @@ function plainText(text) {
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "").replace(/\s+/g, " ").trim();
 }
 const fold = text => String(text ?? "").normalize("NFKC").toLocaleLowerCase();
-// Substring match on every word, so "周会 记录" finds "笔记/会议记录/周会".
 function matcher(query) {
   const words = fold(query).split(/\s+/).filter(Boolean);
   return text => { const haystack = fold(text); return words.every(word => haystack.includes(word)); };
@@ -1937,14 +1715,11 @@ function fire(el) {
   const Change = el.ownerDocument.defaultView?.Event;
   if (Change) el.dispatchEvent(new Change("change", { bubbles: true }));
 }
-// Exposes `value` and `disabled` on a field element like a form control.
 function controlProps(el, get, set, onDisabled) {
   let disabled = false;
   Object.defineProperty(el, "value", { configurable: true, get, set });
   Object.defineProperty(el, "disabled", { configurable: true, get: () => disabled, set: next => { disabled = Boolean(next); el.classList.toggle("is-disabled", disabled); el.setAttribute("aria-disabled", String(disabled)); onDisabled?.(disabled); } });
 }
-
-// ---- Searchable list dialog --------------------------------------------------------------------------------------
 
 class ListPicker extends Modal {
   constructor(app, options) {
@@ -1957,14 +1732,14 @@ class ListPicker extends Modal {
     this.busy = false;
   }
   onOpen() {
-    ensureStyles(this.contentEl.ownerDocument);
+    ensureKitStyles(this.contentEl, "pickers");
     this.modalEl.classList.add("orbit-ui-modal", "mod-narrow", "orbit-picker");
     this.titleEl?.setText?.(this.options.title || t("Choose"));
     const contentEl = this.contentEl;
     this.search = node(contentEl, "input", "orbit-picker-search");
     this.search.type = "search"; this.search.autocomplete = "off"; this.search.spellcheck = false; this.search.dataset.field = "search";
-    this.search.placeholder = this.options.placeholder || t("Search…");
-    this.search.setAttribute("aria-label", this.options.placeholder || t("Search…"));
+    this.search.placeholder = this.options.placeholder || t("Search\u2026");
+    this.search.setAttribute("aria-label", this.options.placeholder || t("Search\u2026"));
     if (this.options.note) node(contentEl, "p", "orbit-picker-note", this.options.note);
     this.list = node(contentEl, "div", "orbit-picker-list");
     this.list.setAttribute("role", this.multiple ? "group" : "listbox");
@@ -1984,7 +1759,6 @@ class ListPicker extends Modal {
       if (event.key === "ArrowDown") { event.preventDefault(); this.rows()[0]?.focus(); }
       else if (event.key === "Enter") {
         event.preventDefault();
-        // Single: Enter picks the highlighted first row. Multiple: Enter applies the checked rows.
         if (this.multiple) this.apply(); else this.rows()[0]?.click();
       }
     });
@@ -2008,7 +1782,6 @@ class ListPicker extends Modal {
       event.preventDefault();
       if (this.multiple) this.apply(); else event.target.click();
     } else if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) {
-      // Typing on a row continues the search.
       event.preventDefault(); this.search.value += event.key; this.search.focus(); this.render();
     }
   }
@@ -2017,11 +1790,10 @@ class ListPicker extends Modal {
     this.list.replaceChildren();
     const test = matcher(this.search.value);
     const items = (this.options.items || []).filter(item => test([item.title, item.meta, item.search].filter(Boolean).join(" ")));
-    // Selected rows first while the search is empty, so a long list shows what is already chosen.
     if (!this.search.value.trim() && this.multiple) items.sort((a, b) => Number(this.initial.has(b.id)) - Number(this.initial.has(a.id)));
     for (const item of items.slice(0, MAX_ROWS)) this.row(item);
     if (items.length > MAX_ROWS) node(this.list, "p", "orbit-picker-more", t("Showing {count} of {total}. Type to narrow the list.", { count: MAX_ROWS, total: items.length }));
-    if (!items.length) node(this.list, "p", "orbit-picker-empty", this.search.value.trim() ? t("Nothing matches “{query}”.", { query: this.search.value.trim() }) : this.options.empty || t("Nothing to choose yet."));
+    if (!items.length) node(this.list, "p", "orbit-picker-empty", this.search.value.trim() ? t("Nothing matches \u201c{query}\u201d.", { query: this.search.value.trim() }) : this.options.empty || t("Nothing to choose yet."));
     this.rows()[0]?.setAttribute("data-active", "true");
     if (focused) this.rows().find(row => row.dataset.id === focused)?.focus();
     this.counted();
@@ -2057,7 +1829,6 @@ class ListPicker extends Modal {
     this.applyButton.disabled = this.busy || (same && !this.options.allowUnchanged);
   }
   apply() { if (this.multiple && !this.applyButton.disabled) void this.run([...this.selected]); }
-  // The dialog stays open while the choice is written, so a refusal shows here instead of in a toast.
   async run(value) {
     if (this.busy) return;
     this.busy = true; this.error.hidden = true; this.list.setAttribute("aria-busy", "true"); this.counted();
@@ -2069,25 +1840,20 @@ class ListPicker extends Modal {
 }
 function openListPicker(app, options) { const picker = new ListPicker(app, options); picker.open(); return picker; }
 
-// ---- Record items ------------------------------------------------------------------------------------------------
-
 const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
-// A task's status as shown everywhere: Archived wins over the stored status (old builds keep both fields).
 function taskStatus(record) { return record?.values?.archived ? "archived" : record?.values?.status || "todo"; }
 function statusChip(record) {
   if (conflicted(record)) return { text: t("Conflict"), tone: "red" };
   const status = taskStatus(record);
   return { text: t(STATUS_LABELS[status] || status), tone: STATUS_TONES[status] || "gray" };
 }
-// Where a task lives, as a short breadcrumb: its note (or project) and heading.
 function taskPlace(record) {
   const path = record?.source?.path || record?.values?.note || "";
   const file = path ? path.split("/").at(-1).replace(/\.md$/i, "") : "";
   const headings = (record?.source?.headings || []).map(item => plainText(typeof item === "string" ? item : item?.text ?? "")).filter(Boolean);
   if (headings[0] && fold(headings[0]) === fold(file)) headings.shift();
-  // Periodic task notes can share one file name; the project says more there.
-  if (record?.source?.personal) return [plainText(record.values?.project || ""), ...headings.slice(-1)].filter(Boolean).join(" › ");
-  return [record?.values?.project ? plainText(record.values.project) : "", plainText(file), ...headings.slice(-1)].filter(Boolean).join(" › ");
+  if (record?.source?.personal) return [plainText(record.values?.project || ""), ...headings.slice(-1)].filter(Boolean).join(" \u203a ");
+  return [record?.values?.project ? plainText(record.values.project) : "", plainText(file), ...headings.slice(-1)].filter(Boolean).join(" \u203a ");
 }
 function taskItem(record) {
   return { id: record.id, title: plainText(record.values?.title) || t("Untitled task"), meta: taskPlace(record), chip: statusChip(record),
@@ -2096,9 +1862,8 @@ function taskItem(record) {
 function pickTasks(app, { tasks = [], selected = [], exclude = [], multiple = false, title, applyLabel, describe = taskItem, onApply, max, empty, note } = {}) {
   const skip = new Set(exclude);
   return openListPicker(app, { title: title || t(multiple ? "Choose tasks" : "Choose a task"), multiple, max, note, selected, applyLabel: applyLabel || t("Add"),
-    placeholder: t("Find a task…"), empty: empty || t("No other tasks yet."), items: tasks.filter(task => !skip.has(task.id)).map(describe), onApply });
+    placeholder: t("Find a task\u2026"), empty: empty || t("No other tasks yet."), items: tasks.filter(task => !skip.has(task.id)).map(describe), onApply });
 }
-// Markdown notes a record may link: never Archive, private, hidden or ignored notes, nor Orbit's own data.
 function isStorePath(app, path) {
   const store = getCapability(app, "store");
   if (typeof store?.inStore === "function") return Boolean(store.inStore(path));
@@ -2112,16 +1877,11 @@ function pickNotes(app, { exclude = [], selected = [], max, note, title, onApply
   const skip = new Set(exclude);
   const files = linkableNotes(app).filter(file => !skip.has(file.path)).sort((a, b) => (b.stat?.mtime || 0) - (a.stat?.mtime || 0));
   return openListPicker(app, { title: title || t("Link documents"), multiple: true, max, note, selected, applyLabel: t("Link"),
-    placeholder: t("Find a note to link…"), empty: t("No notes to link."),
+    placeholder: t("Find a note to link\u2026"), empty: t("No notes to link."),
     items: files.map(file => ({ id: file.path, title: file.basename || file.path.split("/").at(-1).replace(/\.md$/i, ""), meta: file.parent?.path && file.parent.path !== "/" ? file.parent.path : "", icon: "file-text", search: file.path })),
     onApply });
 }
 
-// ---- Chips -------------------------------------------------------------------------------------------------------
-
-// A value's chip: the kit's valueChip (ui-kit.js; its value is a button only when the chip opens something, × only when
-// it can be removed), with the pickers' focus keys, which bring the focus back after a redraw, and `title` as a tooltip
-// (the value stays the chip's name).
 function valueChip(parent, { label, icon: glyph, title, onOpen, onRemove, focusKey, removable = true }) {
   const chip = kit.valueChip(parent, { icon: glyph, value: label, onOpen: onOpen || undefined, onRemove: removable ? onRemove : undefined });
   chip.classList.add("orbit-picker-chip");
@@ -2131,7 +1891,7 @@ function valueChip(parent, { label, icon: glyph, title, onOpen, onRemove, focusK
   return chip;
 }
 function chipList(parent, { items = [], onRemove, empty = "", disabled = false, className = "" } = {}) {
-  ensureStyles(parent.ownerDocument);
+  ensureKitStyles(parent, "pickers");
   const list = node(parent, "div", `orbit-picker-chips${className ? ` ${className}` : ""}`);
   for (const item of items) {
     const chip = valueChip(list, { label: item.label, icon: item.icon, title: item.title, focusKey: item.focusKey, onOpen: item.onOpen ? () => item.onOpen(item.id) : null,
@@ -2141,9 +1901,7 @@ function chipList(parent, { items = [], onRemove, empty = "", disabled = false, 
   if (!items.length && empty) node(list, "span", "orbit-picker-empty-inline", empty);
   return list;
 }
-// ---- Suggestion popover ------------------------------------------------------------------------------------------
 
-// A listbox under an anchor, outside any scrolling dialog body (it joins the modal container, like the date picker).
 class Suggestions {
   constructor(anchor, { onPick, label }) {
     this.anchor = anchor; this.onPick = onPick; this.doc = anchor.ownerDocument; this.win = this.doc.defaultView || globalThis;
@@ -2158,7 +1916,6 @@ class Suggestions {
       this.root = this.doc.createElement("div");
       this.root.className = "orbit-picker-suggest"; this.root.id = this.id;
       this.root.setAttribute("role", "listbox"); if (this.label) this.root.setAttribute("aria-label", this.label);
-      // pointerdown keeps focus in the input; the click picks.
       this.root.addEventListener("pointerdown", event => event.preventDefault());
       const host = this.anchor.closest?.(".modal-container") || this.doc.body;
       host.appendChild(this.root);
@@ -2209,10 +1966,8 @@ class Suggestions {
   }
 }
 
-// ---- Labels ------------------------------------------------------------------------------------------------------
-
 function tokenField(parent, { value = [], suggestions = () => [], placeholder = "", label = "", onChange, disabled = false, maxLength = 100, max = 100 } = {}) {
-  ensureStyles(parent.ownerDocument);
+  ensureKitStyles(parent, "pickers");
   const el = node(parent, "div", "orbit-picker-tokens");
   let values = [...new Set((value || []).map(String))];
   const chips = node(el, "span", "orbit-picker-token-list");
@@ -2234,7 +1989,7 @@ function tokenField(parent, { value = [], suggestions = () => [], placeholder = 
     input.placeholder = values.length ? "" : placeholder;
   };
   function add(text) {
-    const next = String(text ?? "").replace(/[,，]/g, " ").replace(/\s+/g, " ").trim().slice(0, maxLength);
+    const next = String(text ?? "").replace(/[,\uff0c]/g, " ").replace(/\s+/g, " ").trim().slice(0, maxLength);
     input.value = ""; list.hide(); input.setAttribute("aria-expanded", "false");
     if (!next || values.includes(next) || values.length >= max) { suggest(); return; }
     values.push(next); render(); commit();
@@ -2243,20 +1998,18 @@ function tokenField(parent, { value = [], suggestions = () => [], placeholder = 
     if (el.disabled || el.ownerDocument.activeElement !== input) { list.hide(); return; }
     const typed = input.value.trim(), test = matcher(typed), known = [...new Set((suggestions() || []).map(String))];
     const items = known.filter(item => !values.includes(item) && test(item)).slice(0, 8).map(item => ({ label: item, value: item, icon: "tag" }));
-    // Enter adds what was typed: a new label leads the list; an existing one is matched exactly.
     const exact = known.find(item => fold(item) === fold(typed));
-    if (typed && !exact && !values.includes(typed)) items.unshift({ label: t("Create “{name}”", { name: typed }), value: typed, icon: "plus" });
+    if (typed && !exact && !values.includes(typed)) items.unshift({ label: t("Create \u201c{name}\u201d", { name: typed }), value: typed, icon: "plus" });
     else if (exact) items.sort((a, b) => Number(b.value === exact) - Number(a.value === exact));
     list.show(items); input.setAttribute("aria-expanded", String(list.open));
   }
   input.addEventListener("focus", suggest);
-  input.addEventListener("input", () => { if (/[,，]/.test(input.value)) { add(input.value); return; } suggest(); });
+  input.addEventListener("input", () => { if (/[,\uff0c]/.test(input.value)) { add(input.value); return; } suggest(); });
   input.addEventListener("blur", () => { list.hide(); input.setAttribute("aria-expanded", "false"); if (input.value.trim()) add(input.value); });
   input.addEventListener("keydown", event => {
     if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") { if (list.move(event.key === "ArrowDown" ? 1 : -1)) event.preventDefault(); else if (event.key === "ArrowDown") { suggest(); event.preventDefault(); } }
     else if (event.key === "Enter") {
-      // The highlighted suggestion wins (it completes the typed text); otherwise the typed text becomes a new label.
       const current = list.current(), typed = input.value.trim();
       if (current || typed) { event.preventDefault(); event.stopPropagation(); add(current ? current.value : typed); }
     } else if (event.key === "Backspace" && !input.value && values.length) { values = values.slice(0, -1); render(); commit(); }
@@ -2270,10 +2023,8 @@ function tokenField(parent, { value = [], suggestions = () => [], placeholder = 
   return el;
 }
 
-// ---- Single select with search and creation -----------------------------------------------------------------------
-
-function comboField(parent, { value = "", options = () => [], placeholder = "", label = "", createLabel = "New “{name}”", onChange, disabled = false, maxLength = 120, format = text => text } = {}) {
-  ensureStyles(parent.ownerDocument);
+function comboField(parent, { value = "", options = () => [], placeholder = "", label = "", createLabel = "New \u201c{name}\u201d", onChange, disabled = false, maxLength = 120, format = text => text } = {}) {
+  ensureKitStyles(parent, "pickers");
   const el = node(parent, "div", "orbit-picker-combo");
   let current = String(value || "");
   const input = node(el, "input", "orbit-picker-combo-input");
@@ -2302,7 +2053,6 @@ function comboField(parent, { value = "", options = () => [], placeholder = "", 
   }
   input.addEventListener("focus", () => { input.select?.(); suggest(true); });
   input.addEventListener("input", () => suggest());
-  // Leaving the field never keeps half-typed text: an explicit choice or Enter commits, anything else reverts.
   input.addEventListener("blur", () => { list.hide(); input.setAttribute("aria-expanded", "false"); show(); });
   input.addEventListener("keydown", event => {
     if (event.isComposing || event.keyCode === 229) return;
@@ -2321,11 +2071,8 @@ function comboField(parent, { value = "", options = () => [], placeholder = "", 
   return el;
 }
 
-// ---- Recurrence --------------------------------------------------------------------------------------------------
-
 const UNITS = ["days", "weeks", "months"];
 const PRESETS = [["daily", "Every day"], ["weekdays", "Every weekday"], ["weekly", "Every week"], ["biweekly", "Every two weeks"], ["monthly", "Every month"]];
-// Canonical stored form → { kind, n, unit }; null for empty or unrecognized text (shown as typed).
 function parseFrequency(text) {
   const value = String(text ?? "").trim().toLowerCase();
   if (!value) return null;
@@ -2339,7 +2086,6 @@ function frequencyValue({ kind, n, unit }) {
   const count = Math.max(1, Math.min(365, Math.round(Number(n) || 1))), base = UNITS.includes(unit) ? unit : "weeks";
   return `every ${count} ${count === 1 ? base.slice(0, -1) : base}`;
 }
-// Localized label: 每天, 每个工作日, 每周, 每两周, 每月, 每 N 天/周/月; other text as it is.
 function formatFrequency(text) {
   const parsed = parseFrequency(text);
   if (!parsed) return String(text ?? "").trim();
@@ -2347,7 +2093,7 @@ function formatFrequency(text) {
   return t({ days: "Every {count} days", weeks: "Every {count} weeks", months: "Every {count} months" }[parsed.unit], { count: parsed.n });
 }
 function frequencyField(parent, { value = "", onChange, disabled = false, label = "" } = {}) {
-  ensureStyles(parent.ownerDocument);
+  ensureKitStyles(parent, "pickers");
   const el = node(parent, "div", "orbit-picker-frequency");
   let current = String(value ?? "");
   const kind = node(el, "select", "dropdown orbit-picker-frequency-kind");
@@ -2360,7 +2106,7 @@ function frequencyField(parent, { value = "", onChange, disabled = false, label 
   const options = () => {
     kind.replaceChildren();
     const parsed = parseFrequency(current), legacy = current.trim() && !parsed;
-    for (const [id, text] of [["", t("Does not repeat")], ...PRESETS.map(([id, text]) => [id, t(text)]), ["every", t("Custom interval…")], ...(legacy ? [["legacy", `“${current.trim()}”`]] : [])]) {
+    for (const [id, text] of [["", t("Does not repeat")], ...PRESETS.map(([id, text]) => [id, t(text)]), ["every", t("Custom interval\u2026")], ...(legacy ? [["legacy", `\u201c${current.trim()}\u201d`]] : [])]) {
       const option = node(kind, "option", "", text); option.value = id;
     }
     kind.value = legacy ? "legacy" : parsed?.kind || "";
@@ -2386,65 +2132,15 @@ function frequencyField(parent, { value = "", onChange, disabled = false, label 
   return el;
 }
 
-const CSS = `
-.modal.orbit-ui-modal.orbit-picker { --orbit-ui-modal-width: 480px; margin-top: min(14vh, 120px); }
-.modal-container:has(> .modal.orbit-picker) { align-items: flex-start; }
-.orbit-picker > .modal-content { display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
-.orbit-picker [hidden] { display: none !important; }
-.orbit-picker input.orbit-picker-search { width: 100%; height: 34px; margin: 0; padding: 0 11px; border-radius: var(--orbit-ui-radius-s, 6px); font-size: 14px; }
-.orbit-picker-note { margin: 0; color: var(--text-muted); font-size: 12px; }
-.orbit-picker-list { display: flex; flex-direction: column; gap: 1px; min-height: 0; max-height: min(52vh, 440px); margin: 0 -2px; padding: 2px; overflow-y: auto; }
-.orbit-picker-row { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 6px 12px; border-radius: var(--orbit-ui-radius-s, 6px); color: var(--text-normal); cursor: pointer; }
-.orbit-picker-row:hover, .orbit-picker:has(.orbit-picker-search:focus) .orbit-picker-row[data-active="true"] { background: var(--background-modifier-hover); }
-.orbit-picker-row:focus-visible { outline: none; box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .45); }
-.orbit-picker-row.is-checked { background: hsla(var(--interactive-accent-hsl), .08); }
-.orbit-picker-row[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
-.orbit-picker-check { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 16px; height: 16px; border: 1px solid var(--background-modifier-border-hover); border-radius: 4px; color: var(--text-on-accent); }
-.orbit-picker-row.is-checked .orbit-picker-check { border-color: var(--interactive-accent); background: var(--interactive-accent); }
-.orbit-picker-check svg { width: 12px; height: 12px; }
-.orbit-picker-glyph { display: inline-flex; flex: 0 0 auto; color: var(--text-muted); }
-.orbit-picker-glyph svg { width: 14px; height: 14px; }
-.orbit-picker-current { color: var(--text-accent); }
-.orbit-picker-text { display: flex; flex: 1 1 auto; flex-direction: column; gap: 1px; min-width: 0; }
-.orbit-picker-title { overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-picker-meta { overflow: hidden; color: var(--text-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-picker-empty, .orbit-picker-more { margin: 0; padding: 16px 12px; color: var(--text-muted); font-size: 13px; text-align: center; }
-.orbit-picker-more { padding: 8px 12px; font-size: 12px; }
-.orbit-picker-count { color: var(--text-muted); font-size: 12px; }
-.orbit-picker-error:empty { display: none; }
-.orbit-picker-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 28px; }
-/* Value chips are the kit's value chips (kit.valueChip). In a field a long value may use the field's width; the kit
-   caps filter chips at 280 px for toolbars. */
-.orbit-ui-filter-chip.orbit-picker-chip { max-width: 100%; }
-.orbit-picker-empty-inline { margin: 0; color: var(--text-faint); font-size: 13px; }
-.orbit-picker-add { align-self: flex-start; }
-.orbit-picker-tokens, .orbit-picker-combo { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; width: 100%; min-height: 32px; padding: 2px 6px; border: 1px solid var(--background-modifier-border); border-radius: var(--orbit-ui-radius-s, 6px); background: var(--background-primary); cursor: text; }
-.orbit-picker-tokens:focus-within, .orbit-picker-combo:focus-within { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .25); }
-.orbit-picker-tokens.is-disabled, .orbit-picker-combo.is-disabled { opacity: .6; cursor: default; }
-.orbit-picker-token-list { display: contents; }
-.orbit-picker-tokens input.orbit-picker-token-input, .orbit-picker-combo input.orbit-picker-combo-input { flex: 1 1 80px; min-width: 80px; height: 26px; margin: 0; padding: 0 4px; border: 0; background: transparent; box-shadow: none; font-size: 14px; }
-.orbit-picker-tokens input:focus, .orbit-picker-combo input:focus { box-shadow: none; }
-.orbit-picker-suggest { position: fixed; z-index: var(--layer-menu, 65); max-width: 360px; max-height: 260px; padding: 4px; overflow-y: auto; border: 1px solid var(--background-modifier-border); border-radius: var(--orbit-ui-radius-m, 10px); background: var(--background-primary); box-shadow: var(--shadow-s); }
-.orbit-picker-suggest-row { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 8px; border-radius: var(--orbit-ui-radius-s, 6px); font-size: 13px; cursor: pointer; }
-.orbit-picker-suggest-row.is-active, .orbit-picker-suggest-row:hover { background: var(--background-modifier-hover); }
-.orbit-picker-suggest-text { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-picker-frequency { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.orbit-picker-frequency input.orbit-picker-frequency-count { width: 64px; }
-`;
-
 module.exports = {
   openListPicker, pickTasks, pickNotes, linkableNotes, taskItem, taskStatus, statusChip, taskPlace, plainText, conflicted,
   chipList, tokenField, comboField, frequencyField, parseFrequency, formatFrequency, frequencyValue,
-  STATUS_TONES, PRIORITY_TONES, STATUS_LABELS, ensureStyles,
+  STATUS_TONES, PRIORITY_TONES, STATUS_LABELS,
 };
 
 },
 "orbit-core/storage/vault-paths.js": (module, exports) => {
 "use strict";
-
-/**
- * Shared vault path validation and physical symlink-containment guards (`V2-ARCH-07`).
- */
 
 const PHYSICAL_TTL = 2000;
 const PHYSICAL_BACKSTOP = 600000;
@@ -2463,8 +2159,8 @@ function within(target, folder) {
   return target === folder || target.startsWith(`${folder}/`);
 }
 
-const ARCHIVE_FOLDER_SEGMENT = /^(?:archive|archives|archived|归档)$/i;
-const EXCLUDED_FOLDER_SEGMENT = /^(?:private|archive|archives|archived|私有|私人|归档)$/i;
+const ARCHIVE_FOLDER_SEGMENT = /^(?:archive|archives|archived|\u5f52\u6863)$/i;
+const EXCLUDED_FOLDER_SEGMENT = /^(?:private|archive|archives|archived|\u79c1\u6709|\u79c1\u4eba|\u5f52\u6863)$/i;
 
 function archivedPath(path, app = null) {
   if (typeof path !== "string" || !path) return false;
@@ -2634,13 +2330,434 @@ module.exports = {
 };
 
 },
+"orbit-core/ui/kit-styles.js": (module, exports) => {
+"use strict";
+
+const KIT_LAYER_ORDER = Object.freeze([
+  "tokens",
+  "base",
+  "loading",
+  "overlay",
+  "controls",
+  "people",
+  "structures",
+  "charts",
+  "dates",
+  "pickers",
+  "review",
+  "lists",
+  "diff",
+  "timeline",
+  "explorer",
+]);
+
+const KIT_LAYER_SOURCES = Object.freeze({
+  tokens: Object.freeze([() => __orbitUse("orbit-core/styles/tokens.css")]),
+  base: Object.freeze([
+    () => __orbitUse("orbit-core/styles/panel.css"),
+    () => __orbitUse("orbit-core/styles/modals.css"),
+    () => __orbitUse("orbit-core/styles/cards.css"),
+    () => __orbitUse("orbit-core/styles/markdown.css"),
+  ]),
+  loading: Object.freeze([() => __orbitUse("orbit-core/styles/loading.css")]),
+  overlay: Object.freeze([() => __orbitUse("orbit-core/styles/overlay.css")]),
+  controls: Object.freeze([() => __orbitUse("orbit-core/styles/controls.css")]),
+  people: Object.freeze([() => __orbitUse("orbit-core/styles/collab-people.css")]),
+  structures: Object.freeze([() => __orbitUse("orbit-core/styles/structures.css")]),
+  charts: Object.freeze([() => __orbitUse("orbit-core/styles/charts.css")]),
+  dates: Object.freeze([() => __orbitUse("orbit-core/styles/date-picker.css")]),
+  pickers: Object.freeze([() => __orbitUse("orbit-core/styles/pickers.css")]),
+  review: Object.freeze([() => __orbitUse("orbit-core/styles/trajectory.css")]),
+  lists: Object.freeze([() => __orbitUse("orbit-core/styles/windowed-list.css")]),
+  diff: Object.freeze([() => __orbitUse("orbit-core/styles/changes.css"), () => __orbitUse("orbit-core/styles/diff-view.css")]),
+  timeline: Object.freeze([() => __orbitUse("orbit-core/styles/timeline.css")]),
+  explorer: Object.freeze([() => __orbitUse("orbit-core/styles/split-explorer.css")]),
+});
+
+const KIT_EAGER_LAYERS = Object.freeze(["tokens", "base", "loading", "overlay", "controls"]);
+const KIT_STYLE_ATTRIBUTE = "data-orbit-kit";
+const KIT_BUILD_ATTRIBUTE = "data-build";
+const KIT_STYLES_KEY = Symbol.for("orbit.kitStyles.v1");
+const KIT_LEGACY_STYLE_IDS = Object.freeze(["orbit-ui-core-style", "orbit-pickers-style", "orbit-live-editor-style", "orbit-changes-style"]);
+const KIT_BUILD_UNKNOWN = "0.0.0+0";
+const KIT_BUILD = typeof __ORBIT_SUITE_BUILD__ === "string" && __ORBIT_SUITE_BUILD__ ? __ORBIT_SUITE_BUILD__ : KIT_BUILD_UNKNOWN;
+
+const KIT_LAYER_RANK = new Map(KIT_LAYER_ORDER.map((layer, index) => [layer, index]));
+const bundleOwner = Object.freeze({ kitStylesBundle: KIT_BUILD });
+const explicitOwners = new Set();
+const layerTexts = new Map();
+const ensuredLayers = new WeakMap();
+const checkedElements = new WeakMap();
+
+const BUILD_PATTERN = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/;
+
+function parseKitBuild(stamp) {
+  const match = typeof stamp === "string" ? BUILD_PATTERN.exec(stamp.trim()) : null;
+  if (!match) return null;
+  return {
+    release: [match[1], match[2], match[3]],
+    prerelease: match[4] ? match[4].split(".") : [],
+    metadata: match[5] ? match[5].split(".") : [],
+  };
+}
+
+function compareIdentifier(left, right) {
+  const leftNumeric = /^\d+$/.test(left);
+  const rightNumeric = /^\d+$/.test(right);
+  if (leftNumeric && rightNumeric) {
+    const leftValue = BigInt(left);
+    const rightValue = BigInt(right);
+    return leftValue === rightValue ? 0 : leftValue < rightValue ? -1 : 1;
+  }
+  if (leftNumeric !== rightNumeric) return leftNumeric ? -1 : 1;
+  return left === right ? 0 : left < right ? -1 : 1;
+}
+
+function compareIdentifierLists(left, right) {
+  const length = Math.min(left.length, right.length);
+  for (let index = 0; index < length; index++) {
+    const order = compareIdentifier(left[index], right[index]);
+    if (order) return order;
+  }
+  return left.length === right.length ? 0 : left.length < right.length ? -1 : 1;
+}
+
+function compareKitBuild(left, right) {
+  const a = parseKitBuild(left);
+  const b = parseKitBuild(right);
+  if (!a || !b) return a ? 1 : b ? -1 : 0;
+  const release = compareIdentifierLists(a.release, b.release);
+  if (release) return release;
+  if (a.prerelease.length !== b.prerelease.length && (!a.prerelease.length || !b.prerelease.length)) {
+    return a.prerelease.length ? -1 : 1;
+  }
+  const prerelease = compareIdentifierLists(a.prerelease, b.prerelease);
+  if (prerelease) return prerelease;
+  return compareIdentifierLists(a.metadata, b.metadata);
+}
+
+function kitTextRank(text) {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index++) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
+function prefersText(candidate, current) {
+  if (candidate === current || !candidate) return false;
+  if (!current) return true;
+  const candidateRank = kitTextRank(candidate);
+  const currentRank = kitTextRank(current);
+  if (candidateRank !== currentRank) return candidateRank > currentRank;
+  return candidate > current;
+}
+
+function readSource(read) {
+  try {
+    const text = read();
+    return typeof text === "string" ? text : "";
+  } catch {
+    return "";
+  }
+}
+
+function kitLayerText(layer) {
+  if (layerTexts.has(layer)) return layerTexts.get(layer);
+  const parts = [];
+  for (const read of KIT_LAYER_SOURCES[layer] || []) {
+    const part = readSource(read);
+    if (part) parts.push(part);
+  }
+  const text = parts.join("\n");
+  layerTexts.set(layer, text);
+  return text;
+}
+
+function kitRegistry() {
+  const existing = globalThis[KIT_STYLES_KEY];
+  if (existing && existing.owners instanceof Set && existing.documents instanceof Set) return existing;
+  const registry = { owners: new Set(), documents: new Set() };
+  globalThis[KIT_STYLES_KEY] = registry;
+  return registry;
+}
+
+function documentOf(target) {
+  if (!target || typeof target !== "object") return null;
+  if (target.nodeType === 9) return target;
+  return target.ownerDocument || null;
+}
+
+function documentClosed(doc) {
+  const view = doc.defaultView;
+  return view === null || Boolean(view?.closed);
+}
+
+function trackedDocuments(registry) {
+  const documents = [];
+  for (const reference of [...registry.documents]) {
+    const doc = typeof reference?.deref === "function" ? reference.deref() : reference;
+    if (!doc || documentClosed(doc)) registry.documents.delete(reference);
+    else documents.push(doc);
+  }
+  return documents;
+}
+
+function trackDocument(registry, doc) {
+  if (trackedDocuments(registry).includes(doc)) return;
+  registry.documents.add(typeof WeakRef === "function" ? new WeakRef(doc) : doc);
+}
+
+function holdOwner(registry, owner) {
+  registry.owners.add(owner);
+  if (owner !== bundleOwner) explicitOwners.add(owner);
+}
+
+function isStyleElement(node) {
+  return node?.nodeType === 1 && String(node.tagName || "").toUpperCase() === "STYLE";
+}
+
+function kitLayerOf(node) {
+  if (!isStyleElement(node)) return "";
+  const layer = node.getAttribute?.(KIT_STYLE_ATTRIBUTE) || "";
+  return KIT_LAYER_RANK.has(layer) ? layer : "";
+}
+
+function ownsElement(node) {
+  return node?.[KIT_STYLES_KEY] === true;
+}
+
+function headChildren(head) {
+  return [...(head.children || head.childNodes || [])];
+}
+
+function kitElementsByLayer(head) {
+  const byLayer = new Map();
+  for (const node of headChildren(head)) {
+    const layer = kitLayerOf(node);
+    if (!layer) continue;
+    if (!byLayer.has(layer)) byLayer.set(layer, []);
+    byLayer.get(layer).push(node);
+  }
+  return byLayer;
+}
+
+function removeNode(node) {
+  if (typeof node.remove === "function") node.remove();
+  else node.parentNode?.removeChild?.(node);
+}
+
+function removeLegacyStyles(head) {
+  for (const node of headChildren(head)) {
+    if (isStyleElement(node) && KIT_LEGACY_STYLE_IDS.includes(node.id)) removeNode(node);
+  }
+}
+
+function writeLayer(element, text) {
+  if (element.textContent !== text) element.textContent = text;
+  if (element.getAttribute(KIT_BUILD_ATTRIBUTE) !== KIT_BUILD) element.setAttribute(KIT_BUILD_ATTRIBUTE, KIT_BUILD);
+}
+
+function settleLayer(element, layer) {
+  const build = element.getAttribute(KIT_BUILD_ATTRIBUTE);
+  if (checkedElements.get(element) === build) return;
+  const order = compareKitBuild(KIT_BUILD, build);
+  if (order > 0) {
+    const text = kitLayerText(layer);
+    if (text) writeLayer(element, text);
+  } else if (order === 0) {
+    const text = kitLayerText(layer);
+    if (prefersText(text, element.textContent || "")) writeLayer(element, text);
+  }
+  checkedElements.set(element, element.getAttribute(KIT_BUILD_ATTRIBUTE));
+}
+
+function keeperOf(elements) {
+  return elements.find(node => !ownsElement(node)) || elements[0];
+}
+
+function dropOwnedDuplicates(elements, keeper) {
+  for (const node of elements) if (node !== keeper && ownsElement(node)) removeNode(node);
+}
+
+function insertionPoint(head, layer) {
+  const rank = KIT_LAYER_RANK.get(layer);
+  let after = null;
+  for (const node of headChildren(head)) {
+    if (!ownsElement(node)) continue;
+    const nodeRank = KIT_LAYER_RANK.get(kitLayerOf(node));
+    if (nodeRank === undefined) continue;
+    if (nodeRank > rank) return node;
+    after = node;
+  }
+  if (after) return after.nextSibling || null;
+  return head.firstChild || null;
+}
+
+function createLayer(doc, head, layer) {
+  const element = doc.createElement("style");
+  element.setAttribute(KIT_STYLE_ATTRIBUTE, layer);
+  element.setAttribute(KIT_BUILD_ATTRIBUTE, KIT_BUILD);
+  element.textContent = kitLayerText(layer);
+  Object.defineProperty(element, KIT_STYLES_KEY, { value: true, configurable: true });
+  head.insertBefore(element, insertionPoint(head, layer));
+  checkedElements.set(element, KIT_BUILD);
+  return element;
+}
+
+function dedupeRelayedLayer(registry, origin, layer) {
+  for (const doc of trackedDocuments(registry)) {
+    if (doc === origin || !doc.head) continue;
+    const elements = kitElementsByLayer(doc.head).get(layer) || [];
+    const relayed = elements.filter(node => !ownsElement(node));
+    if (!relayed.length) continue;
+    const newest = relayed.reduce((best, node) => (compareKitBuild(node.getAttribute(KIT_BUILD_ATTRIBUTE), best.getAttribute(KIT_BUILD_ATTRIBUTE)) > 0 ? node : best));
+    for (const node of elements) {
+      if (ownsElement(node) && compareKitBuild(newest.getAttribute(KIT_BUILD_ATTRIBUTE), node.getAttribute(KIT_BUILD_ATTRIBUTE)) >= 0) removeNode(node);
+    }
+  }
+}
+
+function layersFor(layer) {
+  return KIT_EAGER_LAYERS.includes(layer) ? [...KIT_EAGER_LAYERS] : [...KIT_EAGER_LAYERS, layer];
+}
+
+function ensureInDocument(doc, layer, registry) {
+  const head = doc.head;
+  trackDocument(registry, doc);
+  removeLegacyStyles(head);
+  let known = ensuredLayers.get(doc);
+  if (!known) {
+    known = new Map();
+    ensuredLayers.set(doc, known);
+  }
+  const present = kitElementsByLayer(head);
+  for (const [name, elements] of present) {
+    const keeper = keeperOf(elements);
+    dropOwnedDuplicates(elements, keeper);
+    settleLayer(keeper, name);
+    known.set(name, keeper);
+  }
+  const created = [];
+  for (const name of layersFor(layer)) {
+    if (present.has(name)) continue;
+    known.set(name, createLayer(doc, head, name));
+    created.push(name);
+  }
+  if (created.length) {
+    Promise.resolve().then(() => {
+      for (const name of created) dedupeRelayedLayer(registry, doc, name);
+    });
+  }
+  return known.get(layer) || null;
+}
+
+function ensureKitStyles(target, layer = "base", owner = bundleOwner) {
+  if (!KIT_LAYER_RANK.has(layer)) throw new RangeError(`Unknown kit layer: ${String(layer)}`);
+  const doc = documentOf(target);
+  if (!doc?.head || typeof doc.createElement !== "function") return null;
+  const registry = kitRegistry();
+  holdOwner(registry, owner ?? bundleOwner);
+  const cached = ensuredLayers.get(doc)?.get(layer);
+  if (cached?.isConnected) return cached;
+  return ensureInDocument(doc, layer, registry);
+}
+
+function removeKitStyles(registry) {
+  for (const doc of trackedDocuments(registry)) {
+    if (!doc.head) continue;
+    for (const node of headChildren(doc.head)) if (kitLayerOf(node)) removeNode(node);
+    ensuredLayers.delete(doc);
+  }
+  registry.documents.clear();
+}
+
+function releaseKitStyles(owner) {
+  const registry = kitRegistry();
+  if (owner !== undefined && owner !== null && owner !== bundleOwner) {
+    registry.owners.delete(owner);
+    explicitOwners.delete(owner);
+  }
+  if (!explicitOwners.size) registry.owners.delete(bundleOwner);
+  if (registry.owners.size) return false;
+  removeKitStyles(registry);
+  return true;
+}
+
+module.exports = {
+  KIT_LAYER_ORDER,
+  KIT_EAGER_LAYERS,
+  KIT_BUILD,
+  KIT_STYLE_ATTRIBUTE,
+  KIT_BUILD_ATTRIBUTE,
+  ensureKitStyles,
+  releaseKitStyles,
+  compareKitBuild,
+  kitLayerText,
+};
+
+},
+"orbit-core/styles/split-explorer.css": (module, exports) => {
+module.exports = ".split-explorer-label {\n  display: flex;\n  flex: 0 0 auto;\n  align-items: center;\n  gap: var(--size-4-1);\n  margin: 0 var(--size-4-2);\n  padding: var(--size-4-1) var(--size-4-2);\n  border-radius: var(--orbit-ui-radius-s, var(--radius-s));\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n  font-weight: var(--font-semibold);\n  letter-spacing: 0.04em;\n  text-transform: uppercase;\n  user-select: none;\n}\n\n.split-explorer-label > * {\n  pointer-events: none;\n}\n\n.split-explorer-label-icon {\n  display: flex;\n  --icon-size: var(--icon-xs);\n  --icon-stroke: var(--icon-xs-stroke-width);\n}\n\n.split-explorer-label.is-drop-target {\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n}\n\n.split-explorer-empty {\n  display: none;\n  flex: 0 0 auto;\n  padding: var(--size-4-2) var(--size-4-4);\n  color: var(--text-faint);\n  font-size: var(--font-ui-smaller);\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-is-empty > .split-explorer-empty {\n  display: block;\n}\n\n.split-explorer-unavailable {\n  padding: var(--size-4-4);\n  color: var(--text-muted);\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-rules {\n  flex-direction: column;\n  align-items: stretch;\n  gap: var(--size-4-2);\n}\n\n.split-explorer-rules .setting-item-control {\n  width: 100%;\n  flex-wrap: wrap;\n  justify-content: flex-start;\n}\n\n.split-explorer-rules textarea {\n  flex: 1 1 100%;\n  width: 100%;\n  min-height: 10em;\n  font-family: var(--font-monospace);\n  font-size: var(--font-ui-small);\n  white-space: pre;\n  overflow-x: auto;\n}\n\n.split-explorer-status {\n  width: 100%;\n  max-width: var(--setting-group-max-width);\n  margin: 0 auto var(--size-4-6);\n  padding: var(--size-4-3) var(--size-4-4);\n  border: var(--border-width) solid var(--background-modifier-border);\n  border-radius: var(--radius-l);\n  background-color: var(--background-secondary);\n}\n\n.split-explorer-status-head {\n  display: flex;\n  align-items: center;\n  gap: var(--size-4-2);\n  font-weight: var(--font-semibold);\n}\n\n.split-explorer-status-dot {\n  flex: none;\n  width: var(--size-4-2);\n  height: var(--size-4-2);\n  border-radius: 50%;\n  background-color: var(--text-faint);\n}\n\n.split-explorer-status-dot.is-on {\n  background-color: var(--color-green);\n}\n\n.split-explorer-stats {\n  display: flex;\n  flex-wrap: wrap;\n  gap: var(--size-4-2);\n  margin-top: var(--size-4-3);\n}\n\n.split-explorer-stat {\n  flex: 1 1 0;\n  min-width: 8em;\n  padding: var(--size-4-2) var(--size-4-3);\n  border-radius: var(--radius-m);\n  background-color: var(--background-primary);\n}\n\n.split-explorer-stat-value {\n  font-size: var(--font-ui-large);\n  font-weight: var(--font-semibold);\n  font-variant-numeric: tabular-nums;\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-stat-label,\n.split-explorer-small,\n.split-explorer-default {\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-status > .split-explorer-small {\n  margin-top: var(--size-4-3);\n}\n\n.split-explorer-small,\n.split-explorer-default {\n  margin-top: var(--size-4-1);\n}\n\n.split-explorer-core .setting-items {\n  border: var(--border-width) solid color-mix(in srgb, var(--interactive-accent) 45%, var(--background-modifier-border));\n  background-color: color-mix(in srgb, var(--interactive-accent) 4%, var(--setting-items-background));\n}\n\n.split-explorer-core .setting-item:not(.setting-item-heading) .setting-item-name {\n  font-size: calc(var(--font-ui-medium) * 1.1);\n  font-weight: var(--font-bold);\n}\n\n.split-explorer-core .setting-item:not(.setting-item-heading) .setting-item-description {\n  color: var(--text-normal);\n  font-size: var(--font-ui-small);\n  line-height: var(--line-height-normal);\n}\n\n.split-explorer-recent > .setting-group,\n.split-explorer-recent + .setting-group {\n  margin-top: var(--size-4-6);\n}\n\n.split-explorer-footer {\n  width: 100%;\n  max-width: var(--setting-group-max-width);\n  margin: var(--size-4-6) auto 0;\n  border-top: var(--border-width) solid var(--background-modifier-border);\n}\n\n.split-explorer-footer .setting-item {\n  margin: 0;\n  padding: var(--size-4-3) var(--size-4-1) 0;\n  border: none;\n  background-color: transparent;\n}\n\n.split-explorer-footer .setting-item-name {\n  color: var(--text-muted);\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-text .setting-item-info {\n  width: 100%;\n}\n\n.split-explorer-text .setting-item-control:empty,\n.split-explorer-text .setting-item-name:empty {\n  display: none;\n}\n\n.split-explorer-help {\n  margin-top: var(--size-4-2);\n}\n\n.split-explorer-help summary {\n  cursor: pointer;\n  color: var(--text-accent);\n}\n\n.split-explorer-help table {\n  width: 100%;\n  margin-top: var(--size-4-2);\n  border-collapse: collapse;\n}\n\n.split-explorer-help td {\n  padding: var(--size-2-2) var(--size-4-2) var(--size-2-2) 0;\n  border-top: 1px solid var(--background-modifier-border);\n  vertical-align: top;\n}\n\n.split-explorer-help td:first-child {\n  white-space: nowrap;\n}\n\n.split-explorer-help code {\n  font-family: var(--font-monospace);\n}\n\n.split-explorer-rule-status {\n  flex: 1 1 auto;\n  text-align: start;\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n}\n\n.split-explorer-warning {\n  color: var(--text-error);\n}\n\n.split-explorer-check-result {\n  margin-top: var(--size-4-1);\n  color: var(--text-normal);\n}\n\n.split-explorer-check-result:empty {\n  display: none;\n}\n\n.split-explorer-entry .setting-item-control {\n  flex-shrink: 0;\n}\n\n.split-explorer-history-modal {\n  width: min(760px, 90vw);\n}\n\n.split-explorer-history-list {\n  max-height: 60vh;\n  overflow-y: auto;\n}\n\n.split-explorer-notice-undo {\n  margin-inline-start: var(--size-4-2);\n  padding: 0 var(--size-4-2);\n  height: auto;\n  border-radius: var(--orbit-ui-radius-s, var(--radius-s));\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-row {\n  display: flex;\n  flex: 0 0 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: var(--size-2-2);\n  min-width: 0;\n  overflow: hidden;\n  padding: var(--size-2-2) var(--size-4-2);\n}\n\n.split-explorer-row .split-explorer-switcher-wrap {\n  flex: 1 1 auto;\n  min-width: 0;\n  overflow: hidden;\n  display: flex;\n  align-items: center;\n  gap: 1px;\n  position: relative;\n}\n\n.split-explorer-row .split-explorer-switcher {\n  display: flex;\n  flex: 1 1 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: 2px;\n  min-width: 0;\n  overflow-x: auto;\n  overflow-y: hidden;\n  scrollbar-width: none;\n}\n\n.split-explorer-row .split-explorer-switcher::-webkit-scrollbar {\n  display: none;\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-left:not(.has-overflow-right) {\n  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px);\n  mask-image: linear-gradient(to right, transparent, #000 12px);\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-right:not(.has-overflow-left) {\n  -webkit-mask-image: linear-gradient(to left, transparent, #000 12px);\n  mask-image: linear-gradient(to left, transparent, #000 12px);\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-left.has-overflow-right {\n  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);\n  mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);\n}\n\n.split-explorer-row .split-explorer-actions {\n  display: flex;\n  flex: 0 0 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: 1px;\n  margin-inline-start: auto;\n  padding-inline-start: var(--size-2-2);\n  border-inline-start: var(--border-width) solid var(--background-modifier-border);\n}\n\n.split-explorer-row .clickable-icon {\n  flex: 0 0 auto;\n  width: 26px;\n  min-width: 26px;\n  height: 26px;\n  padding: 5px;\n  box-sizing: border-box;\n  --icon-size: var(--icon-s, 16px);\n  --icon-stroke: var(--icon-s-stroke-width, 1.75px);\n}\n\n.split-explorer-row .clickable-icon svg {\n  flex: 0 0 auto;\n  width: var(--icon-size, 16px);\n  height: var(--icon-size, 16px);\n}\n\n.split-explorer-row .split-explorer-action[data-count]:not([data-count=\"\"]),\n.split-explorer-row .split-explorer-review-button {\n  width: auto;\n  min-width: 26px;\n}\n\n.split-explorer-row .split-explorer-switcher-nav {\n  position: relative;\n  flex: 0 0 auto;\n  width: 22px;\n  min-width: 22px;\n  height: 26px;\n  padding: 3px;\n  color: var(--text-muted);\n  --icon-size: var(--icon-xs, 14px);\n}\n\n.split-explorer-row .split-explorer-switcher-nav > * {\n  pointer-events: none;\n}\n\n.split-explorer-row .split-explorer-switcher-nav.is-hidden {\n  display: none;\n}\n\n.split-explorer-row .split-explorer-switcher-nav.is-next[data-count]:not([data-count=\"\"])::after {\n  content: attr(data-count);\n  position: absolute;\n  top: 0;\n  inset-inline-end: 0;\n  min-width: 12px;\n  padding: 0 2px;\n  border-radius: 6px;\n  background-color: var(--background-modifier-border-hover);\n  color: var(--text-normal);\n  font-size: 9px;\n  line-height: 11px;\n  font-variant-numeric: tabular-nums;\n  text-align: center;\n  pointer-events: none;\n}\n\n.split-explorer-row .split-explorer-pane-mark {\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  color: var(--text-faint);\n  --icon-size: var(--icon-xs, 14px);\n  --icon-stroke: var(--icon-xs-stroke-width, 1.75px);\n}\n\n.split-explorer-pane > .nav-header > .nav-buttons-container {\n  display: none;\n}\n\n.split-explorer-pane-group > .workspace-tab-header-container {\n  display: none;\n}\n\n.split-explorer-switch {\n  position: relative;\n}\n\n.split-explorer-switch > * {\n  pointer-events: none;\n}\n\n.split-explorer-switch.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-switch.is-active::after {\n  content: \"\";\n  position: absolute;\n  inset-inline: 25%;\n  bottom: 0;\n  height: 2px;\n  border-radius: 1px;\n  background-color: var(--interactive-accent);\n}\n\n.split-explorer-switch.is-drop-target {\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n}\n\n.split-explorer-mode-button.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-help code {\n  white-space: pre-wrap;\n}\n\n.split-explorer-pane > .nav-header {\n  padding: 0;\n}\n\n.split-explorer-record,\n.split-explorer-audit {\n  --nav-item-color: var(--text-faint);\n}\n\n.split-explorer-record > .tree-item-self .tree-item-inner::after,\n.split-explorer-audit > .tree-item-self .tree-item-inner::after {\n  content: \"\u00b7\";\n  margin-inline-start: var(--size-2-2);\n  color: var(--text-faint);\n}\n\n.split-explorer-pane-folded {\n  flex: 0 0 var(--split-explorer-folded-height, 36px) !important;\n  height: var(--split-explorer-folded-height, 36px) !important;\n  min-height: var(--split-explorer-folded-height, 36px) !important;\n  max-height: var(--split-explorer-folded-height, 36px) !important;\n  overflow: hidden;\n}\n\n.split-explorer-pane-folded > .workspace-tab-container,\n.split-explorer-pane-folded .workspace-leaf,\n.split-explorer-pane-folded .workspace-leaf-content {\n  min-height: 0;\n}\n\n.split-explorer-pane-folded .nav-files-container,\n.split-explorer-pane-folded .split-explorer-empty,\n.split-explorer-pane-folded .nav-header {\n  display: none !important;\n}\n\n.split-explorer-pane-mark.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-hidden {\n  display: none !important;\n}\n\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-above > .workspace-leaf-resize-handle,\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-hidden > .workspace-leaf-resize-handle,\nbody.split-explorer-unified .mod-left-split .workspace-tabs:has(+ .split-explorer-unified-hidden) > .workspace-leaf-resize-handle {\n  display: none;\n}\n\n.split-explorer-view-switch {\n  flex: 0 0 auto;\n}\n\n.split-explorer-view-switch.is-on .workspace-tab-header-inner-icon {\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-review-button {\n  position: relative;\n}\n\n.split-explorer-row .split-explorer-hidden {\n  display: none;\n}\n\n.split-explorer-review-button.is-empty:not(.is-active) {\n  opacity: 0.45;\n}\n\n.split-explorer-row .split-explorer-mode-button.is-disabled {\n  opacity: 0.35;\n  cursor: default;\n  background-color: transparent;\n}\n\n.split-explorer-review-button[data-count]:not([data-count=\"\"])::after {\n  content: attr(data-count);\n  position: absolute;\n  top: 0;\n  inset-inline-end: 0;\n  min-width: 12px;\n  padding: 0 2px;\n  border-radius: 6px;\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n  font-size: 9px;\n  line-height: 12px;\n  font-variant-numeric: tabular-nums;\n  text-align: center;\n  pointer-events: none;\n}\n\n.split-explorer-reviewing > .nav-files-container,\n.split-explorer-reviewing > .nav-header {\n  display: none;\n}\n\n.split-explorer-review-list {\n  flex: 1 1 auto;\n  min-height: 0;\n  overflow-x: hidden;\n  overflow-y: auto;\n  padding: var(--size-4-1) var(--size-4-3) var(--size-4-6);\n}\n\n.split-explorer-review-list > .split-explorer-review-row {\n  align-items: center;\n  gap: var(--size-4-2);\n  padding-inline-start: var(--size-4-2);\n}\n\n.split-explorer-review-text {\n  display: flex;\n  flex: 1 1 auto;\n  flex-direction: column;\n  gap: 1px;\n  min-width: 0;\n}\n\n.split-explorer-review-text > * {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.split-explorer-review-folder {\n  color: var(--text-faint);\n  font-size: var(--font-ui-smaller);\n}\n\n.split-explorer-review-row.is-active .split-explorer-review-folder {\n  color: var(--text-muted);\n}\n\n.split-explorer-review-steps {\n  display: flex;\n  flex: 0 0 auto;\n  align-items: center;\n  gap: 1px;\n}\n\n.split-explorer-review-step {\n  padding: var(--size-2-1) var(--size-2-2);\n  color: var(--text-faint);\n  --icon-size: var(--icon-xs);\n  --icon-stroke: var(--icon-xs-stroke-width);\n}\n\n.split-explorer-review-row:hover .split-explorer-review-step,\n.split-explorer-review-row.has-focus .split-explorer-review-step {\n  color: var(--icon-color);\n}\n\n.split-explorer-review-step:hover {\n  color: var(--icon-color-hover);\n}\n\n.split-explorer-review-step > * {\n  pointer-events: none;\n}\n\n.split-explorer-review-more {\n  height: 1px;\n}\n";
+},
+"orbit-core/styles/timeline.css": (module, exports) => {
+module.exports = "body ol.orbit-ui-timeline {\n  --orbit-ui-entry-surface: var(--background-primary);\n  position: relative;\n  display: flex;\n  flex-direction: column;\n  gap: var(--orbit-ui-space-7, 16px);\n  min-width: 0;\n  margin: 0;\n  padding: 0;\n  list-style: none;\n}\n.workspace-split:is(.mod-left-split, .mod-right-split) ol.orbit-ui-timeline { --orbit-ui-entry-surface: var(--background-secondary); }\nol.orbit-ui-timeline::before {\n  content: \"\";\n  position: absolute;\n  inset-block: var(--orbit-ui-space-6, 12px);\n  inset-inline-start: calc(var(--orbit-ui-avatar) / 2 - .5px);\n  width: 1px;\n  background-color: var(--orbit-ui-border);\n  pointer-events: none;\n}\nol.orbit-ui-timeline > li.orbit-ui-entry {\n  position: relative;\n  display: grid;\n  grid-template-columns: var(--orbit-ui-avatar) minmax(0, 1fr);\n  column-gap: var(--orbit-ui-space-4, 8px);\n  align-items: start;\n  min-width: 0;\n  margin: 0;\n  padding: 0;\n  list-style: none;\n}\n.orbit-ui-entry-lead {\n  position: relative;\n  z-index: 1;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  min-width: 0;\n  min-height: var(--orbit-ui-avatar-l, 24px);\n}\n.orbit-ui-entry-main { display: flex; flex-direction: column; gap: var(--orbit-ui-space-1, 2px); min-width: 0; }\n.orbit-ui-entry-head { display: flex; align-items: center; gap: var(--orbit-ui-space-3, 6px); min-width: 0; min-height: var(--orbit-ui-avatar-l, 24px); }\n.orbit-ui-entry-name {\n  flex: 0 1 auto;\n  min-width: 0;\n  overflow: hidden;\n  color: var(--text-normal);\n  font: var(--orbit-ui-weight-strong, 600) var(--orbit-ui-text-m, 13px) / 1.3 var(--font-interface);\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.orbit-ui-entry-name:empty { display: none; }\n.orbit-ui-meta.orbit-ui-entry-meta { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; overflow: hidden; white-space: nowrap; }\n.orbit-ui-entry-actions { display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-1, 2px); margin-inline-start: auto; }\nbody li.orbit-ui-entry:is(:hover, :focus-within) .orbit-ui-entry-actions > .orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 1; }\n.orbit-ui-entry-body { min-width: 0; }\n.orbit-ui-entry-text { white-space: pre-wrap; }\nol.orbit-ui-timeline > li.orbit-ui-entry > .orbit-ui-mark-failed { grid-column: 2; padding-block-start: var(--orbit-ui-space-1, 2px); }\n.orbit-ui-entry-body > .orbit-ui-diff { margin-block: var(--orbit-ui-space-2, 4px); border: var(--orbit-ui-hairline); border-radius: var(--orbit-ui-radius-s); overflow: hidden; }\nol.orbit-ui-timeline > li.orbit-ui-entry.is-event { align-items: center; }\nol.orbit-ui-timeline > li.orbit-ui-entry.is-event > .orbit-ui-entry-lead { min-height: var(--orbit-ui-icon-m, 16px); }\nol.orbit-ui-timeline > li.orbit-ui-entry.is-event > .orbit-ui-entry-lead > * {\n  border-radius: 50%;\n  background-color: var(--orbit-ui-entry-surface);\n  box-shadow: 0 0 0 3px var(--orbit-ui-entry-surface);\n}\nli.orbit-ui-entry.is-event .orbit-ui-entry-head { min-height: var(--orbit-ui-icon-m, 16px); }\nli.orbit-ui-entry.is-event .orbit-ui-entry-name { color: var(--text-muted); font-weight: normal; font-size: var(--orbit-ui-text-s, 12px); white-space: normal; }\nli.orbit-ui-entry.is-event .orbit-ui-entry-body { color: var(--text-muted); font-size: var(--orbit-ui-text-s, 12px); }\n.orbit-ui-composer { display: flex; flex-direction: column; gap: var(--orbit-ui-space-3, 6px); min-width: 0; }\n.orbit-ui-composer-foot { display: flex; align-items: center; gap: var(--orbit-ui-space-4, 8px); min-width: 0; min-height: var(--orbit-ui-control); }\n.orbit-ui-composer-lead { display: inline-flex; flex: none; align-items: center; }\n.orbit-ui-composer-note { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--text-muted); font-size: var(--orbit-ui-text-s, 12px); text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-composer-spacer { flex: 1 1 auto; }\n.orbit-ui-composer-foot > .orbit-ui-btn-group, body .orbit-ui-composer-foot > button.orbit-ui-btn { flex: none; }\n:is(.orbit-ui-entry-lead, .orbit-ui-entry-main, .orbit-ui-entry-head, .orbit-ui-entry-actions, .orbit-ui-entry-body, .orbit-ui-composer, .orbit-ui-composer-foot, .orbit-ui-composer-lead)[hidden], .orbit-ui-meta.orbit-ui-entry-meta[hidden], ol.orbit-ui-timeline[hidden], ol.orbit-ui-timeline > li.orbit-ui-entry[hidden] { display: none; }\n";
+},
+"orbit-core/styles/diff-view.css": (module, exports) => {
+module.exports = ".orbit-ui-diff {\n  --orbit-ui-diff-line: 20px;\n  --orbit-ui-diff-sign: 18px;\n  --orbit-ui-diff-surface: var(--background-primary);\n  min-width: 0;\n  color: var(--text-normal);\n  font: var(--orbit-ui-text-s, 12px) / 1.4 var(--font-interface);\n}\n.workspace-split:is(.mod-left-split, .mod-right-split) .orbit-ui-diff { --orbit-ui-diff-surface: var(--background-secondary); }\n.orbit-ui-diff-file { min-width: 0; border-bottom: var(--orbit-ui-hairline); }\n.orbit-ui-diff-file:last-child { border-bottom: 0; }\n.orbit-ui-diff-file-head {\n  position: sticky;\n  top: 0;\n  z-index: var(--orbit-ui-z-sticky, 3);\n  display: flex;\n  align-items: center;\n  gap: var(--orbit-ui-space-2, 4px);\n  min-width: 0;\n  background-color: var(--orbit-ui-diff-surface);\n}\nbody button.orbit-ui-diff-file-toggle {\n  display: flex;\n  flex: 1 1 auto;\n  align-items: center;\n  justify-content: flex-start;\n  gap: var(--orbit-ui-space-3, 6px);\n  min-width: 0;\n  height: var(--orbit-ui-row);\n  margin: 0;\n  padding: 0 var(--orbit-ui-space-4, 8px);\n  border: 0;\n  border-radius: var(--orbit-ui-radius-s);\n  background-color: transparent;\n  box-shadow: none;\n  color: var(--text-normal);\n  font: var(--orbit-ui-weight-medium, 500) var(--orbit-ui-text-m, 13px) / 1.3 var(--font-interface);\n  text-align: start;\n  cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-diff-file-toggle:hover { background-color: var(--orbit-ui-hover); }\nbody button.orbit-ui-diff-file-toggle:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; box-shadow: none; }\n.orbit-ui-diff-chevron { display: inline-flex; flex: none; color: var(--text-faint); transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease); }\nbody .orbit-ui-diff-chevron > svg { width: var(--orbit-ui-icon-s, 14px); height: var(--orbit-ui-icon-s, 14px); }\n.orbit-ui-diff-file.is-open .orbit-ui-diff-chevron { transform: rotate(90deg); }\n.orbit-ui-diff-path { display: flex; flex: 0 1 auto; align-items: baseline; min-width: 0; overflow: hidden; white-space: nowrap; }\n.orbit-ui-diff-old, .orbit-ui-diff-dir { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--text-faint); text-overflow: ellipsis; }\n.orbit-ui-diff-arrow { flex: none; padding-inline: var(--orbit-ui-space-2, 4px); color: var(--text-faint); }\n.orbit-ui-diff-name { flex: none; color: var(--text-normal); }\n.orbit-ui-diff-stat {\n  display: inline-flex;\n  flex: none;\n  align-items: center;\n  gap: var(--orbit-ui-space-2, 4px);\n  margin-inline-start: auto;\n  font: var(--orbit-ui-weight-medium, 500) var(--orbit-ui-text-xs, 11.5px) / 1 var(--font-interface);\n  font-variant-numeric: tabular-nums;\n}\n.orbit-ui-diff-stat > .is-added { color: rgb(var(--color-green-rgb)); }\n.orbit-ui-diff-stat > .is-removed { color: rgb(var(--color-red-rgb)); }\n.orbit-ui-diff-blocks { display: inline-flex; gap: 1px; margin-inline-start: var(--orbit-ui-space-1, 2px); }\n.orbit-ui-diff-block { width: 7px; height: 7px; background-color: var(--background-modifier-border); }\n.orbit-ui-diff-block.is-added { background-color: rgb(var(--color-green-rgb)); }\n.orbit-ui-diff-block.is-removed { background-color: rgb(var(--color-red-rgb)); }\n.orbit-ui-diff-file-actions { display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-1, 2px); padding-inline-end: var(--orbit-ui-space-2, 4px); }\n.orbit-ui-diff-body { min-width: 0; padding-block-end: var(--orbit-ui-space-4, 8px); font: var(--orbit-ui-text-s, 12px) / var(--orbit-ui-diff-line) var(--font-monospace); }\n.orbit-ui-diff.mod-bare .orbit-ui-diff-body { padding-block-end: 0; }\n.orbit-ui-diff.mod-bare .orbit-ui-diff-file { border-bottom: 0; }\n.orbit-ui-diff-hunk {\n  display: flex;\n  align-items: center;\n  gap: var(--orbit-ui-space-4, 8px);\n  min-width: 0;\n  min-height: var(--orbit-ui-diff-line);\n  padding-inline: var(--orbit-ui-space-4, 8px);\n  background-color: var(--orbit-ui-well);\n  color: var(--text-faint);\n  font: var(--orbit-ui-text-xs, 11.5px) / var(--orbit-ui-diff-line) var(--font-interface);\n  font-variant-numeric: tabular-nums;\n}\n.orbit-ui-diff-range { flex: none; }\n.orbit-ui-diff-context { min-width: 0; overflow: hidden; color: var(--text-muted); font-family: var(--font-monospace); text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-diff-line, .orbit-ui-diff-half {\n  display: grid;\n  grid-template-columns: var(--orbit-ui-diff-sign) calc(var(--orbit-ui-diff-digits, 3) * 1ch + var(--orbit-ui-space-6, 12px)) minmax(0, 1fr);\n  align-items: start;\n  min-width: 0;\n  min-height: var(--orbit-ui-diff-line);\n}\n.orbit-ui-diff-body[data-numbers=\"both\"] > .orbit-ui-diff-line {\n  grid-template-columns: var(--orbit-ui-diff-sign) repeat(2, calc(var(--orbit-ui-diff-digits, 3) * 1ch + var(--orbit-ui-space-6, 12px))) minmax(0, 1fr);\n}\n.orbit-ui-diff-sign, .orbit-ui-diff-num {\n  color: var(--text-faint);\n  font: var(--orbit-ui-weight-medium, 500) var(--orbit-ui-text-xs, 11.5px) / var(--orbit-ui-diff-line) var(--font-interface);\n  font-variant-numeric: tabular-nums;\n  -webkit-user-select: none;\n  user-select: none;\n}\n.orbit-ui-diff-sign { text-align: center; }\n.orbit-ui-diff-num { padding-inline-end: var(--orbit-ui-space-4, 8px); text-align: end; }\n.orbit-ui-diff-text { min-width: 0; padding-inline-end: var(--orbit-ui-space-6, 12px); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }\n.orbit-ui-diff-text :is(ins, del) { border-radius: var(--orbit-ui-radius-xs, 4px); color: inherit; text-decoration: none; }\n.orbit-ui-diff-line.is-added, .orbit-ui-diff-half.is-added { background-color: rgba(var(--color-green-rgb), .09); box-shadow: inset 3px 0 0 rgb(var(--color-green-rgb)); }\n.orbit-ui-diff-line.is-removed, .orbit-ui-diff-half.is-removed { background-color: rgba(var(--color-red-rgb), .08); box-shadow: inset 3px 0 0 rgb(var(--color-red-rgb)); }\n:is(.orbit-ui-diff-line, .orbit-ui-diff-half).is-added > .orbit-ui-diff-sign { color: rgb(var(--color-green-rgb)); }\n:is(.orbit-ui-diff-line, .orbit-ui-diff-half).is-removed > .orbit-ui-diff-sign { color: rgb(var(--color-red-rgb)); }\n.orbit-ui-diff-text ins { background-color: rgba(var(--color-green-rgb), .28); }\n.orbit-ui-diff-text del { background-color: rgba(var(--color-red-rgb), .24); }\n.theme-dark .orbit-ui-diff-text ins { background-color: rgba(var(--color-green-rgb), .32); }\n.theme-dark .orbit-ui-diff-text del { background-color: rgba(var(--color-red-rgb), .3); }\n.orbit-ui-diff-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-width: 0; }\n.orbit-ui-diff-half + .orbit-ui-diff-half { border-inline-start: var(--orbit-ui-hairline); }\n.orbit-ui-diff-half.is-empty { background-color: var(--orbit-ui-well); }\n.orbit-ui-diff-eof { display: inline-flex; margin-inline-start: var(--orbit-ui-space-2, 4px); color: rgb(var(--color-red-rgb)); vertical-align: -2px; }\nbody .orbit-ui-diff-eof > svg { width: var(--orbit-ui-icon-xs, 12px); height: var(--orbit-ui-icon-xs, 12px); }\n.orbit-ui-diff-cut { margin-inline-start: var(--orbit-ui-space-1, 2px); color: var(--text-faint); }\n.orbit-ui-diff-tail { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-diff-note {\n  display: flex;\n  align-items: center;\n  gap: var(--orbit-ui-space-3, 6px);\n  min-width: 0;\n  min-height: var(--orbit-ui-control);\n  padding-inline: var(--orbit-ui-space-4, 8px);\n  color: var(--text-muted);\n  font: var(--orbit-ui-text-s, 12px) / 1.4 var(--font-interface);\n}\n.orbit-ui-diff-note-icon { display: inline-flex; flex: none; color: var(--text-faint); }\nbody .orbit-ui-diff-note-icon > svg { width: var(--orbit-ui-icon-s, 14px); height: var(--orbit-ui-icon-s, 14px); }\n.orbit-ui-diff-note-text { min-width: 0; }\n.orbit-ui-diff-more { display: flex; align-items: center; min-width: 0; padding: var(--orbit-ui-space-2, 4px) var(--orbit-ui-space-4, 8px); font-family: var(--font-interface); }\n.orbit-ui-diff-empty { padding: var(--orbit-ui-space-6, 12px) var(--orbit-ui-space-4, 8px); color: var(--text-muted); font: var(--orbit-ui-text-s, 12px) / 1.4 var(--font-interface); }\n@media (prefers-reduced-motion: reduce) {\n  body button.orbit-ui-diff-file-toggle, .orbit-ui-diff-chevron { transition: none; }\n}\n:is(.orbit-ui-diff-file-head, .orbit-ui-diff-path, .orbit-ui-diff-stat, .orbit-ui-diff-blocks, .orbit-ui-diff-file-actions, .orbit-ui-diff-chevron, .orbit-ui-diff-body, .orbit-ui-diff-hunk, .orbit-ui-diff-line, .orbit-ui-diff-pair, .orbit-ui-diff-half, .orbit-ui-diff-eof, .orbit-ui-diff-tail, .orbit-ui-diff-note, .orbit-ui-diff-note-icon, .orbit-ui-diff-more, .orbit-ui-diff-empty)[hidden], body button.orbit-ui-diff-file-toggle[hidden] { display: none; }\n";
+},
+"orbit-core/styles/changes.css": (module, exports) => {
+module.exports = "body .orbit-changes-view.view-content { --orbit-changes-rail: 264px; display: flex; flex-direction: column; padding: 0; overflow: hidden; container-type: inline-size; }\n.orbit-changes-head { flex: none; padding: 6px 12px; border-bottom: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }\n.orbit-ui-toolbar-title.orbit-changes-title { flex: none; max-width: 40cqi; }\n.orbit-changes-people { margin-inline-end: 6px; }\n.orbit-changes-body { flex: 1 1 auto; display: grid; grid-template-columns: var(--orbit-changes-rail) minmax(0, 1fr); min-height: 0; }\n.orbit-changes-rail { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 6px 24px; border-inline-end: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }\n.orbit-changes-rail > .orbit-ui-empty { padding-top: 32px; }\n.orbit-changes-nodes { position: relative; padding-inline-start: var(--orbit-changes-graph, 22px); }\n.orbit-changes-graph { position: absolute; top: 0; inset-inline-start: 0; overflow: hidden; pointer-events: none; }\n.orbit-changes-nodes > .orbit-ui-row { grid-template-rows: 18px 16px; row-gap: 3px; align-content: center; height: var(--orbit-changes-row, 44px); column-gap: 6px; padding-inline: 6px 8px; user-select: none; }\n.orbit-changes-nodes > .orbit-ui-row > .mod-icon { grid-row: 1; }\n.orbit-changes-nodes > .orbit-ui-row .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }\n.orbit-changes-nodes > .orbit-ui-row .orbit-person.orbit-person-cjk { font-size: 9.5px; }\n.orbit-changes-nodes > .orbit-ui-row > .mod-title { font-weight: 500; }\n.orbit-changes-nodes > .orbit-ui-row.is-unseen > .mod-title { font-weight: 600; }\n.orbit-changes-nodes > .orbit-ui-row > .mod-meta { font-variant-numeric: tabular-nums; }\n.orbit-changes-nodes > .orbit-ui-row > .mod-detail { grid-column: 2 / -1; display: flex; align-items: center; gap: 6px; margin: 0; padding: 0; line-height: 16px; }\n.orbit-changes-nodes > .orbit-ui-row > .mod-detail:empty { display: block; }\n.orbit-changes-nodes > .orbit-ui-row > .mod-detail .orbit-ui-avatars > .orbit-person { width: 16px; height: 16px; min-width: 16px; font-size: 7px; box-shadow: 0 0 0 1.5px var(--background-primary); }\n.orbit-changes-detail-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody .orbit-changes-nodes > .orbit-ui-row.is-dimmed > .orbit-ui-cell { opacity: .45; }\n.orbit-changes-since-icon { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: var(--orbit-ui-accent-soft, hsla(var(--interactive-accent-hsl), .12)); color: var(--text-accent); }\nbody .orbit-changes-since-icon svg { width: 12px; height: 12px; }\n.orbit-changes-stats { display: inline-flex; gap: 4px; font: 500 11.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums; }\n.orbit-changes-stats > .is-added { color: rgb(var(--color-green-rgb)); }\n.orbit-changes-stats > .is-removed { color: rgb(var(--color-red-rgb)); }\n.orbit-changes-stats:empty { display: none; }\n.orbit-changes-edge { fill: none; stroke: var(--background-modifier-border-hover); stroke-width: 2; stroke-linecap: round; }\n.orbit-changes-edge.is-branch { stroke: hsl(var(--orbit-person-hue, 215) 52% 58%); }\n.theme-dark .orbit-changes-edge.is-branch { stroke: hsl(var(--orbit-person-hue, 215) 45% 55%); }\n.orbit-changes-node { --orbit-changes-ink: hsl(var(--orbit-person-hue, 215) 58% 46%); transition: opacity var(--orbit-ui-fast) ease; }\n.theme-dark .orbit-changes-node { --orbit-changes-ink: hsl(var(--orbit-person-hue, 215) 62% 66%); }\n.orbit-changes-node.is-unknown { --orbit-changes-ink: var(--text-faint); }\n.orbit-changes-node.is-since { --orbit-changes-ink: var(--interactive-accent); }\n.orbit-changes-mark { fill: var(--orbit-changes-ink); stroke: var(--background-primary); stroke-width: 2; }\n.orbit-changes-node.is-seen .orbit-changes-mark { fill: var(--background-primary); stroke: var(--orbit-changes-ink); stroke-width: 2; }\n.orbit-changes-halo { fill: none; stroke: var(--interactive-accent); stroke-width: 1.5; opacity: 0; }\n.orbit-changes-node.is-selected .orbit-changes-halo { opacity: 1; }\n.orbit-changes-node.is-dimmed { opacity: .3; }\n.orbit-changes-diff { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 0 48px; color: var(--text-normal); font-family: var(--font-text); font-size: 13px; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-changes-diff.is-busy { opacity: .6; }\n.orbit-changes-loading { display: flex; align-items: center; gap: 8px; padding: 16px 18px; color: var(--text-muted); font: 13px / 1.4 var(--font-interface); }\n.orbit-changes-error { margin: 12px 16px; }\n.orbit-changes-caption { min-height: 32px; padding: 4px 16px 4px 18px; font-family: var(--font-interface); }\n.orbit-changes-caption-who { display: inline-flex; align-items: center; gap: 6px; }\n.orbit-changes-caption-who .orbit-person { width: 18px; height: 18px; min-width: 18px; font-size: 7.5px; }\n.orbit-changes-caption-title { color: var(--text-normal); font-weight: 500; }\n.orbit-changes-props { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 16px 10px 18px; border-bottom: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }\n.orbit-changes-props-label { margin-inline-end: 4px; color: var(--text-muted); font: 500 12px / 20px var(--font-interface); }\n.orbit-ui-chip.orbit-changes-prop { gap: 6px; max-width: 100%; font-weight: 500; }\n.orbit-changes-prop-key { color: var(--text-muted); }\n.orbit-changes-prop-value { min-width: 0; overflow: hidden; color: var(--text-normal); text-overflow: ellipsis; font-variant-numeric: tabular-nums; }\n.orbit-changes-block { margin-top: 6px; }\n.orbit-changes-block.is-pending { background: repeating-linear-gradient(transparent 0 var(--orbit-changes-line, 22px), var(--orbit-ui-well, var(--background-secondary)) var(--orbit-changes-line, 22px) calc(var(--orbit-changes-line, 22px) + 1px)); }\n.orbit-changes-context { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 16px 0 22px; color: var(--text-muted); font: 500 12px / 1 var(--font-interface); }\nbody .orbit-changes-context > svg { flex: none; width: 13px; height: 13px; color: var(--text-faint); }\n.orbit-changes-trail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-changes-context > .orbit-ui-avatars { margin-inline-start: auto; }\nbody .orbit-changes-context > .orbit-ui-avatars > .orbit-person { width: 18px; height: 18px; min-width: 18px; font-size: 7.5px; }\n.orbit-changes-line, .orbit-changes-half { display: grid; grid-template-columns: 18px 40px minmax(0, 1fr); align-items: start; min-width: 0; line-height: var(--orbit-changes-line, 22px); }\n.orbit-changes-sign, .orbit-changes-num { color: var(--text-faint); font: 500 11.5px / var(--orbit-changes-line, 22px) var(--font-interface); font-variant-numeric: tabular-nums; user-select: none; }\n.orbit-changes-sign { padding-inline-start: 4px; text-align: center; }\n.orbit-changes-num { padding-inline-end: 10px; text-align: end; }\n.orbit-changes-text { min-width: 0; padding-inline-end: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }\n.orbit-changes-text :is(ins, del) { padding: 1px 0; border-radius: 3px; color: inherit; text-decoration: none; }\n.orbit-changes-line.is-added, .orbit-changes-half.is-added { background: rgba(var(--color-green-rgb), .09); box-shadow: inset 3px 0 0 rgb(var(--color-green-rgb)); }\n.orbit-changes-line.is-removed, .orbit-changes-half.is-removed { background: rgba(var(--color-red-rgb), .08); box-shadow: inset 3px 0 0 rgb(var(--color-red-rgb)); }\n:is(.orbit-changes-line, .orbit-changes-half).is-added > .orbit-changes-sign { color: rgb(var(--color-green-rgb)); }\n:is(.orbit-changes-line, .orbit-changes-half).is-removed > .orbit-changes-sign { color: rgb(var(--color-red-rgb)); }\n.orbit-changes-text ins { background: rgba(var(--color-green-rgb), .28); }\n.orbit-changes-text del { background: rgba(var(--color-red-rgb), .24); }\n.theme-dark .orbit-changes-text ins { background: rgba(var(--color-green-rgb), .32); }\n.theme-dark .orbit-changes-text del { background: rgba(var(--color-red-rgb), .3); }\n.orbit-changes-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }\n.orbit-changes-half + .orbit-changes-half { border-inline-start: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }\n.orbit-changes-half.is-empty { background: var(--orbit-ui-well, var(--background-secondary)); }\nbody button.orbit-changes-fold {\n  display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; height: 26px; margin: 6px 0; padding: 0 16px 0 22px;\n  border: 0; border-radius: 0; background: var(--orbit-ui-well, var(--background-secondary)); box-shadow: none;\n  color: var(--text-muted); font: 500 12px / 1 var(--font-interface); cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-changes-fold:hover { background: var(--orbit-ui-hover, var(--background-modifier-hover)); color: var(--text-normal); }\nbody button.orbit-changes-fold:focus-visible { outline: 2px solid var(--orbit-ui-focus-color, var(--interactive-accent)); outline-offset: -2px; }\nbody button.orbit-changes-fold > svg { flex: none; width: 14px; height: 14px; }\n.orbit-changes-diff > .orbit-ui-empty { padding-top: 40px; }\n@container (max-width: 760px) { .orbit-changes-body { --orbit-changes-rail: 232px; } }\n@container (max-width: 560px) {\n  .orbit-changes-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(132px, 38%) minmax(0, 1fr); }\n  .orbit-changes-rail { border-inline-end: 0; border-bottom: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }\n}\n@media (prefers-reduced-motion: reduce) { .orbit-changes-node, .orbit-changes-diff, body button.orbit-changes-fold { transition: none; } }\nbody :is(.orbit-changes-view.view-content, .orbit-changes-body, .orbit-changes-nodes > .orbit-ui-row > .mod-detail, .orbit-changes-since-icon, .orbit-changes-stats,\n  .orbit-changes-loading, .orbit-changes-caption-who, .orbit-changes-props, .orbit-changes-context, .orbit-changes-line, .orbit-changes-half, .orbit-changes-pair,\n  button.orbit-changes-fold)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/windowed-list.css": (module, exports) => {
+module.exports = ".orbit-ui-list { position: relative; display: flex; flex-direction: column; margin: 0 -6px; }\n.orbit-ui-list-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; padding: 0 6px; border-radius: var(--orbit-ui-radius-s, 6px); }\n.orbit-ui-list-row:hover, .orbit-ui-list-row:focus-within { background: var(--orbit-ui-hover, var(--background-modifier-hover)); }\n.orbit-ui-list-row.is-dragging { opacity: .4; }\n.orbit-ui-list-grip { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 14px; margin-inline-end: -4px; color: var(--text-faint); cursor: grab; opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\nbody .orbit-ui-list-grip svg { width: 14px; height: 14px; }\n.orbit-ui-list-row:is(:hover, :focus-within) > .orbit-ui-list-grip:not(.is-placeholder) { opacity: 1; }\n.orbit-ui-list-check { flex: none; margin: 0; }\n.orbit-ui-list-icon { flex: none; display: inline-flex; color: var(--text-muted); }\nbody .orbit-ui-list-icon svg { width: 16px; height: 16px; }\nbody :is(button, span).orbit-ui-list-title {\n  display: flex; flex: 1 1 auto; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; min-width: 0; height: auto; min-height: 32px;\n  margin: 0; padding: 4px 0; border: 0; background: none; box-shadow: none; color: var(--text-normal);\n  font: 400 14px / 1.45 var(--font-interface); text-align: start; white-space: normal; overflow-wrap: anywhere;\n}\nbody button.orbit-ui-list-title { cursor: pointer; }\nbody button.orbit-ui-list-title:hover { background: none; }\nbody button.orbit-ui-list-title:focus-visible { outline: none; border-radius: 4px; box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-ui-list-text { max-width: 100%; }\n.orbit-ui-list-text .markdown-rendered, .orbit-ui-list-text .markdown-rendered :is(p, h1, h2, h3, h4, h5, h6, ul, ol, li, blockquote, div) { display: inline; margin: 0; padding: 0; font: inherit; }\n.orbit-ui-list-meta { max-width: 100%; color: var(--text-muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }\n.orbit-ui-list-row:is([data-status=\"done\"], [data-status=\"canceled\"]) .orbit-ui-list-text { color: var(--text-muted); }\n.orbit-ui-list-row.is-unavailable .orbit-ui-list-text { color: var(--text-faint); font-style: italic; }\n.orbit-ui-list-chip { flex: none; }\n.orbit-ui-list-people { flex: none; display: inline-flex; align-items: center; gap: 2px; }\n.orbit-ui-list-people .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }\n.orbit-ui-list-more { color: var(--text-muted); font-size: 11px; }\n.orbit-ui-sentinel { display: flex; justify-content: center; padding: 6px 0; }\nbody button.orbit-ui-sentinel-more {\n  height: auto; margin: 0; padding: 2px 8px; border: 0; border-radius: 4px; background: none; box-shadow: none;\n  color: var(--text-muted); font: 400 var(--orbit-ui-meta-size, 12px) / 1.4 var(--font-interface); cursor: pointer;\n}\nbody button.orbit-ui-sentinel-more:hover { background: none; color: var(--text-normal); }\nbody button.orbit-ui-sentinel-more:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-ui-list-actions { flex: none; display: inline-flex; align-items: center; gap: 2px; }\n.orbit-ui-list-actions:empty { display: none; }\n.orbit-ui-list-actions > button { opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-list-row:is(:hover, :focus-within) .orbit-ui-list-actions > button { opacity: 1; }\n@media (hover: none) { .orbit-ui-list-actions > button, .orbit-ui-list-grip:not(.is-placeholder) { opacity: 1; } }\n.orbit-ui-list-empty { margin: 0; padding: 4px 6px; color: var(--text-muted); font-size: 13px; }\n.orbit-ui-drop-line { position: absolute; z-index: 4; inset-inline: 6px; height: 2px; border-radius: 1px; background: var(--interactive-accent); pointer-events: none; }\n.orbit-ui-drop-line::before { content: \"\"; position: absolute; inset-inline-start: -3px; top: -2px; width: 6px; height: 6px; border-radius: 50%; background: var(--interactive-accent); }\n.is-drop-into { outline: 2px solid var(--interactive-accent); outline-offset: -2px; background-color: hsla(var(--interactive-accent-hsl), .06); }\n@media (prefers-reduced-motion: reduce) { .orbit-ui-list-grip, .orbit-ui-list-actions > button { transition: none; } }\nbody .orbit-ui-row-nav [data-key]:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody :is(.orbit-ui-list, .orbit-ui-list-row, .orbit-ui-list-grip, .orbit-ui-list-icon, .orbit-ui-list-title, .orbit-ui-list-text .markdown-rendered,\n  .orbit-ui-list-people, .orbit-ui-list-actions, .orbit-ui-sentinel)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/trajectory.css": (module, exports) => {
+module.exports = "body {\n  --orbit-review-approved-fill: color-mix(in srgb, rgb(var(--color-green-rgb)) 74%, #000);\n  --orbit-review-approved-text: color-mix(in srgb, rgb(var(--color-green-rgb)) 72%, var(--text-normal));\n}\n.orbit-review-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }\n.orbit-review-steps[hidden] { display: none; }\n.orbit-review-glyph { display: inline-flex; flex: 0 0 auto; }\nhtml body button.orbit-ui-btn.mod-primary.orbit-review-approve { border-color: var(--orbit-review-approved-fill); background: var(--orbit-review-approved-fill); color: #fff; }\nhtml body button.orbit-ui-btn.mod-primary.orbit-review-approve:hover { border-color: var(--orbit-review-approved-fill); background: var(--orbit-review-approved-fill); filter: brightness(1.08); }\nhtml body button.orbit-ui-btn.mod-quiet.orbit-review-approve { color: var(--orbit-review-approved-text); }\n.orbit-review-people { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }\n.orbit-review-people-label { color: var(--text-muted); white-space: nowrap; }\n.orbit-review-people .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }\n.orbit-review-people .orbit-person + .orbit-person { margin-inline-start: -5px; box-shadow: 0 0 0 2px var(--orbit-ui-surface); }\n\n.orbit-trajectory { --orbit-trajectory-surface: var(--background-primary); position: relative; min-width: 0; font-family: var(--font-interface); }\n.modal .orbit-trajectory { --orbit-trajectory-surface: var(--modal-background, var(--background-primary)); }\n.orbit-trajectory-notes { --orbit-ui-tone: var(--mono-rgb-100, 120, 120, 120); margin-bottom: 12px; color: var(--text-muted); }\n.orbit-trajectory-empty { padding: 24px 12px; }\n.orbit-trajectory-body { position: relative; min-width: 0; }\n.orbit-trajectory-graph { position: absolute; top: 0; inset-inline-start: 0; overflow: visible; pointer-events: none; }\n.orbit-trajectory-heads {\n  position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: flex-end;\n  padding-inline: calc(var(--orbit-trajectory-graph) + 12px) 4px; border-bottom: 1px solid var(--orbit-ui-border); background: var(--orbit-trajectory-surface);\n}\n.orbit-trajectory-modal .orbit-trajectory-heads { top: -14px; }\n.orbit-trajectory-head { position: absolute; top: 50%; display: inline-flex; transform: translate(-50%, -50%); }\n.orbit-trajectory-head .orbit-person, .orbit-trajectory-who .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }\n.orbit-trajectory-head .orbit-person { box-shadow: 0 0 0 2px var(--orbit-trajectory-surface); }\nbody .orbit-person.orbit-trajectory-unknown { --orbit-person-hue: 220; border-style: dashed; background: transparent; color: var(--text-faint); }\n.orbit-trajectory-legend { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 2px 12px; min-width: 0; color: var(--text-muted); font-size: 11.5px; }\n.orbit-trajectory-legend-item { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }\n.orbit-trajectory-legend-glyph { flex: none; overflow: visible; }\n.orbit-trajectory-row {\n  position: absolute; inset-inline: calc(var(--orbit-trajectory-graph) + 2px) 0; display: flex; align-items: center; gap: 10px;\n  padding-inline: 8px; border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); font-size: 13px; line-height: 1.3;\n}\n.orbit-trajectory-row:hover, .orbit-trajectory-row:focus-visible { background: var(--orbit-ui-hover); }\n.orbit-trajectory-row.is-action { cursor: pointer; }\n.orbit-trajectory-row:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-trajectory-who { display: inline-flex; flex: 0 0 120px; align-items: center; gap: 7px; min-width: 0; }\n.orbit-trajectory-name { min-width: 0; overflow: hidden; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-trajectory-what { display: flex; flex: 1 1 auto; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }\n.orbit-trajectory-verb { flex: none; color: var(--text-muted); }\n.orbit-trajectory-subject { min-width: 0; overflow: hidden; color: var(--text-normal); text-overflow: ellipsis; }\n.orbit-trajectory-sha { flex: none; padding: 1px 5px; border-radius: 4px; background: var(--background-modifier-hover); color: var(--text-muted); font: 500 11.5px / 1.4 var(--font-monospace); }\n.orbit-trajectory-stats { display: inline-flex; flex: none; gap: 5px; font: 500 11.5px / 1 var(--font-monospace); font-variant-numeric: tabular-nums; }\n.orbit-trajectory-stats > .is-added { color: var(--orbit-review-approved-text); }\n.orbit-trajectory-stats > .is-removed { color: var(--text-error); }\n.orbit-trajectory-arrow { flex: none; color: var(--text-faint); }\n.orbit-trajectory-what .orbit-review-state.is-from { opacity: .7; }\n.orbit-trajectory-note { flex: none; color: var(--text-faint); font-size: 12px; }\n.orbit-trajectory-what > .orbit-ui-chip { flex: none; }\n.orbit-trajectory-when { flex: none; color: var(--text-faint); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }\n.orbit-trajectory-row.is-done .orbit-trajectory-when { color: var(--orbit-review-approved-text); font-weight: 500; }\n.orbit-trajectory-row.is-failed .orbit-trajectory-when { max-width: 50%; overflow: hidden; color: var(--text-error); text-overflow: ellipsis; }\n.orbit-trajectory-cue { display: inline-flex; flex: 0 0 14px; margin-inline-start: -4px; color: var(--text-faint); opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\nbody .orbit-trajectory-cue svg { width: 14px; height: 14px; }\n.orbit-trajectory-row.is-action:is(:hover, :focus-visible) .orbit-trajectory-cue { opacity: 1; }\n.orbit-trajectory-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }\n.orbit-trajectory-rule { position: absolute; inset-inline: 0; display: flex; align-items: center; pointer-events: none; }\n.orbit-trajectory-rule::before { content: \"\"; position: absolute; top: 50%; inset-inline: 0; border-top: 1px dashed var(--background-modifier-border-hover); }\n.orbit-trajectory-rule-label {\n  position: relative; margin-inline-start: calc(var(--orbit-trajectory-graph) + 10px); padding: 2px 9px; border-radius: 999px;\n  background: var(--orbit-trajectory-surface); box-shadow: inset 0 0 0 1px var(--orbit-ui-border); color: var(--text-muted); font: 600 11.5px / 1.4 var(--font-interface);\n}\n:is(.orbit-trajectory-node, .orbit-trajectory-edge, .orbit-trajectory-lane) { --orbit-trajectory-color: hsl(var(--orbit-person-hue, 215) 55% 46%); }\n.theme-dark :is(.orbit-trajectory-node, .orbit-trajectory-edge, .orbit-trajectory-lane) { --orbit-trajectory-color: hsl(var(--orbit-person-hue, 215) 62% 66%); }\n:is(.orbit-trajectory-node, .orbit-trajectory-edge, .orbit-trajectory-lane).is-unknown { --orbit-trajectory-color: var(--text-faint); }\n.orbit-trajectory-node.is-legend { --orbit-trajectory-color: var(--text-muted); }\n.orbit-trajectory-lane { stroke: var(--orbit-trajectory-color); stroke-opacity: .2; stroke-width: 2; stroke-linecap: round; }\n.orbit-trajectory-edge { fill: none; stroke: var(--orbit-trajectory-color); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }\n.orbit-trajectory-edge.is-unsynced { stroke-dasharray: 3 4; }\n.orbit-trajectory-mark { transform-box: fill-box; transform-origin: center; transition: transform var(--orbit-ui-fast) ease; }\n.orbit-trajectory-node.is-active .orbit-trajectory-mark { transform: scale(1.3); }\n.orbit-trajectory-dot { fill: var(--orbit-trajectory-color); stroke: var(--orbit-trajectory-surface); stroke-width: 2.5; }\n.orbit-trajectory-ring { fill: var(--orbit-trajectory-surface); stroke: var(--orbit-trajectory-color); stroke-width: 1.8; }\n.orbit-trajectory-spark, .orbit-trajectory-speech { fill: var(--orbit-trajectory-color); }\n.orbit-trajectory-state { --orbit-review-color: var(--interactive-accent); fill: var(--orbit-review-color); stroke: var(--orbit-trajectory-surface); stroke-width: 2.5; }\n.orbit-trajectory-state[data-state=\"changes-requested\"] { --orbit-review-color: rgb(var(--color-orange-rgb)); }\n.orbit-trajectory-state[data-state=\"revised\"] { --orbit-review-color: rgb(var(--color-blue-rgb)); }\n.orbit-trajectory-state[data-state=\"approved\"] { --orbit-review-color: rgb(var(--color-green-rgb)); }\n.orbit-trajectory-state.is-unsynced { fill: var(--orbit-trajectory-surface); stroke: var(--orbit-review-color); stroke-width: 2; stroke-dasharray: 3 2.4; }\n.orbit-trajectory-core { fill: var(--orbit-trajectory-surface); }\n.orbit-trajectory-diamond { fill: rgb(var(--color-green-rgb)); stroke: var(--orbit-trajectory-surface); stroke-width: 2; }\n.orbit-trajectory-diamond[data-choice=\"revise\"] { fill: rgb(var(--color-orange-rgb)); }\n.orbit-trajectory-diamond[data-choice=\"withdrawn\"] { fill: var(--text-faint); }\n.orbit-trajectory-bubble { fill: var(--orbit-trajectory-surface); stroke: var(--orbit-trajectory-color); stroke-width: 1.6; }\n.orbit-trajectory-square { fill: var(--orbit-trajectory-surface); stroke: var(--orbit-trajectory-color); stroke-width: 1.8; }\n.orbit-trajectory-square[data-step=\"closed\"] { fill: var(--orbit-trajectory-color); stroke: var(--orbit-trajectory-surface); stroke-width: 2; }\n.orbit-trajectory-square[data-step=\"closed\"][data-outcome=\"approve\"] { fill: rgb(var(--color-green-rgb)); }\n.orbit-trajectory-square[data-step=\"closed\"][data-outcome=\"revise\"] { fill: rgb(var(--color-orange-rgb)); }\n.orbit-trajectory-square[data-step=\"reopened\"] { stroke-dasharray: 2.5 2; }\n.modal.orbit-trajectory-modal .modal-title { color: var(--text-muted); font: 600 12.5px / 1.3 var(--font-interface); letter-spacing: .02em; }\n.orbit-trajectory-hero { gap: 9px; margin-bottom: 14px; }\nbody button.orbit-trajectory-page {\n  display: inline-flex; align-items: center; align-self: flex-start; gap: 8px; max-width: 100%; height: auto; min-height: 30px; padding: 2px 6px; margin: 0 -6px;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none; color: var(--text-normal);\n  font: 650 20px / 1.35 var(--font-interface); letter-spacing: -.01em; text-align: start; white-space: normal; cursor: pointer;\n}\nbody button.orbit-trajectory-page:hover { background: var(--orbit-ui-hover); }\nbody button.orbit-trajectory-page:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-trajectory-page .orbit-review-glyph { color: var(--text-muted); }\n.orbit-trajectory-page .orbit-review-glyph svg { width: 18px; height: 18px; }\n.orbit-trajectory-page-title { min-width: 0; overflow-wrap: anywhere; }\n.orbit-trajectory-meta { gap: 6px 10px; }\n.orbit-trajectory-hero > .orbit-review-steps { margin-top: 2px; }\n.orbit-trajectory-status { margin: -4px 0 12px; }\n.orbit-trajectory-status[hidden] { display: none; }\n.orbit-trajectory-section { min-width: 0; }\n.orbit-trajectory-loading { margin: 0; padding: 18px 2px; color: var(--text-muted); font-size: 13px; }\n.orbit-trajectory-footer .orbit-ui-btn[hidden] { display: none; }\n@media (max-width: 640px) {\n  .orbit-trajectory-who { flex-basis: auto; }\n  .orbit-trajectory-name, .orbit-trajectory-legend-item > span { display: none; }\n}\n@media (prefers-reduced-motion: reduce) {\n  .orbit-trajectory-mark, .orbit-trajectory-cue { transition: none; }\n}\nbody :is(.orbit-review-glyph, .orbit-review-people, .orbit-trajectory-heads, .orbit-trajectory-head, .orbit-trajectory-legend, .orbit-trajectory-legend-item,\n  .orbit-trajectory-row, .orbit-trajectory-who, .orbit-trajectory-what, .orbit-trajectory-stats, .orbit-trajectory-cue, .orbit-trajectory-rule,\n  button.orbit-trajectory-page)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/pickers.css": (module, exports) => {
+module.exports = ".modal.orbit-ui-modal.orbit-picker { --orbit-ui-modal-width: 480px; margin-top: min(14vh, 120px); }\n.modal-container:has(> .modal.orbit-picker) { align-items: flex-start; }\n.orbit-picker > .modal-content { display: flex; flex-direction: column; gap: 10px; overflow: hidden; }\n.orbit-picker [hidden] { display: none !important; }\n.orbit-picker input.orbit-picker-search { width: 100%; height: 34px; margin: 0; padding: 0 11px; border-radius: var(--orbit-ui-radius-s, 6px); font-size: 14px; }\n.orbit-picker-note { margin: 0; color: var(--text-muted); font-size: 12px; }\n.orbit-picker-list { display: flex; flex-direction: column; gap: 1px; min-height: 0; max-height: min(52vh, 440px); margin: 0 -2px; padding: 2px; overflow-y: auto; }\n.orbit-picker-row { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 6px 12px; border-radius: var(--orbit-ui-radius-s, 6px); color: var(--text-normal); cursor: pointer; }\n.orbit-picker-row:hover, .orbit-picker:has(.orbit-picker-search:focus) .orbit-picker-row[data-active=\"true\"] { background: var(--background-modifier-hover); }\n.orbit-picker-row:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-picker-row.is-checked { background: hsla(var(--interactive-accent-hsl), .08); }\n.orbit-picker-row[aria-disabled=\"true\"] { opacity: .5; cursor: not-allowed; }\n.orbit-picker-check { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 16px; height: 16px; border: 1px solid var(--background-modifier-border-hover); border-radius: 4px; color: var(--text-on-accent); }\n.orbit-picker-row.is-checked .orbit-picker-check { border-color: var(--interactive-accent); background: var(--interactive-accent); }\nbody .orbit-picker-check svg { width: 12px; height: 12px; }\n.orbit-picker-glyph { display: inline-flex; flex: 0 0 auto; color: var(--text-muted); }\nbody .orbit-picker-glyph svg { width: 14px; height: 14px; }\n.orbit-picker-current { color: var(--text-accent); }\n.orbit-picker-text { display: flex; flex: 1 1 auto; flex-direction: column; gap: 1px; min-width: 0; }\n.orbit-picker-title { overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-picker-meta { overflow: hidden; color: var(--text-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-picker-empty, .orbit-picker-more { margin: 0; padding: 16px 12px; color: var(--text-muted); font-size: 13px; text-align: center; }\n.orbit-picker-more { padding: 8px 12px; font-size: 12px; }\n.orbit-picker-count { color: var(--text-muted); font-size: 12px; }\n.orbit-picker-error:empty { display: none; }\n.orbit-picker-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 28px; }\n.orbit-ui-filter-chip.orbit-picker-chip { max-width: 100%; }\n.orbit-picker-empty-inline { margin: 0; color: var(--text-faint); font-size: 13px; }\n.orbit-picker-add { align-self: flex-start; }\n.orbit-picker-tokens, .orbit-picker-combo { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; width: 100%; min-height: 32px; padding: 2px 6px; border: 1px solid var(--background-modifier-border); border-radius: var(--orbit-ui-radius-s, 6px); background: var(--background-primary); cursor: text; }\nbody .orbit-picker-tokens:focus-within, body .orbit-picker-combo:focus-within { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .25); }\n.orbit-picker-tokens.is-disabled, .orbit-picker-combo.is-disabled { opacity: .6; cursor: default; }\n.orbit-picker-token-list { display: contents; }\n.orbit-picker-tokens input.orbit-picker-token-input, .orbit-picker-combo input.orbit-picker-combo-input { flex: 1 1 80px; min-width: 80px; height: 26px; margin: 0; padding: 0 4px; border: 0; background: transparent; box-shadow: none; font-size: 14px; }\n.orbit-picker-tokens input:focus, .orbit-picker-combo input:focus { box-shadow: none; }\n.orbit-picker-suggest { position: fixed; z-index: var(--layer-menu, 65); max-width: 360px; max-height: 260px; padding: 4px; overflow-y: auto; border: 1px solid var(--background-modifier-border); border-radius: var(--orbit-ui-radius-m, 10px); background: var(--background-primary); box-shadow: var(--shadow-s); }\n.orbit-picker-suggest-row { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 8px; border-radius: var(--orbit-ui-radius-s, 6px); font-size: 13px; cursor: pointer; }\n.orbit-picker-suggest-row.is-active, .orbit-picker-suggest-row:hover { background: var(--background-modifier-hover); }\n.orbit-picker-suggest-text { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-picker-frequency { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }\n.orbit-picker-frequency input.orbit-picker-frequency-count { width: 64px; }\nbody :is(.orbit-picker > .modal-content, .orbit-picker-list, .orbit-picker-row, .orbit-picker-check, .orbit-picker-glyph, .orbit-picker-text, .orbit-picker-chips,\n  .orbit-picker-tokens, .orbit-picker-combo, .orbit-picker-token-list, .orbit-picker-suggest-row, .orbit-picker-frequency)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/date-picker.css": (module, exports) => {
+module.exports = "body button.orbit-ui-date-field {\n  display: inline-flex; align-items: center; justify-content: flex-start; gap: 7px; width: 100%; height: 32px; min-width: 0; padding: 0 10px; margin: 0;\n  border: 1px solid var(--background-modifier-border); border-radius: var(--orbit-ui-radius-s); background: var(--background-modifier-form-field);\n  box-shadow: none; color: var(--text-normal); font: 400 13px / 1 var(--font-interface); text-align: start; cursor: pointer;\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-date-field:hover:not(:disabled) { border-color: var(--background-modifier-border-hover); }\nbody button.orbit-ui-date-field:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\nbody button.orbit-ui-date-field[aria-expanded=\"true\"] { border-color: hsla(var(--interactive-accent-hsl), .6); }\nbody button.orbit-ui-date-field:disabled { cursor: default; }\n.orbit-ui-date-field-icon { display: inline-flex; flex: 0 0 auto; color: var(--text-faint); }\nbody .orbit-ui-date-field-icon svg { width: 14px; height: 14px; }\n.orbit-ui-date-field-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }\n.orbit-ui-date-field[data-state=\"set\"] .orbit-ui-date-field-icon { color: var(--text-muted); }\n.orbit-ui-date-field[data-state=\"empty\"] .orbit-ui-date-field-text { color: var(--text-faint); }\nbody .orbit-ui-date-field[data-state=\"overdue\"], .orbit-ui-date-field[data-state=\"overdue\"] .orbit-ui-date-field-icon { color: var(--text-error); }\n.orbit-ui-date-field-name { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }\nbody button.orbit-ui-date-field.mod-quiet { width: auto; max-width: 100%; height: 28px; padding: 0 8px; border-color: transparent; background: transparent; font-weight: 500; }\nbody button.orbit-ui-date-field.mod-quiet:hover:not(:disabled), body button.orbit-ui-date-field.mod-quiet[aria-expanded=\"true\"] { background: var(--orbit-ui-hover); }\nbody button.orbit-ui-date-field.mod-quiet[data-state=\"overdue\"]:hover:not(:disabled) { background: rgba(var(--color-red-rgb), .08); }\n\n.orbit-ui-date-picker {\n  position: fixed; z-index: var(--layer-menu, 65); display: flex; flex-direction: column; width: 476px; max-width: calc(100vw - 16px);\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-m); background: var(--background-primary);\n  box-shadow: var(--shadow-l); color: var(--text-normal); font-size: 13px; overflow: hidden;\n  animation: orbit-ui-date-picker-in var(--orbit-ui-fast) ease-out;\n}\n@keyframes orbit-ui-date-picker-in { from { opacity: 0; transform: translateY(-4px); } }\n.orbit-ui-date-picker [hidden] { display: none !important; }\n.orbit-ui-date-picker-entry { display: flex; flex-direction: column; gap: 4px; padding: 8px; border-bottom: 1px solid var(--orbit-ui-border); }\nbody .orbit-ui-date-picker input.orbit-ui-date-picker-input {\n  width: 100%; height: 32px; padding: 0 calc(var(--orbit-ui-inset) - 1px); margin: 0; border-radius: var(--orbit-ui-radius-s); font-size: 13px;\n}\nbody .orbit-ui-date-picker input.orbit-ui-date-picker-input:focus { box-shadow: var(--orbit-ui-focus-ring); border-color: hsla(var(--interactive-accent-hsl), .6); }\n.orbit-ui-date-picker-preview { display: flex; align-items: baseline; gap: 8px; min-height: 18px; padding: 0 var(--orbit-ui-inset); color: var(--text-muted); font-size: 12px; line-height: 18px; }\n.orbit-ui-date-picker-preview-date { color: var(--text-normal); font-weight: 600; }\n.orbit-ui-date-picker-preview-hint { margin-inline-start: auto; color: var(--text-faint); }\n.orbit-ui-date-picker-preview[data-state=\"error\"] { color: var(--text-error); }\n.orbit-ui-date-picker-body { display: flex; min-height: 0; }\n.orbit-ui-date-picker-quick { display: flex; flex: 0 0 200px; flex-direction: column; gap: 1px; padding: 8px; border-inline-end: 1px solid var(--orbit-ui-border); }\n.orbit-ui-date-picker-divider { height: 1px; margin: 4px 2px; background: var(--orbit-ui-border); }\n.orbit-ui-date-picker-calendar { flex: 1 1 auto; min-width: 0; padding: 8px; }\n.orbit-ui-date-picker-month { display: flex; align-items: center; justify-content: space-between; gap: 4px; height: 28px; margin-bottom: 4px; }\n.orbit-ui-date-picker-month-title { color: var(--text-normal); font: 600 13px / 1 var(--font-interface); font-variant-numeric: tabular-nums; }\n.orbit-ui-date-picker-grid { display: flex; flex-direction: column; gap: 2px; }\n.orbit-ui-date-picker-row { display: flex; justify-content: space-between; gap: 2px; }\n.orbit-ui-date-picker-weekday { width: 32px; height: 22px; color: var(--text-faint); font-size: 11.5px; line-height: 22px; text-align: center; }\nbody button.orbit-ui-date-picker-day {\n  width: 32px; height: 30px; padding: 0; margin: 0; border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-normal); font: 400 13px / 1 var(--font-interface); font-variant-numeric: tabular-nums; cursor: pointer;\n}\nbody button.orbit-ui-date-picker-day:hover { background: var(--orbit-ui-hover); }\nbody button.orbit-ui-date-picker-day:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\nbody button.orbit-ui-date-picker-day.is-past { color: var(--text-muted); }\nbody button.orbit-ui-date-picker-day.is-outside { color: var(--text-faint); }\nbody button.orbit-ui-date-picker-day.is-today { box-shadow: inset 0 0 0 1.5px hsla(var(--interactive-accent-hsl), .75); color: var(--text-accent); font-weight: 600; }\nbody button.orbit-ui-date-picker-day.is-today:focus-visible { box-shadow: inset 0 0 0 1.5px hsla(var(--interactive-accent-hsl), .75), var(--orbit-ui-focus-ring); }\nbody button.orbit-ui-date-picker-day.is-candidate { background: hsla(var(--interactive-accent-hsl), .14); color: var(--text-accent); }\nbody button.orbit-ui-date-picker-day.is-selected { background: var(--interactive-accent); color: var(--text-on-accent); font-weight: 600; box-shadow: none; }\nbody button.orbit-ui-date-picker-day.is-selected:hover { background: var(--interactive-accent-hover); }\nbody button.orbit-ui-date-picker-day.is-selected:focus-visible { box-shadow: 0 0 0 2px var(--background-primary), 0 0 0 4px var(--orbit-ui-focus-color); }\nbody button.orbit-ui-date-picker-day:disabled { opacity: .3; cursor: default; }\n@media (max-width: 540px) {\n  .orbit-ui-date-picker { width: 300px; }\n  .orbit-ui-date-picker-body { flex-direction: column; }\n  .orbit-ui-date-picker-quick { flex: 0 0 auto; border-inline-end: 0; border-bottom: 1px solid var(--orbit-ui-border); }\n}\n@media (prefers-reduced-motion: reduce) {\n  .orbit-ui-date-picker { animation: none; }\n  body button.orbit-ui-date-field { transition: none; }\n}\nbody :is(button.orbit-ui-date-field, .orbit-ui-date-field-icon, .orbit-ui-date-picker, .orbit-ui-date-picker-entry, .orbit-ui-date-picker-preview, .orbit-ui-date-picker-body,\n  .orbit-ui-date-picker-quick, .orbit-ui-date-picker-month, .orbit-ui-date-picker-grid, .orbit-ui-date-picker-row)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/charts.css": (module, exports) => {
+module.exports = "body {\n  --orbit-ui-widget-min: 164px;\n  --orbit-ui-widget-row: 148px;\n  --orbit-ui-widget-gap: 12px;\n  --orbit-ui-widget-pad: 14px;\n  --orbit-ui-widget-tint: 4%;\n  --orbit-ui-widget-bg: color-mix(in srgb, var(--text-normal) var(--orbit-ui-widget-tint), transparent);\n  --orbit-ui-chart-surface: var(--background-primary);\n  --orbit-ui-data-1: #2a78d6; --orbit-ui-data-2: #eb6834; --orbit-ui-data-3: #1baf7a; --orbit-ui-data-4: #eda100;\n  --orbit-ui-data-5: #e87ba4; --orbit-ui-data-6: #008300; --orbit-ui-data-7: #6250d6; --orbit-ui-data-8: #e34948;\n  --orbit-ui-data-accent: var(--interactive-accent);\n  --orbit-ui-data-grid: color-mix(in srgb, var(--text-normal) 9%, transparent);\n  --orbit-ui-data-axis: color-mix(in srgb, var(--text-normal) 22%, transparent);\n  --orbit-ui-data-muted: color-mix(in srgb, var(--text-muted) 45%, transparent);\n  --orbit-ui-data-text: var(--text-muted);\n  --orbit-ui-caption: color-mix(in srgb, var(--text-muted) 62%, var(--text-faint));\n  --orbit-ui-data-link: var(--text-muted);\n  --orbit-ui-heat: var(--interactive-accent);\n  --orbit-ui-good: var(--color-green);\n  --orbit-ui-bad: var(--color-red);\n  --orbit-ui-good-text: color-mix(in srgb, var(--color-green) 60%, var(--text-normal));\n  --orbit-ui-bad-text: color-mix(in srgb, var(--color-red) 80%, var(--text-normal));\n  --orbit-ui-hue-s: 70%; --orbit-ui-hue-l: 42%;\n}\n.theme-dark {\n  --orbit-ui-widget-tint: 5.5%;\n  --orbit-ui-hue-s: 60%; --orbit-ui-hue-l: 52%;\n  --orbit-ui-data-1: #3987e5; --orbit-ui-data-2: #d95926; --orbit-ui-data-3: #199e70; --orbit-ui-data-4: #c98500;\n  --orbit-ui-data-5: #d55181; --orbit-ui-data-6: #008300; --orbit-ui-data-7: #9085e9; --orbit-ui-data-8: #e66767;\n  --orbit-ui-data-grid: color-mix(in srgb, var(--text-normal) 10%, transparent);\n  --orbit-ui-good-text: var(--color-green);\n  --orbit-ui-bad-text: color-mix(in srgb, var(--color-red) 85%, var(--text-normal));\n}\nbody, .orbit-ui-widget, .orbit-ui-chart {\n  --orbit-ui-heat-base: var(--orbit-ui-heat);\n  --orbit-ui-heat-none: color-mix(in srgb, var(--text-normal) 3.5%, transparent);\n  --orbit-ui-heat-0: color-mix(in srgb, var(--text-normal) 8%, transparent);\n  --orbit-ui-heat-1: color-mix(in srgb, var(--orbit-ui-heat-base) 30%, transparent);\n  --orbit-ui-heat-2: color-mix(in srgb, var(--orbit-ui-heat-base) 52%, transparent);\n  --orbit-ui-heat-3: color-mix(in srgb, var(--orbit-ui-heat-base) 76%, transparent);\n  --orbit-ui-heat-4: var(--orbit-ui-heat-base);\n}\n.theme-dark, .theme-dark .orbit-ui-widget, .theme-dark .orbit-ui-chart {\n  --orbit-ui-heat-0: color-mix(in srgb, var(--text-normal) 9%, transparent);\n  --orbit-ui-heat-1: color-mix(in srgb, var(--orbit-ui-heat-base) 32%, transparent);\n  --orbit-ui-heat-2: color-mix(in srgb, var(--orbit-ui-heat-base) 54%, transparent);\n  --orbit-ui-heat-3: color-mix(in srgb, var(--orbit-ui-heat-base) 78%, transparent);\n}\n@supports (color: oklch(from red l c h)) {\n  body { --orbit-ui-data-accent: oklch(from var(--interactive-accent) min(l, .66) c h); }\n  .theme-dark { --orbit-ui-data-accent: oklch(from var(--interactive-accent) max(l, .6) c h); }\n  body, .orbit-ui-widget, .orbit-ui-chart { --orbit-ui-heat-base: oklch(from var(--orbit-ui-heat) min(l, .68) c h); }\n  .theme-dark, .theme-dark .orbit-ui-widget, .theme-dark .orbit-ui-chart { --orbit-ui-heat-base: oklch(from var(--orbit-ui-heat) max(l, .62) c h); }\n}\n\n.orbit-ui-widget-grid, .orbit-ui-chart, .orbit-ui-segbar { --no-tooltip: true; }\n.orbit-ui-widget { --no-tooltip: false; }\n.orbit-ui-widget-grid {\n  --orbit-ui-widget-cols: 4;\n  position: relative; display: grid; grid-template-columns: repeat(var(--orbit-ui-widget-cols), minmax(0, 1fr));\n  grid-auto-rows: var(--orbit-ui-widget-row); grid-auto-flow: row dense; gap: var(--orbit-ui-widget-gap); min-width: 0;\n}\n.orbit-ui-widget {\n  --orbit-ui-chart-surface: color-mix(in srgb, var(--text-normal) var(--orbit-ui-widget-tint), var(--orbit-ui-widget-page, var(--background-primary)));\n  --orbit-ui-thead-bg: var(--orbit-ui-chart-surface);\n  position: relative; display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; min-width: 0; min-height: 0;\n  padding: var(--orbit-ui-widget-pad); border-radius: var(--orbit-ui-radius-xl); background: var(--orbit-ui-widget-bg);\n  color: var(--text-normal); font: 400 13px / 1.4 var(--font-interface); text-align: start;\n}\n.orbit-ui-widget[data-tone] {\n  --orbit-ui-widget-hue: var(--interactive-accent);\n  --orbit-ui-chart-surface: color-mix(in srgb, var(--orbit-ui-widget-hue) 9%, var(--orbit-ui-widget-page, var(--background-primary)));\n  background: color-mix(in srgb, var(--orbit-ui-widget-hue) 9%, transparent);\n}\n.theme-dark .orbit-ui-widget[data-tone] {\n  --orbit-ui-chart-surface: color-mix(in srgb, var(--orbit-ui-widget-hue) 13%, var(--orbit-ui-widget-page, var(--background-primary)));\n  background: color-mix(in srgb, var(--orbit-ui-widget-hue) 13%, transparent);\n}\n.orbit-ui-widget[data-tone=\"blue\"] { --orbit-ui-widget-hue: var(--color-blue); }\n.orbit-ui-widget[data-tone=\"cyan\"] { --orbit-ui-widget-hue: var(--color-cyan); }\n.orbit-ui-widget[data-tone=\"green\"] { --orbit-ui-widget-hue: var(--color-green); }\n.orbit-ui-widget[data-tone=\"yellow\"] { --orbit-ui-widget-hue: var(--color-yellow); }\n.orbit-ui-widget[data-tone=\"orange\"] { --orbit-ui-widget-hue: var(--color-orange); }\n.orbit-ui-widget[data-tone=\"red\"] { --orbit-ui-widget-hue: var(--color-red); }\n.orbit-ui-widget[data-tone=\"purple\"] { --orbit-ui-widget-hue: var(--color-purple); }\n.orbit-ui-widget[data-tone=\"pink\"] { --orbit-ui-widget-hue: var(--color-pink); }\n.orbit-ui-widget-head { display: flex; flex: none; align-items: center; gap: 6px; height: 20px; min-width: 0; color: var(--text-muted); }\n.orbit-ui-widget-head > .orbit-ui-spacer { flex: 1 1 0; min-width: 0; }\n.orbit-ui-widget-icon { display: inline-flex; flex: none; color: var(--text-muted); }\nbody .orbit-ui-widget-icon svg { width: 14px; height: 14px; }\nbody .orbit-ui-widget-title {\n  flex: 0 1 auto; min-width: 0; margin: 0; padding: 0; overflow: hidden; color: var(--text-muted);\n  font: 500 12.5px / 20px var(--font-interface); letter-spacing: 0; text-overflow: ellipsis; text-transform: none; white-space: nowrap;\n}\n.orbit-ui-widget-caption { flex: 0 100000 auto; min-width: 0; overflow: hidden; color: var(--orbit-ui-caption); font: 400 12px / 20px var(--font-interface); text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-widget-caption::before { content: \"\u00b7\"; margin-inline-end: 6px; }\n.orbit-ui-widget-actions { display: inline-flex; flex: none; align-items: center; gap: 2px; margin: -2px -5px -2px 0; opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-widget-actions:empty { display: none; }\n.orbit-ui-widget:is(:hover, :focus-within) .orbit-ui-widget-actions, .orbit-ui-widget-actions:has([aria-expanded=\"true\"]) { opacity: 1; }\n@media (hover: none) { .orbit-ui-widget-actions { opacity: 1; } }\n.orbit-ui-widget-body {\n  position: relative; display: flex; flex: 1 1 auto; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; margin: -3px; padding: 3px;\n  overflow: hidden auto; scrollbar-width: thin; container: orbit-ui-widget / inline-size;\n}\n.orbit-ui-widget-grid > .orbit-ui-widget > .orbit-ui-widget-body { container-type: size; }\n.orbit-ui-widget.is-empty > .orbit-ui-widget-body { display: none; }\n.orbit-ui-widget-empty { display: flex; flex: 1 1 auto; align-items: center; justify-content: center; min-height: 0; padding: 4px; color: var(--text-faint); font-size: 12.5px; line-height: 1.4; text-align: center; }\n.orbit-ui-widget-foot { display: flex; flex: none; align-items: center; gap: 8px; min-width: 0; color: var(--text-muted); font-size: 12px; line-height: 1.35; }\n.orbit-ui-widget-foot:empty { display: none; }\n.orbit-ui-widget-body > :is(.orbit-ui-data-table, .orbit-ui-rows) { margin-inline: -8px; }\n.orbit-ui-widget-body > :is(.orbit-ui-chart.mod-spark, .orbit-ui-meter, .orbit-ui-segbar):not(:first-child):is(:last-child, :has(+ .orbit-ui-legend:last-child)) { margin-top: auto; }\n.orbit-ui-widget .orbit-ui-widget-grip, .orbit-ui-widget .orbit-ui-widget-sizes, .orbit-ui-widget .orbit-ui-widget-remove { display: none; }\n.orbit-ui-widget-grid.is-editing > .orbit-ui-widget { outline: 1px dashed var(--orbit-ui-border-strong); outline-offset: -1px; cursor: grab; -webkit-user-select: none; user-select: none; }\n.orbit-ui-widget-grid.is-editing > .orbit-ui-widget > .orbit-ui-widget-body { pointer-events: none; }\n.orbit-ui-widget-grid.is-editing > .orbit-ui-widget .orbit-ui-widget-grip { display: inline-flex; margin-inline: -5px -2px; cursor: grab; touch-action: none; }\n.orbit-ui-widget-grid.is-editing > .orbit-ui-widget :is(.orbit-ui-widget-icon, .orbit-ui-widget-actions, .orbit-ui-widget-busy) { display: none; }\n.orbit-ui-widget-grid.is-editing > .orbit-ui-widget .orbit-ui-widget-sizes { display: inline-flex; margin: -2px -4px -2px 0; }\nbody .orbit-ui-segmented.orbit-ui-widget-sizes > button { width: auto; min-width: 24px; height: 20px; padding: 0 5px; color: var(--text-faint); }\nbody .orbit-ui-segmented.orbit-ui-widget-sizes > button:hover:not(:disabled) { color: var(--text-muted); }\nbody .orbit-ui-segmented.orbit-ui-widget-sizes > button[aria-checked=\"true\"] { color: var(--text-normal); }\n.orbit-ui-widget-grid.is-editing > .orbit-ui-widget > button.orbit-ui-widget-remove { display: inline-flex; }\nhtml body button.orbit-ui-icon-btn.orbit-ui-widget-remove {\n  position: absolute; z-index: 2; top: -7px; inset-inline-start: -7px; width: 22px; height: 22px; min-width: 22px; border-radius: 50%;\n  background: var(--orbit-ui-pop-bg); box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px var(--orbit-ui-border); color: var(--text-muted); cursor: pointer;\n}\nhtml body button.orbit-ui-icon-btn.orbit-ui-widget-remove:hover:not(:disabled) { background: var(--orbit-ui-pop-bg); color: var(--text-error); box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px rgba(var(--color-red-rgb), .45); }\nhtml body button.orbit-ui-icon-btn.orbit-ui-widget-remove svg { width: 12px; height: 12px; stroke-width: 2.5px; }\n.orbit-ui-widget-grid.is-dragging { cursor: grabbing; }\n.orbit-ui-widget-grid.is-editing > .orbit-ui-widget.is-lifted { z-index: 5; outline-color: transparent; background: var(--orbit-ui-chart-surface); box-shadow: var(--orbit-ui-shadow-pop); cursor: grabbing; }\n.orbit-ui-widget-slot {\n  position: absolute; z-index: 0; top: 0; left: 0; box-sizing: border-box; border: 1.5px dashed hsla(var(--interactive-accent-hsl), .5);\n  border-radius: var(--orbit-ui-radius-xl); background: hsla(var(--interactive-accent-hsl), .06); pointer-events: none;\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n\n.orbit-ui-stat { --orbit-ui-stat-size: 28px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }\n.orbit-ui-stat.mod-s { --orbit-ui-stat-size: 16px; gap: 3px; }\n.orbit-ui-stat.mod-s .orbit-ui-stat-label { font-size: 12px; font-weight: 400; }\n.orbit-ui-stat.mod-s .orbit-ui-stat-value { letter-spacing: -.01em; }\n.orbit-ui-stat.mod-s .orbit-ui-stat-unit { font-size: 12px; }\n.orbit-ui-stat.mod-l { --orbit-ui-stat-size: 40px; }\n.orbit-ui-stat.mod-hero { --orbit-ui-stat-size: 56px; gap: 8px; }\n@container orbit-ui-widget (min-width: 240px) or (min-height: 150px) { .orbit-ui-stat.mod-auto { --orbit-ui-stat-size: 40px; } }\n.orbit-ui-stat-label { min-width: 0; overflow: hidden; color: var(--text-muted); font: 500 12.5px / 1.3 var(--font-interface); text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-stat-figure { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }\n.orbit-ui-stat-number { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; white-space: nowrap; }\n.orbit-ui-stat-value { color: var(--text-normal); font: 600 var(--orbit-ui-stat-size) / 1 var(--font-interface); font-variant-numeric: proportional-nums; letter-spacing: -.025em; }\n.orbit-ui-stat-unit { color: var(--text-muted); font: 500 max(12px, calc(var(--orbit-ui-stat-size) * .42)) / 1 var(--font-interface); }\n.orbit-ui-stat-figure > .orbit-ui-delta { align-self: center; }\n.orbit-ui-stat-caption { min-width: 0; overflow: hidden; color: var(--orbit-ui-caption); font: 400 12px / 1.35 var(--font-interface); text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-delta {\n  display: inline-flex; flex: none; align-items: center; gap: 4px; height: 20px; padding: 0 7px 0 6px; border-radius: 999px;\n  background: var(--orbit-ui-well); color: var(--text-muted); font: 600 11.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums; white-space: nowrap;\n}\n.orbit-ui-delta:not([data-direction]) { padding-inline: 7px; }\n.orbit-ui-delta[data-trend=\"good\"] { background: color-mix(in srgb, var(--orbit-ui-good) 14%, transparent); color: var(--orbit-ui-good-text); }\n.orbit-ui-delta[data-trend=\"bad\"] { background: color-mix(in srgb, var(--orbit-ui-bad) 12%, transparent); color: var(--orbit-ui-bad-text); }\n.orbit-ui-delta-mark { flex: none; }\n\n.orbit-ui-barlist { --orbit-ui-bar: var(--orbit-ui-data-accent); display: flex; flex-direction: column; gap: 4px; min-width: 0; }\n.orbit-ui-barlist-row {\n  --orbit-ui-bar-wash: color-mix(in srgb, var(--orbit-ui-bar) 18%, transparent);\n  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; column-gap: 10px; min-width: 0; height: 24px;\n  color: var(--text-normal); font: 400 12.5px / 1 var(--font-interface);\n}\n.theme-dark .orbit-ui-barlist-row { --orbit-ui-bar-wash: color-mix(in srgb, var(--orbit-ui-bar) 28%, transparent); }\nbody button.orbit-ui-barlist-row { width: 100%; height: 24px; padding: 0; margin: 0; border: 0; border-radius: 4px; background: transparent; box-shadow: none; font: inherit; font-size: 12.5px; text-align: start; cursor: pointer; }\nbody button.orbit-ui-barlist-row:hover { background: transparent; }\nbody button.orbit-ui-barlist-row:hover .orbit-ui-barlist-bar { background: color-mix(in srgb, var(--orbit-ui-bar) 30%, transparent); }\nbody button.orbit-ui-barlist-row:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\n.orbit-ui-barlist-track { position: relative; display: flex; align-items: center; gap: 6px; height: 100%; min-width: 0; padding-inline: 8px; }\n.orbit-ui-barlist-bar { position: absolute; inset-block: 0; inset-inline-start: 0; border-radius: 0 4px 4px 0; background: var(--orbit-ui-bar-wash); transition: background-color var(--orbit-ui-feedback) ease; }\n.orbit-ui-barlist-icon { position: relative; display: inline-flex; flex: none; color: var(--text-muted); }\nbody .orbit-ui-barlist-icon svg { width: 14px; height: 14px; }\n.orbit-ui-barlist-label { position: relative; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-barlist-hint { color: var(--orbit-ui-caption); font-size: 12px; white-space: nowrap; }\n.orbit-ui-barlist-value { grid-column: 3; min-width: 2.4em; color: var(--text-normal); font-weight: 500; font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }\n@container orbit-ui-widget (max-width: 300px) { .orbit-ui-barlist-hint { display: none; } }\nbody button.orbit-ui-barlist-more {\n  align-self: flex-start; height: 24px; padding: 0 8px; margin: 2px 0 0; border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); font: 500 12px / 1 var(--font-interface); cursor: pointer;\n}\nbody button.orbit-ui-barlist-more:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-barlist-more:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\n\n.orbit-ui-segbar { display: flex; gap: 2px; min-width: 0; height: 8px; }\n.orbit-ui-segbar-part {\n  --orbit-ui-part: var(--orbit-ui-data-accent); position: relative; display: flex; flex: 0 1 0; align-items: center; min-width: 2px;\n  border-radius: 2px; background: var(--orbit-ui-part); outline: none; transition: opacity var(--orbit-ui-fast) ease;\n}\n.orbit-ui-segbar-part:first-child { border-start-start-radius: 4px; border-end-start-radius: 4px; }\n.orbit-ui-segbar-part:last-child { border-start-end-radius: 4px; border-end-end-radius: 4px; }\n.orbit-ui-segbar-part::before { content: \"\"; position: absolute; inset: -8px 0; }\n.orbit-ui-segbar:hover > .orbit-ui-segbar-part:not(:hover), .orbit-ui-segbar:has(> :focus-visible) > .orbit-ui-segbar-part:not(:focus-visible) { opacity: .45; }\n.orbit-ui-segbar-part:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 2px; }\n.orbit-ui-segbar.mod-tall { height: 28px; }\n.orbit-ui-segbar.mod-tall > .orbit-ui-segbar-part { border-radius: 4px; }\n.orbit-ui-segbar.mod-tall > .orbit-ui-segbar-part::before { inset: 0; }\n.orbit-ui-segbar-text { padding-inline: 7px; color: #fff; font: 600 11.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums; white-space: nowrap; }\n.orbit-ui-segbar-part.is-light > .orbit-ui-segbar-text { color: #0b0b0b; }\n.orbit-ui-segbar-text[hidden] { display: none; }\n\n.orbit-ui-meter { --orbit-ui-meter: var(--orbit-ui-data-accent); position: relative; height: 8px; min-width: 0; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--orbit-ui-meter) 18%, transparent); }\n.orbit-ui-meter-fill { display: block; height: 100%; border-radius: inherit; background: var(--orbit-ui-meter); }\n\n.orbit-ui-legend { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 2px 12px; min-width: 0; color: var(--text-muted); font: 400 12px / 20px var(--font-interface); }\n.orbit-ui-legend-item { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }\nbody button.orbit-ui-legend-item {\n  height: 20px; padding: 0 4px; margin: 0 -4px; border: 0; border-radius: 4px; background: transparent; box-shadow: none;\n  color: inherit; font: inherit; cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-legend-item:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-legend-item:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\nbody button.orbit-ui-legend-item[aria-pressed=\"false\"] { color: var(--text-faint); }\n.orbit-ui-legend-item[aria-pressed=\"false\"] > .orbit-ui-legend-key { opacity: .35; }\n.orbit-ui-legend-key { --orbit-ui-key: var(--orbit-ui-data-accent); flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--orbit-ui-key); }\n.orbit-ui-legend-key[data-shape=\"line\"] { width: 12px; height: 3px; border-radius: 2px; }\n.orbit-ui-legend-key[data-shape=\"dash\"] { width: 12px; height: 3px; border-radius: 0; background: linear-gradient(90deg, var(--orbit-ui-key) 0 4px, transparent 4px 8px, var(--orbit-ui-key) 8px); }\n.orbit-ui-legend-key[data-shape=\"dot\"] { border-radius: 50%; }\n.orbit-ui-legend-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-legend-icon svg { width: 14px; height: 14px; }\n.orbit-ui-legend-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-legend-value { color: var(--text-normal); font-weight: 500; font-variant-numeric: tabular-nums; }\n\n.orbit-ui-chart-tip {\n  position: fixed; z-index: var(--layer-tooltip, 70); top: 0; left: 0; display: flex; flex-direction: column; gap: 3px; box-sizing: border-box;\n  min-width: 112px; max-width: min(300px, calc(100vw - 16px)); padding: 8px 10px; border: 1px solid var(--orbit-ui-border); border-radius: 8px;\n  background: var(--orbit-ui-pop-bg); box-shadow: var(--orbit-ui-shadow-pop); color: var(--text-normal); font: 400 12px / 1.35 var(--font-interface); pointer-events: none;\n}\n.orbit-ui-chart-tip-title { margin-bottom: 3px; overflow: hidden; color: var(--text-normal); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-chart-tip-row { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; align-items: center; column-gap: 8px; min-height: 18px; }\n.orbit-ui-chart-tip-key { --orbit-ui-key: var(--text-muted); width: 10px; height: 3px; border-radius: 2px; background: var(--orbit-ui-key); }\n.orbit-ui-chart-tip-key[data-shape=\"square\"] { width: 8px; height: 8px; border-radius: 2px; }\n.orbit-ui-chart-tip-key[data-shape=\"dot\"] { width: 8px; height: 8px; border-radius: 50%; }\n.orbit-ui-chart-tip-key[data-shape=\"dash\"] { border-radius: 0; background: linear-gradient(90deg, var(--orbit-ui-key) 0 4px, transparent 4px 6px, var(--orbit-ui-key) 6px); }\n.orbit-ui-chart-tip-key.is-empty { visibility: hidden; }\n.orbit-ui-chart-tip-label { min-width: 0; overflow: hidden; color: var(--text-muted); text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-chart-tip-value { color: var(--text-normal); font-weight: 600; font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }\n.orbit-ui-chart-tip-row.is-total { margin-top: 2px; padding-top: 4px; border-top: var(--orbit-ui-hairline); }\n.orbit-ui-chart-tip:not(:has(.orbit-ui-chart-tip-key:not(.is-empty))) .orbit-ui-chart-tip-row { grid-template-columns: minmax(0, 1fr) auto; }\n.orbit-ui-chart-tip:not(:has(.orbit-ui-chart-tip-key:not(.is-empty))) .orbit-ui-chart-tip-key { display: none; }\n\n.orbit-ui-data-table { min-width: 0; }\n.orbit-ui-data-table.mod-static > .orbit-ui-thead { position: static; }\n.orbit-ui-data-table > .orbit-ui-row { font-size: 12.5px; }\n.orbit-ui-data-table .orbit-ui-cell.mod-num { color: var(--text-normal); font-size: 12.5px; }\n.orbit-ui-data-table .orbit-ui-cell.is-zero { color: var(--text-faint); }\n.orbit-ui-th-cell { display: flex; justify-content: flex-start; min-width: 0; }\n.orbit-ui-th-cell.mod-num { justify-content: flex-end; }\n.orbit-ui-th-cell:is([aria-sort=\"ascending\"], [aria-sort=\"descending\"]) > .orbit-ui-th { color: var(--text-normal); }\n.orbit-ui-th-cell:is([aria-sort=\"ascending\"], [aria-sort=\"descending\"]) > .orbit-ui-th::after {\n  content: \"\"; flex: none; box-sizing: border-box; width: 6px; height: 6px; margin: 0 2px;\n  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1.5px) rotate(45deg);\n}\n.orbit-ui-th-cell[aria-sort=\"ascending\"] > .orbit-ui-th::after { transform: translateY(1.5px) rotate(-135deg); }\n.orbit-ui-th-cell > .orbit-ui-th { justify-content: flex-start; max-width: calc(100% + 8px); }\n.orbit-ui-th-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }\n\n.orbit-ui-chart {\n  position: relative; display: flex; flex: 1 1 auto; flex-direction: column; gap: 8px; box-sizing: border-box; width: 100%; min-width: 0; min-height: 0;\n  color: var(--orbit-ui-data-text); font: 400 11px / 1 var(--font-interface); outline: none;\n}\n.orbit-ui-chart.has-height { flex: none; }\n.orbit-ui-chart:focus-visible { border-radius: var(--orbit-ui-radius-s); box-shadow: 0 0 0 2px var(--orbit-ui-focus-color); }\n.orbit-ui-chart-plot { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; }\n.orbit-ui-chart-svg { position: absolute; inset: 0; display: block; overflow: visible; }\n.orbit-ui-chart-svg.mod-static { position: static; }\n.orbit-ui-chart-rule { stroke: var(--orbit-ui-data-grid); stroke-width: 1px; shape-rendering: crispEdges; }\n.orbit-ui-chart-base { stroke: var(--orbit-ui-data-axis); stroke-width: 1px; shape-rendering: crispEdges; }\n.orbit-ui-chart-tick { fill: var(--orbit-ui-data-text); font-size: 11px; font-variant-numeric: tabular-nums; }\n.orbit-ui-chart-line { fill: none; stroke-width: 2px; stroke-linecap: round; stroke-linejoin: round; }\n.orbit-ui-chart-line.is-dashed { stroke-dasharray: 4 4; }\n.orbit-ui-chart-area { stroke: none; }\n.orbit-ui-chart-dot { stroke: var(--orbit-ui-chart-surface); stroke-width: 4px; paint-order: stroke; }\n.orbit-ui-chart-dot.mod-spark { r: 3.5px; }\n.orbit-ui-chart-end { fill: var(--orbit-ui-data-text); font-size: 11.5px; }\n.orbit-ui-chart-leader { fill: none; stroke: var(--orbit-ui-data-axis); stroke-width: 1px; }\n.orbit-ui-chart-selected { stroke: var(--orbit-ui-data-accent); stroke-width: 1px; shape-rendering: crispEdges; }\n.orbit-ui-chart-crosshair { stroke: var(--orbit-ui-data-axis); stroke-width: 1px; shape-rendering: crispEdges; }\n.orbit-ui-chart-band { fill: var(--orbit-ui-hover); }\n.orbit-ui-chart-band.is-selected { visibility: visible; fill: var(--orbit-ui-accent-soft); }\n.orbit-ui-chart-hit { fill: transparent; pointer-events: all; }\n:is(.orbit-ui-chart-crosshair, .orbit-ui-chart-dot.is-hover, .orbit-ui-chart-band, .orbit-ui-heat-ring, .orbit-ui-punch-ring):not(.is-shown, .is-selected) { visibility: hidden; }\n.orbit-ui-chart-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-faint); font-size: 12.5px; }\n.orbit-ui-chart > .orbit-ui-legend { margin-top: -2px; }\n.orbit-ui-heat-cell { fill: var(--orbit-ui-heat-0); }\n.orbit-ui-heat-cell[data-level=\"none\"] { fill: var(--orbit-ui-heat-none); }\n.orbit-ui-heat-cell[data-level=\"1\"] { fill: var(--orbit-ui-heat-1); }\n.orbit-ui-heat-cell[data-level=\"2\"] { fill: var(--orbit-ui-heat-2); }\n.orbit-ui-heat-cell[data-level=\"3\"] { fill: var(--orbit-ui-heat-3); }\n.orbit-ui-heat-cell[data-level=\"4\"] { fill: var(--orbit-ui-heat-4); }\n.orbit-ui-heat-ring { fill: none; stroke: var(--text-normal); stroke-opacity: .6; stroke-width: 1.5px; }\n.orbit-ui-heat-ring.is-selected { stroke: var(--orbit-ui-data-accent); stroke-opacity: 1; stroke-width: 2px; }\n.orbit-ui-chart-tick.mod-heat { font-size: 10.5px; }\n.orbit-ui-chart.mod-heatmap > .orbit-ui-chart-plot { display: flex; flex-direction: column; justify-content: safe center; }\n.orbit-ui-heat-foot { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 3px; max-width: 100%; margin-top: 6px; color: var(--text-faint); font: 400 11px / 1 var(--font-interface); }\n.orbit-ui-heat-word { padding-inline: 4px; }\n.orbit-ui-heat-swatch { width: var(--orbit-ui-heat-cell, 10px); height: var(--orbit-ui-heat-cell, 10px); border-radius: 2px; background: var(--orbit-ui-heat-0); }\n.orbit-ui-heat-swatch[data-level=\"1\"] { background: var(--orbit-ui-heat-1); }\n.orbit-ui-heat-swatch[data-level=\"2\"] { background: var(--orbit-ui-heat-2); }\n.orbit-ui-heat-swatch[data-level=\"3\"] { background: var(--orbit-ui-heat-3); }\n.orbit-ui-heat-swatch[data-level=\"4\"] { background: var(--orbit-ui-heat-4); }\n.orbit-ui-punch-dots { --orbit-ui-punch: var(--orbit-ui-data-accent); }\n.orbit-ui-punch-dot { fill: var(--orbit-ui-punch); }\n.orbit-ui-punch-dot.is-empty { fill: var(--orbit-ui-data-axis); }\n.orbit-ui-punch-ring { fill: none; stroke: var(--text-normal); stroke-opacity: .55; stroke-width: 1.5px; }\n.orbit-ui-net-link { fill: none; stroke: var(--orbit-ui-data-link); stroke-linecap: round; opacity: var(--orbit-ui-net-alpha, .3); transition: opacity var(--orbit-ui-fast) ease, stroke var(--orbit-ui-fast) ease; }\n.orbit-ui-chart-svg.is-picked .orbit-ui-net-link.is-picked-on { stroke: var(--orbit-ui-net-pick); opacity: .75; }\n.orbit-ui-chart-svg.is-focus .orbit-ui-net-link { opacity: .07; }\n.orbit-ui-chart-svg.is-focus .orbit-ui-net-link.is-focus-on { stroke: var(--orbit-ui-net-focus); opacity: .85; }\n.orbit-ui-net-hit { fill: none; stroke: transparent; stroke-width: 12px; pointer-events: stroke; }\n.orbit-ui-net-node { cursor: pointer; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-net-dot { stroke: var(--orbit-ui-chart-surface); stroke-width: 4px; paint-order: stroke; }\n.orbit-ui-net-target { fill: transparent; }\n.orbit-ui-net-label { fill: var(--text-normal); font-size: 11.5px; font-weight: 500; }\n.orbit-ui-net-selected { fill: none; stroke: var(--orbit-ui-data-accent); stroke-width: 2px; }\n.orbit-ui-chart-svg.is-focus .orbit-ui-net-node:not(.is-focus-near), .orbit-ui-net-icons.is-focus > .orbit-ui-net-icon:not(.is-focus-near) { opacity: .3; }\n.orbit-ui-net-icons { position: absolute; inset: 0; pointer-events: none; }\n.orbit-ui-net-icon { position: absolute; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 50%; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-net-icon > * { flex: none; max-width: 100%; max-height: 100%; }\n.orbit-ui-cloud { --orbit-ui-cloud: var(--orbit-ui-data-accent); position: absolute; inset: 0; }\n.orbit-ui-cloud-word {\n  position: absolute; display: flex; align-items: center; justify-content: center; box-sizing: border-box; border-radius: 4px;\n  font-family: var(--font-interface); line-height: 1; letter-spacing: -.01em; white-space: nowrap; transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-cloud-word { padding: 0; margin: 0; border: 0; background: transparent; box-shadow: none; cursor: pointer; }\n.orbit-ui-cloud-word.is-tier-1 { color: var(--orbit-ui-cloud); }\n@supports (color: oklch(from red l c h)) {\n  .orbit-ui-cloud-word.is-tier-1 { color: oklch(from var(--orbit-ui-cloud) min(l, .6) c h); }\n  .theme-dark .orbit-ui-cloud-word.is-tier-1 { color: oklch(from var(--orbit-ui-cloud) max(l, .72) c h); }\n}\n.orbit-ui-cloud-word.is-tier-2 { color: color-mix(in oklab, var(--orbit-ui-cloud) 60%, var(--text-normal)); }\n.orbit-ui-cloud-word.is-tier-3 { color: color-mix(in oklab, var(--orbit-ui-cloud) 32%, var(--text-muted)); }\nbody .orbit-ui-cloud-word:hover { background: var(--orbit-ui-hover); }\nbody button.orbit-ui-cloud-word:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n\n@media (prefers-reduced-motion: reduce) {\n  .orbit-ui-widget-actions, .orbit-ui-widget-slot, .orbit-ui-barlist-bar, .orbit-ui-segbar-part, body button.orbit-ui-legend-item,\n  .orbit-ui-net-link, .orbit-ui-net-node, .orbit-ui-net-icon, .orbit-ui-cloud-word { transition: none; }\n}\nbody :is(.orbit-ui-widget-grid, .orbit-ui-widget, .orbit-ui-widget-head, .orbit-ui-widget-icon, .orbit-ui-widget-caption, .orbit-ui-widget-actions,\n  .orbit-ui-widget-body, .orbit-ui-widget-empty, .orbit-ui-widget-foot, .orbit-ui-widget-grid.is-editing > .orbit-ui-widget .orbit-ui-widget-grip,\n  .orbit-ui-widget-grid.is-editing > .orbit-ui-widget .orbit-ui-widget-sizes, .orbit-ui-widget-grid.is-editing > .orbit-ui-widget > button.orbit-ui-widget-remove,\n  .orbit-ui-stat, .orbit-ui-stat-label, .orbit-ui-stat-figure, .orbit-ui-stat-number, .orbit-ui-stat-unit, .orbit-ui-stat-caption, .orbit-ui-delta,\n  .orbit-ui-barlist, .orbit-ui-barlist-row, .orbit-ui-barlist-track, .orbit-ui-barlist-icon, .orbit-ui-segbar, .orbit-ui-segbar-part, .orbit-ui-meter,\n  .orbit-ui-meter-fill, .orbit-ui-legend, .orbit-ui-legend-item, .orbit-ui-legend-icon, .orbit-ui-chart-tip, .orbit-ui-chart-tip-row, .orbit-ui-th-cell,\n  .orbit-ui-chart, .orbit-ui-chart-svg, .orbit-ui-chart-empty, .orbit-ui-chart.mod-heatmap > .orbit-ui-chart-plot, .orbit-ui-heat-foot, .orbit-ui-net-icon,\n  .orbit-ui-cloud-word)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/structures.css": (module, exports) => {
+module.exports = ".orbit-ui-card-lead { display: inline-flex; flex: none; align-items: center; min-height: 20px; }\n.orbit-ui-card.mod-compact { padding: calc(var(--orbit-ui-space-4) - 1px); }\n.orbit-ui-card.mod-compact > .orbit-ui-card-header { gap: var(--orbit-ui-space-4); }\n.orbit-ui-card.mod-compact .orbit-ui-card-title { font-size: var(--orbit-ui-text-m); }\n.orbit-ui-card.mod-compact > .orbit-ui-card-body { margin-top: var(--orbit-ui-space-2); }\n.orbit-ui-card.is-toned[data-tone=\"accent\"] { --orbit-ui-card-bar: var(--interactive-accent); }\n.orbit-ui-card.is-toned[data-tone=\"gray\"] { --orbit-ui-card-bar: var(--text-faint); }\n.orbit-ui-card.is-toned[data-tone=\"blue\"] { --orbit-ui-card-bar: rgb(var(--color-blue-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"cyan\"] { --orbit-ui-card-bar: rgb(var(--color-cyan-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"green\"] { --orbit-ui-card-bar: rgb(var(--color-green-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"yellow\"] { --orbit-ui-card-bar: rgb(var(--color-yellow-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"orange\"] { --orbit-ui-card-bar: rgb(var(--color-orange-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"red\"] { --orbit-ui-card-bar: rgb(var(--color-red-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"purple\"] { --orbit-ui-card-bar: rgb(var(--color-purple-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"pink\"] { --orbit-ui-card-bar: rgb(var(--color-pink-rgb)); }\n.orbit-ui-card.is-toned[data-tone]::before {\n  content: \"\"; position: absolute; inset-block: var(--orbit-ui-space-5); inset-inline-start: -1px; width: 3px;\n  border-radius: 0 3px 3px 0; background-color: var(--orbit-ui-card-bar);\n}\n.orbit-ui-card.is-action { cursor: pointer; }\n.orbit-ui-card.is-action:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\n\n.modal.orbit-ui-modal .orbit-ui-dialog-title {\n  margin: 0; color: var(--text-normal); font: var(--orbit-ui-weight-title) var(--orbit-ui-text-2xl) / 1.3 var(--font-interface);\n  letter-spacing: -.01em; overflow-wrap: anywhere;\n}\n.modal.orbit-ui-modal.mod-narrow .orbit-ui-dialog-title { font-size: var(--orbit-ui-text-xl); }\n.modal.orbit-ui-modal .orbit-ui-dialog-lead { margin: 0; color: var(--text-muted); font-size: var(--orbit-ui-text-m); line-height: 1.5; }\n.orbit-ui-dialog-body { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-dialog-status { margin-top: var(--orbit-ui-space-7); }\n.orbit-ui-dialog-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-4); min-width: 0; }\n\n.orbit-ui-props > [hidden] { display: none; }\n.orbit-ui-field > .orbit-ui-field-help.is-error { color: var(--text-error); }\n.orbit-ui-field [aria-invalid=\"true\"]:not(:focus) { border-color: rgba(var(--color-red-rgb), .6); }\n.orbit-ui-form-grid.mod-columns { grid-template-columns: repeat(var(--orbit-ui-form-columns), minmax(0, 1fr)); }\n\n.orbit-ui-section-note {\n  min-width: 0; overflow: hidden; color: var(--text-muted); font: 400 var(--orbit-ui-meta-size) / 1.3 var(--font-interface);\n  text-overflow: ellipsis; white-space: nowrap;\n}\n.orbit-ui-section-body { min-width: 0; }\ndetails.orbit-ui-section.is-unfolding[open] > .orbit-ui-section-body { animation: orbit-ui-unfold var(--orbit-ui-fast) var(--orbit-ui-ease); }\n@keyframes orbit-ui-unfold { from { opacity: 0; transform: translateY(-4px); } }\n\n.orbit-ui-meta > .has-sep::after { content: \"\\2060\u00b7\"; margin-inline-start: var(--orbit-ui-space-4); color: var(--text-faint); font-style: normal; font-weight: 400; }\n.orbit-ui-meta > .has-sep.is-box { position: relative; margin-inline-end: calc(var(--orbit-ui-space-4) + var(--orbit-ui-meta-size) * .3); }\n.orbit-ui-meta > .has-sep.is-box::after {\n  position: absolute; top: 50%; inset-inline-start: 100%; transform: translateY(-50%);\n  font: 400 var(--orbit-ui-meta-size) / 1 var(--font-interface); letter-spacing: normal;\n}\n\n.orbit-ui-clamped { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }\n.orbit-ui-clamped > .orbit-ui-clamp { align-self: stretch; min-width: 0; }\n.orbit-ui-clamp.mod-lines { --orbit-ui-clamp-height: calc(var(--orbit-ui-clamp-lines) * 1lh); }\n.orbit-ui-clamp-ruler {\n  position: absolute; top: 0; inset-inline-start: 0; width: 0; height: var(--orbit-ui-clamp-height, 13.5em);\n  visibility: hidden; pointer-events: none;\n}\n\n.orbit-ui-list-wrap { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-list-wrap > .orbit-ui-list-empty { padding-inline: 0; }\n.orbit-ui-list-error { margin: var(--orbit-ui-space-2) 0 0; color: var(--text-error); font-size: var(--orbit-ui-text-s); line-height: 1.4; }\n.orbit-ui-list-trail { display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-1); }\n.orbit-ui-list .orbit-ui-list-grip:not(.is-placeholder) { touch-action: none; }\n.orbit-ui-list.is-sorting { cursor: grabbing; -webkit-user-select: none; user-select: none; }\n.orbit-ui-list > .orbit-ui-list-row.is-lifted {\n  position: relative; z-index: var(--orbit-ui-z-float); background-color: var(--orbit-ui-surface); box-shadow: var(--orbit-ui-elevation-2);\n  cursor: grabbing; will-change: transform;\n}\n.orbit-ui-list > .orbit-ui-drop-line { top: 0; will-change: transform; }\n.orbit-ui-list > .orbit-ui-drop-line[hidden] { display: none; }\n\n.orbit-ui-pane-bar { display: flex; flex: none; align-items: center; gap: var(--orbit-ui-space-2); min-width: 0; }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header {\n  flex: 1 1 auto; justify-content: flex-start; width: auto; height: auto; min-width: 0; margin: 0;\n  padding: var(--orbit-ui-space-2) var(--orbit-ui-space-4) var(--orbit-ui-space-2) 0; border: 0; border-radius: var(--orbit-ui-radius-s);\n  background-color: transparent; box-shadow: none; color: var(--text-muted); font: 600 var(--orbit-ui-text-s) / 1.3 var(--font-interface);\n  letter-spacing: .02em; text-align: start; cursor: pointer; transition: color var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header:hover { background-color: transparent; color: var(--text-normal); }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; box-shadow: none; }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header[aria-disabled=\"true\"] { cursor: default; opacity: .55; }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header[aria-disabled=\"true\"]:hover { color: var(--text-muted); }\n.orbit-ui-pane-header > .orbit-ui-pane-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-pane-actions { display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-1); }\n.orbit-ui-pane-actions:empty { display: none; }\n.orbit-ui-panes > .orbit-ui-pane-divider:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; }\n\n.orbit-ui-split { display: flex; min-width: 0; min-height: 0; height: 100%; }\n.orbit-ui-split-list { flex: none; width: var(--orbit-ui-split-width, 320px); min-width: 0; min-height: 0; overflow: auto; }\n.orbit-ui-split-detail { flex: 1 1 0; min-width: 0; min-height: 0; overflow: auto; }\n.orbit-ui-split-divider {\n  position: relative; z-index: var(--orbit-ui-z-sticky); flex: none; width: 9px; margin-inline: -4px; cursor: col-resize; touch-action: none;\n}\n.orbit-ui-split-divider::after {\n  content: \"\"; position: absolute; inset-block: 0; inset-inline-start: 4px; width: 1px; background-color: var(--orbit-ui-border);\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-split-divider:hover::after, .orbit-ui-split-divider.is-dragging::after { background-color: var(--interactive-accent); }\n.orbit-ui-split-divider:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; }\n.orbit-ui-split.is-resizing { cursor: col-resize; -webkit-user-select: none; user-select: none; }\n.orbit-ui-split.is-resizing > :is(.orbit-ui-split-list, .orbit-ui-split-detail) { pointer-events: none; }\n.orbit-ui-split:not([data-mode=\"split\"]) > .orbit-ui-split-divider { display: none; }\n.orbit-ui-split[data-mode=\"list\"] > .orbit-ui-split-detail, .orbit-ui-split[data-mode=\"detail\"] > .orbit-ui-split-list { display: none; }\n.orbit-ui-split:is([data-mode=\"list\"], [data-mode=\"detail\"]) > :is(.orbit-ui-split-list, .orbit-ui-split-detail) { flex: 1 1 0; width: auto; }\n.orbit-ui-split.is-switching:is([data-mode=\"list\"], [data-mode=\"detail\"]) > :is(.orbit-ui-split-list, .orbit-ui-split-detail) {\n  animation: orbit-ui-crossfade var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n@keyframes orbit-ui-crossfade { from { opacity: 0; } }\n\n:is(.orbit-ui-card-lead, .orbit-ui-dialog-body, .orbit-ui-dialog-actions, .orbit-ui-clamped, .orbit-ui-list-wrap, .orbit-ui-list-trail,\n  .orbit-ui-pane-bar, .orbit-ui-pane-actions, .orbit-ui-split)[hidden] { display: none; }\n\n@media (prefers-reduced-motion: reduce) {\n  details.orbit-ui-section.is-unfolding[open] > .orbit-ui-section-body,\n  .orbit-ui-split.is-switching:is([data-mode=\"list\"], [data-mode=\"detail\"]) > :is(.orbit-ui-split-list, .orbit-ui-split-detail) { animation: none; }\n  body .orbit-ui-pane-bar > button.orbit-ui-pane-header, .orbit-ui-split-divider::after { transition: none; }\n}\n";
+},
+"orbit-core/styles/collab-people.css": (module, exports) => {
+module.exports = ".orbit-person {\n  --orbit-person-hue: 215;\n  display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;\n  width: 26px; height: 26px; min-width: 26px; padding: 0; border-radius: 50%;\n  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 30%);\n  background: hsl(var(--orbit-person-hue) 55% 90%); color: hsl(var(--orbit-person-hue) 65% 24%);\n  box-shadow: none; font: 600 10px / 1 var(--font-interface); letter-spacing: .02em;\n  vertical-align: middle; user-select: none; text-decoration: none;\n}\n.theme-dark .orbit-person { background: hsl(var(--orbit-person-hue) 28% 26%); color: hsl(var(--orbit-person-hue) 65% 86%); }\nbutton.orbit-person { cursor: pointer; }\nbody button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px var(--background-modifier-border-hover); }\n.orbit-person:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 3px; }\n.orbit-person.is-selected { outline: 2px solid var(--interactive-accent); outline-offset: 3px; }\n.orbit-author-control { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline: 4px; }\n.orbit-author-chip { position: relative; display: inline-flex; align-items: center; }\n.orbit-author-remove {\n  position: absolute; top: -5px; right: -5px; display: inline-flex; align-items: center; justify-content: center;\n  width: 14px; height: 14px; min-width: 0; padding: 0; border-radius: 50%; border: 1px solid var(--background-modifier-border);\n  background: var(--background-primary); color: var(--text-muted); box-shadow: none; font: 600 10px / 1 var(--font-interface);\n  cursor: pointer; opacity: 0; transition: opacity var(--orbit-ui-fast) ease;\n}\n.orbit-author-chip:hover .orbit-author-remove, .orbit-author-remove:focus-visible { opacity: 1; }\n.orbit-author-remove:hover { color: var(--text-error); border-color: var(--text-error); }\n.is-mobile .orbit-author-remove, .orbit-author-remove:focus { opacity: 1; }\n@media (hover: none) { .orbit-author-remove { opacity: 1; } }\n@media (prefers-reduced-motion: reduce) { .orbit-author-remove { transition: none; } }\n.orbit-author-control[hidden] { display: none !important; }\n.orbit-property-person .metadata-property-value > :not(.orbit-author-control) { display: none !important; }\n.orbit-property-person .metadata-property-value { min-height: 30px; }\n.orbit-mention .orbit-person-mention,\n.cm-content .orbit-mention-live {\n  display: inline; width: auto; height: auto; min-width: 0; padding: 0 6px;\n  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 35%);\n  border-radius: 999px; vertical-align: baseline; line-height: inherit;\n  background: hsl(var(--orbit-person-hue) 60% 92%);\n  color: hsl(var(--orbit-person-hue) 65% 26%);\n  font: inherit; font-weight: 500; letter-spacing: normal;\n  white-space: normal; overflow-wrap: anywhere; box-decoration-break: clone; -webkit-box-decoration-break: clone;\n}\n.theme-dark .orbit-mention .orbit-person-mention,\n.theme-dark .cm-content .orbit-mention-live {\n  background: hsl(var(--orbit-person-hue) 30% 26%);\n  color: hsl(var(--orbit-person-hue) 70% 84%);\n}\n.orbit-mention .orbit-person-mention { user-select: text; }\n.cm-content .orbit-mention-pill { cursor: pointer; user-select: none; }\n.orbit-mention .orbit-person-mention:hover,\n.cm-content .orbit-mention-pill:hover { border-color: hsl(var(--orbit-person-hue) 55% 50% / 70%); filter: none; box-shadow: none; }\n.orbit-person-cjk { font-size: 12px; letter-spacing: 0; }\n.orbit-person:where(.orbit-person-large) { width: 40px; height: 40px; min-width: 40px; font-size: 15px; }\nbody .orbit-member-option { display: flex; align-items: center; gap: 10px; padding: 8px; }\n.orbit-member-option small { color: var(--text-muted); }\n\nbody .orbit-mention .orbit-person-mention.orbit-mention-all,\nbody .cm-content .orbit-mention-live.orbit-mention-all,\nbody .orbit-person.orbit-mention-all-avatar {\n  border-color: hsla(var(--interactive-accent-hsl), .45);\n  background: hsla(var(--interactive-accent-hsl), .15);\n  color: var(--text-accent);\n}\nbody .orbit-mention .orbit-person-mention.orbit-mention-all:hover,\nbody .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var(--interactive-accent); }\nbody .orbit-mention-all-avatar svg { width: 14px; height: 14px; }\nbody .orbit-ui-entry-lead > .orbit-person { width: var(--orbit-ui-avatar-l, 24px); height: var(--orbit-ui-avatar-l, 24px); min-width: var(--orbit-ui-avatar-l, 24px); font-size: calc(var(--orbit-ui-avatar-l, 24px) * .4); }\nbody .orbit-ui-entry-lead > .orbit-person.orbit-person-cjk { font-size: calc(var(--orbit-ui-avatar-l, 24px) * .44); }\nbody .orbit-ui-composer-lead > .orbit-person { width: var(--orbit-ui-avatar-m, 20px); height: var(--orbit-ui-avatar-m, 20px); min-width: var(--orbit-ui-avatar-m, 20px); font-size: calc(var(--orbit-ui-avatar-m, 20px) * .4); }\nbody .orbit-ui-composer-lead > .orbit-person.orbit-person-cjk { font-size: calc(var(--orbit-ui-avatar-m, 20px) * .475); }\nbody :is(.orbit-person, .orbit-author-chip, .orbit-author-remove, .orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live, .orbit-member-option)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/controls.css": (module, exports) => {
+module.exports = "body :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon) { --orbit-ui-tone: var(--mono-rgb-100, 120, 120, 120); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"blue\"] { --orbit-ui-tone: var(--color-blue-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"cyan\"] { --orbit-ui-tone: var(--color-cyan-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"green\"] { --orbit-ui-tone: var(--color-green-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"yellow\"] { --orbit-ui-tone: var(--color-yellow-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"orange\"] { --orbit-ui-tone: var(--color-orange-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"red\"] { --orbit-ui-tone: var(--color-red-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"purple\"] { --orbit-ui-tone: var(--color-purple-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"pink\"] { --orbit-ui-tone: var(--color-pink-rgb); }\n\nbody .orbit-ui-chip {\n  --orbit-ui-chip-ink: color-mix(in srgb, rgb(var(--orbit-ui-tone)) 55%, var(--text-normal));\n  --orbit-ui-chip-edge: rgba(var(--orbit-ui-tone), .35);\n  display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-2); box-sizing: border-box;\n  min-width: 0; max-width: 100%; height: 20px; padding: 0 var(--orbit-ui-space-4); border-radius: var(--orbit-ui-radius-pill);\n  background: rgba(var(--orbit-ui-tone), .12); color: var(--orbit-ui-chip-ink);\n  font: var(--orbit-ui-weight-strong) var(--orbit-ui-text-xs) / 1 var(--font-interface); white-space: nowrap; vertical-align: middle;\n}\nbody .orbit-ui-chip:is([data-tone=\"gray\"], :not([data-tone])) { background: var(--orbit-ui-hover); color: var(--text-muted); }\nbody .orbit-ui-chip[data-tone=\"accent\"] {\n  --orbit-ui-chip-ink: var(--text-accent); --orbit-ui-chip-edge: hsla(var(--interactive-accent-hsl), .35);\n  background: hsla(var(--interactive-accent-hsl), .14); color: var(--orbit-ui-chip-ink);\n}\nbody .orbit-ui-chip[data-tone=\"hex\"] { --orbit-ui-chip-edge: color-mix(in srgb, var(--orbit-ui-chip-ink) 22%, transparent); box-shadow: inset 0 0 0 1px var(--orbit-ui-chip-edge); }\nbody .orbit-ui-chip.mod-outline[data-tone] { background: transparent; box-shadow: inset 0 0 0 1px var(--orbit-ui-chip-edge); }\nbody .orbit-ui-chip.mod-small { height: 18px; padding: 0 var(--orbit-ui-space-3); font-size: 11px; font-weight: var(--orbit-ui-weight-medium); }\nbody .orbit-ui-chip-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-chip .orbit-ui-chip-icon > svg { width: var(--orbit-ui-icon-xs); height: var(--orbit-ui-icon-xs); }\nbody .orbit-ui-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }\n@supports (color: oklch(from red l c h)) {\n  body .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) min(l, .47) c h); }\n  body.theme-dark .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) max(l, .78) c h); }\n  body .orbit-ui-chip[data-tone=\"accent\"] { --orbit-ui-chip-ink: oklch(from hsl(var(--interactive-accent-hsl)) min(l, .47) c h); }\n  body.theme-dark .orbit-ui-chip[data-tone=\"accent\"] { --orbit-ui-chip-ink: oklch(from hsl(var(--interactive-accent-hsl)) max(l, .78) c h); }\n}\n\nbody .orbit-ui-dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: rgb(var(--orbit-ui-tone)); }\nbody .orbit-ui-dot:is([data-tone=\"accent\"], :not([data-tone])) { background: var(--interactive-accent); }\nbody .orbit-ui-dot[data-tone=\"gray\"] { background: var(--text-faint); }\n\nbody .orbit-ui-kind {\n  display: inline-flex; flex: none; align-items: center; justify-content: center;\n  width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); color: rgb(var(--orbit-ui-tone));\n}\nbody .orbit-ui-kind > svg { width: 15px; height: 15px; }\nbody .orbit-ui-kind[data-tone=\"gray\"] { color: var(--text-muted); }\nbody .orbit-ui-kind[data-tone=\"accent\"] { color: var(--interactive-accent); }\nbody .orbit-ui-kind[data-tone=\"red\"] { color: var(--text-error); }\nbody .orbit-ui-rows.mod-compact .orbit-ui-kind { width: var(--orbit-ui-icon-s); height: var(--orbit-ui-icon-s); }\nbody .orbit-ui-rows.mod-compact .orbit-ui-kind > svg { width: 13px; height: 13px; }\n\nbody button.orbit-ui-btn.orbit-ui-menu-button { justify-content: flex-start; max-width: 100%; }\nbody button.orbit-ui-btn.orbit-ui-menu-button.is-placeholder > .orbit-ui-btn-label { color: var(--text-faint); }\nhtml body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button { color: var(--text-normal); font-weight: var(--orbit-ui-weight-medium); }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button > svg.orbit-ui-btn-trail { opacity: 0; transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease), opacity var(--orbit-ui-feedback) ease; }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button:is(:hover, :focus-visible, [aria-expanded=\"true\"]):not(:disabled) > svg.orbit-ui-btn-trail { opacity: 1; }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button:disabled { opacity: 1; color: var(--text-normal); cursor: default; }\nbody .orbit-ui-menu-button-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; color: var(--text-muted); }\nbody .orbit-ui-menu-button-icon > svg { width: var(--orbit-ui-icon-s); height: var(--orbit-ui-icon-s); }\nbody :is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon)[data-tone]:not([data-tone=\"gray\"]) { color: rgb(var(--orbit-ui-tone)); }\nbody :is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon)[data-tone=\"accent\"] { color: var(--interactive-accent); }\n\nbody .orbit-ui-menu { --no-tooltip: true; gap: var(--orbit-ui-space-1); min-width: max(180px, var(--orbit-ui-menu-anchor-width, 0px)); }\nbody input.orbit-ui-menu-search {\n  box-sizing: border-box; width: 100%; height: var(--orbit-ui-control); margin: 0 0 var(--orbit-ui-space-1); padding: 0 var(--orbit-ui-space-4);\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-raised); box-shadow: none;\n  color: var(--text-normal); font: 400 var(--orbit-ui-text-m) / 1 var(--font-interface);\n  transition: border-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody input.orbit-ui-menu-search::placeholder { color: var(--text-faint); }\nbody input.orbit-ui-menu-search::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }\nbody input.orbit-ui-menu-search:focus-visible { border-color: var(--orbit-ui-focus-color); outline: none; box-shadow: var(--orbit-ui-focus-ring); }\nbody .orbit-ui-menu-list { display: flex; flex-direction: column; max-height: 320px; overflow-y: auto; overscroll-behavior: contain; }\nbody .orbit-ui-menu-option {\n  display: flex; align-items: center; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0; min-height: var(--orbit-ui-control-l);\n  padding: 0 var(--orbit-ui-space-4); border-radius: var(--orbit-ui-radius-s); color: var(--text-normal);\n  font: 400 var(--orbit-ui-text-m) / 1.3 var(--font-interface); cursor: pointer; user-select: none;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-menu-option.is-active { background-color: var(--orbit-ui-hover); }\nbody .orbit-ui-menu-option:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody .orbit-ui-menu-option[aria-disabled=\"true\"] { opacity: .5; cursor: not-allowed; }\nbody .orbit-ui-menu-option-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: var(--orbit-ui-icon-m); color: var(--text-muted); }\nbody .orbit-ui-menu-option-icon > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-menu-option-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody .orbit-ui-menu-option-hint { flex: none; color: var(--text-faint); font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; }\nbody .orbit-ui-menu-option-check { display: inline-flex; flex: none; color: var(--text-accent); opacity: 0; }\nbody .orbit-ui-menu-option-check > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-menu-option[aria-selected=\"true\"] > .orbit-ui-menu-option-check { opacity: 1; }\nbody .orbit-ui-menu-empty { padding: var(--orbit-ui-space-4); color: var(--text-muted); font-size: var(--orbit-ui-text-s); }\n\nbody .orbit-ui-banner {\n  --orbit-ui-tone: var(--color-blue-rgb);\n  display: flex; align-items: flex-start; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0;\n  padding: var(--orbit-ui-space-4) var(--orbit-ui-inset); border-radius: var(--orbit-ui-radius-s);\n  background: rgba(var(--orbit-ui-tone), .08); box-shadow: inset 3px 0 0 rgba(var(--orbit-ui-tone), .7);\n  color: var(--text-normal); font-size: var(--orbit-ui-text-m); line-height: 1.45;\n}\nbody .orbit-ui-banner[data-tone=\"warning\"] { --orbit-ui-tone: var(--color-orange-rgb); }\nbody .orbit-ui-banner[data-tone=\"error\"] { --orbit-ui-tone: var(--color-red-rgb); }\nbody .orbit-ui-banner[data-tone=\"success\"] { --orbit-ui-tone: var(--color-green-rgb); }\nbody .orbit-ui-banner-icon { display: inline-flex; flex: none; margin-top: 1px; color: rgb(var(--orbit-ui-tone)); }\nbody .orbit-ui-banner-icon > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-banner-body { display: flex; flex: 1 1 auto; flex-direction: column; gap: var(--orbit-ui-space-1); min-width: 0; overflow-wrap: anywhere; }\nbody .orbit-ui-banner-line + .orbit-ui-banner-line, body .orbit-ui-banner-fix { color: var(--text-muted); font-size: var(--orbit-ui-text-s); }\nbody .orbit-ui-banner-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-3); padding-top: var(--orbit-ui-space-2); }\nbody .orbit-ui-banner > button.orbit-ui-icon-btn.orbit-ui-banner-close { margin: -3px -6px -3px 0; }\n\nbody .orbit-ui-error-state {\n  display: flex; flex-direction: column; align-items: center; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0;\n  padding: var(--orbit-ui-space-9) var(--orbit-ui-space-6); color: var(--text-muted); font-size: var(--orbit-ui-text-m); line-height: 1.5; text-align: center;\n}\nbody .orbit-ui-error-state-icon { display: inline-flex; color: var(--text-error); }\nbody .orbit-ui-error-state-icon > svg { width: 22px; height: 22px; }\nbody .orbit-ui-error-state-title { margin: 0; color: var(--text-normal); font-weight: var(--orbit-ui-weight-strong); }\nbody .orbit-ui-error-state-text { max-width: 32em; margin: 0; overflow-wrap: anywhere; }\nbody div.orbit-ui-error-state > button.orbit-ui-btn { margin-top: var(--orbit-ui-space-2); }\nbody .orbit-ui-error-state-details { max-width: min(100%, 40em); color: var(--text-muted); font-size: var(--orbit-ui-text-s); text-align: start; }\nbody summary.orbit-ui-error-state-summary {\n  display: inline-flex; align-items: center; padding: 0 var(--orbit-ui-space-2); border-radius: var(--orbit-ui-radius-xs);\n  color: var(--text-muted); font-size: var(--orbit-ui-text-s); list-style: none; cursor: pointer;\n}\nbody summary.orbit-ui-error-state-summary::-webkit-details-marker { display: none; }\nbody summary.orbit-ui-error-state-summary::after {\n  content: \"\"; box-sizing: border-box; width: 5px; height: 5px; margin-inline-start: var(--orbit-ui-space-3);\n  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1px) rotate(45deg);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody details[open] > summary.orbit-ui-error-state-summary::after { transform: translateY(1px) rotate(225deg); }\nbody summary.orbit-ui-error-state-summary:hover { color: var(--text-normal); }\nbody summary.orbit-ui-error-state-summary:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-error-state-trace { margin-top: var(--orbit-ui-space-2); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }\n\nbody button.orbit-ui-icon-btn.orbit-ui-freshness > .orbit-ui-freshness-dot {\n  position: absolute; top: 4px; inset-inline-start: 18px; width: 6px; height: 6px; border-radius: 50%;\n  background: var(--text-faint); box-shadow: 0 0 0 2px var(--orbit-ui-badge-ring, var(--background-primary)); opacity: 0; pointer-events: none;\n}\nbody button.orbit-ui-icon-btn.mod-small.orbit-ui-freshness > .orbit-ui-freshness-dot { top: 3px; inset-inline-start: 15px; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness:is([data-state=\"stale\"], [data-state=\"offline\"], [data-state=\"limited\"], [data-state=\"error\"], [data-state=\"waiting\"]) > .orbit-ui-freshness-dot { opacity: 1; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"stale\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-yellow-rgb)); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"limited\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-orange-rgb)); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"error\"] > .orbit-ui-freshness-dot { background: var(--text-error); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"waiting\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-blue-rgb)); }\nhtml body button.orbit-ui-icon-btn.mod-expand.orbit-ui-freshness[data-state=\"error\"] { color: var(--text-error); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] { cursor: progress; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] > svg { transform-origin: center; animation: orbit-ui-spin 700ms linear var(--orbit-ui-busy-delay) infinite; }\n\nbody button.orbit-ui-new-items {\n  display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-2); box-sizing: border-box; min-width: 0; height: 20px;\n  margin: 0; padding: 0 var(--orbit-ui-space-3); border: 0; border-radius: var(--orbit-ui-radius-xs);\n  background: var(--orbit-ui-accent-soft); box-shadow: none; color: var(--orbit-ui-new-items-ink, var(--text-accent));\n  font: var(--orbit-ui-weight-strong) var(--orbit-ui-text-xs) / 1 var(--font-interface); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-new-items:hover { background: var(--orbit-ui-accent-soft-hover); }\nbody button.orbit-ui-new-items:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-new-items-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-new-items-icon > svg { width: var(--orbit-ui-icon-xs); height: var(--orbit-ui-icon-xs); }\n@supports (color: oklch(from red l c h)) {\n  body button.orbit-ui-new-items { --orbit-ui-new-items-ink: oklch(from hsl(var(--interactive-accent-hsl)) min(l, .47) c h); }\n  body.theme-dark button.orbit-ui-new-items { --orbit-ui-new-items-ink: oklch(from hsl(var(--interactive-accent-hsl)) max(l, .78) c h); }\n}\n\nbody .orbit-ui-person-chip {\n  display: inline-flex; align-items: center; gap: var(--orbit-ui-space-3); box-sizing: border-box; min-width: 0; max-width: 100%;\n  color: var(--text-normal); font: var(--orbit-ui-weight-medium) var(--orbit-ui-text-m) / 1.2 var(--font-interface); vertical-align: middle;\n}\nbody .orbit-ui-person-chip:not(.mod-action) { min-height: var(--orbit-ui-control); }\nbody .orbit-ui-person-chip.mod-removable { height: var(--orbit-ui-control); padding: 0 var(--orbit-ui-space-1) 0 3px; border-radius: var(--orbit-ui-radius-pill); background: var(--orbit-ui-hover); font-weight: 400; }\nbody .orbit-ui-person-chip-avatar { display: inline-flex; flex: none; }\nbody .orbit-ui-person-chip .orbit-ui-person-chip-avatar > * { width: 22px; height: 22px; min-width: 22px; font-size: 9px; }\nbody .orbit-ui-person-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody .orbit-ui-person-chip-note { flex: none; color: var(--text-muted); font-size: var(--orbit-ui-text-s); font-weight: 400; }\nhtml body button.orbit-ui-btn.mod-quiet.orbit-ui-person-chip-open { gap: var(--orbit-ui-space-3); max-width: 100%; padding-inline: var(--orbit-ui-space-2) var(--orbit-ui-space-4); color: var(--text-normal); }\n\nbody .orbit-ui-mark {\n  display: inline-flex; flex: none; align-items: center; gap: 3px; min-width: 0; color: inherit;\n  font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; white-space: nowrap;\n}\nbody button.orbit-ui-mark {\n  height: 20px; margin: 0 -3px; padding: 0 3px; border: 0; border-radius: var(--orbit-ui-radius-xs); background: transparent; box-shadow: none;\n  font: inherit; font-size: var(--orbit-ui-text-s); cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-mark:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-mark:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\nbody .orbit-ui-mark-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-mark-icon > svg { width: 13px; height: 13px; }\nbody .orbit-ui-mark[data-tone=\"muted\"] { color: var(--text-muted); }\nbody .orbit-ui-mark[data-tone=\"accent\"] { color: var(--text-accent); }\nbody .orbit-ui-mark[data-tone=\"success\"] { color: rgb(var(--color-green-rgb)); }\nbody .orbit-ui-mark[data-tone=\"warning\"] { color: rgb(var(--color-orange-rgb)); }\nbody .orbit-ui-mark[data-tone=\"error\"] { color: var(--text-error); }\n\nbody .orbit-ui-action-bar { --no-tooltip: true; display: inline-flex; flex: none; align-items: center; gap: 1px; }\nbody .orbit-ui-action-bar > * { --no-tooltip: false; }\nbody .orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\nbody :is(:hover, :focus-within) > .orbit-ui-action-bar[data-reveal=\"hover\"], body .orbit-ui-action-bar[data-reveal=\"hover\"]:focus-within { opacity: 1; }\nbody .orbit-ui-action-host { position: relative; }\nbody .orbit-ui-action-bar.mod-float {\n  position: absolute; z-index: var(--orbit-ui-z-float); top: var(--orbit-ui-space-1); inset-inline-end: var(--orbit-ui-space-2); padding: var(--orbit-ui-space-1);\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-overlay-bg); box-shadow: var(--orbit-ui-elevation-2);\n}\n@media (hover: none) {\n  body .orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 1; }\n  body .orbit-ui-action-bar.mod-float { position: static; padding: 0; border-color: transparent; background: transparent; box-shadow: none; }\n}\n\nbody .orbit-ui-choices { --no-tooltip: true; display: flex; flex-direction: column; gap: var(--orbit-ui-space-3); min-width: 0; }\nbody button.orbit-ui-choice {\n  position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start; gap: var(--orbit-ui-space-5);\n  box-sizing: border-box; width: 100%; height: auto; min-width: 0; margin: 0; padding: var(--orbit-ui-space-4) var(--orbit-ui-space-6); overflow: hidden;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-normal); font: 400 var(--orbit-ui-text-m) / 1.45 var(--font-interface); text-align: start; white-space: normal; cursor: pointer;\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-choice:hover:not(:disabled) { border-color: var(--orbit-ui-border-strong); background: var(--orbit-ui-hover); }\nbody button.orbit-ui-choice.is-selected { border-color: hsla(var(--interactive-accent-hsl), .6); background: hsla(var(--interactive-accent-hsl), .07); }\nbody button.orbit-ui-choice.is-selected:hover:not(:disabled) { border-color: var(--interactive-accent); background: hsla(var(--interactive-accent-hsl), .1); }\nbody button.orbit-ui-choice:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody button.orbit-ui-choice:disabled { opacity: 1; cursor: default; }\nbody button.orbit-ui-choice:disabled:not(.is-selected) { opacity: .6; }\nbody .orbit-ui-choice-mark {\n  box-sizing: border-box; width: 16px; height: 16px; margin-top: 1px; border: 1.5px solid var(--text-faint); border-radius: 50%; background: var(--orbit-ui-surface);\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-choices.mod-multiple .orbit-ui-choice-mark { border-radius: var(--orbit-ui-radius-xs); }\nbody .orbit-ui-choice.is-selected > .orbit-ui-choice-mark { border-color: var(--interactive-accent); background: var(--interactive-accent); box-shadow: inset 0 0 0 3px var(--orbit-ui-surface); }\nbody .orbit-ui-choices.mod-multiple .orbit-ui-choice.is-selected > .orbit-ui-choice-mark { box-shadow: inset 0 0 0 2px var(--orbit-ui-surface); }\nbody .orbit-ui-choice:disabled:not(.is-selected) > .orbit-ui-choice-mark { border-style: dashed; }\nbody .orbit-ui-choice-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }\nbody .orbit-ui-choice-title { color: var(--text-normal); font-weight: var(--orbit-ui-weight-medium); overflow-wrap: anywhere; }\nbody .orbit-ui-choice-help { color: var(--text-muted); font-size: var(--orbit-ui-text-s); line-height: 1.4; }\nbody .orbit-ui-choice-extra { display: inline-flex; align-items: center; align-self: center; gap: var(--orbit-ui-space-4); color: var(--text-muted); font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; }\nbody .orbit-ui-choice-extra:empty { display: none; }\n\n@media (prefers-reduced-motion: reduce) {\n  body .orbit-ui-menu-option, body input.orbit-ui-menu-search, body button.orbit-ui-new-items, body button.orbit-ui-mark, body .orbit-ui-action-bar[data-reveal=\"hover\"],\n  body button.orbit-ui-choice, body .orbit-ui-choice-mark, body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button > svg.orbit-ui-btn-trail,\n  body summary.orbit-ui-error-state-summary::after { transition: none; }\n  body button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] > svg { animation-duration: 1.6s; }\n}\n\nbody :is(.orbit-ui-chip, .orbit-ui-dot, .orbit-ui-kind, .orbit-ui-menu-button-icon, .orbit-ui-menu, .orbit-ui-menu-list, .orbit-ui-menu-option, .orbit-ui-menu-option-icon,\n  .orbit-ui-menu-option-check, .orbit-ui-banner, .orbit-ui-banner-icon, .orbit-ui-banner-body, .orbit-ui-banner-actions, .orbit-ui-error-state, .orbit-ui-error-state-icon,\n  .orbit-ui-error-state-details, .orbit-ui-new-items-icon, .orbit-ui-person-chip, .orbit-ui-person-chip-avatar, .orbit-ui-mark, .orbit-ui-mark-icon, .orbit-ui-action-bar,\n  .orbit-ui-choices, .orbit-ui-choice-copy, .orbit-ui-choice-extra, .orbit-ui-chip-icon, button.orbit-ui-new-items, button.orbit-ui-choice, button.orbit-ui-mark, summary.orbit-ui-error-state-summary)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/overlay.css": (module, exports) => {
+module.exports = ".orbit-ui-overlay {\n  position: fixed;\n  z-index: var(--orbit-ui-z-overlay, var(--layer-menu, 65));\n  display: flex;\n  flex-direction: column;\n  box-sizing: border-box;\n  min-width: 180px;\n  max-width: calc(100vw - 16px);\n  max-height: calc(100vh - 16px);\n  padding: var(--orbit-ui-space-2, 4px);\n  overflow-y: auto;\n  overscroll-behavior: contain;\n  border: 1px solid var(--orbit-ui-border, var(--background-modifier-border));\n  border-radius: var(--orbit-ui-radius-m, 10px);\n  background-color: var(--orbit-ui-overlay-bg, var(--orbit-ui-pop-bg, var(--background-primary)));\n  box-shadow: var(--orbit-ui-elevation-3, var(--orbit-ui-shadow-pop));\n  color: var(--text-normal);\n  font: 400 var(--orbit-ui-text-m, 13px) / 1.4 var(--font-interface);\n  text-align: start;\n  transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n.orbit-ui-overlay:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; }\n.orbit-ui-overlay[data-kind=\"tooltip\"] {\n  z-index: var(--orbit-ui-z-tooltip, var(--layer-tooltip, 70));\n  min-width: 0;\n  max-width: 280px;\n  padding: var(--orbit-ui-space-2, 4px) var(--orbit-ui-space-4, 8px);\n  border-radius: var(--orbit-ui-radius-s, 6px);\n  font-size: var(--orbit-ui-text-s, 12px);\n  line-height: 1.3;\n  pointer-events: none;\n}\n.orbit-ui-overlay.orbit-ui-confirm {\n  gap: var(--orbit-ui-space-4, 8px);\n  min-width: 220px;\n  max-width: min(320px, calc(100vw - 16px));\n  padding: var(--orbit-ui-space-6, 12px);\n}\n.orbit-ui-confirm-title { color: var(--text-normal); font-weight: var(--orbit-ui-weight-strong, 600); }\n.orbit-ui-confirm-text { color: var(--text-muted); font-size: var(--orbit-ui-text-s, 12px); line-height: 1.45; }\n.orbit-ui-confirm-actions {\n  display: flex;\n  justify-content: flex-end;\n  gap: var(--orbit-ui-space-4, 8px);\n  margin-top: var(--orbit-ui-space-2, 4px);\n}\n.orbit-ui-toasts {\n  position: fixed;\n  inset-inline-end: var(--orbit-ui-space-7, 16px);\n  inset-block-end: var(--orbit-ui-space-10, 32px);\n  z-index: var(--layer-notice, 60);\n  display: flex;\n  flex-direction: column;\n  align-items: flex-end;\n  gap: var(--orbit-ui-space-4, 8px);\n  max-width: min(360px, calc(100vw - 32px));\n  pointer-events: none;\n}\n.orbit-ui-toast {\n  display: flex;\n  align-items: center;\n  gap: var(--orbit-ui-space-4, 8px);\n  box-sizing: border-box;\n  max-width: 100%;\n  min-height: var(--orbit-ui-control-l, 32px);\n  padding: var(--orbit-ui-space-2, 4px) var(--orbit-ui-space-2, 4px) var(--orbit-ui-space-2, 4px) var(--orbit-ui-space-6, 12px);\n  border: 1px solid var(--orbit-ui-border, var(--background-modifier-border));\n  border-radius: var(--orbit-ui-radius-m, 10px);\n  background-color: var(--orbit-ui-overlay-bg, var(--orbit-ui-pop-bg, var(--background-primary)));\n  box-shadow: var(--orbit-ui-elevation-2, var(--orbit-ui-shadow-pop));\n  color: var(--text-normal);\n  font: 400 var(--orbit-ui-text-m, 13px) / 1.4 var(--font-interface);\n  pointer-events: auto;\n  transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n.orbit-ui-toast.is-leaving { opacity: 0; transform: translateY(4px); }\n.orbit-ui-toast-icon { display: inline-flex; flex: none; color: var(--text-muted); }\nbody .orbit-ui-toast-icon > svg { width: var(--orbit-ui-icon-m, 16px); height: var(--orbit-ui-icon-m, 16px); }\n.orbit-ui-toast[data-tone=\"success\"] > .orbit-ui-toast-icon { color: var(--color-green); }\n.orbit-ui-toast[data-tone=\"warning\"] > .orbit-ui-toast-icon { color: var(--color-orange); }\n.orbit-ui-toast[data-tone=\"error\"] > .orbit-ui-toast-icon { color: var(--text-error); }\n.orbit-ui-toast-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }\n@starting-style {\n  .orbit-ui-overlay { opacity: 0; transform: translateY(4px); }\n  .orbit-ui-overlay[data-side=\"top\"] { transform: translateY(-4px); }\n  .orbit-ui-toast { opacity: 0; transform: translateY(4px); }\n}\n@media (prefers-reduced-motion: reduce) {\n  .orbit-ui-overlay, .orbit-ui-toast { transition: none; }\n}\n:is(.orbit-ui-overlay, .orbit-ui-toasts, .orbit-ui-toast, .orbit-ui-toast-icon, .orbit-ui-confirm-actions)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/loading.css": (module, exports) => {
+module.exports = ".orbit-ui-skeleton {\n  display: flex; flex-direction: column; min-width: 0;\n  pointer-events: none; -webkit-user-select: none; user-select: none;\n  animation: orbit-ui-pulse var(--orbit-ui-pulse) ease-in-out infinite;\n}\n@keyframes orbit-ui-pulse { 50% { opacity: .5; } }\n.orbit-ui-skeleton-bar {\n  display: block; flex: none; box-sizing: border-box; width: var(--orbit-ui-skeleton-width, 100%); max-width: 100%; height: 10px;\n  border-radius: var(--orbit-ui-radius-xs); background-color: var(--orbit-ui-skeleton);\n}\n.orbit-ui-skeleton-bar.mod-title { height: 12px; }\n.orbit-ui-skeleton-bar.mod-heading { height: 16px; }\n.orbit-ui-skeleton-avatar {\n  display: block; flex: none; width: var(--orbit-ui-avatar-m); height: var(--orbit-ui-avatar-m);\n  border-radius: 50%; background-color: var(--orbit-ui-skeleton);\n}\n.orbit-ui-skeleton.mod-rows > .orbit-ui-skeleton-row {\n  display: grid; grid-template-columns: var(--orbit-ui-cols, minmax(0, 1fr)); grid-template-rows: var(--orbit-ui-row-h, var(--orbit-ui-row));\n  align-items: center; column-gap: var(--orbit-ui-space-4); min-width: 0; padding-inline: var(--orbit-ui-space-4);\n}\n.orbit-ui-skeleton.mod-cards {\n  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: var(--orbit-ui-space-4);\n}\n.orbit-ui-skeleton-card {\n  display: flex; flex-direction: column; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0;\n  padding: calc(var(--orbit-ui-inset) - 1px); border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-m);\n}\n.orbit-ui-skeleton-head { display: flex; align-items: center; gap: var(--orbit-ui-space-4); min-width: 0; }\n.orbit-ui-skeleton-head > .orbit-ui-skeleton-bar, .orbit-ui-skeleton-meta > .orbit-ui-skeleton-bar { flex: 0 1 var(--orbit-ui-skeleton-width, 100%); }\n.orbit-ui-skeleton.mod-tiles {\n  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));\n  grid-auto-rows: var(--orbit-ui-widget-row, 148px); gap: var(--orbit-ui-widget-gap, 12px);\n}\n.orbit-ui-skeleton-tile {\n  display: flex; flex-direction: column; gap: var(--orbit-ui-space-5); box-sizing: border-box; min-width: 0; min-height: 0;\n  padding: var(--orbit-ui-widget-pad, 14px); border-radius: var(--orbit-ui-radius-xl); background-color: var(--orbit-ui-well);\n}\n.orbit-ui-skeleton-block { display: block; flex: 1 1 auto; min-height: 0; border-radius: var(--orbit-ui-radius-s); background-color: var(--orbit-ui-skeleton); }\n.orbit-ui-skeleton.mod-text { gap: var(--orbit-ui-space-5); padding-block: var(--orbit-ui-space-2); }\n.orbit-ui-skeleton.mod-detail { gap: var(--orbit-ui-space-6); padding-block: var(--orbit-ui-space-2); }\n.orbit-ui-skeleton-meta { display: flex; align-items: center; gap: var(--orbit-ui-space-4); min-width: 0; }\n.orbit-ui-skeleton-lines { display: flex; flex-direction: column; gap: var(--orbit-ui-space-5); min-width: 0; }\n\n.orbit-ui-progress-line {\n  position: sticky; inset-block-start: 0; z-index: var(--orbit-ui-z-sticky);\n  display: block; height: 0; overflow: visible; pointer-events: none;\n}\n.orbit-ui-progress-line[data-edge=\"bottom\"] { inset-block-start: auto; inset-block-end: 0; }\n.orbit-ui-progress-line-track {\n  position: absolute; inset-inline: 0; inset-block-start: 0; display: block; height: 2px; overflow: hidden;\n  background-color: hsla(var(--interactive-accent-hsl), .16);\n  animation: orbit-ui-progress-in var(--orbit-ui-fast) var(--orbit-ui-ease) both;\n}\n.orbit-ui-progress-line[data-edge=\"bottom\"] > .orbit-ui-progress-line-track { inset-block-start: auto; inset-block-end: 0; }\n@keyframes orbit-ui-progress-in { from { opacity: 0; } }\n.orbit-ui-progress-line-bar {\n  position: absolute; inset-block: 0; inset-inline-start: 0; display: block; width: 100%;\n  background-color: var(--interactive-accent);\n  transform: scaleX(var(--orbit-ui-progress, 0)); transform-origin: 0 50%;\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n.orbit-ui-progress-line:dir(rtl) .orbit-ui-progress-line-bar { transform-origin: 100% 50%; }\n.orbit-ui-progress-line.is-indeterminate .orbit-ui-progress-line-bar {\n  inset-inline-start: auto; left: 0; width: 30%; transform: translateX(-100%); transition: none;\n  animation: orbit-ui-progress var(--orbit-ui-pulse) var(--orbit-ui-ease) infinite;\n}\n@keyframes orbit-ui-progress { from { transform: translateX(-100%); } to { transform: translateX(334%); } }\n\n.orbit-ui-reveal { animation: orbit-ui-reveal var(--orbit-ui-fast) var(--orbit-ui-ease) var(--orbit-ui-reveal-delay, 0ms) both; }\n@keyframes orbit-ui-reveal { from { opacity: 0; transform: translateY(4px); } }\n\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-pressed[aria-disabled=\"true\"] { opacity: 1; cursor: progress; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-pressed[aria-disabled=\"true\"]:not(.mod-link) { box-shadow: inset 0 0 0 100vmax var(--orbit-ui-press); }\nbody .orbit-ui-link.is-pressed[aria-disabled=\"true\"] { opacity: 1; cursor: progress; }\nbody :is(button.orbit-ui-btn:not(.mod-large), button.orbit-ui-icon-btn.mod-small).is-busy > .orbit-ui-spinner { width: 14px; height: 14px; color: inherit; }\nbody :is(button.orbit-ui-btn.mod-large, button.orbit-ui-icon-btn:not(.mod-small)).is-busy > .orbit-ui-spinner { width: 16px; height: 16px; color: inherit; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-busy > .orbit-ui-spinner + svg { display: none; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-busy-centred > .orbit-ui-spinner { position: absolute; inset: 0; margin: auto; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-busy-centred > :not(.orbit-ui-spinner) { opacity: 0; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn, .orbit-ui-link).is-busy-centred { -webkit-text-fill-color: transparent; }\nbody .orbit-ui-link.is-busy-centred { position: relative; }\nbody .orbit-ui-link.is-busy > .orbit-ui-spinner { position: absolute; inset: 0; width: .9em; height: .9em; margin: auto; color: inherit; }\n\n.orbit-ui-status-line { min-width: 0; color: var(--text-muted); font-size: var(--orbit-ui-text-s); line-height: 1.45; overflow-wrap: anywhere; }\n.orbit-ui-status-line:not(:empty) { padding-block: var(--orbit-ui-space-2); }\n.orbit-ui-status-line[data-tone=\"success\"] { color: var(--text-success); }\n.orbit-ui-status-line[data-tone=\"warning\"] { color: var(--text-warning); }\n.orbit-ui-status-line[data-tone=\"error\"] { color: var(--text-error); }\n\n.orbit-ui-optimistic.is-pending { animation: orbit-ui-pending var(--orbit-ui-fast) ease var(--orbit-ui-busy-delay) forwards; }\n.orbit-ui-optimistic.is-pending.orbit-ui-reveal {\n  animation: orbit-ui-reveal var(--orbit-ui-fast) var(--orbit-ui-ease) var(--orbit-ui-reveal-delay, 0ms) both,\n    orbit-ui-pending var(--orbit-ui-fast) ease var(--orbit-ui-busy-delay) forwards;\n}\n@keyframes orbit-ui-pending { to { opacity: .55; } }\n.orbit-ui-mark-failed {\n  display: flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-1) var(--orbit-ui-space-3); grid-column: 1 / -1; min-width: 0;\n  color: var(--text-error); font-size: var(--orbit-ui-text-s); line-height: 1.45;\n}\n.orbit-ui-mark-failed-text, .orbit-ui-load-error-text { min-width: 0; overflow-wrap: anywhere; }\n\n.orbit-ui-load-surface { min-width: 0; }\n.orbit-ui-load-surface > .orbit-ui-status-line { padding-inline: var(--orbit-ui-space-4); }\n.orbit-ui-load-error.mod-inline {\n  display: flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-1) var(--orbit-ui-space-3); min-width: 0;\n  min-height: var(--orbit-ui-row-compact); padding-inline: var(--orbit-ui-space-4);\n  color: var(--text-error); font-size: var(--orbit-ui-text-s); line-height: 1.45;\n}\n.orbit-ui-load-error > .orbit-ui-empty .orbit-ui-empty-icon svg { color: var(--text-error); }\n\n@media (prefers-reduced-motion: reduce) {\n  .orbit-ui-skeleton, .orbit-ui-reveal, .orbit-ui-progress-line-track { animation: none; }\n  .orbit-ui-optimistic.is-pending.orbit-ui-reveal { animation: orbit-ui-pending var(--orbit-ui-fast) ease var(--orbit-ui-busy-delay) forwards; }\n  .orbit-ui-progress-line-bar { transition: none; }\n  .orbit-ui-progress-line.is-indeterminate .orbit-ui-progress-line-bar { width: 100%; opacity: .45; transform: none; animation: none; }\n}\n\n:is(.orbit-ui-skeleton, .orbit-ui-skeleton-bar, .orbit-ui-skeleton-avatar, .orbit-ui-skeleton.mod-rows > .orbit-ui-skeleton-row, .orbit-ui-skeleton.mod-cards,\n  .orbit-ui-skeleton-card, .orbit-ui-skeleton-head, .orbit-ui-skeleton.mod-tiles, .orbit-ui-skeleton-tile, .orbit-ui-skeleton-block, .orbit-ui-skeleton-meta,\n  .orbit-ui-skeleton-lines, .orbit-ui-progress-line, .orbit-ui-progress-line-track, .orbit-ui-progress-line-bar, .orbit-ui-mark-failed,\n  .orbit-ui-load-error.mod-inline, .orbit-ui-load-surface > .orbit-ui-load-content, .orbit-ui-load-surface > .orbit-ui-load-empty)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/markdown.css": (module, exports) => {
+module.exports = ".orbit-ui-markdown { min-width: 0; color: var(--text-normal); font-size: var(--orbit-ui-body-size); line-height: 1.6; overflow-wrap: anywhere; }\n.orbit-ui-markdown > :first-child, .orbit-ui-markdown > div > :first-child { margin-top: 0; }\n.orbit-ui-markdown > :last-child, .orbit-ui-markdown > div > :last-child { margin-bottom: 0; }\nbody div.orbit-ui-markdown :is(p, ul, ol, blockquote, pre, table) { margin-block: .45em; }\nbody .orbit-ui-markdown :is(h1, h2, h3, h4, h5, h6) { margin: .8em 0 .35em; padding: 0; line-height: 1.35; }\nbody .orbit-ui-markdown h1 { font-size: 1.25em; } body .orbit-ui-markdown h2 { font-size: 1.15em; } body .orbit-ui-markdown h3 { font-size: 1.07em; }\nbody .orbit-ui-markdown :is(h4, h5, h6) { font-size: 1em; }\nbody div.orbit-ui-markdown :is(ul, ol) { padding-inline-start: var(--orbit-ui-list-indent); margin-inline-start: 0; list-style: none; }\nbody div.orbit-ui-markdown ol { padding-inline-start: 1.6em; }\nbody div.orbit-ui-markdown li { position: relative; margin-inline-start: 0; list-style: none; }\nbody div.orbit-ui-markdown li > p:first-child { margin-top: 0; }\nbody .orbit-ui-markdown li > :is(.list-bullet, .list-collapse-indicator) { display: none; }\nbody .orbit-ui-markdown ul > li:not(.task-list-item)::before {\n  content: \"\"; position: absolute; inset-inline-start: calc(-1 * var(--orbit-ui-list-indent)); top: calc(.5lh - 2.5px);\n  width: 5px; height: 5px; border-radius: 50%; background: var(--list-marker-color, var(--text-faint));\n}\nbody .orbit-ui-markdown ol > li::before {\n  content: counter(list-item) \".\"; position: absolute; inset-inline-start: -1.6em;\n  color: var(--list-marker-color, var(--text-muted)); font-variant-numeric: tabular-nums;\n}\nbody .orbit-ui-markdown ul.contains-task-list { padding-inline-start: calc(var(--checkbox-size, 15px) * 1.5); }\nbody .orbit-ui-markdown ul.contains-task-list > li:not(.task-list-item)::before { inset-inline-start: calc(var(--checkbox-size, 15px) * -1.5); }\nbody .orbit-ui-markdown pre, .orbit-ui-markdown .math-block, .orbit-ui-markdown mjx-container[display=\"true\"] { max-width: 100%; overflow-x: auto; }\n.orbit-ui-markdown table { display: block; max-width: 100%; overflow-x: auto; }\nbody .orbit-ui-markdown img { max-width: 100%; height: auto; }\n.orbit-ui-markdown .frontmatter, .orbit-ui-markdown .frontmatter-container, .orbit-ui-markdown .metadata-container { display: none; }\n\n.orbit-ui-clamp { position: relative; max-height: var(--orbit-ui-clamp-height, 13.5em); overflow: hidden; }\n.orbit-ui-clamp:not(.is-expanded) {\n  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 3.2em), transparent);\n  mask-image: linear-gradient(to bottom, #000 calc(100% - 3.2em), transparent);\n}\n.orbit-ui-clamp.is-expanded { max-height: none; overflow: visible; }\n.orbit-ui-clamp.is-fit { -webkit-mask-image: none; mask-image: none; }\nbody button.orbit-ui-more {\n  display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 6px; margin: 4px 0 0 -6px;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-accent); font: 500 12px / 1 var(--font-interface); cursor: pointer;\n}\nbody button.orbit-ui-more:hover { background: hsla(var(--interactive-accent-hsl), .1); }\nbody button.orbit-ui-more:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-live-editor { min-width: 0; border: 1px solid var(--background-modifier-border); border-radius: 8px; background: var(--background-primary); transition: border-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease; }\n.orbit-live-editor:focus-within { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .16); }\n.orbit-live-editor .markdown-source-view.mod-cm6 { height: auto; background: transparent; }\n.orbit-live-editor .markdown-source-view.mod-cm6 .cm-editor { height: auto; min-height: var(--orbit-live-editor-min, 4.5em); max-height: var(--orbit-live-editor-max, min(45vh, 360px)); background: transparent; }\n.orbit-live-editor .markdown-source-view.mod-cm6 .cm-scroller { padding: 7px 10px; overflow: auto; font-size: 14px; line-height: 1.55; }\n.orbit-live-editor .markdown-source-view.mod-cm6 .cm-sizer { max-width: none; min-height: 0 !important; margin: 0 !important; padding: 0 !important; }\n.orbit-live-editor .markdown-source-view.mod-cm6 .cm-contentContainer { min-height: 0; }\n.orbit-live-editor .markdown-source-view.mod-cm6 .cm-content { min-height: calc(var(--orbit-live-editor-min, 4.5em) - 1.5em); padding: 0; }\n.orbit-live-editor :is(.inline-title, .metadata-container, .embedded-backlinks, .cm-gutters) { display: none; }\n.orbit-live-editor-input { display: block; box-sizing: border-box; width: 100%; min-height: var(--orbit-live-editor-min, 4.5em); max-height: var(--orbit-live-editor-max, 45vh); padding: 7px 10px; border: 0; border-radius: 8px; box-shadow: none; background: transparent; overflow-y: auto; resize: none; font-family: var(--font-text); font-size: 14px; line-height: 1.55; }\n.orbit-live-editor-input:focus { outline: none; box-shadow: none; }\n.orbit-live-editor-preview { padding: 7px 10px; border-top: 1px dashed var(--background-modifier-border); overflow-wrap: anywhere; font-size: 13px; }\n.orbit-live-editor.is-disabled { opacity: .6; pointer-events: none; }\n@media (prefers-reduced-motion: reduce) { .orbit-live-editor { transition: none; } }\n\nbody :is(button.orbit-ui-more, .orbit-live-editor-input)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/cards.css": (module, exports) => {
+module.exports = ".orbit-ui-card {\n  position: relative; min-width: 0; padding: calc(var(--orbit-ui-inset) - 1px);\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-m);\n  background: var(--orbit-ui-surface); transition: border-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-card:hover { border-color: var(--orbit-ui-border-strong); }\n.orbit-ui-card:focus-within { border-color: var(--orbit-ui-border-strong); }\n.orbit-ui-card.is-unread { border-color: hsla(var(--interactive-accent-hsl), .35); background: linear-gradient(hsla(var(--interactive-accent-hsl), .045), hsla(var(--interactive-accent-hsl), .045)), var(--orbit-ui-surface); }\n.orbit-ui-card.is-highlight::before {\n  content: \"\"; position: absolute; inset-block: 10px; inset-inline-start: -1px; width: 3px; border-radius: 0 3px 3px 0; background: var(--interactive-accent);\n}\n.orbit-ui-card.is-muted { background: var(--orbit-ui-surface-alt); }\n.orbit-ui-card-header { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }\n.orbit-ui-card-heading { display: flex; flex: 1 1 auto; flex-direction: column; gap: 4px; min-width: 0; }\n.orbit-ui-card-title { margin: 0; color: var(--text-normal); font: 600 14px / 1.4 var(--font-interface); overflow-wrap: anywhere; }\n.orbit-ui-card-body { margin-top: 8px; min-width: 0; }\n.orbit-ui-card-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 2px; opacity: .55; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-card:hover .orbit-ui-card-actions, .orbit-ui-card:focus-within .orbit-ui-card-actions, .orbit-ui-card-actions:focus-within { opacity: 1; }\n@media (hover: none) { .orbit-ui-card-actions { opacity: 1; } }\nbody :is(.orbit-ui-card-header, .orbit-ui-card-heading, .orbit-ui-card-actions)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/modals.css": (module, exports) => {
+module.exports = "body .modal.orbit-ui-modal {\n  display: flex; flex-direction: column; width: min(var(--orbit-ui-modal-width, 760px), calc(100vw - 48px));\n  max-width: none; max-height: min(88vh, 960px); padding: 0; overflow: hidden; border-radius: var(--orbit-ui-radius-l);\n}\n.modal.orbit-ui-modal.mod-narrow { --orbit-ui-modal-width: 520px; }\n.modal.orbit-ui-modal.mod-wide { --orbit-ui-modal-width: 920px; }\n.modal.orbit-ui-modal > :is(.modal-close-button, .modal-header-button) { top: 14px; inset-inline-end: 14px; }\n.modal.orbit-ui-modal > .modal-header, .modal.orbit-ui-modal > .modal-title { padding: 20px 56px 0 24px; margin: 0; }\n.modal.orbit-ui-modal .modal-title { font: 650 18px / 1.35 var(--font-interface); letter-spacing: -.01em; overflow-wrap: anywhere; }\n.modal.orbit-ui-modal > .modal-content { flex: 1 1 auto; min-height: 0; padding: 14px 24px 20px; overflow-y: auto; }\n.orbit-ui-modal-hero { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }\n.orbit-ui-modal-section { display: flex; flex-direction: column; gap: 8px; padding-top: var(--orbit-ui-section-gap); margin-top: var(--orbit-ui-section-gap); border-top: 1px solid var(--orbit-ui-border); }\n.orbit-ui-modal-section:first-child { padding-top: 0; margin-top: 0; border-top: 0; }\n.orbit-ui-modal-section-title { margin: 0; color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; }\n.orbit-ui-modal-footer {\n  position: sticky; bottom: -20px; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;\n  margin: 20px -24px -20px; padding: 12px 24px; border-top: 1px solid var(--orbit-ui-border); background: var(--orbit-ui-surface);\n}\n.orbit-ui-modal-footer > .orbit-ui-spacer { flex: 1 1 auto; }\n.orbit-ui-modal-footer > button.orbit-ui-btn.mod-quiet:first-child,\n.orbit-ui-modal-footer > :first-child > button.orbit-ui-btn.mod-quiet:first-child { margin-inline-start: -12px; }\n.orbit-ui-modal-footer > button.orbit-ui-btn.mod-quiet.mod-small:first-child,\n.orbit-ui-modal-footer > :first-child > button.orbit-ui-btn.mod-quiet.mod-small:first-child { margin-inline-start: -9px; }\n\n.orbit-ui-props { display: grid; grid-template-columns: var(--orbit-ui-label-width) minmax(0, 1fr); gap: 8px 12px; align-items: start; margin: 0; }\n.orbit-ui-props > dt { margin: 0; padding-block: calc((var(--orbit-ui-line) - 20px) / 2); color: var(--text-muted); font-size: 12.5px; line-height: 20px; overflow-wrap: anywhere; }\n.orbit-ui-props > dd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; min-height: var(--orbit-ui-line); margin: 0; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }\n.orbit-ui-prop-text { padding-block: calc((var(--orbit-ui-line) - 20px) / 2); line-height: 20px; overflow-wrap: anywhere; }\n.orbit-ui-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; }\n.orbit-ui-field-label { color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); }\n.orbit-ui-field-help { color: var(--text-faint); font-size: 12px; line-height: 1.4; }\nbody .orbit-ui-field input:not([type=\"checkbox\"]):not([type=\"radio\"]), .orbit-ui-field select, .orbit-ui-field textarea { width: 100%; min-height: 32px; margin: 0; border-radius: var(--orbit-ui-radius-s); }\n.orbit-ui-field textarea { min-height: 88px; resize: vertical; line-height: 1.5; }\n.orbit-ui-form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px; }\n.orbit-ui-form-grid > .is-wide { grid-column: 1 / -1; }\nbody :is(.modal.orbit-ui-modal, .orbit-ui-modal-hero, .orbit-ui-modal-section, .orbit-ui-modal-footer, .orbit-ui-props, .orbit-ui-field, .orbit-ui-form-grid)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/panel.css": (module, exports) => {
+module.exports = "body button.orbit-ui-btn {\n  --orbit-ui-btn-h: var(--orbit-ui-control);\n  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px;\n  height: var(--orbit-ui-btn-h); min-width: 0; padding: 0 12px; margin: 0;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s);\n  background: var(--orbit-ui-raised); color: var(--text-normal); box-shadow: var(--orbit-ui-shadow-xs);\n  font: 500 13px / 1 var(--font-interface); white-space: nowrap; cursor: pointer; -webkit-user-select: none; user-select: none;\n  transition: background-color var(--orbit-ui-feedback) ease, border-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease,\n    box-shadow var(--orbit-ui-feedback) ease, opacity var(--orbit-ui-feedback) ease, transform var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-btn:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-raised-hover); border-color: var(--orbit-ui-border-strong); }\nbody button.orbit-ui-btn:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-raised-active); box-shadow: none; transform: translateY(.5px); }\nbody button.orbit-ui-btn:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\nbody button.orbit-ui-btn:is(:disabled, [aria-disabled=\"true\"]) { opacity: .5; box-shadow: none; cursor: not-allowed; }\nbody button.orbit-ui-btn svg { flex: 0 0 auto; width: 14px; height: 14px; }\n.orbit-ui-btn-label { min-width: 0; overflow: hidden; line-height: 1.4; text-overflow: ellipsis; }\nbody button.orbit-ui-btn.mod-primary {\n  border-color: transparent; color: var(--text-on-accent); box-shadow: var(--orbit-ui-shadow-xs);\n  background: linear-gradient(color-mix(in srgb, var(--text-on-accent) 16%, transparent) 0 1px, transparent 1px) var(--interactive-accent);\n}\nbody button.orbit-ui-btn.mod-primary:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, var(--interactive-accent) 88%, var(--text-normal)); border-color: transparent; }\nbody button.orbit-ui-btn.mod-primary:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, var(--interactive-accent) 80%, var(--text-normal)); }\nbody button.orbit-ui-btn.mod-quiet { border-color: transparent; background: transparent; color: var(--text-muted); box-shadow: none; }\nbody button.orbit-ui-btn.mod-quiet:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-hover); border-color: transparent; color: var(--text-normal); }\nbody button.orbit-ui-btn.mod-quiet:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-press); }\nbody button.orbit-ui-btn.mod-danger { color: var(--text-error); }\nbody button.orbit-ui-btn.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: rgba(var(--color-red-rgb), .08); border-color: rgba(var(--color-red-rgb), .35); color: var(--text-error); }\nbody button.orbit-ui-btn.mod-danger:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: rgba(var(--color-red-rgb), .14); }\nbody button.orbit-ui-btn.mod-quiet.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { border-color: transparent; }\nbody button.orbit-ui-btn.mod-primary.mod-danger { background-color: rgb(var(--color-red-rgb)); color: var(--text-on-accent); }\nbody button.orbit-ui-btn.mod-primary.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, rgb(var(--color-red-rgb)) 88%, var(--text-normal)); border-color: transparent; color: var(--text-on-accent); }\nbody button.orbit-ui-btn.mod-primary.mod-danger:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, rgb(var(--color-red-rgb)) 80%, var(--text-normal)); }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)) { border-color: transparent; background: var(--orbit-ui-accent-soft); color: var(--text-accent); box-shadow: none; }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)):hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-accent-soft-hover); border-color: transparent; color: var(--text-accent); }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)):active:not(:disabled, [aria-disabled=\"true\"]) { background-color: hsla(var(--interactive-accent-hsl), .24); }\nbody button.orbit-ui-btn.mod-link { height: auto; padding: 0; border: 0; border-radius: 3px; background: none; box-shadow: none; color: var(--text-accent); }\nbody button.orbit-ui-btn.mod-link:hover:not(:disabled, [aria-disabled=\"true\"]) { background: none; text-decoration: underline; text-underline-offset: 2px; }\nbody button.orbit-ui-btn.mod-link:active:not(:disabled, [aria-disabled=\"true\"]) { background: none; transform: none; }\nbody button.orbit-ui-btn.mod-small { --orbit-ui-btn-h: var(--orbit-ui-control-s); gap: 5px; padding: 0 9px; font-size: 12px; }\nbody button.orbit-ui-btn.mod-large { --orbit-ui-btn-h: var(--orbit-ui-control-l); gap: 8px; padding: 0 14px; }\nbody button.orbit-ui-btn.mod-large svg { width: 16px; height: 16px; }\nbody button.orbit-ui-btn.mod-link:is(.mod-small, .mod-large) { padding: 0; }\nbody button.orbit-ui-btn.mod-icon { width: var(--orbit-ui-btn-h); padding: 0; }\nbody button.orbit-ui-btn.mod-quiet.mod-flush { margin-inline-start: -12px; }\nbody button.orbit-ui-btn.mod-quiet.mod-small.mod-flush { margin-inline-start: -9px; }\nbody button.orbit-ui-btn.is-loading { cursor: progress; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading > svg { display: none; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading::before {\n  content: \"\"; position: static; flex: 0 0 auto; box-sizing: border-box; width: 12px; height: 12px; border-radius: 50%;\n  border: 1.5px solid color-mix(in srgb, currentColor 28%, transparent); border-top-color: currentColor; background: none;\n  transform-origin: center; animation: orbit-ui-spin 700ms linear infinite;\n}\n.orbit-ui-kbd {\n  display: inline-flex; flex: none; align-items: center; justify-content: center; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 4px;\n  border: 1px solid var(--orbit-ui-border); border-radius: 4px; background: var(--orbit-ui-raised); box-shadow: 0 1px 0 var(--orbit-ui-border);\n  color: var(--text-muted); font: 500 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums; white-space: nowrap;\n}\nbody button.orbit-ui-btn > .orbit-ui-kbd { min-width: 16px; height: 16px; margin-inline: 2px -4px; border-color: transparent; background: var(--orbit-ui-well); box-shadow: none; color: var(--text-faint); }\nbody button.orbit-ui-btn.mod-primary > .orbit-ui-kbd { background: color-mix(in srgb, var(--text-on-accent) 20%, transparent); color: var(--text-on-accent); }\n.orbit-ui-btn-group { display: inline-flex; flex: none; align-items: center; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:not(:first-child) { margin-inline-start: -1px; border-start-start-radius: 0; border-end-start-radius: 0; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:not(:last-child) { border-start-end-radius: 0; border-end-end-radius: 0; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:is(:hover, :focus-visible) { z-index: 1; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn.mod-primary + button.orbit-ui-btn.mod-primary { margin-inline-start: 0; border-inline-start-color: color-mix(in srgb, var(--text-on-accent) 30%, transparent); }\n\nbody button.orbit-ui-icon-btn {\n  position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center;\n  width: var(--orbit-ui-control); height: var(--orbit-ui-control); min-width: var(--orbit-ui-control); padding: 0; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease, opacity var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-icon-btn:hover:not(:disabled) { background-color: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-icon-btn:active:not(:disabled) { background-color: var(--orbit-ui-press); }\nbody button.orbit-ui-icon-btn:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody button.orbit-ui-icon-btn:disabled { opacity: .45; cursor: not-allowed; }\nbody button.orbit-ui-icon-btn:is([aria-pressed=\"true\"], .is-active) { background-color: var(--orbit-ui-accent-soft); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn:is([aria-pressed=\"true\"], .is-active):hover:not(:disabled) { background-color: var(--orbit-ui-accent-soft-hover); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn svg { flex: 0 0 auto; width: 16px; height: 16px; }\nbody button.orbit-ui-icon-btn.mod-small { width: var(--orbit-ui-control-s); height: var(--orbit-ui-control-s); min-width: var(--orbit-ui-control-s); }\nbody button.orbit-ui-icon-btn.mod-small svg { width: 14px; height: 14px; }\nbody button.orbit-ui-icon-btn.mod-flush { margin-inline-start: -6px; }\nbody button.orbit-ui-icon-btn.mod-small.mod-flush { margin-inline-start: -5px; }\n.orbit-ui-btn-badge {\n  position: absolute; top: 1px; inset-inline-end: 1px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;\n  min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--interactive-accent); color: var(--text-on-accent);\n  box-shadow: 0 0 0 2px var(--orbit-ui-badge-ring, var(--background-primary)); font: 600 9.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums; pointer-events: none;\n}\n.orbit-ui-btn-badge:empty { display: none; }\nbody button.orbit-ui-icon-btn.mod-expand {\n  display: inline-grid; grid-template-columns: 16px 0fr; align-items: center; justify-content: start; width: auto; padding: 0 6px;\n  transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-icon-btn.mod-expand.mod-small { grid-template-columns: 14px 0fr; padding: 0 5px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label {\n  min-width: 0; overflow: hidden; color: inherit; font: 500 13px / 1.4 var(--font-interface); text-align: start; white-space: nowrap;\n  opacity: 0; transform: translateX(-4px); transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody button.orbit-ui-icon-btn.mod-expand:dir(rtl):not(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) > .orbit-ui-btn-label { transform: translateX(4px); }\nbody button.orbit-ui-icon-btn.mod-expand.mod-small > .orbit-ui-btn-label { font-size: 12px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label::before { content: \"\"; display: inline-block; width: 6px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label::after { content: \"\"; display: inline-block; width: 2px; }\nbody button.orbit-ui-icon-btn.mod-expand:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) { grid-template-columns: 16px 1fr; }\nbody button.orbit-ui-icon-btn.mod-expand.mod-small:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) { grid-template-columns: 14px 1fr; }\nbody button.orbit-ui-icon-btn.mod-expand:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) > .orbit-ui-btn-label { opacity: 1; transform: none; }\nbody button.orbit-ui-icon-btn.mod-expand.has-value { background-color: var(--orbit-ui-accent-soft); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn.mod-expand.has-value:hover:not(:disabled) { background-color: var(--orbit-ui-accent-soft-hover); color: var(--text-accent); }\n\nbody .orbit-ui-chip svg { width: 12px; height: 12px; }\n\n.orbit-ui-count {\n  display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 6px;\n  border-radius: 999px; background: var(--orbit-ui-hover); color: var(--text-muted);\n  font: 600 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums;\n}\n.orbit-ui-count.mod-accent { background: var(--interactive-accent); color: var(--text-on-accent); }\n.orbit-ui-count:empty { display: none; }\n\n.orbit-ui-segmented {\n  position: relative; isolation: isolate; display: inline-flex; flex: none; align-items: center; gap: 2px; padding: 2px;\n  border-radius: calc(var(--orbit-ui-radius-s) + 2px); background: var(--orbit-ui-well);\n}\nbody .orbit-ui-segmented > button {\n  position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px;\n  height: calc(var(--orbit-ui-control) - 4px); min-width: 0; padding: 0 10px; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); font: 500 13px / 1 var(--font-interface); white-space: nowrap; cursor: pointer;\n  transition: color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-segmented > button:hover:not(:disabled) { color: var(--text-normal); }\nbody .orbit-ui-segmented > button:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-segmented > button:disabled { opacity: .5; cursor: not-allowed; }\nbody .orbit-ui-segmented > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) {\n  background: var(--orbit-ui-thumb); color: var(--text-normal); box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px var(--orbit-ui-border);\n}\n.orbit-ui-segmented.has-thumb::before {\n  content: \"\"; position: absolute; z-index: 0; top: 2px; bottom: 2px; left: 0; width: var(--orbit-ui-thumb-w, 0); transform: translateX(var(--orbit-ui-thumb-x, 0));\n  border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-thumb); box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px var(--orbit-ui-border);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody .orbit-ui-segmented.has-thumb > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) { background: transparent; box-shadow: none; }\nbody .orbit-ui-segmented > button svg { flex: 0 0 auto; width: 14px; height: 14px; }\nbody .orbit-ui-segmented.mod-icons > button { width: var(--orbit-ui-control); padding: 0; }\nbody .orbit-ui-segmented.mod-icons > button svg { width: 16px; height: 16px; }\n.orbit-ui-segmented .orbit-ui-count:not(.mod-accent) { min-width: 0; height: auto; padding: 0; background: none; color: var(--text-faint); font-weight: 500; }\nbody .orbit-ui-segmented > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) .orbit-ui-count:not(.mod-accent) { color: var(--text-muted); }\n\n.orbit-ui-toolbar { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; height: 36px; }\n.orbit-ui-toolbar:not(:has(> .orbit-ui-toolbar-start, > .orbit-ui-toolbar-end)) { flex-wrap: wrap; gap: 8px; height: auto; }\n.orbit-ui-toolbar > .orbit-ui-spacer { flex: 1 1 0; min-width: 0; }\n.orbit-ui-toolbar-start, .orbit-ui-toolbar-end { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; }\n.orbit-ui-toolbar-start { flex: 0 1 auto; overflow: clip; overflow-clip-margin: 4px; }\n.orbit-ui-toolbar-end { flex: none; }\n.orbit-ui-toolbar-end > :is(button.orbit-ui-btn:not(.mod-quiet, .mod-link), .orbit-ui-btn-group) { margin-inline-start: 4px; }\n.orbit-ui-toolbar .is-folded { display: none !important; }\n.orbit-ui-toolbar-title { min-width: 0; overflow: hidden; color: var(--text-normal); font: 600 14px / 1.3 var(--font-interface); text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-toolbar.mod-sub { height: 28px; }\n.orbit-ui-toolbar.mod-sub:not(:has(> :is(.orbit-ui-toolbar-start, .orbit-ui-toolbar-end) > :not([hidden]))) { display: none; }\n.orbit-ui-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; color: var(--text-muted); font-size: var(--orbit-ui-meta-size); line-height: 1.4; }\n.orbit-ui-meta > :is(:has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])), :has(+ [hidden] + :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])))::after {\n  content: \"\\2060\u00b7\"; margin-inline-start: 8px; color: var(--text-faint); font-style: normal; font-weight: 400;\n}\n.orbit-ui-meta > :is(.orbit-ui-chip, .orbit-person, .orbit-ui-btn):is(:has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])), :has(+ [hidden] + :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden]))) {\n  position: relative; margin-inline-end: calc(8px + var(--orbit-ui-meta-size) * .3);\n}\n.orbit-ui-meta > :is(.orbit-ui-chip, .orbit-person, .orbit-ui-btn)::after {\n  position: absolute; top: 50%; inset-inline-start: 100%; transform: translateY(-50%); font: 400 var(--orbit-ui-meta-size) / 1 var(--font-interface); letter-spacing: normal;\n}\n.orbit-ui-meta > .orbit-ui-path::after { float: inline-end; }\n.orbit-ui-path { min-width: 0; overflow: hidden; color: var(--text-faint); font-size: var(--orbit-ui-meta-size); text-overflow: ellipsis; white-space: nowrap; }\n\n.orbit-ui-section { margin: 0; }\n.orbit-ui-section + .orbit-ui-section { margin-top: var(--orbit-ui-section-gap); }\n.orbit-ui-section-header {\n  display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 0; margin-bottom: 8px;\n  list-style: none; cursor: pointer; user-select: none; color: var(--text-normal);\n}\n.orbit-ui-section-header::-webkit-details-marker { display: none; }\ndetails.orbit-ui-section > .orbit-ui-section-header::before {\n  content: \"\"; box-sizing: border-box; flex: 0 0 auto; width: 6px; height: 6px; margin-inline-end: calc(var(--orbit-ui-inset) - 14px);\n  border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint);\n  transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\ndetails.orbit-ui-section[open] > .orbit-ui-section-header::before { transform: translateX(1.5px) rotate(45deg); }\n.orbit-ui-section-header:focus-visible { outline: none; border-radius: var(--orbit-ui-radius-s); box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-ui-section-title { margin: 0; font: 650 13px / 1.3 var(--font-interface); letter-spacing: .01em; color: var(--text-normal); }\n.orbit-ui-section-header .orbit-ui-count { margin-inline-start: 2px; }\n.orbit-ui-section-header > .orbit-ui-spacer { flex: 1 1 auto; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header { gap: 6px; min-height: 26px; padding: 0; margin-bottom: 0; }\n.orbit-ui-modal details.orbit-ui-section[open] > .orbit-ui-section-header { margin-bottom: 8px; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header > * { order: 2; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header > .orbit-ui-section-title { order: 0; color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header:hover > .orbit-ui-section-title { color: var(--text-normal); }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::before { content: none; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::after {\n  content: \"\"; order: 1; flex: 0 0 auto; width: 5px; height: 5px; margin: -2px 2px 0; border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint);\n  transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\n.orbit-ui-modal details.orbit-ui-section[open] > .orbit-ui-section-header::after { margin-top: -5px; transform: rotate(45deg); }\n.orbit-ui-stack { display: flex; flex-direction: column; gap: 8px; min-width: 0; }\n\n.orbit-ui-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 24px 12px; color: var(--text-muted); font-size: 13px; line-height: 1.5; text-align: center; }\n.orbit-ui-empty svg:not(.orbit-ui-btn svg) { width: 22px; height: 22px; color: var(--text-faint); }\n.orbit-ui-empty-icon { display: inline-flex; }\n.orbit-ui-empty-text { max-width: 32em; margin: 0; }\nbody .orbit-ui-empty > button.orbit-ui-btn { margin-top: 4px; }\nbody .orbit-ui-banner > svg { width: 16px; height: 16px; margin-top: 1px; flex: 0 0 auto; color: rgb(var(--orbit-ui-tone)); }\n\n.orbit-ui-search { --orbit-ui-search-width: 200px; position: relative; display: inline-flex; flex: none; align-items: center; width: 100%; height: var(--orbit-ui-control); }\n.orbit-ui-search.mod-expand { width: var(--orbit-ui-control); }\n.orbit-ui-search.mod-expand:is(:focus-within, .has-value) { width: var(--orbit-ui-search-width); }\n.orbit-ui-search-icon { position: absolute; z-index: 1; top: 50%; inset-inline-start: 6px; display: inline-flex; color: var(--text-muted); transform: translateY(-50%); pointer-events: none; }\nbody .orbit-ui-search-icon svg { width: 16px; height: 16px; }\nbody .orbit-ui-search > input.orbit-ui-search-input {\n  box-sizing: border-box; width: 100%; height: 100%; min-width: 0; margin: 0; padding: 0 26px 0 28px;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-raised); box-shadow: none;\n  color: var(--text-normal); font: 400 13px / 1 var(--font-interface); cursor: text;\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-search > input.orbit-ui-search-input::placeholder { color: var(--text-faint); }\nbody .orbit-ui-search > input.orbit-ui-search-input::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }\nbody .orbit-ui-search > input.orbit-ui-search-input:hover { border-color: var(--orbit-ui-border-strong); }\nbody .orbit-ui-search > input.orbit-ui-search-input:focus { border-color: hsla(var(--interactive-accent-hsl), .7); box-shadow: 0 0 0 3px hsla(var(--interactive-accent-hsl), .16); outline: none; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value) > input.orbit-ui-search-input { padding: 0; border-color: transparent; background: transparent; color: transparent; cursor: pointer; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value) > input.orbit-ui-search-input::placeholder { color: transparent; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value):hover > input.orbit-ui-search-input { background: var(--orbit-ui-hover); }\n.orbit-ui-search.mod-expand:not(:focus-within, .has-value):hover > .orbit-ui-search-icon { color: var(--text-normal); }\nbody .orbit-ui-search > button.orbit-ui-search-clear { position: absolute; z-index: 1; top: 50%; inset-inline-end: 3px; width: 20px; height: 20px; min-width: 20px; transform: translateY(-50%); }\nbody .orbit-ui-search > button.orbit-ui-search-clear svg { width: 14px; height: 14px; }\n.orbit-ui-search:not(.has-value) > .orbit-ui-search-clear { display: none; }\n\n.orbit-ui-filter-chip {\n  display: inline-flex; flex: none; align-items: center; max-width: 280px; height: var(--orbit-ui-control-s);\n  border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-well); color: var(--text-normal);\n  font: 500 12px / 1 var(--font-interface); transition: background-color var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-filter-chip:hover { background: var(--orbit-ui-press); }\nbody button.orbit-ui-filter-chip-open {\n  display: inline-flex; align-items: center; gap: 5px; height: 100%; min-width: 0; padding: 0 2px 0 8px; margin: 0;\n  border: 0; border-radius: 0; border-start-start-radius: var(--orbit-ui-radius-s); border-end-start-radius: var(--orbit-ui-radius-s);\n  background: transparent; box-shadow: none; color: inherit; font: inherit; cursor: pointer;\n}\nbody button.orbit-ui-filter-chip-open:disabled { opacity: 1; cursor: default; }\nbody button.orbit-ui-filter-chip-open svg { flex: none; width: 13px; height: 13px; color: var(--text-muted); }\n.orbit-ui-filter-chip-field { flex: none; color: var(--text-muted); }\n.orbit-ui-filter-chip-field::after { content: \":\"; }\n.orbit-ui-filter-chip-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody button.orbit-ui-filter-chip-remove {\n  display: inline-flex; flex: none; align-items: center; justify-content: center; width: 20px; height: 20px; min-width: 0; padding: 0; margin: 0 2px 0 0;\n  border: 0; border-radius: 4px; background: transparent; box-shadow: none; color: var(--text-muted); cursor: pointer;\n}\nbody button.orbit-ui-filter-chip-remove:hover { background: var(--orbit-ui-press); color: var(--text-normal); }\nbody button.orbit-ui-filter-chip-remove svg { width: 12px; height: 12px; }\nbody :is(button.orbit-ui-filter-chip-open, button.orbit-ui-filter-chip-remove):focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n\n.orbit-ui-popover {\n  position: fixed; z-index: var(--layer-menu, 65); display: flex; flex-direction: column; box-sizing: border-box;\n  min-width: 220px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); padding: 4px; overflow-y: auto; overscroll-behavior: contain;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-m); background: var(--orbit-ui-pop-bg); box-shadow: var(--orbit-ui-shadow-pop);\n  color: var(--text-normal); font: 400 13px / 1.4 var(--font-interface); text-align: start;\n  animation: orbit-ui-pop-in var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n.orbit-ui-popover[data-side=\"top\"] { animation-name: orbit-ui-pop-in-above; }\n.orbit-ui-popover:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; }\n.orbit-ui-popover [hidden] { display: none !important; }\n@keyframes orbit-ui-pop-in { from { opacity: 0; transform: translateY(4px); } }\n@keyframes orbit-ui-pop-in-above { from { opacity: 0; transform: translateY(-4px); } }\n.orbit-ui-pop-section { display: flex; flex-direction: column; min-width: 0; padding: 2px 0; }\n.orbit-ui-pop-section + .orbit-ui-pop-section { margin: 2px -4px 0; padding: 4px 4px 2px; border-top: var(--orbit-ui-hairline); }\n.orbit-ui-pop-title { padding: 6px 8px 4px; color: var(--text-muted); font: 500 12px / 1.3 var(--font-interface); }\n.orbit-ui-pop-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 32px; padding: 0 8px; border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); }\nbody button.orbit-ui-pop-row {\n  box-sizing: border-box; justify-content: flex-start; width: 100%; height: auto; margin: 0; border: 0; background: transparent; box-shadow: none;\n  font: inherit; text-align: start; cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-pop-row:hover:not(:disabled) { background: var(--orbit-ui-hover); }\nbody button.orbit-ui-pop-row:focus-visible { background: var(--orbit-ui-hover); outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody button.orbit-ui-pop-row:disabled { opacity: .5; cursor: not-allowed; }\n.orbit-ui-pop-row:has(.orbit-ui-switch:not(:disabled)) { cursor: pointer; }\n.orbit-ui-pop-icon { display: inline-flex; flex: none; color: var(--text-muted); }\nbody .orbit-ui-pop-icon svg { width: 16px; height: 16px; }\n.orbit-ui-pop-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-pop-hint { flex: none; color: var(--text-faint); font-size: 12px; font-variant-numeric: tabular-nums; }\n.orbit-ui-pop-control { display: inline-flex; flex: none; align-items: center; gap: 6px; margin-inline-start: auto; }\n.orbit-ui-pop-control:empty { display: none; }\n.orbit-ui-pop-check { width: 16px; height: 16px; color: var(--text-accent); opacity: 0; }\n.orbit-ui-pop-row[aria-pressed=\"true\"] .orbit-ui-pop-check { opacity: 1; }\n\nbody button.orbit-ui-switch {\n  position: relative; display: inline-block; flex: none; box-sizing: border-box; width: 28px; height: 16px; min-width: 0; padding: 0; margin: 0;\n  border: 0; border-radius: 999px; background: var(--orbit-ui-switch-off); box-shadow: none; cursor: pointer;\n  transition: background-color var(--orbit-ui-fast) ease;\n}\nbody button.orbit-ui-switch::after {\n  content: \"\"; position: absolute; top: 2px; inset-inline-start: 2px; width: 12px; height: 12px; border-radius: 50%;\n  background: var(--orbit-ui-switch-thumb); box-shadow: 0 1px 2px rgba(0, 0, 0, .2);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease), background-color var(--orbit-ui-fast) ease;\n}\nbody button.orbit-ui-switch:hover:not(:disabled) { background: color-mix(in srgb, var(--text-normal) 24%, transparent); }\nbody button.orbit-ui-switch[aria-checked=\"true\"] { background: var(--interactive-accent); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]:hover:not(:disabled) { background: color-mix(in srgb, var(--interactive-accent) 88%, var(--text-normal)); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]::after { background: var(--text-on-accent); transform: translateX(12px); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]:dir(rtl)::after { transform: translateX(-12px); }\nbody button.orbit-ui-switch:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 2px; }\nbody button.orbit-ui-switch:disabled { opacity: .5; cursor: not-allowed; }\n.orbit-ui-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }\n\n.orbit-ui-rows { --orbit-ui-cols: minmax(0, 1fr); --orbit-ui-row-h: var(--orbit-ui-row); display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-rows.mod-compact { --orbit-ui-row-h: var(--orbit-ui-row-compact); }\n.orbit-ui-row {\n  display: grid; grid-template-columns: var(--orbit-ui-cols); grid-template-rows: var(--orbit-ui-row-h); align-items: center; column-gap: 8px;\n  min-width: 0; padding-inline: 8px; border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); font-size: 13px; line-height: 1.3;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-row:is(:hover, :focus-within) { background-color: var(--orbit-ui-hover); }\n.orbit-ui-row.is-selected { background-color: var(--orbit-ui-accent-soft); }\n.orbit-ui-row.is-selected:is(:hover, :focus-within) { background-color: var(--orbit-ui-accent-soft-hover); }\n.orbit-ui-row.is-action { cursor: pointer; }\n.orbit-ui-row:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\n.orbit-ui-cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-cell.mod-title { color: var(--text-normal); font-size: 13px; font-weight: 450; }\n.orbit-ui-cell:is(.mod-meta, .mod-num) { color: var(--text-muted); font-size: 12px; }\n.orbit-ui-cell.mod-num { font-variant-numeric: tabular-nums; text-align: end; }\n.orbit-ui-cell:is(.mod-icon, .mod-actions) { display: flex; align-items: center; gap: 2px; overflow: visible; }\n.orbit-ui-cell.mod-chips { display: flex; align-items: center; gap: 4px; }\n.orbit-ui-cell.mod-actions { justify-content: flex-end; opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-row:is(:hover, :focus-within) > .orbit-ui-cell.mod-actions { opacity: 1; }\n@media (hover: none) { .orbit-ui-cell.mod-actions { opacity: 1; } }\n.orbit-ui-cell.mod-detail { grid-column: var(--orbit-ui-detail-col, 1 / -1); align-self: start; margin-top: -5px; padding-bottom: 7px; color: var(--text-muted); font-size: 12px; }\n\n.orbit-ui-group { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-group-header { display: flex; align-items: center; gap: 4px; height: 28px; min-width: 0; border-bottom: var(--orbit-ui-hairline); }\nbody button.orbit-ui-group-toggle {\n  display: inline-flex; flex: 1 1 auto; align-items: center; justify-content: flex-start; gap: 6px; height: 24px; min-width: 0; padding: 0 6px 0 4px; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); font: 600 12px / 1 var(--font-interface); text-align: start; cursor: pointer;\n  transition: color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-group-toggle:hover { background: transparent; color: var(--text-normal); }\nbody button.orbit-ui-group-toggle:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n.orbit-ui-group-chevron { display: inline-flex; flex: none; color: var(--text-faint); transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease); }\nbody .orbit-ui-group-chevron svg, body .orbit-ui-group-icon svg { width: 14px; height: 14px; }\n.orbit-ui-group.is-open .orbit-ui-group-chevron { transform: rotate(90deg); }\n.orbit-ui-group-icon { display: inline-flex; flex: none; color: var(--text-muted); }\n.orbit-ui-group-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-group-header .orbit-ui-count { min-width: 0; height: auto; padding: 0; background: none; color: var(--text-faint); font-weight: 500; }\n.orbit-ui-group-actions { display: inline-flex; flex: none; align-items: center; gap: 2px; opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-group-header:is(:hover, :focus-within) > .orbit-ui-group-actions { opacity: 1; }\n@media (hover: none) { .orbit-ui-group-actions { opacity: 1; } }\n.orbit-ui-group-body { display: grid; grid-template-rows: 1fr; }\n.orbit-ui-group:not(.is-open) > .orbit-ui-group-body { grid-template-rows: 0fr; visibility: hidden; }\n.orbit-ui-group-inner { min-height: 0; overflow: clip; transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease); }\n.orbit-ui-group:not(.is-open) > .orbit-ui-group-body > .orbit-ui-group-inner { opacity: 0; transform: translateY(-4px); }\n\n.orbit-ui-thead {\n  position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: var(--orbit-ui-cols); align-items: center; column-gap: 8px;\n  height: 28px; padding-inline: 8px; border-bottom: var(--orbit-ui-hairline); background: var(--orbit-ui-thead-bg, var(--background-primary));\n  color: var(--text-muted); font: 500 12px / 1 var(--font-interface);\n}\n.orbit-ui-th { display: inline-flex; align-items: center; gap: 4px; justify-self: start; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; }\n.orbit-ui-th.mod-num { justify-self: end; }\nbody button.orbit-ui-th {\n  height: 22px; padding: 0 4px; margin: 0 -4px; border: 0; border-radius: 4px; background: transparent; box-shadow: none;\n  color: inherit; font: inherit; cursor: pointer; transition: color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-th:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-th:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n.orbit-ui-th:is([aria-sort=\"ascending\"], [aria-sort=\"descending\"]) { color: var(--text-normal); }\n.orbit-ui-th:is([aria-sort=\"ascending\"], [aria-sort=\"descending\"])::after {\n  content: \"\"; flex: none; box-sizing: border-box; width: 6px; height: 6px; margin: 0 2px;\n  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1.5px) rotate(45deg);\n}\n.orbit-ui-th[aria-sort=\"ascending\"]::after { transform: translateY(1.5px) rotate(-135deg); }\n\n.orbit-ui-status, .orbit-ui-priority { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 14px; height: 14px; color: var(--text-muted); }\nbody .orbit-ui-status svg, body .orbit-ui-priority svg { display: block; width: 14px; height: 14px; overflow: visible; }\n.orbit-ui-status:is([data-status=\"backlog\"], [data-status=\"canceled\"]), .orbit-ui-priority[data-priority=\"none\"] { color: var(--text-faint); }\n.orbit-ui-status[data-status=\"in-progress\"] { color: rgb(var(--color-yellow-rgb)); }\n.orbit-ui-status[data-status=\"in-review\"] { color: rgb(var(--color-green-rgb)); }\n.orbit-ui-status[data-status=\"done\"] { color: var(--interactive-accent); }\n.orbit-ui-priority[data-priority=\"urgent\"] { color: rgb(var(--color-orange-rgb)); }\n.orbit-ui-priority .is-off { opacity: .3; }\n:is(.orbit-ui-status, .orbit-ui-priority) .orbit-ui-icon-cut { stroke: var(--orbit-ui-icon-cut, var(--background-primary)); }\n:is(.orbit-ui-status, .orbit-ui-priority) .orbit-ui-icon-cut-fill { fill: var(--orbit-ui-icon-cut, var(--background-primary)); }\n\n.orbit-ui-avatars { display: inline-flex; flex: none; align-items: center; isolation: isolate; }\n.orbit-ui-avatars > .orbit-person { position: relative; z-index: 1; width: 20px; height: 20px; min-width: 20px; font-size: 8px; box-shadow: 0 0 0 2px var(--orbit-ui-avatar-ring, var(--background-primary)); }\n.orbit-ui-avatars > .orbit-person:nth-child(1) { z-index: 3; }\n.orbit-ui-avatars > .orbit-person:nth-child(2) { z-index: 2; }\n.orbit-ui-avatars > .orbit-person.orbit-person-cjk { font-size: 9.5px; }\n.orbit-ui-avatars > .orbit-person + .orbit-person { margin-inline-start: -6px; }\n.orbit-ui-avatars-more { margin-inline-start: 4px; color: var(--text-muted); font: 500 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums; }\n\n.orbit-ui-spinner {\n  display: inline-block; flex: none; box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%;\n  border: 1.5px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor; color: var(--text-muted);\n  animation: orbit-ui-spin 700ms linear infinite;\n}\n@keyframes orbit-ui-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }\n\nbody button.orbit-ui-btn > svg.orbit-ui-btn-trail { width: 12px; height: 12px; margin-inline-end: -2px; color: var(--text-muted); transition: transform var(--orbit-ui-fast) ease; }\nbody button.orbit-ui-btn:is(.mod-primary, .mod-soft, .mod-danger, .mod-link, [aria-pressed=\"true\"]) > svg.orbit-ui-btn-trail { color: inherit; }\nbody button.orbit-ui-btn[aria-expanded=\"true\"]:not(.mod-primary, .mod-soft, .mod-link, [aria-pressed=\"true\"]) { background-color: var(--orbit-ui-raised-active); border-color: var(--orbit-ui-border-strong); }\nbody button.orbit-ui-btn.mod-quiet[aria-expanded=\"true\"]:not([aria-pressed=\"true\"]) { background-color: var(--orbit-ui-press); border-color: transparent; color: var(--text-normal); }\nbody button.orbit-ui-btn[aria-expanded=\"true\"] > svg.orbit-ui-btn-chevron { transform: rotate(180deg); }\n.orbit-ui-link { color: var(--text-accent); font-weight: 500; cursor: pointer; border-radius: 2px; overflow-wrap: break-word; -webkit-box-decoration-break: clone; box-decoration-break: clone; }\n.orbit-ui-link:hover { text-decoration: underline; text-underline-offset: 2px; }\n.orbit-ui-link:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\n.orbit-ui-link[aria-disabled=\"true\"] { opacity: .5; cursor: not-allowed; text-decoration: none; }\n.orbit-ui-filter-chip > span.orbit-ui-filter-chip-open { display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 100%; padding: 0 2px 0 8px; }\n.orbit-ui-filter-chip > span.orbit-ui-filter-chip-open svg { flex: none; width: 13px; height: 13px; color: var(--text-muted); }\n.orbit-ui-filter-chip > .orbit-ui-filter-chip-open:last-child { padding-inline-end: 8px; }\n.orbit-ui-filter-chip.is-static:hover { background: var(--orbit-ui-well); }\n.orbit-ui-avatar-filter { display: inline-flex; flex: none; align-items: center; gap: 3px; }\nbody .orbit-ui-avatar-filter > .orbit-person { width: 24px; height: 24px; min-width: 24px; font-size: 9px; transition: opacity var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease; }\nbody .orbit-ui-avatar-filter > .orbit-person.orbit-person-cjk { font-size: 10.5px; }\n.orbit-ui-avatar-filter.is-filtered > .orbit-person:not([aria-pressed=\"true\"]) { opacity: .4; }\n.orbit-ui-avatar-filter.is-filtered > .orbit-person:not([aria-pressed=\"true\"]):hover { opacity: .75; }\nbody .orbit-ui-avatar-filter > .orbit-person[aria-pressed=\"true\"] { box-shadow: 0 0 0 2px var(--orbit-ui-avatar-ring, var(--background-primary)), 0 0 0 3.5px var(--interactive-accent); }\nbody .orbit-ui-avatar-filter > .orbit-person:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 2px; }\nbody .orbit-ui-avatar-filter > button.orbit-ui-btn { margin-inline-start: 2px; }\n\n@media (prefers-reduced-motion: reduce) {\n  body button.orbit-ui-btn, body button.orbit-ui-icon-btn, body button.orbit-ui-icon-btn.mod-expand, body button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label,\n  body .orbit-ui-segmented > button, .orbit-ui-segmented.has-thumb::before, body .orbit-ui-search > input.orbit-ui-search-input,\n  .orbit-ui-filter-chip, body button.orbit-ui-pop-row, body button.orbit-ui-switch, body button.orbit-ui-switch::after, .orbit-ui-row, .orbit-ui-cell.mod-actions,\n  body button.orbit-ui-group-toggle, .orbit-ui-group-chevron, .orbit-ui-group-actions, .orbit-ui-group-inner,\n  body button.orbit-ui-th,\n  .orbit-ui-card, details.orbit-ui-section > .orbit-ui-section-header::before, .orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::after, .orbit-ui-card-actions { transition: none; }\n  body button.orbit-ui-btn:active:not(:disabled, [aria-disabled=\"true\"]) { transform: none; }\n  .orbit-ui-popover { animation: none; }\n  .orbit-ui-spinner, body :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading::before { animation-duration: 1.6s; }\n}\n@media (prefers-reduced-motion: reduce) {\n  body button.orbit-ui-btn > svg.orbit-ui-btn-trail, body .orbit-ui-avatar-filter > .orbit-person { transition: none; }\n}\n\n.orbit-ui-panes { display: flex; flex-direction: column; min-height: 0; }\n.orbit-ui-pane { display: flex; flex: 1 1 0px; flex-direction: column; min-height: 104px; }\n.orbit-ui-pane.is-folded { flex: 0 0 auto; min-height: 0; }\n.orbit-ui-pane-header {\n  display: flex; flex: none; align-items: center; gap: 8px; min-height: 34px; padding: 4px 8px 4px 0; border-radius: var(--orbit-ui-radius-s);\n  color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; cursor: pointer; user-select: none;\n}\n.orbit-ui-pane-header::before {\n  content: \"\"; box-sizing: border-box; flex: 0 0 auto; width: 6px; height: 6px; margin-inline-end: calc(var(--orbit-ui-inset) - 14px);\n  border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint); transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\n.orbit-ui-pane-header[aria-expanded=\"true\"]::before { transform: translateX(1.5px) rotate(45deg); }\n.orbit-ui-pane-header:hover { color: var(--text-normal); }\n.orbit-ui-pane-header:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-ui-pane-header[aria-disabled=\"true\"] { cursor: default; opacity: .55; }\n.orbit-ui-pane-header[aria-disabled=\"true\"]:hover { color: var(--text-muted); }\n.orbit-ui-pane-header[aria-disabled=\"true\"]::before { opacity: .5; }\n.orbit-ui-pane-title { color: inherit; }\n.orbit-ui-pane-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }\n.orbit-ui-pane.is-folded > .orbit-ui-pane-body { display: none; }\n.orbit-ui-pane-divider { position: relative; z-index: 2; flex: none; height: 9px; margin: -4px 0; cursor: row-resize; touch-action: none; }\n.orbit-ui-pane-divider::after { content: \"\"; position: absolute; inset-inline: 0; top: 4px; height: 1px; background: var(--orbit-ui-border); transition: background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease; }\n.orbit-ui-pane-divider:not(.is-inert):hover::after, .orbit-ui-pane-divider.is-dragging::after { background: var(--interactive-accent); box-shadow: 0 0 0 .5px var(--interactive-accent); }\n.orbit-ui-pane-divider:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; }\n.orbit-ui-pane-divider.is-inert { cursor: default; }\n.orbit-ui-panes.is-resizing { cursor: row-resize; user-select: none; }\n.orbit-ui-panes.is-resizing .orbit-ui-pane-body { pointer-events: none; }\n@media (prefers-reduced-motion: reduce) { .orbit-ui-pane-header::before, .orbit-ui-pane-divider::after { transition: none; } }\n\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn, .orbit-ui-btn-badge, .orbit-ui-btn-group, .orbit-ui-kbd, .orbit-ui-count, .orbit-ui-segmented,\n  .orbit-ui-segmented > button, .orbit-ui-toolbar, .orbit-ui-toolbar-start, .orbit-ui-toolbar-end, .orbit-ui-meta, .orbit-ui-section-header, .orbit-ui-stack,\n  .orbit-ui-empty, .orbit-ui-empty-icon, .orbit-ui-search, .orbit-ui-search-icon, .orbit-ui-filter-chip, .orbit-ui-filter-chip-open, button.orbit-ui-filter-chip-remove,\n  .orbit-ui-popover, .orbit-ui-pop-section, .orbit-ui-pop-row, .orbit-ui-pop-icon, .orbit-ui-pop-control, button.orbit-ui-switch, .orbit-ui-rows, .orbit-ui-row,\n  .orbit-ui-cell.mod-icon, .orbit-ui-cell.mod-actions, .orbit-ui-cell.mod-chips, .orbit-ui-group, .orbit-ui-group-header, button.orbit-ui-group-toggle,\n  .orbit-ui-group-chevron, .orbit-ui-group-icon, .orbit-ui-group-actions, .orbit-ui-group-body, .orbit-ui-thead, .orbit-ui-th, .orbit-ui-status,\n  .orbit-ui-priority, .orbit-ui-avatars, .orbit-ui-spinner, .orbit-ui-avatar-filter, .orbit-ui-link, .orbit-ui-panes, .orbit-ui-pane,\n  .orbit-ui-pane-header)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/tokens.css": (module, exports) => {
+module.exports = "body {\n  --orbit-ui-radius-s: 6px;\n  --orbit-ui-radius-m: 10px;\n  --orbit-ui-radius-l: 14px;\n  --orbit-ui-border: var(--background-modifier-border);\n  --orbit-ui-border-strong: var(--background-modifier-border-hover);\n  --orbit-ui-surface: var(--background-primary);\n  --orbit-ui-surface-alt: var(--background-secondary);\n  --orbit-ui-hover: var(--background-modifier-hover);\n  --orbit-ui-meta-size: 12px;\n  --orbit-ui-body-size: 14px;\n  --orbit-ui-focus: 0 0 0 2px hsla(var(--interactive-accent-hsl), .45);\n  --orbit-ui-inset: 12px;\n  --orbit-ui-section-gap: 16px;\n  --orbit-ui-label-width: 84px;\n  --orbit-ui-line: 28px;\n  --orbit-ui-avatar: 24px;\n  --orbit-ui-indent: 32px;\n  --orbit-ui-list-indent: 1.25em;\n  --orbit-ui-row: 34px;\n  --orbit-ui-row-compact: 28px;\n  --orbit-ui-control: 28px;\n  --orbit-ui-control-s: 24px;\n  --orbit-ui-control-l: 32px;\n  --orbit-ui-space-1: 2px;\n  --orbit-ui-space-2: 4px;\n  --orbit-ui-space-3: 6px;\n  --orbit-ui-space-4: 8px;\n  --orbit-ui-space-5: 10px;\n  --orbit-ui-space-6: 12px;\n  --orbit-ui-space-7: 16px;\n  --orbit-ui-space-8: 20px;\n  --orbit-ui-space-9: 24px;\n  --orbit-ui-space-10: 32px;\n  --orbit-ui-radius-xs: 4px;\n  --orbit-ui-radius-xl: 18px;\n  --orbit-ui-radius-pill: 999px;\n  --orbit-ui-text-2xs: 10.5px;\n  --orbit-ui-text-xs: 11.5px;\n  --orbit-ui-text-s: 12px;\n  --orbit-ui-text-m: 13px;\n  --orbit-ui-text-l: 14px;\n  --orbit-ui-text-xl: 17px;\n  --orbit-ui-text-2xl: 20px;\n  --orbit-ui-weight-medium: 500;\n  --orbit-ui-weight-strong: 600;\n  --orbit-ui-weight-title: 650;\n  --orbit-ui-icon-xs: 12px;\n  --orbit-ui-icon-s: 14px;\n  --orbit-ui-icon-m: 16px;\n  --orbit-ui-icon-l: 18px;\n  --orbit-ui-avatar-s: 18px;\n  --orbit-ui-avatar-m: 20px;\n  --orbit-ui-avatar-l: 24px;\n  --orbit-ui-elevation-1: 0 1px 1px rgba(0, 0, 0, .04), 0 1px 2px rgba(0, 0, 0, .06);\n  --orbit-ui-elevation-2: 0 2px 6px rgba(0, 0, 0, .08), 0 1px 2px rgba(0, 0, 0, .06);\n  --orbit-ui-elevation-3: 0 8px 24px rgba(0, 0, 0, .14), 0 2px 6px rgba(0, 0, 0, .08);\n  --orbit-ui-overlay-bg: var(--background-primary);\n  --orbit-ui-z-sticky: 3;\n  --orbit-ui-z-float: 5;\n  --orbit-ui-z-overlay: var(--layer-menu, 65);\n  --orbit-ui-z-tooltip: var(--layer-tooltip, 70);\n  --orbit-ui-feedback: 80ms;\n  --orbit-ui-fast: 100ms;\n  --orbit-ui-slow: var(--orbit-ui-fast);\n  --orbit-ui-ease: cubic-bezier(.2, .8, .2, 1);\n  --orbit-ui-ease-exit: cubic-bezier(.4, 0, 1, 1);\n  --orbit-ui-progress-delay: 120ms;\n  --orbit-ui-busy-delay: 400ms;\n  --orbit-ui-pulse: 1200ms;\n  --orbit-ui-shadow-xs: var(--orbit-ui-elevation-1);\n  --orbit-ui-shadow-pop: var(--orbit-ui-elevation-3);\n  --orbit-ui-skeleton: color-mix(in srgb, var(--text-normal) 7%, transparent);\n  --orbit-ui-hairline: 1px solid var(--orbit-ui-border);\n  --orbit-ui-accent-soft: hsla(var(--interactive-accent-hsl), .12);\n  --orbit-ui-accent-soft-hover: hsla(var(--interactive-accent-hsl), .18);\n  --orbit-ui-focus-color: hsla(var(--interactive-accent-hsl), .7);\n  --orbit-ui-focus-ring: 0 0 0 2px var(--orbit-ui-focus-color);\n  --orbit-ui-focus-ring-inset: inset 0 0 0 2px var(--orbit-ui-focus-color);\n  --orbit-ui-raised: var(--background-primary);\n  --orbit-ui-raised-hover: color-mix(in srgb, var(--background-primary) 95%, var(--text-normal));\n  --orbit-ui-raised-active: color-mix(in srgb, var(--background-primary) 90%, var(--text-normal));\n  --orbit-ui-press: color-mix(in srgb, var(--text-normal) 10%, transparent);\n  --orbit-ui-well: color-mix(in srgb, var(--text-normal) 5%, transparent);\n  --orbit-ui-thumb: var(--background-primary);\n  --orbit-ui-pop-bg: var(--orbit-ui-overlay-bg);\n  --orbit-ui-switch-off: color-mix(in srgb, var(--text-normal) 18%, transparent);\n  --orbit-ui-switch-thumb: var(--background-primary);\n}\n.theme-dark {\n  --orbit-ui-elevation-1: 0 1px 1px rgba(0, 0, 0, .18), 0 1px 2px rgba(0, 0, 0, .22);\n  --orbit-ui-elevation-2: 0 4px 12px rgba(0, 0, 0, .32), 0 1px 3px rgba(0, 0, 0, .24);\n  --orbit-ui-elevation-3: 0 12px 32px rgba(0, 0, 0, .44), 0 2px 8px rgba(0, 0, 0, .28);\n  --orbit-ui-overlay-bg: var(--background-secondary);\n  --orbit-ui-skeleton: color-mix(in srgb, var(--text-normal) 9%, transparent);\n  --orbit-ui-raised: color-mix(in srgb, var(--text-normal) 6%, transparent);\n  --orbit-ui-raised-hover: color-mix(in srgb, var(--text-normal) 10%, transparent);\n  --orbit-ui-raised-active: color-mix(in srgb, var(--text-normal) 14%, transparent);\n  --orbit-ui-thumb: color-mix(in srgb, var(--text-normal) 13%, transparent);\n  --orbit-ui-switch-thumb: var(--text-normal);\n}\n@media (prefers-reduced-motion: reduce) {\n  body {\n    --orbit-ui-feedback: 0ms;\n    --orbit-ui-fast: 0ms;\n    --orbit-ui-pulse: 0ms;\n  }\n}\n";
+},
 "orbit-core/ui/state.js": (module, exports) => {
 "use strict";
 
-/**
- * Shared cross-bundle UI state mounted on `document.__orbitUiState` (`V3-35`)
- * so multiple Orbit plugins coordinate overlay exclusivity and unique DOM/ARIA IDs.
- */
 function uiState(doc) {
   const target = doc || globalThis.activeDocument || globalThis.document;
   if (!target || typeof target !== "object") {
@@ -2676,109 +2793,26 @@ module.exports = { uiState };
 },
 "orbit-core/ui/ui-kit.js": (module, exports) => {
 "use strict";
-// The Orbit UI kit's helpers: plain DOM builders for the kit classes in the record service's stylesheet (`orbit-ui-*`,
-// plugins/orbit-personal/styles.css), so every surface draws buttons, toolbars, popovers and rows the same way.
-// A helper returns DOM, registers nothing on the window or the document while nothing is open, and leaves cleanup to the
-// caller's view: a popover adds its listeners when it opens and removes them when it closes, and nothing keeps a timer
-// while nothing is shown. Text reaches the helpers translated by the caller's t(); the kit's own words (More, Clear,
-// Remove, relative times) come from the shared catalogs.
-//
-//   el(parent, tag, className?, text?)                                    → element
-//   button(parent, { label, icon?, trailingIcon?, variant?, size?, onClick, tooltip?, disabled?, pressed?, kbd? }) → button
-//     variant "primary", "soft", "quiet", "danger", "link", or "primary danger" for a red fill; size "small" or
-//     "large". A button without a label is square (`mod-icon`) and is named by `tooltip`. `trailingIcon` follows the
-//     label (a menu trigger's "chevron-down"). A labelled button that discloses something (a section, a thread, a
-//     menu) sets aria-expanded; "true" draws it open: a pressed surface and its trailing chevron turned over.
-//   inlineLink(parent, { label, onClick, action?, tooltip?, disabled? }) → span: a link inside a sentence that wraps
-//     with it (role link; with `action` role button). A <button> cannot wrap: browsers lay it out as one block.
-//   iconButton(parent, { icon, label, onClick, size?, pressed?, expand?, badge? }) → button
-//     `label` is the aria-label, which Obsidian shows as the tooltip; with `expand` it is the label that slides out.
-//   segmented(parent, { options: [{ id, label?, icon?, count? }], value, onChange, iconsOnly?, label? })
-//     → { el, set(id), setCount(id, n) }: a radio group whose thumb glides to the chosen option.
-//   toolbar(parent, { sub? }) → { el, start, end, fit() }: controls with data-fold="n" fold into More, lowest n first.
-//   search(parent, { placeholder, value, onInput, delay? }) → { el, input, set(text) }
-//   filterChip(parent, { icon?, field, value, onOpen, onRemove }) → chip; onOpen(anchor)
-//   valueChip(parent, { icon?, value, title?, onOpen?, onRemove? }) → chip: a filter chip without a field name; it
-//     opens only with onOpen (else its value is text) and has × only with onRemove.
-//   popover(anchor, build, { placement?, width? }) → { close, el }; build(panel, close)
-//   popSection(panel, title?) → section
-//   popRow(section, { label, icon?, hint?, checked?, onClick? }) → row; row.control is the slot on its right
-//   switchControl(parent, { value, onChange, label }) → switch
-//   group(parent, { key, title, icon?, count?, open, onToggle, actions? }) → { el, header, body, setCount(n), setOpen(open) }
-//   rows(parent, { cols }) → list; row(list, { selected?, onOpen? }) → row; cell(row, className?, text?) → cell
-//   statusIcon(parent, status), priorityIcon(parent, priority) → element
-//   spinner(parent), empty(parent, { icon, text, action? }) → element
-//   relativeTime(ms, now?) → 刚刚, 5 分钟前, 2 小时前, 昨天 14:20, 11月9日
 const { setIcon, Scope } = require("obsidian");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 const { frameBatched } = __orbitUse("orbit-core/runtime/schedule.js");
 const { uiState } = __orbitUse("orbit-core/ui/state.js");
+const { ensureKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
 
-const CORE_STYLE_ID = "orbit-ui-core-style";
-const CORE_STYLE_VERSION = "2026-11-14-v1";
-const CORE_FALLBACK_CSS = [
-  ":where(.orbit-ui-popover,.orbit-ui-toolbar,.orbit-ui-group,.orbit-ui-rows,.orbit-ui-chart,.orbit-ui-widget){",
-  "--orbit-ui-radius-s:6px;--orbit-ui-radius:8px;--orbit-ui-radius-m:10px;--orbit-ui-radius-l:12px;--orbit-ui-radius-xl:18px;",
-  "--orbit-ui-control:28px;--orbit-ui-control-s:24px;--orbit-ui-control-l:32px;--orbit-ui-row:34px;--orbit-ui-row-compact:28px;",
-  "--orbit-ui-fast:120ms;--orbit-ui-slow:180ms;--orbit-ui-ease:cubic-bezier(.2,.7,.3,1);",
-  "--orbit-ui-border:var(--background-modifier-border);--orbit-ui-hairline:1px solid var(--background-modifier-border);",
-  "--orbit-ui-raised:var(--background-secondary);--orbit-ui-hover:var(--background-modifier-hover);--orbit-ui-press:var(--background-modifier-active-hover);",
-  "--orbit-ui-pop-bg:var(--background-primary);--orbit-ui-focus-color:var(--interactive-accent);--orbit-ui-chart-surface:var(--background-primary);",
-  "}",
-  ":where(.orbit-ui-popover,.orbit-ui-toolbar,.orbit-ui-group,.orbit-ui-chart,.orbit-ui-widget,[class^='orbit-ui-']) [hidden],.orbit-ui-popover[hidden],.orbit-ui-toolbar[hidden],.orbit-ui-group[hidden]{display:none !important;}",
-  ".orbit-ui-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0;}",
-  ".orbit-ui-popover{position:fixed;z-index:var(--layer-menu,65);display:flex;flex-direction:column;box-sizing:border-box;min-width:220px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);padding:4px;overflow-y:auto;overscroll-behavior:contain;border:1px solid var(--orbit-ui-border);border-radius:var(--orbit-ui-radius-m);background:var(--orbit-ui-pop-bg);box-shadow:var(--shadow-s,0 8px 24px rgba(0,0,0,.18));color:var(--text-normal);font:400 13px/1.4 var(--font-interface);text-align:start;}",
-  ".orbit-ui-pop-section{display:flex;flex-direction:column;min-width:0;padding:2px 0;}",
-  ".orbit-ui-pop-title{padding:6px 8px 4px;color:var(--text-muted);font:500 12px/1.3 var(--font-interface);}",
-  ".orbit-ui-pop-row{display:flex;align-items:center;gap:8px;min-width:0;min-height:32px;padding:0 8px;border-radius:var(--orbit-ui-radius-s);color:var(--text-normal);}",
-  ".orbit-ui-toolbar{display:flex;align-items:center;gap:8px;min-width:0;}",
-  ".orbit-ui-toolbar-start,.orbit-ui-toolbar-end{display:flex;align-items:center;gap:6px;min-width:0;}",
-  ".orbit-ui-toolbar-start{flex:1 1 auto;}.orbit-ui-toolbar-end{flex:none;}",
-  ".orbit-ui-group{display:flex;flex-direction:column;min-width:0;}",
-  ".orbit-ui-group-body{display:grid;grid-template-rows:1fr;}",
-  ".orbit-ui-group:not(.is-open)>.orbit-ui-group-body{grid-template-rows:0fr;visibility:hidden;}",
-  ".orbit-ui-group-inner{min-height:0;overflow:clip;}",
-  ".orbit-ui-rows{--orbit-ui-cols:minmax(0,1fr);display:flex;flex-direction:column;min-width:0;}",
-  ".orbit-ui-row{display:grid;grid-template-columns:var(--orbit-ui-cols);align-items:center;column-gap:8px;min-width:0;}",
-  ".orbit-ui-chart{position:relative;display:flex;flex:1 1 auto;flex-direction:column;gap:8px;box-sizing:border-box;width:100%;min-width:0;min-height:0;}",
-  ".orbit-ui-chart-plot{position:relative;flex:1 1 0;min-width:0;min-height:0;}",
-  ".orbit-ui-chart-svg{position:absolute;inset:0;display:block;overflow:visible;}",
-  ".orbit-ui-chart-svg.mod-static{position:static;}",
-].join("\n");
-
-function ensureStyles(doc) {
-  const targetDoc = doc || globalThis.activeDocument || globalThis.document;
-  if (!targetDoc?.head || typeof targetDoc.createElement !== "function") return null;
-  let style = null;
-  if (typeof targetDoc.getElementById === "function") style = targetDoc.getElementById(CORE_STYLE_ID);
-  if (!style && typeof targetDoc.head.querySelector === "function") style = targetDoc.head.querySelector(`#${CORE_STYLE_ID}`);
-  if (style && style.getAttribute?.("data-orbit-version") === CORE_STYLE_VERSION) return style;
-  if (!style) {
-    style = targetDoc.createElement("style");
-    style.id = CORE_STYLE_ID;
-    if (typeof style.setAttribute === "function") style.setAttribute("data-orbit-version", CORE_STYLE_VERSION);
-    style.textContent = CORE_FALLBACK_CSS;
-    if (typeof targetDoc.head.insertBefore === "function") {
-      targetDoc.head.insertBefore(style, targetDoc.head.firstChild || null);
-    } else if (typeof targetDoc.head.appendChild === "function") {
-      targetDoc.head.appendChild(style);
-    }
-    return style;
-  }
-  if (typeof style.setAttribute === "function") style.setAttribute("data-orbit-version", CORE_STYLE_VERSION);
-  style.textContent = CORE_FALLBACK_CSS;
-  return style;
-}
+const styledDocuments = new WeakSet();
 
 function el(parent, tag, className, text) {
-  ensureStyles(parent?.ownerDocument);
-  const node = parent.ownerDocument.createElement(tag);
+  const doc = parent.ownerDocument;
+  if (!styledDocuments.has(doc)) {
+    ensureKitStyles(doc, "base");
+    styledDocuments.add(doc);
+  }
+  const node = doc.createElement(tag);
   if (className) node.className = className;
   if (text !== undefined && text !== null) node.textContent = String(text);
   parent.appendChild(node);
   return node;
 }
-// The control's icon as its own child: setIcon fills an element, so the SVG moves out of a scratch holder.
 function glyph(parent, name, className) {
   if (!name) return null;
   const holder = parent.ownerDocument.createElement("span");
@@ -2790,11 +2824,10 @@ function glyph(parent, name, className) {
   parent.appendChild(svg);
   return svg;
 }
-// An icon by name, or an element the caller drew (a status icon), in a box of its own.
 function iconBox(parent, icon, className) {
   const box = el(parent, "span", className);
   box.setAttribute("aria-hidden", "true");
-  if (typeof icon === "string") { try { setIcon?.(box, icon); } catch { /* Icons are decoration. */ } }
+  if (typeof icon === "string") { try { setIcon?.(box, icon); } catch {} }
   else if (icon?.nodeType === 1) box.appendChild(icon);
   return box;
 }
@@ -2810,9 +2843,7 @@ function button(parent, { label = "", icon, trailingIcon, variant, size, onClick
   glyph(node, icon);
   if (label) el(node, "span", "orbit-ui-btn-label", label); else if (!trailingIcon) node.classList.add("mod-icon");
   if (kbd) el(node, "kbd", "orbit-ui-kbd", kbd);
-  // A trailing chevron turns over while the button is expanded (the stylesheet reads aria-expanded).
   if (trailingIcon) glyph(node, trailingIcon, "orbit-ui-btn-trail")?.classList.toggle("orbit-ui-btn-chevron", /^chevron-/.test(trailingIcon));
-  // Obsidian shows an aria-label as the tooltip (its own setTooltip sets the same attribute).
   if (tooltip) node.setAttribute("aria-label", tooltip);
   if (pressed !== undefined) node.setAttribute("aria-pressed", String(Boolean(pressed)));
   node.disabled = Boolean(disabled);
@@ -2824,7 +2855,6 @@ function iconButton(parent, { icon, label = "", onClick, size, pressed, expand =
   const node = el(parent, "button", `orbit-ui-icon-btn${size === "small" ? " mod-small" : ""}${expand ? " mod-expand" : ""}`);
   node.type = "button";
   glyph(node, icon);
-  // An expanding button is named by the label it shows on hover, so no tooltip repeats it; a plain one by aria-label.
   if (expand) el(node, "span", "orbit-ui-btn-label", label);
   else if (label) node.setAttribute("aria-label", label);
   if (pressed !== undefined) node.setAttribute("aria-pressed", String(Boolean(pressed)));
@@ -2833,9 +2863,6 @@ function iconButton(parent, { icon, label = "", onClick, size, pressed, expand =
   return node;
 }
 
-// A link inside a sentence: it takes the sentence's font and wraps with it, its underline and focus ring following each
-// line. A span with role "link" (Enter follows it), or with `action` role "button" (Enter and Space), because browsers
-// lay a <button> out as one inline block that moves to the next line whole.
 function inlineLink(parent, { label = "", onClick, action = false, tooltip, disabled = false } = {}) {
   const node = el(parent, "span", "orbit-ui-link", label);
   node.setAttribute("role", action ? "button" : "link");
@@ -2850,9 +2877,6 @@ function inlineLink(parent, { label = "", onClick, action = false, tooltip, disa
   return node;
 }
 
-// A radio group with one tab stop: arrows move and choose, as native radios do. The selected option's offset and width
-// go to --orbit-ui-thumb-x/-w, so the ::before thumb glides; one ResizeObserver keeps them right when counts or labels
-// change the options' widths. Until it has measured, the selected option draws itself (older markup does the same).
 function segmented(parent, { options = [], value, onChange, iconsOnly = false, label } = {}) {
   const root = el(parent, "div", `orbit-ui-segmented${iconsOnly ? " mod-icons" : ""}`);
   root.setAttribute("role", "radiogroup");
@@ -2919,11 +2943,6 @@ function segmented(parent, { options = [], value, onChange, iconsOnly = false, l
   return { el: root, set, setCount, destroy };
 }
 
-// One row: what you look at on the left (start), the actions on the right (end). When the row is too narrow, controls
-// marked data-fold="n" hide (lowest n first) and a More button lists them; the row never wraps. fit() runs on resize
-// (one ResizeObserver on the row) and after focus moves, because a search field widens while it has focus; call it
-// after adding or relabelling controls. An expanding button's label needs room to slide out, so the widest closed label
-// is kept free. A sub row (row 2) hides while it is empty and never folds.
 function toolbar(parent, { sub = false } = {}) {
   const root = el(parent, "div", `orbit-ui-toolbar${sub ? " mod-sub" : ""}`);
   const start = el(root, "div", "orbit-ui-toolbar-start");
@@ -2932,7 +2951,6 @@ function toolbar(parent, { sub = false } = {}) {
   if (sub) return { el: root, start, end, fit() {} };
   const win = root.ownerDocument.defaultView || globalThis;
   let more = null, folded = [], observer = null;
-  // Measure expandable controls and foldable candidates in one read pass so folding never interleaves writes and reads.
   const measureToolbar = () => {
     const startStyle = win.getComputedStyle(start), endStyle = win.getComputedStyle(end);
     const startGap = parseFloat(startStyle.columnGap || startStyle.gap) || 0;
@@ -2966,7 +2984,6 @@ function toolbar(parent, { sub = false } = {}) {
   };
   function fit() {
     if (!root.isConnected) { observer?.disconnect(); observer = null; return; }
-    // A popover anchored in this row stays where it opened; the row fits again once focus comes back to it.
     if (!root.clientWidth || root.querySelector("[aria-expanded='true']")) return;
     for (const node of folded) node.classList.remove("is-folded");
     folded = [];
@@ -2975,9 +2992,6 @@ function toolbar(parent, { sub = false } = {}) {
     if (initial.total <= initial.room || !initial.candidates.length) return;
     more ||= moreButton();
     more.hidden = false;
-    // More goes last, but before a trailing primary action, which always stays at the row's end. It moves only when it
-    // is not in its place yet: a move takes it out of the document for a moment, which drops its focus and the click in
-    // progress on it (a press on More moves the focus into the row, and the row fits again before the button is up).
     const last = [...end.children].filter(node => node !== more).at(-1), before = last?.matches(".orbit-ui-btn.mod-primary, .orbit-ui-btn-group") ? last : null;
     if (more.parentNode !== end || more.nextSibling !== before) end.insertBefore(more, before);
     const withMore = measureToolbar();
@@ -3005,8 +3019,6 @@ function toolbar(parent, { sub = false } = {}) {
     node.classList.add("orbit-ui-toolbar-more"); node.setAttribute("aria-haspopup", "dialog");
     return node;
   }
-  // The folded controls as rows; a folded segmented control as a section of choices. A chosen row clicks the control,
-  // and a popover that the control opens anchors to More while the control is folded.
   const openMore = anchor => popover(anchor, (panel, close) => {
     const actions = popSection(panel);
     for (const node of folded) {
@@ -3027,8 +3039,6 @@ function toolbar(parent, { sub = false } = {}) {
   return { el: root, start, end, fit, destroy: () => { batchedFit.cancel(); observer?.disconnect(); observer = null; } };
 }
 
-// An icon button that widens into a field while it has focus or text. Typing reports after `delay` ms (none by
-// default) and never mid-composition, so an input method's pinyin is not searched; Escape clears, then leaves.
 function search(parent, { placeholder = "", value = "", onInput, delay = 0 } = {}) {
   const root = el(parent, "div", "orbit-ui-search mod-expand");
   iconBox(root, "search", "orbit-ui-search-icon");
@@ -3059,7 +3069,6 @@ function search(parent, { placeholder = "", value = "", onInput, delay = 0 } = {
   return { el: root, input, set };
 }
 
-// [icon field: value ×]; the chip opens the field's popover (onOpen receives the anchor), × removes the filter.
 function filterChip(parent, { icon, field = "", value = "", onOpen, onRemove } = {}) {
   const chip = el(parent, "span", "orbit-ui-filter-chip");
   const open = el(chip, "button", "orbit-ui-filter-chip-open");
@@ -3074,9 +3083,6 @@ function filterChip(parent, { icon, field = "", value = "", onOpen, onRemove } =
   remove.addEventListener("click", event => { event.stopPropagation(); onRemove?.(); });
   return chip;
 }
-// [icon value ×] without a field name: a chosen value that shows what it is by itself (a label, a state).
-// The value opens the popover only with onOpen, else it is text; × appears only with onRemove. `title` names the chip
-// (its tooltip, and the name of its buttons).
 function valueChip(parent, { icon, value = "", title, onOpen, onRemove } = {}) {
   const chip = el(parent, "span", "orbit-ui-filter-chip mod-value");
   const open = el(chip, onOpen ? "button" : "span", "orbit-ui-filter-chip-open");
@@ -3094,15 +3100,10 @@ function valueChip(parent, { icon, value = "", title, onOpen, onRemove } = {}) {
   return chip;
 }
 
-// One popover at a time, fixed to the window 8px from its anchor (above it when there is no room below), inside the
-// window. It closes on Escape (a pushed keymap scope, so a dialog around it stays open), on a pointer press outside it
-// and its anchor, and when its anchor leaves the document; Escape and close() return focus to the anchor. Calling
-// popover() again for the open anchor closes it, so the anchor's click toggles. A folded toolbar control anchors to
-// More. Listeners and the observer exist only while it is open.
 const FOCUSABLE = "button, input, select, textarea, a[href], [tabindex]";
 function popover(anchor, build, { placement = "bottom-start", width } = {}) {
   const doc = anchor.ownerDocument, win = doc.defaultView || globalThis, app = win.app, shared = uiState(doc);
-  ensureStyles(doc);
+  ensureKitStyles(doc, "base");
   if (shared.popover && shared.popover.anchor === anchor) { shared.popover.close(); return shared.popover; }
   shared.popover?.close({ focus: false });
   const panel = doc.createElement("div");
@@ -3136,7 +3137,6 @@ function popover(anchor, build, { placement = "bottom-start", width } = {}) {
       if (event.shiftKey ? active === first || active === panel : active === last) { event.preventDefault(); (event.shiftKey ? last : first).focus(); }
       return;
     }
-    // Up and down walk the rows of a list of choices, as in a menu.
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     const rows = [...panel.querySelectorAll("button.orbit-ui-pop-row:not(:disabled)")], index = rows.indexOf(doc.activeElement);
     if (index < 0) return;
@@ -3159,8 +3159,6 @@ function popover(anchor, build, { placement = "bottom-start", width } = {}) {
   }
   build?.(panel, () => close());
   if (closed) return handle;
-  // Inside a dialog the popover joins its modal container, like the date picker, so the dialog's scrolling body never
-  // clips it and the dialog does not treat it as outside.
   (anchor.closest?.(".modal-container") || doc.body).appendChild(panel);
   shared.popover = handle;
   anchor.setAttribute("aria-expanded", "true");
@@ -3170,14 +3168,11 @@ function popover(anchor, build, { placement = "bottom-start", width } = {}) {
   doc.addEventListener("pointerdown", onPointer, true);
   doc.addEventListener("scroll", onScroll, true);
   win.addEventListener("resize", place);
-  // Obsidian's keymap sees keys first (a capturing window listener), so a dialog would close on Escape before the
-  // popover heard it; a scope pushed on top takes Escape and passes every other key to the app's scope.
   if (typeof Scope === "function" && app?.keymap && app.scope) {
     scope = new Scope(app.scope);
     scope.register([], "Escape", event => { if (composing || event?.isComposing) return true; close(); return false; });
     app.keymap.pushScope(scope);
   }
-  // The anchor can change size while it opens (an expanding label) and the content can grow; both move the panel.
   const Observer = win.ResizeObserver;
   if (Observer) { observer = new Observer(() => place()); observer.observe(panel); observer.observe(target()); }
   place();
@@ -3190,8 +3185,6 @@ function popSection(panel, title) {
   if (title) el(section, "div", "orbit-ui-pop-title", title);
   return section;
 }
-// A row of a popover: label on the left, a control on the right (row.control). With onClick the row is a button; with
-// `checked` it is a choice whose check mark follows aria-pressed. A row whose control is a switch toggles it on click.
 function popRow(section, { label = "", icon, hint, checked, onClick } = {}) {
   const row = el(section, onClick ? "button" : "div", "orbit-ui-pop-row");
   if (onClick) { row.type = "button"; row.addEventListener("click", onClick); }
@@ -3204,7 +3197,6 @@ function popRow(section, { label = "", icon, hint, checked, onClick } = {}) {
   return row;
 }
 
-// A switch named by visually hidden text, not aria-label, so Obsidian shows no tooltip beside a visible row label.
 function switchControl(parent, { value = false, onChange, label = "" } = {}) {
   const node = el(parent, "button", "orbit-ui-switch");
   node.type = "button"; node.setAttribute("role", "switch"); node.setAttribute("aria-checked", String(Boolean(value)));
@@ -3217,9 +3209,6 @@ function switchControl(parent, { value = false, onChange, label = "" } = {}) {
   return node;
 }
 
-// A collapsible group: the header toggles (chevron, icon, title, count), hover actions sit on its right, and the body
-// folds by its grid row (0fr ↔ 1fr). onToggle(open, key) lets the view remember the state; setOpen() folds or unfolds
-// without calling it, for "fold all".
 function group(parent, { key = "", title = "", icon, count, open = true, onToggle, actions = [] } = {}) {
   const root = el(parent, "section", "orbit-ui-group");
   if (key) root.dataset.key = key;
@@ -3244,14 +3233,12 @@ function group(parent, { key = "", title = "", icon, count, open = true, onToggl
   return { el: root, header, body, setCount, setOpen };
 }
 
-// Rows on one grid: the list sets --orbit-ui-cols once and every row and header shares the columns.
 function rows(parent, { cols } = {}) {
   const list = el(parent, "div", "orbit-ui-rows");
   list.setAttribute("role", "list");
   if (cols) list.style.setProperty("--orbit-ui-cols", cols);
   return list;
 }
-// A row opens on click and on Enter, except from its own controls and except when the click ends a text selection.
 function row(list, { selected = false, onOpen } = {}) {
   const node = el(list, "div", `orbit-ui-row${selected ? " is-selected" : ""}`);
   node.setAttribute("role", "listitem");
@@ -3270,8 +3257,6 @@ function row(list, { selected = false, onOpen } = {}) {
 }
 function cell(rowNode, className, text) { return el(rowNode, "span", `orbit-ui-cell${className ? ` ${className}` : ""}`, text); }
 
-// Status and priority marks: inline 14px SVG drawn in currentColor, one tone each (the stylesheet picks it from
-// data-status or data-priority); the check, cross and exclamation are cut out in --orbit-ui-icon-cut.
 const SVG_NS = "http://www.w3.org/2000/svg";
 const RING = ["circle", { cx: 7, cy: 7, r: 5.5, fill: "none", stroke: "currentColor", "stroke-width": 1.5 }];
 const CUT = { fill: "none", class: "orbit-ui-icon-cut", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round" };
@@ -3319,7 +3304,6 @@ function spinner(parent) {
   node.setAttribute("aria-hidden", "true");
   return node;
 }
-// Icon, one sentence, one action ({ label, icon?, variant?, onClick }).
 function empty(parent, { icon, text = "", action } = {}) {
   const box = el(parent, "div", "orbit-ui-empty");
   if (icon) iconBox(box, icon, "orbit-ui-empty-icon");
@@ -3328,8 +3312,6 @@ function empty(parent, { icon, text = "", action } = {}) {
   return box;
 }
 
-// 刚刚, 5 分钟前, 2 小时前 (today), 昨天 14:20, 11月9日, 2025年11月9日; in English Just now, 5m ago, 2h ago,
-// Yesterday 14:20, Nov 9, Nov 9, 2025. A later time today reads as its clock time. Formatters are made once per language.
 const formats = new Map();
 function format(lang, kind) {
   const key = `${lang}:${kind}`;
@@ -3345,7 +3327,6 @@ function relativeTime(ms, now = Date.now()) {
   if (!Number.isFinite(time) || time <= 0) return "";
   const lang = language(), ago = now - time, date = new Date(time), today = new Date(now);
   if (Math.abs(ago) < 45000) return t("Just now");
-  // Chinese puts a space between the number and the unit, as the rest of the interface does: 5 分钟前.
   const relative = (value, unit) => { const text = format(lang, "relative").format(-value, unit); return lang === "en" ? text : text.replace(/(\d)(?=[^\d\s.,])/gu, "$1 "); };
   const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
   try {
@@ -3357,7 +3338,7 @@ function relativeTime(ms, now = Date.now()) {
 }
 
 module.exports = {
-  el, ensureStyles, button, iconButton, inlineLink, segmented, toolbar, search, filterChip, valueChip, popover, popSection, popRow, switchControl, group, rows, row, cell,
+  el, button, iconButton, inlineLink, segmented, toolbar, search, filterChip, valueChip, popover, popSection, popRow, switchControl, group, rows, row, cell,
   statusIcon, priorityIcon, spinner, empty, relativeTime,
 };
 
@@ -3372,9 +3353,6 @@ function hiddenWindow(win) {
   try { return win?.document?.hidden === true; } catch { return false; }
 }
 
-/**
- * Coalesces bursts of updates into a single run per animation frame (or timer when hidden/headless).
- */
 function frameBatched(fn, getWindow = null) {
   let frame = null;
   let timer = null;
@@ -3382,7 +3360,7 @@ function frameBatched(fn, getWindow = null) {
 
   const clear = () => {
     if (frame !== null) {
-      try { win?.cancelAnimationFrame?.(frame); } catch { /* Window may already be closed. */ }
+      try { win?.cancelAnimationFrame?.(frame); } catch {}
       frame = null;
     }
     if (timer !== null) {
@@ -3417,7 +3395,7 @@ function yieldTurn() {
     return new Promise(resolve => {
       const channel = new globalThis.MessageChannel();
       channel.port1.onmessage = () => {
-        try { channel.port1.close(); channel.port2.close(); } catch { /* Ignore closed ports. */ }
+        try { channel.port1.close(); channel.port2.close(); } catch {}
         resolve();
       };
       channel.port2.postMessage(undefined);
@@ -3431,11 +3409,6 @@ module.exports = { frameBatched, hiddenWindow, yieldTurn };
 },
 "orbit-core/runtime/i18n.js": (module, exports) => {
 "use strict";
-
-/**
- * Lightweight, zero-static-catalog translation engine (`PERF-03`).
- * Plugins register only the locale catalogs they actually use via `configureI18n` or `registerCatalogs`.
- */
 
 const catalogs = [];
 let activeLanguage = "zh-CN";
@@ -3517,11 +3490,6 @@ module.exports = {
 "orbit-core/runtime/capabilities.js": (module, exports) => {
 "use strict";
 
-/**
- * Frozen 3-mode capability registry (`app.orbit`) for Orbit plugins (`V2-ARCH-01`, `V3-07`).
- * Never exposes unsafe fallback stubs when a capability domain is not registered.
- */
-
 const MODES = Object.freeze(["collab", "standalone", "personal"]);
 const REGISTRY_KEY = Symbol.for("orbit.capabilities.registry");
 const REGISTRY = (globalThis[REGISTRY_KEY] ||= new WeakMap());
@@ -3591,9 +3559,6 @@ function stateFor(app) {
   return state;
 }
 
-/**
- * Returns the read-only `app.orbit` capability handle for an Obsidian `App` (or standalone object).
- */
 function orbitOf(app) {
   if (!app || typeof app !== "object") {
     const empty = { mode: "standalone", modeOwner: null, entries: new Map(), handle: null };
@@ -3602,10 +3567,6 @@ function orbitOf(app) {
   return stateFor(app).handle;
 }
 
-/**
- * Registers one or more capabilities (and optionally sets the vault mode) for a provider plugin.
- * Refuses overwriting an active capability held by a different provider until that provider unregisters.
- */
 function registerCapabilities(app, { mode = "", providerId = "", capabilities = {}, ownerToken = null } = {}) {
   const state = stateFor(app);
   const pid = String(providerId || "").trim();
@@ -3649,9 +3610,6 @@ function registerCapabilities(app, { mode = "", providerId = "", capabilities = 
   };
 }
 
-/**
- * Reads a named capability or returns null when absent. Never creates unsafe fallback stubs.
- */
 function getCapability(app, name) {
   return orbitOf(app).capability(name);
 }
@@ -3672,29 +3630,22 @@ module.exports = __orbitUse("orbit-core/collab/review-state.js");
 },
 "orbit-core/collab/review-state.js": (module, exports) => {
 "use strict";
-// Pure review-state rules shared by reminders and the review service: front matter in, state and banner text out.
 const { loginList } = __orbitUse("orbit-core/collab/mentions.js");
 const { documentAuthors } = __orbitUse("orbit-core/collab/document-metadata.js");
 const { span } = __orbitUse("orbit-core/collab/properties.js");
 
 const STATES = Object.freeze(["pending", "changes-requested", "revised", "approved"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const MARKER = "> [!danger] Agent 撰写";
-// Text written into shared pages and journal records is fixed Chinese, never the reader's interface language.
+const MARKER = "> [!danger] Agent \u64b0\u5199";
 const BANNERS = Object.freeze({
-  pending: who => `待 ${who} 审阅`, "changes-requested": who => `${who} 要求修改`,
-  revised: who => `已修改，待 ${who} 复审`, approved: who => `${who} 已审阅通过`,
+  pending: who => `\u5f85 ${who} \u5ba1\u9605`, "changes-requested": who => `${who} \u8981\u6c42\u4fee\u6539`,
+  revised: who => `\u5df2\u4fee\u6539\uff0c\u5f85 ${who} \u590d\u5ba1`, approved: who => `${who} \u5df2\u5ba1\u9605\u901a\u8fc7`,
 });
-const OPTIONS = Object.freeze([{ id: "approve", label: "通过" }, { id: "revise", label: "需修改" }]);
-// Allowed steps. Reviewers give verdicts (approved, changes-requested) and may reopen an approved page; anyone who may
-// edit the page reports a revision.
+const OPTIONS = Object.freeze([{ id: "approve", label: "\u901a\u8fc7" }, { id: "revise", label: "\u9700\u4fee\u6539" }]);
 const MOVES = Object.freeze({ pending: ["approved", "changes-requested"], revised: ["approved", "changes-requested"],
   "changes-requested": ["revised", "approved"], approved: ["pending"] });
 const VERDICTS = ["approved", "changes-requested", "pending"];
 
-// Review state of one page from its front matter, or null when the page is not an agent page under review.
-// A page set back to status: review by hand is pending again in the same round (only Orbit moves the round on); a page
-// whose status a person cleared counts as approved while orbit_review has a value, and is not under review otherwise.
 function reviewState(frontmatter) {
   if (!frontmatter || frontmatter.origin !== "agent" || !Object.hasOwn(frontmatter, "orbit_reviewers")) return null;
   const reviewers = loginList(frontmatter.orbit_reviewers);
@@ -3704,36 +3655,24 @@ function reviewState(frontmatter) {
   const state = open ? (declared && declared !== "approved" ? declared : "pending") : declared ? "approved" : "";
   if (!state) return null;
   const decisionId = typeof frontmatter.orbit_review_decision === "string" && UUID.test(frontmatter.orbit_review_decision) ? frontmatter.orbit_review_decision : "";
-  // Each reported revision starts a new round, so a re-review is a new to-do and a new banner.
   const round = Number.isSafeInteger(frontmatter.orbit_review_round) && frontmatter.orbit_review_round > 0 ? frontmatter.orbit_review_round : 1;
   return { state, reviewers, decisionId, round, authors: documentAuthors(frontmatter) };
 }
-// The member whose agent asked for a page's review: the owner of its review decision (`decision`, a clean journal
-// record, with the owner's own `ballot` when there is one). A reviewer who owns the decision asked for the review only
-// when the decision existed before their first verdict: a verdict on a page without a decision creates it together with
-// that ballot (review.js decisionFor), owned by the reviewer.
 function reviewRequester(info, decision, ballot) {
   if (!info || !decision?.values || decision.archived || Object.keys(decision.conflicts || {}).length) return "";
   const owner = decision.values.owner;
   if (typeof owner !== "string" || !owner) return "";
-  // Explicit proposer marker ("... · @login") written by review.request removes the 60s heuristic blind spot
-  // when a reviewer also asks for review or votes right after creating the request decision.
-  const tagged = /\s·\s@([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)$/.exec(String(decision.values.rationale || "").trim())?.[1] || "";
+  const tagged = /\s\u00b7\s@([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)$/.exec(String(decision.values.rationale || "").trim())?.[1] || "";
   if (tagged && tagged === owner) return owner;
   if (!info.reviewers.includes(owner)) return owner;
   const created = Date.parse(decision.history?.[0]?.at || ""), voted = Date.parse(ballot?.history?.[0]?.at || "");
   return Number.isFinite(created) && (!Number.isFinite(voted) || voted - created > 60000) ? owner : "";
 }
-// Whom a page under review waits for, the suite's one rule (Board's 审阅 tab, Split View's 待审阅 list and Notify's review
-// to-dos all use it, so their counts agree): its reviewers while it is pending or revised; after a request for changes
-// its authors, or, when it names no member author (an agent page keeps `Author: []`), the member who asked for the
-// review, so that a request for changes is never nobody's. Nobody once it is approved.
 function waitsFor(info, actor, requester = "") {
   if (!info || !actor) return false;
   if (info.state === "pending" || info.state === "revised") return info.reviewers.includes(actor);
   return info.state === "changes-requested" && (info.authors.includes(actor) || (!info.authors.length && requester === actor));
 }
-// Unified review-step permission check shared by ReviewService, waitsFor, and Orbit Sync access-guard.
 function canStepReview(info, to, actor, { requester = "", canEditPage = false } = {}) {
   if (!info || !actor || !MOVES[info.state]?.includes(to)) return false;
   if (to === "pending" && info.state === "approved") {
@@ -3750,11 +3689,9 @@ function canStepReview(info, to, actor, { requester = "", canEditPage = false } 
   return waitsFor(info, actor, requester);
 }
 function bannerLine(state, reviewers, actor = "") {
-  const who = ["pending", "revised"].includes(state) || !actor ? reviewers.join("、") : actor;
-  return `${MARKER} · ${BANNERS[state](who)}`;
+  const who = ["pending", "revised"].includes(state) || !actor ? reviewers.join("\u3001") : actor;
+  return `${MARKER} \u00b7 ${BANNERS[state](who)}`;
 }
-// Replaces the first body line when it is the agent banner, else inserts the banner there. Uses span() so empty
-// front matter (`---\n---`) never breaks YAML boundaries.
 function withBanner(raw, line) {
   const front = span(raw);
   const eol = front?.eol || (raw.includes("\r\n") ? "\r\n" : "\n");
@@ -3772,18 +3709,6 @@ module.exports = { reviewState, reviewRequester, waitsFor, canStepReview, banner
 },
 "orbit-core/collab/properties.js": (module, exports) => {
 "use strict";
-// Document properties (front matter): one model for the whole suite, the same one that TeamHub's Guides/14-metadata.md
-// describes for people and agents. ORDER is the canonical order; keys that it does not list keep their relative order
-// after it. TYPES are the Obsidian property types (`.obsidian/types.json` stores them under lowercase keys). LEGACY_KEYS
-// are keys that older builds and workflows wrote and that the model replaces; migrate() folds them into the canonical
-// keys. Pure functions only: callers decide when to write. `editor-width` (a note's own text width, 0–100, read by
-// Identity's text width) sits last, where older builds already keep unlisted keys.
-//
-// The canonical text (serialize, plan) is what Obsidian's own writer emits for the same values (Obsidian 1.15 writes
-// front matter with the `yaml` package: block lists indented by two spaces, `[]` for an empty list, plain scalars where
-// YAML reads them back as the same string, double quotes otherwise), so a later Properties-panel edit never flips the
-// format back. TeamHub's tool tests run the same golden cases (orbit-identity/test/properties-golden.json) against its
-// Python writer: a rule changed here changes there too.
 
 const ORDER = Object.freeze([
   "added", "updated", "created",
@@ -3798,8 +3723,6 @@ const ORDER = Object.freeze([
   "aliases", "tags", "cssclasses",
   "sources",
   "editor-width",
-  // Keys added in 0.1.0 go last: builds that do not know them keep unknown keys after every listed one, so any other
-  // place would make two builds reorder a note back and forth.
   "orbit_related", "orbit_published",
 ]);
 const TYPES = Object.freeze({
@@ -3812,21 +3735,14 @@ const TYPES = Object.freeze({
   aliases: "aliases", tags: "tags", cssclasses: "multitext", sources: "multitext",
   "editor-width": "number", orbit_related: "multitext", orbit_published: "text",
 });
-// Keys whose lists merge as sets across devices (Orbit Sync's front matter merge): a value one side added stays, a value
-// one side removed goes. `updated` merges to the later date. Every other key merges as a whole value.
 const SET_KEYS = Object.freeze(["Author", "Agent", "orbit_reviewers", "orbit_assignees", "orbit_editors", "orbit_notify_senders", "aliases", "tags", "cssclasses", "sources", "orbit_related"]);
 const LATEST_KEYS = Object.freeze(["updated"]);
-// The fields each kind of document carries. `required` are the keys a complete note of that kind has (only reported
-// when missing, never guessed); `optional` may appear. Agent files take only dates (memory facts add `sources`).
 const KINDS = Object.freeze({
   human: { required: ["added", "updated", "Author"], optional: ["created", "orbit_owner", "Agent", "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "editor-width", "orbit_related", "orbit_published"] },
   "agent-page": { required: ["added", "updated", "Author", "Agent", "origin", "orbit_reviewers"], optional: ["created", "status", "orbit_review", "orbit_review_round", "orbit_review_decision", "orbit_owner", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "sources", "editor-width", "orbit_published"] },
   "member-board": { required: ["added", "updated", "Author", "orbit_kind", "orbit_owner", "orbit_member"], optional: ["orbit_folder_token"] },
   "agent-file": { required: ["added", "updated"], optional: ["created", "sources", "status", "workspace", "name", "description"] },
 });
-// Keys that the model replaces. Attribution variants fold into Author / Agent; the review trail of older agent workflows
-// (reviewed_by, reviewed_at, review_basis) is the review decision now; `status: approved` is dropped because an approved
-// page carries no status (other values, such as review or draft, stay).
 const LEGACY_KEYS = Object.freeze(["orbit_author", "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis"]);
 const ORDER_RANK = new Map(ORDER.map((key, index) => [key, index]));
 const ORDER_SET = new Set(ORDER);
@@ -3835,14 +3751,12 @@ const LEGACY_KEY_SET = new Set(LEGACY_KEYS);
 const BAD_KEY_START = new Set(["#", "'", '"', "{", "}", "[", "]", ",", "?", "&", "*", "!", "|", ">", "%", "@", "`", ":"]);
 const PARSE_LRU_MAX = 512;
 const PARSE_LRU = new Map();
-// Value rules of the canonical form, by key.
 const DATE_KEYS = new Set(["added", "updated", "created", "orbit_due"]);
 const LOGIN_LISTS = new Set(["Author", "orbit_reviewers", "orbit_editors", "orbit_assignees", "orbit_notify_senders"]);
 const LOGIN_VALUES = new Set(["orbit_owner", "orbit_member"]);
 const NUMBER_KEYS = new Set(["orbit_review_round", "orbit_notify_round", "editor-width"]);
 const BOOLEAN_KEYS = new Set(["orbit_notify_rewrites"]);
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-// A front matter block longer than this is not looked at (the same limit as the editor's front matter scan).
 const MAX_LINES = 2000;
 const has = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key);
 const listOf = value => Array.isArray(value) ? value : value === undefined || value === null || value === "" ? [] : [value];
@@ -3851,9 +3765,7 @@ function login(value) {
   const id = value.trim().replace(/^@/, "").toLowerCase();
   return LOGIN.test(id) ? id : null;
 }
-// The canonical position of a key: its index in ORDER, or after every listed key (stable for unlisted keys).
 const rank = key => { const index = ORDER_RANK.get(key); return index === undefined ? ORDER.length : index; };
-// A new object with the same entries in canonical order. Unlisted keys keep their relative order after the listed ones.
 function ordered(frontmatter) {
   const keys = Object.keys(frontmatter || {});
   const sorted = keys.map((key, index) => ({ key, index })).sort((a, b) => rank(a.key) - rank(b.key) || a.index - b.index).map(item => item.key);
@@ -3861,8 +3773,6 @@ function ordered(frontmatter) {
   for (const key of sorted) result[key] = frontmatter[key];
   return result;
 }
-// Reorders the object that Obsidian's processFrontMatter passes in place (it serializes in insertion order). Returns true
-// when the order changed.
 function reorder(frontmatter) {
   if (!frontmatter || typeof frontmatter !== "object") return false;
   const before = Object.keys(frontmatter), next = ordered(frontmatter), after = Object.keys(next);
@@ -3871,20 +3781,12 @@ function reorder(frontmatter) {
   for (const key of after) frontmatter[key] = next[key];
   return true;
 }
-// The kind of a note from its path and front matter. `section` is Split Explorer's section of the note ("human",
-// "agent" or null when unknown); a note in the Agent section is an agent file unless it is a member board page.
 function kindOf(frontmatter = {}, { section = null } = {}) {
   if (["personal-tasks", "personal-board"].includes(frontmatter?.orbit_kind)) return "member-board";
   if (section === "agent") return "agent-file";
   if (frontmatter?.origin === "agent") return "agent-page";
   return "human";
 }
-// Folds legacy keys into the model. Returns { frontmatter, changes, kept }: `changes` names each key that was added,
-// changed or removed, `kept` the legacy keys left in place because their values are not valid logins. The input is not
-// modified. Never guesses: valid legacy values join the canonical list (deduplicated in lower case, the canonical list's
-// order first), invalid ones keep every legacy key in place. Agent files carry no people: their legacy attribution and
-// empty contributor lists go. `location` is the section that the note's location gives without its own `workspace`
-// property: a `workspace` value equal to it says nothing and goes (with an unknown location it stays).
 function migrate(frontmatter = {}, { kind = kindOf(frontmatter), location = null } = {}) {
   const fm = { ...(frontmatter || {}) }, changes = [], kept = [];
   const drop = key => { if (has(fm, key)) { delete fm[key]; changes.push(key); } };
@@ -3894,7 +3796,6 @@ function migrate(frontmatter = {}, { kind = kindOf(frontmatter), location = null
     const values = present.flatMap(key => listOf(fm[key]));
     if (values.some(value => !valid(value))) { kept.push(...present); return; }
     const existing = has(fm, target) ? listOf(fm[target]) : null;
-    // Logins compare in lower case, so `Author: [sample-reviewer]` and `author: samplereviewer03` are one person.
     const base = target === "Author" && existing?.every(value => login(value)) ? existing.map(login) : existing || [];
     const merged = [...new Set([...base, ...values.map(value => target === "Author" ? login(value) : String(value).trim())])];
     if (!existing || JSON.stringify(merged) !== JSON.stringify(existing)) { fm[target] = merged; changes.push(target); }
@@ -3904,29 +3805,23 @@ function migrate(frontmatter = {}, { kind = kindOf(frontmatter), location = null
     for (const key of ["orbit_author", "author", "authors"]) drop(key);
     for (const key of ["Author", "orbit_owner"]) if (has(fm, key) && !listOf(fm[key]).length) drop(key);
   } else {
-    // Legacy scalar ownership survives as orbit_owner when nothing else names an owner.
     if (has(fm, "orbit_author") && !has(fm, "Author") && !has(fm, "orbit_owner") && login(fm.orbit_author)) { fm.orbit_owner = login(fm.orbit_author); changes.push("orbit_owner"); }
     fold("Author", ["orbit_author", "author", "authors"], value => Boolean(login(value)));
   }
   fold("Agent", ["agent", "agents"], value => typeof value === "string" && Boolean(value.trim()));
   for (const key of ["reviewed_by", "reviewed_at", "review_basis"]) drop(key);
-  // Member board pages are Orbit-managed Board data: older builds marked some `origin: agent`, which they never carry.
   if (kind === "member-board") drop("origin");
   if (has(fm, "status") && fm.status === "approved" && kind !== "agent-file") drop("status");
   if (location && has(fm, "workspace") && fm.workspace === location) drop("workspace");
-  // People tags (`people/<login>`) were written by early builds; Orbit never adds them now.
   if (has(fm, "tags")) {
     const tags = listOf(fm.tags), rest = tags.filter(tag => !(typeof tag === "string" && /^#?people\//.test(tag.trim())));
     if (rest.length !== tags.length) { if (rest.length) fm.tags = rest; else delete fm.tags; changes.push("tags"); }
   }
   return { frontmatter: fm, changes: [...new Set(changes)], kept: [...new Set(kept)] };
 }
-// The required keys a note of `kind` lacks (absent, or present without a value).
 function missing(frontmatter = {}, kind = kindOf(frontmatter)) {
   return (KINDS[kind]?.required || []).filter(key => !has(frontmatter, key) || frontmatter[key] === null || frontmatter[key] === undefined);
 }
-
-// ---- Canonical values ----
 
 function validDate(text) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
@@ -3934,7 +3829,6 @@ function validDate(text) {
   const date = new Date(Date.UTC(+match[1], +match[2] - 1, +match[3]));
   return date.getUTCFullYear() === +match[1] && date.getUTCMonth() === +match[2] - 1 && date.getUTCDate() === +match[3];
 }
-// `YYYY-MM-DD`; a time after it goes; `YYYY/MM/DD` and `YYYY.MM.DD` convert; anything else is undefined (kept as written).
 function dateValue(value) {
   if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
   if (typeof value !== "string") return undefined;
@@ -3942,14 +3836,11 @@ function dateValue(value) {
   const date = slashed ? `${slashed[1]}-${slashed[2]}-${slashed[3]}` : /^\d{4}-\d{2}-\d{2}(?:[T ]|$)/.test(text) ? text.slice(0, 10) : "";
   return validDate(date) ? date : undefined;
 }
-// Lower-case logins without `@`, first occurrence kept; a text splits on commas and spaces when every part is a login.
-// One invalid entry leaves the whole field as written (undefined).
 function loginListValue(value, key) {
   const items = typeof value === "string" ? value.split(/[\s,]+/).filter(Boolean) : listOf(value);
   const ids = items.map(item => key === "orbit_notify_senders" && typeof item === "string" && item.trim().replace(/^@/, "").toLowerCase() === "all" ? "all" : login(item));
   return ids.every(Boolean) ? [...new Set(ids)] : undefined;
 }
-// Other lists: a scalar becomes a one-item list; `tags` also splits a text on commas and spaces and drops a leading `#`.
 function textListValue(value, key) {
   const items = key === "tags" && typeof value === "string" ? value.split(/[\s,]+/).filter(Boolean) : listOf(value);
   if (items.some(item => typeof item !== "string" || !item.trim())) return undefined;
@@ -3957,8 +3848,6 @@ function textListValue(value, key) {
   const tags = items.map(item => item.trim().replace(/^#/, ""));
   return tags.every(Boolean) ? tags : undefined;
 }
-// The canonical value of one standard key: null for an empty value, undefined when it cannot be known without a person
-// (the value stays as written).
 function canonicalValue(key, value) {
   if (value === null || value === undefined || value === "") return SET_KEY_SET.has(key) ? [] : null;
   if (DATE_KEYS.has(key)) return dateValue(value);
@@ -3972,10 +3861,6 @@ function canonicalValue(key, value) {
   if (BOOLEAN_KEYS.has(key)) return value === true || value === "true" ? true : value === false || value === "false" ? false : undefined;
   return typeof value === "string" && !/[\x00-\x1f]/.test(value) ? value : undefined;
 }
-// Canonical values for the standard keys of `frontmatter` (other keys pass through). Returns { frontmatter, changes,
-// kept }: `changes` lists { key, what: "value" | "removed" } for keys whose value changed or that went (an empty or null
-// optional key), `kept` the standard keys left as written because a person must look at them. A required list that is
-// empty stays `[]`.
 function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
   const fm = { ...(frontmatter || {}) }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
   for (const key of Object.keys(fm)) {
@@ -3990,14 +3875,9 @@ function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) 
   return { frontmatter: fm, changes, kept };
 }
 
-// ---- Text: the front matter span, a reader for its values, and the canonical writer ----
-
-// The front matter of a note's text: { bom, eol, to, lines }: `to` is the offset right after the closing `---` (its line
-// break and the body follow untouched), `lines` the lines in between without their line breaks, `eol` the opening
-// line's line break. null when the text has no front matter.
 function span(text) {
   if (typeof text !== "string") return null;
-  const bom = text.startsWith("﻿") ? 1 : 0, open = /^---(\r?\n)/.exec(text.slice(bom));
+  const bom = text.startsWith("\ufeff") ? 1 : 0, open = /^---(\r?\n)/.exec(text.slice(bom));
   if (!open) return null;
   const lines = [];
   for (let at = bom + open[0].length, count = 0; count <= MAX_LINES; count++) {
@@ -4016,7 +3896,6 @@ const NULL = /^(?:~|null|Null|NULL)$/, BOOL = /^(?:true|True|TRUE|false|False|FA
 const INT = /^[-+]?[0-9]+$/, OCT = /^0o[0-7]+$/, HEX = /^0x[0-9a-fA-F]+$/;
 const FLOAT = /^[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?$/, SPECIAL = /^(?:[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
 const resolves = text => NULL.test(text) || BOOL.test(text) || INT.test(text) || OCT.test(text) || HEX.test(text) || FLOAT.test(text) || SPECIAL.test(text);
-// A plain scalar as YAML 1.2's core schema reads it (Obsidian's reader).
 function plainValue(text) {
   if (text === "" || NULL.test(text)) return null;
   if (BOOL.test(text)) return /^t/i.test(text);
@@ -4026,8 +3905,6 @@ function plainValue(text) {
   if (SPECIAL.test(text)) return /nan/i.test(text) ? NaN : text.startsWith("-") ? -Infinity : Infinity;
   return text;
 }
-// One scalar, in block context or as a flow item: { value, rest } with the text that follows it, or null when this
-// reader does not know its form (anchors, tags, block scalars, nested collections, control characters).
 function scalarOf(text, flow = false) {
   if (text.startsWith('"')) {
     let end = 1;
@@ -4053,13 +3930,10 @@ function scalarOf(text, flow = false) {
   if (/^[[\]{}&*!|>%@`]/.test(text)) return null;
   const end = flow ? text.search(/[,\]]/) : -1, body = end < 0 ? text : text.slice(0, end);
   const comment = body.search(/[ \t]#/), plain = (comment < 0 ? body : body.slice(0, comment)).trim();
-  // `a: b` inside a plain value is not YAML; the value stays as written.
   if (/:(?:[ \t]|$)/.test(plain)) return null;
   return { value: plainValue(plain), rest: (comment < 0 ? "" : body.slice(comment)) + (end < 0 ? "" : text.slice(end)) };
 }
 const commentOnly = rest => /^[ \t]*#/.test(rest);
-// The value of one entry from the text after its `key:` and its further lines: { value }, { comment: true }, or {} when
-// this reader does not know the form.
 function valueOf(inline, more) {
   const text = inline.trim();
   if (!text) {
@@ -4099,10 +3973,6 @@ function valueOf(inline, more) {
   if (commentOnly(item.rest)) return { comment: true };
   return item.rest.trim() ? {} : { value: item.value };
 }
-// Reads a note's front matter. Returns { span, entries, frontmatter, refused }: `entries` are { key, lines, known } in
-// file order (`lines` as written, `known` false for a value this reader leaves as written), `frontmatter` the values it
-// read. `refused` names why the block cannot be rewritten: "duplicate" (a key twice), "comment" (a comment line, or a
-// comment on a standard or legacy key) or "syntax" (a line that starts no entry).
 function cloneParsedResult(cached) {
   const fm = {};
   for (const key of Object.keys(cached.frontmatter)) {
@@ -4147,13 +4017,11 @@ function parse(text) {
     const entry = result.entries.at(-1);
     if (/^[ \t]/.test(line) || /^-(?:[ \t]|$)/.test(line)) {
       if (!entry) { result.refused = "syntax"; return cacheAndReturn(); }
-      // Blank lines inside a value (a block scalar) belong to it; blank lines between keys go.
       entry.lines.push(...blank, line); blank = [];
       continue;
     }
     blank = [];
     if (line.startsWith("#")) { result.refused = "comment"; return cacheAndReturn(); }
-    // A key starts with an ordinary character: linear scan up to ":" avoids quadratic regex backtracking (`PERF-04`).
     if (!line || /\s/.test(line[0]) || BAD_KEY_START.has(line[0])) { result.refused = "syntax"; return cacheAndReturn(); }
     const colon = line.indexOf(":");
     if (colon <= 0) { result.refused = "syntax"; return cacheAndReturn(); }
@@ -4181,8 +4049,6 @@ function parse(text) {
   }
   return cacheAndReturn();
 }
-// Obsidian's writer: a text that cannot be a plain scalar is double-quoted (single-quoted when it holds a double quote
-// and no single quote).
 function scalarText(value) {
   if (value === null) return "";
   if (typeof value === "number" || typeof value === "boolean") return String(value);
@@ -4192,7 +4058,6 @@ function scalarText(value) {
   if (plain) return text;
   return text.includes('"') && !text.includes("'") ? `'${text}'` : JSON.stringify(text);
 }
-// The lines of one key in canonical form.
 function entryLines(key, value) {
   if (value instanceof Date) value = dateValue(value);
   if (Array.isArray(value)) return value.length ? [`${key}:`, ...value.map(item => `  - ${scalarText(item)}`)] : [`${key}: []`];
@@ -4200,27 +4065,13 @@ function entryLines(key, value) {
   const text = scalarText(value);
   return [text ? `${key}: ${text}` : `${key}:`];
 }
-// Canonical front matter for a new note: `---`, the keys in canonical order, `---`, each line ending in `\n`. Values are
-// written as given (creators pass canonical values); a nested object is refused.
 function serialize(frontmatter = {}) {
   const lines = Object.entries(ordered(frontmatter)).flatMap(([key, value]) => entryLines(key, value));
   return `---\n${lines.map(line => `${line}\n`).join("")}---\n`;
 }
-// Why plan() leaves a note alone, in words for the interface (callers translate them).
 const REFUSALS = Object.freeze({ duplicate: "a property appears twice", comment: "a comment among the properties",
   syntax: "a line that is not a property", value: "a value Orbit cannot read", drawing: "a drawing keeps its own properties" });
 const drawing = (path, keys) => /\.excalidraw\.md$/i.test(path || "") || keys.includes("excalidraw-plugin");
-// The canonical form of a note's text. Options: `section` (Split Explorer's section, "human" or "agent"; null when
-// unknown), `location` (the section the location gives without the note's own `workspace`), `path` (for the report and
-// the drawing rule), `patch` ({ key: value } for standard keys, undefined removes one: a writer's own change, applied
-// before the values become canonical) and `fill` (also add what the note itself proves: `updated` from `added`,
-// `Author: []` on an agent page).
-// Returns { path, kind, changed, text, to, insert, frontmatter, changes, missing, kept, refused }: `insert` followed by
-// the original text from `to` is `text`, so the body after the closing `---` is never touched. `changes` lists
-// { key, what } with what "legacy", "patch", "fill", "value", "removed" or "format" (key null for "order", "bom" and
-// "blank"); `kept` names the standard keys left as written; `refused` why nothing was planned ("duplicate", "comment",
-// "syntax", "drawing", or "value" when a patch would replace a value this reader cannot read). Dates and people are
-// never guessed: missing required keys are only reported. Planning the result again changes nothing.
 function plan(text, { section = null, location = null, path = "", patch = null, fill = false } = {}) {
   const source = typeof text === "string" ? text : "";
   const read = parse(source), block = read.span;
@@ -4245,12 +4096,10 @@ function plan(text, { section = null, location = null, path = "", patch = null, 
   }
   const values = normalizeValues(fm, { kind }), next = values.frontmatter, kept = new Set(values.kept);
   for (const change of values.changes) if (!changes.some(item => item.key === change.key)) changes.push(change);
-  // Standard keys in canonical form (as written when kept or unread), every other key as written, in canonical order.
   const original = new Map(read.entries.map(entry => [entry.key, entry]));
   const names = Object.keys(ordered(Object.fromEntries([...Object.keys(next), ...[...unread].filter(key => !has(next, key))].map(key => [key, true]))));
   const lines = [];
   for (const key of names) {
-    // A kept value that a legacy fold or a patch replaced is written anew all the same.
     const entry = original.get(key), keptAsRead = kept.has(key) && JSON.stringify(next[key]) === JSON.stringify(read.frontmatter[key]);
     const own = Boolean(entry) && (!ORDER.includes(key) || unread.has(key) || keptAsRead);
     const written = own ? entry.lines : entryLines(key, next[key]);
@@ -4279,7 +4128,6 @@ module.exports = { ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, orde
 "orbit-core/collab/document-metadata.js": (module, exports) => {
 "use strict";
 
-// Keep this module independent of core/markdown: both consume these helpers.
 const { normalizePriority } = __orbitUse("orbit-core/collab/permissions.js");
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const has = (fm, key) => fm != null && Object.prototype.hasOwnProperty.call(fm, key);
@@ -4289,7 +4137,6 @@ function normalizedLogin(value) {
   return LOGIN.test(login) ? login : null;
 }
 function authorValues(fm) {
-  // Presence, not truthiness, is authoritative. Author: [] deliberately has no authors.
   const value = has(fm, "Author") ? fm.Author : typeof fm?.orbit_author === "string" ? fm.orbit_author : [];
   return Array.isArray(value) ? value : [value];
 }
@@ -4297,7 +4144,6 @@ function documentAuthors(fm = {}) {
   return [...new Set(authorValues(fm).map(normalizedLogin).filter(Boolean))];
 }
 function canonicalAuthors(fm = {}) {
-  // Writers must not silently discard malformed contributors while appending.
   if (!has(fm, "Author") && has(fm, "orbit_author") && typeof fm.orbit_author !== "string") {
     throw new Error("Legacy orbit_author must be a single GitHub login; review it before changing contributors.");
   }
@@ -4306,7 +4152,6 @@ function canonicalAuthors(fm = {}) {
   return [...new Set(values.map(normalizedLogin))];
 }
 function documentOwner(fm = {}) {
-  // Invalid explicit ownership fails closed; contributors never grant ownership.
   if (has(fm, "orbit_owner")) return normalizedLogin(fm.orbit_owner);
   if (has(fm, "Author")) return null;
   return normalizedLogin(fm?.orbit_author);
@@ -4316,8 +4161,6 @@ function documentLogins(value) {
   return [...new Set(values.map(normalizedLogin).filter(Boolean))];
 }
 function documentPriority(fm = {}) { return normalizePriority(fm?.orbit_priority); }
-// Shared document policy record for canEdit/assertCanEdit. Absent orbit_permission means team, as for tasks;
-// contributor (Author) edits pass "owner" as the stricter fallback.
 function documentPolicy(fm = {}, fallback = "team") {
   fm = fm || {};
   return { values: { owner: documentOwner(fm) || "", permission: fm.orbit_permission || fallback, editors: documentLogins(fm.orbit_editors), priority: documentPriority(fm) },
@@ -4330,12 +4173,8 @@ module.exports = { documentAuthors, documentOwner, canonicalAuthors, documentLog
 "orbit-core/collab/permissions.js": (module, exports) => {
 "use strict";
 
-// Local collaboration guards, not authentication or a repository ACL.
-// One model for documents (orbit_permission/orbit_editors/orbit_priority), tasks and decisions.
 const PERMISSIONS = Object.freeze(["team", "participants", "owner"]);
 const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
-// The team's admins (its maintainers) may edit every item. One resolver per bundle, registered by the plugin early in
-// onload; without one nobody is admin. It must be cheap and never throw; a throw counts as "not admin".
 let adminResolver = null;
 function configurePermissions({ isAdmin } = {}) { adminResolver = typeof isAdmin === "function" ? isAdmin : null; }
 function isAdmin(login) {
@@ -4343,8 +4182,6 @@ function isAdmin(login) {
   try { return adminResolver(login) === true; } catch { return false; }
 }
 function normalizePriority(value) { return PRIORITIES.includes(value) ? value : "none"; }
-// `admin: false` asks for the member's own rights: background work (reconciling, projecting) never acts on an admin's
-// rights alone, so an admin's device writes into others' protected items only when the admin asks it to.
 function canEdit(record, actor, { admin = true } = {}) {
   if (!actor || !record || Object.keys(record.conflicts || {}).length) return false;
   const value = record.values || record;
@@ -4354,7 +4191,6 @@ function canEdit(record, actor, { admin = true } = {}) {
   if (mode !== "participants") return false;
   return [...(record.assignees || []), value.assignee, ...(value.eligible || []), ...(value.editors || [])].includes(actor);
 }
-// Permission and editor policy changes stay with the owner (and the team's admins).
 function canChangePolicy(record, actor) { return canEdit(record, actor) && ((record.values || record).owner === actor || isAdmin(actor)); }
 function assertCanEdit(record, actor, patch = {}) {
   if (!canEdit(record, actor)) throw new Error("You do not have permission to edit this item.");
@@ -4369,12 +4205,8 @@ module.exports = { PERMISSIONS, PRIORITIES, normalizePriority, canEdit, canChang
 "orbit-core/collab/mentions.js": (module, exports) => {
 "use strict";
 
-/**
- * Collab mention parsing, alias resolution, and assignment rewriting.
- */
-
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-const BROADCAST_TOKENS = Object.freeze(["all", "所有人", "everyone"]);
+const BROADCAST_TOKENS = Object.freeze(["all", "\u6240\u6709\u4eba", "everyone"]);
 
 function isBroadcastToken(token) {
   if (typeof token !== "string") return false;
@@ -4559,19 +4391,6 @@ module.exports = {
 "orbit-board/src/view-options.js": (module, exports) => {
 "use strict";
 
-// Board view options (round Feature 12, 0.1.0-dev.6): the two header rows, the Display and Filter popovers, the filter
-// chips, saved views and where every choice lives. OrbitBoardView methods applied by plugin.js.
-//
-// Row 1: the tabs (a segmented control with counts), an expanding search, Filter (with the number of active filters),
-// Display, the layout switch (Tasks), More actions and the tab's primary action. Row 2: All, the member avatars,
-// Related to me, Include @all (Mentions), the active filter chips with Clear, and the progress or the whiteboard's
-// controls. Controls that do not fit fold into the toolbar's More menu; the rows never wrap.
-//
-// Device and team: every choice a member makes is this device's, in local storage per vault and account
-// (`orbit-board-view:<login>`): layout, grouping, sort and direction, fields, density, folded groups, filters, Include
-// @all and the Discussions state. data.json holds the team's defaults (Orbit Sync shares it as a team setting); they
-// apply where this device has chosen nothing, and a maintainer sets them with Save as team default. Builds before
-// 0.1.0-dev.6 saved their choices in data.json, so those values stay what they were: defaults.
 const { setIcon } = require("obsidian");
 const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
@@ -4583,11 +4402,8 @@ const { TaskEditorModal } = __orbitUse("orbit-board/src/task-modals.js");
 const { INVOLVED } = __orbitUse("orbit-board/src/reviews-panel.js");
 
 const TABS = [["tasks", "Tasks"], ["mentions", "Mentions & requests"], ["reviews", "Reviews"], ["decisions", "Decisions"], ["posts", "Posts"]];
-// "board" is the kanban (its id since 0.0.1, so data.json of older builds keeps meaning the same).
 const LAYOUTS = [["list", "List", "list"], ["table", "Table", "table-2"], ["board", "Board", "columns-3"], ["whiteboard", "Whiteboard", "waypoints"]];
 const GROUPS = [["status", "Status"], ["assignee", "Assignee"], ["priority", "Priority"], ["project", "Project"], ["none", "No grouping"]];
-// One sort per tab. Tasks also choose a direction; `NATURAL` is each key's own direction (newest, earliest due and most
-// urgent first). Saved shared views carry only rank, priority and due (the journal's choices).
 const SORTS = {
   tasks: [["rank", "Manual order"], ["created", "Created"], ["due", "Due date"], ["priority", "Priority"], ["updated", "Updated"], ["title", "Title"]],
   mentions: [["activity", "Latest mention"], ["title", "Title"]],
@@ -4597,7 +4413,6 @@ const SORTS = {
 };
 const NATURAL = { rank: "asc", created: "desc", due: "asc", priority: "desc", updated: "desc", title: "asc" };
 const SHARED_SORTS = ["rank", "priority", "due"];
-// The Tasks fields: columns of the list and the table, the icon line of a board card.
 const FIELDS = [["priority", "Priority", "signal-high"], ["labels", "Labels", "tag"], ["project", "Project", "folder"], ["due", "Due date", "calendar"],
   ["assignees", "Assigned to", "user"], ["created", "Created", "calendar-plus"], ["updated", "Updated", "clock"]];
 const DEFAULT_FIELDS = ["priority", "labels", "project", "due", "assignees"];
@@ -4605,8 +4420,6 @@ const DENSITIES = [["comfortable", "Comfortable"], ["compact", "Compact"]];
 const POST_STATES = [["unresolved", "Unresolved"], ["resolved", "Resolved"], ["all", "All"]];
 const POST_KINDS = [["task", "Tasks"], ["mention", "Mentions"], ["decision", "Decisions"], ["document", "Documents"]];
 const DUE = [["overdue", "Overdue"], ["today", "Due today"], ["week", "Due within 7 days"], ["none", "No due date"]];
-// Filter fields per tab (each a multi-select), with their name and icon. `cycle` comes only from older saved views and
-// shows as a chip that removes it.
 const FILTERS = { tasks: ["status", "priority", "assignees", "labels", "project", "due"], mentions: ["priority"], reviews: [], decisions: ["priority"], posts: ["kind", "here"] };
 const FILTER_DEFS = { status: ["Status", "circle-dashed"], priority: ["Priority", "signal-high"], assignees: ["Assigned to", "user"], labels: ["Labels", "tag"],
   project: ["Project", "folder"], due: ["Due date", "calendar"], cycle: ["Cycle", "repeat"], kind: ["Discussion kind", "messages-square"], here: ["This note", "file-text"] };
@@ -4617,7 +4430,6 @@ const DEFAULTS = {
   decisions: { sort: "priority", density: "comfortable" },
   posts: { sort: "activity", density: "comfortable", state: "unresolved" },
 };
-// What Related to me includes on each tab (relevance.js and the panels' rules), for its tooltip.
 const RELATED = {
   tasks: "Related to me: tasks assigned to you, and tasks you created while they wait for you (in review, or assigned to nobody).",
   mentions: "Related to me: mentions that name you in their own lines; with Include @all also mentions of everyone.",
@@ -4625,7 +4437,7 @@ const RELATED = {
   decisions: "Related to me: your drafts, votes you may still answer, votes waiting for you, and closed votes you took part in.",
   posts: "Related to me: discussions you commented in, where another member mentioned you, or about an item you own or are assigned to.",
 };
-const SEARCHES = { tasks: "Search tasks…", mentions: "Search mentions…", reviews: "Search reviews…", decisions: "Search decisions…", posts: "Search discussions…" };
+const SEARCHES = { tasks: "Search tasks\u2026", mentions: "Search mentions\u2026", reviews: "Search reviews\u2026", decisions: "Search decisions\u2026", posts: "Search discussions\u2026" };
 const DEVICE = "orbit-board-view", FOLD_MAX = 300, SEARCH_DELAY = 150, ARCHIVED_GROUP = "decisions:archived";
 
 const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -4635,8 +4447,6 @@ const fieldsOf = value => Array.isArray(value) ? [...new Set(value.filter(id => 
 const valuesOf = value => Array.isArray(value) ? [...new Set(value.filter(item => typeof item === "string" && item && item.length <= 300))].slice(0, 50) : [];
 const deviceKey = actor => (actor ? `${DEVICE}:${actor}` : DEVICE);
 
-// One tab's choices in their canonical shape: unknown or invalid values are left out (they fall back to the team's
-// default, then the built-in one). The same shape serves this device's choices and the team's defaults.
 function tabPrefs(tab, raw) {
   if (!plain(raw)) return {};
   const out = {}, put = (key, value) => { if (value !== undefined) out[key] = value; };
@@ -4652,31 +4462,24 @@ function tabPrefs(tab, raw) {
     const folded = Object.entries(raw.folded).filter(([key, value]) => key.length <= 600 && typeof value === "boolean").slice(-FOLD_MAX);
     if (folded.length) out.folded = Object.fromEntries(folded);
   }
-  // An empty filter object is a choice too: the member cleared the team's default filters.
   if (plain(raw.filters)) out.filters = Object.fromEntries((FILTERS[tab] || []).map(field => [field, valuesOf(raw.filters[field])]).filter(([, list]) => list.length));
   return out;
 }
 
-// The team's defaults from data.json: the keys of builds before 0.1.0-dev.6 (layout, groupBy, sorts, showSecondary,
-// includeBroadcast, archivedOpen, postsKind, postsStatus) and those of 0.1.0-dev.6 (directions, fields, density,
-// showDone, showCanceled). projectRoot is a team setting of the project picker.
 function teamPrefsFrom(data) {
   const value = plain(data) ? data : {}, raw = {};
   for (const tab of Object.keys(DEFAULTS)) raw[tab] = { sort: value.sorts?.[tab], density: value.density };
   Object.assign(raw.tasks, { layout: value.layout, groupBy: value.groupBy, fields: value.fields, dir: value.directions?.tasks, showDone: value.showDone,
     showCanceled: value.showCanceled ?? value.showSecondary });
   raw.mentions.broadcast = value.includeBroadcast;
-  // archivedOpen opens the Decisions tab's Archived group, whose fold key is decisions:archived (decisions-panel.js).
   if (typeof value.archivedOpen === "boolean") raw.decisions.folded = { [ARCHIVED_GROUP]: !value.archivedOpen };
   raw.posts.state = value.postsStatus;
   if (POST_KINDS.some(([id]) => id === value.postsKind)) raw.posts.filters = { kind: [value.postsKind] };
   return { tabs: Object.fromEntries(Object.entries(raw).map(([tab, prefs]) => [tab, tabPrefs(tab, prefs)])), projectRoot: projectRootOf(value.projectRoot) };
 }
-// The folder whose subfolders the project picker suggests (a team setting in data.json); "项目" by default.
 function projectRootOf(value) {
   const path = typeof value === "string" ? value.trim().replace(/^\/+|\/+$/g, "") : "";
-  // \x22 is the double quote, written so that source scanners pair this file's string quotes correctly.
-  return path && path.length <= 512 && !/[\\:*?\x22<>|\u0000-\u001f]/.test(path) && path.split("/").every(part => part && part !== "." && part !== ".." && !part.startsWith(".")) ? path : "项目";
+  return path && path.length <= 512 && !/[\\:*?\x22<>|\u0000-\u001f]/.test(path) && path.split("/").every(part => part && part !== "." && part !== ".." && !part.startsWith(".")) ? path : "\u9879\u76ee";
 }
 function readDevice(app, actor) {
   let value = null;
@@ -4684,11 +4487,9 @@ function readDevice(app, actor) {
   const tabs = plain(value?.tabs) ? value.tabs : {};
   return Object.fromEntries(Object.keys(DEFAULTS).map(tab => [tab, tabPrefs(tab, tabs[tab])]));
 }
-// A small detached holder for icons drawn by the kit (status, priority, avatars) that a popover row then adopts.
 const scratch = doc => doc.createElement("span");
 
 const viewOptions = {
-  // This device's choices for the current account; another account (or a late actor) reads its own.
   device() {
     let actor = "";
     try { actor = this.plugin.provider?.()?.getActor?.() || ""; } catch { actor = ""; }
@@ -4697,10 +4498,8 @@ const viewOptions = {
   },
   saveDevice() {
     const state = this.device();
-    try { (this.app || this.plugin.app)?.saveLocalStorage?.(deviceKey(state.actor), { v: 1, tabs: state.tabs }); } catch { /* The choice holds for this session. */ }
+    try { (this.app || this.plugin.app)?.saveLocalStorage?.(deviceKey(state.actor), { v: 1, tabs: state.tabs }); } catch {}
   },
-  // A view option: the current visit's value (a link that jumped here), else this device's choice, else the team's
-  // default, else the built-in one.
   opt(key, tab = this.mode) {
     const visit = this.visitOf(tab);
     if (visit && Object.hasOwn(visit, key)) return visit[key];
@@ -4709,7 +4508,6 @@ const viewOptions = {
     const team = this.plugin.teamPrefs?.tabs?.[tab]?.[key];
     return team !== undefined ? team : DEFAULTS[tab]?.[key];
   },
-  // The member's own choice: saved on this device, and it replaces the visit's value of that option.
   setOpt(key, value, tab = this.mode) {
     const visit = this.visitOf(tab);
     if (visit) delete visit[key];
@@ -4717,15 +4515,10 @@ const viewOptions = {
     (tabs[tab] ||= {})[key] = value;
     this.saveDevice();
   },
-  // A visit: what a link that jumps to a tab (a member's board link, a discussion link) shows there, over this device's
-  // choices and never saved; it ends when the member leaves the tab or closes the Board, and the device's own filters
-  // show again.
   visitOf(tab = this.mode) { return this.visits?.get(tab) || null; },
   setVisit(tab, values) { (this.visits ||= new Map()).set(tab, { ...(this.visits.get(tab) || {}), ...values }); },
   endVisit(tab) { this.visits?.delete(tab); },
-  // The direction of the Tasks sort: the member's, else the key's own.
   direction() { return this.opt("dir", "tasks") || NATURAL[this.state.sortBy] || "asc"; },
-  // Whether a group is folded: this device's choice, else the team's, else `fallback` (some groups start folded).
   isFolded(key, tab = this.mode, fallback = false) {
     const own = this.device().tabs[tab]?.folded?.[key];
     if (typeof own === "boolean") return own;
@@ -4739,8 +4532,6 @@ const viewOptions = {
     for (const old of keys.slice(0, Math.max(0, keys.length - FOLD_MAX))) delete map[old];
     this.saveDevice();
   },
-  // The filter fields of a tab ({ field: [values] }): the visit's, else this device's, else the team's defaults
-  // (Discussions' kind).
   filtersOf(tab = this.mode) {
     const visit = this.visitOf(tab)?.filters;
     if (visit) return { ...visit };
@@ -4752,8 +4543,6 @@ const viewOptions = {
     if (values.length) filters[field] = [...values]; else delete filters[field];
     this.setOpt("filters", filters, tab);
   },
-  // A folding group of a tab, folded as this device last left it (`folded`: how it starts otherwise); `build(body)`
-  // draws its rows the first time it is open.
   tabGroup(list, { key, title, icon, count, folded = false, actions = [], build, onOpen }) {
     const mode = this.mode, closed = this.isFolded(key, mode, folded);
     let built = false;
@@ -4773,7 +4562,6 @@ const viewOptions = {
       + (["@unassigned", INVOLVED].includes(this.state.filters.assignee) ? 1 : 0);
   },
 
-  // ---- Header ----
   buildHeader(root) {
     const bar = this.bar = kit.toolbar(root), end = bar.end;
     bar.el.classList.add("orbit-board-bar");
@@ -4789,12 +4577,9 @@ const viewOptions = {
     this.layoutControl = kit.segmented(end, { iconsOnly: true, label: t("Layout"), value: this.layout, onChange: id => this.setLayout(id),
       options: LAYOUTS.map(([id, label, icon]) => ({ id, label: t(label), icon })) });
     this.moreButton = kit.iconButton(end, { icon: "more-horizontal", label: t("More actions"), onClick: event => this.openBoardMenu(event) });
-    // Least important first into More: the board menu, the layout switch (also in Display), Filter, Display.
     for (const [node, fold] of [[this.moreButton, "0"], [this.layoutControl.el, "1"], [this.filterButton, "2"], [this.displayButton, "3"]]) node.dataset.fold = fold;
     for (const node of [this.filterButton, this.displayButton]) node.setAttribute("aria-haspopup", "dialog");
     this.moreButton.setAttribute("aria-haspopup", "menu");
-    // Stable names and hooks (the members' guide finds these controls by them): the Filter label shows a count, the
-    // name does not.
     for (const [node, action, name] of [[this.filterButton, "filter", "Filter"], [this.displayButton, "display", "Display"], [this.moreButton, "more", "More actions"]]) {
       node.dataset.action = action; node.setAttribute("aria-label", t(name));
     }
@@ -4808,7 +4593,6 @@ const viewOptions = {
     this.memberBar.setAttribute("role", "group"); this.memberBar.setAttribute("aria-label", t("Filter by member"));
     this.myTasks = kit.button(sub.start, { label: t("Related to me"), variant: "quiet", size: "small", onClick: () => this.setScope(this.state.filters.assignee === "@me" ? "" : "@me") });
     this.myTasks.dataset.filter = "mine";
-    // Mentions only: mentions of @all, @所有人 or @everyone count as related too (this device's choice, off by default).
     this.broadcastPill = kit.button(sub.start, { label: t("Include @all"), variant: "quiet", size: "small", onClick: () => { this.includeBroadcast = !this.includeBroadcast; this.renderData(); } });
     this.broadcastPill.dataset.filter = "broadcast";
     this.filterChips = kit.el(sub.start, "div", "orbit-board-chips");
@@ -4822,7 +4606,6 @@ const viewOptions = {
     this.renderData();
   },
 
-  // The tab's primary action: New task on Tasks, New decision on Decisions (with Orbit Decisions), none elsewhere.
   primaryFor(mode) {
     if (mode === "tasks") return { label: "New task", action: "new-task", run: () => new TaskEditorModal(this.plugin).open() };
     const decisions = (this.app || this.plugin.app)?.plugins?.plugins?.["orbit-decisions"]?.api;
@@ -4838,7 +4621,7 @@ const viewOptions = {
     this.search.placeholder = t(SEARCHES[mode]); this.search.setAttribute("aria-label", t(SEARCHES[mode]));
     const active = this.activeFilters(mode), filterLabel = this.filterButton.querySelector(".orbit-ui-btn-label");
     this.filterButton.hidden = !(FILTERS[mode] || []).length && !active;
-    if (filterLabel) filterLabel.textContent = active ? `${t("Filter")} · ${active}` : t("Filter");
+    if (filterLabel) filterLabel.textContent = active ? `${t("Filter")} \u00b7 ${active}` : t("Filter");
     this.filterButton.classList.toggle("has-value", active > 0);
     this.layoutControl.el.hidden = !tasksMode;
     this.layoutControl.set(this.layout);
@@ -4849,7 +4632,6 @@ const viewOptions = {
       this.primaryButton.dataset.action = primary.action; this.primaryButton.setAttribute("aria-label", t(primary.label));
     }
     this.primaryButton.disabled = !snapshot.canWrite;
-    // Row 2.
     this.renderMembers(snapshot);
     this.allButton.setAttribute("aria-pressed", String(!scope));
     this.myTasks.setAttribute("aria-pressed", String(scope === "@me"));
@@ -4868,7 +4650,7 @@ const viewOptions = {
     const quarantined = snapshot.quarantined || [];
     this.quarantineLine.hidden = !quarantined.length;
     this.quarantineLine.textContent = quarantined.length ? t("These notes cannot be read and are skipped until they are fixed: {names}", {
-      names: quarantined.map(path => friendly(String(path).split("/").at(-1).replace(/\.md$/i, ""))).join(language() === "en" ? ", " : "、") }) : "";
+      names: quarantined.map(path => friendly(String(path).split("/").at(-1).replace(/\.md$/i, ""))).join(language() === "en" ? ", " : "\u3001") }) : "";
     if (quarantined.length) this.quarantineLine.title = quarantined.join("\n");
     this.diagnostics.hidden = snapshot.errors.length === 0;
     this.diagnosticBody.textContent = friendly(display(snapshot.errors));
@@ -4876,7 +4658,6 @@ const viewOptions = {
     this.bar.fit();
   },
 
-  // Member avatars: drawn again only when the members or the chosen one change; keyboard focus stays on its avatar.
   renderMembers(snapshot) {
     const scope = this.state.filters.assignee, entries = memberEntries(snapshot), key = JSON.stringify([entries, scope]);
     if (key === this.membersKey) return;
@@ -4893,8 +4674,6 @@ const viewOptions = {
     }
   },
 
-  // The active filters as chips (each opens its field's values, × removes it), then Clear. Chips are kept per field, so
-  // a popover opened from one stays open while its values change.
   renderChips(snapshot) {
     const mode = this.mode, filters = this.filtersOf(mode), scope = this.state.filters.assignee, entries = [];
     if (scope === "@unassigned") entries.push(["scope", "user", "Member", t("Unassigned")]);
@@ -4924,7 +4703,6 @@ const viewOptions = {
     box.hidden = !entries.length;
   },
 
-  // A filter's values as one short text: the first value's name, and +n for the rest.
   valueText(field, values, snapshot) {
     const name = value => this.choiceLabel(field, value, snapshot);
     return values.length > 1 ? `${name(values[0])} +${values.length - 1}` : name(values[0]);
@@ -4954,9 +4732,6 @@ const viewOptions = {
     this.filterButton.focus();
   },
 
-  // ---- Display ----
-  // Every option takes one row. Group by and Sort show their value and open their choices in the same popover (a back
-  // row returns), which keeps the popover short.
   openDisplay(anchor) {
     const mode = this.mode;
     let page = null;
@@ -4975,7 +4750,6 @@ const viewOptions = {
     }, { placement: "bottom-end", width: 284 });
   },
 
-  // The choices of Group by or Sort; a choice applies at once and returns to the first page.
   buildDisplayChoices(panel, mode, which, back) {
     const row = (section, key, options) => { const node = kit.popRow(section, options); node.dataset.key = key; return node; };
     row(kit.popSection(panel), "back", { label: t(which === "group" ? "Group by" : "Sort"), icon: "chevron-left", onClick: back });
@@ -4990,7 +4764,6 @@ const viewOptions = {
 
   buildDisplay(panel, mode, redraw) {
     const row = (section, key, options) => { const node = kit.popRow(section, options); node.dataset.key = key; return node; };
-    // A row that opens a page of choices: its value as the hint, then a chevron.
     const opener = (section, key, label, value) => {
       const node = row(section, key, { label: t(label), hint: value, onClick: () => redraw(key) });
       node.setAttribute("aria-haspopup", "true");
@@ -5017,7 +4790,6 @@ const viewOptions = {
     if (!top.childElementCount) top.remove();
     if (tasks && layout !== "whiteboard") {
       const fields = kit.popSection(panel, t("Fields")), shown = this.opt("fields", "tasks");
-      // The table orders its columns as listed here: the shown fields first, in their order; ↑ moves one earlier.
       const order = layout === "table" ? [...shown, ...FIELDS.map(([id]) => id).filter(id => !shown.includes(id))] : FIELDS.map(([id]) => id);
       order.forEach((id, index) => {
         const [, label, icon] = FIELDS.find(([key]) => key === id), on = shown.includes(id);
@@ -5051,14 +4823,12 @@ const viewOptions = {
         options: POST_STATES.map(([id, label]) => ({ id, label: t(label) })), onChange: id => { this.setOpt("state", id, "posts"); this.renderData(); } });
     }
     if (!tail.childElementCount) tail.remove();
-    // The team's defaults: on the maintainer's device while Orbit Sync shares Board's settings.
     if (this.plugin.teamEditable?.()) {
       const team = kit.popSection(panel);
       row(team, "team", { label: t("Save as team default"), icon: "users", onClick: () => { void this.plugin.run("Save as team default", () => this.plugin.saveTeamPrefs(this.teamData()), null, this).then(ok => { if (ok) this.showStatus(t("Saved as the team's default view."), "success"); }); } });
     }
   },
 
-  // The current choices as the team's defaults, in data.json's shape (builds before 0.1.0-dev.6 read the older keys).
   teamData() {
     const kinds = this.filtersOf("posts").kind || [], showCanceled = this.opt("showCanceled", "tasks");
     return { layout: this.layout, groupBy: this.state.groupBy, sorts: Object.fromEntries(Object.keys(SORTS).map(tab => [tab, this.opt("sort", tab)])),
@@ -5068,8 +4838,6 @@ const viewOptions = {
       projectRoot: this.plugin.prefs?.projectRoot };
   },
 
-  // ---- Filter ----
-  // The fields first, then one field's values; a chip opens its field's values directly. Every choice applies at once.
   openFilters(anchor, field = null) {
     const mode = this.mode;
     kit.popover(anchor, panel => {
@@ -5109,16 +4877,14 @@ const viewOptions = {
       rows.push(row);
     }
     if (!choices.length) kit.el(list, "p", "orbit-board-pop-empty", t("Nothing to choose yet."));
-    // Long lists (labels, projects, members) narrow as you type.
     if (choices.length > 8) {
-      const field = kit.search(panel, { placeholder: t("Search…"), onInput: text => { const query = text.trim().toLocaleLowerCase(); for (const row of rows) row.hidden = Boolean(query) && !row.dataset.search.includes(query); } });
+      const field = kit.search(panel, { placeholder: t("Search\u2026"), onInput: text => { const query = text.trim().toLocaleLowerCase(); for (const row of rows) row.hidden = Boolean(query) && !row.dataset.search.includes(query); } });
       field.el.classList.remove("mod-expand");
       field.el.classList.add("orbit-board-pop-search");
       panel.insertBefore(field.el, list);
     }
   },
 
-  // The values a filter offers, in the order people read them.
   filterChoices(mode, field, snapshot) {
     const doc = this.contentEl.ownerDocument, tasks = snapshot.tasks.filter(task => !conflicted(task) && !MENTION_KINDS.includes(task.nativeKind));
     const used = pick => [...new Set(tasks.flatMap(pick).filter(Boolean))].sort((a, b) => a.localeCompare(b, language() === "en" ? "en" : "zh-CN"));
@@ -5136,7 +4902,6 @@ const viewOptions = {
     return [];
   },
 
-  // ---- Layout, grouping, sort ----
   setLayout(layout) {
     if (!LAYOUTS.some(([id]) => id === layout)) return;
     this.layout = layout;
@@ -5155,18 +4920,12 @@ const viewOptions = {
     this.renderData();
   },
 
-  // ---- Saved views and the board menu ----
-  // A saved view stores the journal's filter shape, one value per field: builds before 0.1.0-dev.6 compare a field with
-  // that one value, so a field with several values would match no task there. Such a field is left out of the shared
-  // view (it stays on this device; unsharedFilters names it), as are the member and due-date filters, which the shape
-  // cannot hold. Views saved by earlier 0.1.0-dev.6 builds with line-separated values still apply (applySavedView).
   viewState() {
     const filters = this.filtersOf("tasks"), one = list => (list || []).length === 1 ? list[0] : "";
     return { filters: { assignee: this.state.filters.assignee, status: one(filters.status), priority: one(filters.priority), label: one(filters.labels),
       project: one(filters.project), cycle: this.state.filters.cycle || "", query: this.state.filters.query },
       groupBy: ["status", "assignee"].includes(this.state.groupBy) ? this.state.groupBy : "status", sortBy: SHARED_SORTS.includes(this.state.sortBy) ? this.state.sortBy : "rank" };
   },
-  // The names of the Tasks filters a shared view leaves out, for the save dialog.
   unsharedFilters() {
     const filters = this.filtersOf("tasks"), several = ["status", "priority", "labels", "project"], unshared = ["assignees", "due"];
     return [...several.filter(field => (filters[field] || []).length > 1), ...unshared.filter(field => (filters[field] || []).length)].map(field => t(FILTER_DEFS[field][0]));
@@ -5188,7 +4947,6 @@ const viewOptions = {
     }
     this.renderData();
   },
-  // Shared views store only rank, priority or due; another sort saves as Manual order.
   openSaveView() {
     const view = this;
     new SaveViewModal(this.plugin, { state: this.viewState(), unshared: this.unsharedFilters(), get selectedViewId() { return view.selectedViewId; }, set selectedViewId(id) { view.selectedViewId = id; } }).open();
@@ -5199,11 +4957,11 @@ const viewOptions = {
     openMenu(this.plugin, [
       { title: "Refresh", icon: "refresh-cw", action: async () => { const api = await this.plugin.readyProvider(); await api.workspace?.scan(); this.renderData(); } },
       { title: "Export visible items to Canvas", icon: "layout-dashboard", disabled: !exportable, action: () => this.exportCanvas() },
-      { title: "Scan scope…", icon: "folder-search", disabled: !canScope, action: () => new ScopeModal(this.plugin).open() },
+      { title: "Scan scope\u2026", icon: "folder-search", disabled: !canScope, action: () => new ScopeModal(this.plugin).open() },
       "separator",
       ...snapshot.views.map(view => ({ title: "Apply shared view", label: friendly(view.values.name) || t("Unnamed view"), icon: "bookmark",
         checked: view.id === this.selectedViewId, disabled: conflicted(view), action: () => this.applySavedView(view.id) })),
-      { title: "Save current view…", icon: "bookmark-plus", disabled: !snapshot.canWrite, action: () => this.openSaveView() },
+      { title: "Save current view\u2026", icon: "bookmark-plus", disabled: !snapshot.canWrite, action: () => this.openSaveView() },
     ], event, this.moreButton.classList.contains("is-folded") ? this.bar.el.querySelector(".orbit-ui-toolbar-more") || this.moreButton : this.moreButton, this);
   },
 };
@@ -5214,11 +4972,6 @@ module.exports = { viewOptions, TABS, SORTS, NATURAL, FIELDS, DEFAULTS, POST_KIN
 "orbit-board/src/reviews-panel.js": (module, exports) => {
 "use strict";
 
-// Reviews tab ("审阅", round Feature 12): OrbitBoardView methods applied by plugin.js. Agent pages under review in one
-// list, grouped by state (pending, changes requested, revised, and approved in the last 30 days, which starts folded),
-// one row per page: its state, name and round, folder, reviewers and the time of its last change, with the steps the
-// reader may take now on hover. Every step goes through Identity's api.reviews.transition() with the state the row
-// displayed, and its result appears under the row.
 const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 const { MOVES, VERDICTS, waitsFor } = __orbitUse("orbit-collab-core/review-state.js");
@@ -5233,14 +4986,11 @@ const GROUPS = [
   ["approved", "circle-check", "green"],
 ];
 const RECENT = 30 * 86400000;
-// The member filter's "All I am involved in": pages the reader reviews or wrote, in any state.
 const INVOLVED = "@involved";
 
-// Waiting for the reader, like their reminders: pending or revised pages they review, requested changes on pages they wrote.
 function waitingFor(row, actor) {
   return waitsFor(row, actor, row.requester || "");
 }
-// Why a page cannot take a step: the step does not exist from its state, or the reader may not take it.
 function refusal(row, to) {
   if (!to || row.state === to) return "";
   if (!MOVES[row.state]?.includes(to)) {
@@ -5251,8 +5001,6 @@ function refusal(row, to) {
 }
 
 const reviewsPanel = {
-  // Member filter: "Related to me" lists the pages waiting for the reader (the tab count's rule), "All I am involved in"
-  // and a member avatar the pages that member reviews or wrote; search: title and path.
   reviewMatches(row, snapshot, member = this.state.filters.assignee, query = this.state.filters.query) {
     const who = member === "@me" || member === INVOLVED ? snapshot.actor : member;
     if (member === "@me" && !waitingFor(row, who)) return false;
@@ -5261,7 +5009,6 @@ const reviewsPanel = {
     return !text || [row.title, row.path].some(value => String(value || "").toLocaleLowerCase().includes(text));
   },
 
-  // Whether a member filter lists a page (openReviews keeps "Related to me" when it does, else switches to All).
   reviewListed(path, member) {
     let rows = [];
     try { rows = reviewsApi(this.app || this.plugin.app)?.list() || []; } catch { return false; }
@@ -5269,7 +5016,6 @@ const reviewsPanel = {
     return Boolean(row) && this.reviewMatches(row, this.plugin.snapshot(), member, "");
   },
 
-  // Tab count: reviews waiting for the reader that match the search.
   reviewCount(snapshot) {
     const reviews = reviewsApi(this.app || this.plugin.app);
     return (reviews?.list() || []).filter(row => waitingFor(row, snapshot.actor) && this.reviewMatches(row, snapshot, "")).length;
@@ -5282,7 +5028,6 @@ const reviewsPanel = {
     if (!reviews) { fail("file-check-2", t("Update and enable Orbit Identity first.")); return; }
     let rows = [];
     try { rows = reviews.list(); } catch (error) { fail("triangle-alert", errorText(error)); return; }
-    // A page opened through openReviews stays visible whatever the filters or its age.
     const focus = this.focusReview || "", now = Date.now();
     const shown = rows.filter(row => row.path === focus || this.reviewMatches(row, snapshot)), filtered = shown.length < rows.length;
     const names = collator();
@@ -5294,7 +5039,6 @@ const reviewsPanel = {
     }
     const comments = this.reviewComments(app), listDoc = this.board.ownerDocument;
     const memberLabels = new Map((snapshot.members || []).map(m => [m.id, m.values?.label || ""]));
-    // State | page and round | folder | reviewers | when; the steps show on hover.
     const groupSpecs = GROUPS.flatMap(([state, icon, tone]) => {
       let items = shown.filter(row => row.state === state), older = 0;
       if (state === "approved") {
@@ -5338,7 +5082,6 @@ const reviewsPanel = {
     this.revealReview();
   },
 
-  // Comments in the page's document threads, by path; counts are optional.
   reviewComments(app) {
     const counts = new Map(), comments = commentsApi(app);
     if (typeof comments?.topics !== "function") return counts;
@@ -5347,12 +5090,10 @@ const reviewsPanel = {
         if ((topic.topicKind || topic.kind) !== "document" || !topic.path) continue;
         counts.set(topic.path, (counts.get(topic.path) || 0) + (Number(topic.commentCount) || 0));
       }
-    } catch { /* A failing comment provider only hides the counts. */ }
+    } catch {}
     return counts;
   },
 
-  // A row: state, page name (round and comments as marks), folder, reviewers, when; the reader's steps, the trajectory
-  // and the menu on hover; a step's result on a second line.
   renderReviewRow(body, row, { icon, tone, comments = 0 } = {}) {
     const app = this.app || this.plugin.app, key = `review:${row.path}`, snapshot = this.plugin.snapshot();
     const node = itemRow(body, { focusKey: key, className: "orbit-board-review", onOpen: () => { void this.plugin.run("Open document", () => this.plugin.openNote(row.path), null, this); } });
@@ -5368,19 +5109,17 @@ const reviewsPanel = {
       kindIcon(count, "message-square"); kit.el(count, "span", "", String(comments));
       count.setAttribute("aria-label", t(comments === 1 ? "1 comment" : "{count} comments", { count: comments }));
     }
-    const folder = row.path.split("/").slice(0, -1).filter(Boolean).slice(-2).map(part => friendly(part)).join(" › ");
+    const folder = row.path.split("/").slice(0, -1).filter(Boolean).slice(-2).map(part => friendly(part)).join(" \u203a ");
     const where = kit.cell(node, "mod-meta orbit-board-cell is-folder", folder);
     where.title = row.path;
     const people = kit.cell(node, "mod-icon orbit-board-cell is-people");
     this.renderPeople(people, row.reviewers || [], snapshot, { max: 3 });
-    people.setAttribute("aria-label", t("{field}: {value}", { field: t("Reviewers"), value: (row.reviewers || []).map(login => `@${login}`).join(", ") || "—" }));
+    people.setAttribute("aria-label", t("{field}: {value}", { field: t("Reviewers"), value: (row.reviewers || []).map(login => `@${login}`).join(", ") || "\u2014" }));
     timeCell(node, row.updated);
-    // Reopening an approved page lives in the menu; every other available step is a button.
     const actions = kit.cell(node, "mod-actions orbit-board-cell is-actions orbit-board-hover-actions");
     const steps = row.next.filter(to => to !== "pending");
     if (steps.length) reviewSteps(actions, row, { app, steps, focusKey: key, report: (text, result) => this.reviewReport(row.path, text, result), onDone: to => this.reviewMoved(row.path, to) });
     kit.iconButton(actions, { icon: "git-graph", label: t("Review trajectory"), size: "small", onClick: () => { void this.plugin.run("Review trajectory", () => openTrajectory(app, row.path), null, this); } }).dataset.focusKey = `${key}-trajectory`;
-    // The menu opens straight from the click: a run's closing refresh would redraw the row and close it.
     const more = kit.iconButton(actions, { icon: "more-horizontal", label: t("More actions"), size: "small", onClick: event => openMenu(this.plugin, this.reviewMenu(row), event, more, this) });
     more.dataset.focusKey = `${key}-more`; more.setAttribute("aria-haspopup", "menu");
     node.addEventListener("contextmenu", event => { event.preventDefault(); openMenu(this.plugin, this.reviewMenu(row), event, node, this); });
@@ -5404,7 +5143,6 @@ const reviewsPanel = {
     ];
   },
 
-  // A step from the menu; the row's buttons use reviewSteps with the same reporting.
   async reviewStep(row, to) {
     this.reviewReport(row.path, "", "");
     const refused = row.next.includes(to) ? "" : refusal(row, to);
@@ -5416,8 +5154,6 @@ const reviewsPanel = {
     } catch (error) { this.reviewReport(row.path, errorText(error), "error"); }
   },
 
-  // The moved row flashes in its new group and keeps keyboard focus. The metadata cache may report the new state a
-  // moment after the step, so the flash waits for a render that shows it.
   reviewMoved(path, to) {
     this.flashReview = { path, state: to, until: Date.now() + 5000 };
     if (to === "approved") this.setFolded("reviews:approved", false, "reviews");
@@ -5426,7 +5162,6 @@ const reviewsPanel = {
     this.refreshSafely?.(true);
   },
 
-  // Results of explicit row actions stay under the row: errors until the next action, confirmations for a few seconds.
   reviewReport(path, text, tone) {
     this.reviewNotes ||= new Map();
     clearTimeout(this.reviewNotes.get(path)?.timer);
@@ -5451,7 +5186,6 @@ const reviewsPanel = {
     this.reviewNoteNodes.set(node, line);
   },
 
-  // After a render: flash a row that just moved; scroll to and focus the page openReviews asked for.
   revealReview() {
     const flash = this.flashReview, focus = this.focusReview, view = this.contentEl.ownerDocument.defaultView;
     this.focusReview = "";
@@ -5461,7 +5195,6 @@ const reviewsPanel = {
     const node = focus && this.reviewCards.get(focus);
     if (!node) return;
     this.flashCard(node);
-    // After renderData restores the scroll position.
     view?.requestAnimationFrame?.(() => { if (node.isConnected) { node.scrollIntoView?.({ block: "nearest" }); node.focus?.({ preventScroll: true }); } });
   },
 
@@ -5477,15 +5210,11 @@ module.exports = { reviewsPanel, waitingFor, refusal, INVOLVED };
 "orbit-board/src/rows.js": (module, exports) => {
 "use strict";
 
-// Rows of the Mentions, Reviews, Decisions and Posts tabs (round Feature 12): the kit's rows on one grid, a row that
-// opens on click and Enter, its kind mark, its time and its inline thread. The Tasks tab builds its rows in
-// tasks-panel.js, where cells are edited in place.
 const { setIcon } = require("obsidian");
 const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { PAGE, nextCount, sentinel } = __orbitUse("orbit-collab-core/windowed-list.js");
 
-// The rows of a tab on one grid (`cols`), compact when the tab's density says so.
 function rowList(parent, { cols, compact = false, className = "" } = {}) {
   const list = kit.rows(parent, { cols });
   list.classList.add("orbit-board-rows");
@@ -5493,8 +5222,6 @@ function rowList(parent, { cols, compact = false, className = "" } = {}) {
   list.classList.toggle("mod-compact", compact);
   return list;
 }
-// One row that opens on click and Enter (kit.row); ↑ and ↓ move to the previous and next row of the Board. A click in
-// the row's inline thread (comment text, its links and controls) belongs to the thread and never opens the row.
 const THREAD = ".orbit-board-discussion-slot";
 function itemRow(list, { onOpen, focusKey = "", className = "" } = {}) {
   const open = onOpen ? event => { if (!event?.target?.closest?.(THREAD)) onOpen(event); } : undefined;
@@ -5510,7 +5237,6 @@ function itemRow(list, { onOpen, focusKey = "", className = "" } = {}) {
   });
   return row;
 }
-// What a row is: an icon (a Lucide name or an element) named for assistive technology and the tooltip.
 function kindIcon(parent, icon, label = "", tone = "") {
   const box = kit.el(parent, "span", "orbit-board-kind");
   if (typeof icon === "string") setIcon(box, icon); else if (icon) box.appendChild(icon);
@@ -5518,14 +5244,12 @@ function kindIcon(parent, icon, label = "", tone = "") {
   if (tone) box.dataset.tone = tone;
   return box;
 }
-// When: a relative time (the kit's words) with the full time as the tooltip.
 function timeCell(row, at, className = "") {
   const ms = typeof at === "number" ? at : Date.parse(at || "");
   const cell = kit.cell(row, `mod-num orbit-board-cell is-time${className ? ` ${className}` : ""}`, Number.isFinite(ms) && ms > 0 ? kit.relativeTime(ms) : "");
   if (Number.isFinite(ms) && ms > 0) cell.title = new Date(ms).toLocaleString();
   return cell;
 }
-// A row's inline thread spans the row's grid below its cells, so it goes last.
 function threadLast(row) {
   for (const slot of [...row.children].filter(node => node.classList.contains("orbit-board-discussion-slot"))) row.appendChild(slot);
 }
@@ -5626,8 +5350,6 @@ function fillPanelGroup(view, entry, bodyEl = entry.body) {
   g.afterFill?.(entry);
 }
 
-// Reconciles grouped row lists across redraws of the same mode, keeping unchanged rows/discussions and skipping
-// DOM work inside collapsed groups until they are opened (`PERF-10`).
 function syncPanelGroups(view, { mode, cols, compact = false, className = "", detailCol = "", groups = [], empty = null, older = null }) {
   const board = view.board;
   let state = view.panelLists?.get(mode) || view.panelList;
@@ -5761,26 +5483,16 @@ module.exports = __orbitUse("orbit-core/ui/windowed-list.js");
 },
 "orbit-core/ui/windowed-list.js": (module, exports) => {
 "use strict";
-// Windowed lists. A long list draws its first page of rows and adds the next page when the end of what is drawn comes
-// near the viewport, so opening a pane or a tab never builds hundreds of rows at once. The caller owns the rows and the
-// count of rows it has drawn; this module owns only the end marker:
-//
-//   const end = sentinel(listEl, { root: scrollEl, more: () => drawNextPage(), label: left => t("Show {count} more", { count: left }) });
-//   end.update(total - drawn);   // after every draw: hides the marker when nothing is left, else keeps it last in the list
-//   end.disconnect();            // when the list goes away
-//
-// `more` runs when the marker comes within `margin` pixels of the root's lower edge, and when its button is pressed
-// (keyboard users, and hosts without IntersectionObserver, where the button is the only way). It runs once at a time; a
-// promise it returns is awaited. After `more` the caller calls update() again, which re-arms the observer, so a page
-// that still leaves the marker in view loads the next one. Nothing here reads layout or keeps a timer.
+const { ensureKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
+
 const PAGE = 30;
 const MARGIN = 600;
 
-// The number of rows to draw next: `drawn` plus one page, never above `total`.
 function nextCount(drawn, total, page = PAGE) { return Math.min(Math.max(0, total | 0), Math.max(0, drawn | 0) + page); }
 
 function sentinel(parent, { root = null, margin = MARGIN, more, label } = {}) {
   const doc = parent.ownerDocument, win = doc.defaultView;
+  ensureKitStyles(doc, "lists");
   const el = doc.createElement("div"); el.className = "orbit-ui-sentinel"; el.hidden = true;
   const button = doc.createElement("button"); button.type = "button"; button.className = "orbit-ui-sentinel-more";
   el.appendChild(button); parent.appendChild(el);
@@ -5797,7 +5509,6 @@ function sentinel(parent, { root = null, margin = MARGIN, more, label } = {}) {
     : null;
   return {
     el,
-    // Rows left to draw. Keeps the marker after the last row and observes it again, which reports its position anew.
     update(count) {
       if (gone) return;
       left = Math.max(0, count | 0);
@@ -5824,7 +5535,6 @@ module.exports = __orbitUse("orbit-core/collab/ui-kit.js");
 "orbit-core/collab/ui-kit.js": (module, exports) => {
 "use strict";
 
-// Collab extensions to `../ui/ui-kit`: team member avatar stacks and avatar filter pills.
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const kit = __orbitUse("orbit-core/ui/ui-kit.js");
 
@@ -5837,10 +5547,6 @@ function avatarStack(parent, logins = [], { renderPerson, max = 3 } = {}) {
   return stack;
 }
 
-// A filter by member: their avatars in a row, each a toggle (aria-pressed); several may be chosen, and while any is the
-// others dim. Past `max` avatars the first max - 1 show and +n lists the rest in a popover with check marks (it stays
-// open while you choose); Clear ends the filter. onChange gets the chosen logins. update() takes a new list of members
-// and drops the chosen ones that left; set() chooses without calling onChange.
 function avatarFilter(parent, { logins = [], selected = [], onChange, renderPerson, name = login => login, label, max = 6, title = "" } = {}) {
   const root = el(parent, "div", "orbit-ui-avatar-filter");
   root.setAttribute("role", "group");
@@ -5900,7 +5606,6 @@ module.exports = {
 "orbit-board/src/ui.js": (module, exports) => {
 "use strict";
 
-// Shared Board constants and DOM/format helpers used by several panels and modals.
 const { MarkdownRenderer, Menu, setIcon } = require("obsidian");
 const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 const { normalize, blocks, displayLines } = __orbitUse("orbit-collab-core/excerpt.js");
@@ -5918,7 +5623,6 @@ const TASK_FIELDS = [
   "title", "description", "status", "assignee", "priority", "labels", "project",
   "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission",
 ];
-// Scanned records that are not tasks: mentions and decision requests (Mentions & requests).
 const MENTION_KINDS = ["mention", "request"];
 const PERMISSION_LABELS = { team: "Team", participants: "Participants", owner: "Owner only" };
 const FILTER_FIELDS = ["assignee", "status", "priority", "label", "project", "cycle", "query"];
@@ -6005,13 +5709,13 @@ function copy(value) {
 
 function display(value) {
   if (value === undefined) return "Not set";
-  if (typeof value === "string") return value || "—";
+  if (typeof value === "string") return value || "\u2014";
   return JSON.stringify(value, null, 2);
 }
 
 function short(value, length = 140) {
   const text = display(value);
-  return text.length > length ? `${text.slice(0, length)}…` : text;
+  return text.length > length ? `${text.slice(0, length)}\u2026` : text;
 }
 
 function dateTime(value) {
@@ -6024,7 +5728,6 @@ function taskTitle(record) {
   return friendly(record?.values?.title) || t(conflicted(record) ? "Task needs resolution" : "Untitled task");
 }
 
-// Never use journal IDs, document hashes or generated filenames as UI labels.
 const FRIENDLY_ID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b[0-9a-f]{40,64}\b/gi;
 function friendly(value) {
   const str = String(value ?? "");
@@ -6038,17 +5741,12 @@ function richText(record, full = false) {
   const text = full ? record.source?.text || record.values.description || record.values.title : record.values.title;
   return String(text || "").replace(/<!--\s*orbit-[\s\S]*?-->/g, "").replace(/\s+\^orbit-[\w-]+(?=\s|$)/g, "");
 }
-// A source block (a mention, an inline todo line) rendered on its own as it reads in its note (R7): the indentation a
-// nested item or continuation has in the note is removed, so it never turns into a code block, and code fences and $$
-// math keep both delimiters. Orbit markers stay out.
 function sourceMarkdown(record) {
   const text = record?.source?.text;
   if (typeof text !== "string" || !text.trim()) return richText(record, true);
   const source = normalize(text);
   return displayLines(source.split("\n"), [...new Set(blocks(source).map(block => block.type))]) || richText(record, true);
 }
-// V3-22: neutralize inline raw HTML tags/autolinks outside CommonMark code fences & multi-backtick code spans,
-// then delegate baseline DOM sanitization to orbit-core and enforce Board's link-scheme & tracking-media policy.
 const HTML_START_CHAR = /[A-Za-z!/\?%]/;
 const BOARD_MEDIA_TAGS = new Set(["IMG", "VIDEO", "AUDIO", "SOURCE", "TRACK", "IMAGE", "FEIMAGE"]);
 const BOARD_URL_ATTRS = new Set(["href", "xlink:href", "action", "formaction", "data-href"]);
@@ -6251,9 +5949,7 @@ function renderMarkdown(app, parent, text, sourcePath, owner) {
   });
   return target;
 }
-// Chinese text puts no space before full-width punctuation: "@Alice ：" reads "@Alice：", and a mention drawn as a
-// circle never leaves an orphaned gap before "：". Only whitespace next to a rendered mention pill changes.
-const FULL_WIDTH_AFTER = /^\s+(?=[：，。；、！？）】」』])/u, FULL_WIDTH_BEFORE = /(?<=[（【「『])\s+$/u;
+const FULL_WIDTH_AFTER = /^\s+(?=[\uff1a\uff0c\u3002\uff1b\u3001\uff01\uff1f\uff09\u3011\u300d\u300f])/u, FULL_WIDTH_BEFORE = /(?<=[\uff08\u3010\u300c\u300e])\s+$/u;
 function tidyMentions(root) {
   for (const mention of root?.querySelectorAll?.(".orbit-mention") || []) {
     const next = mention.nextSibling, previous = mention.previousSibling;
@@ -6261,8 +5957,6 @@ function tidyMentions(root) {
     if (previous?.nodeType === 3 && FULL_WIDTH_BEFORE.test(previous.textContent)) previous.textContent = previous.textContent.replace(FULL_WIDTH_BEFORE, "");
   }
 }
-// Labels by ID for one record list (a snapshot's tasks or decisions), built once per list, fallback and language: a
-// dialog asks for several labels per refresh, and each listing sorts every record.
 const entryCache = new WeakMap();
 function entryLabels(records, fallback) {
   let byKind = entryCache.get(records);
@@ -6277,11 +5971,11 @@ function recordEntries(records, fallback) {
   return entries.map(record => {
     const title = friendly(record.values.title) || t(fallback);
     const context = record.source?.managed ? record.values.project : sourceLabel(record) && `${sourceLabel(record)}:${(record.source?.line || 0) + 1}`;
-    const label = context ? `${title} — ${context}` : title;
+    const label = context ? `${title} \u2014 ${context}` : title;
     let count = (counts.get(label) || 0) + 1, unique = count > 1 ? `${label} (${count})` : label;
     while (used.has(unique)) { count++; unique = `${label} (${count})`; }
     counts.set(label, count); used.add(unique);
-    return [record.id, `${unique}${conflicted(record) ? ` · ${t("Conflict")}` : ""}`];
+    return [record.id, `${unique}${conflicted(record) ? ` \u00b7 ${t("Conflict")}` : ""}`];
   });
 }
 function fieldLabel(field) {
@@ -6298,7 +5992,7 @@ function fieldValue(field, value, snapshot = {}, record) {
   if (typeof value === "boolean") return t(value ? "Yes" : "No");
   return friendly(t(display(value)));
 }
-const MEMBER_ROOT = "团队/成员与分工";
+const MEMBER_ROOT = "\u56e2\u961f/\u6210\u5458\u4e0e\u5206\u5de5";
 function docPolicyOf(record) {
   if (!record?.values) return null;
   return {
@@ -6315,13 +6009,13 @@ function isAccessBlocked(verdict) {
 }
 function accessRefusalMessage(api, verdict, action = "edit", path = "") {
   if (typeof api?.access?.refusalText === "function") {
-    try { return api.access.refusalText(verdict, action, path); } catch { /* Use localized fallback. */ }
+    try { return api.access.refusalText(verdict, action, path); } catch {}
   }
   if (verdict?.reason === "loading") return t("Access rules are still loading. Wait a moment and try again.");
   if (verdict?.reason === "unknown") return t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing.");
   if (verdict?.reason === "document") return t("You do not have permission to edit this item.");
-  const owners = (verdict?.owners || []).map(login => `@${login}`).join(language() === "en" ? ", " : "、");
-  return owners ? t("{owners} in charge · you cannot edit this note", { owners }) : t("You cannot edit this note");
+  const owners = (verdict?.owners || []).map(login => `@${login}`).join(language() === "en" ? ", " : "\u3001");
+  return owners ? t("{owners} in charge \u00b7 you cannot edit this note", { owners }) : t("You cannot edit this note");
 }
 function noteAccessRefusal(app, api, path, { action = "edit", actor, to, doc } = {}) {
   if (!api?.access || typeof api.access.can !== "function" || !path) return null;
@@ -6339,7 +6033,7 @@ async function assertNoteAccess(app, api, path, options = {}) {
   if (!api?.access || typeof api.access.can !== "function" || !path) return null;
   let refusal = noteAccessRefusal(app, api, path, options);
   if (refusal?.verdict?.reason === "loading" && typeof api.access.ready === "function") {
-    try { await api.access.ready(); } catch { /* Re-check verdict cleanly. */ }
+    try { await api.access.ready(); } catch {}
     refusal = noteAccessRefusal(app, api, path, options);
   }
   if (refusal) throw new Error(refusal.text);
@@ -6348,13 +6042,13 @@ async function assertNoteAccess(app, api, path, options = {}) {
 function memberTaskNotePath(app, snapshot, login) {
   const normalized = String(login || "").trim().toLowerCase();
   if (!normalized) return "";
-  const suffix = ` (@${normalized})/任务与待办.md`.toLowerCase();
+  const suffix = ` (@${normalized})/\u4efb\u52a1\u4e0e\u5f85\u529e.md`.toLowerCase();
   const known = snapshot?.tasks?.find(task => task.source?.personal && String(task.source.path || "").toLowerCase().endsWith(suffix));
   if (known) return friendly(known.source.path);
   const member = snapshot?.members?.find(entry => entry.id === login);
   const label = member?.values?.label || login;
   const root = app?.plugins?.plugins?.["orbit-identity"]?.settings?.memberRoot;
-  return `${typeof root === "string" && root ? root : MEMBER_ROOT}/${label} (@${login})/任务与待办.md`;
+  return `${typeof root === "string" && root ? root : MEMBER_ROOT}/${label} (@${login})/\u4efb\u52a1\u4e0e\u5f85\u529e.md`;
 }
 function taskCreateTargetPath(app, api, snapshot, values = {}, { candidate = null } = {}) {
   const actor = snapshot?.actor || api?.getActor?.() || "";
@@ -6376,8 +6070,6 @@ function canWriteTask(record, actor, resolve = false, api = null, app = null) {
   return true;
 }
 
-// Keep every visible item, even when its parent is filtered, in another status,
-// missing, or cyclic. Only same-group parents determine ordering/indentation.
 function hierarchy(records) {
   const byId = new Map(records.map(record => [record.id, record])), children = new Map(), seen = new Set(), result = [];
   for (const record of records) {
@@ -6423,7 +6115,6 @@ function membersStamp(members) {
   return h >>> 0;
 }
 
-// Members by login, sorted, once per snapshot (or underlying members array + actor): every card's people line asks.
 const memberCache = new WeakMap();
 const memberArrayCache = new WeakMap();
 const memberRawLabelMaps = new WeakMap();
@@ -6433,9 +6124,8 @@ function computeMemberData(snapshot) {
   for (const member of snapshot.members || []) {
     if (!conflicted(member)) members.set(member.id, member.values?.label || member.id);
   }
-  // Source mentions are not membership records.
   if (snapshot.actor && !members.has(snapshot.actor)) members.set(snapshot.actor, snapshot.actor);
-  const entries = [...members].sort(([a], [b]) => a.localeCompare(b)).map(([id, label]) => [id, label === id ? `@${id}` : `${label} · @${id}`]);
+  const entries = [...members].sort(([a], [b]) => a.localeCompare(b)).map(([id, label]) => [id, label === id ? `@${id}` : `${label} \u00b7 @${id}`]);
   const index = new Map(entries);
   return { entries, index, rawLabels: members };
 }
@@ -6468,7 +6158,6 @@ function memberData(snapshot) {
 function memberEntries(snapshot) {
   return memberData(snapshot).entries;
 }
-// The same members as a Map from login to label, once per snapshot.
 function memberIndex(snapshot) {
   return memberData(snapshot).index;
 }
@@ -6570,8 +6259,6 @@ function taskIndexOf(tasks) {
   return entry;
 }
 
-// What a snapshot knows about relations (relevance.js), built once per snapshot/tasks list: the mentions a task converted
-// or linked, and the documents assigned to each member.
 const relationCache = new WeakMap();
 function relations(snapshot) {
   let context = relationCache.get(snapshot);
@@ -6592,9 +6279,6 @@ function relations(snapshot) {
   return context;
 }
 
-// The member filter. "Related to me" (@me) is relevance.md's rule for the record's kind; a member avatar lists the tasks
-// assigned to that member and the mentions that name them in their own lines. `context` is relations(snapshot) plus
-// `broadcast` (Mentions' "Include @all"). Other symbols (@unassigned aside) do not narrow.
 function memberMatch(task, member, actor, context) {
   if (!member) return true;
   if (member === "@unassigned") return !assigneesOf(task).length;
@@ -6611,10 +6295,7 @@ function memberMatch(task, member, actor, context) {
   return assigneesOf(task).includes(login);
 }
 
-// A filter's values: a list (the Board's filters, 0.1.0-dev.6), or one text in which a saved view joins several values
-// with line breaks (journal views hold one text per field).
 const filterList = value => Array.isArray(value) ? value : value ? String(value).split("\n").filter(Boolean) : [];
-// Due date filters: overdue (open tasks only), due today, due within the next 7 days, no due date.
 function dueBounds() {
   const now = new Date();
   const today = localDay(now);
@@ -6712,8 +6393,6 @@ function matches(task, state, actor, context = {}) {
   return compileTaskFilter(state, actor, context)(task);
 }
 
-// Tasks reachable from `id` through `linked(task)` (the IDs a task points at), at any depth, without `id` itself:
-// subtasks through parentId, the tasks that wait for it through blockedBy.
 function reachable(id, tasks, linked) {
   const found = new Set(), pending = [id];
   while (pending.length) {
@@ -6722,11 +6401,8 @@ function reachable(id, tasks, linked) {
   }
   return found;
 }
-// A task's subtasks at any depth; none of them can become its parent.
 const descendantsOf = (id, tasks) => reachable(id, tasks, task => [task.values.parentId]);
 
-// Documents a task links. Member task notes keep a list (`links`); other tasks have their single linked note, if it is
-// not the task's own source.
 function documentLinks(record) {
   if (record?.source?.personal) return [...(record.values.links || [])];
   const note = record?.values?.note;
@@ -6738,9 +6414,6 @@ function rank(record) {
   return Number.isFinite(record.values.rank) ? record.values.rank : 0;
 }
 
-// When a task was created, for "Newest first": its `createdAt` (from 0.1.0), else a rank that is a timestamp (the
-// bridge's default rank was Date.now() and is −Date.now() from 0.1.0), else nothing. [known, value]: tasks with a time
-// come first, newest first; the others follow by rank, the highest (the latest added before 0.1.0) first.
 const createdKeyCache = new WeakMap();
 const PRIORITY_RANK = Object.freeze(Object.fromEntries(PRIORITIES.map((id, idx) => [id, idx])));
 
@@ -6768,10 +6441,6 @@ function newerFirst(a, b) {
   return ca.known - cb.known || cb.val - ca.val;
 }
 
-// rank|priority|due are the shareable keys; "updated" needs the caller's clock (journal or file time) and "title" the UI
-// language. Each key has its own direction (most urgent, earliest due, newest and A to Z first); `direction` "asc" or
-// "desc" may reverse it (Manual order has none), and tasks without a priority or a due date stay last either way.
-// Ties go newest first, then by rank.
 const NATURAL_ORDER = { priority: "desc", due: "asc", updated: "desc", title: "asc", created: "desc" };
 function compareTasks(sortBy, updatedAt, direction) {
   const titles = sortBy === "title" ? collator() : null, sign = direction && NATURAL_ORDER[sortBy] && direction !== NATURAL_ORDER[sortBy] ? -1 : 1;
@@ -6795,7 +6464,6 @@ function compareTasks(sortBy, updatedAt, direction) {
     return order || newerFirst(a, b) || rank(a) - rank(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   };
 }
-// Names sort the way the UI language reads them (pinyin order in Chinese), with numbers in numeric order.
 function collator() {
   try { return new Intl.Collator(language() === "en" ? "en" : "zh-CN", { numeric: true, sensitivity: "base" }); }
   catch { return { compare: (a, b) => String(a).localeCompare(String(b)) }; }
@@ -6816,7 +6484,6 @@ function nextRank(tasks) {
   return between({ values: { rank: maximum } }, null);
 }
 
-// The rank of a new task: before every other, so it comes first in Manual order (0.1.0).
 function firstRank(tasks) {
   const minimum = tasks.filter((task) => !conflicted(task)).reduce((value, task) => Math.min(value, rank(task)), 0);
   return between(null, { values: { rank: minimum } });
@@ -6836,13 +6503,13 @@ function assertUnchanged(base, current, fields) {
 function renderConflicts(parent, record, snapshot) {
   for (const [field, candidates] of Object.entries(record.conflicts || {})) {
     const detail = element(parent, "details", "orbit-board-conflict");
-    element(detail, "summary", "", t("{field} · conflicting versions", { field: fieldLabel(field) }));
+    element(detail, "summary", "", t("{field} \u00b7 conflicting versions", { field: fieldLabel(field) }));
     let built = false;
     const fill = () => {
       if (built) return;
       built = true;
       for (const candidate of candidates) {
-        element(detail, "p", "orbit-board-help", `${candidate.by || candidate.actor ? `@${candidate.by || candidate.actor}` : t("Unknown")} · ${dateTime(candidate.at)}`);
+        element(detail, "p", "orbit-board-help", `${candidate.by || candidate.actor ? `@${candidate.by || candidate.actor}` : t("Unknown")} \u00b7 ${dateTime(candidate.at)}`);
         element(detail, "pre", "orbit-board-plain", fieldValue(field, candidate.value, snapshot, record));
       }
     };
@@ -6859,14 +6526,10 @@ module.exports = {
   renderConflicts, escapeHtmlOutsideCode, sanitizeBoardMarkdown,
 };
 
-// Tasks panel helpers: inline errors, compact due dates, subtask progress, the single jump target and assignee picking.
-
-// Localized, ID-free text for an inline status line. Untranslated low-level text falls back to a generic message.
 function errorText(error) {
   const source = error instanceof Error ? error.message : "The action could not be completed.";
-  // Placeholders of a coded error come from error.values.
   const message = t(source, error instanceof Error && error.values && typeof error.values === "object" ? error.values : {});
-  const localized = message !== source || language() === "en" || /[㐀-鿿]/u.test(message);
+  const localized = message !== source || language() === "en" || /[\u3400-\u9fff]/u.test(message);
   return friendly(localized ? message : t("The action could not be completed. Review the current item and diagnostics before retrying; your input is kept."));
 }
 function localDay(date = new Date()) {
@@ -6875,7 +6538,6 @@ function localDay(date = new Date()) {
 function isOverdue(values) {
   return Boolean(values?.due) && values.due < localDay() && !["done", "canceled"].includes(values.status);
 }
-// Month and day in the current year, the full date otherwise; the UI language decides the format.
 function dueLabel(value) {
   const match = /^(\d{4})-(\d\d)-(\d\d)$/.exec(value || "");
   if (!match) return friendly(value);
@@ -6884,7 +6546,6 @@ function dueLabel(value) {
   catch { return value; }
 }
 const ZERO_PROGRESS = Object.freeze({ done: 0, total: 0 });
-// Prefer the store's progress; the fallback also counts task-like children that are neither canceled nor archived.
 function subtaskProgress(task, tasks = [], idx) {
   if (Number.isFinite(task.progress?.total) && Number.isFinite(task.progress?.done)) return { done: task.progress.done, total: task.progress.total };
   const resolved = idx !== undefined ? idx : taskIndexOf(tasks);
@@ -6896,7 +6557,6 @@ function subtaskProgress(task, tasks = [], idx) {
     && record.values.status !== "canceled" && !record.values.archived);
   return { done: children.filter(record => record.values.status === "done").length, total: children.length };
 }
-// One jump per task: its member-document block, inline todo line or document task; a journal task falls back to its linked note.
 function taskLocation(record) {
   return record?.source?.path ? "source" : record?.values?.note ? "note" : "";
 }
@@ -6909,7 +6569,6 @@ async function openTaskLocation(plugin, record) {
   if (record.values.note) return plugin.openNote(record.values.note);
   throw new Error("This task has no source document.");
 }
-// Opens the member picker and saves against the displayed revision; `run` reports errors inline.
 function pickAssignees(plugin, task, run) {
   const api = plugin.provider();
   if (!api || (task.source ? typeof api.pickMembers !== "function" : typeof api.pickMember !== "function")) {
@@ -6929,35 +6588,27 @@ function pickAssignees(plugin, task, run) {
 }
 Object.assign(module.exports, { errorText, localDay, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation, pickAssignees });
 
-// Orbit Comments renders every discussion. Reacquire its API for each render: null while it is disabled, outdated or unloading.
 const COMMENTS_MISSING = "Enable Orbit Comments to read and write comments.";
 const retiredComments = new WeakSet();
 function commentsApi(app) {
   const api = app?.plugins?.plugins?.["orbit-comments"]?.api;
   return api?.version === 1 && typeof api.renderDiscussion === "function" && !retiredComments.has(api) ? api : null;
 }
-// An unloading instance may still expose its API while it disposes the threads it rendered; never render through it again.
 function retireComments(app) {
   const api = app?.plugins?.plugins?.["orbit-comments"]?.api;
   if (api && typeof api === "object") retiredComments.add(api);
 }
-// One muted line where a thread would be.
 function commentsPlaceholder(parent) {
   return element(parent, "p", "orbit-board-comments-missing", COMMENTS_MISSING);
 }
 Object.assign(module.exports, { COMMENTS_MISSING, commentsApi, retireComments, commentsPlaceholder });
 
-// Board UI kit helpers: tinted chips, overflow menus and click-versus-selection checks.
-// The kit's tinted pill (orbit-ui-chip) for a kind, state or priority; text is translated unless raw (user content such
-// as member names or values). `options` is { raw, className }, or `true` for raw.
 function chip(parent, text, tone = "gray", options = {}) {
   const { raw = false, className = "" } = typeof options === "boolean" ? { raw: options } : options || {};
   const node = element(parent, "span", `orbit-ui-chip${className ? ` ${className}` : ""}`);
   if (raw) node.textContent = String(text ?? ""); else node.textContent = t(String(text ?? ""));
   node.dataset.tone = tone; return node;
 }
-// Entries: { title, icon, action, disabled, checked, warning, label } or "separator"; `label` shows user text as is.
-// Opens at the pointer, or under the anchor when the keyboard activated it. Failures go to the view's status line.
 function openMenu(plugin, entries, event, anchor, view = null) {
   if (typeof Menu !== "function") return null;
   const menu = new Menu();
@@ -6979,21 +6630,17 @@ function openMenu(plugin, entries, event, anchor, view = null) {
   else if (box) menu.showAtPosition({ x: box.left, y: box.bottom + 4 }, anchor.ownerDocument);
   return menu;
 }
-// A click that ends a text selection inside the node is reading, not navigation.
 function selectionWithin(node) {
   const selection = node?.ownerDocument?.getSelection?.();
   return Boolean(selection && !selection.isCollapsed && node.contains(selection.anchorNode));
 }
 Object.assign(module.exports, { chip, openMenu, selectionWithin, tidyMentions, collator });
 
-// Where a stored document path lives now (Identity's moves; the path itself while it exists or when nothing is known).
 function followPath(api, path) {
   let next = null;
   try { next = typeof api?.moves?.resolve === "function" ? api.moves.resolve(path) : null; } catch { next = null; }
   return next && safeNotePath(next) ? next : path;
 }
-// Journal tasks (older builds) keep their related note in the journal; the Board shows it at its current path. Indexed
-// tasks already come followed from the workspace.
 function followTasks(api, tasks) {
   let changed = false;
   const mapped = tasks.map(task => {
@@ -7008,9 +6655,6 @@ function followTasks(api, tasks) {
 }
 Object.assign(module.exports, { followPath, followTasks });
 
-// The admin role (Orbit Identity 0.0.9+, feature-detected): whether the reader is one of the team's admins. An admin's
-// write into another member's item goes out in a form every build reads (the journal writes it in the owner's name with
-// an admin receipt), so it never waits for members' builds: `ready` is true for every admin. Never throws.
 function adminState(app) {
   let api = null;
   try { api = app?.plugins?.plugins?.["orbit-identity"]?.api || null; } catch { api = null; }
@@ -7020,14 +6664,6 @@ function adminState(app) {
 }
 Object.assign(module.exports, { adminState });
 
-// Orbit list rows (kit `orbit-ui-list`, Orbit Core styles): the related items of a task (subtasks, documents,
-// prerequisites, linked mentions) as one uniform row each, in their stored order: a grip that shows on hover, a leading
-// checkbox or icon, the title (opens the item), a meta line, a status chip, people, then ⋯ and × on hover. A list with
-// `onMove` sorts by drag (from the grip; one accent line shows where the row lands; Escape cancels) and by keyboard
-// (Move up and Move down in the row's ⋯ menu, also Alt+Arrow on a focused row). `onMove(ids, id)` receives the whole
-// new order and the moved ID; `onRemove(id)` unlinks one. Rows: { id, check: { checked, disabled, label, onChange },
-// icon, title (text) or render(node), hint, onOpen, openLabel, meta, chip: { text, tone }, people: [login], sortable, removable,
-// status }. Failures of onMove, onRemove and onChange go to `run(label, action, control)`.
 let listSerial = 0;
 function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, removeLabel = "Remove", focusKey = "list", empty = "", className = "" } = {}) {
   const doc = parent.ownerDocument, list = element(parent, "div", `orbit-ui-list${className ? ` ${className}` : ""}`);
@@ -7054,14 +6690,12 @@ function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, remove
     if (movable) {
       const grip = element(item, "span", "orbit-ui-list-grip");
       setIcon(grip, "grip-vertical"); grip.setAttribute("aria-hidden", "true"); grip.title = t("Drag to reorder");
-      // Only the grip starts a drag, so selecting a title's text or clicking a control never moves the row.
       item.addEventListener("pointerdown", event => { item.draggable = Boolean(event.target.closest?.(".orbit-ui-list-grip")); });
       item.addEventListener("dragstart", event => {
         if (!item.draggable || !event.dataTransfer) { event.preventDefault(); return; }
         dragged = row.id; rects = null; event.dataTransfer.setData(type, row.id); event.dataTransfer.effectAllowed = "move";
         item.classList.add("is-dragging");
       });
-      // A drag cancelled by Escape or dropped elsewhere changes nothing.
       item.addEventListener("dragend", () => { item.draggable = false; clear(); });
     } else if (onMove && rows.length > 1) element(item, "span", "orbit-ui-list-grip is-placeholder").setAttribute("aria-hidden", "true");
     if (row.check) {
@@ -7075,7 +6709,6 @@ function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, remove
     title.dataset.focusKey = `${focusKey}-${row.id}-open`;
     if (row.hint) title.title = row.hint;
     const text = element(title, "span", "orbit-ui-list-text");
-    // Rendered Markdown inside the title button must not nest active controls.
     if (typeof row.render === "function") row.render(text)?.setAttribute?.("inert", "");
     else text.textContent = String(row.title ?? "");
     if (row.meta) element(title, "span", "orbit-ui-list-meta").textContent = row.meta;
@@ -7117,7 +6750,6 @@ function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, remove
   }
   if (!rows.length && empty) element(list, "p", "orbit-ui-list-empty", empty);
   if (!onMove || rows.length < 2) return list;
-  // Drop targets: cache row geometry per drag and clear only on scroll/end so dragover causes zero per-frame reflows.
   const measureRows = () => {
     const scrollTop = list.scrollTop || 0, scrollY = doc?.defaultView?.scrollY || 0;
     if (rects && scrollTop === cachedScrollTop && scrollY === cachedScrollY) return rects;
@@ -7154,15 +6786,10 @@ function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, remove
 }
 Object.assign(module.exports, { sortableList });
 
-// Task relations (0.1.0-dev.5): parent, subtasks, related tasks and prerequisites, in the dialogs and on the whiteboard.
 const graph = __orbitUse("orbit-collab-core/task-graph.js");
-// Whether a task stores `related`: member task blocks and front-matter tasks do; inline to-dos and journal tasks do not.
 const holdsRelated = record => Boolean(record?.source && (record.source.managed || record.source.documentTask));
-// Plain text of a title for messages.
 const plainTitleOf = record => taskTitle(record).replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (match, target, alias) => alias || target)
   .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|~~|==|`/g, "").trim();
-// The snapshot's tasks with a dialog's unsaved task in place of its stored version (or added, for a new task), and the
-// subtasks it would adopt pointing at it, so the checks see the relations as they would be after saving.
 function draftTasks(tasks, draft, adopted = []) {
   if (!draft) return tasks;
   const ids = new Set(adopted), found = tasks.some(task => task.id === draft.id);
@@ -7170,17 +6797,13 @@ function draftTasks(tasks, draft, adopted = []) {
     : ids.has(task.id) ? { ...task, values: { ...task.values, parentId: draft.id } } : task);
   return found ? merged : [...merged, { id: draft.id, conflicts: {}, values: { parentId: "", blockedBy: [], related: [], ...draft.values } }];
 }
-// Why the reader cannot add the edge `kind` from `from` to `to` (task-graph.js: `parent` makes `to` a subtask of
-// `from`, `blocks` makes `to` wait for `from`, `related` relates them), or "" when they can: the graph's checks, then
-// the permission to edit the task that stores the edge, and for a parent whose permission is owner or participants the
-// permission to edit that parent. `tasks` may come from draftTasks.
 const isQuarantinedTask = (snapshot, task) => Boolean(task?.source?.path && (snapshot?.quarantined || []).includes(task.source.path));
 function relationSideState(snapshot, plugin, task, { action = "edit" } = {}) {
   if (!task) return { exists: false, writable: false, reason: t("Unavailable task") };
   if (conflicted(task)) return { exists: true, writable: false, reason: t("Task has unresolved conflicts: {title}", { title: plainTitleOf(task) }) };
   if (isQuarantinedTask(snapshot, task)) return { exists: true, writable: false, reason: t("Stored in a quarantined note: {title}", { title: plainTitleOf(task) }) };
   if (snapshot && !snapshot.canWrite) return { exists: true, writable: false, reason: t(snapshot.reason || "Read-only") };
-  if (!canEdit(task, snapshot?.actor)) return { exists: true, writable: false, reason: t("You may not edit “{title}”.", { title: plainTitleOf(task) }) };
+  if (!canEdit(task, snapshot?.actor)) return { exists: true, writable: false, reason: t("You may not edit \u201c{title}\u201d.", { title: plainTitleOf(task) }) };
   const api = plugin?.provider?.() || null;
   const refusal = task.source?.path && api ? noteAccessRefusal(plugin.app, api, task.source.path, { action, actor: snapshot?.actor, doc: docPolicyOf(task) }) : null;
   if (refusal) return { exists: true, writable: false, reason: refusal.text };
@@ -7197,8 +6820,8 @@ function relatedLinkState(snapshot, plugin, record, otherId) {
   if (canClearFrom || canClearTo) return { canRemove: true, reason: "", other, fromHas, toHas };
   let reason = "";
   if (!other || (!fromHas && !toHas)) reason = t("Stored on an unavailable task and cannot be removed here.");
-  else if (isQuarantinedTask(snapshot, other)) reason = t("Stored in quarantined note “{title}” and cannot be removed until repaired.", { title: plainTitleOf(other) });
-  else if (!toState.writable) reason = t("Stored on “{title}” and cannot be removed: {reason}", { title: plainTitleOf(other), reason: toState.reason });
+  else if (isQuarantinedTask(snapshot, other)) reason = t("Stored in quarantined note \u201c{title}\u201d and cannot be removed until repaired.", { title: plainTitleOf(other) });
+  else if (!toState.writable) reason = t("Stored on \u201c{title}\u201d and cannot be removed: {reason}", { title: plainTitleOf(other), reason: toState.reason });
   else reason = fromState.reason;
   return { canRemove: false, reason, other, fromHas, toHas };
 }
@@ -7206,7 +6829,6 @@ function relationRefusal(snapshot, kind, from, to, tasks = snapshot.tasks) {
   const reason = graph.refusal(tasks, kind, from, to);
   if (reason) return t(reason);
   const find = id => tasks.find(task => task.id === id), source = find(from), target = find(to);
-  // A task the dialog is still creating has no stored version yet; its creator will store it.
   const stored = record => snapshot.tasks.find(task => task.id === record.id);
   const editable = record => !stored(record) || (!conflicted(stored(record)) && !isQuarantinedTask(snapshot, stored(record)) && canEdit(stored(record), snapshot.actor));
   if (kind === "related") {
@@ -7214,31 +6836,25 @@ function relationRefusal(snapshot, kind, from, to, tasks = snapshot.tasks) {
     return [source, target].some(record => (!stored(record) || holdsRelated(stored(record))) && editable(record)) ? ""
       : t("Neither task can hold this relation for you: you may not edit them, or they are inline to-dos or older tasks.");
   }
-  if (!editable(target)) return t("You may not edit “{title}”.", { title: plainTitleOf(target) });
-  if (kind === "parent" && ["owner", "participants"].includes(source.values.permission) && !editable(source)) return t("You may not add subtasks to “{title}”.", { title: plainTitleOf(source) });
+  if (!editable(target)) return t("You may not edit \u201c{title}\u201d.", { title: plainTitleOf(target) });
+  if (kind === "parent" && ["owner", "participants"].includes(source.values.permission) && !editable(source)) return t("You may not add subtasks to \u201c{title}\u201d.", { title: plainTitleOf(source) });
   return "";
 }
-// One relation edit as an idempotent set operation on one field of one task (parentId, blockedBy or related): `change`
-// maps the field's current value to the new one. A task in a member task note changes its heads whenever another block
-// of that note changes, so a write refused as changed reads the task again and applies the same operation while the
-// field still holds what was displayed (`shown`, when given); at most two retries. Returns false when nothing changed.
 async function editRelation(plugin, id, field, change, shown) {
   for (let attempt = 0; ; attempt++) {
     const api = await plugin.readyProvider(true), task = api.get("task", id);
     if (!task || conflicted(task)) throw new Error(t("The task is missing or has unresolved conflicts. Refresh and resolve it before moving."));
     if (isQuarantinedTask(plugin.snapshot(), task)) throw new Error(t("Stored in a quarantined note: {title}", { title: plainTitleOf(task) }));
-    if (!canEdit(task, api.getActor())) throw new Error(t("You may not edit “{title}”.", { title: plainTitleOf(task) }));
+    if (!canEdit(task, api.getActor())) throw new Error(t("You may not edit \u201c{title}\u201d.", { title: plainTitleOf(task) }));
     if (task.source?.path) await assertNoteAccess(plugin.app, api, task.source.path, { action: "edit", doc: docPolicyOf(task) });
     const current = field === "parentId" ? task.values.parentId || "" : [...(task.values[field] || [])];
-    if (shown !== undefined && !same(current, shown)) throw new Error(t("“{title}” changed since it was displayed. Review it and try again.", { title: plainTitleOf(task) }));
+    if (shown !== undefined && !same(current, shown)) throw new Error(t("\u201c{title}\u201d changed since it was displayed. Review it and try again.", { title: plainTitleOf(task) }));
     const next = change(current);
     if (same(next, current)) return false;
     try { await api.mutate("task", id, { [field]: next }, { expectedHeads: task.heads }); return true; }
     catch (error) { if (attempt >= 2 || !/changed/i.test(String(error?.message || ""))) throw error; }
   }
 }
-// Adds the edge `kind` from `from` to `to` as the reader may: the subtask's parentId, the waiting task's blockedBy, or
-// `related` on the first of the two tasks the reader may edit that can hold it. Refusals throw readable messages.
 async function addRelation(plugin, kind, from, to) {
   const snapshot = plugin.snapshot(), refused = relationRefusal(snapshot, kind, from, to);
   if (refused) throw new Error(refused);
@@ -7249,7 +6865,6 @@ async function addRelation(plugin, kind, from, to) {
   if (!store) throw new Error(t("Neither task can hold this relation for you: you may not edit them, or they are inline to-dos or older tasks."));
   return editRelation(plugin, store, "related", list => list.includes(other) ? list : [...list, other]);
 }
-// Removes an edge from every editable task that stores it; a related edge may live on one or both sides.
 async function removeRelation(plugin, kind, from, to) {
   if (kind === "parent") return editRelation(plugin, to, "parentId", value => value === from ? "" : value);
   if (kind === "blocks") return editRelation(plugin, to, "blockedBy", list => list.filter(id => id !== from));
@@ -7273,8 +6888,6 @@ async function removeRelation(plugin, kind, from, to) {
   }
   return changed;
 }
-// The tasks related to `record` in either direction: what it stores, its `relatedIds` (the workspace's union, from
-// 0.1.0-dev.5) and, without them, the tasks that store it.
 function relatedTasks(snapshot, record, idx) {
   const own = graph.relatedOf(record);
   if (Array.isArray(record?.relatedIds)) return own;
@@ -7305,13 +6918,6 @@ module.exports = createTaskGraph({
 },
 "orbit-core/tasks/task-graph.js": (module, exports) => {
 "use strict";
-// Relations between tasks as a graph: the edges Board's whiteboard draws, the checks a new edge must pass before it is
-// written, the edges that already lie on a cycle, and an automatic layered layout. Pure: records in, plain values out;
-// nothing here reads the vault, imports Obsidian or translates.
-//
-// Edges: `parent` runs from a parent to its subtask (the subtask stores `parentId`), `blocks` from a prerequisite to the
-// task that waits for it (the waiting task stores `blockedBy`), `related` between two tasks (stored once, on either side,
-// in `related`; `relatedIds` on a record is the union of both directions).
 
 function conflicted(record) {
   const c = record?.conflicts;
@@ -7356,7 +6962,6 @@ function relatedStamp(map) {
   return h >>> 0;
 }
 
-// The tasks a record is related to, both directions.
 function relatedOf(record) {
   const a = list(record?.values?.related), b = list(record?.relatedIds);
   if (!a.length && !b.length) return [];
@@ -7554,8 +7159,6 @@ function createTaskGraph({
     return computeEdges(graphOf(records)).slice();
   }
 
-  // Why the edge `kind` from `from` to `to` cannot be added, or "" when it can: `parent` makes `to` a subtask of `from`,
-  // `blocks` makes `to` wait for `from`, `related` relates the two. Access rules belong to the caller.
   function refusal(records, kind, from, to) {
     if (from === to) return REASONS.self;
     const graph = graphOf(records), map = graph.map, source = map.get(from), target = map.get(to);
@@ -7880,7 +7483,7 @@ function validateFields(kind, values, full = false) {
     else if (key === "options") {
       array(value, 20, (item) => plain(item) && Object.keys(item).length === 2 && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item.id)
         && item.id !== "other" && typeof item.label === "string" && item.label.trim().length > 0 && item.label.length <= 200, key);
-      ensure(value.length >= 2 && new Set(value.map((item) => item.id)).size === value.length, "Use 2–20 distinct options.");
+      ensure(value.length >= 2 && new Set(value.map((item) => item.id)).size === value.length, "Use 2\u201320 distinct options.");
     } else if (key === "mode") ensure(["single", "multiple"].includes(value), "Invalid voting mode.");
     else if (key === "eligible") array(value, 500, validLogin, key);
     else if (key === "quorum") ensure(Number.isInteger(value) && value >= 0 && value <= 10000, "Invalid quorum.");
@@ -8041,12 +7644,8 @@ const REVIEW_OPTION_IDS = REVIEW_OPTIONS.map((option) => option.id).join(",");
 const REVIEW_TRANSITION_FIELDS = Object.freeze(["status", "outcome"]);
 const REVIEW_CLOSE_OUTCOMES = Object.freeze(["approve", "revise"]);
 const REVIEW_PROTECTED_METADATA = Object.freeze(["owner", "title", "options", "allowOther", "eligible", "permission", "editors"]);
-const isReviewDecision = (values) => String(values?.title || "").startsWith("审阅：") && (values?.options || []).map((option) => option.id).join(",") === REVIEW_OPTION_IDS;
+const isReviewDecision = (values) => String(values?.title || "").startsWith("\u5ba1\u9605\uff1a") && (values?.options || []).map((option) => option.id).join(",") === REVIEW_OPTION_IDS;
 
-/**
- * Checks whether a non-owner, non-admin member may apply a review decision
- * status/outcome transition against an unconflicted metadata snapshot.
- */
 function canTransitionReviewDecision(values, actor, patch, conflicts = {}) {
   if (!values || !validLogin(actor) || !plain(patch)) return false;
   if (REVIEW_PROTECTED_METADATA.some((field) => has(conflicts, field))) return false;
@@ -8199,18 +7798,10 @@ function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
     suffix: kind === "range" ? text.slice(to, to + 64) : "" });
 }
 
-// Finding a passage again after edits (R4, R7). Every search is indexOf-based or runs in a bounded window, so a 1 MB
-// note costs a few linear scans per thread, never a quadratic one.
-//
-// Each basis (the record anchor or a position hint) proposes candidate spans: exact occurrences of its quote, the text
-// between its surviving prefix and suffix context, or (when no pair meets) an approximate match beside one context.
-// A candidate scores the context it kept plus how much its text resembles the quote. Position never decides between
-// candidates: equal scores are ambiguous, so identical template blocks or copied paragraphs are never guessed.
 const MAX_HITS = 200, SHORT_QUOTE = 12, MIN_CONTEXT = 4, CLEAR_LEAD = 3, SIMILAR = 0.5, LIKENESS = 24, MAX_PAIRS = 400, STRONG = 8;
 const TAILS = [32, 24, 16, 12, 8, 6], SKIPS = [0, 8, 16];
 const HEADING_LINE = /(?:^|\n)[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/, HEADING_INSIDE = /\n[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/;
 const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
-// Runs of CJK characters (compared as adjacent pairs, since CJK text has no spaces) and words.
 const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u"), CJK_CHAR = new RegExp(`[${CJK}]`, "u");
 function weightedLength(text) {
   const str = String(text || "");
@@ -8241,10 +7832,7 @@ function cjkSimilarity(a, b) {
   }
   return 2 * shared / (ca.length + cb.length);
 }
-// Hint sources: a range a member chose by hand ("selected", the re-select tool) outranks an editor that followed the
-// text, which outranks a passage the owner's device confirmed; all outrank the anchor.
 const RANK = { selected: 3, mapped: 2, confirmed: 1 };
-// Edge alignment: quote head/tail lengths tried, and how much of the quote a trimmed span must keep.
 const EDGE = [24, 16, 12, 8, 6, 4, 3], ALIGNED = 6, KEEP = 0.75;
 const DOC_CACHE_MAX = 32;
 const DOC_CACHE_MAX_LEN = 262144;
@@ -8308,7 +7896,6 @@ function textOf(raw) {
   return docOf(raw);
 }
 const canonical = value => value && typeof value === "object" ? Array.isArray(value) ? value.map(canonical) : Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
-// Binds a hint to one revision of the thread's anchor: a reattach makes every older hint irrelevant, whatever its clock.
 function anchorHash(anchor) {
   const meta = getValidatedMeta(anchor);
   if (meta) {
@@ -8331,13 +7918,11 @@ function lineAt(text, offset) {
 }
 function commonSuffix(a, b) { let n = 0; while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; }
 function commonPrefix(a, b) { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; }
-// The end of front matter, so a recovered passage never spans the properties and the body.
 function frontMatterEnd(text) {
   if (!text.startsWith("---\n")) return 0;
   const close = text.indexOf("\n---", 3);
   return close === -1 ? 0 : close + 4;
 }
-// A passage found again must not run across a heading or the front matter edge, unless the original did.
 function plausibleGap(text, from, to, basis, matterEnd) {
   if (matterEnd && from < matterEnd && to > matterEnd && !basis.quote.includes("\n---")) return false;
   const gap = (from === 0 || text[from - 1] === "\n" ? "\n" : "") + text.slice(from, to);
@@ -8348,7 +7933,6 @@ function lastHeadingEnd(region) {
   for (const match of region.matchAll(/(?:^|\n)[ \t]{0,3}#{1,6}(?:[ \t][^\n]*)?(?=\n|$)/g)) end = match.index + match[0].length;
   return end;
 }
-// Tokens with their offsets: words, and adjacent pairs of CJK characters (a lone CJK character is its own token).
 function tokenList(text, base = 0) {
   const tokens = [];
   for (const match of text.matchAll(TOKEN)) {
@@ -8378,15 +7962,11 @@ function validBasis(basis, hash) {
     && ["quote", "prefix", "suffix", "textHash"].every(key => typeof basis[key] === "string") && basis.to - basis.from === basis.quote.length
     && (basis.anchorHash === undefined || basis.anchorHash === hash);
 }
-// Hits of `needle` (up to MAX_HITS; `overflow` past it). In repetitive text only one edge of a run of hits counts.
 function hitsOf(text, needle, keepLast) {
   const hits = [];
   for (let at = text.indexOf(needle); at !== -1 && hits.length < MAX_HITS; at = text.indexOf(needle, at + 1)) hits.push(at);
   return { hits: hits.filter((at, i) => keepLast ? hits[i + 1] !== at + 1 : hits[i - 1] !== at - 1), overflow: hits.length >= MAX_HITS };
 }
-// Where the passage starts (ends of the prefix context) and ends (starts of the suffix context), each with the context
-// length that matched. A quote found past the hit cap is ambiguous; a context piece found that often says nothing. Tails shrink from 32 characters, then skip a few characters next to the passage, so small edits
-// there are tolerated. Context shorter than the shortest tail reached the start or end of the note when it was recorded.
 function contextEnds(text, prefix) {
   if (!prefix) return { list: [{ at: 0, size: 0 }], overflow: false };
   const tails = CJK_CHAR.test(prefix) ? [...TAILS, 4] : TAILS;
@@ -8395,7 +7975,6 @@ function contextEnds(text, prefix) {
     const piece = prefix.slice(prefix.length - size - skip, prefix.length - skip);
     if (size < TAILS.at(-1) && weightedLength(piece) < SHORT_QUOTE) continue;
     const found = hitsOf(text, piece, true);
-    // A context piece found everywhere (past the hit cap) locates nothing.
     if (found.overflow) return { list: [], overflow: false };
     if (found.hits.length) return { list: found.hits.map(at => ({ at: at + size + skip, size: weightedLength(piece) })), overflow: false };
   }
@@ -8414,16 +7993,11 @@ function contextStarts(text, suffix) {
   }
   return { list: suffix.length < tails.at(-1) && text.endsWith(suffix) ? [{ at: text.length - suffix.length, size: weightedLength(suffix) }] : [], overflow: false };
 }
-// A recovered span keeps whitespace at its edges only where the quote had it (a list passage never ends inside the
-// next item's indentation).
 function trimmed(text, from, to, quote) {
   if (!/^\s/.test(quote)) while (from < to && /\s/.test(text[from])) from++;
   if (!/\s$/.test(quote)) while (to > from && /\s/.test(text[to - 1])) to--;
   return [from, to];
 }
-// Text typed right before or after a passage never joins it (R4): a recovered span whose start (end) differs from the
-// quote's is cut to where the quote's head (tail) occurs in it, as long as the rest keeps most of the quote's length.
-// Edits inside the passage stay inside; a head or tail that was itself edited leaves that edge as it is.
 function aligned(text, from, to, quote) {
   const gap = text.slice(from, to), keep = Math.ceil(quote.length * KEEP), cjkQuote = CJK_CHAR.test(quote);
   if (gap === quote || (!cjkQuote && quote.length < ALIGNED) || quote.length < 2) return [from, to];
@@ -8449,14 +8023,11 @@ function aligned(text, from, to, quote) {
   }
   return start === 0 && end === gap.length ? [from, to] : trimmed(text, from + start, from + end, quote);
 }
-// The window beside one surviving context whose tokens best match the old quote (grown one token at a time, so the cost
-// stays linear in the bounded window).
 function approximate(text, basis, quote, edge, forward) {
   if (!quote.size) return null;
   const cjkShort = CJK_CHAR.test(basis.quote) && basis.quote.trim().length < SHORT_QUOTE;
   const reach = 2 * basis.quote.length + 200;
   let region = forward ? text.slice(edge, edge + reach) : text.slice(Math.max(0, edge - reach), edge), base = forward ? edge : edge - region.length;
-  // A passage never continues into another section.
   if (!HEADING_LINE.test(basis.quote)) {
     if (forward) { const cut = region.search(HEADING_INSIDE); if (cut !== -1) region = region.slice(0, cut); }
     else { const cut = lastHeadingEnd(region); if (cut !== -1) { base += cut; region = region.slice(cut); } }
@@ -8479,9 +8050,7 @@ function approximate(text, basis, quote, edge, forward) {
   if (!best || best.dice < SIMILAR) return null;
   return forward ? { from: edge, to: best.at, dice: best.dice } : { from: best.at, to: edge, dice: best.dice };
 }
-// Every plausible place of one basis, scored. Returns { found } (the clear best), { ambiguous: true } or null.
 function locateBasis(text, basis, matterEnd, memo) {
-  // Hints of one thread mostly share their quote and context: each search runs once per resolve.
   const once = (kind, key, run) => { const id = `${kind}\0${key}`; if (!memo.has(id)) memo.set(id, run()); return memo.get(id); };
   let quoteBag = null;
   const getQuoteBag = () => (quoteBag ||= bag(tokenList(basis.quote)));
@@ -8516,7 +8085,6 @@ function locateBasis(text, basis, matterEnd, memo) {
       const rawBefore = commonSuffix(basis.prefix, text.slice(Math.max(0, at - basis.prefix.length), at));
       const rawAfter = commonPrefix(basis.suffix, text.slice(end, end + basis.suffix.length));
       const context = (rawBefore ? weightedLength(basis.prefix.slice(basis.prefix.length - rawBefore)) : 0) + (rawAfter ? weightedLength(basis.suffix.slice(0, rawAfter)) : 0);
-      // A short quote occurs by chance: it needs some of its context, even when it is unique.
       if (!short || context >= MIN_CONTEXT) offer(at, end, context + LIKENESS, context >= 2 * STRONG, true);
     }
   }
@@ -8525,12 +8093,10 @@ function locateBasis(text, basis, matterEnd, memo) {
   const sorted = [...starts.list].sort((a, b) => a.at - b.at);
   let pairs = 0;
   for (const end of ends.list) {
-    // Starts from end.at - 8 to end.at + maxGap (binary search, then a bounded walk).
     let low = 0, high = sorted.length;
     while (low < high) { const mid = (low + high) >> 1; if (sorted[mid].at < end.at - 8) low = mid + 1; else high = mid; }
     for (let i = low; i < sorted.length && sorted[i].at <= end.at + maxGap && pairs < MAX_PAIRS; i++, pairs++) {
       const start = sorted[i];
-      // Contexts that overlap by a few characters met over a deleted passage (a space next to it went too).
       let [from, to] = start.at < end.at ? [start.at, start.at] : trimmed(text, end.at, start.at, basis.quote);
       if (to > from && basis.quote) [from, to] = aligned(text, from, to, basis.quote);
       if (to > from && !plausibleGap(text, from, to, basis, matterEnd)) continue;
@@ -8544,7 +8110,6 @@ function locateBasis(text, basis, matterEnd, memo) {
       offer(from, to, before + after + LIKENESS * like, Math.min(before, after) >= STRONG);
     }
   }
-  // Only one side survived: match the quote approximately next to it.
   if (!candidates.size && basis.quote) {
     const qBag = getQuoteBag();
     for (const end of ends.list.slice(0, 20)) {
@@ -8560,11 +8125,7 @@ function locateBasis(text, basis, matterEnd, memo) {
       if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, start.size + LIKENESS * found.dice, false);
     }
   }
-  // A moved paragraph leaves its old neighbours meeting where it was: that point must never read as "deleted" while the
-  // quote itself still occurs verbatim (and is long enough not to occur by chance).
   if (!short && [...candidates.values()].some(item => item.exact)) for (const [key, item] of candidates) if (item.from === item.to) candidates.delete(key);
-  // Text typed at a passage's edges never extends it: a recovered span that holds an exact occurrence of the quote with
-  // only additions around it is that occurrence (which then carries the span's context score).
   for (const hit of [...candidates.values()].filter(item => item.exact)) for (const [key, item] of candidates) {
     if (item.exact || item.from > hit.from || item.to < hit.to) continue;
     candidates.delete(key); if (item.score > hit.score) { hit.score = item.score; hit.strong ||= item.strong; }
@@ -8575,8 +8136,6 @@ function locateBasis(text, basis, matterEnd, memo) {
   if (overflow || (second && best.score - second.score < CLEAR_LEAD)) return { ambiguous: true };
   return { found: best };
 }
-// Old-build rule, for callers that write text at the result (conflict resolution): a basis recorded for exactly this
-// text, or a unique quote whose recorded context is unchanged. Nothing is ever found by similarity.
 function strictly(text, bases) {
   let ambiguous = false;
   for (const basis of bases) {
@@ -8590,31 +8149,17 @@ function strictly(text, bases) {
   }
   return { status: ambiguous ? "ambiguous" : "detached" };
 }
-// Where one basis is in the current text: its own offsets when recorded for this text, else its clear best place.
 function placeOf(text, hash, basis) {
   if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return { from: basis.from, to: basis.to };
   return locateBasis(text, basis, frontMatterEnd(text), new Map())?.found || null;
 }
-// Ranges overlap, or contain each other; a point (deleted passage) meets a range it touches.
 const meets = (a, b) => a.from === a.to || b.from === b.to ? a.from <= b.to && b.from <= a.to : a.from < b.to && b.from < a.to;
-// After a range chosen by hand, only the newest choice counts, plus later hints that follow that same passage: from the
-// device that chose it (its editor follows the choice), or whose place overlaps the chosen passage in the current text.
-// A later hint of the old passage (a build that ignores "selected" files, or an editor that mapped the old range before
-// the choice arrived) never takes the thread back, whatever its clock says.
 function afterChoice(text, hash, hints, chosen, order) {
   const pick = hints.filter(hint => hint.source === "selected" && String(hint.at || "") === chosen).sort(order)[0];
   const span = placeOf(text, hash, pick);
   return hints.filter(hint => hint === pick || (hint.source !== "selected" && String(hint.at || "") >= chosen
     && ((hint.writer === pick.writer && hint.device === pick.device) || (span && (place => place && meets(place, span))(placeOf(text, hash, hint))))));
 }
-// Resolves a comment anchor against the current note. Bases are the record anchor plus valid position hints for this
-// anchor revision (anchor-hints.js). A basis recorded for exactly this text attaches at its offsets (`exact`; an
-// editor's hint before a confirmed one before the anchor). Otherwise every basis proposes its best place and the
-// strongest wins (ties: chosen ranges, editor hints, confirmed ones, then the anchor; the clock decides last). A
-// "selected" hint (a range a member chose by hand) retires the anchor and every hint written before it. Returns
-// { status: "attached" | "ambiguous" | "detached", from, to, line, exact, quote, strong }, with `deleted` when only the
-// place of a deleted passage is known; `strong` says both contexts or a well-anchored quote agreed. With
-// `{ strict: true }` only exact bases and unique quotes with unchanged context attach. Pure and deterministic.
 function hintsCacheKey(hints) {
   if (!Array.isArray(hints) || !hints.length) return "";
   let out = "";
@@ -8641,8 +8186,6 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   const revision = Array.isArray(hints) && hints.length ? anchorHash(anchor) : "";
   const order = (a, b) => (RANK[b.source] || 0) - (RANK[a.source] || 0) || String(b.at || "").localeCompare(String(a.at || ""));
   let valid = (Array.isArray(hints) ? hints : []).filter(hint => validBasis(hint, revision));
-  // A range chosen by hand replaces the passage: hints written before the newest choice, and the record anchor, no
-  // longer say where the thread is (a chosen passage that is gone leaves the thread lost, never back on its old text).
   const chosen = valid.filter(hint => hint.source === "selected").map(hint => String(hint.at || "")).sort().at(-1);
   if (chosen !== undefined) valid = afterChoice(text, hash, valid, chosen, order);
   const bases = [...valid.sort(order), ...(chosen === undefined ? [anchor] : [])];
@@ -8669,15 +8212,10 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   for (const basis of bases) {
     const found = locateBasis(text, basis, matterEnd, memo);
     if (found?.ambiguous) ambiguous = true;
-    // Bases are in tie order already, so only a strictly better score replaces the current best.
     else if (found && (!best || found.found.score > best.score)) best = found.found;
     if (found?.found?.exact && found.found.to > found.found.from && (!verbatim || found.found.score > verbatim.score)) verbatim = found.found;
-    // A place where this basis's whole recorded context survived cannot be beaten in a meaningful way (a point can: the
-    // passage may have moved, see below).
     if (best && found?.found === best && best.to > best.from && best.score >= weightedLength(basis.prefix) + weightedLength(basis.suffix) + LIKENESS) break;
   }
-  // The place of a deleted passage (a hint written after a cut, or the old neighbours meeting) never wins over the quote
-  // found verbatim elsewhere: the paragraph moved.
   if (best && best.from === best.to && verbatim) best = verbatim;
   const computed = best ? attached(text, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" };
   if (resKey) {
@@ -8694,11 +8232,6 @@ module.exports = { captureAnchor, resolveAnchor, validateAnchor, normalized, com
 },
 "orbit-core/markdown/markdown.js": (module, exports) => {
 "use strict";
-
-/**
- * Shared Markdown scanner, structural parser, and block patcher (`V2-ARCH-07`, `V3-16`, `V3-30`).
- * Zero plugin-specific or Node subprocess references; extensible via injected callbacks.
- */
 
 const { createHash } = require("node:crypto");
 const {
@@ -8766,9 +8299,6 @@ function validateScope(value) {
   };
 }
 
-/**
- * Splits a GFM table row respecting escaped pipes `\|` and inline code spans (`V3-16`).
- */
 function splitTableCells(line) {
   const raw = String(line ?? "").trim();
   let start = raw.startsWith("|") ? 1 : 0;
@@ -8840,10 +8370,6 @@ function stripColumns(line, width) {
   return text.slice(pos);
 }
 
-/**
- * Strips blockquote (`> `), list item (`- `, `- [ ] `), and continuation indentation prefixes
- * before running fence/comment protection checks (`S4-01`).
- */
 function scanContainerProtection(blockLines) {
   const rawLines = Array.isArray(blockLines) ? blockLines : String(blockLines ?? "").split(/\r?\n/);
   if (!rawLines.length) return [];
@@ -8971,10 +8497,6 @@ function safeBlockAnchorIndex(blockLines, preferredIndex = blockLines.length - 1
   return -1;
 }
 
-/**
- * Parses structural blocks (headings, callouts/blockquotes, GFM pipe tables, list items, paragraphs)
- * while ignoring fenced code, display math, and HTML remarks (`V3-16`, `V3-30`).
- */
 function structuralBlocks(lines) {
   const nodes = [];
   const indent = line => /^\s*/.exec(line)[0].replace(/\t/g, "    ").length;
@@ -9155,7 +8677,7 @@ function checkState(checkbox) {
           : "todo";
 }
 
-const PRIORITY_EMOJI = [["🔺", "urgent"], ["⏫", "high"], ["🔼", "medium"], ["🔽", "low"], ["⏬", "low"]];
+const PRIORITY_EMOJI = [["\u{1f53a}", "urgent"], ["\u23eb", "high"], ["\u{1f53c}", "medium"], ["\u{1f53d}", "low"], ["\u23ec", "low"]];
 
 function emojiPriority(text) {
   return PRIORITY_EMOJI.find(([emoji]) => text.includes(emoji))?.[1] || "";
@@ -9166,9 +8688,6 @@ const plainLine = text => text.replace(
   match => " ".repeat(match.length),
 );
 
-/**
- * Extracts block context for a given 0-based file line (`V3-16`, `V3-30`).
- */
 function lineContext(raw, targetLine, parseYaml = parseSimpleFrontmatterYaml) {
   const source = String(raw ?? "");
   const allLines = source.split(/\r?\n/);
@@ -9320,7 +8839,7 @@ function todoRecords(path, body, offset, hashes) {
         labels: [],
         project: "",
         cycle: "",
-        due: /📅\s*(\d{4}-\d\d-\d\d)/.exec(node.ownText)?.[1] || "",
+        due: /\ud83d\udcc5\s*(\d{4}-\d\d-\d\d)/.exec(node.ownText)?.[1] || "",
         note: path,
         parentId: "",
         blockedBy: [],
@@ -9426,10 +8945,6 @@ function scanMarkdown(path, raw, parseYaml = parseSimpleFrontmatterYaml, { taskR
   return linkChildren(todoRecords(path, body, offset, hashes));
 }
 
-/**
- * Patches a structural block (`todo` checkbox or paragraph anchor), preserving callout headers,
- * non-Orbit inline HTML remarks (`V3-16`), and preventing anchors inside/on fenced code blocks (`V3-30`).
- */
 function patchBlock(raw, record, patch = {}) {
   const eol = raw.includes("\r\n") ? "\r\n" : "\n";
   const lines = raw.split(/\r?\n/);
@@ -9502,7 +9017,6 @@ function patchBlock(raw, record, patch = {}) {
     }
     blockLines[safeIdx] = anchored;
   } else {
-    // Entire block is protected (e.g. a standalone code/math block): attach the anchor cleanly on a new trailing line.
     const trailing = blockLines.at(-1) || "";
     const existingStandalone = /^\s*\^([\w-]+)\s*$/.exec(trailing);
     if (!existingStandalone && !hasOwnIdAnchor) {
@@ -9555,15 +9069,8 @@ module.exports = {
 "orbit-core/markdown/frontmatter.js": (module, exports) => {
 "use strict";
 
-/**
- * Linear frontmatter splitter, equivalence checker (`V3-16`), and bounded YAML key scanner (`PERF-04`).
- */
-
 const MAX_FRONTMATTER_LINE = 4096;
 
-/**
- * Parses a YAML scalar/list line without catastrophic regex backtracking (`PERF-04`).
- */
 function parseYamlKeyLine(line) {
   const text = String(line ?? "");
   if (!text || text.length > MAX_FRONTMATTER_LINE) return null;
@@ -9578,9 +9085,6 @@ function parseYamlKeyLine(line) {
   return { key, rest };
 }
 
-/**
- * Bounded linear YAML frontmatter key/scalar parser for environments without external YAML libs.
- */
 function parseSimpleFrontmatterYaml(yamlText) {
   const result = {};
   const lines = String(yamlText ?? "").split(/\r?\n/);
@@ -9626,14 +9130,10 @@ function parseSimpleFrontmatterYaml(yamlText) {
   return result;
 }
 
-/**
- * Splits BOM + YAML frontmatter block cleanly from Markdown body.
- */
 function splitFrontmatter(raw, parseYaml = parseSimpleFrontmatterYaml) {
   const source = String(raw ?? "");
   const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(source);
   if (!match) {
-    // Handle empty frontmatter block (`---\n---`).
     const emptyMatch = /^(?:\uFEFF)?---\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(source);
     if (!emptyMatch) {
       return { properties: {}, frontmatter: "", hasFrontmatter: false, body: source, prefix: "", offset: 0 };
@@ -9663,9 +9163,6 @@ function splitFrontmatter(raw, parseYaml = parseSimpleFrontmatterYaml) {
   };
 }
 
-/**
- * Compares Markdown bodies modulo frontmatter, BOM, CRLF vs LF, and trailing blank lines (`V3-16`).
- */
 function bodyEquivalent(a, b, parseYaml = null) {
   const extract = text => {
     const { body } = splitFrontmatter(text, parseYaml);
@@ -9686,10 +9183,6 @@ module.exports = {
 "orbit-core/markdown/fences.js": (module, exports) => {
 "use strict";
 
-/**
- * Shared fenced code, display math, inline code, and HTML remark scanner (`V2-ARCH-07`, `V3-30`).
- */
-
 function parseFenceOpen(line) {
   const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(String(line || ""));
   if (!m) return null;
@@ -9709,9 +9202,6 @@ function isMathFenceLine(line) {
   return /^ {0,3}\$\$/.test(String(line || ""));
 }
 
-/**
- * Returns one status object per line (`protected`, `inFence`, `inMath`, `inComment`, `isFenceEdge`).
- */
 function scanLineProtection(lines) {
   const flags = Array.from({ length: lines.length }, () => ({
     protected: false,
@@ -9783,9 +9273,6 @@ function scanLineProtection(lines) {
   return flags;
 }
 
-/**
- * Scans inline `` `code` ``, `$$...$$`, `$...$`, and `<!-- ... -->` character offsets in a string.
- */
 function protectedCharRanges(text) {
   const source = String(text ?? "");
   const ranges = [];
@@ -9803,7 +9290,6 @@ function protectedCharRanges(text) {
     ranges.push([start, end]);
   }
 
-  // Inline code spans and remarks on non-fence lines.
   const INLINE = /(`+)([^`\n]*?)\1|<!--[\s\S]*?(?:-->|$)|\$\$[\s\S]*?\$\$|\$[^$\n]+\$/g;
   INLINE.lastIndex = 0;
   for (let match = INLINE.exec(source); match; match = INLINE.exec(source)) {
@@ -9832,11 +9318,6 @@ function insideRanges(offset, ranges) {
   return false;
 }
 
-/**
- * Selects a safe line index within `[startIdx, endIdx]` for placing a `^block-id` anchor (`V3-30`).
- * Never returns a fenced code delimiter, line inside a code/math block, or multi-line HTML remark.
- * Returns -1 when no unprotected non-blank line exists inside the slice.
- */
 function safeAnchorLineIndex(lines, startIdx = 0, endIdx = lines.length - 1, preferIdx = endIdx) {
   const flags = scanLineProtection(lines);
   const lo = Math.max(0, startIdx);
@@ -9909,11 +9390,8 @@ module.exports = {
 "orbit-core/markdown/safe-markdown.js": (module, exports) => {
 "use strict";
 
-/**
- * Safe Obsidian Markdown rendering and DOM sanitization (`V3-22`).
- */
-
 const { parseFenceOpen, isFenceClose } = __orbitUse("orbit-core/markdown/fences.js");
+const { ensureKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
 
 const BLOCKED_TAGS = new Set([
   "SCRIPT", "IFRAME", "OBJECT", "EMBED", "APPLET", "FRAME", "FRAMESET",
@@ -10015,9 +9493,6 @@ function escapeInlineParagraph(text) {
   return out;
 }
 
-/**
- * Escapes raw HTML `<` characters outside fenced code blocks and inline backtick code spans (`V3-22`).
- */
 function escapeHtmlOutsideCode(markdown) {
   const text = String(markdown ?? "");
   if (!text.includes("<")) return text;
@@ -10059,10 +9534,6 @@ function escapeHtmlOutsideCode(markdown) {
   return out.join("");
 }
 
-/**
- * Walks rendered DOM nodes and strips scripts, event handlers, unsafe URI schemes,
- * and executable CSS expressions in place (`V3-22`).
- */
 function sanitizeRenderedDom(root, { extraBlockedTags = [] } = {}) {
   if (!root || typeof root.querySelectorAll !== "function") return root;
   const blocked = extraBlockedTags.length
@@ -10111,10 +9582,8 @@ function sanitizeRenderedDom(root, { extraBlockedTags = [] } = {}) {
   return root;
 }
 
-/**
- * Renders Markdown via Obsidian's `MarkdownRenderer.render` and immediately sanitizes the DOM.
- */
 async function renderSafeMarkdown(app, markdown, container, sourcePath = "", component = null, options = {}) {
+  ensureKitStyles(container, "base");
   const source = String(markdown ?? "");
   if (!component
     && !options?.extraBlockedTags?.length
@@ -10164,10 +9633,6 @@ async function renderSafeMarkdown(app, markdown, container, sourcePath = "", com
   return container;
 }
 
-/**
- * Renders Markdown incrementally off-DOM via `renderSafeMarkdown`, cancelling superseded jobs so
- * stale async renders never overwrite newer text (`V3-22`).
- */
 function liveMarkdown(app, owner, target, sourcePath = "", { className = "orbit-markdown-render markdown-rendered", sanitize = {} } = {}) {
   let latest = 0;
   let currentJob = null;
@@ -10177,7 +9642,7 @@ function liveMarkdown(app, owner, target, sourcePath = "", { className = "orbit-
     disposed = true;
     latest++;
     if (currentJob?.component && owner?.removeChild) {
-      try { owner.removeChild(currentJob.component); } catch { /* Already unloaded. */ }
+      try { owner.removeChild(currentJob.component); } catch {}
     }
     currentJob = null;
   };
@@ -10186,7 +9651,7 @@ function liveMarkdown(app, owner, target, sourcePath = "", { className = "orbit-
     const gen = ++latest;
     const prev = currentJob;
     if (prev?.component && owner?.removeChild) {
-      try { owner.removeChild(prev.component); } catch { /* Already unloaded. */ }
+      try { owner.removeChild(prev.component); } catch {}
     }
     const obsidian = (() => { try { return require("obsidian"); } catch { return null; } })();
     const Comp = obsidian?.Component;
@@ -10203,7 +9668,7 @@ function liveMarkdown(app, owner, target, sourcePath = "", { className = "orbit-
 
     if (disposed || gen !== latest) {
       if (component && owner?.removeChild) {
-        try { owner.removeChild(component); } catch { /* Already unloaded. */ }
+        try { owner.removeChild(component); } catch {}
       }
       return;
     }
@@ -10238,16 +9703,6 @@ module.exports = {
 },
 "orbit-collab-core/relevance.js": (module, exports) => {
 "use strict";
-// "Related to me": one definition for Board, workspace.query (`member`) and Notify (Orbit Collab 0.1.0). Pure functions
-// over the records that the workspace index and the journal return; nothing here reads the vault or imports Obsidian.
-//
-// A formal task (a member task block, a document task, a task note or a journal task) is related to the people who
-// work on it: its assignees, and its owner while the task waits for the owner (handed in for acceptance, or assigned to
-// nobody). Editors are a permission, not a relation. An inline to-do is related to the people its line names or its
-// list or heading parent hands down (`assignees`), never to the document's owner or editors. A mention or a request is
-// related to the people its own lines name (`ownMentions`, markdown.js): not to people inherited from a parent block,
-// and to everybody through @all only when the caller asks for broadcasts. Closed tasks stay related; lists page them
-// and counts leave them out.
 const MENTION_KINDS = Object.freeze(["mention", "request"]);
 const isMention = record => record?.nativeKind === "mention" || record?.nativeKind === "request";
 function hasConflicts(record) {
@@ -10256,7 +9711,6 @@ function hasConflicts(record) {
   for (const key in c) if (Object.prototype.hasOwnProperty.call(c, key)) return true;
   return false;
 }
-// Workspace records carry `assignees`; journal tasks only `values.assignee`.
 function assigneesOf(record) {
   if (Array.isArray(record?.assignees)) return record.assignees;
   return typeof record?.values?.assignee === "string" && record.values.assignee ? [record.values.assignee] : [];
@@ -10269,7 +9723,6 @@ function hasAnyAssignee(record) {
   if (Array.isArray(record?.assignees)) return record.assignees.length > 0;
   return typeof record?.values?.assignee === "string" && record.values.assignee.length > 0;
 }
-// A formal task or an inline to-do.
 function taskRelated(record, actor) {
   if (!actor || !record?.values || isMention(record)) return false;
   if (record.nativeKind === "todo") return hasAssignee(record, actor);
@@ -10278,15 +9731,11 @@ function taskRelated(record, actor) {
   if (hasAssignee(record, actor)) return true;
   return (values.owner === actor || values.createdBy === actor) && (values.status === "in-review" || !hasAnyAssignee(record));
 }
-// A mention or a request. `converted` (convertedMentions) and `assignedDocuments` (assignedDocuments) are Sets;
-// `broadcast` also lists records that name everybody (@all, @所有人, @everyone). Records of builds that did not store
-// `ownMentions` fall back to `assignees`.
 function mentionRelated(record, actor, { converted = null, assignedDocuments = null, broadcast = false } = {}) {
   if (!actor || !record || !isMention(record)) return false;
   const named = Array.isArray(record.ownMentions) ? record.ownMentions.includes(actor) : hasAssignee(record, actor);
   if (!named && !(record.broadcast === true && broadcast)) return false;
   if (converted?.has(record.id)) return false;
-  // Inside a document that is assigned to the actor, a block that does not name the actor repeats that assignment.
   return named || !assignedDocuments?.has(record.source?.path);
 }
 function relatedTo(record, actor, context = {}) {
@@ -10354,7 +9803,6 @@ function relevanceIndex(records) {
   return entry;
 }
 
-// The mentions and requests that a task stands for: converted into it (`sourceId`) or linked to it (`mentions`).
 function convertedMentions(records) {
   const indexed = relevanceIndex(records);
   if (indexed) return new Set(indexed.converted);
@@ -10367,7 +9815,6 @@ function convertedMentions(records) {
   }
   return ids;
 }
-// The paths of document cards and document tasks assigned to `actor`.
 function assignedDocuments(records, actor) {
   if (!actor) return new Set();
   const indexed = relevanceIndex(records);
@@ -10397,13 +9844,6 @@ module.exports = __orbitUse("orbit-core/collab/excerpt.js");
 "orbit-core/collab/excerpt.js": (module, exports) => {
 "use strict";
 
-// Markdown fragments that render as they do in their note. A span of a note is widened to whole Markdown blocks (a list
-// item, a paragraph, a quote or callout, a table, a fenced code, math, HTML or %% comment block) and made self-contained:
-// the indentation that a nested item, a continuation or a quote gives its lines is removed, so a nested item never turns
-// into an indented code block, and math, code and HTML keep both delimiters. Orbit's own markers stay out.
-// Offsets and lines refer to the note text with CRLF turned into LF and without a leading BOM (`normalize`), the text
-// CodeMirror and the comment anchors use. Lines are 0-based.
-
 const TAB = 4, MAX_CHARS = 4000;
 const LIST = /^(\s*)([-*+]|\d{1,9}[.)])(?=\s|$)/;
 const FENCE = /^(\s*(?:>\s*)*)(`{3,}|~{3,})/;
@@ -10412,22 +9852,18 @@ const QUOTE = /^\s{0,3}>/;
 const DELIMITER_ROW = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/;
 const ORBIT_MARKERS = /<!--\s*orbit-[\s\S]*?-->/g, ORBIT_BLOCK_ID = /\s+\^orbit-[A-Za-z0-9-]+\s*$/;
 
-const normalize = text => String(text ?? "").replace(/\r\n?/g, "\n").replace(/^﻿/, "");
-// Where each line of a text starts (offsets), and the line (0-based) of an offset: shared by navigation, the activity
-// feed and Notify's excerpts.
+const normalize = text => String(text ?? "").replace(/\r\n?/g, "\n").replace(/^\ufeff/, "");
 const lineStarts = text => { const starts = [0]; for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) starts.push(at + 1); return starts; };
 function lineAt(starts, offset) {
   let low = 0, high = starts.length - 1;
   while (low < high) { const middle = (low + high + 1) >> 1; if (starts[middle] <= offset) low = middle; else high = middle - 1; }
   return low;
 }
-// Leading whitespace as columns: a tab moves to the next multiple of four.
 function columns(line) {
   let width = 0;
   for (const char of line) { if (char === " ") width++; else if (char === "\t") width += TAB - (width % TAB); else break; }
   return width;
 }
-// Removes `count` columns of leading whitespace; a tab that spans the cut keeps its remaining columns as spaces.
 function dedentLine(line, count) {
   let width = 0, index = 0;
   while (index < line.length && width < count) {
@@ -10439,15 +9875,10 @@ function dedentLine(line, count) {
 }
 const blank = line => !line.trim();
 const mathOpens = line => /^\s*(?:>\s*)*\$\$/.test(line);
-// "$$ x $$" on one line is a whole block; "$$" or "$$ x" opens one.
 const mathClosedOnLine = line => { const body = line.replace(/^\s*(?:>\s*)*\$\$/, ""); return /\$\$\s*$/.test(body); };
 const tableStart = (lines, i) => lines[i].includes("|") && i + 1 < lines.length && lines[i + 1].includes("-") && DELIMITER_ROW.test(lines[i + 1]);
 const blockStart = (lines, i) => HEADING.test(lines[i]) || QUOTE.test(lines[i]) || FENCE.test(lines[i]) || mathOpens(lines[i]) || LIST.test(lines[i]) || tableStart(lines, i);
 
-// The note as blocks: { type, start, end } with inclusive 0-based lines, in order; blank lines belong to no block.
-// Types: frontmatter, code, math, html, comment, quote, table, heading, item (a list item's own lines, not its nested
-// items), continuation (indented lines that continue the list item above after a blank line), indented (an indented
-// code block), paragraph.
 function blocks(text) {
   const lines = normalize(text).split("\n"), result = [], n = lines.length;
   let i = 0, lastItemIndent = -1;
@@ -10495,7 +9926,6 @@ function blocks(text) {
   return result;
 }
 
-// The lines of the blocks that meet lines `start`..`end` (inclusive); a range of blank lines widens to nothing.
 function widenLines(text, start, end = start) {
   const list = blocks(text), from = Math.min(start, end), to = Math.max(start, end), hit = list.filter(block => block.end >= from && block.start <= to);
   if (!hit.length) return null;
@@ -10504,9 +9934,6 @@ function widenLines(text, start, end = start) {
 function lineOf(text, offset) { let line = 0; for (let index = text.indexOf("\n"); index !== -1 && index < offset; index = text.indexOf("\n", index + 1)) line++; return line; }
 function lineStart(lines, line) { let offset = 0; for (let index = 0; index < line; index++) offset += lines[index].length + 1; return offset; }
 
-// Self-contained Markdown for whole lines of a note: one quote level and the common indentation are removed, a callout
-// header becomes its bold title, Orbit markers are dropped, and an unclosed fence or $$ block is closed. Front matter
-// shows as YAML code.
 function displayLines(lines, types = []) {
   if (types.includes("frontmatter")) return "```yaml\n" + lines.filter(line => !/^(?:---|\.\.\.)$/.test(line)).join("\n") + "\n```";
   let out = lines.map(line => line.replace(ORBIT_MARKERS, "").replace(ORBIT_BLOCK_ID, ""));
@@ -10518,7 +9945,6 @@ function displayLines(lines, types = []) {
   if (Number.isFinite(indent) && indent > 0) out = out.map(line => dedentLine(line, indent));
   return balance(out.join("\n").replace(/\s+$/, ""));
 }
-// Closes what a cut left open: a code fence, then a $$ math block outside code.
 function balance(markdown) {
   let open = null, math = 0;
   for (const line of markdown.split("\n")) {
@@ -10530,15 +9956,12 @@ function balance(markdown) {
   if (open) return `${markdown}\n${open}`;
   return math % 2 ? `${markdown}\n$$` : markdown;
 }
-// Cuts long fragments at a line boundary and marks the cut.
 function cap(markdown, maxChars) {
   if (markdown.length <= maxChars) return markdown;
   const cut = markdown.lastIndexOf("\n", maxChars);
-  return `${balance(markdown.slice(0, cut > maxChars / 2 ? cut : maxChars).replace(/\s+$/, ""))}\n\n…`;
+  return `${balance(markdown.slice(0, cut > maxChars / 2 ? cut : maxChars).replace(/\s+$/, ""))}\n\n\u2026`;
 }
 
-// The whole blocks around lines `start`..`end` of `text`, as display Markdown with their line span.
-// Returns { markdown, start, end, from, to, types } or null when the lines are blank or outside the note.
 function excerptLines(text, start, end = start, { maxChars = MAX_CHARS } = {}) {
   const source = normalize(text), lines = source.split("\n");
   if (!Number.isInteger(start) || start < 0 || start >= lines.length) return null;
@@ -10548,22 +9971,16 @@ function excerptLines(text, start, end = start, { maxChars = MAX_CHARS } = {}) {
   const from = lineStart(lines, span.start);
   return markdown.trim() ? { markdown, start: span.start, end: span.end, from, to: from + lines.slice(span.start, span.end + 1).join("\n").length, types: span.types } : null;
 }
-// The same for a character range [from, to).
 function excerptRange(text, from, to = from, options) {
   const source = normalize(text);
   return excerptLines(source, lineOf(source, Math.max(0, from)), lineOf(source, Math.max(from, to - 1)), options);
 }
 
-// Inline constructs a selection must not cut when it is shown on its own: code spans, $…$ math, wikilinks, Markdown links
-// and highlights. Returns the [start, end) spans of `line`.
 function inlineSpans(line) {
   const spans = [], patterns = [/(`+)[\s\S]*?\1/g, /\$\$[\s\S]*?\$\$|(?<![\\$])\$(?!\s)(?:\\.|[^$\\\n])+?(?<!\s)\$(?!\d)/g, /!?\[\[[^\]]*\]\]/g, /!?\[[^\]]*\]\([^)]*\)/g, /==[^=\n]+==/g];
   for (const pattern of patterns) for (const match of line.matchAll(pattern)) spans.push([match.index, match.index + match[0].length]);
   return spans;
 }
-// A quoted passage (an exact selection, as a comment anchor stores it) as display Markdown. The shown span grows only
-// to whole inline constructs at its two ends; the first line stays as it starts, later lines lose their common indentation
-// and quote markers, and a passage inside a code or math block keeps its fence or $$ delimiters.
 function quoteMarkdown(text, from, to, { maxChars = MAX_CHARS } = {}) {
   const source = normalize(text), lines = source.split("\n");
   from = Math.max(0, Math.min(from, source.length)); to = Math.max(from, Math.min(to, source.length));
@@ -10602,31 +10019,20 @@ module.exports = __orbitUse("orbit-core/collab/trajectory.js");
 },
 "orbit-core/collab/trajectory.js": (module, exports) => {
 "use strict";
-// Review UI shared by Board, Decisions and Notify: the review states and steps (labels, tones, buttons), the review row
-// of a decision, and the Git-graph-like history that reviews and decisions share. A review trajectory is one reviewed
-// page's history from Identity's api.reviews.timeline(); a decision history is one decision's from decisionTimeline().
-// Contract (kept stable): openTrajectory(app, path) opens a page's review trajectory and resolves once it is shown;
-// renderTrajectory(parent, timeline, options) draws either kind inline (timeline.kind "decision", else a review) and
-// returns a cleanup function; decisionTimeline(api, id) builds a decision's timeline and openDecisionHistory(app, id)
-// opens its dialog. Styles: section "Reviews (shared)" in orbit-identity/styles.css, loaded whenever any Orbit plugin
-// runs (Decisions adds the decision node variants). Only obsidian, i18n, the UI kit's helpers and core (the computed vote
-// state) are imported, so any plugin can bundle this module without the comment editor.
 const { Modal, setIcon } = require("obsidian");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 const { button } = __orbitUse("orbit-core/collab/ui-kit.js");
+const { ensureKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
 const { DECISION_FORMAT, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS } = __orbitUse("orbit-core/collab/core-constants.js");
 const { decisionState, voteDeadline } = __orbitUse("orbit-core/collab/decisions-tally.js");
 const { documentLifecycle, documentEvents, boundDecision, reviewPagePath } = __orbitUse("orbit-core/collab/notification-links.js");
 
-// Review states: chip label and tone, and the lane title on the Board.
 const REVIEW_STATES = Object.freeze({
   pending: Object.freeze({ label: "Pending review", tone: "accent", lane: "Pending review" }),
   "changes-requested": Object.freeze({ label: "Changes requested", tone: "orange", lane: "Changes requested" }),
-  revised: Object.freeze({ label: "Revised", tone: "blue", lane: "Revised · awaiting re-review" }),
+  revised: Object.freeze({ label: "Revised", tone: "blue", lane: "Revised \u00b7 awaiting re-review" }),
   approved: Object.freeze({ label: "Approved", tone: "green", lane: "Approved" }),
 });
-// Steps a person takes (api.reviews.transition targets), in button order: an author's revision report first, then the
-// verdicts; reopening an approved page usually lives in menus.
 const REVIEW_STEPS = Object.freeze({
   revised: Object.freeze({ label: "Mark revised", icon: "file-check-2" }),
   approved: Object.freeze({ label: "Approve", icon: "check" }),
@@ -10634,7 +10040,6 @@ const REVIEW_STEPS = Object.freeze({
   pending: Object.freeze({ label: "Reopen review", icon: "rotate-ccw" }),
 });
 const STEP_ORDER = Object.freeze(Object.keys(REVIEW_STEPS));
-// Verdict options of a review decision (review-state.js OPTIONS) and the step each one performs.
 const VERDICT_STEPS = Object.freeze({ approve: "approved", revise: "changes-requested" });
 const VERDICT_LABELS = Object.freeze({ approve: "Approve", revise: "Request changes" });
 const VERDICT_TONES = Object.freeze({ approve: "green", revise: "orange" });
@@ -10650,15 +10055,9 @@ function identity(app) {
   const api = app?.plugins?.plugins?.["orbit-identity"]?.api;
   return api?.version === 1 ? api : null;
 }
-// Identity's journal revision (it changes whenever list() or get() of a journal kind could answer differently), or null
-// from builds without it.
 function journalRevision(api) {
   try { return typeof api?.journalRevision === "function" ? api.journalRevision() : null; } catch { return null; }
 }
-// One listing of a journal kind per journal revision, shared by every view that reads it (decision cards, the dialog,
-// history dialogs), and the same records grouped by the decision they belong to (ballots by decisionId or their
-// "<decision>--<login>" ID, comments by decisionId). Without a revision every call lists again. The records are shared:
-// callers never change them.
 const listings = new WeakMap();
 function cachedListing(api, kind) {
   const revision = journalRevision(api), cache = api && typeof api === "object" ? listings.get(api) : null;
@@ -10681,9 +10080,6 @@ function recordsByDecision(api, kind) {
   return (entry.byDecision = map);
 }
 const decisionRecords = (api, kind, id) => recordsByDecision(api, kind).get(id) || [];
-// A history dialog reloads on orbit-collab:changed only when what it shows changed: the journal revision first (a change
-// event without a new projection costs nothing), then `key()`, the heads of the records it reads. Builds without a journal
-// revision reload on every event, as before.
 function journalWatch(app, key, reload) {
   let revision, last = key();
   return () => {
@@ -10704,7 +10100,6 @@ function reviewsApi(app) {
 function reviewRows(app) {
   try { return reviewsApi(app)?.list() || []; } catch { return []; }
 }
-// Review decisions: the decision each review page links through orbit_review_decision (front matter, read by Identity).
 function reviewsByDecision(app) {
   return new Map(reviewRows(app).filter(row => row.decisionId).map(row => [row.decisionId, row]));
 }
@@ -10716,7 +10111,6 @@ function hueOf(api, login) {
   try { return Number(api?.personColor?.(login)) || 0; } catch { return 0; }
 }
 function message(error) { return t(error instanceof Error ? error.message : String(error || "")); }
-// Local copies of the discussion helpers keep this module light (Notify bundles it without discussion.js).
 function relativeTime(ms, now = Date.now()) {
   if (!Number.isFinite(ms) || ms <= 0) return "";
   const seconds = Math.round((ms - now) / 1000), size = Math.abs(seconds);
@@ -10735,8 +10129,6 @@ function plain(text, limit = 140) {
     .replace(/\[\[([^\]]*)\]\]/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_~`>#$]/g, "").replace(/\s+/g, " ").trim().slice(0, limit);
 }
 function titleOf(path) { return String(path || "").split("/").at(-1).replace(/\.md$/i, ""); }
-// Moves from Identity's moves (Git renames and this session's): a document this history belongs to, or one it links,
-// moved. Each is a "moved" event {at (ms), actor, from, to, linked} in the lane of who moved it; nothing notifies.
 function moveEvents(api, paths, { since = 0, linked = false } = {}) {
   const moves = api?.moves, events = [], seen = new Set();
   if (typeof moves?.history !== "function") return events;
@@ -10749,9 +10141,6 @@ function moveEvents(api, paths, { since = 0, linked = false } = {}) {
   }
   return events;
 }
-// Deletions, restores and archiving of pages from Orbit Identity's document lifecycle (0.1.0), after `since` (ms): a
-// "document" event {at, actor, step: deleted | restored | archived, path, linked} in the lane of who did it. Moves come
-// from moveEvents. Without the lifecycle API there are none.
 function lifecycleEvents(app, paths, { since = 0, linked = false } = {}) {
   const lifecycle = documentLifecycle(app), events = [], seen = new Set();
   if (!lifecycle) return events;
@@ -10764,13 +10153,11 @@ function lifecycleEvents(app, paths, { since = 0, linked = false } = {}) {
   }
   return events;
 }
-// Where a stored path lives now (the path itself while it exists or when nothing is known).
 function followPath(api, path) {
   let next = null;
   try { next = typeof api?.moves?.resolve === "function" ? api.moves.resolve(path) : null; } catch { next = null; }
   return typeof next === "string" && next ? next : path;
 }
-// Inserts events into a timeline that is already in order, each after the events of its time or earlier.
 function insertEvents(events, extra) {
   const result = [...events];
   for (const event of [...extra].sort((a, b) => a.at - b.at)) {
@@ -10780,8 +10167,8 @@ function insertEvents(events, extra) {
   return result;
 }
 
-// Highlighter chips: the review state and, from the second round on, the round.
 function stateChip(parent, state, className = "") {
+  ensureKitStyles(parent, "review");
   const info = REVIEW_STATES[state];
   const node = el(parent, "span", `orbit-ui-chip orbit-review-state${className ? ` ${className}` : ""}`, t(info?.label || "Unknown"));
   node.dataset.tone = info?.tone || "gray"; node.dataset.state = state || "";
@@ -10789,11 +10176,11 @@ function stateChip(parent, state, className = "") {
 }
 function roundChip(parent, round, className = "") {
   if (!(round > 1)) return null;
+  ensureKitStyles(parent, "review");
   const node = el(parent, "span", `orbit-ui-chip orbit-review-round${className ? ` ${className}` : ""}`, t("Round {n}", { n: round }));
   node.dataset.tone = "gray";
   return node;
 }
-// A kit button (ui-kit.js) from a label to translate and modifiers: "small" or "large", the rest variants.
 function kitButton(parent, label, icon, mods = []) {
   const size = mods.find(mod => mod === "small" || mod === "large");
   return button(parent, { label: t(label), icon, size, variant: mods.filter(mod => mod !== size).join(" ") });
@@ -10801,15 +10188,13 @@ function kitButton(parent, label, icon, mods = []) {
 function stepLabel(to) { return t(REVIEW_STEPS[to]?.label || "Unknown"); }
 function doneText(to) { return t("Now {state}. The page banner is updated.", { state: t(REVIEW_STATES[to]?.label || "Unknown") }); }
 
-// One review step through Identity, guarded by the state the caller displayed.
 async function performStep(app, row, to) {
   const reviews = reviewsApi(app);
   if (!reviews) throw new Error("Update and enable Orbit Identity first.");
   return reviews.transition(row.path, to, { expected: row.state });
 }
-// Kit buttons for the steps the reader may take now. The first button is the primary one (approval reads green);
-// report(message, tone) receives the inline result, onDone runs after a successful step.
 function reviewSteps(parent, row, { app, steps = row?.next || [], report = () => {}, onDone = null, small = true, focusKey = "" } = {}) {
+  ensureKitStyles(parent, "review");
   const group = el(parent, "div", "orbit-review-steps");
   const shown = STEP_ORDER.filter(to => steps.includes(to));
   shown.forEach((to, index) => {
@@ -10834,10 +10219,7 @@ function reviewSteps(parent, row, { app, steps = row?.next || [], report = () =>
   return group;
 }
 
-// ----- Trajectory: rows newest first, a lane per person, the page's history as one line across the lanes. -----
 const SVG = "http://www.w3.org/2000/svg";
-// Row height, round rule height, lane-head row height, lane spacing and the graph's side paddings (px). The first lane
-// sits half a 20px head in, so the lane heads start on the dialog's column edge; the end keeps room before the rows.
 const ROW = 44, RULE = 30, HEAD = 36, GAP = 24, PAD = 10, PAD_END = 16;
 
 function svg(parent, tag, attributes = {}, className = "") {
@@ -10848,9 +10230,6 @@ function svg(parent, tag, attributes = {}, className = "") {
   return node;
 }
 
-// Oldest first. A state change follows the commit that recorded it (equal times would otherwise sort it after later
-// commits). When the page's current state differs from the last committed one, an unsynced state ends the history.
-// A decision's timeline is already in order.
 function historyOf(timeline) {
   const events = (timeline?.events || []).filter(event => event && typeof event.type === "string");
   if (timeline?.kind === "decision") return events;
@@ -10867,16 +10246,12 @@ function historyOf(timeline) {
   }
   return ordered;
 }
-// Round of each event: a real transition to "revised" (a reported revision) or from "approved" back to "pending" (a
-// reopened review) starts the next one; in a decision, reopened voting does. Numbers end at the page's current round
-// when history was cut short.
 function roundsOf(events, current = 0, kind = "review") {
   let round = 1;
   const rounds = events.map(event => {
     if (kind === "decision" ? event.type === "reopened" : event.type === "state" && event.from && (event.to === "revised" || (event.to === "pending" && event.from === "approved"))) round += 1;
     return round;
   });
-  // The commit that recorded such a change opens the round with it.
   events.forEach((event, index) => { if (index && event.type === "state" && events[index - 1].type === "commit" && events[index - 1].sha === event.sha) rounds[index - 1] = rounds[index]; });
   const offset = Math.max(0, (Number(current) || 0) - round);
   return { rounds: rounds.map(value => value + offset), total: round + offset, first: 1 + offset };
@@ -10884,18 +10259,13 @@ function roundsOf(events, current = 0, kind = "review") {
 
 function edgePath(x1, y1, x2, y2) {
   if (x1 === x2) return `M${x1} ${y1}V${y2}`;
-  // The line climbs its own lane and bends into the newer event's lane within the last row, like a branch merging.
   const bend = Math.min(y1 - y2, ROW), start = y2 + bend, middle = y2 + bend / 2;
   return `M${x1} ${y1}V${start}C${x1} ${middle} ${x2} ${middle} ${x2} ${y2}`;
 }
-// Decision history events (decisionTimeline): steps draw as squares (like the review decision's), edits as dots (like
-// commits), ballots as diamonds (like verdicts) and computed steps (`computed`, written by nobody) as clocks.
 const DECISION_STEPS = Object.freeze({ created: "created", started: "opened", ended: "closed", outcome: "closed", reopened: "reopened", archived: "archived",
   tiebreak: "tiebreak" });
 const DECISION_EDITS = new Set(["context", "definition", "settings", "links", "moved", "document"]);
 
-// Node shapes around (0, 0): commit dot, Agent ring with a spark, state target, verdict diamond, comment bubble with a
-// speech glyph, computed clock and decision square.
 function drawNode(group, event) {
   const mark = svg(group, "g", {}, "orbit-trajectory-mark");
   if (event.type === "commit" && event.assisted) {
@@ -10933,7 +10303,6 @@ function toneChip(parent, text, tone) {
   return node;
 }
 
-// Decision history rows: what changed, field by field ("Question: A → B", "Options: +C −B", "Deadline: … → …").
 const DECISION_VERBS = Object.freeze({ created: "Created the decision", started: "Started voting", ended: "Ended voting", outcome: "Recorded the outcome",
   reopened: "Reopened voting", archived: "Archived the decision", context: "Changed the context", definition: "Changed the vote", settings: "Changed the settings", links: "Changed the links" });
 const FIELD_LABELS = Object.freeze({ title: "Question", options: "Options", mode: "Voting mode", allowOther: "Allow Other", eligible: "Eligible voters",
@@ -10942,25 +10311,24 @@ const PRIORITY_NAMES = Object.freeze({ none: "None", low: "Low", medium: "Medium
 const PERMISSION_NAMES = Object.freeze({ team: "Team", participants: "Participants and editors", owner: "Owner only" });
 function shortText(value, limit = 40) {
   const text = plain(value, limit + 1);
-  return text.length > limit ? `${text.slice(0, limit)}…` : text;
+  return text.length > limit ? `${text.slice(0, limit)}\u2026` : text;
 }
 function peopleChange(api, from = [], to = [], everyone = false) {
   const name = login => `@${memberName(api, login)}`;
-  if (everyone && (!from.length || !to.length)) return `${from.length ? from.map(name).join(" ") : t("All identified members")} → ${to.length ? to.map(name).join(" ") : t("All identified members")}`;
-  return [...to.filter(login => !from.includes(login)).map(login => `+${name(login)}`), ...from.filter(login => !to.includes(login)).map(login => `−${name(login)}`)].join(" ");
+  if (everyone && (!from.length || !to.length)) return `${from.length ? from.map(name).join(" ") : t("All identified members")} \u2192 ${to.length ? to.map(name).join(" ") : t("All identified members")}`;
+  return [...to.filter(login => !from.includes(login)).map(login => `+${name(login)}`), ...from.filter(login => !to.includes(login)).map(login => `\u2212${name(login)}`)].join(" ");
 }
-// Options by ID: a new ID is added, a missing one removed, a kept one with new wording reworded.
 function optionsChange(from = [], to = []) {
   const before = new Map(from.map(item => [item.id, item.label])), after = new Map(to.map(item => [item.id, item.label])), parts = [];
   for (const [id, label] of after) {
     if (!before.has(id)) parts.push(`+${shortText(label, 24)}`);
-    else if (before.get(id) !== label) parts.push(`${shortText(before.get(id), 20)} → ${shortText(label, 20)}`);
+    else if (before.get(id) !== label) parts.push(`${shortText(before.get(id), 20)} \u2192 ${shortText(label, 20)}`);
   }
-  for (const [id, label] of before) if (!after.has(id)) parts.push(`−${shortText(label, 24)}`);
+  for (const [id, label] of before) if (!after.has(id)) parts.push(`\u2212${shortText(label, 24)}`);
   return parts.join(" ");
 }
 function fieldValue(field, value, api) {
-  if (field === "title") return shortText(value) || "…";
+  if (field === "title") return shortText(value) || "\u2026";
   if (field === "mode") return t(value === "multiple" ? "Multiple choices" : "Single choice");
   if (field === "allowOther") return t(value ? "Yes" : "No");
   if (field === "quorum") return value ? String(value) : t("No minimum");
@@ -10979,11 +10347,9 @@ function changeText(change, api) {
   const field = t(FIELD_LABELS[change.field] || change.field);
   if (change.field === "options") return t("{field}: {changes}", { field, changes: optionsChange(change.from, change.to) });
   if (change.field === "eligible" || change.field === "editors") return t("{field}: {changes}", { field, changes: peopleChange(api, change.from, change.to, change.field === "eligible") });
-  if (change.field === "links") return t("{field}: {from} → {to}", { field, from: String(change.from?.length || 0), to: String(change.to?.length || 0) });
-  return t("{field}: {from} → {to}", { field, from: fieldValue(change.field, change.from, api), to: fieldValue(change.field, change.to, api) });
+  if (change.field === "links") return t("{field}: {from} \u2192 {to}", { field, from: String(change.from?.length || 0), to: String(change.to?.length || 0) });
+  return t("{field}: {from} \u2192 {to}", { field, from: fieldValue(change.field, change.from, api), to: fieldValue(change.field, change.to, api) });
 }
-// Row text: what happened, with chips. Returns { action, hint, icon }: action runs on click, Enter or Space, and may
-// resolve to a short confirmation shown in place of the time.
 function describe(row, event, context) {
   const { app, api, timeline, close } = context, what = el(row, "span", "orbit-trajectory-what");
   const verb = text => el(what, "span", "orbit-trajectory-verb", text);
@@ -11003,14 +10369,14 @@ function describe(row, event, context) {
     el(what, "span", "orbit-trajectory-subject", event.subject || "");
     const stats = el(what, "span", "orbit-trajectory-stats");
     if (event.added) el(stats, "span", "is-added", `+${event.added}`);
-    if (event.removed) el(stats, "span", "is-removed", `−${event.removed}`);
+    if (event.removed) el(stats, "span", "is-removed", `\u2212${event.removed}`);
     stats.hidden = !event.added && !event.removed;
     const clipboard = globalThis.navigator?.clipboard;
     return { hint: "Copy the commit SHA", icon: "copy", action: event.sha && typeof clipboard?.writeText === "function" ? async () => { await clipboard.writeText(event.sha); return "Copied"; } : null };
   }
   if (event.type === "state") {
     verb(t(event.unsynced ? "Current state" : "Status"));
-    if (event.from) { stateChip(what, event.from, "is-from"); el(what, "span", "orbit-trajectory-arrow", "→"); }
+    if (event.from) { stateChip(what, event.from, "is-from"); el(what, "span", "orbit-trajectory-arrow", "\u2192"); }
     stateChip(what, event.to);
     if (event.unsynced && !(timeline?.notes || []).length) el(what, "span", "orbit-trajectory-note", t("Not synced yet"));
     return {};
@@ -11024,22 +10390,19 @@ function describe(row, event, context) {
     else verb(t(event.step === "reopened" ? "Reopened the review decision" : "Created the review decision"));
     return { hint: "Open decision", icon: "chevron-right", action: decision() };
   }
-  // The tie-breaker's record. Computed steps: a deadline that nobody (or too few) had answered moving 3 days, and the
-  // end at the effective deadline with what it left (the result, a tie, or no result).
   if (event.type === "tiebreak") { verb(t("Broke the tie: {option}", { option: shortText(event.label, 30) })); return {}; }
   if (event.type === "extended") {
     const steps = event.steps || [], date = exactTime(Date.parse(event.until)), quorum = event.reason === "quorum";
     if (steps.length > 1) {
       verb(t(quorum ? "Too few voters by the deadline: extended {count} times, to {date}" : "No votes by the deadline: extended {count} times, to {date}", { count: steps.length, date }));
-      // Each step's deadline and the one it moved to.
-      row.title = steps.map(item => `${exactTime(item.at)} → ${exactTime(Date.parse(item.until))}`).join("\n");
+      row.title = steps.map(item => `${exactTime(item.at)} \u2192 ${exactTime(Date.parse(item.until))}`).join("\n");
     } else verb(t(quorum ? "Too few voters by the deadline: extended to {date}" : "No votes by the deadline: extended to {date}", { date }));
     return {};
   }
   if (event.type === "deadline") {
     verb(t("Voting ended at the deadline"));
     if (event.label) toneChip(what, t("Outcome: {label}", { label: shortText(event.label, 30) }), "green");
-    else if (event.counts?.length) el(what, "span", "orbit-trajectory-subject", event.counts.map(item => `${shortText(item.label, 18)} ${item.count}`).join(" · "));
+    else if (event.counts?.length) el(what, "span", "orbit-trajectory-subject", event.counts.map(item => `${shortText(item.label, 18)} ${item.count}`).join(" \u00b7 "));
     else if (event.waiting === "tiebreak") toneChip(what, t("Tied, waiting for {name}", { name: event.name }), "orange");
     else if (event.tied) toneChip(what, t("Tied"), "gray");
     else if (event.other) toneChip(what, t("Other leads, waiting for the owner"), "orange");
@@ -11048,28 +10411,26 @@ function describe(row, event, context) {
   }
   if (Object.hasOwn(DECISION_STEPS, event.type)) {
     verb(t(event.type === "created" && event.open ? "Created and started voting" : DECISION_VERBS[event.type]));
-    // The result: a single choice's outcome, or a multiple choice's final counts.
     if (event.label) toneChip(what, t("Outcome: {label}", { label: shortText(event.label, 30) }), "green");
-    else if (event.counts?.length) el(what, "span", "orbit-trajectory-subject", event.counts.map(item => `${shortText(item.label, 18)} ${item.count}`).join(" · "));
+    else if (event.counts?.length) el(what, "span", "orbit-trajectory-subject", event.counts.map(item => `${shortText(item.label, 18)} ${item.count}`).join(" \u00b7 "));
     if (event.text) el(what, "span", "orbit-trajectory-subject", event.text);
     return {};
   }
   if (event.type === "moved") {
-    // Names, or the folders when only the folder changed.
     const name = (path, other) => titleOf(path) !== titleOf(other) ? titleOf(path) : String(path || "").replace(/\.md$/i, "");
-    verb(t(event.linked ? "Related document “{from}” moved to “{to}”" : "Document “{from}” moved to “{to}”", { from: name(event.from, event.to), to: name(event.to, event.from) }));
+    verb(t(event.linked ? "Related document \u201c{from}\u201d moved to \u201c{to}\u201d" : "Document \u201c{from}\u201d moved to \u201c{to}\u201d", { from: name(event.from, event.to), to: name(event.to, event.from) }));
     return {};
   }
   if (event.type === "document") {
     const name = titleOf(event.path), texts = event.linked
-      ? { deleted: "Related document “{name}” was deleted", restored: "Related document “{name}” was restored", archived: "Related document “{name}” was archived" }
-      : { deleted: "Document “{name}” was deleted", restored: "Document “{name}” was restored", archived: "Document “{name}” was archived" };
+      ? { deleted: "Related document \u201c{name}\u201d was deleted", restored: "Related document \u201c{name}\u201d was restored", archived: "Related document \u201c{name}\u201d was archived" }
+      : { deleted: "Document \u201c{name}\u201d was deleted", restored: "Document \u201c{name}\u201d was restored", archived: "Document \u201c{name}\u201d was archived" };
     verb(t(texts[event.step] || texts.deleted, { name }));
     return {};
   }
   if (DECISION_EDITS.has(event.type)) {
     verb(t(DECISION_VERBS[event.type]));
-    el(what, "span", "orbit-trajectory-subject", event.type === "context" ? event.text || "…" : (event.changes || []).map(change => changeText(change, api)).join(" · "));
+    el(what, "span", "orbit-trajectory-subject", event.type === "context" ? event.text || "\u2026" : (event.changes || []).map(change => changeText(change, api)).join(" \u00b7 "));
     return {};
   }
   if (event.type === "ballot") {
@@ -11080,13 +10441,12 @@ function describe(row, event, context) {
     return {};
   }
   verb(t(event.reply ? "Reply" : "Comment"));
-  el(what, "span", "orbit-trajectory-subject", plain(event.text) || "…");
+  el(what, "span", "orbit-trajectory-subject", plain(event.text) || "\u2026");
   if (event.resolved) el(what, "span", "orbit-ui-chip", t("Resolved")).dataset.tone = "green";
   const comments = api?.comments;
   return { hint: "Open the comment", icon: "chevron-right", action: event.id && typeof comments?.open === "function" ? async () => { close?.(); await comments.open(event.id); } : null };
 }
 
-// Legend glyphs reuse the node shapes in a neutral color; the computed clock only when a row shows it.
 function legend(parent, kind = "review", computed = false) {
   const list = el(parent, "div", "orbit-trajectory-legend");
   const items = kind === "decision" ? [["Status change", { type: "created" }], ["Edit", { type: "context" }], ["Vote", { type: "ballot" }], ["Comment", { type: "comment" }],
@@ -11102,10 +10462,10 @@ function legend(parent, kind = "review", computed = false) {
   return list;
 }
 
-// timeline: a review's (api.reviews.timeline) or a decision's (decisionTimeline, kind "decision").
-// options: { app, close } where close() runs before navigating away (a hosting dialog closes itself first).
 function renderTrajectory(parent, timeline, options = {}) {
   const doc = parent.ownerDocument, app = options.app || doc.defaultView?.app, api = identity(app);
+  ensureKitStyles(doc, "review");
+  ensureKitStyles(doc, "people");
   const kind = timeline?.kind === "decision" ? "decision" : "review";
   const root = el(parent, "div", "orbit-trajectory"), timers = new Set();
   root.dataset.kind = kind;
@@ -11118,12 +10478,10 @@ function renderTrajectory(parent, timeline, options = {}) {
     return () => root.remove();
   }
   const { rounds, total, first } = roundsOf(events, timeline?.review?.round, kind);
-  // Lanes: people in the timeline's order (writers and agents first, reviewers last), then anyone else; unknown last.
   const laneOf = event => event.lane ?? event.actor ?? "";
   const lanes = [...new Set([...(timeline.lanes || []), ...events.map(laneOf).filter(Boolean), ...events.map(laneOf).filter(login => !login)])];
   const x = login => PAD + lanes.indexOf(login) * GAP, width = PAD + PAD_END + (lanes.length - 1) * GAP;
   root.style.setProperty("--orbit-trajectory-graph", `${width}px`);
-  // Layout, newest first: a dashed rule names each round above its events once there is more than one.
   const items = [], y = new Map();
   let top = HEAD;
   for (let index = events.length - 1; index >= 0; index--) {
@@ -11141,7 +10499,6 @@ function renderTrajectory(parent, timeline, options = {}) {
     if (login) api?.renderPerson?.(head, login); else el(head, "span", "orbit-person orbit-trajectory-unknown", "?");
   }
   legend(heads, kind, events.some(event => event.computed));
-  // Faint lane lines span each person's first to last event; the history line joins consecutive events.
   const tint = (node, login) => { if (login) node.style.setProperty("--orbit-person-hue", String(hueOf(api, login))); else node.classList.add("is-unknown"); return node; };
   for (const login of lanes) {
     const marks = events.map((event, index) => laneOf(event) === login ? y.get(index) : null).filter(value => value !== null);
@@ -11167,7 +10524,6 @@ function renderTrajectory(parent, timeline, options = {}) {
     const event = events[item.index], row = el(body, "div", "orbit-trajectory-row");
     row.style.top = `${item.top}px`; row.style.height = `${ROW}px`;
     row.dataset.type = event.type;
-    // A computed row (written by nobody) names no one.
     if (event.computed) row.classList.add("is-computed");
     const who = el(row, "span", "orbit-trajectory-who");
     if (event.unsynced || event.computed) who.classList.add("is-empty");
@@ -11180,7 +10536,6 @@ function renderTrajectory(parent, timeline, options = {}) {
     const when = el(row, "time", "orbit-trajectory-when", relativeTime(event.at));
     when.title = exactTime(event.at);
     if (Number.isFinite(event.at) && event.at > 0) when.setAttribute("datetime", new Date(event.at).toISOString());
-    // Every row keeps the cue's slot so times line up; rows that act show it on hover or focus.
     const cue = el(row, "span", "orbit-trajectory-cue");
     cue.setAttribute("aria-hidden", "true");
     const node = nodes.get(item.index), active = on => node?.classList.toggle("is-active", on);
@@ -11189,7 +10544,7 @@ function renderTrajectory(parent, timeline, options = {}) {
     if (action) {
       row.classList.add("is-action"); row.tabIndex = 0; row.setAttribute("role", "button");
       setIcon(cue, icon);
-      el(row, "span", "orbit-trajectory-sr", ` · ${t(hint)}`);
+      el(row, "span", "orbit-trajectory-sr", ` \u00b7 ${t(hint)}`);
       let busy = false;
       row.addEventListener("click", async () => {
         if (busy) return;
@@ -11197,7 +10552,6 @@ function renderTrajectory(parent, timeline, options = {}) {
         try {
           const done = await action();
           if (done) {
-            // A short confirmation replaces the time for a moment; the exact time stays in its tooltip.
             when.textContent = t(done); row.classList.add("is-done");
             const timer = setTimeout(() => { when.textContent = relativeTime(event.at); row.classList.remove("is-done"); timers.delete(timer); }, 1600);
             timers.add(timer);
@@ -11210,7 +10564,6 @@ function renderTrajectory(parent, timeline, options = {}) {
     }
     rows.push(row);
   }
-  // Arrow keys move between rows that act; Enter or Space acts.
   body.addEventListener("keydown", event => {
     const current = rows.indexOf(event.target);
     if (current < 0) return;
@@ -11223,12 +10576,12 @@ function renderTrajectory(parent, timeline, options = {}) {
   return () => { for (const timer of timers) clearTimeout(timer); timers.clear(); root.remove(); };
 }
 
-// ----- Trajectory dialog: the page with its state and next steps, the graph, links to the page and the decision. -----
 class TrajectoryModal extends Modal {
   constructor(app, path) { super(app); this.path = path; this.serial = 0; this.closed = false; }
 
   onOpen() {
     this.closed = false;
+    ensureKitStyles(this.contentEl, "review");
     this.modalEl.classList.add("orbit-ui-modal", "mod-wide", "orbit-trajectory-modal");
     this.titleEl?.setText?.(t("Review trajectory"));
     this.modalEl.setAttribute("aria-label", t("Review trajectory"));
@@ -11237,7 +10590,7 @@ class TrajectoryModal extends Modal {
     this.status = el(this.contentEl, "div", "orbit-ui-banner orbit-trajectory-status");
     this.status.setAttribute("role", "status"); this.status.hidden = true;
     this.body = el(this.contentEl, "section", "orbit-trajectory-section");
-    el(this.body, "p", "orbit-trajectory-loading", t("Loading review history…"));
+    el(this.body, "p", "orbit-trajectory-loading", t("Loading review history\u2026"));
     const footer = el(this.contentEl, "footer", "orbit-ui-modal-footer orbit-trajectory-footer");
     const links = el(footer, "div", "orbit-review-steps");
     el(footer, "span", "orbit-ui-spacer");
@@ -11252,7 +10605,6 @@ class TrajectoryModal extends Modal {
       else if (typeof board?.openDecision === "function") await board.openDecision(id);
       else throw new Error("Enable Orbit Decisions to open this decision.");
     }); });
-    // Live: review steps, journal records (votes, comments) and front matter edits of this page refresh it.
     const schedule = () => { clearTimeout(this.timer); this.timer = setTimeout(() => { void this.load(); }, 350); };
     const workspace = this.app.workspace, cache = this.app.metadataCache;
     this.refs = [
@@ -11264,7 +10616,6 @@ class TrajectoryModal extends Modal {
     void this.load();
   }
 
-  // The journal records the trajectory reads: the review decision with its ballots, and the threads anchored in the page.
   journalKey() {
     const api = identity(this.app);
     try {
@@ -11299,7 +10650,6 @@ class TrajectoryModal extends Modal {
     try { row = reviews.get(this.path); timeline = await reviews.timeline(this.path); }
     catch (error) { if (!this.closed && serial === this.serial) this.report(message(error), "error"); return; }
     if (this.closed || serial !== this.serial) return;
-    // The page's own moves join its history.
     const moved = [...moveEvents(identity(this.app), [this.path]), ...lifecycleEvents(this.app, [this.path])];
     if (moved.length && Array.isArray(timeline?.events)) timeline = { ...timeline, events: insertEvents(timeline.events, moved) };
     const key = JSON.stringify([row, timeline, language()]);
@@ -11307,7 +10657,6 @@ class TrajectoryModal extends Modal {
     this.key = key; this.row = row;
     this.renderHero(row, timeline);
     this.openDecision.hidden = !row?.decisionId;
-    // Keep the reader's place: the dialog body scrolls while the graph is rebuilt in place.
     const scroller = this.contentEl, scroll = scroller.scrollTop;
     this.cleanup?.(); this.body.replaceChildren();
     this.cleanup = renderTrajectory(this.body, timeline, { app: this.app, close: () => this.close() });
@@ -11346,15 +10695,13 @@ class TrajectoryModal extends Modal {
 
 async function openTrajectory(app, path) {
   if (typeof path !== "string" || !path) throw new Error("This page is not available for review.");
-  const modal = new TrajectoryModal(app, followPath(identity(app), path)); // A stored path of a page that moved since.
+  const modal = new TrajectoryModal(app, followPath(identity(app), path));
   modal.open();
   return modal;
 }
 
-// ----- Decision history: one decision's journal history as a timeline for renderTrajectory. -----
 const DEFINITION_FIELDS = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
 const SETTING_FIELDS = Object.freeze(["priority", "taskId", "permission", "editors"]);
-// Values that an optional field reads as when an event never wrote it.
 const FIELD_DEFAULTS = Object.freeze({ priority: "none", permission: "team", editors: [], taskId: "", links: [], rationale: "", outcome: "" });
 function stable(value) {
   if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
@@ -11362,8 +10709,6 @@ function stable(value) {
   return JSON.stringify(value ?? null);
 }
 const atOf = value => Date.parse(value || "") || 0;
-// A record's events in causal order (an event after its parents; equal depths by time), so events written in the same
-// millisecond keep their order.
 function inOrder(history) {
   const events = [...(history || [])], byId = new Map(events.map(event => [event.id, event])), depth = new Map();
   const depthOf = event => {
@@ -11377,17 +10722,6 @@ function inOrder(history) {
 }
 const optionLabel = (definition, choice) => choice === "other" ? t("Other") : definition?.options?.find(item => item.id === choice)?.label || t("Unavailable option");
 
-// { kind: "decision", id, title, decision, events, lanes, notes, state, status }. Events, oldest first: created {open},
-// started, ended {result: "outcome" | "counts", label | counts, text}, outcome (an outcome recorded or changed after
-// closing), reopened, definition {changes: [{field, from, to}]} (format 2 edits), context {text}, settings {changes},
-// links {changes}, ballot {change: cast | changed | withdrawn, choices, labels}, comment {id, text, reply, resolved},
-// tiebreak {choice, label} (the tie-breaker's record) and archived; each with `at` (ms) and `actor`. Computed steps
-// (`computed`, no actor, on the lane of the event before them) come from the vote's computed state (`state`, core
-// decisionState), which nothing writes: extended {until, reason: "empty" | "quorum", steps: [{at, until}]} for the
-// deadline steps nobody or too few had answered by (consecutive steps for the same reason fold into one row at the
-// first, `until` the last step's), and deadline {label | counts | tied, waiting, empty, name} where a vote still open
-// at its effective deadline ended. `status` is the dialog's chip (decisionStatus). Lanes: the owner first, then voters
-// and commenters as they appear. A packed decision is loaded first. Labels follow the definition each event saw.
 async function decisionTimeline(api, id) {
   if (typeof api?.get !== "function") throw new Error("Update and enable Orbit Identity first.");
   const notes = [];
@@ -11396,7 +10730,6 @@ async function decisionTimeline(api, id) {
   const decision = api.get("decision", id);
   if (!decision) throw new Error("Decision unavailable.");
   const ballots = decisionRecords(api, "ballot", id);
-  // A ballot as its events left it at a time; for the final counts of a multiple-choice vote.
   const ballotAt = (record, at) => {
     let state = null;
     for (const event of inOrder(record.history)) { if (atOf(event.at) > at) break; state = { ...(state || {}), ...(event.patch || {}) }; }
@@ -11416,8 +10749,6 @@ async function decisionTimeline(api, id) {
   const events = [], snapshots = [];
   let values = null;
   for (const event of inOrder(decision.history)) {
-    // An admin's step on another member's decision: written in the owner's name with an admin receipt (`by`, from the
-    // journal) or, from 0.0.9 only, as a marked event. Its row names the admin.
     const patch = event.patch || {}, at = atOf(event.at), actor = event.by || event.actor || "", admin = Boolean(event.by) || event.admin === true;
     const first = events.length;
     if (!values) {
@@ -11433,7 +10764,6 @@ async function decisionTimeline(api, id) {
       if (values.status === "open") events.push({ type: before.status === "closed" ? "reopened" : "started", at, actor });
       else if (closing) events.push({ type: "ended", at, actor, ...resultOf(values, at) });
     } else if (recorded) events.push({ type: "outcome", at, actor, ...resultOf(values, at) });
-    // A rationale written with the closing step explains the outcome; any other is the vote's context.
     if (changed("rationale")) {
       if ((closing || recorded) && values.rationale) events.at(-1).text = shortText(values.rationale, 60);
       else if (!closing && !recorded) events.push({ type: "context", at, actor, text: shortText(values.rationale, 80) || t("Cleared") });
@@ -11469,21 +10799,15 @@ async function decisionTimeline(api, id) {
       text: String(record.values.text || "").replace(/\s+/g, " ").trim().slice(0, 160), resolved: Boolean(root.values.resolved) });
   }
   if (decision.archived) events.push({ type: "archived", at: atOf(decision.archived.at), actor: decision.archived.actor || "" });
-  // Linked pages that moved after the decision was created (decision format 2 links).
   const pages = (Array.isArray(decision.values?.links) ? decision.values.links : []).filter(link => link?.kind === "page").map(link => followPath(api, link.target));
   events.push(...moveEvents(api, pages, { since: atOf(inOrder(decision.history)[0]?.at), linked: true }));
-  // The tie-breaker's record that counts for this round (decision format 2), in the tie-breaker's lane.
   const tiebreak = decision.tiebreak;
   if (tiebreak?.choice) events.push({ type: "tiebreak", at: atOf(tiebreak.at), actor: tiebreak.actor || "", choice: tiebreak.choice, label: optionLabel(definitionAt(atOf(tiebreak.at)), tiebreak.choice) });
-  // The computed vote: under decision format 2 each deadline step that nobody or too few had answered by moves the
-  // deadline 3 days (its reason as voteDeadline gives it at that step), and a vote still open at its effective deadline
-  // ends there. A conflicted record has no computed result.
   let team = null, state = null;
   try { team = typeof api.team === "function" ? api.team() || null : null; } catch { team = null; }
   try { state = Array.isArray(decision.values?.options) ? decisionState(decision, ballots, { team }) : null; } catch { state = null; }
   if (state && !state.conflicted) {
     const current = decision.values, first = Date.parse(current.closesAt || ""), step = EXTENSION_DAYS * 86400000;
-    // At most MAX_EXTENSIONS steps; each is decided once its deadline's grace period passed, so its reason is read then.
     for (let index = 0; index < Math.min(state.extensions, MAX_EXTENSIONS) && Number.isFinite(first); index++) {
       const at = first + index * step, until = new Date(at + step).toISOString();
       events.push({ type: "extended", computed: true, at, actor: "", until, steps: [{ at, until }],
@@ -11496,27 +10820,22 @@ async function decisionTimeline(api, id) {
         end.counts = order.map(choice => ({ label: optionLabel(current, choice), count: state.tally?.counts?.[choice] || 0 })).sort((a, b) => b.count - a.count);
       } else if (state.decidedBy === "votes" && state.outcome) end.label = optionLabel(current, state.outcome);
       else if (result.tied?.length) Object.assign(end, { tied: true, name: memberName(api, team?.tieBreaker || current.owner) });
-      // Decision format 2: "Other" leads a single-choice vote, so its owner decides the result.
       else if (result.other) end.other = true;
       events.push(end);
     }
   }
   events.sort((a, b) => a.at - b.at);
-  // Consecutive steps for the same reason (no other row between them) fold into one row at the first step.
   for (let index = events.length - 1; index > 0; index--) {
     const before = events[index - 1], event = events[index];
     if (event.type !== "extended" || before.type !== "extended" || before.reason !== event.reason) continue;
     before.steps.push(...event.steps); before.until = event.until; events.splice(index, 1);
   }
-  // A computed step stays on the lane of the event before it, so it adds no lane of its own.
   events.forEach((event, index) => { if (event.computed) event.lane = index ? events[index - 1].lane ?? events[index - 1].actor ?? "" : decision.values?.owner || ""; });
   const lanes = [...new Set([decision.values?.owner, ...events.map(event => event.actor)].filter(Boolean))];
   return { kind: "decision", id, title: decision.values?.title || "", decision, events, lanes, notes, state,
     status: decisionStatus(decision, state, team, login => memberName(api, login)) };
 }
 
-// A decision tied to a page (a review decision's page, or a document-bound decision's last page) adds that page's
-// deletions and restores to its history; while the page stays deleted the decision reads as archived by derivation.
 function withPageEvents(app, timeline) {
   const decision = timeline?.decision;
   if (!decision || !documentLifecycle(app)) return timeline;
@@ -11529,17 +10848,12 @@ function withPageEvents(app, timeline) {
     status: { label: t("Document deleted"), tone: "gray" } };
 }
 
-// The decision dialog's status chip, translated, from the computed vote (core decisionState): Archived, Conflict, Draft,
-// Voting (投票中), Counting (计票中: decision format 2, the grace period after the deadline), Tied, waiting for the
-// tie-breaker (平票，等待 {name} 拍板), Other leads, waiting for the owner (format 2) or Closed (已结束: ended at its
-// effective deadline or by its owner). Without a computed state (a malformed record) the stored status decides.
 function decisionStatus(decision, state = null, team = null, name = login => `@${login}`) {
   const values = decision?.values || {};
   if (decision?.archived) return { label: t("Archived"), tone: "gray" };
   if (state?.conflicted || Object.keys(decision?.conflicts || {}).length) return { label: t("Conflict"), tone: "red" };
   const phase = state?.phase || (values.status === "open" ? "voting" : values.status);
   if (phase === "draft") return { label: t("Draft"), tone: "gray" };
-  // Decision format 2: the deadline passed and its grace period runs; no ballot is taken until the vote settles.
   if (phase === "voting" && state?.counting) return { label: t("Counting"), tone: "orange" };
   if (phase === "voting") return { label: t("Voting"), tone: "accent" };
   if (state?.waiting === "owner" && state.result?.other) return { label: t("Other leads, waiting for the owner"), tone: "orange" };
@@ -11547,13 +10861,12 @@ function decisionStatus(decision, state = null, team = null, name = login => `@$
   return { label: t("Closed"), tone: "green" };
 }
 
-// ----- Decision history dialog: the question with its status, result and owner, the graph, links to the decision. -----
 class DecisionHistoryModal extends Modal {
-  // fromDialog: opened from the decision's own dialog, which stays open underneath (no second copy of it).
   constructor(app, id, { fromDialog = false } = {}) { super(app); this.id = id; this.fromDialog = fromDialog; this.serial = 0; this.closed = false; }
 
   onOpen() {
     this.closed = false;
+    ensureKitStyles(this.contentEl, "review");
     this.modalEl.classList.add("orbit-ui-modal", "mod-wide", "orbit-trajectory-modal", "orbit-decision-history-modal");
     this.titleEl?.setText?.(t("Change history"));
     this.modalEl.setAttribute("aria-label", t("Change history"));
@@ -11562,7 +10875,7 @@ class DecisionHistoryModal extends Modal {
     this.status = el(this.contentEl, "div", "orbit-ui-banner orbit-trajectory-status");
     this.status.setAttribute("role", "status"); this.status.hidden = true;
     this.body = el(this.contentEl, "section", "orbit-trajectory-section");
-    el(this.body, "p", "orbit-trajectory-loading", t("Loading history…"));
+    el(this.body, "p", "orbit-trajectory-loading", t("Loading history\u2026"));
     const footer = el(this.contentEl, "footer", "orbit-ui-modal-footer orbit-trajectory-footer");
     const links = el(footer, "div", "orbit-review-steps");
     el(footer, "span", "orbit-ui-spacer");
@@ -11572,7 +10885,6 @@ class DecisionHistoryModal extends Modal {
     this.openDecision = kitButton(links, "Open decision", "vote", ["quiet"]);
     this.openDecision.hidden = this.fromDialog;
     this.openDecision.addEventListener("click", () => { void this.attempt(() => this.showDecision()); });
-    // Live: new ballots, comments and steps refresh it in place.
     const schedule = () => { clearTimeout(this.timer); this.timer = setTimeout(() => { void this.load(); }, 350); };
     const workspace = this.app.workspace;
     this.refs = [["orbit-collab:changed", journalWatch(this.app, () => this.journalKey(), schedule)], ["orbit-language:changed", schedule], ["orbit-moves:changed", schedule]]
@@ -11581,8 +10893,6 @@ class DecisionHistoryModal extends Modal {
     void this.load();
   }
 
-  // The journal records the history reads: the decision (with its tie-break and archive state), its ballots and comments,
-  // and the team settings that decide its computed vote.
   journalKey() {
     const api = identity(this.app);
     try {
@@ -11603,7 +10913,6 @@ class DecisionHistoryModal extends Modal {
     await this.app.workspace.getLeaf(false).openFile(file, this.found.line > 0 ? { eState: { line: this.found.line } } : {});
   }
   async showDecision() {
-    // From the decision's dialog, closing returns to it.
     if (this.fromDialog) { this.close(); return; }
     const decisions = this.decisions(), board = this.app.plugins?.plugins?.["orbit-board"];
     if (typeof decisions?.openDecision === "function") { this.close(); await decisions.openDecision(this.id); return; }
@@ -11628,7 +10937,6 @@ class DecisionHistoryModal extends Modal {
     catch (error) { if (!this.closed && serial === this.serial) { this.report(message(error), "error"); this.body.replaceChildren(); } return; }
     if (this.closed || serial !== this.serial) return;
     timeline = withPageEvents(this.app, timeline);
-    // The computed vote changes at its effective deadline without any write: load again then.
     clearTimeout(this.deadlineTimer);
     const due = timeline.state?.phase === "voting" ? Date.parse(timeline.state.deadline || "") + (timeline.state.counting ? VOTE_GRACE_MS : 0) - Date.now() : NaN;
     if (due > 0) this.deadlineTimer = setTimeout(() => { void this.load(); }, Math.min(due + 50, 2147483647));
@@ -11636,7 +10944,6 @@ class DecisionHistoryModal extends Modal {
     if (key === this.key) return;
     this.key = key;
     this.renderHero(timeline);
-    // Keep the reader's place: the dialog body scrolls while the graph is rebuilt in place.
     const scroller = this.contentEl, scroll = scroller.scrollTop;
     this.cleanup?.(); this.body.replaceChildren();
     this.cleanup = renderTrajectory(this.body, timeline, { app: this.app, close: () => this.close() });
@@ -11653,7 +10960,6 @@ class DecisionHistoryModal extends Modal {
     question.addEventListener("click", () => { void this.attempt(() => this.showDecision()); });
     const meta = el(this.hero, "div", "orbit-ui-meta orbit-trajectory-meta"), status = timeline.status || decisionStatus(decision);
     toneChip(meta, status.label, status.tone);
-    // The result: the owner's outcome, or the computed one of a vote that ended at its deadline.
     const outcome = timeline.state ? timeline.state.outcome : values.status === "closed" ? values.outcome : "";
     if (outcome) toneChip(meta, t("Outcome: {label}", { label: shortText(optionLabel(values, outcome), 30) }), "green");
     if (values.owner) {
@@ -11661,7 +10967,6 @@ class DecisionHistoryModal extends Modal {
       el(group, "span", "orbit-review-people-label", t("Owner"));
       api?.renderPerson?.(group, values.owner);
     }
-    // The last recorded change (computed steps are nobody's).
     const last = timeline.events.findLast(event => !event.computed)?.at;
     if (last) { const time = el(meta, "time", "", relativeTime(last)); time.title = exactTime(last); }
   }
@@ -11676,8 +10981,6 @@ class DecisionHistoryModal extends Modal {
   }
 }
 
-// Opens a decision's change history and resolves with the dialog. A review decision's history is its page's review
-// trajectory (openTrajectory); callers choose.
 async function openDecisionHistory(app, id, options = {}) {
   if (typeof id !== "string" || !id) throw new Error("Decision unavailable.");
   const modal = new DecisionHistoryModal(app, id, options);
@@ -12201,7 +11504,7 @@ function decisionBlocks(text) {
   const found = [];
   for (const block of fencedBlocks(text)) {
     if (!isDecisionFence(block.info)) continue;
-    try { const id = JSON.parse(block.body.trim())?.id; if (typeof id === "string" && DECISION_UUID.test(id)) found.push({ line: block.line, id: id.toLowerCase() }); } catch { /* Not a reference. */ }
+    try { const id = JSON.parse(block.body.trim())?.id; if (typeof id === "string" && DECISION_UUID.test(id)) found.push({ line: block.line, id: id.toLowerCase() }); } catch {}
   }
   return found;
 }
@@ -12229,8 +11532,6 @@ module.exports = {
 "orbit-board/src/task-modals.js": (module, exports) => {
 "use strict";
 
-// Task editor and detail dialogs on the kit skeleton: a compact create/edit form (also the "Convert to task" dialog for
-// mentions and requests) and a Linear-style two-column details view.
 const { Component, Notice } = require("obsidian");
 const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 const { canEdit, PERMISSIONS } = __orbitUse("orbit-collab-core/permissions.js");
@@ -12261,42 +11562,30 @@ const { deletedDocument } = __orbitUse("orbit-core/collab/notification-links.js"
 const { coldRecord, retryCold, linkedDecisions, decisionState } = __orbitUse("orbit-board/src/decisions-panel.js");
 const { renderActivity } = __orbitUse("orbit-board/src/task-activity.js");
 
-// Data-format default from Identity's member folders; shown only as the save destination hint.
-const MEMBER_ROOT = "团队/成员与分工";   // Identity's default member root (its setting memberRoot)
-// Pickers list "no priority" first, then the most urgent.
+const MEMBER_ROOT = "\u56e2\u961f/\u6210\u5458\u4e0e\u5206\u5de5";
 const PRIORITY_ORDER = ["none", "urgent", "high", "medium", "low"];
-// Fields a conversion (workspace.promote) may set; relations, permissions, related documents and rank start empty.
 const CONVERT_FIELDS = new Set(["title", "description", "status", "assignee", "priority", "due", "labels", "project", "cycle"]);
-// Inline todo lines keep their original Markdown: title, completion and people only.
 const INLINE_FIELDS = new Set(["title", "status", "assignee"]);
 const MAX_LINKS = 20;
-const PROJECT_ROOT = "项目";   // the default of Board's setting projectRoot
+const PROJECT_ROOT = "\u9879\u76ee";
 let panelSerial = 0;
 
-// New tasks are due one week from today unless the caller sets a date.
 function inWeek() { const date = new Date(); date.setDate(date.getDate() + 7); return localDay(date); }
 
-// Task titles are Markdown; plain-text messages show them without emphasis markers or link syntax.
 const plainTitle = task => taskTitle(task).replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (match, target, alias) => alias || target)
   .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|~~|==|`/g, "").trim();
 
-// Status choices: the six workflow statuses and Archived. Archived is stored as `archived: true` beside the status, so
-// installed builds keep reading it; choosing another status clears it. Inline todo lines only toggle todo and done.
 function statusChoices({ inline = false, archivable = true, current = "" } = {}) {
   const ids = inline ? ["todo", "done"] : [...STATUSES, ...(archivable ? ["archived"] : [])];
   if (current && !ids.includes(current)) ids.push(current);
   return ids.map(id => [id, titleCase(id)]);
 }
-// Tasks that pickers offer: never mentions or requests.
 const realTasks = snapshot => snapshot.tasks.filter(task => !MENTION_KINDS.includes(task.nativeKind));
-// Labels and projects already in use, so pickers suggest them; projects also list the subfolders of the project root
-// (Board's setting projectRoot, 项目 by default).
 function usedLabels(snapshot) { return [...new Set(snapshot.tasks.filter(task => !conflicted(task)).flatMap(task => task.values.labels || []))].sort(); }
 function usedProjects(plugin, snapshot) {
   const folders = (plugin.app.vault?.getAbstractFileByPath?.(plugin.prefs?.projectRoot || PROJECT_ROOT)?.children || []).filter(child => Array.isArray(child.children)).map(child => child.name);
   return [...new Set([...snapshot.tasks.filter(task => !conflicted(task)).map(task => task.values.project), ...folders].filter(Boolean))].sort(collator().compare);
 }
-// A field whose control is not one form element (chips, pickers): a muted label above it, named for assistive technology.
 function kitBlock(parent, label, build, { wide = false, className = "", field = "" } = {}) {
   const wrap = element(parent, "div", `orbit-ui-field${wide ? " is-wide" : ""}${className ? ` ${className}` : ""}`);
   if (field) wrap.dataset.field = field;
@@ -12306,26 +11595,21 @@ function kitBlock(parent, label, build, { wide = false, className = "", field = 
   build(wrap);
   return wrap;
 }
-// Opens a note in a new tab, so a dialog and its unsaved inputs stay.
 async function openNoteTab(plugin, path) {
   const file = plugin.app.vault.getAbstractFileByPath(path);
   if (!file || typeof file.extension !== "string") throw new Error("The linked Markdown note does not exist. No file was created.");
   await plugin.app.workspace.getLeaf("tab").openFile(file, { active: false });
 }
-// A task as one picker row or relation row: status chip, plain title and where it lives.
 function taskRow(record, id) {
   if (!record) return { id, title: t("Unavailable task"), chip: { text: t("Unavailable"), tone: "gray" } };
   return { ...taskItem(record), chip: statusChip(record) };
 }
-// A related task as a list row (prerequisites, blocking): a status icon, title, where it lives, status chip and people.
 function taskListRow(record, id, open) {
   const row = taskRow(record, id);
   return { id, icon: "circle-dot", title: row.title, meta: row.meta, chip: row.chip, people: record ? assigneesOf(record) : [], status: record?.values.status || "",
     unavailable: !record, onOpen: open, hint: open ? t("Open details") : "" };
 }
 
-// A related document as a list row: file icon, name, its folder as the meta line; the name opens it. A deleted page
-// (Identity's document lifecycle) keeps its row, muted with a Deleted chip and nothing to open, so the link is not broken.
 function documentRow(path, open, gone = null) {
   const folder = String(path).split("/").slice(0, -1).join("/");
   if (gone) return { id: path, icon: "file-x", title: noteName(path), meta: folder ? friendly(folder) : "", chip: { text: t("Deleted"), tone: "gray" }, unavailable: true,
@@ -12333,15 +11617,12 @@ function documentRow(path, open, gone = null) {
   return { id: path, icon: "file-text", title: noteName(path), meta: folder ? friendly(folder) : "", hint: friendly(String(path).replace(/\.md$/i, "")), onOpen: open, openLabel: "Open linked note" };
 }
 
-// Long Markdown clamps with a soft fade; the toggle appears only when the rendered height overflows. `state.expanded`
-// keeps the reader's choice across re-renders.
 function clampMarkdown(app, parent, text, sourcePath, owner, state, className) {
   const clamp = element(parent, "div", `orbit-ui-markdown orbit-ui-clamp ${className}`);
   const body = renderMarkdown(app, clamp, text, sourcePath, owner);
   const more = kit.el(parent, "button", "orbit-ui-more", t("Show more"));
   more.type = "button";
   more.hidden = true;
-  // Compare with the clamp height itself: nested Markdown margins overflow a few pixels even in short text.
   const measure = () => {
     clamp.classList.remove("is-expanded");
     const limit = parseFloat(clamp.ownerDocument.defaultView?.getComputedStyle?.(clamp).maxHeight) || clamp.clientHeight || 0;
@@ -12360,7 +11641,6 @@ function clampMarkdown(app, parent, text, sourcePath, owner, state, className) {
   return clamp;
 }
 
-// Avatar plus display name: the kit's quiet button when it opens a picker, else plain text.
 function personChip(plugin, parent, login, onClick) {
   const name = login ? plugin.snapshot().members.find(member => member.id === login)?.values.label || login : t("Unassigned");
   const node = onClick ? kit.button(parent, { label: name, variant: "quiet", onClick }) : kit.el(parent, "span", "orbit-board-person-chip");
@@ -12371,10 +11651,6 @@ function personChip(plugin, parent, login, onClick) {
   return node;
 }
 
-// options.convert: a mention or request to convert ("Convert to task" mode; options.done receives the created task or null).
-// Every field is the control its function needs: Live Preview description, status with Archived, member picker, date
-// picker, related documents as chips, label chips, a project combobox, a recurrence control, single task and decision
-// pickers and a prerequisites module. A field the task's storage cannot hold is not shown at all.
 class TaskEditorModal extends BoardModal {
   constructor(plugin, record = null, defaults = {}, options = {}) {
     super(plugin);
@@ -12393,16 +11669,10 @@ class TaskEditorModal extends BoardModal {
     this.watch(() => this.updateLive());
   }
 
-  // Which fields this task's storage holds: a conversion sets only CONVERT_FIELDS, an inline todo line only
-  // INLINE_FIELDS; member task notes and new tasks link several documents, journal tasks one, other sources none.
   supports(field) {
     if (this.candidate) return CONVERT_FIELDS.has(field);
     if (this.inline) return INLINE_FIELDS.has(field);
-    // Related documents: a list in member task notes and new tasks; one note in journal tasks and older task notes; none
-    // for document tasks, whose document is the task.
     if (field === "links") return !this.record || !this.record.source || (this.record.source.managed && !this.record.source.documentTask);
-    // Subtasks are chosen when a task is created (its details adopt more later); related tasks live in member task
-    // blocks and front-matter tasks.
     if (field === "children") return !this.record;
     if (field === "related") return !this.record || holdsRelated(this.record);
     return true;
@@ -12418,7 +11688,6 @@ class TaskEditorModal extends BoardModal {
     this.contentEl.classList.add("orbit-board-task-editor");
     const snapshot = this.plugin.snapshot();
     this.base = copy(record?.values || {});
-    // A new task starts due one week out; a reminder stays next to the field until the person changes or confirms it.
     this.dueSuggested = !record && !Object.hasOwn(this.defaults, "due");
     const initial = { ...copy(DEFAULT_TASK), ...(record ? this.base : { assignee: snapshot.actor || "", rank: firstRank(snapshot.tasks), ...(this.dueSuggested ? { due: inWeek() } : {}), ...this.defaults }) };
     const parentTask = !record && this.defaults.parentId ? snapshot.tasks.find(task => task.id === this.defaults.parentId) : null;
@@ -12429,16 +11698,12 @@ class TaskEditorModal extends BoardModal {
     this.fields = {};
     this.wraps = {};
     this.resolutions = {};
-    // Values held outside a visible control: status and Archived share one control; rank, the journal note and the
-    // related documents have no field of their own.
     this.statusValue = initial.status || "todo";
     this.archivedValue = Boolean(initial.archived);
     this.rankValue = initial.rank;
     this.links = record ? documentLinks(record) : [];
-    // Related tasks this task stores, and those stored on the other task (shown, removed from that task's details).
     this.related = [...(record?.values.related || [])]; this.initialRelated = [...this.related];
     this.incoming = record ? relatedTasks(snapshot, record).filter(id => !this.related.includes(id)) : [];
-    // Subtasks of a new task: existing tasks to adopt ({ id }) and new titles ({ title }).
     this.children = [];
     this.initialLinks = [...this.links];
     this.blockedBy = [...(initial.blockedBy || [])];
@@ -12459,7 +11724,6 @@ class TaskEditorModal extends BoardModal {
     if (convert) { this.quote = element(this.contentEl, "section", "orbit-board-convert-quote"); this.renderQuote(); }
     const form = this.form = element(this.contentEl, "form", "orbit-board-form");
     const editable = this.editable = snapshot.canWrite && (!record || canWriteTask(record, snapshot.actor, true));
-    // Title and description read like the top of a document; the property grid follows.
     const main = element(form, "div", "orbit-board-editor-main");
     const titleWrap = element(main, "label", "orbit-board-editor-title");
     titleWrap.dataset.field = "title";
@@ -12472,14 +11736,12 @@ class TaskEditorModal extends BoardModal {
       const wrap = this.wraps.description = element(main, "div", "orbit-board-editor-description");
       wrap.dataset.field = "description";
       element(wrap, "span", "orbit-board-sr-only", "Description");
-      // Live Preview while typing (Markdown, LaTeX and embeds render in place); Mod+Enter saves, Escape closes.
-      const editor = createLiveEditor(this.app, wrap, { owner: this.editorOwner, value: initial.description || "", placeholder: t("Add a description… Markdown and LaTeX are supported."),
+      const editor = createLiveEditor(this.app, wrap, { owner: this.editorOwner, value: initial.description || "", placeholder: t("Add a description\u2026 Markdown and LaTeX are supported."),
         sourcePath: () => record?.source?.path || this.candidate?.source?.path || "", className: "orbit-board-description-editor", maxHeight: "360px", minHeight: "5.5em",
         onChange: () => this.touch("description"), onSubmit: () => this.primary?.click(), onEscape: () => this.close() });
       this.field("description", () => editor.getValue(), value => editor.setValue(value ?? ""), editor.el);
       this.descriptionEditor = editor;
     } else this.field("description", () => initial.description || "", () => {});
-    // Core properties: status, assignees, priority, due date and related documents.
     let grid = element(form, "div", "orbit-ui-form-grid orbit-board-editor-grid");
     const status = this.statusControl = kitField(grid, "Status", wrap => select(wrap, statusChoices({ inline: this.inline, archivable: !convert && !this.inline }), this.archivedValue ? "archived" : this.statusValue), { field: "status" });
     status.classList.add("dropdown");
@@ -12487,7 +11749,6 @@ class TaskEditorModal extends BoardModal {
       if (status.value === "archived") { this.archivedValue = true; this.touch("archived"); }
       else { this.archivedValue = false; this.statusValue = status.value; this.touch("status"); this.touch("archived"); }
       this.updateDestination();
-      // Re-render the due date: a done or canceled task is never shown as overdue.
       if (this.dueField) this.dueField.value = this.dueField.value;
     });
     this.wraps.status = status.parentNode;
@@ -12523,7 +11784,6 @@ class TaskEditorModal extends BoardModal {
     } else this.field("priority", () => initial.priority || "none", () => {});
     if (this.supports("due")) {
       kitBlock(grid, "Due date", wrap => {
-        // Commits only on an explicit choice in the picker; its `value` reads like the other controls.
         this.dueField = dateField(wrap, { value: initial.due, label: t("Due date"), placeholder: t("Set due date"), onChange: () => { this.confirmDue(); this.touch("due"); },
           overdue: date => date < localDay() && !["done", "canceled"].includes(this.statusValue) });
       }, { field: "due" });
@@ -12534,12 +11794,9 @@ class TaskEditorModal extends BoardModal {
         const hint = this.dueHint = element(due.parentNode, "span", "orbit-board-due-hint");
         element(hint, "span", "orbit-ui-dot");
         element(hint, "span", "", "Due in one week by default; change it if needed.");
-        // Opening the picker confirms the default as much as changing it does.
         due.addEventListener("click", () => this.confirmDue());
       }
     } else this.field("due", () => initial.due || "", () => {});
-    // Related documents: chips that open the note (in a new tab, so this dialog stays) and × to remove; "Link document"
-    // adds several at once. A journal task holds one document.
     this.singleDoc = Boolean(record && !record.source?.personal);
     if (this.supports("links")) {
       this.wraps.links = kitBlock(grid, "Related documents", wrap => { this.docsBox = element(wrap, "div", "orbit-board-editor-docs"); }, { wide: true, field: "links" });
@@ -12547,7 +11804,6 @@ class TaskEditorModal extends BoardModal {
     }
     this.field("note", () => this.singleDoc && this.supports("links") ? this.links[0] || "" : initial.note || "", value => { if (this.singleDoc) { this.links = value ? [value] : []; this.renderDocs(); } });
     this.destination = element(form, "p", "orbit-board-destination");
-    // Relations: parent, subtasks, related tasks and prerequisites, in their own section (关系).
     const relations = element(form, "section", "orbit-ui-section orbit-board-relations");
     relations.dataset.field = "relations";
     element(element(relations, "div", "orbit-ui-section-header"), "span", "orbit-ui-section-title", "Relations");
@@ -12566,7 +11822,6 @@ class TaskEditorModal extends BoardModal {
     }
     this.field("blockedBy", () => [...this.blockedBy], value => { this.blockedBy = [...(value || [])]; this.renderBlocked(); });
     relations.hidden = !relationGrid.children.length;
-    // Rarely used fields stay behind one disclosure; its summary names the ones already filled and builds controls lazily.
     const more = element(form, "details", "orbit-ui-section orbit-board-more");
     more.dataset.field = "more";
     const moreSummary = element(more, "summary", "orbit-ui-section-header");
@@ -12605,7 +11860,7 @@ class TaskEditorModal extends BoardModal {
       moreBuilt = true;
       if (this.supports("labels")) {
         kitBlock(grid, "Labels", wrap => {
-          const labels = tokenField(wrap, { value: moreValues.labels, suggestions: () => usedLabels(this.plugin.snapshot()), placeholder: t("Add a label…"), label: t("Labels"),
+          const labels = tokenField(wrap, { value: moreValues.labels, suggestions: () => usedLabels(this.plugin.snapshot()), placeholder: t("Add a label\u2026"), label: t("Labels"),
             onChange: () => this.touch("labels") });
           if (this.locked && "disabled" in labels) labels.disabled = true;
           this.field("labels", () => labels.value, value => { moreValues.labels = [...(value || [])]; labels.value = value || []; }, labels);
@@ -12614,7 +11869,7 @@ class TaskEditorModal extends BoardModal {
       if (this.supports("project")) {
         kitBlock(grid, "Project", wrap => {
           const project = comboField(wrap, { value: moreValues.project, options: () => usedProjects(this.plugin, this.plugin.snapshot()), placeholder: t("Choose a project"), label: t("Project"),
-            createLabel: "New project “{name}”", onChange: () => this.touch("project") });
+            createLabel: "New project \u201c{name}\u201d", onChange: () => this.touch("project") });
           if (this.locked && "disabled" in project) project.disabled = true;
           this.field("project", () => project.value, value => { moreValues.project = value ?? ""; project.value = value ?? ""; }, project);
         }, { field: "project" });
@@ -12652,8 +11907,8 @@ class TaskEditorModal extends BoardModal {
       for (const field of conflictKeys.filter(key => TASK_FIELDS.includes(key))) {
         const candidates = this.conflictBase[field];
         const pick = kitField(choices, fieldLabel(field), wrap => select(wrap, [
-          ["", "Choose a resolution…"],
-          ...candidates.map((candidate, index) => [String(index), `@${candidate.actor} · ${short(fieldValue(field, candidate.value, snapshot), 80)}`]),
+          ["", "Choose a resolution\u2026"],
+          ...candidates.map((candidate, index) => [String(index), `@${candidate.actor} \u00b7 ${short(fieldValue(field, candidate.value, snapshot), 80)}`]),
           ["edited", "Use my edited value above"],
         ], ""), { field: `resolve-${field}` });
         pick.required = true;
@@ -12676,18 +11931,14 @@ class TaskEditorModal extends BoardModal {
     title.focus();
   }
 
-  // One entry per task field: read and write the control's value, so drafts, conflicts and reloads treat every
-  // control alike whatever it looks like.
   field(name, get, set, el = null) { this.fields[name] = { get, set, el }; }
   rawField(field) { return this.fields[field]?.get(); }
   setField(field, value) { this.fields[field]?.set(value); }
-  // An edit of a conflicting field marks its resolution as "use my edited value".
   touch(field) {
     if (this.resolving) return;
     const pick = this.resolutions?.[field];
     if (pick && pick.value !== "") pick.value = "edited";
   }
-  // Read-only: every control is disabled and the pickers show plain values.
   lock() {
     for (const { el } of Object.values(this.fields)) if (el && "disabled" in el) el.disabled = true;
     this.locked = true;
@@ -12699,7 +11950,6 @@ class TaskEditorModal extends BoardModal {
     if (!box) return;
     box.replaceChildren();
     const single = this.singleDoc, max = single ? 1 : MAX_LINKS;
-    // The same list rows as the details, sortable by drag when the task keeps a list; the order saves with the task.
     sortableList(this.plugin, box, { rows: this.links.map(path => documentRow(path, () => openNoteTab(this.plugin, path), deletedDocument(this.app, path))), focusKey: "editor-doc", removeLabel: "Unlink document",
       run: (label, action, control) => this.attempt(label, action, control),
       onMove: this.locked || single ? null : order => { this.links = order; this.touch("note"); this.renderDocs(); },
@@ -12731,15 +11981,11 @@ class TaskEditorModal extends BoardModal {
     }, { icon: value ? "" : "plus", mods: ["quiet", "small"] });
   }
 
-  // The task as the dialog would save it, for the relation checks: its parent, prerequisites, related tasks and the
-  // subtasks it would adopt.
   draftRelations() {
     const values = { parentId: this.parentValue ?? this.base.parentId ?? "", blockedBy: [...(this.blockedBy || [])], related: [...(this.related || [])] };
     return draftTasks(this.plugin.snapshot().tasks, { id: this.id, values }, (this.children || []).filter(child => child.id).map(child => child.id));
   }
 
-  // A picker's `describe`: a task it cannot take is listed, disabled, with the reason. `ends(task)` gives the edge's
-  // [from, to] for that task.
   reasons(kind, ends) {
     const snapshot = this.plugin.snapshot(), tasks = this.draftRelations();
     return task => {
@@ -12748,8 +11994,6 @@ class TaskEditorModal extends BoardModal {
     };
   }
 
-  // Subtasks of a new task: existing tasks it adopts and new titles, each a row with ×; a picker adds several existing
-  // tasks, the field below adds a new title with Enter.
   renderChildren() {
     const box = this.childrenBox;
     if (!box) return;
@@ -12769,8 +12013,6 @@ class TaskEditorModal extends BoardModal {
       this.childrenBox.querySelector?.(".orbit-board-new-child input")?.focus?.();
     };
     title.addEventListener("keydown", event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); event.stopPropagation(); add(); } });
-    // Add sits in the title field's row; every relation control is the same quiet small button with its icon, starting
-    // at the field's left edge (40-dialogs.css).
     kitButton(line, "Add", add, { icon: "plus", mods: ["quiet", "small"] });
     kitButton(box, "Choose subtasks", () => {
       const chosen = this.children.filter(child => child.id).map(child => child.id);
@@ -12780,8 +12022,6 @@ class TaskEditorModal extends BoardModal {
     }, { icon: "plus", mods: ["quiet", "small"] }).dataset.focusKey = "editor-children-add";
   }
 
-  // Related tasks: the ones this task stores (removable here) and the ones stored on the other task (removed from that
-  // task's details).
   renderRelated() {
     const box = this.relatedBox;
     if (!box) return;
@@ -12830,7 +12070,6 @@ class TaskEditorModal extends BoardModal {
       onApply: id => { this.decisionValue = id; this.touch("decisionId"); this.renderDecision(); } }), { icon: value ? "" : "vote", mods: ["quiet", "small"] });
   }
 
-  // Prerequisites work like subtasks: one row each (status, title, ×) and one button that adds several at once.
   renderBlocked() {
     const box = this.blockedBox;
     if (!box) return;
@@ -12849,7 +12088,6 @@ class TaskEditorModal extends BoardModal {
       onApply: ids => { this.blockedBy = [...this.blockedBy.filter(id => ids.includes(id)), ...ids.filter(id => !this.blockedBy.includes(id))]; this.touch("blockedBy"); this.renderBlocked(); } });
   }
 
-  // The default due date counts as confirmed once the person opens the picker or picks a date.
   confirmDue() {
     if (!this.dueSuggested) return;
     this.dueSuggested = false;
@@ -12857,21 +12095,19 @@ class TaskEditorModal extends BoardModal {
     if (this.dueField) delete this.dueField.dataset.suggested;
   }
 
-  // Convert mode: the source link (file › heading) opens the mention in its note and leaves this dialog.
   renderSourceLink() {
     const record = this.candidate, path = record.source?.path || record.values.note || "";
     const from = element(this.hero, "p", "orbit-ui-meta orbit-board-convert-from");
     element(from, "span", "", "Source:");
-    const link = kit.button(from, { label: [friendly(fileName(path)), ...breadcrumb(record)].filter(Boolean).join(" › "), variant: "link", onClick: () => { void this.attempt("Open source", async () => {
+    const link = kit.button(from, { label: [friendly(fileName(path)), ...breadcrumb(record)].filter(Boolean).join(" \u203a "), variant: "link", onClick: () => { void this.attempt("Open source", async () => {
       const api = this.plugin.provider();
-      if (!api) throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
+      if (!api) throw new Error("Enable Orbit Identity v1 in Settings \u2192 Community plugins, then retry.");
       await api.workspace.openSource(record.id);
       this.close();
     }); } });
     link.classList.add("orbit-ui-meta-plain");
   }
 
-  // The source block, read-only and rendered, as a quote above the form; long blocks clamp. It follows source edits.
   renderQuote() {
     if (!this.quote) return;
     if (this.quoteOwner) this.renderOwner.removeChild(this.quoteOwner);
@@ -12882,7 +12118,6 @@ class TaskEditorModal extends BoardModal {
     clampMarkdown(this.app, this.quote, sourceMarkdown(this.candidate), this.candidate.source?.path, this.quoteOwner, this.quoteState, "orbit-board-convert-quote-body");
   }
 
-  // The values a conversion may set; the workspace validates them again.
   conversion() {
     const values = { title: String(this.rawField("title")).trim(), description: this.rawField("description"), status: this.statusValue, assignees: [...this.selectedAssignees],
       priority: this.rawField("priority"), due: this.rawField("due"), project: String(this.rawField("project")).trim(), cycle: String(this.rawField("cycle")).trim(),
@@ -12903,7 +12138,6 @@ class TaskEditorModal extends BoardModal {
       if (targetPath) await assertNoteAccess(this.app, api, targetPath, { action: "edit" });
       this.created = await api.workspace.promote(this.candidate.id, values, { notes });
       this.plugin.notify();
-      // A source that could not be pinned still converts; the dialog says so quietly before it closes.
       if (notes.length && !this.disposed) this.showCreated(notes[0]); else this.close();
     } finally {
       this.saving = false;
@@ -12915,10 +12149,9 @@ class TaskEditorModal extends BoardModal {
     for (const node of [...this.contentEl.children]) if (node !== this.hero) node.remove();
     const done = element(this.contentEl, "div", "orbit-ui-banner orbit-board-dialog-status");
     done.dataset.tone = "success"; done.setAttribute("role", "status");
-    done.textContent = t("Created task “{title}”", { title: plainTitle(this.created) });
-    // The reason is a sentence of its own; inside the parentheses it drops its final stop.
+    done.textContent = t("Created task \u201c{title}\u201d", { title: plainTitle(this.created) });
     element(this.contentEl, "p", "orbit-board-convert-note").textContent =
-      t("The source was not pinned ({reason}). If its text changes, the task may lose its link to it.", { reason: errorText(new Error(reason)).replace(/[。.]+$/u, "") });
+      t("The source was not pinned ({reason}). If its text changes, the task may lose its link to it.", { reason: errorText(new Error(reason)).replace(/[\u3002.]+$/u, "") });
     const { end } = this.footer(), id = this.created.id;
     kitButton(end, "Open details", () => { this.close(); void this.plugin.run("Open details", () => this.plugin.openTask(id)); }, { mods: ["quiet"] });
     this.primary = kitButton(end, "Close", () => this.close(), { mods: ["primary"] });
@@ -12932,7 +12165,6 @@ class TaskEditorModal extends BoardModal {
     done?.(this.created || null);
   }
 
-  // Explicit actions report errors in this dialog's status line, never as a toast.
   attempt(label, action, control) {
     return this.plugin.run(label, async () => {
       this.error = "";
@@ -12942,31 +12174,25 @@ class TaskEditorModal extends BoardModal {
     }, control);
   }
 
-  // Where a member's task list is: the member document Board already lists for them, wherever their folder was moved,
-  // else the place Identity creates it (its setting memberRoot, 团队/成员与分工 by default).
   memberTaskPath(snapshot, login, label) {
-    const suffix = ` (@${login})/任务与待办.md`.toLowerCase();
+    const suffix = ` (@${login})/\u4efb\u52a1\u4e0e\u5f85\u529e.md`.toLowerCase();
     const known = snapshot.tasks.find(task => task.source?.personal && String(task.source.path || "").toLowerCase().endsWith(suffix));
     if (known) return friendly(known.source.path);
     const root = this.plugin.app?.plugins?.plugins?.["orbit-identity"]?.settings?.memberRoot;
-    return `${typeof root === "string" && root ? root : MEMBER_ROOT}/${label} (@${login})/任务与待办.md`;
+    return `${typeof root === "string" && root ? root : MEMBER_ROOT}/${label} (@${login})/\u4efb\u52a1\u4e0e\u5f85\u529e.md`;
   }
 
-  // New tasks go to the first assignee's member task document, under the heading of the chosen status.
   updateDestination() {
     if (!this.destination) return;
     let text = "";
-    // Earlier per-task notes have generated file names, so only readable source paths are shown.
     if (this.record) text = this.record.source?.path && !(this.record.source.managed && !this.record.source.personal) ? t("Saved in {path}", { path: friendly(this.record.source.path) }) : "";
     else {
-      // A conversion files the task with the converting member when they are an assignee, else with the first assignee.
       const snapshot = this.plugin.snapshot(), actor = snapshot.actor || "";
       const login = this.candidate && this.selectedAssignees.includes(actor) ? actor : this.selectedAssignees[0] || actor;
       const label = snapshot.members.find(member => member.id === login)?.values.label || login, status = t(titleCase(this.statusValue || "todo"));
-      // Identity keeps an unassigned subtask in its parent's member document.
       const parentId = this.parentValue, parent = !this.selectedAssignees.length && parentId ? snapshot.tasks.find(task => task.id === parentId) : null;
-      if (parent?.source?.personal && parent.source.path) text = t("Saved to {path} under “{status}”.", { path: friendly(parent.source.path), status });
-      else if (login) text = t("Saved to {path} under “{status}”.", { path: this.memberTaskPath(snapshot, login, label), status });
+      if (parent?.source?.personal && parent.source.path) text = t("Saved to {path} under \u201c{status}\u201d.", { path: friendly(parent.source.path), status });
+      else if (login) text = t("Saved to {path} under \u201c{status}\u201d.", { path: this.memberTaskPath(snapshot, login, label), status });
     }
     this.destination.textContent = text;
     this.destination.hidden = !text;
@@ -12981,7 +12207,6 @@ class TaskEditorModal extends BoardModal {
         continue;
       }
       const raw = this.rawField(field);
-      // Do not normalize or reorder stored fields that the user did not edit.
       if (this.record && Object.prototype.hasOwnProperty.call(this.base, field) && same(raw, this.initialControls[field])) {
         values[field] = copy(this.base[field]);
         continue;
@@ -12992,9 +12217,7 @@ class TaskEditorModal extends BoardModal {
       else values[field] = field === "description" ? String(raw ?? "") : String(raw ?? "").trim();
     }
     if ((!this.record || this.record.source) && !same(this.selectedAssignees, this.record?.assignees || [])) values.assignees = [...this.selectedAssignees];
-    // Member task notes and new tasks keep their related documents as a list.
     if (this.supports("links") && (!this.record || this.record.source?.personal) && !same(this.links, this.initialLinks)) values.links = [...this.links];
-    // Relations that exist only from 0.1.0-dev.5 are sent only when set, so a new task saves on an older Identity too.
     if (this.supports("related") && !same(this.related, this.initialRelated)) values.related = [...this.related];
     if (this.supports("children") && this.children.length) values.children = this.children.map(child => child.id ? { id: child.id } : { title: child.title });
     if (!values.title) throw new Error("Enter a title.");
@@ -13008,7 +12231,6 @@ class TaskEditorModal extends BoardModal {
     const api = this.plugin.provider?.() || null;
     const current = snapshot.tasks.find(task => task.id === this.id);
     const changed = this.record && (!current || !same(this.record.heads, current.heads) || !same(this.base, current.values) || !same(this.conflictBase, current.conflicts || {}));
-    // A conversion follows its source: an edited mention re-renders the quote (inputs stay); a vanished one blocks saving.
     const live = this.candidate && snapshot.tasks.find(task => task.id === this.candidate.id);
     if (live && !same(live.heads, this.candidate.heads)) { this.candidate = copy(live); this.renderQuote(); }
     const missing = Boolean(this.candidate) && snapshot.available && !live;
@@ -13021,7 +12243,6 @@ class TaskEditorModal extends BoardModal {
       ? noteAccessRefusal(this.app, api, targetPath, { action: "edit", actor: snapshot.actor, ...(current ? { doc: docPolicyOf(current) } : {}) })
       : null;
     const quarantined = Boolean(current && isQuarantinedTask(snapshot, current));
-    // The status line appears only when it has something to say.
     const message = this.error || (this.unsupported.length ? t("Cannot resolve these fields in this version: {fields}. Update the plugin; no write is allowed.", { fields: this.unsupported.map(fieldLabel).join(", ") })
       : !snapshot.canWrite ? snapshot.reason : missing ? "Source is unavailable."
         : quarantined ? t("Stored in a quarantined note: {title}", { title: plainTitleOf(current) })
@@ -13029,11 +12250,9 @@ class TaskEditorModal extends BoardModal {
             : changed ? "This task changed elsewhere. Your inputs are kept. Review the latest values before saving."
               : conflicted(this.record) ? "Normal edits are blocked until all conflicts are explicitly resolved." : "");
     this.setStatus(this.live, message, this.error ? "error" : "warning");
-    // A packed linked decision gets its title once loaded.
     const missingDecision = Boolean(this.decisionValue) && !snapshot.decisions.some(item => item.id === this.decisionValue);
     if (missingDecision !== Boolean(this.decisionMissing)) { this.decisionMissing = missingDecision; this.renderDecision(); }
     this.latest.hidden = !changed;
-    // The latest saved values are listed only while they differ from the inputs' base, and rebuilt only when they change.
     const latestKey = changed ? JSON.stringify([current?.heads, current?.values]) : "";
     if (latestKey !== this.latestKey) {
       this.latestKey = latestKey;
@@ -13057,7 +12276,7 @@ class TaskEditorModal extends BoardModal {
       let patch = draft;
       let resolve = false;
       if (this.record) {
-        const current = followTasks(api, [api.get("task", this.id)].filter(Boolean))[0]; // As the dialog showed it.
+        const current = followTasks(api, [api.get("task", this.id)].filter(Boolean))[0];
         if (!current) throw new Error("Task unavailable. Your inputs are kept.");
         if (isQuarantinedTask(this.plugin.snapshot(), current)) throw new Error(t("Stored in a quarantined note: {title}", { title: plainTitleOf(current) }));
         if (!canWriteTask(current, api.getActor(), true)) throw new Error("You do not have permission to edit this item.");
@@ -13070,10 +12289,8 @@ class TaskEditorModal extends BoardModal {
         for (const key of conflictKeys) patch[key] = draft[key];
         assertUnchanged(this.base, current.values, Object.keys(patch).filter(key => !conflictKeys.includes(key) && key !== "links" && key !== "assignees"));
         resolve = conflictKeys.length > 0;
-        // Only the fields this task's storage holds are written; an inline todo line takes title, status and people.
         if (this.inline) for (const key of Object.keys(patch)) if (!INLINE_FIELDS.has(key) && key !== "assignees") delete patch[key];
       }
-      // Optional fields must not be added by simply opening an older record.
       if (this.record) for (const field of ["parentId", "permission", "archived"]) {
         if (!Object.hasOwn(this.base, field) && same(this.rawField(field), this.initialControls[field])) delete patch[field];
       }
@@ -13082,12 +12299,10 @@ class TaskEditorModal extends BoardModal {
       if (targetPath) await assertNoteAccess(this.app, api, targetPath, { action: "edit" });
       try { if (Object.keys(patch).length) result = await api.mutate("task", this.id, patch, { resolve, ...(this.record ? { expectedHeads: this.record.heads } : {}) }); }
       catch (error) {
-        // An Identity build before 0.1.0-dev.5 knows neither field.
         if ((patch.related || patch.children) && /Unsupported native task field/.test(String(error?.message || ""))) throw new Error(t("Update Orbit Identity to save related tasks and subtasks."));
         throw error;
       }
       this.plugin.notify();
-      // The task exists; subtasks that could not be attached are reported where the reader looks next.
       const failed = Array.isArray(result?.children) ? result.children.filter(item => item && (item.error || item.ok === false)) : [];
       if (failed.length) announce(this.plugin, t("Created the task. These subtasks could not be attached: {items}", {
         items: failed.map(item => `${item.title || plainTitleOf(this.plugin.snapshot().tasks.find(task => task.id === item.id) || { values: {} })}${item.error ? ` (${errorText(new Error(item.error))})` : ""}`).join(t(", ")) }), "error");
@@ -13098,9 +12313,6 @@ class TaskEditorModal extends BoardModal {
     }
   }
 }
-// Details: the hero (title, chips, document and people), a main column (description, subtasks, discussion, history)
-// and a properties panel with inline pickers. One column on narrow dialogs.
-// options.commentId: the discussion opens on that comment, scrolled into view and flashed (navigation from Notify).
 class TaskDetailModal extends BoardModal {
   constructor(plugin, id, options = {}) {
     super(plugin);
@@ -13119,7 +12331,6 @@ class TaskDetailModal extends BoardModal {
     const layout = element(this.contentEl, "div", "orbit-board-detail-layout");
     this.main = element(layout, "div", "orbit-board-detail-main");
     this.side = element(layout, "aside", "orbit-board-detail-side");
-    // Named by a hidden heading: Obsidian shows aria-label as a hover tooltip, which the whole panel must not have.
     const sideTitle = element(layout, "h3", "orbit-board-sr-only", "Properties");
     sideTitle.id = `orbit-board-properties-${++panelSerial}`;
     this.side.setAttribute("aria-labelledby", sideTitle.id);
@@ -13129,7 +12340,6 @@ class TaskDetailModal extends BoardModal {
     this.prerequisites = element(this.main, "section", "orbit-ui-modal-section orbit-board-detail-prerequisites");
     this.relatedSection = element(this.main, "section", "orbit-ui-modal-section orbit-board-detail-related");
     this.mentions = element(this.main, "section", "orbit-ui-modal-section orbit-board-detail-mentions");
-    // The discussion stays inline in this dialog, open by default, never routed to another panel.
     const discussion = this.discussionSection = element(this.main, "section", "orbit-ui-modal-section orbit-board-detail-thread");
     const header = element(discussion, "div", "orbit-board-section-header");
     element(header, "h3", "orbit-ui-modal-section-title", "Discussion");
@@ -13146,7 +12356,6 @@ class TaskDetailModal extends BoardModal {
     this.footerStart = start; this.footerEnd = end;
     this.discussion = null; this.threadApi = undefined;
     this.mountDiscussion();
-    // Results of explicit actions (this.error) show at once; the dialog does not wait for a refresh.
     this.showError = () => this.update();
     this.watch(() => this.update());
     this.update();
@@ -13163,8 +12372,6 @@ class TaskDetailModal extends BoardModal {
     super.onClose();
   }
 
-  // Scrolls the discussion to one comment and flashes it. Discussion modules before 2026-10-22 have no comment focus
-  // (their focus() takes no ID); the whole section flashes instead.
   focusComment(commentId) {
     const handle = this.discussion;
     if (typeof handle?.focus === "function" && handle.focus.length >= 1) { handle.focus(commentId); return; }
@@ -13173,7 +12380,6 @@ class TaskDetailModal extends BoardModal {
     this.focusCommentTimer = setTimeout(() => { if (!this.disposed) flashElement(this.discussionSection, { block: "start" }); }, 60);
   }
 
-  // Orbit Comments renders the thread; without it the dialog shows one muted line. Another instance remounts it.
   mountDiscussion() {
     const api = commentsApi(this.app);
     if (api === this.threadApi) return;
@@ -13181,10 +12387,8 @@ class TaskDetailModal extends BoardModal {
     this.thread.replaceChildren(); this.threadActions.replaceChildren();
     if (!api) { commentsPlaceholder(this.thread); return; }
     const record = this.plugin.snapshot().tasks.find(task => task.id === this.id);
-    // Open, but folded to the latest comment behind a one-line summary.
     this.discussion = api.renderDiscussion(this.thread, { app: this.app, owner: this.renderOwner, topicKind: "task", topicId: this.id, sourcePath: record?.source?.path || record?.values.note || "", drafts: this.plugin.drafts, notify: () => this.plugin.notify(), initiallyOpen: true,
       collapsed: true, peek: 1, foldStyle: "summary" });
-    // The count toggle sits in the section header; the component keeps its handler and body.
     if (this.discussion?.toggle) this.threadActions.appendChild(this.discussion.toggle);
   }
 
@@ -13207,10 +12411,8 @@ class TaskDetailModal extends BoardModal {
           : quarantined ? t("Stored in a quarantined note: {title}", { title: plainTitleOf(record) })
             : accessRefusal ? accessRefusal.text : "");
     this.setStatus(this.banner, message, this.error ? "error" : "warning");
-    // The linked decision, or the state of loading it when it is packed (settled): loading, failed, or here.
     const decisionId = record?.values.decisionId, linked = decisionId ? snapshot.decisions.find(item => item.id === decisionId) : null;
     const cold = decisionId && !linked ? coldRecord(this.plugin, "decision", decisionId) : null;
-    // Rebuild only when the task changed, so a refresh never closes an open select or replaces focus.
     const relatedMeta = record ? relatedTasks(snapshot, record).map(id => {
       const other = snapshot.tasks.find(item => item.id === id);
       const refusal = other?.source?.path && api ? noteAccessRefusal(this.app, api, other.source.path, { action: "edit", actor: snapshot.actor, doc: docPolicyOf(other) })?.text || "" : "";
@@ -13226,14 +12428,11 @@ class TaskDetailModal extends BoardModal {
         || (record && relatedTasks(snapshot, record).includes(task.id)))
         .map(task => [task.id, task.heads, task.values.status, task.values.archived]), snapshot.decisions.length, this.error,
       snapshot.tasks.find(task => task.values?.sourceId === this.id)?.id, linked?.heads, cold && [cold.loading, cold.error],
-      // Linked mentions (this task's list) and, for a mention, the task that links it.
       (record?.values.mentions || []).map(id => snapshot.tasks.find(task => task.id === id)?.heads || null),
       snapshot.tasks.find(task => (task.values?.mentions || []).includes(this.id))?.id,
-      // Decisions that link this task themselves (decision format 2) appear and leave without a change of the task.
       record ? linkedDecisions(snapshot, record).map(entry => [entry.id, entry.record?.heads, entry.record?.values.status]) : null]);
     if (signature === this.signature) return;
     this.signature = signature;
-    // A saving control is disabled and loses focus; pendingFocus brings focus back to its replacement.
     const active = this.contentEl.ownerDocument?.activeElement, focusKey = this.contentEl.contains(active) ? active?.dataset?.focusKey : this.pendingFocus || null;
     this.pendingFocus = null;
     for (const part of [this.chips, this.meta, this.summary, this.documents, this.subtasks, this.prerequisites, this.relatedSection, this.mentions, this.side, this.conflictsEl, this.footerStart, this.footerEnd]) part.replaceChildren();
@@ -13255,7 +12454,6 @@ class TaskDetailModal extends BoardModal {
     this.renderLinkedMentions(record, snapshot, writable, native);
     this.renderProperties(record, snapshot, writable, native);
     this.renderFooter(record, snapshot, writable, native);
-    // History and conflicts share one collapsed section; conflicts open it.
     this.history.hidden = false;
     const conflictCount = Object.keys(record.conflicts || {}).length;
     this.historyBadge.replaceChildren();
@@ -13264,7 +12462,6 @@ class TaskDetailModal extends BoardModal {
     if (focusKey) [...this.contentEl.querySelectorAll("[data-focus-key]")].find(node => node.dataset.focusKey === focusKey)?.focus?.({ preventScroll: true });
   }
 
-  // Chips repeat the key properties for narrow dialogs, where the properties panel moves below the content.
   renderHero(record, snapshot) {
     const value = record.values;
     const status = statusChip(record);
@@ -13274,8 +12471,6 @@ class TaskDetailModal extends BoardModal {
     const progress = subtaskProgress(record, snapshot.tasks);
     if (progress.total) chip(this.chips, t("{done} of {total} subtasks done", progress), "gray", true);
     const path = record.source?.path || value.note;
-    // A journal task's linked note, or the mention a member task was converted from, on a page that was deleted: the
-    // path stays readable, struck through, with a chip instead of a broken link.
     const sourceGone = value.note && value.note !== record.source?.path ? deletedDocument(this.app, value.note) : null;
     if (sourceGone) chip(this.chips, value.sourceId ? "Source deleted" : "Document deleted", "gray");
     if (path && !(sourceGone && path === value.note)) {
@@ -13292,7 +12487,6 @@ class TaskDetailModal extends BoardModal {
     }
   }
 
-  // Description (clamped with Show more when long) and document notices.
   renderBody(record, snapshot, writable, native) {
     const value = record.values;
     if (value.documentReview) element(this.summary, "div", "orbit-ui-banner", "Document review is pending; task completion does not clear it.").dataset.tone = "info";
@@ -13305,14 +12499,10 @@ class TaskDetailModal extends BoardModal {
     this.summary.hidden = !this.summary.children.length;
   }
 
-  // The description clamps like any long Markdown; this.expanded keeps the reader's choice across refreshes.
   clamped(parent, text, sourcePath) {
     return clampMarkdown(this.app, parent, text, sourcePath, this.summaryOwner, this, "orbit-board-detail-description");
   }
 
-  // Related documents as list rows in their stored order (`links`, sortable by drag): the name opens the note, × unlinks
-  // it, "Link document" picks several notes at once. Member task notes keep a list; journal tasks and older task notes
-  // link one document; document tasks and inline todo lines link none (their document is the source).
   renderDocuments(record, snapshot, writable, native) {
     const section = this.documents, links = documentLinks(record), personal = Boolean(record.source?.personal);
     const linkable = !native && (!record.source || (record.source.managed && !record.source.documentTask)), max = personal ? MAX_LINKS : 1;
@@ -13344,9 +12534,6 @@ class TaskDetailModal extends BoardModal {
       } });
   }
 
-  // Subtasks as list rows in their order among siblings (rank; Manual order on the Board shows the same): checkbox,
-  // title (opens its details), status, people, × (no longer a subtask). Dragging a row, or Move up / Move down, stores
-  // its new rank between its new neighbours. Inline todo lines follow their note and do not move.
   renderSubtasks(record, snapshot, writable, native) {
     const children = snapshot.tasks.filter(task => task.id !== record.id && task.values.parentId === record.id).sort(compareTasks("rank"));
     this.subtasks.hidden = native || (!children.length && !writable);
@@ -13357,7 +12544,6 @@ class TaskDetailModal extends BoardModal {
     if (progress.total) element(header, "span", "orbit-ui-count", `${progress.done}/${progress.total}`);
     element(header, "span", "orbit-ui-spacer");
     if (writable) kitButton(header, "Add subtask", () => new TaskEditorModal(this.plugin, null, { parentId: record.id, assignee: assigneesOf(record)[0] || "", assignees: assigneesOf(record) }).open(), { icon: "plus", mods: ["quiet", "small"] });
-    // Existing tasks become subtasks too; each is written with its own revision, and one that cannot is named.
     if (snapshot.canWrite && !native && !conflicted(record)) {
       const adopt = kitButton(header, "Add existing tasks", () => pickTasks(this.app, { tasks: realTasks(this.plugin.snapshot()), exclude: [record.id, ...children.map(task => task.id)], multiple: true,
         title: t("Choose subtasks"), applyLabel: t("Apply"), describe: this.reasons("parent", task => [record.id, task.id]),
@@ -13388,13 +12574,11 @@ class TaskDetailModal extends BoardModal {
       onRemove: id => this.detachSubtask(children.find(task => task.id === id)) });
   }
 
-  // A picker's `describe` for this task's relations: a task that cannot take the edge is disabled with the reason.
   reasons(kind, ends) {
     const snapshot = this.plugin.snapshot();
     return task => { const [from, to] = ends(task), reason = relationRefusal(snapshot, kind, from, to); return reason ? { ...taskRow(task), disabled: true, hint: reason } : taskRow(task); };
   }
 
-  // Adopts existing tasks as subtasks, one write each; the ones that failed are named together.
   async adopt(parentId, ids) {
     const failed = [];
     for (const id of ids) {
@@ -13404,8 +12588,6 @@ class TaskDetailModal extends BoardModal {
     if (failed.length) throw new Error(t("These tasks could not become subtasks: {items}", { items: failed.join(t(", ")) }));
   }
 
-  // Related tasks, both directions, as list rows; × removes the edge from the task that stores it (refused, with that
-  // task named, when the reader may not edit it). One button adds several.
   renderRelated(record, snapshot, writable, native) {
     const section = this.relatedSection, ids = relatedTasks(snapshot, record), editable = writable && !native;
     const links = ids.map(id => [id, relatedLinkState(snapshot, this.plugin, record, id)]);
@@ -13427,19 +12609,15 @@ class TaskDetailModal extends BoardModal {
     const rows = links.map(([id, link]) => {
       const row = { ...taskListRow(find(id), id, find(id) ? open(id) : null), removable: true };
       if (link.canRemove) return row;
-      return { ...row, removeDisabled: true, removeHint: link.reason, hint: row.hint ? `${row.hint} · ${link.reason}` : link.reason };
+      return { ...row, removeDisabled: true, removeHint: link.reason, hint: row.hint ? `${row.hint} \u00b7 ${link.reason}` : link.reason };
     });
     sortableList(this.plugin, section, { rows, focusKey: "related", empty: t("None"), removeLabel: "Remove related task",
       run: (label, action, control) => this.attempt(label, action, control),
       onRemove: !native && anyRemovable ? id => { this.pendingFocus = editable ? "related-add" : "related"; return this.enqueueSave(() => removeRelation(this.plugin, "related", record.id, id)); } : null });
   }
 
-  // Stores a subtask's place among its siblings: a rank between its new neighbours. When they have no room between them
-  // (equal ranks of older tasks), every sibling is renumbered in the new order, if the member may edit each of them.
   async rankSubtask(children, order, id) {
     const api = await this.plugin.readyProvider(true), byId = new Map(children.map(task => [task.id, task])), index = order.indexOf(id);
-    // Tasks of one member task note share its revision, so after the first write a renumbering continues from the
-    // current revision of each sibling (its rank was checked against the displayed order before).
     const write = (task, value, guarded = true) => this.enqueueSave(async () => {
       const current = api.get("task", task.id);
       if (!current || conflicted(current) || (guarded && rank(current) !== rank(task))) throw new Error("The task changed since it was displayed. Review it and try again.");
@@ -13468,9 +12646,6 @@ class TaskDetailModal extends BoardModal {
     });
   }
 
-  // Prerequisites (Blocked by) work like subtasks: one list row per task in the stored order of `blockedBy` (sortable by
-  // drag) with its status, open and × remove; one add button picks several at once. A second list names the tasks that
-  // wait for this one (Blocking).
   renderPrerequisites(record, snapshot, writable, native) {
     const section = this.prerequisites, inline = Boolean(record.source && !record.source.managed && !record.source.documentTask);
     const blockedBy = record.values.blockedBy || [], blocking = snapshot.tasks.filter(task => task.id !== record.id && (task.values.blockedBy || []).includes(record.id));
@@ -13496,9 +12671,6 @@ class TaskDetailModal extends BoardModal {
     sortableList(this.plugin, section, { rows: blocking.map(task => taskListRow(task, task.id, open(task.id))), focusKey: "blocking", run });
   }
 
-  // Linked mentions (Orbit Collab 0.0.6): mentions linked to this member task instead of converted, as list rows in the
-  // stored order of `mentions` (sortable by drag): an @ icon, the mention's text, its note › heading, the people it
-  // names; the row opens the mention in its note, × unlinks it (task.unlink).
   renderLinkedMentions(record, snapshot, writable, native) {
     const section = this.mentions, ids = Array.isArray(record.values.mentions) ? record.values.mentions : [];
     section.hidden = native || !record.source?.personal || !ids.length;
@@ -13510,7 +12682,7 @@ class TaskDetailModal extends BoardModal {
     const rows = ids.map(id => {
       const mention = snapshot.tasks.find(task => task.id === id);
       if (!mention) return { id, icon: "at-sign", title: t("Unavailable mention"), unavailable: true, hint: t("The mention was edited away or its note is gone.") };
-      const path = mention.source?.path || mention.values.note || "", trail = [fileName(path), ...breadcrumb(mention)].filter(Boolean).map(friendly).join(" › ");
+      const path = mention.source?.path || mention.values.note || "", trail = [fileName(path), ...breadcrumb(mention)].filter(Boolean).map(friendly).join(" \u203a ");
       return { id, icon: "at-sign", title: plainTitle(mention), meta: trail, people: assigneesOf(mention), hint: t("Open source"), openLabel: "Open source",
         onOpen: async () => { const api = await this.plugin.readyProvider(); await api.workspace.openSource(id); this.close(); } };
     });
@@ -13539,9 +12711,6 @@ class TaskDetailModal extends BoardModal {
       onApply: ids => { this.pendingFocus = "blocked-add"; this.saveField("blockedBy", [...current.filter(id => ids.includes(id)), ...ids.filter(id => !current.includes(id))], null, record); } });
   }
 
-  // Properties panel: every value is its own control where the task's storage and the member's permission allow a
-  // change (status with Archived, people, priority, due date, label chips, project, cycle, parent, decision, permission);
-  // plain values otherwise. Each change saves at once against the displayed revision.
   renderProperties(record, snapshot, writable, native) {
     const value = record.values, inline = Boolean(record.source && !record.source.managed && !record.source.documentTask);
     const editable = writable && !native && !inline;
@@ -13562,7 +12731,6 @@ class TaskDetailModal extends BoardModal {
       control.disabled = disabled;
       control.addEventListener("change", () => this.saveField(patch(control.value), null, control, record, { status: "Change status", priority: "Change priority", permission: "Change permissions" }[field]));
     };
-    // Plain values sit in a text span sized like one control line, so labels align with their first line.
     const text = (cell, content, empty = false) => { element(cell, "span", `orbit-board-prop-text${empty ? " orbit-board-prop-empty" : ""}`).textContent = content; };
     const focusInner = (control, key) => { const target = control.querySelector?.("input, select"); if (target) target.dataset.focusKey = key; };
     const statusNow = value.archived && !inline ? "archived" : value.status;
@@ -13575,10 +12743,8 @@ class TaskDetailModal extends BoardModal {
       const people = assigneesOf(record);
       for (const id of people.length ? people : [""]) personChip(this.plugin, cell, id, choose).dataset.focusKey = `prop-assignee-${id}`;
     });
-    // Inline todo lines keep their original Markdown: their priority belongs to the document and they have no due field.
     row("priority", "Priority", editable ? picker("priority", PRIORITY_ORDER.map(id => [id, titleCase(id)]), value.priority || "none", false)
       : cell => text(cell, t(titleCase(value.priority || "none")), !PRIORITY_TONES[value.priority]));
-    // The date saves once per explicit choice in the picker, never per keystroke.
     row("due", "Due date", cell => {
       const field = dateField(cell, { value: value.due || "", label: t("Due date"), placeholder: t(editable ? "Set due date" : "None"), disabled: !editable,
         className: "mod-quiet orbit-board-prop-date", overdue: date => isOverdue({ ...value, due: date }),
@@ -13587,14 +12753,14 @@ class TaskDetailModal extends BoardModal {
     });
     if (editable || (value.labels || []).length) row("labels", "Labels", cell => {
       if (!editable) { for (const label of value.labels) chip(cell, friendly(label), "gray", true).title = friendly(label); return; }
-      const labels = tokenField(cell, { value: value.labels || [], suggestions: () => usedLabels(this.plugin.snapshot()), placeholder: t("Add a label…"), label: t("Labels"),
+      const labels = tokenField(cell, { value: value.labels || [], suggestions: () => usedLabels(this.plugin.snapshot()), placeholder: t("Add a label\u2026"), label: t("Labels"),
         onChange: next => this.saveField("labels", next, null, record) });
       labels.classList.add("orbit-board-prop-tokens"); focusInner(labels, "prop-labels");
     });
     if (editable || value.project) row("project", "Project", cell => {
       if (!editable) { text(cell, friendly(value.project)); return; }
       const project = comboField(cell, { value: value.project || "", options: () => usedProjects(this.plugin, this.plugin.snapshot()), placeholder: t("Choose a project"), label: t("Project"),
-        createLabel: "New project “{name}”", onChange: next => this.saveField("project", next, null, record) });
+        createLabel: "New project \u201c{name}\u201d", onChange: next => this.saveField("project", next, null, record) });
       project.classList.add("orbit-board-prop-combo"); focusInner(project, "prop-project");
     });
     if (editable || value.cycle) row("cycle", "Cycle", cell => {
@@ -13611,7 +12777,6 @@ class TaskDetailModal extends BoardModal {
         if (item.values) { const status = statusChip(item); chip(link, status.text, status.tone, true); }
       }
     };
-    // Removing a single relation and choosing one: a quiet × and a quiet button after the value.
     const removeButton = (cell, label, action, key) => {
       const remove = kit.iconButton(cell, { icon: "x", label: t("Remove {name}", { name: label }), size: "small", onClick: action });
       remove.classList.add("orbit-board-prop-remove"); remove.dataset.focusKey = key;
@@ -13629,12 +12794,9 @@ class TaskDetailModal extends BoardModal {
       }, { icon: value.parentId ? "" : "list-tree", mods: ["quiet", "small", ...(value.parentId ? [] : ["flush"])] });
       choose.dataset.focusKey = "prop-parent";
     });
-    // Every decision linked to the task: its own linked decision (decisionId, linked and unlinked here) first, then the
-    // decisions that link the task themselves (their taskId or, with decision format 2, their links; changed there).
     const linked = linkedDecisions(snapshot, record);
     row("decisionId", linked.length > 1 ? "Linked decisions" : "Linked decision", cell => {
       const box = linked.length > 1 ? element(cell, "div", "orbit-board-prop-stack") : cell;
-      // Each decision's state as every device computes it (a vote past its effective deadline reads Closed).
       let api = null, ballots = [];
       try { api = this.plugin.provider?.() || null; ballots = api?.list?.("ballot") || []; } catch { ballots = []; }
       let team = null;
@@ -13649,8 +12811,6 @@ class TaskDetailModal extends BoardModal {
       for (const entry of linked) {
         const line = linked.length > 1 ? element(box, "div", "orbit-board-prop-line") : box;
         if (!entry.own) { open(line, entry.id, entry.record); continue; }
-        // A packed (settled) decision loads in the background: the row says so, then shows the decision. If its pack
-        // cannot be read yet (Git sync unfinished), the reason is the tooltip and Retry loads it again.
         const cold = entry.record ? null : coldRecord(this.plugin, "decision", entry.id);
         if (cold?.loading || cold?.error) {
           const note = element(line, "span", "orbit-board-prop-text orbit-board-prop-empty", cold.error ? "Could not load this decision" : "Loading decision");
@@ -13668,16 +12828,12 @@ class TaskDetailModal extends BoardModal {
         onApply: id => { this.pendingFocus = "prop-decision"; this.saveField("decisionId", id, null, record); } }), { icon: "vote", mods: ["quiet", "small", "flush"] }).dataset.focusKey = "prop-decision";
       kitButton(cell, "Propose decision", () => { void this.attempt("Propose decision", () => this.plugin.propose(record.id)); }, { icon: "plus", mods: ["quiet", "small"] });
     });
-    // Permissions are the owner's choice: the owner (and an admin) gets the control, others see a value other than the
-    // default.
     const admin = adminState(this.app || this.plugin.app), ownTask = value.owner === snapshot.actor, ownerEdits = editable && (ownTask || admin.admin);
     if (ownerEdits) row("permission", "Permissions", picker("permission", PERMISSIONS.map(id => [id, PERMISSION_LABELS[id]]), value.permission || "team", false));
     else if (value.permission && value.permission !== "team") row("permission", "Permissions", cell => text(cell, fieldValue("permission", value.permission)));
     if (value.owner) row("owner", "Owner", cell => { personChip(this.plugin, cell, value.owner, null); });
   }
 
-  // Inline property edits save at once against the displayed revision; errors land in the dialog's status line.
-  // `field` is a field name (with `next`) or a whole patch object.
   saveField(field, next, control, record, label = "") {
     const patch = typeof field === "string" ? { [field]: next } : field, name = typeof field === "string" ? field : Object.keys(field)[0];
     label ||= { status: "Change status", priority: "Change priority", due: "Change due date", links: "Link document", note: "Link document", labels: "Change labels",
@@ -13701,13 +12857,11 @@ class TaskDetailModal extends BoardModal {
   }
 
   renderFooter(record, snapshot, writable, native) {
-    // A journal task whose linked note was deleted has nothing to open.
     if (taskLocation(record) && !(taskLocation(record) === "note" && deletedDocument(this.app, record.values.note))) kitButton(this.footerStart, "Open source", () => { void this.attempt("Open source", async () => { await openTaskLocation(this.plugin, record); this.close(); }); }, { icon: "file-text" });
     if (record.source?.path || record.values.note) {
       const link = kitButton(this.footerStart, "Copy link", () => { void this.attempt("Copy link", () => this.copyLink(record, link), link); }, { icon: "link", mods: ["quiet"] });
     }
     if (native) {
-      // Once converted, the mention's next step is its task.
       const created = snapshot.tasks.find(task => task.source?.managed && task.values?.sourceId === record.id);
       const linked = !created && snapshot.tasks.find(task => task.source?.managed && (task.values?.mentions || []).includes(record.id));
       if (created || linked) {
@@ -13724,7 +12878,6 @@ class TaskDetailModal extends BoardModal {
     edit.disabled = !snapshot.canWrite || !canWriteTask(record, snapshot.actor, true);
   }
 
-  // A Markdown link to the task's block (or its note), in the user's own link format.
   async copyLink(record, control) {
     const path = record.source?.path || record.values.note;
     const file = this.app.vault?.getAbstractFileByPath?.(path), subpath = record.source?.blockId ? `#^${record.source.blockId}` : "";
@@ -13744,7 +12897,6 @@ class TaskDetailModal extends BoardModal {
     }
   }
 
-  // Read lazily when History opens. Each load has a generation: only the newest one of an open dialog draws.
   async loadActivity() {
     if (this.activityLoaded) return;
     this.activityLoaded = true;
@@ -13753,22 +12905,17 @@ class TaskDetailModal extends BoardModal {
   }
 }
 
-// A message for after a dialog closed: the status line of the visible Board, else a notice.
 function announce(plugin, text, tone = "success", action = null) {
   const shown = view => { const root = view?.contentEl; return Boolean(root?.isConnected && (typeof root.isShown === "function" ? root.isShown() : root.offsetParent !== null)); };
   const view = (plugin.app.workspace?.getLeavesOfType?.(VIEW_TYPE) || []).map(leaf => leaf.view).find(item => typeof item?.showStatus === "function" && shown(item));
   if (!view) { new Notice(text); return; }
   view.showStatus(text, tone, action);
 }
-// After a conversion: a short success line with an "Open details" action on the visible Board; a notice otherwise.
 function announceCreated(plugin, task) {
   const title = plainTitle(task);
-  announce(plugin, t("Created task “{title}”", { title: title.length > 40 ? `${title.slice(0, 39)}…` : title }), "success", { label: t("Open details"), run: () => plugin.openTask(task.id) });
+  announce(plugin, t("Created task \u201c{title}\u201d", { title: title.length > 40 ? `${title.slice(0, 39)}\u2026` : title }), "success", { label: t("Open details"), run: () => plugin.openTask(task.id) });
 }
 
-// Converting a mention or decision request: the task editor in "Convert to task" mode, prefilled from the record (title,
-// assignees, priority; due one week out). Contract: resolves with the created task, or null when the person cancels.
-// A record converted elsewhere in the meantime resolves with its existing task.
 function openConvertTask(plugin, record) {
   const tracked = plugin.snapshot().tasks.find(task => task.source?.managed && task.values?.sourceId === record.id);
   if (tracked) return Promise.resolve(tracked);
@@ -13783,8 +12930,6 @@ module.exports = { TaskEditorModal, TaskDetailModal, openConvertTask, documentLi
 "orbit-board/src/task-activity.js": (module, exports) => {
 "use strict";
 
-// A task's History section (task details): audit actions, observed changes, moves and deletions of its documents, as one
-// list of rows, newest first. Read when History opens, never on a refresh.
 const { setIcon } = require("obsidian");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { observedItem, stable, changedPair } = __orbitUse("orbit-collab-core/history-store.js");
@@ -13792,32 +12937,20 @@ const { documentEvents, documentLifecycle } = __orbitUse("orbit-core/collab/noti
 const { relativeTime } = __orbitUse("orbit-collab-core/ui-kit.js");
 const { TASK_FIELDS, element, errorText, dateTime, fieldLabel, followTasks, documentLinks, noteName } = __orbitUse("orbit-board/src/ui.js");
 
-// Audit actions worth showing in a task's history; intents and internal bookkeeping stay hidden. A reconcile is listed
-// because the device that wrote it leaves the task out of its next observation.
 const ACTIVITY = {
   "create-task-completed": "Created the task", "accept-candidate-completed": "Accepted it as a task", "task-update-completed": "Updated the task",
   "tasks-api-toggle-completed": "Changed completion", "source-edit-completed": "Edited the source text", "native-bases-reconcile-completed": "Changed completion",
   "apply-decision-completed": "Applied a decision outcome", "pin-source-completed": "Pinned the source block",
-  // Closed tasks rolled into a quarterly page of the member's folder (`to`), and a reopened one moved back (0.1.0-dev.5).
   "tasks-rolled": "Moved to {name}", "tasks-returned": "Moved back to the task list",
 };
-// Observations are described from what changed for this task (observedChange); old records carry whole documents.
 const OBSERVATIONS = new Set(["source-observation", "initial-index"]);
 const ROWS = 40;
 
-// Keys that both projections hold and that differ. A key only one side has is no change: builds before 2026-10-20
-// did not write every field yet.
 const differing = (a = {}, b = {}) => Object.keys(a).filter(key => key !== "values" && key !== "source" && a[key] !== undefined && b[key] !== undefined && stable(a[key]) !== stable(b[key]));
-// What one observation says about the task, or null when nothing worth recording changed for it: older builds
-// recorded every item of a document whenever line numbers or hashes moved. Rows are worded passively, because the
-// observer only saw the change. An item without a stable identity gets a new ID when edited, so its appearance or
-// removal is not shown (newer builds no longer record it).
 function observedChange(entry, id) {
   const find = list => Array.isArray(list) ? list.find(item => item?.id === id) : undefined;
   const full = [find(entry.before), find(entry.after)], [before, after] = full.map(observedItem);
   if (!before && !after) return null;
-  // The key names the change itself (the fields that differ), so a whole record of builds before 0.1.0 and a field-only
-  // record of the same change by another observer show once.
   const key = before && after ? stable(changedPair(before, after)) : stable([before, after]);
   if ((!before || !after) && full.find(Boolean)?.source?.stable === false) return null;
   if (!before) return { key, text: entry.action === "initial-index" ? "First recorded" : "Appeared in the source" };
@@ -13826,7 +12959,6 @@ function observedChange(entry, id) {
   if (!item.length && !source.length && !changed.size) return null;
   if (item.includes("assignees")) changed.add("assignee");
   if (item.includes("parentId")) changed.add("parentId");
-  // A scanned item's note is its own path, so a move is not a new linked note.
   const moved = source.includes("path");
   if (moved && before.values?.note === before.source.path && after.values?.note === after.source.path) changed.delete("note");
   const fields = TASK_FIELDS.filter(field => changed.has(field));
@@ -13834,15 +12966,11 @@ function observedChange(entry, id) {
   if (moved) return { key, text: "Source moved to {name}", name: noteName(after.source.path) };
   return { key, text: source.includes("text") ? "The source text changed" : "The source document changed" };
 }
-// Observed rows show an eye, not the observer's avatar: the observer's device only recorded the change.
 function observerMark(row, login, api) {
   const mark = element(row, "span", "orbit-board-activity-icon"), label = api?.getMembers?.().find(member => member.id === login)?.label;
   setIcon(mark, "eye"); mark.setAttribute("role", "img");
   mark.setAttribute("aria-label", t("Recorded by {name}'s device; who made the change is unknown", { name: label && label !== login ? `${label} (@${login})` : `@${login}` }));
 }
-// Moves of the task's related documents and of its source note (another note than the task's own), from Identity's
-// moves (Git renames and this session's): the unified log shows them like changes, with who moved it and when. Only
-// moves after `since` (the task's first record) belong to it. Rows carry no notification; they are read here.
 function movedRows(api, record, since = "") {
   const moves = api?.moves, rows = [], seen = new Set();
   if (typeof moves?.history !== "function" || !record) return rows;
@@ -13859,13 +12987,11 @@ function movedRows(api, record, since = "") {
     }
   };
   const links = documentLinks(record);
-  for (const path of links) add(path, "Related document “{from}” moved to “{to}”");
+  for (const path of links) add(path, "Related document \u201c{from}\u201d moved to \u201c{to}\u201d");
   const note = record.values?.note;
-  if (note && note !== record.source?.path && !links.includes(note)) add(note, "Source note “{from}” moved to “{to}”");
+  if (note && note !== record.source?.path && !links.includes(note)) add(note, "Source note \u201c{from}\u201d moved to \u201c{to}\u201d");
   return rows;
 }
-// Deletions and restores of the task's related documents and of its source note (another note than the task's own),
-// from Identity's document lifecycle (0.1.0), like movedRows; only those after `since` belong to the task.
 function lifecycleRows(app, record, since = "") {
   const lifecycle = documentLifecycle(app), rows = [], seen = new Set();
   if (!lifecycle || !record) return rows;
@@ -13876,8 +13002,8 @@ function lifecycleRows(app, record, since = "") {
       if (!["deleted", "restored"].includes(entry.event)) continue;
       const at = new Date(entry.at).toISOString();
       if (since && at < since) continue;
-      const text = entry.event === "deleted" ? (kind === "source" ? "Source note “{from}” was deleted" : "Related document “{from}” was deleted")
-        : kind === "source" ? "Source note “{from}” was restored" : "Related document “{from}” was restored";
+      const text = entry.event === "deleted" ? (kind === "source" ? "Source note \u201c{from}\u201d was deleted" : "Related document \u201c{from}\u201d was deleted")
+        : kind === "source" ? "Source note \u201c{from}\u201d was restored" : "Related document \u201c{from}\u201d was restored";
       rows.push({ at, actor: entry.by || "", text, from: noteName(entry.path || path), lifecycle: true });
     }
   };
@@ -13887,8 +13013,6 @@ function lifecycleRows(app, record, since = "") {
   if (note && note !== record.source?.path && !links.includes(note)) add(note, "source");
   return rows;
 }
-// Observation rows, newest first. One change seen by several members (equal projections, one after the other) shows
-// once, at the earliest time, with that observer; a member's first index only when nothing earlier is known.
 function observedRows(audit, id) {
   const rows = [];
   for (const entry of audit.filter(item => OBSERVATIONS.has(item.action)).sort((a, b) => a.at.localeCompare(b.at))) {
@@ -13899,25 +13023,18 @@ function observedRows(audit, id) {
   return rows.reverse();
 }
 
-// Every row of a task's history: Board audit entries for scanned tasks, journal events otherwise, plus moves and
-// deletions of its documents.
 async function activityEntries(plugin, app, id) {
   const api = plugin.provider(), record = api?.get?.("task", id);
-  // Old observations carry whole documents and mostly drop out, so read further back than the rows shown.
   const audit = typeof api?.workspace?.history === "function" ? await api.workspace.history(id, 200) : [];
   const intents = new Map(audit.map(entry => [entry.id, entry]));
   let entries = [...audit.filter(entry => ACTIVITY[entry.action]).map(entry => ({ at: entry.at, actor: entry.actor || entry.observedBy || "", text: ACTIVITY[entry.action],
     fields: Object.keys(intents.get(entry.intent)?.patch || {}), name: typeof entry.to === "string" ? noteName(entry.to) : "" })), ...observedRows(audit, id)].sort((a, b) => b.at.localeCompare(a.at));
-  // An admin's change in the owner's name names the admin (`by`, from the journal's admin receipts), as a marked
-  // 0.0.9 event does with its actor; both carry the Admin chip.
   if (!entries.length) entries = (record?.history || []).map((event, index) => ({ at: event.at, actor: event.by || event.actor, admin: Boolean(event.by) || event.admin === true,
     text: index ? "Updated the task" : "Created the task", fields: index ? Object.keys(event.patch || {}) : [] })).reverse();
   const shown = followTasks(api, [record].filter(Boolean))[0], times = [...audit.map(entry => entry.at), ...(record?.history || []).map(event => event.at)].filter(at => typeof at === "string").sort();
   return [...entries, ...movedRows(api, shown, times[0] || ""), ...lifecycleRows(app, shown, times[0] || "")].sort((a, b) => b.at.localeCompare(a.at));
 }
 
-// Fills `list` with the task's history. `current()` says whether this load is still the one the dialog wants: a load
-// that a newer one replaced, or that finishes after the dialog closed, draws nothing, so rows never appear twice.
 async function renderActivity(plugin, app, id, list, current) {
   let entries;
   try { entries = await activityEntries(plugin, app, id); }
@@ -13949,10 +13066,6 @@ module.exports = { renderActivity, observedChange, observedRows, movedRows, life
 },
 "orbit-collab-core/history-store.js": (module, exports) => {
 "use strict";
-// Observation history in the store's history place (store-layout.js; by month in layout 2): the part of an index item worth recording, which devices record
-// a change, and an indexed reader over loose records and immutable packs. A record keeps the shape
-// {schema: 1, id, observedBy, at, action, actor, before, after, note}. Builds before 2026-10-21 list only
-// history/*.json, so packs stay invisible to them and leave them fewer, recent files.
 const { createHash } = require("node:crypto");
 const { newId } = __orbitUse("orbit-core/runtime/ids.js");
 const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
@@ -13961,10 +13074,8 @@ const { assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
 const { place, recordAt, currentLayout, monthFolder } = __orbitUse("orbit-collab-core/store-layout.js");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 
-// Layout 1: history/ and history/packs/; layout 2: log/history/<YYYY-MM>/ and log/packs/history/.
 const HISTORY_ROOT_OF = () => place("history"), PACK_ROOT_OF = () => place("historyPacks");
 const baseName = file => file.slice(file.lastIndexOf("/") + 1);
-// The files directly in the history folder and, in layout 2, in its month folders; other nesting is not read.
 async function historyFiles(adapter) {
   const root = HISTORY_ROOT_OF();
   if (!await adapter.exists(root)) return null;
@@ -13973,38 +13084,25 @@ async function historyFiles(adapter) {
   return files;
 }
 const DAY_MS = 86400000, MIB = 1048576;
-// A device packs its own records once 200 of them are older than 30 days; a pack holds at most 5,000 records and 8 MiB.
 const PACK_LIMITS = Object.freeze({ minAge: 30 * DAY_MS, minFiles: 200, maxRecords: 5000, maxBytes: 8 * MIB });
-// Pack bodies stay parsed once read, up to this many file bytes; the least recently used leave first.
 const BODY_CACHE_BYTES = 16 * MIB;
 const LOOSE = /^[0-9a-f-]{36}\.json$/, TEMPORARY = /^[0-9a-f-]{36}\.json\.tmp$/, RECORD_ID = /^[0-9a-f-]{36}$/;
 const PACK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const PACK_INDEX = /^([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.index\.json$/;
-// Fields worth recording. Left out on purpose: heads, conflicts, history, childIds, progress and depth (derived),
-// values.rank (derived from the line for source items; reordering is not history), values.authors (document-level,
-// it changes for every item at once), values.documentReview, hashes, line numbers and headings. A fixed list also
-// keeps a plugin upgrade that adds a field from rewriting every item's history.
 const ITEM_FIELDS = ["id", "kind", "nativeKind", "assignees", "parentId"];
 const VALUE_FIELDS = ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "archived", "owner", "permission", "editors"];
 const SOURCE_FIELDS = ["path", "text", "checkbox", "checkStatus", "blockId", "managed", "documentTask", "structure"];
-// A member task block also holds derived text: its metadata line (fields, rank, links), the readable meta line generated
-// from it (parent, people, dates, document links: Obsidian rewrites its links when a document moves) and the projected
-// comments, which change with every reorder or comment. The recorded text leaves them out.
 const MEMBER_METADATA = /^<!-- orbit-task:\{[^\r\n]*\} -->(?:\r?\n)?/gm, MEMBER_META_LINE = /^[^\r\n]*<!-- orbit-meta -->\r?(?:\n|$)/gm;
 const MEMBER_COMMENTS = /^<!-- orbit-comments:begin [0-9a-f-]{36} [0-9a-f]{64} -->\r?\n[\s\S]*?^<!-- orbit-comments:end [0-9a-f-]{36} -->(?:\r?\n)?/gm;
 
-// A recorded text longer than this is stored as its digest (0.1.0-dev.5). A mention whose block is a whole note used to
-// put the note into every observation of it, twice; readers only ever compared the text, and a digest compares the same.
 const TEXT_LIMIT = 240, TEXT_DIGEST = /^sha256:[0-9a-f]{64}$/;
 const textDigest = text => `sha256:${createHash("sha256").update(text).digest("hex")}`;
-// The recorded form of a source text: itself when short (or already a digest), else its digest.
 const recordedText = text => typeof text === "string" && text.length > TEXT_LIMIT && !TEXT_DIGEST.test(text) ? textDigest(text) : text;
 const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const clone = value => JSON.parse(JSON.stringify(value));
 function ensure(condition, message) { if (!condition) throw new Error(message); }
 function pick(object, keys) { const result = {}; for (const key of keys) if (object[key] !== undefined) result[key] = object[key]; return result; }
-// Key-order independent JSON, so equal projections and record copies compare equal.
 function stable(value) {
   if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
   if (plain(value)) return `{${Object.keys(value).filter(key => value[key] !== undefined).sort().map(key => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
@@ -14023,9 +13121,6 @@ function observedItem(item) {
   if (typeof result.source?.text === "string") result.source.text = recordedText(result.source.text);
   return result;
 }
-// What changed between two projections (observedItem) of one item: both sides keep the ID and, for each part (the item,
-// its values, its source), only the fields whose values differ (0.1.0). Readers that compare the fields both sides hold
-// (Board's task history, every build) read it like a whole projection. Returns [before, after].
 function changedPair(before, after) {
   const left = { id: before?.id ?? after?.id }, right = { id: after?.id ?? before?.id };
   for (const key of ITEM_FIELDS) {
@@ -14046,7 +13141,6 @@ function changedPair(before, after) {
   }
   return [left, right];
 }
-// Whether `record` (a history record, whole or field-only) holds the same change of `id` as `pair` (changedPair).
 function sameChange(record, id, pair) {
   const find = list => Array.isArray(list) ? list.find(item => plain(item) && item.id === id) : undefined;
   const before = find(record?.before), after = find(record?.after);
@@ -14054,8 +13148,6 @@ function sameChange(record, id, pair) {
   return stable(changedPair(observedItem(before), observedItem(after))) === stable(pair);
 }
 const OBSERVATION_ACTIONS = new Set(["source-observation", "initial-index"]);
-// Whether the observer's device records a change of this item (full index items; either may be missing): assignees
-// and owners record it; without either, its document's authors; with no authors either, every device, as before.
 function involved(before, after, observer) {
   const sides = [before, after].filter(plain).map(item => ({ assignees: Array.isArray(item.assignees) ? item.assignees : [],
     owner: typeof item.values?.owner === "string" ? item.values.owner : "", authors: Array.isArray(item.values?.authors) ? item.values.authors : [] }));
@@ -14064,7 +13156,6 @@ function involved(before, after, observer) {
   if (sides.some(side => side.authors.includes(observer))) return true;
   return !sides.some(side => side.authors.length);
 }
-// The reader's index entry of a record: `items` are the IDs in before, after and ids.
 function entryOf(record) {
   const items = new Set();
   for (const list of [record.before, record.after]) if (Array.isArray(list)) for (const item of list) if (plain(item) && typeof item.id === "string") items.add(item.id);
@@ -14091,7 +13182,6 @@ function parsePackIndex(raw, file) {
   ensure(inOrder(index.entries), "pack index entries are not sorted by time and ID");
   return { ...index, file, body: `${PACK_ROOT_OF()}/${index.id}.json` };
 }
-// A body is one line of compact JSON that must agree with its index record by record.
 function parsePackBody(raw, pack) {
   ensure(Buffer.byteLength(raw) === pack.bytes && raw.indexOf("\n") === raw.length - 1, "pack body size or layout differs from its index");
   const body = JSON.parse(raw);
@@ -14101,7 +13191,6 @@ function parsePackBody(raw, pack) {
     "a packed record differs from its index entry"));
   return body.records;
 }
-// Splits sorted records into packs within the record and byte limits; a record too large for any pack stays loose.
 function packChunks(records, observer, limits, skipped) {
   const overhead = Buffer.byteLength(`${JSON.stringify({ schema: 1, id: newId(), observer, at: new Date(0).toISOString(), records: [] })}\n`);
   const chunks = []; let chunk = [], size = overhead;
@@ -14115,27 +13204,19 @@ function packChunks(records, observer, limits, skipped) {
   return chunks;
 }
 
-// A cached entry: [id, at, action, items, taskId, observedBy] (history-entries.json, device-local).
 const cachedEntry = value => Array.isArray(value) && value.length === 6 && RECORD_ID.test(value[0]) && isoTime(value[1]) && typeof value[2] === "string" && value[2]
   && Array.isArray(value[3]) && value[3].every(item => typeof item === "string") && typeof value[4] === "string" && validLogin(value[5]);
 const CACHE_SAVE_MS = 5000;
-// latest() reuses the last listing of the history folders this long, unless a vault event said they changed (invalidate):
-// a flush asks for it every minute, and the folders change only when a sync arrives or this device writes.
 const LISTING_REUSE_MS = 600000;
 const REMOVAL_ACTIONS = Object.freeze({ "moved-to-archive": "archived", "source-deleted": "deleted" });
 
 class HistoryStore {
-  // `cache` (optional) is a device-local file path where the index entries of loose records are kept between sessions
-  // (0.1.0): history files never change, so a new session reads only the files it has not seen. `logger` records slow
-  // loads (diagnostics.js).
   constructor(adapter, { cache = "", logger = null } = {}) {
     this.adapter = adapter; this.loose = new Map(); this.packs = new Map(); this.bodies = new Map(); this.problems = new Map(); this.lock = Promise.resolve();
     this.cachePath = typeof cache === "string" ? cache : ""; this.cached = null; this.cacheTimer = null; this.logger = logger;
     this.listedAt = 0; this.stale = true;
   }
-  // The history folders changed (a vault event): the next reader lists them again.
   invalidate() { this.stale = true; }
-  // A record this device just wrote at `file`: known without another listing.
   added(file, record) {
     if (this.listedAt && !recordProblem(record, baseName(file).slice(0, -".json".length))) { this.loose.set(file, { ...entryOf(record), observedBy: record.observedBy, file }); this.saveCacheSoon(); }
   }
@@ -14147,7 +13228,7 @@ class HistoryStore {
       if (!await this.adapter.exists(this.cachePath)) return this.cached;
       const value = JSON.parse(await this.adapter.read(this.cachePath));
       if (value?.schema === 1 && plain(value.entries)) for (const [file, entry] of Object.entries(value.entries)) if (cachedEntry(entry)) this.cached.set(file, entry);
-    } catch { /* A damaged cache is rebuilt from the files. */ }
+    } catch {}
     return this.cached;
   }
   saveCacheSoon() {
@@ -14166,37 +13247,28 @@ class HistoryStore {
     } catch (error) { this.logger?.warn?.("history.cache-write-failed", { error: error?.message }); }
   }
   dispose() { if (this.cacheTimer) { clearTimeout(this.cacheTimer); this.cacheTimer = null; return this.saveCache(); } return Promise.resolve(); }
-  // Queries and packing take turns, so a query never sees half of a pack this device is writing.
   locked(operation) { const run = this.lock.then(operation); this.lock = run.catch(() => {}); return run; }
   read(path) { assertPhysicalPath(this.adapter.getBasePath?.(), path); return this.adapter.read(path); }
-  // A parsed loose record, null when the file is not a valid record (skipped, never changed), undefined once it is gone.
   async readLoose(file) { const read = await this.readLooseSized(file); return read ? read.record : read; }
-  // The same with the file's size: { record, bytes }.
   async readLooseSized(file) {
     let raw;
     try { raw = await this.read(file); } catch (error) { if (!await this.adapter.exists(file)) return undefined; throw error; }
-    let record = null; try { record = JSON.parse(raw); } catch { /* reported below */ }
+    let record = null; try { record = JSON.parse(raw); } catch {}
     const problem = recordProblem(record, baseName(file).slice(0, -".json".length));
     if (problem) { this.problems.set(file, problem); return null; }
     return { record, bytes: Buffer.byteLength(raw) };
   }
-  // Lists both folders and reads only names not seen before: history files are immutable. With `reuse`, a listing that
-  // is recent and that no vault event has outdated stands.
   async refresh({ reuse = false } = {}) {
     const adapter = this.adapter;
     if (reuse && !this.stale && Date.now() - this.listedAt < LISTING_REUSE_MS) return;
-    this.stale = false; // Before the listing: a change seen while it runs asks for the next one.
+    this.stale = false;
     let listed;
     try { listed = await historyFiles(adapter); } catch (error) { this.stale = true; throw error; }
     this.listedAt = Date.now();
-    // A store without the loose folder may still hold packs: after a compaction every record is in one, and Git keeps
-    // no empty folder on the devices that pull it. (Builds before 0.1.0-dev.5 stopped here and read no pack; the
-    // compaction therefore always leaves one loose record, see workspace.compactHistory.)
     const files = (listed || []).filter(path => path.startsWith(`${HISTORY_ROOT_OF()}/`) && LOOSE.test(baseName(path)));
     const present = new Set(files), cache = await this.loadCache();
     let fresh = files.filter(file => !this.loose.has(file));
     for (const file of this.loose.keys()) if (!present.has(file)) this.loose.delete(file);
-    // Entries known from an earlier session need no read.
     let reused = 0;
     fresh = fresh.filter(file => {
       const entry = cache.get(file);
@@ -14220,7 +13292,6 @@ class HistoryStore {
       this.packs.set(file, pack);
     }
   }
-  // A pack's records, read on first use and kept while the cache allows; null when the body is missing or invalid.
   async packRecords(pack) {
     const cached = this.bodies.get(pack.body);
     if (cached) { this.bodies.delete(pack.body); this.bodies.set(pack.body, cached); return cached.records; }
@@ -14238,10 +13309,6 @@ class HistoryStore {
     if (location.file) return await this.readLoose(location.file) || null;
     return (await this.packRecords(location.pack))?.[location.index] || null;
   }
-  // Records about `id` (a task or item ID; all records when empty), newest first, at most `limit`. Only matching bodies
-  // are read. Copies of one record in several places count once; copies that differ are an error, unless one is the
-  // compacted form of the others (history-compact.js: a loose original beside its pack copy, while a compaction's commit
-  // is on its way or after a pass that stopped halfway): then the compact copy is the record.
   query(id = "", limit = 50) {
     return this.locked(async () => {
       await this.refresh();
@@ -14257,7 +13324,7 @@ class HistoryStore {
         if (!copies.length) continue;
         let copy = copies[0];
         if (copies.length > 1 && new Set(copies.map(stable)).size > 1) {
-          const { compactedFrom } = __orbitUse("orbit-collab-core/history-compact.js"); // Looked up here: that module loads this one.
+          const { compactedFrom } = __orbitUse("orbit-collab-core/history-compact.js");
           copy = copies.reduce((small, next) => JSON.stringify(next).length < JSON.stringify(small).length ? next : small);
           if (!copies.every(other => compactedFrom(copy, other))) throw new Error(`History record ${entry.id} has differing copies; keep both and review.`);
         }
@@ -14266,8 +13333,6 @@ class HistoryStore {
       return result;
     });
   }
-  // The newest observation (source-observation or initial-index) of each of `ids` that `observer` recorded, as a Map of
-  // id → record; only the matching record bodies are read.
   latest(ids, observer) {
     return this.locked(async () => {
       await this.refresh({ reuse: true });
@@ -14291,8 +13356,6 @@ class HistoryStore {
       return result;
     });
   }
-  // The item IDs that `moved-to-archive` and `source-deleted` records name, of every observer: { archived, deleted }
-  // (Sets; a deleted ID is in both). Only index entries are used, so a device with an entry cache reads no record.
   removedItems() {
     return this.locked(async () => {
       await this.refresh();
@@ -14303,8 +13366,6 @@ class HistoryStore {
       return result;
     });
   }
-  // The time (`at`) of the newest record that names each of `ids`, as its task or among its items: a Map of id → at,
-  // from the index entries alone.
   touched(ids) {
     return this.locked(async () => {
       await this.refresh({ reuse: true });
@@ -14315,7 +13376,6 @@ class HistoryStore {
       return newest;
     });
   }
-  // Removes a loose file only while its current content equals the verified pack copy, or compacts to it.
   async removeLoose(file, copy) {
     const current = await this.readLoose(file);
     if (current === undefined) { this.loose.delete(file); return false; }
@@ -14323,7 +13383,6 @@ class HistoryStore {
     assertPhysicalPath(this.adapter.getBasePath?.(), file);
     await this.adapter.remove(file); this.loose.delete(file); return true;
   }
-  // Writes body, then index, reads both back and compares every record; returns the stored records.
   async writePack(observer, records, at) {
     const id = newId(), body = `${JSON.stringify({ schema: 1, id, observer, at, records })}\n`;
     const index = `${JSON.stringify({ schema: 1, id, observer, at, entries: records.map(entryOf), count: records.length, bytes: Buffer.byteLength(body) })}\n`;
@@ -14339,8 +13398,6 @@ class HistoryStore {
     this.packs.set(indexPath, pack);
     return { pack, records: stored };
   }
-  // Removes `<id>.json.tmp` files older than a day: a crash between a record's write and its rename left them, and no
-  // reader lists them. Returns how many were removed.
   async removeTemporary(now, check) {
     if (typeof this.adapter.stat !== "function") return 0;
     const listed = await historyFiles(this.adapter);
@@ -14353,11 +13410,6 @@ class HistoryStore {
     }
     return removed;
   }
-  // Packs the observer's loose records older than `minAge` once at least `minFiles` exist. Records already in a known
-  // pack are only removed. Order per pack: body, index, read back and compare, then remove each loose file after
-  // comparing it once more. Any failure stops: duplicates are fine, gaps are not.
-  // Before the first removal, Git must not ignore the packs (`git check-ignore`; `ignored` replaces it in tests): removing
-  // loose records that Git would not share stops the pass.
   pack(observer, { now = Date.now(), prepare = async () => {}, check = async () => {}, limits = PACK_LIMITS, ignored = paths => gitIgnores(this.adapter.getBasePath?.(), paths) } = {}) {
     return this.locked(async () => {
       let guarded = false;
@@ -14394,34 +13446,12 @@ class HistoryStore {
   }
 }
 module.exports = { HistoryStore, observedItem, involved, stable, entryOf, changedPair, sameChange, recordedText, packChunks, PACK_LIMITS };
-// Read at access time: the places follow the vault's store layout.
 Object.defineProperty(module.exports, "HISTORY_ROOT", { get: HISTORY_ROOT_OF, enumerable: true });
 Object.defineProperty(module.exports, "PACK_ROOT", { get: PACK_ROOT_OF, enumerable: true });
 
 },
 "orbit-collab-core/history-compact.js": (module, exports) => {
 "use strict";
-// History compaction (Orbit Collab 0.1.0-dev.5): a one-off pass that a maintainer starts (workspace.compactHistory, the
-// request history.compact). Builds of October 2026 wrote whole index items into every observation, every observing
-// device wrote the same change, and intents repeated a task's values; the store's history folder grew to tens of MB of
-// which a tenth says something. The pass rewrites every loose record into packs (history-store.js) and removes the
-// loose files:
-//
-//   1. An observation (`source-observation`, `initial-index`) keeps, per item, only what observedItem records. An item on
-//      both sides keeps the fields that differ (changedPair); an item whose sides differ in nothing recorded (hash and
-//      line churn) goes; a record left without items goes.
-//   2. A recorded text longer than 240 characters becomes its digest (observedItem does this for new records too).
-//   3. The same change of the same item recorded again within an hour (another observer's device, or a second device
-//      of one account) goes; the earliest stays.
-//   4. An intent loses `before` (the task's values before the write); no reader uses it.
-//   5. What remains is written as packs with the same record IDs, one observer per pack, read back and compared record
-//      by record; only then is each loose original read once more, compared with what was packed, and removed.
-//
-// Readers of every build see the result as ordinary packs: the pack format is unchanged, and a reader drops the index
-// entries of loose files that are gone. The packs and the removals must reach the other devices as one commit (the
-// caller pauses Orbit Sync): a device that held a loose original beside its compacted pack copy would meet two
-// differing copies of one record. A pass that stopped halfway is finished by running it again. A dry run reads and
-// counts and writes nothing.
 const { createHash } = require("node:crypto");
 const { gitIgnores } = __orbitUse("orbit-core/node/git-ignores.js");
 const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
@@ -14434,8 +13464,6 @@ const HOUR_MS = 3600000, READ_BATCH = 16;
 const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const digest = text => createHash("sha256").update(text).digest("hex");
-// The items of one side by ID, or null when the side is not a list of items with distinct string IDs (such a record is
-// left as it is: nothing here guesses).
 function sideOf(list) {
   if (list === undefined) return new Map();
   if (!Array.isArray(list)) return null;
@@ -14446,8 +13474,6 @@ function sideOf(list) {
   }
   return items;
 }
-// Steps 1, 2 and 4 for one record, without looking at any other: the same record in its compact form (a new object when
-// something changed, the record itself otherwise). An observation may come back with no items; compactHistory drops it.
 function compactRecord(record) {
   if (!plain(record) || typeof record.action !== "string") return record;
   if (/-intent$/.test(record.action) && plain(record.before)) { const { before: _before, ...rest } = record; return rest; }
@@ -14459,7 +13485,7 @@ function compactRecord(record) {
     const old = before.has(id) ? observedItem(before.get(id)) : null, next = after.has(id) ? observedItem(after.get(id)) : null;
     if (old && next) {
       const [l, r] = changedPair(old, next);
-      if (Object.keys(l).length === 1 && Object.keys(r).length === 1) continue; // Nothing recorded differs.
+      if (Object.keys(l).length === 1 && Object.keys(r).length === 1) continue;
       left.push(l); right.push(r); pairs = true;
     } else if (old) left.push(old); else right.push(next);
   }
@@ -14467,8 +13493,6 @@ function compactRecord(record) {
   if (pairs) compact.changes = "fields";
   return stable(compact) === stable(record) ? record : compact;
 }
-// Whether `copy` is `original` or what a compaction made of it: the original's compact form, possibly without items
-// that step 3 dropped as repeated. A loose original and its pack copy relate like this.
 function compactedFrom(copy, original) {
   if (stable(copy) === stable(original)) return true;
   try {
@@ -14481,8 +13505,6 @@ function compactedFrom(copy, original) {
   } catch { return false; }
 }
 const itemless = record => OBSERVATIONS.has(record.action) && Array.isArray(record.before) && Array.isArray(record.after) && !record.before.length && !record.after.length;
-// Step 3 over compacted records in time order: returns the records that stay (new objects where items left) and counts
-// the items and records that went.
 function dropDuplicates(records, counts) {
   const seen = new Map(), kept = [];
   for (const record of records) {
@@ -14501,15 +13523,6 @@ function dropDuplicates(records, counts) {
   }
   return kept;
 }
-// Compacts every loose record of `store` (a HistoryStore). options:
-//   dryRun   count only, write and remove nothing
-//   now      the packs' time (ms)
-//   prepare  async, creates the pack folder before the first pack
-//   check    async, called before every write and removal; it throws to stop the pass (identity changed, a scan runs)
-//   ignored  async paths => true when Git ignores them (the pass stops before it removes anything)
-// Returns { dryRun, records: { loose, kept, rewritten, unchanged, empty, duplicate, duplicateItems, skipped },
-//   bytes: { before, after }, packs: [ids], removed }. `bytes.before` counts the loose files as they are stored,
-//   `bytes.after` the pack bodies and indexes (estimated from the records in a dry run).
 function compactHistory(store, { dryRun = false, now = Date.now(), prepare = async () => {}, check = async () => {}, limits = PACK_LIMITS,
   ignored = paths => gitIgnores(store.adapter.getBasePath?.(), paths) } = {}) {
   return store.locked(async () => {
@@ -14518,12 +13531,9 @@ function compactHistory(store, { dryRun = false, now = Date.now(), prepare = asy
     try {
       await store.refresh();
       const files = [...store.loose].filter(([, entry]) => entry).map(([file]) => file);
-      summary.records.skipped = store.loose.size - files.length; // Files that are no valid record stay where they are.
-      // A record already in a pack (an earlier pass stopped before it removed the loose file) is only removed below.
+      summary.records.skipped = store.loose.size - files.length;
       const packed = new Map();
       for (const pack of store.packs.values()) if (pack) pack.entries.forEach((entry, index) => { if (!packed.has(entry.id)) packed.set(entry.id, { pack, index }); });
-      // Pass 1: one record at a time, so the whole history is never in memory in its stored form. `plans` keeps, per
-      // file, the compact record and a digest of it for the comparison before the file is removed.
       const plans = [];
       for (let start = 0; start < files.length; start += READ_BATCH) await Promise.all(files.slice(start, start + READ_BATCH).map(async file => {
         const read = await store.readLooseSized(file);
@@ -14534,7 +13544,6 @@ function compactHistory(store, { dryRun = false, now = Date.now(), prepare = asy
       plans.sort((a, b) => compare(a.at, b.at) || compare(a.id, b.id));
       summary.records.loose = plans.length;
       for (const plan of plans) summary.bytes.before += plan.bytes;
-      // Steps 1 and 3: records without items go, then repeated changes.
       const live = plans.filter(plan => !packed.has(plan.id) && !itemless(plan.compact));
       summary.records.empty = plans.filter(plan => !packed.has(plan.id) && itemless(plan.compact)).length;
       const kept = new Map(dropDuplicates(live.map(plan => plan.compact), summary.records).map(record => [record.id, record]));
@@ -14544,7 +13553,6 @@ function compactHistory(store, { dryRun = false, now = Date.now(), prepare = asy
         summary.records.kept++;
         if (plan.changed || final !== plan.compact) summary.records.rewritten++; else summary.records.unchanged++;
       }
-      // Step 5: one observer per pack, within the pack limits.
       const byObserver = new Map();
       for (const record of kept.values()) { if (!byObserver.has(record.observedBy)) byObserver.set(record.observedBy, []); byObserver.get(record.observedBy).push(record); }
       const chunks = [], oversized = [];
@@ -14552,7 +13560,6 @@ function compactHistory(store, { dryRun = false, now = Date.now(), prepare = asy
         if (!validLogin(observer)) throw new Error("A history record names an invalid observer; nothing was compacted.");
         for (const chunk of packChunks(records, observer, limits, oversized)) chunks.push({ observer, records: chunk });
       }
-      // A record too large for any pack stays loose, as it is.
       const loose = new Set(oversized);
       summary.records.skipped += loose.size; summary.records.kept -= loose.size;
       if (dryRun) {
@@ -14573,8 +13580,6 @@ function compactHistory(store, { dryRun = false, now = Date.now(), prepare = asy
         if (await ignored([pack.file, pack.body]) === true) throw new Error(t("Git ignores the history pack folder {path}, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.", { path: `${pack.file.slice(0, pack.file.lastIndexOf("/"))}/` }));
         guarded = true;
       };
-      // Every pack is written and verified before the first loose file goes: a pass that stops here leaves duplicates
-      // that the next pass removes, never a gap.
       const stored = new Map();
       for (const { observer, records } of chunks) {
         await check();
@@ -14584,8 +13589,6 @@ function compactHistory(store, { dryRun = false, now = Date.now(), prepare = asy
         summary.bytes.after += written.pack.bytes + Buffer.byteLength(await store.read(written.pack.file));
         for (const record of written.records) stored.set(record.id, record);
       }
-      // Removal: the file must still compact to what the plan saw. A kept record must also be in a verified pack (this
-      // pass's, or an earlier pass's with the same content); a dropped record needs no copy.
       for (const plan of plans) {
         if (loose.has(plan.id)) { summary.bytes.after += plan.bytes; continue; }
         await check();
@@ -14619,11 +13622,6 @@ module.exports = __orbitUse("orbit-core/collab/markdown.js");
 },
 "orbit-core/collab/markdown.js": (module, exports) => {
 "use strict";
-
-/**
- * Collab Markdown task, mention, table, callout, and block-anchor engine
- * (`V2-ARCH-02`, `S4-01`, `V3-16`, `V3-30`).
- */
 
 const { parsePersonalTasks, isPersonalTaskPath } = __orbitUse("orbit-core/collab/personal-tasks.js");
 const { documentAuthors, documentOwner } = __orbitUse("orbit-core/collab/document-metadata.js");
@@ -14683,7 +13681,7 @@ const DEFAULT_SCOPE = Object.freeze({
   maxFiles: 5000,
   maxFileBytes: 1048576,
 });
-const DECISION_TAG = /(?:^|\s)#(?:decision|decision-needed|决策|待决策)(?![\w/-])/;
+const DECISION_TAG = /(?:^|\s)#(?:decision|decision-needed|\u51b3\u7b56|\u5f85\u51b3\u7b56)(?![\w/-])/;
 const STANDALONE_ANCHOR = /^\s*\^([A-Za-z0-9-]+)\s*$/;
 const CONTAINER_COMMENT = /<!--\s*orbit-container-id:([0-9a-f-]{36})\s*-->/;
 
@@ -14885,7 +13883,7 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
   const firstLine = lines.findIndex(line => line.trim());
   const declaration = lines[firstLine] || "";
   const declared = mentions(declaration, members);
-  const isDeclaration = !managed && !personal && declared.length && /^[\s,，;；、]*$/.test(replaceMentions(declaration, [], members));
+  const isDeclaration = !managed && !personal && declared.length && /^[\s,\uff0c;\uff1b\u3001]*$/.test(replaceMentions(declaration, [], members));
   if (isDeclaration) assignedDocument.push(...declared.filter(login => !assignedDocument.includes(login)));
   const documentOwn = ownAssignments(fm.orbit_assignees, members);
   if (isDeclaration) {
@@ -14940,7 +13938,6 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
     const ownText = textOf(node.lines.filter(line => !claimed(node, line)));
     const assigned = [...new Set([...inherited, ...mentions(assignmentText, members)])];
     node.assigned = assigned;
-    // List items absorb child paragraph lines into `node.lines`; skip child paragraphs so anchors are not claimed twice.
     if (node.type === "paragraph" && node.parent?.type === "list") continue;
 
     const checkbox = node.checkbox ?? null;
@@ -15078,7 +14075,7 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
     if (node.type === "blockquote" || node.parent?.type === "blockquote") {
       lead = lead.replace(/^\s*\[![^\]\s]+\][+-]?\s*(?=\S)/, "");
     }
-    lead = lead.replace(/^[\s:：,，;；、]+/, "");
+    lead = lead.replace(/^[\s:\uff1a,\uff0c;\uff1b\u3001]+/, "");
     const title = String(managed ? fm.orbit_title || clean : lead).replace(/\s+/g, " ").trim().slice(0, 300) || "Assignment";
 
     const trail = [];
@@ -15093,7 +14090,7 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
       {
         title,
         status,
-        due: managed || wholeTask ? defaults.due : /📅\s*(\d{4}-\d\d-\d\d)/.exec(node.ownText)?.[1] || "",
+        due: managed || wholeTask ? defaults.due : /\ud83d\udcc5\s*(\d{4}-\d\d-\d\d)/.exec(node.ownText)?.[1] || "",
         description: managed || wholeTask ? String(fm.orbit_description || "") : "",
         note: managed ? String(fm.orbit_related_note || "") : path,
         parentId: managed || wholeTask ? String(fm.orbit_parent_id || "") : "",
@@ -15328,11 +14325,6 @@ module.exports = {
 "orbit-core/collab/vault-paths.js": (module, exports) => {
 "use strict";
 
-/**
- * Shared agent-folder resolution for Orbit Collab vaults (`V3-32`).
- * Prefers exact target case before falling back to case-insensitive matching.
- */
-
 const AGENT_FOLDERS = Object.freeze({
   archive: Object.freeze(["Archive"]),
   attachments: Object.freeze(["Attachments", "attachments"]),
@@ -15355,10 +14347,6 @@ function namesOf(key) {
   return names;
 }
 
-/**
- * Returns the root child spelling used for `key`, preferring exact canonical case first
- * so residual lowercase folders do not shadow migrated PascalCase folders (`V3-32`).
- */
 function resolveTop(rootNamesList, key) {
   const names = namesOf(key);
   const exact = new Set();
@@ -15437,23 +14425,17 @@ module.exports = {
 },
 "orbit-core/collab/personal-tasks.js": (module, exports) => {
 "use strict";
-// This module owns only delimited task blocks. Text outside those blocks is never regenerated.
 const { createHash } = require("node:crypto");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
-// core.js loads markdown.js, which loads this module; look the helper up at call time so the cycle never sees a
-// half-initialized core.
 const { safeNotePath } = __orbitUse("orbit-core/storage/vault-paths.js");
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const STATUSES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
 const TITLES = ["Backlog", "To do", "In progress", "In review", "Done", "Canceled"];
 const BEGIN = "<!-- orbit-tasks:begin -->", END = "<!-- orbit-tasks:end -->", META = "<!-- orbit-meta -->";
-// Generated lines are a shared data format: every member's device must write identical bytes, so these labels
-// and the comment clock (team time, UTC+08:00) never follow the local UI language or time zone.
-const LABEL = Object.freeze({ parent: "↳ 父任务", assignees: "负责", priority: "优先级", due: "截止", documents: "文档", source: "来源", comments: "评论", deleted: "（已删除）" });
-const PRIORITY_LABEL = Object.freeze({ low: "低", medium: "中", high: "高", urgent: "紧急" });
-// The one neutral line in Orbit-managed member files (任务与待办.md, 个人看板.md); vault data, not UI text.
-const MANAGED_NOTICE = "> [!info] 由 Orbit 自动维护，请在看板中编辑任务。";
+const LABEL = Object.freeze({ parent: "\u21b3 \u7236\u4efb\u52a1", assignees: "\u8d1f\u8d23", priority: "\u4f18\u5148\u7ea7", due: "\u622a\u6b62", documents: "\u6587\u6863", source: "\u6765\u6e90", comments: "\u8bc4\u8bba", deleted: "\uff08\u5df2\u5220\u9664\uff09" });
+const PRIORITY_LABEL = Object.freeze({ low: "\u4f4e", medium: "\u4e2d", high: "\u9ad8", urgent: "\u7d27\u6025" });
+const MANAGED_NOTICE = "> [!info] \u7531 Orbit \u81ea\u52a8\u7ef4\u62a4\uff0c\u8bf7\u5728\u770b\u677f\u4e2d\u7f16\u8f91\u4efb\u52a1\u3002";
 const TEAM_OFFSET_MS = 8 * 60 * 60 * 1000;
 const hash = text => createHash("sha256").update(text).digest("hex");
 const eolOf = raw => raw.includes("\r\n") ? "\r\n" : "\n";
@@ -15502,39 +14484,32 @@ function maskCodeFences(raw) {
 const encodeTarget = text => text.replace(/[%\s()<>[\]\\^`]/g, char => ({ "(": "%28", ")": "%29" })[char] || encodeURIComponent(char));
 const linkLabel = text => String(text).replace(/[\\[\]]/g, "\\$&").replace(/</g, "&lt;").replace(/\s+/g, " ").trim();
 function noteLink(label, path, fragment = "") { return `[${linkLabel(label)}](${path ? encodeTarget(path) : ""}${fragment ? `#${fragment}` : ""})`; }
-// One readable line under the checkbox; machine data stays in the metadata comment. Same-note parents use a block link
-// that survives status moves; other notes are linked by vault path so Obsidian can update them on rename.
 function metaLine(data, context = {}) {
   const parts = [], parent = data.parentId ? context.parent : null;
-  if (parent?.title) parts.push(`${LABEL.parent}：${parent.blockId ? noteLink(parent.title, parent.path && parent.path !== context.path ? parent.path : "", `^${parent.blockId}`) : parent.path ? noteLink(parent.title, parent.path) : linkLabel(parent.title)}`);
-  if (data.assignees.length) parts.push(`${LABEL.assignees}：${data.assignees.map(login => `@${login}`).join(" ")}`);
-  if (PRIORITY_LABEL[data.priority]) parts.push(`${LABEL.priority}：${PRIORITY_LABEL[data.priority]}`);
-  if (data.due) parts.push(`${LABEL.due}：${data.due}`);
-  // Linked documents stay readable links in the member file: 文档：[name](path) · [name](path).
-  if (data.links?.length) parts.push(`${LABEL.documents}：${data.links.map(path => noteLink(path.split("/").at(-1).replace(/\.md$/i, ""), path)).join(" · ")}`);
+  if (parent?.title) parts.push(`${LABEL.parent}\uff1a${parent.blockId ? noteLink(parent.title, parent.path && parent.path !== context.path ? parent.path : "", `^${parent.blockId}`) : parent.path ? noteLink(parent.title, parent.path) : linkLabel(parent.title)}`);
+  if (data.assignees.length) parts.push(`${LABEL.assignees}\uff1a${data.assignees.map(login => `@${login}`).join(" ")}`);
+  if (PRIORITY_LABEL[data.priority]) parts.push(`${LABEL.priority}\uff1a${PRIORITY_LABEL[data.priority]}`);
+  if (data.due) parts.push(`${LABEL.due}\uff1a${data.due}`);
+  if (data.links?.length) parts.push(`${LABEL.documents}\uff1a${data.links.map(path => noteLink(path.split("/").at(-1).replace(/\.md$/i, ""), path)).join(" \u00b7 ")}`);
   if (data.sourceId && data.note) {
     const heading = data.sourceHeading || "", name = data.note.split("/").at(-1).replace(/\.md$/i, "");
     const shown = heading.replace(/(^|\s)@(?:\{[^{}\r\n]*\}|[\p{L}\p{N}_-]+)/gu, "$1").replace(/\s+/g, " ").trim();
-    // Obsidian matches heading links after replacing its reserved link characters with spaces.
     const target = heading.replace(/%%|\[\[|\]\]|[#|^\\:[\]]/g, " ").replace(/\s+/g, " ").trim();
-    parts.push(`${LABEL.source}：${noteLink(shown ? `${name} › ${shown}` : name, data.note, data.sourceBlock ? `^${data.sourceBlock}` : target ? encodeTarget(target) : "")}`);
+    parts.push(`${LABEL.source}\uff1a${noteLink(shown ? `${name} \u203a ${shown}` : name, data.note, data.sourceBlock ? `^${data.sourceBlock}` : target ? encodeTarget(target) : "")}`);
   }
-  return parts.length ? `${parts.join(" · ")} ${META}` : "";
+  return parts.length ? `${parts.join(" \u00b7 ")} ${META}` : "";
 }
-// True when a task block's meta line names its parent with another title than `title` (the parent was renamed since).
 function staleParentLabel(text, title) {
-  const line = String(text || "").split(/\r?\n/).find(row => /<!-- orbit-meta -->\s*$/.test(row)), prefix = `${LABEL.parent}：`;
+  const line = String(text || "").split(/\r?\n/).find(row => /<!-- orbit-meta -->\s*$/.test(row)), prefix = `${LABEL.parent}\uff1a`;
   if (!line?.startsWith(prefix) || typeof title !== "string" || !title) return false;
   const shown = line.slice(prefix.length);
-  return !(shown.startsWith(`[${linkLabel(title)}](`) || shown.startsWith(`${linkLabel(title)} · `) || shown.startsWith(`${linkLabel(title)} ${META}`));
+  return !(shown.startsWith(`[${linkLabel(title)}](`) || shown.startsWith(`${linkLabel(title)} \u00b7 `) || shown.startsWith(`${linkLabel(title)} ${META}`));
 }
 function parentContext(parsed, data, context = {}) {
   if (!data.parentId || context.parent !== undefined) return context;
   const parent = parsed?.tasks.find(task => task.data.id === data.parentId);
   return { ...context, parent: parent ? { title: parent.data.title, path: context.path || "", blockId: `orbit-${parent.data.id}` } : null };
 }
-// The meta line lives between the checkbox and the first managed region. Insert it only there and never touch a
-// handwritten line; ambiguous copies are left alone.
 function metaEdit(block, task, meta, eol) {
   const from = task.primaryEnd - task.start, region = /^<!-- orbit-(?:content|comments):begin\b/m.exec(block.slice(from));
   const to = region ? from + region.index : task.closeStart - task.start;
@@ -15554,26 +14529,16 @@ function stableJson(value) {
     ? Object.fromEntries(Object.keys(item).sort().map(key => [key, sorted(item[key])])) : item;
   return JSON.stringify(sorted(value)).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
 }
-// A member's task list: 任务与待办.md directly in a folder named "<alias> (@<login>)", wherever the member root puts it
-// (0.1.0; builds before 0.1.0 knew only 团队/成员与分工/<member>/).
 const MEMBER_FILE = name => new RegExp(`^(?:[^/]+/)*[^/]+ \\(@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\\)/${name}$`, "i");
-const TASK_FILE = MEMBER_FILE("任务与待办\\.md");
-// A period page beside it (0.1.0-dev.5): "已完成任务 <YYYY> Q<n>.md" holds the closed tasks that the owner's device rolled
-// out of the live file, as a whole member task document (`orbit_kind: personal-tasks`, the same region and blocks), so
-// every build indexes them with the same IDs. Vault data, not UI text; the name holds no archive word, because sources
-// under an archive segment are never scanned.
-const ROLLED_NAME = "已完成任务", ROLLED_FILE = MEMBER_FILE(`${ROLLED_NAME} \\d{4} Q[1-4]\\.md`);
+const TASK_FILE = MEMBER_FILE("\u4efb\u52a1\u4e0e\u5f85\u529e\\.md");
+const ROLLED_NAME = "\u5df2\u5b8c\u6210\u4efb\u52a1", ROLLED_FILE = MEMBER_FILE(`${ROLLED_NAME} \\d{4} Q[1-4]\\.md`);
 function isLiveTaskPath(path) { return typeof path === "string" && TASK_FILE.test(path); }
 function isRolledTaskPath(path) { return typeof path === "string" && ROLLED_FILE.test(path); }
-// A member task document by its path: the live file or one of its period pages.
 function isPersonalTaskPath(path) { return isLiveTaskPath(path) || isRolledTaskPath(path); }
-// The period page of a task last changed at `at` (ms), beside the member task document `path`: by quarter, on the team
-// clock (UTC+08:00), so every device of the member names the same page.
 function rolledTaskPath(path, at) {
   const time = new Date(at + TEAM_OFFSET_MS), folder = path.slice(0, path.lastIndexOf("/") + 1);
   return `${folder}${ROLLED_NAME} ${time.getUTCFullYear()} Q${Math.floor(time.getUTCMonth() / 3) + 1}.md`;
 }
-// A period page's own name, for its heading.
 function rolledTitle(path) { return path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, ""); }
 function validateMetadata(data) {
   if (!data || data.version !== 1 || !ID.test(data.id || "")) throw new Error("Personal task has an invalid orbit_id or metadata version.");
@@ -15585,19 +14550,11 @@ function validateMetadata(data) {
   for (const field of ["project", "cycle", "due", "note", "decisionId", "sourceId", "sourceBlock", "sourceHeading"]) if (data[field] !== undefined && (typeof data[field] !== "string" || data[field].length > 1024 || data[field].includes("\0"))) throw new Error(`Invalid personal task ${field}.`);
   for (const field of ["decisionId", "sourceId"]) if (data[field] && !ID.test(data[field])) throw new Error(`Invalid personal task ${field}.`);
   for (const field of ["labels", "blockedBy"]) if (data[field] !== undefined && (!Array.isArray(data[field]) || data[field].length > 100 || data[field].some(value => typeof value !== "string" || value.length > 100 || (field === "blockedBy" && !ID.test(value))))) throw new Error(`Invalid personal task ${field}.`);
-  // Optional linked documents. Older builds ignore the field and keep it when they rewrite the metadata.
   if (data.links !== undefined && (!Array.isArray(data.links) || data.links.length > 20 || data.links.some(path => !safeNotePath(path)) || new Set(data.links).size !== data.links.length)) throw new Error("Invalid personal task links.");
-  // Optional linked mentions (Orbit Collab 0.0.6): candidate IDs in the member's chosen order. Builds before 0.0.6 do
-  // not read the field, and keep it when they rewrite the metadata ({ ...data, ...patch }).
   if (data.mentions !== undefined && (!Array.isArray(data.mentions) || data.mentions.length > 100 || data.mentions.some(id => !ID.test(id)) || new Set(data.mentions).size !== data.mentions.length)) throw new Error("Invalid personal task mentions.");
-  // Optional related tasks (0.1.0-dev.5): task IDs, stored once on the task the member was editing; the index gives both
-  // sides `relatedIds`. The readable meta line never shows them. Builds before 0.1.0-dev.5 do not read the field and
-  // keep it when they rewrite the metadata ({ ...data, ...patch }).
   if (data.related !== undefined && (!Array.isArray(data.related) || data.related.length > 100 || data.related.some(id => !ID.test(id) || id === data.id) || new Set(data.related).size !== data.related.length)) throw new Error("Invalid personal task related tasks.");
   if (data.rank !== undefined && !Number.isFinite(data.rank)) throw new Error("Invalid personal task rank.");
   if (data.archived !== undefined && typeof data.archived !== "boolean") throw new Error("Invalid personal task archived value.");
-  // When and by whom the task was created and last changed through Orbit (0.1.0). Builds before 0.1.0 do not read these
-  // fields and keep them when they rewrite the metadata ({ ...data, ...patch }).
   for (const field of ["createdAt", "updatedAt"]) if (data[field] !== undefined && (typeof data[field] !== "string" || data[field].length > 40 || !Number.isFinite(Date.parse(data[field])))) throw new Error(`Invalid personal task ${field}.`);
   for (const field of ["createdBy", "updatedBy"]) if (data[field] !== undefined && !LOGIN.test(data[field])) throw new Error(`Invalid personal task ${field}.`);
 }
@@ -15765,8 +14722,6 @@ function taskBlock(data, content = "", eol = "\n", context = {}) {
   const meta = metaLine(data, context);
   return `${metadataLine(data)}${eol}- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${data.id}${eol}${eol}${meta ? `${meta}${eol}` : ""}<!-- orbit-content:begin -->${eol}${content.replace(/\r?\n/g, eol)}${eol}<!-- orbit-content:end -->${eol}<!-- orbit-task:end ${data.id} -->${eol}`;
 }
-// New blocks and status moves go to the top of their section (0.1.0), below the heading and its blank line, so the
-// newest task reads first. Builds before 0.1.0 append at the end of the section; both orders parse the same.
 function insertBlock(raw, block, status) {
   const parsed = parsePersonalTasks(raw), index = STATUSES.indexOf(status);
   if (!parsed || index < 0) throw new Error("Missing task region or invalid status.");
@@ -15794,7 +14749,6 @@ function updatePersonalTask(raw, id, patch, context = {}) {
     const range = contentRange(block); if (!range) throw new Error("Task content region is missing; preserve its manual text.");
     edits.push({ ...range, text: patch.description.replace(/\r?\n/g, eol) + eol });
   }
-  // Replace only the primary checkbox line, never any subordinate checklist or prose.
   if (patch.title !== undefined || patch.status !== undefined) {
     const start = task.primaryStart - task.start, end = task.primaryEnd - task.start;
     edits.push({ start, end, text: `- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${id}` });
@@ -15804,14 +14758,11 @@ function updatePersonalTask(raw, id, patch, context = {}) {
   for (const edit of edits.sort((a, b) => b.start - a.start)) block = block.slice(0, edit.start) + edit.text + block.slice(edit.end);
   block = metadataLine(data) + eol + block.slice(task.metadataEnd - task.start);
   if (data.status !== task.section) {
-    // Take the separator line that insertion added with the block, so repeated moves do not pile up blank lines.
     const end = task.end + (raw.startsWith("\r\n", task.end) ? 2 : raw[task.end] === "\n" ? 1 : 0);
     return insertBlock(raw.slice(0, task.start) + raw.slice(end), block, data.status);
   }
   return raw.slice(0, task.start) + block + raw.slice(task.end);
 }
-// Takes whole task blocks out of a member task document: { raw, blocks } with the text that remains and the blocks
-// ({ data, text }) in their order. A block leaves with the separator line that insertion added, like a status move.
 function removeBlocks(raw, ids) {
   const parsed = parsePersonalTasks(raw), wanted = new Set(ids), tasks = (parsed?.tasks || []).filter(task => wanted.has(task.data.id));
   if (tasks.length !== wanted.size) throw new Error("A task block to move is no longer in its note.");
@@ -15822,8 +14773,6 @@ function removeBlocks(raw, ids) {
   }
   return { raw: next, blocks: tasks.map(task => ({ data: task.data, text: task.text })) };
 }
-// Puts whole blocks (from removeBlocks) into a member task document, each in the section of its status, in their order.
-// The text of a block is kept byte for byte: description, comments and their digest move as they are.
 function insertBlocks(raw, blocks) {
   const parsed = parsePersonalTasks(raw);
   if (!parsed) throw new Error("Missing task region or invalid status.");
@@ -15849,7 +14798,6 @@ function projectComments(comments, taskId, eol = "\n") {
   const children = new Map();
   for (const record of items) { const parent = record.values.parentId || ""; if (!children.has(parent)) children.set(parent, []); children.get(parent).push(record); }
   for (const list of children.values()) list.sort((a, b) => createdAt(a).localeCompare(createdAt(b)) || a.id.localeCompare(b.id));
-  // Deleted comments are omitted; one keeps a bare placeholder only while live replies still hang below it.
   const visible = new Map(), shown = record => {
     if (!visible.has(record.id)) visible.set(record.id, !record.values.deleted || (children.get(record.id) || []).some(shown));
     return visible.get(record.id);
@@ -15862,14 +14810,14 @@ function projectComments(comments, taskId, eol = "\n") {
       if (!shown(record)) continue;
       if (value.deleted) lines.push(`${indent}- ${LABEL.deleted}`);
       else {
-        const time = teamTime(createdAt(record)), head = `${indent}- @${value.owner}${time ? ` · ${time}` : ""}：`, rows = commentRows(value.text);
+        const time = teamTime(createdAt(record)), head = `${indent}- @${value.owner}${time ? ` \u00b7 ${time}` : ""}\uff1a`, rows = commentRows(value.text);
         if (/^\s*(?:`{3,}|~{3,}|\$\$|#{1,6}\s|[-*+]\s|\d+[.)]\s|>)/.test(rows[0])) lines.push(head, `${indent}  `, ...rows.map(line => `${indent}  ${line}`));
         else lines.push(`${head}${rows[0]}`, ...rows.slice(1).map(line => `${indent}  ${line}`));
       }
       emit(record.id, level + 1);
     }
   };
-  emit(); return lines.length ? `${LABEL.comments}：${eol}${lines.join(eol)}${eol}` : "";
+  emit(); return lines.length ? `${LABEL.comments}\uff1a${eol}${lines.join(eol)}${eol}` : "";
 }
 function createdAt(record) {
   const history = Array.isArray(record.history) ? record.history : [];
@@ -15878,7 +14826,6 @@ function createdAt(record) {
 }
 function teamTime(at) { const time = Date.parse(at); return Number.isFinite(time) ? new Date(time + TEAM_OFFSET_MS).toISOString().slice(0, 16).replace("T", " ") : ""; }
 function commentRows(text) {
-  // Escape managed delimiters and this task's anchor; close a dangling fence so it cannot hide the delimiters below.
   const rows = text.replace(/\r\n?/g, "\n").replace(/<!--/g, "&lt;!--").replace(/\^(orbit-[0-9a-f-]{36}[ \t]*)$/gm, "&#94;$1").split("\n");
   let fence = null;
   for (const row of rows) {
@@ -15906,10 +14853,6 @@ module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, MEMBER_FILE, isPersonal
 "orbit-core/node/git-ignores.js": (module, exports) => {
 "use strict";
 
-/**
- * Checks whether paths inside a Git repository are ignored without consulting the index (`PERF-03`).
- */
-
 const { execFile } = require("node:child_process");
 
 function gitIgnores(base, paths) {
@@ -15928,9 +14871,6 @@ module.exports = {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-/**
- * Generates a RFC 4122 v4 UUID using Web Crypto first and Node crypto as fallback.
- */
 function newId() {
   if (typeof globalThis.crypto?.randomUUID === "function") {
     return globalThis.crypto.randomUUID();
@@ -15953,15 +14893,10 @@ module.exports = {
 "orbit-board/src/decisions-panel.js": (module, exports) => {
 "use strict";
 
-// Decisions tab (OrbitBoardView methods mixed in by plugin.js) and the linked-decision dialog used while Orbit Decisions is off.
-// A review decision (linked from a page's orbit_review_decision) carries a review chip, the page and its trajectory;
-// archived decisions leave the lanes for one collapsed group at the end of Closed, and older (packed) ones load on request.
-// Also the Board's helpers for settled history: by-ID loading of a packed record and the row that shows older items.
 const { Component, TFile } = require("obsidian");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 const { place } = __orbitUse("orbit-collab-core/store-layout.js");
 const { openTrajectory, reviewsByDecision, stateChip, REVIEW_STATES } = __orbitUse("orbit-collab-core/trajectory.js");
-// computedState: a vote as every device computes it from its records (phase, effective deadline, counts, result).
 const { PRIORITIES, VOTE_GRACE_MS = 2 * 60 * 1000 } = __orbitUse("orbit-core/collab/core-constants.js");
 const { tallyDecision, decisionState: computedState } = __orbitUse("orbit-core/collab/decisions-tally.js");
 const kit = __orbitUse("orbit-collab-core/ui-kit.js");
@@ -15970,10 +14905,6 @@ const { itemRow, kindIcon, threadLast, syncPanelGroups } = __orbitUse("orbit-boa
 const { BoardModal, kitButton } = __orbitUse("orbit-board/src/modals.js");
 const { PRIORITY_TONES } = __orbitUse("orbit-collab-core/pickers.js");
 
-// Settled decisions and threads wait in packs (Identity's storage tiers) until something needs them; lists show only
-// loaded records, and Identity builds before the tiers have neither isCold, coldTopics nor thaw. A by-ID view loads a
-// packed record itself, one thaw per record at a time. A failure is kept until something retries, so a missing pack
-// is not read again on every render. Identity fires orbit-collab:changed after a thaw; Board renders from that.
 const thawing = new Map();
 function coldRecord(plugin, kind, id) {
   const api = plugin.provider(), key = `${kind}/${id}`;
@@ -15989,12 +14920,10 @@ function coldRecord(plugin, kind, id) {
   return state;
 }
 function retryCold(plugin, kind, id) { thawing.delete(`${kind}/${id}`); plugin.notify(); }
-// Explicit actions (opening a linked decision) wait for a packed record and try a failed one again.
 async function warmRecord(plugin, kind, id) {
   if (thawing.get(`${kind}/${id}`)?.loading === false) thawing.delete(`${kind}/${id}`);
   await coldRecord(plugin, kind, id)?.promise;
 }
-// Packed topics a spec names, newest first; index facts only (kind, id, last, records, status or path and taskId).
 function coldTopics(plugin, spec) {
   const api = plugin.provider();
   if (typeof api?.coldTopics !== "function" || typeof api.thaw !== "function") return [];
@@ -16002,14 +14931,9 @@ function coldTopics(plugin, spec) {
 }
 async function thawTopics(plugin, specs) {
   const api = plugin.provider();
-  if (typeof api?.thaw !== "function") throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
+  if (typeof api?.thaw !== "function") throw new Error("Enable Orbit Identity v1 in Settings \u2192 Community plugins, then retry.");
   for (const spec of specs) await api.thaw(spec);
 }
-// One quiet full-width row at the end of a list loads its packed items for this session. It names how many only while
-// no filter narrows the list (cold topics carry no content to filter), stays busy across redraws until the thaw
-// settles, and the list redraws from orbit-collab:changed. Keyboard focus then moves to the first item that appeared,
-// in the row's own group (`near`) when one did; errors go to the view's status line, and an info line says so when the
-// filters hide everything that was loaded.
 function olderRow(view, parent, { key, label, countLabel, count, items, near = "", narrowed, thaw }) {
   const loading = view.olderLoading ||= new Set();
   const row = kit.button(parent, { label: count ? t(countLabel, { count }) : t(label), icon: "history", variant: "quiet", onClick: () => {
@@ -16019,22 +14943,19 @@ function olderRow(view, parent, { key, label, countLabel, count, items, near = "
     void view.plugin.run(label, async () => {
       try { await thaw(); } finally { loading.delete(key); }
       if (view.renderDeferred || view.plugin.dragged) return;
-      // Drawn now, so the rows the thaw added can take focus.
       view.refreshSafely?.(true);
       const shown = node => !node.disabled && (typeof node.getClientRects !== "function" || node.getClientRects().length > 0);
       const listed = [...view.board.querySelectorAll(items)], added = listed.filter(node => !before.has(node.dataset.focusKey));
       if (!added.length && narrowed) view.showStatus?.(t("Older items loaded. None match the current filters."), "info");
-      // The row left with the render that brought the items; focus it had (and lost) goes to the first new one.
       const first = (near && added.find(node => node.closest?.(near) && shown(node))) || added.find(shown) || listed.filter(shown).at(-1);
       if (focused && (!doc.activeElement || doc.activeElement === doc.body)) first?.focus?.();
     }, null, view);
   } });
   row.classList.add("orbit-board-older");
   row.dataset.focusKey = `older:${key}`;
-  // Busy: the kit's spinner and a loading label; aria-disabled rather than disabled, so keyboard focus stays on the row.
   const paint = busy => {
     const text = row.querySelector(".orbit-ui-btn-label");
-    if (text) text.textContent = busy ? t("Loading…") : count ? t(countLabel, { count }) : t(label);
+    if (text) text.textContent = busy ? t("Loading\u2026") : count ? t(countLabel, { count }) : t(label);
     row.classList.toggle("is-loading", busy);
     row.setAttribute("aria-busy", String(busy));
     if (busy) row.setAttribute("aria-disabled", "true"); else row.removeAttribute("aria-disabled");
@@ -16046,16 +14967,13 @@ function olderRow(view, parent, { key, label, countLabel, count, items, near = "
 const activity = record => record.history?.at(-1)?.at || "";
 const byTitle = (a, b) => friendly(a.values.title).localeCompare(friendly(b.values.title));
 const rank = record => PRIORITIES.indexOf(record.values.priority || "none");
-// ISO timestamps sort as text; decisions without a deadline go last.
 const deadline = record => record.values.closesAt || "9999";
-// Sort keys from the view's display popover; closed decisions never sort by priority.
 const ORDER = {
   priority: (a, b) => rank(b) - rank(a) || activity(b).localeCompare(activity(a)) || byTitle(a, b),
   deadline: (a, b) => deadline(a).localeCompare(deadline(b)) || rank(b) - rank(a) || byTitle(a, b),
   updated: (a, b) => activity(b).localeCompare(activity(a)) || byTitle(a, b),
 };
 
-// The team's settings for the computed vote (Identity's api.team(): decision format and tie-breaker), or null (format 1).
 function teamOf(plugin) { try { return plugin?.provider?.()?.team?.() || null; } catch { return null; } }
 
 function shortTime(value) {
@@ -16064,10 +14982,6 @@ function shortTime(value) {
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
-// A decision's state as every device computes it from the records (core decisionState): Draft / Voting / Counting / Closed
-// (草稿 / 投票中 / 计票中 / 已结束), a vote past its effective deadline being closed like one its owner ended, with what it still
-// waits for (`note`: counting grace window, "Other" leading for owner, tie for tie-breaker, or moved/unanswered deadline)
-// and the computed vote (`vote`). Nothing is written when a deadline passes. `name` shows a login.
 function decisionState(record, ballots = [], { team = null, now = Date.now(), name = login => `@${login}` } = {}) {
   if (conflicted(record)) return { key: "conflict", label: "Conflict", tone: "red", vote: null, note: null };
   let vote = null;
@@ -16096,31 +15010,25 @@ function shortDateTime(value) {
   catch { return date.toLocaleString(); }
 }
 
-// Only well-formed definitions are tallied; the shared tally rejects invalid ballots itself.
 function tally(record, ballots) {
   try { return Array.isArray(record.values.options) && !conflicted(record) ? tallyDecision(record, ballots) : null; } catch { return null; }
 }
 
-// The result's label: the stored outcome, or the computed one of a vote that ended at its deadline (`outcome`).
 function outcomeLabel(record, outcome = record.values.outcome) {
   const value = record.values;
   if (!outcome) return "";
   return friendly(value.options?.find(option => option.id === outcome)?.label || t(outcome === "other" ? "Other" : "Unavailable option"));
 }
 
-// A closed multiple-choice vote's result is its final counts: "A 3 · B 2 · C 0 …", most votes first (ties keep the
-// option order), as on the decision's own card.
 function countsLine(value, result, limit = 3) {
   const plain = text => friendly(text).replace(/[*_~`>#$[\]]/g, "").replace(/\s+/g, " ").trim();
   const ids = [...(value.options || []).map(option => option.id), ...(value.allowOther ? ["other"] : [])];
   const counts = ids.map((id, index) => ({ index, count: result.counts?.[id] || 0,
     label: id === "other" ? t("Other") : plain(value.options.find(option => option.id === id)?.label || "") })).sort((a, b) => b.count - a.count || a.index - b.index);
-  const short = text => text.length > 24 ? `${text.slice(0, 24)}…` : text;
-  return counts.slice(0, limit).map(item => `${short(item.label)} ${item.count}`).join(" · ") + (counts.length > limit ? " …" : "");
+  const short = text => text.length > 24 ? `${text.slice(0, 24)}\u2026` : text;
+  return counts.slice(0, limit).map(item => `${short(item.label)} ${item.count}`).join(" \u00b7 ") + (counts.length > limit ? " \u2026" : "");
 }
 
-// Whether a vote waits for `actor` to act (reminders.js's rules): a tie or an unanswered end for its tie-breaker (the
-// team's, else the owner), or, for the owner, a running vote without a deadline that every voter has answered.
 function decisionWaits(record, actor, state, { team = null, members = [] } = {}) {
   const value = record.values, vote = state?.vote;
   if (!actor || !vote) return false;
@@ -16138,8 +15046,6 @@ function ballotBelongsToActor(item, decisionId, actor) {
   return voter === actor;
 }
 
-// "Related to me" for a decision (relevance.md): a draft I own; a running vote I may vote in and have not; a vote that
-// waits for me; a closed vote I owned or voted in. Comments are not a relation. `state` is decisionState's.
 function decisionRelated(record, actor, { ballots = [], ballotsByDecision = null, state, team = null, members = [] } = {}) {
   if (!actor || !state || conflicted(record)) return false;
   const value = record.values, own = value.owner === actor;
@@ -16154,8 +15060,6 @@ function decisionRelated(record, actor, { ballots = [], ballotsByDecision = null
   return own || voted;
 }
 
-// Every decision linked to a task: its own linked decision (decisionId) first, then decisions that link the task
-// through their taskId or their links (decision format 2), newest change first.
 function linkedDecisions(snapshot, task) {
   const decisions = snapshot?.decisions || [], own = task?.values?.decisionId || "", found = [];
   if (own) found.push({ id: own, record: decisions.find(record => record.id === own) || null, own: true });
@@ -16165,30 +15069,20 @@ function linkedDecisions(snapshot, task) {
   return found;
 }
 
-// A decision's state as one icon (drafts dashed, votes half full, closed ones checked), in the status icons' tones.
 const STATE_ICONS = { draft: "backlog", open: "in-progress", closed: "done" };
 
 const decisionsPanel = {
-  // One list: Active (drafts and running votes), Closed (with older decisions on request) and Archived, which starts
-  // folded. A row: state, title (priority, a tie and a page review as marks), what it waits for or its result, votes,
-  // voters; Vote, details, trajectory and the menu on hover.
   renderDecisions(snapshot) {
     const query = this.state.filters.query.trim().toLocaleLowerCase(), context = this.decisionContext(snapshot), ballots = context.ballots;
     const records = snapshot.decisions.filter(record => this.decisionMatches(record, snapshot, context, this.state.filters.assignee, query));
     const sort = ORDER[this.sortFor?.("decisions")] ? this.sortFor("decisions") : "priority";
     const app = this.app || this.plugin.app;
-    // Review decisions by id, from the pages that link them.
     this.reviewIndex = reviewsByDecision(app);
     const filtered = records.length < snapshot.decisions.length, live = records.filter(record => !record.archived), archived = records.filter(record => record.archived);
-    // Settled decisions not loaded yet; drafts among them join Active once loaded. Their state is computed only once
-    // they are loaded (a pack's index keeps the stored status).
     const older = coldTopics(this.plugin, { kind: "decision" }).length, narrowed = Boolean(this.state.filters.assignee || (this.filtersOf("decisions").priority || []).length || query);
-    // Every vote's state as computed for this snapshot: a vote past its effective deadline is in Closed like one its
-    // owner ended.
     const now = context.now;
     this.decisionStates = context.states;
     const done = record => this.decisionStates.get(record.id)?.key === "closed";
-    // At the next effective deadline (or the end of the counting grace period) a vote transitions: refresh then.
     clearTimeout(this.decisionTimer);
     const wakeAt = state => {
       if (state.key !== "open" || !state.vote?.deadline) return NaN;
@@ -16262,7 +15156,6 @@ const decisionsPanel = {
     else delete row.dataset.counting;
     row.dataset.priority = closed || archived || state.key === "conflict" ? "none" : value.priority || "none";
     row.classList.toggle("is-closed", closed || archived);
-    // A decision archived because its page was deleted names that reason instead of Archived.
     const pageGone = archived && record.archived?.derived === "document-deleted";
     const label = archived ? (pageGone ? "Document deleted" : "Archived") : state.label;
     const iconCell = kit.cell(row, "mod-icon orbit-board-cell is-kind");
@@ -16273,10 +15166,8 @@ const decisionsPanel = {
     kit.el(title, "span", "orbit-board-title", friendly(value.title) || t("Unresolved decision")).title = friendly(value.title);
     const marks = kit.el(title, "span", "orbit-board-marks");
     if (!closed && !archived && state.key !== "conflict" && PRIORITY_TONES[value.priority]) kit.priorityIcon(marks, value.priority).setAttribute("aria-label", t("Priority: {priority}", { priority: t(titleCase(value.priority)) }));
-    // The counts up to the effective deadline.
     const result = state.key === "draft" || archived ? null : state.vote?.tally || null;
     if (!closed && result?.result?.tied?.length) kit.el(marks, "span", "orbit-board-mark is-warning", t("Tied"));
-    // The reviewed page of a review decision: its review state; the row opens the page.
     if (review && !archived) {
       const page = kit.el(marks, "button", "orbit-board-mark");
       page.type = "button"; page.dataset.focusKey = `${record.id}-page`;
@@ -16294,7 +15185,6 @@ const decisionsPanel = {
     const actions = kit.cell(row, "mod-actions orbit-board-cell is-actions orbit-board-hover-actions");
     const decisionsApi = app?.plugins?.plugins?.["orbit-decisions"]?.api;
     const canManageDecisions = decisionsApi?.version === 1 && typeof decisionsApi.openDecision === "function";
-    // Voting stays where it was: the decision's dialog, opened at its ballot, hidden during the counting grace window.
     if (state.key === "open" && !state.vote?.counting && snapshot.actor && (!value.eligible?.length || value.eligible.includes(snapshot.actor)) && !review) {
       kit.button(actions, { label: t("Vote"), icon: "vote", variant: "soft", size: "small", onClick: () => { void this.plugin.run("Vote", () => this.plugin.openDecision(record.id, { ballot: true }), null, this); } }).dataset.focusKey = `${record.id}-vote`;
     } else if (closed && !archived && state.vote?.waiting === "owner" && state.vote?.result?.other && !review && canManageDecisions
@@ -16309,7 +15199,6 @@ const decisionsPanel = {
     if (review) icon("git-graph", "Review trajectory", "trajectory", () => openTrajectory(app, review.path));
     icon("panel-right-open", "Open details", "open", () => this.plugin.openDecision(record.id));
     const own = Boolean(snapshot.actor) && (value.owner === snapshot.actor || adminState(app).admin) && typeof this.plugin.provider()?.archive === "function";
-    // Menus open straight from the click: a run's closing refresh would redraw the row and close the menu.
     if (own) {
       const more = kit.iconButton(actions, { icon: "more-horizontal", label: t("More actions"), size: "small", onClick: event => openMenu(this.plugin, this.decisionMenu(record, review, snapshot), event, more, this) });
       more.setAttribute("aria-haspopup", "menu"); more.dataset.focusKey = `${record.id}-more`;
@@ -16319,7 +15208,6 @@ const decisionsPanel = {
     return row;
   },
 
-  // What a decision waits for or what it ended with, in one short text.
   decisionText(record, state, result, { archived, pageGone }) {
     const value = record.values;
     if (archived) {
@@ -16329,7 +15217,6 @@ const decisionsPanel = {
     }
     if (state.key === "conflict") return t("Decision needs resolution");
     if (state.key === "closed") {
-      // The result its owner recorded, or the one the votes (or a tie-break) gave at the deadline.
       const label = outcomeLabel(record, state.vote ? state.vote.outcome : value.outcome);
       if (label) return t("Outcome: {label}", { label });
       if (value.mode === "multiple" && result) return t("Result: {counts}", { counts: countsLine(value, result) });
@@ -16337,16 +15224,12 @@ const decisionsPanel = {
     }
     if (state.note) return state.note.text;
     if (state.key === "draft") return t("Draft");
-    // When voting ends (the effective deadline; a moved one is named by the note instead).
     const deadline = state.vote?.deadline || value.closesAt;
     return deadline ? t("Closes {date}", { date: shortDateTime(deadline) }) : t("No deadline");
   },
 
-  // Card menu: details, the reviewed page and its trajectory, and archiving for the decision's owner and the team's
-  // admins (archive flags are separate files every build reads, so an admin needs no readiness gate here).
   decisionMenu(record, review, snapshot) {
     const app = this.app || this.plugin.app, api = this.plugin.provider();
-    // A decision archived because its page was deleted stays archived while the page is deleted: no Unarchive here.
     const own = Boolean(snapshot.actor) && (record.values.owner === snapshot.actor || adminState(app).admin) && typeof api?.archive === "function"
       && record.archived?.derived !== "document-deleted";
     return [
@@ -16358,8 +15241,6 @@ const decisionsPanel = {
     ];
   },
 
-  // Archiving keeps the decision readable with its votes and discussion, but frozen and listed apart; only its owner
-  // (or an admin) can.
   async archiveDecision(record, archive) {
     const api = await this.plugin.readyProvider(true);
     if (typeof api.archive !== "function") throw new Error("Update Orbit Identity to archive decisions.");
@@ -16370,14 +15251,11 @@ const decisionsPanel = {
     this.showStatus?.(t(archive ? "Archived. Find it under Archived at the end of Closed." : "Unarchived. The decision is back in its lane."), "success");
   },
 
-  // Display name of a member for short phrases such as who archived a decision.
   memberLabel(login) {
     if (!login) return t("Unknown");
     try { return memberLabelMap(this.plugin.snapshot()).get(login) || login; } catch { return login; }
   },
 
-  // The decision's own note (its generated reference), else a note that embeds its block, else the linked task's source;
-  // with none of these, its details. A review decision's document is the page it reviews.
   async openDecisionDocument(record) {
     const app = this.app || this.plugin.app, vault = app.vault;
     const review = this.reviewIndex?.get(record.id) || reviewsByDecision(app).get(record.id);
@@ -16396,7 +15274,6 @@ const decisionsPanel = {
   },
 };
 
-// Read-only summary of a linked decision while Orbit Decisions is disabled: chips, options with counts, properties.
 class DecisionSummaryModal extends BoardModal {
   constructor(plugin, id) {
     super(plugin);
@@ -16435,7 +15312,6 @@ class DecisionSummaryModal extends BoardModal {
     const state = record ? decisionState(record, ballots, { team, now }) : null;
     const decisionsApi = this.app.plugins?.plugins?.["orbit-decisions"]?.api;
     const decisionsReady = decisionsApi?.version === 1 && typeof decisionsApi.openDecision === "function";
-    // A packed (settled) decision loads first: the dialog says so, then shows it, instead of calling it unavailable.
     const cold = record ? null : coldRecord(this.plugin, "decision", this.id);
     const signature = JSON.stringify([
       record?.heads, record?.values, record?.conflicts, record?.archived, review?.state,
@@ -16471,7 +15347,6 @@ class DecisionSummaryModal extends BoardModal {
       this.setStatus(this.banner, countingReady ? t("The deadline has passed. The votes are being counted; the result follows at {time}.", { time: countingReady }) : t("Counting votes"), "warning");
     } else if (!decisionsReady) this.setStatus(this.banner, "Enable Orbit Decisions to vote or manage this decision.", "info");
     else this.setStatus(this.banner, "");
-    // The vote as computed now, with its counts up to the effective deadline.
     const value = record.values, result = state.vote?.tally || tally(record, ballots);
     const label = outcomeLabel(record, state.vote ? state.vote.outcome : value.outcome);
     this.heading.textContent = friendly(value.title) || t("Decision needs resolution");
@@ -16497,7 +15372,7 @@ class DecisionSummaryModal extends BoardModal {
     for (const [field, label, text] of [
       ["mode", "Voting mode", value.mode === "multiple" ? "Multiple choices" : "Single choice"],
       ["closesAt", "Deadline", closes ? shortDateTime(closes) : "No deadline"],
-      ["quorum", "Quorum", String(value.quorum ?? "—")],
+      ["quorum", "Quorum", String(value.quorum ?? "\u2014")],
       ["eligible", "Eligible voters", value.eligible?.length ? value.eligible.map((login) => `@${login}`).join(", ") : "All identified members"],
       ["owner", "Owner", value.owner ? `@${value.owner}` : "Unknown"],
     ]) {
@@ -16536,7 +15411,6 @@ module.exports = { decisionsPanel, DecisionSummaryModal, coldRecord, retryCold, 
 "orbit-board/src/modals.js": (module, exports) => {
 "use strict";
 
-// BoardModal base class (the shared kit dialog skeleton) and the small Board dialogs: saved view and scan scope.
 const { Modal, Component } = require("obsidian");
 const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
@@ -16544,8 +15418,6 @@ const { newId } = __orbitUse("orbit-core/runtime/ids.js");
 const { place } = __orbitUse("orbit-collab-core/store-layout.js");
 const { element, input, conflicted, copy, changedFields, assertUnchanged, errorText } = __orbitUse("orbit-board/src/ui.js");
 
-// The kit's button (orbit-collab-core/ui-kit.js) with a translated label; `mods` are its variants (primary, soft, quiet,
-// danger, link) and size (small, large), and flush hangs a quiet button's padding at the start of a line.
 const VARIANTS = ["primary", "soft", "quiet", "danger", "link"];
 function kitButton(parent, label, onClick, { icon = "", mods = [], title = "" } = {}) {
   const node = kit.button(parent, { label: label ? t(label) : "", icon: icon || undefined, variant: mods.filter(mod => VARIANTS.includes(mod)).join(" "),
@@ -16554,10 +15426,8 @@ function kitButton(parent, label, onClick, { icon = "", mods = [], title = "" } 
   return node;
 }
 
-// Kit form field: a muted label above the control that `build` appends, then optional help.
 function kitField(parent, label, build, { wide = false, help = "", className = "", field = "" } = {}) {
   const wrap = element(parent, "label", `orbit-ui-field${wide ? " is-wide" : ""}${className ? ` ${className}` : ""}`);
-  // `field` names the field for scripts and the members' guide (data-field), whatever the interface language.
   if (field) wrap.dataset.field = field;
   element(wrap, "span", "orbit-ui-field-label", label);
   const control = build(wrap);
@@ -16574,7 +15444,6 @@ class BoardModal extends Modal {
     this.renderOwner = new Component(); this.renderOwner.load();
   }
 
-  // Kit skeleton: size "wide" | "narrow" | "" (760px). The hero carries the title; sections follow; a sticky footer ends the body.
   mount(title, size = "") {
     this.disposed = false;
     this.modalEl.classList.add("orbit-ui-modal", "orbit-board-dialog");
@@ -16582,7 +15451,6 @@ class BoardModal extends Modal {
     this.contentEl.classList.add("orbit-board-modal");
     this.hero = element(this.contentEl, "header", "orbit-ui-modal-hero");
     this.heading = element(this.hero, "h2", "orbit-board-dialog-title", title);
-    // Named by its visible heading: Obsidian shows an aria-label on the dialog as a hover tooltip.
     this.heading.id = `orbit-board-dialog-title-${++dialogSerial}`;
     this.modalEl.removeAttribute("aria-label");
     this.modalEl.setAttribute("aria-labelledby", this.heading.id);
@@ -16590,7 +15458,6 @@ class BoardModal extends Modal {
     this.bindPrimaryKey();
   }
 
-  // Cmd/Ctrl+Enter runs the footer's primary action. A focused comment composer keeps the shortcut for posting.
   bindPrimaryKey() {
     if (this.primaryKeyBound) return;
     this.primaryKeyBound = true;
@@ -16600,14 +15467,12 @@ class BoardModal extends Modal {
       if (this.primary && !this.primary.disabled && this.contentEl.contains(this.primary)) this.primary.click();
       return true;
     };
-    // Key names are identifiers, not UI text, so they stay out of the translation catalogs (single quotes).
     if (typeof this.scope?.register === "function") this.scope.register(['Mod'], 'Enter', () => { run(); return false; });
     else this.modalEl.addEventListener?.("keydown", event => {
       if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.defaultPrevented && run()) event.preventDefault();
     });
   }
 
-  // Footer: secondary and destructive actions start, cancel and one primary action end.
   footer(parent = this.contentEl) {
     const bar = element(parent, "footer", "orbit-ui-modal-footer orbit-board-dialog-footer");
     const start = element(bar, "div", "orbit-board-dialog-actions");
@@ -16616,7 +15481,6 @@ class BoardModal extends Modal {
     return { bar, start, end };
   }
 
-  // One status line per dialog: errors from explicit actions and read-only reasons, never a toast.
   statusLine(parent = this.contentEl) {
     const node = element(parent, "div", "orbit-ui-banner orbit-board-dialog-status");
     node.setAttribute("role", "status");
@@ -16631,7 +15495,6 @@ class BoardModal extends Modal {
     node.hidden = !message;
   }
 
-  // Explicit actions report errors in the dialog's status line; `plugin.run` keeps the busy state.
   attempt(label, action, control) {
     return this.plugin.run(label, async () => {
       this.error = "";
@@ -16675,7 +15538,6 @@ class SaveViewModal extends BoardModal {
     this.name.placeholder = t("For example: Open tasks this week");
     const own = this.previous && this.previous.values.owner === this.plugin.snapshot().actor && !conflicted(this.previous);
     const row = element(form, "label", "orbit-board-check-row");
-    // Updating applies only while a saved view is selected.
     row.hidden = !this.previous;
     this.overwrite = input(row, "checkbox", false);
     const text = element(row, "span", "orbit-board-check-text");
@@ -16683,9 +15545,8 @@ class SaveViewModal extends BoardModal {
     element(text, "span", "orbit-ui-field-help", own ? "Only its owner can update it. Leave unchecked to save a copy." : "You can't update this view, so a copy will be saved.");
     this.overwrite.disabled = !own;
     element(form, "p", "orbit-ui-field-help", "Shared views are visible to all collaborators; names and filters are not private.");
-    // Filters a shared view cannot carry for every build (several values in one field, members, due dates) stay here.
     if (this.view.unshared?.length) kit.el(form, "p", "orbit-ui-field-help orbit-board-save-local",
-      t("These filters stay on this device and are not saved in the shared view: {fields}.", { fields: this.view.unshared.join(language() === "en" ? ", " : "、") }));
+      t("These filters stay on this device and are not saved in the shared view: {fields}.", { fields: this.view.unshared.join(language() === "en" ? ", " : "\u3001") }));
     this.banner = this.statusLine(form);
     const { end } = this.footer(form);
     kitButton(end, "Cancel", () => this.close(), { mods: ["quiet"] });
@@ -16722,14 +15583,12 @@ class SaveViewModal extends BoardModal {
       assertUnchanged(this.previous.values, current.values, Object.keys(patch));
     }
     if (Object.keys(patch).length) await api.mutate("view", id, patch);
-    // No toast: the saved view becomes the selected view in the Board header.
     this.view.selectedViewId = id;
     this.plugin.notify();
     this.close();
   }
 }
 
-// Scan scope (watched folders): one vault-relative folder per line.
 class ScopeModal extends BoardModal {
   onOpen() {
     this.mount("Scan scope", "narrow");
@@ -16744,7 +15603,6 @@ class ScopeModal extends BoardModal {
       node.placeholder = t(placeholder);
       return node;
     }, { help, field });
-    // The empty folder ("") is the whole vault; it shows as an empty list, and an empty list saves as the whole vault.
     const whole = service.scope.watchedFolders.includes("");
     const watched = area("Include folders", "One vault-relative folder per line; no wildcards. Leave empty to scan the whole vault.",
       whole ? [] : service.scope.watchedFolders, 6, "Whole vault. Or one folder per line, for example Projects/Launch", "include");
@@ -16773,21 +15631,12 @@ module.exports = { BoardModal, SaveViewModal, ScopeModal, kitButton, kitField };
 "orbit-board/src/mentions-panel.js": (module, exports) => {
 "use strict";
 
-// Mentions & requests tab (round Feature 12, 0.1.0-dev.6): OrbitBoardView methods applied by plugin.js. One folding
-// group per source document (folded until the member opens it, as this device remembers), one row per mention: what it
-// is (its block kind), where (the heading trail), its text, whom it names and when Notify told the reader. Converting
-// and linking it to a task are its hover actions; its menu holds the rest. Promotion records a personal task and never
-// rewrites the source; a converted or linked mention then lives in Tasks and leaves this tab. "Latest mention" orders
-// documents, and the top-level entries inside them, by the newest time Notify notified the reader about a mention
-// (re-sent rounds count); documents Notify has no time for follow by activity. "Title" orders documents by file name;
-// entries keep document order. A group draws its rows when first opened, a page at a time.
 const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 const { canEdit } = __orbitUse("orbit-collab-core/permissions.js");
 const { conflicted, friendly, richText, hierarchy, assigneesOf, errorText, collator, openMenu, MENTION_KINDS, MEMBER_ROOT, docPolicyOf, noteAccessRefusal, taskCreateTargetPath } = __orbitUse("orbit-board/src/ui.js");
 const { itemRow, kindIcon, timeCell, threadLast, syncPanelGroups } = __orbitUse("orbit-board/src/rows.js");
 
-// Granularity follows the scanned Markdown structure; decision requests keep their own kind.
 const GRANULARITY = { heading: ["Section", "heading"], list: ["List", "list"], paragraph: ["Paragraph", "pilcrow"], blockquote: ["Quote", "quote"], document: ["Document", "file-text"] };
 const MAX_DEPTH = 3;
 
@@ -16796,8 +15645,6 @@ function granularity(record) {
   const structure = Object.hasOwn(GRANULARITY, record.source?.structure) ? record.source.structure : "paragraph";
   return [structure, ...GRANULARITY[structure]];
 }
-// With the Title sort, pages whose names begin with a date (YYYY-MM-DD, YYYYMMDD or YYYY-MM) come first, newest first;
-// 0 leaves two other names to the title order (0.1.0).
 const DATED = /^(\d{4})(?:-(\d{2})-(\d{2})|(\d{2})(\d{2})|-(\d{2}))(?=$|[\s_-])/;
 function dateOf(name) {
   const match = DATED.exec(String(name || ""));
@@ -16813,7 +15660,6 @@ function datedFirst(a, b) {
 function fileName(path) {
   return String(path || "").split("/").at(-1).replace(/\.md$/i, "");
 }
-// Breadcrumbs and row text are plain: no Markdown punctuation, link targets, block IDs or Orbit markers.
 function plain(text) {
   return friendly(String(text ?? "").replace(/<!--[\s\S]*?-->/g, "").replace(/\s+\^[\w-]+\s*$/, "")
     .replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (match, target, alias) => alias || target)
@@ -16823,18 +15669,14 @@ function headingTrail(record) {
   const headings = Array.isArray(record.source?.headings) ? record.source.headings : [];
   return headings.map(item => plain(typeof item === "string" ? item : item?.text ?? item?.title ?? "")).filter(Boolean);
 }
-// The group header already names the file, so the trail drops a first heading that repeats the file name.
 function breadcrumb(record) {
   const trail = headingTrail(record), name = plain(fileName(record.source?.path || record.values?.note)).toLocaleLowerCase();
   return trail.length && trail[0].toLocaleLowerCase() === name ? trail.slice(1) : trail;
 }
-// A block's text as plain lines: list markers, task boxes, quote marks and headings' hashes left out.
 function textLines(record) {
   return String(record.source?.text || richText(record, true) || "").split("\n")
     .map(line => plain(line.replace(/^\s*>\s?/, "").replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?/, ""))).filter(Boolean);
 }
-// Notify's latest mention notification per record ID (api.mentionTimes, 0.0.9+), or null without it: the order then
-// falls back to activity silently.
 function notifyTimes(app, ids) {
   try {
     const api = app?.plugins?.plugins?.["orbit-notify"]?.api;
@@ -16863,8 +15705,6 @@ function mentionText(record) {
   return text;
 }
 
-// Top-level entries (with the rows nested under them: children and deeper list items) newest first by their latest
-// notification time; a tie keeps document order (the sort is stable).
 function newestFirst(items, timeOf) {
   const chunks = [];
   for (const item of items) {
@@ -16917,7 +15757,6 @@ const mentionsPanel = {
       }
     }
     const sharedLinkRefusal = tasks.length ? this.mentionSharedLinkAccess(snapshot) : undefined;
-    // Kind | heading trail and text | people | when; convert, link and the menu show on hover.
     const groupSpecs = !tasks.length ? [] : ordered.map(({ path, records }) => {
       const first = records[0], folder = path.split("/").slice(0, -1).join("/");
       const editable = first.source && !first.source.managed && canUpdateDoc;
@@ -16961,7 +15800,6 @@ const mentionsPanel = {
     });
   },
 
-  // The notification time of each shown mention (0 when Notify has none), and the key mentionTimesChanged compares.
   mentionClock(ids, byTitle) {
     const times = notifyTimes(this.app || this.plugin.app, ids);
     const timeOf = id => { const value = Number(times?.get(id)); return Number.isFinite(value) && value > 0 ? value : 0; };
@@ -16970,7 +15808,6 @@ const mentionsPanel = {
     return timeOf;
   },
 
-  // Notify's rows changed: only a Mentions tab ordered by latest mention whose times moved redraws.
   mentionTimesChanged() {
     if (this.mode !== "mentions" || !this.mentionIds || !this.board) return;
     const times = notifyTimes(this.app || this.plugin.app, this.mentionIds);
@@ -16978,7 +15815,6 @@ const mentionsPanel = {
     if (key !== this.mentionTimesKey) this.refreshSafely(true);
   },
 
-  // Most recent activity: the source file's modification time or the latest comment on one of its mentions.
   mentionActivity(records, snapshot, commentLatestByTask = null) {
     const path = records[0].source?.path || "";
     let latest = Number(this.app.vault?.getAbstractFileByPath?.(path)?.stat?.mtime) || 0;
@@ -17022,10 +15858,8 @@ const mentionsPanel = {
     return { convert, link };
   },
 
-  // A mention: its kind, the heading trail and its first line (the rest on a second line), whom it names, when Notify
-  // told the reader; convert and link on hover. A document card (the whole note assigned) names how many tasks it holds.
   renderMentionRow(body, record, snapshot, depth, notified, docTaskCounts = null, precomputedLink = undefined) {
-    const [kind, label, icon] = granularity(record), lines = textLines(record), trail = breadcrumb(record).join(" › ");
+    const [kind, label, icon] = granularity(record), lines = textLines(record), trail = breadcrumb(record).join(" \u203a ");
     const row = itemRow(body, { focusKey: `${record.id}-row`, className: "orbit-board-mention", onOpen: () => this.openMention(record) });
     row.dataset.kind = kind; row.style.setProperty("--orbit-board-depth", String(depth));
     kindIcon(kit.cell(row, "mod-icon orbit-board-cell is-kind"), icon, t(label));
@@ -17073,11 +15907,10 @@ const mentionsPanel = {
     return row;
   },
 
-  // The row opens the source at its line; failures stay on the row.
   openMention(record) {
     return this.attemptMention(record.id, "Open source", async () => {
       const api = this.plugin.provider();
-      if (!api) throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
+      if (!api) throw new Error("Enable Orbit Identity v1 in Settings \u2192 Community plugins, then retry.");
       await api.workspace.openSource(record.id);
     });
   },
@@ -17087,7 +15920,6 @@ const mentionsPanel = {
     this.selectTab("tasks", "");
   },
 
-  // Row actions report failures on the row itself, never in a corner toast; the row redraws only when its error changed.
   async attemptMention(id, label, action) {
     try { await action(); if (this.mentionErrors?.delete(id)) this.refreshSafely(true); }
     catch (error) { (this.mentionErrors ||= new Map()).set(id, { text: t("{field}: {value}", { field: t(label), value: errorText(error) }) }); this.refreshSafely(true); }
@@ -17106,36 +15938,24 @@ module.exports = __orbitUse("orbit-core/collab/reveal.js");
 "orbit-core/collab/reveal.js": (module, exports) => {
 "use strict";
 
-// Opens a note at a target and flashes it: the one navigation every Orbit surface uses (Notify rows, Board cards, comment
-// threads, decisions). A target is found again by content when the note changed after it was recorded, so a position
-// follows its text (R7). Lines are 0-based and offsets refer to the LF-normalized text without a BOM (excerpt.normalize),
-// like CodeMirror lines minus one and Obsidian's eState line.
-//
-// Content keys let a record find its text again without storing the text: `lineKey(line)` and `blockKey(lines)` are
-// short SHA-256 digests of the text with Orbit markers removed and all whitespace runs collapsed, so indentation, trailing
-// spaces, re-wrapped markers and moves never change them, while any edit of the words does.
 const { createHash } = require("node:crypto");
 const { normalize, lineStarts, lineAt, blocks, widenLines } = __orbitUse("orbit-core/collab/excerpt.js");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 
 const FLASH_MS = 1800, STYLE_ID = "orbit-reveal-style", FLASH = "orbit-reveal-flash";
-// The highlight of a document change: longer, in green, lines and words (changes.js).
 const CHANGE_MS = 6000, CHANGE = "orbit-change-flash";
 const MARKERS = /(?:^|\s)\^orbit-[A-Za-z0-9-]+(?=\s*$)|<!--\s*orbit-[\s\S]*?-->/g;
 const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
 const KEY = /^[0-9a-f]{16}$/;
 
-// Normalized line text, the shape both keys hash; blank lines and marker-only lines give "".
 const keyText = line => String(line ?? "").replace(MARKERS, " ").replace(/\s+/g, " ").trim();
 const hash = text => createHash("sha256").update(text).digest("hex").slice(0, 16);
 function lineKey(line) { const text = keyText(line); return text ? hash(text) : ""; }
-// A block key covers several lines (an array, or text split at line breaks); blank lines inside do not count.
 function blockKey(lines) {
   const list = Array.isArray(lines) ? lines : String(lines ?? "").split("\n");
   const text = list.map(keyText).filter(Boolean).join("\n");
   return text ? hash(text) : "";
 }
-// The keys of lines start..end (inclusive) of a note: the first line's key and the key of the widened block.
 function contentKeys(text, start, end = start) {
   const source = normalize(text), lines = source.split("\n");
   if (!Number.isInteger(start) || start < 0 || start >= lines.length) return {};
@@ -17150,7 +15970,6 @@ function contentKeys(text, start, end = start) {
 const integer = value => Number.isSafeInteger(value) && value >= 0;
 const nearest = (hits, line) => hits.length ? hits.reduce((best, hit) => Math.abs(hit - line) < Math.abs(best - line) ? hit : best) : null;
 const sameQuote = (a, b) => a === b || normalize(a).replace(/\s+/g, " ").trim() === normalize(b).replace(/\s+/g, " ").trim();
-// The first line of the note body: past front matter and blank lines.
 function topLine(lines) {
   let start = 0;
   if (lines[0] === "---") { let end = 1; while (end < lines.length && lines[end] !== "---" && lines[end] !== "...") end++; if (end < lines.length) start = end + 1; }
@@ -17158,8 +15977,6 @@ function topLine(lines) {
   return start;
 }
 
-// Resolves a target against the note text: { from, to, line, endLine, range, exact, found } where `range` says the
-// target is a character range (flashed as marked text) and not whole lines; `found` names the rule that matched.
 function resolveTarget(text, target = {}) {
   const source = normalize(text), lines = source.split("\n"), starts = lineStarts(source), last = lines.length - 1;
   const hint = integer(target.line) ? Math.min(target.line, last) : integer(target.from) && target.from <= source.length ? lineAt(starts, target.from) : 0;
@@ -17172,19 +15989,15 @@ function resolveTarget(text, target = {}) {
   const length = integer(target.endLine) && integer(target.line) && target.endLine >= target.line ? target.endLine - target.line : 0;
   const quote = typeof target.quote === "string" && target.quote.trim() ? normalize(target.quote) : "";
 
-  // 1. Offsets, proven by the quote when one is given.
-  // An empty range (a whole-page anchor) is no position: the rules below place it.
   if (integer(target.from) && integer(target.to) && target.to > target.from && target.to <= source.length) {
     if (!quote || sameQuote(source.slice(target.from, target.to), quote)) return ranged(target.from, target.to, "range", true);
   }
-  // 2. A block ID at a line end.
   const blockId = typeof target.blockId === "string" ? target.blockId.replace(/^\^/, "").trim() : "";
   if (blockId && /^[A-Za-z0-9-]+$/.test(blockId)) {
     const pattern = new RegExp(`(?:^|\\s)\\^${blockId}\\s*$`), hits = lines.map((line, index) => pattern.test(line) ? index : -1).filter(index => index >= 0);
     const hit = nearest(hits, hint);
     if (hit !== null) return span(hit, hit, "blockId", hits.length === 1 && (!integer(target.line) || hit === target.line));
   }
-  // 3. Content keys: the line key names the line; the block key confirms it or, alone, names the block.
   const wantLine = typeof target.lineKey === "string" && KEY.test(target.lineKey) ? target.lineKey : "";
   const wantBlock = typeof target.blockKey === "string" && KEY.test(target.blockKey) ? target.blockKey : "";
   if (wantLine || wantBlock) {
@@ -17193,7 +16006,6 @@ function resolveTarget(text, target = {}) {
       if (!wantBlock) break;
       if (blockKey(lines.slice(block.start, block.end + 1)) === wantBlock) blockHits.push(block);
     }
-    // A widened block can span several parsed blocks (an item and its continuation); try the pairs too when needed.
     if (wantBlock && !blockHits.length) for (let index = 0; index + 1 < list.length; index++) {
       const a = list[index], b = list[index + 1];
       if (blockKey(lines.slice(a.start, b.end + 1)) === wantBlock) blockHits.push({ start: a.start, end: b.end });
@@ -17212,7 +16024,6 @@ function resolveTarget(text, target = {}) {
       return span(hit.start, hit.end, "key", hit.start === target.line);
     }
   }
-  // 4. The quoted text, unique or nearest to the hint.
   if (quote) {
     const hits = []; for (let at = source.indexOf(quote); at >= 0 && hits.length < 500; at = source.indexOf(quote, at + 1)) hits.push(at);
     if (hits.length) {
@@ -17220,7 +16031,6 @@ function resolveTarget(text, target = {}) {
       return ranged(at, at + quote.length, "quote", false);
     }
   }
-  // 5. The recorded line (clamped), unless it is blank; 6. a heading; 7. the top of the note.
   const contentGiven = Boolean(quote || wantLine || wantBlock || blockId);
   if (integer(target.line)) {
     let line = Math.min(target.line, last);
@@ -17237,9 +16047,7 @@ function resolveTarget(text, target = {}) {
   return span(top, top, "top", false);
 }
 
-// The flash style, once per document (popout windows have their own).
 function ensureStyle(doc) {
-  // A bundle from before the change highlight may have added the style first: its copy lacks the change rules.
   const existing = doc?.getElementById?.(STYLE_ID);
   if (!doc || (existing && existing.textContent.includes(CHANGE))) return;
   existing?.remove?.();
@@ -17271,13 +16079,12 @@ function ensureStyle(doc) {
   (doc.head || doc.documentElement)?.appendChild(style);
 }
 
-// Flashes an element (row, card, comment): scrolls it into view and adds the shared flash class for flashMs.
 function flashElement(element, { flashMs = FLASH_MS, scroll = true, block = "center", className = FLASH } = {}) {
   if (!element?.classList) return false;
   ensureStyle(element.ownerDocument);
-  try { if (scroll) element.scrollIntoView?.({ block, behavior: "auto" }); } catch { /* Detached element. */ }
+  try { if (scroll) element.scrollIntoView?.({ block, behavior: "auto" }); } catch {}
   element.classList.remove(className);
-  void element.offsetWidth; // Restart the animation when the same element flashes twice.
+  void element.offsetWidth;
   element.style?.setProperty?.("--orbit-reveal-ms", `${flashMs}ms`);
   element.classList.add(className);
   clearTimeout(element.__orbitRevealTimer);
@@ -17285,8 +16092,6 @@ function flashElement(element, { flashMs = FLASH_MS, scroll = true, block = "cen
   return true;
 }
 
-// CodeMirror flash: one StateField per bundle, installed into a view on first use through StateEffect.appendConfig.
-// The CodeMirror modules are Obsidian's host copies; requiring them lazily keeps this module loadable in Node.
 let editorFlash = null;
 function flashKit() {
   if (editorFlash) return editorFlash;
@@ -17306,7 +16111,7 @@ function flashKit() {
   return editorFlash;
 }
 function flashEditor(cm, { from, to, line, endLine, range }, flashMs, center = true) {
-  const kit = flashKit(), doc = cm.state.doc, shift = doc.length && doc.sliceString(0, 1) === "﻿" ? 1 : 0;
+  const kit = flashKit(), doc = cm.state.doc, shift = doc.length && doc.sliceString(0, 1) === "\ufeff" ? 1 : 0;
   ensureStyle(cm.dom?.ownerDocument);
   if (!kit.installed.has(cm)) {
     if (cm.state.field(kit.field, false) === undefined) cm.dispatch({ effects: kit.StateEffect.appendConfig.of(kit.field) });
@@ -17321,7 +16126,6 @@ function flashEditor(cm, { from, to, line, endLine, range }, flashMs, center = t
   const effects = [kit.set.of(kit.Decoration.set(decorations, true))];
   if (center) effects.push(kit.EditorView.scrollIntoView(anchor, { y: "center" }));
   cm.dispatch({ effects });
-  // Rendered blocks (tables, math, embeds) replace their lines in Live Preview; flash their widgets too.
   const win = cm.dom?.ownerDocument?.defaultView || globalThis;
   win.requestAnimationFrame?.(() => {
     for (const widget of cm.contentDOM?.querySelectorAll?.(".cm-embed-block, .cm-table-widget, .math-block, .cm-callout") || []) {
@@ -17330,12 +16134,9 @@ function flashEditor(cm, { from, to, line, endLine, range }, flashMs, center = t
     }
   });
   clearTimeout(cm.__orbitRevealTimer);
-  cm.__orbitRevealTimer = setTimeout(() => { try { cm.dispatch({ effects: kit.set.of(kit.Decoration.none) }); } catch { /* Destroyed editor. */ } }, flashMs);
+  cm.__orbitRevealTimer = setTimeout(() => { try { cm.dispatch({ effects: kit.set.of(kit.Decoration.none) }); } catch {} }, flashMs);
 }
 
-// Change highlights in Source and Live Preview: whole lines ({ lines: [0-based] }) and word ranges ({ marks: [{ line,
-// from, to }] with columns in that line), fading over flashMs; the first one is scrolled into the middle. Returns how many
-// decorations were placed.
 function flashChanges(cm, { lines = [], marks = [] } = {}, flashMs = CHANGE_MS, center = true) {
   const kit = flashKit(), doc = cm.state.doc, shift = doc.length && doc.sliceString(0, 1) === "\uFEFF" ? 1 : 0;
   ensureStyle(cm.dom?.ownerDocument);
@@ -17360,17 +16161,15 @@ function flashChanges(cm, { lines = [], marks = [] } = {}, flashMs = CHANGE_MS, 
   if (center) effects.push(kit.EditorView.scrollIntoView(Math.min(...starts), { y: "center" }));
   cm.dispatch({ effects });
   clearTimeout(cm.__orbitRevealTimer);
-  cm.__orbitRevealTimer = setTimeout(() => { try { cm.dispatch({ effects: kit.set.of(kit.Decoration.none) }); } catch { /* Destroyed editor. */ } }, flashMs);
+  cm.__orbitRevealTimer = setTimeout(() => { try { cm.dispatch({ effects: kit.set.of(kit.Decoration.none) }); } catch {} }, flashMs);
   return decorations.length;
 }
-// Change highlights in Reading view: the rendered sections that hold any of the lines (0-based), the first one scrolled
-// into view. Sections render lazily, so the first line is scrolled to first and the rest are found as they appear.
 async function flashSections(view, lines, flashMs = CHANGE_MS) {
   const wanted = [...new Set(lines)].filter(Number.isInteger).sort((a, b) => a - b);
   if (!wanted.length) return 0;
   const win = view.containerEl?.ownerDocument?.defaultView || globalThis;
   const frame = () => new Promise(resolve => (win.requestAnimationFrame ? win.requestAnimationFrame(() => resolve()) : setTimeout(resolve, 16)));
-  try { view.previewMode?.applyScroll?.(wanted[0]); } catch { /* Older hosts scroll through eState only. */ }
+  try { view.previewMode?.applyScroll?.(wanted[0]); } catch {}
   ensureStyle(view.containerEl?.ownerDocument);
   const started = Date.now(), done = new Set();
   let first = true;
@@ -17386,16 +16185,14 @@ async function flashSections(view, lines, flashMs = CHANGE_MS) {
   }
   return done.size;
 }
-// A rendered section's lines: hosts expose lineStart/lineEnd or start/end positions ({ line }), depending on the version.
 const sectionLines = section => {
   const start = Number.isInteger(section?.lineStart) ? section.lineStart : section?.start?.line, end = Number.isInteger(section?.lineEnd) ? section.lineEnd : section?.end?.line;
   return Number.isInteger(start) ? { start, end: Number.isInteger(end) ? end : start } : null;
 };
-// Reading view: the rendered sections that cover the lines, once lazy rendering made them exist (at most about a second).
 async function flashPreview(view, { line, endLine }, flashMs) {
   const win = view.containerEl?.ownerDocument?.defaultView || globalThis;
   const frame = () => new Promise(resolve => (win.requestAnimationFrame ? win.requestAnimationFrame(() => resolve()) : setTimeout(resolve, 16)));
-  try { view.previewMode?.applyScroll?.(line); } catch { /* Older hosts scroll through eState only. */ }
+  try { view.previewMode?.applyScroll?.(line); } catch {}
   const started = Date.now();
   let sections = [];
   while (Date.now() - started < 1000) {
@@ -17404,7 +16201,6 @@ async function flashPreview(view, { line, endLine }, flashMs) {
     sections = all.filter(section => section.lines.end >= line && section.lines.start <= endLine && section.el.isConnected && section.el.offsetHeight > 0);
     if (sections.length) break;
     if (Date.now() - started > 600 && all.length) {
-      // The nearest rendered section stands in for one that never appeared.
       const shown = all.filter(section => section.el.isConnected && section.el.offsetHeight > 0);
       const best = shown.reduce((pick, section) => !pick || Math.abs(section.lines.start - line) < Math.abs(pick.lines.start - line) ? section : pick, null);
       if (best) { sections = [best]; break; }
@@ -17414,10 +16210,6 @@ async function flashPreview(view, { line, endLine }, flashMs) {
   return sections.length > 0;
 }
 
-// Where a note opens (0.1.0). `newLeaf` takes a mode: falsy or "reuse" (a leaf that shows the note, else the most recent
-// main-area Markdown or empty leaf unless pinned, else a new tab), "current" (that most recent leaf even when another
-// tab shows the note; a new tab when it is pinned), true or "tab" (a new tab), "split" or "window". A leaf that shows the
-// note counts also while it is a deferred background tab that has not loaded yet; leaves in the main area come first.
 const MODES = new Set(["reuse", "current", "tab", "split", "window"]);
 function leafMode(newLeaf) { return newLeaf === true ? "tab" : MODES.has(newLeaf) ? newLeaf : "reuse"; }
 function leafFor(app, file, newLeaf) {
@@ -17438,8 +16230,6 @@ function leafFor(app, file, newLeaf) {
   }
   return workspace.getLeaf(mode === "split" || mode === "window" ? mode : "tab");
 }
-// The mode of one click: a modifier click (Cmd/Ctrl, with Alt for a split and Shift for a window: Obsidian's Keymap) or
-// a middle click opens apart whatever the setting; otherwise the member's setting ("reuse", "current" or "tab").
 function clickMode(event, setting = "reuse") {
   if (event && event.button === 1) return "tab";
   let mod = false;
@@ -17447,85 +16237,69 @@ function clickMode(event, setting = "reuse") {
   if (mod) return mod === true ? "tab" : MODES.has(mod) ? mod : "tab";
   return MODES.has(setting) ? setting : "reuse";
 }
-// openPlace(app, target, { mode, event, ...options }): the one way a surface opens a place in a note by a click, in the
-// leaf that clickMode(event, mode) names; target and options as revealInNote's.
 function openPlace(app, target, { mode = "reuse", event = null, ...options } = {}) {
   return revealInNote(app, target, { ...options, newLeaf: clickMode(event, mode) });
 }
 
-// Folded headings and collapsed callouts that hide lines line..endLine are opened first, so the flash can be seen.
 function unfoldEditor(cm, from, to) {
   try {
     const { foldedRanges, unfoldEffect } = require("@codemirror/language"), effects = [];
     foldedRanges(cm.state).between(0, cm.state.doc.length, (start, end) => { if (start <= to && end >= from) effects.push(unfoldEffect.of({ from: start, to: end })); });
     if (effects.length) cm.dispatch({ effects });
-  } catch { /* A host without the fold API. */ }
+  } catch {}
   expandCallouts(cm.contentDOM, element => { try { const pos = cm.posAtDOM(element); return pos >= from - 1 && pos <= to; } catch { return false; } });
 }
-// A collapsed callout in Live Preview or Reading view: a click on its title opens it, as the member's own click would.
 function expandCallouts(root, within) {
   for (const callout of root?.querySelectorAll?.(".callout.is-collapsed") || []) {
     if (!within(callout)) continue;
-    try { callout.querySelector(".callout-title")?.click(); } catch { /* Decoration only. */ }
+    try { callout.querySelector(".callout-title")?.click(); } catch {}
   }
 }
-// Reading view: when the line's section is hidden (zero height) under a folded heading, the nearest folded heading above
-// it opens through its own fold toggle; a collapsed callout that holds the line opens too.
 function unfoldPreview(view, line) {
   const sections = (view.previewMode?.renderer?.sections || []).map(section => ({ el: section?.el, span: sectionLines(section) })).filter(item => item.el && item.span);
   const own = sections.find(item => item.span.start <= line && item.span.end >= line);
   if (own && !own.el.offsetHeight) {
     const folded = sections.filter(item => item.span.start < line && item.el.offsetHeight > 0 && item.el.querySelector?.(".is-collapsed .heading-collapse-indicator, .heading-collapse-indicator.is-collapsed")).at(-1);
-    try { folded?.el.querySelector(".heading-collapse-indicator")?.click(); } catch { /* Decoration only. */ }
+    try { folded?.el.querySelector(".heading-collapse-indicator")?.click(); } catch {}
   }
   if (own) expandCallouts(own.el, () => true);
 }
 const nextFrame = win => new Promise(resolve => (win?.requestAnimationFrame ? win.requestAnimationFrame(() => resolve()) : setTimeout(resolve, 16)));
-// Whether the document position is inside the editor's visible area.
 function inView(cm, pos) {
   try { const at = cm.coordsAtPos(pos), box = cm.scrollDOM.getBoundingClientRect(); return Boolean(at) && at.top >= box.top && at.bottom <= box.bottom; } catch { return true; }
 }
 
-// Opens `path` and lands on the target in the leaf leafFor picks (`newLeaf`, above). Opens what hides the target (a
-// folded heading, a collapsed callout), scrolls it into the vertical middle, flashes it, checks one frame later that it
-// is still in view (Obsidian's own scroll to the opened line may land later) and resolves
-// { ok: true, from, to, exact, line, endLine, found } (offsets in LF-normalized text; lines 0-based; exact=false when found
-// again by content or fell back; found is "range" | "blockId" | "key" | "quote" | "line" | "heading" | "top"). The leaf
-// is the result's non-enumerable `leaf`. Throws Error(user-facing message) only when the file itself is unavailable.
 async function revealInNote(app, { path, line, endLine, from, to, quote, lineKey: lineHash, blockKey: blockHash, blockId, heading, flash = true } = {},
   { flashMs = FLASH_MS, newLeaf = false, focus = true } = {}) {
   const file = typeof path === "string" && path ? app.vault.getAbstractFileByPath(path) : null;
   if (!file || file.children !== undefined || typeof file.extension !== "string") throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path: path || "?" }));
   const leaf = leafFor(app, file, newLeaf);
-  try { await leaf.loadIfDeferred?.(); } catch { /* Opened below. */ }
+  try { await leaf.loadIfDeferred?.(); } catch {}
   const already = leaf.view?.file?.path === file.path;
-  // Resolve against the saved text first, to open Reading view at the right line; the editor text, which may hold unsaved
-  // edits, decides the final place in Source and Live Preview.
   let text;
   try { text = await app.vault.cachedRead(file); } catch { throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path })); }
   const target = { line, endLine, from, to, quote, lineKey: lineHash, blockKey: blockHash, blockId, heading };
   let found = resolveTarget(text, target);
   if (!already) await leaf.openFile(file, { active: focus, eState: { line: found.line } });
-  if (focus) { try { app.workspace.setActiveLeaf(leaf, { focus: true }); } catch { /* Older host signature. */ } }
-  try { await app.workspace.revealLeaf?.(leaf); } catch { /* Revealing is cosmetic. */ }
+  if (focus) { try { app.workspace.setActiveLeaf(leaf, { focus: true }); } catch {} }
+  try { await app.workspace.revealLeaf?.(leaf); } catch {}
   const view = leaf.view, mode = view?.getMode?.();
   if (mode === "source" && view.editor?.cm) {
     const cm = view.editor.cm, live = normalize(cm.state.doc.toString());
     if (live !== normalize(text)) found = resolveTarget(live, target);
     const span = () => { const doc = cm.state.doc, first = Math.min(doc.lines, found.line + 1), last = Math.min(doc.lines, found.endLine + 1); return [doc.line(first).from, doc.line(last).to]; };
-    try { unfoldEditor(cm, ...span()); } catch { /* Nothing folded. */ }
+    try { unfoldEditor(cm, ...span()); } catch {}
     const scroll = () => cm.dispatch({ effects: flashKit().EditorView.scrollIntoView(Math.min(cm.state.doc.length, found.range ? found.from : span()[0]), { y: "center" }) });
     if (flash) flashEditor(cm, found, flashMs); else scroll();
-    // A leaf that was just revealed or opened may not have its final size yet: one frame later, scroll again if needed.
     await nextFrame(cm.dom?.ownerDocument?.defaultView);
-    try { if (!inView(cm, Math.min(cm.state.doc.length, found.range ? found.from : span()[0]))) scroll(); } catch { /* Destroyed editor. */ }
+    try { if (!inView(cm, Math.min(cm.state.doc.length, found.range ? found.from : span()[0]))) scroll(); } catch {}
   } else if (mode === "preview") {
-    if (already) { try { view.setEphemeralState?.({ line: found.line }); } catch { /* Scroll below. */ } }
-    try { unfoldPreview(view, found.line); } catch { /* Nothing folded. */ }
+    if (already) { try { view.setEphemeralState?.({ line: found.line }); } catch {} }
+    try { unfoldPreview(view, found.line); } catch {}
     if (flash) await flashPreview(view, found, flashMs);
-    else { try { view.previewMode?.applyScroll?.(found.line); } catch { /* Opened at the line already. */ } }
+    else { try { view.previewMode?.applyScroll?.(found.line); } catch {} }
   } else if (already) {
-    try { view?.setEphemeralState?.({ line: found.line }); } catch { /* Unknown view: the note is open. */ }
+    try { view?.setEphemeralState?.({ line: found.line }); } catch {}
   }
   const result = { ok: true, from: found.from, to: found.to, exact: found.exact, line: found.line, endLine: found.endLine, found: found.found };
   Object.defineProperty(result, "leaf", { value: leaf, enumerable: false });
@@ -17556,22 +16330,17 @@ module.exports = {
 },
 "orbit-core/ui/live-editor.js": (module, exports) => {
 "use strict";
-// Obsidian-like Markdown composer. Prefers the host's own embedded Markdown editor (Live
-// Preview, the approach of the Kanban plugin); every internal step is feature-detected.
-// Fallback: an auto-growing textarea with a debounced native MarkdownRenderer preview.
 const obsidian = require("obsidian");
 const { liveMarkdown } = __orbitUse("orbit-core/markdown/safe-markdown.js");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { ensureKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
 
 const PREVIEW_DELAY = 150;
 const editorClasses = new WeakMap();
 const platform = () => { try { return obsidian.Platform || {}; } catch { return {}; } };
-// Display-only shortcut hint; the key handling below accepts Cmd or Ctrl.
-const SUBMIT_SHORTCUT = platform().isMacOS ? "⌘ ↵" : "Ctrl ↵";
+const SUBMIT_SHORTCUT = platform().isMacOS ? "\u2318 \u21b5" : "Ctrl \u21b5";
 const pathOf = sourcePath => { try { return (typeof sourcePath === "function" ? sourcePath() : sourcePath) || ""; } catch { return ""; } };
 
-// The md embed creates its editor lazily; the grandparent prototype of its edit mode is the
-// reusable MarkdownEditor class. Cached per app; null means "use the fallback".
 function markdownEditorClass(app) {
   if (!app || typeof app !== "object") return null;
   if (editorClasses.has(app)) return editorClasses.get(app);
@@ -17586,44 +16355,23 @@ function markdownEditorClass(app) {
       if (typeof candidate === "function" && ["set", "buildLocalExtensions", "destroy"].every(name => typeof candidate.prototype?.[name] === "function")) found = candidate;
     }
   } catch { found = null; }
-  try { probe?.unload?.(); } catch { /* The detached probe holds no visible state. */ }
+  try { probe?.unload?.(); } catch {}
   editorClasses.set(app, found);
   return found;
 }
 
-// Shadows global hotkeys for Mod+Enter/Escape while the editor has focus, so they reach the
-// editor's own handlers (Obsidian dispatches hotkeys on window keydown capture).
 function keyScope(app, el) {
   const Scope = obsidian.Scope, keymap = app?.keymap;
   if (typeof Scope !== "function" || typeof keymap?.pushScope !== "function") return () => {};
   let scope, pushed = false;
   try { scope = new Scope(app.scope); scope.register(["Mod"], "Enter", () => true); scope.register([], "Escape", () => true); }
   catch { return () => {}; }
-  const pop = () => { if (!pushed) return; pushed = false; try { keymap.popScope(scope); } catch { /* Already removed. */ } };
-  el.addEventListener("focusin", () => { if (pushed) return; try { keymap.pushScope(scope); pushed = true; } catch { /* Keep defaults. */ } });
+  const pop = () => { if (!pushed) return; pushed = false; try { keymap.popScope(scope); } catch {} };
+  el.addEventListener("focusin", () => { if (pushed) return; try { keymap.pushScope(scope); pushed = true; } catch {} });
   el.addEventListener("focusout", event => { if (!event.relatedTarget || !el.contains(event.relatedTarget)) pop(); });
   return pop;
 }
 
-// Base look, injected once per document so every host (dialogs, embedded cards) gets the same
-// editor look even when standalone stylesheets are absent. The editor grows with its text up to
-// --orbit-live-editor-max (options.maxHeight), then scrolls.
-const CSS = `
-.orbit-live-editor { min-width: 0; border: 1px solid var(--background-modifier-border); border-radius: 8px; background: var(--background-primary); transition: border-color 120ms ease, box-shadow 120ms ease; }
-.orbit-live-editor:focus-within { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .16); }
-.orbit-live-editor .markdown-source-view.mod-cm6 { height: auto; background: transparent; }
-.orbit-live-editor .markdown-source-view.mod-cm6 .cm-editor { height: auto; min-height: var(--orbit-live-editor-min, 4.5em); max-height: var(--orbit-live-editor-max, min(45vh, 360px)); background: transparent; }
-.orbit-live-editor .markdown-source-view.mod-cm6 .cm-scroller { padding: 7px 10px; overflow: auto; font-size: 14px; line-height: 1.55; }
-.orbit-live-editor .markdown-source-view.mod-cm6 .cm-sizer { max-width: none; min-height: 0 !important; margin: 0 !important; padding: 0 !important; }
-.orbit-live-editor .markdown-source-view.mod-cm6 .cm-contentContainer { min-height: 0; }
-.orbit-live-editor .markdown-source-view.mod-cm6 .cm-content { min-height: calc(var(--orbit-live-editor-min, 4.5em) - 1.5em); padding: 0; }
-.orbit-live-editor :is(.inline-title, .metadata-container, .embedded-backlinks, .cm-gutters) { display: none; }
-.orbit-live-editor-input { display: block; box-sizing: border-box; width: 100%; min-height: var(--orbit-live-editor-min, 4.5em); max-height: var(--orbit-live-editor-max, 45vh); padding: 7px 10px; border: 0; border-radius: 8px; box-shadow: none; background: transparent; overflow-y: auto; resize: none; font-family: var(--font-text); font-size: 14px; line-height: 1.55; }
-.orbit-live-editor-input:is(:focus, :focus-visible) { outline: none; box-shadow: none; }
-.orbit-live-editor-preview { padding: 7px 10px; border-top: 1px dashed var(--background-modifier-border); overflow-wrap: anywhere; font-size: 13px; }
-.orbit-live-editor.is-disabled { opacity: .6; pointer-events: none; }
-@media (prefers-reduced-motion: reduce) { .orbit-live-editor { transition: none; } }
-`;
 const LIVE_FACET_KEY = Symbol.for("orbit.liveEditorFacet");
 function getLiveEditorFacet() {
   if (globalThis[LIVE_FACET_KEY]) return globalThis[LIVE_FACET_KEY];
@@ -17633,48 +16381,18 @@ function getLiveEditorFacet() {
       globalThis[LIVE_FACET_KEY] = cm.Facet.define({ combine: values => values.some(Boolean) });
       return globalThis[LIVE_FACET_KEY];
     }
-  } catch { /* @codemirror/state absent in stub hosts. */ }
+  } catch {}
   return null;
 }
 
-function cssHash(value) {
-  let hash = 2166136261;
-  for (let i = 0; i < value.length; i++) {
-    hash ^= value.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0).toString(36);
-}
-
-function ensureStyles(doc) {
-  if (!doc?.head) return;
-  const hash = cssHash(CSS);
-  let style = doc.getElementById("orbit-live-editor-style");
-  if (style) {
-    if (style.dataset.orbitHash !== hash) {
-      style.textContent = CSS;
-      style.dataset.orbitHash = hash;
-    }
-    return;
-  }
-  style = doc.createElement("style");
-  style.id = "orbit-live-editor-style";
-  style.dataset.orbitHash = hash;
-  style.textContent = CSS;
-  // First in <head>, so plugin stylesheets that style the editor further still win.
-  doc.head.insertBefore(style, doc.head.firstChild);
-}
-
 function container(parent, options, kind) {
-  ensureStyles(parent.ownerDocument);
+  ensureKitStyles(parent, "base");
   const el = parent.ownerDocument.createElement("div");
   el.className = `orbit-live-editor ${kind} ${options.className || ""}`.trim();
   if (options.maxHeight) el.style.setProperty("--orbit-live-editor-max", options.maxHeight);
   if (options.minHeight) el.style.setProperty("--orbit-live-editor-min", options.minHeight);
   parent.appendChild(el); return el;
 }
-// Escape that a popup inside the editor already used (the link or @ suggestion, which Obsidian handles on window
-// capture and prevents) must not also close the surrounding form or dialog.
 function watchEscape(el) {
   let used = false;
   el.addEventListener("keydown", event => { if (event.key === "Escape") used = event.defaultPrevented; }, true);
@@ -17682,20 +16400,17 @@ function watchEscape(el) {
 }
 
 function nativeEditor(app, parent, options, Base, comp) {
-  // Host externals: never bundle a second CodeMirror; load lazily so stub hosts never need it.
   const { keymap, placeholder } = require("@codemirror/view");
   const { Prec } = require("@codemirror/state");
   const el = container(parent, options, "is-native");
   let silent = false, finished = false, editor = null, popScope = () => {}, savedEditor = null;
   const editorHost = { app, orbitLiveEditor: true, file: null, getMode: () => "source", onMarkdownScroll() {}, syncScroll() {}, onMarkdownFold() {}, applyScope() {}, getHoverSource: () => "editor", get path() { return pathOf(options.sourcePath); } };
-  // The suggestion picker serves a file-less composer only while it is the workspace's active editor. Claim saves the
-  // previous activeEditor and release restores it cleanly when focus leaves, the editor disables, or it tears down.
   const claim = () => {
     try {
       if (finished || !app.workspace || app.workspace.activeEditor === editorHost) return;
       if (app.workspace.activeEditor && !app.workspace.activeEditor.orbitLiveEditor) savedEditor = app.workspace.activeEditor;
       app.workspace.activeEditor = editorHost;
-    } catch { /* Read-only host field. */ }
+    } catch {}
   };
   const release = () => {
     try {
@@ -17704,12 +16419,12 @@ function nativeEditor(app, parent, options, Base, comp) {
         app.workspace.activeEditor = restore;
       }
       savedEditor = null;
-    } catch { /* Read-only host field. */ }
+    } catch {}
   };
   const finish = () => {
     if (finished) return; finished = true; popScope();
     release();
-    try { editor?.destroy(); } catch { /* Partially constructed editor. */ }
+    try { editor?.destroy(); } catch {}
     el.remove();
   };
   const escapeUsed = watchEscape(el);
@@ -17736,8 +16451,7 @@ function nativeEditor(app, parent, options, Base, comp) {
   try {
     editor = new OrbitLiveEditor(app, el, editorHost);
     editorHost.editMode = editor; editorHost.editor = editor.editor;
-    // Real-time rendering regardless of the vault's default editing mode.
-    try { editor.sourceMode = false; } catch { /* Keep the host default. */ }
+    try { editor.sourceMode = false; } catch {}
     comp.addChild(editor);
     silent = true; try { editor.set(options.value || "", true); } finally { silent = false; }
     popScope = keyScope(app, el);
@@ -17747,7 +16461,7 @@ function nativeEditor(app, parent, options, Base, comp) {
       release();
     });
   } catch (error) {
-    try { if (editor) comp.removeChild(editor); } catch { /* Fall through to cleanup. */ }
+    try { if (editor) comp.removeChild(editor); } catch {}
     finish(); throw error;
   }
   const api = {
@@ -17755,11 +16469,11 @@ function nativeEditor(app, parent, options, Base, comp) {
     focus() { try { editor.focus(); } catch { editor.cm?.focus?.(); } },
     getValue: () => editor.cm.state.doc.toString(),
     setValue(text) { silent = true; try { editor.set(String(text ?? "")); } finally { silent = false; } },
-    refreshPreview() { /* Live Preview renders in place. */ },
-    layout() { try { editor.cm?.requestMeasure?.(); } catch { /* Detached. */ } },
+    refreshPreview() {},
+    layout() { try { editor.cm?.requestMeasure?.(); } catch {} },
     hasFocus: () => Boolean(editor.cm?.hasFocus),
     get composing() { return Boolean(editor.cm?.composing); },
-    destroy() { if (finished) return; try { comp.removeChild(editor); } catch { /* Component already unloaded. */ } finish(); },
+    destroy() { if (finished) return; try { comp.removeChild(editor); } catch {} finish(); },
   };
   return api;
 }
@@ -17768,7 +16482,6 @@ function fallbackEditor(app, parent, options, comp) {
   const doc = parent.ownerDocument, el = container(parent, options, "is-fallback");
   const input = doc.createElement("textarea");
   input.className = `orbit-live-editor-input ${options.inputClass || ""}`.trim();
-  // No aria-label: Obsidian would show it as a hover tooltip over the text; the placeholder names it.
   input.rows = options.rows || 3; input.value = options.value || ""; input.placeholder = options.placeholder || "";
   el.appendChild(input);
   const preview = doc.createElement("div");
@@ -17779,9 +16492,8 @@ function fallbackEditor(app, parent, options, comp) {
   const popScope = keyScope(app, el);
   const grow = () => {
     try { input.style.height = "auto"; const height = input.scrollHeight; if (Number.isFinite(height) && height > 0) input.style.height = `${height + 2}px`; }
-    catch { /* Stub hosts have no layout. */ }
+    catch {}
   };
-  // The renderer itself discards stale generations; this only limits how often it starts one.
   function render() {
     if (finished) return;
     clearTimeout(timer); timer = null;
@@ -17790,7 +16502,6 @@ function fallbackEditor(app, parent, options, comp) {
     if (!visible && !shown) return;
     shown = visible; void renderer.update(visible ? text : "");
   }
-  // Leading edge for the first keystroke after a pause, then trailing debounce.
   function schedule() {
     const now = Date.now();
     if (!timer && now - lastInput >= PREVIEW_DELAY) { lastInput = now; render(); return; }
@@ -17823,12 +16534,6 @@ function fallbackEditor(app, parent, options, comp) {
   };
 }
 
-// options: { value, placeholder, sourcePath (string | () => string), component (loaded Component),
-// onChange(text), onSubmit() (Mod+Enter), onEscape() (Escape, unless a popup inside the editor took it), className,
-// inputClass, previewClass, rows, native, maxHeight / minHeight (CSS lengths; the editor grows up to maxHeight, then
-// scrolls), autofocus }. The editor is disposed with `component` (a dialog's render component disposes it on close).
-// Returns { el, native, input, preview, focus(), getValue(), setValue(text), refreshPreview(), layout(), hasFocus(),
-// composing, disabled (get/set), destroy() }.
 function createLiveEditor(app, parent, options = {}) {
   const comp = options.component || options.host;
   if (!comp || typeof comp.addChild !== "function") throw new Error("Missing component context for live editor.");
@@ -17836,7 +16541,6 @@ function createLiveEditor(app, parent, options = {}) {
   let editor = null;
   if (Base) { try { editor = nativeEditor(app, parent, options, Base, comp); } catch { editor = null; } }
   editor ||= fallbackEditor(app, parent, options, comp);
-  // A disabled editor keeps its text visible but takes no input (read-only dialogs, a save in progress).
   let disabled = false;
   Object.defineProperty(editor, "disabled", { configurable: true, get: () => disabled, set: next => {
     disabled = Boolean(next); editor.el.classList.toggle("is-disabled", disabled); editor.el.inert = disabled;
@@ -17861,20 +16565,11 @@ module.exports = __orbitUse("orbit-core/ui/date-picker.js");
 },
 "orbit-core/ui/date-picker.js": (module, exports) => {
 "use strict";
-// Date picker for due dates and deadlines: a Linear/Notion-style popover with a typed entry, quick choices and a
-// Monday-first month calendar. Contract (stable across Orbit plugins):
-// - openDatePicker(anchor, { value, onPick, onClear }) opens the popover next to anchor and returns a close function;
-//   onPick(YYYY-MM-DD) and onClear() run only on an explicit choice, never on a keystroke.
-// - dateField(parent, { value, onChange, placeholder, disabled, label, overdue, className }) renders a field button that
-//   shows the date (or the placeholder) and opens the picker. onChange(YYYY-MM-DD or "") runs once per explicit choice
-//   that changes the value, then the button fires "change". Its `value` property reads and sets the date like a form
-//   control. `label` names the field for assistive technology; `overdue(date)` decides the red tone (default: past).
-// Explicit choices: a calendar day, a quick choice, Enter in the typed entry, or leaving the popover with a complete
-// typed date (year, month and day). Only dates from 2000-01-01 to 2100-12-31 commit.
 const { Platform, Scope, setIcon } = require("obsidian");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 const kit = __orbitUse("orbit-core/ui/ui-kit.js");
 const { uiState } = __orbitUse("orbit-core/ui/state.js");
+const { ensureKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
 
 const MIN = "2000-01-01", MAX = "2100-12-31", DAY = 86400000;
 const pad = number => String(number).padStart(2, "0");
@@ -17888,55 +16583,48 @@ function fromIso(value) {
 const addDays = (date, days) => new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
 const monthStart = (date, offset = 0) => new Date(date.getFullYear(), date.getMonth() + offset, 1);
 const daysIn = date => new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
-// The same day in another month, clamped to that month's length (Jan 31 + 1 month = Feb 28).
 function addMonths(date, months) { const first = monthStart(date, months); return new Date(first.getFullYear(), first.getMonth(), Math.min(date.getDate(), daysIn(first))); }
-const weekday = date => (date.getDay() + 6) % 7; // Monday 0 … Sunday 6
+const weekday = date => (date.getDay() + 6) % 7;
 const inRange = value => value >= MIN && value <= MAX;
 const daysFrom = value => Math.round((fromIso(value) - today()) / DAY);
 const locale = () => language() === "en" ? "en-US" : "zh-CN";
 
-// "10月28日 周三" this year, "2027年1月5日 周二" otherwise, "Wed, Oct 28" in English; yesterday, today and tomorrow as words.
 function formatDate(value, { relative = true } = {}) {
   const date = fromIso(value);
   if (!date) return String(value || "");
   const offset = daysFrom(value), other = date.getFullYear() !== today().getFullYear();
   if (relative && Math.abs(offset) <= 1) return t(["Yesterday", "Today", "Tomorrow"][offset + 1]);
   if (language() === "en") return date.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", ...(other ? { year: "numeric" } : {}) });
-  return `${other ? `${date.getFullYear()}年` : ""}${date.getMonth() + 1}月${date.getDate()}日 ${date.toLocaleDateString("zh-CN", { weekday: "short" })}`;
+  return `${other ? `${date.getFullYear()}\u5e74` : ""}${date.getMonth() + 1}\u6708${date.getDate()}\u65e5 ${date.toLocaleDateString("zh-CN", { weekday: "short" })}`;
 }
 function longDate(date) { return date.toLocaleDateString(locale(), { year: "numeric", month: "long", day: "numeric", weekday: "long" }); }
 function relativeDays(value) {
   try { return new Intl.RelativeTimeFormat(language(), { numeric: "auto" }).format(daysFrom(value), "day"); } catch { return ""; }
 }
 
-// Small counts in digits or Chinese numerals: 3, 三, 两, 十, 十二, 二十.
-const NUMERALS = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+const NUMERALS = { \u4e00: 1, \u4e8c: 2, \u4e24: 2, \u4e09: 3, \u56db: 4, \u4e94: 5, \u516d: 6, \u4e03: 7, \u516b: 8, \u4e5d: 9 };
 function amount(text) {
   if (/^\d{1,3}$/.test(text)) return Number(text);
-  const match = /^([一二两三四五六七八九])?(十)?([一二三四五六七八九])?$/.exec(text);
+  const match = /^([\u4e00\u4e8c\u4e24\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d])?(\u5341)?([\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d])?$/.exec(text);
   if (!text || !match || (!match[2] && match[3])) return NaN;
   return match[2] ? (match[1] ? NUMERALS[match[1]] : 1) * 10 + (match[3] ? NUMERALS[match[3]] : 0) : NUMERALS[match[1]];
 }
 const ENGLISH_DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
-// 日 and 天 both name Sunday (周日, 周天).
-const dayIndex = word => word.length === 1 ? "一二三四五六日天".indexOf(word) === 7 ? 6 : "一二三四五六日天".indexOf(word) : word.length >= 3 ? ENGLISH_DAYS.findIndex(name => name.startsWith(word)) : -1;
-const WORDS = { 今天: 0, 今日: 0, today: 0, 明天: 1, 明日: 1, tomorrow: 1, tmr: 1, 后天: 2, 大后天: 3, 昨天: -1, 昨日: -1, yesterday: -1, 前天: -2 };
+const dayIndex = word => word.length === 1 ? "\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u65e5\u5929".indexOf(word) === 7 ? 6 : "\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u65e5\u5929".indexOf(word) : word.length >= 3 ? ENGLISH_DAYS.findIndex(name => name.startsWith(word)) : -1;
+const WORDS = { \u4eca\u5929: 0, \u4eca\u65e5: 0, today: 0, \u660e\u5929: 1, \u660e\u65e5: 1, tomorrow: 1, tmr: 1, \u540e\u5929: 2, \u5927\u540e\u5929: 3, \u6628\u5929: -1, \u6628\u65e5: -1, yesterday: -1, \u524d\u5929: -2 };
 
-// Typed text → { value, complete } (complete: year, month and day were typed) or { error: "unrecognized" | "range" };
-// null when empty. Without a year, a date means its next occurrence: "1/5" typed in October is next January.
 function parseDate(input, base = today()) {
   const text = String(input ?? "").normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
   if (!text) return null;
   const done = (date, complete = false) => date ? inRange(iso(date)) ? { value: iso(date), complete } : { error: "range" } : { error: "unrecognized" };
   const exact = (year, month, day) => { const date = new Date(year, month - 1, day); return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day ? date : null; };
-  let match = /^(\d{4}) ?[-/.年] ?(\d{1,2}) ?[-/.月] ?(\d{1,2}) ?[日号]?$/.exec(text);
+  let match = /^(\d{4}) ?[-/.\u5e74] ?(\d{1,2}) ?[-/.\u6708] ?(\d{1,2}) ?[\u65e5\u53f7]?$/.exec(text);
   if (match) return done(exact(+match[1], +match[2], +match[3]), true);
-  if ((match = /^(\d{1,2}) ?[-/.月] ?(\d{1,2}) ?[日号]?$/.exec(text))) {
+  if ((match = /^(\d{1,2}) ?[-/.\u6708] ?(\d{1,2}) ?[\u65e5\u53f7]?$/.exec(text))) {
     const date = exact(base.getFullYear(), +match[1], +match[2]);
     return done(date && date < base ? exact(base.getFullYear() + 1, +match[1], +match[2]) : date);
   }
-  if ((match = /^(\d{1,2}) ?[日号]$/.exec(text))) {
-    // This month's day, or a later month's when it has passed or does not exist (31 号 in November).
+  if ((match = /^(\d{1,2}) ?[\u65e5\u53f7]$/.exec(text))) {
     for (let offset = 0; offset < 3; offset++) {
       const month = monthStart(base, offset), date = exact(month.getFullYear(), month.getMonth() + 1, +match[1]);
       if (date && date >= base) return done(date);
@@ -17944,29 +16632,26 @@ function parseDate(input, base = today()) {
     return done(null);
   }
   if (Object.hasOwn(WORDS, text)) return done(addDays(base, WORDS[text]));
-  match = /^(本|这|下)?个?(?:周|星期|礼拜)([一二三四五六日天])$/.exec(text) || /^(this |next )?([a-z]{3,9})$/.exec(text);
+  match = /^(\u672c|\u8fd9|\u4e0b)?\u4e2a?(?:\u5468|\u661f\u671f|\u793c\u62dc)([\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u65e5\u5929])$/.exec(text) || /^(this |next )?([a-z]{3,9})$/.exec(text);
   const day = match ? dayIndex(match[2]) : -1;
   if (day >= 0) {
     const which = (match[1] || "").trim(), monday = addDays(base, -weekday(base));
-    if (which === "下" || which === "next") return done(addDays(monday, 7 + day));
-    // 本周五 is this week's Friday even when it has passed; a bare 周五 is the next one, today included.
+    if (which === "\u4e0b" || which === "next") return done(addDays(monday, 7 + day));
     return done(which ? addDays(monday, day) : addDays(base, (day - weekday(base) + 7) % 7));
   }
-  if (/^下个?(?:周|星期|礼拜)$|^next week$/.test(text)) return done(addDays(base, 7 - weekday(base)));
-  if (/^(?:本|这个?)?周末$|^(?:this )?weekend$/.test(text)) return done(weekday(base) === 6 ? base : addDays(base, 5 - weekday(base)));
-  // "3 天后", "两周", "1 个月后"; a bare "3 月" is a month name, not an offset.
-  if ((match = /^(\d{1,3}|[一二两三四五六七八九十]{1,3}) ?个?(天|日|周|星期|礼拜|月)(后|以后|之后)?$/.exec(text)) && (match[3] || !/^[日月]$/.test(match[2]))) {
+  if (/^\u4e0b\u4e2a?(?:\u5468|\u661f\u671f|\u793c\u62dc)$|^next week$/.test(text)) return done(addDays(base, 7 - weekday(base)));
+  if (/^(?:\u672c|\u8fd9\u4e2a?)?\u5468\u672b$|^(?:this )?weekend$/.test(text)) return done(weekday(base) === 6 ? base : addDays(base, 5 - weekday(base)));
+  if ((match = /^(\d{1,3}|[\u4e00\u4e8c\u4e24\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341]{1,3}) ?\u4e2a?(\u5929|\u65e5|\u5468|\u661f\u671f|\u793c\u62dc|\u6708)(\u540e|\u4ee5\u540e|\u4e4b\u540e)?$/.exec(text)) && (match[3] || !/^[\u65e5\u6708]$/.test(match[2]))) {
     const count = amount(match[1]);
-    if (Number.isFinite(count)) return done(match[2] === "月" ? addMonths(base, count) : addDays(base, /天|日/.test(match[2]) ? count : count * 7));
+    if (Number.isFinite(count)) return done(match[2] === "\u6708" ? addMonths(base, count) : addDays(base, /\u5929|\u65e5/.test(match[2]) ? count : count * 7));
   }
-  // "in 3 days", "2w", "+5" (days).
   if ((match = /^(?:in |\+)?(\d{1,3}) ?(d|days?|w|wks?|weeks?|mos?|months?)$/.exec(text) || /^\+(\d{1,3})()$/.exec(text))) {
     const count = Number(match[1]), unit = match[2][0] || "d";
     return done(unit === "m" ? addMonths(base, count) : addDays(base, unit === "w" ? count * 7 : count));
   }
-  if (/^下个?月$|^next month$/.test(text)) return done(addMonths(base, 1));
-  if ((match = /^(本|这个?|下个?)?月(?:底|末)$/.exec(text) || /^end of (?:the |this |(next) )?month$/.exec(text))) {
-    const month = monthStart(base, /^下|^next/.test(match[1] || "") ? 1 : 0);
+  if (/^\u4e0b\u4e2a?\u6708$|^next month$/.test(text)) return done(addMonths(base, 1));
+  if ((match = /^(\u672c|\u8fd9\u4e2a?|\u4e0b\u4e2a?)?\u6708(?:\u5e95|\u672b)$/.exec(text) || /^end of (?:the |this |(next) )?month$/.exec(text))) {
+    const month = monthStart(base, /^\u4e0b|^next/.test(match[1] || "") ? 1 : 0);
     return done(new Date(month.getFullYear(), month.getMonth(), daysIn(month)));
   }
   return { error: "unrecognized" };
@@ -17979,8 +16664,6 @@ function create(doc, tag, className = "", text) {
   return node;
 }
 const append = (parent, tag, className, text) => parent.appendChild(create(parent.ownerDocument, tag, className, text));
-
-// At most one picker is open per document (`uiState(doc).datePicker`).
 
 class DatePicker {
   constructor(anchor, { value, onPick, onClear }) {
@@ -18020,9 +16703,7 @@ class DatePicker {
     this.grid.addEventListener("click", event => { const day = event.target.closest?.("[data-date]"); if (day && !day.disabled) this.pick(day.dataset.date); });
     this.grid.addEventListener("keydown", event => this.gridKey(event));
     root.addEventListener("keydown", event => this.trapTab(event));
-    // Inside a dialog the popover joins its modal container, so the dialog's scrolling body never clips it.
     (this.anchor.closest?.(".modal-container") || this.doc.body).appendChild(root);
-    // Obsidian's keymap would close the dialog on Escape before the popover sees the key; a pushed scope takes it first.
     const app = this.win.app || globalThis.app;
     if (typeof Scope === "function" && app?.keymap) {
       this.keymap = app.keymap; this.scope = new Scope(app.scope);
@@ -18034,15 +16715,12 @@ class DatePicker {
     this.doc.addEventListener("pointerdown", this.onPointer, true);
     this.doc.addEventListener("scroll", this.onMove, true);
     this.win.addEventListener("resize", this.onMove);
-    // A refresh can replace or disable the field while the popover is open; the popover then goes with it.
     this.timer = this.win.setInterval(() => { if (!this.anchor.isConnected || this.anchor.disabled) this.close(); }, 400);
     this.anchor.setAttribute("aria-expanded", "true");
     this.place();
-    // Touch devices start on the calendar, so the on-screen keyboard does not cover it.
     if (Platform?.isMobile) this.focusDay(); else input.focus({ preventScroll: true });
   }
 
-  // Below the field, or above it when there is no room; always inside the window.
   place() {
     if (!this.root?.isConnected) return;
     if (!this.anchor.isConnected) { this.close(); return; }
@@ -18054,13 +16732,10 @@ class DatePicker {
     this.root.style.top = `${Math.round(top)}px`;
   }
 
-  // Quick choices are the kit's popover rows (ui-kit.js): the label, the date as the hint and a check mark on the date
-  // that is set; Clear follows in a section of its own.
   renderQuick() {
     this.quick.replaceChildren();
     const base = today(), weekend = weekday(base) > 4, section = kit.popSection(this.quick);
     const choices = [["Today", base], ["Tomorrow", addDays(base, 1)],
-      // On a weekend this week's Friday has passed, so the choice offers next Friday instead.
       weekend ? ["Next Friday", addDays(base, 11 - weekday(base))] : ["This Friday", addDays(base, 4 - weekday(base))],
       ["Next Monday", addDays(base, 7 - weekday(base))], ["In one week", addDays(base, 7)], ["In two weeks", addDays(base, 14)]];
     for (const [label, date] of choices) {
@@ -18072,7 +16747,6 @@ class DatePicker {
     kit.popRow(kit.popSection(this.quick), { label: t("Clear"), icon: "x", onClick: () => { this.close({ focus: true }); this.onClear?.(); } });
   }
 
-  // Six Monday-first weeks, so the popover keeps its height; one roving tab stop on the active day.
   renderMonth() {
     const view = this.view, grid = this.grid, base = iso(today()), active = iso(this.active), candidate = this.typed?.value;
     this.title.textContent = view.toLocaleDateString(locale(), { year: "numeric", month: "long" });
@@ -18116,7 +16790,6 @@ class DatePicker {
     [...this.grid.querySelectorAll("[data-date]")].find(day => day.dataset.date === value)?.focus();
   }
 
-  // Arrows move by day and week, Home/End to the week's ends, PageUp/PageDown by month (with Shift by year).
   gridKey(event) {
     const day = event.target.closest?.("[data-date]");
     if (!day) return;
@@ -18136,7 +16809,6 @@ class DatePicker {
     this.focusDay();
   }
 
-  // The preview names the parsed date; the calendar moves to it. Nothing commits until Enter.
   onType() {
     const parsed = this.typed = parseDate(this.input.value), preview = this.preview;
     preview.replaceChildren(); preview.hidden = !parsed;
@@ -18173,7 +16845,6 @@ class DatePicker {
     this.onPick?.(value);
   }
 
-  // commit: leaving by an outside click keeps a complete typed date (year, month and day), as a native field would.
   close({ commit = false, focus = false } = {}) {
     if (this.closed) return;
     this.closed = true;
@@ -18192,6 +16863,7 @@ class DatePicker {
 }
 
 function openDatePicker(anchor, { value = "", onPick, onClear } = {}) {
+  ensureKitStyles(anchor, "dates");
   const state = uiState(anchor?.ownerDocument);
   state.datePicker?.close();
   const picker = new DatePicker(anchor, { value: fromIso(value) ? value : "", onPick, onClear });
@@ -18201,13 +16873,13 @@ function openDatePicker(anchor, { value = "", onPick, onClear } = {}) {
 }
 
 function dateField(parent, { value = "", onChange, placeholder = t("Choose a date"), disabled = false, label = "", overdue, className = "" } = {}) {
-  const doc = parent.ownerDocument, field = create(doc, "button", `orbit-ui-date-field${className ? ` ${className}` : ""}`);
+  const doc = parent.ownerDocument;
+  ensureKitStyles(doc, "dates");
+  const field = create(doc, "button", `orbit-ui-date-field${className ? ` ${className}` : ""}`);
   field.type = "button";
   field.setAttribute("aria-haspopup", "dialog"); field.setAttribute("aria-expanded", "false");
   setIcon?.(append(field, "span", "orbit-ui-date-field-icon"), "calendar");
   const text = append(field, "span", "orbit-ui-date-field-text");
-  // The accessible name ("Due date: Oct 28") comes from a hidden span, not aria-label: Obsidian turns aria-label into
-  // a hover tooltip that would cover the open picker.
   const name = label ? append(field, "span", "orbit-ui-date-field-name") : null;
   if (name) { name.id = `orbit-ui-date-field-${++uiState(doc).pickerSerial}`; field.setAttribute("aria-labelledby", name.id); }
   let date = "";
@@ -18216,11 +16888,9 @@ function dateField(parent, { value = "", onChange, placeholder = t("Choose a dat
     const shown = date ? formatDate(date) : placeholder, full = date ? formatDate(date, { relative: false }) : placeholder;
     text.textContent = shown;
     field.dataset.state = !date ? "empty" : late ? "overdue" : "set";
-    // "Today" or "Tomorrow" shows the full date on hover.
     if (shown !== full) field.title = full; else field.removeAttribute?.("title");
     if (name) name.textContent = t("{field}: {value}", { field: label, value: date ? full : t("Not set") });
   };
-  // Stored dates outside the commit range still display; new choices are checked by the picker.
   Object.defineProperty(field, "value", { configurable: true, get: () => date, set: next => { date = fromIso(next) ? next : ""; render(); } });
   field.value = value;
   field.disabled = Boolean(disabled);
@@ -18247,15 +16917,6 @@ module.exports = { openDatePicker, dateField, formatDate, parseDate };
 "orbit-board/src/whiteboard-panel.js": (module, exports) => {
 "use strict";
 
-// Whiteboard layout of the Tasks tab (0.1.0-dev.5): OrbitBoardView methods applied by plugin.js. The visible formal
-// tasks (the tab's filters apply) are cards on a plane that pans and zooms; their parents, prerequisites and related
-// tasks are the edges of one SVG overlay. Only cards near the visible area are in the DOM. Dragging a card moves it on an
-// 8 px grid; dragging from a card's handle to another card connects them, and a small menu asks which relation. Every
-// edge edit is a task write (ui.js addRelation / removeRelation). Positions are this device's file in the store
-// (Identity's `board.layout.get` returns the team's fold, `board.layout.set` writes this device's moves), saved five
-// seconds after the last move and when the view closes. Tasks without a position take automatic places in free space,
-// to the right of the placed cards (wbAutoPlaces), which are saved only when a member moves the task or chooses Tidy
-// layout.
 const { Menu } = require("obsidian");
 const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
@@ -18265,14 +16926,11 @@ const { element, assigneesOf, dueLabel, isOverdue, MENTION_KINDS, addRelation, r
 
 const CARD = { width: 240, height: 96 }, GRID = 8, MARGIN = 240, MIN_ZOOM = 0.25, MAX_ZOOM = 2, SAVE_DELAY = 5000, GAP = 32, COLUMNS = 8, LAYER_GAP_X = 80, LAYER_GAP_Y = 24;
 const SVG = "http://www.w3.org/2000/svg";
-// The relations a connection can make, in the menu's order: the target becomes a subtask, waits for the source, or is
-// related to it.
 const CONNECT = [["parent", "As subtask", "list-tree"], ["blocks", "Finish this first", "arrow-right"], ["related", "Relate", "link"]];
 const snap = value => Math.round(value / GRID) * GRID;
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 const finite = value => typeof value === "number" && Number.isFinite(value);
 
-// Monotonic move timestamps tolerate ahead-of-local teammate clocks (`S4-11`).
 function stampAfter(...values) {
   let ms = Date.now();
   for (const value of values) {
@@ -18292,8 +16950,6 @@ function sameLayoutMap(a, b) {
 }
 
 const whiteboardPanel = {
-  // The view's whiteboard state outlives redraws: pan and zoom, the team's positions (`folded`), this device's moves not
-  // saved yet (`pending`), refusals shown on cards, and active rAF/SVG caches.
   wbState() {
     return this.wb ||= {
       x: 40, y: 40, zoom: 1, folded: new Map(), pending: new Map(), errors: new Map(),
@@ -18367,7 +17023,6 @@ const whiteboardPanel = {
       this.wbDispose();
       wb.edgeEls = new Map(); wb.edgesBuilt = false; wb.defsEl = null; wb.remove = null;
       this.board.replaceChildren();
-      // The whiteboard's controls live in the header's second row (view-options.js), where the progress is otherwise.
       const bar = this.wbBar || element(this.board, "div", "orbit-board-wb-bar");
       bar.replaceChildren();
       const icon = (name, label, action, key) => {
@@ -18380,7 +17035,6 @@ const whiteboardPanel = {
       wb.zoomLabel = element(bar, "span", "orbit-board-wb-zoom");
       icon("zoom-in", "Zoom in", () => this.wbZoom(wb.zoom * 1.25), "zoom-in");
       kit.button(bar, { label: t("Fit to window"), icon: "scan", variant: "quiet", size: "small", onClick: () => this.wbFit() }).dataset.focusKey = "wb-fit";
-      // Tidy layout asks once: the first press arms it, a second within a few seconds writes the automatic positions.
       const tidy = kit.button(bar, { label: t("Tidy layout"), icon: "layout-grid", variant: "quiet", size: "small", onClick: () => {
         const label = tidy.querySelector(".orbit-ui-btn-label");
         if (!wb.armed) {
@@ -18423,16 +17077,11 @@ const whiteboardPanel = {
     }
   },
 
-  // Where a task sits: this device's unsaved move, else the team's fold, else its automatic place (wbAutoPlaces, kept
-  // current by wbApply).
   wbPosition(id) {
     const wb = this.wb;
     return wb.pending.get(id) || wb.folded.get(id) || wb.auto.get(id) || { x: 0, y: 0 };
   },
 
-  // The places of the shown tasks without a position: arranged on their own (wbArrange) and set to the right of the
-  // placed cards, top-aligned with them, so none covers a placed card. Computed again only when the shown tasks,
-  // measured card heights, or placed cards' extent change; nothing is written.
   wbAutoPlaces() {
     const wb = this.wb, placed = [], free = [];
     for (const task of wb.nodes) (wb.pending.has(task.id) || wb.folded.has(task.id) ? placed : free).push(task);
@@ -18447,8 +17096,6 @@ const whiteboardPanel = {
     return places;
   },
 
-  // S4-11: Arrange directed dependencies (`parent`/`blocks`) in layered columns using actual measured heights,
-  // lay out `related`-only connected components side-by-side without piling at x=0, and pack loose tasks below.
   wbArrange(tasks) {
     const stable = [...tasks].sort((a, b) => String(a.values.createdAt || "").localeCompare(String(b.values.createdAt || "")) || a.id.localeCompare(b.id));
     const edges = graph.edgesOf(stable);
@@ -18458,7 +17105,6 @@ const whiteboardPanel = {
     const relatedIds = new Set(relatedEdges.flatMap(edge => [edge.from, edge.to]));
     const places = new Map();
 
-    // 1. Directed subgraph (parent / blocks): keep column assignment from graph.layered, reflow rows by card height.
     const directed = stable.filter(task => directedIds.has(task.id));
     const layered = graph.layered(this.wb?.snapshot?.tasks || stable, directed.map(task => task.id), CARD);
     const byCol = new Map();
@@ -18479,7 +17125,6 @@ const whiteboardPanel = {
       cursorY = Math.max(cursorY, y - LAYER_GAP_Y + GAP);
     }
 
-    // 2. Related-only connected components: lay out each connected group horizontally (wrapping at COLUMNS).
     const relatedOnly = stable.filter(task => !directedIds.has(task.id) && relatedIds.has(task.id));
     if (relatedOnly.length) {
       const relatedSet = new Set(relatedOnly.map(task => task.id));
@@ -18517,7 +17162,6 @@ const whiteboardPanel = {
       }
     }
 
-    // 3. Loose tasks: grid of up to COLUMNS columns, packing each row cleanly by its tallest card.
     const loose = stable.filter(task => !directedIds.has(task.id) && !relatedIds.has(task.id));
     if (loose.length) {
       const columns = Math.max(1, Math.min(COLUMNS, Math.ceil(Math.sqrt(loose.length))));
@@ -18534,8 +17178,6 @@ const whiteboardPanel = {
     return places;
   },
 
-  // The team's positions (Identity's board.layout.get). Without the request (an older Identity) positions stay in
-  // memory for this session and a note says so.
   async wbLoad() {
     const wb = this.wbState(), api = this.plugin.provider();
     if (wb.loading || !api) return;
@@ -18562,8 +17204,6 @@ const whiteboardPanel = {
     wb.notice.hidden = !wb.unsupported;
   },
 
-  // Moves a card (also the e2e harness's entry point): the position snaps to the grid and is saved five seconds after
-  // the last move. Monotonic timestamp beats ahead-of-local clock skew.
   wbMove(id, x, y) {
     const wb = this.wbState();
     const at = stampAfter(wb.folded.get(id)?.at, wb.pending.get(id)?.at);
@@ -18573,8 +17213,6 @@ const whiteboardPanel = {
     if (wb.viewport?.isConnected) this.wbApply();
   },
 
-  // Writes this device's unsaved moves (board.layout.set merges them into this device's file). Kept in memory when the
-  // request is missing or fails; a later save tries again.
   async wbSave() {
     const wb = this.wb;
     clearTimeout(wb?.timer);
@@ -18596,7 +17234,6 @@ const whiteboardPanel = {
     }
   },
 
-  // Tidy layout: every shown task arranged anew (wbArrange) becomes this device's newest entries, so the team sees them.
   async wbTidy() {
     const wb = this.wb, places = this.wbArrange(wb.nodes);
     const at = stampAfter(...wb.nodes.map(task => wb.folded.get(task.id)?.at), ...wb.nodes.map(task => wb.pending.get(task.id)?.at));
@@ -18608,7 +17245,6 @@ const whiteboardPanel = {
   wbZoom(zoom, cx, cy) {
     const wb = this.wb, box = wb.viewport.getBoundingClientRect?.() || { width: 0, height: 0 };
     const next = clamp(zoom, MIN_ZOOM, MAX_ZOOM), px = cx ?? box.width / 2, py = cy ?? box.height / 2;
-    // The point under the pointer (or the centre) stays where it is.
     wb.x = px - (px - wb.x) * next / wb.zoom; wb.y = py - (py - wb.y) * next / wb.zoom; wb.zoom = next;
     this.wbApply();
   },
@@ -18625,7 +17261,6 @@ const whiteboardPanel = {
     this.wbApply();
   },
 
-  // Applies pan and zoom, then draws the cards near the visible area (and removes the others) and the edges.
   wbApply() {
     const wb = this.wb;
     if (!wb?.layer) return;
@@ -18644,7 +17279,6 @@ const whiteboardPanel = {
       const shown = card || (newlyMounted = true, this.wbCard(task));
       shown.style.left = `${place.x}px`; shown.style.top = `${place.y}px`;
     }
-    // If newly mounted unplaced cards measured taller than CARD.height, re-compute auto places once without overlap.
     if (newlyMounted) {
       const nextPlaces = this.wbAutoPlaces();
       if (wb.autoKey !== prevKey) {
@@ -18682,7 +17316,6 @@ const whiteboardPanel = {
     handle.setAttribute("aria-label", t("Drag to another card to connect them"));
   },
 
-  // A card: title, status, people and due date; the handle on its right edge starts a connection.
   wbCard(task) {
     const wb = this.wb;
     const card = element(wb.layer, "article", "orbit-board-wb-card orbit-ui-card");
@@ -18701,7 +17334,6 @@ const whiteboardPanel = {
     return card;
   },
 
-  // Dragging a card: pointermoves coalesce per animation frame and only incident edges update in place.
   wbMoveDrag(event, card, task) {
     const wb = this.wb, start = this.wbPosition(task.id), from = { x: event.clientX, y: event.clientY };
     let moved = false, latestDx = 0, latestDy = 0;
@@ -18733,7 +17365,6 @@ const whiteboardPanel = {
     card.addEventListener("pointermove", move); card.addEventListener("pointerup", end); card.addEventListener("pointercancel", end);
   },
 
-  // Dragging from a handle: coalesced per frame with pointercancel + dragged guard so refreshes cannot interrupt.
   wbConnectDrag(event, task) {
     const wb = this.wb, doc = wb.viewport.ownerDocument, start = this.wbPosition(task.id), startH = this.wbCardHeight(task.id);
     const line = doc.createElementNS?.(SVG, "path");
@@ -18768,8 +17399,6 @@ const whiteboardPanel = {
     doc.addEventListener("pointermove", move); doc.addEventListener("pointerup", end); doc.addEventListener("pointercancel", end);
   },
 
-  // Adds a relation (also the e2e harness's entry point): `parent` makes `to` a subtask of `from`, `blocks` makes `to`
-  // wait for `from`, `related` relates them. A refusal shows on the card that would change; returns { ok, error }.
   async connectTasks(kind, from, to) {
     return this.wbEdit(to, () => addRelation(this.plugin, kind, from, to));
   },
@@ -18844,8 +17473,6 @@ const whiteboardPanel = {
     return entry;
   },
 
-  // The edges among the shown tasks: parent solid, prerequisites with an arrow in the warning colour, related dashed; an
-  // edge on a cycle in the error colour. Reuses SVG paths in place, and updates only incident edges when dragging one card.
   wbEdges(onlyId = "") {
     const wb = this.wb, svg = wb.svg, doc = svg?.ownerDocument;
     if (!svg || typeof doc?.createElementNS !== "function") return;
@@ -18882,8 +17509,6 @@ const whiteboardPanel = {
     return this.wbEdit(edge.to, () => removeRelation(this.plugin, edge.kind, edge.from, edge.to));
   },
 
-  // Pan by dragging the background or scrolling; Ctrl/Cmd + wheel zooms around the pointer (rAF-coalesced); Delete removes the
-  // selected edge.
   wbEvents(viewport) {
     const wb = this.wb;
     viewport.addEventListener("pointerdown", event => {
@@ -18954,15 +17579,6 @@ module.exports = { whiteboardPanel, CARD, stampAfter, sameLayoutMap };
 "orbit-board/src/posts-panel.js": (module, exports) => {
 "use strict";
 
-// Discussions tab ("讨论", round Feature 12), the home of every comment thread: OrbitBoardView methods applied by
-// plugin.js. Topics are grouped by document like the Mentions tab (one folding group per note: file icon, name, folder
-// and count, folded until the member opens it, as this device remembers; topics without a document form one group per
-// kind), newest comment first. A row says what the topic is (its kind), what it is about (a task's or decision's title,
-// a document thread's passage under its heading trail), its latest comment on a second line, who talks and when; its
-// thread opens inline under the row from the comment count, and Reply and Resolve show on hover. The Filter popover
-// narrows by kind and to the note last open in an editor, Display chooses unresolved, resolved or all threads, and the
-// Board search narrows by text. A click on a row goes where the topic lives: a document thread to its passage in the
-// note, a task or mention to the task details, a decision to its details.
 const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 const { flashElement } = __orbitUse("orbit-collab-core/reveal.js");
@@ -18973,51 +17589,32 @@ const { itemRow, kindIcon, timeCell, threadLast, syncPanelGroups } = __orbitUse(
 const { olderRow, coldTopics, thawTopics } = __orbitUse("orbit-board/src/decisions-panel.js");
 const { documentLifecycle, deletedThread, deletedDocument, boundDecision } = __orbitUse("orbit-core/collab/notification-links.js");
 
-// Each kind: its name and icon.
 const KIND_ICONS = { task: ["Task", "list-checks"], mention: ["Mention", "at-sign"], decision: ["Decision", "vote"], document: ["Document", "file-text"] };
-// Latest comments kept visible while an opened thread is folded.
 const PEEK = 2;
-// A comment's first line as plain text, for the row's second line.
 const plainLine = text => friendly(String(text || "").replace(/<!--[\s\S]*?-->/g, "").replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (match, target, alias) => alias || target)
   .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|~~|==|`|^#+\s*|^\s*(?:[-*+>]|\d+[.)])\s+/gm, "")).split("\n").map(line => line.trim()).filter(Boolean).join(" ");
 const stamp = record => String(record?.history?.at?.(-1)?.at || "");
 const newest = (a, b) => a < b ? 1 : a > b ? -1 : 0;
 const fileName = path => String(path || "").split("/").at(-1).replace(/\.md$/i, "");
 
-// Mentions and requests are task-kind comment topics whose source is a mention block.
 function sectionOf(topic) {
   if (MENTION_KINDS.includes(topic.kind) || topic.kind === "task" && MENTION_KINDS.includes(topic.record?.nativeKind)) return "mention";
   return ["decision", "document"].includes(topic.kind) ? topic.kind : "task";
 }
-// The newest live comment's creation time (edits and resolution do not count; legacy deleted markers are not comments).
-// A topic with no live comment left (deleted a moment ago) keeps the provider's last activity.
 const createdAt = record => String(record?.history?.[0]?.at || "");
 function lastActivity(topic) {
   const live = (topic.comments || []).filter(comment => !comment.values?.deleted);
   return live.length ? live.reduce((latest, comment) => createdAt(comment) > latest ? createdAt(comment) : latest, "") : String(topic.lastActivity || "");
 }
-// The newest live comment (by its creation), for the row's second line.
 function latestComment(topic) {
   const live = (topic.comments || []).filter(comment => !comment.values?.deleted && !conflicted(comment) && comment.values?.owner);
   return live.reduce((latest, comment) => !latest || createdAt(comment) > createdAt(latest) ? comment : latest, null);
 }
-// Avatars show who is talking, most recent first; conflicted and deleted bodies stay out of the summary.
 function authorsOf(topic) {
   const ordered = topic.comments.filter(comment => comment.values.owner && !conflicted(comment) && !comment.values.deleted).sort((a, b) => newest(stamp(a), stamp(b)));
   return [...new Set(ordered.map(comment => comment.values.owner))];
 }
-// Every kind has a state (comments.js topicState): resolved when each live root comment of the topic is resolved; a
-// document thread has one root. Providers before 0.0.6 report no `roots`: there only a document thread resolves.
 const resolvedOf = topic => Array.isArray(topic.roots) ? Boolean(topic.resolved) : topic.topicKind === "document" && Boolean(topic.resolved ?? topic.record?.values?.resolved);
-// The roots a click changes and who may click: Resolve takes the actor's own unresolved roots (only a comment's owner
-// writes it), Reopen the actor's own resolved roots. A topic resolves at once only when the actor owns every open
-// root; otherwise the label says that the others' comments stay open. The topic's person in charge (a task's owner
-// or assignee, a decision's owner) closes the whole discussion instead (`close`): their own open roots resolve and,
-// unless one of them is already the topic's newest comment, a resolved closing note becomes the newest root (`note`;
-// comments.js topicState). While a closing note holds, only its author's Reopen changes the state (it reopens that
-// note); everyone else reopens the discussion by commenting. The team's admins are in `responsible` for task and decision
-// topics (comments.js, 0.0.9), so they close those the same way. A document thread started by someone else: an admin
-// resolves or reopens its root (`admin`; the journal writes it in the root owner's name with an admin receipt).
 function resolveTargets(topic, actor, admin = false) {
   if (!actor) return null;
   const resolved = resolvedOf(topic);
@@ -19038,12 +17635,10 @@ function resolveTargets(topic, actor, admin = false) {
   }
   return { resolved, roots: own, partial: !resolved && own.length < changing.length, close: false, note: false };
 }
-// The document a topic belongs to: a thread's note, a mention's or task's source note, a journal task's linked note.
 function documentOf(topic) {
   if (topic.topicKind === "decision") return "";
   return topic.path || topic.source?.path || topic.originalPath || topic.record?.values?.note || "";
 }
-// Position in its document: attached threads and sourced items by place; moved, ambiguous or detached ones last.
 function placeOf(topic) {
   const source = topic.source || {};
   if (topic.topicKind === "document") {
@@ -19052,16 +17647,12 @@ function placeOf(topic) {
   }
   return { order: Number.isFinite(topic.record?.source?.line) ? topic.record.source.line * 1000 : Number.MAX_SAFE_INTEGER - 1, lost: false };
 }
-// Breadcrumb inside a group: the heading path; the group header already names the file.
 function headingTrail(topic, path) {
   const file = friendly(fileName(path)).trim(), parts = (topic.headings || topic.record?.source?.headings || [])
     .map(part => friendly(typeof part === "string" ? part : part?.text ?? "").trim()).filter(Boolean);
   if (parts[0] && parts[0] === file) parts.shift();
-  return parts.join(" › ");
+  return parts.join(" \u203a ");
 }
-// Topics tied to a deleted page leave the tab while it stays deleted (Posts has no archived view): a document thread on
-// the page (Orbit Comments archives it; the lifecycle is checked too, for a Comments build that does not yet) and the
-// discussion of a document-bound decision of that page. A restored page brings them back. Moved pages are followed.
 function withoutDeletedPages(app, topics) {
   const lifecycle = documentLifecycle(app);
   if (!lifecycle || !Array.isArray(topics)) return topics || [];
@@ -19072,9 +17663,6 @@ function withoutDeletedPages(app, topics) {
     return true;
   });
 }
-// Whether a topic concerns `login` (relevance.md, Posts): they wrote a live comment in it, another member mentioned them
-// in a live comment, or they own the topic's record or are assigned to it (a decision's eligible voters). Mentions in
-// the record's own text are not a relation. `mentionsOf(comment)` gives the logins a comment mentions.
 function postRelated(topic, login, mentionsOf) {
   const live = (topic.comments || []).filter(comment => !comment.values?.deleted && !conflicted(comment));
   if (live.some(comment => comment.values.owner === login || (comment.values.owner !== login && mentionsOf(comment).includes(login)))) return true;
@@ -19084,8 +17672,6 @@ function postRelated(topic, login, mentionsOf) {
   if (kind === "decision") return (value.eligible || []).includes(login);
   return kind === "task" && Boolean(record) && assigneesOf(record).includes(login);
 }
-// Opens a document thread at its passage through Orbit Comments (reveal takes { topicId, commentId } since 2026-10-22;
-// earlier builds take the topic ID alone and have no displayQuote).
 function revealThread(comments, topicId, commentId = "") {
   return typeof comments?.displayQuote === "function" ? comments.reveal({ topicId, commentId }) : comments.reveal(topicId);
 }
@@ -19094,12 +17680,9 @@ const postsPanel = {
   renderPosts(snapshot) {
     const comments = commentsApi(this.app || this.plugin.app), filter = this.state.filters.assignee;
     if (typeof comments?.topics !== "function") { commentsPlaceholder(this.board); return; }
-    // The provider hides threads whose source moved into an archive; their journal entries stay.
     let found;
     try { found = this.postTopics(snapshot, filter, this.state.filters.query); }
     catch (error) { kit.empty(this.board, { icon: "triangle-alert", text: errorText(error) }); return; }
-    // A topic left with nothing to read (all of it deleted) is not listed, except right after the member deleted it:
-    // then its row stays where it was, also when a deletion receipt hid the whole thread, and its thread offers Undo.
     const service = this.plugin.provider()?.comments;
     const pending = topic => { try { return typeof service?.pendingUndo === "function" && service.pendingUndo((topic.comments || []).map(comment => comment.id)); } catch { return null; } };
     const live = topic => topic.comments?.some(comment => !comment.values.deleted);
@@ -19111,8 +17694,6 @@ const postsPanel = {
     const filters = this.filtersOf("posts"), kinds = filters.kind || [], state = this.opt("state", "posts");
     const here = filters.here?.length ? this.plugin.lastNote || "" : "";
     const shown = listed.filter(topic => (state === "all" || resolvedOf(topic) === (state === "resolved")) && (!here || documentOf(topic) === here) && (!kinds.length || kinds.includes(topic.section)));
-    // Older discussions wait in packs; one row loads both threads and decisions. Without a member or search filter
-    // the row names how many discussions they add under the chosen kinds (an old task thread joins its task's row).
     const older = this.olderPosts(snapshot, kinds), narrowed = Boolean(filter || this.state.filters.query.trim());
     const compact = this.opt("density", "posts") === "compact", lang = language();
     const olderCount = narrowed ? 0 : older, olderBusy = Boolean(this.olderLoading?.has("posts"));
@@ -19176,8 +17757,6 @@ const postsPanel = {
     });
   },
 
-  // Packed discussions by the row each would add: a decision with comments, a task's comments (a mention's, when the
-  // task is one), or a document thread. Index facts only; a soft-deleted thread may still count.
   olderPosts(snapshot, kinds = []) {
     const topics = [...coldTopics(this.plugin, { kind: "thread" }), ...coldTopics(this.plugin, { kind: "decision" })];
     if (!topics.length) return 0;
@@ -19199,7 +17778,6 @@ const postsPanel = {
     const [label, icon] = KIND_ICONS[section] || KIND_ICONS.task;
     kindIcon(kit.cell(row, "mod-icon orbit-board-cell is-kind"), icon, t(label));
     const title = kit.cell(row, "mod-title orbit-board-cell is-title");
-    // A document thread is about its passage (under its heading trail); other topics about their item.
     const trail = kind === "decision" ? "" : headingTrail(topic, path);
     if (trail) kit.el(title, "span", "orbit-board-trail", trail);
     const about = kind === "document" ? plainLine(topic.record?.values?.anchor?.quote) || t(topic.record?.values?.anchor?.kind === "document" ? "Whole document" : "Passage")
@@ -19208,23 +17786,17 @@ const postsPanel = {
     const marks = kit.el(title, "span", "orbit-board-marks");
     if (place.lost) kindIcon(marks, "triangle-alert", t("Passage not found"), "orange");
     if (resolvedOf(topic)) kindIcon(marks, "circle-check", t("Resolved"), "green");
-    // The thread opens inline under the row from its comment count; it keeps its own drafts and fold state here.
     const thread = this.postThread(row, record, kind, comments, marks);
     const authors = authorsOf(topic);
     this.renderPeople(kit.cell(row, "mod-icon orbit-board-cell is-people"), authors, snapshot, { max: 3 });
     timeCell(row, topic.last);
     const actions = kit.cell(row, "mod-actions orbit-board-cell is-actions orbit-board-hover-actions");
-    // Reply opens the thread's composer at its end (a document thread takes replies; other topics new comments). An
-    // archived decision's discussion is read-only, and a thread deleted a moment ago takes nothing new.
     const readOnly = topic.ghost || (kind === "decision" && Boolean(topic.record?.archived));
     if (typeof thread?.compose === "function" && !readOnly) kit.iconButton(actions, { icon: "message-square-plus", label: t(kind === "document" ? "Reply" : "Write a comment"), size: "small", onClick: () => thread.compose() }).dataset.focusKey = `${key}-reply`;
-    // Resolve and Reopen for every kind, as in the thread's hover actions: the owners of the roots that would change
-    // write them (a document thread's starter; in a task or decision topic each member their own conversations).
     const admin = adminState(this.app || this.plugin.app);
     const targets = !readOnly && typeof api?.comments?.resolve === "function" ? resolveTargets(topic, api?.getActor?.(), admin.admin) : null;
     if (targets) {
       const { resolved, roots, partial, close, note } = targets;
-      // The topic's revision is read before each write: a document thread's root is the topic itself.
       const revisionNow = () => { try { return api.comments.revision?.(kind, id) || {}; } catch { return {}; } };
       const text = resolved ? "Reopen" : close ? "Resolve discussion" : partial ? "Resolve my comments" : "Mark as resolved";
       const control = kit.iconButton(actions, { icon: resolved ? "rotate-ccw" : "check-circle-2", label: t(text), size: "small", onClick: () => { void this.plugin.run(text, async () => {
@@ -19233,7 +17805,6 @@ const postsPanel = {
           await api.comments.resolve(root.id, !resolved, { ...revisionNow(), expectedHeads: kind === "document" ? root.heads : current?.heads || root.heads });
         }
         if (note) {
-          // The closing note: a new root of the person in charge, resolved at once, so it is the topic's newest root.
           const added = await api.comments.add({ topicKind: kind, topicId: id, text: t("Marked this discussion as resolved."), ...revisionNow() });
           const written = added?.id ? api.get?.("comment", added.id) || added : null;
           if (written) await api.comments.resolve(written.id, true, { ...revisionNow(), expectedHeads: written.heads || [] });
@@ -19245,7 +17816,6 @@ const postsPanel = {
       if (close) control.setAttribute("aria-label", t("You are in charge of this item: mark the whole discussion as resolved, also while others' conversations are open. Any newer comment reopens it."));
       if (targets.admin) control.setAttribute("aria-label", t(resolved ? "Reopen this thread as an admin." : "Resolve this thread as an admin."));
     }
-    // The latest comment on a second line: who said what.
     const latest = latestComment(topic);
     if (latest && this.opt("density", "posts") !== "compact") {
       const line = kit.cell(row, "mod-detail orbit-board-cell is-latest");
@@ -19256,8 +17826,6 @@ const postsPanel = {
     return row;
   },
 
-  // Where a row leads (the navigation matrix): a document thread to its passage in the note, a task or mention to the
-  // task details, a decision to its details.
   postTarget(topic, comments) {
     const { id, topicKind: kind } = topic;
     if (kind === "document") return typeof comments?.reveal === "function" ? () => revealThread(comments, id) : null;
@@ -19265,8 +17833,6 @@ const postsPanel = {
     return kind === "decision" ? () => this.plugin.openDecision(id) : () => this.plugin.openTask(id);
   },
 
-  // Shows one topic's row (Board API openThread): its group is open (renderPostGroup), the row scrolls into view and
-  // flashes, and its thread opens at `commentId` when given. Returns the row, or null when the tab does not list it.
   revealPost(kind, id, commentId = "") {
     const row = [...this.board.querySelectorAll(".orbit-board-post")].find(node => node.dataset.orbitTopicId === id && node.dataset.orbitTopicKind === kind);
     if (!row) return null;
@@ -19277,9 +17843,6 @@ const postsPanel = {
     return row;
   },
 
-  // The view's discussion() hook protocol (hosts reused across renders, unused ones disposed by renderData). Posts
-  // keep their own drafts and fold state, so folding a thread here does not change it on a task row. The thread's
-  // toggle (its comment count) joins the row's marks.
   postThread(row, record, kind, comments, marks) {
     row.dataset.orbitTopicId = record.id; row.dataset.orbitTopicKind = kind;
     const key = `${kind}:${record.id}:posts`, sourcePath = record.source?.path || record.values.note || "";
@@ -19304,17 +17867,6 @@ module.exports = { postsPanel, revealThread, withoutDeletedPages, postRelated };
 "orbit-board/src/tasks-panel.js": (module, exports) => {
 "use strict";
 
-// Tasks tab (round Feature 12, 0.1.0-dev.6): OrbitBoardView methods applied by plugin.js. Four layouts:
-// - List (default): flat rows in folding groups. Status and priority icons, the title with its marks (subtasks, parent,
-//   prerequisites, related tasks, documents, comments), then fixed columns for labels, project, dates, due and people,
-//   so a property sits at the same x in every row. Status, priority, due date and assignees change in place through
-//   popovers, without opening the task.
-// - Table: the same rows under a sticky header whose columns sort, with the fields and their order from Display.
-// - Board: columns by the grouping with compact cards, dragged between columns.
-// - Whiteboard: whiteboard-panel.js.
-// The list and the table keep their rows across redraws of one frame (layout, grouping, fields, density): rows are keyed
-// by task and drawn again only when what they show changed, so an edit in place, a sync or a new filter touches only
-// the rows it concerns. An edit shows at once and stays until the task's revision changes.
 const { setIcon } = require("obsidian");
 const kit = __orbitUse("orbit-collab-core/ui-kit.js");
 const { canEdit } = __orbitUse("orbit-collab-core/permissions.js");
@@ -19334,24 +17886,16 @@ const { warmRecord, linkedDecisions } = __orbitUse("orbit-board/src/decisions-pa
 const { deletedDocument } = __orbitUse("orbit-core/collab/notification-links.js");
 const { NATURAL } = __orbitUse("orbit-board/src/view-options.js");
 
-// Clicks on these keep their own behavior and never open the task.
 const INTERACTIVE = "a, button, input, select, textarea, label, summary, .orbit-board-discussion-slot, .internal-link, .external-link, .tag, .orbit-person";
-// A drop on the middle of a row or card (this share of its height, centred) makes the dragged task its subtask; nearer
-// the edges it reorders.
 const INTO = 0.5;
 const MAX_DEPTH = 3;
 const PRIORITY_ORDER = ["urgent", "high", "medium", "low", "none"];
-// Column widths: fixed, so the same property is at the same x in every row. Each is a variable, so a narrow Board can
-// fold a column to nothing (styles/10-board.css) while every row keeps the same tracks.
 const WIDTHS = { status: "24px", priority: "24px", title: "minmax(0, 1fr)", labels: "132px", project: "112px", created: "76px", updated: "76px", due: "76px", assignees: "64px", actions: "28px" };
 const TABLE_WIDTHS = { status: "112px", priority: "96px", title: "minmax(160px, 1fr)", labels: "132px", project: "120px", created: "88px", updated: "88px", due: "92px", assignees: "112px", actions: "28px" };
-// The list puts the dates and people at the right edge.
 const LIST_ORDER = ["labels", "project", "created", "updated", "due", "assignees"];
 const SORT_OF = { title: "title", priority: "priority", due: "due", created: "created", updated: "updated" };
 const COLUMN_LABELS = { status: "Status", title: "Title", priority: "Priority", labels: "Labels", project: "Project", due: "Due date", assignees: "Assigned to", created: "Created", updated: "Updated" };
-// Inline todo lines take their parent from their list indentation in the note; a task patch cannot set it.
 const inlineTask = task => Boolean(task?.source && !task.source.managed && !task.source.documentTask);
-// Tasks kept in a member task document live in their member's folder: the member's own are theirs by design.
 const ownTaskFile = (path, actor) => Boolean(actor) && String(path || "").toLowerCase().includes(`(@${String(actor).toLowerCase()})/`);
 const holder = doc => doc.createElement("span");
 const boardDropEpochs = new WeakMap();
@@ -19368,7 +17912,6 @@ function getBoardDropState(board) {
   return state;
 }
 
-// Group membership as rendered: a member group lists every task that names the member; other groups compare one field.
 function inGroup(task, field, key) {
   if (field === "none") return true;
   if (field === "status") return task.values.archived ? key === "archived" : (task.values.status || "") === key;
@@ -19376,9 +17919,6 @@ function inGroup(task, field, key) {
   if (field === "priority") return (task.values.priority || "none") === key;
   return (task.values[field] || "") === key;
 }
-// The patch that moves a card into the group `to`. Between member groups only the two groups' members change: the task
-// leaves the group it came from (`from`; null when unknown) and joins `to`, and everyone else stays assigned. A journal
-// task holds one assignee. Into Archived a task is archived; out of it, it takes that column's status.
 function groupPatch(task, field, from, to) {
   if (field === "none") return {};
   if (field === "status") return to === "archived" ? { archived: true } : { status: to, ...(task.values.archived ? { archived: false } : {}) };
@@ -19386,12 +17926,10 @@ function groupPatch(task, field, from, to) {
   if (!task.source) return { assignee: to };
   return { assignees: [...new Set([...assigneesOf(task).filter(login => from === null || login !== from), ...(to ? [to] : [])])] };
 }
-// The parent a row is drawn under in its group ("" at the top level): only a parent in the same group nests it.
 function drawnParent(record, ids) {
   const parentId = record.values.parentId;
   return parentId && parentId !== record.id && ids.has(parentId) ? parentId : "";
 }
-// "Due" text for a row: today, tomorrow and yesterday in words, else a short date.
 function dueText(value) {
   const today = new Date(), day = offset => { const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() + offset); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`; };
   if (value === day(0)) return t("Today");
@@ -19401,8 +17939,6 @@ function dueText(value) {
 }
 
 const tasksPanel = {
-  // The groups of the current grouping: [key, name, icon] (icon a Lucide name or an element). Status groups follow
-  // Show done and Show canceled (an explicit status filter shows its statuses too); Archived appears when filtered for.
   groupEntries(snapshot, includeOther = false, tasks = null) {
     const field = this.state.groupBy, doc = this.contentEl?.ownerDocument;
     const statuses = this.filtersOf("tasks").status || [];
@@ -19423,7 +17959,6 @@ const tasksPanel = {
     return entries;
   },
 
-  // Group names are catalog words except member labels and projects, which are user content.
   groupName(key, label) {
     const field = this.state.groupBy;
     return field === "assignee" && key && key !== OTHER_ASSIGNEES || field === "project" && key ? friendly(label) : t(label);
@@ -19432,19 +17967,15 @@ const tasksPanel = {
   renderTasks(tasks, snapshot) {
     const layout = this.layout;
     if (layout === "whiteboard") { this.renderWhiteboard(tasks, snapshot); return; }
-    // Done and canceled tasks fold their subtrees out of the status groups only as the grouping says.
     const groups = this.taskGroups(tasks, snapshot, layout === "table");
     if (layout === "board") this.renderLanes(groups, snapshot);
     else this.renderTaskRows(groups, snapshot, layout);
   },
 
-  // The groups and their rows: [{ key, name, icon, other, items: [{ record, depth, children, folded, sig }] }]. Children
-  // follow a parent in the same group; a folded parent hides its subtree.
   taskGroups(tasks, snapshot, flat = false) {
     const field = flat ? "none" : this.state.groupBy, members = new Set(memberEntries(snapshot).map(([id]) => id));
     const idx = taskIndexOf(snapshot.tasks);
     const all = idx ? idx.byId : new Map(snapshot.tasks.map(record => [record.id, record])), now = Date.now();
-    // Edits not settled yet stay across sibling revision bumps while queued/in-flight tokens remain (`S4-02`).
     for (const [id, edit] of this.optimistic) {
       const live = all.get(id);
       if (!live) { this.optimistic.delete(id); continue; }
@@ -19518,7 +18049,6 @@ const tasksPanel = {
     });
   },
 
-  // ---- List and table ----
   columns(layout) {
     const fields = this.opt("fields", "tasks");
     if (layout === "table") return ["status", "title", ...fields, "actions"];
@@ -19546,7 +18076,6 @@ const tasksPanel = {
     const taskIndex = taskIndexOf(snapshot.tasks);
     const ctx = { list, columns, layout, snapshot, writable: snapshot.canWrite, taskIndex };
     const shown = groups.filter(group => group.items.length);
-    // Groups in order; each keeps its section and its rows.
     const wanted = new Set(shown.map(group => group.key));
     for (const [key, entry] of list.groups) if (!wanted.has(key)) { entry.end.disconnect(); entry.el.remove(); list.groups.delete(key); }
     let anchor = list.head ? list.head.nextSibling : list.root.firstChild;
@@ -19564,13 +18093,11 @@ const tasksPanel = {
       anchor = entry.el.nextSibling;
       if (!entry.folded) this.fillGroup(entry, ctx);
     }
-    // Empty groups of the status grouping: one quiet line whose names take drops.
     this.emptyGroups(list, groups, ctx);
     if (!shown.length && !list.empty) list.empty = kit.empty(list.root, { icon: "list-checks", text: t("No tasks match these filters. Clear the search or choose All.") });
     else if (shown.length && list.empty) { list.empty.remove(); list.empty = null; }
   },
 
-  // The table's sticky header: each sortable column sorts by it, a second click reverses the order.
   tableHead(list, columns) {
     let head = list.head;
     if (!head) { head = list.head = kit.el(list.root, "div", "orbit-ui-thead"); list.root.prepend(head); head.setAttribute("role", "row"); }
@@ -19593,8 +18120,6 @@ const tasksPanel = {
     }
   },
 
-  // A group's section: a folding header (status icon or avatar, name, count, + to add a task to it) over its rows. The
-  // table and No grouping have one group without a header.
   taskGroup(list, group, ctx) {
     const doc = this.contentEl.ownerDocument, field = this.state.groupBy, plainGroup = ctx.layout === "table" || field === "none";
     const foldKey = `${field}:${group.key}`, entry = { key: group.key, rows: new Map(), drawn: Math.max(PAGE, this.pages.get(`tasks:${foldKey}`) || 0), folded: false };
@@ -19622,8 +18147,6 @@ const tasksPanel = {
     return entry;
   },
 
-  // The rows of one group, a page at a time, reusing every row whose task is still listed; a row is drawn again only
-  // when its signature (what it shows) changed.
   fillGroup(entry, ctx) {
     const items = entry.group.items, targets = this.focusTargets || [];
     const wanted = targets.length ? items.findIndex(item => targets.some(target => target.includes(item.record.id))) : -1;
@@ -19646,7 +18169,6 @@ const tasksPanel = {
     entry.end.update(items.length - count);
   },
 
-  // Everything a row shows, so an unchanged row is left alone.
   rowSignature(item, ctx) {
     const record = item.record, value = record.values, lock = this.taskLock(record, ctx.snapshot), idx = ctx.taskIndex;
     return JSON.stringify([record.heads, value.title, value.status, value.archived, value.priority, value.labels, value.project, value.due, isOverdue(value),
@@ -19655,7 +18177,6 @@ const tasksPanel = {
       ctx.columns.includes("created") ? value.createdAt : "", ctx.columns.includes("updated") ? this.updatedAt(record) : 0]);
   },
 
-  // The open prerequisites of a task (a done or canceled one no longer blocks).
   blockers(record, snapshot, idx) {
     const ids = record.values.blockedBy;
     if (!Array.isArray(ids) || !ids.length) return [];
@@ -19671,8 +18192,6 @@ const tasksPanel = {
     return snapshot.tasks.filter(task => ids.includes(task.id) && !["done", "canceled"].includes(task.values.status));
   },
 
-  // A row's frame: its cells and edit controls are made once, so a popover anchored to one stays open while the row
-  // takes new values. Handlers read the row's current item.
   makeTaskRow(body, item, ctx) {
     const row = kit.el(body, "div", "orbit-ui-row is-action orbit-board-row orbit-board-task-row");
     row.setAttribute("role", ctx.layout === "table" ? "row" : "listitem"); row.tabIndex = 0;
@@ -19710,22 +18229,17 @@ const tasksPanel = {
 
   fillTaskRow(row, item, ctx) {
     const record = item.record, value = record.values, snapshot = ctx.snapshot, lock = this.taskLock(record, snapshot), table = ctx.layout === "table";
-    // Focus keys name the task, not its group, so focus follows a task that a status change moved to another group.
     const key = record.id, status = value.archived ? "archived" : value.status || "todo", priority = value.priority || "none";
     row.dataset.sig = item.sig; row.dataset.taskId = record.id; row.dataset.status = status; row.dataset.priority = priority; row.dataset.focusKey = `${key}-row`;
     row.classList.toggle("is-closed", ["done", "canceled"].includes(value.status) || Boolean(value.archived));
     row.style.setProperty("--orbit-board-depth", String(item.depth));
-    // An inline to-do keeps its note's order, parent and statuses, so no drop could change it: it is not draggable (its
-    // status and people change in place). It can still hold subtasks dropped onto it.
     row.draggable = ctx.writable && !lock && !inlineTask(record);
-    // An inline todo line keeps its priority and has no due date: those belong to its note.
     const inline = inlineTask(record) ? { text: t("Inline tasks keep their original Markdown: title, completion and people change here; open the source for the rest.") } : null;
     for (const [id, cell] of row.cells) {
       const control = cell.control;
       if (id === "actions") { control.dataset.focusKey = `${key}-more`; continue; }
       const target = control || cell;
       if (control) control.dataset.focusKey = `${key}-${id}`;
-      // A refused edit stays visible: the control is disabled and its tooltip says why, naming the note's owners.
       const refused = ["priority", "due"].includes(id) ? lock || inline : lock;
       target.replaceChildren();
       if (id === "status") {
@@ -19757,21 +18271,18 @@ const tasksPanel = {
         if (people.length) this.renderPeople(target, people, snapshot, { max: table ? 2 : 3 });
         else if (control && !refused) { const icon = kit.el(target, "span", "orbit-board-cell-empty"); setIcon(icon, "user-plus"); }
         if (table && people.length === 1) kit.el(target, "span", "orbit-board-cell-text", this.memberLabel(people[0]));
-        this.cellLabel(target, people.length ? t("{field}: {value}", { field: t("Assigned to"), value: people.map(login => this.memberLabel(login)).join(language() === "en" ? ", " : "、") }) : t("Assign members"), refused);
+        this.cellLabel(target, people.length ? t("{field}: {value}", { field: t("Assigned to"), value: people.map(login => this.memberLabel(login)).join(language() === "en" ? ", " : "\u3001") }) : t("Assign members"), refused);
       }
     }
   },
 
-  // The accessible name and tooltip of an edit control (or of a plain cell when the Board is read-only). A refused
-  // control stays focusable (aria-disabled), so its tooltip still says why.
   cellLabel(node, text, refused) {
     const button = node.tagName === "BUTTON";
-    node.setAttribute("aria-label", refused && button ? `${text} · ${refused.text}` : text);
+    node.setAttribute("aria-label", refused && button ? `${text} \u00b7 ${refused.text}` : text);
     if (!button) return;
     if (refused) node.setAttribute("aria-disabled", "true"); else node.removeAttribute("aria-disabled");
   },
 
-  // Title, then its marks: subtasks (folds them), parent, prerequisites, related tasks, documents and the comment toggle.
   titleCell(cell, item, ctx) {
     const record = item.record, snapshot = ctx.snapshot;
     if (item.children) {
@@ -19795,14 +18306,14 @@ const tasksPanel = {
     if (progress.total) mark("list-tree", `${progress.done}/${progress.total}`, t("{done} of {total} subtasks done", progress)).classList.toggle("is-done", progress.done === progress.total);
     if (item.parent) mark("corner-left-up", "", t("Subtask of {title}", { title: plainTitleOf(item.parent) }), () => { void this.runTask("Open source", () => this.openCard(item.parent)); });
     const blockers = this.blockers(record, snapshot, idx);
-    if (blockers.length) mark("ban", String(blockers.length), t("Blocked by {count}: {titles}", { count: blockers.length, titles: blockers.map(plainTitleOf).join(language() === "en" ? ", " : "、") })).classList.add("is-blocked");
+    if (blockers.length) mark("ban", String(blockers.length), t("Blocked by {count}: {titles}", { count: blockers.length, titles: blockers.map(plainTitleOf).join(language() === "en" ? ", " : "\u3001") })).classList.add("is-blocked");
     const related = relatedTasks(snapshot, record, idx);
     if (related.length) mark("link-2", String(related.length), t("{count} related tasks", { count: related.length }));
     const documents = documentLinks(record);
     if (documents.length) {
-      mark("paperclip", String(documents.length), documents.map(noteName).join(language() === "en" ? ", " : "、"), (event, node) => openMenu(this.plugin, documents.map(path => {
+      mark("paperclip", String(documents.length), documents.map(noteName).join(language() === "en" ? ", " : "\u3001"), (event, node) => openMenu(this.plugin, documents.map(path => {
         const gone = deletedDocument(this.app || this.plugin.app, path);
-        return { title: "Open linked note", label: noteName(path) + (gone ? ` · ${t("Deleted")}` : ""), icon: gone ? "file-x" : "file-text", disabled: Boolean(gone), action: () => this.plugin.openNote(path) };
+        return { title: "Open linked note", label: noteName(path) + (gone ? ` \u00b7 ${t("Deleted")}` : ""), icon: gone ? "file-x" : "file-text", disabled: Boolean(gone), action: () => this.plugin.openNote(path) };
       }), event, node, this));
     }
     this.discussion(cell.parentNode, record, "task", `${ctx.layout}:${item.groupKey}`, marks);
@@ -19810,7 +18321,6 @@ const tasksPanel = {
     if (toggle) marks.appendChild(toggle);
   },
 
-  // Opens the editor of one property of the row's task.
   editCell(id, control, row) {
     const item = row.orbitItem, task = item?.record;
     if (!task || control.getAttribute("aria-disabled") === "true") return;
@@ -19849,13 +18359,11 @@ const tasksPanel = {
     }, { width: 200 });
   },
 
-  // Members as a searchable list of choices. A task kept in a note takes several (each click adds or removes one and
-  // the popover stays); a journal task takes one.
   pickAssignees(anchor, task) {
     const snapshot = this.plugin.snapshot(), doc = anchor.ownerDocument, several = Boolean(task.source), chosen = new Set(assigneesOf(task));
     const ids = [...new Set([...memberEntries(snapshot).map(([id]) => id), ...chosen])];
     kit.popover(anchor, (panel, close) => {
-      const field = kit.search(panel, { placeholder: t("Find a member…"), onInput: text => { const query = text.trim().toLocaleLowerCase(); for (const row of rows) row.hidden = Boolean(query) && !row.dataset.search.includes(query); } });
+      const field = kit.search(panel, { placeholder: t("Find a member\u2026"), onInput: text => { const query = text.trim().toLocaleLowerCase(); for (const row of rows) row.hidden = Boolean(query) && !row.dataset.search.includes(query); } });
       field.el.classList.remove("mod-expand"); field.el.classList.add("orbit-board-pop-search");
       const list = kit.popSection(panel), rows = [];
       for (const id of ids) {
@@ -19931,8 +18439,6 @@ const tasksPanel = {
     return run;
   },
 
-  // An edit in place: the row shows the new values at once; the write checks the task as displayed (a field that
-  // changed since is not overwritten), the member's permission and the folder rules, and a refusal puts the row back.
   editTask(task, values, control, label) {
     const token = this.pushOptimistic(task, values);
     this.refreshSafely(true);
@@ -19952,7 +18458,6 @@ const tasksPanel = {
       return api.get("task", current.id)?.heads;
     }, task.id, token);
   },
-  // Assignees as a set operation on the task as it is now: one member joins or leaves; the others stay.
   editAssignees(task, people, control, { login, add } = {}) {
     const token = this.pushOptimistic(task, task.source ? {} : { assignee: people[0] || "" }, people);
     this.refreshSafely(true);
@@ -19964,7 +18469,6 @@ const tasksPanel = {
       return api.get("task", current.id)?.heads;
     }, task.id, token);
   },
-  // Edits run one after another, so quick clicks land in order; each reads the task again first.
   queueEdit(label, action, id, token = "") {
     return this.serializeEdit(async () => {
       let postHeads = null;
@@ -19985,8 +18489,6 @@ const tasksPanel = {
     return { api, current };
   },
 
-  // Why the member may not change this task here, or null: a read-only Board, conflicts, the task's permission, or a
-  // note the folder rules refuse (`api.access`).
   taskLock(task, snapshot) {
     if (!snapshot.canWrite) return { text: t(snapshot.reason || "Read-only") };
     if (conflicted(task)) return { text: t("Normal edits are blocked until all conflicts are explicitly resolved.") };
@@ -19998,13 +18500,12 @@ const tasksPanel = {
     const refusal = noteAccessRefusal(this.plugin.app, api, path, { action: "edit", actor: snapshot.actor, doc: docPolicyOf(task) });
     if (!refusal) return null;
     if (refusal.owners?.length && refusal.verdict?.reason === "folder" && typeof api?.access?.refusalText !== "function") {
-      const names = refusal.owners.map(login => `@${this.memberLabel(login)}`).join(language() === "en" ? ", " : "、");
-      return { text: t("{owners} in charge · you cannot edit this note", { owners: names }), owners: refusal.owners };
+      const names = refusal.owners.map(login => `@${this.memberLabel(login)}`).join(language() === "en" ? ", " : "\u3001");
+      return { text: t("{owners} in charge \u00b7 you cannot edit this note", { owners: names }), owners: refusal.owners };
     }
     return { text: refusal.text, owners: refusal.owners || [] };
   },
 
-  // Rows: Enter opens like a click, ↑ and ↓ move between rows, Alt+↑ and Alt+↓ reorder in Manual order.
   rowKey(event, row) {
     if (event.target !== row) return;
     const item = row.orbitItem, task = item?.record;
@@ -20032,7 +18533,6 @@ const tasksPanel = {
     void this.runTask("Move task", () => this.move(task.id, item.groupKey, step < 0 ? siblings[index - 1]?.id || null : siblings[index + 2]?.id || null, task.heads, true));
   },
 
-  // The defaults a group's + gives a new task.
   groupDefaults(key) {
     const field = this.state.groupBy;
     if (field === "none") return {};
@@ -20040,7 +18540,6 @@ const tasksPanel = {
     return { [field]: key };
   },
 
-  // Empty groups of the list: one muted line naming them; each name is also a drop target for its group.
   emptyGroups(list, groups, ctx) {
     list.emptyLine?.remove(); list.emptyLine = null;
     if (ctx.layout === "table" || this.state.groupBy !== "status") return;
@@ -20050,15 +18549,12 @@ const tasksPanel = {
     element(line, "span", "orbit-board-empty-groups-label").textContent = t("No tasks: {groups}").split("{groups}")[0];
     empty.forEach((group, index) => {
       const target = element(line, "span", "orbit-board-empty-group");
-      target.textContent = `${group.name}${index < empty.length - 1 ? (language() === "en" ? ", " : "、") : ""}`;
+      target.textContent = `${group.name}${index < empty.length - 1 ? (language() === "en" ? ", " : "\u3001") : ""}`;
       target.dataset.group = group.key;
       this.acceptDrops(target, null, group.key, false);
     });
   },
 
-  // ---- Board (kanban) ----
-  // One column per group, each scrolling on its own; compact cards a page at a time; drag between columns.
-  // Reconciles lanes and cards incrementally by signature (`PERF-10`) so scroll offsets, focus and threads stay put.
   renderLanes(groups, snapshot) {
     this.board.classList.remove("is-scroll", "is-whiteboard"); this.board.classList.add("is-lanes");
     const field = this.state.groupBy, doc = this.contentEl.ownerDocument, lang = language();
@@ -20229,7 +18725,6 @@ const tasksPanel = {
     if (progress.total) { const node = kit.el(card.meta, "span", "orbit-board-mark"); setIcon(kit.el(node, "span", "orbit-board-mark-icon"), "list-tree"); kit.el(node, "span", "", `${progress.done}/${progress.total}`); node.title = t("{done} of {total} subtasks done", progress); }
     if (fields.includes("labels")) for (const label of (value.labels || []).slice(0, 1)) kit.el(card.meta, "span", "orbit-ui-chip", friendly(label));
     if (fields.includes("project") && field !== "project" && value.project) kit.el(card.meta, "span", "orbit-board-card-project", friendly(value.project)).title = friendly(value.project);
-    // The discussion mark and the people end the line together, also when a narrow card wraps them to a second line.
     const end = kit.el(card.meta, "span", "orbit-board-card-end");
     const comment = kit.el(end, "span", "orbit-board-marks");
     this.discussion(card, task, "task", `board:${item.groupKey}`, comment);
@@ -20237,17 +18732,13 @@ const tasksPanel = {
     return card;
   },
 
-  // A compact card: kept for direct callers.
   renderCard(parent, item, snapshot) {
     const card = this.makeCard(parent, item);
     return this.fillCard(card, item, snapshot, this.cardSignature(item, snapshot));
   },
 
-  // ---- Menus and actions ----
-  // The task's menu (⋯ and right-click). Entries stay listed when disabled, so permissions are visible.
   taskMenu(task, snapshot) {
     const value = task.values, lock = this.taskLock(task, snapshot), writable = !lock;
-    // Every decision linked to the task (its own, and those that link it): one entry, or one per decision by name.
     const linked = linkedDecisions(snapshot, task);
     const decisions = linked.length === 1 ? [{ title: "View linked decision", icon: "vote", action: () => this.openLinkedDecision(linked[0].id) }]
       : linked.map(entry => ({ title: "View linked decision", label: t("Decision: {title}", { title: fieldValue("decisionId", entry.id, snapshot) }), icon: "vote", action: () => this.openLinkedDecision(entry.id) }));
@@ -20257,21 +18748,17 @@ const tasksPanel = {
       "separator",
       { title: "Edit task", icon: "pencil", disabled: !writable, action: () => this.openEditor(task) },
       { title: "Add subtask", icon: "list-plus", disabled: !snapshot.canWrite || !canEdit(task, snapshot.actor), action: () => this.openEditor(null, { parentId: task.id, assignee: assigneesOf(task)[0] || "", assignees: assigneesOf(task) }) },
-      // The keyboard way to what dropping a row on another row (or on a group's free space) does.
-      !MENTION_KINDS.includes(task.nativeKind) && { title: "Make subtask of…", icon: "list-tree", disabled: !writable || inlineTask(task), action: () => this.chooseParent(task) },
+      !MENTION_KINDS.includes(task.nativeKind) && { title: "Make subtask of\u2026", icon: "list-tree", disabled: !writable || inlineTask(task), action: () => this.chooseParent(task) },
       value.parentId && { title: "Make top-level task", icon: "corner-left-up", disabled: !writable || inlineTask(task), action: () => this.unnestTask(task.id, task.heads) },
       ...decisions,
       !value.decisionId && { title: "Propose decision", icon: "vote", disabled: !writable, action: () => this.plugin.propose(task.id) },
       { title: "Copy link", icon: "link", action: () => this.copyTaskLink(task) },
-      // Inline todos live in their source line, which has no archive flag.
       (!task.source || task.source.managed) && "separator",
       (!task.source || task.source.managed) && { title: value.archived ? "Unarchive" : "Archive", icon: value.archived ? "archive-restore" : "archive",
         disabled: !writable, action: () => this.archiveTask(task, !value.archived) },
     ].filter(Boolean);
   },
 
-  // A packed (settled) linked decision loads before its dialog opens, so the dialog shows it at once; a pack that
-  // cannot be read is reported in the status line under "View linked decision".
   async openLinkedDecision(id) {
     await warmRecord(this.plugin, "decision", id);
     return this.plugin.openDecision(id);
@@ -20305,21 +18792,16 @@ const tasksPanel = {
     });
   },
 
-  // A row opens its source document at the task line. Member task files and task notes are Orbit's data format, not
-  // reading material, so those rows open details instead ("Open source" stays in details and the ⋯ menu); a journal
-  // task without a source or note opens its details too.
   openCard(task) {
     return taskLocation(task) && !task.source?.managed ? openTaskLocation(this.plugin, task) : this.plugin.openTask(task.id);
   },
 
-  // Reordering needs Manual order; switching is kept on this device and announced inline.
   useManualOrder(message, render = false) {
     this.setOpt("sort", "rank", "tasks");
     this.showStatus?.(t(message), "info");
     if (render) this.renderData();
   },
 
-  // ---- Drag and drop ----
   dragSource(node, itemOf) {
     node.addEventListener("dragstart", event => {
       const item = itemOf(), task = item?.record;
@@ -20339,7 +18821,6 @@ const tasksPanel = {
     });
   },
 
-  // The row or card that a drop would make the dragged task's parent: an accent outline and a short hint.
   markDropInto(card) {
     if (this.dropInto === card) return;
     this.clearDropInto();
@@ -20351,8 +18832,6 @@ const tasksPanel = {
     this.dropInto = null;
   },
 
-  // Groups and columns accept dragged rows and cards; a line shows where one lands. On the middle of a row or card the
-  // drop makes the task its subtask; below the last one (the group's free space) a subtask becomes a top-level task.
   acceptDrops(container, body, key, other) {
     if (other) return;
     let cache = null;
@@ -20399,7 +18878,6 @@ const tasksPanel = {
       const line = this.dropLine ||= Object.assign(doc.createElement("div"), { className: "orbit-board-drop-line" });
       if (line.parentNode !== body) body.appendChild(line);
       const below = rects[index], above = rects[index - 1];
-      // Kept inside the scroll box: above the first row the line would otherwise be clipped.
       line.style.top = `${Math.max(2, below ? below.offsetTop - gap / 2 - 1 : above ? above.offsetTop + above.offsetHeight + gap / 2 - 1 : 6)}px`;
     });
     container.addEventListener("dragleave", event => {
@@ -20426,14 +18904,10 @@ const tasksPanel = {
     });
   },
 
-  // The field that drops and moves may change: the grouping in the list and the board; none in the table, which is one
-  // flat list (a drop there reorders, nests or lifts a subtask, and never changes status, people, priority or project).
   dropField() {
     return this.layout === "table" ? "none" : this.state.groupBy;
   },
 
-  // Within its own group a drop reorders (switching to Manual order first); into another group it changes the field.
-  // `free`: the drop landed in the group's free space, where a subtask becomes a top-level task again.
   dropTask(id, groupKey, beforeId, expectedHeads, free = false, from = null, field = this.dropField()) {
     const task = this.plugin.snapshot().tasks.find(record => record.id === id);
     const unparent = free && Boolean(task?.values.parentId) && !inlineTask(task);
@@ -20446,13 +18920,6 @@ const tasksPanel = {
     return this.move(id, groupKey, beforeId, expectedHeads, false, unparent ? { parentId: "" } : {}, from, field);
   },
 
-  // A drop on another task: the dragged task becomes its subtask, last among its subtasks (where ranks apply), and
-  // follows its parent into the group it was dropped in (the maintainer's choice, 2026-10-29): the field the view groups
-  // by takes the group's value, as a move between groups does (in the table, which has no groups, no field follows).
-  // `laneKey` is the group of the drop; from the menu it is the parent's own value. An empty assignee group and the
-  // Other assignments group never change the assignees. Never
-  // onto itself or one of its own subtasks, never onto a mention, and never for an inline todo line (its parent is its
-  // list indentation).
   nestTask(id, parentId, expectedHeads, laneKey = null, from = null, field = this.dropField()) {
     return this.serializeEdit(async () => {
       const api = await this.plugin.readyProvider(true), snapshot = this.plugin.snapshot();
@@ -20478,7 +18945,6 @@ const tasksPanel = {
     });
   },
 
-  // Errors of explicit row actions go to the view's inline status line, never to a corner toast.
   runTask(label, action, control) {
     return this.plugin.run(label, action, control, this);
   },
@@ -20490,7 +18956,7 @@ const tasksPanel = {
   chooseParent(task) {
     const snapshot = this.plugin.snapshot();
     const tasks = snapshot.tasks.filter(record => !MENTION_KINDS.includes(record.nativeKind) && !conflicted(record));
-    pickTasks(this.app, { tasks, exclude: [task.id], selected: task.values.parentId ? [task.values.parentId] : [], title: t("Make subtask of…"),
+    pickTasks(this.app, { tasks, exclude: [task.id], selected: task.values.parentId ? [task.values.parentId] : [], title: t("Make subtask of\u2026"),
       describe: record => { const reason = relationRefusal(snapshot, "parent", record.id, task.id); return reason ? { ...taskItem(record), disabled: true, hint: reason } : taskItem(record); },
       onApply: id => { if (id) void this.runTask("Make subtask", () => this.nestTask(task.id, id, task.heads)); } });
   },
@@ -20508,9 +18974,6 @@ const tasksPanel = {
     });
   },
 
-  // `extra`: fields the drop also changes (parentId "" when a subtask lands in a group's free space). `from`: the member
-  // group the task was dragged from. The new rank sits between the task's drawn siblings around the drop position (the
-  // tasks drawn under the same parent), so a drop between nested rows never ranks it among unrelated tasks.
   move(id, groupKey, beforeId, expectedHeads, rankOnly = false, extra = {}, from = null, field = this.dropField()) {
     return this.serializeEdit(async () => {
       if (groupKey === OTHER_ASSIGNEES) throw new Error("Other assignments is a display group, not a member. Choose a member or Unassigned.");
@@ -20552,43 +19015,43 @@ module.exports = { tasksPanel, inGroup, groupPatch, inlineTask };
 "use strict";
 
 module.exports = {
-  "Write a comment": "写评论",
-  "Continue your draft": "继续编辑草稿",
-  "Just now": "刚刚",
-  "Edited": "已编辑",
-  "Resolved": "已解决",
-  "Mark as resolved": "标记为已解决",
-  "Reopen": "重新打开",
-  "Show all {count} comments": "展开全部 {count} 条评论",
-  "Show {count} more replies": "展开其余 {count} 条回复",
-  "Send": "发送",
-  "Send ({shortcut})": "发送（{shortcut}）",
-  "Comment… (Markdown and math supported)": "写评论…（支持 Markdown 和公式）",
-  "Deleted": "已删除",
-  "Restore": "恢复",
-  "This comment was deleted": "此评论已删除",
-  "Deleted comment": "已删除的评论",
-  "Delete permanently": "永久删除",
-  "Delete this comment?": "删除这条评论？",
-  "Delete this comment and its reply?": "删除这条评论及其 1 条回复？",
-  "Delete this comment and its {count} replies?": "删除这条评论及其 {count} 条回复？",
-  "No member will see it any more. The record stays in Git, and an agent can restore it.": "所有成员都将看不到它。记录仍保留在 Git 中，可由 Agent 恢复。",
-  "No member will see them any more. The record stays in Git, and an agent can restore it.": "所有成员都将看不到它们。记录仍保留在 Git 中，可由 Agent 恢复。",
-  "No comments yet.": "还没有评论。",
-  "Decision archived. The discussion is read-only.": "决策已归档，讨论只读",
-  "Only the comment owner can delete it.": "只有评论作者可以删除这条评论。",
-  "Comment changed. Review it before deleting.": "评论已有改动。请先查看最新内容再删除。",
-  "Update Orbit Identity to delete comments.": "请先更新 Orbit Identity，再删除评论。",
-  "The action failed. Refresh and try again.": "操作没有完成。请刷新后重试。",
-  "Comments are read-only here.": "这里的评论为只读。",
-  "This topic changed while you were writing.": "你在撰写时，这个讨论有了更新。",
-  "Your identity changed while you were writing. Review before posting.": "你在撰写时身份发生了变化，请检查后再发送。",
-  "Post comment ({shortcut})": "发送评论（{shortcut}）",
-  "Show this topic on the Board or in its note to discuss it.": "请先在看板或其所在笔记中显示此主题，再参与讨论。",
-  "Enable Orbit Comments to read and write comments.": "请启用 Orbit Comments 以读写评论。",
-  "Enable Orbit Comments to use comments.": "请启用 Orbit Comments 以使用评论。",
-  "The comment provider is incompatible. Update the collaboration plugins together.": "评论服务不兼容。请将各协作插件一起更新到最新版本。",
-  "As an admin, you can resolve or reopen {member}'s thread.": "你是管理员，可以解决或重新打开 {member} 的讨论。"
+  "Write a comment": "\u5199\u8bc4\u8bba",
+  "Continue your draft": "\u7ee7\u7eed\u7f16\u8f91\u8349\u7a3f",
+  "Just now": "\u521a\u521a",
+  "Edited": "\u5df2\u7f16\u8f91",
+  "Resolved": "\u5df2\u89e3\u51b3",
+  "Mark as resolved": "\u6807\u8bb0\u4e3a\u5df2\u89e3\u51b3",
+  "Reopen": "\u91cd\u65b0\u6253\u5f00",
+  "Show all {count} comments": "\u5c55\u5f00\u5168\u90e8 {count} \u6761\u8bc4\u8bba",
+  "Show {count} more replies": "\u5c55\u5f00\u5176\u4f59 {count} \u6761\u56de\u590d",
+  "Send": "\u53d1\u9001",
+  "Send ({shortcut})": "\u53d1\u9001\uff08{shortcut}\uff09",
+  "Comment\u2026 (Markdown and math supported)": "\u5199\u8bc4\u8bba\u2026\uff08\u652f\u6301 Markdown \u548c\u516c\u5f0f\uff09",
+  "Deleted": "\u5df2\u5220\u9664",
+  "Restore": "\u6062\u590d",
+  "This comment was deleted": "\u6b64\u8bc4\u8bba\u5df2\u5220\u9664",
+  "Deleted comment": "\u5df2\u5220\u9664\u7684\u8bc4\u8bba",
+  "Delete permanently": "\u6c38\u4e45\u5220\u9664",
+  "Delete this comment?": "\u5220\u9664\u8fd9\u6761\u8bc4\u8bba\uff1f",
+  "Delete this comment and its reply?": "\u5220\u9664\u8fd9\u6761\u8bc4\u8bba\u53ca\u5176 1 \u6761\u56de\u590d\uff1f",
+  "Delete this comment and its {count} replies?": "\u5220\u9664\u8fd9\u6761\u8bc4\u8bba\u53ca\u5176 {count} \u6761\u56de\u590d\uff1f",
+  "No member will see it any more. The record stays in Git, and an agent can restore it.": "\u6240\u6709\u6210\u5458\u90fd\u5c06\u770b\u4e0d\u5230\u5b83\u3002\u8bb0\u5f55\u4ecd\u4fdd\u7559\u5728 Git \u4e2d\uff0c\u53ef\u7531 Agent \u6062\u590d\u3002",
+  "No member will see them any more. The record stays in Git, and an agent can restore it.": "\u6240\u6709\u6210\u5458\u90fd\u5c06\u770b\u4e0d\u5230\u5b83\u4eec\u3002\u8bb0\u5f55\u4ecd\u4fdd\u7559\u5728 Git \u4e2d\uff0c\u53ef\u7531 Agent \u6062\u590d\u3002",
+  "No comments yet.": "\u8fd8\u6ca1\u6709\u8bc4\u8bba\u3002",
+  "Decision archived. The discussion is read-only.": "\u51b3\u7b56\u5df2\u5f52\u6863\uff0c\u8ba8\u8bba\u53ea\u8bfb",
+  "Only the comment owner can delete it.": "\u53ea\u6709\u8bc4\u8bba\u4f5c\u8005\u53ef\u4ee5\u5220\u9664\u8fd9\u6761\u8bc4\u8bba\u3002",
+  "Comment changed. Review it before deleting.": "\u8bc4\u8bba\u5df2\u6709\u6539\u52a8\u3002\u8bf7\u5148\u67e5\u770b\u6700\u65b0\u5185\u5bb9\u518d\u5220\u9664\u3002",
+  "Update Orbit Identity to delete comments.": "\u8bf7\u5148\u66f4\u65b0 Orbit Identity\uff0c\u518d\u5220\u9664\u8bc4\u8bba\u3002",
+  "The action failed. Refresh and try again.": "\u64cd\u4f5c\u6ca1\u6709\u5b8c\u6210\u3002\u8bf7\u5237\u65b0\u540e\u91cd\u8bd5\u3002",
+  "Comments are read-only here.": "\u8fd9\u91cc\u7684\u8bc4\u8bba\u4e3a\u53ea\u8bfb\u3002",
+  "This topic changed while you were writing.": "\u4f60\u5728\u64b0\u5199\u65f6\uff0c\u8fd9\u4e2a\u8ba8\u8bba\u6709\u4e86\u66f4\u65b0\u3002",
+  "Your identity changed while you were writing. Review before posting.": "\u4f60\u5728\u64b0\u5199\u65f6\u8eab\u4efd\u53d1\u751f\u4e86\u53d8\u5316\uff0c\u8bf7\u68c0\u67e5\u540e\u518d\u53d1\u9001\u3002",
+  "Post comment ({shortcut})": "\u53d1\u9001\u8bc4\u8bba\uff08{shortcut}\uff09",
+  "Show this topic on the Board or in its note to discuss it.": "\u8bf7\u5148\u5728\u770b\u677f\u6216\u5176\u6240\u5728\u7b14\u8bb0\u4e2d\u663e\u793a\u6b64\u4e3b\u9898\uff0c\u518d\u53c2\u4e0e\u8ba8\u8bba\u3002",
+  "Enable Orbit Comments to read and write comments.": "\u8bf7\u542f\u7528 Orbit Comments \u4ee5\u8bfb\u5199\u8bc4\u8bba\u3002",
+  "Enable Orbit Comments to use comments.": "\u8bf7\u542f\u7528 Orbit Comments \u4ee5\u4f7f\u7528\u8bc4\u8bba\u3002",
+  "The comment provider is incompatible. Update the collaboration plugins together.": "\u8bc4\u8bba\u670d\u52a1\u4e0d\u517c\u5bb9\u3002\u8bf7\u5c06\u5404\u534f\u4f5c\u63d2\u4ef6\u4e00\u8d77\u66f4\u65b0\u5230\u6700\u65b0\u7248\u672c\u3002",
+  "As an admin, you can resolve or reopen {member}'s thread.": "\u4f60\u662f\u7ba1\u7406\u5458\uff0c\u53ef\u4ee5\u89e3\u51b3\u6216\u91cd\u65b0\u6253\u5f00 {member} \u7684\u8ba8\u8bba\u3002"
 };
 
 },
@@ -20599,56 +19062,56 @@ module.exports = Object.assign(
   {},
   __orbitUse("orbit-core/locales/shared/reviews.js"),
   {
-    "Revised": "已修改",
-    "Revised · awaiting re-review": "已修改·待复审",
-    "Approved": "已通过",
-    "Approve": "通过",
-    "Mark revised": "已修改",
-    "Reopen review": "重新审阅",
-    "Round {n}": "第 {n} 轮",
-    "Now {state}. The page banner is updated.": "已改为“{state}”，页面横幅已同步。",
-    "Drop here: {step}": "拖到这里：{step}",
-    "Reviewers": "审阅人",
-    "Page review": "审阅",
-    "Review trajectory": "审阅轨迹",
-    "Open review decision": "打开审阅决策",
-    "{count} approved earlier are not shown.": "另有 {count} 篇更早通过的页面未显示。",
-    "No pages are waiting for review.": "没有待审阅的页面。",
-    "No pages are waiting for review. Agent pages that name reviewers in orbit_reviewers appear here.": "没有待审阅的页面。在属性 orbit_reviewers 中写明审阅人的 Agent 页面会显示在这里。",
-    "No pages need changes.": "没有需要修改的页面。",
-    "No revised pages wait for re-review.": "没有待复审的页面。",
-    "No pages approved in the last 30 days.": "最近 30 天没有通过审阅的页面。",
-    "Only pages with requested changes can be marked as revised.": "只有“需修改”的页面才能标记为已修改。",
-    "Only approved pages can be reopened for review.": "只有已通过的页面才能重新审阅。",
-    "Reopen the review before changing an approved page.": "已通过的页面要先重新审阅，才能改变状态。",
-    "Only the page's reviewers can approve, request changes or reopen it.": "只有页面的审阅人可以通过、要求修改或重新审阅。",
-    "You cannot edit this page.": "你没有这个页面的编辑权限。",
-    "The review decision has conflicts. Resolve them in the decision first.": "审阅决策存在冲突。请先在决策中解决。",
-    "Loading review history…": "正在读取审阅记录…",
-    "No review history yet. Commits, votes and comments on this page appear here.": "还没有审阅记录。这个页面的提交、投票和评论会显示在这里。",
-    "Commit": "提交",
-    "Agent commit": "Agent 提交",
-    "Status change": "状态变化",
-    "Current state": "当前状态",
-    "Not synced yet": "未同步",
-    "Withdrew the vote": "撤回了投票",
-    "Created the review decision": "创建了审阅决策",
-    "Closed the review decision": "结束了审阅决策",
-    "Reopened the review decision": "重新开放了审阅决策",
-    "Copy the commit SHA": "复制提交哈希",
-    "Open the comment": "打开评论",
-    "Reviewed page": "审阅页面",
-    "Choose Approve or Request changes; the page's review state and banner update too.": "选择“通过”或“需修改”，页面的审阅状态和横幅会同步更新。",
-    "Only the page's reviewers give a verdict here.": "只有页面的审阅人可以在这里给出审阅意见。",
-    "The page passed review. Reopen the review to change it.": "页面已通过审阅。如需改动，请先重新审阅。",
-    "Related document “{from}” moved to “{to}”": "关联文档「{from}」已移动到「{to}」",
-    "Document “{from}” moved to “{to}”": "文档「{from}」已移动到「{to}」",
-    "Document “{name}” was deleted": "文档「{name}」已删除",
-    "Document “{name}” was restored": "文档「{name}」已恢复",
-    "Document “{name}” was archived": "文档「{name}」已归档",
-    "Related document “{name}” was deleted": "关联文档「{name}」已删除",
-    "Related document “{name}” was restored": "关联文档「{name}」已恢复",
-    "Related document “{name}” was archived": "关联文档「{name}」已归档"
+    "Revised": "\u5df2\u4fee\u6539",
+    "Revised \u00b7 awaiting re-review": "\u5df2\u4fee\u6539\u00b7\u5f85\u590d\u5ba1",
+    "Approved": "\u5df2\u901a\u8fc7",
+    "Approve": "\u901a\u8fc7",
+    "Mark revised": "\u5df2\u4fee\u6539",
+    "Reopen review": "\u91cd\u65b0\u5ba1\u9605",
+    "Round {n}": "\u7b2c {n} \u8f6e",
+    "Now {state}. The page banner is updated.": "\u5df2\u6539\u4e3a\u201c{state}\u201d\uff0c\u9875\u9762\u6a2a\u5e45\u5df2\u540c\u6b65\u3002",
+    "Drop here: {step}": "\u62d6\u5230\u8fd9\u91cc\uff1a{step}",
+    "Reviewers": "\u5ba1\u9605\u4eba",
+    "Page review": "\u5ba1\u9605",
+    "Review trajectory": "\u5ba1\u9605\u8f68\u8ff9",
+    "Open review decision": "\u6253\u5f00\u5ba1\u9605\u51b3\u7b56",
+    "{count} approved earlier are not shown.": "\u53e6\u6709 {count} \u7bc7\u66f4\u65e9\u901a\u8fc7\u7684\u9875\u9762\u672a\u663e\u793a\u3002",
+    "No pages are waiting for review.": "\u6ca1\u6709\u5f85\u5ba1\u9605\u7684\u9875\u9762\u3002",
+    "No pages are waiting for review. Agent pages that name reviewers in orbit_reviewers appear here.": "\u6ca1\u6709\u5f85\u5ba1\u9605\u7684\u9875\u9762\u3002\u5728\u5c5e\u6027 orbit_reviewers \u4e2d\u5199\u660e\u5ba1\u9605\u4eba\u7684 Agent \u9875\u9762\u4f1a\u663e\u793a\u5728\u8fd9\u91cc\u3002",
+    "No pages need changes.": "\u6ca1\u6709\u9700\u8981\u4fee\u6539\u7684\u9875\u9762\u3002",
+    "No revised pages wait for re-review.": "\u6ca1\u6709\u5f85\u590d\u5ba1\u7684\u9875\u9762\u3002",
+    "No pages approved in the last 30 days.": "\u6700\u8fd1 30 \u5929\u6ca1\u6709\u901a\u8fc7\u5ba1\u9605\u7684\u9875\u9762\u3002",
+    "Only pages with requested changes can be marked as revised.": "\u53ea\u6709\u201c\u9700\u4fee\u6539\u201d\u7684\u9875\u9762\u624d\u80fd\u6807\u8bb0\u4e3a\u5df2\u4fee\u6539\u3002",
+    "Only approved pages can be reopened for review.": "\u53ea\u6709\u5df2\u901a\u8fc7\u7684\u9875\u9762\u624d\u80fd\u91cd\u65b0\u5ba1\u9605\u3002",
+    "Reopen the review before changing an approved page.": "\u5df2\u901a\u8fc7\u7684\u9875\u9762\u8981\u5148\u91cd\u65b0\u5ba1\u9605\uff0c\u624d\u80fd\u6539\u53d8\u72b6\u6001\u3002",
+    "Only the page's reviewers can approve, request changes or reopen it.": "\u53ea\u6709\u9875\u9762\u7684\u5ba1\u9605\u4eba\u53ef\u4ee5\u901a\u8fc7\u3001\u8981\u6c42\u4fee\u6539\u6216\u91cd\u65b0\u5ba1\u9605\u3002",
+    "You cannot edit this page.": "\u4f60\u6ca1\u6709\u8fd9\u4e2a\u9875\u9762\u7684\u7f16\u8f91\u6743\u9650\u3002",
+    "The review decision has conflicts. Resolve them in the decision first.": "\u5ba1\u9605\u51b3\u7b56\u5b58\u5728\u51b2\u7a81\u3002\u8bf7\u5148\u5728\u51b3\u7b56\u4e2d\u89e3\u51b3\u3002",
+    "Loading review history\u2026": "\u6b63\u5728\u8bfb\u53d6\u5ba1\u9605\u8bb0\u5f55\u2026",
+    "No review history yet. Commits, votes and comments on this page appear here.": "\u8fd8\u6ca1\u6709\u5ba1\u9605\u8bb0\u5f55\u3002\u8fd9\u4e2a\u9875\u9762\u7684\u63d0\u4ea4\u3001\u6295\u7968\u548c\u8bc4\u8bba\u4f1a\u663e\u793a\u5728\u8fd9\u91cc\u3002",
+    "Commit": "\u63d0\u4ea4",
+    "Agent commit": "Agent \u63d0\u4ea4",
+    "Status change": "\u72b6\u6001\u53d8\u5316",
+    "Current state": "\u5f53\u524d\u72b6\u6001",
+    "Not synced yet": "\u672a\u540c\u6b65",
+    "Withdrew the vote": "\u64a4\u56de\u4e86\u6295\u7968",
+    "Created the review decision": "\u521b\u5efa\u4e86\u5ba1\u9605\u51b3\u7b56",
+    "Closed the review decision": "\u7ed3\u675f\u4e86\u5ba1\u9605\u51b3\u7b56",
+    "Reopened the review decision": "\u91cd\u65b0\u5f00\u653e\u4e86\u5ba1\u9605\u51b3\u7b56",
+    "Copy the commit SHA": "\u590d\u5236\u63d0\u4ea4\u54c8\u5e0c",
+    "Open the comment": "\u6253\u5f00\u8bc4\u8bba",
+    "Reviewed page": "\u5ba1\u9605\u9875\u9762",
+    "Choose Approve or Request changes; the page's review state and banner update too.": "\u9009\u62e9\u201c\u901a\u8fc7\u201d\u6216\u201c\u9700\u4fee\u6539\u201d\uff0c\u9875\u9762\u7684\u5ba1\u9605\u72b6\u6001\u548c\u6a2a\u5e45\u4f1a\u540c\u6b65\u66f4\u65b0\u3002",
+    "Only the page's reviewers give a verdict here.": "\u53ea\u6709\u9875\u9762\u7684\u5ba1\u9605\u4eba\u53ef\u4ee5\u5728\u8fd9\u91cc\u7ed9\u51fa\u5ba1\u9605\u610f\u89c1\u3002",
+    "The page passed review. Reopen the review to change it.": "\u9875\u9762\u5df2\u901a\u8fc7\u5ba1\u9605\u3002\u5982\u9700\u6539\u52a8\uff0c\u8bf7\u5148\u91cd\u65b0\u5ba1\u9605\u3002",
+    "Related document \u201c{from}\u201d moved to \u201c{to}\u201d": "\u5173\u8054\u6587\u6863\u300c{from}\u300d\u5df2\u79fb\u52a8\u5230\u300c{to}\u300d",
+    "Document \u201c{from}\u201d moved to \u201c{to}\u201d": "\u6587\u6863\u300c{from}\u300d\u5df2\u79fb\u52a8\u5230\u300c{to}\u300d",
+    "Document \u201c{name}\u201d was deleted": "\u6587\u6863\u300c{name}\u300d\u5df2\u5220\u9664",
+    "Document \u201c{name}\u201d was restored": "\u6587\u6863\u300c{name}\u300d\u5df2\u6062\u590d",
+    "Document \u201c{name}\u201d was archived": "\u6587\u6863\u300c{name}\u300d\u5df2\u5f52\u6863",
+    "Related document \u201c{name}\u201d was deleted": "\u5173\u8054\u6587\u6863\u300c{name}\u300d\u5df2\u5220\u9664",
+    "Related document \u201c{name}\u201d was restored": "\u5173\u8054\u6587\u6863\u300c{name}\u300d\u5df2\u6062\u590d",
+    "Related document \u201c{name}\u201d was archived": "\u5173\u8054\u6587\u6863\u300c{name}\u300d\u5df2\u5f52\u6863"
   },
 );
 
@@ -20657,19 +19120,19 @@ module.exports = Object.assign(
 "use strict";
 
 module.exports = {
-  "Reviews": "审阅",
-  "Search reviews…": "搜索审阅…",
-  "Latest change": "最近变化",
-  "Open reviews": "打开审阅",
-  "Pending review": "待审阅",
-  "Changes requested": "需修改",
-  "Request changes": "需修改",
-  "Open document": "打开文档",
-  "No reviews match these filters.": "没有匹配的审阅。可选择“全部”或清空搜索。",
-  "This page is not available for review.": "这个页面不在审阅范围内。",
-  "This page is not under review.": "这个页面不在审阅中。",
-  "This review changed. Review the page again before choosing.": "审阅状态刚刚变化。请重新查看页面后再选择。",
-  "This review step is not available now.": "现在不能执行这个审阅步骤。"
+  "Reviews": "\u5ba1\u9605",
+  "Search reviews\u2026": "\u641c\u7d22\u5ba1\u9605\u2026",
+  "Latest change": "\u6700\u8fd1\u53d8\u5316",
+  "Open reviews": "\u6253\u5f00\u5ba1\u9605",
+  "Pending review": "\u5f85\u5ba1\u9605",
+  "Changes requested": "\u9700\u4fee\u6539",
+  "Request changes": "\u9700\u4fee\u6539",
+  "Open document": "\u6253\u5f00\u6587\u6863",
+  "No reviews match these filters.": "\u6ca1\u6709\u5339\u914d\u7684\u5ba1\u9605\u3002\u53ef\u9009\u62e9\u201c\u5168\u90e8\u201d\u6216\u6e05\u7a7a\u641c\u7d22\u3002",
+  "This page is not available for review.": "\u8fd9\u4e2a\u9875\u9762\u4e0d\u5728\u5ba1\u9605\u8303\u56f4\u5185\u3002",
+  "This page is not under review.": "\u8fd9\u4e2a\u9875\u9762\u4e0d\u5728\u5ba1\u9605\u4e2d\u3002",
+  "This review changed. Review the page again before choosing.": "\u5ba1\u9605\u72b6\u6001\u521a\u521a\u53d8\u5316\u3002\u8bf7\u91cd\u65b0\u67e5\u770b\u9875\u9762\u540e\u518d\u9009\u62e9\u3002",
+  "This review step is not available now.": "\u73b0\u5728\u4e0d\u80fd\u6267\u884c\u8fd9\u4e2a\u5ba1\u9605\u6b65\u9aa4\u3002"
 };
 
 },
@@ -20687,13 +19150,13 @@ module.exports = Object.assign(
 "use strict";
 
 module.exports = {
-  "Less": "较少",
-  "No data": "暂无数据",
-  "Total": "合计",
-  "Resize": "调整大小",
-  "Drag to rearrange": "拖动以调整位置",
-  "Moved to position {index} of {count}": "已移到第 {index} 位，共 {count} 个",
-  "{columns} × {rows}": "{columns} 列 × {rows} 行"
+  "Less": "\u8f83\u5c11",
+  "No data": "\u6682\u65e0\u6570\u636e",
+  "Total": "\u5408\u8ba1",
+  "Resize": "\u8c03\u6574\u5927\u5c0f",
+  "Drag to rearrange": "\u62d6\u52a8\u4ee5\u8c03\u6574\u4f4d\u7f6e",
+  "Moved to position {index} of {count}": "\u5df2\u79fb\u5230\u7b2c {index} \u4f4d\uff0c\u5171 {count} \u4e2a",
+  "{columns} \u00d7 {rows}": "{columns} \u5217 \u00d7 {rows} \u884c"
 };
 
 },
@@ -20704,13 +19167,13 @@ module.exports = Object.assign(
   {},
   __orbitUse("orbit-core/locales/shared/ui-dialogs.js"),
   {
-    "Applied a decision outcome": "应用了决策结果",
-    "Saves the current filters, grouping and sort for the whole team. Include archived stays on this device; @me means each reader.": "为全队保存当前的筛选、分组和排序。“包含已归档”只在本机生效；@me 指每位查看者自己。",
-    "Active decisions": "未结束的决策",
-    "No active decisions. Type /decision in a note to start one.": "没有未结束的决策。在笔记中输入 /决策 即可发起。",
-    "No closed decisions yet.": "还没有已结束的决策。",
-    "No decisions match the current filters.": "没有符合当前筛选的决策。",
-    "{count}/{total} voted": "{count}/{total} 人已投票"
+    "Applied a decision outcome": "\u5e94\u7528\u4e86\u51b3\u7b56\u7ed3\u679c",
+    "Saves the current filters, grouping and sort for the whole team. Include archived stays on this device; @me means each reader.": "\u4e3a\u5168\u961f\u4fdd\u5b58\u5f53\u524d\u7684\u7b5b\u9009\u3001\u5206\u7ec4\u548c\u6392\u5e8f\u3002\u201c\u5305\u542b\u5df2\u5f52\u6863\u201d\u53ea\u5728\u672c\u673a\u751f\u6548\uff1b@me \u6307\u6bcf\u4f4d\u67e5\u770b\u8005\u81ea\u5df1\u3002",
+    "Active decisions": "\u672a\u7ed3\u675f\u7684\u51b3\u7b56",
+    "No active decisions. Type /decision in a note to start one.": "\u6ca1\u6709\u672a\u7ed3\u675f\u7684\u51b3\u7b56\u3002\u5728\u7b14\u8bb0\u4e2d\u8f93\u5165 /\u51b3\u7b56 \u5373\u53ef\u53d1\u8d77\u3002",
+    "No closed decisions yet.": "\u8fd8\u6ca1\u6709\u5df2\u7ed3\u675f\u7684\u51b3\u7b56\u3002",
+    "No decisions match the current filters.": "\u6ca1\u6709\u7b26\u5408\u5f53\u524d\u7b5b\u9009\u7684\u51b3\u7b56\u3002",
+    "{count}/{total} voted": "{count}/{total} \u4eba\u5df2\u6295\u7968"
   },
 );
 
@@ -20719,69 +19182,69 @@ module.exports = Object.assign(
 "use strict";
 
 module.exports = {
-  ", ": "、",
-  "Properties": "属性",
-  "History": "历史记录",
-  "{count} conflicts": "{count} 处冲突",
-  "Add a description": "添加说明",
-  "No subtasks yet.": "还没有子任务。",
-  "Change priority": "更改优先级",
-  "Change due date": "更改截止日期",
-  "The task changed since it was displayed. Review it and try again.": "任务在打开后有了变化，请查看最新内容后重试。",
-  "Clipboard access is unavailable.": "无法访问剪贴板。",
-  "No recorded activity yet.": "还没有活动记录。",
-  "Changed {fields}": "修改了{fields}",
-  "Created the task": "创建了任务",
-  "Accepted it as a task": "转为了任务",
-  "Updated the task": "更新了任务",
-  "Changed completion": "更改了完成状态",
-  "Edited the source text": "修改了原文",
-  "The source document changed": "原文有变化",
-  "Pinned the source block": "固定了原文段落",
-  "{fields} changed": "{fields}有变化",
-  "The source text changed": "原文文字有变化",
-  "First recorded": "首次记录",
-  "Appeared in the source": "出现在原文中",
-  "Removed from the source": "已从原文中移除",
-  "Source moved to {name}": "原文移到了“{name}”",
-  "Recorded by {name}'s device; who made the change is unknown": "由 {name} 的设备记录，改动者未知",
-  "Choose a date": "选择日期",
-  "Type a date": "输入日期",
-  "Type a date: 10-28, tomorrow, next Monday": "输入日期：10-28、明天、下周一",
-  "Quick choices": "快捷选择",
-  "Tomorrow": "明天",
-  "This Friday": "本周五",
-  "Next Friday": "下周五",
-  "Next Monday": "下周一",
-  "In one week": "一周后",
-  "In two weeks": "两周后",
-  "Clear": "清除",
-  "Previous month": "上个月",
-  "Next month": "下个月",
-  "Press Enter to set": "按 Enter 确认",
-  "Unrecognized date": "无法识别该日期",
-  "Choose a date between 2000 and 2100": "请选择 2000 至 2100 年之间的日期",
-  "Subtask of {title}": "父任务：{title}",
-  "Task title": "任务标题",
-  "Add a description… Markdown and LaTeX are supported.": "添加说明…（支持 Markdown 和 LaTeX）",
-  "More fields": "更多字段",
-  "Create task": "创建任务",
-  "For example: Open tasks this week": "例如：本周未完成的任务",
-  "You can't update this view, so a copy will be saved.": "你不能更新这个视图，将另存为副本。",
-  "Scan scope": "扫描范围",
-  "The Board and notifications read only these folders. {path} is always included; hidden, private and archive folders are always skipped.": "看板和通知只读取这些文件夹。{path} 始终包含；隐藏、私有和归档文件夹始终跳过。",
-  "One folder per line, for example Projects/Launch": "每行一个文件夹，例如 Projects/Launch",
-  "One vault-relative folder per line; no wildcards. Leave empty to scan the whole vault.": "每行一个文件夹（相对于仓库根目录），不支持通配符。留空表示扫描整个仓库。",
-  "Whole vault. Or one folder per line, for example Projects/Launch": "整个仓库。也可以每行填一个文件夹，例如 Projects/Launch",
-  "Subfolders to skip inside the included folders.": "在包含的文件夹中要跳过的子文件夹。",
-  "Save and scan": "保存并扫描",
-  "Ended {date}": "{date} 已截止",
-  "Closes {date}": "{date} 截止",
-  "Outcome: {label}": "结果：{label}",
-  "Details": "详情",
-  "Context": "背景",
-  "GitHub state: Open": "未关闭",
-  "GitHub state: Closed": "已关闭"
+  ", ": "\u3001",
+  "Properties": "\u5c5e\u6027",
+  "History": "\u5386\u53f2\u8bb0\u5f55",
+  "{count} conflicts": "{count} \u5904\u51b2\u7a81",
+  "Add a description": "\u6dfb\u52a0\u8bf4\u660e",
+  "No subtasks yet.": "\u8fd8\u6ca1\u6709\u5b50\u4efb\u52a1\u3002",
+  "Change priority": "\u66f4\u6539\u4f18\u5148\u7ea7",
+  "Change due date": "\u66f4\u6539\u622a\u6b62\u65e5\u671f",
+  "The task changed since it was displayed. Review it and try again.": "\u4efb\u52a1\u5728\u6253\u5f00\u540e\u6709\u4e86\u53d8\u5316\uff0c\u8bf7\u67e5\u770b\u6700\u65b0\u5185\u5bb9\u540e\u91cd\u8bd5\u3002",
+  "Clipboard access is unavailable.": "\u65e0\u6cd5\u8bbf\u95ee\u526a\u8d34\u677f\u3002",
+  "No recorded activity yet.": "\u8fd8\u6ca1\u6709\u6d3b\u52a8\u8bb0\u5f55\u3002",
+  "Changed {fields}": "\u4fee\u6539\u4e86{fields}",
+  "Created the task": "\u521b\u5efa\u4e86\u4efb\u52a1",
+  "Accepted it as a task": "\u8f6c\u4e3a\u4e86\u4efb\u52a1",
+  "Updated the task": "\u66f4\u65b0\u4e86\u4efb\u52a1",
+  "Changed completion": "\u66f4\u6539\u4e86\u5b8c\u6210\u72b6\u6001",
+  "Edited the source text": "\u4fee\u6539\u4e86\u539f\u6587",
+  "The source document changed": "\u539f\u6587\u6709\u53d8\u5316",
+  "Pinned the source block": "\u56fa\u5b9a\u4e86\u539f\u6587\u6bb5\u843d",
+  "{fields} changed": "{fields}\u6709\u53d8\u5316",
+  "The source text changed": "\u539f\u6587\u6587\u5b57\u6709\u53d8\u5316",
+  "First recorded": "\u9996\u6b21\u8bb0\u5f55",
+  "Appeared in the source": "\u51fa\u73b0\u5728\u539f\u6587\u4e2d",
+  "Removed from the source": "\u5df2\u4ece\u539f\u6587\u4e2d\u79fb\u9664",
+  "Source moved to {name}": "\u539f\u6587\u79fb\u5230\u4e86\u201c{name}\u201d",
+  "Recorded by {name}'s device; who made the change is unknown": "\u7531 {name} \u7684\u8bbe\u5907\u8bb0\u5f55\uff0c\u6539\u52a8\u8005\u672a\u77e5",
+  "Choose a date": "\u9009\u62e9\u65e5\u671f",
+  "Type a date": "\u8f93\u5165\u65e5\u671f",
+  "Type a date: 10-28, tomorrow, next Monday": "\u8f93\u5165\u65e5\u671f\uff1a10-28\u3001\u660e\u5929\u3001\u4e0b\u5468\u4e00",
+  "Quick choices": "\u5feb\u6377\u9009\u62e9",
+  "Tomorrow": "\u660e\u5929",
+  "This Friday": "\u672c\u5468\u4e94",
+  "Next Friday": "\u4e0b\u5468\u4e94",
+  "Next Monday": "\u4e0b\u5468\u4e00",
+  "In one week": "\u4e00\u5468\u540e",
+  "In two weeks": "\u4e24\u5468\u540e",
+  "Clear": "\u6e05\u9664",
+  "Previous month": "\u4e0a\u4e2a\u6708",
+  "Next month": "\u4e0b\u4e2a\u6708",
+  "Press Enter to set": "\u6309 Enter \u786e\u8ba4",
+  "Unrecognized date": "\u65e0\u6cd5\u8bc6\u522b\u8be5\u65e5\u671f",
+  "Choose a date between 2000 and 2100": "\u8bf7\u9009\u62e9 2000 \u81f3 2100 \u5e74\u4e4b\u95f4\u7684\u65e5\u671f",
+  "Subtask of {title}": "\u7236\u4efb\u52a1\uff1a{title}",
+  "Task title": "\u4efb\u52a1\u6807\u9898",
+  "Add a description\u2026 Markdown and LaTeX are supported.": "\u6dfb\u52a0\u8bf4\u660e\u2026\uff08\u652f\u6301 Markdown \u548c LaTeX\uff09",
+  "More fields": "\u66f4\u591a\u5b57\u6bb5",
+  "Create task": "\u521b\u5efa\u4efb\u52a1",
+  "For example: Open tasks this week": "\u4f8b\u5982\uff1a\u672c\u5468\u672a\u5b8c\u6210\u7684\u4efb\u52a1",
+  "You can't update this view, so a copy will be saved.": "\u4f60\u4e0d\u80fd\u66f4\u65b0\u8fd9\u4e2a\u89c6\u56fe\uff0c\u5c06\u53e6\u5b58\u4e3a\u526f\u672c\u3002",
+  "Scan scope": "\u626b\u63cf\u8303\u56f4",
+  "The Board and notifications read only these folders. {path} is always included; hidden, private and archive folders are always skipped.": "\u770b\u677f\u548c\u901a\u77e5\u53ea\u8bfb\u53d6\u8fd9\u4e9b\u6587\u4ef6\u5939\u3002{path} \u59cb\u7ec8\u5305\u542b\uff1b\u9690\u85cf\u3001\u79c1\u6709\u548c\u5f52\u6863\u6587\u4ef6\u5939\u59cb\u7ec8\u8df3\u8fc7\u3002",
+  "One folder per line, for example Projects/Launch": "\u6bcf\u884c\u4e00\u4e2a\u6587\u4ef6\u5939\uff0c\u4f8b\u5982 Projects/Launch",
+  "One vault-relative folder per line; no wildcards. Leave empty to scan the whole vault.": "\u6bcf\u884c\u4e00\u4e2a\u6587\u4ef6\u5939\uff08\u76f8\u5bf9\u4e8e\u4ed3\u5e93\u6839\u76ee\u5f55\uff09\uff0c\u4e0d\u652f\u6301\u901a\u914d\u7b26\u3002\u7559\u7a7a\u8868\u793a\u626b\u63cf\u6574\u4e2a\u4ed3\u5e93\u3002",
+  "Whole vault. Or one folder per line, for example Projects/Launch": "\u6574\u4e2a\u4ed3\u5e93\u3002\u4e5f\u53ef\u4ee5\u6bcf\u884c\u586b\u4e00\u4e2a\u6587\u4ef6\u5939\uff0c\u4f8b\u5982 Projects/Launch",
+  "Subfolders to skip inside the included folders.": "\u5728\u5305\u542b\u7684\u6587\u4ef6\u5939\u4e2d\u8981\u8df3\u8fc7\u7684\u5b50\u6587\u4ef6\u5939\u3002",
+  "Save and scan": "\u4fdd\u5b58\u5e76\u626b\u63cf",
+  "Ended {date}": "{date} \u5df2\u622a\u6b62",
+  "Closes {date}": "{date} \u622a\u6b62",
+  "Outcome: {label}": "\u7ed3\u679c\uff1a{label}",
+  "Details": "\u8be6\u60c5",
+  "Context": "\u80cc\u666f",
+  "GitHub state: Open": "\u672a\u5173\u95ed",
+  "GitHub state: Closed": "\u5df2\u5173\u95ed"
 };
 
 },
@@ -20792,111 +19255,111 @@ module.exports = Object.assign(
   {},
   __orbitUse("orbit-core/locales/shared/common.js"),
   {
-    "Mentions & requests": "提及",
-    "Decisions": "决策",
-    "Posts": "讨论",
-    "Mentions": "提及",
-    "Mention": "提及",
-    "Request": "请求",
-    "Discussion": "讨论",
-    "Comments": "评论",
-    "Activity": "动态",
-    "Todo": "待处理",
-    "In Progress": "进行中",
-    "In Review": "待验收",
-    "Draft": "草稿",
-    "Voting": "投票中",
-    "Closed": "已结束",
-    "draft": "草稿",
-    "open": "投票中",
-    "closed": "已结束",
-    "New decision": "新建决策",
-    "Open decision": "打开决策",
-    "Voting mode": "投票方式",
-    "Single choice": "单选",
-    "Multiple choices": "多选",
-    "Quorum": "最低投票人数",
-    "No deadline": "无截止时间",
-    "Other": "其他",
-    "Unavailable option": "未知选项",
-    "Priority": "优先级",
-    "Status": "状态",
-    "Title": "标题",
-    "Description": "说明",
-    "Assigned to": "负责人",
-    "Due date": "截止日期",
-    "Owner": "所有者",
-    "Editors": "编辑者",
-    "Linked task": "关联任务",
-    "Reference": "引用",
-    "Permissions": "编辑权限",
-    "Team": "团队可编辑",
-    "Participants": "仅参与者",
-    "Owner only": "仅所有者",
-    "Choose member": "选择成员",
-    "Find a member…": "查找成员…",
-    "Choose members": "选择成员",
-    "Unassigned": "未分配",
-    "Conflict": "冲突",
-    "Members": "成员",
-    "Untitled task": "未命名任务",
-    "[deleted]": "[已删除]",
-    "Tasks and todos": "任务与待办",
-    "Delete": "删除",
-    "Edit": "编辑",
-    "Reply": "回复",
-    "Comment": "评论",
-    "Post comment": "发表评论",
-    "Apply": "应用",
-    "Advanced": "更多选项",
-    "My tasks": "我的任务",
-    "Filters": "筛选",
-    "New task": "新建任务",
-    "Open details": "打开详情",
-    "Open source": "打开原文",
-    "Open linked task": "打开关联任务",
-    "Click again to delete": "再次点击确认删除",
-    "{count} comments": "{count} 条评论",
-    "Choose": "选择",
-    "Search…": "搜索…",
-    "Showing {count} of {total}. Type to narrow the list.": "显示 {total} 项中的 {count} 项，输入文字可缩小范围。",
-    "Nothing matches “{query}”.": "没有与“{query}”匹配的内容。",
-    "Nothing to choose yet.": "暂时没有可选内容。",
-    "Untitled decision": "未命名决策",
-    "Choose tasks": "选择任务",
-    "Choose a task": "选择任务",
-    "Find a task…": "查找任务…",
-    "No other tasks yet.": "还没有其他任务。",
-    "Choose a decision": "选择决策",
-    "Find a decision…": "查找决策…",
-    "No decisions yet.": "还没有决策。",
-    "Link documents": "关联文档",
-    "Link": "关联",
-    "No notes to link.": "没有可关联的笔记。",
-    "Create “{name}”": "新建“{name}”",
-    "New “{name}”": "新建“{name}”",
-    "Does not repeat": "不重复",
-    "Every day": "每天",
-    "Every weekday": "每个工作日",
-    "Every week": "每周",
-    "Every two weeks": "每两周",
-    "Every month": "每月",
-    "Every {count} days": "每 {count} 天",
-    "Every {count} weeks": "每 {count} 周",
-    "Every {count} months": "每 {count} 个月",
-    "Custom interval…": "自定义间隔…",
-    "{count} chosen": "已选 {count} 项",
-    "Interval": "间隔",
-    "Unit": "单位",
-    "days": "天",
-    "weeks": "周",
-    "months": "个月",
-    "Time": "时间",
-    "Enter a title.": "请输入标题。",
-    "You do not have permission to edit this item.": "你没有此条目的编辑权限。",
-    "Only the owner can change permissions.": "只有所有者可以修改权限。",
-    "Enable Orbit Decisions to open this decision.": "请启用 Orbit Decisions 以打开这项决策。",
-    "This item changed during your action. Review it before deleting.": "操作期间该内容已有改动。请先查看最新内容再删除。"
+    "Mentions & requests": "\u63d0\u53ca",
+    "Decisions": "\u51b3\u7b56",
+    "Posts": "\u8ba8\u8bba",
+    "Mentions": "\u63d0\u53ca",
+    "Mention": "\u63d0\u53ca",
+    "Request": "\u8bf7\u6c42",
+    "Discussion": "\u8ba8\u8bba",
+    "Comments": "\u8bc4\u8bba",
+    "Activity": "\u52a8\u6001",
+    "Todo": "\u5f85\u5904\u7406",
+    "In Progress": "\u8fdb\u884c\u4e2d",
+    "In Review": "\u5f85\u9a8c\u6536",
+    "Draft": "\u8349\u7a3f",
+    "Voting": "\u6295\u7968\u4e2d",
+    "Closed": "\u5df2\u7ed3\u675f",
+    "draft": "\u8349\u7a3f",
+    "open": "\u6295\u7968\u4e2d",
+    "closed": "\u5df2\u7ed3\u675f",
+    "New decision": "\u65b0\u5efa\u51b3\u7b56",
+    "Open decision": "\u6253\u5f00\u51b3\u7b56",
+    "Voting mode": "\u6295\u7968\u65b9\u5f0f",
+    "Single choice": "\u5355\u9009",
+    "Multiple choices": "\u591a\u9009",
+    "Quorum": "\u6700\u4f4e\u6295\u7968\u4eba\u6570",
+    "No deadline": "\u65e0\u622a\u6b62\u65f6\u95f4",
+    "Other": "\u5176\u4ed6",
+    "Unavailable option": "\u672a\u77e5\u9009\u9879",
+    "Priority": "\u4f18\u5148\u7ea7",
+    "Status": "\u72b6\u6001",
+    "Title": "\u6807\u9898",
+    "Description": "\u8bf4\u660e",
+    "Assigned to": "\u8d1f\u8d23\u4eba",
+    "Due date": "\u622a\u6b62\u65e5\u671f",
+    "Owner": "\u6240\u6709\u8005",
+    "Editors": "\u7f16\u8f91\u8005",
+    "Linked task": "\u5173\u8054\u4efb\u52a1",
+    "Reference": "\u5f15\u7528",
+    "Permissions": "\u7f16\u8f91\u6743\u9650",
+    "Team": "\u56e2\u961f\u53ef\u7f16\u8f91",
+    "Participants": "\u4ec5\u53c2\u4e0e\u8005",
+    "Owner only": "\u4ec5\u6240\u6709\u8005",
+    "Choose member": "\u9009\u62e9\u6210\u5458",
+    "Find a member\u2026": "\u67e5\u627e\u6210\u5458\u2026",
+    "Choose members": "\u9009\u62e9\u6210\u5458",
+    "Unassigned": "\u672a\u5206\u914d",
+    "Conflict": "\u51b2\u7a81",
+    "Members": "\u6210\u5458",
+    "Untitled task": "\u672a\u547d\u540d\u4efb\u52a1",
+    "[deleted]": "[\u5df2\u5220\u9664]",
+    "Tasks and todos": "\u4efb\u52a1\u4e0e\u5f85\u529e",
+    "Delete": "\u5220\u9664",
+    "Edit": "\u7f16\u8f91",
+    "Reply": "\u56de\u590d",
+    "Comment": "\u8bc4\u8bba",
+    "Post comment": "\u53d1\u8868\u8bc4\u8bba",
+    "Apply": "\u5e94\u7528",
+    "Advanced": "\u66f4\u591a\u9009\u9879",
+    "My tasks": "\u6211\u7684\u4efb\u52a1",
+    "Filters": "\u7b5b\u9009",
+    "New task": "\u65b0\u5efa\u4efb\u52a1",
+    "Open details": "\u6253\u5f00\u8be6\u60c5",
+    "Open source": "\u6253\u5f00\u539f\u6587",
+    "Open linked task": "\u6253\u5f00\u5173\u8054\u4efb\u52a1",
+    "Click again to delete": "\u518d\u6b21\u70b9\u51fb\u786e\u8ba4\u5220\u9664",
+    "{count} comments": "{count} \u6761\u8bc4\u8bba",
+    "Choose": "\u9009\u62e9",
+    "Search\u2026": "\u641c\u7d22\u2026",
+    "Showing {count} of {total}. Type to narrow the list.": "\u663e\u793a {total} \u9879\u4e2d\u7684 {count} \u9879\uff0c\u8f93\u5165\u6587\u5b57\u53ef\u7f29\u5c0f\u8303\u56f4\u3002",
+    "Nothing matches \u201c{query}\u201d.": "\u6ca1\u6709\u4e0e\u201c{query}\u201d\u5339\u914d\u7684\u5185\u5bb9\u3002",
+    "Nothing to choose yet.": "\u6682\u65f6\u6ca1\u6709\u53ef\u9009\u5185\u5bb9\u3002",
+    "Untitled decision": "\u672a\u547d\u540d\u51b3\u7b56",
+    "Choose tasks": "\u9009\u62e9\u4efb\u52a1",
+    "Choose a task": "\u9009\u62e9\u4efb\u52a1",
+    "Find a task\u2026": "\u67e5\u627e\u4efb\u52a1\u2026",
+    "No other tasks yet.": "\u8fd8\u6ca1\u6709\u5176\u4ed6\u4efb\u52a1\u3002",
+    "Choose a decision": "\u9009\u62e9\u51b3\u7b56",
+    "Find a decision\u2026": "\u67e5\u627e\u51b3\u7b56\u2026",
+    "No decisions yet.": "\u8fd8\u6ca1\u6709\u51b3\u7b56\u3002",
+    "Link documents": "\u5173\u8054\u6587\u6863",
+    "Link": "\u5173\u8054",
+    "No notes to link.": "\u6ca1\u6709\u53ef\u5173\u8054\u7684\u7b14\u8bb0\u3002",
+    "Create \u201c{name}\u201d": "\u65b0\u5efa\u201c{name}\u201d",
+    "New \u201c{name}\u201d": "\u65b0\u5efa\u201c{name}\u201d",
+    "Does not repeat": "\u4e0d\u91cd\u590d",
+    "Every day": "\u6bcf\u5929",
+    "Every weekday": "\u6bcf\u4e2a\u5de5\u4f5c\u65e5",
+    "Every week": "\u6bcf\u5468",
+    "Every two weeks": "\u6bcf\u4e24\u5468",
+    "Every month": "\u6bcf\u6708",
+    "Every {count} days": "\u6bcf {count} \u5929",
+    "Every {count} weeks": "\u6bcf {count} \u5468",
+    "Every {count} months": "\u6bcf {count} \u4e2a\u6708",
+    "Custom interval\u2026": "\u81ea\u5b9a\u4e49\u95f4\u9694\u2026",
+    "{count} chosen": "\u5df2\u9009 {count} \u9879",
+    "Interval": "\u95f4\u9694",
+    "Unit": "\u5355\u4f4d",
+    "days": "\u5929",
+    "weeks": "\u5468",
+    "months": "\u4e2a\u6708",
+    "Time": "\u65f6\u95f4",
+    "Enter a title.": "\u8bf7\u8f93\u5165\u6807\u9898\u3002",
+    "You do not have permission to edit this item.": "\u4f60\u6ca1\u6709\u6b64\u6761\u76ee\u7684\u7f16\u8f91\u6743\u9650\u3002",
+    "Only the owner can change permissions.": "\u53ea\u6709\u6240\u6709\u8005\u53ef\u4ee5\u4fee\u6539\u6743\u9650\u3002",
+    "Enable Orbit Decisions to open this decision.": "\u8bf7\u542f\u7528 Orbit Decisions \u4ee5\u6253\u5f00\u8fd9\u9879\u51b3\u7b56\u3002",
+    "This item changed during your action. Review it before deleting.": "\u64cd\u4f5c\u671f\u95f4\u8be5\u5185\u5bb9\u5df2\u6709\u6539\u52a8\u3002\u8bf7\u5148\u67e5\u770b\u6700\u65b0\u5185\u5bb9\u518d\u5220\u9664\u3002"
   },
 );
 
@@ -20905,49 +19368,49 @@ module.exports = Object.assign(
 "use strict";
 
 module.exports = {
-  "Tasks": "任务",
-  "Task": "任务",
-  "Backlog": "待规划",
-  "To do": "待处理",
-  "In progress": "进行中",
-  "In review": "待验收",
-  "Done": "已完成",
-  "Canceled": "已取消",
-  "backlog": "待规划",
-  "todo": "待处理",
-  "in-progress": "进行中",
-  "in-review": "待验收",
-  "done": "已完成",
-  "canceled": "已取消",
-  "None": "无",
-  "Low": "低",
-  "Medium": "中",
-  "High": "高",
-  "Urgent": "紧急",
-  "none": "无",
-  "low": "低",
-  "medium": "中",
-  "high": "高",
-  "urgent": "紧急",
-  "Archived": "已归档",
-  "Unknown": "未知",
-  "Yes": "是",
-  "No": "否",
-  "Save": "保存",
-  "Cancel": "取消",
-  "Close": "关闭",
-  "Refresh": "刷新",
-  "All": "全部",
-  "Show more": "展开",
-  "Show less": "收起",
-  "Copied": "已复制",
-  "Enable Orbit Board to open this task.": "请启用 Orbit Board 以打开这项任务。",
-  "Clear": "清除",
-  "Conflict": "冲突",
-  "Just now": "刚刚",
-  "More": "更多",
-  "Remove {name}": "移除 {name}",
-  "Yesterday": "昨天"
+  "Tasks": "\u4efb\u52a1",
+  "Task": "\u4efb\u52a1",
+  "Backlog": "\u5f85\u89c4\u5212",
+  "To do": "\u5f85\u5904\u7406",
+  "In progress": "\u8fdb\u884c\u4e2d",
+  "In review": "\u5f85\u9a8c\u6536",
+  "Done": "\u5df2\u5b8c\u6210",
+  "Canceled": "\u5df2\u53d6\u6d88",
+  "backlog": "\u5f85\u89c4\u5212",
+  "todo": "\u5f85\u5904\u7406",
+  "in-progress": "\u8fdb\u884c\u4e2d",
+  "in-review": "\u5f85\u9a8c\u6536",
+  "done": "\u5df2\u5b8c\u6210",
+  "canceled": "\u5df2\u53d6\u6d88",
+  "None": "\u65e0",
+  "Low": "\u4f4e",
+  "Medium": "\u4e2d",
+  "High": "\u9ad8",
+  "Urgent": "\u7d27\u6025",
+  "none": "\u65e0",
+  "low": "\u4f4e",
+  "medium": "\u4e2d",
+  "high": "\u9ad8",
+  "urgent": "\u7d27\u6025",
+  "Archived": "\u5df2\u5f52\u6863",
+  "Unknown": "\u672a\u77e5",
+  "Yes": "\u662f",
+  "No": "\u5426",
+  "Save": "\u4fdd\u5b58",
+  "Cancel": "\u53d6\u6d88",
+  "Close": "\u5173\u95ed",
+  "Refresh": "\u5237\u65b0",
+  "All": "\u5168\u90e8",
+  "Show more": "\u5c55\u5f00",
+  "Show less": "\u6536\u8d77",
+  "Copied": "\u5df2\u590d\u5236",
+  "Enable Orbit Board to open this task.": "\u8bf7\u542f\u7528 Orbit Board \u4ee5\u6253\u5f00\u8fd9\u9879\u4efb\u52a1\u3002",
+  "Clear": "\u6e05\u9664",
+  "Conflict": "\u51b2\u7a81",
+  "Just now": "\u521a\u521a",
+  "More": "\u66f4\u591a",
+  "Remove {name}": "\u79fb\u9664 {name}",
+  "Yesterday": "\u6628\u5929"
 };
 
 },
@@ -20955,37 +19418,37 @@ module.exports = {
 "use strict";
 
 module.exports = {
-  "Resolve my comments": "解决我的评论",
-  "Resolve your comments; the others' comments stay open until their authors resolve them.": "解决你发起的评论；其他人发起的评论在他们解决之前保持未解决。",
-  "Make subtask": "成为子任务",
-  "Make subtask of…": "设为子任务…",
-  "Make top-level task": "设为顶层任务",
-  "This todo line takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.": "这条待办行的父任务由它在笔记中的列表缩进决定。请在笔记中调整缩进，或先把它转为任务。",
-  "Only a formal task can hold subtasks.": "只有正式任务才能包含子任务。",
-  "A task cannot become a subtask of itself or of one of its own subtasks.": "任务不能成为它自己或它的子任务的子任务。",
-  "Change order": "调整顺序",
-  "Move up": "上移",
-  "Move down": "下移",
-  "Remove": "移除",
-  "Unlink document": "取消关联文档",
-  "Remove from parent": "移出父任务",
-  "Remove prerequisite": "移除前置任务",
-  "Unlink mention": "取消关联提及",
-  "Linked mentions": "关联提及",
-  "Unavailable mention": "不可用的提及",
-  "The mention was edited away or its note is gone.": "这条提及已被改掉，或所在笔记已不存在。",
-  "Open the linked task": "打开关联的任务",
-  "Link to task": "关联到任务",
-  "Only tasks in member task notes can link mentions.": "只有成员任务笔记中的任务才能关联提及。",
-  "This mention changed. Refresh and review it before linking it.": "这条提及已更改。请刷新并查看后再关联。",
-  "This mention was converted to a task already.": "这条提及已经转为任务。",
-  "This mention is linked to another task already. Unlink it there first.": "这条提及已关联到另一个任务。请先在那里取消关联。",
-  "Link up to 100 distinct mentions.": "最多关联 100 条不同的提及。",
-  "Provide the mention id and the taskId.": "请提供提及的 id 和 taskId。",
-  "Invalid personal task mentions.": "个人任务的关联提及无效。",
-  "Resolve discussion": "解决讨论",
-  "Marked this discussion as resolved.": "已将这段讨论标为已解决。",
-  "You are in charge of this item: mark the whole discussion as resolved, also while others' conversations are open. Any newer comment reopens it.": "你负责这一项：可以把整段讨论标为已解决，即使其他人的对话仍未解决。之后有任何新评论都会重新打开。"
+  "Resolve my comments": "\u89e3\u51b3\u6211\u7684\u8bc4\u8bba",
+  "Resolve your comments; the others' comments stay open until their authors resolve them.": "\u89e3\u51b3\u4f60\u53d1\u8d77\u7684\u8bc4\u8bba\uff1b\u5176\u4ed6\u4eba\u53d1\u8d77\u7684\u8bc4\u8bba\u5728\u4ed6\u4eec\u89e3\u51b3\u4e4b\u524d\u4fdd\u6301\u672a\u89e3\u51b3\u3002",
+  "Make subtask": "\u6210\u4e3a\u5b50\u4efb\u52a1",
+  "Make subtask of\u2026": "\u8bbe\u4e3a\u5b50\u4efb\u52a1\u2026",
+  "Make top-level task": "\u8bbe\u4e3a\u9876\u5c42\u4efb\u52a1",
+  "This todo line takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.": "\u8fd9\u6761\u5f85\u529e\u884c\u7684\u7236\u4efb\u52a1\u7531\u5b83\u5728\u7b14\u8bb0\u4e2d\u7684\u5217\u8868\u7f29\u8fdb\u51b3\u5b9a\u3002\u8bf7\u5728\u7b14\u8bb0\u4e2d\u8c03\u6574\u7f29\u8fdb\uff0c\u6216\u5148\u628a\u5b83\u8f6c\u4e3a\u4efb\u52a1\u3002",
+  "Only a formal task can hold subtasks.": "\u53ea\u6709\u6b63\u5f0f\u4efb\u52a1\u624d\u80fd\u5305\u542b\u5b50\u4efb\u52a1\u3002",
+  "A task cannot become a subtask of itself or of one of its own subtasks.": "\u4efb\u52a1\u4e0d\u80fd\u6210\u4e3a\u5b83\u81ea\u5df1\u6216\u5b83\u7684\u5b50\u4efb\u52a1\u7684\u5b50\u4efb\u52a1\u3002",
+  "Change order": "\u8c03\u6574\u987a\u5e8f",
+  "Move up": "\u4e0a\u79fb",
+  "Move down": "\u4e0b\u79fb",
+  "Remove": "\u79fb\u9664",
+  "Unlink document": "\u53d6\u6d88\u5173\u8054\u6587\u6863",
+  "Remove from parent": "\u79fb\u51fa\u7236\u4efb\u52a1",
+  "Remove prerequisite": "\u79fb\u9664\u524d\u7f6e\u4efb\u52a1",
+  "Unlink mention": "\u53d6\u6d88\u5173\u8054\u63d0\u53ca",
+  "Linked mentions": "\u5173\u8054\u63d0\u53ca",
+  "Unavailable mention": "\u4e0d\u53ef\u7528\u7684\u63d0\u53ca",
+  "The mention was edited away or its note is gone.": "\u8fd9\u6761\u63d0\u53ca\u5df2\u88ab\u6539\u6389\uff0c\u6216\u6240\u5728\u7b14\u8bb0\u5df2\u4e0d\u5b58\u5728\u3002",
+  "Open the linked task": "\u6253\u5f00\u5173\u8054\u7684\u4efb\u52a1",
+  "Link to task": "\u5173\u8054\u5230\u4efb\u52a1",
+  "Only tasks in member task notes can link mentions.": "\u53ea\u6709\u6210\u5458\u4efb\u52a1\u7b14\u8bb0\u4e2d\u7684\u4efb\u52a1\u624d\u80fd\u5173\u8054\u63d0\u53ca\u3002",
+  "This mention changed. Refresh and review it before linking it.": "\u8fd9\u6761\u63d0\u53ca\u5df2\u66f4\u6539\u3002\u8bf7\u5237\u65b0\u5e76\u67e5\u770b\u540e\u518d\u5173\u8054\u3002",
+  "This mention was converted to a task already.": "\u8fd9\u6761\u63d0\u53ca\u5df2\u7ecf\u8f6c\u4e3a\u4efb\u52a1\u3002",
+  "This mention is linked to another task already. Unlink it there first.": "\u8fd9\u6761\u63d0\u53ca\u5df2\u5173\u8054\u5230\u53e6\u4e00\u4e2a\u4efb\u52a1\u3002\u8bf7\u5148\u5728\u90a3\u91cc\u53d6\u6d88\u5173\u8054\u3002",
+  "Link up to 100 distinct mentions.": "\u6700\u591a\u5173\u8054 100 \u6761\u4e0d\u540c\u7684\u63d0\u53ca\u3002",
+  "Provide the mention id and the taskId.": "\u8bf7\u63d0\u4f9b\u63d0\u53ca\u7684 id \u548c taskId\u3002",
+  "Invalid personal task mentions.": "\u4e2a\u4eba\u4efb\u52a1\u7684\u5173\u8054\u63d0\u53ca\u65e0\u6548\u3002",
+  "Resolve discussion": "\u89e3\u51b3\u8ba8\u8bba",
+  "Marked this discussion as resolved.": "\u5df2\u5c06\u8fd9\u6bb5\u8ba8\u8bba\u6807\u4e3a\u5df2\u89e3\u51b3\u3002",
+  "You are in charge of this item: mark the whole discussion as resolved, also while others' conversations are open. Any newer comment reopens it.": "\u4f60\u8d1f\u8d23\u8fd9\u4e00\u9879\uff1a\u53ef\u4ee5\u628a\u6574\u6bb5\u8ba8\u8bba\u6807\u4e3a\u5df2\u89e3\u51b3\uff0c\u5373\u4f7f\u5176\u4ed6\u4eba\u7684\u5bf9\u8bdd\u4ecd\u672a\u89e3\u51b3\u3002\u4e4b\u540e\u6709\u4efb\u4f55\u65b0\u8bc4\u8bba\u90fd\u4f1a\u91cd\u65b0\u6253\u5f00\u3002"
 };
 
 },
@@ -20993,20 +19456,20 @@ module.exports = {
 "use strict";
 
 module.exports = {
-  "Documents": "文档",
-  "Discussion kind": "讨论类型",
-  "No discussions of this kind.": "没有这类讨论。",
-  "Open source document": "打开原文",
-  "Unavailable topic": "不可用的主题",
-  "Thread state": "讨论状态",
-  "This note": "当前笔记",
-  "This note: {name}": "当前笔记：{name}",
-  "Open a note first.": "请先打开一篇笔记。",
-  "No discussions match these filters.": "没有符合这些筛选条件的讨论。",
-  "Passage": "段落",
-  "Passage not found": "找不到原段落",
-  "Open discussion": "打开讨论",
-  "This discussion is unavailable.": "这条讨论不可用。"
+  "Documents": "\u6587\u6863",
+  "Discussion kind": "\u8ba8\u8bba\u7c7b\u578b",
+  "No discussions of this kind.": "\u6ca1\u6709\u8fd9\u7c7b\u8ba8\u8bba\u3002",
+  "Open source document": "\u6253\u5f00\u539f\u6587",
+  "Unavailable topic": "\u4e0d\u53ef\u7528\u7684\u4e3b\u9898",
+  "Thread state": "\u8ba8\u8bba\u72b6\u6001",
+  "This note": "\u5f53\u524d\u7b14\u8bb0",
+  "This note: {name}": "\u5f53\u524d\u7b14\u8bb0\uff1a{name}",
+  "Open a note first.": "\u8bf7\u5148\u6253\u5f00\u4e00\u7bc7\u7b14\u8bb0\u3002",
+  "No discussions match these filters.": "\u6ca1\u6709\u7b26\u5408\u8fd9\u4e9b\u7b5b\u9009\u6761\u4ef6\u7684\u8ba8\u8bba\u3002",
+  "Passage": "\u6bb5\u843d",
+  "Passage not found": "\u627e\u4e0d\u5230\u539f\u6bb5\u843d",
+  "Open discussion": "\u6253\u5f00\u8ba8\u8bba",
+  "This discussion is unavailable.": "\u8fd9\u6761\u8ba8\u8bba\u4e0d\u53ef\u7528\u3002"
 };
 
 },
@@ -21014,45 +19477,45 @@ module.exports = {
 "use strict";
 
 module.exports = {
-  "Dismiss": "关闭提示",
-  "Related to me": "与我相关",
-  "This board link names an unknown list.": "此看板链接指定了不存在的列表。",
-  "Section": "章节",
-  "List": "列表",
-  "Paragraph": "段落",
-  "Quote": "引用",
-  "Document": "文档",
-  "Untitled document": "未命名文档",
-  "Open the created task": "打开已创建的任务",
-  "No mentions match these filters. Choose All or clear the search.": "没有匹配的提及。可选择“全部”或清空搜索。",
-  "Contains {count} tasks": "含 {count} 个任务",
-  "Show this document's tasks": "查看此文档中的任务",
-  "Show full document": "展开全文",
-  "Archived · {count}": "已归档 · {count}",
-  "{name} archived {time}": "{name} · {time}",
-  "Update Orbit Identity to archive decisions.": "请更新 Orbit Identity 后再归档决策。",
-  "Archived. Find it under Archived at the end of Closed.": "已归档。可在“已结束”列底部的“已归档”中找到。",
-  "Unarchived. The decision is back in its lane.": "已取消归档，决策已回到原来的列。",
-  "Show {count} older decisions": "显示更早的 {count} 项决策",
-  "Show older decisions": "显示更早的决策",
-  "Show {count} older discussions": "显示更早的 {count} 条讨论",
-  "Show older discussions": "显示更早的讨论",
-  "Loading…": "正在加载…",
-  "Older items loaded. None match the current filters.": "已加载更早的内容，但都不符合当前筛选条件。",
-  "Could not load this decision": "无法加载这项决策",
-  "Linked decisions": "关联决策",
-  "Decision: {title}": "决策：{title}",
-  "Latest mention": "最新提及",
-  "Resolve this thread as an admin.": "以管理员身份解决这条讨论。",
-  "Reopen this thread as an admin.": "以管理员身份重新打开这条讨论。",
-  "Document deleted": "文档已删除",
-  "{name} deleted its page {time}": "{name} {time}删除了它的页面",
-  "Its page was deleted {time}": "它的页面已于{time}删除",
-  "Include @all": "含 @all",
-  "All I am involved in": "我参与的全部",
-  "Show {count} more": "再显示 {count} 条",
-  "These notes cannot be read and are skipped until they are fixed: {names}": "以下笔记无法读取，修复前暂不计入：{names}",
-  "Saves the current filters, grouping and sort for the whole team; @me means each reader.": "为全队保存当前的筛选、分组和排序；@me 指每位查看者自己。"
+  "Dismiss": "\u5173\u95ed\u63d0\u793a",
+  "Related to me": "\u4e0e\u6211\u76f8\u5173",
+  "This board link names an unknown list.": "\u6b64\u770b\u677f\u94fe\u63a5\u6307\u5b9a\u4e86\u4e0d\u5b58\u5728\u7684\u5217\u8868\u3002",
+  "Section": "\u7ae0\u8282",
+  "List": "\u5217\u8868",
+  "Paragraph": "\u6bb5\u843d",
+  "Quote": "\u5f15\u7528",
+  "Document": "\u6587\u6863",
+  "Untitled document": "\u672a\u547d\u540d\u6587\u6863",
+  "Open the created task": "\u6253\u5f00\u5df2\u521b\u5efa\u7684\u4efb\u52a1",
+  "No mentions match these filters. Choose All or clear the search.": "\u6ca1\u6709\u5339\u914d\u7684\u63d0\u53ca\u3002\u53ef\u9009\u62e9\u201c\u5168\u90e8\u201d\u6216\u6e05\u7a7a\u641c\u7d22\u3002",
+  "Contains {count} tasks": "\u542b {count} \u4e2a\u4efb\u52a1",
+  "Show this document's tasks": "\u67e5\u770b\u6b64\u6587\u6863\u4e2d\u7684\u4efb\u52a1",
+  "Show full document": "\u5c55\u5f00\u5168\u6587",
+  "Archived \u00b7 {count}": "\u5df2\u5f52\u6863 \u00b7 {count}",
+  "{name} archived {time}": "{name} \u00b7 {time}",
+  "Update Orbit Identity to archive decisions.": "\u8bf7\u66f4\u65b0 Orbit Identity \u540e\u518d\u5f52\u6863\u51b3\u7b56\u3002",
+  "Archived. Find it under Archived at the end of Closed.": "\u5df2\u5f52\u6863\u3002\u53ef\u5728\u201c\u5df2\u7ed3\u675f\u201d\u5217\u5e95\u90e8\u7684\u201c\u5df2\u5f52\u6863\u201d\u4e2d\u627e\u5230\u3002",
+  "Unarchived. The decision is back in its lane.": "\u5df2\u53d6\u6d88\u5f52\u6863\uff0c\u51b3\u7b56\u5df2\u56de\u5230\u539f\u6765\u7684\u5217\u3002",
+  "Show {count} older decisions": "\u663e\u793a\u66f4\u65e9\u7684 {count} \u9879\u51b3\u7b56",
+  "Show older decisions": "\u663e\u793a\u66f4\u65e9\u7684\u51b3\u7b56",
+  "Show {count} older discussions": "\u663e\u793a\u66f4\u65e9\u7684 {count} \u6761\u8ba8\u8bba",
+  "Show older discussions": "\u663e\u793a\u66f4\u65e9\u7684\u8ba8\u8bba",
+  "Loading\u2026": "\u6b63\u5728\u52a0\u8f7d\u2026",
+  "Older items loaded. None match the current filters.": "\u5df2\u52a0\u8f7d\u66f4\u65e9\u7684\u5185\u5bb9\uff0c\u4f46\u90fd\u4e0d\u7b26\u5408\u5f53\u524d\u7b5b\u9009\u6761\u4ef6\u3002",
+  "Could not load this decision": "\u65e0\u6cd5\u52a0\u8f7d\u8fd9\u9879\u51b3\u7b56",
+  "Linked decisions": "\u5173\u8054\u51b3\u7b56",
+  "Decision: {title}": "\u51b3\u7b56\uff1a{title}",
+  "Latest mention": "\u6700\u65b0\u63d0\u53ca",
+  "Resolve this thread as an admin.": "\u4ee5\u7ba1\u7406\u5458\u8eab\u4efd\u89e3\u51b3\u8fd9\u6761\u8ba8\u8bba\u3002",
+  "Reopen this thread as an admin.": "\u4ee5\u7ba1\u7406\u5458\u8eab\u4efd\u91cd\u65b0\u6253\u5f00\u8fd9\u6761\u8ba8\u8bba\u3002",
+  "Document deleted": "\u6587\u6863\u5df2\u5220\u9664",
+  "{name} deleted its page {time}": "{name} {time}\u5220\u9664\u4e86\u5b83\u7684\u9875\u9762",
+  "Its page was deleted {time}": "\u5b83\u7684\u9875\u9762\u5df2\u4e8e{time}\u5220\u9664",
+  "Include @all": "\u542b @all",
+  "All I am involved in": "\u6211\u53c2\u4e0e\u7684\u5168\u90e8",
+  "Show {count} more": "\u518d\u663e\u793a {count} \u6761",
+  "These notes cannot be read and are skipped until they are fixed: {names}": "\u4ee5\u4e0b\u7b14\u8bb0\u65e0\u6cd5\u8bfb\u53d6\uff0c\u4fee\u590d\u524d\u6682\u4e0d\u8ba1\u5165\uff1a{names}",
+  "Saves the current filters, grouping and sort for the whole team; @me means each reader.": "\u4e3a\u5168\u961f\u4fdd\u5b58\u5f53\u524d\u7684\u7b5b\u9009\u3001\u5206\u7ec4\u548c\u6392\u5e8f\uff1b@me \u6307\u6bcf\u4f4d\u67e5\u770b\u8005\u81ea\u5df1\u3002"
 };
 
 },
@@ -21060,114 +19523,114 @@ module.exports = {
 "use strict";
 
 module.exports = {
-  "Open in document": "在文档中打开",
-  "Add subtask": "添加子任务",
-  "New subtask": "新建子任务",
-  "Subtasks": "子任务",
-  "Open parent task": "打开父任务",
-  "Show {count} subtasks": "展开 {count} 个子任务",
-  "Hide {count} subtasks": "收起 {count} 个子任务",
-  "{done} of {total} subtasks done": "子任务已完成 {done}/{total}",
-  "Priority: {priority}": "优先级：{priority}",
-  "Change status": "更改状态",
-  "Inline tasks follow their source order.": "行内任务按原文中的顺序排列，不能调整顺序。",
-  "This task has no source document.": "此任务没有对应的原文。",
-  "Advanced fields": "高级",
-  "Folder/Note.md": "文件夹/笔记.md",
-  "Saved in {path}": "保存在 {path}",
-  "Saved to {path} under “{status}”.": "将保存到 {path} 的“{status}”标题下。",
-  "Set due date": "设置截止日期",
-  "Due in one week by default; change it if needed.": "默认一周后截止，可修改",
-  "Convert to task": "转为任务",
-  "Source:": "来源：",
-  "Source text": "原文",
-  "Created task “{title}”": "已创建任务「{title}」",
-  "The source was not pinned ({reason}). If its text changes, the task may lose its link to it.": "原文未能固定（{reason}）。之后若修改这段文字，任务与原文的关联可能会断开。",
-  "Unsupported conversion field.": "转为任务时包含不支持的字段。",
-  "Linked documents": "关联文档",
-  "Link document": "关联文档",
-  "No linked documents yet.": "还没有关联文档。",
-  "Only tasks in member task notes can link several documents.": "只有成员任务文档里的任务可以关联多个文档。",
-  "A task links at most 20 documents.": "每个任务最多关联 20 个文档。",
-  "Find a note to link…": "查找要关联的笔记…",
-  "Note search is unavailable in this Obsidian version.": "当前 Obsidian 版本无法搜索笔记。",
-  "Link up to 20 distinct Markdown notes outside private and archive folders.": "最多关联 20 个不重复的 Markdown 笔记，且不能位于私有或归档文件夹中。",
-  "Invalid personal task links.": "个人任务的关联文档无效。",
-  "No tasks match these filters. Clear the search or choose All.": "没有匹配的任务。可清空搜索或选择“全部”。",
-  "Drop here": "拖到这里",
-  "No tasks: {groups}": "没有任务：{groups}",
-  "Copy link": "复制链接",
-  "Link copied": "已复制链接",
-  "Copying is unavailable here.": "此处无法复制。",
-  "Archive": "归档",
-  "Unarchive": "取消归档",
-  "Switched to Manual order. Press again to move.": "已切换为手动排序，再按一次即可移动。",
-  "Switched to Manual order so cards can be dragged into place.": "已切换为手动排序，可拖动卡片调整顺序。",
-  "Related documents": "关联文档",
-  "No related documents yet.": "还没有关联文档。",
-  "This task links one document; tasks in member task notes link several.": "这项任务只能关联一篇文档；成员任务笔记中的任务可以关联多篇。",
-  "Add a label…": "添加标签…",
-  "Choose a project": "选择项目",
-  "New project “{name}”": "新建项目“{name}”",
-  "Choose parent task": "选择父任务",
-  "Link decision": "关联决策",
-  "Add prerequisites": "添加前置任务",
-  "Inline tasks keep their original Markdown: title, completion and people change here; open the source for the rest.": "行内任务保留原文 Markdown：这里可修改标题、完成状态和负责人，其余内容请在原文中修改。",
-  "Change labels": "更改标签",
-  "Change project": "更改项目",
-  "Change cycle": "更改周期",
-  "Change parent task": "更改父任务",
-  "Change linked decision": "更改关联决策",
-  "Change prerequisites": "更改前置任务",
-  "Change permissions": "更改编辑权限",
-  "Source note “{from}” moved to “{to}”": "来源文档「{from}」已移动到「{to}」",
-  "Source deleted": "来源已删除",
-  "{path} was deleted": "{path} 已删除",
-  "Source note “{from}” was deleted": "来源文档「{from}」已删除",
-  "Source note “{from}” was restored": "来源文档「{from}」已恢复",
-  "Related document “{from}” was deleted": "关联文档「{from}」已删除",
-  "Related document “{from}” was restored": "关联文档「{from}」已恢复",
-  "Relations": "关系",
-  "Related tasks": "关联任务",
-  "New subtask title": "新子任务标题",
-  "Remove subtask": "移除子任务",
-  "Choose subtasks": "选择子任务",
-  "Remove related task": "移除关联任务",
-  "Add related tasks": "添加关联任务",
-  "Add existing tasks": "添加已有任务",
-  "Stored on the other task: remove it there.": "记录在另一项任务上，请在那里移除。",
-  "Update Orbit Identity to save related tasks and subtasks.": "请更新 Orbit Identity，才能保存关联任务和子任务。",
-  "Created the task. These subtasks could not be attached: {items}": "任务已创建，但以下子任务未能加入：{items}",
-  "These tasks could not become subtasks: {items}": "以下任务未能成为子任务：{items}",
-  "Neither task can hold this relation for you: you may not edit them, or they are inline to-dos or older tasks.": "这两项任务都无法由你记录这条关联：你无权编辑它们，或它们是行内待办或旧版任务。",
-  "You may not edit “{title}”.": "你无权编辑“{title}”。",
-  "You may not add subtasks to “{title}”.": "你无权为“{title}”添加子任务。",
-  "“{title}” changed since it was displayed. Review it and try again.": "“{title}”在显示后已被修改，请查看后重试。",
-  "A task cannot be related to itself.": "任务不能与自身建立关系。",
-  "This task has unresolved conflicts. Resolve them first.": "该任务有未解决的冲突，请先解决。",
-  "Only formal tasks can be related.": "只有正式任务可以建立关系。",
-  "This to-do takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.": "这条待办的父任务由它在笔记中的列表缩进决定。请在笔记中调整缩进，或先把它转为任务。",
-  "This would close a cycle of subtasks and prerequisites.": "这会让子任务和前置任务形成循环。",
-  "A task cannot wait for its own parent or subtask.": "任务不能等待自己的父任务或子任务。",
-  "Whiteboard": "白板",
-  "Zoom out": "缩小",
-  "Zoom in": "放大",
-  "Fit to window": "适应窗口",
-  "Tidy layout": "整理布局",
-  "Press again to arrange every task shown": "再按一次，整理所有显示的任务",
-  "The layout is not saved: update Orbit Identity to share it.": "布局未保存：更新 Orbit Identity 后才能与团队共享。",
-  "Save layout": "保存布局",
-  "Drag to another card to connect them": "拖到另一张卡片上以建立关系",
-  "As subtask": "作为子任务",
-  "Finish this first": "先完成它",
-  "Relate": "关联",
-  "Related task": "关联任务",
-  "Subtask": "子任务",
-  "Prerequisite": "前置任务",
-  "This relation is part of a cycle of subtasks and prerequisites.": "这条关系处在子任务和前置任务的循环中。",
-  "Remove relation": "删除关系",
-  "Moved to {name}": "归入了“{name}”",
-  "Moved back to the task list": "移回了任务列表"
+  "Open in document": "\u5728\u6587\u6863\u4e2d\u6253\u5f00",
+  "Add subtask": "\u6dfb\u52a0\u5b50\u4efb\u52a1",
+  "New subtask": "\u65b0\u5efa\u5b50\u4efb\u52a1",
+  "Subtasks": "\u5b50\u4efb\u52a1",
+  "Open parent task": "\u6253\u5f00\u7236\u4efb\u52a1",
+  "Show {count} subtasks": "\u5c55\u5f00 {count} \u4e2a\u5b50\u4efb\u52a1",
+  "Hide {count} subtasks": "\u6536\u8d77 {count} \u4e2a\u5b50\u4efb\u52a1",
+  "{done} of {total} subtasks done": "\u5b50\u4efb\u52a1\u5df2\u5b8c\u6210 {done}/{total}",
+  "Priority: {priority}": "\u4f18\u5148\u7ea7\uff1a{priority}",
+  "Change status": "\u66f4\u6539\u72b6\u6001",
+  "Inline tasks follow their source order.": "\u884c\u5185\u4efb\u52a1\u6309\u539f\u6587\u4e2d\u7684\u987a\u5e8f\u6392\u5217\uff0c\u4e0d\u80fd\u8c03\u6574\u987a\u5e8f\u3002",
+  "This task has no source document.": "\u6b64\u4efb\u52a1\u6ca1\u6709\u5bf9\u5e94\u7684\u539f\u6587\u3002",
+  "Advanced fields": "\u9ad8\u7ea7",
+  "Folder/Note.md": "\u6587\u4ef6\u5939/\u7b14\u8bb0.md",
+  "Saved in {path}": "\u4fdd\u5b58\u5728 {path}",
+  "Saved to {path} under \u201c{status}\u201d.": "\u5c06\u4fdd\u5b58\u5230 {path} \u7684\u201c{status}\u201d\u6807\u9898\u4e0b\u3002",
+  "Set due date": "\u8bbe\u7f6e\u622a\u6b62\u65e5\u671f",
+  "Due in one week by default; change it if needed.": "\u9ed8\u8ba4\u4e00\u5468\u540e\u622a\u6b62\uff0c\u53ef\u4fee\u6539",
+  "Convert to task": "\u8f6c\u4e3a\u4efb\u52a1",
+  "Source:": "\u6765\u6e90\uff1a",
+  "Source text": "\u539f\u6587",
+  "Created task \u201c{title}\u201d": "\u5df2\u521b\u5efa\u4efb\u52a1\u300c{title}\u300d",
+  "The source was not pinned ({reason}). If its text changes, the task may lose its link to it.": "\u539f\u6587\u672a\u80fd\u56fa\u5b9a\uff08{reason}\uff09\u3002\u4e4b\u540e\u82e5\u4fee\u6539\u8fd9\u6bb5\u6587\u5b57\uff0c\u4efb\u52a1\u4e0e\u539f\u6587\u7684\u5173\u8054\u53ef\u80fd\u4f1a\u65ad\u5f00\u3002",
+  "Unsupported conversion field.": "\u8f6c\u4e3a\u4efb\u52a1\u65f6\u5305\u542b\u4e0d\u652f\u6301\u7684\u5b57\u6bb5\u3002",
+  "Linked documents": "\u5173\u8054\u6587\u6863",
+  "Link document": "\u5173\u8054\u6587\u6863",
+  "No linked documents yet.": "\u8fd8\u6ca1\u6709\u5173\u8054\u6587\u6863\u3002",
+  "Only tasks in member task notes can link several documents.": "\u53ea\u6709\u6210\u5458\u4efb\u52a1\u6587\u6863\u91cc\u7684\u4efb\u52a1\u53ef\u4ee5\u5173\u8054\u591a\u4e2a\u6587\u6863\u3002",
+  "A task links at most 20 documents.": "\u6bcf\u4e2a\u4efb\u52a1\u6700\u591a\u5173\u8054 20 \u4e2a\u6587\u6863\u3002",
+  "Find a note to link\u2026": "\u67e5\u627e\u8981\u5173\u8054\u7684\u7b14\u8bb0\u2026",
+  "Note search is unavailable in this Obsidian version.": "\u5f53\u524d Obsidian \u7248\u672c\u65e0\u6cd5\u641c\u7d22\u7b14\u8bb0\u3002",
+  "Link up to 20 distinct Markdown notes outside private and archive folders.": "\u6700\u591a\u5173\u8054 20 \u4e2a\u4e0d\u91cd\u590d\u7684 Markdown \u7b14\u8bb0\uff0c\u4e14\u4e0d\u80fd\u4f4d\u4e8e\u79c1\u6709\u6216\u5f52\u6863\u6587\u4ef6\u5939\u4e2d\u3002",
+  "Invalid personal task links.": "\u4e2a\u4eba\u4efb\u52a1\u7684\u5173\u8054\u6587\u6863\u65e0\u6548\u3002",
+  "No tasks match these filters. Clear the search or choose All.": "\u6ca1\u6709\u5339\u914d\u7684\u4efb\u52a1\u3002\u53ef\u6e05\u7a7a\u641c\u7d22\u6216\u9009\u62e9\u201c\u5168\u90e8\u201d\u3002",
+  "Drop here": "\u62d6\u5230\u8fd9\u91cc",
+  "No tasks: {groups}": "\u6ca1\u6709\u4efb\u52a1\uff1a{groups}",
+  "Copy link": "\u590d\u5236\u94fe\u63a5",
+  "Link copied": "\u5df2\u590d\u5236\u94fe\u63a5",
+  "Copying is unavailable here.": "\u6b64\u5904\u65e0\u6cd5\u590d\u5236\u3002",
+  "Archive": "\u5f52\u6863",
+  "Unarchive": "\u53d6\u6d88\u5f52\u6863",
+  "Switched to Manual order. Press again to move.": "\u5df2\u5207\u6362\u4e3a\u624b\u52a8\u6392\u5e8f\uff0c\u518d\u6309\u4e00\u6b21\u5373\u53ef\u79fb\u52a8\u3002",
+  "Switched to Manual order so cards can be dragged into place.": "\u5df2\u5207\u6362\u4e3a\u624b\u52a8\u6392\u5e8f\uff0c\u53ef\u62d6\u52a8\u5361\u7247\u8c03\u6574\u987a\u5e8f\u3002",
+  "Related documents": "\u5173\u8054\u6587\u6863",
+  "No related documents yet.": "\u8fd8\u6ca1\u6709\u5173\u8054\u6587\u6863\u3002",
+  "This task links one document; tasks in member task notes link several.": "\u8fd9\u9879\u4efb\u52a1\u53ea\u80fd\u5173\u8054\u4e00\u7bc7\u6587\u6863\uff1b\u6210\u5458\u4efb\u52a1\u7b14\u8bb0\u4e2d\u7684\u4efb\u52a1\u53ef\u4ee5\u5173\u8054\u591a\u7bc7\u3002",
+  "Add a label\u2026": "\u6dfb\u52a0\u6807\u7b7e\u2026",
+  "Choose a project": "\u9009\u62e9\u9879\u76ee",
+  "New project \u201c{name}\u201d": "\u65b0\u5efa\u9879\u76ee\u201c{name}\u201d",
+  "Choose parent task": "\u9009\u62e9\u7236\u4efb\u52a1",
+  "Link decision": "\u5173\u8054\u51b3\u7b56",
+  "Add prerequisites": "\u6dfb\u52a0\u524d\u7f6e\u4efb\u52a1",
+  "Inline tasks keep their original Markdown: title, completion and people change here; open the source for the rest.": "\u884c\u5185\u4efb\u52a1\u4fdd\u7559\u539f\u6587 Markdown\uff1a\u8fd9\u91cc\u53ef\u4fee\u6539\u6807\u9898\u3001\u5b8c\u6210\u72b6\u6001\u548c\u8d1f\u8d23\u4eba\uff0c\u5176\u4f59\u5185\u5bb9\u8bf7\u5728\u539f\u6587\u4e2d\u4fee\u6539\u3002",
+  "Change labels": "\u66f4\u6539\u6807\u7b7e",
+  "Change project": "\u66f4\u6539\u9879\u76ee",
+  "Change cycle": "\u66f4\u6539\u5468\u671f",
+  "Change parent task": "\u66f4\u6539\u7236\u4efb\u52a1",
+  "Change linked decision": "\u66f4\u6539\u5173\u8054\u51b3\u7b56",
+  "Change prerequisites": "\u66f4\u6539\u524d\u7f6e\u4efb\u52a1",
+  "Change permissions": "\u66f4\u6539\u7f16\u8f91\u6743\u9650",
+  "Source note \u201c{from}\u201d moved to \u201c{to}\u201d": "\u6765\u6e90\u6587\u6863\u300c{from}\u300d\u5df2\u79fb\u52a8\u5230\u300c{to}\u300d",
+  "Source deleted": "\u6765\u6e90\u5df2\u5220\u9664",
+  "{path} was deleted": "{path} \u5df2\u5220\u9664",
+  "Source note \u201c{from}\u201d was deleted": "\u6765\u6e90\u6587\u6863\u300c{from}\u300d\u5df2\u5220\u9664",
+  "Source note \u201c{from}\u201d was restored": "\u6765\u6e90\u6587\u6863\u300c{from}\u300d\u5df2\u6062\u590d",
+  "Related document \u201c{from}\u201d was deleted": "\u5173\u8054\u6587\u6863\u300c{from}\u300d\u5df2\u5220\u9664",
+  "Related document \u201c{from}\u201d was restored": "\u5173\u8054\u6587\u6863\u300c{from}\u300d\u5df2\u6062\u590d",
+  "Relations": "\u5173\u7cfb",
+  "Related tasks": "\u5173\u8054\u4efb\u52a1",
+  "New subtask title": "\u65b0\u5b50\u4efb\u52a1\u6807\u9898",
+  "Remove subtask": "\u79fb\u9664\u5b50\u4efb\u52a1",
+  "Choose subtasks": "\u9009\u62e9\u5b50\u4efb\u52a1",
+  "Remove related task": "\u79fb\u9664\u5173\u8054\u4efb\u52a1",
+  "Add related tasks": "\u6dfb\u52a0\u5173\u8054\u4efb\u52a1",
+  "Add existing tasks": "\u6dfb\u52a0\u5df2\u6709\u4efb\u52a1",
+  "Stored on the other task: remove it there.": "\u8bb0\u5f55\u5728\u53e6\u4e00\u9879\u4efb\u52a1\u4e0a\uff0c\u8bf7\u5728\u90a3\u91cc\u79fb\u9664\u3002",
+  "Update Orbit Identity to save related tasks and subtasks.": "\u8bf7\u66f4\u65b0 Orbit Identity\uff0c\u624d\u80fd\u4fdd\u5b58\u5173\u8054\u4efb\u52a1\u548c\u5b50\u4efb\u52a1\u3002",
+  "Created the task. These subtasks could not be attached: {items}": "\u4efb\u52a1\u5df2\u521b\u5efa\uff0c\u4f46\u4ee5\u4e0b\u5b50\u4efb\u52a1\u672a\u80fd\u52a0\u5165\uff1a{items}",
+  "These tasks could not become subtasks: {items}": "\u4ee5\u4e0b\u4efb\u52a1\u672a\u80fd\u6210\u4e3a\u5b50\u4efb\u52a1\uff1a{items}",
+  "Neither task can hold this relation for you: you may not edit them, or they are inline to-dos or older tasks.": "\u8fd9\u4e24\u9879\u4efb\u52a1\u90fd\u65e0\u6cd5\u7531\u4f60\u8bb0\u5f55\u8fd9\u6761\u5173\u8054\uff1a\u4f60\u65e0\u6743\u7f16\u8f91\u5b83\u4eec\uff0c\u6216\u5b83\u4eec\u662f\u884c\u5185\u5f85\u529e\u6216\u65e7\u7248\u4efb\u52a1\u3002",
+  "You may not edit \u201c{title}\u201d.": "\u4f60\u65e0\u6743\u7f16\u8f91\u201c{title}\u201d\u3002",
+  "You may not add subtasks to \u201c{title}\u201d.": "\u4f60\u65e0\u6743\u4e3a\u201c{title}\u201d\u6dfb\u52a0\u5b50\u4efb\u52a1\u3002",
+  "\u201c{title}\u201d changed since it was displayed. Review it and try again.": "\u201c{title}\u201d\u5728\u663e\u793a\u540e\u5df2\u88ab\u4fee\u6539\uff0c\u8bf7\u67e5\u770b\u540e\u91cd\u8bd5\u3002",
+  "A task cannot be related to itself.": "\u4efb\u52a1\u4e0d\u80fd\u4e0e\u81ea\u8eab\u5efa\u7acb\u5173\u7cfb\u3002",
+  "This task has unresolved conflicts. Resolve them first.": "\u8be5\u4efb\u52a1\u6709\u672a\u89e3\u51b3\u7684\u51b2\u7a81\uff0c\u8bf7\u5148\u89e3\u51b3\u3002",
+  "Only formal tasks can be related.": "\u53ea\u6709\u6b63\u5f0f\u4efb\u52a1\u53ef\u4ee5\u5efa\u7acb\u5173\u7cfb\u3002",
+  "This to-do takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.": "\u8fd9\u6761\u5f85\u529e\u7684\u7236\u4efb\u52a1\u7531\u5b83\u5728\u7b14\u8bb0\u4e2d\u7684\u5217\u8868\u7f29\u8fdb\u51b3\u5b9a\u3002\u8bf7\u5728\u7b14\u8bb0\u4e2d\u8c03\u6574\u7f29\u8fdb\uff0c\u6216\u5148\u628a\u5b83\u8f6c\u4e3a\u4efb\u52a1\u3002",
+  "This would close a cycle of subtasks and prerequisites.": "\u8fd9\u4f1a\u8ba9\u5b50\u4efb\u52a1\u548c\u524d\u7f6e\u4efb\u52a1\u5f62\u6210\u5faa\u73af\u3002",
+  "A task cannot wait for its own parent or subtask.": "\u4efb\u52a1\u4e0d\u80fd\u7b49\u5f85\u81ea\u5df1\u7684\u7236\u4efb\u52a1\u6216\u5b50\u4efb\u52a1\u3002",
+  "Whiteboard": "\u767d\u677f",
+  "Zoom out": "\u7f29\u5c0f",
+  "Zoom in": "\u653e\u5927",
+  "Fit to window": "\u9002\u5e94\u7a97\u53e3",
+  "Tidy layout": "\u6574\u7406\u5e03\u5c40",
+  "Press again to arrange every task shown": "\u518d\u6309\u4e00\u6b21\uff0c\u6574\u7406\u6240\u6709\u663e\u793a\u7684\u4efb\u52a1",
+  "The layout is not saved: update Orbit Identity to share it.": "\u5e03\u5c40\u672a\u4fdd\u5b58\uff1a\u66f4\u65b0 Orbit Identity \u540e\u624d\u80fd\u4e0e\u56e2\u961f\u5171\u4eab\u3002",
+  "Save layout": "\u4fdd\u5b58\u5e03\u5c40",
+  "Drag to another card to connect them": "\u62d6\u5230\u53e6\u4e00\u5f20\u5361\u7247\u4e0a\u4ee5\u5efa\u7acb\u5173\u7cfb",
+  "As subtask": "\u4f5c\u4e3a\u5b50\u4efb\u52a1",
+  "Finish this first": "\u5148\u5b8c\u6210\u5b83",
+  "Relate": "\u5173\u8054",
+  "Related task": "\u5173\u8054\u4efb\u52a1",
+  "Subtask": "\u5b50\u4efb\u52a1",
+  "Prerequisite": "\u524d\u7f6e\u4efb\u52a1",
+  "This relation is part of a cycle of subtasks and prerequisites.": "\u8fd9\u6761\u5173\u7cfb\u5904\u5728\u5b50\u4efb\u52a1\u548c\u524d\u7f6e\u4efb\u52a1\u7684\u5faa\u73af\u4e2d\u3002",
+  "Remove relation": "\u5220\u9664\u5173\u7cfb",
+  "Moved to {name}": "\u5f52\u5165\u4e86\u201c{name}\u201d",
+  "Moved back to the task list": "\u79fb\u56de\u4e86\u4efb\u52a1\u5217\u8868"
 };
 
 },
@@ -21178,194 +19641,194 @@ module.exports = Object.assign(
   {},
   __orbitUse("orbit-core/locales/shared/board.js"),
   {
-    "Document review is pending; task completion does not clear it.": "文档仍待审阅；完成任务不会自动清除审阅状态。",
-    "Document tasks edit frontmatter only. Review status and original prose are preserved.": "文档任务只修改属性，保留审阅状态和原文。",
-    "Only the explicit owner can change document permissions.": "只有文档中登记的所有者才能修改文档权限。",
-    "These properties apply to the whole source document. Contributors are separate from ownership; only the explicit owner can change permissions.": "这些属性作用于整篇原文。作者与所有者分开记录；只有登记的所有者才能修改权限。",
-    "Document discussion": "文档讨论",
-    "Review latest topic (keep draft)": "查看最新内容（保留草稿）",
-    "Open comment view": "打开评论视图",
-    "Resolved thread": "已解决的讨论",
-    "Resolve thread": "解决讨论",
-    "Reopen thread": "重新打开讨论",
-    "Layout": "布局",
-    "Newest first": "最新在前",
-    "Recently updated": "最近更新",
-    "Latest activity": "最近动态",
-    "More actions": "更多操作",
-    "Apply shared view": "应用共享视图",
-    "Save current view…": "保存当前视图…",
-    "{field}: {value}": "{field}：{value}",
-    "Workspace": "工作空间",
-    "Open personal board": "打开个人看板",
-    "Refresh shared tasks": "刷新共享任务",
-    "Refresh watched folders": "刷新扫描范围",
-    "Export visible items to a new Canvas snapshot": "将可见条目导出为新的白板快照",
-    "Configure watched folders": "设置扫描范围",
-    "Workspace lists": "看板标签页",
-    "Search mentions…": "搜索提及…",
-    "Search decisions…": "搜索决策…",
-    "Search discussions…": "搜索讨论…",
-    "Filter by member": "按成员筛选",
-    "Group by": "分组",
-    "Assignee": "负责人",
-    "Member": "成员",
-    "Label": "标签",
-    "Save view…": "保存视图…",
-    "Reset filters": "重置筛选",
-    "All members": "全部成员",
-    "Me": "我",
-    "All statuses": "全部状态",
-    "All priorities": "全部优先级",
-    "All labels": "全部标签",
-    "All projects": "全部项目",
-    "All cycles": "全部周期",
-    "Unnamed view": "未命名视图",
-    "Needs resolution": "待解决冲突",
-    "Outside board counts and filters. Resolve concurrent fields before moving or editing these tasks.": "这些任务的字段被同时修改而产生冲突，暂不计入看板统计和筛选。请先解决冲突，再移动或编辑。",
-    "Other assignments": "其他负责人",
-    "No matching tasks": "没有匹配的任务",
-    "Open decisions": "未结束的决策",
-    "Closed decisions": "已结束的决策",
-    "No matching decisions": "没有匹配的决策",
-    "Unresolved decision": "未命名决策",
-    "{count} unregistered": "{count} 个未登记账号",
-    "Source references, not members: {members}": "原文中提到的账号，不是成员：{members}",
-    "Create personal task": "创建个人任务",
-    "No matching mentions or requests": "没有匹配的提及或请求",
-    "Task discussion": "任务讨论",
-    "Mention discussion": "提及讨论",
-    "Decision discussion": "决策讨论",
-    "Untitled topic": "未命名主题",
-    "No discussions match this member or search.": "没有与此成员或搜索条件匹配的讨论。",
-    "Due {date}": "截止 {date}",
-    "Assign members": "分配负责人",
-    "Propose decision": "发起决策",
-    "Unavailable decision": "不可用的决策",
-    "Not set": "未设置",
-    "Task needs resolution": "任务待解决冲突",
-    "Linked decision": "关联决策",
-    "{field} · conflicting versions": "{field} · 冲突版本",
-    "Unresolved": "未解决",
-    "Resolve task conflicts": "解决任务冲突",
-    "No linked decision": "不关联决策",
-    "No parent task": "无父任务",
-    "Context and planning": "背景与计划",
-    "Markdown and LaTeX are supported.": "支持 Markdown 和 LaTeX。",
-    "Separate labels with commas.": "多个标签用逗号分隔",
-    "Relationships": "关联关系",
-    "Subtasks keep their own status and remain visible when their parent is elsewhere.": "子任务保留独立状态；父任务位于其他分组时，子任务仍然可见。",
-    "Linked note": "关联笔记",
-    "Existing vault-relative Markdown path, for example Projects/Launch.md. Opening never creates a note.": "已有 Markdown 笔记的路径（相对于仓库根目录），例如 Projects/Launch.md。打开时不会新建笔记。",
-    "Link an existing shared decision. This does not set its outcome.": "关联一项已有的决策，不会改变它的结果。",
-    "Select task dependencies. Use Ctrl/Cmd to select or clear individual items; keyboard navigation is supported.": "选择前置任务。按 Ctrl/Cmd 可选择或取消单项，也支持键盘操作。",
-    "Access and organization": "权限与组织",
-    "Local collaboration rules, not a repository access control.": "这是本地执行的协作规则，不是仓库访问控制。",
-    "Rank": "顺序值",
-    "Finite number; lower ranks appear first in Manual rank order.": "填写数字；手动排序时，数值越小越靠前。",
-    "Inline tasks keep their original Markdown. Advanced fields belong to task notes; editing never silently converts a note.": "行内任务保留原始 Markdown。其他字段只适用于任务笔记；编辑不会自动把行内任务转成任务笔记。",
-    "Choose every conflicting field explicitly": "逐项选择冲突字段要保留的值",
-    "Pick a recorded version or confirm your edited value. All versions remain in history.": "选择一个已记录的版本，或确认你编辑后的值。所有版本都会保留在历史记录中。",
-    "Choose a resolution…": "选择解决方式…",
-    "Use my edited value above": "使用我在上方编辑的值",
-    "Resolve and save": "解决冲突并保存",
-    "Cannot resolve these fields in this version: {fields}. Update the plugin; no write is allowed.": "当前版本无法处理这些字段的冲突：{fields}。请更新插件，在此之前不能保存。",
-    "Normal edits are blocked until all conflicts are explicitly resolved.": "解决全部冲突之前，不能进行其他修改。",
-    "Task unavailable. Your unsent comment is kept.": "任务不可用，未发送的评论已保留。",
-    "This task has concurrent conflicting fields. It is outside board counts and cannot be moved or edited normally.": "此任务的字段被同时修改而产生冲突，暂不计入看板统计，也不能正常移动或编辑。",
-    "Resolve conflicts": "解决冲突",
-    "View linked decision": "查看关联决策",
-    "Description has conflicting versions.": "说明存在冲突版本。",
-    "Due": "截止日期",
-    "Note": "关联笔记",
-    "Decision needs resolution": "决策待解决冲突",
-    "Enable Orbit Decisions for voters and voting controls.": "启用 Orbit Decisions 以查看投票者和投票控件。",
-    "Closes": "关闭时间",
-    "Eligible": "可参与者",
-    "All locally identified participants": "所有已在本地识别身份的参与者",
-    "Recorded outcome": "已记录结论",
-    "Not finalized": "尚未确定",
-    "Open voting controls": "前往投票",
-    "Open decision's linked task": "打开决策关联的任务",
-    "Save a shared view": "保存共享视图",
-    "View name": "视图名称",
-    "Update the selected view": "更新所选视图",
-    "Only its owner can update it. Leave unchecked to save a copy.": "只有视图所有者可以更新它。不勾选则另存为副本。",
-    "This view is not editable by you; save a new copy.": "你无法编辑此视图；请保存新副本。",
-    "Save view": "保存视图",
-    "Shared views are visible to all collaborators; names and filters are not private.": "共享视图对所有成员可见，名称和筛选条件都是公开的。",
-    "Position": "位置",
-    "Watched folders": "扫描范围",
-    "Update and enable Orbit Identity first.": "请先更新并启用 Orbit Identity。",
-    "Only these folders are scanned. Agent/collaboration/tasks is always included. Hidden, private and archive paths are always excluded. One vault-relative folder per line; no wildcards.": "只扫描这些文件夹。始终包含 Agent/collaboration/tasks，始终排除隐藏、私有和归档路径。每行填写一个仓库相对路径，不支持通配符。",
-    "Save scope and scan": "保存范围并扫描",
-    "Enable Orbit Identity and refresh your Git identity to join the workspace.": "启用 Orbit Identity 并刷新身份后，即可使用看板。",
-    "Orbit Identity v1 is unavailable. Enable or update Orbit Identity in Settings → Community plugins, then Refresh.": "Orbit Identity（API v1）不可用。请在“设置 → 第三方插件”中启用或更新 Orbit Identity，然后刷新。",
-    "Journal diagnostics block all writes. Fix the original sync/corruption issue without deleting history, then Refresh. See diagnostics below.": "协作日志有问题，已暂停所有写入。请修复导致问题的同步冲突或损坏文件（不要删除历史记录），然后刷新。详见下方诊断。",
-    "Read-only: configure a GitHub noreply Git identity for this vault, refresh it in Orbit Identity, then Refresh this board.": "只读：请为此仓库配置 GitHub noreply Git 身份，在 Orbit Identity 中刷新身份，然后刷新看板。",
-    "Orbit Identity could not read the journal. Refresh identity and retry.": "Orbit Identity 无法读取协作日志。请刷新身份后重试。",
-    "Unable to render shared records. Refresh the board and review diagnostics.": "无法显示共享记录。请刷新看板并查看诊断。",
-    "This task is no longer available.": "此任务已不可用。",
-    "Rank must be a finite number.": "顺序值必须是数字。",
-    "Use a safe vault-relative Markdown path.": "请使用仓库内安全的 Markdown 相对路径。",
-    "The conflict state changed. Review and explicitly reload the latest task; your inputs are kept.": "冲突状态已变化。你的输入已保留；请查看后载入最新任务。",
-    "This version cannot resolve all conflicting fields.": "当前版本无法处理全部冲突字段。",
-    "Choose a resolution for {field}.": "请为{field}选择解决方式。",
-    "Enable Orbit Decisions to draft a proposal.": "请启用 Orbit Decisions 以发起决策。",
-    "The linked decision is not available in this journal.": "协作日志中找不到关联的决策。",
-    "Enable Orbit Decisions to vote or manage this decision.": "请启用 Orbit Decisions 以投票或管理此决策。",
-    "Enter a view name.": "请输入视图名称。",
-    "Choose a view to update first.": "请先选择需要更新的视图。",
-    "This view is unavailable, conflicted or belongs to another member. Save a copy instead.": "此视图不可用、有冲突或属于其他成员。请另存为副本。",
-    "Use Tasks or Mentions & requests for Canvas export; open decisions through their Markdown references.": "请在“任务”或“提及”中导出白板；决策请通过它的 Markdown 引用打开。",
-    "Other assignments is a display group, not a member. Choose a member or Unassigned.": "“其他负责人”是显示分组，不是成员。请选择成员或“未分配”。",
-    "The task is missing or has unresolved conflicts. Refresh and resolve it before moving.": "任务不存在或有未解决的冲突。请刷新并解决后再移动。",
-    "The task changed columns. Reordering will not change its status or assignee.": "任务已变更分组。排序不会改变其状态或负责人。",
-    "Enable Orbit Identity v1 in Settings → Community plugins, then retry.": "请在“设置 → 第三方插件”中启用 Orbit Identity（API v1）后重试。",
-    "Orbit Identity reloaded during this action. Retry with the current provider.": "操作期间 Orbit Identity 重新加载了，请重试。",
-    "Configure your vault's GitHub noreply Git identity and refresh it in Orbit Identity first.": "请先为此仓库配置 GitHub noreply Git 身份，并在 Orbit Identity 中刷新身份。",
-    "Journal errors block writes. Repair the original sync/corruption issue and refresh first.": "协作日志有错误，暂时不能写入。请先修复导致问题的同步冲突或损坏文件，然后刷新。",
-    "Choose a canonical lowercase GitHub member login.": "请使用成员的小写 GitHub 用户名。",
-    "This source changed. Refresh and review it before creating a personal task.": "原文已变化。请刷新并查看后再创建个人任务。",
-    "Task not found in the current shared journal. Refresh and review the source.": "当前协作日志中找不到此任务。请刷新并检查原文。",
-    "Discussion ({count})": "讨论（{count}）",
-    "Cancel reply": "取消回复",
-    "This topic is unavailable, conflicted or read-only. Your draft is kept.": "此主题不可用、有冲突或为只读。草稿已保留。",
-    "Identity or view changed. Your draft is kept; retry after review.": "身份或视图已变化。草稿已保留；请检查后重试。",
-    "Could not save the comment. Your draft is kept. Review the topic and diagnostics before retrying.": "无法保存评论；草稿已保留。请检查主题和诊断后重试。",
-    "Enter a comment first.": "请先输入评论。",
-    "The reply target is unavailable or conflicted. Your draft is kept.": "要回复的评论不可用或有冲突；草稿已保留。",
-    "Edit your comment": "编辑自己的评论",
-    "Delete your comment": "删除自己的评论",
-    "Review every version, then explicitly resolve with your text. History is retained.": "请查看每个版本，再用你的文字解决冲突。历史记录会保留。",
-    "Resolve all comment conflicts with my text": "用我的文字解决所有评论冲突",
-    "Save comment": "保存评论",
-    "Only the comment owner can edit it.": "只有评论作者可以编辑这条评论。",
-    "Comment changed. Keep your draft and reopen editing to review the latest version.": "评论已有新版本。草稿已保留，请重新打开编辑查看最新版本。",
-    "Confirm every comment conflict before saving.": "保存前请确认所有评论冲突。",
-    "Enter comment text.": "请输入评论内容。",
-    "Comment deleted. Replies and history are retained.": "评论已删除，回复和历史记录仍保留。",
-    "Comment has conflicting versions.": "评论存在冲突版本。",
-    "Replying to {member}": "正在回复 {member}",
-    "Unavailable comment": "不可用的评论",
-    "Invalid discussion context.": "讨论上下文无效。",
-    "Source document properties": "文档属性",
-    "Update document properties": "更新文档属性",
-    "Orbit mentions & requests": "Orbit 提及与请求",
-    "Orbit tasks": "Orbit 任务",
-    "Enable Orbit Identity to connect these notes to the board.": "请启用 Orbit Identity，将这些笔记连接到看板。",
-    "Open task note": "打开任务笔记",
-    "Showing 500 task notes. Narrow this Base's filters to show the remaining results.": "仅显示前 500 篇任务笔记。请缩小此 Base 的筛选条件以查看其余结果。",
-    "No indexed task notes in this Base. Refresh the watched folders, or create a task from Orbit Board.": "此 Base 中没有已索引的任务笔记。请刷新扫描范围，或在看板中创建任务。",
-    "Save as team default": "设为团队默认",
-    "Saved as the team's default view.": "已设为团队默认视图。",
-    "Only a maintainer can change the team's default view.": "只有维护者可以修改团队默认视图。",
-    "These filters stay on this device and are not saved in the shared view: {fields}.": "这些筛选只保留在本机，不保存到共享视图：{fields}。",
-    "Related to me: tasks assigned to you, and tasks you created while they wait for you (in review, or assigned to nobody).": "与我相关：分给你的任务，以及你创建的、正等你处理的任务（待验收，或还没有负责人）。",
-    "Related to me: mentions that name you in their own lines; with Include @all also mentions of everyone.": "与我相关：本身点名你的提及；打开“含 @all”后也包括提到所有人的提及。",
-    "Related to me: pages waiting for you to review them or to revise them.": "与我相关：等你审阅或等你修改的页面。",
-    "Related to me: your drafts, votes you may still answer, votes waiting for you, and closed votes you took part in.": "与我相关：你的草稿、你还能投票的进行中投票、等你处理的投票，以及你参与过的已结束投票。",
-    "Related to me: discussions you commented in, where another member mentioned you, or about an item you own or are assigned to.": "与我相关：你评论过的讨论、其他成员在评论中提到你的讨论，以及你负责或被分配的条目的讨论。"
+    "Document review is pending; task completion does not clear it.": "\u6587\u6863\u4ecd\u5f85\u5ba1\u9605\uff1b\u5b8c\u6210\u4efb\u52a1\u4e0d\u4f1a\u81ea\u52a8\u6e05\u9664\u5ba1\u9605\u72b6\u6001\u3002",
+    "Document tasks edit frontmatter only. Review status and original prose are preserved.": "\u6587\u6863\u4efb\u52a1\u53ea\u4fee\u6539\u5c5e\u6027\uff0c\u4fdd\u7559\u5ba1\u9605\u72b6\u6001\u548c\u539f\u6587\u3002",
+    "Only the explicit owner can change document permissions.": "\u53ea\u6709\u6587\u6863\u4e2d\u767b\u8bb0\u7684\u6240\u6709\u8005\u624d\u80fd\u4fee\u6539\u6587\u6863\u6743\u9650\u3002",
+    "These properties apply to the whole source document. Contributors are separate from ownership; only the explicit owner can change permissions.": "\u8fd9\u4e9b\u5c5e\u6027\u4f5c\u7528\u4e8e\u6574\u7bc7\u539f\u6587\u3002\u4f5c\u8005\u4e0e\u6240\u6709\u8005\u5206\u5f00\u8bb0\u5f55\uff1b\u53ea\u6709\u767b\u8bb0\u7684\u6240\u6709\u8005\u624d\u80fd\u4fee\u6539\u6743\u9650\u3002",
+    "Document discussion": "\u6587\u6863\u8ba8\u8bba",
+    "Review latest topic (keep draft)": "\u67e5\u770b\u6700\u65b0\u5185\u5bb9\uff08\u4fdd\u7559\u8349\u7a3f\uff09",
+    "Open comment view": "\u6253\u5f00\u8bc4\u8bba\u89c6\u56fe",
+    "Resolved thread": "\u5df2\u89e3\u51b3\u7684\u8ba8\u8bba",
+    "Resolve thread": "\u89e3\u51b3\u8ba8\u8bba",
+    "Reopen thread": "\u91cd\u65b0\u6253\u5f00\u8ba8\u8bba",
+    "Layout": "\u5e03\u5c40",
+    "Newest first": "\u6700\u65b0\u5728\u524d",
+    "Recently updated": "\u6700\u8fd1\u66f4\u65b0",
+    "Latest activity": "\u6700\u8fd1\u52a8\u6001",
+    "More actions": "\u66f4\u591a\u64cd\u4f5c",
+    "Apply shared view": "\u5e94\u7528\u5171\u4eab\u89c6\u56fe",
+    "Save current view\u2026": "\u4fdd\u5b58\u5f53\u524d\u89c6\u56fe\u2026",
+    "{field}: {value}": "{field}\uff1a{value}",
+    "Workspace": "\u5de5\u4f5c\u7a7a\u95f4",
+    "Open personal board": "\u6253\u5f00\u4e2a\u4eba\u770b\u677f",
+    "Refresh shared tasks": "\u5237\u65b0\u5171\u4eab\u4efb\u52a1",
+    "Refresh watched folders": "\u5237\u65b0\u626b\u63cf\u8303\u56f4",
+    "Export visible items to a new Canvas snapshot": "\u5c06\u53ef\u89c1\u6761\u76ee\u5bfc\u51fa\u4e3a\u65b0\u7684\u767d\u677f\u5feb\u7167",
+    "Configure watched folders": "\u8bbe\u7f6e\u626b\u63cf\u8303\u56f4",
+    "Workspace lists": "\u770b\u677f\u6807\u7b7e\u9875",
+    "Search mentions\u2026": "\u641c\u7d22\u63d0\u53ca\u2026",
+    "Search decisions\u2026": "\u641c\u7d22\u51b3\u7b56\u2026",
+    "Search discussions\u2026": "\u641c\u7d22\u8ba8\u8bba\u2026",
+    "Filter by member": "\u6309\u6210\u5458\u7b5b\u9009",
+    "Group by": "\u5206\u7ec4",
+    "Assignee": "\u8d1f\u8d23\u4eba",
+    "Member": "\u6210\u5458",
+    "Label": "\u6807\u7b7e",
+    "Save view\u2026": "\u4fdd\u5b58\u89c6\u56fe\u2026",
+    "Reset filters": "\u91cd\u7f6e\u7b5b\u9009",
+    "All members": "\u5168\u90e8\u6210\u5458",
+    "Me": "\u6211",
+    "All statuses": "\u5168\u90e8\u72b6\u6001",
+    "All priorities": "\u5168\u90e8\u4f18\u5148\u7ea7",
+    "All labels": "\u5168\u90e8\u6807\u7b7e",
+    "All projects": "\u5168\u90e8\u9879\u76ee",
+    "All cycles": "\u5168\u90e8\u5468\u671f",
+    "Unnamed view": "\u672a\u547d\u540d\u89c6\u56fe",
+    "Needs resolution": "\u5f85\u89e3\u51b3\u51b2\u7a81",
+    "Outside board counts and filters. Resolve concurrent fields before moving or editing these tasks.": "\u8fd9\u4e9b\u4efb\u52a1\u7684\u5b57\u6bb5\u88ab\u540c\u65f6\u4fee\u6539\u800c\u4ea7\u751f\u51b2\u7a81\uff0c\u6682\u4e0d\u8ba1\u5165\u770b\u677f\u7edf\u8ba1\u548c\u7b5b\u9009\u3002\u8bf7\u5148\u89e3\u51b3\u51b2\u7a81\uff0c\u518d\u79fb\u52a8\u6216\u7f16\u8f91\u3002",
+    "Other assignments": "\u5176\u4ed6\u8d1f\u8d23\u4eba",
+    "No matching tasks": "\u6ca1\u6709\u5339\u914d\u7684\u4efb\u52a1",
+    "Open decisions": "\u672a\u7ed3\u675f\u7684\u51b3\u7b56",
+    "Closed decisions": "\u5df2\u7ed3\u675f\u7684\u51b3\u7b56",
+    "No matching decisions": "\u6ca1\u6709\u5339\u914d\u7684\u51b3\u7b56",
+    "Unresolved decision": "\u672a\u547d\u540d\u51b3\u7b56",
+    "{count} unregistered": "{count} \u4e2a\u672a\u767b\u8bb0\u8d26\u53f7",
+    "Source references, not members: {members}": "\u539f\u6587\u4e2d\u63d0\u5230\u7684\u8d26\u53f7\uff0c\u4e0d\u662f\u6210\u5458\uff1a{members}",
+    "Create personal task": "\u521b\u5efa\u4e2a\u4eba\u4efb\u52a1",
+    "No matching mentions or requests": "\u6ca1\u6709\u5339\u914d\u7684\u63d0\u53ca\u6216\u8bf7\u6c42",
+    "Task discussion": "\u4efb\u52a1\u8ba8\u8bba",
+    "Mention discussion": "\u63d0\u53ca\u8ba8\u8bba",
+    "Decision discussion": "\u51b3\u7b56\u8ba8\u8bba",
+    "Untitled topic": "\u672a\u547d\u540d\u4e3b\u9898",
+    "No discussions match this member or search.": "\u6ca1\u6709\u4e0e\u6b64\u6210\u5458\u6216\u641c\u7d22\u6761\u4ef6\u5339\u914d\u7684\u8ba8\u8bba\u3002",
+    "Due {date}": "\u622a\u6b62 {date}",
+    "Assign members": "\u5206\u914d\u8d1f\u8d23\u4eba",
+    "Propose decision": "\u53d1\u8d77\u51b3\u7b56",
+    "Unavailable decision": "\u4e0d\u53ef\u7528\u7684\u51b3\u7b56",
+    "Not set": "\u672a\u8bbe\u7f6e",
+    "Task needs resolution": "\u4efb\u52a1\u5f85\u89e3\u51b3\u51b2\u7a81",
+    "Linked decision": "\u5173\u8054\u51b3\u7b56",
+    "{field} \u00b7 conflicting versions": "{field} \u00b7 \u51b2\u7a81\u7248\u672c",
+    "Unresolved": "\u672a\u89e3\u51b3",
+    "Resolve task conflicts": "\u89e3\u51b3\u4efb\u52a1\u51b2\u7a81",
+    "No linked decision": "\u4e0d\u5173\u8054\u51b3\u7b56",
+    "No parent task": "\u65e0\u7236\u4efb\u52a1",
+    "Context and planning": "\u80cc\u666f\u4e0e\u8ba1\u5212",
+    "Markdown and LaTeX are supported.": "\u652f\u6301 Markdown \u548c LaTeX\u3002",
+    "Separate labels with commas.": "\u591a\u4e2a\u6807\u7b7e\u7528\u9017\u53f7\u5206\u9694",
+    "Relationships": "\u5173\u8054\u5173\u7cfb",
+    "Subtasks keep their own status and remain visible when their parent is elsewhere.": "\u5b50\u4efb\u52a1\u4fdd\u7559\u72ec\u7acb\u72b6\u6001\uff1b\u7236\u4efb\u52a1\u4f4d\u4e8e\u5176\u4ed6\u5206\u7ec4\u65f6\uff0c\u5b50\u4efb\u52a1\u4ecd\u7136\u53ef\u89c1\u3002",
+    "Linked note": "\u5173\u8054\u7b14\u8bb0",
+    "Existing vault-relative Markdown path, for example Projects/Launch.md. Opening never creates a note.": "\u5df2\u6709 Markdown \u7b14\u8bb0\u7684\u8def\u5f84\uff08\u76f8\u5bf9\u4e8e\u4ed3\u5e93\u6839\u76ee\u5f55\uff09\uff0c\u4f8b\u5982 Projects/Launch.md\u3002\u6253\u5f00\u65f6\u4e0d\u4f1a\u65b0\u5efa\u7b14\u8bb0\u3002",
+    "Link an existing shared decision. This does not set its outcome.": "\u5173\u8054\u4e00\u9879\u5df2\u6709\u7684\u51b3\u7b56\uff0c\u4e0d\u4f1a\u6539\u53d8\u5b83\u7684\u7ed3\u679c\u3002",
+    "Select task dependencies. Use Ctrl/Cmd to select or clear individual items; keyboard navigation is supported.": "\u9009\u62e9\u524d\u7f6e\u4efb\u52a1\u3002\u6309 Ctrl/Cmd \u53ef\u9009\u62e9\u6216\u53d6\u6d88\u5355\u9879\uff0c\u4e5f\u652f\u6301\u952e\u76d8\u64cd\u4f5c\u3002",
+    "Access and organization": "\u6743\u9650\u4e0e\u7ec4\u7ec7",
+    "Local collaboration rules, not a repository access control.": "\u8fd9\u662f\u672c\u5730\u6267\u884c\u7684\u534f\u4f5c\u89c4\u5219\uff0c\u4e0d\u662f\u4ed3\u5e93\u8bbf\u95ee\u63a7\u5236\u3002",
+    "Rank": "\u987a\u5e8f\u503c",
+    "Finite number; lower ranks appear first in Manual rank order.": "\u586b\u5199\u6570\u5b57\uff1b\u624b\u52a8\u6392\u5e8f\u65f6\uff0c\u6570\u503c\u8d8a\u5c0f\u8d8a\u9760\u524d\u3002",
+    "Inline tasks keep their original Markdown. Advanced fields belong to task notes; editing never silently converts a note.": "\u884c\u5185\u4efb\u52a1\u4fdd\u7559\u539f\u59cb Markdown\u3002\u5176\u4ed6\u5b57\u6bb5\u53ea\u9002\u7528\u4e8e\u4efb\u52a1\u7b14\u8bb0\uff1b\u7f16\u8f91\u4e0d\u4f1a\u81ea\u52a8\u628a\u884c\u5185\u4efb\u52a1\u8f6c\u6210\u4efb\u52a1\u7b14\u8bb0\u3002",
+    "Choose every conflicting field explicitly": "\u9010\u9879\u9009\u62e9\u51b2\u7a81\u5b57\u6bb5\u8981\u4fdd\u7559\u7684\u503c",
+    "Pick a recorded version or confirm your edited value. All versions remain in history.": "\u9009\u62e9\u4e00\u4e2a\u5df2\u8bb0\u5f55\u7684\u7248\u672c\uff0c\u6216\u786e\u8ba4\u4f60\u7f16\u8f91\u540e\u7684\u503c\u3002\u6240\u6709\u7248\u672c\u90fd\u4f1a\u4fdd\u7559\u5728\u5386\u53f2\u8bb0\u5f55\u4e2d\u3002",
+    "Choose a resolution\u2026": "\u9009\u62e9\u89e3\u51b3\u65b9\u5f0f\u2026",
+    "Use my edited value above": "\u4f7f\u7528\u6211\u5728\u4e0a\u65b9\u7f16\u8f91\u7684\u503c",
+    "Resolve and save": "\u89e3\u51b3\u51b2\u7a81\u5e76\u4fdd\u5b58",
+    "Cannot resolve these fields in this version: {fields}. Update the plugin; no write is allowed.": "\u5f53\u524d\u7248\u672c\u65e0\u6cd5\u5904\u7406\u8fd9\u4e9b\u5b57\u6bb5\u7684\u51b2\u7a81\uff1a{fields}\u3002\u8bf7\u66f4\u65b0\u63d2\u4ef6\uff0c\u5728\u6b64\u4e4b\u524d\u4e0d\u80fd\u4fdd\u5b58\u3002",
+    "Normal edits are blocked until all conflicts are explicitly resolved.": "\u89e3\u51b3\u5168\u90e8\u51b2\u7a81\u4e4b\u524d\uff0c\u4e0d\u80fd\u8fdb\u884c\u5176\u4ed6\u4fee\u6539\u3002",
+    "Task unavailable. Your unsent comment is kept.": "\u4efb\u52a1\u4e0d\u53ef\u7528\uff0c\u672a\u53d1\u9001\u7684\u8bc4\u8bba\u5df2\u4fdd\u7559\u3002",
+    "This task has concurrent conflicting fields. It is outside board counts and cannot be moved or edited normally.": "\u6b64\u4efb\u52a1\u7684\u5b57\u6bb5\u88ab\u540c\u65f6\u4fee\u6539\u800c\u4ea7\u751f\u51b2\u7a81\uff0c\u6682\u4e0d\u8ba1\u5165\u770b\u677f\u7edf\u8ba1\uff0c\u4e5f\u4e0d\u80fd\u6b63\u5e38\u79fb\u52a8\u6216\u7f16\u8f91\u3002",
+    "Resolve conflicts": "\u89e3\u51b3\u51b2\u7a81",
+    "View linked decision": "\u67e5\u770b\u5173\u8054\u51b3\u7b56",
+    "Description has conflicting versions.": "\u8bf4\u660e\u5b58\u5728\u51b2\u7a81\u7248\u672c\u3002",
+    "Due": "\u622a\u6b62\u65e5\u671f",
+    "Note": "\u5173\u8054\u7b14\u8bb0",
+    "Decision needs resolution": "\u51b3\u7b56\u5f85\u89e3\u51b3\u51b2\u7a81",
+    "Enable Orbit Decisions for voters and voting controls.": "\u542f\u7528 Orbit Decisions \u4ee5\u67e5\u770b\u6295\u7968\u8005\u548c\u6295\u7968\u63a7\u4ef6\u3002",
+    "Closes": "\u5173\u95ed\u65f6\u95f4",
+    "Eligible": "\u53ef\u53c2\u4e0e\u8005",
+    "All locally identified participants": "\u6240\u6709\u5df2\u5728\u672c\u5730\u8bc6\u522b\u8eab\u4efd\u7684\u53c2\u4e0e\u8005",
+    "Recorded outcome": "\u5df2\u8bb0\u5f55\u7ed3\u8bba",
+    "Not finalized": "\u5c1a\u672a\u786e\u5b9a",
+    "Open voting controls": "\u524d\u5f80\u6295\u7968",
+    "Open decision's linked task": "\u6253\u5f00\u51b3\u7b56\u5173\u8054\u7684\u4efb\u52a1",
+    "Save a shared view": "\u4fdd\u5b58\u5171\u4eab\u89c6\u56fe",
+    "View name": "\u89c6\u56fe\u540d\u79f0",
+    "Update the selected view": "\u66f4\u65b0\u6240\u9009\u89c6\u56fe",
+    "Only its owner can update it. Leave unchecked to save a copy.": "\u53ea\u6709\u89c6\u56fe\u6240\u6709\u8005\u53ef\u4ee5\u66f4\u65b0\u5b83\u3002\u4e0d\u52fe\u9009\u5219\u53e6\u5b58\u4e3a\u526f\u672c\u3002",
+    "This view is not editable by you; save a new copy.": "\u4f60\u65e0\u6cd5\u7f16\u8f91\u6b64\u89c6\u56fe\uff1b\u8bf7\u4fdd\u5b58\u65b0\u526f\u672c\u3002",
+    "Save view": "\u4fdd\u5b58\u89c6\u56fe",
+    "Shared views are visible to all collaborators; names and filters are not private.": "\u5171\u4eab\u89c6\u56fe\u5bf9\u6240\u6709\u6210\u5458\u53ef\u89c1\uff0c\u540d\u79f0\u548c\u7b5b\u9009\u6761\u4ef6\u90fd\u662f\u516c\u5f00\u7684\u3002",
+    "Position": "\u4f4d\u7f6e",
+    "Watched folders": "\u626b\u63cf\u8303\u56f4",
+    "Update and enable Orbit Identity first.": "\u8bf7\u5148\u66f4\u65b0\u5e76\u542f\u7528 Orbit Identity\u3002",
+    "Only these folders are scanned. Agent/collaboration/tasks is always included. Hidden, private and archive paths are always excluded. One vault-relative folder per line; no wildcards.": "\u53ea\u626b\u63cf\u8fd9\u4e9b\u6587\u4ef6\u5939\u3002\u59cb\u7ec8\u5305\u542b Agent/collaboration/tasks\uff0c\u59cb\u7ec8\u6392\u9664\u9690\u85cf\u3001\u79c1\u6709\u548c\u5f52\u6863\u8def\u5f84\u3002\u6bcf\u884c\u586b\u5199\u4e00\u4e2a\u4ed3\u5e93\u76f8\u5bf9\u8def\u5f84\uff0c\u4e0d\u652f\u6301\u901a\u914d\u7b26\u3002",
+    "Save scope and scan": "\u4fdd\u5b58\u8303\u56f4\u5e76\u626b\u63cf",
+    "Enable Orbit Identity and refresh your Git identity to join the workspace.": "\u542f\u7528 Orbit Identity \u5e76\u5237\u65b0\u8eab\u4efd\u540e\uff0c\u5373\u53ef\u4f7f\u7528\u770b\u677f\u3002",
+    "Orbit Identity v1 is unavailable. Enable or update Orbit Identity in Settings \u2192 Community plugins, then Refresh.": "Orbit Identity\uff08API v1\uff09\u4e0d\u53ef\u7528\u3002\u8bf7\u5728\u201c\u8bbe\u7f6e \u2192 \u7b2c\u4e09\u65b9\u63d2\u4ef6\u201d\u4e2d\u542f\u7528\u6216\u66f4\u65b0 Orbit Identity\uff0c\u7136\u540e\u5237\u65b0\u3002",
+    "Journal diagnostics block all writes. Fix the original sync/corruption issue without deleting history, then Refresh. See diagnostics below.": "\u534f\u4f5c\u65e5\u5fd7\u6709\u95ee\u9898\uff0c\u5df2\u6682\u505c\u6240\u6709\u5199\u5165\u3002\u8bf7\u4fee\u590d\u5bfc\u81f4\u95ee\u9898\u7684\u540c\u6b65\u51b2\u7a81\u6216\u635f\u574f\u6587\u4ef6\uff08\u4e0d\u8981\u5220\u9664\u5386\u53f2\u8bb0\u5f55\uff09\uff0c\u7136\u540e\u5237\u65b0\u3002\u8be6\u89c1\u4e0b\u65b9\u8bca\u65ad\u3002",
+    "Read-only: configure a GitHub noreply Git identity for this vault, refresh it in Orbit Identity, then Refresh this board.": "\u53ea\u8bfb\uff1a\u8bf7\u4e3a\u6b64\u4ed3\u5e93\u914d\u7f6e GitHub noreply Git \u8eab\u4efd\uff0c\u5728 Orbit Identity \u4e2d\u5237\u65b0\u8eab\u4efd\uff0c\u7136\u540e\u5237\u65b0\u770b\u677f\u3002",
+    "Orbit Identity could not read the journal. Refresh identity and retry.": "Orbit Identity \u65e0\u6cd5\u8bfb\u53d6\u534f\u4f5c\u65e5\u5fd7\u3002\u8bf7\u5237\u65b0\u8eab\u4efd\u540e\u91cd\u8bd5\u3002",
+    "Unable to render shared records. Refresh the board and review diagnostics.": "\u65e0\u6cd5\u663e\u793a\u5171\u4eab\u8bb0\u5f55\u3002\u8bf7\u5237\u65b0\u770b\u677f\u5e76\u67e5\u770b\u8bca\u65ad\u3002",
+    "This task is no longer available.": "\u6b64\u4efb\u52a1\u5df2\u4e0d\u53ef\u7528\u3002",
+    "Rank must be a finite number.": "\u987a\u5e8f\u503c\u5fc5\u987b\u662f\u6570\u5b57\u3002",
+    "Use a safe vault-relative Markdown path.": "\u8bf7\u4f7f\u7528\u4ed3\u5e93\u5185\u5b89\u5168\u7684 Markdown \u76f8\u5bf9\u8def\u5f84\u3002",
+    "The conflict state changed. Review and explicitly reload the latest task; your inputs are kept.": "\u51b2\u7a81\u72b6\u6001\u5df2\u53d8\u5316\u3002\u4f60\u7684\u8f93\u5165\u5df2\u4fdd\u7559\uff1b\u8bf7\u67e5\u770b\u540e\u8f7d\u5165\u6700\u65b0\u4efb\u52a1\u3002",
+    "This version cannot resolve all conflicting fields.": "\u5f53\u524d\u7248\u672c\u65e0\u6cd5\u5904\u7406\u5168\u90e8\u51b2\u7a81\u5b57\u6bb5\u3002",
+    "Choose a resolution for {field}.": "\u8bf7\u4e3a{field}\u9009\u62e9\u89e3\u51b3\u65b9\u5f0f\u3002",
+    "Enable Orbit Decisions to draft a proposal.": "\u8bf7\u542f\u7528 Orbit Decisions \u4ee5\u53d1\u8d77\u51b3\u7b56\u3002",
+    "The linked decision is not available in this journal.": "\u534f\u4f5c\u65e5\u5fd7\u4e2d\u627e\u4e0d\u5230\u5173\u8054\u7684\u51b3\u7b56\u3002",
+    "Enable Orbit Decisions to vote or manage this decision.": "\u8bf7\u542f\u7528 Orbit Decisions \u4ee5\u6295\u7968\u6216\u7ba1\u7406\u6b64\u51b3\u7b56\u3002",
+    "Enter a view name.": "\u8bf7\u8f93\u5165\u89c6\u56fe\u540d\u79f0\u3002",
+    "Choose a view to update first.": "\u8bf7\u5148\u9009\u62e9\u9700\u8981\u66f4\u65b0\u7684\u89c6\u56fe\u3002",
+    "This view is unavailable, conflicted or belongs to another member. Save a copy instead.": "\u6b64\u89c6\u56fe\u4e0d\u53ef\u7528\u3001\u6709\u51b2\u7a81\u6216\u5c5e\u4e8e\u5176\u4ed6\u6210\u5458\u3002\u8bf7\u53e6\u5b58\u4e3a\u526f\u672c\u3002",
+    "Use Tasks or Mentions & requests for Canvas export; open decisions through their Markdown references.": "\u8bf7\u5728\u201c\u4efb\u52a1\u201d\u6216\u201c\u63d0\u53ca\u201d\u4e2d\u5bfc\u51fa\u767d\u677f\uff1b\u51b3\u7b56\u8bf7\u901a\u8fc7\u5b83\u7684 Markdown \u5f15\u7528\u6253\u5f00\u3002",
+    "Other assignments is a display group, not a member. Choose a member or Unassigned.": "\u201c\u5176\u4ed6\u8d1f\u8d23\u4eba\u201d\u662f\u663e\u793a\u5206\u7ec4\uff0c\u4e0d\u662f\u6210\u5458\u3002\u8bf7\u9009\u62e9\u6210\u5458\u6216\u201c\u672a\u5206\u914d\u201d\u3002",
+    "The task is missing or has unresolved conflicts. Refresh and resolve it before moving.": "\u4efb\u52a1\u4e0d\u5b58\u5728\u6216\u6709\u672a\u89e3\u51b3\u7684\u51b2\u7a81\u3002\u8bf7\u5237\u65b0\u5e76\u89e3\u51b3\u540e\u518d\u79fb\u52a8\u3002",
+    "The task changed columns. Reordering will not change its status or assignee.": "\u4efb\u52a1\u5df2\u53d8\u66f4\u5206\u7ec4\u3002\u6392\u5e8f\u4e0d\u4f1a\u6539\u53d8\u5176\u72b6\u6001\u6216\u8d1f\u8d23\u4eba\u3002",
+    "Enable Orbit Identity v1 in Settings \u2192 Community plugins, then retry.": "\u8bf7\u5728\u201c\u8bbe\u7f6e \u2192 \u7b2c\u4e09\u65b9\u63d2\u4ef6\u201d\u4e2d\u542f\u7528 Orbit Identity\uff08API v1\uff09\u540e\u91cd\u8bd5\u3002",
+    "Orbit Identity reloaded during this action. Retry with the current provider.": "\u64cd\u4f5c\u671f\u95f4 Orbit Identity \u91cd\u65b0\u52a0\u8f7d\u4e86\uff0c\u8bf7\u91cd\u8bd5\u3002",
+    "Configure your vault's GitHub noreply Git identity and refresh it in Orbit Identity first.": "\u8bf7\u5148\u4e3a\u6b64\u4ed3\u5e93\u914d\u7f6e GitHub noreply Git \u8eab\u4efd\uff0c\u5e76\u5728 Orbit Identity \u4e2d\u5237\u65b0\u8eab\u4efd\u3002",
+    "Journal errors block writes. Repair the original sync/corruption issue and refresh first.": "\u534f\u4f5c\u65e5\u5fd7\u6709\u9519\u8bef\uff0c\u6682\u65f6\u4e0d\u80fd\u5199\u5165\u3002\u8bf7\u5148\u4fee\u590d\u5bfc\u81f4\u95ee\u9898\u7684\u540c\u6b65\u51b2\u7a81\u6216\u635f\u574f\u6587\u4ef6\uff0c\u7136\u540e\u5237\u65b0\u3002",
+    "Choose a canonical lowercase GitHub member login.": "\u8bf7\u4f7f\u7528\u6210\u5458\u7684\u5c0f\u5199 GitHub \u7528\u6237\u540d\u3002",
+    "This source changed. Refresh and review it before creating a personal task.": "\u539f\u6587\u5df2\u53d8\u5316\u3002\u8bf7\u5237\u65b0\u5e76\u67e5\u770b\u540e\u518d\u521b\u5efa\u4e2a\u4eba\u4efb\u52a1\u3002",
+    "Task not found in the current shared journal. Refresh and review the source.": "\u5f53\u524d\u534f\u4f5c\u65e5\u5fd7\u4e2d\u627e\u4e0d\u5230\u6b64\u4efb\u52a1\u3002\u8bf7\u5237\u65b0\u5e76\u68c0\u67e5\u539f\u6587\u3002",
+    "Discussion ({count})": "\u8ba8\u8bba\uff08{count}\uff09",
+    "Cancel reply": "\u53d6\u6d88\u56de\u590d",
+    "This topic is unavailable, conflicted or read-only. Your draft is kept.": "\u6b64\u4e3b\u9898\u4e0d\u53ef\u7528\u3001\u6709\u51b2\u7a81\u6216\u4e3a\u53ea\u8bfb\u3002\u8349\u7a3f\u5df2\u4fdd\u7559\u3002",
+    "Identity or view changed. Your draft is kept; retry after review.": "\u8eab\u4efd\u6216\u89c6\u56fe\u5df2\u53d8\u5316\u3002\u8349\u7a3f\u5df2\u4fdd\u7559\uff1b\u8bf7\u68c0\u67e5\u540e\u91cd\u8bd5\u3002",
+    "Could not save the comment. Your draft is kept. Review the topic and diagnostics before retrying.": "\u65e0\u6cd5\u4fdd\u5b58\u8bc4\u8bba\uff1b\u8349\u7a3f\u5df2\u4fdd\u7559\u3002\u8bf7\u68c0\u67e5\u4e3b\u9898\u548c\u8bca\u65ad\u540e\u91cd\u8bd5\u3002",
+    "Enter a comment first.": "\u8bf7\u5148\u8f93\u5165\u8bc4\u8bba\u3002",
+    "The reply target is unavailable or conflicted. Your draft is kept.": "\u8981\u56de\u590d\u7684\u8bc4\u8bba\u4e0d\u53ef\u7528\u6216\u6709\u51b2\u7a81\uff1b\u8349\u7a3f\u5df2\u4fdd\u7559\u3002",
+    "Edit your comment": "\u7f16\u8f91\u81ea\u5df1\u7684\u8bc4\u8bba",
+    "Delete your comment": "\u5220\u9664\u81ea\u5df1\u7684\u8bc4\u8bba",
+    "Review every version, then explicitly resolve with your text. History is retained.": "\u8bf7\u67e5\u770b\u6bcf\u4e2a\u7248\u672c\uff0c\u518d\u7528\u4f60\u7684\u6587\u5b57\u89e3\u51b3\u51b2\u7a81\u3002\u5386\u53f2\u8bb0\u5f55\u4f1a\u4fdd\u7559\u3002",
+    "Resolve all comment conflicts with my text": "\u7528\u6211\u7684\u6587\u5b57\u89e3\u51b3\u6240\u6709\u8bc4\u8bba\u51b2\u7a81",
+    "Save comment": "\u4fdd\u5b58\u8bc4\u8bba",
+    "Only the comment owner can edit it.": "\u53ea\u6709\u8bc4\u8bba\u4f5c\u8005\u53ef\u4ee5\u7f16\u8f91\u8fd9\u6761\u8bc4\u8bba\u3002",
+    "Comment changed. Keep your draft and reopen editing to review the latest version.": "\u8bc4\u8bba\u5df2\u6709\u65b0\u7248\u672c\u3002\u8349\u7a3f\u5df2\u4fdd\u7559\uff0c\u8bf7\u91cd\u65b0\u6253\u5f00\u7f16\u8f91\u67e5\u770b\u6700\u65b0\u7248\u672c\u3002",
+    "Confirm every comment conflict before saving.": "\u4fdd\u5b58\u524d\u8bf7\u786e\u8ba4\u6240\u6709\u8bc4\u8bba\u51b2\u7a81\u3002",
+    "Enter comment text.": "\u8bf7\u8f93\u5165\u8bc4\u8bba\u5185\u5bb9\u3002",
+    "Comment deleted. Replies and history are retained.": "\u8bc4\u8bba\u5df2\u5220\u9664\uff0c\u56de\u590d\u548c\u5386\u53f2\u8bb0\u5f55\u4ecd\u4fdd\u7559\u3002",
+    "Comment has conflicting versions.": "\u8bc4\u8bba\u5b58\u5728\u51b2\u7a81\u7248\u672c\u3002",
+    "Replying to {member}": "\u6b63\u5728\u56de\u590d {member}",
+    "Unavailable comment": "\u4e0d\u53ef\u7528\u7684\u8bc4\u8bba",
+    "Invalid discussion context.": "\u8ba8\u8bba\u4e0a\u4e0b\u6587\u65e0\u6548\u3002",
+    "Source document properties": "\u6587\u6863\u5c5e\u6027",
+    "Update document properties": "\u66f4\u65b0\u6587\u6863\u5c5e\u6027",
+    "Orbit mentions & requests": "Orbit \u63d0\u53ca\u4e0e\u8bf7\u6c42",
+    "Orbit tasks": "Orbit \u4efb\u52a1",
+    "Enable Orbit Identity to connect these notes to the board.": "\u8bf7\u542f\u7528 Orbit Identity\uff0c\u5c06\u8fd9\u4e9b\u7b14\u8bb0\u8fde\u63a5\u5230\u770b\u677f\u3002",
+    "Open task note": "\u6253\u5f00\u4efb\u52a1\u7b14\u8bb0",
+    "Showing 500 task notes. Narrow this Base's filters to show the remaining results.": "\u4ec5\u663e\u793a\u524d 500 \u7bc7\u4efb\u52a1\u7b14\u8bb0\u3002\u8bf7\u7f29\u5c0f\u6b64 Base \u7684\u7b5b\u9009\u6761\u4ef6\u4ee5\u67e5\u770b\u5176\u4f59\u7ed3\u679c\u3002",
+    "No indexed task notes in this Base. Refresh the watched folders, or create a task from Orbit Board.": "\u6b64 Base \u4e2d\u6ca1\u6709\u5df2\u7d22\u5f15\u7684\u4efb\u52a1\u7b14\u8bb0\u3002\u8bf7\u5237\u65b0\u626b\u63cf\u8303\u56f4\uff0c\u6216\u5728\u770b\u677f\u4e2d\u521b\u5efa\u4efb\u52a1\u3002",
+    "Save as team default": "\u8bbe\u4e3a\u56e2\u961f\u9ed8\u8ba4",
+    "Saved as the team's default view.": "\u5df2\u8bbe\u4e3a\u56e2\u961f\u9ed8\u8ba4\u89c6\u56fe\u3002",
+    "Only a maintainer can change the team's default view.": "\u53ea\u6709\u7ef4\u62a4\u8005\u53ef\u4ee5\u4fee\u6539\u56e2\u961f\u9ed8\u8ba4\u89c6\u56fe\u3002",
+    "These filters stay on this device and are not saved in the shared view: {fields}.": "\u8fd9\u4e9b\u7b5b\u9009\u53ea\u4fdd\u7559\u5728\u672c\u673a\uff0c\u4e0d\u4fdd\u5b58\u5230\u5171\u4eab\u89c6\u56fe\uff1a{fields}\u3002",
+    "Related to me: tasks assigned to you, and tasks you created while they wait for you (in review, or assigned to nobody).": "\u4e0e\u6211\u76f8\u5173\uff1a\u5206\u7ed9\u4f60\u7684\u4efb\u52a1\uff0c\u4ee5\u53ca\u4f60\u521b\u5efa\u7684\u3001\u6b63\u7b49\u4f60\u5904\u7406\u7684\u4efb\u52a1\uff08\u5f85\u9a8c\u6536\uff0c\u6216\u8fd8\u6ca1\u6709\u8d1f\u8d23\u4eba\uff09\u3002",
+    "Related to me: mentions that name you in their own lines; with Include @all also mentions of everyone.": "\u4e0e\u6211\u76f8\u5173\uff1a\u672c\u8eab\u70b9\u540d\u4f60\u7684\u63d0\u53ca\uff1b\u6253\u5f00\u201c\u542b @all\u201d\u540e\u4e5f\u5305\u62ec\u63d0\u5230\u6240\u6709\u4eba\u7684\u63d0\u53ca\u3002",
+    "Related to me: pages waiting for you to review them or to revise them.": "\u4e0e\u6211\u76f8\u5173\uff1a\u7b49\u4f60\u5ba1\u9605\u6216\u7b49\u4f60\u4fee\u6539\u7684\u9875\u9762\u3002",
+    "Related to me: your drafts, votes you may still answer, votes waiting for you, and closed votes you took part in.": "\u4e0e\u6211\u76f8\u5173\uff1a\u4f60\u7684\u8349\u7a3f\u3001\u4f60\u8fd8\u80fd\u6295\u7968\u7684\u8fdb\u884c\u4e2d\u6295\u7968\u3001\u7b49\u4f60\u5904\u7406\u7684\u6295\u7968\uff0c\u4ee5\u53ca\u4f60\u53c2\u4e0e\u8fc7\u7684\u5df2\u7ed3\u675f\u6295\u7968\u3002",
+    "Related to me: discussions you commented in, where another member mentioned you, or about an item you own or are assigned to.": "\u4e0e\u6211\u76f8\u5173\uff1a\u4f60\u8bc4\u8bba\u8fc7\u7684\u8ba8\u8bba\u3001\u5176\u4ed6\u6210\u5458\u5728\u8bc4\u8bba\u4e2d\u63d0\u5230\u4f60\u7684\u8ba8\u8bba\uff0c\u4ee5\u53ca\u4f60\u8d1f\u8d23\u6216\u88ab\u5206\u914d\u7684\u6761\u76ee\u7684\u8ba8\u8bba\u3002"
   },
 );
 
@@ -21374,154 +19837,153 @@ module.exports = Object.assign(
 "use strict";
 
 module.exports = {
-  "Orbit Board": "Orbit 看板",
-  "Board": "看板",
-  "Filter": "筛选",
-  "Manual order": "手动排序",
-  "Export visible items to Canvas": "将可见条目导出为白板",
-  "Scan scope…": "扫描范围…",
-  "Open Orbit Board": "打开 Orbit 看板",
-  "Open board": "打开看板",
-  "Refresh board": "刷新看板",
-  "Search tasks…": "搜索任务…",
-  "Sort": "排序",
-  "Project": "项目",
-  "Cycle": "周期",
-  "{done} / {count} complete": "已完成 {done} / {count}",
-  "Add task to {label}": "在“{label}”中新建任务",
-  "Toggle {title}": "切换“{title}”的完成状态",
-  "Toggle task": "切换任务完成状态",
-  "Task details": "任务详情",
-  "Edit task": "编辑任务",
-  "Move task": "移动任务",
-  "Unavailable selection": "不可用的选项",
-  "Unavailable task": "不可用的任务",
-  "Time unavailable": "时间不可用",
-  "Parent task": "父任务",
-  "Blocked by": "前置任务",
-  "Blocking": "后续任务",
-  "Latest saved values (your inputs below are not replaced)": "最新保存的内容（不会覆盖你在下方的输入）",
-  "Replace inputs with latest": "用最新内容替换输入",
-  "Explicitly discard this editor's unsaved inputs and load the latest saved task": "放弃未保存的输入，载入最新保存的任务",
-  "Labels": "标签",
-  "Save task": "保存任务",
-  "This task changed elsewhere. Your inputs are kept. Review the latest values before saving.": "此任务已在其他地方修改。你的输入已保留；保存前请查看最新值。",
-  "Task unavailable": "任务不可用",
-  "Open linked note": "打开关联笔记",
-  "Include folders": "包含文件夹",
-  "Exclude folders": "排除文件夹",
-  "Diagnostics · originals are never changed by the board": "诊断 · 看板不会修改原始记录",
-  "The action could not be completed.": "无法完成此操作。",
-  "The action could not be completed. Review the current item and diagnostics before retrying; your input is kept.": "无法完成此操作。你的输入已保留；请检查当前条目和诊断后重试。",
-  "Preview unavailable. Open the source to read this content.": "无法预览，请打开原文查看。",
-  "These ranks have no space between them. Edit a task's Rank to separate them, then retry.": "相邻任务的顺序值太接近，无法插入。请先修改任务的顺序值拉开间隔，再重试。",
-  "Changed elsewhere: {fields}. Your inputs are kept. Review the latest values and explicitly reload before saving.": "这些字段已在其他地方修改：{fields}。你的输入已保留；请查看最新值，重新载入后再保存。",
-  "Task unavailable. Your inputs are kept.": "任务不可用；你的输入已保留。",
-  "The board filters, grouping or sort changed during the move. Retry in the current view.": "移动过程中看板筛选、分组或排序发生了变化。请在当前视图中重试。",
-  "The task changed since it was displayed. Review its current column and retry the move.": "任务在显示后已发生变化。请检查其当前分组后重试移动。",
-  "Unknown status column.": "未知的状态分组。",
-  "The target position changed or is filtered out. Retry the move.": "目标位置已变化或被筛选隐藏。请重试移动。",
-  "Orbit Board is no longer active. Re-enable it before retrying.": "Orbit Board 已停用。请重新启用后重试。",
-  "Orbit Board was disabled during this action. No new action was started.": "操作期间 Orbit Board 被停用，未开始新的操作。",
-  "This board link belongs to a different vault.": "此看板链接属于其他仓库。",
-  "Unsafe note path. Use an existing vault-relative Markdown path.": "笔记路径不安全。请填写仓库内已有的 Markdown 笔记路径。",
-  "The linked Markdown note does not exist. No file was created.": "关联的 Markdown 笔记不存在，未创建任何文件。",
-  "Preview unavailable. Your text is kept.": "无法预览；文字已保留。",
-  "Open task": "打开任务",
-  "Display": "显示",
-  "Table": "表格",
-  "No grouping": "不分组",
-  "Created": "创建时间",
-  "Updated": "更新时间",
-  "Order": "顺序",
-  "Ascending": "升序",
-  "Descending": "降序",
-  "Fields": "字段",
-  "Density": "密度",
-  "Comfortable": "舒适",
-  "Compact": "紧凑",
-  "Show done": "显示已完成",
-  "Show canceled": "显示已取消",
-  "Due today": "今天到期",
-  "Due within 7 days": "7 天内到期",
-  "No due date": "无截止日期",
-  "No project": "无项目",
-  "Read-only": "只读",
-  "Blocked by {count}: {titles}": "有 {count} 项前置任务未完成：{titles}",
-  "{count} related tasks": "{count} 项关联任务"
+  "Orbit Board": "Orbit \u770b\u677f",
+  "Board": "\u770b\u677f",
+  "Filter": "\u7b5b\u9009",
+  "Manual order": "\u624b\u52a8\u6392\u5e8f",
+  "Export visible items to Canvas": "\u5c06\u53ef\u89c1\u6761\u76ee\u5bfc\u51fa\u4e3a\u767d\u677f",
+  "Scan scope\u2026": "\u626b\u63cf\u8303\u56f4\u2026",
+  "Open Orbit Board": "\u6253\u5f00 Orbit \u770b\u677f",
+  "Open board": "\u6253\u5f00\u770b\u677f",
+  "Refresh board": "\u5237\u65b0\u770b\u677f",
+  "Search tasks\u2026": "\u641c\u7d22\u4efb\u52a1\u2026",
+  "Sort": "\u6392\u5e8f",
+  "Project": "\u9879\u76ee",
+  "Cycle": "\u5468\u671f",
+  "{done} / {count} complete": "\u5df2\u5b8c\u6210 {done} / {count}",
+  "Add task to {label}": "\u5728\u201c{label}\u201d\u4e2d\u65b0\u5efa\u4efb\u52a1",
+  "Toggle {title}": "\u5207\u6362\u201c{title}\u201d\u7684\u5b8c\u6210\u72b6\u6001",
+  "Toggle task": "\u5207\u6362\u4efb\u52a1\u5b8c\u6210\u72b6\u6001",
+  "Task details": "\u4efb\u52a1\u8be6\u60c5",
+  "Edit task": "\u7f16\u8f91\u4efb\u52a1",
+  "Move task": "\u79fb\u52a8\u4efb\u52a1",
+  "Unavailable selection": "\u4e0d\u53ef\u7528\u7684\u9009\u9879",
+  "Unavailable task": "\u4e0d\u53ef\u7528\u7684\u4efb\u52a1",
+  "Time unavailable": "\u65f6\u95f4\u4e0d\u53ef\u7528",
+  "Parent task": "\u7236\u4efb\u52a1",
+  "Blocked by": "\u524d\u7f6e\u4efb\u52a1",
+  "Blocking": "\u540e\u7eed\u4efb\u52a1",
+  "Latest saved values (your inputs below are not replaced)": "\u6700\u65b0\u4fdd\u5b58\u7684\u5185\u5bb9\uff08\u4e0d\u4f1a\u8986\u76d6\u4f60\u5728\u4e0b\u65b9\u7684\u8f93\u5165\uff09",
+  "Replace inputs with latest": "\u7528\u6700\u65b0\u5185\u5bb9\u66ff\u6362\u8f93\u5165",
+  "Explicitly discard this editor's unsaved inputs and load the latest saved task": "\u653e\u5f03\u672a\u4fdd\u5b58\u7684\u8f93\u5165\uff0c\u8f7d\u5165\u6700\u65b0\u4fdd\u5b58\u7684\u4efb\u52a1",
+  "Labels": "\u6807\u7b7e",
+  "Save task": "\u4fdd\u5b58\u4efb\u52a1",
+  "This task changed elsewhere. Your inputs are kept. Review the latest values before saving.": "\u6b64\u4efb\u52a1\u5df2\u5728\u5176\u4ed6\u5730\u65b9\u4fee\u6539\u3002\u4f60\u7684\u8f93\u5165\u5df2\u4fdd\u7559\uff1b\u4fdd\u5b58\u524d\u8bf7\u67e5\u770b\u6700\u65b0\u503c\u3002",
+  "Task unavailable": "\u4efb\u52a1\u4e0d\u53ef\u7528",
+  "Open linked note": "\u6253\u5f00\u5173\u8054\u7b14\u8bb0",
+  "Include folders": "\u5305\u542b\u6587\u4ef6\u5939",
+  "Exclude folders": "\u6392\u9664\u6587\u4ef6\u5939",
+  "Diagnostics \u00b7 originals are never changed by the board": "\u8bca\u65ad \u00b7 \u770b\u677f\u4e0d\u4f1a\u4fee\u6539\u539f\u59cb\u8bb0\u5f55",
+  "The action could not be completed.": "\u65e0\u6cd5\u5b8c\u6210\u6b64\u64cd\u4f5c\u3002",
+  "The action could not be completed. Review the current item and diagnostics before retrying; your input is kept.": "\u65e0\u6cd5\u5b8c\u6210\u6b64\u64cd\u4f5c\u3002\u4f60\u7684\u8f93\u5165\u5df2\u4fdd\u7559\uff1b\u8bf7\u68c0\u67e5\u5f53\u524d\u6761\u76ee\u548c\u8bca\u65ad\u540e\u91cd\u8bd5\u3002",
+  "Preview unavailable. Open the source to read this content.": "\u65e0\u6cd5\u9884\u89c8\uff0c\u8bf7\u6253\u5f00\u539f\u6587\u67e5\u770b\u3002",
+  "These ranks have no space between them. Edit a task's Rank to separate them, then retry.": "\u76f8\u90bb\u4efb\u52a1\u7684\u987a\u5e8f\u503c\u592a\u63a5\u8fd1\uff0c\u65e0\u6cd5\u63d2\u5165\u3002\u8bf7\u5148\u4fee\u6539\u4efb\u52a1\u7684\u987a\u5e8f\u503c\u62c9\u5f00\u95f4\u9694\uff0c\u518d\u91cd\u8bd5\u3002",
+  "Changed elsewhere: {fields}. Your inputs are kept. Review the latest values and explicitly reload before saving.": "\u8fd9\u4e9b\u5b57\u6bb5\u5df2\u5728\u5176\u4ed6\u5730\u65b9\u4fee\u6539\uff1a{fields}\u3002\u4f60\u7684\u8f93\u5165\u5df2\u4fdd\u7559\uff1b\u8bf7\u67e5\u770b\u6700\u65b0\u503c\uff0c\u91cd\u65b0\u8f7d\u5165\u540e\u518d\u4fdd\u5b58\u3002",
+  "Task unavailable. Your inputs are kept.": "\u4efb\u52a1\u4e0d\u53ef\u7528\uff1b\u4f60\u7684\u8f93\u5165\u5df2\u4fdd\u7559\u3002",
+  "The board filters, grouping or sort changed during the move. Retry in the current view.": "\u79fb\u52a8\u8fc7\u7a0b\u4e2d\u770b\u677f\u7b5b\u9009\u3001\u5206\u7ec4\u6216\u6392\u5e8f\u53d1\u751f\u4e86\u53d8\u5316\u3002\u8bf7\u5728\u5f53\u524d\u89c6\u56fe\u4e2d\u91cd\u8bd5\u3002",
+  "The task changed since it was displayed. Review its current column and retry the move.": "\u4efb\u52a1\u5728\u663e\u793a\u540e\u5df2\u53d1\u751f\u53d8\u5316\u3002\u8bf7\u68c0\u67e5\u5176\u5f53\u524d\u5206\u7ec4\u540e\u91cd\u8bd5\u79fb\u52a8\u3002",
+  "Unknown status column.": "\u672a\u77e5\u7684\u72b6\u6001\u5206\u7ec4\u3002",
+  "The target position changed or is filtered out. Retry the move.": "\u76ee\u6807\u4f4d\u7f6e\u5df2\u53d8\u5316\u6216\u88ab\u7b5b\u9009\u9690\u85cf\u3002\u8bf7\u91cd\u8bd5\u79fb\u52a8\u3002",
+  "Orbit Board is no longer active. Re-enable it before retrying.": "Orbit Board \u5df2\u505c\u7528\u3002\u8bf7\u91cd\u65b0\u542f\u7528\u540e\u91cd\u8bd5\u3002",
+  "Orbit Board was disabled during this action. No new action was started.": "\u64cd\u4f5c\u671f\u95f4 Orbit Board \u88ab\u505c\u7528\uff0c\u672a\u5f00\u59cb\u65b0\u7684\u64cd\u4f5c\u3002",
+  "This board link belongs to a different vault.": "\u6b64\u770b\u677f\u94fe\u63a5\u5c5e\u4e8e\u5176\u4ed6\u4ed3\u5e93\u3002",
+  "Unsafe note path. Use an existing vault-relative Markdown path.": "\u7b14\u8bb0\u8def\u5f84\u4e0d\u5b89\u5168\u3002\u8bf7\u586b\u5199\u4ed3\u5e93\u5185\u5df2\u6709\u7684 Markdown \u7b14\u8bb0\u8def\u5f84\u3002",
+  "The linked Markdown note does not exist. No file was created.": "\u5173\u8054\u7684 Markdown \u7b14\u8bb0\u4e0d\u5b58\u5728\uff0c\u672a\u521b\u5efa\u4efb\u4f55\u6587\u4ef6\u3002",
+  "Preview unavailable. Your text is kept.": "\u65e0\u6cd5\u9884\u89c8\uff1b\u6587\u5b57\u5df2\u4fdd\u7559\u3002",
+  "Open task": "\u6253\u5f00\u4efb\u52a1",
+  "Display": "\u663e\u793a",
+  "Table": "\u8868\u683c",
+  "No grouping": "\u4e0d\u5206\u7ec4",
+  "Created": "\u521b\u5efa\u65f6\u95f4",
+  "Updated": "\u66f4\u65b0\u65f6\u95f4",
+  "Order": "\u987a\u5e8f",
+  "Ascending": "\u5347\u5e8f",
+  "Descending": "\u964d\u5e8f",
+  "Fields": "\u5b57\u6bb5",
+  "Density": "\u5bc6\u5ea6",
+  "Comfortable": "\u8212\u9002",
+  "Compact": "\u7d27\u51d1",
+  "Show done": "\u663e\u793a\u5df2\u5b8c\u6210",
+  "Show canceled": "\u663e\u793a\u5df2\u53d6\u6d88",
+  "Due today": "\u4eca\u5929\u5230\u671f",
+  "Due within 7 days": "7 \u5929\u5185\u5230\u671f",
+  "No due date": "\u65e0\u622a\u6b62\u65e5\u671f",
+  "No project": "\u65e0\u9879\u76ee",
+  "Read-only": "\u53ea\u8bfb",
+  "Blocked by {count}: {titles}": "\u6709 {count} \u9879\u524d\u7f6e\u4efb\u52a1\u672a\u5b8c\u6210\uff1a{titles}",
+  "{count} related tasks": "{count} \u9879\u5173\u8054\u4efb\u52a1"
 };
 
 },
 "orbit-board/src/catalog.js": (module, exports) => {
 "use strict";
 
-// Board-only Chinese translations for strings borrowed from non-board core catalogs or added locally (`PERF-03`).
 const LOCAL_CATALOG = Object.freeze({
-  "1 comment": "1 条评论",
-  "Access rules are still loading. Wait a moment and try again.": "权限规则仍在加载中，请稍候再试。",
-  "Add": "添加",
-  "Admin": "管理员",
-  "All identified members": "所有成员",
-  "Authors": "作者",
-  "Broke the tie: {option}": "拍板：{option}",
-  "Change": "更改",
-  "Change history": "变更历史",
-  "Choose the result": "选择结果",
-  "Clear filters": "清除筛选",
-  "Cleared": "已清空",
-  "Configure a GitHub noreply Git email, then refresh Orbit Identity before writing.": "请先配置 GitHub noreply Git 邮箱并在 Orbit Identity 中刷新身份后再写入。",
-  "Counting": "计票中",
-  "Counting votes": "正在计票",
-  "Deadline": "截止时间",
-  "Decision": "决策",
-  "Drag to reorder": "拖动调整顺序",
-  "Eligible voters": "可投票成员",
-  "Git ignores the history pack folder {path}, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.": "Git 忽略了历史记录包文件夹 {path}，因此打包在移除任何文件之前已停止。请删除这条忽略规则，让历史记录包能同步给团队。",
-  "Linked task unavailable": "关联任务不可用",
-  "Loading decision": "正在加载决策",
-  "Loading history…": "正在读取记录…",
-  "Members": "成员",
-  "More": "更多",
-  "Native task not found; refresh the watched folders.": "找不到该任务，请刷新扫描范围。",
-  "No minimum": "不限",
-  "No recorded outcome": "未记录结果",
-  "No votes by the deadline": "截止时无人投票",
-  "No votes by the deadline, extended to {date}": "截止时无人投票，已延长到 {date}",
-  "Options": "选项",
-  "Other leads, waiting for the owner": "「其他」领先，等待发起人决定",
-  "Outcome rationale": "结果理由",
-  "Overdue": "已逾期",
-  "Remove {name}": "移除 {name}",
-  "Result at {time}": "{time} 出结果",
-  "Result: {counts}": "结果：{counts}",
-  "Retry": "重试",
-  "Source is unavailable.": "原文不可用。",
-  "Stored in a quarantined note: {title}": "保存在已隔离的笔记中：{title}",
-  "Stored in quarantined note “{title}” and cannot be removed until repaired.": "该关联保存在已隔离的笔记“{title}”中，修复后才可移除。",
-  "Stored on an unavailable task and cannot be removed here.": "该关联保存在当前不可用的任务上，无法在此移除。",
-  "Stored on “{title}” and cannot be removed: {reason}": "该关联保存在“{title}”中且无法移除：{reason}",
-  "Task has unresolved conflicts: {title}": "任务“{title}”存在未解决的冲突。",
-  "Task unavailable.": "任务不可用。",
-  "The note {path} is unavailable. It may have been moved or deleted.": "笔记 {path} 不可用，可能已被移动或删除。",
-  "The deadline has passed. The votes are being counted; the result follows at {time}.": "截止时间已过，正在计票，{time} 出结果。",
-  "Tied": "平票",
-  "Tied, waiting for {name}": "平票，等待 {name} 拍板",
-  "Today": "今天",
-  "Too few voters by the deadline": "截止时投票人数不足",
-  "Too few voters by the deadline, extended to {date}": "截止时投票人数不足，已延长到 {date}",
-  "Unavailable": "不可用",
-  "Unknown error": "未知错误",
-  "Untitled": "未命名",
-  "Vote": "投票",
-  "Voting ended at the deadline": "投票已截止",
-  "Whole document": "整篇文档",
-  "Yesterday": "昨天",
-  "You cannot edit this note": "你没有编辑权限",
-  "You do not have access to write to this note.": "你没有权限写入此笔记。",
-  "{count} voted": "{count} 人已投票",
-  "{field}: {changes}": "{field}：{changes}",
-  "{field}: {from} → {to}": "{field}：{from} → {to}",
-  "{owners} in charge · you cannot edit this note": "由 {owners} 负责 · 你没有编辑权限",
+  "1 comment": "1 \u6761\u8bc4\u8bba",
+  "Access rules are still loading. Wait a moment and try again.": "\u6743\u9650\u89c4\u5219\u4ecd\u5728\u52a0\u8f7d\u4e2d\uff0c\u8bf7\u7a0d\u5019\u518d\u8bd5\u3002",
+  "Add": "\u6dfb\u52a0",
+  "Admin": "\u7ba1\u7406\u5458",
+  "All identified members": "\u6240\u6709\u6210\u5458",
+  "Authors": "\u4f5c\u8005",
+  "Broke the tie: {option}": "\u62cd\u677f\uff1a{option}",
+  "Change": "\u66f4\u6539",
+  "Change history": "\u53d8\u66f4\u5386\u53f2",
+  "Choose the result": "\u9009\u62e9\u7ed3\u679c",
+  "Clear filters": "\u6e05\u9664\u7b5b\u9009",
+  "Cleared": "\u5df2\u6e05\u7a7a",
+  "Configure a GitHub noreply Git email, then refresh Orbit Identity before writing.": "\u8bf7\u5148\u914d\u7f6e GitHub noreply Git \u90ae\u7bb1\u5e76\u5728 Orbit Identity \u4e2d\u5237\u65b0\u8eab\u4efd\u540e\u518d\u5199\u5165\u3002",
+  "Counting": "\u8ba1\u7968\u4e2d",
+  "Counting votes": "\u6b63\u5728\u8ba1\u7968",
+  "Deadline": "\u622a\u6b62\u65f6\u95f4",
+  "Decision": "\u51b3\u7b56",
+  "Drag to reorder": "\u62d6\u52a8\u8c03\u6574\u987a\u5e8f",
+  "Eligible voters": "\u53ef\u6295\u7968\u6210\u5458",
+  "Git ignores the history pack folder {path}, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.": "Git \u5ffd\u7565\u4e86\u5386\u53f2\u8bb0\u5f55\u5305\u6587\u4ef6\u5939 {path}\uff0c\u56e0\u6b64\u6253\u5305\u5728\u79fb\u9664\u4efb\u4f55\u6587\u4ef6\u4e4b\u524d\u5df2\u505c\u6b62\u3002\u8bf7\u5220\u9664\u8fd9\u6761\u5ffd\u7565\u89c4\u5219\uff0c\u8ba9\u5386\u53f2\u8bb0\u5f55\u5305\u80fd\u540c\u6b65\u7ed9\u56e2\u961f\u3002",
+  "Linked task unavailable": "\u5173\u8054\u4efb\u52a1\u4e0d\u53ef\u7528",
+  "Loading decision": "\u6b63\u5728\u52a0\u8f7d\u51b3\u7b56",
+  "Loading history\u2026": "\u6b63\u5728\u8bfb\u53d6\u8bb0\u5f55\u2026",
+  "Members": "\u6210\u5458",
+  "More": "\u66f4\u591a",
+  "Native task not found; refresh the watched folders.": "\u627e\u4e0d\u5230\u8be5\u4efb\u52a1\uff0c\u8bf7\u5237\u65b0\u626b\u63cf\u8303\u56f4\u3002",
+  "No minimum": "\u4e0d\u9650",
+  "No recorded outcome": "\u672a\u8bb0\u5f55\u7ed3\u679c",
+  "No votes by the deadline": "\u622a\u6b62\u65f6\u65e0\u4eba\u6295\u7968",
+  "No votes by the deadline, extended to {date}": "\u622a\u6b62\u65f6\u65e0\u4eba\u6295\u7968\uff0c\u5df2\u5ef6\u957f\u5230 {date}",
+  "Options": "\u9009\u9879",
+  "Other leads, waiting for the owner": "\u300c\u5176\u4ed6\u300d\u9886\u5148\uff0c\u7b49\u5f85\u53d1\u8d77\u4eba\u51b3\u5b9a",
+  "Outcome rationale": "\u7ed3\u679c\u7406\u7531",
+  "Overdue": "\u5df2\u903e\u671f",
+  "Remove {name}": "\u79fb\u9664 {name}",
+  "Result at {time}": "{time} \u51fa\u7ed3\u679c",
+  "Result: {counts}": "\u7ed3\u679c\uff1a{counts}",
+  "Retry": "\u91cd\u8bd5",
+  "Source is unavailable.": "\u539f\u6587\u4e0d\u53ef\u7528\u3002",
+  "Stored in a quarantined note: {title}": "\u4fdd\u5b58\u5728\u5df2\u9694\u79bb\u7684\u7b14\u8bb0\u4e2d\uff1a{title}",
+  "Stored in quarantined note \u201c{title}\u201d and cannot be removed until repaired.": "\u8be5\u5173\u8054\u4fdd\u5b58\u5728\u5df2\u9694\u79bb\u7684\u7b14\u8bb0\u201c{title}\u201d\u4e2d\uff0c\u4fee\u590d\u540e\u624d\u53ef\u79fb\u9664\u3002",
+  "Stored on an unavailable task and cannot be removed here.": "\u8be5\u5173\u8054\u4fdd\u5b58\u5728\u5f53\u524d\u4e0d\u53ef\u7528\u7684\u4efb\u52a1\u4e0a\uff0c\u65e0\u6cd5\u5728\u6b64\u79fb\u9664\u3002",
+  "Stored on \u201c{title}\u201d and cannot be removed: {reason}": "\u8be5\u5173\u8054\u4fdd\u5b58\u5728\u201c{title}\u201d\u4e2d\u4e14\u65e0\u6cd5\u79fb\u9664\uff1a{reason}",
+  "Task has unresolved conflicts: {title}": "\u4efb\u52a1\u201c{title}\u201d\u5b58\u5728\u672a\u89e3\u51b3\u7684\u51b2\u7a81\u3002",
+  "Task unavailable.": "\u4efb\u52a1\u4e0d\u53ef\u7528\u3002",
+  "The note {path} is unavailable. It may have been moved or deleted.": "\u7b14\u8bb0 {path} \u4e0d\u53ef\u7528\uff0c\u53ef\u80fd\u5df2\u88ab\u79fb\u52a8\u6216\u5220\u9664\u3002",
+  "The deadline has passed. The votes are being counted; the result follows at {time}.": "\u622a\u6b62\u65f6\u95f4\u5df2\u8fc7\uff0c\u6b63\u5728\u8ba1\u7968\uff0c{time} \u51fa\u7ed3\u679c\u3002",
+  "Tied": "\u5e73\u7968",
+  "Tied, waiting for {name}": "\u5e73\u7968\uff0c\u7b49\u5f85 {name} \u62cd\u677f",
+  "Today": "\u4eca\u5929",
+  "Too few voters by the deadline": "\u622a\u6b62\u65f6\u6295\u7968\u4eba\u6570\u4e0d\u8db3",
+  "Too few voters by the deadline, extended to {date}": "\u622a\u6b62\u65f6\u6295\u7968\u4eba\u6570\u4e0d\u8db3\uff0c\u5df2\u5ef6\u957f\u5230 {date}",
+  "Unavailable": "\u4e0d\u53ef\u7528",
+  "Unknown error": "\u672a\u77e5\u9519\u8bef",
+  "Untitled": "\u672a\u547d\u540d",
+  "Vote": "\u6295\u7968",
+  "Voting ended at the deadline": "\u6295\u7968\u5df2\u622a\u6b62",
+  "Whole document": "\u6574\u7bc7\u6587\u6863",
+  "Yesterday": "\u6628\u5929",
+  "You cannot edit this note": "\u4f60\u6ca1\u6709\u7f16\u8f91\u6743\u9650",
+  "You do not have access to write to this note.": "\u4f60\u6ca1\u6709\u6743\u9650\u5199\u5165\u6b64\u7b14\u8bb0\u3002",
+  "{count} voted": "{count} \u4eba\u5df2\u6295\u7968",
+  "{field}: {changes}": "{field}\uff1a{changes}",
+  "{field}: {from} \u2192 {to}": "{field}\uff1a{from} \u2192 {to}",
+  "{owners} in charge \u00b7 you cannot edit this note": "\u7531 {owners} \u8d1f\u8d23 \u00b7 \u4f60\u6ca1\u6709\u7f16\u8f91\u6743\u9650",
 });
 
 module.exports = { LOCAL_CATALOG };
@@ -21551,12 +20013,6 @@ module.exports = {
 },
 "orbit-core/runtime/diagnostics.js": (module, exports) => {
 "use strict";
-
-/**
- * Structured diagnostics for Orbit plugins (`V2-ARCH-08`, `V3-33a`, `V3-34`).
- * Routine `perf` and `perf.summary` entries route to the local `writePerf` tier
- * (never polluting shared Git diagnostics unless manually exported via `exportToShared`).
- */
 
 const SINK_VERSION = 2;
 const LEVELS = Object.freeze(["error", "warn", "perf", "info"]);
@@ -21595,11 +20051,11 @@ function homeDirectory() {
   try {
     const home = require("os").homedir();
     if (typeof home === "string" && home.length > 1) return home;
-  } catch { /* Non-Node browser environment. */ }
+  } catch {}
   try {
     const home = typeof process !== "undefined" ? process.env?.HOME || process.env?.USERPROFILE : "";
     if (typeof home === "string" && home.length > 1) return home;
-  } catch { /* Ignore missing process env. */ }
+  } catch {}
   return "";
 }
 
@@ -21608,7 +20064,7 @@ function tryPowerMonitor() {
     const electron = require("electron");
     const pm = electron?.powerMonitor || electron?.remote?.powerMonitor;
     if (pm && typeof pm.on === "function") return pm;
-  } catch { /* Electron unavailable in pure Node tests or mobile webview. */ }
+  } catch {}
   return null;
 }
 
@@ -21644,7 +20100,7 @@ function scrubDeep(value, scrub) {
 
 const iso = time => new Date(time).toISOString();
 const monthOf = time => iso(time).slice(0, 7);
-const cut = (value, limit) => (value.length > limit ? `${value.slice(0, limit - 1)}…` : value);
+const cut = (value, limit) => (value.length > limit ? `${value.slice(0, limit - 1)}\u2026` : value);
 
 function errorFields(error) {
   if (!error || typeof error !== "object") return { message: cut(String(error), MAX_MESSAGE) };
@@ -21663,10 +20119,10 @@ function clean(value, depth = 0) {
   if (typeof value === "number") return Number.isFinite(value) ? value : String(value);
   if (typeof value === "boolean") return value;
   if (value instanceof Error) return errorFields(value);
-  if (depth >= MAX_DEPTH) return Array.isArray(value) ? `[${value.length} items]` : "{…}";
+  if (depth >= MAX_DEPTH) return Array.isArray(value) ? `[${value.length} items]` : "{\u2026}";
   if (Array.isArray(value)) {
     const items = value.slice(0, MAX_ITEMS).map(item => clean(item, depth + 1));
-    if (value.length > MAX_ITEMS) items.push(`… ${value.length - MAX_ITEMS} more`);
+    if (value.length > MAX_ITEMS) items.push(`\u2026 ${value.length - MAX_ITEMS} more`);
     return items;
   }
   if (typeof value === "object") {
@@ -21680,10 +20136,6 @@ function clean(value, depth = 0) {
   return cut(String(value), MAX_STRING);
 }
 
-/**
- * Thins perf records per flush/event to keep at most `SLOWEST` perf records and rolls
- * remaining perf entries into a single `perf.summary` entry.
- */
 function thin(records) {
   const byEvent = new Map();
   const kept = new Set();
@@ -21733,10 +20185,6 @@ function thin(records) {
   return out;
 }
 
-/**
- * Limits a batch cleanly to `limit` items while always reserving a slot for `perf.summary`
- * so summary stats are never clipped by `maxPerFlush` (`V3-33a`).
- */
 function capWithSummary(records, limit) {
   if (records.length <= limit) return { batch: records, droppedCount: 0 };
   const summaries = records.filter(r => r?.level === "perf" && r?.event === "perf.summary");
@@ -21749,11 +20197,6 @@ function capWithSummary(records, limit) {
   return { batch, droppedCount };
 }
 
-/**
- * Detects whether a perf measurement spanned system sleep, covering both Linux/Windows
- * wall-vs-monotonic clock drift and macOS `mach_continuous_time()` via Electron `powerMonitor`
- * suspend/resume events plus a wall-clock interval heartbeat (`V3-34`).
- */
 function sleepGuard(wallClock = now, ticks = defaultMonoTicks, options = {}) {
   const sleepMs = Number.isFinite(options?.sleepMs) && options.sleepMs > 0 ? options.sleepMs : SLEEP_MS;
   const isCustomClock = wallClock !== now || ticks !== defaultMonoTicks;
@@ -21785,7 +20228,7 @@ function sleepGuard(wallClock = now, ticks = defaultMonoTicks, options = {}) {
     try {
       pm.on("suspend", onSuspend);
       pm.on("resume", onResume);
-    } catch { /* Ignore non-standard EventEmitter implementations. */ }
+    } catch {}
   }
 
   const enableHeartbeat = options?.heartbeat ?? !isCustomClock;
@@ -21824,12 +20267,12 @@ function sleepGuard(wallClock = now, ticks = defaultMonoTicks, options = {}) {
       try {
         pm.removeListener("suspend", onSuspend);
         pm.removeListener("resume", onResume);
-      } catch { /* Ignore cleanup failure. */ }
+      } catch {}
     } else if (pm && typeof pm.off === "function") {
       try {
         pm.off("suspend", onSuspend);
         pm.off("resume", onResume);
-      } catch { /* Ignore cleanup failure. */ }
+      } catch {}
     }
   };
 
@@ -22160,7 +20603,7 @@ function createSink(options = {}) {
         try {
           for (const entry of oldSink.recent?.(settings.ringSize) || []) remember(entry);
           for (const p of oldSink.stats?.()?.plugins || []) plugins.add(p);
-        } catch { /* Ignore incompatible legacy sink inspection errors. */ }
+        } catch {}
       },
     },
   });
@@ -22168,9 +20611,6 @@ function createSink(options = {}) {
   return sink;
 }
 
-/**
- * Returns the app's shared diagnostics sink, transparently upgrading older versions in place (`V3-33a`).
- */
 function sinkOf(app) {
   const holder = app && typeof app === "object" ? app : null;
   const existing = holder?.orbitDiagnostics;
@@ -22243,10 +20683,6 @@ function safeSegment(value, fallback) {
   return text || fallback;
 }
 
-/**
- * Formats relative diagnostics path for either per-account monthly folders (`<month>/<login>--<device>.jsonl`)
- * or single-device mode (`diagnostics/<month>.jsonl`).
- */
 function diagnosticsFile(month, login, device) {
   if (!MONTH.test(String(month))) throw new Error(`Invalid diagnostics month ${month}.`);
   if (!login) return `diagnostics/${month}.jsonl`;
@@ -22271,7 +20707,7 @@ function fileWriter({ adapter, folder, login = "", device = "", check = () => {}
     const parsed = [];
     for (const line of String(text).split("\n")) {
       if (!line) continue;
-      try { parsed.push(JSON.parse(line)); } catch { /* Skip corrupted non-JSON lines. */ }
+      try { parsed.push(JSON.parse(line)); } catch {}
     }
     const records = thin(parsed).filter(record => size < PERF_BYTES || record.level !== "perf");
     const lines = records.map(record => `${JSON.stringify(record)}\n`).join("");
@@ -22311,7 +20747,7 @@ function fileWriter({ adapter, folder, login = "", device = "", check = () => {}
             await adapter.remove(old);
           }
         }
-      } catch { /* Retry pruning on a subsequent month's first write. */ }
+      } catch {}
     }
 
     return records.length;

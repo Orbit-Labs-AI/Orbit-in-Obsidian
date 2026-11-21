@@ -9,23 +9,12 @@ const { createBoardFixture, createDomFixture, createHost, loadBoard } = require(
 
 const BOARD_ROOT = path.resolve(__dirname, "..");
 
-test("V2-COMP-01: orbit-board styles.css bundles orbit-core/styles/* standalone without orbit-identity", async () => {
+test("V2-COMP-01: orbit-board carries the kit's styles in its bundle and keeps only its own rules in styles.css, standalone without orbit-identity", async () => {
   const stylesCss = fs.readFileSync(path.join(BOARD_ROOT, "styles.css"), "utf8");
-  assert.match(stylesCss, /\/\* === orbit-core-styles:begin === \*\//);
-  assert.match(stylesCss, /\/\* === orbit-core-styles:end === \*\//);
-  for (const token of [
-    "--orbit-ui-radius-s",
-    "--orbit-ui-surface",
-    ".orbit-person",
-    ".orbit-ui-toolbar",
-    ".orbit-ui-group",
-    ".orbit-ui-btn",
-    ".orbit-ui-chip",
-    ".orbit-ui-markdown",
-    ".orbit-board",
-    ".orbit-board-wb-viewport",
-  ]) {
-    assert.ok(stylesCss.includes(token), `expected standalone styles.css to include ${token}`);
+  assert.equal(stylesCss.includes("orbit-core-styles"), false, "styles.css carries no generated core block");
+  assert.equal(/--orbit-ui-radius-s\s*:/.test(stylesCss), false, "only the kit's tokens layer declares the --orbit-ui-* tokens");
+  for (const token of [".orbit-board", ".orbit-board-wb-viewport"]) {
+    assert.ok(stylesCss.includes(token), `expected styles.css to include ${token}`);
   }
   assert.equal(/Orbit Identity's stylesheet/i.test(stylesCss), false);
   const cssLayer10 = fs.readFileSync(path.join(BOARD_ROOT, "styles/10-board.css"), "utf8");
@@ -39,6 +28,33 @@ test("V2-COMP-01: orbit-board styles.css bundles orbit-core/styles/* standalone 
     });
     const builtCss = fs.readFileSync(path.join(tmpOut, "orbit-board/styles.css"), "utf8");
     assert.equal(stylesCss, builtCss, "checked-in orbit-board/styles.css matches bundler standalone output");
+    const builtMain = fs.readFileSync(path.join(tmpOut, "orbit-board/main.js"), "utf8");
+    for (const id of [
+    "orbit-core/ui/kit-styles.js",
+    "orbit-core/styles/tokens.css",
+    "orbit-core/styles/panel.css",
+    "orbit-core/styles/modals.css",
+    "orbit-core/styles/cards.css",
+    "orbit-core/styles/markdown.css",
+    "orbit-core/styles/loading.css",
+    "orbit-core/styles/overlay.css",
+    "orbit-core/styles/controls.css",
+    "orbit-core/styles/collab-people.css",
+    ]) {
+      assert.ok(builtMain.includes(JSON.stringify(id)), `expected the Board bundle to carry ${id}`);
+    }
+    for (const token of [
+      "--orbit-ui-radius-s",
+      "--orbit-ui-surface",
+      ".orbit-person",
+      ".orbit-ui-toolbar",
+      ".orbit-ui-group",
+      ".orbit-ui-btn",
+      ".orbit-ui-chip",
+      ".orbit-ui-markdown",
+    ]) {
+      assert.ok(builtMain.includes(token), `expected the kit text in the Board bundle to include ${token}`);
+    }
   } finally {
     fs.rmSync(tmpOut, { recursive: true, force: true });
   }

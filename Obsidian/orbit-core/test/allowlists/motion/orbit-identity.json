@@ -1,0 +1,6 @@
+[
+  "duration | orbit-identity/styles.css | .orbit-identity-choice | transition: border-color 120ms ease, background-color 120ms ease",
+  "duration | orbit-identity/styles.css | .orbit-identity-setup > summary::after | transition: transform 120ms ease",
+  "duration | orbit-identity/styles.css | .orbit-identity-status | transition: background-color 120ms ease, color 120ms ease",
+  "duration | orbit-identity/styles.css | .orbit-text-width-value | transition: background-color 120ms ease, color 120ms ease"
+]

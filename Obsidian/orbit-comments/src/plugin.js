@@ -18,6 +18,7 @@ const { createLogger } = require("../../orbit-collab-core/diagnostics");
 const { CommentPopover } = require("./popover");
 const { settingsFrom, addSettingsTab, deviceSettings, saveDeviceSettings, teamValues } = require("./settings");
 const { t, language, configureI18n, registerCatalogs } = require("../../orbit-core/runtime/i18n");
+const { releaseKitStyles } = require("../../orbit-core/ui/kit-styles");
 const { followLayout } = require("../../orbit-collab-core/store-layout");
 const kit = require("../../orbit-collab-core/ui-kit");
 // Admins (Identity 0.0.9) pass the bundle's edit checks; builds of the core before 0.0.9 have no resolver to configure.
@@ -933,6 +934,7 @@ class OrbitCommentsPlugin extends Plugin {
     if (this.changesQueue) this.changesQueue.length = 0;
     this.changesInFlight = 0;
     this.disposeChangesGit();
+    releaseKitStyles(this);
   }
 }
 module.exports = OrbitCommentsPlugin;

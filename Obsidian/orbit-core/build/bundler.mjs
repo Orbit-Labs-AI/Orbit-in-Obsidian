@@ -6,107 +6,28 @@ import { builtinModules, createRequire } from "node:module";
 import path from "node:path";
 import vm from "node:vm";
 
-const CORE_STYLE_BEGIN = "/* === orbit-core-styles:begin === */";
-const CORE_STYLE_END = "/* === orbit-core-styles:end === */";
+import { asciiJavaScript, asciiJson, proveShippedJavaScript } from "./ascii.mjs";
+import { generatedMirrorText, loadAcorn, proveCss, scanCss, scanJavaScript, stripComments } from "./comments.mjs";
+import { GENERATED_MIRRORS, PLUGIN_STYLESHEET_FILE, pluginOutputs } from "./outputs.mjs";
 
-const STYLE_ORDER = Object.freeze([
-  "tokens.css",
-  "collab-people.css",
-  "panel.css",
-  "modals.css",
-  "cards.css",
-  "markdown.css",
-  "charts.css",
-  "date-picker.css",
-  "pickers.css",
-  "trajectory.css",
-  "windowed-list.css",
-  "changes.css",
-  "split-explorer.css",
-]);
-
-const PATH_STYLE_MAP = new Map([
-  ["orbit-core/collab/core.js", ["tokens.css", "collab-people.css"]],
-  ["orbit-core/collab/core-constants.js", ["tokens.css", "collab-people.css"]],
-  ["orbit-core/collab/journal.js", ["tokens.css", "collab-people.css"]],
-  ["orbit-core/collab/person-style.js", ["tokens.css", "collab-people.css"]],
-  ["orbit-core/collab/mentions.js", ["tokens.css", "collab-people.css"]],
-  ["orbit-core/collab/properties.js", ["tokens.css", "collab-people.css"]],
-  ["orbit-core/collab/ui-kit.js", ["tokens.css", "collab-people.css", "panel.css", "modals.css", "cards.css", "markdown.css"]],
-  ["orbit-core/collab/pickers.js", ["tokens.css", "collab-people.css", "panel.css", "modals.css", "pickers.css"]],
-  ["orbit-core/collab/trajectory.js", ["tokens.css", "collab-people.css", "panel.css", "modals.css", "trajectory.css"]],
-  ["orbit-core/collab/comment-render.js", ["tokens.css", "collab-people.css", "markdown.css"]],
-  ["orbit-core/collab/changes.js", ["tokens.css", "collab-people.css", "panel.css", "changes.css"]],
-  ["orbit-core/stats/stats-view.js", ["tokens.css", "panel.css", "cards.css", "charts.css"]],
-  ["orbit-core/stats/stats-widgets.js", ["tokens.css", "panel.css", "cards.css", "charts.css"]],
-  ["orbit-core/split-explorer/explorer-core.js", ["tokens.css", "cards.css", "split-explorer.css"]],
-  ["orbit-core/ui/ui-kit.js", ["tokens.css", "panel.css", "modals.css", "cards.css", "markdown.css"]],
-  ["orbit-core/ui/ui-widgets.js", ["tokens.css", "panel.css", "cards.css", "charts.css"]],
-  ["orbit-core/ui/ui-charts.js", ["tokens.css", "panel.css", "charts.css"]],
-  ["orbit-core/ui/date-picker.js", ["tokens.css", "panel.css", "date-picker.css"]],
-  ["orbit-core/ui/pickers.js", ["tokens.css", "panel.css", "modals.css", "pickers.css"]],
-  ["orbit-core/ui/live-editor.js", ["tokens.css", "modals.css", "markdown.css"]],
-  ["orbit-core/ui/trajectory.js", ["tokens.css", "panel.css", "modals.css", "trajectory.css"]],
-  ["orbit-core/ui/windowed-list.js", ["tokens.css", "panel.css", "windowed-list.css"]],
-  ["orbit-core/markdown/safe-markdown.js", ["tokens.css", "markdown.css"]],
-  ["orbit-collab-core/core.js", ["tokens.css", "collab-people.css"]],
-  ["orbit-collab-core/ui-kit.js", ["tokens.css", "collab-people.css", "panel.css", "modals.css", "cards.css", "markdown.css"]],
-  ["orbit-collab-core/pickers.js", ["tokens.css", "collab-people.css", "panel.css", "modals.css", "pickers.css"]],
-  ["orbit-collab-core/trajectory.js", ["tokens.css", "collab-people.css", "panel.css", "modals.css", "trajectory.css"]],
-  ["orbit-collab-core/changes.js", ["tokens.css", "collab-people.css", "panel.css", "changes.css"]],
-]);
-
-const MODULE_STYLE_MAP = new Map([
-  ["core.js", ["tokens.css", "collab-people.css"]],
-  ["person-style.js", ["tokens.css", "collab-people.css"]],
-  ["mentions.js", ["tokens.css", "collab-people.css"]],
-  ["identity-extension.js", ["tokens.css", "collab-people.css"]],
-  ["discussion.js", ["tokens.css", "collab-people.css", "panel.css", "modals.css", "markdown.css"]],
-  ["ui-kit.js", ["tokens.css", "panel.css", "modals.css", "cards.css", "markdown.css"]],
-  ["ui-widgets.js", ["tokens.css", "panel.css", "cards.css", "charts.css"]],
-  ["ui-charts.js", ["tokens.css", "panel.css", "charts.css"]],
-  ["date-picker.js", ["tokens.css", "panel.css", "date-picker.css"]],
-  ["pickers.js", ["tokens.css", "panel.css", "modals.css", "pickers.css"]],
-  ["live-editor.js", ["tokens.css", "modals.css", "markdown.css"]],
-  ["safe-markdown.js", ["tokens.css", "markdown.css"]],
-  ["comment-render.js", ["tokens.css", "collab-people.css", "markdown.css"]],
-  ["trajectory.js", ["tokens.css", "panel.css", "modals.css", "trajectory.css"]],
-  ["windowed-list.js", ["tokens.css", "panel.css", "windowed-list.css"]],
-  ["changes.js", ["tokens.css", "collab-people.css", "panel.css", "changes.css"]],
-]);
-
-const REGEX_PRECEDING_KEYWORDS = new Set([
-  "return", "throw", "case", "default", "typeof", "void", "delete",
-  "await", "yield", "in", "instanceof", "new", "of", "do", "else",
-  "export", "extends",
-]);
+export const KIT_STYLES_PATH = "orbit-core/styles";
+export const KIT_BLOCK_MARKER = "orbit-core-styles:";
+export const KIT_RULES_SHOWN_COUNT = 3;
+export const KIT_RULE_EXCERPT_CHARS = 120;
+export const JSON_MODULE_INDENT_SPACES = 2;
 
 const DEFAULT_BUILTIN_SET = new Set([
   ...builtinModules,
   ...builtinModules.map(name => (name.startsWith("node:") ? name.slice(5) : `node:${name}`)),
 ]);
 
-function isIdentStart(ch) {
-  return (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch === "_" || ch === "$";
-}
+const shippedModules = new Map();
+const shippedStyleModules = new Map();
+let acornParser;
 
-function isIdentPart(ch) {
-  return isIdentStart(ch) || (ch >= "0" && ch <= "9");
-}
-
-function isDigit(ch) {
-  return ch >= "0" && ch <= "9";
-}
-
-function canStartRegex(prevToken) {
-  if (!prevToken) return true;
-  if (prevToken.type === "id") return REGEX_PRECEDING_KEYWORDS.has(prevToken.value);
-  if (prevToken.type === "num" || prevToken.type === "str") return false;
-  if (prevToken.type === "punct") {
-    return prevToken.value !== ")" && prevToken.value !== "]" && prevToken.value !== "}"
-      && prevToken.value !== "++" && prevToken.value !== "--";
-  }
-  return true;
+function acornOnce() {
+  if (acornParser === undefined) acornParser = loadAcorn();
+  return acornParser;
 }
 
 function decodeStringLiteral(raw) {
@@ -157,186 +78,27 @@ function decodeStringLiteral(raw) {
   return out;
 }
 
-function tokenizeJavaScript(source) {
-  const tokens = [];
-  const stack = [];
-  let i = 0;
-  const n = source.length;
-  let prevToken = null;
-
-  const pushToken = (type, value, start, end) => {
-    const token = { type, value, start, end };
-    tokens.push(token);
-    prevToken = token;
-    return token;
-  };
-
-  while (i < n) {
-    const ch = source[i];
-    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n" || ch === "\v" || ch === "\f") {
-      i++;
-      continue;
-    }
-    if (ch === "/" && source[i + 1] === "/") {
-      i += 2;
-      while (i < n && source[i] !== "\n" && source[i] !== "\r") i++;
-      continue;
-    }
-    if (ch === "/" && source[i + 1] === "*") {
-      const end = source.indexOf("*/", i + 2);
-      i = end < 0 ? n : end + 2;
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      const start = i++;
-      while (i < n) {
-        if (source[i] === "\\") {
-          i += source[i + 1] === "\r" && source[i + 2] === "\n" ? 3 : 2;
-          continue;
-        }
-        if (source[i] === ch) { i++; break; }
-        if (source[i] === "\n" || source[i] === "\r") break;
-        i++;
-      }
-      pushToken("str", source.slice(start, i), start, i);
-      continue;
-    }
-    if (ch === "`") {
-      const start = i++;
-      // Enter template scanning mode via inline loop pushing/popping brace scopes on stack.
-      const scanTemplate = (tplStart) => {
-        while (i < n) {
-          const tc = source[i];
-          if (tc === "\\") {
-            i += 2;
-            continue;
-          }
-          if (tc === "`") {
-            i++;
-            pushToken("str", source.slice(tplStart, i), tplStart, i);
-            return;
-          }
-          if (tc === "$" && source[i + 1] === "{") {
-            i += 2;
-            prevToken = pushToken("punct", "${", i - 2, i);
-            stack.push({ kind: "template", braceDepth: 0, tplStart });
-            return;
-          }
-          i++;
-        }
-        pushToken("str", source.slice(tplStart, i), tplStart, i);
-      };
-      scanTemplate(start);
-      continue;
-    }
-    if (ch === "/" && canStartRegex(prevToken)) {
-      const start = i++;
-      let inClass = false;
-      while (i < n) {
-        const rc = source[i];
-        if (rc === "\\") { i += 2; continue; }
-        if (rc === "[") { inClass = true; i++; continue; }
-        if (rc === "]") { inClass = false; i++; continue; }
-        if (rc === "\n" || rc === "\r") break;
-        if (rc === "/" && !inClass) {
-          i++;
-          while (i < n && isIdentPart(source[i])) i++;
-          break;
-        }
-        i++;
-      }
-      pushToken("regex", source.slice(start, i), start, i);
-      continue;
-    }
-    if (ch === "{" || ch === "}") {
-      if (ch === "{") {
-        if (stack.length) stack[stack.length - 1].braceDepth++;
-        pushToken("punct", "{", i, i + 1);
-        i++;
-        continue;
-      }
-      const top = stack[stack.length - 1];
-      if (top && top.braceDepth === 0) {
-        pushToken("punct", "}", i, i + 1);
-        i++;
-        const tplStart = top.tplStart;
-        stack.pop();
-        while (i < n) {
-          const tc = source[i];
-          if (tc === "\\") { i += 2; continue; }
-          if (tc === "`") { i++; pushToken("str", source.slice(tplStart, i), tplStart, i); break; }
-          if (tc === "$" && source[i + 1] === "{") {
-            i += 2;
-            pushToken("punct", "${", i - 2, i);
-            stack.push({ kind: "template", braceDepth: 0, tplStart });
-            break;
-          }
-          i++;
-        }
-        continue;
-      }
-      if (top) top.braceDepth--;
-      pushToken("punct", "}", i, i + 1);
-      i++;
-      continue;
-    }
-    if (isIdentStart(ch)) {
-      const start = i++;
-      while (i < n && isIdentPart(source[i])) i++;
-      pushToken("id", source.slice(start, i), start, i);
-      continue;
-    }
-    if (isDigit(ch) || (ch === "." && isDigit(source[i + 1] || ""))) {
-      const start = i++;
-      while (i < n && (isIdentPart(source[i]) || source[i] === "." || ((source[i] === "+" || source[i] === "-") && (source[i - 1] === "e" || source[i - 1] === "E")))) i++;
-      pushToken("num", source.slice(start, i), start, i);
-      continue;
-    }
-    // Multi-character operators relevant to spread (`...require(...)`), property access (`?.`), and regex lookbehind (`++`, `--`).
-    const three = source.slice(i, i + 3);
-    if (three === "..." || three === "===" || three === "!==") {
-      pushToken("punct", three, i, i + 3);
-      i += 3;
-      continue;
-    }
-    const two = source.slice(i, i + 2);
-    if (two === "?." && !isDigit(source[i + 2] || "")) {
-      pushToken("punct", "?.", i, i + 2);
-      i += 2;
-      continue;
-    }
-    if (two === "++" || two === "--" || two === "=>" || two === "==" || two === "!=" || two === "<=" || two === ">=" || two === "&&" || two === "||" || two === "??") {
-      pushToken("punct", two, i, i + 2);
-      i += 2;
-      continue;
-    }
-    pushToken("punct", ch, i, i + 1);
-    i++;
-  }
-  return tokens;
+function isWholeTemplate(token) {
+  return token?.type === "template" && token.value.length >= 2 && token.value.startsWith("`") && token.value.endsWith("`");
 }
 
-/**
- * Lexically scans CommonJS source and extracts real `require("...")` call sites.
- * Skips comments, string literals, template literals (while scanning inside `${...}`),
- * regex literals, and property accesses (`obj.require(...)`, `obj?.require(...)`).
- */
 export function lexicalScanRequires(source) {
-  const tokens = tokenizeJavaScript(source);
+  if (!String(source).includes("require")) return [];
+  const { tokens } = scanJavaScript(source);
   const requires = [];
   for (let idx = 0; idx < tokens.length - 3; idx++) {
     const idTok = tokens[idx];
-    if (idTok.type !== "id" || idTok.value !== "require") continue;
+    if (idTok.type !== "name" || idTok.value !== "require") continue;
     const prev = idx > 0 ? tokens[idx - 1] : null;
     if (prev && ((prev.type === "punct" && (prev.value === "." || prev.value === "?."))
-      || (prev.type === "id" && (prev.value === "function" || prev.value === "class")))) {
+      || (prev.type === "name" && (prev.value === "function" || prev.value === "class")))) {
       continue;
     }
     const open = tokens[idx + 1];
     const arg = tokens[idx + 2];
     const close = tokens[idx + 3];
     if (open?.type !== "punct" || open.value !== "(") continue;
-    if (arg?.type !== "str" || (arg.value[0] !== "'" && arg.value[0] !== '"')) continue;
+    if (arg?.type !== "string") continue;
     if (close?.type !== "punct" || close.value !== ")") continue;
     const specifier = decodeStringLiteral(arg.value);
     if (specifier === null) continue;
@@ -350,30 +112,26 @@ export function lexicalScanRequires(source) {
   return requires;
 }
 
-/**
- * Lexically extracts literal `t("...")` and `i18n.t("...")` translation keys from JavaScript source,
- * skipping comments, strings, regexes, declarations, and unrelated method calls.
- */
 export function extractTranslationKeys(source) {
-  const tokens = tokenizeJavaScript(String(source ?? ""));
+  const { tokens } = scanJavaScript(String(source ?? ""));
   const keys = new Set();
   for (let idx = 0; idx < tokens.length - 3; idx++) {
     const idTok = tokens[idx];
-    if (idTok.type !== "id" || idTok.value !== "t") continue;
+    if (idTok.type !== "name" || idTok.value !== "t") continue;
     const prev = idx > 0 ? tokens[idx - 1] : null;
-    if (prev?.type === "id" && (prev.value === "function" || prev.value === "class"
+    if (prev?.type === "name" && (prev.value === "function" || prev.value === "class"
       || prev.value === "const" || prev.value === "let" || prev.value === "var")) {
       continue;
     }
     if (prev?.type === "punct" && (prev.value === "." || prev.value === "?.")) {
       const obj = idx >= 2 ? tokens[idx - 2] : null;
-      if (!(obj?.type === "id" && obj.value === "i18n")) continue;
+      if (!(obj?.type === "name" && obj.value === "i18n")) continue;
     }
     const open = tokens[idx + 1];
     const arg = tokens[idx + 2];
     const sep = tokens[idx + 3];
     if (open?.type !== "punct" || open.value !== "(") continue;
-    if (arg?.type !== "str") continue;
+    if (arg?.type !== "string" && !isWholeTemplate(arg)) continue;
     if (sep?.type !== "punct" || (sep.value !== ")" && sep.value !== ",")) continue;
     const key = decodeStringLiteral(arg.value);
     if (typeof key === "string" && key.length > 0) keys.add(key);
@@ -446,39 +204,111 @@ export function computeSuiteBuild({ suiteVersion, suiteDate, now = new Date() } 
   return `${version}+${datePart}`;
 }
 
-export function styleLayersForModules(moduleKeys) {
-  const needed = new Set();
-  for (const key of moduleKeys) {
-    const norm = String(key || "").replace(/\\/g, "/").replace(/^\.\//, "");
-    const base = path.posix.basename(norm);
-    const layers = PATH_STYLE_MAP.get(norm)
-      || (norm.startsWith("orbit-core/ui/") ? MODULE_STYLE_MAP.get(base)?.filter(layer => layer !== "collab-people.css") : null)
-      || MODULE_STYLE_MAP.get(base);
-    if (!layers) continue;
-    for (const layer of layers) needed.add(layer);
-  }
-  if (!needed.size) return [];
-  return STYLE_ORDER.filter(layer => needed.has(layer));
+function cssTokenText(tokens) {
+  return tokens.map(token => (token.type === "whitespace" ? " " : token.value)).join("").replace(/\s+/g, " ").trim();
 }
 
-export async function collectCoreStyles(stylesRoot, layerNames) {
-  if (!layerNames.length) return "";
-  const parts = [];
-  for (const name of layerNames) {
-    const css = await readFile(path.join(stylesRoot, name), "utf8");
-    parts.push(`/* --- orbit-core/styles/${name} --- */\n${css.trimEnd()}`);
+export function cssRuleTexts(css) {
+  const { tokens } = scanCss(String(css));
+  const rules = [];
+  const root = { context: "", prelude: "", declarations: [] };
+  const blocks = [root];
+  let pending = [];
+  for (const token of tokens) {
+    const block = blocks[blocks.length - 1];
+    if (token.type === "delim" && token.value === "{") {
+      blocks.push({ context: block === root ? "" : `${block.context}${block.prelude} > `, prelude: cssTokenText(pending), declarations: [] });
+      pending = [];
+    } else if (token.type === "delim" && token.value === "}" && block !== root) {
+      const declaration = cssTokenText(pending);
+      if (declaration) block.declarations.push(declaration);
+      pending = [];
+      blocks.pop();
+      if (block.declarations.length) rules.push(`${block.context}${block.prelude}{${block.declarations.join(";")}}`);
+    } else if (token.type === "delim" && token.value === ";") {
+      const declaration = cssTokenText(pending);
+      if (declaration && block !== root) block.declarations.push(declaration);
+      pending = [];
+    } else {
+      pending.push(token);
+    }
   }
-  return `${CORE_STYLE_BEGIN}\n/* Generated from Obsidian/orbit-core/styles/. Do not edit this shared block here. */\n${parts.join("\n\n")}\n${CORE_STYLE_END}\n`;
+  return rules;
 }
 
-export function stripCoreStyleBlock(css) {
-  const start = css.indexOf(CORE_STYLE_BEGIN);
-  if (start < 0) return css;
-  const end = css.indexOf(CORE_STYLE_END, start);
-  if (end < 0) return css;
-  const after = end + CORE_STYLE_END.length;
-  const trimmed = css.slice(0, start) + css.slice(after).replace(/^\r?\n/, "");
-  return trimmed;
+export async function readKitStyleRules(stylesRoot) {
+  const rules = new Map();
+  let files;
+  try { files = (await readdir(stylesRoot)).filter(file => file.endsWith(".css")).sort(); }
+  catch (error) { if (error.code === "ENOENT") return rules; throw error; }
+  for (const file of files) {
+    for (const rule of cssRuleTexts(await readFile(path.join(stylesRoot, file), "utf8"))) {
+      if (!rules.has(rule)) rules.set(rule, file);
+    }
+  }
+  return rules;
+}
+
+export function kitRulesInStylesheet(css, kitRules) {
+  const text = String(css);
+  const found = text.includes(KIT_BLOCK_MARKER) ? [{ layer: null, rule: KIT_BLOCK_MARKER }] : [];
+  for (const rule of cssRuleTexts(text)) {
+    if (kitRules.has(rule)) found.push({ layer: kitRules.get(rule), rule });
+  }
+  return found;
+}
+
+function assertOwnRulesOnly(relPath, css, kitRules) {
+  const found = kitRulesInStylesheet(css, kitRules);
+  if (!found.length) return;
+  const shown = found.slice(0, KIT_RULES_SHOWN_COUNT)
+    .map(({ layer, rule }) => (layer ? `${layer}: ${rule.slice(0, KIT_RULE_EXCERPT_CHARS)}` : `the core block marker ${rule}`));
+  throw new Error(`Plugin stylesheet carries kit rules: ${relPath} holds ${found.length} rule(s) of ${KIT_STYLES_PATH} (${shown.join(" | ")}). A plugin stylesheet holds its own rules only; orbit-core/ui/kit-styles.js injects the kit.`);
+}
+
+function assertNotBanned(text, key, bannedPattern) {
+  if (!bannedPattern || !bannedPattern.test(text)) return;
+  const match = text.match(bannedPattern);
+  throw new Error(`Bundle failed banned-content check: matched ${JSON.stringify(match?.[0] || "")} in ${key}`);
+}
+
+function shippedModule(raw, key, bannedPattern) {
+  let shipped = shippedModules.get(raw);
+  if (shipped === undefined) {
+    const stripped = stripComments(raw, { language: "javascript" });
+    const code = asciiJavaScript(stripped);
+    if (code !== raw) {
+      const proof = proveShippedJavaScript(raw, code, { acorn: acornOnce() });
+      if (!proof.ok) {
+        throw new Error(`Bundled module ${key} would change meaning when its comments are stripped and its text is escaped to ASCII (${proof.checks.join(", ")}): ${proof.problems.join("; ")}`);
+      }
+    }
+    shipped = { stripped, code, requires: lexicalScanRequires(code) };
+    shippedModules.set(raw, shipped);
+  }
+  assertNotBanned(shipped.stripped, key, bannedPattern);
+  return shipped;
+}
+
+function asciiLiteral(value, key, indentSpaces = 0) {
+  const literal = asciiJson(JSON.stringify(value, null, indentSpaces));
+  if (JSON.stringify(JSON.parse(literal)) !== JSON.stringify(value)) {
+    throw new Error(`Bundled module ${key} changed its value when escaped to ASCII`);
+  }
+  return literal;
+}
+
+function shippedStyleModule(raw, key, bannedPattern) {
+  let shipped = shippedStyleModules.get(raw);
+  if (shipped === undefined) {
+    const stripped = stripComments(raw, { language: "css" });
+    const proof = proveCss(raw, stripped);
+    if (!proof.ok) throw new Error(`Bundled stylesheet ${key} would change when its comments are stripped: ${proof.problems.join("; ")}`);
+    shipped = { stripped, code: `module.exports = ${asciiLiteral(stripped, key)};` };
+    shippedStyleModules.set(raw, shipped);
+  }
+  assertNotBanned(shipped.stripped, key, bannedPattern);
+  return shipped.code;
 }
 
 /**
@@ -502,6 +332,7 @@ export async function bundleCommonJs({
   const realAllowedRoots = await Promise.all(allowedRoots.map(dir => realpath(dir)));
   const modules = new Map();
   const realToKey = new Map();
+  const moduleId = key => asciiJson(JSON.stringify(key));
 
   async function collect(rawFile) {
     const canonical = await realpath(rawFile);
@@ -522,13 +353,18 @@ export async function bundleCommonJs({
       let parsed;
       try { parsed = JSON.parse(raw); }
       catch (error) { throw new Error(`Invalid JSON module ${key}: ${error.message}`); }
-      modules.set(key, `module.exports = ${JSON.stringify(parsed, null, 2)};`);
+      assertNotBanned(raw, key, bannedPattern);
+      modules.set(key, `module.exports = ${asciiLiteral(parsed, key, JSON_MODULE_INDENT_SPACES)};`);
+      return key;
+    }
+    if (path.extname(canonical) === ".css") {
+      modules.set(key, shippedStyleModule(raw, key, bannedPattern));
       return key;
     }
 
-    const requires = lexicalScanRequires(raw);
-    let code = raw;
-    for (const ref of [...requires].reverse()) {
+    const shipped = shippedModule(raw, key, bannedPattern);
+    let code = shipped.code;
+    for (const ref of [...shipped.requires].reverse()) {
       if (!ref.isRelative) {
         if (!isAllowedExternal(ref.specifier, { allowedExternals, forbidNodeBuiltins, forbidChildProcess })) {
           throw new Error(`Disallowed external require ${JSON.stringify(ref.specifier)} in ${key}`);
@@ -540,7 +376,7 @@ export async function bundleCommonJs({
         fallbackResolve,
       });
       const depKey = await collect(depFile);
-      code = code.slice(0, ref.start) + `__orbitUse(${JSON.stringify(depKey)})` + code.slice(ref.end);
+      code = code.slice(0, ref.start) + `__orbitUse(${moduleId(depKey)})` + code.slice(ref.end);
     }
     modules.set(key, code);
     return key;
@@ -548,11 +384,11 @@ export async function bundleCommonJs({
 
   const entryKey = await collect(entryFile);
   const definitions = [...modules]
-    .map(([id, code]) => `${JSON.stringify(id)}: (module, exports) => {\n${code}\n}`)
+    .map(([id, code]) => `${moduleId(id)}: (module, exports) => {\n${code}\n}`)
     .join(",\n");
   const licenseBlock = license.trim() ? `/*\n${license.trim()}\n*/\n` : "";
-  const buildConst = suiteBuild ? `const __ORBIT_SUITE_BUILD__ = ${JSON.stringify(suiteBuild)};\n` : "";
-  const bundle = `${banner}\n${licenseBlock}"use strict";\n${buildConst}const __orbitModules = {\n${definitions}\n};\nconst __orbitCache = new Map();\nfunction __orbitUse(id) {\n  if (__orbitCache.has(id)) return __orbitCache.get(id).exports;\n  const instance = { exports: {} };\n  __orbitCache.set(id, instance);\n  __orbitModules[id](instance, instance.exports);\n  return instance.exports;\n}\nmodule.exports = __orbitUse(${JSON.stringify(entryKey)});\n`;
+  const buildConst = suiteBuild ? `const __ORBIT_SUITE_BUILD__ = ${asciiJson(JSON.stringify(suiteBuild))};\n` : "";
+  const bundle = `${banner}\n${licenseBlock}"use strict";\n${buildConst}const __orbitModules = {\n${definitions}\n};\nconst __orbitCache = new Map();\nfunction __orbitUse(id) {\n  if (__orbitCache.has(id)) return __orbitCache.get(id).exports;\n  const instance = { exports: {} };\n  __orbitCache.set(id, instance);\n  __orbitModules[id](instance, instance.exports);\n  return instance.exports;\n}\nmodule.exports = __orbitUse(${moduleId(entryKey)});\n`;
 
   if (bannedPattern && bannedPattern.test(bundle)) {
     const match = bundle.match(bannedPattern);
@@ -586,15 +422,45 @@ async function safeWriteFile(file, content) {
   await writeFile(file, content);
 }
 
+async function readTextIfPresent(file) {
+  try { return await readFile(file, "utf8"); }
+  catch (error) { if (error.code === "ENOENT") return null; throw error; }
+}
+
+async function composedStylesheet(obsidianRoot, output, banner) {
+  const partsFolder = path.join(obsidianRoot, output.parts);
+  const parts = (await readdir(partsFolder)).filter(file => file.endsWith(".css")).sort();
+  const ownCss = (await Promise.all(parts.map(async file =>
+    `\n/* --- styles/${file} --- */\n${(await readFile(path.join(partsFolder, file), "utf8")).trimEnd()}\n`
+  ))).join("");
+  return `${banner}\n${ownCss}`;
+}
+
+async function buildMirror(mirror, { obsidianRoot, repoRoot, check, out }) {
+  if (!GENERATED_MIRRORS.includes(mirror)) {
+    throw new Error(`Unknown generated mirror ${JSON.stringify(mirror?.path)}; declare it in orbit-core/build/outputs.mjs`);
+  }
+  const text = generatedMirrorText(mirror.source, await readFile(path.join(repoRoot, mirror.source), "utf8"));
+  const target = path.join(obsidianRoot, mirror.path);
+  if (check || out) {
+    if (await readTextIfPresent(target) !== text) {
+      throw new Error(`Stale generated mirror: ${mirror.path}${out ? "; run node build.mjs first" : ""}`);
+    }
+    return;
+  }
+  await safeWriteFile(target, text);
+  console.log(`Built ${mirror.path} from ${mirror.source}`);
+}
+
 /**
  * Executes the standard suite build / check / --out workflow for plugins.
  */
 export async function runSuiteBuild({
   obsidianRoot,
   repoRoot = path.resolve(obsidianRoot, ".."),
-  coreStylesRoot = path.join(obsidianRoot, "orbit-core/styles"),
   sourcePlugins,
   prebuiltPlugins = [],
+  mirrors = [],
   banner = "// Generated by orbit-collab-core/build.mjs. Do not edit this installed copy.",
   styleBanner = name => `/* Generated from ${name}/styles/*.css. Edit those files, not this one. */`,
   fallbackResolve,
@@ -617,13 +483,16 @@ export async function runSuiteBuild({
   try { license = await readFile(path.join(repoRoot, "LICENSE"), "utf8"); }
   catch { /* Optional in standalone test fixtures. */ }
 
+  const kitRules = await readKitStyleRules(path.join(obsidianRoot, ...KIT_STYLES_PATH.split("/")));
+  for (const mirror of mirrors) await buildMirror(mirror, { obsidianRoot, repoRoot, check, out });
+
   const built = [];
   for (const name of sourcePlugins) {
-    const entryFile = path.join(obsidianRoot, name, "src/plugin.js");
-    if (!(await exists(entryFile))) continue;
+    const outputs = pluginOutputs(obsidianRoot, name);
+    if (!outputs.some(output => output.kind === "bundle")) continue;
 
     const result = await bundleCommonJs({
-      entryFile,
+      entryFile: path.join(obsidianRoot, name, "src/plugin.js"),
       sourceRoot: obsidianRoot,
       allowedRoots: [obsidianRoot],
       fallbackResolve,
@@ -637,30 +506,11 @@ export async function runSuiteBuild({
       bannedPattern,
     });
 
-    const layers = coreStylesRoot && (await exists(coreStylesRoot))
-      ? styleLayersForModules(result.modules)
-      : [];
-    const coreStyleHeader = layers.length ? await collectCoreStyles(coreStylesRoot, layers) : "";
-
-    const partsFolder = path.join(obsidianRoot, name, "styles");
-    let parts = null;
-    try { parts = (await readdir(partsFolder)).filter(file => file.endsWith(".css")).sort(); }
-    catch (error) { if (error.code !== "ENOENT") throw error; }
-
-    const styleTarget = path.join(obsidianRoot, name, "styles.css");
-    let stylesheet = null;
-    if (parts) {
-      const ownCss = (await Promise.all(parts.map(async file =>
-        `\n/* --- styles/${file} --- */\n${(await readFile(path.join(partsFolder, file), "utf8")).trimEnd()}\n`
-      ))).join("");
-      stylesheet = `${coreStyleHeader}${styleBanner(name)}\n${ownCss}`;
-    } else if (await exists(styleTarget)) {
-      const existingCss = await readFile(styleTarget, "utf8");
-      const ownCss = stripCoreStyleBlock(existingCss);
-      stylesheet = coreStyleHeader ? `${coreStyleHeader}${ownCss.replace(/^\r?\n/, "")}` : ownCss;
-    } else if (coreStyleHeader) {
-      stylesheet = coreStyleHeader;
-    }
+    const styleTarget = path.join(obsidianRoot, name, PLUGIN_STYLESHEET_FILE);
+    const stylesheetOutput = outputs.find(output => output.kind === "stylesheet");
+    const generatedStylesheet = stylesheetOutput ? await composedStylesheet(obsidianRoot, stylesheetOutput, styleBanner(name)) : null;
+    const shippedStylesheet = generatedStylesheet ?? await readTextIfPresent(styleTarget);
+    if (shippedStylesheet !== null) assertOwnRulesOnly(`${name}/${PLUGIN_STYLESHEET_FILE}`, shippedStylesheet, kitRules);
 
     const manifest = JSON.parse(await readFile(path.join(obsidianRoot, name, "manifest.json"), "utf8"));
     if (out) {
@@ -668,7 +518,7 @@ export async function runSuiteBuild({
       await mkdir(folder, { recursive: true });
       await writeFile(path.join(folder, "main.js"), result.bundle);
       await copyFile(path.join(obsidianRoot, name, "manifest.json"), path.join(folder, "manifest.json"));
-      if (stylesheet !== null) await writeFile(path.join(folder, "styles.css"), stylesheet);
+      if (shippedStylesheet !== null) await writeFile(path.join(folder, PLUGIN_STYLESHEET_FILE), shippedStylesheet);
       console.log(`Built ${name} into ${folder}`);
       built.push({ name, id: manifest.id, hash: result.hash });
       continue;
@@ -676,15 +526,15 @@ export async function runSuiteBuild({
 
     const target = path.join(obsidianRoot, name, "main.js");
     if (check) {
-      if (await readFile(target, "utf8") !== result.bundle) throw new Error(`Stale generated bundle: ${name}/main.js`);
-      if (stylesheet !== null && await readFile(styleTarget, "utf8") !== stylesheet) {
-        throw new Error(`Stale generated stylesheet: ${name}/styles.css`);
+      if (await readTextIfPresent(target) !== result.bundle) throw new Error(`Stale generated bundle: ${name}/main.js`);
+      if (generatedStylesheet !== null && await readTextIfPresent(styleTarget) !== generatedStylesheet) {
+        throw new Error(`Stale generated stylesheet: ${name}/${PLUGIN_STYLESHEET_FILE}`);
       }
     } else {
       await safeWriteFile(target, result.bundle);
-      if (stylesheet !== null) await safeWriteFile(styleTarget, stylesheet);
+      if (generatedStylesheet !== null) await safeWriteFile(styleTarget, generatedStylesheet);
     }
-    console.log(`${check ? "Verified" : "Built"} ${name}/main.js${stylesheet !== null ? " and styles.css" : ""}`);
+    console.log(`${check ? "Verified" : "Built"} ${name}/main.js${generatedStylesheet !== null ? " and styles.css" : ""}`);
     built.push({ name, id: manifest.id, hash: result.hash });
   }
 
@@ -692,19 +542,21 @@ export async function runSuiteBuild({
     const dir = path.join(obsidianRoot, name);
     const mainPath = path.join(dir, "main.js");
     const manifestPath = path.join(dir, "manifest.json");
-    const stylesPath = path.join(dir, "styles.css");
+    const stylesPath = path.join(dir, PLUGIN_STYLESHEET_FILE);
     if (!(await exists(mainPath)) || !(await exists(manifestPath))) {
       throw new Error(`Missing prebuilt plugin files in ${name}`);
     }
     const mainSource = await readFile(mainPath, "utf8");
     new vm.Script(mainSource, { filename: `${name}/main.js` });
+    const prebuiltStylesheet = await readTextIfPresent(stylesPath);
+    if (prebuiltStylesheet !== null) assertOwnRulesOnly(`${name}/${PLUGIN_STYLESHEET_FILE}`, prebuiltStylesheet, kitRules);
     const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
     if (out) {
       const folder = path.resolve(out, manifest.id);
       await mkdir(folder, { recursive: true });
       await copyFile(mainPath, path.join(folder, "main.js"));
       await copyFile(manifestPath, path.join(folder, "manifest.json"));
-      if (await exists(stylesPath)) await copyFile(stylesPath, path.join(folder, "styles.css"));
+      if (prebuiltStylesheet !== null) await copyFile(stylesPath, path.join(folder, PLUGIN_STYLESHEET_FILE));
       console.log(`Copied ${name} into ${folder}`);
     } else {
       console.log(`${check ? "Verified" : "Checked"} ${name}/main.js`);

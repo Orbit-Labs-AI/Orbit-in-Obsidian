@@ -7,14 +7,14 @@ body button.orbit-ui-date-field {
   display: inline-flex; align-items: center; justify-content: flex-start; gap: 7px; width: 100%; height: 32px; min-width: 0; padding: 0 10px; margin: 0;
   border: 1px solid var(--background-modifier-border); border-radius: var(--orbit-ui-radius-s); background: var(--background-modifier-form-field);
   box-shadow: none; color: var(--text-normal); font: 400 13px / 1 var(--font-interface); text-align: start; cursor: pointer;
-  transition: border-color 120ms ease, background-color 120ms ease;
+  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease;
 }
 body button.orbit-ui-date-field:hover:not(:disabled) { border-color: var(--background-modifier-border-hover); }
-body button.orbit-ui-date-field:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+body button.orbit-ui-date-field:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }
 body button.orbit-ui-date-field[aria-expanded="true"] { border-color: hsla(var(--interactive-accent-hsl), .6); }
 body button.orbit-ui-date-field:disabled { cursor: default; }
 .orbit-ui-date-field-icon { display: inline-flex; flex: 0 0 auto; color: var(--text-faint); }
-.orbit-ui-date-field-icon svg { width: 14px; height: 14px; }
+body .orbit-ui-date-field-icon svg { width: 14px; height: 14px; }
 .orbit-ui-date-field-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .orbit-ui-date-field[data-state="set"] .orbit-ui-date-field-icon { color: var(--text-muted); }
 .orbit-ui-date-field[data-state="empty"] .orbit-ui-date-field-text { color: var(--text-faint); }
@@ -30,7 +30,7 @@ body button.orbit-ui-date-field.mod-quiet[data-state="overdue"]:hover:not(:disab
   position: fixed; z-index: var(--layer-menu, 65); display: flex; flex-direction: column; width: 476px; max-width: calc(100vw - 16px);
   border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-m); background: var(--background-primary);
   box-shadow: var(--shadow-l); color: var(--text-normal); font-size: 13px; overflow: hidden;
-  animation: orbit-ui-date-picker-in 120ms ease-out;
+  animation: orbit-ui-date-picker-in var(--orbit-ui-fast) ease-out;
 }
 @keyframes orbit-ui-date-picker-in { from { opacity: 0; transform: translateY(-4px); } }
 .orbit-ui-date-picker [hidden] { display: none !important; }
@@ -40,7 +40,7 @@ body button.orbit-ui-date-field.mod-quiet[data-state="overdue"]:hover:not(:disab
 body .orbit-ui-date-picker input.orbit-ui-date-picker-input {
   width: 100%; height: 32px; padding: 0 calc(var(--orbit-ui-inset) - 1px); margin: 0; border-radius: var(--orbit-ui-radius-s); font-size: 13px;
 }
-body .orbit-ui-date-picker input.orbit-ui-date-picker-input:focus { box-shadow: var(--orbit-ui-focus); border-color: hsla(var(--interactive-accent-hsl), .6); }
+body .orbit-ui-date-picker input.orbit-ui-date-picker-input:focus { box-shadow: var(--orbit-ui-focus-ring); border-color: hsla(var(--interactive-accent-hsl), .6); }
 .orbit-ui-date-picker-preview { display: flex; align-items: baseline; gap: 8px; min-height: 18px; padding: 0 var(--orbit-ui-inset); color: var(--text-muted); font-size: 12px; line-height: 18px; }
 .orbit-ui-date-picker-preview-date { color: var(--text-normal); font-weight: 600; }
 .orbit-ui-date-picker-preview-hint { margin-inline-start: auto; color: var(--text-faint); }
@@ -60,15 +60,15 @@ body button.orbit-ui-date-picker-day {
   color: var(--text-normal); font: 400 13px / 1 var(--font-interface); font-variant-numeric: tabular-nums; cursor: pointer;
 }
 body button.orbit-ui-date-picker-day:hover { background: var(--orbit-ui-hover); }
-body button.orbit-ui-date-picker-day:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus); }
+body button.orbit-ui-date-picker-day:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }
 body button.orbit-ui-date-picker-day.is-past { color: var(--text-muted); }
 body button.orbit-ui-date-picker-day.is-outside { color: var(--text-faint); }
 body button.orbit-ui-date-picker-day.is-today { box-shadow: inset 0 0 0 1.5px hsla(var(--interactive-accent-hsl), .75); color: var(--text-accent); font-weight: 600; }
-body button.orbit-ui-date-picker-day.is-today:focus-visible { box-shadow: inset 0 0 0 1.5px hsla(var(--interactive-accent-hsl), .75), var(--orbit-ui-focus); }
+body button.orbit-ui-date-picker-day.is-today:focus-visible { box-shadow: inset 0 0 0 1.5px hsla(var(--interactive-accent-hsl), .75), var(--orbit-ui-focus-ring); }
 body button.orbit-ui-date-picker-day.is-candidate { background: hsla(var(--interactive-accent-hsl), .14); color: var(--text-accent); }
 body button.orbit-ui-date-picker-day.is-selected { background: var(--interactive-accent); color: var(--text-on-accent); font-weight: 600; box-shadow: none; }
 body button.orbit-ui-date-picker-day.is-selected:hover { background: var(--interactive-accent-hover); }
-body button.orbit-ui-date-picker-day.is-selected:focus-visible { box-shadow: 0 0 0 2px var(--background-primary), 0 0 0 4px hsla(var(--interactive-accent-hsl), .55); }
+body button.orbit-ui-date-picker-day.is-selected:focus-visible { box-shadow: 0 0 0 2px var(--background-primary), 0 0 0 4px var(--orbit-ui-focus-color); }
 body button.orbit-ui-date-picker-day:disabled { opacity: .3; cursor: default; }
 /* Narrow windows: quick choices above the calendar. */
 @media (max-width: 540px) {
@@ -80,3 +80,5 @@ body button.orbit-ui-date-picker-day:disabled { opacity: .3; cursor: default; }
   .orbit-ui-date-picker { animation: none; }
   body button.orbit-ui-date-field { transition: none; }
 }
+body :is(button.orbit-ui-date-field, .orbit-ui-date-field-icon, .orbit-ui-date-picker, .orbit-ui-date-picker-entry, .orbit-ui-date-picker-preview, .orbit-ui-date-picker-body,
+  .orbit-ui-date-picker-quick, .orbit-ui-date-picker-month, .orbit-ui-date-picker-grid, .orbit-ui-date-picker-row)[hidden] { display: none; }

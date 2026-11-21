@@ -23,6 +23,7 @@ const { t } = require("../runtime/i18n");
 const { getCapability } = require("../runtime/capabilities");
 const kit = require("./ui-kit");
 const { uiState } = require("./state");
+const { ensureKitStyles } = require("./kit-styles");
 const { archivedPath, within, safeNotePath } = require("../storage/vault-paths");
 
 // One tone per status and per priority for every chip that shows them (Board's cards, rows and dialogs, these pickers).
@@ -32,33 +33,6 @@ const STATUS_LABELS = { backlog: "Backlog", todo: "Todo", "in-progress": "In pro
 const MAX_ROWS = 150;
 const ORBIT_KINDS = ["personal-tasks", "personal-board"];
 
-function textHash(value) {
-  let hash = 2166136261;
-  for (let i = 0; i < value.length; i++) {
-    hash ^= value.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0).toString(36);
-}
-
-// One stylesheet per document, updated if the bundle CSS hash changes (`V2-COMP-04`).
-function ensureStyles(doc) {
-  if (!doc?.head) return;
-  const hash = textHash(CSS);
-  let style = doc.getElementById("orbit-pickers-style");
-  if (style) {
-    if (style.dataset.orbitHash !== hash) {
-      style.textContent = CSS;
-      style.dataset.orbitHash = hash;
-    }
-    return;
-  }
-  style = doc.createElement("style");
-  style.id = "orbit-pickers-style";
-  style.dataset.orbitHash = hash;
-  style.textContent = CSS;
-  doc.head.appendChild(style);
-}
 function node(parent, tag, className = "", text) {
   const el = parent.ownerDocument.createElement(tag);
   if (className) el.className = className;
@@ -114,7 +88,7 @@ class ListPicker extends Modal {
     this.busy = false;
   }
   onOpen() {
-    ensureStyles(this.contentEl.ownerDocument);
+    ensureKitStyles(this.contentEl, "pickers");
     this.modalEl.classList.add("orbit-ui-modal", "mod-narrow", "orbit-picker");
     this.titleEl?.setText?.(this.options.title || t("Choose"));
     const contentEl = this.contentEl;
@@ -288,7 +262,7 @@ function valueChip(parent, { label, icon: glyph, title, onOpen, onRemove, focusK
   return chip;
 }
 function chipList(parent, { items = [], onRemove, empty = "", disabled = false, className = "" } = {}) {
-  ensureStyles(parent.ownerDocument);
+  ensureKitStyles(parent, "pickers");
   const list = node(parent, "div", `orbit-picker-chips${className ? ` ${className}` : ""}`);
   for (const item of items) {
     const chip = valueChip(list, { label: item.label, icon: item.icon, title: item.title, focusKey: item.focusKey, onOpen: item.onOpen ? () => item.onOpen(item.id) : null,
@@ -369,7 +343,7 @@ class Suggestions {
 // ---- Labels ------------------------------------------------------------------------------------------------------
 
 function tokenField(parent, { value = [], suggestions = () => [], placeholder = "", label = "", onChange, disabled = false, maxLength = 100, max = 100 } = {}) {
-  ensureStyles(parent.ownerDocument);
+  ensureKitStyles(parent, "pickers");
   const el = node(parent, "div", "orbit-picker-tokens");
   let values = [...new Set((value || []).map(String))];
   const chips = node(el, "span", "orbit-picker-token-list");
@@ -430,7 +404,7 @@ function tokenField(parent, { value = [], suggestions = () => [], placeholder = 
 // ---- Single select with search and creation -----------------------------------------------------------------------
 
 function comboField(parent, { value = "", options = () => [], placeholder = "", label = "", createLabel = "New “{name}”", onChange, disabled = false, maxLength = 120, format = text => text } = {}) {
-  ensureStyles(parent.ownerDocument);
+  ensureKitStyles(parent, "pickers");
   const el = node(parent, "div", "orbit-picker-combo");
   let current = String(value || "");
   const input = node(el, "input", "orbit-picker-combo-input");
@@ -504,7 +478,7 @@ function formatFrequency(text) {
   return t({ days: "Every {count} days", weeks: "Every {count} weeks", months: "Every {count} months" }[parsed.unit], { count: parsed.n });
 }
 function frequencyField(parent, { value = "", onChange, disabled = false, label = "" } = {}) {
-  ensureStyles(parent.ownerDocument);
+  ensureKitStyles(parent, "pickers");
   const el = node(parent, "div", "orbit-picker-frequency");
   let current = String(value ?? "");
   const kind = node(el, "select", "dropdown orbit-picker-frequency-kind");
@@ -543,54 +517,8 @@ function frequencyField(parent, { value = "", onChange, disabled = false, label 
   return el;
 }
 
-const CSS = `
-.modal.orbit-ui-modal.orbit-picker { --orbit-ui-modal-width: 480px; margin-top: min(14vh, 120px); }
-.modal-container:has(> .modal.orbit-picker) { align-items: flex-start; }
-.orbit-picker > .modal-content { display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
-.orbit-picker [hidden] { display: none !important; }
-.orbit-picker input.orbit-picker-search { width: 100%; height: 34px; margin: 0; padding: 0 11px; border-radius: var(--orbit-ui-radius-s, 6px); font-size: 14px; }
-.orbit-picker-note { margin: 0; color: var(--text-muted); font-size: 12px; }
-.orbit-picker-list { display: flex; flex-direction: column; gap: 1px; min-height: 0; max-height: min(52vh, 440px); margin: 0 -2px; padding: 2px; overflow-y: auto; }
-.orbit-picker-row { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 6px 12px; border-radius: var(--orbit-ui-radius-s, 6px); color: var(--text-normal); cursor: pointer; }
-.orbit-picker-row:hover, .orbit-picker:has(.orbit-picker-search:focus) .orbit-picker-row[data-active="true"] { background: var(--background-modifier-hover); }
-.orbit-picker-row:focus-visible { outline: none; box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .45); }
-.orbit-picker-row.is-checked { background: hsla(var(--interactive-accent-hsl), .08); }
-.orbit-picker-row[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
-.orbit-picker-check { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 16px; height: 16px; border: 1px solid var(--background-modifier-border-hover); border-radius: 4px; color: var(--text-on-accent); }
-.orbit-picker-row.is-checked .orbit-picker-check { border-color: var(--interactive-accent); background: var(--interactive-accent); }
-.orbit-picker-check svg { width: 12px; height: 12px; }
-.orbit-picker-glyph { display: inline-flex; flex: 0 0 auto; color: var(--text-muted); }
-.orbit-picker-glyph svg { width: 14px; height: 14px; }
-.orbit-picker-current { color: var(--text-accent); }
-.orbit-picker-text { display: flex; flex: 1 1 auto; flex-direction: column; gap: 1px; min-width: 0; }
-.orbit-picker-title { overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-picker-meta { overflow: hidden; color: var(--text-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-picker-empty, .orbit-picker-more { margin: 0; padding: 16px 12px; color: var(--text-muted); font-size: 13px; text-align: center; }
-.orbit-picker-more { padding: 8px 12px; font-size: 12px; }
-.orbit-picker-count { color: var(--text-muted); font-size: 12px; }
-.orbit-picker-error:empty { display: none; }
-.orbit-picker-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 28px; }
-/* Value chips are the kit's value chips (kit.valueChip). In a field a long value may use the field's width; the kit
-   caps filter chips at 280 px for toolbars. */
-.orbit-ui-filter-chip.orbit-picker-chip { max-width: 100%; }
-.orbit-picker-empty-inline { margin: 0; color: var(--text-faint); font-size: 13px; }
-.orbit-picker-add { align-self: flex-start; }
-.orbit-picker-tokens, .orbit-picker-combo { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; width: 100%; min-height: 32px; padding: 2px 6px; border: 1px solid var(--background-modifier-border); border-radius: var(--orbit-ui-radius-s, 6px); background: var(--background-primary); cursor: text; }
-.orbit-picker-tokens:focus-within, .orbit-picker-combo:focus-within { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .25); }
-.orbit-picker-tokens.is-disabled, .orbit-picker-combo.is-disabled { opacity: .6; cursor: default; }
-.orbit-picker-token-list { display: contents; }
-.orbit-picker-tokens input.orbit-picker-token-input, .orbit-picker-combo input.orbit-picker-combo-input { flex: 1 1 80px; min-width: 80px; height: 26px; margin: 0; padding: 0 4px; border: 0; background: transparent; box-shadow: none; font-size: 14px; }
-.orbit-picker-tokens input:focus, .orbit-picker-combo input:focus { box-shadow: none; }
-.orbit-picker-suggest { position: fixed; z-index: var(--layer-menu, 65); max-width: 360px; max-height: 260px; padding: 4px; overflow-y: auto; border: 1px solid var(--background-modifier-border); border-radius: var(--orbit-ui-radius-m, 10px); background: var(--background-primary); box-shadow: var(--shadow-s); }
-.orbit-picker-suggest-row { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 8px; border-radius: var(--orbit-ui-radius-s, 6px); font-size: 13px; cursor: pointer; }
-.orbit-picker-suggest-row.is-active, .orbit-picker-suggest-row:hover { background: var(--background-modifier-hover); }
-.orbit-picker-suggest-text { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-picker-frequency { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.orbit-picker-frequency input.orbit-picker-frequency-count { width: 64px; }
-`;
-
 module.exports = {
   openListPicker, pickTasks, pickNotes, linkableNotes, taskItem, taskStatus, statusChip, taskPlace, plainText, conflicted,
   chipList, tokenField, comboField, frequencyField, parseFrequency, formatFrequency, frequencyValue,
-  STATUS_TONES, PRIORITY_TONES, STATUS_LABELS, ensureStyles,
+  STATUS_TONES, PRIORITY_TONES, STATUS_LABELS,
 };

@@ -57,10 +57,11 @@ test("document comment notification requires current safe document identity", ()
   const rows = collectReminders({ actor: "bob", comments: [comment], documentTopic: () => topic });
   assert.equal(rows[0].kind, "document"); assert.equal(rows[0].commentId, id);
 });
-test("notification implementation is a byte-exact generated pi-notify mirror", () => {
+test("notification implementation is the generated pi-notify mirror with its comments stripped", async () => {
+  const { generatedMirrorText } = await import("../../orbit-core/build/comments.mjs");
   const source = fs.readFileSync(path.resolve(__dirname, "../../../Pi/pi-notify/shared/notification.js"), "utf8");
   const mirror = fs.readFileSync(path.resolve(__dirname, "../../orbit-collab-core/native-notification.js"), "utf8");
-  assert.equal(mirror, "// Generated from Pi/pi-notify/shared/notification.js. Do not edit.\n" + source);
+  assert.equal(mirror, generatedMirrorText("Pi/pi-notify/shared/notification.js", source));
 });
 test("inbox clears the previous identity's content before an asynchronous snapshot", async () => {
   const Plugin = loadLocal(path.resolve(__dirname, "../src/plugin.js"), { Plugin: class {}, ItemView: class { constructor(content) { this.contentEl = content; } }, PluginSettingTab: class {}, Notice: class {} }, { append: "\nmodule.exports.ReminderView = ReminderView;" });

@@ -1,0 +1,12 @@
+[
+  "duration | orbit-comments/styles.css | .orbit-comments-margin .orbit-comments-margin-header | transition: opacity 140ms ease, transform 140ms ease",
+  "duration | orbit-comments/styles.css | .orbit-comments-margin.is-foldable:not(.is-folded) .orbit-comments-note | animation: orbit-comments-note-in 220ms ease-out",
+  "duration | orbit-comments/styles.css | .orbit-comments-margin.is-folded :is(.orbit-comments-note, .orbit-comments-margin-chip, .orbit-comments-margin-changes) | animation: orbit-comments-fade-in 120ms ease-out",
+  "duration | orbit-comments/styles.css | .orbit-comments-note | transition: top 140ms ease, box-shadow 120ms ease, border-color 120ms ease",
+  "duration | orbit-comments/styles.css | .orbit-discussion-actions | transition: opacity 120ms ease",
+  "duration | orbit-comments/styles.css | .orbit-discussion-fold-icon::before | transition: transform 120ms ease",
+  "duration | orbit-comments/styles.css | body button.orbit-ui-icon-btn.orbit-comments-passage | transition: opacity 120ms ease, background-color var(--orbit-ui-fast, 120ms) ease",
+  "reduced-motion | orbit-comments/styles.css | .orbit-comments-margin.is-foldable:not(.is-folded) .orbit-comments-note | animation: orbit-comments-note-in 220ms ease-out",
+  "reduced-motion | orbit-comments/styles.css | .orbit-comments-margin.is-folded :is(.orbit-comments-note, .orbit-comments-margin-chip, .orbit-comments-margin-changes) | animation: orbit-comments-fade-in 120ms ease-out",
+  "transition-property | orbit-comments/styles.css | .orbit-comments-note | top in transition: top 140ms ease, box-shadow 120ms ease, border-color 120ms ease"
+]

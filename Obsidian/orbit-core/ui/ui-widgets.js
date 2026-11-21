@@ -46,6 +46,7 @@ const { t, language } = require("../runtime/i18n");
 const { frameBatched } = require("../runtime/schedule");
 const { el, iconButton, popover, rows: kitRows, row: kitRow, cell: kitCell, spinner } = require("./ui-kit");
 const { uiState } = require("./state");
+const { ensureKitStyles } = require("./kit-styles");
 
 // A node's document and window: Obsidian's node.doc and node.win follow popout windows; elsewhere the document that
 // holds the node, else the global one.
@@ -111,6 +112,7 @@ function formatPercent(ratio, { digits = 0, sign = false } = {}) {
 // listener hides it once the pointer leaves the host or the host leaves the document, and a scroll hides it.
 // show(x, y) without build only moves it. Rows are built with textContent: labels are data.
 function chartTip(host) {
+  ensureKitStyles(host, "charts");
   const doc = docOf(host), win = winOf(host);
   const panel = doc.createElement("div");
   panel.className = "orbit-ui-chart-tip"; panel.setAttribute("role", "tooltip"); panel.setAttribute("aria-hidden", "true");
@@ -159,6 +161,7 @@ function tipRow(panel, { color, shape = "line", label = "", value = "" } = {}) {
 // is zero, unknown or neither way is good. A rise of ten times or more reads as a multiple ("×36" rather than
 // "+3,500%"). The accessible name (Obsidian's tooltip) adds the period it compares with.
 function delta(parent, { value, format = "percent", good = "up", against } = {}) {
+  ensureKitStyles(parent, "charts");
   const chip = el(parent, "span", "orbit-ui-delta");
   const known = isNumber(value), number = known ? Number(value) : 0;
   const text = !known ? "–" : format === "number" ? formatNumber(number, { sign: true })
@@ -180,6 +183,7 @@ function delta(parent, { value, format = "percent", good = "up", against } = {})
 // shortened from 10,000; in Chinese the 万 or 亿 of a shortened number joins the unit. set() changes the given fields.
 const STAT_SIZES = new Set(["s", "m", "l", "hero"]);
 function stat(parent, { label, value, unit, delta: change, caption, size } = {}) {
+  ensureKitStyles(parent, "charts");
   const root = el(parent, "div", `orbit-ui-stat mod-${STAT_SIZES.has(size) ? size : "auto"}`);
   const labelEl = el(root, "div", "orbit-ui-stat-label");
   const figure = el(root, "div", "orbit-ui-stat-figure");
@@ -213,6 +217,7 @@ function stat(parent, { label, value, unit, delta: change, caption, size } = {})
 // default); the caller orders the items. Past `limit` rows a quiet button shows the rest. Values take one style per
 // list: all shortened once the largest reaches 10,000.
 function barList(parent, { items = [], max, format, limit } = {}) {
+  ensureKitStyles(parent, "charts");
   const root = el(parent, "div", "orbit-ui-barlist");
   let list = [], open = false;
   function render() {
@@ -296,6 +301,7 @@ const luminance = ([r, g, b]) => [r, g, b].map(v => { const c = v / 255; return 
 // (one ResizeObserver, released when the bar leaves the document or on destroy()). `print` "value" prints amounts. With
 // focusable false the parts take no tab stop (hover still shows them): for a bar inside a row that is itself the control.
 function segmentBar(parent, { parts = [], tall = false, format = value => formatNumber(value), print = "share", label, focusable = true } = {}) {
+  ensureKitStyles(parent, "charts");
   const root = el(parent, "div", `orbit-ui-segbar${tall ? " mod-tall" : ""}`);
   root.setAttribute("role", "group");
   if (label) root.setAttribute("aria-label", label);
@@ -380,6 +386,7 @@ function segmentBar(parent, { parts = [], tall = false, format = value => format
 // A single ratio against its limit: the fill in `color` (the accent by default) on a track that is a lighter step of the
 // same colour, so the state reads across the whole bar.
 function meter(parent, { value = 0, max = 100, color, label } = {}) {
+  ensureKitStyles(parent, "charts");
   const root = el(parent, "div", "orbit-ui-meter");
   root.setAttribute("role", "meter"); root.setAttribute("aria-valuemin", "0"); root.setAttribute("aria-valuemax", String(max));
   if (label) root.setAttribute("aria-label", label);
@@ -397,6 +404,7 @@ function meter(parent, { value = 0, max = 100, color, label } = {}) {
 // Keys that name the series of a chart: a line key for lines, a square for bars and areas, a dot for nodes, then the
 // name in muted ink and an optional value. With onToggle each key is a toggle (aria-pressed) that hides its series.
 function legend(parent, { items = [], onToggle } = {}) {
+  ensureKitStyles(parent, "charts");
   const root = el(parent, "div", "orbit-ui-legend");
   if (!onToggle) root.setAttribute("role", "list");
   const off = new Set();
@@ -434,6 +442,7 @@ function legend(parent, { items = [], onToggle } = {}) {
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort, onSort, decorate } = {}) {
+  ensureKitStyles(parent, "charts");
   const doc = docOf(parent);
   const tracks = columns.map((column, index) => (typeof column.width === "number" ? `${column.width}px` : column.width) || (index ? "minmax(52px, 1fr)" : "minmax(0, 1.6fr)"));
   const list = kitRows(parent, { cols: tracks.join(" ") });
@@ -595,6 +604,7 @@ const homes = new WeakMap();
 const FLIP = "orbit-ui-flip";
 
 function widgetGrid(parent, { label, editing = false, onReorder, even = true } = {}) {
+  ensureKitStyles(parent, "charts");
   const root = el(parent, "div", "orbit-ui-widget-grid");
   root.setAttribute("role", "list");
   if (label) root.setAttribute("aria-label", label);
@@ -836,6 +846,7 @@ function sizeGlyph(parent, wide, high) {
 function widget(target, { id, title = "", icon, size = "2x2", sizes, caption, tone, onResize, onRemove, menu, actions = [] } = {}) {
   const grid = target && typeof target.add === "function" && target.el ? target : null, parent = grid ? grid.el : target;
   const doc = docOf(parent), root = doc.createElement("section");
+  ensureKitStyles(doc, "charts");
   root.className = "orbit-ui-widget";
   const serial = ++uiState(doc).widgetSerial;
   const key = id ?? `tile-${serial}`;
@@ -859,7 +870,6 @@ function widget(target, { id, title = "", icon, size = "2x2", sizes, caption, to
   root.setAttribute("aria-labelledby", titleEl.id);
   const captionEl = el(head, "span", "orbit-ui-widget-caption");
   el(head, "span", "orbit-ui-spacer");
-  spinner(head).classList.add("orbit-ui-widget-busy");
   const tools = el(head, "div", "orbit-ui-widget-actions");
   for (const action of actions || []) {
     const button = iconButton(tools, { icon: action.icon, label: action.label, size: "small", onClick: action.onClick });
@@ -907,7 +917,29 @@ function widget(target, { id, title = "", icon, size = "2x2", sizes, caption, to
     return handle;
   }
   function setCaption(text) { captionEl.textContent = text ?? ""; captionEl.hidden = !text; return handle; }
-  function setBusy(on) { root.classList.toggle("is-busy", Boolean(on)); root.setAttribute("aria-busy", String(Boolean(on))); return handle; }
+  let busySpinner = null, busyTimer = null;
+  function setBusy(on) {
+    const win = doc.defaultView || globalThis;
+    if (!on) {
+      if (busyTimer !== null) win.clearTimeout(busyTimer);
+      busyTimer = null;
+      busySpinner?.remove();
+      busySpinner = null;
+      root.classList.remove("is-busy");
+      root.removeAttribute("aria-busy");
+      return handle;
+    }
+    if (busySpinner || busyTimer !== null) return handle;
+    busyTimer = win.setTimeout(() => {
+      busyTimer = null;
+      busySpinner = spinner(head);
+      busySpinner.classList.add("orbit-ui-widget-busy");
+      head.insertBefore(busySpinner, tools);
+      root.classList.add("is-busy");
+      root.setAttribute("aria-busy", "true");
+    }, require("./loading").BUSY_DELAY_MS);
+    return handle;
+  }
   // An empty tile says so in place of its body (which stays, so a chart in it keeps its state for later).
   function setEmpty(text) {
     if (text === null || text === undefined || text === false) { emptyEl?.remove(); emptyEl = null; root.classList.remove("is-empty"); return handle; }

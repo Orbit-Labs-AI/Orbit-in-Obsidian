@@ -37,6 +37,7 @@ const { frameBatched } = require("../runtime/schedule");
 const { el } = require("./ui-kit");
 const { chartTip, tipRow, tipTitle, formatNumber, legend } = require("./ui-widgets");
 const { uiState } = require("./state");
+const { ensureKitStyles } = require("./kit-styles");
 const { levelsOf, levelOf } = require("../stats/levels");
 
 const docOf = node => node?.doc || (node?.getRootNode?.()?.nodeType === 9 ? node.getRootNode() : null) || globalThis.activeDocument || globalThis.document;
@@ -118,6 +119,7 @@ const weekdayNames = (names, form = "short") => (Array.isArray(names) && names.l
 // The frame every chart shares: the element, its plot, the tooltip and one ResizeObserver on the plot. draw(chart)
 // runs when the plot's size changes and on update(); a plot without height (no flex column around it) gets `fallback`.
 function frame(parent, kind, options, { draw, fallback = 180, focusable = false, changed, controls = () => false } = {}) {
+  ensureKitStyles(parent, "charts");
   const root = el(parent, "div", `orbit-ui-chart mod-${kind}`);
   root.setAttribute("role", "group");
   const plot = el(root, "div", "orbit-ui-chart-plot");
@@ -275,6 +277,7 @@ function keyboard(chart, { steps, count, start, show, pick, clear }) {
 // A tiny line (2px) with a soft wash under it and the newest value marked by a dot; zero is its floor. Hover shows the
 // nearest value (titled by x[index] when given).
 function sparkline(parent, options = {}) {
+  ensureKitStyles(parent, "charts");
   const doc = docOf(parent);
   const root = el(parent, "div", "orbit-ui-chart mod-spark");
   root.setAttribute("role", "group");
@@ -551,6 +554,7 @@ function lineChart(parent, options = {}) {
 
 // --- Column chart ---------------------------------------------------------------------------------------------------
 function columnChart(parent, options = {}) {
+  ensureKitStyles(parent, "charts");
   const doc = docOf(parent), root = el(parent, "div", "orbit-ui-chart mod-columns");
   root.setAttribute("role", "group"); root.tabIndex = 0;
   const plot = el(root, "div", "orbit-ui-chart-plot"), tip = chartTip(root), win = winOf(root);

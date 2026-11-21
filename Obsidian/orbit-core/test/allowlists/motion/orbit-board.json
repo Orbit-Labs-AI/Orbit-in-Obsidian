@@ -1,0 +1,6 @@
+[
+  "duration | orbit-board/styles/10-board.css | .orbit-board button.orbit-board-older[aria-busy=\"true\"] svg | animation: orbit-board-older-turn 1s linear infinite",
+  "duration | orbit-board/styles/40-dialogs.css | .orbit-board-editor-main | transition: border-color 120ms ease",
+  "duration | orbit-board/styles/60-whiteboard.css | .orbit-board-wb-handle | transition: opacity .12s",
+  "reduced-motion | orbit-board/styles/10-board.css | .orbit-board-row.is-flash | animation: orbit-board-flash 1.6s ease-out"
+]

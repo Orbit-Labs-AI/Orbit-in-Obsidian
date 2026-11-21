@@ -13,6 +13,7 @@ const { Platform, Scope, setIcon } = require("obsidian");
 const { t, language } = require("../runtime/i18n");
 const kit = require("./ui-kit");
 const { uiState } = require("./state");
+const { ensureKitStyles } = require("./kit-styles");
 
 const MIN = "2000-01-01", MAX = "2100-12-31", DAY = 86400000;
 const pad = number => String(number).padStart(2, "0");
@@ -330,6 +331,7 @@ class DatePicker {
 }
 
 function openDatePicker(anchor, { value = "", onPick, onClear } = {}) {
+  ensureKitStyles(anchor, "dates");
   const state = uiState(anchor?.ownerDocument);
   state.datePicker?.close();
   const picker = new DatePicker(anchor, { value: fromIso(value) ? value : "", onPick, onClear });
@@ -339,7 +341,9 @@ function openDatePicker(anchor, { value = "", onPick, onClear } = {}) {
 }
 
 function dateField(parent, { value = "", onChange, placeholder = t("Choose a date"), disabled = false, label = "", overdue, className = "" } = {}) {
-  const doc = parent.ownerDocument, field = create(doc, "button", `orbit-ui-date-field${className ? ` ${className}` : ""}`);
+  const doc = parent.ownerDocument;
+  ensureKitStyles(doc, "dates");
+  const field = create(doc, "button", `orbit-ui-date-field${className ? ` ${className}` : ""}`);
   field.type = "button";
   field.setAttribute("aria-haspopup", "dialog"); field.setAttribute("aria-expanded", "false");
   setIcon?.(append(field, "span", "orbit-ui-date-field-icon"), "calendar");

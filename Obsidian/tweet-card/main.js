@@ -28,25 +28,6 @@ const __orbitModules = {
 "tweet-card/src/plugin.js": (module, exports) => {
 'use strict';
 
-/*
- * Orbit Cards (plugin id orbit-tweet-card, Orbit Labs) — renders links as cards.
- *
- * Two kinds of links alone on their line become cards in Live Preview and Reading
- * view: X post links, as Tweet Card always did (bare, or named while the team
- * setting allows it), and any link titled "card" ([text](url "card")): GitHub
- * issues, pull requests, repositories and commits, and other web pages. A paste of
- * one URL inserts a short link, each card's menu switches it to a link and back,
- * and dragging a card's edge gives it its own width, kept in the link's text
- * ([text|480](url "card")); these are the only edits the plugin makes to notes.
- * Fetched cards are cached on this device only (cache.json, next to this file).
- *
- * The sources are the modules of this folder; orbit-collab-core/build.mjs bundles
- * them into main.js. Obsidian supplies `obsidian` and `@codemirror/*`; there are no
- * other dependencies. It is part of the Orbit collaboration suite (Orbit Collab)
- * and follows Orbit Identity's language and Orbit Sync's team settings while they
- * run; it works on its own too.
- */
-
 const { MarkdownView, Plugin, debounce } = require('obsidian');
 const { lang, setLanguage } = __orbitUse("tweet-card/src/strings.js");
 const { applyStyle, setCardWidth } = __orbitUse("tweet-card/src/render.js");
@@ -61,14 +42,12 @@ const { pasteLink } = __orbitUse("tweet-card/src/paste.js");
 const { switchCard, resizeCard, lineMenu, toggleLine } = __orbitUse("tweet-card/src/menu.js");
 const { addControls, listen } = __orbitUse("tweet-card/src/controls.js");
 
-// Plugins of the Orbit collaboration suite that this one follows when they run.
 const IDENTITY_PLUGIN = 'orbit-identity';
 const SYNC_PLUGIN = 'orbit-sync';
-// Performance (Orbit Collab 0.1.0).
-const NEAR_VIEW = '600px 0px';     // Reading view: an uncached card is fetched when it comes this close to view
-const SLOW_FETCH = 3000;           // ms; slower requests are reported to the suite's diagnostics
-const SAVE_IDLE = 5000;            // ms; the cache is written when the app is idle, at the latest this long after
-const SWEEP_AFTER = 600e3;         // ms; cards of notes closed this long ago are no longer waited for or re-mounted
+const NEAR_VIEW = '600px 0px';
+const SLOW_FETCH = 3000;
+const SAVE_IDLE = 5000;
+const SWEEP_AFTER = 600e3;
 const CACHE_FILE = 'cache.json';
 const MANAGED_MARKERS = [
   'Tools/obsidian/access.json',
@@ -78,38 +57,30 @@ const MANAGED_MARKERS = [
   'Collaboration/team.json',
   'collaboration/team.json',
 ];
-// The device-only switch that stops all requests, in Obsidian's per-vault local storage: never in data.json, so no
-// team policy can share it.
 const OFFLINE_KEY = 'orbit-tweet-card-offline';
-// Error messages that are safe to report: fixed texts, never a URL or a page.
 const FETCH_MESSAGE = /^(timeout|rate-limited|projects-miss|(syndication )?HTTP \d+)$/;
 
-// The suite's diagnostics sink (Orbit Collab 0.1.0), when a suite plugin created it: errors and slow requests, never
-// note text or post contents. Without the sink nothing is recorded.
 function diagnose(plugin, level, event, ms, data) {
   const sink = plugin?.app?.orbitDiagnostics;
   if (!sink || sink.version !== 1 || typeof sink.push !== 'function') return;
   try {
     if (!plugin.diagnosticsAttached) { sink.attach?.(plugin.manifest?.id || 'orbit-tweet-card'); plugin.diagnosticsAttached = sink; }
     sink.push({ plugin: plugin.manifest?.id || 'orbit-tweet-card', build: plugin.manifest?.version, level, event, ms, data });
-  } catch (_) { /* diagnostics never break cards */ }
+  } catch (_) {}
 }
-
-/* ---------- Plugin ---------- */
 
 class TweetCardPlugin extends Plugin {
   async onload() {
     const saved = (await this.loadData()) || {};
     this.settings = sanitizeSettings(saved.settings);
     this.epochs = Object.fromEntries(PROVIDERS.map((provider) => [provider.id, 0]));
-    this.heights = new Map();   // card id → last card height in the editor
-    this.waiting = new Map();   // Reading view: card host → its fetch, until it comes near view
-    this.hosts = new Map();     // Reading view: card host → when it was mounted, to re-mount it when what cards show changes
+    this.heights = new Map();
+    this.waiting = new Map();
+    this.hosts = new Map();
     this.nearObservers = new Map();
-    this.listening = new WeakSet();  // documents whose card controls are listened to
+    this.listening = new WeakSet();
     this.swept = 0;
     this._managedVault = false;
-    // Writing the cache serialises every kept card: it waits for an idle moment, so typing and scrolling stay smooth.
     this.saveCache = debounce(() => this.whenIdle(() => this.writeCache()), 2000, true);
     const cache = await this.readCache(saved);
     this.store = new CardStore(cache.saved, () => this.saveCache());
@@ -143,8 +114,6 @@ class TweetCardPlugin extends Plugin {
     this.addCommand({ id: 'toggle-line-card', name: lang.T.toggleLine, editorCheckCallback: (checking, editor, info) => toggleLine(this, checking, editor, info) });
     this.addCommand({ id: 'line-card-menu', name: lang.T.lineMenu, editorCheckCallback: (checking, editor) => lineMenu(this, checking, editor) });
     this.addSettingTab(this.settingTab = new TweetCardSettingTab(this.app, this));
-    // The suite: Orbit Identity's language and Orbit Sync's team settings, when they run; Orbit Projects' connection
-    // and cache decide what GitHub cards show; Identity's folder owners' rules decide whether a card offers its handles.
     for (const name of ['orbit-identity:preferences', 'orbit-language:changed', 'orbit-identity:loaded', 'orbit-identity:changed', 'orbit-sync:team-settings']) {
       this.registerEvent(this.app.workspace.on(name, () => this.suiteChanged()));
     }
@@ -166,8 +135,6 @@ class TweetCardPlugin extends Plugin {
     return `${this.manifest.dir || `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/${CACHE_FILE}`;
   }
 
-  // { saved, moved }: cache.json, or the old cache from data.json (Tweet Card up to 0.1.0-dev.4), which moveCache
-  // then writes to cache.json and drops from data.json. A cache that cannot be read starts empty.
   async readCache(saved) {
     const adapter = this.app.vault.adapter, path = this.cachePath();
     try {
@@ -197,7 +164,6 @@ class TweetCardPlugin extends Plugin {
     }
   }
 
-  // Settings only: the cache has its own file.
   saveSettings() {
     return this.saveData({ settings: this.settings });
   }
@@ -214,17 +180,12 @@ class TweetCardPlugin extends Plugin {
     this.refreshViews('content');
   }
 
-  // The suite's language from Orbit Identity, 'zh' or 'en', or null without it.
   identityLanguage() {
     let language;
     try { language = this.app.plugins?.plugins?.[IDENTITY_PLUGIN]?.api?.preferences?.()?.language; } catch (_) { return null; }
     return typeof language === 'string' && language ? (/^zh/i.test(language) ? 'zh' : 'en') : null;
   }
 
-  // Which settings the team shares through Orbit Sync while it runs ({ shared, editable, maintainers }),
-  // or null. The settings live under `settings` in data.json (up to 0.1.0-dev.4 next to the device's
-  // `cache`), so a policy names them as `settings` or `settings.<key>`. On a member's device the shared settings are
-  // the maintainers' and cannot be changed here.
   teamSettings() {
     let info;
     try { info = this.app.plugins?.plugins?.[SYNC_PLUGIN]?.api?.teamSettings?.(this.manifest.id); } catch (_) { return null; }
@@ -237,7 +198,6 @@ class TweetCardPlugin extends Plugin {
     return shared.length ? { shared, editable: info.editable !== false, maintainers: list(info.maintainers) } : null;
   }
 
-  // The suite's language or team settings changed: cards and an open settings page follow.
   suiteChanged() {
     if (this.unloaded || !this.store) return;
     const before = lang.locale;
@@ -250,9 +210,6 @@ class TweetCardPlugin extends Plugin {
     if (this.settingTab?.containerEl?.isConnected) this.settingTab.display();
   }
 
-  // Obsidian, and Orbit Sync after it writes the team's settings, call this when data.json changed
-  // on disk. The settings are read again and applied at once; the in-memory cache stays (it belongs
-  // to this device). Without a change it does nothing.
   async onExternalSettingsChange() {
     if (this.unloaded || !this.store) return;
     let saved;
@@ -267,7 +224,6 @@ class TweetCardPlugin extends Plugin {
     this.redrawSettings();
   }
 
-  // Archived and excluded notes are history: no cards, no requests (on by default).
   skips(path) {
     if (!this.settings.skipArchive || typeof path !== 'string' || !path) return false;
     return path.split('/').some((part) => /^archive$/i.test(part)) || this.app.metadataCache?.isUserIgnored?.(path) === true;
@@ -283,7 +239,6 @@ class TweetCardPlugin extends Plugin {
     for (const doc of this.documents()) applyStyle(doc, null);
   }
 
-  // Probes disk markers for managed TeamHub/Collab vaults so access gating fails closed even before Identity loads.
   async probeManagedVault() {
     const adapter = this.app?.vault?.adapter;
     if (!adapter || typeof adapter.exists !== 'function') return;
@@ -296,11 +251,10 @@ class TweetCardPlugin extends Plugin {
           }
           return;
         }
-      } catch (_) { /* ignore adapter errors */ }
+      } catch (_) {}
     }
   }
 
-  // Words follow the suite's language while Orbit Identity runs, else this plugin's setting.
   applySettings() {
     setLanguage(this.identityLanguage() ?? this.settings.language);
     const beforeLimit = this.store.limit;
@@ -311,7 +265,6 @@ class TweetCardPlugin extends Plugin {
     if (this.settings.cacheSize < beforeLimit) void this.writeCache();
   }
 
-  // Stops watching and tracking a detached Reading view card host immediately (`PERF-11`).
   unwatch(host) {
     if (!host) return;
     this.nearObservers.get(host.ownerDocument?.defaultView)?.unobserve(host);
@@ -319,11 +272,6 @@ class TweetCardPlugin extends Plugin {
     this.hosts.delete(host);
   }
 
-  // Renders the card of `ref` into `host`: from the cache, from what a provider knows without a request (Orbit
-  // Projects), or a loading card that is filled once the request answers. `where`: { view } in Live Preview, where a
-  // link may still be typed, so the request waits until it has settled; { sourcePath, section? } in Reading view,
-  // where it waits until the card comes near view. A stale cached card refreshes the same way, and only a fresh answer
-  // replaces it. `width`: the card's own width from its link, or null for the default width.
   mount(host, ref, onChange, where, width = null, options = {}) {
     host.orbitCard = { ref, where, width };
     setCardWidth(host, width, ref.provider.minWidth);
@@ -363,8 +311,6 @@ class TweetCardPlugin extends Plugin {
     else this.whenNear(host, load);
   }
 
-  // Reading view renders sections around the visible ones and keeps others aside: a card is fetched when it comes
-  // near the visible part of the note, not for every link of a long note at once.
   whenNear(host, load) {
     if (!host.isConnected) return;
     const win = host.ownerDocument?.defaultView || window;
@@ -390,14 +336,12 @@ class TweetCardPlugin extends Plugin {
     observer.observe(host);
   }
 
-  // Reading view card hosts, so a change of what cards show re-mounts them instead of re-rendering whole notes.
   track(host) {
     const now = Date.now();
     this.hosts.set(host, now);
     if (now - this.swept > 60e3) this.sweep(now);
   }
 
-  // Cards of notes that were closed long ago stop waiting and are no longer re-mounted (at most once a minute).
   sweep(now) {
     this.swept = now;
     for (const [host, at] of this.hosts) if (!host.isConnected && now - at > SWEEP_AFTER) this.hosts.delete(host);
@@ -408,7 +352,6 @@ class TweetCardPlugin extends Plugin {
     }
   }
 
-  // A pop-out window closed: its observer and the cards it showed go.
   windowClosed(win) {
     this.nearObservers.get(win)?.disconnect();
     this.nearObservers.delete(win);
@@ -417,48 +360,37 @@ class TweetCardPlugin extends Plugin {
     }
   }
 
-  // Obsidian's editor-paste event (and the e2e check): a pasted URL becomes a short link.
   paste(evt, editor, info) {
     return pasteLink(this, evt, editor, info);
   }
 
-  // The card menu's switch: writes the card's line as a link (`on` false) or as a card.
   switchCard(host, on) {
     return switchCard(this, host, on);
   }
 
-  // What a drag, a double click on a handle and the menu's width items do: writes the card's own width into its link
-  // (`width` null: the default width).
   resizeCard(host, width) {
     return resizeCard(this, host, width);
   }
 
-  // Whether a "card" link to `url` may request that host (web pages only; X and GitHub ask fixed API hosts).
   fetchable(url) {
     return fetchable(url);
   }
 
-  // Runs `task` when the app is idle (at the latest after SAVE_IDLE), or at once while the plugin unloads.
   whenIdle(task) {
     if (this.unloading || typeof window === 'undefined' || typeof window.requestIdleCallback !== 'function') return task();
     window.requestIdleCallback(() => task(), { timeout: SAVE_IDLE });
   }
 
-  // The main window and any pop-out windows.
   documents() {
     const docs = new Set([document]);
     this.app.workspace.iterateAllLeaves((leaf) => docs.add(leaf.view.containerEl.ownerDocument));
     return docs;
   }
 
-  // Applies size, alignment, colour and density settings to every window.
   restyle() {
     for (const doc of this.documents()) applyStyle(doc, this.settings);
   }
 
-  // Shows a change. 'detect' (which links are cards changed): every open note renders again. 'content' (what cards
-  // show changed): only cards are re-mounted, in Live Preview through new widgets and in Reading view host by host,
-  // so notes with diagrams are not drawn again; `providerId` limits that to one provider's cards.
   refreshViews(scope = 'content', providerId = null) {
     for (const id of Object.keys(this.epochs)) if (!providerId || id === providerId) this.epochs[id] += 1;
     this.app.workspace.iterateAllLeaves((leaf) => {
@@ -482,7 +414,6 @@ class TweetCardPlugin extends Plugin {
     }
   }
 
-  // The command: drops the cached cards of the active note and shows them again.
   refetch() {
     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
     const ids = [];
@@ -502,22 +433,13 @@ module.exports = TweetCardPlugin;
 "tweet-card/src/controls.js": (module, exports) => {
 'use strict';
 
-// The card's controls: the menu button, the context menu, the handles on the card's edges that resize it as Obsidian
-// resizes an image, and in Live Preview the click on the card's body that moves the cursor onto its line. Cards carry
-// only plain elements; the listeners are one set per window, delegated from its document, so a note with many cards
-// adds none, and nothing runs until a card is pressed.
-
 const { Notice, setIcon } = require('obsidian');
 const { lang } = __orbitUse("tweet-card/src/strings.js");
 const { setCardWidth, widthRange } = __orbitUse("tweet-card/src/render.js");
 const { resizable, refusal, resizeCard, openMenu } = __orbitUse("tweet-card/src/menu.js");
 
-// Pointer travel below this many pixels is a click, not a drag, so a double click saves no width before it resets it.
 const DEAD_ZONE = 3;
 
-// The menu button and the resize handles, added after each render (a render empties the host; a change of the folder
-// owners' rules renders the cards again). Handles only where the card can write its width and the member may edit the
-// note; the start edge's handle shows only on centred cards (styles.css).
 function addControls(plugin, host) {
   const button = host.createEl('button', { cls: 'tweet-card-menu clickable-icon', attr: { type: 'button', 'aria-label': lang.T.cardMenu } });
   setIcon(button, 'more-horizontal');
@@ -525,8 +447,6 @@ function addControls(plugin, host) {
   for (const edge of ['start', 'end']) host.createDiv({ cls: `tweet-card-resize mod-${edge}`, attr: { 'aria-hidden': 'true' } });
 }
 
-// One set of listeners on a window's document (the main window, and each pop-out as it opens), removed when the plugin
-// unloads. They capture, so a card's controls act before the editor and Obsidian's own menus see the event.
 function listen(plugin, doc) {
   if (plugin.listening.has(doc)) return;
   plugin.listening.add(doc);
@@ -538,7 +458,6 @@ function listen(plugin, doc) {
     const handle = event.target.closest('.tweet-card-resize');
     if (handle) startResize(plugin, event, host, handle);
   });
-  // A double click on a handle returns the card to the default width.
   on('dblclick', (event, host) => {
     if (!event.target.closest('.tweet-card-resize')) return;
     stop(event);
@@ -561,8 +480,6 @@ function stop(event) {
   event.stopPropagation();
 }
 
-// Live Preview: a click on the card's body (not a link, control or media) puts the cursor on its line, which shows the
-// link for editing.
 function moveCursor(event, host) {
   const view = host.orbitCard.where?.view;
   if (!view || event.button !== 0 || !host.isConnected || event.target.closest('a, button, .tweet-card__media, .tweet-card-resize')) return;
@@ -571,10 +488,6 @@ function moveCursor(event, host) {
   view.focus();
 }
 
-// Drags an edge of the card. The range is read once; the width follows the pointer once per animation frame with no
-// layout reads, the card reflows by itself, and the release writes the width into the link. Escape or a cancelled
-// pointer puts the card back. A centred card grows on both sides, so the change counts twice to keep its edge under
-// the pointer. A handle drawn before the rules refused the member starts no drag.
 function startResize(plugin, event, host, handle) {
   if (event.button !== 0 || !event.isPrimary) return;
   stop(event);
@@ -613,7 +526,7 @@ function startResize(plugin, event, host, handle) {
   };
   const listeners = [['pointermove', move], ['pointerup', finish], ['pointercancel', finish], ['keydown', finish]];
   for (const [type, listener] of listeners) doc.addEventListener(type, listener, true);
-  try { handle.setPointerCapture(event.pointerId); } catch (_) { /* No such pointer: an event a script dispatched. */ }
+  try { handle.setPointerCapture(event.pointerId); } catch (_) {}
   host.addClass('is-resizing');
   doc.body.addClass('tweet-card-resizing');
 }
@@ -624,21 +537,12 @@ module.exports = { DEAD_ZONE, addControls, listen, startResize };
 "tweet-card/src/menu.js": (module, exports) => {
 'use strict';
 
-// The card menu (a small button on the card, and the card's context menu) and the edits behind it: show the card as a
-// link, give it its own width (wider, narrower, back to the default width), and the commands for the cursor's line.
-// Notes change only through the member's own action: in Live Preview through one editor transaction on the widget's
-// line, in Reading view through vault.process on the one line of the card's section that holds the link, and only
-// while the note is still the text that view rendered. While the team enforces the folder owners' rules, a member who
-// may not edit the note changes nothing: the handles are not drawn, the menu's writing items are off, and an attempt
-// says who is in charge.
-
 const { Menu, Notice, editorInfoField } = require('obsidian');
 const { STRINGS, lang } = __orbitUse("tweet-card/src/strings.js");
 const { parseLinkLine, isCard, switchLink, resizeLink, sameUrl, safeUrl, sectionDigest } = __orbitUse("tweet-card/src/links.js");
 const { shortText } = __orbitUse("tweet-card/src/registry.js");
 const { setCardWidth, widthRange } = __orbitUse("tweet-card/src/render.js");
 
-// The step of the menu's Wider and Narrower, in pixels.
 const STEP = 80;
 const IDENTITY_PLUGIN = 'orbit-identity';
 const SYNC_PLUGIN = 'orbit-sync';
@@ -672,22 +576,16 @@ function isManagedVault(plugin) {
   return false;
 }
 
-// Whether the card can write its width where it stands: Live Preview, or Reading view of a Markdown note (not a canvas,
-// whose text lives in JSON).
 function resizable(host) {
   const where = host.orbitCard?.where;
   return Boolean(where?.view || /\.md$/i.test(where?.sourcePath || ''));
 }
 
-// The note a card stands in: the editor's file in Live Preview, the rendered note in Reading view.
 function notePath(host) {
   const where = host.orbitCard?.where;
   return (where?.view ? attempt(() => where.view.state.field(editorInfoField, false)?.file?.path) : where?.sourcePath) || '';
 }
 
-// Why the member may not change the note at `path`, as one sentence that names who is in charge, or null.
-// Fail-closed (`V2-COMP-06`): refuses writes when Identity returns `unknown`/`loading`/`pending`, or when a managed
-// team vault has Identity missing or still loading access rules. Standalone unmanaged vaults remain editable.
 function refusalOf(plugin, path) {
   if (!path) return null;
   const identity = plugin?.app?.plugins?.plugins?.[IDENTITY_PLUGIN];
@@ -701,22 +599,16 @@ function refusalOf(plugin, path) {
   }
   const owners = (Array.isArray(verdict.owners) ? verdict.owners : []).map((login) => `@${login}`);
   if (verdict.reason === 'unknown' || verdict.reason === 'loading') {
-    return lang.T.noEditRight(owners.join(lang.T === STRINGS.zh ? '、' : ', '));
+    return lang.T.noEditRight(owners.join(lang.T === STRINGS.zh ? '\u3001' : ', '));
   }
   if (!verdict.enforced) return null;
-  return lang.T.noEditRight(owners.join(lang.T === STRINGS.zh ? '、' : ', '));
+  return lang.T.noEditRight(owners.join(lang.T === STRINGS.zh ? '\u3001' : ', '));
 }
 
 function refusal(plugin, host) {
   return refusalOf(plugin, notePath(host));
 }
 
-// Rewrites the line that holds the card's link. `accept(link)` says whether a line's link is this card's, `edit(text)`
-// returns the change ({ from, to, insert } in the line). Live Preview: the widget's own line in one transaction, so one
-// undo restores it and the cursor maps through it. Reading view: the one accepted line of the card's section while the
-// note is still the text the view rendered; once the note changed (or the section is unknown) its line numbers may
-// point elsewhere, so the link must be the only accepted one in the whole note. True when the note changed; otherwise
-// a notice says why, also when the member may not edit the note.
 async function editLine(plugin, host, accept, edit) {
   const { ref, where } = host.orbitCard || {};
   if (!ref || !host.isConnected) return false;
@@ -768,15 +660,11 @@ async function editLine(plugin, host, accept, edit) {
   return Boolean(change);
 }
 
-// Writes the card's line as a link (`on` false) or as a card; true when the note changed.
 function switchCard(plugin, host, on) {
   const named = plugin.settings.namedLinks;
   return editLine(plugin, host, (link) => isCard(link, named) !== on, (text) => switchLink(text, on, named, shortText));
 }
 
-// Gives the card its own width in pixels, written into its link (`width` null: back to the default width); true when
-// the note changed. A width that is refused, or the same as before, leaves the card at the width its link holds. In
-// Reading view the line must also hold the width the view rendered.
 async function resizeCard(plugin, host, width) {
   const card = host.orbitCard;
   if (!card) return false;
@@ -790,8 +678,6 @@ async function resizeCard(plugin, host, width) {
   return changed;
 }
 
-// The card's menu, at the pointer, or below the card's menu button when the keyboard opened it. For a member who may
-// not edit the note, its first line says who is in charge and the items that write are off.
 function openMenu(plugin, host, event) {
   const card = host.orbitCard;
   if (!card) return;
@@ -819,8 +705,6 @@ function openMenu(plugin, host, event) {
   menu.showAtPosition({ x: rect.left, y: rect.bottom }, host.ownerDocument);
 }
 
-// The command: opens the menu of the card on the cursor's line, so the keyboard reaches it in Live Preview, where the
-// editor keeps the focus.
 function lineMenu(plugin, checking, editor) {
   const view = editor.cm, number = editor.getCursor().line + 1;
   const host = view && Array.from(view.contentDOM.querySelectorAll('.tweet-card-host'))
@@ -830,8 +714,6 @@ function lineMenu(plugin, checking, editor) {
   return true;
 }
 
-// The command: the link alone on the cursor's line becomes a card, or a card becomes a link. `info` is the editor's
-// view, whose note decides whether the member may change it.
 function toggleLine(plugin, checking, editor, info) {
   const lineNo = editor.getCursor().line, text = editor.getLine(lineNo);
   const link = parseLinkLine(text);
@@ -853,9 +735,6 @@ module.exports = { STEP, resizable, refusalOf, refusal, editLine, switchCard, re
 },
 "tweet-card/src/render.js": (module, exports) => {
 'use strict';
-
-// DOM helpers shared by every card, the frame of link cards, number and date formats, and the card style on each
-// window's body.
 
 const { setIcon } = require('obsidian');
 const { lang } = __orbitUse("tweet-card/src/strings.js");
@@ -897,7 +776,6 @@ function image(parent, src, alt, cls) {
   });
 }
 
-// setLanguage only keeps a locale Intl accepts.
 function formatCount(value) {
   return new Intl.NumberFormat(lang.locale, { notation: 'compact', maximumFractionDigits: 1 }).format(value);
 }
@@ -906,26 +784,18 @@ function formatTime(iso, dateOnly) {
   const date = new Date(iso);
   if (!iso || isNaN(date)) return '';
   const day = { year: 'numeric', month: 'short', day: 'numeric' };
-  // A bare date (oEmbed fallback) is shown without a time.
   const bare = /^\d{4}-\d{2}-\d{2}$/.test(iso);
   const options = bare ? { ...day, timeZone: 'UTC' } : dateOnly ? day : { ...day, hour: 'numeric', minute: '2-digit' };
   return new Intl.DateTimeFormat(lang.locale, options).format(date);
 }
 
-/* ---------- Link cards ---------- */
-
-// Text from another site, made safe to show: control, bidirectional-override and zero-width characters go, runs of
-// whitespace become one space, and the text is cut at `max` characters.
 function cleanText(value, max) {
   const text = String(value ?? '').replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '')
     .replace(/[\u0000-\u001f\u007f-\u009f\s]+/g, ' ').trim();
   const chars = Array.from(text);
-  return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : text;
+  return chars.length > max ? `${chars.slice(0, max - 1).join('')}\u2026` : text;
 }
 
-// Every card that is not an X post uses the tweet card's box (class `tweet-card`, so size, colours and density apply)
-// with a site line, a title linked to the page, an optional description and a meta line. `card`: { provider, icon,
-// site, title, text, state: { kind, label }, meta: [text], url }. Text only, never HTML; `url` has passed safeUrl.
 function linkCardBox(host, card, extra) {
   host.empty();
   const box = host.createEl('article', { cls: `tweet-card link-card link-card--${card.provider}${extra ? ` ${extra}` : ''}` });
@@ -953,7 +823,6 @@ function renderLinkLoading(host, card) {
   box.createDiv({ cls: 'tweet-card__skeleton tweet-card__skeleton--line is-short' });
 }
 
-// Unavailable, failed, offline, or (GitHub) waiting for a connection: the link's short text stays the title.
 function renderLinkStatus(host, state, card, retry) {
   const box = linkCardBox(host, card, `link-card--status is-${state}`);
   link(box, card.url, 'link-card__title', card.title);
@@ -968,18 +837,11 @@ function renderLinkStatus(host, state, card, retry) {
   });
 }
 
-/* ---------- Card width ---------- */
-
-// A card's own width (`|480` in its link) on its host, never below what its kind needs to stay readable; without one
-// the card takes the default width of the settings. The column stays the upper limit (width: 100% in styles.css).
 function setCardWidth(host, width, min) {
   if (width) host.style.setProperty('--tweet-card-width', `${Math.max(width, min)}px`);
   else host.style.removeProperty('--tweet-card-width');
 }
 
-// The widths a card may take where it stands, { min, max, now }: from its kind's minimum (or the column, when that is
-// narrower) to the width of the note's text column, and the width it has now. Read once per drag or menu, never per
-// pointer move.
 function widthRange(host) {
   const minWidth = host.orbitCard?.ref?.provider?.minWidth || 240;
   const parent = host.parentElement;
@@ -992,11 +854,6 @@ function widthRange(host) {
   return { min: Math.min(minWidth, max), max, now: measuredNow };
 }
 
-// Card size, alignment, colours and density are CSS variables and classes on
-// each window's body. Every card follows them, including Reading view sections
-// Obsidian keeps detached until they scroll into view, hover previews and
-// canvases, and a CSS snippet can still override them on .tweet-card-host.
-// `null` removes them when the plugin unloads.
 const BODY_VARIABLES = {
   '--tweet-card-width': (settings) => `${settings.width}px`,
   '--tweet-card-media-height': (settings) => `${settings.mediaHeight}px`,
@@ -1026,9 +883,6 @@ module.exports = {
 "tweet-card/src/strings.js": (module, exports) => {
 'use strict';
 
-// The words on cards and in the settings, in English and Simplified Chinese. `lang` holds the table and the locale in
-// use; setLanguage swaps them for every module at once.
-
 const { moment } = require('obsidian');
 
 const STRINGS = {
@@ -1036,34 +890,34 @@ const STRINGS = {
     viewOnX: 'View on X', openOnX: 'Open on X', replyingTo: 'Replying to', showMore: 'Show more',
     verified: 'Verified account', play: 'Play video', replies: 'Replies', likes: 'Likes',
     unavailable: 'This post is unavailable. It may have been deleted or made private.',
-    failed: 'Couldn’t load this post right now.', retry: 'Retry',
-    sensitive: 'Sensitive content — click to view', votes: (n) => `${n} votes`, final: 'Final results',
+    failed: 'Couldn\u2019t load this post right now.', retry: 'Retry',
+    sensitive: 'Sensitive content \u2014 click to view', votes: (n) => `${n} votes`, final: 'Final results',
     article: 'Article', communityNote: 'Readers added context', edited: 'Edited',
-    newerVersion: 'There’s a newer version of this post.', quoteUnavailable: 'This quoted post is unavailable.',
+    newerVersion: 'There\u2019s a newer version of this post.', quoteUnavailable: 'This quoted post is unavailable.',
     refresh: 'Refresh cards in this note',
     sample: 'Sample post', sampleText: 'This is how cards look with these settings. Paste an X post link on its own line to get one.',
     display: 'Display', content: 'Content', data: 'Data',
     livePreview: 'Cards in Live Preview', livePreviewDesc: 'Show cards while editing.',
     readingView: 'Cards in Reading view', readingViewDesc: 'Also covers embeds, callouts and hover previews.',
     namedLinks: 'Cards for named links', namedLinksDesc: 'Also turn [text](post link) into a card when it is alone on a line.',
-    skipArchive: 'Skip archived notes', skipArchiveDesc: 'No cards and no network requests in a folder named Archive or in Obsidian’s excluded files (Files and links).',
-    width: 'Default card width', widthDesc: (n) => `In pixels, for cards without a width of their own: drag a card’s edge to give it one. Narrow panes shrink cards further. Default ${n}.`,
+    skipArchive: 'Skip archived notes', skipArchiveDesc: 'No cards and no network requests in a folder named Archive or in Obsidian\u2019s excluded files (Files and links).',
+    width: 'Default card width', widthDesc: (n) => `In pixels, for cards without a width of their own: drag a card\u2019s edge to give it one. Narrow panes shrink cards further. Default ${n}.`,
     mediaHeight: 'Media height limit', mediaHeightDesc: (n) => `Taller images and videos are scaled down whole, never cropped. Default ${n}.`,
     align: 'Alignment', alignLeft: 'Left', alignCenter: 'Center',
     scheme: 'Colours', schemeAuto: 'Follow the theme', schemeLight: 'Always light', schemeDark: 'Always dark',
     density: 'Density', comfortable: 'Comfortable', compact: 'Compact',
     language: 'Language', languageDesc: 'Words on cards and in these settings.', languageAuto: 'Follow Obsidian',
-    languageSuite: (name) => `Follows Orbit Identity: ${name}. Change it in Orbit Identity’s settings.`,
+    languageSuite: (name) => `Follows Orbit Identity: ${name}. Change it in Orbit Identity\u2019s settings.`,
     team: 'Team', teamTip: 'The team shares this setting: every member gets the same value.',
-    teamIntro: (maintainers) => `Team settings · managed by ${maintainers}. Settings marked Team are the same for every member and can only be changed by them; Orbit Sync applies them on this device.`,
+    teamIntro: (maintainers) => `Team settings \u00b7 managed by ${maintainers}. Settings marked Team are the same for every member and can only be changed by them; Orbit Sync applies them on this device.`,
     teamMaintainer: 'Team settings: the settings marked Team are the same for every member, and as a maintainer your changes reach everyone through Orbit Sync.',
     dateStyle: 'Date', dateTime: 'Date and time', dateOnly: 'Date only',
     showMedia: 'Photos and videos', playInline: 'Play videos in the card', playInlineDesc: 'When off, clicking a video opens it on X.',
     blurSensitive: 'Blur sensitive media', showQuotes: 'Quoted posts',
     showPreviews: 'Link previews, polls and articles', showNotes: 'Community Notes',
-    showReplyTo: 'Reply context', showReplyToDesc: 'The “Replying to @…” line.', showMetrics: 'Reply and like counts',
+    showReplyTo: 'Reply context', showReplyToDesc: 'The \u201cReplying to @\u2026\u201d line.', showMetrics: 'Reply and like counts',
     refreshHours: 'Refresh counts after', refreshHoursDesc: (n) => `Hours before a cached post is downloaded again in the background. Default ${n}.`,
-    cacheSize: 'Cards kept on this device', cacheSizeDesc: (n) => `Saved in the plugin’s cache.json so cards show offline; 0 keeps nothing between sessions. Default ${n}.`,
+    cacheSize: 'Cards kept on this device', cacheSizeDesc: (n) => `Saved in the plugin\u2019s cache.json so cards show offline; 0 keeps nothing between sessions. Default ${n}.`,
     cached: (n) => `Cached cards: ${n}`, cachedDesc: 'Remove every cached card from this device.', clear: 'Clear',
     reset: 'Reset settings', resetDesc: 'Restore every option on this page to its default.', resetButton: 'Reset',
     pasteLinks: 'Short links on paste',
@@ -1071,7 +925,7 @@ const STRINGS = {
     offline: 'No network requests on this device', offlineDesc: 'Cards show only what is cached; nothing is fetched.',
     offlineCard: 'Network requests are off on this device.',
     linkUnavailable: 'This page is unavailable. It may have been deleted or made private.',
-    linkFailed: 'Couldn’t load this link right now.', connectGitHub: 'Connect GitHub to show details',
+    linkFailed: 'Couldn\u2019t load this link right now.', connectGitHub: 'Connect GitHub to show details',
     showAsLink: 'Show as link', showAsCard: 'Show as card', copyLink: 'Copy link', openInBrowser: 'Open in browser',
     cardMenu: 'Card menu', toggleLine: 'Show the link on this line as a card / link',
     lineMenu: 'Open the menu of the card on this line',
@@ -1083,53 +937,53 @@ const STRINGS = {
     ghIssue: 'Issue', ghPull: 'Pull request', ghCommit: 'Commit', ghRepo: 'Repository', ghStars: (n) => `${n} stars`,
   },
   zh: {
-    viewOnX: '在 X 上查看', openOnX: '在 X 上打开', replyingTo: '回复', showMore: '显示更多',
-    verified: '认证账号', play: '播放视频', replies: '回复', likes: '喜欢',
-    unavailable: '此帖子不可用，可能已删除或设为不公开。', failed: '暂时无法加载此帖子。', retry: '重试',
-    sensitive: '可能包含敏感内容，点击查看', votes: (n) => `${n} 票`, final: '最终结果',
-    article: '文章', communityNote: '读者补充了背景信息', edited: '已编辑',
-    newerVersion: '此帖子有更新的版本。', quoteUnavailable: '被引用的帖子不可用。',
-    refresh: '刷新当前笔记的卡片',
-    sample: '示例帖子', sampleText: '这是卡片在当前设置下的样子。把 X 帖子链接单独粘贴成一行即可生成卡片。',
-    display: '显示', content: '内容', data: '数据',
-    livePreview: '在实时预览中显示卡片', livePreviewDesc: '编辑时也显示卡片。',
-    readingView: '在阅读视图中显示卡片', readingViewDesc: '也包括嵌入、标注块和悬停预览。',
-    namedLinks: '为带文字的链接生成卡片', namedLinksDesc: '单独成行的 [文字](帖子链接) 也显示为卡片。',
-    skipArchive: '跳过归档笔记', skipArchiveDesc: '名为 Archive 的文件夹和 Obsidian 排除文件（文件与链接）中的笔记不显示卡片，也不发送网络请求。',
-    width: '默认卡片宽度', widthDesc: (n) => `未单独调整宽度的卡片使用此宽度（像素）；拖动卡片边缘即可单独调整。窄窗口中会继续缩小。默认 ${n}。`,
-    mediaHeight: '图片与视频的最大高度', mediaHeightDesc: (n) => `超出时整体等比缩小，绝不裁切。默认 ${n}。`,
-    align: '对齐', alignLeft: '左对齐', alignCenter: '居中',
-    scheme: '配色', schemeAuto: '跟随主题', schemeLight: '始终浅色', schemeDark: '始终深色',
-    density: '密度', comfortable: '舒适', compact: '紧凑',
-    language: '语言', languageDesc: '卡片和本设置页使用的语言。', languageAuto: '跟随 Obsidian',
-    languageSuite: (name) => `跟随 Orbit Identity：${name}。请在 Orbit Identity 的设置中修改。`,
-    team: '团队', teamTip: '这是团队共享的设置：每位成员的值都相同。',
-    teamIntro: (maintainers) => `团队设置 · 由 ${maintainers} 统一管理。标有“团队”的设置对每位成员都相同，只能由维护者修改，Orbit Sync 会把它们应用到本设备。`,
-    teamMaintainer: '团队设置：标有“团队”的设置对每位成员都相同。你是维护者，你的修改会通过 Orbit Sync 同步给所有人。',
-    dateStyle: '日期', dateTime: '日期和时间', dateOnly: '仅日期',
-    showMedia: '图片和视频', playInline: '在卡片内播放视频', playInlineDesc: '关闭后，点击视频会在 X 上打开。',
-    blurSensitive: '模糊敏感内容', showQuotes: '引用的帖子',
-    showPreviews: '链接预览、投票和文章', showNotes: '社区笔记',
-    showReplyTo: '回复对象', showReplyToDesc: '“回复 @…”这一行。', showMetrics: '回复数和喜欢数',
-    refreshHours: '数字刷新间隔', refreshHoursDesc: (n) => `缓存的帖子超过这么多小时后会在后台重新下载。默认 ${n}。`,
-    cacheSize: '本机保留的卡片数', cacheSizeDesc: (n) => `保存在插件的 cache.json 中，离线时也能显示；设为 0 则不跨会话保留。默认 ${n}。`,
-    cached: (n) => `已缓存卡片：${n}`, cachedDesc: '从本设备删除所有缓存的卡片。', clear: '清除',
-    reset: '恢复默认设置', resetDesc: '把本页所有选项恢复为默认值。', resetButton: '恢复',
-    pasteLinks: '粘贴时生成短链接',
-    pasteLinksDesc: '粘贴单个网址时插入 [简短文字](网址)。在空行粘贴时，链接带上标题 "card"，显示为卡片。',
-    offline: '本设备不发送网络请求', offlineDesc: '卡片只显示已缓存的内容，不再联网获取。',
-    offlineCard: '本设备已关闭网络请求。',
-    linkUnavailable: '此页面不可用，可能已删除或设为不公开。',
-    linkFailed: '暂时无法加载此链接。', connectGitHub: '连接 GitHub 后显示详情',
-    showAsLink: '显示为链接', showAsCard: '显示为卡片', copyLink: '复制链接', openInBrowser: '在浏览器打开',
-    cardMenu: '卡片菜单', toggleLine: '把当前行的链接显示为卡片 / 链接',
-    lineMenu: '打开当前行卡片的菜单',
-    wider: '加宽', narrower: '变窄', defaultWidth: '恢复默认宽度',
-    lineNotFound: '找不到这个链接所在的行，笔记未改动。',
-    noteChanged: '笔记刚刚有改动，本次未保存，请再试一次。',
-    noEditRight: (owners) => (owners ? `你没有这个页面的编辑权限，不能改动卡片。负责人：${owners}。` : '你没有这个页面的编辑权限，不能改动卡片。'),
-    ghOpen: '开放', ghClosed: '已关闭', ghMerged: '已合并', ghDraft: '草稿',
-    ghIssue: 'Issue', ghPull: 'PR', ghCommit: '提交', ghRepo: '仓库', ghStars: (n) => `${n} 星标`,
+    viewOnX: '\u5728 X \u4e0a\u67e5\u770b', openOnX: '\u5728 X \u4e0a\u6253\u5f00', replyingTo: '\u56de\u590d', showMore: '\u663e\u793a\u66f4\u591a',
+    verified: '\u8ba4\u8bc1\u8d26\u53f7', play: '\u64ad\u653e\u89c6\u9891', replies: '\u56de\u590d', likes: '\u559c\u6b22',
+    unavailable: '\u6b64\u5e16\u5b50\u4e0d\u53ef\u7528\uff0c\u53ef\u80fd\u5df2\u5220\u9664\u6216\u8bbe\u4e3a\u4e0d\u516c\u5f00\u3002', failed: '\u6682\u65f6\u65e0\u6cd5\u52a0\u8f7d\u6b64\u5e16\u5b50\u3002', retry: '\u91cd\u8bd5',
+    sensitive: '\u53ef\u80fd\u5305\u542b\u654f\u611f\u5185\u5bb9\uff0c\u70b9\u51fb\u67e5\u770b', votes: (n) => `${n} \u7968`, final: '\u6700\u7ec8\u7ed3\u679c',
+    article: '\u6587\u7ae0', communityNote: '\u8bfb\u8005\u8865\u5145\u4e86\u80cc\u666f\u4fe1\u606f', edited: '\u5df2\u7f16\u8f91',
+    newerVersion: '\u6b64\u5e16\u5b50\u6709\u66f4\u65b0\u7684\u7248\u672c\u3002', quoteUnavailable: '\u88ab\u5f15\u7528\u7684\u5e16\u5b50\u4e0d\u53ef\u7528\u3002',
+    refresh: '\u5237\u65b0\u5f53\u524d\u7b14\u8bb0\u7684\u5361\u7247',
+    sample: '\u793a\u4f8b\u5e16\u5b50', sampleText: '\u8fd9\u662f\u5361\u7247\u5728\u5f53\u524d\u8bbe\u7f6e\u4e0b\u7684\u6837\u5b50\u3002\u628a X \u5e16\u5b50\u94fe\u63a5\u5355\u72ec\u7c98\u8d34\u6210\u4e00\u884c\u5373\u53ef\u751f\u6210\u5361\u7247\u3002',
+    display: '\u663e\u793a', content: '\u5185\u5bb9', data: '\u6570\u636e',
+    livePreview: '\u5728\u5b9e\u65f6\u9884\u89c8\u4e2d\u663e\u793a\u5361\u7247', livePreviewDesc: '\u7f16\u8f91\u65f6\u4e5f\u663e\u793a\u5361\u7247\u3002',
+    readingView: '\u5728\u9605\u8bfb\u89c6\u56fe\u4e2d\u663e\u793a\u5361\u7247', readingViewDesc: '\u4e5f\u5305\u62ec\u5d4c\u5165\u3001\u6807\u6ce8\u5757\u548c\u60ac\u505c\u9884\u89c8\u3002',
+    namedLinks: '\u4e3a\u5e26\u6587\u5b57\u7684\u94fe\u63a5\u751f\u6210\u5361\u7247', namedLinksDesc: '\u5355\u72ec\u6210\u884c\u7684 [\u6587\u5b57](\u5e16\u5b50\u94fe\u63a5) \u4e5f\u663e\u793a\u4e3a\u5361\u7247\u3002',
+    skipArchive: '\u8df3\u8fc7\u5f52\u6863\u7b14\u8bb0', skipArchiveDesc: '\u540d\u4e3a Archive \u7684\u6587\u4ef6\u5939\u548c Obsidian \u6392\u9664\u6587\u4ef6\uff08\u6587\u4ef6\u4e0e\u94fe\u63a5\uff09\u4e2d\u7684\u7b14\u8bb0\u4e0d\u663e\u793a\u5361\u7247\uff0c\u4e5f\u4e0d\u53d1\u9001\u7f51\u7edc\u8bf7\u6c42\u3002',
+    width: '\u9ed8\u8ba4\u5361\u7247\u5bbd\u5ea6', widthDesc: (n) => `\u672a\u5355\u72ec\u8c03\u6574\u5bbd\u5ea6\u7684\u5361\u7247\u4f7f\u7528\u6b64\u5bbd\u5ea6\uff08\u50cf\u7d20\uff09\uff1b\u62d6\u52a8\u5361\u7247\u8fb9\u7f18\u5373\u53ef\u5355\u72ec\u8c03\u6574\u3002\u7a84\u7a97\u53e3\u4e2d\u4f1a\u7ee7\u7eed\u7f29\u5c0f\u3002\u9ed8\u8ba4 ${n}\u3002`,
+    mediaHeight: '\u56fe\u7247\u4e0e\u89c6\u9891\u7684\u6700\u5927\u9ad8\u5ea6', mediaHeightDesc: (n) => `\u8d85\u51fa\u65f6\u6574\u4f53\u7b49\u6bd4\u7f29\u5c0f\uff0c\u7edd\u4e0d\u88c1\u5207\u3002\u9ed8\u8ba4 ${n}\u3002`,
+    align: '\u5bf9\u9f50', alignLeft: '\u5de6\u5bf9\u9f50', alignCenter: '\u5c45\u4e2d',
+    scheme: '\u914d\u8272', schemeAuto: '\u8ddf\u968f\u4e3b\u9898', schemeLight: '\u59cb\u7ec8\u6d45\u8272', schemeDark: '\u59cb\u7ec8\u6df1\u8272',
+    density: '\u5bc6\u5ea6', comfortable: '\u8212\u9002', compact: '\u7d27\u51d1',
+    language: '\u8bed\u8a00', languageDesc: '\u5361\u7247\u548c\u672c\u8bbe\u7f6e\u9875\u4f7f\u7528\u7684\u8bed\u8a00\u3002', languageAuto: '\u8ddf\u968f Obsidian',
+    languageSuite: (name) => `\u8ddf\u968f Orbit Identity\uff1a${name}\u3002\u8bf7\u5728 Orbit Identity \u7684\u8bbe\u7f6e\u4e2d\u4fee\u6539\u3002`,
+    team: '\u56e2\u961f', teamTip: '\u8fd9\u662f\u56e2\u961f\u5171\u4eab\u7684\u8bbe\u7f6e\uff1a\u6bcf\u4f4d\u6210\u5458\u7684\u503c\u90fd\u76f8\u540c\u3002',
+    teamIntro: (maintainers) => `\u56e2\u961f\u8bbe\u7f6e \u00b7 \u7531 ${maintainers} \u7edf\u4e00\u7ba1\u7406\u3002\u6807\u6709\u201c\u56e2\u961f\u201d\u7684\u8bbe\u7f6e\u5bf9\u6bcf\u4f4d\u6210\u5458\u90fd\u76f8\u540c\uff0c\u53ea\u80fd\u7531\u7ef4\u62a4\u8005\u4fee\u6539\uff0cOrbit Sync \u4f1a\u628a\u5b83\u4eec\u5e94\u7528\u5230\u672c\u8bbe\u5907\u3002`,
+    teamMaintainer: '\u56e2\u961f\u8bbe\u7f6e\uff1a\u6807\u6709\u201c\u56e2\u961f\u201d\u7684\u8bbe\u7f6e\u5bf9\u6bcf\u4f4d\u6210\u5458\u90fd\u76f8\u540c\u3002\u4f60\u662f\u7ef4\u62a4\u8005\uff0c\u4f60\u7684\u4fee\u6539\u4f1a\u901a\u8fc7 Orbit Sync \u540c\u6b65\u7ed9\u6240\u6709\u4eba\u3002',
+    dateStyle: '\u65e5\u671f', dateTime: '\u65e5\u671f\u548c\u65f6\u95f4', dateOnly: '\u4ec5\u65e5\u671f',
+    showMedia: '\u56fe\u7247\u548c\u89c6\u9891', playInline: '\u5728\u5361\u7247\u5185\u64ad\u653e\u89c6\u9891', playInlineDesc: '\u5173\u95ed\u540e\uff0c\u70b9\u51fb\u89c6\u9891\u4f1a\u5728 X \u4e0a\u6253\u5f00\u3002',
+    blurSensitive: '\u6a21\u7cca\u654f\u611f\u5185\u5bb9', showQuotes: '\u5f15\u7528\u7684\u5e16\u5b50',
+    showPreviews: '\u94fe\u63a5\u9884\u89c8\u3001\u6295\u7968\u548c\u6587\u7ae0', showNotes: '\u793e\u533a\u7b14\u8bb0',
+    showReplyTo: '\u56de\u590d\u5bf9\u8c61', showReplyToDesc: '\u201c\u56de\u590d @\u2026\u201d\u8fd9\u4e00\u884c\u3002', showMetrics: '\u56de\u590d\u6570\u548c\u559c\u6b22\u6570',
+    refreshHours: '\u6570\u5b57\u5237\u65b0\u95f4\u9694', refreshHoursDesc: (n) => `\u7f13\u5b58\u7684\u5e16\u5b50\u8d85\u8fc7\u8fd9\u4e48\u591a\u5c0f\u65f6\u540e\u4f1a\u5728\u540e\u53f0\u91cd\u65b0\u4e0b\u8f7d\u3002\u9ed8\u8ba4 ${n}\u3002`,
+    cacheSize: '\u672c\u673a\u4fdd\u7559\u7684\u5361\u7247\u6570', cacheSizeDesc: (n) => `\u4fdd\u5b58\u5728\u63d2\u4ef6\u7684 cache.json \u4e2d\uff0c\u79bb\u7ebf\u65f6\u4e5f\u80fd\u663e\u793a\uff1b\u8bbe\u4e3a 0 \u5219\u4e0d\u8de8\u4f1a\u8bdd\u4fdd\u7559\u3002\u9ed8\u8ba4 ${n}\u3002`,
+    cached: (n) => `\u5df2\u7f13\u5b58\u5361\u7247\uff1a${n}`, cachedDesc: '\u4ece\u672c\u8bbe\u5907\u5220\u9664\u6240\u6709\u7f13\u5b58\u7684\u5361\u7247\u3002', clear: '\u6e05\u9664',
+    reset: '\u6062\u590d\u9ed8\u8ba4\u8bbe\u7f6e', resetDesc: '\u628a\u672c\u9875\u6240\u6709\u9009\u9879\u6062\u590d\u4e3a\u9ed8\u8ba4\u503c\u3002', resetButton: '\u6062\u590d',
+    pasteLinks: '\u7c98\u8d34\u65f6\u751f\u6210\u77ed\u94fe\u63a5',
+    pasteLinksDesc: '\u7c98\u8d34\u5355\u4e2a\u7f51\u5740\u65f6\u63d2\u5165 [\u7b80\u77ed\u6587\u5b57](\u7f51\u5740)\u3002\u5728\u7a7a\u884c\u7c98\u8d34\u65f6\uff0c\u94fe\u63a5\u5e26\u4e0a\u6807\u9898 "card"\uff0c\u663e\u793a\u4e3a\u5361\u7247\u3002',
+    offline: '\u672c\u8bbe\u5907\u4e0d\u53d1\u9001\u7f51\u7edc\u8bf7\u6c42', offlineDesc: '\u5361\u7247\u53ea\u663e\u793a\u5df2\u7f13\u5b58\u7684\u5185\u5bb9\uff0c\u4e0d\u518d\u8054\u7f51\u83b7\u53d6\u3002',
+    offlineCard: '\u672c\u8bbe\u5907\u5df2\u5173\u95ed\u7f51\u7edc\u8bf7\u6c42\u3002',
+    linkUnavailable: '\u6b64\u9875\u9762\u4e0d\u53ef\u7528\uff0c\u53ef\u80fd\u5df2\u5220\u9664\u6216\u8bbe\u4e3a\u4e0d\u516c\u5f00\u3002',
+    linkFailed: '\u6682\u65f6\u65e0\u6cd5\u52a0\u8f7d\u6b64\u94fe\u63a5\u3002', connectGitHub: '\u8fde\u63a5 GitHub \u540e\u663e\u793a\u8be6\u60c5',
+    showAsLink: '\u663e\u793a\u4e3a\u94fe\u63a5', showAsCard: '\u663e\u793a\u4e3a\u5361\u7247', copyLink: '\u590d\u5236\u94fe\u63a5', openInBrowser: '\u5728\u6d4f\u89c8\u5668\u6253\u5f00',
+    cardMenu: '\u5361\u7247\u83dc\u5355', toggleLine: '\u628a\u5f53\u524d\u884c\u7684\u94fe\u63a5\u663e\u793a\u4e3a\u5361\u7247 / \u94fe\u63a5',
+    lineMenu: '\u6253\u5f00\u5f53\u524d\u884c\u5361\u7247\u7684\u83dc\u5355',
+    wider: '\u52a0\u5bbd', narrower: '\u53d8\u7a84', defaultWidth: '\u6062\u590d\u9ed8\u8ba4\u5bbd\u5ea6',
+    lineNotFound: '\u627e\u4e0d\u5230\u8fd9\u4e2a\u94fe\u63a5\u6240\u5728\u7684\u884c\uff0c\u7b14\u8bb0\u672a\u6539\u52a8\u3002',
+    noteChanged: '\u7b14\u8bb0\u521a\u521a\u6709\u6539\u52a8\uff0c\u672c\u6b21\u672a\u4fdd\u5b58\uff0c\u8bf7\u518d\u8bd5\u4e00\u6b21\u3002',
+    noEditRight: (owners) => (owners ? `\u4f60\u6ca1\u6709\u8fd9\u4e2a\u9875\u9762\u7684\u7f16\u8f91\u6743\u9650\uff0c\u4e0d\u80fd\u6539\u52a8\u5361\u7247\u3002\u8d1f\u8d23\u4eba\uff1a${owners}\u3002` : '\u4f60\u6ca1\u6709\u8fd9\u4e2a\u9875\u9762\u7684\u7f16\u8f91\u6743\u9650\uff0c\u4e0d\u80fd\u6539\u52a8\u5361\u7247\u3002'),
+    ghOpen: '\u5f00\u653e', ghClosed: '\u5df2\u5173\u95ed', ghMerged: '\u5df2\u5408\u5e76', ghDraft: '\u8349\u7a3f',
+    ghIssue: 'Issue', ghPull: 'PR', ghCommit: '\u63d0\u4ea4', ghRepo: '\u4ed3\u5e93', ghStars: (n) => `${n} \u661f\u6807`,
   },
 };
 
@@ -1155,9 +1009,6 @@ module.exports = { STRINGS, lang, setLanguage };
 "tweet-card/src/registry.js": (module, exports) => {
 'use strict';
 
-// The card providers, in the order a link is offered to them: X posts, GitHub, then any other https page. A link
-// that is a card only by the X rule (no "card" title) is offered to X alone.
-
 const x = __orbitUse("tweet-card/src/providers/x.js").provider;
 const github = __orbitUse("tweet-card/src/providers/github.js").provider;
 const web = __orbitUse("tweet-card/src/providers/web.js").provider;
@@ -1165,8 +1016,6 @@ const web = __orbitUse("tweet-card/src/providers/web.js").provider;
 const PROVIDERS = [x, github, web];
 const byId = new Map(PROVIDERS.map((provider) => [provider.id, provider]));
 
-// { id: '<provider>:<key>', provider, key, url } for a card link, or null when no provider takes it (for example a
-// "card" link to a local address, which stays a link).
 function resolve(url, titled) {
   for (const provider of titled ? PROVIDERS : [x]) {
     const key = provider.match(url);
@@ -1175,8 +1024,6 @@ function resolve(url, titled) {
   return null;
 }
 
-// The text a pasted link gets, from the URL alone: owner/repo#123, owner/repo@abc1234, owner/repo, X @handle, else
-// the host and the last path segment.
 function shortText(url) {
   for (const provider of [x, github]) {
     const key = provider.match(url);
@@ -1192,20 +1039,15 @@ module.exports = { PROVIDERS, byId, resolve, shortText };
 "tweet-card/src/providers/web.js": (module, exports) => {
 'use strict';
 
-// Any other https page, only for links titled "card": the site name, the title and the description from the page's
-// Open Graph tags or its <title>. No images, so viewing a card makes no request to a third party. The page is read up
-// to 512 KB and parsed only up to </head> with an inert DOMParser (no scripts, no subresources).
-
 const { lang, STRINGS } = __orbitUse("tweet-card/src/strings.js");
 const { request, headersOf } = __orbitUse("tweet-card/src/fetch.js");
 const { fetchable } = __orbitUse("tweet-card/src/policy.js");
 const { cleanText, renderLinkCard, renderLinkLoading, renderLinkStatus } = __orbitUse("tweet-card/src/render.js");
 
-const DATA = 1;                    // bump when the cached shape changes
+const DATA = 1;
 const MAX_BYTES = 512 * 1024;
 const TTL = 7 * 24 * 3600e3;
 
-// The page's address without its fragment, when the policy lets a card request it.
 function match(url) {
   if (!fetchable(url)) return null;
   const parsed = new URL(url);
@@ -1217,19 +1059,17 @@ function hostOf(url) {
   try { return new URL(url).hostname.replace(/^www\./i, ''); } catch (_) { return ''; }
 }
 
-// "host › last path segment", the short text of a pasted link and the title until the page answers.
 function hostText(href) {
   let url;
   try { url = new URL(href); } catch (_) { return href; }
   const host = url.hostname.replace(/^www\./i, '');
   const segment = url.pathname.split('/').filter(Boolean).pop() || '';
   let tail = segment;
-  try { tail = decodeURIComponent(segment); } catch (_) { /* Keep the encoded segment. */ }
+  try { tail = decodeURIComponent(segment); } catch (_) {}
   tail = cleanText(tail, 60);
-  return tail ? `${host} › ${tail}` : host;
+  return tail ? `${host} \u203a ${tail}` : host;
 }
 
-// The charset named by the Content-Type header, else by a <meta> in the first kilobyte, else UTF-8.
 function decode(bytes, type) {
   const head = new TextDecoder('latin1').decode(bytes.subarray(0, 1024));
   const label = /charset=["']?([\w-]+)/i.exec(type)?.[1] || /<meta[^>]+charset=["']?([\w-]+)/i.exec(head)?.[1] || 'utf-8';
@@ -1237,7 +1077,6 @@ function decode(bytes, type) {
 }
 
 async function fetchPage(ref) {
-  // match() already applied the policy; a cached key is checked again in case the policy grew stricter.
   if (!fetchable(ref.key)) return { state: 'gone' };
   const accept = lang.T === STRINGS.zh ? 'zh-CN,zh;q=0.9,en;q=0.8' : 'en;q=0.9,*;q=0.5';
   const response = await request(ref.key, {
@@ -1250,7 +1089,6 @@ async function fetchPage(ref) {
   if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
   const host = hostOf(ref.url);
   const type = headersOf(response)['content-type'] || '';
-  // Not a page (a PDF, an image): the card keeps the short text.
   if (!/text\/html|application\/xhtml\+xml/i.test(type)) return { state: 'ok', data: { v: DATA, site: host, title: '', text: '' } };
   const html = decode(new Uint8Array(response.arrayBuffer).subarray(0, MAX_BYTES), type);
   const bodyStart = html.search(/<body[\s>]/i);
@@ -1309,12 +1147,6 @@ module.exports = { provider, match, hostText, decode };
 "tweet-card/src/policy.js": (module, exports) => {
 'use strict';
 
-// Which link hosts a card may request. Only the web provider requests the host of the link itself (X and GitHub
-// cards ask fixed API hosts), so only its links pass through `fetchable`. It refuses anything that could reach this
-// device or the local network: other schemes than https, credentials in the URL, a port other than the default, local
-// and single-label host names, and private, loopback, link-local, carrier-grade (Tailscale), NAT64/6to4/Teredo,
-// proxy/benchmark (198.18.0.0/15) and multicast/reserved addresses.
-
 const LOCAL_NAME = /(^|\.)(localhost|local|lan|internal|home\.arpa)$/i;
 const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
@@ -1345,7 +1177,6 @@ function parseIPv6(raw) {
   if (s.startsWith('[') && s.endsWith(']')) s = s.slice(1, -1);
   if (!s || s.includes('%')) return null;
 
-  // Handle embedded dotted-quad IPv4 suffix (e.g. ::ffff:127.0.0.1 or 64:ff9b::10.0.0.1).
   const lastColon = s.lastIndexOf(':');
   if (lastColon === -1) return null;
   const tail = s.slice(lastColon + 1);
@@ -1388,18 +1219,15 @@ function parseIPv6(raw) {
 }
 
 function isPublicIPv6(h) {
-  // Only global unicast (2000::/3); automatically rejects ::/128, ::1, ::ffff:0:0/96, fc00::/7, fe80::/10, ff00::/8, 64:ff9b::/96, etc.
   if ((h[0] & 0xe000) !== 0x2000) return false;
-  // Block NAT64 well-known (64:ff9b::/96) & local (64:ff9b:1::/48) & IPv4-mapped (::ffff:0:0/96) defensively as well.
   if (h[0] === 0x0064 && h[1] === 0xff9b) return false;
   if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && (h[5] === 0xffff || h[5] === 0)) return false;
-  // Block transition & special-purpose prefixes inside 2000::/3:
-  if (h[0] === 0x2002) return false;                                         // 6to4 (2002::/16)
-  if (h[0] === 0x2001 && h[1] === 0x0000) return false;                     // Teredo (2001::/32)
-  if (h[0] === 0x2001 && h[1] === 0x0002 && h[2] === 0x0000) return false;  // Benchmarking (2001:2::/48)
-  if (h[0] === 0x2001 && (h[1] & 0xfff0) === 0x0010) return false;          // ORCHID (2001:10::/28)
-  if (h[0] === 0x2001 && (h[1] & 0xfff0) === 0x0020) return false;          // ORCHIDv2 (2001:20::/28)
-  if (h[0] === 0x2001 && h[1] === 0x0db8) return false;                     // Documentation (2001:db8::/32)
+  if (h[0] === 0x2002) return false;
+  if (h[0] === 0x2001 && h[1] === 0x0000) return false;
+  if (h[0] === 0x2001 && h[1] === 0x0002 && h[2] === 0x0000) return false;
+  if (h[0] === 0x2001 && (h[1] & 0xfff0) === 0x0010) return false;
+  if (h[0] === 0x2001 && (h[1] & 0xfff0) === 0x0020) return false;
+  if (h[0] === 0x2001 && h[1] === 0x0db8) return false;
   return true;
 }
 
@@ -1418,7 +1246,6 @@ function fetchable(href) {
   try { url = new URL(href); } catch (_) { return false; }
   if (url.protocol !== 'https:' || url.username || url.password || url.port) return false;
   const host = url.hostname.toLowerCase().replace(/\.$/, '');
-  // The URL parser normalizes every IPv4 form (decimal, hex, short) as four decimal parts; check IPv4 and IPv6 literals.
   const v4 = parseIPv4(host);
   if (v4) return !privateIPv4(v4[0], v4[1], v4[2]);
   if (host.startsWith('[') || host.includes(':')) {
@@ -1433,14 +1260,6 @@ module.exports = { fetchable, isPublicIP, privateIPv4, parseIPv6 };
 },
 "tweet-card/src/fetch.js": (module, exports) => {
 'use strict';
-
-// Hardened HTTPS fetcher for Orbit Cards (`V3-20`).
-// On desktop / Node, uses `node:https` + `node:dns` directly so we can:
-// - resolve DNS once and assert every returned IP passes `isPublicIP()` (pinning the custom lookup to eliminate TOCTOU DNS rebinding);
-// - disable automatic redirects and re-validate every redirect hop with `fetchable()` up to `MAX_REDIRECTS`;
-// - enforce timeouts with `AbortController` and explicit socket/stream destruction;
-// - cap buffered response bytes via streaming instead of allocating unbounded payloads.
-// Falls back to Obsidian's `requestUrl` only on platforms without `node:https` (mobile) or when explicitly mocked in unit tests.
 
 const { requestUrl } = require('obsidian');
 const { fetchable, isPublicIP } = __orbitUse("tweet-card/src/policy.js");
@@ -1457,7 +1276,7 @@ function nodeDeps() {
     const dns = require('node:dns');
     const net = require('node:net');
     if (typeof https?.request === 'function' && typeof dns?.lookup === 'function') return { https, http, dns, net };
-  } catch (_) { /* Unavailable on Obsidian mobile webview. */ }
+  } catch (_) {}
   return null;
 }
 
@@ -1658,7 +1477,6 @@ async function request(url, headersOrOptions) {
   const useNode = Boolean(opts.useNode || opts.httpsRequest || opts.lookup || (deps && (!requestUrl || !requestUrl.__orbitMock)));
   if (useNode) return nodeRequest(url, opts, deps);
 
-  // Unit-test stub / mobile fallback when `node:https` is unavailable or stubbed `requestUrl` is active.
   const validateUrl = typeof opts.validateUrl === 'function' ? opts.validateUrl : fetchable;
   if (!validateUrl(url)) throw new Error('blocked-url');
   const timeoutMs = Number.isFinite(opts.timeout) && opts.timeout > 0 ? opts.timeout : TIMEOUT;
@@ -1680,7 +1498,6 @@ function jsonOf(response) {
   try { return response.json; } catch (_) { return null; }
 }
 
-// Response headers with lower-case names, whatever the platform delivered.
 function headersOf(response) {
   const headers = {};
   for (const [name, value] of Object.entries(response?.headers || {})) headers[name.toLowerCase()] = String(value);
@@ -1693,30 +1510,20 @@ module.exports = { TIMEOUT, MAX_REDIRECTS, DEFAULT_MAX_BYTES, request, nodeReque
 "tweet-card/src/providers/github.js": (module, exports) => {
 'use strict';
 
-// GitHub issues, pull requests, repositories and commits. With Orbit Projects enabled, its API answers (`lookup` from
-// its device cache, then `fetchCard`, one authenticated request), so only that plugin holds a token; while it is not
-// loaded or not connected the card shows the short text and asks to connect, and nothing is cached. Without Orbit
-// Projects the public API answers without a token (public repositories, 60 requests an hour per address); at the rate
-// limit the provider pauses until GitHub's reset time.
-
 const { lang } = __orbitUse("tweet-card/src/strings.js");
 const { request, jsonOf, headersOf } = __orbitUse("tweet-card/src/fetch.js");
 const { cleanText, formatCount, formatTime, renderLinkCard, renderLinkLoading, renderLinkStatus } = __orbitUse("tweet-card/src/render.js");
 
 const PROJECTS = 'orbit-projects';
 const API = 'https://api.github.com';
-const DATA = 1;                    // bump when the cached shape changes
+const DATA = 1;
 const HOUR = 3600e3;
-// First path segments that are GitHub's own pages, not owners.
 const RESERVED = new Set(['about', 'account', 'apps', 'codespaces', 'collections', 'customer-stories', 'dashboard', 'enterprise',
   'events', 'explore', 'features', 'issues', 'login', 'logout', 'marketplace', 'new', 'notifications', 'orgs', 'organizations',
   'pricing', 'pulls', 'search', 'security', 'settings', 'signup', 'site', 'sponsors', 'stars', 'team', 'topics', 'trending', 'users']);
 const NAME = /^[A-Za-z0-9_.-]{1,100}$/;
-// The public API's rate limit: no request before this time.
 const limit = { until: 0 };
 
-// { kind: repo | issue | pr | commit, owner, repo, number, sha } as written in the URL, or null for other pages
-// (files, wikis), which a "card" link shows through the web provider.
 function target(href) {
   let url;
   try { url = new URL(href); } catch (_) { return null; }
@@ -1746,7 +1553,6 @@ function shortText(key, url) {
   return t.kind === 'repo' ? base : t.kind === 'commit' ? `${base}@${t.sha.slice(0, 7)}` : `${base}#${t.number}`;
 }
 
-// Orbit Projects: { enabled, api } (api only while it is loaded and offers the card calls).
 function projects(app) {
   const api = app?.plugins?.plugins?.[PROJECTS]?.api;
   const usable = api && typeof api.lookup === 'function' && typeof api.fetchCard === 'function' ? api : null;
@@ -1757,9 +1563,6 @@ function attempt(call) {
   try { return call(); } catch (_) { return null; }
 }
 
-// Orbit Projects' cards: { repo, number, kind: issue | pull, title, state, draft, updated } for an issue or a pull request
-// (also a pull request's sub-page), { repo, kind: 'repo', title, text, stars, language } for a repository and
-// { repo, kind: 'commit', sha, title, author, updated } for a commit: the fields fromApi() gives each kind.
 function fromProjects(hit, t) {
   const repo = cleanText(hit.repo || `${t.owner}/${t.repo}`, 140);
   if (hit.kind === 'repo') {
@@ -1827,8 +1630,6 @@ async function publicFetch(t, previous, { suggestConnect = false } = {}) {
   return { state: 'ok', data: fromApi(t, json), etag: head.etag || undefined };
 }
 
-// Without a request: Orbit Projects' cached answer when available; otherwise let fetchCard run
-// (which falls back to public GitHub API while disconnected, or asks Projects when connected).
 function local(ref, app) {
   const { enabled, api } = projects(app);
   if (!enabled) return null;
@@ -1865,7 +1666,7 @@ const STATES = { open: 'ghOpen', closed: 'ghClosed', merged: 'ghMerged', draft: 
 const KINDS = { issue: 'ghIssue', pr: 'ghPull', commit: 'ghCommit', repo: 'ghRepo' };
 
 function frame(ref) {
-  return { provider: 'github', icon: 'github', site: `GitHub · ${shortText(ref.key, ref.url).replace(/[#@].*$/, '')}`, title: shortText(ref.key, ref.url), url: ref.url };
+  return { provider: 'github', icon: 'github', site: `GitHub \u00b7 ${shortText(ref.key, ref.url).replace(/[#@].*$/, '')}`, title: shortText(ref.key, ref.url), url: ref.url };
 }
 
 function render(host, data, settings, ref) {
@@ -1877,12 +1678,11 @@ function render(host, data, settings, ref) {
       ? [T.ghCommit, String(data.sha || '').slice(0, 7), data.author, date]
       : [`${T[KINDS[data.kind]]} #${data.number}`, data.author ? `@${data.author}` : '', date];
   renderLinkCard(host, {
-    ...frame(ref), site: `GitHub · ${data.repo}`, title: data.title || shortText(ref.key, ref.url), text: data.text,
+    ...frame(ref), site: `GitHub \u00b7 ${data.repo}`, title: data.title || shortText(ref.key, ref.url), text: data.text,
     state: STATES[data.state] ? { kind: data.state, label: T[STATES[data.state]] } : null, meta,
   });
 }
 
-// At 240 px the site line, a three-line title and the wrapped meta line still read well.
 const provider = {
   id: 'github',
   minWidth: 240,
@@ -1903,15 +1703,12 @@ module.exports = { provider, target, match, shortText, fromProjects, fromApi, li
 "tweet-card/src/providers/x.js": (module, exports) => {
 'use strict';
 
-// X (Twitter) posts: the syndication endpoint that X's own embeds use, X's oEmbed as a text-only fallback, the
-// normalised post shape (schema `SCHEMA`) and the tweet card.
-
 const { lang } = __orbitUse("tweet-card/src/strings.js");
 const { safeUrl, postIdOf } = __orbitUse("tweet-card/src/links.js");
 const { request, jsonOf } = __orbitUse("tweet-card/src/fetch.js");
 const { icon, link, image, formatCount, formatTime, cleanText } = __orbitUse("tweet-card/src/render.js");
 
-const SCHEMA = 2;                  // bump when the cached post shape changes
+const SCHEMA = 2;
 const HANDLE_RE = /^[A-Za-z0-9_]{1,30}$/;
 const cleanHandle = (value) => {
   const s = String(value || '').trim().replace(/^@/, '');
@@ -1925,7 +1722,6 @@ const IMAGE_HOSTS = ['pbs.twimg.com', 'abs.twimg.com'];
 const VIDEO_HOSTS = ['video.twimg.com'];
 const X_HOSTS = ['x.com', 'twitter.com'];
 
-// The same token derivation as X's embed script; the endpoint answers `{}` without one.
 function syndicationToken(id) {
   return ((Number(id) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, '');
 }
@@ -1936,7 +1732,6 @@ async function fetchPost(id) {
   const raw = unwrap(response.status === 200 ? jsonOf(response) : null);
   if (raw?.__typename === 'TweetTombstone' || raw?.tombstone) return { state: 'gone' };
   if (raw?.id_str && raw.user) return { state: 'ok', post: prunePost(raw) };
-  // Rate limits and format changes fall back to the official oEmbed text.
   const fallback = await fetchOEmbed(id).catch(() => null);
   if (fallback) return fallback;
   throw new Error(`syndication HTTP ${response.status}`);
@@ -1948,35 +1743,28 @@ async function fetchOEmbed(id) {
   if (response.status === 404) return { state: 'gone' };
   const data = response.status === 200 ? jsonOf(response) : null;
   if (!data || typeof data.html !== 'string') return null;
-  // An inert parse: only text is read back, nothing from the HTML is inserted.
   const doc = new DOMParser().parseFromString(data.html, 'text/html');
   const paragraph = doc.querySelector('blockquote p');
   if (!paragraph) return null;
   paragraph.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
-  // Media links cannot be shown without the syndication data.
   paragraph.querySelectorAll('a').forEach((a) => { if (/^pic\.(twitter|x)\.com\//i.test(a.textContent.trim())) a.remove(); });
   const links = doc.querySelectorAll('blockquote > a');
   const date = links.length ? new Date(links[links.length - 1].textContent) : null;
   const handle = cleanHandle(/\/([^/?#]+)\/?$/.exec(String(data.author_url || ''))?.[1]);
   const post = emptyPost(id, safeUrl(data.url, X_HOSTS) || statusUrl(id));
   post.lang = paragraph.getAttribute('lang') || '';
-  // oEmbed only gives a calendar date, kept as YYYY-MM-DD so no time is invented.
   post.created = date && !isNaN(date)
     ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
     : '';
   post.user = { name: cleanText(data.author_name || handle, 100), handle, avatar: '', square: false, badge: '' };
   post.segments = [{ text: paragraph.textContent.replace(/[ \t]+\n/g, '\n').trim() }];
-  // Text only: a cached full post is never replaced by this (CardStore keeps it and retries later).
   return { state: 'ok', post, partial: true };
 }
-
-/* ---------- Normalising ---------- */
 
 const ENTITIES = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" };
 const decodeText = (text) => text.replace(/&(?:amp|lt|gt|quot|#39);/g, (entity) => ENTITIES[entity]);
 const count = (value) => (typeof value === 'number' && value >= 0 ? value : null);
 
-// X wraps posts with limited visibility in an envelope; the post is inside.
 function unwrap(raw) {
   return raw?.__typename === 'TweetWithVisibilityResults' && raw.tweet ? raw.tweet : raw;
 }
@@ -1997,9 +1785,6 @@ function badgeOf(user) {
   return user.is_blue_verified || user.verified ? 'blue' : '';
 }
 
-// Plain and linked segments of the text between `start` and `end`. A mark is a
-// link range ({ from, to, href }); one that overlaps an earlier mark, or has no
-// href, stays plain. `plain(from, to)` reads text and `linked(mark)` builds a link.
 function splitAtMarks(marks, start, end, plain, linked) {
   const segments = [];
   let cursor = start;
@@ -2013,9 +1798,6 @@ function splitAtMarks(marks, start, end, plain, linked) {
   return segments;
 }
 
-// Splits the display text into plain and linked segments. Entity indices count
-// code points of the HTML-escaped text, so slicing happens before decoding, and
-// an entity whose slice does not match is left as plain text.
 function textSegments(raw, hidden) {
   const chars = Array.from(String(raw.text || ''));
   const entities = raw.entities || {};
@@ -2052,9 +1834,6 @@ function textSegments(raw, hidden) {
   const segments = splitAtMarks(marks, start, end, (from, to) => decodeText(chars.slice(from, to).join('')),
     (mark) => ({ text: mark.text, href: mark.href, hidden: mark.hidden }));
 
-  // A trailing link that X shows as a preview, an article or a quoted post is
-  // kept, tagged with that block, so it can stay in the text when the block is
-  // turned off in the settings (see visibleSegments).
   for (let i = segments.length - 1; i >= 0; i -= 1) {
     const segment = segments[i];
     if (segment.href ? !segment.hidden : segment.text.trim()) break;
@@ -2065,11 +1844,8 @@ function textSegments(raw, hidden) {
   return visibleSegments(segments.filter((segment) => segment.text), {});
 }
 
-// Drops the links whose block (`card`, `article` or `quote`) the card shows, then
-// trailing whitespace.
 function visibleSegments(segments, shown) {
   const visible = segments.filter((segment) => !segment.shownAs || !shown[segment.shownAs]).map((segment) => ({ ...segment }));
-  // Index arithmetic, not `at(-1)`: iOS 15.0 to 15.3, which Obsidian supports, lack it.
   const last = () => visible[visible.length - 1];
   while (visible.length && !last().href && !last().text.trim()) visible.pop();
   const tail = last();
@@ -2123,7 +1899,6 @@ function pruneCard(card, urls) {
   }
   if (!/(^|:)(summary|summary_large_image|player)$/.test(name)) return null;
   const large = /summary_large_image|player/.test(name);
-  // X's own crops: wide images for large cards, square thumbnails for small ones.
   const keys = large
     ? ['photo_image_full_size_large', 'summary_photo_image_large', 'player_image_large', 'thumbnail_image_large', 'thumbnail_image']
     : ['thumbnail_image_large', 'thumbnail_image', 'summary_photo_image_large', 'photo_image_full_size_large'];
@@ -2159,10 +1934,6 @@ function pruneArticle(article) {
   };
 }
 
-// Community Notes mark links by range. A range is read in UTF-16 units first,
-// then in code points, and accepted only where it looks like a link: it starts
-// with a letter or digit, has a dot or slash and no spaces, and is bounded by the
-// text's edges, spaces or punctuation. A range that fits neither stays plain text.
 function pruneCommunityNote(pivot) {
   const subtitle = pivot?.subtitle;
   if (!subtitle?.text) return null;
@@ -2240,26 +2011,17 @@ function prunePost(raw, quoted) {
   return post;
 }
 
-/* ---------- Media layout ---------- */
-
-// Media are never cropped. Items keep their own aspect ratio and sit in rows of
-// equal height; among all ways to split 1–4 items into rows, the one whose row
-// heights are closest to a comfortable target wins. A box that would be taller
-// than the height limit is scaled down as a whole instead of being cut.
-const ROW_TARGET = 0.45;  // preferred row height, as a share of the box width
-const HEIGHT_CAP = 0.85;  // nominal height limit (440px over a 518px box)
+const ROW_TARGET = 0.45;
+const HEIGHT_CAP = 0.85;
 
 function ratioOf(media) {
   return media.w > 0 && media.h > 0 ? media.w / media.h : 16 / 9;
 }
 
-// Flex grow factors whose sum is below 1 leave part of the box unfilled, so the
-// proportions are scaled up before they are used.
 function growOf(share) {
   return String(Math.round(share * 10000));
 }
 
-// Every way to split n items, in order, into consecutive rows: 3 → [1,1,1], [1,2], [2,1], [3].
 function compositions(n) {
   if (n === 0) return [[]];
   const out = [];
@@ -2288,9 +2050,6 @@ function mediaLayout(items) {
   return best;
 }
 
-/* ---------- Rendering ---------- */
-
-// Asks X's image CDN for a size that suits the box; other URLs pass through.
 function sized(src, name) {
   try {
     const url = new URL(src);
@@ -2406,7 +2165,7 @@ function renderPoll(parent, card) {
     row.createSpan({ cls: 'tweet-card__poll-label', text: choice.label });
     row.createSpan({ cls: 'tweet-card__poll-share', text: `${share}%` });
   }
-  const meta = lang.T.votes(new Intl.NumberFormat(lang.locale).format(total)) + (card.final ? ` · ${lang.T.final}` : '');
+  const meta = lang.T.votes(new Intl.NumberFormat(lang.locale).format(total)) + (card.final ? ` \u00b7 ${lang.T.final}` : '');
   box.createDiv({ cls: 'tweet-card__poll-meta', text: meta });
 }
 
@@ -2428,7 +2187,6 @@ function renderPreview(parent, card) {
   if (card.description) body.createDiv({ cls: 'tweet-card__preview-text', text: card.description });
 }
 
-// Inside a quoted post the whole quote is already a link, so the article is not.
 function renderArticle(parent, article, fallbackUrl, linked = true) {
   const box = linked
     ? link(parent, article.id ? `https://x.com/i/article/${article.id}` : fallbackUrl, 'tweet-card__article')
@@ -2470,7 +2228,7 @@ function renderQuote(parent, quote, opts) {
   if (segments.length) {
     const text = box.createDiv({ cls: 'tweet-card__quote-text', attr: { dir: 'auto', lang: langAttr(quote.lang) } });
     renderSegments(text, segments, false);
-    if (quote.note) text.appendText('…');
+    if (quote.note) text.appendText('\u2026');
   }
   if (quote.article && opts.showPreviews) renderArticle(box, quote.article, quote.url, false);
   if (quote.media.length && opts.showMedia) renderMedia(box, quote, false, opts);
@@ -2511,7 +2269,7 @@ function renderPost(host, post, opts) {
     const text = card.createDiv({ cls: 'tweet-card__text', attr: { dir: 'auto', lang: langAttr(post.lang) } });
     renderSegments(text, segments, true);
     if (post.note) {
-      text.appendText('… ');
+      text.appendText('\u2026 ');
       link(text, post.url, 'tweet-card__more', lang.T.showMore);
     }
   }
@@ -2528,7 +2286,7 @@ function renderPost(host, post, opts) {
   const footer = card.createDiv({ cls: 'tweet-card__footer' });
   const time = link(footer, post.url, 'tweet-card__time');
   time.createEl('time', { text: formatTime(post.created, opts.dateStyle === 'date') || lang.T.viewOnX, attr: { datetime: post.created || null } });
-  if (post.edited) time.appendText(` · ${lang.T.edited}`);
+  if (post.edited) time.appendText(` \u00b7 ${lang.T.edited}`);
   if (!opts.showMetrics) return;
   const stats = footer.createDiv({ cls: 'tweet-card__stats' });
   for (const [kind, value, label] of [['reply', post.replies, lang.T.replies], ['like', post.likes, lang.T.likes]]) {
@@ -2569,9 +2327,6 @@ function renderStatus(host, state, url, retry) {
   }
 }
 
-/* ---------- Provider ---------- */
-
-// The handle in the post link's path, for the short text a paste inserts (no request).
 function shortText(key, url) {
   let parts;
   try { parts = new URL(url).pathname.split('/').filter(Boolean); } catch (_) { return ''; }
@@ -2580,9 +2335,6 @@ function shortText(key, url) {
   return handle && !/^(i|web)$/i.test(handle) ? `X @${handle}` : '';
 }
 
-// Keyed by the post ID. Cached posts are refreshed after the device setting refreshHours (the store's default ttl).
-// Narrower than 280 px the header, the footer's date and counts and a media grid stop fitting (X's own embeds stop at
-// 250 px).
 const provider = {
   id: 'x',
   minWidth: 280,
@@ -2610,27 +2362,11 @@ module.exports = {
 "tweet-card/src/links.js": (module, exports) => {
 'use strict';
 
-// Which lines hold a link that becomes a card, how a card is switched on and off and resized in the Markdown, and the
-// URL checks every rendered link passes.
-//
-// Exactly two kinds of links are cards, so that no note changes its look and no reader's device requests a host
-// because of what another member wrote in passing: an X post link alone on its line (bare, or named while the team
-// setting `namedLinks` is on), and any link whose title is "card", alone on its line. A link titled "nocard" never is,
-// and a link inside a sentence never is.
-//
-// A card's own width is `|<pixels>` at the end of its link text, as Obsidian sizes an image (`![text|480](url)`):
-// `[acme/widgets#3|480](url "card")`. The title stays exactly "card", so the previous build (0.1.0-dev.5), which knows
-// only that title, still shows such a link as a card, at its default width; other editors show an ordinary link.
-
-// Post URLs on x.com, twitter.com and the common embed-fix mirrors; IDs are ASCII digits.
 const POST_URL = /^https?:\/\/(?:(?:www|mobile|m)\.)?(?:x|twitter|fxtwitter|vxtwitter|fixupx|fixvx)\.com\/(?:#!\/)?(?:i\/web|i|\w{1,20})\/status(?:es)?\/(\d{1,20})(?:[/?#]\S*)?$/i;
 
-// Optional indent, quote markers and one list marker or task box before the link.
 const LINE_PREFIX = String.raw`(\s*(?:>\s*)*(?:(?:[-*+]|\d{1,9}[.)])\s+(?:\[.\]\s+)?)?)`;
 const PREFIX_RE = new RegExp(`^${LINE_PREFIX}`);
-// A line holding nothing but a link, bare or in angle brackets.
 const LINK_LINE = new RegExp(String.raw`^${LINE_PREFIX}(<?)(https?:\/\/[^\s<>]+)(>?)\s*$`);
-// Cheap test before the patterns: every post link has /status in it, every forced card has the title "card".
 const CARD_HINT = /\/status|card/i;
 
 function postIdOf(url) {
@@ -2638,8 +2374,6 @@ function postIdOf(url) {
   return match ? match[1] : null;
 }
 
-// Link text as { name, width }: the text without its width, and the width in pixels or null.
-// Only an unescaped `|` (preceded by an even number of backslashes) before 2-4 digits counts as a card width.
 function splitWidth(label) {
   const match = /\|(\d{2,4})$/.exec(label);
   if (!match) return { name: label, width: null };
@@ -2649,8 +2383,6 @@ function splitWidth(label) {
   return { name: label.slice(0, match.index), width: Number(match[1]) };
 }
 
-// Parses a standalone Markdown link `[label](destination "title")` starting at `pos`,
-// supporting balanced `[...]` inside link labels, balanced `(...)` inside unbracketed URLs, and quoted titles.
 function parseNamedAt(text, pos) {
   if (text[pos] !== '[') return null;
   let i = pos + 1;
@@ -2668,7 +2400,7 @@ function parseNamedAt(text, pos) {
   }
   if (bracketDepth !== 0 || text[i] !== '(') return null;
   const label = text.slice(pos + 1, i - 1);
-  i += 1; // skip '('
+  i += 1;
 
   let url = '';
   if (text[i] === '<') {
@@ -2704,7 +2436,7 @@ function parseNamedAt(text, pos) {
   const spaceStart = i;
   while (i < text.length && (text[i] === ' ' || text[i] === '\t')) i += 1;
   if (text[i] === '"' || text[i] === "'") {
-    if (i === spaceStart) return null; // title requires whitespace separator after URL
+    if (i === spaceStart) return null;
     const quote = text[i];
     i += 1;
     const titleStart = i;
@@ -2724,8 +2456,6 @@ function parseNamedAt(text, pos) {
   return { end: i, label, url, title };
 }
 
-// The link that stands alone on a line: { url, start, end, bare, label, name, width, title, id } (`name` is the label
-// without the card's width, `id` the X post), or null.
 function parseLinkLine(text) {
   const bare = LINK_LINE.exec(text);
   if (bare) {
@@ -2752,7 +2482,6 @@ function sectionDigest(text) {
   return `${text.length}:${h1.toString(36)}:${h2.toString(36)}`;
 }
 
-// The two kinds of card links; any title other than "card" and "nocard" follows the X rule.
 function isCard(link, named) {
   if (!link || link.title === 'nocard') return false;
   return link.title === 'card' || Boolean(link.id && (link.bare || named));
@@ -2761,7 +2490,6 @@ function isCard(link, named) {
 const MATCH_CACHE = new Map();
 const MATCH_CACHE_LIMIT = 512;
 
-// The card link alone on this line, or null.
 function matchLinkLine(text, named) {
   if (typeof text !== 'string' || text.length < 12) return null;
   if (text.indexOf('http') === -1 && (text.indexOf('://') === -1 || !/https?:\/\//i.test(text))) return null;
@@ -2780,20 +2508,15 @@ function matchLinkLine(text, named) {
   return hit ? { ...hit } : null;
 }
 
-// Markdown link text: brackets, backslashes, backticks, asterisks and pipes are escaped (a pipe would read as a width).
 function escapeLabel(text) {
   return String(text).replace(/[\\[\]`*|]/g, (char) => `\\${char}`);
 }
 
-// [label](url "title"), with the URL in angle brackets when it has spaces, parentheses or angle brackets.
 function linkMarkdown(label, url, title) {
   const target = /[\s()<>]/.test(url) ? `<${url}>` : url;
   return `[${label}](${target}${title ? ` "${title}"` : ''})`;
 }
 
-// The edit that shows the link alone on `text` as a card (`on`) or as a link: { from, to, insert, url } in the line,
-// or null. On: the title "card". Off: no title, or "nocard" where the link would still be a card without one (an X
-// post), and no width. A bare link gets `short(url)` as its text.
 function switchLink(text, on, named, short) {
   const link = parseLinkLine(text);
   if (!link) return null;
@@ -2802,9 +2525,6 @@ function switchLink(text, on, named, short) {
   return { from: link.start, to: link.end, insert: linkMarkdown(label, link.url, title), url: link.url };
 }
 
-// The edit that gives the link alone on `text` its own width in pixels (`width` null: the default width), or null.
-// Only the link text changes, so the URL and the title stay as written; a bare link becomes
-// [short text|width](url "card"), which the previous build also shows as a card.
 function resizeLink(text, width, short) {
   const link = parseLinkLine(text);
   if (!link) return null;
@@ -2813,7 +2533,6 @@ function resizeLink(text, width, short) {
   return { from: link.start + 1, to: link.start + 1 + link.label.length, insert: `${link.name}${size}`, url: link.url };
 }
 
-// Two spellings of one URL (as written and as the browser serialises it) compare equal.
 function sameUrl(a, b) {
   try { return new URL(a).href === new URL(b).href; } catch (_) { return a === b; }
 }
@@ -2837,12 +2556,6 @@ module.exports = {
 "tweet-card/src/paste.js": (module, exports) => {
 'use strict';
 
-// Paste (team setting pasteLinks): one URL pasted with nothing selected becomes [short text](URL). On an empty line
-// (or after only a list marker or quote) the link gets the title "card" and shows as a card; inside a line it stays a
-// link. The short text comes from the URL alone, so a paste makes no request. One editor change, so one undo removes
-// the whole link. In code, math, front matter or a link, and in a note the member may not edit while the folder owners'
-// rules are enforced, Obsidian pastes as usual.
-
 const { syntaxTree } = require('@codemirror/language');
 const { LINE_PREFIX, escapeLabel, linkMarkdown } = __orbitUse("tweet-card/src/links.js");
 const { shortText } = __orbitUse("tweet-card/src/registry.js");
@@ -2850,7 +2563,6 @@ const { refusalOf } = __orbitUse("tweet-card/src/menu.js");
 
 const URL_ONLY = /^https?:\/\/[^\s<>]+$/i;
 const PREFIX_ONLY = new RegExp(String.raw`^${LINE_PREFIX}$`);
-// Nodes that rule a paste out when they touch the cursor from either side, and nodes that do when they enclose it.
 const AROUND = /codeblock|inline-code|math|comment|frontmatter/i;
 const INSIDE = /link|url/i;
 const QUOTE_PREFIX = /^((?: {0,3}> ?)*)/;
@@ -2872,9 +2584,6 @@ function insideSyntax(state, pos) {
   return hits(tree.resolveInner(pos, -1), AROUND) || hits(tree.resolveInner(pos, 1), AROUND) || hits(tree.resolveInner(pos, 0), INSIDE);
 }
 
-// Fenced code, display math and front matter around line `lineNo`, read from the text above it: the syntax tree does
-// not mark the empty lines inside them. Runs once per paste of a URL, never while typing.
-// CommonMark-compliant: tracks blockquote depth and rejects closing fences that carry an info string (e.g. ```js inside ````markdown).
 function insideBlock(editor, lineNo) {
   let open = null;
   for (let i = 0; i < lineNo; i += 1) {
@@ -2912,7 +2621,6 @@ function insideBlock(editor, lineNo) {
   return Boolean(open);
 }
 
-// Handles Obsidian's editor-paste event; true when it inserted the link.
 function pasteLink(plugin, evt, editor, info) {
   if (evt.defaultPrevented || !plugin.settings.pasteLinks || plugin.skips(info?.file?.path) || refusalOf(plugin, info?.file?.path)) return false;
   const url = evt.clipboardData?.getData('text/plain')?.trim() || '';
@@ -2935,17 +2643,12 @@ module.exports = { pasteLink, insideBlock };
 "tweet-card/src/reading-view.js": (module, exports) => {
 'use strict';
 
-// Reading view: a Markdown post processor that swaps card links standing alone on their line for cards.
-
 const { MarkdownRenderChild } = require('obsidian');
 const { postIdOf, splitWidth, parseLinkLine, isCard, sameUrl, sectionDigest } = __orbitUse("tweet-card/src/links.js");
 const { resolve } = __orbitUse("tweet-card/src/registry.js");
 
 const LINE_EXTRAS = '.list-bullet, .list-collapse-indicator, .collapse-indicator, .task-list-item-checkbox';
 
-// Walks from `node` towards the edge of its line. Returns the boundary (a line
-// break, a nested list, or `node` itself at the paragraph edge) when only
-// whitespace or list chrome lies in between; otherwise null.
 function lineEdge(node, step) {
   for (let current = node[step]; current; current = current[step]) {
     if (current.nodeType === Node.TEXT_NODE) {
@@ -2958,7 +2661,6 @@ function lineEdge(node, step) {
   return node;
 }
 
-// Extracts scalar section metadata and raw source card links without retaining DOM nodes or contexts.
 function extractSection(ctx, el, namedLinks) {
   const info = typeof ctx?.getSectionInfo === 'function' ? ctx.getSectionInfo(el) : null;
   if (!info || typeof info.text !== 'string') return { meta: null, links: [] };
@@ -2977,9 +2679,6 @@ function extractSection(ctx, el, namedLinks) {
   };
 }
 
-// Replaces card links in rendered Markdown with cards when they stand on their own line: links titled "card", bare
-// post links (text equals the URL), and named post links when that setting is on. "nocard" keeps any link a link. A
-// card's own width is read from the raw source line in the section so escaped pipes (`\|480`) align with Live Preview.
 function renderLinks(plugin, el, ctx) {
   if (!plugin.settings.readingView || plugin.skips(ctx?.sourcePath)) return;
   const { meta, links: rawLinks } = extractSection(ctx, el, plugin.settings.namedLinks);
@@ -2988,7 +2687,6 @@ function renderLinks(plugin, el, ctx) {
 
   for (const anchor of el.querySelectorAll('a.external-link')) {
     const href = anchor.getAttribute('href') || '';
-    // Obsidian may move a link's title to aria-label for its own tooltips; either holds "card" or "nocard".
     const title = anchor.getAttribute('title') || anchor.getAttribute('aria-label') || '';
     if (title === 'nocard') continue;
     let ref;
@@ -3029,8 +2727,6 @@ module.exports = { lineEdge, renderLinks };
 },
 "tweet-card/src/live-preview.js": (module, exports) => {
 'use strict';
-
-// Live Preview: a view plugin that hides card links on their own line (off the cursor line) and puts a card after them.
 
 const { editorLivePreviewField, editorInfoField } = require('obsidian');
 const { Decoration, ViewPlugin, WidgetType } = require('@codemirror/view');
@@ -3108,9 +2804,7 @@ class CardWidget extends WidgetType {
     super();
     this.plugin = plugin;
     this.ref = ref;
-    // The card's own width from its link (`|480`), or null.
     this.width = width;
-    // Raised per provider when what its cards show changes (settings, language, a GitHub connection).
     this.epoch = plugin.epochs[ref.provider.id];
   }
 
@@ -3122,13 +2816,10 @@ class CardWidget extends WidgetType {
     return other.ref.id === this.ref.id && other.epoch === this.epoch && other.width === this.width;
   }
 
-  // The card's last measured height at this width, so the editor places lines below an off-screen card without
-  // measuring it.
   get estimatedHeight() {
     return this.plugin.heights.get(this.key) ?? -1;
   }
 
-  // Remembers the card's height once the editor measures (after a render or a new width).
   measure(view, host) {
     const key = this.key, heights = this.plugin.heights;
     if (!host.isConnected) return;
@@ -3147,8 +2838,6 @@ class CardWidget extends WidgetType {
     return host;
   }
 
-  // Only the width changed (a resize, its undo, or an edit from another device): the card keeps its element and its
-  // content, so nothing is rebuilt and nothing flickers.
   updateDOM(dom, view) {
     const card = dom.orbitCard;
     if (card?.ref.id !== this.ref.id || dom.orbitEpoch !== this.epoch) return false;
@@ -3172,8 +2861,6 @@ function isSafeNonAsciiProseInsert(ins) {
   return hasNonSpace;
 }
 
-// Which of the card lines the selection touches, as a key: a cursor move that changes none of them keeps the
-// decorations as they are.
 function editingKey(state, lines) {
   const n = lines.length;
   if (n === 0) return '';
@@ -3188,8 +2875,6 @@ function editingKey(state, lines) {
   return key;
 }
 
-// The decorations of the visible lines, the card lines among them ([from, to] each), and whether a card line lay
-// beyond the part of the note the parser had reached (its code test may change as parsing goes on).
 function cardDecorations(plugin, view) {
   const { state } = view;
   if (!plugin.settings.livePreview || !state.field(editorLivePreviewField, false)) {
@@ -3219,9 +2904,6 @@ function cardDecorations(plugin, view) {
     builder ??= new RangeSetBuilder();
     lines.push([lineFrom, lineTo]);
     const editing = sel0 ? (sel0.from <= lineTo && sel0.to >= lineFrom) : selRanges.some((r) => r.from <= lineTo && r.to >= lineFrom);
-    // Off the cursor line the link text is hidden; the card itself stays put either way. Obsidian draws a link's
-    // external-link icon as a widget of its own, which outranks the hidden range, so the line's class hides it
-    // (styles.css) and the card starts at the column's edge.
     if (!editing) {
       cardLineDeco ??= Decoration.line({ class: 'tweet-card-line' });
       hideLinkDeco ??= Decoration.replace({});
@@ -3388,14 +3070,12 @@ function editorExtension(plugin) {
     update(update) {
       const modeChanged = update.startState.field(editorLivePreviewField, false) !== update.state.field(editorLivePreviewField, false);
       const refreshed = update.transactions.some((tr) => tr.effects.some((effect) => effect.is(refreshCards)));
-      // A parse step alone matters only while a card line lay beyond the parsed part of the note.
       const parsed = this.pending && syntaxTree(update.startState) !== syntaxTree(update.state);
       if (update.viewportChanged || modeChanged || refreshed || parsed) {
         this.build(update.view);
       } else if (update.docChanged) {
         if (!this.canMapDocChange(update)) this.build(update.view);
       } else if (update.selectionSet && editingKey(update.state, this.lines) !== this.editing) {
-        // Only a cursor move: the decorations change when it enters or leaves a card line.
         this.build(update.view);
       }
     }
@@ -3407,9 +3087,6 @@ module.exports = { refreshCards, insideCode, CardWidget, editingKey, cardDecorat
 },
 "tweet-card/src/settings.js": (module, exports) => {
 'use strict';
-
-// Settings: defaults, sanitising and the settings tab. Every key in DEFAULTS is a team setting while Orbit Sync's policy
-// does not list it as local; the switch that stops requests is the device's own (the plugin keeps it outside data.json).
 
 const { PluginSettingTab, Setting, setTooltip } = require('obsidian');
 const { STRINGS, lang } = __orbitUse("tweet-card/src/strings.js");
@@ -3440,7 +3117,6 @@ const DEFAULTS = Object.freeze({
   cacheSize: 300,
 });
 
-// Settings that decide which links are cards: a change renders open notes again, not only their cards.
 const DETECT_KEYS = ['livePreview', 'readingView', 'namedLinks', 'skipArchive'];
 
 const LIMITS = { width: [320, 800], mediaHeight: [160, 900], refreshHours: [1, 168], cacheSize: [0, 1000] };
@@ -3452,7 +3128,6 @@ const CHOICES = {
   dateStyle: ['datetime', 'date'],
 };
 
-// Keeps known keys only, with values of the right type and in range.
 function sanitizeSettings(saved) {
   const settings = { ...DEFAULTS };
   for (const key of Object.keys(DEFAULTS)) {
@@ -3468,7 +3143,6 @@ const SAMPLE_IMAGE = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000
   + "<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%231d9bf0'/>"
   + "<stop offset='1' stop-color='%237856ff'/></linearGradient></defs><rect width='1600' height='900' fill='url(%23g)'/></svg>";
 
-// A local post for the settings preview; it makes no network requests.
 function samplePost() {
   const post = emptyPost('0', 'https://x.com');
   post.created = new Date().toISOString();
@@ -3493,9 +3167,8 @@ class TweetCardSettingTab extends PluginSettingTab {
     const scroll = containerEl.scrollTop;
     containerEl.empty();
     containerEl.addClass('tweet-card-settings');
-    // Team settings (Orbit Sync): who manages them; on a member's device their controls are off.
     if (team) {
-      const who = team.maintainers.map((login) => `@${login}`).join(lang.T === STRINGS.zh ? '、' : ', ') || lang.T.team;
+      const who = team.maintainers.map((login) => `@${login}`).join(lang.T === STRINGS.zh ? '\u3001' : ', ') || lang.T.team;
       containerEl.createDiv({ cls: 'tweet-card-settings__team-note', text: team.editable ? lang.T.teamMaintainer : lang.T.teamIntro(who) });
     }
     this.previewEl = containerEl.createDiv({ cls: 'tweet-card-settings__preview' });
@@ -3531,9 +3204,8 @@ class TweetCardSettingTab extends PluginSettingTab {
     dropdown('align', lang.T.align, '', [lang.T.alignLeft, lang.T.alignCenter], 'style');
     dropdown('scheme', lang.T.scheme, '', [lang.T.schemeAuto, lang.T.schemeLight, lang.T.schemeDark], 'style');
     dropdown('density', lang.T.density, '', [lang.T.comfortable, lang.T.compact], 'style');
-    // While Orbit Identity runs, the words follow the suite's language, set there.
     const suite = plugin.identityLanguage();
-    const names = { auto: lang.T.languageAuto, en: 'English', zh: '简体中文' };
+    const names = { auto: lang.T.languageAuto, en: 'English', zh: '\u7b80\u4f53\u4e2d\u6587' };
     const language = new Setting(containerEl).setName(lang.T.language).setDesc(suite ? lang.T.languageSuite(names[suite]) : lang.T.languageDesc)
       .addDropdown((control) => control.addOptions(names).setValue(suite ?? settings.language).setDisabled(Boolean(suite))
         .onChange((value) => this.change('language', value)));
@@ -3580,9 +3252,6 @@ class TweetCardSettingTab extends PluginSettingTab {
     renderPost(host, samplePost(), this.plugin.settings);
   }
 
-  // `style` only restyles existing cards, `data` changes nothing shown; a setting that decides which links are cards
-  // renders open notes again, and anything else changes what cards contain, so the cards are mounted again.
-  // (Not named `update`: Obsidian's SettingTab already has a method by that name.)
   change(key, value, apply) {
     const { plugin } = this;
     plugin.settings[key] = value;
@@ -3601,22 +3270,14 @@ module.exports = { DEFAULTS, DETECT_KEYS, LIMITS, CHOICES, sanitizeSettings, sam
 "tweet-card/src/store.js": (module, exports) => {
 'use strict';
 
-// The card cache and the request queue. Entries are keyed `<provider>:<key>` and saved in the plugin's own cache.json
-// as { v, entries: { id: { data, fetched, used, partial?, etag? } } }, never in data.json, so a cache write cannot
-// race Orbit Sync's writes of the team settings.
-//
-// Failure policy: a failed request is remembered for a minute, then two, four and so on up to an hour, and a cached
-// card is not refreshed again while that lasts; a link that is gone (deleted, private) loses its entry and is checked
-// again after an hour; a partial answer (X's text-only fallback) never replaces a full entry.
-
 const { DEFAULTS } = __orbitUse("tweet-card/src/settings.js");
 const { SCHEMA } = __orbitUse("tweet-card/src/providers/x.js");
 const { byId } = __orbitUse("tweet-card/src/registry.js");
 
-const CACHE_VERSION = 3;           // cache.json; data.json's `cache` (Tweet Card up to 0.1.0-dev.4) held X posts only
-const RETRY_AFTER = 60e3;          // the first retry after a failed load
-const RETRY_MAX = 5 * 60e3;        // cap transient retry backoff at 5 minutes instead of locking for an hour
-const GONE_AFTER = 3600e3;         // deleted or private links are re-checked hourly
+const CACHE_VERSION = 3;
+const RETRY_AFTER = 60e3;
+const RETRY_MAX = 5 * 60e3;
+const GONE_AFTER = 3600e3;
 const MAX_PARALLEL = 4;
 const MAX_FAILURES = 500;
 
@@ -3641,7 +3302,6 @@ class CardStore {
     this.app = null;
   }
 
-  // The old cache in data.json ({ <post id>: { post, fetched, used } }) in this store's saved shape.
   static migrate(cache) {
     const entries = {};
     for (const [id, entry] of Object.entries(cache && typeof cache === 'object' ? cache : {})) {
@@ -3652,7 +3312,6 @@ class CardStore {
     return { v: CACHE_VERSION, entries };
   }
 
-  // Entries of an unknown provider or of another data schema are dropped.
   valid(id, entry) {
     const provider = this.providers.get(id.slice(0, id.indexOf(':')));
     return Boolean(provider && entry && Number.isFinite(entry.fetched) && provider.valid(entry.data));
@@ -3667,8 +3326,6 @@ class CardStore {
     return failure && Date.now() - failure.at < retryAfter(failure) ? failure : null;
   }
 
-  // Synchronous lookup so cached cards render without a loading flash: { state: 'ok', data, stale }, a recent failure,
-  // or null. A stale entry is not fetched here; the caller refreshes it when the card comes near view.
   peek(ref) {
     const entry = this.entries.get(ref.id);
     if (entry) {
@@ -3695,7 +3352,6 @@ class CardStore {
 
   settle(ref, result) {
     const { id } = ref, now = Date.now(), entry = this.entries.get(id);
-    // Orbit Projects is not ready to answer for GitHub: nothing is cached, not even a failure.
     if (result.state === 'connect') return result;
     if (result.state === 'gone') {
       if (entry) {
@@ -3732,7 +3388,6 @@ class CardStore {
     return failure;
   }
 
-  // Runs one request; `report` (set by the plugin) hears how long it took and how it ended, without the card's data.
   async timed(ref, fetch) {
     const started = Date.now();
     try {
@@ -3767,7 +3422,6 @@ class CardStore {
     return [...this.entries.entries()].sort((a, b) => b[1].used - a[1].used);
   }
 
-  // Memory keeps at least a working set even when nothing is saved to disk; failures past their retry time go.
   trim() {
     const keep = Math.max(this.limit, 50);
     if (this.entries.size > keep) this.recent().slice(keep).forEach(([id]) => this.entries.delete(id));

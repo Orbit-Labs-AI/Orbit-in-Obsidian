@@ -2,7 +2,7 @@
 .orbit-ui-card {
   position: relative; min-width: 0; padding: calc(var(--orbit-ui-inset) - 1px);
   border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-m);
-  background: var(--orbit-ui-surface); transition: border-color 120ms ease, box-shadow 120ms ease;
+  background: var(--orbit-ui-surface); transition: border-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;
 }
 .orbit-ui-card:hover { border-color: var(--orbit-ui-border-strong); }
 .orbit-ui-card:focus-within { border-color: var(--orbit-ui-border-strong); }
@@ -15,6 +15,7 @@
 .orbit-ui-card-heading { display: flex; flex: 1 1 auto; flex-direction: column; gap: 4px; min-width: 0; }
 .orbit-ui-card-title { margin: 0; color: var(--text-normal); font: 600 14px / 1.4 var(--font-interface); overflow-wrap: anywhere; }
 .orbit-ui-card-body { margin-top: 8px; min-width: 0; }
-.orbit-ui-card-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 2px; opacity: .55; transition: opacity 120ms ease; }
+.orbit-ui-card-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 2px; opacity: .55; transition: opacity var(--orbit-ui-fast) ease; }
 .orbit-ui-card:hover .orbit-ui-card-actions, .orbit-ui-card:focus-within .orbit-ui-card-actions, .orbit-ui-card-actions:focus-within { opacity: 1; }
 @media (hover: none) { .orbit-ui-card-actions { opacity: 1; } }
+body :is(.orbit-ui-card-header, .orbit-ui-card-heading, .orbit-ui-card-actions)[hidden] { display: none; }

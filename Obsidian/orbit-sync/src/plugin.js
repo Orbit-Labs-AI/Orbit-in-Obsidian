@@ -1,6 +1,7 @@
 "use strict";
 const { Plugin, PluginSettingTab, Setting, Modal, MarkdownView, Platform, Notice, setIcon } = require("obsidian");
 const { t, language, configureI18n, registerCatalogs } = require("../../orbit-core/runtime/i18n");
+const { releaseKitStyles } = require("../../orbit-core/ui/kit-styles");
 
 const LOCAL_CATALOG = Object.freeze({
   "Ask to edit": "申请编辑",
@@ -497,6 +498,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         if (await app.vault.adapter.exists(`${dir}/manifest.json`)) { const store = fileStore(app), local = await store.read(); local.obsidianGit = null; await store.write(local); }
       })().catch(error => console.error("Orbit Sync: restoring Obsidian Git", error));
     }, 1000);
+    releaseKitStyles(this);
   }
 
   // Device-local settings live next to the plugin, outside data.json (which belongs to the settings sync) and outside Git.

@@ -27,14 +27,9 @@ const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.10.29";
 const __orbitModules = {
 "orbit-projects/src/plugin.js": (module, exports) => {
 "use strict";
-// Orbit Projects (0.0.1+): binds project folders of the team vault to GitHub repositories. Members see the repository's
-// issues and pull requests in the project's view, review with their own GitHub account and publish final pages as pull
-// requests. Nothing read from GitHub is written into the vault: lists and items live in this device's cache
-// (<config>/plugins/orbit-projects/cache.json), so a private repository's titles never reach members without access and
-// no fetch becomes a commit. The plugin writes only <Tools>/obsidian/projects.json (maintainers), `orbit_published` on a
-// page that was published, and its own folder.
 const { Plugin, Notice, Modal, TFile, TFolder } = require("obsidian");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { releaseKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
 const { createLogger } = __orbitUse("orbit-core/runtime/diagnostics.js");
 const { teamConfigPath, rootNames, agentFolderOf, TEAM_CONFIG } = __orbitUse("orbit-core/collab/vault-paths.js");
 const { initI18n } = __orbitUse("orbit-projects/src/catalog.js");
@@ -49,7 +44,6 @@ const CACHE_FILE = "cache.json";
 const SAVE_MS = 30 * 1000;
 const CARD_MS = 60 * 60 * 1000;
 const BINDINGS_DELAY = 300;
-// Review state and checks of the rows on screen are loaded this many at a time.
 const EXTRAS_AT_ONCE = 4;
 const REVIEW_URL_RE = /\/repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)\/reviews(?:\?|$)/;
 const isBindingsFile = path => typeof path === "string" && agentFolderOf(path) === "tools" && path.slice(path.indexOf("/") + 1) === `${TEAM_CONFIG}/${bindings.FILE}`;
@@ -65,7 +59,6 @@ function computeListDigest(items) {
   return out;
 }
 
-// One question before a post to GitHub. Resolves true when confirmed.
 function confirmDialog(app, text, action) {
   return new Promise(resolve => {
     let answered = false;
@@ -99,7 +92,7 @@ class OrbitProjectsPlugin extends Plugin {
       if (typeof this.app?.saveLocalStorage === "function") {
         this.app.saveLocalStorage(API_BASE_STORAGE_KEY, value ? String(value) : undefined);
       }
-    } catch { /* Ignore when minimal test stubs omit saveLocalStorage. */ }
+    } catch {}
   }
   loadDevicePrefs(actor = this.actor()) {
     try {
@@ -118,7 +111,7 @@ class OrbitProjectsPlugin extends Plugin {
         };
         this.app.saveLocalStorage(deviceStorageKey(actor), JSON.stringify(payload));
       }
-    } catch { /* Ignore when minimal test stubs omit saveLocalStorage. */ }
+    } catch {}
   }
   async syncActorSettings() {
     if (!this.active) return;
@@ -165,7 +158,7 @@ class OrbitProjectsPlugin extends Plugin {
     for (const marker of markers) {
       if (this.app?.vault?.getAbstractFileByPath?.(marker)) { found = true; break; }
       if (typeof adapter?.exists === "function") {
-        try { if (await adapter.exists(marker)) { found = true; break; } } catch { /* Ignore unreadable marker check. */ }
+        try { if (await adapter.exists(marker)) { found = true; break; } } catch {}
       }
     }
     const prev = this.managedVault;
@@ -201,16 +194,14 @@ class OrbitProjectsPlugin extends Plugin {
       this.expectedLogin = prefs?.expectedLogin || "";
       this.localDisconnected = Boolean(prefs?.disconnected);
       this.settings = settingsFrom({ ...(loaded && typeof loaded === "object" ? loaded : {}), ...(prefs || {}) }, localApiBase);
-    } catch { /* Unreadable local data keeps the defaults. */ }
+    } catch {}
     await this.detectManagedVault();
     if (!this.active) return;
     this.projectsMap = {}; this.bindingsProblem = null; this._projectsList = null; this.projectsEpoch = 1;
     this.lists = new Map(); this.extras = new Map();
     this.cardTimes = new Map(); this.cardGone = new Map(); this.cardRecent = new Map(); this.cardInflight = new Map();
     this.cache = null; this.summaryState = null; this.reviewedState = null; this.reviewedNow = new Set(); this.reviewedNowByRepo = new Map();
-    // Node HTTP/HTTPS transport blocks redirects manually and sends User-Agent on every request (V3-21).
     this.http = createTransport({ allowLoopbackHttp: () => loopbackHttpAllowed() });
-    // Orbit Sync's Git (a device setting it keeps) answers `git credential fill` the same way the vault's sync does.
     this.connection = createConnection(this.app, {
       gitBinary: () => this.app.plugins?.plugins?.["orbit-sync"]?.local?.gitBinary || "",
       cwd: () => this.app.vault.adapter?.getBasePath?.(),
@@ -220,21 +211,20 @@ class OrbitProjectsPlugin extends Plugin {
     });
     this.registerView(VIEW_TYPE, leaf => new ProjectsView(leaf, this));
     this.addCommand({ id: "open", name: t("Open projects"), callback: () => { void this.run(() => this.open()); } });
-    this.addCommand({ id: "connect", name: t("Connect GitHub…"), callback: () => this.openConnect() });
-    this.addCommand({ id: "bind-folder", name: t("Bind GitHub repository…"), checkCallback: checking => {
+    this.addCommand({ id: "connect", name: t("Connect GitHub\u2026"), callback: () => this.openConnect() });
+    this.addCommand({ id: "bind-folder", name: t("Bind GitHub repository\u2026"), checkCallback: checking => {
       if (!this.isMaintainer()) return false;
       if (!checking) this.openBindModal();
       return true;
     } });
     this.addCommand({ id: "clear-cache", name: t("Clear the GitHub cache"), callback: () => { void this.run(async () => { await this.clearCache(); new Notice(t("The GitHub cache is cleared.")); }); } });
-    this.addCommand({ id: "publish", name: t("Publish to the repository…"), checkCallback: checking => {
+    this.addCommand({ id: "publish", name: t("Publish to the repository\u2026"), checkCallback: checking => {
       const file = this.app.workspace.getActiveFile();
       if (!(file instanceof TFile) || file.extension !== "md" || !this.projectOf(file.path)) return false;
       if (!checking) void this.run(() => publish.openPublishDialog(this, file));
       return true;
     } });
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => this.onFileMenu(menu, file)));
-    // The bindings file arrives through the sync or changes on this device: read it again once the burst settles.
     const touched = (file, oldPath, kind) => {
       if (kind !== "modify") { this._projectsList = null; this.projectsEpoch++; }
       if (isBindingsFile(file?.path) || isBindingsFile(oldPath)) { clearTimeout(this.bindingsTimer); this.bindingsTimer = setTimeout(() => { void this.loadBindings(); }, BINDINGS_DELAY); }
@@ -263,10 +253,7 @@ class OrbitProjectsPlugin extends Plugin {
       projectOf: path => this.projectOf(path),
       connected: () => this.connected(),
       open: options => this.open(options),
-      // Cards: the device cache's answer for the address of an issue, a pull request (or one of its sub-pages), a
-      // repository or a commit, never a request.
       lookup: url => this.lookup(url),
-      // Cards: coalesced authenticated request per address and hour while connected (`{ force, status }`).
       fetchCard: (url, options) => this.fetchCard(url, options),
       request: input => this.agentRequest(input) });
     this.app.workspace.onLayoutReady(() => {
@@ -275,7 +262,6 @@ class OrbitProjectsPlugin extends Plugin {
       void this.syncActorSettings();
       void this.detectManagedVault();
       void this.loadBindings();
-      // The cache answers Cards' lookups; reading this device's file sends nothing.
       if (this.settings.source) void this.ensureCache();
     });
   }
@@ -286,7 +272,7 @@ class OrbitProjectsPlugin extends Plugin {
       if (file.extension !== "md" || !this.projectOf(file.path)) return;
       menu.addItem(item => {
         if (typeof item.setSection === "function") item.setSection("action");
-        item.setTitle(t("Publish to the repository…")).setIcon("upload").onClick(() => { void this.run(() => publish.openPublishDialog(this, file)); });
+        item.setTitle(t("Publish to the repository\u2026")).setIcon("upload").onClick(() => { void this.run(() => publish.openPublishDialog(this, file)); });
       });
       return;
     }
@@ -298,7 +284,7 @@ class OrbitProjectsPlugin extends Plugin {
       const openLabel = t("Open project workspace");
       const alreadyHasOpen = Array.isArray(menu.items) && menu.items.some(entry => {
         const title = String(entry?.title ?? entry?.titleEl?.textContent ?? "");
-        return title === openLabel || title === "Open the project workspace" || title === "打开项目工作区";
+        return title === openLabel || title === "Open the project workspace" || title === "\u6253\u5f00\u9879\u76ee\u5de5\u4f5c\u533a";
       });
       if (!splitHandlesExact && !alreadyHasOpen) {
         menu.addItem(item => {
@@ -312,7 +298,7 @@ class OrbitProjectsPlugin extends Plugin {
       menu.addItem(item => {
         if (typeof item.setSection === "function") item.setSection("action");
         item
-          .setTitle(direct ? t("Edit repository binding…") : t("Bind GitHub repository…"))
+          .setTitle(direct ? t("Edit repository binding\u2026") : t("Bind GitHub repository\u2026"))
           .setIcon("git-branch")
           .onClick(() => this.openBindModal(direct ? { existing: direct } : { folder: file.path }));
       });
@@ -329,7 +315,6 @@ class OrbitProjectsPlugin extends Plugin {
     });
   }
 
-  // ----- Identity -----
   identity() { const api = this.app.plugins?.plugins?.["orbit-identity"]?.api; return api?.version === 1 ? api : null; }
   actor() { try { return this.identity()?.getActor?.() || ""; } catch { return ""; } }
   isManagedVault() { return this.managedVault !== false; }
@@ -337,7 +322,6 @@ class OrbitProjectsPlugin extends Plugin {
     const enabled = this.app?.plugins?.enabledPlugins;
     return Boolean(this.identity() || enabled?.has?.("orbit-identity") || this.isManagedVault());
   }
-  // Fail-closed while a managed vault is loading Identity or Identity has not verified the current actor yet (V2-COMP-06).
   identityPending() {
     if (this.managedVault === null) return true;
     const id = this.identity();
@@ -354,7 +338,6 @@ class OrbitProjectsPlugin extends Plugin {
     return Boolean(!this.identityPending() && typeof this.identity()?.request === "function");
   }
 
-  // ----- Bindings -----
   bindingsPath() { return teamConfigPath(rootNames(this.app), bindings.FILE); }
   async loadBindings() {
     if (!this.active) return;
@@ -369,7 +352,6 @@ class OrbitProjectsPlugin extends Plugin {
     this._projectsList = null; this.projectsEpoch++;
     if (!same) { this.changed(); if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display(); }
   }
-  // A binding without `docs` publishes pages to docs/human/<language>/ (publish.js defaultTarget).
   projects() {
     if (!this._projectsList) {
       this._projectsList = Object.entries(this.projectsMap).map(([id, project]) => ({
@@ -386,7 +368,6 @@ class OrbitProjectsPlugin extends Plugin {
   }
   projectOf(path) { return bindings.projectOf(this.projectsMap, path); }
   project(id) { const project = this.projectsMap[id]; return project ? { id, ...project } : null; }
-  // Writes the whole set (maintainers only, or local owner in standalone vaults), in the file's canonical text.
   async setProjects(projects) {
     if (!this.isMaintainer()) throw new Error(t("Only maintainers bind project folders."));
     const text = bindings.serialize({ projects }), path = this.bindingsPath(), vault = this.app.vault;
@@ -400,7 +381,6 @@ class OrbitProjectsPlugin extends Plugin {
     await this.loadBindings();
     return this.projects();
   }
-  // A maintainer's device follows a bound folder that was renamed or moved.
   async folderMoved(from, to) {
     if (!this.active || !this.isMaintainer()) return;
     const next = bindings.renameFolder(this.projectsMap, from, to);
@@ -408,7 +388,6 @@ class OrbitProjectsPlugin extends Plugin {
     try { await this.setProjects(next); } catch (error) { this.logger.warn("projects.invalid", { path: to, reason: error?.message || "rename" }); }
   }
 
-  // ----- Settings -----
   async updateSettings(patch = {}, meta = {}) {
     const before = this.settings;
     let nextApiBase = before.apiBase;
@@ -436,7 +415,6 @@ class OrbitProjectsPlugin extends Plugin {
     });
     return this.saving;
   }
-  // Orbit Sync rewrote data.json: apply shared preferences only when no local per-member preference overrides them; `apiBase` stays strictly device-local (V3-21).
   async onExternalSettingsChange() {
     if (!this.active) return;
     let next;
@@ -451,7 +429,6 @@ class OrbitProjectsPlugin extends Plugin {
     if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display();
   }
 
-  // ----- Connection -----
   connected() {
     if (this.identityPending()) return false;
     return Boolean(this.settings.source) && this.connection.usable(this.settings.source, this.settings.apiBase, this.actor());
@@ -482,7 +459,6 @@ class OrbitProjectsPlugin extends Plugin {
       probeLocal: () => this.probeLocalSources(),
     });
   }
-  // Connects using { source, token, allowAccountMismatch, expectedActor }. Default strictly requires GitHub login === actor.
   async connect({ source, token, allowAccountMismatch = false, expectedActor = "" } = {}) {
     if (this.identityPending()) throw new Error(t("Enable Orbit Identity first: it says who you are in the vault."));
     const actor = this.actor(), requireActor = this.identityExpected();
@@ -512,8 +488,6 @@ class OrbitProjectsPlugin extends Plugin {
     await this.updateSettings({ source: "" }, { expectedLogin: "", disconnected: true });
     this.changed();
   }
-  // A client with the member's token after the session's viewer check, or null while not connected. `force` retries a
-  // connection that failed a moment ago (the refresh button).
   async client({ force = false } = {}) {
     if (!this.active || !this.settings.source || this.identityPending()) return null;
     await this.ensureCache();
@@ -531,7 +505,6 @@ class OrbitProjectsPlugin extends Plugin {
     return login ? this.connection.client({ request: this.http, cache: this.cache }) : null;
   }
 
-  // ----- Cache -----
   cachePath() { return `${this.manifest.dir}/${CACHE_FILE}`; }
   async ensureCache() {
     if (this.cache) return this.cache;
@@ -543,7 +516,6 @@ class OrbitProjectsPlugin extends Plugin {
     })();
     return this.cacheLoading;
   }
-  // At most one write every 30 seconds, and one on unload. Derived summary/review indexes update incrementally via cache.rebuilds & journalLength.
   cacheChanged() {
     this.cacheDirty = true;
     if (this.saveTimer || !this.active) return;
@@ -559,10 +531,9 @@ class OrbitProjectsPlugin extends Plugin {
     this.cache?.clear(); this.cacheDirty = false; clearTimeout(this.saveTimer); this.saveTimer = null;
     this.lists.clear(); this.extras.clear(); this.cardTimes.clear(); this.cardGone.clear(); this.cardRecent.clear(); this.cardInflight.clear();
     this.summaryState = null; this.reviewedState = null; this.reviewedNow.clear(); this.reviewedNowByRepo.clear(); this.reviewedEpoch++;
-    try { const adapter = this.app.vault.adapter; if (await adapter.exists(this.cachePath())) await adapter.remove(this.cachePath()); } catch { /* Nothing to remove. */ }
+    try { const adapter = this.app.vault.adapter; if (await adapter.exists(this.cachePath())) await adapter.remove(this.cachePath()); } catch {}
     this.changed();
   }
-  // Incremental card summary index keyed by cache.rebuilds + append-only journal offset.
   summaries() {
     if (!this.cache) return new Map();
     const ingest = (state, entry) => {
@@ -602,16 +573,12 @@ class OrbitProjectsPlugin extends Plugin {
     if (!at || !this.cache) return null;
     const index = this.summaries(), key = cardKey(at), found = index.get(key);
     if (found || at.kind !== "commit" || at.sha.length === 40) return found || null;
-    // Short commit address: scan only commits cached for that repository.
     const repoCommits = this.summaryState?.commitsByRepo.get(at.repo.toLowerCase());
     if (repoCommits) {
       for (const [sha, card] of repoCommits) if (sha.startsWith(at.sha)) return card;
     }
     return null;
   }
-  // Cards helper: returns cached summary when fresh, null when disconnected (no requests made), `{ state: "mismatch" }` if
-  // `apiBase` points at a third-party GitHub Enterprise host, `{ state: "gone", status }` on 404/410 when `options.status`
-  // is true, or coalesced live card summary. Transient errors never trigger a 60m cooldown (V2-COMP-05).
   async fetchCard(url, options = {}) {
     const at = parseCardUrl(url);
     if (!at || !this.connected()) return null;
@@ -654,7 +621,6 @@ class OrbitProjectsPlugin extends Plugin {
     return outcome?.card || null;
   }
 
-  // Incremental per-repo Set of PR numbers reviewed by `viewerLower` (from cached /reviews responses + in-session posts).
   reviewedNumbersFor(repo, viewerLower = this.connection.state().login.toLowerCase()) {
     if (!viewerLower) return null;
     const repoLow = String(repo || "").toLowerCase();
@@ -700,7 +666,6 @@ class OrbitProjectsPlugin extends Plugin {
     return this.reviewedNumbersFor(repo, viewer)?.has(num) || false;
   }
 
-  // ----- Lists and items -----
   listOf(project, kind, state) { return this.lists.get(`${project.repo}|${kind}|${state}`) || null; }
   async loadList(project, kind, state, { force = false } = {}) {
     const key = `${project.repo}|${kind}|${state}`, old = this.lists.get(key);
@@ -847,7 +812,6 @@ class OrbitProjectsPlugin extends Plugin {
     new Notice(t("Task created."));
   }
 
-  // ----- Views -----
   async open({ project, repo, number } = {}) {
     if (!this.active) return null;
     const target = (project && this.project(project)) || (repo && this.projects().find(item => item.repo.toLowerCase() === String(repo).toLowerCase())) || null;
@@ -871,7 +835,6 @@ class OrbitProjectsPlugin extends Plugin {
     try { return await work(); } catch (error) { new Notice(error?.message || String(error)); return null; }
   }
 
-  // ----- Agent requests (routed here by the bridge for projects.*) -----
   async agentRequest(input) {
     if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.operation !== "string") throw new Error("Provide a JSON request object with an operation.");
     const allowed = { "projects.list": ["operation"], "projects.set": ["operation", "projects"], "projects.status": ["operation"] }[input.operation];
@@ -905,6 +868,7 @@ class OrbitProjectsPlugin extends Plugin {
     this.waiting = [];
     this.cardInflight?.clear(); this.cardGone?.clear(); this.cardRecent?.clear(); this.cardTimes?.clear();
     this.app.workspace.trigger("orbit-projects:changed");
+    releaseKitStyles(this);
   }
 }
 module.exports = OrbitProjectsPlugin;
@@ -912,18 +876,6 @@ module.exports = OrbitProjectsPlugin;
 },
 "orbit-projects/src/publish.js": (module, exports) => {
 "use strict";
-// Publishing a final page from the vault to its project's repository as a pull request (Orbit Projects 0.0.1).
-//
-// The pure part (prepare, slug, branchCandidates, targetPath, pageLanguage, defaultTarget, publishedValue, parsePublished)
-// turns a page into the text the repository gets: the suite's own front matter keys go, `%%…%%` comments go, "card" and
-// "nocard" link titles go with a card's width, wiki links and relative links to vault pages become their text, and
-// embeds become a line "(attachment: name)" and are listed as not published. Fenced code and inline code are left exactly
-// as written. It also proposes where the page goes: the binding's folder, or docs/human/<language>/ by the page's text.
-//
-// The rest (publishPage, openPublishDialog) talks to GitHub and Obsidian: a new branch from the default branch's head,
-// or one of the member's open pull requests whose branch starts with docs/ (so the pages of two languages go into one pull
-// request); then the file; then the pull request when it is new; then `orbit_published` on the page. Nothing is deleted
-// or merged, and a failure names the step and the branch.
 const { createHash } = require("crypto");
 const { ORDER, LEGACY_KEYS, reorder } = __orbitUse("orbit-core/collab/properties.js");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
@@ -932,11 +884,9 @@ const PROPERTY = "orbit_published";
 const BRANCH_PREFIX = "docs/";
 const MAX_SUFFIX = 20;
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
-// The suite's own keys: the property model's keys, the keys it replaces, and every orbit_ key (including later ones).
 const SUITE_KEYS = new Set([...ORDER, ...LEGACY_KEYS]);
 const suiteKey = key => SUITE_KEYS.has(key) || /^orbit_/i.test(key);
 
-// Linear frontmatter splitter (handles BOM and empty `---\n---` without backtracking). Expects `\n` line endings.
 function parseFrontmatterBlock(source) {
   let start = source.startsWith("\uFEFF") ? 1 : 0;
   if (!source.startsWith("---\n", start)) return null;
@@ -967,8 +917,6 @@ const isEscaped = (text, index) => {
   return slashes % 2 === 1;
 };
 
-// Replaces CommonMark inline code spans (1+ matching backticks, bounded by blank lines) in strict O(n) time, returning
-// `{ text, spans, marker }` so prose rewriting never touches inline code and restoration is collision-free.
 function maskCodeSpans(text) {
   let marker = "\uE000OC_";
   while (text.includes(marker)) marker += "_";
@@ -1030,7 +978,6 @@ function restoreCodeSpans(text, spans, marker) {
   return out;
 }
 
-// Single-pass bracket matching per paragraph chunk (unescaped `[` paired with `]`) in O(n) time.
 function buildBracketCloseMap(chunk) {
   const closeOf = Object.create(null);
   const stack = [];
@@ -1045,8 +992,6 @@ function buildBracketCloseMap(chunk) {
 
 const unescapeMarkdown = value => String(value).replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~ ])/g, "$1");
 
-// Parses CommonMark inline link `(dest "title")` starting at `(` (`parenPos`), supporting `<path with spaces>`, balanced
-// parens inside bare paths/URLs, and double-quoted, single-quoted or parenthesized optional titles.
 function parseParenTarget(chunk, parenPos) {
   if (chunk[parenPos] !== "(") return null;
   let p = parenPos + 1;
@@ -1117,8 +1062,6 @@ function parseParenTarget(chunk, parenPos) {
   return { rawDest, target, title, end: p + 1 };
 }
 
-// The kept front matter lines and the stripped keys. Line based: a top-level `key:` starts an entry, and indented lines,
-// list items and comments belong to the entry above them, which is how Obsidian writes front matter.
 function stripFrontMatter(yaml) {
   const entries = [];
   for (const line of yaml.split(/\r?\n/)) {
@@ -1133,7 +1076,6 @@ function stripFrontMatter(yaml) {
   }
   return { yaml: kept.join("\n").trim() ? kept.join("\n") : "", removed };
 }
-// Splits Markdown into prose and fenced code: [{ code, text }]. A fence closes on the same character, at least as long.
 function segments(body) {
   const out = [];
   let fence = null, buffer = [];
@@ -1153,7 +1095,6 @@ function segments(body) {
 }
 const baseName = target => decodeURIComponentSafe(String(target).split("#")[0].split("|")[0].split("/").pop().trim());
 function decodeURIComponentSafe(value) { try { return decodeURIComponent(value); } catch { return value; } }
-// The text Obsidian shows for a wiki link: the alias, else the page name and heading ("page > heading").
 function wikiText(inner) {
   const [target, alias] = inner.split("|");
   if (alias !== undefined && alias.trim()) return alias.trim();
@@ -1227,7 +1168,6 @@ function rewriteChunk(chunk, report, stripAllTargets = false) {
   return out;
 }
 
-// Prose with inline code spans held aside, comments stripped, and Markdown/wiki links rewritten linearly (SLICE7-14).
 function transformProse(text, report) {
   const masked = maskCodeSpans(text);
   let out = masked.text.replace(/%%[\s\S]*?%%/g, () => { report.comments++; return ""; });
@@ -1238,7 +1178,6 @@ function transformProse(text, report) {
   out = chunks.join("").replace(/\n{3,}/g, "\n\n");
   return restoreCodeSpans(out, masked.spans, masked.marker);
 }
-// { text, removed: { keys, comments, cardTitles, links, attachments } } for a page's full text.
 function prepare(raw) {
   const source = String(raw || "").replace(/\r\n/g, "\n");
   const report = { keys: [], comments: 0, cardTitles: 0, links: 0, attachments: [] };
@@ -1252,27 +1191,21 @@ function prepare(raw) {
   const joined = front ? `${front}${text.startsWith("\n") ? "" : "\n"}${text}` : text.replace(/^\n+/, "");
   return { text: `${joined.replace(/\s+$/, "")}\n`, removed: report };
 }
-// The first 12 hex digits of the SHA-256 of the published text.
 const textHash = text => createHash("sha256").update(String(text), "utf8").digest("hex").slice(0, 12);
-// A branch-safe slug of a file name: letters and digits of any script, lowercase, joined by hyphens; "page" when none.
 function slug(name) {
   const value = String(name || "").replace(/\.md$/i, "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "");
   return value || "page";
 }
 const stamp = (date = new Date()) => `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, "0")}${String(date.getDate()).padStart(2, "0")}`;
-// docs/<slug>-<YYYYMMDD>, then -2, -3 … for a name that exists.
 function branchCandidates(name, date = new Date()) {
   const first = `${BRANCH_PREFIX}${slug(name)}-${stamp(date)}`;
   return [first, ...Array.from({ length: MAX_SUFFIX - 1 }, (_, index) => `${first}-${index + 2}`)];
 }
-// A repository path for a page: relative segments, no dot segments, a Markdown file. Returns the path or null.
 function targetPath(value) {
   const path = String(value || "").trim().replace(/^\/+/, "");
   if (!path || path.length > 255 || /[\\\u0000-\u001f\u007f]/.test(path) || !/\.md$/i.test(path)) return null;
   return path.split("/").every(part => part && part === part.trim() && part !== "." && part !== "..") ? path : null;
 }
-// "zh-CN" when the page's prose (without front matter, code, comments and link targets) has more Han characters than
-// Latin words, else "en-US": a Chinese sentence with a few English names stays Chinese, and the other way round.
 function pageLanguage(raw) {
   const source = String(raw || "").replace(/\r\n/g, "\n"), front = parseFrontmatterBlock(source);
   const body = segments(front ? source.slice(front.bodyStart) : source).filter(part => !part.code).map(part => part.text).join("\n");
@@ -1284,8 +1217,6 @@ function pageLanguage(raw) {
   const han = (cleaned.match(/\p{Script=Han}/gu) || []).length, words = (cleaned.match(/\p{Script=Latin}+/gu) || []).length;
   return han > words ? "zh-CN" : "en-US";
 }
-// The path the dialog proposes: <docs>/<file name>.md when the binding names a folder for published pages, else
-// docs/human/<language>/<file name>.md by the page's text (`raw`), where the team's repositories keep pages for people.
 const defaultTarget = (docs, fileName, raw = "") => targetPath(`${docs ? String(docs).replace(/\/+$/, "") : `docs/human/${pageLanguage(raw)}`}/${String(fileName).replace(/\.md$/i, "")}.md`);
 const publishedValue = ({ repo, path, text, pr }) => `${repo}:${path}@${textHash(text)}#${pr}`;
 function parsePublished(value) {
@@ -1293,32 +1224,24 @@ function parsePublished(value) {
   return match ? { repo: match[1], path: match[2], hash: match[3], pr: Number(match[4]) } : null;
 }
 
-// ---- GitHub and Obsidian ----
-
-// The member's open pull requests on `repo` whose branch starts with docs/ (from this repository, not a fork).
 async function openDocsPulls(client, repo, viewer) {
   const pulls = await client.openPulls(repo);
   return pulls.filter(pull => pull?.user?.login?.toLowerCase() === String(viewer).toLowerCase() && String(pull?.head?.ref || "").startsWith(BRANCH_PREFIX)
     && (!pull.head.repo || pull.head.repo.full_name === repo));
 }
-// Why a page cannot be published now, or null. `plugin` gives projectOf, frontmatterOf, editRefusal and connected. Every
-// reason is known on this device, so a refused page sends nothing to GitHub.
 function refusal(plugin, file) {
   if (!file || file.extension !== "md") return t("Only Markdown pages can be published.");
   if (!plugin.projectOf(file.path)) return t("This page is not inside a project folder bound to a repository.");
   if (String(plugin.frontmatterOf(file)?.status || "").toLowerCase() === "review") return t("This page is waiting for review. Publish it after the review.");
-  // Publishing writes orbit_published into the page: a member who may not edit it while the rules are enforced may not.
   const denied = plugin.editRefusal?.(file.path);
   if (denied) {
     if (denied.pending) return t("Waiting for Orbit Identity to verify edit permissions on this page.");
-    const owners = (denied.owners || []).map(login => `@${login}`).join(language() === "en" ? ", " : "、");
+    const owners = (denied.owners || []).map(login => `@${login}`).join(language() === "en" ? ", " : "\u3001");
     return owners ? t("You cannot edit this page, so you cannot publish it. In charge: {owners}.", { owners }) : t("You cannot edit this page, so you cannot publish it.");
   }
   if (!plugin.connected()) return t("Connect GitHub first.");
   return null;
 }
-// Publishes `file` with the confirmed choices: { target, pull } where pull is one of openDocsPulls' answers or null for a
-// new branch. Returns { repo, path, branch, pr, url, value }.
 async function publishPage(plugin, file, { target, pull = null }) {
   const problem = refusal(plugin, file);
   if (problem) throw new Error(problem);
@@ -1328,7 +1251,7 @@ async function publishPage(plugin, file, { target, pull = null }) {
   if (!client) throw new Error(t("Connect GitHub first."));
   const { text } = prepare(await plugin.app.vault.read(file));
   let step = t("the branch"), branch = pull?.head?.ref || "", createdBranch = "", pullCreated = false;
-  const fail = error => { throw new Error(t("Publishing stopped at {step} on branch {branch}: {reason}", { step, branch: branch || "—", reason: error?.message || String(error) })); };
+  const fail = error => { throw new Error(t("Publishing stopped at {step} on branch {branch}: {reason}", { step, branch: branch || "\u2014", reason: error?.message || String(error) })); };
   try {
     const info = await client.repo(repo), into = String(info?.default_branch || "main");
     if (pull) {
@@ -1357,8 +1280,6 @@ async function publishPage(plugin, file, { target, pull = null }) {
     step = t("the page property");
     let value = publishedValue({ repo, path, text, pr: number });
     await plugin.app.fileManager.processFrontMatter(file, frontmatter => { frontmatter[PROPERTY] = value; reorder(frontmatter); });
-    // Obsidian's processFrontMatter re-serializes custom YAML properties (quotes, flow arrays, key ordering). Recompute
-    // the published hash against the settled vault file so the Published tab does not mark it changed immediately (SLICE7-16).
     const postRaw = await plugin.app.vault.read(file);
     const { text: postText } = prepare(postRaw);
     const postValue = publishedValue({ repo, path, text: postText, pr: number });
@@ -1368,15 +1289,12 @@ async function publishPage(plugin, file, { target, pull = null }) {
     }
     return { repo, path, branch, pr: number, url, value };
   } catch (error) {
-    // Clean up an orphan remote branch we created if pushing the file or creating the PR failed (SLICE7-17).
     if (createdBranch && !pullCreated) {
-      try { await client.deleteRef(repo, createdBranch); } catch { /* Best-effort orphan branch cleanup. */ }
+      try { await client.deleteRef(repo, createdBranch); } catch {}
     }
     return fail(error);
   }
 }
-// The dialog for 「发布到仓库…」: repository, target path, new branch or an open docs/ pull request, and a preview of
-// what is removed. Confirming calls publishPage with the chosen values.
 async function openPublishDialog(plugin, file) {
   const { Modal, Notice, Setting } = require("obsidian");
   const kit = __orbitUse("orbit-core/collab/ui-kit.js");
@@ -1412,8 +1330,6 @@ async function openPublishDialog(plugin, file) {
       for (const name of removed.attachments) line(t("Not published: {name}", { name }));
       if (!list.childElementCount) line(t("The page is published as it is."));
       const status = el.createDiv({ cls: "orbit-projects-connect-status" });
-      // The suite's footer order: Cancel (quiet), then the primary action, on the right; the kit's loading state while it
-      // publishes.
       const footer = el.createDiv({ cls: "orbit-ui-modal-footer" });
       footer.createSpan({ cls: "orbit-ui-spacer" });
       kit.button(footer, { label: t("Cancel"), variant: "quiet", onClick: () => this.close() });
@@ -1421,7 +1337,7 @@ async function openPublishDialog(plugin, file) {
       confirm.dataset.action = "publish";
       const busy = on => { confirm.disabled = on; confirm.classList.toggle("is-loading", on); if (on) confirm.setAttribute("aria-busy", "true"); else confirm.removeAttribute("aria-busy"); };
       confirm.addEventListener("click", async () => {
-        busy(true); status.textContent = t("Publishing…"); status.removeAttribute("data-tone");
+        busy(true); status.textContent = t("Publishing\u2026"); status.removeAttribute("data-tone");
         try {
           const result = await plugin.publishPage(file.path, { target, pull: pulls.find(pull => String(pull.number) === choice) || null });
           this.close();
@@ -1443,7 +1359,6 @@ module.exports = { PROPERTY, BRANCH_PREFIX, prepare, textHash, slug, branchCandi
 "orbit-core/collab/ui-kit.js": (module, exports) => {
 "use strict";
 
-// Collab extensions to `../ui/ui-kit`: team member avatar stacks and avatar filter pills.
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const kit = __orbitUse("orbit-core/ui/ui-kit.js");
 
@@ -1456,10 +1371,6 @@ function avatarStack(parent, logins = [], { renderPerson, max = 3 } = {}) {
   return stack;
 }
 
-// A filter by member: their avatars in a row, each a toggle (aria-pressed); several may be chosen, and while any is the
-// others dim. Past `max` avatars the first max - 1 show and +n lists the rest in a popover with check marks (it stays
-// open while you choose); Clear ends the filter. onChange gets the chosen logins. update() takes a new list of members
-// and drops the chosen ones that left; set() chooses without calling onChange.
 function avatarFilter(parent, { logins = [], selected = [], onChange, renderPerson, name = login => login, label, max = 6, title = "" } = {}) {
   const root = el(parent, "div", "orbit-ui-avatar-filter");
   root.setAttribute("role", "group");
@@ -1518,109 +1429,26 @@ module.exports = {
 },
 "orbit-core/ui/ui-kit.js": (module, exports) => {
 "use strict";
-// The Orbit UI kit's helpers: plain DOM builders for the kit classes in the record service's stylesheet (`orbit-ui-*`,
-// plugins/orbit-personal/styles.css), so every surface draws buttons, toolbars, popovers and rows the same way.
-// A helper returns DOM, registers nothing on the window or the document while nothing is open, and leaves cleanup to the
-// caller's view: a popover adds its listeners when it opens and removes them when it closes, and nothing keeps a timer
-// while nothing is shown. Text reaches the helpers translated by the caller's t(); the kit's own words (More, Clear,
-// Remove, relative times) come from the shared catalogs.
-//
-//   el(parent, tag, className?, text?)                                    → element
-//   button(parent, { label, icon?, trailingIcon?, variant?, size?, onClick, tooltip?, disabled?, pressed?, kbd? }) → button
-//     variant "primary", "soft", "quiet", "danger", "link", or "primary danger" for a red fill; size "small" or
-//     "large". A button without a label is square (`mod-icon`) and is named by `tooltip`. `trailingIcon` follows the
-//     label (a menu trigger's "chevron-down"). A labelled button that discloses something (a section, a thread, a
-//     menu) sets aria-expanded; "true" draws it open: a pressed surface and its trailing chevron turned over.
-//   inlineLink(parent, { label, onClick, action?, tooltip?, disabled? }) → span: a link inside a sentence that wraps
-//     with it (role link; with `action` role button). A <button> cannot wrap: browsers lay it out as one block.
-//   iconButton(parent, { icon, label, onClick, size?, pressed?, expand?, badge? }) → button
-//     `label` is the aria-label, which Obsidian shows as the tooltip; with `expand` it is the label that slides out.
-//   segmented(parent, { options: [{ id, label?, icon?, count? }], value, onChange, iconsOnly?, label? })
-//     → { el, set(id), setCount(id, n) }: a radio group whose thumb glides to the chosen option.
-//   toolbar(parent, { sub? }) → { el, start, end, fit() }: controls with data-fold="n" fold into More, lowest n first.
-//   search(parent, { placeholder, value, onInput, delay? }) → { el, input, set(text) }
-//   filterChip(parent, { icon?, field, value, onOpen, onRemove }) → chip; onOpen(anchor)
-//   valueChip(parent, { icon?, value, title?, onOpen?, onRemove? }) → chip: a filter chip without a field name; it
-//     opens only with onOpen (else its value is text) and has × only with onRemove.
-//   popover(anchor, build, { placement?, width? }) → { close, el }; build(panel, close)
-//   popSection(panel, title?) → section
-//   popRow(section, { label, icon?, hint?, checked?, onClick? }) → row; row.control is the slot on its right
-//   switchControl(parent, { value, onChange, label }) → switch
-//   group(parent, { key, title, icon?, count?, open, onToggle, actions? }) → { el, header, body, setCount(n), setOpen(open) }
-//   rows(parent, { cols }) → list; row(list, { selected?, onOpen? }) → row; cell(row, className?, text?) → cell
-//   statusIcon(parent, status), priorityIcon(parent, priority) → element
-//   spinner(parent), empty(parent, { icon, text, action? }) → element
-//   relativeTime(ms, now?) → 刚刚, 5 分钟前, 2 小时前, 昨天 14:20, 11月9日
 const { setIcon, Scope } = require("obsidian");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
 const { frameBatched } = __orbitUse("orbit-core/runtime/schedule.js");
 const { uiState } = __orbitUse("orbit-core/ui/state.js");
+const { ensureKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
 
-const CORE_STYLE_ID = "orbit-ui-core-style";
-const CORE_STYLE_VERSION = "2026-11-14-v1";
-const CORE_FALLBACK_CSS = [
-  ":where(.orbit-ui-popover,.orbit-ui-toolbar,.orbit-ui-group,.orbit-ui-rows,.orbit-ui-chart,.orbit-ui-widget){",
-  "--orbit-ui-radius-s:6px;--orbit-ui-radius:8px;--orbit-ui-radius-m:10px;--orbit-ui-radius-l:12px;--orbit-ui-radius-xl:18px;",
-  "--orbit-ui-control:28px;--orbit-ui-control-s:24px;--orbit-ui-control-l:32px;--orbit-ui-row:34px;--orbit-ui-row-compact:28px;",
-  "--orbit-ui-fast:120ms;--orbit-ui-slow:180ms;--orbit-ui-ease:cubic-bezier(.2,.7,.3,1);",
-  "--orbit-ui-border:var(--background-modifier-border);--orbit-ui-hairline:1px solid var(--background-modifier-border);",
-  "--orbit-ui-raised:var(--background-secondary);--orbit-ui-hover:var(--background-modifier-hover);--orbit-ui-press:var(--background-modifier-active-hover);",
-  "--orbit-ui-pop-bg:var(--background-primary);--orbit-ui-focus-color:var(--interactive-accent);--orbit-ui-chart-surface:var(--background-primary);",
-  "}",
-  ":where(.orbit-ui-popover,.orbit-ui-toolbar,.orbit-ui-group,.orbit-ui-chart,.orbit-ui-widget,[class^='orbit-ui-']) [hidden],.orbit-ui-popover[hidden],.orbit-ui-toolbar[hidden],.orbit-ui-group[hidden]{display:none !important;}",
-  ".orbit-ui-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0;}",
-  ".orbit-ui-popover{position:fixed;z-index:var(--layer-menu,65);display:flex;flex-direction:column;box-sizing:border-box;min-width:220px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);padding:4px;overflow-y:auto;overscroll-behavior:contain;border:1px solid var(--orbit-ui-border);border-radius:var(--orbit-ui-radius-m);background:var(--orbit-ui-pop-bg);box-shadow:var(--shadow-s,0 8px 24px rgba(0,0,0,.18));color:var(--text-normal);font:400 13px/1.4 var(--font-interface);text-align:start;}",
-  ".orbit-ui-pop-section{display:flex;flex-direction:column;min-width:0;padding:2px 0;}",
-  ".orbit-ui-pop-title{padding:6px 8px 4px;color:var(--text-muted);font:500 12px/1.3 var(--font-interface);}",
-  ".orbit-ui-pop-row{display:flex;align-items:center;gap:8px;min-width:0;min-height:32px;padding:0 8px;border-radius:var(--orbit-ui-radius-s);color:var(--text-normal);}",
-  ".orbit-ui-toolbar{display:flex;align-items:center;gap:8px;min-width:0;}",
-  ".orbit-ui-toolbar-start,.orbit-ui-toolbar-end{display:flex;align-items:center;gap:6px;min-width:0;}",
-  ".orbit-ui-toolbar-start{flex:1 1 auto;}.orbit-ui-toolbar-end{flex:none;}",
-  ".orbit-ui-group{display:flex;flex-direction:column;min-width:0;}",
-  ".orbit-ui-group-body{display:grid;grid-template-rows:1fr;}",
-  ".orbit-ui-group:not(.is-open)>.orbit-ui-group-body{grid-template-rows:0fr;visibility:hidden;}",
-  ".orbit-ui-group-inner{min-height:0;overflow:clip;}",
-  ".orbit-ui-rows{--orbit-ui-cols:minmax(0,1fr);display:flex;flex-direction:column;min-width:0;}",
-  ".orbit-ui-row{display:grid;grid-template-columns:var(--orbit-ui-cols);align-items:center;column-gap:8px;min-width:0;}",
-  ".orbit-ui-chart{position:relative;display:flex;flex:1 1 auto;flex-direction:column;gap:8px;box-sizing:border-box;width:100%;min-width:0;min-height:0;}",
-  ".orbit-ui-chart-plot{position:relative;flex:1 1 0;min-width:0;min-height:0;}",
-  ".orbit-ui-chart-svg{position:absolute;inset:0;display:block;overflow:visible;}",
-  ".orbit-ui-chart-svg.mod-static{position:static;}",
-].join("\n");
-
-function ensureStyles(doc) {
-  const targetDoc = doc || globalThis.activeDocument || globalThis.document;
-  if (!targetDoc?.head || typeof targetDoc.createElement !== "function") return null;
-  let style = null;
-  if (typeof targetDoc.getElementById === "function") style = targetDoc.getElementById(CORE_STYLE_ID);
-  if (!style && typeof targetDoc.head.querySelector === "function") style = targetDoc.head.querySelector(`#${CORE_STYLE_ID}`);
-  if (style && style.getAttribute?.("data-orbit-version") === CORE_STYLE_VERSION) return style;
-  if (!style) {
-    style = targetDoc.createElement("style");
-    style.id = CORE_STYLE_ID;
-    if (typeof style.setAttribute === "function") style.setAttribute("data-orbit-version", CORE_STYLE_VERSION);
-    style.textContent = CORE_FALLBACK_CSS;
-    if (typeof targetDoc.head.insertBefore === "function") {
-      targetDoc.head.insertBefore(style, targetDoc.head.firstChild || null);
-    } else if (typeof targetDoc.head.appendChild === "function") {
-      targetDoc.head.appendChild(style);
-    }
-    return style;
-  }
-  if (typeof style.setAttribute === "function") style.setAttribute("data-orbit-version", CORE_STYLE_VERSION);
-  style.textContent = CORE_FALLBACK_CSS;
-  return style;
-}
+const styledDocuments = new WeakSet();
 
 function el(parent, tag, className, text) {
-  ensureStyles(parent?.ownerDocument);
-  const node = parent.ownerDocument.createElement(tag);
+  const doc = parent.ownerDocument;
+  if (!styledDocuments.has(doc)) {
+    ensureKitStyles(doc, "base");
+    styledDocuments.add(doc);
+  }
+  const node = doc.createElement(tag);
   if (className) node.className = className;
   if (text !== undefined && text !== null) node.textContent = String(text);
   parent.appendChild(node);
   return node;
 }
-// The control's icon as its own child: setIcon fills an element, so the SVG moves out of a scratch holder.
 function glyph(parent, name, className) {
   if (!name) return null;
   const holder = parent.ownerDocument.createElement("span");
@@ -1632,11 +1460,10 @@ function glyph(parent, name, className) {
   parent.appendChild(svg);
   return svg;
 }
-// An icon by name, or an element the caller drew (a status icon), in a box of its own.
 function iconBox(parent, icon, className) {
   const box = el(parent, "span", className);
   box.setAttribute("aria-hidden", "true");
-  if (typeof icon === "string") { try { setIcon?.(box, icon); } catch { /* Icons are decoration. */ } }
+  if (typeof icon === "string") { try { setIcon?.(box, icon); } catch {} }
   else if (icon?.nodeType === 1) box.appendChild(icon);
   return box;
 }
@@ -1652,9 +1479,7 @@ function button(parent, { label = "", icon, trailingIcon, variant, size, onClick
   glyph(node, icon);
   if (label) el(node, "span", "orbit-ui-btn-label", label); else if (!trailingIcon) node.classList.add("mod-icon");
   if (kbd) el(node, "kbd", "orbit-ui-kbd", kbd);
-  // A trailing chevron turns over while the button is expanded (the stylesheet reads aria-expanded).
   if (trailingIcon) glyph(node, trailingIcon, "orbit-ui-btn-trail")?.classList.toggle("orbit-ui-btn-chevron", /^chevron-/.test(trailingIcon));
-  // Obsidian shows an aria-label as the tooltip (its own setTooltip sets the same attribute).
   if (tooltip) node.setAttribute("aria-label", tooltip);
   if (pressed !== undefined) node.setAttribute("aria-pressed", String(Boolean(pressed)));
   node.disabled = Boolean(disabled);
@@ -1666,7 +1491,6 @@ function iconButton(parent, { icon, label = "", onClick, size, pressed, expand =
   const node = el(parent, "button", `orbit-ui-icon-btn${size === "small" ? " mod-small" : ""}${expand ? " mod-expand" : ""}`);
   node.type = "button";
   glyph(node, icon);
-  // An expanding button is named by the label it shows on hover, so no tooltip repeats it; a plain one by aria-label.
   if (expand) el(node, "span", "orbit-ui-btn-label", label);
   else if (label) node.setAttribute("aria-label", label);
   if (pressed !== undefined) node.setAttribute("aria-pressed", String(Boolean(pressed)));
@@ -1675,9 +1499,6 @@ function iconButton(parent, { icon, label = "", onClick, size, pressed, expand =
   return node;
 }
 
-// A link inside a sentence: it takes the sentence's font and wraps with it, its underline and focus ring following each
-// line. A span with role "link" (Enter follows it), or with `action` role "button" (Enter and Space), because browsers
-// lay a <button> out as one inline block that moves to the next line whole.
 function inlineLink(parent, { label = "", onClick, action = false, tooltip, disabled = false } = {}) {
   const node = el(parent, "span", "orbit-ui-link", label);
   node.setAttribute("role", action ? "button" : "link");
@@ -1692,9 +1513,6 @@ function inlineLink(parent, { label = "", onClick, action = false, tooltip, disa
   return node;
 }
 
-// A radio group with one tab stop: arrows move and choose, as native radios do. The selected option's offset and width
-// go to --orbit-ui-thumb-x/-w, so the ::before thumb glides; one ResizeObserver keeps them right when counts or labels
-// change the options' widths. Until it has measured, the selected option draws itself (older markup does the same).
 function segmented(parent, { options = [], value, onChange, iconsOnly = false, label } = {}) {
   const root = el(parent, "div", `orbit-ui-segmented${iconsOnly ? " mod-icons" : ""}`);
   root.setAttribute("role", "radiogroup");
@@ -1761,11 +1579,6 @@ function segmented(parent, { options = [], value, onChange, iconsOnly = false, l
   return { el: root, set, setCount, destroy };
 }
 
-// One row: what you look at on the left (start), the actions on the right (end). When the row is too narrow, controls
-// marked data-fold="n" hide (lowest n first) and a More button lists them; the row never wraps. fit() runs on resize
-// (one ResizeObserver on the row) and after focus moves, because a search field widens while it has focus; call it
-// after adding or relabelling controls. An expanding button's label needs room to slide out, so the widest closed label
-// is kept free. A sub row (row 2) hides while it is empty and never folds.
 function toolbar(parent, { sub = false } = {}) {
   const root = el(parent, "div", `orbit-ui-toolbar${sub ? " mod-sub" : ""}`);
   const start = el(root, "div", "orbit-ui-toolbar-start");
@@ -1774,7 +1587,6 @@ function toolbar(parent, { sub = false } = {}) {
   if (sub) return { el: root, start, end, fit() {} };
   const win = root.ownerDocument.defaultView || globalThis;
   let more = null, folded = [], observer = null;
-  // Measure expandable controls and foldable candidates in one read pass so folding never interleaves writes and reads.
   const measureToolbar = () => {
     const startStyle = win.getComputedStyle(start), endStyle = win.getComputedStyle(end);
     const startGap = parseFloat(startStyle.columnGap || startStyle.gap) || 0;
@@ -1808,7 +1620,6 @@ function toolbar(parent, { sub = false } = {}) {
   };
   function fit() {
     if (!root.isConnected) { observer?.disconnect(); observer = null; return; }
-    // A popover anchored in this row stays where it opened; the row fits again once focus comes back to it.
     if (!root.clientWidth || root.querySelector("[aria-expanded='true']")) return;
     for (const node of folded) node.classList.remove("is-folded");
     folded = [];
@@ -1817,9 +1628,6 @@ function toolbar(parent, { sub = false } = {}) {
     if (initial.total <= initial.room || !initial.candidates.length) return;
     more ||= moreButton();
     more.hidden = false;
-    // More goes last, but before a trailing primary action, which always stays at the row's end. It moves only when it
-    // is not in its place yet: a move takes it out of the document for a moment, which drops its focus and the click in
-    // progress on it (a press on More moves the focus into the row, and the row fits again before the button is up).
     const last = [...end.children].filter(node => node !== more).at(-1), before = last?.matches(".orbit-ui-btn.mod-primary, .orbit-ui-btn-group") ? last : null;
     if (more.parentNode !== end || more.nextSibling !== before) end.insertBefore(more, before);
     const withMore = measureToolbar();
@@ -1847,8 +1655,6 @@ function toolbar(parent, { sub = false } = {}) {
     node.classList.add("orbit-ui-toolbar-more"); node.setAttribute("aria-haspopup", "dialog");
     return node;
   }
-  // The folded controls as rows; a folded segmented control as a section of choices. A chosen row clicks the control,
-  // and a popover that the control opens anchors to More while the control is folded.
   const openMore = anchor => popover(anchor, (panel, close) => {
     const actions = popSection(panel);
     for (const node of folded) {
@@ -1869,8 +1675,6 @@ function toolbar(parent, { sub = false } = {}) {
   return { el: root, start, end, fit, destroy: () => { batchedFit.cancel(); observer?.disconnect(); observer = null; } };
 }
 
-// An icon button that widens into a field while it has focus or text. Typing reports after `delay` ms (none by
-// default) and never mid-composition, so an input method's pinyin is not searched; Escape clears, then leaves.
 function search(parent, { placeholder = "", value = "", onInput, delay = 0 } = {}) {
   const root = el(parent, "div", "orbit-ui-search mod-expand");
   iconBox(root, "search", "orbit-ui-search-icon");
@@ -1901,7 +1705,6 @@ function search(parent, { placeholder = "", value = "", onInput, delay = 0 } = {
   return { el: root, input, set };
 }
 
-// [icon field: value ×]; the chip opens the field's popover (onOpen receives the anchor), × removes the filter.
 function filterChip(parent, { icon, field = "", value = "", onOpen, onRemove } = {}) {
   const chip = el(parent, "span", "orbit-ui-filter-chip");
   const open = el(chip, "button", "orbit-ui-filter-chip-open");
@@ -1916,9 +1719,6 @@ function filterChip(parent, { icon, field = "", value = "", onOpen, onRemove } =
   remove.addEventListener("click", event => { event.stopPropagation(); onRemove?.(); });
   return chip;
 }
-// [icon value ×] without a field name: a chosen value that shows what it is by itself (a label, a state).
-// The value opens the popover only with onOpen, else it is text; × appears only with onRemove. `title` names the chip
-// (its tooltip, and the name of its buttons).
 function valueChip(parent, { icon, value = "", title, onOpen, onRemove } = {}) {
   const chip = el(parent, "span", "orbit-ui-filter-chip mod-value");
   const open = el(chip, onOpen ? "button" : "span", "orbit-ui-filter-chip-open");
@@ -1936,15 +1736,10 @@ function valueChip(parent, { icon, value = "", title, onOpen, onRemove } = {}) {
   return chip;
 }
 
-// One popover at a time, fixed to the window 8px from its anchor (above it when there is no room below), inside the
-// window. It closes on Escape (a pushed keymap scope, so a dialog around it stays open), on a pointer press outside it
-// and its anchor, and when its anchor leaves the document; Escape and close() return focus to the anchor. Calling
-// popover() again for the open anchor closes it, so the anchor's click toggles. A folded toolbar control anchors to
-// More. Listeners and the observer exist only while it is open.
 const FOCUSABLE = "button, input, select, textarea, a[href], [tabindex]";
 function popover(anchor, build, { placement = "bottom-start", width } = {}) {
   const doc = anchor.ownerDocument, win = doc.defaultView || globalThis, app = win.app, shared = uiState(doc);
-  ensureStyles(doc);
+  ensureKitStyles(doc, "base");
   if (shared.popover && shared.popover.anchor === anchor) { shared.popover.close(); return shared.popover; }
   shared.popover?.close({ focus: false });
   const panel = doc.createElement("div");
@@ -1978,7 +1773,6 @@ function popover(anchor, build, { placement = "bottom-start", width } = {}) {
       if (event.shiftKey ? active === first || active === panel : active === last) { event.preventDefault(); (event.shiftKey ? last : first).focus(); }
       return;
     }
-    // Up and down walk the rows of a list of choices, as in a menu.
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     const rows = [...panel.querySelectorAll("button.orbit-ui-pop-row:not(:disabled)")], index = rows.indexOf(doc.activeElement);
     if (index < 0) return;
@@ -2001,8 +1795,6 @@ function popover(anchor, build, { placement = "bottom-start", width } = {}) {
   }
   build?.(panel, () => close());
   if (closed) return handle;
-  // Inside a dialog the popover joins its modal container, like the date picker, so the dialog's scrolling body never
-  // clips it and the dialog does not treat it as outside.
   (anchor.closest?.(".modal-container") || doc.body).appendChild(panel);
   shared.popover = handle;
   anchor.setAttribute("aria-expanded", "true");
@@ -2012,14 +1804,11 @@ function popover(anchor, build, { placement = "bottom-start", width } = {}) {
   doc.addEventListener("pointerdown", onPointer, true);
   doc.addEventListener("scroll", onScroll, true);
   win.addEventListener("resize", place);
-  // Obsidian's keymap sees keys first (a capturing window listener), so a dialog would close on Escape before the
-  // popover heard it; a scope pushed on top takes Escape and passes every other key to the app's scope.
   if (typeof Scope === "function" && app?.keymap && app.scope) {
     scope = new Scope(app.scope);
     scope.register([], "Escape", event => { if (composing || event?.isComposing) return true; close(); return false; });
     app.keymap.pushScope(scope);
   }
-  // The anchor can change size while it opens (an expanding label) and the content can grow; both move the panel.
   const Observer = win.ResizeObserver;
   if (Observer) { observer = new Observer(() => place()); observer.observe(panel); observer.observe(target()); }
   place();
@@ -2032,8 +1821,6 @@ function popSection(panel, title) {
   if (title) el(section, "div", "orbit-ui-pop-title", title);
   return section;
 }
-// A row of a popover: label on the left, a control on the right (row.control). With onClick the row is a button; with
-// `checked` it is a choice whose check mark follows aria-pressed. A row whose control is a switch toggles it on click.
 function popRow(section, { label = "", icon, hint, checked, onClick } = {}) {
   const row = el(section, onClick ? "button" : "div", "orbit-ui-pop-row");
   if (onClick) { row.type = "button"; row.addEventListener("click", onClick); }
@@ -2046,7 +1833,6 @@ function popRow(section, { label = "", icon, hint, checked, onClick } = {}) {
   return row;
 }
 
-// A switch named by visually hidden text, not aria-label, so Obsidian shows no tooltip beside a visible row label.
 function switchControl(parent, { value = false, onChange, label = "" } = {}) {
   const node = el(parent, "button", "orbit-ui-switch");
   node.type = "button"; node.setAttribute("role", "switch"); node.setAttribute("aria-checked", String(Boolean(value)));
@@ -2059,9 +1845,6 @@ function switchControl(parent, { value = false, onChange, label = "" } = {}) {
   return node;
 }
 
-// A collapsible group: the header toggles (chevron, icon, title, count), hover actions sit on its right, and the body
-// folds by its grid row (0fr ↔ 1fr). onToggle(open, key) lets the view remember the state; setOpen() folds or unfolds
-// without calling it, for "fold all".
 function group(parent, { key = "", title = "", icon, count, open = true, onToggle, actions = [] } = {}) {
   const root = el(parent, "section", "orbit-ui-group");
   if (key) root.dataset.key = key;
@@ -2086,14 +1869,12 @@ function group(parent, { key = "", title = "", icon, count, open = true, onToggl
   return { el: root, header, body, setCount, setOpen };
 }
 
-// Rows on one grid: the list sets --orbit-ui-cols once and every row and header shares the columns.
 function rows(parent, { cols } = {}) {
   const list = el(parent, "div", "orbit-ui-rows");
   list.setAttribute("role", "list");
   if (cols) list.style.setProperty("--orbit-ui-cols", cols);
   return list;
 }
-// A row opens on click and on Enter, except from its own controls and except when the click ends a text selection.
 function row(list, { selected = false, onOpen } = {}) {
   const node = el(list, "div", `orbit-ui-row${selected ? " is-selected" : ""}`);
   node.setAttribute("role", "listitem");
@@ -2112,8 +1893,6 @@ function row(list, { selected = false, onOpen } = {}) {
 }
 function cell(rowNode, className, text) { return el(rowNode, "span", `orbit-ui-cell${className ? ` ${className}` : ""}`, text); }
 
-// Status and priority marks: inline 14px SVG drawn in currentColor, one tone each (the stylesheet picks it from
-// data-status or data-priority); the check, cross and exclamation are cut out in --orbit-ui-icon-cut.
 const SVG_NS = "http://www.w3.org/2000/svg";
 const RING = ["circle", { cx: 7, cy: 7, r: 5.5, fill: "none", stroke: "currentColor", "stroke-width": 1.5 }];
 const CUT = { fill: "none", class: "orbit-ui-icon-cut", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round" };
@@ -2161,7 +1940,6 @@ function spinner(parent) {
   node.setAttribute("aria-hidden", "true");
   return node;
 }
-// Icon, one sentence, one action ({ label, icon?, variant?, onClick }).
 function empty(parent, { icon, text = "", action } = {}) {
   const box = el(parent, "div", "orbit-ui-empty");
   if (icon) iconBox(box, icon, "orbit-ui-empty-icon");
@@ -2170,8 +1948,6 @@ function empty(parent, { icon, text = "", action } = {}) {
   return box;
 }
 
-// 刚刚, 5 分钟前, 2 小时前 (today), 昨天 14:20, 11月9日, 2025年11月9日; in English Just now, 5m ago, 2h ago,
-// Yesterday 14:20, Nov 9, Nov 9, 2025. A later time today reads as its clock time. Formatters are made once per language.
 const formats = new Map();
 function format(lang, kind) {
   const key = `${lang}:${kind}`;
@@ -2187,7 +1963,6 @@ function relativeTime(ms, now = Date.now()) {
   if (!Number.isFinite(time) || time <= 0) return "";
   const lang = language(), ago = now - time, date = new Date(time), today = new Date(now);
   if (Math.abs(ago) < 45000) return t("Just now");
-  // Chinese puts a space between the number and the unit, as the rest of the interface does: 5 分钟前.
   const relative = (value, unit) => { const text = format(lang, "relative").format(-value, unit); return lang === "en" ? text : text.replace(/(\d)(?=[^\d\s.,])/gu, "$1 "); };
   const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
   try {
@@ -2199,18 +1974,439 @@ function relativeTime(ms, now = Date.now()) {
 }
 
 module.exports = {
-  el, ensureStyles, button, iconButton, inlineLink, segmented, toolbar, search, filterChip, valueChip, popover, popSection, popRow, switchControl, group, rows, row, cell,
+  el, button, iconButton, inlineLink, segmented, toolbar, search, filterChip, valueChip, popover, popSection, popRow, switchControl, group, rows, row, cell,
   statusIcon, priorityIcon, spinner, empty, relativeTime,
 };
 
 },
+"orbit-core/ui/kit-styles.js": (module, exports) => {
+"use strict";
+
+const KIT_LAYER_ORDER = Object.freeze([
+  "tokens",
+  "base",
+  "loading",
+  "overlay",
+  "controls",
+  "people",
+  "structures",
+  "charts",
+  "dates",
+  "pickers",
+  "review",
+  "lists",
+  "diff",
+  "timeline",
+  "explorer",
+]);
+
+const KIT_LAYER_SOURCES = Object.freeze({
+  tokens: Object.freeze([() => __orbitUse("orbit-core/styles/tokens.css")]),
+  base: Object.freeze([
+    () => __orbitUse("orbit-core/styles/panel.css"),
+    () => __orbitUse("orbit-core/styles/modals.css"),
+    () => __orbitUse("orbit-core/styles/cards.css"),
+    () => __orbitUse("orbit-core/styles/markdown.css"),
+  ]),
+  loading: Object.freeze([() => __orbitUse("orbit-core/styles/loading.css")]),
+  overlay: Object.freeze([() => __orbitUse("orbit-core/styles/overlay.css")]),
+  controls: Object.freeze([() => __orbitUse("orbit-core/styles/controls.css")]),
+  people: Object.freeze([() => __orbitUse("orbit-core/styles/collab-people.css")]),
+  structures: Object.freeze([() => __orbitUse("orbit-core/styles/structures.css")]),
+  charts: Object.freeze([() => __orbitUse("orbit-core/styles/charts.css")]),
+  dates: Object.freeze([() => __orbitUse("orbit-core/styles/date-picker.css")]),
+  pickers: Object.freeze([() => __orbitUse("orbit-core/styles/pickers.css")]),
+  review: Object.freeze([() => __orbitUse("orbit-core/styles/trajectory.css")]),
+  lists: Object.freeze([() => __orbitUse("orbit-core/styles/windowed-list.css")]),
+  diff: Object.freeze([() => __orbitUse("orbit-core/styles/changes.css"), () => __orbitUse("orbit-core/styles/diff-view.css")]),
+  timeline: Object.freeze([() => __orbitUse("orbit-core/styles/timeline.css")]),
+  explorer: Object.freeze([() => __orbitUse("orbit-core/styles/split-explorer.css")]),
+});
+
+const KIT_EAGER_LAYERS = Object.freeze(["tokens", "base", "loading", "overlay", "controls"]);
+const KIT_STYLE_ATTRIBUTE = "data-orbit-kit";
+const KIT_BUILD_ATTRIBUTE = "data-build";
+const KIT_STYLES_KEY = Symbol.for("orbit.kitStyles.v1");
+const KIT_LEGACY_STYLE_IDS = Object.freeze(["orbit-ui-core-style", "orbit-pickers-style", "orbit-live-editor-style", "orbit-changes-style"]);
+const KIT_BUILD_UNKNOWN = "0.0.0+0";
+const KIT_BUILD = typeof __ORBIT_SUITE_BUILD__ === "string" && __ORBIT_SUITE_BUILD__ ? __ORBIT_SUITE_BUILD__ : KIT_BUILD_UNKNOWN;
+
+const KIT_LAYER_RANK = new Map(KIT_LAYER_ORDER.map((layer, index) => [layer, index]));
+const bundleOwner = Object.freeze({ kitStylesBundle: KIT_BUILD });
+const explicitOwners = new Set();
+const layerTexts = new Map();
+const ensuredLayers = new WeakMap();
+const checkedElements = new WeakMap();
+
+const BUILD_PATTERN = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/;
+
+function parseKitBuild(stamp) {
+  const match = typeof stamp === "string" ? BUILD_PATTERN.exec(stamp.trim()) : null;
+  if (!match) return null;
+  return {
+    release: [match[1], match[2], match[3]],
+    prerelease: match[4] ? match[4].split(".") : [],
+    metadata: match[5] ? match[5].split(".") : [],
+  };
+}
+
+function compareIdentifier(left, right) {
+  const leftNumeric = /^\d+$/.test(left);
+  const rightNumeric = /^\d+$/.test(right);
+  if (leftNumeric && rightNumeric) {
+    const leftValue = BigInt(left);
+    const rightValue = BigInt(right);
+    return leftValue === rightValue ? 0 : leftValue < rightValue ? -1 : 1;
+  }
+  if (leftNumeric !== rightNumeric) return leftNumeric ? -1 : 1;
+  return left === right ? 0 : left < right ? -1 : 1;
+}
+
+function compareIdentifierLists(left, right) {
+  const length = Math.min(left.length, right.length);
+  for (let index = 0; index < length; index++) {
+    const order = compareIdentifier(left[index], right[index]);
+    if (order) return order;
+  }
+  return left.length === right.length ? 0 : left.length < right.length ? -1 : 1;
+}
+
+function compareKitBuild(left, right) {
+  const a = parseKitBuild(left);
+  const b = parseKitBuild(right);
+  if (!a || !b) return a ? 1 : b ? -1 : 0;
+  const release = compareIdentifierLists(a.release, b.release);
+  if (release) return release;
+  if (a.prerelease.length !== b.prerelease.length && (!a.prerelease.length || !b.prerelease.length)) {
+    return a.prerelease.length ? -1 : 1;
+  }
+  const prerelease = compareIdentifierLists(a.prerelease, b.prerelease);
+  if (prerelease) return prerelease;
+  return compareIdentifierLists(a.metadata, b.metadata);
+}
+
+function kitTextRank(text) {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index++) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
+function prefersText(candidate, current) {
+  if (candidate === current || !candidate) return false;
+  if (!current) return true;
+  const candidateRank = kitTextRank(candidate);
+  const currentRank = kitTextRank(current);
+  if (candidateRank !== currentRank) return candidateRank > currentRank;
+  return candidate > current;
+}
+
+function readSource(read) {
+  try {
+    const text = read();
+    return typeof text === "string" ? text : "";
+  } catch {
+    return "";
+  }
+}
+
+function kitLayerText(layer) {
+  if (layerTexts.has(layer)) return layerTexts.get(layer);
+  const parts = [];
+  for (const read of KIT_LAYER_SOURCES[layer] || []) {
+    const part = readSource(read);
+    if (part) parts.push(part);
+  }
+  const text = parts.join("\n");
+  layerTexts.set(layer, text);
+  return text;
+}
+
+function kitRegistry() {
+  const existing = globalThis[KIT_STYLES_KEY];
+  if (existing && existing.owners instanceof Set && existing.documents instanceof Set) return existing;
+  const registry = { owners: new Set(), documents: new Set() };
+  globalThis[KIT_STYLES_KEY] = registry;
+  return registry;
+}
+
+function documentOf(target) {
+  if (!target || typeof target !== "object") return null;
+  if (target.nodeType === 9) return target;
+  return target.ownerDocument || null;
+}
+
+function documentClosed(doc) {
+  const view = doc.defaultView;
+  return view === null || Boolean(view?.closed);
+}
+
+function trackedDocuments(registry) {
+  const documents = [];
+  for (const reference of [...registry.documents]) {
+    const doc = typeof reference?.deref === "function" ? reference.deref() : reference;
+    if (!doc || documentClosed(doc)) registry.documents.delete(reference);
+    else documents.push(doc);
+  }
+  return documents;
+}
+
+function trackDocument(registry, doc) {
+  if (trackedDocuments(registry).includes(doc)) return;
+  registry.documents.add(typeof WeakRef === "function" ? new WeakRef(doc) : doc);
+}
+
+function holdOwner(registry, owner) {
+  registry.owners.add(owner);
+  if (owner !== bundleOwner) explicitOwners.add(owner);
+}
+
+function isStyleElement(node) {
+  return node?.nodeType === 1 && String(node.tagName || "").toUpperCase() === "STYLE";
+}
+
+function kitLayerOf(node) {
+  if (!isStyleElement(node)) return "";
+  const layer = node.getAttribute?.(KIT_STYLE_ATTRIBUTE) || "";
+  return KIT_LAYER_RANK.has(layer) ? layer : "";
+}
+
+function ownsElement(node) {
+  return node?.[KIT_STYLES_KEY] === true;
+}
+
+function headChildren(head) {
+  return [...(head.children || head.childNodes || [])];
+}
+
+function kitElementsByLayer(head) {
+  const byLayer = new Map();
+  for (const node of headChildren(head)) {
+    const layer = kitLayerOf(node);
+    if (!layer) continue;
+    if (!byLayer.has(layer)) byLayer.set(layer, []);
+    byLayer.get(layer).push(node);
+  }
+  return byLayer;
+}
+
+function removeNode(node) {
+  if (typeof node.remove === "function") node.remove();
+  else node.parentNode?.removeChild?.(node);
+}
+
+function removeLegacyStyles(head) {
+  for (const node of headChildren(head)) {
+    if (isStyleElement(node) && KIT_LEGACY_STYLE_IDS.includes(node.id)) removeNode(node);
+  }
+}
+
+function writeLayer(element, text) {
+  if (element.textContent !== text) element.textContent = text;
+  if (element.getAttribute(KIT_BUILD_ATTRIBUTE) !== KIT_BUILD) element.setAttribute(KIT_BUILD_ATTRIBUTE, KIT_BUILD);
+}
+
+function settleLayer(element, layer) {
+  const build = element.getAttribute(KIT_BUILD_ATTRIBUTE);
+  if (checkedElements.get(element) === build) return;
+  const order = compareKitBuild(KIT_BUILD, build);
+  if (order > 0) {
+    const text = kitLayerText(layer);
+    if (text) writeLayer(element, text);
+  } else if (order === 0) {
+    const text = kitLayerText(layer);
+    if (prefersText(text, element.textContent || "")) writeLayer(element, text);
+  }
+  checkedElements.set(element, element.getAttribute(KIT_BUILD_ATTRIBUTE));
+}
+
+function keeperOf(elements) {
+  return elements.find(node => !ownsElement(node)) || elements[0];
+}
+
+function dropOwnedDuplicates(elements, keeper) {
+  for (const node of elements) if (node !== keeper && ownsElement(node)) removeNode(node);
+}
+
+function insertionPoint(head, layer) {
+  const rank = KIT_LAYER_RANK.get(layer);
+  let after = null;
+  for (const node of headChildren(head)) {
+    if (!ownsElement(node)) continue;
+    const nodeRank = KIT_LAYER_RANK.get(kitLayerOf(node));
+    if (nodeRank === undefined) continue;
+    if (nodeRank > rank) return node;
+    after = node;
+  }
+  if (after) return after.nextSibling || null;
+  return head.firstChild || null;
+}
+
+function createLayer(doc, head, layer) {
+  const element = doc.createElement("style");
+  element.setAttribute(KIT_STYLE_ATTRIBUTE, layer);
+  element.setAttribute(KIT_BUILD_ATTRIBUTE, KIT_BUILD);
+  element.textContent = kitLayerText(layer);
+  Object.defineProperty(element, KIT_STYLES_KEY, { value: true, configurable: true });
+  head.insertBefore(element, insertionPoint(head, layer));
+  checkedElements.set(element, KIT_BUILD);
+  return element;
+}
+
+function dedupeRelayedLayer(registry, origin, layer) {
+  for (const doc of trackedDocuments(registry)) {
+    if (doc === origin || !doc.head) continue;
+    const elements = kitElementsByLayer(doc.head).get(layer) || [];
+    const relayed = elements.filter(node => !ownsElement(node));
+    if (!relayed.length) continue;
+    const newest = relayed.reduce((best, node) => (compareKitBuild(node.getAttribute(KIT_BUILD_ATTRIBUTE), best.getAttribute(KIT_BUILD_ATTRIBUTE)) > 0 ? node : best));
+    for (const node of elements) {
+      if (ownsElement(node) && compareKitBuild(newest.getAttribute(KIT_BUILD_ATTRIBUTE), node.getAttribute(KIT_BUILD_ATTRIBUTE)) >= 0) removeNode(node);
+    }
+  }
+}
+
+function layersFor(layer) {
+  return KIT_EAGER_LAYERS.includes(layer) ? [...KIT_EAGER_LAYERS] : [...KIT_EAGER_LAYERS, layer];
+}
+
+function ensureInDocument(doc, layer, registry) {
+  const head = doc.head;
+  trackDocument(registry, doc);
+  removeLegacyStyles(head);
+  let known = ensuredLayers.get(doc);
+  if (!known) {
+    known = new Map();
+    ensuredLayers.set(doc, known);
+  }
+  const present = kitElementsByLayer(head);
+  for (const [name, elements] of present) {
+    const keeper = keeperOf(elements);
+    dropOwnedDuplicates(elements, keeper);
+    settleLayer(keeper, name);
+    known.set(name, keeper);
+  }
+  const created = [];
+  for (const name of layersFor(layer)) {
+    if (present.has(name)) continue;
+    known.set(name, createLayer(doc, head, name));
+    created.push(name);
+  }
+  if (created.length) {
+    Promise.resolve().then(() => {
+      for (const name of created) dedupeRelayedLayer(registry, doc, name);
+    });
+  }
+  return known.get(layer) || null;
+}
+
+function ensureKitStyles(target, layer = "base", owner = bundleOwner) {
+  if (!KIT_LAYER_RANK.has(layer)) throw new RangeError(`Unknown kit layer: ${String(layer)}`);
+  const doc = documentOf(target);
+  if (!doc?.head || typeof doc.createElement !== "function") return null;
+  const registry = kitRegistry();
+  holdOwner(registry, owner ?? bundleOwner);
+  const cached = ensuredLayers.get(doc)?.get(layer);
+  if (cached?.isConnected) return cached;
+  return ensureInDocument(doc, layer, registry);
+}
+
+function removeKitStyles(registry) {
+  for (const doc of trackedDocuments(registry)) {
+    if (!doc.head) continue;
+    for (const node of headChildren(doc.head)) if (kitLayerOf(node)) removeNode(node);
+    ensuredLayers.delete(doc);
+  }
+  registry.documents.clear();
+}
+
+function releaseKitStyles(owner) {
+  const registry = kitRegistry();
+  if (owner !== undefined && owner !== null && owner !== bundleOwner) {
+    registry.owners.delete(owner);
+    explicitOwners.delete(owner);
+  }
+  if (!explicitOwners.size) registry.owners.delete(bundleOwner);
+  if (registry.owners.size) return false;
+  removeKitStyles(registry);
+  return true;
+}
+
+module.exports = {
+  KIT_LAYER_ORDER,
+  KIT_EAGER_LAYERS,
+  KIT_BUILD,
+  KIT_STYLE_ATTRIBUTE,
+  KIT_BUILD_ATTRIBUTE,
+  ensureKitStyles,
+  releaseKitStyles,
+  compareKitBuild,
+  kitLayerText,
+};
+
+},
+"orbit-core/styles/split-explorer.css": (module, exports) => {
+module.exports = ".split-explorer-label {\n  display: flex;\n  flex: 0 0 auto;\n  align-items: center;\n  gap: var(--size-4-1);\n  margin: 0 var(--size-4-2);\n  padding: var(--size-4-1) var(--size-4-2);\n  border-radius: var(--orbit-ui-radius-s, var(--radius-s));\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n  font-weight: var(--font-semibold);\n  letter-spacing: 0.04em;\n  text-transform: uppercase;\n  user-select: none;\n}\n\n.split-explorer-label > * {\n  pointer-events: none;\n}\n\n.split-explorer-label-icon {\n  display: flex;\n  --icon-size: var(--icon-xs);\n  --icon-stroke: var(--icon-xs-stroke-width);\n}\n\n.split-explorer-label.is-drop-target {\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n}\n\n.split-explorer-empty {\n  display: none;\n  flex: 0 0 auto;\n  padding: var(--size-4-2) var(--size-4-4);\n  color: var(--text-faint);\n  font-size: var(--font-ui-smaller);\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-is-empty > .split-explorer-empty {\n  display: block;\n}\n\n.split-explorer-unavailable {\n  padding: var(--size-4-4);\n  color: var(--text-muted);\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-rules {\n  flex-direction: column;\n  align-items: stretch;\n  gap: var(--size-4-2);\n}\n\n.split-explorer-rules .setting-item-control {\n  width: 100%;\n  flex-wrap: wrap;\n  justify-content: flex-start;\n}\n\n.split-explorer-rules textarea {\n  flex: 1 1 100%;\n  width: 100%;\n  min-height: 10em;\n  font-family: var(--font-monospace);\n  font-size: var(--font-ui-small);\n  white-space: pre;\n  overflow-x: auto;\n}\n\n.split-explorer-status {\n  width: 100%;\n  max-width: var(--setting-group-max-width);\n  margin: 0 auto var(--size-4-6);\n  padding: var(--size-4-3) var(--size-4-4);\n  border: var(--border-width) solid var(--background-modifier-border);\n  border-radius: var(--radius-l);\n  background-color: var(--background-secondary);\n}\n\n.split-explorer-status-head {\n  display: flex;\n  align-items: center;\n  gap: var(--size-4-2);\n  font-weight: var(--font-semibold);\n}\n\n.split-explorer-status-dot {\n  flex: none;\n  width: var(--size-4-2);\n  height: var(--size-4-2);\n  border-radius: 50%;\n  background-color: var(--text-faint);\n}\n\n.split-explorer-status-dot.is-on {\n  background-color: var(--color-green);\n}\n\n.split-explorer-stats {\n  display: flex;\n  flex-wrap: wrap;\n  gap: var(--size-4-2);\n  margin-top: var(--size-4-3);\n}\n\n.split-explorer-stat {\n  flex: 1 1 0;\n  min-width: 8em;\n  padding: var(--size-4-2) var(--size-4-3);\n  border-radius: var(--radius-m);\n  background-color: var(--background-primary);\n}\n\n.split-explorer-stat-value {\n  font-size: var(--font-ui-large);\n  font-weight: var(--font-semibold);\n  font-variant-numeric: tabular-nums;\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-stat-label,\n.split-explorer-small,\n.split-explorer-default {\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-status > .split-explorer-small {\n  margin-top: var(--size-4-3);\n}\n\n.split-explorer-small,\n.split-explorer-default {\n  margin-top: var(--size-4-1);\n}\n\n.split-explorer-core .setting-items {\n  border: var(--border-width) solid color-mix(in srgb, var(--interactive-accent) 45%, var(--background-modifier-border));\n  background-color: color-mix(in srgb, var(--interactive-accent) 4%, var(--setting-items-background));\n}\n\n.split-explorer-core .setting-item:not(.setting-item-heading) .setting-item-name {\n  font-size: calc(var(--font-ui-medium) * 1.1);\n  font-weight: var(--font-bold);\n}\n\n.split-explorer-core .setting-item:not(.setting-item-heading) .setting-item-description {\n  color: var(--text-normal);\n  font-size: var(--font-ui-small);\n  line-height: var(--line-height-normal);\n}\n\n.split-explorer-recent > .setting-group,\n.split-explorer-recent + .setting-group {\n  margin-top: var(--size-4-6);\n}\n\n.split-explorer-footer {\n  width: 100%;\n  max-width: var(--setting-group-max-width);\n  margin: var(--size-4-6) auto 0;\n  border-top: var(--border-width) solid var(--background-modifier-border);\n}\n\n.split-explorer-footer .setting-item {\n  margin: 0;\n  padding: var(--size-4-3) var(--size-4-1) 0;\n  border: none;\n  background-color: transparent;\n}\n\n.split-explorer-footer .setting-item-name {\n  color: var(--text-muted);\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-text .setting-item-info {\n  width: 100%;\n}\n\n.split-explorer-text .setting-item-control:empty,\n.split-explorer-text .setting-item-name:empty {\n  display: none;\n}\n\n.split-explorer-help {\n  margin-top: var(--size-4-2);\n}\n\n.split-explorer-help summary {\n  cursor: pointer;\n  color: var(--text-accent);\n}\n\n.split-explorer-help table {\n  width: 100%;\n  margin-top: var(--size-4-2);\n  border-collapse: collapse;\n}\n\n.split-explorer-help td {\n  padding: var(--size-2-2) var(--size-4-2) var(--size-2-2) 0;\n  border-top: 1px solid var(--background-modifier-border);\n  vertical-align: top;\n}\n\n.split-explorer-help td:first-child {\n  white-space: nowrap;\n}\n\n.split-explorer-help code {\n  font-family: var(--font-monospace);\n}\n\n.split-explorer-rule-status {\n  flex: 1 1 auto;\n  text-align: start;\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n}\n\n.split-explorer-warning {\n  color: var(--text-error);\n}\n\n.split-explorer-check-result {\n  margin-top: var(--size-4-1);\n  color: var(--text-normal);\n}\n\n.split-explorer-check-result:empty {\n  display: none;\n}\n\n.split-explorer-entry .setting-item-control {\n  flex-shrink: 0;\n}\n\n.split-explorer-history-modal {\n  width: min(760px, 90vw);\n}\n\n.split-explorer-history-list {\n  max-height: 60vh;\n  overflow-y: auto;\n}\n\n.split-explorer-notice-undo {\n  margin-inline-start: var(--size-4-2);\n  padding: 0 var(--size-4-2);\n  height: auto;\n  border-radius: var(--orbit-ui-radius-s, var(--radius-s));\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-row {\n  display: flex;\n  flex: 0 0 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: var(--size-2-2);\n  min-width: 0;\n  overflow: hidden;\n  padding: var(--size-2-2) var(--size-4-2);\n}\n\n.split-explorer-row .split-explorer-switcher-wrap {\n  flex: 1 1 auto;\n  min-width: 0;\n  overflow: hidden;\n  display: flex;\n  align-items: center;\n  gap: 1px;\n  position: relative;\n}\n\n.split-explorer-row .split-explorer-switcher {\n  display: flex;\n  flex: 1 1 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: 2px;\n  min-width: 0;\n  overflow-x: auto;\n  overflow-y: hidden;\n  scrollbar-width: none;\n}\n\n.split-explorer-row .split-explorer-switcher::-webkit-scrollbar {\n  display: none;\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-left:not(.has-overflow-right) {\n  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px);\n  mask-image: linear-gradient(to right, transparent, #000 12px);\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-right:not(.has-overflow-left) {\n  -webkit-mask-image: linear-gradient(to left, transparent, #000 12px);\n  mask-image: linear-gradient(to left, transparent, #000 12px);\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-left.has-overflow-right {\n  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);\n  mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);\n}\n\n.split-explorer-row .split-explorer-actions {\n  display: flex;\n  flex: 0 0 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: 1px;\n  margin-inline-start: auto;\n  padding-inline-start: var(--size-2-2);\n  border-inline-start: var(--border-width) solid var(--background-modifier-border);\n}\n\n.split-explorer-row .clickable-icon {\n  flex: 0 0 auto;\n  width: 26px;\n  min-width: 26px;\n  height: 26px;\n  padding: 5px;\n  box-sizing: border-box;\n  --icon-size: var(--icon-s, 16px);\n  --icon-stroke: var(--icon-s-stroke-width, 1.75px);\n}\n\n.split-explorer-row .clickable-icon svg {\n  flex: 0 0 auto;\n  width: var(--icon-size, 16px);\n  height: var(--icon-size, 16px);\n}\n\n.split-explorer-row .split-explorer-action[data-count]:not([data-count=\"\"]),\n.split-explorer-row .split-explorer-review-button {\n  width: auto;\n  min-width: 26px;\n}\n\n.split-explorer-row .split-explorer-switcher-nav {\n  position: relative;\n  flex: 0 0 auto;\n  width: 22px;\n  min-width: 22px;\n  height: 26px;\n  padding: 3px;\n  color: var(--text-muted);\n  --icon-size: var(--icon-xs, 14px);\n}\n\n.split-explorer-row .split-explorer-switcher-nav > * {\n  pointer-events: none;\n}\n\n.split-explorer-row .split-explorer-switcher-nav.is-hidden {\n  display: none;\n}\n\n.split-explorer-row .split-explorer-switcher-nav.is-next[data-count]:not([data-count=\"\"])::after {\n  content: attr(data-count);\n  position: absolute;\n  top: 0;\n  inset-inline-end: 0;\n  min-width: 12px;\n  padding: 0 2px;\n  border-radius: 6px;\n  background-color: var(--background-modifier-border-hover);\n  color: var(--text-normal);\n  font-size: 9px;\n  line-height: 11px;\n  font-variant-numeric: tabular-nums;\n  text-align: center;\n  pointer-events: none;\n}\n\n.split-explorer-row .split-explorer-pane-mark {\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  color: var(--text-faint);\n  --icon-size: var(--icon-xs, 14px);\n  --icon-stroke: var(--icon-xs-stroke-width, 1.75px);\n}\n\n.split-explorer-pane > .nav-header > .nav-buttons-container {\n  display: none;\n}\n\n.split-explorer-pane-group > .workspace-tab-header-container {\n  display: none;\n}\n\n.split-explorer-switch {\n  position: relative;\n}\n\n.split-explorer-switch > * {\n  pointer-events: none;\n}\n\n.split-explorer-switch.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-switch.is-active::after {\n  content: \"\";\n  position: absolute;\n  inset-inline: 25%;\n  bottom: 0;\n  height: 2px;\n  border-radius: 1px;\n  background-color: var(--interactive-accent);\n}\n\n.split-explorer-switch.is-drop-target {\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n}\n\n.split-explorer-mode-button.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-help code {\n  white-space: pre-wrap;\n}\n\n.split-explorer-pane > .nav-header {\n  padding: 0;\n}\n\n.split-explorer-record,\n.split-explorer-audit {\n  --nav-item-color: var(--text-faint);\n}\n\n.split-explorer-record > .tree-item-self .tree-item-inner::after,\n.split-explorer-audit > .tree-item-self .tree-item-inner::after {\n  content: \"\u00b7\";\n  margin-inline-start: var(--size-2-2);\n  color: var(--text-faint);\n}\n\n.split-explorer-pane-folded {\n  flex: 0 0 var(--split-explorer-folded-height, 36px) !important;\n  height: var(--split-explorer-folded-height, 36px) !important;\n  min-height: var(--split-explorer-folded-height, 36px) !important;\n  max-height: var(--split-explorer-folded-height, 36px) !important;\n  overflow: hidden;\n}\n\n.split-explorer-pane-folded > .workspace-tab-container,\n.split-explorer-pane-folded .workspace-leaf,\n.split-explorer-pane-folded .workspace-leaf-content {\n  min-height: 0;\n}\n\n.split-explorer-pane-folded .nav-files-container,\n.split-explorer-pane-folded .split-explorer-empty,\n.split-explorer-pane-folded .nav-header {\n  display: none !important;\n}\n\n.split-explorer-pane-mark.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-hidden {\n  display: none !important;\n}\n\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-above > .workspace-leaf-resize-handle,\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-hidden > .workspace-leaf-resize-handle,\nbody.split-explorer-unified .mod-left-split .workspace-tabs:has(+ .split-explorer-unified-hidden) > .workspace-leaf-resize-handle {\n  display: none;\n}\n\n.split-explorer-view-switch {\n  flex: 0 0 auto;\n}\n\n.split-explorer-view-switch.is-on .workspace-tab-header-inner-icon {\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-review-button {\n  position: relative;\n}\n\n.split-explorer-row .split-explorer-hidden {\n  display: none;\n}\n\n.split-explorer-review-button.is-empty:not(.is-active) {\n  opacity: 0.45;\n}\n\n.split-explorer-row .split-explorer-mode-button.is-disabled {\n  opacity: 0.35;\n  cursor: default;\n  background-color: transparent;\n}\n\n.split-explorer-review-button[data-count]:not([data-count=\"\"])::after {\n  content: attr(data-count);\n  position: absolute;\n  top: 0;\n  inset-inline-end: 0;\n  min-width: 12px;\n  padding: 0 2px;\n  border-radius: 6px;\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n  font-size: 9px;\n  line-height: 12px;\n  font-variant-numeric: tabular-nums;\n  text-align: center;\n  pointer-events: none;\n}\n\n.split-explorer-reviewing > .nav-files-container,\n.split-explorer-reviewing > .nav-header {\n  display: none;\n}\n\n.split-explorer-review-list {\n  flex: 1 1 auto;\n  min-height: 0;\n  overflow-x: hidden;\n  overflow-y: auto;\n  padding: var(--size-4-1) var(--size-4-3) var(--size-4-6);\n}\n\n.split-explorer-review-list > .split-explorer-review-row {\n  align-items: center;\n  gap: var(--size-4-2);\n  padding-inline-start: var(--size-4-2);\n}\n\n.split-explorer-review-text {\n  display: flex;\n  flex: 1 1 auto;\n  flex-direction: column;\n  gap: 1px;\n  min-width: 0;\n}\n\n.split-explorer-review-text > * {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.split-explorer-review-folder {\n  color: var(--text-faint);\n  font-size: var(--font-ui-smaller);\n}\n\n.split-explorer-review-row.is-active .split-explorer-review-folder {\n  color: var(--text-muted);\n}\n\n.split-explorer-review-steps {\n  display: flex;\n  flex: 0 0 auto;\n  align-items: center;\n  gap: 1px;\n}\n\n.split-explorer-review-step {\n  padding: var(--size-2-1) var(--size-2-2);\n  color: var(--text-faint);\n  --icon-size: var(--icon-xs);\n  --icon-stroke: var(--icon-xs-stroke-width);\n}\n\n.split-explorer-review-row:hover .split-explorer-review-step,\n.split-explorer-review-row.has-focus .split-explorer-review-step {\n  color: var(--icon-color);\n}\n\n.split-explorer-review-step:hover {\n  color: var(--icon-color-hover);\n}\n\n.split-explorer-review-step > * {\n  pointer-events: none;\n}\n\n.split-explorer-review-more {\n  height: 1px;\n}\n";
+},
+"orbit-core/styles/timeline.css": (module, exports) => {
+module.exports = "body ol.orbit-ui-timeline {\n  --orbit-ui-entry-surface: var(--background-primary);\n  position: relative;\n  display: flex;\n  flex-direction: column;\n  gap: var(--orbit-ui-space-7, 16px);\n  min-width: 0;\n  margin: 0;\n  padding: 0;\n  list-style: none;\n}\n.workspace-split:is(.mod-left-split, .mod-right-split) ol.orbit-ui-timeline { --orbit-ui-entry-surface: var(--background-secondary); }\nol.orbit-ui-timeline::before {\n  content: \"\";\n  position: absolute;\n  inset-block: var(--orbit-ui-space-6, 12px);\n  inset-inline-start: calc(var(--orbit-ui-avatar) / 2 - .5px);\n  width: 1px;\n  background-color: var(--orbit-ui-border);\n  pointer-events: none;\n}\nol.orbit-ui-timeline > li.orbit-ui-entry {\n  position: relative;\n  display: grid;\n  grid-template-columns: var(--orbit-ui-avatar) minmax(0, 1fr);\n  column-gap: var(--orbit-ui-space-4, 8px);\n  align-items: start;\n  min-width: 0;\n  margin: 0;\n  padding: 0;\n  list-style: none;\n}\n.orbit-ui-entry-lead {\n  position: relative;\n  z-index: 1;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  min-width: 0;\n  min-height: var(--orbit-ui-avatar-l, 24px);\n}\n.orbit-ui-entry-main { display: flex; flex-direction: column; gap: var(--orbit-ui-space-1, 2px); min-width: 0; }\n.orbit-ui-entry-head { display: flex; align-items: center; gap: var(--orbit-ui-space-3, 6px); min-width: 0; min-height: var(--orbit-ui-avatar-l, 24px); }\n.orbit-ui-entry-name {\n  flex: 0 1 auto;\n  min-width: 0;\n  overflow: hidden;\n  color: var(--text-normal);\n  font: var(--orbit-ui-weight-strong, 600) var(--orbit-ui-text-m, 13px) / 1.3 var(--font-interface);\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.orbit-ui-entry-name:empty { display: none; }\n.orbit-ui-meta.orbit-ui-entry-meta { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; overflow: hidden; white-space: nowrap; }\n.orbit-ui-entry-actions { display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-1, 2px); margin-inline-start: auto; }\nbody li.orbit-ui-entry:is(:hover, :focus-within) .orbit-ui-entry-actions > .orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 1; }\n.orbit-ui-entry-body { min-width: 0; }\n.orbit-ui-entry-text { white-space: pre-wrap; }\nol.orbit-ui-timeline > li.orbit-ui-entry > .orbit-ui-mark-failed { grid-column: 2; padding-block-start: var(--orbit-ui-space-1, 2px); }\n.orbit-ui-entry-body > .orbit-ui-diff { margin-block: var(--orbit-ui-space-2, 4px); border: var(--orbit-ui-hairline); border-radius: var(--orbit-ui-radius-s); overflow: hidden; }\nol.orbit-ui-timeline > li.orbit-ui-entry.is-event { align-items: center; }\nol.orbit-ui-timeline > li.orbit-ui-entry.is-event > .orbit-ui-entry-lead { min-height: var(--orbit-ui-icon-m, 16px); }\nol.orbit-ui-timeline > li.orbit-ui-entry.is-event > .orbit-ui-entry-lead > * {\n  border-radius: 50%;\n  background-color: var(--orbit-ui-entry-surface);\n  box-shadow: 0 0 0 3px var(--orbit-ui-entry-surface);\n}\nli.orbit-ui-entry.is-event .orbit-ui-entry-head { min-height: var(--orbit-ui-icon-m, 16px); }\nli.orbit-ui-entry.is-event .orbit-ui-entry-name { color: var(--text-muted); font-weight: normal; font-size: var(--orbit-ui-text-s, 12px); white-space: normal; }\nli.orbit-ui-entry.is-event .orbit-ui-entry-body { color: var(--text-muted); font-size: var(--orbit-ui-text-s, 12px); }\n.orbit-ui-composer { display: flex; flex-direction: column; gap: var(--orbit-ui-space-3, 6px); min-width: 0; }\n.orbit-ui-composer-foot { display: flex; align-items: center; gap: var(--orbit-ui-space-4, 8px); min-width: 0; min-height: var(--orbit-ui-control); }\n.orbit-ui-composer-lead { display: inline-flex; flex: none; align-items: center; }\n.orbit-ui-composer-note { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--text-muted); font-size: var(--orbit-ui-text-s, 12px); text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-composer-spacer { flex: 1 1 auto; }\n.orbit-ui-composer-foot > .orbit-ui-btn-group, body .orbit-ui-composer-foot > button.orbit-ui-btn { flex: none; }\n:is(.orbit-ui-entry-lead, .orbit-ui-entry-main, .orbit-ui-entry-head, .orbit-ui-entry-actions, .orbit-ui-entry-body, .orbit-ui-composer, .orbit-ui-composer-foot, .orbit-ui-composer-lead)[hidden], .orbit-ui-meta.orbit-ui-entry-meta[hidden], ol.orbit-ui-timeline[hidden], ol.orbit-ui-timeline > li.orbit-ui-entry[hidden] { display: none; }\n";
+},
+"orbit-core/styles/diff-view.css": (module, exports) => {
+module.exports = ".orbit-ui-diff {\n  --orbit-ui-diff-line: 20px;\n  --orbit-ui-diff-sign: 18px;\n  --orbit-ui-diff-surface: var(--background-primary);\n  min-width: 0;\n  color: var(--text-normal);\n  font: var(--orbit-ui-text-s, 12px) / 1.4 var(--font-interface);\n}\n.workspace-split:is(.mod-left-split, .mod-right-split) .orbit-ui-diff { --orbit-ui-diff-surface: var(--background-secondary); }\n.orbit-ui-diff-file { min-width: 0; border-bottom: var(--orbit-ui-hairline); }\n.orbit-ui-diff-file:last-child { border-bottom: 0; }\n.orbit-ui-diff-file-head {\n  position: sticky;\n  top: 0;\n  z-index: var(--orbit-ui-z-sticky, 3);\n  display: flex;\n  align-items: center;\n  gap: var(--orbit-ui-space-2, 4px);\n  min-width: 0;\n  background-color: var(--orbit-ui-diff-surface);\n}\nbody button.orbit-ui-diff-file-toggle {\n  display: flex;\n  flex: 1 1 auto;\n  align-items: center;\n  justify-content: flex-start;\n  gap: var(--orbit-ui-space-3, 6px);\n  min-width: 0;\n  height: var(--orbit-ui-row);\n  margin: 0;\n  padding: 0 var(--orbit-ui-space-4, 8px);\n  border: 0;\n  border-radius: var(--orbit-ui-radius-s);\n  background-color: transparent;\n  box-shadow: none;\n  color: var(--text-normal);\n  font: var(--orbit-ui-weight-medium, 500) var(--orbit-ui-text-m, 13px) / 1.3 var(--font-interface);\n  text-align: start;\n  cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-diff-file-toggle:hover { background-color: var(--orbit-ui-hover); }\nbody button.orbit-ui-diff-file-toggle:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; box-shadow: none; }\n.orbit-ui-diff-chevron { display: inline-flex; flex: none; color: var(--text-faint); transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease); }\nbody .orbit-ui-diff-chevron > svg { width: var(--orbit-ui-icon-s, 14px); height: var(--orbit-ui-icon-s, 14px); }\n.orbit-ui-diff-file.is-open .orbit-ui-diff-chevron { transform: rotate(90deg); }\n.orbit-ui-diff-path { display: flex; flex: 0 1 auto; align-items: baseline; min-width: 0; overflow: hidden; white-space: nowrap; }\n.orbit-ui-diff-old, .orbit-ui-diff-dir { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--text-faint); text-overflow: ellipsis; }\n.orbit-ui-diff-arrow { flex: none; padding-inline: var(--orbit-ui-space-2, 4px); color: var(--text-faint); }\n.orbit-ui-diff-name { flex: none; color: var(--text-normal); }\n.orbit-ui-diff-stat {\n  display: inline-flex;\n  flex: none;\n  align-items: center;\n  gap: var(--orbit-ui-space-2, 4px);\n  margin-inline-start: auto;\n  font: var(--orbit-ui-weight-medium, 500) var(--orbit-ui-text-xs, 11.5px) / 1 var(--font-interface);\n  font-variant-numeric: tabular-nums;\n}\n.orbit-ui-diff-stat > .is-added { color: rgb(var(--color-green-rgb)); }\n.orbit-ui-diff-stat > .is-removed { color: rgb(var(--color-red-rgb)); }\n.orbit-ui-diff-blocks { display: inline-flex; gap: 1px; margin-inline-start: var(--orbit-ui-space-1, 2px); }\n.orbit-ui-diff-block { width: 7px; height: 7px; background-color: var(--background-modifier-border); }\n.orbit-ui-diff-block.is-added { background-color: rgb(var(--color-green-rgb)); }\n.orbit-ui-diff-block.is-removed { background-color: rgb(var(--color-red-rgb)); }\n.orbit-ui-diff-file-actions { display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-1, 2px); padding-inline-end: var(--orbit-ui-space-2, 4px); }\n.orbit-ui-diff-body { min-width: 0; padding-block-end: var(--orbit-ui-space-4, 8px); font: var(--orbit-ui-text-s, 12px) / var(--orbit-ui-diff-line) var(--font-monospace); }\n.orbit-ui-diff.mod-bare .orbit-ui-diff-body { padding-block-end: 0; }\n.orbit-ui-diff.mod-bare .orbit-ui-diff-file { border-bottom: 0; }\n.orbit-ui-diff-hunk {\n  display: flex;\n  align-items: center;\n  gap: var(--orbit-ui-space-4, 8px);\n  min-width: 0;\n  min-height: var(--orbit-ui-diff-line);\n  padding-inline: var(--orbit-ui-space-4, 8px);\n  background-color: var(--orbit-ui-well);\n  color: var(--text-faint);\n  font: var(--orbit-ui-text-xs, 11.5px) / var(--orbit-ui-diff-line) var(--font-interface);\n  font-variant-numeric: tabular-nums;\n}\n.orbit-ui-diff-range { flex: none; }\n.orbit-ui-diff-context { min-width: 0; overflow: hidden; color: var(--text-muted); font-family: var(--font-monospace); text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-diff-line, .orbit-ui-diff-half {\n  display: grid;\n  grid-template-columns: var(--orbit-ui-diff-sign) calc(var(--orbit-ui-diff-digits, 3) * 1ch + var(--orbit-ui-space-6, 12px)) minmax(0, 1fr);\n  align-items: start;\n  min-width: 0;\n  min-height: var(--orbit-ui-diff-line);\n}\n.orbit-ui-diff-body[data-numbers=\"both\"] > .orbit-ui-diff-line {\n  grid-template-columns: var(--orbit-ui-diff-sign) repeat(2, calc(var(--orbit-ui-diff-digits, 3) * 1ch + var(--orbit-ui-space-6, 12px))) minmax(0, 1fr);\n}\n.orbit-ui-diff-sign, .orbit-ui-diff-num {\n  color: var(--text-faint);\n  font: var(--orbit-ui-weight-medium, 500) var(--orbit-ui-text-xs, 11.5px) / var(--orbit-ui-diff-line) var(--font-interface);\n  font-variant-numeric: tabular-nums;\n  -webkit-user-select: none;\n  user-select: none;\n}\n.orbit-ui-diff-sign { text-align: center; }\n.orbit-ui-diff-num { padding-inline-end: var(--orbit-ui-space-4, 8px); text-align: end; }\n.orbit-ui-diff-text { min-width: 0; padding-inline-end: var(--orbit-ui-space-6, 12px); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }\n.orbit-ui-diff-text :is(ins, del) { border-radius: var(--orbit-ui-radius-xs, 4px); color: inherit; text-decoration: none; }\n.orbit-ui-diff-line.is-added, .orbit-ui-diff-half.is-added { background-color: rgba(var(--color-green-rgb), .09); box-shadow: inset 3px 0 0 rgb(var(--color-green-rgb)); }\n.orbit-ui-diff-line.is-removed, .orbit-ui-diff-half.is-removed { background-color: rgba(var(--color-red-rgb), .08); box-shadow: inset 3px 0 0 rgb(var(--color-red-rgb)); }\n:is(.orbit-ui-diff-line, .orbit-ui-diff-half).is-added > .orbit-ui-diff-sign { color: rgb(var(--color-green-rgb)); }\n:is(.orbit-ui-diff-line, .orbit-ui-diff-half).is-removed > .orbit-ui-diff-sign { color: rgb(var(--color-red-rgb)); }\n.orbit-ui-diff-text ins { background-color: rgba(var(--color-green-rgb), .28); }\n.orbit-ui-diff-text del { background-color: rgba(var(--color-red-rgb), .24); }\n.theme-dark .orbit-ui-diff-text ins { background-color: rgba(var(--color-green-rgb), .32); }\n.theme-dark .orbit-ui-diff-text del { background-color: rgba(var(--color-red-rgb), .3); }\n.orbit-ui-diff-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-width: 0; }\n.orbit-ui-diff-half + .orbit-ui-diff-half { border-inline-start: var(--orbit-ui-hairline); }\n.orbit-ui-diff-half.is-empty { background-color: var(--orbit-ui-well); }\n.orbit-ui-diff-eof { display: inline-flex; margin-inline-start: var(--orbit-ui-space-2, 4px); color: rgb(var(--color-red-rgb)); vertical-align: -2px; }\nbody .orbit-ui-diff-eof > svg { width: var(--orbit-ui-icon-xs, 12px); height: var(--orbit-ui-icon-xs, 12px); }\n.orbit-ui-diff-cut { margin-inline-start: var(--orbit-ui-space-1, 2px); color: var(--text-faint); }\n.orbit-ui-diff-tail { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-diff-note {\n  display: flex;\n  align-items: center;\n  gap: var(--orbit-ui-space-3, 6px);\n  min-width: 0;\n  min-height: var(--orbit-ui-control);\n  padding-inline: var(--orbit-ui-space-4, 8px);\n  color: var(--text-muted);\n  font: var(--orbit-ui-text-s, 12px) / 1.4 var(--font-interface);\n}\n.orbit-ui-diff-note-icon { display: inline-flex; flex: none; color: var(--text-faint); }\nbody .orbit-ui-diff-note-icon > svg { width: var(--orbit-ui-icon-s, 14px); height: var(--orbit-ui-icon-s, 14px); }\n.orbit-ui-diff-note-text { min-width: 0; }\n.orbit-ui-diff-more { display: flex; align-items: center; min-width: 0; padding: var(--orbit-ui-space-2, 4px) var(--orbit-ui-space-4, 8px); font-family: var(--font-interface); }\n.orbit-ui-diff-empty { padding: var(--orbit-ui-space-6, 12px) var(--orbit-ui-space-4, 8px); color: var(--text-muted); font: var(--orbit-ui-text-s, 12px) / 1.4 var(--font-interface); }\n@media (prefers-reduced-motion: reduce) {\n  body button.orbit-ui-diff-file-toggle, .orbit-ui-diff-chevron { transition: none; }\n}\n:is(.orbit-ui-diff-file-head, .orbit-ui-diff-path, .orbit-ui-diff-stat, .orbit-ui-diff-blocks, .orbit-ui-diff-file-actions, .orbit-ui-diff-chevron, .orbit-ui-diff-body, .orbit-ui-diff-hunk, .orbit-ui-diff-line, .orbit-ui-diff-pair, .orbit-ui-diff-half, .orbit-ui-diff-eof, .orbit-ui-diff-tail, .orbit-ui-diff-note, .orbit-ui-diff-note-icon, .orbit-ui-diff-more, .orbit-ui-diff-empty)[hidden], body button.orbit-ui-diff-file-toggle[hidden] { display: none; }\n";
+},
+"orbit-core/styles/changes.css": (module, exports) => {
+module.exports = "body .orbit-changes-view.view-content { --orbit-changes-rail: 264px; display: flex; flex-direction: column; padding: 0; overflow: hidden; container-type: inline-size; }\n.orbit-changes-head { flex: none; padding: 6px 12px; border-bottom: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }\n.orbit-ui-toolbar-title.orbit-changes-title { flex: none; max-width: 40cqi; }\n.orbit-changes-people { margin-inline-end: 6px; }\n.orbit-changes-body { flex: 1 1 auto; display: grid; grid-template-columns: var(--orbit-changes-rail) minmax(0, 1fr); min-height: 0; }\n.orbit-changes-rail { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 6px 24px; border-inline-end: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }\n.orbit-changes-rail > .orbit-ui-empty { padding-top: 32px; }\n.orbit-changes-nodes { position: relative; padding-inline-start: var(--orbit-changes-graph, 22px); }\n.orbit-changes-graph { position: absolute; top: 0; inset-inline-start: 0; overflow: hidden; pointer-events: none; }\n.orbit-changes-nodes > .orbit-ui-row { grid-template-rows: 18px 16px; row-gap: 3px; align-content: center; height: var(--orbit-changes-row, 44px); column-gap: 6px; padding-inline: 6px 8px; user-select: none; }\n.orbit-changes-nodes > .orbit-ui-row > .mod-icon { grid-row: 1; }\n.orbit-changes-nodes > .orbit-ui-row .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }\n.orbit-changes-nodes > .orbit-ui-row .orbit-person.orbit-person-cjk { font-size: 9.5px; }\n.orbit-changes-nodes > .orbit-ui-row > .mod-title { font-weight: 500; }\n.orbit-changes-nodes > .orbit-ui-row.is-unseen > .mod-title { font-weight: 600; }\n.orbit-changes-nodes > .orbit-ui-row > .mod-meta { font-variant-numeric: tabular-nums; }\n.orbit-changes-nodes > .orbit-ui-row > .mod-detail { grid-column: 2 / -1; display: flex; align-items: center; gap: 6px; margin: 0; padding: 0; line-height: 16px; }\n.orbit-changes-nodes > .orbit-ui-row > .mod-detail:empty { display: block; }\n.orbit-changes-nodes > .orbit-ui-row > .mod-detail .orbit-ui-avatars > .orbit-person { width: 16px; height: 16px; min-width: 16px; font-size: 7px; box-shadow: 0 0 0 1.5px var(--background-primary); }\n.orbit-changes-detail-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody .orbit-changes-nodes > .orbit-ui-row.is-dimmed > .orbit-ui-cell { opacity: .45; }\n.orbit-changes-since-icon { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: var(--orbit-ui-accent-soft, hsla(var(--interactive-accent-hsl), .12)); color: var(--text-accent); }\nbody .orbit-changes-since-icon svg { width: 12px; height: 12px; }\n.orbit-changes-stats { display: inline-flex; gap: 4px; font: 500 11.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums; }\n.orbit-changes-stats > .is-added { color: rgb(var(--color-green-rgb)); }\n.orbit-changes-stats > .is-removed { color: rgb(var(--color-red-rgb)); }\n.orbit-changes-stats:empty { display: none; }\n.orbit-changes-edge { fill: none; stroke: var(--background-modifier-border-hover); stroke-width: 2; stroke-linecap: round; }\n.orbit-changes-edge.is-branch { stroke: hsl(var(--orbit-person-hue, 215) 52% 58%); }\n.theme-dark .orbit-changes-edge.is-branch { stroke: hsl(var(--orbit-person-hue, 215) 45% 55%); }\n.orbit-changes-node { --orbit-changes-ink: hsl(var(--orbit-person-hue, 215) 58% 46%); transition: opacity var(--orbit-ui-fast) ease; }\n.theme-dark .orbit-changes-node { --orbit-changes-ink: hsl(var(--orbit-person-hue, 215) 62% 66%); }\n.orbit-changes-node.is-unknown { --orbit-changes-ink: var(--text-faint); }\n.orbit-changes-node.is-since { --orbit-changes-ink: var(--interactive-accent); }\n.orbit-changes-mark { fill: var(--orbit-changes-ink); stroke: var(--background-primary); stroke-width: 2; }\n.orbit-changes-node.is-seen .orbit-changes-mark { fill: var(--background-primary); stroke: var(--orbit-changes-ink); stroke-width: 2; }\n.orbit-changes-halo { fill: none; stroke: var(--interactive-accent); stroke-width: 1.5; opacity: 0; }\n.orbit-changes-node.is-selected .orbit-changes-halo { opacity: 1; }\n.orbit-changes-node.is-dimmed { opacity: .3; }\n.orbit-changes-diff { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 0 48px; color: var(--text-normal); font-family: var(--font-text); font-size: 13px; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-changes-diff.is-busy { opacity: .6; }\n.orbit-changes-loading { display: flex; align-items: center; gap: 8px; padding: 16px 18px; color: var(--text-muted); font: 13px / 1.4 var(--font-interface); }\n.orbit-changes-error { margin: 12px 16px; }\n.orbit-changes-caption { min-height: 32px; padding: 4px 16px 4px 18px; font-family: var(--font-interface); }\n.orbit-changes-caption-who { display: inline-flex; align-items: center; gap: 6px; }\n.orbit-changes-caption-who .orbit-person { width: 18px; height: 18px; min-width: 18px; font-size: 7.5px; }\n.orbit-changes-caption-title { color: var(--text-normal); font-weight: 500; }\n.orbit-changes-props { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 16px 10px 18px; border-bottom: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }\n.orbit-changes-props-label { margin-inline-end: 4px; color: var(--text-muted); font: 500 12px / 20px var(--font-interface); }\n.orbit-ui-chip.orbit-changes-prop { gap: 6px; max-width: 100%; font-weight: 500; }\n.orbit-changes-prop-key { color: var(--text-muted); }\n.orbit-changes-prop-value { min-width: 0; overflow: hidden; color: var(--text-normal); text-overflow: ellipsis; font-variant-numeric: tabular-nums; }\n.orbit-changes-block { margin-top: 6px; }\n.orbit-changes-block.is-pending { background: repeating-linear-gradient(transparent 0 var(--orbit-changes-line, 22px), var(--orbit-ui-well, var(--background-secondary)) var(--orbit-changes-line, 22px) calc(var(--orbit-changes-line, 22px) + 1px)); }\n.orbit-changes-context { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 16px 0 22px; color: var(--text-muted); font: 500 12px / 1 var(--font-interface); }\nbody .orbit-changes-context > svg { flex: none; width: 13px; height: 13px; color: var(--text-faint); }\n.orbit-changes-trail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-changes-context > .orbit-ui-avatars { margin-inline-start: auto; }\nbody .orbit-changes-context > .orbit-ui-avatars > .orbit-person { width: 18px; height: 18px; min-width: 18px; font-size: 7.5px; }\n.orbit-changes-line, .orbit-changes-half { display: grid; grid-template-columns: 18px 40px minmax(0, 1fr); align-items: start; min-width: 0; line-height: var(--orbit-changes-line, 22px); }\n.orbit-changes-sign, .orbit-changes-num { color: var(--text-faint); font: 500 11.5px / var(--orbit-changes-line, 22px) var(--font-interface); font-variant-numeric: tabular-nums; user-select: none; }\n.orbit-changes-sign { padding-inline-start: 4px; text-align: center; }\n.orbit-changes-num { padding-inline-end: 10px; text-align: end; }\n.orbit-changes-text { min-width: 0; padding-inline-end: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }\n.orbit-changes-text :is(ins, del) { padding: 1px 0; border-radius: 3px; color: inherit; text-decoration: none; }\n.orbit-changes-line.is-added, .orbit-changes-half.is-added { background: rgba(var(--color-green-rgb), .09); box-shadow: inset 3px 0 0 rgb(var(--color-green-rgb)); }\n.orbit-changes-line.is-removed, .orbit-changes-half.is-removed { background: rgba(var(--color-red-rgb), .08); box-shadow: inset 3px 0 0 rgb(var(--color-red-rgb)); }\n:is(.orbit-changes-line, .orbit-changes-half).is-added > .orbit-changes-sign { color: rgb(var(--color-green-rgb)); }\n:is(.orbit-changes-line, .orbit-changes-half).is-removed > .orbit-changes-sign { color: rgb(var(--color-red-rgb)); }\n.orbit-changes-text ins { background: rgba(var(--color-green-rgb), .28); }\n.orbit-changes-text del { background: rgba(var(--color-red-rgb), .24); }\n.theme-dark .orbit-changes-text ins { background: rgba(var(--color-green-rgb), .32); }\n.theme-dark .orbit-changes-text del { background: rgba(var(--color-red-rgb), .3); }\n.orbit-changes-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }\n.orbit-changes-half + .orbit-changes-half { border-inline-start: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }\n.orbit-changes-half.is-empty { background: var(--orbit-ui-well, var(--background-secondary)); }\nbody button.orbit-changes-fold {\n  display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; height: 26px; margin: 6px 0; padding: 0 16px 0 22px;\n  border: 0; border-radius: 0; background: var(--orbit-ui-well, var(--background-secondary)); box-shadow: none;\n  color: var(--text-muted); font: 500 12px / 1 var(--font-interface); cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-changes-fold:hover { background: var(--orbit-ui-hover, var(--background-modifier-hover)); color: var(--text-normal); }\nbody button.orbit-changes-fold:focus-visible { outline: 2px solid var(--orbit-ui-focus-color, var(--interactive-accent)); outline-offset: -2px; }\nbody button.orbit-changes-fold > svg { flex: none; width: 14px; height: 14px; }\n.orbit-changes-diff > .orbit-ui-empty { padding-top: 40px; }\n@container (max-width: 760px) { .orbit-changes-body { --orbit-changes-rail: 232px; } }\n@container (max-width: 560px) {\n  .orbit-changes-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(132px, 38%) minmax(0, 1fr); }\n  .orbit-changes-rail { border-inline-end: 0; border-bottom: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }\n}\n@media (prefers-reduced-motion: reduce) { .orbit-changes-node, .orbit-changes-diff, body button.orbit-changes-fold { transition: none; } }\nbody :is(.orbit-changes-view.view-content, .orbit-changes-body, .orbit-changes-nodes > .orbit-ui-row > .mod-detail, .orbit-changes-since-icon, .orbit-changes-stats,\n  .orbit-changes-loading, .orbit-changes-caption-who, .orbit-changes-props, .orbit-changes-context, .orbit-changes-line, .orbit-changes-half, .orbit-changes-pair,\n  button.orbit-changes-fold)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/windowed-list.css": (module, exports) => {
+module.exports = ".orbit-ui-list { position: relative; display: flex; flex-direction: column; margin: 0 -6px; }\n.orbit-ui-list-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; padding: 0 6px; border-radius: var(--orbit-ui-radius-s, 6px); }\n.orbit-ui-list-row:hover, .orbit-ui-list-row:focus-within { background: var(--orbit-ui-hover, var(--background-modifier-hover)); }\n.orbit-ui-list-row.is-dragging { opacity: .4; }\n.orbit-ui-list-grip { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 14px; margin-inline-end: -4px; color: var(--text-faint); cursor: grab; opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\nbody .orbit-ui-list-grip svg { width: 14px; height: 14px; }\n.orbit-ui-list-row:is(:hover, :focus-within) > .orbit-ui-list-grip:not(.is-placeholder) { opacity: 1; }\n.orbit-ui-list-check { flex: none; margin: 0; }\n.orbit-ui-list-icon { flex: none; display: inline-flex; color: var(--text-muted); }\nbody .orbit-ui-list-icon svg { width: 16px; height: 16px; }\nbody :is(button, span).orbit-ui-list-title {\n  display: flex; flex: 1 1 auto; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; min-width: 0; height: auto; min-height: 32px;\n  margin: 0; padding: 4px 0; border: 0; background: none; box-shadow: none; color: var(--text-normal);\n  font: 400 14px / 1.45 var(--font-interface); text-align: start; white-space: normal; overflow-wrap: anywhere;\n}\nbody button.orbit-ui-list-title { cursor: pointer; }\nbody button.orbit-ui-list-title:hover { background: none; }\nbody button.orbit-ui-list-title:focus-visible { outline: none; border-radius: 4px; box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-ui-list-text { max-width: 100%; }\n.orbit-ui-list-text .markdown-rendered, .orbit-ui-list-text .markdown-rendered :is(p, h1, h2, h3, h4, h5, h6, ul, ol, li, blockquote, div) { display: inline; margin: 0; padding: 0; font: inherit; }\n.orbit-ui-list-meta { max-width: 100%; color: var(--text-muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }\n.orbit-ui-list-row:is([data-status=\"done\"], [data-status=\"canceled\"]) .orbit-ui-list-text { color: var(--text-muted); }\n.orbit-ui-list-row.is-unavailable .orbit-ui-list-text { color: var(--text-faint); font-style: italic; }\n.orbit-ui-list-chip { flex: none; }\n.orbit-ui-list-people { flex: none; display: inline-flex; align-items: center; gap: 2px; }\n.orbit-ui-list-people .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }\n.orbit-ui-list-more { color: var(--text-muted); font-size: 11px; }\n.orbit-ui-sentinel { display: flex; justify-content: center; padding: 6px 0; }\nbody button.orbit-ui-sentinel-more {\n  height: auto; margin: 0; padding: 2px 8px; border: 0; border-radius: 4px; background: none; box-shadow: none;\n  color: var(--text-muted); font: 400 var(--orbit-ui-meta-size, 12px) / 1.4 var(--font-interface); cursor: pointer;\n}\nbody button.orbit-ui-sentinel-more:hover { background: none; color: var(--text-normal); }\nbody button.orbit-ui-sentinel-more:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-ui-list-actions { flex: none; display: inline-flex; align-items: center; gap: 2px; }\n.orbit-ui-list-actions:empty { display: none; }\n.orbit-ui-list-actions > button { opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-list-row:is(:hover, :focus-within) .orbit-ui-list-actions > button { opacity: 1; }\n@media (hover: none) { .orbit-ui-list-actions > button, .orbit-ui-list-grip:not(.is-placeholder) { opacity: 1; } }\n.orbit-ui-list-empty { margin: 0; padding: 4px 6px; color: var(--text-muted); font-size: 13px; }\n.orbit-ui-drop-line { position: absolute; z-index: 4; inset-inline: 6px; height: 2px; border-radius: 1px; background: var(--interactive-accent); pointer-events: none; }\n.orbit-ui-drop-line::before { content: \"\"; position: absolute; inset-inline-start: -3px; top: -2px; width: 6px; height: 6px; border-radius: 50%; background: var(--interactive-accent); }\n.is-drop-into { outline: 2px solid var(--interactive-accent); outline-offset: -2px; background-color: hsla(var(--interactive-accent-hsl), .06); }\n@media (prefers-reduced-motion: reduce) { .orbit-ui-list-grip, .orbit-ui-list-actions > button { transition: none; } }\nbody .orbit-ui-row-nav [data-key]:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody :is(.orbit-ui-list, .orbit-ui-list-row, .orbit-ui-list-grip, .orbit-ui-list-icon, .orbit-ui-list-title, .orbit-ui-list-text .markdown-rendered,\n  .orbit-ui-list-people, .orbit-ui-list-actions, .orbit-ui-sentinel)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/trajectory.css": (module, exports) => {
+module.exports = "body {\n  --orbit-review-approved-fill: color-mix(in srgb, rgb(var(--color-green-rgb)) 74%, #000);\n  --orbit-review-approved-text: color-mix(in srgb, rgb(var(--color-green-rgb)) 72%, var(--text-normal));\n}\n.orbit-review-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }\n.orbit-review-steps[hidden] { display: none; }\n.orbit-review-glyph { display: inline-flex; flex: 0 0 auto; }\nhtml body button.orbit-ui-btn.mod-primary.orbit-review-approve { border-color: var(--orbit-review-approved-fill); background: var(--orbit-review-approved-fill); color: #fff; }\nhtml body button.orbit-ui-btn.mod-primary.orbit-review-approve:hover { border-color: var(--orbit-review-approved-fill); background: var(--orbit-review-approved-fill); filter: brightness(1.08); }\nhtml body button.orbit-ui-btn.mod-quiet.orbit-review-approve { color: var(--orbit-review-approved-text); }\n.orbit-review-people { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }\n.orbit-review-people-label { color: var(--text-muted); white-space: nowrap; }\n.orbit-review-people .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }\n.orbit-review-people .orbit-person + .orbit-person { margin-inline-start: -5px; box-shadow: 0 0 0 2px var(--orbit-ui-surface); }\n\n.orbit-trajectory { --orbit-trajectory-surface: var(--background-primary); position: relative; min-width: 0; font-family: var(--font-interface); }\n.modal .orbit-trajectory { --orbit-trajectory-surface: var(--modal-background, var(--background-primary)); }\n.orbit-trajectory-notes { --orbit-ui-tone: var(--mono-rgb-100, 120, 120, 120); margin-bottom: 12px; color: var(--text-muted); }\n.orbit-trajectory-empty { padding: 24px 12px; }\n.orbit-trajectory-body { position: relative; min-width: 0; }\n.orbit-trajectory-graph { position: absolute; top: 0; inset-inline-start: 0; overflow: visible; pointer-events: none; }\n.orbit-trajectory-heads {\n  position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: flex-end;\n  padding-inline: calc(var(--orbit-trajectory-graph) + 12px) 4px; border-bottom: 1px solid var(--orbit-ui-border); background: var(--orbit-trajectory-surface);\n}\n.orbit-trajectory-modal .orbit-trajectory-heads { top: -14px; }\n.orbit-trajectory-head { position: absolute; top: 50%; display: inline-flex; transform: translate(-50%, -50%); }\n.orbit-trajectory-head .orbit-person, .orbit-trajectory-who .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }\n.orbit-trajectory-head .orbit-person { box-shadow: 0 0 0 2px var(--orbit-trajectory-surface); }\nbody .orbit-person.orbit-trajectory-unknown { --orbit-person-hue: 220; border-style: dashed; background: transparent; color: var(--text-faint); }\n.orbit-trajectory-legend { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 2px 12px; min-width: 0; color: var(--text-muted); font-size: 11.5px; }\n.orbit-trajectory-legend-item { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }\n.orbit-trajectory-legend-glyph { flex: none; overflow: visible; }\n.orbit-trajectory-row {\n  position: absolute; inset-inline: calc(var(--orbit-trajectory-graph) + 2px) 0; display: flex; align-items: center; gap: 10px;\n  padding-inline: 8px; border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); font-size: 13px; line-height: 1.3;\n}\n.orbit-trajectory-row:hover, .orbit-trajectory-row:focus-visible { background: var(--orbit-ui-hover); }\n.orbit-trajectory-row.is-action { cursor: pointer; }\n.orbit-trajectory-row:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-trajectory-who { display: inline-flex; flex: 0 0 120px; align-items: center; gap: 7px; min-width: 0; }\n.orbit-trajectory-name { min-width: 0; overflow: hidden; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-trajectory-what { display: flex; flex: 1 1 auto; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }\n.orbit-trajectory-verb { flex: none; color: var(--text-muted); }\n.orbit-trajectory-subject { min-width: 0; overflow: hidden; color: var(--text-normal); text-overflow: ellipsis; }\n.orbit-trajectory-sha { flex: none; padding: 1px 5px; border-radius: 4px; background: var(--background-modifier-hover); color: var(--text-muted); font: 500 11.5px / 1.4 var(--font-monospace); }\n.orbit-trajectory-stats { display: inline-flex; flex: none; gap: 5px; font: 500 11.5px / 1 var(--font-monospace); font-variant-numeric: tabular-nums; }\n.orbit-trajectory-stats > .is-added { color: var(--orbit-review-approved-text); }\n.orbit-trajectory-stats > .is-removed { color: var(--text-error); }\n.orbit-trajectory-arrow { flex: none; color: var(--text-faint); }\n.orbit-trajectory-what .orbit-review-state.is-from { opacity: .7; }\n.orbit-trajectory-note { flex: none; color: var(--text-faint); font-size: 12px; }\n.orbit-trajectory-what > .orbit-ui-chip { flex: none; }\n.orbit-trajectory-when { flex: none; color: var(--text-faint); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }\n.orbit-trajectory-row.is-done .orbit-trajectory-when { color: var(--orbit-review-approved-text); font-weight: 500; }\n.orbit-trajectory-row.is-failed .orbit-trajectory-when { max-width: 50%; overflow: hidden; color: var(--text-error); text-overflow: ellipsis; }\n.orbit-trajectory-cue { display: inline-flex; flex: 0 0 14px; margin-inline-start: -4px; color: var(--text-faint); opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\nbody .orbit-trajectory-cue svg { width: 14px; height: 14px; }\n.orbit-trajectory-row.is-action:is(:hover, :focus-visible) .orbit-trajectory-cue { opacity: 1; }\n.orbit-trajectory-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }\n.orbit-trajectory-rule { position: absolute; inset-inline: 0; display: flex; align-items: center; pointer-events: none; }\n.orbit-trajectory-rule::before { content: \"\"; position: absolute; top: 50%; inset-inline: 0; border-top: 1px dashed var(--background-modifier-border-hover); }\n.orbit-trajectory-rule-label {\n  position: relative; margin-inline-start: calc(var(--orbit-trajectory-graph) + 10px); padding: 2px 9px; border-radius: 999px;\n  background: var(--orbit-trajectory-surface); box-shadow: inset 0 0 0 1px var(--orbit-ui-border); color: var(--text-muted); font: 600 11.5px / 1.4 var(--font-interface);\n}\n:is(.orbit-trajectory-node, .orbit-trajectory-edge, .orbit-trajectory-lane) { --orbit-trajectory-color: hsl(var(--orbit-person-hue, 215) 55% 46%); }\n.theme-dark :is(.orbit-trajectory-node, .orbit-trajectory-edge, .orbit-trajectory-lane) { --orbit-trajectory-color: hsl(var(--orbit-person-hue, 215) 62% 66%); }\n:is(.orbit-trajectory-node, .orbit-trajectory-edge, .orbit-trajectory-lane).is-unknown { --orbit-trajectory-color: var(--text-faint); }\n.orbit-trajectory-node.is-legend { --orbit-trajectory-color: var(--text-muted); }\n.orbit-trajectory-lane { stroke: var(--orbit-trajectory-color); stroke-opacity: .2; stroke-width: 2; stroke-linecap: round; }\n.orbit-trajectory-edge { fill: none; stroke: var(--orbit-trajectory-color); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }\n.orbit-trajectory-edge.is-unsynced { stroke-dasharray: 3 4; }\n.orbit-trajectory-mark { transform-box: fill-box; transform-origin: center; transition: transform var(--orbit-ui-fast) ease; }\n.orbit-trajectory-node.is-active .orbit-trajectory-mark { transform: scale(1.3); }\n.orbit-trajectory-dot { fill: var(--orbit-trajectory-color); stroke: var(--orbit-trajectory-surface); stroke-width: 2.5; }\n.orbit-trajectory-ring { fill: var(--orbit-trajectory-surface); stroke: var(--orbit-trajectory-color); stroke-width: 1.8; }\n.orbit-trajectory-spark, .orbit-trajectory-speech { fill: var(--orbit-trajectory-color); }\n.orbit-trajectory-state { --orbit-review-color: var(--interactive-accent); fill: var(--orbit-review-color); stroke: var(--orbit-trajectory-surface); stroke-width: 2.5; }\n.orbit-trajectory-state[data-state=\"changes-requested\"] { --orbit-review-color: rgb(var(--color-orange-rgb)); }\n.orbit-trajectory-state[data-state=\"revised\"] { --orbit-review-color: rgb(var(--color-blue-rgb)); }\n.orbit-trajectory-state[data-state=\"approved\"] { --orbit-review-color: rgb(var(--color-green-rgb)); }\n.orbit-trajectory-state.is-unsynced { fill: var(--orbit-trajectory-surface); stroke: var(--orbit-review-color); stroke-width: 2; stroke-dasharray: 3 2.4; }\n.orbit-trajectory-core { fill: var(--orbit-trajectory-surface); }\n.orbit-trajectory-diamond { fill: rgb(var(--color-green-rgb)); stroke: var(--orbit-trajectory-surface); stroke-width: 2; }\n.orbit-trajectory-diamond[data-choice=\"revise\"] { fill: rgb(var(--color-orange-rgb)); }\n.orbit-trajectory-diamond[data-choice=\"withdrawn\"] { fill: var(--text-faint); }\n.orbit-trajectory-bubble { fill: var(--orbit-trajectory-surface); stroke: var(--orbit-trajectory-color); stroke-width: 1.6; }\n.orbit-trajectory-square { fill: var(--orbit-trajectory-surface); stroke: var(--orbit-trajectory-color); stroke-width: 1.8; }\n.orbit-trajectory-square[data-step=\"closed\"] { fill: var(--orbit-trajectory-color); stroke: var(--orbit-trajectory-surface); stroke-width: 2; }\n.orbit-trajectory-square[data-step=\"closed\"][data-outcome=\"approve\"] { fill: rgb(var(--color-green-rgb)); }\n.orbit-trajectory-square[data-step=\"closed\"][data-outcome=\"revise\"] { fill: rgb(var(--color-orange-rgb)); }\n.orbit-trajectory-square[data-step=\"reopened\"] { stroke-dasharray: 2.5 2; }\n.modal.orbit-trajectory-modal .modal-title { color: var(--text-muted); font: 600 12.5px / 1.3 var(--font-interface); letter-spacing: .02em; }\n.orbit-trajectory-hero { gap: 9px; margin-bottom: 14px; }\nbody button.orbit-trajectory-page {\n  display: inline-flex; align-items: center; align-self: flex-start; gap: 8px; max-width: 100%; height: auto; min-height: 30px; padding: 2px 6px; margin: 0 -6px;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none; color: var(--text-normal);\n  font: 650 20px / 1.35 var(--font-interface); letter-spacing: -.01em; text-align: start; white-space: normal; cursor: pointer;\n}\nbody button.orbit-trajectory-page:hover { background: var(--orbit-ui-hover); }\nbody button.orbit-trajectory-page:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-trajectory-page .orbit-review-glyph { color: var(--text-muted); }\n.orbit-trajectory-page .orbit-review-glyph svg { width: 18px; height: 18px; }\n.orbit-trajectory-page-title { min-width: 0; overflow-wrap: anywhere; }\n.orbit-trajectory-meta { gap: 6px 10px; }\n.orbit-trajectory-hero > .orbit-review-steps { margin-top: 2px; }\n.orbit-trajectory-status { margin: -4px 0 12px; }\n.orbit-trajectory-status[hidden] { display: none; }\n.orbit-trajectory-section { min-width: 0; }\n.orbit-trajectory-loading { margin: 0; padding: 18px 2px; color: var(--text-muted); font-size: 13px; }\n.orbit-trajectory-footer .orbit-ui-btn[hidden] { display: none; }\n@media (max-width: 640px) {\n  .orbit-trajectory-who { flex-basis: auto; }\n  .orbit-trajectory-name, .orbit-trajectory-legend-item > span { display: none; }\n}\n@media (prefers-reduced-motion: reduce) {\n  .orbit-trajectory-mark, .orbit-trajectory-cue { transition: none; }\n}\nbody :is(.orbit-review-glyph, .orbit-review-people, .orbit-trajectory-heads, .orbit-trajectory-head, .orbit-trajectory-legend, .orbit-trajectory-legend-item,\n  .orbit-trajectory-row, .orbit-trajectory-who, .orbit-trajectory-what, .orbit-trajectory-stats, .orbit-trajectory-cue, .orbit-trajectory-rule,\n  button.orbit-trajectory-page)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/pickers.css": (module, exports) => {
+module.exports = ".modal.orbit-ui-modal.orbit-picker { --orbit-ui-modal-width: 480px; margin-top: min(14vh, 120px); }\n.modal-container:has(> .modal.orbit-picker) { align-items: flex-start; }\n.orbit-picker > .modal-content { display: flex; flex-direction: column; gap: 10px; overflow: hidden; }\n.orbit-picker [hidden] { display: none !important; }\n.orbit-picker input.orbit-picker-search { width: 100%; height: 34px; margin: 0; padding: 0 11px; border-radius: var(--orbit-ui-radius-s, 6px); font-size: 14px; }\n.orbit-picker-note { margin: 0; color: var(--text-muted); font-size: 12px; }\n.orbit-picker-list { display: flex; flex-direction: column; gap: 1px; min-height: 0; max-height: min(52vh, 440px); margin: 0 -2px; padding: 2px; overflow-y: auto; }\n.orbit-picker-row { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 6px 12px; border-radius: var(--orbit-ui-radius-s, 6px); color: var(--text-normal); cursor: pointer; }\n.orbit-picker-row:hover, .orbit-picker:has(.orbit-picker-search:focus) .orbit-picker-row[data-active=\"true\"] { background: var(--background-modifier-hover); }\n.orbit-picker-row:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-picker-row.is-checked { background: hsla(var(--interactive-accent-hsl), .08); }\n.orbit-picker-row[aria-disabled=\"true\"] { opacity: .5; cursor: not-allowed; }\n.orbit-picker-check { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 16px; height: 16px; border: 1px solid var(--background-modifier-border-hover); border-radius: 4px; color: var(--text-on-accent); }\n.orbit-picker-row.is-checked .orbit-picker-check { border-color: var(--interactive-accent); background: var(--interactive-accent); }\nbody .orbit-picker-check svg { width: 12px; height: 12px; }\n.orbit-picker-glyph { display: inline-flex; flex: 0 0 auto; color: var(--text-muted); }\nbody .orbit-picker-glyph svg { width: 14px; height: 14px; }\n.orbit-picker-current { color: var(--text-accent); }\n.orbit-picker-text { display: flex; flex: 1 1 auto; flex-direction: column; gap: 1px; min-width: 0; }\n.orbit-picker-title { overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-picker-meta { overflow: hidden; color: var(--text-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-picker-empty, .orbit-picker-more { margin: 0; padding: 16px 12px; color: var(--text-muted); font-size: 13px; text-align: center; }\n.orbit-picker-more { padding: 8px 12px; font-size: 12px; }\n.orbit-picker-count { color: var(--text-muted); font-size: 12px; }\n.orbit-picker-error:empty { display: none; }\n.orbit-picker-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 28px; }\n.orbit-ui-filter-chip.orbit-picker-chip { max-width: 100%; }\n.orbit-picker-empty-inline { margin: 0; color: var(--text-faint); font-size: 13px; }\n.orbit-picker-add { align-self: flex-start; }\n.orbit-picker-tokens, .orbit-picker-combo { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; width: 100%; min-height: 32px; padding: 2px 6px; border: 1px solid var(--background-modifier-border); border-radius: var(--orbit-ui-radius-s, 6px); background: var(--background-primary); cursor: text; }\nbody .orbit-picker-tokens:focus-within, body .orbit-picker-combo:focus-within { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .25); }\n.orbit-picker-tokens.is-disabled, .orbit-picker-combo.is-disabled { opacity: .6; cursor: default; }\n.orbit-picker-token-list { display: contents; }\n.orbit-picker-tokens input.orbit-picker-token-input, .orbit-picker-combo input.orbit-picker-combo-input { flex: 1 1 80px; min-width: 80px; height: 26px; margin: 0; padding: 0 4px; border: 0; background: transparent; box-shadow: none; font-size: 14px; }\n.orbit-picker-tokens input:focus, .orbit-picker-combo input:focus { box-shadow: none; }\n.orbit-picker-suggest { position: fixed; z-index: var(--layer-menu, 65); max-width: 360px; max-height: 260px; padding: 4px; overflow-y: auto; border: 1px solid var(--background-modifier-border); border-radius: var(--orbit-ui-radius-m, 10px); background: var(--background-primary); box-shadow: var(--shadow-s); }\n.orbit-picker-suggest-row { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 8px; border-radius: var(--orbit-ui-radius-s, 6px); font-size: 13px; cursor: pointer; }\n.orbit-picker-suggest-row.is-active, .orbit-picker-suggest-row:hover { background: var(--background-modifier-hover); }\n.orbit-picker-suggest-text { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-picker-frequency { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }\n.orbit-picker-frequency input.orbit-picker-frequency-count { width: 64px; }\nbody :is(.orbit-picker > .modal-content, .orbit-picker-list, .orbit-picker-row, .orbit-picker-check, .orbit-picker-glyph, .orbit-picker-text, .orbit-picker-chips,\n  .orbit-picker-tokens, .orbit-picker-combo, .orbit-picker-token-list, .orbit-picker-suggest-row, .orbit-picker-frequency)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/date-picker.css": (module, exports) => {
+module.exports = "body button.orbit-ui-date-field {\n  display: inline-flex; align-items: center; justify-content: flex-start; gap: 7px; width: 100%; height: 32px; min-width: 0; padding: 0 10px; margin: 0;\n  border: 1px solid var(--background-modifier-border); border-radius: var(--orbit-ui-radius-s); background: var(--background-modifier-form-field);\n  box-shadow: none; color: var(--text-normal); font: 400 13px / 1 var(--font-interface); text-align: start; cursor: pointer;\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-date-field:hover:not(:disabled) { border-color: var(--background-modifier-border-hover); }\nbody button.orbit-ui-date-field:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\nbody button.orbit-ui-date-field[aria-expanded=\"true\"] { border-color: hsla(var(--interactive-accent-hsl), .6); }\nbody button.orbit-ui-date-field:disabled { cursor: default; }\n.orbit-ui-date-field-icon { display: inline-flex; flex: 0 0 auto; color: var(--text-faint); }\nbody .orbit-ui-date-field-icon svg { width: 14px; height: 14px; }\n.orbit-ui-date-field-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }\n.orbit-ui-date-field[data-state=\"set\"] .orbit-ui-date-field-icon { color: var(--text-muted); }\n.orbit-ui-date-field[data-state=\"empty\"] .orbit-ui-date-field-text { color: var(--text-faint); }\nbody .orbit-ui-date-field[data-state=\"overdue\"], .orbit-ui-date-field[data-state=\"overdue\"] .orbit-ui-date-field-icon { color: var(--text-error); }\n.orbit-ui-date-field-name { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }\nbody button.orbit-ui-date-field.mod-quiet { width: auto; max-width: 100%; height: 28px; padding: 0 8px; border-color: transparent; background: transparent; font-weight: 500; }\nbody button.orbit-ui-date-field.mod-quiet:hover:not(:disabled), body button.orbit-ui-date-field.mod-quiet[aria-expanded=\"true\"] { background: var(--orbit-ui-hover); }\nbody button.orbit-ui-date-field.mod-quiet[data-state=\"overdue\"]:hover:not(:disabled) { background: rgba(var(--color-red-rgb), .08); }\n\n.orbit-ui-date-picker {\n  position: fixed; z-index: var(--layer-menu, 65); display: flex; flex-direction: column; width: 476px; max-width: calc(100vw - 16px);\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-m); background: var(--background-primary);\n  box-shadow: var(--shadow-l); color: var(--text-normal); font-size: 13px; overflow: hidden;\n  animation: orbit-ui-date-picker-in var(--orbit-ui-fast) ease-out;\n}\n@keyframes orbit-ui-date-picker-in { from { opacity: 0; transform: translateY(-4px); } }\n.orbit-ui-date-picker [hidden] { display: none !important; }\n.orbit-ui-date-picker-entry { display: flex; flex-direction: column; gap: 4px; padding: 8px; border-bottom: 1px solid var(--orbit-ui-border); }\nbody .orbit-ui-date-picker input.orbit-ui-date-picker-input {\n  width: 100%; height: 32px; padding: 0 calc(var(--orbit-ui-inset) - 1px); margin: 0; border-radius: var(--orbit-ui-radius-s); font-size: 13px;\n}\nbody .orbit-ui-date-picker input.orbit-ui-date-picker-input:focus { box-shadow: var(--orbit-ui-focus-ring); border-color: hsla(var(--interactive-accent-hsl), .6); }\n.orbit-ui-date-picker-preview { display: flex; align-items: baseline; gap: 8px; min-height: 18px; padding: 0 var(--orbit-ui-inset); color: var(--text-muted); font-size: 12px; line-height: 18px; }\n.orbit-ui-date-picker-preview-date { color: var(--text-normal); font-weight: 600; }\n.orbit-ui-date-picker-preview-hint { margin-inline-start: auto; color: var(--text-faint); }\n.orbit-ui-date-picker-preview[data-state=\"error\"] { color: var(--text-error); }\n.orbit-ui-date-picker-body { display: flex; min-height: 0; }\n.orbit-ui-date-picker-quick { display: flex; flex: 0 0 200px; flex-direction: column; gap: 1px; padding: 8px; border-inline-end: 1px solid var(--orbit-ui-border); }\n.orbit-ui-date-picker-divider { height: 1px; margin: 4px 2px; background: var(--orbit-ui-border); }\n.orbit-ui-date-picker-calendar { flex: 1 1 auto; min-width: 0; padding: 8px; }\n.orbit-ui-date-picker-month { display: flex; align-items: center; justify-content: space-between; gap: 4px; height: 28px; margin-bottom: 4px; }\n.orbit-ui-date-picker-month-title { color: var(--text-normal); font: 600 13px / 1 var(--font-interface); font-variant-numeric: tabular-nums; }\n.orbit-ui-date-picker-grid { display: flex; flex-direction: column; gap: 2px; }\n.orbit-ui-date-picker-row { display: flex; justify-content: space-between; gap: 2px; }\n.orbit-ui-date-picker-weekday { width: 32px; height: 22px; color: var(--text-faint); font-size: 11.5px; line-height: 22px; text-align: center; }\nbody button.orbit-ui-date-picker-day {\n  width: 32px; height: 30px; padding: 0; margin: 0; border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-normal); font: 400 13px / 1 var(--font-interface); font-variant-numeric: tabular-nums; cursor: pointer;\n}\nbody button.orbit-ui-date-picker-day:hover { background: var(--orbit-ui-hover); }\nbody button.orbit-ui-date-picker-day:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\nbody button.orbit-ui-date-picker-day.is-past { color: var(--text-muted); }\nbody button.orbit-ui-date-picker-day.is-outside { color: var(--text-faint); }\nbody button.orbit-ui-date-picker-day.is-today { box-shadow: inset 0 0 0 1.5px hsla(var(--interactive-accent-hsl), .75); color: var(--text-accent); font-weight: 600; }\nbody button.orbit-ui-date-picker-day.is-today:focus-visible { box-shadow: inset 0 0 0 1.5px hsla(var(--interactive-accent-hsl), .75), var(--orbit-ui-focus-ring); }\nbody button.orbit-ui-date-picker-day.is-candidate { background: hsla(var(--interactive-accent-hsl), .14); color: var(--text-accent); }\nbody button.orbit-ui-date-picker-day.is-selected { background: var(--interactive-accent); color: var(--text-on-accent); font-weight: 600; box-shadow: none; }\nbody button.orbit-ui-date-picker-day.is-selected:hover { background: var(--interactive-accent-hover); }\nbody button.orbit-ui-date-picker-day.is-selected:focus-visible { box-shadow: 0 0 0 2px var(--background-primary), 0 0 0 4px var(--orbit-ui-focus-color); }\nbody button.orbit-ui-date-picker-day:disabled { opacity: .3; cursor: default; }\n@media (max-width: 540px) {\n  .orbit-ui-date-picker { width: 300px; }\n  .orbit-ui-date-picker-body { flex-direction: column; }\n  .orbit-ui-date-picker-quick { flex: 0 0 auto; border-inline-end: 0; border-bottom: 1px solid var(--orbit-ui-border); }\n}\n@media (prefers-reduced-motion: reduce) {\n  .orbit-ui-date-picker { animation: none; }\n  body button.orbit-ui-date-field { transition: none; }\n}\nbody :is(button.orbit-ui-date-field, .orbit-ui-date-field-icon, .orbit-ui-date-picker, .orbit-ui-date-picker-entry, .orbit-ui-date-picker-preview, .orbit-ui-date-picker-body,\n  .orbit-ui-date-picker-quick, .orbit-ui-date-picker-month, .orbit-ui-date-picker-grid, .orbit-ui-date-picker-row)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/charts.css": (module, exports) => {
+module.exports = "body {\n  --orbit-ui-widget-min: 164px;\n  --orbit-ui-widget-row: 148px;\n  --orbit-ui-widget-gap: 12px;\n  --orbit-ui-widget-pad: 14px;\n  --orbit-ui-widget-tint: 4%;\n  --orbit-ui-widget-bg: color-mix(in srgb, var(--text-normal) var(--orbit-ui-widget-tint), transparent);\n  --orbit-ui-chart-surface: var(--background-primary);\n  --orbit-ui-data-1: #2a78d6; --orbit-ui-data-2: #eb6834; --orbit-ui-data-3: #1baf7a; --orbit-ui-data-4: #eda100;\n  --orbit-ui-data-5: #e87ba4; --orbit-ui-data-6: #008300; --orbit-ui-data-7: #6250d6; --orbit-ui-data-8: #e34948;\n  --orbit-ui-data-accent: var(--interactive-accent);\n  --orbit-ui-data-grid: color-mix(in srgb, var(--text-normal) 9%, transparent);\n  --orbit-ui-data-axis: color-mix(in srgb, var(--text-normal) 22%, transparent);\n  --orbit-ui-data-muted: color-mix(in srgb, var(--text-muted) 45%, transparent);\n  --orbit-ui-data-text: var(--text-muted);\n  --orbit-ui-caption: color-mix(in srgb, var(--text-muted) 62%, var(--text-faint));\n  --orbit-ui-data-link: var(--text-muted);\n  --orbit-ui-heat: var(--interactive-accent);\n  --orbit-ui-good: var(--color-green);\n  --orbit-ui-bad: var(--color-red);\n  --orbit-ui-good-text: color-mix(in srgb, var(--color-green) 60%, var(--text-normal));\n  --orbit-ui-bad-text: color-mix(in srgb, var(--color-red) 80%, var(--text-normal));\n  --orbit-ui-hue-s: 70%; --orbit-ui-hue-l: 42%;\n}\n.theme-dark {\n  --orbit-ui-widget-tint: 5.5%;\n  --orbit-ui-hue-s: 60%; --orbit-ui-hue-l: 52%;\n  --orbit-ui-data-1: #3987e5; --orbit-ui-data-2: #d95926; --orbit-ui-data-3: #199e70; --orbit-ui-data-4: #c98500;\n  --orbit-ui-data-5: #d55181; --orbit-ui-data-6: #008300; --orbit-ui-data-7: #9085e9; --orbit-ui-data-8: #e66767;\n  --orbit-ui-data-grid: color-mix(in srgb, var(--text-normal) 10%, transparent);\n  --orbit-ui-good-text: var(--color-green);\n  --orbit-ui-bad-text: color-mix(in srgb, var(--color-red) 85%, var(--text-normal));\n}\nbody, .orbit-ui-widget, .orbit-ui-chart {\n  --orbit-ui-heat-base: var(--orbit-ui-heat);\n  --orbit-ui-heat-none: color-mix(in srgb, var(--text-normal) 3.5%, transparent);\n  --orbit-ui-heat-0: color-mix(in srgb, var(--text-normal) 8%, transparent);\n  --orbit-ui-heat-1: color-mix(in srgb, var(--orbit-ui-heat-base) 30%, transparent);\n  --orbit-ui-heat-2: color-mix(in srgb, var(--orbit-ui-heat-base) 52%, transparent);\n  --orbit-ui-heat-3: color-mix(in srgb, var(--orbit-ui-heat-base) 76%, transparent);\n  --orbit-ui-heat-4: var(--orbit-ui-heat-base);\n}\n.theme-dark, .theme-dark .orbit-ui-widget, .theme-dark .orbit-ui-chart {\n  --orbit-ui-heat-0: color-mix(in srgb, var(--text-normal) 9%, transparent);\n  --orbit-ui-heat-1: color-mix(in srgb, var(--orbit-ui-heat-base) 32%, transparent);\n  --orbit-ui-heat-2: color-mix(in srgb, var(--orbit-ui-heat-base) 54%, transparent);\n  --orbit-ui-heat-3: color-mix(in srgb, var(--orbit-ui-heat-base) 78%, transparent);\n}\n@supports (color: oklch(from red l c h)) {\n  body { --orbit-ui-data-accent: oklch(from var(--interactive-accent) min(l, .66) c h); }\n  .theme-dark { --orbit-ui-data-accent: oklch(from var(--interactive-accent) max(l, .6) c h); }\n  body, .orbit-ui-widget, .orbit-ui-chart { --orbit-ui-heat-base: oklch(from var(--orbit-ui-heat) min(l, .68) c h); }\n  .theme-dark, .theme-dark .orbit-ui-widget, .theme-dark .orbit-ui-chart { --orbit-ui-heat-base: oklch(from var(--orbit-ui-heat) max(l, .62) c h); }\n}\n\n.orbit-ui-widget-grid, .orbit-ui-chart, .orbit-ui-segbar { --no-tooltip: true; }\n.orbit-ui-widget { --no-tooltip: false; }\n.orbit-ui-widget-grid {\n  --orbit-ui-widget-cols: 4;\n  position: relative; display: grid; grid-template-columns: repeat(var(--orbit-ui-widget-cols), minmax(0, 1fr));\n  grid-auto-rows: var(--orbit-ui-widget-row); grid-auto-flow: row dense; gap: var(--orbit-ui-widget-gap); min-width: 0;\n}\n.orbit-ui-widget {\n  --orbit-ui-chart-surface: color-mix(in srgb, var(--text-normal) var(--orbit-ui-widget-tint), var(--orbit-ui-widget-page, var(--background-primary)));\n  --orbit-ui-thead-bg: var(--orbit-ui-chart-surface);\n  position: relative; display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; min-width: 0; min-height: 0;\n  padding: var(--orbit-ui-widget-pad); border-radius: var(--orbit-ui-radius-xl); background: var(--orbit-ui-widget-bg);\n  color: var(--text-normal); font: 400 13px / 1.4 var(--font-interface); text-align: start;\n}\n.orbit-ui-widget[data-tone] {\n  --orbit-ui-widget-hue: var(--interactive-accent);\n  --orbit-ui-chart-surface: color-mix(in srgb, var(--orbit-ui-widget-hue) 9%, var(--orbit-ui-widget-page, var(--background-primary)));\n  background: color-mix(in srgb, var(--orbit-ui-widget-hue) 9%, transparent);\n}\n.theme-dark .orbit-ui-widget[data-tone] {\n  --orbit-ui-chart-surface: color-mix(in srgb, var(--orbit-ui-widget-hue) 13%, var(--orbit-ui-widget-page, var(--background-primary)));\n  background: color-mix(in srgb, var(--orbit-ui-widget-hue) 13%, transparent);\n}\n.orbit-ui-widget[data-tone=\"blue\"] { --orbit-ui-widget-hue: var(--color-blue); }\n.orbit-ui-widget[data-tone=\"cyan\"] { --orbit-ui-widget-hue: var(--color-cyan); }\n.orbit-ui-widget[data-tone=\"green\"] { --orbit-ui-widget-hue: var(--color-green); }\n.orbit-ui-widget[data-tone=\"yellow\"] { --orbit-ui-widget-hue: var(--color-yellow); }\n.orbit-ui-widget[data-tone=\"orange\"] { --orbit-ui-widget-hue: var(--color-orange); }\n.orbit-ui-widget[data-tone=\"red\"] { --orbit-ui-widget-hue: var(--color-red); }\n.orbit-ui-widget[data-tone=\"purple\"] { --orbit-ui-widget-hue: var(--color-purple); }\n.orbit-ui-widget[data-tone=\"pink\"] { --orbit-ui-widget-hue: var(--color-pink); }\n.orbit-ui-widget-head { display: flex; flex: none; align-items: center; gap: 6px; height: 20px; min-width: 0; color: var(--text-muted); }\n.orbit-ui-widget-head > .orbit-ui-spacer { flex: 1 1 0; min-width: 0; }\n.orbit-ui-widget-icon { display: inline-flex; flex: none; color: var(--text-muted); }\nbody .orbit-ui-widget-icon svg { width: 14px; height: 14px; }\nbody .orbit-ui-widget-title {\n  flex: 0 1 auto; min-width: 0; margin: 0; padding: 0; overflow: hidden; color: var(--text-muted);\n  font: 500 12.5px / 20px var(--font-interface); letter-spacing: 0; text-overflow: ellipsis; text-transform: none; white-space: nowrap;\n}\n.orbit-ui-widget-caption { flex: 0 100000 auto; min-width: 0; overflow: hidden; color: var(--orbit-ui-caption); font: 400 12px / 20px var(--font-interface); text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-widget-caption::before { content: \"\u00b7\"; margin-inline-end: 6px; }\n.orbit-ui-widget-actions { display: inline-flex; flex: none; align-items: center; gap: 2px; margin: -2px -5px -2px 0; opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-widget-actions:empty { display: none; }\n.orbit-ui-widget:is(:hover, :focus-within) .orbit-ui-widget-actions, .orbit-ui-widget-actions:has([aria-expanded=\"true\"]) { opacity: 1; }\n@media (hover: none) { .orbit-ui-widget-actions { opacity: 1; } }\n.orbit-ui-widget-body {\n  position: relative; display: flex; flex: 1 1 auto; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; margin: -3px; padding: 3px;\n  overflow: hidden auto; scrollbar-width: thin; container: orbit-ui-widget / inline-size;\n}\n.orbit-ui-widget-grid > .orbit-ui-widget > .orbit-ui-widget-body { container-type: size; }\n.orbit-ui-widget.is-empty > .orbit-ui-widget-body { display: none; }\n.orbit-ui-widget-empty { display: flex; flex: 1 1 auto; align-items: center; justify-content: center; min-height: 0; padding: 4px; color: var(--text-faint); font-size: 12.5px; line-height: 1.4; text-align: center; }\n.orbit-ui-widget-foot { display: flex; flex: none; align-items: center; gap: 8px; min-width: 0; color: var(--text-muted); font-size: 12px; line-height: 1.35; }\n.orbit-ui-widget-foot:empty { display: none; }\n.orbit-ui-widget-body > :is(.orbit-ui-data-table, .orbit-ui-rows) { margin-inline: -8px; }\n.orbit-ui-widget-body > :is(.orbit-ui-chart.mod-spark, .orbit-ui-meter, .orbit-ui-segbar):not(:first-child):is(:last-child, :has(+ .orbit-ui-legend:last-child)) { margin-top: auto; }\n.orbit-ui-widget .orbit-ui-widget-grip, .orbit-ui-widget .orbit-ui-widget-sizes, .orbit-ui-widget .orbit-ui-widget-remove { display: none; }\n.orbit-ui-widget-grid.is-editing > .orbit-ui-widget { outline: 1px dashed var(--orbit-ui-border-strong); outline-offset: -1px; cursor: grab; -webkit-user-select: none; user-select: none; }\n.orbit-ui-widget-grid.is-editing > .orbit-ui-widget > .orbit-ui-widget-body { pointer-events: none; }\n.orbit-ui-widget-grid.is-editing > .orbit-ui-widget .orbit-ui-widget-grip { display: inline-flex; margin-inline: -5px -2px; cursor: grab; touch-action: none; }\n.orbit-ui-widget-grid.is-editing > .orbit-ui-widget :is(.orbit-ui-widget-icon, .orbit-ui-widget-actions, .orbit-ui-widget-busy) { display: none; }\n.orbit-ui-widget-grid.is-editing > .orbit-ui-widget .orbit-ui-widget-sizes { display: inline-flex; margin: -2px -4px -2px 0; }\nbody .orbit-ui-segmented.orbit-ui-widget-sizes > button { width: auto; min-width: 24px; height: 20px; padding: 0 5px; color: var(--text-faint); }\nbody .orbit-ui-segmented.orbit-ui-widget-sizes > button:hover:not(:disabled) { color: var(--text-muted); }\nbody .orbit-ui-segmented.orbit-ui-widget-sizes > button[aria-checked=\"true\"] { color: var(--text-normal); }\n.orbit-ui-widget-grid.is-editing > .orbit-ui-widget > button.orbit-ui-widget-remove { display: inline-flex; }\nhtml body button.orbit-ui-icon-btn.orbit-ui-widget-remove {\n  position: absolute; z-index: 2; top: -7px; inset-inline-start: -7px; width: 22px; height: 22px; min-width: 22px; border-radius: 50%;\n  background: var(--orbit-ui-pop-bg); box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px var(--orbit-ui-border); color: var(--text-muted); cursor: pointer;\n}\nhtml body button.orbit-ui-icon-btn.orbit-ui-widget-remove:hover:not(:disabled) { background: var(--orbit-ui-pop-bg); color: var(--text-error); box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px rgba(var(--color-red-rgb), .45); }\nhtml body button.orbit-ui-icon-btn.orbit-ui-widget-remove svg { width: 12px; height: 12px; stroke-width: 2.5px; }\n.orbit-ui-widget-grid.is-dragging { cursor: grabbing; }\n.orbit-ui-widget-grid.is-editing > .orbit-ui-widget.is-lifted { z-index: 5; outline-color: transparent; background: var(--orbit-ui-chart-surface); box-shadow: var(--orbit-ui-shadow-pop); cursor: grabbing; }\n.orbit-ui-widget-slot {\n  position: absolute; z-index: 0; top: 0; left: 0; box-sizing: border-box; border: 1.5px dashed hsla(var(--interactive-accent-hsl), .5);\n  border-radius: var(--orbit-ui-radius-xl); background: hsla(var(--interactive-accent-hsl), .06); pointer-events: none;\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n\n.orbit-ui-stat { --orbit-ui-stat-size: 28px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }\n.orbit-ui-stat.mod-s { --orbit-ui-stat-size: 16px; gap: 3px; }\n.orbit-ui-stat.mod-s .orbit-ui-stat-label { font-size: 12px; font-weight: 400; }\n.orbit-ui-stat.mod-s .orbit-ui-stat-value { letter-spacing: -.01em; }\n.orbit-ui-stat.mod-s .orbit-ui-stat-unit { font-size: 12px; }\n.orbit-ui-stat.mod-l { --orbit-ui-stat-size: 40px; }\n.orbit-ui-stat.mod-hero { --orbit-ui-stat-size: 56px; gap: 8px; }\n@container orbit-ui-widget (min-width: 240px) or (min-height: 150px) { .orbit-ui-stat.mod-auto { --orbit-ui-stat-size: 40px; } }\n.orbit-ui-stat-label { min-width: 0; overflow: hidden; color: var(--text-muted); font: 500 12.5px / 1.3 var(--font-interface); text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-stat-figure { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }\n.orbit-ui-stat-number { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; white-space: nowrap; }\n.orbit-ui-stat-value { color: var(--text-normal); font: 600 var(--orbit-ui-stat-size) / 1 var(--font-interface); font-variant-numeric: proportional-nums; letter-spacing: -.025em; }\n.orbit-ui-stat-unit { color: var(--text-muted); font: 500 max(12px, calc(var(--orbit-ui-stat-size) * .42)) / 1 var(--font-interface); }\n.orbit-ui-stat-figure > .orbit-ui-delta { align-self: center; }\n.orbit-ui-stat-caption { min-width: 0; overflow: hidden; color: var(--orbit-ui-caption); font: 400 12px / 1.35 var(--font-interface); text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-delta {\n  display: inline-flex; flex: none; align-items: center; gap: 4px; height: 20px; padding: 0 7px 0 6px; border-radius: 999px;\n  background: var(--orbit-ui-well); color: var(--text-muted); font: 600 11.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums; white-space: nowrap;\n}\n.orbit-ui-delta:not([data-direction]) { padding-inline: 7px; }\n.orbit-ui-delta[data-trend=\"good\"] { background: color-mix(in srgb, var(--orbit-ui-good) 14%, transparent); color: var(--orbit-ui-good-text); }\n.orbit-ui-delta[data-trend=\"bad\"] { background: color-mix(in srgb, var(--orbit-ui-bad) 12%, transparent); color: var(--orbit-ui-bad-text); }\n.orbit-ui-delta-mark { flex: none; }\n\n.orbit-ui-barlist { --orbit-ui-bar: var(--orbit-ui-data-accent); display: flex; flex-direction: column; gap: 4px; min-width: 0; }\n.orbit-ui-barlist-row {\n  --orbit-ui-bar-wash: color-mix(in srgb, var(--orbit-ui-bar) 18%, transparent);\n  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; column-gap: 10px; min-width: 0; height: 24px;\n  color: var(--text-normal); font: 400 12.5px / 1 var(--font-interface);\n}\n.theme-dark .orbit-ui-barlist-row { --orbit-ui-bar-wash: color-mix(in srgb, var(--orbit-ui-bar) 28%, transparent); }\nbody button.orbit-ui-barlist-row { width: 100%; height: 24px; padding: 0; margin: 0; border: 0; border-radius: 4px; background: transparent; box-shadow: none; font: inherit; font-size: 12.5px; text-align: start; cursor: pointer; }\nbody button.orbit-ui-barlist-row:hover { background: transparent; }\nbody button.orbit-ui-barlist-row:hover .orbit-ui-barlist-bar { background: color-mix(in srgb, var(--orbit-ui-bar) 30%, transparent); }\nbody button.orbit-ui-barlist-row:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\n.orbit-ui-barlist-track { position: relative; display: flex; align-items: center; gap: 6px; height: 100%; min-width: 0; padding-inline: 8px; }\n.orbit-ui-barlist-bar { position: absolute; inset-block: 0; inset-inline-start: 0; border-radius: 0 4px 4px 0; background: var(--orbit-ui-bar-wash); transition: background-color var(--orbit-ui-feedback) ease; }\n.orbit-ui-barlist-icon { position: relative; display: inline-flex; flex: none; color: var(--text-muted); }\nbody .orbit-ui-barlist-icon svg { width: 14px; height: 14px; }\n.orbit-ui-barlist-label { position: relative; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-barlist-hint { color: var(--orbit-ui-caption); font-size: 12px; white-space: nowrap; }\n.orbit-ui-barlist-value { grid-column: 3; min-width: 2.4em; color: var(--text-normal); font-weight: 500; font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }\n@container orbit-ui-widget (max-width: 300px) { .orbit-ui-barlist-hint { display: none; } }\nbody button.orbit-ui-barlist-more {\n  align-self: flex-start; height: 24px; padding: 0 8px; margin: 2px 0 0; border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); font: 500 12px / 1 var(--font-interface); cursor: pointer;\n}\nbody button.orbit-ui-barlist-more:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-barlist-more:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\n\n.orbit-ui-segbar { display: flex; gap: 2px; min-width: 0; height: 8px; }\n.orbit-ui-segbar-part {\n  --orbit-ui-part: var(--orbit-ui-data-accent); position: relative; display: flex; flex: 0 1 0; align-items: center; min-width: 2px;\n  border-radius: 2px; background: var(--orbit-ui-part); outline: none; transition: opacity var(--orbit-ui-fast) ease;\n}\n.orbit-ui-segbar-part:first-child { border-start-start-radius: 4px; border-end-start-radius: 4px; }\n.orbit-ui-segbar-part:last-child { border-start-end-radius: 4px; border-end-end-radius: 4px; }\n.orbit-ui-segbar-part::before { content: \"\"; position: absolute; inset: -8px 0; }\n.orbit-ui-segbar:hover > .orbit-ui-segbar-part:not(:hover), .orbit-ui-segbar:has(> :focus-visible) > .orbit-ui-segbar-part:not(:focus-visible) { opacity: .45; }\n.orbit-ui-segbar-part:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 2px; }\n.orbit-ui-segbar.mod-tall { height: 28px; }\n.orbit-ui-segbar.mod-tall > .orbit-ui-segbar-part { border-radius: 4px; }\n.orbit-ui-segbar.mod-tall > .orbit-ui-segbar-part::before { inset: 0; }\n.orbit-ui-segbar-text { padding-inline: 7px; color: #fff; font: 600 11.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums; white-space: nowrap; }\n.orbit-ui-segbar-part.is-light > .orbit-ui-segbar-text { color: #0b0b0b; }\n.orbit-ui-segbar-text[hidden] { display: none; }\n\n.orbit-ui-meter { --orbit-ui-meter: var(--orbit-ui-data-accent); position: relative; height: 8px; min-width: 0; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--orbit-ui-meter) 18%, transparent); }\n.orbit-ui-meter-fill { display: block; height: 100%; border-radius: inherit; background: var(--orbit-ui-meter); }\n\n.orbit-ui-legend { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 2px 12px; min-width: 0; color: var(--text-muted); font: 400 12px / 20px var(--font-interface); }\n.orbit-ui-legend-item { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }\nbody button.orbit-ui-legend-item {\n  height: 20px; padding: 0 4px; margin: 0 -4px; border: 0; border-radius: 4px; background: transparent; box-shadow: none;\n  color: inherit; font: inherit; cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-legend-item:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-legend-item:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\nbody button.orbit-ui-legend-item[aria-pressed=\"false\"] { color: var(--text-faint); }\n.orbit-ui-legend-item[aria-pressed=\"false\"] > .orbit-ui-legend-key { opacity: .35; }\n.orbit-ui-legend-key { --orbit-ui-key: var(--orbit-ui-data-accent); flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--orbit-ui-key); }\n.orbit-ui-legend-key[data-shape=\"line\"] { width: 12px; height: 3px; border-radius: 2px; }\n.orbit-ui-legend-key[data-shape=\"dash\"] { width: 12px; height: 3px; border-radius: 0; background: linear-gradient(90deg, var(--orbit-ui-key) 0 4px, transparent 4px 8px, var(--orbit-ui-key) 8px); }\n.orbit-ui-legend-key[data-shape=\"dot\"] { border-radius: 50%; }\n.orbit-ui-legend-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-legend-icon svg { width: 14px; height: 14px; }\n.orbit-ui-legend-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-legend-value { color: var(--text-normal); font-weight: 500; font-variant-numeric: tabular-nums; }\n\n.orbit-ui-chart-tip {\n  position: fixed; z-index: var(--layer-tooltip, 70); top: 0; left: 0; display: flex; flex-direction: column; gap: 3px; box-sizing: border-box;\n  min-width: 112px; max-width: min(300px, calc(100vw - 16px)); padding: 8px 10px; border: 1px solid var(--orbit-ui-border); border-radius: 8px;\n  background: var(--orbit-ui-pop-bg); box-shadow: var(--orbit-ui-shadow-pop); color: var(--text-normal); font: 400 12px / 1.35 var(--font-interface); pointer-events: none;\n}\n.orbit-ui-chart-tip-title { margin-bottom: 3px; overflow: hidden; color: var(--text-normal); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-chart-tip-row { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; align-items: center; column-gap: 8px; min-height: 18px; }\n.orbit-ui-chart-tip-key { --orbit-ui-key: var(--text-muted); width: 10px; height: 3px; border-radius: 2px; background: var(--orbit-ui-key); }\n.orbit-ui-chart-tip-key[data-shape=\"square\"] { width: 8px; height: 8px; border-radius: 2px; }\n.orbit-ui-chart-tip-key[data-shape=\"dot\"] { width: 8px; height: 8px; border-radius: 50%; }\n.orbit-ui-chart-tip-key[data-shape=\"dash\"] { border-radius: 0; background: linear-gradient(90deg, var(--orbit-ui-key) 0 4px, transparent 4px 6px, var(--orbit-ui-key) 6px); }\n.orbit-ui-chart-tip-key.is-empty { visibility: hidden; }\n.orbit-ui-chart-tip-label { min-width: 0; overflow: hidden; color: var(--text-muted); text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-chart-tip-value { color: var(--text-normal); font-weight: 600; font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }\n.orbit-ui-chart-tip-row.is-total { margin-top: 2px; padding-top: 4px; border-top: var(--orbit-ui-hairline); }\n.orbit-ui-chart-tip:not(:has(.orbit-ui-chart-tip-key:not(.is-empty))) .orbit-ui-chart-tip-row { grid-template-columns: minmax(0, 1fr) auto; }\n.orbit-ui-chart-tip:not(:has(.orbit-ui-chart-tip-key:not(.is-empty))) .orbit-ui-chart-tip-key { display: none; }\n\n.orbit-ui-data-table { min-width: 0; }\n.orbit-ui-data-table.mod-static > .orbit-ui-thead { position: static; }\n.orbit-ui-data-table > .orbit-ui-row { font-size: 12.5px; }\n.orbit-ui-data-table .orbit-ui-cell.mod-num { color: var(--text-normal); font-size: 12.5px; }\n.orbit-ui-data-table .orbit-ui-cell.is-zero { color: var(--text-faint); }\n.orbit-ui-th-cell { display: flex; justify-content: flex-start; min-width: 0; }\n.orbit-ui-th-cell.mod-num { justify-content: flex-end; }\n.orbit-ui-th-cell:is([aria-sort=\"ascending\"], [aria-sort=\"descending\"]) > .orbit-ui-th { color: var(--text-normal); }\n.orbit-ui-th-cell:is([aria-sort=\"ascending\"], [aria-sort=\"descending\"]) > .orbit-ui-th::after {\n  content: \"\"; flex: none; box-sizing: border-box; width: 6px; height: 6px; margin: 0 2px;\n  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1.5px) rotate(45deg);\n}\n.orbit-ui-th-cell[aria-sort=\"ascending\"] > .orbit-ui-th::after { transform: translateY(1.5px) rotate(-135deg); }\n.orbit-ui-th-cell > .orbit-ui-th { justify-content: flex-start; max-width: calc(100% + 8px); }\n.orbit-ui-th-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }\n\n.orbit-ui-chart {\n  position: relative; display: flex; flex: 1 1 auto; flex-direction: column; gap: 8px; box-sizing: border-box; width: 100%; min-width: 0; min-height: 0;\n  color: var(--orbit-ui-data-text); font: 400 11px / 1 var(--font-interface); outline: none;\n}\n.orbit-ui-chart.has-height { flex: none; }\n.orbit-ui-chart:focus-visible { border-radius: var(--orbit-ui-radius-s); box-shadow: 0 0 0 2px var(--orbit-ui-focus-color); }\n.orbit-ui-chart-plot { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; }\n.orbit-ui-chart-svg { position: absolute; inset: 0; display: block; overflow: visible; }\n.orbit-ui-chart-svg.mod-static { position: static; }\n.orbit-ui-chart-rule { stroke: var(--orbit-ui-data-grid); stroke-width: 1px; shape-rendering: crispEdges; }\n.orbit-ui-chart-base { stroke: var(--orbit-ui-data-axis); stroke-width: 1px; shape-rendering: crispEdges; }\n.orbit-ui-chart-tick { fill: var(--orbit-ui-data-text); font-size: 11px; font-variant-numeric: tabular-nums; }\n.orbit-ui-chart-line { fill: none; stroke-width: 2px; stroke-linecap: round; stroke-linejoin: round; }\n.orbit-ui-chart-line.is-dashed { stroke-dasharray: 4 4; }\n.orbit-ui-chart-area { stroke: none; }\n.orbit-ui-chart-dot { stroke: var(--orbit-ui-chart-surface); stroke-width: 4px; paint-order: stroke; }\n.orbit-ui-chart-dot.mod-spark { r: 3.5px; }\n.orbit-ui-chart-end { fill: var(--orbit-ui-data-text); font-size: 11.5px; }\n.orbit-ui-chart-leader { fill: none; stroke: var(--orbit-ui-data-axis); stroke-width: 1px; }\n.orbit-ui-chart-selected { stroke: var(--orbit-ui-data-accent); stroke-width: 1px; shape-rendering: crispEdges; }\n.orbit-ui-chart-crosshair { stroke: var(--orbit-ui-data-axis); stroke-width: 1px; shape-rendering: crispEdges; }\n.orbit-ui-chart-band { fill: var(--orbit-ui-hover); }\n.orbit-ui-chart-band.is-selected { visibility: visible; fill: var(--orbit-ui-accent-soft); }\n.orbit-ui-chart-hit { fill: transparent; pointer-events: all; }\n:is(.orbit-ui-chart-crosshair, .orbit-ui-chart-dot.is-hover, .orbit-ui-chart-band, .orbit-ui-heat-ring, .orbit-ui-punch-ring):not(.is-shown, .is-selected) { visibility: hidden; }\n.orbit-ui-chart-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-faint); font-size: 12.5px; }\n.orbit-ui-chart > .orbit-ui-legend { margin-top: -2px; }\n.orbit-ui-heat-cell { fill: var(--orbit-ui-heat-0); }\n.orbit-ui-heat-cell[data-level=\"none\"] { fill: var(--orbit-ui-heat-none); }\n.orbit-ui-heat-cell[data-level=\"1\"] { fill: var(--orbit-ui-heat-1); }\n.orbit-ui-heat-cell[data-level=\"2\"] { fill: var(--orbit-ui-heat-2); }\n.orbit-ui-heat-cell[data-level=\"3\"] { fill: var(--orbit-ui-heat-3); }\n.orbit-ui-heat-cell[data-level=\"4\"] { fill: var(--orbit-ui-heat-4); }\n.orbit-ui-heat-ring { fill: none; stroke: var(--text-normal); stroke-opacity: .6; stroke-width: 1.5px; }\n.orbit-ui-heat-ring.is-selected { stroke: var(--orbit-ui-data-accent); stroke-opacity: 1; stroke-width: 2px; }\n.orbit-ui-chart-tick.mod-heat { font-size: 10.5px; }\n.orbit-ui-chart.mod-heatmap > .orbit-ui-chart-plot { display: flex; flex-direction: column; justify-content: safe center; }\n.orbit-ui-heat-foot { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 3px; max-width: 100%; margin-top: 6px; color: var(--text-faint); font: 400 11px / 1 var(--font-interface); }\n.orbit-ui-heat-word { padding-inline: 4px; }\n.orbit-ui-heat-swatch { width: var(--orbit-ui-heat-cell, 10px); height: var(--orbit-ui-heat-cell, 10px); border-radius: 2px; background: var(--orbit-ui-heat-0); }\n.orbit-ui-heat-swatch[data-level=\"1\"] { background: var(--orbit-ui-heat-1); }\n.orbit-ui-heat-swatch[data-level=\"2\"] { background: var(--orbit-ui-heat-2); }\n.orbit-ui-heat-swatch[data-level=\"3\"] { background: var(--orbit-ui-heat-3); }\n.orbit-ui-heat-swatch[data-level=\"4\"] { background: var(--orbit-ui-heat-4); }\n.orbit-ui-punch-dots { --orbit-ui-punch: var(--orbit-ui-data-accent); }\n.orbit-ui-punch-dot { fill: var(--orbit-ui-punch); }\n.orbit-ui-punch-dot.is-empty { fill: var(--orbit-ui-data-axis); }\n.orbit-ui-punch-ring { fill: none; stroke: var(--text-normal); stroke-opacity: .55; stroke-width: 1.5px; }\n.orbit-ui-net-link { fill: none; stroke: var(--orbit-ui-data-link); stroke-linecap: round; opacity: var(--orbit-ui-net-alpha, .3); transition: opacity var(--orbit-ui-fast) ease, stroke var(--orbit-ui-fast) ease; }\n.orbit-ui-chart-svg.is-picked .orbit-ui-net-link.is-picked-on { stroke: var(--orbit-ui-net-pick); opacity: .75; }\n.orbit-ui-chart-svg.is-focus .orbit-ui-net-link { opacity: .07; }\n.orbit-ui-chart-svg.is-focus .orbit-ui-net-link.is-focus-on { stroke: var(--orbit-ui-net-focus); opacity: .85; }\n.orbit-ui-net-hit { fill: none; stroke: transparent; stroke-width: 12px; pointer-events: stroke; }\n.orbit-ui-net-node { cursor: pointer; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-net-dot { stroke: var(--orbit-ui-chart-surface); stroke-width: 4px; paint-order: stroke; }\n.orbit-ui-net-target { fill: transparent; }\n.orbit-ui-net-label { fill: var(--text-normal); font-size: 11.5px; font-weight: 500; }\n.orbit-ui-net-selected { fill: none; stroke: var(--orbit-ui-data-accent); stroke-width: 2px; }\n.orbit-ui-chart-svg.is-focus .orbit-ui-net-node:not(.is-focus-near), .orbit-ui-net-icons.is-focus > .orbit-ui-net-icon:not(.is-focus-near) { opacity: .3; }\n.orbit-ui-net-icons { position: absolute; inset: 0; pointer-events: none; }\n.orbit-ui-net-icon { position: absolute; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 50%; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-net-icon > * { flex: none; max-width: 100%; max-height: 100%; }\n.orbit-ui-cloud { --orbit-ui-cloud: var(--orbit-ui-data-accent); position: absolute; inset: 0; }\n.orbit-ui-cloud-word {\n  position: absolute; display: flex; align-items: center; justify-content: center; box-sizing: border-box; border-radius: 4px;\n  font-family: var(--font-interface); line-height: 1; letter-spacing: -.01em; white-space: nowrap; transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-cloud-word { padding: 0; margin: 0; border: 0; background: transparent; box-shadow: none; cursor: pointer; }\n.orbit-ui-cloud-word.is-tier-1 { color: var(--orbit-ui-cloud); }\n@supports (color: oklch(from red l c h)) {\n  .orbit-ui-cloud-word.is-tier-1 { color: oklch(from var(--orbit-ui-cloud) min(l, .6) c h); }\n  .theme-dark .orbit-ui-cloud-word.is-tier-1 { color: oklch(from var(--orbit-ui-cloud) max(l, .72) c h); }\n}\n.orbit-ui-cloud-word.is-tier-2 { color: color-mix(in oklab, var(--orbit-ui-cloud) 60%, var(--text-normal)); }\n.orbit-ui-cloud-word.is-tier-3 { color: color-mix(in oklab, var(--orbit-ui-cloud) 32%, var(--text-muted)); }\nbody .orbit-ui-cloud-word:hover { background: var(--orbit-ui-hover); }\nbody button.orbit-ui-cloud-word:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n\n@media (prefers-reduced-motion: reduce) {\n  .orbit-ui-widget-actions, .orbit-ui-widget-slot, .orbit-ui-barlist-bar, .orbit-ui-segbar-part, body button.orbit-ui-legend-item,\n  .orbit-ui-net-link, .orbit-ui-net-node, .orbit-ui-net-icon, .orbit-ui-cloud-word { transition: none; }\n}\nbody :is(.orbit-ui-widget-grid, .orbit-ui-widget, .orbit-ui-widget-head, .orbit-ui-widget-icon, .orbit-ui-widget-caption, .orbit-ui-widget-actions,\n  .orbit-ui-widget-body, .orbit-ui-widget-empty, .orbit-ui-widget-foot, .orbit-ui-widget-grid.is-editing > .orbit-ui-widget .orbit-ui-widget-grip,\n  .orbit-ui-widget-grid.is-editing > .orbit-ui-widget .orbit-ui-widget-sizes, .orbit-ui-widget-grid.is-editing > .orbit-ui-widget > button.orbit-ui-widget-remove,\n  .orbit-ui-stat, .orbit-ui-stat-label, .orbit-ui-stat-figure, .orbit-ui-stat-number, .orbit-ui-stat-unit, .orbit-ui-stat-caption, .orbit-ui-delta,\n  .orbit-ui-barlist, .orbit-ui-barlist-row, .orbit-ui-barlist-track, .orbit-ui-barlist-icon, .orbit-ui-segbar, .orbit-ui-segbar-part, .orbit-ui-meter,\n  .orbit-ui-meter-fill, .orbit-ui-legend, .orbit-ui-legend-item, .orbit-ui-legend-icon, .orbit-ui-chart-tip, .orbit-ui-chart-tip-row, .orbit-ui-th-cell,\n  .orbit-ui-chart, .orbit-ui-chart-svg, .orbit-ui-chart-empty, .orbit-ui-chart.mod-heatmap > .orbit-ui-chart-plot, .orbit-ui-heat-foot, .orbit-ui-net-icon,\n  .orbit-ui-cloud-word)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/structures.css": (module, exports) => {
+module.exports = ".orbit-ui-card-lead { display: inline-flex; flex: none; align-items: center; min-height: 20px; }\n.orbit-ui-card.mod-compact { padding: calc(var(--orbit-ui-space-4) - 1px); }\n.orbit-ui-card.mod-compact > .orbit-ui-card-header { gap: var(--orbit-ui-space-4); }\n.orbit-ui-card.mod-compact .orbit-ui-card-title { font-size: var(--orbit-ui-text-m); }\n.orbit-ui-card.mod-compact > .orbit-ui-card-body { margin-top: var(--orbit-ui-space-2); }\n.orbit-ui-card.is-toned[data-tone=\"accent\"] { --orbit-ui-card-bar: var(--interactive-accent); }\n.orbit-ui-card.is-toned[data-tone=\"gray\"] { --orbit-ui-card-bar: var(--text-faint); }\n.orbit-ui-card.is-toned[data-tone=\"blue\"] { --orbit-ui-card-bar: rgb(var(--color-blue-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"cyan\"] { --orbit-ui-card-bar: rgb(var(--color-cyan-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"green\"] { --orbit-ui-card-bar: rgb(var(--color-green-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"yellow\"] { --orbit-ui-card-bar: rgb(var(--color-yellow-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"orange\"] { --orbit-ui-card-bar: rgb(var(--color-orange-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"red\"] { --orbit-ui-card-bar: rgb(var(--color-red-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"purple\"] { --orbit-ui-card-bar: rgb(var(--color-purple-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"pink\"] { --orbit-ui-card-bar: rgb(var(--color-pink-rgb)); }\n.orbit-ui-card.is-toned[data-tone]::before {\n  content: \"\"; position: absolute; inset-block: var(--orbit-ui-space-5); inset-inline-start: -1px; width: 3px;\n  border-radius: 0 3px 3px 0; background-color: var(--orbit-ui-card-bar);\n}\n.orbit-ui-card.is-action { cursor: pointer; }\n.orbit-ui-card.is-action:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\n\n.modal.orbit-ui-modal .orbit-ui-dialog-title {\n  margin: 0; color: var(--text-normal); font: var(--orbit-ui-weight-title) var(--orbit-ui-text-2xl) / 1.3 var(--font-interface);\n  letter-spacing: -.01em; overflow-wrap: anywhere;\n}\n.modal.orbit-ui-modal.mod-narrow .orbit-ui-dialog-title { font-size: var(--orbit-ui-text-xl); }\n.modal.orbit-ui-modal .orbit-ui-dialog-lead { margin: 0; color: var(--text-muted); font-size: var(--orbit-ui-text-m); line-height: 1.5; }\n.orbit-ui-dialog-body { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-dialog-status { margin-top: var(--orbit-ui-space-7); }\n.orbit-ui-dialog-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-4); min-width: 0; }\n\n.orbit-ui-props > [hidden] { display: none; }\n.orbit-ui-field > .orbit-ui-field-help.is-error { color: var(--text-error); }\n.orbit-ui-field [aria-invalid=\"true\"]:not(:focus) { border-color: rgba(var(--color-red-rgb), .6); }\n.orbit-ui-form-grid.mod-columns { grid-template-columns: repeat(var(--orbit-ui-form-columns), minmax(0, 1fr)); }\n\n.orbit-ui-section-note {\n  min-width: 0; overflow: hidden; color: var(--text-muted); font: 400 var(--orbit-ui-meta-size) / 1.3 var(--font-interface);\n  text-overflow: ellipsis; white-space: nowrap;\n}\n.orbit-ui-section-body { min-width: 0; }\ndetails.orbit-ui-section.is-unfolding[open] > .orbit-ui-section-body { animation: orbit-ui-unfold var(--orbit-ui-fast) var(--orbit-ui-ease); }\n@keyframes orbit-ui-unfold { from { opacity: 0; transform: translateY(-4px); } }\n\n.orbit-ui-meta > .has-sep::after { content: \"\\2060\u00b7\"; margin-inline-start: var(--orbit-ui-space-4); color: var(--text-faint); font-style: normal; font-weight: 400; }\n.orbit-ui-meta > .has-sep.is-box { position: relative; margin-inline-end: calc(var(--orbit-ui-space-4) + var(--orbit-ui-meta-size) * .3); }\n.orbit-ui-meta > .has-sep.is-box::after {\n  position: absolute; top: 50%; inset-inline-start: 100%; transform: translateY(-50%);\n  font: 400 var(--orbit-ui-meta-size) / 1 var(--font-interface); letter-spacing: normal;\n}\n\n.orbit-ui-clamped { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }\n.orbit-ui-clamped > .orbit-ui-clamp { align-self: stretch; min-width: 0; }\n.orbit-ui-clamp.mod-lines { --orbit-ui-clamp-height: calc(var(--orbit-ui-clamp-lines) * 1lh); }\n.orbit-ui-clamp-ruler {\n  position: absolute; top: 0; inset-inline-start: 0; width: 0; height: var(--orbit-ui-clamp-height, 13.5em);\n  visibility: hidden; pointer-events: none;\n}\n\n.orbit-ui-list-wrap { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-list-wrap > .orbit-ui-list-empty { padding-inline: 0; }\n.orbit-ui-list-error { margin: var(--orbit-ui-space-2) 0 0; color: var(--text-error); font-size: var(--orbit-ui-text-s); line-height: 1.4; }\n.orbit-ui-list-trail { display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-1); }\n.orbit-ui-list .orbit-ui-list-grip:not(.is-placeholder) { touch-action: none; }\n.orbit-ui-list.is-sorting { cursor: grabbing; -webkit-user-select: none; user-select: none; }\n.orbit-ui-list > .orbit-ui-list-row.is-lifted {\n  position: relative; z-index: var(--orbit-ui-z-float); background-color: var(--orbit-ui-surface); box-shadow: var(--orbit-ui-elevation-2);\n  cursor: grabbing; will-change: transform;\n}\n.orbit-ui-list > .orbit-ui-drop-line { top: 0; will-change: transform; }\n.orbit-ui-list > .orbit-ui-drop-line[hidden] { display: none; }\n\n.orbit-ui-pane-bar { display: flex; flex: none; align-items: center; gap: var(--orbit-ui-space-2); min-width: 0; }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header {\n  flex: 1 1 auto; justify-content: flex-start; width: auto; height: auto; min-width: 0; margin: 0;\n  padding: var(--orbit-ui-space-2) var(--orbit-ui-space-4) var(--orbit-ui-space-2) 0; border: 0; border-radius: var(--orbit-ui-radius-s);\n  background-color: transparent; box-shadow: none; color: var(--text-muted); font: 600 var(--orbit-ui-text-s) / 1.3 var(--font-interface);\n  letter-spacing: .02em; text-align: start; cursor: pointer; transition: color var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header:hover { background-color: transparent; color: var(--text-normal); }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; box-shadow: none; }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header[aria-disabled=\"true\"] { cursor: default; opacity: .55; }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header[aria-disabled=\"true\"]:hover { color: var(--text-muted); }\n.orbit-ui-pane-header > .orbit-ui-pane-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-pane-actions { display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-1); }\n.orbit-ui-pane-actions:empty { display: none; }\n.orbit-ui-panes > .orbit-ui-pane-divider:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; }\n\n.orbit-ui-split { display: flex; min-width: 0; min-height: 0; height: 100%; }\n.orbit-ui-split-list { flex: none; width: var(--orbit-ui-split-width, 320px); min-width: 0; min-height: 0; overflow: auto; }\n.orbit-ui-split-detail { flex: 1 1 0; min-width: 0; min-height: 0; overflow: auto; }\n.orbit-ui-split-divider {\n  position: relative; z-index: var(--orbit-ui-z-sticky); flex: none; width: 9px; margin-inline: -4px; cursor: col-resize; touch-action: none;\n}\n.orbit-ui-split-divider::after {\n  content: \"\"; position: absolute; inset-block: 0; inset-inline-start: 4px; width: 1px; background-color: var(--orbit-ui-border);\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-split-divider:hover::after, .orbit-ui-split-divider.is-dragging::after { background-color: var(--interactive-accent); }\n.orbit-ui-split-divider:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; }\n.orbit-ui-split.is-resizing { cursor: col-resize; -webkit-user-select: none; user-select: none; }\n.orbit-ui-split.is-resizing > :is(.orbit-ui-split-list, .orbit-ui-split-detail) { pointer-events: none; }\n.orbit-ui-split:not([data-mode=\"split\"]) > .orbit-ui-split-divider { display: none; }\n.orbit-ui-split[data-mode=\"list\"] > .orbit-ui-split-detail, .orbit-ui-split[data-mode=\"detail\"] > .orbit-ui-split-list { display: none; }\n.orbit-ui-split:is([data-mode=\"list\"], [data-mode=\"detail\"]) > :is(.orbit-ui-split-list, .orbit-ui-split-detail) { flex: 1 1 0; width: auto; }\n.orbit-ui-split.is-switching:is([data-mode=\"list\"], [data-mode=\"detail\"]) > :is(.orbit-ui-split-list, .orbit-ui-split-detail) {\n  animation: orbit-ui-crossfade var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n@keyframes orbit-ui-crossfade { from { opacity: 0; } }\n\n:is(.orbit-ui-card-lead, .orbit-ui-dialog-body, .orbit-ui-dialog-actions, .orbit-ui-clamped, .orbit-ui-list-wrap, .orbit-ui-list-trail,\n  .orbit-ui-pane-bar, .orbit-ui-pane-actions, .orbit-ui-split)[hidden] { display: none; }\n\n@media (prefers-reduced-motion: reduce) {\n  details.orbit-ui-section.is-unfolding[open] > .orbit-ui-section-body,\n  .orbit-ui-split.is-switching:is([data-mode=\"list\"], [data-mode=\"detail\"]) > :is(.orbit-ui-split-list, .orbit-ui-split-detail) { animation: none; }\n  body .orbit-ui-pane-bar > button.orbit-ui-pane-header, .orbit-ui-split-divider::after { transition: none; }\n}\n";
+},
+"orbit-core/styles/collab-people.css": (module, exports) => {
+module.exports = ".orbit-person {\n  --orbit-person-hue: 215;\n  display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;\n  width: 26px; height: 26px; min-width: 26px; padding: 0; border-radius: 50%;\n  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 30%);\n  background: hsl(var(--orbit-person-hue) 55% 90%); color: hsl(var(--orbit-person-hue) 65% 24%);\n  box-shadow: none; font: 600 10px / 1 var(--font-interface); letter-spacing: .02em;\n  vertical-align: middle; user-select: none; text-decoration: none;\n}\n.theme-dark .orbit-person { background: hsl(var(--orbit-person-hue) 28% 26%); color: hsl(var(--orbit-person-hue) 65% 86%); }\nbutton.orbit-person { cursor: pointer; }\nbody button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px var(--background-modifier-border-hover); }\n.orbit-person:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 3px; }\n.orbit-person.is-selected { outline: 2px solid var(--interactive-accent); outline-offset: 3px; }\n.orbit-author-control { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline: 4px; }\n.orbit-author-chip { position: relative; display: inline-flex; align-items: center; }\n.orbit-author-remove {\n  position: absolute; top: -5px; right: -5px; display: inline-flex; align-items: center; justify-content: center;\n  width: 14px; height: 14px; min-width: 0; padding: 0; border-radius: 50%; border: 1px solid var(--background-modifier-border);\n  background: var(--background-primary); color: var(--text-muted); box-shadow: none; font: 600 10px / 1 var(--font-interface);\n  cursor: pointer; opacity: 0; transition: opacity var(--orbit-ui-fast) ease;\n}\n.orbit-author-chip:hover .orbit-author-remove, .orbit-author-remove:focus-visible { opacity: 1; }\n.orbit-author-remove:hover { color: var(--text-error); border-color: var(--text-error); }\n.is-mobile .orbit-author-remove, .orbit-author-remove:focus { opacity: 1; }\n@media (hover: none) { .orbit-author-remove { opacity: 1; } }\n@media (prefers-reduced-motion: reduce) { .orbit-author-remove { transition: none; } }\n.orbit-author-control[hidden] { display: none !important; }\n.orbit-property-person .metadata-property-value > :not(.orbit-author-control) { display: none !important; }\n.orbit-property-person .metadata-property-value { min-height: 30px; }\n.orbit-mention .orbit-person-mention,\n.cm-content .orbit-mention-live {\n  display: inline; width: auto; height: auto; min-width: 0; padding: 0 6px;\n  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 35%);\n  border-radius: 999px; vertical-align: baseline; line-height: inherit;\n  background: hsl(var(--orbit-person-hue) 60% 92%);\n  color: hsl(var(--orbit-person-hue) 65% 26%);\n  font: inherit; font-weight: 500; letter-spacing: normal;\n  white-space: normal; overflow-wrap: anywhere; box-decoration-break: clone; -webkit-box-decoration-break: clone;\n}\n.theme-dark .orbit-mention .orbit-person-mention,\n.theme-dark .cm-content .orbit-mention-live {\n  background: hsl(var(--orbit-person-hue) 30% 26%);\n  color: hsl(var(--orbit-person-hue) 70% 84%);\n}\n.orbit-mention .orbit-person-mention { user-select: text; }\n.cm-content .orbit-mention-pill { cursor: pointer; user-select: none; }\n.orbit-mention .orbit-person-mention:hover,\n.cm-content .orbit-mention-pill:hover { border-color: hsl(var(--orbit-person-hue) 55% 50% / 70%); filter: none; box-shadow: none; }\n.orbit-person-cjk { font-size: 12px; letter-spacing: 0; }\n.orbit-person:where(.orbit-person-large) { width: 40px; height: 40px; min-width: 40px; font-size: 15px; }\nbody .orbit-member-option { display: flex; align-items: center; gap: 10px; padding: 8px; }\n.orbit-member-option small { color: var(--text-muted); }\n\nbody .orbit-mention .orbit-person-mention.orbit-mention-all,\nbody .cm-content .orbit-mention-live.orbit-mention-all,\nbody .orbit-person.orbit-mention-all-avatar {\n  border-color: hsla(var(--interactive-accent-hsl), .45);\n  background: hsla(var(--interactive-accent-hsl), .15);\n  color: var(--text-accent);\n}\nbody .orbit-mention .orbit-person-mention.orbit-mention-all:hover,\nbody .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var(--interactive-accent); }\nbody .orbit-mention-all-avatar svg { width: 14px; height: 14px; }\nbody .orbit-ui-entry-lead > .orbit-person { width: var(--orbit-ui-avatar-l, 24px); height: var(--orbit-ui-avatar-l, 24px); min-width: var(--orbit-ui-avatar-l, 24px); font-size: calc(var(--orbit-ui-avatar-l, 24px) * .4); }\nbody .orbit-ui-entry-lead > .orbit-person.orbit-person-cjk { font-size: calc(var(--orbit-ui-avatar-l, 24px) * .44); }\nbody .orbit-ui-composer-lead > .orbit-person { width: var(--orbit-ui-avatar-m, 20px); height: var(--orbit-ui-avatar-m, 20px); min-width: var(--orbit-ui-avatar-m, 20px); font-size: calc(var(--orbit-ui-avatar-m, 20px) * .4); }\nbody .orbit-ui-composer-lead > .orbit-person.orbit-person-cjk { font-size: calc(var(--orbit-ui-avatar-m, 20px) * .475); }\nbody :is(.orbit-person, .orbit-author-chip, .orbit-author-remove, .orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live, .orbit-member-option)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/controls.css": (module, exports) => {
+module.exports = "body :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon) { --orbit-ui-tone: var(--mono-rgb-100, 120, 120, 120); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"blue\"] { --orbit-ui-tone: var(--color-blue-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"cyan\"] { --orbit-ui-tone: var(--color-cyan-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"green\"] { --orbit-ui-tone: var(--color-green-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"yellow\"] { --orbit-ui-tone: var(--color-yellow-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"orange\"] { --orbit-ui-tone: var(--color-orange-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"red\"] { --orbit-ui-tone: var(--color-red-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"purple\"] { --orbit-ui-tone: var(--color-purple-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"pink\"] { --orbit-ui-tone: var(--color-pink-rgb); }\n\nbody .orbit-ui-chip {\n  --orbit-ui-chip-ink: color-mix(in srgb, rgb(var(--orbit-ui-tone)) 55%, var(--text-normal));\n  --orbit-ui-chip-edge: rgba(var(--orbit-ui-tone), .35);\n  display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-2); box-sizing: border-box;\n  min-width: 0; max-width: 100%; height: 20px; padding: 0 var(--orbit-ui-space-4); border-radius: var(--orbit-ui-radius-pill);\n  background: rgba(var(--orbit-ui-tone), .12); color: var(--orbit-ui-chip-ink);\n  font: var(--orbit-ui-weight-strong) var(--orbit-ui-text-xs) / 1 var(--font-interface); white-space: nowrap; vertical-align: middle;\n}\nbody .orbit-ui-chip:is([data-tone=\"gray\"], :not([data-tone])) { background: var(--orbit-ui-hover); color: var(--text-muted); }\nbody .orbit-ui-chip[data-tone=\"accent\"] {\n  --orbit-ui-chip-ink: var(--text-accent); --orbit-ui-chip-edge: hsla(var(--interactive-accent-hsl), .35);\n  background: hsla(var(--interactive-accent-hsl), .14); color: var(--orbit-ui-chip-ink);\n}\nbody .orbit-ui-chip[data-tone=\"hex\"] { --orbit-ui-chip-edge: color-mix(in srgb, var(--orbit-ui-chip-ink) 22%, transparent); box-shadow: inset 0 0 0 1px var(--orbit-ui-chip-edge); }\nbody .orbit-ui-chip.mod-outline[data-tone] { background: transparent; box-shadow: inset 0 0 0 1px var(--orbit-ui-chip-edge); }\nbody .orbit-ui-chip.mod-small { height: 18px; padding: 0 var(--orbit-ui-space-3); font-size: 11px; font-weight: var(--orbit-ui-weight-medium); }\nbody .orbit-ui-chip-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-chip .orbit-ui-chip-icon > svg { width: var(--orbit-ui-icon-xs); height: var(--orbit-ui-icon-xs); }\nbody .orbit-ui-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }\n@supports (color: oklch(from red l c h)) {\n  body .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) min(l, .47) c h); }\n  body.theme-dark .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) max(l, .78) c h); }\n  body .orbit-ui-chip[data-tone=\"accent\"] { --orbit-ui-chip-ink: oklch(from hsl(var(--interactive-accent-hsl)) min(l, .47) c h); }\n  body.theme-dark .orbit-ui-chip[data-tone=\"accent\"] { --orbit-ui-chip-ink: oklch(from hsl(var(--interactive-accent-hsl)) max(l, .78) c h); }\n}\n\nbody .orbit-ui-dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: rgb(var(--orbit-ui-tone)); }\nbody .orbit-ui-dot:is([data-tone=\"accent\"], :not([data-tone])) { background: var(--interactive-accent); }\nbody .orbit-ui-dot[data-tone=\"gray\"] { background: var(--text-faint); }\n\nbody .orbit-ui-kind {\n  display: inline-flex; flex: none; align-items: center; justify-content: center;\n  width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); color: rgb(var(--orbit-ui-tone));\n}\nbody .orbit-ui-kind > svg { width: 15px; height: 15px; }\nbody .orbit-ui-kind[data-tone=\"gray\"] { color: var(--text-muted); }\nbody .orbit-ui-kind[data-tone=\"accent\"] { color: var(--interactive-accent); }\nbody .orbit-ui-kind[data-tone=\"red\"] { color: var(--text-error); }\nbody .orbit-ui-rows.mod-compact .orbit-ui-kind { width: var(--orbit-ui-icon-s); height: var(--orbit-ui-icon-s); }\nbody .orbit-ui-rows.mod-compact .orbit-ui-kind > svg { width: 13px; height: 13px; }\n\nbody button.orbit-ui-btn.orbit-ui-menu-button { justify-content: flex-start; max-width: 100%; }\nbody button.orbit-ui-btn.orbit-ui-menu-button.is-placeholder > .orbit-ui-btn-label { color: var(--text-faint); }\nhtml body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button { color: var(--text-normal); font-weight: var(--orbit-ui-weight-medium); }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button > svg.orbit-ui-btn-trail { opacity: 0; transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease), opacity var(--orbit-ui-feedback) ease; }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button:is(:hover, :focus-visible, [aria-expanded=\"true\"]):not(:disabled) > svg.orbit-ui-btn-trail { opacity: 1; }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button:disabled { opacity: 1; color: var(--text-normal); cursor: default; }\nbody .orbit-ui-menu-button-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; color: var(--text-muted); }\nbody .orbit-ui-menu-button-icon > svg { width: var(--orbit-ui-icon-s); height: var(--orbit-ui-icon-s); }\nbody :is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon)[data-tone]:not([data-tone=\"gray\"]) { color: rgb(var(--orbit-ui-tone)); }\nbody :is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon)[data-tone=\"accent\"] { color: var(--interactive-accent); }\n\nbody .orbit-ui-menu { --no-tooltip: true; gap: var(--orbit-ui-space-1); min-width: max(180px, var(--orbit-ui-menu-anchor-width, 0px)); }\nbody input.orbit-ui-menu-search {\n  box-sizing: border-box; width: 100%; height: var(--orbit-ui-control); margin: 0 0 var(--orbit-ui-space-1); padding: 0 var(--orbit-ui-space-4);\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-raised); box-shadow: none;\n  color: var(--text-normal); font: 400 var(--orbit-ui-text-m) / 1 var(--font-interface);\n  transition: border-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody input.orbit-ui-menu-search::placeholder { color: var(--text-faint); }\nbody input.orbit-ui-menu-search::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }\nbody input.orbit-ui-menu-search:focus-visible { border-color: var(--orbit-ui-focus-color); outline: none; box-shadow: var(--orbit-ui-focus-ring); }\nbody .orbit-ui-menu-list { display: flex; flex-direction: column; max-height: 320px; overflow-y: auto; overscroll-behavior: contain; }\nbody .orbit-ui-menu-option {\n  display: flex; align-items: center; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0; min-height: var(--orbit-ui-control-l);\n  padding: 0 var(--orbit-ui-space-4); border-radius: var(--orbit-ui-radius-s); color: var(--text-normal);\n  font: 400 var(--orbit-ui-text-m) / 1.3 var(--font-interface); cursor: pointer; user-select: none;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-menu-option.is-active { background-color: var(--orbit-ui-hover); }\nbody .orbit-ui-menu-option:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody .orbit-ui-menu-option[aria-disabled=\"true\"] { opacity: .5; cursor: not-allowed; }\nbody .orbit-ui-menu-option-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: var(--orbit-ui-icon-m); color: var(--text-muted); }\nbody .orbit-ui-menu-option-icon > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-menu-option-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody .orbit-ui-menu-option-hint { flex: none; color: var(--text-faint); font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; }\nbody .orbit-ui-menu-option-check { display: inline-flex; flex: none; color: var(--text-accent); opacity: 0; }\nbody .orbit-ui-menu-option-check > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-menu-option[aria-selected=\"true\"] > .orbit-ui-menu-option-check { opacity: 1; }\nbody .orbit-ui-menu-empty { padding: var(--orbit-ui-space-4); color: var(--text-muted); font-size: var(--orbit-ui-text-s); }\n\nbody .orbit-ui-banner {\n  --orbit-ui-tone: var(--color-blue-rgb);\n  display: flex; align-items: flex-start; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0;\n  padding: var(--orbit-ui-space-4) var(--orbit-ui-inset); border-radius: var(--orbit-ui-radius-s);\n  background: rgba(var(--orbit-ui-tone), .08); box-shadow: inset 3px 0 0 rgba(var(--orbit-ui-tone), .7);\n  color: var(--text-normal); font-size: var(--orbit-ui-text-m); line-height: 1.45;\n}\nbody .orbit-ui-banner[data-tone=\"warning\"] { --orbit-ui-tone: var(--color-orange-rgb); }\nbody .orbit-ui-banner[data-tone=\"error\"] { --orbit-ui-tone: var(--color-red-rgb); }\nbody .orbit-ui-banner[data-tone=\"success\"] { --orbit-ui-tone: var(--color-green-rgb); }\nbody .orbit-ui-banner-icon { display: inline-flex; flex: none; margin-top: 1px; color: rgb(var(--orbit-ui-tone)); }\nbody .orbit-ui-banner-icon > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-banner-body { display: flex; flex: 1 1 auto; flex-direction: column; gap: var(--orbit-ui-space-1); min-width: 0; overflow-wrap: anywhere; }\nbody .orbit-ui-banner-line + .orbit-ui-banner-line, body .orbit-ui-banner-fix { color: var(--text-muted); font-size: var(--orbit-ui-text-s); }\nbody .orbit-ui-banner-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-3); padding-top: var(--orbit-ui-space-2); }\nbody .orbit-ui-banner > button.orbit-ui-icon-btn.orbit-ui-banner-close { margin: -3px -6px -3px 0; }\n\nbody .orbit-ui-error-state {\n  display: flex; flex-direction: column; align-items: center; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0;\n  padding: var(--orbit-ui-space-9) var(--orbit-ui-space-6); color: var(--text-muted); font-size: var(--orbit-ui-text-m); line-height: 1.5; text-align: center;\n}\nbody .orbit-ui-error-state-icon { display: inline-flex; color: var(--text-error); }\nbody .orbit-ui-error-state-icon > svg { width: 22px; height: 22px; }\nbody .orbit-ui-error-state-title { margin: 0; color: var(--text-normal); font-weight: var(--orbit-ui-weight-strong); }\nbody .orbit-ui-error-state-text { max-width: 32em; margin: 0; overflow-wrap: anywhere; }\nbody div.orbit-ui-error-state > button.orbit-ui-btn { margin-top: var(--orbit-ui-space-2); }\nbody .orbit-ui-error-state-details { max-width: min(100%, 40em); color: var(--text-muted); font-size: var(--orbit-ui-text-s); text-align: start; }\nbody summary.orbit-ui-error-state-summary {\n  display: inline-flex; align-items: center; padding: 0 var(--orbit-ui-space-2); border-radius: var(--orbit-ui-radius-xs);\n  color: var(--text-muted); font-size: var(--orbit-ui-text-s); list-style: none; cursor: pointer;\n}\nbody summary.orbit-ui-error-state-summary::-webkit-details-marker { display: none; }\nbody summary.orbit-ui-error-state-summary::after {\n  content: \"\"; box-sizing: border-box; width: 5px; height: 5px; margin-inline-start: var(--orbit-ui-space-3);\n  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1px) rotate(45deg);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody details[open] > summary.orbit-ui-error-state-summary::after { transform: translateY(1px) rotate(225deg); }\nbody summary.orbit-ui-error-state-summary:hover { color: var(--text-normal); }\nbody summary.orbit-ui-error-state-summary:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-error-state-trace { margin-top: var(--orbit-ui-space-2); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }\n\nbody button.orbit-ui-icon-btn.orbit-ui-freshness > .orbit-ui-freshness-dot {\n  position: absolute; top: 4px; inset-inline-start: 18px; width: 6px; height: 6px; border-radius: 50%;\n  background: var(--text-faint); box-shadow: 0 0 0 2px var(--orbit-ui-badge-ring, var(--background-primary)); opacity: 0; pointer-events: none;\n}\nbody button.orbit-ui-icon-btn.mod-small.orbit-ui-freshness > .orbit-ui-freshness-dot { top: 3px; inset-inline-start: 15px; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness:is([data-state=\"stale\"], [data-state=\"offline\"], [data-state=\"limited\"], [data-state=\"error\"], [data-state=\"waiting\"]) > .orbit-ui-freshness-dot { opacity: 1; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"stale\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-yellow-rgb)); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"limited\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-orange-rgb)); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"error\"] > .orbit-ui-freshness-dot { background: var(--text-error); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"waiting\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-blue-rgb)); }\nhtml body button.orbit-ui-icon-btn.mod-expand.orbit-ui-freshness[data-state=\"error\"] { color: var(--text-error); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] { cursor: progress; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] > svg { transform-origin: center; animation: orbit-ui-spin 700ms linear var(--orbit-ui-busy-delay) infinite; }\n\nbody button.orbit-ui-new-items {\n  display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-2); box-sizing: border-box; min-width: 0; height: 20px;\n  margin: 0; padding: 0 var(--orbit-ui-space-3); border: 0; border-radius: var(--orbit-ui-radius-xs);\n  background: var(--orbit-ui-accent-soft); box-shadow: none; color: var(--orbit-ui-new-items-ink, var(--text-accent));\n  font: var(--orbit-ui-weight-strong) var(--orbit-ui-text-xs) / 1 var(--font-interface); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-new-items:hover { background: var(--orbit-ui-accent-soft-hover); }\nbody button.orbit-ui-new-items:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-new-items-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-new-items-icon > svg { width: var(--orbit-ui-icon-xs); height: var(--orbit-ui-icon-xs); }\n@supports (color: oklch(from red l c h)) {\n  body button.orbit-ui-new-items { --orbit-ui-new-items-ink: oklch(from hsl(var(--interactive-accent-hsl)) min(l, .47) c h); }\n  body.theme-dark button.orbit-ui-new-items { --orbit-ui-new-items-ink: oklch(from hsl(var(--interactive-accent-hsl)) max(l, .78) c h); }\n}\n\nbody .orbit-ui-person-chip {\n  display: inline-flex; align-items: center; gap: var(--orbit-ui-space-3); box-sizing: border-box; min-width: 0; max-width: 100%;\n  color: var(--text-normal); font: var(--orbit-ui-weight-medium) var(--orbit-ui-text-m) / 1.2 var(--font-interface); vertical-align: middle;\n}\nbody .orbit-ui-person-chip:not(.mod-action) { min-height: var(--orbit-ui-control); }\nbody .orbit-ui-person-chip.mod-removable { height: var(--orbit-ui-control); padding: 0 var(--orbit-ui-space-1) 0 3px; border-radius: var(--orbit-ui-radius-pill); background: var(--orbit-ui-hover); font-weight: 400; }\nbody .orbit-ui-person-chip-avatar { display: inline-flex; flex: none; }\nbody .orbit-ui-person-chip .orbit-ui-person-chip-avatar > * { width: 22px; height: 22px; min-width: 22px; font-size: 9px; }\nbody .orbit-ui-person-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody .orbit-ui-person-chip-note { flex: none; color: var(--text-muted); font-size: var(--orbit-ui-text-s); font-weight: 400; }\nhtml body button.orbit-ui-btn.mod-quiet.orbit-ui-person-chip-open { gap: var(--orbit-ui-space-3); max-width: 100%; padding-inline: var(--orbit-ui-space-2) var(--orbit-ui-space-4); color: var(--text-normal); }\n\nbody .orbit-ui-mark {\n  display: inline-flex; flex: none; align-items: center; gap: 3px; min-width: 0; color: inherit;\n  font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; white-space: nowrap;\n}\nbody button.orbit-ui-mark {\n  height: 20px; margin: 0 -3px; padding: 0 3px; border: 0; border-radius: var(--orbit-ui-radius-xs); background: transparent; box-shadow: none;\n  font: inherit; font-size: var(--orbit-ui-text-s); cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-mark:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-mark:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\nbody .orbit-ui-mark-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-mark-icon > svg { width: 13px; height: 13px; }\nbody .orbit-ui-mark[data-tone=\"muted\"] { color: var(--text-muted); }\nbody .orbit-ui-mark[data-tone=\"accent\"] { color: var(--text-accent); }\nbody .orbit-ui-mark[data-tone=\"success\"] { color: rgb(var(--color-green-rgb)); }\nbody .orbit-ui-mark[data-tone=\"warning\"] { color: rgb(var(--color-orange-rgb)); }\nbody .orbit-ui-mark[data-tone=\"error\"] { color: var(--text-error); }\n\nbody .orbit-ui-action-bar { --no-tooltip: true; display: inline-flex; flex: none; align-items: center; gap: 1px; }\nbody .orbit-ui-action-bar > * { --no-tooltip: false; }\nbody .orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\nbody :is(:hover, :focus-within) > .orbit-ui-action-bar[data-reveal=\"hover\"], body .orbit-ui-action-bar[data-reveal=\"hover\"]:focus-within { opacity: 1; }\nbody .orbit-ui-action-host { position: relative; }\nbody .orbit-ui-action-bar.mod-float {\n  position: absolute; z-index: var(--orbit-ui-z-float); top: var(--orbit-ui-space-1); inset-inline-end: var(--orbit-ui-space-2); padding: var(--orbit-ui-space-1);\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-overlay-bg); box-shadow: var(--orbit-ui-elevation-2);\n}\n@media (hover: none) {\n  body .orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 1; }\n  body .orbit-ui-action-bar.mod-float { position: static; padding: 0; border-color: transparent; background: transparent; box-shadow: none; }\n}\n\nbody .orbit-ui-choices { --no-tooltip: true; display: flex; flex-direction: column; gap: var(--orbit-ui-space-3); min-width: 0; }\nbody button.orbit-ui-choice {\n  position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start; gap: var(--orbit-ui-space-5);\n  box-sizing: border-box; width: 100%; height: auto; min-width: 0; margin: 0; padding: var(--orbit-ui-space-4) var(--orbit-ui-space-6); overflow: hidden;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-normal); font: 400 var(--orbit-ui-text-m) / 1.45 var(--font-interface); text-align: start; white-space: normal; cursor: pointer;\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-choice:hover:not(:disabled) { border-color: var(--orbit-ui-border-strong); background: var(--orbit-ui-hover); }\nbody button.orbit-ui-choice.is-selected { border-color: hsla(var(--interactive-accent-hsl), .6); background: hsla(var(--interactive-accent-hsl), .07); }\nbody button.orbit-ui-choice.is-selected:hover:not(:disabled) { border-color: var(--interactive-accent); background: hsla(var(--interactive-accent-hsl), .1); }\nbody button.orbit-ui-choice:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody button.orbit-ui-choice:disabled { opacity: 1; cursor: default; }\nbody button.orbit-ui-choice:disabled:not(.is-selected) { opacity: .6; }\nbody .orbit-ui-choice-mark {\n  box-sizing: border-box; width: 16px; height: 16px; margin-top: 1px; border: 1.5px solid var(--text-faint); border-radius: 50%; background: var(--orbit-ui-surface);\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-choices.mod-multiple .orbit-ui-choice-mark { border-radius: var(--orbit-ui-radius-xs); }\nbody .orbit-ui-choice.is-selected > .orbit-ui-choice-mark { border-color: var(--interactive-accent); background: var(--interactive-accent); box-shadow: inset 0 0 0 3px var(--orbit-ui-surface); }\nbody .orbit-ui-choices.mod-multiple .orbit-ui-choice.is-selected > .orbit-ui-choice-mark { box-shadow: inset 0 0 0 2px var(--orbit-ui-surface); }\nbody .orbit-ui-choice:disabled:not(.is-selected) > .orbit-ui-choice-mark { border-style: dashed; }\nbody .orbit-ui-choice-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }\nbody .orbit-ui-choice-title { color: var(--text-normal); font-weight: var(--orbit-ui-weight-medium); overflow-wrap: anywhere; }\nbody .orbit-ui-choice-help { color: var(--text-muted); font-size: var(--orbit-ui-text-s); line-height: 1.4; }\nbody .orbit-ui-choice-extra { display: inline-flex; align-items: center; align-self: center; gap: var(--orbit-ui-space-4); color: var(--text-muted); font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; }\nbody .orbit-ui-choice-extra:empty { display: none; }\n\n@media (prefers-reduced-motion: reduce) {\n  body .orbit-ui-menu-option, body input.orbit-ui-menu-search, body button.orbit-ui-new-items, body button.orbit-ui-mark, body .orbit-ui-action-bar[data-reveal=\"hover\"],\n  body button.orbit-ui-choice, body .orbit-ui-choice-mark, body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button > svg.orbit-ui-btn-trail,\n  body summary.orbit-ui-error-state-summary::after { transition: none; }\n  body button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] > svg { animation-duration: 1.6s; }\n}\n\nbody :is(.orbit-ui-chip, .orbit-ui-dot, .orbit-ui-kind, .orbit-ui-menu-button-icon, .orbit-ui-menu, .orbit-ui-menu-list, .orbit-ui-menu-option, .orbit-ui-menu-option-icon,\n  .orbit-ui-menu-option-check, .orbit-ui-banner, .orbit-ui-banner-icon, .orbit-ui-banner-body, .orbit-ui-banner-actions, .orbit-ui-error-state, .orbit-ui-error-state-icon,\n  .orbit-ui-error-state-details, .orbit-ui-new-items-icon, .orbit-ui-person-chip, .orbit-ui-person-chip-avatar, .orbit-ui-mark, .orbit-ui-mark-icon, .orbit-ui-action-bar,\n  .orbit-ui-choices, .orbit-ui-choice-copy, .orbit-ui-choice-extra, .orbit-ui-chip-icon, button.orbit-ui-new-items, button.orbit-ui-choice, button.orbit-ui-mark, summary.orbit-ui-error-state-summary)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/overlay.css": (module, exports) => {
+module.exports = ".orbit-ui-overlay {\n  position: fixed;\n  z-index: var(--orbit-ui-z-overlay, var(--layer-menu, 65));\n  display: flex;\n  flex-direction: column;\n  box-sizing: border-box;\n  min-width: 180px;\n  max-width: calc(100vw - 16px);\n  max-height: calc(100vh - 16px);\n  padding: var(--orbit-ui-space-2, 4px);\n  overflow-y: auto;\n  overscroll-behavior: contain;\n  border: 1px solid var(--orbit-ui-border, var(--background-modifier-border));\n  border-radius: var(--orbit-ui-radius-m, 10px);\n  background-color: var(--orbit-ui-overlay-bg, var(--orbit-ui-pop-bg, var(--background-primary)));\n  box-shadow: var(--orbit-ui-elevation-3, var(--orbit-ui-shadow-pop));\n  color: var(--text-normal);\n  font: 400 var(--orbit-ui-text-m, 13px) / 1.4 var(--font-interface);\n  text-align: start;\n  transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n.orbit-ui-overlay:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; }\n.orbit-ui-overlay[data-kind=\"tooltip\"] {\n  z-index: var(--orbit-ui-z-tooltip, var(--layer-tooltip, 70));\n  min-width: 0;\n  max-width: 280px;\n  padding: var(--orbit-ui-space-2, 4px) var(--orbit-ui-space-4, 8px);\n  border-radius: var(--orbit-ui-radius-s, 6px);\n  font-size: var(--orbit-ui-text-s, 12px);\n  line-height: 1.3;\n  pointer-events: none;\n}\n.orbit-ui-overlay.orbit-ui-confirm {\n  gap: var(--orbit-ui-space-4, 8px);\n  min-width: 220px;\n  max-width: min(320px, calc(100vw - 16px));\n  padding: var(--orbit-ui-space-6, 12px);\n}\n.orbit-ui-confirm-title { color: var(--text-normal); font-weight: var(--orbit-ui-weight-strong, 600); }\n.orbit-ui-confirm-text { color: var(--text-muted); font-size: var(--orbit-ui-text-s, 12px); line-height: 1.45; }\n.orbit-ui-confirm-actions {\n  display: flex;\n  justify-content: flex-end;\n  gap: var(--orbit-ui-space-4, 8px);\n  margin-top: var(--orbit-ui-space-2, 4px);\n}\n.orbit-ui-toasts {\n  position: fixed;\n  inset-inline-end: var(--orbit-ui-space-7, 16px);\n  inset-block-end: var(--orbit-ui-space-10, 32px);\n  z-index: var(--layer-notice, 60);\n  display: flex;\n  flex-direction: column;\n  align-items: flex-end;\n  gap: var(--orbit-ui-space-4, 8px);\n  max-width: min(360px, calc(100vw - 32px));\n  pointer-events: none;\n}\n.orbit-ui-toast {\n  display: flex;\n  align-items: center;\n  gap: var(--orbit-ui-space-4, 8px);\n  box-sizing: border-box;\n  max-width: 100%;\n  min-height: var(--orbit-ui-control-l, 32px);\n  padding: var(--orbit-ui-space-2, 4px) var(--orbit-ui-space-2, 4px) var(--orbit-ui-space-2, 4px) var(--orbit-ui-space-6, 12px);\n  border: 1px solid var(--orbit-ui-border, var(--background-modifier-border));\n  border-radius: var(--orbit-ui-radius-m, 10px);\n  background-color: var(--orbit-ui-overlay-bg, var(--orbit-ui-pop-bg, var(--background-primary)));\n  box-shadow: var(--orbit-ui-elevation-2, var(--orbit-ui-shadow-pop));\n  color: var(--text-normal);\n  font: 400 var(--orbit-ui-text-m, 13px) / 1.4 var(--font-interface);\n  pointer-events: auto;\n  transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n.orbit-ui-toast.is-leaving { opacity: 0; transform: translateY(4px); }\n.orbit-ui-toast-icon { display: inline-flex; flex: none; color: var(--text-muted); }\nbody .orbit-ui-toast-icon > svg { width: var(--orbit-ui-icon-m, 16px); height: var(--orbit-ui-icon-m, 16px); }\n.orbit-ui-toast[data-tone=\"success\"] > .orbit-ui-toast-icon { color: var(--color-green); }\n.orbit-ui-toast[data-tone=\"warning\"] > .orbit-ui-toast-icon { color: var(--color-orange); }\n.orbit-ui-toast[data-tone=\"error\"] > .orbit-ui-toast-icon { color: var(--text-error); }\n.orbit-ui-toast-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }\n@starting-style {\n  .orbit-ui-overlay { opacity: 0; transform: translateY(4px); }\n  .orbit-ui-overlay[data-side=\"top\"] { transform: translateY(-4px); }\n  .orbit-ui-toast { opacity: 0; transform: translateY(4px); }\n}\n@media (prefers-reduced-motion: reduce) {\n  .orbit-ui-overlay, .orbit-ui-toast { transition: none; }\n}\n:is(.orbit-ui-overlay, .orbit-ui-toasts, .orbit-ui-toast, .orbit-ui-toast-icon, .orbit-ui-confirm-actions)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/loading.css": (module, exports) => {
+module.exports = ".orbit-ui-skeleton {\n  display: flex; flex-direction: column; min-width: 0;\n  pointer-events: none; -webkit-user-select: none; user-select: none;\n  animation: orbit-ui-pulse var(--orbit-ui-pulse) ease-in-out infinite;\n}\n@keyframes orbit-ui-pulse { 50% { opacity: .5; } }\n.orbit-ui-skeleton-bar {\n  display: block; flex: none; box-sizing: border-box; width: var(--orbit-ui-skeleton-width, 100%); max-width: 100%; height: 10px;\n  border-radius: var(--orbit-ui-radius-xs); background-color: var(--orbit-ui-skeleton);\n}\n.orbit-ui-skeleton-bar.mod-title { height: 12px; }\n.orbit-ui-skeleton-bar.mod-heading { height: 16px; }\n.orbit-ui-skeleton-avatar {\n  display: block; flex: none; width: var(--orbit-ui-avatar-m); height: var(--orbit-ui-avatar-m);\n  border-radius: 50%; background-color: var(--orbit-ui-skeleton);\n}\n.orbit-ui-skeleton.mod-rows > .orbit-ui-skeleton-row {\n  display: grid; grid-template-columns: var(--orbit-ui-cols, minmax(0, 1fr)); grid-template-rows: var(--orbit-ui-row-h, var(--orbit-ui-row));\n  align-items: center; column-gap: var(--orbit-ui-space-4); min-width: 0; padding-inline: var(--orbit-ui-space-4);\n}\n.orbit-ui-skeleton.mod-cards {\n  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: var(--orbit-ui-space-4);\n}\n.orbit-ui-skeleton-card {\n  display: flex; flex-direction: column; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0;\n  padding: calc(var(--orbit-ui-inset) - 1px); border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-m);\n}\n.orbit-ui-skeleton-head { display: flex; align-items: center; gap: var(--orbit-ui-space-4); min-width: 0; }\n.orbit-ui-skeleton-head > .orbit-ui-skeleton-bar, .orbit-ui-skeleton-meta > .orbit-ui-skeleton-bar { flex: 0 1 var(--orbit-ui-skeleton-width, 100%); }\n.orbit-ui-skeleton.mod-tiles {\n  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));\n  grid-auto-rows: var(--orbit-ui-widget-row, 148px); gap: var(--orbit-ui-widget-gap, 12px);\n}\n.orbit-ui-skeleton-tile {\n  display: flex; flex-direction: column; gap: var(--orbit-ui-space-5); box-sizing: border-box; min-width: 0; min-height: 0;\n  padding: var(--orbit-ui-widget-pad, 14px); border-radius: var(--orbit-ui-radius-xl); background-color: var(--orbit-ui-well);\n}\n.orbit-ui-skeleton-block { display: block; flex: 1 1 auto; min-height: 0; border-radius: var(--orbit-ui-radius-s); background-color: var(--orbit-ui-skeleton); }\n.orbit-ui-skeleton.mod-text { gap: var(--orbit-ui-space-5); padding-block: var(--orbit-ui-space-2); }\n.orbit-ui-skeleton.mod-detail { gap: var(--orbit-ui-space-6); padding-block: var(--orbit-ui-space-2); }\n.orbit-ui-skeleton-meta { display: flex; align-items: center; gap: var(--orbit-ui-space-4); min-width: 0; }\n.orbit-ui-skeleton-lines { display: flex; flex-direction: column; gap: var(--orbit-ui-space-5); min-width: 0; }\n\n.orbit-ui-progress-line {\n  position: sticky; inset-block-start: 0; z-index: var(--orbit-ui-z-sticky);\n  display: block; height: 0; overflow: visible; pointer-events: none;\n}\n.orbit-ui-progress-line[data-edge=\"bottom\"] { inset-block-start: auto; inset-block-end: 0; }\n.orbit-ui-progress-line-track {\n  position: absolute; inset-inline: 0; inset-block-start: 0; display: block; height: 2px; overflow: hidden;\n  background-color: hsla(var(--interactive-accent-hsl), .16);\n  animation: orbit-ui-progress-in var(--orbit-ui-fast) var(--orbit-ui-ease) both;\n}\n.orbit-ui-progress-line[data-edge=\"bottom\"] > .orbit-ui-progress-line-track { inset-block-start: auto; inset-block-end: 0; }\n@keyframes orbit-ui-progress-in { from { opacity: 0; } }\n.orbit-ui-progress-line-bar {\n  position: absolute; inset-block: 0; inset-inline-start: 0; display: block; width: 100%;\n  background-color: var(--interactive-accent);\n  transform: scaleX(var(--orbit-ui-progress, 0)); transform-origin: 0 50%;\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n.orbit-ui-progress-line:dir(rtl) .orbit-ui-progress-line-bar { transform-origin: 100% 50%; }\n.orbit-ui-progress-line.is-indeterminate .orbit-ui-progress-line-bar {\n  inset-inline-start: auto; left: 0; width: 30%; transform: translateX(-100%); transition: none;\n  animation: orbit-ui-progress var(--orbit-ui-pulse) var(--orbit-ui-ease) infinite;\n}\n@keyframes orbit-ui-progress { from { transform: translateX(-100%); } to { transform: translateX(334%); } }\n\n.orbit-ui-reveal { animation: orbit-ui-reveal var(--orbit-ui-fast) var(--orbit-ui-ease) var(--orbit-ui-reveal-delay, 0ms) both; }\n@keyframes orbit-ui-reveal { from { opacity: 0; transform: translateY(4px); } }\n\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-pressed[aria-disabled=\"true\"] { opacity: 1; cursor: progress; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-pressed[aria-disabled=\"true\"]:not(.mod-link) { box-shadow: inset 0 0 0 100vmax var(--orbit-ui-press); }\nbody .orbit-ui-link.is-pressed[aria-disabled=\"true\"] { opacity: 1; cursor: progress; }\nbody :is(button.orbit-ui-btn:not(.mod-large), button.orbit-ui-icon-btn.mod-small).is-busy > .orbit-ui-spinner { width: 14px; height: 14px; color: inherit; }\nbody :is(button.orbit-ui-btn.mod-large, button.orbit-ui-icon-btn:not(.mod-small)).is-busy > .orbit-ui-spinner { width: 16px; height: 16px; color: inherit; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-busy > .orbit-ui-spinner + svg { display: none; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-busy-centred > .orbit-ui-spinner { position: absolute; inset: 0; margin: auto; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-busy-centred > :not(.orbit-ui-spinner) { opacity: 0; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn, .orbit-ui-link).is-busy-centred { -webkit-text-fill-color: transparent; }\nbody .orbit-ui-link.is-busy-centred { position: relative; }\nbody .orbit-ui-link.is-busy > .orbit-ui-spinner { position: absolute; inset: 0; width: .9em; height: .9em; margin: auto; color: inherit; }\n\n.orbit-ui-status-line { min-width: 0; color: var(--text-muted); font-size: var(--orbit-ui-text-s); line-height: 1.45; overflow-wrap: anywhere; }\n.orbit-ui-status-line:not(:empty) { padding-block: var(--orbit-ui-space-2); }\n.orbit-ui-status-line[data-tone=\"success\"] { color: var(--text-success); }\n.orbit-ui-status-line[data-tone=\"warning\"] { color: var(--text-warning); }\n.orbit-ui-status-line[data-tone=\"error\"] { color: var(--text-error); }\n\n.orbit-ui-optimistic.is-pending { animation: orbit-ui-pending var(--orbit-ui-fast) ease var(--orbit-ui-busy-delay) forwards; }\n.orbit-ui-optimistic.is-pending.orbit-ui-reveal {\n  animation: orbit-ui-reveal var(--orbit-ui-fast) var(--orbit-ui-ease) var(--orbit-ui-reveal-delay, 0ms) both,\n    orbit-ui-pending var(--orbit-ui-fast) ease var(--orbit-ui-busy-delay) forwards;\n}\n@keyframes orbit-ui-pending { to { opacity: .55; } }\n.orbit-ui-mark-failed {\n  display: flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-1) var(--orbit-ui-space-3); grid-column: 1 / -1; min-width: 0;\n  color: var(--text-error); font-size: var(--orbit-ui-text-s); line-height: 1.45;\n}\n.orbit-ui-mark-failed-text, .orbit-ui-load-error-text { min-width: 0; overflow-wrap: anywhere; }\n\n.orbit-ui-load-surface { min-width: 0; }\n.orbit-ui-load-surface > .orbit-ui-status-line { padding-inline: var(--orbit-ui-space-4); }\n.orbit-ui-load-error.mod-inline {\n  display: flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-1) var(--orbit-ui-space-3); min-width: 0;\n  min-height: var(--orbit-ui-row-compact); padding-inline: var(--orbit-ui-space-4);\n  color: var(--text-error); font-size: var(--orbit-ui-text-s); line-height: 1.45;\n}\n.orbit-ui-load-error > .orbit-ui-empty .orbit-ui-empty-icon svg { color: var(--text-error); }\n\n@media (prefers-reduced-motion: reduce) {\n  .orbit-ui-skeleton, .orbit-ui-reveal, .orbit-ui-progress-line-track { animation: none; }\n  .orbit-ui-optimistic.is-pending.orbit-ui-reveal { animation: orbit-ui-pending var(--orbit-ui-fast) ease var(--orbit-ui-busy-delay) forwards; }\n  .orbit-ui-progress-line-bar { transition: none; }\n  .orbit-ui-progress-line.is-indeterminate .orbit-ui-progress-line-bar { width: 100%; opacity: .45; transform: none; animation: none; }\n}\n\n:is(.orbit-ui-skeleton, .orbit-ui-skeleton-bar, .orbit-ui-skeleton-avatar, .orbit-ui-skeleton.mod-rows > .orbit-ui-skeleton-row, .orbit-ui-skeleton.mod-cards,\n  .orbit-ui-skeleton-card, .orbit-ui-skeleton-head, .orbit-ui-skeleton.mod-tiles, .orbit-ui-skeleton-tile, .orbit-ui-skeleton-block, .orbit-ui-skeleton-meta,\n  .orbit-ui-skeleton-lines, .orbit-ui-progress-line, .orbit-ui-progress-line-track, .orbit-ui-progress-line-bar, .orbit-ui-mark-failed,\n  .orbit-ui-load-error.mod-inline, .orbit-ui-load-surface > .orbit-ui-load-content, .orbit-ui-load-surface > .orbit-ui-load-empty)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/markdown.css": (module, exports) => {
+module.exports = ".orbit-ui-markdown { min-width: 0; color: var(--text-normal); font-size: var(--orbit-ui-body-size); line-height: 1.6; overflow-wrap: anywhere; }\n.orbit-ui-markdown > :first-child, .orbit-ui-markdown > div > :first-child { margin-top: 0; }\n.orbit-ui-markdown > :last-child, .orbit-ui-markdown > div > :last-child { margin-bottom: 0; }\nbody div.orbit-ui-markdown :is(p, ul, ol, blockquote, pre, table) { margin-block: .45em; }\nbody .orbit-ui-markdown :is(h1, h2, h3, h4, h5, h6) { margin: .8em 0 .35em; padding: 0; line-height: 1.35; }\nbody .orbit-ui-markdown h1 { font-size: 1.25em; } body .orbit-ui-markdown h2 { font-size: 1.15em; } body .orbit-ui-markdown h3 { font-size: 1.07em; }\nbody .orbit-ui-markdown :is(h4, h5, h6) { font-size: 1em; }\nbody div.orbit-ui-markdown :is(ul, ol) { padding-inline-start: var(--orbit-ui-list-indent); margin-inline-start: 0; list-style: none; }\nbody div.orbit-ui-markdown ol { padding-inline-start: 1.6em; }\nbody div.orbit-ui-markdown li { position: relative; margin-inline-start: 0; list-style: none; }\nbody div.orbit-ui-markdown li > p:first-child { margin-top: 0; }\nbody .orbit-ui-markdown li > :is(.list-bullet, .list-collapse-indicator) { display: none; }\nbody .orbit-ui-markdown ul > li:not(.task-list-item)::before {\n  content: \"\"; position: absolute; inset-inline-start: calc(-1 * var(--orbit-ui-list-indent)); top: calc(.5lh - 2.5px);\n  width: 5px; height: 5px; border-radius: 50%; background: var(--list-marker-color, var(--text-faint));\n}\nbody .orbit-ui-markdown ol > li::before {\n  content: counter(list-item) \".\"; position: absolute; inset-inline-start: -1.6em;\n  color: var(--list-marker-color, var(--text-muted)); font-variant-numeric: tabular-nums;\n}\nbody .orbit-ui-markdown ul.contains-task-list { padding-inline-start: calc(var(--checkbox-size, 15px) * 1.5); }\nbody .orbit-ui-markdown ul.contains-task-list > li:not(.task-list-item)::before { inset-inline-start: calc(var(--checkbox-size, 15px) * -1.5); }\nbody .orbit-ui-markdown pre, .orbit-ui-markdown .math-block, .orbit-ui-markdown mjx-container[display=\"true\"] { max-width: 100%; overflow-x: auto; }\n.orbit-ui-markdown table { display: block; max-width: 100%; overflow-x: auto; }\nbody .orbit-ui-markdown img { max-width: 100%; height: auto; }\n.orbit-ui-markdown .frontmatter, .orbit-ui-markdown .frontmatter-container, .orbit-ui-markdown .metadata-container { display: none; }\n\n.orbit-ui-clamp { position: relative; max-height: var(--orbit-ui-clamp-height, 13.5em); overflow: hidden; }\n.orbit-ui-clamp:not(.is-expanded) {\n  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 3.2em), transparent);\n  mask-image: linear-gradient(to bottom, #000 calc(100% - 3.2em), transparent);\n}\n.orbit-ui-clamp.is-expanded { max-height: none; overflow: visible; }\n.orbit-ui-clamp.is-fit { -webkit-mask-image: none; mask-image: none; }\nbody button.orbit-ui-more {\n  display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 6px; margin: 4px 0 0 -6px;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-accent); font: 500 12px / 1 var(--font-interface); cursor: pointer;\n}\nbody button.orbit-ui-more:hover { background: hsla(var(--interactive-accent-hsl), .1); }\nbody button.orbit-ui-more:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-live-editor { min-width: 0; border: 1px solid var(--background-modifier-border); border-radius: 8px; background: var(--background-primary); transition: border-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease; }\n.orbit-live-editor:focus-within { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .16); }\n.orbit-live-editor .markdown-source-view.mod-cm6 { height: auto; background: transparent; }\n.orbit-live-editor .markdown-source-view.mod-cm6 .cm-editor { height: auto; min-height: var(--orbit-live-editor-min, 4.5em); max-height: var(--orbit-live-editor-max, min(45vh, 360px)); background: transparent; }\n.orbit-live-editor .markdown-source-view.mod-cm6 .cm-scroller { padding: 7px 10px; overflow: auto; font-size: 14px; line-height: 1.55; }\n.orbit-live-editor .markdown-source-view.mod-cm6 .cm-sizer { max-width: none; min-height: 0 !important; margin: 0 !important; padding: 0 !important; }\n.orbit-live-editor .markdown-source-view.mod-cm6 .cm-contentContainer { min-height: 0; }\n.orbit-live-editor .markdown-source-view.mod-cm6 .cm-content { min-height: calc(var(--orbit-live-editor-min, 4.5em) - 1.5em); padding: 0; }\n.orbit-live-editor :is(.inline-title, .metadata-container, .embedded-backlinks, .cm-gutters) { display: none; }\n.orbit-live-editor-input { display: block; box-sizing: border-box; width: 100%; min-height: var(--orbit-live-editor-min, 4.5em); max-height: var(--orbit-live-editor-max, 45vh); padding: 7px 10px; border: 0; border-radius: 8px; box-shadow: none; background: transparent; overflow-y: auto; resize: none; font-family: var(--font-text); font-size: 14px; line-height: 1.55; }\n.orbit-live-editor-input:focus { outline: none; box-shadow: none; }\n.orbit-live-editor-preview { padding: 7px 10px; border-top: 1px dashed var(--background-modifier-border); overflow-wrap: anywhere; font-size: 13px; }\n.orbit-live-editor.is-disabled { opacity: .6; pointer-events: none; }\n@media (prefers-reduced-motion: reduce) { .orbit-live-editor { transition: none; } }\n\nbody :is(button.orbit-ui-more, .orbit-live-editor-input)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/cards.css": (module, exports) => {
+module.exports = ".orbit-ui-card {\n  position: relative; min-width: 0; padding: calc(var(--orbit-ui-inset) - 1px);\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-m);\n  background: var(--orbit-ui-surface); transition: border-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-card:hover { border-color: var(--orbit-ui-border-strong); }\n.orbit-ui-card:focus-within { border-color: var(--orbit-ui-border-strong); }\n.orbit-ui-card.is-unread { border-color: hsla(var(--interactive-accent-hsl), .35); background: linear-gradient(hsla(var(--interactive-accent-hsl), .045), hsla(var(--interactive-accent-hsl), .045)), var(--orbit-ui-surface); }\n.orbit-ui-card.is-highlight::before {\n  content: \"\"; position: absolute; inset-block: 10px; inset-inline-start: -1px; width: 3px; border-radius: 0 3px 3px 0; background: var(--interactive-accent);\n}\n.orbit-ui-card.is-muted { background: var(--orbit-ui-surface-alt); }\n.orbit-ui-card-header { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }\n.orbit-ui-card-heading { display: flex; flex: 1 1 auto; flex-direction: column; gap: 4px; min-width: 0; }\n.orbit-ui-card-title { margin: 0; color: var(--text-normal); font: 600 14px / 1.4 var(--font-interface); overflow-wrap: anywhere; }\n.orbit-ui-card-body { margin-top: 8px; min-width: 0; }\n.orbit-ui-card-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 2px; opacity: .55; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-card:hover .orbit-ui-card-actions, .orbit-ui-card:focus-within .orbit-ui-card-actions, .orbit-ui-card-actions:focus-within { opacity: 1; }\n@media (hover: none) { .orbit-ui-card-actions { opacity: 1; } }\nbody :is(.orbit-ui-card-header, .orbit-ui-card-heading, .orbit-ui-card-actions)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/modals.css": (module, exports) => {
+module.exports = "body .modal.orbit-ui-modal {\n  display: flex; flex-direction: column; width: min(var(--orbit-ui-modal-width, 760px), calc(100vw - 48px));\n  max-width: none; max-height: min(88vh, 960px); padding: 0; overflow: hidden; border-radius: var(--orbit-ui-radius-l);\n}\n.modal.orbit-ui-modal.mod-narrow { --orbit-ui-modal-width: 520px; }\n.modal.orbit-ui-modal.mod-wide { --orbit-ui-modal-width: 920px; }\n.modal.orbit-ui-modal > :is(.modal-close-button, .modal-header-button) { top: 14px; inset-inline-end: 14px; }\n.modal.orbit-ui-modal > .modal-header, .modal.orbit-ui-modal > .modal-title { padding: 20px 56px 0 24px; margin: 0; }\n.modal.orbit-ui-modal .modal-title { font: 650 18px / 1.35 var(--font-interface); letter-spacing: -.01em; overflow-wrap: anywhere; }\n.modal.orbit-ui-modal > .modal-content { flex: 1 1 auto; min-height: 0; padding: 14px 24px 20px; overflow-y: auto; }\n.orbit-ui-modal-hero { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }\n.orbit-ui-modal-section { display: flex; flex-direction: column; gap: 8px; padding-top: var(--orbit-ui-section-gap); margin-top: var(--orbit-ui-section-gap); border-top: 1px solid var(--orbit-ui-border); }\n.orbit-ui-modal-section:first-child { padding-top: 0; margin-top: 0; border-top: 0; }\n.orbit-ui-modal-section-title { margin: 0; color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; }\n.orbit-ui-modal-footer {\n  position: sticky; bottom: -20px; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;\n  margin: 20px -24px -20px; padding: 12px 24px; border-top: 1px solid var(--orbit-ui-border); background: var(--orbit-ui-surface);\n}\n.orbit-ui-modal-footer > .orbit-ui-spacer { flex: 1 1 auto; }\n.orbit-ui-modal-footer > button.orbit-ui-btn.mod-quiet:first-child,\n.orbit-ui-modal-footer > :first-child > button.orbit-ui-btn.mod-quiet:first-child { margin-inline-start: -12px; }\n.orbit-ui-modal-footer > button.orbit-ui-btn.mod-quiet.mod-small:first-child,\n.orbit-ui-modal-footer > :first-child > button.orbit-ui-btn.mod-quiet.mod-small:first-child { margin-inline-start: -9px; }\n\n.orbit-ui-props { display: grid; grid-template-columns: var(--orbit-ui-label-width) minmax(0, 1fr); gap: 8px 12px; align-items: start; margin: 0; }\n.orbit-ui-props > dt { margin: 0; padding-block: calc((var(--orbit-ui-line) - 20px) / 2); color: var(--text-muted); font-size: 12.5px; line-height: 20px; overflow-wrap: anywhere; }\n.orbit-ui-props > dd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; min-height: var(--orbit-ui-line); margin: 0; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }\n.orbit-ui-prop-text { padding-block: calc((var(--orbit-ui-line) - 20px) / 2); line-height: 20px; overflow-wrap: anywhere; }\n.orbit-ui-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; }\n.orbit-ui-field-label { color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); }\n.orbit-ui-field-help { color: var(--text-faint); font-size: 12px; line-height: 1.4; }\nbody .orbit-ui-field input:not([type=\"checkbox\"]):not([type=\"radio\"]), .orbit-ui-field select, .orbit-ui-field textarea { width: 100%; min-height: 32px; margin: 0; border-radius: var(--orbit-ui-radius-s); }\n.orbit-ui-field textarea { min-height: 88px; resize: vertical; line-height: 1.5; }\n.orbit-ui-form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px; }\n.orbit-ui-form-grid > .is-wide { grid-column: 1 / -1; }\nbody :is(.modal.orbit-ui-modal, .orbit-ui-modal-hero, .orbit-ui-modal-section, .orbit-ui-modal-footer, .orbit-ui-props, .orbit-ui-field, .orbit-ui-form-grid)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/panel.css": (module, exports) => {
+module.exports = "body button.orbit-ui-btn {\n  --orbit-ui-btn-h: var(--orbit-ui-control);\n  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px;\n  height: var(--orbit-ui-btn-h); min-width: 0; padding: 0 12px; margin: 0;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s);\n  background: var(--orbit-ui-raised); color: var(--text-normal); box-shadow: var(--orbit-ui-shadow-xs);\n  font: 500 13px / 1 var(--font-interface); white-space: nowrap; cursor: pointer; -webkit-user-select: none; user-select: none;\n  transition: background-color var(--orbit-ui-feedback) ease, border-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease,\n    box-shadow var(--orbit-ui-feedback) ease, opacity var(--orbit-ui-feedback) ease, transform var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-btn:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-raised-hover); border-color: var(--orbit-ui-border-strong); }\nbody button.orbit-ui-btn:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-raised-active); box-shadow: none; transform: translateY(.5px); }\nbody button.orbit-ui-btn:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\nbody button.orbit-ui-btn:is(:disabled, [aria-disabled=\"true\"]) { opacity: .5; box-shadow: none; cursor: not-allowed; }\nbody button.orbit-ui-btn svg { flex: 0 0 auto; width: 14px; height: 14px; }\n.orbit-ui-btn-label { min-width: 0; overflow: hidden; line-height: 1.4; text-overflow: ellipsis; }\nbody button.orbit-ui-btn.mod-primary {\n  border-color: transparent; color: var(--text-on-accent); box-shadow: var(--orbit-ui-shadow-xs);\n  background: linear-gradient(color-mix(in srgb, var(--text-on-accent) 16%, transparent) 0 1px, transparent 1px) var(--interactive-accent);\n}\nbody button.orbit-ui-btn.mod-primary:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, var(--interactive-accent) 88%, var(--text-normal)); border-color: transparent; }\nbody button.orbit-ui-btn.mod-primary:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, var(--interactive-accent) 80%, var(--text-normal)); }\nbody button.orbit-ui-btn.mod-quiet { border-color: transparent; background: transparent; color: var(--text-muted); box-shadow: none; }\nbody button.orbit-ui-btn.mod-quiet:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-hover); border-color: transparent; color: var(--text-normal); }\nbody button.orbit-ui-btn.mod-quiet:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-press); }\nbody button.orbit-ui-btn.mod-danger { color: var(--text-error); }\nbody button.orbit-ui-btn.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: rgba(var(--color-red-rgb), .08); border-color: rgba(var(--color-red-rgb), .35); color: var(--text-error); }\nbody button.orbit-ui-btn.mod-danger:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: rgba(var(--color-red-rgb), .14); }\nbody button.orbit-ui-btn.mod-quiet.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { border-color: transparent; }\nbody button.orbit-ui-btn.mod-primary.mod-danger { background-color: rgb(var(--color-red-rgb)); color: var(--text-on-accent); }\nbody button.orbit-ui-btn.mod-primary.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, rgb(var(--color-red-rgb)) 88%, var(--text-normal)); border-color: transparent; color: var(--text-on-accent); }\nbody button.orbit-ui-btn.mod-primary.mod-danger:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, rgb(var(--color-red-rgb)) 80%, var(--text-normal)); }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)) { border-color: transparent; background: var(--orbit-ui-accent-soft); color: var(--text-accent); box-shadow: none; }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)):hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-accent-soft-hover); border-color: transparent; color: var(--text-accent); }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)):active:not(:disabled, [aria-disabled=\"true\"]) { background-color: hsla(var(--interactive-accent-hsl), .24); }\nbody button.orbit-ui-btn.mod-link { height: auto; padding: 0; border: 0; border-radius: 3px; background: none; box-shadow: none; color: var(--text-accent); }\nbody button.orbit-ui-btn.mod-link:hover:not(:disabled, [aria-disabled=\"true\"]) { background: none; text-decoration: underline; text-underline-offset: 2px; }\nbody button.orbit-ui-btn.mod-link:active:not(:disabled, [aria-disabled=\"true\"]) { background: none; transform: none; }\nbody button.orbit-ui-btn.mod-small { --orbit-ui-btn-h: var(--orbit-ui-control-s); gap: 5px; padding: 0 9px; font-size: 12px; }\nbody button.orbit-ui-btn.mod-large { --orbit-ui-btn-h: var(--orbit-ui-control-l); gap: 8px; padding: 0 14px; }\nbody button.orbit-ui-btn.mod-large svg { width: 16px; height: 16px; }\nbody button.orbit-ui-btn.mod-link:is(.mod-small, .mod-large) { padding: 0; }\nbody button.orbit-ui-btn.mod-icon { width: var(--orbit-ui-btn-h); padding: 0; }\nbody button.orbit-ui-btn.mod-quiet.mod-flush { margin-inline-start: -12px; }\nbody button.orbit-ui-btn.mod-quiet.mod-small.mod-flush { margin-inline-start: -9px; }\nbody button.orbit-ui-btn.is-loading { cursor: progress; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading > svg { display: none; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading::before {\n  content: \"\"; position: static; flex: 0 0 auto; box-sizing: border-box; width: 12px; height: 12px; border-radius: 50%;\n  border: 1.5px solid color-mix(in srgb, currentColor 28%, transparent); border-top-color: currentColor; background: none;\n  transform-origin: center; animation: orbit-ui-spin 700ms linear infinite;\n}\n.orbit-ui-kbd {\n  display: inline-flex; flex: none; align-items: center; justify-content: center; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 4px;\n  border: 1px solid var(--orbit-ui-border); border-radius: 4px; background: var(--orbit-ui-raised); box-shadow: 0 1px 0 var(--orbit-ui-border);\n  color: var(--text-muted); font: 500 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums; white-space: nowrap;\n}\nbody button.orbit-ui-btn > .orbit-ui-kbd { min-width: 16px; height: 16px; margin-inline: 2px -4px; border-color: transparent; background: var(--orbit-ui-well); box-shadow: none; color: var(--text-faint); }\nbody button.orbit-ui-btn.mod-primary > .orbit-ui-kbd { background: color-mix(in srgb, var(--text-on-accent) 20%, transparent); color: var(--text-on-accent); }\n.orbit-ui-btn-group { display: inline-flex; flex: none; align-items: center; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:not(:first-child) { margin-inline-start: -1px; border-start-start-radius: 0; border-end-start-radius: 0; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:not(:last-child) { border-start-end-radius: 0; border-end-end-radius: 0; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:is(:hover, :focus-visible) { z-index: 1; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn.mod-primary + button.orbit-ui-btn.mod-primary { margin-inline-start: 0; border-inline-start-color: color-mix(in srgb, var(--text-on-accent) 30%, transparent); }\n\nbody button.orbit-ui-icon-btn {\n  position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center;\n  width: var(--orbit-ui-control); height: var(--orbit-ui-control); min-width: var(--orbit-ui-control); padding: 0; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease, opacity var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-icon-btn:hover:not(:disabled) { background-color: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-icon-btn:active:not(:disabled) { background-color: var(--orbit-ui-press); }\nbody button.orbit-ui-icon-btn:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody button.orbit-ui-icon-btn:disabled { opacity: .45; cursor: not-allowed; }\nbody button.orbit-ui-icon-btn:is([aria-pressed=\"true\"], .is-active) { background-color: var(--orbit-ui-accent-soft); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn:is([aria-pressed=\"true\"], .is-active):hover:not(:disabled) { background-color: var(--orbit-ui-accent-soft-hover); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn svg { flex: 0 0 auto; width: 16px; height: 16px; }\nbody button.orbit-ui-icon-btn.mod-small { width: var(--orbit-ui-control-s); height: var(--orbit-ui-control-s); min-width: var(--orbit-ui-control-s); }\nbody button.orbit-ui-icon-btn.mod-small svg { width: 14px; height: 14px; }\nbody button.orbit-ui-icon-btn.mod-flush { margin-inline-start: -6px; }\nbody button.orbit-ui-icon-btn.mod-small.mod-flush { margin-inline-start: -5px; }\n.orbit-ui-btn-badge {\n  position: absolute; top: 1px; inset-inline-end: 1px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;\n  min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--interactive-accent); color: var(--text-on-accent);\n  box-shadow: 0 0 0 2px var(--orbit-ui-badge-ring, var(--background-primary)); font: 600 9.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums; pointer-events: none;\n}\n.orbit-ui-btn-badge:empty { display: none; }\nbody button.orbit-ui-icon-btn.mod-expand {\n  display: inline-grid; grid-template-columns: 16px 0fr; align-items: center; justify-content: start; width: auto; padding: 0 6px;\n  transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-icon-btn.mod-expand.mod-small { grid-template-columns: 14px 0fr; padding: 0 5px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label {\n  min-width: 0; overflow: hidden; color: inherit; font: 500 13px / 1.4 var(--font-interface); text-align: start; white-space: nowrap;\n  opacity: 0; transform: translateX(-4px); transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody button.orbit-ui-icon-btn.mod-expand:dir(rtl):not(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) > .orbit-ui-btn-label { transform: translateX(4px); }\nbody button.orbit-ui-icon-btn.mod-expand.mod-small > .orbit-ui-btn-label { font-size: 12px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label::before { content: \"\"; display: inline-block; width: 6px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label::after { content: \"\"; display: inline-block; width: 2px; }\nbody button.orbit-ui-icon-btn.mod-expand:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) { grid-template-columns: 16px 1fr; }\nbody button.orbit-ui-icon-btn.mod-expand.mod-small:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) { grid-template-columns: 14px 1fr; }\nbody button.orbit-ui-icon-btn.mod-expand:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) > .orbit-ui-btn-label { opacity: 1; transform: none; }\nbody button.orbit-ui-icon-btn.mod-expand.has-value { background-color: var(--orbit-ui-accent-soft); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn.mod-expand.has-value:hover:not(:disabled) { background-color: var(--orbit-ui-accent-soft-hover); color: var(--text-accent); }\n\nbody .orbit-ui-chip svg { width: 12px; height: 12px; }\n\n.orbit-ui-count {\n  display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 6px;\n  border-radius: 999px; background: var(--orbit-ui-hover); color: var(--text-muted);\n  font: 600 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums;\n}\n.orbit-ui-count.mod-accent { background: var(--interactive-accent); color: var(--text-on-accent); }\n.orbit-ui-count:empty { display: none; }\n\n.orbit-ui-segmented {\n  position: relative; isolation: isolate; display: inline-flex; flex: none; align-items: center; gap: 2px; padding: 2px;\n  border-radius: calc(var(--orbit-ui-radius-s) + 2px); background: var(--orbit-ui-well);\n}\nbody .orbit-ui-segmented > button {\n  position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px;\n  height: calc(var(--orbit-ui-control) - 4px); min-width: 0; padding: 0 10px; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); font: 500 13px / 1 var(--font-interface); white-space: nowrap; cursor: pointer;\n  transition: color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-segmented > button:hover:not(:disabled) { color: var(--text-normal); }\nbody .orbit-ui-segmented > button:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-segmented > button:disabled { opacity: .5; cursor: not-allowed; }\nbody .orbit-ui-segmented > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) {\n  background: var(--orbit-ui-thumb); color: var(--text-normal); box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px var(--orbit-ui-border);\n}\n.orbit-ui-segmented.has-thumb::before {\n  content: \"\"; position: absolute; z-index: 0; top: 2px; bottom: 2px; left: 0; width: var(--orbit-ui-thumb-w, 0); transform: translateX(var(--orbit-ui-thumb-x, 0));\n  border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-thumb); box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px var(--orbit-ui-border);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody .orbit-ui-segmented.has-thumb > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) { background: transparent; box-shadow: none; }\nbody .orbit-ui-segmented > button svg { flex: 0 0 auto; width: 14px; height: 14px; }\nbody .orbit-ui-segmented.mod-icons > button { width: var(--orbit-ui-control); padding: 0; }\nbody .orbit-ui-segmented.mod-icons > button svg { width: 16px; height: 16px; }\n.orbit-ui-segmented .orbit-ui-count:not(.mod-accent) { min-width: 0; height: auto; padding: 0; background: none; color: var(--text-faint); font-weight: 500; }\nbody .orbit-ui-segmented > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) .orbit-ui-count:not(.mod-accent) { color: var(--text-muted); }\n\n.orbit-ui-toolbar { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; height: 36px; }\n.orbit-ui-toolbar:not(:has(> .orbit-ui-toolbar-start, > .orbit-ui-toolbar-end)) { flex-wrap: wrap; gap: 8px; height: auto; }\n.orbit-ui-toolbar > .orbit-ui-spacer { flex: 1 1 0; min-width: 0; }\n.orbit-ui-toolbar-start, .orbit-ui-toolbar-end { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; }\n.orbit-ui-toolbar-start { flex: 0 1 auto; overflow: clip; overflow-clip-margin: 4px; }\n.orbit-ui-toolbar-end { flex: none; }\n.orbit-ui-toolbar-end > :is(button.orbit-ui-btn:not(.mod-quiet, .mod-link), .orbit-ui-btn-group) { margin-inline-start: 4px; }\n.orbit-ui-toolbar .is-folded { display: none !important; }\n.orbit-ui-toolbar-title { min-width: 0; overflow: hidden; color: var(--text-normal); font: 600 14px / 1.3 var(--font-interface); text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-toolbar.mod-sub { height: 28px; }\n.orbit-ui-toolbar.mod-sub:not(:has(> :is(.orbit-ui-toolbar-start, .orbit-ui-toolbar-end) > :not([hidden]))) { display: none; }\n.orbit-ui-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; color: var(--text-muted); font-size: var(--orbit-ui-meta-size); line-height: 1.4; }\n.orbit-ui-meta > :is(:has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])), :has(+ [hidden] + :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])))::after {\n  content: \"\\2060\u00b7\"; margin-inline-start: 8px; color: var(--text-faint); font-style: normal; font-weight: 400;\n}\n.orbit-ui-meta > :is(.orbit-ui-chip, .orbit-person, .orbit-ui-btn):is(:has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])), :has(+ [hidden] + :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden]))) {\n  position: relative; margin-inline-end: calc(8px + var(--orbit-ui-meta-size) * .3);\n}\n.orbit-ui-meta > :is(.orbit-ui-chip, .orbit-person, .orbit-ui-btn)::after {\n  position: absolute; top: 50%; inset-inline-start: 100%; transform: translateY(-50%); font: 400 var(--orbit-ui-meta-size) / 1 var(--font-interface); letter-spacing: normal;\n}\n.orbit-ui-meta > .orbit-ui-path::after { float: inline-end; }\n.orbit-ui-path { min-width: 0; overflow: hidden; color: var(--text-faint); font-size: var(--orbit-ui-meta-size); text-overflow: ellipsis; white-space: nowrap; }\n\n.orbit-ui-section { margin: 0; }\n.orbit-ui-section + .orbit-ui-section { margin-top: var(--orbit-ui-section-gap); }\n.orbit-ui-section-header {\n  display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 0; margin-bottom: 8px;\n  list-style: none; cursor: pointer; user-select: none; color: var(--text-normal);\n}\n.orbit-ui-section-header::-webkit-details-marker { display: none; }\ndetails.orbit-ui-section > .orbit-ui-section-header::before {\n  content: \"\"; box-sizing: border-box; flex: 0 0 auto; width: 6px; height: 6px; margin-inline-end: calc(var(--orbit-ui-inset) - 14px);\n  border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint);\n  transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\ndetails.orbit-ui-section[open] > .orbit-ui-section-header::before { transform: translateX(1.5px) rotate(45deg); }\n.orbit-ui-section-header:focus-visible { outline: none; border-radius: var(--orbit-ui-radius-s); box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-ui-section-title { margin: 0; font: 650 13px / 1.3 var(--font-interface); letter-spacing: .01em; color: var(--text-normal); }\n.orbit-ui-section-header .orbit-ui-count { margin-inline-start: 2px; }\n.orbit-ui-section-header > .orbit-ui-spacer { flex: 1 1 auto; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header { gap: 6px; min-height: 26px; padding: 0; margin-bottom: 0; }\n.orbit-ui-modal details.orbit-ui-section[open] > .orbit-ui-section-header { margin-bottom: 8px; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header > * { order: 2; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header > .orbit-ui-section-title { order: 0; color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header:hover > .orbit-ui-section-title { color: var(--text-normal); }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::before { content: none; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::after {\n  content: \"\"; order: 1; flex: 0 0 auto; width: 5px; height: 5px; margin: -2px 2px 0; border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint);\n  transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\n.orbit-ui-modal details.orbit-ui-section[open] > .orbit-ui-section-header::after { margin-top: -5px; transform: rotate(45deg); }\n.orbit-ui-stack { display: flex; flex-direction: column; gap: 8px; min-width: 0; }\n\n.orbit-ui-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 24px 12px; color: var(--text-muted); font-size: 13px; line-height: 1.5; text-align: center; }\n.orbit-ui-empty svg:not(.orbit-ui-btn svg) { width: 22px; height: 22px; color: var(--text-faint); }\n.orbit-ui-empty-icon { display: inline-flex; }\n.orbit-ui-empty-text { max-width: 32em; margin: 0; }\nbody .orbit-ui-empty > button.orbit-ui-btn { margin-top: 4px; }\nbody .orbit-ui-banner > svg { width: 16px; height: 16px; margin-top: 1px; flex: 0 0 auto; color: rgb(var(--orbit-ui-tone)); }\n\n.orbit-ui-search { --orbit-ui-search-width: 200px; position: relative; display: inline-flex; flex: none; align-items: center; width: 100%; height: var(--orbit-ui-control); }\n.orbit-ui-search.mod-expand { width: var(--orbit-ui-control); }\n.orbit-ui-search.mod-expand:is(:focus-within, .has-value) { width: var(--orbit-ui-search-width); }\n.orbit-ui-search-icon { position: absolute; z-index: 1; top: 50%; inset-inline-start: 6px; display: inline-flex; color: var(--text-muted); transform: translateY(-50%); pointer-events: none; }\nbody .orbit-ui-search-icon svg { width: 16px; height: 16px; }\nbody .orbit-ui-search > input.orbit-ui-search-input {\n  box-sizing: border-box; width: 100%; height: 100%; min-width: 0; margin: 0; padding: 0 26px 0 28px;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-raised); box-shadow: none;\n  color: var(--text-normal); font: 400 13px / 1 var(--font-interface); cursor: text;\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-search > input.orbit-ui-search-input::placeholder { color: var(--text-faint); }\nbody .orbit-ui-search > input.orbit-ui-search-input::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }\nbody .orbit-ui-search > input.orbit-ui-search-input:hover { border-color: var(--orbit-ui-border-strong); }\nbody .orbit-ui-search > input.orbit-ui-search-input:focus { border-color: hsla(var(--interactive-accent-hsl), .7); box-shadow: 0 0 0 3px hsla(var(--interactive-accent-hsl), .16); outline: none; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value) > input.orbit-ui-search-input { padding: 0; border-color: transparent; background: transparent; color: transparent; cursor: pointer; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value) > input.orbit-ui-search-input::placeholder { color: transparent; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value):hover > input.orbit-ui-search-input { background: var(--orbit-ui-hover); }\n.orbit-ui-search.mod-expand:not(:focus-within, .has-value):hover > .orbit-ui-search-icon { color: var(--text-normal); }\nbody .orbit-ui-search > button.orbit-ui-search-clear { position: absolute; z-index: 1; top: 50%; inset-inline-end: 3px; width: 20px; height: 20px; min-width: 20px; transform: translateY(-50%); }\nbody .orbit-ui-search > button.orbit-ui-search-clear svg { width: 14px; height: 14px; }\n.orbit-ui-search:not(.has-value) > .orbit-ui-search-clear { display: none; }\n\n.orbit-ui-filter-chip {\n  display: inline-flex; flex: none; align-items: center; max-width: 280px; height: var(--orbit-ui-control-s);\n  border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-well); color: var(--text-normal);\n  font: 500 12px / 1 var(--font-interface); transition: background-color var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-filter-chip:hover { background: var(--orbit-ui-press); }\nbody button.orbit-ui-filter-chip-open {\n  display: inline-flex; align-items: center; gap: 5px; height: 100%; min-width: 0; padding: 0 2px 0 8px; margin: 0;\n  border: 0; border-radius: 0; border-start-start-radius: var(--orbit-ui-radius-s); border-end-start-radius: var(--orbit-ui-radius-s);\n  background: transparent; box-shadow: none; color: inherit; font: inherit; cursor: pointer;\n}\nbody button.orbit-ui-filter-chip-open:disabled { opacity: 1; cursor: default; }\nbody button.orbit-ui-filter-chip-open svg { flex: none; width: 13px; height: 13px; color: var(--text-muted); }\n.orbit-ui-filter-chip-field { flex: none; color: var(--text-muted); }\n.orbit-ui-filter-chip-field::after { content: \":\"; }\n.orbit-ui-filter-chip-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody button.orbit-ui-filter-chip-remove {\n  display: inline-flex; flex: none; align-items: center; justify-content: center; width: 20px; height: 20px; min-width: 0; padding: 0; margin: 0 2px 0 0;\n  border: 0; border-radius: 4px; background: transparent; box-shadow: none; color: var(--text-muted); cursor: pointer;\n}\nbody button.orbit-ui-filter-chip-remove:hover { background: var(--orbit-ui-press); color: var(--text-normal); }\nbody button.orbit-ui-filter-chip-remove svg { width: 12px; height: 12px; }\nbody :is(button.orbit-ui-filter-chip-open, button.orbit-ui-filter-chip-remove):focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n\n.orbit-ui-popover {\n  position: fixed; z-index: var(--layer-menu, 65); display: flex; flex-direction: column; box-sizing: border-box;\n  min-width: 220px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); padding: 4px; overflow-y: auto; overscroll-behavior: contain;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-m); background: var(--orbit-ui-pop-bg); box-shadow: var(--orbit-ui-shadow-pop);\n  color: var(--text-normal); font: 400 13px / 1.4 var(--font-interface); text-align: start;\n  animation: orbit-ui-pop-in var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n.orbit-ui-popover[data-side=\"top\"] { animation-name: orbit-ui-pop-in-above; }\n.orbit-ui-popover:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; }\n.orbit-ui-popover [hidden] { display: none !important; }\n@keyframes orbit-ui-pop-in { from { opacity: 0; transform: translateY(4px); } }\n@keyframes orbit-ui-pop-in-above { from { opacity: 0; transform: translateY(-4px); } }\n.orbit-ui-pop-section { display: flex; flex-direction: column; min-width: 0; padding: 2px 0; }\n.orbit-ui-pop-section + .orbit-ui-pop-section { margin: 2px -4px 0; padding: 4px 4px 2px; border-top: var(--orbit-ui-hairline); }\n.orbit-ui-pop-title { padding: 6px 8px 4px; color: var(--text-muted); font: 500 12px / 1.3 var(--font-interface); }\n.orbit-ui-pop-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 32px; padding: 0 8px; border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); }\nbody button.orbit-ui-pop-row {\n  box-sizing: border-box; justify-content: flex-start; width: 100%; height: auto; margin: 0; border: 0; background: transparent; box-shadow: none;\n  font: inherit; text-align: start; cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-pop-row:hover:not(:disabled) { background: var(--orbit-ui-hover); }\nbody button.orbit-ui-pop-row:focus-visible { background: var(--orbit-ui-hover); outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody button.orbit-ui-pop-row:disabled { opacity: .5; cursor: not-allowed; }\n.orbit-ui-pop-row:has(.orbit-ui-switch:not(:disabled)) { cursor: pointer; }\n.orbit-ui-pop-icon { display: inline-flex; flex: none; color: var(--text-muted); }\nbody .orbit-ui-pop-icon svg { width: 16px; height: 16px; }\n.orbit-ui-pop-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-pop-hint { flex: none; color: var(--text-faint); font-size: 12px; font-variant-numeric: tabular-nums; }\n.orbit-ui-pop-control { display: inline-flex; flex: none; align-items: center; gap: 6px; margin-inline-start: auto; }\n.orbit-ui-pop-control:empty { display: none; }\n.orbit-ui-pop-check { width: 16px; height: 16px; color: var(--text-accent); opacity: 0; }\n.orbit-ui-pop-row[aria-pressed=\"true\"] .orbit-ui-pop-check { opacity: 1; }\n\nbody button.orbit-ui-switch {\n  position: relative; display: inline-block; flex: none; box-sizing: border-box; width: 28px; height: 16px; min-width: 0; padding: 0; margin: 0;\n  border: 0; border-radius: 999px; background: var(--orbit-ui-switch-off); box-shadow: none; cursor: pointer;\n  transition: background-color var(--orbit-ui-fast) ease;\n}\nbody button.orbit-ui-switch::after {\n  content: \"\"; position: absolute; top: 2px; inset-inline-start: 2px; width: 12px; height: 12px; border-radius: 50%;\n  background: var(--orbit-ui-switch-thumb); box-shadow: 0 1px 2px rgba(0, 0, 0, .2);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease), background-color var(--orbit-ui-fast) ease;\n}\nbody button.orbit-ui-switch:hover:not(:disabled) { background: color-mix(in srgb, var(--text-normal) 24%, transparent); }\nbody button.orbit-ui-switch[aria-checked=\"true\"] { background: var(--interactive-accent); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]:hover:not(:disabled) { background: color-mix(in srgb, var(--interactive-accent) 88%, var(--text-normal)); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]::after { background: var(--text-on-accent); transform: translateX(12px); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]:dir(rtl)::after { transform: translateX(-12px); }\nbody button.orbit-ui-switch:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 2px; }\nbody button.orbit-ui-switch:disabled { opacity: .5; cursor: not-allowed; }\n.orbit-ui-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }\n\n.orbit-ui-rows { --orbit-ui-cols: minmax(0, 1fr); --orbit-ui-row-h: var(--orbit-ui-row); display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-rows.mod-compact { --orbit-ui-row-h: var(--orbit-ui-row-compact); }\n.orbit-ui-row {\n  display: grid; grid-template-columns: var(--orbit-ui-cols); grid-template-rows: var(--orbit-ui-row-h); align-items: center; column-gap: 8px;\n  min-width: 0; padding-inline: 8px; border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); font-size: 13px; line-height: 1.3;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-row:is(:hover, :focus-within) { background-color: var(--orbit-ui-hover); }\n.orbit-ui-row.is-selected { background-color: var(--orbit-ui-accent-soft); }\n.orbit-ui-row.is-selected:is(:hover, :focus-within) { background-color: var(--orbit-ui-accent-soft-hover); }\n.orbit-ui-row.is-action { cursor: pointer; }\n.orbit-ui-row:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\n.orbit-ui-cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-cell.mod-title { color: var(--text-normal); font-size: 13px; font-weight: 450; }\n.orbit-ui-cell:is(.mod-meta, .mod-num) { color: var(--text-muted); font-size: 12px; }\n.orbit-ui-cell.mod-num { font-variant-numeric: tabular-nums; text-align: end; }\n.orbit-ui-cell:is(.mod-icon, .mod-actions) { display: flex; align-items: center; gap: 2px; overflow: visible; }\n.orbit-ui-cell.mod-chips { display: flex; align-items: center; gap: 4px; }\n.orbit-ui-cell.mod-actions { justify-content: flex-end; opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-row:is(:hover, :focus-within) > .orbit-ui-cell.mod-actions { opacity: 1; }\n@media (hover: none) { .orbit-ui-cell.mod-actions { opacity: 1; } }\n.orbit-ui-cell.mod-detail { grid-column: var(--orbit-ui-detail-col, 1 / -1); align-self: start; margin-top: -5px; padding-bottom: 7px; color: var(--text-muted); font-size: 12px; }\n\n.orbit-ui-group { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-group-header { display: flex; align-items: center; gap: 4px; height: 28px; min-width: 0; border-bottom: var(--orbit-ui-hairline); }\nbody button.orbit-ui-group-toggle {\n  display: inline-flex; flex: 1 1 auto; align-items: center; justify-content: flex-start; gap: 6px; height: 24px; min-width: 0; padding: 0 6px 0 4px; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); font: 600 12px / 1 var(--font-interface); text-align: start; cursor: pointer;\n  transition: color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-group-toggle:hover { background: transparent; color: var(--text-normal); }\nbody button.orbit-ui-group-toggle:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n.orbit-ui-group-chevron { display: inline-flex; flex: none; color: var(--text-faint); transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease); }\nbody .orbit-ui-group-chevron svg, body .orbit-ui-group-icon svg { width: 14px; height: 14px; }\n.orbit-ui-group.is-open .orbit-ui-group-chevron { transform: rotate(90deg); }\n.orbit-ui-group-icon { display: inline-flex; flex: none; color: var(--text-muted); }\n.orbit-ui-group-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-group-header .orbit-ui-count { min-width: 0; height: auto; padding: 0; background: none; color: var(--text-faint); font-weight: 500; }\n.orbit-ui-group-actions { display: inline-flex; flex: none; align-items: center; gap: 2px; opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-group-header:is(:hover, :focus-within) > .orbit-ui-group-actions { opacity: 1; }\n@media (hover: none) { .orbit-ui-group-actions { opacity: 1; } }\n.orbit-ui-group-body { display: grid; grid-template-rows: 1fr; }\n.orbit-ui-group:not(.is-open) > .orbit-ui-group-body { grid-template-rows: 0fr; visibility: hidden; }\n.orbit-ui-group-inner { min-height: 0; overflow: clip; transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease); }\n.orbit-ui-group:not(.is-open) > .orbit-ui-group-body > .orbit-ui-group-inner { opacity: 0; transform: translateY(-4px); }\n\n.orbit-ui-thead {\n  position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: var(--orbit-ui-cols); align-items: center; column-gap: 8px;\n  height: 28px; padding-inline: 8px; border-bottom: var(--orbit-ui-hairline); background: var(--orbit-ui-thead-bg, var(--background-primary));\n  color: var(--text-muted); font: 500 12px / 1 var(--font-interface);\n}\n.orbit-ui-th { display: inline-flex; align-items: center; gap: 4px; justify-self: start; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; }\n.orbit-ui-th.mod-num { justify-self: end; }\nbody button.orbit-ui-th {\n  height: 22px; padding: 0 4px; margin: 0 -4px; border: 0; border-radius: 4px; background: transparent; box-shadow: none;\n  color: inherit; font: inherit; cursor: pointer; transition: color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-th:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-th:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n.orbit-ui-th:is([aria-sort=\"ascending\"], [aria-sort=\"descending\"]) { color: var(--text-normal); }\n.orbit-ui-th:is([aria-sort=\"ascending\"], [aria-sort=\"descending\"])::after {\n  content: \"\"; flex: none; box-sizing: border-box; width: 6px; height: 6px; margin: 0 2px;\n  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1.5px) rotate(45deg);\n}\n.orbit-ui-th[aria-sort=\"ascending\"]::after { transform: translateY(1.5px) rotate(-135deg); }\n\n.orbit-ui-status, .orbit-ui-priority { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 14px; height: 14px; color: var(--text-muted); }\nbody .orbit-ui-status svg, body .orbit-ui-priority svg { display: block; width: 14px; height: 14px; overflow: visible; }\n.orbit-ui-status:is([data-status=\"backlog\"], [data-status=\"canceled\"]), .orbit-ui-priority[data-priority=\"none\"] { color: var(--text-faint); }\n.orbit-ui-status[data-status=\"in-progress\"] { color: rgb(var(--color-yellow-rgb)); }\n.orbit-ui-status[data-status=\"in-review\"] { color: rgb(var(--color-green-rgb)); }\n.orbit-ui-status[data-status=\"done\"] { color: var(--interactive-accent); }\n.orbit-ui-priority[data-priority=\"urgent\"] { color: rgb(var(--color-orange-rgb)); }\n.orbit-ui-priority .is-off { opacity: .3; }\n:is(.orbit-ui-status, .orbit-ui-priority) .orbit-ui-icon-cut { stroke: var(--orbit-ui-icon-cut, var(--background-primary)); }\n:is(.orbit-ui-status, .orbit-ui-priority) .orbit-ui-icon-cut-fill { fill: var(--orbit-ui-icon-cut, var(--background-primary)); }\n\n.orbit-ui-avatars { display: inline-flex; flex: none; align-items: center; isolation: isolate; }\n.orbit-ui-avatars > .orbit-person { position: relative; z-index: 1; width: 20px; height: 20px; min-width: 20px; font-size: 8px; box-shadow: 0 0 0 2px var(--orbit-ui-avatar-ring, var(--background-primary)); }\n.orbit-ui-avatars > .orbit-person:nth-child(1) { z-index: 3; }\n.orbit-ui-avatars > .orbit-person:nth-child(2) { z-index: 2; }\n.orbit-ui-avatars > .orbit-person.orbit-person-cjk { font-size: 9.5px; }\n.orbit-ui-avatars > .orbit-person + .orbit-person { margin-inline-start: -6px; }\n.orbit-ui-avatars-more { margin-inline-start: 4px; color: var(--text-muted); font: 500 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums; }\n\n.orbit-ui-spinner {\n  display: inline-block; flex: none; box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%;\n  border: 1.5px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor; color: var(--text-muted);\n  animation: orbit-ui-spin 700ms linear infinite;\n}\n@keyframes orbit-ui-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }\n\nbody button.orbit-ui-btn > svg.orbit-ui-btn-trail { width: 12px; height: 12px; margin-inline-end: -2px; color: var(--text-muted); transition: transform var(--orbit-ui-fast) ease; }\nbody button.orbit-ui-btn:is(.mod-primary, .mod-soft, .mod-danger, .mod-link, [aria-pressed=\"true\"]) > svg.orbit-ui-btn-trail { color: inherit; }\nbody button.orbit-ui-btn[aria-expanded=\"true\"]:not(.mod-primary, .mod-soft, .mod-link, [aria-pressed=\"true\"]) { background-color: var(--orbit-ui-raised-active); border-color: var(--orbit-ui-border-strong); }\nbody button.orbit-ui-btn.mod-quiet[aria-expanded=\"true\"]:not([aria-pressed=\"true\"]) { background-color: var(--orbit-ui-press); border-color: transparent; color: var(--text-normal); }\nbody button.orbit-ui-btn[aria-expanded=\"true\"] > svg.orbit-ui-btn-chevron { transform: rotate(180deg); }\n.orbit-ui-link { color: var(--text-accent); font-weight: 500; cursor: pointer; border-radius: 2px; overflow-wrap: break-word; -webkit-box-decoration-break: clone; box-decoration-break: clone; }\n.orbit-ui-link:hover { text-decoration: underline; text-underline-offset: 2px; }\n.orbit-ui-link:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\n.orbit-ui-link[aria-disabled=\"true\"] { opacity: .5; cursor: not-allowed; text-decoration: none; }\n.orbit-ui-filter-chip > span.orbit-ui-filter-chip-open { display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 100%; padding: 0 2px 0 8px; }\n.orbit-ui-filter-chip > span.orbit-ui-filter-chip-open svg { flex: none; width: 13px; height: 13px; color: var(--text-muted); }\n.orbit-ui-filter-chip > .orbit-ui-filter-chip-open:last-child { padding-inline-end: 8px; }\n.orbit-ui-filter-chip.is-static:hover { background: var(--orbit-ui-well); }\n.orbit-ui-avatar-filter { display: inline-flex; flex: none; align-items: center; gap: 3px; }\nbody .orbit-ui-avatar-filter > .orbit-person { width: 24px; height: 24px; min-width: 24px; font-size: 9px; transition: opacity var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease; }\nbody .orbit-ui-avatar-filter > .orbit-person.orbit-person-cjk { font-size: 10.5px; }\n.orbit-ui-avatar-filter.is-filtered > .orbit-person:not([aria-pressed=\"true\"]) { opacity: .4; }\n.orbit-ui-avatar-filter.is-filtered > .orbit-person:not([aria-pressed=\"true\"]):hover { opacity: .75; }\nbody .orbit-ui-avatar-filter > .orbit-person[aria-pressed=\"true\"] { box-shadow: 0 0 0 2px var(--orbit-ui-avatar-ring, var(--background-primary)), 0 0 0 3.5px var(--interactive-accent); }\nbody .orbit-ui-avatar-filter > .orbit-person:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 2px; }\nbody .orbit-ui-avatar-filter > button.orbit-ui-btn { margin-inline-start: 2px; }\n\n@media (prefers-reduced-motion: reduce) {\n  body button.orbit-ui-btn, body button.orbit-ui-icon-btn, body button.orbit-ui-icon-btn.mod-expand, body button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label,\n  body .orbit-ui-segmented > button, .orbit-ui-segmented.has-thumb::before, body .orbit-ui-search > input.orbit-ui-search-input,\n  .orbit-ui-filter-chip, body button.orbit-ui-pop-row, body button.orbit-ui-switch, body button.orbit-ui-switch::after, .orbit-ui-row, .orbit-ui-cell.mod-actions,\n  body button.orbit-ui-group-toggle, .orbit-ui-group-chevron, .orbit-ui-group-actions, .orbit-ui-group-inner,\n  body button.orbit-ui-th,\n  .orbit-ui-card, details.orbit-ui-section > .orbit-ui-section-header::before, .orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::after, .orbit-ui-card-actions { transition: none; }\n  body button.orbit-ui-btn:active:not(:disabled, [aria-disabled=\"true\"]) { transform: none; }\n  .orbit-ui-popover { animation: none; }\n  .orbit-ui-spinner, body :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading::before { animation-duration: 1.6s; }\n}\n@media (prefers-reduced-motion: reduce) {\n  body button.orbit-ui-btn > svg.orbit-ui-btn-trail, body .orbit-ui-avatar-filter > .orbit-person { transition: none; }\n}\n\n.orbit-ui-panes { display: flex; flex-direction: column; min-height: 0; }\n.orbit-ui-pane { display: flex; flex: 1 1 0px; flex-direction: column; min-height: 104px; }\n.orbit-ui-pane.is-folded { flex: 0 0 auto; min-height: 0; }\n.orbit-ui-pane-header {\n  display: flex; flex: none; align-items: center; gap: 8px; min-height: 34px; padding: 4px 8px 4px 0; border-radius: var(--orbit-ui-radius-s);\n  color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; cursor: pointer; user-select: none;\n}\n.orbit-ui-pane-header::before {\n  content: \"\"; box-sizing: border-box; flex: 0 0 auto; width: 6px; height: 6px; margin-inline-end: calc(var(--orbit-ui-inset) - 14px);\n  border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint); transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\n.orbit-ui-pane-header[aria-expanded=\"true\"]::before { transform: translateX(1.5px) rotate(45deg); }\n.orbit-ui-pane-header:hover { color: var(--text-normal); }\n.orbit-ui-pane-header:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-ui-pane-header[aria-disabled=\"true\"] { cursor: default; opacity: .55; }\n.orbit-ui-pane-header[aria-disabled=\"true\"]:hover { color: var(--text-muted); }\n.orbit-ui-pane-header[aria-disabled=\"true\"]::before { opacity: .5; }\n.orbit-ui-pane-title { color: inherit; }\n.orbit-ui-pane-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }\n.orbit-ui-pane.is-folded > .orbit-ui-pane-body { display: none; }\n.orbit-ui-pane-divider { position: relative; z-index: 2; flex: none; height: 9px; margin: -4px 0; cursor: row-resize; touch-action: none; }\n.orbit-ui-pane-divider::after { content: \"\"; position: absolute; inset-inline: 0; top: 4px; height: 1px; background: var(--orbit-ui-border); transition: background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease; }\n.orbit-ui-pane-divider:not(.is-inert):hover::after, .orbit-ui-pane-divider.is-dragging::after { background: var(--interactive-accent); box-shadow: 0 0 0 .5px var(--interactive-accent); }\n.orbit-ui-pane-divider:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; }\n.orbit-ui-pane-divider.is-inert { cursor: default; }\n.orbit-ui-panes.is-resizing { cursor: row-resize; user-select: none; }\n.orbit-ui-panes.is-resizing .orbit-ui-pane-body { pointer-events: none; }\n@media (prefers-reduced-motion: reduce) { .orbit-ui-pane-header::before, .orbit-ui-pane-divider::after { transition: none; } }\n\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn, .orbit-ui-btn-badge, .orbit-ui-btn-group, .orbit-ui-kbd, .orbit-ui-count, .orbit-ui-segmented,\n  .orbit-ui-segmented > button, .orbit-ui-toolbar, .orbit-ui-toolbar-start, .orbit-ui-toolbar-end, .orbit-ui-meta, .orbit-ui-section-header, .orbit-ui-stack,\n  .orbit-ui-empty, .orbit-ui-empty-icon, .orbit-ui-search, .orbit-ui-search-icon, .orbit-ui-filter-chip, .orbit-ui-filter-chip-open, button.orbit-ui-filter-chip-remove,\n  .orbit-ui-popover, .orbit-ui-pop-section, .orbit-ui-pop-row, .orbit-ui-pop-icon, .orbit-ui-pop-control, button.orbit-ui-switch, .orbit-ui-rows, .orbit-ui-row,\n  .orbit-ui-cell.mod-icon, .orbit-ui-cell.mod-actions, .orbit-ui-cell.mod-chips, .orbit-ui-group, .orbit-ui-group-header, button.orbit-ui-group-toggle,\n  .orbit-ui-group-chevron, .orbit-ui-group-icon, .orbit-ui-group-actions, .orbit-ui-group-body, .orbit-ui-thead, .orbit-ui-th, .orbit-ui-status,\n  .orbit-ui-priority, .orbit-ui-avatars, .orbit-ui-spinner, .orbit-ui-avatar-filter, .orbit-ui-link, .orbit-ui-panes, .orbit-ui-pane,\n  .orbit-ui-pane-header)[hidden] { display: none; }\n";
+},
+"orbit-core/styles/tokens.css": (module, exports) => {
+module.exports = "body {\n  --orbit-ui-radius-s: 6px;\n  --orbit-ui-radius-m: 10px;\n  --orbit-ui-radius-l: 14px;\n  --orbit-ui-border: var(--background-modifier-border);\n  --orbit-ui-border-strong: var(--background-modifier-border-hover);\n  --orbit-ui-surface: var(--background-primary);\n  --orbit-ui-surface-alt: var(--background-secondary);\n  --orbit-ui-hover: var(--background-modifier-hover);\n  --orbit-ui-meta-size: 12px;\n  --orbit-ui-body-size: 14px;\n  --orbit-ui-focus: 0 0 0 2px hsla(var(--interactive-accent-hsl), .45);\n  --orbit-ui-inset: 12px;\n  --orbit-ui-section-gap: 16px;\n  --orbit-ui-label-width: 84px;\n  --orbit-ui-line: 28px;\n  --orbit-ui-avatar: 24px;\n  --orbit-ui-indent: 32px;\n  --orbit-ui-list-indent: 1.25em;\n  --orbit-ui-row: 34px;\n  --orbit-ui-row-compact: 28px;\n  --orbit-ui-control: 28px;\n  --orbit-ui-control-s: 24px;\n  --orbit-ui-control-l: 32px;\n  --orbit-ui-space-1: 2px;\n  --orbit-ui-space-2: 4px;\n  --orbit-ui-space-3: 6px;\n  --orbit-ui-space-4: 8px;\n  --orbit-ui-space-5: 10px;\n  --orbit-ui-space-6: 12px;\n  --orbit-ui-space-7: 16px;\n  --orbit-ui-space-8: 20px;\n  --orbit-ui-space-9: 24px;\n  --orbit-ui-space-10: 32px;\n  --orbit-ui-radius-xs: 4px;\n  --orbit-ui-radius-xl: 18px;\n  --orbit-ui-radius-pill: 999px;\n  --orbit-ui-text-2xs: 10.5px;\n  --orbit-ui-text-xs: 11.5px;\n  --orbit-ui-text-s: 12px;\n  --orbit-ui-text-m: 13px;\n  --orbit-ui-text-l: 14px;\n  --orbit-ui-text-xl: 17px;\n  --orbit-ui-text-2xl: 20px;\n  --orbit-ui-weight-medium: 500;\n  --orbit-ui-weight-strong: 600;\n  --orbit-ui-weight-title: 650;\n  --orbit-ui-icon-xs: 12px;\n  --orbit-ui-icon-s: 14px;\n  --orbit-ui-icon-m: 16px;\n  --orbit-ui-icon-l: 18px;\n  --orbit-ui-avatar-s: 18px;\n  --orbit-ui-avatar-m: 20px;\n  --orbit-ui-avatar-l: 24px;\n  --orbit-ui-elevation-1: 0 1px 1px rgba(0, 0, 0, .04), 0 1px 2px rgba(0, 0, 0, .06);\n  --orbit-ui-elevation-2: 0 2px 6px rgba(0, 0, 0, .08), 0 1px 2px rgba(0, 0, 0, .06);\n  --orbit-ui-elevation-3: 0 8px 24px rgba(0, 0, 0, .14), 0 2px 6px rgba(0, 0, 0, .08);\n  --orbit-ui-overlay-bg: var(--background-primary);\n  --orbit-ui-z-sticky: 3;\n  --orbit-ui-z-float: 5;\n  --orbit-ui-z-overlay: var(--layer-menu, 65);\n  --orbit-ui-z-tooltip: var(--layer-tooltip, 70);\n  --orbit-ui-feedback: 80ms;\n  --orbit-ui-fast: 100ms;\n  --orbit-ui-slow: var(--orbit-ui-fast);\n  --orbit-ui-ease: cubic-bezier(.2, .8, .2, 1);\n  --orbit-ui-ease-exit: cubic-bezier(.4, 0, 1, 1);\n  --orbit-ui-progress-delay: 120ms;\n  --orbit-ui-busy-delay: 400ms;\n  --orbit-ui-pulse: 1200ms;\n  --orbit-ui-shadow-xs: var(--orbit-ui-elevation-1);\n  --orbit-ui-shadow-pop: var(--orbit-ui-elevation-3);\n  --orbit-ui-skeleton: color-mix(in srgb, var(--text-normal) 7%, transparent);\n  --orbit-ui-hairline: 1px solid var(--orbit-ui-border);\n  --orbit-ui-accent-soft: hsla(var(--interactive-accent-hsl), .12);\n  --orbit-ui-accent-soft-hover: hsla(var(--interactive-accent-hsl), .18);\n  --orbit-ui-focus-color: hsla(var(--interactive-accent-hsl), .7);\n  --orbit-ui-focus-ring: 0 0 0 2px var(--orbit-ui-focus-color);\n  --orbit-ui-focus-ring-inset: inset 0 0 0 2px var(--orbit-ui-focus-color);\n  --orbit-ui-raised: var(--background-primary);\n  --orbit-ui-raised-hover: color-mix(in srgb, var(--background-primary) 95%, var(--text-normal));\n  --orbit-ui-raised-active: color-mix(in srgb, var(--background-primary) 90%, var(--text-normal));\n  --orbit-ui-press: color-mix(in srgb, var(--text-normal) 10%, transparent);\n  --orbit-ui-well: color-mix(in srgb, var(--text-normal) 5%, transparent);\n  --orbit-ui-thumb: var(--background-primary);\n  --orbit-ui-pop-bg: var(--orbit-ui-overlay-bg);\n  --orbit-ui-switch-off: color-mix(in srgb, var(--text-normal) 18%, transparent);\n  --orbit-ui-switch-thumb: var(--background-primary);\n}\n.theme-dark {\n  --orbit-ui-elevation-1: 0 1px 1px rgba(0, 0, 0, .18), 0 1px 2px rgba(0, 0, 0, .22);\n  --orbit-ui-elevation-2: 0 4px 12px rgba(0, 0, 0, .32), 0 1px 3px rgba(0, 0, 0, .24);\n  --orbit-ui-elevation-3: 0 12px 32px rgba(0, 0, 0, .44), 0 2px 8px rgba(0, 0, 0, .28);\n  --orbit-ui-overlay-bg: var(--background-secondary);\n  --orbit-ui-skeleton: color-mix(in srgb, var(--text-normal) 9%, transparent);\n  --orbit-ui-raised: color-mix(in srgb, var(--text-normal) 6%, transparent);\n  --orbit-ui-raised-hover: color-mix(in srgb, var(--text-normal) 10%, transparent);\n  --orbit-ui-raised-active: color-mix(in srgb, var(--text-normal) 14%, transparent);\n  --orbit-ui-thumb: color-mix(in srgb, var(--text-normal) 13%, transparent);\n  --orbit-ui-switch-thumb: var(--text-normal);\n}\n@media (prefers-reduced-motion: reduce) {\n  body {\n    --orbit-ui-feedback: 0ms;\n    --orbit-ui-fast: 0ms;\n    --orbit-ui-pulse: 0ms;\n  }\n}\n";
+},
 "orbit-core/ui/state.js": (module, exports) => {
 "use strict";
 
-/**
- * Shared cross-bundle UI state mounted on `document.__orbitUiState` (`V3-35`)
- * so multiple Orbit plugins coordinate overlay exclusivity and unique DOM/ARIA IDs.
- */
 function uiState(doc) {
   const target = doc || globalThis.activeDocument || globalThis.document;
   if (!target || typeof target !== "object") {
@@ -2254,9 +2450,6 @@ function hiddenWindow(win) {
   try { return win?.document?.hidden === true; } catch { return false; }
 }
 
-/**
- * Coalesces bursts of updates into a single run per animation frame (or timer when hidden/headless).
- */
 function frameBatched(fn, getWindow = null) {
   let frame = null;
   let timer = null;
@@ -2264,7 +2457,7 @@ function frameBatched(fn, getWindow = null) {
 
   const clear = () => {
     if (frame !== null) {
-      try { win?.cancelAnimationFrame?.(frame); } catch { /* Window may already be closed. */ }
+      try { win?.cancelAnimationFrame?.(frame); } catch {}
       frame = null;
     }
     if (timer !== null) {
@@ -2299,7 +2492,7 @@ function yieldTurn() {
     return new Promise(resolve => {
       const channel = new globalThis.MessageChannel();
       channel.port1.onmessage = () => {
-        try { channel.port1.close(); channel.port2.close(); } catch { /* Ignore closed ports. */ }
+        try { channel.port1.close(); channel.port2.close(); } catch {}
         resolve();
       };
       channel.port2.postMessage(undefined);
@@ -2313,11 +2506,6 @@ module.exports = { frameBatched, hiddenWindow, yieldTurn };
 },
 "orbit-core/runtime/i18n.js": (module, exports) => {
 "use strict";
-
-/**
- * Lightweight, zero-static-catalog translation engine (`PERF-03`).
- * Plugins register only the locale catalogs they actually use via `configureI18n` or `registerCatalogs`.
- */
 
 const catalogs = [];
 let activeLanguage = "zh-CN";
@@ -2398,18 +2586,6 @@ module.exports = {
 },
 "orbit-core/collab/properties.js": (module, exports) => {
 "use strict";
-// Document properties (front matter): one model for the whole suite, the same one that TeamHub's Guides/14-metadata.md
-// describes for people and agents. ORDER is the canonical order; keys that it does not list keep their relative order
-// after it. TYPES are the Obsidian property types (`.obsidian/types.json` stores them under lowercase keys). LEGACY_KEYS
-// are keys that older builds and workflows wrote and that the model replaces; migrate() folds them into the canonical
-// keys. Pure functions only: callers decide when to write. `editor-width` (a note's own text width, 0–100, read by
-// Identity's text width) sits last, where older builds already keep unlisted keys.
-//
-// The canonical text (serialize, plan) is what Obsidian's own writer emits for the same values (Obsidian 1.15 writes
-// front matter with the `yaml` package: block lists indented by two spaces, `[]` for an empty list, plain scalars where
-// YAML reads them back as the same string, double quotes otherwise), so a later Properties-panel edit never flips the
-// format back. TeamHub's tool tests run the same golden cases (orbit-identity/test/properties-golden.json) against its
-// Python writer: a rule changed here changes there too.
 
 const ORDER = Object.freeze([
   "added", "updated", "created",
@@ -2424,8 +2600,6 @@ const ORDER = Object.freeze([
   "aliases", "tags", "cssclasses",
   "sources",
   "editor-width",
-  // Keys added in 0.1.0 go last: builds that do not know them keep unknown keys after every listed one, so any other
-  // place would make two builds reorder a note back and forth.
   "orbit_related", "orbit_published",
 ]);
 const TYPES = Object.freeze({
@@ -2438,21 +2612,14 @@ const TYPES = Object.freeze({
   aliases: "aliases", tags: "tags", cssclasses: "multitext", sources: "multitext",
   "editor-width": "number", orbit_related: "multitext", orbit_published: "text",
 });
-// Keys whose lists merge as sets across devices (Orbit Sync's front matter merge): a value one side added stays, a value
-// one side removed goes. `updated` merges to the later date. Every other key merges as a whole value.
 const SET_KEYS = Object.freeze(["Author", "Agent", "orbit_reviewers", "orbit_assignees", "orbit_editors", "orbit_notify_senders", "aliases", "tags", "cssclasses", "sources", "orbit_related"]);
 const LATEST_KEYS = Object.freeze(["updated"]);
-// The fields each kind of document carries. `required` are the keys a complete note of that kind has (only reported
-// when missing, never guessed); `optional` may appear. Agent files take only dates (memory facts add `sources`).
 const KINDS = Object.freeze({
   human: { required: ["added", "updated", "Author"], optional: ["created", "orbit_owner", "Agent", "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "editor-width", "orbit_related", "orbit_published"] },
   "agent-page": { required: ["added", "updated", "Author", "Agent", "origin", "orbit_reviewers"], optional: ["created", "status", "orbit_review", "orbit_review_round", "orbit_review_decision", "orbit_owner", "orbit_document_id", "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites", "workspace", "aliases", "tags", "cssclasses", "sources", "editor-width", "orbit_published"] },
   "member-board": { required: ["added", "updated", "Author", "orbit_kind", "orbit_owner", "orbit_member"], optional: ["orbit_folder_token"] },
   "agent-file": { required: ["added", "updated"], optional: ["created", "sources", "status", "workspace", "name", "description"] },
 });
-// Keys that the model replaces. Attribution variants fold into Author / Agent; the review trail of older agent workflows
-// (reviewed_by, reviewed_at, review_basis) is the review decision now; `status: approved` is dropped because an approved
-// page carries no status (other values, such as review or draft, stay).
 const LEGACY_KEYS = Object.freeze(["orbit_author", "author", "authors", "agent", "agents", "reviewed_by", "reviewed_at", "review_basis"]);
 const ORDER_RANK = new Map(ORDER.map((key, index) => [key, index]));
 const ORDER_SET = new Set(ORDER);
@@ -2461,14 +2628,12 @@ const LEGACY_KEY_SET = new Set(LEGACY_KEYS);
 const BAD_KEY_START = new Set(["#", "'", '"', "{", "}", "[", "]", ",", "?", "&", "*", "!", "|", ">", "%", "@", "`", ":"]);
 const PARSE_LRU_MAX = 512;
 const PARSE_LRU = new Map();
-// Value rules of the canonical form, by key.
 const DATE_KEYS = new Set(["added", "updated", "created", "orbit_due"]);
 const LOGIN_LISTS = new Set(["Author", "orbit_reviewers", "orbit_editors", "orbit_assignees", "orbit_notify_senders"]);
 const LOGIN_VALUES = new Set(["orbit_owner", "orbit_member"]);
 const NUMBER_KEYS = new Set(["orbit_review_round", "orbit_notify_round", "editor-width"]);
 const BOOLEAN_KEYS = new Set(["orbit_notify_rewrites"]);
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-// A front matter block longer than this is not looked at (the same limit as the editor's front matter scan).
 const MAX_LINES = 2000;
 const has = (object, key) => object != null && Object.prototype.hasOwnProperty.call(object, key);
 const listOf = value => Array.isArray(value) ? value : value === undefined || value === null || value === "" ? [] : [value];
@@ -2477,9 +2642,7 @@ function login(value) {
   const id = value.trim().replace(/^@/, "").toLowerCase();
   return LOGIN.test(id) ? id : null;
 }
-// The canonical position of a key: its index in ORDER, or after every listed key (stable for unlisted keys).
 const rank = key => { const index = ORDER_RANK.get(key); return index === undefined ? ORDER.length : index; };
-// A new object with the same entries in canonical order. Unlisted keys keep their relative order after the listed ones.
 function ordered(frontmatter) {
   const keys = Object.keys(frontmatter || {});
   const sorted = keys.map((key, index) => ({ key, index })).sort((a, b) => rank(a.key) - rank(b.key) || a.index - b.index).map(item => item.key);
@@ -2487,8 +2650,6 @@ function ordered(frontmatter) {
   for (const key of sorted) result[key] = frontmatter[key];
   return result;
 }
-// Reorders the object that Obsidian's processFrontMatter passes in place (it serializes in insertion order). Returns true
-// when the order changed.
 function reorder(frontmatter) {
   if (!frontmatter || typeof frontmatter !== "object") return false;
   const before = Object.keys(frontmatter), next = ordered(frontmatter), after = Object.keys(next);
@@ -2497,20 +2658,12 @@ function reorder(frontmatter) {
   for (const key of after) frontmatter[key] = next[key];
   return true;
 }
-// The kind of a note from its path and front matter. `section` is Split Explorer's section of the note ("human",
-// "agent" or null when unknown); a note in the Agent section is an agent file unless it is a member board page.
 function kindOf(frontmatter = {}, { section = null } = {}) {
   if (["personal-tasks", "personal-board"].includes(frontmatter?.orbit_kind)) return "member-board";
   if (section === "agent") return "agent-file";
   if (frontmatter?.origin === "agent") return "agent-page";
   return "human";
 }
-// Folds legacy keys into the model. Returns { frontmatter, changes, kept }: `changes` names each key that was added,
-// changed or removed, `kept` the legacy keys left in place because their values are not valid logins. The input is not
-// modified. Never guesses: valid legacy values join the canonical list (deduplicated in lower case, the canonical list's
-// order first), invalid ones keep every legacy key in place. Agent files carry no people: their legacy attribution and
-// empty contributor lists go. `location` is the section that the note's location gives without its own `workspace`
-// property: a `workspace` value equal to it says nothing and goes (with an unknown location it stays).
 function migrate(frontmatter = {}, { kind = kindOf(frontmatter), location = null } = {}) {
   const fm = { ...(frontmatter || {}) }, changes = [], kept = [];
   const drop = key => { if (has(fm, key)) { delete fm[key]; changes.push(key); } };
@@ -2520,7 +2673,6 @@ function migrate(frontmatter = {}, { kind = kindOf(frontmatter), location = null
     const values = present.flatMap(key => listOf(fm[key]));
     if (values.some(value => !valid(value))) { kept.push(...present); return; }
     const existing = has(fm, target) ? listOf(fm[target]) : null;
-    // Logins compare in lower case, so `Author: [sample-reviewer]` and `author: samplereviewer03` are one person.
     const base = target === "Author" && existing?.every(value => login(value)) ? existing.map(login) : existing || [];
     const merged = [...new Set([...base, ...values.map(value => target === "Author" ? login(value) : String(value).trim())])];
     if (!existing || JSON.stringify(merged) !== JSON.stringify(existing)) { fm[target] = merged; changes.push(target); }
@@ -2530,29 +2682,23 @@ function migrate(frontmatter = {}, { kind = kindOf(frontmatter), location = null
     for (const key of ["orbit_author", "author", "authors"]) drop(key);
     for (const key of ["Author", "orbit_owner"]) if (has(fm, key) && !listOf(fm[key]).length) drop(key);
   } else {
-    // Legacy scalar ownership survives as orbit_owner when nothing else names an owner.
     if (has(fm, "orbit_author") && !has(fm, "Author") && !has(fm, "orbit_owner") && login(fm.orbit_author)) { fm.orbit_owner = login(fm.orbit_author); changes.push("orbit_owner"); }
     fold("Author", ["orbit_author", "author", "authors"], value => Boolean(login(value)));
   }
   fold("Agent", ["agent", "agents"], value => typeof value === "string" && Boolean(value.trim()));
   for (const key of ["reviewed_by", "reviewed_at", "review_basis"]) drop(key);
-  // Member board pages are Orbit-managed Board data: older builds marked some `origin: agent`, which they never carry.
   if (kind === "member-board") drop("origin");
   if (has(fm, "status") && fm.status === "approved" && kind !== "agent-file") drop("status");
   if (location && has(fm, "workspace") && fm.workspace === location) drop("workspace");
-  // People tags (`people/<login>`) were written by early builds; Orbit never adds them now.
   if (has(fm, "tags")) {
     const tags = listOf(fm.tags), rest = tags.filter(tag => !(typeof tag === "string" && /^#?people\//.test(tag.trim())));
     if (rest.length !== tags.length) { if (rest.length) fm.tags = rest; else delete fm.tags; changes.push("tags"); }
   }
   return { frontmatter: fm, changes: [...new Set(changes)], kept: [...new Set(kept)] };
 }
-// The required keys a note of `kind` lacks (absent, or present without a value).
 function missing(frontmatter = {}, kind = kindOf(frontmatter)) {
   return (KINDS[kind]?.required || []).filter(key => !has(frontmatter, key) || frontmatter[key] === null || frontmatter[key] === undefined);
 }
-
-// ---- Canonical values ----
 
 function validDate(text) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
@@ -2560,7 +2706,6 @@ function validDate(text) {
   const date = new Date(Date.UTC(+match[1], +match[2] - 1, +match[3]));
   return date.getUTCFullYear() === +match[1] && date.getUTCMonth() === +match[2] - 1 && date.getUTCDate() === +match[3];
 }
-// `YYYY-MM-DD`; a time after it goes; `YYYY/MM/DD` and `YYYY.MM.DD` convert; anything else is undefined (kept as written).
 function dateValue(value) {
   if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
   if (typeof value !== "string") return undefined;
@@ -2568,14 +2713,11 @@ function dateValue(value) {
   const date = slashed ? `${slashed[1]}-${slashed[2]}-${slashed[3]}` : /^\d{4}-\d{2}-\d{2}(?:[T ]|$)/.test(text) ? text.slice(0, 10) : "";
   return validDate(date) ? date : undefined;
 }
-// Lower-case logins without `@`, first occurrence kept; a text splits on commas and spaces when every part is a login.
-// One invalid entry leaves the whole field as written (undefined).
 function loginListValue(value, key) {
   const items = typeof value === "string" ? value.split(/[\s,]+/).filter(Boolean) : listOf(value);
   const ids = items.map(item => key === "orbit_notify_senders" && typeof item === "string" && item.trim().replace(/^@/, "").toLowerCase() === "all" ? "all" : login(item));
   return ids.every(Boolean) ? [...new Set(ids)] : undefined;
 }
-// Other lists: a scalar becomes a one-item list; `tags` also splits a text on commas and spaces and drops a leading `#`.
 function textListValue(value, key) {
   const items = key === "tags" && typeof value === "string" ? value.split(/[\s,]+/).filter(Boolean) : listOf(value);
   if (items.some(item => typeof item !== "string" || !item.trim())) return undefined;
@@ -2583,8 +2725,6 @@ function textListValue(value, key) {
   const tags = items.map(item => item.trim().replace(/^#/, ""));
   return tags.every(Boolean) ? tags : undefined;
 }
-// The canonical value of one standard key: null for an empty value, undefined when it cannot be known without a person
-// (the value stays as written).
 function canonicalValue(key, value) {
   if (value === null || value === undefined || value === "") return SET_KEY_SET.has(key) ? [] : null;
   if (DATE_KEYS.has(key)) return dateValue(value);
@@ -2598,10 +2738,6 @@ function canonicalValue(key, value) {
   if (BOOLEAN_KEYS.has(key)) return value === true || value === "true" ? true : value === false || value === "false" ? false : undefined;
   return typeof value === "string" && !/[\x00-\x1f]/.test(value) ? value : undefined;
 }
-// Canonical values for the standard keys of `frontmatter` (other keys pass through). Returns { frontmatter, changes,
-// kept }: `changes` lists { key, what: "value" | "removed" } for keys whose value changed or that went (an empty or null
-// optional key), `kept` the standard keys left as written because a person must look at them. A required list that is
-// empty stays `[]`.
 function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
   const fm = { ...(frontmatter || {}) }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
   for (const key of Object.keys(fm)) {
@@ -2616,14 +2752,9 @@ function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) 
   return { frontmatter: fm, changes, kept };
 }
 
-// ---- Text: the front matter span, a reader for its values, and the canonical writer ----
-
-// The front matter of a note's text: { bom, eol, to, lines }: `to` is the offset right after the closing `---` (its line
-// break and the body follow untouched), `lines` the lines in between without their line breaks, `eol` the opening
-// line's line break. null when the text has no front matter.
 function span(text) {
   if (typeof text !== "string") return null;
-  const bom = text.startsWith("﻿") ? 1 : 0, open = /^---(\r?\n)/.exec(text.slice(bom));
+  const bom = text.startsWith("\ufeff") ? 1 : 0, open = /^---(\r?\n)/.exec(text.slice(bom));
   if (!open) return null;
   const lines = [];
   for (let at = bom + open[0].length, count = 0; count <= MAX_LINES; count++) {
@@ -2642,7 +2773,6 @@ const NULL = /^(?:~|null|Null|NULL)$/, BOOL = /^(?:true|True|TRUE|false|False|FA
 const INT = /^[-+]?[0-9]+$/, OCT = /^0o[0-7]+$/, HEX = /^0x[0-9a-fA-F]+$/;
 const FLOAT = /^[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?$/, SPECIAL = /^(?:[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
 const resolves = text => NULL.test(text) || BOOL.test(text) || INT.test(text) || OCT.test(text) || HEX.test(text) || FLOAT.test(text) || SPECIAL.test(text);
-// A plain scalar as YAML 1.2's core schema reads it (Obsidian's reader).
 function plainValue(text) {
   if (text === "" || NULL.test(text)) return null;
   if (BOOL.test(text)) return /^t/i.test(text);
@@ -2652,8 +2782,6 @@ function plainValue(text) {
   if (SPECIAL.test(text)) return /nan/i.test(text) ? NaN : text.startsWith("-") ? -Infinity : Infinity;
   return text;
 }
-// One scalar, in block context or as a flow item: { value, rest } with the text that follows it, or null when this
-// reader does not know its form (anchors, tags, block scalars, nested collections, control characters).
 function scalarOf(text, flow = false) {
   if (text.startsWith('"')) {
     let end = 1;
@@ -2679,13 +2807,10 @@ function scalarOf(text, flow = false) {
   if (/^[[\]{}&*!|>%@`]/.test(text)) return null;
   const end = flow ? text.search(/[,\]]/) : -1, body = end < 0 ? text : text.slice(0, end);
   const comment = body.search(/[ \t]#/), plain = (comment < 0 ? body : body.slice(0, comment)).trim();
-  // `a: b` inside a plain value is not YAML; the value stays as written.
   if (/:(?:[ \t]|$)/.test(plain)) return null;
   return { value: plainValue(plain), rest: (comment < 0 ? "" : body.slice(comment)) + (end < 0 ? "" : text.slice(end)) };
 }
 const commentOnly = rest => /^[ \t]*#/.test(rest);
-// The value of one entry from the text after its `key:` and its further lines: { value }, { comment: true }, or {} when
-// this reader does not know the form.
 function valueOf(inline, more) {
   const text = inline.trim();
   if (!text) {
@@ -2725,10 +2850,6 @@ function valueOf(inline, more) {
   if (commentOnly(item.rest)) return { comment: true };
   return item.rest.trim() ? {} : { value: item.value };
 }
-// Reads a note's front matter. Returns { span, entries, frontmatter, refused }: `entries` are { key, lines, known } in
-// file order (`lines` as written, `known` false for a value this reader leaves as written), `frontmatter` the values it
-// read. `refused` names why the block cannot be rewritten: "duplicate" (a key twice), "comment" (a comment line, or a
-// comment on a standard or legacy key) or "syntax" (a line that starts no entry).
 function cloneParsedResult(cached) {
   const fm = {};
   for (const key of Object.keys(cached.frontmatter)) {
@@ -2773,13 +2894,11 @@ function parse(text) {
     const entry = result.entries.at(-1);
     if (/^[ \t]/.test(line) || /^-(?:[ \t]|$)/.test(line)) {
       if (!entry) { result.refused = "syntax"; return cacheAndReturn(); }
-      // Blank lines inside a value (a block scalar) belong to it; blank lines between keys go.
       entry.lines.push(...blank, line); blank = [];
       continue;
     }
     blank = [];
     if (line.startsWith("#")) { result.refused = "comment"; return cacheAndReturn(); }
-    // A key starts with an ordinary character: linear scan up to ":" avoids quadratic regex backtracking (`PERF-04`).
     if (!line || /\s/.test(line[0]) || BAD_KEY_START.has(line[0])) { result.refused = "syntax"; return cacheAndReturn(); }
     const colon = line.indexOf(":");
     if (colon <= 0) { result.refused = "syntax"; return cacheAndReturn(); }
@@ -2807,8 +2926,6 @@ function parse(text) {
   }
   return cacheAndReturn();
 }
-// Obsidian's writer: a text that cannot be a plain scalar is double-quoted (single-quoted when it holds a double quote
-// and no single quote).
 function scalarText(value) {
   if (value === null) return "";
   if (typeof value === "number" || typeof value === "boolean") return String(value);
@@ -2818,7 +2935,6 @@ function scalarText(value) {
   if (plain) return text;
   return text.includes('"') && !text.includes("'") ? `'${text}'` : JSON.stringify(text);
 }
-// The lines of one key in canonical form.
 function entryLines(key, value) {
   if (value instanceof Date) value = dateValue(value);
   if (Array.isArray(value)) return value.length ? [`${key}:`, ...value.map(item => `  - ${scalarText(item)}`)] : [`${key}: []`];
@@ -2826,27 +2942,13 @@ function entryLines(key, value) {
   const text = scalarText(value);
   return [text ? `${key}: ${text}` : `${key}:`];
 }
-// Canonical front matter for a new note: `---`, the keys in canonical order, `---`, each line ending in `\n`. Values are
-// written as given (creators pass canonical values); a nested object is refused.
 function serialize(frontmatter = {}) {
   const lines = Object.entries(ordered(frontmatter)).flatMap(([key, value]) => entryLines(key, value));
   return `---\n${lines.map(line => `${line}\n`).join("")}---\n`;
 }
-// Why plan() leaves a note alone, in words for the interface (callers translate them).
 const REFUSALS = Object.freeze({ duplicate: "a property appears twice", comment: "a comment among the properties",
   syntax: "a line that is not a property", value: "a value Orbit cannot read", drawing: "a drawing keeps its own properties" });
 const drawing = (path, keys) => /\.excalidraw\.md$/i.test(path || "") || keys.includes("excalidraw-plugin");
-// The canonical form of a note's text. Options: `section` (Split Explorer's section, "human" or "agent"; null when
-// unknown), `location` (the section the location gives without the note's own `workspace`), `path` (for the report and
-// the drawing rule), `patch` ({ key: value } for standard keys, undefined removes one: a writer's own change, applied
-// before the values become canonical) and `fill` (also add what the note itself proves: `updated` from `added`,
-// `Author: []` on an agent page).
-// Returns { path, kind, changed, text, to, insert, frontmatter, changes, missing, kept, refused }: `insert` followed by
-// the original text from `to` is `text`, so the body after the closing `---` is never touched. `changes` lists
-// { key, what } with what "legacy", "patch", "fill", "value", "removed" or "format" (key null for "order", "bom" and
-// "blank"); `kept` names the standard keys left as written; `refused` why nothing was planned ("duplicate", "comment",
-// "syntax", "drawing", or "value" when a patch would replace a value this reader cannot read). Dates and people are
-// never guessed: missing required keys are only reported. Planning the result again changes nothing.
 function plan(text, { section = null, location = null, path = "", patch = null, fill = false } = {}) {
   const source = typeof text === "string" ? text : "";
   const read = parse(source), block = read.span;
@@ -2871,12 +2973,10 @@ function plan(text, { section = null, location = null, path = "", patch = null, 
   }
   const values = normalizeValues(fm, { kind }), next = values.frontmatter, kept = new Set(values.kept);
   for (const change of values.changes) if (!changes.some(item => item.key === change.key)) changes.push(change);
-  // Standard keys in canonical form (as written when kept or unread), every other key as written, in canonical order.
   const original = new Map(read.entries.map(entry => [entry.key, entry]));
   const names = Object.keys(ordered(Object.fromEntries([...Object.keys(next), ...[...unread].filter(key => !has(next, key))].map(key => [key, true]))));
   const lines = [];
   for (const key of names) {
-    // A kept value that a legacy fold or a patch replaced is written anew all the same.
     const entry = original.get(key), keptAsRead = kept.has(key) && JSON.stringify(next[key]) === JSON.stringify(read.frontmatter[key]);
     const own = Boolean(entry) && (!ORDER.includes(key) || unread.has(key) || keptAsRead);
     const written = own ? entry.lines : entryLines(key, next[key]);
@@ -2904,12 +3004,6 @@ module.exports = { ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, orde
 },
 "orbit-projects/src/workspace-view.js": (module, exports) => {
 "use strict";
-// The projects view (view type "orbit-projects", 「项目」): a header with the project switcher, bound folder badge,
-// connection chip, refresh, Open on GitHub, project folder and maintainer binding action; tabs for Pull requests, Issues
-// and Published with live counts and quick issue creation; lists that start on Related to me with Open, Closed and All
-// and a text filter, 30 rows at a time (windowed-list.js). An item opens in the same view (detail-view.js). Lists load
-// only while the view is open and its window is visible: on open, on focus after five minutes and on the refresh button.
-// A refresh that changes nothing redraws nothing.
 const { ItemView, TFile, TFolder, Vault } = require("obsidian");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { sentinel, nextCount } = __orbitUse("orbit-core/ui/windowed-list.js");
@@ -2932,8 +3026,6 @@ const SCOPES = [["mine", "Related to me"], ["everyone", "Everyone"]];
 const valid = (list, value, fallback) => (list.some(([id]) => id === value) ? value : fallback);
 const lower = value => String(value || "").toLowerCase();
 
-// Precomputes lowercased participant sets, display logins, parsed timestamp, and normalized search text once per item when
-// lists arrive from GitHub, eliminating per-keystroke array allocations, .map(lower) passes and string concatenations.
 function indexItem(item) {
   if (!item || typeof item !== "object") return null;
   const participants = new Set();
@@ -2983,9 +3075,6 @@ function indexItem(item) {
   return meta;
 }
 
-// The kit's segmented control (ui-kit.js). `hook` names the group and each option for tests and the guide's screenshots
-// (data-tab, data-scope, data-state), independent of the visible text.
-// Open and Closed are GitHub's states here, which have words of their own (detail-view.js stateWord).
 function segmented(parent, entries, current, onPick, hook, counts = null) {
   const label = text => (hook === "state" && text !== "All" ? stateWord(text) : t(text));
   const options = entries.map(([id, text]) => {
@@ -3046,9 +3135,7 @@ class ProjectsView extends ItemView {
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => noteTouched(file, oldPath)));
     this.registerEvent(this.app.metadataCache.on("changed", file => noteTouched(file)));
     this.registerEvent(this.app.workspace.on("orbit-language:changed", () => { this.keys = {}; this._rowEls.clear(); this.schedule(); }));
-    // Back from another window or app after five minutes: load again.
     this.registerDomEvent(this.containerEl.ownerDocument.defaultView || window, "focus", () => { if (Date.now() - this.lastRefresh > STALE_MS) void this.refresh(); });
-    // GitHub links open in the system browser, never inside Obsidian.
     this.registerDomEvent(this.contentEl, "click", event => {
       const link = event.target?.closest?.("a.external-link");
       if (!link) return;
@@ -3078,7 +3165,6 @@ class ProjectsView extends ItemView {
       await this.plugin.connect({ source: "auto" });
       if (this.contentEl?.isConnected) await this.refresh();
     } catch {
-      // Leave the connect card visible when no local credentials match yet.
     } finally {
       this.autoConnecting = false;
     }
@@ -3093,14 +3179,12 @@ class ProjectsView extends ItemView {
     await this.loadPublished(project);
     this.schedule();
   }
-  // The project shown: the chosen one, else this device's last one, else the first.
   current() {
     const plugin = this.plugin;
     return plugin.project(this.view.project) || plugin.project(plugin.settings.lastProject) || plugin.projects()[0] || null;
   }
   viewer() { return this.plugin.connection.state().login || this.plugin.actor(); }
   visible() { return this.containerEl.isConnected && !hiddenWindow(this.containerEl.ownerDocument.defaultView); }
-  // api.open: a project and optionally an item.
   show({ project, number }) {
     if (project) this.view.project = project;
     this.detail = Number.isInteger(number) ? { number } : null;
@@ -3117,7 +3201,6 @@ class ProjectsView extends ItemView {
     void this.refresh();
   }
 
-  // Loads what the shown tab needs. `force` also retries a connection that failed.
   async refresh(force = false) {
     const project = this.current();
     if (!project || this.detail || !this.plugin.settings.source || !this.visible()) return;
@@ -3127,9 +3210,6 @@ class ProjectsView extends ItemView {
     else await this.plugin.loadList(project, tab, state, { force });
     this.schedule();
   }
-  // The vault pages of the project that carry orbit_published, with their state: in step or changed since publishing,
-  // and whether the pull request is still open. Memoizes unchanged notes by (path, mtime, size, publishedHash) so repeat
-  // scans skip cachedRead + frontmatter stripping + SHA-256 hashing.
   async loadPublished(project) {
     const folder = this.app.vault.getAbstractFileByPath(project.folder), files = [];
     if (folder instanceof TFolder) Vault.recurseChildren(folder, file => { if (file instanceof TFile && file.extension === "md") files.push(file); });
@@ -3232,7 +3312,7 @@ class ProjectsView extends ItemView {
       const select = node(bar, "select", "dropdown orbit-projects-switcher");
       select.dataset.field = "project";
       for (const item of projects) {
-        const option = node(select, "option", "", `${item.name} · ${item.repo}${item.broken ? ` (${t("folder missing")})` : ""}`);
+        const option = node(select, "option", "", `${item.name} \u00b7 ${item.repo}${item.broken ? ` (${t("folder missing")})` : ""}`);
         option.value = item.id;
       }
       select.value = project?.id || "";
@@ -3242,13 +3322,13 @@ class ProjectsView extends ItemView {
       const folderBadge = chip(bar, project.folder, project.broken ? "red" : "gray");
       folderBadge.classList.add("orbit-projects-folder-badge");
       folderBadge.dataset.folder = project.folder;
-      folderBadge.title = project.broken ? t("The folder does not exist.") : `${project.folder} → ${project.repo}`;
+      folderBadge.title = project.broken ? t("The folder does not exist.") : `${project.folder} \u2192 ${project.repo}`;
       if (!project.broken) folderBadge.addEventListener("click", () => this.revealFolder(project));
     }
     node(bar, "span", "orbit-ui-spacer");
     if (state.connected) {
       const crossAccount = Boolean(actor && state.login && actor.toLowerCase() !== state.login.toLowerCase());
-      const connLabel = crossAccount ? `TeamHub @${actor} · GitHub @${state.login}` : `@${state.login}`;
+      const connLabel = crossAccount ? `TeamHub @${actor} \u00b7 GitHub @${state.login}` : `@${state.login}`;
       const connChip = chip(bar, connLabel, "green");
       connChip.classList.add("orbit-projects-connection-chip");
       connChip.title = t("Connected to GitHub as @{login} via {source}", {
@@ -3266,11 +3346,10 @@ class ProjectsView extends ItemView {
       folder.disabled = project.broken;
     }
     if (maintainer && typeof plugin.openBindModal === "function") {
-      const bindBtn = iconButton(bar, "git-branch", project ? t("Edit repository binding…") : t("Bind GitHub repository…"), () => plugin.openBindModal(project ? { existing: project } : {}));
+      const bindBtn = iconButton(bar, "git-branch", project ? t("Edit repository binding\u2026") : t("Bind GitHub repository\u2026"), () => plugin.openBindModal(project ? { existing: project } : {}));
       bindBtn.dataset.action = "bind-project";
     }
   }
-  // github.com for the public API, the server itself for GitHub Enterprise.
   webBase() { const base = this.plugin.settings.apiBase; try { return isGitHubCom(base) ? "https://github.com" : new URL(base).origin; } catch { return "https://github.com"; } }
   revealFolder(project) {
     const folder = this.app.vault.getAbstractFileByPath(project.folder);
@@ -3296,7 +3375,7 @@ class ProjectsView extends ItemView {
           ? t("No project folder is bound to a repository yet. Bind a vault folder to its GitHub repository to start reviewing pull requests and tracking issues.")
           : t("No project folder is bound to a repository yet. Maintainers bind them in the Orbit Projects settings."));
         if (maintainer && typeof plugin.openBindModal === "function") {
-          button(box, t("Bind GitHub repository…"), () => plugin.openBindModal(), { icon: "git-branch", variant: "primary", size: "" }).dataset.action = "bind";
+          button(box, t("Bind GitHub repository\u2026"), () => plugin.openBindModal(), { icon: "git-branch", variant: "primary", size: "" }).dataset.action = "bind";
         }
         return;
       }
@@ -3306,7 +3385,7 @@ class ProjectsView extends ItemView {
         const banner = node(body, "div", "orbit-ui-banner", problem.message); banner.dataset.tone = "error";
         const again = node(body, "div", "orbit-ui-toolbar");
         button(again, t("Try again"), () => { void this.refresh(true); }).dataset.action = "retry";
-        button(again, t("Connect GitHub…"), () => plugin.openConnect()).dataset.action = "connect";
+        button(again, t("Connect GitHub\u2026"), () => plugin.openConnect()).dataset.action = "connect";
       }
       this.controlsEl = node(body, "div", "orbit-projects-controls");
       this.statusEl = node(body, "div", "orbit-projects-status");
@@ -3315,7 +3394,6 @@ class ProjectsView extends ItemView {
     if (mode.startsWith("list")) { this.renderControls(project); this.renderList(project); }
   }
   empty(parent, text) { node(parent, "div", "orbit-ui-empty", text); }
-  // Not connected: 1-click automatic vault identity sign-in on github.com plus explicit connection options.
   connectState(parent) {
     const plugin = this.plugin, actor = plugin.actor(), github = isGitHubCom(plugin.settings.apiBase);
     const box = node(parent, "div", "orbit-ui-empty orbit-projects-connect-state");
@@ -3337,7 +3415,7 @@ class ProjectsView extends ItemView {
       const autoLabel = actor ? t("Connect synced account (@{actor})", { actor }) : t("Connect automatically");
       const autoBtn = button(actions, autoLabel, async () => {
         autoBtn.disabled = true; autoBtn.classList.add("is-loading"); autoBtn.setAttribute("aria-busy", "true");
-        hint.textContent = t("Checking with GitHub…"); hint.removeAttribute("data-tone");
+        hint.textContent = t("Checking with GitHub\u2026"); hint.removeAttribute("data-tone");
         try {
           await plugin.connect({ source: "auto" });
           void this.refresh(true);
@@ -3352,17 +3430,17 @@ class ProjectsView extends ItemView {
         }
       }, { variant: "primary", size: "" });
       autoBtn.dataset.action = "connect-auto";
-      button(actions, t("Connect GitHub…"), () => plugin.openConnect(), { size: "" }).dataset.action = "connect";
+      button(actions, t("Connect GitHub\u2026"), () => plugin.openConnect(), { size: "" }).dataset.action = "connect";
       if (typeof plugin.probeLocalSources === "function") {
         void Promise.resolve(plugin.probeLocalSources()).then(probe => {
           if (!hint.isConnected || !probe?.available || hint.dataset.tone === "error" || plugin.settings.source) return;
           hint.textContent = actor
-            ? t("Detected local Git/GitHub CLI credentials for @{actor} — click to enable in one step.", { actor })
-            : t("Detected local Git/GitHub CLI credentials on this device — click to enable in one step.");
+            ? t("Detected local Git/GitHub CLI credentials for @{actor} \u2014 click to enable in one step.", { actor })
+            : t("Detected local Git/GitHub CLI credentials on this device \u2014 click to enable in one step.");
         }, () => {});
       }
     } else {
-      button(actions, t("Connect GitHub…"), () => plugin.openConnect(), { variant: "primary", size: "" }).dataset.action = "connect";
+      button(actions, t("Connect GitHub\u2026"), () => plugin.openConnect(), { variant: "primary", size: "" }).dataset.action = "connect";
     }
   }
   filterItems(project, kind, list, scope, filterText) {
@@ -3415,8 +3493,6 @@ class ProjectsView extends ItemView {
     }
     return counts;
   }
-  // Tabs, then scope, state and the text filter: the kit's segmented controls and search field. A choice redraws these
-  // rows, so a control that had the keyboard focus gets it back.
   renderControls(project = this.current()) {
     const { tab, state, scope } = this.view;
     const pullsDigest = project ? this.plugin.listOf(project, "pulls", state)?.digest || "" : "";
@@ -3451,7 +3527,6 @@ class ProjectsView extends ItemView {
     }
     if (focused) controls.querySelector(`[data-group="${focused}"] :is([aria-checked="true"], input)`)?.focus();
   }
-  // The rows of the shown list after scope and filter, memoized across unchanged renders.
   rows(project) {
     if (this.view.tab === "published") return this.published?.project === project.id ? this.published.rows : null;
     const list = this.plugin.listOf(project, this.view.tab, this.view.state);
@@ -3513,7 +3588,7 @@ class ProjectsView extends ItemView {
       const error = list.error, text = error.code === "rate" && error.reset ? t("GitHub's rate limit is reached until {time}.", { time: new Date(error.reset).toLocaleTimeString() }) : error.message;
       const banner = node(this.statusEl, "div", "orbit-ui-banner", text); banner.dataset.tone = "warning";
     } else if (list?.at) node(this.statusEl, "div", "orbit-ui-meta", t("Updated {time}", { time: relativeTime(list.at) }));
-    if (!rows) return this.empty(this.listEl, t("Loading…"));
+    if (!rows) return this.empty(this.listEl, t("Loading\u2026"));
     if (!rows.length) return this.empty(this.listEl, this.view.tab === "published" ? t("No page of this project is published yet.") : this.view.scope === "mine" ? t("Nothing here involves you.") : t("Nothing here."));
     let drawn = 0;
     const draw = () => {
@@ -3592,8 +3667,6 @@ const { DEFAULT_BASE, normalizeBase, isGitHubCom, loopbackHttpAllowed } = __orbi
 const { confirmApiHost } = __orbitUse("orbit-projects/src/auth.js");
 const bindings = __orbitUse("orbit-projects/src/bindings.js");
 
-// `apiBase` and per-member preferences (`source`, `openIn`, `lastProject`, `expectedLogin`, `disconnected`) are persisted
-// locally per device/actor so synced or external data.json updates never redirect tokens or cross-contaminate accounts.
 const API_BASE_STORAGE_KEY = "orbit-projects:apiBase";
 const DEVICE_STORAGE_PREFIX = "orbit-projects:device:";
 const DEFAULT_SETTINGS = Object.freeze({ apiBase: DEFAULT_BASE, source: "", openIn: "tab", lastProject: "" });
@@ -3621,7 +3694,6 @@ function parseDevicePrefs(raw) {
   } catch { return null; }
 }
 
-// Each missing or invalid value falls back to its default; unknown keys and external data.apiBase are dropped.
 function settingsFrom(data, localApiBase = "") {
   const source = data && typeof data === "object" && !Array.isArray(data) ? data : {};
   const allowLoopbackHttp = loopbackHttpAllowed();
@@ -3641,7 +3713,6 @@ function sharedSettingsOf(settings) {
   };
 }
 
-// Orbit Sync's view of this plugin's team settings ({ managed, editable, maintainers, local }), or null without it.
 function teamSettings(app) {
   try { const value = app?.plugins?.plugins?.["orbit-sync"]?.api?.teamSettings?.("orbit-projects"); return value && typeof value === "object" ? value : null; }
   catch { return null; }
@@ -3679,7 +3750,6 @@ function listSafeVaultFolders(app) {
   } catch { return []; }
 }
 
-// Modal for creating, editing, or deleting a folder-to-repository binding (maintainers only).
 function openBindDialog(plugin, { existing = null, folder = "", onSaved = null } = {}) {
   const { Modal, Notice, Setting } = require("obsidian");
   if (!plugin.isMaintainer()) {
@@ -3750,7 +3820,7 @@ function openBindDialog(plugin, { existing = null, folder = "", onSaved = null }
         .addText(text => {
           text.inputEl.dataset.field = "folder";
           if (folderFolders.length) text.inputEl.setAttribute("list", datalistId);
-          text.setPlaceholder("产品与研发/Orbit").setValue(draft.folder).onChange(value => {
+          text.setPlaceholder("\u4ea7\u54c1\u4e0e\u7814\u53d1/Orbit").setValue(draft.folder).onChange(value => {
             draft.folder = value;
             clearError();
             syncDerived();
@@ -3921,12 +3991,11 @@ function addSettingsTab(plugin) {
         autoBtn.dataset.action = "connect-auto";
       }
       action(connection, {
-        label: t("Connect GitHub…"),
+        label: t("Connect GitHub\u2026"),
         variant: (!settings.source && !state.connected && !(isGitHubCom(settings.apiBase) && actor)) ? "primary" : "",
         onClick: () => plugin.openConnect(),
       });
 
-      // Device-local GitHub API address (never pushed via team settings; custom hosts require explicit confirmation).
       new Setting(el).setName(t("GitHub API address"))
         .setDesc(t("{base} for github.com. A GitHub Enterprise server needs its own address and a pasted token. Stored locally on this device.", { base: DEFAULT_BASE }))
         .addText(text => {
@@ -3961,7 +4030,7 @@ function addSettingsTab(plugin) {
       for (const project of projects) {
         const row = new Setting(el)
           .setName(project.name)
-          .setDesc(`${project.folder} → ${project.repo}${project.docs ? ` · ${project.docs}` : ""}${project.broken ? ` · ${t("The folder does not exist.")}` : ""}`);
+          .setDesc(`${project.folder} \u2192 ${project.repo}${project.docs ? ` \u00b7 ${project.docs}` : ""}${project.broken ? ` \u00b7 ${t("The folder does not exist.")}` : ""}`);
         row.settingEl.dataset.projectId = project.id;
         if (project.broken) row.settingEl.classList.add("is-broken");
         action(row, { icon: "git-pull-request", variant: "quiet", tooltip: t("Open project workspace"), onClick: () => { void plugin.run(() => plugin.open({ project: project.id })); } }).dataset.action = "open";
@@ -3975,7 +4044,7 @@ function addSettingsTab(plugin) {
       const add = new Setting(el)
         .setName(t("Bind a folder"))
         .setDesc(t("Bind a vault folder to a GitHub repository so members can review pull requests, track issues, and publish pages."));
-      const bindBtn = action(add, { label: t("Bind a folder…"), variant: "primary", onClick: () => openBindDialog(plugin, { onSaved: () => this.display() }) });
+      const bindBtn = action(add, { label: t("Bind a folder\u2026"), variant: "primary", onClick: () => openBindDialog(plugin, { onSaved: () => this.display() }) });
       bindBtn.dataset.action = "bind";
     }
 
@@ -4009,17 +4078,6 @@ module.exports = {
 },
 "orbit-projects/src/bindings.js": (module, exports) => {
 "use strict";
-// The team's project bindings: <Tools>/obsidian/projects.json (Orbit Projects 0.0.1, schema 1). A project id names a vault
-// folder and the GitHub repository it tracks:
-//
-//   { "schema": 1, "projects": { "orbit": { "name": "Orbit", "folder": "产品与研发/Orbit", "repo": "Orbit-Labs-AI/Orbit" } } }
-//
-// `docs` (optional) is the repository folder for published pages; without it a page goes to docs/human/zh-CN/ or
-// docs/human/en-US/ by the language of its text, as the team's repositories keep pages for people (publish.js).
-// The projects are an object keyed by id, so two maintainers' edits merge key by key. Only maintainers write the file
-// (through the plugin, in the canonical text of serialize()), and Orbit Sync protects <Tools>/ on members' devices. A
-// file that breaks any rule binds nothing: parse() reports one problem and an empty set, never a partial one.
-// Pure: no Obsidian imports, so the agent bridge and Node checks use the same rules.
 const { agentFolderOf } = __orbitUse("orbit-core/collab/vault-paths.js");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 
@@ -4028,27 +4086,22 @@ const FILE = "projects.json";
 const MAX_PROJECTS = 50;
 const MAX_BYTES = 16 * 1024;
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
-// GitHub's own limits: an owner is 1–39 letters, digits and single hyphens; a repository name is letters, digits, ".", "-" and "_".
 const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
 const UNSAFE = /[\\:*?"<>|#^[\]\u0000-\u001f\u007f]/;
 
 const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const byteLength = text => new TextEncoder().encode(text).length;
 
-// A vault folder a project may bind: relative, no trailing slash, no empty, dot or hidden segment, and never inside
-// Archive/ or the collaboration store (whatever spelling the vault uses for them).
 function safeFolder(folder) {
   if (typeof folder !== "string" || !folder || folder.length > 512 || folder !== folder.trim() || UNSAFE.test(folder)) return false;
   const parts = folder.split("/");
   if (parts.some(part => !part || part !== part.trim() || part.startsWith("."))) return false;
   return !["archive", "store"].includes(agentFolderOf(folder));
 }
-// A repository folder for published pages ("docs", "docs/human"): relative segments without dots at their start.
 function safeDocs(docs) {
   if (typeof docs !== "string" || !docs || docs.length > 200 || UNSAFE.test(docs)) return false;
   return docs.split("/").every(part => part && part === part.trim() && !part.startsWith("."));
 }
-// One project, or an Error naming what is wrong with it. Unknown fields are dropped.
 function projectFrom(id, value) {
   if (!ID.test(id)) return new Error(t("Project id \"{id}\" must be 1 to 40 lowercase letters, digits and hyphens.", { id: String(id).slice(0, 60) }));
   if (!plain(value)) return new Error(t("Project {id} must be an object.", { id }));
@@ -4059,7 +4112,6 @@ function projectFrom(id, value) {
   if (value.docs !== undefined && !safeDocs(value.docs)) return new Error(t("Project {id} has an invalid repository folder for published pages.", { id }));
   return { name, folder: value.folder, repo: value.repo, ...(value.docs !== undefined ? { docs: value.docs } : {}) };
 }
-// The projects of a file value ({ schema, projects }), checked in full. Throws the first problem.
 function validate(value) {
   if (!plain(value) || value.schema !== SCHEMA || !plain(value.projects)) throw new Error(t("The projects file needs schema 1 and a projects object."));
   const ids = Object.keys(value.projects);
@@ -4075,14 +4127,12 @@ function validate(value) {
   if (byteLength(serialize({ projects }, false)) > MAX_BYTES) throw new Error(t("The projects file is larger than 16 KiB."));
   return { schema: SCHEMA, projects };
 }
-// The file's canonical text: two-space JSON with sorted project ids and a final newline. `check` validates first.
 function serialize(value, check = true) {
   const projects = check ? validate({ schema: SCHEMA, projects: value?.projects }).projects : value.projects;
   const sorted = {};
   for (const id of Object.keys(projects).sort()) sorted[id] = projects[id];
   return JSON.stringify({ schema: SCHEMA, projects: sorted }, null, 2) + "\n";
 }
-// { projects, problem }: the bindings of a file's text. A missing file (null) binds nothing without a problem.
 function parse(text) {
   if (text === null || text === undefined) return { projects: {}, problem: null };
   try {
@@ -4117,7 +4167,6 @@ function compileProjects(projects) {
   return compiled;
 }
 
-// Normalizes a repository input ("owner/name" or a pasted "https://github.com/owner/name.git" URL) into "owner/name".
 function normalizeRepoInput(value) {
   const raw = String(value || "").trim();
   if (!raw) return "";
@@ -4127,11 +4176,10 @@ function normalizeRepoInput(value) {
       const parts = parsed.pathname.split("/").filter(Boolean);
       if (parts.length >= 2) return `${parts[0]}/${parts[1].replace(/\.git$/i, "")}`;
     }
-  } catch { /* Fall back to plain owner/name trimming. */ }
+  } catch {}
   return raw.replace(/^\/+|\/+$/g, "").replace(/\.git$/i, "");
 }
 
-// Suggests a valid project id (1-40 lowercase ASCII letters, digits, hyphens) from a folder path, repo or display name.
 function suggestId(source, existingProjects = {}, fallbackRepo = "") {
   const candidates = [
     String(source || "").split("/").filter(Boolean).pop() || "",
@@ -4158,7 +4206,6 @@ function suggestId(source, existingProjects = {}, fallbackRepo = "") {
   return base;
 }
 
-// The project whose folder is the longest whole-segment prefix of `path`: { id, name, folder, repo, docs? } or null.
 function projectOf(projects, path) {
   if (typeof path !== "string" || !path || !plain(projects)) return null;
   const slash = path.indexOf("/");
@@ -4171,7 +4218,6 @@ function projectOf(projects, path) {
   }
   return null;
 }
-// The projects after a vault folder moved from `from` to `to`, or null when no binding names that folder or one inside it.
 function renameFolder(projects, from, to) {
   if (typeof from !== "string" || typeof to !== "string" || !from || !to || from === to) return null;
   let changed = false;
@@ -4189,11 +4235,6 @@ module.exports = { SCHEMA, FILE, MAX_PROJECTS, MAX_BYTES, safeFolder, normalizeR
 },
 "orbit-core/collab/vault-paths.js": (module, exports) => {
 "use strict";
-
-/**
- * Shared agent-folder resolution for Orbit Collab vaults (`V3-32`).
- * Prefers exact target case before falling back to case-insensitive matching.
- */
 
 const AGENT_FOLDERS = Object.freeze({
   archive: Object.freeze(["Archive"]),
@@ -4217,10 +4258,6 @@ function namesOf(key) {
   return names;
 }
 
-/**
- * Returns the root child spelling used for `key`, preferring exact canonical case first
- * so residual lowercase folders do not shadow migrated PascalCase folders (`V3-32`).
- */
 function resolveTop(rootNamesList, key) {
   const names = namesOf(key);
   const exact = new Set();
@@ -4299,28 +4336,13 @@ module.exports = {
 },
 "orbit-projects/src/auth.js": (module, exports) => {
 "use strict";
-// The member's GitHub connection (Orbit Projects 0.0.1+). Nothing is read or sent until the member connects (or opens
-// Projects in a Git-synced team vault where local credentials already exist); device storage and data.json keep only the
-// source choice, never the token:
-//
-// - "auto": probes per-actor secret storage first, then GitHub CLI (`gh auth token --user <actor>`), then Git's HTTPS
-//   credential (`git credential fill`) for github.com so team members reuse their vault sync identity in one click.
-// - "token": a token the member pasted, kept in Obsidian's secret storage per actor and API base.
-// - "gh": the GitHub CLI's login (`gh auth token`), read again in each session.
-// - "git": the Git credential for https://github.com that syncs the vault (`git credential fill`), with prompts off.
-//
-// A token from the CLI or from Git is sent only to https://api.github.com. Each session checks once that GET /user names
-// the member's expected login before the token is used for anything else. The token stays inside this module's closure
-// and the clients it creates: never on the plugin instance, in vault files, logs, diagnostics or error messages.
 const { DEFAULT_BASE, createClient, isGitHubCom, normalizeBase } = __orbitUse("orbit-projects/src/github.js");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 
 const SECRET_ID = "orbit-projects-github";
 const SOURCES = Object.freeze(["auto", "token", "gh", "git"]);
-// Keep CLI/credential probes short so macOS Keychain or hung helpers cannot stall Obsidian (V3-19).
 const PROCESS_MS = 3000;
 const PROBE_BUDGET_MS = 4500;
-// After a failed check the connection is tried again on the next explicit action, or after this long.
 const RETRY_MS = 5 * 60 * 1000;
 
 const plausible = value => typeof value === "string" && value.length >= 8 && value.length <= 1024 && !/[\s\u0000-\u001f\u007f]/.test(value);
@@ -4369,8 +4391,6 @@ function deleteSecretById(app, id) {
   } catch { return false; }
 }
 
-// Whether the token was kept in secret storage (false: this session only).
-// A null value forgets the actor's token (and legacy unscoped secret when standalone or previously used).
 function writeSecret(app, value, actor = "", clearLegacy = false) {
   const key = secretKeyFor(actor);
   if (!value) {
@@ -4386,8 +4406,6 @@ function writeSecret(app, value, actor = "", clearLegacy = false) {
   } catch { return false; }
 }
 
-// Runs a program without a shell within `timeoutMs`. Returns `{ ok, stdout, stderr, code, killed }` so callers
-// can stop on non-ENOENT failures or timeouts instead of repeating stalled probes across candidate paths.
 function run(file, args, { input = null, cwd, env, timeoutMs = PROCESS_MS } = {}) {
   return new Promise(resolve => {
     let child;
@@ -4411,7 +4429,6 @@ function run(file, args, { input = null, cwd, env, timeoutMs = PROCESS_MS } = {}
 
 const isWindows = () => typeof process !== "undefined" && process.platform === "win32";
 
-// Obsidian started from the Dock, Finder or Start Menu often has a minimal PATH; check common CLI locations once each.
 function candidates(name, first = "") {
   const home = (typeof process !== "undefined" && process.env?.HOME) || "";
   const localAppData = (typeof process !== "undefined" && process.env?.LOCALAPPDATA) || "";
@@ -4446,7 +4463,6 @@ async function cliToken(actor = "") {
     const args = user ? ["auth", "token", "--hostname", "github.com", "--user", user] : ["auth", "token", "--hostname", "github.com"];
     let result = await run(file, args, { env, timeoutMs: remaining });
     if (user && !result.ok && !result.killed && result.code !== "ENOENT") {
-      // Fall back once without --user (older gh or multi-account desktop signed in under another login; check() verifies GET /user).
       const left = deadline - Date.now();
       if (left > 150) result = await run(file, ["auth", "token", "--hostname", "github.com"], { env, timeoutMs: left });
     }
@@ -4467,7 +4483,6 @@ async function gitToken(gitBinary, cwd, actor = "") {
     let result = await run(file, ["credential", "fill"], { input: inputFor(user), cwd, env, timeoutMs: remaining });
     let password = result.ok ? /^password=(.*)$/m.exec(result.stdout)?.[1]?.trim() : "";
     if (user && !password && !result.killed && result.code !== "ENOENT") {
-      // Fall back once without username= (e.g. generic x-access-token store entries); check() still enforces actor.
       const left = deadline - Date.now();
       if (left > 150) {
         result = await run(file, ["credential", "fill"], { input: inputFor(""), cwd, env, timeoutMs: left });
@@ -4480,7 +4495,6 @@ async function gitToken(gitBinary, cwd, actor = "") {
   return null;
 }
 
-// The connection of this device: state(), connect(), restore(), client(), invalidate(), disconnect(), probeLocalSources().
 function createConnection(app, { gitBinary = () => "", cwd = () => undefined, allowLoopbackHttp = () => false, http = undefined, onInvalidate = null } = {}) {
   let token = null, login = "", base = "", source = "", resolvedSource = "", activeActor = "", activeSecretId = "", failed = null;
   const memoryByActor = new Map();
@@ -4500,7 +4514,6 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
     try { onInvalidate?.({ source: prevSource, base: prevBase, code, message: failed.message }); } catch {}
   };
 
-  // GET /user must succeed; when `actor` is set or `requireActor` is true, it must match `expectedActor || actor`.
   async function check(value, apiBase, actor, request, requireActor = true, expectedActor = "") {
     if (requireActor && !actor) {
       const err = new Error(t("Orbit Identity must identify your account before connecting to GitHub."));
@@ -4520,7 +4533,6 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
     return viewer;
   }
 
-  // Reads the token of an explicit non-"auto" `wanted` source for `apiBase`, or throws an actionable message.
   async function tokenOf(wanted, apiBase, pasted, actor, expectedActor = "") {
     if (!SOURCES.includes(wanted)) throw new Error(t("Choose how to connect to GitHub."));
     if (wanted !== "token" && !isGitHubCom(apiBase)) throw new Error(t("The GitHub CLI and the Git credential work only with github.com. Paste a token for {host}.", { host: new URL(apiBase).host }));
@@ -4540,8 +4552,6 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
     return { value, secretId: "" };
   }
 
-  // Non-blocking multi-source probe for `source: "auto"` on github.com:
-  // 1) per-actor secretStorage (then fallback unscoped secretStorage if /user matches), 2) gh auth token --user <actor>, 3) git credential fill.
   async function resolveAuto(apiBase, actor, expectedActor, request, requireActor) {
     if (!isGitHubCom(apiBase)) {
       throw new Error(t("The GitHub CLI and the Git credential work only with github.com. Paste a token for {host}.", { host: new URL(apiBase).host }));
@@ -4606,7 +4616,6 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
   return {
     SECRET_ID,
     state: () => ({ source, resolvedSource: resolvedSource || source, login, base, actor: activeActor, connected: Boolean(token) }),
-    // Quick local check for api.connected() without spawning processes or sending HTTP requests.
     usable(wanted, apiBase, actor = "") {
       const at = norm(apiBase);
       if (!at || !SOURCES.includes(wanted)) return false;
@@ -4615,7 +4624,6 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
       if (wanted === "token") { const saved = readSecret(app, actor) || getMemory(actor); return Boolean(saved && saved.base === at); }
       return isGitHubCom(at);
     },
-    // Local-only credential availability check (never sends network requests or exposes tokens).
     async probeLocalSources({ apiBase = DEFAULT_BASE, actor = "", allowProcess = true } = {}) {
       const at = norm(apiBase);
       if (!at || !isGitHubCom(at)) return { available: false, sources: [] };
@@ -4721,7 +4729,6 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
   };
 }
 
-// Explicit confirmation before storing or sending a GitHub token to a custom (non-api.github.com) host (V3-21).
 function confirmApiHost(app, targetBase) {
   let host = "";
   try { host = new URL(String(targetBase || "")).host; } catch { return Promise.resolve(false); }
@@ -4751,8 +4758,6 @@ function confirmApiHost(app, targetBase) {
   });
 }
 
-// "Connect GitHub…": automatic vault-identity sign-in plus the three explicit sources. `onConnect` does the work and may
-// throw; when an account mismatch occurs, offers explicit per-device cross-account authorization.
 function openConnectDialog(app, { apiBase, actor = "", onConnect, probeLocal = null }) {
   const { Modal, Notice, Setting } = require("obsidian");
   const kit = __orbitUse("orbit-core/collab/ui-kit.js");
@@ -4780,7 +4785,7 @@ function openConnectDialog(app, { apiBase, actor = "", onConnect, probeLocal = n
         }
         mismatchBox.replaceChildren();
         mismatchBox.hidden = true;
-        status.textContent = t("Checking with GitHub…"); status.removeAttribute("data-tone");
+        status.textContent = t("Checking with GitHub\u2026"); status.removeAttribute("data-tone");
         button.disabled = true; button.classList.add("is-loading"); button.setAttribute("aria-busy", "true");
         try {
           const result = await onConnect({
@@ -4815,7 +4820,7 @@ function openConnectDialog(app, { apiBase, actor = "", onConnect, probeLocal = n
       const row = (source, name, description, variant = "", labelText = t("Connect"), { markSource = true } = {}) => {
         const setting = new Setting(el).setName(name).setDesc(description);
         if (markSource) setting.settingEl.dataset.source = source;
-        if (source === "token") setting.addText(text => { text.inputEl.type = "password"; text.inputEl.autocomplete = "off"; text.inputEl.dataset.field = "token"; text.setPlaceholder("github_pat_…").onChange(value => { pasted = value; }); });
+        if (source === "token") setting.addText(text => { text.inputEl.type = "password"; text.inputEl.autocomplete = "off"; text.inputEl.dataset.field = "token"; text.setPlaceholder("github_pat_\u2026").onChange(value => { pasted = value; }); });
         const button = kit.button(setting.controlEl, { label: labelText, variant, onClick: () => attempt(source, button) });
         return { setting, button };
       };
@@ -4850,8 +4855,8 @@ function openConnectDialog(app, { apiBase, actor = "", onConnect, probeLocal = n
         void Promise.resolve(probeLocal()).then(probe => {
           if (!this.openState || !probe?.available || status.textContent) return;
           status.textContent = actor
-            ? t("Detected local Git/GitHub CLI credentials for @{actor} — click above to enable in one step.", { actor })
-            : t("Detected local Git/GitHub CLI credentials on this device — click above to enable in one step.");
+            ? t("Detected local Git/GitHub CLI credentials for @{actor} \u2014 click above to enable in one step.", { actor })
+            : t("Detected local Git/GitHub CLI credentials on this device \u2014 click above to enable in one step.");
         }, () => {});
       }
     }
@@ -4875,22 +4880,12 @@ module.exports = {
 },
 "orbit-projects/src/github.js": (module, exports) => {
 "use strict";
-// A small GitHub REST client (Orbit Projects 0.0.1). Pure (no Obsidian): the caller passes `request({ url, method, headers, body })`
-// → `{ status, headers, text }` (Obsidian's requestUrl in the plugin, fetch in Node checks), so this module never imports
-// Obsidian and never decides where a token comes from.
-//
-// Rules that keep a token safe: every URL is built here from the API base and checked against its origin before it is
-// sent, pagination follows a `Link` only on that origin, a base that is not https: is refused unless it is a loopback test
-// server, and an error carries a code and a fixed message, never a header, a URL with credentials or the token.
-// GET answers are kept in a cache by URL with their ETag; the next GET sends If-None-Match, and a 304 answers from the
-// cache (it does not count against GitHub's rate limit).
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 
 const DEFAULT_BASE = "https://api.github.com";
 const USER_AGENT = "Orbit-Projects/0.1.0";
 const API_VERSION = "2022-11-28";
 const JSON_TYPE = "application/vnd.github+json";
-// Items and comments with `body_html`: GitHub's own rendering, which safe-html.js reduces to an allow-list.
 const FULL_TYPE = "application/vnd.github.full+json";
 const PAGE_SIZE = 100, MAX_PAGES = 5, MAX_FILTER_PAGES = 25;
 const CACHE_ENTRIES = 300, CACHE_BYTES = 3 * 1024 * 1024;
@@ -4912,9 +4907,6 @@ function errorMessage(code) {
 }
 
 class GitHubError extends Error {
-  // code: auth (401), rate (no quota left; `reset` in ms), sso (403 SAML SSO required), permissions (403 token scope /
-  // administrative restriction), access (403, 404 or 410 repo access), invalid (422 or a request this client refuses to
-  // send), offline (no answer), failed (any other status). Never echoes raw headers, URLs or tokens.
   constructor(code, status = 0, reset = 0) {
     super(errorMessage(code));
     this.name = "GitHubError"; this.code = code; this.status = status; if (reset) this.reset = reset;
@@ -4927,7 +4919,7 @@ function loopbackHttpAllowed(flag) {
   if (globalThis.__ORBIT_PROJECTS_ALLOW_LOOPBACK_HTTP__ === true) return true;
   try {
     if (typeof process !== "undefined" && (process.env?.ORBIT_PROJECTS_ALLOW_HTTP === "1" || process.env?.ORBIT_E2E_ALLOW_HTTP === "1")) return true;
-  } catch { /* No process env. */ }
+  } catch {}
   return false;
 }
 
@@ -4951,9 +4943,6 @@ function isDisallowedIpHost(hostname) {
   return false;
 }
 
-// The API base without a trailing slash, or null when it may not be used: https: on a non-private host (no raw private
-// or link-local IP), or http: on a loopback host ONLY when the explicit test flag is enabled, with no credentials, query
-// or fragment.
 function normalizeBase(value, options = {}) {
   if (typeof value !== "string" || !value.trim()) return null;
   let url;
@@ -4973,7 +4962,6 @@ function normalizeBase(value, options = {}) {
 
 const isGitHubCom = base => normalizeBase(base) === DEFAULT_BASE;
 
-// Only official api.github.com (or an explicitly enabled loopback mock server) may serve github.com card URLs.
 function isCardBaseCompatible(base, options = {}) {
   const normalized = normalizeBase(base, options);
   if (!normalized) return false;
@@ -4984,8 +4972,6 @@ function isCardBaseCompatible(base, options = {}) {
   return false;
 }
 
-// Node desktop HTTP/HTTPS transport that NEVER follows redirects automatically (prevents leaking Authorization headers
-// or SSRF via 301/302/307/308 hops) and enforces the loopback test flag on every request.
 function createTransport({ allowLoopbackHttp = false, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   return ({ url, method = "GET", headers = {}, body } = {}) => new Promise((resolve, reject) => {
     let parsed;
@@ -5036,13 +5022,11 @@ function createTransport({ allowLoopbackHttp = false, timeoutMs = DEFAULT_TIMEOU
   });
 }
 
-// "owner/name" → ["owner", "name"], or throws. Each part is encoded where it enters a path.
 function splitRepo(repo) {
   const match = /^([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100})$/.exec(String(repo || ""));
   if (!match || /^\.{1,2}$/.test(match[2])) throw new GitHubError("invalid");
   return [match[1], match[2]];
 }
-// A path inside the repository (a branch name or a file) with each segment encoded and its slashes kept.
 const encodePath = path => String(path).split("/").map(encodeURIComponent).join("/");
 const lower = headers => { const out = {}; for (const [key, value] of Object.entries(headers || {})) out[key.toLowerCase()] = String(value); return out; };
 function nextLink(header) {
@@ -5069,10 +5053,6 @@ function utf8Bytes(text) {
   return new TextEncoder().encode(text).length;
 }
 
-// The ETag cache: { etag, body, at } by request key, at most CACHE_ENTRIES entries and CACHE_BYTES of JSON, the oldest
-// dropped first. `entries` restores a saved cache (toJSON's value). `onChange` runs after each content change (the
-// plugin saves the cache from it at most every 30 seconds). A 304 touch() refreshes MRU order and age without rewriting
-// cache.json to disk or invalidating derived in-memory indexes.
 function createCache(entries = null, onChange = null) {
   const map = new Map();
   let bytes = 0, version = 0, rebuilds = 1;
@@ -5102,7 +5082,6 @@ function createCache(entries = null, onChange = null) {
     return true;
   };
   if (entries && typeof entries === "object" && !Array.isArray(entries)) {
-    // Oldest first, so the size limits drop the oldest saved entries.
     const saved = Object.entries(entries).filter(([key, value]) => typeof key === "string" && value && typeof value === "object" && typeof value.etag === "string");
     saved.sort((a, b) => (Number(a[1].at) || 0) - (Number(b[1].at) || 0));
     for (const [key, value] of saved) put(key, value);
@@ -5112,7 +5091,6 @@ function createCache(entries = null, onChange = null) {
   return {
     get(key) { const entry = map.get(key); return entry ? { etag: entry.etag, body: entry.body, at: entry.at } : null; },
     set(key, value) { if (put(key, value)) { version++; onChange?.(); } },
-    // A 304 refreshes the entry's age and moves it to the end without flushing the full cache back to disk.
     touch(key) { const entry = map.get(key); if (!entry) return; map.delete(key); entry.at = Date.now(); map.set(key, entry); },
     clear() { map.clear(); bytes = 0; version++; rebuilds++; journal.length = 0; onChange?.(); },
     entries() { return [...map].map(([key, entry]) => [key, { etag: entry.etag, body: entry.body, at: entry.at }]); },
@@ -5124,12 +5102,10 @@ function createCache(entries = null, onChange = null) {
     get version() { return version; },
     get rebuilds() { return rebuilds; },
     get journalLength() { return journal.length; },
-    // The time of the oldest entry, or 0 when empty.
     oldest() { let min = 0; for (const entry of map.values()) if (!min || entry.at < min) min = entry.at; return min; },
   };
 }
 
-// The facts a card or a row needs about an issue or a pull request (from a list or an item answer).
 function summary(item, repo) {
   if (!item || typeof item !== "object" || !Number.isInteger(item.number)) return null;
   const pull = Boolean(item.pull_request) || /\/pull\/\d+$/.test(String(item.html_url || "")) || Boolean(item.head?.ref);
@@ -5137,10 +5113,6 @@ function summary(item, repo) {
   return { repo, number: item.number, kind: pull ? "pull" : "issue", title: String(item.title || ""), state: merged ? "merged" : item.state === "closed" ? "closed" : "open",
     draft: Boolean(item.draft), author: String(item.user?.login || ""), updated: String(item.updated_at || "") };
 }
-// A github.com address that a card shows (www. allowed, no port), as Orbit Cards reads it: { kind: "repo", repo },
-// { kind: "commit", repo, sha } (7 to 40 hex digits, lower case) or { kind: "issue" | "pull", repo, number }, where a
-// pull request's sub-page (/pull/12/files) is the pull request; null for any other page. GitHub's own html_url of an
-// answer reads the same way.
 function parseCardUrl(url) {
   let parsed;
   try { parsed = new URL(String(url || "")); } catch { return null; }
@@ -5153,12 +5125,7 @@ function parseCardUrl(url) {
   if ((kind === "issues" || kind === "pull") && /^\d{1,9}$/.test(ref) && (kind === "pull" || !rest.length)) return { kind: kind === "pull" ? "pull" : "issue", repo, number: Number(ref) };
   return null;
 }
-// One key per card in the device cache's index: "owner/name" in lower case, then "#<number>" or "@<sha>".
 const cardKey = card => `${card.repo.toLowerCase()}${card.kind === "repo" ? "" : card.kind === "commit" ? `@${card.sha}` : `#${card.number}`}`;
-// What a card shows of an answer, read as the address `at` (by default the answer's own html_url): summary()'s facts for
-// an issue or a pull request; { repo, kind: "repo", title, text, stars, language } for a repository and { repo, kind:
-// "commit", sha, title, author, updated } for a commit (the first line of the message, the author's login or name and
-// date), which are the fields Orbit Cards draws for them. null for any other answer.
 function cardSummary(body, at = parseCardUrl(body?.html_url)) {
   if (!at || !body || typeof body !== "object" || Array.isArray(body)) return null;
   if (at.kind === "repo") {
@@ -5171,7 +5138,6 @@ function cardSummary(body, at = parseCardUrl(body?.html_url)) {
   }
   return summary(body, at.repo);
 }
-// The latest review state per reviewer → "changes requested", "approved" or null. Comments and dismissed reviews do not count.
 function reviewState(reviews) {
   const latest = new Map();
   for (const review of Array.isArray(reviews) ? reviews : []) {
@@ -5181,7 +5147,6 @@ function reviewState(reviews) {
   const states = [...latest.values()];
   return states.includes("CHANGES_REQUESTED") ? "changes requested" : states.includes("APPROVED") ? "approved" : null;
 }
-// Check runs → "failure", "pending", "success" or null (none).
 function checksState(answer) {
   const runs = Array.isArray(answer?.check_runs) ? answer.check_runs : [];
   if (!runs.length) return null;
@@ -5190,13 +5155,11 @@ function checksState(answer) {
   return "success";
 }
 
-// createClient({ request, apiBase, token, cache }) → the methods below. `token` may be null (public reads, never writes).
 function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = null, onFetch = null, onAuthError = null, allowLoopbackHttp } = {}) {
   if (typeof request !== "function") throw new TypeError("createClient needs a request function.");
   const base = normalizeBase(apiBase, { allowLoopbackHttp });
   if (!base) throw new GitHubError("invalid");
   const { origin, pathname } = new URL(base), prefix = pathname.replace(/\/$/, "");
-  // Whether an URL is on the base's origin and under its path (GitHub Enterprise serves the API under /api/v3).
   const own = url => { try { const parsed = new URL(url); return parsed.origin === origin && (!prefix || parsed.pathname === prefix || parsed.pathname.startsWith(`${prefix}/`)); } catch { return false; } };
   const headersFor = (accept, etag) => ({
     Accept: accept,
@@ -5206,9 +5169,6 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
     ...(etag ? { "If-None-Match": etag } : {}),
   });
 
-  // One request to an URL on the base's origin. GET answers come from or go to the cache unless `fresh`. `pick` reduces
-  // an answer to the part that is used before it is kept (the ETag still stands for the whole answer, so a 304 keeps
-  // that part valid), under a key of its own. Redirects are refused so credentials never leave the validated host.
   async function send(method, url, { accept = JSON_TYPE, body, fresh = false, pick = null } = {}) {
     if (!own(url)) throw new GitHubError("invalid");
     if (method !== "GET" && !token) throw new GitHubError("auth", 401);
@@ -5217,7 +5177,6 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
     try {
       answer = await request({ url, method, headers: { ...headersFor(accept, cached?.etag), ...(body !== undefined ? { "Content-Type": "application/json" } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined, redirect: "manual" });
     } catch {
-      // The request function's own error may quote the request; only its kind leaves this module.
       throw new GitHubError("offline");
     }
     const status = Number(answer?.status) || 0, headers = lower(answer?.headers);
@@ -5234,7 +5193,7 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
       return { body: parsed, headers };
     }
     if (status === 401) {
-      try { onAuthError?.({ status: 401, url, base }); } catch { /* Best-effort session invalidation. */ }
+      try { onAuthError?.({ status: 401, url, base }); } catch {}
       throw new GitHubError("auth", status);
     }
     if (status === 403 && headers["x-github-sso"]) {
@@ -5245,7 +5204,7 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
       try {
         const parsedErr = JSON.parse(answer.text);
         if (typeof parsedErr?.message === "string") errorBodyMsg = parsedErr.message;
-      } catch { /* Non-JSON error body. */ }
+      } catch {}
     }
     const retryAfterSec = Number(headers["retry-after"]);
     const rateLimited = status === 429
@@ -5277,8 +5236,6 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
     return `${base}${path}${search ? `?${search}` : ""}`;
   };
   const get = async (path, query, options) => (await send("GET", url(path, query), options)).body;
-  // Every page of a list, following `Link: rel="next"` on the same origin. When a filter is supplied (such as removing
-  // pull requests from /issues), continue scanning until `maxItems` matched records are gathered or `maxPages` ends.
   async function list(path, query = {}, options = {}) {
     const { filter = null, maxItems = PAGE_SIZE * MAX_PAGES, maxPages = filter ? MAX_FILTER_PAGES : MAX_PAGES, ...sendOptions } = options;
     const items = [];
@@ -5302,7 +5259,6 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
     base,
     viewer: () => get("/user", {}, { fresh: true }),
     repo: repo => get(repoPath(repo)),
-    // Issues without pull requests (GitHub's issue list includes them; accumulate non-PR entries across PR-heavy pages).
     issues: (repo, { state = "open", since } = {}) => list(`${repoPath(repo)}/issues`, { state, since }, { filter: item => !item?.pull_request }),
     pulls: (repo, { state = "open" } = {}) => list(`${repoPath(repo)}/pulls`, { state }),
     issue: (repo, n) => get(`${repoPath(repo)}/issues/${number(n)}`, {}, { accept: FULL_TYPE }),
@@ -5311,8 +5267,6 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
     reviews: (repo, n) => list(`${repoPath(repo)}/pulls/${number(n)}/reviews`, {}, { accept: FULL_TYPE }),
     files: (repo, n) => list(`${repoPath(repo)}/pulls/${number(n)}/files`),
     checks: (repo, sha) => { if (!/^[0-9a-f]{40}$/.test(String(sha))) throw new GitHubError("invalid"); return get(`${repoPath(repo)}/commits/${sha}/check-runs`); },
-    // A commit (a full or short SHA) without its changed files: a card needs the message, the author and the date, and
-    // a large diff would crowd the cache.
     commit: async (repo, sha) => {
       if (!/^[0-9a-f]{7,40}$/.test(String(sha))) throw new GitHubError("invalid");
       return get(`${repoPath(repo)}/commits/${sha}`, {}, { pick: ({ files, ...commit }) => commit });
@@ -5322,7 +5276,6 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
       if (!["APPROVE", "REQUEST_CHANGES", "COMMENT"].includes(event)) throw new GitHubError("invalid");
       return (await send("POST", url(`${repoPath(repo)}/pulls/${number(n)}/reviews`), { accept: FULL_TYPE, body: { event, ...(body ? { body: String(body) } : {}) } })).body;
     },
-    // Publishing. Branches and contents are read fresh: a cached answer could name a commit that moved.
     ref: (repo, branch) => absent(async () => (await get(`${repoPath(repo)}/git/ref/heads/${encodePath(branch)}`, {}, { fresh: true }))?.object?.sha || null),
     createRef: async (repo, branch, sha) => (await send("POST", url(`${repoPath(repo)}/git/refs`), { body: { ref: `refs/heads/${branch}`, sha } })).body,
     deleteRef: async (repo, branch) => (await send("DELETE", url(`${repoPath(repo)}/git/refs/heads/${encodePath(branch)}`))).body,
@@ -5333,8 +5286,6 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
     putContent: async (repo, path, { message, text, branch, sha }) => (await send("PUT", url(`${repoPath(repo)}/contents/${encodePath(path)}`), {
       body: { message: String(message), content: utf8Base64(String(text)), branch, ...(sha ? { sha } : {}) } })).body,
     createPull: async (repo, { title, head, base: into, body = "", draft = false }) => (await send("POST", url(`${repoPath(repo)}/pulls`), { body: { title, head, base: into, body, draft } })).body,
-    // Open pull requests, optionally only those from `head` (a branch of this repository; checked here as well, because
-    // the filter of the API takes "owner:branch").
     openPulls: async (repo, { head } = {}) => {
       const [owner] = splitRepo(repo);
       const pulls = await list(`${repoPath(repo)}/pulls`, { state: "open", ...(head ? { head: `${owner}:${head}` } : {}) }, { fresh: true });
@@ -5350,28 +5301,13 @@ module.exports = { DEFAULT_BASE, USER_AGENT, JSON_TYPE, FULL_TYPE, MAX_PAGES, MA
 },
 "orbit-projects/src/safe-html.js": (module, exports) => {
 "use strict";
-// GitHub's rendered HTML (`body_html`) reduced to an allow-list of text elements (Orbit Projects 0.0.1). GitHub text is
-// never given to Obsidian's Markdown renderer, which would load remote images, resolve vault embeds such as ![[x]] and run
-// plugin code blocks. Instead the HTML is parsed in an inert document (DOMParser: no scripts run, nothing loads) and
-// copied node by node into the target document: allowed elements are created anew without any attribute, text is copied
-// as text, and everything else is dropped.
-//
-// - Kept: paragraphs, headings, lists, task-list checkboxes (disabled), code and pre, blockquote, tables, emphasis,
-//   details/summary, line breaks and rules.
-// - Links keep only an https: target and open outside Obsidian (the view handles their clicks); other links become text.
-// - Images become a link to their https: source with their alt text, so nothing is fetched until a person opens it.
-// - Wrappers that only arrange other elements (div, span, …) give way to their children; elements whose content is not
-//   text (script, style, iframe, svg, form controls, …) go with their content.
-// Pure DOM code without Obsidian: `doc` is the document the result belongs to.
 const KEEP = new Set(["p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "code", "pre", "kbd", "samp", "blockquote", "table", "thead", "tbody", "tfoot",
   "tr", "th", "td", "em", "strong", "b", "i", "del", "s", "ins", "sub", "sup", "details", "summary", "dl", "dt", "dd"]);
 const DROP = new Set(["script", "style", "template", "iframe", "frame", "frameset", "object", "embed", "applet", "noscript", "svg", "math", "canvas", "audio", "video",
   "source", "track", "picture", "map", "area", "form", "button", "select", "option", "optgroup", "textarea", "link", "meta", "base", "head", "title"]);
-// Deep markup can come from a crafted body; past this depth the rest is kept as text only.
 const MAX_DEPTH = 64;
 const MAX_HTML = 512 * 1024;
 
-// The https: address of a link or image, or "" when it has none.
 function httpsUrl(value) {
   try { const url = new URL(String(value || "")); return url.protocol === "https:" && !url.username && !url.password ? url.href : ""; } catch { return ""; }
 }
@@ -5380,7 +5316,6 @@ function link(doc, href, text) {
   a.href = href; a.textContent = text; a.className = "external-link"; a.rel = "noopener noreferrer"; a.target = "_blank";
   return a;
 }
-// Copies the children of `from` (in the inert document) into `to` (in `doc`).
 function copyChildren(doc, from, to, depth) {
   for (const child of [...from.childNodes]) {
     if (child.nodeType === 3) { to.appendChild(doc.createTextNode(child.nodeValue)); continue; }
@@ -5401,7 +5336,6 @@ function copyChildren(doc, from, to, depth) {
       continue;
     }
     if (tag === "input") {
-      // A task list item's checkbox: shown, never editable.
       if ((child.getAttribute("type") || "").toLowerCase() !== "checkbox") continue;
       const box = doc.createElement("input");
       box.type = "checkbox"; box.disabled = true; box.checked = child.hasAttribute("checked"); box.className = "task-list-item-checkbox";
@@ -5418,7 +5352,6 @@ function copyChildren(doc, from, to, depth) {
     copyChildren(doc, child, to, depth + 1);
   }
 }
-// A fragment of `doc` with the allowed part of `html`. Without a DOMParser (or for an oversized body) the text alone.
 function safeFragment(doc, html) {
   const fragment = doc.createDocumentFragment(), source = String(html || "");
   const Parser = doc.defaultView?.DOMParser || (typeof DOMParser === "function" ? DOMParser : null);
@@ -5427,8 +5360,6 @@ function safeFragment(doc, html) {
   copyChildren(doc, inert.body, fragment, 0);
   return fragment;
 }
-// Plain Markdown source (an item without body_html, such as an answer of a test server) as text paragraphs: no markup is
-// interpreted at all.
 function plainFragment(doc, text) {
   const fragment = doc.createDocumentFragment();
   for (const block of String(text || "").split(/\n{2,}/)) {
@@ -5439,7 +5370,6 @@ function plainFragment(doc, text) {
   }
   return fragment;
 }
-// The body of an issue, a pull request, a comment or a review: its body_html when GitHub sent one, else its plain text.
 function renderBody(parent, item) {
   const doc = parent.ownerDocument;
   parent.appendChild(typeof item?.body_html === "string" ? safeFragment(doc, item.body_html) : plainFragment(doc, item?.body));
@@ -5451,11 +5381,6 @@ module.exports = { KEEP, DROP, httpsUrl, safeFragment, plainFragment, renderBody
 },
 "orbit-projects/src/detail-view.js": (module, exports) => {
 "use strict";
-// An issue or a pull request inside the projects view (Orbit Projects 0.0.1): a back row, the item's header, its body
-// and every comment and review from GitHub's own body_html through safe-html.js, for a pull request its checks and files
-// (collapsed, at most 400 diff lines each), and the composer: Comment, and for an open pull request by someone else
-// Approve and Request changes. Each post asks once, "Post to GitHub as @login?". There is no merge button.
-// The small DOM helpers at the top are shared with the list (workspace-view.js).
 const { Notice } = require("obsidian");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const kit = __orbitUse("orbit-core/collab/ui-kit.js");
@@ -5471,28 +5396,21 @@ function node(parent, tag, className = "", text) {
   return el;
 }
 const stop = onClick => event => { event.stopPropagation(); onClick(event); };
-// A kit button (ui-kit.js): small and secondary unless `variant` and `size` say otherwise, with an optional leading
-// `icon`; `className` adds hooks or mod-flush. A click does not reach the row behind it.
 function button(parent, label, onClick, { variant = "", size = "small", className = "", icon } = {}) {
   const el = kit.button(parent, { label, icon, variant, size: size || undefined, onClick: stop(onClick) });
   if (className) el.classList.add(...className.split(/\s+/).filter(Boolean));
   return el;
 }
-// A kit icon button, named by aria-label (Obsidian shows it as the tooltip).
 function iconButton(parent, icon, label, onClick) {
   return kit.iconButton(parent, { icon, label, size: "small", onClick: stop(onClick) });
 }
-// A list row's title: the kit list's title button (orbit-ui-list-title), which opens the row's item.
 function titleButton(parent, label, onClick) {
   const el = node(parent, "button", "orbit-ui-list-title", label); el.type = "button";
   el.addEventListener("click", stop(onClick));
   return el;
 }
 function chip(parent, text, tone = "gray") { const el = node(parent, "span", "orbit-ui-chip", text); el.dataset.tone = tone; return el; }
-// GitHub's states in the words of GitHub's Chinese interface (未关闭, 已关闭). The suite's shared "Open" and "Closed" mean
-// "open it" and "a vote that ended", so the states have keys of their own; in English they read as the plain word.
 function stateWord(word) { const key = `GitHub state: ${word}`, text = t(key); return text === key ? word : text; }
-// The state chip of an issue or pull request (GitHub's colours: open green, merged purple, closed red, draft gray).
 function stateChip(parent, item) {
   const merged = Boolean(item.merged_at || item.merged || item.pull_request?.merged_at);
   if (merged) return chip(parent, t("Merged"), "purple");
@@ -5500,20 +5418,15 @@ function stateChip(parent, item) {
   if (item.draft) return chip(parent, t("Draft"), "gray");
   return chip(parent, stateWord("Open"), "green");
 }
-// A GitHub login as the suite draws members (logins are the members' ids), or plain text without Identity.
 function person(plugin, parent, login) {
   const id = String(login || "").toLowerCase();
-  try { const api = plugin.identity(); if (id && typeof api?.renderPerson === "function") return api.renderPerson(parent, id); } catch { /* Plain text below. */ }
+  try { const api = plugin.identity(); if (id && typeof api?.renderPerson === "function") return api.renderPerson(parent, id); } catch {}
   return node(parent, "span", "orbit-projects-login", `@${login}`);
 }
-// A time as the whole suite writes it (the kit's relativeTime): 刚刚, 5 分钟前, 2 小时前, 昨天 14:20, 11月9日; in English
-// Just now, 5m ago, 2h ago, Yesterday 14:20, Nov 9. (Intl's own words wrote 5分钟前, without the space.)
 function relativeTime(at, now = Date.now()) {
   const time = typeof at === "number" ? at : Date.parse(at || "");
   return Number.isFinite(time) ? kit.relativeTime(time, now) : "";
 }
-// A disclosure in the kit's look (details.orbit-ui-section: its chevron, the title, an optional muted note), not the
-// browser's plain ▶ and text.
 function disclosure(parent, className, title, note = "") {
   const box = node(parent, "details", `orbit-ui-section ${className}`);
   const head = node(box, "summary", "orbit-ui-section-header");
@@ -5521,7 +5434,6 @@ function disclosure(parent, className, title, note = "") {
   if (note) node(head, "span", "orbit-ui-meta", note);
   return box;
 }
-// Row and header actions: Create a task (when Identity/task bridge is available), Copy link.
 function itemActions(parent, plugin, project, item) {
   if (plugin.canCreateTask?.()) {
     iconButton(parent, "list-plus", t("Create a task"), () => { void plugin.run(() => plugin.createTask(project, item)); });
@@ -5531,14 +5443,13 @@ function itemActions(parent, plugin, project, item) {
   });
 }
 
-// Fills `parent` with the item; `view.detailToken` guards against a newer render.
 async function renderDetail(view, parent, project, number) {
   const plugin = view.plugin, token = (view.detailToken = {});
   parent.replaceChildren();
   const back = node(parent, "div", "orbit-projects-back");
   button(back, t("Back to the list"), () => view.closeDetail(), { variant: "quiet", icon: "arrow-left", className: "mod-flush" }).dataset.action = "back";
   const body = node(parent, "div", "orbit-projects-detail");
-  node(body, "div", "orbit-ui-empty", t("Loading…"));
+  node(body, "div", "orbit-ui-empty", t("Loading\u2026"));
   let data;
   try { data = await plugin.loadItem(project, number); }
   catch (error) {
@@ -5550,7 +5461,6 @@ async function renderDetail(view, parent, project, number) {
   if (view.detailToken !== token || !parent.isConnected) return;
   body.replaceChildren();
   const { item, pull, comments, reviews, files, checks } = data, shown = pull || item, viewer = plugin.connection.state().login;
-  // Header.
   const header = node(body, "div", "orbit-ui-card orbit-projects-detail-header");
   const top = node(header, "div", "orbit-ui-card-header");
   const heading = node(top, "div", "orbit-ui-card-heading");
@@ -5560,14 +5470,13 @@ async function renderDetail(view, parent, project, number) {
   const meta = node(heading, "div", "orbit-ui-meta");
   person(plugin, meta, item.user?.login); node(meta, "span", "", t("opened {time}", { time: relativeTime(item.created_at) }));
   if (pull) {
-    node(meta, "span", "", `${pull.head?.ref || "?"} → ${pull.base?.ref || "?"}`);
-    if (Number.isInteger(pull.additions)) node(meta, "span", "", `+${pull.additions} −${pull.deletions || 0}`);
+    node(meta, "span", "", `${pull.head?.ref || "?"} \u2192 ${pull.base?.ref || "?"}`);
+    if (Number.isInteger(pull.additions)) node(meta, "span", "", `+${pull.additions} \u2212${pull.deletions || 0}`);
   }
   const actions = node(top, "div", "orbit-ui-card-actions");
   itemActions(actions, plugin, project, item);
   iconButton(actions, "external-link", t("Open on GitHub"), () => view.openExternal(item.html_url));
   renderBody(node(header, "div", "orbit-ui-card-body orbit-ui-markdown orbit-projects-html"), shown);
-  // Comments and reviews, oldest first.
   const timeline = [...comments.map(comment => ({ at: comment.created_at, comment })),
     ...reviews.filter(review => review.body || ["APPROVED", "CHANGES_REQUESTED"].includes(review.state)).map(review => ({ at: review.submitted_at, review }))]
     .sort((a, b) => String(a.at).localeCompare(String(b.at)));
@@ -5592,7 +5501,7 @@ async function renderDetail(view, parent, project, number) {
     if (files.length) {
       const section = disclosure(body, "orbit-projects-section", t("Files ({count})", { count: files.length }));
       for (const file of files) {
-        const entry = disclosure(section, "orbit-projects-file", file.filename, `+${file.additions || 0} −${file.deletions || 0}`);
+        const entry = disclosure(section, "orbit-projects-file", file.filename, `+${file.additions || 0} \u2212${file.deletions || 0}`);
         const lines = String(file.patch || "").split("\n");
         node(entry, "pre", "orbit-projects-diff", lines.slice(0, MAX_DIFF_LINES).join("\n"));
         if (lines.length > MAX_DIFF_LINES) node(entry, "p", "orbit-ui-meta", t("{count} more lines on GitHub.", { count: lines.length - MAX_DIFF_LINES }));
@@ -5600,10 +5509,9 @@ async function renderDetail(view, parent, project, number) {
       }
     }
   }
-  // Composer.
   const composer = node(body, "div", "orbit-projects-composer");
   const input = node(composer, "textarea", "orbit-projects-input");
-  input.placeholder = t("Write on GitHub…"); input.rows = 4; input.dataset.field = "body";
+  input.placeholder = t("Write on GitHub\u2026"); input.rows = 4; input.dataset.field = "body";
   const bar = node(composer, "div", "orbit-ui-toolbar");
   const post = action => async () => {
     for (const control of bar.querySelectorAll("button")) control.disabled = true;
@@ -5623,26 +5531,16 @@ module.exports = { MAX_DIFF_LINES, node, button, iconButton, titleButton, chip, 
 },
 "orbit-core/ui/windowed-list.js": (module, exports) => {
 "use strict";
-// Windowed lists. A long list draws its first page of rows and adds the next page when the end of what is drawn comes
-// near the viewport, so opening a pane or a tab never builds hundreds of rows at once. The caller owns the rows and the
-// count of rows it has drawn; this module owns only the end marker:
-//
-//   const end = sentinel(listEl, { root: scrollEl, more: () => drawNextPage(), label: left => t("Show {count} more", { count: left }) });
-//   end.update(total - drawn);   // after every draw: hides the marker when nothing is left, else keeps it last in the list
-//   end.disconnect();            // when the list goes away
-//
-// `more` runs when the marker comes within `margin` pixels of the root's lower edge, and when its button is pressed
-// (keyboard users, and hosts without IntersectionObserver, where the button is the only way). It runs once at a time; a
-// promise it returns is awaited. After `more` the caller calls update() again, which re-arms the observer, so a page
-// that still leaves the marker in view loads the next one. Nothing here reads layout or keeps a timer.
+const { ensureKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
+
 const PAGE = 30;
 const MARGIN = 600;
 
-// The number of rows to draw next: `drawn` plus one page, never above `total`.
 function nextCount(drawn, total, page = PAGE) { return Math.min(Math.max(0, total | 0), Math.max(0, drawn | 0) + page); }
 
 function sentinel(parent, { root = null, margin = MARGIN, more, label } = {}) {
   const doc = parent.ownerDocument, win = doc.defaultView;
+  ensureKitStyles(doc, "lists");
   const el = doc.createElement("div"); el.className = "orbit-ui-sentinel"; el.hidden = true;
   const button = doc.createElement("button"); button.type = "button"; button.className = "orbit-ui-sentinel-more";
   el.appendChild(button); parent.appendChild(el);
@@ -5659,7 +5557,6 @@ function sentinel(parent, { root = null, margin = MARGIN, more, label } = {}) {
     : null;
   return {
     el,
-    // Rows left to draw. Keeps the marker after the last row and observes it again, which reports its position anew.
     update(count) {
       if (gone) return;
       left = Math.max(0, count | 0);
@@ -5683,72 +5580,72 @@ module.exports = { PAGE, MARGIN, nextCount, sentinel };
 const { configureI18n, registerCatalogs } = __orbitUse("orbit-core/runtime/i18n.js");
 
 const LOCAL_CATALOG = Object.freeze({
-  "Copy link": "复制链接",
-  "Loading…": "正在加载…",
-  "The right sidebar is unavailable.": "右侧边栏不可用。",
-  "Remove": "移除",
-  "Add": "添加",
-  "Filter": "筛选",
-  "Show {count} more": "再显示 {count} 条",
-  "GitHub rejected the token. Reconnect your account.": "GitHub 拒绝了该令牌，请重新连接你的账号。",
-  "Orbit Identity must identify your account before connecting to GitHub.": "请先由 Orbit Identity 确认你的账号，再连接 GitHub。",
-  "Could not determine the GitHub account for this token.": "无法识别此令牌对应的 GitHub 账号。",
-  "Confirm GitHub API server": "确认 GitHub API 服务器",
-  "Your GitHub token will be sent to {host} instead of api.github.com. Only continue if you trust this server.": "你的 GitHub 令牌将发送给 {host}，而不是 api.github.com。仅在你信任此服务器时继续。",
-  "Confirm server": "确认服务器",
-  "Custom server active: tokens pasted here will be sent to {host}.": "当前使用自定义服务器：此处粘贴的令牌将发送给 {host}。",
-  "Waiting for Orbit Identity to verify edit permissions on this page.": "正在等待 Orbit Identity 确认此页面的编辑权限。",
-  "{base} for github.com. A GitHub Enterprise server needs its own address and a pasted token. Stored locally on this device.": "{base} 对应 github.com；GitHub Enterprise 需填写服务器地址并使用粘贴令牌。该地址仅保存在当前设备。",
-  "Waiting for Orbit Identity before editing team bindings.": "正在等待 Orbit Identity 加载完成，之后才能编辑团队项目绑定。",
-  "Waiting for Orbit Identity before connecting or publishing.": "正在等待 Orbit Identity 加载完成后再连接 GitHub 或发布。",
-  "Waiting for Orbit Identity…": "正在等待 Orbit Identity…",
-  "No saved GitHub CLI login or Git credential was found on this device. Sign in with gh auth login, sync with Git over HTTPS, or paste a token.": "此设备未检测到已保存的 GitHub CLI 登录或 Git 凭据。请先在终端运行 gh auth login、使用 HTTPS 同步 Git，或直接粘贴令牌。",
-  "If you sync the vault as @{actor} while collaborating on GitHub repositories with @{viewer}, you can authorize @{viewer} on this device only.": "如果你以 @{actor} 同步此团队库，但使用 @{viewer} 协作访问 GitHub 仓库，可仅在当前设备上授权使用 @{viewer}。",
-  "Use @{viewer} on this device anyway (cross-account)": "仍使用 @{viewer} 连接此设备（跨账号协作）",
-  "Use synced GitHub identity (recommended)": "自动使用当前同步的 GitHub 身份（推荐）",
-  "Automatically reuses the local Git credential, GitHub CLI login, or saved token for @{actor} on this device.": "自动复用当前设备上 @{actor} 的本地 Git 凭据、GitHub CLI 登录或已保存令牌。",
-  "Automatically reuses your saved token, GitHub CLI login, or Git credential on this device.": "自动复用当前设备上已保存的令牌、GitHub CLI 登录或 Git 凭据。",
-  "Connect @{actor}": "连接 @{actor}",
-  "Detected local Git/GitHub CLI credentials for @{actor} — click above to enable in one step.": "已检测到本机 @{actor} 的 Git/GitHub CLI 凭据，点击上方按钮即可一键启用。",
-  "Detected local Git/GitHub CLI credentials on this device — click above to enable in one step.": "已检测到本机的 Git/GitHub CLI 凭据，点击上方按钮即可一键启用。",
-  "GitHub requires single sign-on (SSO) authorization for this organization. Authorize your token or GitHub CLI for SSO first.": "GitHub 要求先为此组织完成单点登录（SSO）授权。请先为你的令牌或 GitHub CLI 完成 SSO 授权。",
-  "This GitHub token does not have sufficient permissions for this action. Check its repository and account permissions.": "当前 GitHub 令牌权限不足，无法执行此操作。请检查该令牌的仓库与账号权限范围。",
-  "Bind GitHub repository…": "绑定 GitHub 仓库…",
-  "Open project workspace": "打开项目工作区",
-  "Edit repository binding…": "编辑仓库绑定…",
-  "automatic GitHub identity (GitHub CLI)": "同步 GitHub 身份（GitHub CLI）",
-  "automatic GitHub identity (Git credential)": "同步 GitHub 身份（Git 凭据）",
-  "automatic GitHub identity (saved token)": "同步 GitHub 身份（已保存令牌）",
-  "automatic GitHub identity": "同步 GitHub 身份",
-  "Edit repository binding": "编辑仓库绑定",
-  "Bind GitHub repository": "绑定 GitHub 仓库",
-  "Bind a vault folder to a GitHub repository so team members can review pull requests, track issues, and publish pages as pull requests.": "将团队库文件夹绑定到 GitHub 仓库，以便成员审阅拉取请求、跟踪议题并将文档发布为拉取请求。",
-  "Relative folder path in the vault (outside Archive and Collaboration).": "库内相对文件夹路径（不可位于 Archive 与 Collaboration 下）。",
-  "GitHub repository": "GitHub 仓库",
-  "Repository as owner/name (or paste its GitHub URL).": "填写 owner/name 格式的仓库名（或直接粘贴其 GitHub 链接）。",
-  "Display name in the project switcher.": "在项目切换器中显示的名称。",
-  "Project ID": "项目标识",
-  "1 to 40 lowercase letters, digits and hyphens.": "1 至 40 位小写字母、数字或连字符。",
-  "Published docs folder (optional)": "发布文档目录（可选）",
-  "Leave blank to use docs/human/zh-CN/ or docs/human/en-US/ automatically by page language.": "留空则按页面语言自动发布到 docs/human/zh-CN/ 或 docs/human/en-US/。",
-  "Remove binding": "解除绑定",
-  "Project binding removed.": "已解除项目绑定。",
-  "Bind folder": "绑定文件夹",
-  "Another project already uses ID \"{id}\".": "已有其他项目使用了标识“{id}”。",
-  "Project binding updated.": "已更新项目绑定。",
-  "Bound {folder} to {repo}.": "已将 {folder} 绑定到 {repo}。",
-  "Connected as @{login} through {source} (vault identity: @{actor}).": "已通过{source}以 @{login} 连接（团队库身份：@{actor}）。",
-  "Bind a vault folder to a GitHub repository so members can review pull requests, track issues, and publish pages.": "将团队库文件夹绑定到 GitHub 仓库，以便成员审阅拉取请求、跟踪议题并发布页面。",
-  "Bind a folder…": "绑定文件夹…",
-  "Connected to GitHub as @{login} via {source}": "已通过{source}以 @{login} 连接 GitHub",
-  "No project folder is bound to a repository yet. Bind a vault folder to its GitHub repository to start reviewing pull requests and tracking issues.": "尚未将任何项目文件夹绑定到仓库。绑定团队库文件夹与 GitHub 仓库后，即可审阅拉取请求与跟踪议题。",
-  "Use synced GitHub identity: automatically reuses your Git credential, GitHub CLI login, or saved token on this device.": "自动使用同步身份：直接复用当前设备上的 Git 凭据、GitHub CLI 登录或已保存令牌。",
-  "Connect synced account (@{actor})": "一键关联当前同步账号 (@{actor})",
-  "Connect automatically": "一键自动连接",
-  "Detected local Git/GitHub CLI credentials for @{actor} — click to enable in one step.": "已检测到本机 @{actor} 的 Git/GitHub CLI 凭据，点击一键启用。",
-  "Detected local Git/GitHub CLI credentials on this device — click to enable in one step.": "已检测到本机的 Git/GitHub CLI 凭据，点击一键启用。",
-  "New issue": "新建议题",
-  "New issue on GitHub": "在 GitHub 上新建议题",
+  "Copy link": "\u590d\u5236\u94fe\u63a5",
+  "Loading\u2026": "\u6b63\u5728\u52a0\u8f7d\u2026",
+  "The right sidebar is unavailable.": "\u53f3\u4fa7\u8fb9\u680f\u4e0d\u53ef\u7528\u3002",
+  "Remove": "\u79fb\u9664",
+  "Add": "\u6dfb\u52a0",
+  "Filter": "\u7b5b\u9009",
+  "Show {count} more": "\u518d\u663e\u793a {count} \u6761",
+  "GitHub rejected the token. Reconnect your account.": "GitHub \u62d2\u7edd\u4e86\u8be5\u4ee4\u724c\uff0c\u8bf7\u91cd\u65b0\u8fde\u63a5\u4f60\u7684\u8d26\u53f7\u3002",
+  "Orbit Identity must identify your account before connecting to GitHub.": "\u8bf7\u5148\u7531 Orbit Identity \u786e\u8ba4\u4f60\u7684\u8d26\u53f7\uff0c\u518d\u8fde\u63a5 GitHub\u3002",
+  "Could not determine the GitHub account for this token.": "\u65e0\u6cd5\u8bc6\u522b\u6b64\u4ee4\u724c\u5bf9\u5e94\u7684 GitHub \u8d26\u53f7\u3002",
+  "Confirm GitHub API server": "\u786e\u8ba4 GitHub API \u670d\u52a1\u5668",
+  "Your GitHub token will be sent to {host} instead of api.github.com. Only continue if you trust this server.": "\u4f60\u7684 GitHub \u4ee4\u724c\u5c06\u53d1\u9001\u7ed9 {host}\uff0c\u800c\u4e0d\u662f api.github.com\u3002\u4ec5\u5728\u4f60\u4fe1\u4efb\u6b64\u670d\u52a1\u5668\u65f6\u7ee7\u7eed\u3002",
+  "Confirm server": "\u786e\u8ba4\u670d\u52a1\u5668",
+  "Custom server active: tokens pasted here will be sent to {host}.": "\u5f53\u524d\u4f7f\u7528\u81ea\u5b9a\u4e49\u670d\u52a1\u5668\uff1a\u6b64\u5904\u7c98\u8d34\u7684\u4ee4\u724c\u5c06\u53d1\u9001\u7ed9 {host}\u3002",
+  "Waiting for Orbit Identity to verify edit permissions on this page.": "\u6b63\u5728\u7b49\u5f85 Orbit Identity \u786e\u8ba4\u6b64\u9875\u9762\u7684\u7f16\u8f91\u6743\u9650\u3002",
+  "{base} for github.com. A GitHub Enterprise server needs its own address and a pasted token. Stored locally on this device.": "{base} \u5bf9\u5e94 github.com\uff1bGitHub Enterprise \u9700\u586b\u5199\u670d\u52a1\u5668\u5730\u5740\u5e76\u4f7f\u7528\u7c98\u8d34\u4ee4\u724c\u3002\u8be5\u5730\u5740\u4ec5\u4fdd\u5b58\u5728\u5f53\u524d\u8bbe\u5907\u3002",
+  "Waiting for Orbit Identity before editing team bindings.": "\u6b63\u5728\u7b49\u5f85 Orbit Identity \u52a0\u8f7d\u5b8c\u6210\uff0c\u4e4b\u540e\u624d\u80fd\u7f16\u8f91\u56e2\u961f\u9879\u76ee\u7ed1\u5b9a\u3002",
+  "Waiting for Orbit Identity before connecting or publishing.": "\u6b63\u5728\u7b49\u5f85 Orbit Identity \u52a0\u8f7d\u5b8c\u6210\u540e\u518d\u8fde\u63a5 GitHub \u6216\u53d1\u5e03\u3002",
+  "Waiting for Orbit Identity\u2026": "\u6b63\u5728\u7b49\u5f85 Orbit Identity\u2026",
+  "No saved GitHub CLI login or Git credential was found on this device. Sign in with gh auth login, sync with Git over HTTPS, or paste a token.": "\u6b64\u8bbe\u5907\u672a\u68c0\u6d4b\u5230\u5df2\u4fdd\u5b58\u7684 GitHub CLI \u767b\u5f55\u6216 Git \u51ed\u636e\u3002\u8bf7\u5148\u5728\u7ec8\u7aef\u8fd0\u884c gh auth login\u3001\u4f7f\u7528 HTTPS \u540c\u6b65 Git\uff0c\u6216\u76f4\u63a5\u7c98\u8d34\u4ee4\u724c\u3002",
+  "If you sync the vault as @{actor} while collaborating on GitHub repositories with @{viewer}, you can authorize @{viewer} on this device only.": "\u5982\u679c\u4f60\u4ee5 @{actor} \u540c\u6b65\u6b64\u56e2\u961f\u5e93\uff0c\u4f46\u4f7f\u7528 @{viewer} \u534f\u4f5c\u8bbf\u95ee GitHub \u4ed3\u5e93\uff0c\u53ef\u4ec5\u5728\u5f53\u524d\u8bbe\u5907\u4e0a\u6388\u6743\u4f7f\u7528 @{viewer}\u3002",
+  "Use @{viewer} on this device anyway (cross-account)": "\u4ecd\u4f7f\u7528 @{viewer} \u8fde\u63a5\u6b64\u8bbe\u5907\uff08\u8de8\u8d26\u53f7\u534f\u4f5c\uff09",
+  "Use synced GitHub identity (recommended)": "\u81ea\u52a8\u4f7f\u7528\u5f53\u524d\u540c\u6b65\u7684 GitHub \u8eab\u4efd\uff08\u63a8\u8350\uff09",
+  "Automatically reuses the local Git credential, GitHub CLI login, or saved token for @{actor} on this device.": "\u81ea\u52a8\u590d\u7528\u5f53\u524d\u8bbe\u5907\u4e0a @{actor} \u7684\u672c\u5730 Git \u51ed\u636e\u3001GitHub CLI \u767b\u5f55\u6216\u5df2\u4fdd\u5b58\u4ee4\u724c\u3002",
+  "Automatically reuses your saved token, GitHub CLI login, or Git credential on this device.": "\u81ea\u52a8\u590d\u7528\u5f53\u524d\u8bbe\u5907\u4e0a\u5df2\u4fdd\u5b58\u7684\u4ee4\u724c\u3001GitHub CLI \u767b\u5f55\u6216 Git \u51ed\u636e\u3002",
+  "Connect @{actor}": "\u8fde\u63a5 @{actor}",
+  "Detected local Git/GitHub CLI credentials for @{actor} \u2014 click above to enable in one step.": "\u5df2\u68c0\u6d4b\u5230\u672c\u673a @{actor} \u7684 Git/GitHub CLI \u51ed\u636e\uff0c\u70b9\u51fb\u4e0a\u65b9\u6309\u94ae\u5373\u53ef\u4e00\u952e\u542f\u7528\u3002",
+  "Detected local Git/GitHub CLI credentials on this device \u2014 click above to enable in one step.": "\u5df2\u68c0\u6d4b\u5230\u672c\u673a\u7684 Git/GitHub CLI \u51ed\u636e\uff0c\u70b9\u51fb\u4e0a\u65b9\u6309\u94ae\u5373\u53ef\u4e00\u952e\u542f\u7528\u3002",
+  "GitHub requires single sign-on (SSO) authorization for this organization. Authorize your token or GitHub CLI for SSO first.": "GitHub \u8981\u6c42\u5148\u4e3a\u6b64\u7ec4\u7ec7\u5b8c\u6210\u5355\u70b9\u767b\u5f55\uff08SSO\uff09\u6388\u6743\u3002\u8bf7\u5148\u4e3a\u4f60\u7684\u4ee4\u724c\u6216 GitHub CLI \u5b8c\u6210 SSO \u6388\u6743\u3002",
+  "This GitHub token does not have sufficient permissions for this action. Check its repository and account permissions.": "\u5f53\u524d GitHub \u4ee4\u724c\u6743\u9650\u4e0d\u8db3\uff0c\u65e0\u6cd5\u6267\u884c\u6b64\u64cd\u4f5c\u3002\u8bf7\u68c0\u67e5\u8be5\u4ee4\u724c\u7684\u4ed3\u5e93\u4e0e\u8d26\u53f7\u6743\u9650\u8303\u56f4\u3002",
+  "Bind GitHub repository\u2026": "\u7ed1\u5b9a GitHub \u4ed3\u5e93\u2026",
+  "Open project workspace": "\u6253\u5f00\u9879\u76ee\u5de5\u4f5c\u533a",
+  "Edit repository binding\u2026": "\u7f16\u8f91\u4ed3\u5e93\u7ed1\u5b9a\u2026",
+  "automatic GitHub identity (GitHub CLI)": "\u540c\u6b65 GitHub \u8eab\u4efd\uff08GitHub CLI\uff09",
+  "automatic GitHub identity (Git credential)": "\u540c\u6b65 GitHub \u8eab\u4efd\uff08Git \u51ed\u636e\uff09",
+  "automatic GitHub identity (saved token)": "\u540c\u6b65 GitHub \u8eab\u4efd\uff08\u5df2\u4fdd\u5b58\u4ee4\u724c\uff09",
+  "automatic GitHub identity": "\u540c\u6b65 GitHub \u8eab\u4efd",
+  "Edit repository binding": "\u7f16\u8f91\u4ed3\u5e93\u7ed1\u5b9a",
+  "Bind GitHub repository": "\u7ed1\u5b9a GitHub \u4ed3\u5e93",
+  "Bind a vault folder to a GitHub repository so team members can review pull requests, track issues, and publish pages as pull requests.": "\u5c06\u56e2\u961f\u5e93\u6587\u4ef6\u5939\u7ed1\u5b9a\u5230 GitHub \u4ed3\u5e93\uff0c\u4ee5\u4fbf\u6210\u5458\u5ba1\u9605\u62c9\u53d6\u8bf7\u6c42\u3001\u8ddf\u8e2a\u8bae\u9898\u5e76\u5c06\u6587\u6863\u53d1\u5e03\u4e3a\u62c9\u53d6\u8bf7\u6c42\u3002",
+  "Relative folder path in the vault (outside Archive and Collaboration).": "\u5e93\u5185\u76f8\u5bf9\u6587\u4ef6\u5939\u8def\u5f84\uff08\u4e0d\u53ef\u4f4d\u4e8e Archive \u4e0e Collaboration \u4e0b\uff09\u3002",
+  "GitHub repository": "GitHub \u4ed3\u5e93",
+  "Repository as owner/name (or paste its GitHub URL).": "\u586b\u5199 owner/name \u683c\u5f0f\u7684\u4ed3\u5e93\u540d\uff08\u6216\u76f4\u63a5\u7c98\u8d34\u5176 GitHub \u94fe\u63a5\uff09\u3002",
+  "Display name in the project switcher.": "\u5728\u9879\u76ee\u5207\u6362\u5668\u4e2d\u663e\u793a\u7684\u540d\u79f0\u3002",
+  "Project ID": "\u9879\u76ee\u6807\u8bc6",
+  "1 to 40 lowercase letters, digits and hyphens.": "1 \u81f3 40 \u4f4d\u5c0f\u5199\u5b57\u6bcd\u3001\u6570\u5b57\u6216\u8fde\u5b57\u7b26\u3002",
+  "Published docs folder (optional)": "\u53d1\u5e03\u6587\u6863\u76ee\u5f55\uff08\u53ef\u9009\uff09",
+  "Leave blank to use docs/human/zh-CN/ or docs/human/en-US/ automatically by page language.": "\u7559\u7a7a\u5219\u6309\u9875\u9762\u8bed\u8a00\u81ea\u52a8\u53d1\u5e03\u5230 docs/human/zh-CN/ \u6216 docs/human/en-US/\u3002",
+  "Remove binding": "\u89e3\u9664\u7ed1\u5b9a",
+  "Project binding removed.": "\u5df2\u89e3\u9664\u9879\u76ee\u7ed1\u5b9a\u3002",
+  "Bind folder": "\u7ed1\u5b9a\u6587\u4ef6\u5939",
+  "Another project already uses ID \"{id}\".": "\u5df2\u6709\u5176\u4ed6\u9879\u76ee\u4f7f\u7528\u4e86\u6807\u8bc6\u201c{id}\u201d\u3002",
+  "Project binding updated.": "\u5df2\u66f4\u65b0\u9879\u76ee\u7ed1\u5b9a\u3002",
+  "Bound {folder} to {repo}.": "\u5df2\u5c06 {folder} \u7ed1\u5b9a\u5230 {repo}\u3002",
+  "Connected as @{login} through {source} (vault identity: @{actor}).": "\u5df2\u901a\u8fc7{source}\u4ee5 @{login} \u8fde\u63a5\uff08\u56e2\u961f\u5e93\u8eab\u4efd\uff1a@{actor}\uff09\u3002",
+  "Bind a vault folder to a GitHub repository so members can review pull requests, track issues, and publish pages.": "\u5c06\u56e2\u961f\u5e93\u6587\u4ef6\u5939\u7ed1\u5b9a\u5230 GitHub \u4ed3\u5e93\uff0c\u4ee5\u4fbf\u6210\u5458\u5ba1\u9605\u62c9\u53d6\u8bf7\u6c42\u3001\u8ddf\u8e2a\u8bae\u9898\u5e76\u53d1\u5e03\u9875\u9762\u3002",
+  "Bind a folder\u2026": "\u7ed1\u5b9a\u6587\u4ef6\u5939\u2026",
+  "Connected to GitHub as @{login} via {source}": "\u5df2\u901a\u8fc7{source}\u4ee5 @{login} \u8fde\u63a5 GitHub",
+  "No project folder is bound to a repository yet. Bind a vault folder to its GitHub repository to start reviewing pull requests and tracking issues.": "\u5c1a\u672a\u5c06\u4efb\u4f55\u9879\u76ee\u6587\u4ef6\u5939\u7ed1\u5b9a\u5230\u4ed3\u5e93\u3002\u7ed1\u5b9a\u56e2\u961f\u5e93\u6587\u4ef6\u5939\u4e0e GitHub \u4ed3\u5e93\u540e\uff0c\u5373\u53ef\u5ba1\u9605\u62c9\u53d6\u8bf7\u6c42\u4e0e\u8ddf\u8e2a\u8bae\u9898\u3002",
+  "Use synced GitHub identity: automatically reuses your Git credential, GitHub CLI login, or saved token on this device.": "\u81ea\u52a8\u4f7f\u7528\u540c\u6b65\u8eab\u4efd\uff1a\u76f4\u63a5\u590d\u7528\u5f53\u524d\u8bbe\u5907\u4e0a\u7684 Git \u51ed\u636e\u3001GitHub CLI \u767b\u5f55\u6216\u5df2\u4fdd\u5b58\u4ee4\u724c\u3002",
+  "Connect synced account (@{actor})": "\u4e00\u952e\u5173\u8054\u5f53\u524d\u540c\u6b65\u8d26\u53f7 (@{actor})",
+  "Connect automatically": "\u4e00\u952e\u81ea\u52a8\u8fde\u63a5",
+  "Detected local Git/GitHub CLI credentials for @{actor} \u2014 click to enable in one step.": "\u5df2\u68c0\u6d4b\u5230\u672c\u673a @{actor} \u7684 Git/GitHub CLI \u51ed\u636e\uff0c\u70b9\u51fb\u4e00\u952e\u542f\u7528\u3002",
+  "Detected local Git/GitHub CLI credentials on this device \u2014 click to enable in one step.": "\u5df2\u68c0\u6d4b\u5230\u672c\u673a\u7684 Git/GitHub CLI \u51ed\u636e\uff0c\u70b9\u51fb\u4e00\u952e\u542f\u7528\u3002",
+  "New issue": "\u65b0\u5efa\u8bae\u9898",
+  "New issue on GitHub": "\u5728 GitHub \u4e0a\u65b0\u5efa\u8bae\u9898",
 });
 
 let catalogsRegistered = false;
@@ -5781,7 +5678,7 @@ function detectObsidianLanguage(app) {
       const resolved = normalizeLanguageTag(obsidian.getLanguage());
       if (resolved) return resolved;
     }
-  } catch { /* Pure Node test mode without obsidian. */ }
+  } catch {}
   try {
     const configLang = app?.vault?.getConfig?.("language");
     const resolved = normalizeLanguageTag(configLang);
@@ -5826,69 +5723,69 @@ module.exports = {
 "use strict";
 
 module.exports = {
-  ", ": "、",
-  "Properties": "属性",
-  "History": "历史记录",
-  "{count} conflicts": "{count} 处冲突",
-  "Add a description": "添加说明",
-  "No subtasks yet.": "还没有子任务。",
-  "Change priority": "更改优先级",
-  "Change due date": "更改截止日期",
-  "The task changed since it was displayed. Review it and try again.": "任务在打开后有了变化，请查看最新内容后重试。",
-  "Clipboard access is unavailable.": "无法访问剪贴板。",
-  "No recorded activity yet.": "还没有活动记录。",
-  "Changed {fields}": "修改了{fields}",
-  "Created the task": "创建了任务",
-  "Accepted it as a task": "转为了任务",
-  "Updated the task": "更新了任务",
-  "Changed completion": "更改了完成状态",
-  "Edited the source text": "修改了原文",
-  "The source document changed": "原文有变化",
-  "Pinned the source block": "固定了原文段落",
-  "{fields} changed": "{fields}有变化",
-  "The source text changed": "原文文字有变化",
-  "First recorded": "首次记录",
-  "Appeared in the source": "出现在原文中",
-  "Removed from the source": "已从原文中移除",
-  "Source moved to {name}": "原文移到了“{name}”",
-  "Recorded by {name}'s device; who made the change is unknown": "由 {name} 的设备记录，改动者未知",
-  "Choose a date": "选择日期",
-  "Type a date": "输入日期",
-  "Type a date: 10-28, tomorrow, next Monday": "输入日期：10-28、明天、下周一",
-  "Quick choices": "快捷选择",
-  "Tomorrow": "明天",
-  "This Friday": "本周五",
-  "Next Friday": "下周五",
-  "Next Monday": "下周一",
-  "In one week": "一周后",
-  "In two weeks": "两周后",
-  "Clear": "清除",
-  "Previous month": "上个月",
-  "Next month": "下个月",
-  "Press Enter to set": "按 Enter 确认",
-  "Unrecognized date": "无法识别该日期",
-  "Choose a date between 2000 and 2100": "请选择 2000 至 2100 年之间的日期",
-  "Subtask of {title}": "父任务：{title}",
-  "Task title": "任务标题",
-  "Add a description… Markdown and LaTeX are supported.": "添加说明…（支持 Markdown 和 LaTeX）",
-  "More fields": "更多字段",
-  "Create task": "创建任务",
-  "For example: Open tasks this week": "例如：本周未完成的任务",
-  "You can't update this view, so a copy will be saved.": "你不能更新这个视图，将另存为副本。",
-  "Scan scope": "扫描范围",
-  "The Board and notifications read only these folders. {path} is always included; hidden, private and archive folders are always skipped.": "看板和通知只读取这些文件夹。{path} 始终包含；隐藏、私有和归档文件夹始终跳过。",
-  "One folder per line, for example Projects/Launch": "每行一个文件夹，例如 Projects/Launch",
-  "One vault-relative folder per line; no wildcards. Leave empty to scan the whole vault.": "每行一个文件夹（相对于仓库根目录），不支持通配符。留空表示扫描整个仓库。",
-  "Whole vault. Or one folder per line, for example Projects/Launch": "整个仓库。也可以每行填一个文件夹，例如 Projects/Launch",
-  "Subfolders to skip inside the included folders.": "在包含的文件夹中要跳过的子文件夹。",
-  "Save and scan": "保存并扫描",
-  "Ended {date}": "{date} 已截止",
-  "Closes {date}": "{date} 截止",
-  "Outcome: {label}": "结果：{label}",
-  "Details": "详情",
-  "Context": "背景",
-  "GitHub state: Open": "未关闭",
-  "GitHub state: Closed": "已关闭"
+  ", ": "\u3001",
+  "Properties": "\u5c5e\u6027",
+  "History": "\u5386\u53f2\u8bb0\u5f55",
+  "{count} conflicts": "{count} \u5904\u51b2\u7a81",
+  "Add a description": "\u6dfb\u52a0\u8bf4\u660e",
+  "No subtasks yet.": "\u8fd8\u6ca1\u6709\u5b50\u4efb\u52a1\u3002",
+  "Change priority": "\u66f4\u6539\u4f18\u5148\u7ea7",
+  "Change due date": "\u66f4\u6539\u622a\u6b62\u65e5\u671f",
+  "The task changed since it was displayed. Review it and try again.": "\u4efb\u52a1\u5728\u6253\u5f00\u540e\u6709\u4e86\u53d8\u5316\uff0c\u8bf7\u67e5\u770b\u6700\u65b0\u5185\u5bb9\u540e\u91cd\u8bd5\u3002",
+  "Clipboard access is unavailable.": "\u65e0\u6cd5\u8bbf\u95ee\u526a\u8d34\u677f\u3002",
+  "No recorded activity yet.": "\u8fd8\u6ca1\u6709\u6d3b\u52a8\u8bb0\u5f55\u3002",
+  "Changed {fields}": "\u4fee\u6539\u4e86{fields}",
+  "Created the task": "\u521b\u5efa\u4e86\u4efb\u52a1",
+  "Accepted it as a task": "\u8f6c\u4e3a\u4e86\u4efb\u52a1",
+  "Updated the task": "\u66f4\u65b0\u4e86\u4efb\u52a1",
+  "Changed completion": "\u66f4\u6539\u4e86\u5b8c\u6210\u72b6\u6001",
+  "Edited the source text": "\u4fee\u6539\u4e86\u539f\u6587",
+  "The source document changed": "\u539f\u6587\u6709\u53d8\u5316",
+  "Pinned the source block": "\u56fa\u5b9a\u4e86\u539f\u6587\u6bb5\u843d",
+  "{fields} changed": "{fields}\u6709\u53d8\u5316",
+  "The source text changed": "\u539f\u6587\u6587\u5b57\u6709\u53d8\u5316",
+  "First recorded": "\u9996\u6b21\u8bb0\u5f55",
+  "Appeared in the source": "\u51fa\u73b0\u5728\u539f\u6587\u4e2d",
+  "Removed from the source": "\u5df2\u4ece\u539f\u6587\u4e2d\u79fb\u9664",
+  "Source moved to {name}": "\u539f\u6587\u79fb\u5230\u4e86\u201c{name}\u201d",
+  "Recorded by {name}'s device; who made the change is unknown": "\u7531 {name} \u7684\u8bbe\u5907\u8bb0\u5f55\uff0c\u6539\u52a8\u8005\u672a\u77e5",
+  "Choose a date": "\u9009\u62e9\u65e5\u671f",
+  "Type a date": "\u8f93\u5165\u65e5\u671f",
+  "Type a date: 10-28, tomorrow, next Monday": "\u8f93\u5165\u65e5\u671f\uff1a10-28\u3001\u660e\u5929\u3001\u4e0b\u5468\u4e00",
+  "Quick choices": "\u5feb\u6377\u9009\u62e9",
+  "Tomorrow": "\u660e\u5929",
+  "This Friday": "\u672c\u5468\u4e94",
+  "Next Friday": "\u4e0b\u5468\u4e94",
+  "Next Monday": "\u4e0b\u5468\u4e00",
+  "In one week": "\u4e00\u5468\u540e",
+  "In two weeks": "\u4e24\u5468\u540e",
+  "Clear": "\u6e05\u9664",
+  "Previous month": "\u4e0a\u4e2a\u6708",
+  "Next month": "\u4e0b\u4e2a\u6708",
+  "Press Enter to set": "\u6309 Enter \u786e\u8ba4",
+  "Unrecognized date": "\u65e0\u6cd5\u8bc6\u522b\u8be5\u65e5\u671f",
+  "Choose a date between 2000 and 2100": "\u8bf7\u9009\u62e9 2000 \u81f3 2100 \u5e74\u4e4b\u95f4\u7684\u65e5\u671f",
+  "Subtask of {title}": "\u7236\u4efb\u52a1\uff1a{title}",
+  "Task title": "\u4efb\u52a1\u6807\u9898",
+  "Add a description\u2026 Markdown and LaTeX are supported.": "\u6dfb\u52a0\u8bf4\u660e\u2026\uff08\u652f\u6301 Markdown \u548c LaTeX\uff09",
+  "More fields": "\u66f4\u591a\u5b57\u6bb5",
+  "Create task": "\u521b\u5efa\u4efb\u52a1",
+  "For example: Open tasks this week": "\u4f8b\u5982\uff1a\u672c\u5468\u672a\u5b8c\u6210\u7684\u4efb\u52a1",
+  "You can't update this view, so a copy will be saved.": "\u4f60\u4e0d\u80fd\u66f4\u65b0\u8fd9\u4e2a\u89c6\u56fe\uff0c\u5c06\u53e6\u5b58\u4e3a\u526f\u672c\u3002",
+  "Scan scope": "\u626b\u63cf\u8303\u56f4",
+  "The Board and notifications read only these folders. {path} is always included; hidden, private and archive folders are always skipped.": "\u770b\u677f\u548c\u901a\u77e5\u53ea\u8bfb\u53d6\u8fd9\u4e9b\u6587\u4ef6\u5939\u3002{path} \u59cb\u7ec8\u5305\u542b\uff1b\u9690\u85cf\u3001\u79c1\u6709\u548c\u5f52\u6863\u6587\u4ef6\u5939\u59cb\u7ec8\u8df3\u8fc7\u3002",
+  "One folder per line, for example Projects/Launch": "\u6bcf\u884c\u4e00\u4e2a\u6587\u4ef6\u5939\uff0c\u4f8b\u5982 Projects/Launch",
+  "One vault-relative folder per line; no wildcards. Leave empty to scan the whole vault.": "\u6bcf\u884c\u4e00\u4e2a\u6587\u4ef6\u5939\uff08\u76f8\u5bf9\u4e8e\u4ed3\u5e93\u6839\u76ee\u5f55\uff09\uff0c\u4e0d\u652f\u6301\u901a\u914d\u7b26\u3002\u7559\u7a7a\u8868\u793a\u626b\u63cf\u6574\u4e2a\u4ed3\u5e93\u3002",
+  "Whole vault. Or one folder per line, for example Projects/Launch": "\u6574\u4e2a\u4ed3\u5e93\u3002\u4e5f\u53ef\u4ee5\u6bcf\u884c\u586b\u4e00\u4e2a\u6587\u4ef6\u5939\uff0c\u4f8b\u5982 Projects/Launch",
+  "Subfolders to skip inside the included folders.": "\u5728\u5305\u542b\u7684\u6587\u4ef6\u5939\u4e2d\u8981\u8df3\u8fc7\u7684\u5b50\u6587\u4ef6\u5939\u3002",
+  "Save and scan": "\u4fdd\u5b58\u5e76\u626b\u63cf",
+  "Ended {date}": "{date} \u5df2\u622a\u6b62",
+  "Closes {date}": "{date} \u622a\u6b62",
+  "Outcome: {label}": "\u7ed3\u679c\uff1a{label}",
+  "Details": "\u8be6\u60c5",
+  "Context": "\u80cc\u666f",
+  "GitHub state: Open": "\u672a\u5173\u95ed",
+  "GitHub state: Closed": "\u5df2\u5173\u95ed"
 };
 
 },
@@ -5896,13 +5793,13 @@ module.exports = {
 "use strict";
 
 module.exports = {
-  "Less": "较少",
-  "No data": "暂无数据",
-  "Total": "合计",
-  "Resize": "调整大小",
-  "Drag to rearrange": "拖动以调整位置",
-  "Moved to position {index} of {count}": "已移到第 {index} 位，共 {count} 个",
-  "{columns} × {rows}": "{columns} 列 × {rows} 行"
+  "Less": "\u8f83\u5c11",
+  "No data": "\u6682\u65e0\u6570\u636e",
+  "Total": "\u5408\u8ba1",
+  "Resize": "\u8c03\u6574\u5927\u5c0f",
+  "Drag to rearrange": "\u62d6\u52a8\u4ee5\u8c03\u6574\u4f4d\u7f6e",
+  "Moved to position {index} of {count}": "\u5df2\u79fb\u5230\u7b2c {index} \u4f4d\uff0c\u5171 {count} \u4e2a",
+  "{columns} \u00d7 {rows}": "{columns} \u5217 \u00d7 {rows} \u884c"
 };
 
 },
@@ -5913,56 +5810,56 @@ module.exports = Object.assign(
   {},
   __orbitUse("orbit-core/locales/shared/reviews.js"),
   {
-    "Revised": "已修改",
-    "Revised · awaiting re-review": "已修改·待复审",
-    "Approved": "已通过",
-    "Approve": "通过",
-    "Mark revised": "已修改",
-    "Reopen review": "重新审阅",
-    "Round {n}": "第 {n} 轮",
-    "Now {state}. The page banner is updated.": "已改为“{state}”，页面横幅已同步。",
-    "Drop here: {step}": "拖到这里：{step}",
-    "Reviewers": "审阅人",
-    "Page review": "审阅",
-    "Review trajectory": "审阅轨迹",
-    "Open review decision": "打开审阅决策",
-    "{count} approved earlier are not shown.": "另有 {count} 篇更早通过的页面未显示。",
-    "No pages are waiting for review.": "没有待审阅的页面。",
-    "No pages are waiting for review. Agent pages that name reviewers in orbit_reviewers appear here.": "没有待审阅的页面。在属性 orbit_reviewers 中写明审阅人的 Agent 页面会显示在这里。",
-    "No pages need changes.": "没有需要修改的页面。",
-    "No revised pages wait for re-review.": "没有待复审的页面。",
-    "No pages approved in the last 30 days.": "最近 30 天没有通过审阅的页面。",
-    "Only pages with requested changes can be marked as revised.": "只有“需修改”的页面才能标记为已修改。",
-    "Only approved pages can be reopened for review.": "只有已通过的页面才能重新审阅。",
-    "Reopen the review before changing an approved page.": "已通过的页面要先重新审阅，才能改变状态。",
-    "Only the page's reviewers can approve, request changes or reopen it.": "只有页面的审阅人可以通过、要求修改或重新审阅。",
-    "You cannot edit this page.": "你没有这个页面的编辑权限。",
-    "The review decision has conflicts. Resolve them in the decision first.": "审阅决策存在冲突。请先在决策中解决。",
-    "Loading review history…": "正在读取审阅记录…",
-    "No review history yet. Commits, votes and comments on this page appear here.": "还没有审阅记录。这个页面的提交、投票和评论会显示在这里。",
-    "Commit": "提交",
-    "Agent commit": "Agent 提交",
-    "Status change": "状态变化",
-    "Current state": "当前状态",
-    "Not synced yet": "未同步",
-    "Withdrew the vote": "撤回了投票",
-    "Created the review decision": "创建了审阅决策",
-    "Closed the review decision": "结束了审阅决策",
-    "Reopened the review decision": "重新开放了审阅决策",
-    "Copy the commit SHA": "复制提交哈希",
-    "Open the comment": "打开评论",
-    "Reviewed page": "审阅页面",
-    "Choose Approve or Request changes; the page's review state and banner update too.": "选择“通过”或“需修改”，页面的审阅状态和横幅会同步更新。",
-    "Only the page's reviewers give a verdict here.": "只有页面的审阅人可以在这里给出审阅意见。",
-    "The page passed review. Reopen the review to change it.": "页面已通过审阅。如需改动，请先重新审阅。",
-    "Related document “{from}” moved to “{to}”": "关联文档「{from}」已移动到「{to}」",
-    "Document “{from}” moved to “{to}”": "文档「{from}」已移动到「{to}」",
-    "Document “{name}” was deleted": "文档「{name}」已删除",
-    "Document “{name}” was restored": "文档「{name}」已恢复",
-    "Document “{name}” was archived": "文档「{name}」已归档",
-    "Related document “{name}” was deleted": "关联文档「{name}」已删除",
-    "Related document “{name}” was restored": "关联文档「{name}」已恢复",
-    "Related document “{name}” was archived": "关联文档「{name}」已归档"
+    "Revised": "\u5df2\u4fee\u6539",
+    "Revised \u00b7 awaiting re-review": "\u5df2\u4fee\u6539\u00b7\u5f85\u590d\u5ba1",
+    "Approved": "\u5df2\u901a\u8fc7",
+    "Approve": "\u901a\u8fc7",
+    "Mark revised": "\u5df2\u4fee\u6539",
+    "Reopen review": "\u91cd\u65b0\u5ba1\u9605",
+    "Round {n}": "\u7b2c {n} \u8f6e",
+    "Now {state}. The page banner is updated.": "\u5df2\u6539\u4e3a\u201c{state}\u201d\uff0c\u9875\u9762\u6a2a\u5e45\u5df2\u540c\u6b65\u3002",
+    "Drop here: {step}": "\u62d6\u5230\u8fd9\u91cc\uff1a{step}",
+    "Reviewers": "\u5ba1\u9605\u4eba",
+    "Page review": "\u5ba1\u9605",
+    "Review trajectory": "\u5ba1\u9605\u8f68\u8ff9",
+    "Open review decision": "\u6253\u5f00\u5ba1\u9605\u51b3\u7b56",
+    "{count} approved earlier are not shown.": "\u53e6\u6709 {count} \u7bc7\u66f4\u65e9\u901a\u8fc7\u7684\u9875\u9762\u672a\u663e\u793a\u3002",
+    "No pages are waiting for review.": "\u6ca1\u6709\u5f85\u5ba1\u9605\u7684\u9875\u9762\u3002",
+    "No pages are waiting for review. Agent pages that name reviewers in orbit_reviewers appear here.": "\u6ca1\u6709\u5f85\u5ba1\u9605\u7684\u9875\u9762\u3002\u5728\u5c5e\u6027 orbit_reviewers \u4e2d\u5199\u660e\u5ba1\u9605\u4eba\u7684 Agent \u9875\u9762\u4f1a\u663e\u793a\u5728\u8fd9\u91cc\u3002",
+    "No pages need changes.": "\u6ca1\u6709\u9700\u8981\u4fee\u6539\u7684\u9875\u9762\u3002",
+    "No revised pages wait for re-review.": "\u6ca1\u6709\u5f85\u590d\u5ba1\u7684\u9875\u9762\u3002",
+    "No pages approved in the last 30 days.": "\u6700\u8fd1 30 \u5929\u6ca1\u6709\u901a\u8fc7\u5ba1\u9605\u7684\u9875\u9762\u3002",
+    "Only pages with requested changes can be marked as revised.": "\u53ea\u6709\u201c\u9700\u4fee\u6539\u201d\u7684\u9875\u9762\u624d\u80fd\u6807\u8bb0\u4e3a\u5df2\u4fee\u6539\u3002",
+    "Only approved pages can be reopened for review.": "\u53ea\u6709\u5df2\u901a\u8fc7\u7684\u9875\u9762\u624d\u80fd\u91cd\u65b0\u5ba1\u9605\u3002",
+    "Reopen the review before changing an approved page.": "\u5df2\u901a\u8fc7\u7684\u9875\u9762\u8981\u5148\u91cd\u65b0\u5ba1\u9605\uff0c\u624d\u80fd\u6539\u53d8\u72b6\u6001\u3002",
+    "Only the page's reviewers can approve, request changes or reopen it.": "\u53ea\u6709\u9875\u9762\u7684\u5ba1\u9605\u4eba\u53ef\u4ee5\u901a\u8fc7\u3001\u8981\u6c42\u4fee\u6539\u6216\u91cd\u65b0\u5ba1\u9605\u3002",
+    "You cannot edit this page.": "\u4f60\u6ca1\u6709\u8fd9\u4e2a\u9875\u9762\u7684\u7f16\u8f91\u6743\u9650\u3002",
+    "The review decision has conflicts. Resolve them in the decision first.": "\u5ba1\u9605\u51b3\u7b56\u5b58\u5728\u51b2\u7a81\u3002\u8bf7\u5148\u5728\u51b3\u7b56\u4e2d\u89e3\u51b3\u3002",
+    "Loading review history\u2026": "\u6b63\u5728\u8bfb\u53d6\u5ba1\u9605\u8bb0\u5f55\u2026",
+    "No review history yet. Commits, votes and comments on this page appear here.": "\u8fd8\u6ca1\u6709\u5ba1\u9605\u8bb0\u5f55\u3002\u8fd9\u4e2a\u9875\u9762\u7684\u63d0\u4ea4\u3001\u6295\u7968\u548c\u8bc4\u8bba\u4f1a\u663e\u793a\u5728\u8fd9\u91cc\u3002",
+    "Commit": "\u63d0\u4ea4",
+    "Agent commit": "Agent \u63d0\u4ea4",
+    "Status change": "\u72b6\u6001\u53d8\u5316",
+    "Current state": "\u5f53\u524d\u72b6\u6001",
+    "Not synced yet": "\u672a\u540c\u6b65",
+    "Withdrew the vote": "\u64a4\u56de\u4e86\u6295\u7968",
+    "Created the review decision": "\u521b\u5efa\u4e86\u5ba1\u9605\u51b3\u7b56",
+    "Closed the review decision": "\u7ed3\u675f\u4e86\u5ba1\u9605\u51b3\u7b56",
+    "Reopened the review decision": "\u91cd\u65b0\u5f00\u653e\u4e86\u5ba1\u9605\u51b3\u7b56",
+    "Copy the commit SHA": "\u590d\u5236\u63d0\u4ea4\u54c8\u5e0c",
+    "Open the comment": "\u6253\u5f00\u8bc4\u8bba",
+    "Reviewed page": "\u5ba1\u9605\u9875\u9762",
+    "Choose Approve or Request changes; the page's review state and banner update too.": "\u9009\u62e9\u201c\u901a\u8fc7\u201d\u6216\u201c\u9700\u4fee\u6539\u201d\uff0c\u9875\u9762\u7684\u5ba1\u9605\u72b6\u6001\u548c\u6a2a\u5e45\u4f1a\u540c\u6b65\u66f4\u65b0\u3002",
+    "Only the page's reviewers give a verdict here.": "\u53ea\u6709\u9875\u9762\u7684\u5ba1\u9605\u4eba\u53ef\u4ee5\u5728\u8fd9\u91cc\u7ed9\u51fa\u5ba1\u9605\u610f\u89c1\u3002",
+    "The page passed review. Reopen the review to change it.": "\u9875\u9762\u5df2\u901a\u8fc7\u5ba1\u9605\u3002\u5982\u9700\u6539\u52a8\uff0c\u8bf7\u5148\u91cd\u65b0\u5ba1\u9605\u3002",
+    "Related document \u201c{from}\u201d moved to \u201c{to}\u201d": "\u5173\u8054\u6587\u6863\u300c{from}\u300d\u5df2\u79fb\u52a8\u5230\u300c{to}\u300d",
+    "Document \u201c{from}\u201d moved to \u201c{to}\u201d": "\u6587\u6863\u300c{from}\u300d\u5df2\u79fb\u52a8\u5230\u300c{to}\u300d",
+    "Document \u201c{name}\u201d was deleted": "\u6587\u6863\u300c{name}\u300d\u5df2\u5220\u9664",
+    "Document \u201c{name}\u201d was restored": "\u6587\u6863\u300c{name}\u300d\u5df2\u6062\u590d",
+    "Document \u201c{name}\u201d was archived": "\u6587\u6863\u300c{name}\u300d\u5df2\u5f52\u6863",
+    "Related document \u201c{name}\u201d was deleted": "\u5173\u8054\u6587\u6863\u300c{name}\u300d\u5df2\u5220\u9664",
+    "Related document \u201c{name}\u201d was restored": "\u5173\u8054\u6587\u6863\u300c{name}\u300d\u5df2\u6062\u590d",
+    "Related document \u201c{name}\u201d was archived": "\u5173\u8054\u6587\u6863\u300c{name}\u300d\u5df2\u5f52\u6863"
   },
 );
 
@@ -5971,19 +5868,19 @@ module.exports = Object.assign(
 "use strict";
 
 module.exports = {
-  "Reviews": "审阅",
-  "Search reviews…": "搜索审阅…",
-  "Latest change": "最近变化",
-  "Open reviews": "打开审阅",
-  "Pending review": "待审阅",
-  "Changes requested": "需修改",
-  "Request changes": "需修改",
-  "Open document": "打开文档",
-  "No reviews match these filters.": "没有匹配的审阅。可选择“全部”或清空搜索。",
-  "This page is not available for review.": "这个页面不在审阅范围内。",
-  "This page is not under review.": "这个页面不在审阅中。",
-  "This review changed. Review the page again before choosing.": "审阅状态刚刚变化。请重新查看页面后再选择。",
-  "This review step is not available now.": "现在不能执行这个审阅步骤。"
+  "Reviews": "\u5ba1\u9605",
+  "Search reviews\u2026": "\u641c\u7d22\u5ba1\u9605\u2026",
+  "Latest change": "\u6700\u8fd1\u53d8\u5316",
+  "Open reviews": "\u6253\u5f00\u5ba1\u9605",
+  "Pending review": "\u5f85\u5ba1\u9605",
+  "Changes requested": "\u9700\u4fee\u6539",
+  "Request changes": "\u9700\u4fee\u6539",
+  "Open document": "\u6253\u5f00\u6587\u6863",
+  "No reviews match these filters.": "\u6ca1\u6709\u5339\u914d\u7684\u5ba1\u9605\u3002\u53ef\u9009\u62e9\u201c\u5168\u90e8\u201d\u6216\u6e05\u7a7a\u641c\u7d22\u3002",
+  "This page is not available for review.": "\u8fd9\u4e2a\u9875\u9762\u4e0d\u5728\u5ba1\u9605\u8303\u56f4\u5185\u3002",
+  "This page is not under review.": "\u8fd9\u4e2a\u9875\u9762\u4e0d\u5728\u5ba1\u9605\u4e2d\u3002",
+  "This review changed. Review the page again before choosing.": "\u5ba1\u9605\u72b6\u6001\u521a\u521a\u53d8\u5316\u3002\u8bf7\u91cd\u65b0\u67e5\u770b\u9875\u9762\u540e\u518d\u9009\u62e9\u3002",
+  "This review step is not available now.": "\u73b0\u5728\u4e0d\u80fd\u6267\u884c\u8fd9\u4e2a\u5ba1\u9605\u6b65\u9aa4\u3002"
 };
 
 },
@@ -5994,111 +5891,111 @@ module.exports = Object.assign(
   {},
   __orbitUse("orbit-core/locales/shared/common.js"),
   {
-    "Mentions & requests": "提及",
-    "Decisions": "决策",
-    "Posts": "讨论",
-    "Mentions": "提及",
-    "Mention": "提及",
-    "Request": "请求",
-    "Discussion": "讨论",
-    "Comments": "评论",
-    "Activity": "动态",
-    "Todo": "待处理",
-    "In Progress": "进行中",
-    "In Review": "待验收",
-    "Draft": "草稿",
-    "Voting": "投票中",
-    "Closed": "已结束",
-    "draft": "草稿",
-    "open": "投票中",
-    "closed": "已结束",
-    "New decision": "新建决策",
-    "Open decision": "打开决策",
-    "Voting mode": "投票方式",
-    "Single choice": "单选",
-    "Multiple choices": "多选",
-    "Quorum": "最低投票人数",
-    "No deadline": "无截止时间",
-    "Other": "其他",
-    "Unavailable option": "未知选项",
-    "Priority": "优先级",
-    "Status": "状态",
-    "Title": "标题",
-    "Description": "说明",
-    "Assigned to": "负责人",
-    "Due date": "截止日期",
-    "Owner": "所有者",
-    "Editors": "编辑者",
-    "Linked task": "关联任务",
-    "Reference": "引用",
-    "Permissions": "编辑权限",
-    "Team": "团队可编辑",
-    "Participants": "仅参与者",
-    "Owner only": "仅所有者",
-    "Choose member": "选择成员",
-    "Find a member…": "查找成员…",
-    "Choose members": "选择成员",
-    "Unassigned": "未分配",
-    "Conflict": "冲突",
-    "Members": "成员",
-    "Untitled task": "未命名任务",
-    "[deleted]": "[已删除]",
-    "Tasks and todos": "任务与待办",
-    "Delete": "删除",
-    "Edit": "编辑",
-    "Reply": "回复",
-    "Comment": "评论",
-    "Post comment": "发表评论",
-    "Apply": "应用",
-    "Advanced": "更多选项",
-    "My tasks": "我的任务",
-    "Filters": "筛选",
-    "New task": "新建任务",
-    "Open details": "打开详情",
-    "Open source": "打开原文",
-    "Open linked task": "打开关联任务",
-    "Click again to delete": "再次点击确认删除",
-    "{count} comments": "{count} 条评论",
-    "Choose": "选择",
-    "Search…": "搜索…",
-    "Showing {count} of {total}. Type to narrow the list.": "显示 {total} 项中的 {count} 项，输入文字可缩小范围。",
-    "Nothing matches “{query}”.": "没有与“{query}”匹配的内容。",
-    "Nothing to choose yet.": "暂时没有可选内容。",
-    "Untitled decision": "未命名决策",
-    "Choose tasks": "选择任务",
-    "Choose a task": "选择任务",
-    "Find a task…": "查找任务…",
-    "No other tasks yet.": "还没有其他任务。",
-    "Choose a decision": "选择决策",
-    "Find a decision…": "查找决策…",
-    "No decisions yet.": "还没有决策。",
-    "Link documents": "关联文档",
-    "Link": "关联",
-    "No notes to link.": "没有可关联的笔记。",
-    "Create “{name}”": "新建“{name}”",
-    "New “{name}”": "新建“{name}”",
-    "Does not repeat": "不重复",
-    "Every day": "每天",
-    "Every weekday": "每个工作日",
-    "Every week": "每周",
-    "Every two weeks": "每两周",
-    "Every month": "每月",
-    "Every {count} days": "每 {count} 天",
-    "Every {count} weeks": "每 {count} 周",
-    "Every {count} months": "每 {count} 个月",
-    "Custom interval…": "自定义间隔…",
-    "{count} chosen": "已选 {count} 项",
-    "Interval": "间隔",
-    "Unit": "单位",
-    "days": "天",
-    "weeks": "周",
-    "months": "个月",
-    "Time": "时间",
-    "Enter a title.": "请输入标题。",
-    "You do not have permission to edit this item.": "你没有此条目的编辑权限。",
-    "Only the owner can change permissions.": "只有所有者可以修改权限。",
-    "Enable Orbit Decisions to open this decision.": "请启用 Orbit Decisions 以打开这项决策。",
-    "This item changed during your action. Review it before deleting.": "操作期间该内容已有改动。请先查看最新内容再删除。"
+    "Mentions & requests": "\u63d0\u53ca",
+    "Decisions": "\u51b3\u7b56",
+    "Posts": "\u8ba8\u8bba",
+    "Mentions": "\u63d0\u53ca",
+    "Mention": "\u63d0\u53ca",
+    "Request": "\u8bf7\u6c42",
+    "Discussion": "\u8ba8\u8bba",
+    "Comments": "\u8bc4\u8bba",
+    "Activity": "\u52a8\u6001",
+    "Todo": "\u5f85\u5904\u7406",
+    "In Progress": "\u8fdb\u884c\u4e2d",
+    "In Review": "\u5f85\u9a8c\u6536",
+    "Draft": "\u8349\u7a3f",
+    "Voting": "\u6295\u7968\u4e2d",
+    "Closed": "\u5df2\u7ed3\u675f",
+    "draft": "\u8349\u7a3f",
+    "open": "\u6295\u7968\u4e2d",
+    "closed": "\u5df2\u7ed3\u675f",
+    "New decision": "\u65b0\u5efa\u51b3\u7b56",
+    "Open decision": "\u6253\u5f00\u51b3\u7b56",
+    "Voting mode": "\u6295\u7968\u65b9\u5f0f",
+    "Single choice": "\u5355\u9009",
+    "Multiple choices": "\u591a\u9009",
+    "Quorum": "\u6700\u4f4e\u6295\u7968\u4eba\u6570",
+    "No deadline": "\u65e0\u622a\u6b62\u65f6\u95f4",
+    "Other": "\u5176\u4ed6",
+    "Unavailable option": "\u672a\u77e5\u9009\u9879",
+    "Priority": "\u4f18\u5148\u7ea7",
+    "Status": "\u72b6\u6001",
+    "Title": "\u6807\u9898",
+    "Description": "\u8bf4\u660e",
+    "Assigned to": "\u8d1f\u8d23\u4eba",
+    "Due date": "\u622a\u6b62\u65e5\u671f",
+    "Owner": "\u6240\u6709\u8005",
+    "Editors": "\u7f16\u8f91\u8005",
+    "Linked task": "\u5173\u8054\u4efb\u52a1",
+    "Reference": "\u5f15\u7528",
+    "Permissions": "\u7f16\u8f91\u6743\u9650",
+    "Team": "\u56e2\u961f\u53ef\u7f16\u8f91",
+    "Participants": "\u4ec5\u53c2\u4e0e\u8005",
+    "Owner only": "\u4ec5\u6240\u6709\u8005",
+    "Choose member": "\u9009\u62e9\u6210\u5458",
+    "Find a member\u2026": "\u67e5\u627e\u6210\u5458\u2026",
+    "Choose members": "\u9009\u62e9\u6210\u5458",
+    "Unassigned": "\u672a\u5206\u914d",
+    "Conflict": "\u51b2\u7a81",
+    "Members": "\u6210\u5458",
+    "Untitled task": "\u672a\u547d\u540d\u4efb\u52a1",
+    "[deleted]": "[\u5df2\u5220\u9664]",
+    "Tasks and todos": "\u4efb\u52a1\u4e0e\u5f85\u529e",
+    "Delete": "\u5220\u9664",
+    "Edit": "\u7f16\u8f91",
+    "Reply": "\u56de\u590d",
+    "Comment": "\u8bc4\u8bba",
+    "Post comment": "\u53d1\u8868\u8bc4\u8bba",
+    "Apply": "\u5e94\u7528",
+    "Advanced": "\u66f4\u591a\u9009\u9879",
+    "My tasks": "\u6211\u7684\u4efb\u52a1",
+    "Filters": "\u7b5b\u9009",
+    "New task": "\u65b0\u5efa\u4efb\u52a1",
+    "Open details": "\u6253\u5f00\u8be6\u60c5",
+    "Open source": "\u6253\u5f00\u539f\u6587",
+    "Open linked task": "\u6253\u5f00\u5173\u8054\u4efb\u52a1",
+    "Click again to delete": "\u518d\u6b21\u70b9\u51fb\u786e\u8ba4\u5220\u9664",
+    "{count} comments": "{count} \u6761\u8bc4\u8bba",
+    "Choose": "\u9009\u62e9",
+    "Search\u2026": "\u641c\u7d22\u2026",
+    "Showing {count} of {total}. Type to narrow the list.": "\u663e\u793a {total} \u9879\u4e2d\u7684 {count} \u9879\uff0c\u8f93\u5165\u6587\u5b57\u53ef\u7f29\u5c0f\u8303\u56f4\u3002",
+    "Nothing matches \u201c{query}\u201d.": "\u6ca1\u6709\u4e0e\u201c{query}\u201d\u5339\u914d\u7684\u5185\u5bb9\u3002",
+    "Nothing to choose yet.": "\u6682\u65f6\u6ca1\u6709\u53ef\u9009\u5185\u5bb9\u3002",
+    "Untitled decision": "\u672a\u547d\u540d\u51b3\u7b56",
+    "Choose tasks": "\u9009\u62e9\u4efb\u52a1",
+    "Choose a task": "\u9009\u62e9\u4efb\u52a1",
+    "Find a task\u2026": "\u67e5\u627e\u4efb\u52a1\u2026",
+    "No other tasks yet.": "\u8fd8\u6ca1\u6709\u5176\u4ed6\u4efb\u52a1\u3002",
+    "Choose a decision": "\u9009\u62e9\u51b3\u7b56",
+    "Find a decision\u2026": "\u67e5\u627e\u51b3\u7b56\u2026",
+    "No decisions yet.": "\u8fd8\u6ca1\u6709\u51b3\u7b56\u3002",
+    "Link documents": "\u5173\u8054\u6587\u6863",
+    "Link": "\u5173\u8054",
+    "No notes to link.": "\u6ca1\u6709\u53ef\u5173\u8054\u7684\u7b14\u8bb0\u3002",
+    "Create \u201c{name}\u201d": "\u65b0\u5efa\u201c{name}\u201d",
+    "New \u201c{name}\u201d": "\u65b0\u5efa\u201c{name}\u201d",
+    "Does not repeat": "\u4e0d\u91cd\u590d",
+    "Every day": "\u6bcf\u5929",
+    "Every weekday": "\u6bcf\u4e2a\u5de5\u4f5c\u65e5",
+    "Every week": "\u6bcf\u5468",
+    "Every two weeks": "\u6bcf\u4e24\u5468",
+    "Every month": "\u6bcf\u6708",
+    "Every {count} days": "\u6bcf {count} \u5929",
+    "Every {count} weeks": "\u6bcf {count} \u5468",
+    "Every {count} months": "\u6bcf {count} \u4e2a\u6708",
+    "Custom interval\u2026": "\u81ea\u5b9a\u4e49\u95f4\u9694\u2026",
+    "{count} chosen": "\u5df2\u9009 {count} \u9879",
+    "Interval": "\u95f4\u9694",
+    "Unit": "\u5355\u4f4d",
+    "days": "\u5929",
+    "weeks": "\u5468",
+    "months": "\u4e2a\u6708",
+    "Time": "\u65f6\u95f4",
+    "Enter a title.": "\u8bf7\u8f93\u5165\u6807\u9898\u3002",
+    "You do not have permission to edit this item.": "\u4f60\u6ca1\u6709\u6b64\u6761\u76ee\u7684\u7f16\u8f91\u6743\u9650\u3002",
+    "Only the owner can change permissions.": "\u53ea\u6709\u6240\u6709\u8005\u53ef\u4ee5\u4fee\u6539\u6743\u9650\u3002",
+    "Enable Orbit Decisions to open this decision.": "\u8bf7\u542f\u7528 Orbit Decisions \u4ee5\u6253\u5f00\u8fd9\u9879\u51b3\u7b56\u3002",
+    "This item changed during your action. Review it before deleting.": "\u64cd\u4f5c\u671f\u95f4\u8be5\u5185\u5bb9\u5df2\u6709\u6539\u52a8\u3002\u8bf7\u5148\u67e5\u770b\u6700\u65b0\u5185\u5bb9\u518d\u5220\u9664\u3002"
   },
 );
 
@@ -6107,49 +6004,49 @@ module.exports = Object.assign(
 "use strict";
 
 module.exports = {
-  "Tasks": "任务",
-  "Task": "任务",
-  "Backlog": "待规划",
-  "To do": "待处理",
-  "In progress": "进行中",
-  "In review": "待验收",
-  "Done": "已完成",
-  "Canceled": "已取消",
-  "backlog": "待规划",
-  "todo": "待处理",
-  "in-progress": "进行中",
-  "in-review": "待验收",
-  "done": "已完成",
-  "canceled": "已取消",
-  "None": "无",
-  "Low": "低",
-  "Medium": "中",
-  "High": "高",
-  "Urgent": "紧急",
-  "none": "无",
-  "low": "低",
-  "medium": "中",
-  "high": "高",
-  "urgent": "紧急",
-  "Archived": "已归档",
-  "Unknown": "未知",
-  "Yes": "是",
-  "No": "否",
-  "Save": "保存",
-  "Cancel": "取消",
-  "Close": "关闭",
-  "Refresh": "刷新",
-  "All": "全部",
-  "Show more": "展开",
-  "Show less": "收起",
-  "Copied": "已复制",
-  "Enable Orbit Board to open this task.": "请启用 Orbit Board 以打开这项任务。",
-  "Clear": "清除",
-  "Conflict": "冲突",
-  "Just now": "刚刚",
-  "More": "更多",
-  "Remove {name}": "移除 {name}",
-  "Yesterday": "昨天"
+  "Tasks": "\u4efb\u52a1",
+  "Task": "\u4efb\u52a1",
+  "Backlog": "\u5f85\u89c4\u5212",
+  "To do": "\u5f85\u5904\u7406",
+  "In progress": "\u8fdb\u884c\u4e2d",
+  "In review": "\u5f85\u9a8c\u6536",
+  "Done": "\u5df2\u5b8c\u6210",
+  "Canceled": "\u5df2\u53d6\u6d88",
+  "backlog": "\u5f85\u89c4\u5212",
+  "todo": "\u5f85\u5904\u7406",
+  "in-progress": "\u8fdb\u884c\u4e2d",
+  "in-review": "\u5f85\u9a8c\u6536",
+  "done": "\u5df2\u5b8c\u6210",
+  "canceled": "\u5df2\u53d6\u6d88",
+  "None": "\u65e0",
+  "Low": "\u4f4e",
+  "Medium": "\u4e2d",
+  "High": "\u9ad8",
+  "Urgent": "\u7d27\u6025",
+  "none": "\u65e0",
+  "low": "\u4f4e",
+  "medium": "\u4e2d",
+  "high": "\u9ad8",
+  "urgent": "\u7d27\u6025",
+  "Archived": "\u5df2\u5f52\u6863",
+  "Unknown": "\u672a\u77e5",
+  "Yes": "\u662f",
+  "No": "\u5426",
+  "Save": "\u4fdd\u5b58",
+  "Cancel": "\u53d6\u6d88",
+  "Close": "\u5173\u95ed",
+  "Refresh": "\u5237\u65b0",
+  "All": "\u5168\u90e8",
+  "Show more": "\u5c55\u5f00",
+  "Show less": "\u6536\u8d77",
+  "Copied": "\u5df2\u590d\u5236",
+  "Enable Orbit Board to open this task.": "\u8bf7\u542f\u7528 Orbit Board \u4ee5\u6253\u5f00\u8fd9\u9879\u4efb\u52a1\u3002",
+  "Clear": "\u6e05\u9664",
+  "Conflict": "\u51b2\u7a81",
+  "Just now": "\u521a\u521a",
+  "More": "\u66f4\u591a",
+  "Remove {name}": "\u79fb\u9664 {name}",
+  "Yesterday": "\u6628\u5929"
 };
 
 },
@@ -6157,167 +6054,161 @@ module.exports = {
 "use strict";
 
 module.exports = {
-  "Projects": "项目",
-  "Open projects": "打开项目",
-  "Pull requests": "拉取请求",
-  "Issues": "议题",
-  "Published": "已发布",
-  "Related to me": "与我相关",
-  "Everyone": "所有人",
-  "Merged": "已合并",
-  "Review requested": "请你审阅",
-  "Checks passed": "检查通过",
-  "Checks failed": "检查未通过",
-  "Checks running": "检查进行中",
-  "Create a task": "创建任务",
-  "Task created.": "任务已创建。",
-  "Link copied.": "链接已复制。",
-  "The link could not be copied.": "无法复制链接。",
-  "Open on GitHub": "在 GitHub 上打开",
-  "Show the project folder": "显示项目文件夹",
-  "The folder does not exist.": "文件夹不存在。",
-  "folder missing": "文件夹缺失",
-  "Not connected": "未连接",
-  "Connected to GitHub": "已连接 GitHub",
-  "Try again": "重试",
-  "Updated {time}": "更新于 {time}",
-  "updated {time}": "更新于 {time}",
-  "opened {time}": "创建于 {time}",
-  "Nothing here involves you.": "这里没有与你相关的条目。",
-  "Nothing here.": "这里没有条目。",
-  "No page of this project is published yet.": "这个项目还没有发布过页面。",
-  "Changed since publishing": "发布后已修改",
-  "In step": "与发布一致",
-  "Pull request open": "拉取请求未关闭",
-  "GitHub's rate limit is reached until {time}.": "GitHub 的请求次数已用完，{time}后恢复。",
-  "No project folder is bound to a repository yet.": "还没有项目文件夹绑定到仓库。",
-  "No project folder is bound to a repository yet. Bind one in the Orbit Projects settings.": "还没有项目文件夹绑定到仓库。请在 Orbit Projects 设置中绑定。",
-  "No project folder is bound to a repository yet. Maintainers bind them in the Orbit Projects settings.": "还没有项目文件夹绑定到仓库。维护者可在 Orbit Projects 设置中绑定。",
-  "Connect GitHub to see this project's issues and pull requests and to review with your own account.": "连接 GitHub 后，可以查看这个项目的议题和拉取请求，并用你自己的账号审阅。",
-  "Paste a token: kept in Obsidian's secret storage on this device.": "粘贴令牌：保存在本设备 Obsidian 的密钥存储中。",
-  "Use the GitHub CLI: the account that gh auth login signed in.": "使用 GitHub CLI：gh auth login 登录的账号。",
-  "Use the Git credential: the github.com login that syncs this vault.": "使用 Git 凭据：同步这个库所用的 github.com 登录。",
-  "Back to the list": "返回列表",
-  "Checks ({count})": "检查（{count}）",
-  "Files ({count})": "文件（{count}）",
-  "Passed": "通过",
-  "Failed": "未通过",
-  "Running": "进行中",
-  "{count} more lines on GitHub.": "另有 {count} 行，请在 GitHub 上查看。",
-  "No text diff.": "没有文本差异。",
-  "Write on GitHub…": "写到 GitHub…",
-  "Post to GitHub as @{login}?": "以 @{login} 的身份发布到 GitHub？",
-  "Write a comment first.": "请先写评论。",
-  "Say what should change.": "请说明需要修改什么。",
-  "Only an open pull request by someone else can be reviewed here.": "这里只能审阅他人发起、尚未关闭的拉取请求。",
-  "Unknown action.": "未知操作。",
-  "Connect GitHub": "连接 GitHub",
-  "Connect GitHub…": "连接 GitHub…",
-  "Connect GitHub first.": "请先连接 GitHub。",
-  "Connect": "连接",
-  "Disconnect": "断开",
-  "Checking with GitHub…": "正在向 GitHub 核对…",
-  "Orbit Projects reads issues and pull requests and posts your reviews with your own GitHub account. The token stays on this device and is sent only to {host}.": "Orbit Projects 用你自己的 GitHub 账号读取议题和拉取请求、发布你的审阅。令牌只留在本设备，只发送给 {host}。",
-  "Paste a token": "粘贴令牌",
-  "A fine-grained token with read access to issues, pull requests and contents, and write access to pull requests and contents for publishing.": "细粒度令牌：议题、拉取请求和内容的读取权限；如需发布，还要拉取请求和内容的写入权限。",
-  "Use the GitHub CLI": "使用 GitHub CLI",
-  "Uses the account that gh auth login signed in on this computer.": "使用这台电脑上 gh auth login 登录的账号。",
-  "Use the Git credential": "使用 Git 凭据",
-  "Uses the github.com credential that Git keeps for syncing this vault. No password prompt opens.": "使用 Git 为同步这个库保存的 github.com 凭据。不会弹出密码输入框。",
-  "Works only with github.com.": "仅适用于 github.com。",
-  "Connected as @{login}.": "已连接为 @{login}。",
-  "Connected as @{login} for this session; Obsidian cannot keep the token.": "已连接为 @{login}，仅限本次运行：Obsidian 无法保存令牌。",
-  "Choose how to connect to GitHub.": "请选择连接 GitHub 的方式。",
-  "The GitHub CLI and the Git credential work only with github.com. Paste a token for {host}.": "GitHub CLI 和 Git 凭据只适用于 github.com。请为 {host} 粘贴令牌。",
-  "Paste a GitHub token.": "请粘贴 GitHub 令牌。",
-  "No token is saved for {host}. Connect GitHub again.": "本设备没有保存 {host} 的令牌。请重新连接 GitHub。",
-  "The GitHub CLI gave no token. Run gh auth login in a terminal first.": "GitHub CLI 没有返回令牌。请先在终端运行 gh auth login。",
-  "Git has no saved credential for github.com.": "Git 没有保存 github.com 的凭据。",
-  "This GitHub account is @{viewer}, but you are @{actor} in the vault. Connect with your own account.": "这个 GitHub 账号是 @{viewer}，而你在库中是 @{actor}。请用你自己的账号连接。",
-  "Enable Orbit Identity first: it says who you are in the vault.": "请先启用 Orbit Identity：它确定你在库中的身份。",
-  "The GitHub API address is not valid.": "GitHub API 地址无效。",
-  "GitHub did not accept the token.": "GitHub 不接受这个令牌。",
-  "GitHub's rate limit is reached.": "GitHub 的请求次数已用完。",
-  "The repository is private or does not exist for this account.": "仓库是私有的，或对这个账号不存在。",
-  "GitHub refused the request.": "GitHub 拒绝了这个请求。",
-  "GitHub could not be reached.": "无法连接 GitHub。",
-  "GitHub answered with an error.": "GitHub 返回了错误。",
-  "GitHub connection": "GitHub 连接",
-  "Connected as @{login} through {source}.": "已通过{source}连接为 @{login}。",
-  "Connects through {source} when the projects view opens.": "打开项目视图时通过{source}连接。",
-  "Not connected. Nothing is read from GitHub until you connect.": "未连接。连接之前不会从 GitHub 读取任何内容。",
-  "a pasted token": "粘贴的令牌",
+  "Projects": "\u9879\u76ee",
+  "Open projects": "\u6253\u5f00\u9879\u76ee",
+  "Pull requests": "\u62c9\u53d6\u8bf7\u6c42",
+  "Issues": "\u8bae\u9898",
+  "Published": "\u5df2\u53d1\u5e03",
+  "Related to me": "\u4e0e\u6211\u76f8\u5173",
+  "Everyone": "\u6240\u6709\u4eba",
+  "Merged": "\u5df2\u5408\u5e76",
+  "Review requested": "\u8bf7\u4f60\u5ba1\u9605",
+  "Checks passed": "\u68c0\u67e5\u901a\u8fc7",
+  "Checks failed": "\u68c0\u67e5\u672a\u901a\u8fc7",
+  "Checks running": "\u68c0\u67e5\u8fdb\u884c\u4e2d",
+  "Create a task": "\u521b\u5efa\u4efb\u52a1",
+  "Task created.": "\u4efb\u52a1\u5df2\u521b\u5efa\u3002",
+  "Link copied.": "\u94fe\u63a5\u5df2\u590d\u5236\u3002",
+  "The link could not be copied.": "\u65e0\u6cd5\u590d\u5236\u94fe\u63a5\u3002",
+  "Open on GitHub": "\u5728 GitHub \u4e0a\u6253\u5f00",
+  "Show the project folder": "\u663e\u793a\u9879\u76ee\u6587\u4ef6\u5939",
+  "The folder does not exist.": "\u6587\u4ef6\u5939\u4e0d\u5b58\u5728\u3002",
+  "folder missing": "\u6587\u4ef6\u5939\u7f3a\u5931",
+  "Not connected": "\u672a\u8fde\u63a5",
+  "Connected to GitHub": "\u5df2\u8fde\u63a5 GitHub",
+  "Try again": "\u91cd\u8bd5",
+  "Updated {time}": "\u66f4\u65b0\u4e8e {time}",
+  "updated {time}": "\u66f4\u65b0\u4e8e {time}",
+  "opened {time}": "\u521b\u5efa\u4e8e {time}",
+  "Nothing here involves you.": "\u8fd9\u91cc\u6ca1\u6709\u4e0e\u4f60\u76f8\u5173\u7684\u6761\u76ee\u3002",
+  "Nothing here.": "\u8fd9\u91cc\u6ca1\u6709\u6761\u76ee\u3002",
+  "No page of this project is published yet.": "\u8fd9\u4e2a\u9879\u76ee\u8fd8\u6ca1\u6709\u53d1\u5e03\u8fc7\u9875\u9762\u3002",
+  "Changed since publishing": "\u53d1\u5e03\u540e\u5df2\u4fee\u6539",
+  "In step": "\u4e0e\u53d1\u5e03\u4e00\u81f4",
+  "Pull request open": "\u62c9\u53d6\u8bf7\u6c42\u672a\u5173\u95ed",
+  "GitHub's rate limit is reached until {time}.": "GitHub \u7684\u8bf7\u6c42\u6b21\u6570\u5df2\u7528\u5b8c\uff0c{time}\u540e\u6062\u590d\u3002",
+  "No project folder is bound to a repository yet.": "\u8fd8\u6ca1\u6709\u9879\u76ee\u6587\u4ef6\u5939\u7ed1\u5b9a\u5230\u4ed3\u5e93\u3002",
+  "No project folder is bound to a repository yet. Bind one in the Orbit Projects settings.": "\u8fd8\u6ca1\u6709\u9879\u76ee\u6587\u4ef6\u5939\u7ed1\u5b9a\u5230\u4ed3\u5e93\u3002\u8bf7\u5728 Orbit Projects \u8bbe\u7f6e\u4e2d\u7ed1\u5b9a\u3002",
+  "No project folder is bound to a repository yet. Maintainers bind them in the Orbit Projects settings.": "\u8fd8\u6ca1\u6709\u9879\u76ee\u6587\u4ef6\u5939\u7ed1\u5b9a\u5230\u4ed3\u5e93\u3002\u7ef4\u62a4\u8005\u53ef\u5728 Orbit Projects \u8bbe\u7f6e\u4e2d\u7ed1\u5b9a\u3002",
+  "Connect GitHub to see this project's issues and pull requests and to review with your own account.": "\u8fde\u63a5 GitHub \u540e\uff0c\u53ef\u4ee5\u67e5\u770b\u8fd9\u4e2a\u9879\u76ee\u7684\u8bae\u9898\u548c\u62c9\u53d6\u8bf7\u6c42\uff0c\u5e76\u7528\u4f60\u81ea\u5df1\u7684\u8d26\u53f7\u5ba1\u9605\u3002",
+  "Paste a token: kept in Obsidian's secret storage on this device.": "\u7c98\u8d34\u4ee4\u724c\uff1a\u4fdd\u5b58\u5728\u672c\u8bbe\u5907 Obsidian \u7684\u5bc6\u94a5\u5b58\u50a8\u4e2d\u3002",
+  "Use the GitHub CLI: the account that gh auth login signed in.": "\u4f7f\u7528 GitHub CLI\uff1agh auth login \u767b\u5f55\u7684\u8d26\u53f7\u3002",
+  "Use the Git credential: the github.com login that syncs this vault.": "\u4f7f\u7528 Git \u51ed\u636e\uff1a\u540c\u6b65\u8fd9\u4e2a\u5e93\u6240\u7528\u7684 github.com \u767b\u5f55\u3002",
+  "Back to the list": "\u8fd4\u56de\u5217\u8868",
+  "Checks ({count})": "\u68c0\u67e5\uff08{count}\uff09",
+  "Files ({count})": "\u6587\u4ef6\uff08{count}\uff09",
+  "Passed": "\u901a\u8fc7",
+  "Failed": "\u672a\u901a\u8fc7",
+  "Running": "\u8fdb\u884c\u4e2d",
+  "{count} more lines on GitHub.": "\u53e6\u6709 {count} \u884c\uff0c\u8bf7\u5728 GitHub \u4e0a\u67e5\u770b\u3002",
+  "No text diff.": "\u6ca1\u6709\u6587\u672c\u5dee\u5f02\u3002",
+  "Write on GitHub\u2026": "\u5199\u5230 GitHub\u2026",
+  "Post to GitHub as @{login}?": "\u4ee5 @{login} \u7684\u8eab\u4efd\u53d1\u5e03\u5230 GitHub\uff1f",
+  "Write a comment first.": "\u8bf7\u5148\u5199\u8bc4\u8bba\u3002",
+  "Say what should change.": "\u8bf7\u8bf4\u660e\u9700\u8981\u4fee\u6539\u4ec0\u4e48\u3002",
+  "Only an open pull request by someone else can be reviewed here.": "\u8fd9\u91cc\u53ea\u80fd\u5ba1\u9605\u4ed6\u4eba\u53d1\u8d77\u3001\u5c1a\u672a\u5173\u95ed\u7684\u62c9\u53d6\u8bf7\u6c42\u3002",
+  "Unknown action.": "\u672a\u77e5\u64cd\u4f5c\u3002",
+  "Connect GitHub": "\u8fde\u63a5 GitHub",
+  "Connect GitHub\u2026": "\u8fde\u63a5 GitHub\u2026",
+  "Connect GitHub first.": "\u8bf7\u5148\u8fde\u63a5 GitHub\u3002",
+  "Connect": "\u8fde\u63a5",
+  "Disconnect": "\u65ad\u5f00",
+  "Checking with GitHub\u2026": "\u6b63\u5728\u5411 GitHub \u6838\u5bf9\u2026",
+  "Orbit Projects reads issues and pull requests and posts your reviews with your own GitHub account. The token stays on this device and is sent only to {host}.": "Orbit Projects \u7528\u4f60\u81ea\u5df1\u7684 GitHub \u8d26\u53f7\u8bfb\u53d6\u8bae\u9898\u548c\u62c9\u53d6\u8bf7\u6c42\u3001\u53d1\u5e03\u4f60\u7684\u5ba1\u9605\u3002\u4ee4\u724c\u53ea\u7559\u5728\u672c\u8bbe\u5907\uff0c\u53ea\u53d1\u9001\u7ed9 {host}\u3002",
+  "Paste a token": "\u7c98\u8d34\u4ee4\u724c",
+  "A fine-grained token with read access to issues, pull requests and contents, and write access to pull requests and contents for publishing.": "\u7ec6\u7c92\u5ea6\u4ee4\u724c\uff1a\u8bae\u9898\u3001\u62c9\u53d6\u8bf7\u6c42\u548c\u5185\u5bb9\u7684\u8bfb\u53d6\u6743\u9650\uff1b\u5982\u9700\u53d1\u5e03\uff0c\u8fd8\u8981\u62c9\u53d6\u8bf7\u6c42\u548c\u5185\u5bb9\u7684\u5199\u5165\u6743\u9650\u3002",
+  "Use the GitHub CLI": "\u4f7f\u7528 GitHub CLI",
+  "Uses the account that gh auth login signed in on this computer.": "\u4f7f\u7528\u8fd9\u53f0\u7535\u8111\u4e0a gh auth login \u767b\u5f55\u7684\u8d26\u53f7\u3002",
+  "Use the Git credential": "\u4f7f\u7528 Git \u51ed\u636e",
+  "Uses the github.com credential that Git keeps for syncing this vault. No password prompt opens.": "\u4f7f\u7528 Git \u4e3a\u540c\u6b65\u8fd9\u4e2a\u5e93\u4fdd\u5b58\u7684 github.com \u51ed\u636e\u3002\u4e0d\u4f1a\u5f39\u51fa\u5bc6\u7801\u8f93\u5165\u6846\u3002",
+  "Works only with github.com.": "\u4ec5\u9002\u7528\u4e8e github.com\u3002",
+  "Connected as @{login}.": "\u5df2\u8fde\u63a5\u4e3a @{login}\u3002",
+  "Connected as @{login} for this session; Obsidian cannot keep the token.": "\u5df2\u8fde\u63a5\u4e3a @{login}\uff0c\u4ec5\u9650\u672c\u6b21\u8fd0\u884c\uff1aObsidian \u65e0\u6cd5\u4fdd\u5b58\u4ee4\u724c\u3002",
+  "Choose how to connect to GitHub.": "\u8bf7\u9009\u62e9\u8fde\u63a5 GitHub \u7684\u65b9\u5f0f\u3002",
+  "The GitHub CLI and the Git credential work only with github.com. Paste a token for {host}.": "GitHub CLI \u548c Git \u51ed\u636e\u53ea\u9002\u7528\u4e8e github.com\u3002\u8bf7\u4e3a {host} \u7c98\u8d34\u4ee4\u724c\u3002",
+  "Paste a GitHub token.": "\u8bf7\u7c98\u8d34 GitHub \u4ee4\u724c\u3002",
+  "No token is saved for {host}. Connect GitHub again.": "\u672c\u8bbe\u5907\u6ca1\u6709\u4fdd\u5b58 {host} \u7684\u4ee4\u724c\u3002\u8bf7\u91cd\u65b0\u8fde\u63a5 GitHub\u3002",
+  "The GitHub CLI gave no token. Run gh auth login in a terminal first.": "GitHub CLI \u6ca1\u6709\u8fd4\u56de\u4ee4\u724c\u3002\u8bf7\u5148\u5728\u7ec8\u7aef\u8fd0\u884c gh auth login\u3002",
+  "Git has no saved credential for github.com.": "Git \u6ca1\u6709\u4fdd\u5b58 github.com \u7684\u51ed\u636e\u3002",
+  "This GitHub account is @{viewer}, but you are @{actor} in the vault. Connect with your own account.": "\u8fd9\u4e2a GitHub \u8d26\u53f7\u662f @{viewer}\uff0c\u800c\u4f60\u5728\u5e93\u4e2d\u662f @{actor}\u3002\u8bf7\u7528\u4f60\u81ea\u5df1\u7684\u8d26\u53f7\u8fde\u63a5\u3002",
+  "Enable Orbit Identity first: it says who you are in the vault.": "\u8bf7\u5148\u542f\u7528 Orbit Identity\uff1a\u5b83\u786e\u5b9a\u4f60\u5728\u5e93\u4e2d\u7684\u8eab\u4efd\u3002",
+  "The GitHub API address is not valid.": "GitHub API \u5730\u5740\u65e0\u6548\u3002",
+  "GitHub did not accept the token.": "GitHub \u4e0d\u63a5\u53d7\u8fd9\u4e2a\u4ee4\u724c\u3002",
+  "GitHub's rate limit is reached.": "GitHub \u7684\u8bf7\u6c42\u6b21\u6570\u5df2\u7528\u5b8c\u3002",
+  "The repository is private or does not exist for this account.": "\u4ed3\u5e93\u662f\u79c1\u6709\u7684\uff0c\u6216\u5bf9\u8fd9\u4e2a\u8d26\u53f7\u4e0d\u5b58\u5728\u3002",
+  "GitHub refused the request.": "GitHub \u62d2\u7edd\u4e86\u8fd9\u4e2a\u8bf7\u6c42\u3002",
+  "GitHub could not be reached.": "\u65e0\u6cd5\u8fde\u63a5 GitHub\u3002",
+  "GitHub answered with an error.": "GitHub \u8fd4\u56de\u4e86\u9519\u8bef\u3002",
+  "GitHub connection": "GitHub \u8fde\u63a5",
+  "Connected as @{login} through {source}.": "\u5df2\u901a\u8fc7{source}\u8fde\u63a5\u4e3a @{login}\u3002",
+  "Connects through {source} when the projects view opens.": "\u6253\u5f00\u9879\u76ee\u89c6\u56fe\u65f6\u901a\u8fc7{source}\u8fde\u63a5\u3002",
+  "Not connected. Nothing is read from GitHub until you connect.": "\u672a\u8fde\u63a5\u3002\u8fde\u63a5\u4e4b\u524d\u4e0d\u4f1a\u4ece GitHub \u8bfb\u53d6\u4efb\u4f55\u5185\u5bb9\u3002",
+  "a pasted token": "\u7c98\u8d34\u7684\u4ee4\u724c",
   "the GitHub CLI": " GitHub CLI ",
-  "the Git credential": " Git 凭据",
-  "GitHub API address": "GitHub API 地址",
-  "{base} for github.com. A GitHub Enterprise server needs its own address and a pasted token.": "github.com 使用 {base}。GitHub Enterprise 服务器需要填写它自己的地址，并粘贴令牌。",
-  "Open the projects view in": "项目视图打开位置",
-  "A tab": "标签页",
-  "The right sidebar": "右侧边栏",
-  "Clear the GitHub cache": "清除 GitHub 缓存",
-  "Lists and items from GitHub are kept on this device only. Clearing them loads everything again.": "来自 GitHub 的列表和条目只保存在本设备。清除后会重新加载。",
-  "The GitHub cache is cleared.": "GitHub 缓存已清除。",
-  "Orbit Projects settings were not saved.": "Orbit Projects 设置未保存。",
-  "The projects file is invalid and binds nothing: {reason}": "项目文件无效，没有绑定任何项目：{reason}",
-  "Only maintainers bind project folders.": "只有维护者可以绑定项目文件夹。",
-  "Bind a folder": "绑定文件夹",
-  "Id (lowercase letters, digits and hyphens), name, vault folder, repository as owner/name, and optionally the repository folder for published pages.": "标识（小写字母、数字和连字符）、名称、库中的文件夹、仓库（owner/name），以及可选的发布页面所在的仓库文件夹。",
-  "Name": "名称",
-  "Vault folder": "库中的文件夹",
-  "docs/human/<language>": "docs/human/<语言>",
-  "Project id \"{id}\" must be 1 to 40 lowercase letters, digits and hyphens.": "项目标识“{id}”须为 1 到 40 个小写字母、数字或连字符。",
-  "Project {id} must be an object.": "项目 {id} 必须是一个对象。",
-  "Project {id} needs a name of 1 to 60 characters.": "项目 {id} 需要 1 到 60 个字符的名称。",
-  "Project {id} needs a vault folder outside Archive, hidden folders and the collaboration store.": "项目 {id} 需要一个库中的文件夹，且不在 Archive、隐藏文件夹或协作存储中。",
-  "Project {id} needs a repository as owner/name.": "项目 {id} 需要 owner/name 形式的仓库。",
-  "Project {id} has an invalid repository folder for published pages.": "项目 {id} 的发布文件夹无效。",
-  "The projects file needs schema 1 and a projects object.": "项目文件需要 schema 1 和 projects 对象。",
-  "At most {count} projects can be bound.": "最多可以绑定 {count} 个项目。",
-  "Two projects bind the same folder.": "两个项目绑定了同一个文件夹。",
-  "The projects file is larger than 16 KiB.": "项目文件超过 16 KiB。",
-  "The projects file is not valid JSON.": "项目文件不是有效的 JSON。",
-  "Publish to the repository…": "发布到仓库…",
-  "Publish to the repository": "发布到仓库",
-  "Publish": "发布",
-  "Publishing…": "正在发布…",
-  "Repository": "仓库",
-  "Path in the repository": "仓库中的路径",
-  "The team's repositories keep pages for people under docs/human/<language>/.": "团队仓库把给人看的页面放在 docs/human/<语言>/ 下。",
-  "Pull request": "拉取请求",
-  "A new branch {branch}, or one of your open pull requests, so pages in two languages go into one pull request.": "新建分支 {branch}，或选择你尚未关闭的拉取请求，让两种语言的页面进入同一个拉取请求。",
-  "New branch and pull request": "新分支和拉取请求",
-  "Properties removed: {keys}": "移除的属性：{keys}",
-  "Comments removed: {count}": "移除的注释：{count} 处",
-  "Card link titles removed: {count}": "移除的卡片链接标题：{count} 处",
-  "Links to vault pages turned into text: {count}": "库内页面链接改为文字：{count} 处",
-  "Not published: {name}": "不发布：{name}",
-  "The page is published as it is.": "页面将原样发布。",
-  "Published to {repo} in pull request #{pr}.": "已发布到 {repo}，拉取请求 #{pr}。",
-  "Only Markdown pages can be published.": "只能发布 Markdown 页面。",
-  "This page is not inside a project folder bound to a repository.": "这个页面不在已绑定仓库的项目文件夹中。",
-  "This page is waiting for review. Publish it after the review.": "这个页面正在等待审阅，请在审阅后发布。",
-  "You cannot edit this page, so you cannot publish it. In charge: {owners}.": "你没有这个页面的编辑权限，不能发布。负责人：{owners}。",
-  "You cannot edit this page, so you cannot publish it.": "你没有这个页面的编辑权限，不能发布。",
-  "Choose a repository path that ends in .md.": "请选择以 .md 结尾的仓库路径。",
-  "That pull request is no longer open.": "这个拉取请求已经关闭。",
-  "The default branch was not found.": "找不到默认分支。",
-  "Every branch name for today is taken.": "今天可用的分支名都已被占用。",
-  "Publishing stopped at {step} on branch {branch}: {reason}": "发布在{step}这一步停止（分支 {branch}）：{reason}",
-  "the branch": "创建分支",
-  "the file": "写入文件",
-  "the pull request": "创建拉取请求",
-  "the page property": "写入页面属性"
+  "the Git credential": " Git \u51ed\u636e",
+  "GitHub API address": "GitHub API \u5730\u5740",
+  "{base} for github.com. A GitHub Enterprise server needs its own address and a pasted token.": "github.com \u4f7f\u7528 {base}\u3002GitHub Enterprise \u670d\u52a1\u5668\u9700\u8981\u586b\u5199\u5b83\u81ea\u5df1\u7684\u5730\u5740\uff0c\u5e76\u7c98\u8d34\u4ee4\u724c\u3002",
+  "Open the projects view in": "\u9879\u76ee\u89c6\u56fe\u6253\u5f00\u4f4d\u7f6e",
+  "A tab": "\u6807\u7b7e\u9875",
+  "The right sidebar": "\u53f3\u4fa7\u8fb9\u680f",
+  "Clear the GitHub cache": "\u6e05\u9664 GitHub \u7f13\u5b58",
+  "Lists and items from GitHub are kept on this device only. Clearing them loads everything again.": "\u6765\u81ea GitHub \u7684\u5217\u8868\u548c\u6761\u76ee\u53ea\u4fdd\u5b58\u5728\u672c\u8bbe\u5907\u3002\u6e05\u9664\u540e\u4f1a\u91cd\u65b0\u52a0\u8f7d\u3002",
+  "The GitHub cache is cleared.": "GitHub \u7f13\u5b58\u5df2\u6e05\u9664\u3002",
+  "Orbit Projects settings were not saved.": "Orbit Projects \u8bbe\u7f6e\u672a\u4fdd\u5b58\u3002",
+  "The projects file is invalid and binds nothing: {reason}": "\u9879\u76ee\u6587\u4ef6\u65e0\u6548\uff0c\u6ca1\u6709\u7ed1\u5b9a\u4efb\u4f55\u9879\u76ee\uff1a{reason}",
+  "Only maintainers bind project folders.": "\u53ea\u6709\u7ef4\u62a4\u8005\u53ef\u4ee5\u7ed1\u5b9a\u9879\u76ee\u6587\u4ef6\u5939\u3002",
+  "Bind a folder": "\u7ed1\u5b9a\u6587\u4ef6\u5939",
+  "Id (lowercase letters, digits and hyphens), name, vault folder, repository as owner/name, and optionally the repository folder for published pages.": "\u6807\u8bc6\uff08\u5c0f\u5199\u5b57\u6bcd\u3001\u6570\u5b57\u548c\u8fde\u5b57\u7b26\uff09\u3001\u540d\u79f0\u3001\u5e93\u4e2d\u7684\u6587\u4ef6\u5939\u3001\u4ed3\u5e93\uff08owner/name\uff09\uff0c\u4ee5\u53ca\u53ef\u9009\u7684\u53d1\u5e03\u9875\u9762\u6240\u5728\u7684\u4ed3\u5e93\u6587\u4ef6\u5939\u3002",
+  "Name": "\u540d\u79f0",
+  "Vault folder": "\u5e93\u4e2d\u7684\u6587\u4ef6\u5939",
+  "docs/human/<language>": "docs/human/<\u8bed\u8a00>",
+  "Project id \"{id}\" must be 1 to 40 lowercase letters, digits and hyphens.": "\u9879\u76ee\u6807\u8bc6\u201c{id}\u201d\u987b\u4e3a 1 \u5230 40 \u4e2a\u5c0f\u5199\u5b57\u6bcd\u3001\u6570\u5b57\u6216\u8fde\u5b57\u7b26\u3002",
+  "Project {id} must be an object.": "\u9879\u76ee {id} \u5fc5\u987b\u662f\u4e00\u4e2a\u5bf9\u8c61\u3002",
+  "Project {id} needs a name of 1 to 60 characters.": "\u9879\u76ee {id} \u9700\u8981 1 \u5230 60 \u4e2a\u5b57\u7b26\u7684\u540d\u79f0\u3002",
+  "Project {id} needs a vault folder outside Archive, hidden folders and the collaboration store.": "\u9879\u76ee {id} \u9700\u8981\u4e00\u4e2a\u5e93\u4e2d\u7684\u6587\u4ef6\u5939\uff0c\u4e14\u4e0d\u5728 Archive\u3001\u9690\u85cf\u6587\u4ef6\u5939\u6216\u534f\u4f5c\u5b58\u50a8\u4e2d\u3002",
+  "Project {id} needs a repository as owner/name.": "\u9879\u76ee {id} \u9700\u8981 owner/name \u5f62\u5f0f\u7684\u4ed3\u5e93\u3002",
+  "Project {id} has an invalid repository folder for published pages.": "\u9879\u76ee {id} \u7684\u53d1\u5e03\u6587\u4ef6\u5939\u65e0\u6548\u3002",
+  "The projects file needs schema 1 and a projects object.": "\u9879\u76ee\u6587\u4ef6\u9700\u8981 schema 1 \u548c projects \u5bf9\u8c61\u3002",
+  "At most {count} projects can be bound.": "\u6700\u591a\u53ef\u4ee5\u7ed1\u5b9a {count} \u4e2a\u9879\u76ee\u3002",
+  "Two projects bind the same folder.": "\u4e24\u4e2a\u9879\u76ee\u7ed1\u5b9a\u4e86\u540c\u4e00\u4e2a\u6587\u4ef6\u5939\u3002",
+  "The projects file is larger than 16 KiB.": "\u9879\u76ee\u6587\u4ef6\u8d85\u8fc7 16 KiB\u3002",
+  "The projects file is not valid JSON.": "\u9879\u76ee\u6587\u4ef6\u4e0d\u662f\u6709\u6548\u7684 JSON\u3002",
+  "Publish to the repository\u2026": "\u53d1\u5e03\u5230\u4ed3\u5e93\u2026",
+  "Publish to the repository": "\u53d1\u5e03\u5230\u4ed3\u5e93",
+  "Publish": "\u53d1\u5e03",
+  "Publishing\u2026": "\u6b63\u5728\u53d1\u5e03\u2026",
+  "Repository": "\u4ed3\u5e93",
+  "Path in the repository": "\u4ed3\u5e93\u4e2d\u7684\u8def\u5f84",
+  "The team's repositories keep pages for people under docs/human/<language>/.": "\u56e2\u961f\u4ed3\u5e93\u628a\u7ed9\u4eba\u770b\u7684\u9875\u9762\u653e\u5728 docs/human/<\u8bed\u8a00>/ \u4e0b\u3002",
+  "Pull request": "\u62c9\u53d6\u8bf7\u6c42",
+  "A new branch {branch}, or one of your open pull requests, so pages in two languages go into one pull request.": "\u65b0\u5efa\u5206\u652f {branch}\uff0c\u6216\u9009\u62e9\u4f60\u5c1a\u672a\u5173\u95ed\u7684\u62c9\u53d6\u8bf7\u6c42\uff0c\u8ba9\u4e24\u79cd\u8bed\u8a00\u7684\u9875\u9762\u8fdb\u5165\u540c\u4e00\u4e2a\u62c9\u53d6\u8bf7\u6c42\u3002",
+  "New branch and pull request": "\u65b0\u5206\u652f\u548c\u62c9\u53d6\u8bf7\u6c42",
+  "Properties removed: {keys}": "\u79fb\u9664\u7684\u5c5e\u6027\uff1a{keys}",
+  "Comments removed: {count}": "\u79fb\u9664\u7684\u6ce8\u91ca\uff1a{count} \u5904",
+  "Card link titles removed: {count}": "\u79fb\u9664\u7684\u5361\u7247\u94fe\u63a5\u6807\u9898\uff1a{count} \u5904",
+  "Links to vault pages turned into text: {count}": "\u5e93\u5185\u9875\u9762\u94fe\u63a5\u6539\u4e3a\u6587\u5b57\uff1a{count} \u5904",
+  "Not published: {name}": "\u4e0d\u53d1\u5e03\uff1a{name}",
+  "The page is published as it is.": "\u9875\u9762\u5c06\u539f\u6837\u53d1\u5e03\u3002",
+  "Published to {repo} in pull request #{pr}.": "\u5df2\u53d1\u5e03\u5230 {repo}\uff0c\u62c9\u53d6\u8bf7\u6c42 #{pr}\u3002",
+  "Only Markdown pages can be published.": "\u53ea\u80fd\u53d1\u5e03 Markdown \u9875\u9762\u3002",
+  "This page is not inside a project folder bound to a repository.": "\u8fd9\u4e2a\u9875\u9762\u4e0d\u5728\u5df2\u7ed1\u5b9a\u4ed3\u5e93\u7684\u9879\u76ee\u6587\u4ef6\u5939\u4e2d\u3002",
+  "This page is waiting for review. Publish it after the review.": "\u8fd9\u4e2a\u9875\u9762\u6b63\u5728\u7b49\u5f85\u5ba1\u9605\uff0c\u8bf7\u5728\u5ba1\u9605\u540e\u53d1\u5e03\u3002",
+  "You cannot edit this page, so you cannot publish it. In charge: {owners}.": "\u4f60\u6ca1\u6709\u8fd9\u4e2a\u9875\u9762\u7684\u7f16\u8f91\u6743\u9650\uff0c\u4e0d\u80fd\u53d1\u5e03\u3002\u8d1f\u8d23\u4eba\uff1a{owners}\u3002",
+  "You cannot edit this page, so you cannot publish it.": "\u4f60\u6ca1\u6709\u8fd9\u4e2a\u9875\u9762\u7684\u7f16\u8f91\u6743\u9650\uff0c\u4e0d\u80fd\u53d1\u5e03\u3002",
+  "Choose a repository path that ends in .md.": "\u8bf7\u9009\u62e9\u4ee5 .md \u7ed3\u5c3e\u7684\u4ed3\u5e93\u8def\u5f84\u3002",
+  "That pull request is no longer open.": "\u8fd9\u4e2a\u62c9\u53d6\u8bf7\u6c42\u5df2\u7ecf\u5173\u95ed\u3002",
+  "The default branch was not found.": "\u627e\u4e0d\u5230\u9ed8\u8ba4\u5206\u652f\u3002",
+  "Every branch name for today is taken.": "\u4eca\u5929\u53ef\u7528\u7684\u5206\u652f\u540d\u90fd\u5df2\u88ab\u5360\u7528\u3002",
+  "Publishing stopped at {step} on branch {branch}: {reason}": "\u53d1\u5e03\u5728{step}\u8fd9\u4e00\u6b65\u505c\u6b62\uff08\u5206\u652f {branch}\uff09\uff1a{reason}",
+  "the branch": "\u521b\u5efa\u5206\u652f",
+  "the file": "\u5199\u5165\u6587\u4ef6",
+  "the pull request": "\u521b\u5efa\u62c9\u53d6\u8bf7\u6c42",
+  "the page property": "\u5199\u5165\u9875\u9762\u5c5e\u6027"
 };
 
 },
 "orbit-core/runtime/diagnostics.js": (module, exports) => {
 "use strict";
-
-/**
- * Structured diagnostics for Orbit plugins (`V2-ARCH-08`, `V3-33a`, `V3-34`).
- * Routine `perf` and `perf.summary` entries route to the local `writePerf` tier
- * (never polluting shared Git diagnostics unless manually exported via `exportToShared`).
- */
 
 const SINK_VERSION = 2;
 const LEVELS = Object.freeze(["error", "warn", "perf", "info"]);
@@ -6356,11 +6247,11 @@ function homeDirectory() {
   try {
     const home = require("os").homedir();
     if (typeof home === "string" && home.length > 1) return home;
-  } catch { /* Non-Node browser environment. */ }
+  } catch {}
   try {
     const home = typeof process !== "undefined" ? process.env?.HOME || process.env?.USERPROFILE : "";
     if (typeof home === "string" && home.length > 1) return home;
-  } catch { /* Ignore missing process env. */ }
+  } catch {}
   return "";
 }
 
@@ -6369,7 +6260,7 @@ function tryPowerMonitor() {
     const electron = require("electron");
     const pm = electron?.powerMonitor || electron?.remote?.powerMonitor;
     if (pm && typeof pm.on === "function") return pm;
-  } catch { /* Electron unavailable in pure Node tests or mobile webview. */ }
+  } catch {}
   return null;
 }
 
@@ -6405,7 +6296,7 @@ function scrubDeep(value, scrub) {
 
 const iso = time => new Date(time).toISOString();
 const monthOf = time => iso(time).slice(0, 7);
-const cut = (value, limit) => (value.length > limit ? `${value.slice(0, limit - 1)}…` : value);
+const cut = (value, limit) => (value.length > limit ? `${value.slice(0, limit - 1)}\u2026` : value);
 
 function errorFields(error) {
   if (!error || typeof error !== "object") return { message: cut(String(error), MAX_MESSAGE) };
@@ -6424,10 +6315,10 @@ function clean(value, depth = 0) {
   if (typeof value === "number") return Number.isFinite(value) ? value : String(value);
   if (typeof value === "boolean") return value;
   if (value instanceof Error) return errorFields(value);
-  if (depth >= MAX_DEPTH) return Array.isArray(value) ? `[${value.length} items]` : "{…}";
+  if (depth >= MAX_DEPTH) return Array.isArray(value) ? `[${value.length} items]` : "{\u2026}";
   if (Array.isArray(value)) {
     const items = value.slice(0, MAX_ITEMS).map(item => clean(item, depth + 1));
-    if (value.length > MAX_ITEMS) items.push(`… ${value.length - MAX_ITEMS} more`);
+    if (value.length > MAX_ITEMS) items.push(`\u2026 ${value.length - MAX_ITEMS} more`);
     return items;
   }
   if (typeof value === "object") {
@@ -6441,10 +6332,6 @@ function clean(value, depth = 0) {
   return cut(String(value), MAX_STRING);
 }
 
-/**
- * Thins perf records per flush/event to keep at most `SLOWEST` perf records and rolls
- * remaining perf entries into a single `perf.summary` entry.
- */
 function thin(records) {
   const byEvent = new Map();
   const kept = new Set();
@@ -6494,10 +6381,6 @@ function thin(records) {
   return out;
 }
 
-/**
- * Limits a batch cleanly to `limit` items while always reserving a slot for `perf.summary`
- * so summary stats are never clipped by `maxPerFlush` (`V3-33a`).
- */
 function capWithSummary(records, limit) {
   if (records.length <= limit) return { batch: records, droppedCount: 0 };
   const summaries = records.filter(r => r?.level === "perf" && r?.event === "perf.summary");
@@ -6510,11 +6393,6 @@ function capWithSummary(records, limit) {
   return { batch, droppedCount };
 }
 
-/**
- * Detects whether a perf measurement spanned system sleep, covering both Linux/Windows
- * wall-vs-monotonic clock drift and macOS `mach_continuous_time()` via Electron `powerMonitor`
- * suspend/resume events plus a wall-clock interval heartbeat (`V3-34`).
- */
 function sleepGuard(wallClock = now, ticks = defaultMonoTicks, options = {}) {
   const sleepMs = Number.isFinite(options?.sleepMs) && options.sleepMs > 0 ? options.sleepMs : SLEEP_MS;
   const isCustomClock = wallClock !== now || ticks !== defaultMonoTicks;
@@ -6546,7 +6424,7 @@ function sleepGuard(wallClock = now, ticks = defaultMonoTicks, options = {}) {
     try {
       pm.on("suspend", onSuspend);
       pm.on("resume", onResume);
-    } catch { /* Ignore non-standard EventEmitter implementations. */ }
+    } catch {}
   }
 
   const enableHeartbeat = options?.heartbeat ?? !isCustomClock;
@@ -6585,12 +6463,12 @@ function sleepGuard(wallClock = now, ticks = defaultMonoTicks, options = {}) {
       try {
         pm.removeListener("suspend", onSuspend);
         pm.removeListener("resume", onResume);
-      } catch { /* Ignore cleanup failure. */ }
+      } catch {}
     } else if (pm && typeof pm.off === "function") {
       try {
         pm.off("suspend", onSuspend);
         pm.off("resume", onResume);
-      } catch { /* Ignore cleanup failure. */ }
+      } catch {}
     }
   };
 
@@ -6921,7 +6799,7 @@ function createSink(options = {}) {
         try {
           for (const entry of oldSink.recent?.(settings.ringSize) || []) remember(entry);
           for (const p of oldSink.stats?.()?.plugins || []) plugins.add(p);
-        } catch { /* Ignore incompatible legacy sink inspection errors. */ }
+        } catch {}
       },
     },
   });
@@ -6929,9 +6807,6 @@ function createSink(options = {}) {
   return sink;
 }
 
-/**
- * Returns the app's shared diagnostics sink, transparently upgrading older versions in place (`V3-33a`).
- */
 function sinkOf(app) {
   const holder = app && typeof app === "object" ? app : null;
   const existing = holder?.orbitDiagnostics;
@@ -7004,10 +6879,6 @@ function safeSegment(value, fallback) {
   return text || fallback;
 }
 
-/**
- * Formats relative diagnostics path for either per-account monthly folders (`<month>/<login>--<device>.jsonl`)
- * or single-device mode (`diagnostics/<month>.jsonl`).
- */
 function diagnosticsFile(month, login, device) {
   if (!MONTH.test(String(month))) throw new Error(`Invalid diagnostics month ${month}.`);
   if (!login) return `diagnostics/${month}.jsonl`;
@@ -7032,7 +6903,7 @@ function fileWriter({ adapter, folder, login = "", device = "", check = () => {}
     const parsed = [];
     for (const line of String(text).split("\n")) {
       if (!line) continue;
-      try { parsed.push(JSON.parse(line)); } catch { /* Skip corrupted non-JSON lines. */ }
+      try { parsed.push(JSON.parse(line)); } catch {}
     }
     const records = thin(parsed).filter(record => size < PERF_BYTES || record.level !== "perf");
     const lines = records.map(record => `${JSON.stringify(record)}\n`).join("");
@@ -7072,7 +6943,7 @@ function fileWriter({ adapter, folder, login = "", device = "", check = () => {}
             await adapter.remove(old);
           }
         }
-      } catch { /* Retry pruning on a subsequent month's first write. */ }
+      } catch {}
     }
 
     return records.length;

@@ -7,6 +7,7 @@
 // page that was published, and its own folder.
 const { Plugin, Notice, Modal, TFile, TFolder } = require("obsidian");
 const { t } = require("../../orbit-core/runtime/i18n");
+const { releaseKitStyles } = require("../../orbit-core/ui/kit-styles");
 const { createLogger } = require("../../orbit-core/runtime/diagnostics");
 const { teamConfigPath, rootNames, agentFolderOf, TEAM_CONFIG } = require("../../orbit-core/collab/vault-paths");
 const { initI18n } = require("./catalog");
@@ -877,6 +878,7 @@ class OrbitProjectsPlugin extends Plugin {
     this.waiting = [];
     this.cardInflight?.clear(); this.cardGone?.clear(); this.cardRecent?.clear(); this.cardTimes?.clear();
     this.app.workspace.trigger("orbit-projects:changed");
+    releaseKitStyles(this);
   }
 }
 module.exports = OrbitProjectsPlugin;

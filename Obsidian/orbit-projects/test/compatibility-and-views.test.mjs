@@ -294,19 +294,22 @@ test("SLICE7-16: Published tab auto-refreshes when vault files or metadataCache 
   }
 });
 
-test("V2-COMP-01: orbit-projects bundles standalone CSS from orbit-core/styles/* and valid main.js without orbit-identity", () => {
+test("V2-COMP-01: orbit-projects carries the kit's CSS from orbit-core/styles/* in a valid main.js and keeps only its own rules in styles.css, without orbit-identity", () => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-projects-bundle-test-"));
   try {
     const buildScript = path.resolve(PLUGIN_ROOT, "../orbit-collab-core/build.mjs");
     execFileSync(process.execPath, [buildScript, "--out", outDir], { stdio: "pipe" });
     const css = fs.readFileSync(path.join(outDir, "orbit-projects", "styles.css"), "utf8");
     const main = fs.readFileSync(path.join(outDir, "orbit-projects", "main.js"), "utf8");
-    assert.ok(css.includes("/* === orbit-core-styles:begin === */"));
-    assert.ok(css.includes("/* === orbit-core-styles:end === */"));
-    assert.ok(css.includes(".orbit-ui-btn"));
-    assert.ok(css.includes(".orbit-ui-modal"));
-    assert.ok(css.includes(".orbit-ui-list-row"));
+    assert.equal(css.includes("orbit-core-styles"), false);
+    assert.equal(/--orbit-ui-radius-s\s*:/.test(css), false);
     assert.ok(css.includes(".orbit-projects-view"));
+    for (const id of ["orbit-core/ui/kit-styles.js", "orbit-core/styles/tokens.css", "orbit-core/styles/panel.css", "orbit-core/styles/modals.css", "orbit-core/styles/windowed-list.css"]) {
+      assert.ok(main.includes(JSON.stringify(id)), `expected the Projects bundle to carry ${id}`);
+    }
+    assert.ok(main.includes(".orbit-ui-btn"));
+    assert.ok(main.includes(".orbit-ui-modal"));
+    assert.ok(main.includes(".orbit-ui-list-row"));
     new vm.Script(main, { filename: "orbit-projects/main.js" });
   } finally {
     fs.rmSync(outDir, { recursive: true, force: true });

@@ -10,8 +10,9 @@
 }
 .theme-dark .orbit-person { background: hsl(var(--orbit-person-hue) 28% 26%); color: hsl(var(--orbit-person-hue) 65% 86%); }
 button.orbit-person { cursor: pointer; }
-button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px var(--background-modifier-border-hover); }
-.orbit-person:focus-visible, .orbit-person.is-selected { outline: 2px solid var(--interactive-accent); outline-offset: 3px; }
+body button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px var(--background-modifier-border-hover); }
+.orbit-person:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 3px; }
+.orbit-person.is-selected { outline: 2px solid var(--interactive-accent); outline-offset: 3px; }
 .orbit-author-control { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline: 4px; }
 /* A contributor chip: the avatar plus a small remove button that shows on hover or keyboard focus (always on touch). */
 .orbit-author-chip { position: relative; display: inline-flex; align-items: center; }
@@ -19,7 +20,7 @@ button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px var(
   position: absolute; top: -5px; right: -5px; display: inline-flex; align-items: center; justify-content: center;
   width: 14px; height: 14px; min-width: 0; padding: 0; border-radius: 50%; border: 1px solid var(--background-modifier-border);
   background: var(--background-primary); color: var(--text-muted); box-shadow: none; font: 600 10px / 1 var(--font-interface);
-  cursor: pointer; opacity: 0; transition: opacity 120ms ease;
+  cursor: pointer; opacity: 0; transition: opacity var(--orbit-ui-fast) ease;
 }
 .orbit-author-chip:hover .orbit-author-remove, .orbit-author-remove:focus-visible { opacity: 1; }
 .orbit-author-remove:hover { color: var(--text-error); border-color: var(--text-error); }
@@ -50,8 +51,8 @@ button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px var(
 .orbit-mention .orbit-person-mention:hover,
 .cm-content .orbit-mention-pill:hover { border-color: hsl(var(--orbit-person-hue) 55% 50% / 70%); filter: none; box-shadow: none; }
 .orbit-person-cjk { font-size: 12px; letter-spacing: 0; }
-.orbit-person.orbit-person-large { width: 40px; height: 40px; min-width: 40px; font-size: 15px; }
-.orbit-member-option { display: flex; align-items: center; gap: 10px; padding: 8px; }
+.orbit-person:where(.orbit-person-large) { width: 40px; height: 40px; min-width: 40px; font-size: 15px; }
+body .orbit-member-option { display: flex; align-items: center; gap: 10px; padding: 8px; }
 .orbit-member-option small { color: var(--text-muted); }
 
 /* Broadcast mentions (@all) */
@@ -66,4 +67,9 @@ body .orbit-person.orbit-mention-all-avatar {
 }
 body .orbit-mention .orbit-person-mention.orbit-mention-all:hover,
 body .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var(--interactive-accent); }
-.orbit-mention-all-avatar svg { width: 14px; height: 14px; }
+body .orbit-mention-all-avatar svg { width: 14px; height: 14px; }
+body .orbit-ui-entry-lead > .orbit-person { width: var(--orbit-ui-avatar-l, 24px); height: var(--orbit-ui-avatar-l, 24px); min-width: var(--orbit-ui-avatar-l, 24px); font-size: calc(var(--orbit-ui-avatar-l, 24px) * .4); }
+body .orbit-ui-entry-lead > .orbit-person.orbit-person-cjk { font-size: calc(var(--orbit-ui-avatar-l, 24px) * .44); }
+body .orbit-ui-composer-lead > .orbit-person { width: var(--orbit-ui-avatar-m, 20px); height: var(--orbit-ui-avatar-m, 20px); min-width: var(--orbit-ui-avatar-m, 20px); font-size: calc(var(--orbit-ui-avatar-m, 20px) * .4); }
+body .orbit-ui-composer-lead > .orbit-person.orbit-person-cjk { font-size: calc(var(--orbit-ui-avatar-m, 20px) * .475); }
+body :is(.orbit-person, .orbit-author-chip, .orbit-author-remove, .orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live, .orbit-member-option)[hidden] { display: none; }

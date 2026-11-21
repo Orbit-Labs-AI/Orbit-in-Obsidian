@@ -96,6 +96,18 @@ class MockNode {
     this.children.push(child);
     return child;
   }
+  insertBefore(child, reference) {
+    if (!reference) return this.appendChild(child);
+    if (child.parentNode) child.parentNode.removeChild(child);
+    child.parentNode = this;
+    const index = this.children.indexOf(reference);
+    this.children.splice(index < 0 ? this.children.length : index, 0, child);
+    return child;
+  }
+  get nextSibling() {
+    const siblings = this.parentNode?.children;
+    return siblings ? siblings[siblings.indexOf(this) + 1] || null : null;
+  }
   removeChild(child) {
     this.children = this.children.filter(c => c !== child);
     if (child.parentNode === this) child.parentNode = null;

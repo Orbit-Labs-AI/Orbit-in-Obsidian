@@ -8,6 +8,7 @@
 const { Component, MarkdownRenderer } = require("obsidian");
 const { t } = require("../runtime/i18n");
 const { sanitizeRenderedDom } = require("../markdown/safe-markdown");
+const { ensureKitStyles } = require("../ui/kit-styles");
 
 const ALLOWED_PROTOCOLS = /^(?:https?:|mailto:)/i;
 const URL_SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
@@ -223,6 +224,7 @@ function sanitizeCommentDom(root) {
 }
 
 function liveMarkdown(app, owner, target, sourcePath = "") {
+  ensureKitStyles(target, "base");
   let current = null;
   let shown = null;
   let alive = true;

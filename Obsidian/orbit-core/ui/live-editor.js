@@ -5,6 +5,7 @@
 const obsidian = require("obsidian");
 const { liveMarkdown } = require("../markdown/safe-markdown");
 const { t } = require("../runtime/i18n");
+const { ensureKitStyles } = require("./kit-styles");
 
 const PREVIEW_DELAY = 150;
 const editorClasses = new WeakMap();
@@ -48,25 +49,6 @@ function keyScope(app, el) {
   return pop;
 }
 
-// Base look, injected once per document so every host (dialogs, embedded cards) gets the same
-// editor look even when standalone stylesheets are absent. The editor grows with its text up to
-// --orbit-live-editor-max (options.maxHeight), then scrolls.
-const CSS = `
-.orbit-live-editor { min-width: 0; border: 1px solid var(--background-modifier-border); border-radius: 8px; background: var(--background-primary); transition: border-color 120ms ease, box-shadow 120ms ease; }
-.orbit-live-editor:focus-within { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .16); }
-.orbit-live-editor .markdown-source-view.mod-cm6 { height: auto; background: transparent; }
-.orbit-live-editor .markdown-source-view.mod-cm6 .cm-editor { height: auto; min-height: var(--orbit-live-editor-min, 4.5em); max-height: var(--orbit-live-editor-max, min(45vh, 360px)); background: transparent; }
-.orbit-live-editor .markdown-source-view.mod-cm6 .cm-scroller { padding: 7px 10px; overflow: auto; font-size: 14px; line-height: 1.55; }
-.orbit-live-editor .markdown-source-view.mod-cm6 .cm-sizer { max-width: none; min-height: 0 !important; margin: 0 !important; padding: 0 !important; }
-.orbit-live-editor .markdown-source-view.mod-cm6 .cm-contentContainer { min-height: 0; }
-.orbit-live-editor .markdown-source-view.mod-cm6 .cm-content { min-height: calc(var(--orbit-live-editor-min, 4.5em) - 1.5em); padding: 0; }
-.orbit-live-editor :is(.inline-title, .metadata-container, .embedded-backlinks, .cm-gutters) { display: none; }
-.orbit-live-editor-input { display: block; box-sizing: border-box; width: 100%; min-height: var(--orbit-live-editor-min, 4.5em); max-height: var(--orbit-live-editor-max, 45vh); padding: 7px 10px; border: 0; border-radius: 8px; box-shadow: none; background: transparent; overflow-y: auto; resize: none; font-family: var(--font-text); font-size: 14px; line-height: 1.55; }
-.orbit-live-editor-input:is(:focus, :focus-visible) { outline: none; box-shadow: none; }
-.orbit-live-editor-preview { padding: 7px 10px; border-top: 1px dashed var(--background-modifier-border); overflow-wrap: anywhere; font-size: 13px; }
-.orbit-live-editor.is-disabled { opacity: .6; pointer-events: none; }
-@media (prefers-reduced-motion: reduce) { .orbit-live-editor { transition: none; } }
-`;
 const LIVE_FACET_KEY = Symbol.for("orbit.liveEditorFacet");
 function getLiveEditorFacet() {
   if (globalThis[LIVE_FACET_KEY]) return globalThis[LIVE_FACET_KEY];
@@ -80,36 +62,8 @@ function getLiveEditorFacet() {
   return null;
 }
 
-function cssHash(value) {
-  let hash = 2166136261;
-  for (let i = 0; i < value.length; i++) {
-    hash ^= value.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0).toString(36);
-}
-
-function ensureStyles(doc) {
-  if (!doc?.head) return;
-  const hash = cssHash(CSS);
-  let style = doc.getElementById("orbit-live-editor-style");
-  if (style) {
-    if (style.dataset.orbitHash !== hash) {
-      style.textContent = CSS;
-      style.dataset.orbitHash = hash;
-    }
-    return;
-  }
-  style = doc.createElement("style");
-  style.id = "orbit-live-editor-style";
-  style.dataset.orbitHash = hash;
-  style.textContent = CSS;
-  // First in <head>, so plugin stylesheets that style the editor further still win.
-  doc.head.insertBefore(style, doc.head.firstChild);
-}
-
 function container(parent, options, kind) {
-  ensureStyles(parent.ownerDocument);
+  ensureKitStyles(parent, "base");
   const el = parent.ownerDocument.createElement("div");
   el.className = `orbit-live-editor ${kind} ${options.className || ""}`.trim();
   if (options.maxHeight) el.style.setProperty("--orbit-live-editor-max", options.maxHeight);

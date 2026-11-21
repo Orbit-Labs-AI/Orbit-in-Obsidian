@@ -16,7 +16,7 @@ Shared zero-dependency runtime, UI toolkit, storage primitives, Markdown helpers
 
 | Folder | Responsibility |
 | --- | --- |
-| `build/` | Single-file CommonJS bundler (`bundler.mjs`) and dependency-graph CSS layer resolver (`styleLayersForModules()`), injecting standalone `orbit-core-styles` blocks into each plugin's `styles.css`. |
+| `build/` | Single-file CommonJS bundler (`bundler.mjs`): strips every bundled module's comments, escapes its text to ASCII after proving its syntax tree unchanged apart from raw text, and turns a required `.css` file into a string module, so each plugin's `styles.css` holds its own rules only; `outputs.mjs` lists the generated files, `comments.mjs` is the comment policy tool (`--check`, `--fix`), `ascii.mjs` escapes and proves, `install-lib.mjs` installs. |
 | `runtime/` | Frozen `app.orbit` capability registry (`capabilities.js`: `collab`, `standalone`, `personal` modes), structured two-tier diagnostics with laptop-sleep detection (`diagnostics.js`, `SINK_VERSION = 2`), GitHub login validation (`login.js`), localization (`i18n.js`), and secret storage wrappers. |
 | `storage/` | Atomic file writes, JSON Lines stream readers, `mtime + size` caches, and cold archive helpers. |
 | `markdown/` | YAML frontmatter parsing (`splitFrontmatter`), mention span extraction, hidden/archived/protected path checks, and sanitized DOM/Markdown helpers. |
@@ -26,7 +26,7 @@ Shared zero-dependency runtime, UI toolkit, storage primitives, Markdown helpers
 | `split-explorer/` | Shared Split View file explorer core (`explorer-core.js`, prefix-trie `classifier.js`, context-menu pane options, horizontal folder bar, disk moves, hidden path filters, and JSONL history) extended by thin Collab and Personal mode adapters. |
 | `collab/` | Shared collaboration primitives (`changes.js`, `comment-anchor.js`, `comment-render.js`, `personal-tasks.js`, `properties.js`, `trajectory.js`, `vault-paths.js`). |
 | `locales/` | Interface string catalogs split cleanly into `shared/`, `collab/`, and `personal/`. |
-| `styles/` | Modular design-system CSS layers (`tokens.css`, `collab-people.css`, `panel.css`, `modals.css`, `cards.css`, `markdown.css`, `charts.css`, `date-picker.css`, `pickers.css`, `trajectory.css`, `windowed-list.css`, `changes.css`, `split-explorer.css`). |
+| `styles/` | The kit's CSS layers (`tokens.css`, `panel.css`, `modals.css`, `cards.css`, `markdown.css`, `loading.css`, `overlay.css`, `controls.css`, `collab-people.css`, `structures.css`, `charts.css`, `date-picker.css`, `pickers.css`, `trajectory.css`, `windowed-list.css`, `changes.css`, `diff-view.css`, `timeline.css`, `split-explorer.css`), which `ui/kit-styles.js` injects as one stylesheet per document; plugin stylesheets hold their own rules only. |
 | `node/` | Verified temp-file SHA-256 CLI bridge transport (`agent.mjs`, max 128 KiB, `0700` temp directory) avoiding `obsidian eval` inline chunk truncation. |
 | `test/` | Node unit tests covering bundler resolution, capability boundaries, diagnostics redaction/sleep-guard, and core utilities. |
 

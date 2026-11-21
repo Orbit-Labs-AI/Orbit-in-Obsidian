@@ -13,6 +13,7 @@ const { MemberFolders, documentPermission } = require("./member-folders");
 const { canEdit, assertCanEdit } = require("./permissions");
 const { t, language } = require("../orbit-core/runtime/i18n");
 const { getLiveEditorFacet } = require("../orbit-core/ui/live-editor");
+const { ensureKitStyles } = require("../orbit-core/ui/kit-styles");
 
 const has = (fm, key) => Object.prototype.hasOwnProperty.call(fm, key);
 const hasAttribution = fm => ["Author", "orbit_author", "author", "authors"].some(key => has(fm, key));
@@ -176,6 +177,7 @@ function liveMentionExtension(extension) {
     constructor(login, label, hue) { super(); this.login = login; this.label = label; this.hue = hue; }
     eq(other) { return other.login === this.login && other.label === this.label && other.hue === this.hue; }
     toDOM(view) {
+      ensureKitStyles(view.dom, "people");
       const node = view.dom.ownerDocument.createElement("span");
       node.className = "orbit-mention-live orbit-mention-pill"; node.textContent = `@${this.label || this.login}`;
       node.style.setProperty("--orbit-person-hue", String(this.hue)); node.dataset.orbitLogin = this.login;
@@ -191,6 +193,7 @@ function liveMentionExtension(extension) {
     constructor(label) { super(); this.label = label; }
     eq(other) { return other.label === this.label; }
     toDOM(view) {
+      ensureKitStyles(view.dom, "people");
       const node = view.dom.ownerDocument.createElement("span");
       node.className = "orbit-mention-live orbit-mention-pill orbit-mention-all"; node.textContent = this.label; node.dataset.orbitAll = "true";
       node.setAttribute("role", "button"); node.setAttribute("aria-label", t("Mention of all members"));
@@ -363,6 +366,7 @@ function liveMentionExtension(extension) {
       this.destroyed = false;
       this.embedded = isEmbeddedLiveEditor(view);
       if (this.embedded) { this.decorations = Decoration.none; return; }
+      ensureKitStyles(view.dom, "people");
       extension.mentionViews.add(view);
       this.decorations = build(view, this, { rescanSpans: true });
     }
@@ -1296,6 +1300,7 @@ class IdentityExtension {
   }
   // Reading view's broadcast pill: the member pill's shape in the accent color, @所有人 / @All.
   renderBroadcast(wrap) {
+    ensureKitStyles(wrap, "people");
     const revision = `all:${language()}`;
     if (wrap.dataset.revision === revision) return;
     wrap.replaceChildren(); wrap.dataset.revision = revision; wrap.dataset.orbitAll = "true";

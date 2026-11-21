@@ -165,6 +165,7 @@ const {
 } = require('./obsidian-hooks');
 const { ConfirmModal, HistoryModal, SnapshotModal, UnavailableView } = require('./modals');
 const { SplitExplorerSettingTab } = require('./settings-tab');
+const { ensureKitStyles } = require('../ui/kit-styles');
 
 function targetElement(target) {
   if (!target) return null;
@@ -411,6 +412,7 @@ class SplitExplorerCorePlugin extends Plugin {
   }
 
   async start() {
+    ensureKitStyles(this.app.workspace?.containerEl ?? globalThis.document, 'explorer');
     this.watchVaultEvents();
     this.registerEvents();
     if (this.isPanes()) {
@@ -1117,6 +1119,7 @@ class SplitExplorerCorePlugin extends Plugin {
     const list = view.navFileContainerEl;
     const container = list?.parentElement;
     if (!container) return;
+    ensureKitStyles(container, 'explorer');
     let label = container.querySelector(':scope > .split-explorer-label');
     if (section && this.settings.labels && !this.isPanes()) {
       if (!label) {

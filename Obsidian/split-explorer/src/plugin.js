@@ -12,6 +12,7 @@ const obsidianHooks = require('../../orbit-core/split-explorer/obsidian-hooks');
 const modals = require('../../orbit-core/split-explorer/modals');
 const { SplitExplorerSettingTab } = require('../../orbit-core/split-explorer/settings-tab');
 const { SplitExplorerCorePlugin } = require('../../orbit-core/split-explorer/explorer-core');
+const { releaseKitStyles } = require('../../orbit-core/ui/kit-styles');
 const collab = require('./collab');
 
 class SplitExplorerPlugin extends SplitExplorerCorePlugin {
@@ -147,6 +148,11 @@ class SplitExplorerPlugin extends SplitExplorerCorePlugin {
 
   propertyOrder() {
     return this.suite.propertyOrder();
+  }
+
+  onunload() {
+    super.onunload();
+    releaseKitStyles(this);
   }
 }
 

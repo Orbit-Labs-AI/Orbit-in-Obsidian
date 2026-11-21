@@ -81,7 +81,7 @@ Product-line isolation rules:
 - Every plugin `onload()` MUST register views, commands, ribbon icons, editor extensions, and menus synchronously without awaiting Git subprocesses, vault scans, or network requests. Heavy initialization MUST wait for `workspace.onLayoutReady` or first view activation.
 - On `onunload()`, a plugin MUST cancel timers, abort in-flight requests, settle `api.ready` cleanly, and detach registered capabilities.
 
-## 3. Bundling and Standalone CSS Layer Injection
+## 3. Bundling and the Kit Stylesheet
 
 ### 3.1 Single-File CommonJS Bundling
 
@@ -90,18 +90,12 @@ Product-line isolation rules:
 - Every suite plugin, including `split-explorer` and `diagrams`, builds from `src/`. Developers MUST NOT edit generated `main.js` files directly.
 - Host packages (`obsidian`, `electron`, `@codemirror/*`, `@lezer/*`, `node:*`) stay external `require(...)` calls resolved by Obsidian's Electron host.
 
-### 3.2 Standalone `orbit-core-styles` Injection
+### 3.2 One Kit Stylesheet per Document
 
-`Obsidian/orbit-core/build/bundler.mjs` inspects each plugin's module graph via `styleLayersForModules()` and injects required shared CSS layers from `Obsidian/orbit-core/styles/` (`tokens.css`, `collab-people.css`, `panel.css`, `modals.css`, `cards.css`, `markdown.css`, `charts.css`, `date-picker.css`, `pickers.css`, `trajectory.css`, `windowed-list.css`, `changes.css`, `split-explorer.css`) into the plugin's `styles.css` between deterministic markers:
+A plugin's `styles.css` holds its own rules only. The kit's CSS layers in `Obsidian/orbit-core/styles/` reach the page through `Obsidian/orbit-core/ui/kit-styles.js`: the bundler turns each required `.css` file into a string module, and `ensureKitStyles(doc, layer)` places one `<style data-orbit-kit="<layer>" data-build="<suite build>">` per layer at the start of `<head>`; the newest build's text wins and is never downgraded.
 
-```css
-/* === orbit-core-styles:begin === */
-...
-/* === orbit-core-styles:end === */
-```
-
-- Developers MUST edit plugin-specific CSS outside the `orbit-core-styles` marker block, or edit shared CSS in `Obsidian/orbit-core/styles/` and re-run `build.mjs`.
-- Because every plugin carries its required `orbit-core` style layers, every plugin MUST render complete design tokens, modals, badges, and panels even when `orbit-identity` is disabled.
+- Developers MUST edit shared CSS in `Obsidian/orbit-core/styles/` and plugin CSS in the plugin's own stylesheet; the build fails when a plugin stylesheet repeats a kit rule.
+- Every kit bundle carries the kit, so every plugin renders complete design tokens, modals, badges and panels even when `orbit-identity` is disabled. Each kit plugin calls `releaseKitStyles(this)` at unload.
 
 ## 4. Storage Tiers and State Ownership
 

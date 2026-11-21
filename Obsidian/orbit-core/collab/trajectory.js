@@ -11,6 +11,7 @@
 const { Modal, setIcon } = require("obsidian");
 const { t, language } = require("../runtime/i18n");
 const { button } = require("./ui-kit");
+const { ensureKitStyles } = require("../ui/kit-styles");
 const { DECISION_FORMAT, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS } = require("./core-constants");
 const { decisionState, voteDeadline } = require("./decisions-tally");
 const { documentLifecycle, documentEvents, boundDecision, reviewPagePath } = require("./notification-links");
@@ -179,6 +180,7 @@ function insertEvents(events, extra) {
 
 // Highlighter chips: the review state and, from the second round on, the round.
 function stateChip(parent, state, className = "") {
+  ensureKitStyles(parent, "review");
   const info = REVIEW_STATES[state];
   const node = el(parent, "span", `orbit-ui-chip orbit-review-state${className ? ` ${className}` : ""}`, t(info?.label || "Unknown"));
   node.dataset.tone = info?.tone || "gray"; node.dataset.state = state || "";
@@ -186,6 +188,7 @@ function stateChip(parent, state, className = "") {
 }
 function roundChip(parent, round, className = "") {
   if (!(round > 1)) return null;
+  ensureKitStyles(parent, "review");
   const node = el(parent, "span", `orbit-ui-chip orbit-review-round${className ? ` ${className}` : ""}`, t("Round {n}", { n: round }));
   node.dataset.tone = "gray";
   return node;
@@ -207,6 +210,7 @@ async function performStep(app, row, to) {
 // Kit buttons for the steps the reader may take now. The first button is the primary one (approval reads green);
 // report(message, tone) receives the inline result, onDone runs after a successful step.
 function reviewSteps(parent, row, { app, steps = row?.next || [], report = () => {}, onDone = null, small = true, focusKey = "" } = {}) {
+  ensureKitStyles(parent, "review");
   const group = el(parent, "div", "orbit-review-steps");
   const shown = STEP_ORDER.filter(to => steps.includes(to));
   shown.forEach((to, index) => {
@@ -503,6 +507,8 @@ function legend(parent, kind = "review", computed = false) {
 // options: { app, close } where close() runs before navigating away (a hosting dialog closes itself first).
 function renderTrajectory(parent, timeline, options = {}) {
   const doc = parent.ownerDocument, app = options.app || doc.defaultView?.app, api = identity(app);
+  ensureKitStyles(doc, "review");
+  ensureKitStyles(doc, "people");
   const kind = timeline?.kind === "decision" ? "decision" : "review";
   const root = el(parent, "div", "orbit-trajectory"), timers = new Set();
   root.dataset.kind = kind;
@@ -626,6 +632,7 @@ class TrajectoryModal extends Modal {
 
   onOpen() {
     this.closed = false;
+    ensureKitStyles(this.contentEl, "review");
     this.modalEl.classList.add("orbit-ui-modal", "mod-wide", "orbit-trajectory-modal");
     this.titleEl?.setText?.(t("Review trajectory"));
     this.modalEl.setAttribute("aria-label", t("Review trajectory"));
@@ -951,6 +958,7 @@ class DecisionHistoryModal extends Modal {
 
   onOpen() {
     this.closed = false;
+    ensureKitStyles(this.contentEl, "review");
     this.modalEl.classList.add("orbit-ui-modal", "mod-wide", "orbit-trajectory-modal", "orbit-decision-history-modal");
     this.titleEl?.setText?.(t("Change history"));
     this.modalEl.setAttribute("aria-label", t("Change history"));

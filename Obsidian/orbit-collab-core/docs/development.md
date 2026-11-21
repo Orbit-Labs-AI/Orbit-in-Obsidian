@@ -136,17 +136,26 @@ are the authority for where a TeamHub page lives and what shape it has.
 - The UI kit is the one source of controls. Build buttons, icon buttons, segmented controls, toolbars, searches, chips,
   popovers, rows, groups and switches with `ui-kit.js` (its helpers write the kit's markup and behaviour; see
   [shared UI modules](../CONTRACT.md#shared-ui-modules)), and write no private button, chip, toolbar, popover or row
-  styles: a plugin's stylesheet only lays out its own surface around kit controls. The kit's CSS lives in Orbit
-  Identity's `styles.css`, because every plugin that draws with the kit needs Identity for its data and Identity loads
-  whenever one of them runs, so the rules exist once; a plugin that runs without Identity (Diagrams) reads the kit's
-  tokens with the same values as fallbacks. When a surface needs something the kit lacks, add it to the kit (helper,
-  classes and a section in the `kit` scenario's gallery) instead of drawing it privately. Give controls stable hooks
-  (`data-action`, `data-field`, `data-tab`) for tests and the guide's screenshots.
+  styles: a plugin's stylesheet only lays out its own surface around kit controls. The kit's CSS is one stylesheet per
+  document that `orbit-core/ui/kit-styles.js` injects from `orbit-core/styles/`; every bundle that draws with the kit
+  carries it, so a plugin that runs without Identity still has the kit, and a plugin's `styles.css` holds its own rules
+  only. A plugin that does not draw with the kit (Diagrams) reads the kit's tokens with the same values as fallbacks.
+  When a surface needs something the kit lacks, add it to the kit (helper, classes and a section in the `kit`
+  scenario's gallery) instead of drawing it privately. Give controls stable hooks (`data-action`, `data-field`,
+  `data-tab`) for tests and the guide's screenshots.
 - A feature that writes shared records documents the record in CONTRACT.md, its retention and its privacy limits.
 - Keep the agent bridge (`agent.mjs`) in step: each new user action that an agent may need gets a request operation.
 
 ## Testing rules
 
+- Code holds no comments. Names say what a thing is, and a rule that used to be a comment is a test whose title is the
+  rule's sentence, a static check, or a runtime guard that reports to diagnostics; rationale that no test can express
+  goes to the commit message or to `docs/agent/`. Allowed: a hashbang on line 1 and a `/*!` license notice of vendored
+  code (the shell installers keep their shebang). `node Obsidian/orbit-core/build/comments.mjs --check <files or
+  folders>` lists the comments of a file; `--fix <files or folders>` strips them and writes a file only after its proof
+  passes (it prints `fixed` or `refused` per file). The build strips every bundled module, so a built `main.js` holds
+  its banner and the MIT block only. `test/comment-policy.test.mjs` enforces the rule; its `PENDING_ROOTS` lists the
+  files that held comments before the rule and only shrinks.
 - Offline suites: `pnpm --dir Obsidian/orbit-collab-core test` (it runs `build.mjs --check`), `node --test
   Obsidian/orbit-notify/test/*.test.cjs`, `cd Obsidian/orbit-sync && npm test` (from 0.1.0-dev.6, the edit rules at
   commit time), `cd Obsidian/split-explorer && npm test`, `cd Obsidian/diagrams && npm test`,

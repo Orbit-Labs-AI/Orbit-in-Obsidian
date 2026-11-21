@@ -5,7 +5,6 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { stripCoreStyleBlock } from "../../orbit-core/build/bundler.mjs";
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -69,17 +68,34 @@ function makeDiscussionFixture({ docStatus = "attached", docAvailable = true, ow
 }
 
 describe("Orbit Comments & Discussion regression suite", () => {
-  test("V2-COMP-01: orbit-comments CSS keeps standalone --orbit-ui-* fallbacks and scroll transition suppression", () => {
-    const css = fs.readFileSync(path.join(REPO_OBS, "orbit-comments/styles.css"), "utf8");
-    assert.ok(css.includes("orbit-core-styles:begin"), "orbit-comments/styles.css must embed shared orbit-core styles");
-    assert.ok(css.includes("orbit-core/styles/tokens.css"), "orbit-comments/styles.css must embed standalone --orbit-ui-* token definitions");
-    const ownCss = stripCoreStyleBlock(css);
+  test("V2-COMP-01: orbit-comments CSS holds its own rules only, keeps --orbit-ui-* fallbacks and scroll transition suppression", () => {
+    const ownCss = fs.readFileSync(path.join(REPO_OBS, "orbit-comments/styles.css"), "utf8");
+    assert.equal(ownCss.includes("orbit-core-styles"), false, "the kit reaches the page through kit-styles.js, not a core block in this sheet");
+    assert.equal(/--orbit-ui-radius-s\s*:/.test(ownCss), false, "only the kit's tokens layer declares the --orbit-ui-* tokens");
     const bareTokens = [];
     for (const match of ownCss.matchAll(/var\((--orbit-ui-[a-z0-9-]+)([^)]*)\)/g)) {
       if (!match[2].trimStart().startsWith(",")) bareTokens.push(match[0]);
     }
     assert.deepEqual(bareTokens, []);
     assert.match(ownCss, /\.orbit-comments-margin\.is-scrolling\s+\.orbit-comments-note\s*\{\s*transition:\s*none;/);
+  });
+
+  test("B-04: orbit-comments CSS styles the live editor only inside its own classes, so the editor's height options apply", () => {
+    const ownCss = fs.readFileSync(path.join(REPO_OBS, "orbit-comments/styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const selectors = [];
+    for (const match of ownCss.matchAll(/([^{}]+)\{/g)) {
+      let depth = 0, start = 0;
+      const list = match[1].trim();
+      for (let index = 0; index <= list.length; index++) {
+        const char = list[index];
+        if (char === "(") depth++;
+        else if (char === ")") depth--;
+        else if ((char === "," && depth === 0) || index === list.length) { selectors.push(list.slice(start, index).trim()); start = index + 1; }
+      }
+    }
+    const liveEditorRules = selectors.filter(selector => /\.orbit-live-editor/.test(selector));
+    assert.ok(liveEditorRules.length > 0);
+    assert.deepEqual(liveEditorRules.filter(selector => !/\.orbit-comment/.test(selector)), []);
   });
 
   test("V2-COMP-02: degrades cleanly without orbit-identity and orbit-board (UI locale fallback, disabled board controls, zero crashes)", async () => {

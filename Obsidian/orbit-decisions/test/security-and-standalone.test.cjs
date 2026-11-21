@@ -201,7 +201,7 @@ describe("V2-ARCH-02, V2-COMP-01, V2-COMP-02: core exports, standalone operation
     });
   });
 
-  it("bundles cleanly with orbit-core bundler and produces standalone CSS layers without orbit-identity", async () => {
+  it("bundles cleanly with orbit-core bundler and carries the kit's CSS layers as string modules without orbit-identity", async () => {
     const bundler = await import(pathToFileURL(path.resolve(__dirname, "../../orbit-core/build/bundler.mjs")).href);
     const obsidianRoot = path.resolve(__dirname, "../..");
     const bundleResult = await bundler.bundleCommonJs({
@@ -210,13 +210,12 @@ describe("V2-ARCH-02, V2-COMP-01, V2-COMP-02: core exports, standalone operation
       allowedRoots: [obsidianRoot],
       validateSyntax: true,
     });
-    const layers = bundler.styleLayersForModules(bundleResult.modules);
-    assert.ok(layers.includes("tokens.css"));
-    assert.ok(layers.includes("collab-people.css"));
-    assert.ok(layers.includes("modals.css"));
-    assert.ok(layers.includes("markdown.css"));
-    const header = await bundler.collectCoreStyles(path.join(obsidianRoot, "orbit-core/styles"), layers);
-    assert.ok(header.includes("orbit-core-styles:begin"));
-    assert.ok(header.includes("--orbit-ui-"));
+    for (const id of ["orbit-core/ui/kit-styles.js", "orbit-core/styles/tokens.css", "orbit-core/styles/collab-people.css", "orbit-core/styles/modals.css", "orbit-core/styles/markdown.css"]) {
+      assert.ok(bundleResult.modules.includes(id), `the Decisions bundle carries ${id}`);
+    }
+    assert.ok(bundleResult.bundle.includes("--orbit-ui-radius-s:"), "the tokens layer's text rides in the bundle");
+    const ownCss = fs.readFileSync(path.join(obsidianRoot, "orbit-decisions/styles.css"), "utf8");
+    assert.equal(ownCss.includes("orbit-core-styles"), false);
+    assert.equal(/--orbit-ui-radius-s\s*:/.test(ownCss), false);
   });
 });

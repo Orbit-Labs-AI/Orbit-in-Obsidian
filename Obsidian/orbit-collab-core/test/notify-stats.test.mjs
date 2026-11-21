@@ -7,6 +7,8 @@ import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
+import { kitRulesInStylesheet, readKitStyleRules } from "../../orbit-core/build/bundler.mjs";
+
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const OBSIDIAN_ROOT = path.resolve(__dirname, "../..");
@@ -20,6 +22,14 @@ const { dayTerms, rankTerms, MIN_PAGES, pathKey, addDays, dayKey } = require("..
 const { NotificationDelivery } = require("../notifications");
 const { analyzeBatch, planBatch, rowId, sameText } = require("../activity");
 const { GitHistory } = require("../git-history");
+
+function bundledStringModule(bundle, id) {
+  const head = `${JSON.stringify(id)}: (module, exports) => {\nmodule.exports = `;
+  const start = bundle.indexOf(head);
+  if (start < 0) return null;
+  const from = start + head.length;
+  return JSON.parse(bundle.slice(from, bundle.indexOf(";\n}", from)));
+}
 
 function uiFixture() {
   class AttrList extends Array {}
@@ -397,13 +407,18 @@ function makeStatsHarness({ dir = "", api = null, git = null } = {}) {
 // ---------------------------------------------------------------------------
 // V2-COMP-01 & V2-COMP-02: standalone CSS + graceful operation without Identity
 // ---------------------------------------------------------------------------
-test("V2-COMP-01 & V2-COMP-02: bundled CSS includes shared charts styles and Stats runs without orbit-identity", async () => {
+test("V2-COMP-01 & V2-COMP-02: the Notify bundle carries the kit's charts layer, its stylesheet holds its own rules only, and Stats runs without orbit-identity", async () => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-build-check-"));
   try {
     execFileSync("node", ["build.mjs", "--out", outDir], { cwd: path.resolve(OBSIDIAN_ROOT, "orbit-collab-core"), encoding: "utf8" });
+    const builtBundle = fs.readFileSync(path.join(outDir, "orbit-notify/main.js"), "utf8");
+    const chartsLayer = bundledStringModule(builtBundle, "orbit-core/styles/charts.css");
+    assert.equal(typeof chartsLayer, "string", "orbit-notify/main.js must carry orbit-core/styles/charts.css as a string module");
+    assert.ok(chartsLayer.includes(".orbit-ui-widget-grid"), "the bundled charts layer must hold the widget grid rules");
+    assert.ok(chartsLayer.includes(".orbit-ui-chart"), "the bundled charts layer must hold the chart rules");
     const builtCss = fs.readFileSync(path.join(outDir, "orbit-notify/styles.css"), "utf8");
-    assert.ok(builtCss.includes(".orbit-ui-widget-grid"), "orbit-notify/styles.css must embed core widget grid rules");
-    assert.ok(builtCss.includes(".orbit-ui-chart"), "orbit-notify/styles.css must embed core chart rules");
+    const kitRules = await readKitStyleRules(path.join(OBSIDIAN_ROOT, "orbit-core/styles"));
+    assert.deepEqual(kitRulesInStylesheet(builtCss, kitRules), [], "orbit-notify/styles.css must hold no rule of the kit");
     assert.ok(builtCss.includes(".orbit-notify-bulletin-stats"), "orbit-notify/styles.css must keep plugin chart overrides");
   } finally {
     fs.rmSync(outDir, { recursive: true, force: true });

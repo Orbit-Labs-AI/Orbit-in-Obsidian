@@ -5,6 +5,7 @@
  */
 
 const { parseFenceOpen, isFenceClose } = require("./fences");
+const { ensureKitStyles } = require("../ui/kit-styles");
 
 const BLOCKED_TAGS = new Set([
   "SCRIPT", "IFRAME", "OBJECT", "EMBED", "APPLET", "FRAME", "FRAMESET",
@@ -206,6 +207,7 @@ function sanitizeRenderedDom(root, { extraBlockedTags = [] } = {}) {
  * Renders Markdown via Obsidian's `MarkdownRenderer.render` and immediately sanitizes the DOM.
  */
 async function renderSafeMarkdown(app, markdown, container, sourcePath = "", component = null, options = {}) {
+  ensureKitStyles(container, "base");
   const source = String(markdown ?? "");
   if (!component
     && !options?.extraBlockedTags?.length

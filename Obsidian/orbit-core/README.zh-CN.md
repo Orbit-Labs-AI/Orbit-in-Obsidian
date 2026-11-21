@@ -16,7 +16,7 @@
 
 | 子目录 | 核心职责 |
 | --- | --- |
-| `build/` | 单文件 CommonJS 打包器（`bundler.mjs`）与按依赖图解析样式层的注入器（`styleLayersForModules()`），自动将所需的 `orbit-core-styles` 样式块嵌入每款插件的 `styles.css`，确保单插件独立启用时样式完整。 |
+| `build/` | 单文件 CommonJS 打包器（`bundler.mjs`）：去掉所打包每个模块的注释，在证明语法树除原始文本外不变后把文本转义为 ASCII，并把被 require 的 `.css` 文件变成包内的字符串模块，因此每款插件的 `styles.css` 只含自己的规则；`outputs.mjs` 列出构建生成的文件，`comments.mjs` 是注释规则工具（`--check`、`--fix`），`ascii.mjs` 负责转义与证明，`install-lib.mjs` 负责安装。 |
 | `runtime/` | 只读冻结的 `app.orbit` 能力注册总线（`capabilities.js`：支持 `collab`、`standalone`、`personal` 三种模式）、带设备休眠唤醒漂移检测的双层结构化诊断日志（`diagnostics.js`，`SINK_VERSION = 2`）、GitHub 登录名校验（`login.js`）、多语言国际化（`i18n.js`）以及系统钥匙串封装。 |
 | `storage/` | 原子文件写入、JSON Lines 流式读取、`mtime + size` 键值缓存以及冷归档整理工具。 |
 | `markdown/` | YAML 属性区解析（`splitFrontmatter`）、提及范围提取、私有/归档/受保护路径判定以及安全脱敏的 DOM/Markdown 辅助函数。 |
@@ -26,7 +26,7 @@
 | `split-explorer/` | 跨模式共享的分栏文件浏览器核心（`explorer-core.js`、前缀字典树路径分类器 `classifier.js`、右键面板菜单、横向滚动文件夹栏、磁盘移动、隐藏规则与 JSONL 历史记录），由 Collab 与 Personal 轻量适配层继承扩展。 |
 | `collab/` | 协作基础原语（`changes.js`、`comment-anchor.js`、`comment-render.js`、`personal-tasks.js`、`properties.js`、`trajectory.js`、`vault-paths.js`）。 |
 | `locales/` | 按 `shared/`、`collab/` 与 `personal/` 拆分的界面多语言词典。 |
-| `styles/` | 模块化设计系统样式层（`tokens.css`、`collab-people.css`、`panel.css`、`modals.css`、`cards.css`、`markdown.css`、`charts.css`、`date-picker.css`、`pickers.css`、`trajectory.css`、`windowed-list.css`、`changes.css`、`split-explorer.css`）。 |
+| `styles/` | 组件库的样式层（`tokens.css`、`panel.css`、`modals.css`、`cards.css`、`markdown.css`、`loading.css`、`overlay.css`、`controls.css`、`collab-people.css`、`structures.css`、`charts.css`、`date-picker.css`、`pickers.css`、`trajectory.css`、`windowed-list.css`、`changes.css`、`diff-view.css`、`timeline.css`、`split-explorer.css`），由 `ui/kit-styles.js` 以每个文档一份样式表的方式注入；插件的样式表只含自己的规则。 |
 | `node/` | 基于 `0700` 私有临时目录与 SHA-256 摘要校验的命令行桥接传输层（`agent.mjs`，最大负载 128 KiB），规避 `obsidian eval` 内联长字符串截断损坏问题。 |
 | `test/` | 覆盖打包器解析、能力总线隔离、诊断日志脱敏、防抖与休眠守卫的 Node 单元测试。 |
 

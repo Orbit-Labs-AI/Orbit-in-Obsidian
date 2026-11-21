@@ -1,5 +1,5 @@
 /* Dialogs: add .orbit-ui-modal to modalEl. Header (title + chips + meta), scrolling body of sections, sticky footer. */
-.modal.orbit-ui-modal {
+body .modal.orbit-ui-modal {
   display: flex; flex-direction: column; width: min(var(--orbit-ui-modal-width, 760px), calc(100vw - 48px));
   max-width: none; max-height: min(88vh, 960px); padding: 0; overflow: hidden; border-radius: var(--orbit-ui-radius-l);
 }
@@ -35,7 +35,8 @@
 .orbit-ui-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; }
 .orbit-ui-field-label { color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); }
 .orbit-ui-field-help { color: var(--text-faint); font-size: 12px; line-height: 1.4; }
-.orbit-ui-field input:not([type="checkbox"]):not([type="radio"]), .orbit-ui-field select, .orbit-ui-field textarea { width: 100%; min-height: 32px; margin: 0; border-radius: var(--orbit-ui-radius-s); }
+body .orbit-ui-field input:not([type="checkbox"]):not([type="radio"]), .orbit-ui-field select, .orbit-ui-field textarea { width: 100%; min-height: 32px; margin: 0; border-radius: var(--orbit-ui-radius-s); }
 .orbit-ui-field textarea { min-height: 88px; resize: vertical; line-height: 1.5; }
 .orbit-ui-form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px; }
 .orbit-ui-form-grid > .is-wide { grid-column: 1 / -1; }
+body :is(.modal.orbit-ui-modal, .orbit-ui-modal-hero, .orbit-ui-modal-section, .orbit-ui-modal-footer, .orbit-ui-props, .orbit-ui-field, .orbit-ui-form-grid)[hidden] { display: none; }

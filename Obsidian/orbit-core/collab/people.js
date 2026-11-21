@@ -4,6 +4,7 @@ const { lineContext, archivedPath, protectedPath, BROADCAST_TOKENS, isBroadcastT
 const { validLogin } = require("../runtime/login");
 const { t } = require("../runtime/i18n");
 const kit = require("./ui-kit");
+const { ensureKitStyles } = require("../ui/kit-styles");
 const MAX_ALIAS_LENGTH = 60;
 function aliasKey(value) { return String(value || "").normalize("NFKC").toLowerCase(); }
 function memberTokens(member) { return [member.id, member.label, ...(member.aliases || [])].filter(value => typeof value === "string" && value); }
@@ -44,6 +45,7 @@ function personInitials(label, login) {
   return letters.join("").toUpperCase();
 }
 function renderPerson(parent, login, { label, onClick, size = "", emptyLabel = t("Choose member"), mention = false, members } = {}) {
+  ensureKitStyles(parent, "people");
   const node = parent.ownerDocument.createElement(onClick ? "button" : "span");
   const initials = login ? personInitials(label, login) : "+";
   node.className = `orbit-person${mention ? " orbit-person-mention" : ""}${!mention && CJK.test(initials) ? " orbit-person-cjk" : ""} ${size}`; if (onClick) node.type = "button";
@@ -62,6 +64,7 @@ function renderPerson(parent, login, { label, onClick, size = "", emptyLabel = t
 class PickerModal extends Modal {
   constructor(app, choose, heading) { super(app); this.choose = choose; this.heading = heading; this.busy = false; }
   onOpen() {
+    ensureKitStyles(this.contentEl, "people");
     this.modalEl.addClass("orbit-ui-modal", "mod-narrow", "orbit-member-picker");
     this.titleEl.setText(this.heading);
     this.search = this.contentEl.createEl("input", { type: "search", cls: "orbit-member-search", attr: { placeholder: t("Find a member…"), "aria-label": t("Find members"), autocomplete: "off", spellcheck: "false", "data-field": "search" } });
@@ -212,6 +215,7 @@ class MentionSuggest extends EditorSuggest {
     return [...rows.slice(0, lead), BROADCAST, ...rows.slice(lead)];
   }
   renderSuggestion(member, el) {
+    ensureKitStyles(el, "people");
     el.addClass("orbit-member-option");
     if (member.all) {
       const icon = el.createSpan({ cls: "orbit-person orbit-mention-all-avatar", attr: { "aria-hidden": "true" } });

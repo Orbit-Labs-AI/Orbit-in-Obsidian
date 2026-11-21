@@ -101,7 +101,7 @@ bash Obsidian/orbit-notify/install.sh /absolute/path/to/test-vault .custom-obsid
 
 **每台设备都要允许 Obsidian 一次。** Obsidian 可能报告通知权限为“已允许”，而 macOS 在自己的设置中仍拒绝 Obsidian；这时所有横幅都会被静默丢弃，永远不会出现。每位成员都要允许 Obsidian 一次：macOS 在**系统设置 → 通知 → Obsidian** 中开启**允许通知**，并将提醒样式设为**横幅**；Windows 在**设置 → 系统 → 通知**中开启 Obsidian 的通知。在你回答**看到了**之前，收件箱会一直提示进行横幅测试；回答**没看到**后，它会显示上述步骤、专注模式或勿扰模式会隐藏横幅的说明、**打开系统设置**（Open System Settings，在 macOS 和 Windows 上打开通知设置页）和**再测试一次**（Test again）。回答只保存在本机。
 
-构建器从 `Pi/pi-notify/shared/notification.js` 逐字生成 `orbit-collab-core/native-notification.js`，并与 Git 读取器（`git-history.js`）、动态分类器（`activity.js`），以及从 0.1.0-dev.7 起的统计计算和界面组件库的小组件与图表（`stats.js`、`ui-widgets.js`、`ui-charts.js`）一起打包进插件，不要手改此镜像。安装后的插件不依赖 Python 或源码仓库。
+构建器从 `Pi/pi-notify/shared/notification.js` 生成 `orbit-collab-core/native-notification.js`（一行生成说明，后接去掉注释的源码），并与 Git 读取器（`git-history.js`）、动态分类器（`activity.js`），以及从 0.1.0-dev.7 起的统计计算和界面组件库的小组件与图表（`stats.js`、`ui-widgets.js`、`ui-charts.js`）一起打包进插件，不要手改此镜像。安装后的插件不依赖 Python 或源码仓库。
 
 ## 控件与默认值
 

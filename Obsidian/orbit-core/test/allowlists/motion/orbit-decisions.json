@@ -1,0 +1,10 @@
+[
+  "duration | orbit-decisions/styles.css | .orbit-decisions-bar-fill | transition: width 200ms ease",
+  "duration | orbit-decisions/styles.css | .orbit-decisions-link-remove | transition: opacity 120ms ease",
+  "duration | orbit-decisions/styles.css | .orbit-decisions-modal button.orbit-decisions-option | transition: border-color 120ms ease, background-color 120ms ease",
+  "duration | orbit-decisions/styles.css | .orbit-decisions-progress-fill | transition: width 200ms ease",
+  "duration | orbit-decisions/styles.css | .orbit-decisions-quick | animation: orbit-decisions-quick-in 120ms ease-out",
+  "duration | orbit-decisions/styles.css | .orbit-decisions-row-actions | transition: opacity 120ms ease",
+  "transition-property | orbit-decisions/styles.css | .orbit-decisions-bar-fill | width in transition: width 200ms ease",
+  "transition-property | orbit-decisions/styles.css | .orbit-decisions-progress-fill | width in transition: width 200ms ease"
+]

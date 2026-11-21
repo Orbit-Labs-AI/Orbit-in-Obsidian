@@ -12,6 +12,14 @@ const pluginRoot = path.resolve(__dirname, "..");
 const srcDir = path.join(pluginRoot, "src");
 const coreSrcDir = path.resolve(pluginRoot, "../orbit-core/split-explorer");
 const orbitCoreProperties = require("../../orbit-core/collab/properties.js");
+const KIT_STYLES = path.resolve(pluginRoot, "../orbit-core/ui/kit-styles.js");
+
+function loadKitStyles() {
+  const module = { exports: {} };
+  const requireText = specifier => readFileSync(path.resolve(path.dirname(KIT_STYLES), specifier), "utf8");
+  new Function("require", "module", "exports", readFileSync(KIT_STYLES, "utf8"))(requireText, module, module.exports);
+  return module.exports;
+}
 const { registerCapabilities } = require("../../orbit-core/runtime/capabilities.js");
 
 const BANNED_PERSONAL = /\b(?:teams?|teammates?|collaborat\w*|members?|assignees?|assigned|owners?|authors?|mentions?|mentioned|permissions?|decisions?|votes?|voting|comments?|maintainers?|admins?)\b|团队|协作|成员|负责人|所有者|作者|提及|权限|决策|投票|评论|讨论|分配|与我相关|维护者|管理员/i;
@@ -545,10 +553,12 @@ test("SLICE7-04: runBounded caps concurrent bulk writes cleanly", async () => {
 // SLICE7-05: UI panes/filter/resize-handle/async login/End pagination/cache
 // =========================================================================
 
-test("SLICE7-05: styles.css scopes unified resize-handle hiding strictly to split-explorer containers", () => {
-  const css = readFileSync(path.join(pluginRoot, "styles.css"), "utf8");
-  assert.equal(/\.mod-left-split\s+\.workspace-tabs\s*>\s*\.workspace-leaf-resize-handle\s*\{/.test(css), false,
-    "must not hide all workspace-tabs resize handles globally");
+test("SLICE7-05: the kit's explorer layer scopes unified resize-handle hiding strictly to split-explorer containers", () => {
+  const css = loadKitStyles().kitLayerText("explorer");
+  for (const sheet of [css, readFileSync(path.join(pluginRoot, "styles.css"), "utf8")]) {
+    assert.equal(/\.mod-left-split\s+\.workspace-tabs\s*>\s*\.workspace-leaf-resize-handle\s*\{/.test(sheet), false,
+      "must not hide all workspace-tabs resize handles globally");
+  }
   assert.ok(css.includes(".split-explorer-unified-above > .workspace-leaf-resize-handle"), "must target preceding sibling");
   assert.ok(css.includes(".workspace-tabs:has(+ .split-explorer-unified-hidden) > .workspace-leaf-resize-handle"), "must scope via :has");
 });
@@ -661,8 +671,10 @@ test("DEV9-FIX-01: inline filter button and bar are removed, watchTreeSearch pas
   assert.deepEqual(toggled, [[view, true], [view, false]]);
 
   // styles.css has no .split-explorer-filter rules and enforces overflow:hidden on narrow row/switcher-wrap
-  const css = readFileSync(path.join(pluginRoot, "styles.css"), "utf8");
-  assert.equal(css.includes(".split-explorer-filter"), false, "styles.css must omit removed .split-explorer-filter rules");
+  const css = loadKitStyles().kitLayerText("explorer");
+  for (const sheet of [css, readFileSync(path.join(pluginRoot, "styles.css"), "utf8")]) {
+    assert.equal(sheet.includes(".split-explorer-filter"), false, "the stylesheets must omit removed .split-explorer-filter rules");
+  }
   assert.match(css, /\.split-explorer-row\s*\{[^}]*overflow:\s*hidden;/s);
   assert.match(css, /\.split-explorer-row\s+\.split-explorer-switcher-wrap\s*\{[^}]*overflow:\s*hidden;/s);
 });
@@ -1584,19 +1596,16 @@ test("Live strings-core keeps EN/ZH parity and Personal purity for switcher nav 
   assert.match(STRINGS.zh.switcherHiddenFolders(["丙", "丁"]), /丙.*丁/);
 });
 
-test("styles.css locks pane icon sizing, horizontal switcher scrolling, edge masks, and nav chrome in shared core styles", () => {
-  const css = readFileSync(path.join(pluginRoot, "styles.css"), "utf8");
-  const beginMarker = "/* === orbit-core-styles:begin === */";
-  const marker = "/* === orbit-core-styles:end === */";
-  const beginIdx = css.indexOf(beginMarker);
-  const markerIdx = css.indexOf(marker);
-  assert.notEqual(beginIdx, -1, "styles.css must include orbit-core-styles begin boundary");
-  assert.notEqual(markerIdx, -1, "styles.css must preserve orbit-core-styles end boundary");
-  const coreCss = css.slice(beginIdx + beginMarker.length, markerIdx);
-  const tailCss = css.slice(markerIdx + marker.length);
+test("the kit's explorer layer locks pane icon sizing, horizontal switcher scrolling, edge masks, and nav chrome; styles.css keeps only Split View's own rules", () => {
+  const ownCss = readFileSync(path.join(pluginRoot, "styles.css"), "utf8");
+  const coreCss = loadKitStyles().kitLayerText("explorer");
+  assert.equal(ownCss.includes("orbit-core-styles"), false, "styles.css carries no generated core block");
+  assert.equal(ownCss.includes(".split-explorer-row"), false, "the explorer's pane rules live in the kit's explorer layer");
 
-  assert.equal(/\.split-explorer-switcher[\s\S]*scroll-behavior\s*:\s*smooth/.test(css), false,
-    "switcher container must not enable smooth scrolling during drag/wheel interactions");
+  for (const css of [ownCss, coreCss]) {
+    assert.equal(/\.split-explorer-switcher[\s\S]*scroll-behavior\s*:\s*smooth/.test(css), false,
+      "switcher container must not enable smooth scrolling during drag/wheel interactions");
+  }
   assert.ok(coreCss.includes(".split-explorer-row .split-explorer-switcher-wrap"), "must style switcher wrapper");
   assert.ok(coreCss.includes("overflow-x: auto;"), "switcher must scroll horizontally");
   assert.ok(coreCss.includes("has-overflow-left") && coreCss.includes("has-overflow-right"), "must render edge overflow masks");
@@ -1610,7 +1619,7 @@ test("styles.css locks pane icon sizing, horizontal switcher scrolling, edge mas
     "right overflow button must display +N count badge");
   assert.ok(coreCss.includes(".split-explorer-switch > * {\n  pointer-events: none;\n}"),
     "preserve child pointer-events rule on folder switches");
-  assert.ok(tailCss.includes(".split-explorer-team"), "Collab-only team badge rules remain below orbit-core-styles");
+  assert.ok(ownCss.includes(".split-explorer-team"), "Collab-only team badge rules stay in Split View's own stylesheet");
 });
 
 test("paintRow omits more-horizontal button, handles horizontal switcher overflow/wheel/nav, and disconnects observers cleanly", () => {
