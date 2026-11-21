@@ -102,6 +102,8 @@ const BUILD = "2026.11.16-dev.10";
 // The random ID of this device, per vault, in Obsidian's local storage: never in data.json (written only by Save in the
 // settings), Git or sync, so two devices never share it.
 const DEVICE_KEY = "orbit-identity-device";
+// A device record that could not be written is tried again this much later in the same place, or at once in another.
+const DEVICE_RETRY_MS = 300000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // Only the selector fields of journal.cold and journal.thaw reach the journal, which validates them.
 function topicSpec(args) {
@@ -191,7 +193,9 @@ class OrbitIdentityPlugin extends Plugin {
     // Structured diagnostics (diagnostics.js): one sink per app for every suite plugin; Identity gives it the writer.
     this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-identity", build: this.suiteBuild() }); useGitLogger(this.logger);
     const loadSpan = this.logger.span("plugin.load");
-    this.layoutStarted = false;
+    // layoutStarted: Obsidian's layout is ready. layoutConfirmed: the store's layout has also been read from the disk, so
+    // place() names the store that the vault has (at load it follows Obsidian's index, which may not list it yet).
+    this.layoutStarted = false; this.layoutConfirmed = false;
     this.actor = null;
     this.identityError = "";
     this.journalError = "";
@@ -457,7 +461,7 @@ class OrbitIdentityPlugin extends Plugin {
       void this.bootstrapSync();
       // Run independent startup services concurrently so AccessHost, PathMoves, Device announcement, Lifecycle,
       // and IdentityExtension do not serialize in a waterfall (PERF-02).
-      void layoutChecked.then(() => Promise.allSettled([
+      void layoutChecked.then(() => { this.layoutConfirmed = true; }).then(() => Promise.allSettled([
         this.announceDevice(),
         this.moves.start().catch(() => { /* Relations keep their recorded paths until Git can be read. */ }),
         Promise.resolve().then(() => this.lifecycle?.start()).catch(() => { /* Lifecycles stay unknown until the store can be read. */ }),
@@ -890,30 +894,38 @@ class OrbitIdentityPlugin extends Plugin {
   }
 
   // Records this device's build in devices/<login>--<device>.json when that file is missing or names another build: at
-  // most once per session, login and build. The maintainer reads these records before switching on decision format 2.
+  // most once per session, login, build and place. The maintainer reads these records before switching on decision
+  // format 2. It waits until the store's layout has been read from the disk: a refresh pass that ended before that named
+  // the layout of Obsidian's index at load, wrote toward Agent/collaboration/devices/ and failed (0.1.0-dev.10). The
+  // place is part of the key, so a switch of the layout records the device again; a failure is tried again later.
   async recordDevice() {
     const actor = this.getActor();
-    if (this.disposed || !actor || !this.layoutStarted) return;
+    if (this.disposed || !actor || !this.layoutStarted || !this.layoutConfirmed) return;
     const device = this.deviceId(), build = this.suiteBuild();
-    if (!device || this.deviceAnnounced === `${actor}:${device}:${build}`) return;
-    this.deviceAnnounced = `${actor}:${device}:${build}`;
+    if (!device) return;
     const file = `${actor}--${device}.json`, path = `${place("devices")}/${file}`, adapter = this.app.vault.adapter;
+    const key = `${actor}:${device}:${build}:${path}`;
+    if (this.deviceAnnounced === key || (this.deviceFailed?.key === key && Date.now() < this.deviceFailed.until)) return;
+    this.deviceAnnounced = key;
     try {
       assertPhysicalPath(adapter.getBasePath?.(), path);
       if (await adapter.exists(path)) {
         let current = null;
         try { current = validateDevice(JSON.parse(await adapter.read(path)), file); } catch { /* An unreadable record of this device is replaced. */ }
-        if (current?.build === build && current.decisionFormat === DECISION_FORMAT) { this.setIssue("device", null); return; }
+        if (current?.build === build && current.decisionFormat === DECISION_FORMAT) { this.deviceFailed = null; this.setIssue("device", null); return; }
       }
       const record = validateDevice({ schema: 1, login: actor, device, build, decisionFormat: DECISION_FORMAT, at: new Date().toISOString() }, file);
       await this.ensureFolders([...parentFolders(place("devices")), place("devices")]);
       assertPhysicalPath(adapter.getBasePath?.(), path);
       if (this.disposed || this.getActor() !== actor) { this.deviceAnnounced = null; return; }
       await adapter.write(path, `${JSON.stringify(record, null, 2)}\n`);
+      this.deviceFailed = null;
       this.setIssue("device", null);
     } catch (error) {
+      this.deviceAnnounced = null;
+      this.deviceFailed = { key, until: Date.now() + DEVICE_RETRY_MS };
       this.setIssue("device", new Error(t("Orbit could not record which build this device runs: {error}", { error: messageOf(error) })));
-      this.logger?.error("device.record-failed", error);
+      this.logger?.error("device.record-failed", error, { path });
     }
   }
   announceDevice() {
@@ -16906,7 +16918,8 @@ function localPerfWriter(adapter) {
 
 function configureDiagnosticsSink(plugin) {
   const actor = plugin.getActor(), device = plugin.deviceId();
-  if (plugin.disposed || !actor || !device || !plugin.layoutStarted) return;
+  // Only after the store's layout has been read from the disk: the first configuration also writes the store catalog.
+  if (plugin.disposed || !actor || !device || !plugin.layoutStarted || !plugin.layoutConfirmed) return;
   const key = `${actor}:${device}:${currentLayout()}:${rootOf(2)}`;
   if (plugin.diagnosticsKey === key) return;
   plugin.diagnosticsKey = key;

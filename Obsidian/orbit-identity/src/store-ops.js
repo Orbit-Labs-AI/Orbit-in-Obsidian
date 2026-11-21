@@ -227,7 +227,8 @@ function localPerfWriter(adapter) {
 
 function configureDiagnosticsSink(plugin) {
   const actor = plugin.getActor(), device = plugin.deviceId();
-  if (plugin.disposed || !actor || !device || !plugin.layoutStarted) return;
+  // Only after the store's layout has been read from the disk: the first configuration also writes the store catalog.
+  if (plugin.disposed || !actor || !device || !plugin.layoutStarted || !plugin.layoutConfirmed) return;
   const key = `${actor}:${device}:${currentLayout()}:${rootOf(2)}`;
   if (plugin.diagnosticsKey === key) return;
   plugin.diagnosticsKey = key;

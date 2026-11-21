@@ -5,6 +5,7 @@
 ## Unreleased
 面向 Orbit Collab 0.1.0（尚未发布；以下改动属于它的开发版，最新为 0.1.0-dev.10）。开发版在设备记录中的构建号为 `<版本>+<日期>-dev[.N]`；0.1.0-dev.10 为 `0.0.9+2026.11.16-dev.10`。
 
+- **设备记录写入库里实际使用的存储（0.1.0-dev.11）。** 启动时，如果某次刷新在 Identity 从磁盘读出存储布局之前就结束，设备记录会按加载时 Obsidian 索引给出的布局写入。在使用存储布局 2 的库里，这次写入指向 `Agent/collaboration/devices/`，以 ENOENT 失败；记录每个会话、登录名和构建只尝试一次，所以状态栏在整个会话里一直显示“Orbit 未能记录本设备运行的版本”。现在设备记录和诊断写入都等到从磁盘读出布局之后才进行；布局切换后会在新位置重新记录，失败的记录五分钟后重试。诊断记录 `device.record-failed` 写明路径。
 - **任务关系图改用共享核心（0.1.0-dev.10）。** Identity 的任务关系检查通过 `orbit-collab-core/task-graph.js` 使用与 Orbit Personal 共用的 `Obsidian/orbit-core/tasks/task-graph.js` 引擎，提及和请求仍不进入正式任务关系；长列表使用 `orbit-core/ui/windowed-list.js`。结果和拒绝提示与 0.1.0-dev.9 相同。`BUILD` 为 `2026.11.16-dev.10`。
 - **二级索引日志查询、工作区扫描提速与 `remindersReady` 就绪门控（0.1.0-dev.9）。** 在 `core.js` 引入二级事件索引（`IndexedJournal`），使协作日志查询提速 21.5 倍；记忆化工作区元数据、属性区与目录权限求值（提速 4.1 至 9.0 倍）；并增加 `remindersReady` 就绪状态，消除启动阶段的误报提醒未就绪告警。
 

@@ -569,6 +569,7 @@ test("V2-ARCH-08 (#92.2): writePerf writes perf locally to .git/orbit-sync/diagn
     disposed: false,
     storeMoving: false,
     layoutStarted: true,
+    layoutConfirmed: true,
     getActor: () => "octocat",
     isAdmin: () => false,
     deviceId: () => "11111111-1111-4111-8111-111111111111",
