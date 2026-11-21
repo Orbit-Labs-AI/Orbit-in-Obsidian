@@ -5,6 +5,16 @@
 ## Unreleased
 面向 Orbit Collab 0.1.0（尚未发布；以下改动属于它的开发版，最新为 0.1.0-dev.11）。管理员无需等待成员更新即可使用全部管理权限；Orbit Identity 增加正文宽度滑块。开发版 0.1.0-dev.4 增加智能体可读的诊断记录和存储目录，空闲时做更少的工作，并保护只由维护者修改的文件夹。开发版 0.1.0-dev.5 新增 Orbit Projects（把项目文件夹绑定到 GitHub 仓库），把 Tweet Card 改名为 Orbit Cards 并纳入套件构建，并带来文件夹负责人与权限、新手指南、团队动态、任务关系与白板、无法索引的笔记单独搁置，以及每次同步、扫描和重绘更少的工作。开发版 0.1.0-dev.6 带来套件控件共用的界面组件库、带列表、表格、看板和白板布局并可就地编辑的紧凑看板、一句话说清发生了什么的团队动态流、在标签页中查看笔记的改动、Orbit Sync 在成员设备提交时执行的编辑规则、像图片一样调整宽度的卡片，以及列出等你审阅的页面的“待审阅”列表。开发版 0.1.0-dev.7 为团队动态加入统计面板：依据 Git 历史和 Identity 的记录，按成员和整个仓库逐日计算的数字、公开透明的活跃度评分、一年的热力图、趋势、成员排行和协作关系图等，放在每位成员可以自行排列的组件面板上，并为智能体提供请求 `notify.stats`；界面组件库加入小组件和图表。开发版 0.1.0-dev.8 在协作与个人套件之间抽取共享基础层 `Obsidian/orbit-core/` 与三模式 `app.orbit` 能力注册表，完善基于全 DAG 历史、SSH 签名与清单 SHA-256 校验的本地 `.obsidian/` 回滚及安全 Markdown / SSRF 防护，将日常 `perf` 日志分流至本地 `.git/orbit-sync/diagnostics/`，彻底退役 `tasks.base` 与 `bases-view.js`，并为全部十个插件带来独立运行隔离与性能/渲染修复。开发版 0.1.0-dev.9 围绕成员各自的 Git 同步身份重构升级 Orbit Projects（支持 `source: "auto"` 一键关联、文件夹绑定弹窗以及 GitHub REST `User-Agent` 与 403 细分诊断），移除分栏视图失效的内联筛选按钮，完成全套件 4.8 倍至 348 倍热路径性能提速（稳态同步 Git 子进程降至零），修复 Obsidian 1.15 Pele 包装、待审阅单文件刷新与启动竞态等缺陷，并在 `docs/` 下建立中英文双语产品与智能体文档库。开发版 0.1.0-dev.10 把分栏视图的文件浏览核心、统计面板、任务关系图以及界面组件库的图表和小组件只在 `Obsidian/orbit-core/` 中保留一份，与 Orbit Personal 逐字节共用，只重新构建 Identity、Board、Notify 和分栏视图，并让分栏视图在移动笔记后修复链接时正确读取使用 CRLF 换行符的笔记。开发版 0.1.0-dev.11 只重新构建 Identity：设备在库实际使用的存储中记录自己的构建，存储布局切换后也会重新记录。
 
+### 已发布开发构建的来源
+
+下方已有的 dev.6–dev.10 条目对应这些来自 `orbit-collab` 的已发布预发布版本，不是合入 `main` 的正式版本发布 PR。这些构建保留包版本号 0.0.9，另用构建标识区分；0.1.0 尚未正式发布。上一个正式版仍是 [0.0.9（PR #91）](https://github.com/Orbit-Labs-AI/Orbit-Tools/pull/91)。此处日期采用标签的 +08:00 日历日期，而非 UTC 发布日期。各链接的发布说明均包含验证记录；这些构建都没有发布 PR。
+
+- [0.1.0-dev.10 — 2026-11-16](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.10)，标签提交 `f8817c8f44cd217faf7929188fe0c981d46678b0`。
+- [0.1.0-dev.9 — 2026-11-15](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.9)，标签提交 `ba5a2b305a7301c7330bda8936647185f4369a97`。
+- [0.1.0-dev.8 — 2026-11-14](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.8)，标签提交 `34591a5b04deae5f3efdc1686e6678d5f7a1a8e1`。
+- [0.1.0-dev.7 — 2026-11-14](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.7)，标签提交 `de4b279e924bb4e084e61903cf16ccf938dedd04`。
+- [0.1.0-dev.6 — 2026-11-11](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.6)，标签提交 `7f999be5cc8cf3a64783e6848a74156ba2ca2475`。
+
 ### 开发版 0.1.0-dev.11
 
 套件构建 `0.0.9+2026.11.22-dev.11`（只重新构建一个插件：Identity 0.0.9\*；Board、Decisions、Comments、Notify、Sync、Orbit Split View、Orbit Projects、Diagrams 和 Orbit Cards 与 0.1.0-dev.10 逐字节相同）。
