@@ -1,0 +1,99 @@
+{
+  "startup": {
+    "bytes": {
+      "main": 556021,
+      "styles": 4501
+    },
+    "evaluation": {
+      "ratio": 1.31,
+      "nodeMajor": 26,
+      "arch": "arm64"
+    },
+    "onload": {
+      "awaitedIoRounds": 7,
+      "timerWaits": 0,
+      "processes": 0,
+      "networkRequests": 0,
+      "synchronousFileCalls": 0,
+      "fileWrites": 0,
+      "mermaidLoads": 0,
+      "modulesEvaluated": 27
+    },
+    "bootModules": [
+      "orbit-core/collab/properties.js",
+      "orbit-core/collab/ui-kit.js",
+      "orbit-core/collab/vault-paths.js",
+      "orbit-core/runtime/diagnostics.js",
+      "orbit-core/runtime/i18n.js",
+      "orbit-core/runtime/schedule.js",
+      "orbit-core/ui/kit-styles.js",
+      "orbit-core/ui/state.js",
+      "orbit-core/ui/ui-kit.js",
+      "orbit-core/ui/windowed-list.js",
+      "orbit-projects/src/auth.js",
+      "orbit-projects/src/bindings.js",
+      "orbit-projects/src/catalog.js",
+      "orbit-projects/src/detail-view.js",
+      "orbit-projects/src/github.js",
+      "orbit-projects/src/plugin.js",
+      "orbit-projects/src/publish.js",
+      "orbit-projects/src/safe-html.js",
+      "orbit-projects/src/settings.js",
+      "orbit-projects/src/workspace-view.js"
+    ]
+  },
+  "resources": {
+    "loaded": {
+      "intervals": 1
+    },
+    "layoutReady": {
+      "intervals": 1
+    },
+    "afterUnload": {
+      "intervals": 0,
+      "timeouts": 0,
+      "animationFrames": 0,
+      "idleCallbacks": 0,
+      "windowListeners": 0,
+      "documentListeners": 0,
+      "elementListeners": 0,
+      "mediaQueryListeners": 0,
+      "appEventListeners": 0,
+      "observers": 0,
+      "fileWatchers": 0,
+      "documentNodesAdded": 0
+    }
+  },
+  "targets": {
+    "startup": {
+      "bytes": {
+        "styles": 4501
+      },
+      "onload": {
+        "awaitedIoRounds": 2,
+        "timerWaits": 0,
+        "processes": 0,
+        "networkRequests": 0,
+        "synchronousFileCalls": 0,
+        "fileWrites": 0,
+        "mermaidLoads": 0
+      }
+    },
+    "resources": {
+      "afterUnload": {
+        "intervals": 0,
+        "timeouts": 0,
+        "animationFrames": 0,
+        "idleCallbacks": 0,
+        "windowListeners": 0,
+        "documentListeners": 0,
+        "elementListeners": 0,
+        "mediaQueryListeners": 0,
+        "appEventListeners": 0,
+        "observers": 0,
+        "fileWatchers": 0,
+        "documentNodesAdded": 0
+      }
+    }
+  }
+}

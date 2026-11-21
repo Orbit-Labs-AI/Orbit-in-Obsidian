@@ -1,0 +1,87 @@
+{
+  "agent-folder-literal": {
+    "orbit-collab-core/identity-extension.js": [
+      "Agent/templates"
+    ]
+  },
+  "busy-markup": {
+    "orbit-collab-core/discussion.js": [
+      "aria-busy",
+      "aria-busy"
+    ]
+  },
+  "frame-timing": {
+    "orbit-collab-core/comment-selection.js": [
+      "requestAnimationFrame",
+      "requestAnimationFrame",
+      "requestAnimationFrame"
+    ]
+  },
+  "hand-made-button": {
+    "orbit-collab-core/comment-panel.js": [
+      "createElement(\"button\")"
+    ],
+    "orbit-collab-core/comment-selection.js": [
+      "createElement(\"button\")",
+      "createElement(\"button\")"
+    ],
+    "orbit-collab-core/discussion.js": [
+      "node(…, \"button\")",
+      "node(…, \"button\")",
+      "node(…, \"button\")",
+      "node(…, \"button\")",
+      "node(…, \"button\")",
+      "node(…, \"button\")",
+      "node(…, \"button\")",
+      "node(…, \"button\")",
+      "node(…, \"button\")",
+      "node(…, \"button\")",
+      "node(…, \"button\")",
+      "node(…, \"button\")"
+    ],
+    "orbit-collab-core/identity-extension.js": [
+      "createElement(\"button\")",
+      "createElement(\"button\")",
+      "role=\"button\"",
+      "role=\"button\""
+    ],
+    "orbit-collab-core/reminders.js": [
+      "role=\"button\""
+    ]
+  },
+  "kit-control-class": {
+    "orbit-collab-core/comment-panel.js": [
+      "orbit-ui-btn",
+      "orbit-ui-btn-label"
+    ],
+    "orbit-collab-core/comment-selection.js": [
+      "orbit-ui-btn",
+      "orbit-ui-btn",
+      "orbit-ui-btn-label",
+      "orbit-ui-btn-label"
+    ],
+    "orbit-collab-core/delete-button.js": [
+      "orbit-ui-btn-label"
+    ],
+    "orbit-collab-core/discussion.js": [
+      "orbit-ui-btn",
+      "orbit-ui-btn",
+      "orbit-ui-btn",
+      "orbit-ui-btn",
+      "orbit-ui-btn",
+      "orbit-ui-btn",
+      "orbit-ui-btn",
+      "orbit-ui-btn",
+      "orbit-ui-btn",
+      "orbit-ui-btn",
+      "orbit-ui-btn",
+      "orbit-ui-btn-label",
+      "orbit-ui-btn-label",
+      "orbit-ui-chip",
+      "orbit-ui-icon-btn"
+    ],
+    "orbit-collab-core/reminders.js": [
+      "orbit-ui-toolbar"
+    ]
+  }
+}

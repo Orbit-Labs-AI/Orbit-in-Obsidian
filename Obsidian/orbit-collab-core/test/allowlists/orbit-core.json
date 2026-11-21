@@ -1,0 +1,140 @@
+{
+  "agent-folder-literal": {
+    "orbit-core/collab/access.js": [
+      "agent/collaboration"
+    ],
+    "orbit-core/collab/markdown.js": [
+      "Agent/attachments",
+      "Agent/templates"
+    ]
+  },
+  "busy-markup": {
+    "orbit-core/collab/changes.js": [
+      "aria-busy",
+      "aria-busy",
+      "is-loading",
+      "is-loading",
+      "spinner("
+    ],
+    "orbit-core/collab/comment-render.js": [
+      "aria-busy",
+      "aria-busy"
+    ],
+    "orbit-core/collab/people.js": [
+      "aria-busy",
+      "aria-busy",
+      "aria-busy"
+    ],
+    "orbit-core/collab/trajectory.js": [
+      "aria-busy",
+      "aria-busy"
+    ],
+    "orbit-core/stats/stats-view.js": [
+      "spinner("
+    ]
+  },
+  "frame-timing": {
+    "orbit-core/collab/reveal.js": [
+      "requestAnimationFrame",
+      "requestAnimationFrame",
+      "requestAnimationFrame",
+      "requestAnimationFrame",
+      "requestAnimationFrame",
+      "requestAnimationFrame",
+      "requestAnimationFrame"
+    ],
+    "orbit-core/split-explorer/explorer-core.js": [
+      "requestAnimationFrame"
+    ],
+    "orbit-core/split-explorer/obsidian-hooks.js": [
+      "requestAnimationFrame",
+      "requestAnimationFrame"
+    ],
+    "orbit-core/ui/live-editor.js": [
+      "requestAnimationFrame"
+    ],
+    "orbit-core/ui/ui-widgets.js": [
+      "requestAnimationFrame"
+    ]
+  },
+  "hand-made-button": {
+    "orbit-core/collab/changes.js": [
+      "createElement(\"button\")"
+    ],
+    "orbit-core/collab/people.js": [
+      "createEl(\"button\")",
+      "createElement(\"button\")"
+    ],
+    "orbit-core/collab/trajectory.js": [
+      "el(…, \"button\")",
+      "el(…, \"button\")",
+      "role=\"button\""
+    ],
+    "orbit-core/split-explorer/explorer-core.js": [
+      "createElement(\"button\")",
+      "role=\"button\"",
+      "role=\"button\"",
+      "role=\"button\"",
+      "role=\"button\"",
+      "role=\"button\"",
+      "role=\"button\""
+    ]
+  },
+  "kit-control-class": {
+    "orbit-core/collab/changes.js": [
+      "orbit-ui-banner",
+      "orbit-ui-banner",
+      "orbit-ui-chip",
+      "orbit-ui-toolbar-title"
+    ],
+    "orbit-core/collab/people.js": [
+      "orbit-ui-banner",
+      "orbit-ui-chip"
+    ],
+    "orbit-core/collab/trajectory.js": [
+      "orbit-ui-banner",
+      "orbit-ui-banner",
+      "orbit-ui-banner",
+      "orbit-ui-chip",
+      "orbit-ui-chip",
+      "orbit-ui-chip",
+      "orbit-ui-chip",
+      "orbit-ui-chip",
+      "orbit-ui-chip",
+      "orbit-ui-chip"
+    ],
+    "orbit-core/stats/stats-view.js": [
+      "orbit-ui-pop-title"
+    ]
+  },
+  "layout-ready-call": {
+    "orbit-core/split-explorer/explorer-core.js": [
+      "SplitExplorerCorePlugin.onload: onLayoutReady("
+    ]
+  },
+  "onload-await-before-registration": {
+    "orbit-core/split-explorer/explorer-core.js": [
+      "SplitExplorerCorePlugin.onload: await this.findStore",
+      "SplitExplorerCorePlugin.onload: await this.hasHistory",
+      "SplitExplorerCorePlugin.onload: await this.loadData",
+      "SplitExplorerCorePlugin.onload: await this.readVaultRules"
+    ]
+  },
+  "store-path-literal": {
+    "orbit-core/collab/access.js": [
+      "agent/collaboration",
+      "collaboration"
+    ],
+    "orbit-core/collab/activity.js": [
+      "Collaboration/x"
+    ],
+    "orbit-core/collab/markdown.js": [
+      "Collaboration",
+      "collaboration"
+    ],
+    "orbit-core/node/git-history.js": [
+      "Collaboration/**",
+      "collaboration/**"
+    ]
+  }
+}

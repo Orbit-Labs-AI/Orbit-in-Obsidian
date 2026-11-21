@@ -1,0 +1,103 @@
+{
+  "busy-markup": {
+    "orbit-decisions/src/card.js": [
+      "is-loading"
+    ],
+    "orbit-decisions/src/dialog/edit.js": [
+      "aria-busy",
+      "aria-busy"
+    ],
+    "orbit-decisions/src/modals.js": [
+      "aria-busy",
+      "aria-busy",
+      "aria-busy",
+      "is-loading"
+    ],
+    "orbit-decisions/src/quick.js": [
+      "aria-busy",
+      "aria-busy"
+    ],
+    "orbit-decisions/styles.css": [
+      "is-loading"
+    ]
+  },
+  "hand-made-button": {
+    "orbit-decisions/src/modals.js": [
+      "role=\"button\""
+    ],
+    "orbit-decisions/src/ui.js": [
+      "element(…, \"button\")"
+    ]
+  },
+  "installer-safety": {
+    "orbit-decisions/install.sh": [
+      "refuses a symlinked vault"
+    ]
+  },
+  "kit-class-scope": {
+    "orbit-decisions/styles.css": [
+      ".orbit-trajectory-diamond[data-choice=\"ballot\"]",
+      ".orbit-trajectory-square[data-step=\"archived\"]",
+      ".orbit-trajectory-square[data-step=\"closed\"][data-result]",
+      ".orbit-trajectory-square[data-step=\"opened\"]"
+    ]
+  },
+  "kit-control-class": {
+    "orbit-decisions/src/dialog/owner.js": [
+      "orbit-ui-segmented"
+    ],
+    "orbit-decisions/src/dialog/shell.js": [
+      "orbit-ui-banner",
+      "orbit-ui-banner",
+      "orbit-ui-banner"
+    ],
+    "orbit-decisions/src/modals.js": [
+      "orbit-ui-banner",
+      "orbit-ui-banner"
+    ],
+    "orbit-decisions/src/ui.js": [
+      "orbit-ui-btn-label",
+      "orbit-ui-chip"
+    ]
+  },
+  "kit-override-specificity": {
+    "orbit-decisions/styles.css": [
+      ".orbit-decisions-context > .orbit-decisions-section-header > .orbit-ui-btn { margin-inline-start }",
+      ".orbit-decisions-deadline-row > .orbit-ui-date-field { padding-inline }",
+      ".orbit-decisions-hero-line > .orbit-ui-btn { margin-inline-start }",
+      ".orbit-decisions-link-title > .orbit-ui-btn { max-width }",
+      ".orbit-trajectory-diamond[data-choice=\"ballot\"] { fill }",
+      ".orbit-trajectory-square[data-step=\"archived\"] { stroke }",
+      ".orbit-trajectory-square[data-step=\"archived\"] { stroke-dasharray }",
+      ".orbit-trajectory-square[data-step=\"closed\"][data-result] { fill }",
+      ".orbit-trajectory-square[data-step=\"opened\"] { fill }",
+      "body .orbit-decisions-delete > button.orbit-ui-btn.is-armed { max-width }",
+      "body .orbit-decisions-delete > button.orbit-ui-btn.is-armed { padding-block }",
+      "body .orbit-decisions-tie-options button.orbit-ui-btn { height }",
+      "body .orbit-decisions-tie-options button.orbit-ui-btn { padding-block }",
+      "body button.orbit-ui-btn.orbit-decisions-older { justify-content }",
+      "body button.orbit-ui-btn.orbit-decisions-older { margin }",
+      "body button.orbit-ui-btn.orbit-decisions-older { width }"
+    ]
+  },
+  "private-control-style": {
+    "orbit-decisions/styles.css": [
+      ".orbit-decisions-link-row",
+      ".orbit-decisions-link-row:hover",
+      ".orbit-decisions-modal button.orbit-decisions-option",
+      ".orbit-decisions-modal button.orbit-decisions-option.is-outcome",
+      ".orbit-decisions-modal button.orbit-decisions-option.is-selected",
+      ".orbit-decisions-modal button.orbit-decisions-option:hover:not(:disabled)",
+      ".orbit-decisions-option-row",
+      ".orbit-decisions-option-row:focus-within",
+      ".orbit-decisions-option-row[data-drop=\"after\"]",
+      ".orbit-decisions-option-row[data-drop=\"before\"]",
+      ".orbit-decisions-row",
+      ".orbit-decisions-row-title",
+      ".orbit-decisions-row:focus-visible",
+      ".orbit-decisions-row:hover",
+      ".orbit-decisions-vote-row",
+      "body .orbit-decisions-repair-choices > button"
+    ]
+  }
+}

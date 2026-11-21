@@ -1,0 +1,118 @@
+{
+  "busy-markup": {
+    "orbit-identity/src/access.js": [
+      "aria-busy",
+      "aria-busy",
+      "is-loading",
+      "is-loading"
+    ],
+    "orbit-identity/src/dialogs.js": [
+      "aria-busy",
+      "aria-busy",
+      "aria-busy",
+      "aria-busy",
+      "is-loading",
+      "is-loading",
+      "is-loading",
+      "is-loading"
+    ],
+    "orbit-identity/src/plugin.js": [
+      "aria-busy",
+      "aria-busy",
+      "is-loading"
+    ],
+    "orbit-identity/src/settings-tab.js": [
+      "aria-busy",
+      "aria-busy",
+      "is-loading",
+      "is-loading"
+    ]
+  },
+  "hand-made-button": {
+    "orbit-identity/src/dialogs.js": [
+      "createEl(\"button\")",
+      "createEl(\"button\")",
+      "createEl(\"button\")"
+    ],
+    "orbit-identity/src/plugin.js": [
+      "role=\"button\"",
+      "role=\"button\""
+    ],
+    "orbit-identity/src/ui.js": [
+      "createEl(\"button\")",
+      "createEl(\"button\")"
+    ]
+  },
+  "installer-safety": {
+    "orbit-identity/install.sh": [
+      "refuses a symlinked vault"
+    ]
+  },
+  "kit-control-class": {
+    "orbit-identity/src/access.js": [
+      "orbit-ui-banner"
+    ],
+    "orbit-identity/src/dialogs.js": [
+      "orbit-ui-banner",
+      "orbit-ui-banner",
+      "orbit-ui-icon-btn",
+      "orbit-ui-segmented"
+    ],
+    "orbit-identity/src/maintenance.js": [
+      "orbit-ui-banner"
+    ],
+    "orbit-identity/src/ui.js": [
+      "orbit-ui-banner",
+      "orbit-ui-btn",
+      "orbit-ui-btn-label",
+      "orbit-ui-chip",
+      "orbit-ui-icon-btn"
+    ]
+  },
+  "kit-override-specificity": {
+    "orbit-identity/styles.css": [
+      ".modal.orbit-ui-modal.orbit-member-picker { --orbit-ui-modal-width }",
+      ".modal.orbit-ui-modal.orbit-member-picker { margin-top }",
+      ".orbit-person.orbit-identity-placeholder { background }",
+      ".orbit-person.orbit-identity-placeholder { border }",
+      ".orbit-person.orbit-identity-placeholder { color }",
+      ".orbit-person.orbit-member-none { background }",
+      ".orbit-person.orbit-member-none { border }",
+      ".orbit-person.orbit-member-none { color }"
+    ]
+  },
+  "layout-ready-call": {
+    "orbit-identity/src/plugin.js": [
+      "OrbitIdentityPlugin.onload: onLayoutReady("
+    ]
+  },
+  "onload-await-before-registration": {
+    "orbit-identity/src/plugin.js": [
+      "OrbitIdentityPlugin.onload: await this.loadData"
+    ]
+  },
+  "private-control-style": {
+    "orbit-identity/styles.css": [
+      ".orbit-identity-priority > button::before",
+      ".orbit-identity-priority > button[data-priority=\"high\"]::before",
+      ".orbit-identity-priority > button[data-priority=\"low\"]::before",
+      ".orbit-identity-priority > button[data-priority=\"medium\"]::before",
+      ".orbit-identity-priority > button[data-priority=\"urgent\"]::before",
+      ".orbit-identity-readiness-row",
+      ".orbit-member-picker:has(.orbit-member-search:focus) .orbit-member-row[data-active=\"true\"]",
+      ".orbit-member-row",
+      ".orbit-member-row-login",
+      ".orbit-member-row-name",
+      ".orbit-member-row:has(.orbit-member-control:focus-visible)",
+      ".orbit-member-row:has(.orbit-member-control:focus-visible)",
+      ".orbit-member-row:has(input:checked)",
+      ".orbit-member-row:hover",
+      "body button.orbit-identity-member",
+      "body button.orbit-identity-member:focus-visible",
+      "body button.orbit-identity-member:hover",
+      "body button.orbit-member-row",
+      "body button.orbit-member-row:focus-visible",
+      "body button.orbit-member-row:hover"
+    ]
+  }
+}

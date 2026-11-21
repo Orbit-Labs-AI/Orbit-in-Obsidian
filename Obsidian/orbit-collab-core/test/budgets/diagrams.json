@@ -1,0 +1,97 @@
+{
+  "startup": {
+    "bytes": {
+      "main": 139450,
+      "styles": 26524
+    },
+    "evaluation": {
+      "ratio": 0.81,
+      "nodeMajor": 26,
+      "arch": "arm64"
+    },
+    "onload": {
+      "awaitedIoRounds": 3,
+      "timerWaits": 0,
+      "processes": 0,
+      "networkRequests": 0,
+      "synchronousFileCalls": 0,
+      "fileWrites": 0,
+      "mermaidLoads": 1,
+      "modulesEvaluated": 18
+    },
+    "bootModules": [
+      "diagrams/src/check.js",
+      "diagrams/src/color.js",
+      "diagrams/src/constants.js",
+      "diagrams/src/dom-helpers.js",
+      "diagrams/src/folder-map.js",
+      "diagrams/src/full-view.js",
+      "diagrams/src/heatmap.js",
+      "diagrams/src/ids.js",
+      "diagrams/src/mermaid-config.js",
+      "diagrams/src/palette.js",
+      "diagrams/src/pele.js",
+      "diagrams/src/plugin.js",
+      "diagrams/src/settings-tab.js",
+      "diagrams/src/settings.js",
+      "diagrams/src/strings.js",
+      "diagrams/src/width.js",
+      "orbit-core/collab/vault-paths.js",
+      "orbit-core/markdown/fences.js"
+    ]
+  },
+  "resources": {
+    "loaded": {
+      "intervals": 0
+    },
+    "layoutReady": {
+      "intervals": 0
+    },
+    "afterUnload": {
+      "intervals": 0,
+      "timeouts": 0,
+      "animationFrames": 0,
+      "idleCallbacks": 0,
+      "windowListeners": 0,
+      "documentListeners": 0,
+      "elementListeners": 0,
+      "mediaQueryListeners": 0,
+      "appEventListeners": 0,
+      "observers": 0,
+      "fileWatchers": 0,
+      "documentNodesAdded": 0
+    }
+  },
+  "targets": {
+    "startup": {
+      "bytes": {
+        "styles": 26524
+      },
+      "onload": {
+        "awaitedIoRounds": 2,
+        "timerWaits": 0,
+        "processes": 0,
+        "networkRequests": 0,
+        "synchronousFileCalls": 0,
+        "fileWrites": 0,
+        "mermaidLoads": 0
+      }
+    },
+    "resources": {
+      "afterUnload": {
+        "intervals": 0,
+        "timeouts": 0,
+        "animationFrames": 0,
+        "idleCallbacks": 0,
+        "windowListeners": 0,
+        "documentListeners": 0,
+        "elementListeners": 0,
+        "mediaQueryListeners": 0,
+        "appEventListeners": 0,
+        "observers": 0,
+        "fileWatchers": 0,
+        "documentNodesAdded": 0
+      }
+    }
+  }
+}

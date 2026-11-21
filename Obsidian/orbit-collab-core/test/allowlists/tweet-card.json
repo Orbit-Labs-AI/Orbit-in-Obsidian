@@ -1,0 +1,71 @@
+{
+  "agent-folder-literal": {
+    "tweet-card/src/menu.js": [
+      "Tools/obsidian/access.json",
+      "Tools/obsidian/sync.json",
+      "tools/obsidian/access.json",
+      "tools/obsidian/sync.json"
+    ],
+    "tweet-card/src/plugin.js": [
+      "Tools/obsidian/access.json",
+      "Tools/obsidian/sync.json",
+      "tools/obsidian/access.json",
+      "tools/obsidian/sync.json"
+    ]
+  },
+  "busy-markup": {
+    "tweet-card/src/providers/x.js": [
+      "aria-busy"
+    ],
+    "tweet-card/src/render.js": [
+      "aria-busy"
+    ]
+  },
+  "frame-timing": {
+    "tweet-card/src/controls.js": [
+      "requestAnimationFrame"
+    ],
+    "tweet-card/src/plugin.js": [
+      "requestIdleCallback",
+      "requestIdleCallback"
+    ]
+  },
+  "hand-made-button": {
+    "tweet-card/src/controls.js": [
+      "createEl(\"button\")"
+    ],
+    "tweet-card/src/providers/x.js": [
+      "createEl(\"button\")",
+      "createEl(\"button\")",
+      "createEl(\"button\")"
+    ],
+    "tweet-card/src/render.js": [
+      "createEl(\"button\")"
+    ]
+  },
+  "onload-await-before-registration": {
+    "tweet-card/src/plugin.js": [
+      "TweetCardPlugin.onload: await this.loadData",
+      "TweetCardPlugin.onload: await this.readCache"
+    ]
+  },
+  "private-control-style": {
+    "tweet-card/styles.css": [
+      ".tweet-card-host .tweet-card button",
+      ".tweet-card-host .tweet-card-menu",
+      ".tweet-card__media-row",
+      ".tweet-card__poll-row",
+      ".tweet-card__poll-row.is-winner"
+    ]
+  },
+  "store-path-literal": {
+    "tweet-card/src/menu.js": [
+      "Collaboration/team.json",
+      "collaboration/team.json"
+    ],
+    "tweet-card/src/plugin.js": [
+      "Collaboration/team.json",
+      "collaboration/team.json"
+    ]
+  }
+}

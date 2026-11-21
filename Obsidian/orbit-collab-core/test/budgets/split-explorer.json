@@ -1,0 +1,113 @@
+{
+  "startup": {
+    "bytes": {
+      "main": 776186,
+      "styles": 965
+    },
+    "evaluation": {
+      "ratio": 1.42,
+      "nodeMajor": 26,
+      "arch": "arm64"
+    },
+    "onload": {
+      "awaitedIoRounds": 7,
+      "timerWaits": 0,
+      "processes": 0,
+      "networkRequests": 0,
+      "synchronousFileCalls": 0,
+      "fileWrites": 0,
+      "mermaidLoads": 0,
+      "modulesEvaluated": 34
+    },
+    "bootModules": [
+      "orbit-core/collab/document-metadata.js",
+      "orbit-core/collab/mentions.js",
+      "orbit-core/collab/permissions.js",
+      "orbit-core/collab/properties.js",
+      "orbit-core/collab/review-state.js",
+      "orbit-core/collab/store-layout.js",
+      "orbit-core/collab/vault-paths.js",
+      "orbit-core/markdown/fences.js",
+      "orbit-core/runtime/capabilities.js",
+      "orbit-core/runtime/diagnostics.js",
+      "orbit-core/runtime/login.js",
+      "orbit-core/split-explorer/classifier.js",
+      "orbit-core/split-explorer/constants.js",
+      "orbit-core/split-explorer/disk-move.js",
+      "orbit-core/split-explorer/explorer-core.js",
+      "orbit-core/split-explorer/hidden.js",
+      "orbit-core/split-explorer/history.js",
+      "orbit-core/split-explorer/modals.js",
+      "orbit-core/split-explorer/obsidian-hooks.js",
+      "orbit-core/split-explorer/rules.js",
+      "orbit-core/split-explorer/settings-core.js",
+      "orbit-core/split-explorer/settings-tab.js",
+      "orbit-core/split-explorer/strings-core.js",
+      "orbit-core/storage/store-layout.js",
+      "orbit-core/ui/kit-styles.js",
+      "split-explorer/src/collab/constants.js",
+      "split-explorer/src/collab/index.js",
+      "split-explorer/src/collab/policy.js",
+      "split-explorer/src/collab/properties.js",
+      "split-explorer/src/collab/reviews.js",
+      "split-explorer/src/collab/settings.js",
+      "split-explorer/src/collab/strings.js",
+      "split-explorer/src/collab/suite.js",
+      "split-explorer/src/plugin.js"
+    ]
+  },
+  "resources": {
+    "loaded": {
+      "intervals": 1
+    },
+    "layoutReady": {
+      "intervals": 1
+    },
+    "afterUnload": {
+      "intervals": 1,
+      "timeouts": 0,
+      "animationFrames": 0,
+      "idleCallbacks": 0,
+      "windowListeners": 0,
+      "documentListeners": 0,
+      "elementListeners": 0,
+      "mediaQueryListeners": 0,
+      "appEventListeners": 0,
+      "observers": 0,
+      "fileWatchers": 0,
+      "documentNodesAdded": 0
+    }
+  },
+  "targets": {
+    "startup": {
+      "bytes": {
+        "styles": 965
+      },
+      "onload": {
+        "awaitedIoRounds": 2,
+        "timerWaits": 0,
+        "processes": 0,
+        "networkRequests": 0,
+        "synchronousFileCalls": 0,
+        "fileWrites": 0,
+        "mermaidLoads": 0
+      }
+    },
+    "resources": {
+      "afterUnload": {
+        "intervals": 0,
+        "timeouts": 0,
+        "animationFrames": 0,
+        "idleCallbacks": 0,
+        "windowListeners": 0,
+        "documentListeners": 0,
+        "elementListeners": 0,
+        "mediaQueryListeners": 0,
+        "appEventListeners": 0,
+        "observers": 0,
+        "fileWatchers": 0,
+        "documentNodesAdded": 0
+      }
+    }
+  }
+}

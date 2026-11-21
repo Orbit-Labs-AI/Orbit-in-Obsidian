@@ -1,0 +1,112 @@
+{
+  "agent-folder-literal": {
+    "orbit-notify/src/view.js": [
+      "Agent/"
+    ]
+  },
+  "busy-markup": {
+    "orbit-notify/src/bulletin.js": [
+      "aria-busy",
+      "aria-busy",
+      "aria-busy",
+      "aria-busy",
+      "aria-busy",
+      "aria-busy",
+      "is-loading",
+      "is-loading",
+      "is-loading",
+      "is-loading",
+      "is-loading",
+      "spinner("
+    ],
+    "orbit-notify/src/view.js": [
+      "aria-busy",
+      "aria-busy",
+      "aria-busy",
+      "aria-busy",
+      "is-loading",
+      "is-loading",
+      "is-loading"
+    ]
+  },
+  "hand-made-button": {
+    "orbit-notify/src/plugin.js": [
+      "role=\"button\""
+    ],
+    "orbit-notify/src/releases.js": [
+      "createEl(\"button\")",
+      "createEl(\"button\")"
+    ],
+    "orbit-notify/src/view.js": [
+      "createElement(\"button\")",
+      "node(…, \"button\")",
+      "node(…, \"button\")",
+      "node(…, \"button\")",
+      "role=\"button\""
+    ]
+  },
+  "kit-control-class": {
+    "orbit-notify/src/bulletin.js": [
+      "orbit-ui-toolbar-title"
+    ],
+    "orbit-notify/src/view.js": [
+      "orbit-ui-banner",
+      "orbit-ui-chip",
+      "orbit-ui-chip",
+      "orbit-ui-chip",
+      "orbit-ui-chip",
+      "orbit-ui-chip",
+      "orbit-ui-chip",
+      "orbit-ui-chip"
+    ]
+  },
+  "kit-override-specificity": {
+    "orbit-notify/styles.css": [
+      ".orbit-notify-bulletin-head .orbit-ui-toolbar-title { flex-shrink }",
+      ".orbit-notify-stats-bars .orbit-ui-segbar { height }",
+      ".orbit-notify-stats-figure-line > .orbit-ui-delta { padding-inline }",
+      ".orbit-notify-stats-gallery .orbit-ui-pop-control { display }",
+      ".orbit-notify-stats-rank .orbit-ui-segbar { height }",
+      "body .orbit-notify-todo-actions button.orbit-ui-btn.is-current { border-color }",
+      "body .orbit-notify-todo-actions button.orbit-ui-btn.is-current { color }",
+      "body .orbit-notify-todo-actions button.orbit-ui-btn.mod-quiet { padding-inline }",
+      "body .orbit-notify-todo-actions button.orbit-ui-btn[data-action^=\"vote:\"] { max-width }",
+      "body button.orbit-ui-btn.orbit-notify-feed-more { margin }"
+    ]
+  },
+  "layout-ready-call": {
+    "orbit-notify/src/plugin.js": [
+      "OrbitNotifyPlugin.onload: onLayoutReady("
+    ]
+  },
+  "onload-await-before-registration": {
+    "orbit-notify/src/plugin.js": [
+      "OrbitNotifyPlugin.onload: await followLayout",
+      "OrbitNotifyPlugin.onload: await this.loadData"
+    ]
+  },
+  "private-control-style": {
+    "orbit-notify/styles.css": [
+      ".orbit-notify-row",
+      ".orbit-notify-row-error",
+      ".orbit-notify-row.is-leaving",
+      ".orbit-notify-row:focus-visible",
+      ".orbit-notify-row:hover",
+      "body button.orbit-notify-topic",
+      "body button.orbit-notify-topic:focus-visible"
+    ]
+  },
+  "store-path-literal": {
+    "orbit-notify/src/stats-data.js": [
+      "Collaboration"
+    ]
+  },
+  "view-onopen-await": {
+    "orbit-notify/src/bulletin.js": [
+      "BulletinView.onOpen: await this.read"
+    ],
+    "orbit-notify/src/view.js": [
+      "ReminderView.onOpen: await this.render"
+    ]
+  }
+}

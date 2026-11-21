@@ -1,0 +1,102 @@
+{
+  "busy-markup": {
+    "orbit-comments/src/margin.js": [
+      "aria-busy",
+      "aria-busy",
+      "aria-busy",
+      "is-loading",
+      "is-loading",
+      "is-loading"
+    ],
+    "orbit-comments/src/popover.js": [
+      "aria-busy",
+      "aria-busy",
+      "is-loading",
+      "is-loading"
+    ]
+  },
+  "frame-timing": {
+    "orbit-comments/src/margin.js": [
+      "requestAnimationFrame",
+      "requestAnimationFrame",
+      "requestAnimationFrame",
+      "requestAnimationFrame",
+      "requestAnimationFrame",
+      "requestAnimationFrame",
+      "requestAnimationFrame",
+      "requestAnimationFrame",
+      "requestAnimationFrame"
+    ],
+    "orbit-comments/src/reading-selection.js": [
+      "requestAnimationFrame",
+      "requestAnimationFrame"
+    ]
+  },
+  "hand-made-button": {
+    "orbit-comments/src/margin.js": [
+      "node(…, \"button\")",
+      "node(…, \"button\")",
+      "role=\"button\""
+    ]
+  },
+  "kit-control-class": {
+    "orbit-comments/src/margin.js": [
+      "orbit-ui-btn-label",
+      "orbit-ui-chip",
+      "orbit-ui-chip",
+      "orbit-ui-chip"
+    ]
+  },
+  "kit-override-specificity": {
+    "orbit-comments/styles.css": [
+      ".orbit-comments-note-foot .orbit-ui-chip { font-size }",
+      ".orbit-comments-note-foot .orbit-ui-chip { height }",
+      ".orbit-comments-note-foot .orbit-ui-chip { padding }",
+      "body .orbit-discussion button.orbit-ui-btn.orbit-discussion-start { border }",
+      "body .orbit-discussion button.orbit-ui-btn.orbit-discussion-start { margin }",
+      "body .orbit-discussion button.orbit-ui-btn.orbit-discussion-start { padding }",
+      "body button.orbit-ui-btn.orbit-comment-selection { box-shadow }",
+      "body button.orbit-ui-btn.orbit-comment-selection { max-width }",
+      "body button.orbit-ui-btn.orbit-comments-bubble { box-shadow }",
+      "body button.orbit-ui-btn.orbit-comments-bubble { max-width }",
+      "body button.orbit-ui-btn.orbit-discussion-replies { margin-inline-start }",
+      "body button.orbit-ui-icon-btn.orbit-comments-passage { background-color }",
+      "body button.orbit-ui-icon-btn.orbit-comments-passage { opacity }",
+      "body button.orbit-ui-icon-btn.orbit-comments-passage { position }",
+      "body button.orbit-ui-icon-btn.orbit-comments-passage { transition }",
+      "body button.orbit-ui-icon-btn.orbit-comments-passage { z-index }"
+    ]
+  },
+  "layout-ready-call": {
+    "orbit-comments/src/plugin.js": [
+      "OrbitCommentsPlugin.onload: onLayoutReady("
+    ]
+  },
+  "onload-await-before-registration": {
+    "orbit-comments/src/plugin.js": [
+      "OrbitCommentsPlugin.onload: await followLayout",
+      "OrbitCommentsPlugin.onload: await this.loadData"
+    ]
+  },
+  "private-control-style": {
+    "orbit-comments/styles.css": [
+      ".orbit-comments-margin :is(input, button.orbit-comments-margin-chip, button.orbit-comments-margin-changes):focus-visible",
+      ".orbit-comments-popover-quote",
+      ".orbit-comments-popover-quote.is-document",
+      ".orbit-comments-popover-range",
+      ".orbit-comments-popover-title",
+      ".orbit-discussion-toggle",
+      ".orbit-discussion-toggle.has-draft::after",
+      "body .orbit-comments-margin button.orbit-comments-margin-changes",
+      "body .orbit-comments-margin button.orbit-comments-margin-chip",
+      "body button.orbit-discussion-fold:not(.is-link)",
+      "body button.orbit-discussion-fold:not(.is-link):focus-visible",
+      "body button.orbit-discussion-fold:not(.is-link):hover"
+    ]
+  },
+  "view-writes-data-json": {
+    "orbit-comments/src/margin.js": [
+      "plugin.updateSettings("
+    ]
+  }
+}

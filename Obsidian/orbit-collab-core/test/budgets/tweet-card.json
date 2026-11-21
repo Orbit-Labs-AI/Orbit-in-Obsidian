@@ -1,0 +1,96 @@
+{
+  "startup": {
+    "bytes": {
+      "main": 150585,
+      "styles": 23140
+    },
+    "evaluation": {
+      "ratio": 1.21,
+      "nodeMajor": 26,
+      "arch": "arm64"
+    },
+    "onload": {
+      "awaitedIoRounds": 3,
+      "timerWaits": 0,
+      "processes": 0,
+      "networkRequests": 0,
+      "synchronousFileCalls": 0,
+      "fileWrites": 0,
+      "mermaidLoads": 0,
+      "modulesEvaluated": 17
+    },
+    "bootModules": [
+      "tweet-card/src/controls.js",
+      "tweet-card/src/fetch.js",
+      "tweet-card/src/links.js",
+      "tweet-card/src/live-preview.js",
+      "tweet-card/src/menu.js",
+      "tweet-card/src/paste.js",
+      "tweet-card/src/plugin.js",
+      "tweet-card/src/policy.js",
+      "tweet-card/src/providers/github.js",
+      "tweet-card/src/providers/web.js",
+      "tweet-card/src/providers/x.js",
+      "tweet-card/src/reading-view.js",
+      "tweet-card/src/registry.js",
+      "tweet-card/src/render.js",
+      "tweet-card/src/settings.js",
+      "tweet-card/src/store.js",
+      "tweet-card/src/strings.js"
+    ]
+  },
+  "resources": {
+    "loaded": {
+      "intervals": 0
+    },
+    "layoutReady": {
+      "intervals": 0
+    },
+    "afterUnload": {
+      "intervals": 0,
+      "timeouts": 0,
+      "animationFrames": 0,
+      "idleCallbacks": 0,
+      "windowListeners": 0,
+      "documentListeners": 0,
+      "elementListeners": 0,
+      "mediaQueryListeners": 0,
+      "appEventListeners": 0,
+      "observers": 0,
+      "fileWatchers": 0,
+      "documentNodesAdded": 0
+    }
+  },
+  "targets": {
+    "startup": {
+      "bytes": {
+        "styles": 23140
+      },
+      "onload": {
+        "awaitedIoRounds": 2,
+        "timerWaits": 0,
+        "processes": 0,
+        "networkRequests": 0,
+        "synchronousFileCalls": 0,
+        "fileWrites": 0,
+        "mermaidLoads": 0
+      }
+    },
+    "resources": {
+      "afterUnload": {
+        "intervals": 0,
+        "timeouts": 0,
+        "animationFrames": 0,
+        "idleCallbacks": 0,
+        "windowListeners": 0,
+        "documentListeners": 0,
+        "elementListeners": 0,
+        "mediaQueryListeners": 0,
+        "appEventListeners": 0,
+        "observers": 0,
+        "fileWatchers": 0,
+        "documentNodesAdded": 0
+      }
+    }
+  }
+}

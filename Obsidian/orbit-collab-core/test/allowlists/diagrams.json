@@ -1,0 +1,57 @@
+{
+  "frame-timing": {
+    "diagrams/src/folder-map.js": [
+      "requestAnimationFrame",
+      "requestAnimationFrame"
+    ],
+    "diagrams/src/full-view.js": [
+      "requestAnimationFrame"
+    ],
+    "diagrams/src/plugin.js": [
+      "requestAnimationFrame",
+      "requestAnimationFrame"
+    ]
+  },
+  "hand-made-button": {
+    "diagrams/src/full-view.js": [
+      "createEl(\"button\")"
+    ],
+    "diagrams/src/plugin.js": [
+      "createEl(\"button\")"
+    ]
+  },
+  "layout-ready-call": {
+    "diagrams/src/plugin.js": [
+      "DiagramsPlugin.onload: onLayoutReady(",
+      "DiagramsPlugin.setUpFolderMaps: onLayoutReady("
+    ]
+  },
+  "onload-await-before-registration": {
+    "diagrams/src/plugin.js": [
+      "DiagramsPlugin.onload: await loadMermaid",
+      "DiagramsPlugin.onload: await this.loadData"
+    ]
+  },
+  "onload-await-mermaid": {
+    "diagrams/src/plugin.js": [
+      "DiagramsPlugin.onload: await loadMermaid"
+    ]
+  },
+  "private-control-style": {
+    "diagrams/styles.css": [
+      "body :is(button.orbit-diagrams-icon-btn, button.orbit-diagrams-btn):disabled",
+      "body :is(button.orbit-diagrams-icon-btn, button.orbit-diagrams-btn):focus-visible",
+      "body button.orbit-diagrams-btn",
+      "body button.orbit-diagrams-btn:active:not(:disabled)",
+      "body button.orbit-diagrams-btn:hover:not(:disabled)",
+      "body button.orbit-diagrams-icon-btn",
+      "body button.orbit-diagrams-icon-btn.mod-small",
+      "body button.orbit-diagrams-icon-btn:active:not(:disabled)",
+      "body button.orbit-diagrams-icon-btn:hover:not(:disabled)",
+      "body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > button",
+      "body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > button:focus-visible",
+      "body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > button:not([disabled]):active",
+      "body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > button:not([disabled]):hover"
+    ]
+  }
+}

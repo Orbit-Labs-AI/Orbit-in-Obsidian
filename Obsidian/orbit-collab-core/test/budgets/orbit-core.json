@@ -1,0 +1,60 @@
+{
+  "render": {
+    "kit": {
+      "segmented": {
+        "layoutReads": 1
+      },
+      "toolbar": {
+        "layoutReads": 0
+      },
+      "dataTable": {
+        "layoutReads": 0
+      },
+      "sparkline": {
+        "layoutReads": 0
+      },
+      "lineChart": {
+        "layoutReads": 2
+      },
+      "columnChart": {
+        "layoutReads": 0
+      },
+      "calendarHeatmap": {
+        "layoutReads": 2
+      },
+      "punchCard": {
+        "layoutReads": 2
+      }
+    }
+  },
+  "targets": {
+    "render": {
+      "kit": {
+        "segmented": {
+          "layoutReads": 0
+        },
+        "toolbar": {
+          "layoutReads": 0
+        },
+        "dataTable": {
+          "layoutReads": 0
+        },
+        "sparkline": {
+          "layoutReads": 0
+        },
+        "lineChart": {
+          "layoutReads": 0
+        },
+        "columnChart": {
+          "layoutReads": 0
+        },
+        "calendarHeatmap": {
+          "layoutReads": 0
+        },
+        "punchCard": {
+          "layoutReads": 0
+        }
+      }
+    }
+  }
+}
