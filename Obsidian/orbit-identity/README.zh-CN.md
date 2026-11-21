@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文 · [产品指南](../../docs/human/zh-CN/orbit-collab/identity-and-sync.md) · [智能体规范（英文）](../../docs/agent/orbit-collab/README.md)
 
-为桌面版 Obsidian 中的 Orbit 协作提供本地 GitHub 署名、共享成员名册，以及协作日志／Markdown 服务。**0.0.9，随 Orbit 协作套件 0.0.9 发布（并在面向 0.1.0 的 0.1.0-dev.10 开发构建中持续更新）。请将所有已安装的 Orbit 插件同时更新。** 这是署名约定，不是身份认证或角色系统。
+为桌面版 Obsidian 中的 Orbit 协作提供本地 GitHub 署名、共享成员名册，以及协作日志／Markdown 服务。**0.0.9，随 Orbit 协作套件 0.0.9 发布（并在面向 0.1.0 的 0.1.0-dev.11 开发构建中持续更新）。请将所有已安装的 Orbit 插件同时更新。** 这是署名约定，不是身份认证或角色系统。
 
 ## 功能
 

@@ -113,7 +113,7 @@ Comments 以正文旁页边的便签显示讨论，无需右键即可显示选�
 
 完整产品指南与技术契约请参阅 **[Orbit Tools 文档库](docs/README.md)**：[简体中文产品指南](docs/human/zh-CN/orbit-collab/index.md)、[English Product Guides](docs/human/en-US/orbit-collab/index.md) 与 [Agent 与工程规范（英文）](docs/agent/orbit-collab/README.md)。
 
-这些插件作为套件 **Orbit Collab** 一起发布，最新正式版本为 **0.0.9**（Identity、Board、Decisions 为 0.0.9；Comments、Notify、Sync 为 0.0.8；Orbit Split View 为 0.0.7；Diagrams 为 0.0.2；Orbit Cards 为 0.0.5；`orbit-collab` 分支 **0.1.0-dev.10** 开发构建中的第十个插件 Orbit Projects 为 0.0.1）。每次发布的套件版本和各插件版本记录在 [`suite.json`](Obsidian/orbit-collab-core/suite.json)；插件只在发布的文件有变化时升版本（[版本规则（英文）](docs/releases.md#orbit-collab-versions)）。本实现借鉴 Linear／Notion 的交互方式，不是完整功能替代。Git 身份不是认证，同步不是实时的，结论须由所有者明确记录。[共享设计、参考、构建、检查和信任边界](Obsidian/orbit-collab-core/README.zh-CN.md)说明了具体限制。无需下载依赖即可构建并检查：
+这些插件作为套件 **Orbit Collab** 一起发布，最新正式版本为 **0.0.9**（Identity、Board、Decisions 为 0.0.9；Comments、Notify、Sync 为 0.0.8；Orbit Split View 为 0.0.7；Diagrams 为 0.0.2；Orbit Cards 为 0.0.5；`orbit-collab` 分支 **0.1.0-dev.11** 开发构建中的第十个插件 Orbit Projects 为 0.0.1）。每次发布的套件版本和各插件版本记录在 [`suite.json`](Obsidian/orbit-collab-core/suite.json)；插件只在发布的文件有变化时升版本（[版本规则（英文）](docs/releases.md#orbit-collab-versions)）。本实现借鉴 Linear／Notion 的交互方式，不是完整功能替代。Git 身份不是认证，同步不是实时的，结论须由所有者明确记录。[共享设计、参考、构建、检查和信任边界](Obsidian/orbit-collab-core/README.zh-CN.md)说明了具体限制。无需下载依赖即可构建并检查：
 
 ```sh
 pnpm --dir Obsidian/orbit-collab-core run build

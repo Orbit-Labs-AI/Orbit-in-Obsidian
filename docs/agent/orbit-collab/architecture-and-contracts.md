@@ -9,7 +9,7 @@ Domain: Orbit Collab. Type: Contract.
 
 ## 1. Suite Topology and Package Layers
 
-Orbit Collab (`0.1.0-dev.10`) uses a three-layer architecture inside `Obsidian/`. Each layer has strict dependency rules so shared foundations remain reusable across product lines while collaboration plugins stay loosely coupled.
+Orbit Collab (`0.1.0-dev.11`) uses a three-layer architecture inside `Obsidian/`. Each layer has strict dependency rules so shared foundations remain reusable across product lines while collaboration plugins stay loosely coupled.
 
 ### 1.1 Layer 1: Shared Foundation (`Obsidian/orbit-core/`)
 

@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md) · [Product documentation](../../docs/human/en-US/orbit-collab/index.md) · [Agent specifications](../../docs/agent/orbit-collab/README.md) · [Orbit Core](../orbit-core/README.md)
 
-Shared protocol, Markdown workspace service, reproducible builder, local Agent CLI and offline checks for **separate Obsidian desktop plugins**, built on [Orbit Core](../orbit-core/README.md). This directory is not installable as a plugin. **Released together as the Orbit collaboration suite 0.0.9 (Identity, Board and Decisions 0.0.9; Comments, Notify and Sync 0.0.8; Orbit Split View 0.0.7, Diagrams 0.0.2, Orbit Cards 0.0.5 — called Tweet Card up to 0.0.8 — and Orbit Projects 0.0.1, with 0.1.0-dev.10 development builds toward 0.1.0). Update all installed Orbit plugins together with the current Identity build.** Protocol API version 1 is distinct from the plugin version.
+Shared protocol, Markdown workspace service, reproducible builder, local Agent CLI and offline checks for **separate Obsidian desktop plugins**, built on [Orbit Core](../orbit-core/README.md). This directory is not installable as a plugin. **Released together as the Orbit collaboration suite 0.0.9 (Identity, Board and Decisions 0.0.9; Comments, Notify and Sync 0.0.8; Orbit Split View 0.0.7, Diagrams 0.0.2, Orbit Cards 0.0.5 — called Tweet Card up to 0.0.8 — and Orbit Projects 0.0.1, with 0.1.0-dev.11 development builds toward 0.1.0). Update all installed Orbit plugins together with the current Identity build.** Protocol API version 1 is distinct from the plugin version.
 
 | Plugin | Responsibility |
 | --- | --- |

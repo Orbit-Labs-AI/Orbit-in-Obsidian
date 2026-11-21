@@ -1,7 +1,7 @@
 # Orbit Tools Documentation / Orbit Tools 文档库
 
-This directory holds the product guides and engineering specifications for **Orbit Tools**, with complete bilingual coverage for **Orbit Collab** (`0.1.0-dev.10`).
-本目录存放 **Orbit Tools** 的产品指南与工程规范，完整覆盖 **Orbit Collab**（`0.1.0-dev.10`）的中英双语产品文档与 Agent 规范。
+This directory holds the product guides and engineering specifications for **Orbit Tools**, with complete bilingual coverage for **Orbit Collab** (`0.1.0-dev.11`).
+本目录存放 **Orbit Tools** 的产品指南与工程规范，完整覆盖 **Orbit Collab**（`0.1.0-dev.11`）的中英双语产品文档与 Agent 规范。
 
 ## Product Documentation (For People) / 产品文档（面向用户与团队）
 

@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文 · [产品文档](../../docs/human/zh-CN/orbit-collab/index.md) · [智能体规范（英文）](../../docs/agent/orbit-collab/README.md) · [Orbit Core](../orbit-core/README.zh-CN.md)
 
-基于 [Orbit Core](../orbit-core/README.zh-CN.md)，为**独立的 Obsidian 桌面插件**提供共享协议、Markdown 工作区服务、可重复构建、本地 Agent CLI 与离线检查。本目录不能作为插件安装。**作为 Orbit 协作套件 0.0.9 一起发布（Identity、Board、Decisions 0.0.9；Comments、Notify、Sync 0.0.8；Orbit Split View 0.0.7、Diagrams 0.0.2、Orbit Cards 0.0.5——0.0.8 及以前名为 Tweet Card——以及 Orbit Projects 0.0.1，当前包含面向 0.1.0 的 0.1.0-dev.10 开发构建）。请将所有已安装的 Orbit 插件与当前 Identity 构建同时更新。** 协议 API 版本 1 与插件版本不同。
+基于 [Orbit Core](../orbit-core/README.zh-CN.md)，为**独立的 Obsidian 桌面插件**提供共享协议、Markdown 工作区服务、可重复构建、本地 Agent CLI 与离线检查。本目录不能作为插件安装。**作为 Orbit 协作套件 0.0.9 一起发布（Identity、Board、Decisions 0.0.9；Comments、Notify、Sync 0.0.8；Orbit Split View 0.0.7、Diagrams 0.0.2、Orbit Cards 0.0.5——0.0.8 及以前名为 Tweet Card——以及 Orbit Projects 0.0.1，当前包含面向 0.1.0 的 0.1.0-dev.11 开发构建）。请将所有已安装的 Orbit 插件与当前 Identity 构建同时更新。** 协议 API 版本 1 与插件版本不同。
 
 | 插件 | 职责 |
 | --- | --- |
