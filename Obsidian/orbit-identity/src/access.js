@@ -8,15 +8,8 @@ const { GitHistory, gitBinary } = require("../../orbit-collab-core/git-history")
 const { parseTrailers } = require("../../orbit-collab-core/editing");
 const { openChanges } = require("../../orbit-collab-core/changes");
 const { sentinel, nextCount } = require("../../orbit-collab-core/windowed-list");
-const { t, registerCatalogs } = require("../../orbit-core/runtime/i18n");
+const { t } = require("../../orbit-core/runtime/i18n");
 const { getLiveEditorFacet } = require("../../orbit-core/ui/live-editor");
-registerCatalogs([{
-  "Access rules are still loading. Wait a moment and try again.": "编辑规则仍在加载，请稍候再试。",
-  "Protected file: {path}{owners}": "受保护的文件：{path}{owners}",
-  "Document permissions restrict this edit{owners}.": "文档权限限制此次编辑{owners}。",
-  "Only team administrators can manage access rules{owners}.": "只有团队管理员可以管理编辑规则{owners}。",
-  "Access rules restrict {action} on {path}{owners}.": "编辑规则限制对 {path} 执行 {action}{owners}。",
-}]);
 const kit = require("../../orbit-collab-core/ui-kit");
 const { button } = require("./ui");
 
@@ -25,8 +18,8 @@ const MARK = "ORBIT-COMMIT";
 const REQUEST_TITLE = "申请编辑：";
 const dayOf = ms => { const date = new Date(ms); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`; };
 const fold = text => String(text ?? "").normalize("NFC").toLowerCase();
-const lower = fold;
 const stripSlash = text => String(text ?? "").replace(/\/+$/, "");
+const pulledPaths = detail => new Set(["added", "modified", "deleted"].flatMap(field => Array.isArray(detail?.[field]) ? detail[field] : []).filter(path => typeof path === "string" && path));
 const within = (path, folder) => {
   const f = fold(stripSlash(folder)), p = fold(stripSlash(path));
   return !f || p === f || p.startsWith(`${f}/`);
@@ -36,25 +29,22 @@ class AccessHost {
   constructor(plugin) {
     this.plugin = plugin; this.app = plugin.app;
     this.state = { enforce: false, rules: {}, errors: [], protection: null, text: "" };
-    this.loaded = false; this.managed = false; this.readyPromise = null;
-    this.syncPullingUntil = 0;
+    this.loaded = false; this.managed = false; this.readyPromise = null; this.requestedFile = "";
+    this.pullPaths = null;
     this.blocks = new Set(); this.queue = Promise.resolve(); this.reported = "";
   }
   get file() { return vaultPaths.teamConfigPath(vaultPaths.rootNames(this.app), "access.json"); }
   get protectionFile() { return vaultPaths.teamConfigPath(vaultPaths.rootNames(this.app), "protection.json"); }
 
   start() {
-    const plugin = this.plugin, watched = path => typeof path === "string" && [this.file, this.protectionFile].some(file => lower(file) === lower(path));
+    const plugin = this.plugin, watched = path => typeof path === "string" && [this.file, this.protectionFile].some(file => fold(file) === fold(path));
     for (const name of ["create", "modify", "delete", "rename"]) plugin.registerEvent(this.app.vault.on(name, (file, old) => {
       if (watched(file?.path) || watched(old)) { clearTimeout(this.reloadTimer); this.reloadTimer = setTimeout(() => void this.load(), RELOAD_MS); }
     }));
     plugin.registerEvent(this.app.vault.on("rename", (file, old) => this.followRename(file, old)));
-    plugin.registerEvent(this.app.workspace.on("orbit-sync:changed", info => {
-      const state = info?.state ?? this.app.plugins?.plugins?.["orbit-sync"]?.api?.status?.()?.state;
-      if (state === "syncing") this.syncPullingUntil = Date.now() + 5000;
-      else if (this.lastSyncState === "syncing") this.syncPullingUntil = Date.now() + 2500;
-      this.lastSyncState = state || "";
-    }));
+    plugin.registerEvent(this.app.workspace.on("orbit-sync:pulling", detail => { this.pullPaths = pulledPaths(detail); }));
+    plugin.registerEvent(this.app.workspace.on("orbit-sync:pulled", () => { this.pullPaths = null; }));
+    plugin.registerEvent(this.app.workspace.on("orbit-sync:changed", info => { if (typeof info?.state === "string" && info.state !== "syncing") this.pullPaths = null; }));
     plugin.registerEvent(this.app.workspace.on("orbit-identity:changed", () => {
       const key = JSON.stringify([plugin.getActor(), plugin.admins()]);
       if (key !== this.who) { this.who = key; this.changed(); }
@@ -64,7 +54,7 @@ class AccessHost {
     const guard = this.editorGuard();
     if (guard && typeof plugin.registerEditorExtension === "function") plugin.registerEditorExtension(guard);
     plugin.registerMarkdownCodeBlockProcessor?.("orbit-access", (source, element) => this.renderBlock(source, element));
-    this.readyPromise = this.load();
+    if (!this.readyPromise || this.requestedFile !== this.file) this.readyPromise = this.load();
   }
   dispose() {
     clearTimeout(this.reloadTimer); clearTimeout(this.viewTimer); this.disposed = true;
@@ -75,17 +65,21 @@ class AccessHost {
     const adapter = this.app.vault.adapter;
     try { return await adapter.exists(path) ? await adapter.read(path) : ""; } catch { return ""; }
   }
+  async exists(path) {
+    try { return Boolean(await this.app.vault.adapter.exists(path)); } catch { return false; }
+  }
+  pulling(path) {
+    const pulled = this.pullPaths;
+    return Boolean(pulled?.size) && [...pulled].some(item => within(item, path) || within(path, item));
+  }
   async load() {
     const run = (async () => {
       if (this.disposed) return;
-      const rootNames = vaultPaths.rootNames(this.app);
-      const teamFile = vaultPaths.teamConfigPath(rootNames, "team.json");
-      const syncFile = vaultPaths.teamConfigPath(rootNames, "sync.json");
-      const [text, protectionText, teamText, syncText] = await Promise.all([
-        this.readText(this.file),
+      const file = this.requestedFile = this.file, syncFile = vaultPaths.teamConfigPath(vaultPaths.rootNames(this.app), "sync.json");
+      const [text, protectionText, syncShared] = await Promise.all([
+        this.readText(file),
         this.readText(this.protectionFile),
-        this.readText(teamFile),
-        this.readText(syncFile),
+        this.exists(syncFile),
       ]);
       let protection = null;
       try { const raw = protectionText ? JSON.parse(protectionText) : null; protection = raw && typeof raw === "object" ? { paths: raw.paths, allow: raw.allow, privateFolder: typeof raw.privateFolder === "string" ? raw.privateFolder : "" } : null; }
@@ -99,7 +93,7 @@ class AccessHost {
       const before = this.loadedKey;
       if (key !== before || !this.rulesRevision) this.rulesRevision = (this.rulesRevision || 0) + 1;
       this.state = { enforce: parsed.enforce, rules: parsed.rules, errors: parsed.errors, protection, text };
-      this.managed = Boolean(text.trim() || protectionText.trim() || teamText.trim() || syncText.trim() || parsed.enforce || Object.keys(parsed.rules).length);
+      this.managed = Boolean(text.trim() || protectionText.trim() || syncShared || parsed.enforce || Object.keys(parsed.rules).length);
       this.loaded = true;
       this.loadedKey = key;
       if (key !== before) this.changed();
@@ -125,7 +119,7 @@ class AccessHost {
       rulesRevision: this.rulesRevision || 0,
       enforce: this.state.enforce,
       protection: this.state.protection,
-      admins: this.plugin.admins?.() || this.plugin.adminLogins?.() || [],
+      admins: this.plugin.admins?.() || [],
       loading: !this.loaded,
       managed: Boolean(this.managed || this.state.enforce || Object.keys(this.state.rules || {}).length),
     };
@@ -135,15 +129,20 @@ class AccessHost {
       const targetDoc = doc !== undefined ? doc : (action === "manage" ? null : this.docOf(path));
       return access.can(this.context(), actor === undefined ? this.plugin.getActor() : actor, action, path, { doc: targetDoc, to: to || null });
     } catch (error) {
-      return { ok: false, reason: "unknown", owners: this.plugin.admins?.() || this.plugin.adminLogins?.() || [], enforced: true, error: error.message };
+      return { ok: false, reason: "unknown", owners: this.plugin.admins?.() || [], enforced: true, error: error.message };
     }
   }
   assert(action, path, options = {}) {
     const verdict = this.can(action, path, options);
-    if (!verdict.ok && (verdict.enforced || ["loading", "protected", "manage", "unknown"].includes(verdict.reason))) {
-      throw new Error(this.refusalText(verdict, action, path));
-    }
+    const refusal = this.refusalOf(verdict) || (!verdict.ok && verdict.reason === "unknown" ? { reason: "unknown", owners: [] } : null);
+    if (refusal) throw new Error(this.refusalText(refusal, action, path));
     return verdict;
+  }
+  refusalOf(verdict) {
+    return access.editRefusal(verdict, { managed: this.context().managed });
+  }
+  editRefusal(path, options = {}) {
+    return this.refusalOf(this.can("edit", path, options));
   }
   async ready() {
     if (!this.loaded && !this.readyPromise) this.readyPromise = this.load();
@@ -199,15 +198,15 @@ class AccessHost {
     if (!key) return Promise.reject(new Error(t("Choose a vault folder (ending in /) or a note outside hidden, private and store folders.")));
     if (!value) return Promise.reject(new Error(t("A rule takes owners and editors (GitHub logins; editors may be [\"*\"]) and a duty of at most 200 characters.")));
     return this.write(state => {
-      for (const existingKey of Object.keys(state.rules)) if (lower(stripSlash(existingKey)) === lower(stripSlash(key))) delete state.rules[existingKey];
+      for (const existingKey of Object.keys(state.rules)) if (fold(stripSlash(existingKey)) === fold(stripSlash(key))) delete state.rules[existingKey];
       state.rules[key] = value; return state;
     });
   }
   remove(path) {
-    const target = lower(stripSlash(String(path || "").trim().replace(/^\/+/, "")));
+    const target = fold(stripSlash(String(path || "").trim().replace(/^\/+/, "")));
     return this.write(state => {
       for (const existingKey of Object.keys(state.rules)) {
-        if (lower(existingKey) === lower(path) || (target && lower(stripSlash(existingKey)) === target)) delete state.rules[existingKey];
+        if (fold(existingKey) === fold(path) || (target && fold(stripSlash(existingKey)) === target)) delete state.rules[existingKey];
       }
       return state;
     });
@@ -218,14 +217,12 @@ class AccessHost {
   }
   followRename(file, old) {
     if (this.disposed || !old || !file?.path || !this.plugin.isAdmin(this.plugin.getActor())) return;
-    const syncState = this.app.plugins?.plugins?.["orbit-sync"]?.api?.status?.();
-    if (syncState?.state === "syncing" || Date.now() < this.syncPullingUntil) return;
+    if (this.pulling(old) || this.pulling(file.path)) return;
     const folder = Array.isArray(file?.children) || (typeof TFolder === "function" && file instanceof TFolder) || file?.constructor?.name === "TFolder";
     const from = folder ? `${stripSlash(old)}/` : stripSlash(old), to = folder ? `${stripSlash(file.path)}/` : stripSlash(file.path);
     if (!Object.keys(this.state.rules).some(key => access.renamedKey(key, from, to) !== null)) return;
     void this.write(async state => {
-      const liveSyncState = this.app.plugins?.plugins?.["orbit-sync"]?.api?.status?.();
-      if (liveSyncState?.state === "syncing" || Date.now() < this.syncPullingUntil) return null;
+      if (this.pulling(old) || this.pulling(file.path)) return null;
       const adapter = this.app.vault.adapter;
       if (typeof adapter?.exists === "function") {
         const [newExists, oldExists] = await Promise.all([adapter.exists(stripSlash(file.path)), adapter.exists(stripSlash(old))]);
@@ -291,7 +288,7 @@ class AccessHost {
     let editorInfoField;
     try { ({ editorInfoField } = require("obsidian")); } catch { return; }
     const path = view.state.field(editorInfoField, false)?.file?.path, verdict = path ? this.can("edit", path) : { ok: true };
-    const locked = !verdict.ok && (verdict.enforced || verdict.reason === "loading");
+    const locked = this.refusalOf(verdict) !== null;
     if (locked === view.state.readOnly) return;
     try { view.dispatch({ effects: this.compartment.reconfigure(this.readOnly.of(locked)) }); } catch {}
   }
@@ -307,7 +304,7 @@ class AccessHost {
   decorate(view, verdict) {
     const root = view?.containerEl;
     if (!root) return;
-    const show = verdict && !verdict.ok && verdict.reason !== "unknown", locked = Boolean(show && verdict.enforced);
+    const show = verdict && !verdict.ok && verdict.reason !== "unknown", locked = Boolean(show && this.refusalOf(verdict));
     let bar = root.querySelector(":scope .orbit-access-bar");
     if (!show) bar?.remove();
     else {
@@ -325,8 +322,8 @@ class AccessHost {
         if (!locked) bar.createSpan({ cls: "orbit-access-bar-note", text: t("A notice only for now") });
         const path = view.file.path;
         const ask = button(bar, t("Ask to edit"), () => {
-          ask.disabled = true; ask.classList.add("is-loading"); ask.setAttribute("aria-busy", "true");
-          void this.askToEdit(path, verdict.owners[0]).finally(() => { ask.disabled = false; ask.classList.remove("is-loading"); ask.removeAttribute("aria-busy"); });
+          const { runBusy } = require("../../orbit-core/ui/loading");
+          void runBusy(ask, () => this.askToEdit(path, verdict.owners[0]));
         }, { quiet: true, hook: "ask" });
         button(bar, t("Owners and permissions"), () => this.openDialog(path), { quiet: true, hook: "permissions" });
       }
@@ -366,7 +363,7 @@ class AccessHost {
       const sessions = [], open = new Map(), budget = { checks: 0 };
       for (const commit of commits) {
         const notes = commit.paths.filter(entry => /\.md$/i.test(entry.path) && within(entry.path, folder));
-        const changedRules = commit.paths.some(entry => lower(entry.path) === lower(file)) ? await this.ruleChanged(git, commit, folder, budget) : false;
+        const changedRules = commit.paths.some(entry => fold(entry.path) === fold(file)) ? await this.ruleChanged(git, commit, folder, budget) : false;
         if (!notes.length && !changedRules) continue;
         const trailers = new Map(parseTrailers(commit.message).map(item => [item.path, item.session]));
         const login = commit.login || commit.email || "", day = dayOf(commit.at);
@@ -478,7 +475,7 @@ class AccessModal extends Modal {
     if (this.tab === "rules") this.renderRules(); else void this.renderHistory();
   }
   renderRules() {
-    const host = this.host, members = this.plugin.getMembers(), found = host.effective(this.key), own = host.state.rules[Object.keys(host.state.rules).find(key => lower(key) === lower(this.key))] || null;
+    const host = this.host, members = this.plugin.getMembers(), found = host.effective(this.key), own = host.state.rules[Object.keys(host.state.rules).find(key => fold(key) === fold(this.key))] || null;
     const label = login => members.find(member => member.id === login)?.label || login;
     const section = this.contentEl.createDiv({ cls: "orbit-ui-modal-section" });
     const line = (name, value, source, field) => {
@@ -489,9 +486,9 @@ class AccessModal extends Modal {
       else body.createSpan({ text: value });
       if (source) row.createSpan({ cls: "orbit-ui-meta", text: t("from {path}", { path: source }) });
     };
-    line(t("Owners"), found.owners, found.sources.owners.filter(key => lower(key) !== lower(this.key)).join("、"), "owners");
-    line(t("Editors"), found.editors === null ? t("Every member") : found.editors.includes("*") ? t("Every member") : found.editors.length ? found.editors : t("Owners only"), found.sources.editors && lower(found.sources.editors) !== lower(this.key) ? found.sources.editors : "", "editors");
-    line(t("Duty"), found.duty || "—", found.sources.duty && lower(found.sources.duty) !== lower(this.key) ? found.sources.duty : "", "duty");
+    line(t("Owners"), found.owners, found.sources.owners.filter(key => fold(key) !== fold(this.key)).join("、"), "owners");
+    line(t("Editors"), found.editors === null ? t("Every member") : found.editors.includes("*") ? t("Every member") : found.editors.length ? found.editors : t("Owners only"), found.sources.editors && fold(found.sources.editors) !== fold(this.key) ? found.sources.editors : "", "editors");
+    line(t("Duty"), found.duty || "—", found.sources.duty && fold(found.sources.duty) !== fold(this.key) ? found.sources.duty : "", "duty");
     const verdict = host.can("edit", this.folder ? `${this.key}x.md` : this.key);
     section.createDiv({ cls: "orbit-ui-meta orbit-access-verdict", attr: { "data-field": "verdict" }, text: host.state.enforce
       ? t(verdict.ok ? "The team enforces these rules: you may edit here." : "The team enforces these rules: you cannot edit here.")
@@ -542,11 +539,13 @@ class AccessModal extends Modal {
     button(footer, t("Save rule"), () => void act(() => this.host.set(this.key, { owners: draft.owners, ...(draft.editors ? { editors: draft.editors } : {}), ...(draft.duty.trim() ? { duty: draft.duty.trim() } : {}) })), { primary: true, hook: "save-rule" });
   }
   async renderHistory() {
+    const generation = this.historyGeneration = (this.historyGeneration || 0) + 1;
+    const current = () => !this.closed && this.tab === "history" && generation === this.historyGeneration;
     const body = this.contentEl.createDiv({ cls: "orbit-ui-modal-section" });
     body.createDiv({ cls: "orbit-ui-empty", text: t("Reading the history…") });
     let page;
-    try { page = await this.host.history(this.key); } catch (error) { if (this.closed) return; body.empty(); body.createDiv({ cls: "orbit-ui-banner", attr: { "data-tone": "error" }, text: t(error.message) }); return; }
-    if (this.closed || this.tab !== "history") return;
+    try { page = await this.host.history(this.key); } catch (error) { if (!current()) return; body.empty(); body.createDiv({ cls: "orbit-ui-banner", attr: { "data-tone": "error" }, text: t(error.message) }); return; }
+    if (!current()) return;
     body.empty();
     if (!page.sessions.length) { body.createDiv({ cls: "orbit-ui-empty", text: t("No changes here yet.") }); return; }
     const members = this.plugin.getMembers(), label = login => members.find(member => member.id === login)?.label || login;
@@ -575,4 +574,4 @@ class AccessModal extends Modal {
   }
 }
 
-module.exports = { AccessHost, AccessModal };
+module.exports = { AccessHost };

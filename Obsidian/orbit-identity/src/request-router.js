@@ -5,10 +5,16 @@ const { splitFrontmatter } = require("../../orbit-collab-core/markdown");
 const { documentPolicy } = require("../../orbit-collab-core/document-metadata");
 const { place, currentLayout } = require("../../orbit-collab-core/store-layout");
 const { LATE_CATEGORIES } = require("../../orbit-collab-core/reminders");
-const { sinkOf, diagnosticsFile } = require("../../orbit-collab-core/diagnostics");
+const { sinkOf, diagnosticsFile } = require("../../orbit-core/runtime/diagnostics");
 const { catalogOf } = require("../../orbit-collab-core/store-catalog");
 const { t } = require("../../orbit-core/runtime/i18n");
-const maintenance = require("./maintenance");
+
+const UNKNOWN_OPERATION_CODE = "ORBIT_REQUEST_UNKNOWN_OPERATION";
+const BOARD_LAYOUT_UNSUPPORTED_CODE = "ORBIT_BOARD_LAYOUT_UNSUPPORTED";
+
+function codedError(message, code) {
+  return Object.assign(new Error(message), { code });
+}
 
 async function docForPath(app, path) {
   if (typeof path !== "string" || !path) return null;
@@ -20,6 +26,10 @@ async function docForPath(app, path) {
   if (!fm) return null;
   const policy = documentPolicy(fm, "team");
   return { ...policy.values, assignees: policy.assignees };
+}
+
+async function remindersStarted(plugin) {
+  if (!plugin.reminderService.started && plugin.layoutStarted && plugin.remindersReady && !plugin.disposed) await plugin.remindersReady;
 }
 
 async function assertWriteAccess(plugin, action, path, doc = undefined) {
@@ -52,7 +62,7 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "comment.react": return commentsProvider(plugin).react(args.id, args.value, args);
     case "comment.reactions": return commentsProvider(plugin).reactions(args.id);
     case "reminders.list": {
-      if (!plugin.reminderService.started && plugin.remindersReady && !plugin.disposed) await plugin.remindersReady;
+      await remindersStarted(plugin);
       const accept = new Set(Array.isArray(args.accept) ? args.accept.filter(item => typeof item === "string") : []);
       const rows = plugin.reminderService.list();
       plugin.reminderService.keepAlive?.(rows);
@@ -93,18 +103,18 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     }
     case "diagnostics.stats": {
       const stats = sinkOf(plugin.app).stats(), month = new Date().toISOString().slice(0, 7);
-      return { ...stats, file: stats.configured && plugin.diagnosticsKey ? `${place("diagnostics")}/${diagnosticsFile(month, plugin.getActor(), plugin.deviceId()).slice("diagnostics/".length)}` : null };
+      return { ...stats, file: stats.configured && plugin.diagnosticsKey ? `${place("diagnostics")}/${diagnosticsFile(month, plugin.getActor(), plugin.deviceId())}` : null };
     }
     case "diagnostics.flush": return { written: await sinkOf(plugin.app).flush() };
     case "store.catalog": return catalogOf(currentLayout());
     case "store.migrate": return plugin.migrateStore(args);
     case "reminders.ack":
-      if (!plugin.reminderService.started && plugin.remindersReady && !plugin.disposed) await plugin.remindersReady;
+      await remindersStarted(plugin);
       return plugin.reminderService.acknowledge(args.id);
     case "reminders.open": {
-      if (!plugin.reminderService.started && plugin.remindersReady && !plugin.disposed) await plugin.remindersReady;
+      await remindersStarted(plugin);
       const row = plugin.reminderService.list().find(item => item.id === args.id);
-      if (!row) throw new Error("Reminder changed or disappeared; refresh before opening it.");
+      if (!row) throw new Error(t("Reminder changed or disappeared; refresh before opening it."));
       const comments = liveComments(plugin);
       if (row.commentId && comments) return comments.open(row.commentId);
       return plugin.reminderService.open(row);
@@ -113,7 +123,7 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "workspace.scan":
       await plugin.workspaceService.scan();
       plugin.quarantineIssue();
-      return { items: plugin.workspaceService.list().length, diagnostics: plugin.workspaceService.diagnostics, quarantined: plugin.workspaceService.quarantined?.() || [] };
+      return { items: plugin.workspaceService.size, diagnostics: plugin.workspaceService.diagnostics, quarantined: plugin.workspaceService.quarantined?.() || [], persistence: plugin.workspaceService.persistenceIssue || "" };
     case "workspace.canvas": return plugin.workspaceService.exportCanvas(args.ids, { title: args.title });
     case "document.create":
       await assertWriteAccess(plugin, "create", args.path, null);
@@ -122,14 +132,14 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "document.authors": return plugin.extension.setAuthors(args.path, { add: args.add, remove: args.remove, set: args.set });
     case "document.normalize": return plugin.extension.normalizeDocument(args.path);
     case "document.normalizeAll": return plugin.extension.normalizeAll({ dryRun: args.dryRun ?? true, folder: args.folder ?? "", limit: args.limit });
-    case "maintenance.status": return maintenance.status(plugin);
-    case "maintenance.clean": return maintenance.clean(plugin, { dryRun: args.dryRun ?? true, shared: args.shared ?? false });
+    case "maintenance.status": return require("./maintenance").status(plugin);
+    case "maintenance.clean": return require("./maintenance").clean(plugin, { dryRun: args.dryRun ?? true, shared: args.shared ?? false });
     case "access.get": case "access.check": case "access.set": case "access.remove": return plugin.access.request(operation, args);
     case "board.layout.get":
-      if (typeof plugin.workspaceService.boardLayout !== "function") throw new Error(t("Update Orbit Identity to save the whiteboard layout."));
+      if (typeof plugin.workspaceService.boardLayout !== "function") throw codedError(t("Update Orbit Identity to save the whiteboard layout."), BOARD_LAYOUT_UNSUPPORTED_CODE);
       return plugin.workspaceService.boardLayout();
     case "board.layout.set":
-      if (typeof plugin.workspaceService.setBoardLayout !== "function") throw new Error(t("Update Orbit Identity to save the whiteboard layout."));
+      if (typeof plugin.workspaceService.setBoardLayout !== "function") throw codedError(t("Update Orbit Identity to save the whiteboard layout."), BOARD_LAYOUT_UNSUPPORTED_CODE);
       return plugin.workspaceService.setBoardLayout({ nodes: args.nodes });
     case "history.compact":
       if (!plugin.isAdmin(plugin.getActor())) throw new Error(t("Only a maintainer can compact the task history."));
@@ -163,7 +173,7 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
       await assertTaskWriteAccess(plugin, args.id);
       return plugin.workspaceService.linkMention(args.id, args.taskId, args.expectedHeads, operation === "task.link");
     case "history.query": return plugin.workspaceService.history(args.id, args.limit || 50);
-    default: throw new Error(t("Unknown Identity request operation."));
+    default: throw codedError(t("Unknown Identity request operation."), UNKNOWN_OPERATION_CODE);
   }
 }
 

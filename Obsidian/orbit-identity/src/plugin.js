@@ -6,33 +6,38 @@ const { enhanceJournal } = require("../../orbit-collab-core/core");
 const { validLogin } = require("../../orbit-core/runtime/login");
 const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
 const { newId } = require("../../orbit-core/runtime/ids");
-const { validateTeam, validateDevice, TEAM_DEFAULTS, DECISION_FORMAT } = require("../../orbit-core/collab/core-constants");
-const { inStore, place, currentLayout, setLayout, layoutOf, watchLayout, inLayout } = require("../../orbit-collab-core/store-layout");
+const { validateDevice, TEAM_DEFAULTS, DECISION_FORMAT, isReviewDecision } = require("../../orbit-core/collab/core-constants");
+const { inStore, place, placeOf, currentLayout, setLayout, layoutOf, watchLayout } = require("../../orbit-collab-core/store-layout");
 const { WorkspaceService } = require("../../orbit-collab-core/workspace");
 const { todayIso: localDate } = require("../../orbit-core/runtime/dates");
 const { IdentityExtension } = require("../../orbit-collab-core/identity-extension");
-const { ReminderService, LATE_CATEGORIES } = require("../../orbit-collab-core/reminders");
+const { ReminderService } = require("../../orbit-collab-core/reminders");
 const { ReviewService } = require("../../orbit-collab-core/review");
 const { renderPerson, pickMember, pickMembers, validateAlias, personColor } = require("../../orbit-collab-core/people");
 const { t, configureI18n, registerCatalogs } = require("../../orbit-core/runtime/i18n");
 const { releaseKitStyles } = require("../../orbit-core/ui/kit-styles");
+const { startupScheduler } = require("../../orbit-core/runtime/startup");
+const { changeBus } = require("../../orbit-core/runtime/change-bus");
+const { viewSnapshot } = require("../../orbit-core/storage/view-snapshot");
 
 registerCatalogs([
-  require("../../orbit-core/locales/collab/common"),
-  require("../../orbit-core/locales/collab/identity"),
-  require("../../orbit-core/locales/collab/storage"),
-  require("../../orbit-core/locales/collab/properties"),
-  require("../../orbit-core/locales/collab/reviews"),
-  require("../../orbit-core/locales/collab/notify"),
-  require("../../orbit-core/locales/collab/changes"),
-  require("../../orbit-core/locales/collab/store"),
-  require("../../orbit-core/locales/collab/board-panels"),
-  require("../../orbit-core/locales/collab/board-posts"),
-  require("../../orbit-core/locales/collab/decisions"),
-  require("../../orbit-core/locales/collab/discussion"),
-  require("../../orbit-core/locales/collab/ui-dialogs"),
+  () => require("../../orbit-core/locales/collab/common"),
+  () => require("../../orbit-core/locales/collab/identity"),
+  () => require("../../orbit-core/locales/collab/storage"),
+  () => require("../../orbit-core/locales/collab/properties"),
+  () => require("../../orbit-core/locales/collab/reviews"),
+  () => require("../../orbit-core/locales/collab/notify"),
+  () => require("../../orbit-core/locales/collab/changes"),
+  () => require("../../orbit-core/locales/collab/store"),
+  () => require("../../orbit-core/locales/collab/board-panels"),
+  () => require("../../orbit-core/locales/collab/board-posts"),
+  () => require("../../orbit-core/locales/collab/decisions"),
+  () => require("../../orbit-core/locales/collab/discussion"),
+  () => require("../../orbit-core/locales/collab/ui-dialogs"),
+  () => require("../../orbit-core/locales/shared/loading"),
+  () => require("../../orbit-core/locales/shared/controls"),
 ]);
-const { assertPhysicalPath, forgetPhysicalPaths } = require("../../orbit-collab-core/markdown");
+const { assertPhysicalPath, forgetPhysicalPaths, inScope, safePath, within } = require("../../orbit-collab-core/markdown");
 const { documentPolicy } = require("../../orbit-collab-core/document-metadata");
 const { PERMISSIONS, configurePermissions } = require("../../orbit-collab-core/permissions");
 const { layoutOf: memberLayoutOf, DEFAULT_LAYOUT } = require("../../orbit-collab-core/member-folders");
@@ -45,14 +50,12 @@ const { createLogger } = require("../../orbit-collab-core/diagnostics");
 const { watchHead, useGitLogger } = require("../../orbit-collab-core/git-history");
 const { registerCapabilities } = require("../../orbit-core/runtime/capabilities");
 const { fencedBlocks } = require("../../orbit-core/markdown/fences");
-const maintenance = require("./maintenance");
 const { PRIORITY_LABELS, PERMISSION_LABELS, messageOf, hasConflicts, button } = require("./ui");
-const { IdentityOverviewModal, MemberCardModal, NewNoteModal, MemberProfileModal, DocumentPolicyModal } = require("./dialogs");
 const { IdentitySettingsTab } = require("./settings-tab");
 const { AccessHost } = require("./access");
 const { GuideService } = require("./guide");
-const { restoreObsidianGit } = require("./sync-takeover");
-const { readsLayout2, isSyncFile, readTeamState, keptTieBreaker, readDevicesState, buildReadinessSummary, saveTeamPatch, buildReadiness, refreshAdminList, readSyncFileAdmins } = require("./team-admin");
+const { identityStamp } = require("./git-identity");
+const { parentFolders, readsLayout2, syncFileOf, isSyncFile, readTeamState, keptTieBreaker, readDevicesState, buildReadinessSummary, saveTeamPatch, buildReadiness, refreshAdminList, readSyncFileAdmins } = require("./team-admin");
 const { getStoreStatus, migrateStoreLayout, onLayoutSwitched, tidyLegacyStore, configureDiagnosticsSink, writeMissingPropertyTypes, writeStoreCatalog } = require("./store-ops");
 const { dispatchRequest } = require("./request-router");
 
@@ -63,16 +66,21 @@ const CAPACITY_WARNINGS = Object.freeze({
   full: "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.",
   files: "The journal folder holds more than 100,000 files. Orbit keeps working, but loading slows down; resolve finished threads and close old decisions so settled history can move into packs.",
 });
-const BUILD = "2026.11.22-dev.11";
+const BUILD = "2026.11.22-dev.12";
 const DEVICE_KEY = "orbit-identity-device";
 const DEVICE_RETRY_MS = 300000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const JOURNAL_PLACES = Object.freeze(["events", "packs", "purged", "flags", "admin"]);
+const IDENTITY_MILESTONES = Object.freeze(["identity:actor", "identity:journal", "identity:workspace", "identity:reminders"]);
+const ADMIN_REFRESH_DELAY_MS = 300;
+const TEAM_REFRESH_DELAY_MS = 300;
+const LEGACY_TIDY_DELAY_MS = 10000;
+const STATUS_SNAPSHOT_VERSION = 1;
 function topicSpec(args) {
   const spec = {};
   for (const key of ["keys", "kind", "path", "review", "hidden"]) if (args[key] !== undefined) spec[key] = args[key];
   return spec;
 }
-function parentFolders(path) { const parts = path.split("/").slice(0, -1); return parts.map((_, index) => parts.slice(0, index + 1).join("/")); }
 const DEFAULT_SETTINGS = Object.freeze({
   enableFolderAttribution: false,
   autoAttributeNewNotes: true,
@@ -138,12 +146,25 @@ function settingsFrom(data) {
 }
 
 
+function windowHidden() {
+  try { return window.document?.hidden === true; } catch { return false; }
+}
+
+function paintedStatusOf(model) {
+  if (!model || typeof model !== "object" || typeof model.stamp !== "string" || !model.stamp || typeof model.root !== "string") return null;
+  if (model.login !== null && !validLogin(model.login)) return null;
+  return Object.freeze({ login: model.login, label: typeof model.label === "string" ? model.label : "", stamp: model.stamp, root: model.root });
+}
+
 class OrbitIdentityPlugin extends Plugin {
   async onload() {
     this.disposed = false;
     require("../../orbit-collab-core/changes").registerChangesView(this);
     this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-identity", build: this.suiteBuild() }); useGitLogger(this.logger);
     const loadSpan = this.logger.span("plugin.load");
+    this.startup = startupScheduler(this.app);
+    this.bus = changeBus(this.app);
+    this.lifetime = new AbortController();
     this.layoutStarted = false; this.layoutConfirmed = false;
     this.actor = null;
     this.identityError = "";
@@ -152,10 +173,14 @@ class OrbitIdentityPlugin extends Plugin {
     this.lastChecked = null;
     this.refreshPromise = null;
     this.identityRequested = false;
+    this.journalRequested = false;
+    this.journalPaths = null;
     this.journalQueue = Promise.resolve();
     this.listeners = new Set();
     this.dialogs = new Set();
     this.issues = {};
+    this.pendingStorePaths = null;
+    this.membersSettled = false;
     this.adminList = []; this.syncFileAdmins = null;
     configurePermissions({ isAdmin: login => this.isAdmin(login) });
     this.device = null;
@@ -163,6 +188,9 @@ class OrbitIdentityPlugin extends Plugin {
     this.settings = settingsFrom(null);
     configureI18n(() => this.settings.language);
     this.settingsTrusted = false;
+    this.statusSnapshot = viewSnapshot(this.app, { plugin: this.manifest?.id || "orbit-identity", view: "status", version: STATUS_SNAPSHOT_VERSION });
+    this.paintedStatus = paintedStatusOf(this.statusSnapshot.read()?.model);
+    this.registerIdentityCommands();
     try {
       this.settings = settingsFrom(await this.loadData());
       this.settingsTrusted = true;
@@ -170,12 +198,14 @@ class OrbitIdentityPlugin extends Plugin {
       this.settingsError = messageOf(error);
     }
     if (this.disposed) return;
+    if (this.settings.language !== DEFAULT_SETTINGS.language) this.registerIdentityCommands();
 
     this.storeMoving = false; this.storeState = { phase: "", done: 0, total: 0, result: null, error: "" };
     setLayout(layoutOf(this.app));
     this.workspaceService = new WorkspaceService(this);
     this.commentsService = null;
     this.extension = new IdentityExtension(this);
+    this.extension.registerEditor();
     this.teamState = { settings: { ...TEAM_DEFAULTS }, stat: null, problem: "" };
     this.devices = new Map();
     this.journal = new Journal({
@@ -188,11 +218,8 @@ class OrbitIdentityPlugin extends Plugin {
       externalDocument: (values, id) => { const service = liveComments(this); return (typeof service?.journalSource === "function" ? service.journalSource(values, id) : service?.sourceFor(values, id)) || null; },
       actor: () => this.getActor(),
       isAdmin: login => this.isAdmin(login),
-      onChange: () => {
-        if (this.disposed) return;
-        this.changed();
-        this.app.workspace.trigger("orbit-collab:changed");
-      },
+      onChange: detail => this.journalChanged(detail),
+      storeEvents: true,
     });
     enhanceJournal(this.journal);
     this.reminderService = new ReminderService(this);
@@ -207,7 +234,7 @@ class OrbitIdentityPlugin extends Plugin {
     this.moves = new PathMoves({ app: this.app, actor: () => this.getActor(), onChange: () => { if (!this.disposed) this.app.workspace.trigger("orbit-moves:changed"); } });
     this.lifecycle = new DocumentLifecycle({
       app: this.app, moves: this.moves,
-      tracked: path => { try { return this.workspaceService.allowedSource(path); } catch { return false; } },
+      tracked: path => this.trackedPath(path),
       documents: () => this.workspaceService?.documents,
       canWrite: () => { try { if (this.disposed || this.storeMoving || !this.layoutStarted) return false; this.workspaceService.assertWrite(); return true; } catch { return false; } },
       ensureFolder: path => this.workspaceService.ensureFolder(path),
@@ -219,12 +246,16 @@ class OrbitIdentityPlugin extends Plugin {
       version: 1,
       getActor: () => this.getActor(),
       refresh: options => this.refresh(options),
-      list: (kind) => { this.assertActive(); return kind === "task" ? [...this.workspaceService.list(), ...this.journal.list(kind).filter(r => !this.workspaceService.get(r.id))] : this.journal.list(kind); },
+      currentRefresh: () => this.currentRefresh(),
+      problems: () => this.disposed ? [] : this.problems(),
+      list: (kind) => { this.assertActive(); return kind === "task" ? [...this.workspaceService.list(), ...this.journal.list(kind).filter(r => !this.workspaceService.has(r.id))] : this.journal.list(kind); },
       get: (kind, id) => { this.assertActive(); return (kind === "task" && this.workspaceService.get(id)) || this.journal.get(kind, id); },
       journalRevision: () => { this.assertActive(); return `${this.journal.revision()}:${this.admins().join(",")}`; },
       getMembers: () => this.getMembers(),
-      renderPerson: (parent, login, options) => { const members = this.getMembers(); return renderPerson(parent, login, { label: members.find(m => m.id === login)?.label, members, ...options }); },
-      personColor: login => personColor(login, this.getMembers()),
+      membersReady: () => !this.disposed && (this.membersSettled === true || this.startup.reached("idle")),
+      membersRevision: () => this.disposed ? 0 : this.membersRevision(),
+      renderPerson: (parent, login, options) => { const members = this.memberList(); return renderPerson(parent, login, { label: this.memberLabel(login), members, ...options }); },
+      personColor: login => personColor(login, this.memberList()),
       openMember: login => this.extension?.openMember(login),
       pickMember: (choose, allowEmpty = false) => pickMember(this.app, choose, allowEmpty),
       pickMembers: (initial, choose) => pickMembers(this.app, initial, choose),
@@ -242,6 +273,7 @@ class OrbitIdentityPlugin extends Plugin {
       isCold: (kind, id) => { this.assertActive(); return this.journal.isCold(kind, id); },
       coldTopics: spec => { this.assertActive(); return this.journal.coldTopics(spec); },
       thaw: spec => this.thaw(spec),
+      warming: keys => { this.assertActive(); return this.journal.warming(keys); },
       capacity: () => { this.assertActive(); return this.journal.capacity(); },
       packedEvent: (id, key, batch) => { this.assertActive(); return this.journal.packedEvent(id, key, batch); },
       team: () => this.team(),
@@ -267,6 +299,7 @@ class OrbitIdentityPlugin extends Plugin {
     Object.defineProperty(api, "reviews", { enumerable: true, get: () => this.disposed ? null : reviews });
     const accessApi = Object.freeze({ version: 1,
       can: (action, path, options = {}) => this.access.can(action, path, { actor: options?.actor, to: options?.to }),
+      editRefusal: (path, options = {}) => this.access.editRefusal(path, { actor: options?.actor }),
       effective: path => this.access.effective(path), rules: () => this.access.rules(), enforce: () => this.access.enforce(),
       set: (path, rule) => this.access.set(path, rule), remove: path => this.access.remove(path), setEnforce: value => this.access.setEnforce(value),
       openDialog: path => this.access.openDialog(path), history: (path, options) => this.access.history(path, options) });
@@ -305,7 +338,6 @@ class OrbitIdentityPlugin extends Plugin {
 
     this.settingTab = new IdentitySettingsTab(this.app, this);
     this.addSettingTab(this.settingTab);
-    this.registerIdentityCommands();
 
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
       if (this.policyTarget(file)) {
@@ -317,82 +349,252 @@ class OrbitIdentityPlugin extends Plugin {
       menu.addItem((item) => item.setTitle(t("New attributed Markdown note"))
         .setIcon("file-plus-2").onClick(() => this.openNewNote(file.path)));
     }));
-    const hidden = () => { try { return window.document?.hidden === true; } catch { return false; } };
-    this.pollInterval = window.setInterval(() => { if (!hidden()) void this.backgroundRefresh(false); }, POLL_MS);
-    this.registerInterval(this.pollInterval);
-    this.registerDomEvent(window, "focus", () => { void this.backgroundRefresh(true, { journal: false }); });
-    if (window.document) this.registerDomEvent(window.document, "visibilitychange", () => { if (!hidden()) this.scheduleStoreRefresh(); });
+    this.registerDomEvent(window, "focus", () => { void this.checkIdentity(); });
+    if (window.document) this.registerDomEvent(window.document, "visibilitychange", () => { if (!windowHidden() && this.layoutStarted) this.storeUnnamed(); });
+    void this.access.load();
     this.changed(true);
-    this.app.workspace.onLayoutReady(() => {
-      if (this.disposed || this.layoutStarted) return;
-      this.layoutStarted = true;
-      if (!this.remindersReady && !this.reminderService?.started) {
-        this.remindersReady = new Promise(resolve => { this.resolveRemindersReady = resolve; });
-      }
-      for (const name of ["create", "delete", "rename"]) this.registerEvent(this.app.vault.on(name, () => forgetPhysicalPaths()));
-      this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => { this.settingTab?.settingsChanged?.(); void this.refreshAdmins(); }));
-      this.watchAdmins();
-      this.watchStore();
-      this.registerEvent(this.app.workspace.on("orbit-workspace:changed", () => this.quarantineIssue()));
-      this.startDocumentUi();
-      this.textWidth?.start();
-      this.watchTeamFiles();
-      const layoutChecked = watchLayout(this, layout => this.layoutSwitched(layout))();
-      this.watchLegacyStore();
-      void this.bootstrapSync();
-      void layoutChecked.then(() => { this.layoutConfirmed = true; }).then(() => Promise.allSettled([
-        this.announceDevice(),
-        this.moves.start().catch(() => {}),
-        Promise.resolve().then(() => this.lifecycle?.start()).catch(() => {}),
-        Promise.resolve().then(() => { if (!this.disposed) this.access.start(); }).catch(error => this.logger?.warn("access.start-failed", { error: messageOf(error) })),
-        this.extension.start().then(async () => {
-          if (this.disposed) return;
-          this.setIssue("startup", null);
-          await this.reminderService.start();
-          if (this.disposed) { this.reminderService.dispose(); return; }
-          this.guide.start();
-        }).catch(error => this.setIssue("startup", error)).finally(() => {
-          this.resolveRemindersReady?.();
-          this.resolveRemindersReady = null;
-        }),
-      ])).finally(() => {
-        this.resolveRemindersReady?.();
-        this.resolveRemindersReady = null;
-      });
-      this.app.workspace.trigger("orbit-identity:loaded");
-    });
-    void this.backgroundRefresh(true, { journal: false });
+    this.startup.schedule(() => this.startAfterLayout(), { priority: "user", label: "identity:layout", signal: this.lifetime.signal });
     this.app.workspace.trigger("orbit-identity:loaded");
     loadSpan.end();
+    this.startup.mark("identity:onload-end");
+  }
+
+  startAfterLayout() {
+    if (this.disposed || this.layoutStarted) return;
+    this.layoutStarted = true;
+    if (!this.remindersReady && !this.reminderService?.started) {
+      this.remindersReady = new Promise(resolve => { this.resolveRemindersReady = resolve; });
+    }
+    this.watchVault();
+    this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => { this.settingTab?.settingsChanged?.(); void this.refreshAdmins(); }));
+    void this.refreshAdmins();
+    this.registerEvent(this.app.workspace.on("orbit-workspace:changed", () => this.workspacePublished()));
+    this.registerEvent(this.app.workspace.on("orbit-sync:pulled", detail => this.pulled(detail)));
+    this.register(this.bus.subscribe(["git.head"], detail => this.headMoved(detail)));
+    void Promise.resolve(this.workspaceService.whenPublished()).then(() => this.signalMilestone("identity:workspace"));
+    this.startDocumentUi();
+    this.textWidth?.start();
+    const layoutChecked = watchLayout(this, layout => this.layoutSwitched(layout))();
+    this.startJournalPoll();
+    const signal = this.lifetime.signal;
+    void this.startup.schedule(() => this.resolveActor(), { priority: "user", label: "identity:actor", signal }).catch(() => {});
+    void layoutChecked.then(() => {
+      if (this.disposed) return;
+      this.layoutConfirmed = true;
+      void this.startup.schedule(() => this.announceDevice(), { priority: "background", label: "identity:device", signal }).catch(() => {});
+      void this.startup.schedule(() => this.withGitSlot(() => this.moves.start()), { priority: "background", label: "identity:moves", signal }).catch(() => {});
+      void this.startup.schedule(() => this.withGitSlot(() => this.lifecycle?.start()), { priority: "background", label: "identity:lifecycle", signal }).catch(() => {});
+      try { this.access.start(); } catch (error) { this.logger?.warn("access.start-failed", { error: messageOf(error) }); }
+      void this.startup.schedule(() => this.startCollaboration(), { priority: "user", after: ["identity:actor"], label: "identity:collaboration", signal }).catch(() => {});
+      void this.startup.schedule(() => this.bootstrapSync(), { priority: "idle", label: "identity:sync-bootstrap", signal }).catch(() => {});
+      if (currentLayout() === 2) void this.startup.schedule(() => this.tidyStore(), { priority: "idle", label: "identity:legacy-tidy", signal }).catch(() => {});
+    });
+    this.app.workspace.trigger("orbit-identity:loaded");
+  }
+
+  async withGitSlot(work) {
+    const release = await this.startup.gitSlot({ signal: this.lifetime.signal });
+    try { return await work(); } finally { release(); }
+  }
+
+  signalMilestone(name) {
+    if (!this.disposed) this.startup.signal(name);
+  }
+
+  async resolveActor() {
+    try {
+      const root = this.app.vault.adapter?.getBasePath?.();
+      const stamp = typeof root === "string" && root ? await identityStamp(root) : "";
+      if (this.disposed) return;
+      const verified = this.verifiedIdentity, painted = this.paintedStatus;
+      if (stamp && verified?.stamp === stamp && verified.root === root) return;
+      if (!this.identityAttempted && stamp && painted?.stamp === stamp && painted.root === root) {
+        this.actor = painted.login;
+        this.identityError = "";
+        this.identityAttempted = true;
+        this.verifiedIdentity = { login: painted.login, stamp, root };
+        this.changed();
+        void this.startup.schedule(() => this.withGitSlot(() => this.refresh({ identity: true, journal: false })), { priority: "idle", label: "identity:verify", signal: this.lifetime.signal }).catch(() => {});
+        return;
+      }
+      await this.withGitSlot(() => this.refresh({ identity: true, journal: false })).catch(() => {});
+    } finally {
+      this.signalMilestone("identity:actor");
+    }
+  }
+
+  checkIdentity() {
+    if (this.disposed || !this.layoutStarted) return Promise.resolve();
+    if (this.identityCheck) return this.identityCheck;
+    this.identityCheck = (async () => {
+      const root = this.app.vault.adapter?.getBasePath?.();
+      const stamp = typeof root === "string" && root ? await identityStamp(root) : "";
+      if (this.disposed) return;
+      const verified = this.verifiedIdentity;
+      if (stamp && verified?.stamp === stamp && verified.root === root) return;
+      await this.backgroundRefresh(true, { journal: false });
+    })().finally(() => { this.identityCheck = null; });
+    return this.identityCheck;
+  }
+
+  async startCollaboration() {
+    let failure = null;
+    try { await this.extension.start(); }
+    catch (error) { failure = error; }
+    if (this.disposed) return;
+    this.membersSettled = true;
+    this.setIssue("startup", failure);
+    this.signalMilestone("identity:workspace");
+    this.lifecycle?.retry();
+    try {
+      await this.reminderService.start();
+      if (this.disposed) { this.reminderService.dispose(); return; }
+    } catch (error) {
+      this.setIssue("reminders", error);
+    } finally {
+      this.resolveRemindersReady?.();
+      this.resolveRemindersReady = null;
+      this.signalMilestone("identity:reminders");
+    }
+    const after = this.app.plugins?.enabledPlugins?.has?.("orbit-sync") ? ["identity:reminders", "sync:first-cycle"] : ["identity:reminders"];
+    void this.startup.schedule(() => { if (!this.disposed) this.guide.start(); }, { priority: "idle", after, label: "identity:guide", signal: this.lifetime.signal }).catch(() => {});
+  }
+
+  startJournalPoll() {
+    const { pollWhileVisible } = require("../../orbit-core/runtime/visibility");
+    this.register(pollWhileVisible(() => this.backgroundRefresh(false), { intervalMs: POLL_MS, win: this.app }));
   }
 
   suiteBuild() { return `${this.manifest?.version || "0.0.0"}+${BUILD}`; }
 
-  watchStore() {
-    const relevant = path => typeof path === "string" && inStore(path) && !path.endsWith(".md");
-    const changed = (file, oldPath) => { if (relevant(file?.path) || relevant(oldPath)) this.scheduleStoreRefresh(); };
-    for (const name of ["create", "modify", "delete", "rename"]) this.registerEvent(this.app.vault.on(name, changed));
+  watchVault() {
+    for (const name of ["create", "modify", "delete", "rename"]) this.registerEvent(this.app.vault.on(name, (file, oldPath) => this.vaultChanged(name, file?.path, oldPath)));
     const root = this.app.vault.adapter?.getBasePath?.();
     if (typeof root === "string" && root) {
-      try { this.stopHead = watchHead({ root, onChange: () => this.scheduleStoreRefresh() }); } catch {}
+      try { this.stopHead = watchHead({ root, app: this.app, onChange: () => {} }); } catch { this.stopHead = null; }
     }
   }
-  scheduleStoreRefresh() {
-    if (this.disposed || this.storeTimer) return;
+
+  vaultChanged(kind, path, oldPath) {
+    if (this.disposed) return;
+    const paths = [path, oldPath].filter(item => typeof item === "string" && item);
+    if (kind !== "modify") {
+      if (paths.length) for (const item of paths) forgetPhysicalPaths(item);
+      else forgetPhysicalPaths();
+    }
+    for (const item of paths) this.routeStorePath(kind, item);
+  }
+
+  routeStorePath(kind, path) {
+    if (isSyncFile(path)) {
+      this.syncFileAdmins = null;
+      window.clearTimeout(this.adminTimer);
+      this.adminTimer = window.setTimeout(() => { void this.refreshAdmins(); }, ADMIN_REFRESH_DELAY_MS);
+      return;
+    }
+    const entry = inStore(path) ? placeOf(path) : null;
+    if (!entry) return;
+    if (entry.layout === 1 && currentLayout() === 2) {
+      if (kind !== "delete") this.scheduleTidy(LEGACY_TIDY_DELAY_MS);
+      return;
+    }
+    if (entry.layout !== currentLayout()) return;
+    if (entry.key === "team") this.scheduleTeamRefresh();
+    else if (entry.key === "devices") this.scheduleDevicesRead();
+    else if (JOURNAL_PLACES.includes(entry.key) && this.journal.storeChanged([path])) this.scheduleStoreRefresh([path]);
+  }
+
+  storePaths(paths) {
+    return paths.filter(path => {
+      const entry = typeof path === "string" && inStore(path) ? placeOf(path) : null;
+      return Boolean(entry) && entry.layout === currentLayout() && JOURNAL_PLACES.includes(entry.key);
+    });
+  }
+
+  pulled(detail) {
+    if (this.disposed) return;
+    const lists = ["added", "modified", "deleted"].map(field => detail?.[field]);
+    const paths = lists.every(Array.isArray) ? lists.flat() : Array.isArray(detail?.changed) ? detail.changed : [];
+    for (const path of paths) {
+      if (typeof path !== "string") continue;
+      const entry = inStore(path) ? placeOf(path) : null;
+      if (entry?.layout === currentLayout() && entry.key === "team") this.scheduleTeamRefresh();
+      else if (entry?.layout === currentLayout() && entry.key === "devices") this.scheduleDevicesRead();
+    }
+    const store = this.storePaths(paths);
+    if (!store.length) return;
+    this.journal.storeChanged(store);
+    this.refreshStoreNow(store);
+  }
+
+  headMoved(detail) {
+    if (this.disposed || ["added", "modified", "deleted"].every(field => Array.isArray(detail?.[field]))) return;
+    this.storeUnnamed();
+  }
+
+  storeUnnamed() {
+    if (this.disposed) return;
+    this.journal.storeChanged();
+    this.scheduleStoreRefresh(null);
+  }
+
+  queueStorePaths(paths) {
+    if (paths === null) this.pendingStorePaths = "all";
+    else if (this.pendingStorePaths !== "all") this.pendingStorePaths = new Set([...(this.pendingStorePaths || []), ...paths]);
+  }
+
+  takeStorePaths() {
+    const pending = this.pendingStorePaths;
+    this.pendingStorePaths = null;
+    return pending === "all" || !pending ? null : [...pending];
+  }
+
+  scheduleStoreRefresh(paths = null) {
+    if (this.disposed) return;
+    this.queueStorePaths(paths);
+    if (this.storeTimer) return;
     this.storeTimer = window.setTimeout(async () => {
       this.storeTimer = null;
       if (this.refreshPromise) await this.refreshPromise.catch(() => {});
-      if (!this.disposed) void this.backgroundRefresh(false);
+      if (!this.disposed) void this.backgroundRefresh(false, { paths: this.takeStorePaths() });
     }, STORE_EVENT_DELAY_MS);
   }
 
+  refreshStoreNow(paths) {
+    if (this.disposed) return;
+    this.queueStorePaths(paths);
+    if (this.storeTimer || this.storeNow) return;
+    this.storeNow = (async () => {
+      while (this.pendingStorePaths && !this.storeTimer && !this.disposed) {
+        if (this.refreshPromise) await this.refreshPromise.catch(() => {});
+        if (!this.disposed && !this.storeTimer) await this.backgroundRefresh(false, { paths: this.takeStorePaths() });
+      }
+    })().finally(() => { this.storeNow = null; });
+  }
+
+  scheduleTeamRefresh() {
+    if (this.disposed) return;
+    window.clearTimeout(this.teamTimer);
+    this.teamTimer = window.setTimeout(() => { if (!this.disposed) void this.backgroundRefresh(false); }, TEAM_REFRESH_DELAY_MS);
+  }
+
+  scheduleDevicesRead() {
+    if (this.disposed) return;
+    window.clearTimeout(this.devicesTimer);
+    this.devicesTimer = window.setTimeout(() => {
+      if (this.disposed) return;
+      void this.readDevices().then(() => { if (!this.disposed) this.changed(); }).catch(() => {});
+    }, TEAM_REFRESH_DELAY_MS);
+  }
+
   registerIdentityCommands() {
-    this.addCommand({ id: "open-identity", name: t("Open identity and collaboration status"), callback: () => this.openOverview() });
-    this.addCommand({ id: "refresh-identity", name: t("Refresh Git identity and collaboration records"), callback: () => { void this.refreshFromCommand(); } });
-    this.addCommand({ id: "publish-member-card", name: t("Edit my alias"), callback: () => this.openMemberCard() });
-    this.addCommand({ id: "create-attributed-note", name: t("Create attributed Markdown note"), callback: () => this.openNewNote() });
-    this.addCommand({ id: "show-my-reminders", name: t("Show my reminders"), callback: () => { void this.showMyReminders(); } });
+    this.addCommand({ id: "open-identity", name: t("Open identity and collaboration status"), callback: () => { if (this.journal) this.openOverview(); } });
+    this.addCommand({ id: "refresh-identity", name: t("Refresh Git identity and collaboration records"), callback: () => { if (this.journal) void this.refreshFromCommand(); } });
+    this.addCommand({ id: "publish-member-card", name: t("Edit my alias"), callback: () => { if (this.journal) this.openMemberCard(); } });
+    this.addCommand({ id: "create-attributed-note", name: t("Create attributed Markdown note"), callback: () => { if (this.journal) this.openNewNote(); } });
+    this.addCommand({ id: "show-my-reminders", name: t("Show my reminders"), callback: () => { if (this.reminderService) void this.showMyReminders(); } });
     this.addCommand({ id: "set-document-policy", name: t("Set document priority and permission"), checkCallback: (checking) => {
+      if (!this.journal) return false;
       const file = this.activeMarkdownFile();
       if (!this.policyTarget(file)) return false;
       if (!checking) this.openDocumentPolicy(file);
@@ -401,12 +603,12 @@ class OrbitIdentityPlugin extends Plugin {
     this.addCommand({ id: "open-guide", name: t("Open the getting started guide"), callback: () => this.guide?.open() });
     this.addCommand({ id: "open-access", name: t("Owners and permissions of this note"), checkCallback: checking => {
       const file = this.activeMarkdownFile();
-      if (!file || this.disposed) return false;
+      if (!file || this.disposed || !this.access) return false;
       if (!checking) this.access.openDialog(file.path);
       return true;
     } });
-    this.addCommand({ id: "normalize-all-document-properties", name: t("Normalize all document properties"), callback: () => { if (!this.disposed) new maintenance.NormalizeReportModal(this).open(); } });
-    this.addCommand({ id: "rebuild-caches", name: t("Rebuild caches and clean up"), callback: () => { if (!this.disposed) new maintenance.MaintenanceModal(this).open(); } });
+    this.addCommand({ id: "normalize-all-document-properties", name: t("Normalize all document properties"), callback: () => { if (!this.disposed && this.extension) new (require("./maintenance").NormalizeReportModal)(this).open(); } });
+    this.addCommand({ id: "rebuild-caches", name: t("Rebuild caches and clean up"), callback: () => { if (!this.disposed && this.journal) new (require("./maintenance").MaintenanceModal)(this).open(); } });
     this.addCommand({ id: "normalize-document-properties", name: t("Normalize document properties"), checkCallback: (checking) => {
       const file = this.activeMarkdownFile();
       if (!this.policyTarget(file) || !this.extension) return false;
@@ -507,33 +709,40 @@ class OrbitIdentityPlugin extends Plugin {
     return pending;
   }
 
-  refresh({ identity = false, journal = true } = {}) {
+  refresh({ identity = false, journal = true, paths = null } = {}) {
     try { this.assertActive(); } catch (error) { return Promise.reject(error); }
     if (identity) this.identityRequested = true;
-    if (journal && !(this.refreshPromise && this.passJournal)) this.journalRequested = true;
+    if (journal) this.requestJournal(paths);
     if (this.refreshPromise) return this.refreshPromise;
     this.refreshPromise = Promise.resolve().then(async () => {
+      let identityFailure = null, journalFailure = null;
       do {
-        const readGit = this.identityRequested, readJournal = this.journalRequested;
-        this.identityRequested = false; this.journalRequested = false; this.passJournal = readJournal;
-        let failure = null;
+        const readGit = this.identityRequested, readJournal = this.journalRequested, journalPaths = this.journalPaths;
+        this.identityRequested = false; this.journalRequested = false; this.journalPaths = null;
+        this.passJournal = readJournal; this.passPaths = journalPaths;
         if (readGit) {
           this.identityAttempted = true;
           try {
             const adapter = this.app.vault.adapter;
             if (typeof adapter.getBasePath !== "function") throw new Error(t("A desktop filesystem vault is required to read Git identity."));
-            const login = await readIdentity(adapter.getBasePath());
+            const root = adapter.getBasePath();
+            const stamp = await identityStamp(root);
+            this.assertActive();
+            const login = await readIdentity(root);
             this.assertActive();
             if (login !== null && (typeof login !== "string" || !validLogin(login) || login !== login.toLowerCase())) {
               throw new Error(t("Git identity did not return a valid lowercase GitHub login."));
             }
             this.actor = login;
             this.identityError = "";
+            this.verifiedIdentity = { login, stamp, root };
+            identityFailure = null;
           } catch (error) {
             if (this.disposed) throw error;
             this.actor = null;
             this.identityError = messageOf(error);
-            failure = error;
+            this.verifiedIdentity = null;
+            identityFailure = error;
           }
         }
         this.assertActive();
@@ -542,43 +751,65 @@ class OrbitIdentityPlugin extends Plugin {
           await this.readDevices();
           this.assertActive();
           try {
-            await this.withJournal(() => this.journal.refresh());
+            await this.withJournal(() => journalPaths ? this.journal.refresh({ paths: journalPaths }) : this.journal.refresh());
             this.assertActive();
             const errors = this.journal.errors();
             if (errors.length) throw new Error(t("The collaboration journal has {count} diagnostic(s). Fix the original records before writing.", { count: errors.length }));
             this.journalError = "";
             this.lastChecked = new Date();
+            journalFailure = null;
             this.journalHealthy();
           } catch (error) {
             if (this.disposed) throw error;
             this.journalError = messageOf(error);
-            failure = failure || error;
+            journalFailure = error;
           }
+          if (this.layoutStarted) this.signalMilestone("identity:journal");
         }
-        this.changed(readGit);
+        this.changed();
         if (this.layoutStarted && this.actor) void this.announceDevice();
-        if (failure) throw failure;
       } while ((this.identityRequested || this.journalRequested) && !this.disposed);
+      const failure = identityFailure || journalFailure;
+      if (failure) throw failure;
     }).finally(() => {
-      this.refreshPromise = null; this.passJournal = false;
+      this.refreshPromise = null; this.passJournal = false; this.passPaths = null;
       if (!this.disposed) this.changed();
     });
     this.changed();
     return this.refreshPromise;
   }
 
-  async backgroundRefresh(identity, { journal = true } = {}) {
+  requestJournal(paths) {
+    const list = Array.isArray(paths) ? paths.filter(path => typeof path === "string" && path) : null;
+    const inFlight = this.refreshPromise && this.passJournal;
+    if (inFlight && (!this.passPaths || (list && list.every(path => this.passPaths.includes(path))))) return;
+    if (!list) {
+      this.journalRequested = true;
+      this.journalPaths = null;
+      return;
+    }
+    if (this.journalRequested && !this.journalPaths) return;
+    this.journalRequested = true;
+    this.journalPaths = [...new Set([...(this.journalPaths || []), ...list])];
+  }
+
+  async backgroundRefresh(identity, { journal = true, paths = null } = {}) {
     if (this.storeMoving) return;
     this.backgroundDepth = (this.backgroundDepth || 0) + 1;
     try {
       const before = this.actor;
-      await this.refresh({ identity, journal });
+      await this.refresh({ identity, journal, paths });
       this.lifecycle?.retry();
       if (this.extension?.ready && ((identity && this.actor !== before) || this.extension.foldersStale?.())) await this.extension.join();
       if (this.extension?.ready && this.getActor()) {
-        await this.workspaceService.syncDiscussionProjections?.();
+        const projection = `${this.journal.revision?.()}:${this.workspaceService.recordsRevision}:${this.getActor()}`;
+        if (projection !== this.projectionKey) {
+          await this.workspaceService.syncDiscussionProjections?.();
+          this.projectionKey = projection;
+        }
         if (this.issues?.projection) this.setIssue("projection", null);
       }
+      if (journal && !this.journalError) void this.extension?.resume();
       this.backgroundError = "";
     } catch (error) {
       if (this.disposed) return;
@@ -595,6 +826,11 @@ class OrbitIdentityPlugin extends Plugin {
     if (this.refreshPromise) return this.refreshPromise;
     if (!this.journalError && this.lastChecked && Date.now() - this.lastChecked.getTime() < FRESH_MS) return Promise.resolve();
     return this.refresh();
+  }
+
+  journalWritable() {
+    if (this.refreshPromise) return this.refreshPromise;
+    return this.journalError || !this.lastChecked ? this.refresh() : Promise.resolve();
   }
 
   async refreshFromCommand() {
@@ -665,17 +901,6 @@ class OrbitIdentityPlugin extends Plugin {
   adminReadiness() { return { ready: true, waiting: [], devices: [] }; }
   refreshAdmins() { return refreshAdminList(this); }
   readSyncFileAdmins() { return readSyncFileAdmins(this); }
-  watchAdmins() {
-    const changed = (file, oldPath) => {
-      if (!isSyncFile(file?.path) && !isSyncFile(oldPath)) return;
-      this.syncFileAdmins = null;
-      window.clearTimeout(this.adminTimer);
-      this.adminTimer = window.setTimeout(() => { void this.refreshAdmins(); }, 300);
-    };
-    for (const name of ["create", "modify", "delete", "rename"]) this.registerEvent(this.app.vault.on(name, changed));
-    void this.refreshAdmins();
-  }
-
   storeStatus() { return getStoreStatus(this); }
 
   storeChanged() {
@@ -687,13 +912,6 @@ class OrbitIdentityPlugin extends Plugin {
   migrateStore(args = {}) { return migrateStoreLayout(this, args); }
   layoutSwitched(layout) { return onLayoutSwitched(this, layout); }
 
-  watchLegacyStore() {
-    const legacy = path => typeof path === "string" && inLayout(path, 1);
-    for (const name of ["create", "modify", "rename"]) this.registerEvent(this.app.vault.on(name, (file, old) => {
-      if (currentLayout() === 2 && (legacy(file?.path) || legacy(old))) this.scheduleTidy(10000);
-    }));
-    if (currentLayout() === 2) this.scheduleTidy(30000);
-  }
   scheduleTidy(delay) {
     if (this.disposed) return;
     window.clearTimeout(this.tidyTimer);
@@ -772,19 +990,9 @@ class OrbitIdentityPlugin extends Plugin {
   writePropertyTypes() { return writeMissingPropertyTypes(this); }
   writeCatalog() { return writeStoreCatalog(this); }
 
-  watchTeamFiles() {
-    const relevant = path => typeof path === "string" && (path === place("team") || path === place("devices") || path.startsWith(`${place("devices")}/`));
-    const changed = (file, oldPath) => {
-      if (!relevant(file?.path) && !relevant(oldPath)) return;
-      window.clearTimeout(this.teamTimer);
-      this.teamTimer = window.setTimeout(() => { if (!this.disposed) void this.backgroundRefresh(false); }, 300);
-    };
-    for (const name of ["create", "modify", "delete", "rename"]) this.registerEvent(this.app.vault.on(name, changed));
-  }
-
   async tiebreak(id, choice) {
     this.assertActive();
-    await this.currentRefresh();
+    await this.journalWritable();
     this.assertActive();
     if (!this.getActor()) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
     try { return await this.withJournal(() => this.journal.tiebreak(id, choice)); }
@@ -798,8 +1006,7 @@ class OrbitIdentityPlugin extends Plugin {
     try {
       const manifest = `${this.app.vault.configDir}/plugins/orbit-sync/manifest.json`, adapter = this.app.vault.adapter;
       if (plugins.enabledPlugins?.has?.("orbit-sync") && !plugins.plugins?.["orbit-sync"]) {
-        await new Promise(resolve => window.setTimeout(resolve, 5000));
-        if (!this.disposed && !plugins.plugins?.["orbit-sync"]) this.reportSyncNotLoaded();
+        if (!this.disposed) this.reportSyncNotLoaded();
         return;
       }
       if (plugins.enabledPlugins?.has?.("orbit-sync") || plugins.plugins?.["orbit-sync"] || !(await adapter.exists(manifest)) || !(await adapter.exists(syncFileOf(this.app)))) return;
@@ -816,19 +1023,24 @@ class OrbitIdentityPlugin extends Plugin {
     this.setIssue("sync-bootstrap", new Error(text));
     const fragment = document.createDocumentFragment();
     fragment.createSpan({ text });
-    const busy = on => { action.disabled = on; action.classList.toggle("is-loading", on); if (on) action.setAttribute("aria-busy", "true"); else action.removeAttribute("aria-busy"); };
-    const action = button(fragment, t("Let Obsidian Git sync"), async () => {
-      busy(true);
-      try {
-        await restoreObsidianGit(this.app);
-        this.setIssue("sync-bootstrap", new Error(t("Orbit Sync did not load; Obsidian Git syncs this device.")));
-        notice.hide();
-      } catch (error) {
-        busy(false);
-        this.setIssue("sync-bootstrap", new Error(t("Orbit could not turn on Obsidian Git's sync: {error}", { error: messageOf(error) })));
-      }
+    const action = button(fragment, t("Let Obsidian Git sync"), () => {
+      const { runBusy } = require("../../orbit-core/ui/loading");
+      void runBusy(action, () => this.letObsidianGitSync(notice));
     }, { primary: true, hook: "obsidian-git" });
     const notice = new Notice(fragment, 0);
+    this.syncNotice = notice;
+  }
+
+  async letObsidianGitSync(notice) {
+    try {
+      const { restoreObsidianGit } = require("./sync-takeover");
+      await restoreObsidianGit(this.app);
+      this.setIssue("sync-bootstrap", new Error(t("Orbit Sync did not load; Obsidian Git syncs this device.")));
+      notice?.hide();
+      if (this.syncNotice === notice) this.syncNotice = null;
+    } catch (error) {
+      this.setIssue("sync-bootstrap", new Error(t("Orbit could not turn on Obsidian Git's sync: {error}", { error: messageOf(error) })));
+    }
   }
 
   lifecycleCall(read, fallback) {
@@ -839,6 +1051,14 @@ class OrbitIdentityPlugin extends Plugin {
     const list = typeof this.workspaceService?.quarantined === "function" ? this.workspaceService.quarantined() : [];
     this.setIssue("quarantine", list.length ? new Error(t("{count} note(s) could not be read for tasks and are set aside, so their tasks may be out of date: {files}", {
       count: list.length, files: list.slice(0, 3).map(item => item.path).join(", ") })) : null);
+  }
+
+  workspacePublished() {
+    if (this.disposed) return;
+    this.quarantineIssue();
+    const persistence = this.workspaceService.persistenceIssue;
+    this.setIssue("history-persistence", persistence ? new Error(t("Orbit could not save the task history on this device and tries again: {error}", { error: persistence })) : null);
+    if (this.serviceStateKey() !== this.serviceState) this.changed();
   }
 
   setIssue(key, error) {
@@ -855,7 +1075,7 @@ class OrbitIdentityPlugin extends Plugin {
     if (kind === "comment" && (patch.documentId || this.journal.get(kind, id)?.values.documentId)) return commentsProvider(this).mutate(id, patch, options);
     if (kind === "reaction") {
       const commentId = this.journal.get(kind, id)?.values.commentId || patch.commentId;
-      if (id !== `${commentId}--${this.getActor()}` || Object.keys(patch).some(key => !["commentId", "value"].includes(key)) || (patch.commentId && patch.commentId !== commentId)) throw new Error("You can write only your own comment reaction.");
+      if (id !== `${commentId}--${this.getActor()}` || Object.keys(patch).some(key => !["commentId", "value"].includes(key)) || (patch.commentId && patch.commentId !== commentId)) throw new Error(t("You can write only your own comment reaction."));
       return commentsProvider(this).react(commentId, patch.value, options);
     }
     if (kind === "task" && this.workspaceService && (this.workspaceService.get(id) || !this.journal.get(kind, id))) {
@@ -898,7 +1118,7 @@ class OrbitIdentityPlugin extends Plugin {
     const decisionComment = kind === "comment" && (patch.decisionId || previous?.values.decisionId);
     if (["comment", "decision"].includes(kind) && !decisionComment && taskId && this.workspaceService?.get(taskId)) await this.workspaceService.pinTask(taskId);
     const guardedOptions = { ...options, expectedHeads: options?.expectedHeads ?? previous?.heads ?? [] };
-    await this.currentRefresh();
+    await this.journalWritable();
     this.assertActive();
     if (!this.getActor()) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
     try {
@@ -916,7 +1136,7 @@ class OrbitIdentityPlugin extends Plugin {
       if (kind === "comment" && !decisionComment && taskId && this.workspaceService?.syncTaskComments) {
         try { await this.workspaceService.syncTaskComments(taskId); this.setIssue("projection", null); }
         catch (error) {
-          this.workspaceService.discussionSignature = null;
+          this.workspaceService.discussionSignature = null; this.projectionKey = null;
           this.setIssue("projection", new Error(t("The comment was saved, but its Markdown projection could not be updated: {error}", { error: messageOf(error) })));
         }
       }
@@ -933,7 +1153,7 @@ class OrbitIdentityPlugin extends Plugin {
 
   async purge(kind, id, options = {}) {
     this.assertActive();
-    await this.currentRefresh();
+    await this.journalWritable();
     this.assertActive();
     if (!this.getActor()) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
     const record = this.journal.get(kind, id);
@@ -945,7 +1165,7 @@ class OrbitIdentityPlugin extends Plugin {
       if (taskId && this.workspaceService?.syncTaskComments) {
         try { await this.workspaceService.syncTaskComments(taskId); this.setIssue("projection", null); }
         catch (error) {
-          this.workspaceService.discussionSignature = null;
+          this.workspaceService.discussionSignature = null; this.projectionKey = null;
           this.setIssue("projection", new Error(t("The comment was deleted, but its Markdown projection could not be updated: {error}", { error: messageOf(error) })));
         }
       }
@@ -957,7 +1177,7 @@ class OrbitIdentityPlugin extends Plugin {
 
   async restore(receiptId) {
     this.assertActive();
-    await this.currentRefresh();
+    await this.journalWritable();
     this.assertActive();
     if (!this.getActor()) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
     try {
@@ -968,7 +1188,7 @@ class OrbitIdentityPlugin extends Plugin {
         catch (error) { this.setIssue("projection", new Error(t("The comment was restored, but its Markdown projection could not be updated: {error}", { error: messageOf(error) }))); }
       }
       for (const record of records.filter(record => record.kind === "decision")) {
-        if (record.values?.documentId || String(record.values?.rationale || "").startsWith("审阅 [[")) continue;
+        if (record.values?.documentId || isReviewDecision(record.values) || String(record.values?.rationale || "").startsWith("审阅 [[")) continue;
         const path = `${place("decisions")}/${record.id}.md`;
         if (this.app.vault.getAbstractFileByPath(path) || !await this.app.vault.adapter.exists(place("decisions"))) continue;
         if (await this.decisionEmbeddedInLiveNote(record.id, path)) continue;
@@ -1011,7 +1231,7 @@ class OrbitIdentityPlugin extends Plugin {
 
   async flagRecord(action, kind, id, options = {}) {
     this.assertActive();
-    await this.currentRefresh();
+    await this.journalWritable();
     this.assertActive();
     if (!this.getActor()) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
     try { return await this.withJournal(() => action === "archive" ? this.journal.archive(kind, id, options) : this.journal.unarchive(kind, id, options)); }
@@ -1037,18 +1257,33 @@ class OrbitIdentityPlugin extends Plugin {
   }
 
   getMembers() {
+    return this.memberList().map(member => ({ ...member, aliases: Array.isArray(member.aliases) ? [...member.aliases] : member.aliases }));
+  }
+
+  memberList() {
     const roster = this.workspaceService?.roster, revision = typeof this.journal.revision === "function" ? this.journal.revision() : null;
     const memo = this.membersMemo;
-    let list = memo && revision !== null && memo.revision === revision && memo.roster === roster ? memo.list : null;
-    if (!list) {
-      const members = new Map((roster || []).map(member => [member.id, { ...member, joined: false }]));
-      for (const record of this.journal.list("member").filter(record => !hasConflicts(record))) {
-        members.set(record.id, { ...(members.get(record.id) || {}), id: record.id, label: record.values.label, aliases: [...(record.values.aliases || [])], joined: true });
-      }
-      list = [...members.values()].sort((a, b) => a.id.localeCompare(b.id));
-      this.membersMemo = revision === null ? null : { revision, roster, list };
+    if (memo && revision !== null && memo.revision === revision && memo.roster === roster) return memo.list;
+    const members = new Map((roster || []).map(member => [member.id, { ...member, joined: false }]));
+    for (const record of this.journal.list("member").filter(record => !hasConflicts(record))) {
+      members.set(record.id, { ...(members.get(record.id) || {}), id: record.id, label: record.values.label, aliases: [...(record.values.aliases || [])], joined: true });
     }
-    return list.map(member => ({ ...member, aliases: Array.isArray(member.aliases) ? [...member.aliases] : member.aliases }));
+    const list = Object.freeze([...members.values()].sort((a, b) => a.id.localeCompare(b.id)).map(member => Object.freeze(member)));
+    const key = JSON.stringify(list);
+    if (key !== this.membersKey) { this.membersKey = key; this.membersCount = (this.membersCount || 0) + 1; }
+    this.membersMemo = revision === null ? null : { revision, roster, list, labels: new Map(list.map(member => [member.id, member.label])) };
+    return list;
+  }
+
+  membersRevision() {
+    this.memberList();
+    return this.membersCount || 0;
+  }
+
+  memberLabel(login) {
+    const list = this.memberList();
+    const labels = this.membersMemo?.list === list ? this.membersMemo.labels : new Map(list.map(member => [member.id, member.label]));
+    return labels.get(login);
   }
 
   request(request) {
@@ -1062,13 +1297,37 @@ class OrbitIdentityPlugin extends Plugin {
 
   changed(identity = false) {
     if (this.disposed) return;
-    this.renderStatus();
-    for (const listener of this.listeners) listener();
-    const serviceState = JSON.stringify([this.actor, ...this.problems(), this.journal.errors().length, this.adminList]);
-    if (identity || serviceState !== this.serviceState) {
-      this.serviceState = serviceState;
-      this.app.workspace.trigger("orbit-identity:changed");
+    const serviceState = this.serviceStateKey();
+    const previous = this.serviceState;
+    this.serviceState = serviceState;
+    if (identity || serviceState !== previous) this.app.workspace.trigger("orbit-identity:changed");
+    if (previous !== undefined && serviceState !== previous) this.bus.publish("identity.actor", {});
+    this.guarded("status", () => this.renderStatus());
+    for (const listener of [...this.listeners]) this.guarded("listener", listener);
+  }
+
+  serviceStateKey() {
+    return JSON.stringify([this.actor, ...this.problems(), this.journal.errors().length, this.adminList, this.membersRevision()]);
+  }
+
+  guarded(label, work) {
+    try { work(); }
+    catch (error) {
+      const message = messageOf(error);
+      const key = `${label}:${message}`;
+      if (this.reportedFailure === key) return;
+      this.reportedFailure = key;
+      this.logger?.warn("identity.listener-failed", { label, error: message });
     }
+  }
+
+  journalChanged(detail) {
+    if (this.disposed) return;
+    const keys = Array.isArray(detail?.keys) ? Object.freeze([...detail.keys]) : null;
+    const places = Array.isArray(detail?.places) ? Object.freeze([...detail.places]) : null;
+    this.changed();
+    this.app.workspace.trigger("orbit-collab:changed", { keys, places });
+    this.bus.publish("store.records", { keys, places });
   }
 
   problems() {
@@ -1080,18 +1339,29 @@ class OrbitIdentityPlugin extends Plugin {
     const diagnostics = this.journal.errors(), problems = this.problems();
     const failed = problems.length > 0 || diagnostics.length > 0;
     const pending = failed && !diagnostics.length && problems.length === 1 && problems[0] === this.folderError && !!this.extension?.memberFolders?.renaming;
-    const state = pending ? "pending" : failed ? "error" : this.actor ? "ready" : "unavailable";
-    const members = this.getMembers(), label = members.find(member => member.id === this.actor)?.label || this.actor;
-    const text = pending ? t("Orbit · {name} · Folders pending", { name: label }) : failed ? t("Orbit · Needs attention") : this.actor ? t("Orbit · {name}", { name: label }) : t("Orbit · Set up identity");
+    const loading = !failed && !this.actor && !this.identityAttempted;
+    const painted = loading ? this.paintedStatus : null;
+    const state = pending ? "pending" : failed ? "error" : this.actor ? "ready" : loading ? "loading" : "unavailable";
+    const members = this.memberList(), login = this.actor || painted?.login || null;
+    const label = (this.actor ? this.memberLabel(this.actor) : painted?.label) || login;
+    const text = pending ? t("Orbit · {name} · Folders pending", { name: label }) : failed ? t("Orbit · Needs attention") : this.actor ? t("Orbit · {name}", { name: label })
+      : loading ? label ? t("Orbit · {name}", { name: label }) : t("Orbit · Reading identity…") : t("Orbit · Set up identity");
     this.statusEl.dataset.state = state;
-    const avatar = `${this.actor || ""}:${label || ""}:${personColor(this.actor, members)}`;
+    const avatar = `${login || ""}:${label || ""}:${personColor(login, members)}`;
     if (this.statusDot.dataset.actor !== avatar) {
-      this.statusDot.empty(); renderPerson(this.statusDot, this.actor, { label, members }); this.statusDot.dataset.actor = avatar;
+      this.statusDot.empty(); renderPerson(this.statusDot, login, { label, members }); this.statusDot.dataset.actor = avatar;
     }
     this.statusText.setText(text);
     const detail = failed ? [...problems, t("Open Orbit Identity to review errors and refresh.")].join(" ") : this.actor
-      ? t("{name} · @{login} · Click to edit your alias.", { name: label, login: this.actor }) : t("Set a GitHub noreply Git email, then refresh Orbit Identity.");
+      ? t("{name} · @{login} · Click to edit your alias.", { name: label, login: this.actor }) : loading ? t("Orbit is reading your Git identity.") : t("Set a GitHub noreply Git email, then refresh Orbit Identity.");
     this.statusEl.setAttribute("aria-label", `${text}. ${detail}`);
+    const verified = this.verifiedIdentity;
+    if (!verified || verified.login !== this.actor || !verified.stamp) return;
+    const model = { login: verified.login, label: label || "", stamp: verified.stamp, root: verified.root };
+    const key = JSON.stringify(model);
+    if (key === this.statusSnapshotKey) return;
+    this.statusSnapshotKey = key;
+    this.statusSnapshot?.write(model);
   }
 
   notifyError(error) {
@@ -1110,15 +1380,15 @@ class OrbitIdentityPlugin extends Plugin {
     } catch (error) { this.notifyError(error); }
   }
 
-  openOverview() { if (!this.disposed) new IdentityOverviewModal(this).open(); }
-  openMemberCard() { if (!this.disposed) new MemberCardModal(this).open(); }
+  openOverview() { if (!this.disposed) new (require("./dialogs").IdentityOverviewModal)(this).open(); }
+  openMemberCard() { if (!this.disposed) new (require("./dialogs").MemberCardModal)(this).open(); }
   openStatus() {
     if (this.getActor() && !this.problems().length && !this.journal.errors().length) this.openMemberCard();
     else this.openOverview();
   }
-  openMemberProfile(login) { if (!this.disposed && login) new MemberProfileModal(this, login).open(); }
-  openDocumentPolicy(file) { if (!this.disposed && file) new DocumentPolicyModal(this, file).open(); }
-  openNewNote(folder = this.settings.defaultFolder) { if (!this.disposed) new NewNoteModal(this, folder).open(); }
+  openMemberProfile(login) { if (!this.disposed && login) new (require("./dialogs").MemberProfileModal)(this, login).open(); }
+  openDocumentPolicy(file) { if (!this.disposed && file) new (require("./dialogs").DocumentPolicyModal)(this, file).open(); }
+  openNewNote(folder = this.settings.defaultFolder) { if (!this.disposed) new (require("./dialogs").NewNoteModal)(this, folder).open(); }
   async showMyReminders() {
     try {
       this.assertActive();
@@ -1128,14 +1398,25 @@ class OrbitIdentityPlugin extends Plugin {
     } catch (error) { this.notifyError(error); }
   }
 
-  validateNotePath(path, settings = this.settings) {
+  trackedPath(path) {
+    const workspace = this.workspaceService;
+    try {
+      if (this.app.vault.getAbstractFileByPath(path)) return workspace.allowedSource(path);
+      const scope = workspace.scope;
+      if (!inScope(path, scope) && !(safePath(path) && workspace.personalPaths.has(path) && !scope.excludedFolders.some(folder => within(path, folder)))) return false;
+      this.validateNotePath(path, this.settings, { physical: false });
+      return true;
+    } catch { return false; }
+  }
+
+  validateNotePath(path, settings = this.settings, { physical = true } = {}) {
     if (settings === this.settings && !this.settingsTrusted) throw new Error(t("Local exclusion settings could not be read. Repair and save preferences before file operations."));
     const segments = relativeSegments(path);
     if (!/\.md$/i.test(path) || segments.some((segment) => segment.startsWith(".") || PROTECTED_FOLDER.test(segment))) {
       throw new Error(t("Choose a Markdown (.md) path outside hidden, private, and archive folders."));
     }
     if (!safeNotePath(path)) throw new Error(t("The collaboration protocol does not allow this note path."));
-    assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), path);
+    if (physical) assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), path);
     const fold = text => String(text ?? "").normalize("NFC").replace(/\/+$/, "").toLowerCase();
     const lower = fold(path);
     if (settings.excludedFolders.some((folder) => { const f = fold(folder); return Boolean(f) && (lower === f || lower.startsWith(`${f}/`)); })) {
@@ -1153,7 +1434,7 @@ class OrbitIdentityPlugin extends Plugin {
     if (this.noteCreationPending) throw new Error(t("Another attributed note is being created. Wait for it to finish."));
     this.noteCreationPending = true;
     try {
-      await this.refresh({ identity: true });
+      await this.refresh({ identity: true, journal: false });
       this.assertActive();
       if (!stillRequested()) return null;
       const actor = this.getActor();
@@ -1292,41 +1573,49 @@ class OrbitIdentityPlugin extends Plugin {
   }
 
   onunload() {
-    const logger = this.logger, sink = logger?.sink;
-    if (sink) void sink.flush().catch(() => {}).finally(() => { if (sink.orbitOwner === this) { sink.orbitOwner = null; sink.configure({}); } });
-    void logger?.dispose().catch(() => {});
     this.disposed = true;
+    try { this.unregisterCapabilities?.(); } catch {}
+    this.unregisterCapabilities = null;
+    this.lifetime?.abort();
+    for (const name of IDENTITY_MILESTONES) this.unloadStep("milestones", () => this.startup?.reset(name));
+    const logger = this.logger, sink = logger?.sink;
+    this.unloadStep("diagnostics", () => { if (sink) void sink.flush().catch(() => {}).finally(() => { if (sink.orbitOwner === this) { sink.orbitOwner = null; sink.configure({}); } }); });
+    this.unloadStep("logger", () => { void logger?.dispose().catch(() => {}); });
     this.resolveRemindersReady?.();
     this.resolveRemindersReady = null;
     this.remindersReady = null;
-    this.reminderService?.dispose();
-    this.commentsService?.dispose();
+    this.unloadStep("reminders", () => this.reminderService?.dispose());
+    this.unloadStep("comments", () => this.commentsService?.dispose());
     this.commentsService = null; this.commentsRegistration = null;
-    this.extension?.dispose();
-    this.access?.dispose();
-    this.guide?.dispose();
-    void this.journal?.dispose?.()?.catch?.(() => {});
-    this.lifecycle?.dispose();
-    this.moves?.dispose();
+    this.unloadStep("extension", () => this.extension?.dispose());
+    this.unloadStep("access", () => this.access?.dispose());
+    this.unloadStep("guide", () => this.guide?.dispose());
+    this.unloadStep("journal", () => { void this.journal?.dispose?.()?.catch?.(() => {}); });
+    this.unloadStep("lifecycle", () => this.lifecycle?.dispose());
+    this.unloadStep("moves", () => this.moves?.dispose());
+    this.unloadStep("snapshot", () => this.statusSnapshot?.dispose());
     this.actor = null;
     this.api = undefined;
-    try { this.unregisterCapabilities?.(); } catch {}
-    this.unregisterCapabilities = null;
     this.identityRequested = false;
-    if (this.pollInterval !== undefined) window.clearInterval(this.pollInterval);
-    if (this.storeTimer !== undefined) window.clearTimeout(this.storeTimer);
-    this.stopHead?.(); this.stopHead = null;
-    if (this.teamTimer !== undefined) window.clearTimeout(this.teamTimer);
-    if (this.adminTimer !== undefined) window.clearTimeout(this.adminTimer);
-    if (this.tidyTimer !== undefined) window.clearTimeout(this.tidyTimer);
-    for (const dialog of [...(this.dialogs || [])]) dialog.close();
+    for (const timer of [this.storeTimer, this.teamTimer, this.devicesTimer, this.adminTimer, this.tidyTimer]) if (timer !== undefined && timer !== null) window.clearTimeout(timer);
+    this.unloadStep("head", () => this.stopHead?.()); this.stopHead = null;
+    for (const dialog of [...(this.dialogs || [])]) this.unloadStep("dialog", () => dialog.close());
+    this.unloadStep("notice", () => this.syncNotice?.hide()); this.syncNotice = null;
     this.listeners?.clear();
     this.statusEl?.remove();
     this.badgeEl?.remove();
-    this.textWidth?.dispose();
+    this.unloadStep("text-width", () => this.textWidth?.dispose());
     this.app.workspace.trigger("orbit-identity:changed");
-    releaseKitStyles(this);
+    this.unloadStep("overlays", () => require("../../orbit-core/ui/floating").closeOverlays(this));
+    this.unloadStep("kit-styles", () => releaseKitStyles(this));
+  }
+
+  unloadStep(label, work) {
+    try { work(); }
+    catch (error) { try { this.logger?.warn("identity.unload-failed", { step: label, error: messageOf(error) }); } catch { return; } }
   }
 }
+
+OrbitIdentityPlugin.settingsFrom = settingsFrom;
 
 module.exports = OrbitIdentityPlugin;

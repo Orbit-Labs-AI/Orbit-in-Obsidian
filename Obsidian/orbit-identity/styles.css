@@ -6,13 +6,13 @@
 
 .orbit-identity-status {
   display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: var(--radius-s);
-  cursor: pointer; color: var(--text-muted); transition: background-color 120ms ease, color 120ms ease;
+  cursor: pointer; color: var(--text-muted); transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;
 }
 .orbit-identity-status:hover, .orbit-identity-status:focus-visible { color: var(--text-normal); background: var(--background-modifier-hover); }
 .orbit-identity-status:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
 .orbit-identity-status-person { position: relative; display: inline-flex; }
 .orbit-identity-status-person .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }
-.orbit-identity-status:not([data-state="ready"]) .orbit-identity-status-person::after {
+.orbit-identity-status:not([data-state="ready"]):not([data-state="loading"]) .orbit-identity-status-person::after {
   content: ""; position: absolute; inset-inline-end: -2px; bottom: -2px; width: 8px; height: 8px; border-radius: 50%;
   background: var(--color-orange); box-shadow: 0 0 0 2px var(--status-bar-background, var(--background-secondary));
 }
@@ -57,7 +57,7 @@ body button.orbit-identity-member:focus-visible { outline: none; box-shadow: var
 .orbit-identity-setup > summary::-webkit-details-marker { display: none; }
 .orbit-identity-setup > summary::after {
   content: ""; flex: 0 0 auto; width: 5px; height: 5px; margin: -2px 2px 0; border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint);
-  transform: rotate(-45deg); transition: transform 120ms ease;
+  transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;
 }
 .orbit-identity-setup[open] > summary::after { margin-top: -5px; transform: rotate(45deg); }
 .orbit-identity-setup > summary:hover { color: var(--text-normal); }
@@ -110,7 +110,7 @@ body .orbit-identity-priority > button:disabled { cursor: default; opacity: .6; 
 .orbit-identity-choices { display: flex; flex: 1 1 100%; flex-direction: column; gap: 6px; }
 .orbit-identity-choice {
   display: flex; align-items: flex-start; gap: 10px; padding: 8px 12px; border: 1px solid var(--orbit-ui-border);
-  border-radius: var(--orbit-ui-radius-s); cursor: pointer; transition: border-color 120ms ease, background-color 120ms ease;
+  border-radius: var(--orbit-ui-radius-s); cursor: pointer; transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease;
 }
 .orbit-identity-choice:hover { border-color: var(--orbit-ui-border-strong); }
 .orbit-identity-choice:has(input:checked) { border-color: hsla(var(--interactive-accent-hsl), .6); background: hsla(var(--interactive-accent-hsl), .07); }
@@ -186,7 +186,7 @@ body button.orbit-member-row:focus-visible, .orbit-member-row:has(.orbit-member-
 .orbit-text-width-value {
   min-width: 2.4em; padding: 0 5px; border-radius: var(--radius-s); text-align: center; font-variant-numeric: tabular-nums;
   font-size: var(--font-ui-smaller); line-height: 16px; cursor: pointer; color: var(--text-muted); background: var(--background-modifier-hover);
-  transition: background-color 120ms ease, color 120ms ease;
+  transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;
 }
 .orbit-text-width-value:hover, .orbit-text-width-value:focus-visible { color: var(--text-normal); background: var(--background-modifier-active-hover, var(--background-modifier-hover)); }
 .orbit-text-width-value:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }

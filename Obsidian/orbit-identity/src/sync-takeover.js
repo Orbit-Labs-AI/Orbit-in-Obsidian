@@ -25,6 +25,20 @@ async function ensureFolder(adapter, folder) {
   }
 }
 
+const OBSIDIAN_GIT_ID = "obsidian-git";
+const OBSIDIAN_GIT_TIMERS = Object.freeze(["commit", "push", "pull"]);
+
+async function restartObsidianGitTimers(app, gitPlugin) {
+  if (typeof gitPlugin.automaticsManager?.reload === "function") {
+    await gitPlugin.automaticsManager.reload(...OBSIDIAN_GIT_TIMERS);
+    return;
+  }
+  const plugins = app.plugins;
+  if (!plugins?.enabledPlugins?.has?.(OBSIDIAN_GIT_ID) || typeof plugins.disablePlugin !== "function" || typeof plugins.enablePlugin !== "function") return;
+  await plugins.disablePlugin(OBSIDIAN_GIT_ID);
+  await plugins.enablePlugin(OBSIDIAN_GIT_ID);
+}
+
 function copySavedKeys(target, saved) {
   let changed = false;
   for (const key of OBSIDIAN_GIT_KEYS) {
@@ -40,7 +54,7 @@ async function restoreObsidianGit(app) {
   if (!adapter || typeof adapter.read !== "function" || typeof adapter.write !== "function") return false;
   const configDir = app.vault.configDir || ".obsidian";
   const devicePath = `${configDir}/plugins/orbit-sync/device.json`;
-  const gitDataPath = `${configDir}/plugins/obsidian-git/data.json`;
+  const gitDataPath = `${configDir}/plugins/${OBSIDIAN_GIT_ID}/data.json`;
   const deviceData = await readJson(adapter, devicePath);
   const saved = deviceData?.obsidianGit && typeof deviceData.obsidianGit === "object" && !Array.isArray(deviceData.obsidianGit)
     ? deviceData.obsidianGit
@@ -50,17 +64,18 @@ async function restoreObsidianGit(app) {
     const existingGit = await readJson(adapter, gitDataPath);
     if (existingGit && typeof existingGit === "object" && !Array.isArray(existingGit)) {
       if (copySavedKeys(existingGit, saved)) {
-        await ensureFolder(adapter, `${configDir}/plugins/obsidian-git`);
+        await ensureFolder(adapter, `${configDir}/plugins/${OBSIDIAN_GIT_ID}`);
         await adapter.write(gitDataPath, `${JSON.stringify(existingGit, null, 2)}\n`);
         applied = true;
       }
     }
-    const gitPlugin = app.plugins?.plugins?.["obsidian-git"];
+    const gitPlugin = app.plugins?.plugins?.[OBSIDIAN_GIT_ID];
     if (gitPlugin?.settings && typeof gitPlugin.settings === "object") {
       if (copySavedKeys(gitPlugin.settings, saved)) {
         applied = true;
         if (typeof gitPlugin.saveSettings === "function") await gitPlugin.saveSettings();
         else if (typeof gitPlugin.onExternalSettingsChange === "function") await gitPlugin.onExternalSettingsChange();
+        await restartObsidianGitTimers(app, gitPlugin);
       }
     }
   }
@@ -73,4 +88,4 @@ async function restoreObsidianGit(app) {
   return applied;
 }
 
-module.exports = { OBSIDIAN_GIT_KEYS, restoreObsidianGit };
+module.exports = { restoreObsidianGit };

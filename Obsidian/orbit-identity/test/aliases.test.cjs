@@ -29,7 +29,7 @@ const load = (name, options = {}) => loadLocal(path.join(root, name), host, { ov
 const people = load("people.js");
 const { MemberFolders, folderPaths, MAP_ROOT, MARKER } = load("member-folders.js");
 const { IdentityExtension } = load("identity-extension.js");
-const Plugin = loadLocal(path.resolve(__dirname, "../src/plugin.js"), host, { overrides, append: "\nmodule.exports.test = { settingsFrom };" });
+const Plugin = loadLocal(path.resolve(__dirname, "../src/plugin.js"), host, { overrides });
 const english = () => i18n.configureI18n(() => "en");
 const members = () => [{ id: "alice", label: "Alice Chen", aliases: ["阿青"] }, { id: "bob", label: "Builder", aliases: ["Old Bob"] }];
 
@@ -70,7 +70,7 @@ function fixture() {
     async processFrontMatter(file, fn) { const fm = markdown.splitFrontmatter(file.raw, parseYaml).properties; if (state.beforeFrontmatter) state.beforeFrontmatter(fm); fn(fm); file.raw = `---\n${Object.entries(fm).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join("\n")}\n---\n`; },
   };
   const plugin = new Plugin();
-  Object.assign(plugin, { app, disposed: false, settingsTrusted: true, settings: Plugin.test.settingsFrom(null),
+  Object.assign(plugin, { app, disposed: false, settingsTrusted: true, settings: Plugin.settingsFrom(null),
     journal: { list: () => [], get: () => null, errors: () => [] }, getActor: () => state.actor,
     getMembers: () => state.members, changed() {}, notifyError(error) { state.error = error.message; },
     workspaceService: { scope: { excludedFolders: [] }, personalPaths: new Set(), assertWrite() { if (!state.actor) throw new Error("No identity"); if (state.scopeError) throw new Error("Invalid shared scope"); }, audit: async () => "intent", get: () => null, dispose() {} },
@@ -195,7 +195,7 @@ test("default language is Simplified Chinese and saving English notifies consume
   await f.plugin.savePreferences(draft);
   assert.equal(i18n.t("My alias"), "My alias"); assert.deepEqual(f.state.saved, draft);
   assert.ok(f.events.some(event => event[0] === "orbit-language:changed" && event[1] === "en"));
-  assert.throws(() => Plugin.test.settingsFrom({ language: "unsupported" }), /invalid/);
+  assert.throws(() => Plugin.settingsFrom({ language: "unsupported" }), /invalid/);
   f.plugin.saveData = async () => { throw new Error("Disk full"); };
   await assert.rejects(f.plugin.savePreferences({ ...draft, language: "zh-CN" }), /Disk full/);
   assert.equal(f.plugin.settings.language, "en");

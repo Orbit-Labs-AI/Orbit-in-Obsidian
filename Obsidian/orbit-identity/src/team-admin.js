@@ -229,9 +229,9 @@ async function refreshAdminList(plugin) {
 }
 
 module.exports = {
-  TEAM_KEY,
   parentFolders,
   readsLayout2,
+  syncFileOf,
   isSyncFile,
   adminLogins,
   readTeamState,

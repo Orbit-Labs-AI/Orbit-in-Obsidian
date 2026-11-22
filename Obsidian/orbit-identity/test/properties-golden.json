@@ -64,8 +64,8 @@
         "section": "human",
         "location": "human"
       },
-      "input": "---\nadded: '2026-10-01'\nupdated: \"2026-11-09\"\nAuthor: [\"sample-reviewer\", \"@yhyfhgs\"]\norbit_owner: \"YHYFHGS\"\n---\n\nBody\n",
-      "output": "---\nadded: 2026-10-01\nupdated: 2026-11-09\nAuthor:\n  - samplereviewer03\n  - yhyfhgs\norbit_owner: yhyfhgs\n---\n\nBody\n",
+      "input": "---\nadded: '2026-10-01'\nupdated: \"2026-11-09\"\nAuthor: [\"OctoCat03\", \"@hubot\"]\norbit_owner: \"HUBOT\"\n---\n\nBody\n",
+      "output": "---\nadded: 2026-10-01\nupdated: 2026-11-09\nAuthor:\n  - octocat03\n  - hubot\norbit_owner: hubot\n---\n\nBody\n",
       "report": {
         "changed": true,
         "kind": "human",
@@ -98,8 +98,8 @@
         "section": "human",
         "location": "human"
       },
-      "input": "---\nadded: 2026-10-01\nupdated: 2026-10-02\nAuthor:\n  - sample-reviewer\nauthor: samplereviewer03\nreviewed_by: alice\n---\nBody",
-      "output": "---\nadded: 2026-10-01\nupdated: 2026-10-02\nAuthor:\n  - samplereviewer03\n---\nBody",
+      "input": "---\nadded: 2026-10-01\nupdated: 2026-10-02\nAuthor:\n  - OctoCat03\nauthor: octocat03\nreviewed_by: alice\n---\nBody",
+      "output": "---\nadded: 2026-10-01\nupdated: 2026-10-02\nAuthor:\n  - octocat03\n---\nBody",
       "report": {
         "changed": true,
         "kind": "human",
@@ -526,7 +526,7 @@
         "section": "agent",
         "location": "agent"
       },
-      "input": "﻿---\nadded: 2026-11-10\nupdated: 2026-11-10\n---\nBody",
+      "input": "\ufeff---\nadded: 2026-11-10\nupdated: 2026-11-10\n---\nBody",
       "output": "---\nadded: 2026-11-10\nupdated: 2026-11-10\n---\nBody",
       "report": {
         "changed": true,

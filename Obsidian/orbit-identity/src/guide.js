@@ -3,7 +3,8 @@ const { Modal, setIcon } = require("obsidian");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { button } = require("./ui");
 
-const KEY = "onboarding.v1", NEW_MS = 86400000, CHECK_MS = 5000, CHECK_FOR_MS = 10 * 60000;
+const KEY = "onboarding.v1", NEW_MS = 86400000;
+const GUIDE_CHECK_EVENTS = Object.freeze(["orbit-identity:changed", "orbit-collab:changed", "orbit-sync:changed"]);
 const pluginApi = (app, id) => { const api = app.plugins?.plugins?.[id]?.api; return api?.version === 1 ? api : null; };
 const hasCommand = (app, id) => Boolean(app.commands?.commands?.[id]);
 
@@ -11,13 +12,12 @@ class GuideService {
   constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.value = undefined; this.opened = false; this.modal = null; }
   store() { const store = this.plugin.reminderService?.accountStore?.(); return store && typeof store === "object" && typeof store.get === "function" ? store : null; }
   start() {
-    this.started = Date.now();
-    for (const event of ["orbit-identity:changed", "orbit-collab:changed"]) this.plugin.registerEvent(this.app.workspace.on(event, () => this.check()));
-    this.timer = setInterval(() => this.check(), CHECK_MS);
+    if (this.started || this.plugin.disposed) return;
+    this.started = true;
+    for (const event of GUIDE_CHECK_EVENTS) this.plugin.registerEvent(this.app.workspace.on(event, () => this.check()));
     this.check();
   }
-  stop() { clearInterval(this.timer); this.timer = null; }
-  dispose() { this.stop(); this.modal?.close(); }
+  dispose() { this.disposed = true; this.modal?.close(); }
   status() { return { value: this.value ?? null, opened: this.opened }; }
   syncReady() {
     if (!this.app.plugins?.enabledPlugins?.has?.("orbit-sync")) return true;
@@ -26,12 +26,11 @@ class GuideService {
     return Boolean(status && status.state === "synced" && status.at);
   }
   check() {
-    if (this.plugin.disposed || this.value !== undefined) { this.stop(); return; }
-    if (Date.now() - this.started > CHECK_FOR_MS) this.stop();
+    if (this.plugin.disposed || this.disposed || this.value !== undefined) return;
     const actor = this.plugin.getActor(), store = this.store();
     if (!actor || !store || !this.syncReady()) return;
     const saved = store.get(KEY);
-    if (typeof saved === "string") { this.value = saved; this.stop(); return; }
+    if (typeof saved === "string") { this.value = saved; return; }
     const card = this.plugin.journal.get("member", actor);
     if (!card) return;
     const joined = Date.parse(card.history?.[0]?.at || "");
@@ -39,7 +38,7 @@ class GuideService {
     this.record("shown"); this.open();
   }
   record(value) {
-    this.value = value; this.stop();
+    this.value = value;
     try { this.store()?.setMany({ [KEY]: value }); } catch (error) { this.plugin.logger?.warn?.("guide.record-failed", { error: error.message }); }
   }
   open() {
@@ -115,4 +114,4 @@ class GuideModal extends Modal {
   }
 }
 
-module.exports = { GuideService, GuideModal, KEY };
+module.exports = { GuideService };

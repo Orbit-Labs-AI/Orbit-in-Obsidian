@@ -100,16 +100,18 @@ class IdentitySettingsTab extends PluginSettingTab {
     const save = new Setting(container).setName(t("Save settings"))
       .setDesc(t("Saved in this plugin's data.json, never in the collaboration journal. Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own."));
     const allLocked = ["language", "autoAttributeNewNotes", "enableFolderAttribution", "defaultFolder", "remindersEnabled", "excludedFolders", "memberRoot", "weeklyFolder", "guidePage", ...textWidth.KEYS].every(lockedKey);
-    const saveButton = button(save.controlEl, t("Save"), async () => {
-      saveButton.disabled = true; saveButton.classList.add("is-loading"); saveButton.setAttribute("aria-busy", "true");
+    const saveButton = button(save.controlEl, t("Save"), () => {
       statusEl.setText(""); delete statusEl.dataset.state;
-      try {
-        draft.excludedFolders = exclusions.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-        await this.plugin.savePreferences(draft);
-        if (!this.plugin.disposed) { this.saved = true; this.display(); }
-      } catch (error) {
-        statusEl.setText(messageOf(error)); statusEl.dataset.state = "error";
-      } finally { saveButton.disabled = false; saveButton.classList.remove("is-loading"); saveButton.removeAttribute("aria-busy"); }
+      const { runBusy } = require("../../orbit-core/ui/loading");
+      void runBusy(saveButton, async () => {
+        try {
+          draft.excludedFolders = exclusions.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+          await this.plugin.savePreferences(draft);
+          if (!this.plugin.disposed) { this.saved = true; this.display(); }
+        } catch (error) {
+          statusEl.setText(messageOf(error)); statusEl.dataset.state = "error";
+        }
+      });
     }, { primary: true, hook: "save" });
     saveButton.disabled = allLocked;
     statusEl = save.infoEl.createDiv({ cls: "orbit-identity-settings-status", attr: { role: "status", "aria-live": "polite" } });
@@ -136,7 +138,7 @@ class IdentitySettingsTab extends PluginSettingTab {
       .addToggle(toggle => toggle.setValue(Boolean(this.plugin.access?.enforce?.())).setDisabled(!maintainer).onChange(value => {
         void this.plugin.access.setEnforce(value).catch(error => { this.plugin.notifyError(error); toggle.setValue(!value); });
       }));
-    container.createEl("p", { cls: "orbit-identity-settings-footnote", text: t("The journal refreshes when its store files change and when Git updates; a check every minute covers the rest and pauses while the window is hidden. Window focus rereads only the Git identity. Orbit never commits, pulls or pushes. Board's folder control sets which folders are scanned.") });
+    container.createEl("p", { cls: "orbit-identity-settings-footnote", text: t("The journal refreshes when its store files change, when Orbit Sync pulls and when Git updates; a full check every minute covers the rest and pauses while the window is hidden. A window focus rereads the Git identity only when its configuration changed. Orbit never commits, pulls or pushes. Board's folder control sets which folders are scanned.") });
   }
 
   settingsChanged() {
@@ -257,7 +259,9 @@ class IdentitySettingsTab extends PluginSettingTab {
   renderStore() {
     const plugin = this.plugin, box = this.storeEl;
     if (!box || plugin.disposed) return;
+    const generation = this.storeGeneration = (this.storeGeneration || 0) + 1;
     void plugin.storeStatus().then(status => {
+      if (generation !== this.storeGeneration) return;
       const members = plugin.getMembers(), actor = plugin.getActor(), locale = plugin.settings.language === "en" ? "en-US" : "zh-CN";
       const revision = JSON.stringify([status, actor, this.storeConfirm, this.storeBusy, locale]);
       if (!box.isConnected || this.storeRevision === revision) return;
@@ -315,7 +319,12 @@ class IdentitySettingsTab extends PluginSettingTab {
             { primary: true }).disabled = !allowed || status.moving || Boolean(this.storeBusy);
         }
       }
-    }).catch(() => {});
+    }).catch(error => {
+      if (plugin.disposed || generation !== this.storeGeneration || !box.isConnected) return;
+      this.storeRevision = null;
+      box.empty();
+      banner(box, "error", messageOf(error));
+    });
   }
 
   async saveTeam(patch) {

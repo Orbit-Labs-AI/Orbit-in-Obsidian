@@ -1,12 +1,12 @@
 "use strict";
-const { Modal, setIcon } = require("obsidian");
+const { Modal } = require("obsidian");
 const { place, rootOf, currentLayout } = require("../../orbit-collab-core/store-layout");
 const { walk } = require("../../orbit-collab-core/store-move");
 const { forgetPhysicalPaths } = require("../../orbit-collab-core/markdown");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { REFUSALS } = require("../../orbit-collab-core/properties");
 const { sentinel, nextCount } = require("../../orbit-collab-core/windowed-list");
-const { button } = require("./ui");
+const { button, banner } = require("./ui");
 
 const DAY = 86400000;
 const INSTALL_LEFTOVER = /^\.orbit-[a-z0-9-]+-(?:backup|install)\.[A-Za-z0-9]+$/, INSTALL_DAYS = 7;
@@ -103,7 +103,7 @@ async function sharedItems(plugin) {
     for (const path of paths) { const stat = await statOf(adapter, path); if (!stat || now - stat.mtime <= SILENT_DAYS * DAY) { silent = false; break; } }
     if (silent) for (const path of paths) items.push({ action: "delete", what: "silent-device", path, device: device.slice(0, 8), shared: true });
   }
-  const lifecycle = plugin.lifecycle || plugin.workspaceService?.documentLifecycle;
+  const lifecycle = plugin.lifecycle;
   for (const path of lifecycle?.listDeletedRecordPaths?.() || []) {
     items.push({ action: "delete", what: "dead-deleted-record", path, shared: true, kind: "deleted-record" });
   }
@@ -129,7 +129,9 @@ async function rebuild(plugin) {
     try { if (await plugin.app.vault.adapter.exists(history.cachePath)) await plugin.app.vault.adapter.remove(history.cachePath); } catch {}
     history.cached = null; history.loose?.clear?.(); history.invalidate?.();
   }
+  await plugin.workspaceService?.forgetSourceCache?.();
   if (typeof plugin.journal.resetCache === "function") await plugin.withJournal(() => plugin.journal.resetCache());
+  await plugin.moves?.clearIndex?.();
   plugin.lifecycle?.reindex?.();
   if (plugin.isAdmin(plugin.getActor())) await plugin.writeCatalog().catch(() => false);
   await plugin.refresh();
@@ -180,7 +182,7 @@ async function clean(plugin, { dryRun = true, shared = false } = {}) {
           if (!listing.files.length && !listing.folders.length && await adapter.exists(dir)) await withTimeout(adapter.rmdir(dir, false), CLEAN_OP_TIMEOUT_MS, `Prune ${dir}`);
         } catch {}
       }
-      (plugin.lifecycle || plugin.workspaceService?.documentLifecycle)?.reindex?.();
+      plugin.lifecycle?.reindex?.();
     }
     if (!shared) await withTimeout(rebuild(plugin), SYNC_PAUSE_TIMEOUT_MS, "Maintenance rebuild");
     span?.end?.({ removed: done.length, failed: failed.length });
@@ -203,14 +205,7 @@ const WHAT = Object.freeze({
 const CHANGE = Object.freeze({ legacy: "legacy key", value: "changed value", removed: "empty, removed", format: "property format", patch: "changed value", fill: "filled",
   order: "property order", bom: "byte order mark", blank: "blank lines" });
 
-function kitButton(parent, text, action, options = {}) { return button(parent, text, action, options); }
-function footerOf(parent) { const footer = parent.createDiv({ cls: "orbit-ui-modal-footer" }); return footer; }
-function kitBanner(parent, tone, message) {
-  const element = parent.createDiv({ cls: "orbit-ui-banner", attr: { "data-tone": tone } });
-  setIcon(element, tone === "error" ? "alert-circle" : tone === "warning" ? "alert-triangle" : tone === "success" ? "check-circle" : "info");
-  element.createDiv({ text: message });
-  return element;
-}
+const footerOf = parent => parent.createDiv({ cls: "orbit-ui-modal-footer" });
 function windowed(parent, rows, draw, root) {
   const list = parent.createDiv({ cls: "orbit-ui-list" });
   let drawn = 0;
@@ -246,20 +241,24 @@ class ReportModal extends Modal {
     this.clear();
     this.section().createDiv({ cls: "orbit-ui-empty", text: t("Working…") });
     try { await work(); }
-    catch (error) { this.clear(); kitBanner(this.section(), "error", t(error.message)); const footer = footerOf(this.contentEl); footer.createDiv({ cls: "orbit-ui-spacer" }); kitButton(footer, t("Close"), () => this.close()); }
+    catch (error) {
+      if (this.closed) return;
+      this.clear(); banner(this.section(), "error", t(error.message)); const footer = footerOf(this.contentEl); footer.createDiv({ cls: "orbit-ui-spacer" }); button(footer, t("Close"), () => this.close());
+    }
   }
-  onClose() { this.clear(); this.plugin.dialogs.delete(this); }
+  onClose() { this.closed = true; this.clear(); this.plugin.dialogs.delete(this); }
 }
 
 class NormalizeReportModal extends ReportModal {
   constructor(plugin) { super(plugin, t("Normalize all document properties")); }
   load() { return this.run(async () => this.show(await this.plugin.extension.normalizeAll({ dryRun: true }))); }
   show(report) {
+    if (this.closed) return;
     this.clear();
     const { totals, rows } = report, summary = this.section();
     summary.createDiv({ cls: "orbit-ui-meta", text: t("{files} documents checked · {changed} to change · {missing} with missing properties · {kept} with values to look at · {refused} left alone", totals) });
-    if (!report.dryRun) kitBanner(summary, totals.skipped ? "warning" : "success", t("{written} documents changed; {skipped} skipped because they changed meanwhile or have unsaved text.", totals));
-    else if (!totals.changed) kitBanner(summary, "success", t("Every document's properties are already in order."));
+    if (!report.dryRun) banner(summary, totals.skipped ? "warning" : "success", t("{written} documents changed; {skipped} skipped because they changed meanwhile or have unsaved text.", totals));
+    else if (!totals.changed) banner(summary, "success", t("Every document's properties are already in order."));
     summary.createDiv({ cls: "orbit-ui-field-help", text: t("Only the properties change: the order, the format and legacy keys. Text, dates and people are never guessed; missing ones are only listed.") });
     const list = this.section(t("Documents"));
     if (!rows.length) list.createDiv({ cls: "orbit-ui-empty", text: t("Nothing to report.") });
@@ -277,10 +276,10 @@ class NormalizeReportModal extends ReportModal {
     const footer = footerOf(this.contentEl), apply = report.dryRun && totals.changed && this.plugin.isAdmin(this.plugin.getActor());
     if (report.dryRun && totals.changed && !apply) footer.createSpan({ cls: "orbit-ui-meta", text: t("A maintainer applies these changes.") });
     footer.createDiv({ cls: "orbit-ui-spacer" });
-    kitButton(footer, t("Close"), () => this.close(), { quiet: true });
+    button(footer, t("Close"), () => this.close(), { quiet: true });
     if (apply) {
       const expected = Object.fromEntries(rows.map(item => [item.path, item.hash]));
-      kitButton(footer, t("Apply to {count} documents", { count: totals.changed }), () => this.run(async () => this.show(await this.plugin.extension.normalizeAll({ dryRun: false, expected }))), { primary: true });
+      button(footer, t("Apply to {count} documents", { count: totals.changed }), () => this.run(async () => this.show(await this.plugin.extension.normalizeAll({ dryRun: false, expected }))), { primary: true });
     }
   }
 }
@@ -289,11 +288,12 @@ class MaintenanceModal extends ReportModal {
   constructor(plugin) { super(plugin, t("Rebuild caches and clean up")); }
   load() { return this.run(async () => this.show(await status(this.plugin))); }
   show(state, result = null) {
+    if (this.closed) return;
     this.clear();
     const describe = item => t(WHAT[item.what] || item.what, { count: item.count ?? 0, device: item.device || "" });
     const top = this.section();
-    if (state.blocked) kitBanner(top, "warning", state.blocked);
-    if (result) kitBanner(top, result.failed.length ? "warning" : "success", result.failed.length
+    if (state.blocked) banner(top, "warning", state.blocked);
+    if (result) banner(top, result.failed.length ? "warning" : "success", result.failed.length
       ? t("{removed} removed; {failed} could not be removed: {files}", { removed: result.removed.length, failed: result.failed.length, files: result.failed.slice(0, 3).map(item => item.path).join(", ") })
       : t("{removed} removed; caches rebuilt.", { removed: result.removed.length }));
     top.createDiv({ cls: "orbit-ui-field-help", text: t("Only this device's leftovers go and only caches are rebuilt. Shared history, records, other devices' files and your settings stay.") });
@@ -302,21 +302,21 @@ class MaintenanceModal extends ReportModal {
     this.ends.push(windowed(device, local, (parent, item) => row(parent, describe(item), item.path || (item.action === "rebuild" ? t("Rebuilt") : ""))));
     for (const item of offers) {
       const element = row(device, describe(item), t("Empty it yourself when you no longer need what it holds."));
-      if (typeof this.app.showInFolder === "function") kitButton(element, t("Show in folder"), () => this.app.showInFolder(item.path), { quiet: true, small: true });
+      if (typeof this.app.showInFolder === "function") button(element, t("Show in folder"), () => this.app.showInFolder(item.path), { quiet: true, small: true });
     }
     if (state.admin) {
       const shared = this.section(t("Shared files (maintainers)"));
       const waits = state.shared.filter(item => item.action === "wait"), removals = state.shared.filter(item => item.action === "delete");
-      for (const item of waits) kitBanner(shared, "info", t("{count} index snapshot(s) stay until these devices run this build: {devices}", { count: item.count, devices: item.devices.join(", ") }));
+      for (const item of waits) banner(shared, "info", t("{count} index snapshot(s) stay until these devices run this build: {devices}", { count: item.count, devices: item.devices.join(", ") }));
       if (!removals.length && !waits.length) shared.createDiv({ cls: "orbit-ui-empty", text: t("Nothing to remove.") });
       this.ends.push(windowed(shared, removals, (parent, item) => row(parent, describe(item), item.path)));
-      if (removals.length) kitButton(shared.createDiv({ cls: "orbit-ui-list-actions" }), t("Remove {count} shared file(s) in one commit", { count: removals.length }),
+      if (removals.length) button(shared.createDiv({ cls: "orbit-ui-list-actions" }), t("Remove {count} shared file(s) in one commit", { count: removals.length }),
         () => this.run(async () => { await clean(this.plugin, { dryRun: false, shared: true }); this.show(await status(this.plugin)); }), { danger: true });
     }
     const footer = footerOf(this.contentEl);
     footer.createDiv({ cls: "orbit-ui-spacer" });
-    kitButton(footer, t("Close"), () => this.close(), { quiet: true });
-    if (!state.blocked && !result) kitButton(footer, t("Clean up this device"), () => this.run(async () => { const done = await clean(this.plugin, { dryRun: false }); this.show(await status(this.plugin), done); }), { primary: true });
+    button(footer, t("Close"), () => this.close(), { quiet: true });
+    if (!state.blocked && !result) button(footer, t("Clean up this device"), () => this.run(async () => { const done = await clean(this.plugin, { dryRun: false }); this.show(await status(this.plugin), done); }), { primary: true });
   }
 }
 

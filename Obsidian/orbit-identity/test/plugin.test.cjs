@@ -9,6 +9,7 @@ const { test } = require("node:test");
 const { loadLocal } = require("../../orbit-collab-core/test/load.cjs");
 
 const source = fs.readFileSync(path.join(__dirname, "../src/plugin.js"), "utf8");
+globalThis.MutationObserver ??= class { observe() {} disconnect() {} };
 
 class Element {
   constructor(options = {}) {
@@ -82,9 +83,13 @@ function fixture(options = {}) {
     constructor() { this.cleanups = []; this.commands = []; }
     async loadData() { if (options.loadError) throw new Error("Cannot read local settings"); return { language: "en", ...(options.settings || {}) }; }
     async saveData(data) { if (state.saveFailure) throw new Error("Disk full"); state.settingsWrites.push(data); }
+    register(cleanup) { this.cleanups.push(cleanup); }
     registerInterval(id) { this.cleanups.push(() => window.clearInterval(id)); }
     registerDomEvent(element, name, handler) { element.addEventListener(name, handler); this.cleanups.push(() => element.removeEventListener(name, handler)); }
     registerEvent(ref) { this.cleanups.push(() => this.app.workspace.offref(ref)); }
+    registerEditorSuggest(suggest) { state.editorSuggests = [...(state.editorSuggests || []), suggest]; }
+    registerMarkdownPostProcessor(processor) { state.postProcessors = [...(state.postProcessors || []), processor]; }
+    registerEditorExtension() {}
     addCommand(command) { this.commands.push(command); }
     addStatusBarItem() { return new Element(); }
     addSettingTab(tab) { this.tab = tab; }
@@ -138,7 +143,7 @@ function fixture(options = {}) {
     safeNotePath: (notePath) => notePath !== "core-denied.md",
   };
   const module = { exports: {} };
-  const sandbox = vm.createContext({ window, console, setTimeout, clearTimeout });
+  const sandbox = vm.createContext({ window, console, setTimeout, clearTimeout, AbortController });
   const factory = new vm.Script(`(function(require, module, exports) { ${source}\n})`, { filename: "plugin.js" }).runInContext(sandbox);
   const i18n = loadLocal(path.resolve(__dirname, "../../orbit-core/runtime/i18n.js"), obsidian);
   const realVaultPaths = loadLocal(path.resolve(__dirname, "../../orbit-core/storage/vault-paths.js"), obsidian, { core });
@@ -165,7 +170,7 @@ function fixture(options = {}) {
   const plugin = new module.exports();
   plugin.app = {
     plugins: { plugins: { "orbit-identity": plugin } },
-    metadataCache: { isUserIgnored: (notePath) => notePath.startsWith("Ignored/") },
+    metadataCache: { isUserIgnored: (notePath) => notePath.startsWith("Ignored/"), on: (name, callback) => ({ name, callback }) },
     vault: {
       adapter: {
         getBasePath: () => "/synthetic/vault",
@@ -189,6 +194,7 @@ function fixture(options = {}) {
       on(name, callback) { const ref = { name, callback }; state.subscriptions.set(ref, true); return ref; },
       offref(ref) { state.subscriptions.delete(ref); },
       trigger(name) { state.triggers.push({ name, actor: plugin.getActor(), api: plugin.api }); },
+      getLeavesOfType: () => [],
       getLeaf() { return { async openFile(file) { state.opened = file; } }; },
     },
   };
@@ -198,11 +204,11 @@ function fixture(options = {}) {
 async function loaded(options) {
   const setup = fixture(options);
   await setup.plugin.onload();
-  await setup.plugin.refresh();
+  await setup.plugin.refresh({ identity: true });
   return setup;
 }
 
-test("publishes contract v1 API without writes before layout-ready, and polls every minute as a fallback", async (t) => {
+test("publishes contract v1 API without writes or polls before layout-ready, and a focus re-reads only the Git identity", async (t) => {
   const { plugin, state, window } = await loaded();
   t.after(() => plugin.unload());
   assert.equal(plugin.api.version, 1);
@@ -211,16 +217,21 @@ test("publishes contract v1 API without writes before layout-ready, and polls ev
   assert.equal(state.writes.length, 0);
   assert.equal(state.created.length, 0);
   assert.equal(state.reads, 0);
-  assert.equal(state.intervals.values().next().value.delay, 60000);
-  assert.deepEqual([...state.subscriptions.keys()].map(ref => ref.name).sort(), ["file-menu"]);
-  state.intervals.values().next().value.callback();
-  await plugin.refresh();
-  assert.equal(state.identityReads, 1, "the five-second poll reads the journal, not Git");
+  assert.equal(state.intervals.size, 0, "no poll runs before the layout");
+  assert.deepEqual([...state.subscriptions.keys()].map(ref => ref.name).sort(),
+    ["file-menu", "file-open", "layout-change", "orbit-collab:changed", "orbit-identity:changed", "orbit-language:changed", "orbit-workspace:changed"],
+    "before the layout Identity listens only for its file menu and the redraws of the mention editor it registered");
+  assert.equal(state.editorSuggests?.length, 1, "the mention suggestions need no startup step");
+  window.handlers.focus();
+  assert.equal(plugin.identityCheck, undefined, "a focus before the layout stage leaves the identity to the layout stage");
+  plugin.layoutStarted = true;
+  const refreshes = state.refreshes;
   state.login = "new-login";
   window.handlers.focus();
-  await plugin.refresh();
+  await plugin.identityCheck;
   assert.equal(plugin.api.getActor(), "new-login");
   assert.equal(state.identityReads, 2);
+  assert.equal(state.refreshes, refreshes, "a focus reads the Git identity, never the journal");
   assert.equal(plugin.statusEl.dataset.state, "ready");
 });
 
@@ -235,11 +246,15 @@ test("refresh coalesces API/poll callers and focus queues at most one Git follow
   await started.promise;
   const second = plugin.api.refresh();
   assert.equal(first, second);
+  plugin.layoutStarted = true;
   window.handlers.focus();
+  const focusCheck = plugin.identityCheck;
   window.handlers.focus();
+  assert.equal(plugin.identityCheck, focusCheck, "focuses during one check share it");
   assert.equal(state.activeRefreshes, 1);
   gate.resolve();
   await first;
+  await focusCheck;
   assert.equal(state.maxRefreshes, 1);
   assert.equal(state.refreshes, before + 1);
   assert.equal(state.identityReads, 2);
@@ -367,6 +382,7 @@ test("rejects unsafe, excluded and non-Markdown paths before any vault lookup", 
     "private/note.md", "私有/note.md", "归档/note.md", "Restricted/note.md", "research/personal/note.md",
     "Ignored/note.md", "core-denied.md",
   ];
+  state.existsCalls.length = 0;
   for (const notePath of blocked) {
     await assert.rejects(plugin.createAttributedNote(notePath, "octocat"), undefined, notePath);
   }

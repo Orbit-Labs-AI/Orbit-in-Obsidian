@@ -6,6 +6,7 @@ const { splitFrontmatter, digest } = require("../../orbit-collab-core/markdown")
 const { documentPolicy } = require("../../orbit-collab-core/document-metadata");
 const { PRIORITIES, PERMISSIONS, canEdit, canChangePolicy } = require("../../orbit-collab-core/permissions");
 const { folderPaths } = require("../../orbit-collab-core/member-folders");
+const { runBusy } = require("../../orbit-core/ui/loading");
 const { PRIORITY_LABELS, PERMISSION_LABELS, messageOf, hasConflicts, button, setLabel, chip, banner, personTag, arrowKeys, diagnosticText } = require("./ui");
 
 class IdentityModal extends Modal {
@@ -117,7 +118,7 @@ class IdentityOverviewModal extends IdentityModal {
   async refreshIdentity() {
     if (this.refreshing) return;
     this.refreshing = true; this.render();
-    try { await this.plugin.refreshFromCommand(); }
+    try { await runBusy(this.refreshButton, () => this.plugin.refreshFromCommand()); }
     finally { this.refreshing = false; if (!this.closed) this.render(); }
   }
 
@@ -136,11 +137,9 @@ class IdentityOverviewModal extends IdentityModal {
     if (this.changedSince("banners", [state, problems, diagnostics.map(diagnosticText)])) this.renderBanners(state, problems, diagnostics);
     if (this.changedSince("members", [actor, members, plugin.admins()])) this.renderMembers(actor, members);
     this.checkedEl.setText(plugin.lastChecked
-      ? t("Last checked {time}", { time: plugin.lastChecked.toLocaleTimeString(plugin.settings.language) }) : t("Waiting for the first journal check…"));
+      ? t("Last checked {time}", { time: plugin.lastChecked.toLocaleTimeString(plugin.settings.language) })
+      : plugin.journalError ? t("The last journal check failed.") : t("Waiting for the first journal check…"));
     this.refreshButton.disabled = !!this.refreshing;
-    this.refreshButton.setAttribute("aria-busy", String(!!this.refreshing));
-    this.refreshButton.classList?.toggle("is-loading", !!this.refreshing);
-    setLabel(this.refreshButton, this.refreshing ? t("Refreshing…") : t("Refresh identity"));
     this.cardButton.hidden = !actor;
     setLabel(this.cardButton, state === "unpublished" ? t("Publish member card") : state === "conflict" ? t("Resolve card conflict") : t("Edit my alias"));
   }
@@ -236,9 +235,6 @@ class MemberCardModal extends IdentityModal {
     this.inputEl.setAttribute("aria-invalid", String(!!problem && !!actor));
     const conflicted = hasConflicts(member), changed = !member || conflicted || member.values.label !== alias;
     this.saveButton.disabled = this.busy || !!problem || !changed || (conflicted && !this.resolve);
-    this.saveButton.setAttribute("aria-busy", String(this.busy));
-    this.saveButton.classList?.toggle("is-loading", !!this.busy);
-    setLabel(this.saveButton, this.busy ? t("Saving…") : t("Save"));
   }
 
   renderAliases(member) {
@@ -279,28 +275,32 @@ class MemberCardModal extends IdentityModal {
     this.errorEl.empty();
     this.render();
     try {
-      const label = validateAlias(this.label.trim(), expectedActor, this.plugin.getMembers());
-      await this.plugin.refresh({ identity: true });
-      this.plugin.assertActive();
-      if (this.closed) return;
-      const actor = this.plugin.getActor();
-      if (!actor || actor !== expectedActor) throw new Error(t("Your Git identity is unavailable or changed. Review the author and try again."));
-      const member = this.plugin.journal.get("member", actor);
-      if (JSON.stringify(member?.heads || []) !== JSON.stringify(expectedHeads)) throw new Error(t("Your member card changed. Review the current versions and confirm again."));
-      if (hasConflicts(member) && !this.resolve) throw new Error(t("Review the conflicts and explicitly enable resolution before publishing."));
-      if (hasConflicts(member) && Object.keys(member.conflicts).some((field) => !["label", "aliases"].includes(field))) {
-        throw new Error(t("This member card has conflicts beyond its aliases. Review the journal before writing."));
-      }
-      if (hasConflicts(member) || member?.values.label !== label) {
-        await this.plugin.mutate("member", actor, { label }, { resolve: hasConflicts(member) && this.resolve, expectedHeads });
-        if (this.plugin.folderError && !this.closed) { this.noteEl.setText(t("Alias saved. {status}", { status: this.plugin.folderError })); return; }
-      }
-      this.close();
+      await runBusy(this.saveButton, () => this.publish(expectedActor, expectedHeads));
     } catch (error) { this.showError(error); }
     finally {
       this.busy = false;
       if (!this.closed) this.render();
     }
+  }
+
+  async publish(expectedActor, expectedHeads) {
+    const label = validateAlias(this.label.trim(), expectedActor, this.plugin.getMembers());
+    await this.plugin.refresh({ identity: true });
+    this.plugin.assertActive();
+    if (this.closed) return;
+    const actor = this.plugin.getActor();
+    if (!actor || actor !== expectedActor) throw new Error(t("Your Git identity is unavailable or changed. Review the author and try again."));
+    const member = this.plugin.journal.get("member", actor);
+    if (JSON.stringify(member?.heads || []) !== JSON.stringify(expectedHeads)) throw new Error(t("Your member card changed. Review the current versions and confirm again."));
+    if (hasConflicts(member) && !this.resolve) throw new Error(t("Review the conflicts and explicitly enable resolution before publishing."));
+    if (hasConflicts(member) && Object.keys(member.conflicts).some((field) => !["label", "aliases"].includes(field))) {
+      throw new Error(t("This member card has conflicts beyond its aliases. Review the journal before writing."));
+    }
+    if (hasConflicts(member) || member?.values.label !== label) {
+      await this.plugin.mutate("member", actor, { label }, { resolve: hasConflicts(member) && this.resolve, expectedHeads });
+      if (this.plugin.folderError && !this.closed) { this.noteEl.setText(t("Alias saved. {status}", { status: this.plugin.folderError })); return; }
+    }
+    this.close();
   }
 }
 
@@ -363,6 +363,15 @@ class NewNoteModal extends IdentityModal {
     this.titleInput.focus?.(); this.titleInput.select?.();
   }
 
+  async create() {
+    await this.plugin.access?.ready?.();
+    const actor = this.plugin.getActor(), path = this.path;
+    const problem = actor ? this.pathProblem() : "";
+    if (problem) { this.errorEl.setText(problem); return null; }
+    try { this.plugin.access?.assert?.("create", path, { actor }); } catch (error) { this.showError(error); return null; }
+    return this.plugin.createAttributedNote(path, actor, () => !this.closed);
+  }
+
   folders() {
     if (!this.folderList) {
       this.folderList = (this.app.vault.getAllFolders?.() || []).map(folder => folder.path).filter((path) => {
@@ -400,9 +409,6 @@ class NewNoteModal extends IdentityModal {
       this.pathEl.createSpan({ cls: "orbit-identity-path-value", text: this.path });
     }
     this.createButton.disabled = this.busy || !!problem;
-    this.createButton.setAttribute("aria-busy", String(this.busy));
-    this.createButton.classList?.toggle("is-loading", !!this.busy);
-    setLabel(this.createButton, this.busy ? t("Creating…") : t("Create"));
   }
 
   renderAuthors(actor, members) {
@@ -415,17 +421,13 @@ class NewNoteModal extends IdentityModal {
 
   async submit() {
     if (this.busy) return;
-    await this.plugin.access?.ready?.();
-    const actor = this.plugin.getActor(), path = this.path, authors = [...this.authors];
-    const problem = actor ? this.pathProblem() : "";
-    if (problem) { this.errorEl.setText(problem); return; }
-    try { this.plugin.access?.assert?.("create", path, { actor }); } catch (error) { this.showError(error); return; }
     this.busy = true;
     this.errorEl.empty();
     this.render();
+    const authors = [...this.authors];
     let file;
     try {
-      file = await this.plugin.createAttributedNote(path, actor, () => !this.closed);
+      file = await runBusy(this.createButton, () => this.create());
     } catch (error) {
       this.showError(error);
     } finally {
@@ -636,7 +638,6 @@ class DocumentPolicyModal extends IdentityModal {
   update() {
     if (!this.saveButton) return;
     this.saveButton.disabled = this.busy || !Object.keys(this.patch()).length;
-    this.saveButton.setAttribute("aria-busy", String(this.busy)); this.saveButton.classList?.toggle("is-loading", !!this.busy);
   }
 
   async submit() {
@@ -644,20 +645,24 @@ class DocumentPolicyModal extends IdentityModal {
     if (this.busy || !Object.keys(patch).length) return;
     this.busy = true; this.errorEl.empty(); this.update();
     try {
-      await this.plugin.access?.ready?.();
-      const accessDoc = this.base ? { owner: this.base.values.owner || "", permission: this.base.values.permission || "team", editors: this.base.values.editors || [], assignees: [] } : null;
-      this.plugin.access?.assert?.("edit", this.file.path, { actor: this.plugin.getActor(), doc: accessDoc });
-      for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) if (leaf.view?.file === this.file && typeof leaf.view.save === "function") await leaf.view.save();
-      const { raw, policy } = await this.read();
-      if (JSON.stringify(policy.values) !== JSON.stringify(this.base.values)) {
-        this.base = policy; this.render();
-        throw new Error(t("This note's priority or permission changed meanwhile. Review the current values and save again."));
-      }
-      await this.plugin.request({ operation: "document.update", path: this.file.path, patch, expectedHash: digest(raw) });
-      this.close();
+      await runBusy(this.saveButton, () => this.save(patch));
     } catch (error) { this.showError(error); }
     finally { this.busy = false; if (!this.closed) this.update(); }
   }
+
+  async save(patch) {
+    await this.plugin.access?.ready?.();
+    const accessDoc = this.base ? { owner: this.base.values.owner || "", permission: this.base.values.permission || "team", editors: this.base.values.editors || [], assignees: [] } : null;
+    this.plugin.access?.assert?.("edit", this.file.path, { actor: this.plugin.getActor(), doc: accessDoc });
+    for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) if (leaf.view?.file === this.file && typeof leaf.view.save === "function") await leaf.view.save();
+    const { raw, policy } = await this.read();
+    if (JSON.stringify(policy.values) !== JSON.stringify(this.base.values)) {
+      this.base = policy; this.render();
+      throw new Error(t("This note's priority or permission changed meanwhile. Review the current values and save again."));
+    }
+    await this.plugin.request({ operation: "document.update", path: this.file.path, patch, expectedHash: digest(raw) });
+    this.close();
+  }
 }
 
-module.exports = { IdentityModal, IdentityOverviewModal, MemberCardModal, NewNoteModal, MemberProfileModal, DocumentPolicyModal };
+module.exports = { IdentityOverviewModal, MemberCardModal, NewNoteModal, MemberProfileModal, DocumentPolicyModal };
