@@ -4,6 +4,8 @@ const PROMPT_ENV = { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_ASK
 const CHUNK = 6000;
 const MUTATING_TIMEOUT_MS = 120000;
 const MAINTENANCE_TIMEOUT_MS = 300000;
+const TIMEOUT_TICK_MS = 5000;
+const SLEEP_JUMP_MS = 30000;
 const MUTATING = new Set(["merge", "checkout", "commit", "update-index", "reset", "rm", "read-tree", "write-tree", "commit-tree", "maintenance", "commit-graph"]);
 function commandOf(args) {
   let index = 0;
@@ -31,12 +33,29 @@ function classify(text) {
   if (/Unable to create '[^'\n]*\.lock'/i.test(local)) return /Unable to create '[^'\n]*[\\/](?:index|[^'\n\\/]*\.git[\\/]index)\.lock'/i.test(local) && !/cannot lock ref/i.test(local) ? "locked" : "reflock";
   if (/non-fast-forward|fetch first|cannot lock ref|failed to update ref|stale info|\[rejected\]|\[remote rejected\]|Updates were rejected/i.test(value)) return "rejected";
   if (/Could not resolve host|unable to access|Failed to connect|Connection (timed out|refused|reset)|Network is unreachable|Operation timed out|early EOF|unexpected disconnect|Could not read from remote repository|SSL_|gnutls|schannel|TLS|timed out|The remote end hung up/i.test(value)) return "offline";
+  if (/RPC failed; curl \d+|RPC failed; HTTP 5\d\d|returned error: (?:5\d\d|429)|HTTP2 framing layer|expected flush after ref listing|expected 'acknowledgments'|Operation too slow/i.test(value)) return "offline";
   if (/index\.lock|another git process/i.test(value)) return "locked";
   if (/would be overwritten by (merge|checkout)|untracked working tree files would be/i.test(value)) return "dirty";
   return "";
 }
 
-function createGit({ execFile, cwd, binary = "git", env = {}, timeout = 60000, mutatingTimeout = MUTATING_TIMEOUT_MS, maintenanceTimeout = MAINTENANCE_TIMEOUT_MS }) {
+function awakeDeadline(limitMs, onExpire, clock) {
+  let awake = 0, last = clock.now(), scheduled = Math.min(TIMEOUT_TICK_MS, limitMs), handle = null, stopped = false;
+  const arm = () => { handle = clock.setTimeout(tick, scheduled); handle?.unref?.(); };
+  const tick = () => {
+    if (stopped) return;
+    const now = clock.now(), elapsed = Math.max(0, now - last);
+    last = now;
+    awake += elapsed > scheduled + SLEEP_JUMP_MS ? scheduled : elapsed;
+    if (awake >= limitMs) { stopped = true; onExpire(); return; }
+    scheduled = Math.min(TIMEOUT_TICK_MS, limitMs - awake);
+    arm();
+  };
+  arm();
+  return () => { stopped = true; clock.clearTimeout(handle); };
+}
+
+function createGit({ execFile, cwd, binary = "git", env = {}, timeout = 60000, mutatingTimeout = MUTATING_TIMEOUT_MS, maintenanceTimeout = MAINTENANCE_TIMEOUT_MS, clock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: id => clearTimeout(id) } }) {
   const base = { ...env, ...PROMPT_ENV };
   const readTimeout = Number.isFinite(timeout) && timeout > 0 ? timeout : 60000;
   const writeTimeout = Number.isFinite(mutatingTimeout) && mutatingTimeout > 0 ? mutatingTimeout : MUTATING_TIMEOUT_MS;
@@ -47,24 +66,27 @@ function createGit({ execFile, cwd, binary = "git", env = {}, timeout = 60000, m
     const cmd = commandOf(args);
     return cmd === "maintenance" || cmd === "commit-graph" ? maintTimeout : writeTimeout;
   }
-  function run(args, { input = null, timeout: limit = null, ok = [0], literal = true, env: extra = null } = {}) {
-    const full = ["-c", "core.quotepath=false", "-c", "color.ui=false", "-c", "advice.detachedHead=false", ...(literal ? ["--literal-pathspecs"] : []), ...args];
+  function run(args, { input = null, timeout: limit = null, ok = [0], literal = true, env: extra = null, config = [] } = {}) {
+    const full = ["-c", "core.quotepath=false", "-c", "color.ui=false", "-c", "advice.detachedHead=false", ...config.flatMap(item => ["-c", item]), ...(literal ? ["--literal-pathspecs"] : []), ...args];
     const kill = timeoutFor(args, limit);
     return new Promise((resolve, reject) => {
-      let child;
+      let child, settled = false, expired = false, stopDeadline = () => {};
       try {
-        child = execFile(binary, full, { cwd, env: extra ? { ...base, ...extra } : base, encoding: "buffer", maxBuffer: 256 * 1048576, timeout: kill, windowsHide: true }, (error, stdout, stderr) => {
+        child = execFile(binary, full, { cwd, env: extra ? { ...base, ...extra } : base, encoding: "buffer", maxBuffer: 256 * 1048576, windowsHide: true }, (error, stdout, stderr) => {
+          settled = true; stopDeadline();
           const code = error ? (typeof error.code === "number" ? error.code : null) : 0;
           const out = { code, stdout: stdout || Buffer.alloc(0), stderr: (stderr || Buffer.alloc(0)).toString("utf8") };
           if (error && code === null) {
-            const message = error.code === "ENOENT" ? "Git is not installed or not found" : error.killed ? `Git timed out: git ${args[0]}` : error.message;
-            reject(new GitError(message, { code: error.code === "ENOENT" ? "ENOENT" : error.killed ? "TIMEOUT" : null, stderr: out.stderr, args })); return;
+            const message = error.code === "ENOENT" ? "Git is not installed or not found" : expired ? `Git timed out: git ${args[0]}` : error.message;
+            reject(new GitError(message, { code: error.code === "ENOENT" ? "ENOENT" : expired ? "TIMEOUT" : null, stderr: out.stderr, args })); return;
           }
           if (!ok.includes(code)) { reject(new GitError((out.stderr || out.stdout.toString("utf8")).trim() || `git ${args[0]} failed (${code})`, { code, stderr: out.stderr, stdout: out.stdout.toString("utf8"), args })); return; }
           resolve(out);
         });
       } catch (error) { reject(new GitError(error.message, { code: error.code || null, args })); return; }
-      if (input !== null) child.stdin?.end(input); else child.stdin?.end();
+      if (!settled) stopDeadline = awakeDeadline(kill, () => { expired = true; try { child?.kill?.(); } catch { expired = false; } }, clock);
+      child?.stdin?.on?.("error", () => {});
+      if (input !== null) child?.stdin?.end(input); else child?.stdin?.end();
     });
   }
   const text = async (args, options) => (await run(args, options)).stdout.toString("utf8");
@@ -110,4 +132,4 @@ function createGit({ execFile, cwd, binary = "git", env = {}, timeout = 60000, m
   return { run, text, trimmed, fields, chunked, running, cwd, binary, configEnv };
 }
 
-module.exports = { createGit, classify, GitError, mutating, MUTATING_TIMEOUT_MS, MAINTENANCE_TIMEOUT_MS };
+module.exports = { createGit, classify, GitError, mutating, MUTATING_TIMEOUT_MS, MAINTENANCE_TIMEOUT_MS, TIMEOUT_TICK_MS, SLEEP_JUMP_MS };

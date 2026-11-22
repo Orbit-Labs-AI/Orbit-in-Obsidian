@@ -1,6 +1,8 @@
 "use strict";
 
-const { t, language } = require("../../orbit-core/runtime/i18n");
+const { t, registerCatalogs } = require("../../orbit-core/runtime/i18n");
+const kit = require("../../orbit-core/ui/ui-kit");
+registerCatalogs([require("../../orbit-core/locales/shared/controls"), require("../../orbit-core/locales/shared/overlay"), require("../../orbit-core/locales/shared/loading")]);
 const { matches, tokens } = require("./merge");
 
 const LINES_COMPACT = 3, LONG_TEXT = 160;
@@ -15,13 +17,18 @@ function el(parent, tag, className, text) {
 const noteName = path => String(path || "").split("/").pop().replace(/\.md$/i, "");
 const fileName = path => String(path || "").split("/").pop();
 const same = (a, b) => Boolean(a) && Boolean(b) && String(a).toLowerCase() === String(b).toLowerCase();
-function when(at) {
-  if (!at) return "";
-  const date = new Date(at), now = new Date();
-  try {
-    const time = { hour: "2-digit", minute: "2-digit" };
-    return date.toDateString() === now.toDateString() ? date.toLocaleTimeString(language(), time) : date.toLocaleString(language(), { month: "short", day: "numeric", ...time });
-  } catch { return date.toISOString().slice(0, 16).replace("T", " "); }
+function conflictTime(meta, at) {
+  const stamp = Number(at);
+  if (!Number.isFinite(stamp) || stamp <= 0) return;
+  const element = el(meta, "time", "orbit-sync-card-time");
+  element.setAttribute("datetime", new Date(stamp).toISOString());
+  queueMicrotask(() => {
+    try { require("../../orbit-core/ui/controls").liveTime(element, stamp); } catch {}
+  });
+}
+function failureText(failure) {
+  if (failure?.code === require("../../orbit-core/ui/load-state").LOAD_TIMEOUT_CODE) return t("Resolving took too long. Try again.");
+  return t(failure?.message || "Sync failed");
 }
 
 function diffSegments(a, b) {
@@ -77,7 +84,7 @@ function fileWords(record, view) {
       : name(deleter) === null ? t("You deleted this file while @{login} changed it", { login: changer })
         : name(changer) === null ? t("@{login} deleted this file while you changed it", { login: deleter })
           : t("@{a} deleted this file while @{b} changed it", { a: deleter, b: changer });
-    return { meta, actions: [["keep", t("Keep the file"), ""], ["theirs", t("Delete the file"), "mod-danger"]] };
+    return { meta, actions: [["keep", t("Keep the file"), ""], ["theirs", t("Delete the file"), "danger"]] };
   }
   if (record.kind === "moved") return { meta: t("@{login} made this file's name a folder; your file was saved as a copy.", { login: theirs }), actions: [["keep", t("Got it"), ""]] };
   if (record.kind === "special") return { meta: t("The link or submodule changed on both sides; this version stays."), actions: [["keep", t("Got it"), ""]] };
@@ -85,44 +92,55 @@ function fileWords(record, view) {
 }
 
 function renderConflictCard(container, record, { compact = false, viewer = "", onResolve, onOpen, onOpenCopy, onDone } = {}) {
+  const { chip } = require("../../orbit-core/ui/controls");
   const card = el(container, "div", `orbit-sync-card${compact ? " is-compact" : ""}`);
   card.dataset.conflict = record.id;
   const head = el(card, "div", "orbit-sync-card-head");
-  el(head, "span", "orbit-sync-card-title", t("Sync conflict · 《{note}》", { note: noteName(record.path) }));
-  const chip = el(head, "span", "orbit-ui-chip", t("Conflict")); chip.dataset.tone = "red";
+  el(head, "span", "orbit-sync-card-title", t("Sync conflict · “{note}”", { note: noteName(record.path) }));
+  chip(head, { text: t("Conflict"), tone: "red" });
   const view = perspective(record, viewer), meta = el(card, "div", "orbit-ui-meta orbit-sync-card-meta");
-  const metaText = el(meta, "span"), time = el(meta, "span", "", when(record.at));
-  if (!time.textContent) time.remove();
+  const metaText = el(meta, "span");
+  conflictTime(meta, record.at);
   const error = el(card, "p", "orbit-sync-card-error"); error.setAttribute("role", "alert");
   const actionsEl = () => el(card, "div", "orbit-sync-card-actions");
-  const act = async (choice, buttons) => {
+  const choices = [];
+  let resolving = false;
+  const busy = (control, task) => require("../../orbit-core/ui/loading").runBusy(control, task);
+  const act = (choice, control) => {
+    if (resolving) return;
+    resolving = true;
     error.textContent = "";
-    for (const button of buttons) button.disabled = true;
-    try {
-      await onResolve?.(choice);
+    const others = choices.filter(button => button !== control);
+    for (const button of others) button.disabled = true;
+    busy(control, () => onResolve?.(choice)).then(() => {
       card.classList.add("is-resolved");
       card.replaceChildren(); el(card, "p", "orbit-ui-meta orbit-sync-card-done", t("Resolved"));
       onDone?.();
-    } catch (failure) {
-      error.textContent = t(failure?.message || "Sync failed");
-      for (const button of buttons) button.disabled = false;
-    }
+    }, failure => {
+      resolving = false;
+      error.textContent = failureText(failure);
+      for (const button of others) button.disabled = false;
+    });
+  };
+  const opener = (bar, action, label, variant, run) => {
+    const control = kit.button(bar, { label, variant, size: "small", onClick: event => {
+      event.stopPropagation();
+      busy(control, () => run()).catch(failure => { error.textContent = failureText(failure); });
+    } });
+    control.dataset.action = action;
+    return control;
   };
   const addButtons = (bar, list) => {
-    const buttons = [];
-    for (const [choice, label, cls] of list) {
-      const button = el(bar, "button", `orbit-ui-btn mod-small ${cls || ""}`.trim(), label); button.type = "button";
-      button.dataset.action = choice;
-      button.addEventListener("click", event => { event.stopPropagation(); void act(choice, buttons); });
-      buttons.push(button);
+    for (const [choice, label, variant] of list) {
+      const control = kit.button(bar, { label, variant, size: "small", onClick: event => { event.stopPropagation(); act(choice, control); } });
+      control.dataset.action = choice;
+      choices.push(control);
     }
-    return buttons;
   };
   const openButton = bar => {
     if (!onOpen) return;
     el(bar, "span", "orbit-ui-spacer");
-    const button = el(bar, "button", "orbit-ui-btn mod-small mod-quiet", t("Open the note")); button.type = "button";
-    button.addEventListener("click", event => { event.stopPropagation(); void Promise.resolve(onOpen()).catch(failure => { error.textContent = t(failure?.message || "Sync failed"); }); });
+    opener(bar, "open-note", t("Open the note"), "quiet", () => onOpen());
   };
 
   const special = fileWords(record, view);
@@ -155,7 +173,6 @@ function renderConflictCard(container, record, { compact = false, viewer = "", o
       const [a, b] = diffSegments(kept || "", other || ""), compare = el(card, "div", "orbit-sync-card-compare");
       const plain = line => (line || "").replace(/^\s{0,3}(?:#{1,6}\s+|[-*+]\s+|>\s?)/, "");
       const before = plain((record.prefix || "").split("\n").filter(Boolean).at(-1)), after = plain((record.suffix || "").split("\n").filter(Boolean)[0]);
-      const panes = [];
       for (const [label, segments, mine] of [[words.kept, a, !words.swap && view.side !== "third"], [words.other, b, Boolean(words.swap)]]) {
         const pane = el(compare, "section", `orbit-sync-pane${mine ? " is-mine" : ""}`);
         el(pane, "div", "orbit-sync-pane-label", label);
@@ -164,47 +181,40 @@ function renderConflictCard(container, record, { compact = false, viewer = "", o
         if (!segments.some(item => item.text.trim())) el(text, "span", "orbit-sync-pane-empty", t("(removed in this version)"));
         else for (const item of segments) { if (item.changed) el(text, "mark", "orbit-sync-diff", item.text); else text.appendChild(card.ownerDocument.createTextNode(item.text)); }
         if (record.kind === "text" && after) el(text, "span", "orbit-sync-pane-context", `\n${after}`);
-        panes.push(text);
       }
       if (record.copyPath && !record.theirs) el(card, "p", "orbit-sync-card-note", t("The other version is long; it was saved as a copy next to the note."));
       const long = [kept || "", other || ""].some(value => value.length > LONG_TEXT || value.split("\n").length > LINES_COMPACT);
       if (compact && long) {
         compare.classList.add("is-collapsed");
-        const toggle = el(card, "button", "orbit-ui-btn mod-small mod-quiet mod-flush orbit-sync-card-more", t("Show more")); toggle.type = "button";
-        toggle.addEventListener("click", event => {
+        const toggle = kit.button(card, { label: t("Show more"), variant: "quiet", size: "small", onClick: event => {
           event.stopPropagation();
           const open = compare.classList.toggle("is-collapsed") === false;
-          toggle.textContent = t(open ? "Show less" : "Show more");
-        });
+          toggle.firstElementChild.textContent = t(open ? "Show less" : "Show more");
+          toggle.setAttribute("aria-expanded", String(open));
+        } });
+        toggle.classList.add("mod-flush", "orbit-sync-card-more");
+        toggle.dataset.action = "show-more";
+        toggle.setAttribute("aria-expanded", "false");
       }
     }
     const list = [];
     const keepFirst = !words.swap;
     const tooLargeForInline = record.kind !== "binary" && !record.theirs && Boolean(record.copyPath);
     if (tooLargeForInline) {
-      list.push(["keep", words.keep, "mod-primary"]);
+      list.push(["keep", words.keep, "primary"]);
     } else {
-      const keep = ["keep", words.keep, keepFirst ? "mod-primary" : ""], use = ["theirs", words.use, keepFirst ? "" : "mod-primary"];
+      const keep = ["keep", words.keep, keepFirst ? "primary" : ""], use = ["theirs", words.use, keepFirst ? "" : "primary"];
       if (record.kind !== "json" || record.pointer) list.push(...(keepFirst ? [keep, use] : [use, keep]));
       else list.push(keep);
       if (record.kind === "text" && record.theirs) list.push(["both", t("Keep both"), ""]);
       if (record.kind === "binary") list.splice(0, list.length, ...(keepFirst ? [keep, use] : [use, keep]));
     }
     const bar = actionsEl(); addButtons(bar, list);
-    if (tooLargeForInline) {
-      const openCopyBtn = el(bar, "button", "orbit-ui-btn mod-small", t("Open full copy to compare"));
-      openCopyBtn.type = "button";
-      openCopyBtn.dataset.action = "open-copy";
-      openCopyBtn.addEventListener("click", event => {
-        event.stopPropagation();
-        const run = onOpenCopy ? onOpenCopy() : onOpen?.({ copy: true });
-        void Promise.resolve(run).catch(failure => { error.textContent = t(failure?.message || "Sync failed"); });
-      });
-    }
+    if (tooLargeForInline) opener(bar, "open-copy", t("Open full copy to compare"), "", () => (onOpenCopy ? onOpenCopy() : onOpen?.({ copy: true })));
     openButton(bar);
   }
   card.appendChild(error);
   return card;
 }
 
-module.exports = { renderConflictCard, diffSegments, perspective };
+module.exports = { renderConflictCard };

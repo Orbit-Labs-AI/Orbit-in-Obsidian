@@ -5,8 +5,7 @@ body.orbit-sync-active .status-bar-item.plugin-obsidian-git { display: none !imp
 .orbit-sync-status-icon { display: inline-flex; }
 .orbit-sync-status-icon svg { width: var(--icon-xs, 14px); height: var(--icon-xs, 14px); }
 .orbit-sync-status.mod-warning { color: var(--text-warning); }
-.orbit-sync-status.is-syncing .orbit-sync-status-icon svg { animation: orbit-sync-spin 1.2s linear infinite; }
-@keyframes orbit-sync-spin { to { transform: rotate(360deg); } }
+.orbit-sync-status.is-syncing .orbit-sync-status-icon svg { transform-origin: center; animation: orbit-ui-spin 700ms linear var(--orbit-ui-busy-delay) infinite; }
 @media (prefers-reduced-motion: reduce) { .orbit-sync-status.is-syncing .orbit-sync-status-icon svg { animation: none; } }
 
 .orbit-sync-status-presence { margin-inline-start: 6px; color: var(--text-accent); }
@@ -15,11 +14,11 @@ body.orbit-sync-active .status-bar-item.plugin-obsidian-git { display: none !imp
   height: 20px; margin-block: 0; margin-inline-end: 6px; padding: 0 8px; border-radius: 999px; background: hsla(var(--interactive-accent-hsl), .12);
   color: var(--text-accent); font-size: var(--font-ui-smaller); line-height: 20px; white-space: nowrap; }
 .orbit-sync-presence-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.orbit-sync-presence-dot { flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; background: var(--interactive-accent); animation: orbit-sync-pulse 2s ease-in-out infinite; }
-@keyframes orbit-sync-pulse { 50% { opacity: .35; } }
+.orbit-sync-presence-dot { flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; background: var(--interactive-accent); animation: orbit-ui-pulse var(--orbit-ui-pulse) ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .orbit-sync-presence-dot { animation: none; } }
 
 .modal.orbit-ui-modal.orbit-sync-panel { --orbit-ui-modal-width: 620px; }
+.orbit-sync-part { display: contents; }
 .orbit-sync-panel-head { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 4px; }
 .orbit-sync-panel-icon { display: inline-flex; padding: 7px; border-radius: 50%; background: var(--orbit-ui-hover, var(--background-modifier-hover)); color: var(--text-muted); }
 .orbit-sync-panel-icon svg { width: 18px; height: 18px; }
@@ -42,16 +41,12 @@ body.orbit-sync-active .status-bar-item.plugin-obsidian-git { display: none !imp
 .orbit-sync-panel :is(.orbit-sync-held, .orbit-sync-crossed) { margin-top: 6px; }
 .orbit-sync-sha { font-family: var(--font-monospace); }
 .modal.orbit-ui-modal.orbit-sync-discard { --orbit-ui-modal-width: 480px; }
-.orbit-sync-discard .orbit-ui-modal-footer { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
-.orbit-sync-discard .orbit-ui-spacer { flex: 1 1 auto; }
 .orbit-sync-panel-detail { margin-top: 20px; }
 .orbit-sync-panel-detail > summary { cursor: pointer; color: var(--text-muted); font-size: var(--font-ui-small); }
 .orbit-sync-error-text { margin: 8px 0 0; padding: 8px 10px; max-height: 12em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
   font-size: var(--font-ui-smaller); background: var(--background-secondary); border-radius: var(--radius-s); }
 .orbit-sync-error { margin: 8px 0 0; color: var(--text-error); }
 .orbit-sync-error:empty { display: none; }
-.orbit-sync-panel .orbit-ui-modal-footer, .orbit-sync-resolver .orbit-ui-modal-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 20px; }
-.orbit-sync-panel .orbit-ui-spacer { flex: 1 1 auto; }
 
 .modal.orbit-ui-modal.orbit-sync-resolver { --orbit-ui-modal-width: 760px; }
 .orbit-sync-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 14px; border-radius: var(--orbit-ui-radius-m, 10px);

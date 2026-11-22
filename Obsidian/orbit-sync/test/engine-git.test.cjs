@@ -1,0 +1,96 @@
+"use strict";
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const os = require("node:os");
+const { EventEmitter } = require("node:events");
+const { execFile } = require("node:child_process");
+const { createGit, classify, MUTATING_TIMEOUT_MS } = require("../src/git");
+const { fakeClock, settle } = require("./engine-helpers.cjs");
+
+const PRODUCTION_OFFLINE = [
+  "error: RPC failed; curl 16 Error in the HTTP2 framing layer\nfatal: expected flush after ref listing",
+  "error: RPC failed; curl 16 Error in the HTTP2 framing layer\nfatal: expected 'acknowledgments'",
+  "error: RPC failed; HTTP 502 curl 22 The requested URL returned error: 502",
+  "error: RPC failed; curl 28 Operation too slow. Less than 1000 bytes/sec transferred the last 20 seconds\nfatal: expected flush after ref listing",
+  "fatal: unable to access 'https://github.com/o/r.git/': Operation too slow. Less than 1000 bytes/sec transferred the last 20 seconds",
+  "error: RPC failed; curl 56 Recv failure: Connection reset by peer",
+  "error: RPC failed; HTTP 429 curl 22 The requested URL returned error: 429",
+];
+
+test("a transient HTTP/2, curl, low-speed or server failure of a transfer is offline, not an error that needs a person", () => {
+  for (const text of PRODUCTION_OFFLINE) assert.equal(classify(text), "offline", text);
+});
+
+test("authentication, a rejected push, a hook refusal, a local lock and a too-large push keep their own classes", () => {
+  assert.equal(classify("error: RPC failed; HTTP 401 curl 22 The requested URL returned error: 401\nfatal: Authentication failed"), "auth");
+  assert.equal(classify(" ! [rejected]        collab -> collab (fetch first)\nerror: failed to push some refs"), "rejected");
+  assert.equal(classify("remote: error: GH006: Protected branch update failed\nerror: RPC failed; curl 92 HTTP/2 stream 0 was not closed cleanly"), "");
+  assert.equal(classify("fatal: Unable to create '/v/.git/index.lock': File exists."), "locked");
+  assert.equal(classify("error: RPC failed; HTTP 413 curl 22 The requested URL returned error: 413"), "");
+});
+
+function hangingExecFile(record) {
+  return (binary, args, options, callback) => {
+    const child = new EventEmitter();
+    child.stdin = { on() {}, end() {} };
+    child.killed = false;
+    child.kill = () => { child.killed = true; record.kills += 1; setImmediate(() => callback(Object.assign(new Error("killed"), { killed: true, code: null, signal: "SIGTERM" }), Buffer.alloc(0), Buffer.alloc(0))); return true; };
+    record.options.push(options);
+    return child;
+  };
+}
+
+for (const timersPause of [false, true]) {
+  test(`a local writing Git command is ended by its timeout only after that much time awake, never right after the computer slept (timers ${timersPause ? "pause" : "run"} during sleep)`, async () => {
+    const clock = fakeClock(), record = { kills: 0, options: [] };
+    const git = createGit({ execFile: hangingExecFile(record), cwd: os.tmpdir(), binary: "git", clock });
+    const running = git.run(["merge", "--ff-only", "--no-autostash", "--quiet", "abc"]);
+    let failure = null;
+    running.catch(error => { failure = error; });
+    assert.equal(record.options[0].timeout, undefined, "the wall-clock kill of execFile is not used");
+    await clock.advance(30000);
+    clock.sleep(3600000, { timersPause });
+    await clock.advance(60000);
+    assert.equal(record.kills, 0, "an hour asleep and 90 s awake: still running");
+    await clock.advance(20000);
+    assert.equal(record.kills, 0, "110 s awake: still running");
+    await clock.advance(MUTATING_TIMEOUT_MS - 110000);
+    assert.equal(record.kills, 1, "killed once 120 s of awake time have passed");
+    await settle();
+    assert.equal(failure?.code, "TIMEOUT");
+    assert.match(failure?.message, /Git timed out: git merge/);
+    assert.equal(failure?.args?.[0], "merge");
+    assert.equal(clock.pending(), 0, "no timer is left behind");
+  });
+}
+
+test("a command that ends on its own leaves no timeout timer behind", async () => {
+  const clock = fakeClock();
+  const git = createGit({ execFile: (binary, args, options, callback) => { const child = new EventEmitter(); child.stdin = { on() {}, end() {} }; setImmediate(() => callback(null, Buffer.from("ok\n"), Buffer.alloc(0))); return child; }, cwd: os.tmpdir(), binary: "git", clock });
+  assert.equal(await git.trimmed(["status"]), "ok");
+  assert.equal(clock.pending(), 0);
+});
+
+test("transfer settings go before the command as -c options, and the error still names the command", async () => {
+  const seen = [];
+  const git = createGit({ execFile: (binary, args, options, callback) => { seen.push(args); const child = new EventEmitter(); child.stdin = { on() {}, end() {} }; setImmediate(() => callback(Object.assign(new Error("x"), { code: 128 }), Buffer.alloc(0), Buffer.from("fatal: unable to access 'x': Could not resolve host: github.com"))); return child; }, cwd: os.tmpdir(), binary: "git" });
+  const failure = await git.run(["fetch", "origin"], { config: ["http.lowSpeedLimit=1000", "http.lowSpeedTime=20"] }).catch(error => error);
+  const args = seen[0], fetchAt = args.indexOf("fetch");
+  assert.deepEqual(args.slice(fetchAt - 5, fetchAt), ["-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=20", "--literal-pathspecs"]);
+  assert.equal(failure.args[0], "fetch");
+  assert.equal(classify(failure.stderr), "offline");
+});
+
+test("Git that exits before reading its input rejects the call without an uncaught EPIPE", async () => {
+  const uncaught = [];
+  const listener = error => uncaught.push(error);
+  process.on("uncaughtException", listener);
+  try {
+    const git = createGit({ execFile, cwd: os.tmpdir(), binary: "git", env: { ...process.env, GIT_DIR: "/nonexistent-orbit-sync-repo" } });
+    const input = Buffer.alloc(8 * 1048576, 0x61);
+    const failure = await git.run(["update-index", "--add", "-z", "--stdin"], { input }).catch(error => error);
+    assert.equal(failure?.name, "GitError");
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.deepEqual(uncaught.map(error => error.code), []);
+  } finally { process.off("uncaughtException", listener); }
+});

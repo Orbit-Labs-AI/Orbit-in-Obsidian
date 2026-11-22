@@ -1,0 +1,85 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { makeApp, loadPlugin, changeBus } from "./shell-host.mjs";
+
+const require = createRequire(import.meta.url);
+const { execFile } = require("node:child_process");
+const { createGit } = require("../src/git");
+const { scratchRepos } = require("./engine-helpers.cjs");
+
+const busTurn = () => new Promise(resolve => setTimeout(resolve, 120));
+
+async function wiredEngine() {
+  const s = scratchRepos("orbit-sync-shell-engine-");
+  const app = makeApp();
+  const plugin = await loadPlugin({ app });
+  plugin.claim = () => {};
+  const engine = plugin.createEngine(s.bob, "git");
+  engine.git = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env });
+  plugin.engine = engine;
+  const events = [], bus = [];
+  const trigger = app.workspace.trigger.bind(app.workspace);
+  app.workspace.trigger = (name, ...args) => { if (name.startsWith("orbit-sync:")) events.push({ name, detail: args[0] }); return trigger(name, ...args); };
+  changeBus(app).subscribe(["git.head", "sync.delivery", "sync.state"], (detail, kind) => bus.push({ kind, detail }));
+  return { s, app, plugin, engine, events, bus, done: () => { plugin.unloadAll(); s.cleanup(); } };
+}
+
+test("The engine's pull reaches Orbit Sync's events through the plugin's hooks: pulling, then one pulled with its lists, and git.head from another device", async () => {
+  const { s, plugin, engine, events, bus, done } = await wiredEngine();
+  try {
+    await engine.cycle("manual");
+    await busTurn();
+    events.length = 0; bus.length = 0;
+    await engine.cycle("timer");
+    await busTurn();
+    assert.deepEqual(events.filter(item => item.name !== "orbit-sync:changed"), [], "a poll that fetched nothing announces nothing");
+    assert.deepEqual(bus.filter(item => item.kind === "git.head"), []);
+    s.commitAs(s.maint, "maint", { "notes/maint.md": "maint\n", "notes/a.md": null });
+    const seen = [];
+    const announce = plugin.announcePulling.bind(plugin);
+    plugin.announcePulling = detail => { seen.push(plugin.statusInfo().state); announce(detail); };
+    await engine.cycle("timer");
+    await busTurn();
+    assert.deepEqual(seen, ["syncing"], "a background pull shows while it pulls");
+    const pulls = events.filter(item => item.name === "orbit-sync:pulling" || item.name === "orbit-sync:pulled");
+    assert.deepEqual(pulls.map(item => item.name), ["orbit-sync:pulling", "orbit-sync:pulled"]);
+    const after = s.head(s.bob);
+    assert.deepEqual(pulls[0].detail, { before: pulls[1].detail.before, target: after, added: ["notes/maint.md"], modified: [], deleted: ["notes/a.md"] });
+    assert.deepEqual({ ...pulls[1].detail, at: 0 }, { changed: ["notes/a.md", "notes/maint.md"], before: pulls[0].detail.before, after, added: ["notes/maint.md"], modified: [], deleted: ["notes/a.md"], at: 0 });
+    assert.deepEqual(bus.filter(item => item.kind === "git.head").map(item => ({ ...item.detail })), [{ before: pulls[0].detail.before, after, added: ["notes/maint.md"], modified: [], deleted: ["notes/a.md"], own: false }]);
+    assert.equal(plugin.statusInfo().state, "synced");
+  } finally { done(); }
+});
+
+test("An own commit and its push reach the bus as delivery and git.head, and api.delivery answers what the engine knows of the path", async () => {
+  const { s, plugin, engine, events, bus, done } = await wiredEngine();
+  try {
+    await engine.cycle("manual");
+    await busTurn();
+    events.length = 0; bus.length = 0;
+    s.write(s.bob, "notes/bob.md", "bob\n");
+    engine.touch("notes/bob.md");
+    assert.equal(plugin.api.delivery("notes/bob.md"), "local");
+    await engine.cycle("change");
+    await busTurn();
+    const deliveries = bus.filter(item => item.kind === "sync.delivery").map(item => [item.detail.state, [...item.detail.paths]]);
+    assert.deepEqual(deliveries, [["committed", ["notes/bob.md"]], ["pushed", ["notes/bob.md"]]]);
+    const heads = bus.filter(item => item.kind === "git.head").map(item => item.detail);
+    assert.equal(heads.length, 1);
+    assert.equal(heads[0].own, true);
+    assert.deepEqual([...heads[0].added], ["notes/bob.md"]);
+    assert.ok(events.some(item => item.name === "orbit-sync:pushed" && item.detail.paths.includes("notes/bob.md")));
+    assert.equal(plugin.api.delivery("notes/bob.md"), "pushed");
+    assert.equal(s.remoteText("notes/bob.md"), "bob\n");
+  } finally { done(); }
+});
+
+test("Someone editing anywhere makes the engine poll at the team-active pace, through the plugin's presence", async () => {
+  const { plugin, engine, done } = await wiredEngine();
+  try {
+    assert.equal(engine.teamActive(), false);
+    plugin.presence.editing.set("notes/a.md", new Map([["alice", { login: "alice", section: "", session: "s1", at: Date.now() }]]));
+    assert.equal(engine.teamActive(), true);
+  } finally { done(); }
+});

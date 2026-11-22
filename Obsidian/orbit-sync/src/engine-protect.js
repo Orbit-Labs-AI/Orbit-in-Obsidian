@@ -3,6 +3,10 @@
 const nodePath = require("node:path");
 const { isProtected, topOf, keptFolder, KEPT_DIR } = require("./protection");
 
+const PROTECT_LOOP_WINDOW_MS = 600000;
+const PROTECT_LOOP_RESTORES = 3;
+const LOOP_HOLD_REASON = "managed by the maintainers; it keeps changing on this device, so it stays uncommitted";
+
 class ProtectPart {
   async protect(candidates, tracked, guard) {
     const rules = guard.rules, restore = [], aside = [], held = [];
@@ -24,7 +28,7 @@ class ProtectPart {
     for (const item of candidates.values()) {
       const path = item.path, inHead = tracked.has(path), deleted = deletedOf(item);
       if (isProtected(path, rules)) {
-        if (guard.hold || this.loopHeld.has(path)) held.push({ path, reason: guard.hold ? holdReason : "managed by the maintainers; it keeps changing on this device, so it stays uncommitted" });
+        if (guard.hold || this.loopHeld.has(path)) held.push({ path, reason: guard.hold ? holdReason : LOOP_HOLD_REASON });
         else if (inHead) restore.push({ path, deleted });
         else aside.push(path);
         continue;
@@ -68,7 +72,7 @@ class ProtectPart {
     if (!restore.length && !aside.length && !held.length) return [];
     const keptRoot = this.gitFile(folder.split("/").join(nodePath.sep));
     const target = path => nodePath.join(keptRoot, ...path.split("/"));
-    const kept = [], moved = [], failed = new Map(), copied = new Map(), keptIn = new Map();
+    const kept = [], moved = [], failed = new Map(), copied = new Map(), keptIn = new Map(), copiedNow = new Set();
     this.keptHash ||= new Map();
     const changedPaths = restore.map(item => item.path), restoredInodes = new Set();
     for (const path of changedPaths) {
@@ -76,21 +80,33 @@ class ProtectPart {
       catch {}
     }
     const hashes = copied.size ? await this.hashFiles([...copied.keys()]) : new Map();
+    const heads = copied.size ? await this.headBlobs([...copied.keys()]) : new Map();
+    const deletedRestores = new Set(restore.filter(item => item.deleted).map(item => item.path));
+    const repeated = new Set([...copied.keys()].filter(path => !deletedRestores.has(path) && this.restoredBefore(path, hashes.get(path), heads.get(path))));
+    for (const path of repeated) {
+      copied.delete(path);
+      held.push({ path, reason: LOOP_HOLD_REASON });
+      this.loopHeld.set(path, heads.get(path));
+      const count = (this.restores?.get(path) || []).filter(at => now - at < PROTECT_LOOP_WINDOW_MS).length;
+      try { this.log?.warn?.("protect.loop", { path, count, same: true }); } catch {}
+    }
     for (const path of [...copied.keys()]) {
       try {
         const sha = hashes.get(path) || "", previous = this.keptHash.get(path);
-        if (sha && previous?.sha === sha) keptIn.set(path, previous.folder);
+        if (sha && previous?.sha === sha && await this.keptCopyIntact(previous)) keptIn.set(path, previous.folder);
         else {
           await this.fs.mkdir(nodePath.dirname(target(path)), { recursive: true }); await this.fs.copyFile(this.workFile(path), target(path));
           keptIn.set(path, `.git/${folder}`);
-          if (sha) this.keptHash.set(path, { sha, folder: `.git/${folder}` });
+          copiedNow.add(path);
+          if (sha) this.keptHash.set(path, { sha, folder: `.git/${folder}`, file: target(path), size: copied.get(path).size });
+          else this.keptHash.delete(path);
         }
         kept.push(path);
       } catch (error) { copied.delete(path); if (error?.code !== "ENOENT") failed.set(path, "managed by the maintainers; could not be kept aside"); }
     }
     const sameAsRestored = new Set();
     for (const path of aside) { const stat = await this.fs.stat(this.workFile(path)).catch(() => null); if (stat?.ino && restoredInodes.has(`${stat.dev}:${stat.ino}`)) sameAsRestored.add(path); }
-    const wanted = restore.map(item => item.path).filter(path => !failed.has(path));
+    const wanted = restore.map(item => item.path).filter(path => !failed.has(path) && !repeated.has(path));
     for (const path of [...wanted, ...aside]) this.noteRestore(path, now);
     for (const path of aside) {
       try {
@@ -108,7 +124,7 @@ class ProtectPart {
       if (before) {
         let changed = false;
         try { const stat = await this.fs.stat(this.workFile(path)); changed = stat.mtimeMs !== before.mtimeMs || stat.size !== before.size; } catch { changed = false; }
-        if (changed) { failed.set(path, "managed by the maintainers; changed while it was kept aside"); continue; }
+        if (changed) { if (copiedNow.has(path)) this.keptHash.delete(path); failed.set(path, "managed by the maintainers; changed while it was kept aside"); continue; }
       }
       checkoutReady.push(path);
     }
@@ -125,6 +141,10 @@ class ProtectPart {
           catch { failed.set(path, "managed by the maintainers; could not be restored (locked or read-only)"); }
         }
       }
+    }
+    for (const path of restoring) {
+      const entry = this.keptHash.get(path);
+      if (entry && copied.has(path) && entry.sha === hashes.get(path)) entry.head = heads.get(path) || "";
     }
     if (aside.length) { try { await this.git.chunked(["rm", "--cached", "-q", "--ignore-unmatch"], aside); } catch { for (const path of aside) failed.set(path, "managed by the maintainers; could not be kept aside"); } }
     for (const [path, reason] of failed) if (!held.some(item => item.path === path)) held.push({ path, reason });
@@ -149,12 +169,20 @@ class ProtectPart {
   }
   noteRestore(path, now) {
     this.restores ||= new Map(); this.loopHeld ||= new Map();
-    const times = (this.restores.get(path) || []).filter(at => now - at < 600000);
+    const times = (this.restores.get(path) || []).filter(at => now - at < PROTECT_LOOP_WINDOW_MS);
     times.push(now); this.restores.set(path, times);
-    if (times.length >= 3 && !this.loopHeld.has(path)) {
+    if (times.length >= PROTECT_LOOP_RESTORES && !this.loopHeld.has(path)) {
       this.loopHeld.set(path, null);
       try { this.log?.warn?.("protect.loop", { path, count: times.length }); } catch {}
     }
+  }
+  restoredBefore(path, sha, head) {
+    const entry = this.keptHash?.get(path);
+    return Boolean(sha && head && entry?.head) && entry.sha === sha && entry.head === head;
+  }
+  async keptCopyIntact(entry) {
+    if (!entry?.file) return false;
+    try { const stat = await this.fs.stat(entry.file); return stat.isFile() && stat.size === entry.size; } catch { return false; }
   }
   async removeEmptyParents(path) {
     const parts = path.split("/").slice(0, -1);
@@ -165,4 +193,4 @@ class ProtectPart {
   }
 }
 
-module.exports = { ProtectPart };
+module.exports = { ProtectPart, PROTECT_LOOP_WINDOW_MS, PROTECT_LOOP_RESTORES, LOOP_HOLD_REASON };

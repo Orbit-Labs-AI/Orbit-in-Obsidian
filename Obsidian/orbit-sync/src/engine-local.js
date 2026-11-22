@@ -3,8 +3,9 @@
 const nodePath = require("node:path");
 const { KEPT_DIR } = require("./protection");
 const { MOVES_LOG } = require("./private-sort");
+const { MAINTENANCE_TIMEOUT_MS } = require("./git");
 
-const DAY = 24 * 3600000, MAINTAIN_DELAY_MS = 30000, STALE_MS = 10 * 60000, MAINTENANCE_TIMEOUT_MS = 300000;
+const DAY = 24 * 3600000, MAINTAIN_DELAY_MS = 30000, STALE_MS = 10 * 60000;
 const KEEP_DAYS = 30, MOVES_MAX_BYTES = 1048576;
 const MAINTAINED = "orbit-sync/maintenance.json", HELD_DELETES = "orbit-sync/held-deletes.json", INDEX = "orbit-sync-index-";
 
@@ -66,7 +67,10 @@ class LocalPart {
         let at = Date.parse(name.replace(/T(\d\d)-(\d\d)-(\d\d)/, "T$1:$2:$3"));
         if (!Number.isFinite(at)) { try { at = (await fs.stat(folder)).mtimeMs; } catch { continue; } }
         const bytes = await sizeOf(folder), empty = !(await fs.readdir(folder).catch(() => [""])).length;
-        if (empty || now - at > KEEP_DAYS * DAY) await remove("kept", folder, bytes, true);
+        if (empty || now - at > KEEP_DAYS * DAY) {
+          await remove("kept", folder, bytes, true);
+          if (!dryRun && !items.at(-1).error) for (const [path, kept] of this.keptHash || []) if (kept?.folder === shown(folder)) this.keptHash.delete(path);
+        }
       }
       const moves = this.gitFile(MOVES_LOG.split("/").join(nodePath.sep));
       try {

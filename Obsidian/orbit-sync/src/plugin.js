@@ -1,80 +1,33 @@
 "use strict";
 const { Plugin, PluginSettingTab, Setting, Modal, MarkdownView, Platform, Notice, setIcon } = require("obsidian");
-const { t, language, configureI18n, registerCatalogs } = require("../../orbit-core/runtime/i18n");
+const { t, language, configureI18n, registerCatalogs, languageResolver } = require("../../orbit-core/runtime/i18n");
 const { releaseKitStyles } = require("../../orbit-core/ui/kit-styles");
 
-const LOCAL_CATALOG = Object.freeze({
-  "Ask to edit": "申请编辑",
-  "Changed": "修改",
-  "Open full copy to compare": "打开完整副本进行对比",
-  "Sync conflict": "同步冲突",
-  "the maintainers": "维护者",
-  "untrusted configuration rolled back locally": "不受信任的配置已在本地回退",
-});
-
-const CATALOGS = [
-  require("../../orbit-core/locales/collab/sync"),
-  require("../../orbit-core/locales/collab/sync-config"),
-  require("../../orbit-core/locales/collab/common"),
-  require("../../orbit-core/locales/shared/common"),
-  require("../../orbit-core/locales/collab/ui-dialogs"),
-  require("../../orbit-core/locales/collab/discussion"),
-  require("../../orbit-core/locales/shared/notify"),
-  LOCAL_CATALOG,
-];
-
-function ensureCatalogs() { registerCatalogs(CATALOGS); }
-
-function normalizeLanguageTag(value) {
-  const raw = String(value || "").trim().toLowerCase();
-  if (!raw) return "";
-  if (raw.startsWith("zh")) return "zh-CN";
-  if (raw.startsWith("en")) return "en";
-  return "en";
-}
-
-function resolveLanguage(app) {
-  try {
-    const idLang = app?.plugins?.plugins?.["orbit-identity"]?.settings?.language;
-    const resolved = normalizeLanguageTag(idLang);
-    if (resolved) return resolved;
-  } catch {}
-  try {
-    const obsidian = require("obsidian");
-    if (typeof obsidian?.getLanguage === "function") {
-      const resolved = normalizeLanguageTag(obsidian.getLanguage());
-      if (resolved) return resolved;
-    }
-  } catch {}
-  try {
-    const configLang = app?.vault?.getConfig?.("language");
-    const resolved = normalizeLanguageTag(configLang);
-    if (resolved) return resolved;
-  } catch {}
-  return "zh-CN";
-}
-
-ensureCatalogs();
+registerCatalogs([
+  () => require("../../orbit-core/locales/collab/sync"),
+  () => require("../../orbit-core/locales/collab/sync-config"),
+  () => require("../../orbit-core/locales/collab/sync-trust"),
+  () => require("../../orbit-core/locales/collab/common"),
+  () => require("../../orbit-core/locales/shared/common"),
+  () => require("../../orbit-core/locales/collab/ui-dialogs"),
+  () => require("../../orbit-core/locales/collab/discussion"),
+  () => require("../../orbit-core/locales/shared/notify"),
+  () => require("../../orbit-core/locales/shared/loading"),
+  () => require("../../orbit-core/locales/shared/controls"),
+  () => require("../../orbit-core/locales/shared/overlay"),
+]);
 const { diffKeys } = require("../../orbit-collab-core/diff");
-const { trustedGit } = require("./config-policy");
-const { createGit } = require("./git");
-const { SyncEngine, loginOf } = require("./engine");
+const { loginOf } = require("./login");
 const { EditingTracker, PresenceBoard, parseLog, LOG_ARGS } = require("./presence");
-const { trailerBlock } = require("../../orbit-collab-core/editing");
-const { renderConflictCard } = require("./conflict-card");
 const { LayoutSync } = require("./layout-sync");
 const { ConflictStore, ConflictModal } = require("./conflicts");
 const { takeOver, restoreObsidianGit, restoreValues, fileStore } = require("./takeover");
-const configSyncModule = require("./config-sync");
-const ConfigSync = configSyncModule.ConfigSync || configSyncModule;
-
-const { place, storePath, followLayout } = require("../../orbit-collab-core/store-layout");
-const { reloadAccountStates } = require("../../orbit-collab-core/account-state");
+const { place, storePath, watchLayout, layoutOf, setLayout, currentLayout } = require("../../orbit-collab-core/store-layout");
 const { rootNames, spellAs } = require("../../orbit-collab-core/vault-paths");
 const { createLogger } = require("../../orbit-collab-core/diagnostics");
 const kit = require("../../orbit-collab-core/ui-kit");
 const { reviewRequester } = require("../../orbit-collab-core/review-state");
-const { KEEP_DAYS } = require("./engine-local");
+const { startupScheduler } = require("../../orbit-core/runtime/startup");
 const CONFLICT_FOLDERS = () => [storePath(1, "conflicts"), storePath(2, "conflicts")], HOUR = 3600000, DAY = 24 * HOUR;
 const inConflicts = path => CONFLICT_FOLDERS().some(folder => String(path).toLowerCase().startsWith(`${folder.toLowerCase()}/`));
 const ACTIVE_MS = 2 * 60000;
@@ -92,6 +45,46 @@ const STATE = {
 };
 const RELOADING = Symbol.for("orbit-sync.reloading");
 const clock = at => { try { return new Date(at).toLocaleTimeString(language(), { hour: "2-digit", minute: "2-digit" }); } catch { return new Date(at).toTimeString().slice(0, 5); } };
+const FIRST_CYCLE_MILESTONE = "sync:first-cycle";
+const RETURN_SYNC_GAP_MS = 5000;
+const TICK_MS = 20000;
+const SLEEP_GAP_MS = 60000;
+const TYPING_WINDOW_MS = 1500;
+const SESSION_CHECK_MS = 1500;
+const SECTION_STALE_MS = 10000;
+const GIT_PROBE_TIMEOUT_MS = 10000;
+const XCRUN_GIT_SHIM = "/usr/bin/git", XCRUN = "/usr/bin/xcrun";
+async function pathGit() {
+  const fs = require("node:fs"), nodePath = require("node:path");
+  for (const dir of String(process.env.PATH || "").split(nodePath.delimiter)) {
+    if (!dir) continue;
+    try { await fs.promises.access(nodePath.join(dir, "git"), fs.constants.X_OK); return nodePath.join(dir, "git"); } catch { continue; }
+  }
+  return "";
+}
+const ACTION_DEADLINE_MS = 5 * 60000;
+const FETCH_SETTING_DELAY_MS = 400;
+const TEXT_SETTING_DELAY_MS = 800;
+const PROBE_IGNORED_LIMIT = 3;
+const PANEL_LIST_LIMIT = 50;
+const PANEL_CROSSED_LIMIT = 20;
+const PANEL_NOTES_LIMIT = 10;
+const PANEL_DETAIL_CHARS = 1200;
+const PANEL_TITLE_ID = "orbit-sync-panel-title";
+const QUIET_REASONS = new Set(["timer", "hot", "focus", "online", "wake"]);
+const RETRYING_STATES = new Set(["offline", "auth", "unavailable", "waiting", "blocked", "error"]);
+const ACTIVITY_EVENTS = new Set(["keydown", "pointerdown", "wheel"]);
+const TYPING_EVENTS = new Set(["beforeinput", "keydown", "paste", "cut", "drop", "compositionend"]);
+const DELIVERY_STATES = new Set(["local", "committed", "pushed"]);
+const ACCESS_ACTIONS = Object.freeze(["discard", "restore", "keep", "ask", "merge"]);
+const SECTION_MARK = /^ {0,3}(?:#|`{3}|~{3}|---)/;
+const ACCOUNT_TABS_PATH = /(?:^|\/)accounts\/[^/]+\/workspace--[0-9a-f-]{36}\.json$/i;
+const GITHUB_REMOTE = /^(?:https:\/\/(?:[^@/\s]+@)?github\.com\/|(?:ssh:\/\/)?git@github\.com[:/])([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/;
+const TEAM_DEFAULTS = Object.freeze({ remoteHeadProbe: false });
+const teamSettingsOf = data => ({ remoteHeadProbe: data?.remoteHeadProbe === true });
+const githubRepoOf = url => { const match = GITHUB_REMOTE.exec(String(url || "").trim()); return match ? `${match[1]}/${match[2]}` : ""; };
+const pathList = value => (Array.isArray(value) ? value.filter(item => typeof item === "string" && item) : null);
+const freshProbe = () => ({ last: new Map(), ignored: 0, refused: false });
 function smallestChange(current, text) {
   let start = 0, endA = current.length, endB = text.length;
   const max = Math.min(endA, endB);
@@ -123,10 +116,6 @@ function cmTransaction() {
   try { return require("@codemirror/state").Transaction || null; } catch { return null; }
 }
 
-function node(parent, tag, text, className = "") {
-  const element = parent.ownerDocument.createElement(tag); if (className) element.className = className;
-  if (text !== undefined) element.textContent = text; parent.appendChild(element); return element;
-}
 function button(parent, label, onClick, { variant = "", size, hook } = {}) {
   const element = kit.button(parent, { label, variant, size, onClick: event => { event.stopPropagation(); onClick(event); } });
   if (hook) element.dataset.action = hook;
@@ -134,10 +123,31 @@ function button(parent, label, onClick, { variant = "", size, hook } = {}) {
 }
 const hooked = (element, hook) => { element.dataset.action = hook; return element; };
 const HELD_ACTION = { edit: "Changed", create: "New file", delete: "Deleted file", move: "Moved" };
+const drawIcon = (element, name) => { try { setIcon(element, name); return true; } catch { element.replaceChildren(); return false; } };
+const shortTime = at => new Date(at).toLocaleString(language(), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
+function busyAction(control, action) {
+  const { runBusy } = require("../../orbit-core/ui/loading");
+  return runBusy(control, () => action(), { deadlineMs: ACTION_DEADLINE_MS });
+}
+
+function panelSection(parent, label, count) {
+  const box = kit.el(parent, "section", "orbit-sync-panel-section");
+  const head = kit.el(box, "h3", "orbit-sync-panel-section-title", label);
+  if (count) kit.el(head, "span", "orbit-ui-count", String(count));
+  return box;
+}
+
+function refocus(node, before, fallback) {
+  const hook = before?.dataset?.action;
+  const target = (hook && node.querySelector?.(`[data-action="${hook}"]`)) || node.querySelector?.("button:not([disabled])") || fallback;
+  target?.focus?.();
+}
 
 class DiscardModal extends Modal {
   constructor(plugin, item, onDone) { super(plugin.app); this.plugin = plugin; this.item = item; this.onDone = onDone; }
   onOpen() {
+    const { KEEP_DAYS } = require("./engine-local");
     this.modalEl.classList.add("orbit-ui-modal", "orbit-sync-discard");
     const items = Array.isArray(this.item) ? this.item : [this.item], item = items[0], body = this.contentEl;
     this.titleEl.setText(items.length > 1 ? t("Discard {count} changes?", { count: items.length }) : t("Discard your change?"));
@@ -146,123 +156,189 @@ class DiscardModal extends Modal {
         : item.action === "create" ? t("{path} goes away.", { path: item.path })
           : t("The team's version of {path} comes back.", { path: item.path }));
     kit.el(body, "p", "orbit-ui-meta", t("Your version is saved in .git/orbit-sync/kept/ first. Clean up Orbit Sync's files on this device removes copies older than {days} days.", { days: KEEP_DAYS }));
-    const error = kit.el(body, "p", "orbit-sync-error"); error.setAttribute("role", "alert");
+    const error = kit.el(body, "p", "orbit-sync-error");
+    error.setAttribute("role", "alert");
     const footer = kit.el(body, "div", "orbit-ui-modal-footer");
     kit.el(footer, "span", "orbit-ui-spacer");
     hooked(kit.button(footer, { label: t("Cancel"), variant: "quiet", onClick: () => this.close() }), "keep");
-    const busy = on => { confirm.disabled = on; confirm.classList.toggle("is-loading", on); if (on) confirm.setAttribute("aria-busy", "true"); else confirm.removeAttribute("aria-busy"); };
-    const confirm = hooked(kit.button(footer, { label: items.length > 1 ? t("Discard all") : t("Discard my change"), variant: "primary danger", onClick: async () => {
-      busy(true); error.textContent = "";
-      try { await this.plugin.discardHeld(items.length > 1 ? items.map(entry => entry.path) : item.path); this.close(); this.onDone?.(); }
-      catch (failure) { error.textContent = t(failure?.message || "Sync failed"); busy(false); }
+    const target = items.length > 1 ? items.map(entry => entry.path) : item.path;
+    hooked(kit.button(footer, { label: items.length > 1 ? t("Discard all") : t("Discard my change"), variant: "primary danger", onClick: event => {
+      error.textContent = "";
+      busyAction(event.currentTarget, () => this.plugin.discardHeld(target)).then(() => { this.close(); this.onDone?.(); }, failure => { error.textContent = t(failure?.message || "Sync failed"); });
     } }), "confirm-discard");
   }
   onClose() { this.contentEl.replaceChildren(); }
 }
 
 class SyncPanel extends Modal {
-  constructor(plugin) { super(plugin.app); this.plugin = plugin; }
+  constructor(plugin) { super(plugin.app); this.plugin = plugin; this.parts = new Map(); this.errorEl = null; }
   onOpen() {
     this.modalEl.classList.add("orbit-ui-modal", "orbit-sync-panel");
+    this.modalEl.removeAttribute("aria-label");
+    this.modalEl.setAttribute("aria-labelledby", PANEL_TITLE_ID);
     this.render();
-    this.off = this.app.workspace.on("orbit-sync:changed", () => { if (!this.contentEl.contains(this.contentEl.ownerDocument.activeElement)) this.render(); });
+    this.off = this.app.workspace.on("orbit-sync:changed", () => this.render());
   }
-  onClose() { if (this.off) this.app.workspace.offref(this.off); this.contentEl.replaceChildren(); }
-  render() {
-    const plugin = this.plugin, info = plugin.statusInfo(), root = this.contentEl;
-    root.replaceChildren();
-    const hero = node(root, "header", undefined, "orbit-sync-panel-head");
-    const icon = node(hero, "span", undefined, "orbit-sync-panel-icon"); icon.setAttribute("aria-hidden", "true");
-    try { setIcon(icon, (STATE[info.state] || STATE.idle)[0]); } catch {}
-    const titles = node(hero, "div", undefined, "orbit-sync-panel-titles");
-    const title = node(titles, "h2", plugin.statusText(info), "orbit-sync-panel-title");
-    title.id = "orbit-sync-panel-title"; this.modalEl.removeAttribute("aria-label"); this.modalEl.setAttribute("aria-labelledby", title.id);
-    hero.dataset.state = info.state;
-    const facts = node(titles, "div", undefined, "orbit-ui-meta orbit-sync-panel-facts");
-    if (info.branch) node(facts, "span", info.upstream ? `${info.branch} → ${info.upstream}` : info.branch);
-    node(facts, "span", info.at ? t("Last synced {time}", { time: new Date(info.at).toLocaleString(language(), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) }) : t("Not yet"));
-    if (info.ahead) node(facts, "span", t("{count} commits to push", { count: info.ahead }));
-    if (info.paused) node(facts, "span", info.paused.until ? t("Paused until {time}", { time: new Date(info.paused.until).toLocaleString(language()) }) : t("Resumed by hand"));
-    if (info.paused && !info.paused.until && info.paused.at && Date.now() - info.paused.at > DAY) {
-      node(node(root, "div", undefined, "orbit-sync-panel-notice mod-warning"), "span", t("Sync has been paused since {time}, for more than a day. Nothing from this device reaches the team until you resume.", { time: new Date(info.paused.at).toLocaleString(language(), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) }), "orbit-ui-meta");
-    }
-    this.errorEl = root.ownerDocument.createElement("p"); this.errorEl.className = "orbit-sync-error"; this.errorEl.setAttribute("role", "alert");
-    const act = action => async () => { this.errorEl.textContent = ""; try { await action(); } catch (error) { this.errorEl.textContent = t(error?.message || "Sync failed"); } };
-    const section = (label, count) => {
-      const box = node(root, "section", undefined, "orbit-sync-panel-section");
-      const head = node(box, "h3", label, "orbit-sync-panel-section-title");
-      if (count) node(head, "span", String(count), "orbit-ui-count");
-      return box;
+  onClose() {
+    if (this.off) this.app.workspace.offref(this.off);
+    this.off = null; this.parts.clear(); this.errorEl = null;
+    this.contentEl.replaceChildren();
+  }
+  act(action) {
+    return event => {
+      if (this.errorEl) this.errorEl.textContent = "";
+      return busyAction(event?.currentTarget || null, action).catch(error => { if (this.errorEl?.isConnected) this.errorEl.textContent = t(error?.message || "Sync failed"); });
     };
-    const conflicts = plugin.store.list();
-    if (conflicts.length) {
-      const box = section(t("Conflicts to resolve"), conflicts.length), list = node(box, "div", undefined, "orbit-sync-panel-cards");
-      for (const record of conflicts) plugin.renderConflictInto(list, record, { compact: true, onOpen: async () => { this.close(); await plugin.openConflict(record.id); } });
-    }
-    if (info.heldDeletes?.count) {
-      const box = section(t("Deletions waiting for you"), info.heldDeletes.count);
-      node(box, "p", t("{count} files were deleted on this device at once. They are not deleted for the team until you confirm.", { count: info.heldDeletes.count }), "orbit-ui-meta");
-      const list = node(box, "ul", undefined, "orbit-sync-list");
-      for (const path of info.heldDeletes.paths || []) node(node(list, "li"), "span", path, "orbit-sync-list-path");
-      if (info.heldDeletes.count > (info.heldDeletes.paths || []).length) node(box, "p", t("and {count} more", { count: info.heldDeletes.count - info.heldDeletes.paths.length }), "orbit-ui-meta");
-      const actions = node(box, "div", undefined, "orbit-sync-panel-actions");
-      button(actions, t("Restore the files"), act(() => plugin.deletions("restore")), { size: "small", hook: "restore-deletions" });
-      button(actions, t("Confirm deletion"), act(() => plugin.deletions("confirm")), { variant: "primary danger", size: "small", hook: "confirm-deletions" });
-    }
-    if (info.heldAccess?.length || info.accessNotes?.length || info.accessError) this.renderHeld(section(t("Not synced: no permission"), info.heldTotal || info.heldAccess?.length || 0), info, act);
-    if (info.waitingMerge?.length) {
-      const box = section(t("Waiting to merge"), info.waitingMerge.length);
-      kit.el(box, "p", "orbit-ui-meta", t("The team changed these notes while you were typing. Your text stays as it is; the team's change goes in, and the note syncs, as soon as you pause typing for a moment."));
-      const list = kit.rows(box, { cols: "minmax(0, 1fr) auto auto" });
-      for (const item of info.waitingMerge) {
-        const row = kit.row(list);
-        kit.cell(row, "mod-title", item.path).setAttribute("title", item.path);
-        kit.cell(row, "mod-num", kit.relativeTime(item.since));
-        kit.button(kit.cell(row, "mod-actions"), { label: t("Merge now"), variant: "quiet", size: "small", onClick: act(() => plugin.mergeDeferred(item.path)) });
+  }
+  render() {
+    const root = this.contentEl, doc = root.ownerDocument, focused = doc.activeElement, next = new Map();
+    let previous = null;
+    for (const part of this.partsOf(this.plugin.statusInfo())) {
+      const sig = JSON.stringify([part.sig, language()]);
+      let entry = this.parts.get(part.key);
+      if (!entry || entry.sig !== sig) {
+        const node = doc.createElement("div");
+        node.className = "orbit-sync-part";
+        node.dataset.part = part.key;
+        part.draw(node);
+        const hadFocus = Boolean(entry && focused && entry.node.contains(focused));
+        if (entry) entry.node.replaceWith(node);
+        if (hadFocus) { root.insertBefore(node, previous ? previous.nextSibling : root.firstChild); refocus(node, focused, this.modalEl); }
+        entry = { node, sig };
       }
+      const slot = previous ? previous.nextSibling : root.firstChild;
+      if (entry.node !== slot) root.insertBefore(entry.node, slot);
+      previous = entry.node;
+      next.set(part.key, entry);
     }
-    if (info.crossed?.length) this.renderCrossed(section(t("Commits that crossed the edit rules"), info.crossed.length), info.crossed, act);
-    if (info.skipped.length) {
-      const box = section(t("Not synced"), info.skipped.length), list = node(box, "ul", undefined, "orbit-sync-list");
-      for (const item of info.skipped.slice(0, 50)) { const row = node(list, "li"); node(row, "span", item.count > 1 ? t("{path} ({count} files)", { path: item.path, count: item.count }) : item.path, "orbit-sync-list-path"); node(row, "span", t(item.reason), "orbit-sync-list-reason"); }
-      if (info.skipped.length > 50) node(box, "p", t("and {count} more", { count: info.skipped.length - 50 }), "orbit-ui-meta");
+    for (const [key, entry] of this.parts) {
+      if (next.has(key)) continue;
+      const hadFocus = Boolean(focused && entry.node.contains(focused));
+      entry.node.remove();
+      if (hadFocus) this.modalEl.focus?.();
     }
-    if (info.kept?.count) {
-      const box = section(t("Kept aside (managed by the maintainers)"), info.kept.count), list = node(box, "ul", undefined, "orbit-sync-list");
-      for (const path of info.kept.paths || []) node(node(list, "li"), "span", path, "orbit-sync-list-path");
-      node(box, "p", t("Saved in {folder}", { folder: info.kept.folder }), "orbit-ui-meta");
+    this.parts = next;
+  }
+  partsOf(info) {
+    const plugin = this.plugin, parts = [];
+    parts.push({ key: "head", sig: [info.state, plugin.statusText(info), info.branch, info.upstream, Math.floor((info.at || 0) / 60000), info.ahead, info.paused], draw: box => this.drawHead(box, info) });
+    if (info.paused && !info.paused.until && info.paused.at && Date.now() - info.paused.at > DAY) {
+      parts.push({ key: "paused-long", sig: [info.paused.at], draw: box => kit.el(kit.el(box, "div", "orbit-sync-panel-notice mod-warning"), "span", "orbit-ui-meta",
+        t("Sync has been paused since {time}, for more than a day. Nothing from this device reaches the team until you resume.", { time: shortTime(info.paused.at) })) });
     }
-    if (info.setAside?.length) {
-      const box = section(t("Set aside as copies"), info.setAside.length), list = node(box, "ul", undefined, "orbit-sync-list");
-      for (const item of info.setAside) { const row = node(list, "li"); node(row, "span", item.copy.split("/").pop(), "orbit-sync-list-path"); node(row, "span", item.path, "orbit-sync-list-reason"); }
+    const conflicts = plugin.store.list();
+    if (conflicts.length) parts.push({ key: "conflicts", sig: conflicts, draw: box => this.drawConflicts(box, conflicts) });
+    if (info.heldDeletes?.count) parts.push({ key: "deletions", sig: info.heldDeletes, draw: box => this.drawDeletions(box, info.heldDeletes) });
+    if (info.heldAccess?.length || info.accessNotes?.length || info.accessError) {
+      const members = (plugin.identity()?.getMembers?.() || []).map(member => [member.id, member.label]);
+      parts.push({ key: "held", sig: [info.heldAccess, info.heldTotal, info.accessNotes, info.accessError, members], draw: box => this.drawHeld(panelSection(box, t("Not synced: no permission"), info.heldTotal || info.heldAccess?.length || 0), info) });
     }
-    if (plugin.layoutSync?.pendingTeam) {
-      const line = node(root, "div", undefined, "orbit-sync-panel-notice");
-      node(line, "span", plugin.layoutSync.blocked ? t(plugin.layoutSync.blocked) : t("Team layout updated · applies at the next start"), "orbit-ui-meta");
-      button(line, t("Apply now"), act(() => plugin.layoutSync.applyTeamNow()), { variant: "quiet", size: "small", hook: "apply-layout" });
-    }
+    if (info.waitingMerge?.length) parts.push({ key: "waiting", sig: info.waitingMerge, draw: box => this.drawWaiting(box, info.waitingMerge) });
+    if (info.crossed?.length) parts.push({ key: "crossed", sig: info.crossed, draw: box => this.drawCrossed(panelSection(box, t("Commits that crossed the edit rules"), info.crossed.length), info.crossed) });
+    if (info.skipped?.length) parts.push({ key: "skipped", sig: info.skipped, draw: box => this.drawSkipped(box, info.skipped) });
+    if (info.kept?.count) parts.push({ key: "kept", sig: info.kept, draw: box => this.drawKept(box, info.kept) });
+    if (info.setAside?.length) parts.push({ key: "set-aside", sig: info.setAside, draw: box => this.drawSetAside(box, info.setAside) });
+    if (plugin.layoutSync?.pendingTeam) parts.push({ key: "layout", sig: [plugin.layoutSync.blocked], draw: box => this.drawLayout(box) });
+    if (plugin.layoutSync?.pendingTabs) parts.push({ key: "tabs", sig: [plugin.layoutSync.pendingTabs.at], draw: box => this.drawTabs(box) });
     const config = info.config;
-    if (config && (config.problems?.length || config.pending?.length)) {
-      const box = section(t("Team settings"));
-      if (config.message) node(box, "p", t(config.message), "orbit-ui-meta");
-      const list = node(box, "ul", undefined, "orbit-sync-list");
-      for (const item of [...(config.problems || []), ...(config.pending || [])]) node(list, "li", typeof item === "string" ? t(item) : t(item?.message || String(item)));
+    if (config && (config.problems?.length || config.pending?.length)) parts.push({ key: "config", sig: [config.message, config.problems, config.pending], draw: box => this.drawConfig(box, config) });
+    if (info.detail) parts.push({ key: "detail", sig: [info.detail], draw: box => this.drawDetail(box, info.detail) });
+    parts.push({ key: "error", sig: [], draw: box => { this.errorEl = kit.el(box, "p", "orbit-sync-error"); this.errorEl.setAttribute("role", "alert"); } });
+    parts.push({ key: "footer", sig: [Boolean(info.staleLock), Boolean(info.paused), ["syncing", "busy", "off", "unsupported"].includes(info.state)], draw: box => this.drawFooter(box, info) });
+    return parts;
+  }
+  drawHead(box, info) {
+    const hero = kit.el(box, "header", "orbit-sync-panel-head");
+    hero.dataset.state = info.state;
+    const icon = kit.el(hero, "span", "orbit-sync-panel-icon");
+    icon.setAttribute("aria-hidden", "true");
+    drawIcon(icon, (STATE[info.state] || STATE.idle)[0]);
+    const titles = kit.el(hero, "div", "orbit-sync-panel-titles");
+    kit.el(titles, "h2", "orbit-sync-panel-title", this.plugin.statusText(info)).id = PANEL_TITLE_ID;
+    const facts = kit.el(titles, "div", "orbit-ui-meta orbit-sync-panel-facts");
+    if (info.branch) kit.el(facts, "span", "", info.upstream ? `${info.branch} → ${info.upstream}` : info.branch);
+    kit.el(facts, "span", "", info.at ? t("Last synced {time}", { time: shortTime(info.at) }) : t("Not yet"));
+    if (info.ahead) kit.el(facts, "span", "", t("{count} commits to push", { count: info.ahead }));
+    if (info.paused) kit.el(facts, "span", "", info.paused.until ? t("Paused until {time}", { time: new Date(info.paused.until).toLocaleString(language()) }) : t("Resumed by hand"));
+  }
+  drawConflicts(box, conflicts) {
+    const list = kit.el(panelSection(box, t("Conflicts to resolve"), conflicts.length), "div", "orbit-sync-panel-cards");
+    for (const record of conflicts) this.plugin.renderConflictInto(list, record, { compact: true, onOpen: async () => { this.close(); await this.plugin.openConflict(record.id); } });
+  }
+  drawDeletions(box, held) {
+    const section = panelSection(box, t("Deletions waiting for you"), held.count), paths = held.paths || [];
+    kit.el(section, "p", "orbit-ui-meta", t("{count} files were deleted on this device at once. They are not deleted for the team until you confirm.", { count: held.count }));
+    const list = kit.el(section, "ul", "orbit-sync-list");
+    for (const path of paths) kit.el(kit.el(list, "li"), "span", "orbit-sync-list-path", path);
+    if (held.count > paths.length) kit.el(section, "p", "orbit-ui-meta", t("and {count} more", { count: held.count - paths.length }));
+    const actions = kit.el(section, "div", "orbit-sync-panel-actions");
+    button(actions, t("Restore the files"), this.act(() => this.plugin.deletions("restore")), { size: "small", hook: "restore-deletions" });
+    button(actions, t("Confirm deletion"), this.act(() => this.plugin.deletions("confirm")), { variant: "primary danger", size: "small", hook: "confirm-deletions" });
+  }
+  drawWaiting(box, waiting) {
+    const section = panelSection(box, t("Waiting to merge"), waiting.length);
+    kit.el(section, "p", "orbit-ui-meta", t("The team changed these notes while you were typing. Your text stays as it is; the team's change goes in, and the note syncs, as soon as you pause typing for a moment."));
+    const list = kit.rows(section, { cols: "minmax(0, 1fr) auto auto" });
+    for (const item of waiting) {
+      const row = kit.row(list);
+      kit.cell(row, "mod-title", item.path).setAttribute("title", item.path);
+      kit.cell(row, "mod-num", kit.relativeTime(item.since));
+      hooked(kit.button(kit.cell(row, "mod-actions"), { label: t("Merge now"), variant: "quiet", size: "small", onClick: this.act(() => this.plugin.mergeDeferred(item.path)) }), "merge");
     }
-    if (info.detail) {
-      const details = node(root, "details", undefined, "orbit-sync-panel-detail");
-      node(details, "summary", t("Last error"));
-      node(details, "pre", info.detail.slice(0, 1200), "orbit-sync-error-text");
+  }
+  drawSkipped(box, skipped) {
+    const section = panelSection(box, t("Not synced"), skipped.length), list = kit.el(section, "ul", "orbit-sync-list");
+    for (const item of skipped.slice(0, PANEL_LIST_LIMIT)) {
+      const row = kit.el(list, "li");
+      kit.el(row, "span", "orbit-sync-list-path", item.count > 1 ? t("{path} ({count} files)", { path: item.path, count: item.count }) : item.path);
+      kit.el(row, "span", "orbit-sync-list-reason", t(item.reason));
     }
-    this.errorEl.textContent = ""; root.appendChild(this.errorEl);
-    const footer = node(root, "div", undefined, "orbit-ui-modal-footer");
-    if (info.staleLock) button(footer, t("Remove stale lock"), act(() => plugin.engine?.removeStaleLock()), { variant: "danger", hook: "remove-lock" });
-    if (info.paused) button(footer, t("Resume"), act(() => plugin.resume()), { hook: "resume" });
-    else button(footer, t("Pause 1 hour"), act(() => plugin.pause(HOUR)), { variant: "quiet", hook: "pause" });
-    node(footer, "span", undefined, "orbit-ui-spacer");
-    const now = button(footer, t("Sync now"), act(() => plugin.syncNow()), { variant: "primary", hook: "sync-now" });
+    if (skipped.length > PANEL_LIST_LIMIT) kit.el(section, "p", "orbit-ui-meta", t("and {count} more", { count: skipped.length - PANEL_LIST_LIMIT }));
+  }
+  drawKept(box, kept) {
+    const section = panelSection(box, t("Kept aside (managed by the maintainers)"), kept.count), list = kit.el(section, "ul", "orbit-sync-list");
+    for (const path of kept.paths || []) kit.el(kit.el(list, "li"), "span", "orbit-sync-list-path", path);
+    kit.el(section, "p", "orbit-ui-meta", t("Saved in {folder}", { folder: kept.folder }));
+  }
+  drawSetAside(box, setAside) {
+    const list = kit.el(panelSection(box, t("Set aside as copies"), setAside.length), "ul", "orbit-sync-list");
+    for (const item of setAside) {
+      const row = kit.el(list, "li");
+      kit.el(row, "span", "orbit-sync-list-path", item.copy.split("/").pop());
+      kit.el(row, "span", "orbit-sync-list-reason", item.path);
+    }
+  }
+  drawLayout(box) {
+    const layout = this.plugin.layoutSync, line = kit.el(box, "div", "orbit-sync-panel-notice");
+    kit.el(line, "span", "orbit-ui-meta", layout.blocked ? t(layout.blocked) : t("Team layout updated · applies at the next start"));
+    button(line, t("Apply now"), this.act(() => layout.applyTeamNow()), { variant: "quiet", size: "small", hook: "apply-layout" });
+  }
+  drawTabs(box) {
+    const line = kit.el(box, "div", "orbit-sync-panel-notice");
+    kit.el(line, "span", "orbit-ui-meta", t("Your other device has newer tabs open."));
+    button(line, t("Open those tabs"), this.act(() => this.plugin.layoutSync.applyTabsNow()), { variant: "quiet", size: "small", hook: "open-tabs" });
+  }
+  drawConfig(box, config) {
+    const section = panelSection(box, t("Team settings"));
+    if (config.message) kit.el(section, "p", "orbit-ui-meta", t(config.message));
+    const list = kit.el(section, "ul", "orbit-sync-list");
+    for (const item of [...(config.problems || []), ...(config.pending || [])]) kit.el(list, "li", "", typeof item === "string" ? t(item) : t(item?.message || String(item)));
+  }
+  drawDetail(box, detail) {
+    const details = kit.el(box, "details", "orbit-sync-panel-detail");
+    kit.el(details, "summary", "", t("Last error"));
+    kit.el(details, "pre", "orbit-sync-error-text", detail.slice(0, PANEL_DETAIL_CHARS));
+  }
+  drawFooter(box, info) {
+    const plugin = this.plugin, footer = kit.el(box, "div", "orbit-ui-modal-footer");
+    if (info.staleLock) button(footer, t("Remove stale lock"), this.act(() => plugin.engine?.removeStaleLock()), { variant: "danger", hook: "remove-lock" });
+    if (info.paused) button(footer, t("Resume"), this.act(() => plugin.resume()), { hook: "resume" });
+    else button(footer, t("Pause 1 hour"), this.act(() => plugin.pause(HOUR)), { variant: "quiet", hook: "pause" });
+    kit.el(footer, "span", "orbit-ui-spacer");
+    const now = button(footer, t("Sync now"), this.act(() => plugin.syncNow()), { variant: "primary", hook: "sync-now" });
     now.disabled = ["syncing", "busy", "off", "unsupported"].includes(info.state);
   }
-  renderHeld(box, info, act) {
+  drawHeld(box, info) {
     const plugin = this.plugin, members = plugin.identity()?.getMembers?.() || [], held = info.heldAccess || [];
     const name = login => `@${members.find(member => member.id === login)?.label || login}`;
     const failed = { error: info.accessError?.error || "Error", file: info.accessError?.file || "" }, kind = info.accessError?.kind;
@@ -288,9 +364,9 @@ class SyncPanel extends Modal {
       kit.cell(row, "mod-meta", item.mixed ? t("{action} (held whole)", { action: t(HELD_ACTION[item.action] || "Changed") }) : t(HELD_ACTION[item.action] || "Changed"));
       kit.cell(row, "mod-num", kit.relativeTime(item.since));
       const actions = kit.cell(row, "mod-actions");
-      if (item.reason === "rules" && ask && item.owners.length) hooked(kit.button(actions, { label: t("Ask to edit"), variant: "quiet", size: "small", onClick: act(() => plugin.askToEdit(item.path)) }), "ask");
+      if (item.reason === "rules" && ask && item.owners.length) hooked(kit.button(actions, { label: t("Ask to edit"), variant: "quiet", size: "small", onClick: this.act(() => plugin.askToEdit(item.path)) }), "ask");
       if (item.reason === "merge") continue;
-      if (item.action === "delete") hooked(kit.button(actions, { label: t("Restore the file"), variant: "quiet", size: "small", onClick: act(() => plugin.discardHeld(item.path)) }), "restore");
+      if (item.action === "delete") hooked(kit.button(actions, { label: t("Restore the file"), variant: "quiet", size: "small", onClick: this.act(() => plugin.discardHeld(item.path)) }), "restore");
       else hooked(kit.button(actions, { label: t("Discard my change"), variant: "quiet danger", size: "small", onClick: () => new DiscardModal(plugin, item, () => this.render()).open() }), "discard");
     }
     if ((info.heldTotal || 0) > held.length) kit.el(box, "p", "orbit-ui-meta", t("and {count} more", { count: info.heldTotal - held.length }));
@@ -298,21 +374,20 @@ class SyncPanel extends Modal {
     const all = held.filter(item => item.reason !== "merge");
     if (all.length > 1) hooked(kit.button(kit.el(box, "div", "orbit-sync-panel-actions"), { label: t("Discard all {count}", { count: all.length }), variant: "quiet danger", size: "small", onClick: () => new DiscardModal(plugin, all, () => this.render()).open() }), "discard-all");
     const notes = info.accessNotes || [];
-    if (notes.length) {
-      const box2 = kit.el(box, "div", "orbit-sync-access-notes");
-      for (const note of notes.slice(0, 10)) {
-        kit.el(box2, "p", "orbit-ui-meta", note.kind === "restored" ? t("{path}: the team changed this file, so the pull brought it back; your deletion no longer applies.", { path: note.path })
-          : note.kind === "orphan" ? t("{path}: the team deleted or moved this note; your version stays here as a new file, still held.", { path: note.path })
-            : t("{path}: a newer file took its place during a pull; your version was saved in {folder}.", { path: note.path, folder: note.kept || ".git/orbit-sync/kept/" }));
-      }
-      hooked(kit.button(kit.el(box2, "div", "orbit-sync-panel-actions"), { label: t("Got it"), variant: "quiet", size: "small", onClick: act(() => plugin.accessRequest({ action: "dismiss" })) }), "dismiss");
+    if (!notes.length) return;
+    const box2 = kit.el(box, "div", "orbit-sync-access-notes");
+    for (const note of notes.slice(0, PANEL_NOTES_LIMIT)) {
+      kit.el(box2, "p", "orbit-ui-meta", note.kind === "restored" ? t("{path}: the team changed this file, so the pull brought it back; your deletion no longer applies.", { path: note.path })
+        : note.kind === "orphan" ? t("{path}: the team deleted or moved this note; your version stays here as a new file, still held.", { path: note.path })
+          : t("{path}: a newer file took its place during a pull; your version was saved in {folder}.", { path: note.path, folder: note.kept || ".git/orbit-sync/kept/" }));
     }
+    hooked(kit.button(kit.el(box2, "div", "orbit-sync-panel-actions"), { label: t("Got it"), variant: "quiet", size: "small", onClick: this.act(() => plugin.accessRequest({ action: "dismiss" })) }), "dismiss");
   }
-  renderCrossed(box, crossed, act) {
+  drawCrossed(box, crossed) {
     kit.el(box, "p", "orbit-ui-meta", t("These commits came from devices that do not check the edit rules (older builds, or Git by hand). Nothing was undone; decide yourself what to do."));
     const list = kit.rows(box, { cols: "auto auto minmax(0, 1fr) auto auto" });
     list.classList.add("orbit-sync-crossed");
-    for (const item of crossed.slice(0, 20)) {
+    for (const item of crossed.slice(0, PANEL_CROSSED_LIMIT)) {
       const row = kit.row(list);
       kit.cell(row, "mod-meta orbit-sync-sha", item.commit.slice(0, 8));
       kit.cell(row, "mod-meta", `@${item.author}`);
@@ -320,44 +395,64 @@ class SyncPanel extends Modal {
       kit.cell(row, "mod-meta", t(HELD_ACTION[item.action] || "Changed"));
       kit.cell(row, "mod-num", kit.relativeTime(item.at));
     }
-    if (crossed.length > 20) kit.el(box, "p", "orbit-ui-meta", t("and {count} more", { count: crossed.length - 20 }));
-    const actions = kit.el(box, "div", "orbit-sync-panel-actions");
-    hooked(kit.button(actions, { label: t("Got it"), variant: "quiet", size: "small", onClick: act(() => this.plugin.accessRequest({ action: "clear" })) }), "clear");
+    if (crossed.length > PANEL_CROSSED_LIMIT) kit.el(box, "p", "orbit-ui-meta", t("and {count} more", { count: crossed.length - PANEL_CROSSED_LIMIT }));
+    hooked(kit.button(kit.el(box, "div", "orbit-sync-panel-actions"), { label: t("Got it"), variant: "quiet", size: "small", onClick: this.act(() => this.plugin.accessRequest({ action: "clear" })) }), "clear");
   }
 }
 
 class CleanupModal extends Modal {
-  constructor(plugin) { super(plugin.app); this.plugin = plugin; }
+  constructor(plugin) { super(plugin.app); this.plugin = plugin; this.load = null; this.surface = null; }
   onOpen() {
+    const { createLoadState } = require("../../orbit-core/ui/load-state");
+    const { loadSurface } = require("../../orbit-core/ui/loading");
     this.modalEl.classList.add("orbit-ui-modal", "orbit-sync-panel");
-    void this.show(true);
+    const title = t("Clean up Orbit Sync's files on this device");
+    kit.el(this.contentEl, "h2", "orbit-sync-panel-title", title);
+    const body = kit.el(this.contentEl, "div", "orbit-sync-cleanup");
+    this.surface = loadSurface(body, { skeleton: { shape: "rows", count: 4 }, label: title, render: (content, result) => this.drawResult(content, result), retry: () => this.load?.retry() });
+    this.load = createLoadState({ deadlineMs: ACTION_DEADLINE_MS, onChange: snapshot => this.surface?.update(snapshot) });
+    void this.load.request(() => this.plugin.cleanup({ dryRun: true }));
   }
-  onClose() { this.contentEl.replaceChildren(); }
-  async show(dryRun) {
-    const root = this.contentEl;
-    root.replaceChildren();
-    node(root, "h2", t("Clean up Orbit Sync's files on this device"), "orbit-sync-panel-title");
-    let result;
-    try { result = await this.plugin.cleanup({ dryRun }); }
-    catch (error) { node(root, "p", t(error?.message || "Sync failed"), "orbit-sync-error"); return; }
-    if (!this.contentEl.isConnected) return;
-    node(root, "p", !result.count ? t("Nothing to clean up.") : dryRun ? t("{count} items, {size}. Notes and synced files are never touched.", { count: result.count, size: bytesText(result.bytes) })
-      : t("Removed {count} items, {size}.", { count: result.count, size: bytesText(result.bytes) }), "orbit-ui-meta");
-    const list = node(root, "ul", undefined, "orbit-sync-list");
-    for (const item of result.items.slice(0, 50)) { const row = node(list, "li"); node(row, "span", item.path, "orbit-sync-list-path"); node(row, "span", item.error ? t("could not be removed") : bytesText(item.bytes), "orbit-sync-list-reason"); }
-    if (result.items.length > 50) node(root, "p", t("and {count} more", { count: result.items.length - 50 }), "orbit-ui-meta");
-    const footer = node(root, "div", undefined, "orbit-ui-modal-footer");
-    node(footer, "span", undefined, "orbit-ui-spacer");
-    if (dryRun && result.count) button(footer, t("Clean up"), () => { void this.show(false); }, { variant: "primary", hook: "clean-up" });
+  onClose() {
+    this.load?.destroy(); this.surface?.destroy();
+    this.load = null; this.surface = null;
+    this.contentEl.replaceChildren();
+  }
+  drawResult(content, result) {
+    content.replaceChildren();
+    kit.el(content, "p", "orbit-ui-meta", !result.count ? t("Nothing to clean up.") : result.dryRun ? t("{count} items, {size}. Notes and synced files are never touched.", { count: result.count, size: bytesText(result.bytes) })
+      : t("Removed {count} items, {size}.", { count: result.count, size: bytesText(result.bytes) }));
+    const list = kit.el(content, "ul", "orbit-sync-list");
+    for (const item of result.items.slice(0, PANEL_LIST_LIMIT)) {
+      const row = kit.el(list, "li");
+      kit.el(row, "span", "orbit-sync-list-path", item.path);
+      kit.el(row, "span", "orbit-sync-list-reason", item.error ? t("could not be removed") : bytesText(item.bytes));
+    }
+    if (result.items.length > PANEL_LIST_LIMIT) kit.el(content, "p", "orbit-ui-meta", t("and {count} more", { count: result.items.length - PANEL_LIST_LIMIT }));
+    const footer = kit.el(content, "div", "orbit-ui-modal-footer");
+    kit.el(footer, "span", "orbit-ui-spacer");
+    if (result.dryRun && result.count) button(footer, t("Clean up"), event => { void busyAction(event.currentTarget, () => this.load?.request(() => this.plugin.cleanup({ dryRun: false }))); }, { variant: "primary", hook: "clean-up" });
     else button(footer, t("Close"), () => this.close(), { variant: "quiet", hook: "close" });
   }
 }
 
 class SyncSettings extends PluginSettingTab {
-  constructor(app, plugin) { super(app, plugin); this.plugin = plugin; }
-  hide() { clearTimeout(this.fetchTimer); clearTimeout(this.gitTimer); clearTimeout(this.branchTimer); this.fetchTimer = this.gitTimer = this.branchTimer = null; }
+  constructor(app, plugin) { super(app, plugin); this.plugin = plugin; this.waiting = new Map(); this.statusRef = null; }
+  later(field, delayMs, run) {
+    window.clearTimeout(this.waiting.get(field)?.timer);
+    const timer = window.setTimeout(() => { this.waiting.delete(field); run(); }, delayMs);
+    this.waiting.set(field, { timer, run });
+  }
+  flush() {
+    const waiting = [...this.waiting.values()];
+    this.waiting.clear();
+    for (const item of waiting) { window.clearTimeout(item.timer); item.run(); }
+  }
+  unwatch() { if (this.statusRef) this.app.workspace.offref(this.statusRef); this.statusRef = null; }
+  hide() { this.flush(); this.unwatch(); }
   display() {
     const container = this.containerEl, plugin = this.plugin, local = plugin.local;
+    this.unwatch();
     container.replaceChildren(); container.classList.add("orbit-sync-settings");
     const save = patch => void plugin.run(async () => { if (!plugin.active) return; await plugin.updateLocal(patch); this.display(); });
     new Setting(container).setName(t("Git sync")).setHeading();
@@ -365,36 +460,44 @@ class SyncSettings extends PluginSettingTab {
       .addToggle(control => control.setValue(local.enabled).onChange(value => save({ enabled: value })));
     const status = new Setting(container).setName(t("Status")).setDesc(plugin.statusText(plugin.statusInfo()));
     button(status.controlEl, t("Details"), () => plugin.openPanel(), { hook: "details" });
+    this.statusRef = this.app.workspace.on("orbit-sync:changed", () => { if (status.descEl?.isConnected !== false) status.setDesc(plugin.statusText(plugin.statusInfo())); });
     new Setting(container).setName(t("Check for changes every (seconds)")).setDesc(t("Your own edits sync three seconds after you stop typing, whatever this says."))
-      .addSlider(slider => { slider.sliderEl.dataset.field = "fetch-seconds"; slider.setLimits(5, 120, 5).setValue(local.fetchSeconds).setDynamicTooltip().onChange(value => { clearTimeout(this.fetchTimer); this.fetchTimer = setTimeout(() => save({ fetchSeconds: value }), 400); }); });
+      .addSlider(slider => { slider.sliderEl.dataset.field = "fetch-seconds"; slider.setLimits(5, 120, 5).setValue(local.fetchSeconds).setDynamicTooltip().onChange(value => this.later("fetchSeconds", FETCH_SETTING_DELAY_MS, () => save({ fetchSeconds: value }))); });
     new Setting(container).setName(t("Git program")).setDesc(t("Leave empty to use git from the system path. On Windows, Git for Windows is found automatically."))
-      .addText(control => { control.inputEl.dataset.field = "git-binary"; control.setPlaceholder("git").setValue(local.gitBinary).onChange(value => { clearTimeout(this.gitTimer); this.gitTimer = setTimeout(() => save({ gitBinary: value.trim() }), 800); }); });
+      .addText(control => { control.inputEl.dataset.field = "git-binary"; control.setPlaceholder("git").setValue(local.gitBinary).onChange(value => this.later("gitBinary", TEXT_SETTING_DELAY_MS, () => save({ gitBinary: value.trim() }))); });
     new Setting(container).setName(t("Synced branch")).setDesc(t("Orbit Sync syncs only this branch on this device and stops while another branch is checked out. Set at the first sync; empty means the branch checked out then."))
-      .addText(control => { control.inputEl.dataset.field = "branch"; control.setPlaceholder("collab").setValue(local.branch || "").onChange(value => { clearTimeout(this.branchTimer); this.branchTimer = setTimeout(() => save({ branch: value.trim(), upstream: "" }), 800); }); });
+      .addText(control => { control.inputEl.dataset.field = "branch"; control.setPlaceholder("collab").setValue(local.branch || "").onChange(value => this.later("branch", TEXT_SETTING_DELAY_MS, () => save({ branch: value.trim(), upstream: "" }))); });
     new Setting(container).setName(t("Let Obsidian Git sync this device")).setDesc(t("Off: Orbit Sync turns Obsidian Git's automatic commit, pull and push off on this device and keeps its views. On: Obsidian Git's previous timers come back and Orbit Sync stops."))
       .addToggle(control => control.setValue(local.letObsidianGit).onChange(value => save({ letObsidianGit: value })));
-    try { plugin.configSync?.renderSettings?.(container); } catch (error) { node(container, "p", t(error?.message || "Team settings are unavailable."), "orbit-sync-error"); }
+    const team = plugin.api?.teamSettings?.(plugin.manifest?.id || "orbit-sync") || { managed: false, editable: false };
+    new Setting(container).setName(t("Ask GitHub before each check")).setDesc(t("Team setting, off unless the maintainers turn it on. Orbit Projects asks GitHub whether the branch moved, and Orbit Sync fetches only when it did. Needs Orbit Projects connected to GitHub."))
+      .addToggle(control => { control.toggleEl.dataset.field = "remote-head-probe"; control.setValue(plugin.team.remoteHeadProbe).setDisabled(!(team.managed && team.editable)).onChange(value => void plugin.run(() => plugin.updateTeam({ remoteHeadProbe: value }))); });
+    try { plugin.configSync?.renderSettings?.(container); } catch (error) { kit.el(container, "p", "orbit-sync-error", t(error?.message || "Team settings are unavailable.")); }
   }
 }
 
 module.exports = class OrbitSyncPlugin extends Plugin {
   async onload() {
     this.active = true; this.lastError = "";
+    this.unloading = new AbortController();
     this.log = createLogger(this.app, { plugin: "orbit-sync", build: this.manifest?.version || "" });
-    ensureCatalogs();
-    configureI18n(() => resolveLanguage(this.app));
-    this.local = { ...DEFAULTS, ...(await this.readLocal()) };
-    await followLayout(this, async () => { this.queueConflicts(0); await reloadAccountStates(); });
+    configureI18n(languageResolver(this.app, { preferredBy: "orbit-identity" }));
+    this.local = { ...DEFAULTS }; this.team = { ...TEAM_DEFAULTS }; this.probe = freshProbe();
+    this.lastInput = Date.now(); this.lastTyping = 0;
+    this.scheduler = startupScheduler(this.app);
+    this.storeReady = null;
+    this.followStore();
     this.store = new ConflictStore(this);
-    try { this.configSync = new ConfigSync(this); } catch (error) { this.configSync = null; this.lastError = error?.message || String(error); }
+    this.configSync = null;
+    this.tracker = new EditingTracker(); this.presence = new PresenceBoard();
+    this.layoutSync = new LayoutSync(this);
+    this.layoutSync.preload({ storeReady: () => this.storeLayoutReady() });
     this.statusEl = this.addStatusBarItem();
     this.statusEl.classList.add("orbit-sync-status", "mod-clickable");
     this.statusEl.setAttribute("role", "button"); this.statusEl.setAttribute("tabindex", "0"); this.statusEl.setAttribute("data-tooltip-position", "top");
-    this.statusIcon = node(this.statusEl, "span", undefined, "orbit-sync-status-icon"); this.statusIcon.setAttribute("aria-hidden", "true");
-    this.statusLabel = node(this.statusEl, "span", "", "orbit-sync-status-text");
-    this.presenceEl = node(this.statusEl, "span", "", "orbit-sync-status-presence"); this.presenceEl.hidden = true;
-    this.tracker = new EditingTracker(); this.presence = new PresenceBoard();
-    this.layoutSync = new LayoutSync(this);
+    this.statusIcon = kit.el(this.statusEl, "span", "orbit-sync-status-icon"); this.statusIcon.setAttribute("aria-hidden", "true");
+    this.statusLabel = kit.el(this.statusEl, "span", "orbit-sync-status-text", "");
+    this.presenceEl = kit.el(this.statusEl, "span", "orbit-sync-status-presence", ""); this.presenceEl.hidden = true;
     this.registerEditing();
     this.registerDomEvent(this.statusEl, "click", () => this.openPanel());
     this.registerDomEvent(this.statusEl, "keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); this.openPanel(); } });
@@ -412,21 +515,29 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       resolveConflict: (id, choice) => this.resolveConflict(id, choice), request: input => this.request(input),
       presence: path => this.presence.list(String(path || ""), Date.now()),
       renderConflict: (container, id, options = {}) => { const record = this.store.get(id); return record && container ? this.renderConflictInto(container, record, options) : null; },
-      teamSettings: id => (this.configSync?.teamSettings ? this.configSync.teamSettings(String(id || "")) : { managed: false, editable: true, maintainers: [], local: [] }) });
+      teamSettings: id => (this.configSync?.teamSettings ? this.configSync.teamSettings(String(id || "")) : { managed: false, editable: true, maintainers: [], local: [] }),
+      delivery: path => this.delivery(path) });
     const touch = file => { if (typeof file?.path === "string" && inConflicts(file.path)) this.queueConflicts(); this.engine?.touch(typeof file?.path === "string" ? file.path : ""); };
     for (const name of ["modify", "create", "delete"]) this.registerEvent(this.app.vault.on(name, touch));
     this.registerEvent(this.app.vault.on("rename", (file, old) => { if (inConflicts(old)) this.queueConflicts(); touch(file); }));
     this.registerEvent(this.app.vault.on("raw", path => { if (typeof path === "string" && !quietRaw(path, this.app.vault.configDir || ".obsidian")) this.engine?.markDirty(path); }));
-    const focused = () => { if (this.engine && !this.engine.stopped && Date.now() - (this.engine.status().at || 0) > 5000) void this.engine.sync("focus"); };
-    this.registerDomEvent(window, "focus", focused);
-    this.registerDomEvent(document, "visibilitychange", () => { if (document.visibilityState === "visible") { focused(); this.renderPresence(); } });
-    this.lastInput = Date.now();
-    const input = () => { const idle = Date.now() - this.lastInput > ACTIVE_MS; this.lastInput = Date.now(); if (idle) this.engine?.wake("input"); };
-    for (const name of ["keydown", "pointerdown", "wheel"]) this.registerDomEvent(document, name, input, { capture: true, passive: true });
+    this.registerDomEvent(window, "focus", () => this.syncOnReturn());
+    this.registerDomEvent(window, "online", () => this.syncFor("online"));
+    this.registerDomEvent(document, "visibilitychange", () => { if (document.visibilityState === "visible") { this.syncOnReturn(); this.renderPresence(); } });
+    const onInput = event => this.noteInput(event);
+    for (const name of new Set([...ACTIVITY_EVENTS, ...TYPING_EVENTS])) this.registerDomEvent(document, name, onInput, { capture: true, passive: true });
+    this.lastTickAt = Date.now();
+    this.registerInterval(window.setInterval(() => this.tick(), TICK_MS));
     this.render();
-    this.app.workspace.onLayoutReady(() => { void this.run(() => this.boot()); });
+    const local = await this.readLocal();
+    if (!this.active) return;
+    this.local = { ...DEFAULTS, ...local };
+    this.render();
+    void this.scheduler.schedule(() => this.run(() => this.boot()), { priority: "background", label: "sync:boot", signal: this.unloading.signal }).catch(() => null);
   }
   onunload() {
+    this.unloading?.abort();
+    try { this.scheduler?.reset?.(FIRST_CYCLE_MILESTONE); } catch (error) { this.reportFailure("sync.milestone-reset-failed", error); }
     this.active = false; clearTimeout(this.conflictTimer); window.clearInterval(this.sessionTimer); this.sessionTimer = null;
     globalThis.document?.body?.classList?.remove?.("orbit-sync-active");
     this.engine?.stop();
@@ -449,6 +560,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         if (await app.vault.adapter.exists(`${dir}/manifest.json`)) { const store = fileStore(app), local = await store.read(); local.obsidianGit = null; await store.write(local); }
       })().catch(error => console.error("Orbit Sync: restoring Obsidian Git", error));
     }, 1000);
+    try { require("../../orbit-core/ui/floating").closeOverlays(this); } catch (error) { this.reportFailure("sync.overlays-close-failed", error); }
     releaseKitStyles(this);
   }
 
@@ -470,32 +582,59 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     catch (error) { this.lastError = error?.message || String(error); this.render(); return undefined; }
   }
 
+  followStore() {
+    watchLayout(this, async () => { this.queueConflicts(0); await require("../../orbit-collab-core/account-state").reloadAccountStates(); });
+  }
+  storeLayoutReady() {
+    this.storeReady ||= Promise.resolve().then(() => { setLayout(layoutOf(this.app)); return this.layoutCheck?.(); }).then(() => currentLayout(), () => currentLayout());
+    return this.storeReady;
+  }
+  ensureConfig() {
+    if (this.configSync || this.configFailed) return this.configSync;
+    try { const { ConfigSync } = require("./config-sync"); this.configSync = new ConfigSync(this); }
+    catch (error) { this.configFailed = true; this.lastError = error?.message || String(error); }
+    return this.configSync;
+  }
+  firstCycleSettled() {
+    try { this.scheduler?.signal?.(FIRST_CYCLE_MILESTONE); } catch (error) { this.reportFailure("sync.milestone-failed", error); }
+  }
+  reportFailure(event, error, data = {}) {
+    try { this.log?.warn?.(event, { ...data, error: String(error?.message || error || "Error") }); } catch { return; }
+  }
   async boot() {
     if (!this.active) return;
-    await this.store.load();
+    const [team] = await Promise.all([this.readTeamSettings(), this.storeLayoutReady()]);
+    if (!this.active) return;
+    this.team = team;
+    void this.store.load().then(() => this.render(), error => this.reportFailure("sync.conflicts-load-failed", error));
+    this.ensureConfig();
     const root = this.app.vault.adapter?.getBasePath?.();
+    if (!Platform.isDesktopApp || !root) { this.engine = null; this.render(); this.firstCycleSettled(); void this.startConfig(); return; }
+    const git = await this.findGit(root);
     if (!this.active) return;
-    if (!Platform.isDesktopApp || !root) { this.engine = null; this.render(); await this.startConfig(); return; }
-    const binary = await this.findGit(root);
-    if (!this.active) return;
-    const engine = this.engine = this.createEngine(root, binary);
-    if (!this.local.enabled || this.local.letObsidianGit) { this.render(); await this.startConfig(); return; }
-    let git = null;
-    try { git = await engine.checkGit(); } catch {}
-    if (!this.active) return;
-    if (git && !git.supported) {
-      engine.set({ state: "unsupported", message: "Update Git to 2.38 or newer to use Orbit Sync", detail: `git ${git.version}` });
+    const engine = this.engine = this.createEngine(root, git.binary);
+    if (git.version) engine.gitVersion = git.version;
+    await this.configSync?.ensureState?.();
+    if (!this.active || this.engine !== engine) return;
+    void this.startConfig();
+    if (!this.local.enabled || this.local.letObsidianGit) { this.render(); this.firstCycleSettled(); return; }
+    let checked = null;
+    try { checked = await engine.checkGit(); } catch { checked = null; }
+    if (!this.active || this.engine !== engine) return;
+    if (checked && !checked.supported) {
+      engine.set({ state: "unsupported", message: "Update Git to 2.38 or newer to use Orbit Sync", detail: `git ${checked.version}` });
+      this.firstCycleSettled();
       await this.releaseObsidianGit();
-      await this.startConfig(); return;
+      return;
     }
-    await engine.start();
-    if (!this.active || this.engine !== engine) { engine.stop(); return; }
-    await this.startConfig();
+    this.firstCycle = Promise.resolve(engine.start())
+      .catch(error => { this.lastError = error?.message || String(error); this.render(); })
+      .finally(() => { if (this.engine === engine) this.firstCycleSettled(); });
   }
   async startConfig() {
     if (!this.configSync || this.configStarted) return;
     this.configStarted = true;
-    try { this.layoutSync?.start(); } catch {}
+    try { this.layoutSync?.start(); } catch (error) { this.reportFailure("sync.layout-start-failed", error); }
     try { await this.configSync.start(); } catch (error) { this.lastError = error?.message || String(error); this.render(); }
   }
   async stopEngine() {
@@ -506,16 +645,31 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   }
   async findGit(root) {
     const { execFile } = require("node:child_process");
+    const { trustedGit } = require("./config-policy");
     const customGit = trustedGit(this.local.gitBinary, this.app) ? this.local.gitBinary : "";
-    const candidates = [customGit, "git", ...(Platform.isWin ? ["C:\\Program Files\\Git\\cmd\\git.exe", "C:\\Program Files (x86)\\Git\\cmd\\git.exe"] : ["/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"])].filter(Boolean);
+    const candidates = [customGit, "git", ...(Platform.isWin ? ["C:\\Program Files\\Git\\cmd\\git.exe", "C:\\Program Files (x86)\\Git\\cmd\\git.exe"] : ["/opt/homebrew/bin/git", "/usr/local/bin/git", XCRUN_GIT_SHIM])].filter(Boolean);
+    const ask = (binary, args) => new Promise(resolve => {
+      try { execFile(binary, args, { cwd: root, timeout: GIT_PROBE_TIMEOUT_MS, windowsHide: true }, (error, stdout) => resolve(error ? null : String(stdout || "").trim())); }
+      catch { resolve(null); }
+    });
     for (const binary of candidates) {
-      const ok = await new Promise(resolve => { try { execFile(binary, ["--version"], { cwd: root, timeout: 10000, windowsHide: true }, error => resolve(!error)); } catch { resolve(false); } });
-      if (ok) return binary;
+      const answer = await ask(binary, ["--version"]);
+      if (answer === null) continue;
+      const version = answer.replace(/^git version\s*/, "");
+      return { binary: await this.withoutGitShim(binary, version, ask), version };
     }
-    return candidates[0] || "git";
+    return { binary: candidates[0] || "git", version: "" };
+  }
+  async withoutGitShim(binary, version, ask, gitOnPath = pathGit) {
+    if (!Platform.isMacOS || (binary !== XCRUN_GIT_SHIM && (binary !== "git" || (await gitOnPath()) !== XCRUN_GIT_SHIM))) return binary;
+    const real = await ask(XCRUN, ["--find", "git"]);
+    if (typeof real !== "string" || !real.startsWith("/") || real === XCRUN_GIT_SHIM) return binary;
+    const answer = await ask(real, ["--version"]);
+    return typeof answer === "string" && answer.replace(/^git version\s*/, "") === version ? real : binary;
   }
   createEngine(root, binary) {
     const { execFile } = require("node:child_process"), fs = require("node:fs").promises;
+    const { SyncEngine } = require("./engine"), { createGit } = require("./git"), { trailerBlock } = require("../../orbit-collab-core/editing");
     let engine = null;
     const counted = (...args) => { engine?.countGit(); return execFile(...args); };
     const git = createGit({ execFile: counted, cwd: root, binary, env: process.env });
@@ -537,8 +691,12 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         onAccessHeld: report => this.onAccessHeld(report),
         accessContext: () => this.accessContext(),
         verifyObsidian: input => this.configSync?.verifyPulledObsidian?.(input.changed, input.before),
+        pulling: detail => this.announcePulling(detail),
+        pulled: detail => this.announcePulled(detail),
         afterIntegrate: input => this.afterIntegrate(input),
-        maintainers: () => this.configSync?.maintainers?.() || [],
+        pushed: detail => this.announcePushed(detail),
+        remoteHead: input => this.remoteHead(input),
+        teamActive: () => this.presence.size(Date.now()) > 0,
         filterCommit: paths => (this.configSync?.filterCommit ? this.configSync.filterCommit(paths) : { stage: paths, revert: [] }),
         afterRevert: paths => this.configSync?.afterRevert?.(paths),
         keepsLocal: path => this.configSync?.keepsLocal?.(path) || false,
@@ -546,7 +704,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         devices: () => [this.identity()?.deviceId?.(), this.app.plugins?.plugins?.["orbit-split-explorer"]?.deviceId].filter(id => typeof id === "string" && id),
         onConflicts: () => this.queueConflicts(0),
         commitTrailer: staged => trailerBlock(this.tracker.sessionsFor(staged, Date.now())),
-        afterCommit: staged => this.tracker.committed(staged),
+        afterCommit: (staged, detail) => { this.tracker.committed(staged); this.announceCommit(staged, detail); },
         hot: () => this.presence.hot(this.app.workspace.getActiveFile?.()?.path || "", Date.now()),
       } });
     return engine;
@@ -733,12 +891,43 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     } catch {}
     return true;
   }
-  async afterIntegrate({ changed, before, git }) {
-    try { await this.readPresence(git, before); } catch {}
+  async afterIntegrate({ changed, before, git } = {}) {
+    await this.readPresence(git, before).catch(error => this.reportFailure("sync.presence-read-failed", error));
     try { await this.configSync?.afterIntegrate?.(changed, before); } catch (error) { this.lastError = error?.message || String(error); this.render(); }
-    if (changed?.length) {
-      try { this.app.workspace.trigger("orbit-sync:pulled", { changed: [...changed], before: before || "", at: Date.now() }); } catch {}
-    }
+    if (Array.isArray(changed) && changed.some(path => ACCOUNT_TABS_PATH.test(String(path)))) void this.layoutSync?.refreshTabs?.();
+  }
+  announcePulled(detail = {}) {
+    const lists = { added: pathList(detail.added), modified: pathList(detail.modified), deleted: pathList(detail.deleted) };
+    const before = typeof detail.before === "string" ? detail.before : "", after = typeof detail.after === "string" ? detail.after : "";
+    this.announce("orbit-sync:pulled", { changed: pathList(detail.changed) || [], before, after, ...lists, at: Number.isFinite(detail.at) ? detail.at : Date.now() });
+    if (detail.failed !== true && after && after !== before) this.publish("git.head", { before, after, ...lists, own: false });
+  }
+  announce(name, detail) {
+    try { this.app.workspace.trigger(name, detail); } catch (error) { this.reportFailure("sync.event-failed", error, { event: name }); }
+  }
+  publish(kind, detail) {
+    try { require("../../orbit-core/runtime/change-bus").changeBus(this.app).publish(kind, detail); } catch (error) { this.reportFailure("sync.publish-failed", error, { kind }); }
+  }
+  announcePulling(detail = {}) {
+    this.announce("orbit-sync:pulling", { before: detail.before || "", target: detail.target || "", added: pathList(detail.added), modified: pathList(detail.modified), deleted: pathList(detail.deleted) });
+  }
+  announceCommit(staged, detail = {}) {
+    const lists = { added: pathList(detail?.added), modified: pathList(detail?.modified), deleted: pathList(detail?.deleted) };
+    const known = Object.values(lists).every(Array.isArray);
+    const paths = known ? [...new Set([...lists.added, ...lists.modified, ...lists.deleted])] : pathList(staged) || [];
+    if (!paths.length) return;
+    this.publish("sync.delivery", { paths, state: "committed" });
+    if (known && typeof detail?.after === "string" && detail.after) this.publish("git.head", { before: detail.before || "", after: detail.after, ...lists, own: true });
+  }
+  announcePushed(detail = {}) {
+    const paths = pathList(detail.paths) || [];
+    this.announce("orbit-sync:pushed", { paths, at: Date.now() });
+    if (paths.length) this.publish("sync.delivery", { paths, state: "pushed" });
+  }
+  delivery(path) {
+    let state = "";
+    try { state = this.engine?.delivery?.(String(path || "")) || ""; } catch { state = ""; }
+    return DELIVERY_STATES.has(state) ? state : "local";
   }
   async readPresence(git, before) {
     if (!git || !before) return;
@@ -767,33 +956,65 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     for (const heading of this.app.metadataCache.getFileCache(file)?.headings || []) { if (heading.position.start.line <= line) section = heading.heading; else break; }
     return section;
   }
+  noteInput(event) {
+    const now = Date.now();
+    if (TYPING_EVENTS.has(event?.type)) this.lastTyping = now;
+    if (!ACTIVITY_EVENTS.has(event?.type)) return;
+    const idle = now - (this.lastInput || 0) > ACTIVE_MS;
+    this.lastInput = now;
+    if (idle) this.engine?.wake("input");
+  }
+  sectionUnderCursor(file, editor, now) {
+    const line = editor.getCursor().line, lineCount = typeof editor.lineCount === "function" ? editor.lineCount() : -1, seen = this.sectionSeen;
+    const text = typeof editor.getLine === "function" ? String(editor.getLine(line) ?? "") : "";
+    const samePlace = Boolean(seen) && seen.path === file.path && seen.line === line && seen.lineCount === lineCount && now - seen.at < SECTION_STALE_MS && !SECTION_MARK.test(text);
+    if (samePlace || (seen && seen.path === file.path && now - seen.at < SECTION_MS)) return seen.section;
+    const section = this.sectionAt(file, line, editor);
+    this.sectionSeen = { path: file.path, line, lineCount, section, at: now };
+    return section;
+  }
+  noteEdit(editor, file) {
+    if (!file?.path || typeof editor?.getCursor !== "function" || Date.now() - this.lastTyping > TYPING_WINDOW_MS) return;
+    const now = Date.now();
+    try { this.tracker.edit(file.path, this.sectionUnderCursor(file, editor, now), now); } catch (error) { this.reportFailure("sync.session-failed", error); return; }
+    this.watchSessions();
+  }
   registerEditing() {
-    this.lastTyping = 0;
-    for (const name of ["beforeinput", "keydown", "paste", "cut", "drop", "compositionend"]) this.registerDomEvent(document, name, () => { this.lastTyping = Date.now(); }, { capture: true });
-    this.registerEvent(this.app.workspace.on("editor-change", (editor, info) => {
-      const file = info?.file;
-      if (!file?.path || typeof editor?.getCursor !== "function" || Date.now() - this.lastTyping > 1500) return;
-      try {
-        const now = Date.now(), last = this.sectionSeen;
-        const section = last && last.path === file.path && now - last.at < SECTION_MS ? last.section : this.sectionAt(file, editor.getCursor().line, editor);
-        if (!last || last.path !== file.path || now - last.at >= SECTION_MS) this.sectionSeen = { path: file.path, at: now, section };
-        this.tracker.edit(file.path, section, now);
-        this.watchSessions();
-      } catch {}
-    }));
+    this.registerEvent(this.app.workspace.on("editor-change", (editor, info) => this.noteEdit(editor, info?.file)));
     this.registerEvent(this.app.workspace.on("layout-change", () => { this.tracker.keepOpen(new Set(this.markdownViews().map(view => view.file.path)), Date.now()); this.renderPresence(); }));
     this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.renderPresence()));
     this.registerEvent(this.app.vault.on("rename", (file, old) => { this.tracker.rename(old, file.path); this.presence.rename(old, file.path); this.noteRename(file, old); }));
-    this.registerInterval(window.setInterval(() => { if (document.visibilityState === "visible" && (this.presence.size?.() !== 0 || this.pillsShown)) this.renderPresence(); }, 20000));
   }
   watchSessions() {
     if (this.sessionTimer || !this.active) return;
-    this.sessionTimer = window.setInterval(() => {
-      const now = Date.now(), view = this.app.workspace.getActiveViewOfType?.(MarkdownView);
-      try { if (view?.file && view.editor && this.tracker.live.has(view.file.path)) this.tracker.cursor(view.file.path, this.sectionAt(view.file, view.editor.getCursor().line, view.editor), now); } catch {}
-      this.tracker.expire(now);
-      if (!this.tracker.live.size && !this.tracker.ended.length) { window.clearInterval(this.sessionTimer); this.sessionTimer = null; }
-    }, 1500);
+    this.sessionTimer = window.setInterval(() => this.checkSessions(), SESSION_CHECK_MS);
+  }
+  checkSessions() {
+    const now = Date.now(), view = this.app.workspace.getActiveViewOfType?.(MarkdownView);
+    if (view?.file && view.editor && this.tracker.live.has(view.file.path)) {
+      try { this.tracker.cursor(view.file.path, this.sectionUnderCursor(view.file, view.editor, now), now); } catch (error) { this.reportFailure("sync.session-failed", error); }
+    }
+    this.tracker.expire(now);
+    if (!this.tracker.live.size && !this.tracker.ended.length) { window.clearInterval(this.sessionTimer); this.sessionTimer = null; }
+  }
+  tick() {
+    const now = Date.now(), last = this.lastTickAt || now, visible = document.visibilityState === "visible";
+    this.lastTickAt = now;
+    if (visible && now - last > TICK_MS + SLEEP_GAP_MS) this.syncFor("wake");
+    if (visible && (this.presence.size?.() !== 0 || this.pillsShown)) this.renderPresence();
+  }
+  syncFor(reason) {
+    const engine = this.engine;
+    if (!engine || engine.stopped) return false;
+    engine.reconnect(reason);
+    return true;
+  }
+  syncOnReturn() {
+    const engine = this.engine, now = Date.now();
+    if (!engine || engine.stopped || now - (this.returnSyncAt || 0) < RETURN_SYNC_GAP_MS || now - (engine.status().at || 0) < RETURN_SYNC_GAP_MS) return false;
+    this.returnSyncAt = now;
+    void engine.sync("focus");
+    return true;
   }
   presenceName(login) { return this.identity()?.getMembers?.()?.find?.(member => member.id === login)?.label || login; }
   presenceText(list) {
@@ -822,8 +1043,8 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         header.insertBefore(pill, header.querySelector(".view-actions"));
       }
       pill.replaceChildren();
-      node(pill, "span", undefined, "orbit-sync-presence-dot");
-      node(pill, "span", list.length > 1 ? t("{count} people are editing", { count: list.length }) : list[0].self ? t("Editing on your other device") : t("@{name} is editing", { name: this.presenceName(list[0].login) }), "orbit-sync-presence-text");
+      kit.el(pill, "span", "orbit-sync-presence-dot");
+      kit.el(pill, "span", "orbit-sync-presence-text", list.length > 1 ? t("{count} people are editing", { count: list.length }) : list[0].self ? t("Editing on your other device") : t("@{name} is editing", { name: this.presenceName(list[0].login) }));
       pill.setAttribute("aria-label", list.map(item => { const text = this.presenceText([item]); return !item.self && this.presenceName(item.login) !== item.login ? `${text} (@${item.login})` : text; }).join("\n"));
       pill.setAttribute("data-tooltip-position", "bottom");
     }
@@ -831,7 +1052,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   }
 
   renderConflictInto(container, record, { compact = false, onDone, onOpen, onOpenCopy } = {}) {
-    return renderConflictCard(container, record, { compact, viewer: this.identity()?.getActor?.() || this.configSync?.login || "",
+    return require("./conflict-card").renderConflictCard(container, record, { compact, viewer: this.identity()?.getActor?.() || this.configSync?.login || "",
       onResolve: choice => this.resolveConflict(record.id, choice), onDone,
       onOpenCopy: onOpenCopy || (() => this.revealConflict(record, { copy: true })),
       onOpen: onOpen || (opts => this.revealConflict(record, opts)) });
@@ -874,13 +1095,13 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   markActive() { globalThis.document?.body?.classList?.toggle?.("orbit-sync-active", this.syncsDevice()); }
 
   statusInfo() {
-    const engine = this.engine?.status() || { state: "off", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], heldDeletes: null, heldAccess: [], heldTotal: 0, accessNotes: [], accessError: null, waitingMerge: [], crossed: [], paused: null, branch: "", upstream: "" };
-    const state = (!this.local.enabled || this.local.letObsidianGit) && engine.state !== "unsupported" ? (engine.paused ? "paused" : "off") : engine.state;
+    const engine = this.engine?.status() || { state: this.engine === undefined && this.active ? "idle" : "off", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], heldDeletes: null, heldAccess: [], heldTotal: 0, accessNotes: [], accessError: null, waitingMerge: [], crossed: [], paused: null, branch: "", upstream: "" };
+    const state = this.visibleState((!this.local.enabled || this.local.letObsidianGit) && engine.state !== "unsupported" ? (engine.paused ? "paused" : "off") : engine.state, engine);
     let config = null, access = { enforce: false, problem: "" };
     try { config = this.configSync?.status?.() || null; } catch { config = null; }
     try { access = this.configSync?.accessStatus?.() || access; } catch {}
     return { ...engine, state, unpushed: engine.ahead || 0, conflicts: this.store?.list().length || 0, config, detail: engine.detail || this.lastError || "",
-      teamLayoutPending: Boolean(this.layoutSync?.pendingTeam), teamLayoutBlocked: this.layoutSync?.blocked || "",
+      teamLayoutPending: Boolean(this.layoutSync?.pendingTeam), teamLayoutBlocked: this.layoutSync?.blocked || "", accountTabsPending: Boolean(this.layoutSync?.pendingTabs),
       access };
   }
   statusText(info) {
@@ -899,25 +1120,41 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (info.kept?.count && Date.now() - (info.kept.at || 0) < HOUR) text += ` · ${t("{count} changes kept aside", { count: info.kept.count })}`;
     return text;
   }
+  visibleState(state, engine) {
+    if (state !== "syncing") { this.settledState = state; return state; }
+    return QUIET_REASONS.has(engine?.reason) && RETRYING_STATES.has(this.settledState) ? this.settledState : state;
+  }
   render() {
     if (!this.statusEl) return;
     const info = this.statusInfo(), [icon] = STATE[info.state] || STATE.idle;
-    const digest = JSON.stringify([info.state, info.message, info.detail, info.ahead, info.behind, info.conflicts, info.skipped?.length, info.setAside?.length,
-      info.paused, info.staleLock, info.heldDeletes?.count, info.teamLayoutPending, info.teamLayoutBlocked, info.kept?.at, Math.floor((info.at || 0) / 60000), info.config?.state,
+    const full = this.statusText(info);
+    const label = info.state === "synced" && !info.conflicts && !info.skipped?.length && !info.heldAccess?.length && !info.waitingMerge?.length ? clock(info.at) : full;
+    const warning = ["auth", "unavailable", "blocked", "error", "unsupported"].includes(info.state) || Boolean(info.conflicts) || Boolean(info.heldDeletes?.count) || Boolean(info.heldAccess?.length) || Boolean(info.waitingMerge?.length);
+    const view = JSON.stringify([info.state, info.conflicts ? 1 : 0, label, full, warning]);
+    if (view !== this.statusView) {
+      this.statusView = view;
+      this.statusIcon.replaceChildren();
+      drawIcon(this.statusIcon, info.conflicts ? "git-merge" : icon);
+      this.statusEl.classList.toggle("is-syncing", info.state === "syncing");
+      this.statusEl.classList.toggle("mod-warning", warning);
+      this.statusLabel.textContent = label;
+      this.statusEl.setAttribute("aria-label", full);
+    }
+    const digest = JSON.stringify([info.state, info.message, info.detail, info.ahead, info.conflicts, info.skipped?.length, info.setAside?.length,
+      info.paused, info.staleLock, info.heldDeletes?.count, info.teamLayoutPending, info.teamLayoutBlocked, info.accountTabsPending, info.kept?.at, info.config?.state,
       info.config?.problems?.length, info.config?.pending?.length, info.config?.message, this.lastError, language(),
       (info.heldAccess || []).map(item => `${item.path}\0${item.reason}\0${item.mixed ? 1 : 0}\0${item.conflicts || 0}\0${item.orphan ? 1 : 0}`), info.heldTotal, (info.accessNotes || []).length,
       info.accessError?.at, (info.waitingMerge || []).map(item => item.path), (info.crossed || []).length, info.access?.problem]);
-    if (digest === this.renderDigest) return;
-    this.renderDigest = digest;
-    this.statusIcon.replaceChildren();
-    try { setIcon(this.statusIcon, info.conflicts ? "git-merge" : icon); } catch {}
-    this.statusEl.classList.toggle("is-syncing", info.state === "syncing");
-    this.statusEl.classList.toggle("mod-warning", ["auth", "unavailable", "blocked", "error", "unsupported"].includes(info.state) || Boolean(info.conflicts) || Boolean(info.heldDeletes?.count) || Boolean(info.heldAccess?.length) || Boolean(info.waitingMerge?.length));
-    const full = this.statusText(info);
-    this.statusLabel.textContent = info.state === "synced" && !info.conflicts && !info.skipped?.length && !info.heldAccess?.length && !info.waitingMerge?.length ? clock(info.at) : full;
-    this.statusEl.setAttribute("aria-label", full);
-    this.markActive();
-    this.app.workspace.trigger("orbit-sync:changed", info);
+    if (digest !== this.renderDigest) {
+      this.renderDigest = digest;
+      this.markActive();
+      this.app.workspace.trigger("orbit-sync:changed", info);
+    }
+    if (this.publishedState === undefined) this.publishedState = info.state;
+    else if (info.state !== this.publishedState) {
+      this.publishedState = info.state;
+      this.publish("sync.state", { state: info.state });
+    }
   }
   openPanel() { new SyncPanel(this).open(); }
   queueConflicts(delay = 300) {
@@ -946,7 +1183,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     return this.statusInfo();
   }
   async deletions(action) {
-    if (!this.engine) throw new Error(t("Git sync needs Obsidian on a desktop computer."));
+    this.requireSyncing();
     if (action === "confirm") await this.engine.confirmDeletions();
     else if (action === "restore") await this.engine.restoreDeletions();
     else throw new Error("action must be confirm or restore.");
@@ -954,13 +1191,13 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   }
   async readAccess() { try { await this.configSync?.accessFile?.(); } catch {} }
   async discardHeld(path) {
-    if (!this.engine) throw new Error(t("Git sync needs Obsidian on a desktop computer."));
+    this.requireSyncing();
     const result = await this.engine.discardHeld(path);
     this.render();
     return result;
   }
   async mergeDeferred(path) {
-    if (!this.engine) throw new Error(t("Git sync needs Obsidian on a desktop computer."));
+    this.requireSyncing();
     const result = await this.engine.mergeDeferred(path);
     this.render();
     return result;
@@ -973,6 +1210,10 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const owner = entry.owners[0] || "";
     await host.askToEdit(entry.ruled || entry.path, owner);
     return { path: entry.ruled || entry.path, owner };
+  }
+  requireSyncing() {
+    if (!this.engine) throw new Error(t("Git sync needs Obsidian on a desktop computer."));
+    if (!this.local.enabled || this.local.letObsidianGit) throw new Error(t("Git sync is off on this device. Turn it on in Orbit Sync's settings."));
   }
   async accessRequest({ action = "list", path, paths } = {}) {
     if (!this.engine) throw new Error(t("Git sync needs Obsidian on a desktop computer."));
@@ -989,24 +1230,69 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       return list();
     }
     if (action === "dismiss") { this.engine.clearAccessNotes(); this.render(); return list(); }
+    if (!ACCESS_ACTIONS.includes(action)) throw new Error("action must be list, discard, restore, keep, ask, merge, dismiss or clear.");
+    const many = Array.isArray(paths);
+    const wanted = many ? [...new Set(paths.filter(item => typeof item === "string" && item))] : typeof path === "string" && path ? [path] : [];
+    if (!wanted.length) throw new Error(`sync.access ${action} needs the path of ${action === "merge" ? "a note that waits to merge" : "a held change"} (path), or several (paths).`);
     if (action === "merge") {
-      if (typeof path !== "string" || !path) throw new Error("sync.access merge needs the path of a note that waits to merge.");
-      return { ...list(), result: await this.mergeDeferred(path) };
+      this.requireSyncing();
+      const results = [];
+      for (const item of wanted) results.push(await this.mergeDeferred(item));
+      return { ...list(), result: many ? results : results[0] };
     }
-    if (action === "discard" && Array.isArray(paths)) {
-      const wanted = paths.filter(item => typeof item === "string" && item);
-      if (!wanted.length || wanted.some(item => !this.engine.heldEntry(item))) throw new Error("sync.access discard: every path must name a held change.");
-      return { ...list(), result: await this.discardHeld(wanted) };
+    const entries = wanted.map(item => this.engine.heldEntry(item));
+    if (entries.some(entry => !entry)) throw new Error(many ? `sync.access ${action}: every path must name a held change.` : `No change is held at ${wanted[0]}.`);
+    if (action === "keep") return { ...list(), kept: many ? wanted : wanted[0] };
+    if (action === "ask") {
+      const asked = [];
+      for (const item of wanted) asked.push(await this.askToEdit(item));
+      return { ...list(), asked: many ? asked : asked[0] };
     }
-    if (!["discard", "restore", "keep", "ask"].includes(action)) throw new Error("action must be list, discard, restore, keep, ask, merge, dismiss or clear.");
-    if (typeof path !== "string" || !path) throw new Error(`sync.access ${action} needs the path of a held change.`);
-    const entry = this.engine.heldEntry(path);
-    if (!entry) throw new Error(`No change is held at ${path}.`);
-    if (action === "keep") return { ...list(), kept: path };
-    if (action === "ask") return { ...list(), asked: await this.askToEdit(path) };
-    if (action === "restore" && entry.action !== "delete") throw new Error("restore brings back a held deletion; use discard for other changes.");
-    const result = await this.discardHeld(path);
+    if (action === "restore" && entries.some(entry => entry.action !== "delete")) throw new Error("restore brings back a held deletion; use discard for other changes.");
+    const result = await this.discardHeld(many ? wanted : wanted[0]);
     return { ...list(), result };
+  }
+  async readTeamSettings() {
+    try { return teamSettingsOf(typeof this.loadData === "function" ? await this.loadData() : null); } catch { return { ...TEAM_DEFAULTS }; }
+  }
+  async onExternalSettingsChange() {
+    this.team = await this.readTeamSettings();
+    this.probe = freshProbe();
+    this.render();
+  }
+  async updateTeam(patch) {
+    let data = null;
+    try { data = typeof this.loadData === "function" ? await this.loadData() : null; } catch { data = null; }
+    const next = { ...(data && typeof data === "object" ? data : {}), ...patch };
+    this.team = teamSettingsOf(next);
+    this.probe = freshProbe();
+    await this.saveData(next);
+    return this.team;
+  }
+  teamManaged() {
+    try { return this.configSync?.teamSettings?.(this.manifest?.id || "orbit-sync")?.managed === true; } catch { return false; }
+  }
+  async remoteHead({ url, branch } = {}) {
+    if (!this.team.remoteHeadProbe || this.probe.refused || !this.teamManaged()) return null;
+    const api = this.app.plugins?.plugins?.["orbit-projects"]?.api, repo = githubRepoOf(url), ref = String(branch || "");
+    if (typeof api?.remoteHead !== "function" || !repo || !ref) return null;
+    let answer = null;
+    try { answer = await api.remoteHead({ repo, branch: ref }); } catch { return null; }
+    if (!answer || typeof answer.sha !== "string" || !answer.sha) return null;
+    const key = `${repo}\0${ref}`, sha = answer.sha.toLowerCase(), changed = answer.changed !== false, last = this.probe.last.get(key);
+    this.probe.last.set(key, sha);
+    if (changed && last === sha) {
+      this.probe.ignored += 1;
+      if (this.probe.ignored >= PROBE_IGNORED_LIMIT) {
+        this.probe.refused = true;
+        this.reportInfo("sync.remote-head-refused", { answers: this.probe.ignored });
+        return null;
+      }
+    } else if (!changed) this.probe.ignored = 0;
+    return { sha, changed };
+  }
+  reportInfo(event, data = {}) {
+    try { this.log?.info?.(event, data); } catch { return; }
   }
   async cleanup({ dryRun = true } = {}) {
     if (!this.engine) throw new Error(t("Git sync needs Obsidian on a desktop computer."));

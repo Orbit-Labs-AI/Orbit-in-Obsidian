@@ -393,13 +393,13 @@ function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin 
       conflicts: [{ kind: "binary", line: 0, from: 0, to: 0, quote: "", prefix: "", suffix: "", base: "", ours: "", theirs: "", copyPath: copy }] };
   };
   if (ext === "excalidraw.md" || o === undefined || th === undefined || b === undefined || [ours, theirs].some(buffer => LFS.test(buffer.subarray(0, 64).toString("latin1")))) return binary();
-  const crlf = /\r\n/.test(o), bom = o.startsWith("﻿");
-  const clean = text => text === null ? null : text.replace(/^﻿/, "").replace(/\r\n/g, "\n");
+  const crlf = /\r\n/.test(o), bom = o.startsWith("\uFEFF");
+  const clean = text => text === null ? null : text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
   const finalNewline = clean(o).endsWith("\n") || clean(o) === "", withNewline = text => (text === null || text === "" || text.endsWith("\n") ? text : `${text}\n`);
   const cb = withNewline(clean(b)), co = withNewline(clean(o)), ct = withNewline(clean(th));
   const trim = text => (!finalNewline && text.endsWith("\n") ? text.slice(0, -1) : text);
   const finish = (text, conflicts) => {
-    const output = (bom ? "﻿" : "") + (crlf ? text.replace(/\n/g, "\r\n") : text);
+    const output = (bom ? "\uFEFF" : "") + (crlf ? text.replace(/\n/g, "\r\n") : text);
     return { content: Buffer.from(output, "utf8"), conflicts, copies: [] };
   };
   if (JSON_EXT.has(ext)) {
@@ -428,4 +428,4 @@ function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin 
   return finish(text, merged.conflicts.map(item => ({ kind: "text", ...locate(text, item.from, item.to), base: item.base, ours: item.ours, theirs: item.theirs })));
 }
 
-module.exports = { mergeFile, mergeText, mergeTokens, mergeJson, formatJson, mergeFrontMatter, copyPath, matches, tokens, extension, anchored, plainYaml, flowItems };
+module.exports = { mergeFile, formatJson, mergeFrontMatter, copyPath, matches, tokens, extension };

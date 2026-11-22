@@ -6,6 +6,8 @@ const { resolveAnchor, normalized } = require("../../orbit-collab-core/comment-a
 const { formatJson } = require("./merge");
 
 const KINDS = new Set(["text", "frontmatter", "json", "binary", "deleted", "moved", "special"]);
+const BYTE_ORDER_MARK = "\uFEFF";
+const leadingMark = text => (text.charCodeAt(0) === 0xfeff ? 1 : 0);
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const str = value => (typeof value === "string" ? value : "");
 function validRecord(value) {
@@ -42,23 +44,40 @@ function setAt(root, pointer, value) {
 }
 
 class ConflictStore {
-  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.records = new Map(); this.files = new Map(); this.loaded = false; this.resolving = new Map(); }
+  constructor(plugin) {
+    this.plugin = plugin; this.app = plugin.app; this.records = new Map(); this.files = new Map(); this.loaded = false; this.resolving = new Map();
+    this.runningLoad = null; this.queuedLoad = null; this.removedDuringLoad = null;
+  }
   get folder() { return this.plugin.conflictFolder(); }
-  async load() {
-    const adapter = this.app.vault.adapter, next = new Map(), files = new Map();
-    const folders = this.plugin.conflictFolders?.() || [this.folder];
-    for (const folder of [this.folder, ...folders.filter(item => item !== this.folder)]) {
-      try {
-        if (!await adapter.exists(folder)) continue;
-        for (const file of (await adapter.list(folder)).files) {
+  load() {
+    if (this.queuedLoad) return this.queuedLoad;
+    const queued = (this.runningLoad || Promise.resolve()).then(() => {}, () => {}).then(() => {
+      if (this.queuedLoad === queued) this.queuedLoad = null;
+      const run = this.readRecords();
+      this.runningLoad = run;
+      return run.finally(() => { if (this.runningLoad === run) this.runningLoad = null; });
+    });
+    this.queuedLoad = queued;
+    return queued;
+  }
+  async readRecords() {
+    const adapter = this.app.vault.adapter, next = new Map(), files = new Map(), removed = new Set();
+    this.removedDuringLoad = removed;
+    try {
+      const folders = this.plugin.conflictFolders?.() || [this.folder];
+      for (const folder of [this.folder, ...folders.filter(item => item !== this.folder)]) {
+        let names = [];
+        try { names = await adapter.exists(folder) ? (await adapter.list(folder)).files : []; } catch { names = []; }
+        for (const file of names) {
           if (!file.endsWith(".json")) continue;
-          try { const record = validRecord(JSON.parse(await adapter.read(file))); if (record && !next.has(record.id)) { next.set(record.id, record); files.set(record.id, file); } } catch {}
+          let record = null;
+          try { record = validRecord(JSON.parse(await adapter.read(file))); } catch { record = null; }
+          if (record && !next.has(record.id)) { next.set(record.id, record); files.set(record.id, file); }
         }
-      } catch {}
-    }
-    const changed = next.size !== this.records.size || [...next.keys()].some(id => !this.records.has(id));
+      }
+    } finally { if (this.removedDuringLoad === removed) this.removedDuringLoad = null; }
+    for (const id of removed) { next.delete(id); files.delete(id); }
     this.records = next; this.files = files; this.loaded = true;
-    return changed;
   }
   list() { return [...this.records.values()].sort((a, b) => b.at - a.at); }
   get(id) { return this.records.get(id) || null; }
@@ -70,6 +89,7 @@ class ConflictStore {
     const path = this.files.get(record.id) || `${this.folder}/${record.id}.json`, file = this.app.vault.getAbstractFileByPath(path);
     if (file) await this.app.vault.delete(file); else if (await this.app.vault.adapter.exists(path)) await this.app.vault.adapter.remove(path);
     this.records.delete(record.id);
+    this.removedDuringLoad?.add(record.id);
   }
   async removeCopy(record) {
     if (!record.copyPath) return;
@@ -136,14 +156,14 @@ class ConflictStore {
       return { text, ...change(text, at) };
     };
     if (view) {
-      const editor = view.editor, result = apply(editor.getValue());
-      editor.replaceRange(result.insert, editor.offsetToPos(result.from), editor.offsetToPos(result.to));
+      const editor = view.editor, raw = editor.getValue(), result = apply(raw), shift = leadingMark(raw);
+      editor.replaceRange(result.insert, editor.offsetToPos(result.from + shift), editor.offsetToPos(result.to + shift));
       await view.save?.();
       return;
     }
     await this.app.vault.process(file, raw => {
       const crlf = /\r\n/.test(raw), result = apply(raw), next = result.text.slice(0, result.from) + result.insert + result.text.slice(result.to);
-      return crlf ? next.replace(/\n/g, "\r\n") : next;
+      return (leadingMark(raw) ? BYTE_ORDER_MARK : "") + (crlf ? next.replace(/\n/g, "\r\n") : next);
     });
   }
 }
@@ -157,4 +177,4 @@ class ConflictModal extends Modal {
   }
   onClose() { this.contentEl.replaceChildren(); }
 }
-module.exports = { ConflictStore, ConflictModal, validRecord, locatePassage };
+module.exports = { ConflictStore, ConflictModal };

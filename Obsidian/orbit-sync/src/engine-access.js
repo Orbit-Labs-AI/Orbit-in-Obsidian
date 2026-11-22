@@ -7,7 +7,7 @@ const { managedPath, boardPage, boardKind, memberFolderOk, noteKind, notePolicy,
 const { mergeFile } = require("./merge");
 const { keptFolder } = require("./protection");
 const { loginOf } = require("./login");
-const { mergeCommitsAuthored, loadSigners, verifyCommitSignature } = require("./trust");
+const { mergeCommitsAuthored, loadSigners, verifyCommitSignature, authorityOf } = require("./trust");
 class SyncWait extends Error {
   constructor(message, detail = "") { super(message); this.state = "waiting"; this.detail = detail; this.wait = true; }
 }
@@ -20,13 +20,23 @@ const MAX_LISTED = 200, MAX_CROSSED = 50, MAX_NOTES = 20;
 const AUDIT_DELAY_MS = 5000;
 const EDITOR_TRIES = 3, EDITOR_RETRY_MS = 50;
 const EDITOR_BUDGET_MS = 1000, TYPING_LIST_MS = 120000, TYPING_FILE_MS = 600000;
-const BLOB_MAX = 2 * 1048576, BLOB_BATCH = 200;
+const BLOB_MAX = 2 * 1048576, BLOB_BATCH = 200, BLOB_BATCH_BYTES = 64 * 1048576;
 const PATH_CHARS = 6000;
 const SPECIAL = new Set(["120000", "160000"]);
 const nameOf = path => String(path).split("/").pop();
-const lf = text => String(text).replace(/^﻿/, "").replace(/\r\n/g, "\n");
+const lf = text => String(text).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
 const buffer = text => (text === null ? null : Buffer.from(text, "utf8"));
 const ID_FILE = /^[0-9a-f-]{36}$/;
+function blobBatches(items, batchBytes) {
+  const out = [];
+  let batch = [], bytes = 0;
+  for (const item of items) {
+    if (batch.length && (batch.length >= BLOB_BATCH || bytes + item.size > batchBytes)) { out.push(batch); batch = []; bytes = 0; }
+    batch.push(item); bytes += item.size;
+  }
+  if (batch.length) out.push(batch);
+  return out;
+}
 function chunksOf(paths, limit = PATH_CHARS) {
   const out = [];
   let batch = [], size = 0;
@@ -286,14 +296,18 @@ class AccessPart {
     return tree;
   }
 
-  async catBlobs(specs) {
+  async catBlobs(specs, { maxBytes = BLOB_MAX, batchBytes = BLOB_BATCH_BYTES } = {}) {
     const out = new Map(), list = [...new Set(specs)].filter(spec => !/[\r\n]/.test(spec));
-    for (const spec of specs) if (/[\r\n]/.test(spec)) { const blob = await this.blobAt(spec); if (blob !== null && blob.length <= BLOB_MAX) out.set(spec, blob); }
+    for (const spec of specs) if (/[\r\n]/.test(spec)) { const blob = await this.blobAt(spec); if (blob !== null && blob.length <= maxBytes) out.set(spec, blob); }
     if (!list.length) return out;
     const checked = (await this.git.run(["cat-file", "--batch-check"], { input: Buffer.from(list.map(spec => `${spec}\n`).join(""), "utf8") })).stdout.toString("utf8").split("\n");
-    const wanted = list.filter((spec, index) => { const match = /^[0-9a-f]+ (\w+) (\d+)$/.exec(checked[index] || ""); return Boolean(match) && match[1] === "blob" && Number(match[2]) <= BLOB_MAX; });
-    for (let index = 0; index < wanted.length; index += BLOB_BATCH) {
-      const batch = wanted.slice(index, index + BLOB_BATCH);
+    const wanted = [];
+    list.forEach((spec, index) => {
+      const match = /^[0-9a-f]+ (\w+) (\d+)$/.exec(checked[index] || "");
+      if (match && match[1] === "blob" && Number(match[2]) <= maxBytes) wanted.push({ spec, size: Number(match[2]) });
+    });
+    for (const items of blobBatches(wanted, batchBytes)) {
+      const batch = items.map(item => item.spec);
       const { stdout } = await this.git.run(["cat-file", "--batch"], { input: Buffer.from(batch.map(spec => `${spec}\n`).join(""), "utf8") });
       let at = 0;
       for (const spec of batch) {
@@ -860,15 +874,16 @@ class AccessPart {
     const out = new Map();
     if (!guard.path) { for (const sha of shas) out.set(sha, guard.rules && guard.enforce !== false && !guard.off ? { rules: guard.rules } : null); return out; }
     const admins = Array.isArray(guard.admins) ? guard.admins : [], members = (await this.hooks.members?.()) || [];
+    const authority = authorityOf(typeof guard.authority?.allows === "function" ? guard.authority : admins);
     const parsed = (await this.git.text(["log", "--full-history", "--format=%H%x00%P%x00%ae%x00%an", head, "--", guard.path], { ok: [0, 128] }))
       .split("\n").filter(Boolean).map(line => {
         const [sha, parentsStr, email, name] = line.split("\0");
         const parents = parentsStr ? parentsStr.split(" ").filter(Boolean) : [];
         return { sha, parents, login: loginOf(email, name, members, { strict: true }) };
       });
-    const adminCandidates = parsed.filter(item => admins.includes(item.login));
+    const adminCandidates = parsed.filter(item => authority.allows(item));
     const mergeAuthored = await mergeCommitsAuthored(this.git, guard.path, adminCandidates.filter(item => item.parents.length > 1));
-    const signers = await loadSigners(this.git, admins, members, { signersPaths: [guard.path.replace(/[^/]+$/, "allowed_signers")] });
+    const signers = await loadSigners(this.git, authority, members, { signersPaths: [guard.path.replace(/[^/]+$/, "allowed_signers")] });
     const versions = [];
     for (const item of adminCandidates) {
       if (item.parents.length > 1 && !mergeAuthored.has(item.sha)) continue;
@@ -988,4 +1003,4 @@ class AccessPart {
   }
 }
 
-module.exports = { AccessPart, SyncWait, PENDING, AUDIT, HELD_CONFLICTS, ASIDE, EDITOR_TRIES, EDITOR_RETRY_MS, EDITOR_BUDGET_MS, TYPING_LIST_MS, TYPING_FILE_MS, chunksOf };
+module.exports = { AccessPart, SyncWait, EDITOR_TRIES, EDITOR_RETRY_MS, EDITOR_BUDGET_MS, TYPING_LIST_MS, TYPING_FILE_MS, BLOB_BATCH_BYTES, chunksOf };

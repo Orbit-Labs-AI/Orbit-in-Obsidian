@@ -1,0 +1,195 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { scratch, countingGit, installWindow, configSyncFor, pluginManager, configApply, syncFile, deviceEngine, require } from "./config-fixtures.mjs";
+import { createStubDocument, createListenerRegistry } from "../../orbit-collab-core/test/helpers/stub-dom.mjs";
+
+const { applyCommunityPlugins, applyAppConfig, pluginBusy, APP_CONFIG_RELOAD_WAIT_MS } = configApply;
+const { parseProtection, rulesFor } = require("../src/protection");
+
+test("only plugins outside the team's list are turned off; a listed plugin that is not verified keeps running or stays off", async () => {
+  const plugins = pluginManager(["kept", "unlisted", "orbit-sync"]);
+  plugins.manifests.fresh = { id: "fresh", version: "1.0.0", dir: ".obsidian/plugins/fresh" };
+  plugins.manifests.held = { id: "held", version: "1.0.0", dir: ".obsidian/plugins/held" };
+  const result = await applyCommunityPlugins({ plugins, vault: { adapter: { stat: async () => null } } }, ["kept", "fresh", "held"],
+    { apiVersion: "1.15.1", self: "orbit-sync", verified: new Set(["fresh"]) });
+  assert.deepEqual(plugins.disabled, ["unlisted"]);
+  assert.deepEqual(plugins.enabled, ["fresh"]);
+  assert.deepEqual(result.skipped, [{ id: "held", reason: "unverified" }]);
+  assert.deepEqual([...plugins.enabledPlugins], ["kept", "fresh", "held", "orbit-sync"], "Obsidian's list stays the team's file, so a save rewrites nothing");
+});
+
+test("app.json and appearance.json apply as soon as Obsidian's reload finishes, without a fixed wait", async () => {
+  const timers = [], restore = installWindow();
+  const setTimer = window.setTimeout;
+  window.setTimeout = (fn, ms) => { timers.push(ms); return setTimer(fn, ms); };
+  try {
+    let scheduled = 0, ran = 0;
+    const reloadConfig = Object.assign(() => { scheduled += 1; }, { run: async () => { ran += 1; } });
+    const applied = await applyAppConfig({ vault: { reloadConfig, getConfig: () => undefined } });
+    assert.deepEqual([scheduled, ran], [1, 1]);
+    assert.deepEqual(applied, ["config"]);
+    assert.equal(timers.includes(APP_CONFIG_RELOAD_WAIT_MS), false);
+    const legacy = await applyAppConfig({ vault: { reloadConfig: () => {}, getConfig: () => undefined } });
+    assert.deepEqual(legacy, ["config"]);
+    assert.ok(timers.includes(APP_CONFIG_RELOAD_WAIT_MS), "an Obsidian without the reload's run() still gets the old wait");
+  } finally { window.setTimeout = setTimer; restore(); }
+});
+
+test("a plugin that reports unsaved work is busy, so an update never reloads it under a draft", () => {
+  const app = { plugins: { plugins: { comments: { hasUnsavedWork: () => true }, broken: { hasUnsavedWork: () => { throw new Error("x"); } }, idle: { hasUnsavedWork: () => false } } }, workspace: {} };
+  assert.equal(pluginBusy(app, "comments"), true);
+  assert.equal(pluginBusy(app, "broken"), true, "a check that fails counts as busy");
+  assert.equal(pluginBusy(app, "idle"), false);
+});
+
+function documentWith(elements, active = null) {
+  return { querySelectorAll: () => elements, querySelector: () => null, activeElement: active, body: {} };
+}
+const field = ({ text, inside = [] }) => ({ tagName: "DIV", textContent: text, isContentEditable: true, matches: () => false, closest: selector => (inside.some(name => selector.includes(name)) ? {} : null) });
+
+test("a plugin reload waits for a draft in an embedded live editor and for an open kit popover or toast", () => {
+  const previous = globalThis.document;
+  try {
+    const { config } = configSyncFor("/nonexistent", {});
+    const draft = field({ text: "a reply", inside: [".orbit-live-editor", ".markdown-source-view .cm-content"] });
+    const note = field({ text: "note text", inside: [".markdown-source-view .cm-content"] });
+    globalThis.document = documentWith([note]);
+    assert.equal(config.hasDrafts(), false, "a note's own text is not a draft");
+    globalThis.document = documentWith([note, draft]);
+    assert.equal(config.hasDrafts(), true);
+    globalThis.document = documentWith([], { ...draft, closest: selector => (selector === ".orbit-live-editor" ? {} : { getAttribute: () => "markdown" }) });
+    config.plugin.lastInput = 0;
+    config.plugin.api = { status: () => ({ state: "synced", running: false }) };
+    assert.equal(config.idle(null), false, "focus in a composer inside a note is not a paused note editor");
+    globalThis.document = documentWith([]);
+    assert.equal(config.idle(null), true);
+    for (const shown of [".orbit-ui-overlay", ".orbit-ui-toast"]) {
+      globalThis.document = { ...documentWith([]), querySelector: selector => (selector.includes(shown) ? {} : null) };
+      assert.equal(config.idle(null), false, `a reload waits while a kit ${shown} is open, so none is left behind`);
+    }
+    globalThis.document = documentWith([]);
+    config.plugin.api = { status: () => ({ state: "syncing" }) };
+    assert.equal(config.idle(null), false, "never in the middle of a sync cycle");
+  } finally { if (previous === undefined) delete globalThis.document; else globalThis.document = previous; }
+});
+
+test("a data.json that Orbit Sync itself just wrote is not applied again as the member's change", async () => {
+  const s = scratch();
+  const restore = installWindow();
+  try {
+    const { config } = configSyncFor(s.maint, {});
+    const file = ".obsidian/plugins/alpha/data.json";
+    await config.writeJson(file, { shared: 1 });
+    assert.equal(await config.ownWrite(file), true);
+    s.write(s.maint, file, "{\"shared\":2}");
+    assert.equal(await config.ownWrite(file), false, "a change after the write is the plugin's or the member's");
+    assert.equal(await config.ownWrite(file), false);
+  } finally { restore(); s.cleanup(); }
+});
+
+test("in a vault without sync.json, commits do not read the missing description again until HEAD moves", async () => {
+  const s = scratch();
+  const restore = installWindow();
+  try {
+    const { git, calls } = countingGit(s.maint, s.env);
+    const { config } = configSyncFor(s.maint, { git, login: "maint" });
+    await config.filterCommit([".obsidian/app.json"]);
+    assert.equal(config.syncError?.error, "missing");
+    calls.length = 0;
+    const second = await config.filterCommit([".obsidian/app.json"]);
+    assert.deepEqual(second.stage, [".obsidian/app.json"]);
+    assert.deepEqual(calls, []);
+    s.commit(s.maint, "a note", { "notes/n.md": "n\n" });
+    await config.filterCommit([".obsidian/app.json"]);
+    assert.ok(calls.length > 0, "a new HEAD reads it again");
+  } finally { restore(); s.cleanup(); }
+});
+
+test("the managed pre-commit hook waits for Identity's roster, so a session writes it once", async () => {
+  const restore = installWindow();
+  try {
+    let members = [];
+    const { config, app } = configSyncFor("/nonexistent", { members: [] });
+    app.plugins.plugins["orbit-identity"].api.getMembers = () => members;
+    let located = 0;
+    config.plugin.engine = { git: { text: async () => "", run: async () => ({ code: 0, stdout: Buffer.alloc(0) }) }, locate: async () => { located += 1; throw new Error("stop here"); }, configFile: async () => "/x/config" };
+    config.role = "member";
+    const rules = rulesFor(parseProtection(JSON.stringify({ schema: 1, gitHook: true, paths: ["Guides/"] })), "bob");
+    await config.syncHook(rules);
+    assert.equal(located, 0, "no roster yet: the hook installed last session stays as it is");
+    members = [{ id: "maint", label: "Maint" }];
+    await config.syncHook(rules);
+    assert.equal(located, 1);
+  } finally { restore(); }
+});
+
+test("the startup views open through the startup scheduler at idle, once per window, never after Orbit Sync stopped", async () => {
+  const restore = installWindow();
+  try {
+    const startupKey = Symbol.for("orbit-sync.startup-done");
+    delete globalThis[startupKey];
+    const { config, app } = configSyncFor("/nonexistent", {});
+    const scheduled = [];
+    app[Symbol.for("orbit.startup.v1")] = { schedule: (task, options) => { scheduled.push({ task, options }); return new Promise(() => {}); } };
+    let layouts = 0;
+    config.plugin.layoutSync = { startup: async () => { layouts += 1; } };
+    config.sync = { startup: [] };
+    config.startup();
+    config.startup();
+    assert.equal(scheduled.length, 1);
+    assert.equal(scheduled[0].options.priority, "idle");
+    await scheduled[0].task();
+    await scheduled[0].task();
+    assert.equal(layouts, 1);
+    const later = configSyncFor("/nonexistent", {});
+    later.app[Symbol.for("orbit.startup.v1")] = app[Symbol.for("orbit.startup.v1")];
+    later.config.startup();
+    assert.equal(scheduled.length, 1, "a second instance in the same window does not open them again");
+    delete globalThis[startupKey];
+    const stopped = configSyncFor("/nonexistent", {});
+    stopped.app[Symbol.for("orbit.startup.v1")] = { schedule: (task, options) => { scheduled.push({ task, options }); return Promise.resolve(); } };
+    stopped.config.plugin.layoutSync = { startup: async () => { layouts += 1; } };
+    stopped.config.startup();
+    stopped.config.stop();
+    assert.equal(scheduled.at(-1).options.signal.aborted, true);
+    await scheduled.at(-1).task();
+    assert.equal(layouts, 1);
+    delete globalThis[startupKey];
+  } finally { restore(); }
+});
+
+test("a team settings button is pressed while its action runs and answers again when it ends", async () => {
+  const restore = installWindow();
+  try {
+    const doc = createStubDocument(createListenerRegistry());
+    const buttonEl = doc.createElement("button");
+    doc.body.appendChild(buttonEl);
+    const { config } = configSyncFor("/nonexistent", {});
+    let release, runs = 0, renders = 0;
+    const running = config.settingsAction({ buttonEl }, () => { renders += 1; }, () => { runs += 1; return new Promise(done => { release = done; }); });
+    assert.equal(buttonEl.getAttribute("aria-disabled"), "true");
+    const again = config.settingsAction({ buttonEl }, () => { renders += 1; }, () => { runs += 1; });
+    assert.equal(runs, 1, "a second click while it runs starts nothing");
+    release();
+    await Promise.all([running, again]);
+    assert.equal(buttonEl.getAttribute("aria-disabled"), null);
+    assert.ok(renders >= 1);
+  } finally { restore(); }
+});
+
+test("a pulled change of the text cache's commit stays cached across pulls (the texts are keyed by commit)", async () => {
+  const s = scratch();
+  const restore = installWindow();
+  try {
+    s.commit(s.maint, "team", { "Tools/obsidian/sync.json": syncFile(["maint"]) });
+    const { git, calls } = countingGit(s.maint, s.env);
+    const { config } = configSyncFor(s.maint, { git, login: "maint", engine: deviceEngine(s.maint, git) });
+    const head = s.git(s.maint, "rev-parse", "HEAD").trim();
+    await config.textAt(head, "Tools/obsidian/sync.json");
+    config.invalidateTrust(["Tools/obsidian/sync.json"]);
+    calls.length = 0;
+    await config.textAt(head, "Tools/obsidian/sync.json");
+    assert.deepEqual(calls, []);
+    config.stop();
+  } finally { restore(); s.cleanup(); }
+});

@@ -76,6 +76,7 @@ class PresenceBoard {
   ingest(commits, { login, self = "", now, own = null }) {
     const me = String(self || "").toLowerCase();
     let changed = false;
+    for (const [path, item] of this.touched) if (now - item.at > HOT_WINDOW_MS) this.touched.delete(path);
     for (const commit of commits || []) {
       const who = login(commit);
       if (!who || commit.sessions.some(item => own?.has?.(item.session))) continue;

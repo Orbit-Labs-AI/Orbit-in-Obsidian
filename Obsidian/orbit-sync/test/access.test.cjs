@@ -70,7 +70,7 @@ test("guard: the suite's own writes into a note are exempt, recognized by their 
   const agentSection = withBanner(plan(page, { orbit_review: "approved", status: undefined }, { section: "agent" }), bannerLine("approved", ["bob"], "bob"));
   assert.doesNotMatch(agentSection, /^Author:/m);
   assert.equal(judge(page, agentSection).exempt, true);
-  assert.equal(judge(NOTE, `﻿${NOTE.replace(/\n/g, "\r\n")}`).exempt, false);
+  assert.equal(judge(NOTE, `\uFEFF${NOTE.replace(/\n/g, "\r\n")}`).exempt, false);
   assert.equal(judge("---\nadded: 2026-11-01\nauthor: maint\n---\n\n正文\n", "---\nadded: 2026-11-01\nAuthor:\n  - maint\n---\n\n正文\n", "maint").exempt, false);
 });
 
@@ -163,6 +163,31 @@ test("guard: decision blocks only as Orbit Decisions writes them (review S6)", (
   assert.equal(judge(fenced, `${fenced}\n${block(ID)}\n`).exempt, true);
   assert.equal(judge(NOTE, NOTE.replace("- 第一条\n", `${block(ID)}\n`)).exempt, false);
   assert.equal(judge(NOTE, `${NOTE}\n\`\`\`orbit-decision\n{"id": "${ID}"}\n\`\`\`\n`).exempt, false);
+});
+
+test("guard: a decision block that Orbit Decisions puts into a list item or a quote, with the quote's blank lines, counts like one at the margin", () => {
+  const insertAt = (text, line, id) => {
+    let value = text;
+    const offset = pos => value.split("\n").slice(0, pos.line).reduce((sum, item) => sum + item.length + 1, 0) + pos.ch;
+    const editor = { getLine: n => value.split("\n")[n] ?? "", lineCount: () => value.split("\n").length, getRange: (a, b) => value.slice(offset(a), offset(b)),
+      replaceRange: (insert, a, b) => { value = value.slice(0, offset(a)) + insert + value.slice(offset(b ?? a)); }, setCursor() {}, focus() {} };
+    const lineText = value.split("\n")[line], prefix = blocks.lineInsertPrefix(lineText, editor, line), empty = !lineText.replace(/^(?:[ \t]{0,3}>[ \t]?)*/, "").trim();
+    const from = { line, ch: empty ? 0 : lineText.length }, to = { line, ch: lineText.length };
+    blocks.insertBlock({ assertCurrent() {}, editor, prefix, from, to, replace: false, replaceEmptyLine: empty }, id);
+    return value;
+  };
+  const listed = `${NOTE}- 第二条\n`, quoted = `${NOTE}\n> 引用的一段。\n> \n`;
+  const lines = text => text.split("\n");
+  for (const [base, line] of [[listed, lines(listed).length - 2], [quoted, lines(quoted).length - 2]]) {
+    const mine = insertAt(base, line, ID), theirs = insertAt(base, line, ID3);
+    assert.notEqual(mine.indexOf(`\n${block(ID)}`), mine.indexOf(block(ID)) - 1, "the block carries Decisions' prefix");
+    assert.equal(judge(base, mine).exempt, true, mine);
+    assert.equal(judge(base, theirs).exempt, false, "someone else's vote stays held");
+    assert.equal(judge(mine, base).exempt, true, "taking the own vote out again is exempt too");
+  }
+  const bent = `${NOTE}\n> \`\`\`orbit-decision\n  {"id":"${ID}"}\n> \`\`\`\n`;
+  assert.equal(judge(NOTE, bent).exempt, false, "the three lines of a block share one prefix");
+  assert.equal(judge(NOTE, `${NOTE}\nx \`\`\`orbit-decision\nx {"id":"${ID}"}\nx \`\`\`\n`).exempt, false, "a prefix is only quote markers and indentation");
 });
 
 test("guard: the Board's pages count only in a real member folder directly under the team's member root (review S7)", () => {
@@ -1262,7 +1287,9 @@ test("engine: a merge that waits for typing is listed after two minutes, merges 
     assert.deepEqual(bob.status().waitingMerge.map(item => item.path), [TYPING]);
     assert.equal(s.remoteText(TYPING), TYPED_T, "never published without maint's change");
     typing = false;
+    bob.stopped = false;
     assert.equal((await bob.mergeDeferred(TYPING)).merged, true);
+    bob.stop();
     assert.match(pane.text, /maint 的补充/);
     assert.match(pane.text, /bob 打字一/);
     assert.equal(s.remoteText(TYPING), pane.text);
@@ -1421,5 +1448,5 @@ test("engine: a fetch or push that fails because the network is down is recorded
   assert.deepEqual(calls.map(call => call[0]), ["info", "error"]);
   assert.equal(calls[0][2].kind, "offline");
   assert.equal(calls[0][2].error.name, "Error");
-  assert.deepEqual(calls[0][3], { keep: true });
+  assert.equal(calls[0][3]?.keep, "local", "an offline failure stays on the device, out of the shared store");
 });

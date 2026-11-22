@@ -1,0 +1,281 @@
+"use strict";
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { execFileSync, execFile } = require("node:child_process");
+
+const { SyncEngine } = require("../src/engine");
+const { createGit } = require("../src/git");
+const protection = require("../src/protection");
+
+const INDEX = "Memory/Folders/file-index.md";
+const TEAM_INDEX = "# File index\n\n- 产品/\n";
+const RULES_JSON = JSON.stringify({ schema: 1, paths: ["AGENTS.md", "Memory/"], allow: ["Memory/Members/{login}.md", "Memory/Members/{login}/"], topLevel: true });
+const LOOP_REASON = "managed by the maintainers; it keeps changing on this device, so it stays uncommitted";
+const MINUTE_MS = 60000;
+
+function scratch() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-sync-guards-"));
+  const env = { ...process.env, HOME: root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(root, "gitconfig"), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" };
+  fs.writeFileSync(env.GIT_CONFIG_GLOBAL, "");
+  const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: "pipe" });
+  const remote = path.join(root, "remote.git");
+  git(root, "init", "-q", "--bare", "-b", "collab", remote);
+  const clone = login => {
+    const dir = path.join(root, login);
+    git(root, "clone", "-q", remote, dir);
+    git(dir, "config", "user.name", login); git(dir, "config", "user.email", `${login}@users.noreply.github.com`); git(dir, "config", "commit.gpgsign", "false");
+    return dir;
+  };
+  const write = (dir, rel, text) => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); };
+  const maint = clone("maint");
+  git(maint, "checkout", "-q", "-b", "collab");
+  write(maint, INDEX, TEAM_INDEX);
+  write(maint, "Memory/README.md", "# Memory\n");
+  write(maint, "AGENTS.md", "# Rules\n");
+  write(maint, "公开/随手记.md", "公开的笔记。\n");
+  git(maint, "add", "-A"); git(maint, "commit", "-q", "-m", "seed"); git(maint, "push", "-q", "-u", "origin", "collab");
+  const bob = clone("bob");
+  const read = (dir, rel) => { try { return fs.readFileSync(path.join(dir, rel), "utf8"); } catch { return null; } };
+  const remoteText = rel => { try { return git(remote, "show", `collab:${rel}`); } catch { return null; } };
+  const publish = (rel, text) => { git(maint, "pull", "-q", "--ff-only"); write(maint, rel, text); git(maint, "add", "-A"); git(maint, "commit", "-q", "-m", `maint ${rel}`); git(maint, "push", "-q"); };
+  const keptCopies = rel => {
+    const kept = path.join(bob, ".git/orbit-sync/kept");
+    let folders = [];
+    try { folders = fs.readdirSync(kept).sort(); } catch { folders = []; }
+    return folders.map(folder => ({ folder, text: read(path.join(kept, folder), rel) })).filter(item => item.text !== null);
+  };
+  return { root, env, git, remote, maint, bob, write, read, remoteText, publish, keptCopies, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
+}
+
+function protectedEngine(s, { guard = {}, fsApi = fs.promises, failCheckout = "", start = Date.parse("2026-11-22T08:00:00Z") } = {}) {
+  const calls = [], reports = [], events = [];
+  let now = start;
+  const spawn = (binary, args, ...rest) => {
+    calls.push(args.filter(arg => !/^(?:-c|--literal-pathspecs)$/.test(arg) && !arg.includes("=")));
+    if (failCheckout && args.includes("checkout") && args.includes(failCheckout)) return execFile(process.execPath, ["-e", "process.exit(1)"], ...rest);
+    return execFile(binary, args, ...rest);
+  };
+  const git = createGit({ execFile: spawn, cwd: s.bob, binary: "git", env: s.env });
+  const rules = protection.rulesFor(protection.parseProtection(RULES_JSON), "bob");
+  const log = { info: (event, data) => events.push({ level: "info", event, data }), warn: (event, data) => events.push({ level: "warn", event, data }), perf() {}, error() {} };
+  const engine = new SyncEngine({ git, fs: fsApi, root: s.bob, clock: { now: () => now }, hooks: { protection: () => ({ rules, ...guard }), onProtected: report => reports.push(report) }, settings: { fetchMs: 1000, auditDelayMs: 0, log } });
+  const checkouts = file => calls.filter(args => args[0] === "checkout" && args.includes(file)).length;
+  const skippedReason = file => engine.status().skipped.find(item => item.path === file)?.reason ?? null;
+  const loops = () => events.filter(item => item.event === "protect.loop");
+  return { engine, calls, reports, events, checkouts, skippedReason, loops, advance: ms => { now += ms; } };
+}
+
+test("A protected file that comes back with exactly the text that was restored once is held, not restored again, until HEAD's version of it changes", async () => {
+  const s = scratch();
+  try {
+    const run = protectedEngine(s);
+    const agentIndex = "# File index\n\n- 产品/\n- 团队/\n";
+    s.write(s.bob, INDEX, agentIndex);
+    await run.engine.cycle("manual");
+    assert.equal(s.read(s.bob, INDEX), TEAM_INDEX);
+    assert.equal(run.checkouts(INDEX), 1);
+    assert.equal(run.reports.length, 1);
+    assert.deepEqual(s.keptCopies(INDEX).map(item => item.text), [agentIndex]);
+
+    run.advance(MINUTE_MS);
+    s.write(s.bob, INDEX, agentIndex);
+    await run.engine.cycle("manual");
+    assert.equal(s.read(s.bob, INDEX), agentIndex, "the repeated rewrite stays on the device");
+    assert.equal(s.remoteText(INDEX), TEAM_INDEX, "and is never committed");
+    assert.equal(run.checkouts(INDEX), 1, "no second restore");
+    assert.equal(run.reports.length, 1, "no second notice");
+    assert.equal(s.keptCopies(INDEX).length, 1, "no second kept copy");
+    assert.equal(run.skippedReason(INDEX), LOOP_REASON);
+    assert.deepEqual(run.loops().map(item => [item.level, item.data.path, item.data.same]), [["warn", INDEX, true]]);
+
+    run.advance(MINUTE_MS);
+    s.write(s.bob, INDEX, "# File index\n\n- 其他/\n");
+    await run.engine.cycle("manual");
+    assert.equal(s.read(s.bob, INDEX), "# File index\n\n- 其他/\n", "held until HEAD's version changes, like any looping file");
+    assert.equal(run.checkouts(INDEX), 1);
+
+    s.write(s.bob, INDEX, TEAM_INDEX);
+    const teamUpdate = "# File index\n\n- 产品/\n- 公开/\n";
+    s.publish(INDEX, teamUpdate);
+    run.advance(MINUTE_MS);
+    await run.engine.cycle("manual");
+    assert.equal(s.read(s.bob, INDEX), teamUpdate, "the maintainers' change is pulled");
+
+    run.advance(MINUTE_MS);
+    s.write(s.bob, INDEX, agentIndex);
+    await run.engine.cycle("manual");
+    assert.equal(s.read(s.bob, INDEX), teamUpdate, "a new team version restores the file again");
+    assert.equal(run.checkouts(INDEX), 2);
+    assert.equal(run.reports.length, 2);
+    assert.equal(s.keptCopies(INDEX).length, 1, "the identical kept copy is reused");
+    assert.equal(run.reports[1].folder, `.git/orbit-sync/kept/${s.keptCopies(INDEX)[0].folder}`);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("A held protected file never holds back the maintainers' pull: the member's version is kept aside and never committed", async () => {
+  const s = scratch();
+  try {
+    const run = protectedEngine(s);
+    const agentIndex = "# File index\n\n- 团队/\n";
+    for (let round = 0; round < 2; round++) {
+      s.write(s.bob, INDEX, agentIndex);
+      await run.engine.cycle("manual");
+      run.advance(MINUTE_MS);
+    }
+    assert.equal(s.read(s.bob, INDEX), agentIndex);
+    const teamUpdate = "# File index\n\n- 产品/\n- 公开/\n";
+    s.publish(INDEX, teamUpdate);
+    await run.engine.cycle("manual");
+    run.advance(MINUTE_MS);
+    await run.engine.cycle("manual");
+    assert.equal(s.read(s.bob, INDEX), teamUpdate);
+    assert.equal(s.remoteText(INDEX), teamUpdate);
+    const remoteFiles = s.git(s.remote, "-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", "collab").split("\n").filter(Boolean);
+    assert.deepEqual(remoteFiles.filter(file => file.startsWith("Memory/Folders/")), [INDEX]);
+    assert.deepEqual(fs.readdirSync(path.join(s.bob, "Memory/Folders")), ["file-index.md"]);
+    const kept = fs.readdirSync(path.join(s.bob, ".git/orbit-sync/kept"), { recursive: true }).filter(name => name.endsWith(".md")).map(name => fs.readFileSync(path.join(s.bob, ".git/orbit-sync/kept", name), "utf8"));
+    assert.ok(kept.includes(agentIndex));
+    assert.equal(s.git(s.bob, "status", "--porcelain"), "");
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("Nothing is restored unless its version was kept first: a kept copy that was removed is written again", async () => {
+  const s = scratch();
+  try {
+    const run = protectedEngine(s);
+    const mine = "# Memory\n\nmy notes\n";
+    s.write(s.bob, "Memory/README.md", mine);
+    await run.engine.cycle("manual");
+    assert.equal(s.read(s.bob, "Memory/README.md"), "# Memory\n");
+    const [first] = s.keptCopies("Memory/README.md");
+    fs.rmSync(path.join(s.bob, ".git/orbit-sync/kept", first.folder), { recursive: true, force: true });
+
+    s.publish("Memory/README.md", "# Memory\n\nteam\n");
+    run.advance(MINUTE_MS);
+    await run.engine.cycle("manual");
+    run.advance(MINUTE_MS);
+    s.write(s.bob, "Memory/README.md", mine);
+    await run.engine.cycle("manual");
+    assert.equal(s.read(s.bob, "Memory/README.md"), "# Memory\n\nteam\n");
+    assert.deepEqual(s.keptCopies("Memory/README.md").map(item => item.text), [mine], "the member's version exists in kept/");
+    assert.equal(run.reports.at(-1).folder, `.git/orbit-sync/kept/${s.keptCopies("Memory/README.md")[0].folder}`);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("A protected file restored three times within ten minutes stays held until HEAD's version of it changes; restores further apart never hold", async () => {
+  const s = scratch();
+  try {
+    const run = protectedEngine(s);
+    for (const version of ["one", "two", "three"]) {
+      s.write(s.bob, "AGENTS.md", `# Rules\n\n${version}\n`);
+      await run.engine.cycle("manual");
+      assert.equal(s.read(s.bob, "AGENTS.md"), "# Rules\n");
+      run.advance(MINUTE_MS);
+    }
+    s.write(s.bob, "AGENTS.md", "# Rules\n\nfour\n");
+    await run.engine.cycle("manual");
+    assert.equal(s.read(s.bob, "AGENTS.md"), "# Rules\n\nfour\n");
+    assert.equal(s.remoteText("AGENTS.md"), "# Rules\n");
+    assert.equal(run.skippedReason("AGENTS.md"), LOOP_REASON);
+    assert.deepEqual(run.loops().map(item => [item.data.path, item.data.count]), [["AGENTS.md", 3]]);
+
+    const spaced = protectedEngine(s);
+    s.write(s.bob, "AGENTS.md", "# Rules\n");
+    for (const version of ["five", "six", "seven", "eight"]) {
+      s.write(s.bob, "AGENTS.md", `# Rules\n\n${version}\n`);
+      await spaced.engine.cycle("manual");
+      assert.equal(s.read(s.bob, "AGENTS.md"), "# Rules\n", version);
+      spaced.advance(6 * MINUTE_MS);
+    }
+    assert.equal(spaced.loops().length, 0);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("A restore that fails holds the path and the cycle still publishes the rest; the member's version is kept first", async () => {
+  const s = scratch();
+  try {
+    const run = protectedEngine(s, { failCheckout: INDEX });
+    s.write(s.bob, INDEX, "# mine\n");
+    s.write(s.bob, "公开/随手记.md", "公开的笔记。\n补充。\n");
+    await run.engine.cycle("manual");
+    assert.equal(run.checkouts(INDEX), 1);
+    assert.equal(s.read(s.bob, INDEX), "# mine\n");
+    assert.equal(s.remoteText(INDEX), TEAM_INDEX);
+    assert.equal(s.remoteText("公开/随手记.md"), "公开的笔记。\n补充。\n");
+    assert.equal(run.skippedReason(INDEX), "managed by the maintainers; could not be restored (locked or read-only)");
+    assert.deepEqual(s.keptCopies(INDEX).map(item => item.text), ["# mine\n"]);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("A file that changes while it is kept aside is not overwritten; it waits for the next cycle", async () => {
+  const s = scratch();
+  try {
+    let racing = true;
+    const target = path.join(s.bob, INDEX);
+    const fsApi = { ...fs.promises, copyFile: async (from, to, ...rest) => {
+      await fs.promises.copyFile(from, to, ...rest);
+      if (racing && from === target) { racing = false; await fs.promises.appendFile(target, "- typed during the copy\n"); }
+    } };
+    const run = protectedEngine(s, { fsApi });
+    s.write(s.bob, INDEX, "# mine\n");
+    await run.engine.cycle("manual");
+    assert.equal(s.read(s.bob, INDEX), "# mine\n- typed during the copy\n");
+    assert.equal(run.checkouts(INDEX), 0);
+    assert.equal(run.skippedReason(INDEX), "managed by the maintainers; changed while it was kept aside");
+    run.advance(MINUTE_MS);
+    await run.engine.cycle("manual");
+    assert.equal(s.read(s.bob, INDEX), TEAM_INDEX);
+    assert.ok(s.keptCopies(INDEX).some(item => item.text === "# mine\n- typed during the copy\n"));
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("A new file in a protected folder moves to kept/ and never reaches the index; a new top-level entry stays where it is, uncommitted", async () => {
+  const s = scratch();
+  try {
+    const run = protectedEngine(s);
+    s.write(s.bob, "Memory/Log/2026-11.md", "- my entry\n");
+    s.write(s.bob, "Agent/notes.md", "draft\n");
+    await run.engine.cycle("manual");
+    assert.equal(s.read(s.bob, "Memory/Log/2026-11.md"), null);
+    assert.deepEqual(s.keptCopies("Memory/Log/2026-11.md").map(item => item.text), ["- my entry\n"]);
+    assert.equal(fs.existsSync(path.join(s.bob, "Memory/Log")), false, "the emptied folder goes too");
+    assert.equal(s.read(s.bob, "Agent/notes.md"), "draft\n");
+    assert.equal(run.skippedReason("Agent/"), "new top-level entry; only the maintainers add these");
+    assert.equal(s.remoteText("Memory/Log/2026-11.md"), null);
+    assert.equal(s.remoteText("Agent/notes.md"), null);
+    assert.deepEqual(run.reports.map(report => [report.moved, report.topLevel]), [[["Memory/Log/2026-11.md"], ["Agent/notes.md"]]]);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test("While the device's role is not known, protected changes are only held: neither committed nor restored", async () => {
+  const s = scratch();
+  try {
+    const run = protectedEngine(s, { guard: { hold: true, reason: "waiting for the role" } });
+    s.write(s.bob, INDEX, "# mine\n");
+    await run.engine.cycle("manual");
+    assert.equal(s.read(s.bob, INDEX), "# mine\n");
+    assert.equal(s.remoteText(INDEX), TEAM_INDEX);
+    assert.equal(run.checkouts(INDEX), 0);
+    assert.equal(run.skippedReason(INDEX), "waiting for the role");
+    assert.equal(s.keptCopies(INDEX).length, 0);
+  } finally {
+    s.cleanup();
+  }
+});

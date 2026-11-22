@@ -4,6 +4,7 @@ const { compareVersions } = require("./config-policy");
 
 const wait = ms => new Promise(resolve => window.setTimeout(resolve, ms));
 const has = (object, name) => typeof object?.[name] === "function";
+const APP_CONFIG_RELOAD_WAIT_MS = 800;
 
 async function readJson(adapter, path) {
   try { return (await adapter.exists(path)) ? JSON.parse(await adapter.read(path)) : null; } catch { return undefined; }
@@ -15,16 +16,19 @@ async function buildKey(app, manifest) {
   return `${manifest.version || ""}:${stamp}`;
 }
 
-async function applyCommunityPlugins(app, list, { apiVersion, self, failed = new Map() }) {
+async function applyCommunityPlugins(app, list, { apiVersion, self, failed = new Map(), verified = null }) {
   const result = { enabled: [], disabled: [], skipped: [], failed: [] };
   const plugins = app.plugins;
   if (!Array.isArray(list) || !plugins || !has(plugins, "enablePlugin")) return result;
   if (has(plugins, "isEnabled") && !plugins.isEnabled()) return result;
   const wanted = list.filter(id => typeof id === "string");
   const set = plugins.enabledPlugins instanceof Set ? plugins.enabledPlugins : null;
-  const missing = wanted.filter(id => !plugins.plugins?.[id]);
+  const absent = wanted.filter(id => !plugins.plugins?.[id]);
+  const unverified = verified ? absent.filter(id => !verified.has(id)) : [];
+  const missing = absent.filter(id => !unverified.includes(id));
+  for (const id of unverified) result.skipped.push({ id, reason: "unverified" });
   const extra = set ? [...set].filter(id => !wanted.includes(id) && id !== self) : [];
-  if (!missing.length && !extra.length) return result;
+  if (!missing.length && !extra.length && !unverified.length) return result;
   if (missing.length && has(plugins, "loadManifests")) await plugins.loadManifests();
   for (const id of extra) {
     try { await plugins.disablePlugin(id); result.disabled.push(id); } catch (error) { result.failed.push({ id, error: String(error?.message || error) }); }
@@ -61,7 +65,11 @@ async function applyCorePlugins(app, value) {
 
 async function applyAppConfig(app) {
   const vault = app.vault, applied = [];
-  if (has(vault, "reloadConfig")) { vault.reloadConfig(); await wait(800); applied.push("config"); }
+  if (has(vault, "reloadConfig")) {
+    vault.reloadConfig();
+    if (has(vault.reloadConfig, "run")) await vault.reloadConfig.run(); else await wait(APP_CONFIG_RELOAD_WAIT_MS);
+    applied.push("config");
+  }
   const css = app.customCss;
   if (css && css.enabledSnippets instanceof Set) {
     const wanted = vault.getConfig?.("enabledCssSnippets");
@@ -124,6 +132,7 @@ async function reloadPlugin(app, id, between = null, { rollback = null } = {}) {
 function pluginBusy(app, id) {
   const instance = app.plugins?.plugins?.[id];
   if (!instance) return false;
+  try { if (typeof instance.hasUnsavedWork === "function" && instance.hasUnsavedWork()) return true; } catch { return true; }
   const active = app.workspace?.activeLeaf;
   for (const leaf of allLeaves(app)) {
     const view = leaf.view;
@@ -210,4 +219,4 @@ async function runStartup(app, steps) {
   return done;
 }
 
-module.exports = { readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, reloadPlugin, pluginBusy, runStartup, buildKey, restoreLeaves, restoringLeaves, cancelRestoreLeaves };
+module.exports = { APP_CONFIG_RELOAD_WAIT_MS, readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, reloadPlugin, pluginBusy, runStartup, restoreLeaves, restoringLeaves, cancelRestoreLeaves };

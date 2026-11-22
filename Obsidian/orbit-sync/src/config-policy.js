@@ -387,9 +387,8 @@ function trustedGit(value, app) {
 
 module.exports = {
   appearanceOverrides, normalizeAppearance, applyAppearance,
-  SCHEMA, SHARED_ROOT, SYNC_FILE, SHARED_PLUGINS, LAYOUT_FILE, PROTECTION_FILE, ACCESS_FILE, samePath, DEFAULT_MAINTAINERS, CONFIG_FILES, PLUGIN_BUILD,
-  BLOCKED_SYNC_KEYS, isBlockedKey, trustedGit,
-  gitignoreBlock, splitGitignore, withGitignoreBlock, GITIGNORE_BEGIN, GITIGNORE_END,
+  SYNC_FILE, samePath, DEFAULT_MAINTAINERS, PLUGIN_BUILD, trustedGit,
+  gitignoreBlock, splitGitignore, withGitignoreBlock,
   classify, parseSync, policyOf, project, merge, threeWay, stable, same, formatJson, scrub, filterPaths,
-  compareVersions, resolveStartup, clone,
+  compareVersions, resolveStartup,
 };

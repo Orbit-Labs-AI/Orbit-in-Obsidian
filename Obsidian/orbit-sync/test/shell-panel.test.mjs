@@ -1,0 +1,215 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { doc, obsidian, makeApp, makeEngine, loadPlugin, withEngine } from "./shell-host.mjs";
+
+const turns = async (count = 6) => { for (let index = 0; index < count; index++) { await new Promise(resolve => setTimeout(resolve, 1)); await new Promise(resolve => setImmediate(resolve)); } };
+const panelOf = () => [...doc.querySelectorAll(".modal.orbit-sync-panel")].pop() || null;
+const action = (root, name) => root.querySelector(`[data-action="${name}"]`);
+const deferred = () => { let resolve, reject; const promise = new Promise((done, fail) => { resolve = done; reject = fail; }); return { promise, resolve, reject }; };
+const heldItem = (path, extra = {}) => ({ path, reason: "rules", action: "edit", owners: ["owner"], since: 1, mixed: false, ...extra });
+
+test("The status panel keeps updating after a click on its own buttons, and the focus stays on the clicked control's place", async () => {
+  const plugin = await loadPlugin();
+  const engine = withEngine(plugin);
+  const sync = deferred();
+  engine.sync = reason => { engine.syncs.push(reason); engine.set({ state: "syncing", reason }); return sync.promise; };
+  engine.set({ state: "synced", at: Date.UTC(2026, 10, 22, 8, 0) });
+  plugin.openPanel();
+  const panel = panelOf();
+  const now = action(panel, "sync-now");
+  now.focus();
+  now.click();
+  await turns(2);
+  assert.match(panel.querySelector(".orbit-sync-panel-title").textContent, /Syncing/);
+  const replaced = action(panel, "sync-now");
+  assert.equal(replaced.disabled, true, "Sync now is disabled during the cycle it started");
+  assert.equal(doc.activeElement, replaced, "the focus moves to the new Sync now button");
+  engine.set({ state: "synced", at: Date.UTC(2026, 10, 22, 8, 5) });
+  sync.resolve({});
+  await turns(2);
+  assert.match(panel.querySelector(".orbit-sync-panel-title").textContent, /Synced/);
+  assert.equal(action(panel, "sync-now").disabled, false);
+  plugin.unloadAll();
+  panel.remove();
+});
+
+test("The status panel redraws only the parts whose content changed", async () => {
+  const plugin = await loadPlugin();
+  const engine = withEngine(plugin);
+  plugin.store.records = new Map([["c1", { id: "c1", path: "a.md", kind: "text" }]]);
+  plugin.store.list = () => [...plugin.store.records.values()];
+  let cards = 0;
+  plugin.renderConflictInto = container => { cards++; const card = doc.createElement("div"); container.appendChild(card); return card; };
+  engine.set({ state: "synced", at: 1 });
+  plugin.openPanel();
+  const panel = panelOf();
+  const head = panel.querySelector("[data-part=head]");
+  assert.equal(cards, 1);
+  engine.set({ state: "offline", message: "Offline", ahead: 2 });
+  engine.set({ state: "synced", at: 120000, ahead: 0 });
+  assert.equal(cards, 1, "a status change does not draw the conflict cards again");
+  assert.notEqual(panel.querySelector("[data-part=head]"), head, "the headline is drawn anew");
+  plugin.store.records.set("c2", { id: "c2", path: "b.md", kind: "text" });
+  plugin.render();
+  plugin.app.workspace.trigger("orbit-sync:changed", plugin.statusInfo());
+  assert.equal(cards, 3, "a new conflict draws the conflict part again");
+  plugin.unloadAll();
+  panel.remove();
+});
+
+test("A panel action keeps its button pressed until the action ends, and its failure shows in the panel", async () => {
+  const plugin = await loadPlugin();
+  const engine = withEngine(plugin);
+  const pause = deferred();
+  plugin.pause = () => pause.promise;
+  engine.set({ state: "synced", at: 1 });
+  plugin.openPanel();
+  const panel = panelOf(), control = action(panel, "pause");
+  control.click();
+  assert.equal(control.getAttribute("aria-disabled"), "true");
+  pause.reject(new Error("Sync failed"));
+  await turns(2);
+  assert.equal(control.getAttribute("aria-disabled"), null);
+  assert.match(panel.querySelector(".orbit-sync-error").textContent, /Sync failed/);
+  plugin.unloadAll();
+  panel.remove();
+});
+
+test("The discard dialog keeps its confirm button pressed while discarding, shows a failure without closing and closes once the change is discarded", async () => {
+  const plugin = await loadPlugin();
+  const engine = withEngine(plugin, makeEngine({ heldEntry: path => heldItem(path) }));
+  const first = deferred();
+  let attempts = 0;
+  plugin.discardHeld = () => (++attempts === 1 ? first.promise : Promise.resolve({ ok: true }));
+  engine.set({ state: "synced", at: 1, heldAccess: [heldItem("Notes/a.md")], heldTotal: 1 });
+  plugin.openPanel();
+  action(panelOf(), "discard").click();
+  const dialog = doc.querySelector(".modal.orbit-sync-discard");
+  const confirm = action(dialog, "confirm-discard");
+  confirm.click();
+  assert.equal(confirm.getAttribute("aria-disabled"), "true");
+  first.reject(new Error("Sync is paused; resume it, then discard the change."));
+  await turns(2);
+  assert.equal(dialog.isConnected, true);
+  assert.match(dialog.querySelector(".orbit-sync-error").textContent, /paused/);
+  assert.equal(confirm.getAttribute("aria-disabled"), null);
+  confirm.click();
+  await turns(2);
+  assert.equal(dialog.isConnected, false);
+  plugin.unloadAll();
+  panelOf()?.remove();
+});
+
+test("The clean-up dialog shows a skeleton while it lists, then the list, and a failure with Retry", async () => {
+  const plugin = await loadPlugin();
+  withEngine(plugin);
+  const listing = deferred();
+  let calls = 0;
+  plugin.cleanup = () => (++calls === 1 ? listing.promise : Promise.resolve({ dryRun: true, count: 1, bytes: 2048, items: [{ path: ".git/orbit-sync/kept/x", bytes: 2048 }] }));
+  const commands = plugin.commands.find(command => command.id === "clean-up");
+  commands.callback();
+  const dialog = panelOf();
+  assert.ok(dialog.querySelector(".orbit-ui-skeleton, [class*=skeleton]"), "a skeleton holds the place of the list");
+  listing.reject(new Error("EACCES"));
+  await turns(3);
+  const retry = action(dialog, "retry");
+  assert.ok(retry, "the failure offers Retry");
+  retry.click();
+  await turns(3);
+  assert.match(dialog.textContent, /1 items, 2 KB/);
+  assert.ok(action(dialog, "clean-up"));
+  dialog.remove();
+  plugin.unloadAll();
+});
+
+test("Closing the settings tab saves a pending Git program instead of dropping it, and its status line follows the sync state while it is open", async () => {
+  const plugin = await loadPlugin();
+  const engine = withEngine(plugin);
+  const saved = [];
+  plugin.updateLocal = async patch => { saved.push(patch); Object.assign(plugin.local, patch); };
+  const tab = plugin.tabs[0];
+  doc.body.appendChild(tab.containerEl);
+  obsidian.Setting.all.length = 0;
+  tab.display();
+  const status = obsidian.Setting.all.find(setting => setting.name === "Status");
+  const gitSetting = obsidian.Setting.all.find(setting => setting.name === "Git program");
+  engine.set({ state: "offline", message: "Offline" });
+  assert.match(status.descEl.textContent, /Offline/);
+  gitSetting.components[0].change(" /opt/git/bin/git ");
+  tab.hide();
+  await turns(2);
+  assert.deepEqual(saved, [{ gitBinary: "/opt/git/bin/git" }]);
+  const before = status.descEl.textContent;
+  engine.set({ state: "synced", at: 5 });
+  assert.equal(status.descEl.textContent, before, "a closed tab no longer follows the status");
+  tab.containerEl.remove();
+  plugin.unloadAll();
+});
+
+test("Only a maintainer switches the remote-head probe, and only while the team manages Orbit Sync's settings", async () => {
+  const plugin = await loadPlugin();
+  const probeToggle = settings => {
+    plugin.configSync = { teamSettings: () => settings };
+    obsidian.Setting.all.length = 0;
+    plugin.tabs[0].display();
+    return obsidian.Setting.all.find(setting => setting.name === "Ask GitHub before each check").components[0];
+  };
+  assert.equal(probeToggle({ managed: true, editable: false }).disabled, true, "a member's device");
+  assert.equal(probeToggle({ managed: false, editable: true }).disabled, true, "settings the team does not manage");
+  assert.equal(probeToggle({ managed: true, editable: true }).disabled, false, "a maintainer's device");
+  plugin.configSync = null;
+  plugin.unloadAll();
+});
+
+test("sync.access takes several paths for every action that names held changes", async () => {
+  const plugin = await loadPlugin();
+  const held = new Map([["a.md", heldItem("a.md", { action: "delete" })], ["b.md", heldItem("b.md", { action: "delete" })], ["c.md", heldItem("c.md")]]);
+  const discarded = [], merged = [], asked = [];
+  withEngine(plugin, makeEngine({ heldEntry: path => held.get(path) || null, discardHeld: async target => { discarded.push(target); return { ok: true }; }, mergeDeferred: async path => { merged.push(path); return { merged: path }; } }));
+  plugin.askToEdit = async path => { asked.push(path); return { path, owner: "owner" }; };
+  assert.deepEqual((await plugin.request({ operation: "sync.access", action: "restore", paths: ["a.md", "b.md"] })).result, { ok: true });
+  assert.deepEqual(discarded, [["a.md", "b.md"]]);
+  assert.deepEqual((await plugin.request({ operation: "sync.access", action: "keep", paths: ["a.md", "c.md"] })).kept, ["a.md", "c.md"]);
+  assert.equal((await plugin.request({ operation: "sync.access", action: "ask", paths: ["c.md", "a.md"] })).asked.length, 2);
+  assert.deepEqual(asked, ["c.md", "a.md"]);
+  assert.deepEqual((await plugin.request({ operation: "sync.access", action: "merge", paths: ["x.md", "y.md"] })).result, [{ merged: "x.md" }, { merged: "y.md" }]);
+  assert.deepEqual((await plugin.request({ operation: "sync.access", action: "keep", path: "c.md" })).kept, "c.md");
+  await assert.rejects(plugin.request({ operation: "sync.access", action: "restore", paths: ["a.md", "c.md"] }), /restore brings back a held deletion/);
+  await assert.rejects(plugin.request({ operation: "sync.access", action: "keep", paths: ["a.md", "z.md"] }), /every path must name a held change/);
+  await assert.rejects(plugin.request({ operation: "sync.access", action: "keep", paths: [] }), /needs the path/);
+  assert.deepEqual(discarded, [["a.md", "b.md"]], "a refused request discards nothing");
+  plugin.unloadAll();
+});
+
+test("Discarding, restoring, merging and the held deletions refuse while Orbit Sync is off or Obsidian Git syncs the device", async () => {
+  for (const local of [{ enabled: false }, { letObsidianGit: true }]) {
+    const plugin = await loadPlugin();
+    const calls = [];
+    withEngine(plugin, makeEngine({ heldEntry: path => heldItem(path), discardHeld: async () => calls.push("discard"), mergeDeferred: async () => calls.push("merge"), confirmDeletions: async () => calls.push("confirm"), restoreDeletions: async () => calls.push("restore") }));
+    Object.assign(plugin.local, local);
+    await assert.rejects(plugin.request({ operation: "sync.access", action: "discard", path: "a.md" }), /Git sync is off on this device/);
+    await assert.rejects(plugin.request({ operation: "sync.access", action: "merge", path: "a.md" }), /Git sync is off on this device/);
+    await assert.rejects(plugin.request({ operation: "sync.deletions", action: "confirm" }), /Git sync is off on this device/);
+    await assert.rejects(plugin.deletions("restore"), /Git sync is off on this device/);
+    assert.deepEqual(calls, []);
+    plugin.unloadAll();
+  }
+});
+
+test("Before the engine starts, the status says sync is starting on a device that syncs and off on one that does not", async () => {
+  const plugin = await loadPlugin({ app: makeApp() });
+  assert.equal(plugin.statusLabel.textContent, "Sync starting");
+  plugin.openPanel();
+  const panel = panelOf();
+  assert.match(panel.querySelector(".orbit-sync-panel-title").textContent, /Sync starting/);
+  plugin.local.enabled = false;
+  plugin.render();
+  assert.equal(plugin.statusLabel.textContent, "Sync off");
+  plugin.engine = null;
+  plugin.local.enabled = true;
+  plugin.render();
+  assert.equal(plugin.statusLabel.textContent, "Sync off", "a device without a desktop engine shows sync as off");
+  assert.equal(action(panel, "sync-now").disabled, true);
+  plugin.unloadAll();
+  panel.remove();
+});

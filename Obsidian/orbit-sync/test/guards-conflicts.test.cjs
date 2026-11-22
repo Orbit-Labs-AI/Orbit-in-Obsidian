@@ -1,0 +1,198 @@
+"use strict";
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const Module = require("node:module");
+
+const HOST = new Proxy({ Platform: {}, setIcon() {}, Modal: class Modal { constructor(app) { this.app = app; } } }, { get: (target, key) => (key in target ? target[key] : class {}) });
+const load = Module._load;
+Module._load = function hosted(request, parent, isMain) { return request === "obsidian" ? HOST : load.call(this, request, parent, isMain); };
+const { ConflictStore } = require("../src/conflicts");
+const { t } = require("../../orbit-core/runtime/i18n");
+
+const FOLDER = "Collaboration/conflicts", LEGACY = "Agent/collaboration/conflicts";
+const ID1 = "11111111-1111-4111-8111-111111111111", ID2 = "22222222-2222-4222-8222-222222222222";
+const record = (id, fields = {}) => ({ schema: 1, id, path: "notes/plan.md", kind: "text", at: Date.parse("2026-11-20T10:00:00Z"), line: 2, from: 0, to: 0,
+  quote: "", prefix: "", suffix: "", base: "", ours: "", theirs: "", oursLogin: "bob", theirsLogin: "maint", copyPath: "", ...fields });
+
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+function vaultOf(files, { folders = [FOLDER], list } = {}) {
+  const deleted = [], processed = [];
+  const fileOf = name => (files.has(name) ? { path: name, extension: name.split(".").pop() } : null);
+  const adapter = {
+    exists: async name => files.has(name) || [...files.keys()].some(key => key.startsWith(`${name}/`)),
+    list: list || (async dir => ({ files: [...files.keys()].filter(key => key.startsWith(`${dir}/`) && !key.slice(dir.length + 1).includes("/")), folders: [] })),
+    read: async name => { if (!files.has(name)) throw Object.assign(new Error("missing"), { code: "ENOENT" }); return files.get(name); },
+    remove: async name => { files.delete(name); deleted.push(name); },
+  };
+  const vault = {
+    adapter,
+    getAbstractFileByPath: fileOf,
+    delete: async file => { files.delete(file.path); deleted.push(file.path); },
+    process: async (file, change) => { const next = change(files.get(file.path)); files.set(file.path, next); processed.push(file.path); return next; },
+    readBinary: async file => Buffer.from(files.get(file.path)),
+    modifyBinary: async (file, data) => { files.set(file.path, Buffer.from(data).toString("latin1")); },
+    createBinary: async (name, data) => { files.set(name, Buffer.from(data).toString("latin1")); },
+  };
+  const app = { vault, workspace: { getLeavesOfType: () => [] } };
+  const plugin = { app, conflictFolder: () => FOLDER, conflictFolders: () => folders };
+  return { store: new ConflictStore(plugin), app, deleted, processed };
+}
+const recordFile = (id, folder = FOLDER) => `${folder}/${id}.json`;
+const json = value => JSON.stringify(value);
+
+test("A load that started before a newer load never replaces the newer load's list", async () => {
+  const files = new Map([[recordFile(ID1), json(record(ID1))]]);
+  const gate = deferred();
+  let calls = 0;
+  const listing = async dir => {
+    calls += 1;
+    const names = [...files.keys()].filter(key => key.startsWith(`${dir}/`));
+    if (calls === 1) await gate.promise;
+    return { files: names, folders: [] };
+  };
+  const { store } = vaultOf(files, { list: listing });
+  const first = store.load();
+  await new Promise(done => setImmediate(done));
+  files.set(recordFile(ID2), json(record(ID2)));
+  const second = store.load();
+  await new Promise(done => setImmediate(done));
+  gate.resolve();
+  await Promise.all([first, second]);
+  assert.deepEqual(store.list().map(item => item.id).sort(), [ID1, ID2]);
+});
+
+test("Loads that pile up while one runs share one more read of the folder", async () => {
+  const files = new Map([[recordFile(ID1), json(record(ID1))]]);
+  const gate = deferred();
+  let lists = 0;
+  const listing = async dir => { lists += 1; if (lists === 1) await gate.promise; return { files: [...files.keys()].filter(key => key.startsWith(`${dir}/`)), folders: [] }; };
+  const { store } = vaultOf(files, { list: listing });
+  const running = store.load();
+  await new Promise(done => setImmediate(done));
+  const waiting = [store.load(), store.load(), store.load()];
+  gate.resolve();
+  await Promise.all([running, ...waiting]);
+  assert.equal(lists, 2);
+  assert.deepEqual(store.list().map(item => item.id), [ID1]);
+});
+
+test("A record resolved while a load reads the folder does not come back", async () => {
+  const files = new Map([[recordFile(ID1), json(record(ID1, { quote: "kept", ours: "kept", theirs: "other" }))], ["notes/plan.md", "a\n\nkept\n"]]);
+  const { store } = vaultOf(files);
+  await store.load();
+  const gate = deferred();
+  const read = store.app.vault.adapter.read;
+  store.app.vault.adapter.read = async name => { const text = await read(name); await gate.promise; return text; };
+  const loading = store.load();
+  await new Promise(done => setImmediate(done));
+  store.app.vault.adapter.read = read;
+  await store.resolve(ID1, "keep");
+  gate.resolve();
+  await loading;
+  assert.equal(store.get(ID1), null);
+  assert.deepEqual(store.list(), []);
+});
+
+test("A load reads the active layout's folder first and the other layout's while legacy records remain; a record not yet readable is skipped", async () => {
+  const files = new Map([
+    [recordFile(ID1), json(record(ID1, { quote: "new" }))],
+    [recordFile(ID1, LEGACY), json(record(ID1, { quote: "old" }))],
+    [recordFile(ID2, LEGACY), json(record(ID2))],
+    [`${FOLDER}/33333333-3333-4333-8333-333333333333.json`, "{\"schema\": 1, \"id\""],
+  ]);
+  const { store } = vaultOf(files, { folders: [LEGACY, FOLDER] });
+  await store.load();
+  assert.deepEqual(store.list().map(item => [item.id, item.quote]).sort(), [[ID1, "new"], [ID2, ""]]);
+});
+
+test("Theirs replaces the kept passage, found by its exact context, and the note keeps its byte-order mark and line endings", async () => {
+  const note = "\uFEFF# Plan\r\n\r\nThe meeting is on Tuesday.\r\n\r\nEnd.\r\n";
+  const files = new Map([["notes/plan.md", note], [recordFile(ID1), json(record(ID1, { from: 8, to: 35, quote: "The meeting is on Tuesday.\n", prefix: "# Plan\n\n", suffix: "\nEnd.\n", ours: "The meeting is on Tuesday.\n", theirs: "The meeting is on Friday.\n" }))]]);
+  const { store, deleted } = vaultOf(files);
+  await store.load();
+  await store.resolve(ID1, "theirs");
+  assert.equal(files.get("notes/plan.md"), "\uFEFF# Plan\r\n\r\nThe meeting is on Friday.\r\n\r\nEnd.\r\n");
+  assert.deepEqual(deleted, [recordFile(ID1)]);
+  assert.equal(store.get(ID1), null);
+});
+
+test("Both keeps the kept passage and adds theirs below it as its own paragraph", async () => {
+  const files = new Map([["notes/plan.md", "# Plan\n\nMine.\n\nEnd.\n"], [recordFile(ID1), json(record(ID1, { from: 8, to: 14, quote: "Mine.\n", prefix: "# Plan\n\n", suffix: "\nEnd.\n", ours: "Mine.\n", theirs: "Theirs.\n" }))]]);
+  const { store } = vaultOf(files);
+  await store.load();
+  await store.resolve(ID1, "both");
+  assert.equal(files.get("notes/plan.md"), "# Plan\n\nMine.\n\nTheirs.\n\nEnd.\n");
+});
+
+test("A passage that changed since the conflict is not guessed: the resolution stops and the record stays", async () => {
+  const files = new Map([["notes/plan.md", "# Plan\n\nRewritten.\n"], [recordFile(ID1), json(record(ID1, { from: 8, to: 14, quote: "Mine.\n", prefix: "# Plan\n\n", suffix: "", ours: "Mine.\n", theirs: "Theirs.\n" }))]]);
+  const { store } = vaultOf(files);
+  await store.load();
+  await assert.rejects(store.resolve(ID1, "theirs"), { message: t("The passage changed since the conflict. Open the note and edit it by hand.") });
+  assert.equal(files.get("notes/plan.md"), "# Plan\n\nRewritten.\n");
+  assert.ok(store.get(ID1));
+  assert.ok(files.has(recordFile(ID1)));
+});
+
+test("A resolution writes through the open editor when the note is open, at the passage's place in the editor's text", async () => {
+  const files = new Map([["notes/plan.md", "# Plan\n\nMine.\n"], [recordFile(ID1), json(record(ID1, { from: 8, to: 14, quote: "Mine.\n", prefix: "# Plan\n\n", suffix: "", ours: "Mine.\n", theirs: "Theirs.\n" }))]]);
+  const { store, app, processed } = vaultOf(files);
+  let text = "\uFEFF# Plan\n\nMine.\n", saved = 0;
+  const editor = { getValue: () => text, offsetToPos: offset => offset, replaceRange: (insert, from, to) => { text = text.slice(0, from) + insert + text.slice(to); } };
+  app.workspace.getLeavesOfType = () => [{ view: { file: { path: "notes/plan.md" }, editor, save: async () => { saved += 1; } } }];
+  await store.load();
+  await store.resolve(ID1, "theirs");
+  assert.equal(text, "\uFEFF# Plan\n\nTheirs.\n");
+  assert.equal(saved, 1);
+  assert.deepEqual(processed, []);
+});
+
+test("A JSON record takes theirs at its pointer and keeps the file's layout; only theirs is offered", async () => {
+  const settings = '{\n\t"theme": "dark",\n\t"size": 14\n}\n';
+  const files = new Map([["s/app.json", settings], [recordFile(ID1), json(record(ID1, { path: "s/app.json", kind: "json", pointer: ["size"], ours: "14", theirs: "16" }))]]);
+  const { store } = vaultOf(files);
+  await store.load();
+  await assert.rejects(store.resolve(ID1, "both"), { message: t("Only one version of a setting can stay.") });
+  await store.resolve(ID1, "theirs");
+  assert.equal(files.get("s/app.json"), '{\n\t"theme": "dark",\n\t"size": 16\n}\n');
+});
+
+test("A deleted record deletes the file only for theirs; a binary record's copy replaces the file for theirs and goes for keep", async () => {
+  const files = new Map([["notes/gone.md", "text\n"], [recordFile(ID1), json(record(ID1, { path: "notes/gone.md", kind: "deleted" }))],
+    ["img.png", "ours"], ["img (conflict maint 2026-11-20 1000).png", "theirs"], [recordFile(ID2), json(record(ID2, { path: "img.png", kind: "binary", copyPath: "img (conflict maint 2026-11-20 1000).png" }))]]);
+  const { store } = vaultOf(files);
+  await store.load();
+  await assert.rejects(store.resolve(ID1, "both"), { message: t("Only one version of this file can stay.") });
+  await store.resolve(ID1, "theirs");
+  assert.equal(files.has("notes/gone.md"), false);
+  await store.resolve(ID2, "theirs");
+  assert.equal(files.get("img.png"), "theirs");
+  assert.equal(files.has("img (conflict maint 2026-11-20 1000).png"), false);
+  assert.deepEqual(store.list(), []);
+});
+
+test("A moved or special record offers keep only", async () => {
+  const files = new Map([[recordFile(ID1), json(record(ID1, { kind: "moved", copyPath: "notes/plan (conflict maint 2026-11-20 1000).md" }))], [recordFile(ID2), json(record(ID2, { kind: "special" }))]]);
+  const { store } = vaultOf(files);
+  await store.load();
+  for (const id of [ID1, ID2]) await assert.rejects(store.resolve(id, "theirs"), { message: t("Only one version of this file can stay.") });
+  await store.resolve(ID1, "keep");
+  assert.equal(store.get(ID1), null);
+});
+
+test("Keep removes a passage's long copy, and a second resolve of the same record is told it was resolved", async () => {
+  const files = new Map([["notes/plan.md", "Mine.\n"], ["notes/plan (conflict maint 2026-11-20 1000).md", "long\n"], [recordFile(ID1), json(record(ID1, { quote: "Mine.\n", copyPath: "notes/plan (conflict maint 2026-11-20 1000).md" }))]]);
+  const { store } = vaultOf(files);
+  await store.load();
+  const [first, second] = await Promise.allSettled([store.resolve(ID1, "keep"), store.resolve(ID1, "keep")]);
+  assert.equal(first.status, "fulfilled");
+  assert.equal(second.reason?.message, t("This conflict was already resolved."));
+  assert.equal(files.has("notes/plan (conflict maint 2026-11-20 1000).md"), false);
+  assert.equal(files.get("notes/plan.md"), "Mine.\n");
+});

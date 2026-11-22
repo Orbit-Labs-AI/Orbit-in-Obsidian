@@ -1,0 +1,257 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { scratch, countingGit, trust, notices, installWindow, configSyncFor, pluginManager, syncFile, sha256 } from "./config-fixtures.mjs";
+
+const SYNC = "Tools/obsidian/sync.json";
+const chainOptions = { syncPaths: [SYNC, "tools/obsidian/sync.json"], configDir: ".obsidian", signersPaths: ["Tools/obsidian/allowed_signers"], manifestPaths: ["Tools/obsidian/collaboration-plugins.json", "Tools/obsidian/team-plugins.json"] };
+
+async function authority(s, dir, extra = {}) {
+  const { git } = countingGit(dir, s.env);
+  return trust.maintainerAuthority(git, { ...chainOptions, context: { signatures: new Map() }, ...extra });
+}
+
+test("a hand-over keeps every file the former maintainer wrote trusted, and judges later commits by the new list", async () => {
+  const s = scratch();
+  try {
+    const app = s.commit(s.maint, "maint sets up the team", { [SYNC]: syncFile(["maint"]), ".obsidian/app.json": "{\"a\":1}" });
+    const handover = s.commit(s.maint, "hand over", { [SYNC]: syncFile(["newmaint"]) });
+    const late = s.commit(s.maint, "the former maintainer edits after the hand-over", { ".obsidian/app.json": "{\"a\":2}" });
+    const chain = await authority(s, s.maint);
+    assert.deepEqual(chain.maintainers, ["newmaint"]);
+    assert.deepEqual(chain.versions.map(version => version.maintainers), [["maint"], ["newmaint"]]);
+    assert.equal(chain.allows({ sha: app, login: "maint" }), true, "made while maint maintained the team");
+    assert.equal(chain.allows({ sha: handover, login: "maint" }), true, "the hand-over itself is maint's");
+    assert.equal(chain.allows({ sha: late, login: "maint" }), false, "after the hand-over maint is a member");
+    const { git } = countingGit(s.maint, s.env);
+    const who = await trust.authorship(git, ".obsidian/app.json", chain, [], null, chainOptions);
+    assert.equal(who.trusted, false);
+    assert.equal(who.sha, app, "the last trusted version is the one maint wrote while maintaining");
+  } finally { s.cleanup(); }
+});
+
+test("a member's commit of sync.json never becomes the list, whatever it names", async () => {
+  const s = scratch();
+  try {
+    s.commit(s.maint, "team", { [SYNC]: syncFile(["maint"]) });
+    s.commit(s.maint, "mallory names herself", { [SYNC]: syncFile(["mallory"]) }, "mallory");
+    const chain = await authority(s, s.maint);
+    assert.deepEqual(chain.maintainers, ["maint"]);
+    assert.equal(chain.headTrusted, false, "HEAD holds mallory's version, which is not the team's");
+    assert.equal(chain.versions.length, 1);
+  } finally { s.cleanup(); }
+});
+
+test("a merge that brings back a superseded sync.json is a change the merge's author must be allowed to make", async () => {
+  const s = scratch();
+  try {
+    const v1 = s.commit(s.maint, "team", { [SYNC]: syncFile(["maint", "carol"]) });
+    s.commit(s.maint, "carol leaves", { [SYNC]: syncFile(["maint"]) });
+    s.git(s.maint, "checkout", "-q", "-b", "old", v1);
+    s.commit(s.maint, "carol works on an old branch", { "notes/x.md": "x\n" }, "carol");
+    s.git(s.maint, "-c", "user.name=carol", "-c", "user.email=carol@users.noreply.github.com", "merge", "-q", "-s", "ours", "--no-edit", "collab", "-m", "carol merges back her list");
+    const chain = await authority(s, s.maint);
+    assert.deepEqual(chain.maintainers, ["maint"], "the rollback does not restore carol");
+    assert.equal(chain.headTrusted, false);
+    s.git(s.maint, "reset", "-q", "--hard", "HEAD^");
+    s.git(s.maint, "merge", "-q", "-s", "ours", "--no-edit", "collab", "-m", "maint restores the old list on purpose");
+    const restored = await authority(s, s.maint);
+    assert.deepEqual(restored.maintainers, ["maint", "carol"], "a maintainer may bring an old list back");
+  } finally { s.cleanup(); }
+});
+
+test("configuration committed before the team had a sync.json is judged by the first sync.json's list", async () => {
+  const s = scratch();
+  try {
+    const before = s.commit(s.maint, "early settings", { ".obsidian/core-plugins.json": "{\"graph\":true}" });
+    const early = s.commit(s.maint, "a member's early settings", { ".obsidian/app.json": "{}" }, "bob");
+    s.commit(s.maint, "the team starts", { [SYNC]: syncFile(["maint"]) });
+    const chain = await authority(s, s.maint);
+    assert.equal(chain.allows({ sha: before, login: "maint" }), true);
+    assert.equal(chain.allows({ sha: early, login: "bob" }), false);
+  } finally { s.cleanup(); }
+});
+
+test("two unrelated first versions of sync.json give no maintainers unless this device knew one of their authors", async () => {
+  const s = scratch();
+  try {
+    s.commit(s.maint, "team", { [SYNC]: syncFile(["maint"]) });
+    s.git(s.maint, "checkout", "-q", "--orphan", "other");
+    s.git(s.maint, "rm", "-q", "-r", "--cached", ".");
+    s.commit(s.maint, "a second team", { [SYNC]: syncFile(["mallory"]) }, "mallory");
+    s.git(s.maint, "checkout", "-q", "collab");
+    s.git(s.maint, "merge", "-q", "--allow-unrelated-histories", "-s", "ours", "--no-edit", "other");
+    const blind = await authority(s, s.maint);
+    assert.equal(blind.ambiguous, true);
+    assert.deepEqual(blind.maintainers, []);
+    const anchored = await authority(s, s.maint, { anchor: ["maint"] });
+    assert.deepEqual(anchored.maintainers, ["maint"]);
+  } finally { s.cleanup(); }
+});
+
+test("B-sync-b-01: a maintainer hand-over leaves app.json and community-plugins.json on every device and disables nothing", async () => {
+  const s = scratch();
+  const restore = installWindow();
+  try {
+    const main = "console.log('demo');\n";
+    s.commit(s.maint, "team", {
+      [SYNC]: syncFile(["maint"]),
+      ".obsidian/app.json": "{\"vimMode\":false}",
+      ".obsidian/community-plugins.json": "[\"demo\"]",
+      ".obsidian/plugins/demo/main.js": main,
+      ".obsidian/plugins/demo/manifest.json": "{\"id\":\"demo\",\"version\":\"1.0.0\"}",
+      "Tools/obsidian/collaboration-plugins.json": JSON.stringify({ plugins: { demo: { assets: { "main.js": sha256(main) } } } }),
+    });
+    s.commit(s.maint, "hand over", { [SYNC]: syncFile(["newmaint"]) });
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    const bob = s.clone("bob");
+    const { git } = countingGit(bob, s.env);
+    const plugins = pluginManager(["demo", "orbit-sync"]);
+    const { config, adapter } = configSyncFor(bob, { git, login: "bob", plugins });
+    await config.readSync();
+    config.resolveRole();
+    await config.applyAll({ startup: false });
+    assert.deepEqual(adapter.removed, [], "nothing is deleted");
+    assert.equal(s.read(bob, ".obsidian/app.json"), "{\"vimMode\":false}");
+    assert.equal(s.read(bob, ".obsidian/community-plugins.json"), "[\"demo\"]");
+    assert.deepEqual(plugins.disabled, [], "no plugin is turned off");
+    assert.deepEqual(config.trustedMaintainers(), ["newmaint"]);
+    assert.equal(config.role, "member");
+  } finally { restore(); s.cleanup(); }
+});
+
+test("B-sync-b-02: deleting a plugin manifest file disables no plugin and reports nothing as broken", async () => {
+  const s = scratch();
+  const restore = installWindow();
+  try {
+    const demo = "console.log('demo');\n", other = "console.log('other');\n";
+    s.commit(s.maint, "team", {
+      [SYNC]: syncFile(["maint"]),
+      ".obsidian/community-plugins.json": "[\"demo\",\"other\"]",
+      ".obsidian/plugins/demo/main.js": demo,
+      ".obsidian/plugins/other/main.js": other,
+      "Tools/obsidian/team-plugins.json": JSON.stringify({ plugins: { demo: { assets: { "main.js": sha256(demo) } } } }),
+      "Tools/obsidian/collaboration-plugins.json": JSON.stringify({ plugins: { other: { assets: { "main.js": sha256(other) } } } }),
+    });
+    s.commit(s.maint, "team-plugins.json moves away", { "Tools/obsidian/team-plugins.json": null });
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    const bob = s.clone("bob");
+    const { git } = countingGit(bob, s.env);
+    const plugins = pluginManager(["demo", "other", "orbit-sync"]);
+    const { config } = configSyncFor(bob, { git, login: "bob", plugins });
+    await config.readSync();
+    config.resolveRole();
+    await config.applyCommunity();
+    assert.deepEqual(plugins.disabled, []);
+    assert.deepEqual([...plugins.enabledPlugins].sort(), ["demo", "orbit-sync", "other"]);
+    assert.equal([...config.problems.keys()].some(key => key.startsWith("plugins-")), false, [...config.problems.values()].join("; "));
+  } finally { restore(); s.cleanup(); }
+});
+
+test("B-sync-b-02: a manifest that no maintainer ever wrote is ignored and reported, and disables no plugin", async () => {
+  const s = scratch();
+  const restore = installWindow();
+  try {
+    const demo = "console.log('demo');\n";
+    s.commit(s.maint, "team", { [SYNC]: syncFile(["maint"]), ".obsidian/community-plugins.json": "[\"demo\"]", ".obsidian/plugins/demo/main.js": demo });
+    s.commit(s.maint, "a member writes a manifest", { "Tools/obsidian/team-plugins.json": JSON.stringify({ plugins: { demo: { assets: { "main.js": "0".repeat(64) } } } }) }, "bob");
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    const carol = s.clone("carol");
+    const { git } = countingGit(carol, s.env);
+    const plugins = pluginManager(["demo", "orbit-sync"]);
+    const { config } = configSyncFor(carol, { git, login: "carol", plugins });
+    await config.readSync();
+    config.resolveRole();
+    await config.applyCommunity();
+    assert.deepEqual(plugins.disabled, []);
+    assert.ok(config.problems.has("manifest-Tools/obsidian/team-plugins.json"));
+  } finally { restore(); s.cleanup(); }
+});
+
+test("a team plugin whose build cannot be verified keeps running and is not turned on where it is off", async () => {
+  const s = scratch();
+  const restore = installWindow();
+  try {
+    s.commit(s.maint, "team", { [SYNC]: syncFile(["maint"]), ".obsidian/community-plugins.json": "[\"demo\",\"fresh\"]", ".obsidian/plugins/demo/main.js": "1\n", ".obsidian/plugins/fresh/main.js": "2\n" });
+    s.commit(s.maint, "a member replaces both builds", { ".obsidian/plugins/demo/main.js": "evil\n", ".obsidian/plugins/fresh/main.js": "evil\n" }, "bob");
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    const carol = s.clone("carol");
+    const { git } = countingGit(carol, s.env);
+    const plugins = pluginManager(["demo", "orbit-sync"]);
+    const { config } = configSyncFor(carol, { git, login: "carol", plugins });
+    await config.readSync();
+    config.resolveRole();
+    config.verifyPluginBuild = async () => ({ ok: false, reason: "unreadable", unverifiable: true });
+    await config.applyCommunity();
+    assert.deepEqual(plugins.disabled, [], "the running plugin keeps running");
+    assert.deepEqual(plugins.enabled, [], "the plugin that is off stays off");
+    assert.ok([...plugins.enabledPlugins].includes("fresh"), "the team's list stays Obsidian's list, so a save rewrites nothing");
+    assert.match(config.problems.get("plugins-unverified"), /fresh/);
+  } finally { restore(); s.cleanup(); }
+});
+
+test("a pulled configuration file that no maintainer ever wrote stays on disk, held and reported, never deleted", async () => {
+  const s = scratch();
+  const restore = installWindow();
+  try {
+    s.commit(s.maint, "team", { [SYNC]: syncFile(["maint"]) });
+    s.commit(s.maint, "bob shares his app settings", { ".obsidian/app.json": "{\"bob\":true}" }, "bob");
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    const carol = s.clone("carol");
+    const { git } = countingGit(carol, s.env);
+    const { config, adapter } = configSyncFor(carol, { git, login: "carol" });
+    notices.length = 0;
+    const rolled = await config.verifyPulledObsidian([".obsidian/app.json"], "");
+    assert.deepEqual(rolled, [".obsidian/app.json"], "held from this device's commits");
+    assert.deepEqual(adapter.removed, []);
+    assert.equal(s.read(carol, ".obsidian/app.json"), "{\"bob\":true}");
+    assert.ok(config.rolledBack.has(".obsidian/app.json"));
+    assert.match(config.problems.get("untrusted-.obsidian/app.json"), /bob/);
+  } finally { restore(); s.cleanup(); }
+});
+
+test("B-sync-b-03: a hook that runs before the device state is read never makes an unverified sync.json the trusted list", async () => {
+  const s = scratch();
+  const restore = installWindow();
+  try {
+    s.commit(s.maint, "team", { [SYNC]: syncFile(["maint"]) });
+    s.commit(s.maint, "mallory names herself", { [SYNC]: syncFile(["mallory"]) }, "mallory");
+    s.git(s.maint, "push", "-q", "origin", "collab");
+    for (const known of [["maint"], null]) {
+      const bob = s.clone(known ? "bob" : "dave");
+      if (known) s.write(bob, ".obsidian/plugins/orbit-sync/config-state.json", JSON.stringify({ schema: 1, base: {}, reported: {}, maintainers: known, appearance: null }));
+      const { git } = countingGit(bob, s.env);
+      const { config } = configSyncFor(bob, { git, login: known ? "bob" : "dave" });
+      config.running = false;
+      await config.filterCommit([".obsidian/app.json"]);
+      await config.readSync();
+      assert.deepEqual(config.trustedMaintainers(), ["maint"], known ? "a device that knew the list" : "a fresh device follows the chain from the first sync.json");
+      assert.deepEqual(config.state.maintainers, ["maint"]);
+    }
+  } finally { restore(); s.cleanup(); }
+});
+
+test("once allowed_signers is active, an unsigned sync.json change is no version, and the unsigned ones made before stay valid", async () => {
+  const s = scratch();
+  try {
+    const { execFileSync } = await import("node:child_process");
+    const fs = await import("node:fs");
+    const key = `${s.root}/maint_key`;
+    execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", "maint", "-f", key], { stdio: "pipe" });
+    const signed = ["-c", "gpg.format=ssh", "-c", `user.signingkey=${key}`];
+    s.commit(s.maint, "team before signatures", { [SYNC]: syncFile(["maint"]) });
+    s.commit(s.maint, "carol joins, unsigned", { [SYNC]: syncFile(["maint", "carol"]) });
+    s.write(s.maint, "Tools/obsidian/allowed_signers", `maint@users.noreply.github.com namespaces="git" ${fs.readFileSync(`${key}.pub`, "utf8").trim()}\n`);
+    s.git(s.maint, "add", "-A");
+    s.git(s.maint, ...signed, "commit", "-q", "-S", "-m", "signatures from now on");
+    s.write(s.maint, SYNC, syncFile(["maint", "carol", "dave"]));
+    s.git(s.maint, "add", "-A");
+    s.git(s.maint, "commit", "-q", "-m", "dave joins, unsigned");
+    const unsignedLater = await authority(s, s.maint);
+    assert.deepEqual(unsignedLater.maintainers, ["maint", "carol"], "the unsigned change after the activation is ignored");
+    s.write(s.maint, SYNC, syncFile(["maint", "dave"]));
+    s.git(s.maint, "add", "-A");
+    s.git(s.maint, ...signed, "commit", "-q", "-S", "-m", "carol leaves, dave joins, signed");
+    const signedLater = await authority(s, s.maint);
+    assert.deepEqual(signedLater.maintainers, ["maint", "dave"]);
+  } finally { s.cleanup(); }
+});

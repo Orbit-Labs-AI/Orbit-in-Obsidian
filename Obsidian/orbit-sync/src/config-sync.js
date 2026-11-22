@@ -1,8 +1,10 @@
 "use strict";
 
 const { Notice, Setting } = require("obsidian");
-const { t } = require("../../orbit-core/runtime/i18n");
+const { t, registerCatalogs } = require("../../orbit-core/runtime/i18n");
+registerCatalogs([require("../../orbit-core/locales/collab/sync-trust"), require("../../orbit-core/locales/shared/loading")]);
 const policy = require("./config-policy");
+const memoStore = require("./trust-memo");
 const { readJson, applyCommunityPlugins, applyCorePlugins, applyAppConfig, reloadPlugin, pluginBusy, runStartup, restoringLeaves, cancelRestoreLeaves } = require("./config-apply");
 const { resolveTop, rootNames, agentFolderOf, TEAM_CONFIG } = require("../../orbit-collab-core/vault-paths");
 const { parseProtection, rulesFor, hookScript, HOOK_MARK, FALLBACK } = require("./protection");
@@ -38,8 +40,18 @@ const HANDOFF = Symbol.for("orbit-sync.config-handoff");
 const LOADED_AT = Symbol.for("orbit-sync.loaded-at");
 const loadedAt = () => (globalThis[LOADED_AT] ||= new Map());
 
-const TRUST_AUTHORITY_NAMES = new Set(["sync.json", "allowed_signers", "collaboration-plugins.json", "team-plugins.json"]);
+const TRUST_AUTHORITY_NAMES = new Set(["sync.json", "allowed_signers"]);
+const MANIFEST_NAMES = new Set(["collaboration-plugins.json", "team-plugins.json"]);
+const STARTUP_VIEWS_FALLBACK_MS = 1500;
+const HOOK_ROSTER_WAIT_MS = 120000;
+const TEAM_SETTINGS_BUSY_DEADLINE_MS = 120000;
+const LIVE_EDITOR_SELECTOR = ".orbit-live-editor";
+const UNVERIFIABLE_REASONS = new Set(["no-git", "unreadable", "manifest-read-failed", "manifest-invalid"]);
 const messageOf = error => String(error?.message || error || "");
+const spellingsOf = path => {
+  const [top, ...rest] = String(path).split("/");
+  return [...new Set([top, top.charAt(0).toUpperCase() + top.slice(1), top.toLowerCase()])].map(name => [name, ...rest].join("/"));
+};
 const pathsOf = entries => (Array.isArray(entries) ? entries : []).map(entry => typeof entry === "string" ? entry : entry?.path).filter(path => typeof path === "string");
 
 class ConfigSync {
@@ -52,6 +64,7 @@ class ConfigSync {
     this.roleAssumed = false;
     this.buildBefore = new Map();
     this.rolledBack = (globalThis[ROLLED_BACK] ||= new Set());
+    this.heldBytes = new Map();
     this.gitignoreSeen = new Map();
     this.login = null;
     this.sharedList = null;
@@ -73,10 +86,14 @@ class ConfigSync {
     this.reverts = new Map();
     this.holdRevert = new Set();
     this.told = new Set();
-    this.trustCache = new Map();
-    this.trustAuthorityKey = "";
+    this.memo = memoStore.emptyMemo();
+    this.authorityList = null;
+    this.authorityMemo = null;
+    this.memoTimer = null;
+    this.memoDirty = false;
+    this.selfWritten = new Map();
+    this.createdAt = Date.now();
     this.beforeRevert = null;
-    this.lastInput = 0;
     this.running = false;
     this.queue = Promise.resolve();
     this.headTops = null;
@@ -87,11 +104,16 @@ class ConfigSync {
     this.warned = new Set();
   }
   get log() { return this.plugin.log || null; }
+  get lastInput() { const at = Number(this.plugin?.lastInput); return Number.isFinite(at) ? at : 0; }
+  get trustCache() { return (this.memo ||= memoStore.emptyMemo()).who; }
+  set trustCache(map) { (this.memo ||= memoStore.emptyMemo()).who = map; }
+  get textAtCache() { return (this.memo ||= memoStore.emptyMemo()).texts; }
 
   teamPath(file) { return `${resolveTop([...(this.headTops || []), ...rootNames(this.app)], "tools")}/${TEAM_CONFIG}/${file}`; }
   async refreshHeadTops() {
     if (!this.git) return;
     try { this.headTops = await this.git.fields(["ls-tree", "-z", "--name-only", "HEAD"], { ok: [0, 128] }); } catch {}
+    this.noteTrustMemo();
   }
   async noteTops(paths) {
     const known = new Set(this.headTops || []);
@@ -135,12 +157,10 @@ class ConfigSync {
   async start() {
     if (this.running) return;
     this.running = true;
-    this.onInput = () => { this.lastInput = Date.now(); };
-    for (const name of ["keydown", "pointerdown", "wheel"]) window.addEventListener(name, this.onInput, true);
     this.rawRef = this.app.vault.on("raw", path => this.onRaw(path));
     this.leafRef = this.app.workspace.on("active-leaf-change", () => { if (this.reloads.size && Date.now() - (this.reloadsSince || 0) >= RELOAD_LATE_MS) this.scheduleReloads(true); });
     await this.ensureState();
-    await this.refreshHeadTops();
+    if (!this.headTops) await this.refreshHeadTops();
     await this.serial(async () => {
       this.resolveRole();
       if (this.role === "unknown" && !this.identityActive()) await this.loginFromGit();
@@ -157,6 +177,11 @@ class ConfigSync {
     if (!plugins) return false;
     if (plugins.plugins?.["orbit-identity"]) return true;
     return plugins.enabledPlugins instanceof Set && plugins.enabledPlugins.has("orbit-identity");
+  }
+  rosterKnown() {
+    const api = this.app.plugins?.plugins?.["orbit-identity"]?.api;
+    if (typeof api?.membersReady === "function") { try { return api.membersReady() === true; } catch { return false; } }
+    return !this.identityActive() || this.members().length > 0 || Date.now() - this.createdAt >= HOOK_ROSTER_WAIT_MS;
   }
 
   async assumeMemberRole({ checkGit = true } = {}) {
@@ -186,7 +211,6 @@ class ConfigSync {
     this.running = false;
     this.stopped = true;
     if (this.buffered.length) (globalThis[HANDOFF] ||= []).push(...this.buffered.splice(0));
-    if (this.onInput) for (const name of ["keydown", "pointerdown", "wheel"]) window.removeEventListener(name, this.onInput, true);
     if (this.rawRef) this.app.vault.offref(this.rawRef);
     if (this.leafRef) this.app.workspace.offref(this.leafRef);
     window.clearTimeout(this.teamTimer);
@@ -195,16 +219,19 @@ class ConfigSync {
     this.timers.clear(); this.captureTimers.clear(); this.reloads.clear();
     this.reloadTimer = null; this.reloadsSince = 0; this.reloadingNow = false; this.reloadSettledAt = 0;
     this.pending.delete("reloads");
-    this.trustCache.clear();
-    this.textAtCache?.clear();
+    this.startupAbort?.abort();
+    window.clearTimeout(this.memoTimer);
+    this.memoTimer = null;
+    if (this.memoDirty) void this.saveTrustMemo();
+    this.memo = memoStore.emptyMemo();
     this.trustContext = null;
     this.trustHeadOid = "";
-    this.trustAuthorityKey = "";
+    this.authorityMemo = null;
     cancelRestoreLeaves(this.app);
   }
 
   trustedMaintainers() {
-    const list = this.sync?.maintainers?.length ? this.sync.maintainers : (this.state.maintainers?.length ? this.state.maintainers : []);
+    const list = this.authorityList || (Array.isArray(this.state.maintainers) ? this.state.maintainers : []);
     return list.map(login => String(login).toLowerCase());
   }
   members() {
@@ -213,25 +240,30 @@ class ConfigSync {
   }
   deviceTrusted() { return !!this.login && this.trustedMaintainers().includes(String(this.login).toLowerCase()); }
 
+  isTrustAuthorityPath(path, names = TRUST_AUTHORITY_NAMES) {
+    if (typeof path !== "string" || !path) return false;
+    if (names === TRUST_AUTHORITY_NAMES && policy.classify(path, this.configDir)?.file === "sync") return true;
+    const match = /^tools\/obsidian\/([^/]+)$/i.exec(path.trim());
+    return Boolean(match && names.has(match[1].toLowerCase()));
+  }
+  evictTrust(paths) {
+    const named = paths.filter(path => typeof path === "string" && path);
+    if (!named.length) return false;
+    if (named.some(path => this.isTrustAuthorityPath(path))) { memoStore.evictAuthority(this.memo); this.authorityMemo = null; return true; }
+    let evicted = memoStore.evictPaths(this.memo, named);
+    if (this.memo.manifests && named.some(path => this.isTrustAuthorityPath(path, MANIFEST_NAMES))) { this.memo.manifests = null; evicted = true; }
+    return evicted;
+  }
+  dropTrustAuthority() {
+    memoStore.evictAuthority(this.memo);
+    this.authorityMemo = null;
+    this.trustContext = null;
+    this.noteTrustMemo();
+  }
   invalidateTrust(paths) {
     this.trustContext = null;
-    this.trustHeadOid = "";
-    this.textAtCache?.clear();
-    if (!this.trustCache.size) return;
-    if (!Array.isArray(paths)) { this.trustCache.clear(); return; }
-    if (!paths.length) return;
-    const lowered = new Set();
-    for (const path of paths) {
-      if (typeof path !== "string" || !path) continue;
-      if (policy.classify(path, this.configDir)?.file === "sync") { this.trustCache.clear(); return; }
-      const match = /^tools\/obsidian\/([^/]+)$/i.exec(path.trim());
-      if (match && TRUST_AUTHORITY_NAMES.has(match[1].toLowerCase())) { this.trustCache.clear(); return; }
-      this.trustCache.delete(path);
-      lowered.add(path.toLowerCase());
-    }
-    for (const key of this.trustCache.keys()) {
-      if (lowered.has(key.toLowerCase())) this.trustCache.delete(key);
-    }
+    if (!Array.isArray(paths)) { this.dropTrustAuthority(); return; }
+    if (this.evictTrust(paths)) this.noteTrustMemo();
   }
 
   isReloading() {
@@ -241,16 +273,25 @@ class ConfigSync {
       || (this.reloadSettledAt > 0 && Date.now() - this.reloadSettledAt < RELOAD_QUIET_MS);
   }
 
+  trustOptions() {
+    return {
+      configDir: this.configDir,
+      signersPaths: [this.teamPath("allowed_signers")],
+      manifestPaths: [this.teamPath("collaboration-plugins.json"), this.teamPath("team-plugins.json")],
+    };
+  }
+  syncPaths() { return spellingsOf(this.teamPath("sync.json")); }
+
   async syncTrustHead(callerContext = null) {
     if (!this.git) return null;
-    const maintainers = this.trustedMaintainers(), members = this.members();
-    const authKey = `${maintainers.join(",")}\0${JSON.stringify(members)}`;
-    if (this.trustAuthorityKey && this.trustAuthorityKey !== authKey) {
-      this.trustCache.clear();
+    await this.ensureState();
+    const roster = memoStore.rosterDigest(this.members());
+    if (roster !== this.memo.roster) {
+      if (memoStore.evictRoster(this.memo)) this.noteTrustMemo();
+      this.memo.roster = roster;
+      this.authorityMemo = null;
       this.trustContext = null;
-      this.trustHeadOid = "";
     }
-    this.trustAuthorityKey = authKey;
     if (callerContext && callerContext._syncedHead && this.trustContext) return this.trustContext;
     let headOid = callerContext?.headOid || trust.readHeadOidSync(this.git.cwd);
     if (!headOid) {
@@ -259,17 +300,8 @@ class ConfigSync {
         if (/^[0-9a-f]{40}$/i.test(out)) headOid = out.toLowerCase();
       } catch { headOid = ""; }
     }
-    if (headOid) {
-      if (this.trustHeadOid && this.trustHeadOid !== headOid) {
-        this.trustCache.clear();
-        this.trustContext = null;
-      }
-      this.trustHeadOid = headOid;
-    } else if (this.trustHeadOid) {
-      this.trustCache.clear();
-      this.trustContext = null;
-      this.trustHeadOid = "";
-    }
+    if (headOid && headOid !== this.trustHeadOid) await this.advanceTrust(headOid);
+    else if (!headOid && this.trustHeadOid) this.resetTrustMemo("");
     if (!this.trustContext) this.trustContext = { signatures: new Map(), headOid };
     else if (headOid) this.trustContext.headOid = headOid;
     if (callerContext) {
@@ -281,44 +313,160 @@ class ConfigSync {
     }
     return this.trustContext;
   }
+  async advanceTrust(headOid) {
+    const from = this.trustHeadOid || this.memo.head;
+    const changed = from ? await memoStore.changedPaths(this.git, from, headOid, trust.trustPrefixes(this.trustOptions())) : null;
+    if (changed === null) this.resetTrustMemo(headOid);
+    else if (changed.size) {
+      this.evictTrust([...changed]);
+    }
+    this.memo.head = headOid;
+    this.trustHeadOid = headOid;
+    this.trustContext = null;
+    this.authorityMemo = null;
+    this.noteTrustMemo();
+  }
+  resetTrustMemo(headOid) {
+    const { texts, disk, roster } = this.memo;
+    this.memo = { ...memoStore.emptyMemo(), head: headOid, texts, disk, roster };
+    this.trustHeadOid = headOid;
+    this.trustContext = null;
+    this.authorityMemo = null;
+    this.noteTrustMemo();
+  }
+
+  async trustAuthority(context = null) {
+    await this.ensureState();
+    const shared = context || await this.syncTrustHead(null);
+    const head = this.trustHeadOid, roster = this.memo.roster;
+    if (this.authorityMemo && this.authorityMemo.head === head && this.authorityMemo.roster === roster) return this.authorityMemo.value;
+    const chain = await trust.maintainerAuthority(this.git, {
+      ...this.trustOptions(),
+      context: shared,
+      syncPaths: this.syncPaths(),
+      members: this.members(),
+      anchor: this.state.maintainers,
+      parseMaintainers: text => { const parsed = policy.parseSync(text); return parsed.error ? null : parsed.maintainers; },
+    });
+    if (chain.error) return chain;
+    if (chain.ambiguous) this.warnOnce("trust.genesis-ambiguous", { path: this.teamPath("sync.json") });
+    const value = chain.versions.length ? chain : trust.authorityOf(this.trustedMaintainers());
+    this.authorityMemo = { head, roster, value };
+    if (value === chain) this.adoptMaintainers(chain.maintainers);
+    return value;
+  }
+  adoptMaintainers(list) {
+    const next = [...list];
+    const changed = this.authorityList !== null && policy.stable(this.authorityList) !== policy.stable(next);
+    this.authorityList = next;
+    if (policy.stable(this.memo.maintainers) !== policy.stable(next)) { this.memo.maintainers = next; this.noteTrustMemo(); }
+    if (policy.stable(this.state.maintainers) !== policy.stable(next)) { this.state.maintainers = next; void this.saveState(); }
+    if (changed) {
+      this.protectionCache = undefined; this.accessCache = undefined; this.auditCache = undefined; this.memberRootCache = undefined;
+      this.teamSettingsChanged();
+    }
+  }
 
   async authorship(path, context = null) {
     if (!this.git) return { trusted: false, login: "", sha: null, noGit: true };
-    const maintainers = this.trustedMaintainers(), members = this.members();
-    const authKey = `${maintainers.join(",")}\0${JSON.stringify(members)}`;
-    if (this.trustAuthorityKey && this.trustAuthorityKey !== authKey) {
-      this.trustCache.clear();
-      this.trustContext = null;
-      this.trustHeadOid = "";
-    }
-    this.trustAuthorityKey = authKey;
-    if (this.trustCache.has(path)) return this.trustCache.get(path);
     const shared = await this.syncTrustHead(context);
     if (this.trustCache.has(path)) return this.trustCache.get(path);
-    const result = await trust.authorship(this.git, path, maintainers, members, null, {
-      configDir: this.configDir,
-      signersPaths: [this.teamPath("allowed_signers")],
-      manifestPaths: [this.teamPath("collaboration-plugins.json"), this.teamPath("team-plugins.json")],
-      context: shared || context,
-    });
-    this.trustCache.set(path, result);
+    const head = this.trustHeadOid;
+    const authority = await this.trustAuthority(shared);
+    if (authority.error) throw new Error(authority.cause || "Git could not read the history of the team settings");
+    const result = await trust.authorship(this.git, path, authority, this.members(), null, { ...this.trustOptions(), context: shared || context });
+    if (this.trustHeadOid === head) { this.trustCache.set(path, result); this.noteTrustMemo(); }
     return result;
   }
   async verifyObsidian(path, options = {}) {
     if (!this.git) return { trusted: false, reason: "no-git", login: "", sha: null, untracked: false };
     const shared = await this.syncTrustHead(options.context || null);
-    return trust.verifyObsidianArtifact(this.git, path, this.trustedMaintainers(), this.members(), {
-      configDir: this.configDir,
-      manifestPaths: [this.teamPath("collaboration-plugins.json"), this.teamPath("team-plugins.json")],
-      signersPaths: [this.teamPath("allowed_signers")],
-      readWorktree: async item => {
-        if (!(await this.adapter.exists(item))) return null;
-        if (typeof this.adapter.readBinary === "function") return Buffer.from(await this.adapter.readBinary(item));
-        return Buffer.from(await this.adapter.read(item), "utf8");
-      },
-      ...options,
-      context: shared || options.context,
-    });
+    const disk = options.checkWorktree === false ? undefined : await this.worktreeDigest(path);
+    let who;
+    try { who = await this.authorship(path, shared); } catch { return { trusted: false, reason: "unreadable", login: "", sha: null, untracked: false }; }
+    const asset = options.checkManifest === false ? null : trust.assetOf(path, this.configDir);
+    const manifestOf = async () => trust.manifestFactsOf(await this.trustManifests(shared), asset);
+    let facts;
+    if (who.untracked) facts = { who, head: null, manifest: asset ? await manifestOf() : null };
+    else if (!who.trusted) facts = { who, head: null, manifest: null };
+    else {
+      const head = await this.headFactsFor(path, shared, disk);
+      facts = { who, head, manifest: asset && !head.missing ? await manifestOf() : null };
+    }
+    return trust.judgeArtifact(facts, disk, options);
+  }
+  async headFactsFor(path, context, disk) {
+    const known = this.memo.facts.get(path);
+    if (known?.head) return known.head;
+    const at = this.trustHeadOid;
+    const head = await trust.headFacts(this.git, path, { context, diskHint: disk || null });
+    if (this.trustHeadOid === at) { this.memo.facts.set(path, { head }); this.noteTrustMemo(); }
+    return head;
+  }
+  async worktreeDigest(path) {
+    let stat = null;
+    if (typeof this.adapter.stat === "function") { try { stat = await this.adapter.stat(path); } catch { stat = null; } }
+    const stamp = stat && stat.type !== "folder" && Number.isFinite(stat.mtime) && Number.isFinite(stat.size) ? `${stat.size}:${stat.mtime}` : "";
+    const known = stamp ? this.memo.disk.get(path) : null;
+    if (known && known.stamp === stamp) return { blob: known.blob, sha256: known.sha256 };
+    let bytes = null;
+    if (await this.adapter.exists(path)) bytes = typeof this.adapter.readBinary === "function" ? Buffer.from(await this.adapter.readBinary(path)) : Buffer.from(await this.adapter.read(path), "utf8");
+    const digest = trust.digestOf(bytes);
+    if (digest && stamp) { this.memo.disk.set(path, { stamp, ...digest }); this.noteTrustMemo(); }
+    else if (this.memo.disk.delete(path)) this.noteTrustMemo();
+    return digest;
+  }
+  async trustManifests(context) {
+    if (this.memo.manifests) return this.memo.manifests;
+    const head = this.trustHeadOid;
+    const authority = await this.trustAuthority(context);
+    if (authority.error) return { byPlugin: new Map(), loaded: [], skipped: [], error: "unreadable", login: "" };
+    const result = await trust.loadManifests(this.git, authority, this.members(), { ...this.trustOptions(), context });
+    if (!result.error && this.trustHeadOid === head) { this.memo.manifests = result; this.noteTrustMemo(); }
+    this.reportManifests(result);
+    return result;
+  }
+  reportManifests(result) {
+    for (const item of result.skipped || []) {
+      this.warnOnce(`trust.manifest-skipped:${item.path}`, { path: item.path, reason: item.reason });
+      this.problems.set(`manifest-${item.path}`, t("{path} has no version from the maintainers; Orbit Sync checks plugin files without it.", { path: item.path }));
+    }
+  }
+  async trackedUnder(dir, context) {
+    if (this.memo.tracked.has(dir)) return new Set(this.memo.tracked.get(dir));
+    const head = this.trustHeadOid;
+    const tracked = await trust.listHeadPathsUnder(this.git, dir, context);
+    if (this.trustHeadOid === head) { this.memo.tracked.set(dir, [...tracked]); this.noteTrustMemo(); }
+    return tracked;
+  }
+
+  noteTrustMemo() {
+    this.memoDirty = true;
+    if (this.memoTimer || typeof this.plugin.engine?.writeJson !== "function") return;
+    this.memoTimer = window.setTimeout(() => { this.memoTimer = null; void this.saveTrustMemo(); }, memoStore.TRUST_MEMO_SAVE_DELAY_MS);
+  }
+  trustScope() { return `${memoStore.TRUST_RULES_VERSION}:${this.configDir}`; }
+  async saveTrustMemo() {
+    const engine = this.plugin.engine;
+    if (!this.memoDirty || !this.memo.head || typeof engine?.writeJson !== "function") return false;
+    this.memo.headTops = Array.isArray(this.headTops) ? [...this.headTops] : null;
+    const value = memoStore.serializeMemo(this.memo, this.trustScope());
+    this.memoDirty = false;
+    try { await engine.locate?.(); await engine.writeJson(memoStore.TRUST_MEMO_FILE, value); return true; }
+    catch (error) { this.memoDirty = true; this.warnOnce("trust.memo-write-failed", { error: String(error?.code || error?.name || "Error") }); return false; }
+  }
+  async loadTrustMemo() {
+    const engine = this.plugin.engine;
+    if (!this.git || typeof engine?.readJson !== "function") return;
+    let read = null;
+    try { await engine.locate?.(); read = await engine.readJson(memoStore.TRUST_MEMO_FILE); } catch { read = null; }
+    const memo = memoStore.restoreMemo(read?.value, this.trustScope());
+    if (!memo) return;
+    for (const [key, text] of this.memo.texts) if (!memo.texts.has(key)) memo.texts.set(key, text);
+    this.memo = memo;
+    this.trustHeadOid = "";
+    if (Array.isArray(memo.maintainers) && this.authorityList === null) this.authorityList = [...memo.maintainers];
+    if (Array.isArray(memo.headTops) && !this.headTops && memo.head === trust.readHeadOidSync(this.git.cwd)) this.headTops = [...memo.headTops];
   }
   async trustedText(path) {
     if (!this.git) return null;
@@ -352,9 +500,9 @@ class ConfigSync {
       else throw error;
     }
     if (cacheKey) {
-      this.textAtCache ||= new Map();
       if (this.textAtCache.size >= 512) this.textAtCache.delete(this.textAtCache.keys().next().value);
       this.textAtCache.set(cacheKey, value);
+      this.noteTrustMemo();
     }
     return value;
   }
@@ -364,19 +512,16 @@ class ConfigSync {
     try { return JSON.parse(text); } catch { return undefined; }
   }
   async restoreTrusted(path, login, { keepLocal = !this.deviceTrusted(), reason = "", context = null } = {}) {
-    const who = await this.authorship(path, context);
+    if (UNVERIFIABLE_REASONS.has(reason)) return this.keepUnverified(path, reason);
     const badManifest = reason === "manifest-mismatch" || reason === "unlisted-asset" || reason === "untrusted-manifest";
     try {
+      const who = await this.authorship(path, context);
       let restoreSha = !badManifest ? who.sha : null;
       if (badManifest && this.git) {
         const part = policy.classify(path, this.configDir);
         const before = part?.kind === "build" ? this.buildBefore.get(part.id) : null;
         if (before) {
-          const check = await trust.loadManifests(this.git, this.trustedMaintainers(), this.members(), {
-            manifestPaths: [this.teamPath("collaboration-plugins.json"), this.teamPath("team-plugins.json")],
-            signersPaths: [this.teamPath("allowed_signers")],
-            context,
-          });
+          const check = await this.trustManifests(context);
           const records = !check.error ? check.byPlugin.get(part.id) : null;
           const rel = path.slice(`${this.configDir}/plugins/${part.id}/`.length);
           const expected = records?.map(item => item.assets?.[rel]).filter(v => typeof v === "string" && v) || [];
@@ -386,16 +531,15 @@ class ConfigSync {
           }
         }
       }
-      if (restoreSha) {
-        const result = await this.git.run(["show", `${restoreSha}:${path}`], { ok: [0, 128] });
-        if (result.code === 0) {
-          const buffer = result.stdout.buffer.slice(result.stdout.byteOffset, result.stdout.byteOffset + result.stdout.byteLength);
-          if (typeof this.adapter.writeBinary === "function") await this.adapter.writeBinary(path, buffer); else await this.adapter.write(path, result.stdout.toString("utf8"));
-        } else if (await this.adapter.exists(path)) {
-          await this.adapter.remove(path);
-        }
-      } else if (await this.adapter.exists(path)) {
-        await this.adapter.remove(path);
+      if (!restoreSha) return this.holdUntrusted(path, login);
+      const result = await this.git.run(["show", `${restoreSha}:${path}`], { ok: [0, 128] });
+      if (result.code === 0) {
+        const buffer = result.stdout.buffer.slice(result.stdout.byteOffset, result.stdout.byteOffset + result.stdout.byteLength);
+        if (typeof this.adapter.writeBinary === "function") await this.adapter.writeBinary(path, buffer); else await this.adapter.write(path, result.stdout.toString("utf8"));
+      } else if (!(await this.absentAt(restoreSha, path))) {
+        throw new Error((result.stderr || "").trim() || `git show ${restoreSha.slice(0, 12)}:${path} failed`);
+      } else if (!(await this.removeCommitted(path))) {
+        return this.holdUntrusted(path, login);
       }
       if (keepLocal || !this.deviceTrusted() || badManifest) this.rolledBack.add(path);
       this.trustCache.delete(path);
@@ -406,6 +550,59 @@ class ConfigSync {
       return false;
     }
   }
+  async absentAt(sha, path) {
+    try { return (await this.git.text(["ls-tree", "-z", "--name-only", sha, "--", path], { ok: [0] })) === ""; } catch { return false; }
+  }
+  async removeCommitted(path) {
+    if (!(await this.adapter.exists(path))) return true;
+    const disk = await this.worktreeDigest(path);
+    let head = "";
+    try { head = (await this.git.text(["rev-parse", "--verify", "--quiet", `HEAD:${path}`], { ok: [0, 1, 128] })).trim().toLowerCase(); } catch { return false; }
+    if (!disk || disk.blob !== head) return false;
+    await this.adapter.remove(path);
+    return true;
+  }
+  holdUntrusted(path, login) {
+    this.rolledBack.add(path);
+    const text = t("{path} was changed by @{login} and has no version from the maintainers; this device keeps it as it is and neither applies nor shares it.", { path, login: login || "?" });
+    this.problems.set(`untrusted-${path}`, text);
+    const key = `held:${path}:${login}`;
+    if (!this.told.has(key)) { this.told.add(key); new Notice(text, 10000); }
+    try { this.log?.warn?.("sync.config-held", { path, reason: "no-trusted-version" }); } catch { return false; }
+    return false;
+  }
+  keepUnverified(path, reason) {
+    if (!this.problems.has(`unverified-${path}`)) this.problems.set(`unverified-${path}`, t("Orbit Sync could not check who wrote {path}; this device keeps it as it is until it can.", { path }));
+    try { this.log?.warn?.("sync.config-unverified", { path, reason }); } catch { return false; }
+    return false;
+  }
+  async keepRan(path, reason, before, ran) {
+    this.rolledBack.add(path);
+    let bytes = ran;
+    if (bytes === undefined && before && this.git) {
+      try { const result = await this.git.run(["show", `${before}:${path}`], { ok: [0, 128] }); bytes = result.code === 0 ? result.stdout : null; } catch { bytes = null; }
+    }
+    if (bytes) {
+      try {
+        const folder = path.slice(0, path.lastIndexOf("/"));
+        if (folder && !(await this.adapter.exists(folder))) await this.adapter.mkdir(folder);
+        if (typeof this.adapter.writeBinary === "function") await this.adapter.writeBinary(path, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+        else await this.adapter.write(path, bytes.toString("utf8"));
+        this.problems.set(`unverified-${path}`, t("Orbit Sync could not check who wrote {path}; this device keeps the version it ran before the pull until it can.", { path }));
+      } catch (error) { this.problems.set(`restore-${path}`, t("Could not put back {path}: {error}", { path, error: messageOf(error) })); }
+    }
+    this.keepUnverified(path, reason);
+  }
+  async keepHeldBytes(path) {
+    try {
+      const exists = await this.adapter.exists(path);
+      this.heldBytes.set(path, !exists ? null : typeof this.adapter.readBinary === "function" ? Buffer.from(await this.adapter.readBinary(path)) : Buffer.from(await this.adapter.read(path), "utf8"));
+    } catch { this.heldBytes.delete(path); }
+  }
+  async authorityUnreadable() {
+    if (!this.git) return false;
+    try { return Boolean((await this.trustAuthority()).error); } catch { return true; }
+  }
   reportUntrusted(path, login, restored) {
     const key = `untrusted:${path}:${login}`;
     const text = restored ? t("{path} was changed by @{login}, who does not maintain the team settings; the maintainers' version was put back.", { path, login: login || "?" })
@@ -415,21 +612,28 @@ class ConfigSync {
   }
 
   async readSync() {
+    await this.ensureState();
     if (!this.headTops) await this.refreshHeadTops();
     let path = this.teamPath("sync.json");
     this.problems.delete("sync");
-    let text = null;
-    const readText = file => (Array.isArray(this.state.maintainers) ? this.trustedText(file) : (this.git ? this.textAt("HEAD", file) : null));
+    let text = null, who = null;
+    const readText = async file => { who = this.git ? await this.authorship(file) : null; return this.trustedText(file); };
     try {
       text = await readText(path);
       if (text == null && this.git) { await this.refreshHeadTops(); const again = this.teamPath("sync.json"); if (again !== path) { path = again; text = await readText(path); } }
+      if (this.git && this.authorityList === null) await this.trustAuthority();
     }
     catch (error) {
       this.problems.set("sync", t("Could not read {path}: {error}", { path, error: messageOf(error) }));
       if (!this.sync) this.syncError = { error: "unreadable" };
       return;
     }
-    if (text == null) { this.sync = null; this.syncError = { error: "missing" }; return; }
+    if (text == null && who && !who.untracked && !who.sha) {
+      this.problems.set("sync", t("{path} has no version from the maintainers; the team settings are not applied until a maintainer commits it.", { path }));
+      if (!this.sync) this.syncError = { error: "untrusted" };
+      return;
+    }
+    if (text == null) { this.sync = null; this.syncError = { error: "missing" }; this.syncMissingHead = this.currentHead(); return; }
     const parsed = policy.parseSync(text);
     if (parsed.error) {
       this.sync = null; this.syncError = parsed;
@@ -438,14 +642,14 @@ class ConfigSync {
     }
     if (policy.stable(this.sync) !== policy.stable(parsed)) this.teamSettingsChanged();
     this.sync = parsed; this.syncError = null;
-    if (policy.stable(this.state.maintainers) !== policy.stable(parsed.maintainers)) { this.state.maintainers = parsed.maintainers; this.trustCache.clear(); this.protectionCache = undefined; this.accessCache = undefined; this.auditCache = undefined; this.memberRootCache = undefined; }
   }
+  currentHead() { return this.git ? trust.readHeadOidSync(this.git.cwd) : ""; }
 
   resolveRole() {
     const api = this.app.plugins?.plugins?.["orbit-identity"]?.api;
     const login = (typeof api?.getActor === "function" ? api.getActor() : null) || this.login;
     this.login = login || null;
-    const maintainers = this.sync?.maintainers || this.trustedMaintainers(), before = this.role;
+    const maintainers = this.trustedMaintainers(), before = this.role;
     if (login) { this.role = maintainers.includes(String(login).toLowerCase()) ? "maintainer" : "member"; this.roleAssumed = false; this.problems.delete("role"); }
     else if (this.role !== "member") this.role = "unknown";
     if (before !== this.role) this.teamSettingsChanged();
@@ -453,7 +657,7 @@ class ConfigSync {
 
   teamSettings(id) {
     const entry = policy.policyOf(this.sync, id), managed = Boolean(this.sync) && entry.policy !== "local";
-    return { managed, editable: !managed || this.role === "maintainer", maintainers: [...(this.sync?.maintainers || this.trustedMaintainers())],
+    return { managed, editable: !managed || this.role === "maintainer", maintainers: this.trustedMaintainers(),
       local: [...(entry.local || [])], policy: entry.policy, ...(entry.policy === "keys" ? { keys: [...(entry.keys || [])] } : {}) };
   }
   teamSettingsChanged() {
@@ -485,10 +689,11 @@ class ConfigSync {
   }
 
   maintainersLabel() {
-    return (this.sync?.maintainers || this.trustedMaintainers()).map(login => `@${login}`).join(", ");
+    return this.trustedMaintainers().map(login => `@${login}`).join(", ");
   }
 
   async protection() {
+    await this.ensureState();
     if (!this.sync && !this.syncError) await this.readSync();
     this.resolveRole();
     if (this.role === "maintainer") { void this.syncHook(null); return null; }
@@ -501,6 +706,7 @@ class ConfigSync {
     return rules ? { rules, hold: this.role !== "member" || this.roleAssumed } : null;
   }
   async privateFolder() {
+    await this.ensureState();
     if (!this.sync && !this.syncError) await this.readSync();
     this.resolveRole();
     const parsed = await this.protectionFile();
@@ -536,6 +742,7 @@ class ConfigSync {
   }
 
   async access() {
+    await this.ensureState();
     if (!this.sync && !this.syncError) await this.readSync();
     this.resolveRole();
     if (this.role === "maintainer") return null;
@@ -545,6 +752,7 @@ class ConfigSync {
     return { rules: state.rules, admins: this.maintainerList(), actor: this.role === "member" && !this.roleAssumed && this.login ? String(this.login).toLowerCase() : "", key: state.key, ...failed };
   }
   async accessAudit() {
+    await this.ensureState();
     if (!this.sync && !this.syncError) await this.readSync();
     this.resolveRole();
     if (this.role === "unknown") return { pending: true };
@@ -555,7 +763,10 @@ class ConfigSync {
     if (who.untracked || !who.sha) return { enforce: false, admins: this.maintainerList() };
     const state = await this.auditFile();
     if (state === READ_FAILED) return { pending: true };
-    return { path, admins: this.maintainerList(), enforce: Boolean(state?.enforce), rules: state?.rules || null, key: state?.key || "" };
+    let authority = null;
+    try { authority = await this.trustAuthority(); } catch { authority = null; }
+    const usable = Boolean(authority) && !authority.error && typeof authority.allows === "function";
+    return { path, admins: this.maintainerList(), authority: usable ? authority : null, enforce: Boolean(state?.enforce), rules: state?.rules || null, key: state?.key || "" };
   }
   async auditFile() {
     if (!this.git) return null;
@@ -579,7 +790,7 @@ class ConfigSync {
     this.memberRootCache = memberRootOf(shared && typeof shared === "object" ? shared : null);
     return this.memberRootCache;
   }
-  maintainerList() { return [...(this.sync?.maintainers || this.trustedMaintainers())].map(login => String(login).toLowerCase()); }
+  maintainerList() { return this.trustedMaintainers(); }
   async accessFile() {
     if (!this.headTops) await this.refreshHeadTops();
     const path = this.teamPath("access.json"), trusted = this.deviceTrusted();
@@ -640,6 +851,7 @@ class ConfigSync {
     return { value: { enforce: parsed.enforce, rules: parsed.rules, key: createHash("sha1").update(kept.text).digest("hex") }, device: true };
   }
   async accessFallback() {
+    await this.ensureState();
     this.resolveRole();
     if (this.role === "maintainer") return null;
     const last = this.lastAccess || await this.lastAccessOnDevice();
@@ -649,8 +861,9 @@ class ConfigSync {
   accessStatus() { return { enforce: Boolean(this.accessSeen), problem: this.problems.get("access") || "" }; }
 
   async syncHook(rules) {
-    const maintainers = this.sync?.maintainers || this.trustedMaintainers();
-    const want = rules?.gitHook && this.role === "member" ? hookScript(rules, maintainers, this.members()) : "";
+    const wanted = Boolean(rules?.gitHook) && this.role === "member";
+    if (wanted && !this.rosterKnown()) return;
+    const want = wanted ? hookScript(rules, this.trustedMaintainers(), this.members()) : "";
     if (this.hookKey === want || this.hookBusy) return;
     const git = this.git, engine = this.plugin.engine;
     if (!git || typeof engine?.configFile !== "function") return;
@@ -695,7 +908,8 @@ class ConfigSync {
 
   async filterCommit(entries, options = {}) {
     const list = Array.isArray(entries) ? entries : [];
-    if (!this.sync) await this.readSync();
+    await this.ensureState();
+    if (!this.sync && !(this.syncError?.error === "missing" && this.syncMissingHead && this.syncMissingHead === this.currentHead())) await this.readSync();
     this.resolveRole();
     if (!this.sync && this.syncError?.error === "missing") return { stage: pathsOf(list), revert: [], held: [] };
     await this.noteTops(pathsOf(list));
@@ -709,6 +923,10 @@ class ConfigSync {
     }
     const maintainer = this.sync ? this.role === "maintainer" : this.deviceTrusted();
     const result = policy.filterPaths(list, { ...base, maintainer });
+    if (result.revert.length && await this.authorityUnreadable()) {
+      for (const path of result.revert) { this.rolledBack.add(path); this.keepUnverified(path, "unreadable"); }
+      result.held.push(...result.revert.splice(0));
+    }
     if (maintainer && this.ready) {
       const lists = [`${this.configDir}/community-plugins.json`, `${this.configDir}/appearance.json`];
       const now = list.some(entry => lists.includes(typeof entry === "string" ? entry : entry?.path));
@@ -744,6 +962,7 @@ class ConfigSync {
 
   async afterRevert(paths) {
     if (!Array.isArray(paths) || !paths.length) return;
+    await this.ensureState();
     const before = this.beforeRevert || new Map();
     this.beforeRevert = null;
     for (const path of paths) {
@@ -769,15 +988,13 @@ class ConfigSync {
 
   async verifyPulledObsidian(paths, before = "") {
     if (!Array.isArray(paths) || !paths.length) return [];
+    await this.ensureState();
     this.invalidateTrust(paths);
+    this.verifiedPull = { head: this.currentHead(), paths: new Set(paths) };
     const hasConfigPaths = paths.some(p => typeof p === "string" && p.startsWith(`${this.configDir}/`));
     if (!hasConfigPaths) return [];
-    if (this.git) {
-      await this.ensureState();
-      if ((!this.sync && !this.syncError) || paths.some(p => policy.classify(p, this.configDir)?.file === "sync")) {
-        await this.readSync();
-      }
-    }
+    if (this.git && ((!this.sync && !this.syncError) || paths.some(p => policy.classify(p, this.configDir)?.file === "sync"))) await this.readSync();
+    if (this.syncError?.error === "missing") return [];
     const context = { signatures: new Map() };
     const rolled = [];
     for (const path of paths) {
@@ -787,11 +1004,15 @@ class ConfigSync {
       if (kind?.kind === "config" && kind.name === "types.json") continue;
       if (!kind && /\/plugins\/[^/]+\/data\.json$/i.test(path)) continue;
       this.rolledBack.delete(path);
+      const ran = this.heldBytes.get(path);
+      this.heldBytes.delete(path);
+      this.problems.delete(`unverified-${path}`);
       if (!this.git) continue;
       const res = await this.verifyObsidian(path, {
         context,
         allowWorktreeOverride: this.keepsAppearance && path === this.appearancePath,
       });
+      if (UNVERIFIABLE_REASONS.has(res.reason)) { await this.keepRan(path, res.reason, before, ran); rolled.push(path); continue; }
       if (!res.trusted && !res.deleted && (!res.untracked || res.reason === "manifest-mismatch" || res.reason === "unlisted-asset")) {
         await this.restoreTrusted(path, res.login, {
           keepLocal: !this.deviceTrusted(),
@@ -803,48 +1024,57 @@ class ConfigSync {
     }
     return rolled;
   }
+  pullVerified(paths) {
+    const last = this.verifiedPull;
+    return Boolean(last) && last.head === this.currentHead() && paths.every(path => last.paths.has(path));
+  }
 
   async verifyPluginBuild(id, context = null) {
-    if (!this.git) return { ok: false, reason: "no-git", login: "" };
+    if (!this.git) return { ok: false, reason: "no-git", login: "", unverifiable: true };
     await this.ensureState();
     if (!this.sync && !this.syncError) await this.readSync();
-    const shared = await this.syncTrustHead(context);
-    const ctx = shared || context || { signatures: new Map() };
-    const dir = this.pluginDir(id);
-    const manifests = await trust.loadManifests(this.git, this.trustedMaintainers(), this.members(), {
-      manifestPaths: [this.teamPath("collaboration-plugins.json"), this.teamPath("team-plugins.json")],
-      signersPaths: [this.teamPath("allowed_signers")],
-      context: ctx,
-    });
-    if (manifests.error) return { ok: false, reason: manifests.error, login: manifests.login || "" };
-    const assetNames = new Set(policy.PLUGIN_BUILD);
-    for (const record of manifests.byPlugin.get(id) || []) {
-      for (const name of Object.keys(record.assets || {})) assetNames.add(name);
-    }
-    const tracked = await trust.listHeadPathsUnder(this.git, dir, ctx);
-    let ok = true, failReason = "", failLogin = "", seenAny = false;
-    for (const name of assetNames) {
-      const filePath = `${dir}/${name}`;
-      const onDisk = await this.adapter.exists(filePath);
-      const inHead = tracked.has(filePath);
-      if (!onDisk && !inHead) continue;
-      seenAny = true;
-      const res = await this.verifyObsidian(filePath, { context: ctx, checkWorktree: true });
-      if (!res.trusted && !res.deleted) {
-        if (res.untracked && !inHead && !manifests.byPlugin.has(id)) continue;
-        await this.restoreTrusted(filePath, res.login, { keepLocal: !this.deviceTrusted(), reason: res.reason, context: ctx });
-        ok = false;
-        if (!failReason) { failReason = res.reason; failLogin = res.login; }
+    try {
+      const shared = await this.syncTrustHead(context);
+      const ctx = shared || context || { signatures: new Map() };
+      const dir = this.pluginDir(id);
+      const manifests = await this.trustManifests(ctx);
+      if (manifests.error) return { ok: false, reason: manifests.error, login: manifests.login || "", unverifiable: true };
+      const assetNames = new Set(policy.PLUGIN_BUILD);
+      for (const record of manifests.byPlugin.get(id) || []) {
+        for (const name of Object.keys(record.assets || {})) assetNames.add(name);
       }
+      const tracked = await this.trackedUnder(dir, ctx);
+      let ok = true, failReason = "", failLogin = "", seenAny = false;
+      for (const name of assetNames) {
+        const filePath = `${dir}/${name}`;
+        const onDisk = await this.adapter.exists(filePath);
+        const inHead = tracked.has(filePath);
+        if (!onDisk && !inHead) continue;
+        seenAny = true;
+        const res = await this.verifyObsidian(filePath, { context: ctx, checkWorktree: true });
+        if (UNVERIFIABLE_REASONS.has(res.reason)) return { ok: false, reason: res.reason, login: "", unverifiable: true };
+        if (!res.trusted && !res.deleted) {
+          if (res.untracked && !inHead && !manifests.byPlugin.has(id)) continue;
+          await this.restoreTrusted(filePath, res.login, { keepLocal: !this.deviceTrusted(), reason: res.reason, context: ctx });
+          ok = false;
+          if (!failReason) { failReason = res.reason; failLogin = res.login; }
+        }
+      }
+      if (!seenAny) return { ok: true, missing: true };
+      return ok ? { ok: true } : { ok: false, reason: failReason, login: failLogin };
+    } catch (error) {
+      this.warnOnce(`trust.build-unverified:${id}`, { plugin: id, error: String(error?.name || "Error") });
+      return { ok: false, reason: "unreadable", login: "", unverifiable: true };
     }
-    if (!seenAny) return { ok: true, missing: true };
-    return ok ? { ok: true } : { ok: false, reason: failReason, login: failLogin };
   }
 
   async afterIntegrate(changed, before = "") {
     const paths = Array.isArray(changed) ? changed : Array.isArray(changed?.changed) ? changed.changed : [];
     if (!paths.length) return;
-    this.invalidateTrust(paths);
+    await this.ensureState();
+    const verified = this.pullVerified(paths);
+    this.verifiedPull = null;
+    if (!verified) this.invalidateTrust(paths);
     await this.noteTops(paths);
     if (paths.some(path => ["protection", "sync"].includes(policy.classify(path, this.configDir)?.file))) this.protectionCache = undefined;
     if (paths.some(path => ["access", "sync"].includes(policy.classify(path, this.configDir)?.file))) this.accessCache = undefined;
@@ -853,9 +1083,9 @@ class ConfigSync {
       const kind = policy.classify(path, this.configDir);
       if (!kind) continue;
       if (kind.kind === "build" && before && !this.buildBefore.has(kind.id)) this.buildBefore.set(kind.id, before);
-      if (kind.kind !== "managed") this.rolledBack.delete(path);
+      if (!verified && kind.kind !== "managed") this.rolledBack.delete(path);
     }
-    await this.verifyPulledObsidian(paths, before);
+    if (!verified) await this.verifyPulledObsidian(paths, before);
     if (this.running && this.role === "unknown") this.resolveRole();
     if (!this.running && this.stopped) { (globalThis[HANDOFF] ||= []).push({ paths, reverted: false }); return; }
     if (!this.ready) { this.buffered.push({ paths, reverted: false }); return; }
@@ -905,7 +1135,8 @@ class ConfigSync {
     return next ? "kept" : "none";
   }
   async keepsLocal(path) {
-    if (this.rolledBack.has(path)) return true;
+    if (this.rolledBack.has(path)) { await this.keepHeldBytes(path); return true; }
+    await this.ensureState();
     if (path !== this.appearancePath || !this.keepsAppearance || !this.git) return false;
     if (!(await this.captureAppearance())) return false;
     this.appearanceRestored = true;
@@ -1077,22 +1308,23 @@ class ConfigSync {
   async applyCommunity() {
     const context = { signatures: new Map() };
     const path = `${this.configDir}/community-plugins.json`;
-    if (this.git) {
-      const check = await this.verifyObsidian(path, { context, allowWorktreeOverride: this.deviceTrusted() });
-      if (!check.trusted && !check.deleted && !check.untracked) {
-        await this.restoreTrusted(path, check.login, { keepLocal: !this.deviceTrusted(), reason: check.reason, context });
-      }
+    let list;
+    try {
+      await this.verifyAndRestore(path, context, this.deviceTrusted());
+      list = await this.trustedJson(path);
+    } catch (error) {
+      this.problems.set("plugins-unverified", t("Could not check who changed {path}: {error}", { path, error: messageOf(error) }));
+      return [];
     }
-    const list = await this.trustedJson(path);
     if (!Array.isArray(list)) return [];
-    const verifiedList = [];
-    for (const id of list) {
-      if (typeof id !== "string") continue;
+    const wanted = list.filter(id => typeof id === "string");
+    const verified = new Set();
+    for (const id of wanted) {
       const check = await this.verifyPluginBuild(id, context);
-      if (check.ok) verifiedList.push(id);
+      if (check.ok) verified.add(id);
     }
-    this.sharedList = verifiedList;
-    const result = await applyCommunityPlugins(this.app, verifiedList, { apiVersion: this.apiVersion(), self: this.selfId, failed: this.failedPlugins });
+    this.sharedList = wanted;
+    const result = await applyCommunityPlugins(this.app, wanted, { apiVersion: this.apiVersion(), self: this.selfId, failed: this.failedPlugins, verified });
     for (const id of result.enabled) loadedAt().set(id, Date.now());
     const old = result.skipped.filter(item => item.reason === "version");
     if (old.length) {
@@ -1104,36 +1336,44 @@ class ConfigSync {
     const missing = result.skipped.filter(item => item.reason === "missing").map(item => item.id);
     if (missing.length) this.pending.set("plugins-missing", t("Waiting for the files of {plugins}; they turn on when they arrive.", { plugins: missing.join(", ") }));
     else this.pending.delete("plugins-missing");
+    const unverified = result.skipped.filter(item => item.reason === "unverified").map(item => item.id);
+    if (unverified.length) this.problems.set("plugins-unverified", t("{plugins} could not be verified and stay off on this device until they can.", { plugins: unverified.join(", ") }));
+    else this.problems.delete("plugins-unverified");
     if (result.failed.length) this.problems.set("plugins-failed", t("Could not turn on {plugins}.", { plugins: result.failed.map(item => item.id).join(", ") }));
     else this.problems.delete("plugins-failed");
     if (result.enabled.includes(GIT_PLUGIN)) await this.retakeObsidianGit();
     return result.enabled;
   }
+  async verifyAndRestore(path, context, allowWorktreeOverride) {
+    if (!this.git) return;
+    const check = await this.verifyObsidian(path, { context, allowWorktreeOverride });
+    if (!check.trusted && !check.deleted && !check.untracked) {
+      await this.restoreTrusted(path, check.login, { keepLocal: !this.deviceTrusted(), reason: check.reason, context });
+    }
+  }
 
   async applyCore() {
     const context = { signatures: new Map() };
     const path = `${this.configDir}/core-plugins.json`;
-    if (this.git) {
-      const check = await this.verifyObsidian(path, { context, allowWorktreeOverride: this.deviceTrusted() });
-      if (!check.trusted && !check.deleted && !check.untracked) {
-        await this.restoreTrusted(path, check.login, { keepLocal: !this.deviceTrusted(), reason: check.reason, context });
-      }
+    let value;
+    try {
+      await this.verifyAndRestore(path, context, this.deviceTrusted());
+      value = await this.trustedJson(path);
+    } catch (error) {
+      this.problems.set("core-unverified", t("Could not check who changed {path}: {error}", { path, error: messageOf(error) }));
+      return;
     }
-    const value = await this.trustedJson(path);
+    this.problems.delete("core-unverified");
     if (value) await applyCorePlugins(this.app, value);
   }
 
   async applyApp() {
     const context = { signatures: new Map() };
-    if (this.git) {
-      for (const name of ["app.json", "appearance.json"]) {
-        const path = `${this.configDir}/${name}`;
-        const allowWorktreeOverride = this.deviceTrusted() || (this.keepsAppearance && name === "appearance.json");
-        const check = await this.verifyObsidian(path, { context, allowWorktreeOverride });
-        if (!check.trusted && !check.deleted && !check.untracked) {
-          await this.restoreTrusted(path, check.login, { keepLocal: !this.deviceTrusted(), reason: check.reason, context });
-        }
-      }
+    for (const name of ["app.json", "appearance.json"]) {
+      const path = `${this.configDir}/${name}`;
+      try { await this.verifyAndRestore(path, context, this.deviceTrusted() || (this.keepsAppearance && name === "appearance.json")); }
+      catch (error) { this.problems.set(`app-unverified-${name}`, t("Could not check who changed {path}: {error}", { path, error: messageOf(error) })); return; }
+      this.problems.delete(`app-unverified-${name}`);
     }
     const applied = await applyAppConfig(this.app);
     if (applied.includes("config")) this.pending.delete("app");
@@ -1235,7 +1475,7 @@ class ConfigSync {
     window.clearTimeout(this.captureTimers.get(id));
     this.captureTimers.set(id, window.setTimeout(() => {
       this.captureTimers.delete(id);
-      void this.serial(async () => { await this.applySettings(id); this.scheduleReloads(); await this.saveState(); });
+      void this.serial(async () => { if (await this.ownWrite(path)) return; await this.applySettings(id); this.scheduleReloads(); await this.saveState(); });
     }, CAPTURE_MS));
   }
 
@@ -1243,23 +1483,23 @@ class ConfigSync {
     for (const element of document.querySelectorAll?.("textarea, input[type=text], [contenteditable=true]") || []) {
       const text = element.tagName === "TEXTAREA" || element.tagName === "INPUT" ? element.value : element.textContent;
       if (!text || !String(text).trim()) continue;
-      if (!element.closest?.(`${NOTE_TEXT}, ${CORE_FIELDS}`)) return true;
+      if (element.closest?.(LIVE_EDITOR_SELECTOR) || !element.closest?.(`${NOTE_TEXT}, ${CORE_FIELDS}`)) return true;
     }
     return false;
   }
 
   idle(id) {
     if (Date.now() - this.lastInput < IDLE_MS) return false;
-    if (document.querySelector(".modal-container, .menu, .suggestion-container")) return false;
+    if (document.querySelector(".modal-container, .menu, .suggestion-container, .orbit-ui-overlay, .orbit-ui-toast")) return false;
     const active = document.activeElement;
     if (active && active !== document.body) {
       if (active.matches?.("input, textarea, select")) return false;
-      if (active.isContentEditable && active.closest?.(".workspace-leaf-content")?.getAttribute("data-type") !== "markdown") return false;
+      if (active.isContentEditable && (active.closest?.(LIVE_EDITOR_SELECTOR) || active.closest?.(".workspace-leaf-content")?.getAttribute("data-type") !== "markdown")) return false;
     }
     if (this.hasDrafts()) return false;
     if (id && pluginBusy(this.app, id)) return false;
     const engine = typeof this.plugin.api?.status === "function" ? this.plugin.api.status() : null;
-    return !(engine && (engine.state === "syncing" || engine.syncing === true || engine.busy === true || engine.running === true));
+    return !(engine && (engine.state === "syncing" || engine.running === true));
   }
 
   scheduleReloads(soon = false) {
@@ -1372,21 +1612,27 @@ class ConfigSync {
   }
 
   startup() {
-    if (globalThis[STARTUP_DONE] || !this.running) return;
-    globalThis[STARTUP_DONE] = true;
+    if (globalThis[STARTUP_DONE] || !this.running || this.startupAbort) return;
     const values = {};
     if (this.login) {
       values.login = this.login;
       const label = this.members().find(member => member.id === this.login)?.label;
       if (label) values.alias = label;
     }
-    this.later(() => {
-      if (!this.running) return;
-      void (async () => {
-        try { await this.plugin.layoutSync?.startup?.(); } catch (error) { console.error("Orbit Sync: layout", error); }
-        if (this.running && this.sync?.startup?.length) await runStartup(this.app, policy.resolveStartup(this.sync.startup, values));
-      })();
-    }, 1500);
+    const run = async () => {
+      if (!this.running || globalThis[STARTUP_DONE]) return;
+      globalThis[STARTUP_DONE] = true;
+      try { await this.plugin.layoutSync?.startup?.(); } catch (error) { console.error("Orbit Sync: layout", error); }
+      if (this.running && this.sync?.startup?.length) await runStartup(this.app, policy.resolveStartup(this.sync.startup, values));
+    };
+    this.startupAbort = new AbortController();
+    let scheduled = null;
+    try {
+      const { startupScheduler } = require("../../orbit-core/runtime/startup");
+      scheduled = startupScheduler(this.app).schedule(run, { priority: "idle", label: "sync:startup-views", signal: this.startupAbort.signal });
+    } catch { scheduled = null; }
+    if (scheduled) scheduled.catch(error => { if (error?.name !== "AbortError") console.error("Orbit Sync: startup views", error); });
+    else this.later(() => { void run(); }, STARTUP_VIEWS_FALLBACK_MS);
   }
 
   async updateGitignore(now = false) {
@@ -1461,9 +1707,10 @@ class ConfigSync {
   }
 
   async ensureState() {
-    this.stateLoading ||= (async () => { this.state = await this.loadState(); })();
+    this.stateLoading ||= (async () => { const [state] = await Promise.all([this.loadState(), this.loadTrustMemo()]); this.state = state; })();
     await this.stateLoading;
   }
+  async prepare() { await this.ensureState(); }
   async loadState() {
     const value = await readJson(this.adapter, this.stateFile);
     return value && value.schema === 1 ? { schema: 1, base: value.base || {}, reported: value.reported || {}, maintainers: Array.isArray(value.maintainers) ? value.maintainers : null,
@@ -1479,6 +1726,16 @@ class ConfigSync {
     const folder = path.split("/").slice(0, -1).join("/");
     if (folder && !(await this.adapter.exists(folder))) await this.adapter.mkdir(folder);
     await this.adapter.write(path, text);
+    if (path.endsWith("/data.json")) this.selfWritten.set(path, text);
+  }
+  async ownWrite(path) {
+    const text = this.selfWritten.get(path);
+    if (text === undefined) return false;
+    let now = null;
+    try { now = await this.adapter.read(path); } catch { now = null; }
+    if (now === text) return true;
+    this.selfWritten.delete(path);
+    return false;
   }
 
   status() {
@@ -1505,27 +1762,28 @@ class ConfigSync {
       for (const text of [...status.problems, ...status.pending]) section.createEl("p", { text, cls: "setting-item-description orbit-sync-config-note" });
       if (!this.sync) return;
       new Setting(section).setName(t("Apply team settings now")).setDesc(t("Applies the shared settings again without restarting Obsidian."))
-        .addButton(button => button.setButtonText(t("Apply")).onClick(async () => {
-          button.setDisabled(true);
+        .addButton(button => button.setButtonText(t("Apply")).onClick(() => this.settingsAction(button, render, () => {
           this.attempts.clear();
-          try { await this.serial(() => this.applyAll({ startup: false })); } finally { render(); }
-        }));
+          return this.serial(() => this.applyAll({ startup: false }));
+        })));
       if (this.keepsAppearance) {
         const own = !!policy.normalizeAppearance(this.state.appearance);
         new Setting(section).setName(t("Appearance")).setDesc(this.appearanceSummary())
-          .addButton(button => button.setButtonText(t("Use the team's appearance")).setDisabled(!own).onClick(async () => {
-            button.setDisabled(true);
-            try { await this.serial(() => this.resetAppearance()); } finally { render(); }
-          }));
+          .addButton(button => button.setButtonText(t("Use the team's appearance")).setDisabled(!own)
+            .onClick(() => this.settingsAction(button, render, () => this.serial(() => this.resetAppearance()))));
       }
       if (this.role !== "maintainer") return;
       new Setting(section).setName(t("Share this device's plugin settings now")).setDesc(t("Writes the shared part of each plugin's settings to {path}.", { path: this.teamPath("plugins") }))
-        .addButton(button => button.setButtonText(t("Share")).onClick(async () => {
-          button.setDisabled(true);
-          try { await this.serial(async () => { for (const id of Object.keys(this.sync.plugins)) await this.applySettings(id); await this.saveState(); }); } finally { render(); }
-        }));
+        .addButton(button => button.setButtonText(t("Share")).onClick(() => this.settingsAction(button, render,
+          () => this.serial(async () => { for (const id of Object.keys(this.sync.plugins)) await this.applySettings(id); await this.saveState(); }))));
     };
     render();
+  }
+  settingsAction(button, render, action) {
+    const { runBusy } = require("../../orbit-core/ui/loading");
+    return runBusy(button.buttonEl, () => action(), { deadlineMs: TEAM_SETTINGS_BUSY_DEADLINE_MS })
+      .catch(error => console.error("Orbit Sync: team settings", error))
+      .finally(render);
   }
 }
 

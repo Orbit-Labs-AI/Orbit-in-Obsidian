@@ -292,9 +292,11 @@ test("V3-01: loadSigners rejects non-maintainer committed allowed_signers even w
 
 test("V3-02: SyncEngine.integrate() verifies .obsidian/ BEFORE activation and rolls back untrusted files locally without pushing", async () => {
   const s = makeScratch();
+  const restoreWindow = makeStubWindow();
   try {
     const pluginPath = ".obsidian/plugins/evil/main.js";
     const safeText = "console.log('safe v1');\n";
+    s.write(s.maint, "Tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: ["maint"], plugins: {} }));
     s.write(s.maint, pluginPath, safeText);
     s.write(s.maint, "Tools/obsidian/team-plugins.json", JSON.stringify({
       schema: 1,
@@ -315,12 +317,15 @@ test("V3-02: SyncEngine.integrate() verifies .obsidian/ BEFORE activation and ro
     s.git(attacker, "push", "-q", "origin", "collab");
 
     let sawTamperInAfterIntegrate = false;
+    const bobPlugin = configPluginFor(s.bob);
+    const bobConfig = new ConfigSync(bobPlugin);
     const bobEng = s.engineFor(s.bob, {
-      maintainers: () => ["maint"],
+      verifyObsidian: input => bobConfig.verifyPulledObsidian(input.changed, input.before),
       afterIntegrate: () => {
         if (String(s.read(s.bob, pluginPath) || "").includes("PWNED")) sawTamperInAfterIntegrate = true;
       },
     });
+    bobPlugin.engine = bobEng;
     await bobEng.cycle("manual");
 
     assert.equal(sawTamperInAfterIntegrate, false, "untrusted .obsidian/ file must be rolled back BEFORE afterIntegrate activation");
@@ -328,6 +333,7 @@ test("V3-02: SyncEngine.integrate() verifies .obsidian/ BEFORE activation and ro
     assert.ok(bobEng.localRolledBack.has(pluginPath), "rolled back path tracked to keep out of commits/resets");
     assert.match(s.git(s.remote, "show", `collab:${pluginPath}`), /PWNED/, "member device never pushed back to protected branch");
   } finally {
+    restoreWindow();
     s.cleanup();
   }
 });
@@ -343,6 +349,7 @@ test("V3-02: untracked .obsidian/ files, local personal plugins, and orbit-ident
     s.write(s.maint, ".obsidian/plugins/orbit-identity/manifest.json", idManifest);
     s.write(s.maint, ".obsidian/plugins/orbit-identity/styles.css", idStyles);
     s.write(s.maint, ".obsidian/plugins/orbit-identity/agent.mjs", idAgent);
+    s.write(s.maint, "Tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: ["maint"], plugins: {} }));
     s.write(s.maint, "Tools/obsidian/collaboration-plugins.json", JSON.stringify({
       schema: 1,
       plugins: {
@@ -378,6 +385,7 @@ test("V3-02: untracked .obsidian/ files, local personal plugins, and orbit-ident
         await fs.promises.writeFile(path.join(s.bob, rel), Buffer.from(buf));
       },
       remove: async rel => fs.promises.rm(path.join(s.bob, rel), { force: true }),
+      mkdir: async rel => fs.promises.mkdir(path.join(s.bob, rel), { recursive: true }),
     };
     const mockApp = {
       vault: {
@@ -523,7 +531,16 @@ test("V3-09 & @w2-explorer: settleEditors preserves unsaved editor text on remot
       close: async () => {},
     };
 
-    const eng = s.engineFor(s.bob, { editors: async () => session });
+    const events = [], heads = [];
+    const pluginHost = Object.assign(Object.create(SyncPlugin.prototype), {
+      app: { workspace: { trigger: (name, payload) => events.push({ name, payload }) } },
+      publish: (kind, detail) => heads.push({ kind, detail }),
+    });
+    const eng = s.engineFor(s.bob, {
+      editors: async () => session,
+      pulling: detail => SyncPlugin.prototype.announcePulling.call(pluginHost, detail),
+      pulled: detail => SyncPlugin.prototype.announcePulled.call(pluginHost, detail),
+    });
     await eng.cycle("manual");
 
     assert.deepEqual(redirected, [["notes/old.md", "notes/renamed.md", "line 1 bob typing\nline 2\nline 3\nline 4\nline 5\nline 6 remote edit\n"]]);
@@ -533,21 +550,13 @@ test("V3-09 & @w2-explorer: settleEditors preserves unsaved editor text on remot
     const delRecords = fs.readdirSync(conflictDir).map(name => JSON.parse(fs.readFileSync(path.join(conflictDir, name), "utf8")));
     assert.ok(delRecords.some(c => c.path === "notes/keep.md" && c.kind === "deleted" && c.deletedBy === "theirs"));
 
-    const events = [];
-    const pluginHost = Object.assign(Object.create(SyncPlugin.prototype), {
-      app: { workspace: { trigger: (name, payload) => events.push({ name, payload }) } },
-      configSync: { ready: false },
-      layoutSync: { teamChanged: async () => {} },
-      presence: { refresh: async () => {} },
-      auditLog: async () => {},
-      clearAuthFailures() {},
-      updateUi: async () => {},
-    });
-    await SyncPlugin.prototype.afterIntegrate.call(pluginHost, { changed: ["notes/renamed.md"], before: "abc123", git: null });
-    assert.equal(events.length, 1);
-    assert.equal(events[0].name, "orbit-sync:pulled");
-    assert.deepEqual(events[0].payload.changed, ["notes/renamed.md"]);
-    assert.equal(events[0].payload.before, "abc123");
+    assert.deepEqual(events.map(event => event.name), ["orbit-sync:pulling", "orbit-sync:pulled"]);
+    const pulled = events[1].payload;
+    assert.deepEqual([...pulled.changed].sort(), ["notes/keep.md", "notes/old.md", "notes/renamed.md"]);
+    assert.deepEqual({ added: pulled.added, modified: pulled.modified, deleted: [...pulled.deleted].sort() }, { added: ["notes/renamed.md"], modified: [], deleted: ["notes/keep.md", "notes/old.md"] });
+    assert.equal(pulled.after, s.git(s.bob, "rev-parse", "HEAD").trim());
+    assert.notEqual(pulled.before, pulled.after);
+    assert.deepEqual(heads.map(head => [head.kind, head.detail.own, head.detail.after]), [["git.head", false, pulled.after]]);
   } finally {
     s.cleanup();
   }
@@ -698,21 +707,25 @@ test("V3-11: engine keeps >20 conflicts, large copy card sets keep primary + ope
 });
 
 test("V3-12: mutating git commands enforce bounded timeouts and maintain() waits/bounds foreground maintenance", async () => {
-  const seen = [];
+  let now = 0, killed = false;
+  const queue = [];
+  const clock = { now: () => now, setTimeout: (fn, ms) => { queue.push({ at: now + ms, fn }); return queue.length; }, clearTimeout: () => {} };
   const git = createGit({
-    execFile: (bin, args, opts, cb) => {
-      seen.push({ args, timeout: opts.timeout });
-      cb(null, Buffer.from(""), Buffer.from(""));
-    },
+    execFile: (bin, args, opts, cb) => ({ stdin: { on() {}, end() {} }, kill: () => { killed = true; setImmediate(() => cb(Object.assign(new Error("killed"), { code: null }), Buffer.from(""), Buffer.from(""))); return true; } }),
     cwd: os.tmpdir(),
     binary: "git",
+    clock,
   });
-  await git.run(["commit", "-m", "hi"]);
-  await git.run(["maintenance", "run", "--auto"]);
-  assert.equal(seen[0].timeout, MUTATING_TIMEOUT_MS);
-  assert.ok(seen[0].timeout > 0);
-  assert.equal(seen[1].timeout, MAINTENANCE_TIMEOUT_MS);
-  assert.ok(seen[1].timeout > 0);
+  const killedAfter = async args => {
+    const started = now;
+    killed = false;
+    const failure = git.run(args).catch(error => error);
+    while (!killed && queue.length) { const timer = queue.shift(); now = timer.at; timer.fn(); }
+    assert.equal((await failure).code, "TIMEOUT");
+    return now - started;
+  };
+  assert.equal(await killedAfter(["commit", "-m", "hi"]), MUTATING_TIMEOUT_MS);
+  assert.equal(await killedAfter(["maintenance", "run", "--auto"]), MAINTENANCE_TIMEOUT_MS);
 
   let maintCalls = 0;
   const eng = new SyncEngine({
@@ -866,7 +879,7 @@ test("V3-27: LayoutSync aborts startup on drafts/unsaved work/input, skips captu
     lastInput: 0,
     hasDrafts: () => hasDraft,
     isReloading: () => reloading,
-    trustedJson: async () => ({ schema: 1, by: "maint", left: { id: "l", type: "split", collapsed: false }, right: { id: "r", type: "split", collapsed: false } }),
+    trustedJson: async () => ({ schema: 1, by: "maint", left: { id: "l", type: "split", collapsed: false, children: [{ id: "t", type: "tabs", children: [{ id: "f", type: "leaf", state: { type: "file-explorer", state: {} } }] }] }, right: { id: "r", type: "split", collapsed: false } }),
     serial: async fn => fn(),
     writeJson: async (file, data) => { written.push({ file, data }); },
     problems: new Map(),
@@ -1110,6 +1123,18 @@ function makeDiskAdapter(dir) {
   };
 }
 
+function configPluginFor(dir) {
+  return {
+    app: {
+      vault: { configDir: ".obsidian", adapter: makeDiskAdapter(dir), getFiles: () => [], on: () => ({}), offref() {} },
+      workspace: { on: () => ({}), offref() {}, trigger() {} },
+      plugins: { manifests: {}, plugins: {} },
+    },
+    manifest: { id: "orbit-sync", dir: ".obsidian/plugins/orbit-sync" },
+    render() {},
+  };
+}
+
 function makeStubWindow() {
   const prev = globalThis.window;
   const stub = {
@@ -1243,10 +1268,13 @@ test("V3-07 (#92.6): removes hardcoded yhyfhgs maintainer fallback across policy
     s.git(s.maint, "commit", "-q", "-m", "lowercase sync config + app", "--author", "alice <alice@users.noreply.github.com>");
     s.git(s.maint, "push", "-q", "origin", "collab");
 
-    const bobEngLower = s.engineFor(s.bob);
+    const lowerPlugin = configPluginFor(s.bob);
+    const lowerConfig = new ConfigSync(lowerPlugin);
+    const bobEngLower = s.engineFor(s.bob, { verifyObsidian: input => lowerConfig.verifyPulledObsidian(input.changed, input.before) });
+    lowerPlugin.engine = bobEngLower;
     await bobEngLower.cycle("manual");
     const pulledLower = await bobEngLower.verifyPulledObsidian([".obsidian/app.json"], "");
-    assert.equal(pulledLower.untrusted.length, 0, "alice listed in lowercase tools/obsidian/sync.json is trusted");
+    assert.deepEqual(pulledLower, [], "alice listed in lowercase tools/obsidian/sync.json is trusted");
 
     s.write(s.maint, ".obsidian/app.json", "{\"pwned\":1}\n");
     s.git(s.maint, "add", ".obsidian/app.json");
@@ -1255,7 +1283,7 @@ test("V3-07 (#92.6): removes hardcoded yhyfhgs maintainer fallback across policy
     s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
 
     const unlistedRes = await bobEngLower.verifyPulledObsidian([".obsidian/app.json"], "");
-    assert.equal(unlistedRes.untrusted.length, 1, "yhyfhgs is not trusted unless named in sync.json maintainers");
+    assert.deepEqual(unlistedRes, [".obsidian/app.json"], "yhyfhgs is not trusted unless named in sync.json maintainers");
     assert.equal(s.read(s.bob, ".obsidian/app.json"), "{}\n", "untrusted yhyfhgs edit rolled back to alice's trusted content");
 
     s.git(s.bob, "checkout", "--", ".obsidian/app.json");
@@ -1287,8 +1315,8 @@ test("V3-07 (#92.6): removes hardcoded yhyfhgs maintainer fallback across policy
     s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
 
     const emptyMaintCheck = await bobEngLower.verifyPulledObsidian([".obsidian/app.json"], "");
-    assert.equal(emptyMaintCheck.untrusted.length, 1, "yhyfhgs must NOT be trusted implicitly when maintainers is missing");
-    assert.equal(s.read(s.bob, ".obsidian/app.json"), null, "untrusted yhyfhgs edit removed when sync.json names no maintainers");
+    assert.deepEqual(emptyMaintCheck, [".obsidian/app.json"], "yhyfhgs must NOT be trusted implicitly when maintainers is missing");
+    assert.equal(s.read(s.bob, ".obsidian/app.json"), "{}\n", "the version alice wrote while she maintained the team comes back; nothing is deleted");
   } finally {
     restoreWindow();
     s.cleanup();
@@ -1586,6 +1614,7 @@ test("DEV8-FIX-03: LayoutSync.capture skips Tools/obsidian/layout.json writes an
 
 test("dev.9: ConfigSync.verifyPulledObsidian loads sync.json maintainers before first pull so .obsidian/appearance.json is never unlinked on fresh member clones", async () => {
   const s = makeScratch();
+  const restoreWindow = makeStubWindow();
   try {
     s.write(s.maint, "Tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: ["maint"], plugins: {} }, null, 2) + "\n");
     s.write(s.maint, ".obsidian/appearance.json", JSON.stringify({ nativeMenus: false, theme: "moonstone" }, null, 2) + "\n");
@@ -1610,6 +1639,7 @@ test("dev.9: ConfigSync.verifyPulledObsidian loads sync.json maintainers before 
         await fs.promises.writeFile(full, Buffer.from(buf));
       },
       remove: async rel => fs.promises.unlink(path.join(s.bob, ...rel.split("/"))),
+      mkdir: async rel => fs.promises.mkdir(path.join(s.bob, ...rel.split("/")), { recursive: true }),
     };
     const mockApp = {
       vault: { configDir: ".obsidian", adapter, on: () => ({}), offref: () => {} },
@@ -1617,14 +1647,20 @@ test("dev.9: ConfigSync.verifyPulledObsidian loads sync.json maintainers before 
       plugins: { plugins: { "orbit-identity": { api: { getActor: () => "bob", getMembers: () => [{ id: "maint" }, { id: "bob" }] } } }, enabledPlugins: new Set() },
     };
     const git = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env });
-    const cfg = new ConfigSync({ app: mockApp, manifest: { id: "orbit-sync" }, git, render() {} });
+    const cfg = new ConfigSync({ app: mockApp, manifest: { id: "orbit-sync" }, engine: { git }, render() {} });
     assert.equal(cfg.state.maintainers, null, "precondition: state.maintainers not yet loaded");
+    const verified = [];
+    const verify = cfg.verifyObsidian.bind(cfg);
+    cfg.verifyObsidian = (file, options) => { verified.push(file); return verify(file, options); };
 
     const rolled = await cfg.verifyPulledObsidian([".obsidian/appearance.json"]);
+    assert.deepEqual(verified, [".obsidian/appearance.json"], "the pulled file was verified, not skipped for want of Git");
+    assert.deepEqual(cfg.trustedMaintainers(), ["maint"]);
     assert.deepEqual(rolled, [], "trusted maintainer appearance.json must not be rolled back or unlinked");
     assert.equal(fs.existsSync(path.join(s.bob, ".obsidian/appearance.json")), true, "appearance.json remains on disk");
     assert.deepEqual(JSON.parse(s.read(s.bob, ".obsidian/appearance.json")), { nativeMenus: false, theme: "moonstone" });
   } finally {
+    restoreWindow();
     s.cleanup();
   }
 });

@@ -5,17 +5,10 @@ const { diffKeys } = require("../../orbit-collab-core/diff");
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { documentOwner, documentLogins } = require("../../orbit-collab-core/document-metadata");
 const reviewStateMod = require("../../orbit-collab-core/review-state");
-const { reviewState, waitsFor, bannerLine, withBanner, MOVES, VERDICTS } = reviewStateMod;
-const canStepFallback = (info, to, actor, asked) => {
-  if (info.state === "approved" && to === "pending") {
-    return info.reviewers.includes(actor) || info.authors.includes(actor) || (!info.authors.length && Boolean(asked) && asked === actor);
-  }
-  return VERDICTS.includes(to) ? info.reviewers.includes(actor) : waitsFor(info, actor, asked);
-};
-const canStep = (info, to, actor, asked) => (typeof reviewStateMod.canStepReview === "function"
-  ? reviewStateMod.canStepReview(info, to, actor, { requester: asked })
-  : canStepFallback(info, to, actor, asked));
-const { mayResend } = require("../../orbit-collab-core/activity");
+const { reviewState, bannerLine, withBanner, MOVES, VERDICTS } = reviewStateMod;
+const canStep = (info, to, actor, asked) => reviewStateMod.canStepReview(info, to, actor, { requester: asked });
+const { mayResend } = require("../../orbit-core/collab/resend");
+const { REVIEW_OPTION_IDS } = require("../../orbit-core/collab/core-constants");
 const { layout } = require("../../orbit-core/collab/placement");
 
 const ATTACHMENT_INDEX = /^attachments\/清单\.json$/i;
@@ -138,7 +131,7 @@ function reviewMove(before, after, { actor, requester = "", decisionOf = null, p
 function pageDecision(decision, path) {
   if (!decision || decision.exists !== true || decision.deleted || decision.archived || typeof path !== "string" || !path) return false;
   const link = path.replace(/\.md$/i, "");
-  return typeof decision.rationale === "string" && decision.rationale.startsWith(`审阅 [[${link}|`) && Array.isArray(decision.options) && decision.options.join(",") === "approve,revise";
+  return typeof decision.rationale === "string" && decision.rationale.startsWith(`审阅 [[${link}|`) && Array.isArray(decision.options) && decision.options.join(",") === REVIEW_OPTION_IDS;
 }
 function replaceable(id, ask) {
   if (!id) return true;
@@ -148,14 +141,23 @@ function replaceable(id, ask) {
 
 const FENCE = "```orbit-decision", CLOSE = "```", DECISION_ID = /^\{"id":"([0-9a-f-]{36})"\}$/;
 const MENTION = /^(?:@所有人|@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?(?: @[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)*)$/;
+const BLOCK_PREFIX_MAX_CHARS = 64;
+const BLOCK_PREFIX = /^(?:[ \t]{0,3}>[ \t]?)*[ \t]*$/, QUOTE_BLANK = /^(?:[ \t]{0,3}>[ \t]?)+$/;
+const blankLines = lines => lines.every(line => !line.trim() || QUOTE_BLANK.test(line));
+function blockPrefix(line) {
+  if (typeof line !== "string" || !line.endsWith(FENCE)) return null;
+  const prefix = line.slice(0, line.length - FENCE.length);
+  return prefix.length <= BLOCK_PREFIX_MAX_CHARS && BLOCK_PREFIX.test(prefix) ? prefix : null;
+}
 function decisionScan(lines) {
   const blocks = [];
   let other = 0;
   for (let index = 0; index < lines.length;) {
     const mention = lines[index].length <= 2000 && MENTION.test(lines[index]) && lines[index + 1] === FENCE ? lines[index] : "";
-    const at = mention ? index + 1 : index, id = DECISION_ID.exec(lines[at + 1] || "")?.[1];
-    if (lines[at] === FENCE && id && UUID.test(id) && lines[at + 2] === CLOSE) { blocks.push({ id, mention }); index = at + 3; continue; }
-    if (lines[index].trim()) other++;
+    const at = mention ? index + 1 : index, prefix = mention ? "" : blockPrefix(lines[at]), body = lines[at + 1] || "";
+    const id = prefix !== null && body.startsWith(prefix) ? DECISION_ID.exec(body.slice(prefix.length))?.[1] : undefined;
+    if (prefix !== null && lines[at] === `${prefix}${FENCE}` && id && UUID.test(id) && lines[at + 2] === `${prefix}${CLOSE}`) { blocks.push({ id, mention }); index = at + 3; continue; }
+    if (lines[index].trim() && !QUOTE_BLANK.test(lines[index])) other++;
     index++;
   }
   return { blocks, other };
@@ -334,8 +336,8 @@ function judgeChange({ before, after, actor = "", follows = null, members = null
     for (const hunk of diffKeys(x, y)) {
       const gone = x.slice(hunk.a0, hunk.a1), added = y.slice(hunk.b0, hunk.b1), at = offset + hunk.a0 - 1;
       const context = { blocked, at, actor, members, decisionOf };
-      if (!gone.length && decisionStretch(added, { ...context, added: true })) { kinds.add("decision"); continue; }
-      if (!added.length && decisionStretch(gone, { ...context, added: false })) { kinds.add("decision"); continue; }
+      if (blankLines(gone) && decisionStretch(added, { ...context, added: true })) { kinds.add("decision"); continue; }
+      if (blankLines(added) && decisionStretch(gone, { ...context, added: false })) { kinds.add("decision"); continue; }
       if (decisionScan(added).blocks.length || decisionScan(gone).blocks.length) kinds.add("decision");
       refused = true;
     }

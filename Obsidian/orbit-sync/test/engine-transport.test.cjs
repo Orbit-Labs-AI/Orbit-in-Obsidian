@@ -1,0 +1,95 @@
+"use strict";
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { SyncEngine } = require("../src/engine");
+const { execFile } = require("node:child_process");
+const { GitError, createGit } = require("../src/git");
+const { fakeClock, scratchRepos, engineFor } = require("./engine-helpers.cjs");
+
+const AUTH = "remote: Invalid username or token.\nfatal: Authentication failed for 'https://github.com/o/r.git/'";
+const ok = () => ({ code: 0, stdout: Buffer.alloc(0), stderr: "" });
+const authError = args => new GitError(AUTH, { code: 128, stderr: AUTH, args });
+
+function engineWith(run, gitDir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-sync-transport-"))) {
+  const seen = [];
+  const engine = new SyncEngine({ git: { run: async (args, options = {}) => { seen.push({ command: args[0], config: options.config || [], timeout: options.timeout }); return run(args, options, seen.length); } }, fs: fs.promises, root: os.tmpdir(), clock: fakeClock() });
+  engine.gitDir = gitDir;
+  return { engine, seen, gitDir };
+}
+const REPO = { branch: "collab", remote: "origin", remoteBranch: "collab", tracking: "refs/remotes/origin/collab", https: true };
+
+test("a fetch and a push end a stalled transfer by Git's low-speed limit and authenticate in their first request on an https remote", async () => {
+  const { engine, seen } = engineWith(() => ok());
+  await engine.fetch(REPO);
+  await engine.transfer(REPO, ["push", "--porcelain", "origin", "refs/heads/collab:refs/heads/collab"]);
+  await engine.fetch({ ...REPO, https: false });
+  assert.deepEqual(seen.map(item => item.command), ["fetch", "push", "fetch"]);
+  for (const item of seen.slice(0, 2)) assert.deepEqual(item.config, ["http.lowSpeedLimit=1000", "http.lowSpeedTime=20", "http.proactiveAuth=basic"]);
+  assert.deepEqual(seen[2].config, ["http.lowSpeedLimit=1000", "http.lowSpeedTime=20"], "no credentials go out first over another transport");
+  assert.ok(seen.every(item => item.timeout === 120000));
+});
+
+test("at the first authentication failure with proactive authentication the device tries the old way, and keeps to it once that works", async () => {
+  const { engine, seen, gitDir } = engineWith((args, options) => (options.config.includes("http.proactiveAuth=basic") ? Promise.reject(authError(args)) : ok()));
+  await engine.fetch(REPO);
+  assert.deepEqual(seen.map(item => item.config.includes("http.proactiveAuth=basic")), [true, false]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(gitDir, "orbit-sync", "transport.json"), "utf8")).proactiveAuth, false);
+  await engine.fetch(REPO);
+  assert.equal(seen.at(-1).config.includes("http.proactiveAuth=basic"), false);
+  const again = engineWith(() => ok(), gitDir);
+  await again.engine.fetch(REPO);
+  assert.equal(again.seen[0].config.includes("http.proactiveAuth=basic"), false, "a restart keeps the device's choice");
+});
+
+test("an authentication failure that the old way meets too is a real one: it is reported and the device keeps proactive authentication", async () => {
+  const { engine, seen, gitDir } = engineWith(args => Promise.reject(authError(args)));
+  const failure = await engine.fetch(REPO).catch(error => error);
+  assert.match(failure.message, /Authentication failed/);
+  assert.equal(seen.length, 2);
+  assert.equal(fs.existsSync(path.join(gitDir, "orbit-sync", "transport.json")), false);
+  assert.equal(await engine.proactiveAuthAllowed(), true);
+});
+
+test("a push that the old way gets rejected as behind proves the credentials, so the device keeps to the old way", async () => {
+  const REJECTED = " ! [rejected]        collab -> collab (fetch first)\nerror: failed to push some refs";
+  const { engine, gitDir } = engineWith((args, options) => Promise.reject(options.config.includes("http.proactiveAuth=basic") ? authError(args) : new GitError(REJECTED, { code: 1, stderr: REJECTED, args })));
+  const failure = await engine.transfer(REPO, ["push", "--porcelain", "origin", "refs/heads/collab:refs/heads/collab"]).catch(error => error);
+  assert.match(failure.stderr, /rejected/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(gitDir, "orbit-sync", "transport.json"), "utf8")).proactiveAuth, false);
+});
+
+test("the remote's address decides proactive authentication: https only, for every address the remote has", async () => {
+  const s = scratchRepos();
+  try {
+    const bob = engineFor(s, s.bob);
+    await bob.locate();
+    assert.equal((await bob.upstreamOf("collab")).https, false, "a path remote");
+    s.git(s.bob, "config", "remote.origin.url", "https://github.com/o/r.git");
+    assert.equal((await bob.upstreamOf("collab")).https, true);
+    s.git(s.bob, "config", "remote.origin.pushurl", "git@github.com:o/r.git");
+    assert.equal((await bob.upstreamOf("collab")).https, false);
+    s.git(s.bob, "config", "--unset", "remote.origin.pushurl");
+    s.git(s.bob, "remote", "add", "other", "http://example.invalid/r.git");
+    assert.equal((await bob.upstreamOf("collab")).https, true, "another remote does not matter");
+  } finally { s.cleanup(); }
+});
+
+test("a fetch that fails with Git's HTTP/2 framing error leaves the device offline, retries after the offline delay and records nothing that asks for a person", async () => {
+  const s = scratchRepos();
+  try {
+    const HTTP2 = "error: RPC failed; curl 16 Error in the HTTP2 framing layer\nfatal: expected flush after ref listing";
+    const records = [];
+    const log = { error: event => records.push(["error", event]), warn: event => records.push(["warn", event]), info: (event, data, options) => records.push([options?.keep === "local" ? "local" : options?.keep ? "shared" : "info", event]), perf() {} };
+    const real = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env });
+    const git = { ...real, run: (args, options) => (args[0] === "fetch" ? Promise.reject(new GitError(HTTP2, { code: 128, stderr: HTTP2, args })) : real.run(args, options)) };
+    const bob = new SyncEngine({ git, fs: fs.promises, root: s.bob, clock: fakeClock(Date.now()), settings: { fetchMs: 10000, log } });
+    const delay = await bob.cycle("timer");
+    assert.equal(bob.status().state, "offline");
+    assert.equal(delay, 10000);
+    assert.deepEqual(records.filter(([level]) => level === "error" || level === "shared"), []);
+    assert.deepEqual(records.filter(([, event]) => event === "sync.error"), [["local", "sync.error"]]);
+  } finally { s.cleanup(); }
+});

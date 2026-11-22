@@ -1,5 +1,7 @@
 "use strict";
 
+const { protectedFor } = require("../../orbit-core/collab/access");
+
 const SCHEMA = 1, MAX_ENTRIES = 200, MAX_LENGTH = 200;
 const KEPT_DIR = "orbit-sync/kept";
 const lower = value => String(value).toLowerCase();
@@ -37,10 +39,11 @@ function rulesFor(parsed, login) {
   if (!parsed || parsed.error) return null;
   const who = typeof login === "string" && /^[a-z0-9-]{1,39}$/i.test(login) ? login : "";
   const allow = parsed.allow.filter(entry => who || !entry.includes("{login}")).map(entry => matcher(entry.replace(/\{login\}/g, who)));
-  return { paths: parsed.paths.map(matcher), allow, topLevel: parsed.topLevel, gitHook: parsed.gitHook, login: who };
+  return { paths: parsed.paths.map(matcher), allow, topLevel: parsed.topLevel, gitHook: parsed.gitHook, login: who, source: { paths: parsed.paths, allow: parsed.allow } };
 }
 function isProtected(path, rules) {
   if (!rules || typeof path !== "string" || !path) return false;
+  if (rules.source) return protectedFor(rules.source, rules.login, path);
   return rules.paths.some(item => matches(path, item)) && !rules.allow.some(item => matches(path, item));
 }
 const topOf = path => String(path).split("/")[0];
