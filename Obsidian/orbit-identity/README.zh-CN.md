@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文 · [产品指南](../../docs/human/zh-CN/orbit-collab/identity-and-sync.md) · [智能体规范（英文）](../../docs/agent/orbit-collab/README.md)
 
-为桌面版 Obsidian 中的 Orbit 协作提供本地 GitHub 署名、共享成员名册，以及协作日志／Markdown 服务。**0.0.9，随 Orbit 协作套件 0.0.9 发布（并在面向 0.1.0 的 0.1.0-dev.11 开发构建中持续更新）。请将所有已安装的 Orbit 插件同时更新。** 这是署名约定，不是身份认证或角色系统。
+为桌面版 Obsidian 中的 Orbit 协作提供本地 GitHub 署名、共享成员名册，以及协作日志／Markdown 服务。**0.0.9，随 Orbit 协作套件 0.0.9 发布（并在面向 0.1.0 的开发构建中持续更新，最新为 0.1.0-dev.12）。请将所有已安装的 Orbit 插件同时更新。** 这是署名约定，不是身份认证或角色系统。
 
 ## 功能
 
@@ -45,7 +45,7 @@ bash install.sh /absolute/path/to/test-vault .custom-obsidian
 
 手动安装同样将这三个文件放入 `<vault>/<config>/plugins/orbit-identity/`。保留本地配置及安装链接；使用稳定副本，不要依赖会切换分支的工作区。在 **Settings → Community plugins（设置 → 第三方插件）** 中先启用 **Orbit Identity**，再启用 Board／Decisions。不要仅为验证源码修改而安装到个人配置。
 
-如果仓库带有 Orbit Sync（存在 `<config>/plugins/orbit-sync/manifest.json`）而它未开启，Identity 会在界面加载完成后为每次会话开启一次，因此更新后的第一次会话无需手动操作；此后由共享的插件列表保持开启。失败时显示在**身份与成员**中，不弹窗。
+如果仓库带有 Orbit Sync（存在 `<config>/plugins/orbit-sync/manifest.json`）而它未开启，Identity 会在启动进入空闲后为每次会话开启一次，因此更新后的第一次会话无需手动操作；此后由共享的插件列表保持开启。失败时显示在**身份与成员**中，不弹窗。如果那时 Orbit Sync 已开启却还没有加载（例如在库打开后才启用插件），Identity 最多等它 5 秒，仍未加载才提示 Orbit Sync 未能加载，并提供**改由 Obsidian Git 同步**。
 
 ## 快速开始与命令
 

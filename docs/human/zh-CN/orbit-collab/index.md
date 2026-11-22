@@ -69,7 +69,7 @@ Orbit Collab 运行于 macOS、Linux 或 Windows 上的 **Obsidian 桌面端**�
 你可以根据手头任务直接进入对应的专题指南：
 
 - **了解套件分层结构、离线收敛机制与安全边界**：阅读 [分层架构与安全信任模型](architecture.md)。
-- **配置目录负责人、处理同步拦截或恢复历史快照**：阅读 [身份归属与实时同步指南](identity-and-sync.md)。
+- **配置目录负责人、处理同步拦截或恢复历史快照**：阅读 [身份归属与自动同步指南](identity-and-sync.md)。
 - **高效使用三栏目录、绘制跨平台图表或插入链接卡片**：阅读 [三栏导航、图表与智能卡片](navigation-and-content.md)。
 - **在多视图看板管理任务、发起页边审阅、组织投票或查看统计**：阅读 [任务看板、页边批注、决策与通知](collaboration-workflows.md)。
 - **绑定知识库目录与代码仓库、查阅拉取请求或外发规格文档**：阅读 [项目工作区与 GitHub 协作指南](projects-and-github.md)。

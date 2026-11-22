@@ -38,12 +38,14 @@
 - 投票结束、任务到期等时刻一到，提醒立即更新，不再等下一次轮询；Obsidian 空闲时不再每分钟重新计算提醒；启动时载入账户回执不再让整个协作套件的视图再刷新一遍。未启用 Orbit Notify 时的提醒对话框，按钮在操作期间显示忙碌状态并总会恢复，内容不变时列表不再重绘。
 - 大型库中审阅列表只读取待审阅的页面，不再每次重绘都扫描全部笔记。
 - 忙碌的按钮显示统一的加载图标，宽度和文字不变；成员名单载入前画出的头像，会在名单载入后换成名单中的颜色。
-- “重建缓存并清理”也会清除本设备的解析缓存和文档移动索引，下次启动会完整读取一次笔记和 Git 历史。
+- “重建缓存并清理”也会清除本设备的解析缓存和文档移动索引，下次启动会完整读取一次笔记和 Git 历史。它要删除的“其他账号的索引快照”只包括文件名是 GitHub 登录名的 `index/<login>.json`，因此旁边的解析缓存 `index/sources.cache.json` 不会被当作这种快照列出。
 - 每次提交后不再逐个检查已删除页面的磁盘路径，为此启动的 Git 进程从 6 个减为 3 个。
 
 #### 面向 Agent 与开发者
 
+- 评论服务必须提供 `sourcesReady()`：Identity 会以“The comment provider is incompatible. Update the collaboration plugins together.”拒绝旧版本的评论服务。更新逐个重新加载插件时，从 Identity 重新加载到 Orbit Comments 重新加载之间的几秒内评论暂不可用；旧版本的服务会在 Identity 读完记录之前读取记录并删除位置提示。
 - Identity 通过启动调度器发布启动里程碑 `identity:actor`、`identity:journal`、`identity:workspace` 和 `identity:reminders`（失败时也会发布），并在卸载时重置；布局阶段之前，`reminders.list`、`ack` 和 `open` 以 `notReady` 拒绝。
+- Identity 在启动进入空闲后（`idle` 优先级的调度任务）开启 Orbit Sync，不再在布局就绪时开启。此时 Orbit Sync 已开启却还没有加载（例如在库打开后才启用插件）时，Identity 通过启动调度器等待 `sync:first-cycle`，最多 5 秒（`SYNC_LOAD_WAIT_MS`），只有仍未加载时才报告 Orbit Sync 未能加载。
 - API 新增 `warming(keys)`、`currentRefresh()`、`problems()`、`membersReady()`、`membersRevision()` 和 `access.editRefusal(path, { actor })`。`orbit-collab:changed` 和变更总线的 `store.records` 带有 `{ keys, places }`（`keys: null` 表示全部重新读取）；`orbit-identity:changed` 和 `identity.actor` 只在操作者、问题、管理员或成员名单变化时触发，单纯切回窗口不再触发；新增事件 `orbit-reminders:changed` `{ cause }`。
 - 未知的请求操作以 `code: "ORBIT_REQUEST_UNKNOWN_OPERATION"` 拒绝，白板布局以 `ORBIT_BOARD_LAYOUT_UNSUPPORTED` 拒绝；`workspace.scan` 新增 `persistence`；`store.catalog` 列出本机的文档移动索引和解析缓存，并说明任何设备都会清理锚点提示。
 

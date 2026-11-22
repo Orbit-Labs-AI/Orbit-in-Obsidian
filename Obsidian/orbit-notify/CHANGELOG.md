@@ -33,7 +33,7 @@ Toward Orbit Collab 0.1.0 (not released; the changes below are part of its devel
 
 #### Fixed
 
-- The notification panel in the right sidebar no longer holds Obsidian's start for up to about 10 seconds, and a restored team activity tab no longer makes Obsidian's layout wait for the Git log.
+- The notification panel in the right sidebar no longer holds Obsidian's start for up to about 10 seconds, and a restored team activity tab no longer makes Obsidian's layout wait for the Git log. Measured in the isolated end-to-end harness on a test vault of 120 notes, a reload with the panel visible reached an interactive workspace after 10,204 ms on the installed build and after 355 ms on this build before its end-to-end fixes; in the same comparison, opening the inbox took 89 ms instead of 11 ms.
 - Snoozed reminders (Remind in 1 hour and the like) no longer raise their banner up to 10 minutes late.
 - Refresh no longer spins for as long as teammates keep syncing.
 - A moment of Identity diagnostics during a pull no longer counts as a Git failure with a "Git activity is unavailable" notice, and a banner click during a pull no longer reports that the identity changed.
@@ -57,7 +57,8 @@ Toward Orbit Collab 0.1.0 (not released; the changes below are part of its devel
 #### For agents and developers
 
 - `api.provide(id, { list(), onChange })` and `api.withdraw(id)` let another plugin add device-local to-do and activity rows (Orbit Projects' review requests and news) that never enter account state or snapshots; their read and archive marks use opaque IDs. Notify publishes `settings { plugin: "orbit-notify" }` on the change bus after a settings change.
-- The inbox and team activity move onto the shared load state, keyed list, busy controls and a device-local view snapshot (`orbit-view-snapshot:orbit-notify:inbox:<login>`, no excerpts); the dashboard's styles are the kit's `stats` layer.
+- The inbox and team activity move onto the shared load state, keyed list, busy controls and a device-local view snapshot (`orbit-view-snapshot:orbit-notify:inbox:<login>`, no excerpts); the dashboard's styles are the kit's `stats` layer. Each inbox section passes the drawing of its rows to its end marker, which watches for the view only once they are drawn, so a section, Read included, opens with 30 rows and loads older ones when you scroll to its end.
+- A Refresh of the team activity feed or the statistics dashboard that fails or reaches its 15 s deadline is recorded in diagnostics as `notify.refresh-failed` (a warning with the error's name) and leaves no unhandled rejection in the developer console; the view shows the error with Retry.
 - The statistics cache is `stats-cache/days-v1.json`, version 4, with a persisted day index and hashed @-names; new diagnostics `notify.stats-backfill`, `notify.stats-failed`, `notify.stats-timeout`, `notify.stats-index` and `notify.stats-progress`.
 - Banners and the test banner use the window's `Notification` at the moment they are sent, so the e2e recorder catches them after a relaunch.
 

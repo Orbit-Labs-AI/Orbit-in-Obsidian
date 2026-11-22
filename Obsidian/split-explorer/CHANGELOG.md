@@ -12,7 +12,7 @@ Split Explorer becomes **Orbit Split View**: three panes instead of a pile of to
 #### Changed
 
 - The middle and Agent panes are created only when you turn the split on, run Show Agent section, change the layout or the switcher in this device's settings, or on a new device's first start; with the Agent pane closed the split is off and Files lists everything, and with the middle pane closed the upper pane lists every switcher folder.
-- A team settings change that arrives by sync (layout, switcher, Agent list position) no longer rebuilds this device's panes; the team layout or your own action does.
+- A team settings change that arrives by sync (layout, switcher, Agent list position) no longer rebuilds this device's panes; the team layout or your own action does. The one exception is a new device's first session. Orbit Sync applies the team's settings after its trust check, which can end after the first-run set-up ran at idle; when they reach a device without settings of its own later in that session, the set-up adds the panes they ask for, once, unless you closed the Agent pane. A new member's middle pane therefore appears without a restart.
 
 #### Fixed
 
@@ -23,6 +23,7 @@ Split Explorer becomes **Orbit Split View**: three panes instead of a pile of to
 - When two devices make the same edit to a line of `.split-explorer`, the edits merge instead of reporting a conflict.
 - The Delete key refuses a top-level folder also while the split is off, and Obsidian's own Move folder to…, Make a copy and New folder with N items are disabled for members on a top-level folder, like rename and delete.
 - The 待审阅 (To review) switch shows that it is on, also to screen readers.
+- The upper pane's 待审阅 button keeps its count, and still hides without Orbit Identity, after the pane's row is drawn again (when the switcher changes or the middle pane opens or closes, as on a new device); before, the count went to the replaced button and the new one showed none.
 - Split View's language follows Orbit Identity's setting and switches at once; its own language row reads "Follows Orbit Identity", and command names follow the language too.
 - File operations are no longer all refused while Orbit Identity is still loading its access rules, and when Identity no longer knows the account, the device stops using the previous account's maintainer rights and review counts.
 - The "Team" label next to shared settings is styled.

@@ -17,7 +17,7 @@
 
 ### 开发版 0.1.0-dev.12
 
-Feature 16（2026-11-22）：每个加载提示都会结束，视图首次显示前不再等待读取，`onload` 只做注册，记录写入约 0.4 秒后就提交，Orbit Projects 重绘并新增功能。十个插件全部重新构建。套件构建 `0.0.9+2026.11.22-dev.12`（Identity 的 `BUILD` 为 `2026.11.22-dev.12`），每个插件包和组件库样式表都以它为标记。成员能注意到的变化列在各插件的更新日志中：[Identity](../orbit-identity/CHANGELOG.zh-CN.md)、[Board](../orbit-board/CHANGELOG.zh-CN.md)、[Decisions](../orbit-decisions/CHANGELOG.zh-CN.md)、[Comments](../orbit-comments/CHANGELOG.zh-CN.md)、[Notify](../orbit-notify/CHANGELOG.zh-CN.md)、[Sync](../orbit-sync/CHANGELOG.zh-CN.md)、[Orbit Split View](../split-explorer/CHANGELOG.zh-CN.md)、[Orbit Projects](../orbit-projects/CHANGELOG.zh-CN.md)、[Diagrams](../diagrams/CHANGELOG.zh-CN.md) 和 [Orbit Cards](../tweet-card/CHANGELOG.zh-CN.md)。写下这些说明之前，本构建没有在 Obsidian 或隔离的端到端测试环境中运行过；依据是离线测试。
+Feature 16（2026-11-22）：每个加载提示都会结束，视图首次显示前不再等待读取，`onload` 只做注册，记录写入约 0.4 秒后就提交，Orbit Projects 重绘并新增功能。十个插件全部重新构建。套件构建 `0.0.9+2026.11.22-dev.12`（Identity 的 `BUILD` 为 `2026.11.22-dev.12`），每个插件包和组件库样式表都以它为标记。成员能注意到的变化列在各插件的更新日志中：[Identity](../orbit-identity/CHANGELOG.zh-CN.md)、[Board](../orbit-board/CHANGELOG.zh-CN.md)、[Decisions](../orbit-decisions/CHANGELOG.zh-CN.md)、[Comments](../orbit-comments/CHANGELOG.zh-CN.md)、[Notify](../orbit-notify/CHANGELOG.zh-CN.md)、[Sync](../orbit-sync/CHANGELOG.zh-CN.md)、[Orbit Split View](../split-explorer/CHANGELOG.zh-CN.md)、[Orbit Projects](../orbit-projects/CHANGELOG.zh-CN.md)、[Diagrams](../diagrams/CHANGELOG.zh-CN.md) 和 [Orbit Cards](../tweet-card/CHANGELOG.zh-CN.md)。之后本构建第一次在隔离的端到端测试环境中以真实的 Obsidian 运行；这次运行发现的问题已在本构建中修复，下方的**端到端证据**说明了哪些场景通过。
 
 #### 共享核心
 
@@ -25,10 +25,12 @@ Feature 16（2026-11-22）：每个加载提示都会结束，视图首次显示
 - **加载提示总会结束。** 加载统一经过一个带空闲时限的加载状态（`ui/load-state.js`）：停止报告进度的加载在 15 秒后以错误和**重试**结束，不再一直转圈。视图首次加载时显示占位骨架；刷新时保留内容，顶部显示一条细进度线（从不变暗）；按下的按钮显示忙碌，但不改变位置、不移走焦点（`runBusy`）。
 - **浮层随插件一起关闭。** 弹出面板、菜单、确认框和提示都是带所属插件的组件库浮层；插件更新或停用时，它打开的浮层随之关闭，不再留下失效的按钮。在弹出面板里的搜索框中按 Esc 先清空文字；用输入法输入时按 Esc 不再关闭日期选择器；从弹出面板里打开的日期选择器或菜单不再关闭该面板；在对话框关闭后才失败的选择会显示提示。
 - **组件库的新部件。** 控件（标签、计数、菜单按钮、提示条、错误状态、更新状态、自动更新的时间）、结构（卡片、能加载内容的对话框、属性、字段、折叠区、分区面板、分栏视图）、带草稿保存的时间线与输入框、差异视图、按键更新并可用键盘导航的列表、虚拟行，以及被拒绝时会撤回的乐观更新。
-- **启动时什么都不等。** 启动调度器安排 Obsidian 布局完成之后的工作（里程碑 `identity:actor`、`identity:journal`、`identity:workspace`、`identity:reminders`、`sync:first-cycle`、`idle`）；每个插件在 `onload` 中最多等待一批读取，视图、对话框和统计在第一次使用时才加载。窗口在后台时积压的重绘在它回到前台时立即完成；在弹出窗口中操作时，主窗口最小化也不会让更新晚一秒。
+- **启动时什么都不等。** 启动调度器安排 Obsidian 布局完成之后的工作（里程碑 `identity:actor`、`identity:journal`、`identity:workspace`、`identity:reminders`、`sync:first-cycle`、`idle`）；每个插件在 `onload` 中最多等待一批读取，视图、对话框和统计在第一次使用时才加载。窗口在后台时积压的重绘在它回到前台时立即完成；在弹出窗口中操作时，主窗口最小化也不会让更新晚一秒。在隔离测试环境中用 120 篇笔记的测试库测得：Orbit Notify 的面板可见时重新加载，到工作区可以操作的时间从已安装构建的 10,204 毫秒降到 355 毫秒（本构建在端到端修复之前的状态）；同一次对比中，打开收件箱的时间从 11 毫秒增加到 89 毫秒。
 - **按变化的内容传播变化。** 变更总线（`vault.content`、`vault.metadata`、`store.records`、`git.head`、`sync.state`、`sync.delivery`、`identity.actor`、`settings`）每帧分发一次；工作区事件现在带有载荷，指明变化的记录和路径，因此视图只重新计算受影响的部分。
 - **协作日志只读取变化的内容。** 库事件或拉取之后只读取指定的存储文件；视图请求的较早决策和讨论每帧一起加载；写入时立即把预计的记录交给视图（`onPending`）。启动 Obsidian 时，旧决策不再导致协作日志反复重新载入。
 - **工作区从本设备的数据开始。** 重启后，上次的任务列表立即从本机的解析缓存显示，只重新读取期间改过的笔记；文档的移动和删除来自本机的索引，只从 Git 读取更新的提交。在没有任务的笔记里打字不再重新计算任务。
+- **拉取之后的任务历史。** 历史查询会重用最多 10 分钟内的历史文件夹清单；那里的库事件、指明其中路径的 `orbit-sync:pulled`，或清单里的记录已经不在，都会让查询重新列出文件夹。因此拉取一完成，看板的任务活动和 `history.query` 就列出完整的历史，维护者压缩历史之后、另一台设备打包旧历史之后，以及在 Obsidian 之外用 Git 拉取之后也是如此。
+- **长列表一次画一页。** 按键更新的列表把绘制交给 `windowed-list.js` 的末尾标记，标记等上方的行画完才开始观察视口：看板的任务分组和列、Notify 收件箱的各分区先画 30 行（末尾已在 600 像素以内时画 60 行），滚到末尾附近才画下面 30 行；按键更新的列表分批绘制各行时也是如此。
 - **提醒不再每分钟轮询。** 投票结束、任务到期等时刻一到，提醒立即更新：由一个在下一个时间点触发的定时器负责，至少每 15 分钟复查一次；在任一设备上确认过的提醒，启动后不再短暂显示为待办；回执存储读取失败时会重试。
 - **审阅。** 完成审阅步骤后，各视图立即显示新的状态、轮次和等待对象；大型库中审阅列表只读取待审阅的页面。
 - **按 Obsidian 的显示方式读取文字。** @ 提及只在 Obsidian 显示为文字的地方生效（代码、公式和 `%%` 注释中不算，带空格的 `@{ 名字 }` 能识别）；结束 `$$` 写在文字后面的公式之后的任务不再消失；`%%` 注释里的任务不再被收进索引；用正好七个 `=` 作下划线的标题不再让笔记被当作 Git 冲突而隔离。很长的笔记扫描任务快 8 到 30 倍。新建成员任务文件和季度页面的分区标题始终是中文，不同语言的设备之间不再产生 Git 冲突。属性超过 2,000 行的笔记保持原样。
@@ -41,10 +43,11 @@ Feature 16（2026-11-22）：每个加载提示都会结束，视图首次显示
 
 #### 面向开发者与 Agent
 
-- **代码中不写注释。** 构建会去掉每个打包模块的注释并证明结果不变；`Obsidian/orbit-core/build/comments.mjs --check` 和 `--fix` 执行这条规则，`test/comment-policy.test.mjs` 在除一个只减不增的清单之外的所有文件上检查它。
+- **代码中不写注释。** 协作套件的源文件中已经没有注释：从 416 个文件中删去了 12,451 条注释，每个文件都证明代码不变（词法单元相同；JavaScript 还要 V8 能接受结果、acorn 得到相同的语法树），注释检查的待清理清单已经为空。构建会去掉每个打包模块的注释并证明结果不变；`Obsidian/orbit-core/build/comments.mjs --check` 和 `--fix` 执行这条规则，`test/comment-policy.test.mjs` 在所有文件上检查它。
 - **规则即测试。** 原先写在注释里的规则变成以规则原文为标题的测试（`test/rule-*.test.mjs`）；字节数、启动时加载的模块数、`onload` 中等待的读取以及卸载后留下的内容都有预算，每个插件都有只降不升的允许清单。合并后用 `node Obsidian/orbit-collab-core/test/run-suites.mjs --lower-ratchets` 把它们降下来；必须增加的数字用 `measure-budgets.mjs --rebase <插件>` 提高，并写明原因。
 - **一个测试命令。** `pnpm --dir Obsidian/orbit-collab-core test` 运行全部 Collab 测试文件夹，包括此前没有任何套件运行的看板、决策和评论测试；每个测试都有 60 秒时限，测试文件结束后仍挂着的计时器会让该文件失败。
-- **端到端测试环境。** 新增带 `--compare <ref>` 和 `perf-budget.json` 的启动性能场景 `startup`；新增 `stats` 和 `host-probes` 场景；场景用 `ctx.defer` 登记善后步骤；组件库展示场景记录计算后的样式；GitHub 替身支持分页、弱 ETag、GraphQL、搜索和审阅请求（[测试指南（英文）](docs/testing.md)）。
+- **端到端测试环境。** 新增带 `--compare <ref>` 和 `perf-budget.json` 的启动性能场景 `startup`；新增 `stats` 和 `host-probes` 场景；场景用 `ctx.defer` 登记善后步骤；组件库展示场景记录计算后的样式；GitHub 替身支持分页、弱 ETag、GraphQL、搜索和审阅请求；`startup` 场景的传播部分按接收设备的三种状态（正在使用、放着没动、在后台）测量每种更改，可用 `ORBIT_E2E_STARTUP_PARTS` 和 `ORBIT_E2E_PROPAGATION_TRIALS` 调整（[测试指南（英文）](docs/testing.md)）。
+- **端到端证据。** 本构建在隔离测试环境中以真实的 Obsidian 运行过。这次运行发现的本轮改动引入的问题已在本构建中修复（成员能注意到的变化见各插件的更新日志）；每个失败过的场景在修复后单独运行都已通过，只有 `startup` 场景例外：冷启动和热启动之后记录器挂上得太晚；缺少启动的各行，也缺少团队动态在前台时重新加载的可操作时间；另有三项预算仍未达标：重新加载后 Markdown 后处理器造成的改动（1，预算 0）、空闲一分钟里 maint 的渲染进程忙碌时间（387 毫秒，预算 300；已安装的构建为 335 毫秒）和 bob1 的 Git 进程数（8，预算 6）。从 0.1.0-dev.11 升级的 `upgrade` 场景在本构建端到端修复之前的状态上通过：成员的设备空闲后自己加载了新构建，不需要重启。
 - **契约。** [契约（英文）](CONTRACT.md) 说明协作日志的指定读取和批量加载、工作区事件与快照、Orbit Sync 的事件、投递状态、提交类别、信任规则和团队布局、Notify 的提供者与设备状态、Projects 的数据层与 `remoteHead`、Agent 请求 `cards.switch`、`cards.resize` 和 `cards.refresh`，并为每个新的组件库模块写一行；代码所依赖的 Obsidian、Electron 和 Git 的事实记录在[平台说明（英文）](../../docs/agent/orbit-collab/platform-notes.md)中。
 
 ### 开发版 0.1.0-dev.11

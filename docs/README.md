@@ -13,7 +13,7 @@ Product guides explain concepts, workflows, interface controls, and everyday col
 | **Library Index / 文档总目录** | [English Product Docs](human/en-US/README.md) | [中文产品文档](human/zh-CN/README.md) |
 | **Suite Overview & Quickstart / 套件总览与快速上手** | [Orbit Collab Overview](human/en-US/orbit-collab/index.md) | [Orbit Collab 套件总览](human/zh-CN/orbit-collab/index.md) |
 | **Architecture & Security / 架构设计与安全模型** | [Architecture & Trust Model](human/en-US/orbit-collab/architecture.md) | [分层架构与安全信任模型](human/zh-CN/orbit-collab/architecture.md) |
-| **Identity & Git Sync / 身份识别与同步引擎** | [Identity & Sync Guide](human/en-US/orbit-collab/identity-and-sync.md) | [身份归属与实时同步指南](human/zh-CN/orbit-collab/identity-and-sync.md) |
+| **Identity & Git Sync / 身份识别与同步引擎** | [Identity & Sync Guide](human/en-US/orbit-collab/identity-and-sync.md) | [身份归属与自动同步指南](human/zh-CN/orbit-collab/identity-and-sync.md) |
 | **Navigation, Diagrams & Cards / 分栏导航、图表与卡片** | [Navigation & Rich Content](human/en-US/orbit-collab/navigation-and-content.md) | [三栏导航、图表与智能卡片](human/zh-CN/orbit-collab/navigation-and-content.md) |
 | **Tasks, Comments, Votes & Activity / 看板、批注、投票与动态** | [Collaboration Workflows](human/en-US/orbit-collab/collaboration-workflows.md) | [任务看板、页边批注、决策与通知](human/zh-CN/orbit-collab/collaboration-workflows.md) |
 | **Projects & GitHub Integration / 项目空间与 GitHub 联动** | [Projects & GitHub Guide](human/en-US/orbit-collab/projects-and-github.md) | [项目工作区与 GitHub 协作指南](human/zh-CN/orbit-collab/projects-and-github.md) |

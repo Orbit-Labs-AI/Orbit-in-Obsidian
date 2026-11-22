@@ -25,7 +25,7 @@
 - 列表项、标注（callout）和引用中的投票也能被找到：“打开原笔记”会出现，删除这篇笔记后决策会像其他投票一样按规则归档。
 - 在编号列表项下插入的投票会留在该列表项内，即使列表项文字与编号相同（例如“1. 1”）；在一行有内容的引用之后插入投票时，投票从下一行开始，不再在那一行末尾多出一个“>”。
 - 在代码块开始行的末尾插入投票会被拒绝；在代码块或注释结束行的末尾插入则不再被误拒。
-- 团队启用文件夹规则后，无权编辑的笔记中不会插入投票：提示写明负责人；规则仍在加载时提示请稍候再试，不再误称管理员是负责人。
+- 团队强制执行文件夹规则时，你无权编辑的笔记里仍然可以照常插入投票块，因为 Orbit Sync 会放行这种块。Orbit Sync 会在那里拦下的写入，则在写入之前就被拒绝，不再留下一处被 Orbit Sync 留在本机的修改：把列表转为投票，以及 Agent 写在列表项或引用里、点名团队之外的账号或写成 `@all`/`@everyone` 的 @ 行。提示写明负责人，规则仍在加载时说明请稍候再试。
 - 在待办中一键投票时，审阅类决策总会被拒绝，即使审阅列表尚未载入；在尚未读到评审页面的评审决策上点选选项，不再投出普通选票，而是提示到页面上评审。
 - 另一项保存进行时修改的优先级或权限不再被直接丢弃，点选的选项也会在前一项保存完成后保存；决策读取失败一次后，“取消”等按钮不再一直不可用；编辑投票后没有任何改动时不再提示“已保存”。
 - 快速投票在保存时也可以按 Esc 关闭，关闭后若保存失败会以通知提示；快速投票保存失败时，提示会填入其中的名字（例如负责人）。
@@ -37,7 +37,7 @@
 
 #### 面向 Agent 与开发者
 
-- 对话框通过 Identity 的 `api.mutate` 带 `expectedHeads` 写入，不再先调用 `api.refresh()`（Agent 请求仍先刷新）；`api.access.can("edit", path)` 以 `enforced: true` 拒绝的笔记中绝不插入块，Agent 得到 `code: "access"`。
+- 对话框通过 Identity 的 `api.mutate` 带 `expectedHeads` 写入，不再先调用 `api.refresh()`（Agent 请求仍先刷新）。在 `api.access.can("edit", path)` 以 `enforced: true` 拒绝的笔记中，Decisions 只拒绝 Orbit Sync 的拦截规则会拦下的写入，返回 `code: "access"`：带 `replace: true` 的 `captureSource`（转为投票），以及 `decision.create` 带 `insert` 时 `mentionGoesOut` 不放行的 @ 行，在写入任何内容之前按试放的位置判断；块本身照常插入。相关测试用 Orbit Sync 的 `access-guard.js` `judgeChange` 检查 Decisions 写入的内容。
 - 卡片等待 Identity 的批量加载（`api.warming([key])`），只在旧版 Identity 不提供它或成员点击“重试”时调用 `api.thaw`；卡片订阅变更总线上的 `store.records` 和 `identity.actor`，不再监听 `orbit-workspace:changed`。
 - 决策块索引（`orbit-decisions-homes`，schema 1）还保存读过的笔记的 `stamps`，在启动调度器的 `idle` 优先级下建立（`decisions:homes`）；Git 回填（`decisions:backfill`）只在某个决策既没有已知位置也没有引用笔记时运行。已安装的旧版本会忽略新字段。
 - `QuickVote` 选项新增 `owner`；忙碌状态遵循组件库的 `runBusy`；拒绝原因的词典为 `orbit-core/locales/collab/decision-refusals.js`。

@@ -20,7 +20,7 @@ Once shared files sync reliably, daily team velocity comes down to four workflow
 
 Different stages of planning call for different lenses on the exact same task backlog. **Orbit Board** renders shared tasks from the collaboration store across four synchronized views:
 
-- **List view**: Fast keyboard-friendly triage grouped by status, priority, or area, using virtualized scrolling so hundreds of items stay snappy.
+- **List view**: Fast keyboard-friendly triage grouped by status, priority, or area; each group draws 30 rows and the next 30 as you scroll near its end, so hundreds of items stay snappy.
 - **Table view**: Structured columns for comparing assignees, due dates, linked vault pages, and labels side by side.
 - **Kanban board view**: Drag-and-drop status columns for sprint execution and handoffs.
 - **Canvas whiteboard view**: Spatial freeform planning where task cards, clusters, and dependency arrows sit on an interactive canvas for roadmap workshops.
@@ -84,7 +84,7 @@ Team vaults generate plenty of background Git commits, yet only a handful requir
 - **Deduplicated activity feed**: Lists `@login` and `@all` mentions once as news (never clogging your To-do list) and condenses finished Git editing sessions, comment replies, and decision outcomes into readable cards while filtering out sleep-wake hiccups.
 - **Pull requests from Orbit Projects**: With **Orbit Projects** connected to GitHub, pull requests that ask you for a review appear under **Reviews** in To-do with a **Review requested** chip and an **Open item** button, and news of your own pull requests appears in Activity as **Pull request**. These rows stay on this device.
 
-At start the inbox shows your last notifications at once and updates them in the background; after a pull it follows within about 0.15 seconds.
+At start the inbox shows your last notifications at once and updates them in the background; after a pull it follows within about 0.15 seconds. Each section opens with 30 rows and loads older ones when you scroll to its end.
 
 ### Six-Dimension Calibrated Activity Dashboard
 

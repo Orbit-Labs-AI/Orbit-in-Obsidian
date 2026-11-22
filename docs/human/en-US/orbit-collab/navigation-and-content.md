@@ -24,7 +24,7 @@ Instead of dumping dozens of top-level folders into one scrolling list, **Orbit 
 - **Middle domain pane**: Focuses on one active functional area at a time—such as Engineering, Research, Operations, or Design—so deep folder hierarchies have room to breathe.
 - **Bottom collapsible Agent section**: Groups English agent directories (specifications, memory, tools, templates, attachments, and collaboration stores) into a dedicated drawer you can expand when inspecting agent state and collapse during focused writing.
 
-The middle and Agent panes are created when you turn the split on, run **Show Agent section**, change the layout or the switcher in this device's settings, or on a new device's first start. Closing the Agent pane turns the split off, and Files then lists everything; closing the middle pane makes the upper pane list every switcher folder. Folding the Agent pane leaves the team's pane heights as they are and hides the divider above it.
+The middle and Agent panes are created when you turn the split on, run **Show Agent section**, change the layout or the switcher in this device's settings, or on a new device's first start. On a new device the team's settings often arrive a moment after that first set-up; the set-up then adds the panes they ask for, once, so the middle pane appears without a restart (unless you closed the Agent pane). A synced setting creates no pane on any other device. Closing the Agent pane turns the split off, and Files then lists everything; closing the middle pane makes the upper pane list every switcher folder. Folding the Agent pane leaves the team's pane heights as they are and hides the divider above it.
 
 ### Scrollable 26 px Folder Switcher
 

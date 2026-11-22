@@ -14,12 +14,14 @@ Toward Orbit Collab 0.1.0 (not released; the changes below are part of its devel
 #### Improved
 
 - The status bar no longer spins at every background check, only while changes are committed, pulled or pushed; Sync now with nothing to commit or pull no longer spins it, and retries while offline keep showing Offline.
-- Comments, votes, tasks and other records are committed and pushed about 0.4 s after they are written instead of 3 s.
+- Comments, votes, tasks and other records are committed about 0.4 s after they are written instead of 3 s; in the isolated end-to-end harness, whose remote is a local repository, a comment reached the remote 0.6 s after it was written instead of 3.3 s.
 - While someone has just pushed or is editing, a device in use checks for the team's changes every 5 seconds.
+- Writes of Orbit's store state (such as device records, account state, diagnostics, task history and whiteboard positions) no longer start a cycle or count as activity. Instead, every check that brings in a teammate's change is followed by another check 5 seconds later, whatever the state of the window, and the regular check after it keeps its time; so on a device nobody is using, a few changes in a row still arrive about 5 seconds apart instead of waiting a minute each (the installed build got such a check only as a side effect of those writes).
+- Measured in the isolated harness against the installed build, three trials per kind of change and state of the receiving device: while the teammate uses Obsidian, a comment shows on their device after 3.5 s at the median (worst 5.1 s) instead of 7.3 s (10.6 s), a task on their Board after 4.7 s (6.9 s) instead of 9.2 s (10.2 s), a note edit after 4.7 s instead of 6.2 s and typing after 8.5 s instead of 9.8 s. While their window is untouched or in the background, both builds check every minute, and a change took 20 to 40 s at the median and up to a minute. The test remote is local, so real times add the round trips to GitHub, and the harness turns off Chromium's background timer throttling, so a minimized window can take longer.
 - Diagnostics and account state no longer make commits of their own every minute: diagnostics go with other changes (alone after 4 hours at most), account state after 10 minutes at the latest.
 - A stalled transfer stops after 20 seconds and is retried later instead of holding sync for up to two minutes, and each fetch and push over HTTPS takes one network round trip less.
 - While you use the device offline, sync retries at least once a minute, and an edit made offline tries again after 15 seconds; when the network comes back or the computer wakes from sleep, Orbit Sync syncs at once instead of waiting up to five minutes.
-- The team sidebars are in place when Obsidian opens; Orbit Sync no longer rebuilds the whole workspace seconds after the start.
+- The team sidebars are in place when Obsidian opens; Orbit Sync no longer rebuilds the whole workspace seconds after the start. On a new device they apply at its second start, or at once with Apply now in the sync status.
 - A maintainer collapsing a sidebar, resizing it or switching tabs no longer commits a team layout change, and members keep their own sidebar widths and collapse state.
 - Newer tabs from your other device open at the start; tabs that arrive later wait in the sync status under Open those tabs.
 - At start the status bar says Sync starting instead of Sync off, and the team settings no longer wait for the first network sync.
@@ -52,6 +54,8 @@ Toward Orbit Collab 0.1.0 (not released; the changes below are part of its devel
 - Other plugins now learn the old path of a file that a pull renamed.
 - Devices with another interface language or their own ribbon buttons no longer rebuild the layout at every start or keep showing "Team layout updated".
 - A maintainer's change to the ribbon is saved to the team layout right away instead of waiting for another layout change.
+- A device that still holds a button's ribbon ID from an older build beside its new one reads an applied team layout as applied, and a maintainer's device leaves the replaced IDs out of the team layout.
+- When an update reloads Orbit Sync while Obsidian runs, it compares the team layout again: the notice of a layout pulled in that session stays, and a maintainer's device no longer writes its old sidebars over that layout at its next sidebar change.
 - Returning to a minimized or hidden window syncs once instead of twice.
 - The sync status panel keeps updating after you click one of its buttons, and the button stays pressed until its action ends.
 - Closing the settings tab no longer drops a Git program or branch you just typed, and its status line follows the sync state.

@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md) · [Product guide](../../docs/human/en-US/orbit-collab/identity-and-sync.md) · [Agent specifications](../../docs/agent/orbit-collab/README.md)
 
-Local GitHub attribution, a shared member roster, and the journal/Markdown service for Orbit collaboration in desktop Obsidian. **0.0.9, released with the Orbit collaboration suite 0.0.9 (with 0.1.0-dev.11 updates toward 0.1.0). Update all installed Orbit plugins together.** This is attribution, not authenticated identity or a role system.
+Local GitHub attribution, a shared member roster, and the journal/Markdown service for Orbit collaboration in desktop Obsidian. **0.0.9, released with the Orbit collaboration suite 0.0.9 (with updates through the development build 0.1.0-dev.12 toward 0.1.0). Update all installed Orbit plugins together.** This is attribution, not authenticated identity or a role system.
 
 ## What it does
 
@@ -45,7 +45,7 @@ The installer preflights the existing vault/configuration directory and regular 
 
 Manual installation uses the same three files in `<vault>/<config>/plugins/orbit-identity/`. Preserve local configuration and installation links; use a stable copy rather than a branch-switching checkout. Enable **Orbit Identity** in **Settings → Community plugins** before Board/Decisions. Do not install into personal configuration just to validate source changes.
 
-When the vault ships Orbit Sync (`<config>/plugins/orbit-sync/manifest.json` exists) and it is off, Identity turns it on once per session after the layout is ready, so the first session after an update needs no manual step; from then on the shared plugin list keeps it on. A failure shows in **Identity and members**, never as a popup.
+When the vault ships Orbit Sync (`<config>/plugins/orbit-sync/manifest.json` exists) and it is off, Identity turns it on once per session when startup is idle, so the first session after an update needs no manual step; from then on the shared plugin list keeps it on. A failure shows in **Identity and members**, never as a popup. When Orbit Sync is turned on but has not loaded at that moment, as when the plugins are turned on after the vault opened, Identity waits up to 5 seconds for it and only then says that Orbit Sync did not load, with **Let Obsidian Git sync**.
 
 ## Quick start and commands
 

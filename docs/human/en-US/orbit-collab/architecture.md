@@ -76,7 +76,7 @@ No Orbit plugin ever imports internal source files from another plugin's folder.
 
 - **Explicit provider ownership**: When **Orbit Identity** or **Orbit Comments** loads, it registers its versioned domain API and releases it cleanly when unloaded. Another plugin cannot silently overwrite an active provider.
 - **Honest absence instead of fake stubs**: When an optional plugin is disabled, querying its capability returns empty immediately rather than a silent no-op stub. Peer plugins can hide optional buttons or show a clear read-only banner without crashing.
-- **Instant startup**: A plugin's load only registers its views, commands, and menus. Vault indexing, Git inspection, and network requests wait for the start's shared milestones (Identity knows the actor, has read the journal and the workspace, Orbit Sync's first cycle, and Obsidian's idle time), and a view first shows what this device saved last, then updates in the background.
+- **Instant startup**: A plugin's load only registers its views, commands, and menus. Vault indexing, Git inspection, and network requests wait for the start's shared milestones (Identity knows the actor, has read the journal and the workspace, Orbit Sync's first cycle, and Obsidian's idle time), and a view first shows what this device saved last, then updates in the background. In the isolated test environment, on a vault of 120 notes with the **Orbit Notify** panel visible, a reload reached a workspace that answers input after 0.36 seconds, where 0.1.0-dev.11 took 10.2 seconds; a larger vault takes longer.
 
 ### Standalone CSS Layer Bundling
 
