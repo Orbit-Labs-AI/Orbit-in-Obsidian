@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { HistoryStore } = require("../history-store.js");
+const { HistoryStore, entryOf, PACK_ROOT } = require("../history-store.js");
 const { recordAt } = require("../../orbit-core/collab/store-layout.js");
 
 const recordOf = (n, id = `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`) => ({
@@ -63,5 +63,16 @@ describe("HistoryStore", () => {
     store.invalidate();
     await store.query("task-1");
     assert.ok(adapter.listings.length > listed);
+  });
+
+  it("answers from the disk when its listing names records that a pull moved into a pack, before any vault event", async () => {
+    const records = [recordOf(1), recordOf(2)], adapter = memoryAdapter(records), store = new HistoryStore(adapter);
+    assert.equal((await store.query("task-1")).length, 2);
+    const id = "4f1c2d3e-5a6b-4c7d-8e9f-0a1b2c3d4e5f", at = "2026-12-20T00:00:00.000Z";
+    const body = `${JSON.stringify({ schema: 1, id, observer: "alice", at, records })}\n`;
+    adapter.files.set(`${PACK_ROOT}/${id}.json`, body);
+    adapter.files.set(`${PACK_ROOT}/${id}.index.json`, `${JSON.stringify({ schema: 1, id, observer: "alice", at, entries: records.map(entryOf), count: records.length, bytes: Buffer.byteLength(body) })}\n`);
+    for (const record of records) adapter.files.delete(recordAt("history", record.id, record.at));
+    assert.deepEqual((await store.query("task-1")).map(record => record.id), records.map(record => record.id).reverse());
   });
 });

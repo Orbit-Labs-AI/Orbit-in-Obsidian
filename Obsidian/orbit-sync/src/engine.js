@@ -70,7 +70,7 @@ const storeStateWaitMs = path => (diagnosticsPath(path) ? DIAGNOSTICS_MAX_WAIT_M
 const RECORD_COMMIT_WINDOW_MS = 400, FAST_COMMITS_PER_SPAN = 4, FAST_COMMIT_SPAN_MS = 60000;
 const RECORD = /^(?:collaboration\/(?:log\/(?:events|purged|flags|admin|documents)|records\/releases|state\/conflicts)|Agent\/collaboration\/(?:events|purged|flags|admin|documents|releases|conflicts))\//;
 const recordPath = path => RECORD.test(storeCanon(path));
-const TEAM_ACTIVE_POLL_MS = 5000, TEAM_ACTIVE_WINDOW_MS = 2 * 60000;
+const TEAM_ACTIVE_POLL_MS = 5000, TEAM_ACTIVE_WINDOW_MS = 2 * 60000, AFTER_PULL_CHECK_MS = 5000;
 const REMOTE_HEAD_ACTIVE_POLL_MS = 2000, REMOTE_HEAD_BACKGROUND_POLL_MS = 15000, REMOTE_HEAD_WAIT_MS = 3000;
 const PROBE_REASONS = new Set(["timer", "hot"]);
 const OFFLINE_ACTIVE_MAX_RETRY_MS = 60000, OFFLINE_EDIT_RETRY_MS = 15000;
@@ -173,7 +173,7 @@ class SyncEngine {
     this.failures = 0; this.running = null; this.again = false; this.stopped = true; this.timer = null; this.touchTimer = null; this.firstTouch = 0;
     this.dirty = true; this.lastFull = 0; this.lazyTimer = null; this.changedDuring = false;
     this.storeStateSince = new Map(); this.windowOpen = false; this.windowRecordsOnly = false; this.touchFast = false; this.fastCommits = [];
-    this.deliveries = new Map(); this.writeSeq = 0; this.commitSeq = 0; this.teamActiveUntil = 0; this.lastFailureAt = 0; this.cyclePhases = {}; this.failedHooks = new Set();
+    this.deliveries = new Map(); this.writeSeq = 0; this.commitSeq = 0; this.pullSeq = 0; this.regularCheckAt = 0; this.teamActiveUntil = 0; this.lastFailureAt = 0; this.cyclePhases = {}; this.failedHooks = new Set();
     this.remoteProbe = null; this.probeLive = false; this.lastFetchAt = 0; this.fetchFallbackMs = 0;
     this.countsKey = ""; this.countsValue = null; this.upstreamCache = null; this.localLoginCache = null; this.cycleToken = 0; this.lastTips = { head: "", remote: "" };
     this.lastActivity = this.clock.now(); this.privateNames = new Set();
@@ -369,6 +369,7 @@ class SyncEngine {
     this.clock.clearTimeout(this.timer); this.timer = null;
     this.running = (async () => {
       let delay = this.settings.fetchMs, next = reason, nextReason = "timer";
+      const pullsBefore = this.pullSeq;
       try {
         this.remoteProbe = null;
         if (PROBE_REASONS.has(reason)) await this.askRemoteHead();
@@ -384,6 +385,9 @@ class SyncEngine {
         const active = this.isActive();
         delay = this.idleDelay(active);
         if (active && this.teamActive()) delay = Math.min(delay, TEAM_ACTIVE_POLL_MS);
+        const now = this.clock.now();
+        if (this.pullSeq !== pullsBefore) { this.regularCheckAt = now + delay; delay = Math.min(delay, AFTER_PULL_CHECK_MS); }
+        else if (this.regularCheckAt > now) delay = Math.min(delay, this.regularCheckAt - now);
         if (active && this.settings.fetchMs > HOT_MS) {
           try { if (this.hooks.hot?.()) { delay = HOT_MS; nextReason = "hot"; } } catch {}
         }
@@ -1212,7 +1216,7 @@ class SyncEngine {
       await this.unstageHeld(held);
       throw error;
     }
-    this.stats.pulls += 1; this.activity(); this.teamActiveUntil = this.clock.now() + TEAM_ACTIVE_WINDOW_MS;
+    this.stats.pulls += 1; this.pullSeq += 1; this.activity(); this.teamActiveUntil = this.clock.now() + TEAM_ACTIVE_WINDOW_MS;
     const pull = await pullDelta(), changed = pull.paths;
     let after = targetCommit;
     try { after = (await this.tips(repo)).head || targetCommit; } catch {}
@@ -1666,5 +1670,5 @@ for (const part of [ProtectPart, PrivatePart, LocalPart, AccessPart]) {
 
 module.exports = { deviceFile, lazyPath, scrubText, scrubCredentials, SyncEngine, SyncStop, commitTitle, invalidName, parseStatus, overwrittenPaths, collapseSkipped, loginOf, versionAtLeast, PAUSE, HOT_MS, DERIVED, MASS_DELETE, unsharedName,
   nameStatus, recordPath, storeStateWaitMs, RECORD_COMMIT_WINDOW_MS, FAST_COMMITS_PER_SPAN, FAST_COMMIT_SPAN_MS, ACCOUNT_STATE_MAX_WAIT_MS, DIAGNOSTICS_MAX_WAIT_MS,
-  TEAM_ACTIVE_POLL_MS, TEAM_ACTIVE_WINDOW_MS, OFFLINE_ACTIVE_MAX_RETRY_MS, OFFLINE_EDIT_RETRY_MS, NETWORK_TIMEOUT_MS, LOW_SPEED_LIMIT_BYTES_PER_SECOND, LOW_SPEED_TIME_SECONDS,
+  TEAM_ACTIVE_POLL_MS, TEAM_ACTIVE_WINDOW_MS, AFTER_PULL_CHECK_MS, OFFLINE_ACTIVE_MAX_RETRY_MS, OFFLINE_EDIT_RETRY_MS, NETWORK_TIMEOUT_MS, LOW_SPEED_LIMIT_BYTES_PER_SECOND, LOW_SPEED_TIME_SECONDS,
   DELIVERY_PATHS_MAX, PHASE_SLEEP_GAP_MS, BLOB_READ_BATCH_BYTES };

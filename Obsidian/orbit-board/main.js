@@ -17785,7 +17785,7 @@ class HistoryStore {
   async readLoose(file) { const read = await this.readLooseSized(file); return read ? read.record : read; }
   async readLooseSized(file) {
     let raw;
-    try { raw = await this.read(file); } catch (error) { if (!await this.adapter.exists(file)) return undefined; throw error; }
+    try { raw = await this.read(file); } catch (error) { if (!await this.adapter.exists(file)) { this.stale = true; return undefined; } throw error; }
     let record = null; try { record = JSON.parse(raw); } catch {}
     const problem = recordProblem(record, baseName(file).slice(0, -".json".length));
     if (problem) { this.problems.set(file, problem); return null; }
@@ -17845,26 +17845,32 @@ class HistoryStore {
   query(id = "", limit = 50) {
     return this.locked(async () => {
       await this.refresh({ reuse: true });
-      const groups = new Map(), matches = entry => !id || entry.taskId === id || entry.items.includes(id);
-      const add = (entry, location) => { const group = groups.get(entry.id); if (group) group.locations.push(location); else groups.set(entry.id, { entry, locations: [location] }); };
-      for (const entry of this.loose.values()) if (entry && matches(entry)) add(entry, { file: entry.file });
-      for (const pack of this.packs.values()) if (pack) pack.entries.forEach((entry, index) => { if (matches(entry)) add(entry, { pack, index }); });
-      const ordered = [...groups.values()].sort((a, b) => compare(b.entry.at, a.entry.at) || compare(a.entry.id, b.entry.id)), result = [];
-      for (const { entry, locations } of ordered) {
-        if (result.length >= limit) break;
-        const copies = [];
-        for (const location of locations) { const copy = await this.copy(location); if (copy) copies.push(copy); }
-        if (!copies.length) continue;
-        let copy = copies[0];
-        if (copies.length > 1 && new Set(copies.map(stable)).size > 1) {
-          const { compactedFrom } = __orbitUse("orbit-collab-core/history-compact.js");
-          copy = copies.reduce((small, next) => JSON.stringify(next).length < JSON.stringify(small).length ? next : small);
-          if (!copies.every(other => compactedFrom(copy, other))) throw new Error(`History record ${entry.id} has differing copies; keep both and review.`);
-        }
-        result.push(clone(copy));
-      }
-      return result;
+      const records = await this.matching(id, limit);
+      if (!this.stale) return records;
+      await this.refresh();
+      return this.matching(id, limit);
     });
+  }
+  async matching(id, limit) {
+    const groups = new Map(), matches = entry => !id || entry.taskId === id || entry.items.includes(id);
+    const add = (entry, location) => { const group = groups.get(entry.id); if (group) group.locations.push(location); else groups.set(entry.id, { entry, locations: [location] }); };
+    for (const entry of this.loose.values()) if (entry && matches(entry)) add(entry, { file: entry.file });
+    for (const pack of this.packs.values()) if (pack) pack.entries.forEach((entry, index) => { if (matches(entry)) add(entry, { pack, index }); });
+    const ordered = [...groups.values()].sort((a, b) => compare(b.entry.at, a.entry.at) || compare(a.entry.id, b.entry.id)), result = [];
+    for (const { entry, locations } of ordered) {
+      if (result.length >= limit) break;
+      const copies = [];
+      for (const location of locations) { const copy = await this.copy(location); if (copy) copies.push(copy); }
+      if (!copies.length) continue;
+      let copy = copies[0];
+      if (copies.length > 1 && new Set(copies.map(stable)).size > 1) {
+        const { compactedFrom } = __orbitUse("orbit-collab-core/history-compact.js");
+        copy = copies.reduce((small, next) => JSON.stringify(next).length < JSON.stringify(small).length ? next : small);
+        if (!copies.every(other => compactedFrom(copy, other))) throw new Error(`History record ${entry.id} has differing copies; keep both and review.`);
+      }
+      result.push(clone(copy));
+    }
+    return result;
   }
   latest(ids, observer) {
     return this.locked(async () => {

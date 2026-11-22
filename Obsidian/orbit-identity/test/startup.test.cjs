@@ -279,14 +279,32 @@ test("Orbit Sync is turned on once in a vault that shares its settings, and neve
   assert.deepEqual(enabled, ["orbit-sync"]);
 });
 
-test("the Orbit Sync check runs once startup is idle, never on a fixed timer", async t => {
+async function idleWithOrbitSyncTurnedOn() {
   const plugins = { enabledPlugins: new Set(["orbit-sync"]), plugins: {}, manifests: {}, async enablePluginAndSave() { return true; } };
   const host = await ready({ files: LAYOUT_2, plugins });
-  t.after(() => host.plugin.unload());
   assert.equal(host.plugin.issues["sync-bootstrap"], undefined);
   for (let step = 0; step < 40 && !scheduler(host).reached("idle"); step++) await host.clock.advance(1000);
-  await host.clock.advance(1000);
+  return { host, plugins };
+}
+
+test("the Orbit Sync check runs once startup is idle and reports an Orbit Sync that is turned on but has not loaded within 5 s, through the startup scheduler", async t => {
+  const { host } = await idleWithOrbitSyncTurnedOn();
+  t.after(() => host.plugin.unload());
+  await host.clock.advance(3000);
+  assert.equal(host.plugin.issues["sync-bootstrap"], undefined, "Orbit Sync gets 5 s to load");
+  await host.clock.advance(4000);
   assert.match(host.plugin.issues["sync-bootstrap"], /did not load/);
+});
+
+test("an Orbit Sync that loads after startup went idle, as when the plugins are turned on after the vault opened, is never reported as not loaded", async t => {
+  const { host, plugins } = await idleWithOrbitSyncTurnedOn();
+  t.after(() => host.plugin.unload());
+  await host.clock.advance(1500);
+  plugins.plugins["orbit-sync"] = { api: {} };
+  scheduler(host).signal("sync:first-cycle");
+  await host.clock.advance(10000);
+  assert.equal(host.plugin.issues["sync-bootstrap"], undefined);
+  assert.equal(host.plugin.syncNotice ?? null, null, "no notice offers to let Obsidian Git sync");
 });
 
 test("reminders requests before the layout is ready answer not ready at once instead of waiting", async t => {

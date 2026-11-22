@@ -3,7 +3,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
-const { SyncEngine } = require("../src/engine");
+const { SyncEngine, AFTER_PULL_CHECK_MS } = require("../src/engine");
 const { fakeClock, scratchRepos, engineFor } = require("./engine-helpers.cjs");
 
 const EVENT = "Collaboration/log/events/2026-11/7502138e-0000-4000-8000-000000000001.json";
@@ -140,6 +140,31 @@ test("while the person is active, a pull or a collaborator who edits keeps the p
   editing = true;
   await engine.sync("timer");
   assert.deepEqual(clock.delays(), [5000], "someone is editing somewhere");
+});
+
+test("a pull is followed by a check five seconds later also while the person is away, and the regular check after the pull keeps its time", async () => {
+  const s = scratchRepos();
+  const clock = fakeClock(Date.now());
+  const bob = engineFor(s, s.bob, { clock, hooks: { active: () => false } });
+  try {
+    await bob.start();
+    bob.maintainedAt = clock.now();
+    assert.equal(bob.state.next - clock.now(), 60000, "nothing to pull: the idle interval");
+    s.commitAs(s.maint, "maint's change", { "notes/b.md": "b\n" });
+    await bob.sync("timer");
+    assert.equal(s.read(s.bob, "notes/b.md"), "b\n");
+    assert.equal(bob.state.next - clock.now(), 5000, "the team's next change is caught in the next five seconds");
+    assert.equal(AFTER_PULL_CHECK_MS, 5000);
+    await clock.advance(5000);
+    await bob.running;
+    assert.equal(bob.state.next - clock.now(), 55000, "the extra check pulled nothing: the regular check stays a minute after the pull");
+    await clock.advance(55000);
+    await bob.running;
+    assert.equal(bob.state.next - clock.now(), 60000, "then the idle interval as before");
+    s.commitAs(s.maint, "maint's second change", { "notes/c.md": "c\n" });
+    await bob.sync("timer");
+    assert.equal(bob.state.next - clock.now(), 5000, "every pull is followed by one quick check");
+  } finally { bob.stop(); s.cleanup(); }
 });
 
 test("the team-active poll is for an active person only", async () => {

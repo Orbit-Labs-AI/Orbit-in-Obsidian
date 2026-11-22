@@ -75,6 +75,7 @@ const IDENTITY_MILESTONES = Object.freeze(["identity:actor", "identity:journal",
 const ADMIN_REFRESH_DELAY_MS = 300;
 const TEAM_REFRESH_DELAY_MS = 300;
 const LEGACY_TIDY_DELAY_MS = 10000;
+const SYNC_LOAD_WAIT_MS = 5000;
 const STATUS_SNAPSHOT_VERSION = 1;
 function topicSpec(args) {
   const spec = {};
@@ -1006,7 +1007,8 @@ class OrbitIdentityPlugin extends Plugin {
     try {
       const manifest = `${this.app.vault.configDir}/plugins/orbit-sync/manifest.json`, adapter = this.app.vault.adapter;
       if (plugins.enabledPlugins?.has?.("orbit-sync") && !plugins.plugins?.["orbit-sync"]) {
-        if (!this.disposed) this.reportSyncNotLoaded();
+        await this.startup.when("sync:first-cycle", { waitMs: SYNC_LOAD_WAIT_MS, signal: this.lifetime.signal });
+        if (!this.disposed && !plugins.plugins?.["orbit-sync"]) this.reportSyncNotLoaded();
         return;
       }
       if (plugins.enabledPlugins?.has?.("orbit-sync") || plugins.plugins?.["orbit-sync"] || !(await adapter.exists(manifest)) || !(await adapter.exists(syncFileOf(this.app)))) return;

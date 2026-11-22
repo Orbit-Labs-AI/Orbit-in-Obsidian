@@ -177,7 +177,7 @@ function workspaceFixture(entries = {}, options = {}) {
   const changes = () => events.filter(event => event.name === "orbit-workspace:changed");
   return {
     service, plugin, app, adapter, files, stats, objects, folders, reads, writes, events, published, warnings, counts, failures, gates, put, drop, fire, fireWorkspace,
-    changes, place, patchProperties: loaded.patchProperties, TFolder,
+    changes, place, patchProperties: loaded.patchProperties, TFolder, load: file => sandbox.require(path.join(__dirname, file)),
     as: login => { actor = login; },
     setMembers: list => { members = list; },
     readsOf: prefix => reads.filter(p => p.startsWith(prefix)).length,
@@ -393,6 +393,50 @@ test("a pull's named notes are read again at once, even when Obsidian's stat has
   await f.service.quiet();
   assert.equal(f.service.get(alpha.id).values.status, "done");
   assert.equal(f.service.timer ?? null, null, "the pull bypassed the scan debounce");
+});
+
+async function listedTaskHistory() {
+  const f = workspaceFixture(), taskId = "task-pulled";
+  f.service.listen();
+  for (const action of ["task-update-intent", "task-update-completed"]) await f.service.appendHistory("alice", { action, actor: "alice", taskId }, () => {});
+  const listed = (await f.service.history(taskId, 500)).map(record => record.id).sort();
+  return { f, taskId, listed };
+}
+
+function recordFromAnotherDevice(f, taskId) {
+  const { recordAt } = f.load("../store-layout.js"), id = "6a8f0c1e-2b3d-4e5f-8a9b-0c1d2e3f4a5b", at = "2026-11-21T08:00:00.000Z", path = recordAt("history", id, at);
+  f.files.set(path, `${JSON.stringify({ schema: 1, id, observedBy: "bob", at, action: "task-update-intent", actor: "bob", taskId, patch: { title: "From bob" } })}\n`);
+  return { id, path };
+}
+
+test("a history query right after a pull lists the records that the pull brought, before Obsidian reports the files", async () => {
+  const { f, taskId, listed } = await listedTaskHistory();
+  assert.equal(listed.length, 2);
+  const pulled = recordFromAnotherDevice(f, taskId);
+  f.fireWorkspace("orbit-sync:pulled", { before: "1", after: "2", added: [pulled.path], modified: [], deleted: [], changed: [pulled.path] });
+  assert.deepEqual((await f.service.history(taskId, 500)).map(record => record.id).sort(), [...listed, pulled.id].sort());
+  f.service.dispose();
+});
+
+test("a pull announced by the previous build of Orbit Sync, which names only the changed paths, outdates the history listing too", async () => {
+  const { f, taskId, listed } = await listedTaskHistory();
+  const pulled = recordFromAnotherDevice(f, taskId);
+  f.fireWorkspace("orbit-sync:pulled", { changed: [pulled.path], before: "1", at: 1 });
+  assert.deepEqual((await f.service.history(taskId, 500)).map(record => record.id).sort(), [...listed, pulled.id].sort());
+  f.service.dispose();
+});
+
+test("a history query right after a pull that moved the task's records into packs lists them from the packs, before Obsidian reports the files", async () => {
+  const { f, taskId, listed } = await listedTaskHistory();
+  const historyFiles = () => new Set([...f.files.keys()].filter(file => file.startsWith(`${f.place("history")}/`) || file.startsWith(`${f.place("historyPacks")}/`)));
+  const before = historyFiles();
+  const { HistoryStore } = f.load("../history-store.js"), { compactHistory } = f.load("../history-compact.js");
+  const compacted = await compactHistory(new HistoryStore(f.adapter), { ignored: async () => false });
+  assert.equal(compacted.removed, 2);
+  const after = historyFiles(), added = [...after].filter(file => !before.has(file)), deleted = [...before].filter(file => !after.has(file));
+  f.fireWorkspace("orbit-sync:pulled", { before: "1", after: "2", added, modified: [], deleted, changed: [...added, ...deleted] });
+  assert.deepEqual((await f.service.history(taskId, 500)).map(record => record.id).sort(), listed);
+  f.service.dispose();
 });
 
 test("a Board edit and its scan never wait for history persistence", async () => {

@@ -116,6 +116,7 @@ function contentPaths(delta, previous, next) {
   return [...paths];
 }
 const namesPeople = raw => raw.includes("@") || raw.includes("orbit_assignees");
+const historyPath = path => typeof path === "string" && (within(path, place("history")) || within(path, place("historyPacks")));
 const deltaSize = delta => delta.changed.length + delta.removed.length + (delta.headsOnly?.length || 0);
 const frozenDelta = delta => Object.freeze(Object.fromEntries(Object.entries(delta).map(([key, list]) => [key, Object.freeze([...list])])));
 function deepFreeze(value) {
@@ -657,6 +658,7 @@ class WorkspaceService {
   }
   pulled(detail) {
     if (this.disposed || !detail || typeof detail !== "object") return;
+    if (["added", "modified", "deleted", "changed"].some(key => Array.isArray(detail[key]) && detail[key].some(historyPath))) this.historyStore.invalidate?.();
     const named = ["added", "modified", "deleted"].flatMap(key => Array.isArray(detail[key]) ? detail[key] : []).filter(path => typeof path === "string" && /\.md$/i.test(path));
     if (!named.length) return;
     for (const path of named) this.forcedPaths.add(path);
@@ -668,7 +670,7 @@ class WorkspaceService {
   }
   vaultChanged(path, file = null, { removed = false } = {}) {
     if (typeof path === "string" && !inStore(path) && !hiddenPath(path) && this.couldHoldSources(path, file)) this.vaultGeneration++;
-    if (typeof path === "string" && (within(path, place("history")) || within(path, place("historyPacks")))) {
+    if (historyPath(path)) {
       if (removed) this.historyStore.invalidate?.();
       else this.historyStore.invalidate?.(path);
     }

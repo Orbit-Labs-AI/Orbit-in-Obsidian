@@ -103,6 +103,7 @@ const IDENTITY_MILESTONES = Object.freeze(["identity:actor", "identity:journal",
 const ADMIN_REFRESH_DELAY_MS = 300;
 const TEAM_REFRESH_DELAY_MS = 300;
 const LEGACY_TIDY_DELAY_MS = 10000;
+const SYNC_LOAD_WAIT_MS = 5000;
 const STATUS_SNAPSHOT_VERSION = 1;
 function topicSpec(args) {
   const spec = {};
@@ -1034,7 +1035,8 @@ class OrbitIdentityPlugin extends Plugin {
     try {
       const manifest = `${this.app.vault.configDir}/plugins/orbit-sync/manifest.json`, adapter = this.app.vault.adapter;
       if (plugins.enabledPlugins?.has?.("orbit-sync") && !plugins.plugins?.["orbit-sync"]) {
-        if (!this.disposed) this.reportSyncNotLoaded();
+        await this.startup.when("sync:first-cycle", { waitMs: SYNC_LOAD_WAIT_MS, signal: this.lifetime.signal });
+        if (!this.disposed && !plugins.plugins?.["orbit-sync"]) this.reportSyncNotLoaded();
         return;
       }
       if (plugins.enabledPlugins?.has?.("orbit-sync") || plugins.plugins?.["orbit-sync"] || !(await adapter.exists(manifest)) || !(await adapter.exists(syncFileOf(this.app)))) return;
@@ -30706,6 +30708,7 @@ function contentPaths(delta, previous, next) {
   return [...paths];
 }
 const namesPeople = raw => raw.includes("@") || raw.includes("orbit_assignees");
+const historyPath = path => typeof path === "string" && (within(path, place("history")) || within(path, place("historyPacks")));
 const deltaSize = delta => delta.changed.length + delta.removed.length + (delta.headsOnly?.length || 0);
 const frozenDelta = delta => Object.freeze(Object.fromEntries(Object.entries(delta).map(([key, list]) => [key, Object.freeze([...list])])));
 function deepFreeze(value) {
@@ -31247,6 +31250,7 @@ class WorkspaceService {
   }
   pulled(detail) {
     if (this.disposed || !detail || typeof detail !== "object") return;
+    if (["added", "modified", "deleted", "changed"].some(key => Array.isArray(detail[key]) && detail[key].some(historyPath))) this.historyStore.invalidate?.();
     const named = ["added", "modified", "deleted"].flatMap(key => Array.isArray(detail[key]) ? detail[key] : []).filter(path => typeof path === "string" && /\.md$/i.test(path));
     if (!named.length) return;
     for (const path of named) this.forcedPaths.add(path);
@@ -31258,7 +31262,7 @@ class WorkspaceService {
   }
   vaultChanged(path, file = null, { removed = false } = {}) {
     if (typeof path === "string" && !inStore(path) && !hiddenPath(path) && this.couldHoldSources(path, file)) this.vaultGeneration++;
-    if (typeof path === "string" && (within(path, place("history")) || within(path, place("historyPacks")))) {
+    if (historyPath(path)) {
       if (removed) this.historyStore.invalidate?.();
       else this.historyStore.invalidate?.(path);
     }
@@ -33933,7 +33937,7 @@ class HistoryStore {
   async readLoose(file) { const read = await this.readLooseSized(file); return read ? read.record : read; }
   async readLooseSized(file) {
     let raw;
-    try { raw = await this.read(file); } catch (error) { if (!await this.adapter.exists(file)) return undefined; throw error; }
+    try { raw = await this.read(file); } catch (error) { if (!await this.adapter.exists(file)) { this.stale = true; return undefined; } throw error; }
     let record = null; try { record = JSON.parse(raw); } catch {}
     const problem = recordProblem(record, baseName(file).slice(0, -".json".length));
     if (problem) { this.problems.set(file, problem); return null; }
@@ -33993,26 +33997,32 @@ class HistoryStore {
   query(id = "", limit = 50) {
     return this.locked(async () => {
       await this.refresh({ reuse: true });
-      const groups = new Map(), matches = entry => !id || entry.taskId === id || entry.items.includes(id);
-      const add = (entry, location) => { const group = groups.get(entry.id); if (group) group.locations.push(location); else groups.set(entry.id, { entry, locations: [location] }); };
-      for (const entry of this.loose.values()) if (entry && matches(entry)) add(entry, { file: entry.file });
-      for (const pack of this.packs.values()) if (pack) pack.entries.forEach((entry, index) => { if (matches(entry)) add(entry, { pack, index }); });
-      const ordered = [...groups.values()].sort((a, b) => compare(b.entry.at, a.entry.at) || compare(a.entry.id, b.entry.id)), result = [];
-      for (const { entry, locations } of ordered) {
-        if (result.length >= limit) break;
-        const copies = [];
-        for (const location of locations) { const copy = await this.copy(location); if (copy) copies.push(copy); }
-        if (!copies.length) continue;
-        let copy = copies[0];
-        if (copies.length > 1 && new Set(copies.map(stable)).size > 1) {
-          const { compactedFrom } = __orbitUse("orbit-collab-core/history-compact.js");
-          copy = copies.reduce((small, next) => JSON.stringify(next).length < JSON.stringify(small).length ? next : small);
-          if (!copies.every(other => compactedFrom(copy, other))) throw new Error(`History record ${entry.id} has differing copies; keep both and review.`);
-        }
-        result.push(clone(copy));
-      }
-      return result;
+      const records = await this.matching(id, limit);
+      if (!this.stale) return records;
+      await this.refresh();
+      return this.matching(id, limit);
     });
+  }
+  async matching(id, limit) {
+    const groups = new Map(), matches = entry => !id || entry.taskId === id || entry.items.includes(id);
+    const add = (entry, location) => { const group = groups.get(entry.id); if (group) group.locations.push(location); else groups.set(entry.id, { entry, locations: [location] }); };
+    for (const entry of this.loose.values()) if (entry && matches(entry)) add(entry, { file: entry.file });
+    for (const pack of this.packs.values()) if (pack) pack.entries.forEach((entry, index) => { if (matches(entry)) add(entry, { pack, index }); });
+    const ordered = [...groups.values()].sort((a, b) => compare(b.entry.at, a.entry.at) || compare(a.entry.id, b.entry.id)), result = [];
+    for (const { entry, locations } of ordered) {
+      if (result.length >= limit) break;
+      const copies = [];
+      for (const location of locations) { const copy = await this.copy(location); if (copy) copies.push(copy); }
+      if (!copies.length) continue;
+      let copy = copies[0];
+      if (copies.length > 1 && new Set(copies.map(stable)).size > 1) {
+        const { compactedFrom } = __orbitUse("orbit-collab-core/history-compact.js");
+        copy = copies.reduce((small, next) => JSON.stringify(next).length < JSON.stringify(small).length ? next : small);
+        if (!copies.every(other => compactedFrom(copy, other))) throw new Error(`History record ${entry.id} has differing copies; keep both and review.`);
+      }
+      result.push(clone(copy));
+    }
+    return result;
   }
   latest(ids, observer) {
     return this.locked(async () => {
