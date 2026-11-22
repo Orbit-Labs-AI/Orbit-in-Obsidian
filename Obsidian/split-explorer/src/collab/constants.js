@@ -1,18 +1,18 @@
 'use strict';
 
-const { CORE_MENU_SOURCES, PULL_SUPPRESS_MS } = require('../../../orbit-core/split-explorer/constants');
+const { CORE_MENU_SOURCES } = require('../../../orbit-core/split-explorer/constants');
+const { PLACES } = require('../../../orbit-core/collab/store-layout');
 
-const STORE_ROOTS = Object.freeze(['agent/collaboration', 'collaboration']);
-const isStoreRoot = (path) => STORE_ROOTS.includes(String(path).toLowerCase());
-
-const TOOLS_FOLDER = 'tools';
 const TEAM_CONFIG = Object.freeze(['obsidian', 'sync.json']);
 const PROTECTION_FILE = 'protection.json';
-const DEFAULT_MAINTAINERS = Object.freeze([]);
+const TEAM_CONFIG_RELOAD_MS = 300;
 
-const HISTORY_PLACE = 'log/explorer';
+const HISTORY_PLACE = PLACES.explorer[1];
+const DEVICES_PLACE = PLACES.devices[1];
 const HISTORY_MOVED_KEY = 'split-explorer-history-moved';
+const HISTORY_MOVED_DONE = '1';
 const HISTORY_MOVE_BUILD = '0.0.9+2026.11.11-dev.5';
+const HISTORY_MOVE_RECHECK_MS = 2000;
 const DEVICE_KEYS = ['author', 'history'];
 
 const REVIEW_ICON = 'inbox';
@@ -29,15 +29,15 @@ const SYNC_PLUGIN = 'orbit-sync';
 const PROJECTS_PLUGIN = 'orbit-projects';
 
 module.exports = {
-  STORE_ROOTS,
-  isStoreRoot,
-  TOOLS_FOLDER,
   TEAM_CONFIG,
   PROTECTION_FILE,
-  DEFAULT_MAINTAINERS,
+  TEAM_CONFIG_RELOAD_MS,
   HISTORY_PLACE,
+  DEVICES_PLACE,
   HISTORY_MOVED_KEY,
+  HISTORY_MOVED_DONE,
   HISTORY_MOVE_BUILD,
+  HISTORY_MOVE_RECHECK_MS,
   DEVICE_KEYS,
   REVIEW_ICON,
   REVIEW_MS,
@@ -49,5 +49,4 @@ module.exports = {
   IDENTITY_PLUGIN,
   SYNC_PLUGIN,
   PROJECTS_PLUGIN,
-  PULL_SUPPRESS_MS,
 };

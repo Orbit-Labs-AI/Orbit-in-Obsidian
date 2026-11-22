@@ -2,7 +2,6 @@
 
 const { Keymap, Menu, TFile, TFolder, setIcon, setTooltip } = require('obsidian');
 const { orbitOf } = require('../../../orbit-core/runtime/capabilities');
-const { waitsFor } = require('../../../orbit-core/collab/review-state');
 const { getT } = require('../../../orbit-core/split-explorer/strings-core');
 const { isNote, treeOrder } = require('../../../orbit-core/split-explorer/classifier');
 const { inside } = require('../../../orbit-core/split-explorer/disk-move');
@@ -34,6 +33,7 @@ function clearTimerId(timer) {
 function waitingFor(row, login) {
   if (!row || !login) return false;
   if (typeof row.waiting === 'boolean') return row.waiting;
+  const { waitsFor } = require('../../../orbit-core/collab/review-waits');
   return waitsFor({
     state: row.state,
     reviewers: Array.isArray(row.reviewers) ? row.reviewers : [],
@@ -75,6 +75,7 @@ class ReviewController {
     this.reviewsCollected = false;
     this.reviewLogin = null;
     this.reviewSource = null;
+    this.checkedRevision = null;
   }
 
   get app() {
@@ -130,6 +131,7 @@ class ReviewController {
     if (!all && login === this.reviewLogin && reviews === this.reviewSource) return;
     this.reviewLogin = login;
     this.reviewSource = reviews;
+    this.checkedRevision = this.journalRevision();
     for (const file of this.reviewNotes.keys()) this.reviewDirty.add(file);
     this.flushReviews({ always: true });
   }
@@ -153,16 +155,8 @@ class ReviewController {
   }
 
   onReviewEvent(target) {
-    if (!target) {
-      this.loadReviews({ all: true });
-      return;
-    }
     const path = typeof target === 'string' ? target : typeof target?.path === 'string' ? target.path : '';
-    if (!path) {
-      this.loadReviews({ all: true });
-      return;
-    }
-    if (!this.reviewsCollected || this.reviewer() !== this.reviewLogin || this.reviewsApi() !== this.reviewSource) {
+    if (!path || !this.reviewsCollected || this.reviewer() !== this.reviewLogin || this.reviewsApi() !== this.reviewSource) {
       this.loadReviews({ all: true });
       return;
     }
@@ -170,7 +164,6 @@ class ReviewController {
     if (!isNote(file)) {
       const stale = [...this.reviewNotes.keys()].find((each) => each.path === path);
       if (stale) this.forgetReview(stale);
-      else this.loadReviews({ all: true });
       return;
     }
     const frontmatter = this.app.metadataCache?.getFileCache?.(file)?.frontmatter;
@@ -182,25 +175,32 @@ class ReviewController {
       if (entry) this.forgetReview(file);
       return;
     }
-    const key = reviewKey(frontmatter);
-    this.reviewNotes.set(file, { key, path: entry?.path ?? file.path, wait: entry?.wait ?? null });
-    this.reviewDirty.add(file);
-    this.flushReviews();
+    this.reviewDirty.delete(file);
+    const changed = !entry || entry.path !== file.path || entry.wait?.state !== wait?.state || entry.wait?.round !== wait?.round;
+    this.reviewNotes.set(file, { key: reviewKey(frontmatter), path: file.path, wait });
+    if (changed) this.reviewsChanged();
+  }
+
+  journalRevision() {
+    try {
+      const revision = this.policy.identityApi()?.journalRevision?.();
+      return typeof revision === 'string' || typeof revision === 'number' ? revision : null;
+    } catch {
+      return null;
+    }
   }
 
   onCollabChanged() {
     if (!this.reviewsCollected || !this.reviewNotes.size) return;
+    const revision = this.journalRevision();
+    if (revision !== null && revision === this.checkedRevision) return;
+    this.checkedRevision = revision;
     this.scheduleReviewMark([...this.reviewNotes.keys()]);
   }
 
   scheduleReviewMark(files) {
     if (typeof this.plugin.markReview === 'function') this.plugin.markReview(files);
     else this.markReview(files);
-  }
-
-  emitReviewsChanged() {
-    if (typeof this.plugin.reviewsChanged === 'function') this.plugin.reviewsChanged();
-    else this.reviewsChanged();
   }
 
   moveReview(item) {
@@ -226,7 +226,7 @@ class ReviewController {
       this.reviewDirty.delete(file);
       changed = changed || Boolean(entry.wait);
     }
-    if (changed) this.emitReviewsChanged();
+    if (changed) this.reviewsChanged();
   }
 
   markReview(files) {
@@ -255,16 +255,18 @@ class ReviewController {
         }
       }, () => ({ notes: files.length }));
     }
-    if (changed || always) this.emitReviewsChanged();
+    if (changed || always) this.reviewsChanged();
   }
 
   reviewsChanged() {
     this.reviewVersion += 1;
     for (const view of this.plugin.explorerViews()) {
-      if (this.reviewLists.has(view) || this.plugin.modes?.[this.plugin.modePane(view)]?.review) {
-        this.syncReviewList(view);
-      }
-      if (this.plugin.rows.has(view)) this.plugin.paintRow(view);
+      const wasOpen = this.reviewLists.has(view);
+      if (wasOpen || this.plugin.modes?.[this.plugin.modePane(view)]?.review) this.syncReviewList(view);
+      const row = this.plugin.rows.get(view);
+      if (!row) continue;
+      if (!row._refs || wasOpen !== this.reviewLists.has(view)) this.plugin.paintRow(view);
+      else this.updateRowActions(view, row);
     }
   }
 
@@ -302,11 +304,6 @@ class ReviewController {
     if (this.plugin.rows.has(view)) this.plugin.paintRow(view);
   }
 
-  toggleReviews(view) {
-    if (!view) return;
-    this.setReview(view, !this.plugin.modeOf(view).review);
-  }
-
   syncReviewList(view) {
     if (!view) return;
     const pane = this.plugin.modePane(view);
@@ -338,7 +335,6 @@ class ReviewController {
         pages: [],
         shown: 0,
         observer: null,
-        rows: [],
       };
       this.reviewLists.set(view, state);
       this.watchReviewList(view, el);
@@ -379,7 +375,6 @@ class ReviewController {
     el.empty?.();
     state.pages = pages;
     state.shown = 0;
-    state.rows = [];
     if (pages.length === 0) {
       const empty = el.createDiv({ cls: 'orbit-ui-empty split-explorer-review-empty' });
       setIcon?.(empty.createDiv(), REVIEW_ICON);
@@ -404,16 +399,14 @@ class ReviewController {
     const step = Number.isSafeInteger(count) && count > 0 ? count : REVIEW_PAGE;
     const end = Math.min(state.pages.length, state.shown + step);
     const active = this.app.workspace.getActiveFile();
-    if (!Array.isArray(state.rows)) state.rows = [];
-    for (let at = state.shown; at < end; at++) {
-      const page = state.pages[at];
-      const row = this.reviewRow(state.el, page, active);
-      state.rows.push({ el: row, path: page.file?.path ?? page.path, focused: false });
-    }
+    for (let at = state.shown; at < end; at++) this.reviewRow(state.el, state.pages[at], active);
     state.shown = end;
     state.observer?.disconnect?.();
     if (end >= state.pages.length) return;
-    if (typeof IntersectionObserver !== 'function') return;
+    if (typeof IntersectionObserver !== 'function') {
+      this.moreReviewRows(view, state, state.pages.length - end);
+      return;
+    }
     const marker = state.el.createDiv({ cls: 'split-explorer-review-more' });
     state.observer = state.observer ?? new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting) && this.reviewLists.get(view) === state) {
@@ -432,7 +425,6 @@ class ReviewController {
       cls: 'tree-item-self is-clickable split-explorer-review-row',
       attr: { role: 'listitem', 'data-path': pagePath },
     });
-    if (row.dataset) row.dataset.path = pagePath;
     row.toggleClass('is-active', Boolean(active && (file ? file === active : pagePath === active.path)));
     const text = row.createDiv({ cls: 'split-explorer-review-text' });
     text.createDiv({ cls: 'tree-item-inner split-explorer-review-name', text: pageName });
@@ -445,11 +437,7 @@ class ReviewController {
       : item.round > 1
         ? [t.reviewRound(item.round), 'gray']
         : null;
-    if (chip) {
-      const badge = row.createSpan({ cls: 'orbit-ui-chip split-explorer-review-chip', text: chip[0], attr: { 'data-tone': chip[1] } });
-      badge.setAttribute?.('data-tone', chip[1]);
-      if (badge.dataset) badge.dataset.tone = chip[1];
-    }
+    if (chip) row.createSpan({ cls: 'orbit-ui-chip split-explorer-review-chip', text: chip[0], attr: { 'data-tone': chip[1] } });
     if (file) this.app.dragManager?.handleDrag?.(row, (event) => this.app.dragManager.dragFile(event, file));
     return row;
   }
@@ -515,12 +503,8 @@ class ReviewController {
         : Math.max(0, Math.min(rows.length - 1, to));
       const row = rows[targetIndex];
       if (row) {
-        if (at >= 0) {
-          rows[at]?.removeClass?.('has-focus');
-          if (state.rows?.[at]) state.rows[at].focused = false;
-        }
+        if (at >= 0) rows[at]?.removeClass?.('has-focus');
         row.addClass?.('has-focus');
-        if (state.rows?.[targetIndex]) state.rows[targetIndex].focused = true;
         row.scrollIntoView?.({ block: 'nearest' });
       }
       return true;
@@ -558,18 +542,14 @@ class ReviewController {
     this.forgetReview(file);
   }
 
-  paintRowActions(view, _right, action) {
-    if (this.plugin.paneOf(view) === 'agent') return;
+  paintRowActions(view, action) {
     const review = action(
       REVIEW_ICON,
       getT().reviewButton(0),
       () => this.setReview(view, !this.plugin.modeOf(view).review),
       'split-explorer-mode-button split-explorer-review-button',
     );
-    if (review) {
-      review.dataset.kind = 'review';
-      if (!review.querySelector?.('svg')) setIcon?.(review, 'mail');
-    }
+    if (review) review.dataset.kind = 'review';
   }
 
   updateRowActions(view, row) {
@@ -580,6 +560,17 @@ class ReviewController {
     if (review._orbitHidden !== hidden) {
       review._orbitHidden = hidden;
       review.toggleClass?.('split-explorer-hidden', hidden);
+    }
+    const active = !hidden && Boolean(this.plugin.modeOf(view)?.review);
+    if (review._orbitActive !== active) {
+      review._orbitActive = active;
+      review.toggleClass?.('is-active', active);
+      review.setAttribute?.('aria-pressed', String(active));
+    }
+    if (review._orbitOff !== false) {
+      review._orbitOff = false;
+      review.toggleClass?.('is-disabled', false);
+      review.setAttribute?.('aria-disabled', 'false');
     }
     const count = hidden ? 0 : this.reviewCount(view);
     const text = count ? String(count > 99 ? '99+' : count) : '';

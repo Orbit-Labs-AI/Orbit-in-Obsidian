@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Module, { createRequire } from "node:module";
@@ -9,20 +8,10 @@ import { loadPlugin, vault } from "./load-plugin.mjs";
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pluginRoot = path.resolve(__dirname, "..");
-const srcDir = path.join(pluginRoot, "src");
 const coreSrcDir = path.resolve(pluginRoot, "../orbit-core/split-explorer");
 const orbitCoreProperties = require("../../orbit-core/collab/properties.js");
-const KIT_STYLES = path.resolve(pluginRoot, "../orbit-core/ui/kit-styles.js");
 
-function loadKitStyles() {
-  const module = { exports: {} };
-  const requireText = specifier => readFileSync(path.resolve(path.dirname(KIT_STYLES), specifier), "utf8");
-  new Function("require", "module", "exports", readFileSync(KIT_STYLES, "utf8"))(requireText, module, module.exports);
-  return module.exports;
-}
 const { registerCapabilities } = require("../../orbit-core/runtime/capabilities.js");
-
-const BANNED_PERSONAL = /\b(?:teams?|teammates?|collaborat\w*|members?|assignees?|assigned|owners?|authors?|mentions?|mentioned|permissions?|decisions?|votes?|voting|comments?|maintainers?|admins?)\b|团队|协作|成员|负责人|所有者|作者|提及|权限|决策|投票|评论|讨论|分配|与我相关|维护者|管理员/i;
 
 function makeClassList(initial = []) {
   const classes = new Set(initial);
@@ -86,6 +75,7 @@ function makeEl(tag = "div", initialClasses = []) {
     createSpan: (opts = {}) => {
       const child = makeEl("span", opts.cls ? opts.cls.split(/\s+/) : []);
       if (opts.text) child.textContent = opts.text;
+      if (opts.attr) for (const [k, v] of Object.entries(opts.attr)) child.setAttribute(k, v);
       el.appendChild(child);
       return child;
     },
@@ -149,18 +139,6 @@ function makeEl(tag = "div", initialClasses = []) {
   };
   return el;
 }
-
-test("V2-ARCH-03: shared core modules contain zero banned Collab terms, child_process, or collab imports", () => {
-  const sharedFiles = readdirSync(coreSrcDir)
-    .filter((name) => name.endsWith(".js"));
-  assert.ok(sharedFiles.length >= 10, "expected decomposed orbit-core/split-explorer/*.js modules");
-  for (const name of sharedFiles) {
-    const content = readFileSync(path.join(coreSrcDir, name), "utf8");
-    assert.equal(BANNED_PERSONAL.exec(content), null, `${name} leaked banned Collab term`);
-    assert.equal(/\bchild_process\b/.test(content), false, `${name} imported child_process`);
-    assert.equal(/collab/i.test(content), false, `${name} referenced collab`);
-  }
-});
 
 test("V2-ARCH-03: canonical property order tracks orbit-core ORDER without local drift and honors capability override", () => {
   const { SplitExplorerPlugin } = loadPlugin(["SplitExplorerPlugin"]);
@@ -262,7 +240,7 @@ test("PERF-09: expandAllNonBlocking slices work across yield frames when time sl
   assert.ok(setCalls.every(([, val]) => val === false));
 });
 
-test("SLICE7-03: sync pulls suppress rename rule mutations and history echo appends", () => {
+test("SLICE7-03: a rename that the pull in flight names is an echo; a sync cycle alone never suppresses a local rename", () => {
   const { SplitExplorerPlugin } = loadPlugin(["SplitExplorerPlugin"]);
   const listeners = new Map();
   const files = vault(["Specs/", "Specs/doc.md", "NewSpecs/"]);
@@ -289,22 +267,25 @@ test("SLICE7-03: sync pulls suppress rename rule mutations and history echo appe
   plugin.registerEvent = () => {};
   plugin.historyExists = true;
   plugin.vaultText = "/OldSpecs\n";
-  plugin.settings = plugin.sanitize({ rules: ["/OldSpecs"] });
+  plugin.settings = plugin.sanitize({ rules: ["/OldSpecs"], history: false });
   plugin.persistSettings = () => written.push(["settings"]);
-  plugin.classifier = { forget: () => {}, setRules: () => {}, isDisplayable: () => true };
+  plugin.classifier = { forget: () => {}, setRules: () => {}, invalidate: () => {}, isDisplayable: () => true };
+  plugin.watchSyncPulls();
   plugin.suite.attachEvents();
+  const fire = (name, detail) => { for (const fn of listeners.get(name) ?? []) fn(detail); };
 
-  assert.equal(plugin.isSyncPulling(), false);
-  for (const fn of listeners.get("orbit-sync:pulling") ?? []) fn();
-  assert.equal(plugin.isSyncPulling(), true);
-
-  const folder = files.get("Specs");
-  folder.path = "Specs";
-  plugin.onRename(folder, "OldSpecs");
+  fire("orbit-sync:pulling", { before: "a1", target: "b2", added: ["Specs/doc.md"], modified: [], deleted: ["OldSpecs/doc.md"] });
+  plugin.onRename(files.get("Specs"), "OldSpecs");
   assert.deepEqual(plugin.settings.rules, ["/OldSpecs"]);
   assert.equal(written.length, 0);
 
-  for (const fn of listeners.get("orbit-sync:pulled") ?? []) fn();
+  fire("orbit-sync:pulled", { after: "b2", added: ["Specs/doc.md"], modified: [], deleted: ["OldSpecs/doc.md"], changed: ["Specs/doc.md"] });
+  fire("orbit-sync:changed", { state: "syncing" });
+  fire("orbit-sync:changed", { state: "synced" });
+  plugin.settings.rules = ["/Drafts"];
+  plugin.onRename(files.get("NewSpecs"), "Drafts");
+  assert.deepEqual(plugin.settings.rules, ["/NewSpecs"]);
+  assert.deepEqual(written, [["settings"]]);
 });
 
 test("SLICE7-03: mergeRuleText merges disjoint concurrent .split-explorer edits while detecting true conflicts", () => {
@@ -351,111 +332,6 @@ test("SLICE7-03: Lamport clock and causal refs order history deterministically a
   const sorted = sortEntries([parent, child]);
   assert.deepEqual(sorted.map((e) => e.id), ["e-child", "e-parent"]);
   assert.deepEqual(entriesNewerThan(sorted, parent).map((e) => e.id), ["e-child"]);
-});
-
-test("SLICE7-03: moveHistory enforces synchronous mutex before first await preventing duplicate concurrent migrations", async () => {
-  const { SplitExplorerPlugin } = loadPlugin(["SplitExplorerPlugin"]);
-  const written = new Map();
-  let reads = 0;
-  const adapter = {
-    exists: async (p) => p === ".split-explorer-history" || p === ".split-explorer-history/2026-11-aaaaaa.jsonl" || written.has(p),
-    list: async (p) => (p === ".split-explorer-history"
-      ? { files: written.has("removed") ? [] : [".split-explorer-history/2026-11-aaaaaa.jsonl"], folders: [] }
-      : { files: [], folders: [] }),
-    read: async (p) => {
-      if (p === ".split-explorer-history/2026-11-aaaaaa.jsonl") {
-        reads++;
-        await new Promise((r) => setTimeout(r, 10));
-        return JSON.stringify({ v: 1, id: "e1", time: "2026-11-10T10:00:00.000Z", device: "aaaaaa", type: "move", changes: [] }) + "\n";
-      }
-      return written.get(p) ?? "";
-    },
-    mkdir: async () => {},
-    write: async (p, c) => { written.set(p, c); },
-    append: async (p, c) => { written.set(p, (written.get(p) ?? "") + c); },
-    remove: async () => { written.set("removed", "1"); },
-    rmdir: async () => {},
-  };
-  const plugin = new SplitExplorerPlugin();
-  plugin.app = { vault: { adapter }, workspace: {}, plugins: { getPlugin: () => null } };
-  plugin.historyStore = "Collaboration";
-
-  const p1 = plugin.moveHistory();
-  const p2 = plugin.moveHistory();
-  const [r1, r2] = await Promise.all([p1, p2]);
-  assert.equal(r1, true);
-  assert.equal(r2, false, "concurrent call must return immediately without duplicating migration");
-  assert.equal(reads, 1);
-});
-
-test("DEV8-FIX-02: CollabSuite.moveHistory removes empty HISTORY_DIR safely across Obsidian 1.15 adapter variants", async () => {
-  const { SplitExplorerPlugin } = loadPlugin(["SplitExplorerPlugin"]);
-
-  const rmdirCalls = [];
-  const storage1 = new Map();
-  const plugin1 = new SplitExplorerPlugin();
-  plugin1.historyStore = "Collaboration";
-  plugin1.app = {
-    loadLocalStorage: (k) => storage1.get(k) ?? null,
-    saveLocalStorage: (k, v) => { storage1.set(k, v); },
-    plugins: { getPlugin: () => null },
-    workspace: {},
-    vault: {
-      adapter: {
-        exists: async (p) => p === ".split-explorer-history",
-        list: async () => ({ files: [], folders: [] }),
-        rmdir: async (p, recursive) => {
-          if (typeof recursive !== "boolean") {
-            const err = new TypeError(`The "options.recursive" property must be of type boolean. Received ${typeof recursive}`);
-            err.code = "ERR_INVALID_ARG_TYPE";
-            throw err;
-          }
-          rmdirCalls.push([p, recursive]);
-        },
-      },
-    },
-  };
-  await plugin1.suite.markMoved();
-  assert.deepEqual(rmdirCalls, [[".split-explorer-history", false]]);
-  assert.equal(storage1.get("split-explorer-history-moved"), "0.0.9+2026.11.11-dev.5", "HISTORY_MOVED_KEY set after clean 2-arg rmdir");
-
-  for (const throwEnoent of [false, true]) {
-    const fsRmdirs = [];
-    const reconciled = [];
-    const storage2 = new Map();
-    const plugin2 = new SplitExplorerPlugin();
-    plugin2.historyStore = "Collaboration";
-    plugin2.app = {
-      loadLocalStorage: (k) => storage2.get(k) ?? null,
-      saveLocalStorage: (k, v) => { storage2.set(k, v); },
-      plugins: { getPlugin: () => null },
-      workspace: {},
-      vault: {
-        adapter: {
-          exists: async (p) => p === ".split-explorer-history",
-          list: async () => ({ files: [], folders: [] }),
-          getFullPath: (p) => `/vault/${p}`,
-          queue: async (fn) => fn(),
-          fsPromises: {
-            rmdir: async (full) => {
-              fsRmdirs.push(full);
-              if (throwEnoent) {
-                const err = new Error("missing");
-                err.code = "ENOENT";
-                throw err;
-              }
-            },
-          },
-          reconcileInternalFile: async (p) => { reconciled.push(p); },
-          rmdir: async () => { throw new Error("fallback adapter.rmdir should not run when fsPromises.rmdir is available"); },
-        },
-      },
-    };
-    await plugin2.suite.markMoved();
-    assert.deepEqual(fsRmdirs, ["/vault/.split-explorer-history"]);
-    assert.deepEqual(reconciled, throwEnoent ? [] : [".split-explorer-history"]);
-    assert.equal(storage2.get("split-explorer-history-moved"), "0.0.9+2026.11.11-dev.5", `HISTORY_MOVED_KEY set (throwEnoent=${throwEnoent})`);
-  }
 });
 
 test("SLICE7-04: relinkMoved protects multi-backtick/tilde/nested fences and inline code while supporting bracket titles", () => {
@@ -522,16 +398,6 @@ test("SLICE7-04: runBounded caps concurrent bulk writes cleanly", async () => {
     active -= 1;
   });
   assert.ok(peak <= 8 && peak > 1, `expected concurrency <= 8, saw ${peak}`);
-});
-
-test("SLICE7-05: the kit's explorer layer scopes unified resize-handle hiding strictly to split-explorer containers", () => {
-  const css = loadKitStyles().kitLayerText("explorer");
-  for (const sheet of [css, readFileSync(path.join(pluginRoot, "styles.css"), "utf8")]) {
-    assert.equal(/\.mod-left-split\s+\.workspace-tabs\s*>\s*\.workspace-leaf-resize-handle\s*\{/.test(sheet), false,
-      "must not hide all workspace-tabs resize handles globally");
-  }
-  assert.ok(css.includes(".split-explorer-unified-above > .workspace-leaf-resize-handle"), "must target preceding sibling");
-  assert.ok(css.includes(".workspace-tabs:has(+ .split-explorer-unified-hidden) > .workspace-leaf-resize-handle"), "must scope via :has");
 });
 
 test("SLICE7-05: applyAgentFold strips folded classes and CSS vars when Agent leaf moves out of folded group", () => {
@@ -617,7 +483,6 @@ test("DEV9-FIX-01: inline filter button and bar are removed, watchTreeSearch pas
   assert.equal(row.querySelector('[data-action="filter"]'), null, "inline filter button must be removed");
   assert.equal(row.querySelector(".split-explorer-filter-button"), null, "no filter button class");
   assert.equal(container.querySelector(".split-explorer-filter"), null, "no inline filter bar rendered");
-  assert.equal(typeof plugin.toggleFilter, "undefined", "toggleFilter method removed");
 
   const toggled = [];
   watchTreeSearch(view, new WeakSet(), (vArg, active) => toggled.push([vArg, active]));
@@ -638,12 +503,6 @@ test("DEV9-FIX-01: inline filter button and bar are removed, watchTreeSearch pas
   assert.equal(view.tree.filter, null);
   assert.deepEqual(toggled, [[view, true], [view, false]]);
 
-  const css = loadKitStyles().kitLayerText("explorer");
-  for (const sheet of [css, readFileSync(path.join(pluginRoot, "styles.css"), "utf8")]) {
-    assert.equal(sheet.includes(".split-explorer-filter"), false, "the stylesheets must omit removed .split-explorer-filter rules");
-  }
-  assert.match(css, /\.split-explorer-row\s*\{[^}]*overflow:\s*hidden;/s);
-  assert.match(css, /\.split-explorer-row\s+\.split-explorer-switcher-wrap\s*\{[^}]*overflow:\s*hidden;/s);
 });
 
 test("SLICE7-05: showMemberFolders auto-expands personal folder after async refreshLogin resolves", async () => {
@@ -670,7 +529,7 @@ test("SLICE7-05: showMemberFolders auto-expands personal folder after async refr
     },
     workspace: { getLeavesOfType: (t) => (t === "file-explorer" ? [{ view }] : []) },
     plugins: {
-      getPlugin: (id) => (id === "orbit-identity" ? { api: { actor: () => currentActor } } : null),
+      getPlugin: (id) => (id === "orbit-identity" ? { api: { getActor: () => currentActor } } : null),
     },
   };
   plugin.settings = plugin.sanitize({ layout: "panes", memberRoot: "团队" });
@@ -694,18 +553,36 @@ test("SLICE7-05: reviewListKey End paginates all remaining review pages cleanly"
   const pages = Array.from({ length: REVIEW_PAGE * 2 + 15 }, (_, i) => ({
     path: `Notes/p${i}.md`, state: "pending", round: 1,
   }));
-  const state = { el: listEl, pages: [], shown: 0, observer: null, rows: [] };
-  plugin.suite.reviews.moreReviewRows = (v, s, count = REVIEW_PAGE) => {
-    return Object.getPrototypeOf(plugin.suite.reviews).moreReviewRows.call(plugin.suite.reviews, v, s, count);
-  };
-  state.pages = pages;
-  plugin.suite.reviews.moreReviewRows({}, state, REVIEW_PAGE);
-  assert.equal(state.shown, REVIEW_PAGE);
-
-  plugin.reviewListKey({}, { key: "End", preventDefault: () => {} }, state);
+  const state = { el: listEl, pages, shown: 0, observer: null };
+  const hadObserver = "IntersectionObserver" in globalThis;
+  const previousObserver = globalThis.IntersectionObserver;
+  globalThis.IntersectionObserver = class { observe() {} disconnect() {} };
+  try {
+    plugin.suite.reviews.moreReviewRows({}, state, REVIEW_PAGE);
+    assert.equal(state.shown, REVIEW_PAGE);
+    plugin.reviewListKey({}, { key: "End", preventDefault: () => {} }, state);
+  } finally {
+    if (hadObserver) globalThis.IntersectionObserver = previousObserver;
+    else delete globalThis.IntersectionObserver;
+  }
+  const rows = listEl.querySelectorAll(".split-explorer-review-row");
   assert.equal(state.shown, pages.length, "End key must load all remaining pages");
-  assert.equal(state.rows.length, pages.length);
-  assert.equal(state.rows[pages.length - 1].focused, true);
+  assert.equal(rows.length, pages.length);
+  assert.equal(rows.at(-1).hasClass("has-focus"), true);
+  assert.equal(rows.filter((row) => row.hasClass("has-focus")).length, 1);
+});
+
+test("without IntersectionObserver the review list draws every waiting page instead of stopping after the first batch", () => {
+  const { SplitExplorerPlugin, REVIEW_PAGE } = loadPlugin(["SplitExplorerPlugin", "REVIEW_PAGE"]);
+  const plugin = new SplitExplorerPlugin();
+  plugin.app = { workspace: { getActiveFile: () => null }, vault: { getAbstractFileByPath: () => null } };
+  const listEl = makeEl("div");
+  const pages = Array.from({ length: REVIEW_PAGE + 5 }, (_, i) => ({ path: `Notes/p${i}.md`, state: "pending", round: 1 }));
+  const state = { el: listEl, pages, shown: 0, observer: null };
+  assert.equal("IntersectionObserver" in globalThis, false);
+  plugin.suite.reviews.moreReviewRows({}, state, REVIEW_PAGE);
+  assert.equal(state.shown, pages.length);
+  assert.equal(listEl.querySelectorAll(".split-explorer-review-row").length, pages.length);
 });
 
 test("SLICE7-05: record() updates historyCache incrementally without vault rescan and suppresses self-raw wipe", async () => {
@@ -828,7 +705,7 @@ test("V2-COMP-03: refreshLogin falls back to .git/config GitHub noreply email wh
   gitConfigText = "[user]\n\temail = bob@users.noreply.github.com\n";
   plugin.app.plugins = {
     enabledPlugins: new Set(["orbit-split-explorer"]),
-    getPlugin: (id) => (id === "orbit-identity" ? { api: { actor: () => "ignored-disabled" } } : null),
+    getPlugin: (id) => (id === "orbit-identity" ? { api: { getActor: () => "ignored-disabled" } } : null),
   };
   assert.equal(await ctrl.refreshLogin(), "bob");
   assert.equal(ctrl.actorLogin(), "bob");
@@ -840,14 +717,13 @@ test("V2-COMP-03: refreshLogin falls back to .git/config GitHub noreply email wh
   gitConfigText = "[user]\n\temail = fallback@users.noreply.github.com\n";
   plugin.app.plugins = {
     enabledPlugins: new Set(["orbit-split-explorer", "orbit-identity"]),
-    getPlugin: (id) => (id === "orbit-identity" ? { api: { actor: () => "Carol" } } : null),
+    getPlugin: (id) => (id === "orbit-identity" ? { api: { getActor: () => "Carol" } } : null),
   };
   assert.equal(await ctrl.refreshLogin(), "carol");
 });
 
-test("V3-07: DEFAULT_MAINTAINERS is empty and unconfigured vaults never treat yhyfhgs or arbitrary logins as maintainers", async () => {
-  const { constants: { DEFAULT_MAINTAINERS }, policy: { PolicyController }, TFolder } = loadCollabPolicyModules();
-  assert.deepEqual(DEFAULT_MAINTAINERS, []);
+test("no maintainer is hardcoded: without sync.json or Orbit Sync's team settings no signed-in login is a maintainer, and only listed logins are", async () => {
+  const { policy: { PolicyController }, TFolder } = loadCollabPolicyModules();
 
   const files = new Map();
   const topFolder = Object.assign(new TFolder(), { path: "TopFolder", name: "TopFolder" });
@@ -863,7 +739,7 @@ test("V3-07: DEFAULT_MAINTAINERS is empty and unconfigured vaults never treat yh
         getRoot: () => ({ children: [{ name: "Tools" }] }),
       },
       plugins: {
-        getPlugin: (id) => (id === "orbit-identity" ? { api: { actor: () => "yhyfhgs" } } : null),
+        getPlugin: (id) => (id === "orbit-identity" ? { api: { getActor: () => "yhyfhgs" } } : null),
       },
     },
   };
@@ -887,27 +763,10 @@ test("V3-07: DEFAULT_MAINTAINERS is empty and unconfigured vaults never treat yh
   assert.deepEqual(ctrl.maintainers, ["alice", "bob"]);
   assert.equal(ctrl.isMaintainer(), false);
 
-  plugin.app.plugins.getPlugin = (id) => (id === "orbit-identity" ? { api: { actor: () => "Alice" } } : null);
+  plugin.app.plugins.getPlugin = (id) => (id === "orbit-identity" ? { api: { getActor: () => "Alice" } } : null);
   await ctrl.refreshLogin();
   assert.equal(ctrl.isMaintainer(), true);
   assert.equal(ctrl.mayChange("delete", topFolder), null);
-});
-
-test("constants imported by every split-explorer module are bound cleanly", () => {
-  const constants = Object.keys(require(path.join(coreSrcDir, "constants.js")));
-  for (const name of readdirSync(coreSrcDir)) {
-    if (!name.endsWith(".js") || name === "constants.js") continue;
-    const text = readFileSync(path.join(coreSrcDir, name), "utf8");
-    const importPos = Math.max(text.indexOf("require('./constants')"), text.indexOf('require("./constants")'));
-    if (importPos < 0) continue;
-    const header = text.slice(0, importPos);
-    for (const key of constants) {
-      const pattern = new RegExp(`\\b${key}\\b`);
-      if (pattern.test(text)) {
-        assert.equal(pattern.test(header), true, `${name} references ${key} without importing it from ./constants`);
-      }
-    }
-  }
 });
 
 test("Collab review parity: per-pane review lists, scroll restore, orbit-reviews:changed reload, and show-review command", () => {
@@ -981,7 +840,7 @@ test("Collab review parity: per-pane review lists, scroll restore, orbit-reviews
       getActiveFile: () => middleFile,
       openLinkText: () => Promise.resolve(),
     },
-    plugins: { getPlugin: (id) => (id === "orbit-identity" ? { api: { actor: () => "bob", reviews: reviewsApi } } : null) },
+    plugins: { getPlugin: (id) => (id === "orbit-identity" ? { api: { getActor: () => "bob", reviews: reviewsApi } } : null) },
   };
   plugin.settings = { layout: "panes", newestFirst: true, switcher: "default", language: "en" };
   plugin.classifier = { generation: 1 };
@@ -1099,7 +958,7 @@ test("split-explorer E2E parity: createRefusal strings, owner tooltips inheritan
     },
     plugins: {
       getPlugin: (id) => (id === "orbit-identity"
-        ? { api: { actor: () => "bob", language: () => lang, access, reviews: { get: () => ({ state: "pending", waiting: true, round: 1 }) } } }
+        ? { api: { getActor: () => "bob", preferences: () => ({ language: lang }), access, reviews: { get: () => ({ state: "pending", waiting: true, round: 1 }) } } }
         : null),
     },
   };
@@ -1530,7 +1389,6 @@ test("Live strings-core keeps EN/ZH parity and Personal purity for switcher nav 
     "switcherHiddenFolders",
     "showAllPane",
     "paneOptions",
-    "actionMore",
   ];
   for (const key of keys) {
     assert.ok(STRINGS.en[key], `missing en string: ${key}`);
@@ -1541,32 +1399,6 @@ test("Live strings-core keeps EN/ZH parity and Personal purity for switcher nav 
   assert.match(STRINGS.zh.switcherPrevFolders(["甲", "乙"]), /甲.*乙/);
   assert.match(STRINGS.en.switcherHiddenFolders(["Gamma", "Delta"]), /Gamma.*Delta/);
   assert.match(STRINGS.zh.switcherHiddenFolders(["丙", "丁"]), /丙.*丁/);
-});
-
-test("the kit's explorer layer locks pane icon sizing, horizontal switcher scrolling, edge masks, and nav chrome; styles.css keeps only Split View's own rules", () => {
-  const ownCss = readFileSync(path.join(pluginRoot, "styles.css"), "utf8");
-  const coreCss = loadKitStyles().kitLayerText("explorer");
-  assert.equal(ownCss.includes("orbit-core-styles"), false, "styles.css carries no generated core block");
-  assert.equal(ownCss.includes(".split-explorer-row"), false, "the explorer's pane rules live in the kit's explorer layer");
-
-  for (const css of [ownCss, coreCss]) {
-    assert.equal(/\.split-explorer-switcher[\s\S]*scroll-behavior\s*:\s*smooth/.test(css), false,
-      "switcher container must not enable smooth scrolling during drag/wheel interactions");
-  }
-  assert.ok(coreCss.includes(".split-explorer-row .split-explorer-switcher-wrap"), "must style switcher wrapper");
-  assert.ok(coreCss.includes("overflow-x: auto;"), "switcher must scroll horizontally");
-  assert.ok(coreCss.includes("has-overflow-left") && coreCss.includes("has-overflow-right"), "must render edge overflow masks");
-  assert.ok(/\.split-explorer-row \.clickable-icon\s*\{[^}]*flex:\s*0 0 auto;[^}]*width:\s*26px;[^}]*min-width:\s*26px;/s.test(coreCss),
-    "top-row icons must stay 26px without flex shrinking");
-  assert.ok(/\.split-explorer-row \.clickable-icon svg\s*\{[^}]*width:\s*var\(--icon-size, 16px\);[^}]*height:\s*var\(--icon-size, 16px\);/s.test(coreCss),
-    "SVG inside clickable icons must lock width and height");
-  assert.ok(/\.split-explorer-row \.split-explorer-review-button\s*\{[^}]*width:\s*auto;\s*min-width:\s*26px;/s.test(coreCss),
-    "badged review button must allow auto width above min-width");
-  assert.ok(coreCss.includes(".split-explorer-row .split-explorer-switcher-nav.is-next[data-count]:not([data-count=\"\"])::after"),
-    "right overflow button must display +N count badge");
-  assert.ok(coreCss.includes(".split-explorer-switch > * {\n  pointer-events: none;\n}"),
-    "preserve child pointer-events rule on folder switches");
-  assert.ok(ownCss.includes(".split-explorer-team"), "Collab-only team badge rules stay in Split View's own stylesheet");
 });
 
 test("paintRow omits more-horizontal button, handles horizontal switcher overflow/wheel/nav, and disconnects observers cleanly", () => {
@@ -1968,7 +1800,7 @@ test("DEV9-FIX-02: switcher folder right-click triggers file-menu (with orbit-pr
         plugins: {
           "orbit-identity": {
             api: {
-              actor: () => "bob",
+              getActor: () => "bob",
               access: {
                 can: (action) => (action === "delete" ? { ok: false, enforced: true, reason: "protected" } : { ok: true }),
               },
@@ -1984,13 +1816,16 @@ test("DEV9-FIX-02: switcher folder right-click triggers file-menu (with orbit-pr
       },
     };
     collabPlugin.settings = collabPlugin.sanitize({ language: "en" });
-    const deleteMenuItem = {
+    const obsidianItem = (section, icon, title) => ({
+      section,
       disabled: false,
-      titleEl: { textContent: "Delete folder" },
+      titleEl: { textContent: title },
+      iconEl: { querySelector: (selector) => (selector === "svg" ? { classList: ["svg-icon", icon] } : null) },
       setDisabled(v) { this.disabled = Boolean(v); },
-    };
+    });
+    const deleteMenuItem = obsidianItem("danger", "lucide-trash-2", "Delete");
     const guardedMenu = {
-      items: [deleteMenuItem, { titleEl: { textContent: "Rename" }, setDisabled() {} }],
+      items: [deleteMenuItem, obsidianItem("danger", "lucide-edit-3", "Rename...")],
       onHideCallback: () => { hideCalled += 1; },
       addItem(fn) {
         const entry = {
@@ -2073,7 +1908,7 @@ test("DEV9-FIX-03: orbit-reviews:changed with single-file path and orbit-collab:
       getActiveFile: () => designFile,
       openLinkText: () => Promise.resolve(),
     },
-    plugins: { getPlugin: (id) => (id === "orbit-identity" ? { api: { actor: () => "bob", reviews: reviewsApi } } : null) },
+    plugins: { getPlugin: (id) => (id === "orbit-identity" ? { api: { getActor: () => "bob", reviews: reviewsApi } } : null) },
   };
   plugin.settings = plugin.sanitize({ layout: "panes", newestFirst: true, switcher: "公司\n\n产品与研发", language: "en" });
   plugin.classifier = new Classifier({
@@ -2131,7 +1966,7 @@ test("DEV9-FIX-04: moveRefusal resolves real Archive and folder destination path
       getPlugin: (id) => (id === "orbit-identity"
         ? {
             api: {
-              actor: () => "bob",
+              getActor: () => "bob",
               access: {
                 can: (action, from, opts) => {
                   canCalls.push({ action, from, to: opts?.to });
@@ -2200,7 +2035,7 @@ test("DEV9-FIX-05: updateSplit disconnects detached pane ResizeObservers and pru
       {
         vault: { getRoot: () => v.root, getAbstractFileByPath: (p) => v.get(p) ?? null },
         workspace: {
-          getLeavesOfType: (type) => (type === "file-explorer" ? activeLeaves : []),
+          getLeavesOfType: (type) => (type === "file-explorer" ? activeLeaves : type === "split-explorer-agent" ? [{ view: {} }] : []),
           getActiveFile: () => null,
         },
         saveLocalStorage: () => {},

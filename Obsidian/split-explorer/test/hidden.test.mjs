@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { loadPlugin } from "./load-plugin.mjs";
 
-const { isHiddenPath, parseShowList, hiddenShown, linesForShow, revealHidden } = loadPlugin([
-  "isHiddenPath", "parseShowList", "hiddenShown", "linesForShow", "revealHidden",
+const { isHiddenPath, parseShowList, hiddenVisibility, linesForShow, revealHidden } = loadPlugin([
+  "isHiddenPath", "parseShowList", "hiddenVisibility", "linesForShow", "revealHidden",
 ]);
 
-const shown = (lines, path, configDir = ".obsidian") => hiddenShown(path, parseShowList(lines), configDir);
+const shown = (lines, path, configDir = ".obsidian") => hiddenVisibility(path, parseShowList(lines), configDir).shown;
 
 test("a path is hidden when any name on the way starts with a dot", () => {
   assert.equal(isHiddenPath(".claude"), true);

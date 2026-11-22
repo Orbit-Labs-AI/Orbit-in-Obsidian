@@ -9,10 +9,11 @@ const DEFAULTS = Object.freeze({
   memberRoot: '团队',
 });
 
-const SWITCHER_EXAMPLES = [
-  ['团队 = users\n知识库 = library\n指南 = compass\n\n项目 = folder-kanban', 'Orbit Labs today · 今天的 Orbit Labs'],
-  ['公司 = building-2\n团队 = users\n知识与指南 = library\n\n产品与研发 = code\n市场与增长 = trending-up\n商务与销售 = handshake\n品牌与设计 = palette\n其他职能 = briefcase', 'Orbit Labs as planned · 规划中的 Orbit Labs'],
-];
+const TEAM_SWITCHER = '公司 = building-2\n团队 = users\n知识与指南 = library\n\n产品与研发 = code\n市场与增长 = trending-up\n商务与销售 = handshake\n品牌与设计 = palette\n其他职能 = briefcase';
+
+function switcherExamples(t) {
+  return [[TEAM_SWITCHER, t.switcherTeamExample]];
+}
 
 function sanitizeSettings(saved) {
   return sanitizeCoreSettings(saved, DEFAULTS, (out, raw) => {
@@ -28,13 +29,15 @@ function teamSharing(info) {
   if (!info || typeof info !== 'object' || !info.managed) return null;
   const list = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string') : null);
   const local = list(info.local) ?? DEVICE_KEYS;
-  const shared = Object.keys(DEFAULTS).filter((key) => !local.includes(key));
+  const keys = info.policy === 'keys' ? list(info.keys) ?? [] : Object.keys(DEFAULTS);
+  const shared = keys.filter((key) => Object.hasOwn(DEFAULTS, key) && !local.includes(key));
   return shared.length ? { shared, editable: info.editable !== false, maintainers: list(info.maintainers) ?? [] } : null;
 }
 
 module.exports = {
   DEFAULTS,
-  SWITCHER_EXAMPLES,
+  TEAM_SWITCHER,
+  switcherExamples,
   sanitizeSettings,
   teamSharing,
 };

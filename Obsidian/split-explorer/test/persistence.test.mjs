@@ -330,6 +330,7 @@ test("a new history entry starts a fresh line after an interrupted append", asyn
   await plugin.saveSnapshot("First");
   const path = [...files.keys()].find((name) => name.endsWith(".jsonl"));
   files.set(path, files.get(path) + '{"v":1,"id":"interrupted');
+  plugin.historyChanged();
   assert.equal(await plugin.saveSnapshot("Second"), true);
   assert.deepEqual((await plugin.loadHistory()).map((entry) => entry.name), ["Second", "First"]);
   assert.equal(plugin.historyReadFailed, true, "readable entries are shown, but actions wait for repair of the corrupt line");
@@ -376,7 +377,7 @@ test("Git notification only calls the existing edit timer and status refresh", (
   const timer = () => { assert.equal(main.activeWindow, main); calls.push("timer"); };
   timer.cancel = () => calls.push("cancel");
   const git = { autoCommitDebouncer: timer, commit: () => assert.fail("must not commit"), push: () => assert.fail("must not push") };
-  plugin.app.plugins = { getPlugin: () => git };
+  plugin.app.plugins = { getPlugin: (id) => (id === "obsidian-git" ? git : null) };
   plugin.app.workspace = { trigger: (event) => calls.push(event) };
   try {
     plugin.nudgeGit();

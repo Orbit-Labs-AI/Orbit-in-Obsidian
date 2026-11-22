@@ -3,11 +3,11 @@ import test from "node:test";
 import { loadPlugin } from "./load-plugin.mjs";
 
 const names = [
-  "parseHistory", "sortEntries", "historyFile", "undoneIds", "isNewer", "revertLines", "revertText", "laterNames",
+  "parseHistory", "sortEntries", "historyFile", "undoneIds", "revertLines", "revertText", "laterNames",
   "actionableEntry", "planRevert", "planSnapshot", "describeEntry", "lineCounts", "formatTime", "STRINGS",
 ];
 const {
-  parseHistory, sortEntries, historyFile, undoneIds, isNewer, revertLines, revertText, laterNames,
+  parseHistory, sortEntries, historyFile, undoneIds, revertLines, revertText, laterNames,
   actionableEntry, planRevert, planSnapshot, describeEntry, lineCounts, formatTime, STRINGS,
 } = loadPlugin(names);
 
@@ -106,8 +106,8 @@ test("unknown history versions stay visible and block undo and restore across th
 test("entries sort newest first, each once, and go to one file per device and month", () => {
   const a = entry({}), b = entry({}), c = entry({ time: "2026-11-01T00:00:00.000Z" });
   assert.deepEqual(sortEntries([a, c, b, a]).map((item) => item.id), [c.id, b.id, a.id]);
-  assert.equal(isNewer(b, a), true);
-  assert.equal(isNewer(a, b), false);
+  assert.deepEqual(sortEntries([a, b]).map((item) => item.id), [b.id, a.id]);
+  assert.deepEqual(sortEntries([b, a]).map((item) => item.id), [b.id, a.id]);
   assert.equal(historyFile(c), ".split-explorer-history/2026-11-aaaaaa.jsonl");
 });
 
@@ -119,9 +119,7 @@ test("same-time entries order base-36 sequence IDs numerically across z to 10", 
     const b = entry({ time, id: `${prefix}-10`, ...(explicit ? { sequence: 36 } : {}) });
     assert.deepEqual(sortEntries([a, b, a]).map((item) => item.id), [b.id, a.id]);
     assert.deepEqual(sortEntries([b, a]).map((item) => item.id), [b.id, a.id]);
-    assert.equal(isNewer(b, a), true);
-    assert.equal(isNewer(a, b), false);
-    assert.equal(isNewer(a, a), false);
+    assert.deepEqual(sortEntries([a, a]).map((item) => item.id), [a.id]);
   }
 });
 
