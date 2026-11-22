@@ -1,29 +1,64 @@
 "use strict";
 const { Component } = require("obsidian");
-const { anchoredPanel } = require("../../orbit-collab-core/comment-panel");
-const { createLiveEditor, SUBMIT_SHORTCUT } = require("../../orbit-collab-core/live-editor");
-const { renderDiscussion, node } = require("../../orbit-collab-core/discussion");
-const { liveMarkdown } = require("../../orbit-collab-core/comment-render");
+const { floating } = require("../../orbit-core/ui/overlay");
 const { t } = require("../../orbit-core/runtime/i18n");
 const kit = require("../../orbit-collab-core/ui-kit");
-function setLabel(button, text) { const label = button.querySelector(".orbit-ui-btn-label"); if (label) label.textContent = text; else button.textContent = text; }
+const { createSender } = require("./send");
 
+const POPOVER_WIDTH_PX = 360;
+const POPOVER_SETTLE_MS = 15000;
+const POPOVER_FALLBACK_INSET_PX = 8;
+const POPOVER_FALLBACK_TOP_PX = 48;
 const POST_ERRORS = ["Identity or view changed. Recapture the passage; your text is kept.", "Enter a comment first."];
-function documentOf(anchor) {
+const loading = () => require("../../orbit-core/ui/loading");
+const liveMarkdown = (...args) => require("../../orbit-collab-core/comment-render").liveMarkdown(...args);
+
+function node(parent, tag, className, text) {
+  const el = parent.ownerDocument.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = t(text);
+  parent.appendChild(el);
+  return el;
+}
+function setLabel(button, text) { const label = button.querySelector(".orbit-ui-btn-label"); if (label) label.textContent = text; else button.textContent = text; }
+function ownerDocumentOf(anchor) {
   try { return (typeof anchor === "function" ? anchor.ownerDocument || anchor()?.ownerDocument : anchor?.ownerDocument) || null; } catch { return null; }
+}
+function rectOf(anchor) {
+  try {
+    const target = typeof anchor === "function" ? anchor() : anchor;
+    if (target?.isConnected === false) return null;
+    const rect = typeof target?.getBoundingClientRect === "function" ? target.getBoundingClientRect() : target;
+    return rect && [rect.left, rect.right, rect.top, rect.bottom].every(Number.isFinite) && rect.right > rect.left && rect.bottom >= rect.top ? rect : null;
+  } catch { return null; }
+}
+function fallbackRect(doc) {
+  const width = doc.defaultView?.innerWidth || POPOVER_WIDTH_PX + 2 * POPOVER_FALLBACK_INSET_PX, right = width - POPOVER_FALLBACK_INSET_PX;
+  return { left: right - POPOVER_WIDTH_PX, right, top: POPOVER_FALLBACK_TOP_PX, bottom: POPOVER_FALLBACK_TOP_PX, width: POPOVER_WIDTH_PX, height: 0 };
 }
 
 class CommentPopover {
   constructor(plugin) { this.plugin = plugin; this.current = null; }
   get topicId() { return this.current?.topicId || ""; }
-  frame(anchor, label, extra = {}) {
+  frame(anchor, label, extra = {}, { titled = false } = {}) {
     this.close();
-    const doc = documentOf(anchor) || this.plugin.app.workspace.containerEl?.ownerDocument || globalThis.document;
+    const doc = ownerDocumentOf(anchor) || this.plugin.app.workspace.containerEl?.ownerDocument || globalThis.document;
     const owner = new Component(); this.plugin.addChild(owner);
-    const content = doc.createElement("section"); content.className = "orbit-comments-popover"; doc.body.appendChild(content);
-    const current = { owner, content, ...extra };
-    current.panel = anchoredPanel(content, { owner, anchor, label, onClose: () => { if (this.current === current) this.close(); } });
+    const probe = doc.createElement("span");
+    probe.className = "orbit-comments-popover-anchor"; probe.setAttribute("aria-hidden", "true");
+    let lastRect = null;
+    probe.getBoundingClientRect = () => (lastRect = rectOf(anchor) || lastRect || fallbackRect(doc));
+    doc.body.appendChild(probe);
+    const current = { owner, probe, content: null, returnFocus: doc.activeElement, ...extra };
     this.current = current;
+    current.overlay = floating(probe, (panel, close) => {
+      current.content = panel;
+      const head = node(panel, "div", "orbit-comments-popover-head");
+      if (titled) node(head, "p", "orbit-comments-popover-title", label);
+      const dismiss = kit.iconButton(head, { icon: "x", label: t("Close"), size: "small", onClick: () => close("close") });
+      dismiss.dataset.action = "close";
+    }, { kind: "dialog", label: t(label), className: "orbit-comments-popover", width: POPOVER_WIDTH_PX, trapFocus: false, dismiss: { outside: false, anchorGone: false },
+      app: this.plugin.app, owner: this.plugin, onClose: () => { if (this.current === current) this.close(); } });
     return current;
   }
   quote(parent, current, markdown, path, whole = false) {
@@ -34,39 +69,54 @@ class CommentPopover {
   }
   compose(capture, anchor) {
     const plugin = this.plugin, path = capture.anchor.path, kept = (plugin.composeDrafts ||= new Map()), whole = capture.anchor.kind === "document";
+    const { createLiveEditor, SUBMIT_SHORTCUT } = require("../../orbit-collab-core/live-editor");
     const key = typeof plugin.composeDraftKey === "function" ? plugin.composeDraftKey(capture.anchor) : path;
-    const current = this.frame(anchor, "New comment", { capture });
+    const current = this.frame(anchor, "New comment", { capture }, { titled: true });
     const { content, owner } = current;
-    node(content, "p", "orbit-comments-popover-title", "New comment");
     this.quote(content, current, plugin.passageMarkdown(capture.anchor), path, whole);
     current.editor = createLiveEditor(plugin.app, content, { owner, value: kept.get(key) || "", placeholder: t("Comment… (Markdown and math supported)"), sourcePath: path,
       className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
       onChange: text => kept.set(key, text), onSubmit: () => { void post(); }, onEscape: () => this.close() });
+    const sent = node(content, "div", "orbit-comments-sent markdown-rendered"); sent.hidden = true;
     const actions = node(content, "div", "orbit-discussion-submit orbit-comments-popover-actions");
     node(actions, "span", "orbit-discussion-hint").textContent = SUBMIT_SHORTCUT;
-    kit.button(actions, { label: t("Cancel"), variant: "quiet", size: "small", onClick: () => this.close() });
-    const send = kit.button(actions, { label: t("Send"), variant: "primary", size: "small" });
-    send.setAttribute("aria-label", t("Send ({shortcut})", { shortcut: SUBMIT_SHORTCUT }));
+    const cancel = kit.button(actions, { label: t("Cancel"), variant: "quiet", size: "small", onClick: () => this.close() });
+    cancel.dataset.action = "cancel";
+    const send = kit.button(actions, { label: t("Send"), variant: "primary", size: "small", onClick: () => { void post(); } });
+    send.setAttribute("aria-label", t("Send ({shortcut})", { shortcut: SUBMIT_SHORTCUT })); send.dataset.action = "send";
     const error = node(content, "p", "orbit-discussion-error"); error.setAttribute("role", "alert"); error.hidden = true;
-    let busy = false;
-    const post = async () => {
-      if (busy || this.current !== current) return;
-      busy = true; send.disabled = true; send.classList.add("is-loading"); send.setAttribute("aria-busy", "true"); error.hidden = true;
-      try {
-        const result = await plugin.postCapture(capture, current.editor.getValue());
-        if (this.current !== current) return;
-        kept.delete(key);
-        this.thread(result.id, { anchor });
-      } catch (failure) {
-        if (this.current !== current) return;
-        const message = failure instanceof Error ? failure.message : "";
-        error.textContent = t(POST_ERRORS.includes(message) ? message : "Not saved. Your draft is kept; review identity, source and thread revisions before retrying.");
-        error.hidden = false;
-      } finally { busy = false; send.disabled = false; send.classList.remove("is-loading"); send.removeAttribute("aria-busy"); }
+    let preview = null;
+    const showSent = text => {
+      error.hidden = true; current.editor.el.hidden = true; actions.hidden = true; sent.hidden = false;
+      if (current.sentText !== text) { current.sentText = text; sent.replaceChildren(); preview ||= liveMarkdown(plugin.app, owner, sent, path); void preview.update(text); }
+      loading().markPending(sent);
     };
-    send.addEventListener("click", () => { void post(); });
-    current.panel.show(false); current.editor.refreshPreview?.(); current.editor.layout?.(); current.editor.focus();
+    const showEditor = message => {
+      loading().clearMark(sent);
+      sent.hidden = true; current.editor.el.hidden = false; actions.hidden = false;
+      error.textContent = t(POST_ERRORS.includes(message) ? message : "Not saved. Your draft is kept; review identity, source and thread revisions before retrying.");
+      error.hidden = false; current.editor.focus();
+    };
+    const posted = result => {
+      kept.delete(key);
+      if (this.current !== current) return;
+      if (this.showPosted(current, result?.id, anchor)) return;
+      loading().clearMark(sent);
+      const retry = () => { if (this.current === current) this.showPosted(current, result?.id, anchor); };
+      for (const event of ["orbit-comments:changed", "orbit-collab:changed"]) owner.registerEvent(plugin.app.workspace.on(event, retry));
+      const timer = setTimeout(() => { if (this.current === current) this.close(); }, POPOVER_SETTLE_MS);
+      owner.register(() => clearTimeout(timer));
+    };
+    const sender = createSender({ text: () => current.editor.getValue(), write: text => plugin.postCapture(capture, text), written: () => kept.delete(key), sentNode: () => sent,
+      live: () => this.current === current, shown: showSent, posted, failed: showEditor });
+    current.sender = sender;
+    const post = () => sender.send();
+    current.editor.refreshPreview?.(); current.editor.layout?.(); current.editor.focus();
     return current;
+  }
+  showPosted(current, id, anchor) {
+    if (!id) { this.close(); return true; }
+    try { this.thread(id, { anchor }); return true; } catch { return false; }
   }
   thread(topicId, { anchor = null, commentId = "" } = {}) {
     const plugin = this.plugin, api = plugin.requireProvider(), root = api.get("comment", topicId);
@@ -74,22 +124,23 @@ class CommentPopover {
     const location = api.comments.location(topicId), path = location.path || root.values.anchor.path, whole = root.values.anchor.kind === "document";
     const current = this.frame(anchor, "Discussion", { topicId });
     const { content, owner } = current;
-    const quote = this.quote(content, current, "", path, whole);
+    const quote = this.quote(content, current, whole ? "" : plugin.passageMarkdown(root.values.anchor), path, whole);
     if (!whole) {
       if (location.status === "attached" && location.deleted) quote.textContent = t("The commented text was deleted.");
-      else void api.comments.displayQuote?.(topicId).then(markdown => { if (this.current === current && markdown) { quote.replaceChildren(); void liveMarkdown(plugin.app, owner, quote, path).update(markdown); } });
+      else void Promise.resolve(api.comments.displayQuote?.(topicId)).then(markdown => { if (this.current === current && markdown) { quote.replaceChildren(); void liveMarkdown(plugin.app, owner, quote, path).update(markdown); } }, () => {});
     }
     if (!whole) {
       const row = current.rangeRow = node(content, "div", "orbit-comments-popover-range");
       current.rangeText = node(row, "span", "");
       current.rangeButton = kit.button(row, { label: t("Change range"), variant: "quiet", size: "small", onClick: () => { void plugin.run(async () => { plugin.startRangeChange(topicId, path); }); } });
+      current.rangeButton.dataset.action = "change-range";
       this.refreshRange();
     }
     const slot = node(content, "div", "orbit-comments-popover-thread");
-    current.discussion = plugin.track(renderDiscussion(slot, { app: plugin.app, owner, topicKind: "document", topicId, sourcePath: path, drafts: plugin.drafts,
+    current.discussion = plugin.track(require("../../orbit-collab-core/discussion").renderDiscussion(slot, { app: plugin.app, owner, topicKind: "document", topicId, sourcePath: path, drafts: plugin.drafts,
       initiallyOpen: true, collapsed: false, foldStyle: "none" }));
     current.discussion.open({ focus: false, scroll: false });
-    current.panel.show(true);
+    current.content.focus?.({ preventScroll: true });
     if (commentId) plugin.flashComment(slot, commentId, current.discussion);
     return current;
   }
@@ -106,9 +157,13 @@ class CommentPopover {
   close() {
     const current = this.current; if (!current) return;
     this.current = null;
-    try { current.discussion?.(); } catch {}
+    const doc = current.probe.ownerDocument, focusInside = !doc.activeElement || doc.activeElement === doc.body || current.content?.contains?.(doc.activeElement);
+    try { current.discussion?.(); } catch { current.discussion = null; }
     current.editor?.destroy?.();
-    this.plugin.removeChild(current.owner); current.content.remove();
+    current.overlay?.close?.("close");
+    current.probe.remove();
+    this.plugin.removeChild(current.owner);
+    if (focusInside && current.returnFocus?.isConnected) current.returnFocus.focus?.({ preventScroll: true });
   }
 }
-module.exports = { CommentPopover };
+module.exports = { CommentPopover, POPOVER_WIDTH_PX };

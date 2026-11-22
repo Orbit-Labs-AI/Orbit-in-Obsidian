@@ -2,6 +2,18 @@
 const { normalized } = require("../../orbit-collab-core/comment-anchor");
 const { exactSectionMap, formattedSectionMap, stackedRanges, attachedRanges, documentAnchors, documentOf, lineStarts } = require("../../orbit-collab-core/comment-ranges");
 const { t } = require("../../orbit-core/runtime/i18n");
+const { nextFrame } = require("../../orbit-core/runtime/frame");
+const NORMALIZED_SOURCES_KEPT = 8;
+const normalizedSources = new Map();
+function normalizedSource(text) {
+  if (typeof text !== "string") return normalized(text);
+  if (normalizedSources.has(text)) return normalizedSources.get(text);
+  const value = normalized(text);
+  normalizedSources.set(text, value);
+  while (normalizedSources.size > NORMALIZED_SOURCES_KEPT) normalizedSources.delete(normalizedSources.keys().next().value);
+  return value;
+}
+function sameNodes(first, second) { return first.length === second.length && first.every((node, index) => node === second[index]); }
 function textNodes(container) {
   const doc = container.ownerDocument, walker = doc.createTreeWalker(container, 4), nodes = [];
   let node;
@@ -25,12 +37,14 @@ function domRange(doc, nodes, from, to) {
 }
 const mappings = new WeakMap();
 function sectionMap(entry, snapshot, fresh = false) {
-  const cached = fresh ? null : mappings.get(entry);
-  if (cached && cached.snapshot === snapshot && cached.text === snapshot.text && cached.source === entry.info.text && cached.nodes.every(node => node.isConnected !== false)) return cached;
-  const nodes = textNodes(entry.el), rendered = nodes.map(node => node.textContent).join(""), info = { ...entry.info, text: normalized(entry.info.text) };
+  const cached = mappings.get(entry), same = cached && cached.snapshot === snapshot && cached.text === snapshot.text && cached.source === entry.info.text;
+  if (same && !fresh && cached.nodes.every(node => node.isConnected !== false)) return cached;
+  const nodes = textNodes(entry.el), rendered = nodes.map(node => node.textContent).join("");
+  if (same && cached.rendered === rendered && sameNodes(cached.nodes, nodes)) return cached;
+  const info = { ...entry.info, text: normalizedSource(entry.info.text) };
   const mapping = exactSectionMap(snapshot.text, info, rendered);
   const renderMapping = mapping || formattedSectionMap(snapshot.text, info, rendered);
-  const result = { snapshot, text: snapshot.text, source: entry.info.text, nodes, mapping, renderMapping };
+  const result = { snapshot, text: snapshot.text, source: entry.info.text, nodes, rendered, mapping, renderMapping };
   mappings.set(entry, result);
   return result;
 }
@@ -38,21 +52,25 @@ function sectionMap(entry, snapshot, fresh = false) {
 class ReadingMarks {
   constructor(plugin, doc) {
     this.plugin = plugin; this.doc = doc; this.win = doc.defaultView; this.entries = new Set(); this.source = {};
-    this.frame = null; this.overlay = null; this.drawing = null; this.pool = []; this.alive = true;
+    this.frame = null; this.overlay = null; this.drawing = null; this.pool = []; this.alive = true; this.segments = new Map();
     this.toolbar = plugin.toolbar(doc);
     const select = () => this.select();
     this.listeners = [];
     for (const event of ["selectionchange", "pointerup", "mouseup", "keyup"]) this.listen(doc, event, select);
-    this.redraw = () => { if (this.frame === null && this.alive && this.win?.requestAnimationFrame) this.frame = this.win.requestAnimationFrame(() => this.draw()); };
-    this.refs = ["orbit-comments:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-collab:changed"].map(event => plugin.app.workspace.on(event, () => { this.select(); this.redraw(); }));
-    plugin.readingRefresh ||= new Set(); plugin.readingRefresh.add(this.redraw);
+    this.redraw = () => { if (this.frame === null && this.alive) this.frame = nextFrame(this.win, () => { this.frame = null; this.draw(); }); };
+    this.refresh = () => { this.select(); this.redraw(); };
+    plugin.readingRefresh ||= new Set(); plugin.readingRefresh.add(this.refresh);
   }
   listen(target, event, callback, capture) { target?.addEventListener?.(event, callback, capture); this.listeners.push(() => target?.removeEventListener?.(event, callback, capture)); }
   add(entry) { this.entries.add(entry); this.drawing?.observer?.observe(entry.el); this.redraw(); }
   remove(entry) {
     if (!this.entries.delete(entry)) return;
-    try { this.drawing?.observer?.unobserve(entry.el); } catch {}
+    try { this.drawing?.observer?.unobserve(entry.el); } catch { this.drawing?.observer?.disconnect(); }
     if (!this.entries.size) this.dispose(); else this.redraw();
+  }
+  scrolled(event) {
+    const target = event?.target;
+    if (!target || target.nodeType !== 1 || target.classList?.contains("markdown-preview-view") || target.querySelector?.(".orbit-comments-section")) this.redraw();
   }
   entryAt(selection) {
     for (const entry of this.entries) if (entry.el.contains(selection.anchorNode) && entry.el.contains(selection.focusNode)) return entry;
@@ -73,12 +91,12 @@ class ReadingMarks {
     const valid = selection.rangeCount === 1 && ctx.mapping && from !== null && to !== null && to > from;
     const anchor = () => this.alive && entry.el.isConnected ? range.getBoundingClientRect() : null;
     anchor.ownerDocument = doc;
-    toolbar.show({ source, path: entry.path, anchor, refused: !valid, activate: () => { void this.plugin.run(async () => {
+    toolbar.show({ source, path: entry.path, anchor, refused: !valid, activate: () => this.plugin.run(async () => {
       if (!valid) throw new Error(t("This rendered selection cannot be mapped exactly. Select it in source mode instead."));
       const current = this.context(entry, true);
       if (!current || current.snapshot !== ctx.snapshot || !current.mapping) throw new Error(t("Source or identity changed. Capture the passage again."));
       await this.plugin.captureReading(entry.path, ctx.snapshot, from + ctx.mapping.from, to + ctx.mapping.from, anchor, entry.el);
-    }); } });
+    }) });
   }
   setDrawing(on) {
     if (Boolean(this.drawing) === on) return;
@@ -89,14 +107,13 @@ class ReadingMarks {
     }
     const overlay = this.overlay = this.doc.createElement("div");
     overlay.className = "orbit-comment-reading-marks"; overlay.setAttribute("aria-hidden", "true"); this.doc.body.appendChild(overlay);
-    const listeners = [], listen = (target, event, capture) => { target?.addEventListener?.(event, this.redraw, capture); listeners.push(() => target?.removeEventListener?.(event, this.redraw, capture)); };
-    listen(this.doc, "scroll", true); listen(this.win, "resize");
+    const listeners = [], listen = (target, event, callback, capture) => { target?.addEventListener?.(event, callback, capture); listeners.push(() => target?.removeEventListener?.(event, callback, capture)); };
+    listen(this.doc, "scroll", event => this.scrolled(event), true); listen(this.win, "resize", this.redraw);
     const observer = this.win?.ResizeObserver ? new this.win.ResizeObserver(this.redraw) : null;
     for (const entry of this.entries) observer?.observe(entry.el);
     this.drawing = { listeners, observer };
   }
   draw() {
-    this.frame = null;
     if (!this.alive) return;
     const plugin = this.plugin, api = plugin.provider();
     if (api?.comments && typeof api.comments.healthy === "function" && !api.comments.healthy()) return;
@@ -104,14 +121,11 @@ class ReadingMarks {
     if (plugin.pauseMarks) return;
     const byPath = new Map(), lines = [], occupied = [], height = this.win?.innerHeight || 0;
     for (const entry of this.entries) {
-      if (!byPath.has(entry.path)) {
-        const snapshot = plugin.sourceSnapshots.get(entry.path), hash = snapshot && documentOf(api?.comments, entry.path)?.documentHash === snapshot.hash ? snapshot.hash : null;
-        byPath.set(entry.path, hash ? stackedRanges(attachedRanges(api, entry.path, hash), snapshot.text.length) : []);
-      }
+      if (!byPath.has(entry.path)) byPath.set(entry.path, this.segmentsOf(api, entry.path));
       const segments = byPath.get(entry.path);
       if (!segments.length || !entry.el.isConnected) continue;
       const box = entry.el.getBoundingClientRect?.();
-      if (box && (box.bottom < 0 || box.top > height)) continue;
+      if (box && (((box.width ?? box.right - box.left) <= 0 && (box.height ?? box.bottom - box.top) <= 0) || box.bottom < 0 || box.top > height)) continue;
       const ctx = this.context(entry), mapping = ctx?.renderMapping || ctx?.mapping;
       if (!mapping) continue;
       for (const segment of segments) {
@@ -151,15 +165,26 @@ class ReadingMarks {
     }
     if (this.pool.length > Math.max(lines.length, 128)) this.pool.length = Math.max(lines.length, 128);
   }
+  segmentsOf(api, path) {
+    const snapshot = this.plugin.sourceSnapshots.get(path), comments = api?.comments;
+    if (!snapshot || documentOf(comments, path)?.documentHash !== snapshot.hash) return [];
+    let revision = null;
+    try { revision = api?.journalRevision?.() ?? null; } catch { revision = null; }
+    const key = { snapshot, comments, revision, locations: comments?.locationsVersion ?? null }, known = this.segments.get(path);
+    if (known && revision !== null && known.snapshot === key.snapshot && known.comments === key.comments && known.revision === key.revision && known.locations === key.locations) return known.segments;
+    const segments = stackedRanges(attachedRanges(api, path, snapshot.hash), snapshot.text.length);
+    this.segments.set(path, { ...key, segments });
+    return segments;
+  }
   dispose() {
     if (!this.alive) return;
     this.alive = false;
-    if (this.frame !== null) this.win?.cancelAnimationFrame?.(this.frame);
+    const cancel = this.frame; this.frame = null;
+    if (typeof cancel === "function") cancel();
     this.setDrawing(false);
-    this.pool.length = 0;
+    this.pool.length = 0; this.segments.clear();
     for (const off of this.listeners) off();
-    for (const ref of this.refs) this.plugin.app.workspace.offref(ref);
-    this.plugin.readingRefresh?.delete(this.redraw); this.toolbar.hide(this.source);
+    this.plugin.readingRefresh?.delete(this.refresh); this.toolbar.hide(this.source);
     if (this.plugin.readingMarks?.get(this.doc) === this) this.plugin.readingMarks.delete(this.doc);
   }
 }
@@ -216,4 +241,4 @@ function sectionTop(container, info, snapshot, from) {
   const rect = domRange(container.ownerDocument, cached.nodes, pos, pos + 1)?.getClientRects?.()[0];
   return rect && Number.isFinite(rect.top) ? rect.top : null;
 }
-module.exports = { ReadingMarks, trackReadingSelection, readingThreadsAt, textNodes, offsetOf, domRange, sectionTop };
+module.exports = { ReadingMarks, trackReadingSelection, readingThreadsAt, sectionTop };

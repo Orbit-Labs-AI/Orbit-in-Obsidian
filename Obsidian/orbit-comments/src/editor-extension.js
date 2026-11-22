@@ -23,6 +23,8 @@ function weightedLength(text) {
   }
   return score;
 }
+function keptBefore(expected, actual) { const kept = commonSuffix(expected, actual); return kept ? weightedLength(expected.slice(expected.length - kept)) : 0; }
+function keptAfter(expected, actual) { const kept = commonPrefix(expected, actual); return kept ? weightedLength(expected.slice(0, kept)) : 0; }
 function cutContext(before, from, to) {
   if (!before) return {};
   const quote = before.sliceString(from, to);
@@ -51,8 +53,8 @@ function findMovedHit(all, exclude, moving, range, after) {
     for (let at = text.indexOf(moving); at !== -1 && hits.length < 50; at = text.indexOf(moving, at + 1)) {
       const abs = change.fromB + at;
       let score = 0;
-      if (range.cutPrefix) score += weightedLength(commonSuffix(range.cutPrefix, after.sliceString(Math.max(0, abs - CONTEXT), abs)));
-      if (range.cutSuffix) score += weightedLength(commonPrefix(range.cutSuffix, after.sliceString(abs + moving.length, Math.min(after.length, abs + moving.length + CONTEXT))));
+      if (range.cutPrefix) score += keptBefore(range.cutPrefix, after.sliceString(Math.max(0, abs - CONTEXT), abs));
+      if (range.cutSuffix) score += keptAfter(range.cutSuffix, after.sliceString(abs + moving.length, Math.min(after.length, abs + moving.length + CONTEXT)));
       hits.push({ from: abs, to: abs + moving.length, score, exactPaste: text === moving });
     }
   }
@@ -101,7 +103,7 @@ function mapRange(range, changes, before = null, after = null, local = true) {
       const expected = range.from - whole.fromA, hits = [];
       for (let at = insertedText.indexOf(quote); at !== -1 && hits.length < 50; at = insertedText.indexOf(quote, at + 1)) {
         const absolute = whole.fromB + at;
-        const kept = weightedLength(commonSuffix(oldBefore, after.sliceString(Math.max(0, absolute - CONTEXT), absolute))) + weightedLength(commonPrefix(oldAfter, after.sliceString(absolute + quote.length, Math.min(after.length, absolute + quote.length + CONTEXT))));
+        const kept = keptBefore(oldBefore, after.sliceString(Math.max(0, absolute - CONTEXT), absolute)) + keptAfter(oldAfter, after.sliceString(absolute + quote.length, Math.min(after.length, absolute + quote.length + CONTEXT)));
         if (kept >= MIN_CONTEXT) hits.push(at);
       }
       if (hits.length) {
@@ -120,6 +122,27 @@ function mapRange(range, changes, before = null, after = null, local = true) {
   const grow = Boolean(range.grow) && atEnd, from = changes.mapPos(range.from, 1), to = changes.mapPos(range.to, grow ? 1 : -1);
   const keepCut = range.quote && (Math.max(from, to) === from || range.loose) ? { quote: range.quote, ...(range.cutPrefix ? { cutPrefix: range.cutPrefix } : {}), ...(range.cutSuffix ? { cutSuffix: range.cutSuffix } : {}) } : {};
   return { from, to: Math.max(from, to), mapped: mapped && !range.loose, grow, loose: Boolean(range.loose), ...keepCut };
+}
+function decorationsFollow(previous, next, changes) {
+  if (!previous || !next || previous.size !== next.size || typeof changes?.iterChanges !== "function" || typeof changes.mapPos !== "function") return false;
+  const edited = [];
+  changes.iterChanges((fromA, toA) => { edited.push(fromA, toA); });
+  const touched = pos => { for (let index = 0; index < edited.length; index += 2) if (edited[index] <= pos && edited[index + 1] >= pos) return true; return false; };
+  for (const [id, before] of previous) {
+    const after = next.get(id);
+    if (!after || before.loose || after.loose) return false;
+    if (touched(before.from) || (before.to !== before.from && touched(before.to))) return false;
+    if (after.from !== changes.mapPos(before.from, 1) || after.to !== changes.mapPos(before.to, -1)) return false;
+  }
+  return true;
+}
+function linesMoved(startDoc, doc, pairs) {
+  if (typeof startDoc?.lineAt !== "function" || typeof doc?.lineAt !== "function") return true;
+  for (const [before, after] of pairs) {
+    if (!Number.isInteger(before) || !Number.isInteger(after)) continue;
+    if (before > startDoc.length || after > doc.length || startDoc.lineAt(before).number !== doc.lineAt(after).number) return true;
+  }
+  return false;
 }
 function createCommentsExtension(plugin) {
   const { ViewPlugin, Decoration, WidgetType } = require("@codemirror/view");
@@ -146,30 +169,6 @@ function createCommentsExtension(plugin) {
   };
   plugin.flashCommentEditors = topicId => { for (const instance of instances) instance.flash(topicId); };
   plugin.forgetCommentRange = topicId => { for (const instance of instances) if (instance.anchors.delete(topicId)) instance.send(refresh.of(null)); };
-  function sameAnchorRanges(prevAnchors, nextAnchors, changes) {
-    if (prevAnchors.size !== nextAnchors.size || !changes || typeof changes.mapPos !== "function") return false;
-    const prevList = [], nextList = [];
-    for (const [id, prev] of prevAnchors) {
-      const next = nextAnchors.get(id);
-      if (!next || prev.loose || next.loose || prev.grow || next.grow) return false;
-      const wasPoint = prev.from === prev.to, isPoint = next.from === next.to;
-      if (wasPoint !== isPoint) return false;
-      if (isPoint) {
-        if (next.from !== changes.mapPos(prev.from, 1)) return false;
-      } else {
-        if (next.from !== changes.mapPos(prev.from, 1) || next.to !== changes.mapPos(prev.to, -1)) return false;
-      }
-      prevList.push(prev); nextList.push(next);
-    }
-    for (let i = 0; i < prevList.length; i++) {
-      for (let j = i + 1; j < prevList.length; j++) {
-        const wasOverlap = prevList[i].from < prevList[j].to && prevList[j].from < prevList[i].to;
-        const isOverlap = nextList[i].from < nextList[j].to && nextList[j].from < nextList[i].to;
-        if (wasOverlap !== isOverlap) return false;
-      }
-    }
-    return true;
-  }
   return ViewPlugin.fromClass(class {
     constructor(view) {
       this.view = view; this.alive = true; this.decorations = Decoration.none;
@@ -256,10 +255,20 @@ function createCommentsExtension(plugin) {
     edited(changes, prevAnchors) {
       const before = this.ctx, context = this.current();
       if (context !== before) { this.refresh(); return; }
-      if (prevAnchors && typeof this.decorations?.map === "function" && (!this.anchors.size || (!this.flashed && sameAnchorRanges(prevAnchors, this.anchors, changes)))) {
-        this.decorations = this.anchors.size ? this.decorations.map(changes) : Decoration.none;
-      } else this.decorate();
+      if (prevAnchors) {
+        if (typeof this.decorations?.map === "function" && (!this.anchors.size || (!this.flashed && decorationsFollow(prevAnchors, this.anchors, changes)))) {
+          this.decorations = this.anchors.size ? this.decorations.map(changes) : Decoration.none;
+        } else this.decorate();
+      }
       this.selection(true);
+    }
+    railMoved(update, prevAnchors, draftBefore) {
+      if (!update.docChanged && (update.geometryChanged || update.heightChanged)) return true;
+      if (!this.rail.followsText || !update.docChanged) return false;
+      if (update.heightChanged) return true;
+      const pairs = [[draftBefore, this.draftPos]];
+      for (const [id, before] of prevAnchors || []) pairs.push([before.from, this.anchors.get(id)?.from]);
+      return linesMoved(update.startState?.doc, update.state?.doc, pairs);
     }
     decorate() {
       const doc = this.view.state.doc, length = Number.isInteger(doc.length) ? doc.length : doc.toString().length, ranges = [];
@@ -349,7 +358,7 @@ function createCommentsExtension(plugin) {
         if (!rect) { this.lastSelectionKey = ""; toolbar.hide(this); return; }
         this.lastSelectionKey = key;
         measuredRect = rect; publishingMeasure = true;
-        try { toolbar.show({ source: this, path, anchor, activate: () => { void plugin.run(() => plugin.captureOffsets(context.source, doc.toString(), from - shift, to - shift, anchor, { file, path })); } }); }
+        try { toolbar.show({ source: this, path, anchor, activate: () => plugin.run(() => plugin.captureOffsets(context.source, doc.toString(), from - shift, to - shift, anchor, { file, path })) }); }
         finally { publishingMeasure = false; }
       } });
     }
@@ -361,6 +370,7 @@ function createCommentsExtension(plugin) {
         else if (effect.is(hover) && this.hovered !== effect.value) { this.hovered = effect.value; hovered = true; }
         else if (effect.is(flash) && this.flashed !== effect.value) { this.flashed = effect.value; hovered = true; }
       }
+      const draftBefore = this.draftPos;
       const prevAnchors = update.docChanged ? this.map(update.changes, update.startState?.doc, update.state?.doc, localEdit(update.transactions)) : null;
       if (refreshed) this.refresh();
       else if (update.docChanged) this.edited(update.changes, prevAnchors);
@@ -370,7 +380,7 @@ function createCommentsExtension(plugin) {
           this.selection(Boolean(update.geometryChanged || update.viewportChanged));
         }
       }
-      if (!refreshed && (update.docChanged || update.geometryChanged || update.viewportChanged || update.heightChanged)) this.rail?.place();
+      if (!refreshed && this.rail && this.railMoved(update, prevAnchors, draftBefore)) this.rail.place();
       if (refreshed || update.selectionSet || update.docChanged) this.trackCursor();
     }
     destroy() { this.alive = false; this.hovered = ""; clearTimeout(this.flashTimer); instances.delete(this); this.rail?.destroy(); this.rail = null; if (!this.embedded) plugin.toolbars.get(this.view.dom.ownerDocument)?.hide(this); }
@@ -395,4 +405,4 @@ function createCommentsExtension(plugin) {
     },
   } });
 }
-module.exports = { createCommentsExtension, mapRange, localEdit };
+module.exports = { createCommentsExtension, mapRange, decorationsFollow, linesMoved };

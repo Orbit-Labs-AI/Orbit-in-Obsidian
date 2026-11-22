@@ -181,10 +181,9 @@ test("V2-ARCH-06: editor-extension excludes embedded OrbitLiveEditor views via g
   }
 });
 
-test("PERF-15: changesOf pools GitHistory, caps concurrency at <=2, caches per (path, head), skips caching errors and disposes cleanly", async () => {
+test("Note changes read Git through one pooled reader, at most two at a time, only once startup is idle, and release it on unload", async () => {
   const f = documentFixture();
   const gitInstances = [];
-  let currentHead = "a".repeat(40);
   let activeCalls = 0;
   let maxConcurrent = 0;
   const pendingResolvers = [];
@@ -195,16 +194,7 @@ test("PERF-15: changesOf pools GitHistory, caps concurrency at <=2, caches per (
     constructor(opts) {
       this.opts = opts;
       this.disposed = false;
-      this.headCalls = 0;
-      this.invalidations = 0;
       gitInstances.push(this);
-    }
-    async head() {
-      this.headCalls++;
-      return currentHead;
-    }
-    invalidateCache() {
-      this.invalidations++;
     }
     dispose() {
       this.disposed = true;
@@ -220,11 +210,11 @@ test("PERF-15: changesOf pools GitHistory, caps concurrency at <=2, caches per (
         pendingResolvers.push(() => {
           activeCalls--;
           if (shouldFail.has(notePath)) reject(new Error(`git failure for ${notePath}`));
-          else resolve([{ path: notePath, head: currentHead, editor: "bob", base: "b".repeat(40), at: "2026-11-14T00:00:00Z" }]);
+          else resolve([{ path: notePath, head: "a".repeat(40), editor: "bob", base: "b".repeat(40), at: "2026-11-14T00:00:00Z" }]);
         });
       });
     },
-    async movedPaths() { return { head: currentHead, paths: null }; },
+    async movedPaths() { return { head: "a".repeat(40), paths: null }; },
     async openChanges() {},
     lastSeen() { return 0; },
     markSeen() {},
@@ -257,24 +247,34 @@ test("PERF-15: changesOf pools GitHistory, caps concurrency at <=2, caches per (
   };
   plugin.provider = () => ({ getActor: () => "alice" });
   plugin.syncReadingRails = () => {};
+  let idle = false;
+  const idleWaiters = [];
+  plugin.startup = { reached: name => name === "idle" && idle, when: () => new Promise(resolve => idleWaiters.push(resolve)) };
+  const drain = async () => {
+    while (pendingResolvers.length > 0 || (plugin.changesQueue && plugin.changesQueue.length > 0) || activeCalls > 0) {
+      while (pendingResolvers.length > 0) pendingResolvers.shift()();
+      await tick();
+      await tick();
+      await tick();
+    }
+  };
 
   shouldFail.add("fail.md");
   const paths = ["a.md", "b.md", "fail.md", "c.md", "d.md"];
   for (const p of paths) assert.equal(plugin.changesOf(p), null);
+  await tick();
+  await tick();
+  assert.equal(listCalls.length, 0);
+  assert.equal(gitInstances.length, 0);
 
+  idle = true;
+  for (const resolve of idleWaiters.splice(0)) resolve(true);
   await tick();
   await tick();
   await tick();
   assert.equal(gitInstances.length, 1);
   assert.equal(activeCalls, 2);
-  assert.equal(pendingResolvers.length, 2);
-
-  while (pendingResolvers.length > 0 || (plugin.changesQueue && plugin.changesQueue.length > 0) || activeCalls > 0) {
-    while (pendingResolvers.length > 0) pendingResolvers.shift()();
-    await tick();
-    await tick();
-    await tick();
-  }
+  await drain();
 
   assert.equal(maxConcurrent, 2);
   assert.equal(listCalls.length, 5);
@@ -286,54 +286,28 @@ test("PERF-15: changesOf pools GitHistory, caps concurrency at <=2, caches per (
   plugin.changesOf("a.md");
   await tick();
   await tick();
-  await tick();
-  assert.equal(listCalls.length, 5);
-  assert.equal(plugin.changesOf("a.md").others.length, 1);
+  assert.equal(listCalls.length, 6);
+  await drain();
 
   shouldFail.delete("fail.md");
   plugin.changeCache.delete("fail.md");
   plugin.changesOf("fail.md");
   await tick();
   await tick();
-  await tick();
-  assert.equal(listCalls.length, 6);
-  while (pendingResolvers.length > 0) pendingResolvers.shift()();
-  await tick();
+  await drain();
+  assert.equal(listCalls.length, 7);
   assert.equal(plugin.changesOf("fail.md").others.length, 1);
 
-  currentHead = "c".repeat(40);
-  plugin.changesMoved();
-  assert.equal(gitInstances[0].invalidations, 1);
-  plugin.changeCache.delete("a.md");
-  plugin.changesOf("a.md");
-  await tick();
-  await tick();
-  await tick();
-  assert.equal(listCalls.length, 7);
-  while (pendingResolvers.length > 0) pendingResolvers.shift()();
-  await tick();
-
-  const realNow = Date.now;
-  let fakeNow = realNow();
-  Date.now = () => fakeNow;
-  try {
-    plugin.setCachedHeadChanges("ttl.md", currentHead, [{ path: "ttl.md", head: currentHead, editor: "bob", base: "b".repeat(40), at: "2026-11-14T00:00:00Z" }]);
-    fakeNow += 20000;
-    plugin.changesOf("ttl.md");
-    await tick();
-    await tick();
-    await tick();
-    assert.equal(listCalls.length, 8);
-    while (pendingResolvers.length > 0) pendingResolvers.shift()();
-    await tick();
-  } finally {
-    Date.now = realNow;
-  }
+  plugin.headMoved({ before: "a".repeat(40), after: "c".repeat(40), own: true, added: [], modified: ["a.md"], deleted: [] });
+  assert.equal(plugin.changesHead, "c".repeat(40));
+  assert.ok(plugin.changeCache.has("a.md"));
+  plugin.headMoved({ before: "c".repeat(40), after: "d".repeat(40), own: false, added: [], modified: ["a.md"], deleted: [] });
+  assert.equal(plugin.changeCache.has("a.md"), false);
+  assert.ok(plugin.changeCache.has("b.md"));
 
   plugin.onunload();
   assert.equal(gitInstances[0].disposed, true);
   assert.equal(plugin.changeCache.size, 0);
-  assert.equal(plugin.changeHeadCache.size, 0);
   assert.equal(plugin.changesQueue.length, 0);
   assert.equal(plugin.changesInFlight, 0);
 });
@@ -385,6 +359,7 @@ test("PERF-03: orbit-comments uses runtime/i18n only, normalizes locales and cov
   assert.equal(runtimeI18n.t("Save comment"), "Save comment");
 
   configuredLang = "zh-TW";
+  instance.app.workspace.trigger("orbit-language:changed");
   assert.equal(runtimeI18n.language(), "zh-CN");
   assert.equal(runtimeI18n.t("Save comment"), "保存评论");
 
@@ -410,18 +385,11 @@ test("PERF-03: orbit-comments uses runtime/i18n only, normalizes locales and cov
     }
   }
   assert.ok(bundled.modules.includes("orbit-core/runtime/i18n.js"));
-  const preMergeLegacyImporters = new Set([
-    "orbit-collab-core/comment-panel.js",
-    "orbit-collab-core/comment-selection.js",
-    "orbit-collab-core/discussion.js",
-  ]);
   for (const modKey of bundled.modules) {
-    if (modKey.startsWith("orbit-core/locales/") || modKey.startsWith("orbit-collab-core/locales/") || modKey === "orbit-collab-core/i18n.js") continue;
+    if (modKey.startsWith("orbit-core/locales/") || modKey.startsWith("orbit-collab-core/locales/") || modKey === "orbit-collab-core/i18n.js" || !modKey.endsWith(".js")) continue;
     const modSource = fs.readFileSync(path.join(obsidianRoot, modKey), "utf8");
     const pullsLegacyI18n = /require\(["'](?:\.\.?\/)+orbit-collab-core\/i18n["']\)|require\(["']\.\/i18n["']\)/.test(modSource);
-    if (pullsLegacyI18n) {
-      assert.ok(preMergeLegacyImporters.has(modKey), `Unexpected legacy i18n importer: ${modKey}`);
-    }
+    assert.equal(pullsLegacyI18n, false, `Unexpected legacy i18n importer: ${modKey}`);
   }
 
   runtimeI18n.resetCatalogs([]);

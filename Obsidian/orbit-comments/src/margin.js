@@ -1,16 +1,25 @@
 "use strict";
 const { Component, setIcon } = require("obsidian");
-const { liveMarkdown } = require("../../orbit-collab-core/comment-render");
-const { createLiveEditor, SUBMIT_SHORTCUT } = require("../../orbit-collab-core/live-editor");
-const { renderDiscussion, relativeTime, node, memberList, labelOf, conflicted, createdAt } = require("../../orbit-collab-core/discussion");
 const { personColor } = require("../../orbit-collab-core/person-style");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const kit = require("../../orbit-collab-core/ui-kit");
 const { lineAt } = require("../../orbit-collab-core/comment-anchor");
-const { readingThreadsAt } = require("./reading-selection");
+const { nextFrame } = require("../../orbit-core/runtime/frame");
+
+const discussion = () => require("../../orbit-collab-core/discussion");
+const liveMarkdown = (...args) => require("../../orbit-collab-core/comment-render").liveMarkdown(...args);
+const busy = () => require("../../orbit-core/ui/loading");
+function node(parent, tag, className, text) {
+  const el = parent.ownerDocument.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = t(text);
+  parent.appendChild(el);
+  return el;
+}
 
 const GAP = 8, GUTTER = 16, COMPACT_BELOW = 640, MARKER = 24, ESTIMATE = 96, DRAFT = "orbit-comments-draft";
-const HOT_ZONE = 40, HOT_DELAY = 150, FOLD_DELAY = 1200, SCROLL_QUIET = 600, GLIDE_MS = 220;
+const HOT_ZONE = 40, HOT_DELAY = 150, FOLD_DELAY = 1200, SCROLL_QUIET = 600;
+const CURSOR_REST_MS = 150, POST_SETTLE_MS = 15000;
 const BAR_BAND = 20, BAR_HIDE = 350;
 const POST_ERRORS = ["Identity or view changed. Recapture the passage; your text is kept.", "Enter a comment first."];
 const IN_USE = ".orbit-discussion-editor:not([hidden]), .orbit-discussion-edit, .orbit-discussion-confirm, .orbit-discussion-undo, .is-armed";
@@ -22,11 +31,14 @@ function iconButton(parent, icon, label, callback, className = "") {
   if (className) el.classList.add(...className.split(/\s+/).filter(Boolean));
   return el;
 }
-function relabel(el, label) { el.setAttribute("aria-label", t(label)); }
+function relabel(el, label) { writeAttribute(el, "aria-label", t(label)); }
 function setLabel(button, text) {
   const label = button.querySelector(".orbit-ui-btn-label") || node(button, "span", "orbit-ui-btn-label");
-  label.textContent = text; button.classList.remove("mod-icon");
+  writeText(label, text); button.classList.remove("mod-icon");
 }
+function writeText(el, text) { const value = String(text ?? ""); if (el.textContent !== value) el.textContent = value; }
+function writeAttribute(el, name, value) { const next = String(value); if (el.getAttribute(name) !== next) el.setAttribute(name, next); }
+function timedOut(error) { return error?.code === require("./send").SEND_TIMEOUT_CODE; }
 
 function layoutNotes(items, { activeId = "", gap = GAP, top = 0 } = {}) {
   const notes = items.map(item => ({ ...item, anchor: item.document ? top : Math.max(top, Number.isFinite(item.anchor) ? item.anchor : top), height: Math.max(0, Number(item.height) || 0) }))
@@ -61,22 +73,11 @@ class NoteCard {
     this.body = node(el, "div", "orbit-comments-note-body markdown-rendered");
     this.status = node(el, "p", "orbit-comments-note-status");
     this.passage = node(el, "div", "orbit-comments-note-passage"); this.passage.hidden = true;
-    this.passageText = node(this.passage, "span", "");
-    const changeRange = event => { event.stopPropagation?.(); void rail.plugin.run(async () => { rail.plugin.startRangeChange(id, rail.path); }); };
-    this.reattach = kit.button(this.passage, { label: t("Change range"), size: "small", onClick: changeRange }); this.reattach.classList.add("orbit-comments-note-reattach");
     this.foot = node(el, "div", "orbit-comments-note-foot");
-    const bar = node(el, "div", "orbit-comments-note-bar");
-    this.barLabel = node(bar, "span", "orbit-comments-note-bar-label");
-    this.range = kit.button(bar, { label: t("Change range"), variant: "quiet", size: "small", onClick: changeRange });
-    this.range.classList.add("orbit-comments-note-range"); this.range.hidden = true;
-    this.fold = iconButton(bar, "chevron-up", "Collapse thread", () => rail.collapse(id, { focus: true }), "orbit-comments-note-fold");
+    this.bar = node(el, "div", "orbit-comments-note-bar");
     this.thread = node(el, "div", "orbit-comments-note-thread");
     this.undoLine = node(el, "div", "orbit-comments-note-undo"); this.undoLine.setAttribute("role", "status");
-    this.undoText = node(this.undoLine, "span", "");
-    node(this.undoLine, "span", "orbit-discussion-separator").textContent = "·";
-    this.undoButton = kit.button(this.undoLine, { label: t("Undo"), variant: "link", onClick: event => { event.stopPropagation?.(); rail.undo(this); } });
-    this.undoButton.classList.add("orbit-discussion-undo");
-    this.undoError = node(this.undoLine, "span", "orbit-discussion-error"); this.undoError.setAttribute("role", "alert");
+    this.passageState = { lost: "", reattaching: false, able: false };
     this.preview = liveMarkdown(rail.app, this.owner, this.body, () => rail.path);
     el.addEventListener("click", event => {
       if (this.ghost && !this.expanded) { rail.unfold(); return; }
@@ -95,19 +96,63 @@ class NoteCard {
     rail.elToId?.set(el, id); rail.invalidateHeight?.(id);
     rail.observe(el);
   }
+  changeRange(event) { event?.stopPropagation?.(); void this.rail.plugin.run(async () => { this.rail.plugin.startRangeChange(this.id, this.rail.path); }); }
+  ensurePassage() {
+    if (this.passageText) return;
+    this.passageText = node(this.passage, "span", "");
+    this.reattach = kit.button(this.passage, { label: t("Change range"), size: "small", onClick: event => this.changeRange(event) });
+    this.reattach.classList.add("orbit-comments-note-reattach"); this.reattach.dataset.action = "change-range";
+  }
+  ensureBar() {
+    if (this.fold) return;
+    this.barLabel = node(this.bar, "span", "orbit-comments-note-bar-label");
+    this.range = kit.button(this.bar, { label: t("Change range"), variant: "quiet", size: "small", onClick: event => this.changeRange(event) });
+    this.range.classList.add("orbit-comments-note-range"); this.range.dataset.action = "change-range"; this.range.hidden = true;
+    this.fold = iconButton(this.bar, "chevron-up", "Collapse thread", () => this.rail.collapse(this.id, { focus: true }), "orbit-comments-note-fold");
+    this.fold.dataset.action = "collapse";
+    this.syncBar();
+  }
+  ensureUndo() {
+    if (this.undoButton) return;
+    this.undoText = node(this.undoLine, "span", "", "Deleted");
+    node(this.undoLine, "span", "orbit-discussion-separator").textContent = "·";
+    this.undoButton = kit.button(this.undoLine, { label: t("Undo"), variant: "link", onClick: event => { event.stopPropagation?.(); this.rail.undo(this); } });
+    this.undoButton.classList.add("orbit-discussion-undo"); this.undoButton.dataset.action = "undo";
+    this.undoError = node(this.undoLine, "span", "orbit-discussion-error"); this.undoError.setAttribute("role", "alert");
+  }
+  syncBar() {
+    if (!this.fold) return;
+    const { lost, reattaching, able } = this.passageState;
+    writeText(this.barLabel, this.barText || "");
+    relabel(this.fold, "Collapse thread");
+    this.range.hidden = !able || Boolean(lost) || reattaching; setLabel(this.range, t("Change range"));
+  }
+  syncPassage() {
+    const { lost, reattaching, able } = this.passageState;
+    this.passage.hidden = !lost && !reattaching;
+    if (!this.passage.hidden) this.ensurePassage();
+    if (this.passageText) {
+      writeText(this.passageText, reattaching ? t("Select the new passage in the document, then click “Use as the new range”.") : lost ? t(PASSAGE_STATES[lost]) : "");
+      this.reattach.hidden = !able && !reattaching; setLabel(this.reattach, t(reattaching ? "Cancel" : "Change range"));
+    }
+    this.syncBar();
+  }
   update(topic, api, members, undo = null) {
+    const { conflicted, createdAt, labelOf, relativeTime } = discussion();
     const root = topic.record, live = (topic.comments || []).filter(record => !record.values.deleted && !conflicted(record)).sort((a, b) => createdAt(a).localeCompare(createdAt(b)));
     const headline = root || live[0], deleted = Boolean(headline?.values.deleted), values = deleted ? {} : headline?.values || {}, login = values.owner || "";
     const replies = live.filter(record => record.id !== headline?.id).length;
     let reactions = { like: 0, dislike: 0 };
-    if (!deleted) { try { reactions = api.comments.reactions(headline?.id || topic.id) || reactions; } catch {} }
+    if (!deleted) { try { reactions = api.comments.reactions(headline?.id || topic.id) || reactions; } catch { reactions = { like: 0, dislike: 0 }; } }
     const label = deleted ? t("This comment was deleted") : labelOf(members, login), at = deleted ? "" : createdAt(headline), state = conflicted(headline) ? "conflict" : "";
     this.document = root?.values.anchor?.kind === "document"; this.created = createdAt(root) || at;
     this.el.classList.toggle("is-resolved", Boolean(topic.resolved)); this.el.classList.toggle("is-document", this.document);
     this.topic = topic; this.pending = undo; this.ghost = Boolean(undo?.gone);
     this.el.classList.toggle("is-ghost", this.ghost);
-    this.undoText.textContent = t("Deleted"); setLabel(this.undoButton, t("Undo")); this.undoButton.disabled = Boolean(this.busy);
-    this.undoError.textContent = this.failure || ""; this.undoError.hidden = !this.failure;
+    const lang = language();
+    if (this.ghost || this.failure) this.ensureUndo();
+    if (this.language !== lang) { this.language = lang; this.passageSignature = ""; this.timeKey = ""; if (this.undoButton) { writeText(this.undoText, t("Deleted")); setLabel(this.undoButton, t("Undo")); } }
+    if (this.undoError) { writeText(this.undoError, this.failure || ""); this.undoError.hidden = !this.failure; }
     if (this.login !== login || this.label !== label) {
       this.login = login; this.label = label; this.author.replaceChildren();
       if (deleted) {
@@ -115,7 +160,7 @@ class NoteCard {
         node(this.author, "span", "orbit-comments-note-name is-deleted").textContent = label;
         this.el.style.removeProperty?.("--orbit-person-hue");
       } else {
-        try { api.renderPerson?.(this.author, login, { members }); } catch {}
+        try { api.renderPerson?.(this.author, login, { members }); } catch { this.author.replaceChildren(); }
         node(this.author, "span", "orbit-comments-note-name").textContent = label;
         this.el.style.setProperty("--orbit-person-hue", String(personColor(login, members)));
       }
@@ -128,7 +173,7 @@ class NoteCard {
       this.status.textContent = state ? t("Comment has conflicting versions.") : "";
       if (!state && !deleted) void this.preview.update(values.text || "");
     }
-    const foot = JSON.stringify([replies, reactions.like, reactions.dislike, Boolean(topic.resolved), this.document, live.length, label, language()]);
+    const foot = JSON.stringify([replies, reactions.like, reactions.dislike, Boolean(topic.resolved), this.document, live.length, label, lang]);
     if (foot !== this.footSignature) {
       sizeChanged = true;
       this.footSignature = foot; this.foot.replaceChildren();
@@ -145,43 +190,50 @@ class NoteCard {
       if (topic.resolved) node(this.foot, "span", "orbit-ui-chip", "Resolved").dataset.tone = "green";
       this.marker.textContent = String(Math.max(1, live.length));
       this.el.setAttribute("aria-label", `${label} · ${t("Comments ({count})", { count: live.length })}`);
-      this.barLabel.textContent = this.document ? t("Whole document") : t("{count} comments", { count: live.length });
-      relabel(this.fold, "Collapse thread");
+      this.barText = this.document ? t("Whole document") : t("{count} comments", { count: live.length });
+      this.syncBar();
     }
     const lost = passageState(topic), reattaching = this.rail.plugin.reattaching?.id === this.id;
     let able = false;
     try { able = !this.document && Boolean(api?.comments?.canChangeRange?.(this.id)); } catch { able = false; }
     const passageSig = `${lost}|${reattaching}|${able}|${Boolean(this.ghost)}`;
-    if (passageSig !== this.passageSignature) { this.passageSignature = passageSig; sizeChanged = true; }
+    if (passageSig !== this.passageSignature) {
+      this.passageSignature = passageSig; sizeChanged = true;
+      this.el.classList.toggle("is-lost", Boolean(lost)); this.el.classList.toggle("is-reselecting", reattaching);
+      this.passageState = { lost, reattaching, able };
+      this.syncPassage();
+    }
     if (sizeChanged) this.rail.invalidateHeight?.(this.id);
-    this.el.classList.toggle("is-lost", Boolean(lost)); this.el.classList.toggle("is-reselecting", reattaching); this.passage.hidden = !lost && !reattaching;
-    this.passageText.textContent = reattaching ? t("Select the new passage in the document, then click “Use as the new range”.") : lost ? t(PASSAGE_STATES[lost]) : "";
-    this.reattach.hidden = !able && !reattaching; setLabel(this.reattach, t(reattaching ? "Cancel" : "Change range"));
-    this.range.hidden = !able || Boolean(lost) || reattaching; setLabel(this.range, t("Change range"));
-    this.time.dateTime = at; this.time.textContent = at ? relativeTime(at) : "";
-    this.time.title = at && Number.isFinite(Date.parse(at)) ? new Date(at).toLocaleString(language()) : "";
+    const timeKey = `${at}|${lang}`;
+    if (timeKey !== this.timeKey) { this.timeKey = timeKey; this.time.dateTime = at; this.time.title = at && Number.isFinite(Date.parse(at)) ? new Date(at).toLocaleString(lang) : ""; }
+    writeText(this.time, at ? relativeTime(at) : "");
   }
   expand(open, { focus = false } = {}) {
     if (open === this.expanded || (open && !this.rail.alive)) return;
     this.expanded = open; this.el.classList.toggle("is-expanded", open); this.el.setAttribute("aria-expanded", String(open));
     this.rail.invalidateHeight?.(this.id);
     if (!open) { const cleanup = this.discussion; this.discussion = null; cleanup?.(); return; }
+    this.ensureBar();
     const rail = this.rail;
-    this.discussion = renderDiscussion(this.thread, { app: rail.app, owner: this.owner, topicKind: "document", topicId: this.id, sourcePath: rail.path, drafts: rail.plugin.drafts,
+    this.discussion = discussion().renderDiscussion(this.thread, { app: rail.app, owner: this.owner, topicKind: "document", topicId: this.id, sourcePath: rail.path, drafts: rail.plugin.drafts,
       initiallyOpen: true, collapsed: false, foldStyle: "none",
       onToggle: next => { if (!next) rail.defer(() => rail.collapse(this.id, { focus: true })); } });
     this.discussion.open({ focus: false, scroll: false });
     if (focus) this.fold.focus?.({ preventScroll: true });
   }
-  destroy() { this.expand(false); this.rail.unobserve(this.el); this.rail.cachedHeights?.delete(this.id); this.rail.dirtyHeights?.delete(this.id); this.rail.owner.removeChild(this.owner); this.el.remove(); }
+  destroy() { this.expand(false); this.rail.unobserve(this.el); this.rail.cachedHeights?.delete(this.id); this.rail.dirtyHeights?.delete(this.id); this.rail.lines.delete(this.id); this.rail.owner.removeChild(this.owner); this.el.remove(); }
 }
 
 class DraftCard {
   constructor(rail, capture) {
-    this.rail = rail; this.capture = capture; this.id = DRAFT; this.document = capture.anchor.kind === "document"; this.created = ""; this.busy = false; this.wantsFocus = true;
+    const { createLiveEditor, SUBMIT_SHORTCUT } = require("../../orbit-collab-core/live-editor");
+    this.rail = rail; this.capture = capture; this.id = DRAFT; this.document = capture.anchor.kind === "document"; this.created = ""; this.wantsFocus = true;
+    this.settling = null;
     const path = capture.anchor.path, kept = (rail.plugin.composeDrafts ||= new Map());
     const draftKey = typeof rail.plugin.composeDraftKey === "function" ? rail.plugin.composeDraftKey(capture.anchor) : path;
     this.draftKey = draftKey;
+    this.sender = require("./send").createSender({ text: () => this.editor.getValue(), write: text => rail.plugin.postCapture(this.capture, text), written: () => kept.delete(draftKey), sentNode: () => this.sent,
+      live: () => rail.alive && rail.draft === this, shown: text => this.showSent(text), posted: result => rail.posted(this, result), failed: message => { this.showEditor(); this.fail(message); } });
     this.owner = rail.owner.addChild(new Component());
     const el = this.el = node(rail.list, "article", "orbit-comments-note is-draft is-expanded");
     el.setAttribute("aria-label", t("New comment"));
@@ -192,32 +244,55 @@ class DraftCard {
     this.editor = createLiveEditor(rail.app, el, { owner: this.owner, value: kept.get(draftKey) || "", placeholder: t("Comment… (Markdown and math supported)"), sourcePath: path,
       className: "orbit-discussion-live", inputClass: "orbit-discussion-input", previewClass: "orbit-discussion-preview",
       onChange: text => kept.set(draftKey, text), onSubmit: () => { void this.post(); }, onEscape: () => rail.cancelDraft() });
-    const actions = node(el, "div", "orbit-discussion-submit orbit-comments-note-actions");
+    this.sent = node(el, "div", "orbit-comments-sent markdown-rendered"); this.sent.hidden = true;
+    this.sentPreview = null;
+    const actions = this.actions = node(el, "div", "orbit-discussion-submit orbit-comments-note-actions");
     node(actions, "span", "orbit-discussion-hint").textContent = SUBMIT_SHORTCUT;
     kit.button(actions, { label: t("Cancel"), variant: "quiet", size: "small", onClick: () => rail.cancelDraft() });
     this.postButton = kit.button(actions, { label: t("Send"), variant: "primary", size: "small", onClick: () => { void this.post(); } });
     this.postButton.setAttribute("aria-label", t("Send ({shortcut})", { shortcut: SUBMIT_SHORTCUT }));
+    this.postButton.dataset.action = "send";
     this.error = node(el, "p", "orbit-discussion-error"); this.error.setAttribute("role", "alert"); this.error.hidden = true;
     el.addEventListener("keydown", event => { if (event.key === "Escape") { event.preventDefault(); rail.cancelDraft(); } });
     rail.elToId?.set(el, DRAFT); rail.invalidateHeight?.(DRAFT);
     rail.observe(el);
   }
-  async post() {
-    const rail = this.rail;
-    if (this.busy || !rail.alive || rail.draft !== this) return;
-    const text = this.editor.getValue(); this.busy = true; this.error.hidden = true;
-    this.postButton.disabled = true; this.postButton.classList.add("is-loading"); this.postButton.setAttribute("aria-busy", "true");
-    try {
-      const result = await rail.plugin.postCapture(this.capture, text);
-      if (rail.alive && rail.draft === this) rail.posted(this, result);
-    } catch (failure) {
-      if (!rail.alive || rail.draft !== this) return;
-      const message = failure instanceof Error ? failure.message : "";
-      this.error.textContent = t(POST_ERRORS.includes(message) ? message : "Not saved. Your draft is kept; review identity, source and thread revisions before retrying.");
-      this.error.hidden = false;
-    } finally { this.busy = false; this.postButton.disabled = false; this.postButton.classList.remove("is-loading"); this.postButton.removeAttribute("aria-busy"); }
+  get busy() { return this.sender.busy || Boolean(this.settling); }
+  post() {
+    if (this.settling || !this.rail.alive || this.rail.draft !== this) return Promise.resolve();
+    return this.sender.send();
   }
-  destroy() { this.rail.unobserve(this.el); this.rail.cachedHeights?.delete(DRAFT); this.rail.dirtyHeights?.delete(DRAFT); this.rail.owner.removeChild(this.owner); this.el.remove(); }
+  showSent(text) {
+    this.error.hidden = true;
+    this.el.classList.add("is-sent");
+    this.editor.el.hidden = true; this.actions.hidden = true; this.sent.hidden = false;
+    if (this.sentText !== text) {
+      this.sentText = text; this.sent.replaceChildren();
+      this.sentPreview ||= liveMarkdown(this.rail.app, this.owner, this.sent, this.capture.anchor.path);
+      void this.sentPreview.update(text);
+    }
+    busy().markPending(this.sent);
+    this.rail.invalidateHeight?.(DRAFT);
+  }
+  showEditor() {
+    busy().clearMark(this.sent);
+    this.el.classList.remove("is-sent");
+    this.sent.hidden = true; this.editor.el.hidden = false; this.actions.hidden = false;
+    this.rail.invalidateHeight?.(DRAFT);
+    this.editor.focus?.();
+  }
+  fail(message) {
+    this.error.textContent = t(POST_ERRORS.includes(message) ? message : "Not saved. Your draft is kept; review identity, source and thread revisions before retrying.");
+    this.error.hidden = false;
+    this.rail.invalidateHeight?.(DRAFT);
+  }
+  settle(id) {
+    this.settling = { id, timer: this.rail.later(POST_SETTLE_MS, () => this.rail.finishDraft(this)) };
+  }
+  destroy() {
+    if (this.settling?.timer != null) this.rail.win?.clearTimeout?.(this.settling.timer);
+    this.rail.unobserve(this.el); this.rail.cachedHeights?.delete(DRAFT); this.rail.dirtyHeights?.delete(DRAFT); this.rail.owner.removeChild(this.owner); this.el.remove();
+  }
 }
 
 class MarginRail {
@@ -226,8 +301,8 @@ class MarginRail {
     this.cards = new Map(); this.lines = new Map(); this.topics = []; this.items = [];
     this.cachedHeights = new Map(); this.dirtyHeights = new Set(); this.elToId = new WeakMap();
     this.appliedStyles = { cardTops: new WeakMap() };
-    this.activeId = ""; this.pendingActive = ""; this.mode = ""; this.modeKey = ""; this.path = ""; this.draft = null; this.frame = null; this.syncFrame = null;
-    this.unfolded = false; this.cursorTopic = ""; this.openCount = 0; this.timers = { hot: null, fold: null, bar: null, slide: null, scroll: null }; this.pointerFrame = null; this.listeners = [];
+    this.activeId = ""; this.pendingActive = ""; this.mode = ""; this.modeKey = ""; this.path = ""; this.draft = null; this.frame = null; this.syncFrame = null; this.labels = "";
+    this.unfolded = false; this.cursorTopic = ""; this.openCount = 0; this.timers = { hot: null, fold: null, bar: null, scroll: null, cursor: null }; this.pointerFrame = null; this.listeners = [];
     this.pointer = { x: -1, y: -1, buttons: 0, inside: false, moved: false }; this.scrolledAt = 0; this.scrollTop = 0; this.geometry = null;
     this.pendingGlide = null; this.glide = null; this.afterGlide = null;
     const scroller = adapter.scroller; this.doc = scroller.ownerDocument; this.win = this.doc.defaultView;
@@ -262,7 +337,7 @@ class MarginRail {
     this.changes.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); this.openChanges(); });
     this.changeCount = 0; this.changesUnseen = false;
     this.list = node(el, "div", "orbit-comments-margin-notes");
-    this.coldCount = 0; this.thawing = false;
+    this.coldCount = 0;
     this.older = node(el, "div", "orbit-comments-margin-older"); this.older.hidden = true;
     this.olderButton = kit.button(this.older, { label: t("Show {count} older resolved threads", { count: 0 }), icon: "history", variant: "quiet", size: "small", onClick: () => this.showOlder() });
     this.olderLabel = this.olderButton.querySelector(".orbit-ui-btn-label");
@@ -291,6 +366,8 @@ class MarginRail {
   get isFolded() { return this.foldable && !this.unfolded; }
   get markersShown() { return this.mode === "compact" || this.isFolded; }
   get hasContent() { return Boolean(this.draft) || this.topics.length > 0 || this.openCount > 0 || this.coldCount > 0; }
+  get followsText() { return this.items.length > 0 || this.changeCount > 0; }
+  get thawing() { return Boolean(this.path) && Boolean(this.plugin.thawingThreads?.(this.path)); }
   contains(el) { return Boolean(el) && this.adapter.scroller.contains(el); }
   observe(el) { try { this.observer?.observe(el); } catch {} }
   unobserve(el) { try { this.observer?.unobserve(el); } catch {} }
@@ -302,13 +379,12 @@ class MarginRail {
   schedule() { if (this.alive) this.adapter.request(this); }
   requestSync() {
     if (!this.alive || this.syncFrame !== null) return;
-    if (!this.win?.requestAnimationFrame) { this.sync(); return; }
-    this.syncFrame = this.win.requestAnimationFrame(() => { this.syncFrame = null; this.sync(); });
+    this.syncFrame = nextFrame(this.win, () => { this.syncFrame = null; this.sync(); });
   }
   sync() {
     if (!this.alive) return;
     const plugin = this.plugin, api = plugin.provider(), path = this.path = this.adapter.path(), showResolved = Boolean(plugin.settings?.showResolved);
-    if (this.draft && this.draft.capture.anchor.path !== path) this.cancelDraft(false);
+    if (this.draft && !this.draftBelongs(path)) this.cancelDraft(false);
     let topics = [];
     try { topics = api && path ? api.comments.query({ path }).filter(topic => topic.kind === "document") : []; } catch { topics = []; }
     const pending = topic => { try { return api?.comments?.pendingUndo?.((topic.comments || []).map(record => record.id)) || null; } catch { return null; } };
@@ -320,25 +396,14 @@ class MarginRail {
       if (found) { undo.set(id, { ...found, gone: true }); topics.push(card.topic); }
     }
     const open = topics.filter(topic => !topic.resolved && !undo.get(topic.id)?.gone), attention = open.filter(topic => passageState(topic)).length;
-    this.titleText.textContent = t("Comments"); this.count.textContent = String(open.length); this.count.hidden = !open.length;
-    this.attention.hidden = !attention; setLabel(this.attention, t("{count} need attention", { count: attention }));
-    for (const item of this.filter.el.querySelectorAll("button[data-id]")) { const label = item.querySelector(".orbit-ui-segmented-label"); if (label) label.textContent = t(item.dataset.id === "all" ? "All" : "Unresolved"); }
-    this.filter.set(showResolved ? "all" : "unresolved");
-    this.filter.el.setAttribute("aria-label", t("Filter")); this.add.disabled = !api;
-    relabel(this.add, "Comment on the selection or the whole document");
     const boardReady = typeof plugin.hasBoard === "function" ? plugin.hasBoard() : true;
-    this.board.disabled = !boardReady; this.board.setAttribute("aria-disabled", String(!boardReady));
-    relabel(this.board, boardReady ? "Show all comments on the Board" : "Enable Orbit Board to see all comments.");
-    this.el.setAttribute("aria-label", t("Comments"));
-    this.openCount = open.length; this.chipCount.textContent = open.length ? String(open.length) : "";
-    this.chip.dataset.tone = attention ? "orange" : "accent"; this.chip.setAttribute("aria-label", t("Show comments ({count})", { count: open.length }));
+    this.openCount = open.length;
+    this.syncHeader({ open: open.length, attention, boardReady, ready: Boolean(api), showResolved });
     this.syncChanges(path);
     this.coldCount = showResolved ? plugin.coldThreads?.(path) || 0 : 0;
-    if (!this.coldCount && !this.thawing) this.olderError.hidden = true;
-    this.olderLabel.textContent = this.thawing ? t("Loading older threads…") : t("Show {count} older resolved threads", { count: this.coldCount });
-    this.olderButton.disabled = this.thawing; this.olderButton.setAttribute("aria-busy", String(this.thawing)); this.olderButton.classList.toggle("is-loading", this.thawing);
+    this.syncOlder();
     this.topics = topics.filter(topic => (showResolved || !topic.resolved) && ["attached", "pending", "detached", "ambiguous"].includes(topic.source?.status));
-    const members = memberList(api), keep = new Set();
+    const members = this.topics.length ? discussion().memberList(api) : [], keep = new Set();
     for (const topic of this.topics) {
       keep.add(topic.id);
       let card = this.cards.get(topic.id);
@@ -348,9 +413,49 @@ class MarginRail {
     }
     for (const [id, card] of this.cards) if (!keep.has(id)) { card.destroy(); this.cards.delete(id); if (this.activeId === id) this.activeId = ""; }
     if (this.topics.some(topic => topic.record?.values.anchor?.kind === "range")) this.adapter.revive?.(this);
+    if (this.draft?.settling && this.cards.has(this.draft.settling.id)) this.finishDraft(this.draft);
     this.applyState();
-    if (this.pendingActive && this.cards.has(this.pendingActive)) { const id = this.pendingActive; this.pendingActive = ""; if (this.activate(id)) return; }
+    if (this.pendingActive && this.cards.has(this.pendingActive)) { const id = this.pendingActive; this.pendingActive = ""; if (this.activate(id)) { this.plugin.railChanged?.(); return; } }
     this.place();
+    this.plugin.railChanged?.();
+  }
+  syncHeader({ open, attention, boardReady, ready, showResolved }) {
+    const lang = language(), labels = `${lang}|${open}|${attention}|${boardReady}|${ready}`;
+    if (labels !== this.labels) {
+      this.labels = labels;
+      writeText(this.titleText, t("Comments")); writeText(this.count, String(open)); this.count.hidden = !open;
+      this.attention.hidden = !attention; setLabel(this.attention, t("{count} need attention", { count: attention }));
+      for (const item of this.filter.el.querySelectorAll("button[data-id]")) { const label = item.querySelector(".orbit-ui-segmented-label"); if (label) writeText(label, t(item.dataset.id === "all" ? "All" : "Unresolved")); }
+      writeAttribute(this.filter.el, "aria-label", t("Filter")); this.add.disabled = !ready;
+      relabel(this.add, "Comment on the selection or the whole document");
+      this.board.disabled = !boardReady; writeAttribute(this.board, "aria-disabled", String(!boardReady));
+      relabel(this.board, boardReady ? "Show all comments on the Board" : "Enable Orbit Board to see all comments.");
+      writeAttribute(this.el, "aria-label", t("Comments"));
+      writeText(this.chipCount, open ? String(open) : "");
+      this.chip.dataset.tone = attention ? "orange" : "accent"; writeAttribute(this.chip, "aria-label", t("Show comments ({count})", { count: open }));
+    }
+    const filter = showResolved ? "all" : "unresolved";
+    if (this.filterValue !== filter) { this.filterValue = filter; this.filter.set(filter); }
+  }
+  syncOlder() {
+    if (!this.coldCount && !this.thawing) this.olderError.hidden = true;
+    if (this.olderLabel) writeText(this.olderLabel, t("Show {count} older resolved threads", { count: this.coldCount }));
+    const work = this.thawing ? this.plugin.thawingThreads(this.path) : null;
+    if (!work || this.olderWork === work) return;
+    this.olderWork = work;
+    const path = this.path;
+    void busy().runBusy(this.olderButton, () => work).then(() => { if (this.alive && this.path === path) this.olderError.hidden = true; }, error => {
+      if (!this.alive || this.path !== path) return;
+      this.olderError.textContent = timedOut(error) ? t("Loading took too long.") : t(error?.message || "The action failed. Refresh and try again.");
+      this.olderError.hidden = false;
+    }).finally(() => { if (this.olderWork === work) this.olderWork = null; if (this.alive) this.requestSync(); });
+  }
+  draftBelongs(path) {
+    const capture = this.draft?.capture;
+    if (!capture) return false;
+    if (capture.anchor.path === path) return true;
+    const file = this.adapter.source?.()?.file;
+    return Boolean(capture.file) && capture.file === file && file.path === path;
   }
   syncChanges(path = this.path) {
     const info = path ? this.plugin.changesOf?.(path) : null, count = info?.others?.length || 0, since = count ? this.plugin.changesSince?.(path) ?? 0 : 0;
@@ -389,7 +494,7 @@ class MarginRail {
     for (const item of this.items) if (item.fixed != null && !tops.has(item.id)) tops.set(item.id, item.fixed);
     const mark = this.pendingGlide ? this.markPlace(this.pendingGlide.keep, tops, scroller) : null;
     const drift = !this.pendingGlide && this.glide?.mark ? this.driftOf(this.glide.mark, tops, scroller) : 0;
-    return { mark, drift, width: scroller.clientWidth, contentRight: content ? toX(content.right) : 0, bottom: extent ? toY(extent.bottom) : 0,
+    return { mark, drift, width: scroller.clientWidth, frame: Math.round(box.width / (sx || 1)), contentRight: content ? toX(content.right) : 0, bottom: extent ? toY(extent.bottom) : 0,
       readable: Boolean(this.adapter.root?.classList.contains("is-readable-line-width")), header: (this.header.offsetHeight || 0) + inset,
       headerHeight: this.header.offsetHeight || 0, chip: this.chip.offsetHeight || 0, older: this.older.offsetHeight || 0, inset, scrollTop: scroller.scrollTop, scrollLeft: scroller.scrollLeft,
       box: { left: box.left, top: box.top, right: box.left + scroller.clientWidth * sx, bottom: box.top + scroller.clientHeight * sy, sx, sy, capTop: cap.top },
@@ -404,7 +509,7 @@ class MarginRail {
   }
   write(m) {
     if (!m || m.hidden || !this.alive) return false;
-    const width = this.plugin.settings?.marginWidth || 280, fold = this.foldable, key = `${m.width}|${width}|${m.readable}|${fold}`;
+    const width = this.plugin.settings?.marginWidth || 280, fold = this.foldable, key = `${m.frame ?? m.width}|${width}|${m.readable}|${fold}`;
     if (this.mode === "reserve" && key !== this.modeKey) { this.reserve(false); this.mode = ""; return true; }
     if (this.mode !== "reserve") {
       const room = m.width - m.contentRight >= width + 2 * GUTTER;
@@ -415,7 +520,7 @@ class MarginRail {
     const left = markers ? m.width - MARKER - 4 : this.mode === "wide" ? m.contentRight + Math.min(48, Math.max(GUTTER, (m.width - m.contentRight - width) / 2)) : m.width - width - GUTTER;
     if (this.pendingGlide) {
       const glide = this.pendingGlide; this.pendingGlide = null;
-      if (this.mode === "reserve") { this.startGlide(glide.open, m.mark, glide.open ? Math.max(0, m.contentRight + GUTTER - left) : 0); return true; }
+      if (this.mode === "reserve") { this.startGlide(glide.open, m.mark); return true; }
     }
     const ending = Boolean(this.glide);
     if (ending && Math.abs(m.drift) >= 0.5) this.adapter.scroller.scrollTop += m.drift;
@@ -444,7 +549,9 @@ class MarginRail {
       if (note) {
         if (wasHidden && !(m.heights.get(item.id) > 0)) { this.dirtyHeights.add(item.id); revealedHeight = true; }
         const noteTop = `${Math.round(note.top)}px`;
-        if (applied.cardTops.get(item.el) !== noteTop) { applied.cardTops.set(item.el, noteTop); item.el.style.top = noteTop; }
+        if (applied.cardTops.get(item.el) !== noteTop) { applied.cardTops.set(item.el, noteTop); item.el.style.setProperty("--orbit-comments-note-top", noteTop); }
+        const placedCard = this.cards.get(item.id) || (item.id === DRAFT ? this.draft : null);
+        if (placedCard) placedCard.placedTop = Math.round(note.top);
         bottom = Math.max(bottom, note.top + note.height + GAP);
       }
       const card = this.cards.get(item.id);
@@ -455,7 +562,7 @@ class MarginRail {
     if (!this.older.hidden) {
       const top = placed.reduce((end, note) => Math.max(end, note.top + note.height + GAP), m.header + GAP);
       const olderTop = `${Math.round(top)}px`;
-      if (applied.olderTop !== olderTop) { applied.olderTop = olderTop; this.older.style.top = olderTop; }
+      if (applied.olderTop !== olderTop) { applied.olderTop = olderTop; this.older.style.setProperty("--orbit-comments-older-top", olderTop); }
       bottom = Math.max(bottom, top + (m.older || 30) + GAP);
     }
     const railHeight = `${Math.ceil(Math.max(0, bottom))}px`;
@@ -466,6 +573,7 @@ class MarginRail {
       bar: { left: clientX(barLeft), right: clientX(barRight), top: m.box.capTop, bottom: m.box.capTop + m.headerHeight * m.box.sy } };
     if (this.draft?.wantsFocus && tops.has(DRAFT)) { const draft = this.draft; draft.wantsFocus = false; this.defer(() => { if (this.draft === draft) draft.editor.focus(); }); }
     if (ending) this.endGlide();
+    this.plugin.railChanged?.();
     return false;
   }
   setMode(mode, key, width) {
@@ -486,31 +594,24 @@ class MarginRail {
     root.classList.toggle("orbit-comments-reserve", on && !glide);
     root.classList.toggle("orbit-comments-glide", glide);
     if (on) root.style.setProperty("--orbit-comments-reserve", `${width + 2 * GUTTER}px`); else root.style.removeProperty("--orbit-comments-reserve");
-    if (glide) this.glideTo(this.unfolded ? 1 : 0, { instant: true });
-    else { root.style.removeProperty("--orbit-comments-glide"); root.classList.remove("orbit-comments-glide-instant"); }
+    if (glide) this.glideTo(this.unfolded ? 1 : 0);
+    else root.style.removeProperty("--orbit-comments-glide");
   }
-  glideTo(value, { instant = false } = {}) {
+  glideTo(value) {
     const root = this.adapter.root; if (!root) return;
-    root.classList.toggle("orbit-comments-glide-instant", instant);
     root.style.setProperty("--orbit-comments-glide", String(value));
-    const token = this.instantToken = {};
-    if (instant) this.win?.requestAnimationFrame?.(() => { if (this.instantToken === token) root.classList.remove("orbit-comments-glide-instant"); });
   }
-  startGlide(open, mark, slide = 0) {
-    this.glideTo(open ? 1 : 0, { instant: true });
+  startGlide(open, mark) {
+    this.glideTo(open ? 1 : 0);
     if (!this.glide) this.plugin.pauseMarks = (this.plugin.pauseMarks || 0) + 1;
     this.glide = { mark };
     this.el.classList.add("is-gliding");
-    this.clear("slide");
-    this.el.classList.toggle("is-sliding", open && slide > 0);
-    if (open && slide > 0) this.el.style.setProperty("--orbit-comments-slide", `${Math.round(slide)}px`); else this.el.style.removeProperty("--orbit-comments-slide");
     if (mark) this.adapter.holdAnchor?.(true);
   }
   endGlide() {
     if (!this.glide) return;
     const after = this.afterGlide; this.afterGlide = null;
     this.glide = null; this.adapter.holdAnchor?.(false); this.el.classList.remove("is-gliding");
-    this.timers.slide = this.later(GLIDE_MS, () => { this.timers.slide = null; this.el.classList.remove("is-sliding"); this.el.style.removeProperty("--orbit-comments-slide"); });
     this.plugin.pauseMarks = Math.max(0, (this.plugin.pauseMarks || 0) - 1);
     if (!this.plugin.pauseMarks) for (const redraw of this.plugin.readingRefresh || []) redraw();
     this.defer(() => { after?.(); this.track(); });
@@ -531,7 +632,7 @@ class MarginRail {
     if (!this.foldable) { this.cursorTopic = ""; this.clear("hot"); this.clear("fold"); }
     const foldable = this.foldable && this.shown, folded = foldable && !this.unfolded;
     this.el.classList.toggle("is-foldable", foldable); this.el.classList.toggle("is-folded", folded);
-    if (foldable) this.el.setAttribute("aria-expanded", String(!folded)); else this.el.removeAttribute("aria-expanded");
+    writeAttribute(this.chip, "aria-expanded", String(foldable && !folded));
     this.chip.hidden = !folded || !this.hasContent;
     this.changes.hidden = !this.changeCount || !this.markersShown;
     if (!this.barAvailable) this.setHeader(false);
@@ -566,7 +667,7 @@ class MarginRail {
   focusInside() {
     const g = this.geometry, top = this.scrollTop || 0, bottom = top + (g ? g.bottom - g.top : Infinity);
     const visible = card => Boolean(card) && !card.el.hidden && card.el.isConnected, active = this.cards.get(this.activeId), cursor = this.cards.get(this.cursorTopic);
-    const inView = [...this.cards.values()].filter(visible).map(card => [card, parseFloat(card.el.style.top) || 0]).filter(([, y]) => y >= top && y < bottom).sort((a, b) => a[1] - b[1]);
+    const inView = [...this.cards.values()].filter(visible).map(card => [card, card.placedTop || 0]).filter(([, y]) => y >= top && y < bottom).sort((a, b) => a[1] - b[1]);
     const target = visible(active) && active.expanded ? active.fold : visible(cursor) ? cursor.el : inView[0]?.[0].el || (this.add.disabled ? this.board : this.add);
     target.focus?.({ preventScroll: true });
   }
@@ -584,8 +685,9 @@ class MarginRail {
     id = this.alive && this.foldable ? String(id || "") : "";
     if (id === this.cursorTopic) return;
     this.cursorTopic = id;
+    this.clear("cursor");
     if (!id) { this.scheduleFold(); return; }
-    if (this.shown) this.defer(() => { if (this.cursorTopic === id && this.cards.has(id)) this.activate(id, { keep: "caret" }); });
+    if (this.shown) this.timers.cursor = this.later(CURSOR_REST_MS, () => { this.timers.cursor = null; if (this.cursorTopic === id && this.cards.has(id)) this.activate(id, { keep: "caret" }); });
   }
   textClick() { if (this.foldable && this.shown && this.unfolded && !this.glide && !this.holds()) this.setOpen(false, { keep: "caret" }); }
   pointerMoved(event) {
@@ -593,8 +695,7 @@ class MarginRail {
     if (event.clientX !== p.x || event.clientY !== p.y) p.moved = true;
     p.x = event.clientX; p.y = event.clientY; p.buttons = event.buttons || 0; p.inside = true;
     if (!this.shown || this.pointerFrame !== null) return;
-    if (!this.win?.requestAnimationFrame) { this.track(); return; }
-    this.pointerFrame = this.win.requestAnimationFrame(() => { this.pointerFrame = null; this.track(); });
+    this.pointerFrame = nextFrame(this.win, () => { this.pointerFrame = null; this.track(); });
   }
   near() {
     const g = this.geometry, p = this.pointer;
@@ -647,11 +748,14 @@ class MarginRail {
   }
   scrolled() {
     this.scrolledAt = Date.now(); this.pointer.moved = false;
-    try { this.scrollTop = this.adapter.scroller.scrollTop; } catch {}
-    this.el.classList.add("is-scrolling");
-    this.clear("scroll");
-    this.timers.scroll = this.later(SCROLL_QUIET, () => { this.timers.scroll = null; this.el.classList.remove("is-scrolling"); });
+    try { this.scrollTop = this.adapter.scroller.scrollTop; } catch { this.scrollTop = 0; }
+    if (this.timers.scroll == null) { this.el.classList.add("is-scrolling"); this.timers.scroll = this.later(SCROLL_QUIET, () => this.scrollSettled()); }
     this.setHeader(false);
+  }
+  scrollSettled() {
+    const wait = SCROLL_QUIET - (Date.now() - this.scrolledAt);
+    if (wait > 0) { this.timers.scroll = this.later(wait, () => this.scrollSettled()); return; }
+    this.timers.scroll = null; this.el.classList.remove("is-scrolling");
   }
   activate(id, { focus = false, keep = null } = {}) {
     const card = this.cards.get(id);
@@ -694,14 +798,20 @@ class MarginRail {
     if (focusSource) this.adapter.focus?.();
   }
   posted(draft, result) {
-    if (result?.id) { this.adapter.provisional?.(result.id, draft.capture.anchor, this); this.pendingActive = result.id; }
-    this.draft = null; draft.destroy(); this.adapter.setDraft(null);
     const key = draft.draftKey || (typeof this.plugin.composeDraftKey === "function" ? this.plugin.composeDraftKey(draft.capture.anchor) : draft.capture.anchor.path);
     this.plugin.composeDrafts?.delete(key);
-    this.place(); this.requestSync();
+    if (!result?.id) { this.finishDraft(draft); this.requestSync(); return; }
+    this.adapter.provisional?.(result.id, draft.capture.anchor, this);
+    this.pendingActive = result.id;
+    draft.settle(result.id);
+    this.requestSync();
+  }
+  finishDraft(draft) {
+    if (this.draft !== draft) return;
+    this.draft = null; draft.destroy(); this.adapter.setDraft(null); this.place();
   }
   draftToPopover() {
-    const draft = this.draft; if (!draft || this.shown) return;
+    const draft = this.draft; if (!draft || this.shown || draft.busy) return;
     const capture = draft.capture, anchor = this.adapter.scroller;
     this.draft = null; draft.destroy(); this.adapter.setDraft(null); this.place();
     void this.plugin.run(async () => { this.plugin.popover.compose(capture, anchor); });
@@ -713,39 +823,28 @@ class MarginRail {
     if (this.shown) { this.unfold(); this.activate(topic.id, { focus: true }); } else this.popover(topic.id);
   }
   showOlder() {
-    if (this.thawing || !this.path || !this.alive) return;
-    this.thawing = true; this.olderError.hidden = true; this.requestSync();
-    void (async () => {
-      let failure = "";
-      try { await this.plugin.thawThreads(this.path); } catch (error) { failure = t(error?.message || "The action failed. Refresh and try again."); }
-      finally {
-        this.thawing = false;
-        if (this.alive) { this.olderError.textContent = failure; this.olderError.hidden = !failure; this.requestSync(); }
-      }
-    })();
+    if (!this.path || !this.alive || this.thawing) return;
+    this.olderError.hidden = true;
+    void Promise.resolve(this.plugin.thawThreads(this.path)).catch(() => {});
+    this.syncOlder(); this.requestSync();
   }
   undo(card) {
     const entry = card.pending;
-    if (!entry || card.busy || !this.alive) return;
-    card.busy = true; card.failure = ""; card.undoButton.disabled = true;
-    void (async () => {
-      try {
-        const api = this.plugin.provider();
-        if (typeof api?.comments?.undo !== "function") throw new Error();
-        await api.comments.undo(entry.id);
-      } catch { card.failure = t("The action failed. Refresh and try again."); }
-      finally {
-        card.busy = false;
-        if (this.alive) { card.undoButton.disabled = false; card.undoError.textContent = card.failure; card.undoError.hidden = !card.failure; this.requestSync(); }
-      }
-    })();
+    if (!entry || !this.alive) return;
+    card.failure = "";
+    void busy().runBusy(card.undoButton, async () => {
+      const api = this.plugin.provider();
+      if (typeof api?.comments?.undo !== "function") throw new Error("Undo is unavailable.");
+      await api.comments.undo(entry.id);
+    }).catch(() => { card.failure = t("The action failed. Refresh and try again."); }).finally(() => {
+      if (!this.alive) return;
+      writeText(card.undoError, card.failure); card.undoError.hidden = !card.failure; this.requestSync();
+    });
   }
   destroy() {
     if (!this.alive) return;
     this.alive = false;
-    if (this.syncFrame !== null) this.win?.cancelAnimationFrame?.(this.syncFrame);
-    if (this.frame !== null) this.win?.cancelAnimationFrame?.(this.frame);
-    if (this.pointerFrame !== null) this.win?.cancelAnimationFrame?.(this.pointerFrame);
+    for (const name of ["syncFrame", "frame", "pointerFrame"]) { const cancel = this[name]; this[name] = null; if (typeof cancel === "function") cancel(); }
     if (this.glide) { this.glide = null; this.adapter.holdAnchor?.(false); this.plugin.pauseMarks = Math.max(0, (this.plugin.pauseMarks || 0) - 1); }
     this.afterGlide = null;
     for (const name of Object.keys(this.timers)) this.clear(name);
@@ -809,12 +908,21 @@ function editorRail(plugin, cm) {
   });
 }
 
+function sectionAt(sections, line) {
+  let low = 0, high = sections.length - 1, found = null;
+  while (low <= high) {
+    const middle = (low + high) >> 1, entry = sections[middle];
+    if (entry.info.lineStart <= line) { found = entry; low = middle + 1; } else high = middle - 1;
+  }
+  return found && line <= found.info.lineEnd && found.el.isConnected ? found : null;
+}
+
 function readingRail(plugin, markdownView, scroller) {
   const sizer = () => scroller.querySelector(".markdown-preview-sizer") || scroller;
   let draftRef = null, positioned = true;
   try { positioned = scroller.ownerDocument.defaultView?.getComputedStyle?.(scroller).position !== "static"; } catch {}
   if (!positioned) scroller.classList.add("orbit-comments-margin-host");
-  const threadsAt = (rail, range) => readingThreadsAt(plugin, markdownView.file?.path || "", range).map(item => ({ ...item, created: rail.cards.get(item.id)?.created }));
+  const threadsAt = (rail, range) => require("./reading-selection").readingThreadsAt(plugin, markdownView.file?.path || "", range).map(item => ({ ...item, created: rail.cards.get(item.id)?.created }));
   return new MarginRail(plugin, {
     kind: "reading", scroller, root: scroller,
     init: rail => {
@@ -827,7 +935,7 @@ function readingRail(plugin, markdownView, scroller) {
         if (!rail.alive || !range || !scroller.contains(range.startContainer) || rail.el.contains(range.startContainer)) return;
         rail.cursorAt(pickThread(threadsAt(rail, range)));
       };
-      rail.listen(doc, "selectionchange", () => { if (frame === null && win?.requestAnimationFrame) frame = win.requestAnimationFrame(caret); });
+      rail.listen(doc, "selectionchange", () => { if (frame === null) frame = nextFrame(win, caret); });
       rail.listen(scroller, "click", event => {
         if (event.target?.closest?.("a, button, input, textarea, select, label, .orbit-comments-margin")) return;
         const selection = doc.getSelection?.(), range = selection?.rangeCount ? selection.getRangeAt(0) : null;
@@ -835,7 +943,7 @@ function readingRail(plugin, markdownView, scroller) {
         if (range && scroller.contains(range.startContainer) && threadsAt(rail, range).length) return;
         rail.textClick();
       });
-      rail.listeners.push(() => { if (frame !== null) win?.cancelAnimationFrame?.(frame); });
+      rail.listeners.push(() => { const cancel = frame; frame = null; if (typeof cancel === "function") cancel(); });
     },
     revive: rail => {
       if (rail.revived || plugin.readingSections?.get(markdownView.file?.path)?.size) return;
@@ -858,14 +966,14 @@ function readingRail(plugin, markdownView, scroller) {
         if (item.document) { tops.set(item.id, 0); continue; }
         const element = item.ref?.element;
         if (element) { if (element.isConnected && scroller.contains(element)) tops.set(item.id, toY(element.getBoundingClientRect().top)); continue; }
-        const section = Number.isInteger(item.ref?.line) && sections.find(entry => entry.info.lineStart <= item.ref.line && item.ref.line <= entry.info.lineEnd);
+        const section = Number.isInteger(item.ref?.line) && sectionAt(sections, item.ref.line);
         if (section) tops.set(item.id, toY(plugin.sectionTop(section, snapshot, item.ref.from) ?? section.el.getBoundingClientRect().top));
       }
       return tops;
     },
     request(rail) {
-      if (rail.frame !== null || !rail.win?.requestAnimationFrame) return;
-      rail.frame = rail.win.requestAnimationFrame(() => { rail.frame = null; for (let i = 0; i < 3 && rail.write(rail.read()); i++); });
+      if (rail.frame !== null || !rail.alive) return;
+      rail.frame = nextFrame(rail.win, () => { rail.frame = null; for (let i = 0; i < 3 && rail.write(rail.read()); i++); });
     },
     highlight: id => {
       for (const line of scroller.ownerDocument.body?.querySelectorAll?.(".orbit-comment-reading-line") || []) line.classList.toggle("is-hovered", Boolean(id) && (line.dataset.orbitTopics || "").split(" ").includes(id));
@@ -895,4 +1003,4 @@ function readingRail(plugin, markdownView, scroller) {
     captureNew: () => plugin.captureDocument(markdownView),
   });
 }
-module.exports = { layoutNotes, pickThread, MarginRail, editorRail, readingRail, DRAFT };
+module.exports = { layoutNotes, pickThread, MarginRail, editorRail, readingRail };
