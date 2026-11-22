@@ -151,6 +151,7 @@ export default {
     await call(bob, 'setLayout', 'list');
     await bob.eval(async () => {
       for (const leaf of window.app.workspace.getLeavesOfType('orbit-board')) leaf.detach();
+      for (let i = 0; i < 40 && !window.app.workspace.getMostRecentLeaf(); i++) await new Promise(r => setTimeout(r, 25));
       (await window.app.plugins.plugins['orbit-board'].openBoard()).selectTab('tasks', '@me');
       return true;
     });
@@ -277,6 +278,7 @@ export default {
     await call(maint, 'setLayout', 'table');
     const reopen = () => maint.eval(async () => {
       for (const leaf of window.app.workspace.getLeavesOfType('orbit-board')) leaf.detach();
+      for (let i = 0; i < 40 && !window.app.workspace.getMostRecentLeaf(); i++) await new Promise(r => setTimeout(r, 25));
       const view = await window.app.plugins.plugins['orbit-board'].openBoard();
       view.selectTab('tasks', '');
       return Boolean(view);

@@ -423,9 +423,10 @@ export default {
     ctx.check('its row carries 第 2 轮', (await reviewList(bob, MIDDLE, true)).chips[REVIEW.round] === '第 2 轮');
 
     const last = await reviewState(bob), boardLast = await boardReviews(bob), all = [...last.upper.paths, ...last.middle.paths];
-    ctx.check('the counts still add up to the Board\'s Reviews tab count', boardLast.count === last.upper.count + last.middle.count && boardLast.outside.length === 0,
+    const agentOnBoardLast = boardLast.paths.includes(REVIEW.agent) ? 1 : 0;
+    ctx.check('the counts still add up to the Board\'s Reviews tab count, less the Agent-section page', boardLast.count === last.upper.count + last.middle.count + agentOnBoardLast && boardLast.outside.length === 0,
       { board: boardLast.count, upper: last.upper.count, middle: last.middle.count });
-    ctx.check('and the lists still hold exactly the Board\'s pages', JSON.stringify(boardLast.paths) === JSON.stringify([...all].sort()),
+    ctx.check('and the lists still hold exactly the Board\'s pages, less the Agent-section page', JSON.stringify(boardLast.paths.filter(path => path !== REVIEW.agent)) === JSON.stringify([...all].sort()),
       { onlyBoard: boardLast.paths.filter(path => !all.includes(path)), onlySplitView: all.filter(path => !boardLast.paths.includes(path)) });
 
     await clickReview(bob, MIDDLE);

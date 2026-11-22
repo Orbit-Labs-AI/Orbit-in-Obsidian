@@ -243,8 +243,8 @@ export default {
     });
     ctx.check('全部标为已看 wrote the visit marks and the view says nothing is new', marked.head === read.head && Number.isSafeInteger(marked.at) && marked.empty, marked);
     await sleep(2500);
-    const written = (await dirty(ctx.device('bob1'))).filter(path => !dirtyBefore.includes(path) && !/^Collaboration\/log\/diagnostics\//i.test(path));
-    ctx.check('the board wrote no file other than bob1\'s Notify account state', written.every(path => /^Collaboration\/state\/accounts\/bob\/notify--[^/]+\.json$/i.test(path)), written);
+    const written = (await dirty(ctx.device('bob1'))).filter(path => !dirtyBefore.includes(path) && !/^Collaboration\/log\/diagnostics\//i.test(path) && !/^Collaboration\/state\/accounts\/bob\/workspace--[^/]+\.json$/i.test(path));
+    ctx.check('the board wrote no file other than bob1\'s Notify account state (Orbit Sync\'s save of the open tabs aside)', written.every(path => /^Collaboration\/state\/accounts\/bob\/notify--[^/]+\.json$/i.test(path)), written);
     await resumeSync(bob1);
     await syncNow(bob1); await syncNow(bob2); await sleep(3000);
     const other = await bob2.eval(async () => {
@@ -320,14 +320,22 @@ export default {
     const done = await request(maint, { operation: 'task.update', id: task.value.id, patch: { status: 'done' }, expectedHeads: taskHeads });
     ctx.require(done.ok, `maint could not complete the task: ${done.error}`);
     await syncNow(maint); await syncNow(maint);
+    const waitedFrom = Date.now();
+    let recordsAt = null;
     const arrived = await until(async () => {
-      await syncNow(bob1);
-      return bob1.eval((comment, decision, task) => {
-        const api = window.app.plugins.plugins['orbit-identity'].api;
-        return api.get('comment', comment) && api.get('decision', decision)?.values?.status === 'closed' && api.get('task', task)?.values?.status === 'done' ? { ok: true } : null;
-      }, comment.id, decisionId, task.value.id);
+      await syncNow(maint); await syncNow(bob1);
+      return bob1.eval((comment, decision, task, gone, moved, archived) => {
+        const api = window.app.plugins.plugins['orbit-identity'].api, vault = window.app.vault;
+        const records = api.get('comment', comment) && api.get('decision', decision)?.values?.status === 'closed' && api.get('task', task)?.values?.status === 'done';
+        const files = gone.every(path => !vault.getAbstractFileByPath(path)) && [moved, archived].every(path => vault.getAbstractFileByPath(path));
+        return records && files ? { ok: true } : { records: Boolean(records), files };
+      }, comment.id, decisionId, task.value.id, GONE, MOVE_TO, ARCHIVE_TO).then(state => {
+        if (state.records && recordsAt === null) recordsAt = Date.now() - waitedFrom;
+        return state.ok ? state : null;
+      });
     }, { tries: 30, wait: 2000 });
-    ctx.require(arrived, 'bob1 did not receive maint\'s comment, decision and task');
+    ctx.require(arrived, 'bob1 did not receive maint\'s comment, decision, task, moves and deletions');
+    ctx.note(`maint's records reached bob1 after ${recordsAt} ms, its moves and deletions after ${Date.now() - waitedFrom} ms`);
     await bob1.eval(async () => { window.app.workspace.leftSplit?.collapse?.(); window.app.workspace.rightSplit?.collapse?.(); await window.app.plugins.plugins['orbit-notify'].openBulletin({ focus: true }); return true; });
     const feed = await board(bob1);
     ctx.require(feed.rows, `bob1 shows no team activity: ${feed.error}`);
@@ -526,7 +534,7 @@ export default {
       JSON.stringify(rowsOf(P)) === JSON.stringify([['deleted', 'maint']]) && JSON.stringify(rowsOf(Q)) === JSON.stringify([['deleted', 'alice']]), { P: rowsOf(P), Q: rowsOf(Q), rows: gone.rows?.map(row => [row.kind, row.login, row.path]) });
     const retry = await bob1.eval(async (key, milestone) => {
       const plugin = window.app.plugins.plugins['orbit-notify'], startup = window.app[Symbol.for(key)], wait = ms => new Promise(r => setTimeout(r, ms));
-      if (typeof startup?.reset !== 'function' || typeof startup.signal !== 'function' || !('identityWait' in plugin)) return { unsupported: { scheduler: typeof startup?.reset === 'function', identityWait: 'identityWait' in plugin } };
+      if (typeof startup?.reset !== 'function' || typeof startup.signal !== 'function' || typeof plugin.awaitIdentity !== 'function') return { unsupported: { scheduler: typeof startup?.reset === 'function', awaitIdentity: typeof plugin.awaitIdentity === 'function' } };
       const logger = plugin.logger, warn = logger.warn, ownProvider = Object.hasOwn(plugin, 'provider'), provider = plugin.provider;
       for (let i = 0; i < 40 && plugin.refreshing; i++) await wait(250);
       const saved = { cycled: plugin.cycled, lastError: plugin.lastError }, logged = [], out = { waitingBefore: Boolean(plugin.identityWait), reached: startup.reached(milestone) };

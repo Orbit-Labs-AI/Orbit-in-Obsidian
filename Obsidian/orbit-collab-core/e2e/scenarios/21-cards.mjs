@@ -4,7 +4,7 @@ import { writeNote, readNote, sleep, syncNow, Blocked, liftAccessRules } from '.
 
 const NOTE = '产品与研发/示例项目/卡片.md';
 const AGENT_NOTE = '产品与研发/示例项目/卡片代理.md';
-const AGENT_LINE = 3;
+const AGENT_HEADING = '## 代理';
 const FAKE_IP_NOTE = '产品与研发/示例项目/代理网络卡片.md';
 const FAKE_IP_HOST = 'fakeip.invalid';
 const FAKE_IP_ADDRESS = '198.18.0.37';
@@ -30,20 +30,24 @@ const gallery = size => `## 卡片宽度\n\n${KINDS.map(([, text, url]) => `[${t
 const near = (a, b) => Math.abs(a - b) <= 2;
 
 async function agentOperations(ctx, maint) {
-  await writeNote(maint, AGENT_NOTE, `## 代理\n\n${LINK_LINE}\n`);
-  const steps = await maint.eval(async (path, line) => {
+  await writeNote(maint, AGENT_NOTE, `${AGENT_HEADING}\n\n${LINK_LINE}\n`);
+  const steps = await maint.eval(async (path, link, heading) => {
     const api = window.app.plugins.plugins['orbit-tweet-card']?.api;
     if (typeof api?.request !== 'function') return null;
     const ask = async input => { try { return { value: await api.request(input) }; } catch (error) { return { error: String(error?.message || error), code: error?.code || '' }; } };
-    const read = async () => (await window.app.vault.read(window.app.vault.getAbstractFileByPath(path))).split('\n')[line - 1];
+    const lines = async () => (await window.app.vault.read(window.app.vault.getAbstractFileByPath(path))).split('\n');
+    const written = await lines(), line = written.indexOf(link) + 1, title = written.indexOf(heading) + 1;
+    if (!line || !title) return { written };
+    const read = async () => (await lines())[line - 1];
     const out = [];
     for (const input of [{ operation: 'cards.switch', path, line, card: true }, { operation: 'cards.resize', path, line, width: 480 }, { operation: 'cards.resize', path, line, width: null },
       { operation: 'cards.switch', path, line, card: false }]) out.push({ ...(await ask(input)), line: await read() });
     out.push(await ask({ operation: 'cards.refresh', path }));
-    out.push(await ask({ operation: 'cards.switch', path, line: 1, card: true }));
+    out.push(await ask({ operation: 'cards.switch', path, line: title, card: true }));
     return out;
-  }, AGENT_NOTE, AGENT_LINE);
+  }, AGENT_NOTE, LINK_LINE, AGENT_HEADING);
   if (!steps) { ctx.check('Orbit Cards answers agent requests through api.request', false, 'no api.request'); return; }
+  if (!Array.isArray(steps)) { ctx.check('the note holds the link and the heading on lines of their own', false, steps.written); return; }
   const [on, wide, plain, off, refreshed, missing] = steps;
   ctx.check('cards.switch shows the link alone on its line as a card', on.value?.changed === true && on.line === CARD_LINE, on);
   ctx.check('cards.resize writes the width into the card\'s link text, and width null takes it out again', wide.value?.changed === true && wide.line === CARD_LINE.replace('](', '|480](')

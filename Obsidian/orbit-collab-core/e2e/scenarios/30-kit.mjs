@@ -62,8 +62,7 @@ export async function install(pack) {
   const note = markdownLeaf ? null : app.vault.getMarkdownFiles?.()[0];
   if (note) { borrowed = app.workspace.getLeaf('tab'); await borrowed.openFile(note, { active: false }); markdownLeaf = borrowed; }
   const MarkdownRenderer = topClass(markdownLeaf?.view?.previewMode?.constructor, candidate => typeof candidate.render === 'function');
-  borrowed?.detach();
-  const leaf = app.workspace.getLeaf('tab');
+  const leaf = borrowed ?? app.workspace.getLeaf('tab');
   await leaf.setViewState({ type: 'empty', active: true });
   const view = leaf.view;
   if (typeof view?.addAction !== 'function') return { ok: false, reason: 'the empty view has no addAction' };
@@ -906,6 +905,7 @@ const center = (host, ref, block = 'nearest') => host.eval((ref, block) => {
 const mouse = (host, type, { x, y }) => host.cdp.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
 export const DRAG_STEPS = 6;
 export const DRAG_STEP_MS = 30;
+export const GRIP_SETTLE_FRAMES = 60;
 async function drag(host, from, to, during = null) {
   const press = (type, point, buttons) => host.cdp.send('Input.dispatchMouseEvent', { type, x: point.x, y: point.y, button: 'left', buttons, clickCount: type === 'mouseMoved' ? 0 : 1 });
   await mouse(host, 'mouseMoved', from);
@@ -1298,13 +1298,37 @@ export default {
     ctx.check('a timeline entry keeps a 24 px lead column and draws outside text only as text', shape.lead === 24 && !shape.injected && shape.hostile === 0, { lead: shape.lead, injected: shape.injected, elements: shape.hostile });
     ctx.check('a live editor follows its minimum height option', shape.editor?.minHeight === '120px' && shape.editor.height >= 120, shape.editor);
 
-    const grip = await host.eval(() => { const grips = [...document.querySelectorAll('.orbit-kit-gallery .orbit-ui-list .orbit-ui-list-grip:not(.is-placeholder)')]; grips[0]?.scrollIntoView({ block: 'center' });
-      const box = index => { const rect = grips[index]?.getBoundingClientRect(); return rect ? { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) } : null; }; return { from: box(0), to: box(2) }; });
+    const grip = await host.eval(async (tries) => {
+      const grips = () => [...document.querySelectorAll('.orbit-kit-gallery .orbit-ui-list .orbit-ui-list-grip:not(.is-placeholder)')];
+      grips()[0]?.scrollIntoView({ block: 'center' });
+      const frame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
+      const box = index => { const rect = grips()[index]?.getBoundingClientRect(); return rect ? { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) } : null; };
+      let last = null;
+      for (let attempt = 0; attempt < tries; attempt++) {
+        await frame();
+        const now = { from: box(0), to: box(2) };
+        if (last && now.from && JSON.stringify(now) === JSON.stringify(last) && document.elementFromPoint(now.from.x, now.from.y)?.closest?.('.orbit-ui-list-grip') === grips()[0]) return now;
+        last = now;
+      }
+      return last ?? { from: null, to: null };
+    }, GRIP_SETTLE_FRAMES);
     let dropLines = null;
+    if (grip.from) await host.eval(point => {
+      const name = node => (node?.closest?.('.orbit-ui-list-grip') ? 'grip' : `${node?.tagName?.toLowerCase() ?? '?'}.${String(node?.className?.baseVal ?? node?.className ?? '').trim().split(/\s+/)[0]}`);
+      const seen = [`hit ${name(document.elementFromPoint(point.x, point.y))}`], stops = [];
+      for (const type of ['pointerdown', 'gotpointercapture', 'pointercancel', 'lostpointercapture', 'pointerup', 'dragstart']) {
+        const listener = event => seen.push(`${type} ${name(event.target)}`);
+        document.addEventListener(type, listener, true);
+        stops.push(() => document.removeEventListener(type, listener, true));
+      }
+      window.__kitDragTrace = { seen, stop: () => { for (const stop of stops) stop(); return seen; } };
+      return true;
+    }, grip.from);
     if (grip.from && grip.to) dropLines = await drag(host, grip.from, { x: grip.from.x, y: grip.to.y + 12 }, () => host.eval(() => [...document.querySelectorAll('.orbit-ui-drop-line')].filter(node => node.getClientRects().length).length));
+    const events = await host.eval(() => { const trace = window.__kitDragTrace; delete window.__kitDragTrace; return trace ? trace.stop() : []; });
     await sleep(SETTLE_MS);
     const moved = await host.eval(() => window.__orbitKit.more.moves.slice());
-    ctx.check('dragging a list row by its grip shows one drop line and moves the row below the third', dropLines === 1 && moved.length >= 1 && JSON.stringify(moved.at(-1)) === JSON.stringify(['b', 'c', 'a', 'd']), { grip, dropLines, moved });
+    ctx.check('dragging a list row by its grip shows one drop line and moves the row below the third', dropLines === 1 && moved.length >= 1 && JSON.stringify(moved.at(-1)) === JSON.stringify(['b', 'c', 'a', 'd']), { grip, dropLines, moved, events });
 
     const diffed = await host.eval(diffFacts);
     ctx.check('a folded diff file draws nothing until it opens, and opens with its first rows in the same frame as the click', diffed.folded && diffed.before === 0 && diffed.sameFrame && diffed.rows > 0 && diffed.expanded === 'true', diffed);

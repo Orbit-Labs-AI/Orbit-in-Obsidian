@@ -120,6 +120,7 @@ export default {
   async run(ctx) {
     const maint = ctx.hosts.maint, bob = ctx.hosts.bob1, device = ctx.device('maint');
     ctx.defer(() => Promise.all([maint, bob].map(host => host.eval(uninstall))));
+    ctx.defer(() => maint.eval(async () => { const api = window.app.plugins.plugins['orbit-sync']?.api; if (api?.status().state === 'paused') await api.resume(); return true; }));
     const all = [...ctx.env.plugins], report = { obsidian: null, cases: [] };
     report.obsidian = await maint.eval(() => { try { return require('electron').ipcRenderer.sendSync('version'); } catch { return navigator.userAgent; } });
     await maint.eval(install);
@@ -237,6 +238,9 @@ export default {
     const resumeMaint = () => maint.eval(async () => { const api = window.app.plugins.plugins['orbit-sync'].api; await api.resume(); return api.status().state; });
     const prepareBob = async rel => {
       await syncNow(maint); await syncNow(bob);
+      const pulledAt = Date.now();
+      await bob.waitFor((rel, other) => Boolean(window.app.vault.getAbstractFileByPath(rel) && window.app.vault.getAbstractFileByPath(other)), [rel, OTHER], { timeout: 15000, interval: 50, label: `${rel} in bob1's vault after the pull` });
+      ctx.note(`bob1's vault listed the pulled note ${Date.now() - pulledAt} ms after its sync returned`);
       await pauseSync(maint);
       await bob.eval(async (rel, other, second, added) => {
         const app = window.app;
