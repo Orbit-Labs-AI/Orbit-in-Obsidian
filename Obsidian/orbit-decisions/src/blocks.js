@@ -1,7 +1,5 @@
 "use strict";
 
-// Decision blocks in notes: references, the generated reference note, the inert block of an archived note, and putting
-// a new vote's block into an editor or taking it out again.
 const { TFile } = require("obsidian");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { safePath, archivedPath } = require("../../orbit-core/collab/markdown");
@@ -13,13 +11,11 @@ const { element, chip } = require("./ui");
 
 function blockId(source) {
   const parsed = parseDecisionBlock(source);
-  // Accept either the parsed reference object or its id from the core parser.
   const id = typeof parsed === "string" ? parsed : parsed?.id;
   if (typeof id !== "string") throw new Error("Expected an orbit-decision JSON object containing only a UUID id.");
   return id;
 }
 
-// A pasted reference: a decision block (any fence fences.js reads), its JSON, or a bare ID.
 function referenceId(source) {
   const text = String(source || "").trim();
   const fence = fenceOpener(text.split(/\r?\n/)[0]) ? fencedBlocks(text).find(block => isDecisionFence(block.info)) : null;
@@ -32,14 +28,11 @@ function decisionBlock(id, prefix = "") {
 }
 
 const REFERENCE_HEADING = "# Decision proposal";
-// A reference note may go to the trash only while it holds nothing but its properties, the generated heading and the block.
 function generatedReference(text, id) {
   const body = String(text || "").replace(/\r\n/g, "\n").replace(/^---\n[\s\S]*?\n---(?:\n|$)/, "").trim();
   return body.replace(/\s+/g, " ") === `${REFERENCE_HEADING}\n\n${decisionBlock(id)}`.replace(/\s+/g, " ");
 }
 
-// A decision block inside an archived note (Archive segment or Obsidian's Excluded files) stays inert: one muted card with
-// the question as plain text, no ballot, owner actions or discussion. The live decision itself is unchanged.
 function renderArchivedBlock(container, decision) {
   const root = element(container, "section", undefined, "orbit-ui-card is-muted orbit-decisions-card");
   root.dataset.state = "archived";
@@ -51,8 +44,6 @@ function renderArchivedBlock(container, decision) {
   return root;
 }
 
-// The note and editor a new vote goes into. `range` replaces those lines instead of the selection (a selected list
-// becomes the vote, `replace: true`); every later insertion checks that the note and its text are still the same.
 function lineInsertPrefix(lineText, editor = null, line = 0) {
   const parts = splitLinePrefix(lineText);
   const item = listItem(lineText);
@@ -87,13 +78,9 @@ function captureSource(app, editor, context, { range = null, replace = false, pr
   return source;
 }
 
-// Where a command puts a new vote: on the cursor's line when it is empty, else below the cursor's line, or below a
-// selection (the selected text stays): never inside a line and never over selected text. Like the slash menu, never in
-// front matter, a code block or a comment.
 function commandSource(app, editor, context) {
   const from = editor.getCursor("from"), to = editor.getCursor("to");
   const selected = from.line !== to.line || from.ch !== to.ch;
-  // A selection that ends at the start of a line ends on the line before it.
   const line = selected ? (to.ch === 0 && to.line > from.line ? to.line - 1 : to.line) : from.line;
   const text = editor.getLine(line);
   const parts = splitLinePrefix(text);
@@ -105,17 +92,12 @@ function commandSource(app, editor, context) {
   return captureSource(app, editor, context, { range, prefix, replaceEmptyLine: empty });
 }
 
-// The block goes in with one editor change (Cmd+Z restores what it replaced, but the vote stays), then the cursor moves
-// below it so the card renders. Returns where it went, so Undo in the notice can take it out again: {path, block,
-// inserted, replaced} with the exact text inserted and the text it replaced.
 function insertBlock(source, id) {
   source.assertCurrent();
   const editor = source.editor, prefix = source.prefix || "", block = decisionBlock(id, prefix);
   const quoteBlank = quoteBlankLine(prefix);
   const trailingQuote = quoteBlank ? `\n${quoteBlank}` : "\n";
-  // A list replaced at the end of the note gets a line below it, so the cursor can leave the block and the card renders.
   const last = source.replace && source.to.line >= (editor.lineCount?.() ?? Infinity) - 1;
-  // On an empty line that already follows a blank line (or the top), the block needs no blank line of its own above it.
   const line = source.from.line;
   const curParts = splitLinePrefix(editor.getLine(line) || "");
   const prevEmpty = line === 0 || !splitLinePrefix(editor.getLine(line - 1) || "").body.trim();
@@ -135,13 +117,10 @@ function insertBlock(source, id) {
     const ch = quoteBlank && afterText.trim() === quoteBlank ? afterText.length : 0;
     editor.setCursor({ line: targetLine, ch });
     editor.focus?.();
-  } catch (_) { /* The block is in; only the cursor stayed. */ }
+  } catch (_) {}
   return { path: source.path, block, inserted: text, replaced };
 }
 
-// Takes a vote's block out of its note again, restoring the text it replaced (a list that became the vote): in the note's
-// open editor when there is one (editor undo brings it back), else in the file. The block names its vote's ID, so its
-// text is unique; when the text around it changed, only the block goes.
 async function removePlacement(app, placement) {
   const { path, block, inserted, replaced } = placement;
   const tries = [[inserted, replaced], [`${block}\n`, ""], [block, ""]];
@@ -171,19 +150,17 @@ async function removePlacement(app, placement) {
   if (!removed) throw new Error("The vote's block is no longer in the note.");
 }
 
-// Back to the editor as it was: focus and the original cursor or selection.
 function restoreEditor(source) {
-  try { source.editor.focus?.(); source.editor.setSelection?.(source.from, source.to); } catch (_) { /* The note closed. */ }
+  try { source.editor.focus?.(); source.editor.setSelection?.(source.from, source.to); } catch (_) {}
 }
 
-// The screen rectangle of a position in Obsidian's CodeMirror editor (editor.cm), else near the editor's top.
 function cursorRect(editor, pos) {
   try {
     const view = editor?.cm, rect = view?.coordsAtPos?.(editor.posToOffset(pos));
     if (rect) return rect;
     const box = view?.contentDOM?.getBoundingClientRect?.();
     if (box) return { left: box.left + 24, top: box.top + 24, bottom: box.top + 24 };
-  } catch (_) { /* Fall back to the window. */ }
+  } catch (_) {}
   return null;
 }
 

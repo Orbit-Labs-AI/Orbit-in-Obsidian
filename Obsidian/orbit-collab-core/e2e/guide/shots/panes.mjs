@@ -1,12 +1,8 @@
-// Orbit Split View: the three panes of the left sidebar and the switches of a pane's row.
 import { waitFor, layout } from '../ui.mjs';
 
-// Selectors of these shots (split-explorer/main.js paintRow: the row, folder switches, actions with data-kind).
 const S = {
   row: name => ({ fn: `$ => $.pane(${JSON.stringify(name)})?.querySelector('.split-explorer-row')`, describe: `the row of the ${name} pane` }),
   agentMark: '.split-explorer-pane-mark',
-  // The three panes from the upper row down to the vault switcher at the sidebar's foot, and a strip of the empty tab
-  // beside them for the badges.
   sidebar: $ => { const side = $.q('.workspace-split.mod-left-split'), foot = side && $.q('.workspace-sidedock-vault-profile', side), top = $.pane('upper')?.querySelector('.split-explorer-row');
     const r = side.getBoundingClientRect(), y = (top ? top.getBoundingClientRect().y : r.y) - 6; return { x: r.x, y, width: r.width + 44, height: (foot ? foot.getBoundingClientRect().y : r.bottom) - y }; },
   middle: $ => $.pane('middle'),
@@ -14,7 +10,6 @@ const S = {
 };
 const NEW = '.split-explorer-action:first-child', REVIEW = '[data-kind="review"]', LOGS = '[data-kind="record"]', AGENT_DOCS = '[data-kind="audit"]';
 
-// An empty tab in the main area, folders open in both panes, and the review switch as wanted.
 async function arrange(host, { review = false } = {}) {
   await layout(host, { left: true, right: false });
   await host.eval(async review => {
@@ -41,8 +36,6 @@ export default [
       { target: S.row('agent'), text: '下栏是 Agent 和插件维护的文件，默认收起；点这一行的机器人图标展开。', badge: 'right' },
     ],
     clip: S.sidebar,
-    // The strip of the main area beside the sidebar holds the badges; its tab's header and the sidebar's own tab bar
-    // above the panes would show there cut in half.
     blank: ['.workspace-split.mod-root', '.workspace-split.mod-left-split .workspace-tab-header-container'],
   },
   {
@@ -55,7 +48,6 @@ export default [
       { target: S.middleAction(LOGS), text: '“日志”显示迭代记录这类日志。' },
       { target: S.middleAction(AGENT_DOCS), text: '“Agent 文档”显示 Agent 写的调研和审计。开关只改变显示，页面不会移动。' },
     ],
-    // The pane between its edges: no strip of the ribbon, the main area or the next pane's row.
     clip: { target: S.middle, extend: { top: 34, right: -5, bottom: -5, left: -5 } },
   },
 ];

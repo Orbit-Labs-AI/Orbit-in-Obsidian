@@ -119,7 +119,6 @@ class CollabSuite {
       this.plugin.redrawSettings();
     }));
 
-    // Sync pull suppression prevents cross-device rename JSONL echo storms (`SLICE7-03`).
     this.plugin.registerEvent(workspace.on('orbit-sync:pulling', () => {
       this.pullDepth += 1;
       this.pullUntil = Date.now() + PULL_SUPPRESS_MS;
@@ -165,7 +164,7 @@ class CollabSuite {
         ...(Number.isFinite(ms) ? { ms } : {}),
         ...(data !== undefined ? { data } : {}),
       });
-    } catch { /* Diagnostics never disrupt UX. */ }
+    } catch {}
   }
 
   menuSources() {
@@ -186,7 +185,7 @@ class CollabSuite {
     try {
       const status = syncPlugin.api?.status?.();
       if (status?.step === 'integrate' || status?.pulling) return true;
-    } catch { /* ignore */ }
+    } catch {}
     return false;
   }
 
@@ -221,8 +220,6 @@ class CollabSuite {
     return within(path, `${store}/${HISTORY_PLACE}`);
   }
 
-  // Migrates `.split-explorer-history` files into store layout 2 with a synchronous
-  // reentrancy guard before the first await (`SLICE7-03`).
   async moveHistory() {
     if (this.movingHistory || !this.plugin.historyStore || this.plugin.unloading) return false;
     this.movingHistory = true;
@@ -304,8 +301,6 @@ class CollabSuite {
     await this.moveHistory();
     this.plugin.app.saveLocalStorage?.(HISTORY_MOVED_KEY, HISTORY_MOVE_BUILD);
   }
-
-  /* ----- Delegated policy & review methods ----- */
 
   policyState() { return this.policy.policyState(); }
   markSetting(setting, policy, ...keys) { return this.policy.markSetting(setting, policy, ...keys); }

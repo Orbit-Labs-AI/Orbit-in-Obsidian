@@ -2,8 +2,6 @@
 
 const { STRINGS, extendStrings } = require('../../../orbit-core/split-explorer/strings-core');
 
-// Registers Collab-only localized strings cleanly onto shared STRINGS objects (`V2-ARCH-03`),
-// keeping the shared Personal-capable strings module free of Collab terminology.
 extendStrings({
   en: {
     topOnly: (who) => (who ? `Top-level folders are managed by the maintainers; please contact ${who}` : 'Top-level folders are managed by the maintainers.'),

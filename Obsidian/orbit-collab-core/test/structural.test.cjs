@@ -13,7 +13,7 @@ test("mention spans resolve aliases, retain UTF-16 offsets, and fail closed on a
   const text = "😀 @alice / @{Alice Smith} / @艾丽 / @reviewer / @Shared / @missing / @BOB";
   const spans = md.mentionSpans(text, members);
   assert.deepEqual(spans.map(span => span.login), ["alice", "alice", "alice", "alice", "missing", "bob"]);
-  assert.deepEqual(spans.map(span => text.slice(span.from, span.to)), ["@alice", "@{Alice Smith}", "@艾丽", "@reviewer", "@missing", "@BOB"]); // Unknown logins remain source references, never roster members.
+  assert.deepEqual(spans.map(span => text.slice(span.from, span.to)), ["@alice", "@{Alice Smith}", "@艾丽", "@reviewer", "@missing", "@BOB"]);
   assert.deepEqual(md.mentionSpans("@alice", [{ id: "alice" }, { id: "bob", label: "alice" }]), []);
   assert.deepEqual(md.mentionSpans("@Unknown-User").map(span => span.login), ["unknown-user"]);
 });
@@ -35,7 +35,6 @@ test("heading assignment spans its section, with inherited granular paragraphs a
   assert.equal(heading.values.title, "Release $x^2$");
   assert.ok(heading.source.text.includes("const example = '@nobody';"));
   assert.ok(!heading.source.text.includes("# Outside"));
-  // Inherited-only blocks (Parent item, Sibling, Details) stay inside the section text instead of duplicate rows.
   const child = items.find(item => item.values.title === "Child");
   assert.deepEqual(items.map(item => item.values.title), ["Release $x^2$", "Child"]);
   assert.equal(child.parentId, heading.id); assert.equal(child.values.parentId, heading.id);
@@ -50,18 +49,16 @@ test("document assignments produce a rich root and are inherited without inventi
   const items = scan(raw), root = items[0];
   assert.equal(root.source.structure, "document"); assert.equal(root.values.owner, null);
   assert.ok(root.source.text.includes("Second paragraph."));
-  assert.equal(items.length, 1); // Inherited-only headings and paragraphs are covered by the root.
+  assert.equal(items.length, 1);
   for (const item of items) { assert.deepEqual(item.assignees, ["alice"]); assert.equal(item.values.priority, "high"); assert.equal(item.values.permission, "participants"); }
 });
 
 test("blockquotes and nested ordered lists retain quote syntax and inherited people", () => {
   const items = scan("# Work @alice\n\n> Review @bob\n>\n> 1. First\n>    1. Nested\n>\n> $$\n> x+y\n> $$\n\n# End");
   const quote = items.find(item => item.source.structure === "blockquote");
-  // The quote sits inside a listed section, so the section carries its text and people instead of a second row.
   assert.deepEqual(items.map(item => item.source.structure), ["heading"]); assert.equal(quote, undefined);
   assert.ok(items[0].source.text.includes("> x+y")); assert.deepEqual(items[0].assignees, ["alice", "bob"]);
   assert.ok(items[0].source.text.includes(">    1. Nested"));
-  // Without a listed section, the quote's first line still assigns the whole quote.
   const alone = scan("> Review @bob\n>\n> 1. First\n>    1. Nested");
   assert.deepEqual(alone.map(item => item.source.structure), ["blockquote"]); assert.ok(alone[0].source.text.includes(">    1. Nested"));
 });

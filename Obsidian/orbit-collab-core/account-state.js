@@ -44,7 +44,6 @@ class AccountState extends ReplicatedState {
     return this.nameOf(path);
   }
 
-  // Legacy Collab callers read `{ value, at, device }` entries instead of raw values.
   entries(prefix = "") {
     this.trimMerged();
     const time = this.clock();
@@ -103,17 +102,17 @@ function deviceIdOf(app) {
   try {
     const id = app?.plugins?.plugins?.["orbit-identity"]?.api?.deviceId?.();
     if (DEVICE.test(id || "")) return id;
-  } catch { /* Identity not ready. */ }
+  } catch {}
   try {
     const stored = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage("orbit-identity-device") : null;
     if (DEVICE.test(stored || "")) return stored;
-  } catch { /* Local storage unavailable. */ }
+  } catch {}
   const cached = app && typeof app === "object" ? generatedDeviceIds.get(app) : fallbackDeviceId;
   if (DEVICE.test(cached || "")) return cached;
   const generated = String(newId()).toLowerCase();
   try {
     if (typeof app?.saveLocalStorage === "function") app.saveLocalStorage("orbit-identity-device", generated);
-  } catch { /* Keep the generated device ID in memory for this session. */ }
+  } catch {}
   if (app && typeof app === "object") generatedDeviceIds.set(app, generated);
   else fallbackDeviceId = generated;
   return generated;

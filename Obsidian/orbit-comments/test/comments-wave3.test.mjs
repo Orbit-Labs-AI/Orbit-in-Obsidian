@@ -32,7 +32,7 @@ function extractLiteralTranslationKeys(source) {
         ? JSON.parse(literal)
         : Function(`return (${literal});`)();
       if (typeof value === "string" && value.length > 0) keys.add(value);
-    } catch { /* Ignore non-literal or malformed capture. */ }
+    } catch {}
   }
   return keys;
 }
@@ -133,7 +133,6 @@ test("V2-ARCH-06: editor-extension excludes embedded OrbitLiveEditor views via g
     const embeddedPlugin = new ext.Type(embeddedView);
     const hostPlugin = new ext.Type(hostView);
 
-    // Without any `.orbit-live-editor` DOM class, facet exclusion alone suppresses all tracking.
     assert.equal(embeddedPlugin.embedded, true);
     assert.equal(embeddedPlugin.context(), null);
     assert.equal(hostPlugin.embedded, false);
@@ -150,7 +149,6 @@ test("V2-ARCH-06: editor-extension excludes embedded OrbitLiveEditor views via g
     delete globalThis[FACET_KEY];
   }
 
-  // Fallback check when `@codemirror/state` has no `Facet.define` (`getLiveEditorFacet()` returns null).
   delete globalThis[FACET_KEY];
   try {
     const f = documentFixture();
@@ -264,7 +262,6 @@ test("PERF-15: changesOf pools GitHistory, caps concurrency at <=2, caches per (
   const paths = ["a.md", "b.md", "fail.md", "c.md", "d.md"];
   for (const p of paths) assert.equal(plugin.changesOf(p), null);
 
-  // Allow microtasks to schedule the initial batch up to the concurrency cap.
   await tick();
   await tick();
   await tick();
@@ -272,7 +269,6 @@ test("PERF-15: changesOf pools GitHistory, caps concurrency at <=2, caches per (
   assert.equal(activeCalls, 2);
   assert.equal(pendingResolvers.length, 2);
 
-  // Drain all queued tasks batch by batch, verifying maxConcurrent <= 2 throughout.
   while (pendingResolvers.length > 0 || (plugin.changesQueue && plugin.changesQueue.length > 0) || activeCalls > 0) {
     while (pendingResolvers.length > 0) pendingResolvers.shift()();
     await tick();
@@ -286,7 +282,6 @@ test("PERF-15: changesOf pools GitHistory, caps concurrency at <=2, caches per (
   assert.equal(plugin.changesOf("a.md").others.length, 1);
   assert.deepEqual(plugin.changesOf("fail.md").all, []);
 
-  // Re-reading "a.md" after clearing per-note changeCache (same HEAD within TTL) hits (path, head) cache.
   plugin.changeCache.delete("a.md");
   plugin.changesOf("a.md");
   await tick();
@@ -295,7 +290,6 @@ test("PERF-15: changesOf pools GitHistory, caps concurrency at <=2, caches per (
   assert.equal(listCalls.length, 5);
   assert.equal(plugin.changesOf("a.md").others.length, 1);
 
-  // Failed "fail.md" was NOT cached in changeHeadCache: retrying triggers listChanges again.
   shouldFail.delete("fail.md");
   plugin.changeCache.delete("fail.md");
   plugin.changesOf("fail.md");
@@ -307,7 +301,6 @@ test("PERF-15: changesOf pools GitHistory, caps concurrency at <=2, caches per (
   await tick();
   assert.equal(plugin.changesOf("fail.md").others.length, 1);
 
-  // Advancing HEAD misses previous (path, head) cache and refreshes from Git.
   currentHead = "c".repeat(40);
   plugin.changesMoved();
   assert.equal(gitInstances[0].invalidations, 1);
@@ -320,7 +313,6 @@ test("PERF-15: changesOf pools GitHistory, caps concurrency at <=2, caches per (
   while (pendingResolvers.length > 0) pendingResolvers.shift()();
   await tick();
 
-  // TTL expiry forces fresh read even when HEAD stays the same.
   const realNow = Date.now;
   let fakeNow = realNow();
   Date.now = () => fakeNow;
@@ -338,7 +330,6 @@ test("PERF-15: changesOf pools GitHistory, caps concurrency at <=2, caches per (
     Date.now = realNow;
   }
 
-  // Cleanup on onunload disposes pooled GitHistory and clears caches/queues.
   plugin.onunload();
   assert.equal(gitInstances[0].disposed, true);
   assert.equal(plugin.changeCache.size, 0);
@@ -371,7 +362,6 @@ test("PERF-03: orbit-comments uses runtime/i18n only, normalizes locales and cov
   };
   const Plugin = loadWithRuntime(path.join(srcDir, "plugin.js"));
 
-  // Verify regional language normalization ("en-US" -> "en", "zh-TW" -> "zh-CN") via plugin onload config.
   const f = documentFixture();
   const workspace = workspaceFixture(f);
   workspace.onLayoutReady = () => {};
@@ -400,14 +390,12 @@ test("PERF-03: orbit-comments uses runtime/i18n only, normalizes locales and cov
 
   instance.onunload();
 
-  // Bundle with real bundler and verify dependency boundaries + complete key coverage.
   const bundled = await bundleCommonJs({
     entryFile: path.join(srcDir, "plugin.js"),
     sourceRoot: obsidianRoot,
     validateSyntax: true,
   });
 
-  // Excluded monolith locales must NEVER be imported anywhere in orbit-comments/src/.
   for (const file of srcFiles) {
     const text = fs.readFileSync(path.join(srcDir, file), "utf8");
     for (const forbidden of [
@@ -422,8 +410,6 @@ test("PERF-03: orbit-comments uses runtime/i18n only, normalizes locales and cov
     }
   }
   assert.ok(bundled.modules.includes("orbit-core/runtime/i18n.js"));
-  // Before wt/w3-core merges, only orbit-collab-core/{comment-panel,comment-selection,discussion}.js pull legacy ./i18n;
-  // post-merge, zero modules pull it.
   const preMergeLegacyImporters = new Set([
     "orbit-collab-core/comment-panel.js",
     "orbit-collab-core/comment-selection.js",
@@ -438,7 +424,6 @@ test("PERF-03: orbit-comments uses runtime/i18n only, normalizes locales and cov
     }
   }
 
-  // Explicitly ensure runtimeI18n only holds COMMENT_CATALOGS (never legacyCatalogs) and still translates every key.
   runtimeI18n.resetCatalogs([]);
   const freshPluginModule = loadWithRuntime(path.join(srcDir, "plugin.js"));
   assert.equal(typeof freshPluginModule, "function");
@@ -449,7 +434,6 @@ test("PERF-03: orbit-comments uses runtime/i18n only, normalizes locales and cov
     const modSource = fs.readFileSync(path.join(obsidianRoot, modKey), "utf8");
     for (const key of extractLiteralTranslationKeys(modSource)) allKeys.add(key);
   }
-  // Include dynamic table and wrapper keys referenced in orbit-comments/src/*.js (`CHANGED`, `POST_ERRORS`, `PASSAGE_STATES`, `SETTINGS`, `iconButton`/`relabel`).
   const extraDynamicKeys = [
     "Source or identity changed. Capture the passage again.",
     "Team settings · managed by {maintainers}",

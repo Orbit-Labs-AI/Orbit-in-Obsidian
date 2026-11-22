@@ -1,46 +1,4 @@
 "use strict";
-// The Orbit UI kit's widgets and figures (round Feature 13, 0.1.0-dev.7): a home-screen grid of tiles, the tile, and the
-// figures that fill tiles (stat, delta chip, bar list, segmented bar, meter, legend, chart tooltip, data table). The SVG
-// charts in ui-charts.js share the tooltip and the number formats. What the look takes from where:
-//   Apple WidgetKit and the iOS home screen: size families on a grid of equal cells (small 1×1, medium 2×1 and 2×2, large
-//     4×2), one idea per tile, content first and chrome on demand, an edit mode that rearranges and resizes tiles, the
-//     remove badge on a tile's corner;
-//   Material 3 tonal surfaces: a tile is a soft tint of the text colour, with no border and no shadow at rest;
-//   Tremor: the KPI card, BadgeDelta (delta), BarList (barList), CategoryBar (segmentBar), ProgressBar (meter);
-//   Ant Design's Statistic: the value is the hero, its unit smaller and muted beside it;
-//   shadcn/ui charts: one tooltip that lists every series with line keys, the value strong and the name muted;
-//   Linear Insights and Vercel Geist: dense type, hairlines rather than boxes, controls quiet until hovered.
-// Like ui-kit.js, a helper returns DOM, adds nothing to the document or the window while nothing is open, and keeps no
-// timer while idle. The grid has one ResizeObserver, which lets go when the grid leaves the document (fit() takes it up
-// again); a drag listens on the tile it captured, and for Escape on the document, only until the release; a chart
-// tooltip listens to the document only while it shows. Both suites share this file verbatim, so it speaks only of
-// tiles, series, items and nodes.
-//
-//   formatNumber(value, { compact = true, digits = 1, sign = false }) → "1,284", "1.2 万", "12K"; compact "always" (axes)
-//     shortens below 10,000 too, false never shortens. Negative numbers take a true minus sign.
-//   formatPercent(ratio, { digits = 0, sign = false }) → "46%", "<1%", ">99%", "+12%"
-//   widgetGrid(parent, { label?, editing?, onReorder?(ids), even = true }) → { el, add(widget), remove(id), order(),
-//     setEditing(on), fit(), move(id, index), destroy() }: equal cells (columns = clamp(floor((width + gap) / (164 +
-//     gap)), 2, 12), from five up rounded down to an even count unless even is false; rows of --orbit-ui-widget-row)
-//     filled densely in DOM order. In edit mode a tile drags anywhere but its controls (or by its handle), the others
-//     glide out of its way, Escape puts everything back, and Alt+←/→ moves the focused tile one place; onReorder gets the
-//     ids after a drag that changed the order and after each keyboard move.
-//   widget(grid | parent, { id, title, icon?, size = "2x2", sizes?, caption?, tone?, onResize?(size), onRemove?(), menu?(panel,
-//     close), actions? }) → { el, head, body, foot, id, size, setSize, setTitle, setCaption, setBusy, setEmpty }. size is
-//     "<columns>x<rows>". The head shows the icon, the title and the caption; hover or focus shows the actions and ⋯;
-//     edit mode shows the handle, the sizes as grid glyphs and the remove badge (onRemove returning false keeps the tile).
-//   stat(parent, { label?, value, unit?, delta?, caption?, size? }) → { el, set(changes) }: size "s" (16px, a figure in a
-//     row of facts), "m" (28px), "l" (40px), "hero" (56px) or, by default, 28px in a one-cell tile and 40px in a larger one.
-//   delta(parent, { value, format = "percent" | "number", good = "up" | "down" | "none", against? }) → chip
-//   barList(parent, { items: [{ id, label, value, hint?, icon?, color?, onClick? }], max?, format?, limit? }) → { el, set }
-//   segmentBar(parent, { parts: [{ id, label, value, color }], tall?, format?, print?, label?, focusable = true }) → { el,
-//     set, destroy }: focusable false keeps the parts out of the tab order (a bar inside a row that is itself the control)
-//   meter(parent, { value, max = 100, color?, label? }) → { el, set(value) }
-//   legend(parent, { items: [{ id, label, color, shape?, value?, icon?, on? }], onToggle?(id, on) }) → { el, set(items) }
-//   chartTip(host) → { show(clientX, clientY, build?(panel)), hide(), el }; tipTitle(panel, text); tipRow(panel, { color?,
-//     shape?, label, value })
-//   dataTable(parent, { columns: [{ id, label, align?, format?, width? }], rows, sticky?, onRow?, sort?, onSort?,
-//     decorate?(rowElement, row) }) → { el, set }: decorate marks a drawn row (a data- hook, is-selected)
 const { setIcon } = require("obsidian");
 const { t, language } = require("../runtime/i18n");
 const { frameBatched } = require("../runtime/schedule");
@@ -48,8 +6,6 @@ const { el, iconButton, popover, rows: kitRows, row: kitRow, cell: kitCell, spin
 const { uiState } = require("./state");
 const { ensureKitStyles } = require("./kit-styles");
 
-// A node's document and window: Obsidian's node.doc and node.win follow popout windows; elsewhere the document that
-// holds the node, else the global one.
 const docOf = node => node?.doc || (node?.getRootNode?.()?.nodeType === 9 ? node.getRootNode() : null) || globalThis.activeDocument || globalThis.document;
 const winOf = node => node?.win || docOf(node).defaultView || globalThis;
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
@@ -57,7 +13,7 @@ const isNumber = value => value !== null && value !== undefined && value !== "" 
 const MINUS = "−";
 function iconInto(box, icon) {
   box.setAttribute("aria-hidden", "true");
-  if (typeof icon === "string") { try { setIcon?.(box, icon); } catch { /* Icons are decoration. */ } }
+  if (typeof icon === "string") { try { setIcon?.(box, icon); } catch {} }
   else if (icon?.nodeType === 1) box.appendChild(icon);
   return box;
 }
@@ -65,7 +21,6 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 function drawSvg(parent, width, height, shapes, className) {
   const doc = docOf(parent), svg = doc.createElementNS(SVG_NS, "svg");
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`); svg.setAttribute("width", String(width)); svg.setAttribute("height", String(height)); svg.setAttribute("aria-hidden", "true");
-  // Inline sizes: a control's rule for its icons (14px or 16px squares) must not stretch a drawn mark.
   svg.style.width = `${width}px`; svg.style.height = `${height}px`;
   if (className) svg.setAttribute("class", className);
   for (const [tag, attributes] of shapes) {
@@ -77,7 +32,6 @@ function drawSvg(parent, width, height, shapes, className) {
   return svg;
 }
 
-// Number formats, made once per language and options.
 const formats = new Map();
 function numberFormat(lang, options) {
   const key = `${lang}:${JSON.stringify(options)}`;
@@ -93,11 +47,9 @@ function formatNumber(value, { compact = true, digits = 1, sign = false } = {}) 
   const number = Number(value), lang = language(), size = Math.abs(number);
   const short = compact === "always" || (compact && size >= 10000);
   let text = numberFormat(lang, short ? { notation: "compact", maximumFractionDigits: digits } : { maximumFractionDigits: Number.isInteger(number) ? 0 : digits }).format(size);
-  // 1.2万 → 1.2 万: Chinese puts a space between a number and its unit, as the rest of the interface does.
   if (short && lang !== "en") text = text.replace(/(\d)(?=[^\d\s.,])/u, "$1 ");
   return signed(text, number, sign);
 }
-// A share that rounds to 0% or 100% while it is neither reads "<1%" or ">99%".
 function formatPercent(ratio, { digits = 0, sign = false } = {}) {
   if (!isNumber(ratio)) return "–";
   const number = Number(ratio), format = numberFormat(language(), { style: "percent", maximumFractionDigits: digits }), step = 10 ** -(digits + 2);
@@ -106,11 +58,6 @@ function formatPercent(ratio, { digits = 0, sign = false } = {}) {
   return signed(format.format(Math.abs(number)), number, sign);
 }
 
-// --- Chart tooltip ------------------------------------------------------------------------------------------------
-// One floating panel per host, fixed to the window beside the pointer (14px right and below, flipped to the other side
-// at the window's edge) and kept inside it. It joins the document only while it shows; meanwhile a capturing pointer
-// listener hides it once the pointer leaves the host or the host leaves the document, and a scroll hides it.
-// show(x, y) without build only moves it. Rows are built with textContent: labels are data.
 function chartTip(host) {
   ensureKitStyles(host, "charts");
   const doc = docOf(host), win = winOf(host);
@@ -144,8 +91,6 @@ function chartTip(host) {
   return { show, hide, el: panel };
 }
 function tipTitle(panel, text) { return el(panel, "div", "orbit-ui-chart-tip-title", text ?? ""); }
-// A row: a key in the series colour (a short line by default; "square", "dot" or "dash"), the name muted, the value
-// strong and tabular. A number value is formatted.
 function tipRow(panel, { color, shape = "line", label = "", value = "" } = {}) {
   const line = el(panel, "div", "orbit-ui-chart-tip-row");
   const key = el(line, "span", "orbit-ui-chart-tip-key");
@@ -156,10 +101,6 @@ function tipRow(panel, { color, shape = "line", label = "", value = "" } = {}) {
   return line;
 }
 
-// --- Figures ------------------------------------------------------------------------------------------------------
-// A change chip: a small triangle and the signed change, green when it goes the good way, red when not, grey when it
-// is zero, unknown or neither way is good. A rise of ten times or more reads as a multiple ("×36" rather than
-// "+3,500%"). The accessible name (Obsidian's tooltip) adds the period it compares with.
 function delta(parent, { value, format = "percent", good = "up", against } = {}) {
   ensureKitStyles(parent, "charts");
   const chip = el(parent, "span", "orbit-ui-delta");
@@ -178,9 +119,6 @@ function delta(parent, { value, format = "percent", good = "up", against } = {})
   return chip;
 }
 
-// A figure: the label (often left to the tile's head), the value as the hero in proportional figures with its unit
-// smaller and muted beside it, the change chip beside or under it, and a caption in faint ink. A number value is
-// shortened from 10,000; in Chinese the 万 or 亿 of a shortened number joins the unit. set() changes the given fields.
 const STAT_SIZES = new Set(["s", "m", "l", "hero"]);
 function stat(parent, { label, value, unit, delta: change, caption, size } = {}) {
   ensureKitStyles(parent, "charts");
@@ -212,10 +150,6 @@ function stat(parent, { label, value, unit, delta: change, caption, size } = {})
   return { el: root, set };
 }
 
-// Ranked bars on one baseline (Tremor's BarList): each row a tinted bar under its name, the value at the row's end in
-// tabular figures, a hint before it when the tile is wide enough. Bars are as long as value / max (the largest value by
-// default); the caller orders the items. Past `limit` rows a quiet button shows the rest. Values take one style per
-// list: all shortened once the largest reaches 10,000.
 function barList(parent, { items = [], max, format, limit } = {}) {
   ensureKitStyles(parent, "charts");
   const root = el(parent, "div", "orbit-ui-barlist");
@@ -252,8 +186,6 @@ function barList(parent, { items = [], max, format, limit } = {}) {
   return { el: root, set };
 }
 
-// A resolved CSS colour as [r, g, b, a] (0–255), read back from a one-pixel canvas so every colour syntax works.
-// Cache key includes the document body theme classes/inline style so dark/light theme flips auto-invalidate (`PERF-15`).
 const pixels = new Map();
 let pixelContext = null;
 function themeSignature(doc) {
@@ -272,8 +204,6 @@ function rgbaOf(doc, color, themeKey = themeSignature(doc)) {
   pixels.set(cacheKey, rgba);
   return rgba;
 }
-// The colour a node shows: its background laid over its ancestors' down to the first opaque one (a tint of a tile, a
-// translucent part of a bar), so text on it can pick white or near-black.
 function shownColor(node, knownBg) {
   const doc = docOf(node), win = winOf(node), themeKey = themeSignature(doc), layers = [];
   if (knownBg) {
@@ -294,12 +224,6 @@ function shownColor(node, knownBg) {
 }
 const luminance = ([r, g, b]) => [r, g, b].map(v => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
 
-// One whole split into parts (Tremor's CategoryBar, the dataviz segmented bar): thin (8px, rounded ends, no text) or
-// tall (28px blocks with 4px corners and each part's share printed inside where it fits, in white or near-black by the
-// fill), parts in the given order with 2px gaps; a part at zero draws nothing. One tab stop: the arrows walk the parts,
-// and hover or focus shows a part's name, amount and share. A tall bar measures its labels when its width changes
-// (one ResizeObserver, released when the bar leaves the document or on destroy()). `print` "value" prints amounts. With
-// focusable false the parts take no tab stop (hover still shows them): for a bar inside a row that is itself the control.
 function segmentBar(parent, { parts = [], tall = false, format = value => formatNumber(value), print = "share", label, focusable = true } = {}) {
   ensureKitStyles(parent, "charts");
   const root = el(parent, "div", `orbit-ui-segbar${tall ? " mod-tall" : ""}`);
@@ -319,7 +243,6 @@ function segmentBar(parent, { parts = [], tall = false, format = value => format
   }
   function layout() {
     if (!tall || !root.isConnected) return;
-    // Phase 1: unhide labels before measuring (`PERF-15`).
     const measured = [];
     for (const block of blocks()) {
       const text = block.firstElementChild;
@@ -327,13 +250,11 @@ function segmentBar(parent, { parts = [], tall = false, format = value => format
       text.hidden = false;
       measured.push({ block, text });
     }
-    // Phase 2: read widths and colours in one pass.
     width = root.clientWidth;
     for (const item of measured) {
       item.overflow = item.text.scrollWidth + 12 > item.block.clientWidth;
       item.light = luminance(shownColor(item.block)) > 0.42;
     }
-    // Phase 3: apply classes and hidden flags without intervening layout reads.
     for (const item of measured) {
       item.text.hidden = item.overflow;
       item.block.classList.toggle("is-light", item.light);
@@ -383,8 +304,6 @@ function segmentBar(parent, { parts = [], tall = false, format = value => format
   return { el: root, set, destroy };
 }
 
-// A single ratio against its limit: the fill in `color` (the accent by default) on a track that is a lighter step of the
-// same colour, so the state reads across the whole bar.
 function meter(parent, { value = 0, max = 100, color, label } = {}) {
   ensureKitStyles(parent, "charts");
   const root = el(parent, "div", "orbit-ui-meter");
@@ -401,8 +320,6 @@ function meter(parent, { value = 0, max = 100, color, label } = {}) {
   return { el: root, set };
 }
 
-// Keys that name the series of a chart: a line key for lines, a square for bars and areas, a dot for nodes, then the
-// name in muted ink and an optional value. With onToggle each key is a toggle (aria-pressed) that hides its series.
 function legend(parent, { items = [], onToggle } = {}) {
   ensureKitStyles(parent, "charts");
   const root = el(parent, "div", "orbit-ui-legend");
@@ -434,11 +351,6 @@ function legend(parent, { items = [], onToggle } = {}) {
   return { el: root, set };
 }
 
-// --- Data table -----------------------------------------------------------------------------------------------------
-// The kit's rows and sticky head (28px rows) with table roles. A column formats its cells (format(value, row) returns
-// text or a node); numbers align at the end in tabular figures, zeros in faint ink. Every header sorts: a header cell is
-// the columnheader (with aria-sort) around a sort button; the table sorts its rows itself (numbers by value, text by the
-// language's order, empty cells last) and tells onSort(id, dir).
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort, onSort, decorate } = {}) {
@@ -454,12 +366,10 @@ function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort
   let data = [];
   let order = sort?.id !== undefined ? { id: sort.id, dir: /^asc/.test(sort.dir) ? "asc" : "desc" } : null;
   const numeric = column => (column.align ? column.align === "end" : data.some(row => typeof row[column.id] === "number"));
-  // Each header cell is the column header (it carries aria-sort) and holds a real button that sorts.
   const headers = new Map();
   for (const column of columns) {
     const cell = el(head, "div", "orbit-ui-th-cell");
     cell.setAttribute("role", "columnheader");
-    // The label in a span of its own, which ends in an ellipsis when the column is narrower than it.
     const th = el(cell, "button", "orbit-ui-th");
     el(th, "span", "orbit-ui-th-label", column.label ?? "");
     th.type = "button"; th.dataset.column = String(column.id);
@@ -597,9 +507,7 @@ function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort
   return { el: list, set };
 }
 
-// --- Widget grid and tiles ------------------------------------------------------------------------------------------
 const sizeOf = size => { const match = /^(\d{1,2})x(\d{1,2})$/.exec(String(size ?? "")); return match ? [Math.max(1, Number(match[1])), Math.max(1, Number(match[2]))] : null; };
-// The grid a tile is in, by the tile's element: its internals for the tile's drag, keyboard moves, sizes and removal.
 const homes = new WeakMap();
 const FLIP = "orbit-ui-flip";
 
@@ -610,7 +518,6 @@ function widgetGrid(parent, { label, editing = false, onReorder, even = true } =
   if (label) root.setAttribute("aria-label", label);
   const win = winOf(root);
   const tiles = new Map(), byElement = new Map();
-  // Announces keyboard moves; out of the flow, like every .orbit-ui-sr.
   const status = el(root, "div", "orbit-ui-sr");
   status.setAttribute("role", "status");
   let columns = 0, width = -1, observer = null, editingOn = false, drag = null;
@@ -633,12 +540,8 @@ function widgetGrid(parent, { label, editing = false, onReorder, even = true } =
     width = box;
     const style = win.getComputedStyle(root), gap = parseFloat(style.columnGap) || 12, cell = parseFloat(style.getPropertyValue("--orbit-ui-widget-min")) || 164;
     columns = clamp(Math.floor((box + gap) / (cell + gap)), 2, 12);
-    // From five up an odd count drops to the even one below it, so tiles two and four cells wide pack without holes
-    // (seven cells of 164px leave a column of gaps beside every 4 + 2 row); even: false keeps the count as it is.
     if (even && columns > 4 && columns % 2) columns--;
     root.style.setProperty("--orbit-ui-widget-cols", String(columns));
-    // Tiles are a tint over whatever lies under the grid; the opaque things in them (a lifted tile, a table's sticky
-    // head, the rings around dots) mix the same tint into the surface: Obsidian's sidebars are the secondary one.
     if (!style.getPropertyValue("--orbit-ui-widget-page").trim() || root.style.getPropertyValue("--orbit-ui-widget-page")) {
       root.style.setProperty("--orbit-ui-widget-page", root.closest(".mod-left-split, .mod-right-split, .workspace-drawer") ? "var(--background-secondary)" : "var(--background-primary)");
     }
@@ -654,8 +557,6 @@ function widgetGrid(parent, { label, editing = false, onReorder, even = true } =
   }
   function stop() { endDrag(false); observer?.disconnect(); observer = null; width = -1; }
 
-  // The others glide from where they were to where they are now (FLIP), in --orbit-ui-slow; a glide still running starts
-  // from where it is. With reduced motion they move at once.
   function flip(change, still) {
     const { reduce, duration, easing } = motion();
     const moving = elements().filter(node => node !== still && node !== drag?.tile.el);
@@ -670,8 +571,6 @@ function widgetGrid(parent, { label, editing = false, onReorder, even = true } =
       node.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration, easing, id: FLIP });
     }
   }
-  // Puts `node` at `index` among the tiles by moving the tiles between, never `node` itself: a moved element would lose
-  // the pointer it captured and the focus inside it.
   function reorder(node, index) {
     const items = elements(), from = items.indexOf(node), to = clamp(index, 0, items.length - 1);
     if (from < 0 || from === to) return false;
@@ -717,10 +616,6 @@ function widgetGrid(parent, { label, editing = false, onReorder, even = true } =
     return true;
   }
 
-  // Dragging: the tile captures the pointer and follows it (lifted: --orbit-ui-shadow-pop, 2% larger), a dashed slot
-  // marks where it will land, and the tile under the pointer's middle trades places with it (the DOM order follows,
-  // the others glide). Near the scrolling container's top or bottom edge the container scrolls (one animation frame
-  // at a time, only while there).
   const scrollerOf = node => {
     for (let at = node.parentElement; at; at = at.parentElement) {
       const style = win.getComputedStyle(at);
@@ -734,7 +629,6 @@ function widgetGrid(parent, { label, editing = false, onReorder, even = true } =
     try { tile.el.setPointerCapture(event.pointerId); } catch { return; }
     drag = { tile, pointer: event.pointerId, x0: event.clientX, y0: event.clientY, x: event.clientX, y: event.clientY, lifted: false, start: order(), last: null, frame: 0 };
     for (const [type, listener] of DRAG_EVENTS) tile.el.addEventListener(type, listener);
-    // Escape cancels wherever the focus is, so the drag leaves the focus alone; the listener lives as long as the drag.
     docOf(root).addEventListener("keydown", onKey, true);
   }
   function follow() {
@@ -753,7 +647,6 @@ function widgetGrid(parent, { label, editing = false, onReorder, even = true } =
     drag.scroller = scrollerOf(root);
     for (const animation of node.getAnimations?.() || []) animation.cancel();
     root.classList.add("is-dragging"); node.classList.add("is-lifted");
-    // The slot appears in place; only its later moves glide.
     drag.slot = el(root, "div", "orbit-ui-widget-slot");
     drag.slot.style.transition = "none";
     mark();
@@ -770,7 +663,6 @@ function widgetGrid(parent, { label, editing = false, onReorder, even = true } =
       const insetX = Math.min(wide * 0.2, 40), insetY = Math.min(high * 0.2, 40);
       if (x >= left + insetX && x <= left + wide - insetX && y >= top + insetY && y <= top + high - insetY) target = other;
     }
-    // Below every tile: the end of the grid.
     const items = elements(), index = target ? items.indexOf(target) : y > end ? items.length - 1 : -1;
     if (index < 0) return;
     const key = target || "end";
@@ -805,8 +697,6 @@ function widgetGrid(parent, { label, editing = false, onReorder, even = true } =
   const onUp = event => { if (drag && (event.pointerId === undefined || event.pointerId === drag.pointer)) endDrag(true); };
   const onKey = event => { if (drag && event.key === "Escape") { event.preventDefault(); event.stopPropagation(); endDrag(false); } };
   const DRAG_EVENTS = [["pointermove", onMove], ["pointerup", onUp], ["pointercancel", onUp], ["lostpointercapture", onUp]];
-  // Ends a drag: keep the new order (a drop) or go back to the order it started from (Escape). The tile lands from where
-  // it hangs into its slot.
   function endDrag(keep) {
     if (!drag) return;
     const { tile, lifted, start, pointer, frame, slot } = drag, node = tile.el;
@@ -814,7 +704,7 @@ function widgetGrid(parent, { label, editing = false, onReorder, even = true } =
     win.cancelAnimationFrame(frame);
     for (const [type, listener] of DRAG_EVENTS) node.removeEventListener(type, listener);
     docOf(root).removeEventListener("keydown", onKey, true);
-    try { if (node.hasPointerCapture?.(pointer)) node.releasePointerCapture(pointer); } catch { /* Already released. */ }
+    try { if (node.hasPointerCapture?.(pointer)) node.releasePointerCapture(pointer); } catch {}
     slot?.remove();
     if (!lifted) return;
     if (!keep) flip(() => { for (const id of start) { const other = tiles.get(id); if (other) root.insertBefore(other.el, status); } }, null);
@@ -837,7 +727,6 @@ function widgetGrid(parent, { label, editing = false, onReorder, even = true } =
   return { el: root, add, remove, order, setEditing, fit, move, destroy };
 }
 
-// The size control's glyph: the tile's footprint as a little grid of cells.
 function sizeGlyph(parent, wide, high) {
   const unit = wide > 4 || high > 3 ? 2.5 : 3.5, gap = 1, w = Math.min(wide, 6), h = Math.min(high, 4), shapes = [];
   for (let row = 0; row < h; row++) for (let col = 0; col < w; col++) shapes.push(["rect", { x: col * (unit + gap), y: row * (unit + gap), width: unit, height: unit, rx: 0.8, fill: "currentColor" }]);
@@ -879,7 +768,6 @@ function widget(target, { id, title = "", icon, size = "2x2", sizes, caption, to
     const more = iconButton(tools, { icon: "more-horizontal", label: t("More"), size: "small", onClick: () => popover(more, menu, { placement: "bottom-end" }) });
     more.setAttribute("aria-haspopup", "dialog"); more.dataset.action = "menu";
   }
-  // The sizes: a radio group of footprints (one tab stop, arrows choose).
   const picker = el(head, "div", "orbit-ui-segmented mod-icons orbit-ui-widget-sizes");
   picker.setAttribute("role", "radiogroup"); picker.setAttribute("aria-label", t("Resize"));
   const options = new Map();
@@ -940,7 +828,6 @@ function widget(target, { id, title = "", icon, size = "2x2", sizes, caption, to
     }, require("./loading").BUSY_DELAY_MS);
     return handle;
   }
-  // An empty tile says so in place of its body (which stays, so a chart in it keeps its state for later).
   function setEmpty(text) {
     if (text === null || text === undefined || text === false) { emptyEl?.remove(); emptyEl = null; root.classList.remove("is-empty"); return handle; }
     emptyEl ||= root.insertBefore(docOf(root).createElement("div"), foot);
@@ -951,7 +838,6 @@ function widget(target, { id, title = "", icon, size = "2x2", sizes, caption, to
   }
   const handle = { el: root, head, body, foot, id: key, get size() { return current; }, setSize, setTitle, setCaption, setBusy, setEmpty };
   root.addEventListener("pointerdown", event => homes.get(root)?.startDrag(handle, event));
-  // Alt+←/→ moves the tile in edit mode, from wherever the focus is inside it.
   root.addEventListener("keydown", event => {
     if (!event.altKey || event.ctrlKey || event.metaKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
     const home = homes.get(root);

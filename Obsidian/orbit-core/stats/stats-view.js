@@ -1,27 +1,4 @@
 "use strict";
-// Orbit Notify: the statistics dashboard, the second view of the activity tab. A board
-// of tiles on the UI kit's home-screen grid (ui-widgets.js widgetGrid and widget): the key figures first and largest, one
-// hero (the score), then the charts; each tile makes one point in one of a few sizes, and an edit mode lets the reader
-// rearrange, resize, hide and add tiles back, like widgets on a phone's home screen. The shell reads one result per
-// range through the host's `load` (the suite's buildStats result, as the dashboard's contract shapes it), keeps the
-// reader's choices through `saveState` (range, scope, layout, hidden tiles, each tile's metric and table twin; the host
-// stores them on this device), and redraws tile bodies in place when a choice changes: charts are destroyed before their
-// body is replaced, and once destroy() ran no listener, observer, frame or timer of the board is left. stats-widgets.js
-// draws each kind of tile; the model says what the suite calls things, which tiles exist, the default layout, the scopes
-// and the series. This file and stats-widgets.js are shared verbatim by both suites, so they speak of series, scopes,
-// sources, items and nodes only.
-//
-//   createStatsBoard({ host, model, load, backfill?, state?, saveState?, onScope?, onState?, openFolder?, notify?, logger? })
-//     load({ days, refresh, onProgress }) → Promise<result>; backfill({ onProgress }) → Promise<boolean: new days came>;
-//     onScope(id | null) after the scope changed; onState(board) after anything the host's toolbar shows changed (range,
-//     scope, day, edit mode, a read starting or ending); openFolder(path) → true when it showed the folder; notify(text)
-//     tells the reader something in passing (a table copied or not, a read they asked for that failed).
-//     A first read that fails shows the error with a Refresh action. Once the board shows a result it stays: a quiet
-//     read that fails leaves one diagnostics record, any other read that fails notifies and keeps the board's range.
-//   → board: read({ refresh?, quiet? }), setRange(days), setScope(id | null), setDay(day | null), setEditing(on), reset(),
-//     openGallery(anchor), openScopes(anchor), scopeEntry(), destroy(); range, scope, day, editing, busy, stats
-//   boardState(value) → the reader's choices as stored, field by field (a field that does not check out falls back)
-//   RANGES: the ranges in days (7, 30, 90, 365)
 const { Notice } = require("obsidian");
 const kit = require("../ui/ui-kit");
 const w = require("../ui/ui-widgets");
@@ -40,7 +17,6 @@ const pick = (item, scope) => (scope ? item?.series?.[scope] : item?.total) || E
 const docOf = node => node?.doc || (node?.getRootNode?.()?.nodeType === 9 ? node.getRootNode() : null) || globalThis.activeDocument || globalThis.document;
 const fill = (template, values = {}) => String(template ?? "").replace(/\{(\w+)\}/g, (match, key) => (Object.hasOwn(values, key) ? String(values[key]) : match));
 
-// ---- The stored choices -------------------------------------------------------------------------------------------------
 function boardState(value) {
   const source = value && typeof value === "object" && !Array.isArray(value) ? value : {};
   const seen = new Set(), layout = [];
@@ -62,7 +38,6 @@ function boardState(value) {
     version: Number.isSafeInteger(source.version) && source.version >= 0 ? source.version : 0 };
 }
 
-// ---- Dates --------------------------------------------------------------------------------------------------------------
 const dateFormats = new Map(), dateTextCache = new Map(), DATE_TEXT_MAX = 4096;
 function dateText(key, form = "day", year = false) {
   const raw = String(key || "");
@@ -97,7 +72,6 @@ function dayList(days) {
   return (text.length > 4 ? [...text.slice(0, 4), "…"] : text).join(language() === "en" ? ", " : "、");
 }
 
-// ---- The board ----------------------------------------------------------------------------------------------------------
 function createStatsBoard({ host, model, load, backfill, state, saveState, onScope, onState, openFolder, notify, logger } = {}) {
   const doc = docOf(host), defs = new Map(catalog(model).map(def => [def.id, def])), version = Number.isSafeInteger(model?.version) ? model.version : 0;
   let choices = boardState(state), stats = null, day = null, editing = false, reading = 0, ended = false, filled = false, busy = false, filling = null;
@@ -126,9 +100,9 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     const value = model?.texts?.[name];
     return typeof value === "function" ? value(values || {}) : value ? fill(value, values) : "";
   }
-  function changed() { try { onState?.(api); } catch { /* The host's toolbar follows on the next change. */ } }
-  function tell(message) { try { if (typeof notify === "function") notify(message); else new Notice(message); } catch { /* Nothing to show it in. */ } }
-  function save() { try { saveState?.(snapshot()); } catch { /* The choice holds for this session. */ } }
+  function changed() { try { onState?.(api); } catch {} }
+  function tell(message) { try { if (typeof notify === "function") notify(message); else new Notice(message); } catch {} }
+  function save() { try { saveState?.(snapshot()); } catch {} }
   function snapshot() { return { range: choices.range, scope: choices.scope, layout: choices.layout ? choices.layout.map(item => ({ ...item })) : null, hidden: [...choices.hidden], choices: JSON.parse(JSON.stringify(choices.choices)), version: choices.version }; }
 
   function lists() {
@@ -157,7 +131,6 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
   const entryOf = id => lists().byId.get(id) || null;
   const scopeOf = () => (choices.scope && lists().scopeIds.has(choices.scope) ? choices.scope : null);
 
-  // ---- Reading ----
   async function read({ refresh = false, quiet = false, keepDay = null } = {}) {
     if (ended) return null;
     const generation = ++reading, days = choices.range;
@@ -221,7 +194,6 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
       .catch(() => { filling = null; if (!ended) captions(def => (def.kind || def.id) === "heatmap"); });
   }
 
-  // ---- Layout ----
   function placed() {
     const saved = choices.layout && choices.version === version ? choices.layout : null, hidden = new Set(saved ? choices.hidden : []), out = [], seen = new Set();
     const take = item => { const def = defs.get(item?.id); if (!def || seen.has(def.id)) return; seen.add(def.id); out.push({ id: def.id, size: def.sizes.includes(item.size) ? item.size : def.size }); };
@@ -290,7 +262,6 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     changed();
   }
 
-  // ---- Drawing ----
   function render() {
     status.replaceChildren();
     if (!stats || quiet(stats)) { frame.hidden = true; if (stats) nothing(); return; }
@@ -315,7 +286,7 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
       action: { label: t("Restore default"), icon: "rotate-ccw", size: "small", onClick: () => reset() } });
   }
   function release(entry) {
-    for (const item of entry.items) { try { item.destroy?.(); } catch { /* Already gone. */ } }
+    for (const item of entry.items) { try { item.destroy?.(); } catch {} }
     entry.items.clear();
     entry.live = null;
     entry.updater = null;
@@ -371,7 +342,7 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
   function captions(only) {
     for (const entry of entries.values()) {
       if (only && !only(entry.def)) continue;
-      try { entry.tile.setCaption(entry.def.caption?.(context(entry)) || ""); } catch { /* The caption stays. */ }
+      try { entry.tile.setCaption(entry.def.caption?.(context(entry)) || ""); } catch {}
     }
   }
   function coverage() {
@@ -431,7 +402,6 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     };
   }
 
-  // ---- Choices ----
   function choose(id, patch) {
     const entry = { ...(choices.choices[id] || {}), ...patch };
     for (const key of Object.keys(entry)) if (entry[key] === false || entry[key] === null || entry[key] === undefined) delete entry[key];
@@ -463,7 +433,7 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     choices = { ...choices, scope: next };
     save();
     if (stats && !frame.hidden) { redraw(); }
-    try { onScope?.(next); } catch { /* The host follows on the next change. */ }
+    try { onScope?.(next); } catch {}
     changed();
   }
   function setDay(value) {
@@ -477,7 +447,6 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSco
     changed();
   }
 
-  // ---- Popovers ----
   function menu(entry, panel, close) {
     const ctx = context(entry), def = entry.def, choice = ctx.choice, options = def.choices?.(ctx) || [];
     if (options.length > 1) {

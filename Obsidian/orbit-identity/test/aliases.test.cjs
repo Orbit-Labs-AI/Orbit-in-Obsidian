@@ -204,7 +204,6 @@ test("default language is Simplified Chinese and saving English notifies consume
 test("Identity catalogs cover all literal t calls and preserve interpolation variables", () => {
   const catalogNames = ["common", "identity", "storage", "properties", "reviews", "notify", "changes", "store", "board-panels", "board-posts", "decisions", "discussion", "ui-dialogs"];
   const catalogs = Object.assign({}, ...catalogNames.map(name => require(`../../orbit-core/locales/collab/${name}`)));
-  // Register access.js inline catalog strings too.
   Object.assign(catalogs, {
     "Access rules are still loading. Wait a moment and try again.": "ok",
     "Protected file: {path}{owners}": "ok",
@@ -341,12 +340,10 @@ test("author edits follow the document policy (team by default) and recheck perm
   const extension = new IdentityExtension(f.plugin); extension.queueDecorate = () => {};
   await assert.rejects(extension.setAuthor(file.path, "alice"), /permission/); assert.match(file.raw, /bob/);
   file.raw = "---\norbit_author: bob\norbit_permission: team\n---\n";
-  // The write rereads the text it replaces (one vault.process), so a policy change in between still refuses.
   f.state.beforeProcess = changed => { changed.raw = changed.raw.replace("orbit_permission: team", "orbit_permission: owner"); };
   await assert.rejects(extension.setAuthor(file.path, "alice"), /permission/);
   file.raw = "---\norbit_author: bob\norbit_permission: team\n---\n";
   f.state.beforeProcess = null; await extension.setAuthor(file.path, "alice");
-  // 0.1.0-dev.5: the canonical writer (properties.plan) folds the legacy orbit_author into Author and keeps its owner.
   assert.match(file.raw, /\nAuthor:\n  - bob\n  - alice\norbit_owner: bob\norbit_permission: team\n---\n$/);
   assert.doesNotMatch(file.raw, /orbit_author/);
 });
@@ -375,8 +372,6 @@ test("document.update forwards the reviewed document hash and fails clearly on o
   assert.equal(await f.plugin.request(request), "saved"); assert.deepEqual(received, [request.path, request.patch, request.expectedHash]);
 });
 
-// The canonical front matter writer's golden cases (0.1.0-dev.5). TeamHub's tool tests copy properties-golden.json and run
-// the same cases against its Python writer, which must produce the same bytes and report.
 test("the canonical front matter writer matches the golden cases shared with TeamHub", () => {
   const properties = require("../../orbit-collab-core/properties");
   const { cases } = JSON.parse(fs.readFileSync(path.join(__dirname, "properties-golden.json"), "utf8"));

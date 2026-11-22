@@ -2,8 +2,6 @@
 
 const { parseColor, toHex, flatten, mix } = require('./color');
 
-// Series colours in a fixed, colour-blind-safe order (blue, orange, aqua, yellow, magenta,
-// green, violet, red), stepped separately for light and dark surfaces.
 const SERIES = {
   light: ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#6250d6', '#e34948'],
   dark: ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#008300', '#9085e9', '#e66767'],
@@ -12,7 +10,6 @@ const STATUS = { ok: '#0ca30c', warn: '#fab219', serious: '#ec835a', crit: '#d03
 const SEQUENTIAL = { light: ['#e8f1fd', '#9ec5f4', '#5598e7', '#256abf', '#0d366b'], dark: ['#1d2a3d', '#1c5cab', '#2a78d6', '#6da7ec', '#cde2fb'] };
 const DIVERGING = { light: ['#1c5cab', '#86b6ef', '#f0efec', '#f0a29f', '#b8332f'], dark: ['#6da7ec', '#235089', '#383835', '#8c3634', '#ef8a87'] };
 
-// Reads the theme in the context where notes render.
 function readTheme(doc) {
   const probe = doc.createElement('div');
   probe.className = 'markdown-rendered orbit-diagrams-probe';
@@ -40,7 +37,6 @@ function readTheme(doc) {
   return theme;
 }
 
-// Obsidian's stacks start with a "??" placeholder and repeat the default stack; keep each family once.
 function cleanFont(stack, fallback) {
   const families = (stack || '').match(/"[^"]*"|'[^']*'|[^,]+/g) || [];
   const seen = new Set();

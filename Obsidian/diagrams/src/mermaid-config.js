@@ -13,13 +13,11 @@ function themeVariables(p) {
     mainBkg: p.node, nodeBkg: p.node, nodeBorder: p.nodeBorder, nodeTextColor: p.ink, textColor: p.ink, titleColor: p.ink,
     lineColor: p.line, defaultLinkColor: p.line, arrowheadColor: p.line, border2: p.clusterBorder,
     clusterBkg: p.cluster, clusterBorder: p.clusterBorder, edgeLabelBackground: p.bg, labelBackgroundColor: p.bg,
-    // Sequence
     actorBkg: p.node, actorBorder: p.nodeBorder, actorTextColor: p.ink, actorLineColor: p.axis,
     signalColor: p.ink2, signalTextColor: p.ink, labelBoxBkgColor: p.cluster, labelBoxBorderColor: p.clusterBorder,
     labelTextColor: p.ink2, loopTextColor: p.ink2, sequenceNumberColor: p.bg,
     noteBkgColor: p.tones.warn.fill, noteTextColor: p.ink, noteBorderColor: p.tones.warn.border,
     activationBkgColor: p.tones.accent.fill, activationBorderColor: p.tones.accent.border,
-    // Gantt
     sectionBkgColor: mix(p.bg, p.ink, 0.03), altSectionBkgColor: p.bg, sectionBkgColor2: mix(p.bg, p.ink, 0.03),
     excludeBkgColor: mix(p.bg, p.ink, p.dark ? 0.05 : 0.04), gridColor: p.grid, todayLineColor: p.tones.crit.solid,
     taskBkgColor: p.tones.accent.fill, taskBorderColor: p.tones.accent.border, taskTextColor: p.ink,
@@ -27,7 +25,6 @@ function themeVariables(p) {
     activeTaskBkgColor: mix(p.bg, p.accent, p.dark ? 0.42 : 0.3), activeTaskBorderColor: p.accent,
     doneTaskBkgColor: mix(p.bg, p.ink, p.dark ? 0.14 : 0.08), doneTaskBorderColor: mix(p.bg, p.ink, 0.28),
     critBkgColor: p.tones.crit.fill, critBorderColor: p.tones.crit.border, vertLineColor: p.ink2,
-    // State, class, entity relationship, requirement
     stateBkg: p.node, stateLabelColor: p.ink, labelColor: p.ink, altBackground: p.cluster,
     compositeBackground: p.cluster, compositeBorder: p.clusterBorder, compositeTitleBackground: p.cluster,
     transitionColor: p.line, transitionLabelColor: p.ink2, specialStateColor: p.ink2, innerEndBackground: p.ink2,
@@ -36,24 +33,18 @@ function themeVariables(p) {
     requirementBackground: p.node, requirementBorderColor: p.nodeBorder, requirementBorderSize: '1', requirementTextColor: p.ink,
     relationColor: p.line, relationLabelBackground: p.bg, relationLabelColor: p.ink2,
     personBkg: p.node, personBorder: p.nodeBorder,
-    // Pie
     pieTitleTextSize: '15px', pieTitleTextColor: p.ink, pieSectionTextSize: '13px', pieSectionTextColor: '#ffffff',
     pieLegendTextSize: '13px', pieLegendTextColor: p.ink, pieStrokeColor: p.bg, pieStrokeWidth: '2px',
     pieOuterStrokeWidth: '0px', pieOuterStrokeColor: p.bg, pieOpacity: '1',
-    // Quadrant
     quadrant1Fill: mix(p.bg, p.series[0], p.dark ? 0.2 : 0.1), quadrant2Fill: mix(p.bg, p.series[2], p.dark ? 0.2 : 0.1),
     quadrant3Fill: mix(p.bg, p.ink, p.dark ? 0.06 : 0.035), quadrant4Fill: mix(p.bg, p.series[3], p.dark ? 0.2 : 0.11),
     quadrant1TextFill: p.ink2, quadrant2TextFill: p.ink2, quadrant3TextFill: p.ink2, quadrant4TextFill: p.ink2,
     quadrantPointFill: p.accent, quadrantPointTextFill: p.ink, quadrantXAxisTextFill: p.ink2, quadrantYAxisTextFill: p.ink2,
     quadrantInternalBorderStrokeFill: p.bg, quadrantExternalBorderStrokeFill: p.clusterBorder, quadrantTitleFill: p.ink,
-    // Git
     commitLabelColor: p.ink, commitLabelBackground: mix(p.bg, p.ink, 0.06), commitLabelFontSize: '11px',
     tagLabelColor: p.tones.accent.ink, tagLabelBackground: p.tones.accent.fill, tagLabelBorder: p.tones.accent.border, tagLabelFontSize: '11px',
-    // Architecture
     archEdgeColor: p.line, archEdgeArrowColor: p.line, archEdgeWidth: '1.5', archGroupBorderColor: p.clusterBorder, archGroupBorderWidth: '1px',
-    // Venn
     vennTitleTextColor: p.ink, vennSetTextColor: p.ink,
-    // Journey (its colour arrays in the config would be appended to Mermaid's, so they are set here)
     faceColor: mix(p.bg, STATUS.warn, p.dark ? 0.3 : 0.22),
     scaleLabelColor: p.ink2,
     xyChart: {
@@ -99,8 +90,6 @@ function themeVariables(p) {
   return v;
 }
 
-// Extra rules, scoped by Mermaid to each diagram's id. They are in place while Mermaid measures
-// labels, so sizes stay exact.
 function themeCss(p) {
   const tones = Object.entries(p.tones).map(([name, t]) => `
     .node.${name} > rect, .node.${name} > polygon, .node.${name} > circle, .node.${name} > ellipse, .node.${name} > path,
@@ -168,8 +157,6 @@ function themeCss(p) {
   `;
 }
 
-// C4 draws white text on solid fills: the theme's accent darkened for people and systems,
-// a neutral grey for external ones.
 function c4Config(p) {
   const conf = { useMaxWidth: false, diagramMarginX: 8, diagramMarginY: 8 };
   const night = '#0b1220';
@@ -248,7 +235,6 @@ function mermaidConfig(p) {
   };
 }
 
-// Obsidian's own call (app.js, 1.14), restored when the plugin unloads or the theme is off.
 function obsidianConfig() {
   return {
     startOnLoad: false, securityLevel: 'strict', themeVariables: { fontFamily: 'var(--font-mermaid)' },

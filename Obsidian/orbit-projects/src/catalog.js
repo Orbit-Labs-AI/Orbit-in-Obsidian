@@ -101,7 +101,7 @@ function detectObsidianLanguage(app) {
       const resolved = normalizeLanguageTag(obsidian.getLanguage());
       if (resolved) return resolved;
     }
-  } catch { /* Pure Node test mode without obsidian. */ }
+  } catch {}
   try {
     const configLang = app?.vault?.getConfig?.("language");
     const resolved = normalizeLanguageTag(configLang);

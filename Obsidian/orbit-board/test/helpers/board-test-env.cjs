@@ -275,7 +275,6 @@ class FakeElement extends Events {
     this.replaceChildren();
     this._html = String(html || "");
     if (!this._html.trim()) return;
-    // Minimal HTML tree parser for safe-markdown test cases.
     const stack = [this];
     const tokenRe = /<(\/?)([a-zA-Z][\w:-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>|([^<]+)/g;
     let match;

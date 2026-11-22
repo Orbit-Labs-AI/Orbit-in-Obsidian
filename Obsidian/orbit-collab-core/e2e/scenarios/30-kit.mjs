@@ -1,21 +1,3 @@
-// Orbit UI kit, round Feature 12 (0.1.0-dev.6): a gallery of every component of orbit-collab-core/ui-kit.js, built
-// with its helpers in a tab of the test host and photographed in the light and the dark theme at 1,000 and 600 px
-// (the tab's width), with the hover-expanded state of an expanding button, the open Display popover, a toolbar's More
-// menu, a folded group and a real dialog. Mechanical checks: an expanding label is 0 px wide at rest and wider on hover,
-// the segmented thumb moves to the chosen option, a popover closes on Escape and gives focus back (inside a dialog
-// too, which stays open), a closed popover leaves no document or window listener behind, a narrow toolbar folds
-// controls into More and stays one 36 px row, a folded group's body is 0 px high, and the sizes are 24, 28 and 32 px.
-// The kit sweep's additions (0.1.0-dev.6) have a section and checks of their own: a trailing chevron that turns over
-// while its button is expanded, a link that wraps inside its sentence, value chips, and an avatar filter with +n.
-// A meta-line section checks that a wrapped line never starts with the separator and that one line looks as before.
-// Round Feature 13 (0.1.0-dev.7) adds the widgets and charts of ui-widgets.js and ui-charts.js: a home-screen grid of
-// tiles in each size family with figures and every chart on synthetic numbers, and a second grid in edit mode; the
-// check is that the grid packs its tiles in columns and that every chart draws. The dashboard's additions to the kit
-// have samples there too: legend keys with icons and values, a table whose rows decorate() marks, and small figures
-// (stat size "s") in a row of facts with a change shown as a multiple.
-// The gallery needs the kit modules themselves, apart from any plugin's bundle, so the scenario evaluates the modules
-// and their relative requires in the page (as build.mjs bundles them), with Obsidian's own setIcon (through a view's
-// addAction) and Scope (app.scope's class).
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,8 +6,6 @@ import { waitSynced, sleep } from '../lib.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SOURCE = path.resolve(here, '../../..');
 
-// The kit modules and every module they require by a relative path, keyed like build.mjs keys them, with each module's
-// relative requires resolved to keys. The first entry is the kit; the others (widgets, charts) load after it.
 async function bundle(...entries) {
   const modules = {};
   async function visit(file) {
@@ -44,8 +24,6 @@ async function bundle(...entries) {
   return { entry: keys[0], entries: keys, modules };
 }
 
-// Page: a main-area tab for the gallery with both sidebars folded, and the kit loaded with Obsidian's setIcon (the one
-// addAction draws with) and Scope (the class of app.scope).
 async function install(pack) {
   const app = window.app;
   app.workspace.leftSplit?.collapse?.(); app.workspace.rightSplit?.collapse?.();
@@ -76,7 +54,6 @@ async function install(pack) {
   return { ok: true, helpers: Object.keys(kit).length, widgets: Object.keys(widgets || {}).length, charts: Object.keys(charts || {}).length, icon: Boolean(probe.querySelector('svg')), scope: Boolean(obsidian.Scope) };
 }
 
-// Page: the gallery, built only with the kit's helpers (a little layout CSS of its own frames the sections).
 function gallery() {
   const { kit, view } = window.__orbitKit, doc = document;
   doc.getElementById('orbit-kit-gallery-style')?.remove();
@@ -117,7 +94,6 @@ function gallery() {
   const LAYOUTS = [{ id: 'list', label: '列表', icon: 'list' }, { id: 'table', label: '表格', icon: 'table-2' }, { id: 'board', label: '看板', icon: 'columns-3' }, { id: 'canvas', label: '白板', icon: 'shapes' }];
   const TABS = [{ id: 'tasks', label: '任务', count: 71 }, { id: 'mentions', label: '提及', count: 1 }, { id: 'reviews', label: '审阅', count: 2 }, { id: 'decisions', label: '决策' }, { id: 'posts', label: '讨论' }];
 
-  // Buttons: every variant in three sizes, then states, shortcut hints and groups.
   h('按钮 · Buttons');
   const matrix = kit.el(g, 'div', 'kg-buttons');
   for (const [name, variant] of [['Primary', 'primary'], ['Secondary', ''], ['Soft', 'soft'], ['Quiet', 'quiet'], ['Danger', 'danger'], ['Danger fill', 'primary danger'], ['Link', 'link']]) {
@@ -143,7 +119,6 @@ function gallery() {
   const pager = kit.el(groups, 'div', 'orbit-ui-btn-group');
   kit.button(pager, { label: '上一个', icon: 'chevron-left' }); kit.button(pager, { label: '下一个' });
 
-  // Icon buttons and expanding buttons.
   h('图标按钮 · Icon buttons');
   const iconRow = line(g, 'Icon');
   kit.iconButton(iconRow, { icon: 'refresh-cw', label: '刷新' });
@@ -159,7 +134,6 @@ function gallery() {
   kit.iconButton(expandRow, { icon: 'users', label: '成员', expand: true }).classList.add('is-open');
   kit.el(expandRow, 'span', 'kg-note', '静止 · 悬停 · 有值 · 展开');
 
-  // Segmented controls.
   h('分段控件 · Segmented');
   const segRow = line(g, 'Options');
   ids.layout = kit.segmented(segRow, { label: '布局', value: 'list', options: LAYOUTS });
@@ -171,7 +145,6 @@ function gallery() {
   for (const [index, text] of ['未解决', '全部'].entries()) { const item = kit.el(legacy, 'button', '', text); item.type = 'button'; item.setAttribute('aria-pressed', String(index === 0)); }
   kit.el(tabRow, 'span', 'kg-note', '旧标记 (aria-pressed)');
 
-  // A view: toolbar row 1, row 2 with member avatars and filter chips, then groups of rows.
   h('工具栏、筛选与列表 · Toolbar, filters and rows');
   const pane = kit.el(g, 'div', 'kg-pane');
   const build = (parent, title) => {
@@ -238,12 +211,10 @@ function gallery() {
   kit.cell(entry, 'mod-num', kit.relativeTime(Date.now() - 2 * 3600000));
   kit.cell(entry, 'mod-detail', '添加「好的！」');
 
-  // The same toolbar in a 360px sidebar: controls fold into More and the row stays one line.
   h('窄工具栏 · Narrow toolbar (360 px)');
   const side = kit.el(g, 'div', 'kg-pane mod-side');
   ids.narrow = build(side, '团队动态').bar;
 
-  // Search, standalone filter chips, switches.
   h('搜索、筛选标签与开关 · Search, filter chips, switches');
   const searchRow = line(g, 'Search');
   kit.search(searchRow, { placeholder: '搜索任务…', value: '看板' });
@@ -258,7 +229,6 @@ function gallery() {
   kit.switchControl(switchRow, { value: false, label: '显示已取消' });
   kit.switchControl(switchRow, { value: true, label: '不可用' }).disabled = true;
 
-  // Table with a sticky, sortable head.
   h('表格 · Table');
   const table = kit.rows(g, { cols: '14px minmax(0, 1fr) 80px 72px 56px' });
   table.classList.add('orbit-ui-table');
@@ -277,7 +247,6 @@ function gallery() {
     kit.cell(row, 'mod-num', due);
   }
 
-  // Marks, people, small parts.
   h('状态、优先级与其他 · Marks, people and small parts');
   const statusRow = line(g, 'Status');
   for (const [status, text] of [['backlog', '待规划'], ['todo', '待处理'], ['in-progress', '进行中'], ['in-review', '待验收'], ['done', '已完成'], ['canceled', '已取消']]) { kit.statusIcon(statusRow, status); kit.el(statusRow, 'span', 'kg-note', text); }
@@ -291,8 +260,6 @@ function gallery() {
   kit.el(misc, 'span', 'kg-note', [now - 9000, now - 300000, now - 7200000, now - 86400000 - 3600000, now - 3 * 86400000].map(at => kit.relativeTime(at, now)).join(' · '));
   kit.empty(g, { icon: 'inbox', text: '没有符合筛选的任务。清除筛选，或新建一个任务。', action: { label: '新建任务', icon: 'plus', variant: 'primary', size: 'small' } });
 
-  // The kit sweep's additions: menu triggers with a trailing chevron, disclosures closed and open, a link inside a
-  // sentence, value chips and an avatar filter.
   h('触发器、展开、句中链接、值标签与成员筛选 · Triggers, disclosures, inline links, value chips, avatar filter');
   const added = kit.el(g, 'div', 'kg-additions');
   const triggers = line(added, 'Trigger');
@@ -320,8 +287,6 @@ function gallery() {
   ids.avatars = kit.avatarFilter(line(added, 'Members'), { logins: ['maint', 'bob', 'alice', 'carol', 'dave', 'erin', 'frank', 'grace'], selected: ['bob'], title: '成员',
     label: login => `只看 ${login} 的修改`, renderPerson: (to, login, options) => window.app.plugins.plugins['orbit-identity']?.api?.renderPerson?.(to, login, options) });
 
-  // Meta lines: an avatar, three items and a chip on one line, the same with the rule before 0.1.0-dev.6 (for the gaps),
-  // the same wrapped in 200 px, and a card's meta line with a plain item in 260 px. A separator ends its line.
   h('元信息行 · Meta lines');
   const metas = kit.el(g, 'div', 'kg-meta');
   const metaItems = (meta, plain) => {
@@ -340,7 +305,6 @@ function gallery() {
   kit.el(card, 'div', 'kg-meta-title', '审阅：新手指南第二版');
   metaItems(kit.el(card, 'div', 'orbit-ui-meta'), true);
 
-  // Older markup with the kit's classes and no helper.
   h('旧标记 · Older markup');
   const old = kit.el(g, 'div', 'orbit-ui-toolbar');
   for (const [text, cls] of [['重试', 'orbit-ui-btn'], ['连接 GitHub…', 'orbit-ui-btn mod-primary'], ['取消', 'orbit-ui-btn mod-quiet'], ['删除', 'orbit-ui-btn mod-danger mod-small']]) { const node = kit.el(old, 'button', cls, text); node.type = 'button'; }
@@ -348,8 +312,6 @@ function gallery() {
   kit.el(old, 'span', 'orbit-ui-count', '12');
   kit.el(old, 'span', 'orbit-ui-count mod-accent', '3');
 
-  // Widgets and charts (round Feature 13): a home-screen grid with a tile in each size family, figures and every chart
-  // on synthetic numbers, then a small grid in edit mode (handles, footprints, remove badges).
   const { widgets: wk, charts: ck } = window.__orbitKit;
   if (wk && ck) {
     h('小组件与图表 · Widgets and charts');
@@ -358,7 +320,6 @@ function gallery() {
     const day = back => { const d = new Date(2026, 10, 14 - back, 12); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
     const x = Array.from({ length: 30 }, (_, i) => { const d = new Date(2026, 10, 14 - 29 + i, 12); return `${d.getMonth() + 1}/${d.getDate()}`; });
     const wave = (base, swing, phase = 0) => x.map((_, i) => Math.max(0, Math.round(base + swing * Math.sin((i + phase) / 3) + swing * 0.45 * Math.cos(i * 1.7 + phase))));
-    // Legend keys may carry an icon the caller draws (here a member-like chip) and a value (a period's total).
     const chip = (initial, hue) => { const node = document.createElement('span'); node.className = 'orbit-person kg-chip'; node.textContent = initial; node.style.setProperty('--orbit-person-hue', String(hue)); return node; };
     const lines = ['maint', 'bob', 'alice', 'carol', 'dave'].map((id, i) => ({ id, label: id, color: `var(--orbit-ui-data-${i + 1})`, values: wave(900 - i * 150, 500 - i * 60, i * 2), icon: chip(id[0].toUpperCase(), [212, 28, 140, 280, 352][i]) }));
     let tile = wk.widget(grid, { id: 'words', title: '写作字数', icon: 'pen-line', size: '1x1', sizes: ['1x1', '2x1'], menu: panel => kit.popRow(kit.popSection(panel), { label: '查看明细', icon: 'table-2', onClick() {} }) });
@@ -390,17 +351,14 @@ function gallery() {
     tile = wk.widget(grid, { id: 'hours', title: '活跃时段', icon: 'clock', size: '4x2' });
     ck.punchCard(tile.body, { matrix: Array.from({ length: 7 }, (_, d) => Array.from({ length: 24 }, (_, hour) => (d < 5 && ((hour >= 9 && hour <= 12) || (hour >= 14 && hour <= 18)) ? 10 + ((d * 7 + hour * 3) % 14) : (hour * 5 + d) % 9 < 2 ? 2 : 0))), label: '活跃时段' });
     tile = wk.widget(grid, { id: 'table', title: '每日明细', icon: 'table-2', size: '4x2' });
-    // decorate marks a drawn row: a data- hook on every row, and the focused day selected.
     wk.dataTable(tile.body, { columns: [{ id: 'day', label: '日期' }, { id: 'words', label: '写作' }, { id: 'agent', label: 'Agent' }, { id: 'pages', label: '页面' }], rows: x.map((label, i) => ({ day: label, words: lines[0].values[i] * 3, agent: lines[1].values[i], pages: i % 7 })).reverse(), sort: { id: 'day', dir: 'desc' },
       decorate: (node, row) => { node.dataset.day = row.day; if (row.day === x[26]) { node.classList.add('is-selected'); node.setAttribute('aria-current', 'true'); } } });
-    // Small figures in a row of facts (stat size "s"); a rise of ten times or more reads as a multiple.
     tile = wk.widget(grid, { id: 'facts', title: '本期', icon: 'calendar-days', size: '2x1' });
     const facts = kit.el(tile.body, 'div', 'kg-facts');
     for (const item of [{ label: '活跃天数', value: '26 / 30' }, { label: '最长连续', value: '14 天' }, { label: '最活跃的一天', value: '11月8日', caption: '活跃度 84' }, { label: 'Agent 写入', value: 39300, unit: '字', delta: { value: 35, against: '对比前 30 天' } }]) wk.stat(facts, { ...item, size: 's' });
     tile = wk.widget(grid, { id: 'empty', title: '附件', icon: 'paperclip', size: '1x1' });
     tile.setEmpty('');
     grid.fit();
-    // Edit mode on a grid of its own: handles, footprints and remove badges, the content at rest.
     const editing = ids.editGrid = wk.widgetGrid(kit.el(g, 'div', 'kg-widgets mod-edit'), { label: '编辑布局', editing: true });
     for (const [id, title, size, sizes] of [['a', '写作字数', '1x1', ['1x1', '2x1']], ['b', '决策', '2x1', ['1x1', '2x1']], ['c', '活跃度', '2x2', ['2x2', '4x2']], ['d', '评论', '1x1', ['1x1']]]) {
       const item = wk.widget(editing, { id, title, icon: 'layout-grid', size, sizes, onRemove() { return false; } });
@@ -409,7 +367,6 @@ function gallery() {
     editing.fit();
   }
 
-  // The Display popover that the toolbar's 显示 opens.
   window.__orbitKit.display = anchor => kit.popover(anchor, panel => {
     const layout = kit.popSection(panel);
     kit.segmented(kit.popRow(layout, { label: '布局' }).control, { label: '布局', iconsOnly: true, value: 'list', options: LAYOUTS });
@@ -431,7 +388,6 @@ function gallery() {
   return { sections: g.querySelectorAll('.kg-h').length, height: g.scrollHeight };
 }
 
-// The center of an element the page names (a path in window.__orbitKit.ids, or a selector), in viewport pixels.
 const center = (host, ref, block = 'nearest') => host.eval((ref, block) => {
   const ids = window.__orbitKit.ids, node = ref.startsWith('#') ? ids[ref.slice(1)]?.el || ids[ref.slice(1)] : document.querySelector(ref);
   if (!node) return null;
@@ -440,9 +396,6 @@ const center = (host, ref, block = 'nearest') => host.eval((ref, block) => {
   return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
 }, ref, block);
 const mouse = (host, type, { x, y }) => host.cdp.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
-// Clicks with the pointer as a person does, the button held down for 100 ms (several frames run in between, as they do
-// for a hand), and reports what the click met, for the evidence of a check that needs it: the element on top at that
-// point, the pointer events that reached a listener on the window (capturing, added for this click only) and the focus.
 async function click(host, ref, block) {
   const point = await center(host, ref, block);
   if (!point) return { ok: false };
@@ -455,10 +408,8 @@ async function click(host, ref, block) {
   await mouse(host, 'mouseMoved', point); await mouse(host, 'mousePressed', point); await sleep(100); await mouse(host, 'mouseReleased', point);
   return { ok: true, ...await host.eval(() => { const { name, ...trace } = window.__kitClick; delete window.__kitClick; return { ...trace, focus: name(document.activeElement) }; }) };
 }
-// What lies over the page: open dialogs, menus, popovers and suggestions, and the focused element.
 const overlays = host => host.eval(() => ({ modals: document.querySelectorAll('.modal-container').length, menus: document.querySelectorAll('.menu').length, popovers: document.querySelectorAll('.orbit-ui-popover, .popover').length,
   suggestions: document.querySelectorAll('.suggestion-container').length, active: document.activeElement ? `${document.activeElement.tagName.toLowerCase()}.${String(document.activeElement.className || '').trim().split(/\s+/).slice(0, 2).join('.')}` : null }));
-// Listeners on the document (pointerdown and scroll, capturing) and on the window (resize), as DevTools lists them.
 async function listeners(host) {
   const count = async (expression, types) => {
     const { result } = await host.cdp.send('Runtime.evaluate', { expression, objectGroup: 'kit-listeners' });
@@ -468,10 +419,8 @@ async function listeners(host) {
   try { return { document: await count('document', ['pointerdown', 'scroll']), window: await count('window', ['resize']) }; }
   finally { await host.cdp.send('Runtime.releaseObjectGroup', { objectGroup: 'kit-listeners' }).catch(() => {}); }
 }
-// The pointer rests in the gallery's lower right corner, away from controls and the ribbon's tooltips.
 const park = async host => mouse(host, 'mouseMoved', await host.eval(() => ({ x: window.innerWidth - 24, y: window.innerHeight - 12 })));
 const theme = (host, dark) => host.eval(dark => { document.body.classList.toggle('theme-dark', dark); document.body.classList.toggle('theme-light', !dark); return true; }, dark);
-// The window size that gives the gallery's tab `width` CSS pixels.
 async function size(host, width, height = 900) {
   await host.cdp.send('Emulation.setDeviceMetricsOverride', { width: width + 100, height, deviceScaleFactor: 1, mobile: false });
   await sleep(300);
@@ -480,10 +429,6 @@ async function size(host, width, height = 900) {
   await sleep(400);
   return host.eval(() => window.__orbitKit.view.contentEl.clientWidth);
 }
-// Page: every meta line of the gallery by its visual lines. A separator ("·") ends the line of the item before it:
-// no item draws one before it, no line after the first begins with one, and an inline separator never sits alone on a
-// line of its own item. With the one-line copy drawn by the rule before 0.1.0-dev.6, the place of each item's first glyph
-// (a chip's or an avatar's box) and of the line's last glyph, relative to the line's start.
 function metaLines() {
   const glyph = (text, index) => { const range = document.createRange(); range.setStart(text, index); range.setEnd(text, index + 1); return range.getBoundingClientRect(); };
   const texts = item => [...item.childNodes].filter(node => node.nodeType === 3 && node.textContent.trim());
@@ -520,7 +465,6 @@ function metaLines() {
 }
 const scrollGallery = (host, top) => host.eval(top => { const g = document.querySelector('.orbit-kit-gallery'); g.scrollTop = top; return { top: g.scrollTop, height: g.scrollHeight, view: g.clientHeight }; }, top);
 const settle = host => host.eval(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
-// A region of the window at twice the pixels, for a close look at edges and shadows.
 async function zoom(ctx, host, name, selector) {
   const box = await host.eval(selector => { const node = document.querySelector(selector); if (!node) return null; node.scrollIntoView({ block: 'nearest' }); const r = node.getBoundingClientRect(); return { x: Math.max(0, r.left - 8), y: Math.max(0, r.top - 8), width: Math.min(r.width + 16, window.innerWidth), height: r.height + 16 }; }, selector);
   if (!box) return null;
@@ -545,7 +489,6 @@ export default {
       await park(host);
       await settle(host);
 
-      // Widgets: the grid packs its tiles in columns (an even count from five up) and every chart has drawn.
       await sleep(300);
       const tiles = await host.eval(() => {
         const grid = window.__orbitKit.ids.widgetGrid?.el;
@@ -556,7 +499,6 @@ export default {
       });
       ctx.check('the widget grid packs its tiles in columns and every chart draws', tiles && tiles.columns >= 2 && (tiles.columns <= 4 || tiles.columns % 2 === 0) && tiles.charts >= 7 && tiles.drawn === tiles.charts && tiles.editing, tiles);
 
-      // Sizes: one height per size; the segmented control and the icon button share the 28px line.
       const sizes = await host.eval(() => {
         const { ids } = window.__orbitKit, height = node => Math.round(node.getBoundingClientRect().height * 10) / 10;
         return { buttons: ids.sizes.map(height), icon: height(document.querySelector('.orbit-kit-gallery .orbit-ui-icon-btn:not(.mod-small)')), small: height(document.querySelector('.orbit-kit-gallery .orbit-ui-icon-btn.mod-small')),
@@ -565,7 +507,6 @@ export default {
       ctx.check('buttons are 24, 28 and 32 px; icon buttons 28 and 24 px; a segmented control 28 px; a toolbar 36 px',
         sizes.buttons.join() === '24,28,32' && sizes.icon === 28 && sizes.small === 24 && sizes.segmented === 28 && sizes.toolbar === 36, sizes);
 
-      // An expanding label: 0 px at rest, open while hovered, folded again after the pointer leaves.
       const labelWidth = () => host.eval(() => window.__orbitKit.ids.expand.querySelector('.orbit-ui-btn-label').getBoundingClientRect().width);
       const rest = await labelWidth();
       await mouse(host, 'mouseMoved', await center(host, '#expand'));
@@ -577,7 +518,6 @@ export default {
       const folded = await labelWidth();
       ctx.check('an expanding label is 0 px wide at rest, wider while hovered, and folds back', rest === 0 && open > 20 && folded === 0, { rest, open, folded });
 
-      // The segmented thumb moves under the chosen option.
       const thumb = () => host.eval(() => { const seg = window.__orbitKit.ids.layout.el; return { has: seg.classList.contains('has-thumb'), x: seg.style.getPropertyValue('--orbit-ui-thumb-x'), w: seg.style.getPropertyValue('--orbit-ui-thumb-w'), transform: getComputedStyle(seg, '::before').transform }; });
       const before = await thumb();
       await click(host, '.orbit-kit-gallery .orbit-ui-segmented [data-id="board"]');
@@ -586,8 +526,6 @@ export default {
       const target = await host.eval(() => window.__orbitKit.ids.layout.el.querySelector('[data-id="board"]').offsetLeft);
       ctx.check('the segmented thumb moves to the chosen option', before.has && after.has && before.x !== after.x && after.x === `${target}px` && after.transform.includes(`${target}`), { before, after, target });
 
-      // The Display popover: opens from its anchor with focus inside, closes on Escape and gives focus back, and takes
-      // its listeners with it.
       const idle = await listeners(host);
       await center(host, '.kg-pane:not(.mod-side)', 'start');
       await click(host, '#display');
@@ -609,8 +547,6 @@ export default {
       ctx.check('Escape closes the popover and returns focus to its anchor', closed.gone && closed.focusBack && closed.expanded === 'false', closed);
       ctx.check('an open popover adds its listeners and a closed one leaves none behind', busy.document === idle.document + 2 && busy.window === idle.window + 1 && after2.document === idle.document && after2.window === idle.window, { idle, open: busy, closed: after2 });
 
-      // A narrow toolbar folds into More and stays one row; More, clicked by hand (focus moves into the toolbar while the
-      // button is down), lists what folded.
       const narrow = await host.eval(() => { const bar = window.__orbitKit.ids.narrow, more = bar.el.querySelector('.orbit-ui-toolbar-more');
         return { height: bar.el.getBoundingClientRect().height, width: bar.el.clientWidth, folded: bar.el.querySelectorAll('.is-folded').length, more: Boolean(more && !more.hidden),
           fits: bar.start.scrollWidth + bar.end.scrollWidth <= bar.el.clientWidth, wide: window.__orbitKit.ids.bar.el.querySelectorAll('.is-folded').length }; });
@@ -623,8 +559,6 @@ export default {
       await host.key('Escape', 'Escape', 27);
       await sleep(200);
 
-      // A group folds: its body animates to 0 px and leaves the focus order. The gallery's own group: the Board's list in
-      // another tab of the same window draws kit groups with the same keys.
       const groupClick = await click(host, '.orbit-kit-gallery .orbit-ui-group[data-key="in-progress"] .orbit-ui-group-toggle');
       await sleep(400);
       const group = await host.eval(() => { const body = document.querySelector('.orbit-kit-gallery .orbit-ui-group[data-key="in-progress"] .orbit-ui-group-body');
@@ -636,9 +570,6 @@ export default {
       await click(host, '.orbit-kit-gallery .orbit-ui-group[data-key="in-progress"] .orbit-ui-group-toggle');
       await sleep(300);
 
-      // The kit sweep's additions: the trailing chevron turns over while its button is expanded, the inline link wraps
-      // with its sentence, value chips have no field name and only the parts they need, and the avatar filter's avatars
-      // and +n popover toggle members (the popover stays open while choosing), dim the others, and Clear ends it.
       const additions = await host.eval(async () => {
         const { ids } = window.__orbitKit, wait = ms => new Promise(resolve => setTimeout(resolve, ms));
         ids.inline.scrollIntoView({ block: 'center' });
@@ -670,7 +601,6 @@ export default {
         && additions.popup.rows === 3 && additions.popup.open && additions.popup.row === 'true' && additions.popup.more === 'true' && additions.popup.chosen.length === 3 && cleared.chosen.length === 0 && !cleared.filtered,
         { ...additions.start, picked: additions.picked, popup: additions.popup, cleared });
 
-      // Inside a real dialog (Identity's member picker), Escape closes the kit's popover and leaves the dialog open.
       const dialog = await host.eval(async () => {
         const api = window.app.plugins.plugins['orbit-identity']?.api;
         if (typeof api?.pickMembers !== 'function') return { ok: false };
@@ -682,8 +612,6 @@ export default {
         kit.popover(anchor, panel => { kit.switchControl(kit.popRow(kit.popSection(panel), { label: '包括我自己的' }).control, { value: true, label: '包括我自己的' }); });
         return { ok: true, popover: Boolean(document.querySelector('.modal-container .orbit-ui-popover')) };
       });
-      // Dialogs render in the test hosts (the harness closes the Settings window that Obsidian 1.15 opens), so the dialog's
-      // own keymap scope is real: the popover above it takes the first Escape, and the second reaches the dialog.
       if (dialog.ok) await ctx.shot(host, 'dialog');
       await host.key('Escape', 'Escape', 27);
       await sleep(300);
@@ -694,7 +622,6 @@ export default {
       ctx.check('in a real dialog, Escape closes only the popover and gives focus back to its anchor; the next Escape closes the dialog',
         dialog.ok && dialog.popover && !inDialog.popover && inDialog.modal && inDialog.focus && !afterDialog.modal, { dialog, inDialog, afterDialog });
 
-      // The gallery in the light and the dark theme at 1,000 and 600 px; the meta lines are measured at each.
       const metaRuns = [];
       for (const dark of [false, true]) {
         await theme(host, dark);

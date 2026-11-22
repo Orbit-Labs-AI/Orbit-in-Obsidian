@@ -404,9 +404,6 @@ function makeStatsHarness({ dir = "", api = null, git = null } = {}) {
   return new TestStats();
 }
 
-// ---------------------------------------------------------------------------
-// V2-COMP-01 & V2-COMP-02: standalone CSS + graceful operation without Identity
-// ---------------------------------------------------------------------------
 test("V2-COMP-01 & V2-COMP-02: the Notify bundle carries the kit's charts layer, its stylesheet holds its own rules only, and Stats runs without orbit-identity", async () => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-build-check-"));
   try {
@@ -440,9 +437,6 @@ test("V2-COMP-01 & V2-COMP-02: the Notify bundle carries the kit's charts layer,
   });
 });
 
-// ---------------------------------------------------------------------------
-// V2-ARCH-02 & V2-ARCH-07: modular split & unified splitFrontmatter helpers
-// ---------------------------------------------------------------------------
 test("V2-ARCH-02 & V2-ARCH-07: stats modules export clean split and splitFrontmatter handles BOM/CRLF YAML", () => {
   for (const name of ["SCORE", "classOf", "frontMatterInfo", "frontMatterEnd", "copiesOf", "dayBuilder", "dayRecords", "AGENT_PAGE", "AGENT_KNOWN"]) {
     assert.equal(statsRecords[name], statsDataMod[name], `stats-data should re-export ${name}`);
@@ -457,7 +451,6 @@ test("V2-ARCH-02 & V2-ARCH-07: stats modules export clean split and splitFrontma
   assert.equal(statsRecords.frontMatterEnd(crlfAgent), 4);
   assert.equal(statsRecords.frontMatterInfo("No frontmatter here").end, 0);
 
-  // sameText (activity.js) ignores YAML key reordering while catching body edits.
   const a = "---\na: 1\nb: 2\n---\nBody text";
   const b = "---\nb: 2\na: 1\n---\nBody text";
   const c = "---\nb: 2\na: 1\n---\nBody changed";
@@ -473,9 +466,6 @@ test("V2-ARCH-02 & V2-ARCH-07: stats modules export clean split and splitFrontma
   assert.equal(unchanged.removed, 0);
 });
 
-// ---------------------------------------------------------------------------
-// V3-22: safe Markdown DOM sanitization in notifications/activity
-// ---------------------------------------------------------------------------
 test("V3-22: unsafe HTML elements, event handlers, javascript URIs and CSS expressions are stripped", () => {
   const { document } = uiFixture();
   const root = document.createElement("div");
@@ -519,9 +509,6 @@ test("V3-22: unsafe HTML elements, event handlers, javascript URIs and CSS expre
   assert.ok(root.querySelector("strong"));
 });
 
-// ---------------------------------------------------------------------------
-// PERF-01 & PERF-13: merged Git scans, locking priority, memo, lazy keywords, in-place UI updates
-// ---------------------------------------------------------------------------
 test("PERF-01: statsDays merges fileEvents/addedFiles across chunks and prioritizes foreground locks", async () => {
   let fileEventsCalls = 0, addedFilesCalls = 0;
   const fakeGit = {
@@ -546,7 +533,6 @@ test("PERF-01: statsDays merges fileEvents/addedFiles across chunks and prioriti
   assert.equal(fileEventsCalls, 1, "28-day scan (4 chunks) must run one merged fileEvents call");
   assert.equal(addedFilesCalls, 1, "28-day scan (4 chunks) must run one merged addedFiles call");
 
-  // Foreground queue preempts queued background tasks while lock is busy.
   const order = [];
   let releaseHold;
   const hold = harness.statsLocked(() => new Promise(resolve => { releaseHold = resolve; }), { priority: "foreground" });
@@ -583,7 +569,6 @@ test("PERF-13: statsMemo reuses results, keywords.days getters evaluate lazily, 
   assert.notEqual(third, first, "invalidated statsVersion recomputes");
   harness.dropStats();
 
-  // Lazy getters on keywords.days
   const d0 = addDays(today, -1);
   const makePageFlags = [1, 0, 8, 10, 0, 0, 0, 0, 0];
   const canonicalKeys = `${pathKey("A.md")} ${pathKey("B.md")} ${pathKey("C.md")}`;
@@ -610,7 +595,6 @@ test("PERF-13: statsMemo reuses results, keywords.days getters evaluate lazily, 
   assert.equal(desc.enumerable, true);
   assert.deepEqual(r1.keywords.days[d0].total, [["orbit", 3]]);
 
-  // In-place stats-view + stats-widgets update test on scope switch + batched ResizeObserver
   const { document, host } = uiFixture();
   globalThis.activeDocument = document;
   let scheduledRaf = 0;
@@ -662,7 +646,6 @@ test("PERF-13: statsMemo reuses results, keywords.days getters evaluate lazily, 
     assert.equal(figureAfter, figureBefore, "figure tile should update DOM in place on scope switch");
     assert.equal(figureAfter.textContent, "120");
 
-    // Multiple ResizeObserver notifications in the same frame batch to one RAF layout cycle.
     const gridEl = hostEl.querySelector(".orbit-ui-widget-grid");
     const gridObservers = observers.filter(obs => obs.targets.has(gridEl));
     assert.ok(gridObservers.length >= 1, "grid ResizeObserver should be registered");
@@ -678,9 +661,6 @@ test("PERF-13: statsMemo reuses results, keywords.days getters evaluate lazily, 
   }
 });
 
-// ---------------------------------------------------------------------------
-// PERF-08: Orbit Sync pull hooks + adaptive idle backoff
-// ---------------------------------------------------------------------------
 test("PERF-08: adaptive idle backoff doubles delay to 600s max and resets on Orbit Sync pull", async () => {
   await withTempGitRepo(async ({ dir, git }) => {
     fs.writeFileSync(path.join(dir, "A.md"), "# A\n", "utf8");
@@ -703,7 +683,6 @@ test("PERF-08: adaptive idle backoff doubles delay to 600s max and resets on Orb
     await plugin.onSyncPulled({ at: 1, changed: [] });
     scheduleCalls = [];
 
-    // First idle pollTick keeps 60000 -> doubles to 120000 -> 240000 -> 480000 -> capped at 600000
     await plugin.pollTick();
     assert.equal(plugin.pollDelay, 120000);
     await plugin.pollTick();
@@ -716,7 +695,6 @@ test("PERF-08: adaptive idle backoff doubles delay to 600s max and resets on Orb
     assert.equal(plugin.pollDelay, 600000);
     assert.equal(scheduleCalls.length, 0, "idle polls must not trigger redundant refreshes");
 
-    // Hidden document jumps polling interval directly to 600000
     globalThis.document = { hidden: true };
     try {
       plugin.pollDelay = 60000;
@@ -726,7 +704,6 @@ test("PERF-08: adaptive idle backoff doubles delay to 600s max and resets on Orb
       delete globalThis.document;
     }
 
-    // Orbit Sync pull resets poll backoff and invalidates releases on changed release path or HEAD change
     fs.writeFileSync(path.join(dir, "B.md"), "# B\n", "utf8");
     git("add", "B.md");
     git("commit", "-q", "-m", "Pull");
@@ -741,9 +718,6 @@ test("PERF-08: adaptive idle backoff doubles delay to 600s max and resets on Orb
   });
 });
 
-// ---------------------------------------------------------------------------
-// NOTIFY-BUG-01: per-subject archive on banners + re-check on snooze expiration
-// ---------------------------------------------------------------------------
 test("NOTIFY-BUG-01: per-subject archive suppresses banners and expired snoozes skip read/archived rows", async () => {
   const mkRow = (key, targetId, extra = {}) => ({
     id: digest(key),
@@ -790,9 +764,6 @@ test("NOTIFY-BUG-01: per-subject archive suppresses banners and expired snoozes 
   assert.equal(notices.length, 1, "expired snooze must not fire if marked read elsewhere");
 });
 
-// ---------------------------------------------------------------------------
-// NOTIFY-BUG-02: resend inside Orbit-Editing session still triggers line blame/mention row
-// ---------------------------------------------------------------------------
 test("NOTIFY-BUG-02: incrementing orbit_notify_round inside an Orbit-Editing session still blames new mentions", async () => {
   const base = "1".repeat(40);
   const head = "2".repeat(40);
@@ -841,9 +812,6 @@ test("NOTIFY-BUG-02: incrementing orbit_notify_round inside an Orbit-Editing ses
   assert.equal((await planBatch({ git: { head: async () => head, exists: async () => true, isAncestor: async () => false, mergeBase: async () => base }, cursor: base })).action, "analyze");
 });
 
-// ---------------------------------------------------------------------------
-// NOTIFY-BUG-03: historical origin:agent + classOf precedence + bulk != agent
-// ---------------------------------------------------------------------------
 test("NOTIFY-BUG-03: classOf prefers Assisted-by, bulkWrites exclude Agent score, and historical origin:agent is preserved", async () => {
   assert.equal(statsRecords.classOf(true, true, { added: 10, removed: 0 }), statsRecords.ASSISTED);
   assert.equal(statsRecords.classOf(true, false, { added: 10, removed: 0 }), statsRecords.TYPED);
@@ -906,9 +874,6 @@ test("NOTIFY-BUG-03: classOf prefers Assisted-by, bulkWrites exclude Agent score
   assert.equal(built.scores.series.alice.dimensions.find(d => d.id === "writing").points, 0);
 });
 
-// ---------------------------------------------------------------------------
-// NOTIFY-BUG-04 & Decision A3.3: caps/refs, active roster denominator, blank baseline clipping
-// ---------------------------------------------------------------------------
 test("NOTIFY-BUG-04 & Decision A3.3: score caps/refs, active-day roster denominators, and pre-history exclusion", () => {
   const byId = Object.fromEntries(statsRecords.SCORE.dimensions.map(d => [d.id, d]));
   assert.deepEqual([byId.discussion.dailyCap, byId.discussion.reference], [8, 10]);
@@ -950,7 +915,6 @@ test("NOTIFY-BUG-04 & Decision A3.3: score caps/refs, active-day roster denomina
   assert.equal(built.coverage.from, earlyDay);
   assert.equal(built.scores.previous, null, "no previous period exists before firstKnown");
 
-  // Trend score starts from coverage.from (`stats-widgets.js` scoredFrom) rather than pre-history days.
   const midBuilt = statsBuild.buildStats({
     records: {
       [lateDay]: {
@@ -980,9 +944,6 @@ test("NOTIFY-BUG-04 & Decision A3.3: score caps/refs, active-day roster denomina
   assert.deepEqual(trendTable.rows.map(r => r.day), [lateDay, to]);
 });
 
-// ---------------------------------------------------------------------------
-// NOTIFY-BUG-05: 3-doc keyword threshold, same/cross-day renames, un-sliced daily terms
-// ---------------------------------------------------------------------------
 test("NOTIFY-BUG-05: keyword privacy threshold counts canonical docs cleanly across edits, renames, and deep term tails", () => {
   const singlePageLists = [
     dayTerms([["Notes/Alpha.md", new Map([["alpha", 10], ["secret", 5]])]], { nameOf: () => "Alpha" }),
@@ -1022,9 +983,6 @@ test("NOTIFY-BUG-05: keyword privacy threshold counts canonical docs cleanly acr
   assert.ok(ruleText.includes(expectedKey) || ruleText.includes(expectedZh), "keywordRule must use shared locale copy");
 });
 
-// ---------------------------------------------------------------------------
-// NOTIFY-BUG-06: CACHE_VERSION=3, forced baseline refresh, cross-midnight symmetrical moves
-// ---------------------------------------------------------------------------
 test("NOTIFY-BUG-06: CACHE_VERSION=3, manual refresh forces baseline days, and cross-midnight D+A keeps net zero", async () => {
   assert.equal(statsDataMod.CACHE_VERSION, 3);
 
@@ -1158,9 +1116,6 @@ test("NOTIFY-BUG-06: CACHE_VERSION=3, manual refresh forces baseline days, and c
   });
 });
 
-// ---------------------------------------------------------------------------
-// NOTIFY-BUG-07: collaboration graph exclusions, Monday index 0, empty board state & drag discard
-// ---------------------------------------------------------------------------
 test("NOTIFY-BUG-07: team graph drops agent accounts, Monday weekday is 1 start-aligned, empty board shows restore CTA & exits drag cleanly", async () => {
   const { document, host } = uiFixture();
   globalThis.activeDocument = document;
@@ -1307,9 +1262,6 @@ test("NOTIFY-BUG-07: team graph drops agent accounts, Monday weekday is 1 start-
   }
 });
 
-// ---------------------------------------------------------------------------
-// NOTIFY-BUG-08: moved review paths in To-do without reviving archived, plus anchor-resilient mentions
-// ---------------------------------------------------------------------------
 test("NOTIFY-BUG-08: moved review targets stay archived under prior IDs and @mention excerpts match shifted anchors", async () => {
   const storeMap = new Map();
   const oldPath = "Notes/Old.md", newPath = "Notes/Moved.md";
@@ -1374,9 +1326,6 @@ test("NOTIFY-BUG-08: moved review targets stay archived under prior IDs and @men
   assert.equal(excerptsMod.lineExcerpt(shiftedDoc, target), "Please check @bob on this shifted line.");
 });
 
-// ---------------------------------------------------------------------------
-// NOTIFY-BUG-09: prerelease semver sorting & waiting for api.build readiness
-// ---------------------------------------------------------------------------
 test("NOTIFY-BUG-09: pre-release semver sorting and waiting for api.build readiness before prompting update", () => {
   const { compareVersions, Releases } = releasesMod;
   assert.equal(compareVersions("0.1.0-dev.7", "0.1.0"), -1);

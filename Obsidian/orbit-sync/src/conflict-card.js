@@ -1,9 +1,5 @@
 "use strict";
 
-// The one conflict card of the suite (CONTRACT "Conflicts and cards"): used by the resolver, the status panel and,
-// through api.renderConflict, by Orbit Notify's to-do rows. It speaks from the viewer's side: the member whose text the
-// note kept sees "your version (kept)", the other member sees their own text as "your version", a third member sees both
-// names, and two devices of one account say so. No raw JSON, hashes or paths: the note's name and plain text only.
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { matches, tokens } = require("./merge");
 
@@ -28,7 +24,6 @@ function when(at) {
   } catch { return date.toISOString().slice(0, 16).replace("T", " "); }
 }
 
-// Word-level differences of two texts: [segments of a, segments of b], each segment { text, changed }.
 function diffSegments(a, b) {
   const ta = tokens(a), tb = tokens(b), pairs = matches(ta, tb), out = [[], []];
   const push = (side, text, changed) => {
@@ -43,11 +38,9 @@ function diffSegments(a, b) {
     if (y < tb.length) push(1, tb[y], false);
     i = x + 1; j = y + 1;
   }
-  // Whitespace alone is not worth a highlight.
   for (const list of out) for (const item of list) if (item.changed && !item.text.trim()) item.changed = false;
   return out;
 }
-// A JSON value as plain text when it is a simple value; null for objects and arrays (the card then says so).
 function plainValue(text) {
   try {
     const value = JSON.parse(text);
@@ -56,8 +49,6 @@ function plainValue(text) {
   } catch { return String(text || ""); }
 }
 
-// Who is who, seen from the viewer. side: "ours" (the note kept the viewer's text), "theirs" (the other version is the
-// viewer's), "self" (two devices of one account), "third" (the viewer is neither).
 function perspective(record, viewer) {
   const ours = record.oursLogin || "", theirs = record.theirsLogin || "";
   if (same(ours, theirs) && (!viewer || same(viewer, ours))) return { side: "self", ours, theirs };
@@ -66,7 +57,6 @@ function perspective(record, viewer) {
   return { side: "third", ours, theirs };
 }
 
-// Labels and actions for a passage conflict (text, front matter, a JSON value).
 function passageWords(view) {
   const { side, ours, theirs } = view;
   if (side === "self") return { meta: t("You changed this passage on two devices at the same time"), kept: t("Kept version"), other: t("Your change on another device"),
@@ -78,7 +68,6 @@ function passageWords(view) {
   return { meta: t("You and @{login} changed this passage at the same time", { login: theirs }), kept: t("Your version (kept)"),
     other: t("@{login}'s version", { login: theirs }), keep: t("Keep mine"), use: t("Use @{login}'s", { login: theirs }) };
 }
-// The other kinds: one sentence, and what can be done.
 function fileWords(record, view) {
   const { side, ours, theirs } = view, me = login => (side === "self" || (side === "ours" && same(login, ours)) || (side === "theirs" && same(login, theirs)));
   const name = login => (me(login) ? null : login);
@@ -95,8 +84,6 @@ function fileWords(record, view) {
   return null;
 }
 
-// Renders the card of `record` into `container` and returns the card element. options: { compact, viewer, onResolve
-// (choice) → Promise, onOpen() → Promise, onDone() }.
 function renderConflictCard(container, record, { compact = false, viewer = "", onResolve, onOpen, onOpenCopy, onDone } = {}) {
   const card = el(container, "div", `orbit-sync-card${compact ? " is-compact" : ""}`);
   card.dataset.conflict = record.id;
@@ -166,7 +153,6 @@ function renderConflictCard(container, record, { compact = false, viewer = "", o
     if (note) el(card, "p", "orbit-sync-card-note", note);
     else {
       const [a, b] = diffSegments(kept || "", other || ""), compare = el(card, "div", "orbit-sync-card-compare");
-      // One line of context around the passage, from the record's prefix and suffix.
       const plain = line => (line || "").replace(/^\s{0,3}(?:#{1,6}\s+|[-*+]\s+|>\s?)/, "");
       const before = plain((record.prefix || "").split("\n").filter(Boolean).at(-1)), after = plain((record.suffix || "").split("\n").filter(Boolean)[0]);
       const panes = [];
@@ -192,9 +178,6 @@ function renderConflictCard(container, record, { compact = false, viewer = "", o
         });
       }
     }
-    // keep: the note stays; theirs: the other version replaces the kept passage; both: theirs below it.
-    // For >20 KB text/frontmatter conflicts (`!record.theirs && record.copyPath`), replacing/inserting inline is impossible:
-    // keep becomes the primary action and the secondary button opens the full conflict copy for comparison.
     const list = [];
     const keepFirst = !words.swap;
     const tooLargeForInline = record.kind !== "binary" && !record.theirs && Boolean(record.copyPath);

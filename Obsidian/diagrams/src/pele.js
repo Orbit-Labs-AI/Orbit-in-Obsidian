@@ -4,16 +4,12 @@ const { FONT_SIZE, MIN_CHART, REDRAW_SHIFT, SVG_NS, ZOOM_STYLES, SLOW_MS, diagno
 const { FRONT_MATTER } = require('./width');
 const { unquote, parseHeatmap, svgEl, drawHeatmap } = require('./heatmap');
 
-// The Pele renderer while Obsidian draws diagrams with it (1.15 and later), else null. Obsidian
-// loads Pele as the global `pele`, and loadMermaid() then gives a small Mermaid-like shim around
-// it; Mermaid's own build (Obsidian 1.14) has registerExternalDiagrams, which the shim lacks.
 function peleOf(mermaid) {
   if (typeof mermaid?.registerExternalDiagrams === 'function') return null;
   const pele = globalThis.pele;
   return pele && typeof pele.mount === 'function' && typeof pele.render === 'function' ? pele : null;
 }
 
-// Capability fence for Pele host globals so unexpected Obsidian updates fail safely instead of crashing.
 function probePeleCapabilities(pele) {
   if (!pele) return null;
   const desc = Object.getOwnPropertyDescriptor(globalThis, 'pele');
@@ -49,8 +45,6 @@ function installPeleWrapper(plugin, pele) {
 }
 
 function uninstallPeleWrapper(plugin) {
-  // Another plugin may have wrapped Pele after this one; then its copy stays and this mount
-  // passes every call straight through.
   if (plugin.peleWrapped && globalThis.pele === plugin.peleWrapped) {
     globalThis.pele = plugin.peleOriginal;
   }
@@ -67,7 +61,6 @@ function peleResetCopySvg(svg, sourceSvg) {
   return size;
 }
 
-// Mermaid settings over defaults: a section that both name is merged, the given values first.
 function withDefaults(defaults, config) {
   if (!config || typeof config !== 'object') return defaults;
   const merged = { ...defaults, ...config };
@@ -78,8 +71,6 @@ function withDefaults(defaults, config) {
   return merged;
 }
 
-// A heatmap block's lines after its front matter, with the front matter's title; null for any
-// other diagram. Pele does not know the type, so the plugin draws it.
 function heatmapSource(text) {
   const head = FRONT_MATTER.exec(text);
   const body = head ? text.slice(head[0].length) : text;
@@ -97,15 +88,12 @@ function parseHeatmapSource(text) {
   return model;
 }
 
-// A Pele error in one line: where it is and what was expected. Its message repeats the source
-// line with a caret under it, which the report leaves out.
 function peleErrorText(error) {
   const lines = String(error?.message || error).split('\n').map((line) => line.trim()).filter(Boolean);
   const reason = lines.slice(1).find((line) => /^Expecting\b/.test(line));
   return reason ? `${lines[0]} ${reason}` : lines[0] || 'Unknown error';
 }
 
-// The width inside an element's padding; 0 while it has none.
 function roomOf(element) {
   const style = (element.ownerDocument?.defaultView || window).getComputedStyle(element);
   const width = element.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
@@ -114,9 +102,6 @@ function roomOf(element) {
 
 let heatmapCount = 0;
 
-// A heatmap block while Pele draws the other diagrams. It offers Obsidian what Pele's mount offers
-// (result, source, error, zoom, update, refresh, destroy), is drawn for the element's width, and
-// is drawn again when that width changes noticeably or the theme's colours change.
 class HeatmapMount {
   constructor(plugin, element, text, options) {
     this.plugin = plugin;
@@ -135,10 +120,6 @@ class HeatmapMount {
     if (fonts?.status === 'loading') fonts.ready.then(() => this.refresh(true));
   }
 
-  // Watched from the window the element is in now: a popout window reports only its own resizes. A heatmap whose
-  // element left the page (a closed note, a section Reading view set aside) is parked: no observer, and the plugin
-  // no longer holds it, so a closed note's drawing can be freed. Obsidian calls refresh() when the element is shown
-  // again, which watches it again.
   observe() {
     if (this.plugin.unloaded) return;
     const win = this.element.ownerDocument?.defaultView || window;
@@ -164,7 +145,6 @@ class HeatmapMount {
   draw() {
     if (this.destroyed) return;
     const width = roomOf(this.element);
-    // A hidden block is drawn once it is shown.
     if (!width) { this.drawn = null; return; }
     const doc = this.element.ownerDocument;
     const started = performance.now();
@@ -188,7 +168,6 @@ class HeatmapMount {
     this.element.replaceChildren(svg);
     this.error = undefined;
     this.drawn = { width, palette: key };
-    // Pele's result holds the drawing as text; it is made only when someone reads it.
     const result = { width: Number(svg.getAttribute('width')), height: Number(svg.getAttribute('height')), type: 'heatmap', mermaidType: 'heatmap', links: [] };
     Object.defineProperty(result, 'svg', { enumerable: true, configurable: true, get: () => svg.outerHTML });
     this.result = result;
@@ -197,7 +176,6 @@ class HeatmapMount {
     if (ms >= SLOW_MS) diagnose(this.plugin, 'perf', 'diagrams.heatmap', ms, { rows: model.rows?.length, columns: model.columns?.length });
   }
 
-  // The error in place of the drawing, as Pele shows one.
   fail(error) {
     diagnose(this.plugin, 'warn', 'diagrams.heatmap-error', undefined, { engine: 'pele' });
     this.error = error;
@@ -224,7 +202,6 @@ class HeatmapMount {
 
   update(text, options) {
     if (options) this.options = options;
-    // The same text with the same options draws the same heatmap.
     if (text === this.source && this.drawn && !options) return;
     this.source = text;
     this.draw();
@@ -237,19 +214,11 @@ class HeatmapMount {
   }
 }
 
-// What Obsidian keeps for each diagram it mounts while the plugin runs: Pele's own mount, or a
-// heatmap. Obsidian reuses a shown diagram for other text when it renders a note again, so an
-// update that turns one kind into the other starts the other kind in the same element.
-//
-// A diagram in a note pane is drawn only when it comes near the visible part of the note (LAZY_MARGIN): Reading view
-// renders sections around the visible ones, and a long note holds many diagrams nobody scrolled to. Until then the
-// handle keeps the text and options; result and error are undefined, as while Pele draws. Diagrams elsewhere (hover
-// previews, canvases, an export to PDF) are drawn at once.
 class DiagramHandle {
   constructor(plugin, element, text, options) {
     this.plugin = plugin;
     this.element = element;
-    this.given = options || {};                       // Obsidian's options
+    this.given = options || {};
     this.options = plugin.withTools(element, this.given);
     this.inner = null;
     if (plugin.deferrable(element)) {
@@ -262,8 +231,6 @@ class DiagramHandle {
 
   begin(text) {
     this.pending = undefined;
-    // A diagram still waiting when the plugin unloaded is drawn the way Obsidian draws it without the plugin, and no
-    // observer is created for it.
     const engine = this.plugin.peleOriginal || this.plugin.pele;
     if (this.plugin.unloaded) {
       this.heatmap = false;
@@ -279,7 +246,6 @@ class DiagramHandle {
     if (ms >= SLOW_MS) diagnose(this.plugin, 'perf', 'diagrams.mount', ms, { engine: 'pele', heatmap: this.heatmap, lines: text.split('\n').length });
   }
 
-  // Draws a deferred diagram now (it came into view, or the plugin needs the drawing).
   start() {
     if (this.pending === undefined || this.destroyed) return;
     this.plugin.undefer(this);
@@ -300,20 +266,16 @@ class DiagramHandle {
     } else if (this.heatmap) {
       this.inner.update(text, options ? this.options : undefined);
     } else {
-      // After the plugin unloaded, Pele draws with Obsidian's own options.
       this.inner.update(text, this.plugin.unloaded ? this.given : this.plugin.mountOptions(this.options));
     }
   }
 
-  // The same text again, with the options of now: after a setting changed.
   restyle() {
     if (!this.inner) return;
     if (this.heatmap) this.inner.update(this.source, this.options);
     else this.update(this.source);
   }
 
-  // Obsidian calls this after a theme change and whenever the element is put back on the page. After the plugin
-  // unloaded, a waiting diagram is drawn at once instead of being watched again.
   refresh() {
     if (!this.inner) {
       if (this.plugin.unloaded) this.start();

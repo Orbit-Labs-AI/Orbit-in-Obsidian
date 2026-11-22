@@ -6,7 +6,6 @@ const { SplitExplorerPlugin, SplitExplorerSettingTab, Classifier, sanitizeSettin
   "SplitExplorerPlugin", "SplitExplorerSettingTab", "Classifier", "sanitizeSettings", "propertyValue", "planSnapshot", "planRevert",
 ]);
 
-// Synthetic vault only: no Obsidian profile, private notes, network or Git commands.
 function fixture({ paths = ["a.md", "X/"], frontmatter = {}, rules = [], history = true, device = "aaaaaa" } = {}) {
   const tree = vault(paths);
   const files = new Map();

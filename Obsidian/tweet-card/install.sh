@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Copy Orbit Cards into an Obsidian vault: ./install.sh /path/to/vault [config-directory-name]
-# Build main.js first (node ../orbit-collab-core/build.mjs). Only main.js, manifest.json, and styles.css
-# are written; existing data.json and cache.json (cards) are kept.
 set -euo pipefail
 
 fail() {

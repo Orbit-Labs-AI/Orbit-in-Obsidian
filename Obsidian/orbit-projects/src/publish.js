@@ -1,16 +1,4 @@
 "use strict";
-// Publishing a final page from the vault to its project's repository as a pull request (Orbit Projects 0.0.1).
-//
-// The pure part (prepare, slug, branchCandidates, targetPath, pageLanguage, defaultTarget, publishedValue, parsePublished)
-// turns a page into the text the repository gets: the suite's own front matter keys go, `%%…%%` comments go, "card" and
-// "nocard" link titles go with a card's width, wiki links and relative links to vault pages become their text, and
-// embeds become a line "(attachment: name)" and are listed as not published. Fenced code and inline code are left exactly
-// as written. It also proposes where the page goes: the binding's folder, or docs/human/<language>/ by the page's text.
-//
-// The rest (publishPage, openPublishDialog) talks to GitHub and Obsidian: a new branch from the default branch's head,
-// or one of the member's open pull requests whose branch starts with docs/ (so the pages of two languages go into one pull
-// request); then the file; then the pull request when it is new; then `orbit_published` on the page. Nothing is deleted
-// or merged, and a failure names the step and the branch.
 const { createHash } = require("crypto");
 const { ORDER, LEGACY_KEYS, reorder } = require("../../orbit-core/collab/properties");
 const { t, language } = require("../../orbit-core/runtime/i18n");
@@ -19,11 +7,9 @@ const PROPERTY = "orbit_published";
 const BRANCH_PREFIX = "docs/";
 const MAX_SUFFIX = 20;
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
-// The suite's own keys: the property model's keys, the keys it replaces, and every orbit_ key (including later ones).
 const SUITE_KEYS = new Set([...ORDER, ...LEGACY_KEYS]);
 const suiteKey = key => SUITE_KEYS.has(key) || /^orbit_/i.test(key);
 
-// Linear frontmatter splitter (handles BOM and empty `---\n---` without backtracking). Expects `\n` line endings.
 function parseFrontmatterBlock(source) {
   let start = source.startsWith("\uFEFF") ? 1 : 0;
   if (!source.startsWith("---\n", start)) return null;
@@ -54,8 +40,6 @@ const isEscaped = (text, index) => {
   return slashes % 2 === 1;
 };
 
-// Replaces CommonMark inline code spans (1+ matching backticks, bounded by blank lines) in strict O(n) time, returning
-// `{ text, spans, marker }` so prose rewriting never touches inline code and restoration is collision-free.
 function maskCodeSpans(text) {
   let marker = "\uE000OC_";
   while (text.includes(marker)) marker += "_";
@@ -117,7 +101,6 @@ function restoreCodeSpans(text, spans, marker) {
   return out;
 }
 
-// Single-pass bracket matching per paragraph chunk (unescaped `[` paired with `]`) in O(n) time.
 function buildBracketCloseMap(chunk) {
   const closeOf = Object.create(null);
   const stack = [];
@@ -132,8 +115,6 @@ function buildBracketCloseMap(chunk) {
 
 const unescapeMarkdown = value => String(value).replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~ ])/g, "$1");
 
-// Parses CommonMark inline link `(dest "title")` starting at `(` (`parenPos`), supporting `<path with spaces>`, balanced
-// parens inside bare paths/URLs, and double-quoted, single-quoted or parenthesized optional titles.
 function parseParenTarget(chunk, parenPos) {
   if (chunk[parenPos] !== "(") return null;
   let p = parenPos + 1;
@@ -204,8 +185,6 @@ function parseParenTarget(chunk, parenPos) {
   return { rawDest, target, title, end: p + 1 };
 }
 
-// The kept front matter lines and the stripped keys. Line based: a top-level `key:` starts an entry, and indented lines,
-// list items and comments belong to the entry above them, which is how Obsidian writes front matter.
 function stripFrontMatter(yaml) {
   const entries = [];
   for (const line of yaml.split(/\r?\n/)) {
@@ -220,7 +199,6 @@ function stripFrontMatter(yaml) {
   }
   return { yaml: kept.join("\n").trim() ? kept.join("\n") : "", removed };
 }
-// Splits Markdown into prose and fenced code: [{ code, text }]. A fence closes on the same character, at least as long.
 function segments(body) {
   const out = [];
   let fence = null, buffer = [];
@@ -240,7 +218,6 @@ function segments(body) {
 }
 const baseName = target => decodeURIComponentSafe(String(target).split("#")[0].split("|")[0].split("/").pop().trim());
 function decodeURIComponentSafe(value) { try { return decodeURIComponent(value); } catch { return value; } }
-// The text Obsidian shows for a wiki link: the alias, else the page name and heading ("page > heading").
 function wikiText(inner) {
   const [target, alias] = inner.split("|");
   if (alias !== undefined && alias.trim()) return alias.trim();
@@ -314,7 +291,6 @@ function rewriteChunk(chunk, report, stripAllTargets = false) {
   return out;
 }
 
-// Prose with inline code spans held aside, comments stripped, and Markdown/wiki links rewritten linearly (SLICE7-14).
 function transformProse(text, report) {
   const masked = maskCodeSpans(text);
   let out = masked.text.replace(/%%[\s\S]*?%%/g, () => { report.comments++; return ""; });
@@ -325,7 +301,6 @@ function transformProse(text, report) {
   out = chunks.join("").replace(/\n{3,}/g, "\n\n");
   return restoreCodeSpans(out, masked.spans, masked.marker);
 }
-// { text, removed: { keys, comments, cardTitles, links, attachments } } for a page's full text.
 function prepare(raw) {
   const source = String(raw || "").replace(/\r\n/g, "\n");
   const report = { keys: [], comments: 0, cardTitles: 0, links: 0, attachments: [] };
@@ -339,27 +314,21 @@ function prepare(raw) {
   const joined = front ? `${front}${text.startsWith("\n") ? "" : "\n"}${text}` : text.replace(/^\n+/, "");
   return { text: `${joined.replace(/\s+$/, "")}\n`, removed: report };
 }
-// The first 12 hex digits of the SHA-256 of the published text.
 const textHash = text => createHash("sha256").update(String(text), "utf8").digest("hex").slice(0, 12);
-// A branch-safe slug of a file name: letters and digits of any script, lowercase, joined by hyphens; "page" when none.
 function slug(name) {
   const value = String(name || "").replace(/\.md$/i, "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "");
   return value || "page";
 }
 const stamp = (date = new Date()) => `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, "0")}${String(date.getDate()).padStart(2, "0")}`;
-// docs/<slug>-<YYYYMMDD>, then -2, -3 … for a name that exists.
 function branchCandidates(name, date = new Date()) {
   const first = `${BRANCH_PREFIX}${slug(name)}-${stamp(date)}`;
   return [first, ...Array.from({ length: MAX_SUFFIX - 1 }, (_, index) => `${first}-${index + 2}`)];
 }
-// A repository path for a page: relative segments, no dot segments, a Markdown file. Returns the path or null.
 function targetPath(value) {
   const path = String(value || "").trim().replace(/^\/+/, "");
   if (!path || path.length > 255 || /[\\\u0000-\u001f\u007f]/.test(path) || !/\.md$/i.test(path)) return null;
   return path.split("/").every(part => part && part === part.trim() && part !== "." && part !== "..") ? path : null;
 }
-// "zh-CN" when the page's prose (without front matter, code, comments and link targets) has more Han characters than
-// Latin words, else "en-US": a Chinese sentence with a few English names stays Chinese, and the other way round.
 function pageLanguage(raw) {
   const source = String(raw || "").replace(/\r\n/g, "\n"), front = parseFrontmatterBlock(source);
   const body = segments(front ? source.slice(front.bodyStart) : source).filter(part => !part.code).map(part => part.text).join("\n");
@@ -371,8 +340,6 @@ function pageLanguage(raw) {
   const han = (cleaned.match(/\p{Script=Han}/gu) || []).length, words = (cleaned.match(/\p{Script=Latin}+/gu) || []).length;
   return han > words ? "zh-CN" : "en-US";
 }
-// The path the dialog proposes: <docs>/<file name>.md when the binding names a folder for published pages, else
-// docs/human/<language>/<file name>.md by the page's text (`raw`), where the team's repositories keep pages for people.
 const defaultTarget = (docs, fileName, raw = "") => targetPath(`${docs ? String(docs).replace(/\/+$/, "") : `docs/human/${pageLanguage(raw)}`}/${String(fileName).replace(/\.md$/i, "")}.md`);
 const publishedValue = ({ repo, path, text, pr }) => `${repo}:${path}@${textHash(text)}#${pr}`;
 function parsePublished(value) {
@@ -380,21 +347,15 @@ function parsePublished(value) {
   return match ? { repo: match[1], path: match[2], hash: match[3], pr: Number(match[4]) } : null;
 }
 
-// ---- GitHub and Obsidian ----
-
-// The member's open pull requests on `repo` whose branch starts with docs/ (from this repository, not a fork).
 async function openDocsPulls(client, repo, viewer) {
   const pulls = await client.openPulls(repo);
   return pulls.filter(pull => pull?.user?.login?.toLowerCase() === String(viewer).toLowerCase() && String(pull?.head?.ref || "").startsWith(BRANCH_PREFIX)
     && (!pull.head.repo || pull.head.repo.full_name === repo));
 }
-// Why a page cannot be published now, or null. `plugin` gives projectOf, frontmatterOf, editRefusal and connected. Every
-// reason is known on this device, so a refused page sends nothing to GitHub.
 function refusal(plugin, file) {
   if (!file || file.extension !== "md") return t("Only Markdown pages can be published.");
   if (!plugin.projectOf(file.path)) return t("This page is not inside a project folder bound to a repository.");
   if (String(plugin.frontmatterOf(file)?.status || "").toLowerCase() === "review") return t("This page is waiting for review. Publish it after the review.");
-  // Publishing writes orbit_published into the page: a member who may not edit it while the rules are enforced may not.
   const denied = plugin.editRefusal?.(file.path);
   if (denied) {
     if (denied.pending) return t("Waiting for Orbit Identity to verify edit permissions on this page.");
@@ -404,8 +365,6 @@ function refusal(plugin, file) {
   if (!plugin.connected()) return t("Connect GitHub first.");
   return null;
 }
-// Publishes `file` with the confirmed choices: { target, pull } where pull is one of openDocsPulls' answers or null for a
-// new branch. Returns { repo, path, branch, pr, url, value }.
 async function publishPage(plugin, file, { target, pull = null }) {
   const problem = refusal(plugin, file);
   if (problem) throw new Error(problem);
@@ -444,8 +403,6 @@ async function publishPage(plugin, file, { target, pull = null }) {
     step = t("the page property");
     let value = publishedValue({ repo, path, text, pr: number });
     await plugin.app.fileManager.processFrontMatter(file, frontmatter => { frontmatter[PROPERTY] = value; reorder(frontmatter); });
-    // Obsidian's processFrontMatter re-serializes custom YAML properties (quotes, flow arrays, key ordering). Recompute
-    // the published hash against the settled vault file so the Published tab does not mark it changed immediately (SLICE7-16).
     const postRaw = await plugin.app.vault.read(file);
     const { text: postText } = prepare(postRaw);
     const postValue = publishedValue({ repo, path, text: postText, pr: number });
@@ -455,15 +412,12 @@ async function publishPage(plugin, file, { target, pull = null }) {
     }
     return { repo, path, branch, pr: number, url, value };
   } catch (error) {
-    // Clean up an orphan remote branch we created if pushing the file or creating the PR failed (SLICE7-17).
     if (createdBranch && !pullCreated) {
-      try { await client.deleteRef(repo, createdBranch); } catch { /* Best-effort orphan branch cleanup. */ }
+      try { await client.deleteRef(repo, createdBranch); } catch {}
     }
     return fail(error);
   }
 }
-// The dialog for 「发布到仓库…」: repository, target path, new branch or an open docs/ pull request, and a preview of
-// what is removed. Confirming calls publishPage with the chosen values.
 async function openPublishDialog(plugin, file) {
   const { Modal, Notice, Setting } = require("obsidian");
   const kit = require("../../orbit-core/collab/ui-kit");
@@ -499,8 +453,6 @@ async function openPublishDialog(plugin, file) {
       for (const name of removed.attachments) line(t("Not published: {name}", { name }));
       if (!list.childElementCount) line(t("The page is published as it is."));
       const status = el.createDiv({ cls: "orbit-projects-connect-status" });
-      // The suite's footer order: Cancel (quiet), then the primary action, on the right; the kit's loading state while it
-      // publishes.
       const footer = el.createDiv({ cls: "orbit-ui-modal-footer" });
       footer.createSpan({ cls: "orbit-ui-spacer" });
       kit.button(footer, { label: t("Cancel"), variant: "quiet", onClick: () => this.close() });

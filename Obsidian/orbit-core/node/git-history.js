@@ -1,7 +1,5 @@
 "use strict";
 
-// Read-only Git access: rev-parse, cat-file, merge-base, rev-list, log, diff, check-ignore and blame only.
-// Revisions are validated hex SHAs (or HEAD); paths follow "--" or "<sha>:". Nothing here writes to the repository.
 const childProcess = require("node:child_process");
 const fs = require("node:fs");
 const paths = require("node:path");
@@ -14,7 +12,6 @@ const MARK = "ORBIT-COMMIT";
 const SMALL = 1048576, LARGE = 64 * 1048576, MAX_RANGES = 200;
 const STORE_EXCLUDES = Object.freeze(["Collaboration/**", "collaboration/**"]);
 
-// A spawned Git must read the vault repository, never one named by Obsidian's inherited environment.
 const INHERITED = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE"];
 function gitEnv() {
   const env = { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", LANG: "C" };
@@ -78,7 +75,6 @@ function gitFailure(command, error, stderr = "") {
 const disposedError = () => Object.assign(new Error("The Git history reader was disposed."), { code: "ORBIT_GIT_DISPOSED" });
 const unexpected = command => new Error(`Unexpected git ${command} output.`);
 
-// -z output is positional: a header or status token is never confused with a path, whatever bytes the path holds.
 function parseLog(text, details = false) {
   const tokens = text.split("\0"), commits = []; let current = null;
   for (let i = 0; i < tokens.length; i++) {
@@ -198,7 +194,6 @@ function movesOf(commits) {
   return moves;
 }
 
-// ---- Statistics reads & streaming ----
 const MARKDOWN = ":(glob,icase)**/*.md";
 const PATCH_LINES = 20000, PATCH_LINE = 20000, PATCH_QUEUE = 4 * 1048576, PATCH_HEADER = 1048576, PATCH_SLICE = 16;
 
@@ -239,7 +234,6 @@ function diffGitPath(rest) {
 
 const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
-// Cross-bundle shared logger and HEAD commit ring cache registry.
 const SHARED_HEAD_KEY = Symbol.for("orbit.gitHistory.headCache");
 const HEAD_RING_LIMIT = 16;
 
@@ -586,7 +580,7 @@ class GitHistory {
       let index = 0, pending = null, body = null, stderr = "", settled = false, timer = null;
       const finish = error => {
         if (settled) return; settled = true; clearTimeout(timer); this.children.delete(child);
-        if (error) { try { child.kill(); } catch { /* Already exited. */ } reject(error); } else resolve(results);
+        if (error) { try { child.kill(); } catch {} reject(error); } else resolve(results);
       };
       const arm = () => { clearTimeout(timer); timer = setTimeout(() => finish(gitFailure("cat-file", { timedOut: true, killed: true }, stderr)), this.timeout); };
       const close = () => {
@@ -625,12 +619,11 @@ class GitHistory {
         else if (index < list.length || body) finish(gitFailure("cat-file", { code: Number.isInteger(code) && code ? code : null, signal: signal || null }, stderr));
         else finish();
       });
-      child.stdin.on("error", () => { /* Reported by close. */ });
+      child.stdin.on("error", () => {});
       arm(); child.stdin.end(`${list.join("\n")}\n`);
     });
   }
 
-  // ---- Statistics reads ----
   async dayIndex({ since = 0, until = 0, head = "HEAD", exclude = STORE_EXCLUDES } = {}) {
     const rev = revision(head);
     const skip = [...new Set(Array.from(exclude || [], excludePathspec))];
@@ -661,7 +654,7 @@ class GitHistory {
       try { child = this.spawn(this.gitPath, args, { env: gitEnv(), windowsHide: true, stdio: [listed ? "pipe" : "ignore", "pipe", "pipe"] }); }
       catch (error) { reject(gitFailure("log", error)); return; }
       this.children.add(child);
-      if (listed) { child.stdin.on("error", () => { /* Reported by close. */ }); child.stdin.end(`${listed.join("\n")}\n`); }
+      if (listed) { child.stdin.on("error", () => {}); child.stdin.end(`${listed.join("\n")}\n`); }
       const started = Date.now(), decoder = new StringDecoder("utf8"), queue = [], ready = [];
       let queued = 0, paused = false, working = false, exit = null, settled = false, timer = null, stderr = "", count = 0, slice = Date.now();
       let partial = "", cutting = false, header = null, commit = null, file = null, hunk = null;
@@ -672,7 +665,7 @@ class GitHistory {
           this.logger.perf?.("git.log-patch", Date.now() - started);
           if (error && !this.disposed && error.code !== "ORBIT_GIT_DISPOSED") this.logger.warn?.("git.failed", { command: "log-patch", code: error.code ?? null, signal: error.signal ?? null });
         }
-        if (error) { try { child.kill(); } catch { /* Already exited. */ } reject(this.disposed ? disposedError() : error); }
+        if (error) { try { child.kill(); } catch {} reject(this.disposed ? disposedError() : error); }
         else resolve({ commits: count });
       };
       const arm = () => { clearTimeout(timer); if (!settled && !paused) timer = setTimeout(() => finish(gitFailure("log", { timedOut: true, killed: true }, stderr)), this.timeout); };
@@ -793,7 +786,6 @@ class GitHistory {
     });
   }
 
-  // Streaming NUL-delimited --raw parser for addition/deletion/rename events with exclusion pathspecs (`PERF-01`).
   fileEvents({ since = 0, until = 0, head = "HEAD", exclude = STORE_EXCLUDES } = {}) {
     return new Promise((resolve, reject) => {
       let args, child;
@@ -817,7 +809,7 @@ class GitHistory {
           this.logger.perf?.("git.file-events", Date.now() - started);
           if (error && !this.disposed && error.code !== "ORBIT_GIT_DISPOSED") this.logger.warn?.("git.failed", { command: "file-events", code: error.code ?? null, signal: error.signal ?? null });
         }
-        if (error) { try { child.kill(); } catch { /* Already exited. */ } reject(this.disposed ? disposedError() : error); }
+        if (error) { try { child.kill(); } catch {} reject(this.disposed ? disposedError() : error); }
         else resolve(commits);
       };
       const arm = () => { clearTimeout(timer); if (!settled && !paused) timer = setTimeout(() => finish(gitFailure("log", { timedOut: true, killed: true }, stderr)), this.timeout); };
@@ -959,7 +951,7 @@ class GitHistory {
 
   dispose() {
     this.disposed = true;
-    for (const child of this.children) { try { child.kill(); } catch { /* Already exited. */ } }
+    for (const child of this.children) { try { child.kill(); } catch {} }
     this.children.clear();
   }
 }
@@ -1001,14 +993,9 @@ function isStandardGitLocation(target) {
   return POSIX_GIT_PREFIXES.some(prefix => lower.startsWith(prefix));
 }
 
-/**
- * Validates that a configured `gitPath` is either bare `git`/`git.exe` or an executable
- * inside a standard system directory (never a UNC share or Vault-internal script).
- */
 function trustedGit(value, app) {
   if (typeof value !== "string" || !value.trim() || /[\0\r\n]/.test(value)) return null;
   const candidate = value.trim();
-  // Reject UNC shares and double-slash network paths immediately (`V3-03`).
   if (/^(?:\\\\|\/\/)/.test(candidate) || /^\\\\\?\\UNC\\/i.test(candidate)) return null;
   if (!/^git(?:\.exe)?$/i.test(candidate.split(/[\\/]/).at(-1))) return null;
   if (/^git(?:\.exe)?$/i.test(candidate)) return candidate;
@@ -1097,20 +1084,20 @@ function headPoller({ root, files, interval, onStop }) {
           const resolved = fs.realpathSync(paths.resolve(root));
           const bucket = reg.get(resolved);
           if (bucket) { bucket.headAt = 0; bucket.ring.clear(); }
-        } catch { /* Non-fs test poller. */ }
+        } catch {}
         for (const listener of [...subscribers]) {
-          try { const result = listener?.(); if (typeof result?.catch === "function") result.catch(() => {}); } catch { /* The watcher never throws. */ }
+          try { const result = listener?.(); if (typeof result?.catch === "function") result.catch(() => {}); } catch {}
         }
       }
-    } catch { /* The watcher never throws. */ } finally { busy = false; }
+    } catch {} finally { busy = false; }
   };
-  const visible = () => { try { if (!document.hidden) void tick(); } catch { /* No document. */ } };
+  const visible = () => { try { if (!document.hidden) void tick(); } catch {} };
   const start = () => {
     if (timer) clearInterval(timer);
     timer = setInterval(() => { void tick(); }, period);
     timer?.unref?.();
   };
-  try { if (typeof document !== "undefined") document.addEventListener("visibilitychange", visible); } catch { /* No document. */ }
+  try { if (typeof document !== "undefined") document.addEventListener("visibilitychange", visible); } catch {}
   start();
   void tick();
   return {
@@ -1123,7 +1110,7 @@ function headPoller({ root, files, interval, onStop }) {
         done = true; subscribers.delete(listener);
         if (subscribers.size) return;
         stopped = true; clearInterval(timer); onStop?.();
-        try { if (typeof document !== "undefined") document.removeEventListener("visibilitychange", visible); } catch { /* No document. */ }
+        try { if (typeof document !== "undefined") document.removeEventListener("visibilitychange", visible); } catch {}
       };
     },
   };

@@ -1,18 +1,5 @@
 "use strict";
 
-// Board view options (round Feature 12, 0.1.0-dev.6): the two header rows, the Display and Filter popovers, the filter
-// chips, saved views and where every choice lives. OrbitBoardView methods applied by plugin.js.
-//
-// Row 1: the tabs (a segmented control with counts), an expanding search, Filter (with the number of active filters),
-// Display, the layout switch (Tasks), More actions and the tab's primary action. Row 2: All, the member avatars,
-// Related to me, Include @all (Mentions), the active filter chips with Clear, and the progress or the whiteboard's
-// controls. Controls that do not fit fold into the toolbar's More menu; the rows never wrap.
-//
-// Device and team: every choice a member makes is this device's, in local storage per vault and account
-// (`orbit-board-view:<login>`): layout, grouping, sort and direction, fields, density, folded groups, filters, Include
-// @all and the Discussions state. data.json holds the team's defaults (Orbit Sync shares it as a team setting); they
-// apply where this device has chosen nothing, and a maintainer sets them with Save as team default. Builds before
-// 0.1.0-dev.6 saved their choices in data.json, so those values stay what they were: defaults.
 const { setIcon } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
 const { t, language } = require("../../orbit-core/runtime/i18n");
@@ -24,11 +11,8 @@ const { TaskEditorModal } = require("./task-modals");
 const { INVOLVED } = require("./reviews-panel");
 
 const TABS = [["tasks", "Tasks"], ["mentions", "Mentions & requests"], ["reviews", "Reviews"], ["decisions", "Decisions"], ["posts", "Posts"]];
-// "board" is the kanban (its id since 0.0.1, so data.json of older builds keeps meaning the same).
 const LAYOUTS = [["list", "List", "list"], ["table", "Table", "table-2"], ["board", "Board", "columns-3"], ["whiteboard", "Whiteboard", "waypoints"]];
 const GROUPS = [["status", "Status"], ["assignee", "Assignee"], ["priority", "Priority"], ["project", "Project"], ["none", "No grouping"]];
-// One sort per tab. Tasks also choose a direction; `NATURAL` is each key's own direction (newest, earliest due and most
-// urgent first). Saved shared views carry only rank, priority and due (the journal's choices).
 const SORTS = {
   tasks: [["rank", "Manual order"], ["created", "Created"], ["due", "Due date"], ["priority", "Priority"], ["updated", "Updated"], ["title", "Title"]],
   mentions: [["activity", "Latest mention"], ["title", "Title"]],
@@ -38,7 +22,6 @@ const SORTS = {
 };
 const NATURAL = { rank: "asc", created: "desc", due: "asc", priority: "desc", updated: "desc", title: "asc" };
 const SHARED_SORTS = ["rank", "priority", "due"];
-// The Tasks fields: columns of the list and the table, the icon line of a board card.
 const FIELDS = [["priority", "Priority", "signal-high"], ["labels", "Labels", "tag"], ["project", "Project", "folder"], ["due", "Due date", "calendar"],
   ["assignees", "Assigned to", "user"], ["created", "Created", "calendar-plus"], ["updated", "Updated", "clock"]];
 const DEFAULT_FIELDS = ["priority", "labels", "project", "due", "assignees"];
@@ -46,8 +29,6 @@ const DENSITIES = [["comfortable", "Comfortable"], ["compact", "Compact"]];
 const POST_STATES = [["unresolved", "Unresolved"], ["resolved", "Resolved"], ["all", "All"]];
 const POST_KINDS = [["task", "Tasks"], ["mention", "Mentions"], ["decision", "Decisions"], ["document", "Documents"]];
 const DUE = [["overdue", "Overdue"], ["today", "Due today"], ["week", "Due within 7 days"], ["none", "No due date"]];
-// Filter fields per tab (each a multi-select), with their name and icon. `cycle` comes only from older saved views and
-// shows as a chip that removes it.
 const FILTERS = { tasks: ["status", "priority", "assignees", "labels", "project", "due"], mentions: ["priority"], reviews: [], decisions: ["priority"], posts: ["kind", "here"] };
 const FILTER_DEFS = { status: ["Status", "circle-dashed"], priority: ["Priority", "signal-high"], assignees: ["Assigned to", "user"], labels: ["Labels", "tag"],
   project: ["Project", "folder"], due: ["Due date", "calendar"], cycle: ["Cycle", "repeat"], kind: ["Discussion kind", "messages-square"], here: ["This note", "file-text"] };
@@ -58,7 +39,6 @@ const DEFAULTS = {
   decisions: { sort: "priority", density: "comfortable" },
   posts: { sort: "activity", density: "comfortable", state: "unresolved" },
 };
-// What Related to me includes on each tab (relevance.js and the panels' rules), for its tooltip.
 const RELATED = {
   tasks: "Related to me: tasks assigned to you, and tasks you created while they wait for you (in review, or assigned to nobody).",
   mentions: "Related to me: mentions that name you in their own lines; with Include @all also mentions of everyone.",
@@ -76,8 +56,6 @@ const fieldsOf = value => Array.isArray(value) ? [...new Set(value.filter(id => 
 const valuesOf = value => Array.isArray(value) ? [...new Set(value.filter(item => typeof item === "string" && item && item.length <= 300))].slice(0, 50) : [];
 const deviceKey = actor => (actor ? `${DEVICE}:${actor}` : DEVICE);
 
-// One tab's choices in their canonical shape: unknown or invalid values are left out (they fall back to the team's
-// default, then the built-in one). The same shape serves this device's choices and the team's defaults.
 function tabPrefs(tab, raw) {
   if (!plain(raw)) return {};
   const out = {}, put = (key, value) => { if (value !== undefined) out[key] = value; };
@@ -93,30 +71,23 @@ function tabPrefs(tab, raw) {
     const folded = Object.entries(raw.folded).filter(([key, value]) => key.length <= 600 && typeof value === "boolean").slice(-FOLD_MAX);
     if (folded.length) out.folded = Object.fromEntries(folded);
   }
-  // An empty filter object is a choice too: the member cleared the team's default filters.
   if (plain(raw.filters)) out.filters = Object.fromEntries((FILTERS[tab] || []).map(field => [field, valuesOf(raw.filters[field])]).filter(([, list]) => list.length));
   return out;
 }
 
-// The team's defaults from data.json: the keys of builds before 0.1.0-dev.6 (layout, groupBy, sorts, showSecondary,
-// includeBroadcast, archivedOpen, postsKind, postsStatus) and those of 0.1.0-dev.6 (directions, fields, density,
-// showDone, showCanceled). projectRoot is a team setting of the project picker.
 function teamPrefsFrom(data) {
   const value = plain(data) ? data : {}, raw = {};
   for (const tab of Object.keys(DEFAULTS)) raw[tab] = { sort: value.sorts?.[tab], density: value.density };
   Object.assign(raw.tasks, { layout: value.layout, groupBy: value.groupBy, fields: value.fields, dir: value.directions?.tasks, showDone: value.showDone,
     showCanceled: value.showCanceled ?? value.showSecondary });
   raw.mentions.broadcast = value.includeBroadcast;
-  // archivedOpen opens the Decisions tab's Archived group, whose fold key is decisions:archived (decisions-panel.js).
   if (typeof value.archivedOpen === "boolean") raw.decisions.folded = { [ARCHIVED_GROUP]: !value.archivedOpen };
   raw.posts.state = value.postsStatus;
   if (POST_KINDS.some(([id]) => id === value.postsKind)) raw.posts.filters = { kind: [value.postsKind] };
   return { tabs: Object.fromEntries(Object.entries(raw).map(([tab, prefs]) => [tab, tabPrefs(tab, prefs)])), projectRoot: projectRootOf(value.projectRoot) };
 }
-// The folder whose subfolders the project picker suggests (a team setting in data.json); "项目" by default.
 function projectRootOf(value) {
   const path = typeof value === "string" ? value.trim().replace(/^\/+|\/+$/g, "") : "";
-  // \x22 is the double quote, written so that source scanners pair this file's string quotes correctly.
   return path && path.length <= 512 && !/[\\:*?\x22<>|\u0000-\u001f]/.test(path) && path.split("/").every(part => part && part !== "." && part !== ".." && !part.startsWith(".")) ? path : "项目";
 }
 function readDevice(app, actor) {
@@ -125,11 +96,9 @@ function readDevice(app, actor) {
   const tabs = plain(value?.tabs) ? value.tabs : {};
   return Object.fromEntries(Object.keys(DEFAULTS).map(tab => [tab, tabPrefs(tab, tabs[tab])]));
 }
-// A small detached holder for icons drawn by the kit (status, priority, avatars) that a popover row then adopts.
 const scratch = doc => doc.createElement("span");
 
 const viewOptions = {
-  // This device's choices for the current account; another account (or a late actor) reads its own.
   device() {
     let actor = "";
     try { actor = this.plugin.provider?.()?.getActor?.() || ""; } catch { actor = ""; }
@@ -138,10 +107,8 @@ const viewOptions = {
   },
   saveDevice() {
     const state = this.device();
-    try { (this.app || this.plugin.app)?.saveLocalStorage?.(deviceKey(state.actor), { v: 1, tabs: state.tabs }); } catch { /* The choice holds for this session. */ }
+    try { (this.app || this.plugin.app)?.saveLocalStorage?.(deviceKey(state.actor), { v: 1, tabs: state.tabs }); } catch {}
   },
-  // A view option: the current visit's value (a link that jumped here), else this device's choice, else the team's
-  // default, else the built-in one.
   opt(key, tab = this.mode) {
     const visit = this.visitOf(tab);
     if (visit && Object.hasOwn(visit, key)) return visit[key];
@@ -150,7 +117,6 @@ const viewOptions = {
     const team = this.plugin.teamPrefs?.tabs?.[tab]?.[key];
     return team !== undefined ? team : DEFAULTS[tab]?.[key];
   },
-  // The member's own choice: saved on this device, and it replaces the visit's value of that option.
   setOpt(key, value, tab = this.mode) {
     const visit = this.visitOf(tab);
     if (visit) delete visit[key];
@@ -158,15 +124,10 @@ const viewOptions = {
     (tabs[tab] ||= {})[key] = value;
     this.saveDevice();
   },
-  // A visit: what a link that jumps to a tab (a member's board link, a discussion link) shows there, over this device's
-  // choices and never saved; it ends when the member leaves the tab or closes the Board, and the device's own filters
-  // show again.
   visitOf(tab = this.mode) { return this.visits?.get(tab) || null; },
   setVisit(tab, values) { (this.visits ||= new Map()).set(tab, { ...(this.visits.get(tab) || {}), ...values }); },
   endVisit(tab) { this.visits?.delete(tab); },
-  // The direction of the Tasks sort: the member's, else the key's own.
   direction() { return this.opt("dir", "tasks") || NATURAL[this.state.sortBy] || "asc"; },
-  // Whether a group is folded: this device's choice, else the team's, else `fallback` (some groups start folded).
   isFolded(key, tab = this.mode, fallback = false) {
     const own = this.device().tabs[tab]?.folded?.[key];
     if (typeof own === "boolean") return own;
@@ -180,8 +141,6 @@ const viewOptions = {
     for (const old of keys.slice(0, Math.max(0, keys.length - FOLD_MAX))) delete map[old];
     this.saveDevice();
   },
-  // The filter fields of a tab ({ field: [values] }): the visit's, else this device's, else the team's defaults
-  // (Discussions' kind).
   filtersOf(tab = this.mode) {
     const visit = this.visitOf(tab)?.filters;
     if (visit) return { ...visit };
@@ -193,8 +152,6 @@ const viewOptions = {
     if (values.length) filters[field] = [...values]; else delete filters[field];
     this.setOpt("filters", filters, tab);
   },
-  // A folding group of a tab, folded as this device last left it (`folded`: how it starts otherwise); `build(body)`
-  // draws its rows the first time it is open.
   tabGroup(list, { key, title, icon, count, folded = false, actions = [], build, onOpen }) {
     const mode = this.mode, closed = this.isFolded(key, mode, folded);
     let built = false;
@@ -214,7 +171,6 @@ const viewOptions = {
       + (["@unassigned", INVOLVED].includes(this.state.filters.assignee) ? 1 : 0);
   },
 
-  // ---- Header ----
   buildHeader(root) {
     const bar = this.bar = kit.toolbar(root), end = bar.end;
     bar.el.classList.add("orbit-board-bar");
@@ -230,12 +186,9 @@ const viewOptions = {
     this.layoutControl = kit.segmented(end, { iconsOnly: true, label: t("Layout"), value: this.layout, onChange: id => this.setLayout(id),
       options: LAYOUTS.map(([id, label, icon]) => ({ id, label: t(label), icon })) });
     this.moreButton = kit.iconButton(end, { icon: "more-horizontal", label: t("More actions"), onClick: event => this.openBoardMenu(event) });
-    // Least important first into More: the board menu, the layout switch (also in Display), Filter, Display.
     for (const [node, fold] of [[this.moreButton, "0"], [this.layoutControl.el, "1"], [this.filterButton, "2"], [this.displayButton, "3"]]) node.dataset.fold = fold;
     for (const node of [this.filterButton, this.displayButton]) node.setAttribute("aria-haspopup", "dialog");
     this.moreButton.setAttribute("aria-haspopup", "menu");
-    // Stable names and hooks (the members' guide finds these controls by them): the Filter label shows a count, the
-    // name does not.
     for (const [node, action, name] of [[this.filterButton, "filter", "Filter"], [this.displayButton, "display", "Display"], [this.moreButton, "more", "More actions"]]) {
       node.dataset.action = action; node.setAttribute("aria-label", t(name));
     }
@@ -249,7 +202,6 @@ const viewOptions = {
     this.memberBar.setAttribute("role", "group"); this.memberBar.setAttribute("aria-label", t("Filter by member"));
     this.myTasks = kit.button(sub.start, { label: t("Related to me"), variant: "quiet", size: "small", onClick: () => this.setScope(this.state.filters.assignee === "@me" ? "" : "@me") });
     this.myTasks.dataset.filter = "mine";
-    // Mentions only: mentions of @all, @所有人 or @everyone count as related too (this device's choice, off by default).
     this.broadcastPill = kit.button(sub.start, { label: t("Include @all"), variant: "quiet", size: "small", onClick: () => { this.includeBroadcast = !this.includeBroadcast; this.renderData(); } });
     this.broadcastPill.dataset.filter = "broadcast";
     this.filterChips = kit.el(sub.start, "div", "orbit-board-chips");
@@ -263,7 +215,6 @@ const viewOptions = {
     this.renderData();
   },
 
-  // The tab's primary action: New task on Tasks, New decision on Decisions (with Orbit Decisions), none elsewhere.
   primaryFor(mode) {
     if (mode === "tasks") return { label: "New task", action: "new-task", run: () => new TaskEditorModal(this.plugin).open() };
     const decisions = (this.app || this.plugin.app)?.plugins?.plugins?.["orbit-decisions"]?.api;
@@ -290,7 +241,6 @@ const viewOptions = {
       this.primaryButton.dataset.action = primary.action; this.primaryButton.setAttribute("aria-label", t(primary.label));
     }
     this.primaryButton.disabled = !snapshot.canWrite;
-    // Row 2.
     this.renderMembers(snapshot);
     this.allButton.setAttribute("aria-pressed", String(!scope));
     this.myTasks.setAttribute("aria-pressed", String(scope === "@me"));
@@ -317,7 +267,6 @@ const viewOptions = {
     this.bar.fit();
   },
 
-  // Member avatars: drawn again only when the members or the chosen one change; keyboard focus stays on its avatar.
   renderMembers(snapshot) {
     const scope = this.state.filters.assignee, entries = memberEntries(snapshot), key = JSON.stringify([entries, scope]);
     if (key === this.membersKey) return;
@@ -334,8 +283,6 @@ const viewOptions = {
     }
   },
 
-  // The active filters as chips (each opens its field's values, × removes it), then Clear. Chips are kept per field, so
-  // a popover opened from one stays open while its values change.
   renderChips(snapshot) {
     const mode = this.mode, filters = this.filtersOf(mode), scope = this.state.filters.assignee, entries = [];
     if (scope === "@unassigned") entries.push(["scope", "user", "Member", t("Unassigned")]);
@@ -365,7 +312,6 @@ const viewOptions = {
     box.hidden = !entries.length;
   },
 
-  // A filter's values as one short text: the first value's name, and +n for the rest.
   valueText(field, values, snapshot) {
     const name = value => this.choiceLabel(field, value, snapshot);
     return values.length > 1 ? `${name(values[0])} +${values.length - 1}` : name(values[0]);
@@ -395,9 +341,6 @@ const viewOptions = {
     this.filterButton.focus();
   },
 
-  // ---- Display ----
-  // Every option takes one row. Group by and Sort show their value and open their choices in the same popover (a back
-  // row returns), which keeps the popover short.
   openDisplay(anchor) {
     const mode = this.mode;
     let page = null;
@@ -416,7 +359,6 @@ const viewOptions = {
     }, { placement: "bottom-end", width: 284 });
   },
 
-  // The choices of Group by or Sort; a choice applies at once and returns to the first page.
   buildDisplayChoices(panel, mode, which, back) {
     const row = (section, key, options) => { const node = kit.popRow(section, options); node.dataset.key = key; return node; };
     row(kit.popSection(panel), "back", { label: t(which === "group" ? "Group by" : "Sort"), icon: "chevron-left", onClick: back });
@@ -431,7 +373,6 @@ const viewOptions = {
 
   buildDisplay(panel, mode, redraw) {
     const row = (section, key, options) => { const node = kit.popRow(section, options); node.dataset.key = key; return node; };
-    // A row that opens a page of choices: its value as the hint, then a chevron.
     const opener = (section, key, label, value) => {
       const node = row(section, key, { label: t(label), hint: value, onClick: () => redraw(key) });
       node.setAttribute("aria-haspopup", "true");
@@ -458,7 +399,6 @@ const viewOptions = {
     if (!top.childElementCount) top.remove();
     if (tasks && layout !== "whiteboard") {
       const fields = kit.popSection(panel, t("Fields")), shown = this.opt("fields", "tasks");
-      // The table orders its columns as listed here: the shown fields first, in their order; ↑ moves one earlier.
       const order = layout === "table" ? [...shown, ...FIELDS.map(([id]) => id).filter(id => !shown.includes(id))] : FIELDS.map(([id]) => id);
       order.forEach((id, index) => {
         const [, label, icon] = FIELDS.find(([key]) => key === id), on = shown.includes(id);
@@ -492,14 +432,12 @@ const viewOptions = {
         options: POST_STATES.map(([id, label]) => ({ id, label: t(label) })), onChange: id => { this.setOpt("state", id, "posts"); this.renderData(); } });
     }
     if (!tail.childElementCount) tail.remove();
-    // The team's defaults: on the maintainer's device while Orbit Sync shares Board's settings.
     if (this.plugin.teamEditable?.()) {
       const team = kit.popSection(panel);
       row(team, "team", { label: t("Save as team default"), icon: "users", onClick: () => { void this.plugin.run("Save as team default", () => this.plugin.saveTeamPrefs(this.teamData()), null, this).then(ok => { if (ok) this.showStatus(t("Saved as the team's default view."), "success"); }); } });
     }
   },
 
-  // The current choices as the team's defaults, in data.json's shape (builds before 0.1.0-dev.6 read the older keys).
   teamData() {
     const kinds = this.filtersOf("posts").kind || [], showCanceled = this.opt("showCanceled", "tasks");
     return { layout: this.layout, groupBy: this.state.groupBy, sorts: Object.fromEntries(Object.keys(SORTS).map(tab => [tab, this.opt("sort", tab)])),
@@ -509,8 +447,6 @@ const viewOptions = {
       projectRoot: this.plugin.prefs?.projectRoot };
   },
 
-  // ---- Filter ----
-  // The fields first, then one field's values; a chip opens its field's values directly. Every choice applies at once.
   openFilters(anchor, field = null) {
     const mode = this.mode;
     kit.popover(anchor, panel => {
@@ -550,7 +486,6 @@ const viewOptions = {
       rows.push(row);
     }
     if (!choices.length) kit.el(list, "p", "orbit-board-pop-empty", t("Nothing to choose yet."));
-    // Long lists (labels, projects, members) narrow as you type.
     if (choices.length > 8) {
       const field = kit.search(panel, { placeholder: t("Search…"), onInput: text => { const query = text.trim().toLocaleLowerCase(); for (const row of rows) row.hidden = Boolean(query) && !row.dataset.search.includes(query); } });
       field.el.classList.remove("mod-expand");
@@ -559,7 +494,6 @@ const viewOptions = {
     }
   },
 
-  // The values a filter offers, in the order people read them.
   filterChoices(mode, field, snapshot) {
     const doc = this.contentEl.ownerDocument, tasks = snapshot.tasks.filter(task => !conflicted(task) && !MENTION_KINDS.includes(task.nativeKind));
     const used = pick => [...new Set(tasks.flatMap(pick).filter(Boolean))].sort((a, b) => a.localeCompare(b, language() === "en" ? "en" : "zh-CN"));
@@ -577,7 +511,6 @@ const viewOptions = {
     return [];
   },
 
-  // ---- Layout, grouping, sort ----
   setLayout(layout) {
     if (!LAYOUTS.some(([id]) => id === layout)) return;
     this.layout = layout;
@@ -596,18 +529,12 @@ const viewOptions = {
     this.renderData();
   },
 
-  // ---- Saved views and the board menu ----
-  // A saved view stores the journal's filter shape, one value per field: builds before 0.1.0-dev.6 compare a field with
-  // that one value, so a field with several values would match no task there. Such a field is left out of the shared
-  // view (it stays on this device; unsharedFilters names it), as are the member and due-date filters, which the shape
-  // cannot hold. Views saved by earlier 0.1.0-dev.6 builds with line-separated values still apply (applySavedView).
   viewState() {
     const filters = this.filtersOf("tasks"), one = list => (list || []).length === 1 ? list[0] : "";
     return { filters: { assignee: this.state.filters.assignee, status: one(filters.status), priority: one(filters.priority), label: one(filters.labels),
       project: one(filters.project), cycle: this.state.filters.cycle || "", query: this.state.filters.query },
       groupBy: ["status", "assignee"].includes(this.state.groupBy) ? this.state.groupBy : "status", sortBy: SHARED_SORTS.includes(this.state.sortBy) ? this.state.sortBy : "rank" };
   },
-  // The names of the Tasks filters a shared view leaves out, for the save dialog.
   unsharedFilters() {
     const filters = this.filtersOf("tasks"), several = ["status", "priority", "labels", "project"], unshared = ["assignees", "due"];
     return [...several.filter(field => (filters[field] || []).length > 1), ...unshared.filter(field => (filters[field] || []).length)].map(field => t(FILTER_DEFS[field][0]));
@@ -629,7 +556,6 @@ const viewOptions = {
     }
     this.renderData();
   },
-  // Shared views store only rank, priority or due; another sort saves as Manual order.
   openSaveView() {
     const view = this;
     new SaveViewModal(this.plugin, { state: this.viewState(), unshared: this.unsharedFilters(), get selectedViewId() { return view.selectedViewId; }, set selectedViewId(id) { view.selectedViewId = id; } }).open();

@@ -1,42 +1,4 @@
 "use strict";
-// Document changes (Orbit Collab 0.0.6; the view redesigned in 0.1.0-dev.6): what members changed in a note, the net
-// diff of one change or of several, and the temporary highlight of changed passages. The contract between Orbit Notify
-// (edit rows, team activity), Orbit Comments (the changes button in the margin) and Orbit Identity (a folder's history).
-//
-// A change, as Notify's edit rows carry it (`row.change`) and as the functions below take it:
-//   { path, base, head, editor, at }
-//   path    the note's vault path at `head`
-//   base    the commit before the editor's first change of this editing episode ("" when the editor created the note)
-//   head    the newest commit of the episode
-//   editor  the editor's GitHub login
-//   at      the ISO time of `head`
-//
-// revealChange(app, change, options?) → Promise<boolean>
-//   Opens `change.path` (reusing a leaf that shows it) and flashes the passages that base → head added or changed for a
-//   few seconds, the first one scrolled into view. The note opens at the first passage as it reads now (head's lines
-//   mapped to the current text). Resolves false, after opening the note at `options.line` (0-based, as reveal.js counts
-//   lines; else its top), when the commits are unavailable, nothing changed or no changed line is still there; the note
-//   is opened in every case where it exists, so callers never open it again. Options (0.1.0, all optional): `path`, where
-//   the note lives now when it moved after head (Git still reads change.path); `newLeaf`, where it opens (reveal.js
-//   leafFor); `focus`; `flashMs`; `git`, a caller's long-lived GitHistory, used and left open.
-// openChanges(app, path, options?) → Promise<WorkspaceLeaf>
-//   Opens the changes view of a note (view type `orbit-changes`, 0.1.0-dev.6; a dialog before) in a tab of the main area,
-//   or shows the tab that already holds this note's changes. `options.since` (ms) takes the place of the member's last
-//   look, `options.change` selects that change first, and `options.onSeen()` runs once the look is recorded. A note that
-//   moved since `path` was stored is followed (Identity's moves).
-// registerChangesView(plugin) (0.1.0-dev.6)
-//   Each plugin that bundles this module calls it from onload. Every bundle carries its own copy of this module, so the
-//   copies meet in one record on the app (`app.orbitChangesView`): the first plugin registers the view type and the
-//   others wait; when it unloads, the next one still loaded registers it again, and Obsidian rebuilds the open tabs with
-//   that plugin's code; after the last one the type is unregistered, and its tabs close when the member turned the
-//   plugin off. openChanges registers through the first loaded of Identity, Comments and Notify when no plugin did.
-//
-// The view: one toolbar row (title, the editors' avatars as a filter, the range, 正文 or 含属性, 单栏 or 并排, and
-// 在笔记中高亮), the history rail drawn like a Git graph (laneLayout) and the net diff of the selected change or range
-// (diffModel). Git is only read, and only while the view is open: rev-parse, log, diff and cat-file.
-//
-// Further helpers: listChanges(app, path) reads a note's changes from Git (read-only), lastSeen/markSeen keep when the
-// member last looked at a note's changes (device-local, per account), and readChange(app, change) reads both versions.
 const { normalize } = require("./excerpt");
 const { lineDiff, diffKeys, hunkWords, trimTrailingSpace, MAX_EDITS } = require("../ui/diff");
 const { GitHistory, gitBinary, watchHead } = require("../node/git-history");
@@ -50,13 +12,9 @@ const { ensureKitStyles } = require("../ui/kit-styles");
 const { t, language } = require("../runtime/i18n");
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
-// The diff view groups one editor's consecutive commits to the note less than VIEW_GAP apart into one change, so a
-// morning's editing reads as one entry even when it spanned several sessions.
 const VIEW_GAP = 30 * 60000, LIMIT = 100, HISTORY = 300, CONTEXT = 3, UNFOLD = 20, MIN_FOLD = 4, SEEN_KEY = "orbit-changes-seen", SEEN_MAX = 1000;
 const VIEW = "orbit-changes", HUB = "orbitChangesView", HOSTS = Object.freeze(["orbit-identity", "orbit-comments", "orbit-notify"]);
 const DISPLAY_KEY = "orbit-changes-display", DAY = 86400000;
-// The rail's geometry (px): a node's row, the space between lanes and the graph's side padding. The diff shows old and
-// new side by side from WIDE px of view width; blocks of the diff render as they come near the viewport.
 const ROW = 44, LANE = 14, PAD = 11, WIDE = 900, LINE = 22, FIRST_ROWS = 160;
 
 function validChange(change) {
@@ -102,7 +60,7 @@ function poolFor(root, gitPath) {
           this.timer = null;
           if (this.active === 0 && this.queue.length === 0 && gitPool.get(key) === this) {
             gitPool.delete(key);
-            try { this.git?.dispose(); } catch { /* Already closed. */ }
+            try { this.git?.dispose(); } catch {}
           }
         }, GIT_IDLE_MS);
         this.timer.unref?.();
@@ -163,8 +121,6 @@ const titleOf = path => String(path || "").split("/").at(-1).replace(/\.md$/i, "
 const keyOf = change => `${change.base}:${change.head}:${change.path}`;
 const timeOf = value => Date.parse(value || "") || 0;
 
-// Where HEAD is now and which paths changed since `from` (both names of a rename): { head, paths } with paths null when
-// that cannot be told (no `from`, rewritten history). Read only: rev-parse and diff --raw.
 async function movedPaths(app, from) {
   return withGit(app, async git => {
     const head = await git.head();
@@ -181,8 +137,6 @@ async function computeChanges(git, path, limit) {
   for (const commit of commits) {
     const entry = commit.paths[0] || { status: "M", path, oldPath: path }, editor = commit.login || "";
     const session = parseTrailers(commit.message).find(item => item.path === entry.path)?.session || "";
-    // A change holds only its editor's work: it ends where another commit (a merge, another member's commit to any
-    // file) came in between, so base..head never carries someone else's merged text.
     const joins = open && open.editor === editor && editor && commit.parents[0] === open.head && (commit.at - open.last < VIEW_GAP || (session && session === open.session));
     if (!joins) {
       open = { path: entry.path, oldPath: entry.status === "A" ? "" : entry.oldPath || entry.path, base: entry.status === "A" ? "" : commit.parents[0] || "",
@@ -194,9 +148,6 @@ async function computeChanges(git, path, limit) {
   }
   return changes.reverse().map(({ last, session, at, firstAt, ...change }) => ({ ...change, at: new Date(at).toISOString(), firstAt: new Date(firstAt).toISOString() }));
 }
-// A note's changes, newest first: [{ path, oldPath, base, head, editor, at, firstAt, commits }]. path is the note's name
-// at head, oldPath its name at base ("" when the change created it). Commits by authors without a GitHub noreply address
-// count with editor "". options.git (0.1.0-dev.6): a caller's reader, left open.
 async function listChanges(app, path, { limit = LIMIT, git: given = null } = {}) {
   const { state, git, pooled } = await resolveGitState(app, given);
   const cloneList = list => list.map(item => ({ ...item }));
@@ -218,9 +169,6 @@ async function listChanges(app, path, { limit = LIMIT, git: given = null } = {})
   state.inFlight.set(cacheKey, pending);
   try { return cloneList(await pending); } finally { state.inFlight.delete(cacheKey); }
 }
-// Both versions of a change as LF text: { before, after, oldPath } (before is "" for a created note, after null when
-// head no longer has the note). The name at base comes from the change, else from Git's rename detection. options.git: a
-// caller's reader, left open.
 async function readChange(app, change, { git: given = null } = {}) {
   if (!validChange(change)) throw new Error(t("This change is unavailable."));
   return withGit(app, async git => {
@@ -237,8 +185,6 @@ async function readChange(app, change, { git: given = null } = {}) {
     return { before: before ?? "", after, oldPath };
   }, given);
 }
-// Both versions of many changes in one Git read: Map(change → { before, after }); a change whose versions are not where
-// the change says (a rename that Git must pair) is read on its own, and one that cannot be read is left out.
 async function readTexts(git, changes) {
   const sides = change => [change.base && change.oldPath ? `${change.base}:${change.oldPath}` : "", `${change.head}:${change.path}`];
   const blobs = await git.blobs(changes.flatMap(change => sides(change).filter(Boolean))), result = new Map();
@@ -246,12 +192,10 @@ async function readTexts(git, changes) {
     const [a, b] = sides(change), before = a ? blobText(blobs, a) : "", after = blobText(blobs, b);
     if (before !== null && after !== null) { result.set(change, { before, after }); continue; }
     try { const read = await readChange(null, change, { git }); if (read.after !== null) result.set(change, { before: read.before, after: read.after }); }
-    catch { /* Left out: its node shows no size. */ }
+    catch {}
   }
   return result;
 }
-// The sizes of many changes in one Git read: Map(change → { added, removed }); a change whose versions cannot be read
-// (a rename not recorded in the change, a large file) is left out.
 async function changeSizes(app, changes) {
   const valid = changes.filter(validChange), result = new Map();
   if (!valid.length) return result;
@@ -267,7 +211,6 @@ async function changeSizes(app, changes) {
     return result;
   });
 }
-// Lines added and removed (blank lines do not count).
 function sizes(diff) {
   let added = 0, removed = 0;
   for (const h of diff.hunks) {
@@ -276,15 +219,12 @@ function sizes(diff) {
   }
   return { added, removed };
 }
-// The front matter's last line (0-based, -1 without one): highlights skip it (Identity keeps Author and updated there).
 function frontmatterEnd(lines) {
   if (lines[0] !== "---") return -1;
   for (let i = 1; i < lines.length; i++) if (lines[i] === "---" || lines[i] === "...") return i;
   return -1;
 }
 const headMarksCache = new WeakMap();
-// What head added or changed, in head's lines: { lines: [line], marks: [{ line, from, to }] } (words of lines that were
-// replaced one for one, whole lines otherwise), and where a pure deletion happened (`gaps`).
 function headMarks(diff) {
   const cached = diff?.hunks ? headMarksCache.get(diff.hunks) : null;
   if (cached && cached.aLen === diff.a.length && cached.bLen === diff.b.length && cached.hunksLen === diff.hunks.length
@@ -314,8 +254,6 @@ function headMarks(diff) {
   }
   return value;
 }
-// Head's lines in the current text (a second diff when the note changed since head): line → current line, for the
-// lines that are still the same.
 function lineMap(head, current) {
   const map = new Map();
   const hLen = head.length, cLen = current.length;
@@ -336,14 +274,6 @@ function lineMap(head, current) {
   return map;
 }
 
-// ----- The view's pure parts: lanes, summaries, properties, headings and the rows of a diff -----
-
-// The rail's lanes, like a Git graph. `changes` newest first in; { lanes, lane: [lane of each change], edges: [{ from, to,
-// branch }] } out, where an edge joins an older change (`from`, an index) to a newer one (`to`; -1 is the top of the
-// graph). One editor's changes less than `gap` apart are one stretch of work, whoever else changed the note meanwhile;
-// stretches that overlap in time take separate lanes, each the lowest lane free when it starts, so a history without
-// overlap is one straight line. Lane 0 is the trunk, whose changes join one after another; a stretch in another lane
-// forks from the trunk change before it and joins the trunk change after it (`branch`: the stretch's first change).
 function laneLayout(changes, gap = VIEW_GAP) {
   const lane = changes.map(() => 0), edges = [], spans = [], last = new Map();
   for (let index = changes.length - 1; index >= 0; index--) {
@@ -370,37 +300,29 @@ function laneLayout(changes, gap = VIEW_GAP) {
   }
   return { lanes: Math.max(1, ends.length), lane, edges };
 }
-// The rail's selection after a click: the clicked node, or with Shift the nodes from the anchor to it (rail order).
 function rangeKeys(keys, anchor, target, extend = false) {
   const from = keys.indexOf(anchor), to = keys.indexOf(target);
   if (to < 0) return [];
   if (!extend || from < 0) return [keys[to]];
   return keys.slice(Math.min(from, to), Math.max(from, to) + 1);
 }
-// One net change for several: from the oldest one's base to the newest one's head.
 function netChange(changes) {
   const sorted = [...changes].sort((a, b) => timeOf(a.at) - timeOf(b.at)), oldest = sorted[0], newest = sorted.at(-1);
   return { path: newest.path, oldPath: oldest.oldPath ?? oldest.path, base: oldest.base, head: newest.head, editor: newest.editor, at: newest.at, firstAt: oldest.firstAt || oldest.at };
 }
-// Markdown made plain for one short line: list, heading and quote markers, links, highlights and emphasis go.
 function plainLine(text) {
   return String(text || "").replace(/^\s*(?:>\s*)*(?:[-*+]\s+(?:\[.\]\s+)?|\d{1,9}[.)]\s+|#{1,6}\s+)?/, "")
     .replace(/!?\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2").replace(/!?\[\[([^\]]*)\]\]/g, "$1").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/==|\*\*|__|~~|`/g, "").replace(/\s+/g, " ").trim();
 }
 const clip = (text, limit = 40) => (text.length > limit ? `${text.slice(0, limit - 1)}…` : text);
-// Words cut out of a line keep no punctuation at their edges: "：先完成核心流程" reads 先完成核心流程, "（补充）" 补充.
 const fragment = text => plainLine(text).replace(/^[\s\p{Ps}\p{Pd}\p{Po}]+|[\s\p{Pe}]+$/gu, "");
-// The front matter keys that changed lines of a note's front matter belong to (a list item belongs to the key above).
 function frontmatterKeys(lines, end, indices, into) {
   for (const index of indices) {
     if (index <= 0 || index >= end) continue;
     for (let i = index; i > 0; i--) { const key = /^([^\s#:-][^:]*):/.exec(lines[i])?.[1]?.trim(); if (key) { into.add(key); break; } }
   }
 }
-// What a change did, for its line in the rail: { kind, text, keys }. kind is "created" (no base), "added" or "changed" (the
-// first words the change wrote: added on their own, or replacing others), "removed" (the first words it deleted),
-// "properties" (only front matter: `keys`), "renamed" (only the name: `text` is the new one) or "none".
 function changeSummary(diff, change = {}) {
   if (!change.base) return { kind: "created", text: "", keys: [] };
   const endA = frontmatterEnd(diff.a), endB = frontmatterEnd(diff.b), keys = new Set();
@@ -426,9 +348,6 @@ function changeSummary(diff, change = {}) {
   if (change.oldPath && change.oldPath !== change.path) return { kind: "renamed", text: titleOf(change.path), keys: [] };
   return { kind: "none", text: "", keys: [] };
 }
-// Property changes between two parsed front matters, in the order of the newer one: [{ key, kind, from, to, added,
-// removed }]. kind "list" (a list gained `added` and lost `removed`), "changed" (`from` → `to`), "added" (`to`) or
-// "removed" (`from`). Values are short text; ISO dates of one year drop the year.
 function propertyChanges(before, after) {
   const a = before && typeof before === "object" ? before : {}, b = after && typeof after === "object" ? after : {}, list = [];
   const text = value => clip(value === null || value === undefined ? "" : typeof value === "object" ? JSON.stringify(value) : String(value), 28);
@@ -450,7 +369,6 @@ function propertyChanges(before, after) {
   }
   return list;
 }
-// Markdown headings outside the front matter (lines up to `after`) and code fences: [{ line, level, text }].
 function headingsOf(lines, after = -1) {
   const list = [];
   let fence = null;
@@ -462,7 +380,6 @@ function headingsOf(lines, after = -1) {
   }
   return list;
 }
-// The heading a line sits under and the headings around it, outermost first (the hunk's context line).
 function trailAt(headings, line) {
   const trail = [];
   let level = 7;
@@ -472,9 +389,6 @@ function trailAt(headings, line) {
   }
   return trail;
 }
-// Who wrote what, by content: the lines each step ({ before, after, editor }, oldest first) added and removed, blank
-// lines aside, as Maps from the line (trailing white space removed) to the login; a later step wins. Content, not
-// positions, so steps on parallel branches that a merge joined still count.
 function lineOwners(steps) {
   const added = new Map(), removed = new Map();
   for (const step of steps) {
@@ -504,7 +418,6 @@ async function lineOwnersAsync(steps, { budgetMs = 14, shouldStop = () => false 
   }
   return { added, removed };
 }
-// The members whose steps made a hunk of the net diff (none for a hunk nobody's steps explain, such as blank lines).
 function hunkOwners(diff, h, owners) {
   const found = new Set();
   for (let i = h.a0; i < h.a1; i++) {
@@ -524,14 +437,6 @@ const diffModelWeakCache = new WeakMap();
 const diffModelOidCache = new Map();
 const DIFF_MODEL_CACHE_MAX = 128;
 
-// The rows of a net diff, as the view shows them: segments in order, each a block ({ type: "block", trail, hunks, rows })
-// or a fold of unchanged new lines ({ type: "fold", from, to, leading, trailing }). A block's rows are context rows
-// ({ kind: "context", a, b }) and changes ({ kind: "change", removed: [a], added: [b] }); `a` is -1 for a line whose old
-// number is unknown (the member filter left out the hunk it belongs to). `hunks` are the hunks to show (all by default);
-// unchanged runs keep `context` lines beside a change and fold the rest when at least `minFold` lines would hide. Without
-// `props`, front matter lines are left out (the view shows them as property chips); the empty last line of a text that
-// ends with a line break is never shown. `trail` names the headings above the block's first change; `old` maps each new line
-// to its old line (-1 for a changed one).
 function diffModel(diff, { hunks = diff.hunks, props = false, context = CONTEXT, minFold = MIN_FOLD, oidA = "", oidB = "" } = {}) {
   const fullHunks = hunks === diff.hunks;
   const optKey = `${props ? 1 : 0}:${context}:${minFold}`;
@@ -605,20 +510,17 @@ function diffModel(diff, { hunks = diff.hunks, props = false, context = CONTEXT,
   return result;
 }
 
-// ----- Seen marks: when the member last looked at a note's changes, on this device, per account. -----
 function seenStore(app) {
   let value = null;
   try { value = typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage(SEEN_KEY) : null; } catch { value = null; }
   if (value && typeof value === "object" && value.notes && typeof value.notes === "object" && Number.isSafeInteger(value.since)) return value;
-  // The first run here: changes before now count as seen, so an update does not mark every old change as new.
   const fresh = { since: Date.now(), notes: {} }; saveSeen(app, fresh);
   return fresh;
 }
 function saveSeen(app, value) {
   const entries = Object.entries(value.notes).filter(([, at]) => Number.isSafeInteger(at)).sort((a, b) => b[1] - a[1]).slice(0, SEEN_MAX);
-  try { app?.saveLocalStorage?.(SEEN_KEY, { since: value.since, notes: Object.fromEntries(entries) }); } catch { /* Seen marks are a convenience. */ }
+  try { app?.saveLocalStorage?.(SEEN_KEY, { since: value.since, notes: Object.fromEntries(entries) }); } catch {}
 }
-// When `actor` last looked at `path`'s changes (ms): when they opened the diff view or (Orbit Comments) the note.
 function lastSeen(app, actor, path) {
   const store = seenStore(app), at = store.notes[`${actor || ""}\0${path}`];
   return Number.isSafeInteger(at) ? at : store.since;
@@ -627,7 +529,6 @@ function markSeen(app, actor, path, at = Date.now()) {
   const store = seenStore(app); store.notes[`${actor || ""}\0${path}`] = at; saveSeen(app, store);
 }
 
-// ----- Highlight in the note -----
 async function revealChange(app, change, options = {}) {
   const line = Number.isSafeInteger(options?.line) && options.line >= 0 ? options.line : undefined;
   const path = typeof options?.path === "string" && options.path ? options.path : change?.path;
@@ -635,7 +536,7 @@ async function revealChange(app, change, options = {}) {
   const file = () => (path ? app?.vault?.getAbstractFileByPath?.(path) : null);
   const fallback = async () => {
     try { if (file()) await revealInNote(app, { path, line, flash: line !== undefined }, open); }
-    catch { /* The note is gone; the caller says so. */ }
+    catch {}
     return false;
   };
   if (!validChange(change) || !file()) return fallback();
@@ -644,16 +545,12 @@ async function revealChange(app, change, options = {}) {
   if (texts.after === null) return fallback();
   const diff = lineDiff(texts.before, texts.after), found = headMarks(diff);
   if (!found.lines.length && !found.marks.length && !found.gaps.length) return fallback();
-  // Head's changed lines in a text as it reads now; a deletion shows where the text was (the line after it, or before it
-  // at the end), only when nothing was added.
   const place = current => {
     const map = lineMap(diff.b, current.split("\n")), lines = found.lines.map(item => map.get(item)).filter(Number.isInteger);
     for (const gap of found.gaps) { const at = map.get(Math.min(gap, diff.b.length - 1)) ?? map.get(gap - 1); if (Number.isInteger(at) && !found.lines.length && !found.marks.length) lines.push(at); }
     const marks = found.marks.map(mark => ({ ...mark, line: map.get(mark.line) })).filter(mark => Number.isInteger(mark.line));
     return { lines, marks, first: Math.min(...lines, ...marks.map(mark => mark.line)) };
   };
-  // The saved text decides where the note opens (before 0.1.0 it opened at head's line, which is off when the note
-  // changed above the passage); an open editor's text, which may hold unsaved edits, decides the highlight.
   let saved;
   try { saved = normalize(await app.vault.cachedRead(file())); } catch { saved = texts.after; }
   let spot = place(saved);
@@ -667,12 +564,10 @@ async function revealChange(app, change, options = {}) {
   try {
     if (mode === "source" && view.editor?.cm) return flashChanges(view.editor.cm, { lines: spot.lines, marks: spot.marks }, ms) > 0;
     if (mode === "preview") return (await flashSections(view, [...spot.lines, ...spot.marks.map(mark => mark.line)], ms)) > 0;
-  } catch { /* The note is open; nothing to flash. */ }
+  } catch {}
   return false;
 }
 
-// ----- The view's registration, shared by the copies of this module in several bundles -----
-// The copies meet in one record on the app. A record of another version belongs to a later build, which manages it.
 function parseVersionParts(version) {
   if (typeof version === "number" && Number.isFinite(version)) return [version];
   const m = String(version || "0.0.0").match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/);
@@ -709,10 +604,10 @@ function registerChangesView(plugin, options = {}) {
 function activate(app, hub, owner) {
   const saved = [];
   for (const leaf of app.workspace?.getLeavesOfType?.(VIEW) || []) {
-    try { saved.push({ leaf, state: leaf.getViewState?.() }); } catch { /* Ignore closed leaf. */ }
+    try { saved.push({ leaf, state: leaf.getViewState?.() }); } catch {}
   }
   if (hub.active && hub.active !== owner) {
-    try { app.viewRegistry.unregisterView?.(VIEW); } catch { /* Already gone. */ }
+    try { app.viewRegistry.unregisterView?.(VIEW); } catch {}
   }
   hub.active = owner;
   if (!app.viewRegistry.getViewCreatorByType?.(VIEW)) app.viewRegistry.registerView(VIEW, owner.create);
@@ -721,41 +616,33 @@ function activate(app, hub, owner) {
     try {
       const current = entry.leaf.getViewState?.();
       if (!current?.state?.path && entry.state?.state?.path) void entry.leaf.setViewState?.(entry.state);
-    } catch { /* Replay best effort. */ }
+    } catch {}
   }
 }
-// An owner's plugin unloads. The next owner still loaded takes the view over: unregistering turns the open tabs into
-// placeholders that keep their state, and registering again rebuilds them with that plugin's code. The last owner leaves
-// the type unregistered and closes the tabs only when the member turned its plugin off, as Obsidian does for a view of
-// one plugin.
 function release(app, owner) {
   const hub = app[HUB];
   if (hub?.version !== 1 || !Array.isArray(hub.owners)) return;
   hub.owners = hub.owners.filter(item => item !== owner);
   if (hub.active !== owner) return;
   hub.active = null;
-  try { app.viewRegistry.unregisterView(VIEW); } catch { /* Already gone. */ }
+  try { app.viewRegistry.unregisterView(VIEW); } catch {}
   const next = [...hub.owners]
     .filter(item => item.plugin?._loaded !== false)
     .sort((a, b) => compareStamps(b.stamp, a.stamp))[0];
   if (next) { activate(app, hub, next); return; }
-  if (owner.plugin?._userDisabled) { try { app.workspace.detachLeavesOfType(VIEW); } catch { /* Nothing open. */ } }
+  if (owner.plugin?._userDisabled) { try { app.workspace.detachLeavesOfType(VIEW); } catch {} }
   delete app[HUB];
 }
-// No plugin registered the view (a caller from before registerChangesView): the first loaded plugin of the suite that
-// bundles this module carries the registration.
 function ensureView(app) {
   if (app?.[HUB]?.active || app?.viewRegistry?.getViewCreatorByType?.(VIEW)) return;
   const host = HOSTS.map(id => app?.plugins?.plugins?.[id]).find(plugin => plugin && plugin._loaded !== false);
   if (!host || !registerChangesView(host)) throw new Error(t("Enable Orbit Identity to see the changes of a note."));
 }
-// The view's records in the suite's diagnostics (counts, timings and error names only), under the registering plugin.
 function report(app, level, event, fields = {}) {
-  try { app?.orbitDiagnostics?.push?.({ plugin: app?.[HUB]?.active?.plugin?.manifest?.id || "orbit", level, event, ...fields }); } catch { /* Diagnostics are optional. */ }
+  try { app?.orbitDiagnostics?.push?.({ plugin: app?.[HUB]?.active?.plugin?.manifest?.id || "orbit", level, event, ...fields }); } catch {}
 }
 function identityApi(app) { const api = app?.plugins?.plugins?.["orbit-identity"]?.api; return api?.version === 1 ? api : null; }
 function actorOf(app) { try { const login = identityApi(app)?.getActor?.(); return typeof login === "string" && LOGIN.test(login) ? login : ""; } catch { return ""; } }
-// Where a stored path lives now: the path itself while the note exists or when Identity knows no move.
 function followPath(app, path) {
   if (app?.vault?.getAbstractFileByPath?.(path)) return path;
   try {
@@ -775,26 +662,21 @@ async function openChanges(app, path, options = {}) {
   const since = Number.isSafeInteger(options?.since) ? options.since : lastSeen(app, actor, where);
   const workspace = app.workspace;
   const find = () => workspace.getLeavesOfType(VIEW).find(item => { try { return item.getViewState()?.state?.path === where; } catch { return false; } });
-  // The tab is looked up before registering: a registration rebuilds the type's tabs, which leaves them out of the list
-  // for a moment (a placeholder tab after a plugin reload would otherwise get a twin).
   const existing = find();
   ensureView(app);
   const leaf = existing || find() || workspace.getLeaf("tab");
   await leaf.setViewState({ type: VIEW, active: true, state: { path: where, since, ...(validChange(options?.change) ? { change: options.change } : {}) } });
-  try { await workspace.revealLeaf?.(leaf); } catch { /* Revealing is cosmetic. */ }
+  try { await workspace.revealLeaf?.(leaf); } catch {}
   markSeen(app, actor, where);
-  try { options?.onSeen?.(); } catch { /* The caller's own refresh. */ }
+  try { options?.onSeen?.(); } catch {}
   return leaf;
 }
 
-// ----- The view -----
 let kitModule = null;
-// The kit draws with Obsidian's setIcon and Scope, so it loads with the view, not with this module (offline tests and
-// bundles load this module without drawing anything).
 const ui = () => (kitModule ||= require("./ui-kit"));
 const separator = () => (language() === "en" ? ", " : "、");
 function person(app, parent, login, options = {}) {
-  if (login) { try { const node = identityApi(app)?.renderPerson?.(parent, login, options); if (node) return node; } catch { /* Drawn below. */ } }
+  if (login) { try { const node = identityApi(app)?.renderPerson?.(parent, login, options); if (node) return node; } catch {} }
   const node = parent.ownerDocument.createElement(options.onClick ? "button" : "span");
   node.className = "orbit-person orbit-changes-unknown"; node.textContent = login ? login.slice(0, 2).toUpperCase() : "?";
   if (login) node.style.setProperty("--orbit-person-hue", String(personColor(login)));
@@ -804,7 +686,6 @@ function person(app, parent, login, options = {}) {
 }
 const membersOf = app => { try { return identityApi(app)?.getMembers?.() || []; } catch { return []; } };
 const nameOf = (members, login) => (login ? members.find(member => member?.id === login)?.label || login : t("Unknown"));
-// The avatar filter skips empty logins, so a change without a known editor takes part under this stand-in.
 const UNKNOWN_EDITOR = "\u0000unknown";
 function exactTime(at) {
   const time = timeOf(at);
@@ -822,8 +703,6 @@ function summaryText(summary) {
   return { created: t("Created the note"), added: t("Added: {text}", { text }), changed: t("Changed to: {text}", { text }), removed: t("Removed: {text}", { text }),
     properties: t("Changed properties: {keys}", { keys: summary.keys.join(separator()) }), renamed: t("Renamed to: {name}", { name: text }) }[summary.kind] || t("No difference");
 }
-// One line with its word marks (ranges of changed characters) as <ins> or <del>; a line changed as a whole keeps only
-// its tint.
 function lineText(parent, text, ranges, tag) {
   const doc = parent.ownerDocument, span = doc.createElement("span");
   span.className = "orbit-changes-text"; parent.appendChild(span);
@@ -839,14 +718,11 @@ function lineText(parent, text, ranges, tag) {
   if (!text) span.append("​");
   return span;
 }
-// A note's front matter as an object: {} without one, null when it does not parse (the view then shows its lines).
 function matterOf(lines, end, parse) {
   if (end < 0) return {};
   try { const value = parse(lines.slice(1, end).join("\n")); return value === null || value === undefined ? {} : typeof value === "object" && !Array.isArray(value) ? value : null; } catch { return null; }
 }
 const displayOf = app => { try { const value = app.loadLocalStorage?.(DISPLAY_KEY); return { props: value?.props === true, split: value?.split === true }; } catch { return { props: false, split: false }; } };
-// An edge of the rail's graph from an older node (below) to a newer one: straight within a lane; a fork leaves its lane
-// just above the older node, a join enters the newer node's lane just below it.
 function edgePath(x1, y1, x2, y2, fork) {
   if (x1 === x2) return `M${x1} ${y1}V${y2}`;
   const bend = Math.min(y1 - y2, ROW), middle = fork ? y1 - bend / 2 : y2 + bend / 2;
@@ -862,7 +738,6 @@ function svg(parent, tag, attributes = {}, className = "") {
 }
 
 let ChangesView = null;
-// The view extends Obsidian's ItemView, which only Obsidian has: the class is made when the first view opens.
 function viewClass() {
   if (ChangesView) return ChangesView;
   const { ItemView, Notice, parseYaml, setIcon } = require("obsidian");
@@ -899,8 +774,6 @@ function viewClass() {
       root.style.setProperty("--orbit-changes-line", `${LINE}px`);
       this.bar = kit.toolbar(kit.el(root, "div", "orbit-changes-head"));
       this.heading = kit.el(this.bar.start, "div", "orbit-ui-toolbar-title orbit-changes-title");
-      // The editors' filter is the kit's avatar filter (avatarFilter); renderPeople() gives it the editors. A change
-      // without a known editor (login "") has an avatar of its own under a stand-in login.
       const editorOf = key => (key === UNKNOWN_EDITOR ? "" : key), keyOf = editor => (editor ? editor : UNKNOWN_EDITOR);
       this.peopleIds = keyOf;
       this.peopleFilter = kit.avatarFilter(this.bar.end, { title: t("Members"), max: 6,
@@ -914,7 +787,6 @@ function viewClass() {
         options: [{ id: "text", label: t("Body text") }, { id: "props", label: t("With properties") }] });
       this.layoutControl = kit.segmented(this.bar.end, { label: t("Diff layout"), iconsOnly: true, value: this.display.split ? "split" : "unified", onChange: id => this.setDisplay({ split: id === "split" }),
         options: [{ id: "unified", icon: "rows-2", label: t("Unified") }, { id: "split", icon: "columns-2", label: t("Side by side") }] });
-      // A narrow row folds the layout switch first, then 正文/含属性, then the range; 在笔记中高亮 always shows.
       this.layoutControl.el.dataset.fold = "1"; this.contentControl.el.dataset.fold = "2"; this.rangeControl.el.dataset.fold = "3";
       this.highlightButton = kit.button(this.bar.end, { label: t("Highlight in the note"), icon: "highlighter", variant: "primary", onClick: () => { void this.highlight(); } });
       this.highlightButton.dataset.action = "highlight";
@@ -927,7 +799,6 @@ function viewClass() {
       this.observer = new win.IntersectionObserver(entries => this.reveal(entries), { root: this.pane, rootMargin: "600px 0px" });
       this.resizer = new win.ResizeObserver(() => this.onResize());
       this.resizer.observe(root);
-      // The note moved: the view follows it at once; Git reads it under its new name once the move is committed.
       this.registerEvent(this.app.vault.on("rename", (file, old) => {
         if (old !== this.path) return;
         this.path = file.path; this.retitle(); this.app.workspace.requestSaveLayout?.();
@@ -948,13 +819,12 @@ function viewClass() {
     async onClose() {
       this.closed = true; this.serial++; this.diffSerial++;
       clearTimeout(this.headTimer);
-      try { this.stopHead?.(); } catch { /* Stopped. */ }
+      try { this.stopHead?.(); } catch {}
       this.stopHead = null;
       this.observer?.disconnect(); this.resizer?.disconnect(); this.more?.disconnect(); this.more = null;
-      try { this.git?.dispose(); } catch { /* Already closed. */ }
+      try { this.git?.dispose(); } catch {}
       this.git = null; this.model = null; this.contentEl.replaceChildren();
     }
-    // The layout switch shows only from WIDE px: below that the diff has one column whatever the setting.
     onResize() {
       if (this.closed || !this.layoutControl) return;
       const width = this.contentEl.clientWidth;
@@ -963,15 +833,13 @@ function viewClass() {
       if (this.model && this.display.split) this.renderDiff();
     }
     get split() { return this.display.split && this.wide === true; }
-    // Not named `icon`: Obsidian's View keeps its tab icon in a property of that name.
     glyph(name) {
       const holder = this.contentEl.ownerDocument.createElement("span");
-      try { setIcon(holder, name); } catch { /* Decoration only. */ }
+      try { setIcon(holder, name); } catch {}
       const glyph = holder.querySelector("svg") || holder;
       glyph.setAttribute("aria-hidden", "true");
       return glyph;
     }
-    // The view's Git reader and the watch of HEAD: they exist while the view is open.
     async reader() {
       if (this.git) return this.git;
       const root = this.app.vault.adapter?.getBasePath?.();
@@ -982,7 +850,6 @@ function viewClass() {
       try { this.stopHead = watchHead({ root, onChange: () => { clearTimeout(this.headTimer); this.headTimer = setTimeout(() => { void this.headMoved(); }, 1500); } }); } catch { this.stopHead = null; }
       return git;
     }
-    // HEAD moved (a pull, a commit): the history is read again only when the move touched this note.
     async headMoved() {
       if (this.closed || !this.git || !SHA.test(this.head)) return;
       try {
@@ -991,10 +858,8 @@ function viewClass() {
         const names = new Set([this.path, ...(this.all || []).map(change => change.path)]);
         if ((await this.git.diff(this.head, head)).some(entry => names.has(entry.path) || names.has(entry.oldPath))) await this.read({ keep: true });
         else this.head = head;
-      } catch { /* The next move tries again. */ }
+      } catch {}
     }
-    // Reads the note's history. `fresh`: another note, so the filter and the selection start over; `keep`: the same note
-    // read again after HEAD moved, which redraws only when its history differs and keeps the selection.
     async read({ fresh = false, keep = false } = {}) {
       const serial = ++this.serial, started = Date.now();
       const resolved = this.path ? followPath(this.app, this.path) : "";
@@ -1017,8 +882,6 @@ function viewClass() {
       if (serial !== this.serial || this.closed) return;
       const wanted = this.wanted, same = change => change.head === wanted?.head;
       this.wanted = null;
-      // A change from a caller (Identity's history groups commits its own way) is found by its newest commit, else shown
-      // as it came.
       let pick = wanted ? all.find(change => same(change) && change.base === wanted.base) || all.find(same) : null;
       if (wanted && !pick) { pick = { ...wanted, oldPath: wanted.oldPath ?? wanted.path, firstAt: wanted.firstAt || wanted.at, extra: true }; all = [...all, pick].sort((a, b) => timeOf(b.at) - timeOf(a.at)); }
       if (keep && !pick && this.all && head === this.head && all.map(keyOf).join("\n") === this.all.map(keyOf).join("\n")) return;
@@ -1053,10 +916,7 @@ function viewClass() {
       if (!this.heading) return;
       this.heading.textContent = t("Changes to {name}", { name: titleOf(this.path) }); this.heading.title = this.path;
     }
-    // The tab, Obsidian's view header and the toolbar name the note; Obsidian sets the header's title only when a view opens.
     retitle() { this.leaf.updateHeader?.(); this.titleEl?.setText?.(this.getDisplayText()); this.renderTitle(); }
-    // The changes of the range, newest first; the aggregate "since you last looked" heads the rail in every range while
-    // others' changes are unseen.
     nodesOf() {
       const cut = this.range === "since" ? this.since : this.range === "week" ? Date.now() - 7 * DAY : -Infinity;
       return (this.all || []).filter(change => timeOf(change.at) > cut);
@@ -1071,15 +931,12 @@ function viewClass() {
     }
     setDisplay(patch) {
       this.display = { ...this.display, ...patch };
-      try { this.app.saveLocalStorage?.(DISPLAY_KEY, this.display); } catch { /* A device preference only. */ }
+      try { this.app.saveLocalStorage?.(DISPLAY_KEY, this.display); } catch {}
       if (this.model) this.renderDiff();
     }
-    // The editors as avatars: a click shows only that member's changes (several may be chosen), the others' nodes dim
-    // and their hunks leave the diff. Six avatars at most; the rest are choices in a popover.
     renderPeople() {
       const editors = [...new Set((this.all || []).map(change => change.editor || ""))];
       for (const login of [...this.filter]) if (!editors.includes(login)) this.filter.delete(login);
-      // The kit draws the avatars (six at most, the rest behind +n), Clear and the dimming; the view keeps the choice.
       this.peopleFilter.update(editors.map(this.peopleIds));
       this.peopleFilter.set([...this.filter].map(this.peopleIds));
       this.people.hidden = editors.length < 2;
@@ -1092,7 +949,6 @@ function viewClass() {
       if (this.model) this.renderDiff();
     }
 
-    // ----- The rail: the history as a Git graph, 30 nodes at a time -----
     renderRail() {
       const kit = ui(), all = this.all || [], now = Date.now();
       this.more?.disconnect(); this.more = null; this.graph = null; this.nodesEl = null;
@@ -1130,13 +986,11 @@ function viewClass() {
       if (this.offset && !this.facts.has(keyOf(this.sinceChange))) missing.push(this.sinceChange);
       void this.loadFacts(missing);
     }
-    // One node's row: avatar, name, time and size, and on a second line what the change did. index -1: the aggregate.
     renderNode(index) {
       const kit = ui(), members = membersOf(this.app), since = index < 0, change = since ? this.sinceChange : this.changes[index];
       const key = since ? "since" : keyOf(change), editor = since ? "" : change.editor || "", facts = this.facts.get(keyOf(change));
       const row = kit.row(this.nodesEl, { selected: this.selected.includes(key), onOpen: event => this.pick(key, Boolean(event?.shiftKey)) });
       row.classList.add("orbit-changes-node-row"); row.removeAttribute("aria-current");
-      // data-change: the change's newest commit ("since" for the aggregate), a stable handle for scripts and guides.
       Object.assign(row.dataset, { key, change: since ? "since" : change.head, editor, lane: String(since ? 0 : this.layout.lane[index]) });
       row.setAttribute("role", "option"); row.setAttribute("aria-selected", String(this.selected.includes(key)));
       row.tabIndex = key === (this.anchor || this.selected[0]) ? 0 : -1;
@@ -1146,7 +1000,6 @@ function viewClass() {
         kit.cell(row, "mod-title", t("Since you last looked"));
         kit.cell(row, "mod-meta");
         stats(kit.cell(row, "mod-num"), facts);
-        // The count goes to the second line, beside who made the changes, so the title keeps its room.
         const detail = kit.cell(row, "mod-detail"), editors = [...new Set(this.unseen.map(item => item.editor || ""))];
         kit.avatarStack(detail, editors, { renderPerson: (parent, login) => person(this.app, parent, login, { members }) });
         kit.el(detail, "span", "orbit-changes-detail-text", `${t("{count} changes", { count: this.unseen.length })} · ${editors.map(login => nameOf(members, login)).join(separator())}`);
@@ -1162,8 +1015,6 @@ function viewClass() {
       row.classList.toggle("is-dimmed", this.dimmed(key, editor));
       return row;
     }
-    // The graph behind the drawn rows: lanes and their forks and joins, then a node per change in its editor's colour
-    // (filled while not seen yet) and the aggregate's diamond on top.
     drawGraph() {
       const { lane, edges } = this.layout, offset = this.offset, graph = this.graph, width = Number(graph.getAttribute("width")), height = (this.drawn + offset) * ROW;
       const x = index => PAD + (index < 0 ? 0 : lane[index]) * LANE, y = index => (index < 0 ? 0 : index + offset) * ROW + ROW / 2;
@@ -1171,7 +1022,6 @@ function viewClass() {
       graph.replaceChildren(); graph.setAttribute("height", String(height)); graph.setAttribute("viewBox", `0 0 ${width} ${height}`);
       for (const edge of edges) {
         if (edge.to >= this.drawn || (edge.to < 0 && !offset)) continue;
-        // An older end that is not drawn yet runs off the bottom; the next page draws it.
         const y1 = edge.from < this.drawn ? y(edge.from) : height + ROW, branch = edge.branch >= 0;
         const path = svg(graph, "path", { d: edgePath(x(edge.from), y1, x(edge.to), y(edge.to), branch && edge.to === edge.branch) }, `orbit-changes-edge${branch ? " is-branch" : ""}`);
         if (branch) tint(path, this.changes[edge.branch].editor || "");
@@ -1189,7 +1039,6 @@ function viewClass() {
       for (let index = 0; index < this.drawn; index++) { const change = this.changes[index]; node(index, keyOf(change), change.editor || "", this.isUnseen(change) ? "is-unseen" : "is-seen"); }
     }
     rowOf(key) { return [...this.rail.querySelectorAll(".orbit-changes-node-row")].find(row => row.dataset.key === key) || null; }
-    // Sizes and one-line summaries of the drawn changes, one Git read per page; only these facts stay, not the texts.
     async loadFacts(changes) {
       if (!changes.length || this.closed) return;
       const serial = this.serial, nodesEl = this.nodesEl;
@@ -1211,7 +1060,6 @@ function viewClass() {
         if (count < texts.size) await yieldTurn();
       }
     }
-    // A click selects one node; with Shift the nodes from the last clicked one (the anchor) to this one.
     pick(key, extend = false) {
       const order = [...this.rail.querySelectorAll(".orbit-changes-node-row")].map(row => row.dataset.key).filter(item => item !== "since");
       if (extend && key !== "since" && this.anchor) this.selected = rangeKeys(order, this.anchor === "since" ? order[0] : this.anchor, key, true);
@@ -1226,7 +1074,6 @@ function viewClass() {
       }
       for (const node of this.graph?.querySelectorAll(".orbit-changes-node") || []) node.classList.toggle("is-selected", this.selected.includes(node.dataset.key));
     }
-    // ↑ and ↓ move the selection and with Shift extend it; Home and End go to the ends.
     railKey(event) {
       const rows = [...this.rail.querySelectorAll(".orbit-changes-node-row")], at = rows.indexOf(event.target.closest?.(".orbit-changes-node-row"));
       if (at < 0 || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
@@ -1236,9 +1083,6 @@ function viewClass() {
       this.pick(next.dataset.key, event.shiftKey);
     }
 
-    // ----- The diff of the selection -----
-    // The selection as one net change with the changes that made it: the aggregate runs from the oldest unseen change's
-    // base to HEAD (the note as it is now), a range from its oldest change's base to its newest change's head.
     selection() {
       if (this.selected[0] === "since") return this.sinceChange ? { since: true, steps: this.sinceSteps, change: this.sinceChange } : null;
       const steps = (this.all || []).filter(change => this.selected.includes(keyOf(change)));
@@ -1252,8 +1096,6 @@ function viewClass() {
       let texts, owners;
       try {
         const git = await this.reader(), editors = new Set(chosen.steps.map(step => step.editor || ""));
-        // The texts of recent selections stay, so going back to one costs no Git read; a long note's texts are large, so
-        // at most 64 versions are kept.
         const needed = [chosen.change, ...(editors.size > 1 ? chosen.steps : [])];
         const wanted = needed.filter(change => !this.texts.has(keyOf(change)));
         const cacheSet = (key, pair) => {
@@ -1279,7 +1121,6 @@ function viewClass() {
           cacheSet(keyOf(chosen.change), texts);
         }
         if (serial !== this.diffSerial || this.closed) return;
-        // Who made which hunk: with one editor everything is theirs; with several the changes are replayed cooperatively.
         owners = editors.size > 1
           ? await lineOwnersAsync(
             [...chosen.steps].reverse().map(step => ({ ...this.texts.get(keyOf(step)), editor: step.editor || "" })).filter(step => typeof step.after === "string"),
@@ -1308,8 +1149,6 @@ function viewClass() {
       if (!cached) { cached = hunkOwners(diff, h, owners); hunkOwnersCache?.set(h, cached); }
       return cached;
     }
-    // The caption, the property chips (unless 含属性 is on), then blocks of changes and folds of unchanged lines; blocks
-    // after the first screen are placeholders until they come near the viewport.
     renderDiff({ top = false } = {}) {
       const kit = ui(), { diff } = this.model, scroll = top ? 0 : this.pane.scrollTop;
       this.observer.disconnect(); this.lazy = new Map();
@@ -1351,7 +1190,6 @@ function viewClass() {
         this.fillBlock(entry.target, segment);
       }
     }
-    // Who, when and how much: one line above the diff.
     caption() {
       const kit = ui(), { chosen, size } = this.model, members = membersOf(this.app), line = kit.el(this.pane, "div", "orbit-ui-meta orbit-changes-caption");
       if (chosen.since) kit.el(line, "span", "orbit-changes-caption-title", t("Changes since you last looked"));
@@ -1366,7 +1204,6 @@ function viewClass() {
       time.title = count > 1 && first !== last ? `${exactTime(first.firstAt || first.at)} – ${exactTime(last.at)}` : exactTime(chosen.change.at);
       stats(line, size);
     }
-    // 属性: one row of chips for the front matter, `updated 11-08 → 11-10`, `Author + alphainfix`.
     properties(list) {
       if (!list.length) return;
       const kit = ui(), row = kit.el(this.pane, "div", "orbit-changes-props");
@@ -1379,7 +1216,6 @@ function viewClass() {
         kit.el(chip, "span", "orbit-changes-prop-value", value);
       }
     }
-    // A block: its context line (the headings above its first change, and who made it when several did), then its rows.
     fillBlock(box, segment) {
       const kit = ui(), { diff } = this.model, members = membersOf(this.app), head = kit.el(box, "div", "orbit-changes-context"), trail = segment.trail;
       head.appendChild(this.glyph("hash"));
@@ -1402,8 +1238,6 @@ function viewClass() {
         }
       }
     }
-    // One row of the single column (a context row is two halves in the side-by-side layout): one gutter with the line's
-    // number in the note now (none for a removed line), the + or − in the margin and the text.
     line(parent, kind, a, b, text, ranges) {
       const kit = ui();
       if (this.split) { const pair = kit.el(parent, "div", "orbit-changes-pair"); this.half(pair, "context", a, text); this.half(pair, "context", b, text); return; }
@@ -1418,8 +1252,6 @@ function viewClass() {
       kit.el(half, "span", "orbit-changes-num", kind !== "empty" && Number.isInteger(index) && index >= 0 ? String(index + 1) : "");
       if (kind === "empty") kit.el(half, "span", "orbit-changes-text"); else lineText(half, text ?? "", ranges, kind === "added" ? "ins" : "del");
     }
-    // A run of unchanged lines: one slim row; each click shows 20 more beside the changes around it (above the next change
-    // before the first one, below the last change after it, half and half between two).
     fold(segment) {
       const kit = ui(), { diff } = this.model, holder = kit.el(this.pane, "div", "orbit-changes-fold-run");
       const upper = kit.el(holder, "div", "orbit-changes-unfolded"), button = kit.el(holder, "button", "orbit-changes-fold"), lower = kit.el(holder, "div", "orbit-changes-unfolded");
@@ -1445,7 +1277,6 @@ function viewClass() {
       });
       update();
     }
-    // 在笔记中高亮: the note opens (or its tab comes to the front) and the selection's passages flash.
     async highlight() {
       const chosen = this.selection(), button = this.highlightButton;
       if (!chosen) return;

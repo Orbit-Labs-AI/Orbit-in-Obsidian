@@ -1,4 +1,3 @@
-/* Person avatars and mention pills, shared by every Orbit plugin. */
 .orbit-person {
   --orbit-person-hue: 215;
   display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;
@@ -14,7 +13,6 @@ body button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px
 .orbit-person:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 3px; }
 .orbit-person.is-selected { outline: 2px solid var(--interactive-accent); outline-offset: 3px; }
 .orbit-author-control { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline: 4px; }
-/* A contributor chip: the avatar plus a small remove button that shows on hover or keyboard focus (always on touch). */
 .orbit-author-chip { position: relative; display: inline-flex; align-items: center; }
 .orbit-author-remove {
   position: absolute; top: -5px; right: -5px; display: inline-flex; align-items: center; justify-content: center;
@@ -30,7 +28,6 @@ body button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px
 .orbit-author-control[hidden] { display: none !important; }
 .orbit-property-person .metadata-property-value > :not(.orbit-author-control) { display: none !important; }
 .orbit-property-person .metadata-property-value { min-height: 30px; }
-/* Member mentions: one pill per member color in Reading view, Live Preview and Source mode. */
 .orbit-mention .orbit-person-mention,
 .cm-content .orbit-mention-live {
   display: inline; width: auto; height: auto; min-width: 0; padding: 0 6px;
@@ -55,9 +52,6 @@ body button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px
 body .orbit-member-option { display: flex; align-items: center; gap: 10px; padding: 8px; }
 .orbit-member-option small { color: var(--text-muted); }
 
-/* Broadcast mentions (@all) */
-/* One accent pill in Reading view, Live Preview and Source mode, and the picker's avatar. The body prefix outranks
-   the per-theme member colors in either rule order; theme variables keep it legible in light and dark themes. */
 body .orbit-mention .orbit-person-mention.orbit-mention-all,
 body .cm-content .orbit-mention-live.orbit-mention-all,
 body .orbit-person.orbit-mention-all-avatar {

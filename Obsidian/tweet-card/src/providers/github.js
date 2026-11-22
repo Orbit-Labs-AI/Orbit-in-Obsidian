@@ -1,29 +1,19 @@
 'use strict';
 
-// GitHub issues, pull requests, repositories and commits. With Orbit Projects enabled, its API answers (`lookup` from
-// its device cache, then `fetchCard`, one authenticated request), so only that plugin holds a token; while it is not
-// loaded or not connected the card shows the short text and asks to connect, and nothing is cached. Without Orbit
-// Projects the public API answers without a token (public repositories, 60 requests an hour per address); at the rate
-// limit the provider pauses until GitHub's reset time.
-
 const { lang } = require('../strings');
 const { request, jsonOf, headersOf } = require('../fetch');
 const { cleanText, formatCount, formatTime, renderLinkCard, renderLinkLoading, renderLinkStatus } = require('../render');
 
 const PROJECTS = 'orbit-projects';
 const API = 'https://api.github.com';
-const DATA = 1;                    // bump when the cached shape changes
+const DATA = 1;
 const HOUR = 3600e3;
-// First path segments that are GitHub's own pages, not owners.
 const RESERVED = new Set(['about', 'account', 'apps', 'codespaces', 'collections', 'customer-stories', 'dashboard', 'enterprise',
   'events', 'explore', 'features', 'issues', 'login', 'logout', 'marketplace', 'new', 'notifications', 'orgs', 'organizations',
   'pricing', 'pulls', 'search', 'security', 'settings', 'signup', 'site', 'sponsors', 'stars', 'team', 'topics', 'trending', 'users']);
 const NAME = /^[A-Za-z0-9_.-]{1,100}$/;
-// The public API's rate limit: no request before this time.
 const limit = { until: 0 };
 
-// { kind: repo | issue | pr | commit, owner, repo, number, sha } as written in the URL, or null for other pages
-// (files, wikis), which a "card" link shows through the web provider.
 function target(href) {
   let url;
   try { url = new URL(href); } catch (_) { return null; }
@@ -53,7 +43,6 @@ function shortText(key, url) {
   return t.kind === 'repo' ? base : t.kind === 'commit' ? `${base}@${t.sha.slice(0, 7)}` : `${base}#${t.number}`;
 }
 
-// Orbit Projects: { enabled, api } (api only while it is loaded and offers the card calls).
 function projects(app) {
   const api = app?.plugins?.plugins?.[PROJECTS]?.api;
   const usable = api && typeof api.lookup === 'function' && typeof api.fetchCard === 'function' ? api : null;
@@ -64,9 +53,6 @@ function attempt(call) {
   try { return call(); } catch (_) { return null; }
 }
 
-// Orbit Projects' cards: { repo, number, kind: issue | pull, title, state, draft, updated } for an issue or a pull request
-// (also a pull request's sub-page), { repo, kind: 'repo', title, text, stars, language } for a repository and
-// { repo, kind: 'commit', sha, title, author, updated } for a commit: the fields fromApi() gives each kind.
 function fromProjects(hit, t) {
   const repo = cleanText(hit.repo || `${t.owner}/${t.repo}`, 140);
   if (hit.kind === 'repo') {
@@ -134,8 +120,6 @@ async function publicFetch(t, previous, { suggestConnect = false } = {}) {
   return { state: 'ok', data: fromApi(t, json), etag: head.etag || undefined };
 }
 
-// Without a request: Orbit Projects' cached answer when available; otherwise let fetchCard run
-// (which falls back to public GitHub API while disconnected, or asks Projects when connected).
 function local(ref, app) {
   const { enabled, api } = projects(app);
   if (!enabled) return null;
@@ -189,7 +173,6 @@ function render(host, data, settings, ref) {
   });
 }
 
-// At 240 px the site line, a three-line title and the wrapped meta line still read well.
 const provider = {
   id: 'github',
   minWidth: 240,

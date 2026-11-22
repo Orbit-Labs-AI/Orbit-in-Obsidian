@@ -1,13 +1,5 @@
 'use strict';
 
-// Hardened HTTPS fetcher for Orbit Cards (`V3-20`).
-// On desktop / Node, uses `node:https` + `node:dns` directly so we can:
-// - resolve DNS once and assert every returned IP passes `isPublicIP()` (pinning the custom lookup to eliminate TOCTOU DNS rebinding);
-// - disable automatic redirects and re-validate every redirect hop with `fetchable()` up to `MAX_REDIRECTS`;
-// - enforce timeouts with `AbortController` and explicit socket/stream destruction;
-// - cap buffered response bytes via streaming instead of allocating unbounded payloads.
-// Falls back to Obsidian's `requestUrl` only on platforms without `node:https` (mobile) or when explicitly mocked in unit tests.
-
 const { requestUrl } = require('obsidian');
 const { fetchable, isPublicIP } = require('./policy');
 
@@ -23,7 +15,7 @@ function nodeDeps() {
     const dns = require('node:dns');
     const net = require('node:net');
     if (typeof https?.request === 'function' && typeof dns?.lookup === 'function') return { https, http, dns, net };
-  } catch (_) { /* Unavailable on Obsidian mobile webview. */ }
+  } catch (_) {}
   return null;
 }
 
@@ -224,7 +216,6 @@ async function request(url, headersOrOptions) {
   const useNode = Boolean(opts.useNode || opts.httpsRequest || opts.lookup || (deps && (!requestUrl || !requestUrl.__orbitMock)));
   if (useNode) return nodeRequest(url, opts, deps);
 
-  // Unit-test stub / mobile fallback when `node:https` is unavailable or stubbed `requestUrl` is active.
   const validateUrl = typeof opts.validateUrl === 'function' ? opts.validateUrl : fetchable;
   if (!validateUrl(url)) throw new Error('blocked-url');
   const timeoutMs = Number.isFinite(opts.timeout) && opts.timeout > 0 ? opts.timeout : TIMEOUT;
@@ -246,7 +237,6 @@ function jsonOf(response) {
   try { return response.json; } catch (_) { return null; }
 }
 
-// Response headers with lower-case names, whatever the platform delivered.
 function headersOf(response) {
   const headers = {};
   for (const [name, value] of Object.entries(response?.headers || {})) headers[name.toLowerCase()] = String(value);

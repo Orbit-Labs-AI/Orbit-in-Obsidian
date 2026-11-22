@@ -1,11 +1,5 @@
 "use strict";
 
-/**
- * Collab store layout paths (layout 1 `Agent/collaboration`, layout 2 `Collaboration/`).
- * Incorporates `V3-32` fixes: exact-first root resolution, TFolder filtering in `childNames`,
- * adapter verification in `layoutAt`, and canonical `"Collaboration"` default root spelling.
- */
-
 const { monthOf: baseMonthOf, monthFolder } = require("../storage/store-layout");
 
 const LEGACY_ROOT = "Agent/collaboration";
@@ -165,7 +159,7 @@ async function layoutAt(adapter, names = null) {
           const seg = String(entry).split("/").filter(Boolean).at(-1);
           if (seg) folders.add(seg);
         }
-      } catch { /* Ignore listing errors and probe candidates directly. */ }
+      } catch {}
     }
     const candidates = [];
     for (const candidate of folders) {
@@ -259,7 +253,7 @@ function recordFile(app, key, id, extension = "json") {
       const file = vault.getAbstractFileByPath(`${folder.path}/${id}.${extension}`);
       if (file) return file;
     }
-  } catch { /* An unloading vault has no index. */ }
+  } catch {}
   return null;
 }
 

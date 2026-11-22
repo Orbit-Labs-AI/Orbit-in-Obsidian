@@ -18,7 +18,6 @@ class DiagramsSettingTab extends PluginSettingTab {
     const team = plugin.teamSettings();
     const scroll = containerEl.scrollTop;
     containerEl.empty();
-    // Team settings (Orbit Sync): who manages them; on a member's device their controls are off.
     if (team) {
       const who = team.maintainers.map((login) => `@${login}`).join(t === STRINGS.zh ? '、' : ', ') || t.team;
       containerEl.createDiv({ cls: 'orbit-diagrams-team-note', text: team.editable ? t.teamMaintainer : t.teamIntro(who) });
@@ -47,8 +46,6 @@ class DiagramsSettingTab extends PluginSettingTab {
     new Setting(containerEl).setName(t.look).setHeading();
     toggle('theme', t.theme, t.themeDesc);
     toggle('fullView', t.fullViewName, t.fullViewDesc);
-    // Pele (Obsidian 1.15) fits each diagram to its width and zooms it itself when autoFit is active,
-    // so the size settings apply only when autoFit is off; their saved values are always preserved.
     if (!plugin.peleCapabilities?.autoFit) {
       new Setting(containerEl).setName(t.size).setHeading();
       toggle('fit', t.fitName, t.fitDesc);
@@ -59,14 +56,12 @@ class DiagramsSettingTab extends PluginSettingTab {
       slider('minFont', t.minFont, t.minFontDesc, 1);
     }
     new Setting(containerEl).setName(t.other).setHeading();
-    // While Orbit Identity runs, the words follow the suite's language, set there.
     const suite = plugin.identityLanguage();
     const names = { auto: t.languageAuto, en: 'English', zh: '简体中文' };
     const language = new Setting(containerEl).setName(t.language).setDesc(suite ? t.languageSuite(names[suite]) : t.languageDesc)
       .addDropdown(d => d.addOptions(names).setValue(suite ?? s.language).setDisabled(Boolean(suite))
         .onChange((v) => update('language', v)));
     if (!suite) mark(language, 'language');
-    // A secondary button with the Orbit UI kit's measures and states (styles.css).
     mark(new Setting(containerEl).setName(t.reset).setDesc(t.resetDesc)
       .addButton(b => { b.buttonEl.classList.add('orbit-diagrams-btn'); b.setButtonText(t.resetButton).onClick(async () => {
         const before = { ...plugin.settings };

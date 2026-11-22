@@ -4,7 +4,6 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { loadLocal } = require("./load.cjs");
 const md = require("../markdown"), personal = require("../personal-tasks"), core = require("../core");
-// The suite writes canonical YAML front matter (properties.js) from 0.1.0-dev.5; fixtures still write JSON, a YAML subset.
 const parseYaml = text => { try { return JSON.parse(text); } catch { return require("../properties").parse(`---\n${text}\n---\n`).frontmatter; } };
 class TFile { constructor(path, body) { this.path = path; this.extension = path.split(".").at(-1); this.stat = { size: Buffer.byteLength(body) }; } }
 const host = { TFile, parseYaml, stringifyYaml: value => JSON.stringify(value, null, 2) };
@@ -108,7 +107,6 @@ test("parentId supports subtasks and rejects missing parents, self-links and cyc
   const child = await f.service.createTask({ title: "Child", parentId: root.id, assignees: ["bob"] });
   assert.equal(child.parentId, root.id); assert.equal(child.depth, 1);
   await assert.rejects(update(f, root.id, { parentId: child.id }), /cycle/);
-  // The refusals are task-graph.js's from 0.1.0-dev.5 (checked for the edge a write adds).
   await assert.rejects(update(f, child.id, { parentId: child.id }), /itself/);
   await assert.rejects(f.service.createTask({ title: "Orphan", parentId: core.newId() }), /Task unavailable/);
   await update(f, child.id, { parentId: "" }); assert.equal(f.service.get(child.id).depth, 0);
@@ -202,7 +200,6 @@ test("external checkbox and metadata status changes reconcile and move blocks wi
   f.put(p, f.files.get(p).replace('"status":"todo"', '"status":"in-progress"')); await f.service.scan();
   assert.equal(personal.parsePersonalTasks(f.files.get(p)).tasks[0].section, "in-progress");
   const conflict = f.files.get(p).replace('"status":"in-progress"', '"status":"in-review"').replace('- [ ] Managed', '- [x] Managed');
-  // The note is quarantined (0.1.0-dev.5): its last good record stays and nothing else is blocked.
   f.put(p, conflict); await f.service.scan(); assert.match(f.service.quarantined()[0].message, /incompatibly/); assert.equal(f.service.quarantined()[0].path, p);
   assert.deepEqual(f.service.diagnostics, []); assert.equal(f.service.get(task.id).values.status, "in-progress"); assert.equal(f.files.get(p), conflict);
 });
@@ -290,8 +287,6 @@ test("an incremental scan rereads only sources whose stat changed", async () => 
   assert.deepEqual(f.reads.filter(p => p.startsWith("Notes/")).slice(first), ["Notes/a.md"]);
   const box = title => f.service.list().find(record => record.values.title === title)?.source.checkbox;
   assert.equal(box("Alpha"), "x"); assert.equal(box("Beta"), " ");
-  // Records handed out are copies: changing one never changes the index or the next scan's result. (The index itself
-  // keeps one object per record from 0.1.0-dev.5, so the copy is the one that get() and list() hand out.)
   f.service.list().find(record => record.values.title === "Beta").values.title = "Changed";
   assert.ok(f.service.list().some(record => record.values.title === "Beta"));
   const revision = f.service.revision;

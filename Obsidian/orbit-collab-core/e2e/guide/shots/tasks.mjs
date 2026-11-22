@@ -1,13 +1,7 @@
-// Tasks: Orbit Board's Tasks view, a new task with its relations, taking a task, finishing it from Orbit 通知's to-do, and
-// drawing a relation on the whiteboard.
-// The Board of 0.1.0-dev.6 shows rows (its list layout is the default for tasks; table, board and whiteboard are the
-// others). Every target is found by its visible name or aria-label (显示, 新建任务, 与我相关, field labels), so a new look
-// keeps the shots working while the names stay.
 import { command, waitFor, byText, type, click, layout, drag, rectOf, hover, mouse } from '../ui.mjs';
 import { sleep } from '../../lib.mjs';
 import { todo, unfold } from './notify.mjs';
 
-// Selectors of these shots (orbit-board/src: plugin.js toolbar, task-modals.js dialogs, whiteboard-panel.js).
 const VIEW = '.workspace-leaf-content[data-type="orbit-board"]';
 const S = {
   view: $ => $.viewEl('orbit-board'),
@@ -22,21 +16,16 @@ const S = {
   childInput: { fn: `$ => $.field('子任务', $.modal())?.querySelector('input')`, describe: 'the new subtask field' },
   create: byText('.modal-container .modal button', '创建任务'),
   card: title => ({ fn: `$ => $.text('.orbit-board-wb-card .orbit-board-wb-title', ${JSON.stringify(title)})?.closest('.orbit-board-wb-card')`, describe: `the whiteboard card “${title}”` }),
-  // The handle shows while its card is hovered or focused; its place counts either way.
   handle: title => ({ fn: `$ => $.text('.orbit-board-wb-card .orbit-board-wb-title', ${JSON.stringify(title)})?.closest('.orbit-board-wb-card')?.querySelector('.orbit-board-wb-handle')?.getBoundingClientRect()`, describe: `the handle of “${title}”` }),
   relation: title => ({ fn: `$ => $.menuItem(${JSON.stringify(title)})`, describe: `the menu item ${title}` }),
   draft: '.orbit-board-wb-draft',
-  // Orbit 通知's task to-do (orbit-notify/src/view.js: sections with data-pane, buttons with data-action).
   todoTask: { fn: `$ => $.q('.workspace-leaf-content[data-type="orbit-notify-inbox"] [data-pane="tasks"] .orbit-notify-row')`, describe: 'a task to-do' },
   complete: '.workspace-leaf-content[data-type="orbit-notify-inbox"] [data-pane="tasks"] .orbit-notify-row [data-action="complete"]',
   submit: '.workspace-leaf-content[data-type="orbit-notify-inbox"] [data-pane="tasks"] .orbit-notify-row [data-action="submit"]',
-  // The picture's region: Orbit 通知 from its header to a little below its last section (as in notify.mjs).
   inbox: { fn: `$ => { const view = $.viewEl('orbit-notify-inbox'), r = view.getBoundingClientRect(), last = $.all('section.orbit-ui-pane', view).filter(el => el.getBoundingClientRect().height > 0).pop(); return { x: r.x, y: r.y, width: r.width, height: Math.min(r.height - 34, last ? last.getBoundingClientRect().bottom - r.y + 14 : r.height) }; }`, describe: 'Orbit 通知 from its header to its last section' },
 };
 const PARENT = '1.4 版本提交审核', CHILD = '整理 1.4 的已知问题';
 
-// Presses on the handle of the parent's card (the card takes the focus, so its handle stays shown) and drags to the
-// child's card with the button held. Returns where the pointer is.
 async function pressAndDrag(host) {
   await waitFor(host, S.card(CHILD), { label: 'the whiteboard cards' });
   await hover(host, S.card(PARENT));
@@ -48,8 +37,6 @@ async function pressAndDrag(host) {
   return end;
 }
 
-// The Board on its Tasks tab, in the given layout (the default list unless one is named) and for the given member
-// ('@me' is 与我相关, '' is 全部).
 async function openBoard(host, { layout: kind = null, member = '@me' } = {}) {
   await layout(host, { left: false, right: false });
   const state = await host.eval(async (kind, member) => {
@@ -74,8 +61,6 @@ export default [
       { target: S.display, text: '“显示”里可以换布局（列表、表格、看板、白板），选分组、排序、显示哪些字段和行的密度。' },
       { target: S.newTask, text: '点“新建任务”建一个任务。' },
     ],
-    // The whole view down to the end of its rows (the list's last line, 没有任务：…); no padding, so no strip of the tab
-    // bar above the view.
     clip: { target: $ => { const view = $.viewEl('orbit-board'), r = view.getBoundingClientRect(), rows = $.q('.orbit-board-rows', view)?.getBoundingClientRect();
       return { x: r.x, y: r.y, width: r.width, height: Math.min(r.height, rows ? rows.bottom - r.y + 14 : 470) }; } },
     pad: 0,
@@ -105,7 +90,6 @@ export default [
       await openBoard(host);
       await host.eval(async id => { await window.app.plugins.plugins['orbit-board'].openTask(id); return true; }, seed.tasks.known);
       await waitFor(host, S.field('负责人'), { label: 'the task details' });
-      // Opened from code, the dialog puts the keyboard focus ring on its first link; a click on a row shows none.
       await host.eval(() => { document.activeElement?.blur?.(); return true; });
     },
     steps: [
@@ -124,7 +108,6 @@ export default [
       { target: S.complete, text: '做完点“完成”。' },
       { target: S.submit, text: '需要别人验收时点“提交验收”，任务进入“待验收”。' },
     ],
-    // From the sidebar's left edge: the margin would show a sliver of the note beside it.
     clip: { target: S.inbox, extend: { left: -5 } },
   },
   {
@@ -134,7 +117,6 @@ export default [
       await openBoard(host, { layout: 'whiteboard', member: '' });
       ctx.to = await pressAndDrag(host);
     },
-    // Letting go opens the relation menu, which the next shot shows; reset closes it here.
     async cleanup(ctx) { if (ctx.to) await mouse(ctx.host, 'mouseReleased', ctx.to.x, ctx.to.y); },
     steps: [
       { target: S.handle(PARENT), text: '把布局换成“白板”（页首的布局切换或“显示”里都可以）。指针移到卡片上，从它右边的圆点按住，拖出一条线。' },

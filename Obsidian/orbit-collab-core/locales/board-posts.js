@@ -1,13 +1,11 @@
 "use strict";
 
-// Board Discussions (Posts) tab. English templates are stable keys; user-authored Markdown is not translated.
 module.exports = {
   "Documents": "文档",
   "Discussion kind": "讨论类型",
   "No discussions of this kind.": "没有这类讨论。",
   "Open source document": "打开原文",
   "Unavailable topic": "不可用的主题",
-  // Discussions as the home of comments: grouped by document, state and note filters (2026-10-22)
   "Thread state": "讨论状态",
   "This note": "当前笔记",
   "This note: {name}": "当前笔记：{name}",

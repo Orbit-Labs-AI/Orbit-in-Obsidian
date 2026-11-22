@@ -1,7 +1,5 @@
 "use strict";
 
-// The decision dialog's edit of a vote (decision format 2): question, options, rules, voters and what saving does to the
-// ballots cast. Methods of DecisionRenderChild (shell.js).
 const { setIcon } = require("obsidian");
 const { t } = require("../../../orbit-core/runtime/i18n");
 const { manages } = require("../admin");
@@ -16,10 +14,6 @@ const { hasConflicts, teamOf, EDITING_OFF, checkQuorum, VOID_EFFECTS, deadlineIs
 const { queued, provider, canPickMembers, withMovedLinks, freshIdentity } = require("../providers");
 
 class DecisionEdit {
-  // ----- Editing the vote -----
-  // The owner's edit of a draft or open vote: the question in the header, then the options (a kept row keeps its option's
-  // ID; drag a row by its handle, or press Alt+↑/↓ in it, to reorder), the rules and the voters, and what saving does to
-  // the ballots cast. Saved as one patch of the changed fields against the revision shown when the edit began.
   startEdit() {
     if (!this.canEditDefinition || this.busy || this.editing || !this.lastDecision) return;
     if (this.editingContext) this.editContext(false);
@@ -49,7 +43,6 @@ class DecisionEdit {
     option(editing.mode, "multiple", t("Multiple choices"));
     editing.mode.value = values.mode === "multiple" ? "multiple" : "single";
     editing.mode.addEventListener("change", () => this.syncEditRows());
-    // Deadline: a day from the date picker and, optionally, a time (the end of that day by default).
     const deadline = element(grid, "div", undefined, "orbit-ui-field orbit-decisions-field orbit-decisions-deadline-field");
     element(deadline, "span", t("Deadline"), "orbit-ui-field-label");
     const when = element(deadline, "div", undefined, "orbit-decisions-deadline-row");
@@ -89,9 +82,7 @@ class DecisionEdit {
     renderVoters();
     editing.other = checkbox(form, "Allow Other with a written answer", values.allowOther !== false);
     editing.other.addEventListener("change", () => this.renderEditEffects());
-    // Stable hooks for tests and the guide's screenshots: data-field names each field of the edit.
     for (const [name, control] of [["options", editing.list], ["mode", editing.mode], ["deadline", editing.deadline], ["time", editing.time], ["quorum", editing.quorum], ["voters", people], ["other", editing.other]]) control.dataset.field = name;
-    // What saving does to the ballots already cast, kept current while editing.
     editing.effects = element(form, "div", undefined, "orbit-decisions-edit-effects");
     editing.effects.setAttribute("role", "status");
     editing.status = feedbackLine(form);
@@ -120,7 +111,6 @@ class DecisionEdit {
       else if (event.key === "Enter" && !(event.metaKey || event.ctrlKey)) { event.preventDefault(); this.addEditRow("", "", entry)?.input.focus(); }
       else if (event.key === "Backspace" && !input.value && editing.rows.length > 2) { event.preventDefault(); this.removeEditRow(entry); }
     });
-    // Drag and drop: a row drags only from its handle, so selecting text in its field keeps working.
     grip.addEventListener("pointerdown", () => { row.draggable = true; });
     grip.addEventListener("pointerup", () => { row.draggable = false; });
     row.addEventListener("dragstart", event => {
@@ -175,7 +165,6 @@ class DecisionEdit {
     entry.input.focus();
   }
 
-  // The rows in their order, numbered, with the marks of the voting mode, removal down to two and adding up to twenty.
   syncEditRows() {
     const editing = this.editing;
     if (!editing?.list) return;
@@ -191,8 +180,6 @@ class DecisionEdit {
     this.renderEditEffects();
   }
 
-  // The edited definition, checked like a new decision's; options without an ID get IDs this decision never used. A
-  // deadline shown to the minute keeps its stored value.
   editValues(decision = this.lastDecision) {
     const editing = this.editing, values = decision.values;
     const title = this.titleInput.value.trim();
@@ -211,8 +198,6 @@ class DecisionEdit {
     return { title, options: assignOptionIds(decision, rows), mode: editing.mode.value === "multiple" ? "multiple" : "single", allowOther: editing.other.checked, eligible, quorum, closesAt };
   }
 
-  // What saving does, kept current while editing: the ballots it voids (who and why), whether the voters are asked to
-  // check their vote again, or that cast votes stay as they are.
   renderEditEffects() {
     const editing = this.editing, decision = this.lastDecision;
     if (!editing?.effects || !decision) return;
@@ -220,7 +205,6 @@ class DecisionEdit {
     let patch = null;
     try { patch = definitionChanges(decision.values, this.editValues(decision)); } catch (_) { patch = null; }
     const changed = Boolean(patch) && Object.keys(patch).length > 0, lines = [];
-    // An invalid draft keeps Save available, so saving names the problem.
     this.editSaveButton.disabled = this.busy || (Boolean(patch) && !changed);
     if (changed) {
       const effects = editEffects(decision, decisionRecords(api, "ballot", decision.id), patch, Date.now(), { format: teamOf(api).decisionFormat });
@@ -240,12 +224,9 @@ class DecisionEdit {
       const list = element(box, "ul", undefined, "orbit-decisions-edit-effects-list");
       for (const [text, tone] of lines) { const item = element(list, "li", text); if (tone) item.dataset.tone = tone; }
     }
-    // Another device changed the vote meanwhile: saving is refused, and the edit stays here until cancelled.
     if (stale) element(box, "p", t("This vote changed elsewhere since you started editing. Cancel and edit again to keep the newer version."), "orbit-decisions-edit-stale");
   }
 
-  // Edit mode replaces the dialog's sections and footer (.is-editing); a vote that can no longer be edited (closed,
-  // archived, or editing switched off) ends it with a note.
   renderEditMode(values, decision, unavailable) {
     if (this.editing && !this.busy && (!this.canEditDefinition || unavailable)) {
       this.editing = null;
@@ -279,7 +260,6 @@ class DecisionEdit {
     if (!editing || this.busy) return;
     if (!this.canManage) throw new Error("Only the owner can update a conflict-free decision.");
     const actor = this.actor;
-    // The draft is checked first, so a problem leaves the form as it is.
     this.editValues();
     this.busy = true;
     this.editSaveButton.setAttribute("aria-busy", "true");

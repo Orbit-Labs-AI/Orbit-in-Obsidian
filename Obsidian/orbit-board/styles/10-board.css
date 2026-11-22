@@ -1,7 +1,3 @@
-/* Theme-native surfaces; no remote fonts, images or external assets. The shared kit (.orbit-ui-*: buttons, toolbars,
-   popovers, rows, groups, tables) lives in Orbit Core's bundled styles; this file lays out the Board's parts on it. */
-
-/* View shell: the two header rows (the kit's toolbars), banners, then the content region, the only part that scrolls. */
 .orbit-board {
   --orbit-gutter: 16px;
   box-sizing: border-box;
@@ -22,8 +18,6 @@
 .orbit-board-glyph { display: inline-flex; flex: 0 0 auto; }
 .orbit-board-glyph svg { width: 13px; height: 13px; }
 
-/* Row 2: All, the member avatars, Related to me and Include @all, then the filter chips (they scroll sideways rather than
-   wrap) and, at the end, the progress or the whiteboard's controls. */
 .orbit-board-sub > .orbit-ui-toolbar-start { flex: 1 1 auto; }
 .orbit-board-members { display: flex; flex: none; align-items: center; gap: 4px; padding: 0 4px; }
 .orbit-board-members .orbit-person { width: 22px; height: 22px; min-width: 22px; font-size: 9px; }
@@ -35,15 +29,12 @@
 .orbit-board-wb-bar { display: flex; flex: none; align-items: center; gap: 2px; }
 .orbit-board-wb-zoom { min-width: 3.2em; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; text-align: center; }
 .orbit-board-wb-notice { margin-inline-end: 6px; color: var(--text-warning); font-size: 12px; }
-/* The Filter popover: a field opens its values; long lists narrow as you type. */
 .orbit-board-pop-chevron { display: inline-flex; color: var(--text-faint); }
 .orbit-board-pop-chevron svg { width: 14px; height: 14px; }
 .orbit-board-pop-search { margin: 4px 4px 2px; width: auto; }
 .orbit-board-pop-empty { margin: 0; padding: 8px; color: var(--text-muted); font-size: 12px; }
-/* Avatars that stand for a member in a popover row keep the row's icon size. */
 .orbit-ui-popover .orbit-ui-pop-icon > .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }
 
-/* Status line, read-only banner, diagnostics and conflicts sit above the content and never scroll with it. */
 .orbit-board > .orbit-ui-banner { flex: none; margin-top: 4px; border: 0; }
 .orbit-board-status { align-items: center; padding: 4px 4px 4px var(--orbit-ui-inset, 12px); }
 .orbit-board-status-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
@@ -53,14 +44,11 @@
 .orbit-board-conflict-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 260px; min-width: 0; }
 .orbit-board-conflict-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 
-/* Content region. is-scroll: one scrolling list; is-lanes: board columns that scroll on their own. */
 .orbit-board > .orbit-board-columns { flex: 1 1 auto; min-height: 0; margin: 0 calc(-1 * var(--orbit-gutter)); padding: 4px var(--orbit-gutter) 40px; }
 .orbit-board-columns.is-scroll { display: block; overflow-x: hidden; overflow-y: auto; }
 .orbit-board-columns.is-lanes { display: flex; align-items: stretch; gap: 12px; overflow-x: auto; overflow-y: hidden; padding-bottom: 12px; }
 .orbit-board-columns > .orbit-ui-empty { margin-top: 32px; }
 
-/* Rows (every tab): the kit's rows on one grid. A list hangs its row padding outside the column edge, so a row's first
-   icon sits under the first tab. A group header sticks while its rows scroll. */
 .orbit-board-rows { margin-inline: -8px; }
 .orbit-board-rows .orbit-ui-group + .orbit-ui-group { margin-top: 10px; }
 .orbit-board-rows .orbit-ui-group-header { position: sticky; top: -4px; z-index: 3; padding-inline: 4px; background: var(--background-primary); }
@@ -70,7 +58,6 @@
 .orbit-board-row { --orbit-board-depth: 0; }
 .orbit-board-row > .orbit-board-discussion-slot { grid-column: 1 / -1; min-width: 0; padding: 2px 0 10px calc(56px + var(--orbit-board-depth) * 20px); cursor: auto; }
 .orbit-board-discussion-slot.has-external-toggle:has(.orbit-discussion-body[hidden]) { display: none; }
-/* The title cell: the title, then its marks (subtasks, parent, prerequisites, related tasks, documents, comments). */
 .orbit-board-cell.is-title { display: flex; align-items: center; gap: 8px; padding-inline-start: calc(var(--orbit-board-depth) * 20px); }
 .orbit-board-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orbit-board-row.is-closed .orbit-board-title { color: var(--text-muted); }
@@ -81,16 +68,12 @@
 .orbit-board-mark-icon svg { width: 13px; height: 13px; }
 .orbit-board-mark.is-blocked { color: var(--text-error); }
 .orbit-board-mark.is-done { color: var(--text-muted); }
-/* Clickable marks (the parent, linked documents) read as marks until pointed at; the kit has no inline mark control. */
 .orbit-board button.orbit-board-mark { height: 20px; margin: 0 -3px; padding: 0 3px; border: 0; border-radius: 4px; background: transparent; box-shadow: none; color: inherit; font: inherit; cursor: pointer; }
 .orbit-board button.orbit-board-mark:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }
 .orbit-board button.orbit-board-mark:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; }
-/* The comment toggle (Orbit Comments draws it as a kit button) shows while it has a count, a draft or an open thread,
-   else on hover; only its place in the row is the Board's. */
 .orbit-board-marks > .orbit-discussion-toggle { opacity: 0; }
 :is(.orbit-board-row, .orbit-board-card):is(:hover, :focus-within) .orbit-board-marks > .orbit-discussion-toggle,
 .orbit-board-marks > .orbit-discussion-toggle:is([aria-expanded="true"], .has-draft, :has(> .orbit-discussion-count:not([hidden]))) { opacity: 1; }
-/* Property cells. Status and priority are 24 px icon buttons; due date and people right-aligned quiet buttons. */
 .orbit-board-cell:is(.is-status, .is-priority) { justify-content: center; }
 .orbit-board-cell.is-labels { gap: 4px; }
 .orbit-board-cell.is-labels > .orbit-ui-chip { flex: 0 1 auto; min-width: 0; max-width: 72px; height: 18px; padding: 0 6px; overflow: hidden; font-size: 11px; font-weight: 500; text-overflow: ellipsis; }
@@ -109,9 +92,6 @@ body .orbit-board-cell > button.orbit-board-cell-edit[aria-disabled="true"] > * 
 .orbit-board-cell .orbit-ui-avatars { --orbit-ui-avatar-ring: var(--background-primary); }
 .orbit-board-row:is(:hover, :focus-within) .orbit-ui-avatars { --orbit-ui-avatar-ring: var(--background-secondary); }
 
-/* Rows of Mentions, Reviews, Decisions and Discussions: what the item is (an icon in its tone), the title with its trail
-   and marks, then people and time. The actions float over the end of the row while it is hovered or focused, so every
-   column stays where it is. */
 .orbit-board-kind { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 16px; height: 16px; color: var(--text-muted); }
 .orbit-board-kind svg { width: 15px; height: 15px; }
 .orbit-board-kind > .orbit-ui-status { width: 14px; height: 14px; }
@@ -145,11 +125,9 @@ body .orbit-board-cell > button.orbit-board-cell-edit[aria-disabled="true"] > * 
 .orbit-board-row.is-flash { animation: orbit-board-flash 1.6s ease-out; }
 @keyframes orbit-board-flash { from { background-color: var(--orbit-ui-accent-soft-hover); } }
 .orbit-board-older-row { margin: 8px 0 0; }
-/* Source document properties (Mentions): the document's priority and permission in a popover. */
 .orbit-board-doc-popover .orbit-board-document-controls { display: flex; flex-direction: column; gap: 10px; padding: 8px; }
 .orbit-board-doc-popover .orbit-board-document-controls > .orbit-board-help { margin: 0; }
 
-/* Table: the same rows under the kit's sticky head; status and priority read as icon and word. */
 .orbit-board-rows.is-table .orbit-ui-thead { top: -4px; margin-bottom: 2px; }
 .orbit-board-rows.is-table .orbit-board-row { border-radius: 0; }
 .orbit-board-rows.is-table .orbit-board-cell:is(.is-status, .is-priority) { display: flex; align-items: center; justify-content: flex-start; gap: 6px; overflow: hidden; }
@@ -158,8 +136,6 @@ body .orbit-board-rows.is-table .orbit-board-cell:is(.is-status, .is-priority) >
 body .orbit-board-rows.is-table .orbit-board-cell.is-assignees > button.orbit-board-cell-edit { gap: 6px; margin-inline-start: -3px; color: var(--text-normal); }
 .orbit-board-rows.is-table .orbit-board-cell.is-due { justify-content: flex-end; }
 
-/* Drag and drop: the dragged row or card fades, a line shows where it lands, and the task it would become a subtask
-   of gets the accent outline with a short hint. */
 .orbit-board .is-dragging { opacity: .4; }
 .orbit-board-drop-line { position: absolute; z-index: 4; inset-inline: 6px; height: 2px; border-radius: 1px; background: var(--interactive-accent); pointer-events: none; }
 .orbit-board-drop-line::before { content: ""; position: absolute; inset-inline-start: -3px; top: -2px; width: 6px; height: 6px; border-radius: 50%; background: var(--interactive-accent); }
@@ -175,7 +151,6 @@ body .orbit-board-rows.is-table .orbit-board-cell.is-assignees > button.orbit-bo
 .orbit-board-empty-group { padding: 1px 2px; border-radius: 4px; }
 .orbit-board-empty-group.is-drop-target { background: hsla(var(--interactive-accent-hsl), .15); color: var(--text-accent); }
 
-/* Board layout: one column per group, each scrolling on its own, with compact cards. */
 .orbit-board-lane { display: flex; flex-direction: column; flex: 1 0 248px; min-width: 0; max-width: 340px; min-height: 0; border: 1px solid transparent; border-radius: var(--orbit-ui-radius-m, 10px);
   background: var(--background-secondary); transition: border-color var(--orbit-ui-fast) ease, background-color var(--orbit-ui-fast) ease; }
 .orbit-board-lane.is-drop-target { border-color: hsla(var(--interactive-accent-hsl), .5); }
@@ -199,8 +174,6 @@ body .orbit-board .orbit-board-card.orbit-ui-card { display: flex; flex-directio
 .orbit-board-card-head > .orbit-board-card-more { margin: -3px -4px 0 0; opacity: 0; }
 .orbit-board-card:is(:hover, :focus-within) .orbit-board-card-more { opacity: 1; }
 .orbit-board-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; min-height: 20px; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-/* Marks, dates and people never break inside; a narrow card moves whole items to a second line, and the label and the
-   project name shorten first. The discussion mark and the people stay together at the right edge of their line. */
 .orbit-board-card-meta > * { flex: none; white-space: nowrap; }
 .orbit-board-card-meta > .orbit-board-card-end { display: inline-flex; align-items: center; gap: 8px; margin-inline-start: auto; }
 .orbit-board-card-end > .orbit-board-marks:empty { display: none; }
@@ -208,13 +181,10 @@ body .orbit-board .orbit-board-card.orbit-ui-card { display: flex; flex-directio
 .orbit-board-card-meta > .orbit-board-card-project { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-faint); }
 .orbit-board-card .orbit-ui-avatars { --orbit-ui-avatar-ring: var(--orbit-ui-surface); }
 
-/* "Show older": one quiet row at the end of a list (Decisions, Discussions); while busy its loader turns. */
 .orbit-board button.orbit-board-older { flex: none; width: 100%; margin-top: 6px; }
 .orbit-board button.orbit-board-older[aria-busy="true"] svg { animation: orbit-board-older-turn 1s linear infinite; }
 @keyframes orbit-board-older-turn { to { transform: rotate(360deg); } }
 
-/* Long lists draw in pages: 30 rows, then 30 more as the quiet end marker nears the visible area. Rows and cards off
-   screen skip layout and paint until they come near. */
 .orbit-board :is(.orbit-board-row, .orbit-board-card) { content-visibility: auto; contain-intrinsic-size: auto 34px; }
 .orbit-board .orbit-board-card { contain-intrinsic-size: auto 64px; }
 .orbit-board .orbit-ui-sentinel { display: flex; justify-content: center; padding: 4px 0 8px; }
@@ -222,7 +192,6 @@ body .orbit-board .orbit-board-card.orbit-ui-card { display: flex; flex-directio
 .orbit-board button.orbit-ui-sentinel-more { height: 24px; margin: 0; padding: 0 12px; border: 0; border-radius: 12px; background: transparent; box-shadow: none; color: var(--text-muted); font: 500 12px / 1 var(--font-interface); cursor: pointer; }
 .orbit-board button.orbit-ui-sentinel-more:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }
 
-/* Shared Board building blocks (also used by the dialogs and by Orbit's Bases view in the shared core). */
 .orbit-board-people { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; max-width: 100%; }
 .orbit-board-people .orbit-person { flex-shrink: 0; }
 .orbit-board-rich { overflow-wrap: anywhere; min-width: 0; }
@@ -239,7 +208,6 @@ body .orbit-board .orbit-board-card.orbit-ui-card { display: flex; flex-directio
 .orbit-board-plain { margin: 10px 0; padding: 12px; max-height: 320px; overflow: auto; border-radius: 6px; background: var(--background-secondary); color: var(--text-normal); font: 12px / 1.6 var(--font-monospace); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .orbit-board summary, .orbit-board-modal summary { cursor: pointer; line-height: 1.5; }
 
-/* A narrow Board folds the columns that matter least to nothing (every row keeps the same tracks). */
 @container orbit-board (max-width: 820px) {
   .orbit-board-rows { --orbit-board-w-created: 0px; --orbit-board-w-updated: 0px; }
   :is(.orbit-board-row, .orbit-ui-thead) > :is(.is-created, .is-updated) { visibility: hidden; }

@@ -1,8 +1,5 @@
-// The first day: the first-run guide (Orbit Identity), the member card with the display name, and the status bar with
-// Identity's name, Notify's to-do count and Orbit Sync's state.
 import { command, waitFor, byText, type, layout } from '../ui.mjs';
 
-// Selectors of these shots (Identity's dialogs: orbit-identity/src/guide.js and dialogs.js).
 const S = {
   guide: '.modal.orbit-guide',
   guideButton: label => byText('.modal.orbit-guide .orbit-guide-step button', label),
@@ -11,7 +8,6 @@ const S = {
   cardHero: '.modal.orbit-identity-dialog .orbit-identity-hero',
   alias: '#orbit-identity-alias',
   cardSave: '.modal.orbit-identity-dialog .orbit-ui-modal-footer button.mod-primary',
-  // The status bar items of Identity, Notify and Sync (each plugin's own class on its item).
   identity: '.status-bar .orbit-identity-status',
   todo: '.status-bar .orbit-notify-status',
   sync: '.status-bar .orbit-sync-status',
@@ -36,7 +32,6 @@ export default [
     async prepare({ host }) {
       await command(host, 'orbit-identity:publish-member-card');
       await waitFor(host, S.alias, { label: 'the alias field' });
-      // A member types the name teammates know; the preview above follows the field.
       await host.eval(() => { const input = document.querySelector('#orbit-identity-alias'); input.focus(); input.select(); return true; });
       await type(host, '小满');
     },

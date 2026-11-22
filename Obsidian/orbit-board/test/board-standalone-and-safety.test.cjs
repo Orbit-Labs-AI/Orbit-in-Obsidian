@@ -89,7 +89,6 @@ test("V2-COMP-02: Board operates gracefully without orbit-identity, orbit-decisi
   });
   t.after(() => f.cleanup());
 
-  // All tabs render without TypeError crashes when peer plugins are absent.
   for (const mode of ["tasks", "mentions", "reviews", "decisions", "posts"]) {
     f.view.selectTab(mode);
   }
@@ -99,7 +98,6 @@ test("V2-COMP-02: Board operates gracefully without orbit-identity, orbit-decisi
     f.view.renderData();
   }
 
-  // View Options / More actions menu disables Canvas export and Scan scope when provider/snapshot unavailable.
   const optsBtn = f.view.moreButton;
   assert.ok(optsBtn, "More actions button should exist");
   optsBtn.click();
@@ -110,7 +108,6 @@ test("V2-COMP-02: Board operates gracefully without orbit-identity, orbit-decisi
   assert.equal(exportItem?.disabled, true, "Export to Canvas should be disabled without snapshot");
   assert.equal(scanItem?.disabled, true, "Scan scope should be disabled without workspace");
 
-  // SaveViewModal and ScopeModal degrade safely without dead writable actions.
   const { SaveViewModal, ScopeModal } = f.modalsModule;
   const saveModal = new SaveViewModal(f.plugin, f.view);
   saveModal.onOpen();
@@ -122,7 +119,6 @@ test("V2-COMP-02: Board operates gracefully without orbit-identity, orbit-decisi
   scopeModal.onOpen();
   scopeModal.onClose();
 
-  // TaskEditorModal locks safely in standalone read-only mode (no broken enabled write controls).
   const { TaskEditorModal } = f.taskModalsModule;
   const editor = new TaskEditorModal(f.plugin, null, {});
   editor.onOpen();
@@ -131,7 +127,6 @@ test("V2-COMP-02: Board operates gracefully without orbit-identity, orbit-decisi
   assert.equal(assigneeWrap?.querySelector("button"), null, "Locked TaskEditorModal hides assignee picker button");
   editor.onClose();
 
-  // If orbit-identity drops after an editable TaskEditorModal opens, clicking assignee fails cleanly via attempt without throwing.
   const fLive = await createBoardFixture({ withIdentity: true, canWrite: true });
   const liveEditor = new fLive.taskModalsModule.TaskEditorModal(fLive.plugin, null, {});
   liveEditor.onOpen();
@@ -143,14 +138,12 @@ test("V2-COMP-02: Board operates gracefully without orbit-identity, orbit-decisi
   liveEditor.onClose();
   await fLive.cleanup();
 
-  // Public API calls degrade/fail cleanly rather than throwing TypeError on null provider.
   assert.throws(() => f.plugin.api.createTask({ title: "X" }), /Orbit Identity|workspace|enable/i);
   assert.throws(() => f.plugin.api.updateTask("t-1", { title: "Y" }), /Orbit Identity|workspace|enable/i);
   assert.deepEqual(f.plugin.api.history("t-1"), []);
   assert.deepEqual(f.plugin.api.query({}), []);
   await assert.rejects(() => f.plugin.api.exportCanvas([]), /Orbit Identity|workspace|enable|snapshot/i);
 
-  // DecisionSummaryModal degrades cleanly when offline and disables voting when orbit-decisions is missing.
   const { DecisionSummaryModal } = f.decisionsModule;
   const offlineSummary = new DecisionSummaryModal(f.plugin, "d-1");
   offlineSummary.onOpen();
@@ -193,7 +186,6 @@ test("V3-22: escapeHtmlOutsideCode and sanitizeBoardMarkdown/renderMarkdown bloc
   const { uiModule } = loadBoard(host);
   const { escapeHtmlOutsideCode, sanitizeBoardMarkdown, renderMarkdown } = uiModule;
 
-  // 1. escapeHtmlOutsideCode escapes single/multi-line raw HTML and unclosed comments in prose, leaving code spans/fences verbatim.
   const md = [
     "Prose <script>alert(1)</script> and <img src=x onerror=alert(2)>",
     "Multiline <img\nsrc='https://track.example/p.png'> and <!-- unclosed comment",
@@ -215,7 +207,6 @@ test("V3-22: escapeHtmlOutsideCode and sanitizeBoardMarkdown/renderMarkdown bloc
   assert.ok(escaped.includes("<div onclick='bad()'>verbatim fence</div>"));
   assert.ok(escaped.includes("<node attr='1'/>"));
 
-  // 2. renderMarkdown passes clean prose without '<' unmodified to MarkdownRenderer.render.
   const app = { document: doc };
   const owner = new host.Component();
   owner.load();
@@ -224,13 +215,11 @@ test("V3-22: escapeHtmlOutsideCode and sanitizeBoardMarkdown/renderMarkdown bloc
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(renderedInputs[0], "Plain **bold** text");
 
-  // 3. Prose with raw HTML gets escaped before renderMarkdown invokes MarkdownRenderer.render.
   const htmlHost = doc.createElement("div");
   renderMarkdown(app, htmlHost, "Hi <script>boom()</script>", "note.md", owner);
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(renderedInputs[1], "Hi &lt;script>boom()&lt;/script>");
 
-  // 4. DOM sanitization strips dangerous elements, event handlers, CSS urls, tracking media, and forbidden schemes.
   const root = doc.createElement("div");
   root.innerHTML = [
     '<script>evil()</script>',
@@ -256,7 +245,6 @@ test("V3-22: escapeHtmlOutsideCode and sanitizeBoardMarkdown/renderMarkdown bloc
   sanitizeBoardMarkdown(root);
 
   assert.equal(root.querySelectorAll("script, style, iframe, video, audio, image").length, 0);
-  // Remote tracking image neutralized, while Obsidian local vault image stays allowed.
   const imgs = root.querySelectorAll("img");
   assert.equal(imgs.length, 1);
   assert.equal(imgs[0].getAttribute("src"), "app://obsidian.md/vault/local.png");
@@ -270,11 +258,9 @@ test("V3-22: escapeHtmlOutsideCode and sanitizeBoardMarkdown/renderMarkdown bloc
     assert.equal(link.getAttribute("onclick"), null);
     assert.equal(link.getAttribute("style"), null);
   }
-  // All non-(http|https|mailto|relative) link schemes and protocol-relative URLs were stripped cleanly.
   for (let i = 0; i < 8; i++) {
     assert.equal(links[i].getAttribute("href"), null);
   }
-  // Safe links preserved + external https gets noopener noreferrer.
   assert.equal(links[8].getAttribute("href"), "https://example.com/ok");
   assert.match(links[8].getAttribute("rel") || "", /noopener/);
   assert.match(links[8].getAttribute("rel") || "", /noreferrer/);

@@ -1,6 +1,4 @@
 "use strict";
-// Shared helpers for inline discussion consumers and adjacent nonmodal panels.
-// Keep both interfaces available while consumers are upgraded together.
 const { t } = require("../orbit-core/runtime/i18n");
 function rectOf(anchor) {
   try {
@@ -10,17 +8,14 @@ function rectOf(anchor) {
     return rect && [rect.left, rect.right, rect.top, rect.bottom].every(Number.isFinite) && rect.right > rect.left && rect.bottom > rect.top ? rect : null;
   } catch { return null; }
 }
-// State-preserving move: Element.moveBefore keeps focus, selection and IME composition when
-// both nodes are connected in one document. Otherwise use an ordinary insertion.
 function moveNode(parent, node, before = null) {
   if (!parent || !node) return node;
   try {
     if (typeof parent.moveBefore === "function" && node.isConnected && parent.isConnected && node.ownerDocument === parent.ownerDocument) { parent.moveBefore(node, before); return node; }
-  } catch { /* Fall back to a plain insertion. */ }
+  } catch {}
   if (before && typeof parent.insertBefore === "function") parent.insertBefore(node, before); else parent.appendChild(node);
   return node;
 }
-// A navigated discussion must be visible: open collapsed <details> ancestors (board columns).
 function reveal(el) {
   for (let node = el?.parentNode; node; node = node.parentNode) if (node.tagName === "DETAILS" && !node.open) node.open = true;
 }
@@ -43,7 +38,6 @@ function anchoredPanel(content, { owner, anchor, label = "Discussion", onClose =
   content.classList.add("orbit-comment-panel");
   content.setAttribute("role", "dialog"); content.setAttribute("aria-modal", "false"); content.setAttribute("aria-label", t(label));
   content.tabIndex = -1; content.hidden = true;
-  // A quiet small kit button (the markup of ui-kit.js button(); this module stays free of `obsidian` for its tests).
   const close = doc.createElement("button"); close.type = "button"; close.className = "orbit-ui-btn mod-quiet mod-small orbit-comment-panel-close";
   const closeLabel = doc.createElement("span"); closeLabel.className = "orbit-ui-btn-label"; closeLabel.textContent = t("Close discussion");
   close.appendChild(closeLabel); close.setAttribute("aria-label", closeLabel.textContent); content.appendChild(close);
@@ -59,7 +53,7 @@ function anchoredPanel(content, { owner, anchor, label = "Discussion", onClose =
   }
   function moveToWindow() {
     let next = doc;
-    try { next = (typeof anchor === "function" ? anchor()?.ownerDocument : null) || anchor?.ownerDocument || doc; } catch { /* Lost geometry uses the current window rail. */ }
+    try { next = (typeof anchor === "function" ? anchor()?.ownerDocument : null) || anchor?.ownerDocument || doc; } catch {}
     if (next !== doc) { doc = next; win = doc.defaultView; watchViewport(); }
     if (win && content.parentNode !== doc.body) moveNode(doc.body, content);
   }

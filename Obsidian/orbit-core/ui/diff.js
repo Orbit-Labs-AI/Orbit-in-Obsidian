@@ -1,8 +1,5 @@
 "use strict";
 
-// Myers O(ND) linear-space diff, shared across diff views and excerpts (`PERF-06`).
-// Inputs are arrays of keys; the result is hunks of half-open ranges { a0, a1, b0, b1 } where a[a0..a1) became b[b0..b1).
-// Past MAX_EDITS edits, the region between the common prefix and suffix becomes one hunk.
 const MAX_EDITS = 1000;
 const LINE_DIFF_CACHE_MAX = 96;
 const MAX_CACHE_CHARS = 524288;
@@ -236,12 +233,9 @@ function diffKeys(a, b, maxEdits = MAX_EDITS, keyOf = null) {
   }
 }
 
-// Words for word-level highlights: runs of letters or digits, single CJK characters, runs of
-// white space and single other characters. Joined again they give the text back exactly.
 const WORD = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[\p{L}\p{N}_]+|\s+|[^\s\p{L}\p{N}_]/gu;
 function words(text) { return String(text ?? "").match(WORD) || []; }
 
-// The changed character ranges of two lines (or blocks): { removed: [[from, to]] in a, added: [[from, to]] in b }.
 function wordRanges(a, b, maxEdits = 400) {
   const sA = String(a ?? ""), sB = String(b ?? "");
   if (sA === sB) return { removed: [], added: [] };
@@ -278,7 +272,6 @@ function splitNormalizedLines(raw) {
   return (str.indexOf("\r") >= 0 ? str.replace(/\r\n?/g, "\n") : str).split("\n");
 }
 
-// A line diff for display: hunks over raw lines. Pass `{ words: false }` to defer wordRanges until render (`PERF-06`).
 function lineDiff(before, after, { words: computeWords = true, oidA = "", oidB = "" } = {}) {
   const sA = String(before ?? ""), sB = String(after ?? "");
   const canCache = sA.length + sB.length <= MAX_CACHE_CHARS;

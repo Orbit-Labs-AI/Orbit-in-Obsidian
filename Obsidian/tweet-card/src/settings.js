@@ -1,8 +1,5 @@
 'use strict';
 
-// Settings: defaults, sanitising and the settings tab. Every key in DEFAULTS is a team setting while Orbit Sync's policy
-// does not list it as local; the switch that stops requests is the device's own (the plugin keeps it outside data.json).
-
 const { PluginSettingTab, Setting, setTooltip } = require('obsidian');
 const { STRINGS, lang } = require('./strings');
 const { emptyPost, renderPost } = require('./providers/x');
@@ -32,7 +29,6 @@ const DEFAULTS = Object.freeze({
   cacheSize: 300,
 });
 
-// Settings that decide which links are cards: a change renders open notes again, not only their cards.
 const DETECT_KEYS = ['livePreview', 'readingView', 'namedLinks', 'skipArchive'];
 
 const LIMITS = { width: [320, 800], mediaHeight: [160, 900], refreshHours: [1, 168], cacheSize: [0, 1000] };
@@ -44,7 +40,6 @@ const CHOICES = {
   dateStyle: ['datetime', 'date'],
 };
 
-// Keeps known keys only, with values of the right type and in range.
 function sanitizeSettings(saved) {
   const settings = { ...DEFAULTS };
   for (const key of Object.keys(DEFAULTS)) {
@@ -60,7 +55,6 @@ const SAMPLE_IMAGE = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000
   + "<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%231d9bf0'/>"
   + "<stop offset='1' stop-color='%237856ff'/></linearGradient></defs><rect width='1600' height='900' fill='url(%23g)'/></svg>";
 
-// A local post for the settings preview; it makes no network requests.
 function samplePost() {
   const post = emptyPost('0', 'https://x.com');
   post.created = new Date().toISOString();
@@ -85,7 +79,6 @@ class TweetCardSettingTab extends PluginSettingTab {
     const scroll = containerEl.scrollTop;
     containerEl.empty();
     containerEl.addClass('tweet-card-settings');
-    // Team settings (Orbit Sync): who manages them; on a member's device their controls are off.
     if (team) {
       const who = team.maintainers.map((login) => `@${login}`).join(lang.T === STRINGS.zh ? '、' : ', ') || lang.T.team;
       containerEl.createDiv({ cls: 'tweet-card-settings__team-note', text: team.editable ? lang.T.teamMaintainer : lang.T.teamIntro(who) });
@@ -123,7 +116,6 @@ class TweetCardSettingTab extends PluginSettingTab {
     dropdown('align', lang.T.align, '', [lang.T.alignLeft, lang.T.alignCenter], 'style');
     dropdown('scheme', lang.T.scheme, '', [lang.T.schemeAuto, lang.T.schemeLight, lang.T.schemeDark], 'style');
     dropdown('density', lang.T.density, '', [lang.T.comfortable, lang.T.compact], 'style');
-    // While Orbit Identity runs, the words follow the suite's language, set there.
     const suite = plugin.identityLanguage();
     const names = { auto: lang.T.languageAuto, en: 'English', zh: '简体中文' };
     const language = new Setting(containerEl).setName(lang.T.language).setDesc(suite ? lang.T.languageSuite(names[suite]) : lang.T.languageDesc)
@@ -172,9 +164,6 @@ class TweetCardSettingTab extends PluginSettingTab {
     renderPost(host, samplePost(), this.plugin.settings);
   }
 
-  // `style` only restyles existing cards, `data` changes nothing shown; a setting that decides which links are cards
-  // renders open notes again, and anything else changes what cards contain, so the cards are mounted again.
-  // (Not named `update`: Obsidian's SettingTab already has a method by that name.)
   change(key, value, apply) {
     const { plugin } = this;
     plugin.settings[key] = value;

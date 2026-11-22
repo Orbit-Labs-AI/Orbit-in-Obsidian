@@ -1,9 +1,5 @@
 "use strict";
 
-/**
- * Safe Obsidian Markdown rendering and DOM sanitization (`V3-22`).
- */
-
 const { parseFenceOpen, isFenceClose } = require("./fences");
 const { ensureKitStyles } = require("../ui/kit-styles");
 
@@ -107,9 +103,6 @@ function escapeInlineParagraph(text) {
   return out;
 }
 
-/**
- * Escapes raw HTML `<` characters outside fenced code blocks and inline backtick code spans (`V3-22`).
- */
 function escapeHtmlOutsideCode(markdown) {
   const text = String(markdown ?? "");
   if (!text.includes("<")) return text;
@@ -151,10 +144,6 @@ function escapeHtmlOutsideCode(markdown) {
   return out.join("");
 }
 
-/**
- * Walks rendered DOM nodes and strips scripts, event handlers, unsafe URI schemes,
- * and executable CSS expressions in place (`V3-22`).
- */
 function sanitizeRenderedDom(root, { extraBlockedTags = [] } = {}) {
   if (!root || typeof root.querySelectorAll !== "function") return root;
   const blocked = extraBlockedTags.length
@@ -203,9 +192,6 @@ function sanitizeRenderedDom(root, { extraBlockedTags = [] } = {}) {
   return root;
 }
 
-/**
- * Renders Markdown via Obsidian's `MarkdownRenderer.render` and immediately sanitizes the DOM.
- */
 async function renderSafeMarkdown(app, markdown, container, sourcePath = "", component = null, options = {}) {
   ensureKitStyles(container, "base");
   const source = String(markdown ?? "");
@@ -257,10 +243,6 @@ async function renderSafeMarkdown(app, markdown, container, sourcePath = "", com
   return container;
 }
 
-/**
- * Renders Markdown incrementally off-DOM via `renderSafeMarkdown`, cancelling superseded jobs so
- * stale async renders never overwrite newer text (`V3-22`).
- */
 function liveMarkdown(app, owner, target, sourcePath = "", { className = "orbit-markdown-render markdown-rendered", sanitize = {} } = {}) {
   let latest = 0;
   let currentJob = null;
@@ -270,7 +252,7 @@ function liveMarkdown(app, owner, target, sourcePath = "", { className = "orbit-
     disposed = true;
     latest++;
     if (currentJob?.component && owner?.removeChild) {
-      try { owner.removeChild(currentJob.component); } catch { /* Already unloaded. */ }
+      try { owner.removeChild(currentJob.component); } catch {}
     }
     currentJob = null;
   };
@@ -279,7 +261,7 @@ function liveMarkdown(app, owner, target, sourcePath = "", { className = "orbit-
     const gen = ++latest;
     const prev = currentJob;
     if (prev?.component && owner?.removeChild) {
-      try { owner.removeChild(prev.component); } catch { /* Already unloaded. */ }
+      try { owner.removeChild(prev.component); } catch {}
     }
     const obsidian = (() => { try { return require("obsidian"); } catch { return null; } })();
     const Comp = obsidian?.Component;
@@ -296,7 +278,7 @@ function liveMarkdown(app, owner, target, sourcePath = "", { className = "orbit-
 
     if (disposed || gen !== latest) {
       if (component && owner?.removeChild) {
-        try { owner.removeChild(component); } catch { /* Already unloaded. */ }
+        try { owner.removeChild(component); } catch {}
       }
       return;
     }

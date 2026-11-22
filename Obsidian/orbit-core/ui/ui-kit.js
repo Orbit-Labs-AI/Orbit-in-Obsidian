@@ -1,37 +1,4 @@
 "use strict";
-// The Orbit UI kit's helpers: plain DOM builders for the kit classes in the record service's stylesheet (`orbit-ui-*`,
-// plugins/orbit-personal/styles.css), so every surface draws buttons, toolbars, popovers and rows the same way.
-// A helper returns DOM, registers nothing on the window or the document while nothing is open, and leaves cleanup to the
-// caller's view: a popover adds its listeners when it opens and removes them when it closes, and nothing keeps a timer
-// while nothing is shown. Text reaches the helpers translated by the caller's t(); the kit's own words (More, Clear,
-// Remove, relative times) come from the shared catalogs.
-//
-//   el(parent, tag, className?, text?)                                    → element
-//   button(parent, { label, icon?, trailingIcon?, variant?, size?, onClick, tooltip?, disabled?, pressed?, kbd? }) → button
-//     variant "primary", "soft", "quiet", "danger", "link", or "primary danger" for a red fill; size "small" or
-//     "large". A button without a label is square (`mod-icon`) and is named by `tooltip`. `trailingIcon` follows the
-//     label (a menu trigger's "chevron-down"). A labelled button that discloses something (a section, a thread, a
-//     menu) sets aria-expanded; "true" draws it open: a pressed surface and its trailing chevron turned over.
-//   inlineLink(parent, { label, onClick, action?, tooltip?, disabled? }) → span: a link inside a sentence that wraps
-//     with it (role link; with `action` role button). A <button> cannot wrap: browsers lay it out as one block.
-//   iconButton(parent, { icon, label, onClick, size?, pressed?, expand?, badge? }) → button
-//     `label` is the aria-label, which Obsidian shows as the tooltip; with `expand` it is the label that slides out.
-//   segmented(parent, { options: [{ id, label?, icon?, count? }], value, onChange, iconsOnly?, label? })
-//     → { el, set(id), setCount(id, n) }: a radio group whose thumb glides to the chosen option.
-//   toolbar(parent, { sub? }) → { el, start, end, fit() }: controls with data-fold="n" fold into More, lowest n first.
-//   search(parent, { placeholder, value, onInput, delay? }) → { el, input, set(text) }
-//   filterChip(parent, { icon?, field, value, onOpen, onRemove }) → chip; onOpen(anchor)
-//   valueChip(parent, { icon?, value, title?, onOpen?, onRemove? }) → chip: a filter chip without a field name; it
-//     opens only with onOpen (else its value is text) and has × only with onRemove.
-//   popover(anchor, build, { placement?, width? }) → { close, el }; build(panel, close)
-//   popSection(panel, title?) → section
-//   popRow(section, { label, icon?, hint?, checked?, onClick? }) → row; row.control is the slot on its right
-//   switchControl(parent, { value, onChange, label }) → switch
-//   group(parent, { key, title, icon?, count?, open, onToggle, actions? }) → { el, header, body, setCount(n), setOpen(open) }
-//   rows(parent, { cols }) → list; row(list, { selected?, onOpen? }) → row; cell(row, className?, text?) → cell
-//   statusIcon(parent, status), priorityIcon(parent, priority) → element
-//   spinner(parent), empty(parent, { icon, text, action? }) → element
-//   relativeTime(ms, now?) → 刚刚, 5 分钟前, 2 小时前, 昨天 14:20, 11月9日
 const { setIcon, Scope } = require("obsidian");
 const { t, language } = require("../runtime/i18n");
 const { frameBatched } = require("../runtime/schedule");
@@ -52,7 +19,6 @@ function el(parent, tag, className, text) {
   parent.appendChild(node);
   return node;
 }
-// The control's icon as its own child: setIcon fills an element, so the SVG moves out of a scratch holder.
 function glyph(parent, name, className) {
   if (!name) return null;
   const holder = parent.ownerDocument.createElement("span");
@@ -64,11 +30,10 @@ function glyph(parent, name, className) {
   parent.appendChild(svg);
   return svg;
 }
-// An icon by name, or an element the caller drew (a status icon), in a box of its own.
 function iconBox(parent, icon, className) {
   const box = el(parent, "span", className);
   box.setAttribute("aria-hidden", "true");
-  if (typeof icon === "string") { try { setIcon?.(box, icon); } catch { /* Icons are decoration. */ } }
+  if (typeof icon === "string") { try { setIcon?.(box, icon); } catch {} }
   else if (icon?.nodeType === 1) box.appendChild(icon);
   return box;
 }
@@ -84,9 +49,7 @@ function button(parent, { label = "", icon, trailingIcon, variant, size, onClick
   glyph(node, icon);
   if (label) el(node, "span", "orbit-ui-btn-label", label); else if (!trailingIcon) node.classList.add("mod-icon");
   if (kbd) el(node, "kbd", "orbit-ui-kbd", kbd);
-  // A trailing chevron turns over while the button is expanded (the stylesheet reads aria-expanded).
   if (trailingIcon) glyph(node, trailingIcon, "orbit-ui-btn-trail")?.classList.toggle("orbit-ui-btn-chevron", /^chevron-/.test(trailingIcon));
-  // Obsidian shows an aria-label as the tooltip (its own setTooltip sets the same attribute).
   if (tooltip) node.setAttribute("aria-label", tooltip);
   if (pressed !== undefined) node.setAttribute("aria-pressed", String(Boolean(pressed)));
   node.disabled = Boolean(disabled);
@@ -98,7 +61,6 @@ function iconButton(parent, { icon, label = "", onClick, size, pressed, expand =
   const node = el(parent, "button", `orbit-ui-icon-btn${size === "small" ? " mod-small" : ""}${expand ? " mod-expand" : ""}`);
   node.type = "button";
   glyph(node, icon);
-  // An expanding button is named by the label it shows on hover, so no tooltip repeats it; a plain one by aria-label.
   if (expand) el(node, "span", "orbit-ui-btn-label", label);
   else if (label) node.setAttribute("aria-label", label);
   if (pressed !== undefined) node.setAttribute("aria-pressed", String(Boolean(pressed)));
@@ -107,9 +69,6 @@ function iconButton(parent, { icon, label = "", onClick, size, pressed, expand =
   return node;
 }
 
-// A link inside a sentence: it takes the sentence's font and wraps with it, its underline and focus ring following each
-// line. A span with role "link" (Enter follows it), or with `action` role "button" (Enter and Space), because browsers
-// lay a <button> out as one inline block that moves to the next line whole.
 function inlineLink(parent, { label = "", onClick, action = false, tooltip, disabled = false } = {}) {
   const node = el(parent, "span", "orbit-ui-link", label);
   node.setAttribute("role", action ? "button" : "link");
@@ -124,9 +83,6 @@ function inlineLink(parent, { label = "", onClick, action = false, tooltip, disa
   return node;
 }
 
-// A radio group with one tab stop: arrows move and choose, as native radios do. The selected option's offset and width
-// go to --orbit-ui-thumb-x/-w, so the ::before thumb glides; one ResizeObserver keeps them right when counts or labels
-// change the options' widths. Until it has measured, the selected option draws itself (older markup does the same).
 function segmented(parent, { options = [], value, onChange, iconsOnly = false, label } = {}) {
   const root = el(parent, "div", `orbit-ui-segmented${iconsOnly ? " mod-icons" : ""}`);
   root.setAttribute("role", "radiogroup");
@@ -193,11 +149,6 @@ function segmented(parent, { options = [], value, onChange, iconsOnly = false, l
   return { el: root, set, setCount, destroy };
 }
 
-// One row: what you look at on the left (start), the actions on the right (end). When the row is too narrow, controls
-// marked data-fold="n" hide (lowest n first) and a More button lists them; the row never wraps. fit() runs on resize
-// (one ResizeObserver on the row) and after focus moves, because a search field widens while it has focus; call it
-// after adding or relabelling controls. An expanding button's label needs room to slide out, so the widest closed label
-// is kept free. A sub row (row 2) hides while it is empty and never folds.
 function toolbar(parent, { sub = false } = {}) {
   const root = el(parent, "div", `orbit-ui-toolbar${sub ? " mod-sub" : ""}`);
   const start = el(root, "div", "orbit-ui-toolbar-start");
@@ -206,7 +157,6 @@ function toolbar(parent, { sub = false } = {}) {
   if (sub) return { el: root, start, end, fit() {} };
   const win = root.ownerDocument.defaultView || globalThis;
   let more = null, folded = [], observer = null;
-  // Measure expandable controls and foldable candidates in one read pass so folding never interleaves writes and reads.
   const measureToolbar = () => {
     const startStyle = win.getComputedStyle(start), endStyle = win.getComputedStyle(end);
     const startGap = parseFloat(startStyle.columnGap || startStyle.gap) || 0;
@@ -240,7 +190,6 @@ function toolbar(parent, { sub = false } = {}) {
   };
   function fit() {
     if (!root.isConnected) { observer?.disconnect(); observer = null; return; }
-    // A popover anchored in this row stays where it opened; the row fits again once focus comes back to it.
     if (!root.clientWidth || root.querySelector("[aria-expanded='true']")) return;
     for (const node of folded) node.classList.remove("is-folded");
     folded = [];
@@ -249,9 +198,6 @@ function toolbar(parent, { sub = false } = {}) {
     if (initial.total <= initial.room || !initial.candidates.length) return;
     more ||= moreButton();
     more.hidden = false;
-    // More goes last, but before a trailing primary action, which always stays at the row's end. It moves only when it
-    // is not in its place yet: a move takes it out of the document for a moment, which drops its focus and the click in
-    // progress on it (a press on More moves the focus into the row, and the row fits again before the button is up).
     const last = [...end.children].filter(node => node !== more).at(-1), before = last?.matches(".orbit-ui-btn.mod-primary, .orbit-ui-btn-group") ? last : null;
     if (more.parentNode !== end || more.nextSibling !== before) end.insertBefore(more, before);
     const withMore = measureToolbar();
@@ -279,8 +225,6 @@ function toolbar(parent, { sub = false } = {}) {
     node.classList.add("orbit-ui-toolbar-more"); node.setAttribute("aria-haspopup", "dialog");
     return node;
   }
-  // The folded controls as rows; a folded segmented control as a section of choices. A chosen row clicks the control,
-  // and a popover that the control opens anchors to More while the control is folded.
   const openMore = anchor => popover(anchor, (panel, close) => {
     const actions = popSection(panel);
     for (const node of folded) {
@@ -301,8 +245,6 @@ function toolbar(parent, { sub = false } = {}) {
   return { el: root, start, end, fit, destroy: () => { batchedFit.cancel(); observer?.disconnect(); observer = null; } };
 }
 
-// An icon button that widens into a field while it has focus or text. Typing reports after `delay` ms (none by
-// default) and never mid-composition, so an input method's pinyin is not searched; Escape clears, then leaves.
 function search(parent, { placeholder = "", value = "", onInput, delay = 0 } = {}) {
   const root = el(parent, "div", "orbit-ui-search mod-expand");
   iconBox(root, "search", "orbit-ui-search-icon");
@@ -333,7 +275,6 @@ function search(parent, { placeholder = "", value = "", onInput, delay = 0 } = {
   return { el: root, input, set };
 }
 
-// [icon field: value ×]; the chip opens the field's popover (onOpen receives the anchor), × removes the filter.
 function filterChip(parent, { icon, field = "", value = "", onOpen, onRemove } = {}) {
   const chip = el(parent, "span", "orbit-ui-filter-chip");
   const open = el(chip, "button", "orbit-ui-filter-chip-open");
@@ -348,9 +289,6 @@ function filterChip(parent, { icon, field = "", value = "", onOpen, onRemove } =
   remove.addEventListener("click", event => { event.stopPropagation(); onRemove?.(); });
   return chip;
 }
-// [icon value ×] without a field name: a chosen value that shows what it is by itself (a label, a state).
-// The value opens the popover only with onOpen, else it is text; × appears only with onRemove. `title` names the chip
-// (its tooltip, and the name of its buttons).
 function valueChip(parent, { icon, value = "", title, onOpen, onRemove } = {}) {
   const chip = el(parent, "span", "orbit-ui-filter-chip mod-value");
   const open = el(chip, onOpen ? "button" : "span", "orbit-ui-filter-chip-open");
@@ -368,11 +306,6 @@ function valueChip(parent, { icon, value = "", title, onOpen, onRemove } = {}) {
   return chip;
 }
 
-// One popover at a time, fixed to the window 8px from its anchor (above it when there is no room below), inside the
-// window. It closes on Escape (a pushed keymap scope, so a dialog around it stays open), on a pointer press outside it
-// and its anchor, and when its anchor leaves the document; Escape and close() return focus to the anchor. Calling
-// popover() again for the open anchor closes it, so the anchor's click toggles. A folded toolbar control anchors to
-// More. Listeners and the observer exist only while it is open.
 const FOCUSABLE = "button, input, select, textarea, a[href], [tabindex]";
 function popover(anchor, build, { placement = "bottom-start", width } = {}) {
   const doc = anchor.ownerDocument, win = doc.defaultView || globalThis, app = win.app, shared = uiState(doc);
@@ -410,7 +343,6 @@ function popover(anchor, build, { placement = "bottom-start", width } = {}) {
       if (event.shiftKey ? active === first || active === panel : active === last) { event.preventDefault(); (event.shiftKey ? last : first).focus(); }
       return;
     }
-    // Up and down walk the rows of a list of choices, as in a menu.
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     const rows = [...panel.querySelectorAll("button.orbit-ui-pop-row:not(:disabled)")], index = rows.indexOf(doc.activeElement);
     if (index < 0) return;
@@ -433,8 +365,6 @@ function popover(anchor, build, { placement = "bottom-start", width } = {}) {
   }
   build?.(panel, () => close());
   if (closed) return handle;
-  // Inside a dialog the popover joins its modal container, like the date picker, so the dialog's scrolling body never
-  // clips it and the dialog does not treat it as outside.
   (anchor.closest?.(".modal-container") || doc.body).appendChild(panel);
   shared.popover = handle;
   anchor.setAttribute("aria-expanded", "true");
@@ -444,14 +374,11 @@ function popover(anchor, build, { placement = "bottom-start", width } = {}) {
   doc.addEventListener("pointerdown", onPointer, true);
   doc.addEventListener("scroll", onScroll, true);
   win.addEventListener("resize", place);
-  // Obsidian's keymap sees keys first (a capturing window listener), so a dialog would close on Escape before the
-  // popover heard it; a scope pushed on top takes Escape and passes every other key to the app's scope.
   if (typeof Scope === "function" && app?.keymap && app.scope) {
     scope = new Scope(app.scope);
     scope.register([], "Escape", event => { if (composing || event?.isComposing) return true; close(); return false; });
     app.keymap.pushScope(scope);
   }
-  // The anchor can change size while it opens (an expanding label) and the content can grow; both move the panel.
   const Observer = win.ResizeObserver;
   if (Observer) { observer = new Observer(() => place()); observer.observe(panel); observer.observe(target()); }
   place();
@@ -464,8 +391,6 @@ function popSection(panel, title) {
   if (title) el(section, "div", "orbit-ui-pop-title", title);
   return section;
 }
-// A row of a popover: label on the left, a control on the right (row.control). With onClick the row is a button; with
-// `checked` it is a choice whose check mark follows aria-pressed. A row whose control is a switch toggles it on click.
 function popRow(section, { label = "", icon, hint, checked, onClick } = {}) {
   const row = el(section, onClick ? "button" : "div", "orbit-ui-pop-row");
   if (onClick) { row.type = "button"; row.addEventListener("click", onClick); }
@@ -478,7 +403,6 @@ function popRow(section, { label = "", icon, hint, checked, onClick } = {}) {
   return row;
 }
 
-// A switch named by visually hidden text, not aria-label, so Obsidian shows no tooltip beside a visible row label.
 function switchControl(parent, { value = false, onChange, label = "" } = {}) {
   const node = el(parent, "button", "orbit-ui-switch");
   node.type = "button"; node.setAttribute("role", "switch"); node.setAttribute("aria-checked", String(Boolean(value)));
@@ -491,9 +415,6 @@ function switchControl(parent, { value = false, onChange, label = "" } = {}) {
   return node;
 }
 
-// A collapsible group: the header toggles (chevron, icon, title, count), hover actions sit on its right, and the body
-// folds by its grid row (0fr ↔ 1fr). onToggle(open, key) lets the view remember the state; setOpen() folds or unfolds
-// without calling it, for "fold all".
 function group(parent, { key = "", title = "", icon, count, open = true, onToggle, actions = [] } = {}) {
   const root = el(parent, "section", "orbit-ui-group");
   if (key) root.dataset.key = key;
@@ -518,14 +439,12 @@ function group(parent, { key = "", title = "", icon, count, open = true, onToggl
   return { el: root, header, body, setCount, setOpen };
 }
 
-// Rows on one grid: the list sets --orbit-ui-cols once and every row and header shares the columns.
 function rows(parent, { cols } = {}) {
   const list = el(parent, "div", "orbit-ui-rows");
   list.setAttribute("role", "list");
   if (cols) list.style.setProperty("--orbit-ui-cols", cols);
   return list;
 }
-// A row opens on click and on Enter, except from its own controls and except when the click ends a text selection.
 function row(list, { selected = false, onOpen } = {}) {
   const node = el(list, "div", `orbit-ui-row${selected ? " is-selected" : ""}`);
   node.setAttribute("role", "listitem");
@@ -544,8 +463,6 @@ function row(list, { selected = false, onOpen } = {}) {
 }
 function cell(rowNode, className, text) { return el(rowNode, "span", `orbit-ui-cell${className ? ` ${className}` : ""}`, text); }
 
-// Status and priority marks: inline 14px SVG drawn in currentColor, one tone each (the stylesheet picks it from
-// data-status or data-priority); the check, cross and exclamation are cut out in --orbit-ui-icon-cut.
 const SVG_NS = "http://www.w3.org/2000/svg";
 const RING = ["circle", { cx: 7, cy: 7, r: 5.5, fill: "none", stroke: "currentColor", "stroke-width": 1.5 }];
 const CUT = { fill: "none", class: "orbit-ui-icon-cut", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round" };
@@ -593,7 +510,6 @@ function spinner(parent) {
   node.setAttribute("aria-hidden", "true");
   return node;
 }
-// Icon, one sentence, one action ({ label, icon?, variant?, onClick }).
 function empty(parent, { icon, text = "", action } = {}) {
   const box = el(parent, "div", "orbit-ui-empty");
   if (icon) iconBox(box, icon, "orbit-ui-empty-icon");
@@ -602,8 +518,6 @@ function empty(parent, { icon, text = "", action } = {}) {
   return box;
 }
 
-// 刚刚, 5 分钟前, 2 小时前 (today), 昨天 14:20, 11月9日, 2025年11月9日; in English Just now, 5m ago, 2h ago,
-// Yesterday 14:20, Nov 9, Nov 9, 2025. A later time today reads as its clock time. Formatters are made once per language.
 const formats = new Map();
 function format(lang, kind) {
   const key = `${lang}:${kind}`;
@@ -619,7 +533,6 @@ function relativeTime(ms, now = Date.now()) {
   if (!Number.isFinite(time) || time <= 0) return "";
   const lang = language(), ago = now - time, date = new Date(time), today = new Date(now);
   if (Math.abs(ago) < 45000) return t("Just now");
-  // Chinese puts a space between the number and the unit, as the rest of the interface does: 5 分钟前.
   const relative = (value, unit) => { const text = format(lang, "relative").format(-value, unit); return lang === "en" ? text : text.replace(/(\d)(?=[^\d\s.,])/gu, "$1 "); };
   const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
   try {

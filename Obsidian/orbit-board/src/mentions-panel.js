@@ -1,20 +1,11 @@
 "use strict";
 
-// Mentions & requests tab (round Feature 12, 0.1.0-dev.6): OrbitBoardView methods applied by plugin.js. One folding
-// group per source document (folded until the member opens it, as this device remembers), one row per mention: what it
-// is (its block kind), where (the heading trail), its text, whom it names and when Notify told the reader. Converting
-// and linking it to a task are its hover actions; its menu holds the rest. Promotion records a personal task and never
-// rewrites the source; a converted or linked mention then lives in Tasks and leaves this tab. "Latest mention" orders
-// documents, and the top-level entries inside them, by the newest time Notify notified the reader about a mention
-// (re-sent rounds count); documents Notify has no time for follow by activity. "Title" orders documents by file name;
-// entries keep document order. A group draws its rows when first opened, a page at a time.
 const kit = require("../../orbit-collab-core/ui-kit");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { canEdit } = require("../../orbit-collab-core/permissions");
 const { conflicted, friendly, richText, hierarchy, assigneesOf, errorText, collator, openMenu, MENTION_KINDS, MEMBER_ROOT, docPolicyOf, noteAccessRefusal, taskCreateTargetPath } = require("./ui");
 const { itemRow, kindIcon, timeCell, threadLast, syncPanelGroups } = require("./rows");
 
-// Granularity follows the scanned Markdown structure; decision requests keep their own kind.
 const GRANULARITY = { heading: ["Section", "heading"], list: ["List", "list"], paragraph: ["Paragraph", "pilcrow"], blockquote: ["Quote", "quote"], document: ["Document", "file-text"] };
 const MAX_DEPTH = 3;
 
@@ -23,8 +14,6 @@ function granularity(record) {
   const structure = Object.hasOwn(GRANULARITY, record.source?.structure) ? record.source.structure : "paragraph";
   return [structure, ...GRANULARITY[structure]];
 }
-// With the Title sort, pages whose names begin with a date (YYYY-MM-DD, YYYYMMDD or YYYY-MM) come first, newest first;
-// 0 leaves two other names to the title order (0.1.0).
 const DATED = /^(\d{4})(?:-(\d{2})-(\d{2})|(\d{2})(\d{2})|-(\d{2}))(?=$|[\s_-])/;
 function dateOf(name) {
   const match = DATED.exec(String(name || ""));
@@ -40,7 +29,6 @@ function datedFirst(a, b) {
 function fileName(path) {
   return String(path || "").split("/").at(-1).replace(/\.md$/i, "");
 }
-// Breadcrumbs and row text are plain: no Markdown punctuation, link targets, block IDs or Orbit markers.
 function plain(text) {
   return friendly(String(text ?? "").replace(/<!--[\s\S]*?-->/g, "").replace(/\s+\^[\w-]+\s*$/, "")
     .replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (match, target, alias) => alias || target)
@@ -50,18 +38,14 @@ function headingTrail(record) {
   const headings = Array.isArray(record.source?.headings) ? record.source.headings : [];
   return headings.map(item => plain(typeof item === "string" ? item : item?.text ?? item?.title ?? "")).filter(Boolean);
 }
-// The group header already names the file, so the trail drops a first heading that repeats the file name.
 function breadcrumb(record) {
   const trail = headingTrail(record), name = plain(fileName(record.source?.path || record.values?.note)).toLocaleLowerCase();
   return trail.length && trail[0].toLocaleLowerCase() === name ? trail.slice(1) : trail;
 }
-// A block's text as plain lines: list markers, task boxes, quote marks and headings' hashes left out.
 function textLines(record) {
   return String(record.source?.text || richText(record, true) || "").split("\n")
     .map(line => plain(line.replace(/^\s*>\s?/, "").replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?/, ""))).filter(Boolean);
 }
-// Notify's latest mention notification per record ID (api.mentionTimes, 0.0.9+), or null without it: the order then
-// falls back to activity silently.
 function notifyTimes(app, ids) {
   try {
     const api = app?.plugins?.plugins?.["orbit-notify"]?.api;
@@ -90,8 +74,6 @@ function mentionText(record) {
   return text;
 }
 
-// Top-level entries (with the rows nested under them: children and deeper list items) newest first by their latest
-// notification time; a tie keeps document order (the sort is stable).
 function newestFirst(items, timeOf) {
   const chunks = [];
   for (const item of items) {
@@ -144,7 +126,6 @@ const mentionsPanel = {
       }
     }
     const sharedLinkRefusal = tasks.length ? this.mentionSharedLinkAccess(snapshot) : undefined;
-    // Kind | heading trail and text | people | when; convert, link and the menu show on hover.
     const groupSpecs = !tasks.length ? [] : ordered.map(({ path, records }) => {
       const first = records[0], folder = path.split("/").slice(0, -1).join("/");
       const editable = first.source && !first.source.managed && canUpdateDoc;
@@ -188,7 +169,6 @@ const mentionsPanel = {
     });
   },
 
-  // The notification time of each shown mention (0 when Notify has none), and the key mentionTimesChanged compares.
   mentionClock(ids, byTitle) {
     const times = notifyTimes(this.app || this.plugin.app, ids);
     const timeOf = id => { const value = Number(times?.get(id)); return Number.isFinite(value) && value > 0 ? value : 0; };
@@ -197,7 +177,6 @@ const mentionsPanel = {
     return timeOf;
   },
 
-  // Notify's rows changed: only a Mentions tab ordered by latest mention whose times moved redraws.
   mentionTimesChanged() {
     if (this.mode !== "mentions" || !this.mentionIds || !this.board) return;
     const times = notifyTimes(this.app || this.plugin.app, this.mentionIds);
@@ -205,7 +184,6 @@ const mentionsPanel = {
     if (key !== this.mentionTimesKey) this.refreshSafely(true);
   },
 
-  // Most recent activity: the source file's modification time or the latest comment on one of its mentions.
   mentionActivity(records, snapshot, commentLatestByTask = null) {
     const path = records[0].source?.path || "";
     let latest = Number(this.app.vault?.getAbstractFileByPath?.(path)?.stat?.mtime) || 0;
@@ -249,8 +227,6 @@ const mentionsPanel = {
     return { convert, link };
   },
 
-  // A mention: its kind, the heading trail and its first line (the rest on a second line), whom it names, when Notify
-  // told the reader; convert and link on hover. A document card (the whole note assigned) names how many tasks it holds.
   renderMentionRow(body, record, snapshot, depth, notified, docTaskCounts = null, precomputedLink = undefined) {
     const [kind, label, icon] = granularity(record), lines = textLines(record), trail = breadcrumb(record).join(" › ");
     const row = itemRow(body, { focusKey: `${record.id}-row`, className: "orbit-board-mention", onOpen: () => this.openMention(record) });
@@ -300,7 +276,6 @@ const mentionsPanel = {
     return row;
   },
 
-  // The row opens the source at its line; failures stay on the row.
   openMention(record) {
     return this.attemptMention(record.id, "Open source", async () => {
       const api = this.plugin.provider();
@@ -314,7 +289,6 @@ const mentionsPanel = {
     this.selectTab("tasks", "");
   },
 
-  // Row actions report failures on the row itself, never in a corner toast; the row redraws only when its error changed.
   async attemptMention(id, label, action) {
     try { await action(); if (this.mentionErrors?.delete(id)) this.refreshSafely(true); }
     catch (error) { (this.mentionErrors ||= new Map()).set(id, { text: t("{field}: {value}", { field: t(label), value: errorText(error) }) }); this.refreshSafely(true); }

@@ -1,13 +1,4 @@
 #!/usr/bin/env node
-// Runs e2e scenarios in a fresh isolated environment (env.mjs) with one isolated Obsidian per device (host.mjs).
-// Usage: node e2e/run.mjs [--keep] [--list] [--sync-json <file>] [--fixture classic|teamhub] [--from <git ref>] [scenario …]
-// Without a scenario name: every scenario of the chosen fixture except smoke. A scenario names its fixture (`fixture`,
-// "classic" by default); `--fixture teamhub` runs the scenarios written for the TeamHub-shaped vault. `--from <ref>`
-// starts the vault on that commit's build and runs the scenarios marked `upgrade: true`, which install this checkout's
-// build the way a maintainer does.
-// Each scenario prints PASS, FAIL or BLOCKED (a feature it needs is missing in this build) with its evidence; results,
-// screenshots and logs go to <tmp>/orbit-e2e-results/<stamp>/ and stay after the run. The environment is removed
-// afterwards unless --keep. Exit code: 0 all passed, 1 a failure, 2 only blocked scenarios.
 import { mkdir, writeFile, readdir, copyFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
@@ -28,8 +19,6 @@ for (const file of scenarioFiles) all.push((await import(path.join(here, 'scenar
 if (listOnly) { for (const s of all) console.log(`${s.name.padEnd(18)} ${(s.upgrade ? 'upgrade' : s.fixture || 'classic').padEnd(8)} ${s.title}`); process.exit(0); }
 const unknown = args.filter(name => !all.some(s => s.name === name));
 if (unknown.length) { console.error(`Unknown scenario: ${unknown.join(', ')}. Use --list.`); process.exit(2); }
-// A scenario runs in the environment it was written for: its fixture, and for upgrade scenarios a vault that starts on
-// the older build. Naming a scenario of another environment is an error rather than a silent skip.
 const fits = s => (s.fixture || 'classic') === fixture && Boolean(s.upgrade) === Boolean(from);
 const misfit = args.filter(name => !fits(all.find(s => s.name === name)));
 if (misfit.length) { console.error(`Not for this environment (fixture ${fixture}${from ? `, from ${from}` : ''}): ${misfit.join(', ')}. Use --list.`); process.exit(2); }
@@ -42,7 +31,6 @@ await mkdir(results, { recursive: true });
 const lines = [];
 const say = text => { const line = `[${new Date().toISOString().slice(11, 19)}] ${text}`; lines.push(line); console.log(line); };
 
-// Devices: the union that the chosen scenarios name, in the order maint, bob1, bob2, others.
 const order = ['maint', 'bob1', 'bob2'];
 const wanted = [...new Set(chosen.flatMap(s => s.devices))].sort((a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99));
 const logins = { maint: 'maint', bob1: 'bob', bob2: 'bob' };
@@ -62,13 +50,7 @@ try {
     report.setup[host.name] = { enabled, actor: who, sync: synced };
     say(`${host.name}: plugins ${enabled.enabled.length}/${env.plugins.length}${enabled.missing.length ? ` (missing ${enabled.missing.join(', ')})` : ''}${Object.keys(enabled.errors).length ? ` errors ${JSON.stringify(enabled.errors)}` : ''}; actor ${who}; sync ${synced}`);
   }));
-  // Settle: every device pushes its startup records (member cards, device records) and pulls the others'.
   for (let round = 0; round < 2; round++) for (const host of Object.values(hosts)) await syncNow(host);
-  // The start, for scenarios that check a claim about it (ctx.setup.<device>.start), read once Notify, when the build has
-  // it, got through its first background cycle (`cycled` since 0.1.0-dev.6, the reminders' signature before) and
-  // Identity's first-run guide decided: what the device logged at warn and error level since its launch, and the guide's
-  // state (opened by itself in this session, and whether its dialog shows). A later scenario cannot read these any more:
-  // the diagnostics ring holds 500 records, and earlier scenarios may log warnings or reload Identity on purpose.
   for (const host of Object.values(hosts)) {
     const notify = await host.waitFor(() => { const plugin = window.app.plugins.plugins['orbit-notify']; return !plugin ? 'absent' : plugin.cycled === true || typeof plugin.lastSignature === 'string' ? 'cycled' : null; },
       [], { timeout: 90000, label: 'Notify\'s first cycle' }).catch(() => 'not cycled');

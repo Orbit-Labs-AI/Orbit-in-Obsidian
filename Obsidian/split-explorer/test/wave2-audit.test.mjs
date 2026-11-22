@@ -150,10 +150,6 @@ function makeEl(tag = "div", initialClasses = []) {
   return el;
 }
 
-// =========================================================================
-// V2-ARCH-03: Modularization, Personal-purity, canonical ORDER, hook guards
-// =========================================================================
-
 test("V2-ARCH-03: shared core modules contain zero banned Collab terms, child_process, or collab imports", () => {
   const sharedFiles = readdirSync(coreSrcDir)
     .filter((name) => name.endsWith(".js"));
@@ -194,10 +190,6 @@ test("V2-ARCH-03: Obsidian hook probes fail closed without crashing when private
   assert.equal(patchExplorerPrototype({ register: () => {}, isRoot: () => false }, proto), false);
 });
 
-// =========================================================================
-// PERF-09: Incremental cache invalidation & non-blocking expansion
-// =========================================================================
-
 test("PERF-09: single-note metadata changes forget only the note and its parent, preserving untouched folder masks", () => {
   const { SplitExplorerPlugin, Classifier } = loadPlugin(["SplitExplorerPlugin", "Classifier"]);
   const files = vault([
@@ -231,13 +223,11 @@ test("PERF-09: single-note metadata changes forget only the note and its parent,
   const alpha = files.get("Alpha");
   const beta = files.get("Beta");
   const note1 = files.get("Alpha/note1.md");
-  // Prime caches across both folders
   assert.equal(plugin.classifier.sectionOf(note1), "human");
   assert.equal(plugin.classifier.maskOf(alpha) > 0, true);
-  assert.equal(plugin.classifier.maskOf(beta), 1); // BIT.agent = 1
+  assert.equal(plugin.classifier.maskOf(beta), 1);
   const genBefore = plugin.classifier.generation;
 
-  // Edit note1 frontmatter to agent; only Alpha + note1 should invalidate, Beta remains cached!
   props["Alpha/note1.md"] = { workspace: "agent" };
   plugin.relistSoon = () => {};
   plugin.onMetadataChanged(note1);
@@ -247,7 +237,6 @@ test("PERF-09: single-note metadata changes forget only the note and its parent,
   assert.equal(plugin.classifier.sectionOf(note1), "agent");
   assert.ok(plugin.classifier.generation > genBefore);
 
-  // Calling onMetadataChanged again with no effective change is a no-op
   const genStable = plugin.classifier.generation;
   plugin.onMetadataChanged(note1);
   assert.equal(plugin.classifier.generation, genStable);
@@ -263,7 +252,7 @@ test("PERF-09: expandAllNonBlocking slices work across yield frames when time sl
       file: { children: [] },
       collapsed: true,
       setCollapsed: (val) => {
-        while (performance.now() - start < 1.5) { /* simulate DOM work */ }
+        while (performance.now() - start < 1.5) {}
         setCalls.push([i, val]);
       },
     };
@@ -272,10 +261,6 @@ test("PERF-09: expandAllNonBlocking slices work across yield frames when time sl
   assert.equal(setCalls.length, 40);
   assert.ok(setCalls.every(([, val]) => val === false));
 });
-
-// =========================================================================
-// SLICE7-03: Sync suppression, 3-way rule merge, Lamport DAG, moveHistory mutex
-// =========================================================================
 
 test("SLICE7-03: sync pulls suppress rename rule mutations and history echo appends", () => {
   const { SplitExplorerPlugin } = loadPlugin(["SplitExplorerPlugin"]);
@@ -316,7 +301,6 @@ test("SLICE7-03: sync pulls suppress rename rule mutations and history echo appe
   const folder = files.get("Specs");
   folder.path = "Specs";
   plugin.onRename(folder, "OldSpecs");
-  // Neither device rules nor .split-explorer nor history rename entries should be written during pull
   assert.deepEqual(plugin.settings.rules, ["/OldSpecs"]);
   assert.equal(written.length, 0);
 
@@ -332,12 +316,10 @@ test("SLICE7-03: mergeRuleText merges disjoint concurrent .split-explorer edits 
   assert.equal(merged.conflict, false);
   assert.ok(merged.text.includes("/AgentB") && merged.text.includes("/AgentC"));
 
-  // True overlapping conflict at the exact same hunk flags conflict
   const conflict = mergeRuleText(base, "# header\n!/AgentA\n", "# header\n/Other\n");
   assert.equal(conflict.conflict, true);
   assert.equal(conflict.text, null);
 
-  // Automatic rule writes merge disjoint disk changes; strict writes fail
   const plugin = new SplitExplorerPlugin();
   let disk = theirs;
   plugin.app = {
@@ -364,10 +346,9 @@ test("SLICE7-03: mergeRuleText merges disjoint concurrent .split-explorer edits 
 
 test("SLICE7-03: Lamport clock and causal refs order history deterministically across clock skew", () => {
   const { sortEntries, entriesNewerThan } = loadPlugin(["sortEntries", "entriesNewerThan"]);
-  // Child has older wall-clock timestamp due to device skew, but higher Lamport clock and refs parent!
   const parent = { v: 1, id: "e-parent", time: "2026-11-10T10:05:00.000Z", clock: 5, device: "devA", type: "move", section: "agent", items: [], changes: [] };
   const child = { v: 1, id: "e-child", time: "2026-11-10T10:00:00.000Z", clock: 6, refs: ["e-parent"], device: "devB", type: "move", section: "human", items: [], changes: [] };
-  const sorted = sortEntries([parent, child]); // sorted newest-first
+  const sorted = sortEntries([parent, child]);
   assert.deepEqual(sorted.map((e) => e.id), ["e-child", "e-parent"]);
   assert.deepEqual(entriesNewerThan(sorted, parent).map((e) => e.id), ["e-child"]);
 });
@@ -400,7 +381,7 @@ test("SLICE7-03: moveHistory enforces synchronous mutex before first await preve
   plugin.historyStore = "Collaboration";
 
   const p1 = plugin.moveHistory();
-  const p2 = plugin.moveHistory(); // invoked before p1 awaits!
+  const p2 = plugin.moveHistory();
   const [r1, r2] = await Promise.all([p1, p2]);
   assert.equal(r1, true);
   assert.equal(r2, false, "concurrent call must return immediately without duplicating migration");
@@ -410,7 +391,6 @@ test("SLICE7-03: moveHistory enforces synchronous mutex before first await preve
 test("DEV8-FIX-02: CollabSuite.moveHistory removes empty HISTORY_DIR safely across Obsidian 1.15 adapter variants", async () => {
   const { SplitExplorerPlugin } = loadPlugin(["SplitExplorerPlugin"]);
 
-  // 1) Fallback adapter.rmdir(path, false): must receive explicit boolean `false` so strict Obsidian 1.15 never throws ERR_INVALID_ARG_TYPE.
   const rmdirCalls = [];
   const storage1 = new Map();
   const plugin1 = new SplitExplorerPlugin();
@@ -439,7 +419,6 @@ test("DEV8-FIX-02: CollabSuite.moveHistory removes empty HISTORY_DIR safely acro
   assert.deepEqual(rmdirCalls, [[".split-explorer-history", false]]);
   assert.equal(storage1.get("split-explorer-history-moved"), "0.0.9+2026.11.11-dev.5", "HISTORY_MOVED_KEY set after clean 2-arg rmdir");
 
-  // 2) Obsidian adapter.fsPromises.rmdir + adapter.reconcileInternalFile path, and graceful ENOENT tolerance.
   for (const throwEnoent of [false, true]) {
     const fsRmdirs = [];
     const reconciled = [];
@@ -478,10 +457,6 @@ test("DEV8-FIX-02: CollabSuite.moveHistory removes empty HISTORY_DIR safely acro
     assert.equal(storage2.get("split-explorer-history-moved"), "0.0.9+2026.11.11-dev.5", `HISTORY_MOVED_KEY set (throwEnoent=${throwEnoent})`);
   }
 });
-
-// =========================================================================
-// SLICE7-04: relinkMoved fences/brackets & archive preserveLinks:false
-// =========================================================================
 
 test("SLICE7-04: relinkMoved protects multi-backtick/tilde/nested fences and inline code while supporting bracket titles", () => {
   const { relinkMoved } = loadPlugin(["relinkMoved"]);
@@ -549,10 +524,6 @@ test("SLICE7-04: runBounded caps concurrent bulk writes cleanly", async () => {
   assert.ok(peak <= 8 && peak > 1, `expected concurrency <= 8, saw ${peak}`);
 });
 
-// =========================================================================
-// SLICE7-05: UI panes/filter/resize-handle/async login/End pagination/cache
-// =========================================================================
-
 test("SLICE7-05: the kit's explorer layer scopes unified resize-handle hiding strictly to split-explorer containers", () => {
   const css = loadKitStyles().kitLayerText("explorer");
   for (const sheet of [css, readFileSync(path.join(pluginRoot, "styles.css"), "utf8")]) {
@@ -584,7 +555,6 @@ test("SLICE7-05: applyAgentFold strips folded classes and CSS vars when Agent le
   plugin.applyAgentFold();
   assert.ok(groupEl.hasClass("split-explorer-pane-folded"));
 
-  // Drag leaf into another shared pane (children.length > 1) -> previous groupEl must clean up completely
   agentLeaf.parent = { containerEl: makeEl("div"), children: [agentLeaf, { view: {} }] };
   plugin.applyAgentFold();
   assert.equal(groupEl.hasClass("split-explorer-pane-folded"), false);
@@ -649,7 +619,6 @@ test("DEV9-FIX-01: inline filter button and bar are removed, watchTreeSearch pas
   assert.equal(container.querySelector(".split-explorer-filter"), null, "no inline filter bar rendered");
   assert.equal(typeof plugin.toggleFilter, "undefined", "toggleFilter method removed");
 
-  // watchTreeSearch preserves Obsidian 1.15 predicate function and null arguments without string assumptions
   const toggled = [];
   watchTreeSearch(view, new WeakSet(), (vArg, active) => toggled.push([vArg, active]));
   const predicate = (item) => item?.name?.includes("Guide");
@@ -661,7 +630,6 @@ test("DEV9-FIX-01: inline filter button and bar are removed, watchTreeSearch pas
   assert.deepEqual(receivedArgs[0][1], { extra: 1 });
   assert.deepEqual(toggled, [[view, true]]);
 
-  // Active tree.filter predicate must NOT cause listed() to leak hidden record or audit files
   assert.equal(plugin.listed(view, v.get("Alpha/Guide.md"), "human", null), true);
   assert.equal(plugin.listed(view, v.get("Alpha/Log.md"), "human", null), false, "record stays hidden when tree.filter is active");
   assert.equal(plugin.listed(view, v.get("Alpha/Audit.md"), "human", null), false, "audit stays hidden when tree.filter is active");
@@ -670,7 +638,6 @@ test("DEV9-FIX-01: inline filter button and bar are removed, watchTreeSearch pas
   assert.equal(view.tree.filter, null);
   assert.deepEqual(toggled, [[view, true], [view, false]]);
 
-  // styles.css has no .split-explorer-filter rules and enforces overflow:hidden on narrow row/switcher-wrap
   const css = loadKitStyles().kitLayerText("explorer");
   for (const sheet of [css, readFileSync(path.join(pluginRoot, "styles.css"), "utf8")]) {
     assert.equal(sheet.includes(".split-explorer-filter"), false, "the stylesheets must omit removed .split-explorer-filter rules");
@@ -710,11 +677,9 @@ test("SLICE7-05: showMemberFolders auto-expands personal folder after async refr
   plugin.scopes = { upper: "团队" };
   plugin.splitActive = true;
 
-  // Before login resolves: nothing expands
   await plugin.showMemberFolders();
   assert.equal(aliceItem.collapsed, true);
 
-  // Async login resolves -> refreshLogin triggers showMemberFolders and opens Alice, closes Bob
   currentActor = "alice";
   await plugin.refreshLogin();
   assert.equal(aliceItem.collapsed, false);
@@ -836,7 +801,6 @@ test("V2-COMP-03: refreshLogin falls back to .git/config GitHub noreply email wh
     "bob@users.noreply.github.com",
   );
 
-  // Case 1: orbit-identity absent -> resolves login from .git/config noreply email
   let gitConfigText = "[user]\n\temail = 98765+Alice-Dev@users.noreply.github.com\n";
   let resolvedLogins = [];
   const plugin = {
@@ -861,7 +825,6 @@ test("V2-COMP-03: refreshLogin falls back to .git/config GitHub noreply email wh
   assert.equal(plugin.login, "alice-dev");
   assert.deepEqual(resolvedLogins, ["alice-dev"]);
 
-  // Case 2: orbit-identity exists in registry, disabled via enabledPlugins -> still falls back to .git/config
   gitConfigText = "[user]\n\temail = bob@users.noreply.github.com\n";
   plugin.app.plugins = {
     enabledPlugins: new Set(["orbit-split-explorer"]),
@@ -870,12 +833,10 @@ test("V2-COMP-03: refreshLogin falls back to .git/config GitHub noreply email wh
   assert.equal(await ctrl.refreshLogin(), "bob");
   assert.equal(ctrl.actorLogin(), "bob");
 
-  // Case 3: non-noreply email in .git/config yields null without leaking stale login
   gitConfigText = "[user]\n\temail = bob@example.com\n";
   assert.equal(await ctrl.refreshLogin(), null);
   assert.equal(ctrl.login, null);
 
-  // Case 4: enabled orbit-identity takes precedence over .git/config
   gitConfigText = "[user]\n\temail = fallback@users.noreply.github.com\n";
   plugin.app.plugins = {
     enabledPlugins: new Set(["orbit-split-explorer", "orbit-identity"]),
@@ -888,7 +849,6 @@ test("V3-07: DEFAULT_MAINTAINERS is empty and unconfigured vaults never treat yh
   const { constants: { DEFAULT_MAINTAINERS }, policy: { PolicyController }, TFolder } = loadCollabPolicyModules();
   assert.deepEqual(DEFAULT_MAINTAINERS, []);
 
-  // Without sync.json or teamSettings, signed-in yhyfhgs is NOT a hardcoded maintainer
   const files = new Map();
   const topFolder = Object.assign(new TFolder(), { path: "TopFolder", name: "TopFolder" });
   const plugin = {
@@ -915,13 +875,11 @@ test("V3-07: DEFAULT_MAINTAINERS is empty and unconfigured vaults never treat yh
   assert.equal(ctrl.topText(), "Top-level folders are managed by the maintainers.");
   assert.equal(ctrl.protectedText(), "This place is managed by the maintainers.");
 
-  // Explicit empty maintainers in Tools/obsidian/sync.json keeps unprivileged behavior
   files.set("Tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: [] }));
   await ctrl.loadTeamConfig();
   assert.deepEqual(ctrl.maintainers, []);
   assert.equal(ctrl.isMaintainer(), false);
 
-  // Configured maintainers in tools/obsidian/sync.json (lowercase fallback) grants privilege only to listed users
   files.clear();
   files.set("tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: ["@Alice", "Bob"] }));
   plugin.app.vault.getRoot = () => ({ children: [{ name: "tools" }] });
@@ -1050,7 +1008,6 @@ test("Collab review parity: per-pane review lists, scroll restore, orbit-reviews
   assert.equal(plugin.reviewCount(upperView), 2);
   assert.equal(plugin.reviewCount(middleView), 1);
 
-  // Opening and closing review list updates modes, DOM container classes, chips, and restores tree scroll.
   plugin.setReview(middleView, true);
   assert.equal(plugin.modes.middle.review, true);
   assert.equal(plugin.reviewLists.has(middleView), true);
@@ -1059,13 +1016,11 @@ test("Collab review parity: per-pane review lists, scroll restore, orbit-reviews
   assert.ok(chip);
   assert.equal(chip.getAttribute("data-tone"), "gray");
 
-  // Full orbit-reviews:changed event (no path) triggers full reload and refreshes visible open list.
   waitingMiddleSecond = true;
   plugin.app.workspace.trigger("orbit-reviews:changed");
   assert.equal(plugin.reviewCount(middleView), 2);
   assert.equal(plugin.reviewLists.get(middleView).pages.length, 2);
 
-  // Closing restores tree scroll and triggers infinityScroll.compute().
   plugin.setReview(middleView, false);
   assert.equal(plugin.modes.middle.review, false);
   assert.equal(plugin.reviewLists.has(middleView), false);
@@ -1073,7 +1028,6 @@ test("Collab review parity: per-pane review lists, scroll restore, orbit-reviews
   assert.equal(middleView.navFileContainerEl.scrollTop, 88);
   assert.equal(middleView.tree.infinityScroll.recomputes, 1);
 
-  // Command `show-review` uses checkCallback cleanly.
   assert.equal(commands.has("show-review"), true);
   assert.equal(commands.has("show-review-pages"), false);
   plugin.lastPane = "middle";
@@ -1160,13 +1114,11 @@ test("split-explorer E2E parity: createRefusal strings, owner tooltips inheritan
   plugin.suite.policy.protection = { paths: ["Guides/"], allow: [], topLevel: true };
   plugin.suite.attachEvents();
 
-  // 1. createRefusal returns string codes rather than objects.
   assert.equal(plugin.createRefusal("folder", root, "human", { quiet: true }), "top");
   assert.equal(plugin.createRefusal("file", guides, "agent", { quiet: true }), "protected");
   assert.equal(plugin.createRefusal("file", parentFolder, "human", { quiet: true }), "access:alice,bob");
   assert.match(plugin.refusalText("access:alice,bob"), /alice, bob/);
 
-  // 2. Owner tooltips show handles, inherited source, duty, and clear stale tooltip/aria-label on removal.
   const makeRow = (folderPath) => {
     const attrs = new Map();
     return {
@@ -1191,7 +1143,6 @@ test("split-explorer E2E parity: createRefusal strings, owner tooltips inheritan
   assert.equal(inheritedRow.dataset.orbitOwnersTip, "");
   assert.equal(inheritedRow.getAttribute("aria-label"), null);
 
-  // 3. noteReview routes through plugin.markReview so runtime hooks/tests observe review metadata updates.
   plugin.loadReviews();
   let markCalls = 0;
   plugin.markReview = () => { markCalls += 1; };
@@ -1270,10 +1221,6 @@ test("split-explorer folder context menu opens exact bound project via orbit-pro
   const nestedItems = collectMenu(nestedFolder);
   assert.equal(nestedItems.some((item) => item.title === "打开项目工作区"), false, "Nested subfolder inside project should not show 打开项目工作区");
 });
-
-// =========================================================================
-// Pane switcher overflow navigation, icon non-shrinkage, & context menus
-// =========================================================================
 
 function makeRichEl(tag = "div", initialClasses = []) {
   const classList = makeClassList(initialClasses);
@@ -1687,7 +1634,6 @@ test("paintRow omits more-horizontal button, handles horizontal switcher overflo
     const agentRow = agentContainer.querySelector(".split-explorer-row");
     assert.ok(upperRow && agentRow, "both panes must render split-explorer-row");
 
-    // 1. No '...' (more-horizontal) action button remains in actions bar
     const actions = upperRow.querySelector(".split-explorer-actions");
     assert.equal(actions.querySelector('[data-action="more"]'), null, "more-horizontal button must be removed");
     assert.equal(
@@ -1698,7 +1644,6 @@ test("paintRow omits more-horizontal button, handles horizontal switcher overflo
     assert.ok(actions.querySelector('[data-action="new"]'), "new button remains");
     assert.equal(actions.querySelector('[data-action="filter"]'), null, "filter button must be removed");
 
-    // 2. Wrap, nav buttons, agent pane nav omission
     const wrap = upperRow.querySelector(".split-explorer-switcher-wrap");
     const switcher = wrap.querySelector(".split-explorer-switcher");
     assert.equal(switcher.getAttribute("role"), "toolbar");
@@ -1710,7 +1655,6 @@ test("paintRow omits more-horizontal button, handles horizontal switcher overflo
     assert.equal(agentRow.querySelectorAll(".split-explorer-switcher-nav").length, 0, "agent pane must omit nav buttons");
     assert.ok(agentRow.querySelector(".split-explorer-pane-mark"), "agent pane retains fold toggle mark");
 
-    // 3. Narrow overflow geometry + wheel + smooth step click/keydown
     const switches = switcher.querySelectorAll(".split-explorer-switch");
     assert.equal(switches.length, 5);
     switches.forEach((sw, i) => {
@@ -1750,7 +1694,6 @@ test("paintRow omits more-horizontal button, handles horizontal switcher overflo
     assert.deepEqual(switcher.scrollByCalls.at(-1), { left: -84, behavior: "smooth" });
     assert.equal(switcher.scrollLeft, 16);
 
-    // 4. Active switch scrollIntoView triggers only when scope changes
     const prevCalls = switches.map((s) => s.scrollIntoViewCalls.length);
     assert.deepEqual(prevCalls, [1, 0, 0, 0, 0], "initial active scope scrolls into view once");
     plugin.paintRow(upperView);
@@ -1760,7 +1703,6 @@ test("paintRow omits more-horizontal button, handles horizontal switcher overflo
     assert.equal(switches[4].scrollIntoViewCalls.length, 1, "scope change scrolls newly active switch into view");
     assert.deepEqual(switches[4].scrollIntoViewCalls[0], { block: "nearest", inline: "nearest" });
 
-    // 5. ResizeObserver cleanup via removeRow, unwatchRowResize + same-key paintRow re-observe, and onunload
     assert.equal(observers.length, 2, "each rendered row attaches a ResizeObserver");
     plugin.unwatchRowResize(upperView);
     assert.equal(observers[0].disconnected, true, "unwatchRowResize disconnects observer");
@@ -1858,7 +1800,6 @@ test("watchDrops routes pane contextmenu to moreMenu while addMenuItems provides
     const newBtn = upperRow.querySelector('[data-action="new"]');
     const filterInput = upperRow.createEl("input");
 
-    // 1. Right-click on row opens pane moreMenu with expected entries
     menuCfg.shownMenus.length = 0;
     upperRow.dispatchEvent({ type: "contextmenu" });
     assert.equal(menuCfg.shownMenus.length, 1, "right-clicking pane row must show moreMenu");
@@ -1878,7 +1819,6 @@ test("watchDrops routes pane contextmenu to moreMenu while addMenuItems provides
     menuCfg.shownMenus[0].menu.entries.find((e) => e.title === "Auto-reveal current file").onClickFn();
     assert.equal(autoRevealed, 1);
 
-    // 2. Right-click on [data-action="new"] invokes newMenu (New note/folder only), NOT moreMenu
     menuCfg.shownMenus.length = 0;
     newBtn.dispatchEvent({ type: "contextmenu" });
     assert.equal(menuCfg.shownMenus.length, 1);
@@ -1887,7 +1827,6 @@ test("watchDrops routes pane contextmenu to moreMenu while addMenuItems provides
       ["New note", "New folder"],
     );
 
-    // 3. Right-click on empty nav container, nav scroll buttons, or empty review list opens moreMenu; tree/review rows/inputs do NOT
     menuCfg.shownMenus.length = 0;
     const navNextBtn = upperRow.querySelectorAll(".split-explorer-switcher-nav").find((el) => el.hasClass("is-next"));
     upperList.dispatchEvent({ type: "contextmenu" });
@@ -1902,7 +1841,6 @@ test("watchDrops routes pane contextmenu to moreMenu while addMenuItems provides
     upperRow.dispatchEvent({ type: "contextmenu", defaultPrevented: true });
     assert.equal(menuCfg.shownMenus.length, 0, "tree rows, review rows, inputs, and defaultPrevented events must not open moreMenu");
 
-    // 4. Capture listener sets contextView = upperView for addMenuItems even when activeLeaf is otherView
     folderTitle.dispatchEvent({ type: "contextmenu" });
     assert.equal(plugin.contextView, upperView);
     menuCfg.withSubmenu = true;
@@ -1921,7 +1859,6 @@ test("watchDrops routes pane contextmenu to moreMenu while addMenuItems provides
     showAllItem.onClickFn();
     assert.equal(plugin.scopes.upper, "", "Pane options Show all targets contextView (upperView), not activeLeaf");
 
-    // 5. Fallback flat 'pane-view' section items when setSubmenu is unavailable
     menuCfg.withSubmenu = false;
     const fallbackMenu = new MockMenu();
     plugin.addMenuItems(fallbackMenu, [v.get("Alpha/note.md")], "file-explorer-context-menu");
@@ -1929,7 +1866,6 @@ test("watchDrops routes pane contextmenu to moreMenu while addMenuItems provides
     assert.ok(paneViewItems.some((e) => e.title === "Show all in this pane") && paneViewItems.every((e) => e.splitExplorerOwn),
       "fallback must inline pane-view entries marked splitExplorerOwn");
 
-    // 6. Non-explorer menu sources must not get Pane options
     const tabMenu = new MockMenu();
     plugin.addMenuItems(tabMenu, [v.get("Alpha/note.md")], "tab-header");
     assert.equal(tabMenu.entries.some((e) => e.title === "Pane options" || e.section === "pane-view"), false);
@@ -2023,7 +1959,6 @@ test("DEV9-FIX-02: switcher folder right-click triggers file-menu (with orbit-pr
     assert.ok(titles.includes("Pane options"), "Pane options submenu included");
     assert.equal(titles.includes("Show all in this pane"), false, "did not show top-level moreMenu");
 
-    // Verify guardMenu disables Delete item WITHOUT invoking menu.onHideCallback prematurely during menu construction
     const collabVault = vault(["Alpha/"]);
     const collabPlugin = new SplitExplorerPlugin();
     let hideCalled = 0;
@@ -2160,20 +2095,17 @@ test("DEV9-FIX-03: orbit-reviews:changed with single-file path and orbit-collab:
   plugin.suite.attachEvents();
   plugin.loadReviews();
 
-  // Agent-section note must NOT appear in Human pane reviewPages
   assert.deepEqual(plugin.reviewPages("middle").map((p) => p.file.path), ["产品与研发/设计.md"]);
   assert.equal(plugin.reviewCount(middleView), 1);
 
   plugin.setReview(middleView, true);
   assert.equal(plugin.reviewLists.get(middleView).pages.length, 1);
 
-  // Single-file orbit-reviews:changed payload (as emitted by orbit-identity) updates synchronously
   designWaiting = false;
   plugin.app.workspace.trigger("orbit-reviews:changed", "产品与研发/设计.md");
   assert.equal(plugin.reviewCount(middleView), 0, "single-file orbit-reviews:changed immediately updates reviewCount");
   assert.equal(plugin.reviewLists.get(middleView).pages.length, 0, "open review list refreshes immediately");
 
-  // orbit-collab:changed re-checks tracked reviewNotes when journal state changes
   designWaiting = true;
   plugin.app.workspace.trigger("orbit-collab:changed");
   await new Promise((resolve) => setTimeout(resolve, 150));
@@ -2218,15 +2150,12 @@ test("DEV9-FIX-04: moveRefusal resolves real Archive and folder destination path
   });
   plugin.classifier.setRules(["/Archive/"]);
 
-  // 1. moveRefusal with boolean archive=true checks Archive/<item.path>, not "true/<item.path>"
   plugin.suite.policy.moveRefusal([doc], "", true, { quiet: true });
   assert.equal(canCalls.at(-1).to, "Archive/产品与研发/Doc.md");
 
-  // 2. moveRefusal with string folder target checks "<folder>/<item.name>", not root "<item.name>"
   plugin.suite.policy.moveRefusal([doc], "团队", false, { quiet: true });
   assert.equal(canCalls.at(-1).to, "团队/Doc.md");
 
-  // 3. dropOnFolderIcon onto Archive marks archive:true, section:"agent", and uses Archive label
   plugin.splitActive = true;
   let droppedCall = null;
   plugin.dropItems = (items, targetPath, opts) => {
@@ -2289,7 +2218,6 @@ test("DEV9-FIX-05: updateSplit disconnects detached pane ResizeObservers and pru
     assert.equal(plugin.rowObservers.has(detachedView), true);
     assert.equal(plugin.rows.has(detachedView), true);
 
-    // Detach second leaf and run updateSplit()
     activeLeaves = [{ view: upperView }];
     plugin.updateSplit();
     assert.equal(observers[1].disconnected, true, "detached view ResizeObserver disconnected on updateSplit");
@@ -2383,17 +2311,14 @@ test("DEV9-PERF-01: Classifier, dateKey/newestFirst, getSortedFolderItems, and m
   patchExplorerPrototype(plugin, FakeExplorerView.prototype);
 
   const alpha = v.get("Alpha");
-  // 1. Initial call computes newestFirst order (2026-06-15 before 2026-01-01; Log.md hidden as record)
   const first = upperView.getSortedFolderItems(alpha).map((i) => i.file.name);
   assert.deepEqual(first, ["2026-06-15 Entry.md", "2026-01-01 Entry.md"]);
   const callsAfterFirst = protoCalls;
 
-  // Steady-state repeat hits viewFolderCaches without calling underlying prototype again
   const second = upperView.getSortedFolderItems(alpha).map((i) => i.file.name);
   assert.deepEqual(second, first);
   assert.equal(protoCalls, callsAfterFirst, "unchanged folder hits memoized getSortedFolderItems cache");
 
-  // 2. Rename file to newer date -> sortVersion bump + describeFast refresh re-orders immediately
   const janEntry = v.get("Alpha/2026-01-01 Entry.md");
   janEntry.path = "Alpha/2026-12-25 Entry.md";
   janEntry.name = "2026-12-25 Entry.md";
@@ -2407,7 +2332,6 @@ test("DEV9-PERF-01: Classifier, dateKey/newestFirst, getSortedFolderItems, and m
     "rename invalidates caches and newestFirst places 2026-12-25 first",
   );
 
-  // 3. Mode toggle & revealIn expose Log.md and markKind sets/clears split-explorer-record accurately
   plugin.setMode(upperView, "record", true);
   assert.deepEqual(
     upperView.getSortedFolderItems(alpha).map((i) => i.file.name),
@@ -2422,19 +2346,16 @@ test("DEV9-PERF-01: Classifier, dateKey/newestFirst, getSortedFolderItems, and m
   assert.equal(upperView.getSortedFolderItems(alpha).some((i) => i.file.name === "Log.md"), true, "revealIn invalidates folder cache");
   plugin.revealIn(alpha, "record", false);
 
-  // 4. Tag removal turns Log.md into normal visible file and clears split-explorer-record class
   fm.set(v.get("Alpha/Log.md"), {});
   plugin.classifier.forget(v.get("Alpha/Log.md"), [alpha]);
   assert.equal(upperView.getSortedFolderItems(alpha).some((i) => i.file.name === "Log.md"), true);
   assert.equal(fileItems["Alpha/Log.md"].el.hasClass("split-explorer-record"), false, "markKind clears split-explorer-record after tag removal");
 
-  // 5. Frontmatter workspace: agent moves file from Human pane to Agent pane
   fm.set(v.get("Alpha/Log.md"), { workspace: "agent" });
   plugin.classifier.forget(v.get("Alpha/Log.md"), [alpha]);
   assert.equal(upperView.getSortedFolderItems(alpha).some((i) => i.file.name === "Log.md"), false);
   assert.deepEqual(agentView.getSortedFolderItems(alpha).map((i) => i.file.name), ["Log.md"]);
 
-  // 6. Scope change invalidates root listing cleanly
   assert.deepEqual(upperView.getSortedFolderItems(v.root).map((i) => i.file.path), ["Alpha", "Beta"]);
   plugin.scopes.upper = "Beta";
   assert.deepEqual(upperView.getSortedFolderItems(v.root).map((i) => i.file.path), ["Beta/Guide.md"]);

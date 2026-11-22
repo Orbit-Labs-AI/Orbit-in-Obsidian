@@ -1,10 +1,5 @@
 "use strict";
 
-/**
- * Shared Markdown scanner, structural parser, and block patcher (`V2-ARCH-07`, `V3-16`, `V3-30`).
- * Zero plugin-specific or Node subprocess references; extensible via injected callbacks.
- */
-
 const { createHash } = require("node:crypto");
 const {
   archivedPath,
@@ -71,9 +66,6 @@ function validateScope(value) {
   };
 }
 
-/**
- * Splits a GFM table row respecting escaped pipes `\|` and inline code spans (`V3-16`).
- */
 function splitTableCells(line) {
   const raw = String(line ?? "").trim();
   let start = raw.startsWith("|") ? 1 : 0;
@@ -145,10 +137,6 @@ function stripColumns(line, width) {
   return text.slice(pos);
 }
 
-/**
- * Strips blockquote (`> `), list item (`- `, `- [ ] `), and continuation indentation prefixes
- * before running fence/comment protection checks (`S4-01`).
- */
 function scanContainerProtection(blockLines) {
   const rawLines = Array.isArray(blockLines) ? blockLines : String(blockLines ?? "").split(/\r?\n/);
   if (!rawLines.length) return [];
@@ -276,10 +264,6 @@ function safeBlockAnchorIndex(blockLines, preferredIndex = blockLines.length - 1
   return -1;
 }
 
-/**
- * Parses structural blocks (headings, callouts/blockquotes, GFM pipe tables, list items, paragraphs)
- * while ignoring fenced code, display math, and HTML remarks (`V3-16`, `V3-30`).
- */
 function structuralBlocks(lines) {
   const nodes = [];
   const indent = line => /^\s*/.exec(line)[0].replace(/\t/g, "    ").length;
@@ -471,9 +455,6 @@ const plainLine = text => text.replace(
   match => " ".repeat(match.length),
 );
 
-/**
- * Extracts block context for a given 0-based file line (`V3-16`, `V3-30`).
- */
 function lineContext(raw, targetLine, parseYaml = parseSimpleFrontmatterYaml) {
   const source = String(raw ?? "");
   const allLines = source.split(/\r?\n/);
@@ -731,10 +712,6 @@ function scanMarkdown(path, raw, parseYaml = parseSimpleFrontmatterYaml, { taskR
   return linkChildren(todoRecords(path, body, offset, hashes));
 }
 
-/**
- * Patches a structural block (`todo` checkbox or paragraph anchor), preserving callout headers,
- * non-Orbit inline HTML remarks (`V3-16`), and preventing anchors inside/on fenced code blocks (`V3-30`).
- */
 function patchBlock(raw, record, patch = {}) {
   const eol = raw.includes("\r\n") ? "\r\n" : "\n";
   const lines = raw.split(/\r?\n/);
@@ -807,7 +784,6 @@ function patchBlock(raw, record, patch = {}) {
     }
     blockLines[safeIdx] = anchored;
   } else {
-    // Entire block is protected (e.g. a standalone code/math block): attach the anchor cleanly on a new trailing line.
     const trailing = blockLines.at(-1) || "";
     const existingStandalone = /^\s*\^([\w-]+)\s*$/.exec(trailing);
     if (!existingStandalone && !hasOwnIdAnchor) {

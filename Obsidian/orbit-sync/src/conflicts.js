@@ -1,16 +1,10 @@
 "use strict";
 
-// Conflict records and the resolver. A record is a small JSON file in the store's conflicts folder that the merge commit
-// carries to everyone; the file keeps the local text, the record holds the other side's text. Resolving changes the note
-// (or not) and deletes the record, which is an ordinary synced change. Old Orbit builds ignore the folder.
 const { Modal } = require("obsidian");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { resolveAnchor, normalized } = require("../../orbit-collab-core/comment-anchor");
 const { formatJson } = require("./merge");
 
-// text, frontmatter, json: a passage or value; binary: the other version is a copy file; deleted: one side deleted a file
-// the other changed or renamed (deletedBy names who deleted it); moved: a file was set aside as copyPath because the other
-// side made its name a folder; special: a symbolic link or submodule both changed, ours kept.
 const KINDS = new Set(["text", "frontmatter", "json", "binary", "deleted", "moved", "special"]);
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const str = value => (typeof value === "string" ? value : "");
@@ -22,9 +16,6 @@ function validRecord(value) {
     oursLogin: str(value.oursLogin), theirsLogin: str(value.theirsLogin), copyPath: str(value.copyPath), pointer: Array.isArray(value.pointer) ? value.pointer : null,
     deletedBy: value.deletedBy === "ours" ? "ours" : "theirs" };
 }
-// The kept passage in the note's current text: Comments' strict anchor rule (exact context; text is written there, so
-// nothing is ever found by similarity), then a unique quote, then the unique place between prefix and suffix for a
-// passage that is empty on this side.
 function locatePassage(raw, record) {
   const text = normalized(raw);
   if (record.quote.trim() && record.quote.length <= 4000) {
@@ -32,7 +23,7 @@ function locatePassage(raw, record) {
       const found = resolveAnchor({ kind: "range", path: record.path, documentKey: "", documentHash: "0".repeat(64), textHash: "0".repeat(64),
         from: record.from, to: record.to, quote: record.quote, prefix: record.prefix.slice(-64), suffix: record.suffix.slice(0, 64) }, raw, [], { strict: true });
       if (found.status === "attached") return { from: found.from, to: found.to };
-    } catch { /* Fall through to the plain search. */ }
+    } catch {}
   }
   const unique = needle => { const at = text.indexOf(needle); return at >= 0 && text.indexOf(needle, at + 1) < 0 ? at : -1; };
   if (record.quote) { const at = unique(record.quote); return at >= 0 ? { from: at, to: at + record.quote.length } : null; }
@@ -53,7 +44,6 @@ function setAt(root, pointer, value) {
 class ConflictStore {
   constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.records = new Map(); this.files = new Map(); this.loaded = false; this.resolving = new Map(); }
   get folder() { return this.plugin.conflictFolder(); }
-  // Records from the active layout's folder and, while legacy ones remain after the store moved, the other layout's.
   async load() {
     const adapter = this.app.vault.adapter, next = new Map(), files = new Map();
     const folders = this.plugin.conflictFolders?.() || [this.folder];
@@ -62,9 +52,9 @@ class ConflictStore {
         if (!await adapter.exists(folder)) continue;
         for (const file of (await adapter.list(folder)).files) {
           if (!file.endsWith(".json")) continue;
-          try { const record = validRecord(JSON.parse(await adapter.read(file))); if (record && !next.has(record.id)) { next.set(record.id, record); files.set(record.id, file); } } catch { /* A half-synced record is read next time. */ }
+          try { const record = validRecord(JSON.parse(await adapter.read(file))); if (record && !next.has(record.id)) { next.set(record.id, record); files.set(record.id, file); } } catch {}
         }
-      } catch { /* No folder: no conflicts. */ }
+      } catch {}
     }
     const changed = next.size !== this.records.size || [...next.keys()].some(id => !this.records.has(id));
     this.records = next; this.files = files; this.loaded = true;
@@ -87,8 +77,6 @@ class ConflictStore {
     if (copy) await this.app.vault.delete(copy);
     else if (typeof this.app.vault.adapter?.exists === "function" && await this.app.vault.adapter.exists(record.copyPath)) await this.app.vault.adapter.remove(record.copyPath);
   }
-  // choice: "keep" (the file stays as it is), "theirs" (the other version replaces the kept passage), "both" (the other
-  // version goes below the kept passage as its own paragraph). Serialized per conflict ID with on-disk existence check.
   async resolve(id, choice) {
     const previous = this.resolving.get(id) || Promise.resolve();
     const run = previous.then(() => {}, () => {}).then(() => this.resolveLocked(id, choice));
@@ -140,7 +128,6 @@ class ConflictStore {
     } else if (record.kind !== "moved" && record.copyPath) await this.removeCopy(record);
     await this.remove(record);
   }
-  // Applies a change through the open editor when the note is open (cursor and undo history kept), else through the vault.
   async edit(file, record, change) {
     const view = this.app.workspace.getLeavesOfType("markdown").map(leaf => leaf.view).find(item => item?.file?.path === file.path && item.editor);
     const apply = raw => {
@@ -150,7 +137,6 @@ class ConflictStore {
     };
     if (view) {
       const editor = view.editor, result = apply(editor.getValue());
-      // Offsets are in LF text; CodeMirror's document is LF too.
       editor.replaceRange(result.insert, editor.offsetToPos(result.from), editor.offsetToPos(result.to));
       await view.save?.();
       return;
@@ -162,7 +148,6 @@ class ConflictStore {
   }
 }
 
-// The resolver: the shared conflict card (conflict-card.js) at full size in a modal.
 class ConflictModal extends Modal {
   constructor(plugin, record) { super(plugin.app); this.plugin = plugin; this.record = record; }
   onOpen() {

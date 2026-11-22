@@ -1,6 +1,5 @@
 "use strict";
 
-// Orbit Collab 0.0.6: the store layout, its switch in Identity's team settings, the move and its notices.
 module.exports = {
   "Store layout": "存储结构",
   "Where Orbit keeps the team's shared records. Shared with every member through the vault.": "Orbit 存放团队共享记录的位置。通过仓库与所有成员共享。",
@@ -48,7 +47,6 @@ module.exports = {
   "Orbit is moving its shared records to the new store layout. Try again in a moment.": "Orbit 正在把共享记录迁移到新的存储结构，请稍后再试。",
   "A page link needs an existing Markdown page outside archive, private and hidden folders and outside the Orbit store.": "页面链接需要指向一个已有的 Markdown 页面，且不在归档、私有、隐藏文件夹或 Orbit 存储中。",
   "insert.path must be a Markdown page outside archive, private and hidden folders and outside the Orbit store.": "insert.path 必须是不在归档、私有、隐藏文件夹或 Orbit 存储中的 Markdown 页面。",
-  // Orbit Collab 0.1.0: a note that cannot be indexed is set aside alone; history compaction.
   "Orbit cannot index {path}, so it is not edited from here until the note is repaired: {error}": "Orbit 无法索引 {path}，修复这篇笔记之前不会从这里修改它：{error}",
   "Only the people who may edit “{title}” can give it subtasks.": "只有可以编辑“{title}”的人才能给它添加子任务。",
   "Relate up to 100 distinct tasks.": "最多关联 100 个不同的任务。",

@@ -179,7 +179,6 @@ describe("S4-05, S4-06, S4-07: deadlines, Other resolution, and grace timers", (
 
   it("S4-07: OpenDecisionModal & DecisionCardChild track ballot revisions, grace CTA hiding, and GRACE_MS timers", () => {
     const now = Date.now();
-    // Deadline passed 30s ago -> inside 2-minute VOTE_GRACE_MS counting window!
     const closesAt = new Date(now - 30000).toISOString();
     const decision = makeDecisionRecord({ closesAt, status: "open" });
     const ballot1 = makeBallotRecord({ decisionId: UUID_1, actor: "bob", choices: ["opt-a"], head: "b1" });
@@ -241,7 +240,6 @@ describe("S4-05, S4-06, S4-07: deadlines, Other resolution, and grace timers", (
       modal.onClose();
       assert.ok(cleared.includes(lastTimer), "onClose must clear scheduled deadlineTimer");
 
-      // DecisionCardChild hides Vote CTA during 2-minute counting window and keeps it visible while voting
       const cardEl = createMockDocument().createElement("div");
       const cardChild = new card.DecisionCardChild(cardEl, plugin, UUID_1, "Notes/test.md");
       cardChild.onload();
@@ -338,7 +336,6 @@ describe("S4-05, S4-06, S4-07: deadlines, Other resolution, and grace timers", (
       for (const fn of details.listeners.get("toggle") || []) fn({ target: details, currentTarget: details });
     };
 
-    // Expand Closed group once and verify lazy population + dedupe on re-toggle
     groups[1].open = true;
     fireToggle(groups[1]);
     await Promise.resolve();
@@ -353,7 +350,6 @@ describe("S4-05, S4-06, S4-07: deadlines, Other resolution, and grace timers", (
     fireToggle(groups[1]);
     assert.equal(groups[1].querySelectorAll(".orbit-decisions-row").length, 1, "re-expanding Closed group must not duplicate rows");
 
-    // Expand Archived group
     groups[2].open = true;
     fireToggle(groups[2]);
     await Promise.resolve();
@@ -432,25 +428,21 @@ describe("S4-12: agent decision.propose validation, defaults, and symmetric task
     };
     const { host, mutated, savedRefs } = createAgentHost({ tasks: [task] });
 
-    // 1. Rejects preset outcome in draft
     await assert.rejects(
       () => host.handle({ operation: "decision.propose", values: { title: "Bad", outcome: "yes", options: [{ label: "A" }, { label: "B" }] } }),
       err => err?.code === "invalid" && /Unknown values/i.test(err.message) && err.values?.keys === "outcome"
     );
 
-    // 2. Rejects duplicate option labels via checkVote
     await assert.rejects(
       () => host.handle({ operation: "decision.propose", values: { title: "Dupes", options: [{ label: "Same" }, { label: "same " }] } }),
       /own wording|repeated|duplicate|at least two|options/i
     );
 
-    // 3. Rejects nonexistent taskId via checkTask
     await assert.rejects(
       () => host.handle({ operation: "decision.propose", values: { title: "Missing task", taskId: UUID_2 } }),
       /task/i
     );
 
-    // 4. Rejects unsafe page links via validateAddLinks before mutating journal
     await assert.rejects(
       () => host.handle({
         operation: "decision.propose",
@@ -460,7 +452,6 @@ describe("S4-12: agent decision.propose validation, defaults, and symmetric task
     );
     assert.equal(mutated.length, 0, "rejected decision.propose must not write any journal event");
 
-    // 5. Succeeds with locale-neutral Yes/No defaults, assignee fallback, symmetric taskId write, and saved reference note
     const result = await host.handle({
       operation: "decision.propose",
       values: { title: "Should we enable caching?", taskId: TASK_1 },

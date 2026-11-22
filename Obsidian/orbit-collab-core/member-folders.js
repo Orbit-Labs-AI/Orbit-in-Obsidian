@@ -14,12 +14,7 @@ const { validateAlias } = require("./people");
 const { assertCanEdit } = require("./permissions");
 const { t } = require("../orbit-core/runtime/i18n");
 
-// These paths are data-format defaults, independent of the UI language.
-// The default layout (0.0.x and other vaults): member folders under 团队/成员与分工, weekly folders under 团队/进展汇报/周报.
 const ROOTS = Object.freeze({ member: "团队/成员与分工", weekly: "团队/进展汇报/周报" });
-// Where new member folders are created, from Identity's team settings `memberRoot` and `weeklyFolder` (0.1.0). The weekly
-// pattern places a member's weekly folder: `{member}` is the member folder's path, `{name}` its name "<alias> (@<login>)".
-// Existing folders are found by their bindings wherever they sit; the layout only decides where a missing one is created.
 const DEFAULT_LAYOUT = Object.freeze({ memberRoot: ROOTS.member, weeklyFolder: `${ROOTS.weekly}/{name}` });
 const KINDS = Object.freeze(["member", "weekly"]);
 const safeFolder = path => typeof path === "string" && path.length > 0 && path.length <= 512 && !/[\\:*?"<>|\u0000-\u001f]/.test(path)
@@ -43,8 +38,6 @@ const under = (path, folder) => {
   return Boolean(f) && (p === f || p.startsWith(`${f}/`));
 };
 const normalizeText = text => text.replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
-// Contributor (Author) edits follow the document policy like other edits: anyone who may edit the note (team by default)
-// may add and remove contributors. Ownership and permission stay owner-only (DocumentPolicyModal).
 function documentPermission(fm) { return documentPolicy(fm); }
 function folderPaths(login, label, layout = DEFAULT_LAYOUT) {
   const name = `${label} (@${login})`, { memberRoot, weeklyFolder: pattern } = layoutOf(layout);
@@ -54,7 +47,6 @@ function folderPaths(login, label, layout = DEFAULT_LAYOUT) {
 class MemberFolders {
   constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.queue = Promise.resolve(); }
   layout() { return layoutOf(this.plugin.settings); }
-  // Where a member's folders are created, with the configured layout.
   paths(login, label) { return folderPaths(login, label, this.layout()); }
   ensure(login) {
     const pending = this.queue.then(() => this.ensureNow(login));
@@ -70,14 +62,11 @@ class MemberFolders {
   guard(actor, path, file = false) {
     if (this.actor() !== actor) throw new Error(t("Identity changed before the member-folder operation."));
     this.plugin.validateNotePath(file ? (/\.md$/i.test(path) ? path : `${path}.md`) : `${path}/orbit-check.md`);
-    // The ownership maps live in the store, whose root the default scope excludes (collaboration/): exclusions keep
-    // member folders out of reach, never Orbit's own records.
     if (!inStore(path) && (this.app.metadataCache?.isUserIgnored?.(path) || [...(this.plugin.settings.excludedFolders || []), ...(this.plugin.workspaceService.scope?.excludedFolders || [])].some(folder => under(path, folder)))) {
       throw new Error(t("A member-folder path is excluded by the shared scope: {path}", { path }));
     }
     const base = this.app.vault.adapter.getBasePath?.();
     assertPhysicalPath(base, path);
-    // Reject even in-vault links: a mapping must name a physical owned directory.
     if (base && fs.existsSync(base)) {
       let current = base;
       for (const segment of path.split("/")) {
@@ -92,7 +81,6 @@ class MemberFolders {
     if (/\.md$/i.test(path)) this.plugin.validateNotePath(path);
     if (!inStore(path) && (this.plugin.workspaceService.scope?.excludedFolders || []).some(folder => under(path, folder))) throw new Error(t("A member-folder path is excluded by the shared scope: {path}", { path }));
   }
-  // The rule that hides this member's own managed files, if any: a shared or local excluded folder, or Excluded files.
   exclusion(login, label) {
     const paths = this.paths(login, label), rules = [...(this.plugin.workspaceService.scope?.excludedFolders || []), ...(this.plugin.settings?.excludedFolders || [])];
     for (const path of [paths.memberFolder, paths.tasksPath, paths.boardPath]) {
@@ -129,8 +117,6 @@ class MemberFolders {
     }
   }
   validateMap(map, login) {
-    // A managed folder sits wherever the member keeps it (0.1.0): a safe path with a folder named "… (@<login>)" on it.
-    // Builds before 0.1.0 accepted only <root>/<alias> (@<login>) under the default roots.
     const validPath = (kind, path) => safeFolder(path) && path.split("/").some(part => part.endsWith(` (@${login})`));
     if (map?.schema !== 1 || map.login !== login || !/^[a-f0-9-]{36}$/.test(map.token || "") || !map.folders) throw new Error(t("Invalid member-folder ownership map. Preserve it and review before retrying."));
     for (const kind of KINDS) {
@@ -177,13 +163,12 @@ class MemberFolders {
     const markerPath = `${path}/${MARKER}`; this.checkFile(actor, markerPath);
     const marker = await this.lookup(markerPath);
     let data;
-    try { data = marker && JSON.parse(await this.app.vault.read(marker)); } catch { /* Invalid markers never authorize adoption. */ }
+    try { data = marker && JSON.parse(await this.app.vault.read(marker)); } catch {}
     if (data?.schema !== 1 || data.login !== map.login || data.token !== map.token || data.kind !== kind) {
       throw new Error(t("Folder ownership cannot be proved. Existing handwritten folders are never adopted: {path}", { path }));
     }
     return folder;
   }
-  // Whether `path` is the member's managed folder of `kind`, by its binding; never throws.
   async bound(path, map, kind) {
     try {
       const folder = this.app.vault.getAbstractFileByPath(path);
@@ -193,9 +178,6 @@ class MemberFolders {
       return data?.schema === 1 && data.login === map.login && data.token === map.token && data.kind === kind;
     } catch { return false; }
   }
-  // Finds a managed folder that was moved (an Obsidian folder move, or a new layout) by its binding file
-  // (orbit-member-folder.json with the member's login, token and kind) and points the ownership map at it. A folder that
-  // is still in place, a pending operation or a missing binding change nothing; two bindings for one folder stop.
   async locate(actor, state, kind) {
     const entry = state.map?.folders?.[kind];
     if (!entry?.path || entry.pending || await this.bound(entry.path, state.map, kind)) return;
@@ -216,8 +198,6 @@ class MemberFolders {
       this.plugin.workspaceService.schedule?.();
     }
   }
-  // Where an existing folder goes after an alias change: a folder named "<alias> (@<login>)" takes the new alias in its own
-  // parent folder; any other name (a weekly folder 周报 inside the member folder) stays. Without a folder, the layout's place.
   targetOf(kind, entry, desired, label, login) {
     if (!entry?.path) return desired[`${kind}Folder`];
     const parent = parentOf(entry.path), name = entry.path.slice(parent ? parent.length + 1 : 0);
@@ -229,14 +209,12 @@ class MemberFolders {
     if (this.app.vault.adapter.getBasePath?.()) throw new Error(t("Obsidian's open-file state is unavailable. Close files and reload before renaming folders."));
     return this.app.workspace.getLeavesOfType?.("markdown") || [];
   }
-  // Open files may stay open: renameFile moves them and rewrites links on disk. Unsaved Markdown buffers
-  // could hold links the index has not seen, so save them first and retry once the index has caught up.
   async settleEditors(actor) {
     const snapshots = new Map(), editors = () => this.leaves().map(leaf => leaf.view).filter(view => view?.file?.extension === "md" && view.editor?.getValue);
     let saved = false;
     for (const view of editors()) {
       const file = view.file;
-      try { this.checkFile(actor, file.path); } catch (error) { if (this.plugin.getActor() !== actor) throw error; continue; } // Private or excluded notes are never read.
+      try { this.checkFile(actor, file.path); } catch (error) { if (this.plugin.getActor() !== actor) throw error; continue; }
       let raw = normalizeText(await this.app.vault.read(file));
       if (normalizeText(view.editor.getValue()) !== raw && typeof view.save === "function") { await view.save(); saved = true; raw = normalizeText(await this.app.vault.read(file)); }
       if (normalizeText(view.editor.getValue()) !== raw) throw new Error(t("Save unsaved Markdown editors before renaming member folders."));
@@ -249,7 +227,6 @@ class MemberFolders {
       }
     };
   }
-  // Lasting blockers only: ownership proof, destination collisions, exclusions and identity.
   async renameStatic(actor, from, to, map, kind) {
     if (actor !== map.login) throw new Error(t("Only the member can rename their managed folders after an alias change."));
     this.guard(actor, to);
@@ -267,7 +244,6 @@ class MemberFolders {
     const visit = node => {
       if (++count > 5000) throw new Error(t("The managed folder is too large for a safe automatic rename. Review it manually."));
       if (Array.isArray(node.children)) this.guard(actor, node.path); else this.checkFile(actor, node.path);
-      // Hidden (dot) items are tool data that Split Explorer may list; they move with the folder, unchecked.
       for (const child of node.children || []) if (!hiddenPath(child.path)) visit(child);
     };
     visit(folder);
@@ -279,7 +255,6 @@ class MemberFolders {
       this.checkFile(actor, path); const file = await this.lookup(path);
       if (!file) throw new Error(t("A linking note is unavailable: {path}", { path }));
       const fm = splitFrontmatter(await this.app.vault.read(file), parseYaml).properties;
-      // Link rewrites honor explicit document protection; absent orbit_permission is team-editable.
       assertCanEdit(documentPolicy(fm), actor);
     }
     const assertCurrent = () => {
@@ -290,8 +265,6 @@ class MemberFolders {
     };
     assertCurrent(); return { folder, assertCurrent };
   }
-  // live:false (alias publishing) checks lasting blockers only; transient ones (editors, link index,
-  // linking notes, link-update setting) leave the rename pending for automatic retries.
   async preflightAlias(login, label, { live = true } = {}) {
     const actor = this.actor();
     if (actor !== login) throw new Error(t("You can edit only your own member card."));
@@ -321,7 +294,6 @@ class MemberFolders {
         const markerPath = `${pending.to}/${MARKER}`; this.checkFile(actor, markerPath);
         await this.app.vault.create(markerPath, `${JSON.stringify({ schema: 1, login: state.map.login, token: state.map.token, kind }, null, 2)}\n`);
       }
-      // A crash between mkdir and marker creation is blocked, not guessed safe.
       await this.owned(actor, pending.to, state.map, kind);
     } else {
       this.guard(actor, pending.from);
@@ -333,7 +305,6 @@ class MemberFolders {
         await this.assertMapCurrent(actor, state);
         if (await this.lookup(pending.to)) throw new Error(t("The destination already exists; no folder was renamed: {path}", { path: pending.to }));
         assertCurrent();
-        // Use Obsidian's link-updating API, never an OS or adapter rename.
         await this.app.fileManager.renameFile(folder, pending.to);
         await this.owned(actor, pending.to, state.map, kind);
       } else throw new Error(t("Both managed folder locations are missing. Preserve the ownership map and review manually."));
@@ -349,12 +320,9 @@ class MemberFolders {
     this.renaming = false;
     const actor = this.actor(), label = this.member(login), desired = this.paths(login, label);
     const state = await this.readMap(actor, login);
-    // Folders moved since (in Obsidian, or into a new layout) are found by their bindings first; nothing is recreated.
     for (const kind of KINDS) await this.locate(actor, state, kind);
     const targetOf = kind => this.targetOf(kind, state.map?.folders[kind], desired, label, login);
-    // Lets callers report a blocked alias rename as pending rather than as a setup failure.
     this.renaming = KINDS.some(kind => { const entry = state.map?.folders[kind]; return !!entry?.pending?.from || (!!entry?.path && entry.path !== targetOf(kind)); });
-    // Preflight both destinations before any first-time creation or new rename.
     for (const kind of KINDS) {
       const target = targetOf(kind), entry = state.map?.folders[kind];
       this.guard(actor, target);
@@ -367,7 +335,6 @@ class MemberFolders {
     }
     for (const kind of KINDS) {
       await this.recover(actor, state, kind);
-      // A weekly folder inside the member folder moved with it when the member folder was renamed.
       await this.locate(actor, state, kind);
       const entry = state.map.folders[kind], target = this.targetOf(kind, entry, desired, label, login);
       if (entry.path !== target) {
@@ -376,7 +343,6 @@ class MemberFolders {
       } else await this.owned(actor, target, state.map, kind);
     }
     await this.assertMapCurrent(actor, state);
-    // The member's actual folders, wherever they sit.
     const memberFolder = state.map.folders.member.path, actual = { memberFolder, weeklyFolder: state.map.folders.weekly.path,
       tasksPath: `${memberFolder}/${TASK_NAME}`, boardPath: `${memberFolder}/${BOARD_NAME}` };
     const path = actual.boardPath; this.checkFile(actor, path);
@@ -388,16 +354,12 @@ class MemberFolders {
       const vault = this.app.vault.getName();
       const url = `obsidian://orbit-board?vault=${encodeURIComponent(vault)}&member=${encodeURIComponent(login)}&panel=tasks`;
       const now = new Date(), added = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-      // Orbit-managed Board data, not Agent prose: no origin or Agent provenance.
       const body = `${serialize({ added, updated: added, Author: [], orbit_kind: "personal-board", orbit_owner: login, orbit_member: login, orbit_folder_token: state.map.token })}\n${MANAGED_NOTICE}\n\n# ${t("Personal board")}\n\n- [${t("Open personal tasks")}](${url})\n- [${t("Tasks and todos")}](${TASK_NAME})\n`;
       this.checkFile(actor, path); await this.app.vault.create(path, body);
     }
-    // Register only the verified managed destination, not a guessed alias path.
     this.plugin.workspaceService.personalPaths?.add(actual.tasksPath);
-    // Workspace owns the task document format; do not create tasksPath here.
     return actual;
   }
 }
 module.exports = { MemberFolders, folderPaths, layoutOf, documentPermission, ROOTS, DEFAULT_LAYOUT, MARKER };
-// Read at access time: the place follows the vault's store layout.
 Object.defineProperty(module.exports, "MAP_ROOT", { get: MAP_ROOT_OF, enumerable: true });

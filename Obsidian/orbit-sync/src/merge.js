@@ -1,23 +1,16 @@
 "use strict";
 
-// Three-way file merge for Orbit Sync. Pure: no Obsidian, no Git, no file system. Inputs are Buffers (or null for a missing
-// side); the result keeps the local side ("ours") wherever both sides changed the same thing, so nobody who is typing sees
-// their text replaced, and every such place becomes a conflict record carrying the other side's text.
 const MAX_D = 1500, CONTEXT = 64;
 const CODE = new Set(["js", "mjs", "cjs", "ts", "tsx", "jsx", "css", "scss", "less", "py", "sh", "bash", "zsh", "ps1", "bat", "cmd", "rb", "go", "rs",
   "java", "kt", "swift", "c", "h", "cc", "cpp", "hpp", "cs", "php", "pl", "lua", "r", "sql", "yml", "yaml", "toml", "ini", "cfg", "conf", "html", "htm", "xml", "svg",
   "vue", "svelte", "lock", "gitignore", "gitattributes", "editorconfig", "env", "base"]);
 const JSON_EXT = new Set(["json", "canvas"]);
 const LFS = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\n/;
-// Front matter keys merged as sets (contributor lists such as Author, tags) and keys merged to the later date (`updated`):
-// the suite's property model (properties.js SET_KEYS / LATEST_KEYS) plus older spellings. Compared in lowercase.
 const properties = require("../../orbit-collab-core/properties");
 const LIST_KEYS = new Set(["tags", "tag", "aliases", "alias", "cssclasses", "cssclass", ...properties.SET_KEYS].map(key => key.toLowerCase()));
 const DATE_KEY = /^(updated|modified|last_?modified|lastmod|date_?modified|date_?updated|updated_?at|modified_?at|mtime)$/i;
 const LATEST = new Set(properties.LATEST_KEYS.map(key => key.toLowerCase()));
 const latestKey = key => DATE_KEY.test(key) || LATEST.has(key.toLowerCase());
-// Tokens for the word-level merge: one token per CJK character, runs of letters and digits, runs of spaces, each newline,
-// and every other character on its own.
 const CJK = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\u3000-\\u303f\\uff00-\\uffef";
 const TOKEN = new RegExp(`\\n|[^\\S\\n]+|[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{N}\\p{M}_])+|[\\s\\S]`, "gu");
 
@@ -32,8 +25,6 @@ const extension = path => {
   return dot > 0 ? name.slice(dot + 1) : dot === 0 ? name.slice(1) : "";
 };
 
-// Myers' O(ND) difference algorithm; returns the matched index pairs in order. Common ends are trimmed first; a middle that
-// needs more than MAX_D edits counts as replaced as a whole, which only makes the merge more cautious, never wrong.
 function matches(a, b) {
   const pairs = [];
   let start = 0;
@@ -74,7 +65,6 @@ function backtrack(trace, depth, n, m) {
   return pairs.reverse();
 }
 
-// diff3: splits the three sequences into stable runs (equal everywhere) and unstable chunks between them.
 function chunks(base, ours, theirs) {
   const mo = new Array(base.length), mt = new Array(base.length), result = [];
   for (const [i, j] of matches(base, ours)) mo[i] = j;
@@ -95,16 +85,11 @@ function chunks(base, ours, theirs) {
   }
   return result;
 }
-// One chunk's outcome: the side that changed, the same change once, or null for a true conflict.
 function settle(chunk) {
   if (same(chunk.ours, chunk.base) || same(chunk.ours, chunk.theirs)) return chunk.theirs;
   if (same(chunk.theirs, chunk.base)) return chunk.ours;
   return null;
 }
-// Whether the unchanged tokens between an edit of one side and an edit of the other keep the two apart: a sentence mark
-// (a line end, a CJK full stop, question mark, exclamation mark or semicolon, or the ASCII ones before a space) or at
-// least two tokens that are not spaces. Less than that (one character, one space, the dot of a number) and the two edits
-// read as one: "2026年11月10日" with the month changed here and the day there would become a date nobody wrote.
 const STOP = /^[。！？；\n]$/, STOP_ASCII = /^[.!?;]$/;
 function anchored(items) {
   let solid = 0;
@@ -115,9 +100,6 @@ function anchored(items) {
   }
   return solid >= 2;
 }
-// Word-level merge of one conflicting passage. Places where the same tokens changed differently keep ours. An edit of one
-// side next to an edit of the other, without enough unchanged text between them (anchored), is a conflict too: the
-// passage then stays exactly as ours has it.
 function mergeTokens(base, ours, theirs) {
   let text = "", clean = true, last = "", between = [];
   for (const chunk of chunks(tokens(base), tokens(ours), tokens(theirs))) {
@@ -131,7 +113,6 @@ function mergeTokens(base, ours, theirs) {
   }
   return { text, clean };
 }
-// Fenced code blocks in a note: the marker character of the fence that `text` leaves open after `open` ("" for none).
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 function fenceAfter(open, text) {
   for (const line of lines(text)) {
@@ -141,9 +122,6 @@ function fenceAfter(open, text) {
   return open;
 }
 const hasFence = text => lines(text).some(line => FENCE.test(line));
-// Line-level three-way merge with an optional word-level pass over conflicting hunks. Offsets refer to the merged text.
-// Inside a fenced code block of a note (and for a hunk that holds a fence line) lines merge as lines only, like a code
-// file: a word merge of `timeout = 10 * 60` would write a value neither side chose.
 function mergeText(base, ours, theirs, { words = true } = {}) {
   let text = "", fence = "";
   const conflicts = [];
@@ -154,10 +132,6 @@ function mergeText(base, ours, theirs, { words = true } = {}) {
     if (settled) { add(join(settled)); continue; }
     const hunk = { base: join(chunk.base), ours: join(chunk.ours), theirs: join(chunk.theirs) };
     const prose = words && !fence && ![hunk.base, hunk.ours, hunk.theirs].some(hasFence);
-    // Both sides added lines at the same place (two people appending to a note, two devices adding a task block): both
-    // insertions stay whole, ours first. One case folds: an insertion that only continues the other (one side has the
-    // other's lines and more) stands for both. Two different insertions are never woven together by the lines they
-    // happen to share: two task blocks share their marker lines, and a mixture of them would be neither block.
     if (prose && !chunk.base.length && hunk.ours.endsWith("\n") && hunk.theirs.endsWith("\n")) {
       add(hunk.ours.startsWith(hunk.theirs) ? hunk.ours : hunk.theirs.startsWith(hunk.ours) ? hunk.theirs : hunk.ours + hunk.theirs);
       continue;
@@ -173,13 +147,11 @@ function mergeText(base, ours, theirs, { words = true } = {}) {
   }
   return { text, conflicts };
 }
-// Two files added on both sides: their common lines act as the base, so additions on either side are both kept.
 function syntheticBase(ours, theirs) {
   const a = lines(ours), b = lines(theirs);
   return join(matches(a, b).map(([i]) => a[i]));
 }
 
-// Front matter: a leading YAML block between --- lines, merged per top-level key.
 function splitFrontMatter(text) {
   const match = /^---[ \t]*\n([\s\S]*?\n)?---[ \t]*(?:\n|$)/.exec(text);
   return match ? { yaml: match[1] || "", body: text.slice(match[0].length) } : null;
@@ -195,9 +167,6 @@ function yamlBlocks(yaml) {
   }
   return blocks;
 }
-// Whether a front matter block is plain YAML that merges key by key: every top-level key once, and under a key only
-// indented lines, list items, comments and blank lines. A note that opens with a horizontal rule, or one whose block
-// repeats a key, is not: per-key merging would keep one of the repeated blocks and drop the others without a record.
 function plainYaml(yaml) {
   const seen = new Set();
   for (const line of lines(yaml)) {
@@ -220,8 +189,6 @@ function flowUnsafe(item) {
       (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2)) return false;
   return /[,[\]{}]|:(?:\s|$)|(?:^|\s)#/.test(trimmed) || !trimmed;
 }
-// The items of a YAML flow sequence (the text between its brackets), split at the commas outside quotes. null when an
-// item nests a sequence or a mapping or a quote stays open: such a list merges as one value.
 function flowItems(inner) {
   const items = [];
   let current = "", quote = "";
@@ -247,8 +214,6 @@ function listItems(block) {
     const items = flowItems(value.slice(1, -1));
     return items ? { flow: true, items } : null;
   }
-  // One value on the key's line is one item. With a comma it may be several (Obsidian reads `tags: a, b` as two tags):
-  // not merged as a set, so both sides' lines never join into items nobody wrote.
   if (value && !value.startsWith("#")) return value.includes(",") ? null : { flow: false, items: [value], scalar: true };
   const items = [];
   let indent = "  ";
@@ -262,7 +227,6 @@ function mergeList(key, base, ours, theirs) {
   const b = base ? listItems(base) : { items: [] }, o = listItems(ours), th = listItems(theirs);
   if (!b || !o || !th) return null;
   const known = item => unquote(item), inBase = new Set(b.items.map(known)), inTheirs = new Set(th.items.map(known));
-  // Ours' items without those theirs removed, then theirs' additions in their order.
   const result = o.items.filter(item => !(inBase.has(known(item)) && !inTheirs.has(known(item))));
   const present = new Set(result.map(known));
   for (const item of th.items) if (!inBase.has(known(item)) && !present.has(known(item))) { result.push(item); present.add(known(item)); }
@@ -280,7 +244,6 @@ function later(ours, theirs) {
   if (Number.isFinite(x) && Number.isFinite(y)) return y > x ? theirs : ours;
   return b > a ? theirs : ours;
 }
-// Where a key that leads theirs' front matter goes: after a leading preamble (comments before the first key), if any.
 const firstKey = out => (out[0]?.key === "\u0000preamble" ? 1 : 0);
 function mergeFrontMatter(base, ours, theirs) {
   const map = blocks => new Map(blocks.map(block => [block.key, block.text]));
@@ -289,18 +252,13 @@ function mergeFrontMatter(base, ours, theirs) {
   const pick = key => {
     const bv = b.get(key), ov = om.get(key), tv = tm.get(key);
     if (ov === tv) return ov;
-    // A date that merges to the later one (`updated`) takes the later side even when the other side kept the base: a
-    // contribution taken back on one device never undoes a change that another device made that day or later.
     if (latestKey(key) && ov !== undefined && tv !== undefined) return later(ov, tv);
     if (ov === bv) return tv;
     if (tv === bv) return ov;
-    // A list that one side deleted and the other changed merges as sets: the deleting side removed every value it had,
-    // so a contributor taken back (the whole Author key, when it came with them) stays gone. Nothing left: the key goes.
     if (bv !== undefined && (ov === undefined) !== (tv === undefined) && LIST_KEYS.has(key.toLowerCase())) {
       const empty = `${(ov ?? tv).slice(0, keyColon(ov ?? tv))}: []\n`, merged = mergeList(key, bv, ov ?? empty, tv ?? empty);
       if (merged !== null) return listItems(merged)?.items.length ? merged : undefined;
     }
-    // Deleted on one side and changed on the other: keep the changed value.
     if (ov === undefined) return tv;
     if (tv === undefined) return ov;
     if (latestKey(key)) return later(ov, tv);
@@ -311,8 +269,6 @@ function mergeFrontMatter(base, ours, theirs) {
   };
   const seen = new Set();
   for (const block of o) { if (seen.has(block.key)) continue; seen.add(block.key); const value = pick(block.key); if (value !== undefined) out.push({ key: block.key, text: value }); }
-  // A key only theirs has goes after the key it follows on their side (not at the end), so the canonical property order
-  // that both sides write survives the merge.
   let previous = null;
   for (const block of th) {
     if (!seen.has(block.key)) {
@@ -333,7 +289,6 @@ function mergeFrontMatter(base, ours, theirs) {
   return { yaml, conflicts };
 }
 
-// JSON and Canvas: structural three-way merge. Objects by key, arrays of objects with an id by id, everything else whole.
 const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const equal = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
 const byId = list => Array.isArray(list) && list.every(item => isObject(item) && (typeof item.id === "string" || typeof item.id === "number"));
@@ -358,7 +313,6 @@ function mergeValue(base, ours, theirs, pointer, conflicts) {
     const b = base === MISSING ? new Map() : index(base), o = index(ours), th = index(theirs), result = [];
     const merged = id => mergeValue(b.has(id) ? b.get(id) : MISSING, o.has(id) ? o.get(id) : MISSING, th.has(id) ? th.get(id) : MISSING, [...pointer, { id }], conflicts);
     for (const item of ours) { const value = merged(String(item.id)); if (value !== MISSING) result.push(value); }
-    // Theirs' new items go after the item they followed on their side, so a group of nodes stays together.
     let previous = null;
     for (const item of theirs) {
       const id = String(item.id);
@@ -381,7 +335,6 @@ function jsonIndent(text) {
   if (!match) return /\n/.test(text.trim()) ? 2 : 0;
   return match[1].startsWith("\t") ? "\t" : match[1].length;
 }
-// Obsidian writes Canvas files with one node or edge per line; keep that layout so the next save does not rewrite the file.
 function canvasText(value) {
   if (!isObject(value)) return null;
   const entry = ([key, item]) => Array.isArray(item)
@@ -389,13 +342,11 @@ function canvasText(value) {
     : `\t${JSON.stringify(key)}:${JSON.stringify(item)}`;
   return `{\n${Object.entries(value).map(entry).join(",\n")}\n}`;
 }
-// JSON text in the layout of an existing file: Canvas lines, tabs or spaces, compact, and its final newline.
 function formatJson(value, like) {
   const indent = jsonIndent(like);
   const layout = /^\{\n\t"[^"\n]+":\[\n\t\t\{/m.test(like) || /^\{\n\t"[^"\n]+":\[\]/.test(like) ? canvasText(value) : null;
   return (layout ?? (indent ? JSON.stringify(value, null, indent) : JSON.stringify(value))) + (like.endsWith("\n") ? "\n" : "");
 }
-// Numbers whose text JSON.parse cannot give back (1.0, 1e3, integers past 2^53): a structural merge would rewrite them.
 function unsafeNumbers(text) {
   const bare = String(text ?? "").replace(/"(?:[^"\\]|\\.)*"/g, '""');
   return (bare.match(/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g) || []).some(token => String(Number(token)) !== token);
@@ -415,7 +366,6 @@ function decode(buffer) {
   try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buffer); } catch { return undefined; }
 }
 const pad = value => String(value).padStart(2, "0");
-// `<name> (conflict <login> <YYYY-MM-DD HHmm>).<ext>`; the stamp is local time and never holds a colon (Windows).
 function copyPath(path, login, now = new Date()) {
   const slash = path.lastIndexOf("/"), folder = path.slice(0, slash + 1), name = path.slice(slash + 1), ext = extension(path);
   const cut = ext && name.toLowerCase().endsWith(`.${ext}`) ? name.slice(0, name.length - ext.length - 1) : name, stem = cut || name;
@@ -423,16 +373,12 @@ function copyPath(path, login, now = new Date()) {
   const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}${pad(now.getMinutes())}`;
   return `${folder}${stem} (conflict ${who} ${stamp})${ext && stem !== name ? `.${name.slice(stem.length + 1)}` : ""}`;
 }
-// Where a passage sits in the merged text, with the context the resolver uses to find it again after later edits.
 function locate(text, from, to) {
   from = Math.min(from, text.length); to = Math.min(Math.max(from, to), text.length);
   return { line: text.slice(0, from).split("\n").length - 1, from, to, quote: text.slice(from, to),
     prefix: text.slice(Math.max(0, from - CONTEXT), from), suffix: text.slice(to, to + CONTEXT) };
 }
 
-// mergeFile({ path, base, ours, theirs, theirsLogin?, now? }) → { content: Buffer|null, conflicts: [...], copies: [...] }.
-// content null deletes the file. Conflict entries hold kind, line, from, to, quote, prefix, suffix, base, ours, theirs (and
-// pointer for JSON); offsets refer to the merged text with LF line endings.
 function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin = "", now = new Date() }) {
   if (ours === null && theirs === null) return { content: null, conflicts: [], copies: [] };
   if (ours === null) return { content: base !== null && theirs.equals(base) ? null : theirs, conflicts: [], copies: [] };
@@ -446,13 +392,9 @@ function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin 
     return { content: ours, copies: [{ path: copy, content: theirs }],
       conflicts: [{ kind: "binary", line: 0, from: 0, to: 0, quote: "", prefix: "", suffix: "", base: "", ours: "", theirs: "", copyPath: copy }] };
   };
-  // Git LFS pointers are binary in effect: a merged pointer names an object that does not exist.
   if (ext === "excalidraw.md" || o === undefined || th === undefined || b === undefined || [ours, theirs].some(buffer => LFS.test(buffer.subarray(0, 64).toString("latin1")))) return binary();
-  // Line endings and a byte-order mark follow ours; the merge itself runs on LF text.
   const crlf = /\r\n/.test(o), bom = o.startsWith("﻿");
   const clean = text => text === null ? null : text.replace(/^﻿/, "").replace(/\r\n/g, "\n");
-  // A missing final newline (Obsidian's default) would make two appends one conflicting line: merge with one on every
-  // side and take it away again when ours had none.
   const finalNewline = clean(o).endsWith("\n") || clean(o) === "", withNewline = text => (text === null || text === "" || text.endsWith("\n") ? text : `${text}\n`);
   const cb = withNewline(clean(b)), co = withNewline(clean(o)), ct = withNewline(clean(th));
   const trim = text => (!finalNewline && text.endsWith("\n") ? text.slice(0, -1) : text);
@@ -463,7 +405,6 @@ function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin 
   if (JSON_EXT.has(ext)) {
     const merged = mergeJson(cb, co, ct);
     if (merged) return finish(trim(merged.text), merged.conflicts.map(item => ({ kind: "json", line: 0, from: 0, to: 0, quote: item.ours, prefix: "", suffix: "", ...item })));
-    // Line merge keeps every number's text; a result that is no longer JSON keeps ours whole and records theirs.
     const lined = mergeText(cb ?? syntheticBase(co, ct), co, ct, { words: false }), text = trim(lined.text);
     let valid = true;
     try { JSON.parse(text); } catch { valid = false; }
@@ -474,7 +415,6 @@ function mergeFile({ path, base = null, ours = null, theirs = null, theirsLogin 
   const baseText = cb ?? syntheticBase(co, ct);
   const fo = words && splitFrontMatter(co), ft = words && splitFrontMatter(ct);
   const fb = fo && ft ? splitFrontMatter(baseText) ?? { yaml: "", body: baseText } : null;
-  // Front matter that is not plain YAML on any side merges with the body, as text.
   if (fb && [fb, fo, ft].every(part => plainYaml(part.yaml))) {
     const head = mergeFrontMatter(fb.yaml, fo.yaml, ft.yaml), body = mergeText(fb.body, fo.body, ft.body, { words });
     const prefix = `---\n${head.yaml}---\n`, text = trim(prefix + body.text);

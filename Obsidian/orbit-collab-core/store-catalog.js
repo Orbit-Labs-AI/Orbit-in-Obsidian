@@ -1,18 +1,8 @@
 "use strict";
-// The store catalog (Orbit Collab 0.1.0): a machine-readable map of the collaboration store for agents. It names every
-// place of store-layout.js PLACES with its path, file format, schema version, writer, retention, whether Git shares it, and
-// what it holds, so an agent can find and read the records it needs without reading the code. The maintainers' devices
-// write it to <store>/catalog.json when its text differs (catalogText is deterministic: no times), and Identity's
-// `store.catalog` request returns it. Builds before 0.1.0 never read the file. Pure helpers with no Obsidian imports.
 const { PLACES, LEGACY_ROOT, ROOT } = require("./store-layout");
-// The catalog names the store with its canonical root (layout 2: "collaboration"), never this device's disk spelling, so
-// every maintainer device writes the same text; readers compare the root without regard to case (store-layout.js within).
 const canonicalRoot = layout => layout === 2 ? ROOT : LEGACY_ROOT;
 
 const CATALOG_SCHEMA = 1;
-// key: [format, schema, writer, retention, holds]. format: json | jsonl | md | canvas | base | folder. schema: the record
-// schema version a reader checks (0: not versioned). Every place is shared through Git; device-local files are listed
-// under `local`.
 const PLACE_INFO = Object.freeze({
   readme: ["md", 0, "Identity (ensureStore), when missing", "kept", "The store's index page for people."],
   scope: ["json", 1, "Board settings (workspace.configure)", "kept", "Watched and excluded folders and the optional roster source: {version, rosterSource, watchedFolders, excludedFolders, maxFiles, maxFileBytes}."],
@@ -43,14 +33,12 @@ const PLACE_INFO = Object.freeze({
   explorer: ["jsonl", 1, "Orbit Split View on each device, appended", "one file per device and month", "Orbit Split View's change history <YYYY-MM>/<device>.jsonl: one JSON object per line for a change of the shared sections, order or rules."],
   boards: ["jsonl", 1, "Board on each device, its own file", "rewritten by the device that owns it", "Whiteboard positions default/<login>--<device>.jsonl: one JSON Lines file per device; a device rewrites only its own."],
 });
-// Device-local files that agents may meet on a member's machine (never in Git): <config>/plugins/<id>/...
 const LOCAL = Object.freeze([
   { path: "<config>/plugins/orbit-identity/index/<login>.json", format: "json", schema: 1, holds: "This device's index snapshot (history baseline) of an observer, from 0.1.0: {schema, observer, observedAt, items}." },
   { path: "<config>/plugins/orbit-identity/history-entries.json", format: "json", schema: 1, holds: "This device's cache of history record entries, from 0.1.0: {schema, entries: {<file>: [id, at, action, items, taskId, observedBy]}}; rebuilt from the files when missing." },
   { path: "<config>/plugins/orbit-identity/journal-cache/<name>.json", format: "json", schema: 1, holds: "This device's cache of parsed journal files, from 0.1.0-dev.5, one file per store folder (a month of events is <YYYY-MM>.json; also purged, flags, packs, admin-<YYYY-MM>): {schema, folder, entries: {<file>: [size, mtime, value]}}; holds what the journal's files hold (comment text included), never shared; rebuilt from the files when missing." },
 ]);
 
-// The catalog for a layout: { schema, layout, root, places: [...], local: [...] }.
 function catalogOf(layout) {
   const places = Object.keys(PLACES).map(key => {
     const [format, schema, writer, retention, holds] = PLACE_INFO[key] || ["json", 0, "", "", ""];

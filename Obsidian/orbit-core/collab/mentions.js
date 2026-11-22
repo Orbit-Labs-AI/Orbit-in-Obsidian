@@ -1,9 +1,5 @@
 "use strict";
 
-/**
- * Collab mention parsing, alias resolution, and assignment rewriting.
- */
-
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const BROADCAST_TOKENS = Object.freeze(["all", "所有人", "everyone"]);
 

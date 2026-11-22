@@ -41,11 +41,6 @@ async function statOrNull(target) {
   catch (error) { if (error.code === "ENOENT") return null; throw error; }
 }
 
-/**
- * Validates and installs built plugin distribution files (`main.js`, `manifest.json`, `styles.css`)
- * into `<vault>/<configDir>/plugins/<id>/` with canonical containment, symlink refusal, and atomic swap/rollback.
- * Preserves existing `data.json`, `device.json`, and unrelated files in the target plugin folder.
- */
 export async function installPlugin({
   sourceDir,
   vaultPath,

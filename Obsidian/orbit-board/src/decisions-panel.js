@@ -1,14 +1,9 @@
 "use strict";
 
-// Decisions tab (OrbitBoardView methods mixed in by plugin.js) and the linked-decision dialog used while Orbit Decisions is off.
-// A review decision (linked from a page's orbit_review_decision) carries a review chip, the page and its trajectory;
-// archived decisions leave the lanes for one collapsed group at the end of Closed, and older (packed) ones load on request.
-// Also the Board's helpers for settled history: by-ID loading of a packed record and the row that shows older items.
 const { Component, TFile } = require("obsidian");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { place } = require("../../orbit-collab-core/store-layout");
 const { openTrajectory, reviewsByDecision, stateChip, REVIEW_STATES } = require("../../orbit-collab-core/trajectory");
-// computedState: a vote as every device computes it from its records (phase, effective deadline, counts, result).
 const { PRIORITIES, VOTE_GRACE_MS = 2 * 60 * 1000 } = require("../../orbit-core/collab/core-constants");
 const { tallyDecision, decisionState: computedState } = require("../../orbit-core/collab/decisions-tally");
 const kit = require("../../orbit-collab-core/ui-kit");
@@ -17,10 +12,6 @@ const { itemRow, kindIcon, threadLast, syncPanelGroups } = require("./rows");
 const { BoardModal, kitButton } = require("./modals");
 const { PRIORITY_TONES } = require("../../orbit-collab-core/pickers");
 
-// Settled decisions and threads wait in packs (Identity's storage tiers) until something needs them; lists show only
-// loaded records, and Identity builds before the tiers have neither isCold, coldTopics nor thaw. A by-ID view loads a
-// packed record itself, one thaw per record at a time. A failure is kept until something retries, so a missing pack
-// is not read again on every render. Identity fires orbit-collab:changed after a thaw; Board renders from that.
 const thawing = new Map();
 function coldRecord(plugin, kind, id) {
   const api = plugin.provider(), key = `${kind}/${id}`;
@@ -36,12 +27,10 @@ function coldRecord(plugin, kind, id) {
   return state;
 }
 function retryCold(plugin, kind, id) { thawing.delete(`${kind}/${id}`); plugin.notify(); }
-// Explicit actions (opening a linked decision) wait for a packed record and try a failed one again.
 async function warmRecord(plugin, kind, id) {
   if (thawing.get(`${kind}/${id}`)?.loading === false) thawing.delete(`${kind}/${id}`);
   await coldRecord(plugin, kind, id)?.promise;
 }
-// Packed topics a spec names, newest first; index facts only (kind, id, last, records, status or path and taskId).
 function coldTopics(plugin, spec) {
   const api = plugin.provider();
   if (typeof api?.coldTopics !== "function" || typeof api.thaw !== "function") return [];
@@ -52,11 +41,6 @@ async function thawTopics(plugin, specs) {
   if (typeof api?.thaw !== "function") throw new Error("Enable Orbit Identity v1 in Settings → Community plugins, then retry.");
   for (const spec of specs) await api.thaw(spec);
 }
-// One quiet full-width row at the end of a list loads its packed items for this session. It names how many only while
-// no filter narrows the list (cold topics carry no content to filter), stays busy across redraws until the thaw
-// settles, and the list redraws from orbit-collab:changed. Keyboard focus then moves to the first item that appeared,
-// in the row's own group (`near`) when one did; errors go to the view's status line, and an info line says so when the
-// filters hide everything that was loaded.
 function olderRow(view, parent, { key, label, countLabel, count, items, near = "", narrowed, thaw }) {
   const loading = view.olderLoading ||= new Set();
   const row = kit.button(parent, { label: count ? t(countLabel, { count }) : t(label), icon: "history", variant: "quiet", onClick: () => {
@@ -66,19 +50,16 @@ function olderRow(view, parent, { key, label, countLabel, count, items, near = "
     void view.plugin.run(label, async () => {
       try { await thaw(); } finally { loading.delete(key); }
       if (view.renderDeferred || view.plugin.dragged) return;
-      // Drawn now, so the rows the thaw added can take focus.
       view.refreshSafely?.(true);
       const shown = node => !node.disabled && (typeof node.getClientRects !== "function" || node.getClientRects().length > 0);
       const listed = [...view.board.querySelectorAll(items)], added = listed.filter(node => !before.has(node.dataset.focusKey));
       if (!added.length && narrowed) view.showStatus?.(t("Older items loaded. None match the current filters."), "info");
-      // The row left with the render that brought the items; focus it had (and lost) goes to the first new one.
       const first = (near && added.find(node => node.closest?.(near) && shown(node))) || added.find(shown) || listed.filter(shown).at(-1);
       if (focused && (!doc.activeElement || doc.activeElement === doc.body)) first?.focus?.();
     }, null, view);
   } });
   row.classList.add("orbit-board-older");
   row.dataset.focusKey = `older:${key}`;
-  // Busy: the kit's spinner and a loading label; aria-disabled rather than disabled, so keyboard focus stays on the row.
   const paint = busy => {
     const text = row.querySelector(".orbit-ui-btn-label");
     if (text) text.textContent = busy ? t("Loading…") : count ? t(countLabel, { count }) : t(label);
@@ -93,16 +74,13 @@ function olderRow(view, parent, { key, label, countLabel, count, items, near = "
 const activity = record => record.history?.at(-1)?.at || "";
 const byTitle = (a, b) => friendly(a.values.title).localeCompare(friendly(b.values.title));
 const rank = record => PRIORITIES.indexOf(record.values.priority || "none");
-// ISO timestamps sort as text; decisions without a deadline go last.
 const deadline = record => record.values.closesAt || "9999";
-// Sort keys from the view's display popover; closed decisions never sort by priority.
 const ORDER = {
   priority: (a, b) => rank(b) - rank(a) || activity(b).localeCompare(activity(a)) || byTitle(a, b),
   deadline: (a, b) => deadline(a).localeCompare(deadline(b)) || rank(b) - rank(a) || byTitle(a, b),
   updated: (a, b) => activity(b).localeCompare(activity(a)) || byTitle(a, b),
 };
 
-// The team's settings for the computed vote (Identity's api.team(): decision format and tie-breaker), or null (format 1).
 function teamOf(plugin) { try { return plugin?.provider?.()?.team?.() || null; } catch { return null; } }
 
 function shortTime(value) {
@@ -111,10 +89,6 @@ function shortTime(value) {
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
-// A decision's state as every device computes it from the records (core decisionState): Draft / Voting / Counting / Closed
-// (草稿 / 投票中 / 计票中 / 已结束), a vote past its effective deadline being closed like one its owner ended, with what it still
-// waits for (`note`: counting grace window, "Other" leading for owner, tie for tie-breaker, or moved/unanswered deadline)
-// and the computed vote (`vote`). Nothing is written when a deadline passes. `name` shows a login.
 function decisionState(record, ballots = [], { team = null, now = Date.now(), name = login => `@${login}` } = {}) {
   if (conflicted(record)) return { key: "conflict", label: "Conflict", tone: "red", vote: null, note: null };
   let vote = null;
@@ -143,20 +117,16 @@ function shortDateTime(value) {
   catch { return date.toLocaleString(); }
 }
 
-// Only well-formed definitions are tallied; the shared tally rejects invalid ballots itself.
 function tally(record, ballots) {
   try { return Array.isArray(record.values.options) && !conflicted(record) ? tallyDecision(record, ballots) : null; } catch { return null; }
 }
 
-// The result's label: the stored outcome, or the computed one of a vote that ended at its deadline (`outcome`).
 function outcomeLabel(record, outcome = record.values.outcome) {
   const value = record.values;
   if (!outcome) return "";
   return friendly(value.options?.find(option => option.id === outcome)?.label || t(outcome === "other" ? "Other" : "Unavailable option"));
 }
 
-// A closed multiple-choice vote's result is its final counts: "A 3 · B 2 · C 0 …", most votes first (ties keep the
-// option order), as on the decision's own card.
 function countsLine(value, result, limit = 3) {
   const plain = text => friendly(text).replace(/[*_~`>#$[\]]/g, "").replace(/\s+/g, " ").trim();
   const ids = [...(value.options || []).map(option => option.id), ...(value.allowOther ? ["other"] : [])];
@@ -166,8 +136,6 @@ function countsLine(value, result, limit = 3) {
   return counts.slice(0, limit).map(item => `${short(item.label)} ${item.count}`).join(" · ") + (counts.length > limit ? " …" : "");
 }
 
-// Whether a vote waits for `actor` to act (reminders.js's rules): a tie or an unanswered end for its tie-breaker (the
-// team's, else the owner), or, for the owner, a running vote without a deadline that every voter has answered.
 function decisionWaits(record, actor, state, { team = null, members = [] } = {}) {
   const value = record.values, vote = state?.vote;
   if (!actor || !vote) return false;
@@ -185,8 +153,6 @@ function ballotBelongsToActor(item, decisionId, actor) {
   return voter === actor;
 }
 
-// "Related to me" for a decision (relevance.md): a draft I own; a running vote I may vote in and have not; a vote that
-// waits for me; a closed vote I owned or voted in. Comments are not a relation. `state` is decisionState's.
 function decisionRelated(record, actor, { ballots = [], ballotsByDecision = null, state, team = null, members = [] } = {}) {
   if (!actor || !state || conflicted(record)) return false;
   const value = record.values, own = value.owner === actor;
@@ -201,8 +167,6 @@ function decisionRelated(record, actor, { ballots = [], ballotsByDecision = null
   return own || voted;
 }
 
-// Every decision linked to a task: its own linked decision (decisionId) first, then decisions that link the task
-// through their taskId or their links (decision format 2), newest change first.
 function linkedDecisions(snapshot, task) {
   const decisions = snapshot?.decisions || [], own = task?.values?.decisionId || "", found = [];
   if (own) found.push({ id: own, record: decisions.find(record => record.id === own) || null, own: true });
@@ -212,30 +176,20 @@ function linkedDecisions(snapshot, task) {
   return found;
 }
 
-// A decision's state as one icon (drafts dashed, votes half full, closed ones checked), in the status icons' tones.
 const STATE_ICONS = { draft: "backlog", open: "in-progress", closed: "done" };
 
 const decisionsPanel = {
-  // One list: Active (drafts and running votes), Closed (with older decisions on request) and Archived, which starts
-  // folded. A row: state, title (priority, a tie and a page review as marks), what it waits for or its result, votes,
-  // voters; Vote, details, trajectory and the menu on hover.
   renderDecisions(snapshot) {
     const query = this.state.filters.query.trim().toLocaleLowerCase(), context = this.decisionContext(snapshot), ballots = context.ballots;
     const records = snapshot.decisions.filter(record => this.decisionMatches(record, snapshot, context, this.state.filters.assignee, query));
     const sort = ORDER[this.sortFor?.("decisions")] ? this.sortFor("decisions") : "priority";
     const app = this.app || this.plugin.app;
-    // Review decisions by id, from the pages that link them.
     this.reviewIndex = reviewsByDecision(app);
     const filtered = records.length < snapshot.decisions.length, live = records.filter(record => !record.archived), archived = records.filter(record => record.archived);
-    // Settled decisions not loaded yet; drafts among them join Active once loaded. Their state is computed only once
-    // they are loaded (a pack's index keeps the stored status).
     const older = coldTopics(this.plugin, { kind: "decision" }).length, narrowed = Boolean(this.state.filters.assignee || (this.filtersOf("decisions").priority || []).length || query);
-    // Every vote's state as computed for this snapshot: a vote past its effective deadline is in Closed like one its
-    // owner ended.
     const now = context.now;
     this.decisionStates = context.states;
     const done = record => this.decisionStates.get(record.id)?.key === "closed";
-    // At the next effective deadline (or the end of the counting grace period) a vote transitions: refresh then.
     clearTimeout(this.decisionTimer);
     const wakeAt = state => {
       if (state.key !== "open" || !state.vote?.deadline) return NaN;
@@ -309,7 +263,6 @@ const decisionsPanel = {
     else delete row.dataset.counting;
     row.dataset.priority = closed || archived || state.key === "conflict" ? "none" : value.priority || "none";
     row.classList.toggle("is-closed", closed || archived);
-    // A decision archived because its page was deleted names that reason instead of Archived.
     const pageGone = archived && record.archived?.derived === "document-deleted";
     const label = archived ? (pageGone ? "Document deleted" : "Archived") : state.label;
     const iconCell = kit.cell(row, "mod-icon orbit-board-cell is-kind");
@@ -320,10 +273,8 @@ const decisionsPanel = {
     kit.el(title, "span", "orbit-board-title", friendly(value.title) || t("Unresolved decision")).title = friendly(value.title);
     const marks = kit.el(title, "span", "orbit-board-marks");
     if (!closed && !archived && state.key !== "conflict" && PRIORITY_TONES[value.priority]) kit.priorityIcon(marks, value.priority).setAttribute("aria-label", t("Priority: {priority}", { priority: t(titleCase(value.priority)) }));
-    // The counts up to the effective deadline.
     const result = state.key === "draft" || archived ? null : state.vote?.tally || null;
     if (!closed && result?.result?.tied?.length) kit.el(marks, "span", "orbit-board-mark is-warning", t("Tied"));
-    // The reviewed page of a review decision: its review state; the row opens the page.
     if (review && !archived) {
       const page = kit.el(marks, "button", "orbit-board-mark");
       page.type = "button"; page.dataset.focusKey = `${record.id}-page`;
@@ -341,7 +292,6 @@ const decisionsPanel = {
     const actions = kit.cell(row, "mod-actions orbit-board-cell is-actions orbit-board-hover-actions");
     const decisionsApi = app?.plugins?.plugins?.["orbit-decisions"]?.api;
     const canManageDecisions = decisionsApi?.version === 1 && typeof decisionsApi.openDecision === "function";
-    // Voting stays where it was: the decision's dialog, opened at its ballot, hidden during the counting grace window.
     if (state.key === "open" && !state.vote?.counting && snapshot.actor && (!value.eligible?.length || value.eligible.includes(snapshot.actor)) && !review) {
       kit.button(actions, { label: t("Vote"), icon: "vote", variant: "soft", size: "small", onClick: () => { void this.plugin.run("Vote", () => this.plugin.openDecision(record.id, { ballot: true }), null, this); } }).dataset.focusKey = `${record.id}-vote`;
     } else if (closed && !archived && state.vote?.waiting === "owner" && state.vote?.result?.other && !review && canManageDecisions
@@ -356,7 +306,6 @@ const decisionsPanel = {
     if (review) icon("git-graph", "Review trajectory", "trajectory", () => openTrajectory(app, review.path));
     icon("panel-right-open", "Open details", "open", () => this.plugin.openDecision(record.id));
     const own = Boolean(snapshot.actor) && (value.owner === snapshot.actor || adminState(app).admin) && typeof this.plugin.provider()?.archive === "function";
-    // Menus open straight from the click: a run's closing refresh would redraw the row and close the menu.
     if (own) {
       const more = kit.iconButton(actions, { icon: "more-horizontal", label: t("More actions"), size: "small", onClick: event => openMenu(this.plugin, this.decisionMenu(record, review, snapshot), event, more, this) });
       more.setAttribute("aria-haspopup", "menu"); more.dataset.focusKey = `${record.id}-more`;
@@ -366,7 +315,6 @@ const decisionsPanel = {
     return row;
   },
 
-  // What a decision waits for or what it ended with, in one short text.
   decisionText(record, state, result, { archived, pageGone }) {
     const value = record.values;
     if (archived) {
@@ -376,7 +324,6 @@ const decisionsPanel = {
     }
     if (state.key === "conflict") return t("Decision needs resolution");
     if (state.key === "closed") {
-      // The result its owner recorded, or the one the votes (or a tie-break) gave at the deadline.
       const label = outcomeLabel(record, state.vote ? state.vote.outcome : value.outcome);
       if (label) return t("Outcome: {label}", { label });
       if (value.mode === "multiple" && result) return t("Result: {counts}", { counts: countsLine(value, result) });
@@ -384,16 +331,12 @@ const decisionsPanel = {
     }
     if (state.note) return state.note.text;
     if (state.key === "draft") return t("Draft");
-    // When voting ends (the effective deadline; a moved one is named by the note instead).
     const deadline = state.vote?.deadline || value.closesAt;
     return deadline ? t("Closes {date}", { date: shortDateTime(deadline) }) : t("No deadline");
   },
 
-  // Card menu: details, the reviewed page and its trajectory, and archiving for the decision's owner and the team's
-  // admins (archive flags are separate files every build reads, so an admin needs no readiness gate here).
   decisionMenu(record, review, snapshot) {
     const app = this.app || this.plugin.app, api = this.plugin.provider();
-    // A decision archived because its page was deleted stays archived while the page is deleted: no Unarchive here.
     const own = Boolean(snapshot.actor) && (record.values.owner === snapshot.actor || adminState(app).admin) && typeof api?.archive === "function"
       && record.archived?.derived !== "document-deleted";
     return [
@@ -405,8 +348,6 @@ const decisionsPanel = {
     ];
   },
 
-  // Archiving keeps the decision readable with its votes and discussion, but frozen and listed apart; only its owner
-  // (or an admin) can.
   async archiveDecision(record, archive) {
     const api = await this.plugin.readyProvider(true);
     if (typeof api.archive !== "function") throw new Error("Update Orbit Identity to archive decisions.");
@@ -417,14 +358,11 @@ const decisionsPanel = {
     this.showStatus?.(t(archive ? "Archived. Find it under Archived at the end of Closed." : "Unarchived. The decision is back in its lane."), "success");
   },
 
-  // Display name of a member for short phrases such as who archived a decision.
   memberLabel(login) {
     if (!login) return t("Unknown");
     try { return memberLabelMap(this.plugin.snapshot()).get(login) || login; } catch { return login; }
   },
 
-  // The decision's own note (its generated reference), else a note that embeds its block, else the linked task's source;
-  // with none of these, its details. A review decision's document is the page it reviews.
   async openDecisionDocument(record) {
     const app = this.app || this.plugin.app, vault = app.vault;
     const review = this.reviewIndex?.get(record.id) || reviewsByDecision(app).get(record.id);
@@ -443,7 +381,6 @@ const decisionsPanel = {
   },
 };
 
-// Read-only summary of a linked decision while Orbit Decisions is disabled: chips, options with counts, properties.
 class DecisionSummaryModal extends BoardModal {
   constructor(plugin, id) {
     super(plugin);
@@ -482,7 +419,6 @@ class DecisionSummaryModal extends BoardModal {
     const state = record ? decisionState(record, ballots, { team, now }) : null;
     const decisionsApi = this.app.plugins?.plugins?.["orbit-decisions"]?.api;
     const decisionsReady = decisionsApi?.version === 1 && typeof decisionsApi.openDecision === "function";
-    // A packed (settled) decision loads first: the dialog says so, then shows it, instead of calling it unavailable.
     const cold = record ? null : coldRecord(this.plugin, "decision", this.id);
     const signature = JSON.stringify([
       record?.heads, record?.values, record?.conflicts, record?.archived, review?.state,
@@ -518,7 +454,6 @@ class DecisionSummaryModal extends BoardModal {
       this.setStatus(this.banner, countingReady ? t("The deadline has passed. The votes are being counted; the result follows at {time}.", { time: countingReady }) : t("Counting votes"), "warning");
     } else if (!decisionsReady) this.setStatus(this.banner, "Enable Orbit Decisions to vote or manage this decision.", "info");
     else this.setStatus(this.banner, "");
-    // The vote as computed now, with its counts up to the effective deadline.
     const value = record.values, result = state.vote?.tally || tally(record, ballots);
     const label = outcomeLabel(record, state.vote ? state.vote.outcome : value.outcome);
     this.heading.textContent = friendly(value.title) || t("Decision needs resolution");

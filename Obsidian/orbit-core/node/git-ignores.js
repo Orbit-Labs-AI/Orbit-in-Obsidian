@@ -1,9 +1,5 @@
 "use strict";
 
-/**
- * Checks whether paths inside a Git repository are ignored without consulting the index (`PERF-03`).
- */
-
 const { execFile } = require("node:child_process");
 
 function gitIgnores(base, paths) {

@@ -1,22 +1,4 @@
 "use strict";
-// Field controls shared across Orbit plugins: each field gets the control its function needs instead of
-// free text. Contract (stable; feature-detect new exports):
-// - openListPicker(app, { title, items, multiple, selected, max, placeholder, empty, note, applyLabel, onApply })
-//   A searchable dialog. items: [{ id, title, meta, chip: { text, tone }, icon, disabled, search }]. Single: a click or
-//   Enter applies one id. Multiple: click rows to check several, then Add/Apply. onApply(id | ids) may be async; a
-//   thrown error shows inline and the dialog stays open.
-// - pickTasks(app, { tasks, selected, exclude, multiple, title, applyLabel, describe, onApply }) builds items from records (taskItem).
-// - pickNotes(app, { exclude, max, note, onApply }) multi-selects Markdown notes (never Archive, private, hidden or
-//   Orbit data); onApply(paths).
-// - chipList(parent, { items: [{ id, label, title, icon, tone, onOpen }], onRemove(id), empty, disabled }) removable chips,
-//   drawn as the UI kit's filter chips (value only; no field name).
-// - tokenField(parent, { value, suggestions, placeholder, label, onChange, disabled, maxLength }) multi-select labels:
-//   chips, typing creates, Enter/comma adds, Backspace on empty removes the last, × removes one. `.value` is an array.
-// - comboField(parent, { value, options, placeholder, label, createLabel, onChange, disabled }) single select with
-//   search, "New …" from the typed text and a clear button. `.value` is a string.
-// - frequencyField(parent, { value, onChange, disabled, label }) recurrence: canonical strings (daily, weekdays, weekly,
-//   biweekly, monthly, every N days|weeks|months); an unrecognized stored text shows as it is until replaced.
-// Every field element dispatches "change" after an explicit change and exposes `value` and `disabled` like a control.
 const obsidian = require("obsidian");
 const { Modal, setIcon } = obsidian;
 const { t } = require("../runtime/i18n");
@@ -26,7 +8,6 @@ const { uiState } = require("./state");
 const { ensureKitStyles } = require("./kit-styles");
 const { archivedPath, within, safeNotePath } = require("../storage/vault-paths");
 
-// One tone per status and per priority for every chip that shows them (Board's cards, rows and dialogs, these pickers).
 const STATUS_TONES = { backlog: "gray", todo: "gray", "in-progress": "yellow", "in-review": "purple", done: "green", canceled: "gray", archived: "gray" };
 const PRIORITY_TONES = { urgent: "red", high: "orange", medium: "yellow", low: "blue" };
 const STATUS_LABELS = { backlog: "Backlog", todo: "Todo", "in-progress": "In progress", "in-review": "In review", done: "Done", canceled: "Canceled", archived: "Archived" };
@@ -43,7 +24,7 @@ function node(parent, tag, className = "", text) {
 function icon(parent, name, className = "orbit-picker-glyph") {
   const el = node(parent, "span", className);
   el.setAttribute("aria-hidden", "true");
-  try { setIcon?.(el, name); } catch { /* Icons are decoration. */ }
+  try { setIcon?.(el, name); } catch {}
   return el;
 }
 function chipEl(parent, text, tone = "gray") {
@@ -51,7 +32,6 @@ function chipEl(parent, text, tone = "gray") {
   el.dataset.tone = tone;
   return el;
 }
-// Markdown titles shown as one plain line: no emphasis markers, link syntax, IDs or Orbit markers.
 function plainText(text) {
   return String(text ?? "").replace(/<!--[\s\S]*?-->/g, "").replace(/\s+\^[\w-]+\s*$/, "")
     .replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (match, target, alias) => alias || target)
@@ -59,7 +39,6 @@ function plainText(text) {
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "").replace(/\s+/g, " ").trim();
 }
 const fold = text => String(text ?? "").normalize("NFKC").toLocaleLowerCase();
-// Substring match on every word, so "周会 记录" finds "笔记/会议记录/周会".
 function matcher(query) {
   const words = fold(query).split(/\s+/).filter(Boolean);
   return text => { const haystack = fold(text); return words.every(word => haystack.includes(word)); };
@@ -68,14 +47,11 @@ function fire(el) {
   const Change = el.ownerDocument.defaultView?.Event;
   if (Change) el.dispatchEvent(new Change("change", { bubbles: true }));
 }
-// Exposes `value` and `disabled` on a field element like a form control.
 function controlProps(el, get, set, onDisabled) {
   let disabled = false;
   Object.defineProperty(el, "value", { configurable: true, get, set });
   Object.defineProperty(el, "disabled", { configurable: true, get: () => disabled, set: next => { disabled = Boolean(next); el.classList.toggle("is-disabled", disabled); el.setAttribute("aria-disabled", String(disabled)); onDisabled?.(disabled); } });
 }
-
-// ---- Searchable list dialog --------------------------------------------------------------------------------------
 
 class ListPicker extends Modal {
   constructor(app, options) {
@@ -115,7 +91,6 @@ class ListPicker extends Modal {
       if (event.key === "ArrowDown") { event.preventDefault(); this.rows()[0]?.focus(); }
       else if (event.key === "Enter") {
         event.preventDefault();
-        // Single: Enter picks the highlighted first row. Multiple: Enter applies the checked rows.
         if (this.multiple) this.apply(); else this.rows()[0]?.click();
       }
     });
@@ -139,7 +114,6 @@ class ListPicker extends Modal {
       event.preventDefault();
       if (this.multiple) this.apply(); else event.target.click();
     } else if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) {
-      // Typing on a row continues the search.
       event.preventDefault(); this.search.value += event.key; this.search.focus(); this.render();
     }
   }
@@ -148,7 +122,6 @@ class ListPicker extends Modal {
     this.list.replaceChildren();
     const test = matcher(this.search.value);
     const items = (this.options.items || []).filter(item => test([item.title, item.meta, item.search].filter(Boolean).join(" ")));
-    // Selected rows first while the search is empty, so a long list shows what is already chosen.
     if (!this.search.value.trim() && this.multiple) items.sort((a, b) => Number(this.initial.has(b.id)) - Number(this.initial.has(a.id)));
     for (const item of items.slice(0, MAX_ROWS)) this.row(item);
     if (items.length > MAX_ROWS) node(this.list, "p", "orbit-picker-more", t("Showing {count} of {total}. Type to narrow the list.", { count: MAX_ROWS, total: items.length }));
@@ -188,7 +161,6 @@ class ListPicker extends Modal {
     this.applyButton.disabled = this.busy || (same && !this.options.allowUnchanged);
   }
   apply() { if (this.multiple && !this.applyButton.disabled) void this.run([...this.selected]); }
-  // The dialog stays open while the choice is written, so a refusal shows here instead of in a toast.
   async run(value) {
     if (this.busy) return;
     this.busy = true; this.error.hidden = true; this.list.setAttribute("aria-busy", "true"); this.counted();
@@ -200,23 +172,18 @@ class ListPicker extends Modal {
 }
 function openListPicker(app, options) { const picker = new ListPicker(app, options); picker.open(); return picker; }
 
-// ---- Record items ------------------------------------------------------------------------------------------------
-
 const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
-// A task's status as shown everywhere: Archived wins over the stored status (old builds keep both fields).
 function taskStatus(record) { return record?.values?.archived ? "archived" : record?.values?.status || "todo"; }
 function statusChip(record) {
   if (conflicted(record)) return { text: t("Conflict"), tone: "red" };
   const status = taskStatus(record);
   return { text: t(STATUS_LABELS[status] || status), tone: STATUS_TONES[status] || "gray" };
 }
-// Where a task lives, as a short breadcrumb: its note (or project) and heading.
 function taskPlace(record) {
   const path = record?.source?.path || record?.values?.note || "";
   const file = path ? path.split("/").at(-1).replace(/\.md$/i, "") : "";
   const headings = (record?.source?.headings || []).map(item => plainText(typeof item === "string" ? item : item?.text ?? "")).filter(Boolean);
   if (headings[0] && fold(headings[0]) === fold(file)) headings.shift();
-  // Periodic task notes can share one file name; the project says more there.
   if (record?.source?.personal) return [plainText(record.values?.project || ""), ...headings.slice(-1)].filter(Boolean).join(" › ");
   return [record?.values?.project ? plainText(record.values.project) : "", plainText(file), ...headings.slice(-1)].filter(Boolean).join(" › ");
 }
@@ -229,7 +196,6 @@ function pickTasks(app, { tasks = [], selected = [], exclude = [], multiple = fa
   return openListPicker(app, { title: title || t(multiple ? "Choose tasks" : "Choose a task"), multiple, max, note, selected, applyLabel: applyLabel || t("Add"),
     placeholder: t("Find a task…"), empty: empty || t("No other tasks yet."), items: tasks.filter(task => !skip.has(task.id)).map(describe), onApply });
 }
-// Markdown notes a record may link: never Archive, private, hidden or ignored notes, nor Orbit's own data.
 function isStorePath(app, path) {
   const store = getCapability(app, "store");
   if (typeof store?.inStore === "function") return Boolean(store.inStore(path));
@@ -248,11 +214,6 @@ function pickNotes(app, { exclude = [], selected = [], max, note, title, onApply
     onApply });
 }
 
-// ---- Chips -------------------------------------------------------------------------------------------------------
-
-// A value's chip: the kit's valueChip (ui-kit.js; its value is a button only when the chip opens something, × only when
-// it can be removed), with the pickers' focus keys, which bring the focus back after a redraw, and `title` as a tooltip
-// (the value stays the chip's name).
 function valueChip(parent, { label, icon: glyph, title, onOpen, onRemove, focusKey, removable = true }) {
   const chip = kit.valueChip(parent, { icon: glyph, value: label, onOpen: onOpen || undefined, onRemove: removable ? onRemove : undefined });
   chip.classList.add("orbit-picker-chip");
@@ -272,9 +233,7 @@ function chipList(parent, { items = [], onRemove, empty = "", disabled = false, 
   if (!items.length && empty) node(list, "span", "orbit-picker-empty-inline", empty);
   return list;
 }
-// ---- Suggestion popover ------------------------------------------------------------------------------------------
 
-// A listbox under an anchor, outside any scrolling dialog body (it joins the modal container, like the date picker).
 class Suggestions {
   constructor(anchor, { onPick, label }) {
     this.anchor = anchor; this.onPick = onPick; this.doc = anchor.ownerDocument; this.win = this.doc.defaultView || globalThis;
@@ -289,7 +248,6 @@ class Suggestions {
       this.root = this.doc.createElement("div");
       this.root.className = "orbit-picker-suggest"; this.root.id = this.id;
       this.root.setAttribute("role", "listbox"); if (this.label) this.root.setAttribute("aria-label", this.label);
-      // pointerdown keeps focus in the input; the click picks.
       this.root.addEventListener("pointerdown", event => event.preventDefault());
       const host = this.anchor.closest?.(".modal-container") || this.doc.body;
       host.appendChild(this.root);
@@ -340,8 +298,6 @@ class Suggestions {
   }
 }
 
-// ---- Labels ------------------------------------------------------------------------------------------------------
-
 function tokenField(parent, { value = [], suggestions = () => [], placeholder = "", label = "", onChange, disabled = false, maxLength = 100, max = 100 } = {}) {
   ensureKitStyles(parent, "pickers");
   const el = node(parent, "div", "orbit-picker-tokens");
@@ -374,7 +330,6 @@ function tokenField(parent, { value = [], suggestions = () => [], placeholder = 
     if (el.disabled || el.ownerDocument.activeElement !== input) { list.hide(); return; }
     const typed = input.value.trim(), test = matcher(typed), known = [...new Set((suggestions() || []).map(String))];
     const items = known.filter(item => !values.includes(item) && test(item)).slice(0, 8).map(item => ({ label: item, value: item, icon: "tag" }));
-    // Enter adds what was typed: a new label leads the list; an existing one is matched exactly.
     const exact = known.find(item => fold(item) === fold(typed));
     if (typed && !exact && !values.includes(typed)) items.unshift({ label: t("Create “{name}”", { name: typed }), value: typed, icon: "plus" });
     else if (exact) items.sort((a, b) => Number(b.value === exact) - Number(a.value === exact));
@@ -387,7 +342,6 @@ function tokenField(parent, { value = [], suggestions = () => [], placeholder = 
     if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") { if (list.move(event.key === "ArrowDown" ? 1 : -1)) event.preventDefault(); else if (event.key === "ArrowDown") { suggest(); event.preventDefault(); } }
     else if (event.key === "Enter") {
-      // The highlighted suggestion wins (it completes the typed text); otherwise the typed text becomes a new label.
       const current = list.current(), typed = input.value.trim();
       if (current || typed) { event.preventDefault(); event.stopPropagation(); add(current ? current.value : typed); }
     } else if (event.key === "Backspace" && !input.value && values.length) { values = values.slice(0, -1); render(); commit(); }
@@ -400,8 +354,6 @@ function tokenField(parent, { value = [], suggestions = () => [], placeholder = 
   render();
   return el;
 }
-
-// ---- Single select with search and creation -----------------------------------------------------------------------
 
 function comboField(parent, { value = "", options = () => [], placeholder = "", label = "", createLabel = "New “{name}”", onChange, disabled = false, maxLength = 120, format = text => text } = {}) {
   ensureKitStyles(parent, "pickers");
@@ -433,7 +385,6 @@ function comboField(parent, { value = "", options = () => [], placeholder = "", 
   }
   input.addEventListener("focus", () => { input.select?.(); suggest(true); });
   input.addEventListener("input", () => suggest());
-  // Leaving the field never keeps half-typed text: an explicit choice or Enter commits, anything else reverts.
   input.addEventListener("blur", () => { list.hide(); input.setAttribute("aria-expanded", "false"); show(); });
   input.addEventListener("keydown", event => {
     if (event.isComposing || event.keyCode === 229) return;
@@ -452,11 +403,8 @@ function comboField(parent, { value = "", options = () => [], placeholder = "", 
   return el;
 }
 
-// ---- Recurrence --------------------------------------------------------------------------------------------------
-
 const UNITS = ["days", "weeks", "months"];
 const PRESETS = [["daily", "Every day"], ["weekdays", "Every weekday"], ["weekly", "Every week"], ["biweekly", "Every two weeks"], ["monthly", "Every month"]];
-// Canonical stored form → { kind, n, unit }; null for empty or unrecognized text (shown as typed).
 function parseFrequency(text) {
   const value = String(text ?? "").trim().toLowerCase();
   if (!value) return null;
@@ -470,7 +418,6 @@ function frequencyValue({ kind, n, unit }) {
   const count = Math.max(1, Math.min(365, Math.round(Number(n) || 1))), base = UNITS.includes(unit) ? unit : "weeks";
   return `every ${count} ${count === 1 ? base.slice(0, -1) : base}`;
 }
-// Localized label: 每天, 每个工作日, 每周, 每两周, 每月, 每 N 天/周/月; other text as it is.
 function formatFrequency(text) {
   const parsed = parseFrequency(text);
   if (!parsed) return String(text ?? "").trim();

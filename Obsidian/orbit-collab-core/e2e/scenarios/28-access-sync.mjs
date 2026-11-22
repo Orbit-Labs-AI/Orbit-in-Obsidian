@@ -1,20 +1,3 @@
-// Orbit Sync, round Feature 12 (0.1.0-dev.6): commit-time edit rules on the TeamHub-shaped vault, a maintainer (maint)
-// and a member (bob1) in real Obsidian instances.
-// 1. With `enforce` on, bob's edit of a ruled note written outside the editor is held: not pushed, the note keeps bob's
-//    text, maint never receives it, and the sync status lists it with its owner.
-// 2. What the suite writes on bob's behalf into such notes is published: a vote's block and the ballot, a comment, a
-//    review step, and the link update Obsidian makes when bob renames a note he may change.
-// 3. Granting bob the right publishes the held change by itself; so does turning `enforce` off.
-// 4. Discarding restores the team's text and keeps bob's version in .git/orbit-sync/kept/.
-// 5. A local edit of access.json on bob's device grants nothing; a commit made outside the check (an older build, or Git
-//    by hand) reaches maint's list of commits that crossed the rules and nothing is reverted.
-// 6. A broken rules file fails open with a status problem that names the file.
-// Between 2 and 3 (0.1.0-dev.6 review): a pull into a held note open in a tab, where maint changed the same paragraph and
-// another one, merges maint's other change in, keeps bob's paragraph and keeps one conflict record on bob's device only
-// (published with the note once the rules allow it, in 3); a pull that deletes a held note open in a tab leaves bob's
-// file where it is, as a new held file, without a conflict copy, and the status says so.
-// The scenario calls the functions behind the dialogs (Orbit Sync's sync.access request, Decisions' and Identity's
-// requests, Identity's review service) with the values a person would confirm.
 import { readFile, writeFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { syncNow, waitSynced, writeNote, readDisk, diskPath, git, sleep } from '../lib.mjs';
@@ -28,7 +11,6 @@ const dated = 'added: 2026-11-01\nupdated: 2026-11-01';
 const note = (title, body) => `---\n${dated}\nAuthor:\n  - maint\n---\n\n## ${title}\n\n${body}\n`;
 const REVIEW_TEXT = `---\n${dated}\nAuthor: []\nAgent:\n  - e2e:synthetic\norigin: agent\nstatus: review\norbit_reviewers:\n  - bob\ntags:\n  - orbit/agent\n---\n\n> [!danger] Agent 撰写 · 待 bob 审阅\n\n## 结论\n\n合成的审阅页。\n`;
 const until = async (fn, tries = 20, wait = 1500) => { let last = null; for (let i = 0; i < tries; i++) { last = await fn(); if (last) return last; await sleep(wait); } return null; };
-// The requests of Identity, Decisions and Orbit Sync on a device: { ok, value } or { ok: false, error }.
 const ask = (host, plugin, input) => host.eval(async (plugin, input) => {
   try { return { ok: true, value: await window.app.plugins.plugins[plugin].api.request(input) }; }
   catch (error) { return { ok: false, error: String(error?.message || error) }; }
@@ -36,7 +18,6 @@ const ask = (host, plugin, input) => host.eval(async (plugin, input) => {
 const identity = (host, input) => ask(host, 'orbit-identity', input);
 const access = (host, input = {}) => ask(host, 'orbit-sync', { operation: 'sync.access', ...input });
 const heldPaths = async host => (await access(host)).value?.held?.map(item => item.path) || [];
-// A note's text on a device's disk after Orbit Sync's last cycle; the remote branch as maint's clone fetched it.
 const appendDisk = async (device, rel, text) => { const file = diskPath(device, rel); await writeFile(file, `${await readFile(file, 'utf8')}${text}`); };
 const remoteText = async (device, rel) => { try { return await git(device, ['show', `origin/collab:${rel}`]); } catch { return null; } };
 
@@ -48,7 +29,6 @@ export default {
     const probe = await access(bob1);
     ctx.require(probe.ok && Array.isArray(probe.value?.held), `Orbit Sync answers sync.access (${probe.error || 'no list'})`);
 
-    // ---------- Setup: notes, a rule for the folder, enforce on ----------
     await writeNote(maint, HELD, note('规则说明', '第一段原文。\n\n第二段原文。'));
     await writeNote(maint, VOTE, note('投票与评论', '这里讨论是否采用新流程。'));
     await writeNote(maint, REVIEW, REVIEW_TEXT);
@@ -62,7 +42,6 @@ export default {
     const armed = await until(async () => { await syncNow(bob1); const answer = await access(bob1); return answer.value?.enforce ? answer.value : null; });
     ctx.check('bob1 believes the rules with enforce on after one sync', Boolean(armed), armed);
 
-    // ---------- 1. A held edit written outside the editor ----------
     await appendDisk(bd, HELD, '\nbob 在编辑器之外的修改。\n');
     await sleep(2500); await syncNow(bob1);
     const held = (await access(bob1)).value?.held || [];
@@ -80,7 +59,6 @@ export default {
     await sleep(600); await ctx.shot(bob1, 'held-panel');
     await bob1.eval(() => { document.querySelectorAll('.modal-close-button').forEach(button => button.click()); return true; });
 
-    // ---------- 2. What the suite writes on bob's behalf goes out ----------
     const created = await ask(bob1, 'orbit-decisions', { operation: 'decision.create', values: { title: '是否采用新流程', options: ['采用', '不采用'] }, insert: { path: VOTE } });
     ctx.check('bob puts a vote into a ruled note (decision.create with insert)', created.ok && created.value?.decision?.id, created.error || created.value?.path);
     const decisionId = created.value?.decision?.id;
@@ -117,7 +95,6 @@ export default {
     ctx.check('bob\'s review step reached maint', /orbit_review: approved/.test(page) && page.includes('> [!danger] Agent 撰写 · bob 已审阅通过') && !/^status: review$/m.test(page), page.slice(0, 400));
     ctx.check('the rename and its link update reached maint', (await readDisk(md, LINKS) || '').includes('[[改名后的笔记]]') && Boolean(await readDisk(md, RENAME_TO)));
 
-    // ---------- 2b. Pulls into held notes open in tabs: both changed one paragraph (B1), the team deletes one (S9) ----------
     await writeNote(maint, SAME, note('冲突合并', '第一段原文。\n\n第二段原文。\n\n第三段原文。'));
     await writeNote(maint, GONE, note('团队删除', '团队的原文。'));
     await sleep(2500); await syncNow(maint);
@@ -163,7 +140,6 @@ export default {
     await syncNow(maint);
     ctx.check('maint does not get the deleted note back', !(await readDisk(md, GONE)) && !(await remoteText(md, GONE)));
 
-    // ---------- 3. A grant publishes the held change by itself; so does enforce off ----------
     const grant = await identity(maint, { operation: 'access.set', path: HELD, rule: { owners: ['maint'], editors: ['bob'] } });
     ctx.check('maint lets bob edit that note', grant.ok, grant.error);
     await syncNow(maint);
@@ -178,7 +154,6 @@ export default {
     const released = await until(async () => { await syncNow(bob1); const paths = await heldPaths(bob1); return ![OFF, SAME, GONE].some(rel => paths.includes(rel)); });
     await syncNow(maint);
     ctx.check('turning enforce off published it', Boolean(released) && (await readDisk(md, OFF) || '').includes('bob 在规则开启时的修改'));
-    // The note held with a conflict went out with its record, which maint now sees as a conflict card.
     ctx.check('the merged note reached maint with bob\'s paragraph', ((await readDisk(md, SAME)) || '').includes('第二段由 bob 改写') && ((await readDisk(md, SAME)) || '').includes('maint 的补充'));
     const maintCards = await until(async () => { await syncNow(maint); const list = (await ask(maint, 'orbit-sync', { operation: 'sync.status' })).value?.conflicts || []; return list.some(item => item.path === SAME) ? list : null; }, 6, 1500);
     ctx.check('its conflict record was published with it (maint has the card)', Boolean(maintCards), maintCards?.map?.(item => item.path));
@@ -187,7 +162,6 @@ export default {
     await sleep(1000); await syncNow(maint);
     ctx.check('enforce is on again on bob1', Boolean(await until(async () => { await syncNow(bob1); return (await access(bob1)).value?.enforce; })));
 
-    // ---------- 4. Discard ----------
     await appendDisk(bd, DISCARD, '\nbob 想放弃的修改。\n');
     await sleep(2500); await syncNow(bob1);
     ctx.check('the change to discard is held', (await heldPaths(bob1)).includes(DISCARD));
@@ -198,7 +172,6 @@ export default {
     ctx.check('bob\'s version is in .git/orbit-sync/kept/', (kept || '').includes('bob 想放弃的修改'), discarded.value?.result?.kept);
     ctx.check('nothing is held any more', !(await heldPaths(bob1)).includes(DISCARD));
 
-    // ---------- 5. A local access.json grants nothing; a commit outside the check is listed for maint ----------
     await appendDisk(bd, LOCAL, '\nbob 在本地放宽规则后的修改。\n');
     await writeFile(diskPath(bd, RULES), `${JSON.stringify({ schema: 1, enforce: false, rules: { [FOLDER]: { owners: ['bob'], editors: ['*'] } } }, null, 2)}\n`);
     await sleep(2500); await syncNow(bob1); await syncNow(bob1);
@@ -225,7 +198,6 @@ export default {
     const cleared = await access(maint, { action: 'clear' });
     ctx.check('maint clears the list', cleared.ok && !cleared.value.crossed.length, cleared.error);
 
-    // ---------- 6. A broken rules file fails open ----------
     await writeFile(diskPath(md, RULES), '{ "schema": 1, "enforce": tr');
     await sleep(1500); await syncNow(maint);
     const open = await until(async () => { await syncNow(bob1); return !(await heldPaths(bob1)).includes(LOCAL); });
@@ -237,7 +209,6 @@ export default {
     const sync = await ask(bob1, 'orbit-sync', { operation: 'sync.status' });
     ctx.check('sync.status carries the problem', (sync.value?.access?.problem || '').includes('access.json'), sync.value?.access);
 
-    // The fixture is left without rules and with enforce off for later scenarios.
     await maint.eval(async () => { await window.app.plugins.plugins['orbit-identity'].api.access.setEnforce(false); return true; });
     await sleep(1000); await syncNow(maint); await syncNow(bob1);
   },

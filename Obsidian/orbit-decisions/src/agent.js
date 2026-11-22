@@ -1,7 +1,5 @@
 "use strict";
 
-// Agent requests (CONTRACT "Agent query/write interface"): the request operations as methods of the plugin, and the
-// checks of the values that decision.create, decision.edit and decision.link take.
 const { TFile } = require("obsidian");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { manages } = require("./admin");
@@ -21,12 +19,8 @@ const { provider, followPage, followedLinks, withMovedLinks, requireIdentity, fr
 const { checkTask } = require("./tasks");
 const { decisionBlock } = require("./blocks");
 
-// The time of a record's latest event (ISO), for "newest first".
 const latestAt = record => (record?.history || []).reduce((latest, event) => event.at > latest ? event.at : latest, "");
 
-// decision.create values: title and options (labels or {id, label}) and optional mode, allowOther, eligible, quorum,
-// closesAt (ISO, or YYYY-MM-DD for the end of that day), priority, context and taskId. Unknown keys are refused, so a
-// misspelled field never silently takes its default.
 const CREATE_KEYS = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt", "priority", "context", "taskId"]);
 const PROPOSE_KEYS = Object.freeze([...CREATE_KEYS, "links"]);
 const DEFAULT_PROPOSE_OPTIONS = Object.freeze([{ id: "yes", label: "Yes" }, { id: "no", label: "No" }]);
@@ -75,10 +69,6 @@ function createValues(input, { draft = false } = {}) {
   return { title, options, mode, allowOther, eligible: logins, quorum, closesAt, priority, permission: "team", outcome: "", rationale: context.trim(), taskId };
 }
 
-// decision.edit: the fields an agent changes, the definition (title, options, mode, allowOther, eligible, quorum,
-// closesAt; decision format 2) and the context and priority. Options are labels or {id, label}: a label alone keeps the
-// ID of the current option with that wording, {id, label} keeps (or rewords) that option, and a new option gets an ID
-// the decision never used. Returns the patch of the fields that differ.
 const EDIT_KEYS = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt", "context", "priority"]);
 function editPatch(decision, input, now = Date.now()) {
   if (!input || typeof input !== "object" || Array.isArray(input) || !Object.keys(input).length) throw coded("invalid", "patch must be an object with the fields to change: {allowed}.", { allowed: EDIT_KEYS.join(", ") });
@@ -146,8 +136,6 @@ function editPatch(decision, input, now = Date.now()) {
   return patch;
 }
 
-// decision.link: add and remove list links {kind, target, relation}; relation defaults to "link" for tasks and pages
-// and is supersedes, follows or related for decisions (a removal matches kind and target only).
 function linkItems(list, name, { remove = false } = {}) {
   if (list === undefined) return [];
   const shape = item => item && typeof item === "object" && !Array.isArray(item) && Object.keys(item).every(key => ["kind", "target", "relation"].includes(key));
@@ -162,9 +150,6 @@ function linkItems(list, name, { remove = false } = {}) {
 }
 
 class DecisionRequests {
-  // Agent requests (CONTRACT "Agent query/write interface"). By-ID operations take a full ID or a unique prefix of at
-  // least 8 characters and load a packed decision first. Refusals carry a code (error.code) next to the English message
-  // with its placeholders filled; the CLI bridge prints them as "[code] message".
   async request(request) {
     try { return await this.handle(request); } catch (error) { throw agentError(error); }
   }
@@ -187,9 +172,6 @@ class DecisionRequests {
     if (operation === "decision.end") {
       const id = await this.resolveDecision(api, request.id);
       if (request.choice !== undefined && typeof request.choice !== "string") throw coded("invalid", "choice must be the ID of one of the tied options.");
-      // After its effective deadline the votes decide and there is nothing to end: the owner gets the computed state, not
-      // an error. Only an owner who breaks a tie that waits closes it here, with `choice`, and (decision format 2) the owner
-      // of a vote that "Other" leads, with the option they choose.
       const record = api.get("decision", id), state = voteState(api, record);
       const breaks = Boolean(request.choice) && state?.phase === "ended" && ((state.waiting === "tiebreak" && (tieBreakerOf(api) || record?.values.owner) === actor)
         || (state.waiting === "owner" && Boolean(state.result?.other)));
@@ -198,11 +180,9 @@ class DecisionRequests {
         return { decision: described, state: described.state, ended: true };
       }
       const ended = await this.endVote(id, { expectedHeads: request.expectedHeads, choice: request.choice || "", actor });
-      // Still open: a tie someone else breaks stopped voting (decision format 2); `decider` breaks it.
       const stopped = ended?.values?.status === "open" ? { stopped: true, decider: tieBreakerOf(api) || ended.values.owner } : {};
       return { decision: this.describeDecision(api, ended, { reference: (await this.locate(id))?.path || "" }), ...stopped };
     }
-    // Decision format 2: the owner changes a vote in place, or its links; the tie-breaker breaks another member's tie.
     if (operation === "decision.edit") return this.editVote(api, request, actor);
     if (operation === "decision.link") return this.linkVote(api, request, actor);
     if (operation === "decision.tiebreak") return this.tiebreakVote(api, request, actor);
@@ -240,7 +220,7 @@ class DecisionRequests {
         const liveTask = api.get("task", values.taskId);
         if (liveTask && !hasConflicts(liveTask) && !liveTask.values?.decisionId && (!liveTask.source || liveTask.source.managed || liveTask.source.documentTask)) {
           try { await this.enqueue(() => api.mutate("task", values.taskId, { decisionId: id }, { expectedHeads: liveTask.heads })); }
-          catch (_) { /* Inline or read-only tasks keep the decision-side link only. */ }
+          catch (_) {}
         }
       }
       try { await this.saveReference(id); }
@@ -251,12 +231,8 @@ class DecisionRequests {
     const decisionId = await this.resolveDecision(api, request.id), decision = api.get("decision", decisionId);
     if (!decision || !manages(api, decision, actor) || hasConflicts(decision)) throw new Error("Only the decision owner can perform this action on a conflict-free record.");
     if (!sameHeads(request.expectedHeads, decision.heads)) throw new Error("Provide the current decision expectedHeads after reviewing it.");
-    // Reopening starts a draft, or opens a closed vote again without its outcome, so its result follows from the votes
-    // again. A vote whose effective deadline passed needs a new one (closesAt, decision format 2), since ballots count
-    // only until the deadline; under format 1 a closed vote reopens with its ballots closed, and an ended one cannot.
     if (operation === "decision.open") return this.reopenVote(api, decision, request);
     if (operation === "decision.conclude") return this.enqueue(() => api.mutate("decision", decisionId, { status: "closed", outcome: request.outcome, rationale: request.rationale || "" }, { expectedHeads: decision.heads }));
-    // The result to apply: one its owner recorded, or one the votes (or a tie-break) gave at the deadline.
     const settled = vote => ["ended", "closed"].includes(vote?.phase) && Boolean(vote.outcome);
     const state = voteState(api, decision);
     if (request.confirmed !== true || !settled(state) || !decision.values.taskId) throw new Error("Explicit confirmation, a result of an ended vote and a linked task are required.");
@@ -275,12 +251,11 @@ class DecisionRequests {
     return task;
   }
 
-  // A decision ID from a full UUID or a unique prefix of at least 8 characters, among loaded and packed decisions.
   async resolveDecision(api, value) {
     const text = typeof value === "string" ? value.trim().toLowerCase() : "";
     if (!/^[0-9a-f-]{8,36}$/.test(text)) throw coded("invalid", "id must be a decision ID or a unique prefix of at least 8 characters.");
     const ids = new Set(api.list("decision").map(record => record.id));
-    try { for (const topic of api.coldTopics?.({ kind: "decision" })?.topics || []) ids.add(topic.id); } catch (_) { /* Builds before storage tiers. */ }
+    try { for (const topic of api.coldTopics?.({ kind: "decision" })?.topics || []) ids.add(topic.id); } catch (_) {}
     const matches = text.length === 36 ? (ids.has(text) || coldDecision(api, text) ? [text] : []) : [...ids].filter(id => id.startsWith(text));
     if (!matches.length) {
       let hidden = null;
@@ -293,9 +268,6 @@ class DecisionRequests {
     return matches[0];
   }
 
-  // A decision for agents: definition, stored status, the vote's computed state (`state`: phase, effective deadline,
-  // the outcome the votes or a tie-break give, who must act), context, result, counts with each ballot (up to the
-  // effective deadline), and where its block is.
   describeDecision(api, record, { reference = "" } = {}) {
     const values = record?.values || {}, conflicts = Object.keys(record?.conflicts || {});
     const ballots = decisionRecords(api, "ballot", record.id);
@@ -314,7 +286,6 @@ class DecisionRequests {
           at: typeof ballot.at === "number" ? new Date(ballot.at).toISOString() : ballot.at || castAt(ballot.actor), ...(ballot.preEdit !== undefined ? { preEdit: ballot.preEdit } : {}) })),
         ...(Array.isArray(tally.void) ? { void: tally.void } : {}) },
       result: tally ? voteResult(values, tally) : null,
-      // Decision format 2: the tie-breaker's recorded choice while the vote is open, and the decisions that link here.
       tiebreak: record.tiebreak ? { choice: record.tiebreak.choice, label: label(record.tiebreak.choice), actor: record.tiebreak.actor, at: record.tiebreak.at } : null,
       linkedFrom: linksTo(journalListing(api, "decision"), record.id).map(entry => ({ id: entry.record.id, title: entry.record.values?.title || "", relation: entry.relation })),
       comments: decisionRecords(api, "comment", record.id).filter(comment => !comment.values.deleted).length,
@@ -322,7 +293,6 @@ class DecisionRequests {
     };
   }
 
-  // decision.edit and decision.link: the owner's conflict-free, unarchived, non-review decision at the expected heads.
   ownerRecord(api, id, expectedHeads, actor) {
     const decision = api.get("decision", id);
     if (!decision) throw coded("not-found", "No decision matches {id}.", { id });
@@ -334,8 +304,6 @@ class DecisionRequests {
     return decision;
   }
 
-  // decision.edit {id, expectedHeads, patch}: the changed fields only, in one write. A definition change needs decision
-  // format 2 and a draft or open vote; it returns which ballots it voids and whether the voters are asked to check again.
   async editVote(api, request, actor) {
     const id = await this.resolveDecision(api, request.id), decision = this.ownerRecord(api, id, request.expectedHeads, actor);
     const patch = editPatch(decision, request.patch), definition = Object.keys(patch).filter(field => DEFINITION.includes(field));
@@ -369,20 +337,16 @@ class DecisionRequests {
     return add;
   }
 
-  // decision.link {id, expectedHeads, add?, remove?} (decision format 2): links to existing tasks, pages and decisions
-  // (a decision by full ID or unique prefix); taskId stays the first linked task.
   async linkVote(api, request, actor) {
     const id = await this.resolveDecision(api, request.id), decision = this.ownerRecord(api, id, request.expectedHeads, actor);
     if (teamOf(api).decisionFormat < 2) throw coded("format", EDITING_OFF);
     const add = linkItems(request.add, "add"), remove = linkItems(request.remove, "remove", { remove: true });
     if (!add.length && !remove.length) throw coded("invalid", "Pass add, remove or both.");
     await this.validateAddLinks(api, id, add);
-    // A removal names a linked decision by its full ID or a prefix of the links it has.
     for (const link of remove) if (link.kind === "decision" && link.target.length < 36) {
       const matches = (decision.values.links || []).filter(item => item.kind === "decision" && item.target.startsWith(link.target.toLowerCase()));
       if (matches.length === 1) link.target = matches[0].target;
     }
-    // Pages at their current paths: a removal may name the stored or the current path; a moved page's link is stored anew.
     for (const link of remove) if (link.kind === "page") link.target = followPage(api, link.target);
     const next = applyLinkChanges(followedLinks(api, decision.values), { add, remove }, { taskExists: target => { const task = api.get("task", target); return Boolean(task) && !hasConflicts(task); } });
     if (next.links.length > MAX_LINKS) throw coded("invalid", "A decision links at most 50 tasks, pages and decisions.");
@@ -392,9 +356,6 @@ class DecisionRequests {
     return { decision: this.describeDecision(api, record, { reference }), changed: Object.keys(patch) };
   }
 
-  // decision.tiebreak {id, choice} (decision format 2): the team's tie-breaker's choice for another member's vote that
-  // ended tied at its effective deadline; every device reads it as the vote's result. On their own vote the tie-breaker
-  // uses decision.end with choice.
   async tiebreakVote(api, request, actor) {
     const id = await this.resolveDecision(api, request.id), decision = api.get("decision", id), team = teamOf(api);
     if (!decision) throw coded("not-found", "No decision matches {id}.", { id });
@@ -409,19 +370,14 @@ class DecisionRequests {
     if (state?.phase === "closed" || state?.phase === "draft") throw coded("not-open", "Only an open vote can end.");
     if (state?.phase !== "ended") throw coded("running", "Voting is still running. Break the tie after its deadline, or once its owner ends voting.");
     if (result.kind !== "single" || !(result.tied || []).length) throw coded("not-tied", "This vote is not tied.");
-    // A ballot cast just before the deadline on another device can still arrive.
     if (!tiebreakReady(state)) throw coded("running", "Voting stopped less than two minutes ago, and a vote cast on another device may still arrive. Break the tie from {time}.",
       { time: new Date(Date.parse(state.deadline) + GRACE_MS).toISOString() });
-    // A tie-break that counts decides the vote; one that no longer counts (Identity drops it) lets the tie be broken again.
     if (state.waiting !== "tiebreak") throw coded("decided", "This tie is already broken.");
     if (!result.tied.includes(request.choice)) throw coded("choice", "Choose one of the tied options: {options}.", { options: result.tied.join(", ") });
     const record = await api.tiebreak(id, request.choice);
     return { decision: this.describeDecision(api, record || api.get("decision", id), { reference: (await this.locate(id))?.path || "" }) };
   }
 
-  // decision.open {id, expectedHeads, closesAt?}: starts a draft, or reopens a closed vote without its outcome. After the
-  // effective deadline a vote needs a new deadline to take ballots again: `closesAt` (decision format 2), refused with
-  // `deadline` without one; under format 1 a closed vote reopens with its ballots closed, and an ended one cannot reopen.
   async reopenVote(api, decision, request) {
     const state = voteState(api, decision), format2 = teamOf(api).decisionFormat >= 2, values = decision.values;
     let closesAt = "";
@@ -442,8 +398,6 @@ class DecisionRequests {
     return this.enqueue(() => api.mutate("decision", decision.id, patch, { expectedHeads: decision.heads }));
   }
 
-  // decision.query: summaries, newest change first; tallies and results with results: true; includeOlder loads every
-  // packed decision first. older counts packed decisions still not loaded.
   async queryDecisions(api, request) {
     const { status, owner, text, eligible, linked, includeOlder = false, results = false, limit = 50 } = request;
     if (status !== undefined && !["draft", "open", "closed"].includes(status)) throw coded("invalid", "status must be draft, open or closed.");
@@ -452,7 +406,6 @@ class DecisionRequests {
     if (includeOlder === true && olderDecisions(api)) await api.thaw({ kind: "decision" });
     const me = api.getActor(), who = value => value === "@me" ? me : String(value).trim().replace(/^@/, "").toLowerCase();
     const needle = (text || "").trim().toLocaleLowerCase();
-    // `status` filters by the computed phase: open is still voting, closed ended at its deadline or by its owner.
     const records = journalListing(api, "decision"), votes = new Map(records.map(record => [record.id, voteState(api, record)]));
     const phases = { draft: ["draft"], open: ["voting"], closed: ["ended", "closed"] };
     const matches = records.filter(record => {
@@ -466,7 +419,6 @@ class DecisionRequests {
     const reviews = reviewsByDecision(this.app);
     const decisions = matches.slice(0, limit).map(record => {
       const values = record.values || {}, vote = votes.get(record.id);
-      // `status` and `closesAt` are stored; `phase`, `deadline`, `outcome` and `waiting` are the vote as computed now.
       const summary = { id: record.id, title: values.title, status: values.status, phase: vote?.phase || "", archived: Boolean(record.archived) || pageDeleted(this.app, record), ...deletedPage(this.app, record), owner: values.owner, mode: values.mode,
         closesAt: values.closesAt, deadline: vote?.deadline ?? values.closesAt, priority: priorityOf(values), eligible: values.eligible, quorum: values.quorum,
         outcome: vote ? vote.outcome : values.outcome || "", waiting: vote?.waiting || "", taskId: values.taskId || "",
@@ -479,8 +431,6 @@ class DecisionRequests {
     return { count: matches.length, older: olderDecisions(api), decisions };
   }
 
-  // The page an agent's vote goes into: an existing Markdown note where collaboration blocks may go (not archived,
-  // private, hidden, excluded or inside the Orbit store, in either layout).
   insertTarget(insert) {
     if (!insert || typeof insert !== "object" || Array.isArray(insert)) throw coded("invalid", "insert must be {path} with at most one of line, after or heading.");
     const unknown = Object.keys(insert).filter(key => !["path", "line", "after", "heading"].includes(key));
@@ -498,7 +448,6 @@ class DecisionRequests {
     return file;
   }
 
-  // The @ line above an agent's vote: "@所有人" for everyone, or "@alice @bob" (fixed text in shared pages).
   mentionLine(mention) {
     if (mention === undefined || mention === null) return "";
     if (mention === "all") return "@所有人";
@@ -508,9 +457,6 @@ class DecisionRequests {
     return logins.map(login => `@${login}`).join(" ");
   }
 
-  // decision.create: validates everything (values, page, place, mention) before writing, creates and (unless start is
-  // false) starts the vote, then puts the block (and the @ line) into the page, or saves its reference note when there
-  // is no insert. Returns {decision, path, line} with the 1-based line of the block's fence.
   async createVote(api, request) {
     const values = createValues(request.values);
     checkQuorum(api, values.quorum, values.eligible);

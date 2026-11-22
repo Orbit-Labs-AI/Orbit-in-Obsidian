@@ -1,12 +1,6 @@
 "use strict";
 
-// The words of the statistics dashboard in the team activity tab (orbit-notify/src/stats-view.js, stats-widgets.js,
-// stats-team.js and the view switch in bulletin.js, 0.1.0-dev.7). The first part serves the two shared view files and
-// names no person and no shared feature, so the single-vault edition can take it as it is; the second part is Orbit
-// Collab's own: its metrics, tiles, the member scope and the rule of who wrote a change. Keys that other catalogs had
-// first (Refresh, Documents, All members, Total, No data, …) stay there.
 module.exports = {
-  // ---- The shared board and its tiles ----
   "Statistics": "统计",
   "1 year": "1 年",
   "{count} days": "{count} 天",
@@ -22,7 +16,6 @@ module.exports = {
   "This widget could not be drawn.": "这个组件无法绘制。",
   "{count} days of this range are not counted: {days}.": "本期有 {count} 天未计入：{days}。",
   "{count} day of this range is not counted: {days}.": "本期有 {count} 天未计入：{days}。",
-  // A tile's ⋯ menu and the edit mode's gallery.
   "Show": "显示",
   "Show chart": "显示图表",
   "Show data": "显示数据",
@@ -32,7 +25,6 @@ module.exports = {
   "Widgets to add": "可添加的组件",
   "Every widget is on the board.": "所有组件都已在面板上。",
   "How it is computed": "计算方法",
-  // Figures, the score and the heatmap.
   "{name} per day": "每日{name}",
   "Day": "日期",
   "Not scored": "未得分",
@@ -43,7 +35,6 @@ module.exports = {
   "Pages changed": "改动的文档",
   "Average": "平均",
   "{name}, 7 days rolling": "{name}（7 日滚动）",
-  // Folders, keywords, hours, the overview.
   "{count} pages": "{count} 篇",
   "{count} page": "{count} 篇",
   "No words on this day.": "这一天没有关键词。",
@@ -57,7 +48,6 @@ module.exports = {
   "{count} overdue": "逾期 {count}",
   "No tasks yet.": "还没有任务。",
   "Closest: {a} ↔ {b}": "最紧密：{a} ↔ {b}",
-  // The open formula (the breakdown tile).
   "Each part scores its weight × √(amount per week ÷ weekly reference), at most its weight: half its weight at a quarter of the reference. A day counts up to its daily cap. The score adds the parts up, from 0 to 100.":
     "每个维度的得分 = 权重 × √(折合每周 ÷ 每周参考值)，最多为权重：达到参考值的四分之一即得一半。每天超过每日上限的部分不计入。总分是各维度得分之和，0–100。",
   "Each part scores its weight × (amount per week ÷ weekly reference), at most its weight; a day counts up to its daily cap. The score adds the parts up, from 0 to 100.":
@@ -72,7 +62,6 @@ module.exports = {
   "Per week": "折合每周",
   "Points": "得分",
 
-  // ---- Orbit Collab: the view switch, the toolbar and the team's model ----
   "View": "视图",
   "Focused day": "所选日期",
   "Edit layout": "编辑布局",
@@ -88,10 +77,8 @@ module.exports = {
   "Change from before": "变化",
   "Rank {rank} of {count}": "排名 {rank}/{count}",
   "Activity shows how much someone took part, not the quality of the work.": "活跃度反映参与的多少，不代表工作的质量",
-  // Units after a figure.
   "words": "字",
   "pages": "篇",
-  // Metrics.
   "Words": "字数",
   "Words removed": "删除的字数",
   "Removed words": "删除",
@@ -112,14 +99,12 @@ module.exports = {
   "Tasks done": "任务完成",
   "Mentioned": "被提及",
   "Edited together": "共同编辑",
-  // The kinds of writing and the score's dimensions.
   "Member-written": "成员写入",
   "Agent-written": "Agent 写入",
   "Bulk-written": "批量写入",
   "Writing": "写作",
   "Rhythm": "节奏",
   "Activity score": "活跃度",
-  // Tiles: titles, captions and the gallery's line on each.
   "Net {count}": "净增 {count}",
   "{count} created": "新建 {count}",
   "{count} docs": "{count} 篇",
@@ -168,7 +153,6 @@ module.exports = {
   "Version, documents, tasks by status, reviews and the newest release": "版本、文档、按状态统计的任务、审阅和最新发布",
   "The open formula with this period's numbers": "公开的计算公式和本期的数字",
   "Every day of the range in one table": "本期每一天的数字，一张表看完",
-  // The rule of who wrote a change (the sources tile's ⓘ), as the contract defines it.
   "Who wrote a change": "如何判定写作来源",
   "Typed: the commit names the page in an Orbit-Editing trailer, so the member typed it in Obsidian's editor.": "手动输入：提交信息的 Orbit-Editing 标记写明了这一页，说明是成员在 Obsidian 编辑器里输入的。",
   "Assisted: the commit has an Assisted-by trailer, so an agent made it.": "Agent 协助：提交信息带有 Assisted-by 标记，说明这次提交由 Agent 完成。",
@@ -181,7 +165,6 @@ module.exports = {
   "Bulk writes, such as imported files and script output, give no keywords. Neither do the agents' own folders, which hold rules and memory.": "批量写入（比如导入的文件、脚本的输出）不产生关键词；Agent 自己的文件夹（规则和记忆）也不产生。",
   "Members' names and words of any subject, such as 可以 or 问题, are left out.": "成员的名字和泛用词（比如“可以”“问题”）不计入。",
   "An agent page says origin: agent in its properties or lies in an agent folder.": "Agent 页面：属性里写着 origin: agent，或者位于 Agent 文件夹中。",
-  // What the engine could not read (stats-data.js coverage.note, one sentence each).
   "Some days could not be read from Git.": "有些日期无法从 Git 读取。",
   "Comments, decisions and tasks could not be read.": "评论、决策和任务无法读取。",
   "Project facts could not be read.": "项目概况无法读取。",

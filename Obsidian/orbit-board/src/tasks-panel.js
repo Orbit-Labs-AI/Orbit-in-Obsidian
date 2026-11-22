@@ -1,16 +1,5 @@
 "use strict";
 
-// Tasks tab (round Feature 12, 0.1.0-dev.6): OrbitBoardView methods applied by plugin.js. Four layouts:
-// - List (default): flat rows in folding groups. Status and priority icons, the title with its marks (subtasks, parent,
-//   prerequisites, related tasks, documents, comments), then fixed columns for labels, project, dates, due and people,
-//   so a property sits at the same x in every row. Status, priority, due date and assignees change in place through
-//   popovers, without opening the task.
-// - Table: the same rows under a sticky header whose columns sort, with the fields and their order from Display.
-// - Board: columns by the grouping with compact cards, dragged between columns.
-// - Whiteboard: whiteboard-panel.js.
-// The list and the table keep their rows across redraws of one frame (layout, grouping, fields, density): rows are keyed
-// by task and drawn again only when what they show changed, so an edit in place, a sync or a new filter touches only
-// the rows it concerns. An edit shows at once and stays until the task's revision changes.
 const { setIcon } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
 const { canEdit } = require("../../orbit-collab-core/permissions");
@@ -30,24 +19,16 @@ const { warmRecord, linkedDecisions } = require("./decisions-panel");
 const { deletedDocument } = require("../../orbit-core/collab/notification-links");
 const { NATURAL } = require("./view-options");
 
-// Clicks on these keep their own behavior and never open the task.
 const INTERACTIVE = "a, button, input, select, textarea, label, summary, .orbit-board-discussion-slot, .internal-link, .external-link, .tag, .orbit-person";
-// A drop on the middle of a row or card (this share of its height, centred) makes the dragged task its subtask; nearer
-// the edges it reorders.
 const INTO = 0.5;
 const MAX_DEPTH = 3;
 const PRIORITY_ORDER = ["urgent", "high", "medium", "low", "none"];
-// Column widths: fixed, so the same property is at the same x in every row. Each is a variable, so a narrow Board can
-// fold a column to nothing (styles/10-board.css) while every row keeps the same tracks.
 const WIDTHS = { status: "24px", priority: "24px", title: "minmax(0, 1fr)", labels: "132px", project: "112px", created: "76px", updated: "76px", due: "76px", assignees: "64px", actions: "28px" };
 const TABLE_WIDTHS = { status: "112px", priority: "96px", title: "minmax(160px, 1fr)", labels: "132px", project: "120px", created: "88px", updated: "88px", due: "92px", assignees: "112px", actions: "28px" };
-// The list puts the dates and people at the right edge.
 const LIST_ORDER = ["labels", "project", "created", "updated", "due", "assignees"];
 const SORT_OF = { title: "title", priority: "priority", due: "due", created: "created", updated: "updated" };
 const COLUMN_LABELS = { status: "Status", title: "Title", priority: "Priority", labels: "Labels", project: "Project", due: "Due date", assignees: "Assigned to", created: "Created", updated: "Updated" };
-// Inline todo lines take their parent from their list indentation in the note; a task patch cannot set it.
 const inlineTask = task => Boolean(task?.source && !task.source.managed && !task.source.documentTask);
-// Tasks kept in a member task document live in their member's folder: the member's own are theirs by design.
 const ownTaskFile = (path, actor) => Boolean(actor) && String(path || "").toLowerCase().includes(`(@${String(actor).toLowerCase()})/`);
 const holder = doc => doc.createElement("span");
 const boardDropEpochs = new WeakMap();
@@ -64,7 +45,6 @@ function getBoardDropState(board) {
   return state;
 }
 
-// Group membership as rendered: a member group lists every task that names the member; other groups compare one field.
 function inGroup(task, field, key) {
   if (field === "none") return true;
   if (field === "status") return task.values.archived ? key === "archived" : (task.values.status || "") === key;
@@ -72,9 +52,6 @@ function inGroup(task, field, key) {
   if (field === "priority") return (task.values.priority || "none") === key;
   return (task.values[field] || "") === key;
 }
-// The patch that moves a card into the group `to`. Between member groups only the two groups' members change: the task
-// leaves the group it came from (`from`; null when unknown) and joins `to`, and everyone else stays assigned. A journal
-// task holds one assignee. Into Archived a task is archived; out of it, it takes that column's status.
 function groupPatch(task, field, from, to) {
   if (field === "none") return {};
   if (field === "status") return to === "archived" ? { archived: true } : { status: to, ...(task.values.archived ? { archived: false } : {}) };
@@ -82,12 +59,10 @@ function groupPatch(task, field, from, to) {
   if (!task.source) return { assignee: to };
   return { assignees: [...new Set([...assigneesOf(task).filter(login => from === null || login !== from), ...(to ? [to] : [])])] };
 }
-// The parent a row is drawn under in its group ("" at the top level): only a parent in the same group nests it.
 function drawnParent(record, ids) {
   const parentId = record.values.parentId;
   return parentId && parentId !== record.id && ids.has(parentId) ? parentId : "";
 }
-// "Due" text for a row: today, tomorrow and yesterday in words, else a short date.
 function dueText(value) {
   const today = new Date(), day = offset => { const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() + offset); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`; };
   if (value === day(0)) return t("Today");
@@ -97,8 +72,6 @@ function dueText(value) {
 }
 
 const tasksPanel = {
-  // The groups of the current grouping: [key, name, icon] (icon a Lucide name or an element). Status groups follow
-  // Show done and Show canceled (an explicit status filter shows its statuses too); Archived appears when filtered for.
   groupEntries(snapshot, includeOther = false, tasks = null) {
     const field = this.state.groupBy, doc = this.contentEl?.ownerDocument;
     const statuses = this.filtersOf("tasks").status || [];
@@ -119,7 +92,6 @@ const tasksPanel = {
     return entries;
   },
 
-  // Group names are catalog words except member labels and projects, which are user content.
   groupName(key, label) {
     const field = this.state.groupBy;
     return field === "assignee" && key && key !== OTHER_ASSIGNEES || field === "project" && key ? friendly(label) : t(label);
@@ -128,19 +100,15 @@ const tasksPanel = {
   renderTasks(tasks, snapshot) {
     const layout = this.layout;
     if (layout === "whiteboard") { this.renderWhiteboard(tasks, snapshot); return; }
-    // Done and canceled tasks fold their subtrees out of the status groups only as the grouping says.
     const groups = this.taskGroups(tasks, snapshot, layout === "table");
     if (layout === "board") this.renderLanes(groups, snapshot);
     else this.renderTaskRows(groups, snapshot, layout);
   },
 
-  // The groups and their rows: [{ key, name, icon, other, items: [{ record, depth, children, folded, sig }] }]. Children
-  // follow a parent in the same group; a folded parent hides its subtree.
   taskGroups(tasks, snapshot, flat = false) {
     const field = flat ? "none" : this.state.groupBy, members = new Set(memberEntries(snapshot).map(([id]) => id));
     const idx = taskIndexOf(snapshot.tasks);
     const all = idx ? idx.byId : new Map(snapshot.tasks.map(record => [record.id, record])), now = Date.now();
-    // Edits not settled yet stay across sibling revision bumps while queued/in-flight tokens remain (`S4-02`).
     for (const [id, edit] of this.optimistic) {
       const live = all.get(id);
       if (!live) { this.optimistic.delete(id); continue; }
@@ -214,7 +182,6 @@ const tasksPanel = {
     });
   },
 
-  // ---- List and table ----
   columns(layout) {
     const fields = this.opt("fields", "tasks");
     if (layout === "table") return ["status", "title", ...fields, "actions"];
@@ -242,7 +209,6 @@ const tasksPanel = {
     const taskIndex = taskIndexOf(snapshot.tasks);
     const ctx = { list, columns, layout, snapshot, writable: snapshot.canWrite, taskIndex };
     const shown = groups.filter(group => group.items.length);
-    // Groups in order; each keeps its section and its rows.
     const wanted = new Set(shown.map(group => group.key));
     for (const [key, entry] of list.groups) if (!wanted.has(key)) { entry.end.disconnect(); entry.el.remove(); list.groups.delete(key); }
     let anchor = list.head ? list.head.nextSibling : list.root.firstChild;
@@ -260,13 +226,11 @@ const tasksPanel = {
       anchor = entry.el.nextSibling;
       if (!entry.folded) this.fillGroup(entry, ctx);
     }
-    // Empty groups of the status grouping: one quiet line whose names take drops.
     this.emptyGroups(list, groups, ctx);
     if (!shown.length && !list.empty) list.empty = kit.empty(list.root, { icon: "list-checks", text: t("No tasks match these filters. Clear the search or choose All.") });
     else if (shown.length && list.empty) { list.empty.remove(); list.empty = null; }
   },
 
-  // The table's sticky header: each sortable column sorts by it, a second click reverses the order.
   tableHead(list, columns) {
     let head = list.head;
     if (!head) { head = list.head = kit.el(list.root, "div", "orbit-ui-thead"); list.root.prepend(head); head.setAttribute("role", "row"); }
@@ -289,8 +253,6 @@ const tasksPanel = {
     }
   },
 
-  // A group's section: a folding header (status icon or avatar, name, count, + to add a task to it) over its rows. The
-  // table and No grouping have one group without a header.
   taskGroup(list, group, ctx) {
     const doc = this.contentEl.ownerDocument, field = this.state.groupBy, plainGroup = ctx.layout === "table" || field === "none";
     const foldKey = `${field}:${group.key}`, entry = { key: group.key, rows: new Map(), drawn: Math.max(PAGE, this.pages.get(`tasks:${foldKey}`) || 0), folded: false };
@@ -318,8 +280,6 @@ const tasksPanel = {
     return entry;
   },
 
-  // The rows of one group, a page at a time, reusing every row whose task is still listed; a row is drawn again only
-  // when its signature (what it shows) changed.
   fillGroup(entry, ctx) {
     const items = entry.group.items, targets = this.focusTargets || [];
     const wanted = targets.length ? items.findIndex(item => targets.some(target => target.includes(item.record.id))) : -1;
@@ -342,7 +302,6 @@ const tasksPanel = {
     entry.end.update(items.length - count);
   },
 
-  // Everything a row shows, so an unchanged row is left alone.
   rowSignature(item, ctx) {
     const record = item.record, value = record.values, lock = this.taskLock(record, ctx.snapshot), idx = ctx.taskIndex;
     return JSON.stringify([record.heads, value.title, value.status, value.archived, value.priority, value.labels, value.project, value.due, isOverdue(value),
@@ -351,7 +310,6 @@ const tasksPanel = {
       ctx.columns.includes("created") ? value.createdAt : "", ctx.columns.includes("updated") ? this.updatedAt(record) : 0]);
   },
 
-  // The open prerequisites of a task (a done or canceled one no longer blocks).
   blockers(record, snapshot, idx) {
     const ids = record.values.blockedBy;
     if (!Array.isArray(ids) || !ids.length) return [];
@@ -367,8 +325,6 @@ const tasksPanel = {
     return snapshot.tasks.filter(task => ids.includes(task.id) && !["done", "canceled"].includes(task.values.status));
   },
 
-  // A row's frame: its cells and edit controls are made once, so a popover anchored to one stays open while the row
-  // takes new values. Handlers read the row's current item.
   makeTaskRow(body, item, ctx) {
     const row = kit.el(body, "div", "orbit-ui-row is-action orbit-board-row orbit-board-task-row");
     row.setAttribute("role", ctx.layout === "table" ? "row" : "listitem"); row.tabIndex = 0;
@@ -406,22 +362,17 @@ const tasksPanel = {
 
   fillTaskRow(row, item, ctx) {
     const record = item.record, value = record.values, snapshot = ctx.snapshot, lock = this.taskLock(record, snapshot), table = ctx.layout === "table";
-    // Focus keys name the task, not its group, so focus follows a task that a status change moved to another group.
     const key = record.id, status = value.archived ? "archived" : value.status || "todo", priority = value.priority || "none";
     row.dataset.sig = item.sig; row.dataset.taskId = record.id; row.dataset.status = status; row.dataset.priority = priority; row.dataset.focusKey = `${key}-row`;
     row.classList.toggle("is-closed", ["done", "canceled"].includes(value.status) || Boolean(value.archived));
     row.style.setProperty("--orbit-board-depth", String(item.depth));
-    // An inline to-do keeps its note's order, parent and statuses, so no drop could change it: it is not draggable (its
-    // status and people change in place). It can still hold subtasks dropped onto it.
     row.draggable = ctx.writable && !lock && !inlineTask(record);
-    // An inline todo line keeps its priority and has no due date: those belong to its note.
     const inline = inlineTask(record) ? { text: t("Inline tasks keep their original Markdown: title, completion and people change here; open the source for the rest.") } : null;
     for (const [id, cell] of row.cells) {
       const control = cell.control;
       if (id === "actions") { control.dataset.focusKey = `${key}-more`; continue; }
       const target = control || cell;
       if (control) control.dataset.focusKey = `${key}-${id}`;
-      // A refused edit stays visible: the control is disabled and its tooltip says why, naming the note's owners.
       const refused = ["priority", "due"].includes(id) ? lock || inline : lock;
       target.replaceChildren();
       if (id === "status") {
@@ -458,8 +409,6 @@ const tasksPanel = {
     }
   },
 
-  // The accessible name and tooltip of an edit control (or of a plain cell when the Board is read-only). A refused
-  // control stays focusable (aria-disabled), so its tooltip still says why.
   cellLabel(node, text, refused) {
     const button = node.tagName === "BUTTON";
     node.setAttribute("aria-label", refused && button ? `${text} · ${refused.text}` : text);
@@ -467,7 +416,6 @@ const tasksPanel = {
     if (refused) node.setAttribute("aria-disabled", "true"); else node.removeAttribute("aria-disabled");
   },
 
-  // Title, then its marks: subtasks (folds them), parent, prerequisites, related tasks, documents and the comment toggle.
   titleCell(cell, item, ctx) {
     const record = item.record, snapshot = ctx.snapshot;
     if (item.children) {
@@ -506,7 +454,6 @@ const tasksPanel = {
     if (toggle) marks.appendChild(toggle);
   },
 
-  // Opens the editor of one property of the row's task.
   editCell(id, control, row) {
     const item = row.orbitItem, task = item?.record;
     if (!task || control.getAttribute("aria-disabled") === "true") return;
@@ -545,8 +492,6 @@ const tasksPanel = {
     }, { width: 200 });
   },
 
-  // Members as a searchable list of choices. A task kept in a note takes several (each click adds or removes one and
-  // the popover stays); a journal task takes one.
   pickAssignees(anchor, task) {
     const snapshot = this.plugin.snapshot(), doc = anchor.ownerDocument, several = Boolean(task.source), chosen = new Set(assigneesOf(task));
     const ids = [...new Set([...memberEntries(snapshot).map(([id]) => id), ...chosen])];
@@ -627,8 +572,6 @@ const tasksPanel = {
     return run;
   },
 
-  // An edit in place: the row shows the new values at once; the write checks the task as displayed (a field that
-  // changed since is not overwritten), the member's permission and the folder rules, and a refusal puts the row back.
   editTask(task, values, control, label) {
     const token = this.pushOptimistic(task, values);
     this.refreshSafely(true);
@@ -648,7 +591,6 @@ const tasksPanel = {
       return api.get("task", current.id)?.heads;
     }, task.id, token);
   },
-  // Assignees as a set operation on the task as it is now: one member joins or leaves; the others stay.
   editAssignees(task, people, control, { login, add } = {}) {
     const token = this.pushOptimistic(task, task.source ? {} : { assignee: people[0] || "" }, people);
     this.refreshSafely(true);
@@ -660,7 +602,6 @@ const tasksPanel = {
       return api.get("task", current.id)?.heads;
     }, task.id, token);
   },
-  // Edits run one after another, so quick clicks land in order; each reads the task again first.
   queueEdit(label, action, id, token = "") {
     return this.serializeEdit(async () => {
       let postHeads = null;
@@ -681,8 +622,6 @@ const tasksPanel = {
     return { api, current };
   },
 
-  // Why the member may not change this task here, or null: a read-only Board, conflicts, the task's permission, or a
-  // note the folder rules refuse (`api.access`).
   taskLock(task, snapshot) {
     if (!snapshot.canWrite) return { text: t(snapshot.reason || "Read-only") };
     if (conflicted(task)) return { text: t("Normal edits are blocked until all conflicts are explicitly resolved.") };
@@ -700,7 +639,6 @@ const tasksPanel = {
     return { text: refusal.text, owners: refusal.owners || [] };
   },
 
-  // Rows: Enter opens like a click, ↑ and ↓ move between rows, Alt+↑ and Alt+↓ reorder in Manual order.
   rowKey(event, row) {
     if (event.target !== row) return;
     const item = row.orbitItem, task = item?.record;
@@ -728,7 +666,6 @@ const tasksPanel = {
     void this.runTask("Move task", () => this.move(task.id, item.groupKey, step < 0 ? siblings[index - 1]?.id || null : siblings[index + 2]?.id || null, task.heads, true));
   },
 
-  // The defaults a group's + gives a new task.
   groupDefaults(key) {
     const field = this.state.groupBy;
     if (field === "none") return {};
@@ -736,7 +673,6 @@ const tasksPanel = {
     return { [field]: key };
   },
 
-  // Empty groups of the list: one muted line naming them; each name is also a drop target for its group.
   emptyGroups(list, groups, ctx) {
     list.emptyLine?.remove(); list.emptyLine = null;
     if (ctx.layout === "table" || this.state.groupBy !== "status") return;
@@ -752,9 +688,6 @@ const tasksPanel = {
     });
   },
 
-  // ---- Board (kanban) ----
-  // One column per group, each scrolling on its own; compact cards a page at a time; drag between columns.
-  // Reconciles lanes and cards incrementally by signature (`PERF-10`) so scroll offsets, focus and threads stay put.
   renderLanes(groups, snapshot) {
     this.board.classList.remove("is-scroll", "is-whiteboard"); this.board.classList.add("is-lanes");
     const field = this.state.groupBy, doc = this.contentEl.ownerDocument, lang = language();
@@ -925,7 +858,6 @@ const tasksPanel = {
     if (progress.total) { const node = kit.el(card.meta, "span", "orbit-board-mark"); setIcon(kit.el(node, "span", "orbit-board-mark-icon"), "list-tree"); kit.el(node, "span", "", `${progress.done}/${progress.total}`); node.title = t("{done} of {total} subtasks done", progress); }
     if (fields.includes("labels")) for (const label of (value.labels || []).slice(0, 1)) kit.el(card.meta, "span", "orbit-ui-chip", friendly(label));
     if (fields.includes("project") && field !== "project" && value.project) kit.el(card.meta, "span", "orbit-board-card-project", friendly(value.project)).title = friendly(value.project);
-    // The discussion mark and the people end the line together, also when a narrow card wraps them to a second line.
     const end = kit.el(card.meta, "span", "orbit-board-card-end");
     const comment = kit.el(end, "span", "orbit-board-marks");
     this.discussion(card, task, "task", `board:${item.groupKey}`, comment);
@@ -933,17 +865,13 @@ const tasksPanel = {
     return card;
   },
 
-  // A compact card: kept for direct callers.
   renderCard(parent, item, snapshot) {
     const card = this.makeCard(parent, item);
     return this.fillCard(card, item, snapshot, this.cardSignature(item, snapshot));
   },
 
-  // ---- Menus and actions ----
-  // The task's menu (⋯ and right-click). Entries stay listed when disabled, so permissions are visible.
   taskMenu(task, snapshot) {
     const value = task.values, lock = this.taskLock(task, snapshot), writable = !lock;
-    // Every decision linked to the task (its own, and those that link it): one entry, or one per decision by name.
     const linked = linkedDecisions(snapshot, task);
     const decisions = linked.length === 1 ? [{ title: "View linked decision", icon: "vote", action: () => this.openLinkedDecision(linked[0].id) }]
       : linked.map(entry => ({ title: "View linked decision", label: t("Decision: {title}", { title: fieldValue("decisionId", entry.id, snapshot) }), icon: "vote", action: () => this.openLinkedDecision(entry.id) }));
@@ -953,21 +881,17 @@ const tasksPanel = {
       "separator",
       { title: "Edit task", icon: "pencil", disabled: !writable, action: () => this.openEditor(task) },
       { title: "Add subtask", icon: "list-plus", disabled: !snapshot.canWrite || !canEdit(task, snapshot.actor), action: () => this.openEditor(null, { parentId: task.id, assignee: assigneesOf(task)[0] || "", assignees: assigneesOf(task) }) },
-      // The keyboard way to what dropping a row on another row (or on a group's free space) does.
       !MENTION_KINDS.includes(task.nativeKind) && { title: "Make subtask of…", icon: "list-tree", disabled: !writable || inlineTask(task), action: () => this.chooseParent(task) },
       value.parentId && { title: "Make top-level task", icon: "corner-left-up", disabled: !writable || inlineTask(task), action: () => this.unnestTask(task.id, task.heads) },
       ...decisions,
       !value.decisionId && { title: "Propose decision", icon: "vote", disabled: !writable, action: () => this.plugin.propose(task.id) },
       { title: "Copy link", icon: "link", action: () => this.copyTaskLink(task) },
-      // Inline todos live in their source line, which has no archive flag.
       (!task.source || task.source.managed) && "separator",
       (!task.source || task.source.managed) && { title: value.archived ? "Unarchive" : "Archive", icon: value.archived ? "archive-restore" : "archive",
         disabled: !writable, action: () => this.archiveTask(task, !value.archived) },
     ].filter(Boolean);
   },
 
-  // A packed (settled) linked decision loads before its dialog opens, so the dialog shows it at once; a pack that
-  // cannot be read is reported in the status line under "View linked decision".
   async openLinkedDecision(id) {
     await warmRecord(this.plugin, "decision", id);
     return this.plugin.openDecision(id);
@@ -1001,21 +925,16 @@ const tasksPanel = {
     });
   },
 
-  // A row opens its source document at the task line. Member task files and task notes are Orbit's data format, not
-  // reading material, so those rows open details instead ("Open source" stays in details and the ⋯ menu); a journal
-  // task without a source or note opens its details too.
   openCard(task) {
     return taskLocation(task) && !task.source?.managed ? openTaskLocation(this.plugin, task) : this.plugin.openTask(task.id);
   },
 
-  // Reordering needs Manual order; switching is kept on this device and announced inline.
   useManualOrder(message, render = false) {
     this.setOpt("sort", "rank", "tasks");
     this.showStatus?.(t(message), "info");
     if (render) this.renderData();
   },
 
-  // ---- Drag and drop ----
   dragSource(node, itemOf) {
     node.addEventListener("dragstart", event => {
       const item = itemOf(), task = item?.record;
@@ -1035,7 +954,6 @@ const tasksPanel = {
     });
   },
 
-  // The row or card that a drop would make the dragged task's parent: an accent outline and a short hint.
   markDropInto(card) {
     if (this.dropInto === card) return;
     this.clearDropInto();
@@ -1047,8 +965,6 @@ const tasksPanel = {
     this.dropInto = null;
   },
 
-  // Groups and columns accept dragged rows and cards; a line shows where one lands. On the middle of a row or card the
-  // drop makes the task its subtask; below the last one (the group's free space) a subtask becomes a top-level task.
   acceptDrops(container, body, key, other) {
     if (other) return;
     let cache = null;
@@ -1095,7 +1011,6 @@ const tasksPanel = {
       const line = this.dropLine ||= Object.assign(doc.createElement("div"), { className: "orbit-board-drop-line" });
       if (line.parentNode !== body) body.appendChild(line);
       const below = rects[index], above = rects[index - 1];
-      // Kept inside the scroll box: above the first row the line would otherwise be clipped.
       line.style.top = `${Math.max(2, below ? below.offsetTop - gap / 2 - 1 : above ? above.offsetTop + above.offsetHeight + gap / 2 - 1 : 6)}px`;
     });
     container.addEventListener("dragleave", event => {
@@ -1122,14 +1037,10 @@ const tasksPanel = {
     });
   },
 
-  // The field that drops and moves may change: the grouping in the list and the board; none in the table, which is one
-  // flat list (a drop there reorders, nests or lifts a subtask, and never changes status, people, priority or project).
   dropField() {
     return this.layout === "table" ? "none" : this.state.groupBy;
   },
 
-  // Within its own group a drop reorders (switching to Manual order first); into another group it changes the field.
-  // `free`: the drop landed in the group's free space, where a subtask becomes a top-level task again.
   dropTask(id, groupKey, beforeId, expectedHeads, free = false, from = null, field = this.dropField()) {
     const task = this.plugin.snapshot().tasks.find(record => record.id === id);
     const unparent = free && Boolean(task?.values.parentId) && !inlineTask(task);
@@ -1142,13 +1053,6 @@ const tasksPanel = {
     return this.move(id, groupKey, beforeId, expectedHeads, false, unparent ? { parentId: "" } : {}, from, field);
   },
 
-  // A drop on another task: the dragged task becomes its subtask, last among its subtasks (where ranks apply), and
-  // follows its parent into the group it was dropped in (the maintainer's choice, 2026-10-29): the field the view groups
-  // by takes the group's value, as a move between groups does (in the table, which has no groups, no field follows).
-  // `laneKey` is the group of the drop; from the menu it is the parent's own value. An empty assignee group and the
-  // Other assignments group never change the assignees. Never
-  // onto itself or one of its own subtasks, never onto a mention, and never for an inline todo line (its parent is its
-  // list indentation).
   nestTask(id, parentId, expectedHeads, laneKey = null, from = null, field = this.dropField()) {
     return this.serializeEdit(async () => {
       const api = await this.plugin.readyProvider(true), snapshot = this.plugin.snapshot();
@@ -1174,7 +1078,6 @@ const tasksPanel = {
     });
   },
 
-  // Errors of explicit row actions go to the view's inline status line, never to a corner toast.
   runTask(label, action, control) {
     return this.plugin.run(label, action, control, this);
   },
@@ -1204,9 +1107,6 @@ const tasksPanel = {
     });
   },
 
-  // `extra`: fields the drop also changes (parentId "" when a subtask lands in a group's free space). `from`: the member
-  // group the task was dragged from. The new rank sits between the task's drawn siblings around the drop position (the
-  // tasks drawn under the same parent), so a drop between nested rows never ranks it among unrelated tasks.
   move(id, groupKey, beforeId, expectedHeads, rankOnly = false, extra = {}, from = null, field = this.dropField()) {
     return this.serializeEdit(async () => {
       if (groupKey === OTHER_ASSIGNEES) throw new Error("Other assignments is a display group, not a member. Choose a member or Unassigned.");

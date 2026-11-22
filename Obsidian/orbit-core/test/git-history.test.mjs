@@ -69,7 +69,6 @@ describe("git-history hardening & performance", () => {
         interval: 100,
         onChange: () => seen.push(Date.now()),
       });
-      // Let initial async poll establish baseline signature before mutating HEAD.
       await new Promise(resolve => setTimeout(resolve, 60));
       await writeFile(path.join(tmp, ".git", "HEAD"), "0123456789abcdef0123456789abcdef01234567\n");
       await new Promise(resolve => setTimeout(resolve, 260));
@@ -124,16 +123,13 @@ describe("git-history hardening & performance", () => {
       git("commit", "-m", "two");
       const secondSha = git("rev-parse", "HEAD");
 
-      // Must reflect the new commit immediately (<2000ms) across shared-cache instances and evict the old ring entry.
       assert.equal(await h1.head(), secondSha);
       assert.equal(await h2.head(), secondSha);
       assert.equal((await h2.markdownLog({ count: 5 })).commits.length, 2);
 
-      // Loose ref deleted by pack-refs must fall back cleanly to git rev-parse.
       git("pack-refs", "--all", "--prune");
       assert.equal(await h1.head(), secondSha);
 
-      // Detached HEAD SHA directly in .git/HEAD also resolves accurately.
       git("checkout", "--detach", firstSha);
       assert.equal(await h1.head(), firstSha);
     } finally {

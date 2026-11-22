@@ -1,13 +1,3 @@
-// Orbit Projects (Feature 11, extended in Feature 12): the maintainer binds 产品与研发/示例项目 to the synthetic repository
-// acme/widgets of the local GitHub stand-in (mock-github.mjs, 127.0.0.1 only); the binding file reaches the member
-// through the sync and only the maintainer may change it; the member connects with a pasted test token (a token whose
-// account is someone else's is refused), sees the pull request that asks for their review, reads its body as sanitized
-// HTML (no script, no image, no vault embed), approves it, refreshes with If-None-Match, answers the card addresses of a
-// repository, a commit and a pull request's sub-page (one request each, then from the device cache), and publishes a
-// page as a pull request. Nothing read from GitHub reaches the vault. The proposed path of a page follows its language
-// (docs/human/zh-CN/ or docs/human/en-US/), publishing drops a card's width with its title, and while the folder owners'
-// rules are enforced a page the member may not edit is refused before anything reaches the stand-in. The scenario calls
-// the functions that the dialogs call with the confirmed values (connect, postToGitHub, publishTarget, publishPage).
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { syncNow, readDisk, sleep, git, diskPath, writeNote } from '../lib.mjs';
@@ -17,22 +7,16 @@ const TOKEN = 'e2e-test-token-bob-0123456789abcdef';
 const FOLDER = '产品与研发/示例项目', PAGE = `${FOLDER}/项目说明.md`, BINDINGS = 'Tools/obsidian/projects.json';
 const TITLES = ['Document the sync protocol', 'Crash when the vault is empty', 'Add the protocol page', 'Fix the empty vault crash', 'A synthetic repository for tests',
   'Fix the widget loader when the cache is cold'];
-// The card addresses that Orbit Cards asks Orbit Projects about, and the request each one costs.
 const CARDS = { repo: 'https://github.com/acme/widgets', commit: `https://github.com/acme/widgets/commit/${SAMPLE_COMMIT}`, files: 'https://github.com/acme/widgets/pull/3/files' };
 const CARD_PATHS = ['/repos/acme/widgets', `/repos/acme/widgets/commits/${SAMPLE_COMMIT}`, '/repos/acme/widgets/issues/3'];
-// A page in English beside the Chinese one, with card links (one with a width), an escaped pipe and an ordinary link
-// whose text ends in a number. The other hosts are .invalid, so even a rendered card could not reach them.
 const EN_PAGE = `${FOLDER}/Overview.md`;
 const EN_TEXT = '## Overview\n\nThis page describes the example project in English for the end-to-end harness.\n\n'
   + '[acme/widgets#3|480](https://github.com/acme/widgets/pull/3 "card")\n\n[acme/widgets](https://github.com/acme/widgets "card")\n\n'
   + '[Release notes v1\\|480](https://example.invalid/notes "card")\n\n[Sizes|480](https://example.invalid/sizes)\n';
-// Two flat objects with the same entries, in any order.
 const same = (a, b) => Boolean(a && b) && JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
-// GitHub's rendering of a body that tries a script, a remote image and an Obsidian embed.
 const HOSTILE = '<p>Closes <a href="https://github.com/acme/widgets/issues/1">#1</a>.</p><script>window.__orbitProjectsPwned = 1</script>'
   + '<p><img src="https://example.invalid/tracker.png" alt="diagram" onerror="window.__orbitProjectsPwned = 2"></p><p>![[x]]</p>';
 
-// Every file of a device's vault outside .git and .obsidian: Map(relative path → text, or null for large files).
 async function vaultFiles(device) {
   const out = new Map();
   const walk = async rel => {
@@ -47,7 +31,6 @@ async function vaultFiles(device) {
   return out;
 }
 const projects = host => host.eval(() => window.app.plugins.plugins['orbit-projects']?.api?.projects?.() || null);
-// The review chip of a pull request row in the open projects view: its tone, or '' without one, or null without the row.
 const reviewTone = (host, number) => host.eval(number => {
   const row = document.querySelector(`.workspace-leaf-content[data-type="orbit-projects"] .orbit-projects-row[data-number="${number}"]`);
   return row ? row.querySelector('.orbit-projects-review .orbit-ui-chip')?.dataset.tone || '' : null;
@@ -65,7 +48,6 @@ export default {
       ctx.require(loaded.every(Boolean), 'Orbit Projects is not loaded on both devices');
       const before = { maint: new Set((await vaultFiles(maintDevice)).keys()), bob: new Set((await vaultFiles(bobDevice)).keys()) };
 
-      // 1. The maintainer points the team at the stand-in and binds the folder.
       await maint.eval(async base => { await window.app.plugins.plugins['orbit-projects'].updateSettings({ apiBase: base }); return true; }, mock.url);
       const set = await maint.eval(async folder => {
         try { return await window.app.plugins.plugins['orbit-projects'].api.request({ operation: 'projects.set', projects: { demo: { name: '示例项目', folder, repo: 'acme/widgets' } } }); }
@@ -75,7 +57,6 @@ export default {
       const file = await readDisk(maintDevice, BINDINGS);
       ctx.check('the binding file is written under Tools/obsidian/', Boolean(file?.includes('"acme/widgets"')) && file.endsWith('\n'), file ? `${file.length} bytes` : 'missing');
 
-      // 2. One sync brings it to the member; apiBase stays strictly device-local (V3-21).
       await syncNow(maint); await syncNow(bob);
       let bound = null;
       for (let i = 0; i < 10 && !bound?.some?.(item => item.id === 'demo'); i++) { await sleep(1000); bound = await projects(bob); }
@@ -88,7 +69,6 @@ export default {
         catch (error) { return String(error?.message || error); }
       });
       ctx.check('bob (a member) cannot change the bindings', refused !== 'accepted', refused);
-      // Before connecting, Orbit Cards gets no answer for any GitHub address (it shows the short text and the hint to connect).
       const unconnected = await bob.eval(async urls => {
         const api = window.app.plugins.plugins['orbit-projects'].api, out = { connected: api.connected() };
         for (const [name, url] of Object.entries(urls)) out[name] = { lookup: api.lookup(url), fetched: await api.fetchCard(url) };
@@ -98,7 +78,6 @@ export default {
         && Object.keys(CARDS).every(name => unconnected[name]?.lookup === null && unconnected[name]?.fetched === null), unconnected);
       ctx.check('nothing was requested from GitHub before connecting', mock.requests.length === 0, mock.requests.length);
 
-      // 3. A token whose account is not the member's is refused, then the member's own token connects.
       mock.state.viewer = 'mallory';
       const wrong = await bob.eval(async token => {
         try { await window.app.plugins.plugins['orbit-projects'].connect({ source: 'token', token }); return { ok: true }; }
@@ -113,7 +92,6 @@ export default {
       }, TOKEN);
       ctx.check('bob1 connects with the pasted test token as @bob', connected?.login === 'bob' && connected.connected === true, connected);
 
-      // 4. The view lists the open pull request with "review requested".
       await bob.eval(async () => { await window.app.plugins.plugins['orbit-projects'].api.open({ project: 'demo' }); return true; });
       let tone = null;
       for (let i = 0; i < 20 && tone !== 'orange'; i++) { await sleep(500); tone = await reviewTone(bob, 3); }
@@ -124,7 +102,6 @@ export default {
       const second = mock.requests.slice(refreshFrom).filter(request => request.method === 'GET' && request.path === '/repos/acme/widgets/pulls');
       ctx.check('the second refresh sends If-None-Match', second.length > 0 && second.every(request => request.ifNoneMatch), second.map(request => request.ifNoneMatch));
 
-      // 5. The detail shows the body from sanitized HTML.
       await bob.eval(async () => { await window.app.plugins.plugins['orbit-projects'].api.open({ project: 'demo', number: 3 }); return true; });
       const body = await bob.waitFor(() => {
         const html = document.querySelector('.workspace-leaf-content[data-type="orbit-projects"] .orbit-projects-detail-header .orbit-projects-html');
@@ -140,7 +117,6 @@ export default {
       ctx.check('no attribute from GitHub survives (only the plugin\'s own link attributes)', (body.attributes || []).every(name => ['href', 'class', 'rel', 'target', 'type', 'disabled', 'open'].includes(name)), body.attributes);
       await ctx.shot(bob, 'detail');
 
-      // 6. Approve (the composer's confirmed call) posts one review with the token; the row's chip changes.
       const reviewsBefore = mock.requests.filter(request => request.method === 'POST' && request.path.endsWith('/pulls/3/reviews')).length;
       const approved = await bob.eval(async () => {
         const plugin = window.app.plugins.plugins['orbit-projects'];
@@ -148,8 +124,6 @@ export default {
       });
       const reviews = mock.requests.filter(request => request.method === 'POST' && request.path.endsWith('/pulls/3/reviews'));
       ctx.check('Approve posts one review to the stand-in with the token', approved.ok && reviews.length - reviewsBefore === 1 && reviews.at(-1).tokenOk === true && reviews.at(-1).body?.event === 'APPROVE', { approved, posted: reviews.length - reviewsBefore });
-      // GitHub (and the stand-in) no longer lists bob as a requested reviewer; the pull request stays related to bob
-      // because bob reviewed it, and the row shows the new state before any list refresh.
       ctx.check('the stand-in no longer asks bob for a review', !mock.state.items.find(item => item.number === 3).requested_reviewers.some(user => user.login === 'bob'));
       const local = await bob.eval(() => {
         const plugin = window.app.plugins.plugins['orbit-projects'], item = plugin.listOf(plugin.project('demo'), 'pulls', 'open')?.items.find(entry => entry.number === 3);
@@ -157,7 +131,6 @@ export default {
       });
       ctx.check('right after Approve this device knows bob reviewed #3 and no longer shows the request', local.reviewed === true && local.asked === false, local);
       const listedFrom = mock.requests.length;
-      // Back to the list without the explicit refresh: the row must already read approved.
       await bob.eval(() => { const view = window.app.workspace.getLeavesOfType('orbit-projects')[0]?.view; view?.closeDetail(); return true; });
       tone = null;
       for (let i = 0; i < 20 && tone !== 'green'; i++) { await sleep(500); tone = await reviewTone(bob, 3); }
@@ -169,8 +142,6 @@ export default {
       for (let i = 0; i < 20 && tone !== 'green'; i++) { await sleep(500); tone = await reviewTone(bob, 3); }
       ctx.check('after a refresh from GitHub the row stays under "Related to me" and reads approved', tone === 'green', tone);
 
-      // 7. Card addresses (Orbit Cards asks api.lookup, then api.fetchCard): a repository, a commit and a pull request's
-      // sub-page each cost one request with the token, and a second call answers from the device cache.
       const cardsFrom = mock.requests.length;
       const first = await bob.eval(async urls => {
         const api = window.app.plugins.plugins['orbit-projects'].api, out = {};
@@ -205,7 +176,6 @@ export default {
       }, SAMPLE_COMMIT);
       ctx.check('the device cache keeps the commit\'s message, not its changed files', kept?.files === false && kept.message === true, kept);
 
-      // 8. Publishing a page: branch, file and pull request on the stand-in; the suite's front matter stripped; orbit_published written.
       const refsBefore = new Set(Object.keys(mock.state.refs));
       const published = await bob.eval(async page => {
         try { return await window.app.plugins.plugins['orbit-projects'].publishPage(page, { target: 'docs/项目说明.md' }); }
@@ -220,13 +190,11 @@ export default {
       for (let i = 0; i < 10 && !property; i++) { await sleep(500); property = await bob.eval(page => { const file = window.app.vault.getAbstractFileByPath(page); return window.app.metadataCache.getFileCache(file)?.frontmatter?.orbit_published || null; }, PAGE); }
       ctx.check('the page carries orbit_published', new RegExp(`^acme/widgets:docs/项目说明\\.md@[0-9a-f]{12}#${published?.pr}$`).test(property || ''), property);
 
-      // 9. Nothing from GitHub was written into the vault; the token is in no file.
       await syncNow(bob); await syncNow(maint); await syncNow(bob);
       for (const [name, device] of [['bob1', bobDevice], ['maint', maintDevice]]) {
         const after = await vaultFiles(device), known = before[name === 'bob1' ? 'bob' : 'maint'];
         const added = [...after.keys()].filter(rel => !known.has(rel) && !rel.startsWith('Collaboration/') && !rel.startsWith('Tools/obsidian/'));
         ctx.check(`${name}: no new vault file outside Tools/obsidian/ and the store`, added.length === 0, added);
-        // apiBase stays device-local outside synced vault files (V3-21); GitHub's own text and the token appear nowhere.
         const leaks = [...after].filter(([, text]) => text && (TITLES.some(title => text.includes(title)) || text.includes(TOKEN))).map(([rel]) => rel);
         ctx.check(`${name}: no vault file holds GitHub titles or the token`, leaks.length === 0, leaks);
       }
@@ -238,9 +206,6 @@ export default {
       try { await git(bobDevice, ['check-ignore', '-q', '.obsidian/plugins/orbit-projects/cache.json']); ignored = true; } catch { ignored = false; }
       ctx.check('the GitHub cache is ignored by Git', ignored);
 
-      // 10. The binding names no folder for published pages, so the proposed path follows the page's language; publishing
-      // the English page there drops a card's width with its title and keeps an escaped pipe and an ordinary link's text.
-      // The projects view closes first, so that from here on every request comes from publishing.
       await bob.eval(() => { window.app.workspace.detachLeavesOfType('orbit-projects'); return true; });
       await writeNote(bob, EN_PAGE, EN_TEXT);
       const targets = await bob.eval(async pages => {
@@ -261,11 +226,8 @@ export default {
         && englishText.includes('[acme/widgets](https://github.com/acme/widgets)\n') && !englishText.includes('"card"'), englishText);
       ctx.check('an escaped pipe and an ordinary link whose text ends in a number keep their text', englishText.includes('[Release notes v1\\|480](https://example.invalid/notes)\n')
         && englishText.includes('[Sizes|480](https://example.invalid/sizes)\n'), englishText);
-      // bob's new page is committed before the rules of step 11 exist.
       await syncNow(bob);
 
-      // 11. While the owners' rules are enforced, a page bob may not edit is refused before anything reaches GitHub, through
-      // the function behind the dialog and through the command; afterwards the rules go back to none.
       const ruled = await maint.eval(async folder => {
         const access = window.app.plugins.plugins['orbit-identity']?.api?.access;
         if (!access) return { error: 'Identity has no api.access' };
@@ -287,8 +249,6 @@ export default {
           catch (error) { return { ok: false, message: String(error?.message || error) }; }
         }, PAGE);
         ctx.check('publishing the page is refused with a sentence that names the owner', denied.ok === false && /@maint/.test(denied.message), denied);
-        // The command's own check says whether it acts on the active page (Obsidian reports any command as executed). Obsidian
-        // shows a notice in its activeDocument, which is another window's document while another window is active.
         const command = await bob.eval(async page => {
           const leaf = window.app.workspace.getLeaf('tab');
           await leaf.openFile(window.app.vault.getAbstractFileByPath(page), { active: true });
@@ -304,10 +264,9 @@ export default {
         ctx.check('nothing reached the stand-in for the refused page', mock.requests.length === quiet, mock.requests.slice(quiet).map(request => `${request.method} ${request.path}`));
         await ctx.shot(bob, 'refused');
       } finally {
-        // Later scenarios start without rules, as the fixture does.
         await maint.eval(async folder => {
           const access = window.app.plugins.plugins['orbit-identity']?.api?.access;
-          try { await access?.remove(folder); await access?.setEnforce(false); } catch { /* Reported by the next checks of the next scenario. */ }
+          try { await access?.remove(folder); await access?.setEnforce(false); } catch {}
           return true;
         }, `${FOLDER}/`);
         await syncNow(maint); await syncNow(bob);

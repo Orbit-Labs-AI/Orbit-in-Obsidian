@@ -5,7 +5,6 @@ const path = require("node:path");
 const { loadLocal } = require("./load.cjs");
 const core = require("../core");
 const md = require("../markdown");
-// The suite writes canonical YAML front matter (properties.js) from 0.1.0-dev.5; fixtures still write JSON, a YAML subset.
 const parseYaml = text => { try { return JSON.parse(text); } catch { return require("../properties").parse(`---\n${text}\n---\n`).frontmatter; } };
 class TFile { constructor(path, body) { this.path = path; this.extension = path.split(".").at(-1); this.stat = { size: Buffer.byteLength(body) }; } }
 const host = { TFile, parseYaml, stringifyYaml: object => JSON.stringify(object, null, 2), FuzzySuggestModal: class {}, Modal: class {}, EditorSuggest: class {}, MarkdownView: class {}, Notice: class {} };
@@ -43,12 +42,11 @@ async function legacyTask(f, title) {
 test("scan native todos, nested todos, mentions and requests, not code/YAML/email", () => {
   const raw = `---\n{"orbit_author":"alice"}\n---\n# Heading @ignored\n- [ ] Deliver @Bob 📅 2027-01-02\n    - [x] Nested @alice\nPlease review @alice and @bob.\n\n#decision Choose a route @bob\n\n\`\`\`md\n- [ ] Example @ignored\n\`\`\`\nEmail a@b.example and \`@ignored\`\n`;
   const result = md.scanMarkdown("Notes/work.md", raw, parseYaml);
-  // The paragraph inside the listed section is not listed again; its people join the section.
   assert.deepEqual(result.map(r => r.nativeKind), ["mention", "todo", "todo", "request"]);
   assert.equal(result[0].source.structure, "heading"); assert.deepEqual(result[0].assignees, ["ignored", "alice", "bob"]);
   assert.deepEqual(result[1].assignees, ["ignored", "bob"]); assert.equal(result[1].values.due, "2027-01-02");
   assert.equal(result[1].values.title, "Deliver 📅 2027-01-02"); assert.equal(result[2].values.status, "done");
-  assert.ok(!result.some(record => record.values.title.startsWith("Email"))); // Heading ownership, not email/inline-code detection.
+  assert.ok(!result.some(record => record.values.title.startsWith("Email")));
   assert.ok(result.every(record => !record.values.title.startsWith("Example")));
 });
 test("scope rejects protected and hidden descendants before source reads", async () => {
@@ -62,7 +60,6 @@ test("candidate scanning does not rewrite source Markdown", async () => {
   const raw = "Discuss @bob.\n\n#decision Choose @alice"; const f = fixture({ "Notes/a.md": raw }); await f.service.scan();
   assert.equal(f.files.get("Notes/a.md"), raw); assert.equal(f.writes.includes("Notes/a.md"), false);
   assert.equal(f.service.query({ member: "bob", kind: "mention" }).length, 1);
-  // The index snapshot is device-local from 0.1.0; the shared index/ copy is no longer written.
   assert.ok(f.files.has(".obsidian/plugins/orbit-identity/index/alice.json"));
   assert.equal(f.files.has("Agent/collaboration/index/alice.json"), false);
 });
@@ -83,7 +80,6 @@ test("promotion creates a separate task and preserves the original request", asy
   const raw = "#decision Pick an approach @bob", f = fixture({ "Notes/a.md": raw }); await f.service.scan();
   const record = f.service.list()[0]; const next = await f.service.promote(record.id);
   assert.equal(next.nativeKind, "task"); assert.equal(next.values.status, "todo"); assert.notEqual(next.id, record.id);
-  // Converting pins the source block (its text stays; only the candidate's anchor is added) so the link survives edits.
   assert.equal(next.values.sourceId, record.id); assert.equal(f.files.get("Notes/a.md"), `${raw} ^orbit-${record.id}`);
   assert.equal((await f.service.promote(record.id)).id, next.id);
 });
@@ -120,7 +116,6 @@ test("legacy Bases property and native checkbox changes reconcile with unknown e
 test("incompatible concurrent legacy checkbox and status edits preserve the source", async () => {
   const f = fixture(); const record = await legacyTask(f, "Managed"); const p = record.source.path;
   const changed = f.files.get(p).replace('"orbit_status": "todo"', '"orbit_status": "in-review"').replace("- [ ]", "- [x]");
-  // The note is quarantined (0.1.0-dev.5) instead of blocking the whole index.
   f.put(p, changed); await f.service.scan(); assert.equal(f.files.get(p), changed); assert.match(f.service.quarantined()[0].message, /incompatibly/);
   assert.deepEqual(f.service.diagnostics, []);
 });
@@ -206,7 +201,7 @@ test("API status completion also honors Tasks instead of bypassing recurrence", 
 
 test("native task relations reject self-cycles and unknown targets", async () => {
   const f = fixture(); const task = await f.service.createTask({ title: "Task" });
-  await assert.rejects(f.service.updateTask(task.id, { blockedBy: [task.id] }, { expectedHeads: task.heads }), /itself/); // task-graph.js's wording
+  await assert.rejects(f.service.updateTask(task.id, { blockedBy: [task.id] }, { expectedHeads: task.heads }), /itself/);
   await assert.rejects(f.service.createTask({ title: "Task", decisionId: core.newId() }), /decision is missing/);
 });
 

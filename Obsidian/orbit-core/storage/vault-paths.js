@@ -1,9 +1,5 @@
 "use strict";
 
-/**
- * Shared vault path validation and physical symlink-containment guards (`V2-ARCH-07`).
- */
-
 const PHYSICAL_TTL = 2000;
 const PHYSICAL_BACKSTOP = 600000;
 const PHYSICAL_MAX = 20000;

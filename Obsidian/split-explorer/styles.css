@@ -1,4 +1,3 @@
-/* A setting the team shares: a quiet chip after its name, in the Orbit suite's pill style when it is loaded. */
 .split-explorer-team {
   display: inline-flex;
   align-items: center;
@@ -22,7 +21,6 @@
   line-height: var(--line-height-tight);
 }
 
-/* Team settings that only maintainers may change. */
 .split-explorer-locked .setting-item-control {
   opacity: 0.6;
 }

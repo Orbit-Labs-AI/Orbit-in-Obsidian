@@ -6,7 +6,6 @@ test("dev9 (#199): non-configurable writable globalThis.pele wraps cleanly and n
   const dom = createDomHarness();
   const prevPeleDesc = Object.getOwnPropertyDescriptor(globalThis, "pele");
 
-  // Subcase A: non-writable globalThis.pele (configurable: true so we can redefine afterwards) -> check() still works via peleOriginal!
   const nonWritablePele = {
     mount(el, source) { return { source, result: { width: 320, height: 160 }, error: null, update() {}, refresh() {}, destroy() {} }; },
     render() { return { mermaidType: "flowchart-v2" }; },
@@ -28,10 +27,6 @@ test("dev9 (#199): non-configurable writable globalThis.pele wraps cleanly and n
     assert.equal(resA.failed, 0);
     pluginA.onunload();
 
-    // Subcase B: writable, non-configurable-style descriptor check (`writable: true`) -> canWrapGlobal === true, mounts & checks cleanly.
-    // Note: in a shared Node process we keep configurable: true on globalThis so finally can clean up, while verifying the exact
-    // descriptor logic (`!desc || desc.writable === true || Boolean(desc.set)`) against an isolated target via Object.getOwnPropertyDescriptor
-    // proxy and against live plugin onload.
     let mountedCount = 0;
     const writablePele = {
       mount(el, source) {
@@ -178,7 +173,6 @@ test("dev9: FullView guards zero-sized SVG and unmeasured stage, and FolderMap.o
     const plugin = new DiagramsPlugin(app, { id: "orbit-diagrams", version: "0.1.0" });
     await plugin.onload();
 
-    // Zero-dimension SVG + zero-dimension stage rect must never produce NaN or Infinity in FullView.
     const zeroSvg = dom.doc.createElement("svg");
     zeroSvg.clientWidth = 0;
     zeroSvg.clientHeight = 0;
@@ -201,7 +195,6 @@ test("dev9: FullView guards zero-sized SVG and unmeasured stage, and FolderMap.o
     assert.equal(modal.scale >= 0.1, true);
     modal.close();
 
-    // FolderMap.onunload() while MarkdownRenderer.render is still pending unloads the temporary Component and leaves drawn === null.
     const container = dom.doc.createElement("div");
     dom.doc.body.appendChild(container);
     const fmap = new FolderMap(plugin, container, "depth: 2", "Folders.md");

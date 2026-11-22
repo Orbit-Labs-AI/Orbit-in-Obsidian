@@ -76,9 +76,7 @@ for (const kind of ["task", "decision", "document"]) test(`${kind} discussion op
   try {
     const cleanup = renderDiscussion(f.card, { app: f.app, owner: f.owner, topicKind: kind, topicId: "topic", sourcePath: "Notes/topic.md", drafts, anchor: f.card });
     cleanup.toggle.emit("click"); await tick();
-    // Inline under the card, in normal flow (not portalled into a floating panel).
     const panel = f.card.querySelector(".orbit-discussion-body"); assert.ok(panel); assert.equal(panel.hidden, false); assert.equal(panel.parentNode.parentNode, f.card);
-    // The composer is built on first use (Feature 11): no editor until the member starts writing.
     assert.equal(panel.querySelector("textarea"), null); panel.querySelector(".orbit-discussion-start").emit("click");
     const input = panel.querySelector("textarea"); input.value = "**Draft** $\\alpha$"; input.emit("input"); await tick();
     assert.equal(panel.querySelector(".orbit-discussion-preview").textContent, input.value); assert.ok(renders.some(call => call.text === "**Saved** $x$"));

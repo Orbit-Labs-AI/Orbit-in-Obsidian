@@ -47,7 +47,6 @@ const COLLAB_STYLESHEET_BUDGET_BYTES = 260_000;
 const KIT_TOKENS_MODULE_ID = `${KIT_STYLES_PATH}/tokens.css`;
 const KIT_TEXT_MODULE = /"orbit-core\/styles\/[^"]+\.css": \(module, exports\) => \{\nmodule\.exports = "(?:[^"\\]|\\.)*";\n\}/g;
 
-// Runtime-constructed / error-thrown `t(...)` keys not visible to literal AST extraction.
 const COLLAB_DYNAMIC_KEYS = {
   "orbit-projects": [
     "Related to me",

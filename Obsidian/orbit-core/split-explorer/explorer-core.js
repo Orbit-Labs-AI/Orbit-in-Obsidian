@@ -534,8 +534,6 @@ class SplitExplorerCorePlugin extends Plugin {
     return this.suite?.menuSources?.() ?? new Set(CORE_MENU_SOURCES);
   }
 
-  /* ----- Views and layout ----- */
-
   createPaneView(leaf, pane) {
     const t = getT();
     const type = pane === AGENT ? AGENT_VIEW : MIDDLE_VIEW;
@@ -614,8 +612,6 @@ class SplitExplorerCorePlugin extends Plugin {
     }, { unified: next });
   }
 
-  // Marks hidden pane groups AND their immediate preceding siblings strictly (`SLICE7-05`) so resize handles outside
-  // the split explorer never vanish when unified mode is active.
   applyUnified() {
     const on = this.isUnified();
     document?.body?.toggleClass?.('split-explorer-unified', on);
@@ -787,8 +783,6 @@ class SplitExplorerCorePlugin extends Plugin {
     this.updateSplit();
   }
 
-  // Tracks every marked tab group so dragging a split pane out into a shared tab group or another sidebar immediately
-  // strips `.split-explorer-pane-group` (`SLICE7-05`).
   markPaneGroups() {
     this.markedPaneGroups = this.markedPaneGroups ?? new Set();
     const panes = this.isPanes() && !this.splitOff;
@@ -929,8 +923,6 @@ class SplitExplorerCorePlugin extends Plugin {
       view.onFileOpen(active);
     }
   }
-
-  /* ----- Incremental relisting ----- */
 
   watchVaultEvents() {
     const vault = this.app.vault;
@@ -1099,7 +1091,6 @@ class SplitExplorerCorePlugin extends Plugin {
     this.relistTimer = window.setTimeout(() => this.flushRelist(), wait);
   }
 
-  // Uses incremental classifier cache eviction rather than full-vault cache wipe (`PERF-09`).
   flushRelist() {
     window.clearTimeout(this.relistTimer);
     this.relistTimer = null;
@@ -1110,8 +1101,6 @@ class SplitExplorerCorePlugin extends Plugin {
     this.classifier.forgetMany(items);
     this.relist(items);
   }
-
-  /* ----- View chrome, filter, and drag-and-drop ----- */
 
   decorate(view) {
     const t = getT();
@@ -1409,8 +1398,6 @@ class SplitExplorerCorePlugin extends Plugin {
     this.stopHover();
   }
 
-  /* ----- Policy & extension delegation ----- */
-
   protects(path) {
     return this.suite?.protects?.(path) ?? false;
   }
@@ -1463,8 +1450,6 @@ class SplitExplorerCorePlugin extends Plugin {
     this.suite?.closeSpecialList?.(view);
   }
 
-  /* ----- Folder picker ----- */
-
   pickFolder(files) {
     const t = getT();
     const items = outermostItems(files.filter((item) => (item instanceof TFile || item instanceof TFolder) && !isRoot(item)));
@@ -1516,8 +1501,6 @@ class SplitExplorerCorePlugin extends Plugin {
     return this.dropItems(items, target, { section, archive, notify: true });
   }
 
-  /* ----- Patches ----- */
-
   patchExplorer(proto) {
     if (this.patched || !proto) return;
     this.patched = true;
@@ -1543,8 +1526,6 @@ class SplitExplorerCorePlugin extends Plugin {
   containerOf(view) {
     return view.navFileContainerEl?.parentElement ?? null;
   }
-
-  /* ----- Panes ----- */
 
   loadScopes() {
     const saved = this.app.loadLocalStorage(SCOPE_KEY);
@@ -2114,7 +2095,6 @@ class SplitExplorerCorePlugin extends Plugin {
     this.applyAgentFold();
   }
 
-  // Cleans folded height styling and dataset state from any container whose leaf moved out or unfolded (`SLICE7-05`).
   applyAgentFold() {
     this.foldedPaneGroups = this.foldedPaneGroups ?? new Set();
     const fold = this.agentFolded && this.isPanes() && this.splitActive;
@@ -2495,8 +2475,6 @@ class SplitExplorerCorePlugin extends Plugin {
     return newestFirst(items, (item) => item?.file instanceof TFolder, (item) => (item?.file instanceof TFile ? item.file.basename : item?.file?.name));
   }
 
-  /* ----- Records and audits ----- */
-
   paintModeButtons(view) {
     const t = getT();
     let buttons = this.modeButtons.get(view);
@@ -2721,8 +2699,6 @@ class SplitExplorerCorePlugin extends Plugin {
     }
   }
 
-  /* ----- Hidden files and folders ----- */
-
   installHidden() {
     const adapter = this.app.vault.adapter;
     this.showRules = parseShowList(this.settings.hidden);
@@ -2839,8 +2815,6 @@ class SplitExplorerCorePlugin extends Plugin {
     return ruleSection(this.classifier.rules, { path, name: path.split('/').pop(), folder: true })
       ?? this.hiddenDefaultSection(path) ?? HUMAN;
   }
-
-  /* ----- Moving between sections ----- */
 
   addMenuItems(menu, files, source = null, leaf = null) {
     if (menu && typeof menu === 'object') menu._splitExplorerHandled = true;
@@ -3034,7 +3008,6 @@ class SplitExplorerCorePlugin extends Plugin {
     return cache ? propertyEntry(cache.frontmatter, this.settings.property) : undefined;
   }
 
-  // Uses incremental forget(file, [file.parent]) instead of full classifier.invalidate() (`PERF-09`).
   setPending(file, section, expect, value) {
     this.clearPending(file);
     const schedule = typeof window !== 'undefined' && typeof window.setTimeout === 'function' ? window.setTimeout : setTimeout;
@@ -3094,7 +3067,6 @@ class SplitExplorerCorePlugin extends Plugin {
     return folder instanceof TFolder ? folder : null;
   }
 
-  // Incremental cache invalidation for single-note metadata changes (`PERF-09`).
   onMetadataChanged(file) {
     if (!isNote(file)) return;
     this.suite?.onNoteMetadata?.(file);
@@ -3114,7 +3086,6 @@ class SplitExplorerCorePlugin extends Plugin {
     this.relistSoon([file]);
   }
 
-  // Handles renames while suppressing cross-device sync echo storms & duplicate JSONL appends (`SLICE7-03`).
   onRename(file, oldPath) {
     if (typeof oldPath !== 'string') return;
     const carried = this.carriedRename(file, oldPath);
@@ -3177,7 +3148,6 @@ class SplitExplorerCorePlugin extends Plugin {
     if (next || text !== null || named) this.record({ type: 'rename', from: oldPath, to: file.path });
   }
 
-  // Uses a macrotask timer instead of Promise.resolve() so sibling renames within a pull batch still suppress (`SLICE7-03`).
   noteCarry(from, to) {
     this.carried = this.carried ?? [];
     this.carried.push({ from, to });
@@ -3194,8 +3164,6 @@ class SplitExplorerCorePlugin extends Plugin {
     return (this.carried ?? []).some(({ from, to }) => lower.startsWith(`${from.toLowerCase()}/`)
       && `${to}${oldPath.slice(from.length)}` === file.path);
   }
-
-  /* ----- Vault rules ----- */
 
   allRules() {
     return sourcedLines(this.vaultText, this.settings.rules);
@@ -3231,8 +3199,6 @@ class SplitExplorerCorePlugin extends Plugin {
     this.vaultConflict = conflicted;
   }
 
-  // Writes `.split-explorer` sequentially. Automatic rule moves can use 3-way hunk merge (`allowMerge: true`)
-  // against concurrent remote changes to avoid contention failures; manual edits and plans stay strict (`SLICE7-03`).
   writeVaultRules(text, expected, { allowMerge = false } = {}) {
     this.watchWindow();
     this.vaultText = text;
@@ -3309,8 +3275,6 @@ class SplitExplorerCorePlugin extends Plugin {
     await this.endChange(change, { type: 'share' });
     return true;
   }
-
-  /* ----- Settings ----- */
 
   saveRuleChanges(change, { vault = false, device = false, allowMerge = true } = {}, items = null) {
     if ((vault || device) && !this.mayWriteRules()) {
@@ -3421,8 +3385,6 @@ class SplitExplorerCorePlugin extends Plugin {
     if (this.settingTab?.containerEl?.isShown?.()) this.settingTab.display();
   }
 
-  /* ----- History ----- */
-
   loadDeviceId() {
     const saved = this.app.loadLocalStorage(DEVICE_KEY);
     if (typeof saved === 'string' && /^[0-9a-f]{6,16}$/.test(saved)) return saved;
@@ -3486,8 +3448,6 @@ class SplitExplorerCorePlugin extends Plugin {
     };
   }
 
-  // Appends an entry with causal Lamport `clock` + `refs` DAG tips (`SLICE7-03`) and updates `historyCache`
-  // incrementally without resetting or rescanning disk (`SLICE7-05`).
   async record(entry) {
     if (!this.settings.history) return null;
     this.watchWindow();
@@ -3559,7 +3519,6 @@ class SplitExplorerCorePlugin extends Plugin {
         const stat = await this.app.vault?.adapter?.stat?.(path);
         if (!stat || (expected !== undefined && stat.size === expected)) return;
       } catch {
-        // Fall through to reload if stat fails.
       }
     }
     this.historyChanged?.();
@@ -3827,8 +3786,6 @@ class SplitExplorerCorePlugin extends Plugin {
     return false;
   }
 
-  /* ----- Moving on disk ----- */
-
   archivePath() {
     return this.settings.archive || null;
   }
@@ -3974,8 +3931,6 @@ class SplitExplorerCorePlugin extends Plugin {
     return { kept, ok: true };
   }
 
-  // Moves one item on disk. When archiving an item from outside `Archive/` into `Archive/`, avoids Obsidian's global
-  // link updater so active vault notes keep their clean non-archive links (`SLICE7-04`).
   async moveOnDisk({ from, to, folder }, { archive = false } = {}) {
     const item = this.vaultItem(from);
     if (!item || (item instanceof TFolder) !== folder) throw new Error(`${from} is no longer there.`);
@@ -4117,8 +4072,6 @@ class SplitExplorerCorePlugin extends Plugin {
     return rules;
   }
 
-  /* ----- Language & external settings ----- */
-
   applyLanguage() {
     const before = getT();
     setLanguage(this.suite?.suiteLanguage?.() ?? (this.settings.language === 'auto' ? moment?.locale() : this.settings.language));
@@ -4196,8 +4149,6 @@ class SplitExplorerCorePlugin extends Plugin {
     }
   }
 
-  /* ----- Git ----- */
-
   nudgeGit() {
     nudgeGitPlugin(this.app);
   }
@@ -4241,8 +4192,6 @@ class SplitExplorerCorePlugin extends Plugin {
       new Notice(getT().unionFailed);
     }
   }
-
-  /* ----- Iconic ----- */
 
   iconic() {
     this.iconicState = this.iconicState ?? { manager: null, unwrap: null };

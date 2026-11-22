@@ -1,13 +1,4 @@
 #!/usr/bin/env node
-// Isolated end-to-end environment for the Orbit collaboration suite. Everything lives in one fresh folder under
-// os.tmpdir() (or $ORBIT_E2E_TMP): a bare Git remote, one clone per device on branch `collab` tracking `origin/collab`,
-// each with its own Git identity, HOME and Obsidian profile, and a synthetic fixture vault with the plugins built from
-// this checkout (build.mjs --out) plus the sources of Split Explorer, Diagrams and Tweet Card. It never reads or writes a real vault, never uses the
-// user's Git configuration (HOME and GIT_CONFIG_GLOBAL point into the environment) and refuses a root inside a Git
-// repository.
-//
-// CLI: node env.mjs create [--devices maint,bob1:bob,bob2:bob] [--sync-json <file>] → prints the environment JSON
-//      node env.mjs destroy <root>
 import { mkdtemp, mkdir, writeFile, readFile, cp, rm, readdir, realpath, stat } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -21,26 +12,15 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export const CORE = path.resolve(here, '..');
 export const OBSIDIAN_SRC = path.resolve(CORE, '..');
 export const BUNDLED = ['orbit-identity', 'orbit-board', 'orbit-decisions', 'orbit-comments', 'orbit-notify', 'orbit-sync'];
-// Split Explorer and Diagrams ship a hand-written main.js. Tweet Card did until 0.1.0-dev.5 (build.mjs bundles it as Orbit
-// Cards now), and a tree of an older build (`--from`) still has it that way: a plugin that build.mjs built is skipped below.
 export const SOURCE_PLUGINS = { 'orbit-split-explorer': 'split-explorer', 'orbit-diagrams': 'diagrams', 'orbit-tweet-card': 'tweet-card' };
-// The plugins of the tree that was built last (buildPlugins sets it): a live binding, so scenarios and the runner see
-// the list of the build under test, also when the fixture starts on an older build (createEnv's `from`).
 export let PLUGINS = [...BUNDLED, ...Object.keys(SOURCE_PLUGINS)];
 export const MAINTAINER = 'maint';
-// Orbit Sync trusts a first tools/obsidian/sync.json whose maintainer commit chain is valid; when running against an
-// older `--from` build that still required its built-in default maintainer on initial bootstrap, `createEnv` honors that
-// build's `DEFAULT_MAINTAINERS[0]` for the temporary fixture seed, and otherwise bootstraps cleanly as `MAINTAINER`.
 export const BOOTSTRAP = createRequire(import.meta.url)('../../orbit-sync/src/config-policy.js').DEFAULT_MAINTAINERS[0] || MAINTAINER;
 export const PREFIX = 'orbit-e2e-';
-// Ports 9350–9359 belong to this harness; device i gets 9350 + i. ORBIT_E2E_PORT_BASE moves the block of ten ports, so
-// parallel runs in separate environments never share a debug port.
 const PORT_ENV = Number(process.env.ORBIT_E2E_PORT_BASE);
 export const PORT_BASE = Number.isInteger(PORT_ENV) && PORT_ENV >= 1024 && PORT_ENV <= 65520 ? PORT_ENV : 9350, PORT_MAX = PORT_BASE + 9;
-// The default devices: the maintainer, and one member with two devices (same GitHub account).
 export const DEFAULT_DEVICES = [{ name: 'maint', login: MAINTAINER }, { name: 'bob1', login: 'bob' }, { name: 'bob2', login: 'bob' }];
 
-// A clean Git environment: no system or user configuration, no prompts, no hooks from the user's setup.
 export function gitEnv(home) {
   return { ...process.env, HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(home, '.gitconfig'), GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' };
 }
@@ -50,7 +30,6 @@ export async function git(cwd, args, home, extraEnv = {}) {
 }
 export const noreply = login => `${login}@users.noreply.github.com`;
 
-// Refuses a root that is inside any Git work tree or near the production vault.
 async function assertIsolated(root) {
   const real = await realpath(root);
   if (/Orbit Labs\/TeamHub/.test(real) || real.startsWith(path.resolve(OBSIDIAN_SRC, '..'))) throw new Error(`Refusing e2e root inside a repository: ${real}`);
@@ -59,15 +38,11 @@ async function assertIsolated(root) {
   return real;
 }
 
-// Parses "maint,bob1:bob,bob2:bob" (name[:login]).
 export function parseDevices(spec) {
   if (!spec) return DEFAULT_DEVICES.map(device => ({ ...device }));
   return spec.split(',').map(part => part.trim()).filter(Boolean).map(part => { const [name, login = name] = part.split(':'); return { name, login }; });
 }
 
-// The fixture in the shape TeamHub has since its 2026-11-09 restructure: the store in layout 2 (Collaboration/ with
-// store.json), agent folders with a capital first letter, the function folders of the Human areas, protected paths, the
-// three panes of Orbit Split View and tagged logs and agent documents. Synthetic content only.
 function teamhubFiles(syncJson, plugins) {
   const fm = (lines, body) => `---\n${lines.join('\n')}\n---\n\n${body}`;
   const dated = ['added: 2026-11-01', 'updated: 2026-11-01'];
@@ -114,8 +89,6 @@ const ignoreLines = plugins => [
   '.obsidian/plugins/*/*', '!.obsidian/plugins/*/main.js', '!.obsidian/plugins/*/manifest.json', '!.obsidian/plugins/*/styles.css',
   '.trash/', '.DS_Store', 'Thumbs.db', '私有/', ''].join('\n');
 
-// The classic fixture: the layout TeamHub had when the harness was written (store layout 1 in Agent/collaboration,
-// lowercase tools/), which the first seven scenarios use. No real member content.
 function fixtureFiles(syncJson, plugins = PLUGINS) {
   const fm = (lines, body) => `---\n${lines.join('\n')}\n---\n\n${body}`;
   const files = {
@@ -147,7 +120,6 @@ function fixtureFiles(syncJson, plugins = PLUGINS) {
   return files;
 }
 
-// The team policies the round-5 contract (brief §2.4) asks for: every plugin shared except device bindings.
 export function defaultSyncJson() {
   return {
     schema: 1, maintainers: [MAINTAINER],
@@ -159,9 +131,7 @@ export function defaultSyncJson() {
       'orbit-notify': { policy: 'shared', local: ['schema', 'actors'] },
       'orbit-split-explorer': { policy: 'shared', local: ['author', 'history'] },
       'orbit-diagrams': { policy: 'shared' },
-      // The post cache, its size and its refresh interval stay on each device (TeamHub's policy since Orbit Collab 0.0.7).
       'orbit-tweet-card': { policy: 'shared', local: ['cache', 'settings.cacheSize', 'settings.refreshHours'] },
-      // Orbit Projects (0.1.0): the API base is the team's; how a device connects and what it last showed stay local.
       'orbit-projects': { policy: 'shared', local: ['source', 'openIn', 'lastProject'] },
       'orbit-sync': { policy: 'local' },
     },
@@ -177,9 +147,6 @@ async function writeTree(base, files) {
   }
 }
 
-// Builds the bundled plugins of a source tree with its build.mjs --out and copies the build files of the plugins that
-// tree keeps as hand-written sources. `source` is an Obsidian/ folder: this checkout's, or an older commit's extracted
-// by extractTree. Returns { plugins, versions } for what the tree holds and sets PLUGINS when `current` is true.
 export async function buildPlugins(out, { source = OBSIDIAN_SRC, current = true } = {}) {
   await mkdir(out, { recursive: true });
   const core = path.join(source, 'orbit-collab-core');
@@ -197,14 +164,11 @@ export async function buildPlugins(out, { source = OBSIDIAN_SRC, current = true 
     if (manifest.id !== folder) throw new Error(`Build folder ${folder} holds plugin ${manifest.id}`);
     plugins.push(manifest.id); versions[manifest.id] = manifest.version;
   }
-  // Identity first: the others need its API when they load.
   plugins.sort((a, b) => (a === 'orbit-identity' ? -1 : b === 'orbit-identity' ? 1 : 0));
   if (current) PLUGINS = plugins;
   return { plugins, versions };
 }
 
-// Extracts the suite's sources of an older commit (read-only `git archive`, no worktree and no checkout) into `target`,
-// so that a fixture can start on that build and a scenario can upgrade it. Returns the extracted Obsidian/ folder.
 export async function extractTree(ref, target) {
   const repo = path.resolve(OBSIDIAN_SRC, '..');
   await mkdir(target, { recursive: true });
@@ -215,9 +179,6 @@ export async function extractTree(ref, target) {
   return path.join(target, 'Obsidian');
 }
 
-// Creates the whole environment and returns its description (also saved as <root>/env.json).
-// `fixture`: "classic" or "teamhub". `from`: a Git ref whose build the fixture starts on; the build of this checkout is
-// then in env.nextBuild for a scenario to install (the upgrade path every member's device takes).
 export async function createEnv({ devices = DEFAULT_DEVICES, syncJsonFile = null, tmp = process.env.ORBIT_E2E_TMP || os.tmpdir(), fixture = 'classic', from = null } = {}) {
   if (!['classic', 'teamhub'].includes(fixture)) throw new Error(`Unknown fixture ${fixture}`);
   if (devices.length > PORT_MAX - PORT_BASE + 1) throw new Error(`At most ${PORT_MAX - PORT_BASE + 1} devices (ports ${PORT_BASE}–${PORT_MAX}).`);
@@ -226,7 +187,6 @@ export async function createEnv({ devices = DEFAULT_DEVICES, syncJsonFile = null
   await mkdir(seedHome, { recursive: true });
   let syncJson = defaultSyncJson();
   if (syncJsonFile) { syncJson = JSON.parse(await readFile(syncJsonFile, 'utf8')); syncJson.maintainers = [MAINTAINER]; }
-  // Plugins first: a build failure leaves no half-made vault behind.
   const build = path.join(root, 'build'), nextBuild = from ? path.join(root, 'next-build') : null;
   const next = from ? await buildPlugins(nextBuild) : null;
   const oldObsidian = from ? await extractTree(from, path.join(root, 'old-src')) : null;
@@ -239,7 +199,7 @@ export async function createEnv({ devices = DEFAULT_DEVICES, syncJsonFile = null
         if (!Array.isArray(syncJson.maintainers)) syncJson.maintainers = [MAINTAINER];
         if (!syncJson.maintainers.includes(oldBootstrap)) syncJson.maintainers.push(oldBootstrap);
       }
-    } catch { /* Older builds without config-policy.js bootstrap cleanly as BOOTSTRAP. */ }
+    } catch {}
   }
   const { plugins, versions } = oldObsidian ? await buildPlugins(build, { source: oldObsidian, current: false }) : await buildPlugins(build);
   const settingsFile = fixture === 'teamhub' ? 'Tools/obsidian/sync.json' : 'tools/obsidian/sync.json';
@@ -276,7 +236,6 @@ export async function createEnv({ devices = DEFAULT_DEVICES, syncJsonFile = null
   return env;
 }
 
-// Removes an environment root; only folders created by createEnv (prefix and env.json, under the temp folder).
 export async function destroyEnv(root) {
   const real = await realpath(root);
   const tmp = await realpath(process.env.ORBIT_E2E_TMP || os.tmpdir());
@@ -285,7 +244,6 @@ export async function destroyEnv(root) {
   await rm(real, { recursive: true, force: true });
 }
 
-// Lists leftover environments (for cleanup after an interrupted run).
 export async function listEnvs(tmp = process.env.ORBIT_E2E_TMP || os.tmpdir()) {
   return (await readdir(tmp)).filter(name => name.startsWith(PREFIX) && name !== 'orbit-e2e-results').map(name => path.join(tmp, name));
 }

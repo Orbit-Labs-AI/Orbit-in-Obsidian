@@ -1,10 +1,4 @@
 "use strict";
-// The first-run guide (新手指南, Orbit Collab 0.1.0): a kit dialog whose steps check themselves. It opens by itself once
-// for a new member: after the identity resolved and Orbit Sync finished a cycle in this session, when the account
-// state (namespace "identity", shared with the reminder receipts) has no `onboarding.v1` and the member's own member
-// card is less than a day old. Members who joined earlier, and maintainers, get `onboarding.v1 = "existing"` silently.
-// The command 打开新手指南 opens it for anyone. One key is recorded and never expires: "shown", "done", "dismissed" or
-// "existing". A dialog, not a sidebar leaf, so a maintainer's layout never carries it to the team.
 const { Modal, setIcon } = require("obsidian");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { button } = require("./ui");
@@ -15,12 +9,10 @@ const hasCommand = (app, id) => Boolean(app.commands?.commands?.[id]);
 
 class GuideService {
   constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.value = undefined; this.opened = false; this.modal = null; }
-  // The account store Identity's reminders keep for the actor (one file per device and namespace), once loaded.
   store() { const store = this.plugin.reminderService?.accountStore?.(); return store && typeof store === "object" && typeof store.get === "function" ? store : null; }
   start() {
     this.started = Date.now();
     for (const event of ["orbit-identity:changed", "orbit-collab:changed"]) this.plugin.registerEvent(this.app.workspace.on(event, () => this.check()));
-    // Orbit Sync's first cycle announces nothing Identity hears, so a short check runs until the guide is decided.
     this.timer = setInterval(() => this.check(), CHECK_MS);
     this.check();
   }
@@ -43,7 +35,6 @@ class GuideService {
     const card = this.plugin.journal.get("member", actor);
     if (!card) return;
     const joined = Date.parse(card.history?.[0]?.at || "");
-    // A member who joined on another device earlier, or a maintainer, is not new here.
     if (this.plugin.isAdmin(actor) || !Number.isFinite(joined) || Date.now() - joined > NEW_MS) { this.record("existing"); return; }
     this.record("shown"); this.open();
   }
@@ -57,7 +48,6 @@ class GuideService {
     if (this.modal) return;
     this.modal = new GuideModal(this); this.modal.open();
   }
-  // What each step needs, as the dialog shows it: [{ id, title, text, done, action, label }].
   steps() {
     const plugin = this.plugin, app = this.app, actor = plugin.getActor(), api = plugin.api;
     const list = kind => { try { return api.list(kind); } catch { return []; } };
@@ -108,15 +98,12 @@ class GuideModal extends Modal {
       const body = item.createDiv({ cls: "orbit-guide-body" });
       body.createDiv({ cls: "orbit-guide-title", text: step.title });
       body.createDiv({ cls: "orbit-ui-meta", text: step.text });
-      // A step's action: a small secondary kit button, data-action naming the step.
       if (step.action && step.label) {
         button(body, step.label, () => { try { void Promise.resolve(step.action()).catch(error => this.plugin.notifyError(error)); } catch (error) { this.plugin.notifyError(error); } }, { small: true, hook: step.id });
       }
     }
     const footer = this.contentEl.createDiv({ cls: "orbit-ui-modal-footer" });
     const page = this.plugin.settings?.guidePage, file = page ? this.app.vault.getAbstractFileByPath(page) : null;
-    // The footer: the full guide (quiet) on the left, closing on the right. Its own key: "Done" is the Board's task
-    // status (已完成) in the shared catalogs.
     if (file) button(footer, t("Full guide"), () => { this.close(); void this.app.workspace.getLeaf(false).openFile(file); }, { quiet: true, hook: "full-guide" });
     footer.createDiv({ cls: "orbit-ui-spacer" });
     button(footer, t("Close the guide"), () => this.close(), { primary: true, hook: "close" });
@@ -124,7 +111,6 @@ class GuideModal extends Modal {
   onClose() {
     this.unsubscribe?.(); this.app.workspace.offref(this.ref); this.contentEl.empty();
     this.plugin.dialogs?.delete(this); this.service.modal = null;
-    // A guide that opened by itself ends as done when every checked step is done, else as dismissed.
     if (this.service.value === "shown") this.service.record((this.steps || []).every(step => step.done !== false) ? "done" : "dismissed");
   }
 }

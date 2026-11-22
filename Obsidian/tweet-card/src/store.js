@@ -1,21 +1,13 @@
 'use strict';
 
-// The card cache and the request queue. Entries are keyed `<provider>:<key>` and saved in the plugin's own cache.json
-// as { v, entries: { id: { data, fetched, used, partial?, etag? } } }, never in data.json, so a cache write cannot
-// race Orbit Sync's writes of the team settings.
-//
-// Failure policy: a failed request is remembered for a minute, then two, four and so on up to an hour, and a cached
-// card is not refreshed again while that lasts; a link that is gone (deleted, private) loses its entry and is checked
-// again after an hour; a partial answer (X's text-only fallback) never replaces a full entry.
-
 const { DEFAULTS } = require('./settings');
 const { SCHEMA } = require('./providers/x');
 const { byId } = require('./registry');
 
-const CACHE_VERSION = 3;           // cache.json; data.json's `cache` (Tweet Card up to 0.1.0-dev.4) held X posts only
-const RETRY_AFTER = 60e3;          // the first retry after a failed load
-const RETRY_MAX = 5 * 60e3;        // cap transient retry backoff at 5 minutes instead of locking for an hour
-const GONE_AFTER = 3600e3;         // deleted or private links are re-checked hourly
+const CACHE_VERSION = 3;
+const RETRY_AFTER = 60e3;
+const RETRY_MAX = 5 * 60e3;
+const GONE_AFTER = 3600e3;
 const MAX_PARALLEL = 4;
 const MAX_FAILURES = 500;
 
@@ -40,7 +32,6 @@ class CardStore {
     this.app = null;
   }
 
-  // The old cache in data.json ({ <post id>: { post, fetched, used } }) in this store's saved shape.
   static migrate(cache) {
     const entries = {};
     for (const [id, entry] of Object.entries(cache && typeof cache === 'object' ? cache : {})) {
@@ -51,7 +42,6 @@ class CardStore {
     return { v: CACHE_VERSION, entries };
   }
 
-  // Entries of an unknown provider or of another data schema are dropped.
   valid(id, entry) {
     const provider = this.providers.get(id.slice(0, id.indexOf(':')));
     return Boolean(provider && entry && Number.isFinite(entry.fetched) && provider.valid(entry.data));
@@ -66,8 +56,6 @@ class CardStore {
     return failure && Date.now() - failure.at < retryAfter(failure) ? failure : null;
   }
 
-  // Synchronous lookup so cached cards render without a loading flash: { state: 'ok', data, stale }, a recent failure,
-  // or null. A stale entry is not fetched here; the caller refreshes it when the card comes near view.
   peek(ref) {
     const entry = this.entries.get(ref.id);
     if (entry) {
@@ -94,7 +82,6 @@ class CardStore {
 
   settle(ref, result) {
     const { id } = ref, now = Date.now(), entry = this.entries.get(id);
-    // Orbit Projects is not ready to answer for GitHub: nothing is cached, not even a failure.
     if (result.state === 'connect') return result;
     if (result.state === 'gone') {
       if (entry) {
@@ -131,7 +118,6 @@ class CardStore {
     return failure;
   }
 
-  // Runs one request; `report` (set by the plugin) hears how long it took and how it ended, without the card's data.
   async timed(ref, fetch) {
     const started = Date.now();
     try {
@@ -166,7 +152,6 @@ class CardStore {
     return [...this.entries.entries()].sort((a, b) => b[1].used - a[1].used);
   }
 
-  // Memory keeps at least a working set even when nothing is saved to disk; failures past their retry time go.
   trim() {
     const keep = Math.max(this.limit, 50);
     if (this.entries.size > keep) this.recent().slice(keep).forEach(([id]) => this.entries.delete(id));

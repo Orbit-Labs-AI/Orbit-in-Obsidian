@@ -24,8 +24,6 @@ function sanitizeSettings(saved) {
   });
 }
 
-// What Orbit Sync's team settings mean for this plugin, from `api.teamSettings(id)`
-// ({ managed, editable, maintainers, local }): { shared: [keys], editable, maintainers }, or null.
 function teamSharing(info) {
   if (!info || typeof info !== 'object' || !info.managed) return null;
   const list = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string') : null);

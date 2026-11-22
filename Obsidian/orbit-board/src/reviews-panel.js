@@ -1,10 +1,5 @@
 "use strict";
 
-// Reviews tab ("审阅", round Feature 12): OrbitBoardView methods applied by plugin.js. Agent pages under review in one
-// list, grouped by state (pending, changes requested, revised, and approved in the last 30 days, which starts folded),
-// one row per page: its state, name and round, folder, reviewers and the time of its last change, with the steps the
-// reader may take now on hover. Every step goes through Identity's api.reviews.transition() with the state the row
-// displayed, and its result appears under the row.
 const kit = require("../../orbit-collab-core/ui-kit");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { MOVES, VERDICTS, waitsFor } = require("../../orbit-collab-core/review-state");
@@ -19,14 +14,11 @@ const GROUPS = [
   ["approved", "circle-check", "green"],
 ];
 const RECENT = 30 * 86400000;
-// The member filter's "All I am involved in": pages the reader reviews or wrote, in any state.
 const INVOLVED = "@involved";
 
-// Waiting for the reader, like their reminders: pending or revised pages they review, requested changes on pages they wrote.
 function waitingFor(row, actor) {
   return waitsFor(row, actor, row.requester || "");
 }
-// Why a page cannot take a step: the step does not exist from its state, or the reader may not take it.
 function refusal(row, to) {
   if (!to || row.state === to) return "";
   if (!MOVES[row.state]?.includes(to)) {
@@ -37,8 +29,6 @@ function refusal(row, to) {
 }
 
 const reviewsPanel = {
-  // Member filter: "Related to me" lists the pages waiting for the reader (the tab count's rule), "All I am involved in"
-  // and a member avatar the pages that member reviews or wrote; search: title and path.
   reviewMatches(row, snapshot, member = this.state.filters.assignee, query = this.state.filters.query) {
     const who = member === "@me" || member === INVOLVED ? snapshot.actor : member;
     if (member === "@me" && !waitingFor(row, who)) return false;
@@ -47,7 +37,6 @@ const reviewsPanel = {
     return !text || [row.title, row.path].some(value => String(value || "").toLocaleLowerCase().includes(text));
   },
 
-  // Whether a member filter lists a page (openReviews keeps "Related to me" when it does, else switches to All).
   reviewListed(path, member) {
     let rows = [];
     try { rows = reviewsApi(this.app || this.plugin.app)?.list() || []; } catch { return false; }
@@ -55,7 +44,6 @@ const reviewsPanel = {
     return Boolean(row) && this.reviewMatches(row, this.plugin.snapshot(), member, "");
   },
 
-  // Tab count: reviews waiting for the reader that match the search.
   reviewCount(snapshot) {
     const reviews = reviewsApi(this.app || this.plugin.app);
     return (reviews?.list() || []).filter(row => waitingFor(row, snapshot.actor) && this.reviewMatches(row, snapshot, "")).length;
@@ -68,7 +56,6 @@ const reviewsPanel = {
     if (!reviews) { fail("file-check-2", t("Update and enable Orbit Identity first.")); return; }
     let rows = [];
     try { rows = reviews.list(); } catch (error) { fail("triangle-alert", errorText(error)); return; }
-    // A page opened through openReviews stays visible whatever the filters or its age.
     const focus = this.focusReview || "", now = Date.now();
     const shown = rows.filter(row => row.path === focus || this.reviewMatches(row, snapshot)), filtered = shown.length < rows.length;
     const names = collator();
@@ -80,7 +67,6 @@ const reviewsPanel = {
     }
     const comments = this.reviewComments(app), listDoc = this.board.ownerDocument;
     const memberLabels = new Map((snapshot.members || []).map(m => [m.id, m.values?.label || ""]));
-    // State | page and round | folder | reviewers | when; the steps show on hover.
     const groupSpecs = GROUPS.flatMap(([state, icon, tone]) => {
       let items = shown.filter(row => row.state === state), older = 0;
       if (state === "approved") {
@@ -124,7 +110,6 @@ const reviewsPanel = {
     this.revealReview();
   },
 
-  // Comments in the page's document threads, by path; counts are optional.
   reviewComments(app) {
     const counts = new Map(), comments = commentsApi(app);
     if (typeof comments?.topics !== "function") return counts;
@@ -133,12 +118,10 @@ const reviewsPanel = {
         if ((topic.topicKind || topic.kind) !== "document" || !topic.path) continue;
         counts.set(topic.path, (counts.get(topic.path) || 0) + (Number(topic.commentCount) || 0));
       }
-    } catch { /* A failing comment provider only hides the counts. */ }
+    } catch {}
     return counts;
   },
 
-  // A row: state, page name (round and comments as marks), folder, reviewers, when; the reader's steps, the trajectory
-  // and the menu on hover; a step's result on a second line.
   renderReviewRow(body, row, { icon, tone, comments = 0 } = {}) {
     const app = this.app || this.plugin.app, key = `review:${row.path}`, snapshot = this.plugin.snapshot();
     const node = itemRow(body, { focusKey: key, className: "orbit-board-review", onOpen: () => { void this.plugin.run("Open document", () => this.plugin.openNote(row.path), null, this); } });
@@ -161,12 +144,10 @@ const reviewsPanel = {
     this.renderPeople(people, row.reviewers || [], snapshot, { max: 3 });
     people.setAttribute("aria-label", t("{field}: {value}", { field: t("Reviewers"), value: (row.reviewers || []).map(login => `@${login}`).join(", ") || "—" }));
     timeCell(node, row.updated);
-    // Reopening an approved page lives in the menu; every other available step is a button.
     const actions = kit.cell(node, "mod-actions orbit-board-cell is-actions orbit-board-hover-actions");
     const steps = row.next.filter(to => to !== "pending");
     if (steps.length) reviewSteps(actions, row, { app, steps, focusKey: key, report: (text, result) => this.reviewReport(row.path, text, result), onDone: to => this.reviewMoved(row.path, to) });
     kit.iconButton(actions, { icon: "git-graph", label: t("Review trajectory"), size: "small", onClick: () => { void this.plugin.run("Review trajectory", () => openTrajectory(app, row.path), null, this); } }).dataset.focusKey = `${key}-trajectory`;
-    // The menu opens straight from the click: a run's closing refresh would redraw the row and close it.
     const more = kit.iconButton(actions, { icon: "more-horizontal", label: t("More actions"), size: "small", onClick: event => openMenu(this.plugin, this.reviewMenu(row), event, more, this) });
     more.dataset.focusKey = `${key}-more`; more.setAttribute("aria-haspopup", "menu");
     node.addEventListener("contextmenu", event => { event.preventDefault(); openMenu(this.plugin, this.reviewMenu(row), event, node, this); });
@@ -190,7 +171,6 @@ const reviewsPanel = {
     ];
   },
 
-  // A step from the menu; the row's buttons use reviewSteps with the same reporting.
   async reviewStep(row, to) {
     this.reviewReport(row.path, "", "");
     const refused = row.next.includes(to) ? "" : refusal(row, to);
@@ -202,8 +182,6 @@ const reviewsPanel = {
     } catch (error) { this.reviewReport(row.path, errorText(error), "error"); }
   },
 
-  // The moved row flashes in its new group and keeps keyboard focus. The metadata cache may report the new state a
-  // moment after the step, so the flash waits for a render that shows it.
   reviewMoved(path, to) {
     this.flashReview = { path, state: to, until: Date.now() + 5000 };
     if (to === "approved") this.setFolded("reviews:approved", false, "reviews");
@@ -212,7 +190,6 @@ const reviewsPanel = {
     this.refreshSafely?.(true);
   },
 
-  // Results of explicit row actions stay under the row: errors until the next action, confirmations for a few seconds.
   reviewReport(path, text, tone) {
     this.reviewNotes ||= new Map();
     clearTimeout(this.reviewNotes.get(path)?.timer);
@@ -237,7 +214,6 @@ const reviewsPanel = {
     this.reviewNoteNodes.set(node, line);
   },
 
-  // After a render: flash a row that just moved; scroll to and focus the page openReviews asked for.
   revealReview() {
     const flash = this.flashReview, focus = this.focusReview, view = this.contentEl.ownerDocument.defaultView;
     this.focusReview = "";
@@ -247,7 +223,6 @@ const reviewsPanel = {
     const node = focus && this.reviewCards.get(focus);
     if (!node) return;
     this.flashCard(node);
-    // After renderData restores the scroll position.
     view?.requestAnimationFrame?.(() => { if (node.isConnected) { node.scrollIntoView?.({ block: "nearest" }); node.focus?.({ preventScroll: true }); } });
   },
 

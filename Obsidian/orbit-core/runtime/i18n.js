@@ -1,10 +1,5 @@
 "use strict";
 
-/**
- * Lightweight, zero-static-catalog translation engine (`PERF-03`).
- * Plugins register only the locale catalogs they actually use via `configureI18n` or `registerCatalogs`.
- */
-
 const catalogs = [];
 let activeLanguage = "zh-CN";
 let activeProvider = null;

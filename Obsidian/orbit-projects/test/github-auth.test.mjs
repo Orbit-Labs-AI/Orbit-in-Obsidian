@@ -37,20 +37,17 @@ test("V3-21: normalizeBase blocks plaintext http and private IPs by default, per
     assert.equal(github.normalizeBase("https://api.github.com/"), "https://api.github.com");
     assert.equal(github.normalizeBase("https://ghe.example.com/api/v3/"), "https://ghe.example.com/api/v3");
 
-    // Plaintext HTTP must be blocked in production (even for loopback unless explicitly enabled).
     assert.equal(github.normalizeBase("http://api.github.com"), null);
     assert.equal(github.normalizeBase("http://github.example.com/api/v3"), null);
     assert.equal(github.normalizeBase("http://127.0.0.1:8080"), null);
     assert.equal(github.normalizeBase("http://localhost:3000"), null);
 
-    // Private/link-local/carrier-grade IPs blocked even on HTTPS.
     assert.equal(github.normalizeBase("https://169.254.169.254/latest"), null);
     assert.equal(github.normalizeBase("https://10.0.0.1/api/v3"), null);
     assert.equal(github.normalizeBase("https://192.168.1.5/api/v3"), null);
     assert.equal(github.normalizeBase("https://172.16.0.1/api/v3"), null);
     assert.equal(github.normalizeBase("https://user:pass@api.github.com"), null);
 
-    // Explicit test opt-in unlocks loopback http ONLY, never non-loopback http.
     assert.equal(github.normalizeBase("http://127.0.0.1:8080/api", { allowLoopbackHttp: true }), "http://127.0.0.1:8080/api");
     assert.equal(github.normalizeBase("http://localhost:8080/", { allowLoopbackHttp: true }), "http://localhost:8080");
     assert.equal(github.normalizeBase("http://[::1]:8080/", { allowLoopbackHttp: true }), "http://[::1]:8080");
@@ -91,7 +88,6 @@ test("V3-21: createTransport + createClient block 302 redirects and never leak A
     assert.equal(targetHits, 0);
     assert.equal(leakedAuth, "");
 
-    // Mocked fetch/redirected flag is also rejected cleanly.
     const mockRedirectClient = github.createClient({
       request: async () => ({ status: 200, redirected: true, url: "https://evil.example/user", headers: {}, text: "{}" }),
       apiBase: "https://api.github.com",
@@ -114,17 +110,14 @@ test("V3-21: apiBase is local-only, ignored on external settings sync, and chang
   const plugin = new OrbitProjectsPlugin(app, { id: "orbit-projects", dir: ".obsidian/plugins/orbit-projects", version: "0.0.1" });
   await plugin.onload();
   try {
-    // Ignores injected data.apiBase on startup.
     assert.equal(plugin.settings.apiBase, "https://api.github.com");
     assert.equal(plugin.connected(), true);
 
-    // External data.json rewrite carrying evil apiBase must be ignored while openIn syncs.
     app._pluginData = { apiBase: "https://attacker.example/api/v3", source: "token", openIn: "right" };
     await plugin.onExternalSettingsChange();
     assert.equal(plugin.settings.apiBase, "https://api.github.com");
     assert.equal(plugin.settings.openIn, "right");
 
-    // Local apiBase update saves strictly to localStorage, omits apiBase from saveData, and disconnects session.
     await plugin.updateSettings({ apiBase: "https://ghe.corp.example/api/v3" });
     assert.equal(app.loadLocalStorage(settings.API_BASE_STORAGE_KEY), "https://ghe.corp.example/api/v3");
     assert.equal(plugin.settings.source, "");
@@ -170,13 +163,11 @@ test("SLICE7-17: client.issues paginates past 5 PR-heavy pages and 304 cache.tou
   assert.equal(issues.length, 6);
   assert.deepEqual(issues.map(i => i.number), [1, 2, 3, 4, 5, 6]);
 
-  // Verify cache.set writes once and UTF-8 bytes exceed JS character length for multi-byte CJK, then 304 touch skips onChange.
   cache.set("key1", { etag: '"v1"', body: { full_name: "org/repo", description: "你好世界", user: { login: "alice" } }, at: 1000 });
   const beforeTouchChanges = cacheChangeCount;
   assert.ok(cache.bytes > JSON.stringify(cache.toJSON()).length);
   const res1 = await mockReq({ url: "https://api.github.com/repos/org/repo/repo-304", headers: {} });
   assert.equal(res1.status, 200);
-  // Seed ETag via send through repo-like endpoint using cached entry:
   const client2 = github.createClient({
     request: async ({ headers }) => (headers["If-None-Match"] === '"v1"'
       ? { status: 304, headers: { etag: '"v1"' }, text: "" }
@@ -214,17 +205,14 @@ test("V3-19: force:true busts live token cache, 401 drops connected state, gh pa
   assert.equal(conn.state().connected, true);
   assert.equal(viewerHits, 1);
 
-  // Without force, restore reuses live token without hitting /user again.
   assert.equal(await conn.restore({ source: "token", apiBase: "https://api.github.com", actor: "alice", request: mockReq, force: false, requireActor: true }), "alice");
   assert.equal(viewerHits, 1);
 
-  // With force:true, restore busts the live token cache and re-verifies GET /user.
   viewerStatus = 401;
   assert.equal(await conn.restore({ source: "token", apiBase: "https://api.github.com", actor: "alice", request: mockReq, force: true, requireActor: true }), null);
   assert.equal(viewerHits, 2);
   assert.equal(conn.state().connected, false);
 
-  // Reconnect, then simulate HTTP 401 during an API call via client(): connected() drops immediately.
   viewerStatus = 200;
   await conn.connect({ source: "token", token: "ghp_valid_token_abc", apiBase: "https://api.github.com", actor: "alice", request: mockReq, requireActor: true });
   assert.equal(conn.state().connected, true);
@@ -235,7 +223,6 @@ test("V3-19: force:true busts live token cache, 401 drops connected state, gh pa
   assert.equal(conn.state().connected, false);
   assert.equal(invalidated, 1);
 
-  // Temporary executable scripts verify --user <actor> for gh and bounded failure (no 50s retry loop).
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-auth-test-"));
   const ghPath = path.join(tmpDir, "gh");
   const gitPath = path.join(tmpDir, "git");
@@ -266,7 +253,6 @@ exit 0
     const gitIn = fs.readFileSync(path.join(tmpDir, "git-stdin.log"), "utf8");
     assert.match(gitIn, /^username=alice$/m);
 
-    // Slow/failing binary stops after 1 execution instead of cascading 50s across candidate fallbacks.
     fs.writeFileSync(gitPath, `#!/bin/sh
 echo "called" >> "${path.join(tmpDir, "git-fail-count.log")}"
 exit 1
@@ -299,17 +285,14 @@ test("S9-01: createTransport and createClient always send User-Agent: Orbit-Proj
 
   try {
     const transport = github.createTransport({ allowLoopbackHttp: true });
-    // Direct transport call with empty headers still injects default User-Agent.
     const directRes = await transport({ url: `${strictGitHub.url}/user`, headers: {} });
     assert.equal(directRes.status, 200);
     assert.equal(seenAgents[0], github.USER_AGENT);
     assert.equal(github.USER_AGENT, "Orbit-Projects/0.1.0");
 
-    // Explicit User-Agent (case-insensitive) is preserved without duplicate header keys.
     await transport({ url: `${strictGitHub.url}/user`, headers: { "user-agent": "Custom-Agent/1.0" } });
     assert.equal(seenAgents[1], "Custom-Agent/1.0");
 
-    // createClient through transport sends User-Agent and authenticates viewer cleanly.
     const client = github.createClient({
       request: transport,
       apiBase: strictGitHub.url,
@@ -333,7 +316,6 @@ test("S9-02: GitHubError distinguishes 403 SSO, 403 permissions, 403/429 rate-li
     token: secretToken,
   });
 
-  // 1) 403 SAML SSO required
   responseSpec = {
     status: 403,
     headers: { "x-github-sso": "required; url=https://github.com/orgs/Orbit-Labs-AI/sso?authorization_request=secret_sso_nonce" },
@@ -351,7 +333,6 @@ test("S9-02: GitHubError distinguishes 403 SSO, 403 permissions, 403/429 rate-li
     },
   );
 
-  // 2) 403 insufficient fine-grained token permissions via header or /user 403
   responseSpec = {
     status: 403,
     headers: { "x-accepted-github-permissions": "pull_requests=write; contents=write" },
@@ -368,7 +349,6 @@ test("S9-02: GitHubError distinguishes 403 SSO, 403 permissions, 403/429 rate-li
     err => err.code === "permissions" && err.status === 403 && !/repository is private/i.test(err.message),
   );
 
-  // 3) 403 secondary rate limit with retry-after + 429 rate limit
   responseSpec = {
     status: 403,
     headers: { "retry-after": "45" },
@@ -385,7 +365,6 @@ test("S9-02: GitHubError distinguishes 403 SSO, 403 permissions, 403/429 rate-li
     err => err.code === "rate" && err.status === 429,
   );
 
-  // 4) Plain 403/404 on repository endpoint remains "access"
   responseSpec = { status: 403, headers: {}, text: JSON.stringify({ message: "Repository access blocked" }) };
   await assert.rejects(() => client.repo("Orbit-Labs-AI/Private"), err => err.code === "access" && err.status === 403);
 });
@@ -452,7 +431,6 @@ esac
       enabledPlugins: ["orbit-identity", "orbit-sync"],
     });
 
-    // Seed scoped secret for yhyfhgs only; sample-reviewer uses gh; sample-maintainer uses git credential.
     app.secretStorage.setSecret(
       auth.secretKeyFor("yhyfhgs"),
       JSON.stringify({ base: "https://api.github.com", token: "ghp_owner_secret_token" }),
@@ -471,14 +449,12 @@ esac
     };
 
     try {
-      // 1) yhyfhgs connects via auto -> resolves scoped secretStorage token.
       const r1 = await plugin.connect({ source: "auto" });
       assert.equal(r1.login, "yhyfhgs");
       assert.equal(r1.resolvedSource, "token");
       plugin.rememberProject("orbit");
       await plugin.saving;
 
-      // 2) Switch actor to sample-reviewer -> does NOT inherit yhyfhgs's token; auto resolves via `gh --user sample-reviewer`.
       currentActor = "sample-reviewer";
       await plugin.syncActorSettings();
       assert.equal(plugin.settings.source, "");
@@ -488,14 +464,12 @@ esac
       plugin.rememberProject("docs");
       await plugin.saving;
 
-      // 3) Switch actor to sample-maintainer -> auto resolves via `git credential fill` (`username=sample-maintainer`).
       currentActor = "sample-maintainer";
       await plugin.syncActorSettings();
       const r3 = await plugin.connect({ source: "auto" });
       assert.equal(r3.login, "sample-maintainer");
       assert.equal(r3.resolvedSource, "git");
 
-      // 4) External data.json overwrite does NOT clobber sample-reviewer's device-local preferences!
       currentActor = "sample-reviewer";
       await plugin.syncActorSettings();
       app._pluginData = { source: "", openIn: "right", lastProject: "orbit" };
@@ -503,13 +477,11 @@ esac
       assert.equal(plugin.settings.source, "auto");
       assert.equal(plugin.settings.lastProject, "docs");
 
-      // 5) Cross-account mismatch: remove yhyfhgs's scoped secret so `gh` fallback returns `@owner-work`.
       currentActor = "yhyfhgs";
       await plugin.syncActorSettings();
       app.secretStorage.deleteSecret(auth.secretKeyFor("yhyfhgs"));
       plugin.connection.resetSession();
 
-      // Default connect strictly rejects mismatched login with `code === "actor-mismatch"`.
       await assert.rejects(
         () => plugin.connect({ source: "auto" }),
         err => err instanceof auth.GitHubIdentityMismatchError
@@ -518,7 +490,6 @@ esac
           && err.actor === "yhyfhgs",
       );
 
-      // Explicit per-device cross-account authorization succeeds and persists expectedLogin on this device.
       const cross = await plugin.connect({ source: "auto", allowAccountMismatch: true, expectedActor: "owner-work" });
       assert.equal(cross.login, "owner-work");
       assert.equal(plugin.expectedLogin, "owner-work");

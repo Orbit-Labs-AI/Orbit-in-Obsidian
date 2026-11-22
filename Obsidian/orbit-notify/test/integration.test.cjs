@@ -24,7 +24,6 @@ test("two independent journals: transferred event files alert only the mentioned
   await delivery.refresh("bob", inbox("bob"));
   const taskId = newId(); await alice.mutate("task", taskId, task());
   const commentId = newId(); await alice.mutate("comment", commentId, { taskId, text: "@Reviewer please review $x^2$.", deleted: false });
-  // This is an immutable-file transport fixture, not a live Git/Obsidian test.
   for (const [file, content] of a.files) b.files.set(file, content); b.dirs.add(ROOT); await bob.refresh();
   const rows = inbox("bob"), mention = rows.find(row => row.reason === "Mentioned in a comment");
   assert.equal(mention.sender, "alice"); assert.equal(mention.commentId, commentId); assert.equal(rows.length, 2);
@@ -84,7 +83,6 @@ test("Obsidian adapter rechecks live provider and opens right sidebar, not a mod
   api.workspace.diagnostics.push("incomplete sync"); await assert.rejects(plugin.snapshot(), /diagnostics/);
 });
 test("a reload or an unload of Notify marks no team activity as seen; the member's own close of a tab they looked at does", async () => {
-  // Obsidian's Component.unload closes the plugin's views (it unregisters their view types) before it calls onunload.
   const pending = [];
   class Component { unload() { for (const view of this.views || []) pending.push(view.onClose()); } }
   const Notify = loadLocal(path.resolve(__dirname, "../src/plugin.js"), { Plugin: Component, ItemView: class { constructor(leaf) { this.leaf = leaf; } }, PluginSettingTab: class {}, Notice: class {} },
@@ -93,7 +91,6 @@ test("a reload or an unload of Notify marks no team activity as seen; the member
     const plugin = new Notify(), marks = [], warnings = [];
     plugin.active = true; plugin.logger = { warn: (event, data) => warnings.push([event, data?.error]) };
     plugin.markVisit = async head => { marks.push(head); };
-    // A board on 自上次查看 that was the active tab for six seconds.
     const view = new Notify.BulletinView({}, plugin);
     Object.assign(view, { range: "visit", shownHead: "abc", activeMs: 6000 });
     plugin.views = [view];
@@ -102,25 +99,21 @@ test("a reload or an unload of Notify marks no team activity as seen; the member
   const reload = setup();
   reload.plugin.unload(); await Promise.all(pending.splice(0));
   assert.deepEqual(reload.marks, []); assert.equal(reload.plugin.unloading, true);
-  // markVisit itself refuses while the plugin goes, whoever asks.
   delete reload.plugin.markVisit;
   await assert.rejects(reload.plugin.markVisit("abc"), /unloading/);
   const own = setup(); await own.view.onClose(); assert.deepEqual(own.marks, ["abc"]);
   const glance = setup(); glance.view.activeMs = 1000; await glance.view.onClose(); assert.deepEqual(glance.marks, []);
   const week = setup(); week.view.range = "week"; await week.view.onClose(); assert.deepEqual(week.marks, []);
-  // A visit that cannot be written is not recorded; the diagnostics keep the error's name only.
   const failing = setup(); failing.plugin.markVisit = async () => { throw new TypeError("No store."); };
   await failing.view.onClose(); assert.deepEqual(failing.warnings, [["notify.visit-failed", "TypeError"]]);
 });
 test("a hidden inbox is no unsaved work: Orbit Sync's busy check lets it reload Notify after an update", () => {
   const { pluginBusy } = require("../../orbit-sync/src/config-apply");
-  // A view whose element is not shown (a collapsed sidebar, another tab in front).
   class ItemView { constructor(leaf) { this.leaf = leaf; this.contentEl = { isConnected: true, isShown: () => false, ownerDocument: { hidden: false } }; } }
   const Notify = loadLocal(path.resolve(__dirname, "../src/plugin.js"), { Plugin: class {}, ItemView, PluginSettingTab: class {}, Notice: class {} },
     { append: "\nmodule.exports.ReminderView = ReminderView; module.exports.BulletinView = BulletinView;" });
   const plugin = new Notify(), leaf = view => ({ view, getViewState: () => ({ type: view.getViewType() }) });
   const inbox = new Notify.ReminderView(null, plugin), board = new Notify.BulletinView(null, plugin), note = { view: {}, getViewState: () => ({ type: "markdown" }) };
-  // A refresh while the inbox is hidden marks it to redraw once it shows.
   inbox.alive = true; inbox.queue();
   const app = { plugins: { plugins: { "orbit-notify": plugin } }, workspace: { activeLeaf: note, rootSplit: { children: [note, leaf(board)] }, rightSplit: { children: [leaf(inbox)] }, leftSplit: { children: [] } } };
   assert.equal(pluginBusy(app, "orbit-notify"), false);
@@ -138,8 +131,6 @@ test("at a start only a failure that passes by itself (Identity not ready yet) r
     await plugin.run(() => { throw Object.assign(new Error("Local reminders are not ready."), { notReady: true }); }, false);
     assert.equal(warnings.length, 1); assert.ok(plugin.startTimer);
     clearTimeout(plugin.startTimer); plugin.startTimer = undefined;
-    // The cycle's Identity check says that it waits for Identity; so does Identity's refusal to list reminders (a plain
-    // Error), but not a fault in it.
     plugin.delivery = { state: {} };
     await assert.rejects(plugin.refresh(), error => error.notReady === true && /Enable Orbit Identity/.test(error.message));
     let failure = new Error("Local reminders are not ready.");

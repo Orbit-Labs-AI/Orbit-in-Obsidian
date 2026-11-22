@@ -1,8 +1,4 @@
 "use strict";
-// Markdown lists as vote options. "Turn into a vote" reads the selected lines: the top level of one list gives the
-// options (bullets, numbers and checkboxes, mixed or not), deeper lines join their item as plain text, and a single
-// non-list line directly above the list (inside the selection, or the line before it) is the question. The quick-vote
-// popover reads its options box the same way, one option per line. Pure functions, no Obsidian.
 
 const { MAX_SCAN_LINE, normalizeQuotePrefix, unquote } = require("./fences");
 
@@ -26,7 +22,6 @@ function leadingWhitespace(line) {
   return raw.slice(0, i);
 }
 
-// Parses a list marker linearly (no backtracking regex), preserving enclosing `>` quote prefixes.
 function listItem(line) {
   const raw = String(line ?? "");
   if (raw.length > MAX_SCAN_LINE) return null;
@@ -67,7 +62,6 @@ function listItem(line) {
   };
 }
 
-// A question line as plain as Markdown allows: no heading or quote marker, no trailing colon.
 function cleanQuestion(line) {
   const raw = String(line || "");
   if (raw.length > MAX_SCAN_LINE) return "";
@@ -81,9 +75,6 @@ function cleanQuestion(line) {
   return value.trim();
 }
 
-// lines: the selected lines (whole lines); before: the line directly above the selection ("" when none).
-// Returns { ok: true, options, question, questionSelected, from, to, prefix } with from/to as indices into lines (the
-// first and last non-blank selected line, the range a vote block replaces), or { ok: false, code }.
 function parseListSelection(lines, before = "") {
   const rows = (lines || []).map(String);
   let first = 0, last = rows.length - 1;
@@ -93,7 +84,6 @@ function parseListSelection(lines, before = "") {
   for (let index = first; index <= last; index++) if (listItem(rows[index])) { start = index; break; }
   if (start < 0) return { ok: false, code: "no-list" };
   const firstItem = listItem(rows[start]);
-  // Above the list inside the selection: at most one line, which is the question.
   const lead = rows.slice(first, start).filter(line => unquote(line).rest.trim());
   if (lead.length > 1 || lead.some(line => listItem(line))) return { ok: false, code: "outside" };
   const questionSelected = lead.length === 1;
@@ -106,9 +96,7 @@ function parseListSelection(lines, before = "") {
     if (stripped.depth !== quoteDepth) return { ok: false, code: "outside" };
     const item = listItem(rows[index]), depth = indentOf(stripped.rest);
     if (item && depth === top) { items.push([item.text]); continue; }
-    // A shallower item than the first one: the selection starts inside a nested list.
     if (item && depth < top) return { ok: false, code: "nesting" };
-    // Nested items and indented continuation lines become plain text of their item.
     if (depth > top) { nested = true; items.at(-1).push(item ? item.text : stripped.rest.trim()); continue; }
     return { ok: false, code: "outside" };
   }
@@ -127,12 +115,10 @@ function parseListSelection(lines, before = "") {
   return { ok: true, options, question, questionSelected, from: first, to: last, prefix };
 }
 
-// The popover's options box: one option per line; list markers and checkboxes that came with pasted text are dropped.
 function optionLines(text) {
   return String(text || "").split(/\r?\n/).map(line => (listItem(line)?.text ?? line).replace(/\s+/g, " ").trim()).filter(Boolean);
 }
 
-// The first problem with a vote's question or option labels, as an English message key, or "".
 function checkVote(title, labels) {
   if (!String(title || "").trim()) return "Enter a decision title.";
   if (String(title).trim().length > MAX_TITLE) return "Keep the question under 300 characters.";

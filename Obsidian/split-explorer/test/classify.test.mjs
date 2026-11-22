@@ -4,8 +4,6 @@ import { loadPlugin, vault } from "./load-plugin.mjs";
 
 const { Classifier, propertyValue, toSection } = loadPlugin(["Classifier", "propertyValue", "toSection"]);
 
-// A classifier over a stub vault: `properties` maps note paths to their property value,
-// and only files with these extensions are displayable unless `all` is set.
 function setup(paths, { rules = [], properties = {}, all = false } = {}) {
   const v = vault(paths);
   const classifier = new Classifier({
@@ -13,7 +11,6 @@ function setup(paths, { rules = [], properties = {}, all = false } = {}) {
     isDisplayable: (file) => all || ["md", "canvas", "base", "png"].includes(file.extension),
   });
   classifier.setRules(rules);
-  // What a section lists, without the files Files hides anyway.
   const shown = (section) => {
     const out = [];
     const walk = (folder) => {
@@ -171,7 +168,6 @@ test("explanations name what decides an item's section", () => {
   assert.deepEqual(explain("Projects/Orbit/Plan.md"), ["agent", "pending", null, null, null]);
 });
 
-// 待审阅: Identity's review rows (api.reviews.get) and Orbit Board's rule of whom a review waits for.
 const { waitingFor, reviewWait, namesReviewers, reviewKey, treeOrder } = loadPlugin(["waitingFor", "reviewWait", "namesReviewers", "reviewKey", "treeOrder"]);
 
 test("a review waits for its reviewers while pending or revised and for its authors while changes are requested", () => {

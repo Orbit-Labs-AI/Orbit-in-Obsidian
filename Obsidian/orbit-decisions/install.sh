@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Install built plugin files only; never enable plugins or change journal data.
 set -euo pipefail
 
 if [ "$#" -ne 1 ] || [ ! -d "$1/.obsidian" ]; then
@@ -18,14 +17,12 @@ for file in main.js manifest.json styles.css; do
   fi
 done
 
-# Do not follow a linked configuration or plugins directory outside the vault.
 for directory in "$vault/.obsidian" "$vault/.obsidian/plugins"; do
   if [ -L "$directory" ] || { [ -e "$directory" ] && [ ! -d "$directory" ]; }; then
     printf 'Refusing linked or non-directory parent: %s\n' "$directory" >&2
     exit 1
   fi
 done
-# Do not replace a linked development installation or follow linked files.
 if [ -L "$target" ] || { [ -e "$target" ] && [ ! -d "$target" ]; }; then
   printf '%s\n' 'Refusing to overwrite a symlinked plugin directory. Manage that installation explicitly.' >&2
   exit 1

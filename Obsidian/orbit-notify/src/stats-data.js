@@ -1,9 +1,4 @@
 "use strict";
-// Orbit Notify: statistics dashboard facade and Obsidian runtime coordinator (`V2-ARCH-02`).
-// Integrates pure modules (`stats-records.js`, `stats-build.js`), pure-Git mode without
-// `orbit-identity` (`V2-COMP-02`), merged Git window scans + `MessageChannel` yield +
-// foreground-prioritized locking (`PERF-01`), result memoization (`PERF-13`), and v3
-// cache/baseline invalidation (`NOTIFY-BUG-06`).
 
 const { addDays, dayKey, dayRange, dayStart } = require("../../orbit-collab-core/stats");
 const { yieldTurn } = require("../../orbit-collab-core/schedule");
@@ -56,7 +51,7 @@ const CACHE_FILE = ["plugins", "orbit-notify", "stats-cache", "days-v1.json"];
 function shared(listeners) {
   return event => {
     for (const listener of listeners) {
-      try { listener(event); } catch { /* A listener's fault stays its own. */ }
+      try { listener(event); } catch {}
     }
   };
 }
@@ -120,7 +115,6 @@ class Stats {
     this.statsBackfillRun = null;
   }
 
-  // Allow pure-Git mode when `orbit-identity` is absent (`V2-COMP-02`); enforce actor/diagnostics only if loaded.
   async statsReady() {
     const api = this.provider();
     const actor = api?.getActor?.() || "";
@@ -162,7 +156,6 @@ class Stats {
     const index = await this.statsIndex(git, head, first, today);
     const range = dayRange(from, today).reverse();
     const before = dayRange(first, addDays(from, -1)).reverse();
-    // Manual refresh forces both the target range and its comparison baseline (`NOTIFY-BUG-06`).
     const stale = [
       ...range.filter(day => refresh || !this.statsFresh(day, index, cache)),
       ...before.filter(day => refresh || !this.statsFresh(day, index, cache)),
@@ -189,7 +182,7 @@ class Stats {
         for (const item of api.list("member") || []) {
           if (validLogin(item?.id) && item.history?.[0]?.at) joinedAt.set(item.id, item.history[0].at);
         }
-      } catch { /* Pure member list fallback. */ }
+      } catch {}
     }
     const roster = members.filter(member => validLogin(member?.id)).map(member => ({
       id: member.id,
@@ -271,7 +264,6 @@ class Stats {
     return Boolean(cached && cached.key === index.get(day)?.key);
   }
 
-  // Merge `fileEvents` + `addedFiles` scans across all chunks (`PERF-01`), then process chunks under priority lock.
   async statsDays(days, {
     git, head, index, onProgress, phase, force = null, cache,
     generation = this.statsGeneration || 0, priority = "foreground", signal = null,
@@ -541,7 +533,7 @@ class Stats {
       });
       if (sync) { fs.mkdirSync(paths.dirname(file), { recursive: true }); fs.writeFileSync(temporary, text, "utf8"); }
       else { await fs.promises.mkdir(paths.dirname(file), { recursive: true }); await fs.promises.writeFile(temporary, text, "utf8"); }
-      if (order < (this.statsWritten || 0)) { try { fs.rmSync(temporary, { force: true }); } catch { /* Left for the next write. */ } return; }
+      if (order < (this.statsWritten || 0)) { try { fs.rmSync(temporary, { force: true }); } catch {} return; }
       if (sync) fs.renameSync(temporary, file); else await fs.promises.rename(temporary, file);
       this.statsWritten = order;
       this.statsCacheFailure = "";
@@ -590,7 +582,7 @@ class Stats {
       let path = "";
       try { path = api.comments?.location?.(id)?.path || ""; } catch { path = ""; }
       if (!path) path = roots.get(id)?.values?.anchor?.path || "";
-      if (path) { try { const moved = api.moves?.resolve?.(path); if (typeof moved === "string" && moved) path = moved; } catch { /* The path as stored. */ } }
+      if (path) { try { const moved = api.moves?.resolve?.(path); if (typeof moved === "string" && moved) path = moved; } catch {} }
       return !path || !(hiddenPath(path) || protectedPath(path) || archivedPath(path, this.app) || inStore(path));
     };
     const review = path => {

@@ -1,22 +1,7 @@
 "use strict";
-// Orbit Notify: the team activity feed's pure parts (round Feature 12, 0.1.0-dev.6). bulletin.js reads Git and Identity's
-// records while its view is open and hands the facts here; these functions turn them into the rows the view draws, newest
-// first, with no abstract rows:
-//   (a) one row per person and page for all their edits in the range ("edited N times");
-//   (b) five or more files that one person created or changed under one folder within ten minutes, or in one commit, are
-//       one row that unfolds to the files;
-//   (c) a generic title (answer, readme, index, untitled, 未命名, notes) or one that two pages of the feed share carries
-//       its parent folder;
-//   (d) a page shows where it lives now; an archived page is left out; a deleted page is listed once, as its deletion,
-//       never as an edit or a creation, and one person's deletions are one row;
-//   (e) attachments are one row per person and folder.
-// Record events (comments, decisions and votes, tasks, reviews) come from the records as they are now. Nothing here
-// touches the vault, Git or the DOM, and no text a function receives is kept.
 const { plainText } = require("../../orbit-collab-core/notifications");
 const { splitFrontmatter } = require("../../orbit-collab-core/markdown");
 
-// Every kind of activity the type filter offers, by section: [id, section, Lucide icon, English label]. Moves and renames
-// are off by default (a folder move would otherwise fill the feed).
 const TYPES = [
   ["created", "pages", "file-plus", "New pages"], ["edited", "pages", "file-pen-line", "Page edits"], ["moved", "pages", "file-symlink", "Moves and renames"],
   ["deleted", "pages", "file-x", "Deleted pages"], ["attachment", "pages", "paperclip", "Attachments"],
@@ -27,20 +12,15 @@ const TYPES = [
   ["release", "other", "package", "Releases"],
 ];
 const TYPE_IDS = TYPES.map(([id]) => id), HIDDEN_TYPES = Object.freeze(["moved"]);
-// (b): at least this many files, within this span of time (or one commit).
 const BULK_MIN = 5, BULK_MS = 10 * 60000;
-// (c): names that say nothing about the page, also numbered ("Untitled 2", "未命名 3").
 const GENERIC = /^(?:answers?|readme|index|untitled|notes?|未命名|无标题)(?:[\s_-]*\d+)?$/iu;
 const PAGE_TYPES = new Set(["created", "edited", "moved", "deleted"]);
-// Areas of the folder grouping for rows without a page.
 const RECORDS = "\u0001records", RELEASES = "\u0001releases";
 
 const basename = path => String(path || "").split("/").at(-1).replace(/\.md$/i, "");
 const parentOf = path => { const value = String(path || ""), at = value.lastIndexOf("/"); return at < 0 ? "" : value.slice(0, at); };
 const areaOf = path => { const value = String(path || ""), at = value.indexOf("/"); return at < 0 ? "" : value.slice(0, at); };
 const isGeneric = name => GENERIC.test(String(name || "").trim());
-// A rough display width: wide (CJK, full-width) characters count two units, others one, so a label can be cut to fit a
-// fixed column without measuring the DOM.
 function isWideCode(cp) {
   if (cp < 0x1100) return false;
   return (cp <= 0x115f)
@@ -61,7 +41,6 @@ function units(text) {
   }
   return sum;
 }
-// The end of a text within `max` units, after an ellipsis: the end of a folder name is the part that tells it apart.
 function tail(text, max) {
   const value = String(text || "");
   if (units(value) <= max) return value;
@@ -70,7 +49,6 @@ function tail(text, max) {
   while (start > 0 && width + (isWideCode(chars[start - 1].codePointAt(0)) ? 2 : 1) <= max) { width += isWideCode(chars[start - 1].codePointAt(0)) ? 2 : 1; start--; }
   return `…${chars.slice(start).join("")}`;
 }
-// The deepest folder that holds all of `folders` ("" for the vault root).
 function commonFolder(folders) {
   const lists = (folders || []).map(folder => String(folder || "").split("/").filter(Boolean));
   if (!lists.length) return "";
@@ -78,7 +56,6 @@ function commonFolder(folders) {
   for (let index = 0; lists.every(parts => index < parts.length && parts[index] === lists[0][index]); index++) shared.push(lists[0][index]);
   return shared.join("/");
 }
-// The folder column: the folder's last two segments when they fit, else its last one.
 function folderLabel(folder, max = 22) {
   const parts = String(folder || "").split("/").filter(Boolean);
   if (!parts.length) return "";
@@ -86,18 +63,12 @@ function folderLabel(folder, max = 22) {
   return parts.length > 1 && units(two) <= max ? two : tail(parts.at(-1), max);
 }
 
-// (a) One row per person and page from markdownLog's commits (oldest first), renames followed within the range: the
-// person's commits of the page, the time of the first and the newest, the parent of their first commit (`base`, where
-// their edits started, at the path `start`), their newest commit (`last`, at the path `lastPath` the page had in it: a
-// later rename by someone else moves the row's `path`, not that), and whether they created, renamed or deleted the page.
-// A page created and deleted within the range is left out.
 function pageRows(commits) {
   const rows = new Map(), key = (login, path) => `${login}\u0000${path}`;
   for (const commit of commits || []) {
     const login = commit.login || "";
     for (const entry of commit.paths || []) {
       const renamed = entry.status === "R" && Boolean(entry.oldPath) && entry.oldPath !== entry.path;
-      // A rename carries every person's row of the old name to the new one.
       if (renamed) for (const [id, row] of [...rows]) if (row.path === entry.oldPath) { rows.delete(id); row.path = entry.path; rows.set(key(row.login, row.path), row); }
       const id = key(login, entry.path);
       let row = rows.get(id);
@@ -113,13 +84,6 @@ function pageRows(commits) {
   return [...rows.values()].filter(row => !(row.created && row.deleted)).map(row => ({ ...row, action: row.deleted ? "deleted" : row.created ? "created" : "edited" }));
 }
 
-// (d) Each page row at the place its page has now. `places`: exists(path); resolve(path), where a page that is not at
-// `path` lives now (or null); fate(path), the document lifecycle's { state, path }; arrived(path, start), whether the page
-// at `path` came there by a move from somewhere other than `start`; shown(path, gone), whether the view may show it (in
-// scope, not archived, hidden or private). A row follows its page; an archived, gone or hidden page is left out. A
-// deletion stays one unless its page lives on elsewhere (a move that Git's rename detection did not pair: the row becomes
-// that person's move) or went into an archive. A creation that is only the arrival of such a move is left out, since its
-// deletion side tells the move. `gitPath` keeps the path of the row's newest commit for Git reads (`lastPath`).
 function placeRows(rows, { exists, resolve, fate, arrived = () => false, shown = () => true }) {
   const out = [];
   for (const row of rows || []) {
@@ -144,8 +108,6 @@ function placeRows(rows, { exists, resolve, fate, arrived = () => false, shown =
   return out;
 }
 
-// (e) Attachments added in the range, from git.changes (A/D/R of every file, oldest first): non-Markdown files, one entry
-// per person and file at the place it has now; `since` drops commits of a time range's base that came before it.
 function attachmentRows(commits, { exists, resolve, shown = () => true, since = 0 }) {
   const rows = new Map();
   for (const commit of commits || []) {
@@ -164,17 +126,10 @@ function attachmentRows(commits, { exists, resolve, shown = () => true, since = 
   return out;
 }
 
-// Events from Identity's records between `since` and `until`, read as the records are now: { type, login, at, id, ... }.
-// `topicPath(id)` is where a document thread lives now ("" when its page is gone, archived or out of scope);
-// `reviewPath(values)` the page a review decision reviews ("" for other decisions); `review(path)` that page's review
-// ({ reviewers }); `ended(decision)` when a vote ended by its deadline without being closed (ms, 0 otherwise). Deleted,
-// conflicted and archived records give nothing. Replies are one entry per person and thread, votes one per person and
-// decision (the newest).
 function recordEvents({ comments = [], decisions = [], ballots = [], tasks = [] } = {}, { since = 0, until = Infinity, topicPath = () => "", reviewPath = () => "", review = () => null, ended = () => 0 } = {}) {
   const events = [];
   const when = value => { const at = typeof value === "number" ? value : Date.parse(value || ""); return Number.isFinite(at) && at > 0 && at >= since && at <= until ? at : 0; };
   const latest = (history, test) => { let found = null; for (const event of history || []) if (test(event.patch || {}) && (!found || String(event.at) > String(found.at))) found = event; return found; };
-  // An admin's event in the owner's name names the admin (Identity's `by`).
   const who = event => event?.by || event?.actor || "";
   const clean = record => Boolean(record) && !record.archived && !Object.keys(record.conflicts || {}).length;
   const replies = new Map();
@@ -202,8 +157,6 @@ function recordEvents({ comments = [], decisions = [], ballots = [], tasks = [] 
     if (!clean(decision)) continue;
     const values = decision.values || {}, page = reviewPath(values), created = decision.history?.[0], at = when(created?.at);
     if (page) {
-      // A review decision that the member who asked for the review opened; a reviewer's first verdict creates one too,
-      // owned by that reviewer, and that is no request (review-state.js reviewRequester).
       const owner = values.owner || who(created), info = review(page), own = (ballots || []).find(ballot => ballot?.id === `${decision.id}--${owner}`);
       const voted = Date.parse(own?.history?.[0]?.at || ""), opened = Date.parse(created?.at || "");
       if (at && info && (!(info.reviewers || []).includes(owner) || !Number.isFinite(voted) || voted - opened > 60000)) events.push({ type: "review", login: owner, at, id: decision.id, path: page, title: values.title || "" });
@@ -241,7 +194,6 @@ function recordEvents({ comments = [], decisions = [], ballots = [], tasks = [] 
       const done = values.status === "done" ? latest(history, patch => patch.status === "done") : null, doneAt = when(done?.at);
       if (doneAt) events.push({ type: "completed", login: who(done), at: doneAt, id: task.id, title });
     } else {
-      // A task in a member's task page has no event history: its creation, and its completion as its last update.
       const at = when(values.createdAt);
       if (at && values.createdBy) events.push({ type: "task", login: values.createdBy, at, id: task.id, title, assignee: values.assignee || "" });
       const doneAt = values.status === "done" ? when(values.updatedAt) : 0;
@@ -251,10 +203,6 @@ function recordEvents({ comments = [], decisions = [], ballots = [], tasks = [] 
   return events;
 }
 
-// Whether an event passes the view's filters: the reader's own activity (`actor`) only with `own` (包括我自己的); the
-// others' only when they are among the chosen members (none chosen: everyone's). The two hold together: the member filter
-// chooses whose activity among the others is listed, and `own` adds the reader's own to it, also while members are
-// chosen. Then the shown types (an edit by its renamer may still turn out to be a move) and the search text (`text(event)`).
 function passes(event, { actor = "", own = false, members = [], memberSet = null, hidden = HIDDEN_TYPES, hiddenSet = null, query = "", needle: preNeedle = null, text = () => "", lowerText = null } = {}) {
   if (actor && event.login === actor) { if (!own) return false; }
   else if (memberSet ? (memberSet.size && !memberSet.has(event.login)) : (members.length && !members.includes(event.login))) return false;
@@ -267,10 +215,6 @@ function passes(event, { actor = "", own = false, members = [], memberSet = null
   return hay.includes(needle);
 }
 
-// (b) The page rows of one person and action that form bulk rows: rows join a cluster when they share a commit with it or
-// fall within BULK_MS of its first row (a creation counts from when the page was created); in each cluster of BULK_MIN
-// or more, the deepest folder (never the vault root) that holds BULK_MIN rows not yet taken makes one group. The rest
-// stay single rows.
 function bulkGroups(rows, action) {
   const time = row => (action === "created" ? row.first || row.at : row.at), clusters = [];
   for (const row of [...rows].sort((a, b) => time(a) - time(b))) {
@@ -299,10 +243,6 @@ function bulkGroups(rows, action) {
   return { groups, singles };
 }
 
-// The rows of the feed, newest first, from placed page rows, attachments, record events and releases: (a) is pageRows',
-// (b) bulk rows of created and of edited pages (an edit by its renamer stays single: its check may make it a move), (d)
-// one deletion row per person, (e) one attachment row per person and folder. Each row has a `key` unique in the feed and
-// the `area` that the folder grouping uses; aggregate rows hold their `members`, newest first.
 function aggregate(events) {
   const rows = [], deletions = new Map(), attachments = new Map(), bulk = new Map();
   const add = (map, key, event) => { if (!map.has(key)) map.set(key, []); map.get(key).push(event); };
@@ -319,7 +259,6 @@ function aggregate(events) {
   }
   for (const list of deletions.values()) rows.push(list.length === 1 ? list[0] : { type: "deleted", login: list[0].login, folder: commonFolder(list.map(row => parentOf(row.path))), members: list, at: Math.max(...list.map(row => row.at)) });
   for (const list of attachments.values()) rows.push({ type: "attachment", login: list[0].login, folder: parentOf(list[0].path), members: list, at: Math.max(...list.map(row => row.at)) });
-  // Copies, so the events stay as they were read and the view can aggregate them again under other filters.
   const keyed = new Set();
   return rows.map(event => {
     const row = { ...event, ...(event.members ? { members: [...event.members].sort(newest) } : {}) };
@@ -335,14 +274,12 @@ function aggregate(events) {
 }
 const newest = (a, b) => b.at - a.at || String(a.key || a.path || a.id || "").localeCompare(String(b.key || b.path || b.id || ""));
 
-// (c) Names that need their folder: those that two different pages (or attachments) of the feed share.
 function repeatedNames(rows) {
   const paths = new Map();
   const add = path => { if (!path) return; const name = basename(path).toLocaleLowerCase(); if (!paths.has(name)) paths.set(name, new Set()); paths.get(name).add(path); };
   for (const row of rows || []) { if (PAGE_TYPES.has(row.type) && !row.members) add(row.path); for (const member of row.members || []) add(member.path); }
   return new Set([...paths].filter(([, set]) => set.size > 1).map(([name]) => name));
 }
-// (c) A page's title in the feed: its name, with its parent folder (cut from the start) when the name is generic or repeated.
 function pageTitle(path, repeated = new Set()) {
   const name = basename(path);
   if (!isGeneric(name) && !repeated.has(name.toLocaleLowerCase())) return name;
@@ -350,7 +287,6 @@ function pageTitle(path, repeated = new Set()) {
   return parent ? `${tail(parent, 16)} / ${name}` : name;
 }
 
-// Groups of rows in feed order: by day (default), member or folder area; each group newest first, groups by their newest row.
 function dayKey(at) {
   const date = new Date(at);
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -371,10 +307,6 @@ function groupRows(rows, grouping = "day") {
   return [...groups.values()].sort((a, b) => b.rows[0].at - a.rows[0].at || a.key.localeCompare(b.key));
 }
 
-// What an edit changed below the properties, from the page's text before (null for a new page) and after: how many lines
-// it added and removed, compared as a multiset of trimmed lines, and the first added sentence (or, when it only removed
-// text, the first removed one) as plain text. Lines of code and math blocks count but never become the sentence (an
-// inserted Orbit decision block is JSON); a new page's first sentence skips headings when there is a paragraph.
 function bodyLines(text) {
   const raw = splitFrontmatter(text, null).body.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n"), lines = [];
   let fence = "";
@@ -382,7 +314,6 @@ function bodyLines(text) {
     const value = line.trim(), marker = /^(`{3,}|~{3,}|\$\$)/.exec(value)?.[1] || "";
     if (!value) continue;
     if (marker && (!fence || (marker[0] === fence[0] && marker.length >= fence.length))) {
-      // A math block on one line ($$x$$) opens nothing.
       if (!(marker === "$$" && !fence && value.length > 2 && value.endsWith("$$"))) fence = fence ? "" : marker;
       lines.push({ text: value, code: true }); continue;
     }
@@ -412,9 +343,6 @@ function whatChanged(before, after) {
   return { added: added.length, removed: removed.length, sentence: sentence(added, before == null), removedSentence: added.length ? "" : sentence(removed) };
 }
 
-// An edit row after its body check (`result`: { body, added, removed, sentence, removedSentence }, or undefined when it
-// was not checked): kept with its counts while the text below the properties changed; a move when only its renamer's
-// rename and properties or links changed; null when nothing visible changed (a moved folder's rewritten links, properties).
 function settled(row, result) {
   if (!result || row.type !== "edited") return row;
   if (result.body) return { ...row, added: result.added, removed: result.removed, sentence: result.sentence, removedSentence: result.removedSentence };

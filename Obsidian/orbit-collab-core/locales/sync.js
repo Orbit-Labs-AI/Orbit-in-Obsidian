@@ -1,8 +1,6 @@
 "use strict";
 
-// Orbit Sync: the Git sync engine, its status bar item and panel, settings, and the conflict resolver.
 module.exports = {
-  // Status bar and panel.
   "Orbit Sync": "Orbit 同步",
   "Sync starting": "正在启动同步",
   "Syncing…": "正在同步…",
@@ -36,7 +34,6 @@ module.exports = {
   "Pause sync": "暂停同步",
   "Resume sync": "恢复同步",
   "Show sync status": "查看同步状态",
-  // Why the engine stopped or skipped files.
   "This vault is not a Git repository": "这个库不是 Git 仓库",
   "No branch is checked out": "当前没有检出分支",
   "The branch has no upstream branch": "当前分支没有上游分支",
@@ -52,7 +49,6 @@ module.exports = {
   "larger than 50 MB": "大于 50 MB",
   "inside a new hidden folder": "位于新的隐藏文件夹中",
   "executable program": "可执行程序",
-  // Settings.
   "Git sync": "Git 同步",
   "Sync this vault with Git": "用 Git 同步这个库",
   "Commits your changes, pulls and pushes every few seconds, and merges edits made at the same time. Turn off to stop all automatic Git work on this device.":
@@ -67,7 +63,6 @@ module.exports = {
   "Team settings are unavailable.": "团队设置不可用。",
   "Git sync needs Obsidian on a desktop computer.": "Git 同步需要在电脑版 Obsidian 上使用。",
   "Git sync is off on this device. Turn it on in Orbit Sync's settings.": "这台设备上的 Git 同步已关闭。请在 Orbit 同步的设置中开启。",
-  // The conflict resolver.
   "{name} changed the same place in {path} at the same time. Your text stays in the note until you choose.": "{name} 同时修改了 {path} 的同一处。在你选择之前，笔记中保留你的内容。",
   "another member": "另一位成员",
   "Kept in the note": "笔记中保留的内容",
@@ -87,7 +82,6 @@ module.exports = {
   "The other version is empty.": "对方的版本是空的。",
   "The other version is too long to insert here. Compare it with the copy {path}.": "对方的版本太长，无法插入这里。请与副本 {path} 对照。",
   "The passage changed since the conflict. Open the note and edit it by hand.": "冲突之后这段内容又被修改了。请打开笔记手动编辑。",
-  // Round 4 review: pause between steps, old Git, branch changes, hooks, stale locks, whole-file conflicts.
   "Pausing…": "正在暂停…",
   "Finishing the current step before pausing": "完成当前步骤后暂停",
   "Update Git": "请更新 Git",
@@ -103,7 +97,6 @@ module.exports = {
   "You deleted {path} while {name} changed or renamed it. Their file stays until you choose.": "{name} 修改或重命名 {path} 时，你删除了它。在你选择之前，对方的文件保留。",
   "{name} made {path} a folder while you kept a file with that name. Your file was set aside as {copy}.": "{name} 把 {path} 变成了文件夹，而你这里有同名文件。你的文件已另存为 {copy}。",
   "{name} changed the link or submodule {path} at the same time. Yours stays.": "{name} 同时修改了链接或子模块 {path}。保留你的版本。",
-  // Second review: one branch per device, outgoing names, set-aside copies, pausing while Obsidian Git syncs.
   "Another branch is checked out. Orbit Sync syncs only its own branch on this device; switch back to sync.": "当前检出的是另一个分支。Orbit 同步在这台设备上只同步自己的分支；切换回去后才会同步。",
   "A commit to push has a file name that Windows cannot use. Rename the file, then sync again.": "待推送的提交中有 Windows 无法使用的文件名。请重命名该文件后再同步。",
   "renamed to a name that is not synced": "被重命名为不会同步的名称",
@@ -111,7 +104,6 @@ module.exports = {
   "Orbit Sync is not syncing this device; Obsidian Git is. Pause Obsidian Git instead.": "这台设备现在由 Obsidian Git 同步，而不是 Orbit 同步。请改为暂停 Obsidian Git。",
   "Synced branch": "同步的分支",
   "Orbit Sync syncs only this branch on this device and stops while another branch is checked out. Set at the first sync; empty means the branch checked out then.": "Orbit 同步在这台设备上只同步这个分支，检出其他分支时会停下。首次同步时设定；留空表示使用那时检出的分支。",
-  // Round 5: the shared conflict card, the status panel and presence.
   "Sync conflict · 《{note}》": "同步冲突 ·《{note}》",
   "You and @{login} changed this passage at the same time": "你和 @{login} 同时修改了这一段",
   "You changed this passage on two devices at the same time": "你在两台设备上同时修改了这一段",
@@ -148,7 +140,6 @@ module.exports = {
   "@{name} is editing this note": "@{name} 正在编辑这篇笔记",
   "@{name} is editing": "@{name} 正在编辑",
   "{count} people are editing": "{count} 人正在编辑",
-  // Follow-up: own other device's presence, team layout at startup only.
   "You are editing “{section}” on another device": "你在另一台设备上正在编辑「{section}」",
   "You are editing this note on another device": "你在另一台设备上正在编辑这篇笔记",
   "Editing on your other device": "你在另一台设备上正在编辑",
@@ -162,7 +153,6 @@ module.exports = {
   "Unsaved text is open outside a note; save or close it, then apply the team layout.": "笔记之外还有未保存的文字；请保存或关闭后再应用团队布局。",
   "The team layout could not be applied; Obsidian refused the layout change.": "无法应用团队布局：Obsidian 拒绝了这次布局更改。",
   "{path} cannot be read or is invalid; the team layout is not captured until it is fixed.": "{path} 无法读取或无效；修复之前不会保存团队布局。",
-  // 0.1.0: files that only the maintainers change (protection.json), kept aside on members' devices.
   "These files are managed by the maintainers; your changes were saved to {folder}. To change them, contact {maintainers}.": "这些文件由维护者管理，你的修改已另存到 {folder}；如需修改请联系 {maintainers}",
   "New top-level files and folders are not synced ({paths}). Only the maintainers add them; contact {maintainers}.": "新的一级文件或文件夹不会同步（{paths}）。一级文件夹由维护者管理；如需添加请联系 {maintainers}",
   "{count} changes kept aside": "{count} 处修改已另存",
@@ -178,12 +168,10 @@ module.exports = {
   "protection rules could not be read; held for safety": "无法读取保护规则，为安全起见暂不提交",
   "The protection rules ({path}) could not be read; changes to the agent folders wait until they can be read.": "无法读取保护规则（{path}）；对智能体文件夹的修改会等到能读取时再处理。",
   "folder name differs from an existing folder only in letter case": "文件夹名与已有文件夹只差大小写",
-  // 0.1.0: the private folder (privateFolder). Ignored files move there; nothing inside it is ever committed.
   "Moved {count} files that Git ignores into {folder}; they keep their paths there.": "已把 {count} 个被 Git 忽略的文件移到 {folder}，路径保持不变",
   "Removed {count} folders that only system files kept.": "已删除 {count} 个只剩系统文件的旧文件夹",
   "{count} credential files (.env, keys) that Git ignores stay where they are; move them out of the vault.": "{count} 个被 Git 忽略的凭证文件（.env、密钥）留在原处，请把它们移出这个库",
   "inside the private folder": "位于私有文件夹中，不会同步",
-  // Feature 11: what stops a cycle, and files that are held.
   "symbolic link": "符号链接，不会同步",
   "{path} ({count} files)": "{path}（{count} 个文件）",
   "The remote history was rewritten. Orbit Sync does not merge the old history back; ask a maintainer how to move this device to the new history.":
@@ -194,7 +182,6 @@ module.exports = {
   "The Git server's SSH host key could not be verified": "无法验证 Git 服务器的 SSH 主机密钥",
   "A Git command took too long and was stopped": "一个 Git 命令运行太久，已被停止",
   "A Git process is still running in this vault; the lock was not removed.": "这个库里还有 Git 进程在运行，没有删除锁文件。",
-  // Feature 11: many files deleted at once wait for a confirmation.
   "Deletions waiting for you": "等待确认的删除",
   "{count} deletions waiting": "{count} 个删除待确认",
   "{count} files were deleted on this device at once. They are not deleted for the team until you confirm.": "这台设备上一次删除了 {count} 个文件。在你确认之前，团队的这些文件不会被删除。",
@@ -202,7 +189,6 @@ module.exports = {
   "Confirm deletion": "确认删除",
   "Restore the files": "恢复文件",
   "Sync is paused; resume it, then restore the files.": "同步已暂停；请先恢复同步，再恢复文件。",
-  // Feature 11: a forgotten pause, and the cleanup of this device's leftovers.
   "Sync has been paused since {time}, for more than a day. Nothing from this device reaches the team until you resume.": "同步从 {time} 起一直暂停，已超过一天。恢复之前，这台设备上的修改不会同步给团队。",
   "Clean up Orbit Sync's files on this device": "清理同步的本机文件",
   "Nothing to clean up.": "没有需要清理的文件。",
@@ -210,7 +196,6 @@ module.exports = {
   "Removed {count} items, {size}.": "已清理 {count} 项，{size}。",
   "could not be removed": "无法删除",
   "Clean up": "清理",
-  // Feature 12: commit-time edit rules (access.json). A refused change stays on the device, held in place.
   "{count} changes not synced: no permission": "{count} 处修改没有权限，未同步",
   "{count} changes wait for this device's account": "{count} 处修改等待确认账号",
   "{count} commits crossed the edit rules": "{count} 个提交越过了编辑规则",
@@ -249,7 +234,6 @@ module.exports = {
   "The edit rules ({file}) could not be read ({error}); the rules read before stay in force, and the next sync reads them again.": "无法读取编辑规则（{file}，{error}）；此前读到的规则继续有效，下次同步会再次读取。",
   "The edit rules ({file}) could not be read ({error}); nothing is held for them until a sync can read them.": "无法读取编辑规则（{file}，{error}）；在能读取之前，不会因编辑规则暂留任何修改。",
   "The edit rules ({path}) could not be read; Orbit Sync keeps the rules it read last until they can be read.": "无法读取编辑规则（{path}）；能读取之前，Orbit 同步沿用上次读到的规则。",
-  // Second review of the edit rules: merges that wait for a pause in typing.
   "{count} notes wait to merge the team's change: pause typing for a moment": "{count} 篇笔记等待合并团队的修改：停止输入片刻即可",
   "Waiting to merge": "等待合并",
   "The team changed these notes while you were typing. Your text stays as it is; the team's change goes in, and the note syncs, as soon as you pause typing for a moment.": "你输入时团队修改了这些笔记。你的内容保持原样；只要停止输入片刻，团队的修改就会合并进来，笔记随即同步。",

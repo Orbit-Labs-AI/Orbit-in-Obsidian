@@ -235,8 +235,6 @@ test("ReminderView.places and restore preserve scrolled pane offset without snap
 
   const view = new ReminderView({ view: {} }, { app: { workspace: {} } });
 
-  // Case (a): scrolled to 340px (partially past row r4: r4 at y=320 => top=80, body edge=100, offset=-20).
-  // When rows do not move, restore must keep scrollTop=340 with zero extra scrollTop writes.
   body.scrollTop = 340;
   body.scrollWrites = 0;
   const places = view.places(list);
@@ -246,7 +244,6 @@ test("ReminderView.places and restore preserve scrolled pane offset without snap
   assert.equal(body.scrollTop, 340);
   assert.equal(body.scrollWrites, 0);
 
-  // Case (b): prepending a 100px row above r4 advances scrollTop by 100px so r4 stays at offset=-20.
   const prepended = doc.createElement("div");
   prepended.classList.add("orbit-notify-row");
   prepended.dataset.id = "r-new";
@@ -258,13 +255,11 @@ test("ReminderView.places and restore preserve scrolled pane offset without snap
   const r4 = body.querySelectorAll(".orbit-notify-row").find(n => n.dataset.id === "r4");
   assert.equal(r4.getBoundingClientRect().top - body.getBoundingClientRect().top, -20);
 
-  // Case (c): if anchored row disappears, restore falls back to place.top.
   r4.remove();
   body.scrollTop = 0;
   view.restore(list, places);
   assert.equal(body.scrollTop, 340);
 
-  // Case (d): clamp negative computed targets to >= 0.
   const onlyRow = body.querySelectorAll(".orbit-notify-row")[0];
   body.scrollTop = 10;
   onlyRow.height = 80;
@@ -345,7 +340,6 @@ test("ReminderView.renderList skips redundant outer list.scrollTop writes within
   assert.equal(mentionsBody.scrollTop, 90);
   assert.equal(mentionsBody.scrollWrites, 0);
 
-  // Within <= 0.5px tolerance during render skips write; > 0.5px drift restores captured scrollTop.
   const baseReconcile = view.reconcile;
   view.reconcile = (pane, rows) => {
     baseReconcile(pane, rows);
@@ -431,7 +425,6 @@ test("OrbitNotifyPlugin.onSyncChanged ignores routine sync cycles and fires only
     plugin.invalidateReleases = () => { invalidated++; };
     plugin.schedule = opts => scheduleCalls.push(opts);
 
-    // Case (a): fresh plugin receiving routine cycle states (even with advancing info.at) does not bump epoch or schedule.
     for (const info of [
       { state: "synced", conflicts: 0, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: 1000 },
       { state: "syncing", conflicts: 0, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: 1000 },
@@ -446,7 +439,6 @@ test("OrbitNotifyPlugin.onSyncChanged ignores routine sync cycles and fires only
     assert.equal(scheduleCalls.length, 0);
     assert.equal(invalidated, 0);
 
-    // Case (b): advancing HEAD schedules feed+releases refresh once, then routine ticks remain silent.
     fs.writeFileSync(path.join(dir, "Pulled.md"), "# Pulled\n", "utf8");
     git("add", "Pulled.md");
     git("commit", "-q", "-m", "Pulled");
@@ -461,7 +453,6 @@ test("OrbitNotifyPlugin.onSyncChanged ignores routine sync cycles and fires only
     assert.equal(plugin.epoch, 1);
     assert.equal(scheduleCalls.length, 1);
 
-    // Case (c): actionable alerts and return to normal trigger feed:false schedules cleanly.
     await plugin.onSyncChanged({ state: "error", conflicts: 0, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: 8000 });
     assert.equal(plugin.epoch, 2);
     assert.deepEqual(scheduleCalls.at(-1), { feed: false, releases: false });
@@ -475,12 +466,10 @@ test("OrbitNotifyPlugin.onSyncChanged ignores routine sync cycles and fires only
     assert.equal(plugin.epoch, 6);
     assert.deepEqual(scheduleCalls.at(-1), { feed: false, releases: false });
 
-    // Routine cycle after recovery stays quiet.
     await plugin.onSyncChanged({ state: "syncing", conflicts: 0, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: 8500 });
     await plugin.onSyncChanged({ state: "synced", conflicts: 0, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: 8600 });
     assert.equal(plugin.epoch, 6);
 
-    // Case (d): null info and recovery from null both trigger alert updates.
     await plugin.onSyncChanged(null);
     assert.equal(plugin.epoch, 7);
     assert.deepEqual(scheduleCalls.at(-1), { feed: false, releases: false });
@@ -489,7 +478,6 @@ test("OrbitNotifyPlugin.onSyncChanged ignores routine sync cycles and fires only
     assert.equal(plugin.epoch, 8);
     assert.deepEqual(scheduleCalls.at(-1), { feed: false, releases: false });
 
-    // Case (e): held items still schedule feed refresh without bumping releases unless HEAD moved.
     plugin.feed = { hasHeld: () => true };
     await plugin.onSyncChanged({ state: "synced", conflicts: 0, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: 9500 });
     assert.equal(plugin.epoch, 9);

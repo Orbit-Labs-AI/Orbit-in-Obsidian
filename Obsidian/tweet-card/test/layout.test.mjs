@@ -4,10 +4,10 @@ import { loadPlugin } from "./load-plugin.mjs";
 
 const { mediaLayout, compositions } = loadPlugin(["mediaLayout", "compositions"]);
 
-const L = { w: 1600, h: 900 };   // landscape 16:9
-const P = { w: 900, h: 1600 };   // portrait 9:16
-const S = { w: 1000, h: 1000 };  // square
-const W = { w: 3000, h: 1000 };  // panorama 3:1
+const L = { w: 1600, h: 900 };
+const P = { w: 900, h: 1600 };
+const S = { w: 1000, h: 1000 };
+const W = { w: 3000, h: 1000 };
 const rows = (items) => [...mediaLayout(items).rows];
 
 test("every ordered split into rows is considered", () => {

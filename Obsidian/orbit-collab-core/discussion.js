@@ -14,24 +14,16 @@ const { t, language, configureI18n, registerCatalogs } = require("../orbit-core/
 const { boundDecision } = require("../orbit-core/collab/notification-links");
 const { deleteButton } = require("./delete-button");
 const kit = require("./ui-kit");
-// Only catalogued messages reach the UI: provider diagnostics may carry raw record identifiers.
 const catalogs = [require("./locales/board"), require("./locales/discussion"), require("./locales/comments"), require("./locales/store"), require("./locales/common")];
 registerCatalogs(catalogs);
 
-// Posts rows may pass mention/request topics: they are task discussions.
 const TOPIC_KINDS = { task: "task", mention: "task", request: "task", decision: "decision", document: "document" };
-// Each reply level indents by one avatar column up to MAX_DEPTH; deeper answers name the comment they answer. A root's
-// replies beyond REPLY_PEEK fold behind one control.
 const MAX_DEPTH = 2, REPLY_PEEK = 2;
 const FOLD_STYLES = ["summary", "link", "none"];
 const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
 const revision = record => JSON.stringify(record?.heads || []);
 const known = message => catalogs.some(catalog => Object.hasOwn(catalog, message));
 const createdAt = record => String(record?.history?.[0]?.at || "");
-// One Board redraw refreshes every visible thread, and each used to list (and copy) every comment of the vault. Threads
-// now share one listing per provider, grouped by topic in journal order, with reactions grouped by comment, while
-// Identity's journal revision holds; each thread gets its own copies of its topic's comments. Without a revision (an
-// older Identity) every call lists again.
 const listings = new WeakMap();
 function sharedListing(api) {
   let revision = null;
@@ -52,7 +44,6 @@ function sharedListing(api) {
   listings.set(api, entry);
   return entry;
 }
-// What a rendered thread depends on in the journal: its comments' and their reactions' revisions, never the whole vault's.
 function threadSignature(api, list) {
   const shared = sharedListing(api), ids = new Set(list.map(record => record.id));
   const reactions = shared ? list.flatMap(record => shared.reactionsOf.get(record.id) || []) : (api?.list("reaction") || []).filter(record => ids.has(record.values?.commentId));
@@ -65,9 +56,7 @@ function node(parent, tag, className, text) {
   parent.appendChild(el);
   return el;
 }
-// Icon-only controls are named by aria-label, which Obsidian shows as their tooltip.
 function named(el, label) { el.setAttribute("aria-label", label); return el; }
-// A kit button's visible label (ui-kit.js keeps it in .orbit-ui-btn-label).
 function relabel(button, text) { const label = button.querySelector(".orbit-ui-btn-label"); if (label) label.textContent = text; else button.textContent = text; }
 function action(parent, icon, label, callback, className = "") {
   const el = node(parent, "button", `orbit-ui-icon-btn mod-small orbit-discussion-action ${className}`.trim());
@@ -75,7 +64,6 @@ function action(parent, icon, label, callback, className = "") {
   if (callback) el.addEventListener("click", callback);
   return el;
 }
-// Owner actions behind ⋯ use Obsidian's menu (arrow keys, Enter and Escape are native), opened under the button.
 function openMenu(button, entries) {
   if (typeof Menu !== "function") return null;
   const menu = new Menu();
@@ -92,26 +80,22 @@ function openMenu(button, entries) {
   if (box) menu.showAtPosition({ x: box.left, y: box.bottom + 4 }, button.ownerDocument);
   return menu;
 }
-// While focus is inside `el`, Escape reaches its own handler instead of closing a surrounding dialog (Obsidian
-// dispatches hotkeys on window keydown capture). Returns the release function.
 function escapeScope(app, el) {
   const keymap = app?.keymap;
   if (typeof Scope !== "function" || typeof keymap?.pushScope !== "function") return () => {};
   let scope, pushed = false;
   try { scope = new Scope(app.scope); scope.register([], "Escape", () => true); } catch { return () => {}; }
-  const pop = () => { if (!pushed) return; pushed = false; try { keymap.popScope(scope); } catch { /* Already removed. */ } };
-  el.addEventListener("focusin", () => { if (pushed) return; try { keymap.pushScope(scope); pushed = true; } catch { /* Keep defaults. */ } });
+  const pop = () => { if (!pushed) return; pushed = false; try { keymap.popScope(scope); } catch {} };
+  el.addEventListener("focusin", () => { if (pushed) return; try { keymap.pushScope(scope); pushed = true; } catch {} });
   el.addEventListener("focusout", event => { if (!event.relatedTarget || !el.contains(event.relatedTarget)) pop(); });
   return pop;
 }
-// Undo rows end at their deadline. One shared timer then asks every view (threads, the comments page, margins, the
-// Board) to refresh, so a deleted comment settles to its placeholder or disappears everywhere at once.
 let expiry = null;
 function settleAt(app, until) {
   if (!Number.isFinite(until) || typeof app?.workspace?.trigger !== "function") return;
   if (expiry && expiry.app === app && expiry.until <= until) return;
   if (expiry) clearTimeout(expiry.timer);
-  const timer = setTimeout(() => { if (expiry?.timer === timer) expiry = null; try { app.workspace.trigger("orbit-comments:changed"); } catch { /* Unloaded. */ } }, Math.max(0, until - Date.now()) + 80);
+  const timer = setTimeout(() => { if (expiry?.timer === timer) expiry = null; try { app.workspace.trigger("orbit-comments:changed"); } catch {} }, Math.max(0, until - Date.now()) + 80);
   timer?.unref?.();
   expiry = { app, until, timer };
 }
@@ -124,7 +108,6 @@ function relativeTime(at, now = Date.now()) {
   try { return new Intl.RelativeTimeFormat(language(), { numeric: "auto" }).format(Math.round(seconds / span), unit); }
   catch { return new Date(time).toLocaleString(); }
 }
-// One plain line from Markdown for summaries: no syntax, links reduced to their text.
 function excerpt(text, limit = 140) {
   return String(text || "")
     .replace(/```[\s\S]*?```/g, " ").replace(/!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)/g, " ")
@@ -132,39 +115,22 @@ function excerpt(text, limit = 140) {
     .replace(/<[^>]+>/g, "").replace(/[*_~`>#$]/g, "").replace(/\s+/g, " ").trim().slice(0, limit);
 }
 const memberList = api => { try { return api?.getMembers?.() || []; } catch { return []; } };
-// Aliases are user content: never pass them through t().
 const labelOf = (members, login) => members.find(member => member?.id === login)?.label || (login ? `@${login}` : t("Unknown"));
-// The receipt hiding a comment ({ receipt, actor, at }), or null; Identity may be reloading.
 const hiddenOf = (api, id) => { try { return api?.hidden?.("comment", id) || null; } catch { return null; } };
 const fallbackDrafts = new WeakMap();
-/** Resolve Obsidian UI locale ("en" | "zh-CN") when Orbit Identity is absent or disabled. */
 function obsidianLanguage() {
   try {
     const saved = globalThis.localStorage?.getItem?.("language");
     if (saved) return String(saved).toLowerCase().startsWith("en") ? "en" : "zh-CN";
-  } catch { /* No storage in tests. */ }
+  } catch {}
   try {
     const { moment } = require("obsidian");
     const locale = typeof moment?.locale === "function" ? moment.locale() : "";
     if (locale) return String(locale).toLowerCase().startsWith("en") ? "en" : "zh-CN";
-  } catch { /* No Obsidian moment in tests. */ }
+  } catch {}
   return "zh-CN";
 }
 
-// Inline discussion: a toggle (icon + count) and a section in normal flow under its card. Hosts may fold the
-// thread to its latest `peek` comments behind a one-line summary ("summary"), behind a quiet "show all" link
-// ("link", when the host already shows people and time) or never ("none"). The view owns `drafts`; text is
-// never written until an explicit post/save. The returned cleanup is idempotent; `owner` must be a loaded
-// Obsidian Component.
-//
-// Every row follows one grid: a fixed avatar column, then the name line, body, reactions and actions in the body
-// column. Each reply level indents by one avatar column. A deleted comment is a soft delete (`deleted: true`, text
-// kept in the journal): for about 8 s its row offers Deleted · Undo; afterwards it stays as a muted placeholder
-// while replies remain, else it disappears. Delete permanently (inline confirmation) hides the comment with its
-// replies behind a deletion receipt; its undo removes the receipt. An archived decision's thread is read-only.
-// `focusCommentId` (navigation from Notify, Board or Decisions) opens the thread, unfolds what hides that comment,
-// scrolls to it and flashes it; the returned handle's `focus(commentId)` does the same later (without an ID it
-// focuses the composer, as before).
 function renderDiscussion(parent, options = {}) {
   const { app, owner, topicId, sourcePath = "", drafts, notify = () => {}, onToggle = null, initiallyOpen = false, showComposer = false, placeholder = "" } = options;
   const topicKind = TOPIC_KINDS[options.topicKind];
@@ -182,7 +148,6 @@ function renderDiscussion(parent, options = {}) {
   let commentsSignature = "", commentsOwner = null, editOwner = null, editEditor = null, editForm = null, editError = null, pendingRebuild = false;
   let renderedEditId = "", renderedParentId = "", renderedConfirmId = "", lastRenderedList = [];
   let focusWanted = false, lastEditor = null, watching = false, times = [], clamps = [], measureFrame = null, measurePending = false, refreshTimer = null;
-  // Comments rendered last time (a fully deleted one leaves an undo row where it was); confirmation and focus targets.
   let lastShown = new Map(), confirmBox = null, releaseConfirm = () => {}, focusAfter = null;
   const rows = new Map(), articles = new Map(), undoButtons = new Map(), moreButtons = new Map();
   const provider = () => {
@@ -190,7 +155,6 @@ function renderDiscussion(parent, options = {}) {
     return api?.version === 1 ? api : null;
   };
   const root = node(parent, "section", "orbit-discussion");
-  // The toggle is a quiet small kit button: the icon, then the count as its label (square while there is none).
   const toggle = kit.button(root, { icon: "message-square", variant: "quiet", size: "small" });
   toggle.classList.add("orbit-discussion-toggle");
   const badge = node(toggle, "span", "orbit-ui-btn-label orbit-discussion-count");
@@ -202,15 +166,11 @@ function renderDiscussion(parent, options = {}) {
   const start = node(body, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-start"); start.type = "button";
   setIcon(node(start, "span", "orbit-discussion-start-icon"), "message-square-plus");
   const startLabel = node(start, "span", "");
-  // The people in charge of a task or decision topic (its owner and assignees, a decision's owner, and every admin) close
-  // the whole discussion: their own open conversations resolve and a resolved closing note becomes its newest comment
-  // (comments.js topicState). Board's post cards hide it with the start control; they offer the same step themselves.
   const closeAll = node(body, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-start orbit-discussion-close"); closeAll.type = "button"; closeAll.hidden = true;
   setIcon(node(closeAll, "span", "orbit-discussion-start-icon"), "check-circle-2");
   node(closeAll, "span", "", "Resolve discussion");
   closeAll.title = t("You are in charge of this item: mark the whole discussion as resolved, also while others' conversations are open. Any newer comment reopens it.");
   const slot = node(body, "div", "orbit-discussion-compose-slot");
-  // The composer is a row of the same grid: the writer's avatar, then everything else in the body column.
   const editorBox = node(slot, "div", "orbit-discussion-editor");
   const editorAvatar = node(editorBox, "div", "orbit-discussion-avatar");
   const editorMain = node(editorBox, "div", "orbit-discussion-editor-main");
@@ -220,8 +180,6 @@ function renderDiscussion(parent, options = {}) {
   const stale = node(editorMain, "div", "orbit-discussion-stale"); stale.setAttribute("role", "status");
   const staleText = node(stale, "span", "");
   const review = node(stale, "button", "orbit-ui-btn mod-quiet mod-small orbit-discussion-review", "Review latest topic (keep draft)"); review.type = "button";
-  // The composer (a full Markdown editor) is built on first use: writing, replying, or a kept draft to show. Cards that
-  // only show a thread never build one.
   const composerSlot = node(editorMain, "div", "orbit-discussion-composer");
   let composer = null;
 
@@ -261,8 +219,6 @@ function renderDiscussion(parent, options = {}) {
     if (shared) return structuredClone(shared.byTopic.get(`${topicKind}\0${topicId}`) || []);
     return (api?.list("comment") || []).filter(record => { const topic = commentTopic(record.values); return topic.kind === topicKind && topic.id === topicId; });
   }
-  // An archived decision keeps its discussion readable, but nothing in it can change; so does a document-bound decision
-  // of a deleted page, archived by derivation while the page stays deleted.
   function isArchived(api) {
     try {
       const record = topicKind === "decision" ? api?.get("decision", topicId) : null;
@@ -291,8 +247,6 @@ function renderDiscussion(parent, options = {}) {
     return Boolean(actor && (rootRecord.values?.owner === actor || adminAccess(api, actor).admin));
   }
   const resolvedTopic = api => topicKind === "document" && Boolean(api?.get("comment", topicId)?.values.resolved);
-  // What "Resolve discussion" does for the actor now: their own open roots, and whether a closing note is needed (unless
-  // one of those roots is already the newest comment); null when the actor is not in charge or nobody else's is open.
   function closeTargets(api) {
     if (topicKind === "document" || typeof api?.comments?.resolve !== "function" || typeof api?.comments?.add !== "function") return null;
     const actor = api.getActor?.(), list = records(api);
@@ -316,7 +270,6 @@ function renderDiscussion(parent, options = {}) {
       if (written) await live.comments.resolve(written.id, true, { ...revisionNow(), expectedHeads: written.heads || [] });
     });
   }
-  // A draft is stale only when its captured identity/topic/parent revision no longer matches.
   function staleState(api) {
     if (!(draft.text || "").trim() || !api) return "";
     if (Object.hasOwn(draft, "actor") && draft.actor !== api.getActor()) return "actor";
@@ -326,9 +279,6 @@ function renderDiscussion(parent, options = {}) {
     const target = draft.parentId && records(api).find(record => record.id === draft.parentId);
     return target && draft.parentHeads && revision(target) !== JSON.stringify(draft.parentHeads) ? "topic" : "";
   }
-  // `row` scopes the error to the comment that caused it (react, resolve, delete); otherwise it shows at the composer.
-  // Lifecycle writes on a document whose note is deleted/detached/ambiguous stay allowed for the thread owner and admins;
-  // permanent purges and receipt undos only require a healthy provider.
   async function write(callback, row = "", { topic = true, lifecycle = false } = {}) {
     if (busy || !alive) return false;
     actionError = ""; rowError = null; busy = true; refresh();
@@ -345,7 +295,6 @@ function renderDiscussion(parent, options = {}) {
       return true;
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : "";
-      // Provider diagnostics may contain raw record identifiers; keep them out of ordinary UI.
       const text = known(message) ? t(message, failure?.values && typeof failure.values === "object" ? failure.values : {}) : t(row ? "The action failed. Refresh and try again." : "Could not save the comment. Your draft is kept. Review the topic and diagnostics before retrying.");
       if (row) rowError = { id: row, message: text }; else actionError = text;
       return false;
@@ -373,7 +322,6 @@ function renderDiscussion(parent, options = {}) {
       });
       if (draft.text === text) { draft.text = ""; if (alive) composer?.setValue(""); }
       if (draft.parentId === parentId) { draft.parentId = ""; draft.parentHeads = undefined; }
-      // The composer closes after a post; focus moves to the control that opens it again.
       draft.compose = false; focusWanted = false; composer?.release?.();
       if (alive) setTimeout(() => { if (alive && !start.hidden && !body.hidden && (doc.activeElement === doc.body || !doc.activeElement)) start.focus?.({ preventScroll: true }); }, 0);
     });
@@ -398,7 +346,6 @@ function renderDiscussion(parent, options = {}) {
     refresh(); ensureComposer()?.layout(); composer?.focus();
   }
   function stopReply() { draft.parentId = ""; draft.parentHeads = undefined; refresh(); }
-  // Escape and Cancel close the composer; the text stays as a draft for the next reply or comment.
   function cancelCompose() {
     if (showComposer && !draft.parentId) { setOpen(false); if (toggle.isConnected !== false && !toggle.hidden) toggle.focus?.({ preventScroll: true }); return; }
     draft.compose = false; draft.parentId = ""; draft.parentHeads = undefined; actionError = ""; focusWanted = false;
@@ -407,7 +354,6 @@ function renderDiscussion(parent, options = {}) {
     if (!start.hidden) start.focus?.({ preventScroll: true });
   }
   function openComposer() { draft.compose = true; expanded = true; draft.open = true; refresh(); ensureComposer()?.layout(); composer?.focus(); }
-  // The one composer moves under the comment being answered, or back to the thread's end.
   function placeComposer() {
     const target = (draft.parentId && rows.get(draft.parentId)) || slot;
     if (editorBox.parentNode === target) return;
@@ -415,9 +361,6 @@ function renderDiscussion(parent, options = {}) {
     moveNode(target, editorBox);
     if (focused && !composer.hasFocus()) composer.focus();
   }
-  // Rebuilding the thread would replace an editor (or move the reply form under the pointer)
-  // while the member works in it; keep active reply/edit forms intact across external refreshes
-  // even if focus temporarily moves into the note body.
   function editingInThread(list = lastRenderedList, writable = null) {
     if ((draft.confirm?.id || "") !== renderedConfirmId || (draft.editId || "") !== renderedEditId || (draft.parentId || "") !== renderedParentId) return false;
     if (writable === false) return false;
@@ -486,8 +429,6 @@ function renderDiscussion(parent, options = {}) {
     editError = node(form, "p", "orbit-discussion-error"); editError.setAttribute("role", "alert");
   }
 
-  // Reaction totals are small pills under the text (click to toggle your own); the hover bar adds one. A read-only
-  // thread keeps the totals and has no hover bar (`tools` is null).
   function reactions(main, tools, row, record, api, topicHeads) {
     const summary = api.comments.reactions(record.id);
     const actor = api.getActor(), own = api.get("reaction", `${record.id}--${actor}`);
@@ -503,7 +444,6 @@ function renderDiscussion(parent, options = {}) {
         quick.setAttribute("aria-pressed", String(summary.own === value)); quick.disabled = disabled;
       }
       if (!summary[value]) continue;
-      // A total is a small kit button (the icon and the count); the member's own reaction reads pressed.
       const pill = kit.button(pills, { icon, label: String(summary[value]), size: "small", tooltip: `${t(label)} · ${summary[value]}`, pressed: summary.own === value, disabled, onClick: react(value) });
       pill.classList.add("orbit-discussion-reaction"); pill.classList.toggle("is-own", summary.own === value);
     }
@@ -522,8 +462,6 @@ function renderDiscussion(parent, options = {}) {
     }
   }
 
-  // Soft delete and its undo: the owner's `deleted` flag (an admin's too, on another member's comment), written with the
-  // reviewed comment and topic revisions.
   async function setDeleted(live, actor, id, deleted, topicHeads) {
     const current = live.get("comment", id);
     if (!current) throw new Error("This item no longer exists. Refresh to see the current list.");
@@ -542,13 +480,11 @@ function renderDiscussion(parent, options = {}) {
       if (draft.editId === record.id) { draft.editId = ""; draft.editText = ""; draft.editOriginal = ""; }
     }, record.id, { lifecycle: true }).then(done => { if (done) settleFocus(record.id); });
   }
-  // Restores a soft delete (an undo row or a placeholder's Restore) or removes the actor's own deletion receipt (an
-  // admin's: anyone's).
   function restoreComment(record, mode) {
     void write(async (live, actor) => {
       if (mode !== "receipt") {
         let heads = {};
-        try { heads = topicRevision(live); } catch { /* The write reports the unavailable topic. */ }
+        try { heads = topicRevision(live); } catch {}
         return setDeleted(live, actor, record.id, false, heads);
       }
       const hidden = hiddenOf(live, record.id);
@@ -559,7 +495,6 @@ function renderDiscussion(parent, options = {}) {
       else throw new Error("Update Orbit Identity to delete comments.");
     }, record.id, { topic: mode !== "receipt", lifecycle: mode !== "receipt" }).then(done => { if (!done) return; focusAfter = { kind: "more", id: record.id }; if (alive) applyFocus(); });
   }
-  // Full deletion after the inline confirmation: a receipt hides the comment, its replies and their reactions.
   function purgeComment(record) {
     void write(async (live, actor) => {
       const current = live.get("comment", record.id);
@@ -574,18 +509,16 @@ function renderDiscussion(parent, options = {}) {
       if (gone(draft.editId)) { if (draft.editDrafts) delete draft.editDrafts[draft.editId]; draft.editId = ""; draft.editText = ""; draft.editOriginal = ""; }
     }, record.id, { topic: false }).then(done => { if (done) settleFocus(record.id); });
   }
-  // After a deletion, focus moves to the row's Undo, else to the control that starts a comment.
   function settleFocus(id) { focusAfter = { kind: "undo", id }; if (alive) applyFocus(); }
   function applyFocus() {
     const target = focusAfter; focusAfter = null;
     if (!target || !alive) return;
     const el = target.kind === "undo" ? undoButtons.get(target.id) : target.kind === "confirm" ? confirmBox?.querySelector?.(".orbit-discussion-confirm-cancel") : target.kind === "more" ? moreButtons.get(target.id) : null;
     const fallback = !start.hidden && !body.hidden ? start : toggle;
-    try { (el && el.isConnected !== false ? el : fallback).focus?.({ preventScroll: true }); } catch { /* Detached. */ }
+    try { (el && el.isConnected !== false ? el : fallback).focus?.({ preventScroll: true }); } catch {}
   }
   function openConfirm(record) { draft.confirm = { id: record.id }; rowError = null; commentsSignature = ""; focusAfter = { kind: "confirm" }; refresh(); applyFocus(); }
   function closeConfirm(id) { draft.confirm = null; commentsSignature = ""; focusAfter = { kind: "more", id }; refresh(); applyFocus(); }
-  // The inline confirmation states what disappears; Cancel has the default focus and Escape cancels.
   function confirmPanel(main, record, replies) {
     const box = confirmBox = node(main, "div", "orbit-discussion-confirm");
     box.setAttribute("role", "group");
@@ -603,20 +536,16 @@ function renderDiscussion(parent, options = {}) {
     releaseConfirm = escapeScope(app, box);
   }
 
-  // Long comments clamp to about six lines, measured from the rendered height; "Show more" reveals the rest. Only a
-  // box that reaches the cap counts: inline math may hang a few pixels below a short line. All boxes are prepared
-  // first, then read, then written, so one pass costs one layout however many comments the thread has.
   function measure(list) {
     if (!alive) return;
     const live = list.filter(([text]) => text.isConnected);
-    // A box measured while detached (hosts re-attach sections on render) is measured again on the next refresh.
     measurePending = live.length < list.length;
     const open = ([, , id]) => (draft.unclamped || []).includes(id);
     for (const clamp of live) { clamp[0].classList.add("orbit-ui-clamp"); clamp[0].classList.toggle("is-expanded", open(clamp)); }
     const sizes = live.map(clamp => {
       if (open(clamp)) return null;
       let cap = NaN;
-      try { cap = parseFloat(win?.getComputedStyle?.(clamp[0]).maxHeight); } catch { /* No layout: never clamp. */ }
+      try { cap = parseFloat(win?.getComputedStyle?.(clamp[0]).maxHeight); } catch {}
       return { cap, height: clamp[0].clientHeight || 0, scroll: clamp[0].scrollHeight || 0 };
     });
     live.forEach(([text, more, id], index) => {
@@ -626,8 +555,6 @@ function renderDiscussion(parent, options = {}) {
       relabel(more, t(expanded ? "Show less" : "Show more")); more.setAttribute("aria-expanded", String(expanded));
     });
   }
-  // A short timer, not an animation frame: a window in the background runs no frames, yet a thread moved into it
-  // (hosts re-render by re-attaching sections) must be measured before it is shown.
   function scheduleMeasure() {
     if (measureFrame !== null || !alive) return;
     measureFrame = setTimeout(() => { measureFrame = null; measure(clamps); }, 30);
@@ -635,25 +562,21 @@ function renderDiscussion(parent, options = {}) {
   const resizes = win?.ResizeObserver ? new win.ResizeObserver(() => scheduleMeasure()) : null;
 
   const isFolded = () => foldStyle !== "none" && (draft.folded ?? foldedByDefault);
-  // `order` holds the live comments only: deleted placeholders and undo rows are not part of the summary.
   function renderFold(folded, order, api, members) {
-    // The "link" style is a kit link button; the summary is a row of the thread's grid (avatars, count, first words).
     fold.replaceChildren(); fold.className = `orbit-discussion-fold is-${foldStyle}${foldStyle === "link" ? " orbit-ui-btn mod-link mod-small" : ""}`;
     fold.setAttribute("aria-expanded", String(!folded));
     if (foldStyle === "link") { node(fold, "span", "orbit-ui-btn-label").textContent = folded ? t("Show all {count} comments", { count: order.length }) : t("Show less"); return; }
-    // The chevron sits in the avatar column; the summary starts where comment bodies start.
     setIcon(node(fold, "span", "orbit-discussion-fold-icon"), folded ? "chevron-right" : "chevron-down");
     const line = node(fold, "span", "orbit-discussion-fold-main");
     const byTime = [...order].sort((a, b) => createdAt(a.record).localeCompare(createdAt(b.record)));
     if (folded) {
       const people = node(line, "span", "orbit-discussion-people");
       for (const login of [...new Set([...byTime].reverse().map(entry => entry.record.values.owner).filter(Boolean))].slice(0, 3)) {
-        try { api?.renderPerson?.(people, login, { members }); } catch { /* Avatars are optional. */ }
+        try { api?.renderPerson?.(people, login, { members }); } catch {}
       }
     }
     node(line, "span", "orbit-discussion-fold-count").textContent = t("{count} comments", { count: order.length });
     if (!folded) return;
-    // First words of the root (the first comment in reading order), then the time of the latest one.
     node(line, "span", "orbit-discussion-excerpt").textContent = excerpt(order[0]?.record.values.text);
     const last = createdAt(byTime.at(-1)?.record);
     if (Number.isFinite(Date.parse(last))) {
@@ -662,8 +585,6 @@ function renderDiscussion(parent, options = {}) {
     }
   }
 
-  // Own deletions still undoable in place, keyed by comment ID: soft deletes from the records themselves; full
-  // deletions of comments shown last time, from their receipts. Only the topmost comment of one deletion gets a row.
   function pendingUndo(api, list) {
     const actor = api?.getActor?.(), now = Date.now(), undo = new Map(), present = new Set(list.map(record => record.id)), ghosts = [];
     for (const record of list) { const found = recentDeletion(record, null, actor, now); if (found) undo.set(record.id, found); }
@@ -682,7 +603,7 @@ function renderDiscussion(parent, options = {}) {
   function renderComments(api, list) {
     lastRenderedList = list;
     let currentTopicRevision = {};
-    try { currentTopicRevision = topicRevision(api); } catch { /* Keep unavailable topic history readable. */ }
+    try { currentTopicRevision = topicRevision(api); } catch {}
     const members = memberList(api), folded = isFolded(), { undo, ghosts } = pendingUndo(api, list);
     const actor = api?.getActor(), writable = available(api), archived = isArchived(api), access = adminAccess(api, actor);
     const canHealthy = healthyLifecycle(api), canLifecycle = canWriteLifecycle(api);
@@ -699,7 +620,6 @@ function renderDiscussion(parent, options = {}) {
     commentsOwner = new Component(); component.addChild(commentsOwner);
     resizes?.disconnect();
     thread.replaceChildren(); rows.clear(); articles.clear(); undoButtons.clear(); moreButtons.clear(); times = []; clamps = [];
-    // A reply whose parent a deletion receipt hides (it synced after the deletion) keeps a placeholder parent.
     const all = [...list, ...ghosts], byId = new Map(all.map(record => [record.id, record]));
     for (const record of [...all]) {
       const parentId = record.values.parentId;
@@ -707,7 +627,6 @@ function renderDiscussion(parent, options = {}) {
       const stub = { id: parentId, values: { owner: "", parentId: "", deleted: true }, heads: [], conflicts: {}, history: [{ at: createdAt(record) }], receiptHidden: true };
       byId.set(parentId, stub); all.push(stub);
     }
-    // Journal order follows event file names; a conversation reads in time order.
     all.sort((a, b) => createdAt(a).localeCompare(createdAt(b)));
     const children = new Map();
     for (const record of all) {
@@ -716,7 +635,6 @@ function renderDiscussion(parent, options = {}) {
       children.get(parentId).push(record);
     }
     const kindOf = record => undo.has(record.id) ? "undo" : record.receiptHidden ? "hidden" : record.values.deleted ? "deleted" : "live";
-    // A deleted comment stays as a placeholder only while something under it is still shown (post-order, cycle-safe).
     const visible = new Set(), visited = new Set();
     for (const first of all) {
       const stack = [[first, false]];
@@ -731,7 +649,6 @@ function renderDiscussion(parent, options = {}) {
         for (const child of children.get(record.id) || []) if (!visited.has(child.id)) stack.push([child, false]);
       }
     }
-    // Display order: depth-first, cycle-safe; replies stay nested under a placeholder at their own depth.
     const order = [], seen = new Set();
     const walk = first => {
       const pending = first.map(record => [record, 0, null]).reverse();
@@ -746,15 +663,12 @@ function renderDiscussion(parent, options = {}) {
     };
     walk(children.get("") || []);
     for (const record of all) if (!seen.has(record.id)) walk([record]);
-    // Folded: only the latest `peek` live comments (newest by time, later rows first on ties) stay visible, plus
-    // undo rows. A comment being answered, edited or confirmed for deletion is never hidden.
     const live = order.filter(entry => entry.kind === "live");
     const pinned = new Set([draft.parentId, draft.editId, draft.confirm?.id].filter(Boolean));
     const latest = new Set(live.map((entry, index) => [entry, index]).sort(([a, i], [b, j]) => createdAt(b.record).localeCompare(createdAt(a.record)) || j - i)
       .slice(0, peek).map(([entry]) => entry.record.id));
     const foldable = foldStyle !== "none" && live.length > Math.max(peek, 1);
     const foldedNow = foldable && folded && order.every(entry => !pinned.has(entry.record.id) || latest.has(entry.record.id));
-    // Unfolded: a root's replies beyond REPLY_PEEK fold behind one control; the first, the latest and undo rows stay.
     const hiddenReplies = new Set(), moreAfter = new Map();
     for (let i = 0; i < order.length;) {
       let j = i + 1;
@@ -769,14 +683,12 @@ function renderDiscussion(parent, options = {}) {
     fold.hidden = !foldable;
     root.classList.toggle("is-folded", foldedNow);
     if (foldable) renderFold(foldedNow, live, api, members);
-    // Live replies of a comment (a document root takes its whole thread): what a full deletion takes along.
     const liveReplies = record => {
       if (topicKind === "document" && record.id === topicId) return list.filter(item => item.id !== record.id && !item.values.deleted && !conflicted(item)).length;
       let total = 0; const stack = [...(children.get(record.id) || [])], counted = new Set([record.id]);
       while (stack.length) { const item = stack.pop(); if (counted.has(item.id)) continue; counted.add(item.id); if (kindOf(item) === "live") total++; stack.push(...(children.get(item.id) || [])); }
       return total;
     };
-    // Core refuses replies and edits below a comment that a deletion receipt hides.
     const detached = record => {
       const visited = new Set([record.id]);
       for (let parentId = record.values.parentId; parentId; parentId = byId.get(parentId)?.values.parentId) {
@@ -792,7 +704,6 @@ function renderDiscussion(parent, options = {}) {
     for (const entry of order) {
       const { record, depth, parentRecord, kind } = entry;
       if (!record.receiptHidden) shown.set(record.id, record);
-      // An admin manages another member's comment like its owner, except its words: resolve, delete, restore.
       const login = record.values.owner, own = Boolean(login) && login === actor, manage = own || (Boolean(login) && access.admin), placeholderRow = kind !== "live";
       const purgeAllowed = writable || (canHealthy && !record.receiptHidden && (own || access.admin));
       const row = node(thread, "article", "orbit-discussion-comment");
@@ -806,7 +717,6 @@ function renderDiscussion(parent, options = {}) {
       const avatar = node(row, "div", "orbit-discussion-avatar");
       const main = node(row, "div", "orbit-discussion-main");
       if (placeholderRow) {
-        // Deleted: a neutral avatar and one muted line; no name, body, reactions or reply.
         node(avatar, "span", "orbit-discussion-ghost").setAttribute("aria-hidden", "true");
         const line = node(main, "div", "orbit-discussion-meta orbit-discussion-deleted");
         if (kind === "undo") {
@@ -816,7 +726,6 @@ function renderDiscussion(parent, options = {}) {
           restore.classList.add("orbit-discussion-undo");
           undoButtons.set(record.id, restore);
         } else node(line, "span", "orbit-discussion-deleted-text", "This comment was deleted");
-        // The owner (or an admin) can restore a placeholder or delete it for good, with the replies it keeps.
         if (kind === "deleted" && manage && !readOnly) {
           const tools = node(row, "div", "orbit-discussion-actions");
           const more = action(tools, "more-horizontal", "More actions", () => openMenu(more, [
@@ -828,11 +737,10 @@ function renderDiscussion(parent, options = {}) {
         if (draft.confirm?.id === record.id && manage && !readOnly) confirmPanel(main, record, liveReplies(record));
       } else {
         if (login) row.style.setProperty("--orbit-person-hue", String(personColor(login, members)));
-        try { api?.renderPerson?.(avatar, login, { members }); } catch { /* Avatars are optional. */ }
+        try { api?.renderPerson?.(avatar, login, { members }); } catch {}
         rows.set(record.id, main);
         const meta = node(main, "div", "orbit-discussion-meta");
         node(meta, "span", "orbit-discussion-author-name").textContent = labelOf(members, login);
-        // Deeper answers (and replies shown alone while folded) name the comment they answer.
         if (depth > 0 && parentRecord) node(meta, "span", "orbit-discussion-reply-to").textContent = `↳ ${kindOf(parentRecord) === "live" ? labelOf(members, parentRecord.values.owner) : t("Deleted comment")}`;
         const at = createdAt(record);
         if (at && Number.isFinite(Date.parse(at))) {
@@ -843,7 +751,6 @@ function renderDiscussion(parent, options = {}) {
         if (!record.values.parentId && record.values.resolved) node(meta, "span", "orbit-ui-chip orbit-discussion-badge", "Resolved").dataset.tone = "green";
         let origin = record;
         for (const visitedIds = new Set(); origin?.values.parentId && byId.has(origin.values.parentId) && !visitedIds.has(origin.id);) { visitedIds.add(origin.id); origin = byId.get(origin.values.parentId); }
-        // A read-only (archived) thread has no hover actions at all.
         const tools = readOnly ? null : node(row, "div", "orbit-discussion-actions");
         const editing = own && !readOnly && draft.editId === record.id, cut = detached(record);
         if (conflicted(record) && !editing) node(main, "p", "orbit-discussion-note", "Comment has conflicting versions.");
@@ -857,7 +764,7 @@ function renderDiscussion(parent, options = {}) {
           });
           clamps.push([text, more, record.id]);
           void markdown(record.values.text, text, commentsOwner).then(() => {
-            try { const rendered = text.children?.[0]; if (rendered && resizes) resizes.observe(rendered); } catch { /* Detached. */ }
+            try { const rendered = text.children?.[0]; if (rendered && resizes) resizes.observe(rendered); } catch {}
             scheduleMeasure();
           }, () => {});
         }
@@ -892,8 +799,6 @@ function renderDiscussion(parent, options = {}) {
             }, record.id, { lifecycle: true }); });
             resolve.disabled = busy || !lifecycleAllowed || conflicted(record);
           }
-          // ⋯: Delete (soft; replies stay under a placeholder) and, on thread roots, comments with replies or ones
-          // below a hidden comment, Delete permanently (inline confirmation; a receipt hides everything it takes).
           const replies = liveReplies(record), entries = [];
           if (!cut) entries.push({ title: "Delete", icon: "trash", disabled: busy || !lifecycleAllowed || conflicted(record), action: () => softDelete(record, contextRevision) });
           if (!record.values.parentId || replies || cut || !writable) entries.push({ title: "Delete permanently", icon: "trash-2", warning: true, disabled: busy || !purgeAllowed, action: () => openConfirm(record) });
@@ -902,8 +807,6 @@ function renderDiscussion(parent, options = {}) {
           if (editing) editComment(main, record, api);
           if (draft.confirm?.id === record.id) confirmPanel(main, record, replies);
         } else if (tools && manage) {
-          // An admin changes another member's comment in everything but its words: resolve or reopen a thread root, delete
-          // (soft or permanently). The journal writes it in the owner's name with an admin receipt; Edit stays the owner's.
           const contextRevision = currentTopicRevision;
           if (!record.values.parentId && typeof api?.comments?.resolve === "function") {
             const resolved = Boolean(record.values.resolved);
@@ -931,7 +834,6 @@ function renderDiscussion(parent, options = {}) {
       }
     }
     lastShown = shown;
-    // A confirmation whose comment is gone (or became read-only) closes.
     if (draft.confirm && !confirmBox) draft.confirm = null;
     renderedEditId = editForm ? draft.editId || "" : "";
     renderedParentId = draft.parentId && rows.has(draft.parentId) ? draft.parentId : "";
@@ -957,20 +859,18 @@ function renderDiscussion(parent, options = {}) {
     post.setAttribute("aria-busy", String(busy));
     toggle.classList.toggle("has-draft", Boolean((draft.text || "").trim()));
   }
-  // The composer row shows the writer's own avatar.
   function renderWriter(api) {
     let login = "";
     try { login = api?.getActor?.() || ""; } catch { login = ""; }
     if (editorAvatar.dataset.login === login) return;
     editorAvatar.replaceChildren(); editorAvatar.dataset.login = login;
-    try { if (login) api?.renderPerson?.(editorAvatar, login, { members: memberList(api) }); } catch { /* Avatars are optional. */ }
+    try { if (login) api?.renderPerson?.(editorAvatar, login, { members: memberList(api) }); } catch {}
   }
   function restoreFocus() {
-    // A host re-render may detach and re-attach this section; give the editor its focus back.
     if (!focusWanted || !lastEditor || body.hidden || !root.isConnected) return;
     const active = doc.activeElement;
     if (active && active !== doc.body && active !== doc.documentElement) return;
-    try { lastEditor.focus(); } catch { /* The editor was replaced. */ }
+    try { lastEditor.focus(); } catch {}
   }
   function refresh() {
     if (!alive) return;
@@ -978,14 +878,12 @@ function renderDiscussion(parent, options = {}) {
     let list = [], writable = false, archived = false, gone = false;
     try {
       list = records(api); writable = available(api); archived = isArchived(api);
-      // A document thread whose root a deletion hid is not read-only, it is gone: only its Undo row remains.
       gone = topicKind === "document" && Boolean(api) && !api.get("comment", topicId);
       if (!draft.text && writable) { draft.topicRevision = topicRevision(api); draft.actor = api?.getActor(); }
-    } catch { /* Retain unsent text when a provider is unavailable. */ }
+    } catch {}
     const path = renderPath();
     if (previewPath !== path) { previewPath = path; composer?.refreshPreview(); editEditor?.refreshPreview(); }
     if (composer && composer.getValue() !== (draft.text || "") && !composer.hasFocus()) composer.setValue(draft.text || "");
-    // Deleted comments and placeholders are not comments: counts leave them out.
     count = list.filter(record => !record.values.deleted).length;
     const open = expanded, hasDraft = Boolean((draft.text || "").trim());
     body.hidden = !open; root.classList.toggle("is-open", open);
@@ -994,9 +892,8 @@ function renderDiscussion(parent, options = {}) {
     named(toggle, t("Discussion ({count})", { count }));
     badge.textContent = count ? String(count) : ""; badge.hidden = !count; toggle.classList.toggle("mod-icon", !count);
     let resolved = false;
-    try { resolved = resolvedTopic(api); } catch { /* Unavailable topic. */ }
+    try { resolved = resolvedTopic(api); } catch {}
     const composing = writable && (showComposer || Boolean(draft.compose) || Boolean(draft.parentId));
-    // An archived decision shows no composer; an unsent draft stays in memory until the decision is restored.
     editorBox.hidden = !(composing || (hasDraft && !writable && !archived));
     if (open && !editorBox.hidden) ensureComposer();
     else composer?.release?.();
@@ -1013,11 +910,8 @@ function renderDiscussion(parent, options = {}) {
     renderWriter(api);
     updateComposer(api, writable);
     try { renderComments(api, list); } catch { status.hidden = false; status.textContent = t("Comments need attention. Refresh Identity and review diagnostics."); }
-    // An open, writable thread with nothing to read says so above its "Write a comment" control.
     empty.hidden = !writable || resolved || !editorBox.hidden || thread.children.length > 0;
     for (const [time, at] of times) { const text = relativeTime(at); if (time.textContent !== text) time.textContent = text; }
-    // Hosts re-attach sections on every render (no resize to observe): boxes that were detached when measured are
-    // measured again.
     if (open && measurePending) scheduleMeasure();
     showError(); restoreFocus();
   }
@@ -1027,10 +921,8 @@ function renderDiscussion(parent, options = {}) {
     if (!expanded) { focusWanted = false; watch(false); composer?.release?.(); }
     refresh();
     if (expanded) { composer?.layout(); scheduleMeasure(); if (focus && !editorBox.hidden) composer?.focus(); }
-    // Hosts that frame the thread (margin notes) follow its open state.
-    if (changed && alive && typeof onToggle === "function") { try { onToggle(expanded); } catch { /* A host callback never breaks the thread. */ } }
+    if (changed && alive && typeof onToggle === "function") { try { onToggle(expanded); } catch {} }
   }
-  // An empty thread opened on purpose starts with the composer: there is nothing to read yet.
   function composeIfEmpty() {
     let writable = false;
     try { const api = provider(); writable = available(api) && !resolvedTopic(api); } catch { writable = false; }
@@ -1042,11 +934,8 @@ function renderDiscussion(parent, options = {}) {
     if (target) { draft.parentId = target.id; draft.parentHeads = target.heads ? [...target.heads] : undefined; }
     if (focus) composeIfEmpty();
     reveal(root); setOpen(true, { focus });
-    if (scroll) { try { (editorBox.hidden ? root : editorBox).scrollIntoView?.({ block: "nearest" }); } catch { /* Detached. */ } }
+    if (scroll) { try { (editorBox.hidden ? root : editorBox).scrollIntoView?.({ block: "nearest" }); } catch {} }
   }
-  // Shows one comment: the thread opens, a fold or a folded reply group that hides it opens, and the row scrolls into
-  // view and flashes. A comment that is gone (deleted, hidden or not synced yet) flashes the thread instead; returns
-  // whether the comment itself was found.
   function focusComment(id) {
     if (!alive) return false;
     let list = [];
@@ -1060,7 +949,6 @@ function renderDiscussion(parent, options = {}) {
     commentsSignature = "";
     reveal(root); setOpen(true);
     const row = articles.get(id);
-    // Rendered Markdown settles the heights first, so the scroll lands on the row.
     setTimeout(() => { if (alive) flashElement(row?.isConnected ? row : root, { block: row ? "center" : "nearest" }); }, 60);
     return Boolean(row);
   }
@@ -1073,8 +961,6 @@ function renderDiscussion(parent, options = {}) {
   closeAll.addEventListener("click", () => closeDiscussion());
   fold.addEventListener("click", () => { draft.folded = !isFolded(); commentsSignature = ""; refresh(); });
 
-  // Focus bookkeeping: an editor that had focus when its host re-rendered gets it back, unless
-  // the member moved elsewhere (pointer or keyboard) in the meantime.
   const outside = event => { if (!root.contains(event.target)) { focusWanted = false; watch(false); } };
   function watch(on) {
     if (on === watching) return; watching = on;
@@ -1089,7 +975,6 @@ function renderDiscussion(parent, options = {}) {
     if (pendingRebuild) setTimeout(() => { if (alive && pendingRebuild && !editingInThread()) refresh(); }, 0);
   });
 
-  // Several events usually arrive together (a save, the journal, the comment service): one refresh follows them.
   const refs = [], later = () => { if (refreshTimer !== null || !alive) return; refreshTimer = setTimeout(() => { refreshTimer = null; refresh(); }, 16); };
   for (const event of ["orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-comments:changed"]) {
     if (app.workspace?.on) refs.push(app.workspace.on(event, later));
@@ -1104,11 +989,8 @@ function renderDiscussion(parent, options = {}) {
     root.remove(); toggle.remove();
   };
   const cleanup = () => { if (!alive) return; alive = false; teardown(); owner.removeChild(component); };
-  // Component unload also removes subscriptions, including when the parent forgets cleanup.
   component.register(() => { if (!alive) return; alive = false; teardown(); });
-  // DOM expando (no IDs in markup) lets openDiscussion find this section from any bundle.
   root.orbitDiscussion = handle;
-  // Board may move `toggle` into its icon rail; this component still owns its handler and body.
   Object.assign(cleanup, {
     refresh, toggle, root, open: openInline, close: () => setOpen(false),
     reply: id => openInline({ reply: id }), focus: commentId => commentId ? focusComment(commentId) : ensureComposer()?.focus(), compose: () => openComposer(),
@@ -1140,9 +1022,6 @@ function findDiscussion(key, anchor, docs) {
   const all = docs.flatMap(doc => within(doc.body));
   return all.find(visible) || all[0] || null;
 }
-// Navigation (Posts, reminders, legacy modal hand-offs) opens the topic's inline discussion:
-// the one already rendered under its card when present, else an inline section inside the
-// given `container` or `anchor` element. Never a floating or centered panel.
 function openDiscussion({ app, owner, anchor = null, container = null, drafts = new Map(), focus = true, ...context }) {
   const topicKind = TOPIC_KINDS[context.topicKind];
   if (!topicKind) throw new Error("Invalid discussion context.");
@@ -1152,7 +1031,6 @@ function openDiscussion({ app, owner, anchor = null, container = null, drafts = 
   if (found) {
     if (owner.orbitDiscussion && owner.orbitDiscussion !== found.navigated) owner.orbitDiscussion();
     found.open({ focus, scroll: true });
-    // `root` lets a host that tracks results tell when the section is gone.
     const collapse = () => found.close(); collapse.root = found.root;
     return collapse;
   }
@@ -1170,5 +1048,4 @@ function openDiscussion({ app, owner, anchor = null, container = null, drafts = 
   dispose.root = cleanup.root;
   return dispose;
 }
-// The small view helpers are shared with Orbit Comments' margin, popover and plugin.
 module.exports = { renderDiscussion, openDiscussion, relativeTime, excerpt, deleteButton, node, memberList, labelOf, conflicted, createdAt };

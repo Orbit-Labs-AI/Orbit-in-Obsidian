@@ -1,11 +1,4 @@
 "use strict";
-// Orbit Notify: Orbit Collab's model of the statistics dashboard (round Feature 13, 0.1.0-dev.7), the part of the
-// dashboard that knows about the team. It names the result's metrics, the three kinds of writing (member-written,
-// agent-written, bulk-written; contract section 10) and the score's six dimensions; lists the tiles, their texts, sizes
-// and the default layout; and supplies what only a team has: the member scope with Identity's person chips, each member's
-// colour (their roster hue at the kit's chart saturation and lightness, --orbit-ui-hue-s and -l, so a theme switch needs no
-// redraw), the members' ranking with the parts of their scores, and the graph of links between members. stats-view.js and
-// stats-widgets.js draw what it lists (see stats-view.js for the model's fields); the single-vault edition brings its own.
 const { setIcon } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
 const w = require("../../orbit-collab-core/ui-widgets");
@@ -13,28 +6,23 @@ const { t } = require("../../orbit-core/runtime/i18n");
 const { STATUSES } = require("../../orbit-core/collab/core-constants");
 const { SMALL_EDIT_WORDS, LINK_WEIGHTS } = require("./stats-data");
 
-// The default board's version: a layout a member saved under another version gives way to the default.
 const VERSION = 1;
 const num = value => (Number.isFinite(value) ? value : 0);
 const round1 = value => Math.round(num(value) * 10) / 10;
 const hueColor = hue => `hsl(${Math.round(num(Number(hue)))} var(--orbit-ui-hue-s, 70%) var(--orbit-ui-hue-l, 42%))`;
-// A build as members read it: "0.0.9+2026.11.14-dev.7" → "0.0.9-dev.7" (the full build is the figure's tooltip).
 const shortBuild = build => String(build || "").replace(/\+\d{4}\.\d{2}\.\d{2}/, "");
-// A count in words: the singular key for one (English needs it; Chinese says both the same way).
 const plural = (count, one, many, values = {}) => t(Number(count) === 1 ? one : many, { count, ...values });
 const STATUS_COLORS = { backlog: "color-mix(in srgb, var(--text-faint) 45%, transparent)", todo: "var(--orbit-ui-data-muted)", "in-progress": "var(--orbit-ui-data-4)",
   "in-review": "var(--orbit-ui-data-1)", done: "var(--orbit-ui-data-3)", canceled: "color-mix(in srgb, var(--text-faint) 25%, transparent)" };
 const STATUS_NAMES = { backlog: "Backlog", todo: "To do", "in-progress": "In progress", "in-review": "In review", done: "Done", canceled: "Canceled" };
 
-// provider() → Identity's API (its renderPerson draws a member's chip).
 function teamModel({ provider = () => null } = {}) {
   const api = () => { try { return provider(); } catch { return null; } };
   const fmt = value => w.formatNumber(value);
-  // A member's chip, Identity's person chip; commits whose email names no member get a neutral mark.
   const face = id => parent => {
     if (id === "") {
       const mark = kit.el(parent, "span", "orbit-notify-stats-face mod-unknown");
-      try { setIcon(mark, "circle-help"); } catch { /* Decoration. */ }
+      try { setIcon(mark, "circle-help"); } catch {}
       return mark;
     }
     const render = api()?.renderPerson;
@@ -67,7 +55,6 @@ function teamModel({ provider = () => null } = {}) {
       tasksCreated: metric(t("Tasks created")), tasksDone: metric(t("Tasks completed"), { icon: "list-checks" }), assigned: metric(t("Assignments")),
       mentions: metric(t("Mentions")), mentioned: metric(t("Mentioned")), notices: metric(t("Notifications"), { icon: "bell" }), activeDays: metric(t("Active days")),
     },
-    // The three kinds of writing, in the colours every tile uses for them.
     sources: [
       { id: "own", label: t("Member-written"), color: "var(--orbit-ui-data-1)", words: "words", removed: "removed", pages: "pages" },
       { id: "agent", label: t("Agent-written"), color: "var(--orbit-ui-data-2)", words: "agentWords", removed: "agentRemoved", pages: "agentPages" },
@@ -91,7 +78,6 @@ function teamModel({ provider = () => null } = {}) {
         detail: m => plural(num(m.bulkPages), "{count} doc", "{count} docs", { count: fmt(num(m.bulkPages)) }) },
       { id: "comments", kind: "figure", metric: "comments", title: t("Comments"), icon: "message-square", describe: t("Comment threads started and replies"),
         detail: m => t("{count} resolved", { count: fmt(num(m.resolved)) }) },
-      // One cell wide, only the votes: the decisions started do not fit beside the change.
       { id: "decisions", kind: "figure", metric: "decisions", title: t("Decisions"), icon: "vote", describe: t("Decisions started, votes cast and decisions closed"),
         detail: (m, ctx) => [plural(num(m.votes), "{count} vote", "{count} votes", { count: fmt(num(m.votes)) }), ...(ctx?.wide >= 2 ? [t("{count} started", { count: fmt(num(m.decisionsStarted)) })] : [])].join(" · ") },
       { id: "tasks", kind: "figure", metric: "tasksDone", title: t("Tasks done"), icon: "list-checks", describe: t("Tasks completed and created"),
@@ -129,7 +115,6 @@ function teamModel({ provider = () => null } = {}) {
       { id: "contributors", label: t("Contributors"), value: stats => stats.project?.contributors, format: fmt },
     ],
     overviewNotes: stats => [t("Waiting for review: {reviews} · Decisions in progress: {decisions}", { reviews: fmt(num(stats.project?.reviews?.waiting)), decisions: fmt(num(stats.project?.decisions?.open)) })],
-    // The scope list's first row (all members) wears the group icon.
     scopeIcon: "users",
     texts: {
       board: t("Team statistics"), all: t("All members"), scopes: t("Members"), score: t("Activity score"), heatScore: t("Activity score"),
@@ -152,17 +137,13 @@ function teamModel({ provider = () => null } = {}) {
         t("Members' names and words of any subject, such as 可以 or 问题, are left out."),
       ].join("\n"),
     },
-    // Lines and rows without a scope: the result's series (the roster first, by score), each in its member's colour.
     series(stats) {
       return (Array.isArray(stats?.series) ? stats.series : []).map(item => ({ id: item.id, label: item.id === "" ? t("Unrecognized") : item.label || item.id,
         color: item.id === "" ? "var(--orbit-ui-data-muted)" : hueColor(item.hue), icon: face(item.id), counted: item.roster === true, agent: item.agent === true }));
     },
-    // What the board narrows to: every member with a login, the score as the hint.
     scopes(stats) {
       return model.series(stats).filter(item => item.id !== "").map(item => ({ ...item, hint: String(Math.round(num(stats.scores?.series?.[item.id]?.score))) }));
     },
-    // Members as nodes (the roster, and others with links), sized by score, their chips inside; links by kind.
-    // Agent accounts stay out of the human collaboration graph; when scoped to one member, show only incident links.
     graph(stats, scope = null) {
       const series = model.series(stats).filter(item => item.id !== "" && !item.agent);
       const allowed = new Set(series.map(item => item.id));
@@ -175,14 +156,9 @@ function teamModel({ provider = () => null } = {}) {
         .map(item => ({ id: item.id, label: item.label, value: num(stats.scores?.series?.[item.id]?.score), color: item.color, icon: made(item.icon) }));
       return { nodes, links, kinds };
     },
-    // A member's node narrows the board to them (again: back to everyone).
     pick(id, ctx) { ctx.setScope(ctx.scope === id ? null : id); },
   };
 
-  // ---- Member activity: the ranking ----
-  // The members by score, the roster first and then those outside it (marked as not in the average): each row the chip,
-  // the name, the score and its change against the period before, and under it a thin bar of the score's parts out of
-  // 100. A row narrows the board to that member (again: back to everyone).
   function parts(stats, score) {
     return (stats.scores?.table?.dimensions || []).map(dimension => ({ id: dimension.id, label: model.dimensions[dimension.id]?.label || dimension.id, color: model.dimensions[dimension.id]?.color,
       value: num((score?.dimensions || []).find(item => item.id === dimension.id)?.points) }));
@@ -215,7 +191,6 @@ function teamModel({ provider = () => null } = {}) {
       note.setAttribute("role", "listitem");
       others.forEach(line);
     }
-    // The parts' names under the rows, where the tile has room for them (the score tile lists them too).
     const key = w.legend(ctx.body, { items: parts(ctx.stats, null).map(part => ({ id: part.id, label: part.label, color: part.color, shape: "square" })) }).el;
     key.classList.add("orbit-notify-stats-legend");
     if (ctx.body.scrollHeight > ctx.body.clientHeight + 1) key.remove();

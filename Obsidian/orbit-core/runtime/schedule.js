@@ -7,9 +7,6 @@ function hiddenWindow(win) {
   try { return win?.document?.hidden === true; } catch { return false; }
 }
 
-/**
- * Coalesces bursts of updates into a single run per animation frame (or timer when hidden/headless).
- */
 function frameBatched(fn, getWindow = null) {
   let frame = null;
   let timer = null;
@@ -17,7 +14,7 @@ function frameBatched(fn, getWindow = null) {
 
   const clear = () => {
     if (frame !== null) {
-      try { win?.cancelAnimationFrame?.(frame); } catch { /* Window may already be closed. */ }
+      try { win?.cancelAnimationFrame?.(frame); } catch {}
       frame = null;
     }
     if (timer !== null) {
@@ -52,7 +49,7 @@ function yieldTurn() {
     return new Promise(resolve => {
       const channel = new globalThis.MessageChannel();
       channel.port1.onmessage = () => {
-        try { channel.port1.close(); channel.port2.close(); } catch { /* Ignore closed ports. */ }
+        try { channel.port1.close(); channel.port2.close(); } catch {}
         resolve();
       };
       channel.port2.postMessage(undefined);

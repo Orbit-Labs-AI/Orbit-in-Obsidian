@@ -1,8 +1,3 @@
-// The guide's shots in the order of the guide page. Each area file exports a list of shots:
-//   { id, area, title, device?, prepare(ctx), steps: [{ target, text, badge? }], clip?, pad?, hide?, blank?, alone?,
-//     pointer?, cleanup?(ctx) }
-// `loadShots(stamp)` imports the area files again with a cache-busting stamp (the runner's watch mode).
-// Areas in the order of the guide page's sections; an area is the feature its shots show.
 const AREAS = ['start', 'panes', 'mentions', 'comments', 'votes', 'tasks', 'notify', 'activity', 'changes', 'sync', 'access', 'projects', 'cards'];
 
 export async function loadShots(stamp = '') {

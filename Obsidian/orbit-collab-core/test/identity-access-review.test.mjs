@@ -396,15 +396,12 @@ function loadIdentityPlugin(app, obsidian, opts = {}) {
 }
 
 test("V2-COMP-06, V3-05, V3-24: access.js fail-closed startup, move target isolation, trailing slash & NFC/case normalization", () => {
-  // V2-COMP-06: loading state must fail closed even with enforce: false
   const loadingVerdict = access.can({ loading: true, rules: {}, enforce: false, protection: {}, admins: ["alice"] }, "alice", "edit", "Notes/doc.md");
   assert.deepEqual(loadingVerdict, { ok: false, reason: "loading", owners: ["alice"], enforced: true });
 
-  // V2-COMP-06: unknown actor in managed vault must fail closed
   const unknownManaged = access.can({ loading: false, managed: true, rules: {}, enforce: false, protection: {}, admins: ["alice"] }, "", "edit", "Notes/doc.md");
   assert.deepEqual(unknownManaged, { ok: false, reason: "unknown", owners: ["alice"], enforced: true });
 
-  // V3-05: source document owner must NOT inherit privilege into restricted target folder
   const moveCtx = {
     loading: false,
     enforce: true,
@@ -421,7 +418,6 @@ test("V2-COMP-06, V3-05, V3-24: access.js fail-closed startup, move target isola
   const allowedMove = access.can(moveCtx, "bob", "move", "Open/shared.md", { doc: { owner: "bob", permission: "owner", editors: ["bob"], assignees: [] }, to: "Restricted/ok.md" });
   assert.equal(allowedMove.ok, true);
 
-  // V3-24: ruleKey trailing slash, prefix safety, and NFC/case folding
   assert.equal(access.ruleKey("Notes", "", { folder: true }), "Notes/");
   assert.equal(access.ruleKey("Notes/", "", { folder: false }), "Notes");
   assert.equal(access.covers("orbit-access/", "orbit-access-other/doc.md"), false);
@@ -434,7 +430,6 @@ test("V2-COMP-06, V3-05, V3-24: access.js fail-closed startup, move target isola
   assert.equal(access.can(nfcCtx, "alice", "edit", nfcTarget).ok, false);
   assert.equal(access.renamedKey(nfdRule, "团队/Caf\u00e9/", "团队/Archive/"), "团队/Archive/");
 
-  // Unicode case folding (.toLowerCase()) applies to non-ASCII folder rules too
   const unicodeCtx = { loading: false, enforce: true, admins: ["bob"], protection: {}, rules: { "DOKÜ/": { owners: ["bob"], editors: ["bob"] } } };
   assert.equal(access.covers("DOKÜ/", "dokü/note.md"), true);
   assert.equal(access.can(unicodeCtx, "alice", "edit", "dokü/note.md").ok, false);
@@ -469,7 +464,6 @@ test("V3-24: member-folders under() normalizes NFC/NFKC and trailing slashes wit
 });
 
 test("V3-13, V3-14, V3-15, V3-29: unified review permissions, empty-FM banner, fresh disk read, pre-validated ballot, owner!=actor close", async () => {
-  // V3-13: withBanner handles empty YAML frontmatter without corrupting closing delimiter
   const emptyFm = "---\n---\n\nFirst body paragraph";
   const bannered = reviewState.withBanner(emptyFm, `${reviewState.MARKER} · agent-banner`);
   const parsedBannered = splitFrontmatter(bannered, makeObsidian().parseYaml);
@@ -477,7 +471,6 @@ test("V3-13, V3-14, V3-15, V3-29: unified review permissions, empty-FM banner, f
   assert.ok(bannered.startsWith("---\n---\n\n"));
   assert.ok(bannered.includes(`${reviewState.MARKER} · agent-banner`));
 
-  // V3-13: reviewRequester explicit proposer tag removes 60s heuristic blind spot
   const info = { state: "changes-requested", reviewers: ["alice", "bob"], decisionId: "dec-tag", round: 1, authors: [] };
   const dec = { values: { owner: "alice", rationale: "审阅 [[Notes/p|p]] · @alice" }, history: [{ at: "2026-11-14T10:00:00Z" }] };
   const ballot = { history: [{ at: "2026-11-14T10:00:00.500Z" }] };
@@ -486,7 +479,6 @@ test("V3-13, V3-14, V3-15, V3-29: unified review permissions, empty-FM banner, f
   assert.equal(reviewState.canStepReview(info, "revised", "bob", { requester: "alice" }), false);
   assert.equal(reviewState.canStepReview({ ...info, state: "pending" }, "approved", "bob"), true);
 
-  // V3-13 / V3-15: approved -> pending & Author:[] changes-requested -> revised with canEditPage
   assert.equal(reviewState.canStepReview({ state: "approved", reviewers: ["bob"], authors: ["carol"] }, "pending", "carol"), true);
   assert.equal(reviewState.canStepReview({ state: "approved", reviewers: ["bob"], authors: [] }, "pending", "dave", { requester: "dave" }), true);
   assert.equal(reviewState.canStepReview({ state: "approved", reviewers: ["bob"], authors: [] }, "pending", "eve", { canEditPage: true }), true);
@@ -494,7 +486,6 @@ test("V3-13, V3-14, V3-15, V3-29: unified review permissions, empty-FM banner, f
   assert.equal(reviewState.canStepReview({ state: "changes-requested", reviewers: ["bob"], authors: [] }, "revised", "eve", { canEditPage: true }), true);
   assert.equal(reviewState.canStepReview({ state: "changes-requested", reviewers: ["bob"], authors: [] }, "revised", "eve", { canEditPage: false }), false);
 
-  // Setup ReviewService with stale metadataCache vs fresh disk + simulated journal
   const obsidian = makeObsidian();
   const overrides = makeOverrides();
   const { ReviewService } = loadLocal(path.join(collabDir, "review.js"), obsidian, { overrides });
@@ -514,7 +505,6 @@ test("V3-13, V3-14, V3-15, V3-29: unified review permissions, empty-FM banner, f
     "Agent/p.md": `---\norigin: agent\nstatus: approved\norbit_review: approved\norbit_review_decision: ${revDecId}\norbit_reviewers: [bob]\norbit_review_round: 2\n---\n\nBody\n`,
     "Agent/bad.md": "---\norigin: agent\nstatus: review\nAuthor: [] # comment disallowed\norbit_review: pending\norbit_reviewers: [bob]\n---\n\nBody\n",
   });
-  // Intentionally set STALE metadataCache for Agent/p.md (looks pending without decisionId)
   app.frontmatters.set("Agent/p.md", { origin: "agent", orbit_review: "pending", orbit_reviewers: ["bob"] });
 
   const plugin = {
@@ -550,7 +540,6 @@ test("V3-13, V3-14, V3-15, V3-29: unified review permissions, empty-FM banner, f
   };
   const service = new ReviewService(plugin);
 
-  // V2-COMP-06: describe() fails closed while access is loading
   accessLoading = true;
   const blockedDesc = service.describe(app.vault.getAbstractFileByPath("Agent/p.md"), { origin: "agent", orbit_review: "pending", orbit_reviewers: ["bob"] });
   assert.equal(blockedDesc.canReview, false);
@@ -558,7 +547,6 @@ test("V3-13, V3-14, V3-15, V3-29: unified review permissions, empty-FM banner, f
   assert.deepEqual(blockedDesc.next, []);
   accessLoading = false;
 
-  // V3-14: request() reads fresh disk YAML (not lagging metadataCache), reuses revDecId, and reopens approved review to round 3
   currentActor = "alice";
   const reqRes = await service.request("Agent/p.md");
   assert.equal(reqRes.decisionId, revDecId);
@@ -566,13 +554,11 @@ test("V3-13, V3-14, V3-15, V3-29: unified review permissions, empty-FM banner, f
   assert.equal(reqRes.round, 3);
   assert.equal(decisions.size, 1);
 
-  // V3-15: YAML pre-validation rejects malformed YAML BEFORE writing any ballot or decision event
   currentActor = "bob";
   const beforeCount = mutations.length;
   await assert.rejects(() => service.transition("Agent/bad.md", "approved"), /properties.*left as they are|属性.*保持原样/);
   assert.equal(mutations.length, beforeCount);
 
-  // V3-15: reviewer bob approves even though decision.values.owner === "alice"; closes revDecId & returns fresh approved state
   const approved = await service.transition("Agent/p.md", "approved", { expected: "pending" });
   assert.equal(approved.state, "approved");
   assert.equal(approved.round, 3);
@@ -580,7 +566,6 @@ test("V3-13, V3-14, V3-15, V3-29: unified review permissions, empty-FM banner, f
   assert.equal(decisions.get(revDecId).values.status, "closed");
   assert.equal(decisions.get(revDecId).values.outcome, "approve");
 
-  // V3-29: ReviewService.rewrite aborts when an open editor has unsaved text differing from disk
   app.leaves.push({ view: { file: { path: "Agent/p.md" }, editor: { getValue: () => "unsaved dirty text" } } });
   let processCalled = false;
   const origProcess = app.vault.process;
@@ -626,7 +611,6 @@ test("V2-COMP-06, V3-06, V3-24: AccessHost loading gate, assert(), move isolatio
     logger: null,
   });
 
-  // Before ready()/load(), AccessHost MUST fail closed as loading
   const preLoad = host.can("edit", "Notes/mine.md");
   assert.equal(preLoad.ok, false);
   assert.equal(preLoad.reason, "loading");
@@ -636,15 +620,12 @@ test("V2-COMP-06, V3-06, V3-24: AccessHost loading gate, assert(), move isolatio
   await host.ready();
   assert.equal(host.loaded, true);
 
-  // V3-05 via AccessHost.can("move")
   const denyMove = host.can("move", "Notes/mine.md", { to: "Restricted/dst.md" });
   assert.equal(denyMove.ok, false);
   assert.equal(denyMove.reason, "folder");
 
-  // V3-24 NFC + case folding in AccessHost
   assert.equal(host.can("edit", "团队/CAF\u00e9/doc.md").ok, false);
 
-  // V3-24 folder normalization on AccessHost.set() & folder/file boundary checks
   actor = "bob";
   await host.set("OpenFolder", { owners: ["bob"], editors: ["*"] });
   assert.ok(Object.hasOwn(host.rules(), "OpenFolder/"));
@@ -653,7 +634,6 @@ test("V2-COMP-06, V3-06, V3-24: AccessHost loading gate, assert(), move isolatio
   assert.ok(Object.hasOwn(host.rules(), "NonExistentFolder/"));
   await assert.rejects(() => host.set("Notes/mine.md/", { owners: ["bob"], editors: ["*"] }), /folder|file|note|文件夹|笔记/i);
 
-  // V2-COMP-06: AccessHost.assert still fails closed on reason === "unknown" even when enforce: false
   await host.setEnforce(false);
   actor = "";
   const unknownVerdict = host.can("edit", "Notes/mine.md");
@@ -663,7 +643,6 @@ test("V2-COMP-06, V3-06, V3-24: AccessHost loading gate, assert(), move isolatio
   actor = "bob";
   await host.setEnforce(true);
 
-  // V3-24 syncPullingUntil suppresses echo rule rewrite during sync pull window
   let rewrites = 0;
   host.write = async () => { rewrites++; };
   host.syncPullingUntil = Date.now() + 5000;
@@ -716,7 +695,6 @@ test("V3-06: request-router and Identity dialogs enforce AccessHost", async () =
   }
   assert.equal(mutationCount, 0);
 
-  // Dialog enforcement: DocumentPolicyModal and NewNoteModal block writes on access denial
   const elText = (node) => [node?.textContent || "", ...(node?.children || []).map(elText)].join(" ").trim();
   const { DocumentPolicyModal, NewNoteModal } = loadLocal(path.join(identitySrcDir, "dialogs.js"), obsidian, {
     core: { validLogin, safeNotePath },
@@ -805,22 +783,18 @@ test("V2-ARCH-02, V2-COMP-03, PERF-02, S4-08: plugin capabilities, sync takeover
     },
   });
 
-  // V2-ARCH-02: Zero bases-view registration remains anywhere in orbit-identity/src
   const identitySources = fs.readdirSync(identitySrcDir).filter(f => f.endsWith(".js")).map(f => fs.readFileSync(path.join(identitySrcDir, f), "utf8")).join("\n");
   assert.equal(identitySources.includes("bases-view"), false);
 
-  // V2-COMP-03: deviceId returns valid UUID and persists via app storage
   const id = plugin.deviceId();
   assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
   assert.equal(localStorageMap.get("test-vault-orbit-identity-device"), JSON.stringify(id));
-  // And retains an in-session UUID even when localStorage / saveLocalStorage are unavailable
   const { plugin: noStoragePlugin } = loadIdentityPlugin(makeMemoryApp(), obsidian, { actor: "alice", localStorageApi: false });
   noStoragePlugin.app.saveLocalStorage = () => { throw new Error("quota"); };
   const sId = noStoragePlugin.deviceId();
   assert.match(sId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
   assert.equal(noStoragePlugin.deviceId(), sId);
 
-  // V2-COMP-03: readSyncFileAdmins falls back to team.json tieBreaker when sync.json absent
   const { readSyncFileAdmins } = loadLocal(path.join(identitySrcDir, "team-admin.js"), obsidian, {
     core: { validLogin, validateTeam, validateDevice, TEAM_DEFAULTS, DECISION_FORMAT },
     overrides: makeOverrides(),
@@ -833,7 +807,6 @@ test("V2-ARCH-02, V2-COMP-03, PERF-02, S4-08: plugin capabilities, sync takeover
   await plugin.readTeam();
   assert.deepEqual(await readSyncFileAdmins(plugin), ["carol"]);
 
-  // V2-ARCH-02: sync-takeover restores Obsidian Git settings cleanly without loading orbit-sync
   const { restoreObsidianGit } = loadLocal(path.join(identitySrcDir, "sync-takeover.js"), obsidian, { overrides: makeOverrides() });
   const takeoverApp = makeMemoryApp({
     ".obsidian/plugins/orbit-sync/device.json": JSON.stringify({
@@ -847,7 +820,6 @@ test("V2-ARCH-02, V2-COMP-03, PERF-02, S4-08: plugin capabilities, sync takeover
   assert.equal(JSON.parse(takeoverApp.files.get(".obsidian/plugins/obsidian-git/data.json")).autoSaveInterval, 5);
   assert.equal(JSON.parse(takeoverApp.files.get(".obsidian/plugins/orbit-sync/device.json")).letObsidianGit, true);
 
-  // V2-ARCH-02 + PERF-02: onload registers app.orbit collab capabilities and starts AccessHost concurrently
   const loadedPlugin = await (async () => {
     const app2 = makeMemoryApp({
       "Notes/stub.md": "",
@@ -894,7 +866,6 @@ test("V2-ARCH-02, V2-COMP-03, PERF-02, S4-08: plugin capabilities, sync takeover
       await p2.access.ready();
       assert.equal(p2.access.loaded, true);
 
-      // V2-COMP-03: Agent folder attribution stays omitted on createAttributedNote (both top-level Agent folder & split-explorer agent section)
       const createdTopAgentFile = await p2.createAttributedNote("Memory/agent-note.md", "alice");
       const topAgentFm = props.parse(app2.files.get(createdTopAgentFile.path)).frontmatter;
       assert.equal(Object.hasOwn(topAgentFm, "Author"), false);
@@ -905,13 +876,11 @@ test("V2-ARCH-02, V2-COMP-03, PERF-02, S4-08: plugin capabilities, sync takeover
       assert.equal(Object.hasOwn(agentFm, "Author"), false);
       assert.equal(Object.hasOwn(agentFm, "orbit_owner"), false);
 
-      // Human folder gets Author & orbit_owner
       const createdHumanFile = await p2.createAttributedNote("Notes/human-note.md", "alice");
       const humanFm = props.parse(app2.files.get(createdHumanFile.path)).frontmatter;
       assert.deepEqual(humanFm.Author, ["alice"]);
       assert.equal(humanFm.orbit_owner, "alice");
 
-      // S4-08: restore() skips review decisions, documentId decisions, and inline embedded decisions, restoring only standalone orphan
       const origWs = p2.workspaceService;
       p2.workspaceService = {
         async createDocument(docPath, contents) { createdDocs.push({ docPath, contents }); return new TFile(docPath); },
@@ -929,7 +898,6 @@ test("V2-ARCH-02, V2-COMP-03, PERF-02, S4-08: plugin capabilities, sync takeover
     } finally {
       p2.onunload();
     }
-    // V2-ARCH-02: onunload unregisters collab capabilities cleanly back to standalone mode
     assert.equal(app2.orbit.mode, "standalone");
     assert.equal(app2.orbit.has("identity"), false);
     assert.equal(app2.orbit.has("access"), false);
@@ -954,14 +922,12 @@ test("PERF-15 / V3-12 / V2-ARCH-08: maintenance version comparison unblocks 0.1.
   const maintenance = loadLocal(path.join(identitySrcDir, "maintenance.js"), obsidian, { overrides });
   const { DocumentLifecycle, recordId, recordText } = loadLocal(path.join(collabDir, "document-lifecycle.js"), obsidian, { overrides });
 
-  // Version comparison: dev.4+ builds >= 0.0.9+2026.11.06-dev.1 and 0.1.0-dev.10 > 0.1.0-dev.4 < 0.1.0
   assert.ok(maintenance.compareBuild("0.1.0-dev.4+2026.11.10-dev.1", "0.0.9+2026.11.06-dev.1") > 0);
   assert.ok(maintenance.compareBuild("0.0.9+2026.11.06-dev.4", "0.0.9+2026.11.06-dev.1") > 0);
   assert.ok(maintenance.compareBuild("0.1.0-dev.4", "0.1.0-dev.10") < 0);
   assert.ok(maintenance.compareBuild("0.1.0-dev.10", "0.1.0") < 0);
   assert.ok(maintenance.compareBuild("0.0.9+2026.10.29", "0.0.9+2026.11.06-dev.1") < 0);
 
-  // V2-ARCH-08: DocumentLifecycle.listDeletedRecordPaths identifies unreferenced deleted doc log records
   const now = Date.now();
   const oldAt = new Date(now - 200 * 86400000).toISOString();
   const month = oldAt.slice(0, 7);
@@ -1004,7 +970,6 @@ test("PERF-15 / V3-12 / V2-ARCH-08: maintenance version comparison unblocks 0.1.
   };
 
   const st = await maintenance.status(plugin);
-  // 0.1.0-dev.4 did NOT trigger "wait" for dead-index
   assert.equal(st.shared.some(i => i.action === "wait" && i.what === "dead-index"), false);
   assert.ok(st.shared.some(i => i.action === "delete" && i.what === "dead-index" && i.path.endsWith("old-snap.json")));
   assert.ok(st.shared.some(i => i.action === "delete" && i.what === "dead-deleted-record" && i.path === recordPath));
@@ -1018,7 +983,6 @@ test("PERF-15 / V3-12 / V2-ARCH-08: maintenance version comparison unblocks 0.1.
     },
   };
 
-  // dryRun: false removes dead-deleted-record and old-snap.json cleanly while pausing/resuming Orbit Sync
   const cleaned = await maintenance.clean(plugin, { dryRun: false, shared: true });
   assert.equal(cleaned.failed.length, 0);
   assert.equal(syncPaused, false);
@@ -1058,7 +1022,6 @@ test("V3-29, V2-COMP-03, PERF-14: identity-extension defers on sectionOf=null, p
 
   const { IdentityExtension, untracked } = loadLocal(path.join(collabDir, "identity-extension.js"), obsidian, { overrides });
 
-  // PERF-14: warmOnly untracked returns null immediately without blocking on git ls-files
   const warm = await untracked("/tmp/synthetic-git-repo", "Notes/new.md", { warmOnly: true });
   assert.equal(warm, null);
   assert.equal(lsFilesCalls, 1);
@@ -1104,7 +1067,6 @@ test("V3-29, V2-COMP-03, PERF-14: identity-extension defers on sectionOf=null, p
   await ext.start();
   assert.equal(typeof listener, "function");
 
-  // V3-29: initial frontmatter insertion at offset 0 (end === 0) must NOT end typing undo episode
   const noteFile = app.vault.getAbstractFileByPath("CustomAgent/pending.md");
   ext.episodes.set(noteFile.path, { before: "", timer: null, ended: false });
   let externalCalls = 0;
@@ -1125,7 +1087,6 @@ test("V3-29, V2-COMP-03, PERF-14: identity-extension defers on sectionOf=null, p
   });
   assert.equal(externalCalls, 0);
 
-  // Also test empty frontmatter insertion (---\n---\n) preserves episode
   listener({
     docChanged: true,
     view: { hasFocus: true },
@@ -1140,7 +1101,6 @@ test("V3-29, V2-COMP-03, PERF-14: identity-extension defers on sectionOf=null, p
   });
   assert.equal(externalCalls, 0);
 
-  // V3-29 & V2-COMP-03: sectionOf === null (split-explorer still loading) defers attribute() without writing Author/orbit_owner; once "agent", only dates are added
   let scheduledRetry = false;
   ext.schedule = () => { scheduledRetry = true; };
   ext.localCreates.set(noteFile.path, { actor: "alice", file: noteFile });
@@ -1156,7 +1116,6 @@ test("V3-29, V2-COMP-03, PERF-14: identity-extension defers on sectionOf=null, p
   assert.equal(Object.hasOwn(fmAfter, "orbit_owner"), false);
   assert.ok(fmAfter.added);
 
-  // V3-06: IdentityExtension.decorate() passes doc to access.can and keeps Author editable unless enforced or loading/protected/unknown
   const permFile = new TFile("Notes/perm-doc.md");
   app.files.set(permFile.path, "---\norbit_owner: alice\norbit_permission: team\nAuthor: [alice]\n---\n");
   app.frontmatters.set(permFile.path, { orbit_owner: "alice", orbit_permission: "team", Author: ["alice"] });
@@ -1247,7 +1206,6 @@ test("V3-15 (#73): ReviewService closes & reopens review decisions across non-ad
   };
   const service = new ReviewService(plugin);
 
-  // Case 1: non-admin author alice creates review decision via request(), then non-admin reviewer bob approves & closes it on real Journal
   const reqA = await service.request("Agent/spec-a.md");
   assert.ok(reqA.decisionId);
   const decA0 = journal.get("decision", reqA.decisionId);
@@ -1262,7 +1220,6 @@ test("V3-15 (#73): ReviewService closes & reopens review decisions across non-ad
   assert.equal(decA1.values.outcome, "approve");
   assert.equal([...app.files.keys()].some(p => p.includes("/admin/")), false);
 
-  // Case 2: non-admin reviewer bob starts & approves spec-b (so bob owns the closed decision), then non-admin author alice reopens Round 2 via request()
   const approvedB = await service.transition("Agent/spec-b.md", "approved", { expected: "pending" });
   assert.ok(approvedB.decisionId);
   const decB0 = journal.get("decision", approvedB.decisionId);
@@ -1280,7 +1237,6 @@ test("V3-15 (#73): ReviewService closes & reopens review decisions across non-ad
   assert.equal(decB1.values.outcome, "");
   assert.equal([...app.files.keys()].some(p => p.includes("/admin/")), false);
 
-  // Case 3: bob re-approves round 2, then restricts decision to owner; alice's Round-3 reopen rejects from real Journal and does not half-update the note
   currentActor = "bob";
   await service.transition("Agent/spec-b.md", "approved", { expected: "pending" });
   await journal.mutate("decision", approvedB.decisionId, { permission: "owner" }, { expectedHeads: journal.get("decision", approvedB.decisionId).heads });
@@ -1330,7 +1286,6 @@ test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded Orb
     EditorView: class {},
     ViewPlugin: {
       fromClass(cls) {
-        // Capture both liveMentionExtension and AccessHost.editorGuard plugins in load order.
         if (cls.prototype && Object.hasOwn(cls.prototype, "scheduleRescan")) capturedMentionClass = cls;
         else capturedAccessClass = cls;
         return { cls };
@@ -1390,7 +1345,6 @@ test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded Orb
     overrides: extOverrides,
   });
 
-  // Build line-addressed doc whose full doc.toString() throws to prove PERF-04 never reads whole document.
   const lines = [
     "```js",
     "// @bob ignored start",
@@ -1426,7 +1380,6 @@ test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded Orb
   };
 
   const doc1 = makeDoc(lines);
-  // Visible range starts INSIDE the fenced code block (line 3) through line 5!
   const visibleRanges = [{ from: doc1.line(3).from, to: doc1.line(5).to }];
 
   const extPlugin = {
@@ -1445,7 +1398,6 @@ test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded Orb
   const mentionExt = liveMentionExtension(extPlugin);
   assert.ok(capturedMentionClass);
 
-  // 1. Embedded OrbitLiveEditor view via facet must never register or decorate mentions.
   const embeddedMentionView = {
     state: {
       doc: doc1,
@@ -1461,7 +1413,6 @@ test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded Orb
   assert.equal(embeddedMentionInstance.decorations.empty, true);
   embeddedMentionInstance.destroy();
 
-  // 2. AccessHost.editorGuard + lockView must never track or lock embedded OrbitLiveEditor views.
   const accessApp = makeMemoryApp({
     "Tools/obsidian/access.json": JSON.stringify({ schema: 1, enforce: true, rules: { "Restricted/": { owners: ["bob"], editors: ["bob"] } } }),
   });
@@ -1486,7 +1437,6 @@ test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded Orb
   assert.equal(embeddedDispatches, 0);
   embeddedAccessInstance.destroy();
 
-  // Normal Markdown view IS tracked and locked when path is restricted.
   let normalDispatches = 0;
   const normalAccessView = {
     state: {
@@ -1502,7 +1452,6 @@ test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded Orb
   assert.equal(normalDispatches, 1);
   normalAccessInstance.destroy();
 
-  // 3. Normal view liveMentionExtension scans expanded visibleRanges (fence-aware, no doc.toString) & remaps on docChanged.
   const dispatchedEffects = [];
   const normalMentionView = {
     state: {
@@ -1518,9 +1467,7 @@ test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded Orb
   t.after(() => normalMentionInstance.destroy());
   assert.equal(extPlugin.mentionViews.size, 1);
   const initialMarks = normalMentionInstance.decorations.marks;
-  // Line 3 "@bob inside visible fence" MUST be skipped because expanded range included line 1 opening ```js fence.
   assert.equal(initialMarks.some(m => (m.widget?.login || m.attributes?.["data-orbit-login"]) === "bob"), false);
-  // Line 5 "@alice" MUST be matched, while offscreen line 21 "@bob" was not even scanned.
   assert.equal(initialMarks.filter(m => (m.widget?.login || m.attributes?.["data-orbit-login"]) === "alice").length, 1);
 
   const spansBeforeEdit = normalMentionInstance.spans;
@@ -1623,7 +1570,6 @@ test("V3-29 (#93.11): createAttributedNote waits for Split Explorer readiness an
   await plugin.access.load();
   await plugin.access.ready();
 
-  // Case A: Split Explorer finishes loading shortly after as "agent" -> omits Author & orbit_owner.
   const timerA = setTimeout(() => {
     splitPlugin._loaded = true;
     app.workspace.trigger("orbit-split-explorer:changed");
@@ -1635,7 +1581,6 @@ test("V3-29 (#93.11): createAttributedNote waits for Split Explorer readiness an
   assert.equal(Object.hasOwn(fmAgent, "orbit_owner"), false);
   assert.ok(fmAgent.added);
 
-  // Case B: Split Explorer finishes loading as "human" -> injects Author & orbit_owner.
   splitPlugin._loaded = false;
   const timerB = setTimeout(() => {
     splitPlugin._loaded = true;
@@ -1647,7 +1592,6 @@ test("V3-29 (#93.11): createAttributedNote waits for Split Explorer readiness an
   assert.deepEqual(fmHuman.Author, ["alice"]);
   assert.equal(fmHuman.orbit_owner, "alice");
 
-  // Case C: Split Explorer remains unready past timeout -> fail-safe omits Author & orbit_owner.
   splitPlugin._loaded = false;
   plugin.splitExplorerReadyTimeoutMs = 45;
   await plugin.createAttributedNote("AgentsCustom/still-loading.md", "alice");
@@ -1686,7 +1630,6 @@ test("PERF-14 regression: withCreationProperties injects frontmatter synchronous
   };
 
   const { IdentityExtension, untracked } = loadLocal(path.join(collabDir, "identity-extension.js"), obsidian, { overrides });
-  // Keep warmOnly non-blocking when cache is cold.
   assert.equal(await untracked(basePath, "Notes/fresh-card.md", { warmOnly: true }), null);
 
   const app = makeMemoryApp({}, { basePath });
@@ -1728,7 +1671,6 @@ test("PERF-14 regression: withCreationProperties injects frontmatter synchronous
   await ext.start();
   t.after(() => ext.dispose());
 
-  // Cold cache must still attribute untracked creates immediately on Vault.create.
   const created = await app.vault.create("Notes/fresh-card.md", "# Card\n\n插入点：\n");
   assert.ok(execCalls.some(args => args.includes("--error-unmatch") && args.at(-1) === "Notes/fresh-card.md"));
   const fmNew = props.parse(await app.vault.read(created)).frontmatter;
@@ -1736,7 +1678,6 @@ test("PERF-14 regression: withCreationProperties injects frontmatter synchronous
   assert.equal(fmNew.orbit_owner, "alice");
   assert.ok(fmNew.added);
 
-  // Tracked paths checked via --error-unmatch must remain unmodified.
   const untouched = await ext.withCreationProperties("Notes/tracked.md", "正文\n", { actor: "alice" });
   assert.equal(untouched, "正文\n");
 });

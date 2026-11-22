@@ -1,10 +1,5 @@
 "use strict";
 
-/**
- * Focused barrel entry for Orbit Collab journal core (`V2-ARCH-02`).
- * Re-exports split sub-modules while preserving legacy dynamic path getters.
- */
-
 const constants = require("./core-constants");
 const tally = require("./decisions-tally");
 const pack = require("./pack");
@@ -51,7 +46,6 @@ module.exports = {
   MAX_EXTENSIONS: constants.MAX_EXTENSIONS,
   VOTE_GRACE_MS: constants.VOTE_GRACE_MS,
   eventPath: constants.eventPath,
-  // Expose pack/tally helpers for direct consumers
   packIndex: pack.packIndex,
   packBody: pack.packBody,
   settleTimes: pack.settleTimes,

@@ -1,10 +1,5 @@
 "use strict";
 
-/**
- * Frozen 3-mode capability registry (`app.orbit`) for Orbit plugins (`V2-ARCH-01`, `V3-07`).
- * Never exposes unsafe fallback stubs when a capability domain is not registered.
- */
-
 const MODES = Object.freeze(["collab", "standalone", "personal"]);
 const REGISTRY_KEY = Symbol.for("orbit.capabilities.registry");
 const REGISTRY = (globalThis[REGISTRY_KEY] ||= new WeakMap());
@@ -74,9 +69,6 @@ function stateFor(app) {
   return state;
 }
 
-/**
- * Returns the read-only `app.orbit` capability handle for an Obsidian `App` (or standalone object).
- */
 function orbitOf(app) {
   if (!app || typeof app !== "object") {
     const empty = { mode: "standalone", modeOwner: null, entries: new Map(), handle: null };
@@ -85,10 +77,6 @@ function orbitOf(app) {
   return stateFor(app).handle;
 }
 
-/**
- * Registers one or more capabilities (and optionally sets the vault mode) for a provider plugin.
- * Refuses overwriting an active capability held by a different provider until that provider unregisters.
- */
 function registerCapabilities(app, { mode = "", providerId = "", capabilities = {}, ownerToken = null } = {}) {
   const state = stateFor(app);
   const pid = String(providerId || "").trim();
@@ -132,9 +120,6 @@ function registerCapabilities(app, { mode = "", providerId = "", capabilities = 
   };
 }
 
-/**
- * Reads a named capability or returns null when absent. Never creates unsafe fallback stubs.
- */
 function getCapability(app, name) {
   return orbitOf(app).capability(name);
 }

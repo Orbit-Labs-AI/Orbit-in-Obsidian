@@ -74,7 +74,6 @@ describe("0.1.0-dev.9 Collab UI bug fixes and cache invalidation", () => {
       const firstCard = view.board.querySelector('[data-task-id="task-1"]');
       assert.ok(firstCard, "task-1 card rendered in board layout");
 
-      // Switch across tabs and back to list & board layouts
       view.selectTab("mentions", "alice");
       const mentionList = view.panelList?.list;
       assert.ok(mentionList, "mentions panel list rendered");
@@ -149,7 +148,6 @@ describe("0.1.0-dev.9 Collab UI bug fixes and cache invalidation", () => {
           owner: "bob",
         }),
       ];
-      // Non-composite UUID ballot IDs rather than `${decisionId}--${actor}`
       f.state.ballots = [
         f.makeRecord("ballot", "99999999-9999-4999-8999-999999999991", {
           decisionId: UUID_1,
@@ -174,7 +172,6 @@ describe("0.1.0-dev.9 Collab UI bug fixes and cache invalidation", () => {
 
       f.view.selectTab("decisions", "@me");
       const html = f.view.board.textContent;
-      // Closed groups are folded by default; inspect decisionMatches directly via decisionContext.
       const snap = f.plugin.snapshot();
       const ctx = f.view.decisionContext(snap);
       assert.equal(f.view.decisionMatches(f.state.decisions[0], snap, ctx, "@me", ""), true, "active non-composite ballot marks closed decision related to voter");
@@ -312,20 +309,17 @@ describe("0.1.0-dev.9 Collab UI bug fixes and cache invalidation", () => {
       const keyBeforeDeadline = child.cardKeyShown;
       assert.equal(child.voteButton.hidden, false, "Vote button visible before deadline");
 
-      // Cross closesAt into 2-minute counting grace window without any head change
       nowMs = Date.parse("2026-11-14T12:01:30.000Z");
       child.update();
       const keyDuringGrace = child.cardKeyShown;
       assert.notEqual(keyDuringGrace, keyBeforeDeadline, "cardKey changes when crossing closesAt into grace window");
       assert.equal(child.voteButton.hidden, true, "Vote button hides on grace transition");
 
-      // Cross VOTE_GRACE_MS into ended state without any head change
       nowMs = Date.parse("2026-11-14T12:04:00.000Z");
       child.update();
       assert.notEqual(child.cardKeyShown, keyDuringGrace, "cardKey changes when grace period expires");
       child.unload();
 
-      // CreateDecisionModal option IDs + editor focus restore on cancel
       let focused = 0;
       const fakeEditor = { focus() { focused++; } };
       const createModal = new modals.CreateDecisionModal(plugin, { editor: fakeEditor, path: "Notes/rfc.md" }, "alice");
@@ -345,7 +339,6 @@ describe("0.1.0-dev.9 Collab UI bug fixes and cache invalidation", () => {
       createModal.onClose();
       assert.equal(focused, 1, "closing CreateDecisionModal without saving restores editor focus");
 
-      // Verify tallyDecision and decisionState cache invalidation on ballot edits and withdrawal
       const ballots = [ballot];
       const s1 = decisionsTally.decisionState(decision, ballots, { team: { decisionFormat: 2, tieBreaker: "" }, now: Date.parse("2026-11-14T12:04:00.000Z") });
       assert.equal(s1.outcome, "opt-a");
@@ -420,7 +413,6 @@ describe("0.1.0-dev.9 Collab UI bug fixes and cache invalidation", () => {
       globalThis.clearTimeout = origClearTimeout;
     }
 
-    // readingRail out-of-bounds provisional anchor clamping
     const doc = documentFixture();
     const owner = new Component();
     owner.load();
@@ -448,7 +440,6 @@ describe("0.1.0-dev.9 Collab UI bug fixes and cache invalidation", () => {
   });
 
   it("shared modules: invalidates caches cleanly across mutations in task-graph, relevance, personal-tasks, comment-anchor, diff, and changes", () => {
-    // 1. task-graph in-place mutation invalidation
     const tasks = [
       { id: "t1", nativeKind: "task", conflicts: {}, values: { title: "T1", parentId: "", blockedBy: [], related: [] } },
       { id: "t2", nativeKind: "task", conflicts: {}, values: { title: "T2", parentId: "t1", blockedBy: [], related: [] } },
@@ -457,13 +448,11 @@ describe("0.1.0-dev.9 Collab UI bug fixes and cache invalidation", () => {
     assert.equal(taskGraph.refusal(tasks, "parent", "t2", "t1"), "This would close a cycle of subtasks and prerequisites.");
     assert.equal(taskGraph.edgesOf(tasks).length, 1);
 
-    // Mutate related & parentId in place on the same array reference
     tasks[1].values.parentId = "";
     tasks[2].values.related = ["t1"];
     assert.equal(taskGraph.refusal(tasks, "parent", "t2", "t1"), "");
     assert.equal(taskGraph.edgesOf(tasks).some(e => e.kind === "related"), true, "edgesOf detects in-place related mutation");
 
-    // 2. relevance in-place mutation & returned Set isolation
     const relRecords = [
       { id: "m1", nativeKind: "mention", conflicts: {}, source: { path: "Doc.md" }, values: { mentions: ["alice"] } },
       { id: "task-a", nativeKind: "task", conflicts: {}, values: { status: "todo", owner: "bob", assignees: ["alice"], sourceId: "", mentions: [] } },
@@ -475,7 +464,6 @@ describe("0.1.0-dev.9 Collab UI bug fixes and cache invalidation", () => {
     relRecords[1].values.sourceId = "m1";
     assert.equal(relevance.convertedMentions(relRecords).has("m1"), true, "convertedMentions detects in-place sourceId update");
 
-    // 3. personal-tasks returned value isolation & updatePersonalTask round-trip
     let pDoc = "---\norbit_kind: personal-tasks\n---\n\n" + personalTasks.emptyRegion("\n");
     pDoc = personalTasks.appendTask(pDoc, {
       version: 1,
@@ -495,7 +483,6 @@ describe("0.1.0-dev.9 Collab UI bug fixes and cache invalidation", () => {
     assert.equal(parsed2.tasks[0].data.title, "Original title", "parsePersonalTasks cache is isolated from caller object mutation");
     assert.deepEqual(parsed2.tasks[0].data.assignees, ["alice"], "parsePersonalTasks cache is isolated from caller array mutation");
 
-    // 4. comment-anchor & comment-ranges invalidation on text & anchor edits
     const specText = "# Spec\n\nAlpha target phrase one.\n\nMiddle paragraph.\n\nAlpha target phrase one.\n";
     const phrase = "Alpha target phrase one.";
     const secondOffset = specText.lastIndexOf(phrase);
@@ -516,7 +503,6 @@ describe("0.1.0-dev.9 Collab UI bug fixes and cache invalidation", () => {
     const secMap = formattedSectionMap(secRaw, { lineStart: 0, lineEnd: 0 }, secRendered);
     assert.ok(secMap, "formattedSectionMap maps formatted paragraph section offsets");
 
-    // 5. diff.js `{ words: false }` followed by `{ words: true }` + changes.js diffModel `(oidA, oidB, props)`
     const beforeDoc = "---\ntitle: V1\n---\nLine one old value\nShared line\n";
     const afterDoc = "---\ntitle: V2\n---\nLine one new value\nShared line\n";
     const plainDiff = lineDiff(beforeDoc, afterDoc, { words: false });

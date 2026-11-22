@@ -18,7 +18,6 @@ class FullView extends Modal {
     this.modalEl.addClass('orbit-diagrams-modal');
     const stage = this.contentEl.createDiv({ cls: 'orbit-diagrams-stage' });
     const svg = this.svg.cloneNode(true);
-    // Pele's drawings have no id; the copy needs one for the ids it renames.
     if (!svg.id) svg.id = `orbit-diagrams-copy-${++copyCount}`;
     isolateIds(svg, `${svg.id}-full`);
     renameCopy(svg, '-full');
@@ -39,7 +38,6 @@ class FullView extends Modal {
     this.stage = stage;
     this.view = svg;
     const bar = this.contentEl.createDiv({ cls: 'orbit-diagrams-zoombar' });
-    // Icon buttons with the Orbit UI kit's measures and states (styles.css), named by aria-label.
     const button = (icon, label, run) => {
       const b = bar.createEl('button', { cls: 'orbit-diagrams-icon-btn', attr: { type: 'button', 'aria-label': label } });
       setIcon(b, icon);
@@ -55,7 +53,6 @@ class FullView extends Modal {
       const r = stage.getBoundingClientRect();
       this.zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0025)), e.clientX - r.left, e.clientY - r.top);
     }, { passive: false });
-    // One pointer pans; two pointers (fingers on a touch screen) pinch to zoom around their midpoint.
     const pointers = new Map();
     let drag = null, pinch = null;
     const start = () => {

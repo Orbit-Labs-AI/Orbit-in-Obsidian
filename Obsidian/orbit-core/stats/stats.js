@@ -1,7 +1,4 @@
 "use strict";
-// Statistics maths of the activity dashboard: words, line deltas of `-U0` patches and of two versions of a
-// note, keywords, local day keys, metric sums, the activity score, heat levels and the weight of graph links.
-// Pure and suite-agnostic: touches no DOM, vault or clock.
 
 const { levelsOf, levelOf } = require("./levels");
 
@@ -14,9 +11,6 @@ const UNICODE_NUMBER_CHAR = /^\p{N}$/u;
 const URLS = /\b(?:https?|ftp|file|obsidian):\/\/[^\s<>()[\]"'`]+|\bwww\.[^\s<>()[\]"'`]+/giu;
 const LIST = /^[ \t]*(?:>[ \t]?)*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[^\]\n]\](?:[ \t]+|$))?/gmu;
 
-// Per-code-point character classification table (initialized lazily for BMP, Map for supplementary planes):
-// bit 0 (1): CJK script; bit 1 (2): non-CJK word char (\p{L}|\p{N}|\p{M}); bit 2 (4): word connector (' ’ _ -);
-// bit 3 (8): \p{L}; bit 4 (16): \p{N}; bit 7 (128): initialized.
 const BMP_FLAGS = new Uint8Array(0x10000);
 const ASTRAL_FLAGS = new Map();
 for (let c = 0; c < 0x80; c++) {
@@ -359,19 +353,18 @@ const SEGMENT_RUN_CACHE = new WeakMap();
 const SEGMENT_RUN_CACHE_MAX = 4096;
 const EMPTY_TERMS = Object.freeze([]);
 
-// 1 = guaranteed UAX #29 word-breaker in ASCII; 0 = word or interior joiner ([0-9A-Za-z_',.:;]).
 const ASCII_BREAKER = (() => {
   const table = new Uint8Array(128);
   table.fill(1);
   for (let c = 48; c <= 57; c++) table[c] = 0;
   for (let c = 65; c <= 90; c++) table[c] = 0;
   for (let c = 97; c <= 122; c++) table[c] = 0;
-  table[39] = 0; // '
-  table[44] = 0; // ,
-  table[46] = 0; // .
-  table[58] = 0; // :
-  table[59] = 0; // ;
-  table[95] = 0; // _
+  table[39] = 0;
+  table[44] = 0;
+  table[46] = 0;
+  table[58] = 0;
+  table[59] = 0;
+  table[95] = 0;
   return table;
 })();
 
@@ -740,7 +733,6 @@ function rankTerms(lists, { max = 60, exclude = null, keyMap = null, allowNamed 
           if (!addedAny) item.unkeyed += entry[1];
         }
       } else {
-        // Fallback only for unkeyed callers or legacy inputs without page hashes.
         item.unkeyed += entry[1];
       }
     }

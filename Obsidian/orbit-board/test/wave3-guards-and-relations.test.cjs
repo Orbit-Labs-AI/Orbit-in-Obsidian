@@ -148,12 +148,10 @@ test("V3-06: Board access guards block denied writes across API, documentControl
   f.view.state.filters.assignee = "";
   f.bumpRevision();
 
-  // 1. plugin.api.createTask & updateTask enforce access.can on target path.
   await assert.rejects(() => Promise.resolve(f.plugin.api.createTask({ title: "For Bob", assignee: "bob" })), /Protected by @bob/);
   await assert.rejects(() => Promise.resolve(f.plugin.api.updateTask("t-bob", { title: "Edit Bob" })), /Protected by @bob/);
   assert.equal(mutateCalls.length, 0);
 
-  // 2. plugin.documentControls disables selects/controls on denied note paths and enables allowed ones.
   const lockedHost = f.doc.createElement("div");
   f.plugin.documentControls(lockedHost, docLockedTask);
   const lockedSelects = lockedHost.querySelectorAll("select");
@@ -169,7 +167,6 @@ test("V3-06: Board access guards block denied writes across API, documentControl
   for (const sel of openSelects) {
     assert.equal(sel.disabled, false, "Writable document control select stays enabled");
   }
-  // If path becomes denied after render, firing change refuses without calling updateDocument.
   deniedPaths.add("docs/open.md");
   openSelects[0].value = "urgent";
   openSelects[0].emit("change");
@@ -177,8 +174,6 @@ test("V3-06: Board access guards block denied writes across API, documentControl
   assert.equal(docWriteCalls.length, 0, "Post-render denied documentControls change must not call updateDocument");
   deniedPaths.delete("docs/open.md");
 
-  // 3. CONTRACT.md:507 - linkMention opens picker marking writable target ("Alice writable task") enabled
-  //    even when mention source ("公司/公告.md") is read-only, while Bob's denied task note is marked disabled.
   await f.plugin.linkMention(readonlyMention);
   const pickerModal = f.doc.body.querySelector(".orbit-picker");
   assert.ok(pickerModal, "linkMention opens task picker");
@@ -192,7 +187,6 @@ test("V3-06: Board access guards block denied writes across API, documentControl
   pickerModal.querySelector(".modal-close-button, button[aria-label='Close']")?.click();
   pickerModal.remove?.();
 
-  // Mentions panel keeps Convert & Link enabled when Alice's target task note is writable despite read-only mention source.
   f.view.selectTab("mentions", "");
   f.view.renderData();
   const mentionGroupBtn = f.view.board.querySelectorAll("button").find(b => b.dataset.focusKey === "group:mentions:公司/公告.md");
@@ -207,7 +201,6 @@ test("V3-06: Board access guards block denied writes across API, documentControl
   assert.equal(convertBtn.disabled, false, "Read-only mention source must allow convert into writable target note");
   assert.equal(linkBtn.disabled, false, "Read-only mention source must allow link to writable task");
 
-  // Once Alice's personal task note is also denied (and no writable link targets remain), both mention buttons disable.
   deniedPaths.add("团队/成员与分工/Alice (@alice)/任务与待办.md");
   f.bumpRevision();
   const lockedToggle = f.view.board.querySelectorAll("button").find(b => b.dataset.focusKey === "group:mentions:公司/公告.md");
@@ -218,7 +211,6 @@ test("V3-06: Board access guards block denied writes across API, documentControl
     assert.equal(btn.disabled, true, "Mention action should disable when target personal task note is denied");
   }
 
-  // 4. Tasks panel does NOT exempt ownTaskFile when access.can denies or returns loading/unknown.
   deniedPaths.delete("团队/成员与分工/Alice (@alice)/任务与待办.md");
   f.view.selectTab("tasks", "");
   const prevRule = accessRule;
@@ -230,13 +222,11 @@ test("V3-06: Board access guards block denied writes across API, documentControl
   await assert.rejects(() => f.view.editable("t-alice"), /alice-admin/);
   await assert.rejects(() => f.view.archiveTask(f.state.tasks[0], true), /alice-admin/);
 
-  // Fail closed on unknown identity.
   accessRule = (_a, p) => p.includes("Alice (@alice)")
     ? { ok: false, reason: "unknown", enforced: false }
     : prevRule(_a, p);
   assert.ok(f.view.taskLock(f.state.tasks[0], f.plugin.snapshot()), "unknown identity reason must fail closed");
 
-  // 5. assertNoteAccess awaits ready() when access rules are loading, then settles.
   let flipsToAllowed = true;
   accessRule = (_a, p) => p.includes("Alice (@alice)")
     ? (readyCount > 0 && flipsToAllowed ? { ok: true } : { ok: false, reason: "loading" })
@@ -253,7 +243,6 @@ test("V3-06: Board access guards block denied writes across API, documentControl
     : prevRule(_a, p);
   await assert.rejects(() => f.view.editable("t-alice"), /@carol/);
 
-  // 6. TaskEditorModal and TaskDetailModal enforce access guards on convert, submit, toggle, unlinkMention, saveField.
   accessRule = (_a, notePath) => deniedPaths.has(notePath) || notePath.includes("Bob (@bob)") || notePath === "docs/locked.md"
     ? { ok: false, reason: "protected", enforced: true, owners: ["bob"] }
     : { ok: true };
@@ -268,7 +257,6 @@ test("V3-06: Board access guards block denied writes across API, documentControl
   await assert.rejects(() => editor.submit(), /Protected by @bob/);
   editor.onClose();
 
-  // Convert modal check: denied target task note blocks convert(), while read-only source into writable target succeeds.
   const convertModal = new TaskEditorModal(f.plugin, null, { title: readonlyMention.values.title, assignee: "alice", assignees: ["alice"] }, { convert: readonlyMention });
   convertModal.onOpen();
   await assert.rejects(() => convertModal.convert(), /Protected by @bob/);
@@ -280,7 +268,6 @@ test("V3-06: Board access guards block denied writes across API, documentControl
   assert.equal(promoteCalls.length, 1);
   convertModal.onClose();
 
-  // TaskDetailModal disables subtask toggle on protected docs/locked.md and blocks saveField/unlinkMention if access drops.
   f.bumpRevision();
   const detail = new TaskDetailModal(f.plugin, "t-alice");
   detail.onOpen();
@@ -374,8 +361,6 @@ test("S4-02: optimistic UI persists across sibling heads bumps and rapid writes 
     toggleTask: async () => ({ ok: true }),
   };
 
-  // 1. tasks-panel: queue status edit + priority edit, simulate sibling heads bump mid-flight,
-  //    ensure optimistic status stays visible and second write gets fresh heads.
   f.view.selectTab("tasks", "");
   f.view.layout = "list";
   f.view.renderData();
@@ -390,14 +375,12 @@ test("S4-02: optimistic UI persists across sibling heads bumps and rapid writes 
   assert.equal(calls.length, 1, "Second write waits in editQueue until first finishes");
   assert.deepEqual(calls[0].expectedHeads, ["h1"]);
 
-  // Sibling task change in the same note bumps t1.heads while t1 write is still in-flight!
   t1.heads = ["h-sibling"];
   f.bumpRevision();
   const t1RowMid = f.view.board.querySelectorAll(".orbit-board-task-row").find(el => el.dataset.taskId === "t1");
   assert.ok(t1RowMid, "Task row still renders");
   assert.equal(t1RowMid.dataset.status, "in-progress", "Optimistic status must survive sibling heads bump");
 
-  // Finish p1 cleanly; wait for p2 to run with t1's new live heads ("h2").
   gates[0].resolve();
   await p1;
   await flushMicrotasks();
@@ -409,7 +392,6 @@ test("S4-02: optimistic UI persists across sibling heads bumps and rapid writes 
   assert.equal(t1.values.status, "in-progress");
   assert.equal(t1.values.priority, "high");
 
-  // 2. tasks-panel archiveTask: serializes through editQueue, and failure clears optimistic token cleanly.
   const pArch = f.view.archiveTask(t1, true);
   await flushMicrotasks();
   assert.equal(calls.length, 3);
@@ -419,7 +401,6 @@ test("S4-02: optimistic UI persists across sibling heads bumps and rapid writes 
   await flushMicrotasks();
   assert.equal(t1.values.archived, true);
 
-  // Failed optimistic write drops its optimistic entry when settled.
   t1.values.archived = false;
   t1.values.status = "todo";
   t1.heads = ["h9"];
@@ -432,19 +413,16 @@ test("S4-02: optimistic UI persists across sibling heads bumps and rapid writes 
   await flushMicrotasks();
   assert.equal(f.view.optimistic.has("t1"), false, "Failed write clears optimistic entry");
 
-  // Restore non-archived state for TaskDetailModal checks.
   enforceHeadCheck = true;
   t1.values.priority = "low";
   t1.heads = ["h10"];
   f.bumpRevision();
 
-  // 3. TaskDetailModal: sibling heads bump does NOT block saveField/unlinkMention, and rapid writes serialize via saveQueue.
   const { TaskDetailModal } = f.taskModalsModule;
   const detail = new TaskDetailModal(f.plugin, "t1");
   detail.onOpen();
   const displayedRecord = JSON.parse(JSON.stringify(t1));
 
-  // External sibling change bumps heads from h10 to h11 without changing status/priority/mentions.
   t1.heads = ["h11"];
   detail.saveField("status", "in-progress", null, displayedRecord);
   detail.saveField("priority", "urgent", null, displayedRecord);
@@ -464,7 +442,6 @@ test("S4-02: optimistic UI persists across sibling heads bumps and rapid writes 
   assert.equal(unlinkCalls.length, 1);
   assert.deepEqual(unlinkCalls[0].heads, [`h${seq - 1}`], "unlinkMention receives fresh heads after prior writes");
 
-  // Intervening peer edit on the SAME field (`priority`) rejects instead of overwriting.
   const displayedAgain = JSON.parse(JSON.stringify(t1));
   t1.values.priority = "low";
   t1.heads = ["h99"];
@@ -525,14 +502,11 @@ test("S4-03: bilateral related removal clears both editable sides and disables/e
   f.view.state.filters.assignee = "";
   f.bumpRevision();
 
-  // 1. Bilateral removeRelation clears BOTH t-a and t-b.
   const removed = await f.uiModule.removeRelation(f.plugin, "related", "t-a", "t-b");
   assert.equal(removed, true);
   assert.deepEqual(tAlice.values.related, []);
   assert.deepEqual(tBoth.values.related, []);
 
-  // 2. TaskDetailModal shows disabled × with clear explanation for peer-owned and quarantined incoming links,
-  //    while allowing editable remote incoming links even if the current record is read-only.
   tBoth.values.related = ["t-a"];
   f.bumpRevision();
 
@@ -554,7 +528,6 @@ test("S4-03: bilateral related removal clears both editable sides and disables/e
   assert.equal(ownBtn?.disabled, false, "Editable link × stays active");
   detail.onClose();
 
-  // Even when viewing Bob's peer-owned task (`t-peer`), incoming editable link from `t-a` stays removable.
   tAlice.values.related = ["t-peer"];
   f.bumpRevision();
   const peerDetail = new TaskDetailModal(f.plugin, "t-peer");
@@ -563,7 +536,6 @@ test("S4-03: bilateral related removal clears both editable sides and disables/e
   assert.equal(peerRelatedRemove?.disabled, false, "Editable source task incoming link remains removable from read-only peer task view");
   peerDetail.onClose();
 
-  // 3. TaskEditorModal disables and explains unremovable peer/quarantined incoming links.
   tAlice.values.related = [];
   f.bumpRevision();
   const editor = new TaskEditorModal(f.plugin, tAlice, {});

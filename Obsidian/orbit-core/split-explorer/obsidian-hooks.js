@@ -21,9 +21,6 @@ const { parentOf, revealHidden } = require('./hidden');
 const { isHiddenPath } = require('./settings-core');
 const { isRoot } = require('./classifier');
 
-// Replaces object[name] with factory(original) and returns an uninstaller. If something
-// else wraps the method after us, uninstalling keeps its wrapper and turns ours into a
-// pass-through, so neither change is lost.
 function wrapMethod(object, name, factory) {
   if (!object || typeof object[name] !== 'function') return () => {};
   const original = object[name];
@@ -44,7 +41,6 @@ function wrapMethod(object, name, factory) {
 
 let FolderPicker = null;
 
-// Lazily builds Obsidian's fuzzy folder picker class once needed.
 function folderPicker() {
   if (FolderPicker || typeof FuzzySuggestModal !== 'function') return FolderPicker;
   FolderPicker = class extends FuzzySuggestModal {
@@ -71,7 +67,6 @@ function adapterSupported(adapter) {
     && typeof adapter.fsPromises?.readdir === 'function';
 }
 
-// Wraps adapter.reconcileDeletion so allowed hidden entries enter Obsidian's vault index.
 function installHiddenAdapter(adapter, showsHidden, onOriginal) {
   if (!adapterSupported(adapter)) return () => {};
   return wrapMethod(adapter, 'reconcileDeletion', (original) => {
@@ -80,7 +75,6 @@ function installHiddenAdapter(adapter, showsHidden, onOriginal) {
   });
 }
 
-// Syncs hidden items on disk into or out of Obsidian's in-memory vault index.
 async function reconcileHiddenOnAdapter(plugin, originalReconcileDeletion) {
   if (plugin.hiddenActive === false) return;
   const { vault } = plugin.app;
@@ -124,7 +118,6 @@ async function reconcileHiddenOnAdapter(plugin, originalReconcileDeletion) {
   }
 }
 
-// Removes injected hidden items from Obsidian's vault index on unload without touching disk.
 function restoreHiddenOnUnload(app, originalReconcileDeletion) {
   const adapter = app?.vault?.adapter;
   if (!adapterSupported(adapter) || !originalReconcileDeletion) return;
@@ -140,7 +133,6 @@ function hasExplorerHooks(proto) {
   return Boolean(proto) && EXPLORER_METHODS.every((name) => typeof proto[name] === 'function');
 }
 
-// Feature-guards and patches File Explorer prototype methods.
 function patchExplorerPrototype(plugin, proto) {
   if (!hasExplorerHooks(proto)) return false;
 
@@ -319,7 +311,6 @@ function patchExplorerPrototype(plugin, proto) {
   return true;
 }
 
-// Routes Obsidian's "Reveal file in navigation" command to whichever pane lists the file.
 function patchCoreRevealCommand(plugin) {
   const instance = plugin.app?.internalPlugins?.plugins?.[CORE_VIEW]?.instance;
   if (typeof instance?.revealInFolder !== 'function') return () => {};
@@ -345,7 +336,6 @@ function patchCoreRevealCommand(plugin) {
   });
 }
 
-// Wraps fileManager creation hooks so notes/folders created from a focused pane land in its target.
 function watchFileManagerCreation(plugin) {
   const manager = plugin.app?.fileManager;
   if (!manager) return;
@@ -376,8 +366,6 @@ function watchFileManagerCreation(plugin) {
   watch('createNewFolder', () => 'folder');
 }
 
-// Moves a vault file or folder on disk. When preserveLinks is false (archiving), uses vault.rename
-// so active vault notes never have their links rewritten into Archive/.
 async function moveVaultItem(app, item, to, { preserveLinks = true } = {}) {
   if (!preserveLinks && typeof app?.vault?.rename === 'function') {
     return app.vault.rename(item, to);
@@ -391,7 +379,6 @@ async function moveVaultItem(app, item, to, { preserveLinks = true } = {}) {
   throw new Error('No vault rename method is available.');
 }
 
-// Deletes a folder only when empty on both vault and disk caches.
 async function removeEmptyFolderOnDisk(app, folder, path) {
   const { adapter } = app.vault;
   try {
@@ -413,8 +400,6 @@ async function removeEmptyFolderOnDisk(app, folder, path) {
   }
 }
 
-// Wraps view.tree.setSearchFilter without assuming filter is a string: passes arguments
-// untouched when Obsidian supplies a predicate function or null.
 function watchTreeSearch(view, wrappedTrees, onToggle) {
   const tree = view?.tree;
   if (!tree || typeof tree.setSearchFilter !== 'function' || wrappedTrees.has(tree)) return () => {};
@@ -429,7 +414,6 @@ function watchTreeSearch(view, wrappedTrees, onToggle) {
   });
 }
 
-// Expands or collapses all folders in `view` without stalling the UI thread on large vaults.
 async function expandAllNonBlocking(view, collapsed, isCanceled = () => false) {
   const tree = view?.tree;
   if (!tree) return;
@@ -512,7 +496,6 @@ function observeIconicView(app, view, watches, onPaintNeeded) {
   onPaintNeeded(view);
 }
 
-// Restarts obsidian-git's autoCommitDebouncer in the main window after settings modal closes.
 function nudgeGitPlugin(app) {
   const git = app?.plugins?.getPlugin?.(GIT_PLUGIN);
   if (!git) return;

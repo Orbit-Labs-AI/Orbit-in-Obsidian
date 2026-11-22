@@ -1,22 +1,3 @@
-// Orbit Cards (plugin orbit-tweet-card), without the internet: a link titled "card" to a GitHub issue renders as a
-// card from a stubbed Orbit Projects API (lookup answers from "its cache", fetchCard is never needed), the card
-// menu's action "show as link" removes the title and the card goes, a pasted GitHub URL becomes a card link on an
-// empty line and a plain short link inside a sentence (one undo removes it), and the request policy refuses local
-// addresses. The plugin's own paste and switch functions are driven with a synthetic clipboard event and the card's
-// host; they are internals, so the scenario feature-detects them and reports BLOCKED when they are missing.
-//
-// Resizing (0.1.0-dev.6), with real mouse input through CDP: every card kind (X posts with and without media, a GitHub
-// issue, pull request, repository and commit, a web page) is shown at its minimum width, at the default width and as
-// wide as the column, and photographed; nothing sticks out of a card. In Live Preview the handles show on the hovered
-// card only; a drag on a card's edge changes its width live without rebuilding the card, writes `|<width>` into the
-// link text once on release, one undo restores the previous width, a plugin reload shows the card at the saved width,
-// and a double click on the handle removes the number. A bare X link becomes a titled link on its first resize. In
-// Reading view a drag writes through the vault, a write after an edit above the card lands on the card's own line or is
-// refused, and a centred card grows on both sides.
-//
-// Edit rules: while maint enforces the folder owners' rules on a folder of its own, bob1 sees the card of a note there
-// without handles in both views, and its switch and resize are refused with a sentence that names maint, leaving the
-// note as it was; once the rules are lifted the handles come back.
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeNote, readNote, sleep, syncNow, Blocked } from '../lib.mjs';
@@ -25,11 +6,9 @@ const NOTE = '产品与研发/示例项目/卡片.md';
 const URL = 'https://github.com/acme/widgets/issues/3';
 const CARD_LINE = `[acme/widgets#3](${URL} "card")`;
 const LINK_LINE = `[acme/widgets#3](${URL})`;
-// Resizing: one note shows every kind of card, another one is dragged.
 const GALLERY = '产品与研发/示例项目/卡片宽度.md';
 const DRAG = '产品与研发/示例项目/卡片拖动.md';
 const SHA = '1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b';
-// [card id, link text, URL]
 const KINDS = [
   ['x:2061747648764530968', 'X @sample', 'https://x.com/sample/status/2061747648764530968'],
   ['x:2061747648764530969', 'X @sample', 'https://x.com/sample/status/2061747648764530969'],
@@ -54,7 +33,6 @@ export default {
       return Boolean(plugin) && ['paste', 'switchCard', 'fetchable'].every(name => typeof plugin[name] === 'function');
     });
     if (!ready) throw new Blocked('orbit-tweet-card is not loaded, or it has no paste, switchCard and fetchable');
-    // Orbit Projects' card API, stubbed: the real plugin's api (if it runs) is put back at the end.
     await maint.eval(() => {
       const plugins = window.app.plugins.plugins, real = plugins['orbit-projects'];
       const api = {
@@ -68,7 +46,6 @@ export default {
       return true;
     });
     try {
-      // Reading view: the "card" line becomes a GitHub card; the same link inside a sentence stays a link.
       await writeNote(maint, NOTE, `## 卡片\n\n${CARD_LINE}\n\n正文里的链接 ${LINK_LINE} 保持为链接。\n\n插入点：\n`);
       await maint.eval(async rel => { const leaf = window.app.workspace.getLeaf(false); await leaf.openFile(window.app.vault.getAbstractFileByPath(rel), { active: true, state: { mode: 'preview' } }); return true; }, NOTE);
       const shown = await maint.waitFor(rel => {
@@ -82,7 +59,6 @@ export default {
       ctx.check('the link inside a sentence stays a link (one card, one link)', shown?.hosts === 1 && shown?.links >= 1, shown);
       await ctx.shot(maint, 'github-card');
 
-      // The card menu's "show as link": the note loses the title, and the card goes.
       const switched = await maint.eval(async rel => {
         const view = window.app.workspace.getLeavesOfType('markdown').map(leaf => leaf.view).find(v => v.file?.path === rel);
         const root = view?.previewMode?.containerEl;
@@ -100,7 +76,6 @@ export default {
       }, [NOTE], { timeout: 15000, label: 'card gone' }).catch(() => false);
       ctx.check('Reading view shows no card any more', gone === true);
 
-      // Paste in Live Preview: on an empty line a card link, inside a line a plain link that one undo removes.
       const pasted = await maint.eval(async (rel, url) => {
         const leaf = window.app.workspace.getLeavesOfType('markdown').find(l => l.view.file?.path === rel);
         await leaf.setViewState({ type: 'markdown', state: { file: rel, mode: 'source', source: false } });
@@ -113,12 +88,10 @@ export default {
           return { handled: plugin.paste(evt, editor, view), prevented: evt.defaultPrevented };
         };
         const lines = editor.getValue().split('\n');
-        // An empty line at the end of the note.
         const empty = lines.length - 1;
         editor.setCursor({ line: empty, ch: 0 });
         const first = paste();
         const cardLine = editor.getLine(empty);
-        // Inside a line: after "插入点：", a moment later, so the editor's history keeps the two pastes apart.
         await new Promise(r => setTimeout(r, 600));
         const at = editor.getValue().split('\n').findIndex(line => line.startsWith('插入点：'));
         editor.setCursor({ line: at, ch: editor.getLine(at).length });
@@ -137,7 +110,6 @@ export default {
       ctx.check('one undo removes the whole pasted link', pasted?.undone === '插入点：', pasted?.undone);
       await ctx.shot(maint, 'pasted');
 
-      // The request policy: no local, private or non-https target.
       const refused = await maint.eval(() => {
         const plugin = window.app.plugins.plugins['orbit-tweet-card'];
         return ['http://127.0.0.1', 'https://10.0.0.5/x', 'file:///etc/hosts'].map(url => [url, plugin.fetchable(url)]);
@@ -167,15 +139,10 @@ export default {
   },
 };
 
-// Card resizing. Mouse input goes through CDP (Input.dispatchMouseEvent), the same path as a real mouse, so pointer
-// events, pointer capture, :hover and double clicks are the browser's own. The cards' data is seeded into the card cache
-// (and written to cache.json, which a plugin reload reads) or answered by the Projects stub, and the device's switch
-// for network requests is off meanwhile, so nothing is requested.
 async function resizing(ctx, maint) {
   const ok = await maint.eval(() => typeof window.app.plugins.plugins['orbit-tweet-card']?.resizeCard === 'function');
   if (!ok) throw new Blocked('orbit-tweet-card has no resizeCard (a build before 0.1.0-dev.6)');
   const mouse = (type, x, y, extra = {}) => maint.cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'none', buttons: 0, clickCount: 0, ...extra });
-  // Presses at `at`, moves by dx in steps and releases; `during` runs before the release.
   const drag = async (at, dx, during) => {
     await mouse('mouseMoved', at.x, at.y);
     await mouse('mousePressed', at.x, at.y, { button: 'left', buttons: 1, clickCount: 1 });
@@ -194,7 +161,6 @@ async function resizing(ctx, maint) {
     ctx.note(`screenshot ${file}`);
   };
 
-  // Page helpers, and the cards' data: posts with a local image, a repository, a commit and a web page.
   await maint.eval(async sha => {
     const app = window.app, plugin = app.plugins.plugins['orbit-tweet-card'], now = Date.now();
     window.__e2eAlign = plugin.settings.align;
@@ -213,7 +179,6 @@ async function resizing(ctx, maint) {
         return true;
       },
       reveal(rel, id) { this.host(rel, id)?.scrollIntoView({ block: 'center' }); return true; },
-      // The centre of a card's handle, the card's width and the column's edges.
       handle(rel, id, edge = 'end') {
         const host = this.host(rel, id), handle = host?.querySelector(`.tweet-card-resize.mod-${edge}`);
         if (!handle) return null;
@@ -244,11 +209,6 @@ async function resizing(ctx, maint) {
     return true;
   }, SHA);
 
-  // Every kind at its minimum width (|200 is below every minimum), at the default width and as wide as the column
-  // (|2000), in Reading view with a viewport wide enough for a full 700 px column beside the sidebars (the maintainer's
-  // layout is the team's, so it stays as it is) and tall enough for all seven cards. Nothing may stick out of a card.
-  // The note is written once; later sizes change only the link texts, so its front matter stays and nothing renders
-  // late.
   await maint.cdp.send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 2600, deviceScaleFactor: 1, mobile: false });
   await writeNote(maint, GALLERY, gallery(''));
   await maint.waitFor(rel => { const f = window.app.vault.getAbstractFileByPath(rel); return f && window.app.metadataCache.getFileCache(f)?.frontmatter ? true : null; }, [GALLERY], { timeout: 8000, label: 'front matter' }).catch(() => null);
@@ -294,7 +254,6 @@ async function resizing(ctx, maint) {
   await maint.cdp.send('Emulation.clearDeviceMetricsOverride');
   await sleep(500);
 
-  // Live Preview: a bare X link and a GitHub card; the cursor sits on the last line, away from both.
   await writeNote(maint, DRAG, `## 拖动\n\n${X_TEXT}\n\n${CARD_LINE}\n\n尾行\n`);
   await maint.waitFor(rel => { const f = window.app.vault.getAbstractFileByPath(rel); return f && window.app.metadataCache.getFileCache(f)?.frontmatter ? true : null; }, [DRAG], { timeout: 8000, label: 'front matter' }).catch(() => null);
   await maint.eval(async rel => {
@@ -310,7 +269,6 @@ async function resizing(ctx, maint) {
   const at = await maint.eval((rel, id) => window.__e2eCards.handle(rel, id), DRAG, ISSUE);
   ctx.check('a Live Preview card starts at the column\'s left edge (Obsidian\'s link icon is hidden with the link)', at && Math.abs(at.left) <= 1, at);
 
-  // Hover: only the hovered card shows its handle, at the end edge only (the card is not centred).
   await mouse('mouseMoved', at.x - 160, at.y);
   await sleep(400);
   const hover = await maint.eval((rel, id, other) => {
@@ -321,7 +279,6 @@ async function resizing(ctx, maint) {
   ctx.check('a card that is not hovered shows no handle', hover.other.end === 'flex 0', hover);
   await ctx.shot(maint, 'lp-hover');
 
-  // The drag: the width follows the pointer while the note stays as it is and the card keeps its element.
   const before = await maint.eval((rel, id) => {
     const view = window.__e2eCards.view(rel);
     window.__e2eHost = window.__e2eCards.host(rel, id);
@@ -347,7 +304,6 @@ async function resizing(ctx, maint) {
   await maint.eval(async rel => { await window.__e2eCards.view(rel).save(); return true; }, DRAG);
   ctx.check('the note\'s text holds the new width', Boolean((await readNote(maint, DRAG))?.includes(`\n${sized}\n`)));
 
-  // One undo step restores the previous width, again without rebuilding the card; redo brings the width back.
   const undone = await maint.eval((rel, id) => {
     const view = window.__e2eCards.view(rel);
     view.editor.undo();
@@ -359,7 +315,6 @@ async function resizing(ctx, maint) {
   ctx.check('one undo restores the previous width and keeps the card\'s element', undone.line === CARD_LINE && undone.same && near(undone.width, at.width), undone);
   ctx.check('redo brings the width back', undone.redone === sized, undone.redone);
 
-  // A reload of the plugin shows the card at the saved width, in Live Preview and in Reading view.
   await maint.eval(async rel => {
     await window.__e2eCards.view(rel).save();
     await window.app.plugins.plugins['orbit-tweet-card'].writeCache();
@@ -378,7 +333,6 @@ async function resizing(ctx, maint) {
   const reading = await maint.waitFor((rel, id) => { const host = window.__e2eCards.host(rel, id); return host ? Math.round(host.getBoundingClientRect().width) : null; }, [DRAG, ISSUE], { timeout: 15000, label: 'card in Reading view' }).catch(error => error.message);
   ctx.check('Reading view shows the card at the saved width too', near(reading, width), reading);
 
-  // A double click on the handle removes the number: the card returns to the default width.
   await maint.eval(async rel => window.__e2eCards.open(rel, 'source'), DRAG);
   await maint.waitFor((rel, id) => (window.__e2eCards.host(rel, id) ? true : null), [DRAG, ISSUE], { timeout: 15000, label: 'card in Live Preview' });
   await maint.eval((rel, id) => window.__e2eCards.reveal(rel, id), DRAG, ISSUE);
@@ -393,7 +347,6 @@ async function resizing(ctx, maint) {
   const reset = await maint.eval((rel, id) => ({ line: window.__e2eCards.line(rel, 'issues/3'), width: Math.round(window.__e2eCards.host(rel, id).getBoundingClientRect().width) }), DRAG, ISSUE);
   ctx.check('a double click on the handle removes the number and the card returns to the default width', reset.line === CARD_LINE && near(reset.width, at.width), { ...reset, from: sizedAt.width, default: at.width });
 
-  // A bare X link becomes a titled link with its short text on its first resize, in one edit that one undo reverses.
   await maint.eval((rel, id) => window.__e2eCards.reveal(rel, id), DRAG, X_TEXT_ID);
   await sleep(300);
   const xAt = await maint.eval((rel, id) => { window.__e2eHost = window.__e2eCards.host(rel, id); return window.__e2eCards.handle(rel, id); }, DRAG, X_TEXT_ID);
@@ -413,9 +366,6 @@ async function resizing(ctx, maint) {
     [DRAG, X_TEXT], { timeout: 8000, label: 'bare link on disk' }).catch(error => error.message);
   ctx.check('the note on disk holds the bare link again', saved === true, saved);
 
-  // Reading view follows the note: the X card is back at the default width, also three seconds later. The view switches
-  // only after the editor's own save has settled: switched at once after an undo, Obsidian kept and later saved the
-  // undone text in this harness, also for a plain text edit in a note without cards (round 12 control run).
   await sleep(2500);
   await maint.eval(async rel => { await window.__e2eCards.view(rel).save(); await window.__e2eCards.open(rel, 'preview'); return true; }, DRAG);
   const undoneWidth = `|${xAt.width - 120}]`;
@@ -430,7 +380,6 @@ async function resizing(ctx, maint) {
   }, DRAG, X_TEXT_ID, undoneWidth);
   ctx.check('Reading view then shows the X card at the default width, and the note keeps the bare link', readingX.bare && near(readingX.width, xAt.width) && readingX.later.bare && near(readingX.later.width, xAt.width), readingX);
 
-  // Reading view: a drag writes through the vault, and the re-rendered card has the new width.
   await maint.waitFor((rel, id) => (window.__e2eCards.host(rel, id) ? true : null), [DRAG, ISSUE], { timeout: 15000, label: 'card in Reading view' });
   await maint.eval((rel, id) => window.__e2eCards.reveal(rel, id), DRAG, ISSUE);
   await sleep(300);
@@ -444,7 +393,6 @@ async function resizing(ctx, maint) {
   const notices = await maint.eval(() => [...document.querySelectorAll('.notice')].map(notice => notice.textContent));
   ctx.check('a drag in Reading view writes the width into the note and the card shows it', near(written, readWidth), { written, expected: readWidth, notices });
 
-  // An edit above the card moves its line; a write right after it lands on the card's own line or is refused.
   const guard = await maint.eval(async (rel, id) => {
     const app = window.app, file = app.vault.getAbstractFileByPath(rel), host = window.__e2eCards.host(rel, id);
     const lines = (await app.vault.read(file)).split('\n');
@@ -459,13 +407,10 @@ async function resizing(ctx, maint) {
   }, DRAG, ISSUE);
   ctx.check('after an edit above the card, a Reading-view write lands on the card\'s line or is refused, never elsewhere', guard.changed ? guard.onCardLine : guard.untouched, guard);
 
-  // A centred card shows both handles and grows on both sides: the start edge dragged out by 40 px widens it by 80.
   await maint.eval(() => { const plugin = window.app.plugins.plugins['orbit-tweet-card']; plugin.settings.align = 'center'; plugin.restyle(); return true; });
   await maint.waitFor((rel, id) => (window.__e2eCards.host(rel, id) ? true : null), [DRAG, ISSUE], { timeout: 15000, label: 'card in Reading view' });
   await maint.eval((rel, id) => window.__e2eCards.reveal(rel, id), DRAG, ISSUE);
   await sleep(300);
-  // The pointer comes to rest over the card. The restyle draws the cards again, and the hover follows the element under
-  // a resting pointer only with the next move, so the pointer moves a pixel each try until the card under it shows hover.
   let startAt = null, centred = null;
   for (let attempt = 0; attempt < 6; attempt++) {
     startAt = await maint.eval((rel, id) => window.__e2eCards.handle(rel, id, 'start'), DRAG, ISSUE);
@@ -488,13 +433,8 @@ async function resizing(ctx, maint) {
   await mouse('mouseMoved', 2, 2);
 }
 
-// Edit rules: while maint enforces the folder owners' rules on a folder of its own (Identity's access API, as scenario
-// 20 does), the card of a note there offers bob1 no handle in Reading view or Live Preview, and its switch and resize
-// change nothing and say who is in charge. bob1's network requests are off meanwhile (its GitHub card has no Projects
-// stub). The rules go back to none afterwards, as the fixture has them, and the handles come back.
 async function rules(ctx, maint, bob) {
   const FOLDER = '产品与研发/卡片权限', PAGE = `${FOLDER}/负责人的卡片.md`;
-  // The card host of `rel` in the mode the view shows: its handles and whether its menu button is there.
   const card = rel => bob.waitFor(rel => {
     const view = window.app.workspace.getLeavesOfType('markdown').map(leaf => leaf.view).find(v => v.file?.path === rel);
     const root = view && (view.getMode() === 'preview' ? view.previewMode.containerEl : view.editor?.cm?.contentDOM);
@@ -534,12 +474,10 @@ async function rules(ctx, maint, bob) {
     }
     ctx.check('bob1 sees the card without handles in Live Preview and Reading view; its menu button stays', seen.source?.handles === 0 && seen.preview?.handles === 0 && seen.source.menu && seen.preview.menu, seen);
     await ctx.shot(bob, 'refused');
-    // The functions behind the menu's Show as link and its width items, as bob1 would reach them.
     const refused = await bob.eval(async rel => {
       const app = window.app, plugin = app.plugins.plugins['orbit-tweet-card'], file = app.vault.getAbstractFileByPath(rel);
       const view = app.workspace.getLeavesOfType('markdown').map(leaf => leaf.view).find(v => v.file?.path === rel);
       const host = [...view.previewMode.containerEl.querySelectorAll('.tweet-card-host')].find(el => el.orbitCard);
-      // Obsidian shows a notice in its activeDocument, which in a background host may be another document.
       const docs = [...new Set([document, typeof activeDocument !== 'undefined' && activeDocument ? activeDocument : document])];
       const notices = () => docs.flatMap(doc => [...doc.querySelectorAll('.notice')]);
       const known = new Set(notices()), before = await app.vault.read(file);
@@ -550,16 +488,14 @@ async function rules(ctx, maint, bob) {
     }, PAGE);
     ctx.check('the switch and the resize are refused, the note stays as it was, and the notice names @maint', refused.switched === false && refused.resized === false && refused.unchanged && refused.notices.some(text => text.includes('@maint')), refused);
   } finally {
-    // Later scenarios start without rules, as the fixture does.
     await maint.eval(async folder => {
       const access = window.app.plugins.plugins['orbit-identity']?.api?.access;
-      try { await access?.remove(folder); await access?.setEnforce(false); } catch { /* The check below reports it. */ }
+      try { await access?.remove(folder); await access?.setEnforce(false); } catch {}
       return true;
     }, `${FOLDER}/`);
     await syncNow(maint);
     await syncNow(bob);
   }
-  // Without the rules, Identity's change renders bob1's cards again, with their handles.
   let back = null;
   for (let i = 0; i < 5 && !(back?.handles > 0); i += 1) {
     back = await card(PAGE);

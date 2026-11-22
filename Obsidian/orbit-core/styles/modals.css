@@ -1,4 +1,3 @@
-/* Dialogs: add .orbit-ui-modal to modalEl. Header (title + chips + meta), scrolling body of sections, sticky footer. */
 body .modal.orbit-ui-modal {
   display: flex; flex-direction: column; width: min(var(--orbit-ui-modal-width, 760px), calc(100vw - 48px));
   max-width: none; max-height: min(88vh, 960px); padding: 0; overflow: hidden; border-radius: var(--orbit-ui-radius-l);
@@ -18,16 +17,11 @@ body .modal.orbit-ui-modal {
   margin: 20px -24px -20px; padding: 12px 24px; border-top: 1px solid var(--orbit-ui-border); background: var(--orbit-ui-surface);
 }
 .orbit-ui-modal-footer > .orbit-ui-spacer { flex: 1 1 auto; }
-/* A footer that starts with a quiet button (directly or in its first group) hangs its padding, so the button's icon or
-   label starts on the dialog's column edge. */
 .orbit-ui-modal-footer > button.orbit-ui-btn.mod-quiet:first-child,
 .orbit-ui-modal-footer > :first-child > button.orbit-ui-btn.mod-quiet:first-child { margin-inline-start: -12px; }
 .orbit-ui-modal-footer > button.orbit-ui-btn.mod-quiet.mod-small:first-child,
 .orbit-ui-modal-footer > :first-child > button.orbit-ui-btn.mod-quiet.mod-small:first-child { margin-inline-start: -9px; }
 
-/* Property lists (label column + value column) and form fields. */
-/* One label column for every dialog. A value line is one 28px control; each label centers on its value's first line, so
-   a value that wraps (several people, long text) keeps its label at the top. Wrapping text values use .orbit-ui-prop-text. */
 .orbit-ui-props { display: grid; grid-template-columns: var(--orbit-ui-label-width) minmax(0, 1fr); gap: 8px 12px; align-items: start; margin: 0; }
 .orbit-ui-props > dt { margin: 0; padding-block: calc((var(--orbit-ui-line) - 20px) / 2); color: var(--text-muted); font-size: 12.5px; line-height: 20px; overflow-wrap: anywhere; }
 .orbit-ui-props > dd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; min-height: var(--orbit-ui-line); margin: 0; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }

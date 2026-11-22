@@ -508,7 +508,7 @@ function decisionBlocks(text) {
   const found = [];
   for (const block of fencedBlocks(text)) {
     if (!isDecisionFence(block.info)) continue;
-    try { const id = JSON.parse(block.body.trim())?.id; if (typeof id === "string" && DECISION_UUID.test(id)) found.push({ line: block.line, id: id.toLowerCase() }); } catch { /* Not a reference. */ }
+    try { const id = JSON.parse(block.body.trim())?.id; if (typeof id === "string" && DECISION_UUID.test(id)) found.push({ line: block.line, id: id.toLowerCase() }); } catch {}
   }
   return found;
 }

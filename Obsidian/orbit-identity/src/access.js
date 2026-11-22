@@ -1,10 +1,4 @@
 "use strict";
-// Identity's side of folder owners and edit permissions (orbit-collab-core/access.js holds the rules): it loads
-// <Tools>/obsidian/access.json and protection.json, serves `api.access` and the access.* requests, shows the bar on notes
-// the member may not edit (read-only while the team enforces the rules), the dialog 负责人与权限 with its history, the
-// live block ```orbit-access``` and, on a maintainer's device, follows renames of ruled paths. This is the guard in the
-// interface; from 0.1.0-dev.6 Orbit Sync applies the same rules when it commits (orbit-sync/src/access-guard.js).
-// Nothing is hidden: the rules are not confidentiality.
 const { Modal, Notice, TFile, TFolder, setIcon } = require("obsidian");
 const access = require("../../orbit-collab-core/access");
 const vaultPaths = require("../../orbit-collab-core/vault-paths");
@@ -28,7 +22,6 @@ const { button } = require("./ui");
 
 const RELOAD_MS = 300, SESSION_GAP_MS = 30 * 60000, PAGE = 20, MAX_HISTORY_ACCESS = 40;
 const MARK = "ORBIT-COMMIT";
-// A request's prefix written into shared tasks is fixed Chinese, like the review banner.
 const REQUEST_TITLE = "申请编辑：";
 const dayOf = ms => { const date = new Date(ms); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`; };
 const fold = text => String(text ?? "").normalize("NFC").toLowerCase();
@@ -50,7 +43,6 @@ class AccessHost {
   get file() { return vaultPaths.teamConfigPath(vaultPaths.rootNames(this.app), "access.json"); }
   get protectionFile() { return vaultPaths.teamConfigPath(vaultPaths.rootNames(this.app), "protection.json"); }
 
-  // At layout-ready: the first read, the watchers, the editor guard, the bars and the live block.
   start() {
     const plugin = this.plugin, watched = path => typeof path === "string" && [this.file, this.protectionFile].some(file => lower(file) === lower(path));
     for (const name of ["create", "modify", "delete", "rename"]) plugin.registerEvent(this.app.vault.on(name, (file, old) => {
@@ -63,7 +55,6 @@ class AccessHost {
       else if (this.lastSyncState === "syncing") this.syncPullingUntil = Date.now() + 2500;
       this.lastSyncState = state || "";
     }));
-    // The admins and the actor decide answers too.
     plugin.registerEvent(this.app.workspace.on("orbit-identity:changed", () => {
       const key = JSON.stringify([plugin.getActor(), plugin.admins()]);
       if (key !== this.who) { this.who = key; this.changed(); }
@@ -80,7 +71,6 @@ class AccessHost {
     for (const leaf of this.app.workspace?.getLeavesOfType?.("markdown") || []) this.decorate(leaf.view, null);
   }
 
-  // ---- Rules ----
   async readText(path) {
     const adapter = this.app.vault.adapter;
     try { return await adapter.exists(path) ? await adapter.read(path) : ""; } catch { return ""; }
@@ -102,7 +92,6 @@ class AccessHost {
       catch { protection = null; }
       const parsed = access.parseAccess(text, { privateFolder: protection?.privateFolder || "" });
       const key = JSON.stringify([parsed.enforce, parsed.rules, protection]);
-      // An invalid file or rule is said once per content, never with the rules' text.
       const report = JSON.stringify(parsed.errors);
       if (parsed.errors.length && report !== this.reported) this.plugin.logger?.warn?.("access.invalid", { file: this.file, errors: parsed.errors.length, paths: parsed.errors.slice(0, 5).map(item => item.path), reasons: [...new Set(parsed.errors.map(item => item.reason))] });
       this.reported = parsed.errors.length ? report : "";
@@ -124,7 +113,6 @@ class AccessHost {
     this.queueViews();
     for (const block of [...this.blocks]) { if (!block.element.isConnected) this.blocks.delete(block); else this.drawBlock(block); }
   }
-  // The note's own policy from its front matter (metadata cache), or null for a folder or a note without one.
   docOf(path) {
     const file = this.app.vault.getAbstractFileByPath?.(path);
     const fm = (typeof TFile === "function" && file instanceof TFile) || file?.extension === "md" ? this.app.metadataCache?.getFileCache?.(file)?.frontmatter : null;
@@ -175,7 +163,6 @@ class AccessHost {
   rules() { return JSON.parse(JSON.stringify(this.state.rules)); }
   enforce() { return this.state.enforce; }
 
-  // Maintainers write the canonical text; every write starts from the file on disk.
   write(change) {
     const run = this.queue.then(async () => {
       await this.ready();
@@ -229,7 +216,6 @@ class AccessHost {
     if (typeof value !== "boolean") return Promise.reject(new Error(t("enforce takes true or false.")));
     return this.write(state => ({ ...state, enforce: value }));
   }
-  // A rename of a ruled path on a maintainer's device rewrites the rule's key (folders as "<path>/").
   followRename(file, old) {
     if (this.disposed || !old || !file?.path || !this.plugin.isAdmin(this.plugin.getActor())) return;
     const syncState = this.app.plugins?.plugins?.["orbit-sync"]?.api?.status?.();
@@ -252,7 +238,6 @@ class AccessHost {
     }).catch(error => this.plugin.logger?.warn?.("access.rename-failed", { from, to, error: error.message }));
   }
 
-  // ---- Requests ----
   async request(operation, args) {
     await this.ready();
     if (operation === "access.get") return { file: this.file, enforce: this.state.enforce, rules: this.rules(), errors: this.state.errors.map(item => ({ ...item })) };
@@ -265,12 +250,10 @@ class AccessHost {
     throw new Error(t("Unknown Identity request operation."));
   }
 
-  // ---- Notes the member may not edit ----
-  // A CodeMirror compartment per editor holds EditorState.readOnly; it follows `can` on every refresh of the views.
   isEmbeddedLiveEditor(view) {
     const facet = getLiveEditorFacet();
     if (facet && view?.state && typeof view.state.facet === "function") {
-      try { if (view.state.facet(facet)) return true; } catch { /* Ignore non-CM facet states. */ }
+      try { if (view.state.facet(facet)) return true; } catch {}
     }
     return Boolean(view?.dom?.closest?.(".orbit-live-editor"));
   }
@@ -310,7 +293,7 @@ class AccessHost {
     const path = view.state.field(editorInfoField, false)?.file?.path, verdict = path ? this.can("edit", path) : { ok: true };
     const locked = !verdict.ok && (verdict.enforced || verdict.reason === "loading");
     if (locked === view.state.readOnly) return;
-    try { view.dispatch({ effects: this.compartment.reconfigure(this.readOnly.of(locked)) }); } catch { /* A closed editor. */ }
+    try { view.dispatch({ effects: this.compartment.reconfigure(this.readOnly.of(locked)) }); } catch {}
   }
   queueViews() { if (this.disposed) return; clearTimeout(this.viewTimer); this.viewTimer = setTimeout(() => this.refreshViews(), 50); }
   refreshViews() {
@@ -321,7 +304,6 @@ class AccessHost {
       this.decorate(view, path ? this.can("edit", path) : null);
     }
   }
-  // The bar above the text, the properties panel and the inline title of one view.
   decorate(view, verdict) {
     const root = view?.containerEl;
     if (!root) return;
@@ -342,7 +324,6 @@ class AccessHost {
         bar.createSpan({ cls: "orbit-access-bar-text", text: verdict.owners.length ? t("{owners} in charge · you cannot edit this note", { owners: names }) : t("You cannot edit this note") });
         if (!locked) bar.createSpan({ cls: "orbit-access-bar-note", text: t("A notice only for now") });
         const path = view.file.path;
-        // Two quiet kit buttons (hooks: data-action="ask" and "permissions").
         const ask = button(bar, t("Ask to edit"), () => {
           ask.disabled = true; ask.classList.add("is-loading"); ask.setAttribute("aria-busy", "true");
           void this.askToEdit(path, verdict.owners[0]).finally(() => { ask.disabled = false; ask.classList.remove("is-loading"); ask.removeAttribute("aria-busy"); });
@@ -350,13 +331,11 @@ class AccessHost {
         button(bar, t("Owners and permissions"), () => this.openDialog(path), { quiet: true, hook: "permissions" });
       }
     }
-    // The properties panel and the inline title take no input while the note is locked.
     const panel = view.metadataEditor?.containerEl || root.querySelector(":scope .metadata-container");
     if (panel) { if (locked) panel.setAttribute("inert", ""); else panel.removeAttribute("inert"); }
     const title = view.inlineTitleEl || root.querySelector(":scope .inline-title");
     if (title) { if (locked) { title.setAttribute("contenteditable", "false"); title.dataset.orbitLocked = "true"; } else if (title.dataset.orbitLocked) { title.setAttribute("contenteditable", "true"); delete title.dataset.orbitLocked; } }
   }
-  // 申请编辑: a Board task for the first owner, linking the note.
   async askToEdit(path, owner) {
     try {
       if (!owner) throw new Error(t("Nobody is in charge here; ask a maintainer."));
@@ -366,9 +345,6 @@ class AccessHost {
     } catch (error) { this.plugin.notifyError(error); }
   }
 
-  // ---- History: editing sessions below a path, from Git ----
-  // { sessions: [{ login, email, day, start, end, notes: [{ path, added, removed, base, head }], added, removed, access }],
-  // more }: newest first, 20 per page; `before` (ms) continues after the last session of the previous page.
   async history(path, { before } = {}) {
     const folder = String(path || "").replace(/\/$/, "");
     const sessions = await this.sessions(folder);
@@ -394,7 +370,6 @@ class AccessHost {
         if (!notes.length && !changedRules) continue;
         const trailers = new Map(parseTrailers(commit.message).map(item => [item.path, item.session]));
         const login = commit.login || commit.email || "", day = dayOf(commit.at);
-        // Commits naming an editing session join it; others join the author's group of the last 30 minutes that day.
         const named = notes.map(entry => trailers.get(entry.path)).find(Boolean);
         const key = changedRules ? `access:${commit.sha}` : named ? `s:${named}:${login}:${day}` : `a:${login}:${day}`;
         let session = open.get(key);
@@ -414,7 +389,6 @@ class AccessHost {
       return result;
     } finally { git.dispose(); }
   }
-  // Lines added and removed per commit and note below the folder: Map("<sha>:<path>" → { added, removed }).
   async numstat(git, folder) {
     const counts = new Map();
     const { stdout } = await git.run(["log", "--no-merges", "--numstat", "-z", "-M", "--no-color", "--no-show-signature", `--format=%x00${MARK}%x00%H`, "HEAD", "--",
@@ -432,7 +406,6 @@ class AccessHost {
     }
     return counts;
   }
-  // Whether a commit of access.json changed what applies at the folder.
   async ruleChanged(git, commit, folder, budget = { checks: 0 }) {
     budget.checks += 1;
     if (budget.checks > MAX_HISTORY_ACCESS) return true;
@@ -444,13 +417,11 @@ class AccessHost {
     return !parent || at(commit.sha) !== at(parent);
   }
 
-  // ---- Dialog 负责人与权限 ----
   openDialog(path) {
     if (this.plugin.disposed || typeof path !== "string") return;
     new AccessModal(this, path).open();
   }
 
-  // ---- Live block ```orbit-access``` ----
   renderBlock(source, element) {
     const block = { element, under: String(source || "").trim().split(/\r?\n/)[0].trim() };
     this.blocks.add(block); this.drawBlock(block);
@@ -495,8 +466,6 @@ class AccessModal extends Modal {
     for (const end of this.ends.splice(0)) end.disconnect();
     this.contentEl.empty();
     this.contentEl.createDiv({ cls: "orbit-ui-path", text: this.key });
-    // The two pages are the kit's segmented control (arrows move between them); data-tab names each one. A switch
-    // redraws the dialog, so the chosen tab takes the focus back.
     const tabs = kit.segmented(this.contentEl, { label: t("Owners and permissions"), value: this.tab,
       options: [{ id: "rules", label: t("Owners and permissions") }, { id: "history", label: t("Edit history") }],
       onChange: id => {
@@ -523,13 +492,10 @@ class AccessModal extends Modal {
     line(t("Owners"), found.owners, found.sources.owners.filter(key => lower(key) !== lower(this.key)).join("、"), "owners");
     line(t("Editors"), found.editors === null ? t("Every member") : found.editors.includes("*") ? t("Every member") : found.editors.length ? found.editors : t("Owners only"), found.sources.editors && lower(found.sources.editors) !== lower(this.key) ? found.sources.editors : "", "editors");
     line(t("Duty"), found.duty || "—", found.sources.duty && lower(found.sources.duty) !== lower(this.key) ? found.sources.duty : "", "duty");
-    // One notice. While the team does not enforce the rules they are only shown, and it says what would hold for this
-    // member here once the team does; while the team does, what holds.
     const verdict = host.can("edit", this.folder ? `${this.key}x.md` : this.key);
     section.createDiv({ cls: "orbit-ui-meta orbit-access-verdict", attr: { "data-field": "verdict" }, text: host.state.enforce
       ? t(verdict.ok ? "The team enforces these rules: you may edit here." : "The team enforces these rules: you cannot edit here.")
       : t(verdict.ok ? "These rules are only shown for now; once the team enforces them, you may still edit here." : "These rules are only shown for now; once the team enforces them, you cannot edit here.") });
-    // A note's own policy: the existing people controls edit it.
     if (!this.folder) {
       const doc = host.docOf(this.key);
       if (doc) {
@@ -542,7 +508,6 @@ class AccessModal extends Modal {
     }
     if (host.can("manage", this.key).ok) this.renderEditor(own, members, label);
     this.contentEl.createDiv({ cls: "orbit-ui-field-help orbit-access-honest", text: t("This is a collaboration guard, not confidentiality: every member's device holds the whole vault. Keep confidential material in the private folder.") });
-    // The rule editor's sticky footer comes last, so it never covers the note above it.
     const footer = this.contentEl.querySelector(":scope > .orbit-ui-modal-footer");
     if (footer) this.contentEl.appendChild(footer);
   }
@@ -553,14 +518,11 @@ class AccessModal extends Modal {
     const people = (parent, list) => { parent.empty(); if (!list.length) parent.createSpan({ cls: "orbit-ui-meta", text: t("Nobody") }); for (const login of list) { const tag = parent.createSpan({ cls: "orbit-identity-person" }); renderPerson(tag, login, { label: label(login), members }); tag.createSpan({ text: label(login) }); } };
     const ownersRow = box.createDiv({ cls: "orbit-access-line", attr: { "data-field": "rule-owners" } }); ownersRow.createSpan({ cls: "orbit-ui-field-label", text: t("Owners") });
     const ownersEl = ownersRow.createSpan({ cls: "orbit-access-value" }); people(ownersEl, draft.owners);
-    // With its icon, as Choose members in a document's dialog: a quiet label alone beside 无 read as plain text.
     button(ownersRow, t("Choose"), () => pickMembers(this.app, draft.owners, selected => { draft.owners = [...selected]; people(ownersEl, draft.owners); }), { quiet: true, small: true, icon: "user-plus", hook: "choose-owners" });
     const editorsRow = box.createDiv({ cls: "orbit-access-line", attr: { "data-field": "rule-editors" } }); editorsRow.createSpan({ cls: "orbit-ui-field-label", text: t("Editors") });
     const editorsEl = box.createDiv({ cls: "orbit-access-value" });
     const mode = () => draft.editors === undefined ? "inherit" : draft.editors.includes("*") ? "all" : draft.editors.length ? "people" : "owners";
     const showPeople = () => { editorsEl.empty(); if (mode() === "people") people(editorsEl, draft.editors); };
-    // Who may edit: the kit's segmented control. Chosen people opens the member picker; the choice moves there only
-    // once members are chosen.
     const modes = kit.segmented(editorsRow, { label: t("Editors"), value: mode(),
       options: [{ id: "inherit", label: t("Inherited") }, { id: "all", label: t("Every member") }, { id: "owners", label: t("Owners only") }, { id: "people", label: t("Chosen people") }],
       onChange: id => {
@@ -599,7 +561,6 @@ class AccessModal extends Modal {
         const item = title.createSpan({ cls: "orbit-ui-list-meta orbit-access-note" });
         item.createSpan({ text: `${note.path.split("/").at(-1).replace(/\.md$/i, "")} +${note.added} −${note.removed} ` });
         const look = item.createEl("a", { text: t("View changes"), attr: { href: "#" } });
-        // The changes open in a tab (0.1.0-dev.6), which a dialog would cover: the dialog closes first.
         look.addEventListener("click", event => { event.preventDefault(); this.close(); void openChanges(this.app, note.path, { change: { path: note.path, base: note.base, head: note.head, editor: session.login, at: new Date(session.end).toISOString() } }).catch(error => this.plugin.notifyError(error)); });
       }
     };

@@ -1,8 +1,3 @@
-/* ==========================================================================
-   Reviews (shared): review state and round chips, people groups and step
-   buttons, and the timeline trajectory. Theme variables and series hues only.
-   ========================================================================== */
-/* Shared review controls (trajectory.js): state and round chips, people groups and step buttons. */
 body {
   --orbit-review-approved-fill: color-mix(in srgb, rgb(var(--color-green-rgb)) 74%, #000);
   --orbit-review-approved-text: color-mix(in srgb, rgb(var(--color-green-rgb)) 72%, var(--text-normal));
@@ -18,21 +13,16 @@ html body button.orbit-ui-btn.mod-quiet.orbit-review-approve { color: var(--orbi
 .orbit-review-people .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }
 .orbit-review-people .orbit-person + .orbit-person { margin-inline-start: -5px; box-shadow: 0 0 0 2px var(--orbit-ui-surface); }
 
-/* Trajectory graph: a timeline history, newest on top. One lane per series;
-   rows are 44px and sit to the right of the graph. Colors come from theme variables only. */
 .orbit-trajectory { --orbit-trajectory-surface: var(--background-primary); position: relative; min-width: 0; font-family: var(--font-interface); }
 .modal .orbit-trajectory { --orbit-trajectory-surface: var(--modal-background, var(--background-primary)); }
-/* Non-fatal problems (for example Git unavailable): one muted line above the graph. */
 .orbit-trajectory-notes { --orbit-ui-tone: var(--mono-rgb-100, 120, 120, 120); margin-bottom: 12px; color: var(--text-muted); }
 .orbit-trajectory-empty { padding: 24px 12px; }
 .orbit-trajectory-body { position: relative; min-width: 0; }
 .orbit-trajectory-graph { position: absolute; top: 0; inset-inline-start: 0; overflow: visible; pointer-events: none; }
-/* Lane heads and the legend stay in view while a long history scrolls (the only in-flow child of the body). */
 .orbit-trajectory-heads {
   position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: flex-end;
   padding-inline: calc(var(--orbit-trajectory-graph) + 12px) 4px; border-bottom: 1px solid var(--orbit-ui-border); background: var(--orbit-trajectory-surface);
 }
-/* In the dialog the header sticks flush to the scroll edge, above the content's 14px top padding. */
 .orbit-trajectory-modal .orbit-trajectory-heads { top: -14px; }
 .orbit-trajectory-head { position: absolute; top: 50%; display: inline-flex; transform: translate(-50%, -50%); }
 .orbit-trajectory-head .orbit-person, .orbit-trajectory-who .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }
@@ -74,7 +64,6 @@ body .orbit-trajectory-cue svg { width: 14px; height: 14px; }
   position: relative; margin-inline-start: calc(var(--orbit-trajectory-graph) + 10px); padding: 2px 9px; border-radius: 999px;
   background: var(--orbit-trajectory-surface); box-shadow: inset 0 0 0 1px var(--orbit-ui-border); color: var(--text-muted); font: 600 11.5px / 1.4 var(--font-interface);
 }
-/* Graph: lanes, the history line and nodes in the series hue; review states use their own colors. */
 :is(.orbit-trajectory-node, .orbit-trajectory-edge, .orbit-trajectory-lane) { --orbit-trajectory-color: hsl(var(--orbit-person-hue, 215) 55% 46%); }
 .theme-dark :is(.orbit-trajectory-node, .orbit-trajectory-edge, .orbit-trajectory-lane) { --orbit-trajectory-color: hsl(var(--orbit-person-hue, 215) 62% 66%); }
 :is(.orbit-trajectory-node, .orbit-trajectory-edge, .orbit-trajectory-lane).is-unknown { --orbit-trajectory-color: var(--text-faint); }
@@ -102,7 +91,6 @@ body .orbit-trajectory-cue svg { width: 14px; height: 14px; }
 .orbit-trajectory-square[data-step="closed"][data-outcome="approve"] { fill: rgb(var(--color-green-rgb)); }
 .orbit-trajectory-square[data-step="closed"][data-outcome="revise"] { fill: rgb(var(--color-orange-rgb)); }
 .orbit-trajectory-square[data-step="reopened"] { stroke-dasharray: 2.5 2; }
-/* Dialog: a small title above the page name, which is the hero; the graph follows. */
 .modal.orbit-trajectory-modal .modal-title { color: var(--text-muted); font: 600 12.5px / 1.3 var(--font-interface); letter-spacing: .02em; }
 .orbit-trajectory-hero { gap: 9px; margin-bottom: 14px; }
 body button.orbit-trajectory-page {

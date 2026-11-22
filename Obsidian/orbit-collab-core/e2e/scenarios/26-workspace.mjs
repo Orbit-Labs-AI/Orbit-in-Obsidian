@@ -1,10 +1,3 @@
-// Workspace core, round Feature 11 (0.1.0-dev.5): one bad note is set aside without freezing the Board, an idle vault
-// costs no revision and no redraw, old task history folds into packs in one commit, and a member's task file rolls its
-// closed tasks into a period page and takes a reopened task back. Everything the scenario writes is synthetic.
-// The steps go through what Identity's dialogs and commands call: its requests (task.create, task.update,
-// workspace.scan, history.compact) and the workspace service that Identity's API exposes (api.workspace: revision,
-// quarantined, history, tidyTaskFiles). tidyTaskFiles and the Board view's renderBody are internals: the scenario
-// checks that they exist and reports BLOCKED otherwise, never a false pass.
 import { randomUUID } from 'node:crypto';
 import { readdir, stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -19,20 +12,16 @@ const request = (host, body) => host.eval(async body => {
   const api = window.app.plugins.plugins['orbit-identity']?.api;
   try { return { ok: true, value: await api.request(body) }; } catch (error) { return { ok: false, error: String(error?.message || error) }; }
 }, body);
-// The workspace as a device sees it: its revision, the quarantined notes, whole-index diagnostics and Board's canWrite.
 const state = host => host.eval(() => {
   const workspace = window.app.plugins.plugins['orbit-identity']?.api?.workspace, board = window.app.plugins.plugins['orbit-board'];
   return { revision: workspace?.revision, quarantined: typeof workspace?.quarantined === 'function' ? workspace.quarantined().map(item => item.path) : null,
     diagnostics: (workspace?.diagnostics || []).length, canWrite: board?.snapshot?.().canWrite === true };
 });
-// A task as a device's index holds it: { id, path, status, heads } or null.
 const task = (host, id) => host.eval(id => {
   const record = window.app.plugins.plugins['orbit-identity']?.api?.get('task', id);
   return record ? { id: record.id, path: record.source?.path || '', status: record.values.status, heads: record.heads } : null;
 }, id);
 const titled = (host, title) => host.eval(title => window.app.plugins.plugins['orbit-identity'].api.list('task').some(record => record.values?.title === title), title);
-// What a task's history says, as a reader sees it: the distinct changes of the task's own fields in observations, and the
-// explicit actions. Compaction may drop a change that another device recorded again; it never changes what happened.
 const historyOf = (host, id) => host.eval(async id => {
   const workspace = window.app.plugins.plugins['orbit-identity'].api.workspace, records = await workspace.history(id, 500);
   const find = side => Array.isArray(side) ? side.find(item => item?.id === id) : undefined, changes = new Set(), actions = [];
@@ -50,7 +39,6 @@ async function until(test, tries = 20, delay = 1500) {
   for (let i = 0; i < tries; i++) { last = await test(); if (last) return last; await sleep(delay); }
   return last;
 }
-// The bytes of every file below a folder of a device's clone (0 when it is missing).
 async function folderBytes(device, rel) {
   let total = 0;
   const walk = async dir => {
@@ -62,12 +50,9 @@ async function folderBytes(device, rel) {
   return total;
 }
 const head = async device => (await git(device, ['rev-parse', 'HEAD'])).trim();
-// The commits after `base` that touch the given paths, and the files of one commit.
 const commitsOf = async (device, base, paths) => (await git(device, ['log', '--format=%H', `${base}..HEAD`, '--', ...paths])).split('\n').map(line => line.trim()).filter(Boolean);
-// Without rename detection: a removed record and an added one count as what they are, however alike their text is.
 const filesOf = async (device, sha) => (await git(device, ['-c', 'core.quotepath=false', 'show', '--name-status', '--no-renames', '--format=', sha])).split('\n').map(line => line.trim()).filter(Boolean);
 
-// An index item as builds of October 2026 stored it in every observation: whole, with hashes, lines and derived fields.
 const fullItem = (id, { title = '合成任务', status = 'todo', churn = 0 } = {}) => ({
   id, kind: 'task', nativeKind: 'todo', assignees: ['bob'], parentId: '', depth: 0, heads: [`${String(churn).padStart(64, '0')}`], conflicts: {}, history: [], childIds: [], progress: { done: 0, total: 0 },
   values: { owner: 'maint', authors: ['maint'], documentReview: false, description: '', status, assignee: 'bob', priority: 'none', permission: 'team', editors: [], parentId: '', labels: [], project: '', cycle: '', due: '',
@@ -75,10 +60,6 @@ const fullItem = (id, { title = '合成任务', status = 'todo', churn = 0 } = {
   source: { path: OLD_NOTE, documentHash: String(churn).padStart(64, 'a'), editorHash: String(churn).padStart(64, 'b'), line: 4 + churn, primaryLine: 4 + churn, anchorLine: 4 + churn, endLine: 4 + churn, blockId: '',
     text: `- [${status === 'done' ? 'x' : ' '}] ${title} @bob`, hash: String(churn).padStart(64, 'c'), checkbox: status === 'done' ? 'x' : ' ', managed: false, stable: true, checkStatus: status === 'done' ? 'done' : 'todo',
     structure: 'list', headings: ['合成'], headingLink: '合成' } });
-// Synthetic history in the old shape: four real changes of one task, each recorded by maint's device with thirty items
-// that only moved a line, and again by bob's device ten minutes later; two explicit updates with their intents. Settled
-// updates of other tasks (`filler` records at least) make the pass remove more loose files than Orbit Sync holds back as
-// a mass deletion, as a store of many records does.
 function oldHistory(filler) {
   const target = randomUUID(), others = Array.from({ length: 30 }, () => randomUUID()), files = {};
   const put = (observedBy, at, data) => {
@@ -107,7 +88,6 @@ function oldHistory(filler) {
   }
   return { target, files, expected: steps.map(([from, to]) => `status: ${from} → ${to}`).sort() };
 }
-// Member task blocks as Board writes them (personal-tasks.js taskBlock): closed long ago, with a long description.
 const stableJson = value => JSON.stringify(Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
 function closedBlocks(count, login, at) {
   const filler = Array.from({ length: 90 }, (_, line) => `Synthetic padding for the rollover scenario, line ${String(line).padStart(2, '0')}.`).join('\n');
@@ -129,7 +109,6 @@ export default {
     const first = await state(maint);
     ctx.require(Array.isArray(first.quarantined) && typeof first.revision === 'number', 'this build has no workspace.quarantined() or workspace.revision');
 
-    // 1. One bad note. It is indexed first, so that its last good item can stay while it is set aside.
     const note = due => ['---', `orbit_due: ${due}`, '---', '', '## 日期', '', '- [ ] @bob 这篇笔记的截止日期会被写错', ''].join('\n');
     await writeNote(maint, BAD, note('2026-11-01'));
     await syncNow(maint); await syncNow(bob);
@@ -154,20 +133,17 @@ export default {
     await syncNow(maint); await syncNow(bob); await syncNow(maint);
     ctx.check('bob1: the quarantine is lifted after a sync', Boolean(await until(async () => !(await state(bob)).quarantined.length)), await state(bob));
 
-    // 2. An idle minute: sync cycles and scans that find nothing new raise no revision and draw no list.
     const watch = host => host.eval(() => {
       const view = window.app.workspace.getLeavesOfType('orbit-board')[0]?.view;
       if (typeof view?.renderBody !== 'function') return false;
-      // Each draw keeps its callers, so that a failure names what asked for the draw.
       if (!view.__e2eBody) { view.__e2eBody = view.renderBody; view.renderBody = function (...args) { view.__e2eDraws = (view.__e2eDraws || 0) + 1; (view.__e2eCallers ||= []).push(String(new Error().stack || '').split('\n').slice(2, 8).map(line => line.trim().replace(/\(.*[\\/]/, '(')).join(' < ')); return view.__e2eBody.apply(this, args); }; }
       view.__e2eDraws = 0; view.__e2eCallers = []; return true;
     });
     const draws = host => host.eval(() => window.app.workspace.getLeavesOfType('orbit-board')[0]?.view?.__e2eDraws ?? null);
     const callers = host => host.eval(() => (window.app.workspace.getLeavesOfType('orbit-board')[0]?.view?.__e2eCallers || []).slice(0, 3));
-    await sleep(5000); // The writes above settle (their history flush and the repair slot).
+    await sleep(5000);
     for (const host of [maint, bob]) await syncNow(host);
     if (!(await watch(maint)) || !(await watch(bob))) throw new Blocked('the Board view has no renderBody to count list draws with');
-    // The revision of every data source the Board draws, so that a draw names the source that moved.
     const sources = host => host.eval(() => { try { return window.app.plugins.plugins['orbit-board']?.revisions?.() || null; } catch { return null; } });
     const lastMoves = host => host.eval(() => { try { const list = window.app.plugins.plugins['orbit-identity']?.moves?.moves || []; return { count: list.length, last: list.slice(-4).map(move => `${move.sha ? move.sha.slice(0, 7) : 'session'} ${move.from} -> ${move.to}`) }; } catch { return null; } });
     const sourcesBefore = { maint: await sources(maint), bob: await sources(bob) };
@@ -180,9 +156,6 @@ export default {
     ctx.check('an idle minute of sync cycles and scans raises workspace.revision on neither device', after.maint === before.maint && after.bob === before.bob, { before, after });
     ctx.check('the Board draws its list on neither device in that minute', drawn.maint === 0 && drawn.bob === 0, drawn.maint || drawn.bob ? { ...drawn, callers: { maint: await callers(maint), bob: await callers(bob) }, sources: { before: sourcesBefore, after: { maint: await sources(maint), bob: await sources(bob) } }, lastMoves: { maint: await lastMoves(maint), bob: await lastMoves(bob) } } : drawn);
 
-    // 3. History compaction. The old records arrive as an older build wrote them, in one commit of maint's. Orbit Sync
-    // holds back a change that deletes more than MASS_DELETE tracked files until a person confirms it; it must not hold
-    // the store's own removals, so the old history holds more records than that.
     const limit = createRequire(import.meta.url)('../../../orbit-sync/src/engine.js').MASS_DELETE;
     ctx.require(Number.isInteger(limit) && limit > 0, 'Orbit Sync exports no MASS_DELETE limit');
     const old = oldHistory(limit + 1);
@@ -195,7 +168,6 @@ export default {
     const dry = await request(maint, { operation: 'history.compact', dryRun: true });
     ctx.check('history.compact with dryRun reports what it would do', dry.ok && dry.value?.dryRun === true && dry.value.records.loose >= Object.keys(old.files).length && dry.value.bytes.after < dry.value.bytes.before && dry.value.removed === 0,
       dry.ok ? { records: dry.value.records, bytes: dry.value.bytes } : dry.error);
-    // A history flush of this device may add a record meanwhile; the dry run itself removes nothing and writes no pack.
     loose.afterDry = await folderBytes(maintDevice, HISTORY); packs.afterDry = await folderBytes(maintDevice, PACKS);
     ctx.check('the dry run changes no file', loose.afterDry >= loose.before && packs.afterDry === packs.before, { loose, packs });
     const refused = await request(bob, { operation: 'history.compact', dryRun: false });
@@ -206,8 +178,6 @@ export default {
     ctx.check('maint applies the compaction with Orbit Sync paused for the pass', applied.ok && applied.value?.removed === applied.value?.records.loose && applied.value.packs.length >= 1 && applied.value.sync === 'paused',
       applied.ok ? { records: applied.value.records, bytes: applied.value.bytes, packs: applied.value.packs.length, sync: applied.value.sync } : applied.error);
     await syncNow(maint);
-    // One commit adds both files of every pack and the history-compacted record, and removes every loose record that Git
-    // held before the pass: more files than Orbit Sync's limit, so a held mass deletion shows here.
     const commits = await commitsOf(maintDevice, base, [HISTORY, PACKS]), changed = commits.length === 1 ? await filesOf(maintDevice, commits[0]) : [];
     const under = (status, folder) => changed.filter(line => line.startsWith(`${status}\t${folder}/`)).map(line => line.slice(2)), record = file => /\/[0-9a-f-]{36}\.json$/.test(file);
     const tracked = (await git(maintDevice, ['-c', 'core.quotepath=false', 'ls-tree', '-r', '--name-only', base, '--', HISTORY])).split('\n').filter(record);
@@ -216,9 +186,6 @@ export default {
     const left = tracked.filter(file => !removed.has(file)), unpacked = (applied.value?.packs || []).filter(id => !packed.has(`${PACKS}/${id}.json`) || !packed.has(`${PACKS}/${id}.index.json`));
     ctx.check('the packs, the history-compacted record and every removal land in one commit', commits.length === 1 && applied.ok && !unpacked.length && written.includes('history-compacted') && !left.length && removed.size > limit,
       { commits: commits.length, packFiles: packed.size, written, removed: removed.size, left: left.length, limit });
-    // The saving is measured against what this scenario wrote: the store also holds the history of everything the
-    // scenarios before it did (in a full run hundreds of kilobytes of fresh records with little to fold), so a ratio
-    // of the whole folder says more about the run than about the compaction.
     size.after = (await folderBytes(maintDevice, HISTORY)) + (await folderBytes(maintDevice, PACKS));
     size.own = Object.values(old.files).reduce((sum, text) => sum + Buffer.byteLength(text), 0);
     ctx.check('the history takes less room than before: it shrank by more than three quarters of what this scenario\'s old records took', size.before - size.after > size.own * 0.75, size);
@@ -230,7 +197,6 @@ export default {
       { before: told.records, after: retold.records, changes: retold.changes.length, actions: retold.actions.length });
     ctx.check('bob1 reports no workspace diagnostic after the compaction arrived', (await state(bob)).diagnostics === 0, await state(bob));
 
-    // 4. Rollover. bob's task file is padded with closed tasks of 45 days ago until it passes the size limit.
     const seed = await request(bob, { operation: 'task.create', values: { title: '保持打开的任务', assignees: ['bob'] } });
     ctx.require(seed.ok && seed.value?.source?.path, `bob1 could not create a task: ${seed.error}`);
     const live = seed.value.source.path, folder = live.slice(0, live.lastIndexOf('/'));
@@ -248,7 +214,7 @@ export default {
     const tidy = () => bob.eval(async () => {
       const workspace = window.app.plugins.plugins['orbit-identity'].api.workspace;
       if (typeof workspace.tidyTaskFiles !== 'function') return { missing: true };
-      workspace.tidyAfter = 0; // A pass that met a running sync cycle may be tried again at once here.
+      workspace.tidyAfter = 0;
       return workspace.tidyTaskFiles();
     });
     let rolled = null;
@@ -258,7 +224,6 @@ export default {
       if (rolled?.rolled) break;
       await sleep(5000); await syncNow(bob);
     }
-    // The relation-repair slot may have run the pass on its own a moment earlier; what counts is where the tasks are.
     const moved = await until(async () => { const found = await task(bob, blocks[0].id); return found && found.path !== live ? found : null; }, 10, 1000);
     ctx.check('bob1\'s device rolls the closed tasks out of the task file', Boolean(moved) && !rolled?.failed, { pass: rolled, first: moved });
     await syncNow(bob);
@@ -267,8 +232,6 @@ export default {
     const page = `${folder}/${pages[0]}`, added = await git(bobDevice, ['log', '--diff-filter=A', '--format=%H', `${rollBase}..HEAD`, '--', page]);
     const rollCommits = added.split('\n').map(line => line.trim()).filter(Boolean), rollFiles = rollCommits.length === 1 ? await filesOf(bobDevice, rollCommits[0]) : [];
     ctx.check('the period page and the shortened task file land in one commit', rollCommits.length === 1 && rollFiles.some(line => line.endsWith(live)) && rollFiles.some(line => line.endsWith(page)), { commits: rollCommits.length, files: rollFiles });
-    // Small again is measured against the file before the padding: in a full run it already holds bob's open tasks from
-    // the scenarios before this one (the Board's paging tasks alone take tens of kilobytes), which no rollover moves.
     const shortened = await readDisk(bobDevice, live) || '', sizes = { padded: bytes, before: Buffer.byteLength(raw), after: Buffer.byteLength(shortened), limit: 262144 };
     ctx.check('the task file is small again and keeps its open task: none of the padding is left, it is under the limit and at most 4 KiB larger than before the padding',
       !blocks.some(block => shortened.includes(`^orbit-${block.id}`)) && sizes.after < sizes.limit && sizes.after <= sizes.before + 4096 && (await task(bob, seed.value.id))?.path === live, sizes);
@@ -281,7 +244,6 @@ export default {
     ctx.check('maint: the same IDs resolve after one sync, and nothing is quarantined', Boolean(onOther) && !(await state(maint)).quarantined.length, onOther || { found: await resolved(maint), state: await state(maint) });
     await ctx.shot(bob, 'rolled');
 
-    // Reopening one rolled task: it is open in the period page at first, and the owner's device takes its block back.
     const again = await task(bob, sample[1]);
     const reopened = await request(bob, { operation: 'task.update', id: sample[1], patch: { status: 'todo' }, expectedHeads: again?.heads });
     ctx.check('bob1 reopens a rolled task', reopened.ok, reopened.error);

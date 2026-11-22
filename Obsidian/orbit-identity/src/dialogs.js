@@ -1,6 +1,4 @@
 "use strict";
-// Identity's dialogs (moved out of plugin.js unchanged): the overview, the member card, a new attributed note, a
-// member's profile and a document's priority and permission.
 const { Modal, TFolder, AbstractInputSuggest, setIcon, parseYaml } = require("obsidian");
 const { renderPerson, pickMembers, validateAlias, mentionToken, MAX_ALIAS_LENGTH } = require("../../orbit-collab-core/people");
 const { t } = require("../../orbit-core/runtime/i18n");
@@ -25,13 +23,10 @@ class IdentityModal extends Modal {
     this.contentEl.addClass("orbit-identity-modal");
   }
 
-  // Kit dialog skeleton: the title sits in Obsidian's header; a hero, sections and a sticky footer follow.
   frame(title, narrow = true) {
     this.modalEl.addClass("orbit-ui-modal", "orbit-identity-dialog");
     if (narrow) this.modalEl.addClass("mod-narrow");
     this.titleEl.setText(title);
-    // Cmd/Ctrl+Enter submits a form dialog; an IME composition never submits, nor does a form whose live check
-    // already shows a problem.
     if (typeof this.submit === "function") this.contentEl.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.isComposing) { event.preventDefault(); if (!this.problem) void this.submit(); }
     });
@@ -45,12 +40,8 @@ class IdentityModal extends Modal {
 
   footer() { return this.contentEl.createDiv({ cls: "orbit-ui-modal-footer" }); }
 
-  // Obsidian focuses the first focusable element right after onOpen; a dialog that should start elsewhere
-  // (its main action, not the first list row) moves focus once open() has returned.
   focusAfterOpen(element) { void Promise.resolve().then(() => { if (!this.closed) element?.focus?.(); }); }
 
-  // The five-second poll re-renders open dialogs. Rebuild a region only when its data changed, so focus,
-  // text selection and scroll position survive.
   changedSince(key, value) {
     const revision = JSON.stringify(value);
     if (this.revisions[key] === revision) return false;
@@ -67,7 +58,6 @@ class IdentityModal extends Modal {
     return this.contentEl.createDiv({ cls: "orbit-ui-banner orbit-identity-error", attr: { "data-tone": "error", role: "alert", "aria-live": "polite" } });
   }
 
-  // Errors of an open dialog stay inline; only a closed dialog falls back to a notice.
   showError(error) {
     if (!this.closed && this.errorEl) this.errorEl.setText(messageOf(error));
     else this.plugin.notifyError(error);
@@ -81,7 +71,6 @@ class IdentityModal extends Modal {
   }
 }
 
-// Large avatar, name and one meta line: the hero of the identity, member card and profile dialogs.
 function personHero(hero, login, label, members) {
   hero.empty();
   if (login) renderPerson(hero, login, { label, members, size: "orbit-person-large" });
@@ -101,7 +90,6 @@ class IdentityOverviewModal extends IdentityModal {
     this.banners = this.contentEl.createDiv({ cls: "orbit-identity-banners", attr: { "aria-live": "polite" } });
     this.membersEl = this.section("", "orbit-identity-members-section");
     const setup = this.contentEl.createEl("details", { cls: "orbit-ui-modal-section orbit-identity-setup" });
-    // Setup steps stay in view until an identity is found.
     setup.open = !this.plugin.getActor();
     setup.createEl("summary", { cls: "orbit-ui-modal-section-title", text: t("How identity works") });
     setup.createEl("p", { text: t("Orbit reads your GitHub login from user.email in this vault's Git configuration. Use the noreply address shown in your GitHub email settings.") });
@@ -123,11 +111,9 @@ class IdentityOverviewModal extends IdentityModal {
     this.refreshButton = button(footer, t("Refresh identity"), () => { void this.refreshIdentity(); });
     this.cardButton = button(footer, t("Edit my alias"), () => { this.close(); this.plugin.openMemberCard(); }, { primary: true });
     this.watch(() => this.render());
-    // Start on the main action instead of the first member row, which would read as a selection.
     this.focusAfterOpen(this.cardButton.hidden ? this.refreshButton : this.cardButton);
   }
 
-  // Only a refresh asked for here shows progress; the five-second background check stays silent.
   async refreshIdentity() {
     if (this.refreshing) return;
     this.refreshing = true; this.render();
@@ -165,7 +151,6 @@ class IdentityOverviewModal extends IdentityModal {
     if (state === "none" && !plugin.identityError) banner(this.banners, "warning", t("No GitHub noreply identity was found in this vault's Git configuration."), setupFix);
     if (state === "unpublished") banner(this.banners, "info", t("Your member card is not published yet."), t("Publish it so teammates see your alias and can @-mention you."));
     if (state === "conflict") banner(this.banners, "warning", t("Your member card has conflicting changes."), t("Open your member card and keep one alias to resolve them."));
-    // The diagnostics banner below already says what the journal error says.
     for (const problem of problems.filter(problem => !(diagnostics.length && problem === plugin.journalError))) {
       banner(this.banners, "error", problem, problem === plugin.identityError ? setupFix : "");
     }
@@ -216,9 +201,7 @@ class MemberCardModal extends IdentityModal {
     this.inputEl.value = this.label;
     this.inputEl.maxLength = MAX_ALIAS_LENGTH;
     this.inputEl.addEventListener("input", () => { this.label = this.inputEl.value; this.render(); });
-    // Enter saves; an IME composition (for example Chinese input) must not submit.
     this.inputEl.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); if (!this.problem) void this.submit(); } });
-    // Live validation sits under the field instead of a toast.
     this.validationEl = field.createDiv({ cls: "orbit-identity-validation", attr: { id: "orbit-identity-alias-hint", "aria-live": "polite" } });
     field.createDiv({ cls: "orbit-ui-field-help", text: t("Teammates see this name and @-mention you with it. It is public in the journal and Git history; up to 60 characters. Your member and weekly-report folders are renamed with it, and links are updated.") });
     this.aliasesEl = this.contentEl.createDiv();
@@ -238,7 +221,6 @@ class MemberCardModal extends IdentityModal {
     const actor = this.plugin.getActor(), members = this.plugin.getMembers();
     const member = actor ? this.plugin.journal.get("member", actor) : null;
     const revision = JSON.stringify([actor, member?.heads || [], member?.conflicts || {}]);
-    // New conflict history withdraws an earlier resolution consent.
     if (this.memberRevision !== undefined && this.memberRevision !== revision) this.resolve = false;
     if (this.memberRevision !== revision) { this.memberRevision = revision; this.renderAliases(member); this.renderConflicts(member); }
     const alias = this.label.trim();
@@ -259,9 +241,6 @@ class MemberCardModal extends IdentityModal {
     setLabel(this.saveButton, this.busy ? t("Saving…") : t("Save"));
   }
 
-  // Earlier aliases keep resolving to this member, so old @-mentions still work; they are shown, not removable.
-  // The aliases' element is the section itself, so it keeps the section's spacing and divider below the alias field (as
-  // the first child of a wrapper it lost both: the kit draws a first section without them).
   renderAliases(member) {
     this.aliasesEl.empty();
     const aliases = [...new Set(member?.values.aliases || [])].filter(alias => alias !== member?.values.label);
@@ -314,7 +293,6 @@ class MemberCardModal extends IdentityModal {
       }
       if (hasConflicts(member) || member?.values.label !== label) {
         await this.plugin.mutate("member", actor, { label }, { resolve: hasConflicts(member) && this.resolve, expectedHeads });
-        // Folder renames that must wait stay pending and retry; say so here instead of in a popup.
         if (this.plugin.folderError && !this.closed) { this.noteEl.setText(t("Alias saved. {status}", { status: this.plugin.folderError })); return; }
       }
       this.close();
@@ -326,7 +304,6 @@ class MemberCardModal extends IdentityModal {
   }
 }
 
-// Folder suggestions for the new-note dialog (Obsidian 1.4.10+); absent in hosts without the API.
 const FolderSuggest = typeof AbstractInputSuggest === "function" ? class extends AbstractInputSuggest {
   constructor(app, input, folders, choose) { super(app, input); this.folders = folders; this.choose = choose; this.limit = 50; }
   getSuggestions(query) {
@@ -342,11 +319,9 @@ class NewNoteModal extends IdentityModal {
     super(plugin);
     this.folder = folder || "";
     this.noteTitle = t("Untitled");
-    // Co-authors besides the creator, who is always author and owner.
     this.authors = [];
   }
 
-  // The vault-relative path of the note to create.
   get path() {
     const folder = this.folder.trim().replace(/^\/+|\/+$/g, ""), name = `${this.noteTitle.trim().replace(/\.md$/i, "")}.md`;
     return folder ? `${folder}/${name}` : name;
@@ -388,7 +363,6 @@ class NewNoteModal extends IdentityModal {
     this.titleInput.focus?.(); this.titleInput.select?.();
   }
 
-  // Existing folders where an attributed note may be created; hidden, private, archive and excluded ones never show.
   folders() {
     if (!this.folderList) {
       this.folderList = (this.app.vault.getAllFolders?.() || []).map(folder => folder.path).filter((path) => {
@@ -461,12 +435,10 @@ class NewNoteModal extends IdentityModal {
     if (!file || this.plugin.disposed) return;
     const shouldOpen = !this.closed;
     this.close();
-    // Co-authors are explicit additions after the single create, like the + in the note's Author property.
     for (const member of authors) {
       try { await this.plugin.request({ operation: "document.author", path: file.path, member }); }
       catch (error) { this.plugin.notifyError(new Error(t("The note was created, but {name} could not be added as an author: {error}", { name: member, error: messageOf(error) }))); break; }
     }
-    // Opening the new note is the confirmation; no success toast.
     if (shouldOpen) {
       try { await this.app.workspace.getLeaf(false).openFile(file); }
       catch (error) { this.plugin.notifyError(new Error(t("The note was created, but could not be opened: {error}", { error: messageOf(error) }))); }
@@ -474,7 +446,6 @@ class NewNoteModal extends IdentityModal {
   }
 }
 
-// Read-only member card: the fallback target of a mention click when Board is unavailable.
 class MemberProfileModal extends IdentityModal {
   constructor(plugin, login) { super(plugin); this.login = login; }
 
@@ -490,7 +461,6 @@ class MemberProfileModal extends IdentityModal {
     this.focusAfterOpen(this.primaryButton);
   }
 
-  // Open tasks and mentions assigned to this member, counted the way Board splits its tabs.
   counts() {
     try {
       let tasks = 0, mentions = 0;
@@ -552,7 +522,6 @@ const PERMISSION_HELP = Object.freeze({
   owner: "Only the owner can edit.",
 });
 
-// Priority for everyone who may edit; permission and editors for the owner only. Writes use document.update.
 class DocumentPolicyModal extends IdentityModal {
   constructor(plugin, file) { super(plugin); this.file = file; this.base = null; this.draft = null; }
 
@@ -644,7 +613,6 @@ class DocumentPolicyModal extends IdentityModal {
     this.update();
   }
 
-  // Editors matter only for "Participants only"; the row stays hidden otherwise.
   renderEditors(policy, members) {
     const hidden = this.draft.permission !== "participants";
     this.editorsLabel.hidden = hidden; this.editorsCell.hidden = hidden;
@@ -679,9 +647,7 @@ class DocumentPolicyModal extends IdentityModal {
       await this.plugin.access?.ready?.();
       const accessDoc = this.base ? { owner: this.base.values.owner || "", permission: this.base.values.permission || "team", editors: this.base.values.editors || [], assignees: [] } : null;
       this.plugin.access?.assert?.("edit", this.file.path, { actor: this.plugin.getActor(), doc: accessDoc });
-      // Flush this note's pending editor text so the guarded write does not refuse an autosave gap.
       for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) if (leaf.view?.file === this.file && typeof leaf.view.save === "function") await leaf.view.save();
-      // Unrelated edits (for example a Git sync) need no review; changed policy values do.
       const { raw, policy } = await this.read();
       if (JSON.stringify(policy.values) !== JSON.stringify(this.base.values)) {
         this.base = policy; this.render();

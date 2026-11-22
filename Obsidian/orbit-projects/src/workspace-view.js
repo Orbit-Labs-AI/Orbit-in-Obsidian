@@ -1,10 +1,4 @@
 "use strict";
-// The projects view (view type "orbit-projects", 「项目」): a header with the project switcher, bound folder badge,
-// connection chip, refresh, Open on GitHub, project folder and maintainer binding action; tabs for Pull requests, Issues
-// and Published with live counts and quick issue creation; lists that start on Related to me with Open, Closed and All
-// and a text filter, 30 rows at a time (windowed-list.js). An item opens in the same view (detail-view.js). Lists load
-// only while the view is open and its window is visible: on open, on focus after five minutes and on the refresh button.
-// A refresh that changes nothing redraws nothing.
 const { ItemView, TFile, TFolder, Vault } = require("obsidian");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { sentinel, nextCount } = require("../../orbit-core/ui/windowed-list");
@@ -27,8 +21,6 @@ const SCOPES = [["mine", "Related to me"], ["everyone", "Everyone"]];
 const valid = (list, value, fallback) => (list.some(([id]) => id === value) ? value : fallback);
 const lower = value => String(value || "").toLowerCase();
 
-// Precomputes lowercased participant sets, display logins, parsed timestamp, and normalized search text once per item when
-// lists arrive from GitHub, eliminating per-keystroke array allocations, .map(lower) passes and string concatenations.
 function indexItem(item) {
   if (!item || typeof item !== "object") return null;
   const participants = new Set();
@@ -78,9 +70,6 @@ function indexItem(item) {
   return meta;
 }
 
-// The kit's segmented control (ui-kit.js). `hook` names the group and each option for tests and the guide's screenshots
-// (data-tab, data-scope, data-state), independent of the visible text.
-// Open and Closed are GitHub's states here, which have words of their own (detail-view.js stateWord).
 function segmented(parent, entries, current, onPick, hook, counts = null) {
   const label = text => (hook === "state" && text !== "All" ? stateWord(text) : t(text));
   const options = entries.map(([id, text]) => {
@@ -141,9 +130,7 @@ class ProjectsView extends ItemView {
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => noteTouched(file, oldPath)));
     this.registerEvent(this.app.metadataCache.on("changed", file => noteTouched(file)));
     this.registerEvent(this.app.workspace.on("orbit-language:changed", () => { this.keys = {}; this._rowEls.clear(); this.schedule(); }));
-    // Back from another window or app after five minutes: load again.
     this.registerDomEvent(this.containerEl.ownerDocument.defaultView || window, "focus", () => { if (Date.now() - this.lastRefresh > STALE_MS) void this.refresh(); });
-    // GitHub links open in the system browser, never inside Obsidian.
     this.registerDomEvent(this.contentEl, "click", event => {
       const link = event.target?.closest?.("a.external-link");
       if (!link) return;
@@ -173,7 +160,6 @@ class ProjectsView extends ItemView {
       await this.plugin.connect({ source: "auto" });
       if (this.contentEl?.isConnected) await this.refresh();
     } catch {
-      // Leave the connect card visible when no local credentials match yet.
     } finally {
       this.autoConnecting = false;
     }
@@ -188,14 +174,12 @@ class ProjectsView extends ItemView {
     await this.loadPublished(project);
     this.schedule();
   }
-  // The project shown: the chosen one, else this device's last one, else the first.
   current() {
     const plugin = this.plugin;
     return plugin.project(this.view.project) || plugin.project(plugin.settings.lastProject) || plugin.projects()[0] || null;
   }
   viewer() { return this.plugin.connection.state().login || this.plugin.actor(); }
   visible() { return this.containerEl.isConnected && !hiddenWindow(this.containerEl.ownerDocument.defaultView); }
-  // api.open: a project and optionally an item.
   show({ project, number }) {
     if (project) this.view.project = project;
     this.detail = Number.isInteger(number) ? { number } : null;
@@ -212,7 +196,6 @@ class ProjectsView extends ItemView {
     void this.refresh();
   }
 
-  // Loads what the shown tab needs. `force` also retries a connection that failed.
   async refresh(force = false) {
     const project = this.current();
     if (!project || this.detail || !this.plugin.settings.source || !this.visible()) return;
@@ -222,9 +205,6 @@ class ProjectsView extends ItemView {
     else await this.plugin.loadList(project, tab, state, { force });
     this.schedule();
   }
-  // The vault pages of the project that carry orbit_published, with their state: in step or changed since publishing,
-  // and whether the pull request is still open. Memoizes unchanged notes by (path, mtime, size, publishedHash) so repeat
-  // scans skip cachedRead + frontmatter stripping + SHA-256 hashing.
   async loadPublished(project) {
     const folder = this.app.vault.getAbstractFileByPath(project.folder), files = [];
     if (folder instanceof TFolder) Vault.recurseChildren(folder, file => { if (file instanceof TFile && file.extension === "md") files.push(file); });
@@ -365,7 +345,6 @@ class ProjectsView extends ItemView {
       bindBtn.dataset.action = "bind-project";
     }
   }
-  // github.com for the public API, the server itself for GitHub Enterprise.
   webBase() { const base = this.plugin.settings.apiBase; try { return isGitHubCom(base) ? "https://github.com" : new URL(base).origin; } catch { return "https://github.com"; } }
   revealFolder(project) {
     const folder = this.app.vault.getAbstractFileByPath(project.folder);
@@ -410,7 +389,6 @@ class ProjectsView extends ItemView {
     if (mode.startsWith("list")) { this.renderControls(project); this.renderList(project); }
   }
   empty(parent, text) { node(parent, "div", "orbit-ui-empty", text); }
-  // Not connected: 1-click automatic vault identity sign-in on github.com plus explicit connection options.
   connectState(parent) {
     const plugin = this.plugin, actor = plugin.actor(), github = isGitHubCom(plugin.settings.apiBase);
     const box = node(parent, "div", "orbit-ui-empty orbit-projects-connect-state");
@@ -510,8 +488,6 @@ class ProjectsView extends ItemView {
     }
     return counts;
   }
-  // Tabs, then scope, state and the text filter: the kit's segmented controls and search field. A choice redraws these
-  // rows, so a control that had the keyboard focus gets it back.
   renderControls(project = this.current()) {
     const { tab, state, scope } = this.view;
     const pullsDigest = project ? this.plugin.listOf(project, "pulls", state)?.digest || "" : "";
@@ -546,7 +522,6 @@ class ProjectsView extends ItemView {
     }
     if (focused) controls.querySelector(`[data-group="${focused}"] :is([aria-checked="true"], input)`)?.focus();
   }
-  // The rows of the shown list after scope and filter, memoized across unchanged renders.
   rows(project) {
     if (this.view.tab === "published") return this.published?.project === project.id ? this.published.rows : null;
     const list = this.plugin.listOf(project, this.view.tab, this.view.state);

@@ -49,7 +49,6 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
     assert.ok(!outLines[2].includes("^orbit-"), "must not corrupt GFM table cell syntax");
     assert.ok(outLines.includes(`^orbit-${records[0].id}`));
 
-    // Fence opener inside paragraph must never receive trailing ^orbit anchor
     const fencedPara = "Intro @alice\n```js\nconsole.log(1);\n```\n";
     const fenceRecords = md.scanMarkdown("Notes/fence.md", fencedPara, null, members);
     assert.equal(fenceRecords.length, 1);
@@ -69,7 +68,6 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
     assert.ok(!lines[0].includes("orbit-container-id:"), "container id belongs on callout body quote line");
     assert.match(lines[1], new RegExp(`^> Verify rollback plan <!-- orbit-container-id:${records[0].id} -->$`));
 
-    // Also verify patchBlock title updates preserve > [!type][+-]? marker prefix (V3-30)
     const quotedTaskRaw = "> [!tip]- Prepare\n> - [ ] Verify steps @alice\n";
     const taskRecords = md.scanMarkdown("Notes/callout-task.md", quotedTaskRaw, null, members);
     const taskRec = taskRecords.find(r => r.nativeKind === "todo");

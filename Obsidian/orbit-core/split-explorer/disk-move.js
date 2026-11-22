@@ -5,7 +5,6 @@ const { parseFenceOpen, isFenceClose, isMathFenceLine } = require('../markdown/f
 const { safeVaultPath } = require('./settings-core');
 const { parentOf } = require('./hidden');
 
-// Whether `path` is `folder` or inside it; every path is inside the vault root ('').
 function inside(path, folder) {
   if (folder === '') return true;
   const p = String(path), f = String(folder);
@@ -19,8 +18,6 @@ function joinPath(folder, name) {
   return folder ? `${folder}/${name}` : name;
 }
 
-// Where an item at `path` after the steps comes from before them: { path }, { created } for a folder the
-// steps made, or { gone } when the steps moved or removed what was there and nothing took its place.
 function traceOps(ops, path) {
   let current = path;
   for (let index = ops.length - 1; index >= 0; index--) {
@@ -185,7 +182,6 @@ function relativeLink(dir, path) {
   return [...Array(from.length - same).fill('..'), ...to.slice(same)].join('/');
 }
 
-// CommonMark inline code span closer: finds exact run of `tickCount` backticks starting at or after `from`.
 function findClosingBackticks(str, from, tickCount) {
   let i = from;
   while (i < str.length) {
@@ -201,7 +197,6 @@ function findClosingBackticks(str, from, tickCount) {
   return -1;
 }
 
-// Parses balanced `[...]` starting at `openBracket`, skipping escaped chars and inline code spans.
 function findClosingBracket(str, openBracket) {
   let depth = 0;
   let i = openBracket;
@@ -226,8 +221,6 @@ function findClosingBracket(str, openBracket) {
   return -1;
 }
 
-// Parses an inline destination inside `(` ... `)` at `openParen`, returning `{ destStart, destEnd }` (just the URL
-// slice, excluding optional title / trailing whitespace) or null when not a valid inline link destination.
 function parseInlineDestination(str, openParen) {
   let i = openParen + 1;
   while (i < str.length && (str[i] === ' ' || str[i] === '\t')) i++;
@@ -268,8 +261,6 @@ function parseInlineDestination(str, openParen) {
   return { destStart, destEnd: i };
 }
 
-// Rewrites relative Markdown links in one non-code segment, honoring CommonMark multi-backtick code spans and
-// balanced `[bracket]` link titles (SLICE7-04).
 function rewriteProseLinks(part, fix) {
   let out = '';
   let i = 0;
@@ -301,7 +292,6 @@ function rewriteProseLinks(part, fix) {
         const dest = parseInlineDestination(part, close + 1);
         if (dest) {
           const inner = part.slice(open + 1, close);
-          // Re-scan inside label only when it contains nested image syntax `![...](...)`.
           const fixedInner = inner.includes('![') ? rewriteProseLinks(inner, fix) : inner;
           const fixedRaw = fix(part.slice(dest.destStart, dest.destEnd));
           out += `${isImage ? '!' : ''}[${fixedInner}${part.slice(close, dest.destStart)}${fixedRaw}`;
@@ -323,8 +313,6 @@ function stripBlockquotePrefix(line) {
   return { depth, text: line.slice(m[0].length) };
 }
 
-// Rewrites moved note's strictly-relative links when prose changes folder (`SLICE7-04`). Uses orbit-core's
-// CommonMark `parseFenceOpen`, `isFenceClose`, `isMathFenceLine` plus multi-backtick inline code & balanced labels.
 function relinkMoved(text, from, to, { exists, moved = (path) => path }) {
   const oldDir = parentOf(from), newDir = parentOf(to);
   if (oldDir === newDir || typeof text !== 'string') return text;
@@ -335,7 +323,7 @@ function relinkMoved(text, from, to, { exists, moved = (path) => path }) {
     const hash = href.indexOf('#');
     const part = hash < 0 ? href : href.slice(0, hash), subpath = hash < 0 ? '' : href.slice(hash);
     let path = part;
-    try { path = decodeURIComponent(part); } catch { /* keep it as written */ }
+    try { path = decodeURIComponent(part); } catch {}
     if (!path) return raw;
     const now = resolveLink(newDir, path);
     if (now && exists(now)) return raw;

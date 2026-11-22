@@ -33,23 +33,19 @@ test("SLICE7-06: renderCache key isolates heatmap renders by container width whi
       return el;
     };
 
-    // 1. Render heatmap in narrow 400px pane.
     const r1 = await plugin.mermaid.render("id-aaaaaaaa", hmSource, makeContainer(400));
     assert.equal(renderedCalls.length, 1);
     assert.match(r1.svg, /width="400"/);
 
-    // 2. Render SAME heatmap in wide 800px pane — must NOT serve the 400px cached SVG!
     const r2 = await plugin.mermaid.render("id-bbbbbbbb", hmSource, makeContainer(800));
     assert.equal(renderedCalls.length, 2, "wide heatmap must bypass narrow cache entry");
     assert.match(r2.svg, /width="800"/);
 
-    // 3. Re-render in 400px pane — hits cache and rewrites id cleanly.
     const r3 = await plugin.mermaid.render("id-cccccccc", hmSource, makeContainer(400));
     assert.equal(renderedCalls.length, 2, "same-width heatmap should hit renderCache");
     assert.match(r3.svg, /id="id-cccccccc"/);
     assert.match(r3.svg, /width="400"/);
 
-    // 4. Non-width-driven flowchart reuses cache across container widths.
     const flow = "flowchart LR\n  A --> B";
     await plugin.mermaid.render("flow-11111111", flow, makeContainer(350));
     await plugin.mermaid.render("flow-22222222", flow, makeContainer(750));

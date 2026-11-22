@@ -1,10 +1,5 @@
 "use strict";
 
-/**
- * Off-DOM serialized Markdown renderer for Collab comments and discussion threads (`V3-22`).
- * Sanitizes all rendered HTML output via `sanitizeRenderedDom`.
- */
-
 const { Component, MarkdownRenderer } = require("obsidian");
 const { t } = require("../runtime/i18n");
 const { sanitizeRenderedDom } = require("../markdown/safe-markdown");
@@ -72,10 +67,6 @@ function escapeTagSegment(segment) {
   return out;
 }
 
-/**
- * Escapes raw inline HTML tags and comments outside fenced code blocks, inline code spans,
- * and math delimiters (`$...$`, `$$...$$`) before passing comment Markdown to `MarkdownRenderer`.
- */
 function escapeInlineHtml(markdown) {
   const source = String(markdown ?? "");
   if (!source.includes("<")) return source;
@@ -85,7 +76,6 @@ function escapeInlineHtml(markdown) {
     if (end > plainStart) parts.push(escapeTagSegment(source.slice(plainStart, end)));
   };
   while (i < source.length) {
-    // Line-leading code fences (``` or ~~~).
     if ((i === 0 || source[i - 1] === "\n")) {
       const fenceMatch = source.slice(i).match(/^[ \t]{0,3}(`{3,}|~{3,})/);
       if (fenceMatch) {
@@ -111,7 +101,6 @@ function escapeInlineHtml(markdown) {
       }
     }
     if (source[i] === "\\" && i + 1 < source.length) { i += 2; continue; }
-    // Inline code span (`...`).
     if (source[i] === "`") {
       let n = 1; while (i + n < source.length && source[i + n] === "`") n++;
       let close = -1;
@@ -130,7 +119,6 @@ function escapeInlineHtml(markdown) {
       }
       i += n; continue;
     }
-    // Display/inline math ($$...$$ or $...$).
     if (source[i] === "$") {
       if (source[i + 1] === "$") {
         let close = -1;
@@ -181,10 +169,6 @@ function collectElements(root) {
   return out;
 }
 
-/**
- * Enforces an `https:` / `http:` / `mailto:` allowlist on external URLs and strips
- * remote media beacons from rendered comment DOM after `sanitizeRenderedDom` runs (`V3-22`).
- */
 function sanitizeCommentDom(root) {
   sanitizeRenderedDom(root);
   if (!root || (typeof root.querySelectorAll !== "function" && !root.children)) return root;

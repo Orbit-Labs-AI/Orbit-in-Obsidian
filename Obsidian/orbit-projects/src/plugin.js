@@ -1,10 +1,4 @@
 "use strict";
-// Orbit Projects (0.0.1+): binds project folders of the team vault to GitHub repositories. Members see the repository's
-// issues and pull requests in the project's view, review with their own GitHub account and publish final pages as pull
-// requests. Nothing read from GitHub is written into the vault: lists and items live in this device's cache
-// (<config>/plugins/orbit-projects/cache.json), so a private repository's titles never reach members without access and
-// no fetch becomes a commit. The plugin writes only <Tools>/obsidian/projects.json (maintainers), `orbit_published` on a
-// page that was published, and its own folder.
 const { Plugin, Notice, Modal, TFile, TFolder } = require("obsidian");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { releaseKitStyles } = require("../../orbit-core/ui/kit-styles");
@@ -22,7 +16,6 @@ const CACHE_FILE = "cache.json";
 const SAVE_MS = 30 * 1000;
 const CARD_MS = 60 * 60 * 1000;
 const BINDINGS_DELAY = 300;
-// Review state and checks of the rows on screen are loaded this many at a time.
 const EXTRAS_AT_ONCE = 4;
 const REVIEW_URL_RE = /\/repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)\/reviews(?:\?|$)/;
 const isBindingsFile = path => typeof path === "string" && agentFolderOf(path) === "tools" && path.slice(path.indexOf("/") + 1) === `${TEAM_CONFIG}/${bindings.FILE}`;
@@ -38,7 +31,6 @@ function computeListDigest(items) {
   return out;
 }
 
-// One question before a post to GitHub. Resolves true when confirmed.
 function confirmDialog(app, text, action) {
   return new Promise(resolve => {
     let answered = false;
@@ -72,7 +64,7 @@ class OrbitProjectsPlugin extends Plugin {
       if (typeof this.app?.saveLocalStorage === "function") {
         this.app.saveLocalStorage(API_BASE_STORAGE_KEY, value ? String(value) : undefined);
       }
-    } catch { /* Ignore when minimal test stubs omit saveLocalStorage. */ }
+    } catch {}
   }
   loadDevicePrefs(actor = this.actor()) {
     try {
@@ -91,7 +83,7 @@ class OrbitProjectsPlugin extends Plugin {
         };
         this.app.saveLocalStorage(deviceStorageKey(actor), JSON.stringify(payload));
       }
-    } catch { /* Ignore when minimal test stubs omit saveLocalStorage. */ }
+    } catch {}
   }
   async syncActorSettings() {
     if (!this.active) return;
@@ -138,7 +130,7 @@ class OrbitProjectsPlugin extends Plugin {
     for (const marker of markers) {
       if (this.app?.vault?.getAbstractFileByPath?.(marker)) { found = true; break; }
       if (typeof adapter?.exists === "function") {
-        try { if (await adapter.exists(marker)) { found = true; break; } } catch { /* Ignore unreadable marker check. */ }
+        try { if (await adapter.exists(marker)) { found = true; break; } } catch {}
       }
     }
     const prev = this.managedVault;
@@ -174,16 +166,14 @@ class OrbitProjectsPlugin extends Plugin {
       this.expectedLogin = prefs?.expectedLogin || "";
       this.localDisconnected = Boolean(prefs?.disconnected);
       this.settings = settingsFrom({ ...(loaded && typeof loaded === "object" ? loaded : {}), ...(prefs || {}) }, localApiBase);
-    } catch { /* Unreadable local data keeps the defaults. */ }
+    } catch {}
     await this.detectManagedVault();
     if (!this.active) return;
     this.projectsMap = {}; this.bindingsProblem = null; this._projectsList = null; this.projectsEpoch = 1;
     this.lists = new Map(); this.extras = new Map();
     this.cardTimes = new Map(); this.cardGone = new Map(); this.cardRecent = new Map(); this.cardInflight = new Map();
     this.cache = null; this.summaryState = null; this.reviewedState = null; this.reviewedNow = new Set(); this.reviewedNowByRepo = new Map();
-    // Node HTTP/HTTPS transport blocks redirects manually and sends User-Agent on every request (V3-21).
     this.http = createTransport({ allowLoopbackHttp: () => loopbackHttpAllowed() });
-    // Orbit Sync's Git (a device setting it keeps) answers `git credential fill` the same way the vault's sync does.
     this.connection = createConnection(this.app, {
       gitBinary: () => this.app.plugins?.plugins?.["orbit-sync"]?.local?.gitBinary || "",
       cwd: () => this.app.vault.adapter?.getBasePath?.(),
@@ -207,7 +197,6 @@ class OrbitProjectsPlugin extends Plugin {
       return true;
     } });
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => this.onFileMenu(menu, file)));
-    // The bindings file arrives through the sync or changes on this device: read it again once the burst settles.
     const touched = (file, oldPath, kind) => {
       if (kind !== "modify") { this._projectsList = null; this.projectsEpoch++; }
       if (isBindingsFile(file?.path) || isBindingsFile(oldPath)) { clearTimeout(this.bindingsTimer); this.bindingsTimer = setTimeout(() => { void this.loadBindings(); }, BINDINGS_DELAY); }
@@ -236,10 +225,7 @@ class OrbitProjectsPlugin extends Plugin {
       projectOf: path => this.projectOf(path),
       connected: () => this.connected(),
       open: options => this.open(options),
-      // Cards: the device cache's answer for the address of an issue, a pull request (or one of its sub-pages), a
-      // repository or a commit, never a request.
       lookup: url => this.lookup(url),
-      // Cards: coalesced authenticated request per address and hour while connected (`{ force, status }`).
       fetchCard: (url, options) => this.fetchCard(url, options),
       request: input => this.agentRequest(input) });
     this.app.workspace.onLayoutReady(() => {
@@ -248,7 +234,6 @@ class OrbitProjectsPlugin extends Plugin {
       void this.syncActorSettings();
       void this.detectManagedVault();
       void this.loadBindings();
-      // The cache answers Cards' lookups; reading this device's file sends nothing.
       if (this.settings.source) void this.ensureCache();
     });
   }
@@ -302,7 +287,6 @@ class OrbitProjectsPlugin extends Plugin {
     });
   }
 
-  // ----- Identity -----
   identity() { const api = this.app.plugins?.plugins?.["orbit-identity"]?.api; return api?.version === 1 ? api : null; }
   actor() { try { return this.identity()?.getActor?.() || ""; } catch { return ""; } }
   isManagedVault() { return this.managedVault !== false; }
@@ -310,7 +294,6 @@ class OrbitProjectsPlugin extends Plugin {
     const enabled = this.app?.plugins?.enabledPlugins;
     return Boolean(this.identity() || enabled?.has?.("orbit-identity") || this.isManagedVault());
   }
-  // Fail-closed while a managed vault is loading Identity or Identity has not verified the current actor yet (V2-COMP-06).
   identityPending() {
     if (this.managedVault === null) return true;
     const id = this.identity();
@@ -327,7 +310,6 @@ class OrbitProjectsPlugin extends Plugin {
     return Boolean(!this.identityPending() && typeof this.identity()?.request === "function");
   }
 
-  // ----- Bindings -----
   bindingsPath() { return teamConfigPath(rootNames(this.app), bindings.FILE); }
   async loadBindings() {
     if (!this.active) return;
@@ -342,7 +324,6 @@ class OrbitProjectsPlugin extends Plugin {
     this._projectsList = null; this.projectsEpoch++;
     if (!same) { this.changed(); if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display(); }
   }
-  // A binding without `docs` publishes pages to docs/human/<language>/ (publish.js defaultTarget).
   projects() {
     if (!this._projectsList) {
       this._projectsList = Object.entries(this.projectsMap).map(([id, project]) => ({
@@ -359,7 +340,6 @@ class OrbitProjectsPlugin extends Plugin {
   }
   projectOf(path) { return bindings.projectOf(this.projectsMap, path); }
   project(id) { const project = this.projectsMap[id]; return project ? { id, ...project } : null; }
-  // Writes the whole set (maintainers only, or local owner in standalone vaults), in the file's canonical text.
   async setProjects(projects) {
     if (!this.isMaintainer()) throw new Error(t("Only maintainers bind project folders."));
     const text = bindings.serialize({ projects }), path = this.bindingsPath(), vault = this.app.vault;
@@ -373,7 +353,6 @@ class OrbitProjectsPlugin extends Plugin {
     await this.loadBindings();
     return this.projects();
   }
-  // A maintainer's device follows a bound folder that was renamed or moved.
   async folderMoved(from, to) {
     if (!this.active || !this.isMaintainer()) return;
     const next = bindings.renameFolder(this.projectsMap, from, to);
@@ -381,7 +360,6 @@ class OrbitProjectsPlugin extends Plugin {
     try { await this.setProjects(next); } catch (error) { this.logger.warn("projects.invalid", { path: to, reason: error?.message || "rename" }); }
   }
 
-  // ----- Settings -----
   async updateSettings(patch = {}, meta = {}) {
     const before = this.settings;
     let nextApiBase = before.apiBase;
@@ -409,7 +387,6 @@ class OrbitProjectsPlugin extends Plugin {
     });
     return this.saving;
   }
-  // Orbit Sync rewrote data.json: apply shared preferences only when no local per-member preference overrides them; `apiBase` stays strictly device-local (V3-21).
   async onExternalSettingsChange() {
     if (!this.active) return;
     let next;
@@ -424,7 +401,6 @@ class OrbitProjectsPlugin extends Plugin {
     if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display();
   }
 
-  // ----- Connection -----
   connected() {
     if (this.identityPending()) return false;
     return Boolean(this.settings.source) && this.connection.usable(this.settings.source, this.settings.apiBase, this.actor());
@@ -455,7 +431,6 @@ class OrbitProjectsPlugin extends Plugin {
       probeLocal: () => this.probeLocalSources(),
     });
   }
-  // Connects using { source, token, allowAccountMismatch, expectedActor }. Default strictly requires GitHub login === actor.
   async connect({ source, token, allowAccountMismatch = false, expectedActor = "" } = {}) {
     if (this.identityPending()) throw new Error(t("Enable Orbit Identity first: it says who you are in the vault."));
     const actor = this.actor(), requireActor = this.identityExpected();
@@ -485,8 +460,6 @@ class OrbitProjectsPlugin extends Plugin {
     await this.updateSettings({ source: "" }, { expectedLogin: "", disconnected: true });
     this.changed();
   }
-  // A client with the member's token after the session's viewer check, or null while not connected. `force` retries a
-  // connection that failed a moment ago (the refresh button).
   async client({ force = false } = {}) {
     if (!this.active || !this.settings.source || this.identityPending()) return null;
     await this.ensureCache();
@@ -504,7 +477,6 @@ class OrbitProjectsPlugin extends Plugin {
     return login ? this.connection.client({ request: this.http, cache: this.cache }) : null;
   }
 
-  // ----- Cache -----
   cachePath() { return `${this.manifest.dir}/${CACHE_FILE}`; }
   async ensureCache() {
     if (this.cache) return this.cache;
@@ -516,7 +488,6 @@ class OrbitProjectsPlugin extends Plugin {
     })();
     return this.cacheLoading;
   }
-  // At most one write every 30 seconds, and one on unload. Derived summary/review indexes update incrementally via cache.rebuilds & journalLength.
   cacheChanged() {
     this.cacheDirty = true;
     if (this.saveTimer || !this.active) return;
@@ -532,10 +503,9 @@ class OrbitProjectsPlugin extends Plugin {
     this.cache?.clear(); this.cacheDirty = false; clearTimeout(this.saveTimer); this.saveTimer = null;
     this.lists.clear(); this.extras.clear(); this.cardTimes.clear(); this.cardGone.clear(); this.cardRecent.clear(); this.cardInflight.clear();
     this.summaryState = null; this.reviewedState = null; this.reviewedNow.clear(); this.reviewedNowByRepo.clear(); this.reviewedEpoch++;
-    try { const adapter = this.app.vault.adapter; if (await adapter.exists(this.cachePath())) await adapter.remove(this.cachePath()); } catch { /* Nothing to remove. */ }
+    try { const adapter = this.app.vault.adapter; if (await adapter.exists(this.cachePath())) await adapter.remove(this.cachePath()); } catch {}
     this.changed();
   }
-  // Incremental card summary index keyed by cache.rebuilds + append-only journal offset.
   summaries() {
     if (!this.cache) return new Map();
     const ingest = (state, entry) => {
@@ -575,16 +545,12 @@ class OrbitProjectsPlugin extends Plugin {
     if (!at || !this.cache) return null;
     const index = this.summaries(), key = cardKey(at), found = index.get(key);
     if (found || at.kind !== "commit" || at.sha.length === 40) return found || null;
-    // Short commit address: scan only commits cached for that repository.
     const repoCommits = this.summaryState?.commitsByRepo.get(at.repo.toLowerCase());
     if (repoCommits) {
       for (const [sha, card] of repoCommits) if (sha.startsWith(at.sha)) return card;
     }
     return null;
   }
-  // Cards helper: returns cached summary when fresh, null when disconnected (no requests made), `{ state: "mismatch" }` if
-  // `apiBase` points at a third-party GitHub Enterprise host, `{ state: "gone", status }` on 404/410 when `options.status`
-  // is true, or coalesced live card summary. Transient errors never trigger a 60m cooldown (V2-COMP-05).
   async fetchCard(url, options = {}) {
     const at = parseCardUrl(url);
     if (!at || !this.connected()) return null;
@@ -627,7 +593,6 @@ class OrbitProjectsPlugin extends Plugin {
     return outcome?.card || null;
   }
 
-  // Incremental per-repo Set of PR numbers reviewed by `viewerLower` (from cached /reviews responses + in-session posts).
   reviewedNumbersFor(repo, viewerLower = this.connection.state().login.toLowerCase()) {
     if (!viewerLower) return null;
     const repoLow = String(repo || "").toLowerCase();
@@ -673,7 +638,6 @@ class OrbitProjectsPlugin extends Plugin {
     return this.reviewedNumbersFor(repo, viewer)?.has(num) || false;
   }
 
-  // ----- Lists and items -----
   listOf(project, kind, state) { return this.lists.get(`${project.repo}|${kind}|${state}`) || null; }
   async loadList(project, kind, state, { force = false } = {}) {
     const key = `${project.repo}|${kind}|${state}`, old = this.lists.get(key);
@@ -820,7 +784,6 @@ class OrbitProjectsPlugin extends Plugin {
     new Notice(t("Task created."));
   }
 
-  // ----- Views -----
   async open({ project, repo, number } = {}) {
     if (!this.active) return null;
     const target = (project && this.project(project)) || (repo && this.projects().find(item => item.repo.toLowerCase() === String(repo).toLowerCase())) || null;
@@ -844,7 +807,6 @@ class OrbitProjectsPlugin extends Plugin {
     try { return await work(); } catch (error) { new Notice(error?.message || String(error)); return null; }
   }
 
-  // ----- Agent requests (routed here by the bridge for projects.*) -----
   async agentRequest(input) {
     if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.operation !== "string") throw new Error("Provide a JSON request object with an operation.");
     const allowed = { "projects.list": ["operation"], "projects.set": ["operation", "projects"], "projects.status": ["operation"] }[input.operation];

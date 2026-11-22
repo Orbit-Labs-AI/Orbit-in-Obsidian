@@ -14,7 +14,6 @@ const {
 const agent = { key: "workspace", value: "agent" };
 const human = { key: "workspace", value: "human" };
 
-// An entry as the plugin records it; ids sort by time here, as they do in the plugin.
 let clock = 0;
 function entry(fields) {
   clock += 1;
@@ -22,8 +21,6 @@ function entry(fields) {
   return { v: 1, id: `id${String(clock).padStart(3, "0")}`, time, device: "aaaaaa", ...fields };
 }
 
-// The vault now: rule text, this device's lines and each note's property, by path. A path
-// missing from `notes` has no note.
 function state({ vault = "", device = [], notes = {}, key = "workspace" } = {}) {
   return {
     key,

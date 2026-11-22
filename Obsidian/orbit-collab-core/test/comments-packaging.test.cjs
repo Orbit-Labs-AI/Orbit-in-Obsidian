@@ -8,7 +8,6 @@ const base = path.resolve(__dirname, "../.."), plugin = path.join(base, "orbit-c
 
 test("Comments has consistent initial metadata, a self-contained bundle and a syntax-valid installer", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(plugin, "manifest.json"))), pkg = JSON.parse(fs.readFileSync(path.join(plugin, "package.json")));
-  // The release policy checks the exact version; here package and manifest must agree on a stable x.y.z.
   assert.equal(manifest.id, "orbit-comments"); assert.match(manifest.version, /^\d+\.\d+\.\d+$/); assert.equal(pkg.version, manifest.version);
   assert.equal(pkg.license, "MIT"); assert.equal(manifest.isDesktopOnly, true); assert.equal(pkg.private, true);
   assert.equal(pkg.dependencies, undefined);
@@ -16,10 +15,9 @@ test("Comments has consistent initial metadata, a self-contained bundle and a sy
   const host = new Proxy({}, { get: () => class {} });
   new Function("require", "module", "exports", source)(name => { if (name === "obsidian") return host; assert.ok(name.startsWith("node:"), name); return require(name); }, module, module.exports);
   assert.equal(typeof module.exports, "function"); assert.match(source, /Permission is hereby granted/);
-  execFileSync("bash", ["-n", path.join(plugin, "install.sh")]); // Syntax only: no installation is performed.
+  execFileSync("bash", ["-n", path.join(plugin, "install.sh")]);
   const css = fs.readFileSync(path.join(plugin, "styles.css"), "utf8");
   for (const required of ["orbit-comments-bubble", "orbit-comments-popover", "focus-visible"]) assert.ok(css.includes(required));
-  // Thread/composer CSS is consolidated in Comments, which renders every discussion.
   assert.ok(css.includes("--discussion-depth"));
 });
 

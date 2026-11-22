@@ -23,8 +23,6 @@ function domRange(doc, nodes, from, to) {
   }
   return start && end ? range : null;
 }
-// A rendered section's text nodes and its exact place in the saved note ({ from, length }, or null when the rendered
-// text differs from its source). Kept per section while the note's snapshot and the section's DOM stay the same.
 const mappings = new WeakMap();
 function sectionMap(entry, snapshot, fresh = false) {
   const cached = fresh ? null : mappings.get(entry);
@@ -37,11 +35,6 @@ function sectionMap(entry, snapshot, fresh = false) {
   return result;
 }
 
-// One controller per window: every rendered section of a commentable note in that window registers with it, so a
-// selection change, a scroll or a resize runs one handler instead of one per section. It shows the selection toolbar for
-// exactly mapped sections and draws the authors' bars under commented passages in one overlay. The drawing side (the
-// overlay, scroll and resize listeners and one ResizeObserver) exists only while a registered note has threads, and a
-// frame draws only the sections in view.
 class ReadingMarks {
   constructor(plugin, doc) {
     this.plugin = plugin; this.doc = doc; this.win = doc.defaultView; this.entries = new Set(); this.source = {};
@@ -58,10 +51,9 @@ class ReadingMarks {
   add(entry) { this.entries.add(entry); this.drawing?.observer?.observe(entry.el); this.redraw(); }
   remove(entry) {
     if (!this.entries.delete(entry)) return;
-    try { this.drawing?.observer?.unobserve(entry.el); } catch { /* Disconnected. */ }
+    try { this.drawing?.observer?.unobserve(entry.el); } catch {}
     if (!this.entries.size) this.dispose(); else this.redraw();
   }
-  // The registered section that holds a whole selection, if any.
   entryAt(selection) {
     for (const entry of this.entries) if (entry.el.contains(selection.anchorNode) && entry.el.contains(selection.focusNode)) return entry;
     return null;
@@ -75,7 +67,6 @@ class ReadingMarks {
     const doc = this.doc, toolbar = this.toolbar, source = this.source, selection = doc.getSelection?.();
     const entry = selection?.rangeCount && !selection.isCollapsed ? this.entryAt(selection) : null;
     if (!entry) { if (doc.activeElement !== toolbar.control || toolbar.snapshot?.source !== source) toolbar.hide(source); return; }
-    // The section's text is read again for a selection: it may have changed since the last frame.
     const range = selection.getRangeAt(0).cloneRange(), ctx = this.context(entry, true);
     if (!ctx) { toolbar.hide(source); return; }
     const from = offsetOf(ctx.nodes, range.startContainer, range.startOffset), to = offsetOf(ctx.nodes, range.endContainer, range.endOffset);
@@ -89,7 +80,6 @@ class ReadingMarks {
       await this.plugin.captureReading(entry.path, ctx.snapshot, from + ctx.mapping.from, to + ctx.mapping.from, anchor, entry.el);
     }); } });
   }
-  // The drawing side follows whether any registered note has threads.
   setDrawing(on) {
     if (Boolean(this.drawing) === on) return;
     if (!on) {
@@ -109,12 +99,9 @@ class ReadingMarks {
     this.frame = null;
     if (!this.alive) return;
     const plugin = this.plugin, api = plugin.provider();
-    // While Identity reports a passing problem the bars stay as they are.
     if (api?.comments && typeof api.comments.healthy === "function" && !api.comments.healthy()) return;
-    // While a margin glides the text column, the bars hide (they follow client rectangles); the margin redraws them.
     if (this.overlay) this.overlay.hidden = Boolean(plugin.pauseMarks);
     if (plugin.pauseMarks) return;
-    // Reads first (ranges per note, then the rectangles of the sections in view), writes last.
     const byPath = new Map(), lines = [], occupied = [], height = this.win?.innerHeight || 0;
     for (const entry of this.entries) {
       if (!byPath.has(entry.path)) {
@@ -141,7 +128,6 @@ class ReadingMarks {
         for (const rect of range.getClientRects()) for (const mark of segment.marks) {
           if (!rect.width || rect.bottom < 0 || rect.top > height) continue;
           let top = rect.bottom + mark.lane * 3;
-          // Wrapping can bring disjoint source segments to one visual row. Never paint over an existing author's bar.
           while (occupied.some(r => Math.abs(r.top - top) < 3 && r.left < rect.right && r.right > rect.left)) top += 3;
           occupied.push({ left: rect.left, right: rect.right, top });
           lines.push({ topicId: mark.topicId, left: rect.left, top, width: rect.width, hue: mark.hue });
@@ -157,7 +143,6 @@ class ReadingMarks {
       if (!line) { line = this.doc.createElement("span"); line.className = "orbit-comment-reading-line"; this.pool.push(line); }
       if (line.parentNode !== this.overlay) this.overlay.appendChild(line);
       line.dataset.orbitTopics = spec.topicId;
-      // Bars redrawn (scroll, resize) while a thread is being shown keep its flash.
       line.classList.toggle("is-flash", flashingId === spec.topicId);
       Object.assign(line.style, { left: `${spec.left}px`, top: `${spec.top}px`, width: `${spec.width}px`, backgroundColor: `hsl(${spec.hue} 65% 50%)` });
     }
@@ -178,7 +163,6 @@ class ReadingMarks {
     if (this.plugin.readingMarks?.get(this.doc) === this) this.plugin.readingMarks.delete(this.doc);
   }
 }
-// Registers a rendered section with its window's controller until `owner` unloads.
 function trackReadingSelection(container, plugin, path, info, owner, expectedFile = null) {
   const doc = container.ownerDocument;
   plugin.readingMarks ||= new Map();
@@ -188,8 +172,6 @@ function trackReadingSelection(container, plugin, path, info, owner, expectedFil
   marks.add(entry);
   owner.register(() => marks.remove(entry));
 }
-// Underlined threads under a Reading caret, or meeting a selection, as [{id, from, to}] in source offsets. Uses the
-// same exact section mapping as the underlines: a section whose rendered text differs from its source never answers.
 function readingThreadsAt(plugin, path, range) {
   const api = plugin.provider?.(), snapshot = plugin.sourceSnapshots?.get(path);
   const entry = api && snapshot && range ? [...(plugin.readingSections?.get(path) || [])].find(item => item.el.contains(range.startContainer)) : null;

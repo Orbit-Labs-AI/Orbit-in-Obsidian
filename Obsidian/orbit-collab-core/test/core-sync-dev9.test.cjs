@@ -75,7 +75,6 @@ class MemoryAdapter {
 }
 
 test("orbit-sync engine treats per-device anchor hint files under Collaboration/state/anchors as derived", () => {
-  // Load engine.js with a minimal obsidian stub and expose DERIVED for direct rule verification.
   const obsidianStub = { Notice: class {} };
   const exported = loadLocal(
     path.resolve(__dirname, "../../orbit-sync/src/engine.js"),
@@ -105,7 +104,6 @@ test("orbit-sync EditingTracker bounds remembered own session IDs and sync.acces
   const own = tracker.ownSessions();
   assert.ok(own.size <= 2048, `Expected mine.size <= 2048, got ${own.size}`);
 
-  // Verify plugin.request("sync.access", { paths }) forwards paths to engine.access
   const obsidianStub = {
     Plugin: class { constructor(app, manifest) { this.app = app; this.manifest = manifest; } },
     PluginSettingTab: class {},
@@ -259,13 +257,11 @@ test("orbit-sync trust + ConfigSync cache eliminates steady-state git spawns whi
     await cfg.checkBuilds();
     assert.equal(gitCalls - callsAfterWarmup, 0, "Expected 0 git subprocesses on unchanged steady-state ConfigSync cycle");
 
-    // Tamper with worktree main.js without changing HEAD -> must immediately fail verification!
     writeRepo(".obsidian/plugins/orbit-tasks/main.js", "// tampered worktree\n");
     const tamperedCheck = await cfg.verifyObsidian(".obsidian/plugins/orbit-tasks/main.js");
     assert.equal(tamperedCheck.trusted, false);
     assert.ok(["manifest-mismatch", "worktree-mismatch"].includes(tamperedCheck.reason), `Unexpected reason: ${tamperedCheck.reason}`);
 
-    // Restore and commit a signed v2 -> readHeadOidSync detects new HEAD automatically and updates trust cache!
     const mainV2 = Buffer.from("// v2\nmodule.exports = class V2 {};\n", "utf8");
     writeRepo(".obsidian/plugins/orbit-tasks/main.js", mainV2);
     writeRepo("Tools/obsidian/collaboration-plugins.json", JSON.stringify({
@@ -320,7 +316,6 @@ test("orbit-identity request-router awaits remindersReady during startup race in
   };
   const routerDeps = { commentsProvider: () => null, liveComments: () => null, topicSpec: () => null };
 
-  // Trigger concurrent list + ack while reminderService.start() is still warming up on startup
   const listPromise = dispatchRequest(plugin, { operation: "reminders.list" }, routerDeps);
   const ackPromise = dispatchRequest(plugin, { operation: "reminders.ack", id: "task:1" }, routerDeps);
 
@@ -388,14 +383,12 @@ test("IndexedJournal secondary indexes match exact semantics and invalidate on m
   const decisionPurge = journal.purgeTargets("decision", dId);
   assert.equal(decisionPurge.length, 6, "Expected decision + 2 ballots + 2 comments + 1 reaction");
 
-  // Purge by comment owner removes root comment + reply + reaction and invalidates secondary indexes
   actor = "bob";
   await journal.purge("comment", rootComment, { expectedHeads: journal.get("comment", rootComment).heads });
   assert.equal(journal.get("comment", rootComment), null);
   assert.equal(journal.get("comment", replyComment), null);
   assert.equal(journal.listByTopic(`decision:${dId}`).length, 0);
 
-  // Verify dynamic isAdmin attribution invalidation on admin receipts without reload
   const tId = core.newId();
   actor = "alice";
   const created = await journal.mutate("task", tId, {
@@ -408,7 +401,6 @@ test("IndexedJournal secondary indexes match exact semantics and invalidate on m
   await journal.refresh();
   assert.equal(journal.list("task").find(t => t.id === tId).history.find(e => e.parents.length > 0).by, "yhyfhgs");
   admins = new Set();
-  // Once yhyfhgs is removed from admins dynamically, cached list()/get() snapshots drop `by` without reload
   assert.equal(journal.list("task").find(t => t.id === tId).history.find(e => e.parents.length > 0).by, undefined);
 });
 
@@ -521,7 +513,6 @@ test("WorkspaceService loadScope avoids transient scopeError on revalidation and
   assert.equal(ws.scopeLoaded, true);
   assert.equal(ws.scopeError, "");
 
-  // Re-validating an already-loaded scope must NOT set a transient scopeError mid-read!
   let midReadScopeError = null;
   readScopeHook = p => {
     if (p.endsWith("/settings.json")) midReadScopeError = ws.scopeError;
@@ -534,14 +525,12 @@ test("WorkspaceService loadScope avoids transient scopeError on revalidation and
   const aliceItems = ws.query({ member: "@me" });
   assert.equal(aliceItems.length, 2);
 
-  // Defensive clone guarantee: mutating returned record must not corrupt indexed state
   aliceItems[0].values.title = "MUTATED";
   aliceItems[0].assignees.push("mallory");
   const aliceItemsAgain = ws.query({ member: "@me" });
   assert.notEqual(aliceItemsAgain[0].values.title, "MUTATED");
   assert.equal(aliceItemsAgain[0].assignees.includes("mallory"), false);
 
-  // File edit invalidates scan & query caches cleanly
   putNote("Engineering/Spec.md", [
     "---",
     "added: 2026-11-01",
@@ -565,7 +554,6 @@ test("WorkspaceService loadScope avoids transient scopeError on revalidation and
 });
 
 test("document-metadata, properties.parse, safe-markdown, and access caches respect mutations and security invariants", async () => {
-  // 1. document-metadata WeakMap invalidation on in-place frontmatter mutation
   const fm = { Author: ["Alice"], orbit_owner: "alice", orbit_permission: "owner", orbit_editors: ["bob"] };
   assert.deepEqual(docMeta.documentAuthors(fm), ["alice"]);
   assert.equal(docMeta.documentOwner(fm), "alice");
@@ -574,7 +562,6 @@ test("document-metadata, properties.parse, safe-markdown, and access caches resp
   assert.deepEqual(docMeta.documentAuthors(fm), ["alice", "carol"]);
   assert.equal(docMeta.documentOwner(fm), "carol");
 
-  // 2. properties.parse returns independent mutable copies from LRU
   const rawNote = "---\nadded: 2026-11-14\nAuthor:\n  - alice\n---\nBody A\n";
   const p1 = properties.parse(rawNote);
   p1.frontmatter.Author.push("mutated");
@@ -583,7 +570,6 @@ test("document-metadata, properties.parse, safe-markdown, and access caches resp
   assert.deepEqual(p2.frontmatter.Author, ["alice"]);
   assert.equal(p2.entries[0].lines.length, 1);
 
-  // 3. safe-markdown plain-text fast path vs rich/unsafe fallback
   function makeElem(tag, doc) {
     return {
       tagName: tag.toUpperCase(),
@@ -626,7 +612,6 @@ test("document-metadata, properties.parse, safe-markdown, and access caches resp
   assert.equal(escapeHtmlOutsideCode("Fast <img src=x onerror=1> plain"), "Fast &lt;img src=x onerror=1> plain");
   assert.equal(escapeHtmlOutsideCode("Keep `<b>` and escape <script>"), "Keep `<b>` and escape &lt;script>");
 
-  // 4. access.js segment compilation + CJK + rulesRevision + in-place mutation invalidation
   const parsed = access.parseAccess(JSON.stringify({
     schema: 1,
     enforce: true,
@@ -648,12 +633,10 @@ test("document-metadata, properties.parse, safe-markdown, and access caches resp
   assert.equal(access.can(ctx, "bob", "edit", "Memory/Members/bob.md").ok, true);
   assert.equal(access.can(ctx, "bob", "edit", "Memory/Members/alice.md").ok, false);
 
-  // Mutate rules + bump rulesRevision -> bob gains edit access in Orbit/
   parsed.rules["产品与研发/Orbit/"].editors.push("bob");
   ctx.rulesRevision = 2;
   assert.equal(access.can(ctx, "bob", "edit", "产品与研发/Orbit/Spec.md").ok, true);
 
-  // Direct effective() without rulesRevision also detects in-place mutation
   const eff1 = access.effective(parsed.rules, "产品与研发/Orbit/Spec.md");
   eff1.owners.push("tamper");
   assert.deepEqual(access.effective(parsed.rules, "产品与研发/Orbit/Spec.md").owners, ["yhyfhgs", "alice"]);

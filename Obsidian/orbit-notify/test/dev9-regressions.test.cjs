@@ -291,13 +291,11 @@ test("dev9: startup and mid-session Identity reload defer localized not-ready er
     logger: { warn: (event, data) => warnings.push([event, data?.error]), span: () => ({ end() {} }) },
   });
   try {
-    // 1. Initial startup with localized Chinese message ("本机提醒尚未就绪。") defers quietly.
     await plugin.run(() => { throw new Error("本机提醒尚未就绪。"); }, false);
     assert.equal(warnings.length, 0);
     assert.ok(plugin.startTimer);
     clearTimeout(plugin.startTimer); plugin.startTimer = undefined;
 
-    // 2. Mid-session Identity reload (cycled === true, readySince > 5 minutes ago) also defers quietly within START_QUIET_MS.
     plugin.cycled = true;
     plugin.readySince = Date.now() - 300_000;
     plugin.notReadySince = 0;
@@ -306,12 +304,10 @@ test("dev9: startup and mid-session Identity reload defer localized not-ready er
     assert.ok(plugin.startTimer);
     clearTimeout(plugin.startTimer); plugin.startTimer = undefined;
 
-    // 3. Once the quiet window expires (> 90s), the warning is logged.
     plugin.notReadySince = Date.now() - 120_000;
     await plugin.run(() => { throw new Error("本机提醒尚未就绪。"); }, false);
     assert.deepEqual(warnings, [["notify.failed", "本机提醒尚未就绪。"]]);
 
-    // 4. Genuine faults (TypeError) log immediately regardless of readiness window.
     plugin.notReadySince = 0;
     await plugin.run(() => { throw new TypeError("Unexpected fault."); }, false);
     assert.equal(warnings.length, 2);
@@ -384,19 +380,16 @@ test("dev9: ReminderView preserves keyed DOM rows across tab switches, markAllRe
     plugin.feed = { status: { state: "ok", at: now }, healthy: () => true, held: () => false };
     plugin.snapshot = async () => ({ actor: "bob", api, rows: reminders, signature: "sig-1" });
 
-    // markAllRead() skips markActivity when all activity rows are already read.
     let markCalls = 0;
     const origMarkActivity = plugin.markActivity.bind(plugin);
     plugin.markActivity = (...args) => { markCalls++; return origMarkActivity(...args); };
     await plugin.markAllRead();
     assert.equal(markCalls, 0);
 
-    // restoreIds() restores a snapshot-backed archived to-do even when live reminders no longer list it.
     const restored = await plugin.restoreIds([archivedOnlyId]);
     assert.equal(restored.updated, 1);
     assert.equal(storeMap.has(`a:${archivedOnlyId}`), false);
 
-    // ReminderView preserves keyed DOM row identity across activity <-> todo switches.
     const view = new Notify.ReminderView({ app: plugin.app }, plugin);
     try {
       view.alive = true;
@@ -467,7 +460,6 @@ test("dev9: BulletinView deduplicates concurrent unfold(), recovers skipped rows
     const rowMember = view.body.querySelector(".orbit-notify-feed-row");
     assert.equal(rowDay === rowMember, true);
 
-    // Concurrent unfold() deduplicates in-flight batch and restores skipped rows if group is re-folded mid-await.
     let releaseCheck;
     let checkCalls = 0;
     plugin.bulletinPending = rows => rows;
@@ -487,7 +479,6 @@ test("dev9: BulletinView deduplicates concurrent unfold(), recovers skipped rows
     assert.ok(group.unfolding);
     assert.equal(checkCalls, 1);
 
-    // Re-fold while checkBulletinRows is still awaiting -> rows must be put back into group.skipped!
     plugin.saveBulletin({ folds: { [foldedKey]: false } });
     releaseCheck();
     await Promise.all([p1, p2]);
@@ -532,13 +523,11 @@ test("dev9: createStatsBoard resets focused day when clicking active range and p
     try {
       await board.read();
 
-      // 1. Clicking an already-active range resets focused day.
       board.setDay(in7Day);
       assert.equal(board.day, in7Day);
       board.setRange(7);
       assert.equal(board.day, null);
 
-      // 2. Focusing a day outside the current 7-day range widens to 30d AND keeps that day focused after async read().
       board.setDay(outOf7Day);
       assert.equal(board.range, 30);
       await new Promise(resolve => setTimeout(resolve, 20));

@@ -85,8 +85,6 @@ test("showing or hiding adds a line only when the others would not already do it
   assert.deepEqual(linesForShow(["/.CLAUDE/"], ".claude", false), ["!/.claude"], "an earlier spelling goes");
 });
 
-// A stand-in for Obsidian's file system adapter: reconcileFileInternal indexes a path, or
-// fails as the file system would.
 function adapter(errors = {}) {
   const calls = [];
   return {

@@ -268,11 +268,9 @@ test("PERF-03: orbit-notify uses leaf runtime/collab imports only and registers 
     { append: "\nmodule.exports.__i18n = require('../../orbit-core/runtime/i18n');\nmodule.exports.__resolveLanguage = resolveLanguage;\nmodule.exports.__ensureCatalogs = ensureCatalogs;" }
   );
 
-  // Verify default registration covers 100% of literal t(...) keys in orbit-notify/src/*.js.
   for (const key of literalKeys) {
     assert.equal(Plugin.__i18n.hasTranslation(key), true, `Missing translation for key: ${key}`);
   }
-  // Verify re-registration works after resetCatalogs and translates cleanly without orbit-identity.
   Plugin.__i18n.resetCatalogs([]);
   assert.equal(Plugin.__i18n.hasTranslation("Start voting"), false);
   Plugin.__ensureCatalogs();
@@ -281,7 +279,6 @@ test("PERF-03: orbit-notify uses leaf runtime/collab imports only and registers 
   assert.equal(Plugin.__i18n.t("No widgets on the board."), "面板上没有组件。");
   assert.equal(Plugin.__i18n.t("{columns} × {rows}", { columns: 3, rows: 2 }), "3 列 × 2 行");
 
-  // Without orbit-identity, resolveLanguage follows Obsidian's UI language and falls back to zh-CN.
   assert.equal(Plugin.__resolveLanguage({}), "en");
   assert.equal(Plugin.__resolveLanguage({ plugins: { plugins: { "orbit-identity": { settings: { language: "zh-CN" } } } } }), "zh-CN");
 });

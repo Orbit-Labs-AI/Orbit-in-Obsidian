@@ -1,9 +1,6 @@
 "use strict";
 
-// Orbit Notify: banners, the inbox, settings and agent review requests. Aliases and titles are values, never keys.
 module.exports = {
-  // Every notification names who did what to which item. Each sentence has an inbox form, with the quoted item as {item},
-  // and a banner form, whose banner title names the item. Activity from Git and the journal:
   "“{title}”": "「{title}」",
   "{name} mentioned you in {item}": "{name} 在{item}提到了你",
   "{name} mentioned you": "{name} 提到了你",
@@ -51,7 +48,6 @@ module.exports = {
   "Your agent finished a task: please review": "你的 Agent 已完成任务，请审阅",
   "{name} updated {item}": "{name} 更新了{item}",
   "{name} updated something that concerns you": "{name} 更新了与你相关的内容",
-  // Reminders (to-dos): with the person behind them, then without one.
   "{name} asked you to review {item}": "{name} 请你审阅{item}",
   "{name} asked you to review this page": "{name} 请你审阅这个页面",
   "{item} waits for your review": "{item}等你审阅",
@@ -81,11 +77,9 @@ module.exports = {
   "This decision awaits your vote": "决策等你投票",
   "Your draft decision {item} has not started voting": "你的决策草稿{item}还未开始投票",
   "Your draft decision has not started voting": "你的决策草稿还未开始投票",
-  // A decision reminder that says why (a tie, too few votes, an edit): the decision, then the reason.
   "Decision {item}: {reason}": "决策{item}：{reason}",
   "You were mentioned in a comment on {item}": "{item}的评论中提到了你",
   "You were mentioned in a comment": "评论中提到了你",
-  // Context after the action, and the banner's assembly.
   "Section {title}": "段落{title}",
   "{added} lines added, {removed} removed": "新增 {added} 行，删除 {removed} 行",
   "Someone": "有人",
@@ -98,11 +92,9 @@ module.exports = {
   "A changed file is over 1 MiB, so its activity was not analyzed.": "有变更的文件超过 1 MiB，未分析其动态。",
   "A collaboration event file could not be read, so its activity was not analyzed.": "有协作事件文件无法读取，未分析其动态。",
   "Git could not read a changed file, so its activity was not analyzed.": "Git 无法读取有变更的文件，未分析其动态。",
-  // Inbox: header, status line and attention banners.
   "Orbit notifications": "Orbit 通知",
   "Notifications": "通知",
   "To-do": "待办",
-  // The status bar's to-do count and its tooltip.
   "To-do {count}": "待办 {count}",
   "{open} open to-dos, {unread} unread": "{open} 条待办，{unread} 条未读",
   "Mark all as read": "全部标为已读",
@@ -148,7 +140,6 @@ module.exports = {
   "Not run yet.": "尚未运行。",
   "Unavailable since {time}: {reason} · cursor {sha}": "自 {time} 起不可用：{reason} · 读取位置 {sha}",
   "Last run {time} · cursor {sha}": "上次运行 {time} · 读取位置 {sha}",
-  // Inbox: lists and rows.
   "Today": "今天",
   "Yesterday": "昨天",
   "Earlier": "更早",
@@ -168,11 +159,9 @@ module.exports = {
   "Task no longer available": "任务已不可用",
   "Decision no longer available": "决策已不可用",
   "Outcome: {option}": "结果：{option}",
-  // To-do actions; kinds, review states and steps, and task fields come from their own catalogs.
   "Complete": "完成",
   "Cast your vote": "去投票",
   "Submit for acceptance": "提交验收",
-  // A review to-do whose review moved on shows where it is now, with its round (0.0.9).
   "Waiting for review in round {n}": "第 {n} 轮等待审阅",
   "Changes were requested in round {n}": "第 {n} 轮已要求修改",
   "Revised in round {n}, waiting for re-review": "第 {n} 轮已修改，等待复审",
@@ -182,7 +171,6 @@ module.exports = {
   "Remind in 1 hour": "1 小时后提醒",
   "Remind tomorrow": "明天提醒",
   "Snoozed until {time}": "已推迟到 {time}",
-  // Settings.
   "System banners": "系统横幅",
   "Show system banners": "弹出系统横幅",
   "On by default. Banners appear in the system notification center. When off, notifications still arrive here; new ones raise one banner when you turn this on again.": "默认开启。横幅显示在系统通知中心。关闭后，通知仍会进入收件箱；重新开启时，期间的新通知会合并为一条横幅。",
@@ -212,7 +200,6 @@ module.exports = {
   "Further updates from the same person on the same page within this window join the earlier notification instead of raising a new banner. Comment threads fold for five minutes.": "同一成员在此时间窗内对同一页面的后续更新会并入先前的通知，不再弹出新横幅。评论讨论串的合并时间为五分钟。",
   "Git activity": "Git 动态",
   "Open Settings → Orbit Notify.": "请打开“设置 → Orbit Notify”。",
-  // Errors and diagnostics shown in the inbox, the settings tab or a notice.
   "Enable matching Orbit Identity and resolve its diagnostics to read notifications.": "请启用与之匹配的 Orbit Identity 版本并处理它报告的问题，然后才能查看通知。",
   "Enable Orbit Identity, refresh identity and resolve diagnostics first.": "请先启用 Orbit Identity、刷新身份并处理诊断问题。",
   "Identity changed while reading reminders.": "读取提醒期间身份已改变。",
@@ -255,7 +242,6 @@ module.exports = {
   "Identity changed during Git analysis; the cursor was kept.": "分析 Git 期间身份已改变；已保留读取位置。",
   "Git activity is unavailable.": "Git 动态不可用。",
   "Git activity failed.": "Git 动态读取失败。",
-  // pi-notify's native adapter reports these messages.
   "The host does not provide the public Web Notification API.": "当前环境不提供公开的 Web Notification API。",
   "Notifications are denied; check the host app and OS notification settings.": "通知已被拒绝；请检查应用和操作系统的通知设置。",
   "Notification permission has not been granted; request it from a user gesture.": "尚未授予通知权限；请通过点击操作请求权限。",
@@ -266,9 +252,7 @@ module.exports = {
   "Could not create the host notification; check app and OS notification settings.": "无法创建系统通知；请检查应用和操作系统的通知设置。",
   "Could not close the host notification.": "无法关闭系统通知。",
   "Notification text must be strings and onClick must be a function.": "通知文本必须是字符串，点击处理必须是函数。",
-  // reveal.js, shared by every plugin that opens a note at a place.
   "The note {path} is unavailable. It may have been moved or deleted.": "笔记 {path} 不可用，可能已被移动或删除。",
-  // To-dos: manual archive, finished states, sync conflicts and navigation notes (round 4).
   "Nothing to do. Archived to-dos stay below for 30 days.": "没有待办。已归档的待办会在下方保留 30 天。",
   "Archived {time}": "{time}归档",
   "Completed": "已完成",
@@ -289,7 +273,6 @@ module.exports = {
   "That comment was deleted; the page opened where it was.": "那条评论已删除，已在它原来的位置打开页面。",
   "{page} opened near where it was: that text has changed since.": "已在「{page}」中原位置附近打开：那段内容之后已被修改。",
   "The page": "该页面",
-  // Suite releases (release records) and their update to-do.
   "{name} released {item}": "{name} 发布了{item}",
   "{name} released {title}": "{name} 发布了 {title}",
   "{name} released an update: {item}": "{name} 发布了更新：{item}",
@@ -307,7 +290,6 @@ module.exports = {
   "Restart": "重启",
   "This release record is no longer available.": "这条发布记录已不可用。",
   "The clipboard is unavailable.": "剪贴板不可用。",
-  // The inbox: the item line names a note in book-title marks; history loads once per new device.
   "“{note}”": "《{note}》",
   "Loading the last 30 days of activity…": "正在载入最近 30 天的动态…",
   "the maintainers": "维护者",
@@ -324,17 +306,13 @@ module.exports = {
   "Only the page's owner and contributors, the team's maintainers and the members its orbit_notify_senders lists can send its mentions again.": "只有页面的所有者和贡献者、团队维护者，以及页面 orbit_notify_senders 列出的成员可以重新发送提及。",
   "This page mentions nobody.": "这个页面没有提及任何人。",
   "This page's mentions go out again (round {round}) once Orbit Sync shares the change.": "Orbit Sync 共享这次修改后，本页的提及会再次发出（第 {round} 轮）。",
-  // Deleted pages (0.1.0): a row archived because its page was deleted.
   "Document deleted by {name}": "{name} 删除了此文档",
-  // Paged panes (0.1.0): rows that arrived above while the member reads further down.
   "{count} new": "新增 {count} 条",
-  // Where a click opens a note (0.1.0, a device setting).
   "When you click a notification": "点击通知时",
   "Go to the tab that shows it, else use the current tab": "跳到已打开的标签页，否则用当前标签页",
   "Open in the current tab": "在当前标签页打开",
   "Open in a new tab": "在新标签页打开",
   "Cmd/Ctrl-click or a middle click always opens a new tab.": "按住 Cmd/Ctrl 点击或用鼠标中键点击时，总在新标签页打开。",
-  // The team activity board (0.1.0): what the others did since the member's last visit.
   "Team activity": "团队动态",
   "Open team activity": "打开团队动态",
   "Loading team activity…": "正在读取团队动态…",
@@ -354,8 +332,6 @@ module.exports = {
   "Written by an agent": "Agent 撰写",
   "View changes": "查看改动",
   "Show team activity on start": "启动时显示团队动态",
-  // Team activity, redesigned on the UI kit (0.1.0-dev.6): the toolbar, the filters and the row sentences. A sentence is
-  // the actor's name followed by one of these templates; {item} is the page, task or decision, which the row emphasizes.
   "30 days": "30 天",
   "By day": "按日期",
   "Search titles…": "搜索标题…",
@@ -410,14 +386,12 @@ module.exports = {
   "approved {item}": "通过了审阅{item}",
   "requested changes to {item}": "要求修改{item}",
   "released {item}": "发布了{item}",
-  // The second line of a row: what changed, from where it moved, who the task is for.
   "{count} times": "{count} 次",
   "Added “{text}”": "添加「{text}」",
   "Removed “{text}”": "删除「{text}」",
   "Was “{name}”": "原名「{name}」",
   "From {path}": "原位置：{path}",
   "Assignee: {name}": "负责人：{name}",
-  // Sending a page's mentions again writes into the page, so it follows the folder rules (0.1.0-dev.6).
   "{owners} in charge of this page: only they can send its mentions again.": "此页面由 {owners} 负责，只有他们可以重新发送提及。",
   "You may not edit this page, so you cannot send its mentions again.": "你没有这个页面的编辑权限，不能重新发送提及。",
 };

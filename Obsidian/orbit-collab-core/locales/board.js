@@ -1,6 +1,5 @@
 "use strict";
 
-// English templates are stable keys; user-authored Markdown is not translated.
 module.exports = {
   "Document review is pending; task completion does not clear it.": "文档仍待审阅；完成任务不会自动清除审阅状态。",
   "Document tasks edit frontmatter only. Review status and original prose are preserved.": "文档任务只修改属性，保留审阅状态和原文。",
@@ -13,7 +12,6 @@ module.exports = {
   "Resolve thread": "解决讨论",
   "Reopen thread": "重新打开讨论",
   "Orbit Board": "Orbit 看板",
-  // Board shell: the header's two rows, the Display and Filter popovers and the overflow menu.
   "Layout": "布局",
   "Board": "看板",
   "Filter": "筛选",
@@ -232,12 +230,10 @@ module.exports = {
   "Open task": "打开任务",
   "Orbit mentions & requests": "Orbit 提及与请求",
   "Orbit tasks": "Orbit 任务",
-  // Bases view of legacy task notes
   "Enable Orbit Identity to connect these notes to the board.": "请启用 Orbit Identity，将这些笔记连接到看板。",
   "Open task note": "打开任务笔记",
   "Showing 500 task notes. Narrow this Base's filters to show the remaining results.": "仅显示前 500 篇任务笔记。请缩小此 Base 的筛选条件以查看其余结果。",
   "No indexed task notes in this Base. Refresh the watched folders, or create a task from Orbit Board.": "此 Base 中没有已索引的任务笔记。请刷新扫描范围，或在看板中创建任务。",
-  // Board views (0.1.0-dev.6): layouts, grouping, sort direction, fields, density, filters and the team's default view.
   "Display": "显示",
   "Table": "表格",
   "No grouping": "不分组",
@@ -263,7 +259,6 @@ module.exports = {
   "These filters stay on this device and are not saved in the shared view: {fields}.": "这些筛选只保留在本机，不保存到共享视图：{fields}。",
   "Blocked by {count}: {titles}": "有 {count} 项前置任务未完成：{titles}",
   "{count} related tasks": "{count} 项关联任务",
-  // What "Related to me" (与我相关) includes on each tab: relevance.js and the panels' rules.
   "Related to me: tasks assigned to you, and tasks you created while they wait for you (in review, or assigned to nobody).": "与我相关：分给你的任务，以及你创建的、正等你处理的任务（待验收，或还没有负责人）。",
   "Related to me: mentions that name you in their own lines; with Include @all also mentions of everyone.": "与我相关：本身点名你的提及；打开“含 @all”后也包括提到所有人的提及。",
   "Related to me: pages waiting for you to review them or to revise them.": "与我相关：等你审阅或等你修改的页面。",

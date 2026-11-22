@@ -1,6 +1,3 @@
-// Loads main.js the way Obsidian does (a CommonJS body evaluated with an injected
-// `require`), with Obsidian replaced by small stubs, and returns the named internals so
-// tests can call them directly. `vault()` builds a tree of stub files and folders.
 import { readFileSync } from "node:fs";
 
 function readBundle() {
@@ -54,8 +51,6 @@ export function loadPlugin(names, { locale = "en" } = {}) {
   return result;
 }
 
-// Builds a vault from paths; a trailing slash makes a folder, and parent folders are
-// created as needed. Returns the root and a lookup by path.
 export function vault(paths) {
   const root = Object.assign(new TFolder(), { path: "/", name: "", children: [], parent: null });
   const items = new Map([["/", root]]);

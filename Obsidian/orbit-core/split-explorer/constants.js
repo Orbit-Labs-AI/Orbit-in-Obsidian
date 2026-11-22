@@ -19,7 +19,6 @@ const SORT_ORDERS = Object.freeze([
   'byCreatedTimeReverse',
 ]);
 
-// A name that begins with a date: YYYY-MM-DD, YYYYMMDD or YYYY-MM, then the end, a space, a hyphen or an underscore.
 const DATED_NAME = /^(\d{4})(?:-(\d{2})-(\d{2})|(\d{2})(\d{2})|-(\d{2}))(?=$|[\s_-])/;
 const SET_UP_KEY = 'split-explorer-set-up';
 const DEVICE_KEY = 'split-explorer-device';
@@ -66,7 +65,6 @@ const BULK_CONCURRENCY = 8;
 const PULL_SUPPRESS_MS = 2500;
 const VAULT_EVENTS = new Set(['create', 'delete', 'rename', 'modify']);
 
-// Yields back to the browser macrotask queue so long traversals do not freeze the UI thread.
 function yieldToFrame() {
   return new Promise((resolve) => {
     if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') window.setTimeout(resolve, 0);
@@ -74,7 +72,6 @@ function yieldToFrame() {
   });
 }
 
-// Creates a detached DOM element using Obsidian's global createDiv when present, or falls back to a container helper.
 function createDetachedDiv(opts, parent = null) {
   if (typeof createDiv === 'function') return createDiv(opts);
   if (parent && typeof parent.createDiv === 'function') {
@@ -97,7 +94,6 @@ function cancelTimeout(timer) {
   else clearTimeout(timer);
 }
 
-// Runs `worker(item, index)` over `items` with at most `limit` concurrent operations.
 async function runBounded(items, limit, worker) {
   const list = Array.from(items ?? []);
   if (list.length === 0) return [];

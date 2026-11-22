@@ -1,8 +1,4 @@
 "use strict";
-// Orbit Notify: pure day-record extraction and Identity fact normalization (`V2-ARCH-02`).
-// Keeps constants, Git patch attribution (`NOTIFY-BUG-03`), frontmatter parsing via shared
-// `splitFrontmatter` (`V2-ARCH-07`), cross-midnight move matching (`NOTIFY-BUG-06`), day builders,
-// and record facts free of Obsidian APIs so everything loads and tests directly in Node.
 
 const {
   lineDelta, hiddenLines, visibleKey, termCounts, dayTerms, pathKey, dayKey,
@@ -33,7 +29,6 @@ const deepFreeze = value => {
   return value;
 };
 
-// Activity score table (`NOTIFY-BUG-03`, `NOTIFY-BUG-04` / Decision A3.3).
 const SCORE = deepFreeze({
   curve: "sqrt",
   week: 7,
@@ -70,7 +65,6 @@ const pageName = path => String(path).split("/").pop().replace(/\.md$/i, "");
 const PROPERTY_LINES = 40;
 const PLAIN_LINES = 10;
 const TEXT_MAX = 65536;
-// Persist broad daily non-bulk terms so cross-day aggregation in `rankTerms` keeps steady subjects (`NOTIFY-BUG-05`).
 const TERMS_DAY = 500;
 const TERMS_RANGE = 60;
 const YAML = /^(?:---|\.\.\.|[\p{L}\p{N}_"'][^:]{0,80}:(?:[ \t].*)?|[ \t]+-(?:[ \t].*)?|[ \t]+\S.*)$/u;
@@ -102,7 +96,6 @@ function propertyShape(hunk) {
   return any;
 }
 
-// Parse frontmatter boundary + `origin` field using shared `splitFrontmatter` (`V2-ARCH-07`, `NOTIFY-BUG-03`).
 function frontMatterInfo(text) {
   const parsed = splitFrontmatter(text);
   const end = !parsed.hasFrontmatter ? 0 : parsed.prefix.endsWith("\n") ? parsed.offset : parsed.offset + 1;
@@ -155,7 +148,6 @@ function fileChange(file, property = plainProperty) {
   return { added, removed, body, property: changed, text: text.slice(0, TEXT_MAX) };
 }
 
-// `Assisted-by:` takes precedence over `Orbit-Editing:` so mixed trailers stay agent-assisted (`NOTIFY-BUG-03`).
 const classOf = (typed, assisted, change) => (
   assisted
     ? ASSISTED

@@ -1,9 +1,5 @@
 "use strict";
 
-/**
- * Shared cross-bundle UI state mounted on `document.__orbitUiState` (`V3-35`)
- * so multiple Orbit plugins coordinate overlay exclusivity and unique DOM/ARIA IDs.
- */
 function uiState(doc) {
   const target = doc || globalThis.activeDocument || globalThis.document;
   if (!target || typeof target !== "object") {

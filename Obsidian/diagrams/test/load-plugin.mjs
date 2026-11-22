@@ -1,4 +1,3 @@
-// Loads Diagrams src/ modules with minimal Obsidian & DOM stubs for fast Node unit tests.
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 

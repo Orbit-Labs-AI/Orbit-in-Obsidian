@@ -1,15 +1,10 @@
-/* Rendered Markdown inside cards, rows and dialogs: compact but complete (headings, lists, tables, code, callouts, math). */
 .orbit-ui-markdown { min-width: 0; color: var(--text-normal); font-size: var(--orbit-ui-body-size); line-height: 1.6; overflow-wrap: anywhere; }
 .orbit-ui-markdown > :first-child, .orbit-ui-markdown > div > :first-child { margin-top: 0; }
 .orbit-ui-markdown > :last-child, .orbit-ui-markdown > div > :last-child { margin-bottom: 0; }
-/* The body prefix outranks Obsidian's reading-view heading spacing and list indent. */
 body div.orbit-ui-markdown :is(p, ul, ol, blockquote, pre, table) { margin-block: .45em; }
 body .orbit-ui-markdown :is(h1, h2, h3, h4, h5, h6) { margin: .8em 0 .35em; padding: 0; line-height: 1.35; }
 body .orbit-ui-markdown h1 { font-size: 1.25em; } body .orbit-ui-markdown h2 { font-size: 1.15em; } body .orbit-ui-markdown h3 { font-size: 1.07em; }
 body .orbit-ui-markdown :is(h4, h5, h6) { font-size: 1em; }
-/* Lists start where paragraphs start: each marker hangs on the text edge and item text indents one step (nested lists
-   hang on their parent's text). The kit draws the markers, so the geometry is exact in every theme and font; Obsidian's
-   bullet spans and native markers stay hidden. Task checkboxes hang on the edge too. */
 body div.orbit-ui-markdown :is(ul, ol) { padding-inline-start: var(--orbit-ui-list-indent); margin-inline-start: 0; list-style: none; }
 body div.orbit-ui-markdown ol { padding-inline-start: 1.6em; }
 body div.orbit-ui-markdown li { position: relative; margin-inline-start: 0; list-style: none; }
@@ -30,15 +25,12 @@ body .orbit-ui-markdown pre, .orbit-ui-markdown .math-block, .orbit-ui-markdown 
 body .orbit-ui-markdown img { max-width: 100%; height: auto; }
 .orbit-ui-markdown .frontmatter, .orbit-ui-markdown .frontmatter-container, .orbit-ui-markdown .metadata-container { display: none; }
 
-/* Long content: clamp with a soft fade; .is-expanded shows everything. Pair with a quiet "Show more" button. */
 .orbit-ui-clamp { position: relative; max-height: var(--orbit-ui-clamp-height, 13.5em); overflow: hidden; }
-/* A mask, not an overlay, so the fade works on tinted, hovered and unread surfaces alike. */
 .orbit-ui-clamp:not(.is-expanded) {
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 3.2em), transparent);
   mask-image: linear-gradient(to bottom, #000 calc(100% - 3.2em), transparent);
 }
 .orbit-ui-clamp.is-expanded { max-height: none; overflow: visible; }
-/* Callers add .is-fit when the measured content fits, so short content is never faded. */
 .orbit-ui-clamp.is-fit { -webkit-mask-image: none; mask-image: none; }
 body button.orbit-ui-more {
   display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 6px; margin: 4px 0 0 -6px;

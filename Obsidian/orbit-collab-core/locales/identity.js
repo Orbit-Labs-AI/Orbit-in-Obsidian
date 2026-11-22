@@ -39,10 +39,7 @@ module.exports = {
   "Draft decision needs owner action": "决策草稿待你处理",
   "Decision deadline reached; owner review required": "决策已到截止时间，待你处理",
   "Your vote is requested": "邀请你投票",
-  // A vote without a deadline that every eligible member answered: its owner ends it (0.0.9).
   "All votes are in: end the vote to record the result": "所有人都已投票：结束投票以记录结果",
-  // The end of voting (computed by every device), a step that moved the deadline of an unanswered vote, and a ballot an
-  // edit of the decision affected.
   "Voting has ended: open it to see the result": "投票已截止，点击查看结果",
   "Tied at the deadline: break the tie": "截止时平票，请你拍板",
   "Tied at the deadline: you can break the tie once decision editing is switched on": "截止时平票；团队开启决策编辑后你才能拍板",
@@ -199,14 +196,12 @@ module.exports = {
   "The comment was deleted, but its Markdown projection could not be updated: {error}": "评论已删除，但任务文档中的评论区未能同步更新：{error}",
   "The comment was restored, but its Markdown projection could not be updated: {error}": "评论已恢复，但任务文档中的评论区未能同步更新：{error}",
   "The decision was restored, but its note could not be recreated: {error}": "决策已恢复，但未能重新创建它的笔记：{error}",
-  // Shared dialog parts
   "Remove {name}": "移除 {name}",
   "You": "我",
   "Not joined": "未加入",
   "Members": "成员",
   "No members yet. Teammates appear here after they join and sync.": "还没有成员。队友加入并同步后会显示在这里。",
   "Identity not set up": "尚未设置身份",
-  // Identity and members
   "Identity and members": "身份与成员",
   "Git email": "Git 邮箱",
   "Recognized": "已识别",
@@ -229,12 +224,10 @@ module.exports = {
   "{count} collaboration record(s) cannot be read.": "有 {count} 条协作记录无法读取。",
   "Fix the original records outside Orbit, then refresh. Orbit never deletes or silently repairs history.": "请在 Orbit 之外修复这些原始记录，然后刷新。Orbit 不会删除或悄悄修复历史记录。",
   "Open profile of {name}": "查看 {name} 的资料",
-  // My member card
   "Teammates see this name and @-mention you with it. It is public in the journal and Git history; up to 60 characters. Your member and weekly-report folders are renamed with it, and links are updated.": "队友会看到这个名字，并用它来 @ 你。别名会公开记录在协作日志和 Git 历史中，最多 60 个字符。你的成员文件夹和周报文件夹会随之改名，链接也会同步更新。",
   "Refresh your identity before editing your member card.": "请先刷新身份，再编辑成员名片。",
   "Old aliases keep pointing to you, so earlier @-mentions still work. They cannot be removed.": "旧别名仍会指向你，之前的 @ 提及不会失效，因此无法删除。",
   "Keep the alias above and resolve the conflict. All earlier aliases keep pointing to you.": "采用上面的别名并解决冲突。之前的别名仍会指向你。",
-  // New attributed note
   "New attributed note": "新建带署名的笔记",
   "Creates a new Markdown note that records you as its author and owner. Existing notes are never changed.": "新建一篇 Markdown 笔记，并记录你为作者和所有者。不会改动已有笔记。",
   "Folder": "文件夹",
@@ -250,14 +243,12 @@ module.exports = {
   "Refresh your identity before creating a note.": "请先刷新身份，再创建笔记。",
   "Will create": "将创建",
   "The note was created, but {name} could not be added as an author: {error}": "笔记已创建，但未能把 {name} 添加为作者：{error}",
-  // Member profile
   "Member profile": "成员资料",
   "Not in the roster": "不在成员列表中",
   "Also known as": "曾用名",
   "Open tasks": "未完成任务",
   "Open task list": "打开任务清单",
   "View on the board": "在看板中查看",
-  // Document priority and permission
   "Document owner": "所有者",
   "Team can edit": "团队可编辑",
   "Participants only": "仅参与者",
@@ -270,7 +261,6 @@ module.exports = {
   "Not recorded": "未记录",
   "Only the owner can change who may edit.": "只有所有者可以修改编辑权限。",
   "No editors chosen": "尚未指定编辑者",
-  // Settings
   "Identity": "身份",
   "New notes": "新笔记",
   "Reminders": "提醒",
@@ -287,16 +277,13 @@ module.exports = {
   "Current identity: {name} · @{login}": "当前身份：{name} · @{login}",
   "No GitHub noreply identity yet.": "尚未识别 GitHub noreply 身份。",
   "Set this vault's Git user.email to your GitHub noreply address, then refresh.": "请把此仓库的 Git user.email 设为你的 GitHub noreply 邮箱，然后刷新。",
-  // Member pickers
   "No member matches “{query}”.": "没有与“{query}”匹配的成员。",
   "{count} selected": "已选 {count} 人",
-  // Journal storage tiers (status issues)
   "The shared log is filling up: {active} of {limit} active entries. Resolve finished threads and close old decisions; Orbit then moves settled history into packs.": "协作日志即将用满：已有 {active} 条活跃条目，上限为 {limit} 条。请将已结束的讨论串标记为已解决，并结束旧决策；Orbit 随后会把已完结的历史记录移入历史记录包。",
   "The journal folder holds more than 100,000 files. Orbit keeps working, but loading slows down; resolve finished threads and close old decisions so settled history can move into packs.": "协作日志文件夹中的文件已超过 100,000 个。Orbit 仍可正常使用，但加载会变慢；请将已结束的讨论串标记为已解决并结束旧决策，以便把已完结的历史记录移入历史记录包。",
   "Orbit could not move settled history into packs: {error}": "Orbit 未能把已完结的历史记录移入历史记录包：{error}",
   "{count} task history file(s) could not be read and were skipped; they stay in the vault for review.": "{count} 个任务历史记录文件无法读取，已跳过；这些文件仍保留在仓库中，便于检查。",
   "Orbit could not pack older task history records: {error}": "Orbit 未能打包较早的任务历史记录：{error}",
-  // Team settings (team.json) and device readiness
   "Team settings must be one small JSON file.": "团队设置必须是一个较小的 JSON 文件。",
   "The team settings in {path} are invalid, so Orbit uses the defaults (no tie-breaker, decision editing off): {error}": "{path} 中的团队设置无效，Orbit 暂用默认设置（不指定拍板成员，不开启决策编辑）：{error}",
   "A device readiness record must be one small JSON file.": "设备就绪记录必须是一个较小的 JSON 文件。",
@@ -314,7 +301,6 @@ module.exports = {
   "Fix the collaboration journal's diagnostics before switching the decision format.": "请先修复协作日志中的问题，再切换决策格式。",
   "Recorded with this build": "使用此版本记录",
   "The team settings file {path} is missing, so Orbit keeps the last valid tie-breaker (@{login}) and turns decision editing off until the file is restored.": "团队设置文件 {path} 不存在，Orbit 沿用上一次有效的拍板成员（@{login}），并在文件恢复前关闭决策编辑。",
-  // Settings tab: Team decisions (the tie-breaker and decision format 2; 团队设置 is Orbit Sync's shared configuration)
   "Team decisions": "团队决策",
   "Shared with every member through {path}, and saved at once.": "通过 {path} 与全体成员共享，修改会立即保存。",
   "Shared with every member through {path}. Refresh your GitHub identity to change them.": "通过 {path} 与全体成员共享。刷新你的 GitHub 身份后才能修改。",
@@ -344,7 +330,6 @@ module.exports = {
   "Turn on decision format 2 before {members} update? Their Orbit stops syncing the shared log until they do.": "要在 {members} 更新之前开启决策格式 2 吗？在他们更新之前，他们的 Orbit 会停止同步共享日志。",
   "Decision format 2 is on for the team.": "已为团队开启决策格式 2。",
   "Saved for the team.": "已为团队保存。",
-  // Orbit Sync bootstrap (orbit-identity/src/plugin.js bootstrapSync).
   "Orbit could not turn on Orbit Sync: {error}": "Orbit 无法开启 Orbit Sync：{error}",
   "Obsidian did not load it.": "Obsidian 未能加载它。",
   "Orbit Sync is turned on but did not load, so this device does not sync. Let Obsidian Git sync it until Orbit Sync is fixed.": "Orbit Sync 已开启但未能加载，本设备目前不会同步。在 Orbit Sync 修复前，可改由 Obsidian Git 同步。",
@@ -388,7 +373,6 @@ module.exports = {
   "Weekly folder": "周报文件夹",
   "Where a member's weekly folder is created: {member} is the member folder, {name} is “<alias> (@<login>)”. Default: 团队/进展汇报/周报/{name}; for a weekly folder inside the member folder: {member}/周报.": "新建成员周报文件夹的位置：{member} 表示成员文件夹，{name} 表示“<别名> (@<账号>)”。默认：团队/进展汇报/周报/{name}；周报文件夹放在成员文件夹内时：{member}/周报。",
   "Two folders carry the same member-folder binding. Preserve both and resolve ownership before retrying.": "两个文件夹带有同一个成员文件夹绑定。请保留两者，确认归属后再重试。",
-  // 0.1.0-dev.5: the canonical property writer, 规范全部文档属性 and 重建缓存并清理.
   "Normalize all document properties": "规范全部文档属性",
   "Rebuild caches and clean up": "重建缓存并清理",
   "The properties of {path} were left as they are because of {reason}. Fix them by hand.": "{path} 的属性保持原样，原因是{reason}。请手动修正。",
@@ -430,7 +414,6 @@ module.exports = {
   "Only a maintainer can normalize the properties of all documents.": "只有维护者可以规范全部文档的属性。",
   "Document properties are already being normalized. Please wait.": "正在规范文档属性，请稍候。",
   "Orbit Sync did not pause, so no document was changed.": "Orbit Sync 没有暂停，因此没有改动任何文档。",
-  // 0.1.0-dev.5 part B: owners and permissions, the getting started guide.
   "Open the getting started guide": "打开新手指南",
   "Owners and permissions of this note": "本笔记的负责人与权限",
   "{count} note(s) could not be read for tasks and are set aside, so their tasks may be out of date: {files}": "有 {count} 篇笔记无法读取任务，已暂时搁置，其中的任务可能不是最新的：{files}",
@@ -459,7 +442,6 @@ module.exports = {
   "Every member": "所有成员",
   "Owners only": "仅负责人",
   "Duty": "职责",
-  // The owners dialog's one notice: what holds for the member here, and whether the team enforces the rules.
   "The team enforces these rules: you may edit here.": "团队已启用这些规则：你可以在这里编辑。",
   "The team enforces these rules: you cannot edit here.": "团队已启用这些规则：你不能在这里编辑。",
   "These rules are only shown for now; once the team enforces them, you may still edit here.": "这些规则目前只显示、不强制执行；团队启用后你仍可以在这里编辑。",
@@ -474,7 +456,6 @@ module.exports = {
   "What the owners are responsible for here": "负责人在这里负责什么",
   "Remove rule": "移除规则",
   "Save rule": "保存规则",
-  // The dialog's history tab: its own key, because "History" reads 历史记录 in the dialogs catalog.
   "Edit history": "历史",
   "Reading the history…": "正在读取历史…",
   "No changes here yet.": "这里还没有改动。",
@@ -499,7 +480,6 @@ module.exports = {
   "The team activity board lists what changed since your last visit.": "团队动态列出你上次查看之后的变化。",
   "Getting started": "新手指南",
   "Full guide": "完整指南",
-  // The guide's closing button has a key of its own: "Done" is the Board's task status (已完成) in the shared catalogs.
   "Close the guide": "关闭指南",
   "New members": "新成员",
   "Full guide page": "完整指南页面",

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Copy only a built distribution; never activate plugins or modify notes/settings.
 set -euo pipefail
 fail() { printf 'Orbit Comments: %s\n' "$*" >&2; exit 1; }
 if [[ "${1:-}" == '--help' ]]; then

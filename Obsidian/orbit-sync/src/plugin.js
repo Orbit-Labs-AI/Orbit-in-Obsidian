@@ -38,19 +38,19 @@ function resolveLanguage(app) {
     const idLang = app?.plugins?.plugins?.["orbit-identity"]?.settings?.language;
     const resolved = normalizeLanguageTag(idLang);
     if (resolved) return resolved;
-  } catch { /* Ignore missing Orbit Identity plugin. */ }
+  } catch {}
   try {
     const obsidian = require("obsidian");
     if (typeof obsidian?.getLanguage === "function") {
       const resolved = normalizeLanguageTag(obsidian.getLanguage());
       if (resolved) return resolved;
     }
-  } catch { /* Obsidian may not expose getLanguage in tests. */ }
+  } catch {}
   try {
     const configLang = app?.vault?.getConfig?.("language");
     const resolved = normalizeLanguageTag(configLang);
     if (resolved) return resolved;
-  } catch { /* Ignore missing vault config. */ }
+  } catch {}
   return "zh-CN";
 }
 
@@ -75,23 +75,13 @@ const { createLogger } = require("../../orbit-collab-core/diagnostics");
 const kit = require("../../orbit-collab-core/ui-kit");
 const { reviewRequester } = require("../../orbit-collab-core/review-state");
 const { KEEP_DAYS } = require("./engine-local");
-// Conflict records go to the active store layout's conflicts folder; the resolver lists both while legacy ones remain.
 const CONFLICT_FOLDERS = () => [storePath(1, "conflicts"), storePath(2, "conflicts")], HOUR = 3600000, DAY = 24 * HOUR;
-// The store root may be spelled collaboration/ or Collaboration/ (vault-paths.js): compared without regard to case.
 const inConflicts = path => CONFLICT_FOLDERS().some(folder => String(path).toLowerCase().startsWith(`${folder.toLowerCase()}/`));
-// The person counts as active this long after their last key, pointer or wheel input while the window has focus.
 const ACTIVE_MS = 2 * 60000;
-// Raw file events that never lead to a commit: Git's own folder, Obsidian's view state, and everything in a plugin's
-// folder but its three build files (settings, device state and caches such as Identity's index snapshot always stay on
-// the device).
 const quietRaw = (path, configDir) => path === ".git" || path.startsWith(".git/") || path.startsWith(`${configDir}/workspace`)
   || (path.startsWith(`${configDir}/plugins/`) && !/\/(?:main\.js|manifest\.json|styles\.css)$/.test(path));
 const DEFAULTS = { enabled: true, gitBinary: "", fetchSeconds: 10, letObsidianGit: false, obsidianGit: null, branch: "", upstream: "" };
-// The section under the cursor is read again at most this often per note while the person types.
 const SECTION_MS = 500;
-// Whether an input method is composing in an editor view (CodeMirror's `composing`: a composition that has changed the
-// text at least once). Read without waiting: a pull waits for its next try instead (engine.js composeWait), and a merged
-// text is not written then (writeThroughEditor).
 const composingIn = view => { try { return view?.editor?.cm?.composing === true; } catch { return false; } };
 const bytesText = bytes => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} B`);
 const STATE = {
@@ -100,11 +90,8 @@ const STATE = {
   blocked: ["octagon-alert", "Sync stopped"], error: ["triangle-alert", "Sync failed"], waiting: ["hourglass", "Waiting for Git"], off: ["circle-off", "Sync off"],
   busy: ["hourglass", "Pausing…"], unsupported: ["circle-slash", "Update Git"],
 };
-// Set by the settings sync around a planned reload of Orbit Sync: the unload is not the user turning Orbit Sync off.
 const RELOADING = Symbol.for("orbit-sync.reloading");
 const clock = at => { try { return new Date(at).toLocaleTimeString(language(), { hour: "2-digit", minute: "2-digit" }); } catch { return new Date(at).toTimeString().slice(0, 5); } };
-// The smallest single change that turns `current` into `text`: { from, to, insert } in UTF-16 offsets of `current`, from
-// the first to the last differing character; its ends never fall inside a surrogate pair.
 function smallestChange(current, text) {
   let start = 0, endA = current.length, endB = text.length;
   const max = Math.min(endA, endB);
@@ -116,7 +103,6 @@ function smallestChange(current, text) {
   else if (endA < current.length && low(current.charCodeAt(endA)) && (endB === start || high(text.charCodeAt(endB - 1)))) { endA++; endB++; }
   return { from: start, to: endA, insert: text.slice(start, endB) };
 }
-// Disjoint per-hunk ChangeSpecs so unrelated sections, cursors, folds and selection stay intact.
 function minimalChanges(current, text) {
   if (current === text) return [];
   const aLines = current.match(/[^\n]*\n|[^\n]+/g) || [];
@@ -141,20 +127,14 @@ function node(parent, tag, text, className = "") {
   const element = parent.ownerDocument.createElement(tag); if (className) element.className = className;
   if (text !== undefined) element.textContent = text; parent.appendChild(element); return element;
 }
-// A kit button (ui-kit.js button()): `variant` and `size` as the kit names them, `hook` becomes data-action (for tests
-// and the guide's screenshots). A click does not reach the row or card behind it.
 function button(parent, label, onClick, { variant = "", size, hook } = {}) {
   const element = kit.button(parent, { label, variant, size, onClick: event => { event.stopPropagation(); onClick(event); } });
   if (hook) element.dataset.action = hook;
   return element;
 }
-// Gives a kit button a data-action hook and returns it.
 const hooked = (element, hook) => { element.dataset.action = hook; return element; };
-// What a held change did, in the status panel's list (engine-access.js entry.action).
 const HELD_ACTION = { edit: "Changed", create: "New file", delete: "Deleted file", move: "Moved" };
 
-// 「放弃我的修改」 asks first: the member's version is kept in .git/orbit-sync/kept/ before the team's version comes back
-// (清理同步的本机文件 removes copies older than KEEP_DAYS days). `item` is one held change, or an array for 全部放弃.
 class DiscardModal extends Modal {
   constructor(plugin, item, onDone) { super(plugin.app); this.plugin = plugin; this.item = item; this.onDone = onDone; }
   onOpen() {
@@ -180,8 +160,6 @@ class DiscardModal extends Modal {
   onClose() { this.contentEl.replaceChildren(); }
 }
 
-// Status details, calm and short: one headline with the state, one line of facts, the open conflicts as compact cards,
-// then only the sections that have something to say (files not synced, copies, team settings, the last error).
 class SyncPanel extends Modal {
   constructor(plugin) { super(plugin.app); this.plugin = plugin; }
   onOpen() {
@@ -195,7 +173,7 @@ class SyncPanel extends Modal {
     root.replaceChildren();
     const hero = node(root, "header", undefined, "orbit-sync-panel-head");
     const icon = node(hero, "span", undefined, "orbit-sync-panel-icon"); icon.setAttribute("aria-hidden", "true");
-    try { setIcon(icon, (STATE[info.state] || STATE.idle)[0]); } catch { /* Decoration. */ }
+    try { setIcon(icon, (STATE[info.state] || STATE.idle)[0]); } catch {}
     const titles = node(hero, "div", undefined, "orbit-sync-panel-titles");
     const title = node(titles, "h2", plugin.statusText(info), "orbit-sync-panel-title");
     title.id = "orbit-sync-panel-title"; this.modalEl.removeAttribute("aria-label"); this.modalEl.setAttribute("aria-labelledby", title.id);
@@ -205,7 +183,6 @@ class SyncPanel extends Modal {
     node(facts, "span", info.at ? t("Last synced {time}", { time: new Date(info.at).toLocaleString(language(), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) }) : t("Not yet"));
     if (info.ahead) node(facts, "span", t("{count} commits to push", { count: info.ahead }));
     if (info.paused) node(facts, "span", info.paused.until ? t("Paused until {time}", { time: new Date(info.paused.until).toLocaleString(language()) }) : t("Resumed by hand"));
-    // A pause without an end that somebody forgot: nothing of this device reaches the team meanwhile.
     if (info.paused && !info.paused.until && info.paused.at && Date.now() - info.paused.at > DAY) {
       node(node(root, "div", undefined, "orbit-sync-panel-notice mod-warning"), "span", t("Sync has been paused since {time}, for more than a day. Nothing from this device reaches the team until you resume.", { time: new Date(info.paused.at).toLocaleString(language(), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) }), "orbit-ui-meta");
     }
@@ -234,7 +211,6 @@ class SyncPanel extends Modal {
     }
     if (info.heldAccess?.length || info.accessNotes?.length || info.accessError) this.renderHeld(section(t("Not synced: no permission"), info.heldTotal || info.heldAccess?.length || 0), info, act);
     if (info.waitingMerge?.length) {
-      // Merges into an open note that have waited two minutes for a pause in typing (engine-access.js deferEditorMerge).
       const box = section(t("Waiting to merge"), info.waitingMerge.length);
       kit.el(box, "p", "orbit-ui-meta", t("The team changed these notes while you were typing. Your text stays as it is; the team's change goes in, and the note syncs, as soon as you pause typing for a moment."));
       const list = kit.rows(box, { cols: "minmax(0, 1fr) auto auto" });
@@ -278,8 +254,6 @@ class SyncPanel extends Modal {
       node(details, "pre", info.detail.slice(0, 1200), "orbit-sync-error-text");
     }
     this.errorEl.textContent = ""; root.appendChild(this.errorEl);
-    // The kit's footer order: the other actions on the left (a stale lock's removal, pausing or resuming), then the
-    // spacer and the primary action, Sync now.
     const footer = node(root, "div", undefined, "orbit-ui-modal-footer");
     if (info.staleLock) button(footer, t("Remove stale lock"), act(() => plugin.engine?.removeStaleLock()), { variant: "danger", hook: "remove-lock" });
     if (info.paused) button(footer, t("Resume"), act(() => plugin.resume()), { hook: "resume" });
@@ -288,9 +262,6 @@ class SyncPanel extends Modal {
     const now = button(footer, t("Sync now"), act(() => plugin.syncNow()), { variant: "primary", hook: "sync-now" });
     now.disabled = ["syncing", "busy", "off", "unsupported"].includes(info.state);
   }
-  // The changes the edit rules hold on this device (engine-access.js), one row each: the note, who is in charge, what
-  // the change did, since when, and the two ways out on hover or focus; then what that handling did by itself (notes),
-  // and a failure of its last step or of the last read of the rules file.
   renderHeld(box, info, act) {
     const plugin = this.plugin, members = plugin.identity()?.getMembers?.() || [], held = info.heldAccess || [];
     const name = login => `@${members.find(member => member.id === login)?.label || login}`;
@@ -324,7 +295,6 @@ class SyncPanel extends Modal {
     }
     if ((info.heldTotal || 0) > held.length) kit.el(box, "p", "orbit-ui-meta", t("and {count} more", { count: info.heldTotal - held.length }));
     if (held.some(item => item.mixed)) kit.el(box, "p", "orbit-ui-meta", t("A change marked “held whole” also holds a part that could sync on its own (a vote, a review step, a link update): a change goes out whole or not at all."));
-    // 全部放弃: every listed change at once (one confirmation; each version is kept first).
     const all = held.filter(item => item.reason !== "merge");
     if (all.length > 1) hooked(kit.button(kit.el(box, "div", "orbit-sync-panel-actions"), { label: t("Discard all {count}", { count: all.length }), variant: "quiet danger", size: "small", onClick: () => new DiscardModal(plugin, all, () => this.render()).open() }), "discard-all");
     const notes = info.accessNotes || [];
@@ -338,8 +308,6 @@ class SyncPanel extends Modal {
       hooked(kit.button(kit.el(box2, "div", "orbit-sync-panel-actions"), { label: t("Got it"), variant: "quiet", size: "small", onClick: act(() => plugin.accessRequest({ action: "dismiss" })) }), "dismiss");
     }
   }
-  // On a maintainer's device: pulled commits that crossed the rules (devices on older builds, or Git by hand). Nothing
-  // was undone; the maintainer decides, and 知道了 clears the list.
   renderCrossed(box, crossed, act) {
     kit.el(box, "p", "orbit-ui-meta", t("These commits came from devices that do not check the edit rules (older builds, or Git by hand). Nothing was undone; decide yourself what to do."));
     const list = kit.rows(box, { cols: "auto auto minmax(0, 1fr) auto auto" });
@@ -358,7 +326,6 @@ class SyncPanel extends Modal {
   }
 }
 
-// 「清理同步的本机文件」: what Orbit Sync left on this device and no longer needs, listed with sizes before anything goes.
 class CleanupModal extends Modal {
   constructor(plugin) { super(plugin.app); this.plugin = plugin; }
   onOpen() {
@@ -413,12 +380,10 @@ class SyncSettings extends PluginSettingTab {
 module.exports = class OrbitSyncPlugin extends Plugin {
   async onload() {
     this.active = true; this.lastError = "";
-    // One JSONL diagnostics sink per app (orbit-collab-core/diagnostics.js): errors, slow phases, refusals, summaries.
     this.log = createLogger(this.app, { plugin: "orbit-sync", build: this.manifest?.version || "" });
     ensureCatalogs();
     configureI18n(() => resolveLanguage(this.app));
     this.local = { ...DEFAULTS, ...(await this.readLocal()) };
-    // The engine reads the layout at every merge; the conflict list follows a switch.
     await followLayout(this, async () => { this.queueConflicts(0); await reloadAccountStates(); });
     this.store = new ConflictStore(this);
     try { this.configSync = new ConfigSync(this); } catch (error) { this.configSync = null; this.lastError = error?.message || String(error); }
@@ -445,22 +410,16 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.api = Object.freeze({ version: 1, status: () => this.statusInfo(), syncNow: () => this.syncNow(), pause: ms => this.pause(ms), resume: () => this.resume(),
       conflicts: () => this.store.list().map(record => this.store.summary(record)), openConflict: id => this.openConflict(id),
       resolveConflict: (id, choice) => this.resolveConflict(id, choice), request: input => this.request(input),
-      // Members editing `path` now (from other devices' session trailers): [{ login, section, at }].
       presence: path => this.presence.list(String(path || ""), Date.now()),
-      // The shared conflict card for Notify and others; returns the card element, or null when the record is unknown.
       renderConflict: (container, id, options = {}) => { const record = this.store.get(id); return record && container ? this.renderConflictInto(container, record, options) : null; },
-      // Whether a plugin's settings are managed by the team and may be changed on this device.
       teamSettings: id => (this.configSync?.teamSettings ? this.configSync.teamSettings(String(id || "")) : { managed: false, editable: true, maintainers: [], local: [] }) });
-    // The engine gets the path: a change inside the private folder is never committed and starts no cycle.
     const touch = file => { if (typeof file?.path === "string" && inConflicts(file.path)) this.queueConflicts(); this.engine?.touch(typeof file?.path === "string" ? file.path : ""); };
     for (const name of ["modify", "create", "delete"]) this.registerEvent(this.app.vault.on(name, touch));
     this.registerEvent(this.app.vault.on("rename", (file, old) => { if (inConflicts(old)) this.queueConflicts(); touch(file); }));
-    // Files Obsidian reports only as raw events (hidden folders, the configuration folder) make the next cycle look.
     this.registerEvent(this.app.vault.on("raw", path => { if (typeof path === "string" && !quietRaw(path, this.app.vault.configDir || ".obsidian")) this.engine?.markDirty(path); }));
     const focused = () => { if (this.engine && !this.engine.stopped && Date.now() - (this.engine.status().at || 0) > 5000) void this.engine.sync("focus"); };
     this.registerDomEvent(window, "focus", focused);
     this.registerDomEvent(document, "visibilitychange", () => { if (document.visibilityState === "visible") { focused(); this.renderPresence(); } });
-    // Input after an idle spell brings the fetch interval back to normal at once.
     this.lastInput = Date.now();
     const input = () => { const idle = Date.now() - this.lastInput > ACTIVE_MS; this.lastInput = Date.now(); if (idle) this.engine?.wake("input"); };
     for (const name of ["keydown", "pointerdown", "wheel"]) this.registerDomEvent(document, name, input, { capture: true, passive: true });
@@ -470,38 +429,29 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   onunload() {
     this.active = false; clearTimeout(this.conflictTimer); window.clearInterval(this.sessionTimer); this.sessionTimer = null;
     globalThis.document?.body?.classList?.remove?.("orbit-sync-active");
-    // A running cycle finishes under the vault lock; the next instance's cycles wait for it there.
     this.engine?.stop();
     void this.log?.dispose?.().catch(() => {});
-    try { this.configSync?.stop(); } catch { /* Stopping is best effort. */ }
+    try { this.configSync?.stop(); } catch {}
     this.api = undefined;
-    try { this.layoutSync?.stop(); } catch { /* Best effort. */ }
+    try { this.layoutSync?.stop(); } catch {}
     for (const view of this.markdownViews()) view.containerEl?.querySelector?.(".orbit-sync-presence")?.remove();
-    // Turned off or uninstalled (not a planned reload, not Obsidian quitting): Obsidian Git gets its timers back, so the
-    // device never silently stops syncing. The saved values are copied now: uninstalling deletes device.json right after
-    // this unload. The check runs from a timer that holds only `app` and this copy.
     const app = this.app, id = this.manifest.id, dir = this.manifest.dir, plugin = this, saved = this.local?.obsidianGit ? { ...this.local.obsidianGit } : null;
-    // Turned off for good (the same check): the team's appearance file returns, so Obsidian Git or another tool never
-    // commits a member's own appearance as the team's. A reload or Obsidian quitting keeps it.
     const config = this.configSync;
     if (config && !globalThis[RELOADING]) window.setTimeout(() => {
       if (globalThis[RELOADING] || app.plugins?.plugins?.[id] || (!plugin._userDisabled && app.plugins?.enabledPlugins?.has(id))) return;
       void Promise.resolve(config.suspendAppearance?.()).catch(() => {});
-      // Its managed pre-commit hook must not outlive it.
       void Promise.resolve(config.removeHook?.()).catch(() => {});
     }, 1000);
     if (saved && !globalThis[RELOADING]) window.setTimeout(() => {
       if (globalThis[RELOADING] || app.plugins?.plugins?.[id] || (!plugin._userDisabled && app.plugins?.enabledPlugins?.has(id))) return;
       void (async () => {
         await restoreValues(app, saved);
-        // Disabled, not uninstalled: device.json is still there and must not claim a takeover any more.
         if (await app.vault.adapter.exists(`${dir}/manifest.json`)) { const store = fileStore(app), local = await store.read(); local.obsidianGit = null; await store.write(local); }
       })().catch(error => console.error("Orbit Sync: restoring Obsidian Git", error));
     }, 1000);
     releaseKitStyles(this);
   }
 
-  // Device-local settings live next to the plugin, outside data.json (which belongs to the settings sync) and outside Git.
   localPath() { return `${this.manifest.dir}/device.json`; }
   async readLocal() { try { return JSON.parse(await this.app.vault.adapter.read(this.localPath())); } catch { return {}; } }
   async writeLocal() { await this.app.vault.adapter.write(this.localPath(), JSON.stringify(this.local, null, 2) + "\n"); }
@@ -512,7 +462,6 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     else if ("gitBinary" in patch || "fetchSeconds" in patch || "branch" in patch || patch.enabled === true || patch.letObsidianGit === false) { await this.stopEngine(); await this.boot(); }
     this.render();
   }
-  // Spelled as the vault spells the store root on disk (collaboration/ or Collaboration/).
   conflictFolder() { return spellAs(place("conflicts"), rootNames(this.app)); }
   conflictFolders() { const names = rootNames(this.app); return CONFLICT_FOLDERS().map(folder => spellAs(folder, names)); }
   identity() { const api = this.app.plugins?.plugins?.["orbit-identity"]?.api; return api?.version === 1 ? api : null; }
@@ -521,7 +470,6 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     catch (error) { this.lastError = error?.message || String(error); this.render(); return undefined; }
   }
 
-  // Every await is followed by an `active` check: an unload during boot must not leave an engine that nobody stops.
   async boot() {
     if (!this.active) return;
     await this.store.load();
@@ -533,10 +481,9 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const engine = this.engine = this.createEngine(root, binary);
     if (!this.local.enabled || this.local.letObsidianGit) { this.render(); await this.startConfig(); return; }
     let git = null;
-    try { git = await engine.checkGit(); } catch { /* Git missing: the first cycle reports it. */ }
+    try { git = await engine.checkGit(); } catch {}
     if (!this.active) return;
     if (git && !git.supported) {
-      // Too old for merges outside the working tree: Obsidian Git keeps (or gets back) this device.
       engine.set({ state: "unsupported", message: "Update Git to 2.38 or newer to use Orbit Sync", detail: `git ${git.version}` });
       await this.releaseObsidianGit();
       await this.startConfig(); return;
@@ -548,17 +495,15 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   async startConfig() {
     if (!this.configSync || this.configStarted) return;
     this.configStarted = true;
-    try { this.layoutSync?.start(); } catch { /* The layout stays as it is. */ }
+    try { this.layoutSync?.start(); } catch {}
     try { await this.configSync.start(); } catch (error) { this.lastError = error?.message || String(error); this.render(); }
   }
-  // Stops the timers and waits for a cycle in progress, so a new engine never starts beside a running one.
   async stopEngine() {
     const engine = this.engine;
     if (!engine) return;
     engine.stop(); this.markActive();
-    try { await engine.running; } catch { /* The cycle reported its own error. */ }
+    try { await engine.running; } catch {}
   }
-  // Git from the setting (only if trusted by policy), then the system path, then the usual install places.
   async findGit(root) {
     const { execFile } = require("node:child_process");
     const customGit = trustedGit(this.local.gitBinary, this.app) ? this.local.gitBinary : "";
@@ -571,13 +516,11 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   }
   createEngine(root, binary) {
     const { execFile } = require("node:child_process"), fs = require("node:fs").promises;
-    // Every Git process is counted for the diagnostics summary (git processes per minute).
     let engine = null;
     const counted = (...args) => { engine?.countGit(); return execFile(...args); };
     const git = createGit({ execFile: counted, cwd: root, binary, env: process.env });
     engine = new SyncEngine({ git, fs, root, settings: { fetchMs: Math.max(5, Number(this.local.fetchSeconds) || 10) * 1000, conflictFolder: () => place("conflicts"), branch: this.local.branch || "", upstream: this.local.upstream || "", log: this.log },
       hooks: {
-        // Focused, visible and used in the last two minutes: the normal fetch interval; otherwise the idle one.
         active: () => document.visibilityState === "visible" && document.hasFocus() && Date.now() - (this.lastInput || 0) < ACTIVE_MS,
         protection: () => this.configSync?.protection?.() || null,
         onProtected: report => this.onProtected(report),
@@ -588,14 +531,10 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         saveEditors: () => this.saveEditors(),
         editors: list => this.editorSession(list),
         onDeletionsHeld: report => { new Notice(t("{count} files were deleted on this device at once. They are not deleted for the team until you confirm in the sync status.", { count: report.count }), 15000); },
-        // The edit rules (Tools/obsidian/access.json) for this device's commit, and on a maintainer's device for the list
-        // of pulled commits that crossed them (engine-access.js); config-sync.js reads the maintainers' version only.
         access: () => this.configSync?.access?.() || null,
-        // The rules this device read last, without Git, for the error path of the commit step.
         accessFallback: () => this.configSync?.accessFallback?.() || null,
         accessAudit: () => this.configSync?.accessAudit?.() || null,
         onAccessHeld: report => this.onAccessHeld(report),
-        // What the exemptions need from the team: the member root, the roster, the journal's decisions, review requests.
         accessContext: () => this.accessContext(),
         verifyObsidian: input => this.configSync?.verifyPulledObsidian?.(input.changed, input.before),
         afterIntegrate: input => this.afterIntegrate(input),
@@ -604,8 +543,6 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         afterRevert: paths => this.configSync?.afterRevert?.(paths),
         keepsLocal: path => this.configSync?.keepsLocal?.(path) || false,
         members: () => this.identity()?.getMembers?.() || [],
-        // This device's IDs, for the files that one device writes (whiteboard positions under Identity's ID, Orbit Split
-        // View's history under its own): a merge keeps this device's version of its own file and the other side's of others'.
         devices: () => [this.identity()?.deviceId?.(), this.app.plugins?.plugins?.["orbit-split-explorer"]?.deviceId].filter(id => typeof id === "string" && id),
         onConflicts: () => this.queueConflicts(0),
         commitTrailer: staged => trailerBlock(this.tracker.sessionsFor(staged, Date.now())),
@@ -614,25 +551,19 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       } });
     return engine;
   }
-  // The files open in any tab, background tabs included (a deferred leaf has no file on its view, only in its view
-  // state): the private sort leaves them where they are until a later run.
   openPaths() {
     const paths = new Set();
     const add = path => { if (typeof path === "string" && path) paths.add(path); };
     try {
       this.app.workspace.iterateAllLeaves(leaf => {
         add(leaf?.view?.file?.path);
-        try { add(leaf?.getViewState?.()?.state?.file); } catch { /* A leaf without a view state. */ }
+        try { add(leaf?.getViewState?.()?.state?.file); } catch {}
       });
-    } catch { /* No workspace yet. */ }
+    } catch {}
     const active = this.app.workspace.getActiveFile?.()?.path;
     if (active) paths.add(active);
     return [...paths];
   }
-  // What the edit rules' exemptions need to know about the team (engine-access.js accessContext): the member root as the
-  // maintainers committed it, Identity's roster, each decision of its journal ({ exists, deleted, owner, deletedBy }, or
-  // null while Identity cannot tell: not ready, or the record still packed) and who asked for a page's review
-  // (review-state.js reviewRequester). `key` changes whenever an answer can.
   async accessContext() {
     const api = this.identity();
     let memberRoot = "", members = [], revision = "";
@@ -659,7 +590,6 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     };
     return { memberRoot, members, decisionOf, requesterOf, key: `${memberRoot}\0${revision}\0${members.map(member => `${member.id}:${member.label}`).join(",")}` };
   }
-  // A change the edit rules hold: one notice per batch, at most one a minute; the status bar and the panel keep the list.
   onAccessHeld(report) {
     const now = Date.now();
     if (now - (this.accessNoticeAt || 0) >= 60000) {
@@ -668,8 +598,6 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     }
     this.render();
   }
-  // Obsidian renamed or moved a file or folder: the engine remembers each file's old and new path, so the link updates
-  // that Obsidian then makes in other notes are recognized as such (engine-access.js). A folder lists its files.
   noteRename(file, old) {
     if (!this.engine || typeof old !== "string" || typeof file?.path !== "string") return;
     const pairs = [];
@@ -677,7 +605,6 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (Array.isArray(file.children)) walk(file); else pairs.push([old, file.path]);
     this.engine.noteRenames(pairs);
   }
-  // One notice per private sort that moved or removed something, and one per session for credentials left in place.
   onPrivateSorted(report) {
     const folder = `${report.folder}/`;
     if (report.moved) new Notice(t("Moved {count} files that Git ignores into {folder}; they keep their paths there.", { count: report.moved, folder }), 12000);
@@ -687,7 +614,6 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       new Notice(t("{count} credential files (.env, keys) that Git ignores stay where they are; move them out of the vault.", { count: report.secrets }), 15000);
     }
   }
-  // One notice per refusal batch (and per new top-level entry); the status bar and the panel keep the state.
   onProtected(report) {
     const maintainers = this.configSync?.maintainersLabel?.() || t("the maintainers");
     if (report.restored.length || report.moved.length) new Notice(t("These files are managed by the maintainers; your changes were saved to {folder}. To change them, contact {maintainers}.", { folder: `${report.folder}/`, maintainers }), 15000);
@@ -698,38 +624,14 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.render();
   }
 
-  // Editor safety: open editors are saved before the commit, so the cycle carries what was typed. Integration changes files
-  // on disk only through a fast-forward to a finished merge. Obsidian merges such a change into an editor that has unsaved
-  // text and reloads a clean one, but only when its file watcher reports the change; until then the editor's periodic
-  // save can write the old text over the pulled note. editorSession and the engine's settleEditors close that gap.
   markdownViews() { return this.app.workspace.getLeavesOfType("markdown").map(leaf => leaf.view).filter(view => view instanceof MarkdownView && view.file && view.editor); }
-  async saveEditors() { for (const view of this.markdownViews()) { try { await view.save(); } catch { /* A view that cannot save keeps its text; the next cycle retries. */ } } }
-  // The engine's hooks.editors (engine.js openEditors): the open editors of the notes a fast-forward is about to rewrite.
-  // `list()` gives those paths and is asked only when a note is open. From here on every text that Obsidian saves for
-  // these notes is remembered (its own two-second save cannot be cancelled from outside): a save that slips in between
-  // Git's check and Git's write is the only copy of what was typed once the editor reloads Git's version. The editors are
-  // not saved here: text typed since the commit stays in the editor and is merged after the pull, while a save would make
-  // Git refuse the fast-forward for every keystroke and turn steady typing into failed retries. Returns null without such
-  // an editor, else { paths, composing, read, write, close } for the engine's integrate and settleEditors.
-  //
-  // What the merge needs to know about each editor (Obsidian 1.14 and 1.15, TextFileView): a save sets lastSavedData to
-  // the editor's text before it writes; taking in text from outside (loadFileInternal, after the file watcher reports a
-  // write) sets lastSavedData to the disk text it read and then, unless nothing changed, calls setViewData. So the
-  // session notes each save (a modify event after which lastSavedData changed) and, through a wrapper on the view's own
-  // setViewData for the session's length, each time a view took in text from outside, with the disk text it took in. The
-  // editor's text holds every save made before it, unless such a reload came after the save and replaced it.
+  async saveEditors() { for (const view of this.markdownViews()) { try { await view.save(); } catch {} } }
   async editorSession(list) {
     const views = this.markdownViews();
     if (!views.length) return null;
     const changing = new Set(await list()), open = new Map();
     for (const view of views) if (changing.has(view.file.path)) open.set(view.file.path, [...(open.get(view.file.path) || []), view]);
     if (!open.size) return null;
-    // No wait for an input method here: this runs under the vault lock. `composing()` names the notes an input method is
-    // composing in, and the engine then does not pull in this cycle (engine.js composeWait); a write never lands in a
-    // composition either (writeThroughEditor answers "changed", and the merge waits for the next commit step).
-    // saves: per note, the texts Obsidian saved during the pull, in order. state: per view, the disk text it held when
-    // the pull began (`start`), the last lastSavedData this session accounted for (`seen`) and its last reload from
-    // outside (`reload`: how many saves came before it, and the disk text it took in).
     const saves = new Map([...open.keys()].map(path => [path, []])), state = new Map(), wrapped = [];
     for (const [path, items] of open) {
       for (const view of items) {
@@ -739,10 +641,10 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         if (typeof original !== "function") continue;
         const own = Object.prototype.hasOwnProperty.call(view, "setViewData");
         const wrapper = function (...args) {
-          try { const text = typeof view.lastSavedData === "string" ? view.lastSavedData : null; entry.reload = { at: saves.get(path).length, base: text }; entry.seen = text; } catch { /* Noting only. */ }
+          try { const text = typeof view.lastSavedData === "string" ? view.lastSavedData : null; entry.reload = { at: saves.get(path).length, base: text }; entry.seen = text; } catch {}
           return original.apply(this, args);
         };
-        try { view.setViewData = wrapper; wrapped.push({ view, own, original, wrapper }); } catch { /* Without the wrapper, read() falls back below. */ }
+        try { view.setViewData = wrapper; wrapped.push({ view, own, original, wrapper }); } catch {}
       }
     }
     const ref = this.app.vault.on("modify", file => {
@@ -750,7 +652,6 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       if (!texts) return;
       for (const view of open.get(file.path)) {
         const entry = state.get(view), text = typeof view.lastSavedData === "string" ? view.lastSavedData : null;
-        // Unchanged: an outside write (the view takes it in later, if at all). Changed: the view saved this text.
         if (text === null || text === entry.seen) continue;
         entry.seen = text;
         if (texts.at(-1) !== text && texts.length < 20) texts.push(text);
@@ -759,14 +660,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const live = path => (open.get(path) || []).find(view => view.file?.path === path && view.editor && view.containerEl?.isConnected);
     return {
       paths: [...open.keys()],
-      // The notes of this session in an open view of which an input method is composing at this moment.
       composing: () => [...open].filter(([path, items]) => items.some(view => view.file?.path === path && view.containerEl?.isConnected && composingIn(view))).map(([path]) => path),
-      // { text, seen, base }: the editor's text (null for a note closed meanwhile: closing saved it, so every save counts),
-      // the saves a reload from outside may have taken out of the editor (those before its last reload), and the
-      // editor's baseline (the disk text it took in at that reload, else when the pull began): engine-access.js mergeOpen
-      // applies the editor's own changes since that baseline, so an undo or a deletion made after a save stays made. A
-      // reload the wrapper did not see (lastSavedData is none of the texts this session knows) counts as one after the
-      // last save.
       read: async path => {
         const view = live(path), texts = saves.get(path) || [];
         if (!view) return { text: null, seen: [...texts] };
@@ -774,9 +668,6 @@ module.exports = class OrbitSyncPlugin extends Plugin {
         if (saved !== null && saved !== entry.seen && !texts.includes(saved)) return { text: view.getViewData(), seen: [...texts], base: saved };
         return { text: view.getViewData(), seen: entry.reload ? texts.slice(0, entry.reload.at) : [], base: entry.reload ? entry.reload.base : entry.start };
       },
-      // write(path, text, from): `from` is the editor's text the merge was computed from (null for a closed note). The
-      // answer is true (written), false (could not write) or "changed" (an open view of the note holds other text now, or
-      // an input method is composing: nothing was written, and the engine merges again from the current text).
       write: async (path, text, from = null) => {
         const views = (open.get(path) || []).filter(view => view.file?.path === path && view.editor && view.containerEl?.isConnected);
         if (views.length) return this.writeThroughEditor(views[0], text, from, views);
@@ -804,28 +695,13 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       close: () => {
         this.app.vault.offref(ref);
         for (const item of wrapped) {
-          try { if (item.view.setViewData === item.wrapper) { if (item.own) item.view.setViewData = item.original; else delete item.view.setViewData; } } catch { /* The view is gone. */ }
+          try { if (item.view.setViewData === item.wrapper) { if (item.own) item.view.setViewData = item.original; else delete item.view.setViewData; } } catch {}
         }
       },
     };
   }
-  // Puts merged text into an open note (`views`: every open view of it, `view` the one written to). `from` is the text
-  // the merge was computed from: the check and the change happen in one synchronous step, so text typed after the merge
-  // read the editor is never replaced. When an input method is composing in a view of the note, or any view holds other
-  // text than `from` (typing since the read; another pane's typing that Obsidian has not copied over yet), nothing is
-  // written and the answer is "changed": the engine merges again from the current text. Otherwise the change is the
-  // smallest one, one range from the first to the last differing character (never the whole document, never splitting a
-  // surrogate pair), dispatched to the editor's CodeMirror view without scrolling: Obsidian's Editor.replaceRange scrolls
-  // the cursor into view, while a plain dispatch maps the cursor and the selection through the change and leaves the
-  // scroll where it is, as Obsidian's own reload does (its editor `set` dispatches a minimal range with userEvent "set"),
-  // and as that reload, a composition elsewhere is not touched. Obsidian copies the change to other panes of the note
-  // itself. A note in reading view has no cursor to keep and takes the text through setViewData, as before. Then the view
-  // saves. Returns true, or "changed". It never waits for an input method (it runs under the vault lock): a composition
-  // gives up this try at once.
   async writeThroughEditor(view, text, from = null, views = [view]) {
-    // Compared as the engine reads the editor (engine-access.js lf): LF line breaks, no byte-order mark.
     const lf = value => String(value).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
-    // From here to the change nothing awaits: no keystroke can come in between.
     if (views.some(composingIn)) return "changed";
     const editing = typeof view.getMode !== "function" || view.getMode() === "source", editor = view.editor;
     const current = editing ? editor.getValue() : view.getViewData();
@@ -851,25 +727,19 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       return true;
     }
     await view.save();
-    // The view saves nothing when it believes the file already holds its text (its lastSavedData), and the file must hold
-    // what the editor holds either way. Then the view is told what the file really holds and saves itself: its own save
-    // writes the editor's text as it is at that moment, so nothing typed meanwhile is replaced from outside.
     try {
       const disk = lf(await this.app.vault.adapter.read(view.file.path)), now = view.getViewData();
       if (disk !== lf(now) && view.lastSavedData === now) { view.lastSavedData = disk; await view.save(); }
-    } catch { /* The next cycle sees the difference and merges again. */ }
+    } catch {}
     return true;
   }
-  // Presence is read inside the cycle (one `git log`); the team settings apply on their own queue after it, so a slow
-  // apply (a plugin build reloading) no longer holds the vault lock or delays the push.
   async afterIntegrate({ changed, before, git }) {
-    try { await this.readPresence(git, before); } catch { /* Presence is a hint; a failed read changes nothing. */ }
+    try { await this.readPresence(git, before); } catch {}
     try { await this.configSync?.afterIntegrate?.(changed, before); } catch (error) { this.lastError = error?.message || String(error); this.render(); }
     if (changed?.length) {
-      try { this.app.workspace.trigger("orbit-sync:pulled", { changed: [...changed], before: before || "", at: Date.now() }); } catch { /* UI listeners only. */ }
+      try { this.app.workspace.trigger("orbit-sync:pulled", { changed: [...changed], before: before || "", at: Date.now() }); } catch {}
     }
   }
-  // The commits a cycle brought in: who is editing which note (session trailers), and which notes others changed.
   async readPresence(git, before) {
     if (!git || !before) return;
     const text = await git.text([...LOG_ARGS, `${before}..HEAD`], { ok: [0, 128] });
@@ -877,11 +747,6 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (this.presence.ingest(parseLog(text), { login: commit => loginOf(commit.email, commit.name, members), self, now: Date.now(), own: this.tracker.ownSessions() })) this.renderPresence();
   }
 
-  // ---- Editing sessions (sender) and presence (receiver) ----
-
-  // The heading the cursor is under ("" above the first heading and inside the front matter). With an editor it reads
-  // the editor's own text: the metadata cache lags behind edits that shift lines (a property write such as Identity's
-  // contributor update, or a merge above the cursor), and a stale heading position would end the session.
   sectionAt(file, line, editor = null) {
     let section = "";
     if (typeof editor?.getLine === "function" && typeof editor.lineCount === "function") {
@@ -903,40 +768,33 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     return section;
   }
   registerEditing() {
-    // editor-change also fires when a pulled or merged file reaches an open editor; only a change right after the
-    // person's own input (typing, IME, paste, cut, drop, undo keys) counts as editing.
     this.lastTyping = 0;
     for (const name of ["beforeinput", "keydown", "paste", "cut", "drop", "compositionend"]) this.registerDomEvent(document, name, () => { this.lastTyping = Date.now(); }, { capture: true });
     this.registerEvent(this.app.workspace.on("editor-change", (editor, info) => {
       const file = info?.file;
       if (!file?.path || typeof editor?.getCursor !== "function" || Date.now() - this.lastTyping > 1500) return;
       try {
-        // The heading above the cursor is read from the top of the note: at most every SECTION_MS per note while typing.
         const now = Date.now(), last = this.sectionSeen;
         const section = last && last.path === file.path && now - last.at < SECTION_MS ? last.section : this.sectionAt(file, editor.getCursor().line, editor);
         if (!last || last.path !== file.path || now - last.at >= SECTION_MS) this.sectionSeen = { path: file.path, at: now, section };
         this.tracker.edit(file.path, section, now);
         this.watchSessions();
-      } catch { /* Tracking is best effort. */ }
+      } catch {}
     }));
     this.registerEvent(this.app.workspace.on("layout-change", () => { this.tracker.keepOpen(new Set(this.markdownViews().map(view => view.file.path)), Date.now()); this.renderPresence(); }));
     this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.renderPresence()));
     this.registerEvent(this.app.vault.on("rename", (file, old) => { this.tracker.rename(old, file.path); this.presence.rename(old, file.path); this.noteRename(file, old); }));
-    // Presence pills age out; refreshed only while the window shows and someone is (or was just) editing.
     this.registerInterval(window.setInterval(() => { if (document.visibilityState === "visible" && (this.presence.size?.() !== 0 || this.pillsShown)) this.renderPresence(); }, 20000));
   }
-  // Leaving the section, closing the note and pausing end a session; the next edit there starts a new one. The check runs
-  // every 1.5 s only while a session is live or an ended one waits for its commit, and stops with the last of them.
   watchSessions() {
     if (this.sessionTimer || !this.active) return;
     this.sessionTimer = window.setInterval(() => {
       const now = Date.now(), view = this.app.workspace.getActiveViewOfType?.(MarkdownView);
-      try { if (view?.file && view.editor && this.tracker.live.has(view.file.path)) this.tracker.cursor(view.file.path, this.sectionAt(view.file, view.editor.getCursor().line, view.editor), now); } catch { /* Next tick. */ }
+      try { if (view?.file && view.editor && this.tracker.live.has(view.file.path)) this.tracker.cursor(view.file.path, this.sectionAt(view.file, view.editor.getCursor().line, view.editor), now); } catch {}
       this.tracker.expire(now);
       if (!this.tracker.live.size && !this.tracker.ended.length) { window.clearInterval(this.sessionTimer); this.sessionTimer = null; }
     }, 1500);
   }
-  // A member's alias from Identity's roster (as every other Orbit person chip shows it), else the login.
   presenceName(login) { return this.identity()?.getMembers?.()?.find?.(member => member.id === login)?.label || login; }
   presenceText(list) {
     if (!list.length) return "";
@@ -945,13 +803,11 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (item.self) return item.section ? t("You are editing “{section}” on another device", { section: item.section }) : t("You are editing this note on another device");
     return item.section ? t("@{name} is editing “{section}”", { name, section: item.section }) : t("@{name} is editing this note", { name });
   }
-  // The status bar names who edits the note in front; every open note that someone edits shows a pill in its header.
   renderPresence() {
     if (!this.presenceEl) return;
     const now = Date.now(), active = this.app.workspace.getActiveFile?.()?.path || "";
     const text = this.presenceText(this.presence.list(active, now));
     this.presenceEl.hidden = !text; this.presenceEl.textContent = text;
-    // No one edits anything and no pill is shown: nothing to walk.
     if (this.presence.size?.() === 0 && !this.pillsShown) return;
     let shown = false;
     for (const view of this.markdownViews()) {
@@ -968,14 +824,12 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       pill.replaceChildren();
       node(pill, "span", undefined, "orbit-sync-presence-dot");
       node(pill, "span", list.length > 1 ? t("{count} people are editing", { count: list.length }) : list[0].self ? t("Editing on your other device") : t("@{name} is editing", { name: this.presenceName(list[0].login) }), "orbit-sync-presence-text");
-      // The tooltip adds the login wherever the alias differs from it.
       pill.setAttribute("aria-label", list.map(item => { const text = this.presenceText([item]); return !item.self && this.presenceName(item.login) !== item.login ? `${text} (@${item.login})` : text; }).join("\n"));
       pill.setAttribute("data-tooltip-position", "bottom");
     }
     this.pillsShown = shown;
   }
 
-  // The shared conflict card wired to this plugin (resolve, open the note, open large copies, the viewer's login).
   renderConflictInto(container, record, { compact = false, onDone, onOpen, onOpenCopy } = {}) {
     return renderConflictCard(container, record, { compact, viewer: this.identity()?.getActor?.() || this.configSync?.login || "",
       onResolve: choice => this.resolveConflict(record.id, choice), onDone,
@@ -983,19 +837,14 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       onOpen: onOpen || (opts => this.revealConflict(record, opts)) });
   }
 
-  // Obsidian Git takeover (takeover.js), with device.json as loaded by this instance.
   localStore() { return { read: async () => this.local, write: async local => { this.local = local; await this.writeLocal(); } }; }
   async takeOverObsidianGit() { await takeOver(this.app, this.localStore()); }
-  // Obsidian Git stops its own timers once this engine has proven that it can reach the repository: on the first cycle
-  // that ends synced (or offline: the repository and upstream are fine), at boot or any time later in the session. The
-  // branch synced then becomes this device's branch.
   claim(status) {
     if (this.claimed || this.claiming || !this.active || !["synced", "offline"].includes(status?.state)) return;
     if (!this.local.enabled || this.local.letObsidianGit) return;
     this.claiming = true;
     this.claimDone = (async () => {
       try {
-        // The branch and its upstream as synced now are this device's from here on (preflight stops on any other).
         if ((!this.local.branch && status.branch) || (!this.local.upstream && status.upstream)) {
           this.local.branch ||= status.branch; this.local.upstream ||= status.upstream;
           await this.writeLocal();
@@ -1007,21 +856,12 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       finally { this.claiming = false; }
     })();
   }
-  // Obsidian Git takes this device back: it would commit a member's own appearance as the team's, so the team's file
-  // returns first (the overrides stay stored for when Orbit Sync syncs again).
-  async releaseObsidianGit() { try { await this.configSync?.suspendAppearance?.(); } catch { /* The file stays as it is. */ } try { await this.configSync?.removeHook?.(); } catch { /* Best effort. */ } this.claimed = false; this.markActive(); await restoreObsidianGit(this.app, this.localStore()); }
-  // Whether Orbit Sync has Obsidian Git's role on this device: its engine runs and the takeover holds (claimed in this
-  // session, or Obsidian Git's earlier timers are kept in device.json).
+  async releaseObsidianGit() { try { await this.configSync?.suspendAppearance?.(); } catch {} try { await this.configSync?.removeHook?.(); } catch {} this.claimed = false; this.markActive(); await restoreObsidianGit(this.app, this.localStore()); }
   syncsDevice() {
     const engine = this.engine;
     return Boolean(this.active && engine && !engine.stopped && this.local.enabled && !this.local.letObsidianGit
       && engine.state?.state !== "unsupported" && (this.claimed || this.local.obsidianGit));
   }
-  // The settings sync is about to give Obsidian Git timers of its own (sync.json defaults on a device whose data.json had
-  // none) while Orbit Sync syncs this device: the values are remembered as Obsidian Git's own, for the day the device is
-  // handed back, and the settings sync writes the takeover values instead (config-sync.js guardObsidianGit).
-  // Obsidian Git got settings from the settings sync, or was loaded or reloaded by it: its timers go off again while Orbit
-  // Sync syncs this device (after a takeover that is still in flight has finished).
   async retakeObsidianGit() {
     if (this.claiming) await this.claimDone;
     if (this.syncsDevice()) { await this.takeOverObsidianGit(); this.markActive(); }
@@ -1031,20 +871,16 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.local.obsidianGit = { ...values };
     await this.writeLocal();
   }
-  // body.orbit-sync-active hides Obsidian Git's status bar items (styles.css), which would repeat this item's state.
   markActive() { globalThis.document?.body?.classList?.toggle?.("orbit-sync-active", this.syncsDevice()); }
 
-  // Status for the bar, the panel, Notify and agents.
   statusInfo() {
     const engine = this.engine?.status() || { state: "off", message: "", detail: "", at: 0, ahead: 0, behind: 0, skipped: [], heldDeletes: null, heldAccess: [], heldTotal: 0, accessNotes: [], accessError: null, waitingMerge: [], crossed: [], paused: null, branch: "", upstream: "" };
     const state = (!this.local.enabled || this.local.letObsidianGit) && engine.state !== "unsupported" ? (engine.paused ? "paused" : "off") : engine.state;
     let config = null, access = { enforce: false, problem: "" };
     try { config = this.configSync?.status?.() || null; } catch { config = null; }
-    try { access = this.configSync?.accessStatus?.() || access; } catch { /* No rules known. */ }
+    try { access = this.configSync?.accessStatus?.() || access; } catch {}
     return { ...engine, state, unpushed: engine.ahead || 0, conflicts: this.store?.list().length || 0, config, detail: engine.detail || this.lastError || "",
-      // A pulled tools/obsidian/layout.json waits for the next start or "Apply now".
       teamLayoutPending: Boolean(this.layoutSync?.pendingTeam), teamLayoutBlocked: this.layoutSync?.blocked || "",
-      // The edit rules as this device believes them: whether the team enforces them, and why not when the file is unusable.
       access };
   }
   statusText(info) {
@@ -1052,22 +888,17 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     let text = t(label, { time: info.at ? clock(info.at) : "" });
     if (info.state === "offline" && info.unpushed) text = t("Offline · {count} unpushed", { count: info.unpushed });
     if (["blocked", "unsupported", "error", "auth"].includes(info.state) && info.message && info.message !== "Sync failed") text = t(info.message);
-    // A pull that waits for a pause in typing says so (engine-access.js settleDeferredForPull).
     if (info.state === "waiting" && info.message && info.message !== "Waiting for another Git process") text = t(info.message);
     if (info.heldDeletes?.count) text += ` · ${t("{count} deletions waiting", { count: info.heldDeletes.count })}`;
-    // Changes the edit rules hold on this device (never hidden: they show here until they sync or are discarded).
     const held = info.heldAccess || [], total = info.heldTotal || held.length;
     if (held.length) text += ` · ${held.every(item => item.reason === "account") ? t("{count} changes wait for this device's account", { count: total }) : t("{count} changes not synced: no permission", { count: total })}`;
     if (info.waitingMerge?.length) text += ` · ${t("{count} notes wait to merge the team's change: pause typing for a moment", { count: info.waitingMerge.length })}`;
     if (info.crossed?.length) text += ` · ${t("{count} commits crossed the edit rules", { count: info.crossed.length })}`;
     if (info.skipped?.length) text += ` · ${t("{count} files not synced", { count: info.skipped.length })}`;
     if (info.conflicts) text += ` · ${t("{count} conflicts kept", { count: info.conflicts })}`;
-    // Changes to maintainer-managed files kept aside in the last hour.
     if (info.kept?.count && Date.now() - (info.kept.at || 0) < HOUR) text += ` · ${t("{count} changes kept aside", { count: info.kept.count })}`;
     return text;
   }
-  // The status bar and `orbit-sync:changed` (which Notify and others re-render on) follow only changes that show: the
-  // engine reports its timer and step changes several times per cycle.
   render() {
     if (!this.statusEl) return;
     const info = this.statusInfo(), [icon] = STATE[info.state] || STATE.idle;
@@ -1079,7 +910,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     if (digest === this.renderDigest) return;
     this.renderDigest = digest;
     this.statusIcon.replaceChildren();
-    try { setIcon(this.statusIcon, info.conflicts ? "git-merge" : icon); } catch { /* Icons are decoration. */ }
+    try { setIcon(this.statusIcon, info.conflicts ? "git-merge" : icon); } catch {}
     this.statusEl.classList.toggle("is-syncing", info.state === "syncing");
     this.statusEl.classList.toggle("mod-warning", ["auth", "unavailable", "blocked", "error", "unsupported"].includes(info.state) || Boolean(info.conflicts) || Boolean(info.heldDeletes?.count) || Boolean(info.heldAccess?.length) || Boolean(info.waitingMerge?.length));
     const full = this.statusText(info);
@@ -1103,12 +934,10 @@ module.exports = class OrbitSyncPlugin extends Plugin {
   }
   async pause(ms = 0) {
     if (!this.engine) throw new Error(t("Git sync needs Obsidian on a desktop computer."));
-    // A pause file means nothing to Obsidian Git: while it syncs this device, saying "paused" would be wrong.
     if (!this.local.enabled || this.local.letObsidianGit || this.engine.state.state === "unsupported") throw new Error(t("Orbit Sync is not syncing this device; Obsidian Git is. Pause Obsidian Git instead."));
     await this.engine.pause(Math.max(0, Number(ms) || 0), this.identity()?.getActor?.() || "");
     return this.statusInfo();
   }
-  // Removes the pause; a cycle runs only while Orbit Sync syncs this device (never beside Obsidian Git).
   async resume() {
     if (!this.engine) throw new Error(t("Git sync needs Obsidian on a desktop computer."));
     const on = this.local.enabled && !this.local.letObsidianGit && this.engine.state.state !== "unsupported";
@@ -1116,7 +945,6 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     await this.engine.resume({ sync: on });
     return this.statusInfo();
   }
-  // Mass deletions that wait (engine.js holdDeletions): "confirm" commits them, "restore" brings the files back from HEAD.
   async deletions(action) {
     if (!this.engine) throw new Error(t("Git sync needs Obsidian on a desktop computer."));
     if (action === "confirm") await this.engine.confirmDeletions();
@@ -1124,28 +952,19 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     else throw new Error("action must be confirm or restore.");
     return this.statusInfo();
   }
-  // The rules as this device believes them, read before a request answers: the commit step reads them only when there
-  // is something to commit, so without this `access.enforce` could still show the state before a pull. Parsed once per
-  // change of the file (config-sync.js accessFile), so this costs nothing in between.
-  async readAccess() { try { await this.configSync?.accessFile?.(); } catch { /* The status keeps the last state read. */ } }
-  // 放弃我的修改 / 恢复文件 for one change the edit rules hold, or several (an array of paths; engine-access.js
-  // discardHeld): the member's version goes to .git/orbit-sync/kept/<time>/ first, then the team's version comes back.
-  // The panel asks for a confirmation first.
+  async readAccess() { try { await this.configSync?.accessFile?.(); } catch {} }
   async discardHeld(path) {
     if (!this.engine) throw new Error(t("Git sync needs Obsidian on a desktop computer."));
     const result = await this.engine.discardHeld(path);
     this.render();
     return result;
   }
-  // 立即合并 for a note whose merge waits for a pause in typing (engine-access.js mergeDeferred).
   async mergeDeferred(path) {
     if (!this.engine) throw new Error(t("Git sync needs Obsidian on a desktop computer."));
     const result = await this.engine.mergeDeferred(path);
     this.render();
     return result;
   }
-  // 申请编辑 from the sync status: Orbit Identity's request to the first owner (a Board task that links the note), the
-  // same one the bar above a note the member may not edit sends.
   async askToEdit(path) {
     const entry = this.engine?.heldEntry?.(path);
     if (!entry) throw new Error(t("This change is no longer held."));
@@ -1155,11 +974,6 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     await host.askToEdit(entry.ruled || entry.path, owner);
     return { path: entry.ruled || entry.path, owner };
   }
-  // sync.access: the held changes (the first 200, `total` all of them), what their handling did by itself (`notes`) and,
-  // on a maintainer's device, the commits that crossed the rules (`list`, the default); `discard`, `restore` (a held
-  // deletion), `keep` (leave it held: it goes out by itself once the rules allow it) and `ask` (申请编辑) act on one held
-  // change by `path` (`discard` also on several: `paths`); `dismiss` empties the notes; `clear` empties the maintainers'
-  // list.
   async accessRequest({ action = "list", path, paths } = {}) {
     if (!this.engine) throw new Error(t("Git sync needs Obsidian on a desktop computer."));
     await this.readAccess();
@@ -1194,12 +1008,10 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const result = await this.discardHeld(path);
     return { ...list(), result };
   }
-  // What Orbit Sync left on this device and no longer needs (engine-local.js cleanupLocal for the Git folder, config-sync.js
-  // cleanup for the configuration folder): { dryRun, count, bytes, items: [{ kind, path, bytes }] }. A dry run only lists.
   async cleanup({ dryRun = true } = {}) {
     if (!this.engine) throw new Error(t("Git sync needs Obsidian on a desktop computer."));
     const items = [...await this.engine.cleanupLocal({ dryRun }), ...((await this.configSync?.cleanup?.({ dryRun })) || [])];
-    try { if (!dryRun) this.log?.info?.("sync.cleanup", { count: items.length, bytes: items.reduce((sum, item) => sum + (item.bytes || 0), 0), kinds: [...new Set(items.map(item => item.kind))] }, { keep: true }); } catch { /* Diagnostics only. */ }
+    try { if (!dryRun) this.log?.info?.("sync.cleanup", { count: items.length, bytes: items.reduce((sum, item) => sum + (item.bytes || 0), 0), kinds: [...new Set(items.map(item => item.kind))] }, { keep: true }); } catch {}
     return { dryRun: Boolean(dryRun), count: items.length, bytes: items.reduce((sum, item) => sum + (item.bytes || 0), 0), items };
   }
   async revealConflict(record, { copy = false } = {}) {
@@ -1215,12 +1027,11 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     const { revealInNote } = require("../../orbit-collab-core/reveal");
     return revealInNote(this.app, { path: record.path, line: record.line, from: record.from, to: record.to, quote: record.quote });
   }
-  // Notify's navigation: open the note at the conflict, flash it, then the resolver.
   async openConflict(id) {
     if (!this.store.get(id)) await this.store.load();
     const record = this.store.get(id);
     if (!record) throw new Error(t("This conflict was already resolved."));
-    try { await this.revealConflict(record); } catch { /* The resolver still opens; it can open the note itself. */ }
+    try { await this.revealConflict(record); } catch {}
     new ConflictModal(this, record).open();
     return { ok: true };
   }
@@ -1229,7 +1040,6 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     this.render(); this.engine?.touch();
     return { ok: true };
   }
-  // JSON requests from agent sessions, routed here by agent.mjs for every sync.* operation.
   async request(input) {
     if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.operation !== "string") throw new Error("Provide a JSON request object with an operation.");
     const strip = ({ config, ...info }) => ({ ...info, config: config ? { state: config.state, message: config.message } : null });
@@ -1242,7 +1052,6 @@ module.exports = class OrbitSyncPlugin extends Plugin {
       }
       case "sync.resume": return strip(await this.resume());
       case "sync.now": await this.syncNow(); return strip(this.statusInfo());
-      // dryRun is true unless the request says false: a cleanup never removes anything by accident.
       case "sync.cleanup": return this.cleanup({ dryRun: input.dryRun !== false });
       case "sync.deletions": return strip(await this.deletions(input.action));
       case "sync.access": return this.accessRequest({ action: input.action === undefined ? "list" : input.action, path: input.path, paths: input.paths });

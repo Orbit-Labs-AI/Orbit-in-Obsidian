@@ -163,7 +163,6 @@ test("V3-01: trust authorship follows merge commits across >20 commits and verif
     const goodHash = trust.sha256(goodMain);
     manifestPayload.plugins["demo-plugin"].assets["main.js"] = goodHash;
 
-    // 1) Auto-merge by maintainer inheriting an unreviewed member file without modification stays UNTRUSTED.
     s.git(s.maint, "checkout", "-q", "-b", "feat/unreviewed");
     s.write(s.maint, ".obsidian/plugins/unreviewed/main.js", "console.log('member only');\n");
     s.git(s.maint, "add", "-A");
@@ -171,7 +170,6 @@ test("V3-01: trust authorship follows merge commits across >20 commits and verif
     s.git(s.maint, "checkout", "-q", "collab");
     s.git(s.maint, "merge", "-q", "--no-ff", "feat/unreviewed", "-m", "blind auto-merge");
 
-    // 2) Reviewed merge where maintainer writes the merged artifact + manifest differs from parents -> TRUSTED across >20 commits.
     s.git(s.maint, "checkout", "-q", "-b", "feat/plugin");
     s.write(s.maint, "Tools/obsidian/team-plugins.json", JSON.stringify({ schema: 1, plugins: { "demo-plugin": { version: "0.9.0", assets: { "main.js": "0".repeat(64) } } } }));
     s.write(s.maint, ".obsidian/plugins/demo-plugin/main.js", "console.log('draft plugin');\n");
@@ -204,13 +202,11 @@ test("V3-01: trust authorship follows merge commits across >20 commits and verif
     const verified = await trust.verifyObsidianArtifact(git, ".obsidian/plugins/demo-plugin/main.js", ["maint"], [], opts);
     assert.equal(verified.trusted, true, "HEAD and working tree match maintainer manifest SHA-256");
 
-    // Tamper only working tree on disk without committing.
     s.write(s.bob, ".obsidian/plugins/demo-plugin/main.js", "console.log('tampered disk');\n");
     const diskTamper = await trust.verifyObsidianArtifact(git, ".obsidian/plugins/demo-plugin/main.js", ["maint"], [], opts);
     assert.equal(diskTamper.trusted, false);
     assert.equal(diskTamper.reason, "manifest-mismatch", "working tree tamper against manifest-tracked plugin fails manifest SHA-256 check");
 
-    // Non-manifest tracked file tampered on disk -> worktree-mismatch.
     s.write(s.maint, ".obsidian/app.json", "{}\n");
     s.git(s.maint, "add", ".obsidian/app.json");
     s.git(s.maint, "commit", "-q", "-m", "maint app.json");
@@ -221,7 +217,6 @@ test("V3-01: trust authorship follows merge commits across >20 commits and verif
     assert.equal(appTamper.trusted, false);
     assert.equal(appTamper.reason, "worktree-mismatch");
 
-    // Restore disk and test maintainer-authored commit that disagrees with manifest SHA-256 -> manifest-mismatch!
     s.git(s.bob, "checkout", "--", ".obsidian/plugins/demo-plugin/main.js");
     s.write(s.maint, ".obsidian/plugins/demo-plugin/main.js", "console.log('maintainer forgot to update manifest');\n");
     s.git(s.maint, "add", ".obsidian/plugins/demo-plugin/main.js");
@@ -232,7 +227,6 @@ test("V3-01: trust authorship follows merge commits across >20 commits and verif
     assert.equal(mismatchRes.trusted, false);
     assert.equal(mismatchRes.reason, "manifest-mismatch", "HEAD + worktree mismatch against manifest assets SHA-256 rejected");
 
-    // Direct unmerged member commit tampering HEAD hash against manifest -> rejected.
     s.write(s.bob, ".obsidian/plugins/demo-plugin/main.js", "console.log('member head tamper');\n");
     s.git(s.bob, "add", ".obsidian/plugins/demo-plugin/main.js");
     s.git(s.bob, "commit", "-q", "-m", "bob tampers plugin");
@@ -251,7 +245,6 @@ test("V3-01: allowed_signers enforces SSH commit signatures when non-empty and a
     const pub = fs.readFileSync(`${keyPath}.pub`, "utf8").trim();
     const allowedSigners = `maint@users.noreply.github.com namespaces="git" ${pub}\n`;
 
-    // Unsigned commit while allowed_signers is absent -> trusted.
     s.write(s.maint, "Tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: ["maint"], plugins: {} }));
     s.git(s.maint, "add", "-A");
     s.git(s.maint, "commit", "-q", "-m", "unsigned before signers");
@@ -259,7 +252,6 @@ test("V3-01: allowed_signers enforces SSH commit signatures when non-empty and a
     const opts = { signersPaths: ["Tools/obsidian/allowed_signers"], manifestPaths: [] };
     assert.equal((await trust.authorship(git, "Tools/obsidian/sync.json", ["maint"], [], null, opts)).trusted, true);
 
-    // Add non-empty allowed_signers signed by maint; unsigned commit afterward must fail!
     s.write(s.maint, "Tools/obsidian/allowed_signers", allowedSigners);
     s.git(s.maint, "add", "Tools/obsidian/allowed_signers");
     s.git(s.maint, "-c", "gpg.format=ssh", "-c", `user.signingkey=${keyPath}`, "commit", "-q", "-S", "-m", "signed signers");
@@ -270,7 +262,6 @@ test("V3-01: allowed_signers enforces SSH commit signatures when non-empty and a
     const unsignedRes = await trust.authorship(git, "Tools/obsidian/sync.json", ["maint"], [], null, opts);
     assert.equal(unsignedRes.trusted, false, "unsigned commit fails when allowed_signers is active");
 
-    // Now sign legitimately with maint's SSH key -> passes!
     s.write(s.maint, "Tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: ["maint"], plugins: { a: {}, b: {} } }));
     s.git(s.maint, "add", "Tools/obsidian/sync.json");
     s.git(s.maint, "-c", "gpg.format=ssh", "-c", `user.signingkey=${keyPath}`, "commit", "-q", "-S", "-m", "legit signed");
@@ -314,7 +305,6 @@ test("V3-02: SyncEngine.integrate() verifies .obsidian/ BEFORE activation and ro
     s.git(s.maint, "push", "-q", "origin", "collab");
     s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
 
-    // Unauthorized attacker modifies .obsidian/plugins/evil/main.js and pushes to origin before bob integrates.
     const attacker = path.join(s.root, "attacker");
     s.git(s.root, "clone", "-q", s.remote, attacker);
     s.git(attacker, "config", "user.name", "attacker");
@@ -371,7 +361,6 @@ test("V3-02: untracked .obsidian/ files, local personal plugins, and orbit-ident
     s.git(s.maint, "push", "-q", "origin", "collab");
     s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
 
-    // Local personal untracked config + untracked local-only personal plugin on bob's machine.
     s.write(s.bob, ".obsidian/app.json", JSON.stringify({ vimMode: true }));
     s.write(s.bob, ".obsidian/plugins/local-only/main.js", "console.log('personal');\n");
     s.write(s.bob, ".obsidian/plugins/local-only/manifest.json", JSON.stringify({ id: "local-only", version: "1.0.0" }));
@@ -500,7 +489,6 @@ test("V3-04: access-guard rejects foreign decisions, @all mentions, unauthorized
 test("V3-09 & @w2-explorer: settleEditors preserves unsaved editor text on remote rename and remote delete, and fires orbit-sync:pulled", async () => {
   const s = makeScratch();
   try {
-    // 1) Remote rename while bob has unsaved editor buffer on old path.
     const oldBase = "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\n";
     s.write(s.maint, "notes/old.md", oldBase);
     s.write(s.maint, "notes/keep.md", "original\n");
@@ -509,7 +497,6 @@ test("V3-09 & @w2-explorer: settleEditors preserves unsaved editor text on remot
     s.git(s.maint, "push", "-q", "origin", "collab");
     s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
 
-    // Remote renames old.md -> renamed.md with edits, and deletes keep.md.
     s.git(s.maint, "mv", "notes/old.md", "notes/renamed.md");
     s.write(s.maint, "notes/renamed.md", "line 1\nline 2\nline 3\nline 4\nline 5\nline 6 remote edit\n");
     s.git(s.maint, "add", "notes/renamed.md");
@@ -546,7 +533,6 @@ test("V3-09 & @w2-explorer: settleEditors preserves unsaved editor text on remot
     const delRecords = fs.readdirSync(conflictDir).map(name => JSON.parse(fs.readFileSync(path.join(conflictDir, name), "utf8")));
     assert.ok(delRecords.some(c => c.path === "notes/keep.md" && c.kind === "deleted" && c.deletedBy === "theirs"));
 
-    // Verify plugin.afterIntegrate emits orbit-sync:pulled event.
     const events = [];
     const pluginHost = Object.assign(Object.create(SyncPlugin.prototype), {
       app: { workspace: { trigger: (name, payload) => events.push({ name, payload }) } },
@@ -630,7 +616,6 @@ test("V3-11: engine keeps >20 conflicts, large copy card sets keep primary + ope
     const storedConflicts = fs.readdirSync(cDir).map(name => JSON.parse(fs.readFileSync(path.join(cDir, name), "utf8")));
     assert.equal(storedConflicts.filter(c => c.path.startsWith("batch/")).length, 25, "all 25 conflicts emitted without 20-item silent cap");
 
-    // Card test for >20KB large conflict copy (!record.theirs && record.copyPath).
     const cardHost = makeDomNode("div");
     let openedCopy = false;
     renderConflictCard(cardHost, {
@@ -659,7 +644,6 @@ test("V3-11: engine keeps >20 conflicts, large copy card sets keep primary + ope
     openCopyBtn.click();
     assert.equal(openedCopy, true);
 
-    // ConflictStore mutex + copyPath cleanup on Keep mine.
     const cid = "11111111-1111-1111-1111-111111111111";
     const cFolder = "Agent/collaboration/conflicts";
     const cFile = `${cFolder}/${cid}.json`;
@@ -756,12 +740,10 @@ test("V3-23: pre-commit hook requires matching random commit token, maps member 
     const hookPath = path.join(dir, ".git/hooks/pre-commit");
     fs.writeFileSync(hookPath, script, { mode: 0o755 });
 
-    // Create a staged file inside .obsidian/.
     fs.mkdirSync(path.join(dir, ".obsidian"), { recursive: true });
     fs.writeFileSync(path.join(dir, ".obsidian/app.json"), "{}");
     execFileSync("git", ["-C", dir, "add", ".obsidian/app.json"]);
 
-    // 1) Member spoofing ORBIT_SYNC_COMMIT=1 alone MUST be rejected!
     assert.throws(() => {
       execFileSync("git", ["-C", dir, "commit", "-q", "-m", "spoof"], {
         env: { ...process.env, ORBIT_SYNC_COMMIT: "1", ORBIT_SYNC_COMMIT_TOKEN: "forged" },
@@ -769,7 +751,6 @@ test("V3-23: pre-commit hook requires matching random commit token, maps member 
       });
     }, /managed by the maintainers.*this commit was refused/s);
 
-    // 2) Matching single-use token succeeds!
     const token = crypto.randomBytes(16).toString("hex");
     const tokenFile = path.join(dir, ".git", ...protection.COMMIT_TOKEN_REL.split("/"));
     fs.mkdirSync(path.dirname(tokenFile), { recursive: true });
@@ -779,7 +760,6 @@ test("V3-23: pre-commit hook requires matching random commit token, maps member 
       stdio: "pipe",
     });
 
-    // 3) Filename with embedded newline rejected without tr newline corruption.
     const specialName = "note\nline.txt";
     fs.writeFileSync(path.join(dir, specialName), "x");
     execFileSync("git", ["-C", dir, "add", specialName]);
@@ -787,7 +767,6 @@ test("V3-23: pre-commit hook requires matching random commit token, maps member 
       execFileSync("git", ["-C", dir, "commit", "-q", "-m", "newline filename"], { stdio: "pipe" });
     }, /control characters or newlines/);
 
-    // 4) Mapped non-noreply maintainer email passes NUL-delimited path checks even for files with spaces.
     execFileSync("git", ["-C", dir, "reset", "-q", "--", specialName]);
     fs.rmSync(path.join(dir, specialName));
     execFileSync("git", ["-C", dir, "config", "user.email", "maint.work@company.com"], { stdio: "pipe" });
@@ -894,7 +873,6 @@ test("V3-27: LayoutSync aborts startup on drafts/unsaved work/input, skips captu
   };
   const plugin = { app: mockApp, configSync: cfg, render() {}, engine: { touch() {} } };
 
-  // 1) Startup abort on drafts / dirty leaf.
   const layoutSync = new LayoutSync(plugin);
   layoutSync.startedAt = 0;
   await layoutSync.startup();
@@ -907,12 +885,10 @@ test("V3-27: LayoutSync aborts startup on drafts/unsaved work/input, skips captu
   await layoutSync2.startup();
   assert.equal(changes.length, 0, "workspace layout reset aborted when open editor view is dirty");
 
-  // 2) Maintainer capture skipped while config.isReloading() is true.
   dirtyLeaf = false;
   await layoutSync.capture();
   assert.equal(written.length, 0, "team layout not overwritten while plugins/views are reloading");
 
-  // 3) restoreLeaves timer cancellation.
   globalThis.window ??= { setTimeout, clearTimeout };
   const restorePromise = restoreLeaves(mockApp, [{ side: "right", index: 0, state: { type: "missing-view" } }]);
   await restorePromise;
@@ -941,12 +917,10 @@ test("V3-28: private-sort keeps build/env/marker trees intact, holds companion/e
     s.git(s.maint, "push", "-q", "origin", "collab");
     s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
 
-    // 1) Engine without privateFolder declared -> privatePath("私有/foo.md") must be false.
     const bareEng = s.engineFor(s.bob, { privateFolder: () => "" });
     await bareEng.readPrivateNames();
     assert.equal(bareEng.privatePath("私有/foo.md"), false);
 
-    // 2) With privateFolder="私有": build dirs, marker dirs, companion lock, and external lock stay; normal ignored files move!
     s.write(s.bob, "venv/bin/python", "py\n");
     s.write(s.bob, "target/release/bin", "rust\n");
     s.write(s.bob, "dist/app.js", "js\n");
@@ -1026,7 +1000,6 @@ test("V3-13 (#74): access-guard allows reviewer ensureDecision with non-empty Au
   const decisionOf = id => decisions[id] || { exists: false };
   const members = new Set(["maint", "carol", "alice", "bob"]);
 
-  // 1) Reviewer calling ensureDecision (review.request) on a page with non-empty Author.
   const pendingWithAuthor = [
     "---",
     "added: 2026-11-01",
@@ -1054,7 +1027,6 @@ test("V3-13 (#74): access-guard allows reviewer ensureDecision with non-empty Au
   assert.equal(guard.reviewMove(pendingWithAuthor, reqBobDecision, { actor: "bob", decisionOf, path: pagePath }), "", "non-author non-reviewer cannot attach own decision when Author is non-empty");
   assert.equal(guard.judgeChange({ path: pagePath, actor: "bob", before: pendingWithAuthor, after: reqBobDecision, decisionOf, members }).exempt, false);
 
-  // 2) Author reopening an approved page (approved -> pending) and requester fallback when Author is empty.
   const approvedWithAuthor = [
     "---",
     "added: 2026-11-01",
@@ -1093,7 +1065,6 @@ test("V3-13 (#74): access-guard allows reviewer ensureDecision with non-empty Au
   assert.equal(guard.reviewMove(approvedNoAuthor, reopenedNoAuthor, { actor: "bob", requester: "carol", decisionOf, path: pagePath }), "");
   assert.equal(guard.reviewMove(approvedNoAuthor, reopenedNoAuthor, { actor: "carol", requester: "", decisionOf, path: pagePath }), "");
 
-  // 3) Verify canStep delegates to reviewStateMod.canStepReview when available.
   const origCanStepReview = reviewStateMod.canStepReview;
   const calls = [];
   try {
@@ -1182,7 +1153,6 @@ test("V2-COMP-03 (#92.4): ConfigSync and LayoutSync fall back cleanly when orbit
       };
     };
 
-    // 1) Standalone maintainer with GitHub noreply email skips waitForRole timer and begins immediately.
     const maintGit = createGit({ execFile, cwd: s.maint, binary: "git", env: s.env });
     const maintApp = makeApp(s.maint);
     const maintCfg = new ConfigSync({ app: maintApp.app, engine: { git: maintGit }, manifest: { id: "orbit-sync", dir: ".obsidian/plugins/orbit-sync" }, render() {} });
@@ -1199,7 +1169,6 @@ test("V2-COMP-03 (#92.4): ConfigSync and LayoutSync fall back cleanly when orbit
       maintCfg.stop();
     }
 
-    // 2) Standalone device with non-noreply git email skips 120s wait and assumes member immediately.
     s.git(s.bob, "config", "user.email", "bob@example.com");
     const bobGit = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env });
     const bobApp = makeApp(s.bob);
@@ -1218,7 +1187,6 @@ test("V2-COMP-03 (#92.4): ConfigSync and LayoutSync fall back cleanly when orbit
       bobCfg.stop();
     }
 
-    // 3) When orbit-identity IS enabled and actor isn't ready yet, waitForRole still schedules polling cleanly.
     const idApp = makeApp(s.bob, { withIdentity: true });
     const idCfg = new ConfigSync({ app: idApp.app, engine: { git: bobGit }, manifest: { id: "orbit-sync", dir: ".obsidian/plugins/orbit-sync" }, render() {} });
     await idCfg.start();
@@ -1229,7 +1197,6 @@ test("V2-COMP-03 (#92.4): ConfigSync and LayoutSync fall back cleanly when orbit
       idCfg.stop();
     }
 
-    // 4) LayoutSync.accountState generates and persists a lowercase UUIDv4 device ID when orbit-identity is absent.
     const layoutApp = makeApp(s.maint);
     const layoutSync = new LayoutSync({ app: layoutApp.app, configSync: { login: "Maint" } });
     const acct1 = await layoutSync.accountState();
@@ -1270,7 +1237,6 @@ test("V3-07 (#92.6): removes hardcoded yhyfhgs maintainer fallback across policy
     assert.ok(Notice.messages.length >= 1);
     assert.equal(Notice.messages.some(msg => msg.includes("yhyfhgs")), false, "Notice must never emit hardcoded @yhyfhgs");
 
-    // 1) Engine fallback reads lowercase tools/obsidian/sync.json when Tools/obsidian/sync.json is absent.
     s.write(s.maint, "tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: ["alice"], plugins: {} }));
     s.write(s.maint, ".obsidian/app.json", "{}\n");
     s.git(s.maint, "add", "-A");
@@ -1282,7 +1248,6 @@ test("V3-07 (#92.6): removes hardcoded yhyfhgs maintainer fallback across policy
     const pulledLower = await bobEngLower.verifyPulledObsidian([".obsidian/app.json"], "");
     assert.equal(pulledLower.untrusted.length, 0, "alice listed in lowercase tools/obsidian/sync.json is trusted");
 
-    // 2) While alice is maintainer, an edit by yhyfhgs is untrusted and rolled back to alice's commit.
     s.write(s.maint, ".obsidian/app.json", "{\"pwned\":1}\n");
     s.git(s.maint, "add", ".obsidian/app.json");
     s.git(s.maint, "commit", "-q", "-m", "yhyfhgs edit while alice maintains", "--author", "yhyfhgs <yhyfhgs@users.noreply.github.com>");
@@ -1293,7 +1258,6 @@ test("V3-07 (#92.6): removes hardcoded yhyfhgs maintainer fallback across policy
     assert.equal(unlistedRes.untrusted.length, 1, "yhyfhgs is not trusted unless named in sync.json maintainers");
     assert.equal(s.read(s.bob, ".obsidian/app.json"), "{}\n", "untrusted yhyfhgs edit rolled back to alice's trusted content");
 
-    // 3) Once ConfigSync initializes state.maintainers, subsequent untrusted commits to sync.json cannot overwrite maintainers.
     s.git(s.bob, "checkout", "--", ".obsidian/app.json");
     const cfgGit = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env });
     const guardCfg = new ConfigSync({
@@ -1313,7 +1277,6 @@ test("V3-07 (#92.6): removes hardcoded yhyfhgs maintainer fallback across policy
     await guardCfg.readSync();
     assert.deepEqual(guardCfg.trustedMaintainers(), ["alice"], "untrusted commit to sync.json never promotes attacker maintainer");
 
-    // 4) If sync.json omits maintainers, yhyfhgs still has NO implicit maintainer trust and file has no trusted commit (removed).
     s.write(s.maint, "tools/obsidian/sync.json", JSON.stringify({ schema: 1, plugins: {} }));
     s.git(s.maint, "add", "tools/obsidian/sync.json");
     s.git(s.maint, "commit", "-q", "-m", "clear maintainers", "--author", "alice <alice@users.noreply.github.com>");
@@ -1336,7 +1299,6 @@ test("PERF-07 (#93.7): localLogin caches by git config mtime/cycle and ConfigSyn
   const s = makeScratch();
   const restoreWindow = makeStubWindow();
   try {
-    // Instrument git.text calls for user.email/name queries.
     const rawGit = createGit({ execFile, cwd: s.bob, binary: "git", env: s.env });
     let configCalls = 0;
     const countedGit = {
@@ -1360,7 +1322,6 @@ test("PERF-07 (#93.7): localLogin caches by git config mtime/cycle and ConfigSyn
     assert.equal(await eng.localLogin(), "bob");
     assert.equal(configCalls, 1, "repeat localLogin calls with unchanged .git/config reuse cached identity");
 
-    // Updated hooks.members resolves without re-running git config.
     s.git(s.bob, "config", "user.email", "bob-personal@example.com");
     s.git(s.bob, "config", "user.name", "Bob Alias");
     const firstChanged = await eng.localLogin();
@@ -1371,13 +1332,11 @@ test("PERF-07 (#93.7): localLogin caches by git config mtime/cycle and ConfigSyn
     assert.equal(await eng.localLogin(), "bob", "hooks.members change resolves cleanly without spawning git");
     assert.equal(configCalls, 2);
 
-    // Editing GIT_CONFIG_GLOBAL after unsetting repo email also invalidates cache immediately.
     s.git(s.bob, "config", "--unset", "user.email");
     s.git(s.bob, "config", "--global", "user.email", "alice@users.noreply.github.com");
     assert.equal(await eng.localLogin(), "alice");
     assert.equal(configCalls, 3, "global gitconfig change invalidates localLogin cache");
 
-    // Incremental ConfigSync trustCache invalidation.
     const app = {
       vault: { configDir: ".obsidian", adapter: makeDiskAdapter(s.bob), on: () => ({}), offref() {}, getFiles: () => [] },
       workspace: { on: () => ({}), offref() {}, trigger() {} },
@@ -1451,7 +1410,6 @@ test("DEV8-FIX-01: trust.js allows pass-through pull merges, keeps blind --no-ff
     s.git(s.maint, "commit", "-q", "-m", "maint baseline");
     s.git(s.maint, "push", "-q", "origin", "collab");
 
-    // (a) Member pass-through pull merge + maintainer pass-through pull merge stay trusted.
     s.write(s.bob, "notes/bob-work.md", "bob note\n");
     s.git(s.bob, "add", "-A");
     s.git(s.bob, "commit", "-q", "-m", "bob local commit");
@@ -1482,8 +1440,6 @@ test("DEV8-FIX-01: trust.js allows pass-through pull merges, keeps blind --no-ff
     assert.equal((await trust.authorship(maintGit, "Tools/obsidian/sync.json", ["maint"], [], null, opts)).trusted, true, "member & maintainer pass-through pull merges stay trusted");
     assert.equal((await trust.verifyObsidianArtifact(maintGit, ".obsidian/plugins/demo/main.js", ["maint"], [], opts)).trusted, true, "plugin artifact with pass-through merges stays verified");
 
-    // (c) git merge -s ours rolling newer maintainer commit (syncV2) back to older maintainer commit (syncV1) is rejected,
-    //     while an explicit newer 1-parent maintainer commit back to syncV1 stays trusted.
     const rollbackClone = path.join(s.root, "rollback");
     s.git(s.root, "clone", "-q", s.remote, rollbackClone);
     s.git(rollbackClone, "config", "user.name", "bob");
@@ -1496,13 +1452,11 @@ test("DEV8-FIX-01: trust.js allows pass-through pull merges, keeps blind --no-ff
     const rbRes = await trust.authorship(rbGit, "Tools/obsidian/sync.json", ["maint"], [], null, opts);
     assert.equal(rbRes.trusted, false, "git merge -s ours rolling newer maintainer blob back to older maintainer blob is rejected");
 
-    // Maintainer explicit 1-parent revert forward over syncV2 -> trusted.
     s.write(s.maint, "Tools/obsidian/sync.json", syncV1);
     s.git(s.maint, "add", "Tools/obsidian/sync.json");
     s.git(s.maint, "commit", "-q", "-m", "maint explicitly restores syncV1");
     assert.equal((await trust.authorship(maintGit, "Tools/obsidian/sync.json", ["maint"], [], null, opts)).trusted, true, "explicit maintainer 1-parent commit restoring earlier text supersedes prior commit");
 
-    // (b) Blind --no-ff merge of a member 1-parent edit over existing maintainer file stays untrusted.
     s.git(s.maint, "checkout", "-q", "-b", "feat/member-sync-edit");
     s.write(s.maint, "Tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: ["bob"], plugins: {} }) + "\n");
     s.git(s.maint, "add", "Tools/obsidian/sync.json");
@@ -1536,7 +1490,6 @@ test("DEV8-FIX-01: loadSigners keeps pass-through pull merges trusted and reject
     s.git(s.maint, "push", "-q", "origin", "collab");
     const seedSha = s.git(s.maint, "rev-parse", "HEAD").trim();
 
-    // Update allowed_signers cleanly signed by key1.
     s.write(s.maint, "Tools/obsidian/allowed_signers", signers2);
     s.git(s.maint, "add", "Tools/obsidian/allowed_signers");
     s.git(s.maint, "-c", "gpg.format=ssh", "-c", `user.signingkey=${key1}`, "commit", "-q", "-S", "-m", "add second key");
@@ -1545,7 +1498,6 @@ test("DEV8-FIX-01: loadSigners keeps pass-through pull merges trusted and reject
     s.git(s.maint, "-c", "gpg.format=ssh", "-c", `user.signingkey=${key2}`, "commit", "-q", "-S", "-m", "signed sync.json");
     s.git(s.maint, "push", "-q", "origin", "collab");
 
-    // (d) Member pass-through pull merge over allowed_signers stays active: true, compromised: false.
     s.write(s.bob, "notes/bob-note.md", "hi\n");
     s.git(s.bob, "add", "-A");
     s.git(s.bob, "commit", "-q", "-m", "bob note");
@@ -1556,7 +1508,6 @@ test("DEV8-FIX-01: loadSigners keeps pass-through pull merges trusted and reject
     assert.equal(signers.compromised, false, "pass-through pull merge over allowed_signers never triggers compromised");
     assert.equal((await trust.authorship(bobGit, "Tools/obsidian/sync.json", ["maint"], [], null, opts)).trusted, true);
 
-    // -s ours rollback over allowed_signers from signers2 back to signers1 must compromise.
     s.git(s.bob, "checkout", "-q", "-b", "rb-signers", seedSha);
     s.git(s.bob, "merge", "-q", "-s", "ours", "--no-edit", "collab");
     const rbSigners = await trust.loadSigners(bobGit, ["maint"], [], opts);
@@ -1642,7 +1593,6 @@ test("dev.9: ConfigSync.verifyPulledObsidian loads sync.json maintainers before 
     s.git(s.maint, "commit", "-q", "-m", "maint: add sync.json and appearance.json");
     s.git(s.maint, "push", "-q", "origin", "collab");
 
-    // Fresh member clone pulls before ConfigSync.start() has seeded state.maintainers.
     s.git(s.bob, "pull", "-q", "--ff-only", "origin", "collab");
     const adapter = {
       getBasePath: () => s.bob,

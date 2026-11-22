@@ -1,13 +1,11 @@
 "use strict";
 
-// Linked tasks: the shared task picker as a chip, readable task titles for selectors, and the check before linking one.
 const { t } = require("../../orbit-core/runtime/i18n");
 const { pickTasks, chipList, taskItem } = require("../../orbit-core/collab/pickers");
 const { element, kitButton } = require("./ui");
 const { hasConflicts } = require("./vote-view");
 const { provider } = require("./providers");
 
-// The shared task picker as one removable chip and a quiet Link task / Change button. `choose(id)` saves ("" unlinks).
 function taskChooser(app, box, { taskId = "", locked = false, choose, open = null }) {
   box.replaceChildren();
   const api = provider(app), linked = taskId ? api?.get("task", taskId) : null;

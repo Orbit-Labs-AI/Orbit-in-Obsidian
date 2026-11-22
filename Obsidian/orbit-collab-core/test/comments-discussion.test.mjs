@@ -105,14 +105,12 @@ describe("Orbit Comments & Discussion regression suite", () => {
     globalThis.localStorage = { getItem: k => k === "language" ? "en" : null };
     try {
       const f = makeDiscussionFixture();
-      // Remove orbit-identity & orbit-board plugins completely.
       f.app.plugins.plugins = {};
       configureI18n(() => "en");
       const cleanup = renderDiscussion(f.hostEl, { app: f.app, owner: f.ownerComp, topicKind: "document", topicId: "topic-1", sourcePath: "Notes/a.md", collapsed: false });
       assert.ok(f.hostEl.querySelector(".orbit-discussion"));
       cleanup();
 
-      // Plugin + MarginRail without orbit-board / orbit-identity.
       const prevStorageVal = globalThis.localStorage;
       assert.equal(prevStorageVal.getItem("language"), "en");
       const OrbitCommentsPlugin = load("../../orbit-comments/src/plugin.js");
@@ -143,7 +141,6 @@ describe("Orbit Comments & Discussion regression suite", () => {
       assert.equal(rail.board.getAttribute("aria-disabled"), "true");
       rail.destroy();
 
-      // Bubble disabled when orbit-board missing & identity returns document without board.
       const view = { file: { path: "Notes/b.md" }, getMode: () => "preview", contentEl: doc.createElement("div") };
       plugin.app.workspace.getLeavesOfType = () => [{ view }];
       plugin.provider = () => ({ comments: { healthy: () => true, index: () => ({ signature: "1" }), documents: () => [{ path: "Notes/b.md", documentHash: "h" }], query: () => [] }, getActor: () => "alice" });
@@ -173,7 +170,6 @@ describe("Orbit Comments & Discussion regression suite", () => {
     host.MarkdownRenderer.render = async (_app, md, el) => {
       capturedMarkdown.push(md);
       el.textContent = md;
-      // Inject simulated Markdown-generated malicious & safe DOM nodes to verify sanitizeCommentDom.
       const badLink = doc.createElement("a");
       badLink.setAttribute("href", "obs\tidian://advanced-uri?commandid=app:delete");
       badLink.textContent = "click";
@@ -215,11 +211,11 @@ describe("Orbit Comments & Discussion regression suite", () => {
       assert.ok(capturedMarkdown[0].includes("$$x < y$$"));
       const links = target.querySelectorAll("a");
       assert.equal(links.length, 8);
-      assert.equal(links[0].getAttribute("href"), null); // obsidian:// stripped
-      assert.equal(links[1].getAttribute("href"), null); // file:// stripped
-      assert.equal(links[2].getAttribute("href"), null); // vscode:// stripped
-      assert.equal(links[3].getAttribute("href"), null); // ftp:// stripped
-      assert.equal(links[4].getAttribute("href"), null); // protocol-relative // stripped
+      assert.equal(links[0].getAttribute("href"), null);
+      assert.equal(links[1].getAttribute("href"), null);
+      assert.equal(links[2].getAttribute("href"), null);
+      assert.equal(links[3].getAttribute("href"), null);
+      assert.equal(links[4].getAttribute("href"), null);
       assert.equal(links[5].getAttribute("href"), "https://example.com/docs");
       assert.equal(links[6].getAttribute("href"), "mailto:team@example.com");
       assert.equal(links[7].getAttribute("href"), "#section-1");
@@ -235,7 +231,6 @@ describe("Orbit Comments & Discussion regression suite", () => {
   test("PERF-05: defers selection placement, skips embedded live editors, maps CM decorations incrementally, pools Reading marks, and caches rail heights", async () => {
     const doc = documentFixture();
     doc.defaultView.innerHeight = 900;
-    // 1. SelectionToolbar defers layout read to requestAnimationFrame & batches before writes.
     const origWindow = globalThis.window;
     const rafQueue = [];
     doc.defaultView.requestAnimationFrame = cb => { rafQueue.push(cb); return rafQueue.length; };
@@ -254,10 +249,9 @@ describe("Orbit Comments & Discussion regression suite", () => {
     ops.length = 0;
     while (rafQueue.length) rafQueue.shift()();
     assert.equal(anchorCalls, 1);
-    assert.deepEqual(ops, ["read:offsetWidth", "read:offsetHeight"]); // zero visibility writes before geometry reads!
+    assert.deepEqual(ops, ["read:offsetWidth", "read:offsetHeight"]);
     owner.unload();
 
-    // 2. Editor extension: embedded .orbit-live-editor skipped; incremental map(); selection dedupe.
     const { createCommentsExtension } = load("../../orbit-comments/src/editor-extension.js", { overrides: cm });
     const plugin = {
       app: { workspace: workspaceFixture(doc) },
@@ -276,7 +270,6 @@ describe("Orbit Comments & Discussion regression suite", () => {
     embInst.selection();
     assert.equal(embeddedMeasureCount, 0);
 
-    // Non-embedded view: incremental map + selection dedupe.
     const viewDom = doc.createElement("div"); doc.body.appendChild(viewDom);
     const leafView = { file: { path: "a.md" }, contentEl: viewDom };
     plugin.app.workspace.getLeavesOfType = () => [{ view: leafView }];
@@ -310,7 +303,6 @@ describe("Orbit Comments & Discussion regression suite", () => {
     assert.equal(mappedCount, 1);
     assert.equal(decorateCalls, 0);
 
-    // Selection dedupe when pointerup & mouseup fire before pending measure OR after measure finishes; keyup removed.
     assert.equal(ext.spec.eventHandlers.keyup, undefined);
     measureCalls = 0;
     let lastJob = null;
@@ -323,10 +315,9 @@ describe("Orbit Comments & Discussion regression suite", () => {
     lastJob.write(lastJob.read());
     inst.selection();
     ext.spec.eventHandlers.mouseup.call(inst);
-    assert.equal(measureCalls, 1); // deduped even after write() completes for unchanged doc & selection!
+    assert.equal(measureCalls, 1);
     inst.destroy();
 
-    // 3. MarginRail height caching, style deduplication & .is-scrolling class.
     const { MarginRail } = load("../../orbit-comments/src/margin.js");
     const scroller = doc.createElement("div"); scroller.clientWidth = 900; scroller.clientHeight = 700; scroller.scrollTop = 0; scroller.scrollLeft = 0;
     scroller.getBoundingClientRect = () => ({ left: 0, top: 0, right: 900, bottom: 700, width: 900, height: 700 });
@@ -344,13 +335,12 @@ describe("Orbit Comments & Discussion regression suite", () => {
     assert.equal(heightReads, 1);
     assert.equal(topWrites, 1);
     rail.write(rail.read());
-    assert.equal(heightReads, 1); // Cached height reused on second read!
-    assert.equal(topWrites, 1); // Identical top skipped on second write!
+    assert.equal(heightReads, 1);
+    assert.equal(topWrites, 1);
     rail.scrolled();
     assert.equal(rail.el.classList.contains("is-scrolling"), true);
     rail.destroy();
 
-    // 4. ReadingMarks DOM pooling.
     plugin.provider = () => ({ comments: { healthy: () => true, documents: () => [{ path: "a.md", documentHash: "hash" }], location: () => ({ status: "attached", path: "a.md", documentHash: "hash", from: 6, to: 17, exact: true }) }, list: () => [{ id: "t1", values: { documentId: "t1", owner: "alice" }, conflicts: {} }] });
     const { ReadingMarks } = load("../../orbit-comments/src/reading-selection.js");
     const marks = new ReadingMarks(plugin, doc);
@@ -362,7 +352,7 @@ describe("Orbit Comments & Discussion regression suite", () => {
     const pooled = marks.pool[0];
     assert.equal(doc.body.querySelectorAll(".orbit-comment-reading-line").length, 1);
     marks.draw();
-    assert.equal(marks.pool[0], pooled); // Same pooled span reused!
+    assert.equal(marks.pool[0], pooled);
     marks.dispose();
     assert.equal(doc.body.querySelectorAll(".orbit-comment-reading-line").length, 0);
     if (origWindow !== undefined) globalThis.window = origWindow;
@@ -424,7 +414,6 @@ describe("Orbit Comments & Discussion regression suite", () => {
   });
 
   test("S6-02: tombstone convergence hides purged-topic offline-reply zombies via deletion receipts and allows orphan purge cleanup", async () => {
-    // 1. discussionTopics hides orphan groups when deletion receipt marks them hidden, while keeping non-hidden missing topics for normal recovery.
     const orphanReply = { id: "r1", kind: "comment", values: { owner: "bob", documentId: "doc-purged", parentId: "doc-purged", text: "Offline reply" }, heads: ["hr1"], conflicts: {}, timestamp: "2026-11-14T10:00:00Z" };
     const unpurgedMissing = { id: "r2", kind: "comment", values: { owner: "bob", taskId: "task-missing", parentId: "task-missing", text: "Kept" }, heads: ["hr2"], conflicts: {}, timestamp: "2026-11-14T10:00:00Z" };
     const topics = discussionTopics(
@@ -434,7 +423,6 @@ describe("Orbit Comments & Discussion regression suite", () => {
     assert.equal(topics.some(t => t.id === "doc-purged"), false);
     assert.equal(topics.some(t => t.id === "task-missing"), true);
 
-    // 2. discussion.js unlocks Delete permanently on an orphan receipt-hidden thread if mounted.
     const origMenu = host.Menu;
     class MockMenu {
       constructor() { this.items = []; MockMenu.latest = this; }
@@ -489,7 +477,6 @@ describe("Orbit Comments & Discussion regression suite", () => {
     assert.ok(hitSource.from >= boldFrom && hitSource.to <= boldTo);
     assert.equal(rendered.slice(fMap.renderedAt(boldFrom), fMap.renderedAt(boldFrom) + 4), "bold");
 
-    // Multiline list + blockquote + heading + inline math paragraph.
     const complexSrc = "> **Quoted** `code` and $x^2$ **after**";
     const complexRen = "Quoted code and xx after";
     const cMap = formattedSectionMap(complexSrc, { text: complexSrc, lineStart: 0, lineEnd: 0 }, complexRen);
@@ -498,7 +485,6 @@ describe("Orbit Comments & Discussion regression suite", () => {
     const afterSpan = cMap.range(afterFrom, afterTo);
     assert.equal(complexRen.slice(afterSpan.from, afterSpan.to), "after");
 
-    // ReadingMarks draws underline on formatted Markdown while ReadingMarks.select refuses formatted capture.
     const doc = documentFixture();
     const owner = new Component(); owner.load();
     const { ReadingMarks, readingThreadsAt, sectionTop } = load("../../orbit-comments/src/reading-selection.js");
@@ -530,7 +516,6 @@ describe("Orbit Comments & Discussion regression suite", () => {
     assert.equal(sectionTop(section, info, snapshot, boldFrom), 88);
     marks.dispose(); owner.unload();
 
-    // Startup Reading View revival runs even with margin off and zero range comments.
     const OrbitCommentsPlugin = load("../../orbit-comments/src/plugin.js");
     const plug = Object.create(OrbitCommentsPlugin.prototype);
     let rerenders = 0;
@@ -550,7 +535,6 @@ describe("Orbit Comments & Discussion regression suite", () => {
   test("S6-08: tracks two-step Mod+X -> Mod+V across transactions and anchors <12-char Chinese phrases through moves and minor edits", () => {
     const doc = documentFixture();
     const { mapRange } = load("../../orbit-comments/src/editor-extension.js", { overrides: cm });
-    // Two-step Mod+X -> Mod+V move even with duplicate phrase disambiguated by surrounding context.
     const doc0 = "Intro paragraph before target phrase in first section. Duplicate: target phrase later.";
     const cutFrom = doc0.indexOf("target phrase"), cutTo = cutFrom + "target phrase".length;
     const doc1 = doc0.slice(0, cutFrom) + doc0.slice(cutTo);
@@ -575,7 +559,6 @@ describe("Orbit Comments & Discussion regression suite", () => {
     assert.equal(doc2.slice(afterPaste.from, afterPaste.to), "target phrase");
     assert.equal(afterPaste.mapped, true);
 
-    // Short Chinese phrase (< 12 chars): verbatim move to distant paragraph without collapsing at old neighbours.
     const zhOrig = "前面的描述。需要确认的核心方案在这里。后面的说明继续。";
     const zhFrom = zhOrig.indexOf("核心方案"), zhTo = zhFrom + "核心方案".length;
     const zhAnchor = captureAnchor("zh.md", zhOrig, { from: zhFrom, to: zhTo });
@@ -584,7 +567,6 @@ describe("Orbit Comments & Discussion regression suite", () => {
     assert.equal(resMoved.status, "attached");
     assert.equal(zhMoved.slice(resMoved.from, resMoved.to), "核心方案");
 
-    // Short Chinese phrase with minor edit and partial context surviving.
     const zhShortOrig = "前置上下文对齐：核心设计方案，后缀已经大改了。";
     const sFrom = zhShortOrig.indexOf("核心设计方案"), sTo = sFrom + "核心设计方案".length;
     const sAnchor = captureAnchor("zh.md", zhShortOrig, { from: sFrom, to: sTo });
@@ -593,7 +575,6 @@ describe("Orbit Comments & Discussion regression suite", () => {
     assert.equal(resEdited.status, "attached");
     assert.match(resEdited.quote, /核心架构方案/);
 
-    // 1-2 char common Chinese word without context stays guarded against spurious match.
     const tinyAnchor = captureAnchor("zh.md", "甲乙丙的丁戊", { from: 3, to: 4 });
     assert.equal(resolveAnchor(tinyAnchor, "完全无关的一段的文字").status, "detached");
   });
@@ -632,13 +613,11 @@ describe("Orbit Comments & Discussion regression suite", () => {
       assert.equal(fs.existsSync(toFs(writtenPath)), true);
       assert.equal(fs.existsSync(toFs(HINTS_ROOT)), true);
 
-      // Coalesced removals trigger zero immediate onChange notifications when { notify: false }.
       const r1 = await hints.remove(topicA, "alice", "deadbeef", { notify: false });
       assert.equal(r1, true);
       assert.equal(fs.existsSync(toFs(writtenPath)), false);
       assert.equal(notifyCount, 0);
 
-      // Write hintB and verify reset() clears cache cleanly across layout switch.
       const hintB = makeHint({ topicId: topicB, writer: "alice", device: "deadbeef", source: "mapped", anchor, path: "Notes/a.md", raw: rawText, from: 7, to: 23, at: "2026-11-14T10:00:01.000Z" });
       await hints.write(hintB);
       assert.equal(hints.get(topicB).length, 1);
@@ -651,7 +630,6 @@ describe("Orbit Comments & Discussion regression suite", () => {
   });
 
   test("S6-12: keys new-comment drafts by note + anchor, keeps active reply/edit forms open across refreshes, and preserves unsaved edit drafts", async () => {
-    // 1. Distinct draft keys per anchor in the same note.
     const OrbitCommentsPlugin = load("../../orbit-comments/src/plugin.js");
     const composeDraftKey = OrbitCommentsPlugin.prototype.composeDraftKey;
     const keyA = composeDraftKey({ kind: "range", path: "Notes/a.md", from: 10, to: 20 });
@@ -660,7 +638,6 @@ describe("Orbit Comments & Discussion regression suite", () => {
     assert.notEqual(keyA, keyB);
     assert.notEqual(keyA, keyDoc);
 
-    // 2. Active reply/edit form survives external refresh when note body receives focus; unsaved edit drafts survive switching/re-edit.
     const { renderDiscussion } = load("../discussion.js");
     const f = makeDiscussionFixture({ actor: "alice", owner: "alice" });
     f.records.push({ id: "own-2", values: { owner: "alice", documentId: "topic-1", parentId: "topic-1", text: "Second comment" }, heads: ["h3"], conflicts: {} });
@@ -668,7 +645,6 @@ describe("Orbit Comments & Discussion regression suite", () => {
     const cleanup = renderDiscussion(f.hostEl, { app: f.app, owner: f.ownerComp, topicKind: "document", topicId: "topic-1", sourcePath: "Notes/a.md", drafts, initiallyOpen: true, collapsed: false });
     await tick();
 
-    // Open reply editor inside thread, blur/move focus outside (e.g. clicking note body), trigger external refresh with new comment.
     const replyBtn = f.hostEl.querySelectorAll("button").find(b => b.dataset.action === "reply");
     assert.ok(replyBtn);
     replyBtn.emit("click");
@@ -676,7 +652,7 @@ describe("Orbit Comments & Discussion regression suite", () => {
     const replyBox = replyEditorBox.querySelector("textarea");
     assert.ok(replyBox);
     replyBox.value = "Drafting reply"; replyBox.emit("input");
-    f.doc.body.focus(); // focus left discussion panel into note body
+    f.doc.body.focus();
     f.records.push({ id: "carol-1", values: { owner: "carol", documentId: "topic-1", parentId: "topic-1", text: "External reply" }, heads: ["h4"], conflicts: {} });
     f.app.workspace.trigger("orbit-comments:changed");
     await new Promise(resolve => setTimeout(resolve, 30));
@@ -685,7 +661,6 @@ describe("Orbit Comments & Discussion regression suite", () => {
     assert.equal(currentEditor.querySelector("textarea"), replyBox);
     assert.equal(replyBox.value, "Drafting reply");
 
-    // Edit first comment, type unsaved text, open edit on second comment, then switch back -> draft preserved.
     const getEditBtns = () => f.hostEl.querySelectorAll("button").filter(b => b.getAttribute("aria-label") === "Edit");
     assert.ok(getEditBtns().length >= 2);
     getEditBtns()[0].emit("click");
@@ -720,7 +695,6 @@ describe("Orbit Comments & Discussion regression suite", () => {
     });
     await tick();
 
-    // Open composer via Start button, type text, submit -> composer hides and release() is called.
     const startBtn = f.hostEl.querySelector(".orbit-discussion-start");
     assert.ok(startBtn);
     startBtn.emit("click");
@@ -737,7 +711,6 @@ describe("Orbit Comments & Discussion regression suite", () => {
     await tick();
     assert.ok(releaseCalls > beforeSubmit, "submit must release active editor");
 
-    // Re-open composer, click Cancel -> release() is called.
     startBtn.emit("click");
     const cancelBtn = f.hostEl.querySelector(".orbit-discussion-cancel");
     assert.ok(cancelBtn);
@@ -745,7 +718,6 @@ describe("Orbit Comments & Discussion regression suite", () => {
     cancelBtn.emit("click");
     assert.ok(releaseCalls > beforeCancel, "cancel must release active editor");
 
-    // Re-open composer and close whole discussion toggle -> release() is called.
     startBtn.emit("click");
     const beforeClose = releaseCalls;
     const toggleBtn = f.hostEl.querySelector(".orbit-discussion-toggle");

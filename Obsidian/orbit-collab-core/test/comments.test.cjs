@@ -58,7 +58,6 @@ test("drift follows the passage through edits around and inside it, is ambiguous
   assert.equal(quoted(raw.replace("target", "gone")), "gone");
   assert.equal(quoted(raw.replace("atarget", "xtarget")), "target");
   assert.equal(quoted(`${raw}\ntarget`), "target");
-  // Text typed at an edge never joins the passage, also when the passage was edited inside (Bug Fix 3).
   const prose = `Intro line.\n\nIt says the quick brown fox jumps over the lazy dog and more.\n`, at = prose.indexOf("the quick");
   const passage = captureAnchor("Notes/p.md", prose, { from: at, to: at + 43 }), found = text => { const r = resolveAnchor(passage, text); return r.status === "attached" ? text.slice(r.from, r.to) : r.status; };
   assert.equal(found(prose.replace("the quick", "NEW the quick").replace("brown", "brwn")), "the quick brwn fox jumps over the lazy dog");
@@ -195,7 +194,6 @@ test("own document text conflicts remain explicitly resolvable without allowing 
 });
 
 test("caller mutation during awaited source reads cannot replace the reviewed comment patch or heads", async () => {
-  // The journal hands out frozen records, so the caller's own list of heads is a copy that it can tamper with.
   const f = fixture(), first = await root(f), patch = { text: "Reviewed text" }, given = options(f, first), revisions = { ...given, expectedHeads: [...given.expectedHeads] };
   const read = f.app.vault.read;
   f.app.vault.read = async file => { patch.text = "Caller changed this"; revisions.expectedHeads.length = 0; return read(file); };

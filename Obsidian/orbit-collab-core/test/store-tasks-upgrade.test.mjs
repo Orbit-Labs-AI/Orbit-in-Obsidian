@@ -301,18 +301,15 @@ test("PERF-02: batched cold scan parses YAML at most once per file, skips cold-s
   const f = createServiceFixture(entries);
   await f.service.scan();
   assert.equal(f.service.list().length, 30);
-  // Cold scan parses each note once (not 3x per note).
   assert.equal(f.parseYamlCalls(), 30);
   assert.equal(f.service.repairTimer, null);
 
   f.resetParseYamlCalls();
   const readCountBefore = f.reads.length;
   await f.service.scan();
-  // Unchanged files trigger zero disk reads and zero YAML parses.
   assert.equal(f.parseYamlCalls(), 0);
   assert.equal(f.reads.length, readCountBefore);
 
-  // Ordering invariant: live 任务与待办.md scans before rolled period file even when vault listing is reversed.
   const parentId = core.newId();
   const childId = core.newId();
   const liveRaw = frontmatterNote(
@@ -346,7 +343,6 @@ test("PERF-14: baseline writes are immediate when missing, debounced on edits, a
   const initialBaseline = f.files.get(baselinePath);
   const firstObservedAt = JSON.parse(initialBaseline).observedAt;
 
-  // Next scan with changed file updates in-memory persisted snapshot on history commit, while debouncing baseline disk write.
   f.writes.length = 0;
   f.put("Notes/b.md", "- [ ] Second task @alice", true);
   await f.service.scan();
@@ -360,7 +356,6 @@ test("PERF-14: baseline writes are immediate when missing, debounced on edits, a
   assert.equal(flushedSnapshot.items.length, 2);
   assert.ok(flushedSnapshot.observedAt > firstObservedAt);
 
-  // Dispose clears timers and flushes any pending baseline write without leaving lost updates.
   f.writes.length = 0;
   f.put("Notes/c.md", "- [ ] Third task @alice", true);
   await f.service.scan();
@@ -383,7 +378,6 @@ test("V2-ARCH-08: journal compacts historical prior-month settled topics across 
   const octoberSettledAt = "2026-10-06T10:00:00.000Z";
   const novemberNow = Date.parse("2026-11-14T12:00:00.000Z");
 
-  // Shorter settleTimes under V2-ARCH-08.
   assert.deepEqual(settleTimes(100, 50000), { days: 14, hiddenDays: 7, topics: 14 * DAY_MS, hidden: 7 * DAY_MS });
 
   const octEvents = {};
@@ -423,7 +417,6 @@ test("V2-ARCH-08: journal compacts historical prior-month settled topics across 
   });
   await fTask.journal.load();
 
-  // Alice creates an open live decision today (must remain loose), and bob also votes in a live topic today (previously blocking retirement!).
   await fTask.journal.mutate("decision", dOpen, {
     title: "Live Vote", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }],
     mode: "single", allowOther: false, eligible: [], quorum: 1, closesAt: "", status: "open", outcome: "", rationale: "", taskId: "",
@@ -439,10 +432,8 @@ test("V2-ARCH-08: journal compacts historical prior-month settled topics across 
   assert.ok(summary.packs.length >= 1);
   assert.equal(summary.removed, 4);
 
-  // Only the task thread loose file stays in 2026-10; closed decision + resolved document thread moved cleanly to packs.
   const octFilesAfter = [...fTask.files.keys()].filter((p) => p.includes("/events/2026-10/"));
   assert.equal(octFilesAfter.length, 1);
-  // Active session keeps visible records warm until restart; a fresh journal sees packed records as cold and thaws on demand.
   assert.equal(fTask.journal.isCold("decision", dClosed), false);
   const restarted = createJournalFixture("alice", {
     files: fTask.files,
@@ -484,7 +475,6 @@ test("V3-17: parsePersonalTasks masks code fences, syncComments normalizes CRLF 
   assert.equal(parsed.tasks.length, 1);
   assert.equal(parsed.tasks[0].data.id, id);
 
-  // Comment projection hash normalization across LF <-> CRLF.
   const comments = [{
     id: commentId,
     values: { taskId: id, text: "Line one\nLine two", parentId: "", owner: "bob", deleted: false },
@@ -493,13 +483,10 @@ test("V3-17: parsePersonalTasks masks code fences, syncComments normalizes CRLF 
   }];
   const withCommentsLf = personal.syncComments(baseBody, id, comments);
   const withCommentsCrlf = withCommentsLf.replace(/\r?\n/g, "\r\n");
-  // Re-syncing CRLF file with identical comments must not throw tampering error OR rewrite!
   assert.equal(personal.syncComments(withCommentsCrlf, id, comments), withCommentsCrlf);
   assert.equal(personal.syncComments(withCommentsLf, id, comments), withCommentsLf);
-  // Genuine tampering inside projected comments still fails closed.
   assert.throws(() => personal.syncComments(withCommentsCrlf.replace("Line one", "Tampered"), id, comments), /edited manually/);
 
-  // Rollover full connected subtree return + cross-file duplicate healing.
   const parentId = core.newId();
   const childId = core.newId();
   const grandchildId = core.newId();
@@ -516,7 +503,6 @@ test("V3-17: parsePersonalTasks masks code fences, syncComments normalizes CRLF 
   q1Body = personal.appendTask(q1Body, { version: 1, id: childId, owner: "alice", title: "Child Done", status: "done", parentId, assignees: ["alice"], editors: [], permission: "team", priority: "none" });
   q1Body = personal.appendTask(q1Body, { version: 1, id: grandchildId, owner: "alice", title: "Grandchild Reopened", status: "todo", parentId: childId, assignees: ["alice"], editors: [], permission: "team", priority: "none" });
 
-  // Verify returnPlan even when duplicate is NOT present first.
   let cleanQ1 = "";
   cleanQ1 = personal.appendTask(cleanQ1, { version: 1, id: parentId, owner: "alice", title: "Parent Done", status: "done", assignees: ["alice"], editors: [], permission: "team", priority: "none" });
   cleanQ1 = personal.appendTask(cleanQ1, { version: 1, id: childId, owner: "alice", title: "Child Done", status: "done", parentId, assignees: ["alice"], editors: [], permission: "team", priority: "none" });
@@ -530,7 +516,6 @@ test("V3-17: parsePersonalTasks masks code fences, syncComments normalizes CRLF 
   const plan = treeFx.service.returnPlan("alice", memberPath("alice"));
   assert.deepEqual(plan.get(rolledPath("alice")), [parentId, childId, grandchildId]);
 
-  // Duplicate across reversed scan order quarantines ONLY rolled file (exposing public shape without internal stage) and heals on tidyTaskFiles.
   const dupFx = createServiceFixture({
     [rolledPath("alice")]: frontmatterNote({ orbit_kind: "personal-tasks", orbit_owner: "alice" }, q1Body),
     [memberPath("alice")]: liveEmpty,
@@ -558,11 +543,10 @@ test("V3-30: blockquote and callout Tasks API toggling strips/restores quote pre
   ].join("\n");
   const f = createServiceFixture({ [notePath]: initial });
   let failToggle = false;
-  // Simulate obsidian-tasks-plugin API that strictly rejects lines starting with `>` unless prefix was stripped.
   f.app.plugins.plugins["obsidian-tasks-plugin"] = {
     apiV1: {
       executeToggleTaskDoneCommand(line) {
-        if (failToggle) return line; // Ambiguous / unchanged -> must fail BEFORE intent write.
+        if (failToggle) return line;
         assert.equal(line.trimStart().startsWith(">"), false);
         return line.replace("- [ ]", "- [x]").replace(/( \^orbit-[\w-]+)?$/, " ✅ 2026-11-14$1");
       },
@@ -573,13 +557,11 @@ test("V3-30: blockquote and callout Tasks API toggling strips/restores quote pre
   const tasks = f.service.list().filter((r) => r.nativeKind === "todo");
   assert.equal(tasks.length, 2);
 
-  // Failing Tasks API call must leave ZERO tasks-api-toggle-intent records in audit history.
   failToggle = true;
   await assert.rejects(f.service.toggleTask(tasks[0].id, tasks[0].heads), /Tasks/);
   const historyFilesBefore = [...f.files.keys()].filter((p) => p.includes("/history/"));
   assert.equal(historyFilesBefore.length, 0);
 
-  // Succeeding Tasks API toggle preserves `> ` and `> > ` prefixes and marks task done.
   failToggle = false;
   const updated1 = await f.service.toggleTask(tasks[0].id, tasks[0].heads);
   assert.equal(updated1.values.status, "done");
@@ -597,7 +579,6 @@ test("S4-02: personal task block-level optimistic lock ignores sibling edits and
   const b = await f.service.createTask({ title: "Task B", assignees: ["alice", "bob"] });
   const headsA = [...a.heads];
 
-  // Edit sibling task B directly on disk AND sync comments inside Task A without updating A's user content.
   const filePath = memberPath("alice");
   let raw = f.files.get(filePath);
   raw = personal.updatePersonalTask(raw, b.id, { title: "Task B Edited on Disk" });
@@ -609,12 +590,10 @@ test("S4-02: personal task block-level optimistic lock ignores sibling edits and
   }]);
   f.put(filePath, raw, true);
 
-  // Updating A with pre-edit headsA succeeds!
   const updatedA = await f.service.updateTask(a.id, { priority: "high" }, { expectedHeads: headsA });
   assert.equal(updatedA.values.priority, "high");
   assert.equal(f.service.get(b.id).values.title, "Task B Edited on Disk");
 
-  // Direct edit to Task A itself invalidates Task A's block head and rejects stale heads.
   const latestHeadsA = [...updatedA.heads];
   f.put(filePath, personal.updatePersonalTask(f.files.get(filePath), a.id, { title: "Task A Mutated Externally" }), true);
   await f.service.scan();
@@ -629,21 +608,17 @@ test("S4-03: bilateral related persistence across edits, owner/quarantined safet
   const bOwnerOnly = await f.service.createTask({ title: "Bob Private Task", assignees: ["bob"], permission: "owner" });
   f.as("alice");
 
-  // Linking B persists symmetrically on both A and B.
   await f.service.updateTask(a.id, { related: [b.id] }, { expectedHeads: a.heads });
   assert.deepEqual(f.service.get(a.id).values.related, [b.id]);
   assert.deepEqual(f.service.get(b.id).values.related, [a.id]);
 
-  // Removing link on A removes from B too.
   await f.service.updateTask(a.id, { related: [] }, { expectedHeads: f.service.get(a.id).heads });
   assert.deepEqual(f.service.get(a.id).values.related, []);
   assert.deepEqual(f.service.get(b.id).values.related, []);
 
-  // Linking owner-only peer B succeeds on Alice side even when Bob side rejects write.
   await f.service.updateTask(a.id, { related: [bOwnerOnly.id] }, { expectedHeads: f.service.get(a.id).heads });
   assert.deepEqual(f.service.get(a.id).values.related, [bOwnerOnly.id]);
 
-  // Linking a deleted or archived task: create Note C, link it, then archive/delete it and run repairRelations.
   const archivedId = core.newId();
   const archivedNotePath = "Notes/doc-archived.md";
   f.put(archivedNotePath, frontmatterNote({
@@ -659,10 +634,8 @@ test("S4-03: bilateral related persistence across edits, owner/quarantined safet
   await f.service.updateTask(a.id, { related: [bOwnerOnly.id, archivedId, goneId] }, { expectedHeads: f.service.get(a.id).heads });
   f.drop(gonePath);
   await f.service.scan();
-  // Archived ID must stay excluded from computed relatedIds immediately.
   assert.deepEqual(f.service.get(a.id).relatedIds, [bOwnerOnly.id]);
 
-  // repairRelations strips deleted/archived links while keeping valid un-quarantined/existing targets.
   await f.service.repairRelations();
   assert.deepEqual(f.service.get(a.id).values.related, [bOwnerOnly.id]);
 });
@@ -707,7 +680,6 @@ test("S4-04: retires bases-view.js, BASE export, tasks.base generation, and clea
   await f.service.ensureStore();
   assert.equal([...f.files.keys()].some((p) => p.endsWith("tasks.base")), false);
 
-  // moveStore removes untouched legacy Agent/collaboration/tasks.base instead of copying it into layout 2.
   const moveFx = createServiceFixture({
     "Agent/collaboration/README.md": storePages.storeReadme(1, "Agent/collaboration", "Agent/collaboration"),
     "Agent/collaboration/tasks.base": legacyBase,
@@ -752,12 +724,10 @@ test("S4-05: persists Format 2 quorum extensions idempotently so late offline vo
   const aliceFx = createJournalFixture("alice", { files: { [decisionPath]: `${JSON.stringify(createdEvent, null, 2)}\n` } });
   await aliceFx.journal.load();
 
-  // Sync decision only to Bob before Alice goes offline.
   for (const [k, v] of aliceFx.files) bobFiles.set(k, v);
   for (const k of aliceFx.folders) bobFolders.add(k);
   for (const [k, v] of aliceFx.stats) bobStats.set(k, v);
 
-  // Offline Alice votes BEFORE T0 (at T0 - 30s).
   const aliceVoteAt = new Date(t0Ms - 30 * 1000).toISOString();
   const aliceBallotEvent = {
     schema: 1,
@@ -772,7 +742,6 @@ test("S4-05: persists Format 2 quorum extensions idempotently so late offline vo
   aliceFx.files.set(`Collaboration/log/events/${aliceVoteAt.slice(0, 7)}/${aliceBallotEvent.id}.json`, `${JSON.stringify(aliceBallotEvent, null, 2)}\n`);
   await aliceFx.journal.load();
 
-  // Online Bob sees 0 synced votes at nowMs (5m after T0, past 2m grace and inside extension 1), votes -> auto-persists extension flag!
   const bobFx = createJournalFixture("bob", { files: bobFiles, folders: bobFolders, stats: bobStats });
   await bobFx.journal.load();
   await bobFx.journal.mutate("ballot", `${decisionId}--bob`, {
@@ -782,7 +751,6 @@ test("S4-05: persists Format 2 quorum extensions idempotently so late offline vo
   const extFlagsAfterFirst = [...bobFx.files.keys()].filter((p) => p.includes("/flags/"));
   assert.equal(extFlagsAfterFirst.length, 1);
 
-  // Re-voting or calling persistExtension twice stays idempotent (zero duplicate extension flags).
   await bobFx.journal.mutate("ballot", `${decisionId}--bob`, {
     decisionId, choices: ["b"], otherText: "", withdrawn: false,
   }, { expectedHeads: bobFx.journal.get("ballot", `${decisionId}--bob`).heads });
@@ -790,7 +758,6 @@ test("S4-05: persists Format 2 quorum extensions idempotently so late offline vo
   assert.equal(extCall.extended, false);
   assert.equal([...bobFx.files.keys()].filter((p) => p.includes("/flags/")).length, 1);
 
-  // Merge offline Alice's ballot into Bob's journal -> BOTH votes remain valid!
   const mergedFiles = new Map([...bobFx.files, ...aliceFx.files]);
   const merged = createJournalFixture("alice", { files: mergedFiles });
   await merged.journal.load();
@@ -829,7 +796,6 @@ test("S4-06: Other winner resolves automatically when normalized text matches, w
     });
   }
 
-  // Case 1: Unanimous normalized Other text resolves automatically with outcome "other".
   await f.journal.mutate("ballot", `${dUnanimous}--alice`, { decisionId: dUnanimous, choices: ["other"], otherText: " Route   C ", withdrawn: false });
   f.as("bob");
   await f.journal.mutate("ballot", `${dUnanimous}--bob`, { decisionId: dUnanimous, choices: ["other"], otherText: "Route C", withdrawn: false });
@@ -846,7 +812,6 @@ test("S4-06: Other winner resolves automatically when normalized text matches, w
   assert.equal(stateUnanimous.decidedBy, "votes");
   assert.equal(stateUnanimous.waiting, "");
 
-  // Case 2: Differing Other answers wait for owner, and owner can close with outcome: "other".
   f.as("alice");
   await f.journal.mutate("ballot", `${dSplit}--alice`, { decisionId: dSplit, choices: ["other"], otherText: "Route C", withdrawn: false });
   f.as("bob");
@@ -864,7 +829,6 @@ test("S4-06: Other winner resolves automatically when normalized text matches, w
   const closed = await f.journal.mutate("decision", dSplit, { status: "closed", outcome: "other", rationale: "Pick C" });
   assert.equal(closed.values.outcome, "other");
 
-  // Case 3: Tie between "a" and "other" returns tied: ["a", "other"], never conflated as waiting on differing Other.
   await f.journal.mutate("ballot", `${dTie}--alice`, { decisionId: dTie, choices: ["a"], otherText: "", withdrawn: false });
   f.as("bob");
   await f.journal.mutate("ballot", `${dTie}--bob`, { decisionId: dTie, choices: ["other"], otherText: "Alternative", withdrawn: false });
@@ -883,7 +847,6 @@ test("S4-11: unrelated quarantined note does not block board GC, clock skew yiel
   const t2 = core.newId();
   const deletedId = core.newId();
 
-  // Case 1: unrelated bad-YAML note quarantined alongside healthy tasks still allows board layout GC of deletedId.
   const f = createServiceFixture({
     "Notes/broken.md": "---\n: bad: [yaml\n---\n- [ ] Broken @alice",
     "Notes/good.md": `- [ ] Live One @alice ^orbit-${t1}`,
@@ -902,7 +865,6 @@ test("S4-11: unrelated quarantined note does not block board GC, clock skew yiel
   assert.equal(savedAfterNoteQuarantine.has(deletedId), false);
   assert.equal(savedAfterNoteQuarantine.get(t1).x, 120);
 
-  // Case 2: quarantined personal-tasks file preserves its last persisted task IDs and freezes GC.
   const keptPersistedId = core.newId();
   const personalQuarantineFx = createServiceFixture({
     [memberPath("alice")]: frontmatterNote(
@@ -929,7 +891,6 @@ test("S4-11: unrelated quarantined note does not block board GC, clock skew yiel
   assert.equal(savedPersonalQuarantine.has(keptPersistedId), true);
   assert.equal(savedPersonalQuarantine.has(deletedId), true);
 
-  // Case 3: clock skew downranking + advanceClockSkew in board-layout.
   const nowMs = Date.parse("2026-11-14T12:00:00.000Z");
   const skewedFutureAt = "2099-01-01T00:00:00.000Z";
   const plausibleAt = "2026-11-14T11:00:00.000Z";
@@ -939,8 +900,7 @@ test("S4-11: unrelated quarantined note does not block board GC, clock skew yiel
   ], { now: nowMs });
   assert.equal(folded[0].x, 250);
 
-  // Slight forward peer skew within MAX_SKEW_MS advances local move timestamp past peer's time so local move wins.
-  const peerAt = "2026-11-14T13:00:00.000Z"; // +1 hour ahead
+  const peerAt = "2026-11-14T13:00:00.000Z";
   const merged = boardLayout.merge(
     [],
     [{ id: t2, x: 400, y: 500, at: plausibleAt }],
@@ -949,7 +909,6 @@ test("S4-11: unrelated quarantined note does not block board GC, clock skew yiel
   );
   assert.ok(Date.parse(merged[0].at) > Date.parse(peerAt));
 
-  // Case 4: task-graph layered spreads pure related components horizontally and uses custom heights.
   const r1 = { id: t1, values: { parentId: "", blockedBy: [] }, relatedIds: [] };
   const r2 = { id: t2, values: { parentId: "", blockedBy: [] }, relatedIds: [] };
   const t3 = core.newId();
@@ -960,11 +919,8 @@ test("S4-11: unrelated quarantined note does not block board GC, clock skew yiel
   const r5 = { id: t5, values: { parentId: "", blockedBy: [] }, relatedIds: [t4] };
   const heights = new Map([[t1, 180], [t2, 96], [t3, 120], [t4, 150], [t5, 96]]);
   const laid = taskGraph.layered([r1, r2, r3, r4, r5], [t1, t2, t3, t4, t5], { heights });
-  // Pure related pair (t4 <-> t5) spreads across columns horizontally instead of piling at x=0.
   assert.notEqual(laid.get(t4).x, laid.get(t5).x);
-  // r3 has parent t1 so sits strictly to the right of t1.
   assert.ok(laid.get(t3).x > laid.get(t1).x);
-  // Column y progression respects custom height of t1 (180 + gapY >= 180) rather than fixed 96.
   assert.ok(laid.get(t2).y - laid.get(t1).y >= 180);
 });
 
@@ -984,7 +940,6 @@ test("V3-15: non-admin review decisions allow eligible close and editor reopen w
     taskId: "", priority: "none", permission: "team", editors: [], links: [],
   });
 
-  // Non-admin reviewer bob closes with approve, then team member carol reopens, then bob closes with revise.
   const headEvent = (record) => record.history.find((ev) => ev.id === record.heads[0]);
   fx.as("bob");
   await fx.journal.mutate("decision", reviewId, { status: "closed", outcome: "approve" }, { expectedHeads: fx.journal.get("decision", reviewId).heads });
@@ -994,7 +949,6 @@ test("V3-15: non-admin review decisions allow eligible close and editor reopen w
   assert.equal(closedByBob.values.outcome, "approve");
   assert.equal(headEvent(closedByBob).actor, "bob");
 
-  // Non-eligible team member cannot close a review decision.
   fx.as("carol");
   await fx.journal.mutate("decision", reviewId, { status: "open", outcome: "" }, { expectedHeads: closedByBob.heads });
   const reopenedByCarol = fx.journal.get("decision", reviewId);
@@ -1003,21 +957,17 @@ test("V3-15: non-admin review decisions allow eligible close and editor reopen w
   assert.equal(headEvent(reopenedByCarol).actor, "carol");
   await assert.rejects(() => fx.journal.mutate("decision", reviewId, { status: "closed", outcome: "approve" }), /edit only your own/i);
 
-  // Eligible reviewer bob closes with revise and can also reopen with status-only patch (when outcome cleared or omitted per V3-15).
   fx.as("bob");
   await fx.journal.mutate("decision", reviewId, { status: "closed", outcome: "revise" });
   assert.equal(fx.journal.get("decision", reviewId).values.outcome, "revise");
 
-  // Unauthorized fields, invalid outcomes, and non-open outcomes are rejected even for eligible reviewer.
   await assert.rejects(() => fx.journal.mutate("decision", reviewId, { status: "open", outcome: "approve" }), /edit only your own/i);
   await assert.rejects(() => fx.journal.mutate("decision", reviewId, { status: "closed", outcome: "other" }), /edit only your own/i);
   await assert.rejects(() => fx.journal.mutate("decision", reviewId, { status: "open", outcome: "", rationale: "hijack" }), /edit only your own/i);
   await assert.rejects(() => fx.journal.mutate("decision", reviewId, { eligible: ["bob", "carol"] }), /edit only your own/i);
 
-  // No admin receipts were emitted for any non-admin review transition.
   assert.equal([...fx.files.keys()].filter((p) => p.includes("/admin/")).length, 0);
 
-  // Permission enforcement on reopen: participants limits reopen to eligible/editors; owner limits reopen to eligible/owner.
   fx.as("alice");
   await fx.journal.mutate("decision", teamRestrictedId, {
     title: "审阅：Restricted", options: reviewOptions, mode: "single", allowOther: false,
@@ -1037,7 +987,6 @@ test("V3-15: non-admin review decisions allow eligible close and editor reopen w
   await fx.journal.mutate("decision", teamRestrictedId, { status: "open" });
   assert.equal(fx.journal.get("decision", teamRestrictedId).values.status, "open");
 
-  // Regular (non-review) decisions and allowOther: true polls still block non-owner non-admin transitions.
   fx.as("alice");
   await fx.journal.mutate("decision", nonReviewId, {
     title: "Pick Release Date", options: [{ id: "a", label: "Monday" }, { id: "b", label: "Friday" }], mode: "single", allowOther: false,
@@ -1051,7 +1000,6 @@ test("V3-15: non-admin review decisions allow eligible close and editor reopen w
   await assert.rejects(() => fx.journal.mutate("decision", nonReviewId, { status: "closed", outcome: "a" }), /edit only your own/i);
   await assert.rejects(() => fx.journal.mutate("decision", fakeAllowOtherId, { status: "closed", outcome: "approve" }), /edit only your own/i);
 
-  // Direct project() order-independence across concurrent branches using causal-ancestor snapshots.
   const dagId = core.newId();
   const rootEv = {
     schema: 1, id: core.newId(), entity: "decision", entityId: dagId, actor: "alice", at: "2026-11-14T10:00:00.000Z", parents: [],
@@ -1155,26 +1103,22 @@ test("V3-06: WorkspaceService enforces plugin.access.ready() and plugin.access.c
   assert.ok(blockedRec);
   assert.ok(blockedMention);
 
-  // Blocked folder refuses updateTask, toggleTask, pinTask, createDocument, updateDocument, moveTaskBlocks.
   await assert.rejects(f.service.updateTask(blockedRec.id, { title: "Hijacked" }), /Access rules restrict edit/);
   await assert.rejects(f.service.toggleTask(blockedRec.id, blockedRec.heads), /Access rules restrict edit/);
   await assert.rejects(f.service.pinTask(blockedRec.id), /Access rules restrict edit/);
   await assert.rejects(f.service.createDocument("Notes/Blocked/new-doc.md", "# Denied"), /Access rules restrict create/);
   assert.equal(f.files.has("Notes/Blocked/new-doc.md"), false);
 
-  // promote() catches pinTask denial in notes and still creates the task in member's editable task file.
   const promoteNotes = [];
   const promoted = await f.service.promote(blockedMention.id, {}, { notes: promoteNotes });
   assert.ok(promoted.source.personal);
   assert.equal(promoteNotes.some((msg) => /Access rules restrict/.test(msg)), true);
 
-  // syncSymmetricRelated cleanly skips peer in denied folder without blocking local edit.
   const localTask = await f.service.createTask({ title: "Local task", assignees: ["alice"] });
   await f.service.updateTask(localTask.id, { related: [peerTaskId] }, { expectedHeads: localTask.heads });
   assert.deepEqual(f.service.get(localTask.id).values.related, [peerTaskId]);
   assert.deepEqual(f.service.get(peerTaskId).values.related || [], []);
 
-  // Open note works for owner alice, then fails access check when denied folder added or permission restricted.
   const openDocHash = md.digest(f.files.get(openNote));
   await f.service.updateDocument(openNote, { priority: "high" }, openDocHash);
   assert.equal(f.service.get(docTaskId).values.priority, "high");
@@ -1185,7 +1129,6 @@ test("V3-06: WorkspaceService enforces plugin.access.ready() and plugin.access.c
   await assert.rejects(f.service.moveTaskBlocks("alice", aliceTasks, movedTarget, [localTask.id], "tasks-rolled"), /Access rules restrict/);
   deniedFolders.delete(movedTarget);
 
-  // Loading/unknown access verdicts fail closed even when enforced is false.
   f.plugin.access.can = () => ({ ok: false, reason: "loading", owners: ["bob"], enforced: false });
   await assert.rejects(f.service.createTask({ title: "During loading" }), /Access rules restrict edit/);
   await assert.rejects(f.service.createTask({ title: "New file during loading", assignees: ["carol"] }), /Access rules restrict create/);

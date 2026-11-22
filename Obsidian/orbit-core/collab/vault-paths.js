@@ -1,10 +1,5 @@
 "use strict";
 
-/**
- * Shared agent-folder resolution for Orbit Collab vaults (`V3-32`).
- * Prefers exact target case before falling back to case-insensitive matching.
- */
-
 const AGENT_FOLDERS = Object.freeze({
   archive: Object.freeze(["Archive"]),
   attachments: Object.freeze(["Attachments", "attachments"]),
@@ -27,10 +22,6 @@ function namesOf(key) {
   return names;
 }
 
-/**
- * Returns the root child spelling used for `key`, preferring exact canonical case first
- * so residual lowercase folders do not shadow migrated PascalCase folders (`V3-32`).
- */
 function resolveTop(rootNamesList, key) {
   const names = namesOf(key);
   const exact = new Set();

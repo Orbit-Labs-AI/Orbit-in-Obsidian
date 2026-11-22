@@ -1,15 +1,5 @@
 "use strict";
 
-// Who wrote a file of the team configuration (the author guard of config-sync.js), from Git alone: no Obsidian imports,
-// so a Node script can check the rule against scratch repositories.
-//
-// Merge commits are inspected across the full commit DAG without truncation cutoffs. A merge commit carries its author's
-// name over text that came from its parents: a non-maintainer merge touching the path always counts as untrusted, while a
-// maintainer merge counts as authoring the file only when its blob differs from every parent (not an auto-merge inheriting
-// a member's version). When Tools/obsidian/allowed_signers exists and is non-empty, maintainer commits must pass SSH
-// signature verification (`git verify-commit`). Plugin build artifacts are additionally verified against trusted maintainer
-// manifests (collaboration-plugins.json and team-plugins.json at each manifest's trusted maintainer commit) and compared
-// between HEAD:<path> and the working tree.
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -62,7 +52,6 @@ function parse(text, members) {
   });
 }
 
-// Full DAG commit history for `path` (includes merges, no `-n` cap).
 async function history(git, path, members = []) {
   return parse(await git.text(["log", "--full-history", FORMAT, "--", path], { ok: [0] }), members);
 }
@@ -212,8 +201,6 @@ function pathInPrefixes(path, prefixes) {
   return false;
 }
 
-// Prefetches full-history DAG commits (including `-m` split merges for `-s ours` rollback detection) across config/authority
-// prefixes in a single `git log` subprocess per HEAD OID.
 async function loadPrefixHistoryMap(git, headState, prefixes) {
   if (!headState || !prefixes.length) return null;
   const key = prefixes.join("\0");
@@ -288,7 +275,6 @@ async function resolveBlobIds(git, specs) {
 
 async function classifyMergesAndBlobs(git, path, commits, headTreeEntry = null) {
   const passThrough = new Set(), mergeAuthored = new Set();
-  // Fast path: single non-merge commit on a path currently present as a blob in HEAD.
   if (commits.length === 1 && (commits[0].parents?.length || 0) <= 1 && headTreeEntry?.type === "blob" && OID_RE.test(headTreeEntry.oid)) {
     const blobTag = `blob:${headTreeEntry.oid}`;
     const ids = new Map([[`HEAD:${path}`, blobTag], [`${commits[0].sha}:${path}`, blobTag]]);
@@ -314,7 +300,6 @@ async function classifyMergesAndBlobs(git, path, commits, headTreeEntry = null) 
   return { ids, passThrough, mergeAuthored };
 }
 
-// True when at least one commit in differingShas is not an ancestor of any commit in matchingShas.
 async function hasUnsupersededBlob(git, differingShas, matchingShas) {
   if (!differingShas.length) return false;
   if (!matchingShas.length) return true;
@@ -426,7 +411,6 @@ async function verifyCommitSignaturesBatch(git, shas, signers, context = null) {
           return;
         }
       } catch {
-        // Fall through to individual commit verification below.
       }
     }
     for (const sha of uncached) {
@@ -454,9 +438,6 @@ async function loadSigners(git, maintainers, members = [], options = {}) {
     let commits;
     try { commits = await historyForPath(git, path, members, headState, options); } catch { commits = []; }
     if (!commits.length) continue;
-    // Verify chain oldest -> newest: once non-empty allowed_signers exists, subsequent updates must be maintainer-authored
-    // AND signed by a key already present in the preceding trusted allowed_signers. Pass-through merges inherit a
-    // parent blob verbatim and are skipped; anti-rollback verifies HEAD has not reverted over a newer trusted edit.
     const { ids, passThrough, mergeAuthored } = await classifyMergesAndBlobs(git, path, commits, headTree?.get(path));
     const oldestFirst = commits.filter(item => !passThrough.has(item.sha)).reverse();
     let trustedText = "", compromised = false, everActive = false, tailUntrusted = false;
@@ -554,8 +535,6 @@ async function checkCommitsTrust(git, path, maintainers, members, commits, signe
   return { trusted: true, login: matchingOwn[0].login, sha: matchingOwn[0].sha };
 }
 
-// { trusted, login, sha, untracked? } for `path`: whether its committed content is the maintainers', the login whose
-// change makes it untrusted ("" when trusted), and the newest maintainer commit that changed it (null without one).
 async function authorship(git, path, maintainers, members = [], list = null, options = {}) {
   if (!git) return { trusted: false, login: "", sha: null, noGit: true };
   const context = options.context || { signatures: new Map() };
@@ -596,7 +575,6 @@ function collectManifestAssets(parsed, manifestPath, trustedCommit, byPlugin) {
   if (Array.isArray(parsed.optional_plugins)) for (const entry of parsed.optional_plugins) add(entry?.id, entry);
 }
 
-// Loads trusted plugin build manifests from `${trustedCommit}:${path}` (never working tree or untrusted HEAD).
 async function loadManifests(git, maintainers, members = [], options = {}) {
   if (!git) return { byPlugin: new Map(), error: "no-git" };
   const context = options.context || { signatures: new Map() };
@@ -650,8 +628,6 @@ async function readDiskBytes(git, path, readWorktree) {
   catch (error) { if (error?.code === "ENOENT") return null; throw error; }
 }
 
-// Verifies commit authorship (plus allowed_signers), HEAD:<path> + working-tree SHA-256 against trusted plugin manifests
-// at `${trustedCommit}:${manifestPath}`, and working-tree equality with HEAD:<path> for `.obsidian/` artifacts.
 async function verifyObsidianArtifact(git, path, maintainers, members = [], options = {}) {
   if (!git) return { trusted: false, reason: "no-git", login: "", sha: null, untracked: false };
   const context = options.context || { signatures: new Map() };

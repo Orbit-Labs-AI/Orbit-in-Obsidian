@@ -1,60 +1,41 @@
-// Orbit Board. Round Feature 11 (0.1.0-dev.5): "Related to me" is precise, long lists draw in pages, a task is created
-// with its relations, and the whiteboard shares positions and writes relations. Round Feature 12 (0.1.0-dev.6), on a
-// seeded board of 60 tasks (five statuses, four members, priorities, labels, projects, due dates, subtasks): the four
-// layouts switch and persist on the device; the list sets status, priority, due date and assignees in place without a
-// full redraw; it sorts both ways, groups by assignee, filters by two fields and drops one chip, hides and shows a
-// column, and keeps a folded group folded after the Board is reopened; the header stays one row at 600 px with controls
-// in More; an expanding button shows its label on hover; every layout and tab is photographed at 1,200 and 600 px in
-// the light and the dark theme; the New task dialog, opened for real in a window 800 px tall, keeps every field in reach.
-// The other steps go through the functions that take a dialog's values (Identity's requests, the Board view's own
-// methods); the kit's popovers are page elements and are clicked.
 import { readdir } from 'node:fs/promises';
 import { syncNow, waitSynced, writeNote, sleep, diskPath, readDisk, clickElement } from '../lib.mjs';
 
 const NOTE = '产品与研发/看板测试/相关性.md', BOARDS = 'Collaboration/state/boards/default', ROSTER = '团队/看板测试名册.md';
 const DATA = '.obsidian/plugins/orbit-board/data.json';
 
-// The Board view, opened on the Tasks tab with "Related to me" when it is not open yet.
 const openBoard = host => host.eval(async () => {
   const plugin = window.app.plugins.plugins['orbit-board'];
   const view = await plugin.openBoard();
   return Boolean(view?.selectTab);
 });
-// Identity's request API on a device.
 const request = (host, body) => host.eval(async body => {
   const api = window.app.plugins.plugins['orbit-identity']?.api;
   try { return { ok: true, value: await api.request(body) }; } catch (error) { return { ok: false, error: String(error?.message || error) }; }
 }, body);
-// A task as the device's workspace lists it: { id, parentId, related, children } or null.
 const taskByTitle = (host, title) => host.eval(title => {
   const api = window.app.plugins.plugins['orbit-identity']?.api, tasks = api.list('task'), task = tasks.find(item => item.values?.title === title);
   if (!task) return null;
   return { id: task.id, parentId: task.values.parentId || '', related: [...new Set([...(task.values.related || []), ...(task.relatedIds || [])])],
     children: tasks.filter(item => item.values?.parentId === task.id).map(item => item.values.title).sort() };
 }, title);
-// The fields a row shows, as the device's workspace has them now.
 const fields = (host, id) => host.eval(id => {
   const task = window.app.plugins.plugins['orbit-identity']?.api?.get('task', id);
   return task ? { status: task.values.status, priority: task.values.priority || 'none', due: task.values.due || '', assignees: task.assignees || [task.values.assignee].filter(Boolean) } : null;
 }, id);
-// What the Board lists for a tab under a member filter, by text: [{ id, kind, text, sourceId }].
 const listed = (host, mode, member = '@me') => host.eval((mode, member) => {
   const view = window.app.workspace.getLeavesOfType('orbit-board')[0]?.view, snapshot = view.plugin.snapshot();
   return view.visibleTasks(snapshot, mode, member).map(task => ({ id: task.id, kind: task.nativeKind || '', text: `${task.values.title}\n${task.source?.text || ''}`, sourceId: task.values.sourceId || '' }));
 }, mode, member);
-// Runs a method of the Board view with arguments.
 const call = (host, name, ...args) => host.eval((name, args) => { const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view; view[name](...args); return true; }, name, args);
-// Polls a condition on the host side of this scenario (a few seconds between tries).
 async function until(test, tries = 20, delay = 1500) {
   let last;
   for (let i = 0; i < tries; i++) { last = await test(); if (last) return last; await sleep(delay); }
   return last;
 }
-// The pointer through the DevTools protocol: a real hover.
 const pointer = (host, { x, y }) => host.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', clickCount: 0 });
 const frames = host => host.eval(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
 const theme = (host, dark) => host.eval(dark => { document.body.classList.toggle('theme-dark', dark); document.body.classList.toggle('theme-light', !dark); return true; }, dark);
-// Sizes the window so that the Board's leaf is `width` CSS pixels wide (both sidebars folded).
 async function size(host, width, height = 900) {
   await host.eval(() => { window.app.workspace.leftSplit?.collapse?.(); window.app.workspace.rightSplit?.collapse?.(); return true; });
   await host.cdp.send('Emulation.setDeviceMetricsOverride', { width: width + 100, height, deviceScaleFactor: 1, mobile: false });
@@ -64,9 +45,6 @@ async function size(host, width, height = 900) {
   await sleep(500);
   return host.eval(() => window.app.workspace.getLeavesOfType('orbit-board')[0].view.contentEl.clientWidth);
 }
-// Clicks rows of the open popover in order. A step names a row by its data-key ("group:assignee", "field:project") or
-// by its label ("进行中"); the popover opens first from a header control (data-action) when `action` is given and none is
-// open. Returns the rows it saw when a step is missing.
 const choose = (host, action, steps) => host.eval(async (action, steps) => {
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms)), view = window.app.workspace.getLeavesOfType('orbit-board')[0].view;
   if (action && !document.querySelector('.orbit-ui-popover')) {
@@ -82,13 +60,11 @@ const choose = (host, action, steps) => host.eval(async (action, steps) => {
   }
   return { ok: true, open: Boolean(document.querySelector('.orbit-ui-popover, .orbit-ui-date-picker')) };
 }, action, steps);
-// A press outside closes the open popover or date picker, as a click elsewhere would.
 const dismiss = host => host.eval(async () => {
   document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
   await new Promise(resolve => setTimeout(resolve, 150));
   return !document.querySelector('.orbit-ui-popover, .orbit-ui-date-picker');
 });
-// Opens the in-place editor of one row's field (status, priority, due, assignees).
 const editor = (host, id, field) => host.eval(async (id, field) => {
   const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view;
   const control = [...view.board.querySelectorAll('.orbit-board-cell-edit')].find(node => node.dataset.focusKey === `${id}-${field}`);
@@ -97,7 +73,6 @@ const editor = (host, id, field) => host.eval(async (id, field) => {
   await new Promise(resolve => setTimeout(resolve, 250));
   return true;
 }, id, field);
-// The task rows as drawn: [{ id, group, depth }] in order.
 const rows = host => host.eval(() => {
   const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view;
   return [...view.board.querySelectorAll('.orbit-board-task-row')].map(node => ({ id: node.dataset.taskId, group: node.closest('.orbit-ui-group')?.dataset.key ?? '',
@@ -114,7 +89,6 @@ export default {
     ctx.check('the Board opens on both devices', (await openBoard(maint)) && (await openBoard(bob)));
     const bobData = await readDisk(ctx.device('bob1'), DATA), maintData = await readDisk(ctx.device('maint'), DATA);
 
-    // 1. Related to me. A note that bob owns holds an @all paragraph, a mention of bob and a to-do assigned to maint.
     await writeNote(maint, NOTE, ['---', 'Author:', '  - bob', 'orbit_owner: bob', '---', '', '## 广播', '', '@all 请大家看一下这一段。', '',
       '## 提及', '', '@bob 请处理这条提及。', '', '## 待办', '', '- [ ] @maint 完成这条待办', ''].join('\n'));
     await syncNow(maint); await syncNow(bob);
@@ -135,7 +109,6 @@ export default {
     await bob.eval(() => { const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view; if (view.includeBroadcast) view.broadcastPill.click(); return true; });
     const todo = (await listed(bob, 'tasks')).some(row => row.text.includes('完成这条待办'));
     ctx.check('an inline to-do assigned to maint in a note bob owns is not listed for bob', !todo);
-    // Converting the mention: it is then listed once, as the task.
     const mention = mentions.find(row => row.text.includes('请处理这条提及'));
     const accepted = await request(bob, { operation: 'task.accept', id: mention.id, values: { assignees: ['bob'] } });
     ctx.check('bob1 converts the mention into a task', accepted.ok, accepted.error);
@@ -146,8 +119,6 @@ export default {
     });
     ctx.check('the converted mention is listed once, as the task', Boolean(once), once);
 
-    // 2. Paging: 70 tasks assigned to bob. The To do column of the board layout draws 30 cards, and more once its end
-    // marker is in view; the list draws its To do group the same way.
     for (let i = 1; i <= 70; i++) {
       const made = await request(maint, { operation: 'task.create', values: { title: `分页任务 ${String(i).padStart(2, '0')}`, assignees: ['bob'] } });
       if (!made.ok) { ctx.check(`create paging task ${i}`, false, made.error); break; }
@@ -172,9 +143,6 @@ export default {
     const more = await until(async () => { const count = await lane(); return count > 30 ? count : null; }, 10, 1000);
     ctx.check('scrolling the end marker into view draws more cards', Boolean(more), more ?? await lane());
     await ctx.shot(bob, 'paged-lane');
-    // A list keeps the rows it has drawn while the Board is open (the column above drew 60), so the list is checked in a
-    // Board opened again. Its end marker loads the next page 600 px ahead, and 30 short rows end within that, so the first
-    // draw may be two pages: whole pages, fewer than all 71 rows, and the rest once the end is in view.
     const listRows = () => bob.eval(() => window.app.workspace.getLeavesOfType('orbit-board')[0].view.board.querySelectorAll('.orbit-ui-group[data-key="todo"] .orbit-board-task-row').length);
     await call(bob, 'setLayout', 'list');
     await bob.eval(async () => {
@@ -189,7 +157,6 @@ export default {
     const nextPage = await until(async () => { const count = await listRows(); return count > firstPage ? count : null; }, 10, 800);
     ctx.check('the list draws its To do group in pages of 30 and the rest once its end is in view', firstPage >= 30 && firstPage % 30 === 0 && firstPage < 71 && nextPage > firstPage, { firstPage, nextPage });
 
-    // 3. A task created with a parent, one related task and two new subtasks.
     const parent = await request(maint, { operation: 'task.create', values: { title: '关系父任务', assignees: ['maint'] } });
     const related = await request(maint, { operation: 'task.create', values: { title: '关系关联任务', assignees: ['maint'] } });
     const created = parent.ok && related.ok ? await request(maint, { operation: 'task.create', values: { title: '关系主任务', assignees: ['maint'], parentId: parent.value.id,
@@ -202,7 +169,6 @@ export default {
     const onBob = await until(async () => { const task = await taskByTitle(bob, '关系主任务'); return expected(task) ? task : null; }, 10, 1500);
     ctx.check('bob1: the same relations after one sync', Boolean(onBob), onBob || await taskByTitle(bob, '关系主任务'));
 
-    // 4. Whiteboard positions: maint moves one card; its own file under state/boards/default holds it; bob1 sees it.
     const moved = onMaint?.id || created.value?.id;
     const saved = await maint.eval(async id => {
       const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view;
@@ -227,7 +193,6 @@ export default {
     }, 10, 1500);
     ctx.check('bob1 sees the position after a sync', Boolean(seen), seen);
 
-    // 5. Edges on the whiteboard: "As subtask" (作为子任务) sets the parent; an edge that would close a cycle is refused.
     const a = await request(maint, { operation: 'task.create', values: { title: '连线甲', assignees: ['maint'] } });
     const b = await request(maint, { operation: 'task.create', values: { title: '连线乙', assignees: ['maint'] } });
     ctx.check('two tasks to connect exist', a.ok && b.ok, a.error || b.error);
@@ -244,8 +209,6 @@ export default {
     ctx.check('the refusal is kept for the card that would change', Boolean(shown), shown);
     await ctx.shot(maint, 'edges');
 
-    // 6. A realistic board on maint: a roster adds alice and carol to maint and bob; 60 tasks over five statuses, with
-    // priorities that do not follow the statuses, labels, projects, due dates (some overdue, some none) and subtasks.
     await writeNote(maint, ROSTER, ['| 账号 | 角色 |', '| --- | --- |', '| `maint` | 维护者 |', '| `bob` | 成员 |', '| `alice` | 成员 |', '| `carol` | 成员 |', ''].join('\n'));
     const roster = await maint.eval(async path => {
       const api = window.app.plugins.plugins['orbit-identity'].api;
@@ -270,7 +233,6 @@ export default {
     }
     const listedSeed = await until(async () => (await maint.eval(ids => { const api = window.app.plugins.plugins['orbit-identity'].api; return ids.every(id => api.get('task', id)); }, seeded)) || null, 20, 1000);
     ctx.check('60 tasks were seeded over five statuses and four members', seeded.length === 60 && Boolean(listedSeed) && fallbacks === 0, { seeded: seeded.length, fallbacks });
-    // Votes and one discussion, so the other tabs have rows.
     const votes = await maint.eval(async () => {
       const api = window.app.plugins.plugins['orbit-decisions']?.api, day = offset => { const date = new Date(); date.setDate(date.getDate() + offset); return date.toISOString().slice(0, 10); };
       if (typeof api?.request !== 'function') return ['no request API'];
@@ -282,20 +244,17 @@ export default {
       return made;
     });
     ctx.note(`votes seeded: ${JSON.stringify(votes)}`);
-    // Comments are guarded by the topic's heads (and a task kept in a note by the note's hash) as displayed.
     const topics = [['task', seeded[0], '@bob 列表的列宽请再看一下，标签列有点挤。'], ['task', seeded[7], '这一条我来跟进，周五前给出方案。'], ['decision', votes[0], '我倾向于默认用列表，看板留给按状态拖动的场景。']];
     for (const [kind, id, text] of topics) {
       const guard = await maint.eval((kind, id) => { const record = window.app.plugins.plugins['orbit-identity'].api.get(kind, id); return record ? { heads: record.heads, hash: record.source?.documentHash } : null; }, kind, id);
       const said = guard ? await request(maint, { operation: 'comment.add', topicKind: kind, topicId: id, text, expectedTopicHeads: guard.heads, ...(guard.hash ? { expectedSourceHash: guard.hash } : {}) }) : { ok: false, error: 'no topic' };
       ctx.note(`discussion on ${kind} seeded: ${said.ok ? 'ok' : said.error}`);
     }
-    // Three agent pages under review: waiting for maint, changes requested in round 2, approved.
     for (const [name, state, reviewers, author, round] of [['列表视图调研', 'pending', ['maint'], 'bob', 1], ['看板交互审计', 'changes-requested', ['maint', 'alice'], 'carol', 2], ['筛选器命名建议', 'approved', ['maint'], 'alice', 1]]) {
       await writeNote(maint, `产品与研发/看板测试/${name}.md`, ['---', 'origin: agent', `Author: [${author}]`, `orbit_owner: ${author}`, `orbit_reviewers: [${reviewers.join(', ')}]`,
         `status: ${state === 'approved' ? 'done' : 'review'}`, `orbit_review: ${state}`, `orbit_review_round: ${round}`, '---', '', `${name}的正文。`, ''].join('\n'));
     }
 
-    // 7. The four layouts switch and persist on this device (local storage per vault and account), never in data.json.
     await size(maint, 1200);
     await maint.eval(() => { const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view; view.selectTab('tasks', ''); view.setGroup('status'); return true; });
     const shapes = { list: '.orbit-board-rows.is-list .orbit-board-task-row', table: '.orbit-board-rows.is-table .orbit-ui-thead', board: '.orbit-board-lane .orbit-board-card', whiteboard: '.orbit-board-wb-viewport' };
@@ -323,7 +282,6 @@ export default {
     ctx.check('a reopened Board comes back in the chosen layout', reopened?.layout === 'table', reopened);
     await size(maint, 1200);
 
-    // 8. In place in the list: priority, due date, assignees and status write the task; the list is not drawn again.
     await maint.eval(() => { const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view; view.setLayout('list'); view.setGroup('status'); view.setSort('tasks', 'created'); return true; });
     const target = await taskByTitle(maint, '提及页按文档分组 1');
     const marked = await maint.eval(id => {
@@ -363,8 +321,6 @@ export default {
     ctx.check('a status set in place writes the task; the row moves to its group while the list and other rows stay', statusPick.ok && afterStatus?.row.list && afterStatus.row.other, { statusPick, afterStatus });
     await ctx.shot(maint, 'list-edited');
 
-    // 9. Sort by due date and by priority, both ways: the table's header sorts, a second click reverses. Tasks without
-    // the value come last either way; subtasks stay under their parents, so the order is read on top-level rows.
     await call(maint, 'setLayout', 'table');
     const RANKS = { urgent: 4, high: 3, medium: 2, low: 1, none: 0 };
     const order = async () => {
@@ -390,7 +346,6 @@ export default {
     const prioAsc = await header('priority'), prioAscOk = sorted(await order(), 'priority', 'asc');
     ctx.check('sorting by priority works both ways, tasks without one last', prioDesc === 'descending' && prioDescOk && prioAsc === 'ascending' && prioAscOk, { prioDesc, prioDescOk, prioAsc, prioAscOk });
 
-    // 10. Group by assignee (Display → Group by → Assignee): a group per member, each row under the members it names.
     await maint.eval(() => { const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view; view.setLayout('list'); view.setSort('tasks', 'created', 'desc'); return true; });
     const grouping = await choose(maint, 'display', ['group', 'group:assignee']);
     await dismiss(maint);
@@ -408,7 +363,6 @@ export default {
     await ctx.shot(maint, 'list-by-assignee');
     await call(maint, 'setGroup', 'status');
 
-    // 11. Filter by two fields (status, then priority), then remove the priority chip.
     const filtering = await choose(maint, 'filter', ['状态', '进行中', '状态', '优先级', '高']);
     await dismiss(maint);
     const two = await maint.eval(() => {
@@ -430,7 +384,6 @@ export default {
     ctx.check('removing the priority chip keeps the status filter only', one.chips.join() === 'status' && one.status && one.priorities.length > 1, one);
     await call(maint, 'clearFilters');
 
-    // 12. Hide and show a column (Display → Fields → Project).
     const projectCells = () => maint.eval(() => { const board = window.app.workspace.getLeavesOfType('orbit-board')[0].view.board; return { cells: board.querySelectorAll('.orbit-board-task-row .is-project').length, rows: board.querySelectorAll('.orbit-board-task-row').length }; });
     const hide = await choose(maint, 'display', ['field:project']); await dismiss(maint);
     const hidden = await projectCells();
@@ -438,7 +391,6 @@ export default {
     const back = await projectCells();
     ctx.check('the Project column hides and comes back', hide.ok && show.ok && hidden.cells === 0 && hidden.rows > 0 && back.cells === back.rows && back.rows > 0, { hide, show, hidden, back });
 
-    // 13. Fold a group; after the Board is reopened it is still folded.
     const folded = await maint.eval(async () => {
       const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view, group = view.board.querySelector('.orbit-ui-group[data-key="done"]');
       group?.querySelector('.orbit-ui-group-toggle')?.click();
@@ -454,7 +406,6 @@ export default {
     await maint.eval(() => { window.app.workspace.getLeavesOfType('orbit-board')[0].view.board.querySelector('.orbit-ui-group[data-key="done"] .orbit-ui-group-toggle')?.click(); return true; });
     ctx.check('the device\'s choices left data.json unchanged on maint', (await readDisk(ctx.device('maint'), DATA)) === maintData);
 
-    // 14. At 600 px the header stays one row and moves controls into More.
     const header600 = await size(maint, 600);
     await frames(maint); await sleep(300);
     const narrow = await maint.eval(() => {
@@ -476,7 +427,6 @@ export default {
     ctx.check('More lists the folded controls', moreMenu.length > 0, moreMenu);
     await size(maint, 1200);
 
-    // 15. An expanding button (Display) shows its label while hovered and folds it back.
     const labelWidth = () => maint.eval(() => Math.round(window.app.workspace.getLeavesOfType('orbit-board')[0].view.contentEl.querySelector('[data-action="display"] .orbit-ui-btn-label').getBoundingClientRect().width));
     const spot = await maint.eval(() => { document.activeElement?.blur?.(); const box = window.app.workspace.getLeavesOfType('orbit-board')[0].view.contentEl.querySelector('[data-action="display"]').getBoundingClientRect(); return { x: Math.round(box.left + 12), y: Math.round(box.top + box.height / 2) }; });
     await pointer(maint, { x: 5, y: 880 }); await sleep(700);
@@ -488,7 +438,6 @@ export default {
     const after = await labelWidth();
     ctx.check('Display shows its label while hovered and folds it back', rest === 0 && hovered > 10 && after === 0, { rest, hovered, after });
 
-    // 16. Every layout and every tab at 1,200 and 600 px, light and dark, with the first groups open.
     const views = [['tasks', 'list'], ['tasks', 'table'], ['tasks', 'board'], ['tasks', 'whiteboard'], ['mentions'], ['reviews'], ['decisions'], ['posts']];
     for (const dark of [false, true]) {
       await theme(maint, dark);
@@ -515,7 +464,6 @@ export default {
         ctx.check(`${dark ? 'dark' : 'light'} at ${width} px: the header is one 36 px row on every tab`, heights.every(height => height === 36), heights);
       }
     }
-    // The Display and Filter popovers.
     await theme(maint, false); await size(maint, 1200);
     await maint.eval(() => { const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view; view.selectTab('tasks', ''); view.setLayout('list'); return true; });
     await choose(maint, 'display', []); await ctx.shot(maint, 'display-popover');
@@ -524,9 +472,6 @@ export default {
     await choose(maint, null, ['sort']); await ctx.shot(maint, 'display-sort-choices'); await dismiss(maint);
     await choose(maint, 'filter', []); await ctx.shot(maint, 'filter-popover'); await dismiss(maint);
 
-    // 17. New task, a real dialog, in a window 800 px tall: it stays inside the window, its footer with 创建任务 shows,
-    //     and every field of its form scrolls into reach above that sticky footer, those behind 更多字段 once that
-    //     disclosure is opened. Cancel closes it and creates nothing.
     await maint.cdp.send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 1, mobile: false });
     await sleep(400);
     const tasksBefore = await maint.eval(() => window.app.plugins.plugins['orbit-identity'].api.list('task').length);
@@ -538,13 +483,11 @@ export default {
       if (!modal) return { open: false, containers: document.querySelectorAll('.modal-container').length };
       await wait(400);
       const body = modal.querySelector('.modal-content'), footer = modal.querySelector('.orbit-ui-modal-footer'), box = modal.getBoundingClientRect();
-      // Every field a person sees (none behind a closed disclosure), scrolled into view the way focus scrolls it.
       const measure = async () => {
         const fields = [];
         for (const node of [...modal.querySelectorAll('[data-field]')].filter(item => item.getClientRects().length && !item.parentElement?.closest('details:not([open])'))) {
           node.scrollIntoView({ block: 'nearest' }); await wait(80);
           const field = node.getBoundingClientRect(), view = body.getBoundingClientRect(), floor = Math.min(view.bottom, footer?.getBoundingClientRect().top ?? view.bottom);
-          // In reach: the field's first line shows inside the scrolling body, above the footer.
           const inReach = field.top >= view.top - 1 && Math.min(field.bottom, field.top + 24) <= floor + 1;
           fields.push({ field: node.dataset.field, reach: inReach, ...(inReach ? {} : { top: Math.round(field.top), bottom: Math.round(field.bottom), floor: Math.round(floor), body: [Math.round(view.top), Math.round(view.bottom)],
             scroll: [Math.round(body.scrollTop), body.scrollHeight - body.clientHeight] }) });
@@ -569,11 +512,6 @@ export default {
     ctx.check('Cancel closes it and creates no task', cancelled && !closed.dialog && closed.tasks === tasksBefore, { cancelled, ...closed, before: tasksBefore });
     if (closed.dialog) await maint.eval(() => { document.querySelectorAll('.modal.orbit-board-dialog').forEach(node => node.closest('.modal-container')?.querySelector('.modal-close-button')?.click()); return true; });
 
-    // 18. Fixes after the documentation pass (0.1.0-dev.6). A drop in the table changes no field and raises no error; in
-    //     the list and the board a drop into a group sets the grouped field to that group's value; an inline to-do cannot
-    //     be dragged but can hold a subtask; a click on comment text in a thread under a row navigates nowhere; the team
-    //     default archivedOpen opens the Archived decisions; a member link and a jump to a discussion leave this device's
-    //     filters alone; a shared view stores only filters that builds before 0.1.0-dev.6 read.
     {
       await size(maint, 1200);
       const wanted = id => maint.eval(id => {
@@ -588,9 +526,6 @@ export default {
         return true;
       }, list);
       const deviceView = () => maint.eval(() => window.app.loadLocalStorage(`orbit-board-view:${window.app.plugins.plugins['orbit-identity'].api.getActor()}`) || {});
-      // A person's drag of one task's row or card, as its events fire: dragstart on it, dragover and drop where it lands
-      // (`group`: below the last row of that group or column; `onto`: the middle of another task; `before`: just inside
-      // the top of another task), then dragend. Returns whether a drag started and what the status line says.
       const drag = (id, at) => maint.eval(async (id, at) => {
         const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
         const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view;
@@ -624,8 +559,6 @@ export default {
       }, id, at);
       const unchanged = (before, after) => Boolean(before && after) && ['status', 'priority', 'project'].every(key => before[key] === after[key]) && before.assignees.join() === after.assignees.join();
 
-      // 18a. The table is one flat list: a drag reorders it (under Manual order), Alt+↓ too, and neither changes a field
-      //      or raises "Unknown status column.", under status grouping or under priority grouping.
       await steps([['selectTab', 'tasks', ''], ['clearFilters'], ['setLayout', 'list'], ['setGroup', 'status'], ['setSort', 'tasks', 'created', 'desc'], ['setLayout', 'table']]);
       const tableIds = (await rows(maint)).filter(item => !item.depth && seeded.includes(item.id)).map(item => item.id);
       const [rowA, rowB] = [tableIds[3], tableIds[0]], tableBefore = await wanted(rowA);
@@ -646,8 +579,6 @@ export default {
         [underStatus, underPriority, altDown].every(result => !result.error && result.tone !== 'error') && underStatus.started && unchanged(tableBefore, afterStatusDrop) && unchanged(tableBefore, afterPriorityDrop) && unchanged(tableBefore, afterAlt),
         { underStatus, underPriority, altDown, tableBefore, afterStatusDrop, afterPriorityDrop, afterAlt });
 
-      // 18b. In the list and the board, a drop into a group sets the grouped field to that group's value; the "none"
-      //      group clears it (priority, project), and under assignee grouping the member it came from leaves.
       const moving = await maint.eval(ids => {
         const api = window.app.plugins.plugins['orbit-identity'].api;
         const found = ids.map(id => api.get('task', id)).find(record => record && !record.values.parentId && (record.values.priority || 'none') === 'low' && record.values.project
@@ -673,8 +604,6 @@ export default {
         Boolean(moving) && groupDrops.length === 7 && groupDrops.every(item => item.ok), { moving, groupDrops });
       await steps([['setLayout', 'list'], ['setGroup', 'status']]);
 
-      // 18c. An inline to-do (a line of a note) cannot be dragged, in the list or on the board; a task dropped onto it
-      //      becomes its subtask, as the Relations picker allows.
       await writeNote(maint, '产品与研发/看板测试/行内待办.md', ['---', 'orbit_owner: maint', '---', '', '- [ ] @maint 行内待办拖动测试', ''].join('\n'));
       const inlineId = await until(() => maint.eval(() => window.app.plugins.plugins['orbit-identity'].api.list('task').find(record => record.source && !record.source.managed && !record.source.documentTask
         && String(record.values.title || '').includes('行内待办拖动测试'))?.id || null), 20, 1000);
@@ -692,8 +621,6 @@ export default {
       ctx.check('a task dropped onto an inline to-do becomes its subtask', Boolean(nested) && onto.tone !== 'error', { onto, nested: nested || await wanted(holder.value?.id) });
       await steps([['setSearch', ''], ['renderData']]);
 
-      // 18d. A click on the text of a comment in a thread opened under a row opens nothing: the row neither navigates
-      //      nor opens details (Discussions and Decisions rows, a real click).
       const clickComment = async (tab, selector) => {
         await steps([['selectTab', tab, '']]);
         const opened = await maint.eval(async selector => {
@@ -712,7 +639,6 @@ export default {
         const before = await where(), clicked = await clickElement(maint, `${selector} .orbit-discussion-text`);
         await sleep(1500);
         const after = await where();
-        // When the click did navigate, the steps after this one need every dialog closed and the Board back in front.
         if (after.modals > before.modals || after.view !== 'orbit-board') {
           await maint.eval(() => { for (const modal of [...(window.app.plugins.plugins['orbit-board'].modals || [])]) modal.close(); return true; });
           for (let i = 0; i < 3 && await maint.eval(() => document.querySelectorAll('.modal-container').length > 0); i++) { await maint.key('Escape', 'Escape', 27); await sleep(300); }
@@ -727,8 +653,6 @@ export default {
         [postClick, decisionClick].every(result => result.opened.text && result.clicked && result.after.modals === result.before.modals && result.after.view === 'orbit-board' && result.after.file === result.before.file),
         { postClick, decisionClick });
 
-      // 18e. The team default archivedOpen opens the Archived decisions where this device chose nothing; this device's own
-      //      choice wins, and Save as team default writes it back as archivedOpen.
       const archived = await maint.eval(async id => {
         const api = window.app.plugins.plugins['orbit-identity'].api, record = api.get('decision', id);
         if (!record) return 'no decision';
@@ -759,8 +683,6 @@ export default {
       ctx.check('the team default archivedOpen opens the Archived decisions where this device chose nothing, and Save as team default writes this device\'s state back',
         archived === true && builtIn?.open === false && teamOpen === true && ownChoice.length === 2 && ownChoice.every(state => state.open === state.archivedOpen), { archived, builtIn, teamOpen, ownChoice });
 
-      // 18f. A member link (Tasks, bob) and a jump to a discussion show what they point at for that visit without writing
-      //      this device's filters; the member's own filters come back when the member leaves the tab and returns.
       const tabState = tab => maint.eval(tab => {
         const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view;
         return { filters: view.filtersOf(tab), state: tab === 'posts' ? view.opt('state', 'posts') : undefined, scope: view.state.filters.assignee,
@@ -783,8 +705,6 @@ export default {
         { linkVisit, linkStored, linkBack, jumped, threadVisit, threadStored: { filters: threadStored.filters, state: threadStored.state }, threadBack });
       await steps([['setOpt', 'filters', {}, 'posts'], ['setOpt', 'state', 'unresolved', 'posts'], ['selectTab', 'tasks', ''], ['setOpt', 'filters', {}, 'tasks'], ['renderData']]);
 
-      // 18g. A shared view with several values in one filter: builds before 0.1.0-dev.6 compare one value per field, so
-      //      the view leaves that filter out (it stays on this device, and the dialog says so) and keeps the single ones.
       await steps([['selectTab', 'tasks', ''], ['setLayout', 'list'], ['setOpt', 'filters', { status: ['todo', 'in-progress'], priority: ['high'] }, 'tasks'], ['renderData'], ['openSaveView']]);
       const saveDialog = await until(() => maint.eval(() => { const modal = document.querySelector('.modal [data-field="name"]')?.closest('.modal'); return modal ? { text: modal.textContent } : null; }), 10, 300);
       await maint.eval(name => { const field = document.querySelector('.modal [data-field="name"] input'); if (field) { field.value = name; field.dispatchEvent(new Event('input', { bubbles: true })); } return Boolean(field); }, '多值筛选视图');
@@ -803,9 +723,6 @@ export default {
       ctx.check('Save as team default writes no task filters, and several discussion kinds as all, which builds before 0.1.0-dev.6 read as they did',
         !teamDefault.keys.includes('filters') && teamDefault.postsKind === 'all', teamDefault);
 
-      // 18h. The New task dialog's Relations (关系), a real dialog in a window 800 px tall: every relation's controls start
-      //      at the status field's left edge with their content at their start (not stretched and centred), 添加 is a kit
-      //      button in the row of the new subtask's title, and at the end of the scroll the last control clears the footer.
       await maint.cdp.send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 1, mobile: false });
       await sleep(400);
       const relationForm = await maint.eval(async () => {
@@ -827,7 +744,6 @@ export default {
         const middle = node => { const box = node.getBoundingClientRect(); return box.top + box.height / 2; };
         const body = modal.querySelector('.modal-content'), footer = modal.querySelector('.orbit-ui-modal-footer');
         body.scrollTop = body.scrollHeight; await wait(400);
-        // A person sees no control behind a closed disclosure (更多字段) but its summary.
         const last = [...body.querySelectorAll('button, input, select, textarea, summary')].filter(node => node.getClientRects().length && !footer.contains(node)
           && !(node.closest('details:not([open])') && !node.matches('details > summary'))).at(-1);
         return { open: true, controls, add: add && title ? { kit: add.classList.contains('orbit-ui-btn'), text: add.textContent.trim(), sameRow: Math.abs(middle(add) - middle(title)) <= 4 } : null,
@@ -842,9 +758,6 @@ export default {
         && Boolean(relationForm.last) && relationForm.last.bottom <= relationForm.last.footer + 1, relationForm);
       await size(maint, 1200);
 
-      // 18i. The whiteboard with a card placed where the automatic places used to start (x 0): the tasks without a
-      //      position go beside the placed cards, no two cards overlap, a redraw keeps every place, and only the moved
-      //      card waits to be saved (nothing is written for tasks nobody moved).
       const plane = await maint.eval(async id => {
         const wait = ms => new Promise(resolve => setTimeout(resolve, ms)), view = window.app.workspace.getLeavesOfType('orbit-board')[0].view;
         view.selectTab('tasks', ''); view.setLayout('whiteboard');
@@ -872,7 +785,6 @@ export default {
     const errors = maint.consoleErrors.filter(text => /orbit-board|ui-kit|orbit-ui|OrbitBoard/.test(text));
     ctx.check('no console error from the Board', errors.length === 0, errors.slice(0, 3));
     await maint.cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
-    // The team scope goes back to no roster for any scenario after this one.
-    await maint.eval(async () => { try { await window.app.plugins.plugins['orbit-identity'].api.workspace.configure({ rosterSource: '' }); } catch { /* Left as it is. */ } return true; });
+    await maint.eval(async () => { try { await window.app.plugins.plugins['orbit-identity'].api.workspace.configure({ rosterSource: '' }); } catch {} return true; });
   },
 };

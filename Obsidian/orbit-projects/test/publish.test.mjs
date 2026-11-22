@@ -8,7 +8,6 @@ const require = createRequire(import.meta.url);
 const publish = require("../src/publish.js");
 
 test("SLICE7-14: CommonMark inline code scanner is linear time and leaves multi-backtick spans intact", () => {
-  // Adversarial input with thousands of unmatched mixed-length backtick spans must complete well under 250ms.
   const hostile = "` `` ``` ```` ".repeat(4000) + " [secret](<Folder/Private Note.md>)";
   const t0 = performance.now();
   const res = publish.prepare(hostile);
@@ -105,8 +104,6 @@ test("SLICE7-16: orbit_published hash is computed after processFrontMatter norma
 
   assert.ok(pushedText.includes("Hello world"));
   assert.equal(parsed.pr, 42);
-  // settledDiskRaw has normalized YAML (`title: My Page`, block `- alpha\n- beta`), different from `initialNote`,
-  // and `orbit_published`'s hash MUST equal the hash of `settledPrepared`!
   assert.equal(parsed.hash, publish.textHash(settledPrepared));
   assert.notEqual(parsed.hash, publish.textHash(publish.prepare(initialNote).text));
 });
@@ -141,19 +138,16 @@ test("SLICE7-17: orphan remote branch created during publish is deleted when put
     return { plugin, file, created, deleted };
   };
 
-  // Failure at putContent cleans up orphan remote branch.
   const h1 = makeHarness({ failPut: true });
   await assert.rejects(() => publish.publishPage(h1.plugin, h1.file, { target: "docs/note.md" }));
   assert.equal(h1.created.length, 1);
   assert.deepEqual(h1.deleted, h1.created);
 
-  // Failure at createPull cleans up orphan remote branch.
   const h2 = makeHarness({ failPull: true });
   await assert.rejects(() => publish.publishPage(h2.plugin, h2.file, { target: "docs/note.md" }));
   assert.equal(h2.created.length, 1);
   assert.deepEqual(h2.deleted, h2.created);
 
-  // Failure AFTER PR created (processFrontMatter) must NOT delete the PR's head branch.
   const h3 = makeHarness({ failFrontmatter: true });
   await assert.rejects(() => publish.publishPage(h3.plugin, h3.file, { target: "docs/note.md" }));
   assert.equal(h3.created.length, 1);

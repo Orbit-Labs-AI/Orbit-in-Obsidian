@@ -42,7 +42,6 @@ test("SLICE7-12: insideBlock honors CommonMark fence length, char type, info str
     getLine: (n) => lines[n] ?? "",
   });
 
-  // 0-based lines: outer ````markdown contains inner ```js that must NOT close the outer fence!
   const nestedDoc = editor([
     "````markdown",
     "```js",
@@ -56,7 +55,6 @@ test("SLICE7-12: insideBlock honors CommonMark fence length, char type, info str
   assert.equal(insideBlock(nestedDoc, 4), true, "after inner fence closing ``` but still inside ````markdown");
   assert.equal(insideBlock(nestedDoc, 6), false, "after outer ```` close");
 
-  // Blockquote fence: tilde cannot close backtick, info string cannot close fence, matching closing fence closes it.
   const quotedDoc = editor([
     "> ```",
     "> ~~~",
@@ -180,7 +178,6 @@ test("PERF-11 & SLICE7-12: refreshViews evicts disconnected hosts and lowered ca
   );
   plugin.store.limit = 5;
 
-  // 1) PERF-11: disconnected hosts are evicted immediately by refreshViews.
   const disconnectedHost = { isConnected: false, closest: () => null };
   const connectedHost = { isConnected: true, closest: () => null };
   plugin.hosts.set(disconnectedHost, Date.now());
@@ -191,7 +188,6 @@ test("PERF-11 & SLICE7-12: refreshViews evicts disconnected hosts and lowered ca
   assert.equal(plugin.waiting.has(disconnectedHost), false, "disconnected waiting host must be evicted");
   assert.equal(plugin.hosts.has(connectedHost), true, "connected host remains active");
 
-  // 2) SLICE7-12: lowering cacheSize writes trimmed cache to disk immediately.
   plugin.settings.cacheSize = 1;
   plugin.applySettings();
   await new Promise((r) => setTimeout(r, 10));
@@ -199,7 +195,6 @@ test("PERF-11 & SLICE7-12: refreshViews evicts disconnected hosts and lowered ca
   const lastSaved = savedPayloads[savedPayloads.length - 1];
   assert.ok(Object.keys(lastSaved.cache?.entries || {}).length <= 1, "persisted cache must be trimmed to new cacheSize");
 
-  // Setting cacheSize to 0 clears persisted disk cache immediately.
   plugin.settings.cacheSize = 0;
   plugin.applySettings();
   await new Promise((r) => setTimeout(r, 10));

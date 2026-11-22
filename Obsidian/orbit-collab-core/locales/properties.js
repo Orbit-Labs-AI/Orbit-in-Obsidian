@@ -1,7 +1,5 @@
 "use strict";
 
-// Orbit Collab 0.0.6: automatic document properties and contributions that follow the net change. 0.1.0-dev.5: the
-// canonical writer (properties.plan) and the report of 规范全部文档属性.
 module.exports = {
   "a property appears twice": "有属性重复出现",
   "a comment among the properties": "属性中有注释",

@@ -11,7 +11,6 @@ const { AGENT, HISTORY_PAGE, ICONS } = require('./constants');
 const { isRoot } = require('./classifier');
 const { getT } = require('./strings-core');
 
-// Shown in place of the Agent section when the core Files plugin is off.
 class UnavailableView extends ItemView {
   constructor(leaf, type = 'split-explorer-agent') {
     super(leaf);
@@ -28,7 +27,6 @@ class UnavailableView extends ItemView {
   }
 }
 
-// Asks before a restore, listing what it changes.
 class ConfirmModal extends Modal {
   constructor(app, options) {
     super(app);
@@ -59,7 +57,6 @@ class ConfirmModal extends Modal {
   }
 }
 
-// Asks for an optional name before saving the current split.
 class SnapshotModal extends Modal {
   constructor(app, onSave) {
     super(app);
@@ -97,7 +94,6 @@ class SnapshotModal extends Modal {
   }
 }
 
-// Every recorded change, newest first, with Undo and Restore.
 class HistoryModal extends Modal {
   constructor(app, plugin) {
     super(app);
@@ -149,7 +145,6 @@ class HistoryModal extends Modal {
   }
 }
 
-// Suggests the vault's files and folders while a path is typed.
 class PathSuggest extends AbstractInputSuggest {
   constructor(app, inputEl, onPick) {
     super(app, inputEl);

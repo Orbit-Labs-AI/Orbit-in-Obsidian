@@ -1,14 +1,11 @@
 'use strict';
 
-// X (Twitter) posts: the syndication endpoint that X's own embeds use, X's oEmbed as a text-only fallback, the
-// normalised post shape (schema `SCHEMA`) and the tweet card.
-
 const { lang } = require('../strings');
 const { safeUrl, postIdOf } = require('../links');
 const { request, jsonOf } = require('../fetch');
 const { icon, link, image, formatCount, formatTime, cleanText } = require('../render');
 
-const SCHEMA = 2;                  // bump when the cached post shape changes
+const SCHEMA = 2;
 const HANDLE_RE = /^[A-Za-z0-9_]{1,30}$/;
 const cleanHandle = (value) => {
   const s = String(value || '').trim().replace(/^@/, '');
@@ -22,7 +19,6 @@ const IMAGE_HOSTS = ['pbs.twimg.com', 'abs.twimg.com'];
 const VIDEO_HOSTS = ['video.twimg.com'];
 const X_HOSTS = ['x.com', 'twitter.com'];
 
-// The same token derivation as X's embed script; the endpoint answers `{}` without one.
 function syndicationToken(id) {
   return ((Number(id) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, '');
 }
@@ -33,7 +29,6 @@ async function fetchPost(id) {
   const raw = unwrap(response.status === 200 ? jsonOf(response) : null);
   if (raw?.__typename === 'TweetTombstone' || raw?.tombstone) return { state: 'gone' };
   if (raw?.id_str && raw.user) return { state: 'ok', post: prunePost(raw) };
-  // Rate limits and format changes fall back to the official oEmbed text.
   const fallback = await fetchOEmbed(id).catch(() => null);
   if (fallback) return fallback;
   throw new Error(`syndication HTTP ${response.status}`);
@@ -45,35 +40,28 @@ async function fetchOEmbed(id) {
   if (response.status === 404) return { state: 'gone' };
   const data = response.status === 200 ? jsonOf(response) : null;
   if (!data || typeof data.html !== 'string') return null;
-  // An inert parse: only text is read back, nothing from the HTML is inserted.
   const doc = new DOMParser().parseFromString(data.html, 'text/html');
   const paragraph = doc.querySelector('blockquote p');
   if (!paragraph) return null;
   paragraph.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
-  // Media links cannot be shown without the syndication data.
   paragraph.querySelectorAll('a').forEach((a) => { if (/^pic\.(twitter|x)\.com\//i.test(a.textContent.trim())) a.remove(); });
   const links = doc.querySelectorAll('blockquote > a');
   const date = links.length ? new Date(links[links.length - 1].textContent) : null;
   const handle = cleanHandle(/\/([^/?#]+)\/?$/.exec(String(data.author_url || ''))?.[1]);
   const post = emptyPost(id, safeUrl(data.url, X_HOSTS) || statusUrl(id));
   post.lang = paragraph.getAttribute('lang') || '';
-  // oEmbed only gives a calendar date, kept as YYYY-MM-DD so no time is invented.
   post.created = date && !isNaN(date)
     ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
     : '';
   post.user = { name: cleanText(data.author_name || handle, 100), handle, avatar: '', square: false, badge: '' };
   post.segments = [{ text: paragraph.textContent.replace(/[ \t]+\n/g, '\n').trim() }];
-  // Text only: a cached full post is never replaced by this (CardStore keeps it and retries later).
   return { state: 'ok', post, partial: true };
 }
-
-/* ---------- Normalising ---------- */
 
 const ENTITIES = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" };
 const decodeText = (text) => text.replace(/&(?:amp|lt|gt|quot|#39);/g, (entity) => ENTITIES[entity]);
 const count = (value) => (typeof value === 'number' && value >= 0 ? value : null);
 
-// X wraps posts with limited visibility in an envelope; the post is inside.
 function unwrap(raw) {
   return raw?.__typename === 'TweetWithVisibilityResults' && raw.tweet ? raw.tweet : raw;
 }
@@ -94,9 +82,6 @@ function badgeOf(user) {
   return user.is_blue_verified || user.verified ? 'blue' : '';
 }
 
-// Plain and linked segments of the text between `start` and `end`. A mark is a
-// link range ({ from, to, href }); one that overlaps an earlier mark, or has no
-// href, stays plain. `plain(from, to)` reads text and `linked(mark)` builds a link.
 function splitAtMarks(marks, start, end, plain, linked) {
   const segments = [];
   let cursor = start;
@@ -110,9 +95,6 @@ function splitAtMarks(marks, start, end, plain, linked) {
   return segments;
 }
 
-// Splits the display text into plain and linked segments. Entity indices count
-// code points of the HTML-escaped text, so slicing happens before decoding, and
-// an entity whose slice does not match is left as plain text.
 function textSegments(raw, hidden) {
   const chars = Array.from(String(raw.text || ''));
   const entities = raw.entities || {};
@@ -149,9 +131,6 @@ function textSegments(raw, hidden) {
   const segments = splitAtMarks(marks, start, end, (from, to) => decodeText(chars.slice(from, to).join('')),
     (mark) => ({ text: mark.text, href: mark.href, hidden: mark.hidden }));
 
-  // A trailing link that X shows as a preview, an article or a quoted post is
-  // kept, tagged with that block, so it can stay in the text when the block is
-  // turned off in the settings (see visibleSegments).
   for (let i = segments.length - 1; i >= 0; i -= 1) {
     const segment = segments[i];
     if (segment.href ? !segment.hidden : segment.text.trim()) break;
@@ -162,11 +141,8 @@ function textSegments(raw, hidden) {
   return visibleSegments(segments.filter((segment) => segment.text), {});
 }
 
-// Drops the links whose block (`card`, `article` or `quote`) the card shows, then
-// trailing whitespace.
 function visibleSegments(segments, shown) {
   const visible = segments.filter((segment) => !segment.shownAs || !shown[segment.shownAs]).map((segment) => ({ ...segment }));
-  // Index arithmetic, not `at(-1)`: iOS 15.0 to 15.3, which Obsidian supports, lack it.
   const last = () => visible[visible.length - 1];
   while (visible.length && !last().href && !last().text.trim()) visible.pop();
   const tail = last();
@@ -220,7 +196,6 @@ function pruneCard(card, urls) {
   }
   if (!/(^|:)(summary|summary_large_image|player)$/.test(name)) return null;
   const large = /summary_large_image|player/.test(name);
-  // X's own crops: wide images for large cards, square thumbnails for small ones.
   const keys = large
     ? ['photo_image_full_size_large', 'summary_photo_image_large', 'player_image_large', 'thumbnail_image_large', 'thumbnail_image']
     : ['thumbnail_image_large', 'thumbnail_image', 'summary_photo_image_large', 'photo_image_full_size_large'];
@@ -256,10 +231,6 @@ function pruneArticle(article) {
   };
 }
 
-// Community Notes mark links by range. A range is read in UTF-16 units first,
-// then in code points, and accepted only where it looks like a link: it starts
-// with a letter or digit, has a dot or slash and no spaces, and is bounded by the
-// text's edges, spaces or punctuation. A range that fits neither stays plain text.
 function pruneCommunityNote(pivot) {
   const subtitle = pivot?.subtitle;
   if (!subtitle?.text) return null;
@@ -337,26 +308,17 @@ function prunePost(raw, quoted) {
   return post;
 }
 
-/* ---------- Media layout ---------- */
-
-// Media are never cropped. Items keep their own aspect ratio and sit in rows of
-// equal height; among all ways to split 1–4 items into rows, the one whose row
-// heights are closest to a comfortable target wins. A box that would be taller
-// than the height limit is scaled down as a whole instead of being cut.
-const ROW_TARGET = 0.45;  // preferred row height, as a share of the box width
-const HEIGHT_CAP = 0.85;  // nominal height limit (440px over a 518px box)
+const ROW_TARGET = 0.45;
+const HEIGHT_CAP = 0.85;
 
 function ratioOf(media) {
   return media.w > 0 && media.h > 0 ? media.w / media.h : 16 / 9;
 }
 
-// Flex grow factors whose sum is below 1 leave part of the box unfilled, so the
-// proportions are scaled up before they are used.
 function growOf(share) {
   return String(Math.round(share * 10000));
 }
 
-// Every way to split n items, in order, into consecutive rows: 3 → [1,1,1], [1,2], [2,1], [3].
 function compositions(n) {
   if (n === 0) return [[]];
   const out = [];
@@ -385,9 +347,6 @@ function mediaLayout(items) {
   return best;
 }
 
-/* ---------- Rendering ---------- */
-
-// Asks X's image CDN for a size that suits the box; other URLs pass through.
 function sized(src, name) {
   try {
     const url = new URL(src);
@@ -525,7 +484,6 @@ function renderPreview(parent, card) {
   if (card.description) body.createDiv({ cls: 'tweet-card__preview-text', text: card.description });
 }
 
-// Inside a quoted post the whole quote is already a link, so the article is not.
 function renderArticle(parent, article, fallbackUrl, linked = true) {
   const box = linked
     ? link(parent, article.id ? `https://x.com/i/article/${article.id}` : fallbackUrl, 'tweet-card__article')
@@ -666,9 +624,6 @@ function renderStatus(host, state, url, retry) {
   }
 }
 
-/* ---------- Provider ---------- */
-
-// The handle in the post link's path, for the short text a paste inserts (no request).
 function shortText(key, url) {
   let parts;
   try { parts = new URL(url).pathname.split('/').filter(Boolean); } catch (_) { return ''; }
@@ -677,9 +632,6 @@ function shortText(key, url) {
   return handle && !/^(i|web)$/i.test(handle) ? `X @${handle}` : '';
 }
 
-// Keyed by the post ID. Cached posts are refreshed after the device setting refreshHours (the store's default ttl).
-// Narrower than 280 px the header, the footer's date and counts and a media grid stop fitting (X's own embeds stop at
-// 250 px).
 const provider = {
   id: 'x',
   minWidth: 280,

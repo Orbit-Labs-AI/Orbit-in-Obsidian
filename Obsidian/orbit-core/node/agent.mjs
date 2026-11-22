@@ -13,22 +13,13 @@ const WAIT = 120000;
 const DEFER_CLEANUP_MS = 60000;
 export const STAGING_SAFETY_WARNING = 'The host returned no protocol result. Inspect Obsidian; do not blindly repeat a write.';
 
-/**
- * Escapes arbitrary JSON as pure ASCII for safe transmission through Obsidian's 8 KiB CLI socket chunks.
- */
 export const asciiJson = value => JSON.stringify(value).replace(/[^\x20-\x7e]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
-/**
- * Recognizes POSIX, Windows drive-letter, and Windows UNC absolute paths emitted by `obsidian vault info=path`.
- */
 export function isAbsolutePathLine(line) {
   if (typeof line !== 'string' || !line) return false;
   return posix.isAbsolute(line) || win32.isAbsolute(line);
 }
 
-/**
- * Resolves which Obsidian plugin ID handles an operation under `collab`, `personal`, or `auto` mode.
- */
 export function pluginIdForOperation(operation, mode = 'auto') {
   const op = String(operation || '');
   if (op.startsWith('notify.')) return 'orbit-notify';
@@ -49,10 +40,6 @@ function resolveAutoFallbackExpr(operation, mode) {
   return '(plugins["orbit-identity"] ? "orbit-identity" : "orbit-personal")';
 }
 
-/**
- * Builds the pure-ASCII script evaluated inside Obsidian's renderer process (`V3-18`).
- * Uses `fs.promises` for non-blocking writes and normalizes arbitrary rejections including `null`/`undefined`.
- */
 export function buildEvalCode({ operation, mode = 'auto', copyPath, resultPath, sha256, marker = '__ORBIT_RESULT__' }) {
   const targetExpr = resolveAutoFallbackExpr(operation, mode);
   return `(async () => { const fs = window.require("fs"); let payload; try { const plugins = app?.plugins?.plugins || {}; const id = ${targetExpr}; const api = plugins[id]?.api; if (!api?.request) throw new Error("Enable the current Orbit plugin version first."); const bytes = await fs.promises.readFile(${asciiJson(copyPath)}); if (window.require("crypto").createHash("sha256").update(bytes).digest("hex") !== ${JSON.stringify(sha256)}) throw Object.assign(new Error("Obsidian read a different request than the bridge sent (SHA-256 mismatch); nothing was done."), { code: "damaged" }); payload = { ok: true, result: await api.request(JSON.parse(new TextDecoder().decode(bytes))) }; } catch (error) { const message = error instanceof Error ? error.message : String(error ?? "Unknown error"); const code = error && typeof error === "object" && typeof error.code === "string" ? error.code : ""; payload = { ok: false, error: message, code }; } try { await fs.promises.writeFile(${asciiJson(`${resultPath}.part`)}, JSON.stringify(payload)); await fs.promises.rename(${asciiJson(`${resultPath}.part`)}, ${asciiJson(resultPath)}); } catch { /* The bridge gave up and removed the folder. */ } return ${JSON.stringify(marker)}; })()`;
@@ -77,7 +64,6 @@ function scheduleDeferredCleanup(dir, delayMs = DEFER_CLEANUP_MS) {
     );
     child.unref?.();
   } catch {
-    // Best-effort deferred cleanup; leave folder intact rather than synchronously erasing an in-flight payload.
   }
 }
 
@@ -94,9 +80,6 @@ export function normalizeFailureReason(error) {
   return String(error);
 }
 
-/**
- * Executes an Orbit agent bridge request against a running Obsidian vault.
- */
 export async function runAgentBridge({
   argv = process.argv.slice(2),
   defaultMode = 'auto',

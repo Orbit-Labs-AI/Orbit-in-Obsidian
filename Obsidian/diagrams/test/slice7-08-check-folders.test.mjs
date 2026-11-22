@@ -62,7 +62,6 @@ test("SLICE7-08: window.orbitDiagramsCheck resets synchronously to running, seri
     const plugin = new DiagramsPlugin(app, { id: "orbit-diagrams", version: "0.0.2" });
     await plugin.onload();
 
-    // Seed stale completed global check report before calling check().
     dom.win.orbitDiagramsCheck = { status: "done", path: "stale.md", failed: 0 };
 
     const pSlow = plugin.check("slow.md");
@@ -70,7 +69,6 @@ test("SLICE7-08: window.orbitDiagramsCheck resets synchronously to running, seri
     assert.equal(dom.win.orbitDiagramsCheck.path, "slow.md");
     const slowRunId = dom.win.orbitDiagramsCheck.runId;
 
-    // Overlap second check call before slow finishes; pSlow must NOT overwrite running state of run 2.
     const pFast = plugin.check("mixed.md");
     assert.equal(dom.win.orbitDiagramsCheck.status, "running");
     assert.equal(dom.win.orbitDiagramsCheck.path, "mixed.md");
@@ -85,7 +83,6 @@ test("SLICE7-08: window.orbitDiagramsCheck resets synchronously to running, seri
     const fastRes = await pFast;
     assert.equal(dom.win.orbitDiagramsCheck.path, "mixed.md");
     assert.equal(dom.win.orbitDiagramsCheck.status, "done");
-    // 1 blockquote mermaid + 3 orbit-folders (the 4-backtick ```md block wrapping ```js is ignored!).
     assert.equal(fastRes.blocks, 4);
     assert.equal(fastRes.failed, 2);
     assert.equal(fastRes.results[0].line, 1);
@@ -117,7 +114,6 @@ test("SLICE7-08: Agent folders filter cleanly without split-explorer and locale 
     { dom }
   );
   try {
-    // 1. Standalone fallback (split === null): filters canonical & legacy lowercase Agent folders.
     const appNoSplit = createFakeApp({
       treeSpec: {
         Product: { Spec: {} },
@@ -145,7 +141,6 @@ test("SLICE7-08: Agent folders filter cleanly without split-explorer and locale 
     assert.match(topText, /"Memory"/);
     assert.doesNotMatch(topText, /"Tasks"/, "agent: top without split-explorer must not expand Agent subfolders");
 
-    // 2. Locale switch via Identity or settings refreshes mounted FolderMap blocks.
     const appWithMaps = createFakeApp({
       treeSpec: { Company: {}, Product: {}, Memory: { Tasks: {} } },
       plugins: {

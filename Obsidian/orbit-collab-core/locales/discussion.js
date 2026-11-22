@@ -1,6 +1,5 @@
 "use strict";
 
-// Inline discussion threads and composers. English templates are stable keys; user-authored Markdown is not translated.
 module.exports = {
   "Write a comment": "写评论",
   "Continue your draft": "继续编辑草稿",
@@ -14,7 +13,6 @@ module.exports = {
   "Send": "发送",
   "Send ({shortcut})": "发送（{shortcut}）",
   "Comment… (Markdown and math supported)": "写评论…（支持 Markdown 和公式）",
-  // Deleting: a soft delete leaves "Deleted · Undo", then a placeholder while replies remain; a full deletion asks first.
   "Deleted": "已删除",
   "Restore": "恢复",
   "This comment was deleted": "此评论已删除",
@@ -36,10 +34,8 @@ module.exports = {
   "Your identity changed while you were writing. Review before posting.": "你在撰写时身份发生了变化，请检查后再发送。",
   "Post comment ({shortcut})": "发送评论（{shortcut}）",
   "Show this topic on the Board or in its note to discuss it.": "请先在看板或其所在笔记中显示此主题，再参与讨论。",
-  // Orbit Comments renders every thread; Board, Decisions and Identity show these while it is absent.
   "Enable Orbit Comments to read and write comments.": "请启用 Orbit Comments 以读写评论。",
   "Enable Orbit Comments to use comments.": "请启用 Orbit Comments 以使用评论。",
   "The comment provider is incompatible. Update the collaboration plugins together.": "评论服务不兼容。请将各协作插件一起更新到最新版本。",
-  // An admin's Resolve or Reopen on another member's document thread.
   "As an admin, you can resolve or reopen {member}'s thread.": "你是管理员，可以解决或重新打开 {member} 的讨论。",
 };

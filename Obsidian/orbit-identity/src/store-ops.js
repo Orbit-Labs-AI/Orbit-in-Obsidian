@@ -1,5 +1,4 @@
 "use strict";
-// Store layout lifecycle, legacy cleanup, diagnostics sink configuration, and catalog/property maintenance.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -53,7 +52,7 @@ async function migrateStoreLayout(plugin, args = {}) {
   if (currentLayout() === 2) throw new Error(t("The shared records are already in {path}.", { path: `${rootOf(2)}/` }));
   let unfinished = false;
   try { unfinished = (await walk(plugin.app.vault.adapter, rootOf(2))).files.length > 0; } catch { unfinished = false; }
-  if (unfinished) { try { await plugin.refresh(); } catch { /* Diagnostics are expected half way through a move. */ } }
+  if (unfinished) { try { await plugin.refresh(); } catch {} }
   else await plugin.refresh();
   plugin.assertActive();
   const actor = plugin.getActor(), team = plugin.team();
@@ -108,7 +107,7 @@ async function migrateStoreLayout(plugin, args = {}) {
     throw error;
   } finally {
     plugin.storeMoving = false; plugin.storeState.phase = "";
-    if (plugin.storeState.result?.marker) { try { await plugin.workspaceService.ensureStore(); } catch { /* Written with the next store write. */ } }
+    if (plugin.storeState.result?.marker) { try { await plugin.workspaceService.ensureStore(); } catch {} }
     if (resume) { try { await sync.resume(); } catch (error) { plugin.setIssue("store", new Error(t("Resume Orbit Sync by hand: {error}", { error: messageOf(error) }))); } }
     plugin.storeChanged();
   }
@@ -120,11 +119,11 @@ async function onLayoutSwitched(plugin, layout) {
   plugin.devices.clear();
   plugin.workspaceService.persisted = null;
   await reloadAccountStates();
-  try { await plugin.workspaceService.loadScope(); } catch { /* The scope problem shows as a diagnostic. */ }
-  if (plugin.getActor() && !plugin.storeMoving) { try { await plugin.workspaceService.ensureStore(); } catch { /* Written with the next store write. */ } }
+  try { await plugin.workspaceService.loadScope(); } catch {}
+  if (plugin.getActor() && !plugin.storeMoving) { try { await plugin.workspaceService.ensureStore(); } catch {} }
   plugin.workspaceService.schedule();
   plugin.workspaceService.schedulePacking?.();
-  try { await plugin.refresh(); } catch { /* Problems stay in the status bar. */ }
+  try { await plugin.refresh(); } catch {}
   plugin.app.workspace.trigger("orbit-workspace:changed");
   plugin.storeChanged();
   if (layout === 2) plugin.scheduleTidy(2000);
@@ -138,7 +137,7 @@ async function tidyLegacyStore(plugin) {
     const kept = result.kept.filter(item => item.reason === "clash" || item.reason === "time");
     plugin.setIssue("store", kept.length ? new Error(t("{count} file(s) in {legacy} differ from their copy in {path} and stay where they are for review: {files}", {
       count: kept.length, legacy: `${LEGACY_ROOT}/`, path: `${rootOf(2)}/`, files: kept.slice(0, 3).map(item => item.path).join(", ") })) : null);
-    if (result.moved || result.removed) { try { await plugin.refresh(); } catch { /* Shown in the status bar. */ } plugin.storeChanged(); }
+    if (result.moved || result.removed) { try { await plugin.refresh(); } catch {} plugin.storeChanged(); }
   } catch (error) {
     plugin.setIssue("store", new Error(t("Orbit could not tidy the old store folder: {error}", { error: messageOf(error) })));
   }
@@ -155,7 +154,7 @@ function perfDayKey(text, month) {
     try {
       const ts = JSON.parse(firstLine)?.ts;
       if (typeof ts === "string" && /^\d{4}-\d{2}-\d{2}/.test(ts)) return ts.slice(0, 10);
-    } catch { /* Fall back to UTC date below. */ }
+    } catch {}
   }
   const today = new Date().toISOString().slice(0, 10);
   if (typeof month === "string" && /^\d{4}-\d{2}$/.test(month) && !today.startsWith(month)) return `${month}-01`;
@@ -227,7 +226,6 @@ function localPerfWriter(adapter) {
 
 function configureDiagnosticsSink(plugin) {
   const actor = plugin.getActor(), device = plugin.deviceId();
-  // Only after the store's layout has been read from the disk: the first configuration also writes the store catalog.
   if (plugin.disposed || !actor || !device || !plugin.layoutStarted || !plugin.layoutConfirmed) return;
   const key = `${actor}:${device}:${currentLayout()}:${rootOf(2)}`;
   if (plugin.diagnosticsKey === key) return;

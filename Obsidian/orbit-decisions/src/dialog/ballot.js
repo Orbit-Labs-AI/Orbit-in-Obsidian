@@ -1,7 +1,5 @@
 "use strict";
 
-// The decision dialog's ballot: options, your vote, Other answers and the votes to check after an edit. Methods of
-// DecisionRenderChild (shell.js).
 const { Component } = require("obsidian");
 const { t, language } = require("../../../orbit-core/runtime/i18n");
 const { VERDICT_STEPS, decisionRecords } = require("../../../orbit-core/collab/trajectory");
@@ -12,15 +10,11 @@ const { hasConflicts, revision, VOID_REASONS, plainLabel, showConflicts } = requ
 const { provider, freshIdentity } = require("../providers");
 
 const BALLOT_FIELDS = new Set(["decisionId", "choices", "otherText", "withdrawn"]);
-// A multiple-choice ballot saves this long after the last click (or when focus leaves the ballot), so ticking three
-// options writes one ballot event instead of three.
 const BALLOT_PAUSE_MS = 1500;
 
 class DecisionBallot {
-  // Quorum progress: counted voters against the quorum and the eligible total.
   renderTally(values, tally, unavailable, api) {
     this.tallyEl.replaceChildren();
-    // A draft has no votes yet; its progress line would only be noise.
     this.tallyEl.hidden = values.status === "draft";
     if (unavailable) { element(this.tallyEl, "span", t("Tally unavailable"), "orbit-decisions-tally-text"); return; }
     const total = values.eligible?.length || 0;
@@ -31,10 +25,8 @@ class DecisionBallot {
       chip(line, t(tally.quorumMet ? "Met" : "Not met"), tally.quorumMet ? "green" : "gray");
     }
     const withdrawn = decisionRecords(api, "ballot", this.id).filter(ballot => ballot.values.withdrawn && !hasConflicts(ballot)).length;
-    // Void ballots (after an edit of the vote) are listed with their reason under Votes to check, not in More.
     const excluded = Math.max(0, tally.excluded - withdrawn - (tally.void?.length || 0));
     if (excluded) element(line, "span", t("{count} not counted; review More", { count: excluded }), "orbit-decisions-tally-text is-warning");
-    // A single-choice tie, while voting is open: ending it needs the tie-breaker.
     if (values.status === "open" && voteResult(values, tally).tied?.length) chip(line, t("Tied"), "orange");
     const bar = element(this.tallyEl, "div", undefined, "orbit-decisions-progress");
     bar.setAttribute("aria-hidden", "true");
@@ -60,8 +52,6 @@ class DecisionBallot {
       draft.resolve = false;
       draft.seenRevision = this.ownRevision;
     }
-    // Until its voter changes it, the draft shows the saved ballot as the current definition reads it (decision format
-    // 2): a void ballot selects nothing, and a removed option is never selected.
     if (!draft.dirty && values) {
       const allowed = new Set([...(values.options || []).map(item => item.id), ...(values.allowOther ? ["other"] : [])]);
       draft.choices = new Set(isVoid || own?.values.withdrawn ? [] : (own?.values.choices || []).filter(id => allowed.has(id)));
@@ -69,7 +59,6 @@ class DecisionBallot {
     this.draft = draft;
   }
 
-  // Option cards: radio or checkbox semantics, a large hit area, live counts and a thin result bar.
   ensureBallot(values) {
     const key = JSON.stringify([values.options, values.allowOther, values.mode, language()]);
     if (this.definitionKey === key) return;
@@ -85,7 +74,6 @@ class DecisionBallot {
     const grid = element(this.ballotEl, "div", undefined, "orbit-decisions-options");
     grid.setAttribute("role", single ? "radiogroup" : "group");
     grid.setAttribute("aria-labelledby", this.ballotHeading.id);
-    // Arrow keys move between options, like a native radio group.
     grid.addEventListener("keydown", (event) => {
       if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
       const controls = [...this.optionElements.values()].map(view => view.control);
@@ -97,14 +85,11 @@ class DecisionBallot {
     this.optionElements = new Map();
     const options = [...values.options, ...(values.allowOther ? [{ id: "other", label: t("Other") }] : [])];
     for (const item of options) {
-      // An option card (radio or checkbox) lays out the option's own content: its mark, label, voters, count and bar.
       const control = button(grid, "", () => this.choose(item.id, values), "orbit-decisions-option");
       control.dataset.option = item.id;
       control.setAttribute("role", single ? "radio" : "checkbox");
       element(control, "span", undefined, "orbit-decisions-option-mark");
       const label = element(control, "div", undefined, "orbit-decisions-option-label");
-      // The option button owns interaction; rendered links must not nest active controls.
-      // Its name comes from the visible label, so no duplicate hover tooltip appears.
       label.id = uniqueId("orbit-decision-option");
       label.setAttribute("inert", "");
       control.setAttribute("aria-labelledby", label.id);
@@ -118,7 +103,6 @@ class DecisionBallot {
       this.optionElements.set(item.id, { control, count, share, fill, voters, label });
     }
     this.otherField = element(this.ballotEl, "div", undefined, "orbit-decisions-other");
-    // The written Other answer is a Live Preview editor too; Mod+Enter saves it.
     if (this.otherOwner) this.removeChild(this.otherOwner);
     this.otherOwner = this.addChild(new Component());
     this.otherInput = fieldBlock(this.otherField, "Your answer", wrap => liveField(this.plugin.app, this.otherOwner, wrap, { className: "orbit-decisions-other-input",
@@ -137,7 +121,6 @@ class DecisionBallot {
     this.dirtyLabel.setAttribute("role", "status");
     const yours = element(this.ballotEl, "div", undefined, "orbit-decisions-your-vote");
     this.ballotSaved = element(yours, "span", "", "orbit-decisions-your-vote-text");
-    // After an edit of the vote, a ballot cast before it is confirmed with one click: the same choices, cast again.
     this.confirmButton = kitButton(yours, "Keep my choice", () => this.plugin.guard(() => this.recastBallot(), this.ballotStatus), { icon: "check", mods: ["primary", "small"] });
     this.confirmButton.hidden = true;
     this.withdrawButton = kitButton(yours, "Withdraw", () => this.plugin.guard(() => this.saveBallot(true), this.ballotStatus), { mods: ["quiet", "small"] });
@@ -153,13 +136,9 @@ class DecisionBallot {
     });
   }
 
-  // Voting needs no extra confirm. A single choice saves at once; a multiple choice saves BALLOT_PAUSE_MS after the last
-  // click or when focus leaves the ballot, as one ballot. A click while a save runs is saved after it. "Other" waits for
-  // its written answer.
   choose(id, values) {
     if (this.review) return this.plugin.guard(() => this.reviewVerdict(id), this.ballotStatus);
     if (!this.canVote || !this.draft) return;
-    // Only the current options count (an edit may have removed one, or Other).
     const allowed = new Set([...values.options.map(item => item.id), ...(values.allowOther ? ["other"] : [])]);
     const choices = new Set([...this.draft.choices].filter(choice => allowed.has(choice)));
     if (values.mode === "single") {
@@ -184,8 +163,6 @@ class DecisionBallot {
     return this.saveDraft();
   }
 
-  // Saves the draft's choices (withdrawing the ballot when none is left), or queues them behind the save that runs now.
-  // Nothing is written when the draft says what the saved ballot says, or Other still waits for its answer.
   saveDraft() {
     clearTimeout(this.ballotTimer);
     this.ballotTimer = null;
@@ -199,13 +176,10 @@ class DecisionBallot {
     return this.plugin.guard(() => this.saveBallot(!choices.length), this.ballotStatus);
   }
 
-  // Focus left the ballot, or the view closes: a multiple-choice ballot that waits for its pause saves now.
   flushBallot() {
     if (this.ballotTimer) void this.saveDraft();
   }
 
-  // A review decision's options approve the page or request changes through the review service, so the page's state,
-  // its banner and this decision stay in step (a bare ballot would leave the page behind).
   async reviewVerdict(option) {
     const review = this.review, to = VERDICT_STEPS[option];
     if (!review || !to || !this.reviewWritable || !review.next.includes(to)) return;
@@ -260,7 +234,6 @@ class DecisionBallot {
       view.voters.hidden = voters.length === 0;
       for (const ballot of voters) {
         const avatar = provider(this.plugin.app)?.renderPerson?.(view.voters, ballot.actor);
-        // A ballot cast before the latest edit of the vote still counts; its avatar is marked until its voter confirms it.
         if (ballot.preEdit && avatar?.classList) {
           avatar.classList.add("is-pre-edit");
           avatar.title = t("{name} · cast before the edit", { name: personName(provider(this.plugin.app), ballot.actor) });
@@ -285,11 +258,8 @@ class DecisionBallot {
     const resolutionReady = !conflict || (resolvable && this.draft?.resolve);
     this.saveButton.disabled = !this.canEdit || !resolutionReady;
     this.withdrawButton.disabled = !this.canEdit || !own || (!conflict && own.values.withdrawn === true) || !resolutionReady;
-    // A review verdict changes with the page's state, never by withdrawing it here.
     this.withdrawButton.hidden = !own || (!conflict && own.values.withdrawn === true) || values.status === "closed" || Boolean(review) || this.archived;
     const label = id => id === "other" ? t("Other") : values.options?.find((item) => item.id === id)?.label || historicLabel(this.lastDecision, id) || t("Unavailable option");
-    // After an edit of the vote (decision format 2): a ballot the definition no longer counts says why and asks for a
-    // new vote; one cast before the edit can be confirmed as it is with one click.
     const mine = !conflict && this.actor ? (tally.ballots || []).find(ballot => ballot.actor === this.actor) : null;
     const myVoid = !conflict && this.actor ? (tally.void || []).find(entry => entry.actor === this.actor) : null;
     const choiceText = own ? (own.values.choices || []).map(label).join(t(", ")) || t("None") : "";
@@ -321,8 +291,6 @@ class DecisionBallot {
     }
   }
 
-  // A save that the view's closing flushes (`closing`) runs after the view is gone; canVote stands in for canEdit there,
-  // which is false while a save runs.
   async saveBallot(withdrawn) {
     if (!(this.canEdit || this.canVote) || !this.actor || !this.draft || this.busy) return;
     clearTimeout(this.ballotTimer);
@@ -354,9 +322,7 @@ class DecisionBallot {
       if (conflicted && (!resolve || Object.keys(own.conflicts).some((name) => !BALLOT_FIELDS.has(name)))) {
         throw new Error("Review and explicitly confirm resolution of every conflicting ballot field first.");
       }
-      // Against the ballot just checked, so a ballot saved meanwhile from another device or view is never overwritten.
       await api.mutate("ballot", key, patch, { resolve: conflicted && resolve, expectedHeads: own?.heads || [] });
-      // Choices changed while it saved stay as the draft, on top of the ballot now saved, and save next.
       if ((draft.version || 0) === version) this.drafts.delete(actor);
       else Object.assign(draft, { revision: revision(api.get("ballot", key)), seenRevision: revision(api.get("ballot", key)), resolve: false });
       saved = true;
@@ -370,7 +336,6 @@ class DecisionBallot {
     }
   }
 
-  // After an edit of the vote: the same choices cast again, so the ballot no longer predates the edit.
   async recastBallot() {
     if (!this.canEdit || !this.actor || this.busy) return;
     const actor = this.actor, expected = this.ownRevision;
@@ -393,10 +358,6 @@ class DecisionBallot {
     }
   }
 
-  // ----- Decision format 2: ballots after an edit, the tie-breaker's choice, links, and editing the vote -----
-
-  // Ballots after an edit of an open vote: cast before the latest change of what it asks (still counted; their voters
-  // are asked to check them) or void under the current definition (not counted), one row each with its mark.
   renderVotes(values, decision, tally, api) {
     const pre = (tally.ballots || []).filter(ballot => ballot.preEdit), voided = tally.void || [];
     const show = values.status === "open" && !this.review && (pre.length > 0 || voided.length > 0);

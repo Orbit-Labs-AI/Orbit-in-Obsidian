@@ -1,23 +1,4 @@
 #!/usr/bin/env node
-// Annotated screenshots for the members' guide (TeamHub 知识与指南/TeamHub 工作指南/新手指南.md). Builds this checkout
-// into an isolated environment (env.mjs, fixture `teamhub`), turns the vault into a small invented team at work
-// (guide/vault.mjs) with real records made through the plugins' own APIs (guide/seed.mjs), starts one isolated
-// Obsidian per device (host.mjs), and runs the shots of guide/shots/: each shot sets up the window as a member would,
-// marks its steps with numbered badges (guide/page.mjs) and captures one region as a PNG at the window's device pixel
-// ratio. Writes the images and guide.json (the manifest the guide page is written from) to the output folder, then
-// tears everything down. It never opens or writes a vault of the user.
-//
-// Usage: node e2e/guide.mjs [--list] [--only <id,id>] [--out <folder>] [--theme light|dark] [--watch]
-//        node e2e/guide.mjs --markdown --out <folder> [--only <id,id>]
-//   --list    the shots in page order: id, area, device and title; nothing starts
-//   --only    regenerates just these shots; the manifest in --out keeps the other shots' entries (incremental update)
-//   --markdown prints each shot of the manifest in --out as the page's block (image link and numbered steps); nothing
-//             starts
-//   --out     where the images and guide.json go (default: a new temporary folder, printed at the end); a folder inside
-//             a vault (an ancestor holds .obsidian) or inside the Orbit Labs workspace's TeamHub is refused
-//   --theme   Obsidian's light (default) or dark theme
-//   --watch   after the shots, keep the environment and serve requests in <out>/.requests/ (see guide/README.md)
-// Exit code: 0 when every chosen shot was written, 1 when one failed or teardown could not be verified.
 import { mkdir, mkdtemp, readFile, writeFile, readdir, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -45,8 +26,6 @@ if (listOnly) { for (const shot of all) console.log(`${shot.id.padEnd(22)} ${sho
 const wanted = only ? only.split(',').map(id => id.trim()).filter(Boolean) : all.map(shot => shot.id);
 const unknown = wanted.filter(id => !all.some(shot => shot.id === id));
 if (unknown.length) { console.error(`Unknown shot: ${unknown.join(', ')}. Use --list.`); process.exit(2); }
-// The guide page's block of each shot, as the manifest has it: the image (the page links the images from TeamHub's
-// attachment folder of the guide) and the steps numbered as the badges are.
 if (markdown) {
   if (!outOption) { console.error('--markdown reads the manifest in --out'); process.exit(2); }
   const shots = JSON.parse(await readFile(path.join(path.resolve(outOption), 'guide.json'), 'utf8')).shots.filter(entry => wanted.includes(entry.id));
@@ -54,7 +33,6 @@ if (markdown) {
   process.exit(0);
 }
 
-// The output folder: never inside a vault (any ancestor with .obsidian) and never inside the team vault's checkout.
 async function outputFolder() {
   const out = outOption ? path.resolve(outOption) : await mkdtemp(path.join(os.tmpdir(), 'orbit-guide-shots-'));
   if (/Orbit Labs\/TeamHub(\/|$)/.test(out)) throw new Error(`Refusing to write into the team vault: ${out}`);
@@ -81,7 +59,6 @@ try {
 async function runShots(shots, seed, defined = all) {
   for (const shot of shots) {
     const host = hosts[shot.device || 'bob1'], file = path.join(out, `${shot.id}.png`), started = Date.now();
-    // One context per shot: prepare may leave what its cleanup needs on it.
     const ctx = { host, hosts, env, seed, cal: seed.cal, theme, sleep };
     try {
       for (const h of Object.values(hosts)) { await reset(h); await mainWindowActive(h); }
@@ -97,25 +74,19 @@ async function runShots(shots, seed, defined = all) {
       failed.push({ id: shot.id, error: message });
       say(`✗ ${message}`);
       if (process.env.ORBIT_GUIDE_DEBUG) console.error(error?.stack);
-      try { await host.screenshot(`failed-${shot.id}`); } catch { /* Best effort. */ }
+      try { await host.screenshot(`failed-${shot.id}`); } catch {}
     } finally {
       try { await shot.cleanup?.(ctx); } catch (error) { say(`  cleanup of ${shot.id}: ${error.message}`); }
     }
   }
-  // Shots in the order of the definitions, so the manifest reads like the page. An entry whose shot no longer exists
-  // (renamed or removed) is dropped; its picture stays in the folder for the person who renamed it.
   const order = defined.map(shot => shot.id), gone = manifest.shots.filter(item => !order.includes(item.id)).map(item => item.id);
   if (gone.length) say(`Dropped from guide.json (no such shot): ${gone.join(', ')}`);
   manifest.shots = manifest.shots.filter(item => order.includes(item.id)).sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
   manifest.generated = new Date().toISOString();
-  // The suite build the pictures show, as Identity reports it (for example 0.0.9+2026.11.14-dev.7).
   manifest.build = suiteBuild;
   await writeFile(path.join(out, 'guide.json'), JSON.stringify(manifest, null, 2) + '\n');
 }
 
-// Watch mode: <out>/.requests/<name>.json holds { shots: [ids] } (re-imports the shot files and runs them),
-// { probe: "/abs/file.mjs" } (runs its default export with the context and writes the result) or { quit: true }.
-// Each answer goes to <out>/.requests/<name>.answer.json.
 async function serve(seed) {
   const box = path.join(out, '.requests');
   await mkdir(box, { recursive: true });
@@ -151,7 +122,6 @@ async function serve(seed) {
 try {
   const vault = await writeTeamVault(env, { theme });
   say(`Environment ${env.root}: team vault with ${vault.commits} saves; plugins ${Object.entries(env.versions).map(([id, v]) => `${id}@${v}`).join(', ')}`);
-  // A failed shot leaves a picture of the whole window in <out>/.failed/ for the person who fixes it.
   for (const device of env.devices) hosts[device.name] = new Host(device, { shots: path.join(out, '.failed'), log: say });
   await Promise.all(Object.values(hosts).map(async host => {
     await host.launch(); await host.openVault();
@@ -166,8 +136,6 @@ try {
   for (let round = 0; round < 2; round++) for (const host of Object.values(hosts)) await syncNow(host);
   suiteBuild = await buildOf(hosts.bob1);
   seed = await seedTeam({ env, hosts, say, cal: calendar() });
-  // Team activity opens once by itself after the first sync with news; let that happen before the shots, so it never
-  // takes the focus from a shot's note. (Internal flag of Orbit Notify; without it the wait just ends.)
   for (const host of Object.values(hosts)) await host.waitFor(() => window.app.plugins.plugins['orbit-notify']?.bulletinStarted === true, [], { timeout: 30000, label: 'team activity on start' }).catch(() => {});
   await sleep(1500);
   await runShots(all.filter(shot => wanted.includes(shot.id)), seed);

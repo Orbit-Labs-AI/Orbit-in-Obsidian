@@ -1,7 +1,5 @@
 "use strict";
 
-// The decision dialog (DecisionRenderChild in a DecisionModal): its shell, context, properties, results and refresh. Its
-// ballot, owner steps, editing and links are methods of the same class, kept in the files beside this one.
 const { Modal, Component, MarkdownRenderChild, Scope, setIcon } = require("obsidian");
 const { t, language } = require("../../../orbit-core/runtime/i18n");
 const { frameBatched } = require("../../../orbit-core/runtime/schedule");
@@ -20,10 +18,7 @@ const { taskChooser, tasksFor } = require("../tasks");
 const { decisionBlock } = require("../blocks");
 const { ApplyOutcomeModal } = require("../modals");
 
-// The decision view used by the dialog: hero, a main column (outcome, context, ballot, results, discussion, More) and a
-// properties panel, with owner actions in a sticky footer. Note blocks use the compact DecisionCardChild instead.
 class DecisionRenderChild extends MarkdownRenderChild {
-  // `dialog` marks the instance a decision dialog hosts; `close` closes that dialog (after deletion, or to open the note).
   constructor(containerEl, plugin, id, sourcePath = "", { dialog = false, close = null } = {}) {
     super(containerEl);
     this.plugin = plugin;
@@ -35,10 +30,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.discussionDrafts = new Map();
     this.busy = false;
     this.alive = false;
-    // The owner's tie-break choice (End voting on a tie the owner breaks) and the inline context editor.
     this.choosing = false;
     this.editingContext = false;
-    // Decision format 2: the owner's edit of the definition (null when not editing).
     this.editing = null;
   }
 
@@ -46,7 +39,6 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.alive = true;
     this.plugin.renderers.add(this);
     this.register(() => {
-      // Closing the dialog saves a multiple-choice ballot that waits for its pause, or one queued behind a running save.
       if (this.ballotTimer || this.ballotQueued) { this.closing = true; this.flushBallot(); }
       this.alive = false;
       this.plugin.renderers.delete(this);
@@ -57,17 +49,14 @@ class DecisionRenderChild extends MarkdownRenderChild {
       this.root?.remove();
     });
     this.buildShell();
-    // One change fires several of these events: the card redraws once per animation frame for all of them (0.1.0).
     const soon = this.refreshSoon = frameBatched(() => this.refresh(), () => this.root?.ownerDocument?.defaultView);
     this.register(() => soon.cancel());
     for (const event of ["orbit-collab:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-language:changed", "orbit-reviews:changed", "orbit-identity:lifecycle", "layout-change"]) {
       this.registerEvent(this.plugin.app.workspace.on(event, soon));
     }
-    // A review decision shows its page's state, which changes with the page's front matter.
     const cache = this.plugin.app.metadataCache;
     if (typeof cache?.on === "function") this.registerEvent(cache.on("changed", file => { if (this.review && file?.path === this.review.path) soon(); }));
     this.refresh();
-    // The document button appears once the decision's note is known.
     void Promise.resolve(this.plugin.locate?.(this.id)).then(found => {
       this.documentPath = found || null;
       if (this.alive && this.documentButton) this.documentButton.hidden = !found;
@@ -78,14 +67,12 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.shellLanguage = language();
     this.titleId ||= uniqueId("orbit-decision-title");
     const root = this.root = element(this.containerEl, "section", undefined, "orbit-decisions-view");
-    // Named by the visible question; a container aria-label would become a hover tooltip.
     root.setAttribute("aria-labelledby", this.titleId);
     const hero = element(root, "header", undefined, "orbit-ui-modal-hero orbit-decisions-hero");
     this.titleEl = element(hero, "div", t("Loading decision"), "orbit-decisions-question");
     this.titleEl.id = this.titleId;
     this.titleEl.setAttribute("role", "heading");
     this.titleEl.setAttribute("aria-level", "2");
-    // Decision format 2: while its owner edits the vote, the question is this field.
     this.titleInput = element(hero, "input", undefined, "orbit-decisions-title-input orbit-decisions-edit-title");
     this.titleInput.type = "text";
     this.titleInput.setAttribute("aria-label", t("Question"));
@@ -97,67 +84,51 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.statusEl = chip(chips, "", "gray", "orbit-decisions-status");
     this.archivedChip = chip(chips, t("Archived"), "gray", "orbit-decisions-archived-chip");
     this.reviewChip = chip(chips, t("Page review"), "cyan", "orbit-decisions-review-chip");
-    // What the vote still waits for: a tie-break, or (decision format 2) the deadline it moved to.
     this.noteChip = chip(chips, "", "orange", "orbit-decisions-state-note");
     this.deadlineEl = chip(chips, "", "gray", "orbit-decisions-deadline");
     this.priorityEl = chip(chips, "", "gray", "orbit-decisions-priority");
     this.noteChip.hidden = this.deadlineEl.hidden = this.priorityEl.hidden = this.archivedChip.hidden = this.reviewChip.hidden = true;
     const line = element(hero, "div", undefined, "orbit-decisions-hero-line");
     this.metaEl = element(line, "div", undefined, "orbit-ui-meta orbit-decisions-meta");
-    // The decision's Git-style history. A review decision's history is its page's trajectory, in the review section.
     this.historyButton = kitButton(line, "Change history", () => this.plugin.guard(async () => this.plugin.track?.(await openDecisionHistory(this.plugin.app, this.id, { fromDialog: this.dialog })), this.ownerStatus),
       { icon: "git-graph", mods: ["quiet", "small"] });
-    // Archived: one muted line naming who archived it and when; the dialog below is read-only.
     this.archivedEl = element(root, "div", "", "orbit-ui-banner orbit-decisions-archived-banner");
     this.archivedEl.setAttribute("role", "status"); this.archivedEl.hidden = true;
     this.bannerEl = element(root, "div", "", "orbit-ui-banner orbit-decisions-banner");
     this.bannerEl.dataset.tone = "warning";
     this.bannerEl.setAttribute("role", "status");
-    // A decision that another one supersedes says so at the top, with a link to the newer one (decision format 2).
     this.supersededEl = element(root, "div", undefined, "orbit-ui-banner orbit-decisions-superseded");
     this.supersededEl.dataset.tone = "info";
     this.supersededEl.hidden = true;
     const layout = element(root, "div", undefined, "orbit-decisions-layout");
     this.content = element(layout, "div", undefined, "orbit-decisions-main");
     this.sideEl = element(layout, "aside", undefined, "orbit-decisions-side");
-    // Two of the owner's devices changed the vote's status, result or deadline at once: its owner picks what stays, or
-    // recomputes it from the votes, before anything else can change.
     this.repairEl = element(this.content, "section", undefined, "orbit-decisions-owner orbit-decisions-repair");
     this.repairEl.hidden = true;
-    // A review decision: the reviewed page with its state, the steps its options do not cover, and its trajectory.
     this.reviewEl = element(this.content, "section", undefined, "orbit-decisions-review");
     this.reviewEl.hidden = true;
     this.reviewBody = element(this.reviewEl, "div", undefined, "orbit-decisions-review-body");
     this.reviewStatus = feedbackLine(this.reviewEl);
-    // The owner's edit of the vote (decision format 2): options, rules and what saving does; it replaces the other
-    // sections while open.
     this.editEl = element(this.content, "section", undefined, "orbit-decisions-edit");
     this.editEl.hidden = true;
     this.outcomeEl = element(this.content, "div", undefined, "orbit-decisions-outcome");
     this.buildContext();
     this.ballotEl = element(this.content, "section", undefined, "orbit-decisions-ballot");
-    // A multiple-choice ballot waiting for its pause saves once focus leaves the ballot.
     const ballotEl = this.ballotEl;
     ballotEl.addEventListener("focusout", event => { if (!ballotEl.contains(event.relatedTarget)) this.flushBallot(); });
     this.tallyEl = element(this.content, "div", undefined, "orbit-decisions-tally");
-    // Ballots after an edit: cast before it (still counted; their voters check again) or void, with the reason.
     this.votesEl = element(this.content, "section", undefined, "orbit-decisions-votes");
     this.votesEl.hidden = true;
     this.otherResults = element(this.content, "section", undefined, "orbit-decisions-other-results");
-    // The owner's tie-break: a small choice among the tied options, shown when End voting meets a tie the owner breaks.
     this.ownerEl = element(this.content, "section", undefined, "orbit-decisions-owner");
     this.ownerEl.hidden = true;
-    // The team's tie-breaker for another member's vote (decision format 2): the tied options, or the choice recorded.
     this.tieBreakEl = element(this.content, "section", undefined, "orbit-decisions-owner orbit-decisions-tiebreak");
     this.tieBreakEl.hidden = true;
-    // Reopening a vote whose deadline passed (decision format 2): the new deadline, since ballots count only until then.
     this.reopenEl = element(this.content, "section", undefined, "orbit-decisions-owner orbit-decisions-reopen");
     this.reopenEl.hidden = true;
     this.ownerStatus = feedbackLine(this.content);
-    // An admin on another member's decision reads, quietly, whose decision their changes go to.
     this.adminHint = element(this.sideEl, "p", "", "orbit-decisions-admin-hint");
     this.adminHint.hidden = true;
-    // Links to tasks, pages and other decisions, and the decisions that link here (decision format 2).
     this.linksEl = element(this.content, "section", undefined, "orbit-decisions-links");
     this.linksEl.hidden = true;
     this.linksBody = element(this.linksEl, "div");
@@ -166,7 +137,6 @@ class DecisionRenderChild extends MarkdownRenderChild {
     const head = element(thread, "div", undefined, "orbit-decisions-section-header");
     element(head, "h3", t("Discussion"), "orbit-ui-modal-section-title");
     this.headerActions = element(head, "div", undefined, "orbit-decisions-section-actions");
-    // The thread and composer open inline in the decision view; never a floating or modal card.
     this.discussionEl = element(thread, "div", undefined, "orbit-decisions-discussion");
     this.advanced = advancedSection(this.content);
     const tools = element(this.advanced, "div", undefined, "orbit-decisions-toolbar");
@@ -189,15 +159,12 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.definitionConflicts = element(this.advanced, "div");
     this.ballotDetails = element(this.advanced, "div");
     this.factsEl = element(this.sideEl, "dl", undefined, "orbit-ui-props orbit-decisions-facts");
-    // Before decision format 2 the owner reads once, quietly, that editing the vote comes with it.
     this.editHint = element(this.sideEl, "p", "", "orbit-decisions-edit-hint");
     this.editHint.hidden = true;
     this.buildFooter(root);
     this.mountDiscussion(true);
   }
 
-  // Context (the decision's rationale field): background for voters as Markdown. Its owner edits it in place; rationale
-  // is not a definition field, so this works with every installed build. A draft survives refreshes.
   buildContext() {
     this.contextEl = element(this.content, "section", undefined, "orbit-decisions-context");
     const head = element(this.contextEl, "div", undefined, "orbit-decisions-section-header");
@@ -206,7 +173,6 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.contextBody = element(this.contextEl, "div", undefined, "orbit-ui-markdown orbit-decisions-context-body");
     this.contextEditor = element(this.contextEl, "div", undefined, "orbit-decisions-context-editor");
     this.contextEditor.hidden = true;
-    // Live Preview while typing: Mod+Enter saves, Escape cancels (a link or @ suggestion takes Escape first).
     if (this.contextOwner) this.removeChild(this.contextOwner);
     this.contextOwner = this.addChild(new Component());
     this.rationaleInput = liveField(this.plugin.app, this.contextOwner, this.contextEditor, { className: "orbit-decisions-context-input", sourcePath: () => this.sourcePath,
@@ -227,7 +193,6 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.contextStatus = feedbackLine(this.contextEl);
   }
 
-  // Opening the editor starts from the saved context (or a kept draft); Escape or Cancel closes it without saving.
   editContext(open) {
     if (open && !this.canManage) return;
     this.editingContext = open;
@@ -238,8 +203,6 @@ class DecisionRenderChild extends MarkdownRenderChild {
     else this.contextButton?.focus?.();
   }
 
-  // While the context editor or the edit of the vote is open, Escape cancels it instead of closing the dialog, and
-  // Mod+Enter saves it.
   holdKeys() {
     const app = this.plugin.app;
     if (this.keyScope || typeof Scope !== "function" || !app?.keymap) return;
@@ -254,7 +217,6 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.keyScope = null;
   }
 
-  // Footer: delete (owner) and navigation start; the owner's next step ends it.
   buildFooter(root) {
     this.footerEl = element(root, "footer", undefined, "orbit-ui-modal-footer orbit-decisions-footer");
     const start = element(this.footerEl, "div", undefined, "orbit-decisions-footer-group");
@@ -262,10 +224,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
     const end = element(this.footerEl, "div", undefined, "orbit-decisions-footer-group");
     this.deleteSlot = element(start, "span", undefined, "orbit-decisions-delete");
     this.renderDeleteButton(t("Click again to delete"));
-    // Decision format 2: the owner edits a draft or open vote in place (question, options, rules, voters, deadline).
     this.editButton = kitButton(start, "Edit", () => this.startEdit(), { icon: "pencil", mods: ["quiet"] });
     this.editButton.hidden = true;
-    // The owner archives a decision (read-only, listed apart) or brings it back.
     this.archiveButton = kitButton(start, "Archive", () => this.plugin.guard(() => this.setArchived(!this.lastDecision?.archived), this.ownerStatus), { icon: "archive", mods: ["quiet"] });
     this.archiveButton.hidden = true;
     this.documentButton = kitButton(start, "Open source", () => this.plugin.guard(async () => {
@@ -273,29 +233,22 @@ class DecisionRenderChild extends MarkdownRenderChild {
       this.closeDialog?.();
     }, this.ownerStatus), { icon: "file-text", mods: ["quiet"] });
     this.documentButton.hidden = !this.documentPath;
-    // Why End voting is refused right now (no votes, below the quorum, a tie someone else breaks), beside the button.
     this.endReason = element(end, "span", "", "orbit-decisions-end-reason");
     this.endReason.setAttribute("role", "status");
     this.endReason.hidden = true;
     this.applyButton = kitButton(end, "Apply to task", () => new ApplyOutcomeModal(this.plugin, this.id).open(), { icon: "list-checks" });
-    // The owner's next step, from the vote's computed phase: Start voting (draft), End voting (voting, before its effective
-    // deadline; the result follows from the votes), Reopen voting (ended or closed).
     this.closeButton = kitButton(end, "Start voting", () => {
       const phase = this.vote?.phase, otherWaits = phase === "ended" && this.vote.waiting === "owner" && Boolean(this.vote.result?.other);
-      // Ending a vote, or (decision format 2) choosing the result of one that "Other" leads, goes through End voting.
       if (phase === "voting" || otherWaits) { void this.plugin.guard(() => this.endVoting(), this.ownerStatus); return; }
       if (phase === "draft") { void this.plugin.guard(() => this.saveOwner("open"), this.ownerStatus); return; }
       this.startReopen();
     }, { mods: ["primary"] });
-    // While the owner edits the vote, Cancel and Save changes stand in for every other footer control.
     this.editActions = element(this.footerEl, "div", undefined, "orbit-decisions-footer-group orbit-decisions-edit-actions");
     this.editActions.hidden = true;
     kitButton(this.editActions, "Cancel", () => this.cancelEdit(), { mods: ["quiet"] });
     this.editSaveButton = kitButton(this.editActions, "Save changes", () => this.plugin.guard(() => this.saveEdit(), this.editing?.status || this.ownerStatus), { mods: ["primary"] });
   }
 
-  // The shared two-step delete (discussion.js). Its armed text names what goes with the decision, so it is
-  // rebuilt when those counts change, never while armed.
   renderDeleteButton(label) {
     if (this.deleteButton && (this.deleteLabel === label || this.deleteButton.classList.contains("is-armed"))) return;
     this.deleteLabel = label;
@@ -303,8 +256,6 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.deleteButton = deleteButton(this.deleteSlot, label, () => this.plugin.guard(() => this.deleteDecision(), this.ownerStatus));
   }
 
-  // Cmd/Ctrl+Enter in the dialog: save an Other answer or the context being edited, else the footer's primary step. A
-  // tie waiting for the owner's choice needs a click on one of the tied options.
   runPrimary() {
     const active = this.root?.ownerDocument?.activeElement;
     if (active?.closest?.(".orbit-discussion")) return;
@@ -316,8 +267,6 @@ class DecisionRenderChild extends MarkdownRenderChild {
     if (target && !target.hidden && !target.disabled) target.click();
   }
 
-  // Scrolls the discussion to one comment and flashes it. Discussion modules before 2026-10-22 have no comment focus
-  // (their focus() takes no ID); the whole discussion flashes instead.
   focusComment(commentId) {
     const handle = this.discussionCleanup;
     if (typeof handle?.focus === "function" && handle.focus.length >= 1) { handle.focus(commentId); return; }
@@ -332,8 +281,6 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.ballotEl?.scrollIntoView?.({ block: "nearest" });
   }
 
-  // Orbit Comments renders the thread. Without it the dialog shows one muted line; `force` remounts after a new or
-  // unloading Comments instance, whose predecessor's threads are gone.
   mountDiscussion(force = false) {
     if (!this.discussionEl) return;
     const api = commentsApi(this.plugin.app);
@@ -345,13 +292,11 @@ class DecisionRenderChild extends MarkdownRenderChild {
       element(this.discussionEl, "p", t(COMMENTS_MISSING), "orbit-decisions-comments-missing");
       return;
     }
-    // Open, but folded to the latest comment behind a one-line summary.
     this.discussionCleanup = api.renderDiscussion(this.discussionEl, {
       app: this.plugin.app, owner: this, topicKind: "decision", topicId: this.id,
       sourcePath: this.sourcePath, drafts: this.discussionDrafts, notify: () => this.refreshSoon?.(), initiallyOpen: true,
       collapsed: true, peek: 1, foldStyle: "summary",
     });
-    // The count toggle joins the section header; the component keeps its handler and cleanup.
     if (this.discussionCleanup?.toggle) this.headerActions.appendChild(this.discussionCleanup.toggle);
   }
 
@@ -360,8 +305,6 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.discussionCleanup = null;
   }
 
-  // The thread refreshes itself on journal and workspace events; only an archive by derivation (a page deleted or
-  // restored) reaches it from here, so the host refreshes it just when that changes.
   followThread(archived) {
     if (this.threadArchived !== undefined && this.threadArchived !== archived) this.discussionCleanup?.refresh?.();
     this.threadArchived = archived;
@@ -392,9 +335,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       this.root.dataset.state = "unavailable";
       this.statusEl.dataset.state = "unavailable";
       this.statusEl.dataset.tone = "gray";
-      // Reading the thread and the history and navigating stay possible; their own components guard writes.
       const keep = [this.refreshButton, this.referenceButton, this.taskButton, this.documentButton, this.historyButton, this.discussionCleanup?.toggle];
-      // The Live Preview editors take no input either.
       for (const editor of [this.rationaleInput, this.otherInput]) if (editor) editor.disabled = true;
       for (const control of this.root.querySelectorAll("button, input, textarea, select")) {
         if (!keep.includes(control)) control.disabled = true;
@@ -409,10 +350,8 @@ class DecisionRenderChild extends MarkdownRenderChild {
     const stale = !api || !liveDecision;
     const diagnostics = api?.errors() || [];
     const deleted = Boolean(api) && !liveDecision && purgedDecision(app, this.id);
-    // A settled decision may wait in a history pack: it loads in the background and this view follows the change event.
     const cold = Boolean(api) && !liveDecision && !deleted && coldDecision(api, this.id), warmError = cold ? this.plugin.warmErrors?.get?.(this.id) : "";
     if (cold) this.plugin.warmDecision?.(this.id);
-    // Keep the last actor's draft visible (but disabled) through provider reloads.
     this.actor = api ? api.getActor() || null : this.actor || null;
     this.canEdit = this.canVote = false;
     this.canManage = false;
@@ -432,12 +371,9 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.priorityEl.hidden = this.deadlineEl.hidden = this.noteChip.hidden = true;
     this.bannerEl.hidden = false;
     this.bannerEl.dataset.tone = "warning";
-    // Decision format 2 (team settings in Identity): editing the vote, links, 3 more days for an unanswered vote and the
-    // tie-breaker's record.
     const team = teamOf(api);
     this.format2 = team.decisionFormat >= 2;
     this.teamKnown = team.known;
-    // The vote as every device computes it now: phase, effective deadline, counts and result.
     const vote = !stale ? voteState(api, decision) : null;
     this.vote = vote;
     if (!api) {
@@ -449,21 +385,17 @@ class DecisionRenderChild extends MarkdownRenderChild {
     } else if (diagnostics.length) {
       this.bannerEl.textContent = t("Read-only: the identity journal reports {count} diagnostic(s). Repair the original event files and refresh Orbit Identity. Do not delete history to silence errors.", { count: diagnostics.length });
     } else if (hasConflicts(decision) && repairable(decision)) {
-      // Two of the owner's devices changed the vote apart: its owner resolves it here (Resolve conflicts).
       const mine = Boolean(this.actor) && decision.values.owner === this.actor;
       this.bannerEl.textContent = mine ? t("Two of your devices changed this vote at the same time. Choose what stays below; until then nobody can vote on it or change it.")
         : t("Two of {name}'s devices changed this vote at the same time. {name} resolves it; until then nobody can vote on it or change it.", { name: personName(api, decision.values.owner) });
     } else if (hasConflicts(decision)) {
       this.bannerEl.textContent = t("Read-only: this decision has unresolved conflicts. Resolve them in the journal before voting; definitions cannot be edited here.");
     } else if (vote?.phase === "ended" && vote.waiting === "owner") {
-      // Decision format 1 never moves a deadline: a vote nobody, or too few, answered ends without a result. Under
-      // format 2 the owner decides when "Other" leads (its answers differ), or after the last of three extensions.
       this.bannerEl.dataset.tone = "info";
       this.bannerEl.textContent = vote.result?.other ? t("Other leads, and its answers differ, so the votes give no result. {name} chooses the result.", { name: personName(api, decision.values.owner) })
         : this.format2 ? t("Voting ended without enough votes after three extensions, so it has no result. Its owner can reopen it with a new deadline.")
           : t("Voting ended without enough votes, so it has no result. Once the team uses decision format 2, such a vote runs 3 more days.");
     } else if (vote?.counting) {
-      // Decision format 2: the grace period after the deadline, so a ballot cast in time on another device can arrive.
       this.bannerEl.dataset.tone = "info";
       this.bannerEl.textContent = t("The deadline has passed. The votes are being counted; the result follows at {time}.", { time: localTime(new Date(Date.parse(vote.deadline) + GRACE_MS).toISOString()) });
     } else {
@@ -480,7 +412,6 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.decisionRevision = revision(decision);
     const values = decision.values;
     const conflict = hasConflicts(decision);
-    // The counts up to the effective deadline (every ballot so far while voting runs); a vote that ended reads as closed.
     const tally = !stale && !conflict && vote?.tally ? vote.tally :
       { counts: {}, voters: 0, quorumMet: false, ballots: [], excluded: 0, closed: true, void: [] };
     const shown = shownValues(values, vote);
@@ -497,7 +428,6 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.priorityEl.textContent = priority === "none" ? "" : t(PRIORITY_LABELS[priority]);
     this.priorityEl.dataset.tone = PRIORITY_TONES[priority] || "gray";
     this.priorityEl.hidden = priority === "none" || shown.status === "closed";
-    // When voting ends: the effective deadline (a moved one is named by the note chip instead).
     const deadline = vote?.deadline || values.closesAt || "";
     if (deadline && !conflict) {
       this.deadlineEl.textContent = t(vote?.phase === "ended" ? "Ended {date}" : "Closes {date}", { date: dateLabel(deadline) });
@@ -506,28 +436,21 @@ class DecisionRenderChild extends MarkdownRenderChild {
     }
     const allowed = !values.eligible?.length || values.eligible.includes(this.actor);
     const writable = !stale && !conflict && !diagnostics.length && Boolean(this.actor);
-    // An archived decision is read-only: results, votes and the discussion stay; only its owner may unarchive it.
     const archived = Boolean(decision.archived);
     this.archived = archived;
-    // Archived because its page was deleted: frozen while the page stays deleted; nobody unarchives it here.
     this.archivedDerived = archived && decision.archived?.derived === "document-deleted";
     this.root.dataset.archived = String(archived);
     this.archivedChip.hidden = !archived;
     this.archivedEl.hidden = !archived;
     if (archived) this.archivedEl.textContent = archivedText(api, decision.archived);
-    // canVote: options take clicks also while a save runs (they wait for it); canEdit adds that nothing is saving.
-    // No ballot while the votes are counted after the deadline (decision format 2).
     this.canVote = writable && allowed && vote?.phase === "voting" && !vote.counting && !archived;
     this.canEdit = this.canVote && !this.busy;
-    // The owner's steps, also for an admin (Identity 0.0.9) on another member's decision: the journal writes them in the
-    // owner's name with an admin receipt, which every build reads, so nothing waits for members' builds.
     const access = adminAccess(api, this.actor);
     this.manages = Boolean(this.actor) && (values.owner === this.actor || access.admin);
     this.asAdmin = this.manages && values.owner !== this.actor;
     this.canManage = writable && this.manages && !this.busy && !archived;
     this.canManageUngated = writable && this.manages && !this.busy && !archived;
     this.canArchive = writable && this.manages && !this.busy && typeof api?.archive === "function" && !this.archivedDerived;
-    // A review decision follows its page: options perform review steps, owner steps move to the page.
     this.review = !stale ? reviewsByDecision(app).get(this.id) || null : null;
     this.reviewWritable = writable && !archived && !this.busy;
     this.renderReview(this.review);
@@ -543,7 +466,6 @@ class DecisionRenderChild extends MarkdownRenderChild {
     const own = this.actor && api ? api.get("ballot", `${this.id}--${this.actor}`) : null;
     this.ownBallot = own;
     this.ownRevision = revision(own);
-    // A ballot the current definition no longer counts starts no selection: its voter chooses again.
     this.updateDraft(own, values, (tally.void || []).some(entry => entry.actor === this.actor));
     if (Array.isArray(values.options) && values.options.length >= 2) this.ensureBallot(values);
     if (this.ballotHeading) this.updateBallot(shown, tally, own, { stale, conflict, allowed, diagnostics });
@@ -561,8 +483,6 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.scheduleDeadline(vote?.deadline || "", vote?.phase || "");
   }
 
-  // The reviewed page: name (opens it), review state and round, the steps the options do not cover (a revision report,
-  // reopening), and the trajectory. Rebuilt only when the page's review changes, so its status line survives refreshes.
   renderReview(review) {
     this.reviewChip.hidden = !review;
     this.reviewEl.hidden = !review;
@@ -574,7 +494,6 @@ class DecisionRenderChild extends MarkdownRenderChild {
     const app = this.plugin.app;
     element(this.reviewBody, "h3", t("Reviewed page"), "orbit-ui-modal-section-title");
     const row = element(this.reviewBody, "div", undefined, "orbit-decisions-review-row");
-    // The page's name is a kit link that opens it; its path is the tooltip.
     const page = kitButton(row, "", () => this.plugin.guard(async () => { await this.plugin.openPage(review.path); this.closeDialog?.(); }, this.reviewStatus), { icon: "file-text", mods: ["link"] });
     setLabel(page, review.title);
     page.classList.add("orbit-decisions-review-page");
@@ -586,7 +505,6 @@ class DecisionRenderChild extends MarkdownRenderChild {
     kitButton(row, "Review trajectory", () => this.plugin.guard(() => openTrajectory(app, review.path), this.reviewStatus), { icon: "git-graph", mods: ["quiet", "small"] });
   }
 
-  // Who proposed it and when.
   renderMeta(values, api, decision) {
     const key = JSON.stringify([values.owner, decision.history?.[0]?.at, language()]);
     if (this.metaKey === key) return;
@@ -600,7 +518,6 @@ class DecisionRenderChild extends MarkdownRenderChild {
     if (created) element(this.metaEl, "span", dateLabel(created, false));
   }
 
-  // Properties panel: plain values for everyone; the owner edits priority, linked task and permission in place.
   renderFacts(values, api, unavailable, vote = null) {
     if (!this.factCells) {
       this.factCells = {};
@@ -619,12 +536,10 @@ class DecisionRenderChild extends MarkdownRenderChild {
         return control;
       };
       this.priorityInput = pick("priority", control => { for (const value of PRIORITY_ORDER) option(control, value, t(PRIORITY_LABELS[value])); });
-      // The linked task uses the shared task picker (search, status), not a select of every task.
       this.taskInput = element(this.factCells.taskId.cell, "div", undefined, "orbit-decisions-task-picker");
       this.taskInput.dataset.field = "taskId";
       this.permissionInput = pick("permission", control => { for (const [value, label] of Object.entries(PERMISSION_LABELS)) option(control, value, t(label)); });
     }
-    // An archived decision shows plain values, even to its owner.
     const cells = this.factCells, owner = Boolean(this.manages) && !this.archived;
     const setText = (key, text) => { cells[key].text.textContent = text; };
     cells.owner.text.replaceChildren();
@@ -647,7 +562,6 @@ class DecisionRenderChild extends MarkdownRenderChild {
       control.hidden = !owner;
       control.disabled = !this.canManage || unavailable;
     }
-    // Decision format 2 lists the linked task with the other links (its first task link), not as a property.
     cells.taskId.term.hidden = cells.taskId.cell.hidden = Boolean(this.format2);
     if (owner) {
       const locked = !this.canManage || unavailable, canOpen = canOpenTask(this.plugin.app, api, values.taskId || "");
@@ -666,10 +580,6 @@ class DecisionRenderChild extends MarkdownRenderChild {
     }
   }
 
-  // Once voting ended (at its effective deadline, or by its owner), the result is a green card: a single choice's outcome
-  // (with the rationale its closing step wrote, for decisions ended that way earlier, and who broke a tie), or a multiple
-  // choice's final counts, most votes first. `values` are the shown values (shownValues). The context sits above the
-  // ballot, and its owner edits it in place (not on review decisions, whose context links the page).
   renderOutcome(values, decision, tally, unavailable = false, vote = null) {
     const explained = outcomeRationale(decision);
     const multiple = values.status === "closed" && !values.outcome && values.mode === "multiple" && !unavailable && Boolean(tally);
@@ -719,8 +629,6 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.contextEl.hidden = !context && !this.editingContext && this.contextButton.hidden;
   }
 
-  // At the effective deadline (the vote's state is computed again then, also a moved deadline), and again when its grace
-  // ends (the tie-breaker waits for it).
   scheduleDeadline(deadline, phase) {
     clearTimeout(this.deadlineTimer);
     const remaining = Date.parse(deadline) - Date.now(), next = remaining > 0 ? remaining : remaining + GRACE_MS > 0 ? remaining + GRACE_MS : NaN;
@@ -730,8 +638,6 @@ class DecisionRenderChild extends MarkdownRenderChild {
   }
 }
 
-// commentId: the dialog opens with its discussion scrolled to that comment and flashed (navigation from Notify, Board
-// and Comments).
 class DecisionModal extends Modal {
   constructor(plugin, id, { discussion = false, ballot = false, commentId = "" } = {}) {
     super(plugin.app);
@@ -749,12 +655,10 @@ class DecisionModal extends Modal {
     this.contentEl.classList.add("orbit-decisions-dialog");
     this.child = new DecisionRenderChild(this.contentEl, this.plugin, this.id, "", { dialog: true, close: () => this.close() });
     this.child.load();
-    // Named by the visible question. Comments stay inline in this dialog.
     if (this.child.titleId) this.modalEl.setAttribute("aria-labelledby", this.child.titleId);
     if (this.commentId) this.child.focusComment?.(this.commentId);
     else if (this.discussion) this.child.discussionCleanup?.open?.({ scroll: true });
     if (this.ballot && !this.commentId) this.child.focusBallot?.();
-    // Key names are identifiers, not UI text.
     if (typeof this.scope?.register === "function") this.scope.register(["Mod"], "Enter", () => { this.child?.runPrimary?.(); return false; });
   }
 
@@ -765,8 +669,6 @@ class DecisionModal extends Modal {
   }
 }
 
-// Methods kept in other files join the class (same prototype, same behaviour); a part is a plain class whose methods move
-// over.
 function mix(target, ...parts) {
   for (const part of parts) for (const [name, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(part.prototype))) if (name !== "constructor") Object.defineProperty(target.prototype, name, descriptor);
 }

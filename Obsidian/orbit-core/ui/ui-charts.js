@@ -1,37 +1,4 @@
 "use strict";
-// The Orbit UI kit's charts (round Feature 13, 0.1.0-dev.7): sparkline, line, columns, calendar heatmap, punch card,
-// network and word cloud, drawn by hand as SVG (HTML for the word cloud's words and for icons inside network nodes), with
-// no library. They follow the dataviz rules the suite adopted, and borrow from: Tremor's SparkChart and charts (thin marks,
-// a soft area wash), shadcn/ui charts (one tooltip that lists every series, line keys, the value strong), GitHub Primer's
-// contribution graph (the heatmap: five steps of one hue, months above, three weekdays at the left, Less … More below),
-// GitHub's punch card, Linear Insights (hairline grids, quiet axes) and Vercel Geist (hairlines in the border colour).
-//   Marks: lines 2px with round joins, columns at most 24px wide with a 4px rounded data end and a square foot, 2px gaps
-//   in the surface colour between stacked parts, end dots of radius 4 with a 2px ring in the surface colour. Grids and
-//   axes are solid hairlines one step off the surface, never dashed. Text is in text colours, never in a series colour.
-//   Two or more series get a legend (line keys for lines, squares for columns); up to four lines get labels at their ends.
-//   Hover: a crosshair snaps to the nearest x on line and column charts, with one tooltip that lists every series; on
-//   cells, nodes and words the mark itself answers. Keyboard focus shows the same (arrows move, Enter picks, Escape
-//   clears). Every chart's numbers also go in a table (ui-widgets' dataTable), so no value is reachable only by hover.
-// Every chart returns { el, update(options), destroy() }. el is a <div class="orbit-ui-chart mod-…" role="group"> named by
-// options.label, and its plot, which holds only the drawing, is a role="img" of the same name (the legend's toggles sit
-// outside it, and a word cloud whose words are buttons keeps its plot a plain box, so no control hides inside an image);
-// it fills its parent's width and the given `height` or the height left in a flex column (else a
-// default). One ResizeObserver per chart redraws it; destroy() lets it go and removes el, and a chart whose element
-// leaves the document lets go by itself (update() takes it up again). Colours are CSS colour strings applied through
-// style, so variables work: var(--orbit-ui-data-1), hsl(212 60% 50%). Heat steps come from --orbit-ui-heat, which a
-// chart's `color` sets on its element.
-//
-//   sparkline(parent, { values, color?, area = true, height = 32, highlightLast = true, x?, format?, label? })
-//   lineChart(parent, { x, series: [{ id, label, color, values, dashed?, icon?, value? }], height?, yFormat?, format?, xTicks?, area?,
-//     endLabels = "auto", legend?, selected?, onPick?(index), tipTitle?(index), label? })
-//   columnChart(parent, { x, series, stacked = true, height?, yFormat?, format?, xTicks?, legend?, selected?, onPick?,
-//     tipTitle?, label? })
-//   calendarHeatmap(parent, { days: [{ day, value }], end?, weeks? = "fit" | "fill" | n, cell?, weekStart = 1, color?, format?, tip?(day, value),
-//     thresholds?, selected?, onPick?(day), labels?: { months, weekdays, less, more }, label? }); each cell has data-day
-//   punchCard(parent, { matrix: number[7][24] (Monday first), color?, labels?: { weekdays, hours }, format?, label? })
-//   network(parent, { nodes: [{ id, label, value, color, icon? }], links: [{ source, target, value, parts? }], selected?,
-//     onPick?(id), format?, label? })
-//   wordCloud(parent, { words: [{ text, value }], color?, max = 60, onPick?(text), minSize = 12, maxSize = 34, format?, label? })
 const { t, language } = require("../runtime/i18n");
 const { frameBatched } = require("../runtime/schedule");
 const { el } = require("./ui-kit");
@@ -65,10 +32,6 @@ function label(parent, x, y, content, className, anchor = "start", dy) {
   node.textContent = content ?? "";
   return node;
 }
-// Text widths for layout, from a canvas in the chart's own font family. A text is measured once per family and weight at
-// 100px and scaled to the size asked (widths grow with the size), and kept per document (at most MEASURED entries), so
-// a word cloud that tries several sizes, or a board that redraws, measures each text once: a canvas measurement of CJK
-// text through a long font list is slow.
 const contexts = new WeakMap(), MEASURED = 4000;
 function measurer(root) {
   const doc = docOf(root), family = winOf(root).getComputedStyle(root).fontFamily || "sans-serif";
@@ -101,7 +64,6 @@ function truncate(measure, content, width, size, weight) {
 const empty = plot => el(plot, "div", "orbit-ui-chart-empty", t("No data"));
 
 
-// Days as local calendar dates ("YYYY-MM-DD"), held at noon so a daylight-saving change never moves a day.
 const parseDay = key => { const [y, m, d] = String(key).split("-").map(Number); return new Date(y || 1970, (m || 1) - 1, d || 1, 12); };
 const dayKey = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 const addDays = (date, days) => new Date(date.getFullYear(), date.getMonth(), date.getDate() + days, 12);
@@ -112,12 +74,9 @@ function dateText(date, options) {
   if (!dateFormats.has(key)) dateFormats.set(key, new Intl.DateTimeFormat(lang, options));
   return dateFormats.get(key).format(date);
 }
-// Weekday names, Monday first: the caller's, else the language's short names (周一, Mon).
 const weekdayNames = (names, form = "short") => (Array.isArray(names) && names.length === 7 ? names.map(String)
   : Array.from({ length: 7 }, (_, index) => dateText(new Date(2024, 0, 1 + index, 12), { weekday: form })));
 
-// The frame every chart shares: the element, its plot, the tooltip and one ResizeObserver on the plot. draw(chart)
-// runs when the plot's size changes and on update(); a plot without height (no flex column around it) gets `fallback`.
 function frame(parent, kind, options, { draw, fallback = 180, focusable = false, changed, controls = () => false } = {}) {
   ensureKitStyles(parent, "charts");
   const root = el(parent, "div", `orbit-ui-chart mod-${kind}`);
@@ -158,11 +117,9 @@ function frame(parent, kind, options, { draw, fallback = 180, focusable = false,
   chart.api = api;
   return chart;
 }
-// Viewport coordinates of a point in the plot.
 const screen = (chart, x, y) => { const box = chart.plot.getBoundingClientRect(); return [box.left + x, box.top + y]; };
 const pointerIn = (chart, event) => { const box = chart.plot.getBoundingClientRect(); return [event.clientX - box.left, event.clientY - box.top]; };
 
-// Clean y ticks: steps of 1, 2 or 5 times a power of ten across [min, max] including 0 (whole steps for whole numbers).
 function niceScale(min, max, count, whole) {
   const low0 = Math.min(0, min), high0 = Math.max(0, max) === Math.min(0, min) ? Math.min(0, min) + 1 : Math.max(0, max);
   const raw = (high0 - low0) / Math.max(1, count), power = 10 ** Math.floor(Math.log10(raw)), unit = raw / power;
@@ -174,9 +131,6 @@ function niceScale(min, max, count, whole) {
   for (let value = bottom; value <= top + step / 2; value += step) ticks.push(Math.round(value * 1e6) / 1e6);
   return { bottom, top, ticks };
 }
-// The axes of a line or column chart: hairline rules at the y ticks (the baseline one step stronger), tick labels at
-// the left in tabular figures (in full under 10,000, all compact from there), x labels thinned so they never collide,
-// the newest always shown. `band` centres points in equal bands (columns); otherwise the ends touch the plot's sides.
 function axes(chart, layer, { count, min = 0, max, whole, band, endRoom = 8, labels = [], xTicks, yFormat }) {
   const { width, height, root } = chart, measure = measurer(root);
   const scale = niceScale(min, max, clamp(Math.floor((height - 30) / 30), 1, 5), whole);
@@ -212,7 +166,6 @@ function axes(chart, layer, { count, min = 0, max, whole, band, endRoom = 8, lab
   }
   return { left, right, top, bottom, zero, x, y, format };
 }
-// A monotone cubic through the points (d3's curveMonotoneX): smooth, and never above or below the values it joins.
 function curve(points) {
   const n = points.length;
   if (!n) return "";
@@ -240,8 +193,6 @@ function dot(parent, x, y, color, className = "") {
   if (color) node.style.fill = color;
   return node;
 }
-// The keys of a line or column chart: a toggle per series when there are two or more (or legend: true). A series' `icon`
-// (an element the caller drew) sits beside its key and its `value` (a total, as text) after its name.
 function seriesKeys(chart, shape) {
   let keys = null;
   return () => {
@@ -254,8 +205,6 @@ function seriesKeys(chart, shape) {
     keys.set(list.map(item => ({ id: item.id, label: item.label, color: item.color, shape: item.dashed ? "dash" : shape, icon: item.icon, value: item.value, on: !chart.hidden.has(item.id) })));
   };
 }
-// Keyboard for charts with a moving focus: arrows (by `steps`), Home and End move it, Enter or Space picks, Escape and
-// leaving clear; focus from the keyboard starts at the selected or the newest mark.
 function keyboard(chart, { steps, count, start, show, pick, clear }) {
   const { root } = chart;
   root.addEventListener("keydown", event => {
@@ -273,9 +222,6 @@ function keyboard(chart, { steps, count, start, show, pick, clear }) {
   root.addEventListener("blur", () => { chart.active = null; clear(); });
 }
 
-// --- Sparkline ------------------------------------------------------------------------------------------------------
-// A tiny line (2px) with a soft wash under it and the newest value marked by a dot; zero is its floor. Hover shows the
-// nearest value (titled by x[index] when given).
 function sparkline(parent, options = {}) {
   ensureKitStyles(parent, "charts");
   const doc = docOf(parent);
@@ -405,7 +351,6 @@ function sparkline(parent, options = {}) {
   return api;
 }
 
-// --- Line chart -----------------------------------------------------------------------------------------------------
 function baseLineChart(parent, options = {}) {
   const chart = frame(parent, "line", { area: false, endLabels: "auto", ...options }, { draw, fallback: 220, focusable: true, changed: next => { if ("series" in next || "legend" in next) keys(); } });
   const { root, plot, tip } = chart;
@@ -438,7 +383,6 @@ function baseLineChart(parent, options = {}) {
       svg(layer, "path", { d: curve(points[k]) }, `orbit-ui-chart-line${item.dashed ? " is-dashed" : ""}`).style.stroke = color;
     });
     series.forEach((item, k) => dot(layer, points[k][n - 1][0], points[k][n - 1][1], item.color || "var(--orbit-ui-data-accent)"));
-    // Labels at the line ends, 13px apart at least; one moved off its line gets a leader to it.
     if (ends) {
       const items = series.map((item, k) => ({ item, x: points[k][n - 1][0], y: points[k][n - 1][1] })).sort((a, b) => a.y - b.y);
       let at = -Infinity;
@@ -552,7 +496,6 @@ function lineChart(parent, options = {}) {
   };
 }
 
-// --- Column chart ---------------------------------------------------------------------------------------------------
 function columnChart(parent, options = {}) {
   ensureKitStyles(parent, "charts");
   const doc = docOf(parent), root = el(parent, "div", "orbit-ui-chart mod-columns");
@@ -808,14 +751,6 @@ function columnChart(parent, options = {}) {
   return api;
 }
 
-// --- Calendar heatmap -----------------------------------------------------------------------------------------------
-// GitHub's contribution graph: a column per week (Monday on top, or Sunday with weekStart 0), a cell per day in five
-// steps of one hue (--orbit-ui-heat-0 … -4; a day the data does not know is fainter still), months above, three
-// weekdays at the left and "Less ▢▢▢▢▢ More" below. weeks "fit" shows every week the data covers at the largest cell
-// (10–14px, 3px gaps) the width and height allow, and as many whole weeks as fit when they do not all fit; a smaller
-// tile gets smaller cells. weeks "fill" makes the cells as large as the height allows, up to `cell` (18px by default),
-// and shows as many whole weeks as the width holds at that size (a year at most). Days after `end` (today by default)
-// are not drawn. Arrows walk the days (←/→ a week, ↑/↓ a day), Enter picks one.
 function baseCalendarHeatmap(parent, options = {}) {
   const chart = frame(parent, "heatmap", { weeks: "fit", weekStart: 1, ...options }, { draw, fallback: 150, focusable: true });
   const { root, plot, tip } = chart;
@@ -839,7 +774,6 @@ function baseCalendarHeatmap(parent, options = {}) {
       weeks = Math.round(num(o.weeks));
       cell = clamp(Math.min(Math.floor((room + gap) / weeks) - gap, tallest), 6, 16);
     } else if (o.weeks === "fill") {
-      // The cells as large as the height allows (at most `cell`), then as many whole weeks as the width holds.
       cell = clamp(tallest, 6, clamp(num(o.cell) || 18, 6, 32));
       if (cell < 10) gap = 2;
       weeks = clamp(Math.floor((room + gap) / (cell + gap)), 1, 53);
@@ -869,8 +803,6 @@ function baseCalendarHeatmap(parent, options = {}) {
         cells.push(entry); cellsByKey.set(key, entry);
       }
     }
-    // Months: above the first column that starts in a new month; a label with no room gives way, except that the
-    // leftmost (a month already under way) yields to the next.
     const months = Array.isArray(o.labels?.months) && o.labels.months.length === 12 ? o.labels.months : Array.from({ length: 12 }, (_, month) => dateText(new Date(2024, month, 1, 12), { month: "short" }));
     const placed = [];
     for (let col = 0; col < weeks; col++) {
@@ -890,7 +822,6 @@ function baseCalendarHeatmap(parent, options = {}) {
     }
     const ring = svg(layer, "rect", { width: cell + 3, height: cell + 3, rx: 3.5 }, "orbit-ui-heat-ring");
     const hit = svg(layer, "rect", { x: side - gap / 2, y: top - gap / 2, width: weeks * pitch, height: 7 * pitch }, "orbit-ui-chart-hit");
-    // The scale right under the grid, at its right edge.
     const foot = el(plot, "div", "orbit-ui-heat-foot");
     foot.setAttribute("aria-hidden", "true");
     foot.style.width = `${gridWidth}px`; foot.style.setProperty("--orbit-ui-heat-cell", `${Math.min(cell, 11)}px`);
@@ -898,7 +829,6 @@ function baseCalendarHeatmap(parent, options = {}) {
     for (let level = 0; level <= 4; level++) el(foot, "span", "orbit-ui-heat-swatch").dataset.level = String(level);
     el(foot, "span", "orbit-ui-heat-word", o.labels?.more ?? t("More"));
     chart.layout = { cells, cellsByKey, ring, cell, side, top, pitch, weeks, first, layer, shown: -1 };
-    // The grid sits centred in a taller plot: the pointer is measured against the drawing itself.
     const at = event => {
       const box = layer.getBoundingClientRect(), px = event.clientX - box.left, py = event.clientY - box.top;
       const col = Math.floor((px - side + gap / 2) / pitch), row = Math.floor((py - top + gap / 2) / pitch);
@@ -939,7 +869,6 @@ function baseCalendarHeatmap(parent, options = {}) {
   keyboard(chart, { steps: { ArrowLeft: -7, ArrowRight: 7, ArrowUp: -1, ArrowDown: 1 }, count: () => chart.layout?.cells.length || 0,
     start: () => chart.layout?.cellsByKey.get(String(chart.options.selected))?.index ?? (chart.layout?.cells.length || 1) - 1,
     show: index => show(index), pick: index => chart.options.onPick?.(chart.layout?.cells[index]?.key), clear });
-  // The cells are in date order, so a step of 7 is a week.
   return chart.api;
 }
 
@@ -1058,9 +987,6 @@ function calendarHeatmap(parent, options = {}) {
   };
 }
 
-// --- Punch card -----------------------------------------------------------------------------------------------------
-// When things happen across the week: seven rows (Monday first) of 24 hours, a dot per hour whose area grows with the
-// count, in one hue; an empty hour is a faint point, so the grid stays readable. Arrows walk the hours.
 function basePunchCard(parent, options = {}) {
   const chart = frame(parent, "punch", options, { draw, fallback: 200, focusable: true });
   const { root, plot, tip } = chart;
@@ -1144,11 +1070,6 @@ function punchCard(parent, options = {}) {
   };
 }
 
-// --- Network --------------------------------------------------------------------------------------------------------
-// A ring of nodes in the order given (one node sits in the middle), each as large as sqrt(value) allows, its label
-// outside the ring; links curve towards the centre, wider and stronger with their value, in a neutral ink. Hovering or
-// focusing a node dims what does not touch it, tints its links in its colour and lists its strongest links; a link's
-// tooltip lists its parts. An `icon` (an element the caller draws) sits inside its node, over the SVG.
 function network(parent, options = {}) {
   const chart = frame(parent, "network", options, { draw, fallback: 260, focusable: true });
   const { root, plot, tip } = chart;
@@ -1172,7 +1093,6 @@ function network(parent, options = {}) {
       node.wide = measure(node.text, size, 500);
       node.angle = count === 1 ? 0 : -Math.PI / 2 + (2 * Math.PI * node.index) / count;
     }
-    // The ring: as large as keeps every node and its label inside the plot.
     let ring = count === 1 ? 0 : Math.min(cx, cy) - largest;
     for (const node of count === 1 ? [] : nodes) {
       const c = Math.cos(node.angle), s = Math.sin(node.angle), pad = node.r + 6;
@@ -1226,7 +1146,6 @@ function network(parent, options = {}) {
     chart.layout = { nodes, links, layer, overlay, shown: null };
     if (o.selected !== undefined && o.selected !== null && byId.has(o.selected)) emphasise(byId.get(o.selected), "is-picked");
   }
-  // Marks a node, its links and its neighbours; everything else dims (the stylesheet reads the classes).
   function emphasise(node, mode = "is-focus") {
     const { layer, overlay, links } = chart.layout;
     layer.classList.add(mode); overlay.classList.add(mode);
@@ -1280,16 +1199,10 @@ function network(parent, options = {}) {
     start: () => Math.max(0, chart.layout?.nodes.findIndex(node => String(node.id) === String(chart.options.selected)) ?? 0),
     show: index => { const node = chart.layout?.nodes[index]; if (node) showNode(node); }, pick: index => chart.options.onPick?.(chart.layout?.nodes[index]?.id), clear: () => clear() });
   const destroy = chart.api.destroy;
-  // The caller's icons leave with the chart, so nothing keeps them inside a removed element.
   chart.api.destroy = () => { for (const node of plot.querySelectorAll(".orbit-ui-net-icon")) node.replaceChildren(); destroy(); };
   return chart.api;
 }
 
-// --- Word cloud -----------------------------------------------------------------------------------------------------
-// Words laid horizontally on an Archimedean spiral from the centre (an ellipse as wide as the plot), the most frequent
-// first and largest (sqrt of the count between minSize and maxSize), boxes measured with a canvas so none overlap; the
-// same words always land in the same places, and words with no room are left out (the table holds them all). One hue in
-// three strengths by rank. With onPick each word is a button (one tab stop, arrows walk them by rank).
 function wordCloud(parent, options = {}) {
   const chart = frame(parent, "cloud", { max: 60, minSize: 12, maxSize: 34, ...options }, { draw, fallback: 220, controls: options => typeof options.onPick === "function" || (Array.isArray(options.words) && options.words.length > 0) });
   const { root, plot, tip } = chart;
@@ -1324,7 +1237,6 @@ function wordCloud(parent, options = {}) {
     if (placementCache?.key === cacheKey) {
       placed = placementCache.placed;
     } else {
-      // Shrink the type a step at a time until nearly every word finds a place.
       let scale = 1;
       placed = [];
       for (let attempt = 0; attempt < 6; attempt++) {

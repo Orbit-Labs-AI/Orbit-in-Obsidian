@@ -3,16 +3,6 @@
 const { LIVE, SVG_NS } = require('./constants');
 const { mix, inkOn, ramp } = require('./color');
 
-// heatmap
-//   title Review load (hours)
-//   columns [Mon, Tue, Wed]
-//   row yhyfhgs [3, 5, 0]
-//   row "Second row" [1, -, 4]
-//   scale 0 --> 8            optional; default: the data's range
-//   colors sequential        or diverging (centre: `center 0`) or risk
-//   values on                or off
-//   unit h                   suffix for values and the legend
-
 function stripHeatmapComment(raw) {
   let quoted = false;
   for (let i = 0; i < raw.length; i++) {
@@ -62,8 +52,6 @@ function cloneHeatmapModel(m) {
   };
 }
 
-// Parses `row <label> [v1, v2, ...]` where <label> may be quoted (even containing `[` or `%%`)
-// or an unquoted multi-word string before the trailing bracketed value list.
 function parseRowLine(line, lineNumber) {
   const head = /^row\s+/i.exec(line);
   if (!head) return null;
@@ -163,7 +151,6 @@ function textWidth(text, font) {
   return w;
 }
 
-// Shortens a label to a width, with an ellipsis.
 function fitText(text, font, width) {
   if (textWidth(text, font) <= width) return text;
   let lo = 1, hi = Math.max(1, text.length - 1), best = text.slice(0, 1);
@@ -204,7 +191,6 @@ function drawHeatmap(model, svg, p, width) {
   const font = p.font;
   const labelFont = `13px ${font}`, smallFont = `12px ${font}`;
   const cols = model.columns.length;
-  // A loop, not Math.min(...values): a large matrix would overflow the argument list.
   let lo = Infinity, hi = -Infinity;
   for (const row of model.rows) for (const v of row.values) if (v !== null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
   const empty = lo > hi;
@@ -259,7 +245,7 @@ function drawHeatmap(model, svg, p, width) {
   const doc = svg.ownerDocument;
   const frag = typeof doc?.createDocumentFragment === 'function' ? doc.createDocumentFragment() : null;
   if (frag && !frag.ownerDocument) {
-    try { frag.ownerDocument = doc; } catch { /* native DocumentFragment already exposes ownerDocument */ }
+    try { frag.ownerDocument = doc; } catch {}
   }
   const g = doc.createElementNS(SVG_NS, 'g');
   g.setAttribute('class', 'orbit-heatmap');
@@ -294,7 +280,6 @@ function drawHeatmap(model, svg, p, width) {
     });
   });
 
-  // Legend: the colour scale with its ends (and centre), aligned with the grid's right edge.
   const legendW = Math.min(180, gridW);
   const lx = rowLabelWidth + gridW - legendW;
   const defs = svgEl(svg, 'defs');
@@ -304,7 +289,6 @@ function drawHeatmap(model, svg, p, width) {
   svgEl(bodyParent, 'rect', { x: lx, y: legendY, width: legendW, height: 8, rx: 4, fill: `url(#${gradId})`, class: 'orbit-heatmap-legend' });
   const unit = model.unit ? ` ${model.unit}` : '';
   const legendText = (x, anchor, text) => svgEl(bodyParent, 'text', { x, y: legendY + 24, 'text-anchor': anchor, fill: p.ink2, 'font-size': 11.5, 'font-family': font }, text);
-  // Without any value and without a scale, the legend has no ends to name.
   const end = (v) => (empty && !model.scale ? formatNumber(null) : formatNumber(v) + unit);
   legendText(lx, 'start', end(lo));
   legendText(lx + legendW, 'end', end(hi));
@@ -313,16 +297,12 @@ function drawHeatmap(model, svg, p, width) {
   svg.appendChild(g);
 }
 
-// Mermaid loads this definition once and keeps it until Obsidian quits, also when the plugin is
-// turned off, turned on again or updated. Parsing and drawing therefore go to the plugin that runs
-// at that moment (globalThis[LIVE]); with the plugin off, a heatmap block shows an error.
 function heatmapDefinition() {
   const live = () => {
     const plugin = globalThis[LIVE];
     if (!plugin) throw new Error('Heatmaps need the Diagrams plugin. Turn it on to draw this diagram.');
     return plugin;
   };
-  // Each parsed model is keyed by its diagram source so concurrent draws never share mutable db.model.
   const parsedByText = new Map();
   const keepModel = (text, model) => {
     parsedByText.delete(text);

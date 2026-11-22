@@ -1,6 +1,5 @@
 "use strict";
 
-// In-memory DOM structure checks, not browser rendering or Obsidian acceptance.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -22,7 +21,6 @@ class Node {
     };
   }
   appendChild(node) { node.remove(); node.parentNode = this; this.children.push(node); return node; }
-  // What the Orbit UI kit (ui-kit.js) needs from an element beyond the basics.
   insertBefore(node, before) { if (!before) return this.appendChild(node); node.remove(); node.parentNode = this; this.children.splice(this.children.indexOf(before), 0, node); return node; }
   prepend(node) { return this.insertBefore(node, this.children[0] || null); }
   before(node) { return this.parentNode.insertBefore(node, this); }
@@ -91,7 +89,6 @@ function load(name, expose) {
 }
 const Board = load("orbit-board", "OrbitBoardView, memberEntries, hasOnlyUnregisteredAssignees");
 const Decisions = load("orbit-decisions", "...require('./dialog/shell'), ...require('./modals'), ...require('./tasks')");
-// Board and Decisions render discussions through the Orbit Comments API; the shared module stands in for that plugin.
 const discussion = loadLocal(path.join(__dirname, "../discussion.js"), host);
 const commentsPlugin = () => ({ api: { version: 1, renderDiscussion: discussion.renderDiscussion, openDiscussion: discussion.openDiscussion, topics: () => [] } });
 function renderPerson(parent, login, options = {}) {
@@ -142,12 +139,10 @@ test("Board header: tabs, search and display in row 1, members, filters and prog
 
 test("Unregistered references remain visible in assignee grouping without becoming assignment destinations", async () => {
   const { view, snapshot } = await boardFixture(); const before = JSON.stringify(snapshot.tasks);
-  // All members: the Tasks tab starts on "Related to me".
   view.state.groupBy = "assignee"; view.state.filters.assignee = ""; view.renderData();
   assert.deepEqual([...new Set(view.board.querySelectorAll(".orbit-board-task-row").map(node => node.dataset.taskId))].sort(), snapshot.tasks.map(record => record.id).sort());
   assert.equal(view.groupEntries(snapshot, true).some(([id]) => id === "@unregistered"), true);
   assert.equal(view.groupEntries(snapshot).some(([id]) => id === "@unregistered"), false);
-  // The Other assignments group takes no new task (no + in its header).
   const other = view.board.querySelectorAll(".orbit-ui-group").find(node => node.dataset.group === "@unregistered");
   assert.equal(other.querySelectorAll(".orbit-ui-group-actions").length, 0);
   await assert.rejects(view.move("source-only", "@unregistered", null, ["revision"]), /display group/);
@@ -203,7 +198,6 @@ test("Decision essentials stay visible; properties sit beside them, the tie choi
   assert.equal(child.advanced.open, false);
   assert.equal(child.sideEl.contains(child.factsEl), true);
   for (const control of [child.referenceButton, child.resolveCheck]) assert.equal(child.advanced.contains(control), true);
-  // Ending sets the result from the votes: the owner's tie choice and the context editor stay folded.
   assert.equal(child.ownerEl.hidden, true);
   assert.equal(child.contextEditor.hidden, true); assert.equal(child.contextEl.contains(child.rationaleInput.el), true);
   assert.equal(child.statusEl.textContent, "Voting");
@@ -218,7 +212,6 @@ test("Decision essentials stay visible; properties sit beside them, the tie choi
 test("Opening Advanced and refreshing preserves ballot text and owner drafts", () => {
   const { child } = decisionFixture();
   child.optionElements.get("other").control.emit("click");
-  // Live Preview editors fall back to a text area in this host; typing goes through it.
   const type = (field, text) => { field.editor.input.value = text; field.editor.input.emit("input"); };
   type(child.otherInput, "A written alternative");
   const input = child.otherInput;

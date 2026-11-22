@@ -31,7 +31,6 @@ describe("orbit-core runtime/capabilities", () => {
     assert.equal(app.orbit.capability("identity").getActor(), "alice");
     assert.ok(Object.isFrozen(app.orbit.capability("identity")));
 
-    // Another plugin cannot hijack an already-owned capability or mode.
     assert.throws(() => registerCapabilities(app, {
       mode: "personal",
       providerId: "other-plugin",
@@ -43,7 +42,6 @@ describe("orbit-core runtime/capabilities", () => {
       capabilities: { identity: { getActor: () => "mallory" } },
     }), /already registered/);
 
-    // Different capability domain can register cleanly.
     const unregisterChanges = registerCapabilities(app, {
       providerId: "orbit-sync",
       capabilities: { changes: { version: 1 } },

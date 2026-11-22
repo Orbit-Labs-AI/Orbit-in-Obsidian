@@ -4,7 +4,6 @@ import * as fixtures from "./fixtures.mjs";
 import { loadPlugin, network, response } from "./load-plugin.mjs";
 
 const { CardStore, resolve } = loadPlugin(["CardStore", "resolve"]);
-// The store's reference to an X post card; entries are keyed `x:<post id>`.
 const post = (id) => resolve(`https://x.com/sample/status/${id}`, false);
 
 test("the store shares requests, caps parallelism, caches and expires failures", async () => {
@@ -67,7 +66,6 @@ test("the saved cache honours the size setting; zero keeps nothing between sessi
   assert.equal(store.entries.size, 10, "memory still keeps a working set");
 });
 
-// Since Orbit Cards, peek only reports a stale entry; the card refreshes it when it comes near view.
 test("cached posts older than the refresh interval are reported stale for a refresh", async () => {
   const store = new CardStore(null, () => {});
   store.entries.set("x:1", { data: {}, fetched: Date.now() - 2 * 3600e3, used: 0 });

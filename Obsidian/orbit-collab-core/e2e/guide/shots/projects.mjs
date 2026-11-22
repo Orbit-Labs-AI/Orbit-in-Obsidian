@@ -1,8 +1,5 @@
-// Orbit Projects: a project folder bound to a GitHub repository (here the local stand-in), opening it, and connecting
-// GitHub. Nothing here talks to GitHub: the repository and the token exist only in the harness's stand-in.
 import { waitFor, layout, rightClick, command, byText, rectOf } from '../ui.mjs';
 
-// Selectors of these shots (split-explorer/main.js projectMenu, orbit-projects/src/auth.js and workspace-view.js).
 const VIEW = '.workspace-leaf-content[data-type="orbit-projects"]';
 const S = {
   folder: { fn: `$ => $.textRect($.row('产品与研发/轻舟日程', $.pane('middle'))?.querySelector('.nav-folder-title-content'))`, describe: 'the folder name 轻舟日程' },
@@ -23,7 +20,6 @@ export default [
     id: 'project-open', title: '打开项目工作区', device: 'bob1',
     async prepare({ host }) {
       await layout(host, { left: true, right: false });
-      // An empty tab in front, so no note that an earlier shot left open is highlighted in the panes.
       await host.eval(async () => {
         const ws = window.app.workspace;
         if (!ws.getLeavesOfType('empty').some(leaf => leaf.getRoot() === ws.rootSplit)) await ws.getLeaf('tab').setViewState({ type: 'empty' });
@@ -41,7 +37,6 @@ export default [
       { target: S.openItem, text: '选“打开项目工作区”，也可以用命令“打开项目”。' },
     ],
     clip: { target: $ => $.rect($.row('产品与研发/轻舟日程', $.pane('middle')), $.menu()), extend: { top: 12, left: 12, right: 2, bottom: 12 } },
-    // The menu hangs from the page's body; the sidebar's tab bar above and the main area beside it are blanked.
     blank: ['.workspace-split.mod-root', '.workspace-split.mod-left-split .workspace-tab-header-container'],
   },
   {
@@ -56,7 +51,6 @@ export default [
       { target: S.review(15), text: '“请你审阅”表示有人请你审这个拉取请求。' },
       { target: S.row(15), text: '点一行打开详情，在 Obsidian 里评论、通过或要求修改；每次发出前会确认一次。' },
     ],
-    // The project switch, the tabs and filters above the steps, and the list; the ribbon at its left edge is blanked.
     clip: { extend: { top: 118, left: 16, right: 16, bottom: 20 } },
     blank: ['.workspace-ribbon.mod-primary'],
   },
@@ -64,9 +58,6 @@ export default [
     id: 'project-connect', title: '连接 GitHub', device: 'bob1',
     async prepare({ host }) {
       await layout(host, { left: false, right: false });
-      // The dialog as a member sees it: it names the API host and offers GitHub CLI and the Git credential only for
-      // github.com. It reads the address once, as it opens; the stand-in's address is back in the same synchronous step,
-      // so no request can go anywhere but to the stand-in.
       const opened = await host.eval(() => {
         const plugin = window.app.plugins.plugins['orbit-projects'], base = plugin.settings.apiBase;
         try { plugin.settings.apiBase = 'https://api.github.com'; plugin.openConnect(); } finally { plugin.settings.apiBase = base; }

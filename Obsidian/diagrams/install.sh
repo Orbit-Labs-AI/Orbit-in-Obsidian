@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Copy Diagrams into an Obsidian vault: ./install.sh /path/to/vault [config-directory-name]
-# Only the three plugin files are written; existing data.json and unrelated files are preserved.
 set -euo pipefail
 
 fail() {

@@ -94,7 +94,6 @@ if (!resolvedSources.length) {
   fail("No built Orbit Collab plugins were found to install.");
 }
 
-// Validate community-plugins.json upfront before writing any plugin files when --enable is requested.
 let enabledFile = "";
 let enabledList = null;
 if (enable) {

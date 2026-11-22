@@ -24,8 +24,6 @@ body .orbit-picker-glyph svg { width: 14px; height: 14px; }
 .orbit-picker-count { color: var(--text-muted); font-size: 12px; }
 .orbit-picker-error:empty { display: none; }
 .orbit-picker-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 28px; }
-/* Value chips are the kit's value chips (kit.valueChip). In a field a long value may use the field's width; the kit
-   caps filter chips at 280 px for toolbars. */
 .orbit-ui-filter-chip.orbit-picker-chip { max-width: 100%; }
 .orbit-picker-empty-inline { margin: 0; color: var(--text-faint); font-size: 13px; }
 .orbit-picker-add { align-self: flex-start; }

@@ -1,9 +1,6 @@
 body .orbit-changes-view.view-content { --orbit-changes-rail: 264px; display: flex; flex-direction: column; padding: 0; overflow: hidden; container-type: inline-size; }
 .orbit-changes-head { flex: none; padding: 6px 12px; border-bottom: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }
-/* The title keeps its width (up to 40% of the view, then an ellipsis), so a narrow row folds controls into More before it
-   cuts the note's name. */
 .orbit-ui-toolbar-title.orbit-changes-title { flex: none; max-width: 40cqi; }
-/* The editors' filter is the kit's avatar filter; in the toolbar it keeps a little room before the range. */
 .orbit-changes-people { margin-inline-end: 6px; }
 .orbit-changes-body { flex: 1 1 auto; display: grid; grid-template-columns: var(--orbit-changes-rail) minmax(0, 1fr); min-height: 0; }
 .orbit-changes-rail { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 6px 24px; border-inline-end: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }

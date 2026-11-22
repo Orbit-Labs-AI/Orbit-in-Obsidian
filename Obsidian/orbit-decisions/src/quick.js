@@ -1,8 +1,4 @@
 "use strict";
-// The quick vote: a compact popover at the editor cursor (or over a selected list) with the question, the options, one
-// per line, and an optional deadline. Enter in the question once two options are there, Enter on an empty last line of
-// the options, or Mod+Enter starts the vote; Escape cancels and returns to the editor unchanged. "More settings…" hands
-// the values to the full dialog. UI only: the plugin passes what creating, the dialog and returning to the editor do.
 const { Platform, Scope, setIcon } = require("obsidian");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { dateField } = require("../../orbit-core/ui/date-picker");
@@ -17,7 +13,6 @@ function node(parent, tag, className = "", text) {
   return item;
 }
 const pad = number => String(number).padStart(2, "0");
-// A deadline from the popover is the end of the chosen day, local time.
 function endOfDay(date) {
   const match = /^(\d{4})-(\d\d)-(\d\d)$/.exec(date || "");
   return match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 23, 59).toISOString() : "";
@@ -27,12 +22,9 @@ function localDate(iso) {
   return Number.isFinite(date.getTime()) ? `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` : "";
 }
 
-let current = null; // At most one quick vote is open.
+let current = null;
 
 class QuickVote {
-  // anchor(): the rectangle to open next to ({left, top, bottom}) or null; onSubmit({title, labels, closesAt}) creates
-  // and inserts (a thrown error shows in the popover); onMore(values) opens the full dialog; onCancel() refocuses the
-  // editor. replace: the vote replaces a selected list (the heading says so).
   constructor(app, { title = "", options = [], closesAt = "", replace = false, anchor = () => null, onSubmit, onMore, onCancel } = {}) {
     Object.assign(this, { app, initial: { title, options: [...options], closesAt }, replace, anchor, onSubmit, onMore, onCancel });
   }
@@ -61,7 +53,6 @@ class QuickVote {
     this.moreButton = kit.button(footer, { label: t("More settings…"), variant: "quiet", size: "small" });
     this.moreButton.classList.add("orbit-decisions-quick-more");
     node(footer, "span", "orbit-ui-spacer");
-    // The shortcut is the kit's hint inside the primary button.
     this.startButton = kit.button(footer, { label: t("Start voting"), variant: "primary", size: "small", kbd: Platform?.isMacOS ? "⌘↩" : "Ctrl+↩" });
     this.startButton.querySelector(".orbit-ui-kbd")?.setAttribute("aria-hidden", "true");
     this.feedback = node(root, "p", "orbit-decisions-feedback");
@@ -75,14 +66,12 @@ class QuickVote {
       event.preventDefault();
       if (optionLines(options.value).length >= 2) void this.submit(); else options.focus();
     });
-    // Enter on an empty last line, once two options are there, starts the vote; otherwise Enter adds a line.
     options.addEventListener("keydown", event => {
       if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.shiftKey) return;
       const text = options.value, end = options.selectionStart === text.length && options.selectionEnd === text.length;
       if (end && /\n[ \t]*$/.test(text) && optionLines(text).length >= 2) { event.preventDefault(); void this.submit(); }
     });
     root.addEventListener("keydown", event => this.trapTab(event));
-    // Obsidian's keymap would hand Escape and Mod+Enter to the editor or a command; a pushed scope takes them first.
     const app = this.app;
     if (typeof Scope === "function" && app?.keymap) {
       this.scope = new Scope(app.scope);
@@ -90,7 +79,6 @@ class QuickVote {
       this.scope.register(["Mod"], "Enter", () => { void this.submit(); return false; });
       app.keymap.pushScope(this.scope);
     }
-    // A click elsewhere closes a popover that is still empty; typed text is never lost to a stray click.
     this.onPointer = event => {
       const target = event.target;
       if (this.root.contains(target) || target?.closest?.(".orbit-ui-date-picker")) return;
@@ -101,7 +89,6 @@ class QuickVote {
     doc.addEventListener("scroll", this.onMove, true);
     win.addEventListener("resize", this.onMove);
     this.grow(); this.renderCount(); this.place();
-    // A prefilled vote (a selected list with its question) is one Enter away; otherwise typing starts at the question.
     const ready = question.value.trim() && optionLines(options.value).length >= 2;
     (ready ? this.startButton : question.value.trim() ? options : question).focus({ preventScroll: true });
     return this;
@@ -114,7 +101,6 @@ class QuickVote {
     const values = this.values(), initial = this.initial;
     return values.title === initial.title.trim() && values.labels.join("\n") === initial.options.join("\n") && localDate(initial.closesAt) === this.deadline.value;
   }
-  // The options box grows with its lines (3 to 8 rows) and then scrolls.
   grow() { this.options.rows = Math.min(8, Math.max(3, this.options.value.split("\n").length)); }
   renderCount() {
     const count = optionLines(this.options.value).length;
@@ -123,7 +109,6 @@ class QuickVote {
   }
   say(text) { this.feedback.textContent = text || ""; this.feedback.hidden = !text; this.feedback.dataset.kind = text ? "error" : ""; }
 
-  // Below the anchor, or above it when there is no room; always inside the window.
   place() {
     if (!this.root?.isConnected) return;
     const box = this.anchor?.() || { left: this.win.innerWidth / 2 - 190, top: 120, bottom: 120 };
@@ -189,7 +174,6 @@ class QuickVote {
   }
 }
 
-// The open quick vote, if any (the plugin closes it when the note or the plugin goes away).
 function openQuickVote() { return current; }
 
 module.exports = { QuickVote, openQuickVote, endOfDay, localDate };

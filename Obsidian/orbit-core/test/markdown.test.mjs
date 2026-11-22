@@ -52,9 +52,9 @@ describe("orbit-core markdown & frontmatter", () => {
     assert.equal(table.start, 3);
     assert.equal(table.end, 5);
 
-    const paraCtx = lineContext(md, 9); // inside ``` fence attached to paragraph
+    const paraCtx = lineContext(md, 9);
     assert.equal(paraCtx.line, 7);
-    assert.equal(paraCtx.anchorLine, 7); // lands on prose line, never closing ```
+    assert.equal(paraCtx.anchorLine, 7);
   });
 
   it("never inserts block anchors inside or onto fenced code delimiters and preserves inline comments (V3-16, V3-30)", () => {
@@ -75,7 +75,6 @@ describe("orbit-core markdown & frontmatter", () => {
     assert.ok(lines[0].includes(`^orbit-${id}`));
     assert.equal(lines[3].trim(), "```");
 
-    // Standalone fenced paragraph also never appends ^orbit-id onto closing fence ```.
     const pureCodeRaw = "```txt\nhello\n```";
     const codeRecord = {
       id,

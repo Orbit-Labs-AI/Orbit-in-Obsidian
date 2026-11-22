@@ -1,9 +1,5 @@
 "use strict";
 
-/**
- * Vault takeover marker helpers shared across Orbit Sync and Orbit Identity.
- */
-
 const fs = require("node:fs");
 const paths = require("node:path");
 
@@ -26,7 +22,7 @@ function readTakeover(gitDir) {
 function clearTakeover(gitDir) {
   try {
     fs.rmSync(paths.join(gitDir, NAME), { force: true });
-  } catch { /* Best effort. */ }
+  } catch {}
 }
 
 function writeTakeover(gitDir, data) {

@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Copy Orbit Split View into an Obsidian vault: ./install.sh /path/to/vault [config-directory-name]
-# Only the three plugin files are written; existing data.json (settings and rules) is kept.
 set -euo pipefail
 
 fail() {

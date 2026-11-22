@@ -1,11 +1,5 @@
 "use strict";
 
-/**
- * Structured diagnostics for Orbit plugins (`V2-ARCH-08`, `V3-33a`, `V3-34`).
- * Routine `perf` and `perf.summary` entries route to the local `writePerf` tier
- * (never polluting shared Git diagnostics unless manually exported via `exportToShared`).
- */
-
 const SINK_VERSION = 2;
 const LEVELS = Object.freeze(["error", "warn", "perf", "info"]);
 const DEFAULTS = Object.freeze({
@@ -43,11 +37,11 @@ function homeDirectory() {
   try {
     const home = require("os").homedir();
     if (typeof home === "string" && home.length > 1) return home;
-  } catch { /* Non-Node browser environment. */ }
+  } catch {}
   try {
     const home = typeof process !== "undefined" ? process.env?.HOME || process.env?.USERPROFILE : "";
     if (typeof home === "string" && home.length > 1) return home;
-  } catch { /* Ignore missing process env. */ }
+  } catch {}
   return "";
 }
 
@@ -56,7 +50,7 @@ function tryPowerMonitor() {
     const electron = require("electron");
     const pm = electron?.powerMonitor || electron?.remote?.powerMonitor;
     if (pm && typeof pm.on === "function") return pm;
-  } catch { /* Electron unavailable in pure Node tests or mobile webview. */ }
+  } catch {}
   return null;
 }
 
@@ -128,10 +122,6 @@ function clean(value, depth = 0) {
   return cut(String(value), MAX_STRING);
 }
 
-/**
- * Thins perf records per flush/event to keep at most `SLOWEST` perf records and rolls
- * remaining perf entries into a single `perf.summary` entry.
- */
 function thin(records) {
   const byEvent = new Map();
   const kept = new Set();
@@ -181,10 +171,6 @@ function thin(records) {
   return out;
 }
 
-/**
- * Limits a batch cleanly to `limit` items while always reserving a slot for `perf.summary`
- * so summary stats are never clipped by `maxPerFlush` (`V3-33a`).
- */
 function capWithSummary(records, limit) {
   if (records.length <= limit) return { batch: records, droppedCount: 0 };
   const summaries = records.filter(r => r?.level === "perf" && r?.event === "perf.summary");
@@ -197,11 +183,6 @@ function capWithSummary(records, limit) {
   return { batch, droppedCount };
 }
 
-/**
- * Detects whether a perf measurement spanned system sleep, covering both Linux/Windows
- * wall-vs-monotonic clock drift and macOS `mach_continuous_time()` via Electron `powerMonitor`
- * suspend/resume events plus a wall-clock interval heartbeat (`V3-34`).
- */
 function sleepGuard(wallClock = now, ticks = defaultMonoTicks, options = {}) {
   const sleepMs = Number.isFinite(options?.sleepMs) && options.sleepMs > 0 ? options.sleepMs : SLEEP_MS;
   const isCustomClock = wallClock !== now || ticks !== defaultMonoTicks;
@@ -233,7 +214,7 @@ function sleepGuard(wallClock = now, ticks = defaultMonoTicks, options = {}) {
     try {
       pm.on("suspend", onSuspend);
       pm.on("resume", onResume);
-    } catch { /* Ignore non-standard EventEmitter implementations. */ }
+    } catch {}
   }
 
   const enableHeartbeat = options?.heartbeat ?? !isCustomClock;
@@ -272,12 +253,12 @@ function sleepGuard(wallClock = now, ticks = defaultMonoTicks, options = {}) {
       try {
         pm.removeListener("suspend", onSuspend);
         pm.removeListener("resume", onResume);
-      } catch { /* Ignore cleanup failure. */ }
+      } catch {}
     } else if (pm && typeof pm.off === "function") {
       try {
         pm.off("suspend", onSuspend);
         pm.off("resume", onResume);
-      } catch { /* Ignore cleanup failure. */ }
+      } catch {}
     }
   };
 
@@ -608,7 +589,7 @@ function createSink(options = {}) {
         try {
           for (const entry of oldSink.recent?.(settings.ringSize) || []) remember(entry);
           for (const p of oldSink.stats?.()?.plugins || []) plugins.add(p);
-        } catch { /* Ignore incompatible legacy sink inspection errors. */ }
+        } catch {}
       },
     },
   });
@@ -616,9 +597,6 @@ function createSink(options = {}) {
   return sink;
 }
 
-/**
- * Returns the app's shared diagnostics sink, transparently upgrading older versions in place (`V3-33a`).
- */
 function sinkOf(app) {
   const holder = app && typeof app === "object" ? app : null;
   const existing = holder?.orbitDiagnostics;
@@ -691,10 +669,6 @@ function safeSegment(value, fallback) {
   return text || fallback;
 }
 
-/**
- * Formats relative diagnostics path for either per-account monthly folders (`<month>/<login>--<device>.jsonl`)
- * or single-device mode (`diagnostics/<month>.jsonl`).
- */
 function diagnosticsFile(month, login, device) {
   if (!MONTH.test(String(month))) throw new Error(`Invalid diagnostics month ${month}.`);
   if (!login) return `diagnostics/${month}.jsonl`;
@@ -719,7 +693,7 @@ function fileWriter({ adapter, folder, login = "", device = "", check = () => {}
     const parsed = [];
     for (const line of String(text).split("\n")) {
       if (!line) continue;
-      try { parsed.push(JSON.parse(line)); } catch { /* Skip corrupted non-JSON lines. */ }
+      try { parsed.push(JSON.parse(line)); } catch {}
     }
     const records = thin(parsed).filter(record => size < PERF_BYTES || record.level !== "perf");
     const lines = records.map(record => `${JSON.stringify(record)}\n`).join("");
@@ -759,7 +733,7 @@ function fileWriter({ adapter, folder, login = "", device = "", check = () => {}
             await adapter.remove(old);
           }
         }
-      } catch { /* Retry pruning on a subsequent month's first write. */ }
+      } catch {}
     }
 
     return records.length;

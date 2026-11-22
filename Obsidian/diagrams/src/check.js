@@ -91,9 +91,6 @@ async function validateChartSource(plugin, source, line, lineCount, isFile) {
   }
 }
 
-// Renders every ```mermaid and ```orbit-folders block of a note (path) or one source (text) the way notes do, and
-// returns one result per block. Calls are serialized and synchronously reset window.orbitDiagramsCheck so polling
-// callers never read stale results from an earlier document.
 function runCheck(plugin, pathOrText) {
   const input = String(pathOrText ?? '');
   const runId = (plugin.checkRunId = (plugin.checkRunId || 0) + 1);
@@ -109,11 +106,9 @@ function runCheck(plugin, pathOrText) {
 
     const vault = plugin.app.vault;
     const file = vault.getAbstractFileByPath(input);
-    // One line that names a note or a folder is a path, not a diagram.
     if (file && !('extension' in file)) return fail('This path is a folder, not a note.');
     if (!file && !input.includes('\n') && /\.(md|canvas)$/i.test(input.trim())) return fail('There is no note at this path.');
     if (!plugin.mermaid) return fail('Diagrams is still loading. Try again in a moment.');
-    // Obsidian 1.14 draws Mermaid only in a vault this device trusts; neither does the check.
     if (!plugin.pele && plugin.app.loadLocalStorage?.('mermaid-vault-trust') !== true) {
       return fail('Obsidian draws Mermaid diagrams in this vault only after you trust it on this device.');
     }

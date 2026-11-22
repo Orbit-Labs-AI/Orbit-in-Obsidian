@@ -1,7 +1,6 @@
 "use strict";
 module.exports = {
   "Document comments": "文档评论",
-  // A thread whose document was deleted or lost: only its owner or an admin resolves, reopens or deletes it.
   "Only the thread owner or an admin can change a comment whose document is gone.": "文档已不存在，只有评论发起人或管理员可以更改这条评论。",
   "Like": "赞同",
   "Dislike": "不赞同",
@@ -11,7 +10,6 @@ module.exports = {
   "Your reaction conflicts. Review it before replacing or withdrawing it.": "你的回应存在冲突。请查看后替换或撤回。",
   "Close discussion": "关闭讨论",
   "Task unavailable.": "任务不可用。",
-  // The floating action beside a text selection.
   "Comment on selection": "评论",
   "Comment on selection (Mod+Shift+M)": "评论选中的文字（Mod+Shift+M）",
   "Use source mode for exact selection": "请切换到源码模式再选择",
@@ -30,7 +28,6 @@ module.exports = {
   "Comments provider changed. Review before saving.": "评论服务已改变，请查看后再保存。",
   "Invalid reaction value.": "回应值无效。",
   "Invalid commentId.": "评论 ID 无效。",
-  // Commands, the source bubble and Reading passages.
   "Comment on active document": "评论当前文档",
   "Comment on selected source text": "评论选中的文字",
   "Comment on this passage": "评论这段文字",
@@ -49,25 +46,20 @@ module.exports = {
   "Open a Markdown document first.": "请先打开 Markdown 文档。",
   "Source is unavailable or excluded.": "原文不可用或已被排除。",
   "Rendered passage is stale. Reopen the source before commenting.": "渲染的段落已过期，请重新打开原文后再评论。",
-  // Comments page (sidebar).
   "New comment": "新评论",
   "Comment on the selection or the whole document": "评论选中的文字或整篇文档",
   "Newest": "最新",
   "Show in the document": "在文档中查看",
   "This passage appears more than once in the document.": "这段文字在文档中出现了多次，无法确定是哪一处。",
   "The commented text was changed or removed.": "被评论的原文已被修改或删除。",
-  // Margin notes.
   "Collapse thread": "收起讨论",
   "1 reply": "1 条回复",
   "{count} replies": "{count} 条回复",
   "{count} need attention": "{count} 条无法定位原文",
-  // Folding margin: the command (a toggle) and the folded count chip.
   "Show comments in the margin": "展开或收起页边评论",
   "Show comments ({count})": "展开评论（{count}）",
-  // Packed (settled) resolved threads of the note, loaded on request (comments page with Resolved/All, margin with All).
   "Show {count} older resolved threads": "显示更早的 {count} 条已解决讨论",
   "Loading older threads…": "正在加载更早的讨论…",
-  // Settings.
   "Comments in the margin": "在页边显示评论",
   "Show sticky notes beside the text in Live Preview, Source mode and Reading view. When off, threads open in a popover beside their passage and the Comments button lists them on the Board.": "在实时预览、源码模式和阅读视图中于正文旁显示评论卡片。关闭后，讨论会在所评论文字旁的浮动卡片中打开，“评论”按钮会在看板中列出全部讨论。",
   "Fold comments when not in use": "不用时自动收起评论",
@@ -79,12 +71,10 @@ module.exports = {
   "Comments in the margin are turned off in the Orbit Comments settings.": "页边评论已在 Orbit Comments 设置中关闭。",
   "Choose where to open the note: tab, split, window or current.": "请选择打开笔记的位置：tab、split、window 或 current。",
   "Comments settings were not saved.": "评论设置未保存。",
-  // No comments sidebar (round 4): popovers, Board hand-off, passages that moved or were lost.
   "Enable Orbit Comments to open document comments.": "请启用 Orbit Comments 以打开文档评论。",
   "Enable Orbit Board to see all comments.": "请启用 Orbit Board 以查看全部评论。",
   "Show all comments on the Board": "在看板中查看全部评论",
   "The commented text was deleted.": "被评论的文字已删除。",
-  // The re-select tool (Bug Fix 3): a thread's passage changed by hand, silently, by anyone who may edit the note.
   "Change range": "重新选择范围",
   "Use as the new range": "设为新的范围",
   "Select the new passage in the document, then click “Use as the new range”.": "请在文档中选中新的文字，然后点击“设为新的范围”。",

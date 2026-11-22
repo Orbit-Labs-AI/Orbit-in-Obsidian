@@ -1,11 +1,4 @@
 "use strict";
-// Relations between tasks as a graph: the edges Board's whiteboard draws, the checks a new edge must pass before it is
-// written, the edges that already lie on a cycle, and an automatic layered layout. Pure: records in, plain values out;
-// nothing here reads the vault, imports Obsidian or translates.
-//
-// Edges: `parent` runs from a parent to its subtask (the subtask stores `parentId`), `blocks` from a prerequisite to the
-// task that waits for it (the waiting task stores `blockedBy`), `related` between two tasks (stored once, on either side,
-// in `related`; `relatedIds` on a record is the union of both directions).
 
 function conflicted(record) {
   const c = record?.conflicts;
@@ -50,7 +43,6 @@ function relatedStamp(map) {
   return h >>> 0;
 }
 
-// The tasks a record is related to, both directions.
 function relatedOf(record) {
   const a = list(record?.values?.related), b = list(record?.relatedIds);
   if (!a.length && !b.length) return [];
@@ -248,8 +240,6 @@ function createTaskGraph({
     return computeEdges(graphOf(records)).slice();
   }
 
-  // Why the edge `kind` from `from` to `to` cannot be added, or "" when it can: `parent` makes `to` a subtask of `from`,
-  // `blocks` makes `to` wait for `from`, `related` relates the two. Access rules belong to the caller.
   function refusal(records, kind, from, to) {
     if (from === to) return REASONS.self;
     const graph = graphOf(records), map = graph.map, source = map.get(from), target = map.get(to);

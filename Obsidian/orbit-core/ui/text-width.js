@@ -1,13 +1,4 @@
 "use strict";
-// Text width: how wide notes are on this device, a default width, and a per-note override (the `editor-width` property).
-// Inspired by Editor Width Slider by MugishoMp (MIT); written anew for the suite.
-//
-// One scale everywhere: 0–100, width = 700 px + value × 10 px (0 is Obsidian's readable line length, 100 is 1700 px).
-// The width sets Obsidian's readable-line-length variables (--file-line-width, --line-width), so it shows only while
-// "Readable line length" is on. Each device keeps its own value in Obsidian's local storage (screens differ); the suite
-// default and the slider's appearance come from plugin settings (data.json). While a device never moved its slider and
-// the suite default is 0, nothing is set at all, so installing the build changes nobody's layout. A note's own width
-// applies to the panes that show it, so split panes with different notes each keep their width.
 
 const { setIcon, Notice } = require("obsidian");
 const { t } = require("../runtime/i18n");
@@ -15,18 +6,14 @@ const { frameBatched } = require("../runtime/schedule");
 
 const MIN = 0, MAX = 100, STEP = 5, BASE_PX = 700, STEP_PX = 10;
 const VARIABLES = Object.freeze(["--file-line-width", "--line-width"]);
-// The front matter key of a note's own width (the same key Editor Width Slider reads, so existing notes keep working).
 const PROPERTY = "editor-width";
-// This device's value in Obsidian's local storage for the vault: never in data.json, Git or sync.
 const STORAGE_KEY = "orbit-text-width";
 const SLIDER_LENGTH = Object.freeze({ min: 60, max: 240 });
-// Default settings in plugin data.json.
 const DEFAULTS = Object.freeze({ textWidthSlider: true, textWidthDefault: 0, textWidthSliderLength: 100 });
 const KEYS = Object.freeze(Object.keys(DEFAULTS));
 
 const pixels = value => BASE_PX + value * STEP_PX;
 const clamp = value => Math.min(MAX, Math.max(MIN, Math.round(value)));
-// A width value from a stored value or a note property: a number or a numeric string from 0 to 100, rounded; null otherwise.
 function widthValue(value) {
   if (typeof value === "string") {
     const text = value.trim();
@@ -36,7 +23,6 @@ function widthValue(value) {
   if (typeof value !== "number" || !Number.isFinite(value) || value < MIN || value > MAX) return null;
   return Math.round(value);
 }
-// Whether the text width default settings in a settings object are valid (strict).
 function validSettings(settings) {
   const length = settings?.textWidthSliderLength, fallback = settings?.textWidthDefault;
   return typeof settings?.textWidthSlider === "boolean"
@@ -55,8 +41,8 @@ class TextWidth {
     this.started = false;
     this.timer = null;
     this.cancels = [];
-    this.docs = new Set();   // documents whose body carries this device's width
-    this.views = new Set();  // view containers that carry a note's own width
+    this.docs = new Set();
+    this.views = new Set();
     this.device = widthValue(plugin.localValue(this.storageKey));
     this.item = null;
   }
@@ -65,12 +51,9 @@ class TextWidth {
     const settings = this.plugin.settings || {};
     return validSettings(settings) ? settings : DEFAULTS;
   }
-  // This device's value: its own, else the default.
   value() { return this.device ?? this.settings.textWidthDefault; }
-  // Whether anything is set at all.
   active() { return this.device !== null || this.settings.textWidthDefault !== MIN; }
 
-  // At load: the status-bar item and this device's width, before the first paint of the notes.
   load() {
     const doc = globalThis.document;
     if (doc?.body) this.docs.add(doc);
@@ -79,7 +62,6 @@ class TextWidth {
     this.render();
   }
 
-  // At layout-ready: per-note widths follow the open notes and their properties.
   start() {
     if (this.disposed || this.started) return;
     this.started = true;
@@ -114,7 +96,6 @@ class TextWidth {
     const input = this.input = item.createEl("input", { cls: "orbit-text-width-slider slider", attr: { type: "range", min: String(MIN), max: String(MAX), step: "1", "data-tooltip-position": "top" } });
     input.type = "range";
     const badge = this.badge = item.createSpan({ cls: "orbit-text-width-value", attr: { role: "button", tabindex: "0", "data-tooltip-position": "top" } });
-    // Sliding applies at once; the value is stored when the slider is released.
     const scheduleInput = frameBatched(val => this.set(val, false), () => input.ownerDocument?.defaultView || globalThis);
     this.cancels.push(() => scheduleInput.cancel());
     if (typeof plugin.register === "function") plugin.register(() => scheduleInput.cancel());
@@ -127,7 +108,6 @@ class TextWidth {
     });
   }
 
-  // Sets this device's value (clamped); `save` keeps it in local storage.
   set(value, save = true) {
     if (this.disposed || !Number.isFinite(value)) return;
     this.device = clamp(value);
@@ -136,7 +116,6 @@ class TextWidth {
     this.render();
   }
   step(delta) { this.set(this.value() + delta); this.announce(); }
-  // Back to the default: this device stores no value of its own, so later default changes reach it.
   reset() {
     if (this.disposed) return;
     this.device = null;
@@ -144,14 +123,12 @@ class TextWidth {
     this.applyDevice();
     this.render();
   }
-  // Commands say the new width when the status bar does not show it.
   announce() {
     if (this.item && !this.item.hidden) return;
     const value = this.value();
     new Notice(t("Text width: {px} px ({value})", { px: pixels(value), value }), 2000);
   }
 
-  // The default settings changed (a save here, or sync).
   settingsChanged() { if (this.disposed) return; this.applyDevice(); this.render(); }
 
   applyDevice() {
@@ -164,7 +141,6 @@ class TextWidth {
     }
   }
 
-  // A note's own width, or null.
   noteValue(file) {
     if (file?.extension !== "md") return null;
     return widthValue(this.app.metadataCache?.getFileCache?.(file)?.frontmatter?.[PROPERTY]);
@@ -176,7 +152,6 @@ class TextWidth {
     this.timer = globalThis.setTimeout(() => { this.timer = null; this.refresh(); }, 30);
   }
 
-  // Puts each open note's own width on its pane and takes it off panes whose note has none.
   refresh() {
     if (this.disposed) return;
     const next = new Map();

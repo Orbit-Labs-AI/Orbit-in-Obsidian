@@ -1,28 +1,18 @@
-// Takes one annotated screenshot: finds every step's target in the Obsidian window, draws the numbered badges and
-// rings (page.mjs), captures the shot's region at the window's device pixel ratio, removes the markers and writes the
-// PNG. A target that cannot be found stops the shot with a message naming the shot and the step, so a changed surface
-// never yields a picture with a marker in the wrong place.
 import { writeFile } from 'node:fs/promises';
 import { install, rectOf, describe, spec, hover } from './ui.mjs';
 import { sleep } from '../lib.mjs';
 
-// Width and height of a PNG from its IHDR chunk.
 export function pngSize(buffer) { return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) }; }
 
-// Grows a rectangle by one number on every side, or by { top, right, bottom, left } (a missing side stays).
 const grow = (r, e) => {
   const side = name => typeof e === 'number' ? e : Number(e?.[name]) || 0;
   return { x: r.x - side('left'), y: r.y - side('top'), width: r.width + side('left') + side('right'), height: r.height + side('top') + side('bottom') };
 };
 
-// The region of a shot: `clip` is a target (selector or function), 'window', a fixed { x, y, width, height }, or
-// { target, extend } where extend adds CSS pixels on each side ({ top, right, bottom, left } or one number). Without a
-// clip the steps' own union is the region.
 async function region(host, shot, steps) {
   const clip = shot.clip;
   if (clip === 'window') return host.eval(() => ({ x: 0, y: 0, width: innerWidth, height: innerHeight }));
   if (clip && Number.isFinite(clip.x) && Number.isFinite(clip.width)) return clip;
-  // { extend } alone grows the steps' own union.
   const target = clip && typeof clip === 'object' && !Array.isArray(clip) && !clip.fn && !clip.selector ? clip.target : clip;
   let rect;
   if (target) {
@@ -36,12 +26,6 @@ async function region(host, shot, steps) {
   return clip?.extend !== undefined ? grow(rect, clip.extend) : rect;
 }
 
-// A shot's `hide` lists selectors of things that are not what the picture teaches (Obsidian's floating status bar over
-// the end of a short note, a passing notice); they are taken out only while the picture is taken. `blank` lists
-// selectors of things that would show at the picture's edge without belonging to it (the ribbon beside a view, the
-// empty tab beside the sidebar); they turn transparent while the picture is taken, so nothing moves. `alone: true`
-// shows a dialog by itself: the rest of the window turns transparent, so the margin around the dialog shows its plain
-// backdrop instead of half-cut text from the note behind it.
 const ALONE = 'body > :not(.modal-container):not(.orbit-guide-overlay) { opacity: 0 !important; }';
 const addStyle = css => `(() => { const style = document.createElement('style'); style.className = 'orbit-guide-hide';
   style.textContent = ${JSON.stringify(css)}; document.head.appendChild(style); return true; })()`;
@@ -55,7 +39,6 @@ export async function capture(host, shot, file) {
   finally { if (css) await host.raw(`(() => { for (const el of document.querySelectorAll('style.orbit-guide-hide')) el.remove(); return true; })()`).catch(() => {}); }
 }
 
-// Every step's target where it is now: [{ rect, badge }]. Throws, naming the shot and the step, when one is missing.
 async function measure(host, shot, scroll) {
   const resolved = [];
   for (const [index, step] of shot.steps.entries()) {
@@ -68,11 +51,6 @@ async function measure(host, shot, scroll) {
 const same = (a, b) => a.length === b.length && a.every((item, i) => ['x', 'y', 'width', 'height'].every(key => Math.abs(item.rect[key] - b[i].rect[key]) < 1));
 const frames = host => host.raw('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => resolve(true), 60))))');
 
-// Measures until the targets hold still (a view that is still rendering moves them), draws the markers, takes the
-// picture, and checks that nothing moved meanwhile; a picture whose markers no longer sit on their targets is retaken.
-// A shot's `pointer` is a target the pointer rests on while the picture is taken (a row whose actions show only on
-// hover): the pointer is put there before each attempt, since a redraw or a real pointer passing over the window ends
-// the hover, and a target missing then only fails the shot after the last attempt.
 async function take(host, shot, file) {
   let failure = null;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -101,7 +79,6 @@ async function take(host, shot, file) {
     } finally {
       await host.raw('window.__guide.clear()').catch(() => {});
     }
-    // A target that moved or went away while the picture was taken: the markers may be off, so take it again.
     let after = null;
     try { after = await measure(host, shot, false); } catch (error) { failure = error; }
     if (!after || !same(resolved, after)) continue;

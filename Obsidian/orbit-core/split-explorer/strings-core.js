@@ -610,7 +610,6 @@ function getT() {
   return T;
 }
 
-// Merges mode-specific strings in place so existing STRINGS.en / STRINGS.zh references (and `T`) stay live.
 function mergeInto(target, patch) {
   for (const [key, value] of Object.entries(patch)) {
     const existing = target[key];

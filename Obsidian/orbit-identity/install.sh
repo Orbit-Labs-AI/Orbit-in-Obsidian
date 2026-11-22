@@ -23,7 +23,6 @@ config="$vault/$config_name"
 plugins="$config/plugins"
 target="$plugins/orbit-identity"
 
-# Validate everything before making any directory or replacing any plugin file.
 for file in main.js manifest.json styles.css; do
   [[ -f "$source_dir/$file" && ! -L "$source_dir/$file" ]] || fail "Missing regular build file: $file. Run node ../orbit-collab-core/build.mjs from the plugin directory first. Nothing was installed."
 done

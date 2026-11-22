@@ -1,6 +1,3 @@
-// Shared steps for e2e scenarios. Page functions passed to host.eval are serialized: they use only their arguments
-// and page globals (window.app). Prefer public plugin APIs (api.version === 1); where a scenario must use a plugin's
-// internals, the helper says so and feature-detects, so a renamed method shows up as BLOCKED, not as a false pass.
 import { readFile, writeFile, mkdir, access } from 'node:fs/promises';
 import path from 'node:path';
 import { git as gitRaw } from './env.mjs';
@@ -13,14 +10,12 @@ export async function readDisk(device, rel) { try { return await readFile(diskPa
 export async function exists(device, rel) { try { await access(diskPath(device, rel)); return true; } catch { return false; } }
 export const git = (device, args, extraEnv = {}) => gitRaw(device.vault, args, device.home, extraEnv);
 
-// The actor Identity resolved from the vault's Git user.email.
 export async function actor(host) {
   return host.eval(() => { const api = window.app.plugins.plugins['orbit-identity']?.api; try { return api?.getActor?.() || null; } catch { return null; } });
 }
 export async function syncStatus(host) {
   return host.eval(() => { const api = window.app.plugins.plugins['orbit-sync']?.api; return api ? api.status() : null; });
 }
-// Runs one Orbit Sync cycle (saving open editors first, as the engine does) and returns the status after it.
 export async function syncNow(host, { tries = 3 } = {}) {
   let last = null;
   for (let i = 0; i < tries; i++) {
@@ -35,14 +30,12 @@ export async function syncNow(host, { tries = 3 } = {}) {
   }
   return last;
 }
-// Waits until Orbit Sync reports a finished cycle (startup cycle).
 export async function waitSynced(host, timeout = 60000) {
   return host.waitFor(() => { const s = window.app.plugins.plugins['orbit-sync']?.api?.status(); return s && s.state === 'synced' ? s : null; }, [], { timeout, label: 'Orbit Sync synced' });
 }
 export async function pauseSync(host) { return host.eval(async () => { await window.app.plugins.plugins['orbit-sync'].api.pause(0); return window.app.plugins.plugins['orbit-sync'].api.status().state; }); }
 export async function resumeSync(host) { return host.eval(async () => { await window.app.plugins.plugins['orbit-sync'].api.resume(); return window.app.plugins.plugins['orbit-sync'].api.status().state; }); }
 
-// Writes a note through the vault API (fires the same vault events as an editor save).
 export async function writeNote(host, rel, content) {
   return host.eval(async (rel, content) => {
     const vault = window.app.vault, file = vault.getAbstractFileByPath(rel);
@@ -54,7 +47,6 @@ export async function writeNote(host, rel, content) {
 export async function readNote(host, rel) {
   return host.eval(async rel => { const f = window.app.vault.getAbstractFileByPath(rel); return f ? window.app.vault.read(f) : null; }, rel);
 }
-// Opens a note in the main area and puts the cursor on the line after the first line matching `after` (or at the end).
 export async function openAndPlaceCursor(host, rel, after) {
   return host.eval(async (rel, after) => {
     const file = window.app.vault.getAbstractFileByPath(rel); if (!file) return false;
@@ -67,7 +59,6 @@ export async function openAndPlaceCursor(host, rel, after) {
     return { line, text: editor.getLine(line) };
   }, rel, after);
 }
-// Notify's public agent request: { actor, feed, activity: [...], todo: [...] }.
 export async function notifyList(host) {
   return host.eval(async () => { const api = window.app.plugins.plugins['orbit-notify']?.api; if (!api) return null; try { return await api.request({ operation: 'notify.list' }); } catch (error) { return { error: String(error?.message || error) }; } });
 }
@@ -75,7 +66,6 @@ export async function notifyRefresh(host) {
   return host.eval(async () => { const api = window.app.plugins.plugins['orbit-notify']?.api; try { await api?.refresh(); } catch {} return true; });
 }
 export async function banners(host) { return host.eval(() => (window.__e2eBanners || []).slice()); }
-// Opens Notify's inbox in the right sidebar and returns its visible text.
 export async function openInbox(host) {
   return host.eval(async () => { const api = window.app.plugins.plugins['orbit-notify']?.api; if (!api) return null; const view = await api.open(); await new Promise(r => setTimeout(r, 800));
     const el = view?.containerEl || document.querySelector('.workspace-leaf-content[data-type="orbit-notify-inbox"]'); return el ? el.innerText.slice(0, 4000) : null; });
@@ -86,10 +76,6 @@ export async function runCommand(host, id) {
 export async function commandIds(host, prefix) {
   return host.eval(prefix => Object.keys(window.app.commands.commands).filter(id => id.startsWith(prefix)), prefix);
 }
-// Clicks the first visible element that matches `selector` the way a person does: the pointer moves to its center and
-// holds the button down there for 100 ms (DevTools input events, so the page gets pointerdown, mousedown, mouseup and
-// click on whatever is on top at that point, frames run in between, and plugins see input). Returns false when nothing
-// visible matches.
 export async function clickElement(host, selector) {
   const point = await host.eval(selector => {
     const node = [...document.querySelectorAll(selector)].find(item => item.getClientRects().length > 0);
@@ -103,16 +89,12 @@ export async function clickElement(host, selector) {
   await send('mouseMoved'); await send('mousePressed'); await sleep(100); await send('mouseReleased');
   return true;
 }
-// Commit log of a device's clone: [{ sha, author, email, subject, body }].
 export async function log(device, range = 'HEAD', max = 50) {
   const out = await git(device, ['log', `--max-count=${max}`, '--format=%H%x1f%an%x1f%ae%x1f%s%x1f%b%x1e', range]);
   return out.split('\x1e').map(s => s.trim()).filter(Boolean).map(s => { const [sha, author, email, subject, body] = s.split('\x1f'); return { sha, author, email, subject, body: body || '' }; });
 }
 export const hasMarkers = text => /^(<{7}|={7}|>{7})( |$)/m.test(text || '');
 
-// Writes files straight to a device's clone and commits them with Git while Orbit Sync is paused, dated `ageMs` in the
-// past (author and committer date), then resumes. A commit older than STALE_MS is a finished change on arrival, so
-// receivers notify at once instead of holding it (brief §2.2). Orbit Sync pushes it with its next cycle.
 export async function commitOld(host, device, files, message, ageMs) {
   await host.eval(async () => { await window.app.plugins.plugins['orbit-sync'].api.pause(0); return true; });
   for (const [rel, content] of Object.entries(files)) { const file = diskPath(device, rel); await mkdir(path.dirname(file), { recursive: true }); await writeFile(file, content); }
@@ -123,11 +105,6 @@ export async function commitOld(host, device, files, message, ageMs) {
   return date;
 }
 
-// Installs the build of this checkout (env.nextBuild, present when the run started with --from) into a device's vault
-// the way a maintainer installs a build in the team vault: Orbit Sync paused, the three build files of every plugin
-// copied, the plugin list and the ignore rules extended for plugins the older build did not have, one commit by the
-// device's login, then the sync resumed, which pushes it. Other devices receive the build through Orbit Sync.
-// Returns { commit, plugins, added } (added: plugin ids the older build did not have).
 export async function installNextBuild(host, device, env) {
   if (!env.nextBuild) throw new Blocked('this run has no newer build to install (start it with --from <ref>)');
   const { cp } = await import('node:fs/promises');
@@ -151,19 +128,16 @@ export async function installNextBuild(host, device, env) {
   await host.eval(async () => { await window.app.plugins.plugins['orbit-sync'].api.resume(); return true; });
   return { commit, plugins: env.nextPlugins, added };
 }
-// Turns every listed plugin off and on again on a device (what "reload the plugins" means after an install), Identity
-// first, and enables plugins that the device did not run before. Returns the ids that are loaded afterwards.
 export async function reloadPlugins(host, ids) {
   return host.eval(async ids => {
     const plugins = window.app.plugins;
     for (const id of ids) { if (plugins.plugins[id]) await plugins.disablePlugin(id); }
     await plugins.loadManifests?.();
-    for (const id of ids) { try { await plugins.enablePluginAndSave(id); } catch { /* Reported by the caller's check. */ } }
+    for (const id of ids) { try { await plugins.enablePluginAndSave(id); } catch {} }
     await new Promise(resolve => setTimeout(resolve, 1500));
     return ids.filter(id => Boolean(plugins.plugins[id]));
   }, ids);
 }
-// The suite build a device runs, as Identity reports it (for example "0.0.9+2026.11.11-dev.5").
 export async function buildOf(host) {
   return host.eval(() => { try { return window.app.plugins.plugins['orbit-identity']?.api?.build || null; } catch { return null; } });
 }

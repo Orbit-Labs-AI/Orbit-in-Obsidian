@@ -17,32 +17,23 @@ const { ensureKitStyles } = require("../orbit-core/ui/kit-styles");
 
 const has = (fm, key) => Object.prototype.hasOwnProperty.call(fm, key);
 const hasAttribution = fm => ["Author", "orbit_author", "author", "authors"].some(key => has(fm, key));
-// Orbit-managed member files are Board data: creation attribution never adds people to them.
 const managedKind = fm => ["personal-tasks", "personal-board"].includes(fm?.orbit_kind);
 const authorRevision = fm => JSON.stringify(["Author", "orbit_author", "author", "authors", "orbit_owner"].map(key => [key, has(fm, key), fm[key]]));
 const drawing = (path, fm) => /\.excalidraw\.md$/i.test(path || "") || (fm != null && has(fm, "excalidraw-plugin"));
 const dateText = value => value instanceof Date && !Number.isNaN(value.getTime()) ? value.toISOString().slice(0, 10) : String(value ?? "");
 const loginOf = value => typeof value === "string" ? value.trim().replace(/^@/, "").toLowerCase() : "";
-// Why the canonical writer leaves a note alone (properties.plan's `refused`), for the status bar and the report.
 function refusal(path, reason) {
   return new Error(t("The properties of {path} were left as they are because of {reason}. Fix them by hand.", { path, reason: t(props.REFUSALS[reason] || props.REFUSALS.syntax) }));
 }
-// A pause in typing after which an edit counts: the member's login joins Author and `updated` becomes today.
 const CONTRIBUTION_DELAY = 1500;
 const BASELINE_SAVE_DELAY = 1000;
 const TRACKED_TTL_MS = 5000;
 const foldPath = value => String(value ?? "").normalize("NFC").toLowerCase();
-// An editing episode ends after this much quiet time: the next typed change starts a new one from the text it finds.
 const EPISODE_QUIET = 30 * 60 * 1000;
-// Contributor keys that a person must look at before Orbit adds anyone: legacy-only `author`/`authors`, or an Author
-// (or legacy orbit_author) that holds something other than GitHub logins.
 function authorsUnreadable(fm) {
   if (!has(fm, "Author") && ["author", "authors"].some(key => has(fm, key))) return true;
   try { canonicalAuthors(fm); return false; } catch { return true; }
 }
-// The front matter an edit by `actor` on `today` leads to, in canonical order, or null when nothing changes (already a
-// contributor, already updated today) or for Orbit-managed member files and drawings. `people: false` keeps the dates
-// only (Agent-section files carry no people); contributor keys a person must look at first also keep the dates only.
 function contributedProperties(fm, actor, today, { people = true } = {}) {
   if (!fm || typeof fm !== "object" || Array.isArray(fm) || managedKind(fm) || drawing("", fm)) return null;
   const next = { ...fm }; let changed = false;
@@ -50,7 +41,6 @@ function contributedProperties(fm, actor, today, { people = true } = {}) {
     const authors = canonicalAuthors(fm);
     if (!authors.includes(actor)) {
       next.Author = [...authors, actor]; changed = true;
-      // A legacy scalar owner keeps its rights once Author becomes canonical.
       const owner = documentOwner(fm);
       if (!has(fm, "orbit_owner") && owner) next.orbit_owner = owner;
     }
@@ -58,14 +48,7 @@ function contributedProperties(fm, actor, today, { people = true } = {}) {
   if (dateText(fm.updated) !== today) { next.updated = today; changed = true; }
   return changed ? props.ordered(next) : null;
 }
-// Front matter values as text, so a reparsed date compares equal to the string Orbit wrote.
 const plainProperties = fm => JSON.stringify(Object.entries(fm || {}).map(([key, value]) => [key, value instanceof Date ? dateText(value) : value]));
-// How to take an episode's contribution back from the current front matter `fm` (the text up to `end`, the end of its
-// closing `---` line): { to, insert } replaces offsets 0..to, { patch } is a change for the canonical writer, null means
-// nothing of the contribution is left. When the properties are still exactly what Orbit wrote, the original front
-// matter text comes back byte for byte (or goes, when the note had none). Otherwise only what the episode added is taken
-// back: the editor's Author entry (never one that was there before), `updated` while it still holds the date Orbit set,
-// and an `added` or `orbit_owner` Orbit filled.
 function revertedFrontmatter(fm, end, applied, actor, nextChar = "") {
   if (!end || !applied) return null;
   if (plainProperties(props.ordered(fm)) === plainProperties(applied.wrote)) {
@@ -91,13 +74,11 @@ function revertedFrontmatter(fm, end, applied, actor, nextChar = "") {
   return { patch: Object.fromEntries(["Author", "updated", "added", "orbit_owner"].filter(key => has(fm, key) || has(next, key))
     .map(key => [key, has(next, key) ? next[key] : undefined])) };
 }
-// The end offset of a CodeMirror document's YAML front matter (its closing `---` line), or 0 when there is none.
 function frontmatterEnd(doc) {
   if (doc.lines < 2 || doc.line(1).text.replace(/^\uFEFF/, "") !== "---") return 0;
   for (let n = 2, last = Math.min(doc.lines, 2000); n <= last; n++) if (doc.line(n).text === "---") return doc.line(n).to;
   return 0;
 }
-// The same for a note's text (line breaks normalized to \n, as in the editor).
 function textFrontmatterEnd(text) {
   const lines = text.split("\n");
   if (lines.length < 2 || lines[0].replace(/^\uFEFF/, "") !== "---") return 0;
@@ -108,14 +89,8 @@ function textFrontmatterEnd(text) {
   }
   return 0;
 }
-// A note's body: the text after its front matter. The line break that closes the front matter belongs to it, so adding
-// or removing a whole front matter block leaves the body as it was.
 function bodyOf(text, end) { return end ? text.slice(end).replace(/^\n/, "") : text; }
 const docBody = doc => bodyOf(doc.toString(), frontmatterEnd(doc));
-// Watches the member's own typing in a note's body and keeps one editing episode per open note: the body before the
-// member's first typed change, against which every later state counts as a net change or not. Sync reloads, other
-// plugins' edits and property edits carry no input event, happen without focus, or touch only the front matter, so
-// they never count; a body change from outside (a pull, another plugin) ends the episode.
 function contributionExtension(extension) {
   let EditorView, editorInfoField;
   try { ({ EditorView } = require("@codemirror/view")); ({ editorInfoField } = require("obsidian")); } catch { return null; }
@@ -148,14 +123,11 @@ function contributionExtension(extension) {
   });
 }
 
-// Only @text that resolves to a roster member, or a broadcast (@all) while the roster is not empty, is highlighted;
-// other @text stays plain.
 function memberSpans(text, members) {
   const known = new Set(members.map(member => member.id));
   return mentionSpans(text, members).filter(span => span.all ? known.size > 0 : known.has(span.login));
 }
 function liveMentionExtension(extension) {
-  // Obsidian supplies CodeMirror. Older hosts can keep reading-view decoration.
   let ViewPlugin, Decoration, WidgetType, StateEffect, syntaxTree, editorLivePreviewField, editorInfoField;
   try {
     ({ ViewPlugin, Decoration, WidgetType } = require("@codemirror/view"));
@@ -166,13 +138,11 @@ function liveMentionExtension(extension) {
   if (!ViewPlugin || !Decoration || !StateEffect || !syntaxTree || !editorLivePreviewField || !editorInfoField) return null;
   const refresh = StateEffect.define(); extension.mentionViews = new Set();
   extension.refreshMentions = () => {
-    // Rescan editors only when the roster or exclusions change, not on every decorated DOM mutation.
     const revision = JSON.stringify([extension.plugin.getMembers().map(member => [member.id, member.label, member.aliases]), extension.plugin.settings?.excludedFolders, extension.disposed, language()]);
     if (revision === extension.mentionRevision) return;
     extension.mentionRevision = revision;
     for (const view of extension.mentionViews) view.dispatch({ effects: refresh.of(null) });
   };
-  // Live Preview shows an alias pill; Source mode and a mention under the cursor keep the highlighted raw token.
   const Pill = typeof WidgetType === "function" ? class extends WidgetType {
     constructor(login, label, hue) { super(); this.login = login; this.label = label; this.hue = hue; }
     eq(other) { return other.login === this.login && other.label === this.label && other.hue === this.hue; }
@@ -182,13 +152,11 @@ function liveMentionExtension(extension) {
       node.className = "orbit-mention-live orbit-mention-pill"; node.textContent = `@${this.label || this.login}`;
       node.style.setProperty("--orbit-person-hue", String(this.hue)); node.dataset.orbitLogin = this.login;
       node.setAttribute("role", "button"); node.setAttribute("aria-label", personTitle(this.login, this.label));
-      // Keep the caret out of the pill so the click lands on it; arrow keys still reveal the raw token.
       node.addEventListener("mousedown", event => event.preventDefault());
       node.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); extension.openMember(this.login); });
       return node;
     }
   } : null;
-  // The broadcast pill reads @所有人 / @All in the accent color and names no single member.
   const AllPill = Pill && class extends WidgetType {
     constructor(label) { super(); this.label = label; }
     eq(other) { return other.label === this.label; }
@@ -209,7 +177,7 @@ function liveMentionExtension(extension) {
   const isEmbeddedLiveEditor = view => {
     const facet = getLiveEditorFacet();
     if (facet && view?.state && typeof view.state.facet === "function") {
-      try { if (view.state.facet(facet)) return true; } catch { /* Ignore non-CM facet hosts. */ }
+      try { if (view.state.facet(facet)) return true; } catch {}
     }
     return Boolean(view?.dom?.closest?.(".orbit-live-editor"));
   };
@@ -260,7 +228,7 @@ function liveMentionExtension(extension) {
       try {
         from = doc.lineAt(from).from;
         to = doc.lineAt(to).to;
-      } catch { /* Keep clamped visible bounds. */ }
+      } catch {}
       if (typeof tree?.resolveInner === "function") {
         for (const pos of [from, to]) {
           for (const bias of [1, -1]) {
@@ -278,7 +246,6 @@ function liveMentionExtension(extension) {
           const startLine = doc.lineAt(from).number;
           const endLine = doc.lineAt(to).number;
           const maxLines = typeof doc.lines === "number" ? doc.lines : endLine;
-          // Bounded backward fence/math/comment lookback handles mocks or incremental parse gaps without reading full doc.
           if (startLine > 1) {
             const backFromLine = Math.max(1, startLine - 100);
             const preLines = [];
@@ -303,7 +270,7 @@ function liveMentionExtension(extension) {
               if (!curState.fence && !curState.inMath && !curState.inComment) break;
             }
           }
-        } catch { /* Keep syntaxTree/line bounds on partial doc mocks. */ }
+        } catch {}
       }
       expanded.push({ from, to });
     }
@@ -333,7 +300,6 @@ function liveMentionExtension(extension) {
     if (extension.disposed || isEmbeddedLiveEditor(view) || !path || !extension.allowed(path) || view.state.doc.length > 1048576) return Decoration.none;
     const live = !!view.state.field(editorLivePreviewField, false), members = extension.plugin.getMembers();
     const tree = syntaxTree(view.state), visible = view.visibleRanges || [];
-    // Reuse cached visible spans across selection changes and in-bounds viewport scrolls (PERF-04).
     if (rescanSpans || !cache.spans || !coversRanges(cache.scannedRanges, visible)) {
       const scanRanges = expandScanRanges(view.state.doc, visible, tree);
       cache.scannedRanges = scanRanges;
@@ -376,7 +342,7 @@ function liveMentionExtension(extension) {
         this.rescanTimer = null;
         if (this.destroyed || extension.disposed || isEmbeddedLiveEditor(view)) return;
         if (typeof view.dispatch === "function") {
-          try { view.dispatch({ effects: rescan.of(true) }); return; } catch { /* View may be closing. */ }
+          try { view.dispatch({ effects: rescan.of(true) }); return; } catch {}
         }
         this.decorations = build(view, this, { rescanSpans: true });
       }, MENTION_RESCAN_DELAY_MS);
@@ -430,7 +396,6 @@ function liveMentionExtension(extension) {
       extension.mentionViews.delete(this.view);
     }
   }, { decorations: value => value.decorations, eventHandlers: { mousedown(event) {
-    // Raw-token marks stay editable on plain click; Cmd/Ctrl-click opens the member, like a link.
     const node = event.target?.closest?.(".orbit-mention-live[data-orbit-login], .orbit-mention-live[data-orbit-all]");
     if (!node || !(event.metaKey || event.ctrlKey)) return false;
     event.preventDefault(); if (node.dataset.orbitAll) extension.openBroadcast(); else extension.openMember(node.dataset.orbitLogin); return true;
@@ -452,7 +417,6 @@ function refreshTracked(base) {
         trackedRepos.set(base, { at: Date.now(), set, promise: null });
         resolve(set);
       } else if (error.code === 1 && !(stdout && String(stdout).length)) {
-        // Test mocks simulating `ls-files --error-unmatch` return code 1 without stdout.
         resolve(null);
       } else {
         trackedRepos.delete(base);
@@ -489,13 +453,10 @@ class IdentityExtension {
   ensureMemberFolders(login) { return this.memberFolders.ensure(login); }
   get baselinePath() { return `${this.app.vault.configDir}/plugins/orbit-identity/creation-baseline.json`; }
   allowed(path) { try { this.plugin.validateNotePath(path); return !inStore(path); } catch { return false; } }
-  // Mention pills are display only: a render without a source path (decision threads) or a note in the collaboration
-  // store (decision references) still gets them. Hidden, private, archived and excluded paths never do.
   pillPath(path) { if (!path) return true; try { this.plugin.validateNotePath(path); return true; } catch { return false; } }
   async start() {
     if (this.disposed) return;
     if (this.plugin.settingsTrusted === false) throw new Error(t("Repair local exclusion settings and reload Identity before automatic collaboration starts."));
-    // The first journal load of the session; the Git identity is read again only when startup has not read it yet.
     await this.plugin.refresh({ identity: !this.plugin.identityAttempted });
     if (this.disposed) return;
     await this.plugin.workspaceService.loadScope();
@@ -511,17 +472,14 @@ class IdentityExtension {
       if (data.schema !== 1 || !Array.isArray(data.paths) || data.paths.some(p => !safePath(p))) throw new Error(t("Invalid local creation baseline. Review it before enabling automatic attribution."));
       this.known = new Set(data.paths);
       this.savedBaselinePayload = `${JSON.stringify({ schema: 1, paths: [...this.known].sort() }, null, 2)}\n`;
-    } else this.known = new Set(paths); // First installation never backfills existing notes.
+    } else this.known = new Set(paths);
     this.ready = true;
-    // A filesystem create event alone also covers imports and Git checkouts.
-    // Capture actual Vault.create calls instead; agents can use document.create.
     const extension = this; const vault = this.app.vault;
     this.originalCreate = vault.create;
     this.wrappedCreate = async function(path, data, ...args) {
       const intent = { actor: extension.plugin.getActor(), file: null };
       if (!extension.disposed && extension.allowed(path)) extension.localCreates.set(path, intent);
       try {
-        // A new note shows its properties at once: they are part of the created text when nothing else fills it.
         const contents = extension.localCreates.get(path) === intent ? await extension.withCreationProperties(path, data, intent) : data;
         const file = await extension.originalCreate.call(this, path, contents, ...args);
         if (extension.localCreates.get(path) === intent && file.path === path && vault.getAbstractFileByPath(path) === file) {
@@ -533,7 +491,6 @@ class IdentityExtension {
       } catch (error) { if (extension.localCreates.get(path) === intent) extension.localCreates.delete(path); throw error; }
     };
     vault.create = this.wrappedCreate;
-    // Hidden (dot) paths are tool data; the baseline is rewritten only when a known path changed.
     this.plugin.registerEvent(this.app.vault.on("rename", (file, old) => {
       if (hiddenPath(old) && hiddenPath(file.path)) return;
       const intent = this.localCreates.get(old); this.clearIntent(old);
@@ -547,7 +504,6 @@ class IdentityExtension {
       this.clearIntent(file.path); this.episodes.delete(file);
       if (this.known.delete(file.path)) this.scheduleBaselineSave();
     }));
-    // Offline/external creations are not attributed from a guessed local actor.
     await this.saveBaseline();
     if (this.disposed) return;
     this.plugin.registerEditorSuggest(new MentionSuggest(this.app));
@@ -563,8 +519,6 @@ class IdentityExtension {
     this.plugin.registerEvent(this.app.workspace.on("orbit-workspace:changed", () => this.queueDecorate()));
     this.plugin.registerEvent(this.app.workspace.on("orbit-collab:changed", () => this.queueDecorate()));
     this.plugin.registerEvent(this.app.workspace.on("orbit-language:changed", () => this.queueDecorate()));
-    // Obsidian rebuilds a note's Properties rows and header on its own: only those parts of each Markdown view are
-    // watched (decorate() attaches them), never the whole workspace, so typing and other plugins' renders cost nothing.
     this.observer = new MutationObserver(records => {
       if (records.some(record => [...record.addedNodes].some(node => node.nodeType === 1 && !node.closest?.(".orbit-author-control, .orbit-person, .orbit-mention-live") && !node.classList?.contains("orbit-author-control")))) this.queueDecorate();
     });
@@ -572,7 +526,6 @@ class IdentityExtension {
     this.queueDecorate();
     await this.plugin.workspaceService.start();
   }
-  // Background failures become persistent status, never popups.
   quiet(key, error) {
     if (typeof this.plugin.setIssue === "function") this.plugin.setIssue(key, error); else this.plugin.notifyError(error);
   }
@@ -585,17 +538,14 @@ class IdentityExtension {
     }
   }
   labelOf(login) { return this.plugin.getMembers().find(member => member.id === login)?.label || login; }
-  // Runs on startup, identity refresh and alias changes; blocked work stays pending and retries itself.
   async syncFolders(login) {
     clearTimeout(this.folderTimer); this.folderTimer = null;
     try {
-      // Excluded member files would otherwise fail without saying why; this stays a status-bar problem, never a popup.
       const rule = this.excludedRule = this.memberFolders.exclusion?.(login, this.labelOf(login)) || "";
       if (rule) {
-        this.memberFolders.renaming = false; // An exclusion is a problem to fix, not a pending rename.
+        this.memberFolders.renaming = false;
         throw new Error(t("Your member task files are excluded by “{rule}”, so Orbit cannot create or update your task list and personal board. Remove that exclusion from the shared scope or Identity settings.", { rule }));
       }
-      // Both managed files are created without user action: the personal board here, the task document right after.
       await this.ensureMemberFolders(login);
       await this.plugin.workspaceService.ensurePersonalTasks?.(login);
       this.plugin.folderError = ""; this.folderFailures = 0; this.folderLabel = this.labelOf(login);
@@ -614,8 +564,6 @@ class IdentityExtension {
     }, error.retryAfter || Math.min(300000, 15000 * 2 ** Math.min(this.folderFailures - 1, 5)));
     this.folderTimer?.unref?.();
   }
-  // True when the actor's alias changed elsewhere (for example a synced journal) since the last folder sync,
-  // or when an exclusion that blocked the member's files was lifted, so the next refresh creates them.
   foldersStale() {
     const actor = this.plugin.getActor();
     if (this.ready && actor && this.excludedRule && !this.memberFolders.exclusion?.(actor, this.labelOf(actor))) return true;
@@ -627,7 +575,6 @@ class IdentityExtension {
     if (typeof board?.openForMember !== "function") { card(); return; }
     Promise.resolve().then(() => panel ? board.openForMember(login, panel) : board.openForMember(login)).catch(card);
   }
-  // A broadcast pill opens what the actor's own pill opens, on Board's Mentions list where Board accepts a list.
   openBroadcast() { const actor = this.plugin.getActor?.(); if (actor) this.openMember(actor, "mentions"); }
   scheduleBaselineSave() {
     if (this.disposed || !this.ready) return;
@@ -677,9 +624,7 @@ class IdentityExtension {
         if (accessVerdict.enforced || accessVerdict.reason === "protected") return;
       }
       const raw = await this.app.vault.read(file), fm = props.parse(raw).frontmatter;
-      // Missing dates of a note created now are today's.
       const dates = properties => Object.fromEntries(["added", "updated"].filter(key => !properties[key]).map(key => [key, localDate()]));
-      // Agent-section files carry dates only (kind agent-file): no people.
       const agent = section === "agent";
       const view = this.editorFor(file), cm = view?.editor?.cm;
       let Transaction = null;
@@ -725,7 +670,6 @@ class IdentityExtension {
             if (!current()) throw new Error(t("The created note or identity changed before attribution."));
             this.plugin.workspaceService.assertWrite();
             if (hasAttribution(properties) || managedKind(properties)) return null;
-            // Ownership follows captured creation intent, never contributor order.
             return { Author: [actor], ...(has(properties, "orbit_owner") ? {} : { orbit_owner: actor }), ...dates(properties) };
           });
         })();
@@ -734,9 +678,6 @@ class IdentityExtension {
       if (current()) { this.known.add(path); this.scheduleBaselineSave(); }
     } finally { if (!retry && this.localCreates.get(path) === intent) this.clearIntent(path); }
   }
-  // The front matter of a note that the member creates now: canonical properties in the created text itself, so the
-  // note never shows without them. Only an empty or front-matter-less text that no Templater folder template will fill,
-  // for a path Git does not track yet; anything else keeps the delayed path.
   async withCreationProperties(path, data, intent) {
     try {
       if (typeof data !== "string" || /^(?:\uFEFF)?---\r?\n/.test(data) || !this.creationTarget(path, intent.actor)) return data;
@@ -749,19 +690,17 @@ class IdentityExtension {
       const verdict = this.plugin.access?.can?.("create", path, { actor: intent.actor });
       if (verdict && !verdict.ok && (verdict.enforced || verdict.reason === "loading" || verdict.reason === "protected")) return data;
       const date = localDate(), actor = intent.actor;
-      // Agent-section files carry dates only (kind agent-file); Human notes also name their creator.
       const section = this.sectionOf(path);
-      if (!section) return data; // Split Explorer is still loading: the delayed path decides.
+      if (!section) return data;
       if (section === "agent") { intent.injected = { agent: true }; return `${props.serialize({ added: date, updated: date })}${data}`; }
       intent.injected = { Author: [actor], orbit_owner: actor };
       return `${props.serialize({ added: date, updated: date, Author: [actor], orbit_owner: actor })}${data}`;
-    } catch { return data; } // The delayed path still attributes the note.
+    } catch { return data; }
   }
   creationTarget(path, actor) {
     return !this.disposed && this.ready && this.plugin.settings.autoAttributeNewNotes && validLogin(actor) && this.plugin.getActor() === actor
       && this.allowed(path) && !drawing(path) && !this.plugin.workspaceService.personalPaths?.has(path);
   }
-  // Templater fills an empty new note from a folder or file template only when it triggers on creation.
   templaterRuns(path) {
     const settings = this.app.plugins?.plugins?.["templater-obsidian"]?.settings;
     if (!settings?.trigger_on_file_creation) return false;
@@ -770,8 +709,6 @@ class IdentityExtension {
     const files = settings.enable_file_templates ? settings.file_templates || [] : [];
     return files.some(entry => { try { return Boolean(entry?.template) && new RegExp(entry.regex).test(path); } catch { return false; } });
   }
-  // Templater's "new note from template" creates an empty note and then replaces its text: the first modify within a few
-  // seconds that lost the injected properties gets them back once (dates only when missing).
   watchTemplate(file, intent) {
     this.templateWatches ||= new Map(); this.templateWatches.get(file.path)?.();
     let ref = null, timer = null;
@@ -789,7 +726,7 @@ class IdentityExtension {
     const lost = fm => !managedKind(fm) && (!has(fm, "added") || !has(fm, "updated") || (!agent && !hasAttribution(fm)));
     if (!current()) return;
     const read = props.parse(await this.app.vault.read(file));
-    if (read.refused || !lost(read.frontmatter) || !current()) return; // Unreadable properties wait for a person.
+    if (read.refused || !lost(read.frontmatter) || !current()) return;
     this.plugin.workspaceService.assertWrite();
     await this.rewrite(file, properties => {
       if (!current() || !lost(properties)) return null;
@@ -806,8 +743,6 @@ class IdentityExtension {
     if (!intent.injected.agent) await this.plugin.workspaceService.audit({ action: "new-note-attribution", actor: intent.actor, path, after: intent.injected });
     this.plugin.setIssue?.("attribution", null);
   }
-  // Split Explorer's section of a note; Human when Split Explorer is absent; null (unknown) while it is enabled but not
-  // loaded yet, so startup never mistakes an Agent file for a Human note.
   sectionOf(path) {
     if (vaultPaths.agentFolderOf(path) !== null) return "agent";
     const plugins = this.app.plugins, split = plugins?.plugins?.["orbit-split-explorer"];
@@ -815,13 +750,9 @@ class IdentityExtension {
     try {
       const section = typeof split?.api?.sectionOf === "function" ? split.api.sectionOf(path) : split?.sectionOfPath?.(path);
       if (section === "human" || section === "agent") return section;
-    } catch { /* Fall back to Human. */ }
+    } catch {}
     return "human";
   }
-  // What an edit of the member's changes: "people" (Author gains the editor, `updated` becomes today) in Human-section
-  // notes, agent pages included; "dates" (only `updated`, and a missing `added`) in Agent-section notes and in notes the
-  // shared scope leaves out; null never: templates, Archive, hidden, private, protected and locally excluded paths, the
-  // collaboration store (both layouts), Orbit-managed member files, drawings, or while Split Explorer is still loading.
   contributionTarget(file, actor) {
     if (this.disposed || !this.ready || !this.plugin.settings.autoAttributeNewNotes || !validLogin(actor) || this.plugin.getActor() !== actor) return null;
     if (!file || file.extension !== "md" || this.app.vault.getAbstractFileByPath(file.path) !== file || !this.allowed(file.path)) return null;
@@ -835,34 +766,27 @@ class IdentityExtension {
     if ((this.plugin.workspaceService.scope?.excludedFolders || []).some(folder => { const f = foldPath(String(folder).trim().replace(/^\/+|\/+$/g, "")); return Boolean(f) && (lower === f || lower.startsWith(`${f}/`)); })) return "dates";
     return "people";
   }
-  // Template notes keep their properties as written: the `templates` folders, Templater's template folder and the core
-  // Templates plugin's folder.
   templatePath(path) {
     const folders = ["templates", "Agent/templates", ...(this.plugin.workspaceService.scope?.excludedFolders || []).filter(folder => /(?:^|\/)templates$/i.test(folder))];
-    try { folders.push(this.app.plugins?.plugins?.["templater-obsidian"]?.settings?.templates_folder); } catch { /* No Templater. */ }
-    try { const core = this.app.internalPlugins?.getPluginById?.("templates") || this.app.internalPlugins?.plugins?.templates; folders.push(core?.enabled === false ? "" : core?.instance?.options?.folder); } catch { /* No core Templates. */ }
+    try { folders.push(this.app.plugins?.plugins?.["templater-obsidian"]?.settings?.templates_folder); } catch {}
+    try { const core = this.app.internalPlugins?.getPluginById?.("templates") || this.app.internalPlugins?.plugins?.templates; folders.push(core?.enabled === false ? "" : core?.instance?.options?.folder); } catch {}
     const lower = foldPath(path);
     return folders.some(folder => {
       const name = typeof folder === "string" ? foldPath(folder.trim().replace(/^\/+|\/+$/g, "")) : "";
       return Boolean(name) && (lower === name || lower.startsWith(`${name}/`));
     });
   }
-  // A typed body change: starts the note's editing episode (the body before it) unless one is running and not quiet
-  // for 30 minutes.
   typedChange(file, startDoc) {
     const now = Date.now(), episode = this.episodes.get(file);
     if (episode && !episode.ended && (now - episode.last < EPISODE_QUIET || this.contributions.has(file.path))) { episode.last = now; return; }
     this.episodes.set(file, { baseline: docBody(startDoc), last: now, applied: null, ended: false });
   }
-  // A body change from outside (a pull, another plugin): the episode ends. A contribution still waiting is decided by the
-  // body just before that change; otherwise the episode just goes and the contribution, if any, stays.
   externalChange(file, startDoc) {
     const episode = this.episodes.get(file);
     if (!episode || episode.ended) return;
     if (!this.contributions.has(file.path)) { this.episodes.delete(file); return; }
     episode.ended = true; episode.changed = docBody(startDoc) !== episode.baseline;
   }
-  // Closing a note ends its episode (one whose contribution is still waiting ends when that runs).
   closeEpisodes() {
     if (!this.episodes.size) return;
     const open = new Set((this.app.workspace.getLeavesOfType?.("markdown") || []).map(leaf => leaf.view?.file).filter(Boolean));
@@ -886,7 +810,6 @@ class IdentityExtension {
       const panels = [...(view.containerEl?.querySelectorAll?.(".metadata-container") || [])];
       if (panels.some(panel => panel.contains(active))) return true;
     }
-    // A suggestion popover of a property input keeps focus in the input; one that took focus counts too.
     return Boolean(active.closest?.(".suggestion-container, .metadata-property")) && this.app.workspace.getActiveFile?.() === file;
   }
   editorFor(file) {
@@ -894,32 +817,21 @@ class IdentityExtension {
     const active = this.app.workspace.getActiveViewOfType?.(MarkdownView);
     return views.find(view => view === active) || views[0] || null;
   }
-  // One silent write after a pause, by the episode's net change: while the body differs from the episode's baseline,
-  // Author gains the editor and `updated` becomes today; once the
-  // member's edits restore the baseline, that contribution is taken back. In an open editor it is a front-matter-only
-  // change outside the undo history that keeps the cursor and waits for IME composition to end; otherwise it goes
-  // through the vault. Notes in a protected policy the editor may not edit are left alone.
   async contribute(file, attempt = 0) {
     if (this.plugin.access?.ready) await this.plugin.access.ready();
     const actor = this.plugin.getActor(), episode = this.episodes.get(file), mode = this.contributionTarget(file, actor);
     if (!episode) return;
     const finish = () => { if (episode.ended || !this.editorFor(file)) { if (this.episodes.get(file) === episode && !this.contributions.has(file.path)) this.episodes.delete(file); } };
     if (!mode || (episode.applied && episode.applied.actor !== actor)) { this.episodes.delete(file); return; }
-    // Keyboard focus in this note's Properties panel (its inputs and their suggestions): try again later.
     if (this.editingProperties(file)) { if (attempt < 60) this.queueContribution(file, 2000, attempt + 1); else finish(); return; }
-    // A missing `added` is never guessed here: on a synced note the file's creation time is when this device received it,
-    // and two members would write different dates. It stays missing, and the normalize commands report it.
     const today = localDate(), view = this.editorFor(file), cm = view?.editor?.cm;
     const options = { people: mode === "people" }, path = file.path, section = this.sectionOf(path), location = this.locationOf(path);
-    // A problem a person must solve becomes the `contributors` status issue after the write, naming the note.
     let problem = null;
-    // The whole block in canonical form (properties.plan) with the episode's change applied.
     const canonical = (text, patch) => {
       const result = props.plan(text, { section, location, path, patch });
       if (result.refused) { problem = refusal(path, result.refused); return null; }
       return result;
     };
-    // What the member's text says now: a net change, or the baseline again.
     const plan = (text, end) => {
       const read = props.parse(text);
       if (read.refused) { problem = refusal(path, read.refused); return null; }
@@ -935,7 +847,6 @@ class IdentityExtension {
         const result = canonical(text, reverted.patch);
         return result && { to: result.to, insert: result.insert, revert: true };
       }
-      // Agent-section notes without front matter stay as they are.
       if (mode === "dates" && !end) return null;
       if (options.people && authorsUnreadable(fm)) problem = new Error(t("Orbit set today's date in {path} but did not add you to its Author property: that property holds something other than GitHub logins. Fix it by hand.", { path }));
       const next = contributedProperties(fm, actor, today, options);
@@ -952,7 +863,6 @@ class IdentityExtension {
       let Transaction;
       try { ({ Transaction } = require("@codemirror/state")); } catch { return; }
       const doc = cm.state.doc, end = frontmatterEnd(doc);
-      // Typing inside the front matter or an unfinished IME composition: try again shortly.
       if (cm.composing || cm.compositionStarted || cm.state.selection.ranges.some(range => end && range.from <= end)) {
         if (attempt < 20) this.queueContribution(file, 1000, attempt + 1);
         return;
@@ -969,7 +879,6 @@ class IdentityExtension {
       if (problem) throw problem;
       return;
     }
-    // The note is closed: the same decision on the saved text, in one atomic write (none when nothing changes).
     const decide = data => {
       if (this.contributionTarget(file, actor) !== mode) return null;
       const text = data.replace(/\r\n/g, "\n"), end = textFrontmatterEnd(text);
@@ -991,17 +900,12 @@ class IdentityExtension {
     } finally { finish(); }
     if (problem) throw problem;
   }
-  // The section that a note's location gives without its own `workspace` property (Split Explorer's rules), or null
-  // when unknown: a `workspace` value equal to it is redundant and the canonical writer removes it.
   locationOf(path) {
     const split = this.app.plugins?.plugins?.["orbit-split-explorer"], file = this.app.vault.getAbstractFileByPath?.(path);
     if (!file || (split?.settings?.property ?? "workspace") !== "workspace") return null;
     try { const section = split?.classifier?.inheritedSection?.(file); return section === "human" || section === "agent" ? section : null; }
     catch { return null; }
   }
-  // Rewrites a note's front matter in one vault.process through the canonical writer (properties.plan): `change(fm)`
-  // receives the properties read from the current text and returns the writer's patch, or null to leave the note alone.
-  // The body is never touched. Resolves with the plan that was written, or null.
   async rewrite(file, change, { fill = false } = {}) {
     const path = file.path, section = this.sectionOf(path), location = this.locationOf(path);
     let written = null;
@@ -1018,7 +922,6 @@ class IdentityExtension {
     });
     return written;
   }
-  // Saves an open editor's unsaved text so a deliberate property change starts from what the member sees.
   async settleEditors(file) {
     for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) {
       const view = leaf.view;
@@ -1026,13 +929,10 @@ class IdentityExtension {
       if (view.editor.getValue().replace(/\r\n/g, "\n") !== (await this.app.vault.read(file)).replace(/\r\n/g, "\n")) await view.save();
     }
   }
-  // document.author: appends one registered member (the + of the Author property in older builds).
   async setAuthor(path, login) {
     if (!validLogin(login) || !this.plugin.api.getMembers().some(member => member.id === login)) throw new Error(t("Select a registered member."));
     return this.setAuthors(path, { add: [login] });
   }
-  // Adds, removes or sets a note's contributors. Anyone who may edit the note (its document policy, team by default)
-  // may do so; ownership never changes here. New contributors must be registered members; existing ones may stay.
   async setAuthors(path, { add = [], remove = [], set } = {}) {
     const list = value => value === undefined || value === null ? [] : Array.isArray(value) ? value : [value];
     if (set !== undefined && !Array.isArray(set)) throw new Error(t("Contributors must be a list of GitHub logins."));
@@ -1071,16 +971,12 @@ class IdentityExtension {
     await this.rewrite(file, fm => {
       current(fm); assertCanEdit(documentPermission(fm), actor);
       if (authorRevision(fm) !== revision) throw new Error(t("Author changed while choosing; review the property again."));
-      // Preserve a legacy scalar owner's existing rights when Author becomes canonical.
       return { Author: [...authors], ...(!has(fm, "orbit_owner") && owner ? { orbit_owner: owner } : {}), updated: localDate() };
     });
     await this.plugin.workspaceService.audit({ action: "author-change-completed", actor, path, intent });
     this.queueDecorate();
     return { path, authors };
   }
-  // Normalize document properties: the canonical form of properties.plan (legacy keys folded, canonical values, order
-  // and format), plus the required keys the note itself proves (`updated` from `added`; `Author: []` on agent pages).
-  // Never guesses dates or people. `changes` names the changed keys, `details` lists { key, what } (properties.plan).
   async normalizeDocument(path) {
     this.plugin.validateNotePath(path); const file = this.app.vault.getAbstractFileByPath(path);
     if (!file || file.extension !== "md") throw new Error(t("The selected Markdown note no longer exists."));
@@ -1096,7 +992,6 @@ class IdentityExtension {
     const options = { section, location: this.locationOf(path), path, fill: true };
     const text = await this.app.vault.read(file);
     let result = props.plan(text, options);
-    // Excalidraw keeps its own properties (drawing data lives in them).
     if (result.refused === "drawing") return skipped;
     if (result.refused) throw refusal(path, result.refused);
     if (result.changed) {
@@ -1115,14 +1010,10 @@ class IdentityExtension {
     }
     return { path, kind: result.kind, changed: result.changed, changes: [...new Set(result.changes.map(item => item.key).filter(Boolean))], details: result.changes, kept: result.kept, missing: result.missing };
   }
-  // Whether the canonical writer may look at a note at all: shared Markdown notes only, never Archive, private, hidden,
-  // excluded or template paths, the store, or drawings.
   normalizable(path) {
     return typeof path === "string" && /\.md$/i.test(path) && this.allowed(path) && !archivedPath(path, this.app) && !protectedPath(path)
       && !this.templatePath(path) && !drawing(path);
   }
-  // api.properties.plan for Orbit Sync: the canonical form of a note's text before it is committed, or the text as it is
-  // (`changed: false`, `refused: "scope"` or "loading") for a path the writer leaves alone or while Split View loads.
   planText(text, path) {
     const none = { path, kind: null, changed: false, text, to: 0, insert: "", frontmatter: {}, changes: [], missing: [], kept: [] };
     if (this.disposed || !this.normalizable(path)) return { ...none, refused: "scope" };
@@ -1130,11 +1021,6 @@ class IdentityExtension {
     if (!section) return { ...none, refused: "loading" };
     return props.plan(text, { section, location: this.locationOf(path), path });
   }
-  // 规范全部文档属性: the canonical form for every note in scope (or below `folder`, at most `limit` notes). A dry run
-  // writes nothing and returns the report; applying is for maintainers, pauses Orbit Sync around the writes so the team
-  // receives one commit, rewrites only the front matter of each note in one vault.process, skips notes with unsaved
-  // editor text and, given `expected` (path → text digest of the dry run), notes that changed since. Never guesses: a
-  // missing date or person is only reported, so a second dry run after applying reports no change.
   async normalizeAll({ dryRun = true, folder = "", limit, expected = null } = {}) {
     if (typeof dryRun !== "boolean" || typeof folder !== "string" || (limit !== undefined && !(Number.isInteger(limit) && limit > 0))) {
       throw new Error(t("document.normalizeAll takes dryRun (true or false), folder (a vault folder) and limit (a positive whole number)."));
@@ -1159,7 +1045,6 @@ class IdentityExtension {
     this.normalizing = true;
     try {
       if (!dryRun) this.plugin.workspaceService.assertWrite();
-      // Paused until the writes are done (an existing pause, someone else's, stays as it is).
       if (typeof sync?.pause === "function" && typeof sync?.resume === "function" && !sync.status?.()?.paused) {
         await bounded(sync.pause(0), 30000, "Orbit Sync pause");
         for (let tries = 0; !sync.status?.()?.paused; tries++) {
@@ -1169,7 +1054,7 @@ class IdentityExtension {
         paused = true;
       }
       for (const [index, file] of files.entries()) {
-        if (index && index % 20 === 0) await new Promise(resolve => setTimeout(resolve, 0)); // Keep the interface responsive.
+        if (index && index % 20 === 0) await new Promise(resolve => setTimeout(resolve, 0));
         if (this.disposed) throw new Error(t("Orbit Identity is unavailable. Enable the plugin and try again."));
         const text = await this.app.vault.read(file), result = this.planText(text, file.path);
         if (result.refused === "drawing" || result.refused === "scope") continue;
@@ -1208,7 +1093,6 @@ class IdentityExtension {
       if (paused) { try { await bounded(sync.resume(), 30000, "Orbit Sync resume"); } catch (error) { this.plugin.setIssue?.("store", new Error(t("Resume Orbit Sync by hand: {error}", { error: error.message }))); } }
     }
   }
-  // Whether an open editor holds text of the note that is not saved yet.
   unsaved(file, text) {
     return (this.app.workspace.getLeavesOfType?.("markdown") || []).some(leaf => leaf.view?.file === file && typeof leaf.view.editor?.getValue === "function"
       && leaf.view.editor.getValue().replace(/\r\n/g, "\n") !== text.replace(/\r\n/g, "\n"));
@@ -1227,7 +1111,6 @@ class IdentityExtension {
       const path = view.file.path; const fm = this.app.metadataCache.getFileCache(view.file)?.frontmatter || {};
       const authors = documentAuthors(fm), members = this.plugin.api.getMembers();
       const people = authors.map(login => ({ login, label: members.find(member => member.id === login)?.label }));
-      // Anyone who may edit the note chooses its contributors: a chip's × removes one, + opens the multi-select picker.
       const actor = this.plugin.getActor();
       const docPolicy = documentPolicy(fm, "team");
       const accessVerdict = this.plugin.access?.can?.("edit", path, {
@@ -1279,7 +1162,6 @@ class IdentityExtension {
           renderAuthors(control);
         }
       }
-      // Properties DOM is not a public custom-property API. Keep a native-header fallback.
       const header = root.querySelector(".view-header-title-container"); if (!header) continue;
       let badge = header.querySelector(":scope > .orbit-author-control");
       if (!badge) { badge = header.ownerDocument.createElement("span"); badge.className = "orbit-author-control"; header.appendChild(badge); }
@@ -1295,10 +1177,8 @@ class IdentityExtension {
     const revision = `${login}:${label || ""}:${language()}:${members.map(member => member.id).join(",")}`;
     if (wrap.dataset.revision === revision) return;
     wrap.replaceChildren(); wrap.dataset.revision = revision; wrap.dataset.orbitLogin = login;
-    // Opens the Board filtered to the member; the member card is the fallback.
     renderPerson(wrap, login, { label, mention: true, members, onClick: () => this.openMember(login) });
   }
-  // Reading view's broadcast pill: the member pill's shape in the accent color, @所有人 / @All.
   renderBroadcast(wrap) {
     ensureKitStyles(wrap, "people");
     const revision = `all:${language()}`;

@@ -30,7 +30,6 @@ test("V2-ARCH-04: Obsidian 1.14 uses scoped container observers and never observ
     await plugin.onload();
     app.workspace.flushLayoutReady();
 
-    // Verify doc.body is NEVER observed with subtree: true.
     const bodySubtreeObs = dom.observerRecords.filter((r) => r.target === dom.doc.body && r.options.subtree === true);
     assert.equal(bodySubtreeObs.length, 0, "doc.body must not have a subtree MutationObserver");
 
@@ -38,19 +37,16 @@ test("V2-ARCH-04: Obsidian 1.14 uses scoped container observers and never observ
     const origQueue = plugin.queue.bind(plugin);
     plugin.queue = (div) => { queued.push(div); origQueue(div); };
 
-    // Unrelated sidebar mutation does NOT trigger any mermaid queue work.
     const unrelated = dom.doc.createElement("div");
     sidebar.appendChild(unrelated);
     assert.equal(queued.length, 0);
 
-    // Adding a .mermaid inside scoped .markdown-preview-view DOES queue it.
     const diagramDiv = dom.doc.createElement("div");
     diagramDiv.className = "mermaid";
     preview.appendChild(diagramDiv);
     assert.equal(queued.length, 1);
     assert.equal(queued[0], diagramDiv);
 
-    // Adding a new .hover-popover top-level element attaches a scoped observer on it and catches children.
     const popover = dom.doc.createElement("div");
     popover.className = "hover-popover";
     dom.doc.body.appendChild(popover);
@@ -59,7 +55,6 @@ test("V2-ARCH-04: Obsidian 1.14 uses scoped container observers and never observ
     popover.appendChild(popDiagram);
     assert.equal(queued.includes(popDiagram), true);
 
-    // Active markdown post-processor ALSO queues .mermaid elements directly.
     assert.equal(postProcessors.length >= 1, true);
     const postEl = dom.doc.createElement("div");
     const postMermaid = dom.doc.createElement("div");
@@ -68,7 +63,6 @@ test("V2-ARCH-04: Obsidian 1.14 uses scoped container observers and never observ
     postProcessors[0](postEl);
     assert.equal(queued.includes(postMermaid), true);
 
-    // Cleanup disconnects all observers on unload.
     plugin.onunload();
     assert.equal(dom.activeObservers.size, 0);
   } finally {
@@ -93,11 +87,9 @@ test("V2-ARCH-04: Pele capability fence handles frozen globalThis.pele cleanly a
     app.orbitDiagnostics = { version: 1, attach() {}, push(entry) { pushed.push(entry); } };
     const plugin = new DiagramsPlugin(app, { id: "orbit-diagrams", version: "0.0.2" });
     await plugin.onload();
-    // Non-writable globalThis.pele did NOT throw; capability fence reported it safely.
     assert.equal(plugin.peleCapabilities.canWrapGlobal, false);
     assert.equal(pushed.some((e) => e.event === "diagrams.pele-capabilities"), true);
 
-    // Setting tab checks peleCapabilities.autoFit (default language is 'zh': '适应空间').
     const tab = new DiagramsSettingTab(app, plugin);
     tab.display();
     const names = [...tab.containerEl.querySelectorAll(".setting-item-name")].map((n) => n.textContent);

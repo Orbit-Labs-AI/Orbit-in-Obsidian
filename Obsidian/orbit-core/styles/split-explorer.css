@@ -1,13 +1,3 @@
-/*
- * Orbit Split View (Orbit Labs). Each pane's row of folder icons (drop targets too) and actions, the label above
- * each list in the Two lists layout, which is also a drop target (Obsidian's drag manager adds
- * is-drop-target while items hover over it), the hint the Agent section shows while it is empty, the
- * records and audit buttons, the 待审阅 list, the settings page and the history window. The
- * lists themselves are Obsidian's own file explorer and keep the theme's styles. Colours and
- * sizes come from Obsidian's variables, and Orbit's own where they are loaded, so that light
- * and dark themes both apply.
- */
-
 .split-explorer-label {
   display: flex;
   flex: 0 0 auto;
@@ -24,7 +14,6 @@
   user-select: none;
 }
 
-/* Children would otherwise fire dragleave while the pointer crosses them. */
 .split-explorer-label > * {
   pointer-events: none;
 }
@@ -59,7 +48,6 @@
   font-size: var(--font-ui-small);
 }
 
-/* Settings: the rules get the full width, one rule per line. */
 .split-explorer-rules {
   flex-direction: column;
   align-items: stretch;
@@ -82,7 +70,6 @@
   overflow-x: auto;
 }
 
-/* The status card at the top of the settings, as wide as the groups below. */
 .split-explorer-status {
   width: 100%;
   max-width: var(--setting-group-max-width);
@@ -151,8 +138,6 @@
   margin-top: var(--size-4-1);
 }
 
-/* Core features: the main switches, set apart from the advanced settings by an accent
-   border, a larger title and a plain sentence in normal text. */
 .split-explorer-core .setting-items {
   border: var(--border-width) solid color-mix(in srgb, var(--interactive-accent) 45%, var(--background-modifier-border));
   background-color: color-mix(in srgb, var(--interactive-accent) 4%, var(--setting-items-background));
@@ -169,13 +154,11 @@
   line-height: var(--line-height-normal);
 }
 
-/* Groups drawn inside a wrapper keep Obsidian's spacing between groups. */
 .split-explorer-recent > .setting-group,
 .split-explorer-recent + .setting-group {
   margin-top: var(--size-4-6);
 }
 
-/* The language, in a small row below the last group. */
 .split-explorer-footer {
   width: 100%;
   max-width: var(--setting-group-max-width);
@@ -195,7 +178,6 @@
   font-size: var(--font-ui-small);
 }
 
-/* Rows that only explain: their text takes the whole width. */
 .split-explorer-text .setting-item-info {
   width: 100%;
 }
@@ -205,7 +187,6 @@
   display: none;
 }
 
-/* The pattern examples, folded away until opened. */
 .split-explorer-help {
   margin-top: var(--size-4-2);
 }
@@ -255,7 +236,6 @@
   display: none;
 }
 
-/* History rows keep their buttons on one line. */
 .split-explorer-entry .setting-item-control {
   flex-shrink: 0;
 }
@@ -269,7 +249,6 @@
   overflow-y: auto;
 }
 
-/* The Undo button in the notice after a drop. */
 .split-explorer-notice-undo {
   margin-inline-start: var(--size-4-2);
   padding: 0 var(--size-4-2);
@@ -278,10 +257,6 @@
   font-size: var(--font-ui-small);
 }
 
-/* Panes: one row above each pane's list, its folder icons on the left (scrolling horizontally in narrow sidebars
-   without shrinking icons) and its actions on the right, in place of Obsidian's own buttons (hidden, their functions
-   are in the row and pane context menu). The middle and Agent panes' tab headers are hidden, so each pane has this one
-   row above its list. */
 .split-explorer-row {
   display: flex;
   flex: 0 0 auto;
@@ -449,24 +424,19 @@
   color: var(--text-on-accent);
 }
 
-/* The Logs and Agent docs buttons look pressed while their view is on. */
 .split-explorer-mode-button.is-active {
   background-color: var(--background-modifier-active-hover);
   color: var(--icon-color-active, var(--text-accent));
 }
 
-/* Multi-line examples, such as the switcher's, keep their lines. */
 .split-explorer-help code {
   white-space: pre-wrap;
 }
 
-/* In Panes the native header stays collapsed cleanly. */
 .split-explorer-pane > .nav-header {
   padding: 0;
 }
 
-/* Logs and agent docs listed in place are quieter than the folder's other items, with a small mark after the name; hover
-   and the open file keep Obsidian's colours. Nothing changes a row's height. */
 .split-explorer-record,
 .split-explorer-audit {
   --nav-item-color: var(--text-faint);
@@ -479,10 +449,6 @@
   color: var(--text-faint);
 }
 
-/* The Agent pane folded to its row: its tab group is exactly the row's height (measured into
-   --split-explorer-folded-height; Obsidian keeps its own height for unfolding) and its list is hidden, so the upper and
-   middle panes get the space. The fixed basis and min-height keep the flex layout and the resize handle from taking it
-   to 0. */
 .split-explorer-pane-folded {
   flex: 0 0 var(--split-explorer-folded-height, 36px) !important;
   height: var(--split-explorer-folded-height, 36px) !important;
@@ -508,10 +474,6 @@
   color: var(--icon-color-active, var(--text-accent));
 }
 
-/* The unified view (per device): the tab groups that hold only the middle or the Agent pane are hidden, so Files, which
-   lists every top-level folder, fills the sidebar's height. Nothing is resized, collapsed or closed: the stored heights
-   and the shared layout stay as they are. The dividers strictly next to the hidden split-explorer panes are hidden,
-   while resize handles belonging to other workspace tab groups remain untouched. */
 body.split-explorer-unified .mod-left-split .split-explorer-unified-hidden {
   display: none !important;
 }
@@ -522,8 +484,6 @@ body.split-explorer-unified .mod-left-split .workspace-tabs:has(+ .split-explore
   display: none;
 }
 
-/* The switch between the split and the unified view sits in the sidebar's top tab row, after Files, Search and
-   Bookmarks, and looks like their icons; while the unified view is on, its icon has the accent colour. */
 .split-explorer-view-switch {
   flex: 0 0 auto;
 }
@@ -532,8 +492,6 @@ body.split-explorer-unified .mod-left-split .workspace-tabs:has(+ .split-explore
   color: var(--icon-color-active, var(--text-accent));
 }
 
-/* The 待审阅 switch: a small count while pages wait for review, dimmed while none does, hidden where the switch does not
-   apply. While its list shows, the Logs and Agent docs switches do not apply and look disabled. */
 .split-explorer-review-button {
   position: relative;
 }
@@ -569,9 +527,6 @@ body.split-explorer-unified .mod-left-split .workspace-tabs:has(+ .split-explore
   pointer-events: none;
 }
 
-/* The 待审阅 list stands in for the pane's tree, which stays as it is underneath (hidden), and
-   scrolls on its own like the tree. Its rows are Files' own rows (tree-item-self): the page's name, then its folder in a
-   muted second line, an optional status chip, and optional review step buttons. */
 .split-explorer-reviewing > .nav-files-container,
 .split-explorer-reviewing > .nav-header {
   display: none;

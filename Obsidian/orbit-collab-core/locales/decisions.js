@@ -1,7 +1,5 @@
 "use strict";
 
-// English source templates are stable keys; user-authored Markdown is not translated.
-// Decision statuses read 草稿 / 投票中 / 已结束 (ui-dialogs.js keeps "Voting" and "Closed" ahead of older catalogs).
 module.exports = {
   "Orbit Decisions: {message}": "Orbit Decisions：{message}",
   "Unknown error": "未知错误",
@@ -23,7 +21,6 @@ module.exports = {
   "Participants and editors": "参与者与指定编辑者",
   "Proposed by {name}": "{name} 发起",
 
-  // Decision dialog
   "Options": "选项",
   "Outcome": "结果",
   "Unavailable outcome": "未知选项",
@@ -81,7 +78,6 @@ module.exports = {
   "Withdrawn": "已撤回",
   "Reference differs; review the original record.": "引用不一致，请查看原始记录。",
 
-  // Owner actions
   "Start voting": "开始投票",
   "No recorded outcome": "未记录结果",
   "End voting": "结束投票",
@@ -91,13 +87,11 @@ module.exports = {
   "Voting started.": "投票已开始。",
   "Voting reopened. The original deadline still applies.": "投票已重新开始，原截止时间仍然有效。",
   "Saved.": "已保存。",
-  // Deleting hides the decision, its ballots and discussion from every view; the deletion can be undone.
   "Click again to remove this decision with its {items} from every view. You can restore it.": "再次点击确认删除：决策连同 {items}将从所有视图中移除，之后可以恢复。",
   "Click again to remove this decision from every view. You can restore it.": "再次点击确认删除：决策将从所有视图中移除，之后可以恢复。",
   "Decision deleted.": "决策已删除。",
   "Undo": "撤销",
   "Decision restored.": "决策已恢复。",
-  // Archive: read-only, listed apart; only the owner archives or unarchives.
   "Archived · {name} {time}": "已归档 · {name} {time}",
   "This decision is archived. Unarchive it to vote again.": "该决策已归档。取消归档后才能投票。",
   "Archived. Votes, results and the discussion stay readable.": "已归档。投票、结果和讨论仍可查看。",
@@ -114,12 +108,10 @@ module.exports = {
   "The decision view closed before deleting. Nothing was deleted.": "删除前决策窗口已关闭，没有删除任何内容。",
   "Only the owner can delete this decision.": "只有所有者可以删除这项决策。",
 
-  // Decision card in notes
   "Vote": "投票",
   "Change vote": "修改投票",
   "Enable Orbit Identity to show this decision.": "启用 Orbit Identity 后才能显示这项决策。",
 
-  // Browse, create and apply dialogs
   "{count} decisions": "共 {count} 项决策",
   "No decisions yet. Type /decision in a note to start one.": "还没有决策。在笔记中输入 /决策 即可发起。",
   "No active decisions.": "没有未结束的决策。",
@@ -163,7 +155,6 @@ module.exports = {
   "Update the task": "修改任务",
   "Linked task unavailable; refresh before applying anything.": "关联任务不可用，请刷新后再应用。",
 
-  // Ending a vote: the result follows from the votes (single choice: the top option; multiple choice: the counts).
   "No votes yet": "还没有人投票",
   "Quorum not reached": "未达到最少投票人数",
   "Tied: {name} decides": "平票，由 {name} 拍板",
@@ -188,17 +179,13 @@ module.exports = {
   "Choose one of the tied options: {options}.": "请从平票的选项中选一个：{options}。",
   "The vote cannot end now.": "现在不能结束投票。",
   "The votes changed while you chose. Review them and end the vote again.": "你选择时票数有了变化。请查看后重新结束投票。",
-  // The owner's device ends its votes at the deadline; a failure shows on the vote, never as a popup.
-  // Context (the background voters read), edited in place by the owner.
   "Edit context": "编辑背景",
   "Add context": "添加背景",
   "Context saved.": "背景已保存。",
   "Context removed.": "背景已清空。",
-  // Older (packed) decisions load on request.
   "Loading this decision from older history…": "正在从较早的记录中加载这项决策…",
   "This decision's older history could not be loaded: {message}": "无法从较早的记录中加载这项决策：{message}",
   "Update Orbit Identity to load older decisions.": "请更新 Orbit Identity 后再加载较早的决策。",
-  // Quick creation: /投票 in place, a selected list as a vote, and the one-page dialog.
   "Start a vote": "发起投票",
   "Question and options, right here": "就地填写问题和选项",
   "New decision…": "新建决策…",
@@ -226,7 +213,6 @@ module.exports = {
   "Minimum counted voters before the vote can end. Zero means no minimum.": "结束投票前至少需要多少人投票。0 表示不限。",
   "{count} can vote": "{count} 人可投票",
   "No Other": "不可填写“其他”",
-  // Change history (the Git-style graph shared with reviews).
   "Change history": "变更历史",
   "Loading history…": "正在读取记录…",
   "No history yet. Votes, comments and changes to this decision appear here.": "还没有记录。这项决策的投票、评论和修改会显示在这里。",
@@ -241,9 +227,6 @@ module.exports = {
   "Cleared": "已清空",
   "{field}: {from} → {to}": "{field}：{from} → {to}",
   "{field}: {changes}": "{field}：{changes}",
-  // The history's tie-breaker record and its computed steps (written by nobody): a deadline step nobody or too few had
-  // answered by (decision format 2; consecutive steps fold into one row), the end at the effective deadline, and their
-  // legend item.
   "Broke the tie: {option}": "拍板：{option}",
   "No votes by the deadline: extended to {date}": "截止时无人投票，延长到 {date}",
   "Too few voters by the deadline: extended to {date}": "截止时投票人数未达到最少人数，延长到 {date}",
@@ -252,13 +235,11 @@ module.exports = {
   "Voting ended at the deadline": "投票已截止",
   "Computed": "按规则计算",
 
-  // Commands and slash suggestion
   "Insert a new decision": "插入新决策",
   "Browse decisions or open the selected reference": "浏览决策或打开选中的引用",
   "Invalid orbit-decision block: {message}": "无效的 orbit-decision 代码块：{message}",
   "This note is archived. Its decision block is read-only here: no voting, owner actions or comments.": "这篇笔记已归档，其中的决策在此只读：不能投票、管理或评论。",
 
-  // Status lines and errors
   "Read-only: {message} Use More > Refresh after repairing the journal.": "只读：{message} 修复协作日志后，请在“更多”中点击“刷新”。",
   "Read-only: enable Orbit Identity with API v1 and refresh its Git identity, then use Refresh here. Any displayed results are a previous snapshot.": "只读：请启用 Orbit Identity（API v1）并刷新 Git 身份，然后点击刷新。当前显示的是之前的快照。",
   "Decision not found. Sync the shared {path} files with your usual Git workflow, then use Refresh. No replacement is created automatically.": "未找到这项决策。请用平时的 Git 流程同步共享的 {path} 文件，然后刷新。不会自动创建替代记录。",
@@ -304,11 +285,8 @@ module.exports = {
   "Unknown Decisions request operation.": "未知的 Decisions 请求操作。",
   "Orbit Decisions is disabled. Enable it and try again.": "Orbit Decisions 已停用，请启用后重试。",
   "Clipboard access is unavailable. Select and copy the reference manually.": "无法访问剪贴板，请手动选中并复制引用。",
-  // The linked task uses the shared task picker (2026-10-22).
   "Link task": "关联任务",
 
-  // Decision format 2 (2026-10-22): editing a vote in place, ballots after an edit, links, the tie-breaker and the
-  // automatic extension. 拍板 is the tie-breaker's word (团队决策 settings in Orbit Identity).
   "Save changes": "保存修改",
   "Drag to reorder": "拖动调整顺序",
   "Drag to reorder, or press Alt+↑/↓": "拖动或按 Alt+↑/↓ 调整顺序",
@@ -329,7 +307,6 @@ module.exports = {
   "Saved. Everyone who voted is asked to check their vote again.": "已保存。已投票的成员会被提醒重新查看并投票。",
   "Editing the question, options and voting rules turns on with decision format 2 (Orbit Identity settings → Team decisions).": "开启决策格式 2 后，才能修改问题、选项和投票规则（Orbit Identity 设置 → 团队决策）。",
   "You can change the question, options and voting rules later; voters are then asked to check their vote.": "之后仍可修改问题、选项和投票规则；修改后会提醒已投票的成员重新查看。",
-  // Ballots after an edit
   "Votes to check": "待确认的选票",
   "The vote changed after these were cast.": "这些票投出后，投票内容有修改。",
   "Cast before the edit": "修改前投出",
@@ -346,7 +323,6 @@ module.exports = {
   "You voted before the edit: {choices}": "你在修改前投了：{choices}",
   "Keep my choice": "确认原选择",
   "Check your vote": "重新确认投票",
-  // Links
   "Add link": "添加关联",
   "No links yet. Link the tasks, pages and decisions this vote belongs with.": "还没有关联。可关联与这项投票相关的任务、页面和决策。",
   "Page": "页面",
@@ -370,15 +346,12 @@ module.exports = {
   "A decision links at most 50 tasks, pages and decisions.": "一项决策最多关联 50 个任务、页面和决策。",
   "Superseded by {title}": "已被 {title} 取代",
   "Superseded by {title} and {count} more": "已被 {title} 及另外 {count} 项决策取代",
-  // The tie-breaker and stopping a tie
   "Tied: break the tie": "平票：请拍板",
   "{name} broke the tie": "已由 {name} 拍板",
   "Voting stopped. {name} breaks the tie, and the vote ends with that choice.": "投票已停止。由 {name} 拍板，投票随后以其选择结束。",
   "Update Orbit Identity to break ties.": "请更新 Orbit Identity 后再拍板。",
   "The decision view closed before saving. Nothing was recorded.": "保存前决策窗口已关闭，没有记录任何内容。",
-  // The tie-breaker's wait after voting stopped
   "Voting just stopped, and a vote cast on another device may still arrive. You can break the tie from {time}.": "投票刚刚停止，其他设备上投出的票可能还在同步。你可以从 {time} 起拍板。",
-  // Resolve conflicts: two of the owner's devices changed a vote's status, result or deadline at once
   "Two of your devices changed this vote at the same time. Choose what stays below; until then nobody can vote on it or change it.": "你的两台设备同时修改了这项投票。请在下方选择要保留的版本；在此之前，任何人都不能投票或修改它。",
   "Two of {name}'s devices changed this vote at the same time. {name} resolves it; until then nobody can vote on it or change it.": "{name} 的两台设备同时修改了这项投票。将由 {name} 解决；在此之前，任何人都不能投票或修改它。",
   "Your devices saved different versions of: {fields}. Choose what stays, or recompute it from the votes.": "你的设备保存了不同版本的：{fields}。请选择要保留的版本，或根据投票重新计算。",
@@ -391,7 +364,6 @@ module.exports = {
   "Only the decision owner can resolve its conflict.": "只有决策所有者可以解决它的冲突。",
   "Only a conflict in the status, result or deadline can be resolved here.": "这里只能解决状态、结果或截止时间的冲突。",
   "Choose a value for every conflicting field: {fields}.": "请为每个冲突字段选择一个值：{fields}。",
-  // Undo after a quick vote or a list turned into a vote; where the commands put a vote; the quorum's limit
   "Vote started": "已开始投票",
   "Undo: delete this vote and take it out of the note": "撤销：删除这项投票，并把它从笔记中移除",
   "Vote removed.": "投票已移除。",
@@ -401,7 +373,6 @@ module.exports = {
   "The note is no longer there.": "笔记已不存在。",
   "A vote cannot go into front matter, a code block or a comment. Move the cursor and try again.": "投票不能放在属性区、代码块或注释中。请移动光标后再试。",
   "The quorum ({quorum}) is more than the {count} people who can vote.": "最低投票人数（{quorum}）多于可投票的 {count} 人。",
-  // The vote as every device computes it (nothing is written at a deadline): what an ended or extended vote waits for
   "Tied, waiting for {name}": "平票，等待 {name} 拍板",
   "No votes by the deadline": "截止时无人投票",
   "Too few voters by the deadline": "截止时投票人数不足",
@@ -415,19 +386,15 @@ module.exports = {
   "You break this tie once the team uses decision format 2 (Orbit Identity settings → Team decisions).": "团队开启决策格式 2 后，你才能为这次平票拍板（Orbit Identity 设置 → 团队决策）。",
   "These options have the most votes. As the team's tie-breaker you choose the result.": "这些选项票数最多且相同。你是团队的拍板成员，由你选择结果。",
   "Recorded: {label}. It is the vote's result.": "已记录：{label}。这就是投票的结果。",
-  // Reopening after the deadline: a new deadline (decision format 2), or ballots that stay closed (format 1)
   "Voting reopened, but its deadline has passed: no new ballots can be cast, and the votes decide the result.": "投票已重新开始，但截止时间已过：不能再投新票，结果由已投的票决定。",
   "The deadline has passed. Choose a new one: ballots count until then, and the votes decide the result again.": "截止时间已过。请选择新的截止时间：在此之前投的票都会计入，结果再次由投票决定。",
   "Voting reopened until {date}.": "投票已重新开始，截止到 {date}。",
   "An open vote has no result: choose Closed, or no result.": "进行中的投票没有结果：请选择“已结束”，或不选结果。",
   "Explicit confirmation, a result of an ended vote and a linked task are required.": "需要明确确认、已结束投票的结果以及关联任务。",
-  // An admin on another member's decision.
   "As an admin, you can change {name}'s decision.": "你是管理员，可以修改 {name} 的决策。",
   "You are changing {name}'s decision as an admin.": "你正在以管理员身份修改 {name} 的决策。",
-  // Deleted pages (0.1.0): archived because its page was deleted.
   "Document deleted · {name} {time}": "文档已删除 · {name} {time}",
   "Document deleted · {time}": "文档已删除 · {time}",
-  // Decision format 2 (0.1.0-dev.5): the grace period after a deadline, at most three extensions, and "Other" in the lead.
   "Counting": "计票中",
   "Counting votes": "正在计票",
   "Result at {time}": "{time} 出结果",

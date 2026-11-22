@@ -5,7 +5,6 @@ import { loadPlugin } from "./load-plugin.mjs";
 const { postIdOf, matchLinkLine, safeUrl, syndicationToken, parseLinkLine, splitWidth, escapeLabel, resizeLink, switchLink, shortText } = loadPlugin([
   "postIdOf", "matchLinkLine", "safeUrl", "syndicationToken", "parseLinkLine", "splitWidth", "escapeLabel", "resizeLink", "switchLink", "shortText",
 ]);
-// A line with an edit ({ from, to, insert }) applied.
 const apply = (text, change) => (change ? text.slice(0, change.from) + change.insert + text.slice(change.to) : null);
 
 test("post links on X, Twitter and the embed mirrors yield the post ID", () => {

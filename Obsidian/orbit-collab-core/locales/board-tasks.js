@@ -1,6 +1,5 @@
 "use strict";
 
-// Board task lists, cards and task dialogs. English templates are stable keys; user-authored Markdown is not translated.
 module.exports = {
   "Open in document": "在文档中打开",
   "Add subtask": "添加子任务",
@@ -18,17 +17,14 @@ module.exports = {
   "Folder/Note.md": "文件夹/笔记.md",
   "Saved in {path}": "保存在 {path}",
   "Saved to {path} under “{status}”.": "将保存到 {path} 的“{status}”标题下。",
-  // Due date in the editor and details.
   "Set due date": "设置截止日期",
   "Due in one week by default; change it if needed.": "默认一周后截止，可修改",
-  // Converting a mention or request ("转为任务").
   "Convert to task": "转为任务",
   "Source:": "来源：",
   "Source text": "原文",
   "Created task “{title}”": "已创建任务「{title}」",
   "The source was not pinned ({reason}). If its text changes, the task may lose its link to it.": "原文未能固定（{reason}）。之后若修改这段文字，任务与原文的关联可能会断开。",
   "Unsupported conversion field.": "转为任务时包含不支持的字段。",
-  // Linked documents in task details and on cards.
   "Linked documents": "关联文档",
   "Link document": "关联文档",
   "No linked documents yet.": "还没有关联文档。",
@@ -38,7 +34,6 @@ module.exports = {
   "Note search is unavailable in this Obsidian version.": "当前 Obsidian 版本无法搜索笔记。",
   "Link up to 20 distinct Markdown notes outside private and archive folders.": "最多关联 20 个不重复的 Markdown 笔记，且不能位于私有或归档文件夹中。",
   "Invalid personal task links.": "个人任务的关联文档无效。",
-  // Lanes, list groups, card actions and drag and drop.
   "No tasks match these filters. Clear the search or choose All.": "没有匹配的任务。可清空搜索或选择“全部”。",
   "Drop here": "拖到这里",
   "No tasks: {groups}": "没有任务：{groups}",
@@ -49,7 +44,6 @@ module.exports = {
   "Unarchive": "取消归档",
   "Switched to Manual order. Press again to move.": "已切换为手动排序，再按一次即可移动。",
   "Switched to Manual order so cards can be dragged into place.": "已切换为手动排序，可拖动卡片调整顺序。",
-  // Task editor and details: each field is its own control (2026-10-22)
   "Related documents": "关联文档",
   "No related documents yet.": "还没有关联文档。",
   "This task links one document; tasks in member task notes link several.": "这项任务只能关联一篇文档；成员任务笔记中的任务可以关联多篇。",
@@ -68,14 +62,12 @@ module.exports = {
   "Change prerequisites": "更改前置任务",
   "Change permissions": "更改编辑权限",
   "Source note “{from}” moved to “{to}”": "来源文档「{from}」已移动到「{to}」",
-  // Deleted pages (0.1.0): related documents and source notes that were deleted.
   "Source deleted": "来源已删除",
   "{path} was deleted": "{path} 已删除",
   "Source note “{from}” was deleted": "来源文档「{from}」已删除",
   "Source note “{from}” was restored": "来源文档「{from}」已恢复",
   "Related document “{from}” was deleted": "关联文档「{from}」已删除",
   "Related document “{from}” was restored": "关联文档「{from}」已恢复",
-  // Relations and the whiteboard (0.1.0-dev.5).
   "Relations": "关系",
   "Related tasks": "关联任务",
   "New subtask title": "新子任务标题",

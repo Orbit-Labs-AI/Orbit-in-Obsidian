@@ -31,8 +31,6 @@ function clearTimerId(timer) {
   cancel(timer);
 }
 
-// Pure review predicate: prefers `row.waiting` when Identity already evaluated it,
-// otherwise falls back to `orbit-core/collab/review-state`'s `waitsFor`.
 function waitingFor(row, login) {
   if (!row || !login) return false;
   if (typeof row.waiting === 'boolean') return row.waiting;
@@ -43,7 +41,6 @@ function waitingFor(row, login) {
   }, login);
 }
 
-// What Identity's review row of a path says for `login`: { state, round } while waiting, else null.
 function reviewWait(reviews, path, login) {
   let row;
   try {
@@ -55,7 +52,6 @@ function reviewWait(reviews, path, login) {
   return { state: row.state, round: Number.isSafeInteger(row.round) && row.round > 1 ? row.round : 1 };
 }
 
-// Whether a note can be under review: only front matter with `orbit_reviewers`.
 function namesReviewers(frontmatter) {
   return Boolean(frontmatter) && typeof frontmatter === 'object' && Object.hasOwn(frontmatter, 'orbit_reviewers');
 }
@@ -135,7 +131,6 @@ class ReviewController {
     this.reviewLogin = login;
     this.reviewSource = reviews;
     for (const file of this.reviewNotes.keys()) this.reviewDirty.add(file);
-    // Show or hide the switch with Identity even when no individual page changed.
     this.flushReviews({ always: true });
   }
 

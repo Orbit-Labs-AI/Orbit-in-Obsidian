@@ -1,5 +1,4 @@
 "use strict";
-// JSON request dispatcher backing `api.request()`, enforcing access.json & document rules on all write operations.
 
 const { TFile, parseYaml } = require("obsidian");
 const { splitFrontmatter } = require("../../orbit-collab-core/markdown");
@@ -37,7 +36,6 @@ async function assertTaskWriteAccess(plugin, id) {
   return task;
 }
 
-/** Route an agent or bridge request to the owning Identity service with access enforcement. */
 async function dispatchRequest(plugin, request, { commentsProvider, liveComments, topicSpec }) {
   plugin.assertActive();
   if (!request || typeof request !== "object") throw new Error(t("Provide a JSON request object."));
@@ -69,7 +67,7 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
       await plugin.access?.ready?.();
       return plugin.reviewService.request(args.path);
     case "journal.receipts":
-      try { await plugin.thaw({ hidden: true }); } catch { /* Restoring reports the unreadable pack. */ }
+      try { await plugin.thaw({ hidden: true }); } catch {}
       return plugin.journal.receiptList();
     case "journal.restore": return plugin.restore(args.receipt);
     case "journal.capacity": return plugin.journal.capacity();

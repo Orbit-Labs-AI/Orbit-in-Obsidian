@@ -1,4 +1,3 @@
-/* Cards: the unit of content. A card has a header (title + meta), a body (content) and quiet actions. */
 .orbit-ui-card {
   position: relative; min-width: 0; padding: calc(var(--orbit-ui-inset) - 1px);
   border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-m);

@@ -8,8 +8,6 @@ const vm = require("node:vm");
 const { test } = require("node:test");
 const { loadLocal } = require("../../orbit-collab-core/test/load.cjs");
 
-// Host and protocol stubs exercise the adapter only. They do not replace shared
-// core tests, Git fixtures, a real build, or desktop Obsidian acceptance checks.
 const source = fs.readFileSync(path.join(__dirname, "../src/plugin.js"), "utf8");
 
 class Element {
@@ -142,8 +140,6 @@ function fixture(options = {}) {
   const module = { exports: {} };
   const sandbox = vm.createContext({ window, console, setTimeout, clearTimeout });
   const factory = new vm.Script(`(function(require, module, exports) { ${source}\n})`, { filename: "plugin.js" }).runInContext(sandbox);
-  // One translation catalog for the plugin and the modules it loads, as in the bundle (the dialogs moved into their own
-  // modules in 0.1.0-dev.5 and translate with the plugin's language).
   const i18n = loadLocal(path.resolve(__dirname, "../../orbit-core/runtime/i18n.js"), obsidian);
   const realVaultPaths = loadLocal(path.resolve(__dirname, "../../orbit-core/storage/vault-paths.js"), obsidian, { core });
   const vaultPathsOverride = { ...realVaultPaths, safeNotePath: core.safeNotePath };
@@ -161,7 +157,6 @@ function fixture(options = {}) {
     if (name === "./core" || name === "../../orbit-core/collab/journal") return core;
     if (overrides[name]) return overrides[name];
     if (name.startsWith("node:")) return require(name);
-    // Identity's own modules (src/*.js, 0.1.0-dev.5) and orbit-core helpers load like the shared core's.
     if (name.startsWith("../../orbit-collab-core/") || name.startsWith("../../orbit-core/") || /^\.\/[a-z-]+$/.test(name)) {
       return loadLocal(path.resolve(__dirname, "../src", `${name}.js`), obsidian, { core, overrides });
     }
@@ -216,7 +211,6 @@ test("publishes contract v1 API without writes before layout-ready, and polls ev
   assert.equal(state.writes.length, 0);
   assert.equal(state.created.length, 0);
   assert.equal(state.reads, 0);
-  // 0.1.0: store changes refresh through vault events; the poll is a 60 s fallback.
   assert.equal(state.intervals.values().next().value.delay, 60000);
   assert.deepEqual([...state.subscriptions.keys()].map(ref => ref.name).sort(), ["file-menu"]);
   state.intervals.values().next().value.callback();
@@ -247,7 +241,6 @@ test("refresh coalesces API/poll callers and focus queues at most one Git follow
   gate.resolve();
   await first;
   assert.equal(state.maxRefreshes, 1);
-  // 0.1.0-dev.5: a window focus re-reads the Git identity only; store changes refresh the journal through events.
   assert.equal(state.refreshes, before + 1);
   assert.equal(state.identityReads, 2);
 });
@@ -354,7 +347,6 @@ test("safe attributed creation is one create with no note reads, rewrites or jou
   assert.equal(file.path, "Notes/New note.md");
   const now = new Date();
   const added = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  // 0.1.0-dev.5: the canonical writer's form (properties.serialize), the one Obsidian's own writer emits.
   assert.equal(state.created[0].contents, `---\nadded: ${added}\nupdated: ${added}\nAuthor:\n  - octocat\norbit_owner: octocat\n---\n\n`);
   assert.equal(state.reads, 0);
   assert.equal(state.writes.length, 0);
@@ -605,7 +597,6 @@ test("V2-ARCH-08 (#92.2): writePerf writes perf locally to .git/orbit-sync/diagn
   assert.ok(localLines.some(entry => entry.level === "perf" && entry.event === "perf.summary" && entry.data?.["startup.phase"]?.n === 1));
   assert.equal(localLines.some(entry => entry.level === "warn" || entry.level === "error"), false);
 
-  // Symlink guard: refuse symlinked local log files safely.
   const escapeTarget = path.join(tmpVault, "escape.jsonl");
   fs.writeFileSync(escapeTarget, "sentinel\n", "utf8");
   fs.unlinkSync(todayFile);

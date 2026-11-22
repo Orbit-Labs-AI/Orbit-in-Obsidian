@@ -4,7 +4,6 @@ const { TFile, TFolder } = require('obsidian');
 const { AGENT, HUMAN, SECTIONS, BIT, KINDS, TAG_KINDS } = require('./constants');
 const { parseRules, parseKindRules, ruleMatch, ruleSection, ruleKind, dateKey } = require('./rules');
 
-// Core (Personal-safe) property placement order used only when a suite canonical order array is not supplied.
 const CORE_PROPERTY_ORDER = Object.freeze([
   'added',
   'updated',
@@ -98,8 +97,6 @@ function propertyEntry(frontmatter, key) {
   return actual === undefined ? null : { key: actual, value: frontmatter[actual] };
 }
 
-// Sets a property in front matter: in place when the key is there, else right after the last key that comes before it
-// in `order` (first when there is none). `order` should be supplied from the host's canonical `ORDER` array.
 function placeProperty(frontmatter, key, value, order = null) {
   if (Object.hasOwn(frontmatter, key)) { frontmatter[key] = value; return; }
   const entries = Object.entries(frontmatter);
@@ -184,8 +181,6 @@ function toSection(value) {
   return SECTIONS.includes(section) ? section : null;
 }
 
-// Decides which section every file and folder belongs to, and which folders each section
-// shows. Results are cached until the vault, the rules or a section property changes.
 class Classifier {
   constructor({ readProperty, isDisplayable, hiddenDefault = () => null, readTagKind = () => null, isStoreRoot = () => false }) {
     this._id = ++NEXT_CLASSIFIER_ID;
@@ -254,7 +249,6 @@ class Classifier {
     this.generation += 1;
   }
 
-  // Incrementally invalidates one item (and descendants if a folder) plus ancestor folder masks (`PERF-09`).
   forget(item, folders = []) {
     const drop = (each) => {
       this._dropSlot(each);
@@ -266,7 +260,6 @@ class Classifier {
     this.generation += 1;
   }
 
-  // Incrementally invalidates a batch of changed items with one generation bump (`PERF-09`).
   forgetMany(items) {
     if (!items || !items.length) return;
     const dropped = new Set();

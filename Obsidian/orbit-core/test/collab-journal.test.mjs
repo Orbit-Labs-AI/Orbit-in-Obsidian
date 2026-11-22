@@ -103,11 +103,9 @@ describe("collab journal, store-layout, and vault-paths (V2-ARCH-02, V3-32, V3-3
     assert.ok(journal.notes.length >= 2);
     assert.equal(warnings.filter(w => w.event === "journal.receipt-skipped").length, 2);
 
-    // Second load should not spam duplicate warnings for the same skipped receipt paths.
     await journal.load();
     assert.equal(warnings.filter(w => w.event === "journal.receipt-skipped").length, 2);
 
-    // Sync conflict markers still surface as blocking diagnostics.
     const conflictPath = "Collaboration/log/events/2026-11/task_2026-11-10T00-00-00Z_abc_alice.json";
     await adapter.mkdir("Collaboration/log/events");
     await adapter.mkdir("Collaboration/log/events/2026-11");
@@ -162,7 +160,6 @@ describe("collab journal, store-layout, and vault-paths (V2-ARCH-02, V3-32, V3-3
       }
       await j1.dispose();
 
-      // Second Journal loads cached entries as unverified and stat-skips unchanged files on verify()
       reads.length = 0;
       const j2 = new core.Journal({ adapter, actor: () => "alice", externalTask: () => true, checkIgnore: async () => false });
       await j2.load();
@@ -170,10 +167,8 @@ describe("collab journal, store-layout, and vault-paths (V2-ARCH-02, V3-32, V3-3
       assert.equal(j2.looseFiles.size, 20);
       const differing = await j2.verify();
       assert.equal(differing, 0);
-      // With 20 cached files matching stat, verify() samples Math.floor(20 / 8) = 2 files rather than reading all 20
       assert.equal(reads.length, 2);
 
-      // Modify one event file's content & stat; verify() catches it when flagged unverified
       const eventPath = [...j2.looseFiles.keys()][0];
       const orig = JSON.parse(fs.readFileSync(toFs(eventPath), "utf8"));
       orig.patch.text = "Tampered!";

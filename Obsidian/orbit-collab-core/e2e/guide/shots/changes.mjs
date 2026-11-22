@@ -1,8 +1,5 @@
-// The changes of a note: the margin's button, and the changes tab with its history drawn as a Git graph and the diff.
 import { openNote, waitFor, layout, click } from '../ui.mjs';
 
-// Selectors of these shots (orbit-comments/src/margin.js; orbit-collab-core/changes.js: the tab's rail of
-// .orbit-changes-nodes, the diff's folded runs and changed blocks, the toolbar's data-action buttons).
 const VIEW = '.workspace-leaf-content[data-type="orbit-changes"]';
 const S = {
   bubble: '.workspace-leaf.mod-active .orbit-comments-margin-chip',
@@ -21,7 +18,6 @@ export default [
       { target: S.tool, text: '正文右侧的这个按钮是“查看其他成员的修改”；有圆点时说明别人改过这一页，点它看改动。' },
       { target: S.bubble, text: '旁边的数字是这一页的讨论数，点它展开页边的讨论。' },
     ],
-    // The note's title and its first property with the margin's buttons beside them (the second property is left out).
     clip: { target: $ => $.rect($.q('.workspace-leaf.mod-active .inline-title'), $.q('.workspace-leaf.mod-active .orbit-comments-margin-chip'), $.q('.workspace-leaf.mod-active .orbit-comments-margin-changes')), extend: { top: 16, left: 16, right: 16, bottom: 72 } },
   },
   {
@@ -37,8 +33,6 @@ export default [
       { target: S.diff, text: '右边是改动：新增的标绿，删掉的标红，改动的词单独标出；没改的段落折叠起来，点一下展开。' },
       { target: S.highlight, text: '点“在笔记中高亮”，回到笔记里看改了哪几段。' },
     ],
-    // The tab from its title down to a little below the diff (the empty rest of the tab and the status bar left out); no
-    // padding, so no strip of the tab bar above the view.
     clip: { target: $ => { const view = $.viewEl('orbit-changes'), r = view.getBoundingClientRect();
       const bottom = Math.max(...$.all('.orbit-changes-nodes, .orbit-changes-block', view).map(el => el.getBoundingClientRect().bottom));
       return { x: r.x, y: r.y, width: r.width, height: Math.min(r.height, bottom - r.y + 24) }; } },

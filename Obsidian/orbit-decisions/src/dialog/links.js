@@ -1,7 +1,5 @@
 "use strict";
 
-// The decision dialog's links (decision format 2): tasks, pages and decisions, the decisions that link here, and the
-// banner of a superseded decision. Methods of DecisionRenderChild (shell.js).
 const { TFile, Menu, setIcon } = require("obsidian");
 const { t, language } = require("../../../orbit-core/runtime/i18n");
 const { manages } = require("../admin");
@@ -15,7 +13,6 @@ const { decisionChip } = require("../card");
 const kit = require("../../../orbit-core/collab/ui-kit");
 
 class DecisionLinks {
-  // A decision that newer ones supersede says so first, with a link to the newer one.
   renderSuperseded(incoming) {
     const by = incoming.filter(entry => entry.relation === "supersedes"), first = by[0]?.record || null;
     this.supersededEl.hidden = !first;
@@ -26,7 +23,6 @@ class DecisionLinks {
     if (!first) return;
     if (typeof setIcon === "function") setIcon(element(this.supersededEl, "span", undefined, "orbit-decisions-glyph"), "replace");
     const text = element(this.supersededEl, "div", undefined, "orbit-decisions-superseded-text");
-    // The newer decision's title is the kit's link inside a sentence (kit.inlineLink), which wraps with the sentence.
     const link = kit.inlineLink(text, { label: plainLabel(first.values?.title || t("Untitled decision"), 80), onClick: () => this.plugin.guard(() => this.openOtherDecision(first.id), this.ownerStatus) });
     link.classList.add("orbit-decisions-inline-link");
     sentence(text, by.length > 1 ? "Superseded by {title} and {count} more" : "Superseded by {title}", "title", link, { count: by.length - 1 });
@@ -37,7 +33,6 @@ class DecisionLinks {
     return this.plugin.openDecision(id);
   }
 
-  // One link as the dialog lists it: its kind or relation, the target's title and state, and how to open it.
   linkRow(link, api, incoming = false, record = null) {
     const app = this.plugin.app, row = { kind: link.kind, target: link.target, relation: link.relation, incoming };
     if (link.kind === "task") {
@@ -45,7 +40,6 @@ class DecisionLinks {
       Object.assign(row, { label: "Task", tone: LINK_TONES.task, title: task ? taskItem(task).title : t("Unavailable task"), missing: !task, status: task ? statusChip(task) : null });
       if (task && canOpenTask(app, api, link.target)) row.open = () => openLinkedTask(app, api, link.target);
     } else if (link.kind === "page") {
-      // A page that moved since it was linked shows and opens where it lives now; its row removes that link.
       const target = row.target = followPage(api, link.target), file = app.vault?.getAbstractFileByPath?.(target), slash = target.lastIndexOf("/");
       Object.assign(row, { label: "Page", tone: LINK_TONES.page, title: target.slice(slash + 1).replace(/\.md$/i, ""), meta: slash > 0 ? target.slice(0, slash) : "",
         missing: !(file instanceof TFile) });
@@ -59,9 +53,6 @@ class DecisionLinks {
     return row;
   }
 
-  // Links: the tasks (taskId first), pages and decisions this decision links, then the decisions that link to it
-  // (superseded by, follow-ups, related). Its owner adds links through the shared pickers and removes them with ×; the
-  // other side's links are changed there.
   renderLinks(values, decision, api, incoming, writable) {
     const editable = writable && Boolean(this.format2) && Boolean(this.manages) && !this.archived && !this.review && !this.busy;
     const rows = [...outgoingLinks(values).map(link => this.linkRow(link, api)),
@@ -87,14 +78,12 @@ class DecisionLinks {
       const line = element(list, "div", undefined, "orbit-decisions-link-row");
       line.dataset.kind = row.kind;
       chip(line, t(row.label), row.tone, "orbit-decisions-link-kind");
-      // The title takes the row's free width; a target that can be opened is a kit link inside it.
       const title = element(line, "span", row.open ? undefined : row.title, `orbit-decisions-link-title${row.missing ? " is-missing" : ""}`);
       if (row.open) setLabel(kitButton(title, "", () => this.plugin.guard(row.open, this.linksStatus), { mods: ["link"] }), row.title);
       if (row.meta) element(line, "span", row.meta, "orbit-decisions-link-meta");
       if (row.status) chip(line, row.status.text, row.status.tone, "orbit-decisions-link-status");
       if (editable && !row.incoming) iconButton(line, "x", t("Remove {name}", { name: row.title }),
         () => this.plugin.guard(() => this.changeLinks({ remove: [{ kind: row.kind, target: row.target }] }), this.linksStatus), "orbit-decisions-link-remove");
-      // The other side's links keep the column of the remove buttons, so every state chip lines up.
       else if (editable) element(line, "span", undefined, "orbit-decisions-link-spacer");
     }
   }
@@ -114,7 +103,6 @@ class DecisionLinks {
     else if (box) menu.showAtPosition({ x: box.left, y: box.bottom + 4 }, anchor.ownerDocument);
   }
 
-  // The shared pickers; a refused write shows in the picker, which stays open.
   pickLinkedTasks() {
     const api = provider(this.plugin.app), linked = outgoingLinks(this.lastDecision?.values).filter(link => link.kind === "task").map(link => link.target);
     pickTasks(this.plugin.app, { tasks: safeList(api, "task").filter(task => !hasConflicts(task)), exclude: linked, multiple: true, title: t("Link tasks"), applyLabel: t("Link"),
@@ -127,12 +115,10 @@ class DecisionLinks {
   }
   pickLinkedDecision(relation) {
     const api = provider(this.plugin.app), same = new Set(outgoingLinks(this.lastDecision?.values).filter(link => link.kind === "decision" && link.relation === relation).map(link => link.target));
-    // A decision linked with another relation takes this one.
     pickDecision(this.plugin.app, { title: t(PICK_TITLES[relation]), decisions: safeList(api, "decision").filter(record => record.id !== this.id && !same.has(record.id)),
       onApply: id => this.changeLinks({ add: [{ kind: "decision", target: id, relation }] }) });
   }
 
-  // Adds or removes links against the displayed revision (owner, decision format 2); taskId stays the first linked task.
   async changeLinks(change) {
     if (!this.canManage || this.busy) throw new Error("Only the owner can update a conflict-free decision.");
     const actor = this.actor, expected = this.decisionRevision;
@@ -145,7 +131,6 @@ class DecisionLinks {
       if (!decision || !manages(api, decision, actor) || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
       if (revision(decision) !== expected) throw new Error("The decision changed during this action. Review the refreshed record and try again.");
       if (teamOf(api).decisionFormat < 2) throw new Error(EDITING_OFF);
-      // Against the pages' current paths, so a moved page's link is removed by its row and stored at its new path.
       const next = applyLinkChanges(followedLinks(api, decision.values), change, { taskExists: id => { const task = api.get("task", id); return Boolean(task) && !hasConflicts(task); } });
       if (next.links.length > MAX_LINKS) throw new Error("A decision links at most 50 tasks, pages and decisions.");
       const patch = linkPatch(decision.values, next);

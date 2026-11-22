@@ -1,23 +1,15 @@
 "use strict";
-// Orbit Notify: the lists the inbox shows, as plugin methods: activity entries (feed rows and mention reminders), the
-// account's read and archive marks, and the To-do tab's rows with the snapshots that keep finished ones listed.
 const { documentLifecycle, deletedDocument, deletedThread, boundDecision } = require("../../orbit-collab-core/notifications");
 const { rowId, cluster } = require("../../orbit-collab-core/notifications");
 const { notifyRound, mentionText } = require("../../orbit-collab-core/activity");
 const { digest, archivedPath, protectedPath } = require("../../orbit-collab-core/markdown");
 const { SEEN_MAX, isMention, isNews, isAcceptance, ARCHIVE_KEEP, SNAPSHOT_MAX, HASH, CANDIDATES, record, snapshotOf, shareable } = require("./common");
-// Flat JSON with sorted keys, so two devices that list fields in another order agree.
 const sortedJson = value => (value && typeof value === "object" && !Array.isArray(value) ? JSON.stringify(Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))) : JSON.stringify(value ?? null));
-// Task and decision reminders renew under new IDs (a deadline turning overdue, the next step of an unanswered vote): their
-// archive also holds for the subject, a digest of kind, record and category.
 function subjectKey(row) {
   if (!row || !["task", "decision"].includes(row.kind) || typeof row.targetId !== "string" || !row.targetId) return "";
-  // A task's acceptance is a new subject: archiving the task's earlier assignment to-do never hides it.
   return digest(JSON.stringify([row.kind, row.targetId, row.category || "", ...(isAcceptance(row) ? ["acceptance"] : [])]));
 }
 class Lists {
-  // When this device first showed each row (to-dos and mention reminders carry no time of their own): the delivery
-  // receipt's time when there is one (it says when the reminder arrived), else now. Kept for the newest SEEN_MAX rows.
   arrivals(actor, rows, { record: keep = true } = {}) {
     const rev = this.markRevision || 0, bucket = this.delivery?.state?.actors?.[actor], memo = this.arrivalsMemo;
     if (memo && memo.actor === actor && memo.rows === rows && memo.epoch === this.epoch && memo.rev === rev && memo.bucket === bucket && (memo.recorded || !keep)) {
@@ -42,20 +34,13 @@ class Lists {
     this.arrivalsMemo = { actor, rows, epoch: this.epoch, rev: this.markRevision || 0, bucket, recorded: keep || !hasNew, times };
     return times;
   }
-  // An activity row is read when a device of the account marked it, or when it is older than the account's feed start.
   activityRead(row, store = this.store()) {
-    // A row about a page that is deleted now is archived by derivation (read, out of the unread count, no banner) while
-    // the page stays deleted; a restore brings back the account's own mark.
     if (this.deletedSubject(row)) return true;
     const mark = store.get(`r:${row.id}`);
     if (mark === 1 || mark === 0) return mark === 1;
     const before = store.get("feed:readBefore");
     return (Number.isSafeInteger(before) && row.at <= before) || row.read === true;
   }
-  // The deleted page an Activity row is about (Identity's document lifecycle, 0.1.0): `{path, at, by}` or null. A row's
-  // page (mentions, edits, page assignments, a review's agent notice), the page of a comment thread, or a document-bound
-  // decision of a deleted page (decision rows and comments in its discussion). Moved pages are followed; a moved, archived
-  // or unknown page is never deleted. Task rows (member task files) and summaries, notices and releases never are.
   deletedSubject(row, api = this.provider()) {
     const lifecycle = documentLifecycle(this.app);
     if (!lifecycle || !row || ["notice", "release", "summary", "task"].includes(row.kind) || row.reason === "assigned-task") return null;
@@ -73,7 +58,6 @@ class Lists {
       return typeof path === "string" && path ? deletedDocument(this.app, path, lifecycle) : null;
     } catch { return null; }
   }
-  // Kept until the inbox, the marks (changed()) or the epoch change (0.1.0): every render and Board's mentionTimes read it.
   activity(actor) {
     const store = this.store(actor), api = this.provider(), bucket = this.delivery?.state.actors[actor], rev = this.markRevision || 0, memo = this.activityMemo;
     if (memo && memo.actor === actor && memo.bucket === bucket && memo.store === store && memo.api === api && memo.epoch === this.epoch && memo.rev === rev) return memo.rows;
@@ -81,8 +65,6 @@ class Lists {
     this.activityMemo = { actor, bucket, store, api, epoch: this.epoch, rev, rows };
     return rows;
   }
-  // The Activity tab's entries, newest first: the feed's rows, folded into entries the same way on every device (an entry
-  // is read when all its rows are), and each mention reminder the feed has no row for (mentionEntries).
   activityEntries(actor, api, reminders, { record: keep = true } = {}) {
     const state = this.delivery?.state || {}, bucket = state.actors?.[actor], store = this.store(actor), rev = this.markRevision || 0;
     const foldMinutes = state.foldMinutes || 30, threadMinutes = state.threadFoldMinutes || 5;
@@ -108,11 +90,6 @@ class Lists {
     };
     return entries;
   }
-  // Each mention is listed once: by the Git feed's row (a mention line, or a comment that mentions the member), else by
-  // Identity's mention reminder, for pages the feed does not read (member task pages, boards) and while the feed is
-  // behind or down. A reminder entry is read when a device of the account marked it (read or archived in Activity, or
-  // read or archived while earlier builds listed it as a to-do), when this device recorded it before it started
-  // delivering (baseline), or when it is older than the account's feed start.
   mentionEntries(actor, api, reminders, rows, { record: keep = true } = {}) {
     const list = (reminders || []).filter(row => isNews(row) && !row.acknowledged);
     if (!list.length) return [];
@@ -129,7 +106,6 @@ class Lists {
       if (!source?.path) return false;
       const first = Number.isSafeInteger(source.line) ? source.line : -1, end = Number.isSafeInteger(source.endLine) ? Math.min(source.endLine, first + 50) : first;
       for (let line = first; line >= 0 && line <= end; line++) if (lines.has(`${source.path}\u0000${line + 1}`)) return true;
-      // The feed keys a mention by its line's text, so a candidate whose line moved is still found.
       if (typeof source.text === "string") {
         for (const text of source.text.split("\n").slice(0, 50)) {
           if (!text.includes("@")) continue;
@@ -139,11 +115,6 @@ class Lists {
       }
       return false;
     };
-    // The feed announces what it reads (delivery's rule for quiet reminders): every comment mention while it works, and a
-    // mention in a page it reads while it works or while another member is still editing that page (it holds the change
-    // until the session ends). Those reminders wait for the feed's row instead of showing early.
-    // Until the feed has finished its first run for this reader in this session (right after a load or a plugin update),
-    // it has not said whether it works: those reminders wait for that run instead of showing unread for a moment.
     const status = this.feed?.status, starting = Boolean(this.feed) && (status?.actor !== actor || status?.state === "idle");
     const healthy = starting || this.feed?.healthy?.(actor) === true;
     const announced = row => {
@@ -153,7 +124,6 @@ class Lists {
       try { holding = Boolean(path) && this.feed?.held?.(actor, path) === true; } catch { holding = false; }
       return this.analyzed(path) && (healthy || holding);
     };
-    // News reminders (a vote that ended) have no feed row: they always show while they apply.
     const shown = list.filter(row => !isMention(row) || (!covered(row) && !announced(row))), times = this.arrivals(actor, shown, { record: keep }), before = store.get("feed:readBefore");
     return shown.map(row => {
       const comment = row.commentId ? record(api, "comment", row.commentId) : null, written = Date.parse(comment?.history?.[0]?.at || "");
@@ -166,16 +136,10 @@ class Lists {
       return { ...item, rows: [item] };
     });
   }
-  // api.mentionTimes(ids): for each mention or request record (Identity task records), the newest `at` of the reader's
-  // Git-feed mention rows that cover it, matched as mentionEntries() does (the page, also its earlier paths; a line in the
-  // record's source range, or a mention row keyed by one of its lines); a re-send of the page (a row of a raised
-  // `orbit_notify_round`) covers every mention in it. Else when the record's reminder arrived on this device. IDs without
-  // a time are absent. Synchronous and never throws; results are kept until the rows change (changed()).
   mentionTimes(ids) {
     const times = new Map();
     try {
       const api = this.provider(), actor = api?.getActor?.();
-      // Times carry no content, so they stay while Identity is briefly unhealthy (Board's order does not jump during a pull).
       if (!actor || !Array.isArray(ids) || !ids.length) return times;
       const memo = this.timesMemo?.actor === actor && this.timesMemo.api === api ? this.timesMemo : (this.timesMemo = { actor, api, values: new Map(), index: this.mentionRows(actor) });
       const { index, values } = memo, pages = new Map(), newest = (a, b) => (Number.isFinite(a) && a >= (b || 0) ? a : b);
@@ -183,7 +147,6 @@ class Lists {
       const keys = source => (typeof source?.text === "string" ? source.text.split("\n").slice(0, 50).filter(text => text.includes("@")).map(text => mentionText(text)) : []);
       const wanted = [...new Set(ids)].filter(id => typeof id === "string" && id && !values.has(id)), sources = new Map();
       for (const id of wanted) { const source = record(api, "task", id)?.source; if (source?.path) sources.set(id, source); }
-      // A re-send's row is keyed like a mention line's row plus the round: try each line of the page's records, latest rounds first.
       const resent = path => {
         if (pages.has(path)) return pages.get(path);
         const file = this.app.vault.getAbstractFileByPath(path), round = file ? notifyRound(this.app.metadataCache.getFileCache(file)?.frontmatter) : 0;
@@ -211,10 +174,9 @@ class Lists {
         values.set(id, Number.isFinite(at) ? at : null);
       }
       for (const id of ids) { const at = values.get(id); if (Number.isFinite(at)) times.set(id, at); }
-    } catch { /* Board falls back to its own order. */ }
+    } catch {}
     return times;
   }
-  // The reader's Git-feed mention rows by ID, by page line (stored and current path) and the earlier paths of moved pages.
   mentionRows(actor) {
     const ids = new Map(), lines = new Map(), origins = new Map(), newer = (map, key, at) => { if (!(map.get(key) >= at)) map.set(key, at); };
     for (const row of this.activity(actor)) {
@@ -225,8 +187,6 @@ class Lists {
     }
     return { ids, lines, origins };
   }
-  // Where a page that a row names lives now: the path itself while it exists, else where Identity's moves say the document
-  // went (renames and folder moves, from Git and this session), else the stored path ("no longer available").
   livePath(path, api) {
     if (typeof path !== "string" || !path || this.app.vault.getAbstractFileByPath(path)) return path;
     try {
@@ -234,8 +194,6 @@ class Lists {
       return typeof found === "string" && found && this.app.vault.getAbstractFileByPath(found) ? found : path;
     } catch { return path; }
   }
-  // A row as it reads now: a moved page's row shows, opens and folds under the page's current path. The stored path stays
-  // in `origin` (never saved), because Git reads (an edit's base text) and mention IDs use the path the row was made for.
   liveRow(row, api) {
     if (!row || ["notice", "release"].includes(row.kind)) return row;
     const path = this.livePath(row.path, api), paths = Array.isArray(row.paths) ? row.paths.map(item => this.livePath(item, api)) : row.paths;
@@ -251,7 +209,6 @@ class Lists {
     if (Object.keys(values).length) store.setMany(values);
     if (ids.length) this.changed();
   }
-  // A to-do's read mark follows the account: reading never completes it, so it stays listed until its work is done.
   todoRead(id, actor = this.account?.login) { return this.store(actor).get(`t:${id}`) === 1; }
   markTodos(ids, read, options = {}) {
     const actor = options.actor || this.account?.login || this.provider?.()?.getActor?.();
@@ -260,15 +217,11 @@ class Lists {
     if (Object.keys(values).length) store.setMany(values);
     if (!options.quiet && (Object.keys(values).length || ids.length)) this.changed();
   }
-  // "Mark all as read" on the To-do tab clears dots only; nothing is archived.
   async markAllTodosRead() {
     const { api, rows, actor } = await this.snapshot();
     const unreadIds = this.todoList(rows, api, actor, Date.now(), { record: false }).open.filter(row => !this.todoRead(row.id, actor)).map(row => row.id);
     if (unreadIds.length) this.markTodos(unreadIds, true, { actor });
   }
-  // Archiving is an account mark, like reading: the work itself is untouched. It also clears the dot. Task and decision
-  // to-dos are archived by subject too (kind, record and category), so a reminder that renews with a new ID (a deadline
-  // that turns overdue, the next step of an unanswered vote) stays archived on every device.
   archiveTodos(ids, rows = [], actor = this.account?.login || this.provider?.()?.getActor?.()) {
     const store = this.store(actor), now = Date.now(), values = {}, byId = new Map(rows.map(row => [row.id, row]));
     for (const id of ids) {
@@ -326,19 +279,11 @@ class Lists {
     }
     return undefined;
   }
-  // A shown to-do as the account remembers it (content-free) with this device's title for it, or null.
   snapshotRow(id, store = this.store()) {
     const value = store.get(`s:${id}`);
     if (!value || typeof value !== "object") return null;
     return snapshotOf(id, { ...value, title: this.device.titles[id] || value.title || "", at: store.stamp(`s:${id}`) || Date.now() });
   }
-  // The To-do tab's rows. Listed reminders are open unless archived. A row shown before and no longer listed (its task
-  // done or reassigned, its vote cast or closed, its review approved, its thread resolved, its record deleted) stays open
-  // with its state until it is archived, unless a new reminder about the same subject replaced it. Acknowledged reminders
-  // read as archived. Archive marks of listed to-dos never expire (they are refreshed while listed); snapshots and the
-  // archive marks of to-dos that are no longer listed last 30 days. Release to-dos complete by themselves and leave.
-  // `record: false` computes the same lists without any write (no snapshots, touches, prunes or titles): the status bar
-  // count reads it, so counting never adds account-state writes or Git commits. Only the tab's own render records.
   todoList(rows, api, actor, now = Date.now(), { record: keep = true } = {}) {
     const store = this.store(actor), rev = this.markRevision || 0, memo = this.todoListMemo;
     if (memo && memo.rows === rows && memo.api === api && memo.actor === actor && memo.store === store
@@ -355,8 +300,6 @@ class Lists {
       if (row.kind === "release") return;
       const next = snapshotOf(row.id, { ...row, at: now });
       if (!next) return;
-      // Compared without regard to key order. A value that differs is written only when this device's own last write
-      // differs too: devices on builds that compute other fields never rewrite each other's snapshot back and forth (0.1.0).
       const shared = shareable(next), wanted = sortedJson(shared), key = `s:${row.id}`;
       if (sortedJson(store.get(key)) === wanted) { if (keep) store.touch(key); }
       else if (sortedJson(store.own?.get?.(key)?.value) !== wanted) writes[key] = shared;
@@ -367,7 +310,6 @@ class Lists {
       remember(row);
       const archivedAt = this.archivedAt(row, store, { api, actor });
       if (archivedAt !== undefined) {
-        // Still listed (or renamed from an archived page review): preserve the archive mark under the current row ID.
         if (keep) {
           if (store.get(`a:${row.id}`) === undefined) writes[`a:${row.id}`] = archivedAt;
           else store.touch(`a:${row.id}`);
@@ -396,24 +338,16 @@ class Lists {
       const dropSnapshot = () => { writes[key] = null; if (titles[id]) { delete titles[id]; titlesDirty = true; } };
       const drop = () => { dropSnapshot(); if (store.get(`a:${id}`) !== undefined) writes[`a:${id}`] = null; };
       if (stale || subjects.has(subject(item)) || item.kind === "release") { drop(); continue; }
-      // A page moved into Archive/ or hidden folders leaves the open/ended list without wiping its archive mark, so a
-      // later restore out of Archive/ does not revive a previously archived review reminder.
       if (item.kind === "page") {
         const rawLive = this.livePath(item.targetId, api);
         if (rawLive && (archivedPath(rawLive, this.app) || protectedPath(rawLive))) { dropSnapshot(); continue; }
       }
-      // A mention (or news) shown as a to-do by an earlier build is not a to-do any more. Its snapshot stays until it
-      // expires (a device on an earlier build would only write it again), and its archive mark keeps it read in Activity.
       if (isNews(item)) continue;
-      // A to-do whose subject is gone (a deleted task, decision, comment or page) leaves at once, archived or not. Its
-      // snapshot and archive mark go when the deletion is certain (deleteConfirmed); a record that is only missing for
-      // a moment (a rescan) keeps them, and its to-do comes back with it.
       const ended = this.endState(item, api, actor);
       if (ended === "removed") { if (this.deleteConfirmed(item, api)) drop(); continue; }
       const livePage = item.kind === "page" ? this.pageTarget(item.targetId, api) : "";
       const resolvedItem = livePage && livePage !== item.targetId ? { ...item, origin: item.origin || item.targetId, targetId: livePage, sourcePath: livePage, title: livePage.split("/").at(-1).replace(/\.md$/i, "") } : item;
       kept.push(item);
-      // A reminder acknowledged through Identity is archived there (no Restore here) and keeps its snapshot's time.
       if (resolvedItem.acknowledged) done.push({ ...resolvedItem, archivedAt: archivedAt ?? seen, ended });
       else if (archivedAt !== undefined) done.push({ ...resolvedItem, archivedAt, ended });
       else open.push({ ...resolvedItem, ended });
@@ -425,10 +359,7 @@ class Lists {
     this.todoListMemo = { rows, api, actor, store, epoch: this.epoch, rev: this.markRevision || 0, now, recorded: keep, result };
     return result;
   }
-  // Whether a removed subject is certainly gone, not just unread for a moment: a page or task note that no longer exists
-  // in the vault, or a decision or comment thread hidden by its deletion receipt.
   deleteConfirmed(item, api) {
-    // A page that Identity's document lifecycle records as deleted may be restored: its marks stay until they expire.
     const missing = path => typeof path === "string" && Boolean(path) && !this.app.vault.getAbstractFileByPath(path) && !deletedDocument(this.app, path);
     if (item.kind === "page") {
       const resolved = this.livePath(item.targetId, api);
@@ -439,18 +370,14 @@ class Lists {
     if (item.kind === "document") return this.gone(api, "comment", item.targetId, false, "") || Boolean(item.commentId && (this.gone(api, "comment", item.commentId, false, "") || record(api, "comment", item.commentId)?.values?.deleted === true));
     return false;
   }
-  // Why a to-do that is no longer listed went away, from the live records.
   endState(item, api, actor) {
     const id = item.targetId;
     if (item.kind === "sync") return "completed";
     if (item.kind === "page") {
       const resolved = this.pageTarget(id, api);
       if (!resolved || !this.app.vault.getAbstractFileByPath(resolved)) return "removed";
-      // The review moved on (a verdict, a revision, a new round): not "completed", the card shows where it is now. A page
-      // that is no longer under review has ended.
       const review = this.review(api, resolved);
       if (!review) return "ended";
-      // A reader who is no longer one of its reviewers, authors or its requester is not part of the review any more.
       const owner = review.decisionId ? record(api, "decision", review.decisionId)?.values?.owner : "";
       return [...(review.reviewers || []), ...(review.authors || []), owner].includes(actor) ? "review" : "unassigned";
     }
@@ -459,8 +386,6 @@ class Lists {
       if (!task) return "removed";
       if (task.values?.status === "canceled" || task.values?.archived) return "ended";
       if (task.values?.status === "done" || CANDIDATES.has(item.category)) return "completed";
-      // An acceptance that left without the task being done (it went back to its assignees) has ended; a task submitted
-      // for acceptance has handed in the assignee's part (the owner's acceptance to-do takes over).
       if (isAcceptance(item)) return "ended";
       if (task.values?.status === "in-review") return "submitted";
       return (task.assignees || [task.values?.assignee]).includes(actor) ? "completed" : "unassigned";
@@ -468,8 +393,6 @@ class Lists {
     if (item.kind === "decision") {
       const decision = record(api, "decision", id);
       if (!decision || this.gone(api, "decision", id, false, "")) return "removed";
-      // A document-bound decision of a deleted page leaves like a deleted subject; its snapshot stays (deleteConfirmed),
-      // so a restored page brings the to-do back.
       if (!decision.archived && boundDecision(this.app, decision)) return "removed";
       if (item.category === "vote" && record(api, "ballot", `${id}--${actor}`)) return "completed";
       if (decision.values?.status === "closed" || decision.archived) return "ended";
@@ -479,14 +402,11 @@ class Lists {
     if (item.kind === "document") {
       const root = record(api, "comment", id), comment = item.commentId ? record(api, "comment", item.commentId) : root;
       if (!root || !comment || comment.values?.deleted || this.gone(api, "comment", id, false, "")) return "removed";
-      // A thread on a page that is deleted now leaves too; its snapshot stays until the page comes back or it expires.
       if (deletedThread(this.app, id)) return "removed";
       return "completed";
     }
     return "ended";
   }
-  // Pending to-dos: acknowledged ones (an earlier build's "Remove from To-do") stay hidden, and mentions are not to-dos
-  // (Activity shows them).
   todos(rows) { return rows.filter(row => !row.acknowledged && !isNews(row)); }
 }
 module.exports = { Lists };

@@ -96,7 +96,6 @@ test("concurrent refresh and disposal do not duplicate or deliver late callbacks
   f.delivery.dispose(); await f.notices[0].onClick(); assert.equal(f.opens.length, 0); await assert.rejects(f.delivery.refresh("bob", []), /disabled/);
 });
 
-// Team activity (0.1.0-dev.6): the pure functions that turn Git commits and records into the feed's rows.
 const feed = require("../src/team-feed");
 const sha = n => String(n).padStart(40, "0"), HOUR_MS = 3600000, START = Date.parse("2026-11-09T08:00:00Z");
 const commit = (n, login, at, paths) => ({ sha: sha(n), login, at, parents: [sha(n - 1)], paths: paths.map(([status, path, oldPath = ""]) => ({ status, path, oldPath: oldPath || (status === "A" ? "" : path) })) });
@@ -110,12 +109,10 @@ test("team activity: one row per person and page, one row for eight answer.md fi
   const bulk = rows.find(item => item.type === "files");
   assert.equal(bulk.members.length, 8); assert.equal(bulk.folder, "研究/原始结果"); assert.equal(bulk.action, "created");
   assert.equal(rows.find(item => item.login === "alice" && item.type === "edited").count, 2);
-  // Four files are no bulk row; five under different top-level folders are none either (never the vault root).
   const few = feed.aggregate(feed.placeRows(feed.pageRows([commit(1, "alice", START, answers.slice(0, 4).map(path => ["A", path]))]), places(new Set(answers))));
   assert.equal(few.filter(item => item.type === "created").length, 4);
   const spread = ["甲/a.md", "乙/b.md", "丙/c.md", "丁/d.md", "戊/e.md"];
   assert.equal(feed.aggregate(feed.placeRows(feed.pageRows([commit(1, "bob", START, spread.map(path => ["A", path]))]), places(new Set(spread)))).length, 5);
-  // Day groups, newest first, each newest first.
   const groups = feed.groupRows([{ at: START, key: "a" }, { at: START + 30 * HOUR_MS, key: "b" }, { at: START + 2 * HOUR_MS, key: "c" }], "day");
   assert.deepEqual(groups.map(group => group.rows.map(item => item.key)), [["b"], ["c", "a"]]);
 });
@@ -144,7 +141,6 @@ test("team activity: a moved page shows its present path, archived pages and edi
   const rows = feed.aggregate(placed);
   assert.equal(rows.filter(item => item.type === "deleted").length, 1);
   assert.equal(rows.find(item => item.type === "deleted").members.length, 2);
-  // Moves are hidden by default; an edit by its renamer may still turn out to be a move.
   assert.equal(feed.passes({ type: "moved", login: "maint" }, { actor: "bob" }), false);
   assert.equal(feed.passes({ type: "edited", renamed: true, login: "maint" }, { actor: "bob", hidden: ["edited"] }), true);
   assert.equal(feed.passes({ type: "edited", login: "bob" }, { actor: "bob" }), false);
@@ -167,10 +163,8 @@ test("team activity: records say what happened, and an edit of properties only s
   assert.deepEqual(said["vote:alice"].options, [{ id: "a", label: "通过" }]);
   assert.equal(said["closed:maint"].outcome.label, "通过"); assert.ok(said["decision:maint"]);
   assert.ok(said["task:maint"]); assert.ok(said["completed:carol"]);
-  // Before `since` nothing shows; a comment on a page that is gone (no path) shows nothing.
   assert.equal(feed.recordEvents({ comments, decisions, ballots, tasks }, { since: START + HOUR_MS }).length, 0);
   assert.equal(feed.recordEvents({ comments }, { since: START }).length, 0);
-  // Body checks: a property change is no edit (unless its person renamed the page: then it is a move).
   const edit = { type: "edited", path: "产品/规划.md" };
   assert.equal(feed.settled(edit, { body: false }), null);
   assert.equal(feed.settled({ ...edit, renamed: true }, { body: false }).type, "moved");

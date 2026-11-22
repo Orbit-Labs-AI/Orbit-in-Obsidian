@@ -1,8 +1,3 @@
-/* ==========================================================================
-   Date picker (orbit-core/ui/date-picker.js), shared across Orbit plugins: a field button and a popover with a typed entry, quick choices
-   and a Monday-first month calendar. Theme variables only.
-   ========================================================================== */
-/* The field: a form control by default; .mod-quiet reads as a property value until hovered. */
 body button.orbit-ui-date-field {
   display: inline-flex; align-items: center; justify-content: flex-start; gap: 7px; width: 100%; height: 32px; min-width: 0; padding: 0 10px; margin: 0;
   border: 1px solid var(--background-modifier-border); border-radius: var(--orbit-ui-radius-s); background: var(--background-modifier-form-field);
@@ -19,13 +14,11 @@ body .orbit-ui-date-field-icon svg { width: 14px; height: 14px; }
 .orbit-ui-date-field[data-state="set"] .orbit-ui-date-field-icon { color: var(--text-muted); }
 .orbit-ui-date-field[data-state="empty"] .orbit-ui-date-field-text { color: var(--text-faint); }
 body .orbit-ui-date-field[data-state="overdue"], .orbit-ui-date-field[data-state="overdue"] .orbit-ui-date-field-icon { color: var(--text-error); }
-/* The field's accessible name; visually hidden. */
 .orbit-ui-date-field-name { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 body button.orbit-ui-date-field.mod-quiet { width: auto; max-width: 100%; height: 28px; padding: 0 8px; border-color: transparent; background: transparent; font-weight: 500; }
 body button.orbit-ui-date-field.mod-quiet:hover:not(:disabled), body button.orbit-ui-date-field.mod-quiet[aria-expanded="true"] { background: var(--orbit-ui-hover); }
 body button.orbit-ui-date-field.mod-quiet[data-state="overdue"]:hover:not(:disabled) { background: rgba(var(--color-red-rgb), .08); }
 
-/* The popover: fixed to the window (never clipped by a dialog's scrolling body), above dialogs like a menu. */
 .orbit-ui-date-picker {
   position: fixed; z-index: var(--layer-menu, 65); display: flex; flex-direction: column; width: 476px; max-width: calc(100vw - 16px);
   border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-m); background: var(--background-primary);
@@ -34,8 +27,6 @@ body button.orbit-ui-date-field.mod-quiet[data-state="overdue"]:hover:not(:disab
 }
 @keyframes orbit-ui-date-picker-in { from { opacity: 0; transform: translateY(-4px); } }
 .orbit-ui-date-picker [hidden] { display: none !important; }
-/* One edge for boxes (the field and the option highlights, 8px in) and one for text (the typed date, its preview and the
-   option labels, inset 12px from those boxes). */
 .orbit-ui-date-picker-entry { display: flex; flex-direction: column; gap: 4px; padding: 8px; border-bottom: 1px solid var(--orbit-ui-border); }
 body .orbit-ui-date-picker input.orbit-ui-date-picker-input {
   width: 100%; height: 32px; padding: 0 calc(var(--orbit-ui-inset) - 1px); margin: 0; border-radius: var(--orbit-ui-radius-s); font-size: 13px;
@@ -46,7 +37,6 @@ body .orbit-ui-date-picker input.orbit-ui-date-picker-input:focus { box-shadow: 
 .orbit-ui-date-picker-preview-hint { margin-inline-start: auto; color: var(--text-faint); }
 .orbit-ui-date-picker-preview[data-state="error"] { color: var(--text-error); }
 .orbit-ui-date-picker-body { display: flex; min-height: 0; }
-/* The quick choices are the kit's popover rows (popRow) since 0.1.0-dev.6; their private option rules are gone. */
 .orbit-ui-date-picker-quick { display: flex; flex: 0 0 200px; flex-direction: column; gap: 1px; padding: 8px; border-inline-end: 1px solid var(--orbit-ui-border); }
 .orbit-ui-date-picker-divider { height: 1px; margin: 4px 2px; background: var(--orbit-ui-border); }
 .orbit-ui-date-picker-calendar { flex: 1 1 auto; min-width: 0; padding: 8px; }
@@ -70,7 +60,6 @@ body button.orbit-ui-date-picker-day.is-selected { background: var(--interactive
 body button.orbit-ui-date-picker-day.is-selected:hover { background: var(--interactive-accent-hover); }
 body button.orbit-ui-date-picker-day.is-selected:focus-visible { box-shadow: 0 0 0 2px var(--background-primary), 0 0 0 4px var(--orbit-ui-focus-color); }
 body button.orbit-ui-date-picker-day:disabled { opacity: .3; cursor: default; }
-/* Narrow windows: quick choices above the calendar. */
 @media (max-width: 540px) {
   .orbit-ui-date-picker { width: 300px; }
   .orbit-ui-date-picker-body { flex-direction: column; }

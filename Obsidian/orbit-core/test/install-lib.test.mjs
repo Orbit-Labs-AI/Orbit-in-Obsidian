@@ -29,30 +29,25 @@ describe("orbit-core install-lib", () => {
       assert.equal(first.id, "orbit-sample");
       assert.equal(await readFile(path.join(first.target, "main.js"), "utf8"), "// v1\n");
 
-      // Preserve user plugin data across upgrades.
       await writeFile(path.join(first.target, "data.json"), JSON.stringify({ token: "keep-me" }));
       await writeFile(path.join(first.target, "device.json"), JSON.stringify({ id: "dev-1" }));
 
-      // Reject upgrade without replace.
       await assert.rejects(
         installPlugin({ sourceDir: src, vaultPath: vault, configDirName: ".obsidian-custom", replace: false }),
         /Already installed/,
       );
 
-      // Upgrade with replace preserves data.json & device.json.
       await writeFile(path.join(src, "main.js"), "// v2\n");
       await installPlugin({ sourceDir: src, vaultPath: vault, configDirName: ".obsidian-custom", replace: true });
       assert.equal(await readFile(path.join(first.target, "main.js"), "utf8"), "// v2\n");
       assert.equal(JSON.parse(await readFile(path.join(first.target, "data.json"), "utf8")).token, "keep-me");
       assert.equal(JSON.parse(await readFile(path.join(first.target, "device.json"), "utf8")).id, "dev-1");
 
-      // Reject path traversal in configDirName.
       await assert.rejects(
         installPlugin({ sourceDir: src, vaultPath: vault, configDirName: "../outside", replace: true }),
         /single directory name/,
       );
 
-      // Reject symlinked vault.
       const linkVault = path.join(tmp, "LinkVault");
       await symlink(vault, linkVault);
       await assert.rejects(
@@ -60,7 +55,6 @@ describe("orbit-core install-lib", () => {
         /non-symlink directory/,
       );
 
-      // Reject symlinked plugin target.
       const symTargetDir = path.join(vault, ".obsidian-custom", "plugins", "orbit-symlink");
       await symlink(src, symTargetDir);
       await writeFile(path.join(src, "manifest.json"), JSON.stringify({ id: "orbit-symlink", version: "1.0.0" }));

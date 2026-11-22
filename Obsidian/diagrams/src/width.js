@@ -2,8 +2,6 @@
 
 const FRONT_MATTER = /^-{3}\s*[\n\r][\s\S]*?[\n\r]-{3}\s*[\n\r]+/;
 
-// Per-diagram settings for the width a chart will have, as an init directive after the front
-// matter. Sizes the author set stay: a directive is added only when the source names none.
 function sizeDirective(type, width) {
   const w = Math.max(240, Math.round(width));
   switch (type) {
@@ -24,7 +22,6 @@ function withSize(text, type, width) {
   return `${front}%%{init: ${JSON.stringify(directive)}}%%\n${text.slice(front.length)}`;
 }
 
-// The same flowchart drawn top-down, or null when it is not a left-to-right one.
 function turnDown(text) {
   const head = FRONT_MATTER.exec(text);
   const start = head ? head[0].length : 0;
@@ -40,7 +37,6 @@ function turnDown(text) {
   return null;
 }
 
-// The facts that a top-down redraw of a turned flowchart keeps.
 const keepTurn = (info) => (info.original ? { original: info.original, wideWidth: info.wideWidth } : {});
 
 module.exports = { FRONT_MATTER, sizeDirective, withSize, turnDown, keepTurn };

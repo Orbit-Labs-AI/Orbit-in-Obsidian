@@ -1,9 +1,4 @@
 "use strict";
-// Orbit Notify: pure dashboard aggregation, scoring, keywords, heat and views (`V2-ARCH-02`).
-// Implements historical `origin: agent` flag precedence (`NOTIFY-BUG-03`), active roster
-// denominators and pre-history clipping (`NOTIFY-BUG-04`), cross-day keyword deduplication
-// (`NOTIFY-BUG-05`), agent graph exclusion (`NOTIFY-BUG-07`), and sliding-window + lazy
-// `keywordDays` performance (`PERF-13`).
 
 const {
   rankTerms, pathKey, dayKey, addDays, dayRange, weekdayOf, emptyMetrics, addMetrics,
@@ -158,7 +153,6 @@ function buildStats({
     noteFirst(day, item.login);
   }
 
-  // Canonical path-hash remapping across renames (`NOTIFY-BUG-05`).
   const keyMap = new Map();
   const noteKeyAlias = recorded => {
     if (typeof recorded !== "string" || !recorded) return;
@@ -391,7 +385,6 @@ function buildStats({
   const ids = new Set(rosterIds);
   for (const [id, metrics] of current.series) if (METRICS.some(key => metrics[key] > 0)) ids.add(id);
 
-  // Per-member effective start day (`min(since, firstSeen)`) so newcomers do not dilute older history (`NOTIFY-BUG-04`).
   const startDay = id => minDay(sinceMap.get(id) || "", firstSeen.get(id) || "");
   const effectiveFrom = maxDay(from, firstKnown || from);
   const memberWindow = (id, winFrom, winTo) => {
@@ -463,7 +456,6 @@ function buildStats({
     previousScores = { total: averaged(prevPool.map(id => scored[id] ?? 0)), series: scored };
   }
 
-  // Daily and sliding-window 7-day rolling scores (`PERF-13`).
   const dims = SCORE.dimensions;
   const curve = curveOf(SCORE);
   const week = SCORE.week > 0 ? SCORE.week : 7;
@@ -592,7 +584,6 @@ function buildStats({
     }
   }
 
-  // Lazy per-day keyword computation (`PERF-13`), sharing cross-day `keyMap` (`NOTIFY-BUG-05`).
   const keywordDays = {};
   for (const [day, dayTermsMap] of dayTermMaps) {
     let cachedDay = null;

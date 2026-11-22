@@ -1,3 +1,1 @@
-/* Reviews tab: rows grouped by review state (10-board.css). The steps the reader may take now (the kit buttons of
-   trajectory.js's reviewSteps) float over the end of the row on hover, with the trajectory and the menu. */
 .orbit-board-rows.is-reviews .orbit-board-cell.is-folder { color: var(--text-faint); }

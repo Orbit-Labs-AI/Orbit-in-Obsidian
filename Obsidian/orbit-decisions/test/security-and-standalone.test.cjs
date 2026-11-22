@@ -14,7 +14,6 @@ describe("V3-22: safe Markdown rendering blocks HTML, tracking beacons, and obsi
     doc,
     MarkdownRenderer: {
       async render(app, md, container) {
-        // Simulate rendered dangerous markup produced even if Markdown or plugins inject elements
         const p = container.ownerDocument.createElement("p");
         p.textContent = md;
         container.appendChild(p);
@@ -86,7 +85,6 @@ describe("V3-22: safe Markdown rendering blocks HTML, tracking beacons, and obsi
     const owner = new obsidian.Component();
     ui.renderMarkdown(owner, parent, "Click <a href='obsidian://open'>x</a>");
 
-    // Allow promise microtasks to flush
     await new Promise(resolve => setImmediate(resolve));
 
     const scripts = parent.querySelectorAll("script");
@@ -175,7 +173,6 @@ describe("V2-ARCH-02, V2-COMP-01, V2-COMP-02: core exports, standalone operation
     assert.equal(providers.canPickMembers(null), false);
     assert.equal(voteView.purgedDecision(appNoIdentity, "11111111-1111-4111-8111-111111111111"), false);
 
-    // taskChooser disables button cleanly without api
     const parent = createMockDocument().createElement("div");
     tasks.taskChooser(appNoIdentity, parent, { taskId: "", choose() {} });
     const btn = parent.querySelector("button");
@@ -185,7 +182,6 @@ describe("V2-ARCH-02, V2-COMP-01, V2-COMP-02: core exports, standalone operation
     const btns = parent.querySelectorAll("button");
     assert.equal(btns[btns.length - 1].disabled, true);
 
-    // openLinkedTask falls back to api.workspace.openSource when orbit-board is absent
     const opened = [];
     const fallbackApi = {
       get: (kind, id) => (kind === "task" && id === "t1" ? { id: "t1", source: { path: "Notes/x.md" } } : null),

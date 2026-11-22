@@ -1,13 +1,4 @@
 "use strict";
-// Review UI shared by Board, Decisions and Notify: the review states and steps (labels, tones, buttons), the review row
-// of a decision, and the Git-graph-like history that reviews and decisions share. A review trajectory is one reviewed
-// page's history from Identity's api.reviews.timeline(); a decision history is one decision's from decisionTimeline().
-// Contract (kept stable): openTrajectory(app, path) opens a page's review trajectory and resolves once it is shown;
-// renderTrajectory(parent, timeline, options) draws either kind inline (timeline.kind "decision", else a review) and
-// returns a cleanup function; decisionTimeline(api, id) builds a decision's timeline and openDecisionHistory(app, id)
-// opens its dialog. Styles: section "Reviews (shared)" in orbit-identity/styles.css, loaded whenever any Orbit plugin
-// runs (Decisions adds the decision node variants). Only obsidian, i18n, the UI kit's helpers and core (the computed vote
-// state) are imported, so any plugin can bundle this module without the comment editor.
 const { Modal, setIcon } = require("obsidian");
 const { t, language } = require("../runtime/i18n");
 const { button } = require("./ui-kit");
@@ -16,15 +7,12 @@ const { DECISION_FORMAT, EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS } = requi
 const { decisionState, voteDeadline } = require("./decisions-tally");
 const { documentLifecycle, documentEvents, boundDecision, reviewPagePath } = require("./notification-links");
 
-// Review states: chip label and tone, and the lane title on the Board.
 const REVIEW_STATES = Object.freeze({
   pending: Object.freeze({ label: "Pending review", tone: "accent", lane: "Pending review" }),
   "changes-requested": Object.freeze({ label: "Changes requested", tone: "orange", lane: "Changes requested" }),
   revised: Object.freeze({ label: "Revised", tone: "blue", lane: "Revised · awaiting re-review" }),
   approved: Object.freeze({ label: "Approved", tone: "green", lane: "Approved" }),
 });
-// Steps a person takes (api.reviews.transition targets), in button order: an author's revision report first, then the
-// verdicts; reopening an approved page usually lives in menus.
 const REVIEW_STEPS = Object.freeze({
   revised: Object.freeze({ label: "Mark revised", icon: "file-check-2" }),
   approved: Object.freeze({ label: "Approve", icon: "check" }),
@@ -32,7 +20,6 @@ const REVIEW_STEPS = Object.freeze({
   pending: Object.freeze({ label: "Reopen review", icon: "rotate-ccw" }),
 });
 const STEP_ORDER = Object.freeze(Object.keys(REVIEW_STEPS));
-// Verdict options of a review decision (review-state.js OPTIONS) and the step each one performs.
 const VERDICT_STEPS = Object.freeze({ approve: "approved", revise: "changes-requested" });
 const VERDICT_LABELS = Object.freeze({ approve: "Approve", revise: "Request changes" });
 const VERDICT_TONES = Object.freeze({ approve: "green", revise: "orange" });
@@ -48,15 +35,9 @@ function identity(app) {
   const api = app?.plugins?.plugins?.["orbit-identity"]?.api;
   return api?.version === 1 ? api : null;
 }
-// Identity's journal revision (it changes whenever list() or get() of a journal kind could answer differently), or null
-// from builds without it.
 function journalRevision(api) {
   try { return typeof api?.journalRevision === "function" ? api.journalRevision() : null; } catch { return null; }
 }
-// One listing of a journal kind per journal revision, shared by every view that reads it (decision cards, the dialog,
-// history dialogs), and the same records grouped by the decision they belong to (ballots by decisionId or their
-// "<decision>--<login>" ID, comments by decisionId). Without a revision every call lists again. The records are shared:
-// callers never change them.
 const listings = new WeakMap();
 function cachedListing(api, kind) {
   const revision = journalRevision(api), cache = api && typeof api === "object" ? listings.get(api) : null;
@@ -79,9 +60,6 @@ function recordsByDecision(api, kind) {
   return (entry.byDecision = map);
 }
 const decisionRecords = (api, kind, id) => recordsByDecision(api, kind).get(id) || [];
-// A history dialog reloads on orbit-collab:changed only when what it shows changed: the journal revision first (a change
-// event without a new projection costs nothing), then `key()`, the heads of the records it reads. Builds without a journal
-// revision reload on every event, as before.
 function journalWatch(app, key, reload) {
   let revision, last = key();
   return () => {
@@ -102,7 +80,6 @@ function reviewsApi(app) {
 function reviewRows(app) {
   try { return reviewsApi(app)?.list() || []; } catch { return []; }
 }
-// Review decisions: the decision each review page links through orbit_review_decision (front matter, read by Identity).
 function reviewsByDecision(app) {
   return new Map(reviewRows(app).filter(row => row.decisionId).map(row => [row.decisionId, row]));
 }
@@ -114,7 +91,6 @@ function hueOf(api, login) {
   try { return Number(api?.personColor?.(login)) || 0; } catch { return 0; }
 }
 function message(error) { return t(error instanceof Error ? error.message : String(error || "")); }
-// Local copies of the discussion helpers keep this module light (Notify bundles it without discussion.js).
 function relativeTime(ms, now = Date.now()) {
   if (!Number.isFinite(ms) || ms <= 0) return "";
   const seconds = Math.round((ms - now) / 1000), size = Math.abs(seconds);
@@ -133,8 +109,6 @@ function plain(text, limit = 140) {
     .replace(/\[\[([^\]]*)\]\]/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_~`>#$]/g, "").replace(/\s+/g, " ").trim().slice(0, limit);
 }
 function titleOf(path) { return String(path || "").split("/").at(-1).replace(/\.md$/i, ""); }
-// Moves from Identity's moves (Git renames and this session's): a document this history belongs to, or one it links,
-// moved. Each is a "moved" event {at (ms), actor, from, to, linked} in the lane of who moved it; nothing notifies.
 function moveEvents(api, paths, { since = 0, linked = false } = {}) {
   const moves = api?.moves, events = [], seen = new Set();
   if (typeof moves?.history !== "function") return events;
@@ -147,9 +121,6 @@ function moveEvents(api, paths, { since = 0, linked = false } = {}) {
   }
   return events;
 }
-// Deletions, restores and archiving of pages from Orbit Identity's document lifecycle (0.1.0), after `since` (ms): a
-// "document" event {at, actor, step: deleted | restored | archived, path, linked} in the lane of who did it. Moves come
-// from moveEvents. Without the lifecycle API there are none.
 function lifecycleEvents(app, paths, { since = 0, linked = false } = {}) {
   const lifecycle = documentLifecycle(app), events = [], seen = new Set();
   if (!lifecycle) return events;
@@ -162,13 +133,11 @@ function lifecycleEvents(app, paths, { since = 0, linked = false } = {}) {
   }
   return events;
 }
-// Where a stored path lives now (the path itself while it exists or when nothing is known).
 function followPath(api, path) {
   let next = null;
   try { next = typeof api?.moves?.resolve === "function" ? api.moves.resolve(path) : null; } catch { next = null; }
   return typeof next === "string" && next ? next : path;
 }
-// Inserts events into a timeline that is already in order, each after the events of its time or earlier.
 function insertEvents(events, extra) {
   const result = [...events];
   for (const event of [...extra].sort((a, b) => a.at - b.at)) {
@@ -178,7 +147,6 @@ function insertEvents(events, extra) {
   return result;
 }
 
-// Highlighter chips: the review state and, from the second round on, the round.
 function stateChip(parent, state, className = "") {
   ensureKitStyles(parent, "review");
   const info = REVIEW_STATES[state];
@@ -193,7 +161,6 @@ function roundChip(parent, round, className = "") {
   node.dataset.tone = "gray";
   return node;
 }
-// A kit button (ui-kit.js) from a label to translate and modifiers: "small" or "large", the rest variants.
 function kitButton(parent, label, icon, mods = []) {
   const size = mods.find(mod => mod === "small" || mod === "large");
   return button(parent, { label: t(label), icon, size, variant: mods.filter(mod => mod !== size).join(" ") });
@@ -201,14 +168,11 @@ function kitButton(parent, label, icon, mods = []) {
 function stepLabel(to) { return t(REVIEW_STEPS[to]?.label || "Unknown"); }
 function doneText(to) { return t("Now {state}. The page banner is updated.", { state: t(REVIEW_STATES[to]?.label || "Unknown") }); }
 
-// One review step through Identity, guarded by the state the caller displayed.
 async function performStep(app, row, to) {
   const reviews = reviewsApi(app);
   if (!reviews) throw new Error("Update and enable Orbit Identity first.");
   return reviews.transition(row.path, to, { expected: row.state });
 }
-// Kit buttons for the steps the reader may take now. The first button is the primary one (approval reads green);
-// report(message, tone) receives the inline result, onDone runs after a successful step.
 function reviewSteps(parent, row, { app, steps = row?.next || [], report = () => {}, onDone = null, small = true, focusKey = "" } = {}) {
   ensureKitStyles(parent, "review");
   const group = el(parent, "div", "orbit-review-steps");
@@ -235,10 +199,7 @@ function reviewSteps(parent, row, { app, steps = row?.next || [], report = () =>
   return group;
 }
 
-// ----- Trajectory: rows newest first, a lane per person, the page's history as one line across the lanes. -----
 const SVG = "http://www.w3.org/2000/svg";
-// Row height, round rule height, lane-head row height, lane spacing and the graph's side paddings (px). The first lane
-// sits half a 20px head in, so the lane heads start on the dialog's column edge; the end keeps room before the rows.
 const ROW = 44, RULE = 30, HEAD = 36, GAP = 24, PAD = 10, PAD_END = 16;
 
 function svg(parent, tag, attributes = {}, className = "") {
@@ -249,9 +210,6 @@ function svg(parent, tag, attributes = {}, className = "") {
   return node;
 }
 
-// Oldest first. A state change follows the commit that recorded it (equal times would otherwise sort it after later
-// commits). When the page's current state differs from the last committed one, an unsynced state ends the history.
-// A decision's timeline is already in order.
 function historyOf(timeline) {
   const events = (timeline?.events || []).filter(event => event && typeof event.type === "string");
   if (timeline?.kind === "decision") return events;
@@ -268,16 +226,12 @@ function historyOf(timeline) {
   }
   return ordered;
 }
-// Round of each event: a real transition to "revised" (a reported revision) or from "approved" back to "pending" (a
-// reopened review) starts the next one; in a decision, reopened voting does. Numbers end at the page's current round
-// when history was cut short.
 function roundsOf(events, current = 0, kind = "review") {
   let round = 1;
   const rounds = events.map(event => {
     if (kind === "decision" ? event.type === "reopened" : event.type === "state" && event.from && (event.to === "revised" || (event.to === "pending" && event.from === "approved"))) round += 1;
     return round;
   });
-  // The commit that recorded such a change opens the round with it.
   events.forEach((event, index) => { if (index && event.type === "state" && events[index - 1].type === "commit" && events[index - 1].sha === event.sha) rounds[index - 1] = rounds[index]; });
   const offset = Math.max(0, (Number(current) || 0) - round);
   return { rounds: rounds.map(value => value + offset), total: round + offset, first: 1 + offset };
@@ -285,18 +239,13 @@ function roundsOf(events, current = 0, kind = "review") {
 
 function edgePath(x1, y1, x2, y2) {
   if (x1 === x2) return `M${x1} ${y1}V${y2}`;
-  // The line climbs its own lane and bends into the newer event's lane within the last row, like a branch merging.
   const bend = Math.min(y1 - y2, ROW), start = y2 + bend, middle = y2 + bend / 2;
   return `M${x1} ${y1}V${start}C${x1} ${middle} ${x2} ${middle} ${x2} ${y2}`;
 }
-// Decision history events (decisionTimeline): steps draw as squares (like the review decision's), edits as dots (like
-// commits), ballots as diamonds (like verdicts) and computed steps (`computed`, written by nobody) as clocks.
 const DECISION_STEPS = Object.freeze({ created: "created", started: "opened", ended: "closed", outcome: "closed", reopened: "reopened", archived: "archived",
   tiebreak: "tiebreak" });
 const DECISION_EDITS = new Set(["context", "definition", "settings", "links", "moved", "document"]);
 
-// Node shapes around (0, 0): commit dot, Agent ring with a spark, state target, verdict diamond, comment bubble with a
-// speech glyph, computed clock and decision square.
 function drawNode(group, event) {
   const mark = svg(group, "g", {}, "orbit-trajectory-mark");
   if (event.type === "commit" && event.assisted) {
@@ -334,7 +283,6 @@ function toneChip(parent, text, tone) {
   return node;
 }
 
-// Decision history rows: what changed, field by field ("Question: A → B", "Options: +C −B", "Deadline: … → …").
 const DECISION_VERBS = Object.freeze({ created: "Created the decision", started: "Started voting", ended: "Ended voting", outcome: "Recorded the outcome",
   reopened: "Reopened voting", archived: "Archived the decision", context: "Changed the context", definition: "Changed the vote", settings: "Changed the settings", links: "Changed the links" });
 const FIELD_LABELS = Object.freeze({ title: "Question", options: "Options", mode: "Voting mode", allowOther: "Allow Other", eligible: "Eligible voters",
@@ -350,7 +298,6 @@ function peopleChange(api, from = [], to = [], everyone = false) {
   if (everyone && (!from.length || !to.length)) return `${from.length ? from.map(name).join(" ") : t("All identified members")} → ${to.length ? to.map(name).join(" ") : t("All identified members")}`;
   return [...to.filter(login => !from.includes(login)).map(login => `+${name(login)}`), ...from.filter(login => !to.includes(login)).map(login => `−${name(login)}`)].join(" ");
 }
-// Options by ID: a new ID is added, a missing one removed, a kept one with new wording reworded.
 function optionsChange(from = [], to = []) {
   const before = new Map(from.map(item => [item.id, item.label])), after = new Map(to.map(item => [item.id, item.label])), parts = [];
   for (const [id, label] of after) {
@@ -383,8 +330,6 @@ function changeText(change, api) {
   if (change.field === "links") return t("{field}: {from} → {to}", { field, from: String(change.from?.length || 0), to: String(change.to?.length || 0) });
   return t("{field}: {from} → {to}", { field, from: fieldValue(change.field, change.from, api), to: fieldValue(change.field, change.to, api) });
 }
-// Row text: what happened, with chips. Returns { action, hint, icon }: action runs on click, Enter or Space, and may
-// resolve to a short confirmation shown in place of the time.
 function describe(row, event, context) {
   const { app, api, timeline, close } = context, what = el(row, "span", "orbit-trajectory-what");
   const verb = text => el(what, "span", "orbit-trajectory-verb", text);
@@ -425,14 +370,11 @@ function describe(row, event, context) {
     else verb(t(event.step === "reopened" ? "Reopened the review decision" : "Created the review decision"));
     return { hint: "Open decision", icon: "chevron-right", action: decision() };
   }
-  // The tie-breaker's record. Computed steps: a deadline that nobody (or too few) had answered moving 3 days, and the
-  // end at the effective deadline with what it left (the result, a tie, or no result).
   if (event.type === "tiebreak") { verb(t("Broke the tie: {option}", { option: shortText(event.label, 30) })); return {}; }
   if (event.type === "extended") {
     const steps = event.steps || [], date = exactTime(Date.parse(event.until)), quorum = event.reason === "quorum";
     if (steps.length > 1) {
       verb(t(quorum ? "Too few voters by the deadline: extended {count} times, to {date}" : "No votes by the deadline: extended {count} times, to {date}", { count: steps.length, date }));
-      // Each step's deadline and the one it moved to.
       row.title = steps.map(item => `${exactTime(item.at)} → ${exactTime(Date.parse(item.until))}`).join("\n");
     } else verb(t(quorum ? "Too few voters by the deadline: extended to {date}" : "No votes by the deadline: extended to {date}", { date }));
     return {};
@@ -449,14 +391,12 @@ function describe(row, event, context) {
   }
   if (Object.hasOwn(DECISION_STEPS, event.type)) {
     verb(t(event.type === "created" && event.open ? "Created and started voting" : DECISION_VERBS[event.type]));
-    // The result: a single choice's outcome, or a multiple choice's final counts.
     if (event.label) toneChip(what, t("Outcome: {label}", { label: shortText(event.label, 30) }), "green");
     else if (event.counts?.length) el(what, "span", "orbit-trajectory-subject", event.counts.map(item => `${shortText(item.label, 18)} ${item.count}`).join(" · "));
     if (event.text) el(what, "span", "orbit-trajectory-subject", event.text);
     return {};
   }
   if (event.type === "moved") {
-    // Names, or the folders when only the folder changed.
     const name = (path, other) => titleOf(path) !== titleOf(other) ? titleOf(path) : String(path || "").replace(/\.md$/i, "");
     verb(t(event.linked ? "Related document “{from}” moved to “{to}”" : "Document “{from}” moved to “{to}”", { from: name(event.from, event.to), to: name(event.to, event.from) }));
     return {};
@@ -487,7 +427,6 @@ function describe(row, event, context) {
   return { hint: "Open the comment", icon: "chevron-right", action: event.id && typeof comments?.open === "function" ? async () => { close?.(); await comments.open(event.id); } : null };
 }
 
-// Legend glyphs reuse the node shapes in a neutral color; the computed clock only when a row shows it.
 function legend(parent, kind = "review", computed = false) {
   const list = el(parent, "div", "orbit-trajectory-legend");
   const items = kind === "decision" ? [["Status change", { type: "created" }], ["Edit", { type: "context" }], ["Vote", { type: "ballot" }], ["Comment", { type: "comment" }],
@@ -503,8 +442,6 @@ function legend(parent, kind = "review", computed = false) {
   return list;
 }
 
-// timeline: a review's (api.reviews.timeline) or a decision's (decisionTimeline, kind "decision").
-// options: { app, close } where close() runs before navigating away (a hosting dialog closes itself first).
 function renderTrajectory(parent, timeline, options = {}) {
   const doc = parent.ownerDocument, app = options.app || doc.defaultView?.app, api = identity(app);
   ensureKitStyles(doc, "review");
@@ -521,12 +458,10 @@ function renderTrajectory(parent, timeline, options = {}) {
     return () => root.remove();
   }
   const { rounds, total, first } = roundsOf(events, timeline?.review?.round, kind);
-  // Lanes: people in the timeline's order (writers and agents first, reviewers last), then anyone else; unknown last.
   const laneOf = event => event.lane ?? event.actor ?? "";
   const lanes = [...new Set([...(timeline.lanes || []), ...events.map(laneOf).filter(Boolean), ...events.map(laneOf).filter(login => !login)])];
   const x = login => PAD + lanes.indexOf(login) * GAP, width = PAD + PAD_END + (lanes.length - 1) * GAP;
   root.style.setProperty("--orbit-trajectory-graph", `${width}px`);
-  // Layout, newest first: a dashed rule names each round above its events once there is more than one.
   const items = [], y = new Map();
   let top = HEAD;
   for (let index = events.length - 1; index >= 0; index--) {
@@ -544,7 +479,6 @@ function renderTrajectory(parent, timeline, options = {}) {
     if (login) api?.renderPerson?.(head, login); else el(head, "span", "orbit-person orbit-trajectory-unknown", "?");
   }
   legend(heads, kind, events.some(event => event.computed));
-  // Faint lane lines span each person's first to last event; the history line joins consecutive events.
   const tint = (node, login) => { if (login) node.style.setProperty("--orbit-person-hue", String(hueOf(api, login))); else node.classList.add("is-unknown"); return node; };
   for (const login of lanes) {
     const marks = events.map((event, index) => laneOf(event) === login ? y.get(index) : null).filter(value => value !== null);
@@ -570,7 +504,6 @@ function renderTrajectory(parent, timeline, options = {}) {
     const event = events[item.index], row = el(body, "div", "orbit-trajectory-row");
     row.style.top = `${item.top}px`; row.style.height = `${ROW}px`;
     row.dataset.type = event.type;
-    // A computed row (written by nobody) names no one.
     if (event.computed) row.classList.add("is-computed");
     const who = el(row, "span", "orbit-trajectory-who");
     if (event.unsynced || event.computed) who.classList.add("is-empty");
@@ -583,7 +516,6 @@ function renderTrajectory(parent, timeline, options = {}) {
     const when = el(row, "time", "orbit-trajectory-when", relativeTime(event.at));
     when.title = exactTime(event.at);
     if (Number.isFinite(event.at) && event.at > 0) when.setAttribute("datetime", new Date(event.at).toISOString());
-    // Every row keeps the cue's slot so times line up; rows that act show it on hover or focus.
     const cue = el(row, "span", "orbit-trajectory-cue");
     cue.setAttribute("aria-hidden", "true");
     const node = nodes.get(item.index), active = on => node?.classList.toggle("is-active", on);
@@ -600,7 +532,6 @@ function renderTrajectory(parent, timeline, options = {}) {
         try {
           const done = await action();
           if (done) {
-            // A short confirmation replaces the time for a moment; the exact time stays in its tooltip.
             when.textContent = t(done); row.classList.add("is-done");
             const timer = setTimeout(() => { when.textContent = relativeTime(event.at); row.classList.remove("is-done"); timers.delete(timer); }, 1600);
             timers.add(timer);
@@ -613,7 +544,6 @@ function renderTrajectory(parent, timeline, options = {}) {
     }
     rows.push(row);
   }
-  // Arrow keys move between rows that act; Enter or Space acts.
   body.addEventListener("keydown", event => {
     const current = rows.indexOf(event.target);
     if (current < 0) return;
@@ -626,7 +556,6 @@ function renderTrajectory(parent, timeline, options = {}) {
   return () => { for (const timer of timers) clearTimeout(timer); timers.clear(); root.remove(); };
 }
 
-// ----- Trajectory dialog: the page with its state and next steps, the graph, links to the page and the decision. -----
 class TrajectoryModal extends Modal {
   constructor(app, path) { super(app); this.path = path; this.serial = 0; this.closed = false; }
 
@@ -656,7 +585,6 @@ class TrajectoryModal extends Modal {
       else if (typeof board?.openDecision === "function") await board.openDecision(id);
       else throw new Error("Enable Orbit Decisions to open this decision.");
     }); });
-    // Live: review steps, journal records (votes, comments) and front matter edits of this page refresh it.
     const schedule = () => { clearTimeout(this.timer); this.timer = setTimeout(() => { void this.load(); }, 350); };
     const workspace = this.app.workspace, cache = this.app.metadataCache;
     this.refs = [
@@ -668,7 +596,6 @@ class TrajectoryModal extends Modal {
     void this.load();
   }
 
-  // The journal records the trajectory reads: the review decision with its ballots, and the threads anchored in the page.
   journalKey() {
     const api = identity(this.app);
     try {
@@ -703,7 +630,6 @@ class TrajectoryModal extends Modal {
     try { row = reviews.get(this.path); timeline = await reviews.timeline(this.path); }
     catch (error) { if (!this.closed && serial === this.serial) this.report(message(error), "error"); return; }
     if (this.closed || serial !== this.serial) return;
-    // The page's own moves join its history.
     const moved = [...moveEvents(identity(this.app), [this.path]), ...lifecycleEvents(this.app, [this.path])];
     if (moved.length && Array.isArray(timeline?.events)) timeline = { ...timeline, events: insertEvents(timeline.events, moved) };
     const key = JSON.stringify([row, timeline, language()]);
@@ -711,7 +637,6 @@ class TrajectoryModal extends Modal {
     this.key = key; this.row = row;
     this.renderHero(row, timeline);
     this.openDecision.hidden = !row?.decisionId;
-    // Keep the reader's place: the dialog body scrolls while the graph is rebuilt in place.
     const scroller = this.contentEl, scroll = scroller.scrollTop;
     this.cleanup?.(); this.body.replaceChildren();
     this.cleanup = renderTrajectory(this.body, timeline, { app: this.app, close: () => this.close() });
@@ -750,15 +675,13 @@ class TrajectoryModal extends Modal {
 
 async function openTrajectory(app, path) {
   if (typeof path !== "string" || !path) throw new Error("This page is not available for review.");
-  const modal = new TrajectoryModal(app, followPath(identity(app), path)); // A stored path of a page that moved since.
+  const modal = new TrajectoryModal(app, followPath(identity(app), path));
   modal.open();
   return modal;
 }
 
-// ----- Decision history: one decision's journal history as a timeline for renderTrajectory. -----
 const DEFINITION_FIELDS = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
 const SETTING_FIELDS = Object.freeze(["priority", "taskId", "permission", "editors"]);
-// Values that an optional field reads as when an event never wrote it.
 const FIELD_DEFAULTS = Object.freeze({ priority: "none", permission: "team", editors: [], taskId: "", links: [], rationale: "", outcome: "" });
 function stable(value) {
   if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
@@ -766,8 +689,6 @@ function stable(value) {
   return JSON.stringify(value ?? null);
 }
 const atOf = value => Date.parse(value || "") || 0;
-// A record's events in causal order (an event after its parents; equal depths by time), so events written in the same
-// millisecond keep their order.
 function inOrder(history) {
   const events = [...(history || [])], byId = new Map(events.map(event => [event.id, event])), depth = new Map();
   const depthOf = event => {
@@ -781,17 +702,6 @@ function inOrder(history) {
 }
 const optionLabel = (definition, choice) => choice === "other" ? t("Other") : definition?.options?.find(item => item.id === choice)?.label || t("Unavailable option");
 
-// { kind: "decision", id, title, decision, events, lanes, notes, state, status }. Events, oldest first: created {open},
-// started, ended {result: "outcome" | "counts", label | counts, text}, outcome (an outcome recorded or changed after
-// closing), reopened, definition {changes: [{field, from, to}]} (format 2 edits), context {text}, settings {changes},
-// links {changes}, ballot {change: cast | changed | withdrawn, choices, labels}, comment {id, text, reply, resolved},
-// tiebreak {choice, label} (the tie-breaker's record) and archived; each with `at` (ms) and `actor`. Computed steps
-// (`computed`, no actor, on the lane of the event before them) come from the vote's computed state (`state`, core
-// decisionState), which nothing writes: extended {until, reason: "empty" | "quorum", steps: [{at, until}]} for the
-// deadline steps nobody or too few had answered by (consecutive steps for the same reason fold into one row at the
-// first, `until` the last step's), and deadline {label | counts | tied, waiting, empty, name} where a vote still open
-// at its effective deadline ended. `status` is the dialog's chip (decisionStatus). Lanes: the owner first, then voters
-// and commenters as they appear. A packed decision is loaded first. Labels follow the definition each event saw.
 async function decisionTimeline(api, id) {
   if (typeof api?.get !== "function") throw new Error("Update and enable Orbit Identity first.");
   const notes = [];
@@ -800,7 +710,6 @@ async function decisionTimeline(api, id) {
   const decision = api.get("decision", id);
   if (!decision) throw new Error("Decision unavailable.");
   const ballots = decisionRecords(api, "ballot", id);
-  // A ballot as its events left it at a time; for the final counts of a multiple-choice vote.
   const ballotAt = (record, at) => {
     let state = null;
     for (const event of inOrder(record.history)) { if (atOf(event.at) > at) break; state = { ...(state || {}), ...(event.patch || {}) }; }
@@ -820,8 +729,6 @@ async function decisionTimeline(api, id) {
   const events = [], snapshots = [];
   let values = null;
   for (const event of inOrder(decision.history)) {
-    // An admin's step on another member's decision: written in the owner's name with an admin receipt (`by`, from the
-    // journal) or, from 0.0.9 only, as a marked event. Its row names the admin.
     const patch = event.patch || {}, at = atOf(event.at), actor = event.by || event.actor || "", admin = Boolean(event.by) || event.admin === true;
     const first = events.length;
     if (!values) {
@@ -837,7 +744,6 @@ async function decisionTimeline(api, id) {
       if (values.status === "open") events.push({ type: before.status === "closed" ? "reopened" : "started", at, actor });
       else if (closing) events.push({ type: "ended", at, actor, ...resultOf(values, at) });
     } else if (recorded) events.push({ type: "outcome", at, actor, ...resultOf(values, at) });
-    // A rationale written with the closing step explains the outcome; any other is the vote's context.
     if (changed("rationale")) {
       if ((closing || recorded) && values.rationale) events.at(-1).text = shortText(values.rationale, 60);
       else if (!closing && !recorded) events.push({ type: "context", at, actor, text: shortText(values.rationale, 80) || t("Cleared") });
@@ -873,21 +779,15 @@ async function decisionTimeline(api, id) {
       text: String(record.values.text || "").replace(/\s+/g, " ").trim().slice(0, 160), resolved: Boolean(root.values.resolved) });
   }
   if (decision.archived) events.push({ type: "archived", at: atOf(decision.archived.at), actor: decision.archived.actor || "" });
-  // Linked pages that moved after the decision was created (decision format 2 links).
   const pages = (Array.isArray(decision.values?.links) ? decision.values.links : []).filter(link => link?.kind === "page").map(link => followPath(api, link.target));
   events.push(...moveEvents(api, pages, { since: atOf(inOrder(decision.history)[0]?.at), linked: true }));
-  // The tie-breaker's record that counts for this round (decision format 2), in the tie-breaker's lane.
   const tiebreak = decision.tiebreak;
   if (tiebreak?.choice) events.push({ type: "tiebreak", at: atOf(tiebreak.at), actor: tiebreak.actor || "", choice: tiebreak.choice, label: optionLabel(definitionAt(atOf(tiebreak.at)), tiebreak.choice) });
-  // The computed vote: under decision format 2 each deadline step that nobody or too few had answered by moves the
-  // deadline 3 days (its reason as voteDeadline gives it at that step), and a vote still open at its effective deadline
-  // ends there. A conflicted record has no computed result.
   let team = null, state = null;
   try { team = typeof api.team === "function" ? api.team() || null : null; } catch { team = null; }
   try { state = Array.isArray(decision.values?.options) ? decisionState(decision, ballots, { team }) : null; } catch { state = null; }
   if (state && !state.conflicted) {
     const current = decision.values, first = Date.parse(current.closesAt || ""), step = EXTENSION_DAYS * 86400000;
-    // At most MAX_EXTENSIONS steps; each is decided once its deadline's grace period passed, so its reason is read then.
     for (let index = 0; index < Math.min(state.extensions, MAX_EXTENSIONS) && Number.isFinite(first); index++) {
       const at = first + index * step, until = new Date(at + step).toISOString();
       events.push({ type: "extended", computed: true, at, actor: "", until, steps: [{ at, until }],
@@ -900,27 +800,22 @@ async function decisionTimeline(api, id) {
         end.counts = order.map(choice => ({ label: optionLabel(current, choice), count: state.tally?.counts?.[choice] || 0 })).sort((a, b) => b.count - a.count);
       } else if (state.decidedBy === "votes" && state.outcome) end.label = optionLabel(current, state.outcome);
       else if (result.tied?.length) Object.assign(end, { tied: true, name: memberName(api, team?.tieBreaker || current.owner) });
-      // Decision format 2: "Other" leads a single-choice vote, so its owner decides the result.
       else if (result.other) end.other = true;
       events.push(end);
     }
   }
   events.sort((a, b) => a.at - b.at);
-  // Consecutive steps for the same reason (no other row between them) fold into one row at the first step.
   for (let index = events.length - 1; index > 0; index--) {
     const before = events[index - 1], event = events[index];
     if (event.type !== "extended" || before.type !== "extended" || before.reason !== event.reason) continue;
     before.steps.push(...event.steps); before.until = event.until; events.splice(index, 1);
   }
-  // A computed step stays on the lane of the event before it, so it adds no lane of its own.
   events.forEach((event, index) => { if (event.computed) event.lane = index ? events[index - 1].lane ?? events[index - 1].actor ?? "" : decision.values?.owner || ""; });
   const lanes = [...new Set([decision.values?.owner, ...events.map(event => event.actor)].filter(Boolean))];
   return { kind: "decision", id, title: decision.values?.title || "", decision, events, lanes, notes, state,
     status: decisionStatus(decision, state, team, login => memberName(api, login)) };
 }
 
-// A decision tied to a page (a review decision's page, or a document-bound decision's last page) adds that page's
-// deletions and restores to its history; while the page stays deleted the decision reads as archived by derivation.
 function withPageEvents(app, timeline) {
   const decision = timeline?.decision;
   if (!decision || !documentLifecycle(app)) return timeline;
@@ -933,17 +828,12 @@ function withPageEvents(app, timeline) {
     status: { label: t("Document deleted"), tone: "gray" } };
 }
 
-// The decision dialog's status chip, translated, from the computed vote (core decisionState): Archived, Conflict, Draft,
-// Voting (投票中), Counting (计票中: decision format 2, the grace period after the deadline), Tied, waiting for the
-// tie-breaker (平票，等待 {name} 拍板), Other leads, waiting for the owner (format 2) or Closed (已结束: ended at its
-// effective deadline or by its owner). Without a computed state (a malformed record) the stored status decides.
 function decisionStatus(decision, state = null, team = null, name = login => `@${login}`) {
   const values = decision?.values || {};
   if (decision?.archived) return { label: t("Archived"), tone: "gray" };
   if (state?.conflicted || Object.keys(decision?.conflicts || {}).length) return { label: t("Conflict"), tone: "red" };
   const phase = state?.phase || (values.status === "open" ? "voting" : values.status);
   if (phase === "draft") return { label: t("Draft"), tone: "gray" };
-  // Decision format 2: the deadline passed and its grace period runs; no ballot is taken until the vote settles.
   if (phase === "voting" && state?.counting) return { label: t("Counting"), tone: "orange" };
   if (phase === "voting") return { label: t("Voting"), tone: "accent" };
   if (state?.waiting === "owner" && state.result?.other) return { label: t("Other leads, waiting for the owner"), tone: "orange" };
@@ -951,9 +841,7 @@ function decisionStatus(decision, state = null, team = null, name = login => `@$
   return { label: t("Closed"), tone: "green" };
 }
 
-// ----- Decision history dialog: the question with its status, result and owner, the graph, links to the decision. -----
 class DecisionHistoryModal extends Modal {
-  // fromDialog: opened from the decision's own dialog, which stays open underneath (no second copy of it).
   constructor(app, id, { fromDialog = false } = {}) { super(app); this.id = id; this.fromDialog = fromDialog; this.serial = 0; this.closed = false; }
 
   onOpen() {
@@ -977,7 +865,6 @@ class DecisionHistoryModal extends Modal {
     this.openDecision = kitButton(links, "Open decision", "vote", ["quiet"]);
     this.openDecision.hidden = this.fromDialog;
     this.openDecision.addEventListener("click", () => { void this.attempt(() => this.showDecision()); });
-    // Live: new ballots, comments and steps refresh it in place.
     const schedule = () => { clearTimeout(this.timer); this.timer = setTimeout(() => { void this.load(); }, 350); };
     const workspace = this.app.workspace;
     this.refs = [["orbit-collab:changed", journalWatch(this.app, () => this.journalKey(), schedule)], ["orbit-language:changed", schedule], ["orbit-moves:changed", schedule]]
@@ -986,8 +873,6 @@ class DecisionHistoryModal extends Modal {
     void this.load();
   }
 
-  // The journal records the history reads: the decision (with its tie-break and archive state), its ballots and comments,
-  // and the team settings that decide its computed vote.
   journalKey() {
     const api = identity(this.app);
     try {
@@ -1008,7 +893,6 @@ class DecisionHistoryModal extends Modal {
     await this.app.workspace.getLeaf(false).openFile(file, this.found.line > 0 ? { eState: { line: this.found.line } } : {});
   }
   async showDecision() {
-    // From the decision's dialog, closing returns to it.
     if (this.fromDialog) { this.close(); return; }
     const decisions = this.decisions(), board = this.app.plugins?.plugins?.["orbit-board"];
     if (typeof decisions?.openDecision === "function") { this.close(); await decisions.openDecision(this.id); return; }
@@ -1033,7 +917,6 @@ class DecisionHistoryModal extends Modal {
     catch (error) { if (!this.closed && serial === this.serial) { this.report(message(error), "error"); this.body.replaceChildren(); } return; }
     if (this.closed || serial !== this.serial) return;
     timeline = withPageEvents(this.app, timeline);
-    // The computed vote changes at its effective deadline without any write: load again then.
     clearTimeout(this.deadlineTimer);
     const due = timeline.state?.phase === "voting" ? Date.parse(timeline.state.deadline || "") + (timeline.state.counting ? VOTE_GRACE_MS : 0) - Date.now() : NaN;
     if (due > 0) this.deadlineTimer = setTimeout(() => { void this.load(); }, Math.min(due + 50, 2147483647));
@@ -1041,7 +924,6 @@ class DecisionHistoryModal extends Modal {
     if (key === this.key) return;
     this.key = key;
     this.renderHero(timeline);
-    // Keep the reader's place: the dialog body scrolls while the graph is rebuilt in place.
     const scroller = this.contentEl, scroll = scroller.scrollTop;
     this.cleanup?.(); this.body.replaceChildren();
     this.cleanup = renderTrajectory(this.body, timeline, { app: this.app, close: () => this.close() });
@@ -1058,7 +940,6 @@ class DecisionHistoryModal extends Modal {
     question.addEventListener("click", () => { void this.attempt(() => this.showDecision()); });
     const meta = el(this.hero, "div", "orbit-ui-meta orbit-trajectory-meta"), status = timeline.status || decisionStatus(decision);
     toneChip(meta, status.label, status.tone);
-    // The result: the owner's outcome, or the computed one of a vote that ended at its deadline.
     const outcome = timeline.state ? timeline.state.outcome : values.status === "closed" ? values.outcome : "";
     if (outcome) toneChip(meta, t("Outcome: {label}", { label: shortText(optionLabel(values, outcome), 30) }), "green");
     if (values.owner) {
@@ -1066,7 +947,6 @@ class DecisionHistoryModal extends Modal {
       el(group, "span", "orbit-review-people-label", t("Owner"));
       api?.renderPerson?.(group, values.owner);
     }
-    // The last recorded change (computed steps are nobody's).
     const last = timeline.events.findLast(event => !event.computed)?.at;
     if (last) { const time = el(meta, "time", "", relativeTime(last)); time.title = exactTime(last); }
   }
@@ -1081,8 +961,6 @@ class DecisionHistoryModal extends Modal {
   }
 }
 
-// Opens a decision's change history and resolves with the dialog. A review decision's history is its page's review
-// trajectory (openTrajectory); callers choose.
 async function openDecisionHistory(app, id, options = {}) {
   if (typeof id !== "string" || !id) throw new Error("Decision unavailable.");
   const modal = new DecisionHistoryModal(app, id, options);

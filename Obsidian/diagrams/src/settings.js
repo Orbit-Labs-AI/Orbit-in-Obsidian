@@ -15,7 +15,6 @@ const DEFAULTS = Object.freeze({
 const LIMITS = { grow: [100, 160], maxHeight: [40, 100], minFont: [8, 14] };
 const CHOICES = { language: ['auto', 'en', 'zh'] };
 
-// Keeps known keys only, with values of the right type and in range.
 function sanitizeSettings(saved) {
   const settings = { ...DEFAULTS };
   for (const key of Object.keys(DEFAULTS)) {

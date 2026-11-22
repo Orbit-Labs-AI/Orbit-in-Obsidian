@@ -1,26 +1,11 @@
 "use strict";
-// The member's GitHub connection (Orbit Projects 0.0.1+). Nothing is read or sent until the member connects (or opens
-// Projects in a Git-synced team vault where local credentials already exist); device storage and data.json keep only the
-// source choice, never the token:
-//
-// - "auto": probes per-actor secret storage first, then GitHub CLI (`gh auth token --user <actor>`), then Git's HTTPS
-//   credential (`git credential fill`) for github.com so team members reuse their vault sync identity in one click.
-// - "token": a token the member pasted, kept in Obsidian's secret storage per actor and API base.
-// - "gh": the GitHub CLI's login (`gh auth token`), read again in each session.
-// - "git": the Git credential for https://github.com that syncs the vault (`git credential fill`), with prompts off.
-//
-// A token from the CLI or from Git is sent only to https://api.github.com. Each session checks once that GET /user names
-// the member's expected login before the token is used for anything else. The token stays inside this module's closure
-// and the clients it creates: never on the plugin instance, in vault files, logs, diagnostics or error messages.
 const { DEFAULT_BASE, createClient, isGitHubCom, normalizeBase } = require("./github");
 const { t } = require("../../orbit-core/runtime/i18n");
 
 const SECRET_ID = "orbit-projects-github";
 const SOURCES = Object.freeze(["auto", "token", "gh", "git"]);
-// Keep CLI/credential probes short so macOS Keychain or hung helpers cannot stall Obsidian (V3-19).
 const PROCESS_MS = 3000;
 const PROBE_BUDGET_MS = 4500;
-// After a failed check the connection is tried again on the next explicit action, or after this long.
 const RETRY_MS = 5 * 60 * 1000;
 
 const plausible = value => typeof value === "string" && value.length >= 8 && value.length <= 1024 && !/[\s\u0000-\u001f\u007f]/.test(value);
@@ -69,8 +54,6 @@ function deleteSecretById(app, id) {
   } catch { return false; }
 }
 
-// Whether the token was kept in secret storage (false: this session only).
-// A null value forgets the actor's token (and legacy unscoped secret when standalone or previously used).
 function writeSecret(app, value, actor = "", clearLegacy = false) {
   const key = secretKeyFor(actor);
   if (!value) {
@@ -86,8 +69,6 @@ function writeSecret(app, value, actor = "", clearLegacy = false) {
   } catch { return false; }
 }
 
-// Runs a program without a shell within `timeoutMs`. Returns `{ ok, stdout, stderr, code, killed }` so callers
-// can stop on non-ENOENT failures or timeouts instead of repeating stalled probes across candidate paths.
 function run(file, args, { input = null, cwd, env, timeoutMs = PROCESS_MS } = {}) {
   return new Promise(resolve => {
     let child;
@@ -111,7 +92,6 @@ function run(file, args, { input = null, cwd, env, timeoutMs = PROCESS_MS } = {}
 
 const isWindows = () => typeof process !== "undefined" && process.platform === "win32";
 
-// Obsidian started from the Dock, Finder or Start Menu often has a minimal PATH; check common CLI locations once each.
 function candidates(name, first = "") {
   const home = (typeof process !== "undefined" && process.env?.HOME) || "";
   const localAppData = (typeof process !== "undefined" && process.env?.LOCALAPPDATA) || "";
@@ -146,7 +126,6 @@ async function cliToken(actor = "") {
     const args = user ? ["auth", "token", "--hostname", "github.com", "--user", user] : ["auth", "token", "--hostname", "github.com"];
     let result = await run(file, args, { env, timeoutMs: remaining });
     if (user && !result.ok && !result.killed && result.code !== "ENOENT") {
-      // Fall back once without --user (older gh or multi-account desktop signed in under another login; check() verifies GET /user).
       const left = deadline - Date.now();
       if (left > 150) result = await run(file, ["auth", "token", "--hostname", "github.com"], { env, timeoutMs: left });
     }
@@ -167,7 +146,6 @@ async function gitToken(gitBinary, cwd, actor = "") {
     let result = await run(file, ["credential", "fill"], { input: inputFor(user), cwd, env, timeoutMs: remaining });
     let password = result.ok ? /^password=(.*)$/m.exec(result.stdout)?.[1]?.trim() : "";
     if (user && !password && !result.killed && result.code !== "ENOENT") {
-      // Fall back once without username= (e.g. generic x-access-token store entries); check() still enforces actor.
       const left = deadline - Date.now();
       if (left > 150) {
         result = await run(file, ["credential", "fill"], { input: inputFor(""), cwd, env, timeoutMs: left });
@@ -180,7 +158,6 @@ async function gitToken(gitBinary, cwd, actor = "") {
   return null;
 }
 
-// The connection of this device: state(), connect(), restore(), client(), invalidate(), disconnect(), probeLocalSources().
 function createConnection(app, { gitBinary = () => "", cwd = () => undefined, allowLoopbackHttp = () => false, http = undefined, onInvalidate = null } = {}) {
   let token = null, login = "", base = "", source = "", resolvedSource = "", activeActor = "", activeSecretId = "", failed = null;
   const memoryByActor = new Map();
@@ -200,7 +177,6 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
     try { onInvalidate?.({ source: prevSource, base: prevBase, code, message: failed.message }); } catch {}
   };
 
-  // GET /user must succeed; when `actor` is set or `requireActor` is true, it must match `expectedActor || actor`.
   async function check(value, apiBase, actor, request, requireActor = true, expectedActor = "") {
     if (requireActor && !actor) {
       const err = new Error(t("Orbit Identity must identify your account before connecting to GitHub."));
@@ -220,7 +196,6 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
     return viewer;
   }
 
-  // Reads the token of an explicit non-"auto" `wanted` source for `apiBase`, or throws an actionable message.
   async function tokenOf(wanted, apiBase, pasted, actor, expectedActor = "") {
     if (!SOURCES.includes(wanted)) throw new Error(t("Choose how to connect to GitHub."));
     if (wanted !== "token" && !isGitHubCom(apiBase)) throw new Error(t("The GitHub CLI and the Git credential work only with github.com. Paste a token for {host}.", { host: new URL(apiBase).host }));
@@ -240,8 +215,6 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
     return { value, secretId: "" };
   }
 
-  // Non-blocking multi-source probe for `source: "auto"` on github.com:
-  // 1) per-actor secretStorage (then fallback unscoped secretStorage if /user matches), 2) gh auth token --user <actor>, 3) git credential fill.
   async function resolveAuto(apiBase, actor, expectedActor, request, requireActor) {
     if (!isGitHubCom(apiBase)) {
       throw new Error(t("The GitHub CLI and the Git credential work only with github.com. Paste a token for {host}.", { host: new URL(apiBase).host }));
@@ -306,7 +279,6 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
   return {
     SECRET_ID,
     state: () => ({ source, resolvedSource: resolvedSource || source, login, base, actor: activeActor, connected: Boolean(token) }),
-    // Quick local check for api.connected() without spawning processes or sending HTTP requests.
     usable(wanted, apiBase, actor = "") {
       const at = norm(apiBase);
       if (!at || !SOURCES.includes(wanted)) return false;
@@ -315,7 +287,6 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
       if (wanted === "token") { const saved = readSecret(app, actor) || getMemory(actor); return Boolean(saved && saved.base === at); }
       return isGitHubCom(at);
     },
-    // Local-only credential availability check (never sends network requests or exposes tokens).
     async probeLocalSources({ apiBase = DEFAULT_BASE, actor = "", allowProcess = true } = {}) {
       const at = norm(apiBase);
       if (!at || !isGitHubCom(at)) return { available: false, sources: [] };
@@ -421,7 +392,6 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
   };
 }
 
-// Explicit confirmation before storing or sending a GitHub token to a custom (non-api.github.com) host (V3-21).
 function confirmApiHost(app, targetBase) {
   let host = "";
   try { host = new URL(String(targetBase || "")).host; } catch { return Promise.resolve(false); }
@@ -451,8 +421,6 @@ function confirmApiHost(app, targetBase) {
   });
 }
 
-// "Connect GitHub…": automatic vault-identity sign-in plus the three explicit sources. `onConnect` does the work and may
-// throw; when an account mismatch occurs, offers explicit per-device cross-account authorization.
 function openConnectDialog(app, { apiBase, actor = "", onConnect, probeLocal = null }) {
   const { Modal, Notice, Setting } = require("obsidian");
   const kit = require("../../orbit-core/collab/ui-kit");

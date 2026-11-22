@@ -6,20 +6,16 @@ const { splitText, joinText, renameInRules, renameInRuleText } = require('./rule
 const { traceOps, kindAfter, checkOp } = require('./disk-move');
 const { getT } = require('./strings-core');
 
-// The file an entry goes to: <store>/<historyPlace>/<YYYY-MM>/<device>.jsonl with store layout 2,
-// else .split-explorer-history/<YYYY-MM>-<device>.jsonl.
 function historyFile(entry, store = null, historyPlace = 'log/explorer') {
   const month = entry.time.slice(0, 7);
   return store ? `${store}/${historyPlace}/${month}/${entry.device}.jsonl` : `${HISTORY_DIR}/${month}-${entry.device}.jsonl`;
 }
 
-// The month and device a history file is for, in either place, or null for another file.
 function historyFileInfo(path) {
   const match = /(?:^|\/)(?:(\d{4}-\d{2})-([0-9a-f]{6,16})|(\d{4}-\d{2})\/([0-9a-f]{6,16}))\.jsonl$/.exec(String(path));
   return match ? { month: match[1] ?? match[3], device: match[2] ?? match[4] } : null;
 }
 
-// The first month (UTC, as entries are timed) that pruning keeps: HISTORY_KEEP_MONTHS before the month of `date`.
 function keptSince(date = new Date(), months = HISTORY_KEEP_MONTHS) {
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() - months, 1)).toISOString().slice(0, 7);
 }
@@ -106,13 +102,11 @@ function parseHistory(text) {
       const entry = JSON.parse(line);
       if (isEntry(entry)) entries.push(entry);
     } catch {
-      // A line cut short or edited by hand: leave it out.
     }
   }
   return entries;
 }
 
-// Direct parent entry IDs referenced by `entry` (Lamport `refs` plus implicit causal targets `undoes`, `before`, `snapshot`).
 function parentIdsOf(entry) {
   const refs = [];
   if (Array.isArray(entry?.refs)) {
@@ -138,9 +132,6 @@ function compareEntries(a, b) {
   return a.id === b.id ? 0 : a.id < b.id ? -1 : 1;
 }
 
-// Causal + timestamp ordering newest first, each once (`SLICE7-03`).
-// Honors `refs` / `undoes` / `before` / `snapshot` causal edges first (immune to skewed offline wall clocks) via Kahn's
-// topological emission of tips (children before parents), breaking concurrent ties with `compareEntries`.
 function sortEntries(entries) {
   const byId = new Map();
   for (const entry of entries) if (entry?.id) byId.set(entry.id, entry);
@@ -186,19 +177,15 @@ function sortEntries(entries) {
     if (added) pushSortedTip();
   }
   if (out.length < byId.size) {
-    // Graceful fallback if corrupt/crafted refs ever form a cycle: emit remaining entries by compareEntries.
     const rest = [...byId.values()].filter((e) => !emitted.has(e.id)).sort((a, b) => compareEntries(b, a));
     out.push(...rest);
   }
   return out;
 }
 
-// Incrementally updates an already-sorted newest-first history cache when a new local entry arrives (`SLICE7-05`).
-// Avoids rescanning every JSONL file on disk per edit.
 function insertSortedEntry(entries, entry) {
   if (!Array.isArray(entries) || !entry?.id) return sortEntries(entry ? [entry] : []);
   const withoutDup = entries.filter((e) => e.id !== entry.id);
-  // Fast path: when the new entry references the current head(s) or is newer than the first item, prepend directly.
   const parents = new Set(parentIdsOf(entry));
   if (withoutDup.length === 0 || (parents.has(withoutDup[0].id) || (!parentIdsOf(withoutDup[0]).includes(entry.id) && compareEntries(entry, withoutDup[0]) > 0))) {
     return [entry, ...withoutDup];
@@ -206,7 +193,6 @@ function insertSortedEntry(entries, entry) {
   return sortEntries([entry, ...withoutDup]);
 }
 
-// Causal reachability: whether `candidate` causally descends from `target.id` via `refs`/targets.
 function isDescendant(candidate, targetId, byId, memo = new Map(), visiting = new Set()) {
   if (!candidate || candidate.id === targetId) return false;
   if (memo.has(candidate.id)) return memo.get(candidate.id);
@@ -237,7 +223,6 @@ function isNewer(entry, than, entries = null) {
   return compareEntries(entry, than) > 0;
 }
 
-// Returns entries causally or chronologically newer than `than` in newest-first order (`SLICE7-03`).
 function entriesNewerThan(entries, than) {
   if (!than) return [];
   const sorted = sortEntries(entries);
@@ -248,7 +233,6 @@ function entriesNewerThan(entries, than) {
   return sorted.filter((entry) => isDescendant(entry, than.id, byId, memo) || (!isDescendant(than, entry.id, byId) && compareEntries(entry, than) > 0));
 }
 
-// Whether an incoming synced `rename` event should NOT append another redundant JSONL record (`SLICE7-03`).
 function shouldSuppressPulledRename(entries, from, to, nowMs = Date.now(), windowMs = Math.max(PULL_SUPPRESS_MS * 10, 60e3)) {
   if (!Array.isArray(entries) || !from || !to) return false;
   const f = String(from).toLowerCase(), t = String(to).toLowerCase();

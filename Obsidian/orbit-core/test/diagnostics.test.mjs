@@ -50,7 +50,6 @@ describe("orbit-core runtime/diagnostics", () => {
     assert.ok(localLines.some(r => r.event === "slow.op" && r.data.note === "<token>"));
     assert.ok(localLines.some(r => r.event === "perf.summary"));
 
-    // Manual export includes perf on the shared writer.
     log.perf("manual.op", 400);
     await sink.exportToShared();
     assert.equal(sharedWrites.length, 2);
@@ -95,12 +94,10 @@ describe("orbit-core runtime/diagnostics", () => {
     };
     const asleep = sleepGuard(() => wall, () => mono, { powerMonitor: pm, heartbeat: false });
 
-    // Normal monotonic advance matching wall clock -> not sleep.
     wall += 500;
     mono += 500;
     assert.equal(asleep(500), false);
 
-    // Electron powerMonitor suspend/resume catches macOS mach_continuous_time sleep where mono advances too.
     listeners.get("suspend")();
     wall += 120_000;
     mono += 120_000;

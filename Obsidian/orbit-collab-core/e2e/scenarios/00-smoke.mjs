@@ -1,5 +1,3 @@
-// Infrastructure smoke check: two devices of two members start isolated, load the suite, and one Orbit Sync cycle on
-// the maintainer pushes a note that the member's cycle pulls, with the maintainer's Git identity on the commit.
 import { syncNow, writeNote, readNote, log, actor, readDisk } from '../lib.mjs';
 import { PLUGINS } from '../env.mjs';
 
@@ -16,10 +14,7 @@ export default {
     ctx.check('maint cycle ends synced with nothing unpushed', pushed?.state === 'synced' && !pushed.unpushed, { state: pushed?.state, unpushed: pushed?.unpushed, message: pushed?.message });
     const pulled = await syncNow(bob);
     ctx.check('bob1 cycle ends synced', pulled?.state === 'synced', { state: pulled?.state, message: pulled?.message });
-    // Identity writes a new Human note's properties (dates, Author) when it is created, so the pulled note is maint's text
-    // below that front matter, the same in Obsidian's vault and on disk.
     const body = note => typeof note === 'string' ? note.replace(/^---\n[\s\S]*?\n---\n/, '') : null;
-    // The cycle ends when Git has written the file; Obsidian lists it a moment later, when its file watcher reports it.
     await bob.waitFor(rel => Boolean(window.app.vault.getAbstractFileByPath(rel)), [rel], { timeout: 15000, label: 'the pulled note in Obsidian\'s index' }).catch(() => null);
     const inVault = await readNote(bob, rel), onDisk = await readDisk(ctx.device('bob1'), rel);
     ctx.check('bob1 vault has the note with the same text', body(inVault) === text && inVault === onDisk, inVault === onDisk ? '' : { inVault, onDisk });

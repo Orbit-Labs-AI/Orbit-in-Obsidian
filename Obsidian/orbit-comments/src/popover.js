@@ -1,7 +1,4 @@
 "use strict";
-// A floating card beside the passage, for when the margin is off or the pane too narrow for it (R5: there is no
-// comments sidebar). It holds either a new comment's composer or one thread. One at a time; Escape or Close dismisses
-// it and a draft's text stays for the next comment on that note.
 const { Component } = require("obsidian");
 const { anchoredPanel } = require("../../orbit-collab-core/comment-panel");
 const { createLiveEditor, SUBMIT_SHORTCUT } = require("../../orbit-collab-core/live-editor");
@@ -9,7 +6,6 @@ const { renderDiscussion, node } = require("../../orbit-collab-core/discussion")
 const { liveMarkdown } = require("../../orbit-collab-core/comment-render");
 const { t } = require("../../orbit-core/runtime/i18n");
 const kit = require("../../orbit-collab-core/ui-kit");
-// A kit button's visible label (ui-kit.js keeps it in .orbit-ui-btn-label).
 function setLabel(button, text) { const label = button.querySelector(".orbit-ui-btn-label"); if (label) label.textContent = text; else button.textContent = text; }
 
 const POST_ERRORS = ["Identity or view changed. Recapture the passage; your text is kept.", "Enter a comment first."];
@@ -20,7 +16,6 @@ function documentOf(anchor) {
 class CommentPopover {
   constructor(plugin) { this.plugin = plugin; this.current = null; }
   get topicId() { return this.current?.topicId || ""; }
-  // A new panel in the anchor's window; the previous one closes first.
   frame(anchor, label, extra = {}) {
     this.close();
     const doc = documentOf(anchor) || this.plugin.app.workspace.containerEl?.ownerDocument || globalThis.document;
@@ -31,14 +26,12 @@ class CommentPopover {
     this.current = current;
     return current;
   }
-  // The passage as it renders in the note (display Markdown from excerpt.quoteMarkdown).
   quote(parent, current, markdown, path, whole = false) {
     const box = node(parent, "div", `orbit-comments-popover-quote${whole ? " is-document" : ""}`);
     if (whole || !markdown) { box.textContent = t(whole ? "Whole document" : "The commented text was changed or removed."); return box; }
     void liveMarkdown(this.plugin.app, current.owner, box, path).update(markdown);
     return box;
   }
-  // The composer for a captured passage. Send posts the thread, then the card shows it.
   compose(capture, anchor) {
     const plugin = this.plugin, path = capture.anchor.path, kept = (plugin.composeDrafts ||= new Map()), whole = capture.anchor.kind === "document";
     const key = typeof plugin.composeDraftKey === "function" ? plugin.composeDraftKey(capture.anchor) : path;
@@ -75,7 +68,6 @@ class CommentPopover {
     current.panel.show(false); current.editor.refreshPreview?.(); current.editor.layout?.(); current.editor.focus();
     return current;
   }
-  // One document thread, expanded with its replies and composer.
   thread(topicId, { anchor = null, commentId = "" } = {}) {
     const plugin = this.plugin, api = plugin.requireProvider(), root = api.get("comment", topicId);
     if (!root || root.values.documentId !== topicId) throw new Error("Document thread is unavailable.");
@@ -87,7 +79,6 @@ class CommentPopover {
       if (location.status === "attached" && location.deleted) quote.textContent = t("The commented text was deleted.");
       else void api.comments.displayQuote?.(topicId).then(markdown => { if (this.current === current && markdown) { quote.replaceChildren(); void liveMarkdown(plugin.app, owner, quote, path).update(markdown); } });
     }
-    // The re-select tool for members who may edit the note; while the thread waits for its new passage, a hint and Cancel.
     if (!whole) {
       const row = current.rangeRow = node(content, "div", "orbit-comments-popover-range");
       current.rangeText = node(row, "span", "");
@@ -102,7 +93,6 @@ class CommentPopover {
     if (commentId) plugin.flashComment(slot, commentId, current.discussion);
     return current;
   }
-  // The thread's Change range row follows the plugin's re-select state and the member's rights.
   refreshRange() {
     const current = this.current; if (!current?.rangeRow) return;
     const waiting = this.plugin.reattaching?.id === current.topicId;
@@ -116,7 +106,7 @@ class CommentPopover {
   close() {
     const current = this.current; if (!current) return;
     this.current = null;
-    try { current.discussion?.(); } catch { /* Its owner already removed it. */ }
+    try { current.discussion?.(); } catch {}
     current.editor?.destroy?.();
     this.plugin.removeChild(current.owner); current.content.remove();
   }

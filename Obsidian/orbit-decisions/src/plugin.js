@@ -4,13 +4,11 @@ const { Plugin, MarkdownView, Notice, EditorSuggest, TFile, setIcon } = require(
 const { t, configureI18n, registerCatalogs } = require("../../orbit-core/runtime/i18n");
 const { releaseKitStyles } = require("../../orbit-core/ui/kit-styles");
 const { createLogger } = require("../../orbit-core/runtime/diagnostics");
-// Admins (Identity 0.0.9) pass the bundle's edit checks; builds of the core before 0.0.9 have no resolver to configure.
 const permissions = require("../../orbit-core/collab/permissions");
 const { manages } = require("./admin");
 const { safePath, archivedPath } = require("../../orbit-core/collab/markdown");
 const { place, followLayout } = require("../../orbit-core/collab/store-layout");
 const { newId } = require("../../orbit-core/runtime/ids");
-// Review decisions: the page each one reviews.
 const { reviewsByDecision } = require("../../orbit-core/collab/trajectory");
 
 const DECISION_LOCALES = [
@@ -42,19 +40,12 @@ const DECISION_LOCALES = [
   }),
 ];
 registerCatalogs(DECISION_LOCALES);
-// Ending a vote (results.js), lists as options (lists.js), where a block may go (placement.js) and the quick vote (quick.js).
 const { endPlan, tieBreakerOf, REPAIRABLE, repairable } = require("./results");
 const { parseListSelection, listItem } = require("./lists");
 const { blockedAtLine } = require("./placement");
-// One fence parser for decision blocks: indented, quoted (callouts) and ~~~ fences too (homes.js, locate, references).
 const { decisionBlocks, splitLinePrefix } = require("./fences");
 const { QuickVote, openQuickVote } = require("./quick");
-// Deleted pages (Orbit Collab 0.1.0): a document-bound decision of a deleted page is archived by derivation (homes.js
-// remembers where each block lives; notifications.js holds the rule every plugin shares).
 const { DecisionHomes } = require("./homes");
-// The rest of the plugin (0.1.0-dev.5): DOM builders (ui.js), errors, the vote as views read it (vote-view.js), the other
-// plugins (providers.js), decision blocks in notes (blocks.js), the card in a note, the dialogs, the decision dialog
-// (dialog/) and the agent requests (agent.js).
 const { element, report, kitButton } = require("./ui");
 const { errorMessage, coded, endRefusal, notifyError } = require("./errors");
 const { priorityOf, hasConflicts, teamOf, voteState, coldDecision, effective, pageDeleted, sameHeads } = require("./vote-view");
@@ -64,8 +55,6 @@ const { DecisionCardChild } = require("./card");
 const { OpenDecisionModal, CreateDecisionModal, CreatedModal } = require("./modals");
 const { DecisionModal } = require("./dialog/shell");
 
-// The slash menu at the start of a line: /投票 or /vote starts a quick vote in place, /决策 or /decision opens the full
-// dialog; a bare "/" offers both.
 const SLASH_COMMANDS = Object.freeze([
   Object.freeze({ id: "vote", names: ["vote", "投票"], title: "Start a vote", note: "Question and options, right here", icon: "vote" }),
   Object.freeze({ id: "decision", names: ["decision", "决策"], title: "New decision…", note: "Every setting in one dialog", icon: "scale" }),
@@ -85,7 +74,6 @@ class DecisionSlashSuggest extends EditorSuggest {
     const query = parts.body.slice(1);
     if (query.length > 12 || /[\s/]/.test(query)) return null;
     if (!slashMatches(query).length) return null;
-    // The block takes this line: never inside front matter, a code block or a comment (HTML or %%).
     if (blockedAtLine(editor, cursor.line, cursor.ch)) return null;
     return { start: { line: cursor.line, ch: before.length - parts.body.length }, end: cursor, query };
   }
@@ -119,7 +107,6 @@ class DecisionSlashSuggest extends EditorSuggest {
     });
   }
 }
-// Why a selected list cannot become a vote (parseListSelection codes), for the disabled menu item.
 const LIST_REASONS = Object.freeze({ few: "it needs at least two items", nesting: "the list levels are unclear", outside: "other text is selected" });
 
 function resolveUiLanguage(app) {
@@ -128,15 +115,15 @@ function resolveUiLanguage(app) {
   try {
     const fromVault = app?.vault?.getConfig?.("language");
     if (fromVault) return fromVault;
-  } catch { /* ignore */ }
+  } catch {}
   try {
     const fromStorage = globalThis.localStorage?.getItem?.("language");
     if (fromStorage) return fromStorage;
-  } catch { /* ignore */ }
+  } catch {}
   try {
     const fromMoment = globalThis.moment?.locale?.();
     if (fromMoment) return fromMoment;
-  } catch { /* ignore */ }
+  } catch {}
   return "zh-CN";
 }
 
@@ -147,7 +134,6 @@ class OrbitDecisionsPlugin extends Plugin {
     registerCatalogs(DECISION_LOCALES);
     configureI18n(() => resolveUiLanguage(this.app));
     this.active = true;
-    // Decision reference notes live in the store layout's decisions folder.
     void followLayout(this);
     this.renderers = new Set();
     this.modals = new Set();
@@ -156,20 +142,13 @@ class OrbitDecisionsPlugin extends Plugin {
       openDecision: (id, options) => this.guard(() => this.openDecision(id, options)),
       openDiscussion: (id, options) => this.openDiscussion(id, options),
       proposeFromTask: id => this.proposeFromTask(id),
-      // New decision without a note; it gets a reference note like a proposal.
       create: defaults => this.create(defaults),
-      // The note that holds a decision ({ path, line }) or null.
       locate: id => this.locate(id),
-      // One-click ballot outside the dialog (Notify's To-do): vote(id, choices) resolves { decisionId, choices }.
       vote: (id, choices) => this.vote(id, choices),
-      // A decision whose every block placement was in notes that are deleted now and that has no other home: {path, at,
-      // by, commit} of the newest deletion, else null (0.1.0; synchronous, never throws). Board, Notify and the reminder
-      // service archive such a decision by derivation (notifications.js boundDecision).
       documentBound: id => { try { return this.homes?.bound(id) || null; } catch { return null; } },
       query: () => provider(this.app)?.list("decision") || [],
       request: request => this.request(request),
     };
-    // A ready or unloading Comments instance replaces every rendered decision thread.
     this.registerEvent(this.app.workspace.on("orbit-comments:ready", () => this.commentsChanged(false)));
     this.registerEvent(this.app.workspace.on("orbit-comments:unload", () => this.commentsChanged(true)));
     this.watchHomes();
@@ -183,8 +162,6 @@ class OrbitDecisionsPlugin extends Plugin {
         element(container, "p", t("Invalid orbit-decision block: {message}", { message: errorMessage(error) }), "orbit-decisions-missing");
       }
     });
-    // The commands place a vote like the slash menu does (commandSource): never in front matter, a code block or a
-    // comment, never inside a line and never over a selection.
     this.addCommand({
       id: "insert-decision",
       name: t("Insert a new decision"),
@@ -194,8 +171,6 @@ class OrbitDecisionsPlugin extends Plugin {
         new CreateDecisionModal(this, source, api.getActor()).open();
       }),
     });
-    // Quick creation: the vote popover at the cursor, and a selected Markdown list turned into a vote (editor menu, or
-    // this command over a selected list: the popover then says that the list becomes the vote).
     this.addCommand({
       id: "start-vote",
       name: t("Start a vote at the cursor"),
@@ -207,26 +182,20 @@ class OrbitDecisionsPlugin extends Plugin {
       }),
     });
     this.registerEvent(this.app.workspace.on("editor-menu", (menu, editor, info) => this.offerListVote(menu, editor, info)));
-    // The quick vote belongs to its note: switching away closes it (nothing was written yet).
     this.registerEvent(this.app.workspace.on("active-leaf-change", () => openQuickVote()?.close()));
-    // Nothing is written when a deadline passes: every view computes the vote from the records (decisionState), and the
-    // dialog and the cards refresh at a vote's effective deadline.
     this.addCommand({
       id: "open-decision",
       name: t("Browse decisions or open the selected reference"),
       callback: () => this.guard(() => {
         const selection = this.app.workspace.getActiveViewOfType(MarkdownView)?.editor.getSelection().trim() || "";
         if (selection) {
-          try { this.openDecision(referenceId(selection)); return; } catch (_) { /* Let the user repair the selected reference. */ }
+          try { this.openDecision(referenceId(selection)); return; } catch (_) {}
         }
         new OpenDecisionModal(this, selection).open();
       }),
     });
   }
 
-  // Where decision blocks live (homes.js): built at layout ready, kept current by edits and renames; a deleted note keeps
-  // its entry. A lifecycle change reads notes deleted before this device indexed them from Git, once each, and the views
-  // follow; other plugins hear of new placements through orbit-collab:changed.
   watchHomes() {
     this.homes = new DecisionHomes(this);
     const cache = this.app.metadataCache, vault = this.app.vault;
@@ -239,17 +208,14 @@ class OrbitDecisionsPlugin extends Plugin {
     this.app.workspace.onLayoutReady?.(() => { if (this.active) void this.homes?.scan().then(learn, learn); });
   }
 
-  // One write at a time from this plugin, so two actions on the same device never race.
   enqueue(action) {
     const run = (this.writes || Promise.resolve()).then(action);
     this.writes = run.catch(() => {});
     return run;
   }
 
-  // Every open card and dialog, once in their next frame (cards redraw only when what they show changed).
   refreshViews() { for (const renderer of [...(this.renderers || [])]) (renderer.refreshSoon || renderer.refresh)?.call(renderer); }
 
-  // A dialog this plugin opened from a shared module (the change history): it closes with the plugin.
   track(modal) {
     if (!modal || typeof modal.onClose !== "function") return modal;
     this.modals.add(modal);
@@ -258,8 +224,6 @@ class OrbitDecisionsPlugin extends Plugin {
     return modal;
   }
 
-  // A packed (cold) decision loads for this session; views re-render from Identity's change event. A failure shows on
-  // the view and is tried again a minute later, so a missing pack is not read again on every render.
   warmDecision(id) {
     const api = provider(this.app);
     if (!api || typeof api.thaw !== "function" || (this.warmErrors?.has(id) && Date.now() - (this.warmFailedAt?.get(id) || 0) < 60000)) return null;
@@ -270,10 +234,6 @@ class OrbitDecisionsPlugin extends Plugin {
     this.warming.set(id, run);
     return run;
   }
-  // A ballot cast outside the dialog (Notify's To-do option buttons) for the current actor: the dialog's checks (a fresh
-  // identity without diagnostics, a conflict-free decision that is voting now and not archived, an eligible voter, the
-  // current options and mode, a conflict-free own ballot; Other needs the dialog's written answer and a review decision
-  // its page's verdict), then the journal's (deadline, also under decision format 2). Errors are translated.
   async vote(id, choices) {
     try {
       const actor = provider(this.app)?.getActor?.() || "";
@@ -300,16 +260,10 @@ class OrbitDecisionsPlugin extends Plugin {
     } catch (error) { throw new Error(errorMessage(error)); }
   }
 
-  // Request operations load a packed decision before they read it.
   async thawDecision(api, id) {
     if (coldDecision(api, id) && typeof api.thaw === "function") await api.thaw({ keys: [`decision/${id}`] });
   }
 
-  // Ends a vote under the decided rules (results.js) for the dialog and decision.end, from its computed state at the
-  // moment of writing: before its effective deadline the owner's close (a running tie that someone else breaks stops
-  // voting now under decision format 2, and waits for their choice); after it only the owner who breaks a tie closes it
-  // with `choice`. Nothing else is written for a deadline. expectedHeads guards the decision; `choice` is refused when
-  // the votes no longer tie.
   endVote(id, { expectedHeads, choice = "", actor } = {}) {
     return this.enqueue(async () => {
       const api = await freshIdentity(this.app, actor);
@@ -327,10 +281,6 @@ class OrbitDecisionsPlugin extends Plugin {
     });
   }
 
-  // Resolves a conflict that two of the owner's devices left in a vote's status, outcome or deadline (the dialog's
-  // Resolve conflicts step; nothing repairs one by itself): one write that names every conflicting field (resolve),
-  // against the heads the choice was made on. The kept state must be one a vote can have: a closed single-choice vote
-  // with a result among its options, an open one without a result.
   repairVote(id, { expectedHeads, actor, patch } = {}) {
     return this.enqueue(async () => {
       const api = await freshIdentity(this.app, actor);
@@ -351,9 +301,6 @@ class OrbitDecisionsPlugin extends Plugin {
     });
   }
 
-  // The quick vote at the cursor, or over a selected list (source.replace): Start voting creates and opens the vote and
-  // puts its block in place with one editor change; More settings… continues in the full dialog; Escape returns to the
-  // editor unchanged.
   quickVote(source, { title = "", options = [] } = {}) {
     const actor = requireIdentity(this.app).getActor();
     return new QuickVote(this.app, {
@@ -373,16 +320,11 @@ class OrbitDecisionsPlugin extends Plugin {
     const id = newId();
     await this.enqueue(() => api.mutate("decision", id, { title: values.title, options: values.labels.map((label, index) => ({ id: `option-${index + 1}`, label })),
       mode: "single", allowOther: true, eligible: [], quorum: 1, closesAt: values.closesAt || "", status: "open", outcome: "", rationale: "", taskId: "", priority: "none", permission: "team" }));
-    // Created: the block goes in and a notice offers Undo, or the dialog shows the reference to copy (never a second
-    // decision).
     let placement = null;
     try { placement = insertBlock(source, id); } catch (error) { new CreatedModal(this, id, error).open(); }
     if (placement) this.offerStartUndo(id, placement);
   }
 
-  // After a quick vote or a list turned into a vote: one notice, "Vote started · Undo". Undo deletes the vote (with any
-  // ballots and discussion; Identity keeps a receipt) and takes its block out of the note, restoring a list that became
-  // the vote. The editor's own undo only takes the block out: the vote stays (Browse decisions finds it).
   offerStartUndo(id, placement) {
     const doc = globalThis.activeDocument || globalThis.document;
     if (!doc?.createDocumentFragment) { new Notice(t("Vote started")); return; }
@@ -409,8 +351,6 @@ class OrbitDecisionsPlugin extends Plugin {
     catch (error) { new Notice(t("The vote was deleted, but its block could not be taken out of the note: {message}", { message: errorMessage(error) })); }
   }
 
-  // "Turn into a vote" in the editor menu when the selection holds a Markdown list; disabled, with the reason, when the
-  // list cannot become options as selected.
   offerListVote(menu, editor, info) {
     const offer = this.listOffer(editor, info);
     if (!offer) return;
@@ -425,7 +365,6 @@ class OrbitDecisionsPlugin extends Plugin {
     const file = info?.file;
     if (!this.active || !file || file.extension !== "md" || !safePath(file.path) || archivedPath(file.path, this.app) || !editor?.somethingSelected?.()) return null;
     const from = editor.getCursor("from"), to = editor.getCursor("to");
-    // A selection that ends at the start of a line does not take that line.
     const last = to.ch === 0 && to.line > from.line ? to.line - 1 : to.line, lines = [];
     for (let line = from.line; line <= last; line++) lines.push(editor.getLine(line));
     if (!lines.some(line => listItem(line))) return null;
@@ -453,9 +392,6 @@ class OrbitDecisionsPlugin extends Plugin {
     new CreateDecisionModal(this, null, api.getActor(), defaults).open();
   }
 
-  // A review decision's page; else the decision's generated reference note, else the first note outside archives that
-  // holds its block (the line of its fence): the notes the homes index names first, then the open editors (a block not
-  // saved yet), and every note with code blocks only until the index finished its first scan.
   async locate(id) {
     const review = reviewsByDecision(this.app).get(id);
     if (review && this.app.vault.getAbstractFileByPath(review.path) instanceof TFile) return { path: review.path, line: 0 };
@@ -482,7 +418,6 @@ class OrbitDecisionsPlugin extends Plugin {
     if (!this.homes?.scanned) {
       for (const file of this.app.vault.getMarkdownFiles()) {
         if (file.path === reference || !usable(file)) continue;
-        // Only notes with code blocks can hold a decision block; the metadata cache spares reading the rest.
         const sections = this.app.metadataCache.getFileCache(file)?.sections;
         if (sections && !sections.some(section => section.type === "code")) continue;
         const found = await inFile(file);
@@ -507,9 +442,6 @@ class OrbitDecisionsPlugin extends Plugin {
     return true;
   }
 
-  // Deletes the actor's own decision with its ballots and discussion from every view (Identity purge hides them; the
-  // events stay), then its generated reference note goes to the trash. A user note that merely embeds the block is never
-  // touched. One notice offers to undo it (agents get the receipt instead: notice false).
   async deleteDecision(id, expectedHeads, { notice = true } = {}) {
     const api = requireIdentity(this.app);
     if (typeof api.purge !== "function") throw new Error("Update Orbit Identity to delete decisions.");
@@ -523,8 +455,6 @@ class OrbitDecisionsPlugin extends Plugin {
     return keys;
   }
 
-  // The dialog closes after a deletion, so a short notice carries "Undo" (Identity restores the decision, its ballots,
-  // its discussion and its generated note).
   offerUndo(id) {
     const api = provider(this.app);
     let receipt = "";
@@ -548,8 +478,6 @@ class OrbitDecisionsPlugin extends Plugin {
     const api = await freshIdentity(this.app);
     let task = api.get("task", id);
     if (!task || hasConflicts(task)) throw new Error("Refresh the source task or request before proposing a decision.");
-    // An unpinned mention or request gets a block ID on its source line first, so the candidate ID that the decision
-    // keeps in taskId survives later edits of its text. Without permission it stays unpinned and the dialog says so.
     let note = "";
     if (["mention", "request"].includes(task.nativeKind) && task.source && !task.source.managed && !task.source.stable && typeof api.workspace?.pinTask === "function") {
       try { task = await api.workspace.pinTask(id, { expectedHeads: task.heads }) || api.get("task", id) || task; }
@@ -558,15 +486,11 @@ class OrbitDecisionsPlugin extends Plugin {
     new CreateDecisionModal(this, null, api.getActor(), { title: task.values.title, taskId: id, eligible: task.assignees || (task.values.assignee ? [task.values.assignee] : []), draft: true, priority: priorityOf(task.values), note }).open();
   }
 
-  // Dispose the threads of the previous Comments instance first, then remount every rendered decision.
   commentsChanged(unloading) {
     if (unloading) retireComments(this.app);
     for (const renderer of [...this.renderers]) renderer.mountDiscussion(true);
   }
 
-  // Decision comments always open inline under a decision card: the caller's card or row
-  // (the shared module reuses a section already rendered there), a visible rendered decision
-  // block, or else the decision dialog with its thread expanded. Never a separate comment card.
   openDiscussion(id, { anchor = null } = {}) {
     if (!this.active || !provider(this.app)?.get("decision", id)) throw new Error("Decision unavailable.");
     const comments = commentsApi(this.app);
@@ -578,7 +502,7 @@ class OrbitDecisionsPlugin extends Plugin {
       this.commentDrafts ||= new Map();
       try {
         return comments.openDiscussion({ app: this.app, owner: this, anchor, drafts: this.commentDrafts, topicKind: "decision", topicId: id, sourcePath: renderer?.sourcePath || "" });
-      } catch (_) { /* No usable inline host at the anchor; fall through to the decision itself. */ }
+      } catch (_) {}
     }
     if (renderer?.discussionCleanup?.open) {
       renderer.discussionCleanup.open({ scroll: true });
@@ -599,8 +523,6 @@ class OrbitDecisionsPlugin extends Plugin {
     return true;
   }
 
-  // Explicit-action errors go to the caller's inline status line. A Notice is only the
-  // fallback for commands with no view (or a view that closed during the action).
   async guard(action, feedback = null) {
     report(feedback, "");
     try { return await action(); } catch (error) {
@@ -622,7 +544,6 @@ class OrbitDecisionsPlugin extends Plugin {
   }
 }
 
-// The agent request operations (agent.js) are methods of the plugin too.
 function mix(target, ...parts) {
   for (const part of parts) for (const [name, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(part.prototype))) if (name !== "constructor") Object.defineProperty(target.prototype, name, descriptor);
 }

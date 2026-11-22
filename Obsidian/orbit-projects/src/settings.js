@@ -4,8 +4,6 @@ const { DEFAULT_BASE, normalizeBase, isGitHubCom, loopbackHttpAllowed } = requir
 const { confirmApiHost } = require("./auth");
 const bindings = require("./bindings");
 
-// `apiBase` and per-member preferences (`source`, `openIn`, `lastProject`, `expectedLogin`, `disconnected`) are persisted
-// locally per device/actor so synced or external data.json updates never redirect tokens or cross-contaminate accounts.
 const API_BASE_STORAGE_KEY = "orbit-projects:apiBase";
 const DEVICE_STORAGE_PREFIX = "orbit-projects:device:";
 const DEFAULT_SETTINGS = Object.freeze({ apiBase: DEFAULT_BASE, source: "", openIn: "tab", lastProject: "" });
@@ -33,7 +31,6 @@ function parseDevicePrefs(raw) {
   } catch { return null; }
 }
 
-// Each missing or invalid value falls back to its default; unknown keys and external data.apiBase are dropped.
 function settingsFrom(data, localApiBase = "") {
   const source = data && typeof data === "object" && !Array.isArray(data) ? data : {};
   const allowLoopbackHttp = loopbackHttpAllowed();
@@ -53,7 +50,6 @@ function sharedSettingsOf(settings) {
   };
 }
 
-// Orbit Sync's view of this plugin's team settings ({ managed, editable, maintainers, local }), or null without it.
 function teamSettings(app) {
   try { const value = app?.plugins?.plugins?.["orbit-sync"]?.api?.teamSettings?.("orbit-projects"); return value && typeof value === "object" ? value : null; }
   catch { return null; }
@@ -91,7 +87,6 @@ function listSafeVaultFolders(app) {
   } catch { return []; }
 }
 
-// Modal for creating, editing, or deleting a folder-to-repository binding (maintainers only).
 function openBindDialog(plugin, { existing = null, folder = "", onSaved = null } = {}) {
   const { Modal, Notice, Setting } = require("obsidian");
   if (!plugin.isMaintainer()) {
@@ -338,7 +333,6 @@ function addSettingsTab(plugin) {
         onClick: () => plugin.openConnect(),
       });
 
-      // Device-local GitHub API address (never pushed via team settings; custom hosts require explicit confirmation).
       new Setting(el).setName(t("GitHub API address"))
         .setDesc(t("{base} for github.com. A GitHub Enterprise server needs its own address and a pasted token. Stored locally on this device.", { base: DEFAULT_BASE }))
         .addText(text => {

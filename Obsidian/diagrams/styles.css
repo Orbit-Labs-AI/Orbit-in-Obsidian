@@ -1,16 +1,7 @@
-/* Diagrams (Orbit Labs): the frame, the fitting and the full view of Mermaid diagrams.
-   With Mermaid (Obsidian 1.14) colours inside a diagram come from main.js, read from the theme,
-   and this file only frames and sizes. With Pele (Obsidian 1.15 and later) the colours are CSS
-   too: see the Pele section at the end. Every rule waits for a body class, so turning a setting
-   off restores Obsidian. */
-
-/* Mermaid measures labels in a hidden copy on <body>; the same line height there and in the
-   note keeps every label inside its box. */
 body.orbit-diagrams .mermaid {
   line-height: 1.5;
 }
 
-/* Diagrams are drawn in the theme's own colours, so Obsidian's dark-mode inversion is off. */
 body.orbit-diagrams-theme .mermaid > svg,
 body.orbit-diagrams-theme .orbit-diagrams-stage > svg {
   filter: none;
@@ -38,8 +29,6 @@ body.orbit-diagrams-fit .markdown-rendered .mermaid > svg {
   margin-inline: auto;
 }
 
-/* Text would fall below the smallest size: the diagram keeps its size and scrolls sideways
-   inside the frame; the clipped edges fade. */
 .orbit-diagrams-scroller {
   overflow-x: auto;
   overscroll-behavior-x: contain;
@@ -83,16 +72,10 @@ body:not(.orbit-diagrams-theme).theme-dark .orbit-diagrams-scroller > svg {
   }
 }
 
-/* A narrow Gantt chart labels every other date, so the dates do not collide. */
 .orbit-diagrams-sparse svg .grid .tick:nth-of-type(even) text {
   display: none;
 }
 
-/* Buttons: the measures and states of the Orbit UI kit (orbit-identity/styles.css) without depending on it, since
-   Diagrams also runs without Orbit Identity. Where the kit is loaded its tokens apply; otherwise the same values do.
-   Icon buttons are quiet at rest, 28px (24px small) with a 16px (14px) icon and a 6px radius; the secondary button is
-   28px high with a hairline border, a raised surface and a faint shadow. Hover and press answer in 120ms, a press
-   sinks half a pixel, and the focus ring keeps a 1px gap. */
 body {
   --orbit-diagrams-raised: var(--orbit-ui-raised, var(--background-primary));
   --orbit-diagrams-raised-hover: var(--orbit-ui-raised-hover, color-mix(in srgb, var(--background-primary) 95%, var(--text-normal)));
@@ -196,8 +179,6 @@ body :is(button.orbit-diagrams-icon-btn, button.orbit-diagrams-btn):disabled {
   cursor: not-allowed;
 }
 
-/* The full-size button: a small floating group at the top right, shown on hover (always on touch devices); with Pele
-   it joins Pele's zoom buttons (below). */
 .orbit-diagrams-tools {
   position: absolute;
   top: 6px;
@@ -223,7 +204,6 @@ body :is(button.orbit-diagrams-icon-btn, button.orbit-diagrams-btn):disabled {
   right: 38px;
 }
 
-/* Full view */
 .modal.orbit-diagrams-modal {
   width: min(96vw, 1680px);
   height: min(92vh, 1100px);
@@ -262,7 +242,6 @@ body :is(button.orbit-diagrams-icon-btn, button.orbit-diagrams-btn):disabled {
   transform-origin: 0 0;
 }
 
-/* Mermaid's drawings are light; Obsidian inverts them in dark mode. Pele draws dark ones itself. */
 body:not(.orbit-diagrams-theme):not(.orbit-diagrams-pele).theme-dark .orbit-diagrams-stage > svg {
   filter: invert(100%) hue-rotate(180deg) saturate(1.25);
 }
@@ -287,8 +266,6 @@ body:not(.orbit-diagrams-theme):not(.orbit-diagrams-pele).theme-dark .orbit-diag
   pointer-events: none;
 }
 
-/* Settings the team shares through Orbit Sync: a quiet chip after the name, in the Orbit suite's
-   pill style when it is loaded, a note on who manages them, and dimmed controls for members. */
 .orbit-diagrams-team {
   display: inline-flex;
   align-items: center;
@@ -327,13 +304,6 @@ body:not(.orbit-diagrams-theme):not(.orbit-diagrams-pele).theme-dark .orbit-diag
   }
 }
 
-/* ---------- Pele (Obsidian 1.15 and later) ----------
-   Obsidian 1.15 draws diagrams with Pele, which paints them with CSS variables. The Orbit theme is
-   therefore CSS only: the palette of the Mermaid version, mixed from the theme's text and background
-   in OKLab, so light and dark mode and theme changes apply without drawing again. Colours that a
-   diagram sets with style or classDef are inline and stay. Every rule waits for
-   body.orbit-diagrams-pele, which the plugin sets only while Obsidian draws with Pele. */
-
 body.orbit-diagrams-pele.orbit-diagrams-theme {
   --orbit-diagram-bg: var(--background-primary);
   --orbit-diagram-ink: var(--text-normal);
@@ -354,7 +324,6 @@ body.orbit-diagrams-pele.orbit-diagrams-theme {
   --orbit-diagram-tint-strong: 0.24;
   --orbit-diagram-tint: 0.16;
   --orbit-diagram-tint-soft: 0.08;
-  /* Obsidian maps each --pele-* variable to one of these. */
   --mermaid-background: var(--orbit-diagram-bg);
   --mermaid-text-color: var(--orbit-diagram-ink);
   --mermaid-muted-color: var(--text-muted);
@@ -367,7 +336,6 @@ body.orbit-diagrams-pele.orbit-diagrams-theme {
   --mermaid-radius: 4px;
   --mermaid-title-weight: 600;
   --mermaid-heading-weight: 600;
-  /* Series: blue, orange, aqua, yellow, magenta, green, violet, red (colour-blind safe). */
   --mermaid-color-1: #2a78d6;
   --mermaid-color-2: #eb6834;
   --mermaid-color-3: #1baf7a;
@@ -402,24 +370,19 @@ body.orbit-diagrams-pele.orbit-diagrams-theme.theme-dark {
   --mermaid-color-8: #e66767;
 }
 
-/* The buttons over a diagram are placed in its box, with or without the frame. */
 body.orbit-diagrams-pele .mermaid {
   position: relative;
 }
 
-/* The frame (shared with the Mermaid version above) clips a zoomed drawing to its round corners. */
 body.orbit-diagrams-pele.orbit-diagrams-theme .markdown-rendered .mermaid {
   overflow: clip;
 }
 
-/* A drawing narrower than its box sits in the middle; Pele's zoom sets its own size while in use. */
 body.orbit-diagrams-pele .mermaid > svg.pele {
   display: block;
   margin-inline: auto;
 }
 
-/* Groups: subgraphs, composite states, boundaries, columns. Timeline and journey sections are
-   coloured headers, not groups. */
 body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-cluster:not(.pele-section) {
   --_r: 10px;
 }
@@ -446,7 +409,6 @@ body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele:not(.pele-sequence) .pele
   fill: var(--text-muted);
 }
 
-/* Style classes: accent, ok, warn, crit and muted need no classDef. */
 body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .accent { --orbit-tone: var(--orbit-diagram-accent); }
 body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .ok { --orbit-tone: var(--orbit-diagram-ok); }
 body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .warn { --orbit-tone: var(--orbit-diagram-warn); }
@@ -487,7 +449,6 @@ body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele :is(.pele-node, .pele-clu
   fill: var(--text-muted);
 }
 
-/* Sequence diagrams: dashed lifelines, accent activations, notes in the warn tone, quiet frames. */
 body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-lifeline {
   stroke: var(--orbit-diagram-axis);
   stroke-dasharray: 2 3;
@@ -527,7 +488,6 @@ body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele .pele-sequence-number > t
   font-weight: 600;
 }
 
-/* Charts: series in soft tints with text in the note's ink, as in the Mermaid version. */
 body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-timeline .pele-section > rect {
   fill-opacity: var(--orbit-diagram-tint-strong);
 }
@@ -609,9 +569,6 @@ body.orbit-diagrams-pele.orbit-diagrams-theme svg.pele-gantt .pele-task.pele-cri
   fill: var(--orbit-diagram-ink);
 }
 
-/* Buttons over a diagram: Pele's zoom buttons (shown while a diagram is shrunk to fit) and the
-   full-size button form one small group at the top right. It appears only while the pointer is
-   over the diagram or the keyboard is in it, so it never covers a diagram that is being read. */
 body.orbit-diagrams-pele .mermaid {
   --pele-zoom-top: 8px;
   --pele-zoom-right: 8px;
@@ -621,7 +578,6 @@ body.orbit-diagrams-pele.orbit-diagrams-full .mermaid {
   --pele-zoom-right: 40px;
 }
 
-/* In Live Preview the code block's edit button takes the corner. */
 body.orbit-diagrams-pele .markdown-source-view.mod-cm6 .cm-embed-block .mermaid {
   --pele-zoom-top: 8px;
   --pele-zoom-right: 40px;
@@ -677,7 +633,6 @@ body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > but
   color: var(--text-normal);
 }
 
-/* Pele's zoom buttons take the kit's press and focus states too, so the group behaves as one. */
 body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > button:not([disabled]):active {
   background: var(--orbit-diagrams-press) !important;
 }
@@ -693,7 +648,6 @@ body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > but
   height: 14px;
 }
 
-/* Touch screens have no pointer to rest over a diagram: the buttons stay, faint. */
 @media (hover: none) {
   body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) {
     opacity: 0.75;
@@ -707,7 +661,6 @@ body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > but
   }
 }
 
-/* Folder maps (```orbit-folders): a new drawing is laid out over the old one and takes its place once drawn. */
 .orbit-folder-map {
   position: relative;
 }
@@ -719,7 +672,6 @@ body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > but
   pointer-events: none;
 }
 
-/* Under reduced motion the buttons change state without transitions, and a press does not move. */
 @media (prefers-reduced-motion: reduce) {
   body button.orbit-diagrams-icon-btn,
   body button.orbit-diagrams-btn,

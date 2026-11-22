@@ -21,7 +21,6 @@ const {
 } = require('./constants');
 const { SWITCHER_EXAMPLES, teamSharing } = require('./settings');
 
-// Whether `path` is protected by a team's protection.json ({ paths, allow }).
 function inProtection(path, protection, login = null) {
   if (!protection || typeof path !== 'string') return false;
   const lower = path.replace(/^\/+|\/+$/g, '').toLowerCase();
@@ -39,7 +38,6 @@ function inProtection(path, protection, login = null) {
   return !allow.some(hit);
 }
 
-// Parses protection.json into { paths, allow }, or null when missing / not schema 1.
 function parseProtection(data) {
   if (!data || typeof data !== 'object' || data.schema !== 1 || !Array.isArray(data.paths)) return null;
   const strings = (list) => (Array.isArray(list) ? list.filter((entry) => typeof entry === 'string' && entry.trim()).map((entry) => entry.trim()) : []);
@@ -181,7 +179,6 @@ class PolicyController {
         }
         if (!next) next = this.actorLogin();
       } else {
-        // Standalone fallback when orbit-identity is absent or disabled (`V2-COMP-03`).
         next = await this.loginFromGitConfig();
       }
       const normalized = typeof next === 'string' && next.trim() ? next.trim().replace(/^@/, '').toLowerCase() : null;
@@ -225,7 +222,7 @@ class PolicyController {
           break;
         }
       }
-    } catch { /* fall back */ }
+    } catch {}
     const team = this.teamSettings();
     this.maintainers = team?.maintainers?.length ? [...team.maintainers] : [...DEFAULT_MAINTAINERS];
   }
@@ -238,7 +235,7 @@ class PolicyController {
         this.protection = parseProtection(JSON.parse(await adapter.read(path)));
         return;
       }
-    } catch { /* ignore */ }
+    } catch {}
     this.protection = null;
   }
 
@@ -470,7 +467,6 @@ class PolicyController {
     return null;
   }
 
-  // Expands the signed-in member's own folders inside `memberRoot` cleanly across frames (`PERF-09` & `SLICE7-05`).
   async showMemberFolders() {
     const { plugin } = this;
     const rootName = plugin.settings.memberRoot;

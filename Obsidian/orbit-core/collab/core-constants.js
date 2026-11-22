@@ -319,10 +319,6 @@ const REVIEW_CLOSE_OUTCOMES = Object.freeze(["approve", "revise"]);
 const REVIEW_PROTECTED_METADATA = Object.freeze(["owner", "title", "options", "allowOther", "eligible", "permission", "editors"]);
 const isReviewDecision = (values) => String(values?.title || "").startsWith("审阅：") && (values?.options || []).map((option) => option.id).join(",") === REVIEW_OPTION_IDS;
 
-/**
- * Checks whether a non-owner, non-admin member may apply a review decision
- * status/outcome transition against an unconflicted metadata snapshot.
- */
 function canTransitionReviewDecision(values, actor, patch, conflicts = {}) {
   if (!values || !validLogin(actor) || !plain(patch)) return false;
   if (REVIEW_PROTECTED_METADATA.some((field) => has(conflicts, field))) return false;

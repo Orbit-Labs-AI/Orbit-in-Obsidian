@@ -1,5 +1,4 @@
 "use strict";
-// Minimal offline DOM/CM contract fixture, not an Obsidian/browser emulator.
 class Events {
   constructor() { this.listeners = new Map(); }
   addEventListener(name, fn) { if (!this.listeners.has(name)) this.listeners.set(name, new Set()); this.listeners.get(name).add(fn); }

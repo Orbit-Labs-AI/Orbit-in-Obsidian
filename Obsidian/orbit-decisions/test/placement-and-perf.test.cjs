@@ -157,7 +157,6 @@ describe("S4-13: preserve blockquote, callout headers, and parent list indentati
     assert.ok(resultLines.includes("> ```orbit-decision"));
     assert.ok(editor.getRangeCalls <= 1, "insertBlock reads only the replaced target range");
 
-    // Undo restores exact pre-insert text inside the open editor.
     app.workspace.getLeavesOfType = () => [{ view: { file, editor } }];
     return blocks.removePlacement(app, placementInfo).then(() => {
       assert.equal(editor.getValue(), note);

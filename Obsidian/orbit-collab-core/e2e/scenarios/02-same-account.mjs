@@ -1,6 +1,3 @@
-// Two devices of one GitHub account (bob1, bob2) see identical Notify state (brief §1.3b, §2.1): the same activity rows
-// with the same IDs, and a row read or a to-do archived on one device is read or archived on the other after one sync.
-// Acts through Notify's public API (api.markRead, api.archive); a build without them reports BLOCKED.
 import { createRequire } from 'node:module';
 import { syncNow, commitOld, notifyList, notifyRefresh, openInbox, sleep } from '../lib.mjs';
 
@@ -19,8 +16,6 @@ export default {
   name: 'same-account', title: 'Two devices of one login: read a row and archive a to-do on A → B identical', devices: ['maint', 'bob1', 'bob2'], timeout: 300000,
   async run(ctx) {
     const { maint, bob1, bob2 } = ctx.hosts;
-    // A commit without an editing session is held until GROUP_GAP_MS after it arrived; one dated older than STALE_MS
-    // is a finished change on arrival, so the rows appear at once (no 5-minute wait).
     const date = await commitOld(maint, ctx.device('maint'), {
       [MENTION]: '# 同账号提及\n\n@bob 请确认第二段的数据。\n',
       [REVIEW]: '---\norigin: agent\nstatus: review\norbit_reviewers: [bob]\n---\n\n# 待审阅页面\n\n智能体写的页面，请 bob 审阅。\n',
@@ -43,7 +38,6 @@ export default {
       return out;
     }, row.id, todo.id);
     ctx.require(acted.read && acted.archived, `Notify api.markRead/api.archive missing (markRead: ${Boolean(acted.read)}, archive: ${Boolean(acted.archived)})`);
-    // markRead may update nothing: a row older than the account's feed:readBefore is already read.
     ctx.check('api.archive archived the to-do on bob1', acted.archived.updated >= 1, acted);
     const own = (await rowsFor(bob1)).activity.find(x => x.id === row.id);
     ctx.check('the row is read on bob1 after api.markRead', Boolean(own && isRead(own)), { markRead: acted.read, read: own?.read });

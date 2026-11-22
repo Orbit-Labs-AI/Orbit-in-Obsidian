@@ -54,7 +54,6 @@ test("V2-COMP-05: disconnected orbit-projects falls back to public GitHub API, p
     const ref = resolve("https://github.com/Orbit-Labs-AI/orbit-tools", true);
     assert.ok(ref);
 
-    // No orbit-projects plugin installed at all.
     const noPluginCtx = { app: { plugins: { plugins: {} } } };
     const pubRes = await githubProvider.fetch(ref, noPluginCtx);
     assert.equal(pubRes.state, "ok");
@@ -62,7 +61,6 @@ test("V2-COMP-05: disconnected orbit-projects falls back to public GitHub API, p
     assert.equal(pubRes.data.stars, 42);
     assert.deepEqual(seenUrls, ["https://api.github.com/repos/Orbit-Labs-AI/orbit-tools"]);
 
-    // orbit-projects installed, but member has not connected token (connected() false / fetchCard returns null).
     seenUrls.length = 0;
     const disconnectedProjectsCtx = {
       app: {
@@ -77,7 +75,6 @@ test("V2-COMP-05: disconnected orbit-projects falls back to public GitHub API, p
     assert.equal(fallbackRes.state, "ok");
     assert.equal(fallbackRes.data.repo, "Orbit-Labs-AI/orbit-tools");
 
-    // 404 or 403 while orbit-projects is disconnected yields "connect" state (private repo prompt), not "gone".
     const secretRef = resolve("https://github.com/private-org/secret-repo", true);
     const secretRes = await githubProvider.fetch(secretRef, disconnectedProjectsCtx);
     assert.equal(secretRes.state, "connect");
@@ -87,7 +84,6 @@ test("V2-COMP-05: disconnected orbit-projects falls back to public GitHub API, p
     assert.equal(limitRes.state, "connect");
     await assert.rejects(() => githubProvider.fetch(limitRef, noPluginCtx), /HTTP 403/);
 
-    // 5xx falls back to retryable "error".
     const errRef = resolve("https://github.com/err/repo", true);
     await assert.rejects(() => githubProvider.fetch(errRef, noPluginCtx), /HTTP 500/);
   } finally {
@@ -141,7 +137,6 @@ test("V2-COMP-05: connected orbit-projects preserves author, respects gone/misma
     const goneRes = await githubProvider.fetch(refGone, { app: connectedApp });
     assert.equal(goneRes.state, "gone");
 
-    // "mismatch" falls back to unauthenticated public fetch instead of permanently failing.
     network.handler = async () => response(200, {
       title: "Public Issue 8",
       number: 8,
@@ -190,7 +185,6 @@ test("V2-COMP-05: failed store loads allow immediate { force: true } retry and s
   assert.equal(store.peek(ref)?.state, "error", "peek returns recent failure");
   assert.equal(attempts, 1);
 
-  // Force retry clears stored failure immediately and retries with { force: true }.
   const retried = await store.load(ref, { force: true });
   assert.equal(retried.state, "ok");
   assert.equal(store.peek(ref)?.state, "ok");
@@ -247,18 +241,15 @@ test("V2-COMP-06: refusalOf and openMenu fail closed for managed vaults when Ide
     return plugin;
   }
 
-  // Case 1: Managed vault with orbit-identity missing -> must fail closed!
   const missingIdentityPlugin = makePlugin({ managedVault: true, identityPlugin: null });
   assert.ok(recRefusalOf(missingIdentityPlugin, "note.md"), "missing identity in managed vault must refuse edit");
 
-  // Case 2: Managed vault with orbit-identity still loading AccessHost (!loadedKey) -> must fail closed!
   const loadingPlugin = makePlugin({
     managedVault: true,
     identityPlugin: { access: { state: {}, loadedKey: null }, api: null },
   });
   assert.ok(recRefusalOf(loadingPlugin, "note.md"), "loading access in managed vault must refuse edit");
 
-  // Case 3: Identity returns unknown / loading denial reason -> must fail closed!
   const unknownReasonPlugin = makePlugin({
     managedVault: true,
     identityPlugin: {
@@ -281,14 +272,12 @@ test("V2-COMP-06: refusalOf and openMenu fail closed for managed vaults when Ide
     addEventListener: () => {},
   };
   unknownReasonPlugin.hosts.set(host, { host, ref, where });
-  // Trigger openMenu with recorded card state; edit items stay disabled or skipped when refused.
   const menu = recOpenMenu(unknownReasonPlugin, host, { target: host, clientX: 0, clientY: 0, preventDefault() {} });
   if (menu) {
     const switchUnknown = menu.items.find((i) => /To link/i.test(i.title));
     if (switchUnknown) assert.equal(switchUnknown.disabled, true, "unknown denial reason disables switch item");
   }
 
-  // Case 4: Truly standalone vault (no managed vault signals, no orbit-identity) -> write actions stay allowed!
   const standalonePlugin = makePlugin({ managedVault: false, identityPlugin: null });
   assert.equal(recRefusalOf(standalonePlugin, "note.md"), null, "standalone vault without team management allows card edits");
   assert.ok(refusalOf && openMenu && OrbitCardsPlugin);

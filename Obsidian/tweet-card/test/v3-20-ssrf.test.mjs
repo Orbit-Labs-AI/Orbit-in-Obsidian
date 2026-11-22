@@ -51,7 +51,6 @@ test("V3-20: fetchable blocks IPv6-mapped IPv4, NAT64, 6to4, Teredo, benchmark, 
 });
 
 test("V3-20: nodeRequest validates pinned DNS IPs, blocks redirects to private IPs, enforces max hops, destroys on timeout, and truncates oversized bodies", async () => {
-  // 1) DNS lookup resolving an innocent hostname to a private or mapped IPv6-IPv4 must be rejected before connecting.
   let connectCount = 0;
   const { request: dnsBlockedReq } = loadPlugin(["request"], {
     overrides: {
@@ -82,7 +81,6 @@ test("V3-20: nodeRequest validates pinned DNS IPs, blocks redirects to private I
     );
     assert.equal(connectCount, 0, "must never open socket to SSRF target returned by DNS");
 
-    // 2) Manual redirect validation against a real local server:
     const srv = http.createServer((req, res) => {
       if (req.url === "/redir-private") {
         res.writeHead(302, { Location: "http://127.0.0.1/admin" });
@@ -111,7 +109,6 @@ test("V3-20: nodeRequest validates pinned DNS IPs, blocks redirects to private I
     await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
     const { port } = srv.address();
 
-    // Load fetch with mocked public DNS resolution (to exercise real DNS SSRF check!) and local HTTP transport pointed at `srv`.
     const { request: realTransportReq } = loadPlugin(["request"], {
       overrides: {
         "node:dns": {
@@ -130,7 +127,6 @@ test("V3-20: nodeRequest validates pinned DNS IPs, blocks redirects to private I
       },
     });
 
-    // Validate HTTP test-server URLs with fetchable()'s exact IP/hostname rules by mapping http->https (keeping loopback redirect blocked!).
     const validateTestHttpUrl = (u) => {
       try {
         const parsed = new URL(u);
@@ -142,7 +138,6 @@ test("V3-20: nodeRequest validates pinned DNS IPs, blocks redirects to private I
     };
 
     try {
-      // Streaming cap truncates oversized responses without buffering full 32 KB.
       const hugeRes = await realTransportReq("http://public.example/huge", {
         maxBytes: 1024,
         truncate: true,
@@ -151,19 +146,16 @@ test("V3-20: nodeRequest validates pinned DNS IPs, blocks redirects to private I
       assert.equal(hugeRes.status, 200);
       assert.ok(Buffer.byteLength(hugeRes.text, "utf8") <= 1024, `expected <= 1024 bytes, got ${hugeRes.text.length}`);
 
-      // Redirect to private loopback target must be rejected before second hop connects!
       await assert.rejects(
         () => realTransportReq("http://public.example/redir-private", { validateUrl: validateTestHttpUrl }),
         /blocked-redirect|blocked-address|redirect/i,
       );
 
-      // Too many redirects fails at hop limit.
       await assert.rejects(
         () => realTransportReq("http://public.example/loop", { maxRedirects: 3, validateUrl: validateTestHttpUrl }),
         /too-many-redirects|redirect/i,
       );
 
-      // Timeout aborts and destroys the request socket.
       await assert.rejects(
         () => realTransportReq("http://public.example/slow", { timeout: 80, validateUrl: validateTestHttpUrl }),
       );

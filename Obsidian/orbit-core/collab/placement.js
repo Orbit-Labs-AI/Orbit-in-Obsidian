@@ -1,9 +1,5 @@
 "use strict";
 
-/**
- * Pure reference-block placement, insertion, and removal helpers for `orbit-decision` fences (`V2-ARCH-02`, `S4-13`).
- */
-
 const { fenceOpener, fenceCloses, fenceLeft } = require("../markdown/fences");
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -177,7 +173,7 @@ function removeBlock(raw, id) {
             match = { start: fence.start, end: i };
             break;
           }
-        } catch { /* Not a reference block. */ }
+        } catch {}
       }
       fence = null;
       continue;
@@ -198,10 +194,8 @@ function removeBlock(raw, id) {
   return lines.join(eol);
 }
 
-// Front matter opens on the first line, also after a byte order mark.
 const opensFrontMatter = lines => lines.length > 0 && lines[0].replace(/^\uFEFF/, "") === "---";
 
-// Obsidian comments: an odd number of %% on a line opens or closes a comment block (an even number stays inline).
 function marks(line) {
   const raw = String(line ?? "");
   if (!raw || raw.length > MAX_SCAN_LINE || !raw.includes("%%")) return 0;
@@ -212,8 +206,6 @@ function marks(line) {
 
 function refuse(code, message) { return Object.assign(new Error(message), { code }); }
 
-// For each line, whether a block placed after it would land inside front matter, a code fence (fences.js) or a comment
-// (HTML or Obsidian %%); and the index of the first body line.
 function layout(lines) {
   const blocked = lines.map(() => false);
   let index = 0, body = 0;
@@ -224,7 +216,6 @@ function layout(lines) {
   let fence = null, comment = false, hidden = false;
   for (; index < lines.length; index++) {
     const line = lines[index];
-    // A fence inside a quote or callout ends with it.
     if (fence && fenceLeft(fence, line)) fence = null;
     if (fence) {
       const closes = fenceCloses(fence, line);
@@ -249,13 +240,10 @@ function blockedAtLines(lines) {
   return layout(lines).blocked[lines.length - 1] === true;
 }
 
-// Whether a block put in at the end of `before` (the note's text up to the cursor's line, that line included) would land
-// inside front matter (also one still open), a code fence or a comment.
 function blockedAt(before) {
   return blockedAtLines(String(before ?? "").split(/\r?\n/));
 }
 
-// Line-indexed lookup against an Obsidian Editor without joining lines `0..line` into a giant string on every check.
 function blockedAtLine(editor, line, currentLineBefore = null) {
   if (typeof editor?.getLine === "function") {
     const target = Math.max(0, Number(line) || 0);
@@ -288,7 +276,6 @@ function headingOf(line) {
   return { level, text };
 }
 
-// One line among the candidates: an exact (trimmed) match wins over a partial one; none or several are refused.
 function unique(indices, exact, partial, what) {
   const exactly = indices.filter(exact), loosely = exactly.length ? exactly : indices.filter(partial);
   if (!loosely.length) throw refuse("not-found", `No ${what} matches in this page.`);
@@ -296,7 +283,6 @@ function unique(indices, exact, partial, what) {
   return loosely[0];
 }
 
-// The index after which the block goes; -1 places it before the first line.
 function anchorIndex(lines, insert, { blocked, body }) {
   const free = lines.map((_, index) => index).filter(index => index >= body && !blocked[index]), open = new Set(free);
   const lastText = () => { let end = lines.length - 1; while (end >= body && !lines[end].trim()) end--; return Math.max(end, body - 1); };
@@ -316,7 +302,6 @@ function anchorIndex(lines, insert, { blocked, body }) {
     if (!needle) throw refuse("invalid", "insert.after needs the text of a line.");
     const index = unique(free, i => lines[i].trim() === needle, i => lines[i].includes(needle), "line");
     if (headingOf(lines[index])) return index;
-    // The end of the paragraph or list that holds the line, so the block never splits it.
     let end = index;
     while (end + 1 < lines.length && lines[end + 1].trim() && !headingOf(lines[end + 1]) && !fenceOpener(lines[end + 1]) && !blocked[end + 1]) end++;
     return end;
@@ -325,7 +310,6 @@ function anchorIndex(lines, insert, { blocked, body }) {
   if (!needle) throw refuse("invalid", "insert.heading needs the text of a heading.");
   const headings = free.filter(index => headingOf(lines[index]));
   const index = unique(headings, i => headingOf(lines[i]).text === needle, i => headingOf(lines[i]).text.toLocaleLowerCase().includes(needle.toLocaleLowerCase()), "heading");
-  // The section ends before the next heading of the same or a higher level; trailing blank lines stay after the block.
   const level = headingOf(lines[index]).level;
   let next = index + 1;
   while (next < lines.length && !(open.has(next) && headingOf(lines[next]) && headingOf(lines[next]).level <= level)) next++;
@@ -353,7 +337,6 @@ function placementPrefix(lines, index, insert = {}) {
       return quotePrefix;
     }
   }
-  // Preserve parent list continuation indent when placing inside a list item or indented continuation line.
   if (explicitTarget) {
     const mw = listMarkerWidth(curr.body);
     if (mw > 0) return `${curr.indent}${" ".repeat(mw)}`;
@@ -364,8 +347,6 @@ function placementPrefix(lines, index, insert = {}) {
   return "";
 }
 
-// raw: the page text; insert: {line?|after?|heading?}; block: the fenced reference; mention: "" or a line of mentions.
-// Returns { text, line } with the 1-based line of the fence opener.
 function placeBlock(raw, insert = {}, { block, mention = "" } = {}) {
   const source = String(raw ?? ""), eol = source.includes("\r\n") ? "\r\n" : "\n", trailing = /\r?\n$/.test(source);
   const lines = source ? source.split(/\r?\n/) : [];

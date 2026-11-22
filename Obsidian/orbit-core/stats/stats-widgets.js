@@ -1,12 +1,4 @@
 "use strict";
-// Orbit Notify: the kinds of tile of the statistics dashboard. figure: one key number with
-// its change against the period before and, two cells wide, its daily sparkline; score: the hero figure, its parts as thin
-// meters and, four cells wide, as one tall segmented bar; heatmap: a year of days with a line of facts above it; trend:
-// lines over the range; folders: where the writing went, split by kind of writing; keywords: the word cloud of the range or
-// of the focused day; hours: weekday × hour; sources: the kinds of writing per day; overview: the whole now; breakdown:
-// the open formula with this period's numbers; daily: the table of days; network: the graph of links between nodes.
-// stats-view.js places the tiles and passes each draw a context; the model names the metrics, the sources, the
-// dimensions and the statuses, lists the tiles with their texts and sizes, and may bring kinds of its own.
 const kit = require("../ui/ui-kit");
 const w = require("../ui/ui-widgets");
 const charts = require("../ui/ui-charts");
@@ -33,7 +25,6 @@ function made(draw, doc) {
   return node || undefined;
 }
 
-// ---- Scores -----------------------------------------------------------------------------------------------------------
 function countedSeries(series) {
   const list = Array.isArray(series) ? series : [], marked = list.filter(item => item.counted);
   return marked.length ? marked : list.filter(item => item.id !== "");
@@ -63,7 +54,6 @@ function partsOf(ctx, score) {
   });
 }
 
-// ---- Shared pieces ------------------------------------------------------------------------------------------------------
 function chosen(ctx, options) {
   const ids = options.map(option => option.id);
   return ids.includes(ctx.choice.metric) ? ctx.choice.metric : ids[0];
@@ -96,7 +86,6 @@ function syncFacts(holder, state, items) {
   return next;
 }
 
-// ---- Figure -------------------------------------------------------------------------------------------------------------
 const sliceMemo = (ctx, key, compute) => (typeof ctx.memo === "function" ? ctx.memo(key, compute) : compute());
 const STATS_MEMO = new WeakMap();
 function statsMemo(stats, key, compute) {
@@ -225,7 +214,6 @@ function figureTable(ctx) {
     rows: (ctx.stats.days || []).map((item, index) => ({ day: item.day, value: values[index] })), sort: { id: "day", dir: "desc" } };
 }
 
-// ---- Score --------------------------------------------------------------------------------------------------------------
 function score(ctx) {
   const value = scoreOf(ctx.stats, ctx.scope, ctx.series());
   if (!value) { ctx.tile.setEmpty(t("No data")); return; }
@@ -298,7 +286,6 @@ function scoreTable(ctx) {
     rows: partsOf(ctx, value).map(part => ({ label: part.label, points: round1(part.points), weight: part.weight })) };
 }
 
-// ---- Heatmap ------------------------------------------------------------------------------------------------------------
 function activeOf(ctx, entry, value) {
   const flags = entry?.active;
   if (!flags || typeof flags !== "object") return value > 0;
@@ -391,7 +378,6 @@ function heatTable(ctx) {
     rows: heatValues(ctx, metric).map(item => ({ day: item.day, value: item.value })), sort: { id: "day", dir: "desc" } };
 }
 
-// ---- Trend --------------------------------------------------------------------------------------------------------------
 function scoredFrom(ctx) { const from = ctx.stats.coverage?.counted?.from || ctx.stats.coverage?.from; return typeof from === "string" ? from : ""; }
 function firstScored(ctx, metric) {
   const from = metric === "score" ? scoredFrom(ctx) : "", days = ctx.stats.days || [];
@@ -476,7 +462,6 @@ function trendTable(ctx) {
     rows: days.map((item, row) => Object.fromEntries([["day", item.day], ...values.map((list, index) => [`s${index}`, list[row] === null || list[row] === undefined ? null : num(list[row])])])), sort: { id: "day", dir: "desc" } };
 }
 
-// ---- Folders ------------------------------------------------------------------------------------------------------------
 function folderRows(ctx) {
   return sliceMemo(ctx, `folders:${language()}`, () => {
     const list = (ctx.scope ? ctx.stats.folders?.series?.[ctx.scope] : ctx.stats.folders?.total) || [], sources = ctx.model.sources || [];
@@ -574,7 +559,6 @@ function folderTable(ctx) {
     rows: folderRows(ctx).map(row => ({ path: folderName(ctx, row.item.path), pages: num(row.item.pages), ...Object.fromEntries(row.parts.map(part => [part.id, part.value])) })) };
 }
 
-// ---- Keywords, hours ----------------------------------------------------------------------------------------------------
 function keywordList(ctx) {
   const source = ctx.day ? ctx.stats.keywords?.days?.[ctx.day] : ctx.stats.keywords;
   return ((ctx.scope ? source?.series?.[ctx.scope] : source?.total) || []).filter(entry => Array.isArray(entry) && entry[1] > 0);
@@ -645,7 +629,6 @@ function hoursTable(ctx) {
     rows, sort: { id: "value", dir: "desc" } };
 }
 
-// ---- Sources ------------------------------------------------------------------------------------------------------------
 function sourceSeries(ctx) {
   const totals = ctx.metrics();
   return (ctx.model.sources || []).map(source => ({ id: source.id, label: source.label, color: source.color, values: ctx.values(source.words), value: fmt(num(totals[source.words])) }));
@@ -691,7 +674,6 @@ function showRule(ctx, anchor, name) {
   }, { placement: "bottom-end", width: 380 });
 }
 
-// ---- Overview -----------------------------------------------------------------------------------------------------------
 function overviewFacts(ctx) {
   return (ctx.model.overview || []).map(item => {
     let value;
@@ -750,7 +732,6 @@ function overview(ctx) {
   });
 }
 
-// ---- Breakdown ----------------------------------------------------------------------------------------------------------
 function formulaText(ctx) {
   const table = ctx.stats.scores?.table || {};
   return table.curve === "linear" ? t("Each part scores its weight × (amount per week ÷ weekly reference), at most its weight; a day counts up to its daily cap. The score adds the parts up, from 0 to 100.")
@@ -870,7 +851,6 @@ function keyed(ctx, label, color) {
   return span;
 }
 
-// ---- Daily table --------------------------------------------------------------------------------------------------------
 function dailyColumns(ctx) {
   return (ctx.def.metrics || []).map(id => (id === "score" ? { id, label: ctx.text("score"), format: value => (Number.isFinite(value) ? fastPlain(value) : "–") }
     : { id, label: ctx.model.metrics?.[id]?.short || ctx.model.metrics?.[id]?.label || id, format: fastPlain }));
@@ -988,7 +968,6 @@ function copyCsv(ctx) {
   return write.then(() => ctx.notice(t("Copied")), () => ctx.notice(t("The table could not be copied.")));
 }
 
-// ---- Network ------------------------------------------------------------------------------------------------------------
 function graphOf(ctx) { try { return ctx.model.graph?.(ctx.stats, ctx.scope) || null; } catch { return null; } }
 function network(ctx) {
   let curGraph = graphOf(ctx);
@@ -1021,7 +1000,6 @@ function networkTable(ctx) {
     sort: { id: "value", dir: "desc" } };
 }
 
-// ---- The catalog --------------------------------------------------------------------------------------------------------
 const KINDS = {
   figure: { sizes: ["1x1", "2x1"], days: true, draw: figure, table: figureTable, caption: ctx => (ctx.day && ctx.wide >= 2 ? ctx.date(ctx.day, "day") : "") },
   score: { sizes: ["2x2", "4x2"], draw: score, table: scoreTable, caption: scoreCaption, tone: "accent", actions: [{ id: "explain", icon: "help-circle", label: () => t("How it is computed"), run: (ctx, anchor) => ctx.explain(anchor) }] },

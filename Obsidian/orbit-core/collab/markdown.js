@@ -1,10 +1,5 @@
 "use strict";
 
-/**
- * Collab Markdown task, mention, table, callout, and block-anchor engine
- * (`V2-ARCH-02`, `S4-01`, `V3-16`, `V3-30`).
- */
-
 const { parsePersonalTasks, isPersonalTaskPath } = require("./personal-tasks");
 const { documentAuthors, documentOwner } = require("./document-metadata");
 const { LEGACY_ROOT, inStore, place, currentLayout } = require("./store-layout");
@@ -320,7 +315,6 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
     const ownText = textOf(node.lines.filter(line => !claimed(node, line)));
     const assigned = [...new Set([...inherited, ...mentions(assignmentText, members)])];
     node.assigned = assigned;
-    // List items absorb child paragraph lines into `node.lines`; skip child paragraphs so anchors are not claimed twice.
     if (node.type === "paragraph" && node.parent?.type === "list") continue;
 
     const checkbox = node.checkbox ?? null;

@@ -1,10 +1,5 @@
 "use strict";
 
-/**
- * Per-device replicated key/value state store shared across Personal and Collab (`V2-ARCH-01`, `V3-08`, `V3-32`, `V3-37`).
- * Each device writes only its own JSON file (`<namespace>--<device>.json`) so sync tools never encounter file conflicts.
- */
-
 const { assertPhysicalPath, within } = require("./vault-paths");
 
 const SCHEMA = 1;
@@ -41,9 +36,6 @@ function validNamespace(namespace) {
   return typeof namespace === "string" && namespace.length > 0 && namespace.length <= 32 && NAMESPACE.test(namespace);
 }
 
-/**
- * Validates JSON-roundtrippable small values bounded by UTF-8 byte length (`V3-08`).
- */
 function validValue(value) {
   if (value === null || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) return true;
   if (typeof value === "string" && value.length <= 4000 && value.length * 6 + 2 <= MAX_VALUE) return true;
@@ -55,9 +47,6 @@ function validValue(value) {
   }
 }
 
-/**
- * Validates parsed state JSON structure against expected schema (`login` present vs omitted).
- */
 function validateStateFile(value, name = "", { requireLogin = null } = {}) {
   const fail = () => { throw new Error("Invalid state file."); };
   if (!isObject(value) || value.schema !== SCHEMA || !validNamespace(value.namespace) || !DEVICE.test(value.device) || !isObject(value.entries)) {
@@ -216,9 +205,6 @@ class ReplicatedState {
     return this.forever.some(prefix => key.startsWith(prefix));
   }
 
-  /**
-   * Tombstones (`value === null`) MUST expire by retention even when matching `forever` (`V3-32`).
-   */
   isImmortal(key, entry) {
     return Boolean(entry) && entry.value !== null && this.isForeverKey(key);
   }
@@ -572,7 +558,6 @@ class ReplicatedState {
         this.schedule(RETRY_MS[Math.min(this.failures++, RETRY_MS.length - 1)]);
       }
     });
-    // Keep the serialization chain fulfilled so subsequent retries, no-op flushes, and dispose never inherit a stale failure.
     this.writing = queued;
     await queued;
     if (hasError) throw failed;
@@ -580,7 +565,7 @@ class ReplicatedState {
 
   fail(error) {
     this.lastError = error instanceof Error ? error : new Error(String(error));
-    try { this.onError(this.lastError); } catch { /* Listener errors never break state writes. */ }
+    try { this.onError(this.lastError); } catch {}
   }
 
   pruneOwn(time = this.clock()) {
@@ -671,7 +656,7 @@ class ReplicatedState {
     const text = this.pruneOwn();
     try {
       if (await adapter.exists(path) && await adapter.read(path) === text) return;
-    } catch { /* Rewritten below. */ }
+    } catch {}
 
     this.ownText = text;
     this.ownStat = null;
@@ -710,7 +695,7 @@ class ReplicatedState {
     try {
       if (this.dirty && !this.readOnly) await this.flush();
       else await this.writing;
-    } catch { /* Error captured via onError / lastError. */ }
+    } catch {}
     this.disposed = true;
     LIVE.delete(this);
     if (this.timer) {
@@ -718,7 +703,7 @@ class ReplicatedState {
       this.timer = null;
     }
     for (const ref of this.refs) {
-      try { this.app.vault.offref(ref); } catch { /* Already unregistered. */ }
+      try { this.app.vault.offref(ref); } catch {}
     }
     this.refs = [];
     this.others.clear();

@@ -1,21 +1,12 @@
 'use strict';
 
-// The card's controls: the menu button, the context menu, the handles on the card's edges that resize it as Obsidian
-// resizes an image, and in Live Preview the click on the card's body that moves the cursor onto its line. Cards carry
-// only plain elements; the listeners are one set per window, delegated from its document, so a note with many cards
-// adds none, and nothing runs until a card is pressed.
-
 const { Notice, setIcon } = require('obsidian');
 const { lang } = require('./strings');
 const { setCardWidth, widthRange } = require('./render');
 const { resizable, refusal, resizeCard, openMenu } = require('./menu');
 
-// Pointer travel below this many pixels is a click, not a drag, so a double click saves no width before it resets it.
 const DEAD_ZONE = 3;
 
-// The menu button and the resize handles, added after each render (a render empties the host; a change of the folder
-// owners' rules renders the cards again). Handles only where the card can write its width and the member may edit the
-// note; the start edge's handle shows only on centred cards (styles.css).
 function addControls(plugin, host) {
   const button = host.createEl('button', { cls: 'tweet-card-menu clickable-icon', attr: { type: 'button', 'aria-label': lang.T.cardMenu } });
   setIcon(button, 'more-horizontal');
@@ -23,8 +14,6 @@ function addControls(plugin, host) {
   for (const edge of ['start', 'end']) host.createDiv({ cls: `tweet-card-resize mod-${edge}`, attr: { 'aria-hidden': 'true' } });
 }
 
-// One set of listeners on a window's document (the main window, and each pop-out as it opens), removed when the plugin
-// unloads. They capture, so a card's controls act before the editor and Obsidian's own menus see the event.
 function listen(plugin, doc) {
   if (plugin.listening.has(doc)) return;
   plugin.listening.add(doc);
@@ -36,7 +25,6 @@ function listen(plugin, doc) {
     const handle = event.target.closest('.tweet-card-resize');
     if (handle) startResize(plugin, event, host, handle);
   });
-  // A double click on a handle returns the card to the default width.
   on('dblclick', (event, host) => {
     if (!event.target.closest('.tweet-card-resize')) return;
     stop(event);
@@ -59,8 +47,6 @@ function stop(event) {
   event.stopPropagation();
 }
 
-// Live Preview: a click on the card's body (not a link, control or media) puts the cursor on its line, which shows the
-// link for editing.
 function moveCursor(event, host) {
   const view = host.orbitCard.where?.view;
   if (!view || event.button !== 0 || !host.isConnected || event.target.closest('a, button, .tweet-card__media, .tweet-card-resize')) return;
@@ -69,10 +55,6 @@ function moveCursor(event, host) {
   view.focus();
 }
 
-// Drags an edge of the card. The range is read once; the width follows the pointer once per animation frame with no
-// layout reads, the card reflows by itself, and the release writes the width into the link. Escape or a cancelled
-// pointer puts the card back. A centred card grows on both sides, so the change counts twice to keep its edge under
-// the pointer. A handle drawn before the rules refused the member starts no drag.
 function startResize(plugin, event, host, handle) {
   if (event.button !== 0 || !event.isPrimary) return;
   stop(event);
@@ -111,7 +93,7 @@ function startResize(plugin, event, host, handle) {
   };
   const listeners = [['pointermove', move], ['pointerup', finish], ['pointercancel', finish], ['keydown', finish]];
   for (const [type, listener] of listeners) doc.addEventListener(type, listener, true);
-  try { handle.setPointerCapture(event.pointerId); } catch (_) { /* No such pointer: an event a script dispatched. */ }
+  try { handle.setPointerCapture(event.pointerId); } catch (_) {}
   host.addClass('is-resizing');
   doc.body.addClass('tweet-card-resizing');
 }

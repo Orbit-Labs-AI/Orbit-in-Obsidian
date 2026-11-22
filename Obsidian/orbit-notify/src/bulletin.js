@@ -1,28 +1,4 @@
 "use strict";
-// Orbit Notify: team activity (团队动态), redesigned in round Feature 12 (0.1.0-dev.6) on the suite's UI kit. One tab in
-// the main area lists what the team did, newest first: pages created, edited, moved and deleted, attachments, comments,
-// decisions and votes, tasks, reviews and releases, in groups by day (or by member or folder) that fold. One toolbar row
-// holds the range, the search, the member and type filters, the grouping, fold all, refresh and 全部标为已看; a second row
-// shows the filters while any is set. team-feed.js turns what was read into rows without abstract ones.
-//
-// The sources are read when the view opens, when it is opened again and when its range changes, never in the
-// background: one read-only `git log` of Markdown paths (markdownLog, at most 2,000 commits), one log of added, deleted
-// and renamed files for attachments (git.changes), Identity's records, moves and document lifecycles as they are now, and
-// the plugin's verified release records. Rows are drawn 30 at a time; before a row is drawn, its page's two versions are
-// read in one cat-file batch with the rows around it, to tell a body change from a property or link change
-// (activity.js sameText) and to say in one line what changed. That text serves the row on screen only: it is never
-// stored, logged or sent. Nothing about the board is written anywhere except the account's last visit (account state,
-// namespace `notify`): `visit:head`, the HEAD commit the member saw, and `visit:at`, written by 全部标为已看 or when the member
-// closes the tab after it was the active tab for at least five seconds (a reload or an unload of the plugin, which closes
-// the tab too, writes nothing); one account's devices agree. The filters, the grouping
-// and the folded groups are this device's (`orbit-notify-device`, field `bulletin`).
-//
-// From round Feature 13 (0.1.0-dev.7) a view switch at the toolbar's start (动态 | 统计) turns the tab into the statistics
-// dashboard (stats-view.js, with Collab's model in stats-team.js and the numbers of stats-data.js) and back. The feed
-// keeps every control and behaviour; the dashboard's toolbar holds its range, the member scope, 编辑布局 and 刷新 (in
-// the edit mode 添加组件, 恢复默认 and 完成), and row 2 the focused day. Only time spent in the feed counts towards a
-// visit. The mode and the dashboard's choices (range, scope, layout, hidden tiles, each tile's metric and table) are this
-// device's too (fields `view` and `stats` of `bulletin`).
 const { ItemView, Notice, setIcon } = require("obsidian");
 const kit = require("../../orbit-collab-core/ui-kit");
 const { displayName, plainText, plainTitle, reviewPagePath, documentLifecycle } = require("../../orbit-collab-core/notifications");
@@ -41,23 +17,14 @@ const { createStatsBoard, boardState, dateText, RANGES: STATS_RANGES } = require
 const { teamModel } = require("./stats-team");
 
 const BULLETIN = "orbit-notify-bulletin";
-// Ranges: since the last visit (the visit's HEAD, else the last 7 days), today, the last 7 or 30 days.
 const RANGES = [["visit", "Since your last visit"], ["today", "Today"], ["week", "7 days"], ["month", "30 days"]];
 const GROUPINGS = [["day", "By day", "calendar-days"], ["member", "By member", "users"], ["folder", "By folder", "folder"]];
 const SECTIONS = [["pages", "Pages"], ["comments", "Comments"], ["decisions", "Decisions"], ["tasks", "Tasks"], ["reviews", "Reviews"], ["other", "Other"]];
-// At most this many commits are read; a visit counts when the tab was active this long; the start waits at most this
-// long for Orbit Sync's first cycle before it looks anyway; at most this many folded groups are remembered.
 const MAX_COMMITS = 2000, VISIT_MS = 5000, START_WAIT_MS = 120000, FOLDS_MAX = 200;
-// Files that Orbit keeps by itself outside its store, by name, are no one's attachments: a member folder's marker
-// (member-folders.js MARKER, written by Identity when it sets up the folder).
 const ORBIT_FILES = new Set(["orbit-member-folder.json"]);
-// Orbit Sync states that end a cycle (with or without success): the session's first one lets the board open on start.
 const RUNNING = new Set(["idle", "syncing", "busy", "waiting"]);
 const ICONS = { ...Object.fromEntries(feed.TYPES.map(([id, , icon]) => [id, icon])), files: "files" };
-// The tone of a kind's icon: green adds, red removes, the accent finishes; the rest stay muted.
 const TONES = { created: "green", files: "green", attachment: "green", deleted: "red", completed: "accent", approved: "green", changes: "orange", closed: "accent" };
-// The sentence of each row: the actor first, then this template with the item in its place ({item}), so word order follows
-// the language. Aggregate rows name their count.
 const VERBS = { created: "created {item}", edited: "edited {item}", moved: "moved {item}", renamed: "renamed {item}", deleted: "deleted {item}",
   deletedMany: "deleted {count} pages", filesCreated: "created {count} files in {item}", filesEdited: "edited {count} files in {item}",
   attachment: "added the attachment {item}", attachments: "added {count} attachments to {item}", thread: "commented on {item}", reply: "replied in {item}",
@@ -72,9 +39,7 @@ class BulletinView extends ItemView {
   constructor(leaf, plugin) {
     super(leaf); this.plugin = plugin; this.range = "visit"; this.query = ""; this.generation = 0; this.drawing = 0;
     this.activeSince = 0; this.activeMs = 0; this.shownHead = ""; this.data = null;
-    // The view's mode ("feed" or "stats", from the device's state on open) and the dashboard, made on its first showing.
     this.mode = "feed"; this.board = null; this.feedRead = false;
-    // Body checks of this read (by the two versions they compared), memoized feed slices and keyed DOM rows.
     this.checks = new Map(); this.expanded = new Set();
     this.feedMemo = new Map(); this.countsMemo = new Map(); this.rowNodes = new Map();
   }
@@ -83,17 +48,13 @@ class BulletinView extends ItemView {
   getIcon() { return "megaphone"; }
   async onOpen() {
     this.contentEl.classList.add("orbit-notify-bulletin");
-    // The board lives in the main area only: a leaf restored or dragged into a sidebar gives way to a main-area tab.
     if (this.leaf.getRoot?.() !== this.app.workspace.rootSplit) { window.setTimeout(() => { void this.plugin.openBulletin({ focus: false }).then(() => this.leaf.detach()); }, 0); return; }
-    // How long the tab was the active one: only a visit that was looked at counts (a background tab never writes). Coming
-    // to the front also brings the relative times up to date (no timer runs).
     this.registerEvent(this.app.workspace.on("active-leaf-change", leaf => { this.track(leaf); if (leaf === this.leaf) this.times(); }));
     this.mode = this.state().view;
     this.track(this.app.workspace.activeLeaf);
     this.build();
     if (this.mode === "stats") this.showStats(); else await this.read();
   }
-  // Only time in the feed counts towards a visit: the clock runs while this tab is active and shows the feed.
   track(leaf) {
     const now = Date.now();
     if (this.activeSince) { this.activeMs += now - this.activeSince; this.activeSince = 0; }
@@ -103,23 +64,13 @@ class BulletinView extends ItemView {
     this.track(null); this.generation++; this.drawing++; this.end?.disconnect(); this.resizer?.disconnect();
     this.feedMemo.clear(); this.countsMemo.clear(); this.rowNodes.clear();
     this.board?.destroy(); this.board = null;
-    // Only the member's own close of a tab they looked at is a visit: on 自上次查看, after it was the active tab for
-    // VISIT_MS. A reload or an unload of the plugin closes the view as well, before the plugin's onunload: the plugin's
-    // `unloading` says so (plugin.js unload), and then nothing is marked as seen.
     if (this.plugin.unloading || !this.plugin.active || this.range !== "visit" || !this.shownHead || this.activeMs < VISIT_MS) return;
-    // A visit that cannot be written (Identity not ready, no Git) is not recorded: the diagnostics keep the error's name.
     try { await this.plugin.markVisit(this.shownHead); }
     catch (error) { this.plugin.logger?.warn?.("notify.visit-failed", { error: error?.name || "Error" }); }
   }
-  // This device's filters, grouping and folds (plugin.device.bulletin), and a change to them.
   state() { return this.plugin.bulletinState(); }
   setState(patch) { this.plugin.saveBulletin(patch); this.render(); }
 
-  // The toolbar: the title, the view switch and the range on the left; in the feed search, members, types, grouping, fold
-  // all, refresh and the primary action on the right, and row 2 holds the active filters; in the dashboard the scope,
-  // 编辑布局 and 刷新 (while the layout is edited 添加组件, 恢复默认 and the primary 完成), and row 2 the focused day.
-  // Both sets are made once; the mode shows one of them (controls()). Controls fold into More when the tab is narrow, the
-  // least important first; the primary action never folds.
   build() {
     const root = this.contentEl;
     root.replaceChildren();
@@ -132,7 +83,7 @@ class BulletinView extends ItemView {
     this.rangeButton = kit.button(bar.start, { label: t(RANGES[0][1]), variant: "quiet", onClick: () => this.rangeMenu() });
     this.rangeButton.dataset.action = "range"; this.rangeButton.dataset.fold = "2"; this.rangeButton.setAttribute("aria-haspopup", "dialog");
     const chevron = kit.el(this.rangeButton, "span", "orbit-notify-bulletin-chevron"); chevron.setAttribute("aria-hidden", "true");
-    try { setIcon(chevron, "chevron-down"); } catch { /* Decoration. */ }
+    try { setIcon(chevron, "chevron-down"); } catch {}
     this.search = kit.search(bar.end, { placeholder: t("Search titles…"), value: this.query, delay: 150, onInput: text => { this.query = text.trim(); this.render(); } });
     this.search.el.dataset.fold = "4";
     const control = (icon, label, action, fold, onClick, expand = true) => {
@@ -149,7 +100,6 @@ class BulletinView extends ItemView {
     this.seen = kit.button(bar.end, { label: t("Mark all as seen"), variant: "primary", onClick: () => this.act(async () => { await this.plugin.markVisit(this.shownHead); this.range = "visit"; await this.read(); }, this.seen) });
     this.seen.dataset.action = "seen";
     this.feedControls = { start: [this.rangeButton], end: [this.search.el, this.memberButton, this.typeButton, this.groupButton, this.foldButton, this.refreshButton, this.seen] };
-    // The dashboard's controls.
     const stats = this.state().stats;
     this.statsRange = kit.segmented(bar.start, { options: STATS_RANGES.map(days => ({ id: String(days), label: days === 365 ? t("1 year") : t("{count} days", { count: days }) })),
       value: String(stats.range), label: t("Range"), onChange: id => this.board?.setRange(Number(id)) });
@@ -172,17 +122,14 @@ class BulletinView extends ItemView {
     this.sub = kit.toolbar(head, { sub: true });
     this.body = kit.el(root, "div", "orbit-notify-bulletin-body");
     this.statsHost = kit.el(root, "div", "orbit-notify-bulletin-stats");
-    // Only the mode's own body takes room: the dashboard's host has padding of its own, also while it is empty.
     this.body.hidden = this.mode === "stats"; this.statsHost.hidden = this.mode !== "stats";
     this.controls();
     this.labels();
   }
-  // Shows the toolbar controls of the mode (and of the dashboard's edit mode); the others leave the row.
   controls() {
     const stats = this.mode === "stats", editing = stats && Boolean(this.board?.editing), feedSet = this.feedControls, statsSet = this.statsControls;
     const start = stats ? statsSet.start : feedSet.start, end = stats ? (editing ? statsSet.editing : statsSet.end) : feedSet.end, wanted = new Set([...start, ...end]);
     for (const node of [...feedSet.start, ...feedSet.end, ...statsSet.start, ...statsSet.end, ...statsSet.editing]) if (!wanted.has(node)) node.remove();
-    // Re-placed only when they are not in order yet (a move would drop the focus of a control).
     for (const [row, list] of [[this.bar.start, start], [this.bar.end, end]]) {
       const shown = [...row.children].filter(node => list.includes(node));
       if (shown.length !== list.length || shown.some((node, index) => node !== list[index])) for (const node of list) row.appendChild(node);
@@ -190,7 +137,6 @@ class BulletinView extends ItemView {
     this.statsEditing = editing;
     this.bar.fit();
   }
-  // Switches between the feed and the dashboard; the device keeps the choice. The visit clock runs only in the feed.
   setMode(mode) {
     if ((mode !== "feed" && mode !== "stats") || mode === this.mode) return;
     this.mode = mode;
@@ -206,7 +152,6 @@ class BulletinView extends ItemView {
     this.controls(); this.chips(); this.labels();
     if (!this.feedRead) void this.read(); else this.times();
   }
-  // The dashboard, made on its first showing; every showing reads again (a warm read takes milliseconds).
   showStats() {
     this.body.hidden = true; this.statsHost.hidden = false;
     this.board ||= createStatsBoard({
@@ -221,8 +166,6 @@ class BulletinView extends ItemView {
     this.controls(); this.statsLabels();
     void this.board.read();
   }
-  // The dashboard's toolbar as the board stands: the scope's chip and name (the scope control hides when the model has no
-  // scopes), the range, the edit mode's controls, the refresh's spinner and the focused day in row 2.
   statsLabels() {
     const board = this.board;
     if (this.mode !== "stats" || !board || !this.scopeButton) return;
@@ -231,7 +174,7 @@ class BulletinView extends ItemView {
     this.scopeButton.querySelector(":scope > .orbit-notify-bulletin-face")?.remove();
     const face = this.contentEl.ownerDocument.createElement("span");
     face.className = "orbit-notify-bulletin-face"; face.setAttribute("aria-hidden", "true");
-    try { if (entry?.icon) { entry.icon(face); face.firstElementChild?.removeAttribute("title"); face.firstElementChild?.removeAttribute("aria-label"); } else setIcon(face, "users"); } catch { /* No chip. */ }
+    try { if (entry?.icon) { entry.icon(face); face.firstElementChild?.removeAttribute("title"); face.firstElementChild?.removeAttribute("aria-label"); } else setIcon(face, "users"); } catch {}
     if (face.firstElementChild) this.scopeButton.insertBefore(face, this.scopeButton.firstChild);
     this.scopeButton.hidden = Boolean(board.stats) && !board.scopes().length;
     this.statsRange.set(String(board.range));
@@ -246,7 +189,6 @@ class BulletinView extends ItemView {
     }
     this.bar.fit();
   }
-  // A folder of the dashboard in the file explorer, as Orbit Projects shows one.
   revealFolder(path) {
     const folder = this.app.vault.getAbstractFileByPath(path), explorer = this.app.workspace.getLeavesOfType("file-explorer")[0];
     if (!folder || typeof explorer?.view?.revealInFolder !== "function") return false;
@@ -254,7 +196,6 @@ class BulletinView extends ItemView {
     void this.app.workspace.revealLeaf?.(explorer);
     return true;
   }
-  // The range button names the range; the filter buttons count what they hold; the fold button says what it does next.
   labels() {
     const range = RANGES.find(([id]) => id === this.range) || RANGES[0], label = this.rangeButton.querySelector(".orbit-ui-btn-label");
     if (label) label.textContent = t(range[1]);
@@ -264,12 +205,10 @@ class BulletinView extends ItemView {
     badge(this.typeButton, this.typesChanged(state) ? shown.length : "");
     const folded = this.groups?.length && this.groups.every(group => this.folded(group.key));
     this.foldButton.setAttribute("aria-label", t(folded ? "Unfold all" : "Fold all"));
-    this.foldButton.replaceChildren(); try { setIcon(this.foldButton, folded ? "chevrons-up-down" : "chevrons-down-up"); } catch { /* Decoration. */ }
+    this.foldButton.replaceChildren(); try { setIcon(this.foldButton, folded ? "chevrons-up-down" : "chevrons-down-up"); } catch {}
     this.bar.fit();
   }
   typesChanged(state = this.state()) { return [...state.hidden].sort().join() !== [...feed.HIDDEN_TYPES].sort().join(); }
-  // Toolbar and row actions: a button waits with the kit's spinner while its task runs (a row never takes is-loading,
-  // which Obsidian would draw as a progress bar); a failure shows as a notice.
   act(task, button = null) {
     if (button) { button.disabled = true; button.classList.add("is-loading"); button.setAttribute("aria-busy", "true"); }
     void Promise.resolve().then(task).catch(error => new Notice(t(error?.message || "Team activity is unavailable."))).finally(() => {
@@ -278,8 +217,6 @@ class BulletinView extends ItemView {
     });
   }
 
-  // One read for the chosen range; a newer choice supersedes a read still running. Not named `load`: Obsidian's View.open
-  // calls the view's Component load, which must stay Obsidian's, or the events registered in onOpen are never released.
   async read() {
     const generation = ++this.generation;
     this.feedRead = true;
@@ -330,7 +267,6 @@ class BulletinView extends ItemView {
     }
     return { fKey, rows: entry.rows, repeated: entry.repeated, grouped };
   }
-  // Filters and groups what was read and draws the first page; no Git read. Body checks already made are kept.
   render() {
     const drawing = ++this.drawing;
     this.end?.disconnect(); this.end = null;
@@ -343,8 +279,6 @@ class BulletinView extends ItemView {
     this.queue = this.groups.flatMap(group => group.rows.map(row => ({ group, row })));
     this.cursor = 0; this.drawnRows = 0;
     this.body.replaceChildren();
-    // One grid for every row: avatar, kind, the sentence, the folder and the time (the row's actions take the time's place
-    // on hover). The folder column narrows with the tab; English times need more room than Chinese ones.
     this.list = kit.rows(this.body, { cols: `20px 16px minmax(0, 1fr) clamp(56px, 17%, 168px) ${language() === "en" ? 96 : 72}px` });
     this.list.classList.add("orbit-notify-feed");
     this.list.style.setProperty("--orbit-ui-detail-col", "3 / -1");
@@ -354,8 +288,6 @@ class BulletinView extends ItemView {
     this.end = sentinel(this.body, { root: this.contentEl, more: () => this.more(drawing), label: left => t("Show {count} older", { count: left }) });
     void this.more(drawing);
   }
-  // How much folder text the folder column holds (feed.units: a wide character counts two), so a label keeps its last
-  // segment instead of being cut; when the tab's width changes (one ResizeObserver on the list), the drawn labels follow.
   fitFolders() {
     const width = this.list?.clientWidth || 0;
     if (!width) { this.folderUnits ||= 22; return; }
@@ -380,9 +312,6 @@ class BulletinView extends ItemView {
   }
   folded(key) { return this.state().folds[key] === false; }
 
-  // The next page of rows. Before rows are drawn, the page versions of the rows ahead are read in one batch: an edit that
-  // changed nothing below the properties (a moved folder's rewritten links, property changes) is left out, and a bulk row
-  // of edits that falls below five files gives way to its files. Rows of folded groups wait until the group opens.
   async more(drawing = this.drawing) {
     let drawn = 0;
     while (drawn < PAGE && this.cursor < this.queue.length) {
@@ -397,7 +326,6 @@ class BulletinView extends ItemView {
     this.end?.update(this.queue.length - this.cursor);
     if (this.cursor >= this.queue.length) this.finish();
   }
-  // A row after its checks: drawn (true), left out, or split into its files, which go back into the queue in order.
   place(group, row, at) {
     const shown = this.plugin.settleBulletinRow(row, this.checks, this.state().hidden);
     if (shown?.split) {
@@ -423,7 +351,6 @@ class BulletinView extends ItemView {
     group.ui.setCount(group.count);
     if (group.count <= 0 && !group.shown && !group.skipped.length) { group.ui.el.remove(); group.ui = null; }
   }
-  // The group's header, once its first row is reached: its title, an icon for members and folders, and its count.
   ensureGroup(group) {
     if (group.ui) return group.ui;
     const key = group.key, sample = group.rows[0], roster = this.data.roster, api = this.plugin.provider();
@@ -443,7 +370,6 @@ class BulletinView extends ItemView {
     if (open) void this.unfold(group);
     this.labels();
   }
-  // A folded group that the cursor passed draws its rows when it opens, a page at a time.
   async unfold(group) {
     if (group.unfolding) return group.unfolding;
     const run = (async () => {
@@ -475,7 +401,6 @@ class BulletinView extends ItemView {
     for (const group of groups) { group.ui?.setOpen(!fold); if (!fold) void this.unfold(group); }
     this.labels();
   }
-  // After the last row: the empty state when nothing is shown, or the note that older commits were not read.
   finish() {
     this.body.querySelector(":scope > .orbit-notify-bulletin-end")?.remove();
     const anything = this.groups.some(group => group.ui);
@@ -491,7 +416,6 @@ class BulletinView extends ItemView {
   }
   clear() { this.query = ""; this.search.set(""); this.setState({ members: [], own: false, hidden: [...feed.HIDDEN_TYPES] }); }
 
-  // ---- Rows ---------------------------------------------------------------------------------------------------------
   dayTitle(at) {
     const key = feed.dayKey(at), today = new Date();
     if (key === feed.dayKey(today.getTime())) return t("Today");
@@ -499,13 +423,11 @@ class BulletinView extends ItemView {
     try { return new Intl.DateTimeFormat(language(), { month: language() === "en" ? "short" : "long", day: "numeric", weekday: "short", ...(new Date(at).getFullYear() !== today.getFullYear() ? { year: "numeric" } : {}) }).format(new Date(at)); }
     catch { return key; }
   }
-  // A member's 20 px avatar (Identity's person chip in the kit's avatar stack), or the icon name "user" without Identity.
   avatar(login, api = this.plugin.provider(), roster = this.data?.roster || []) {
     const holder = this.contentEl.ownerDocument.createElement("span");
-    if (typeof api?.renderPerson === "function") return kit.avatarStack(holder, [login || ""], { renderPerson: (parent, who) => { try { api.renderPerson(parent, who, { members: roster }); } catch { /* No avatar. */ } } });
+    if (typeof api?.renderPerson === "function") return kit.avatarStack(holder, [login || ""], { renderPerson: (parent, who) => { try { api.renderPerson(parent, who, { members: roster }); } catch {} } });
     return "user";
   }
-  // What a row says: { verb (template with {item}), values, item, stats, detail, folder, open, changes }.
   describe(row) {
     const repeated = this.repeated || new Set(), title = path => feed.pageTitle(path, repeated), page = row.path || "";
     const name = login => (login ? displayName(login, this.data?.roster || []) : t("Someone"));
@@ -569,8 +491,6 @@ class BulletinView extends ItemView {
     if (option?.label) return plainTitle(option.label, 40);
     return { yes: t("Yes"), no: t("No"), other: t("Other") }[option?.id] || plainTitle(option?.id || "", 40);
   }
-  // One row on the grid: avatar, kind icon, the sentence (actor, verb, item, stats), folder and time; the actions take the
-  // time's place on hover or focus; the second line says what changed. Aggregate rows unfold to their files.
   drawRow(parent, row, { sub = false } = {}) {
     const unitsNow = this.folderUnits || 22;
     const cacheKey = !sub && row.key
@@ -595,8 +515,6 @@ class BulletinView extends ItemView {
     const opens = said.open === true ? event => this.activate(row, event) : said.open === "toggle" ? () => this.toggle(row, node) : null;
     const node = kit.row(parent, opens ? { onOpen: opens } : {});
     node.classList.add("orbit-notify-feed-row"); if (sub) node.classList.add("is-sub");
-    // Stable hooks for agents, tests and the members' guide: the kind of activity (a type of team-feed.js, or "files"),
-    // the page's vault path on a row that stands for a page, the record's ID, the actor and the time.
     Object.assign(node.dataset, { kind: row.type, at: String(row.at), login: row.login || "", key: row.key || "", units: String(unitsNow) });
     if (row.path && row.type !== "release") node.dataset.path = row.path;
     if (row.id) node.dataset.id = row.id;
@@ -605,14 +523,13 @@ class BulletinView extends ItemView {
     if (face && typeof face !== "string") who.appendChild(face);
     const kind = kit.cell(node, "mod-icon orbit-notify-feed-kind");
     kind.dataset.tone = TONES[row.type] || ""; kind.setAttribute("aria-hidden", "true");
-    try { setIcon(kind, sub ? (/\.md$/i.test(row.path || "") ? "file-text" : "file") : ICONS[row.type] || "dot"); } catch { /* Decoration. */ }
+    try { setIcon(kind, sub ? (/\.md$/i.test(row.path || "") ? "file-text" : "file") : ICONS[row.type] || "dot"); } catch {}
     const sentence = kit.cell(node, "mod-title orbit-notify-feed-title");
     if (sub) kit.el(sentence, "span", "orbit-notify-feed-item", feed.pageTitle(row.path, this.repeated));
     else {
       kit.el(sentence, "span", "orbit-notify-feed-actor", row.login ? displayName(row.login, roster) : t("Someone"));
       const text = t(said.verb, { ...said.values, item: "\u0000" }), [before, after = ""] = text.split("\u0000");
       if (before.trim()) kit.el(sentence, "span", "orbit-notify-feed-verb", before.trim());
-      // A long item keeps three characters when the line is narrow; a short one takes only its own width.
       if (said.item) kit.el(sentence, "span", `orbit-notify-feed-item${[...said.item].length > 3 ? " is-long" : ""}`, said.item);
       if (after.trim()) kit.el(sentence, "span", "orbit-notify-feed-verb", after.trim());
       if (row.type !== "files" && row.type !== "attachment" && row.path && this.agentPage(row.path)) {
@@ -620,7 +537,7 @@ class BulletinView extends ItemView {
         try { setIcon(mark, "bot"); } catch { mark.textContent = "Agent"; }
       }
       if (said.stats) kit.el(sentence, "span", "orbit-notify-feed-stats", said.stats);
-      if (said.open === "toggle") { const chevron = kit.el(sentence, "span", "orbit-notify-feed-toggle"); chevron.setAttribute("aria-hidden", "true"); try { setIcon(chevron, "chevron-right"); } catch { /* Decoration. */ } }
+      if (said.open === "toggle") { const chevron = kit.el(sentence, "span", "orbit-notify-feed-toggle"); chevron.setAttribute("aria-hidden", "true"); try { setIcon(chevron, "chevron-right"); } catch {} }
     }
     const folder = kit.cell(node, "mod-meta orbit-notify-feed-folder", feed.folderLabel(said.folder, unitsNow));
     if (said.folder) { folder.title = said.folder; folder.dataset.folder = said.folder; }
@@ -644,7 +561,6 @@ class BulletinView extends ItemView {
   agentPage(path) {
     try { const file = this.app.vault.getAbstractFileByPath(path); return Boolean(file && this.app.metadataCache.getFileCache(file)?.frontmatter?.origin === "agent"); } catch { return false; }
   }
-  // An aggregate row unfolds to its files, one sub-row each, right below it.
   toggle(row, node) {
     const open = !this.expanded.has(row.key);
     if (open) this.expanded.add(row.key); else this.expanded.delete(row.key);
@@ -662,7 +578,6 @@ class BulletinView extends ItemView {
     }
     this.times();
   }
-  // Relative times in place (when the tab comes to the front and after each page; no timer).
   times() {
     for (const element of this.body?.querySelectorAll(".orbit-notify-feed-time[data-at]") || []) {
       const text = kit.relativeTime(Number(element.dataset.at));
@@ -671,7 +586,6 @@ class BulletinView extends ItemView {
   }
   activate(row, event, button = null) { this.act(() => this.plugin.openBulletinItem(row, event), button); }
 
-  // ---- Popovers and filter chips -------------------------------------------------------------------------------------
   rangeMenu(anchor = this.rangeButton) {
     kit.popover(anchor, (panel, close) => {
       const section = kit.popSection(panel);
@@ -681,8 +595,6 @@ class BulletinView extends ItemView {
       }
     }, { placement: "bottom-start", width: 240 });
   }
-  // How many rows each member or kind would show with the other filters as they are (rows as aggregated, before their
-  // body checks), for the popovers' hints.
   counts(field) {
     const state = this.state(), data = this.data;
     if (!data) return new Map();
@@ -704,7 +616,6 @@ class BulletinView extends ItemView {
     this.countsMemo.set(key, { data, counts });
     return counts;
   }
-  // Members: everyone in the roster and everyone in what was read, but not the reader (own activity is the switch).
   memberLogins() {
     const actor = this.data?.actor || "", counts = this.counts("login");
     const logins = new Set([...memberList(this.plugin.provider()).map(member => member.id).filter(validLogin), ...(this.data?.events || []).map(event => event.login).filter(Boolean)]);
@@ -751,7 +662,6 @@ class BulletinView extends ItemView {
       for (const [id, label, icon] of GROUPINGS) kit.popRow(section, { label: t(label), icon, checked: this.state().grouping === id, onClick: () => { close(); this.setState({ grouping: id }); } }).dataset.value = id;
     }, { placement: "bottom-end", width: 220 });
   }
-  // Row 2: one chip per active filter, then Clear; the kit hides the row while it is empty. The dashboard has its own.
   chips() {
     if (!this.sub || this.mode !== "feed") return;
     const { start } = this.sub, state = this.state(), roster = this.data?.roster || [];
@@ -770,16 +680,12 @@ class BulletinView extends ItemView {
   }
 }
 
-// The board as plugin methods (mixed into the plugin like the other parts).
 class Bulletin {
-  // The board's device state: grouping, chosen members, hidden types, own activity and folded groups.
   bulletinState() { return this.device?.bulletin || bulletinState(null); }
   saveBulletin(patch) {
     const next = bulletinState({ ...this.bulletinState(), ...patch });
     this.saveDevice({ bulletin: next }, { quiet: true });
   }
-  // What the board shows for a range: { head, since, more, actor, roster, events }. Git and Identity's records are read
-  // now; text is not (bodies are checked when rows are drawn).
   async bulletinData(range) {
     const api = this.provider(), actor = api?.getActor?.() || "";
     if (api && (!actor || !this.sameIdentity(actor, api))) throw new Error("Enable Orbit Identity, refresh identity and resolve diagnostics first.");
@@ -790,12 +696,10 @@ class Bulletin {
     if (range === "visit") {
       const visit = store ? store.get("visit:head") : this.device?.bulletinVisit?.head;
       const at = store ? store.get("visit:at") : this.device?.bulletinVisit?.at;
-      // A visit commit unknown here (a fresh clone, rewritten history) falls back to the last 7 days.
       if (typeof visit === "string" && await git.exists(visit).catch(() => false)) { base = visit; if (Number.isSafeInteger(at)) since = at; }
     }
     const span = this.logger?.span?.("notify.bulletin");
     const { commits, more } = base === head ? { commits: [], more: false } : await git.markdownLog({ base, head, since: base ? 0 : since, max: MAX_COMMITS });
-    // Attachments: every file added in the same range (a time range starts at the newest commit before it).
     let files = [];
     if (base !== head) {
       try { const from = base || await git.commitBefore(head, since); if (from !== head) files = await git.changes(from, head); }
@@ -805,16 +709,12 @@ class Bulletin {
     const exists = path => Boolean(vault.getAbstractFileByPath(path));
     const resolve = path => { try { const found = api?.moves?.resolve?.(path); return typeof found === "string" && found ? found : null; } catch { return null; } };
     const fate = path => { try { return lifecycle?.status?.(path) || {}; } catch { return {}; } };
-    // A page that arrived at `path` by a move inside the range from another place than the row's own first name.
     const arrived = (path, start) => {
       try { const last = api?.moves?.history?.(path)?.at(-1); return Boolean(last && last.from !== start && (last.sha ? inRange.has(last.sha) : last.at >= since)); }
       catch { return false; }
     };
     const plain = path => typeof path === "string" && safePath(path, "") && !hiddenPath(path) && !protectedPath(path) && !archivedPath(path, this.app) && !inStore(path) && !isPersonalTaskPath(path);
-    // Pages Orbit keeps by itself (a member's task and board pages) are no one's activity.
     const kept = path => { try { const file = vault.getAbstractFileByPath(path); return ["personal-tasks", "personal-board"].includes(file && this.app.metadataCache.getFileCache(file)?.frontmatter?.orbit_kind); } catch { return false; } };
-    // Pages in Orbit's scope (a page that is gone is only checked by its path); attachments by their path alone, since the
-    // scope's excluded folders (Attachments/ among them in TeamHub) are about indexing notes, not about seeing a file arrive.
     const shown = (path, gone = false) => plain(path) && (gone || (this.allowed(path, api) && !kept(path)));
     const pages = feed.placeRows(feed.pageRows(commits), { exists, resolve, fate, arrived, shown });
     const attachments = feed.attachmentRows(files, { exists, resolve, shown: path => plain(path) && !ORBIT_FILES.has(path.split("/").at(-1)), since: base ? 0 : since });
@@ -831,14 +731,12 @@ class Bulletin {
     span?.end?.({ range, commits: commits.length, files: files.length, events: events.length });
     return { head, since, more, actor, roster, events };
   }
-  // Events from Identity's records as they are now (team-feed.js recordEvents), with the titles of comment topics.
   bulletinRecords(api, { since, until, exists, resolve, shown }) {
     const list = kind => { try { return api.list(kind) || []; } catch { return []; } };
     const comments = list("comment"), decisions = list("decision"), ballots = list("ballot"), tasks = list("task");
     const team = (() => { try { return api.team?.() || null; } catch { return null; } })(), byDecision = new Map();
     for (const ballot of ballots) { const id = ballot.values?.decisionId || String(ballot.id).split("--")[0]; if (!byDecision.has(id)) byDecision.set(id, []); byDecision.get(id).push(ballot); }
     const roots = new Map(comments.map(record => [record.id, record]));
-    // Where a document thread's page is now: Orbit Comments' location, else the thread's anchor followed through moves.
     const topicPath = id => {
       let path = "";
       try { const location = api.comments?.location?.(id); if (location?.status === "deleted") return ""; path = location?.path || ""; } catch { path = ""; }
@@ -864,16 +762,12 @@ class Bulletin {
     }
     return events;
   }
-  // The body checks that the rows (and the files of bulk rows of edits) still need.
   bulletinPending(rows, checks) {
     const pending = new Map();
     const add = row => { const key = editKey(row); if (key && !checks.has(key)) pending.set(key, row); };
     for (const row of rows) { if (row.type === "files") { if (row.action === "edited") row.members.forEach(add); } else add(row); }
     return [...pending.values()];
   }
-  // Reads the rows' page versions in one cat-file batch: an edit compares its first parent's version with its newest (a
-  // version Git cannot supply counts as changed), a new page reads its first sentence. Only counts and one sentence stay,
-  // in the open view's memory.
   async checkBulletinRows(rows, checks) {
     if (!rows.length) return;
     const specs = new Set();
@@ -887,8 +781,6 @@ class Bulletin {
       checks.set(editKey(row), typeof before === "string" && typeof after === "string" ? { body: !sameText(before, after), ...feed.whatChanged(before, after) } : { body: true });
     }
   }
-  // A row as drawn after its checks: null when it shows nothing (an edit of properties or links only, or a move while
-  // moves are hidden); a bulk row of edits with its changed files, `split` when fewer than five are left.
   settleBulletinRow(row, checks, hidden = feed.HIDDEN_TYPES) {
     if (row.type === "edited") { const result = feed.settled(row, checks.get(editKey(row))); return result && !hidden.includes(result.type) ? result : null; }
     if (row.type === "created") { const result = checks.get(editKey(row)); return result?.sentence ? { ...row, sentence: result.sentence } : row; }
@@ -899,8 +791,6 @@ class Bulletin {
     }
     return row;
   }
-  // Whether the board would show a row: the device's filters, then rows in feed order, their checks a batch at a time,
-  // until one stays. The start uses it, so the board never opens on a range that shows nothing.
   async bulletinShows(data) {
     const state = this.bulletinState(), checks = new Map();
     const rows = feed.aggregate(data.events.filter(event => feed.passes(event, { actor: data.actor, own: state.own, members: state.members, hidden: state.hidden })));
@@ -911,8 +801,6 @@ class Bulletin {
     }
     return false;
   }
-  // The last visit: the HEAD the member saw (or HEAD now) and the time, for every device of the account. Never while the
-  // plugin goes (a reload or an unload is no visit, whoever asks), also when that begins while the account is read.
   async markVisit(head = "") {
     const going = () => !this.active || this.unloading === true;
     if (going()) throw new Error("Orbit Notify is unloading.");
@@ -926,8 +814,6 @@ class Bulletin {
     if (store) store.setMany({ "visit:head": at, "visit:at": now });
     else this.saveDevice({ bulletinVisit: { head: at, at: now } }, { quiet: true });
   }
-  // A row's place, by the suite's reveal functions: the page (where a click opens notes), the comment thread at its
-  // passage or in its task or decision, the decision, the task, a review page at its banner, an attachment, a release.
   async openBulletinItem(row, event = null) {
     const api = this.provider(), mode = this.openMode(event), nav = require("../../orbit-collab-core/reminders");
     const page = path => { if (!path || !this.app.vault.getAbstractFileByPath(path)) throw new Error("This page is no longer available."); return path; };
@@ -947,13 +833,10 @@ class Bulletin {
       default: return null;
     }
   }
-  // The suite's diff view of the page, with the changes since the range's start as its first entry.
   async openBulletinChanges(row, since) {
     if (!this.app.vault.getAbstractFileByPath(row.path)) throw new Error("This page is no longer available.");
     return require("../../orbit-collab-core/changes").openChanges(this.app, row.path, Number.isSafeInteger(since) && since > 0 ? { since } : {});
   }
-  // Opens the board in the main area (a background open keeps the note in front). A board that is open already is shown
-  // and, when the member opens it (focus), read again: it may hold what it read on start, long before (0.1.0).
   async openBulletin({ focus = true } = {}) {
     if (!this.active) return null;
     const workspace = this.app.workspace;
@@ -964,15 +847,11 @@ class Bulletin {
       const previous = workspace.getMostRecentLeaf?.(workspace.rootSplit) || null;
       leaf = workspace.getLeaf("tab");
       await leaf.setViewState({ type: BULLETIN, active: focus });
-      if (!focus && previous && previous !== leaf) { try { workspace.setActiveLeaf(previous, { focus: true }); } catch { /* The board stays in front. */ } }
+      if (!focus && previous && previous !== leaf) { try { workspace.setActiveLeaf(previous, { focus: true }); } catch {} }
     }
     if (focus) { workspace.setActiveLeaf?.(leaf, { focus: true }); await workspace.revealLeaf?.(leaf); }
     return leaf.view;
   }
-  // On start (the device's choice, on by default): after Orbit Sync's first finished cycle of this session (without Orbit
-  // Sync, after the Git feed's first run), the board opens once as a background tab when the range since the last visit
-  // holds a row it would really show, with this device's filters (0.1.0-dev.6; before, any commit by others opened it,
-  // also one whose rows were all left out). Nothing opens when a board is already open.
   bulletinStart() {
     if (this.device?.bulletinOnStart === false || this.bulletinStarted) return;
     const sync = () => { try { const api = this.syncApi(); return typeof api?.status === "function" ? api.status() : null; } catch { return null; } };
@@ -987,21 +866,16 @@ class Bulletin {
       this.bulletinStarted = true; this.bulletinCheck = null;
       if (this.app.workspace.getLeavesOfType(BULLETIN).length) return;
       try { const data = await this.bulletinData("visit"); if (this.active && await this.bulletinShows(data)) await this.openBulletin({ focus: false }); }
-      catch { this.bulletinStarted = false; /* Identity not ready yet: the next sync or feed run asks again. */ }
+      catch { this.bulletinStarted = false; }
     };
     this.bulletinCheck = () => { void go(); };
     this.registerEvent(this.app.workspace.on("orbit-sync:changed", () => this.bulletinCheck?.()));
-    // A sync that never finishes a cycle does not hold the board back forever.
     const timer = setTimeout(() => { if (!this.bulletinStarted) { this.bulletinForce = true; this.bulletinCheck?.(); } }, START_WAIT_MS);
     this.register(() => clearTimeout(timer));
     void go();
   }
 }
 
-// The board's device state, as read from local storage or a patch: grouping (day, member or folder), chosen members (none:
-// all), hidden types (moves by default), own activity, folded groups (key → false; the newest FOLDS_MAX kept), the view
-// (feed or stats, 0.1.0-dev.7) and the dashboard's choices (stats-view.js boardState: range, scope, layout, hidden
-// tiles, each tile's metric and table twin, the layout's version).
 function bulletinState(value) {
   const list = (items, test, max) => (Array.isArray(items) ? [...new Set(items.filter(test))].slice(0, max) : null);
   const folds = value?.folds && typeof value.folds === "object" && !Array.isArray(value.folds)

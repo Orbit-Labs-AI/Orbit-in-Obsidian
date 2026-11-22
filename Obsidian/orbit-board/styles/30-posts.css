@@ -1,5 +1,3 @@
-/* Discussions tab: rows grouped by document (10-board.css). A row's inline thread is Orbit Comments' own; here it starts
-   under the title, folded to its latest comments, without its own toggle (the row's comment count opens it). */
 .orbit-board-post .orbit-discussion > .orbit-discussion-toggle { display: none; }
 .orbit-board-post .orbit-discussion-body { margin-top: 2px; padding-top: 4px; border-top: 0; }
 .orbit-board-rows.is-posts .orbit-board-row > .orbit-board-discussion-slot { padding-inline-start: 28px; }

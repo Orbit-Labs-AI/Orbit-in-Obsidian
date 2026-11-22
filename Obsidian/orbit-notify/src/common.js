@@ -1,5 +1,4 @@
 "use strict";
-// Orbit Notify: helpers and constants that the view and the plugin's parts share.
 const fs = require("fs");
 const paths = require("path");
 const { Platform, setIcon } = require("obsidian");
@@ -8,22 +7,13 @@ const { TODO_SECTIONS, ACTIVITY_SECTIONS, MENTION_CATEGORIES, NEWS_CATEGORIES } 
 const { validLogin } = require("../../orbit-core/runtime/login");
 const { language } = require("../../orbit-core/runtime/i18n");
 const VIEW = "orbit-notify-inbox", DEVICE = "orbit-notify-device", RELEASES = "orbit-notify-releases", HOUR = 3600000, DAY = 86400000, NAME = "\u0001", ITEM = "\u0002";
-// Panes: a section's share of the height stays within these bounds, and an open pane is never dragged below PANE_MIN
-// pixels (the kit's min-height); first-seen times are kept for this many rows.
 const SHARE_MIN = 0.05, SHARE_MAX = 20, PANE_ID = /^[a-z]{1,16}$/, SEEN_MAX = 2000, PANE_MIN = 104, PANE_STEP = 24;
-// The section panes of each tab, the last one (Read, Archived) below them: label and chip tone.
 const PANES = {
   todo: { sections: TODO_SECTIONS, last: "archived" }, activity: { sections: ACTIVITY_SECTIONS, last: "read" } };
-// A mention reminder (Identity's), also from an older Identity whose comment mentions carried only a sender and a comment.
 const isMention = row => MENTION_CATEGORIES.includes(row?.category) || (row?.category === undefined && Boolean(row?.sender && row?.commentId));
-// A reminder that Activity shows instead of To-do: a mention, or news that nothing the reader does completes (a vote that
-// ended at its deadline). Both are read and archived like activity rows.
 const isNews = row => isMention(row) || NEWS_CATEGORIES.includes(row?.category);
-// A task's to-do for its owner after an assignee submitted it for acceptance (Identity's reason; category `assignment`).
 const isAcceptance = row => row?.category === "assignment" && row?.reason === ACCEPTANCE;
-// Archived to-dos stay 30 days; the snapshots that keep a finished to-do listed until it is archived are capped too.
 const ARCHIVE_KEEP = 30 * DAY, SNAPSHOT_MAX = 500, SNAPSHOT_TOUCH = HOUR, HASH = /^[a-f0-9]{64}$/;
-// macOS and Windows decide whether banners appear at all; these open their notification settings (never a shell command).
 const SETTINGS_URL = { mac: "x-apple.systempreferences:com.apple.Notifications-Settings.extension", windows: "ms-settings:notifications" };
 const NEEDS = { mac: "System banners need macOS to allow Obsidian to send notifications.", windows: "System banners need Windows to allow Obsidian to send notifications.",
   other: "System banners need your system to allow Obsidian to send notifications." };
@@ -37,18 +27,14 @@ function node(parent, tag, text, className = "") {
 }
 function glyph(parent, name, className = "orbit-notify-glyph") {
   const element = node(parent, "span", undefined, className); element.setAttribute("aria-hidden", "true");
-  try { setIcon(element, name); } catch { /* Icons are decoration. */ }
+  try { setIcon(element, name); } catch {}
   return element;
 }
 const memberList = api => { try { return api?.getMembers?.() || []; } catch { return []; } };
 const basename = path => path.split("/").at(-1).replace(/\.md$/i, "");
 const platform = () => (Platform?.isMacOS ? "mac" : Platform?.isWin ? "windows" : "other");
 const record = (api, kind, id) => { try { return id ? api?.get?.(kind, id) || null : null; } catch { return null; } };
-// The review UI shared with Board and Decisions (state and round chips, step buttons, the trajectory), loaded on first use.
 const reviewUi = () => require("../../orbit-collab-core/trajectory");
-// A shown to-do as the account remembers it: what its row needs to render and open once its reminder is gone. The
-// account copy (shareable) is content-free: IDs, paths, a category and Identity's reason code. Titles are the member's
-// own view of shared records and stay in this device's title cache.
 function snapshotOf(id, item) {
   if (!HASH.test(id) || !item || typeof item !== "object" || !["task", "decision", "document", "page", "sync"].includes(item.kind) || typeof item.targetId !== "string" || !Number.isSafeInteger(item.at)) return null;
   const text = (value, max) => (typeof value === "string" ? value.slice(0, max) : "");

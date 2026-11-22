@@ -1,7 +1,5 @@
 "use strict";
 const { personColor } = require("./person-style");
-// Partition at every endpoint. One decoration per segment carries every author's
-// distinct lane, so nested CM marks never overwrite an earlier underline.
 function stackedRanges(ranges, length) {
   const valid = ranges.filter(r => Number.isInteger(r.from) && Number.isInteger(r.to) && r.from >= 0 && r.to > r.from && r.to <= length && r.owner && r.id);
   if (!valid.length) return [];
@@ -9,7 +7,6 @@ function stackedRanges(ranges, length) {
   for (let i = 0; i < valid.length; i++) { pointSet.add(valid[i].from); pointSet.add(valid[i].to); }
   const points = [...pointSet].sort((a, b) => a - b), result = [];
   const lanes = new Map(), ends = [], hues = new Map();
-  // Same member color as avatars and mention pills (roster slot, hash fallback).
   const hue = owner => { if (!hues.has(owner)) hues.set(owner, personColor(owner)); return hues.get(owner); };
   const sortedValid = valid.sort((a, b) => a.from - b.from || a.to - b.to || a.owner.localeCompare(b.owner) || a.id.localeCompare(b.id));
   for (let i = 0; i < sortedValid.length; i++) {
@@ -19,7 +16,6 @@ function stackedRanges(ranges, length) {
     if (index < 0) index = ends.length;
     ends[index] = range.to; lanes.set(range.id, index);
   }
-  // Sweep the endpoints with the set of ranges open at each segment: linear in segments plus ranges, not their product.
   const open = new Set();
   let next = 0;
   for (let i = 0; i < points.length - 1; i++) {
@@ -39,16 +35,11 @@ function underlineStyle(marks) {
   return `background-image:${marks.map(m => `linear-gradient(hsl(${m.hue} 65% 50%),hsl(${m.hue} 65% 50%))`).join(",")};background-size:${marks.map(() => "100% 2px").join(",")};background-position:${marks.map(m => `left bottom ${m.lane * 3}px`).join(",")};background-repeat:no-repeat;padding-bottom:${depth * 3}px;line-height:calc(1.5em + ${depth * 3}px)`;
 }
 const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
-// The service's facts about one note ({ path, documentHash, documentKey }) or null: one lookup where the service offers
-// it, else a scan of documents() (older services and test hosts).
 function documentOf(comments, path) {
   if (!comments || typeof path !== "string" || !path) return null;
   if (typeof comments.document === "function") return comments.document(path);
   return comments.documents?.().find(doc => doc.path === path) || null;
 }
-// Distinct live authors of every conflict-free document thread: one underline lane each. Resolved
-// threads keep an entry without owners, so a margin card can still show them. Computed once per journal revision
-// (Identity's journalRevision): editors and Reading views ask on every refresh.
 const owned = new WeakMap();
 function threadOwners(api) {
   let revision = null;
@@ -62,11 +53,6 @@ function threadOwners(api) {
   if (revision !== null && revision !== undefined && api && typeof api === "object") owned.set(api, { revision, result: final });
   return final;
 }
-// Display anchors of the threads on `path` at `rawHash` (offsets BOM-stripped, LF): `attached` with offsets (`exact`
-// when a stored basis matched this very text; `deleted` for the place of a deleted passage, from === to), `ambiguous`
-// or `detached` without offsets, or `pending` while the service rechecks a changed source. An editor that followed the
-// text keeps its own mapped range for anything not exact (editor-extension.js). Capture and writes never use these.
-// Only the threads the service bound to `path` are looked at when it can name them (topicsOn).
 function documentAnchors(api, path, rawHash) {
   if (documentOf(api?.comments, path)?.documentHash !== rawHash) return [];
   const owners = threadOwners(api), ids = typeof api.comments.topicsOn === "function" ? api.comments.topicsOn(path) : null;
@@ -86,7 +72,6 @@ function attachedRanges(api, path, rawHash) {
   return documentAnchors(api, path, rawHash).filter(anchor => anchor.status === "attached" && !anchor.resolved && anchor.to > anchor.from)
     .flatMap(anchor => anchor.owners.map(owner => ({ id: `${anchor.topicId}:${owner}`, topicId: anchor.topicId, owner, from: anchor.from, to: anchor.to })));
 }
-// Offsets where each line of `text` starts. Keeps recent documents in an LRU map so multi-pane editors never thrash.
 const startsCache = new Map();
 const STARTS_CACHE_MAX = 16;
 let largeStarts = { text: null, list: [0] };
@@ -111,9 +96,6 @@ function lineStarts(text) {
   }
   return largeStarts.list;
 }
-// Strict mapping: a rendered section's complete text must equal its source.
-// Markdown transforms (links, emphasis, math, embeds, hidden syntax) refuse the
-// selection; we never search for the selected phrase elsewhere in the document.
 function exactSectionMap(source, info, rendered) {
   if (source !== info.text || !Number.isInteger(info.lineStart) || !Number.isInteger(info.lineEnd)) return null;
   const list = lineStarts(source);

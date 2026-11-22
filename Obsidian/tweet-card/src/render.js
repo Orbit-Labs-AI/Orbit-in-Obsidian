@@ -1,8 +1,5 @@
 'use strict';
 
-// DOM helpers shared by every card, the frame of link cards, number and date formats, and the card style on each
-// window's body.
-
 const { setIcon } = require('obsidian');
 const { lang } = require('./strings');
 
@@ -43,7 +40,6 @@ function image(parent, src, alt, cls) {
   });
 }
 
-// setLanguage only keeps a locale Intl accepts.
 function formatCount(value) {
   return new Intl.NumberFormat(lang.locale, { notation: 'compact', maximumFractionDigits: 1 }).format(value);
 }
@@ -52,16 +48,11 @@ function formatTime(iso, dateOnly) {
   const date = new Date(iso);
   if (!iso || isNaN(date)) return '';
   const day = { year: 'numeric', month: 'short', day: 'numeric' };
-  // A bare date (oEmbed fallback) is shown without a time.
   const bare = /^\d{4}-\d{2}-\d{2}$/.test(iso);
   const options = bare ? { ...day, timeZone: 'UTC' } : dateOnly ? day : { ...day, hour: 'numeric', minute: '2-digit' };
   return new Intl.DateTimeFormat(lang.locale, options).format(date);
 }
 
-/* ---------- Link cards ---------- */
-
-// Text from another site, made safe to show: control, bidirectional-override and zero-width characters go, runs of
-// whitespace become one space, and the text is cut at `max` characters.
 function cleanText(value, max) {
   const text = String(value ?? '').replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '')
     .replace(/[\u0000-\u001f\u007f-\u009f\s]+/g, ' ').trim();
@@ -69,9 +60,6 @@ function cleanText(value, max) {
   return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : text;
 }
 
-// Every card that is not an X post uses the tweet card's box (class `tweet-card`, so size, colours and density apply)
-// with a site line, a title linked to the page, an optional description and a meta line. `card`: { provider, icon,
-// site, title, text, state: { kind, label }, meta: [text], url }. Text only, never HTML; `url` has passed safeUrl.
 function linkCardBox(host, card, extra) {
   host.empty();
   const box = host.createEl('article', { cls: `tweet-card link-card link-card--${card.provider}${extra ? ` ${extra}` : ''}` });
@@ -99,7 +87,6 @@ function renderLinkLoading(host, card) {
   box.createDiv({ cls: 'tweet-card__skeleton tweet-card__skeleton--line is-short' });
 }
 
-// Unavailable, failed, offline, or (GitHub) waiting for a connection: the link's short text stays the title.
 function renderLinkStatus(host, state, card, retry) {
   const box = linkCardBox(host, card, `link-card--status is-${state}`);
   link(box, card.url, 'link-card__title', card.title);
@@ -114,18 +101,11 @@ function renderLinkStatus(host, state, card, retry) {
   });
 }
 
-/* ---------- Card width ---------- */
-
-// A card's own width (`|480` in its link) on its host, never below what its kind needs to stay readable; without one
-// the card takes the default width of the settings. The column stays the upper limit (width: 100% in styles.css).
 function setCardWidth(host, width, min) {
   if (width) host.style.setProperty('--tweet-card-width', `${Math.max(width, min)}px`);
   else host.style.removeProperty('--tweet-card-width');
 }
 
-// The widths a card may take where it stands, { min, max, now }: from its kind's minimum (or the column, when that is
-// narrower) to the width of the note's text column, and the width it has now. Read once per drag or menu, never per
-// pointer move.
 function widthRange(host) {
   const minWidth = host.orbitCard?.ref?.provider?.minWidth || 240;
   const parent = host.parentElement;
@@ -138,11 +118,6 @@ function widthRange(host) {
   return { min: Math.min(minWidth, max), max, now: measuredNow };
 }
 
-// Card size, alignment, colours and density are CSS variables and classes on
-// each window's body. Every card follows them, including Reading view sections
-// Obsidian keeps detached until they scroll into view, hover previews and
-// canvases, and a CSS snippet can still override them on .tweet-card-host.
-// `null` removes them when the plugin unloads.
 const BODY_VARIABLES = {
   '--tweet-card-width': (settings) => `${settings.width}px`,
   '--tweet-card-media-height': (settings) => `${settings.mediaHeight}px`,

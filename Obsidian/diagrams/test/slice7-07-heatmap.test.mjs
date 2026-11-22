@@ -44,7 +44,6 @@ test("SLICE7-07: drawHeatmap handles descending diverging scales and expands vie
       mono: "monospace",
     });
 
-    // Descending diverging scale 10 --> 0 must map 10, 5, 0 to distinct low/mid/high stops.
     const descModel = parseHeatmap(`
       heatmap
         columns [Hi, Mid, Lo]
@@ -64,8 +63,6 @@ test("SLICE7-07: drawHeatmap handles descending diverging scales and expands vie
     assert.equal(fills[1], palette.diverging[2], "center maps to middle diverging stop");
     assert.equal(fills[2], palette.diverging[4], "end of descending scale maps to last stop");
 
-    // Rotated column label at rightmost column expands viewBox past narrow grid width + head cap,
-    // and extremely long column headers truncate cleanly with a full-text <title> tooltip.
     const longCol = "Extremely Long Rightmost Column Label Header Title";
     const wideLabelModel = parseHeatmap(`
       heatmap
@@ -99,7 +96,6 @@ test("SLICE7-07: heatmapDefinition isolates concurrent parser.parse and renderer
     const textA = "heatmap\n  title Chart A\n  columns [X]\n  row RowA [1]";
     const textB = "heatmap\n  title Chart B\n  columns [X]\n  row RowB [2]";
 
-    // Simulate overlapping async renders: parse A, parse B, then draw A before draw B.
     diagram.db.clear();
     await diagram.parser.parse(textA);
     diagram.db.clear();

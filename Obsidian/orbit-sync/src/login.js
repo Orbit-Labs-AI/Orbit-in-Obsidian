@@ -1,12 +1,5 @@
 "use strict";
 
-// The GitHub login of a commit author, the one rule for the engine (conflict records, presence) and the settings sync
-// (who may change team configuration). A GitHub noreply address carries the login; any other address is mapped through
-// Identity's members by name or by the part before the @, without regard to case.
-//   loginOf(email, name, members)                   → the member's ID in the members file's spelling (sample-reviewer), else
-//                                                     the login, name or address part as written, else "unknown".
-//   loginOf(email, name, members, { strict: true }) → lowercase, for trust decisions: a noreply login as it is (a member's
-//                                                     label never renames it), a mapped member's ID, else "".
 const NOREPLY = /^(?:\d+\+)?([^@]+)@users\.noreply\.github\.com$/i;
 function loginOf(email, name, members = [], { strict = false } = {}) {
   const match = NOREPLY.exec(String(email || "").trim());

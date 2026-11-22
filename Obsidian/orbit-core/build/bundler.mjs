@@ -194,10 +194,6 @@ export function isAllowedExternal(specifier, { allowedExternals = [], forbidNode
   return false;
 }
 
-/**
- * Computes deterministic SUITE_BUILD string from suite metadata (independent of git commit SHA
- * so committed bundles remain reproducible across commits under `build.mjs --check`).
- */
 export function computeSuiteBuild({ suiteVersion, suiteDate, now = new Date() } = {}) {
   const version = suiteVersion || "0.0.0";
   const datePart = (suiteDate || now.toISOString().slice(0, 10)).replace(/-/g, ".");
@@ -311,9 +307,6 @@ function shippedStyleModule(raw, key, bannedPattern) {
   return shipped.code;
 }
 
-/**
- * Collects CommonJS dependency graph and rewrites relative `require(...)` calls.
- */
 export async function bundleCommonJs({
   entryFile,
   sourceRoot,
@@ -452,9 +445,6 @@ async function buildMirror(mirror, { obsidianRoot, repoRoot, check, out }) {
   console.log(`Built ${mirror.path} from ${mirror.source}`);
 }
 
-/**
- * Executes the standard suite build / check / --out workflow for plugins.
- */
 export async function runSuiteBuild({
   obsidianRoot,
   repoRoot = path.resolve(obsidianRoot, ".."),
@@ -481,7 +471,7 @@ export async function runSuiteBuild({
 
   let license = "";
   try { license = await readFile(path.join(repoRoot, "LICENSE"), "utf8"); }
-  catch { /* Optional in standalone test fixtures. */ }
+  catch {}
 
   const kitRules = await readKitStyleRules(path.join(obsidianRoot, ...KIT_STYLES_PATH.split("/")));
   for (const mirror of mirrors) await buildMirror(mirror, { obsidianRoot, repoRoot, check, out });
@@ -710,7 +700,7 @@ export async function evaluateBundleTranslators(bundle, { instantiate = true } =
       try {
         plugin = new res.exports(mockApp, { id: "orbit-plugin", version: "0.0.0" });
         await Promise.resolve(plugin?.onload?.());
-      } catch { /* Catalogs registered prior to host failures remain in __orbitCache. */ }
+      } catch {}
     }
     const translators = [];
     for (const entry of res?.cache?.values?.() || []) {
@@ -721,17 +711,13 @@ export async function evaluateBundleTranslators(bundle, { instantiate = true } =
     return translators;
   } finally {
     if (plugin && typeof plugin.onunload === "function") {
-      try { await Promise.resolve(plugin.onunload()); } catch { /* Ignore cleanup errors in stub host. */ }
+      try { await Promise.resolve(plugin.onunload()); } catch {}
     }
     for (const id of timers) globalThis.clearTimeout(id);
     for (const id of intervals) globalThis.clearInterval(id);
   }
 }
 
-/**
- * Verifies that every literal `t("...")` key invoked by a bundle (or `sources`) is covered
- * either by explicit `catalogs` or by catalogs registered in the bundle's `runtime/i18n` module.
- */
 export async function checkBundleCatalogCoverage({
   bundle = "",
   sources = null,

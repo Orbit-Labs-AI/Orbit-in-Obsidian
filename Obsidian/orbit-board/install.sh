@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Install built files only; never enable plugins or touch collaboration records.
 set -euo pipefail
 
 usage() {
@@ -68,12 +67,10 @@ if [[ -d "$target" ]]; then
   rollback=true
   mv -- "$target" "$backup"
 fi
-# Do not overwrite an installation created concurrently after the checks above.
 [[ ! -e "$target" && ! -L "$target" ]] || fail 'The target appeared during installation. No replacement was attempted.'
 mv -- "$stage" "$target"
 stage=''
 rollback=false
-# The new installation is in place; the backup of the previous one is no longer needed.
 replaced=false
 if [[ -n "$backup" ]]; then rm -rf -- "$backup"; backup=''; replaced=true; fi
 printf 'Installed Orbit Board to %s\n' "$target"

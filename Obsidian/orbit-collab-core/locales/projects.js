@@ -1,10 +1,6 @@
 "use strict";
 
-// Orbit Projects (Orbit Collab 0.1.0): the projects view, the GitHub connection, publishing and the bindings. Words the
-// suite already translates (Open, Closed, All, Approve, Request changes, Copy link, Refresh, Loading…) live in their
-// own catalogs. GitHub's terms follow GitHub's Chinese interface: 拉取请求, 议题.
 module.exports = {
-  // View and lists.
   "Projects": "项目",
   "Open projects": "打开项目",
   "Pull requests": "拉取请求",
@@ -44,7 +40,6 @@ module.exports = {
   "Paste a token: kept in Obsidian's secret storage on this device.": "粘贴令牌：保存在本设备 Obsidian 的密钥存储中。",
   "Use the GitHub CLI: the account that gh auth login signed in.": "使用 GitHub CLI：gh auth login 登录的账号。",
   "Use the Git credential: the github.com login that syncs this vault.": "使用 Git 凭据：同步这个库所用的 github.com 登录。",
-  // Detail and composer.
   "Back to the list": "返回列表",
   "Checks ({count})": "检查（{count}）",
   "Files ({count})": "文件（{count}）",
@@ -59,7 +54,6 @@ module.exports = {
   "Say what should change.": "请说明需要修改什么。",
   "Only an open pull request by someone else can be reviewed here.": "这里只能审阅他人发起、尚未关闭的拉取请求。",
   "Unknown action.": "未知操作。",
-  // Connection.
   "Connect GitHub": "连接 GitHub",
   "Connect GitHub…": "连接 GitHub…",
   "Connect GitHub first.": "请先连接 GitHub。",
@@ -85,14 +79,12 @@ module.exports = {
   "This GitHub account is @{viewer}, but you are @{actor} in the vault. Connect with your own account.": "这个 GitHub 账号是 @{viewer}，而你在库中是 @{actor}。请用你自己的账号连接。",
   "Enable Orbit Identity first: it says who you are in the vault.": "请先启用 Orbit Identity：它确定你在库中的身份。",
   "The GitHub API address is not valid.": "GitHub API 地址无效。",
-  // GitHub answers.
   "GitHub did not accept the token.": "GitHub 不接受这个令牌。",
   "GitHub's rate limit is reached.": "GitHub 的请求次数已用完。",
   "The repository is private or does not exist for this account.": "仓库是私有的，或对这个账号不存在。",
   "GitHub refused the request.": "GitHub 拒绝了这个请求。",
   "GitHub could not be reached.": "无法连接 GitHub。",
   "GitHub answered with an error.": "GitHub 返回了错误。",
-  // Settings.
   "GitHub connection": "GitHub 连接",
   "Connected as @{login} through {source}.": "已通过{source}连接为 @{login}。",
   "Connects through {source} when the projects view opens.": "打开项目视图时通过{source}连接。",
@@ -116,7 +108,6 @@ module.exports = {
   "Name": "名称",
   "Vault folder": "库中的文件夹",
   "docs/human/<language>": "docs/human/<语言>",
-  // Bindings file.
   "Project id \"{id}\" must be 1 to 40 lowercase letters, digits and hyphens.": "项目标识“{id}”须为 1 到 40 个小写字母、数字或连字符。",
   "Project {id} must be an object.": "项目 {id} 必须是一个对象。",
   "Project {id} needs a name of 1 to 60 characters.": "项目 {id} 需要 1 到 60 个字符的名称。",
@@ -128,7 +119,6 @@ module.exports = {
   "Two projects bind the same folder.": "两个项目绑定了同一个文件夹。",
   "The projects file is larger than 16 KiB.": "项目文件超过 16 KiB。",
   "The projects file is not valid JSON.": "项目文件不是有效的 JSON。",
-  // Publishing.
   "Publish to the repository…": "发布到仓库…",
   "Publish to the repository": "发布到仓库",
   "Publish": "发布",

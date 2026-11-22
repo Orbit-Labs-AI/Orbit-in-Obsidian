@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Copy a built distribution only. Activation and synchronization remain local.
 set -euo pipefail
 fail() { printf 'Orbit Notify: %s\n' "$*" >&2; exit 1; }
 if [[ "${1:-}" == '--help' ]]; then

@@ -1,17 +1,9 @@
-// A local stand-in for the GitHub REST API, for the e2e scenarios of Orbit Projects and Orbit Cards. It listens on
-// 127.0.0.1 only, holds one synthetic repository, answers the endpoints the plugins call, supports ETags (304), and
-// records every request so that a scenario can check what a plugin sent. Nothing leaves the machine and no real
-// repository, user or token is involved: the token a plugin sends is only compared with the one the scenario set.
 import http from 'node:http';
 import { createHash } from 'node:crypto';
 
 const json = value => JSON.stringify(value);
 const etagOf = body => `"${createHash('sha1').update(body).digest('hex').slice(0, 16)}"`;
 
-// state: { repo: 'owner/name', defaultBranch, private, items: [issue or pull], comments: {n: []}, reviews: {n: []},
-//          files: {n: []}, checks: {sha: {runs: [], state}}, commits: {sha: {message, author, date, files}},
-//          contents: {path: {sha, text}}, refs: {name: sha}, viewer }
-// The commit that a card address names (also by its first seven digits).
 export const SAMPLE_COMMIT = '1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b';
 export function sampleState(repo = 'acme/widgets') {
   const user = login => ({ login, avatar_url: '', html_url: `https://github.com/${login}` });
@@ -92,7 +84,6 @@ export async function startMockGitHub({ state = sampleState(), token = null } = 
       if ((m = path.match(new RegExp(`^${base}/commits/([0-9a-f]{40})/check-runs$`))) && req.method === 'GET') { const runs = state.checks[m[1]]?.runs || []; return send(200, { total_count: runs.length, check_runs: runs }); }
       if ((m = path.match(new RegExp(`^${base}/commits/([0-9a-f]{40})/status$`))) && req.method === 'GET') return send(200, { state: state.checks[m[1]]?.state || 'pending', statuses: [] });
       if ((m = path.match(new RegExp(`^${base}/commits/([0-9a-f]{7,40})$`))) && req.method === 'GET') {
-        // A full or short SHA, as GitHub resolves it; the answer carries the files, which a card does not need.
         const sha = Object.keys(state.commits || {}).find(key => key.startsWith(m[1])), commit = sha && state.commits[sha];
         if (!commit) return send(404, { message: 'No commit found for SHA' });
         const person = { name: commit.author, email: `${commit.author}@users.noreply.github.com`, date: commit.date };

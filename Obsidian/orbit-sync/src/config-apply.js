@@ -1,11 +1,5 @@
 "use strict";
 
-// Applies shared Obsidian configuration to the running app without a restart. Obsidian reloads some files itself when
-// they change on disk (plugin data.json through onExternalSettingsChange, hotkeys.json, types.json, core plugin
-// settings, theme and snippet CSS); this module covers the rest: the enabled community and core plugins, app.json and
-// appearance.json, plugin reloads that keep their open views, and the identity-based startup views. Internal Obsidian
-// APIs are feature-detected; what cannot apply live is reported as pending until the next start.
-
 const { compareVersions } = require("./config-policy");
 
 const wait = ms => new Promise(resolve => window.setTimeout(resolve, ms));
@@ -15,22 +9,17 @@ async function readJson(adapter, path) {
   try { return (await adapter.exists(path)) ? JSON.parse(await adapter.read(path)) : null; } catch { return undefined; }
 }
 
-// What identifies a plugin build on this device: the size and time of its main.js, with the manifest version. Development
-// builds of one release share a version, so the version alone cannot tell a fixed build from the one that failed.
 async function buildKey(app, manifest) {
   let stamp = "";
   try { const stat = await app.vault.adapter.stat(`${manifest.dir}/main.js`); if (stat) stamp = `${stat.size}:${stat.mtime}`; } catch { stamp = ""; }
   return `${manifest.version || ""}:${stamp}`;
 }
 
-// Community plugins: enable and disable the difference to the shared list without saving the list (it is already on
-// disk), so Obsidian never rewrites the tracked file with another order. Returns what changed and what was skipped.
-// failed: Map of plugin ID → build (buildKey) that already failed to load this session; not retried until it changes.
 async function applyCommunityPlugins(app, list, { apiVersion, self, failed = new Map() }) {
   const result = { enabled: [], disabled: [], skipped: [], failed: [] };
   const plugins = app.plugins;
   if (!Array.isArray(list) || !plugins || !has(plugins, "enablePlugin")) return result;
-  if (has(plugins, "isEnabled") && !plugins.isEnabled()) return result; // Restricted mode: Obsidian loads no community plugin.
+  if (has(plugins, "isEnabled") && !plugins.isEnabled()) return result;
   const wanted = list.filter(id => typeof id === "string");
   const set = plugins.enabledPlugins instanceof Set ? plugins.enabledPlugins : null;
   const missing = wanted.filter(id => !plugins.plugins?.[id]);
@@ -50,12 +39,10 @@ async function applyCommunityPlugins(app, list, { apiVersion, self, failed = new
     try { ok = await plugins.enablePlugin(id); } catch { ok = false; }
     if (ok) { result.enabled.push(id); failed.delete(id); } else { result.failed.push({ id, error: "load" }); failed.set(id, key); }
   }
-  // The intent list as Obsidian holds it after a start with this file: every listed ID, in file order.
   if (set) { set.clear(); for (const id of wanted) set.add(id); if (self && !set.has(self) && plugins.plugins?.[self]) set.add(self); }
   return result;
 }
 
-// Core plugins: core-plugins.json is an object { id: enabled } (older vaults: an array of enabled IDs).
 async function applyCorePlugins(app, value) {
   const manager = app.internalPlugins, result = { enabled: [], disabled: [] };
   if (!manager || !has(manager, "getPluginById") || !value || typeof value !== "object") return result;
@@ -72,9 +59,6 @@ async function applyCorePlugins(app, value) {
   return result;
 }
 
-// app.json and appearance.json: Obsidian's own reloader compares the files with its config and fires config-changed
-// per key (theme, accent, fonts, base font size, cssTheme…). The enabled CSS snippets are read only at start, so they
-// are applied here.
 async function applyAppConfig(app) {
   const vault = app.vault, applied = [];
   if (has(vault, "reloadConfig")) { vault.reloadConfig(); await wait(800); applied.push("config"); }
@@ -93,9 +77,6 @@ async function applyAppConfig(app) {
   return applied;
 }
 
-// The leaves a plugin owns, found by what its unload removed: leaves that disappeared or changed type while their
-// view type is no longer registered.
-// Every leaf, background tabs included: workspace.iterateAllLeaves visits only the selected tab of each tab group.
 function allLeaves(app) {
   const out = [], ws = app.workspace;
   const walk = item => { if (!item) return; if (Array.isArray(item.children)) item.children.forEach(walk); else if (typeof item.getViewState === "function") out.push(item); };
@@ -117,12 +98,6 @@ function sideOf(app, leaf) {
 const attached = (app, leaf) => allLeaves(app).includes(leaf);
 const registered = (app, type) => !!app.viewRegistry?.getViewCreatorByType?.(type) || !!app.viewRegistry?.viewByType?.[type];
 
-// Reloads a community plugin (new main.js and styles.css) and puts its open views back where they were. between()
-// runs while the plugin is unloaded. Once the plugin is disabled it is always enabled again: a failure of between() (a
-// settings file that cannot be written) is reported in the result, not thrown past the enable. When the new build does not
-// load, rollback() (optional; it puts the previous build files back and returns whether it could) runs and the plugin is
-// enabled once more, so a broken update leaves the plugin running as it was. Result: { reloaded, restored?, rolledBack?,
-// error?: "load", betweenError? }.
 async function reloadPlugin(app, id, between = null, { rollback = null } = {}) {
   const plugins = app.plugins;
   if (!plugins?.plugins?.[id]) return { reloaded: false };
@@ -130,7 +105,7 @@ async function reloadPlugin(app, id, between = null, { rollback = null } = {}) {
   await plugins.disablePlugin(id);
   let betweenError = "", lost = [], ok = false, rolledBack = false;
   const enable = async () => {
-    try { if (has(plugins, "loadManifests")) await plugins.loadManifests(); } catch { /* The manifests read before still name the plugin. */ }
+    try { if (has(plugins, "loadManifests")) await plugins.loadManifests(); } catch {}
     try { return Boolean(await plugins.enablePlugin(id)); } catch { return false; }
   };
   try {
@@ -146,8 +121,6 @@ async function reloadPlugin(app, id, between = null, { rollback = null } = {}) {
   const restored = await restoreLeaves(app, lost);
   return { reloaded: true, restored, rolledBack, ...(betweenError ? { betweenError } : {}) };
 }
-// A plugin is busy while one of its views is the active leaf or reports unsaved work (Excalidraw keeps a drawing's
-// unsaved state until its autosave), so a reload never discards it.
 function pluginBusy(app, id) {
   const instance = app.plugins?.plugins?.[id];
   if (!instance) return false;
@@ -161,8 +134,6 @@ function pluginBusy(app, id) {
   return false;
 }
 
-// Delays after which views whose type the plugin had not registered yet are tried again (a plugin that registers its
-// views after its own startup work); what is still unregistered after the last one stays closed.
 const LEAF_RETRY_MS = [300, 1000, 3000, 10000];
 const leafRestoreState = new WeakMap();
 function timerEntry(app) {
@@ -213,7 +184,6 @@ async function restoreLeaves(app, lost, attempt = 0, gen = null) {
   return restored;
 }
 
-// Identity-based startup: open what is missing, never close or move the user's tabs.
 async function runStartup(app, steps) {
   const done = [];
   for (const step of steps) {

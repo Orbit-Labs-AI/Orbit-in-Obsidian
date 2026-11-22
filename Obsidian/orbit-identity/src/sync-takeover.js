@@ -1,5 +1,4 @@
 "use strict";
-// Self-contained Obsidian Git takeover restoration used when Orbit Sync is enabled but fails to load.
 
 const OBSIDIAN_GIT_KEYS = Object.freeze([
   "autoSaveInterval",
@@ -36,7 +35,6 @@ function copySavedKeys(target, saved) {
   return changed;
 }
 
-/** Restore Obsidian Git timer settings from orbit-sync's device.json without loading orbit-sync. */
 async function restoreObsidianGit(app) {
   const adapter = app?.vault?.adapter;
   if (!adapter || typeof adapter.read !== "function" || typeof adapter.write !== "function") return false;

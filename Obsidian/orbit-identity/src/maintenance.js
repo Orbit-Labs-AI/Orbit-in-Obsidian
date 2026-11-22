@@ -1,13 +1,4 @@
 "use strict";
-// Upkeep of this device and of the shared store (Orbit Collab 0.1.0): 规范全部文档属性 (Normalize all document
-// properties) and 重建缓存并清理 (Rebuild caches and clean up), with their reports.
-//
-// Cleaning up deletes only this device's leftovers and rebuilds only caches. It never touches the shared history
-// (log/events, log/packs, log/purged, log/flags, log/admin, log/history), records/, team/, other devices' files, the
-// creation baseline, the current actor's index snapshot, any data.json, the legacy .orbit-collab/ folder,
-// .git/orbit-sync/kept/ or the device ID. Emptying the trash is only offered. The shared step (index snapshots that no
-// build reads any more, files of devices that have been silent for 180 days) is a maintainer's separate, confirmed
-// action that pauses Orbit Sync, so the team receives it as one commit.
 const { Modal, setIcon } = require("obsidian");
 const { place, rootOf, currentLayout } = require("../../orbit-collab-core/store-layout");
 const { walk } = require("../../orbit-collab-core/store-move");
@@ -18,19 +9,14 @@ const { sentinel, nextCount } = require("../../orbit-collab-core/windowed-list")
 const { button } = require("./ui");
 
 const DAY = 86400000;
-// Install leftovers next to the plugins (a plugin's install.sh --replace keeps the previous build and stages the new one).
 const INSTALL_LEFTOVER = /^\.orbit-[a-z0-9-]+-(?:backup|install)\.[A-Za-z0-9]+$/, INSTALL_DAYS = 7;
-// A temporary file of an interrupted pack or account write (Git ignores it).
 const TEMPORARY = /\.tmp$/, TEMPORARY_DAYS = 1;
-// The device ID at the end of a per-device file name (state/devices, state/accounts, state/anchors).
 const DEVICE_FILE = /--([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json$/;
 const SILENT_DAYS = 180;
 
 const nameOf = path => path.slice(path.lastIndexOf("/") + 1);
 async function statOf(adapter, path) { try { return typeof adapter.stat === "function" ? await adapter.stat(path) : null; } catch { return null; } }
 async function listOf(adapter, folder) { try { return await adapter.exists(folder) ? await adapter.list(folder) : { files: [], folders: [] }; } catch { return { files: [], folders: [] }; } }
-// "<version>+<date>[-dev.N]": the suite version first, then the build text (dates sort as text, and a release of a date
-// sorts after its development builds).
 function compareBuild(a, b) {
   const [va = "", da = ""] = String(a || "").split("+"), [vb = "", db = ""] = String(b || "").split("+");
   const [ca = "", preA = ""] = va.split("-", 2), [cb = "", preB = ""] = vb.split("-", 2);
@@ -42,7 +28,6 @@ function compareBuild(a, b) {
   return date(da) < date(db) ? -1 : date(da) > date(db) ? 1 : 0;
 }
 
-// Why cleaning up waits, or "".
 function blocked(plugin) {
   const sync = plugin.app.plugins?.plugins?.["orbit-sync"]?.api;
   if (plugin.storeMoving) return t("The store is already moving. Please wait.");
@@ -53,7 +38,6 @@ function blocked(plugin) {
   return "";
 }
 
-// What cleaning up would do on this device: { action: "delete" | "rebuild" | "offer", what, path?, count? }.
 async function deviceItems(plugin) {
   const app = plugin.app, adapter = app.vault.adapter, now = Date.now(), items = [];
   const plugins = `${app.vault.configDir}/plugins`, home = `${plugins}/orbit-identity`;
@@ -68,7 +52,6 @@ async function deviceItems(plugin) {
     const stat = await statOf(adapter, path);
     if (stat && now - stat.mtime > TEMPORARY_DAYS * DAY) items.push({ action: "delete", what: "temporary", path });
   }
-  // Index snapshots of logins other than the current actor (only the actor's own is the observation baseline).
   const actor = plugin.getActor();
   for (const path of (await listOf(adapter, `${home}/index`)).files) {
     if (actor && /\.json$/.test(path) && nameOf(path) !== `${actor}.json`) items.push({ action: "delete", what: "old-index", path });
@@ -81,8 +64,6 @@ async function deviceItems(plugin) {
   return items;
 }
 
-// What the maintainer's shared step would remove: index snapshots in the store once every recently seen device runs this
-// build or a newer one (no reader is left), and the per-device files of devices that are silent for 180 days.
 const INDEX_MIN_BUILD = "0.0.9+2026.11.06-dev.1";
 const SYNC_PAUSE_TIMEOUT_MS = 30000;
 const CLEAN_OP_TIMEOUT_MS = 15000;
@@ -105,7 +86,6 @@ async function sharedItems(plugin) {
   if (snapshots.length && old.length) items.push({ action: "wait", what: "dead-index", count: snapshots.length, devices: old.map(record => `${record.login} (${record.device.slice(0, 8)}, ${record.build})`) });
   else {
     for (const path of snapshots) items.push({ action: "delete", what: "dead-index", path, shared: true });
-    // The place itself goes once nothing but its README (written by earlier builds) is left in it.
     const rest = index.files.filter(path => !snapshots.includes(path) && nameOf(path) !== "README.md");
     if (!rest.length && !index.folders.length && await adapter.exists(place("index"))) items.push({ action: "delete", what: "dead-index-folder", path: place("index"), folder: true, shared: true });
   }
@@ -130,7 +110,6 @@ async function sharedItems(plugin) {
   return items;
 }
 
-// maintenance.status: what cleaning up would do now, and why it would wait.
 async function status(plugin) {
   const admin = plugin.isAdmin(plugin.getActor());
   return { blocked: blocked(plugin), admin, device: await deviceItems(plugin), shared: admin ? await sharedItems(plugin) : [] };
@@ -143,13 +122,11 @@ async function remove(plugin, item) {
   else await withTimeout(vault.adapter.remove(item.path), CLEAN_OP_TIMEOUT_MS, `Remove ${item.path}`);
 }
 
-// Rebuilds this device's caches: the journal's (resetCache, when the journal has one), the task history entries, the
-// physical path checks, the document lifecycle index and, on a maintainer's device, the store catalog.
 async function rebuild(plugin) {
   forgetPhysicalPaths();
   const history = plugin.workspaceService?.historyStore;
   if (history?.cachePath) {
-    try { if (await plugin.app.vault.adapter.exists(history.cachePath)) await plugin.app.vault.adapter.remove(history.cachePath); } catch { /* Rewritten from the files. */ }
+    try { if (await plugin.app.vault.adapter.exists(history.cachePath)) await plugin.app.vault.adapter.remove(history.cachePath); } catch {}
     history.cached = null; history.loose?.clear?.(); history.invalidate?.();
   }
   if (typeof plugin.journal.resetCache === "function") await plugin.withJournal(() => plugin.journal.resetCache());
@@ -158,8 +135,6 @@ async function rebuild(plugin) {
   await plugin.refresh();
 }
 
-// maintenance.clean: `dryRun` lists what would happen; otherwise this device's leftovers go and its caches are rebuilt,
-// or with `shared: true` (maintainers) the shared step runs with Orbit Sync paused.
 async function clean(plugin, { dryRun = true, shared = false } = {}) {
   if (typeof dryRun !== "boolean" || typeof shared !== "boolean") throw new Error(t("maintenance.clean takes dryRun and shared (true or false)."));
   const actor = plugin.getActor();
@@ -203,7 +178,7 @@ async function clean(plugin, { dryRun = true, shared = false } = {}) {
         try {
           const listing = await listOf(adapter, dir);
           if (!listing.files.length && !listing.folders.length && await adapter.exists(dir)) await withTimeout(adapter.rmdir(dir, false), CLEAN_OP_TIMEOUT_MS, `Prune ${dir}`);
-        } catch { /* Ignore non-empty folders. */ }
+        } catch {}
       }
       (plugin.lifecycle || plugin.workspaceService?.documentLifecycle)?.reindex?.();
     }
@@ -217,8 +192,6 @@ async function clean(plugin, { dryRun = true, shared = false } = {}) {
   }
 }
 
-// ---- Reports ----
-
 const WHAT = Object.freeze({
   "install-leftover": "Previous plugin build left by an installer", temporary: "Temporary file of an interrupted write",
   "old-index": "Index snapshot of another login", "reminder-receipts": "Earlier reminder receipts (now in your account)",
@@ -230,9 +203,7 @@ const WHAT = Object.freeze({
 const CHANGE = Object.freeze({ legacy: "legacy key", value: "changed value", removed: "empty, removed", format: "property format", patch: "changed value", fill: "filled",
   order: "property order", bom: "byte order mark", blank: "blank lines" });
 
-// A kit button (ui.js button(), the markup of ui-kit.js button()).
 function kitButton(parent, text, action, options = {}) { return button(parent, text, action, options); }
-// A dialog footer in the kit's order: a note on the left, then a spacer, Close (quiet) and the primary action.
 function footerOf(parent) { const footer = parent.createDiv({ cls: "orbit-ui-modal-footer" }); return footer; }
 function kitBanner(parent, tone, message) {
   const element = parent.createDiv({ cls: "orbit-ui-banner", attr: { "data-tone": tone } });
@@ -240,7 +211,6 @@ function kitBanner(parent, tone, message) {
   element.createDiv({ text: message });
   return element;
 }
-// Rows drawn a page at a time while the list scrolls (windowed-list.js).
 function windowed(parent, rows, draw, root) {
   const list = parent.createDiv({ cls: "orbit-ui-list" });
   let drawn = 0;
@@ -281,7 +251,6 @@ class ReportModal extends Modal {
   onClose() { this.clear(); this.plugin.dialogs.delete(this); }
 }
 
-// 规范全部文档属性: the dry run's report; a maintainer applies it.
 class NormalizeReportModal extends ReportModal {
   constructor(plugin) { super(plugin, t("Normalize all document properties")); }
   load() { return this.run(async () => this.show(await this.plugin.extension.normalizeAll({ dryRun: true }))); }
@@ -316,7 +285,6 @@ class NormalizeReportModal extends ReportModal {
   }
 }
 
-// 重建缓存并清理: the list first, then this device's clean-up; a maintainer's shared step is a second, separate button.
 class MaintenanceModal extends ReportModal {
   constructor(plugin) { super(plugin, t("Rebuild caches and clean up")); }
   load() { return this.run(async () => this.show(await status(this.plugin))); }

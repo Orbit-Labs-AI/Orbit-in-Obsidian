@@ -35,7 +35,6 @@ test("dev9: githubProvider maps merged PRs to 'merged' and orbit-projects:change
   assert.equal(localData.state, "ok");
   assert.equal(localData.data.state, "merged");
 
-  // Verify orbit-projects:changed clears github:* failures and zeroes github:* store fetched timestamps while preserving x:* entries.
   const workspaceHandlers = new Map();
   const app = {
     vault: { configDir: ".obsidian", adapter: { exists: async () => false }, getAbstractFileByPath: () => null },
@@ -305,7 +304,6 @@ test("dev9: CM6 editorExtension deduplicates split visibleRanges on one card lin
     field: () => true,
   });
 
-  // Two split visibleRanges inside the SAME card line must visit that line only once!
   const view = {
     state: makeState(doc1, 0),
     visibleRanges: [
@@ -318,7 +316,6 @@ test("dev9: CM6 editorExtension deduplicates split visibleRanges on one card lin
   const widgetItems = addedRanges.filter(r => r.value.kind === "widget");
   assert.equal(widgetItems.length, 1, "split visibleRanges on the same line must emit only 1 card widget");
 
-  // Prose typing on line 1 maps existing decorations without rebuilding!
   const doc2 = makeDoc([
     "Paragraph line one!",
     "https://x.com/alice/status/1850000000000000001",

@@ -1,8 +1,5 @@
 'use strict';
 
-// The words on cards and in the settings, in English and Simplified Chinese. `lang` holds the table and the locale in
-// use; setLanguage swaps them for every module at once.
-
 const { moment } = require('obsidian');
 
 const STRINGS = {

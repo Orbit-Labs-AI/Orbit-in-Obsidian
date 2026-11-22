@@ -1,6 +1,3 @@
-// Two members edit one note between syncs: edits to different paragraphs merge silently; only the paragraph both changed
-// becomes one conflict (the receiving side keeps its own text), and Orbit Sync's conflict card (brief §2.5,
-// api.renderConflict) renders readable Chinese text without raw JSON, hashes or paths.
 import { syncNow, pauseSync, resumeSync, readNote, notifyList, hasMarkers } from '../lib.mjs';
 
 const REL = '项目/协作测试/并发编辑.md';
@@ -35,7 +32,6 @@ export default {
     await ctx.shot(bob, 'after-merge');
     const has = await bob.eval(() => typeof window.app.plugins.plugins['orbit-sync'].api.renderConflict === 'function');
     ctx.require(has, 'orbit-sync api.renderConflict(container, id, { compact }) is not in this build (W-SYNC, brief §2.5)');
-    // Render the full and the compact card into a temporary overlay, read its text, screenshot, then remove it.
     for (const compact of [false, true]) {
       const card = await bob.eval(async (id, compact) => {
         const overlay = document.body.createDiv({ cls: 'e2e-overlay' });
@@ -52,7 +48,6 @@ export default {
       await ctx.shot(bob, compact ? 'card-compact' : 'card');
       await bob.eval(() => document.querySelectorAll('.e2e-overlay').forEach(el => el.remove()));
     }
-    // Resolving with "both" keeps both versions and clears the conflict on every device.
     await bob.eval(async id => window.app.plugins.plugins['orbit-sync'].api.resolveConflict(id, 'both'), conflicts[0].id);
     await syncNow(bob); await syncNow(maint);
     const final = await readNote(maint, REL);

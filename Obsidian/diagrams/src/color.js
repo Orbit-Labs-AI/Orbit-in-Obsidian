@@ -17,8 +17,6 @@ function parseCssFallback(css) {
   return { r: 0, g: 0, b: 0, a: 1 };
 }
 
-// Any CSS colour → { r, g, b, a } (0–255, alpha 0–1), through a 1×1 canvas so every syntax the
-// browser knows (color-mix, oklch, color(srgb …)) is resolved.
 function parseColor(css) {
   if (!probeContext && typeof document !== 'undefined') {
     const canvas = document.createElement('canvas');
@@ -47,7 +45,6 @@ function rgbOf(color) {
   return { r: n >> 16, g: (n >> 8) & 255, b: n & 255, a: 1 };
 }
 
-// A translucent colour laid over a background, as it shows on screen.
 function flatten(color, background) {
   const c = rgbOf(color), b = rgbOf(background);
   const a = c.a ?? 1;
@@ -77,7 +74,6 @@ function fromOklab([L, A, B]) {
   });
 }
 
-// Perceptual mix: t = 0 gives a, t = 1 gives b.
 function mix(a, b, t) {
   const x = toOklab(a), y = toOklab(b);
   return fromOklab(x.map((v, i) => v + (y[i] - v) * t));
@@ -93,10 +89,8 @@ function contrast(a, b) {
   return (x + 0.05) / (y + 0.05);
 }
 
-// The ink of the two that reads better on a fill.
 const inkOn = (fill, dark, light) => (contrast(fill, dark) >= contrast(fill, light) ? dark : light);
 
-// A colour along a list of stops, t from 0 to 1.
 function ramp(stops, t) {
   const x = Math.min(1, Math.max(0, t)) * (stops.length - 1);
   const i = Math.min(stops.length - 2, Math.floor(x));

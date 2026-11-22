@@ -1,15 +1,10 @@
 "use strict";
 
-// Orbit Collab 0.0.6: document changes, the changes button, the diff view and edit highlights. 0.1.0-dev.6: the changes
-// view in a tab (the history rail, the member filter, the range and display switches).
 module.exports = {
-  // Notify: a task you created was completed (Activity, kind task).
   "{name} completed your task {item}": "{name} 完成了你的任务{item}",
   "{name} completed your task": "{name} 完成了你的任务",
-  // Comments: the changes button beside the comment chip and in the open rail's header.
   "Show changes by other members": "查看其他成员的修改",
   "Show changes by other members (new changes)": "查看其他成员的修改（有新修改）",
-  // The changes view: title, toolbar and history rail.
   "Changes to {name}": "「{name}」的改动",
   "Changes": "改动",
   "Loading changes…": "正在读取改动…",
@@ -38,7 +33,6 @@ module.exports = {
   "Nothing changed since you last looked.": "自上次查看以来没有新的改动。",
   "Nothing changed in the last 7 days.": "最近 7 天没有改动。",
   "Show all changes": "查看全部改动",
-  // What a change did, on the second line of its node.
   "Created the note": "创建了这篇笔记",
   "Added: {text}": "添加「{text}」",
   "Changed to: {text}": "改为「{text}」",
@@ -46,7 +40,6 @@ module.exports = {
   "Changed properties: {keys}": "修改属性：{keys}",
   "Renamed to: {name}": "重命名为「{name}」",
   "No difference": "没有差异",
-  // The diff.
   "{count} unchanged lines": "{count} 行未改动",
   "{count} unchanged lines. Show {more} more.": "{count} 行未改动，点击再显示 {more} 行。",
   "No difference: the text is as it was before this change.": "没有差异：内容已与修改前相同。",

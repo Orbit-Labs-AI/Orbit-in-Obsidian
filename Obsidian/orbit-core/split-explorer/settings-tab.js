@@ -28,8 +28,6 @@ const {
 const { STRINGS, getT } = require('./strings-core');
 const { HistoryModal, PathSuggest } = require('./modals');
 
-// A titled group of settings; Obsidian 1.11 and later draw it as one card. `cls` marks the
-// group, so that the core features can stand apart.
 function settingGroup(containerEl, heading, cls = null) {
   if (typeof SettingGroup === 'function') {
     const group = new SettingGroup(containerEl).setHeading(heading);
@@ -55,8 +53,6 @@ function settingGroup(containerEl, heading, cls = null) {
   };
 }
 
-// Below a setting's explanation: its default value, given as `value` text or as `codes`,
-// then examples folded away, each a pattern or value with what it does.
 function addHelp(el, { value = '', codes = null, examples = [], open = false }) {
   const t = getT();
   const line = el.createDiv({ cls: 'split-explorer-default' });

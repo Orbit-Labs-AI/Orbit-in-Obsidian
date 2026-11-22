@@ -1,32 +1,18 @@
 "use strict";
 
-// Team layout and per-account tabs (CONTRACT "Team configuration and layout").
-// - The maintainer's sidebars (`left`, `right`, `left-ribbon` of workspace.getLayout(), volatile view state such as search
-//   queries stripped) are the team layout in tools/obsidian/layout.json. Maintainer devices write it when the sidebars
-//   change; every desktop device applies it at startup. A change during a session waits for the next start or a click.
-// - The main area (open tabs) is per account: saved in account state (namespace "workspace", key "main") and applied at
-//   startup when another device of the same account saved a newer one.
-// Applying uses workspace.changeLayout with the current main area (or the account's), after saving open editors.
-// The helpers at the top have no Obsidian imports, so a Node script can check them.
-
 const { t } = require("../../orbit-core/runtime/i18n");
 const { newId, isUuid } = require("../../orbit-core/runtime/ids");
 
-// The default spelling; the file is addressed through ConfigSync.teamPath("layout.json") (Tools/obsidian or tools/obsidian).
 const LAYOUT_FILE = "tools/obsidian/layout.json";
 const SCHEMA = 1, MAX_TEXT = 262144, MAX_MAIN = 30000, MAX_TABS = 40;
 const CAPTURE_MS = 4000, OWN_APPLY_MS = 6000, STARTUP_QUIET_MS = 8000;
-// The account's tabs are read only at another device's start, so they are saved at most this often (each save is a
-// synced commit), and when the window loses focus or the plugin unloads.
 const MAIN_EVERY_MS = 120000;
 const APPLIED_KEY = "orbit-sync-workspace-applied";
-// View state that follows the person's current note or a search, not the arrangement.
 const VOLATILE = new Set(["file", "query", "searchQuery", "showSearch"]);
 
 const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const clone = value => JSON.parse(JSON.stringify(value));
 
-// A sidebar tree without volatile view state.
 function stripNode(node) {
   if (!isObject(node)) return null;
   const out = {};
@@ -39,14 +25,12 @@ function stripNode(node) {
   }
   return out;
 }
-// { left, right, "left-ribbon" } of a layout, stripped; null when the layout has no sidebars.
 function sidebarsOf(layout) {
   if (!isObject(layout) || !isObject(layout.left) || !isObject(layout.right)) return null;
   const out = { left: stripNode(layout.left), right: stripNode(layout.right) };
   if (isObject(layout["left-ribbon"])) out["left-ribbon"] = clone(layout["left-ribbon"]);
   return out;
 }
-// Comparable text: no IDs, sizes rounded, so a re-created leaf or a pixel of difference is not a change.
 function sidebarKey(sidebars) {
   const walk = node => {
     if (Array.isArray(node)) return node.map(walk);
@@ -60,7 +44,6 @@ function sidebarKey(sidebars) {
   };
   return JSON.stringify(walk(sidebars || null));
 }
-// True when any sidebar node holds a placeholder ghost leaf emitted while plugins unload or reload.
 function hasGhostLeaf(sidebars) {
   const visit = node => {
     if (!isObject(node)) return false;
@@ -77,8 +60,6 @@ function validLayoutFile(value) {
   if (JSON.stringify(value).length > MAX_TEXT) return null;
   return { left: value.left, right: value.right, ...(isObject(value["left-ribbon"]) ? { "left-ribbon": value["left-ribbon"] } : {}) };
 }
-// The main area reduced to tabs and the notes they show, small enough for account state; exists(path) drops tabs of
-// notes this device does not have (when given).
 function stripMain(main, exists = null) {
   let leaves = 0;
   const walk = node => {
@@ -112,17 +93,13 @@ class LayoutSync {
 
   start() {
     this.startedAt = Date.now(); this.mainSavedAt = 0; this.mainDirty = false;
-    // What this device's sidebars looked like when it last applied or wrote the team layout: only a change of its own
-    // since then is captured, so a second maintainer device never writes its old sidebars back over a pulled layout.
     this.lastSidebarKey = this.currentSidebarKey();
     this.layoutRef = this.app.workspace.on("layout-change", () => this.onLayoutChange());
-    // Leaving the window saves pending tabs too, within the same 2-minute limit (only unloading skips it).
     this.onBlur = () => { if (this.mainDirty) this.scheduleMain(); };
     window.addEventListener("blur", this.onBlur);
   }
   stop() {
-    // Best effort, never blocking: the pending tabs go into account state, whose dispose writes them in the background.
-    try { if (this.mainDirty) this.saveMain(this.state); } catch { /* Unloading. */ }
+    try { if (this.mainDirty) this.saveMain(this.state); } catch {}
     this.stopped = true;
     if (this.layoutRef) this.app.workspace.offref(this.layoutRef);
     if (this.onBlur) window.removeEventListener("blur", this.onBlur);
@@ -132,7 +109,6 @@ class LayoutSync {
     if (state) void state.dispose();
   }
 
-  // Account state of the current actor ("workspace" namespace), recreated when the actor changes.
   async accountState() {
     const login = this.config?.login, { AccountState, deviceIdOf } = require("../../orbit-collab-core/account-state");
     if (!login) return null;
@@ -143,7 +119,7 @@ class LayoutSync {
       try {
         if (typeof this.app?.saveLocalStorage === "function") this.app.saveLocalStorage("orbit-identity-device", device);
         else if (typeof globalThis?.localStorage?.setItem === "function") globalThis.localStorage.setItem("orbit-identity-device", device);
-      } catch { /* Local storage may be unavailable in tests or restricted contexts. */ }
+      } catch {}
     }
     const key = `${login}\0${device}`;
     if (this.state && this.stateKey === key) { await this.state.load(); return this.state; }
@@ -154,7 +130,6 @@ class LayoutSync {
     return this.state;
   }
 
-  // Idle enough to rebuild the layout: no input for 5 s, no modal, menu or drag, no draft, no sync cycle.
   idle() {
     if (this.app.dragManager?.draggable) return false;
     try { return this.config ? this.config.idle(null) : false; } catch { return false; }
@@ -167,23 +142,18 @@ class LayoutSync {
     window.clearTimeout(this.captureTimer);
     this.captureTimer = window.setTimeout(() => { this.capture().catch(error => console.error("Orbit Sync: layout capture", error)); }, CAPTURE_MS);
   }
-  // After the layout changed (not right after an apply, nor while the window is still starting): the maintainer's
-  // sidebars become the team layout, and every account's main area goes to its account state.
   async capture() {
     if (this.stopped || !this.config?.ready || this.config.isReloading?.() || Date.now() - this.ownApply < OWN_APPLY_MS || Date.now() - (this.startedAt || 0) < STARTUP_QUIET_MS) return;
     let layout;
     try { layout = this.app.workspace.getLayout(); } catch { return; }
     const sidebars = sidebarsOf(layout), key = sidebarKey(sidebars);
     const paused = () => this.plugin.engine?.state?.state === "paused";
-    // A pulled team layout waiting to be applied: this device's sidebars are the old ones, never written back.
-    // Ghost leaves during plugin reload and paused sync cycles must never overwrite Tools/obsidian/layout.json or advance lastSidebarKey.
     if (this.config.role === "maintainer" && this.config.sync && sidebars && !this.pendingTeam && !this.config.isReloading?.() && !paused() && !hasGhostLeaf(sidebars)) {
       let exists = true, raw = null;
       const file = this.layoutPath();
       try { exists = await this.app.vault.adapter.exists(file); raw = exists ? await this.config.trustedJson(file) : null; } catch { raw = undefined; }
       if (this.stopped || this.config.isReloading?.() || paused()) return;
       const current = validLayoutFile(raw);
-      // A layout file that exists but cannot be read or used is never overwritten by this device's sidebars.
       if (exists && !current) { this.config.problems?.set?.("layout", t("{path} cannot be read or is invalid; the team layout is not captured until it is fixed.", { path: file })); return; }
       this.config.problems?.delete?.("layout");
       if (!exists || (key !== this.lastSidebarKey && sidebarKey(sidebarsOf(current)) !== key)) {
@@ -196,7 +166,6 @@ class LayoutSync {
       this.lastSidebarKey = key;
     }
     if (paused()) return;
-    // The tabs: marked dirty, saved at most every MAIN_EVERY_MS (also on blur; unthrottled only on unload).
     const state = await this.accountState().catch(() => null);
     if (!state || this.stopped) return;
     this.mainDirty = true;
@@ -208,8 +177,6 @@ class LayoutSync {
     if (wait <= 0) { window.clearTimeout(this.mainTimer); this.mainTimer = null; this.saveMain(this.state); }
     else if (!this.mainTimer) this.mainTimer = window.setTimeout(() => { this.mainTimer = null; if (this.mainDirty) this.saveMain(this.state); }, wait);
   }
-  // Writes the current main area to account state when it differs from the saved one (synchronous: no await, so it
-  // also works while unloading).
   saveMain(state) {
     if (!state || state.disposed) return false;
     let layout;
@@ -224,10 +191,8 @@ class LayoutSync {
     return true;
   }
   appliedAt() { try { return Number(this.app.loadLocalStorage?.(APPLIED_KEY)) || 0; } catch { return 0; } }
-  markApplied(at) { try { this.app.saveLocalStorage?.(APPLIED_KEY, String(at || 0)); } catch { /* A convenience only. */ } }
+  markApplied(at) { try { this.app.saveLocalStorage?.(APPLIED_KEY, String(at || 0)); } catch {} }
 
-  // Once per Obsidian session, before the startup views: the team sidebars and, when another device of this account
-  // saved newer tabs, those tabs.
   async startup() {
     if (this.stopped || !this.desktop) return;
     this.startupAt = Date.now();
@@ -249,7 +214,6 @@ class LayoutSync {
       }
       await new Promise(resolve => { this.startupTimer = window.setTimeout(() => { this.startupTimer = null; resolve(); }, 500); });
     }
-    // The person started working or has unsaved drafts: abort layout reset so undo history and drafts stay intact.
     if (team) await this.teamChanged();
   }
   startupInterrupted() {
@@ -270,38 +234,31 @@ class LayoutSync {
           try {
             const hist = require("@codemirror/commands")?.undoDepth;
             if (typeof hist === "function" && hist(cmState) > 0) return true;
-          } catch { /* CodeMirror optional in tests. */ }
+          } catch {}
         }
       }
-    } catch { /* Workspace may not be ready. */ }
+    } catch {}
     return false;
   }
-  // At startup the person has not typed yet: only modals, drags, unsaved editors and drafts count.
   idleAtStart() {
     if (this.startupInterrupted()) return false;
     if (this.app.dragManager?.draggable) return false;
     if (typeof document !== "undefined" && document.querySelector?.(".modal-container")) return false;
     return Date.now() - (this.config?.lastInput || 0) > 1500;
   }
-  // tools/obsidian/layout.json changed during the session (pulled, or restored). It is not applied live: rebuilding the
-  // layout resets the open editors' undo history. It applies at the next start; the status panel says so and offers
-  // "Apply now" (also the command "Apply team layout").
   async teamChanged() {
     if (this.stopped || !this.desktop) return;
     const team = validLayoutFile(await this.config?.trustedJson(this.layoutPath()).catch(() => null));
     let current = null;
-    try { current = this.app.workspace.getLayout(); } catch { /* No layout yet. */ }
+    try { current = this.app.workspace.getLayout(); } catch {}
     const pending = Boolean(team) && sidebarKey(sidebarsOf(current)) !== sidebarKey(sidebarsOf(team));
     if (pending !== this.pendingTeam) { this.pendingTeam = pending; this.plugin.render?.(); }
   }
-  // On the person's request (their click is the input, so no idle wait): a running sync cycle is waited for; a drag or
-  // unsaved text outside a note keeps it pending, with the reason in the status (`teamLayoutBlocked`). Resolves after
-  // the layout was applied; throws with the reason otherwise, never silently.
   async applyTeamNow() {
     if (this.stopped || !this.desktop) throw new Error("The team layout applies on desktop devices only.");
     const engine = this.plugin.engine;
     for (let tries = 0; engine && tries < 120 && (engine.running || engine.busy?.()); tries++) {
-      try { await engine.running; } catch { /* The cycle reported its own error. */ }
+      try { await engine.running; } catch {}
       await engine.idle?.();
     }
     const block = reason => { this.blocked = reason; this.plugin.render?.(); throw new Error(reason); };
@@ -316,14 +273,13 @@ class LayoutSync {
     this.plugin.render?.();
     return true;
   }
-  // One changeLayout with the given sidebars and main area; nothing happens when both already match.
   async apply(team, account) {
     const ws = this.app.workspace;
     if (typeof ws.changeLayout !== "function" || typeof ws.getLayout !== "function") return false;
     const current = ws.getLayout();
     const sidebars = team && sidebarKey(sidebarsOf(current)) !== sidebarKey(sidebarsOf(team)) ? team : null;
     if (!sidebars && !account) return false;
-    try { await this.plugin.saveEditors?.(); } catch { /* Views that cannot save keep their text; nothing is lost on disk. */ }
+    try { await this.plugin.saveEditors?.(); } catch {}
     const next = { ...current, ...(sidebars ? clone(sidebars) : {}) };
     if (account) { next.main = clone(account.main); if (account.active) next.active = account.active; }
     this.ownApply = Date.now();

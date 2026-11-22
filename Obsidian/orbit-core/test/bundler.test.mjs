@@ -153,7 +153,6 @@ describe("orbit-core bundler", () => {
       assert.equal(sandboxModule.exports.build, "0.1.0+2026.11.14.abc1234");
       assert.equal(sandboxModule.exports.ignored, "require('./nope')");
 
-      // Rejects child_process when forbidChildProcess is set.
       await writeFile(path.join(sharedDir, "bad-cp.js"), `module.exports = require("child_process");`);
       await assert.rejects(
         bundleCommonJs({
@@ -164,7 +163,6 @@ describe("orbit-core bundler", () => {
         /Disallowed external require|child_process/,
       );
 
-      // Rejects banned content inside personal-like builds.
       await writeFile(path.join(sharedDir, "bad-term.js"), `module.exports = { label: "team" };`);
       await assert.rejects(
         bundleCommonJs({
@@ -175,7 +173,6 @@ describe("orbit-core bundler", () => {
         /banned-content/,
       );
 
-      // Rejects escapes outside allowed source roots.
       const outside = path.join(tmp, "outside.js");
       await writeFile(outside, `module.exports = 42;`);
       await writeFile(path.join(pluginDir, "escape.js"), `module.exports = require("../../../outside");`);
@@ -299,7 +296,6 @@ describe("orbit-core bundler", () => {
       assert.deepEqual(okCov.missing, []);
       assert.deepEqual(okCov.keys.sort(), ["Cancel", "Save"]);
 
-      // Explicit pure catalog check catches missing keys without VM evaluation.
       const pureMissing = await checkBundleCatalogCoverage({
         bundle: okOut.bundle,
         catalogs: [{ Save: "保存" }],
@@ -307,7 +303,6 @@ describe("orbit-core bundler", () => {
       assert.equal(pureMissing.ok, false);
       assert.deepEqual(pureMissing.missing, ["Cancel"]);
 
-      // Omitting an entry in the registered bundle catalog fails bundle coverage check.
       await writeFile(path.join(pluginDir, "helper.js"), `
         const { t } = require("../../orbit-core/runtime/i18n");
         exports.label = () => t("Unregistered key");

@@ -39,7 +39,7 @@ const DEV1 = "11111111-1111-4111-8111-111111111111";
 
 describe("orbit-core storage/account-state", () => {
   it("measures UTF-8 byte lengths cleanly for CJK payloads (V3-08)", () => {
-    const cjk = "中".repeat(12000); // 12k UTF-16 code units, 36k UTF-8 bytes > 32768
+    const cjk = "中".repeat(12000);
     assert.equal(utf8Bytes(cjk), 36000);
     assert.throws(
       () => validateStateFile({
@@ -73,7 +73,6 @@ describe("orbit-core storage/account-state", () => {
     store.delete("visit:gone", clockMs);
     await store.flush();
 
-    // Advance 20 days: live forever entry survives, tombstone of forever key expires.
     clockMs += 20 * 864e5;
     store.set("visit:ping", 1);
     await store.flush();
@@ -81,7 +80,6 @@ describe("orbit-core storage/account-state", () => {
     assert.equal(persisted.entries["visit:home"][0], true);
     assert.equal("visit:gone" in persisted.entries, false);
 
-    // Oversized own file puts store in read-only mode instead of silently overwriting.
     app.files.set(store.path, "x".repeat(MAX_BYTES + 10));
     await store.read(store.path, { report: true });
     assert.equal(store.readOnly, true);
@@ -160,7 +158,6 @@ describe("orbit-core storage/account-state", () => {
     assert.equal(store.dirty, false);
     assert.equal(store.retrying, false);
     assert.equal(store.timer, null);
-    // Subsequent flush is a clean no-op without scheduling background retries.
     await store.flush();
     assert.equal(store.timer, null);
     assert.equal(store.retrying, false);

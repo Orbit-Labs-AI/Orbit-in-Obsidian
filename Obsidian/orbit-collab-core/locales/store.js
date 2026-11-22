@@ -1,9 +1,6 @@
 "use strict";
 
-// Markdown scanning, member task documents, the journal and the comment protocol. English templates are stable keys; user-authored Markdown is not translated.
-// Errors are thrown in English and translated where they are shown.
 module.exports = {
-  // Scope and scanning
   "Unsupported collaboration scope version.": "不支持的扫描范围版本。",
   "Use a safe Markdown roster source path.": "请使用安全的 Markdown 成员名单来源路径。",
   "Source resolves outside the vault or into a protected path.": "路径实际指向仓库之外或受保护的位置。",
@@ -27,7 +24,6 @@ module.exports = {
   "History exceeds the bounded reader capacity; retain all files and plan a migration.": "历史记录超出读取上限；请保留所有文件并规划迁移。",
   "History limit must be 1–500.": "历史记录条数须为 1–500。",
   "History UUID collision; nothing was overwritten.": "历史记录 UUID 冲突；未覆盖任何内容。",
-  // Source Markdown structure
   "Git conflict markers in source; no task edits or index overwrite allowed.": "原文中有 Git 冲突标记，不能编辑任务或覆盖索引。",
   "Frontmatter must be an object.": "属性区（frontmatter）必须是对象。",
   "Task note has an invalid orbit_id; preserve its source and repair the identity.": "任务笔记的 orbit_id 无效；请保留原文并修复标识。",
@@ -45,7 +41,6 @@ module.exports = {
   "Task titles must be one nonempty line.": "任务标题必须是非空的一行。",
   "Unknown task status.": "未知的任务状态。",
   "Accept this candidate as a native task before changing status.": "请先把这条提及转为任务，再更改状态。",
-  // Member task documents
   "Personal task has an invalid orbit_id or metadata version.": "个人任务的 orbit_id 或元数据版本无效。",
   "Personal task has an unsupported orbit_status.": "个人任务的 orbit_status 不受支持。",
   "Invalid personal task owner or title.": "个人任务的所有者或标题无效。",
@@ -91,7 +86,6 @@ module.exports = {
   "Member task note exceeds 1 MiB.": "成员任务文档超过 1 MiB。",
   "Task document changed; refresh before projecting comments.": "任务文档已更改；请刷新后再写入评论。",
   "Resolve workspace diagnostics before projecting comments.": "请先处理工作区诊断问题，再写入评论。",
-  // Task edits
   "Unsupported native task field.": "不支持的任务字段。",
   "Enter a title of 1–300 characters on one line.": "请输入一行 1–300 个字符的标题。",
   "Unknown status.": "未知的状态。",
@@ -149,7 +143,6 @@ module.exports = {
   "Resolve workspace diagnostics before accepting a candidate.": "请先解决诊断问题，再把提及转为任务。",
   "Source is unavailable.": "原文不可用。",
   "Source is outside the watched scope.": "原文不在扫描范围内。",
-  // Documents and Canvas
   "Document content is too large.": "文档内容过大。",
   "Document exists; nothing was overwritten.": "文档已存在；未覆盖任何内容。",
   "Create the approved destination folder first.": "请先创建目标文件夹。",
@@ -165,7 +158,6 @@ module.exports = {
   "Canvas task IDs must be unique.": "白板中的任务不能重复。",
   "Canvas contains an unsupported task status.": "白板中有不支持的任务状态。",
   "Watched scope changed during scanning. Refresh before continuing.": "扫描时扫描范围发生了变化。请刷新后再继续。",
-  // Git identity, journal and record validation (core.js)
   "Cannot read this vault's Git repository. Git must be installed and the vault must be a repository.": "无法读取此仓库的 Git 信息。请确认已安装 Git，且此仓库是一个 Git 仓库。",
   "The vault must be the Git repository root.": "Obsidian 仓库必须就是 Git 仓库的根目录。",
   "Git user.email could not be read. No identity was selected.": "无法读取 Git user.email，未选定身份。",
@@ -222,7 +214,6 @@ module.exports = {
   "Event ID does not match filename.": "事件 ID 与文件名不一致。",
   "Legacy and Agent event copies disagree; preserve both and review.": "旧版与 Agent 中的事件副本不一致；请保留两者并检查。",
   "Event copies disagree; preserve both and review.": "同一事件的副本内容不一致；请保留两份并检查。",
-  // History packs and capacity (core.js storage tiers)
   "A history pack is missing or unreadable; finish Git sync before writing.": "有历史记录包缺失或无法读取；请先完成 Git 同步再写入。",
   "Invalid history pack.": "历史记录包无效。",
   "History pack ID does not match filename.": "历史记录包的 ID 与文件名不一致。",
@@ -256,7 +247,6 @@ module.exports = {
   "Reply must belong to the same topic.": "回复必须属于同一主题。",
   "UUID collision: no file was overwritten. Retry the action.": "UUID 冲突：未覆盖任何文件。请重试。",
   "Identity changed before the journal append.": "写入协作日志前身份已改变。",
-  // Comment protocol (comments.js, comment-anchor.js)
   "The comment topic is unavailable or conflicted.": "评论主题不可用或存在冲突。",
   "Source changed before capturing the comment.": "添加评论前原文已改变。",
   "Source revision changed. Refresh and review before commenting.": "原文版本已改变。请刷新并查看后再评论。",
@@ -302,7 +292,6 @@ module.exports = {
   "Linked comment is missing or conflicted.": "关联的评论不存在或有冲突。",
   "Linked task is missing or conflicted.": "关联的任务不存在或有冲突。",
   "Linked decision is missing or conflicted.": "关联的决策不存在或有冲突。",
-  // Restore, archive and other record flags (archive marks and tie-break records)
   "Invalid record flag.": "记录标记无效。",
   "A flag must name exactly one record of a supported kind.": "记录标记必须只指向一条支持标记的记录。",
   "Unexpected nested flag folder. Preserve it and inspect before writing.": "记录标记文件夹中出现了意外的子文件夹。请保留它并检查后再写入。",
@@ -322,7 +311,6 @@ module.exports = {
   "This decision is not archived. Refresh to see the current list.": "该决策未归档。请刷新查看最新列表。",
   "You can restore only your own decisions.": "你只能恢复自己发起的决策。",
   "Identity changed before restoring.": "恢复前你的身份发生了变化，未执行恢复。",
-  // Decision format 2: definition edits, links and tie-breaks (core.js), team settings and device readiness
   "Decision editing is not switched on for this team yet.": "团队尚未开启决策编辑。",
   "A new option needs a new ID: the IDs of removed options cannot be used again.": "新选项需要新的 ID：已删除选项的 ID 不能再用。",
   "Invalid links.": "关联的格式无效。",
@@ -345,7 +333,6 @@ module.exports = {
   "Invalid write time.": "写入时间无效。",
   "Invalid admin event.": "管理员事件无效。",
   "Admins can change others' comments but never their words.": "管理员可以处理他人的评论，但不能改动评论内容。",
-  // Admin receipts (the admin behind a change written in the owner's name).
   "Invalid admin receipt.": "管理员回执无效。",
   "An admin receipt was skipped; the change it names shows its owner as author.": "有一条管理员回执无法读取，已跳过；它对应的修改将显示为所有者本人所改。",
   "Unexpected admin receipt filename.": "管理员回执的文件名不符合要求。",

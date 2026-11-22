@@ -1,6 +1,4 @@
 "use strict";
-// The pure parts of the changes view (changes.js, 0.1.0-dev.6): lanes of the history rail, range selection, node
-// summaries, property chips, the blocks and folds of a diff with their heading context, and who made which hunk.
 const test = require("node:test"), assert = require("node:assert/strict");
 const path = require("node:path");
 const { loadLocal } = require("./load.cjs");
@@ -15,8 +13,6 @@ test("lanes: a history without overlap is one line; overlapping work forks into 
   assert.equal(one.lanes, 1);
   assert.deepEqual(one.lane, [0, 0, 0]);
   assert.deepEqual(one.edges, [{ from: 0, to: -1, branch: -1 }, { from: 1, to: 0, branch: -1 }, { from: 2, to: 1, branch: -1 }]);
-  // carol works from 0 to 20 minutes and bob changes the note at 10: bob's stretch takes lane 1, forks from carol's first
-  // change and joins her last one, while the trunk runs on behind it.
   const two = changes.laneLayout([change("maint", 90, "m"), change("carol", 20, "c2"), change("bob", 10, "b1"), change("carol", 0, "c1")]);
   assert.equal(two.lanes, 2);
   assert.deepEqual(two.lane, [0, 0, 1, 0]);
@@ -38,7 +34,6 @@ test("node summary: the first words written, else the first removed, else the pr
   const summary = (a, b, base = "x") => changes.changeSummary(lineDiff(a, b), { base, path: "n.md", oldPath: "n.md" });
   assert.deepEqual(summary("- a\n- b\n", "- a\n- b\n- ==好的！==\n"), { kind: "added", text: "好的！", keys: [] });
   assert.deepEqual(summary("alpha beta\n", "alpha gamma\n"), { kind: "changed", text: "gamma", keys: [] });
-  // Words cut out of a line keep no punctuation at their edges.
   assert.deepEqual(summary("- 目标第 1 条\n", "- 目标第 1 条：先完成核心流程\n"), { kind: "added", text: "先完成核心流程", keys: [] });
   assert.deepEqual(summary("- 背景第 1 条\n", "- 背景第 1 条（carol 改写）\n"), { kind: "added", text: "carol 改写", keys: [] });
   assert.deepEqual(summary("keep\ngone line\n", "keep\n"), { kind: "removed", text: "gone line", keys: [] });

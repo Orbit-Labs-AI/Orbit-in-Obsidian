@@ -1,13 +1,8 @@
-// Editing hold (brief §1.5, §2.2): maint types in one section over several sync cycles; every cycle reaches bob1 in
-// real time, but bob1 gets no notification while the session is open, then exactly one row (and at most one banner) for
-// the net change. A mention typed and deleted again before the end never notifies. The sender's commits carry
-// `Orbit-Editing:` trailers for the note. Takes HOLD_MS (4 min) after the last commit, plus polling.
 import { createRequire } from 'node:module';
 import { syncNow, readNote, notifyList, notifyRefresh, banners, openAndPlaceCursor, openInbox, log, sleep } from '../lib.mjs';
 
 const require = createRequire(import.meta.url);
 const { HOLD_MS, parseTrailers } = require('../../editing.js');
-// The inbox shows clusters (rows of one group close together fold into one entry with "另有 n 条"), not raw rows.
 const { cluster } = require('../../notifications.js');
 const REL = '项目/协作测试/编辑保持.md';
 const mine = row => JSON.stringify(row).includes(REL);
@@ -31,7 +26,6 @@ export default {
     const during = [];
     for (const [i, step] of steps.entries()) {
       if (step === null) {
-        // Delete the transient mention through the editor (an editor change, as a user would).
         await maint.eval(rel => { const editor = window.app.workspace.activeEditor?.editor; const text = editor.getValue(), at = text.indexOf('第二轮：@bob 临时提及');
           if (at < 0) return false; const from = editor.offsetToPos(at), to = editor.offsetToPos(at + '第二轮：@bob 临时提及'.length); editor.replaceRange('', from, to); return true; }, REL);
       } else { await maint.type(i ? ` ${step}` : `\n${step}`); }
@@ -46,7 +40,6 @@ export default {
     const trailers = commits.flatMap(c => parseTrailers(`${c.subject}\n\n${c.body}`)).filter(t => t.path === REL);
     ctx.check('maint\'s sync commits carry Orbit-Editing trailers for the note', trailers.length >= 1, { commits: commits.length, trailers: trailers.map(t => `${t.session} ${t.section || ''}`) });
     ctx.check('one editing session for the whole typing run', new Set(trailers.map(t => t.session)).size === 1, [...new Set(trailers.map(t => t.session))]);
-    // End the session: move away from the note; the receiver then holds until HOLD_MS after the last commit.
     await maint.eval(async () => { const leaf = window.app.workspace.getLeaf(false); await leaf.setViewState({ type: 'empty' }); return true; });
     await sleep(4000); await syncNow(maint);
     const lastCommit = Date.now();

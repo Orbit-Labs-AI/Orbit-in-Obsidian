@@ -56,29 +56,17 @@ const { readsLayout2, isSyncFile, readTeamState, keptTieBreaker, readDevicesStat
 const { getStoreStatus, migrateStoreLayout, onLayoutSwitched, tidyLegacyStore, configureDiagnosticsSink, writeMissingPropertyTypes, writeStoreCatalog } = require("./store-ops");
 const { dispatchRequest } = require("./request-router");
 
-// Store changes (a pull, another plugin's write) refresh at once through vault events (0.1.0); the poll is a fallback for
-// what Obsidian does not index (the legacy .orbit-collab folder) and stops while the window is hidden. Before 0.1.0 the
-// journal, team and device files were listed every 5 s whether anything changed or not.
 const POLL_MS = 60000, STORE_EVENT_DELAY_MS = 400, FRESH_MS = 2000;
-// Settled history moves into packs once per session, about two minutes after the first refresh without diagnostics;
-// again under pressure (80 % of the active limit) or after a failed pass, at most hourly.
 const COMPACT_DELAY_MS = 120000, COMPACT_RETRY_MS = 3600000;
 const CAPACITY_WARNINGS = Object.freeze({
   near: "The shared log is filling up: {active} of {limit} active entries. Resolve finished threads and close old decisions; Orbit then moves settled history into packs.",
   full: "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.",
   files: "The journal folder holds more than 100,000 files. Orbit keeps working, but loading slows down; resolve finished threads and close old decisions so settled history can move into packs.",
 });
-// This device's readiness record names its build: the manifest version plus this constant. Bump it with every release,
-// so each device announces a new build once. A development build installed between releases ends in "-dev", so device
-// records tell it apart from the release whose versions it still carries.
 const BUILD = "2026.11.22-dev.11";
-// The random ID of this device, per vault, in Obsidian's local storage: never in data.json (written only by Save in the
-// settings), Git or sync, so two devices never share it.
 const DEVICE_KEY = "orbit-identity-device";
-// A device record that could not be written is tried again this much later in the same place, or at once in another.
 const DEVICE_RETRY_MS = 300000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-// Only the selector fields of journal.cold and journal.thaw reach the journal, which validates them.
 function topicSpec(args) {
   const spec = {};
   for (const key of ["keys", "kind", "path", "review", "hidden"]) if (args[key] !== undefined) spec[key] = args[key];
@@ -92,23 +80,17 @@ const DEFAULT_SETTINGS = Object.freeze({
   defaultFolder: "",
   excludedFolders: [],
   language: "zh-CN",
-  // Where new member folders are created (0.1.0, team settings): the member root, and the weekly folder's pattern with
-  // {member} (the member folder) or {name} ("<alias> (@<login>)"). Existing folders are found by their bindings.
   memberRoot: DEFAULT_LAYOUT.memberRoot,
   weeklyFolder: DEFAULT_LAYOUT.weeklyFolder,
-  // Text width (orbit-collab-core/text-width.js): the status-bar slider, the team default and the slider's length.
   ...textWidth.DEFAULTS,
-  // The vault page that the first-run guide's "Full guide" opens (team setting, 0.1.0); empty for none.
   guidePage: "",
 });
 const PROTECTED_FOLDER = /^(?:private|archive|archives|archived|私有|私人|归档)$/i;
-// Orbit Comments owns the comment service and registers it here; Identity keeps only the provider slot.
 const COMMENTS_REQUIRED = "Enable Orbit Comments to use comments.";
 const PROVIDER_INVALID = "The comment provider is incompatible. Update the collaboration plugins together.";
 const PROVIDER_METHODS = Object.freeze(["start", "dispose", "sourceFor", "location", "documents", "refresh", "query", "capture", "revision",
   "add", "edit", "resolve", "reattach", "react", "reactions", "open", "canWrite", "archived", "mutate"]);
 const liveComments = plugin => plugin.commentsService && !plugin.commentsService.disposed ? plugin.commentsService : null;
-// Comment writes and comment.* requests need the registered service; reading comment records does not.
 function commentsProvider(plugin) {
   const service = liveComments(plugin);
   if (!service) throw new Error(t(COMMENTS_REQUIRED));
@@ -150,9 +132,7 @@ function settingsFrom(data) {
     textWidthSlider: settings.textWidthSlider,
     textWidthDefault: settings.textWidthDefault,
     textWidthSliderLength: settings.textWidthSliderLength,
-    // A guide page that is not a vault path is ignored, never a reason to refuse the settings.
     guidePage: settings.guidePage && /\.md$/i.test(settings.guidePage) && (() => { try { relativeSegments(settings.guidePage); return true; } catch { return false; } })() ? settings.guidePage : "",
-    // An invalid layout falls back to the default rather than refusing the settings.
     ...memberLayoutOf(settings),
   };
 }
@@ -161,13 +141,9 @@ function settingsFrom(data) {
 class OrbitIdentityPlugin extends Plugin {
   async onload() {
     this.disposed = false;
-    // The changes view (a tab) is shared by the plugins that bundle changes.js: whichever loads first registers it.
     require("../../orbit-collab-core/changes").registerChangesView(this);
-    // Structured diagnostics (diagnostics.js): one sink per app for every suite plugin; Identity gives it the writer.
     this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-identity", build: this.suiteBuild() }); useGitLogger(this.logger);
     const loadSpan = this.logger.span("plugin.load");
-    // layoutStarted: Obsidian's layout is ready. layoutConfirmed: the store's layout has also been read from the disk, so
-    // place() names the store that the vault has (at load it follows Obsidian's index, which may not list it yet).
     this.layoutStarted = false; this.layoutConfirmed = false;
     this.actor = null;
     this.identityError = "";
@@ -180,13 +156,10 @@ class OrbitIdentityPlugin extends Plugin {
     this.listeners = new Set();
     this.dialogs = new Set();
     this.issues = {};
-    // Admins first, before anything checks a permission: this bundle's guards (permissions.js) ask this plugin.
     this.adminList = []; this.syncFileAdmins = null;
     configurePermissions({ isAdmin: login => this.isAdmin(login) });
-    // The device ID first, before anything awaits: account state (Notify, reminders, Sync's layout) keys its files by it,
-    // and the shared deviceIdOf() reads the same local-storage value while this API is not published yet.
     this.device = null;
-    try { this.deviceId(); } catch { /* Local storage unavailable: deviceId() stays null and nothing per device is written. */ }
+    try { this.deviceId(); } catch {}
     this.settings = settingsFrom(null);
     configureI18n(() => this.settings.language);
     this.settingsTrusted = false;
@@ -198,33 +171,22 @@ class OrbitIdentityPlugin extends Plugin {
     }
     if (this.disposed) return;
 
-    // Every store path resolves by the vault's layout; collaboration/store.json switches it (the move here, or a pull).
-    // Obsidian's index gives it now without touching the disk; the watcher confirms it from the disk at layout-ready
-    // (nothing is written before then) and switches if the two differ.
     this.storeMoving = false; this.storeState = { phase: "", done: 0, total: 0, result: null, error: "" };
     setLayout(layoutOf(this.app));
     this.workspaceService = new WorkspaceService(this);
     this.commentsService = null;
     this.extension = new IdentityExtension(this);
-    // Team settings (team.json, defaults while it is missing or invalid) and the devices' readiness records, each cached
-    // by the file's stat in Obsidian's index.
     this.teamState = { settings: { ...TEAM_DEFAULTS }, stat: null, problem: "" };
     this.devices = new Map();
     this.journal = new Journal({
       adapter: this.app.vault.adapter,
-      // The device-local journal cache lives in Identity's plugin folder (core.js cacheDir).
       configDir: this.app.vault.configDir,
       logger: this.logger,
       team: () => this.team(),
-      // Obsidian's file index tells whether a journal file changed, so a refresh reads only new or changed files.
       fileStat: path => this.app.vault.getAbstractFileByPath(path)?.stat,
       externalTask: id => this.workspaceService.get(id),
-      // Without a registered provider no document source is proven, so document comment writes fail closed.
-      // A thread whose document is gone may still be resolved, reopened or deleted by its owner or an admin: the provider
-      // then vouches for the thread itself (journalSource), never for the missing page.
       externalDocument: (values, id) => { const service = liveComments(this); return (typeof service?.journalSource === "function" ? service.journalSource(values, id) : service?.sourceFor(values, id)) || null; },
       actor: () => this.getActor(),
-      // Admins write into others' records in the owner's name, with an admin receipt naming them.
       isAdmin: login => this.isAdmin(login),
       onChange: () => {
         if (this.disposed) return;
@@ -239,14 +201,10 @@ class OrbitIdentityPlugin extends Plugin {
     if (typeof this.app?.workspace?.layoutReady === "boolean") {
       this.remindersReady = new Promise(resolve => { this.resolveRemindersReady = resolve; });
     }
-    // Folder owners and edit permissions (access.js) and the first-run guide (guide.js) start after Identity's start.
     this.access = new AccessHost(this);
     this.guide = new GuideService(this);
     this.reviewService = new ReviewService(this);
-    // Where renamed documents went (Git renames and this session's renames): relations resolve old paths through it.
     this.moves = new PathMoves({ app: this.app, actor: () => this.getActor(), onChange: () => { if (!this.disposed) this.app.workspace.trigger("orbit-moves:changed"); } });
-    // What became of documents (live, moved, archived, deleted on the shared branch), from the same Git reads as the
-    // moves; deletions, restorations and inferred moves are recorded in the store's documents place.
     this.lifecycle = new DocumentLifecycle({
       app: this.app, moves: this.moves,
       tracked: path => { try { return this.workspaceService.allowedSource(path); } catch { return false; } },
@@ -263,14 +221,9 @@ class OrbitIdentityPlugin extends Plugin {
       refresh: options => this.refresh(options),
       list: (kind) => { this.assertActive(); return kind === "task" ? [...this.workspaceService.list(), ...this.journal.list(kind).filter(r => !this.workspaceService.get(r.id))] : this.journal.list(kind); },
       get: (kind, id) => { this.assertActive(); return (kind === "task" && this.workspaceService.get(id)) || this.journal.get(kind, id); },
-      // Changes whenever list() or get() of a journal kind (every kind but task) could return something else: a new
-      // projection, or other admins (who annotate copies). Views that list the same kind many times per redraw reuse one
-      // listing while it holds.
       journalRevision: () => { this.assertActive(); return `${this.journal.revision()}:${this.admins().join(",")}`; },
       getMembers: () => this.getMembers(),
-      // Alias-first person chip with the shared roster color.
       renderPerson: (parent, login, options) => { const members = this.getMembers(); return renderPerson(parent, login, { label: members.find(m => m.id === login)?.label, members, ...options }); },
-      // Roster-assigned hue for --orbit-person-hue, identical to avatars and mention pills.
       personColor: login => personColor(login, this.getMembers()),
       openMember: login => this.extension?.openMember(login),
       pickMember: (choose, allowEmpty = false) => pickMember(this.app, choose, allowEmpty),
@@ -279,73 +232,39 @@ class OrbitIdentityPlugin extends Plugin {
       registerCommentsProvider: factory => this.registerCommentsProvider(factory),
       request: request => this.request(request),
       mutate: (kind, id, patch, options = { resolve: false }) => this.mutate(kind, id, patch, options),
-      // Deletes your own comment thread or decision (with its ballots and discussion; an admin also others')
-      // from every view; returns the hidden "kind/id" keys. Events stay in the vault: hidden(kind, id).receipt names the deletion, restore(receipt)
-      // undoes it, receipts() lists them.
       purge: (kind, id, options) => this.purge(kind, id, options),
       hidden: (kind, id) => { this.assertActive(); return this.journal.hidden(kind, id); },
       receipts: () => { this.assertActive(); return this.journal.receiptList(); },
       restore: receiptId => this.restore(receiptId),
-      // Archive your own decision (an admin also others'): read-only with its votes and discussion, listed apart
-      // (record.archived). Restoring an archived decision and undoing a deletion follow the same rule.
       archive: (kind, id, options) => this.flagRecord("archive", kind, id, options),
       unarchive: (kind, id) => this.flagRecord("unarchive", kind, id),
       errors: () => { this.assertActive(); return this.journal.errors(); },
-      // Storage tiers: settled history waits in packs until something needs it. isCold names a packed record that is
-      // not loaded yet (get() then loads it in the background), coldTopics lists packed topics without content, thaw
-      // loads them for this session, and capacity reports active entries against the limit.
       isCold: (kind, id) => { this.assertActive(); return this.journal.isCold(kind, id); },
       coldTopics: spec => { this.assertActive(); return this.journal.coldTopics(spec); },
       thaw: spec => this.thaw(spec),
       capacity: () => { this.assertActive(); return this.journal.capacity(); },
-      // The packed copy of an event (or null): the Git activity feed skips event files written back from a pack.
       packedEvent: (id, key, batch) => { this.assertActive(); return this.journal.packedEvent(id, key, batch); },
-      // Team settings ({tieBreaker, decisionFormat, decisionFormatBy, decisionFormatAt}; defaults while team.json is
-      // missing or invalid), their writer, which members run a build that reads decision format 2, and the tie-breaker's
-      // choice for a tied vote (format 2).
       team: () => this.team(),
       setTeam: patch => this.setTeam(patch),
       readiness: () => { this.assertActive(); return this.readiness(); },
-      // The team's admins (its maintainers, sorted logins) and whether a login (by default the current actor) is one.
-      // adminReadiness() stays for callers of 0.0.9 and always answers { ready: true, waiting: [], devices: [] }: admin
-      // changes go out in a form every build reads. Never throw; "orbit-identity:changed" fires on a change.
       admins: () => this.admins(),
       isAdmin: login => this.isAdmin(login === undefined ? this.getActor() : login),
       adminReadiness: () => this.adminReadiness(),
-      // This device's ID as written in its readiness record (null when local storage cannot keep one). Available as soon
-      // as the API exists (it is created at the start of onload) and stable for the session.
       deviceId: () => this.disposed ? null : this.deviceId(),
-      // The suite build this device runs, "<version>+<BUILD>", as its device record names it (0.1.0).
       build: this.suiteBuild(),
-      // The suite's preferences that other plugins follow ({language}); "orbit-identity:preferences" fires when they change.
       preferences: () => this.preferences(),
       tiebreak: (id, choice) => this.tiebreak(id, choice),
-      // Renamed documents: resolve(path, {since}) is where the document that was at `path` lives now (itself while it
-      // exists, null when gone), history(path) the moves that led to `path`, oldest first; "orbit-moves:changed" fires
-      // when moves arrive. Derived from Git and this session; read-only.
       moves: Object.freeze({ version: 1, resolve: (path, options) => this.moves.resolve(path, options), history: path => this.moves.history(path), list: () => this.moves.list() }),
-      // Document lifecycles: status(path) → { state: live|moved|archived|deleted|unknown, path, from, at, by, commit },
-      // history(path) → [{ event: created|moved|archived|deleted|restored, path, to?, at, by, commit }] oldest first, and
-      // deletedPaths(). Synchronous, cached and never throwing; "orbit-identity:lifecycle" fires when a status changes.
       documentLifecycle: Object.freeze({ version: 1, status: path => this.lifecycleCall(() => this.lifecycle.status(path), { state: "unknown", path, from: path, at: null, by: null, commit: null }),
         history: path => this.lifecycleCall(() => this.lifecycle.history(path), []), deletedPaths: () => this.lifecycleCall(() => this.lifecycle.deletedPaths(), []) }),
-      // The document property model (order, types, kinds, legacy keys): see orbit-collab-core/properties.js. From
-      // 0.1.0-dev.5 also `version`, `order` (ORDER) and plan(text, { path }): the canonical form of a note's text by its
-      // path's section and kind, or the text as it is for a path the canonical writer leaves alone (meant for Orbit
-      // Sync; its 0.1.0-dev.5 build does not call it yet, so nothing is normalized at commit time).
       properties: Object.freeze({ ...properties, version: 1, order: properties.ORDER,
         plan: (text, options = {}) => this.extension.planText(typeof text === "string" ? text : "", options?.path) }),
     };
-    // The current CommentsService that Orbit Comments registered, or null while that plugin is absent.
     Object.defineProperty(api, "comments", { enumerable: true, get: () => this.disposed ? null : liveComments(this) });
-    // Review of agent pages: list, get, transition(path, to, {expected}) and timeline(path); see review.js.
     const reviews = Object.freeze({ version: 1, list: () => this.reviewService.list(), get: path => this.reviewService.get(path),
       transition: (path, to, options) => this.reviewService.transition(path, to, options), timeline: path => this.reviewService.timeline(path),
       ensureDecision: path => this.reviewService.ensureDecision(path), request: path => this.reviewService.request(path) });
     Object.defineProperty(api, "reviews", { enumerable: true, get: () => this.disposed ? null : reviews });
-    // Folder owners and edit permissions (0.1.0): can(action, path, { actor, to }) → { ok, reason, owners, enforced } for
-    // edit, create, rename, move, delete and manage; "orbit-access:changed" fires when the rules, the admins or the actor
-    // change. set, remove and setEnforce are for maintainers. A guard in the interface, not access control.
     const accessApi = Object.freeze({ version: 1,
       can: (action, path, options = {}) => this.access.can(action, path, { actor: options?.actor, to: options?.to }),
       effective: path => this.access.effective(path), rules: () => this.access.rules(), enforce: () => this.access.enforce(),
@@ -381,7 +300,6 @@ class OrbitIdentityPlugin extends Plugin {
       }
     });
 
-    // Text width: this device's width applies now; per-note widths follow the open notes from layout-ready.
     this.textWidth = new textWidth.TextWidth(this);
     this.textWidth.load();
 
@@ -389,7 +307,6 @@ class OrbitIdentityPlugin extends Plugin {
     this.addSettingTab(this.settingTab);
     this.registerIdentityCommands();
 
-    // Keep the explicit shortcut alongside provenance-gated native creation.
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
       if (this.policyTarget(file)) {
         menu.addItem((item) => item.setTitle(t("Set priority and permission")).setIcon("flag").onClick(() => this.openDocumentPolicy(file)));
@@ -403,9 +320,7 @@ class OrbitIdentityPlugin extends Plugin {
     const hidden = () => { try { return window.document?.hidden === true; } catch { return false; } };
     this.pollInterval = window.setInterval(() => { if (!hidden()) void this.backgroundRefresh(false); }, POLL_MS);
     this.registerInterval(this.pollInterval);
-    // A window focus re-reads the Git identity only: store changes arrive through vault and head events (0.1.0-dev.5).
     this.registerDomEvent(window, "focus", () => { void this.backgroundRefresh(true, { journal: false }); });
-    // Back from hidden: catch up once (the poll and the head watchers paused meanwhile).
     if (window.document) this.registerDomEvent(window.document, "visibilitychange", () => { if (!hidden()) this.scheduleStoreRefresh(); });
     this.changed(true);
     this.app.workspace.onLayoutReady(() => {
@@ -414,30 +329,21 @@ class OrbitIdentityPlugin extends Plugin {
       if (!this.remindersReady && !this.reminderService?.started) {
         this.remindersReady = new Promise(resolve => { this.resolveRemindersReady = resolve; });
       }
-      // Physical path checks are reused for a moment (markdown.js); a file or folder that appears, goes or moves is
-      // checked again at once. Registered before Identity's other vault hooks, so they see fresh results.
       for (const name of ["create", "delete", "rename"]) this.registerEvent(this.app.vault.on(name, () => forgetPhysicalPaths()));
-      // Orbit Sync's role or policy changed: an open settings tab shows whether the team manages these settings.
       this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => { this.settingTab?.settingsChanged?.(); void this.refreshAdmins(); }));
       this.watchAdmins();
       this.watchStore();
-      // Notes the workspace could not parse are set aside; one status issue names them, so a member learns why their
-      // tasks are stale.
       this.registerEvent(this.app.workspace.on("orbit-workspace:changed", () => this.quarantineIssue()));
       this.startDocumentUi();
       this.textWidth?.start();
       this.watchTeamFiles();
-      // Vault hooks wait for layout readiness; the first check reads the layout from the disk (a switch that happened
-      // meanwhile included) before anything writes to the store.
       const layoutChecked = watchLayout(this, layout => this.layoutSwitched(layout))();
       this.watchLegacyStore();
       void this.bootstrapSync();
-      // Run independent startup services concurrently so AccessHost, PathMoves, Device announcement, Lifecycle,
-      // and IdentityExtension do not serialize in a waterfall (PERF-02).
       void layoutChecked.then(() => { this.layoutConfirmed = true; }).then(() => Promise.allSettled([
         this.announceDevice(),
-        this.moves.start().catch(() => { /* Relations keep their recorded paths until Git can be read. */ }),
-        Promise.resolve().then(() => this.lifecycle?.start()).catch(() => { /* Lifecycles stay unknown until the store can be read. */ }),
+        this.moves.start().catch(() => {}),
+        Promise.resolve().then(() => this.lifecycle?.start()).catch(() => {}),
         Promise.resolve().then(() => { if (!this.disposed) this.access.start(); }).catch(error => this.logger?.warn("access.start-failed", { error: messageOf(error) })),
         this.extension.start().then(async () => {
           if (this.disposed) return;
@@ -455,36 +361,26 @@ class OrbitIdentityPlugin extends Plugin {
       });
       this.app.workspace.trigger("orbit-identity:loaded");
     });
-    // The Git identity now; the first journal load waits for layout-ready (Identity's start), when Obsidian's index
-    // knows the store's files, so it neither misses team.json nor reads every event twice.
     void this.backgroundRefresh(true, { journal: false });
-    // Orbit Comments (re)registers its provider on this event, also when it loaded before Identity.
     this.app.workspace.trigger("orbit-identity:loaded");
     loadSpan.end();
   }
 
   suiteBuild() { return `${this.manifest?.version || "0.0.0"}+${BUILD}`; }
 
-  // A file of the store (either layout) created, changed, removed or renamed: one refresh shortly after, for all of them.
   watchStore() {
     const relevant = path => typeof path === "string" && inStore(path) && !path.endsWith(".md");
     const changed = (file, oldPath) => { if (relevant(file?.path) || relevant(oldPath)) this.scheduleStoreRefresh(); };
     for (const name of ["create", "modify", "delete", "rename"]) this.registerEvent(this.app.vault.on(name, changed));
-    // A pull, merge or commit moves the Git head: the shared head watcher (git-history.js, one poller per vault for every
-    // plugin) refreshes too, whatever Obsidian's file events say.
     const root = this.app.vault.adapter?.getBasePath?.();
     if (typeof root === "string" && root) {
-      try { this.stopHead = watchHead({ root, onChange: () => this.scheduleStoreRefresh() }); } catch { /* Vault events and the poll remain. */ }
+      try { this.stopHead = watchHead({ root, onChange: () => this.scheduleStoreRefresh() }); } catch {}
     }
   }
-  // The first event of a burst starts the timer and later ones join it (a steady trickle of writes must not hold the
-  // refresh back); events that arrive while a refresh runs start the next one after it. (Until 0.1.0-dev.5 a second
-  // method named storeChanged replaced this one, so store events refreshed nothing before the next poll.)
   scheduleStoreRefresh() {
     if (this.disposed || this.storeTimer) return;
     this.storeTimer = window.setTimeout(async () => {
       this.storeTimer = null;
-      // A refresh in flight may have listed the folder before these files arrived: the next one starts after it.
       if (this.refreshPromise) await this.refreshPromise.catch(() => {});
       if (!this.disposed) void this.backgroundRefresh(false);
     }, STORE_EVENT_DELAY_MS);
@@ -517,14 +413,12 @@ class OrbitIdentityPlugin extends Plugin {
       if (!checking) void this.normalizeFromCommand(file);
       return true;
     } });
-    // Text width of this device (0–100), in steps of 5.
     this.addCommand({ id: "text-width-wider", name: t("Make text wider"), callback: () => this.textWidth?.step(textWidth.STEP) });
     this.addCommand({ id: "text-width-narrower", name: t("Make text narrower"), callback: () => this.textWidth?.step(-textWidth.STEP) });
     this.addCommand({ id: "text-width-reset", name: t("Reset text width"), callback: () => this.textWidth?.reset() });
     this.commandsRegistered = true;
   }
 
-  // Document labelling surfaces: editor menu and a status-bar priority badge for the active note.
   startDocumentUi() {
     this.registerEvent(this.app.workspace.on("editor-menu", (menu, editor, info) => {
       const file = info?.file;
@@ -583,8 +477,6 @@ class OrbitIdentityPlugin extends Plugin {
     return this.disposed ? null : this.actor;
   }
 
-  // One replaceable provider slot. The factory receives this plugin as the service host; a newer registration
-  // disposes the previous service, and a stale unregister never removes a newer one.
   registerCommentsProvider(factory) {
     this.assertActive();
     const service = typeof factory === "function" ? factory(this) : null;
@@ -603,7 +495,6 @@ class OrbitIdentityPlugin extends Plugin {
     };
   }
 
-  // Consumers reread api.comments; the journal projection itself is unchanged.
   commentsChanged() {
     if (this.disposed) return;
     this.app.workspace.trigger("orbit-comments:changed");
@@ -611,16 +502,11 @@ class OrbitIdentityPlugin extends Plugin {
   }
 
   withJournal(operation) {
-    // Keep external polls away from the core's refresh-before-append operation.
     const pending = this.journalQueue.then(() => { this.assertActive(); return operation(); });
     this.journalQueue = pending.catch(() => {});
     return pending;
   }
 
-  // All public/poll/focus refresh requests share one flight. A Git refresh requested
-  // during a journal read gets one follow-up pass, never a concurrent journal read. `journal: false` reads the Git
-  // identity only (startup before layout-ready, a window focus); a journal request that joins such a pass gets one
-  // follow-up pass with the journal.
   refresh({ identity = false, journal = true } = {}) {
     try { this.assertActive(); } catch (error) { return Promise.reject(error); }
     if (identity) this.identityRequested = true;
@@ -652,8 +538,6 @@ class OrbitIdentityPlugin extends Plugin {
         }
         this.assertActive();
         if (readJournal) {
-          // Team settings first: the journal applies them (the decision format, the tie-breaker) as it loads. Neither
-          // read throws; problems become status issues.
           await this.readTeam();
           await this.readDevices();
           this.assertActive();
@@ -684,16 +568,12 @@ class OrbitIdentityPlugin extends Plugin {
   }
 
   async backgroundRefresh(identity, { journal = true } = {}) {
-    // While the store moves its files come and go; the switch refreshes everything afterwards.
     if (this.storeMoving) return;
     this.backgroundDepth = (this.backgroundDepth || 0) + 1;
     try {
       const before = this.actor;
       await this.refresh({ identity, journal });
-      // Lifecycle records that waited for a writable store.
       this.lifecycle?.retry();
-      // A changed identity and alias changes synced from elsewhere re-check the member folders; an unchanged identity
-      // (every window focus) does not walk them again.
       if (this.extension?.ready && ((identity && this.actor !== before) || this.extension.foldersStale?.())) await this.extension.join();
       if (this.extension?.ready && this.getActor()) {
         await this.workspaceService.syncDiscussionProjections?.();
@@ -702,7 +582,6 @@ class OrbitIdentityPlugin extends Plugin {
       this.backgroundError = "";
     } catch (error) {
       if (this.disposed) return;
-      // Periodic synchronization reports persistent state instead of toast floods; diagnostics record each new problem once.
       const message = messageOf(error);
       if (message !== this.backgroundError) this.logger?.warn("identity.refresh-failed", { error: message });
       this.backgroundError = message;
@@ -712,15 +591,12 @@ class OrbitIdentityPlugin extends Plugin {
     }
   }
 
-  // Before a write: the journal loads again inside the write itself (the core reads before it appends), so a healthy
-  // plugin-level refresh younger than two seconds, or one in flight, is not repeated.
   currentRefresh() {
     if (this.refreshPromise) return this.refreshPromise;
     if (!this.journalError && this.lastChecked && Date.now() - this.lastChecked.getTime() < FRESH_MS) return Promise.resolve();
     return this.refresh();
   }
 
-  // The result shows in the status bar, overview and settings state; no toast.
   async refreshFromCommand() {
     this.setIssue("action", null);
     try {
@@ -731,15 +607,11 @@ class OrbitIdentityPlugin extends Plugin {
     }
   }
 
-  // After each refresh without diagnostics: storage problems as status issues (never popups), and the journal's
-  // background packing pass.
   journalHealthy() {
     if (this.disposed) return;
-    // Task history files that cannot be read stay in the vault and are skipped; a failed history pack keeps its files.
     const workspace = this.workspaceService, skipped = workspace?.historyStore?.problems?.size || 0, packing = workspace?.packResult?.error;
     this.setIssue("history", skipped ? new Error(t("{count} task history file(s) could not be read and were skipped; they stay in the vault for review.", { count: skipped })) : null);
     this.setIssue("history-packs", packing ? new Error(t("Orbit could not pack older task history records: {error}", { error: messageOf(packing) })) : null);
-    // Journal notices (a skipped pack file, an oversized item, packs that Git ignores) never block anything.
     const notices = typeof this.journal.notices === "function" ? this.journal.notices() : [];
     this.setIssue("journal-notices", notices.length ? new Error([...new Set(notices.map(notice => t(notice.message)))].slice(0, 3).join(" ")) : null);
     if (typeof this.journal.capacity !== "function") return;
@@ -751,7 +623,6 @@ class OrbitIdentityPlugin extends Plugin {
     if (due && !this.compacting) void this.compact().catch(() => {});
   }
 
-  // Moves settled history into packs now and resolves with the pass's summary; a failure stays a status issue.
   async compact() {
     this.assertActive();
     this.compacting = true;
@@ -770,10 +641,8 @@ class OrbitIdentityPlugin extends Plugin {
     }
   }
 
-  // Loads packed topics for this session; resolves with how many became warm.
   thaw(spec) { return this.withJournal(() => this.journal.thaw(spec)); }
 
-  // Team settings as the journal and the plugins apply them.
   team() { return { ...TEAM_DEFAULTS, ...this.teamState.settings }; }
 
   teamChanged() {
@@ -818,7 +687,6 @@ class OrbitIdentityPlugin extends Plugin {
   migrateStore(args = {}) { return migrateStoreLayout(this, args); }
   layoutSwitched(layout) { return onLayoutSwitched(this, layout); }
 
-  // In layout 2, legacy files that a build before 0.0.6 wrote late move into place (or go, when layout 2 has them).
   watchLegacyStore() {
     const legacy = path => typeof path === "string" && inLayout(path, 1);
     for (const name of ["create", "modify", "rename"]) this.registerEvent(this.app.vault.on(name, (file, old) => {
@@ -841,7 +709,6 @@ class OrbitIdentityPlugin extends Plugin {
     }
   }
 
-  // A value in Obsidian's local storage for this vault (never data.json, Git or sync); null when it is missing or unreadable.
   localValue(name) {
     const app = this.app;
     try { return typeof app.loadLocalStorage === "function" ? app.loadLocalStorage(name) : JSON.parse(globalThis.localStorage?.getItem(`${app.appId}-${name}`) || "null"); }
@@ -852,10 +719,9 @@ class OrbitIdentityPlugin extends Plugin {
     try {
       if (typeof app.saveLocalStorage === "function") app.saveLocalStorage(name, value);
       else globalThis.localStorage?.setItem(`${app.appId}-${name}`, JSON.stringify(value));
-    } catch { /* Local storage is a convenience; nothing shared depends on it. */ }
+    } catch {}
   }
 
-  // This device's random ID, persisted locally when available and retained on the session otherwise (V2-COMP-03).
   deviceId() {
     if (typeof this.device === "string" && UUID.test(this.device)) return this.device;
     const stored = this.localValue(DEVICE_KEY);
@@ -866,11 +732,6 @@ class OrbitIdentityPlugin extends Plugin {
     return id;
   }
 
-  // Records this device's build in devices/<login>--<device>.json when that file is missing or names another build: at
-  // most once per session, login, build and place. The maintainer reads these records before switching on decision
-  // format 2. It waits until the store's layout has been read from the disk: a refresh pass that ended before that named
-  // the layout of Obsidian's index at load, wrote toward Agent/collaboration/devices/ and failed (0.1.0-dev.10). The
-  // place is part of the key, so a switch of the layout records the device again; a failure is tried again later.
   async recordDevice() {
     const actor = this.getActor();
     if (this.disposed || !actor || !this.layoutStarted || !this.layoutConfirmed) return;
@@ -884,7 +745,7 @@ class OrbitIdentityPlugin extends Plugin {
       assertPhysicalPath(adapter.getBasePath?.(), path);
       if (await adapter.exists(path)) {
         let current = null;
-        try { current = validateDevice(JSON.parse(await adapter.read(path)), file); } catch { /* An unreadable record of this device is replaced. */ }
+        try { current = validateDevice(JSON.parse(await adapter.read(path)), file); } catch {}
         if (current?.build === build && current.decisionFormat === DECISION_FORMAT) { this.deviceFailed = null; this.setIssue("device", null); return; }
       }
       const record = validateDevice({ schema: 1, login: actor, device, build, decisionFormat: DECISION_FORMAT, at: new Date().toISOString() }, file);
@@ -911,7 +772,6 @@ class OrbitIdentityPlugin extends Plugin {
   writePropertyTypes() { return writeMissingPropertyTypes(this); }
   writeCatalog() { return writeStoreCatalog(this); }
 
-  // Team settings and readiness records that Git or another device changed are read at once, not only at the next poll.
   watchTeamFiles() {
     const relevant = path => typeof path === "string" && (path === place("team") || path === place("devices") || path.startsWith(`${place("devices")}/`));
     const changed = (file, oldPath) => {
@@ -922,8 +782,6 @@ class OrbitIdentityPlugin extends Plugin {
     for (const name of ["create", "modify", "delete", "rename"]) this.registerEvent(this.app.vault.on(name, changed));
   }
 
-  // The tie-breaker's choice for a single-choice vote tied when voting ended (decision format 2); every device then
-  // computes the outcome from it (decisionState).
   async tiebreak(id, choice) {
     this.assertActive();
     await this.currentRefresh();
@@ -933,17 +791,12 @@ class OrbitIdentityPlugin extends Plugin {
     finally { if (!this.disposed) this.changed(); }
   }
 
-  // Orbit Sync arrives through Git like every plugin build, but Obsidian turns on only the plugins it read at startup.
-  // Once per session, turn it on when its files are here and it is off; from then on the shared plugin list does it.
-  // Only a vault that shares its Obsidian settings (tools/obsidian/sync.json, Orbit Sync's team file) opts in, so other
-  // vaults and test vaults that merely contain the build never get it.
   async bootstrapSync() {
     const plugins = this.app.plugins;
     if (this.syncBootstrapped || typeof plugins?.enablePluginAndSave !== "function") return;
     this.syncBootstrapped = true;
     try {
       const manifest = `${this.app.vault.configDir}/plugins/orbit-sync/manifest.json`, adapter = this.app.vault.adapter;
-      // Turned on but not loaded (a broken build): sync has stopped; say so and offer Obsidian Git's timers back.
       if (plugins.enabledPlugins?.has?.("orbit-sync") && !plugins.plugins?.["orbit-sync"]) {
         await new Promise(resolve => window.setTimeout(resolve, 5000));
         if (!this.disposed && !plugins.plugins?.["orbit-sync"]) this.reportSyncNotLoaded();
@@ -963,7 +816,6 @@ class OrbitIdentityPlugin extends Plugin {
     this.setIssue("sync-bootstrap", new Error(text));
     const fragment = document.createDocumentFragment();
     fragment.createSpan({ text });
-    // The notice's one action: the kit's primary button (ui.js button()), with the kit's loading look while it works.
     const busy = on => { action.disabled = on; action.classList.toggle("is-loading", on); if (on) action.setAttribute("aria-busy", "true"); else action.removeAttribute("aria-busy"); };
     const action = button(fragment, t("Let Obsidian Git sync"), async () => {
       busy(true);
@@ -979,7 +831,6 @@ class OrbitIdentityPlugin extends Plugin {
     const notice = new Notice(fragment, 0);
   }
 
-  // api.documentLifecycle never throws: a failure answers like an unknown document.
   lifecycleCall(read, fallback) {
     try { return this.disposed || !this.lifecycle ? fallback : read(); } catch { return fallback; }
   }
@@ -990,7 +841,6 @@ class OrbitIdentityPlugin extends Plugin {
       count: list.length, files: list.slice(0, 3).map(item => item.path).join(", ") })) : null);
   }
 
-  // Persistent, keyed status problems (startup, attribution, projections …); null clears one.
   setIssue(key, error) {
     if (this.disposed) return;
     this.issues = this.issues || {};
@@ -1060,22 +910,18 @@ class OrbitIdentityPlugin extends Plugin {
           if (this.getActor() !== actor) throw new Error(t("Your Git identity changed. Review it and try again."));
           this.memberPatch(id, patch); beforeWrite?.();
         };
-        // Only lasting blockers refuse an alias; transient rename blockers leave the folders pending.
         if (previous && previous.values.label !== patch.label && this.extension?.ready) await this.extension.memberFolders.preflightAlias(id, patch.label, { live: false });
       }
       const result = await this.withJournal(() => this.journal.mutate(kind, id, patch, guardedOptions));
       if (kind === "comment" && !decisionComment && taskId && this.workspaceService?.syncTaskComments) {
         try { await this.workspaceService.syncTaskComments(taskId); this.setIssue("projection", null); }
         catch (error) {
-          // The journal append succeeded. Do not report a failed post and invite a duplicate retry;
-          // the background projection sync retries and the status bar keeps the problem visible.
           this.workspaceService.discussionSignature = null;
           this.setIssue("projection", new Error(t("The comment was saved, but its Markdown projection could not be updated: {error}", { error: messageOf(error) })));
         }
       }
       if (kind === "member" && this.extension?.ready) {
         this.workspaceService.schedule?.();
-        // The card is saved; folder work that cannot run yet stays pending and retries automatically.
         if (typeof this.extension.syncFolders === "function") await this.extension.syncFolders(id);
         else { try { await this.extension.ensureMemberFolders(id); this.folderError = ""; } catch (error) { this.folderError = messageOf(error); } }
       }
@@ -1085,18 +931,14 @@ class OrbitIdentityPlugin extends Plugin {
     }
   }
 
-  // Deletes the actor's own comment (with its replies and reactions) or decision (with its ballots and discussion) from
-  // every view; the events stay for restore. Task comment projections in member task documents drop the hidden text.
   async purge(kind, id, options = {}) {
     this.assertActive();
     await this.currentRefresh();
     this.assertActive();
     if (!this.getActor()) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
     const record = this.journal.get(kind, id);
-    // Deleting hides a whole thread, so the caller must name the revision it displayed; there is no fresh-heads fallback.
     if (!Array.isArray(options.expectedHeads)) throw new Error(t("This item changed during your action. Review it before deleting."));
     const expectedHeads = options.expectedHeads;
-    // Only task threads are projected into Markdown; a thread never spans topics, so one task at most.
     const taskId = kind === "comment" && !record?.values.decisionId && !record?.values.documentId ? record?.values.taskId : "";
     try {
       const keys = await this.withJournal(() => this.journal.purge(kind, id, { ...options, expectedHeads }));
@@ -1113,8 +955,6 @@ class OrbitIdentityPlugin extends Plugin {
     }
   }
 
-  // Undoes the actor's own deletion: the records return from their kept events, task comment projections are
-  // rewritten, and a restored decision gets its generated reference note back when the deletion trashed it.
   async restore(receiptId) {
     this.assertActive();
     await this.currentRefresh();
@@ -1128,7 +968,6 @@ class OrbitIdentityPlugin extends Plugin {
         catch (error) { this.setIssue("projection", new Error(t("The comment was restored, but its Markdown projection could not be updated: {error}", { error: messageOf(error) }))); }
       }
       for (const record of records.filter(record => record.kind === "decision")) {
-        // Inline document decisions and review decisions belong to live/source notes; only orphaned standalone decisions recreate a stub (S4-08).
         if (record.values?.documentId || String(record.values?.rationale || "").startsWith("审阅 [[")) continue;
         const path = `${place("decisions")}/${record.id}.md`;
         if (this.app.vault.getAbstractFileByPath(path) || !await this.app.vault.adapter.exists(place("decisions"))) continue;
@@ -1147,7 +986,6 @@ class OrbitIdentityPlugin extends Plugin {
     const targetId = String(id || "").toLowerCase();
     const idRe = new RegExp(`"id"\\s*:\\s*"${targetId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`, "i");
     const containsDecision = text => {
-      // Support callouts/blockquotes (`> ```orbit-decision`), 4-space indented list blocks, and bullet-line openers.
       const normalized = String(text ?? "").replace(
         /^((?:[ \t]{0,3}>[ \t]?)*[ \t]*)(?:[-*+]|\d+[.)])[ \t]+(?=(?:`{3,}|~{3,})[ \t]*orbit-decision(?:\s|$))/gim,
         (_, prefix) => `${prefix}  `,
@@ -1166,7 +1004,7 @@ class OrbitIdentityPlugin extends Plugin {
       try {
         const text = typeof this.app.vault.cachedRead === "function" ? await this.app.vault.cachedRead(file) : await this.app.vault.read(file);
         if (typeof text === "string" && containsDecision(text)) return true;
-      } catch { /* Unreadable live note does not block restoration check. */ }
+      } catch {}
     }
     return false;
   }
@@ -1198,8 +1036,6 @@ class OrbitIdentityPlugin extends Plugin {
     return { ...patch, label, ...(retained.length || current?.values.aliases ? { aliases: retained } : {}) };
   }
 
-  // The roster merged with the member cards. Mention decorations, the status bar and every change ask for it, so the
-  // merge is kept while the journal's revision and the registry roster stay the same; callers get fresh copies.
   getMembers() {
     const roster = this.workspaceService?.roster, revision = typeof this.journal.revision === "function" ? this.journal.revision() : null;
     const memo = this.membersMemo;
@@ -1228,9 +1064,6 @@ class OrbitIdentityPlugin extends Plugin {
     if (this.disposed) return;
     this.renderStatus();
     for (const listener of this.listeners) listener();
-    // A failed core refresh need not emit onChange. Notify dependants when the
-    // service becomes unhealthy or recovers, even if no records changed.
-    // The admin list counts too: Board, Comments and Decisions enable admin actions by it.
     const serviceState = JSON.stringify([this.actor, ...this.problems(), this.journal.errors().length, this.adminList]);
     if (identity || serviceState !== this.serviceState) {
       this.serviceState = serviceState;
@@ -1246,7 +1079,6 @@ class OrbitIdentityPlugin extends Plugin {
     if (!this.statusEl) return;
     const diagnostics = this.journal.errors(), problems = this.problems();
     const failed = problems.length > 0 || diagnostics.length > 0;
-    // A blocked alias rename alone is pending work that retries itself, not an error.
     const pending = failed && !diagnostics.length && problems.length === 1 && problems[0] === this.folderError && !!this.extension?.memberFolders?.renaming;
     const state = pending ? "pending" : failed ? "error" : this.actor ? "ready" : "unavailable";
     const members = this.getMembers(), label = members.find(member => member.id === this.actor)?.label || this.actor;
@@ -1280,7 +1112,6 @@ class OrbitIdentityPlugin extends Plugin {
 
   openOverview() { if (!this.disposed) new IdentityOverviewModal(this).open(); }
   openMemberCard() { if (!this.disposed) new MemberCardModal(this).open(); }
-  // Status-bar chip: straight to the alias field when healthy, otherwise to the diagnostics overview.
   openStatus() {
     if (this.getActor() && !this.problems().length && !this.journal.errors().length) this.openMemberCard();
     else this.openOverview();
@@ -1346,7 +1177,6 @@ class OrbitIdentityPlugin extends Plugin {
       this.validateNotePath(path);
       if (this.getActor() !== actor) throw new Error(t("Your Git identity changed. Review it and try again."));
       const added = localDate();
-      // Never inject Author/orbit_owner into Agent folders or while Split Explorer classification is unresolved (V2-COMP-03 / V3-29).
       let section = vaultPaths.agentFolderOf(path) !== null ? "agent" : this.extension?.sectionOf?.(path);
       if (section === null) {
         section = await this.waitForSplitExplorerSection(path, stillRequested);
@@ -1415,8 +1245,6 @@ class OrbitIdentityPlugin extends Plugin {
     }
   }
 
-  // A member's task list (任务与待办.md) wherever their folder now sits: the note Orbit manages for them (orbit_kind
-  // personal-tasks, orbit_member), else null.
   memberTaskFile(login) {
     if (!validLogin(login)) return null;
     for (const file of this.app.vault.getMarkdownFiles?.() || []) {
@@ -1427,10 +1255,8 @@ class OrbitIdentityPlugin extends Plugin {
     return null;
   }
 
-  // The suite's preferences that other plugins follow (Orbit Split View's language).
   preferences() { return { language: this.settings?.language === "en" ? "en" : "zh-CN" }; }
 
-  // Makes settings current: a save here, or a team change that Orbit Sync wrote into data.json.
   applySettings(next) {
     const old = this.settings;
     this.settings = next;
@@ -1445,17 +1271,13 @@ class OrbitIdentityPlugin extends Plugin {
       identity = true;
     }
     if (old.remindersEnabled !== next.remindersEnabled) identity = true;
-    // The excluded folders decide which pages are under review: listeners of the review list ask again.
     if (JSON.stringify(old.excludedFolders || []) !== JSON.stringify(next.excludedFolders || [])) this.app.workspace.trigger("orbit-reviews:changed");
     if (this.extension?.ready) this.workspaceService.schedule();
-    // Text width team settings apply at once, after a save here or from Orbit Sync (onExternalSettingsChange).
     this.textWidth?.settingsChanged();
     this.settingTab?.settingsChanged?.();
     if (identity) this.changed(true);
   }
 
-  // Obsidian calls this when data.json changed on disk (Orbit Sync applying the team settings). The new values apply at
-  // once; invalid ones keep the current settings and say so. It never throws, so a bad file cannot break startup.
   async onExternalSettingsChange() {
     if (this.disposed || this.settingsSaving || !this.journal) return;
     try {
@@ -1470,7 +1292,6 @@ class OrbitIdentityPlugin extends Plugin {
   }
 
   onunload() {
-    // Diagnostics that wait are written now through this plugin's writer, which is then taken off the shared sink.
     const logger = this.logger, sink = logger?.sink;
     if (sink) void sink.flush().catch(() => {}).finally(() => { if (sink.orbitOwner === this) { sink.orbitOwner = null; sink.configure({}); } });
     void logger?.dispose().catch(() => {});
@@ -1479,19 +1300,17 @@ class OrbitIdentityPlugin extends Plugin {
     this.resolveRemindersReady = null;
     this.remindersReady = null;
     this.reminderService?.dispose();
-    // The registered provider dies with its host; a later unregister() from Orbit Comments is a no-op.
     this.commentsService?.dispose();
     this.commentsService = null; this.commentsRegistration = null;
     this.extension?.dispose();
     this.access?.dispose();
     this.guide?.dispose();
-    // Stops the journal's timers and writes its device cache.
     void this.journal?.dispose?.()?.catch?.(() => {});
     this.lifecycle?.dispose();
     this.moves?.dispose();
     this.actor = null;
     this.api = undefined;
-    try { this.unregisterCapabilities?.(); } catch { /* Capability handle already torn down. */ }
+    try { this.unregisterCapabilities?.(); } catch {}
     this.unregisterCapabilities = null;
     this.identityRequested = false;
     if (this.pollInterval !== undefined) window.clearInterval(this.pollInterval);
@@ -1505,7 +1324,6 @@ class OrbitIdentityPlugin extends Plugin {
     this.statusEl?.remove();
     this.badgeEl?.remove();
     this.textWidth?.dispose();
-    // Consumers must reacquire app.plugins.plugins["orbit-identity"]?.api.
     this.app.workspace.trigger("orbit-identity:changed");
     releaseKitStyles(this);
   }

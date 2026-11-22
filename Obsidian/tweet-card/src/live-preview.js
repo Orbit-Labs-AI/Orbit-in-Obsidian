@@ -1,7 +1,5 @@
 'use strict';
 
-// Live Preview: a view plugin that hides card links on their own line (off the cursor line) and puts a card after them.
-
 const { editorLivePreviewField, editorInfoField } = require('obsidian');
 const { Decoration, ViewPlugin, WidgetType } = require('@codemirror/view');
 const { RangeSetBuilder, StateEffect } = require('@codemirror/state');
@@ -78,9 +76,7 @@ class CardWidget extends WidgetType {
     super();
     this.plugin = plugin;
     this.ref = ref;
-    // The card's own width from its link (`|480`), or null.
     this.width = width;
-    // Raised per provider when what its cards show changes (settings, language, a GitHub connection).
     this.epoch = plugin.epochs[ref.provider.id];
   }
 
@@ -92,13 +88,10 @@ class CardWidget extends WidgetType {
     return other.ref.id === this.ref.id && other.epoch === this.epoch && other.width === this.width;
   }
 
-  // The card's last measured height at this width, so the editor places lines below an off-screen card without
-  // measuring it.
   get estimatedHeight() {
     return this.plugin.heights.get(this.key) ?? -1;
   }
 
-  // Remembers the card's height once the editor measures (after a render or a new width).
   measure(view, host) {
     const key = this.key, heights = this.plugin.heights;
     if (!host.isConnected) return;
@@ -117,8 +110,6 @@ class CardWidget extends WidgetType {
     return host;
   }
 
-  // Only the width changed (a resize, its undo, or an edit from another device): the card keeps its element and its
-  // content, so nothing is rebuilt and nothing flickers.
   updateDOM(dom, view) {
     const card = dom.orbitCard;
     if (card?.ref.id !== this.ref.id || dom.orbitEpoch !== this.epoch) return false;
@@ -142,8 +133,6 @@ function isSafeNonAsciiProseInsert(ins) {
   return hasNonSpace;
 }
 
-// Which of the card lines the selection touches, as a key: a cursor move that changes none of them keeps the
-// decorations as they are.
 function editingKey(state, lines) {
   const n = lines.length;
   if (n === 0) return '';
@@ -158,8 +147,6 @@ function editingKey(state, lines) {
   return key;
 }
 
-// The decorations of the visible lines, the card lines among them ([from, to] each), and whether a card line lay
-// beyond the part of the note the parser had reached (its code test may change as parsing goes on).
 function cardDecorations(plugin, view) {
   const { state } = view;
   if (!plugin.settings.livePreview || !state.field(editorLivePreviewField, false)) {
@@ -189,9 +176,6 @@ function cardDecorations(plugin, view) {
     builder ??= new RangeSetBuilder();
     lines.push([lineFrom, lineTo]);
     const editing = sel0 ? (sel0.from <= lineTo && sel0.to >= lineFrom) : selRanges.some((r) => r.from <= lineTo && r.to >= lineFrom);
-    // Off the cursor line the link text is hidden; the card itself stays put either way. Obsidian draws a link's
-    // external-link icon as a widget of its own, which outranks the hidden range, so the line's class hides it
-    // (styles.css) and the card starts at the column's edge.
     if (!editing) {
       cardLineDeco ??= Decoration.line({ class: 'tweet-card-line' });
       hideLinkDeco ??= Decoration.replace({});
@@ -358,14 +342,12 @@ function editorExtension(plugin) {
     update(update) {
       const modeChanged = update.startState.field(editorLivePreviewField, false) !== update.state.field(editorLivePreviewField, false);
       const refreshed = update.transactions.some((tr) => tr.effects.some((effect) => effect.is(refreshCards)));
-      // A parse step alone matters only while a card line lay beyond the parsed part of the note.
       const parsed = this.pending && syntaxTree(update.startState) !== syntaxTree(update.state);
       if (update.viewportChanged || modeChanged || refreshed || parsed) {
         this.build(update.view);
       } else if (update.docChanged) {
         if (!this.canMapDocChange(update)) this.build(update.view);
       } else if (update.selectionSet && editingKey(update.state, this.lines) !== this.editing) {
-        // Only a cursor move: the decorations change when it enters or leaves a card line.
         this.build(update.view);
       }
     }

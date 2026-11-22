@@ -1,7 +1,5 @@
 "use strict";
 
-// The decision dialog's owner steps: start, end and reopen voting, the tie-break, context and properties, archive,
-// delete and Resolve conflicts. Methods of DecisionRenderChild (shell.js).
 const { t, language } = require("../../../orbit-core/runtime/i18n");
 const { manages } = require("../admin");
 const { dateField } = require("../../../orbit-core/ui/date-picker");
@@ -14,7 +12,6 @@ const { queued, provider, withMovedLinks, freshIdentity } = require("../provider
 const { checkTask } = require("../tasks");
 
 class DecisionOwner {
-  // Archive or unarchive the owner's decision; an archived one is read-only and listed apart.
   async setArchived(archive) {
     if (!this.canArchive || this.busy) return;
     const actor = this.actor, expected = this.decisionRevision;
@@ -35,13 +32,7 @@ class DecisionOwner {
     }
   }
 
-  // Owner steps in the footer, from the vote's computed phase (`vote`): Start voting (draft), End voting (voting, before
-  // its effective deadline: the result follows from the votes, a tie the owner breaks asks for the choice, and a vote
-  // without votes or below its quorum shows why it cannot end), Reopen voting (ended or closed; after the deadline it asks
-  // for a new one under decision format 2), Apply to task (a result to apply), Archive and Delete. Nothing is left to end
-  // once the deadline passed. The context editor's draft is kept here too.
   updateOwner(values, api, unavailable, vote) {
-    // The owner, or an admin on another member's decision (Identity 0.0.9).
     const owner = Boolean(this.manages);
     if (!this.ownerDraft || (!this.ownerDraft.dirty && this.ownerDraft.revision !== this.decisionRevision)) {
       this.ownerDraft = { rationale: values.rationale || "", dirty: false, revision: this.decisionRevision };
@@ -49,17 +40,12 @@ class DecisionOwner {
     if (!this.ownerDraft.dirty) this.ownerDraft.rationale = values.rationale || "";
     if (this.rationaleInput.value !== this.ownerDraft.rationale) this.rationaleInput.value = this.ownerDraft.rationale;
     this.rationaleInput.disabled = this.contextSave.disabled = !this.canManage || unavailable;
-    // A review decision opens and closes with its page's review steps, and an archived one only offers to unarchive it.
     const status = values.status, phase = vote?.phase || "", frozen = this.archived || Boolean(this.review);
-    // Decision format 2: ending a running tie that someone else breaks ends voting now, and the vote waits for their
-    // choice. A vote that "Other" leads waits, also after its deadline, for the result its owner chooses.
     const otherWaits = phase === "ended" && vote?.waiting === "owner" && Boolean(vote.result?.other);
     const plan = owner && (phase === "voting" || otherWaits) && !unavailable && !frozen
       ? endPlan(this.lastDecision, vote, { actor: this.actor, tieBreaker: tieBreakerOf(api), review: Boolean(this.review), stopTie: Boolean(this.format2), admin: Boolean(this.asAdmin) }) : null;
     if (this.choosing && plan?.code !== "choose") this.choosing = false;
     if (this.reopening && !["ended", "closed"].includes(phase)) this.reopening = false;
-    // Decision format 2: the owner edits a draft or an open vote in place (a closed one is reopened first). Before it, a
-    // quiet line says that editing comes with format 2.
     const definable = owner && Boolean(this.format2) && ["draft", "open"].includes(status) && !frozen && !unavailable;
     this.canEditDefinition = definable && this.canManage;
     this.editButton.hidden = !definable || this.choosing || Boolean(this.editing);
@@ -74,8 +60,6 @@ class DecisionOwner {
     setLabel(this.archiveButton, t(this.archived ? "Unarchive" : "Archive"));
     setButtonIcon(this.archiveButton, this.archived ? "archive-restore" : "archive");
     this.archiveButton.disabled = !this.canArchive || unavailable;
-    // After its deadline an open vote is reopened by moving the deadline, which needs decision format 2; a closed one by
-    // opening it again (under format 1 its ballots then stay closed when the deadline passed).
     const reopenable = phase === "closed" || (phase === "ended" && Boolean(this.format2));
     this.closeButton.hidden = !owner || frozen || this.choosing || this.reopening || !["draft", "voting"].includes(phase) && !reopenable;
     setLabel(this.closeButton, t(phase === "draft" ? "Start voting" : phase === "voting" ? "End voting" : otherWaits ? "Choose the result" : "Reopen voting"));
@@ -83,18 +67,15 @@ class DecisionOwner {
     this.closeButton.classList.toggle("mod-quiet", !["draft", "voting"].includes(phase) && !otherWaits);
     const refused = Boolean(plan) && !plan.ok && plan.code !== "choose";
     this.closeButton.disabled = !this.canManage || unavailable || refused;
-    // Beside End voting: why it cannot end now, or who breaks a tie it would stop.
     const reason = refused ? END_REASONS[plan.code] || "" : plan?.stop ? END_REASONS.tie : "";
     this.endReason.textContent = reason ? t(reason, { name: personName(api, plan?.decider) }) : "";
     this.endReason.hidden = !reason || this.closeButton.hidden;
-    // A result to apply: one its owner recorded, or one the votes (or a tie-break) gave at the deadline.
     this.applyButton.hidden = !owner || !["ended", "closed"].includes(phase) || !vote?.outcome || !values.taskId || frozen;
     this.applyButton.classList.toggle("mod-primary", !this.applyButton.hidden);
     this.applyButton.disabled = !this.canManageUngated || unavailable;
     this.updateOwnerDraftLabel();
   }
 
-  // A tie the owner breaks: the tied options, one button each; the one chosen becomes the result. No rationale is asked.
   renderTieChoice(values, plan) {
     const show = this.choosing && plan?.code === "choose", key = show ? JSON.stringify([plan.tied, Boolean(plan.other), values.options, this.canManage, language()]) : "";
     this.ownerEl.hidden = !show;
@@ -103,14 +84,12 @@ class DecisionOwner {
     clearMarkdown(this, this.ownerEl);
     this.ownerEl.replaceChildren();
     if (!show) return;
-    // Decision format 2: when "Other" leads, every option is offered; the Other answers are listed below the ballot.
     element(this.ownerEl, "h3", t(plan.other ? "Other leads: choose the result" : "Tied: choose the result"), "orbit-ui-modal-section-title");
     element(this.ownerEl, "p", t(plan.other ? "Other has the most votes, but its answers differ (see Other answers). The option you choose becomes the result."
       : "These options have the most votes. You break the tie: the option you choose becomes the result."), "orbit-ui-field-help");
     const row = element(this.ownerEl, "div", undefined, "orbit-decisions-tie-options");
     this.tieButtons = plan.tied.map(id => {
       const control = kitButton(row, "", () => this.plugin.guard(() => this.endVoting(id), this.ownerStatus), { mods: ["small"] });
-      // The button owns interaction; rendered links inside its label stay inert.
       control.labelEl.setAttribute("inert", "");
       renderMarkdown(this, control.labelEl, optionLabel(values, id), this.plugin.app, this.sourcePath);
       control.disabled = !this.canManage;
@@ -127,8 +106,6 @@ class DecisionOwner {
     this.ownerDraftLabel.hidden = !this.ownerDraftLabel.textContent;
   }
 
-  // Owner writes: "open" starts voting on a draft; "reopen" reopens a closed vote and clears its outcome, so its result
-  // follows from the votes again (End voting, or its deadline).
   async saveOwner(mode) {
     if (!this.canManage || this.busy) return;
     const actor = this.actor;
@@ -153,9 +130,6 @@ class DecisionOwner {
     }
   }
 
-  // Reopen voting on a vote that ended or that its owner closed. Before the deadline (or without one) it opens again as
-  // it was; after the deadline, decision format 2 asks for a new deadline (ballots count only until then), and format 1
-  // reopens a closed vote whose ballots then stay closed.
   startReopen() {
     const vote = this.vote, past = Boolean(vote?.deadline) && Date.parse(vote.deadline) <= Date.now();
     if (past && this.format2) {
@@ -168,7 +142,6 @@ class DecisionOwner {
     if (vote?.phase === "closed") void this.plugin.guard(() => this.saveOwner("reopen"), this.ownerStatus);
   }
 
-  // The new deadline for reopening after the old one passed (decision format 2): a date picker and a time.
   renderReopen(values, vote, api) {
     const show = Boolean(this.reopening) && Boolean(this.format2) && ["ended", "closed"].includes(vote?.phase) && this.canManage;
     this.reopenEl.hidden = !show;
@@ -190,8 +163,6 @@ class DecisionOwner {
     kitButton(actions, "Reopen voting", () => this.plugin.guard(() => this.saveReopen(), this.ownerStatus), { mods: ["primary", "small"] }).disabled = this.busy;
   }
 
-  // Writes the reopening with the new deadline: the status and outcome of a closed vote, and the deadline (a definition
-  // change, decision format 2), in one event.
   async saveReopen() {
     if (!this.canManage || this.busy || !this.reopenDate) return;
     const actor = this.actor, expected = this.decisionRevision;
@@ -216,9 +187,6 @@ class DecisionOwner {
     }
   }
 
-  // End voting before the deadline: the result follows from the votes (results.js). On a tie the owner breaks, the first
-  // click shows the choice among the tied options and the second ends the vote with the chosen one. After the deadline
-  // the owner who breaks a tie closes it with their choice here too (`choice`, from Tied: break the tie).
   async endVoting(choice = "") {
     if (!this.canManage || this.busy || !this.lastDecision) return;
     const actor = this.actor, decision = this.lastDecision, api = provider(this.plugin.app);
@@ -234,11 +202,9 @@ class DecisionOwner {
       const ended = await this.plugin.endVote(this.id, { expectedHeads: decision.heads, choice, actor });
       this.choosing = false;
       const values = ended?.values || {};
-      // Still open: a tie someone else breaks stopped voting (decision format 2) and waits for their choice.
       report(this.ownerStatus, values.status === "open" ? t("Voting stopped. {name} breaks the tie, and the vote ends with that choice.", { name: personName(api, tieBreakerOf(api) || values.owner) })
         : values.outcome ? t("Voting ended. Result: {label}", { label: plainLabel(optionLabel(values, values.outcome)) }) : t("Voting ended. The final counts are the result."));
     } catch (error) {
-      // The votes changed into a tie the owner breaks: offer the choice instead of failing.
       if (error?.code === "choose") { this.busy = false; this.chooseTie(); return; }
       throw error;
     } finally {
@@ -254,7 +220,6 @@ class DecisionOwner {
     this.ownerEl?.scrollIntoView?.({ block: "nearest" });
   }
 
-  // The owner's context, saved against the displayed revision; an unsaved draft is kept when the decision changed.
   async saveContext() {
     if (!this.canManage || this.busy) return;
     const actor = this.actor, expected = this.decisionRevision, text = String(this.ownerDraft?.rationale ?? this.rationaleInput.value).trim();
@@ -277,7 +242,6 @@ class DecisionOwner {
     }
   }
 
-  // Inline property edits by the owner save at once against the displayed revision.
   async saveOwnerField(name, value) {
     if (!this.canManage || this.busy) return;
     const actor = this.actor;
@@ -300,7 +264,6 @@ class DecisionOwner {
     }
   }
 
-  // True deletion through Identity; the dialog closes afterwards and every view of it disappears.
   async deleteDecision() {
     if (!this.canManageUngated || this.busy) return;
     const actor = this.actor;
@@ -321,11 +284,6 @@ class DecisionOwner {
     }
   }
 
-  // A tie at the effective deadline (the computed state waits for a tie-break): the tie-breaker (the team's, else the
-  // owner) sees only the tied options once the grace passed (a late ballot from another device can still arrive). The
-  // owner's choice closes the vote; another tie-breaker's choice is a tie-break record (decision format 2) that every
-  // device reads as the result. Before format 2 another tie-breaker cannot record one yet. Everyone else reads who breaks
-  // it; a choice that counts shows with the result (renderOutcome).
   renderTieBreak(values, decision, vote, api, writable) {
     const waits = vote?.phase === "ended" && vote.waiting === "tiebreak" && !this.archived && !this.review;
     const tied = waits ? vote.result?.tied || [] : [], decider = tieBreakerOf(api) || values.owner, mine = Boolean(this.actor) && this.actor === decider;
@@ -358,7 +316,6 @@ class DecisionOwner {
     const row = element(this.tieBreakEl, "div", undefined, "orbit-decisions-tie-options");
     this.tieBreakButtons = tied.map(id => {
       const control = kitButton(row, "", () => this.plugin.guard(() => this.breakTie(id), this.ownerStatus), { mods: ["small"] });
-      // The button owns interaction; rendered links inside its label stay inert.
       control.labelEl.setAttribute("inert", "");
       renderMarkdown(this, control.labelEl, optionLabel(values, id), this.plugin.app, this.sourcePath);
       control.disabled = this.busy;
@@ -366,8 +323,6 @@ class DecisionOwner {
     });
   }
 
-  // The tie-breaker's choice: the owner closes the vote with it; anyone else records a tie-break (decision format 2),
-  // which every device reads as the result.
   async breakTie(choice) {
     if (this.busy) return;
     const actor = this.actor, values = this.lastDecision?.values || {};
@@ -386,10 +341,6 @@ class DecisionOwner {
     }
   }
 
-  // Resolve conflicts: two of the owner's devices changed the vote's status, result or deadline at once (results.js
-  // repairable). Each conflicting field offers its versions and the value the votes give (the computed state of the vote
-  // as both devices last had it open), which is chosen first; Resolve conflicts writes the choice with every conflicting
-  // field. Only the owner sees it, and nothing repairs a conflict by itself.
   renderRepair(decision, api, writable) {
     const values = decision.values, show = Boolean(api) && Boolean(this.actor) && values.owner === this.actor && repairable(decision);
     this.repairEl.hidden = !show;
@@ -410,7 +361,6 @@ class DecisionOwner {
     element(this.repairEl, "h3", t("Resolve conflicts"), "orbit-ui-modal-section-title");
     element(this.repairEl, "p", t("Your devices saved different versions of: {fields}. Choose what stays, or recompute it from the votes.",
       { fields: Object.keys(conflicts).map(field => t(REPAIR_LABELS[field])).join(t(", ")) }), "orbit-ui-field-help");
-    // Each field's versions in a stable order: results as the options go (Other last), deadlines by time.
     const order = [...(values.options || []).map(item => item.id), "other"], rank = value => { const index = order.indexOf(value); return index < 0 ? order.length : index; };
     const versions = field => [...new Set([...(conflicts[field] || []).map(entry => entry.value), plan.target[field]].filter(value => typeof value === "string"))]
       .sort((a, b) => field === "outcome" ? rank(a) - rank(b) : field === "closesAt" ? (Date.parse(a) || 0) - (Date.parse(b) || 0) : 0);
@@ -449,7 +399,6 @@ class DecisionOwner {
     resolve.disabled = !writable || this.busy || (draft.status === "closed" && !multiple && !draft.outcome);
   }
 
-  // The owner's choice from Resolve conflicts, written with every conflicting field against the heads shown.
   async resolveConflict() {
     const decision = this.lastDecision, draft = this.repairDraft;
     if (!decision || !draft || this.busy || !repairable(decision)) return;
@@ -469,7 +418,6 @@ class DecisionOwner {
     }
   }
 
-  // An admin on another member's decision: whose decision a change goes to.
   renderAdminHint(values, api, writable) {
     const show = Boolean(this.asAdmin) && writable && !this.review;
     this.adminHint.hidden = !show;

@@ -1,5 +1,4 @@
 "use strict";
-// Team settings (team.json), device readiness tracking, and admin (maintainer) resolution.
 
 const { validLogin } = require("../../orbit-core/runtime/login");
 const { validateTeam, validateDevice, TEAM_DEFAULTS, DECISION_FORMAT } = require("../../orbit-core/collab/core-constants");
@@ -39,7 +38,6 @@ function keptTieBreaker(plugin) {
   return typeof kept === "string" && validLogin(kept) ? kept : "";
 }
 
-/** Read team.json if stat changed; keep last tie-breaker on missing or invalid file. */
 async function readTeamState(plugin) {
   if (plugin.disposed) return;
   let file = plugin.app.vault.getAbstractFileByPath?.(place("team")) || null;
@@ -73,7 +71,6 @@ async function readTeamState(plugin) {
   if (JSON.stringify([settings, problem]) !== before) plugin.teamChanged();
 }
 
-/** Read changed device readiness records from the devices store folder. */
 async function readDevicesState(plugin) {
   if (plugin.disposed) return;
   const folder = plugin.app.vault.getAbstractFileByPath?.(place("devices")), seen = new Set(), problems = [];
@@ -119,7 +116,6 @@ function buildReadinessSummary(plugin) {
   };
 }
 
-/** Persist tie-breaker or decision format changes to team.json. */
 async function saveTeamPatch(plugin, patch) {
   plugin.assertActive();
   if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).some(key => !["tieBreaker", "decisionFormat", "force"].includes(key))
@@ -165,7 +161,7 @@ async function saveTeamPatch(plugin, patch) {
     plugin.saveLocalValue(TEAM_KEY, { tieBreaker: settings.tieBreaker });
     plugin.setIssue("team", null);
     if (JSON.stringify([settings, ""]) !== before) plugin.teamChanged();
-    try { await plugin.withJournal(() => plugin.journal.refresh()); } catch { /* Diagnostics stay visible as before. */ }
+    try { await plugin.withJournal(() => plugin.journal.refresh()); } catch {}
     return plugin.team();
   } finally {
     plugin.teamSaving = false;
@@ -194,7 +190,6 @@ function buildReadiness(plugin, reads, now = Date.now(), { lasting = false } = {
   };
 }
 
-/** Resolve admins from sync.json when present; fall back to team.json tie-breaker during partial enablement. */
 async function readSyncFileAdmins(plugin) {
   try {
     const adapter = plugin.app.vault.adapter;

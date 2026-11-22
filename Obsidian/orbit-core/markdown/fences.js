@@ -1,9 +1,5 @@
 "use strict";
 
-/**
- * Shared fenced code, display math, inline code, and HTML remark scanner (`V2-ARCH-07`, `V3-30`).
- */
-
 function parseFenceOpen(line) {
   const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(String(line || ""));
   if (!m) return null;
@@ -23,9 +19,6 @@ function isMathFenceLine(line) {
   return /^ {0,3}\$\$/.test(String(line || ""));
 }
 
-/**
- * Returns one status object per line (`protected`, `inFence`, `inMath`, `inComment`, `isFenceEdge`).
- */
 function scanLineProtection(lines) {
   const flags = Array.from({ length: lines.length }, () => ({
     protected: false,
@@ -97,9 +90,6 @@ function scanLineProtection(lines) {
   return flags;
 }
 
-/**
- * Scans inline `` `code` ``, `$$...$$`, `$...$`, and `<!-- ... -->` character offsets in a string.
- */
 function protectedCharRanges(text) {
   const source = String(text ?? "");
   const ranges = [];
@@ -117,7 +107,6 @@ function protectedCharRanges(text) {
     ranges.push([start, end]);
   }
 
-  // Inline code spans and remarks on non-fence lines.
   const INLINE = /(`+)([^`\n]*?)\1|<!--[\s\S]*?(?:-->|$)|\$\$[\s\S]*?\$\$|\$[^$\n]+\$/g;
   INLINE.lastIndex = 0;
   for (let match = INLINE.exec(source); match; match = INLINE.exec(source)) {
@@ -146,11 +135,6 @@ function insideRanges(offset, ranges) {
   return false;
 }
 
-/**
- * Selects a safe line index within `[startIdx, endIdx]` for placing a `^block-id` anchor (`V3-30`).
- * Never returns a fenced code delimiter, line inside a code/math block, or multi-line HTML remark.
- * Returns -1 when no unprotected non-blank line exists inside the slice.
- */
 function safeAnchorLineIndex(lines, startIdx = 0, endIdx = lines.length - 1, preferIdx = endIdx) {
   const flags = scanLineProtection(lines);
   const lo = Math.max(0, startIdx);

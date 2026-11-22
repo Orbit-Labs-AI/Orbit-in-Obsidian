@@ -4,8 +4,6 @@ const { STATUSES } = require("../orbit-core/collab/core-constants");
 const MAX_CANVAS_ITEMS = 200;
 const escape = text => String(text || "").replace(/[\\`*_{}\[\]()#+.!|<>$]/g, "\\$&").replace(/[\r\n]+/g, " ");
 
-// JSON Canvas 1.0 only. Do not use Obsidian's undocumented Canvas internals.
-// File cards reference canonical Markdown; positions and captions are snapshots.
 function canvasData(records, { title = "Orbit tasks", actor = "" } = {}) {
   if (!Array.isArray(records) || !records.length || records.length > MAX_CANVAS_ITEMS) throw new Error("Choose 1–200 tasks or candidates for a Canvas snapshot.");
   if (typeof title !== "string" || !title.trim() || title.length > 160) throw new Error("Canvas title must contain 1–160 characters.");

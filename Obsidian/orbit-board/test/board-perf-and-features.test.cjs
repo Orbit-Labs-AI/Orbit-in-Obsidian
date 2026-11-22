@@ -62,7 +62,6 @@ test("PERF-10: incremental DOM patching preserves unchanged nodes across all 7 B
   f.view.state.filters.assignee = "";
   f.bumpRevision();
 
-  // 1. Tasks list view preserves unchanged row DOM node on revision bump.
   f.view.selectTab("tasks", "");
   f.view.layout = "list";
   f.view.renderData();
@@ -72,7 +71,6 @@ test("PERF-10: incremental DOM patching preserves unchanged nodes across all 7 B
   const listRowAfter = f.view.board.querySelectorAll(".orbit-board-task-row").find(el => el.dataset.focusKey?.includes("t1") || el.textContent.includes("Unchanged task"));
   assert.equal(listRowAfter, listRowBefore, "Tasks list view reuses unchanged row element");
 
-  // 2. Tasks table view preserves unchanged table row DOM node on revision bump.
   f.view.layout = "table";
   f.view.renderData();
   const tableRowBefore = f.view.board.querySelectorAll(".orbit-board-task-row").find(el => el.textContent.includes("Unchanged task"));
@@ -81,7 +79,6 @@ test("PERF-10: incremental DOM patching preserves unchanged nodes across all 7 B
   const tableRowAfter = f.view.board.querySelectorAll(".orbit-board-task-row").find(el => el.textContent.includes("Unchanged task"));
   assert.equal(tableRowAfter, tableRowBefore, "Tasks table view reuses unchanged row element");
 
-  // 3. Tasks board (kanban) preserves unchanged card and lane DOM nodes on revision bump.
   f.view.layout = "board";
   f.view.renderData();
   const cardBefore = f.view.board.querySelectorAll(".orbit-board-card").find(el => el.dataset.taskId === "t1");
@@ -93,7 +90,6 @@ test("PERF-10: incremental DOM patching preserves unchanged nodes across all 7 B
   assert.equal(cardAfter, cardBefore, "Kanban card DOM node preserved when task t1 unchanged");
   assert.equal(laneAfter, laneBefore, "Kanban lane DOM node preserved");
 
-  // 4. boardLayout-only revision bump skips list/kanban full redraw.
   let bodyRenderCount = 0;
   const origRenderBody = f.view.renderBody.bind(f.view);
   f.view.renderBody = (...args) => { bodyRenderCount++; return origRenderBody(...args); };
@@ -103,7 +99,6 @@ test("PERF-10: incremental DOM patching preserves unchanged nodes across all 7 B
   assert.equal(bodyRenderCount, 0, "boardLayout-only change must not rebuild kanban/list body");
   f.view.renderBody = origRenderBody;
 
-  // 5. Whiteboard view preserves unchanged card DOM nodes & suppresses 5s self-save echo redraw.
   f.view.layout = "whiteboard";
   f.view.renderData();
   await f.view.wbLoad();
@@ -113,7 +108,6 @@ test("PERF-10: incremental DOM patching preserves unchanged nodes across all 7 B
   const wbCardAfter = f.view.board.querySelectorAll(".orbit-board-wb-card").find(el => el.dataset.taskId === "t1");
   assert.equal(wbCardAfter, wbCardBefore, "Whiteboard reuses unchanged card DOM node");
 
-  // Simulate self-save echo matching current in-memory wb positions/at: wbLoad skips unnecessary re-render.
   f.view.wbMove("t1", 104, 120);
   await f.view.wbSave();
   let wbApplyCount = 0;
@@ -123,7 +117,6 @@ test("PERF-10: incremental DOM patching preserves unchanged nodes across all 7 B
   assert.equal(wbApplyCount, 0, "Identical saved boardLayout suppresses echo relayout");
   f.view.wbApply = origWbApply;
 
-  // 6. Decisions view: lazy collapsed groups + incremental row preservation.
   f.view.selectTab("decisions");
   const activeDecGroup = f.view.board.querySelectorAll(".orbit-ui-group")[0];
   assert.ok(activeDecGroup);
@@ -133,7 +126,6 @@ test("PERF-10: incremental DOM patching preserves unchanged nodes across all 7 B
   const decRowAfter = f.view.board.querySelectorAll(".orbit-board-decision").find(el => el.textContent.includes("Keep architecture"));
   assert.equal(decRowAfter, decRowBefore, "Decisions view preserves unchanged decision row node");
 
-  // 7. Mentions view: folded groups start empty (lazy), then preserve unchanged row on revision bump.
   f.view.selectTab("mentions");
   const mentionGroup = f.view.board.querySelector(".orbit-ui-group");
   assert.ok(mentionGroup, "Mention group should render");
@@ -144,7 +136,6 @@ test("PERF-10: incremental DOM patching preserves unchanged nodes across all 7 B
   f.bumpRevision(s => { s.tasks[1].values.title = "Unrelated task"; });
   assert.equal(mentionGroup.querySelector(".orbit-board-mention"), mentionRowBefore, "Unfolded mention row survives revision bump");
 
-  // 8. Reviews view: incremental patching preserves unchanged review card node.
   f.state.decisions[0].values.document = "docs/spec.md";
   f.state.decisions[0].values.reviewers = ["alice"];
   f.state.tasks.push(f.makeRecord("task", "rev-task", { title: "Review doc", status: "open", owner: "bob", assignees: ["alice"], document: "docs/spec.md" }));
@@ -155,7 +146,6 @@ test("PERF-10: incremental DOM patching preserves unchanged nodes across all 7 B
     assert.equal(f.view.board.querySelector(".orbit-board-review"), reviewRowBefore, "Reviews preserves unchanged row node");
   }
 
-  // 9. Posts view: folded groups lazy-render and preserve unchanged discussion row on revision bump.
   f.view.selectTab("posts");
   const postGroup = f.view.board.querySelector(".orbit-ui-group");
   assert.ok(postGroup, "Post group exists");
@@ -167,7 +157,6 @@ test("PERF-10: incremental DOM patching preserves unchanged nodes across all 7 B
   const postRowAfter = postGroup.querySelectorAll(".orbit-board-post").find(r => r.textContent.includes("Unchanged task"));
   assert.equal(postRowAfter, postRowBefore, "Posts view preserves unchanged thread row");
 
-  // 10. TaskEditorModal lazy "More fields" and renderConflicts lazy <details>.
   const { TaskEditorModal } = f.taskModalsModule;
   const editor = new TaskEditorModal(f.plugin, null, { title: "My task", labels: ["urgent"], project: "Alpha" });
   editor.onOpen();
@@ -217,7 +206,6 @@ test("PERF-12: whiteboard coalesces wheel/pan/move/connect via rAF, guards point
   wb.viewport._rect = { left: 0, top: 0, right: 2400, bottom: 1600, width: 2400, height: 1600 };
   f.view.wbApply();
 
-  // 1. Wheel zoom (ctrlKey) and wheel pan coalesce multiple wheel events into a single rAF frame.
   const zoomBefore = wb.zoom;
   const stage = wb.viewport;
   stage.emit("wheel", { clientX: 200, clientY: 200, deltaY: -120, ctrlKey: true });
@@ -226,8 +214,6 @@ test("PERF-12: whiteboard coalesces wheel/pan/move/connect via rAF, guards point
   f.flushRaf();
   assert.notEqual(wb.zoom, zoomBefore, "Queued wheel updates applied on flush");
 
-  // 2. Incident edge updates during wbMoveDrag preserve untouched non-incident SVG paths.
-  // Add an extra disconnected edge between t2 and t4 so not all paths touch t1.
   f.bumpRevision(s => { s.tasks[3].values.blockedBy = ["t2"]; });
   const entryT1T3 = [...wb.edgeEls.values()].find(e => e.edge.from === "t1" && e.edge.to === "t3");
   const entryT2T4 = [...wb.edgeEls.values()].find(e => e.edge.from === "t2" && e.edge.to === "t4");
@@ -248,7 +234,6 @@ test("PERF-12: whiteboard coalesces wheel/pan/move/connect via rAF, guards point
   card1.emit("pointercancel");
   assert.equal(f.plugin.dragged, null, "pointercancel must clear dragged guard");
 
-  // 3. wbConnectDrag sets dragged="whiteboard" and cancels cleanly on pointercancel.
   const handle = card1.querySelector(".orbit-board-wb-handle");
   assert.ok(handle);
   f.view.wbConnectDrag({ clientX: 150, clientY: 150, button: 0, pointerId: 1, target: handle }, f.state.tasks[0]);
@@ -260,13 +245,11 @@ test("PERF-12: whiteboard coalesces wheel/pan/move/connect via rAF, guards point
   assert.equal(f.plugin.dragged, null, "pointercancel clears connect drag guard");
   assert.equal(wb.svg.querySelector(".orbit-board-wb-draft"), null, "Preview cleaned up on cancel");
 
-  // 4. wbDispose cancels any pending rAFs.
   stage.emit("wheel", { clientX: 200, clientY: 200, deltaY: -120 });
   assert.ok(f.rafQueue.size > 0);
   f.view.wbDispose();
   assert.equal(f.rafQueue.size, 0, "wbDispose cancels queued rAF frames");
 
-  // 5. Kanban acceptDrops caches getBoundingClientRect() during repeated dragover events.
   const makeTransfer = () => {
     const data = new Map();
     return {
@@ -298,7 +281,6 @@ test("PERF-12: whiteboard coalesces wheel/pan/move/connect via rAF, guards point
   assert.ok(f.doc.rectReads > firstReads, "Scroll invalidates cached dragover rects");
   c1.emit("dragend");
 
-  // 6. sortableList caches getBoundingClientRect() during repeated dragover events.
   const { sortableList } = f.uiModule;
   const listHost = f.doc.createElement("div");
   sortableList(f.plugin, listHost, {
@@ -324,7 +306,7 @@ test("PERF-12: whiteboard coalesces wheel/pan/move/connect via rAF, guards point
 
 test("S4-06 & S4-07: Decision panel handles Other-leading tie-break, 2-min counting window, and ballot-digest summary refresh", async t => {
   const now = Date.now();
-  const justClosed = new Date(now - 30_000).toISOString(); // 30s ago -> inside 2-min VOTE_GRACE_MS!
+  const justClosed = new Date(now - 30_000).toISOString();
   const longClosed = new Date(now - 5 * 60_000).toISOString();
   const earlyVoteAt = new Date(now - 10 * 60_000).toISOString();
   const ID_COUNTING = "11111111-1111-4111-8111-111111111111";
@@ -334,7 +316,6 @@ test("S4-06 & S4-07: Decision panel handles Other-leading tie-break, 2-min count
     actor: "alice",
     snapshot: {
       decisions: [
-        // Counting decision: closesAt 30s ago -> counting grace window active!
         {
           id: ID_COUNTING,
           kind: "decision",
@@ -352,7 +333,6 @@ test("S4-06 & S4-07: Decision panel handles Other-leading tie-break, 2-min count
           },
           history: [{ id: "de1", at: earlyVoteAt, actor: "alice", parents: [], patch: {}, ops: [] }],
         },
-        // Other-leading decision: closed 5m ago, "other" ballots lead with 2 distinct texts -> waiting: "owner", result.other = true
         {
           id: ID_OTHER,
           kind: "decision",
@@ -395,26 +375,22 @@ test("S4-06 & S4-07: Decision panel handles Other-leading tie-break, 2-min count
   assert.ok(countingRow, "Counting decision row rendered");
   assert.ok(otherRow, "Other-leading decision row rendered");
 
-  // S4-07: Counting grace period sets dataset.counting, hides Vote button even though alice is eligible and unvoted, avoids premature failure.
   assert.equal(countingRow.dataset.counting, "true", "Row marks data-counting during 2-min grace window");
   const voteBtn = countingRow.querySelectorAll("button").find(b => b.textContent.trim() === "Vote");
   assert.equal(voteBtn, undefined, "Vote button must be hidden during 2-min counting window");
   assert.ok(f.view.decisionTimer, "Grace timer scheduled to re-render after 2-min window");
 
-  // S4-06: Other-leading row shows "Other leads, waiting for the owner" (not "Insufficient votes") and owner "Choose the result".
   assert.equal(otherRow.textContent.includes("Insufficient votes"), false, "Must not misreport Other-leading vote as Insufficient votes");
   assert.match(otherRow.textContent, /Other leads, waiting for the owner/);
   const chooseBtn = otherRow.querySelectorAll("button").find(b => b.textContent.includes("Choose the result"));
   assert.ok(chooseBtn, "Owner sees Choose the result button");
 
-  // S4-07: DecisionSummaryModal signature refreshes when ballot content changes even with same ballots.length, shows effective deadline, and clears voteTimer on close.
   const { DecisionSummaryModal } = f.decisionsModule;
   const modal = new DecisionSummaryModal(f.plugin, ID_OTHER);
   modal.onOpen();
   assert.ok(modal.modalEl.textContent.includes("Other"));
   const initialSig = modal.signature;
   f.bumpRevision(s => {
-    // Keep ballots.length === 4, change carol's vote value & heads!
     s.ballots[3].heads = ["vh4-b"];
     s.ballots[3].values = { decisionId: ID_OTHER, owner: "carol", choices: ["b"], otherText: "", withdrawn: false };
   });
@@ -422,7 +398,6 @@ test("S4-06 & S4-07: Decision panel handles Other-leading tie-break, 2-min count
   assert.notEqual(modal.signature, initialSig, "Summary refresh signature must change when vote content/heads change at constant ballots.length");
   modal.onClose();
 
-  // Verify counting modal clears voteTimer on close cleanly.
   const countModal = new DecisionSummaryModal(f.plugin, ID_COUNTING);
   countModal.onOpen();
   assert.ok(countModal.voteTimer, "Counting DecisionSummaryModal schedules grace refresh timer");
@@ -438,14 +413,11 @@ test("S4-11: whiteboard auto-arrange spaces tall and related-only cards horizont
   const f = await createBoardFixture({
     snapshot: {
       tasks: [
-        // Directed DAG with two sibling children in layer 1, first tall (offsetHeight 260).
         { id: "d-parent", kind: "task", heads: ["h1"], conflicts: {}, values: { title: "Directed parent", status: "todo", owner: "alice", assignee: "alice" } },
         { id: "d-child1", kind: "task", heads: ["h2"], conflicts: {}, values: { title: "Directed child 1", status: "todo", owner: "alice", assignee: "alice", blockedBy: ["d-parent"] } },
         { id: "d-child2", kind: "task", heads: ["h2b"], conflicts: {}, values: { title: "Directed child 2", status: "todo", owner: "alice", assignee: "alice", blockedBy: ["d-parent"] } },
-        // Related-only component 1: r1 <-> r2 (no blockedBy/parentId!)
         { id: "r1", kind: "task", heads: ["h3"], conflicts: {}, values: { title: "Related A", status: "todo", owner: "alice", assignee: "alice", related: ["r2"] } },
         { id: "r2", kind: "task", heads: ["h4"], conflicts: {}, values: { title: "Related B", status: "todo", owner: "alice", assignee: "alice" } },
-        // Related-only component 2: r3 <-> r4
         { id: "r3", kind: "task", heads: ["h5"], conflicts: {}, values: { title: "Related C", status: "todo", owner: "alice", assignee: "alice", related: ["r4"] } },
         { id: "r4", kind: "task", heads: ["h6"], conflicts: {}, values: { title: "Related D", status: "todo", owner: "alice", assignee: "alice" } },
       ],
@@ -464,7 +436,6 @@ test("S4-11: whiteboard auto-arrange spaces tall and related-only cards horizont
   const wb = f.view.wb;
   wb.viewport._rect = { left: 0, top: 0, right: 2400, bottom: 1600, width: 2400, height: 1600 };
   f.view.wbApply();
-  // Make d-child1 tall (offsetHeight = 260) to verify tall-card spacing within a layer in wbArrange.
   wb.cards.get("d-child1").offsetHeight = 260;
 
   const places = f.view.wbArrange(wb.nodes);
@@ -476,16 +447,13 @@ test("S4-11: whiteboard auto-arrange spaces tall and related-only cards horizont
   const posR3 = places.get("r3");
   const posR4 = places.get("r4");
 
-  // Directed layers progress left-to-right and sibling tall card does not overlap sibling below it.
   assert.ok(posChild1.x > posParent.x, `Child layer x (${posChild1.x}) > parent layer x (${posParent.x})`);
   assert.ok(posChild2.y >= posChild1.y + 260, `Sibling (${posChild2.y}) must sit below tall child1 (${posChild1.y} + 260)`);
 
-  // Related-only cards are NOT stacked all at x = 0; each component spaces cards horizontally.
   assert.notEqual(posR1.x, posR2.x, "Related-only pair r1 and r2 should be laid out horizontally, not stacked");
   const relatedXs = new Set([posR1.x, posR2.x, posR3.x, posR4.x]);
   assert.ok(relatedXs.size >= 2 && Math.max(...relatedXs) > 0, "Related-only cards must not all stack at x = 0");
 
-  // Clock skew tolerance: moving a card whose folded timestamp is ahead of Date.now() stamps at > futureTs.
   const wrote = [];
   const origRequest = f.identityApi.request;
   f.identityApi.request = async req => {

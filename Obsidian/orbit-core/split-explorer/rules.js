@@ -3,8 +3,6 @@
 const { AGENT, HUMAN, KIND_LINE, VAULT_RULES_HEADER, CONFLICT_MARKER, DATED_NAME } = require('./constants');
 const { cleanLines, sameLines } = require('./settings-core');
 
-// Turns a glob into an anchored, case-insensitive regular expression: `*` and `?` stay
-// within one path segment, `**` crosses segments and `**/` also matches no folder at all.
 function globToRegExp(glob) {
   let source = '';
   for (let index = 0; index < glob.length; index++) {
@@ -28,7 +26,6 @@ const SIMPLE_CASE = /^[\x00-\x7f\u3000-\u9fff\uf900-\ufaff\uff00-\uffef]*$/;
 const DATE_KEY_CACHE = new Map();
 const MAX_DATE_CACHE = 8192;
 
-// One pattern: { negated, anchored, foldersOnly, literal, regex }, or null when nothing is left of it.
 function parsePattern(pattern) {
   let text = pattern.trim();
   const negated = text.startsWith('!');
@@ -62,14 +59,12 @@ function parsePattern(pattern) {
   };
 }
 
-// The lines of a text, without the empty string after a final line break.
 function splitText(text) {
   const lines = String(text ?? '').split(/\r?\n/);
   if (lines[lines.length - 1] === '') lines.pop();
   return lines;
 }
 
-// Lines joined with the line endings of `like`, ending with a line break.
 function joinText(lines, like) {
   const eol = String(like ?? '').includes('\r\n') ? '\r\n' : '\n';
   return lines.length ? `${lines.join(eol)}${eol}` : '';
@@ -79,8 +74,6 @@ function hasConflict(text) {
   return splitText(text).some((line) => CONFLICT_MARKER.test(line.trim()));
 }
 
-// Keep the two merge sides, but not the ancestor block in diff3/zdiff3 conflicts.
-// Preserve sourced records so line numbers still refer to the original file.
 function conflictSides(lines) {
   let ancestor = false;
   return lines.filter((line) => {
@@ -97,11 +90,6 @@ function withoutConflict(text) {
   return joinText(conflictSides(splitText(text)), text);
 }
 
-// Parses rule lines. A pattern without a slash matches an item's name at any depth; one
-// with a slash (leading, or in the middle) matches the whole path from the vault root; a
-// trailing slash limits it to folders. `!` sends matches to Human; `#` starts a remark.
-// Lines starting with `record:` or `audit:` mark records and audits and never change a section.
-// Git's conflict markers are skipped, so the lines from both sides of a conflict apply.
 function compileRules(rules) {
   const pathMap = new Map();
   const nameMap = new Map();
@@ -135,8 +123,6 @@ function compileRules(rules) {
   return compiled;
 }
 
-// A line may be a { text, source, line } record, which the parsed rule keeps, so that the
-// settings can say which line placed an item.
 function parseRules(lines) {
   const rules = [];
   for (const entry of conflictSides(lines)) {
@@ -164,7 +150,6 @@ function parseRules(lines) {
   return rules;
 }
 
-// Parses the record and audit lines among rule lines, in their order.
 function parseKindRules(lines) {
   const rules = [];
   for (const entry of conflictSides(lines)) {
@@ -193,8 +178,6 @@ function parseKindRules(lines) {
   return rules;
 }
 
-// The last rule that matches an item at its own level, or null, as in .gitignore.
-// `skipPath` ignores literal rules that name exactly that path.
 function ruleMatch(rules, item, skipPath = null) {
   const len = rules.length;
   if (!len) return null;
@@ -471,7 +454,6 @@ function shareLines(text, deviceLines, items = []) {
   return items.every((item) => ruleSection(before, item) === ruleSection(after, item)) ? fewer : all;
 }
 
-// Diffs `base` -> `target` line arrays into minimal replacement hunks { start, end, lines }.
 function diffLineHunks(base, target) {
   let pre = 0;
   const maxPre = Math.min(base.length, target.length);
@@ -485,7 +467,6 @@ function diffLineHunks(base, target) {
   const midB = target.slice(pre, target.length - suf);
   if (!midA.length && !midB.length) return [];
   const m = midA.length, n = midB.length;
-  // Guard memory on abnormally huge files: fall back to single middle hunk.
   if (m * n > 250000) return [{ start: pre, end: base.length - suf, lines: midB }];
   const cols = n + 1;
   const dp = new Int32Array((m + 1) * cols);
@@ -517,8 +498,6 @@ function diffLineHunks(base, target) {
   return hunks;
 }
 
-// 3-way line merge of `.split-explorer` for automatic writes when another device updated disk concurrently
-// (`SLICE7-03`). Returns `{ text, conflict: false }` when non-overlapping or safely appendable, else `{ text: null, conflict: true }`.
 function mergeRuleText(base, ours, theirs) {
   const b = base ?? '';
   const o = ours ?? '';
@@ -539,7 +518,6 @@ function mergeRuleText(base, ours, theirs) {
     const next = all[index + 1];
     if (next && next.start < current.end) return { text: null, conflict: true };
     if (next && current.start === current.end && next.start === next.end && next.start === current.start) {
-      // Pure insertions at the exact same boundary: keep both sides once if non-identical (e.g. concurrent EOF appends).
       const first = current.side === 'theirs' ? current : next;
       const second = current.side === 'theirs' ? next : current;
       const seen = new Set();
@@ -553,7 +531,6 @@ function mergeRuleText(base, ours, theirs) {
       continue;
     }
     if (next && next.start === current.end && current.start < current.end && next.start < next.end) {
-      // Adjoining deletion/modification on adjacent line ranges: safe because their base spans are disjoint.
     }
     out.push(...current.lines);
     cursor = current.end;

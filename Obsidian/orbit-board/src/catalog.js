@@ -1,6 +1,5 @@
 "use strict";
 
-// Board-only Chinese translations for strings borrowed from non-board core catalogs or added locally (`PERF-03`).
 const LOCAL_CATALOG = Object.freeze({
   "1 comment": "1 条评论",
   "Access rules are still loading. Wait a moment and try again.": "权限规则仍在加载中，请稍候再试。",

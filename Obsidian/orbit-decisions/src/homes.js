@@ -1,11 +1,5 @@
 "use strict";
 
-// Where each decision's block lives (Orbit Collab 0.1.0), so that a decision whose only pages were deleted can be
-// archived by derivation while they stay deleted. The index maps each note to the decision IDs of its `orbit-decision`
-// blocks. It follows renames and edits and keeps the entries of deleted notes: that is what it remembers. It is kept per
-// device (`orbit-decisions-homes` in Obsidian's local storage, never in the vault or in Git), and a note deleted before
-// this device indexed it is read once from its last version in Git (read-only commands). Nothing here writes shared
-// records: every device derives the same answer from the vault, Git and Orbit Identity's document lifecycle.
 const { TFile } = require("obsidian");
 const { safePath } = require("../../orbit-core/collab/markdown");
 const { documentLifecycle, deletedDocument } = require("../../orbit-core/collab/notification-links");
@@ -15,7 +9,6 @@ const { decisionBlocks } = require("./fences");
 const STORAGE = "orbit-decisions-homes", MAX_PATHS = 5000, MAX_CHECKED = 2000, GIT_BATCH = 40;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-// The decision IDs of the blocks in a note's text (fences.js: also indented, quoted and ~~~ blocks).
 const blockIds = text => [...new Set(decisionBlocks(text).map(block => block.id))];
 
 class DecisionHomes {
@@ -39,7 +32,7 @@ class DecisionHomes {
     this.saveTimer = setTimeout(() => {
       if (this.disposed || typeof this.app.saveLocalStorage !== "function") return;
       const paths = Object.fromEntries([...this.byPath].filter(([, ids]) => ids.size).slice(-MAX_PATHS).map(([path, ids]) => [path, [...ids]]));
-      try { this.app.saveLocalStorage(STORAGE, { schema: 1, paths, checked: [...this.checked].slice(-MAX_CHECKED) }); } catch { /* The index is rebuilt next time. */ }
+      try { this.app.saveLocalStorage(STORAGE, { schema: 1, paths, checked: [...this.checked].slice(-MAX_CHECKED) }); } catch {}
     }, 1000);
   }
   set(path, ids) {
@@ -49,7 +42,6 @@ class DecisionHomes {
     this.byId = null; this.save();
     return true;
   }
-  // Every note with code blocks, once at layout ready; the metadata cache spares reading notes without any.
   async scan() {
     const seen = new Set();
     for (const file of this.app.vault.getMarkdownFiles()) {
@@ -57,11 +49,8 @@ class DecisionHomes {
       seen.add(file.path);
       await this.index(file);
     }
-    // An entry of a note that exists now but was not seen (a hidden or excluded path) stays; one whose note exists and
-    // holds no block any more was cleared by index().
     for (const path of [...this.byPath.keys()]) if (seen.has(path) && !this.byPath.get(path)?.size) this.byPath.delete(path);
     this.byId = null; this.save();
-    // From now on the index knows every live note's blocks (locate asks it first).
     this.scanned = true;
   }
   async index(file) {
@@ -77,8 +66,6 @@ class DecisionHomes {
     if (!ids) return;
     this.byPath.delete(previous); this.byPath.set(file.path, ids); this.byId = null; this.save();
   }
-  // Notes deleted before this device indexed them: their last version in Git, read once per path (at most GIT_BATCH per
-  // call). Resolves true when it learned a block placement.
   async fromGit() {
     const lifecycle = documentLifecycle(this.app);
     if (!lifecycle || typeof lifecycle.deletedPaths !== "function") return false;
@@ -106,8 +93,8 @@ class DecisionHomes {
         if (ids.length && !this.byPath.has(path)) { this.set(path, ids); learned = true; }
       }
       this.save();
-    } catch { /* Git is optional: the index only knows what this device saw. */ }
-    finally { try { git?.dispose(); } catch { /* Closed. */ } }
+    } catch {}
+    finally { try { git?.dispose(); } catch {} }
     return learned;
   }
   ids() {
@@ -116,10 +103,6 @@ class DecisionHomes {
     for (const [path, ids] of this.byPath) for (const id of ids) { if (!map.has(id)) map.set(id, []); map.get(id).push(path); }
     return (this.byId = map);
   }
-  // `{path, at, by, commit}` when every note that held the decision's block is deleted now and the decision has no other
-  // home (no generated reference note, no block in a live note); the newest deletion names the page. Null otherwise,
-  // also for a decision this device never saw placed, and while any of its notes is moved, archived or unknown: a block
-  // in an archived note keeps the decision unbound (CONTRACT "Decisions of deleted pages").
   bound(id) {
     if (typeof id !== "string" || !UUID.test(id)) return null;
     const lifecycle = documentLifecycle(this.app);

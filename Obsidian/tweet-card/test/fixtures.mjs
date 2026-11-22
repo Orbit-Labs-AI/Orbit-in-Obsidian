@@ -1,9 +1,5 @@
-// Synthetic syndication responses modelled on real X data shapes. Names, handles,
-// IDs and URLs are placeholders; no third-party posts are stored here.
-
 const codePoints = (text) => Array.from(text).length;
 
-// Entity indices count code points of the HTML-escaped text, as X sends them.
 export function span(text, needle) {
   const offset = text.indexOf(needle);
   if (offset < 0) throw new Error(`"${needle}" not in fixture text`);
@@ -29,7 +25,6 @@ export const entities = {
   created_at: "2026-10-04T15:43:23.000Z",
   favorite_count: 3105,
   conversation_count: 461,
-  // X sometimes reports a range one past the end of the text.
   display_text_range: [0, codePoints(entityText) + 1],
   text: entityText,
   user,
@@ -295,7 +290,6 @@ export const quoteLink = {
   },
 };
 
-// A Community Note whose single link covers [from, to) of `text`.
 export const noteWith = (text, from, to) => ({
   __typename: "Tweet",
   id_str: "1018",

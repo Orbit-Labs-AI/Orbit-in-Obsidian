@@ -1,12 +1,8 @@
-// Mentions: writing @ and a name in a note, and where the mention arrives (Orbit Notify's Activity tab).
 import { openNote, editorAfter, press, type, waitFor, noteText, putNoteText, holdSync, byText, layout } from '../ui.mjs';
 
-// Selectors of these shots: Identity's mention list (orbit-collab-core/people.js MentionSuggest) and Notify's inbox
-// (orbit-notify/src/view.js: tabs with data-tab, rows with their kind chip).
 const S = {
   typed: { fn: `$ => $.passage('请 @', $.q('.workspace-leaf.mod-active .cm-content'))`, describe: 'the typed “请 @” in the active note' },
   member: name => byText('.suggestion-container .suggestion-item', name),
-  // The picture's region: Orbit 通知 from its header to a little below its last section (as in notify.mjs).
   inbox: { fn: `$ => { const view = $.viewEl('orbit-notify-inbox'), r = view.getBoundingClientRect(), last = $.all('section.orbit-ui-pane', view).filter(el => el.getBoundingClientRect().height > 0).pop(); return { x: r.x, y: r.y, width: r.width, height: Math.min(r.height - 34, last ? last.getBoundingClientRect().bottom - r.y + 14 : r.height) }; }`, describe: 'Orbit 通知 from its header to its last section' },
   activityTab: '.workspace-leaf-content[data-type="orbit-notify-inbox"] button[data-tab="activity"]',
   mentionRow: { fn: `$ => $.all('.workspace-leaf-content[data-type="orbit-notify-inbox"] .orbit-notify-row').find(row => row.querySelector('.orbit-notify-kind')?.textContent.trim() === '提及')`, describe: 'the inbox row whose kind is 提及' },
@@ -45,7 +41,6 @@ export default [
       { target: S.activityTab, text: '打开右侧栏的 Orbit 通知，切到“动态”。' },
       { target: S.mentionRow, text: '有人提及你时，“提及”下面多一条，写着谁在哪一页提到了你；点它就打开那一行。' },
     ],
-    // From the sidebar's left edge: the margin would show a sliver of the note beside it.
     clip: { target: S.inbox, extend: { left: -5 } },
   },
 ];
