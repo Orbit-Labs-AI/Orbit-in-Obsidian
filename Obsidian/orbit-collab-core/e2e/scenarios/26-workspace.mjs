@@ -203,8 +203,8 @@ export default {
     const retold = await until(async () => { const history = await historyOf(bob, old.target); return history.records < told.records ? history : null; }, 10, 1500) || await historyOf(bob, old.target);
     ctx.check('bob1, one sync later, lists the same changes and actions for the task', JSON.stringify(retold.changes) === JSON.stringify(told.changes) && JSON.stringify(retold.actions) === JSON.stringify(told.actions),
       { before: told, after: retold });
-    ctx.check('bob1 reads them from fewer records, one per change and per action (the repeats of the second device are gone)', retold.records < told.records && retold.records === retold.changes.length + retold.actions.length,
-      { before: told.records, after: retold.records, changes: retold.changes.length, actions: retold.actions.length });
+    ctx.check('bob1 reads them from fewer records, one per change and per action (the repeats of the second device are gone)', retold.records < told.records && retold.changes.length === told.changes.length && retold.actions.length === told.actions.length
+      && retold.records === retold.changes.length + retold.actions.length, { before: told.records, after: retold.records, changes: retold.changes.length, actions: retold.actions.length });
     ctx.check('bob1 reports no workspace diagnostic after the compaction arrived', (await state(bob)).diagnostics === 0, await state(bob));
 
     const seed = await request(bob, { operation: 'task.create', values: { title: '保持打开的任务', assignees: ['bob'] } });

@@ -23,7 +23,8 @@ import { startMockGitHub, sampleState, matchesEtag, LOOPBACK_HOST } from "../e2e
 import { comparePerf, createPerfRecorder, perfTable, summarize } from "../e2e/perf.mjs";
 import { PROBE_SCRIPT, devStartupDurations, interactionPaint, orbitLongFrames, pluginOfScript, startupMetrics, totalBlockingTime } from "../e2e/probe.mjs";
 import { pollUntil } from "../e2e/lib.mjs";
-import startup, { interactionTimes, keystrokeTimes, layoutMatches } from "../e2e/scenarios/33-startup.mjs";
+import startup, { interactionTimes, keystrokeTimes, layoutMatches, startupParts, STARTUP_PARTS, propagationTrials, PROPAGATION_TRIALS, phaseOffset, PHASE_SPREAD_MS,
+  trialComplete, propagationSamples, stateHeld, PROPAGATION_EXPECT, RECEIVER_STATES, PROPAGATION_KINDS } from "../e2e/scenarios/33-startup.mjs";
 
 const checkSyntax = promisify(execFile);
 const testDir = path.dirname(fileURLToPath(import.meta.url));
@@ -694,6 +695,49 @@ describe("the startup scenario", () => {
     assert.equal(interactionTimes({ inputAt: 100, frameAt: 109, events: [] }).paint, 9);
     assert.equal(interactionTimes({ inputAt: null }), null);
     assert.deepEqual(keystrokeTimes({ keys: [[10, 18], [70, 75]], events: [{ name: "keydown", t: 70, ms: 48 }] }), [8, 48]);
+  });
+
+  it("runs every part unless ORBIT_E2E_STARTUP_PARTS names some, and refuses a part it does not know", () => {
+    assert.deepEqual([...startupParts(undefined)], STARTUP_PARTS);
+    assert.deepEqual([...startupParts(" ")], STARTUP_PARTS);
+    assert.deepEqual([...startupParts("propagation, idle")], ["propagation", "idle"]);
+    assert.throws(() => startupParts("propagation,warmup"), /unknown parts: warmup/);
+    assert.equal(propagationTrials(undefined), PROPAGATION_TRIALS);
+    assert.equal(propagationTrials("5"), 5);
+    assert.equal(propagationTrials("0"), PROPAGATION_TRIALS);
+  });
+
+  it("measures propagation in each state a member's device can be in, the trials of a state spread evenly over its poll period", () => {
+    assert.deepEqual(RECEIVER_STATES, ["idle", "using", "background"]);
+    assert.deepEqual(PROPAGATION_KINDS, ["record", "task", "note", "typing"]);
+    assert.deepEqual([1, 2, 3].map(trial => phaseOffset("idle", trial, 3)), [0, PHASE_SPREAD_MS.idle / 3, 2 * PHASE_SPREAD_MS.idle / 3]);
+    assert.deepEqual([1, 2].map(trial => phaseOffset("using", trial, 2)), [0, PHASE_SPREAD_MS.using / 2]);
+  });
+
+  it("does not wait for a view of a window in the background, and names every metric after the receiving state", () => {
+    assert.deepEqual(PROPAGATION_EXPECT.idle.task, ["received", "board"]);
+    assert.deepEqual(PROPAGATION_EXPECT.background.task, ["received"]);
+    assert.equal(Object.values(PROPAGATION_EXPECT.background).flat().some(key => key !== "received"), false);
+    assert.equal(trialComplete("using", "task", { receivedAt: 1500 }), false);
+    assert.equal(trialComplete("using", "task", { receivedAt: 1500, boardAt: 1700 }), true);
+    assert.equal(trialComplete("background", "task", { receivedAt: 1500 }), true);
+    assert.deepEqual(propagationSamples("using", "record", 1000, { pushedAt: 1600, receivedAt: 4000, journalAt: 4300, boardAt: null }),
+      [["sync.propagation.using.record.pushed", 600], ["sync.propagation.using.record.received", 3000], ["sync.propagation.using.record.journal", 3300]]);
+    assert.deepEqual(propagationSamples("idle", "note", null, { receivedAt: 4000 }), []);
+  });
+
+  it("accepts a receiving state only as the receiver's Orbit Sync reads it", () => {
+    const reading = (active, visibility, focus) => ({ active, visibility, focus });
+    assert.equal(stateHeld("using", reading(true, "visible", true)), true);
+    assert.equal(stateHeld("using", reading(false, "visible", true)), false);
+    assert.equal(stateHeld("idle", reading(false, "visible", true)), true);
+    assert.equal(stateHeld("idle", reading(true, "visible", true)), false);
+    assert.equal(stateHeld("idle", reading(false, "hidden", false)), false);
+    assert.equal(stateHeld("background", reading(false, "hidden", false)), true);
+    assert.equal(stateHeld("background", reading(false, "visible", false)), true);
+    assert.equal(stateHeld("background", reading(false, "hidden", true)), true);
+    assert.equal(stateHeld("background", reading(false, "visible", true)), false);
+    assert.equal(stateHeld("background", reading(null, "hidden", false)), false);
   });
 });
 

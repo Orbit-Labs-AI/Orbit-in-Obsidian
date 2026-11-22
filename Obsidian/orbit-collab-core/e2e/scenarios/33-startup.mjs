@@ -1,4 +1,7 @@
-import { readDisk, pauseSync, resumeSync, syncNow, syncStatus, pollUntil, pluginRequest, clickPoint, sleep } from '../lib.mjs';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { readDisk, pauseSync, resumeSync, syncNow, pollUntil, pluginRequest, clickPoint, sleep } from '../lib.mjs';
+import { git as gitAt } from '../env.mjs';
 import { startMockGitHub } from '../mock-github.mjs';
 import { startupMetrics, devStartupDurations, interactionPaint, BUSY_MARKERS } from '../probe.mjs';
 
@@ -15,10 +18,24 @@ export const TYPING_KEYS = 40;
 export const TYPING_INTERVAL_MS = 60;
 export const COMMENT_THREADS = 5;
 export const PROJECTS_LATENCY_MS = 400;
-export const PROPAGATION_REPEAT = 3;
-export const PROPAGATION_CAP_MS = 120000;
+export const STARTUP_PARTS = Object.freeze(['starts', 'launches', 'interactions', 'propagation', 'idle']);
+export const RECEIVER_STATES = Object.freeze(['idle', 'using', 'background']);
+export const PROPAGATION_KINDS = Object.freeze(['record', 'task', 'note', 'typing']);
+export const PROPAGATION_TRIALS = 3;
 export const PROPAGATION_POLL_MS = 500;
-export const DELIVERY_CAP_MS = 50000;
+export const PROPAGATION_WATCH_MS = 100;
+export const REMOTE_TIP_POLL_MS = 100;
+export const RECEIVER_INPUT_GAP_MS = 125000;
+export const USING_INPUT_EVERY_MS = 20000;
+export const RECEIVER_STATE_WAIT_MS = 10000;
+export const PHASE_SPREAD_MS = Object.freeze({ using: 10000, idle: 60000, background: 60000 });
+export const TRIAL_CAP_MS = Object.freeze({ using: 30000, idle: 150000, background: 150000 });
+export const PROPAGATION_EXPECT = Object.freeze({
+  using: Object.freeze({ record: Object.freeze(['received', 'journal']), task: Object.freeze(['received', 'board']), note: Object.freeze(['received']), typing: Object.freeze(['received']) }),
+  idle: Object.freeze({ record: Object.freeze(['received', 'journal']), task: Object.freeze(['received', 'board']), note: Object.freeze(['received']), typing: Object.freeze(['received']) }),
+  background: Object.freeze({ record: Object.freeze(['received']), task: Object.freeze(['received']), note: Object.freeze(['received']), typing: Object.freeze(['received']) }),
+});
+export const PROPAGATION_OBSERVATIONS = Object.freeze(['pushed', 'received', 'journal', 'board', 'banner']);
 export const QUIET_BEFORE_IDLE_MS = 30000;
 export const IDLE_MINUTE_MS = 60000;
 export const CALIBRATION_ITEMS = 60000;
@@ -28,7 +45,7 @@ export const SEED_MENTION_EVERY = 10;
 export const VIEW_TYPES = Object.freeze({ board: 'orbit-board', inbox: 'orbit-notify-inbox', activity: 'orbit-notify-bulletin', projects: 'orbit-projects' });
 
 const FOLDER = '产品与研发/性能测试';
-const COMMENT_NOTE = `${FOLDER}/评论密集.md`, TYPING_NOTE = `${FOLDER}/打字测试.md`;
+const COMMENT_NOTE = `${FOLDER}/评论密集.md`, TYPING_NOTE = `${FOLDER}/打字测试.md`, EDIT_NOTE = `${FOLDER}/同步编辑.md`, RECORD_NOTE = `${FOLDER}/同步评论.md`;
 const PROJECTS_TOKEN = 'e2e-perf-token', PROJECTS_FOLDER = '产品与研发/示例项目';
 const root = type => `.workspace-leaf-content[data-type="${type}"]`;
 const VIEWS = Object.freeze({
@@ -225,20 +242,94 @@ function collectTyping() {
     longTasks: probe.long.filter(([start]) => start >= state.startedAt).length };
 }
 
-function armWatch(label, path, marker, boardType, inboxType, pollMs) {
+export function startupParts(value) {
+  if (value === undefined || value === null || !String(value).trim()) return new Set(STARTUP_PARTS);
+  const names = String(value).split(',').map(name => name.trim()).filter(Boolean);
+  const unknown = names.filter(name => !STARTUP_PARTS.includes(name));
+  if (unknown.length) throw new Error(`ORBIT_E2E_STARTUP_PARTS names unknown parts: ${unknown.join(', ')} (the parts are ${STARTUP_PARTS.join(', ')})`);
+  return new Set(names);
+}
+
+export function propagationTrials(value) {
+  const count = Number(value);
+  return Number.isInteger(count) && count >= 1 ? count : PROPAGATION_TRIALS;
+}
+
+export function phaseOffset(state, trial, trials) {
+  return Math.round(PHASE_SPREAD_MS[state] * (trial - 1) / trials);
+}
+
+export function trialComplete(state, kind, seen) {
+  return PROPAGATION_EXPECT[state][kind].every(key => Number.isFinite(seen?.[`${key}At`]));
+}
+
+export function stateHeld(state, reading) {
+  if (!reading || typeof reading.active !== 'boolean') return false;
+  if (state === 'using') return reading.active === true && reading.visibility === 'visible' && reading.focus === true;
+  if (state === 'idle') return reading.active === false && reading.visibility === 'visible' && reading.focus === true;
+  return reading.active === false && (reading.focus === false || reading.visibility === 'hidden');
+}
+
+export function propagationSamples(state, kind, actedAt, seen) {
+  if (!Number.isFinite(actedAt) || !seen) return [];
+  return PROPAGATION_OBSERVATIONS.filter(key => Number.isFinite(seen[`${key}At`]))
+    .map(key => [`sync.propagation.${state}.${kind}.${key}`, seen[`${key}At`] - actedAt]);
+}
+
+function receiverReading() {
+  const engine = window.app?.plugins?.plugins?.['orbit-sync']?.engine;
+  let active = null;
+  try { active = typeof engine?.isActive === 'function' ? engine.isActive() : null; } catch { active = null; }
+  return { active, visibility: document.visibilityState, focus: document.hasFocus() };
+}
+
+function lastReceiverInput() {
+  const value = window.app?.plugins?.plugins?.['orbit-sync']?.lastInput;
+  return Number.isFinite(value) ? value : null;
+}
+
+function showReceiver(visible) {
+  try {
+    const win = require('@electron/remote').getCurrentWindow();
+    if (visible && !win.isVisible()) win.showInactive();
+    if (!visible && win.isVisible()) win.hide();
+    return { visible: win.isVisible() };
+  } catch (error) { return { error: String(error?.message || error) }; }
+}
+
+function armWatch(label, marker, kind, types, pollMs) {
   const all = window.__orbitWatch || (window.__orbitWatch = {});
-  const record = { vaultAt: null, boardAt: null, inboxAt: null, bannerAt: null };
-  const app = window.app;
+  const app = window.app, sync = () => app.plugins.plugins['orbit-sync'];
+  const reading = () => {
+    let active = null;
+    try { const engine = sync()?.engine; active = typeof engine?.isActive === 'function' ? engine.isActive() : null; } catch { active = null; }
+    return { active, visibility: document.visibilityState, focus: document.hasFocus() };
+  };
+  const status = () => { try { return sync()?.api?.status?.() || null; } catch { return null; } };
+  const armed = status();
+  const record = { armedAt: Date.now(), armReading: reading(), nextIn: Number.isFinite(armed?.next) ? armed.next - Date.now() : null, receivedAt: null, receivedPath: null, receiveReading: null,
+    journalAt: null, boardAt: null, bannerAt: null, cycles: [] };
   const onFile = async file => {
-    if (record.vaultAt !== null || file?.path !== path) return;
-    try { if ((await app.vault.cachedRead(file)).includes(marker)) record.vaultAt = Date.now(); } catch { return; }
+    if (record.receivedAt !== null || !/\.(?:md|json)$/i.test(file?.path || '')) return;
+    try {
+      if (!(await app.vault.cachedRead(file)).includes(marker) || record.receivedAt !== null) return;
+      record.receivedAt = Date.now(); record.receivedPath = file.path; record.receiveReading = reading();
+    } catch { return; }
   };
   const refs = [app.vault.on('create', onFile), app.vault.on('modify', onFile)];
   const text = type => app.workspace.getLeavesOfType(type).map(leaf => leaf.view?.containerEl?.textContent || '').join('\n');
+  const journal = () => { try { return (app.plugins.plugins['orbit-identity']?.api?.list?.('comment') || []).some(item => String(item?.values?.text || '').includes(marker)); } catch { return false; } };
+  let lastCycle = JSON.stringify(armed?.lastCycle ? [armed.lastCycle.reason, armed.lastCycle.at] : [armed?.reason || null, armed?.at || null]);
   const timer = setInterval(() => {
-    if (record.boardAt === null && text(boardType).includes(marker)) record.boardAt = Date.now();
-    if (record.inboxAt === null && text(inboxType).includes(marker)) record.inboxAt = Date.now();
-    if (record.bannerAt === null && (window.__e2eBanners || []).some(banner => `${banner.title} ${banner.body}`.includes(marker))) record.bannerAt = Date.now();
+    const now = Date.now();
+    if (kind === 'record' && record.journalAt === null && journal()) record.journalAt = now;
+    if (kind === 'task' && record.boardAt === null && text(types.board).includes(marker)) record.boardAt = now;
+    if (record.bannerAt === null && (window.__e2eBanners || []).some(banner => `${banner.title} ${banner.body}`.includes(marker))) record.bannerAt = now;
+    const current = status();
+    const cycle = current?.lastCycle ? { reason: current.lastCycle.reason, at: current.lastCycle.at, ms: current.lastCycle.ms, git: current.lastCycle.git }
+      : { reason: current?.reason || null, at: current?.at || null };
+    const key = JSON.stringify([cycle.reason, cycle.at]);
+    if (cycle.at && key !== lastCycle) { lastCycle = key; record.cycles.push({ ...cycle, seenAt: now }); }
   }, pollMs);
   all[label] = { record, stop: () => { clearInterval(timer); for (const ref of refs) app.vault.offref(ref); } };
   return true;
@@ -248,21 +339,45 @@ function readWatch(label, stop) {
   const entry = window.__orbitWatch?.[label];
   if (!entry) return null;
   if (stop) { entry.stop(); delete window.__orbitWatch[label]; }
-  return { ...entry.record };
+  return JSON.parse(JSON.stringify(entry.record));
 }
 
-async function deliveryOf(path, marker, capMs, pollMs) {
-  const api = window.app.plugins.plugins['orbit-sync']?.api;
-  if (typeof api?.delivery !== 'function') return { pushedAt: null, state: 'no delivery API' };
-  let saved = false;
-  for (const end = Date.now() + capMs; Date.now() < end;) {
-    if (!saved) { try { saved = (await window.app.vault.adapter.read(path)).includes(marker); } catch { saved = false; } }
-    let state = null;
-    if (saved) { try { state = await api.delivery(path); } catch { state = null; } }
-    if (state === 'pushed') return { pushedAt: Date.now(), state };
-    await new Promise(resolve => setTimeout(resolve, pollMs));
-  }
-  return { pushedAt: null, state: saved ? 'not pushed' : 'not saved' };
+async function actRecord(path, marker) {
+  const api = window.app.plugins.plugins['orbit-identity']?.api, file = window.app.vault.getAbstractFileByPath(path);
+  if (!api || !file) return { error: 'Identity or the comment note is missing' };
+  try {
+    const raw = await window.app.vault.read(file);
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
+    const hash = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+    const anchor = await api.request({ operation: 'comment.capture', path, expectedHash: hash });
+    const at = Date.now();
+    const added = await api.request({ operation: 'comment.add', topicKind: 'document', text: `同步测试 ${marker}`, anchor, expectedSourceHash: anchor.documentHash, expectedHeads: [] });
+    return { at, id: added?.id || null };
+  } catch (error) { return { error: String(error?.message || error) }; }
+}
+
+async function actTask(marker) {
+  const api = window.app.plugins.plugins['orbit-identity']?.api;
+  if (!api) return { error: 'Identity is missing' };
+  const at = Date.now();
+  try { await api.request({ operation: 'task.create', values: { title: marker, assignees: ['bob'] } }); return { at }; }
+  catch (error) { return { error: String(error?.message || error) }; }
+}
+
+async function actNote(path, marker) {
+  const vault = window.app.vault, file = vault.getAbstractFileByPath(path);
+  if (!file) return { error: 'the note to edit is missing' };
+  const at = Date.now();
+  try { await vault.process(file, text => `${text.replace(/\n*$/, '')}\n\n${marker}\n`); return { at }; }
+  catch (error) { return { error: String(error?.message || error) }; }
+}
+
+function typingCursor(path) {
+  const editor = window.app.workspace.activeEditor?.editor;
+  if (!editor || window.app.workspace.getActiveFile()?.path !== path) return null;
+  const line = editor.lineCount() - 1;
+  editor.focus(); editor.setCursor({ line, ch: editor.getLine(line).length });
+  return Date.now();
 }
 
 async function idleSample() {
@@ -519,58 +634,169 @@ async function interactions(ctx, maint) {
   });
 }
 
+const RECEIVER_TITLES = Object.freeze({ using: 'while bob uses Obsidian on bob1', idle: 'while bob1 shows Obsidian untouched', background: 'while bob1 is in the background' });
+
+const ACTS = Object.freeze({
+  record: (maint, marker) => maint.eval(actRecord, RECORD_NOTE, marker),
+  task: (maint, marker) => maint.eval(actTask, marker),
+  note: (maint, marker) => maint.eval(actNote, EDIT_NOTE, marker),
+  typing: async (maint, marker) => {
+    const at = await maint.eval(typingCursor, TYPING_NOTE);
+    if (!Number.isFinite(at)) return { error: 'the typing note is not in front on maint' };
+    await maint.cdp.send('Input.insertText', { text: `\n${marker}` });
+    return { at };
+  },
+});
+
+async function pressShift(host) {
+  for (const type of ['keyDown', 'keyUp']) await host.cdp.send('Input.dispatchKeyEvent', { type, key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16 });
+}
+
+function receiverHand(bob, state, inputs) {
+  if (state !== 'using') return null;
+  return async () => {
+    if (Date.now() - inputs.lastAt < USING_INPUT_EVERY_MS) return;
+    await pressShift(bob);
+    inputs.lastAt = Date.now();
+  };
+}
+
+async function waitUntil(at, hand) {
+  while (Date.now() < at) {
+    await hand?.();
+    await sleep(Math.max(1, Math.min(PROPAGATION_POLL_MS, at - Date.now())));
+  }
+}
+
+async function readReceiver(bob, state) {
+  for (const end = Date.now() + RECEIVER_STATE_WAIT_MS; ;) {
+    const reading = await bob.eval(receiverReading).catch(() => null);
+    if (stateHeld(state, reading) || Date.now() >= end) return reading;
+    await sleep(250);
+  }
+}
+
+async function receiveAs(bob, state, inputs) {
+  const visible = state !== 'background';
+  if (!visible) await bob.cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => {});
+  const shown = await bob.eval(showReceiver, visible).catch(error => ({ error: String(error?.message || error) }));
+  if (visible) await bob.cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
+  if (state === 'using') { await pressShift(bob); inputs.lastAt = Date.now(); }
+  if (state === 'idle') {
+    const last = await bob.eval(lastReceiverInput).catch(() => null);
+    await waitUntil(Math.max(Number.isFinite(last) ? last : 0, inputs.lastAt) + RECEIVER_INPUT_GAP_MS, null);
+  }
+  return { shown, reading: await readReceiver(bob, state) };
+}
+
+async function restoreReceiver(bob) {
+  await bob.eval(showReceiver, true).catch(() => null);
+  await bob.cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
+}
+
+function watchRemote(remote, home, marker) {
+  const refFile = path.join(remote, 'refs', 'heads', 'collab');
+  const tipOf = async () => {
+    try { return (await readFile(refFile, 'utf8')).trim(); } catch {}
+    try { return (await gitAt(remote, ['rev-parse', 'refs/heads/collab'], home)).trim(); } catch { return null; }
+  };
+  const holds = async sha => { try { await gitAt(remote, ['grep', '-q', '-F', '-e', marker, sha, '--'], home); return true; } catch { return false; } };
+  let stopped = false, pushedAt = null, tip = null;
+  const done = (async () => {
+    let seen = await tipOf();
+    while (!stopped && pushedAt === null) {
+      await new Promise(resolve => setTimeout(resolve, REMOTE_TIP_POLL_MS));
+      const now = await tipOf(), at = Date.now();
+      if (!now || now === seen) continue;
+      seen = now;
+      if (await holds(now)) { pushedAt = at; tip = now; }
+    }
+  })();
+  return { async stop() { stopped = true; await done.catch(() => {}); return { pushedAt, tip }; } };
+}
+
+async function propagationTrial(ctx, { maint, bob, state, kind, trial, offset, hand }) {
+  const marker = `PERF${kind.toUpperCase()}${state.toUpperCase()}${trial}${Date.now().toString(36).toUpperCase()}`, label = `${state}-${kind}-${trial}`;
+  await bob.eval(armWatch, label, marker, kind, VIEW_TYPES, PROPAGATION_WATCH_MS);
+  const remote = watchRemote(ctx.env.remote, ctx.device('maint').home, marker);
+  const acted = await ACTS[kind](maint, marker).catch(error => ({ error: String(error?.message || error) }));
+  if (!Number.isFinite(acted?.at)) {
+    await remote.stop();
+    await bob.eval(readWatch, label, true);
+    return { label, completed: false, error: acted?.error || 'the action did not start' };
+  }
+  let seen = null;
+  for (const end = acted.at + TRIAL_CAP_MS[state]; !seen && Date.now() < end;) {
+    await hand?.();
+    const current = await bob.eval(readWatch, label, false);
+    if (trialComplete(state, kind, current)) seen = current;
+    else await sleep(PROPAGATION_POLL_MS);
+  }
+  const final = await bob.eval(readWatch, label, true);
+  const pushed = await remote.stop();
+  const observed = { ...final, pushedAt: pushed.pushedAt };
+  const attrs = { trial, offset, armReading: final?.armReading || null, receiveReading: final?.receiveReading || null, nextIn: final?.nextIn ?? null, path: final?.receivedPath || null,
+    tip: pushed.tip ? pushed.tip.slice(0, 12) : null, cycles: (final?.cycles || []).slice(-6) };
+  if (seen) for (const [name, ms] of propagationSamples(state, kind, acted.at, observed)) record(ctx.perf, name, ms, 'ms', attrs);
+  return { label, completed: Boolean(seen), receivedAt: final?.receivedAt ?? null, reading: final?.armReading || null, attrs, observed: Object.fromEntries(PROPAGATION_OBSERVATIONS.map(key => [key, Number.isFinite(observed[`${key}At`]) ? observed[`${key}At`] - acted.at : null])) };
+}
+
 async function propagation(ctx, maint, bob) {
-  await bob.eval(async types => {
+  const trials = propagationTrials(process.env.ORBIT_E2E_PROPAGATION_TRIALS);
+  const opened = await bob.eval(async type => {
+    for (const button of document.querySelectorAll('.modal-container .modal-close-button')) button.click();
     const board = await window.app.plugins.plugins['orbit-board']?.openBoard?.();
     board?.selectTab?.('tasks', '@me');
-    await window.app.plugins.plugins['orbit-notify']?.api?.open?.();
-    window.app.workspace.rightSplit?.expand?.();
-    return Boolean(window.app.workspace.getLeavesOfType(types.board).length);
-  }, VIEW_TYPES);
-  await maint.eval(async path => { const leaf = window.app.workspace.getLeaf(false); await leaf.openFile(window.app.vault.getAbstractFileByPath(path)); window.app.workspace.setActiveLeaf(leaf, { focus: true }); return true; }, TYPING_NOTE);
-  const trials = {
-    note: { path: marker => `${FOLDER}/同步-${marker}.md`, expect: ['vaultAt'],
-      act: (marker, path) => maint.eval(async (path, marker) => { const at = Date.now(); await window.app.vault.create(path, `## 同步\n\n${marker}\n`); return at; }, path, marker) },
-    typing: { path: () => TYPING_NOTE, expect: ['vaultAt'],
-      act: async marker => {
-        const at = await maint.eval(path => { const editor = window.app.workspace.activeEditor?.editor; if (!editor || window.app.workspace.getActiveFile()?.path !== path) return null; const line = editor.lineCount() - 1; editor.focus(); editor.setCursor({ line, ch: editor.getLine(line).length }); return Date.now(); }, TYPING_NOTE);
-        if (at !== null) await maint.cdp.send('Input.insertText', { text: `\n${marker}` });
-        return at;
-      } },
-    task: { path: () => null, expect: ['boardAt'],
-      act: marker => maint.eval(async marker => { const at = Date.now(); await window.app.plugins.plugins['orbit-identity'].api.request({ operation: 'task.create', values: { title: marker, assignees: ['bob'] } }); return at; }, marker) },
-    mention: { path: marker => `${FOLDER}/提及-${marker}.md`, expect: ['vaultAt', 'inboxAt'],
-      act: (marker, path) => maint.eval(async (path, marker) => { const at = Date.now(); await window.app.vault.create(path, `---\nadded: 2026-11-01\nupdated: 2026-11-01\nAuthor:\n  - maint\n---\n\n## 提及\n\n@bob ${marker}\n`); return at; }, path, marker) },
-  };
-  let completed = 0, attempted = 0;
-  for (const [kind, trial] of Object.entries(trials)) {
-    for (let run = 1; run <= PROPAGATION_REPEAT; run++) {
-      attempted += 1;
-      const marker = `PERF${kind.toUpperCase()}${run}${Date.now().toString(36)}`, path = trial.path(marker), label = `${kind}-${run}`;
-      await bob.eval(armWatch, label, path || '', marker, VIEW_TYPES.board, VIEW_TYPES.inbox, 100);
-      const actedAt = await trial.act(marker, path);
-      if (!Number.isFinite(actedAt)) { ctx.note(`${label}: the action could not start`); await bob.eval(readWatch, label, true); continue; }
-      const delivery = path ? maint.eval(deliveryOf, path, marker, DELIVERY_CAP_MS, 100).catch(() => null) : Promise.resolve(null);
-      const seen = await pollUntil(async () => { const state = await bob.eval(readWatch, label, false); return trial.expect.every(key => Number.isFinite(state?.[key])) ? state : null; },
-        { tries: Math.ceil(PROPAGATION_CAP_MS / PROPAGATION_POLL_MS), waitMs: PROPAGATION_POLL_MS });
-      const final = await bob.eval(readWatch, label, true);
-      const pushed = await delivery;
-      const cycles = { maint: (await syncStatus(maint).catch(() => null))?.lastCycle || null, bob1: (await syncStatus(bob).catch(() => null))?.lastCycle || null };
-      if (!seen) { ctx.note(`${label}: not visible on bob1 within ${PROPAGATION_CAP_MS} ms (${JSON.stringify(final)})`); continue; }
-      completed += 1;
-      const attrs = { run, cycles };
-      if (Number.isFinite(pushed?.pushedAt)) record(ctx.perf, `sync.propagation.${kind}.pushed`, pushed.pushedAt - actedAt, 'ms', attrs);
-      if (Number.isFinite(seen.vaultAt)) record(ctx.perf, `sync.propagation.${kind}.received`, seen.vaultAt - actedAt, 'ms', attrs);
-      if (Number.isFinite(seen.boardAt)) record(ctx.perf, `sync.propagation.${kind}.board`, seen.boardAt - actedAt, 'ms', attrs);
-      if (Number.isFinite(seen.inboxAt)) record(ctx.perf, `sync.propagation.${kind}.inbox`, seen.inboxAt - actedAt, 'ms', attrs);
-      if (kind === 'mention' && Number.isFinite(seen.inboxAt) && Number.isFinite(seen.vaultAt)) record(ctx.perf, 'sync.propagation.pull-to-inbox', seen.inboxAt - seen.vaultAt, 'ms', attrs);
-      if (Number.isFinite(seen.bannerAt)) record(ctx.perf, `sync.propagation.${kind}.banner`, seen.bannerAt - actedAt, 'ms', attrs);
-    }
+    const leaf = window.app.workspace.getLeavesOfType(type)[0];
+    if (leaf) window.app.workspace.setActiveLeaf(leaf, { focus: true });
+    return Boolean(leaf);
+  }, VIEW_TYPES.board);
+  const prepared = await maint.eval(async (edit, comments, typing) => {
+    const vault = window.app.vault, head = '---\nadded: 2026-11-01\nupdated: 2026-11-01\nAuthor:\n  - maint\n---\n\n';
+    if (!vault.getAbstractFileByPath(edit)) await vault.create(edit, `${head}## 同步编辑\n\n`);
+    if (!vault.getAbstractFileByPath(comments)) await vault.create(comments, `${head}## 同步评论\n\n这一段接收同步测试的评论。\n`);
+    let scanned = true;
+    try { await window.app.plugins.plugins['orbit-identity'].api.request({ operation: 'workspace.scan' }); } catch (error) { scanned = String(error?.message || error); }
+    const leaf = window.app.workspace.getLeaf(false);
+    await leaf.openFile(vault.getAbstractFileByPath(typing));
+    window.app.workspace.setActiveLeaf(leaf, { focus: true });
+    return { scanned };
+  }, EDIT_NOTE, RECORD_NOTE, TYPING_NOTE);
+  if (prepared?.scanned !== true) ctx.note(`maint could not rescan the workspace before the propagation trials: ${JSON.stringify(prepared)}`);
+  for (let round = 0; round < 2; round++) { await syncNow(maint); await syncNow(bob); }
+  ctx.defer(() => restoreReceiver(bob));
+  const inputs = { lastAt: 0 }, missed = [], strayed = [], held = {};
+  let attempted = 0, completed = 0;
+  for (const state of RECEIVER_STATES) {
+    await ctx.step(`sync propagation without syncNow ${RECEIVER_TITLES[state]}`, async () => {
+      const set = await receiveAs(bob, state, inputs);
+      held[state] = set;
+      if (!stateHeld(state, set.reading)) { ctx.note(`bob1 did not reach the state ${state}: ${JSON.stringify(set)}`); strayed.push({ state, trial: 0, reading: set.reading }); }
+      const hand = receiverHand(bob, state, inputs);
+      await syncNow(maint); await syncNow(bob);
+      let anchorAt = Date.now();
+      for (let trial = 1; trial <= trials; trial++) {
+        for (const kind of PROPAGATION_KINDS) {
+          const offset = phaseOffset(state, trial, trials);
+          await waitUntil(anchorAt + offset, hand);
+          attempted += 1;
+          const outcome = await propagationTrial(ctx, { maint, bob, state, kind, trial, offset, hand });
+          if (outcome.reading && !stateHeld(state, outcome.reading)) strayed.push({ label: outcome.label, reading: outcome.reading });
+          if (outcome.completed) { completed += 1; ctx.note(`${outcome.label} after ${offset} ms: ${Object.entries(outcome.observed).filter(([, ms]) => ms !== null).map(([key, ms]) => `${key} ${ms} ms`).join(', ')}`); }
+          else { missed.push({ label: outcome.label, error: outcome.error || null, observed: outcome.observed || null, cycles: outcome.attrs?.cycles || null }); ctx.note(`${outcome.label}: ${outcome.error || `not complete on bob1 within ${TRIAL_CAP_MS[state]} ms`} (${JSON.stringify(outcome.observed || null)})`); }
+          anchorAt = Number.isFinite(outcome.receivedAt) ? outcome.receivedAt : Date.now();
+        }
+      }
+    });
   }
-  verify(ctx, `every propagation trial reached bob1 without syncNow within ${PROPAGATION_CAP_MS / 1000} s`, completed === attempted, { completed, attempted });
+  await restoreReceiver(bob);
+  verify(ctx, 'bob1\'s Board was open for the propagation trials', opened, opened);
+  verify(ctx, 'bob1 was in the named state at every propagation trial, as its Orbit Sync reads input, focus and visibility', strayed.length === 0, { strayed, held });
+  verify(ctx, 'every propagation trial reached bob1 without syncNow, in the state it ran in', attempted > 0 && completed === attempted, { completed, attempted, missed });
 }
 
 async function idleMinute(ctx, hosts) {
+  for (const host of [...hosts, ...hosts]) await syncNow(host);
   await sleep(QUIET_BEFORE_IDLE_MS);
   const start = await Promise.all(hosts.map(async host => ({ metrics: await host.metrics(), processes: await host.processStats(), probe: await host.eval(idleSample) })));
   await sleep(IDLE_MINUTE_MS);
@@ -609,15 +835,17 @@ export default {
   async run(ctx) {
     ctx.require(ctx.perf, 'this runner keeps no perf samples (run the scenario with a runner that has ctx.perf)');
     const maint = ctx.hosts.maint, bob = ctx.hosts.bob1;
+    const parts = startupParts(process.env.ORBIT_E2E_STARTUP_PARTS);
+    if (parts.size < STARTUP_PARTS.length) ctx.note(`only the parts ${[...parts].join(', ')} run (ORBIT_E2E_STARTUP_PARTS)`);
     await ctx.step('calibration', () => calibrate(ctx, maint));
     await ctx.step('seed', () => seed(ctx, maint, bob));
     await pauseSync(bob);
     ctx.defer(() => resumeSync(bob));
-    const starts = [...await warmStarts(ctx, maint), ...await launches(ctx, maint)];
-    verify(ctx, 'no start loads the diagram renderer while no open note holds a diagram (window.pele stays undefined)', starts.length > 0 && starts.every(start => start.diagram || !start.loaded), starts);
-    await interactions(ctx, maint);
+    const starts = [...(parts.has('starts') ? await warmStarts(ctx, maint) : []), ...(parts.has('launches') ? await launches(ctx, maint) : [])];
+    if (parts.has('starts') || parts.has('launches')) verify(ctx, 'no start loads the diagram renderer while no open note holds a diagram (window.pele stays undefined)', starts.length > 0 && starts.every(start => start.diagram || !start.loaded), starts);
+    if (parts.has('interactions')) await interactions(ctx, maint);
     await resumeSync(bob);
-    await ctx.step('sync propagation without syncNow', () => propagation(ctx, maint, bob));
-    await ctx.step('an idle minute', () => idleMinute(ctx, [maint, bob]));
+    if (parts.has('propagation')) await propagation(ctx, maint, bob);
+    if (parts.has('idle')) await ctx.step('an idle minute', () => idleMinute(ctx, [maint, bob]));
   },
 };

@@ -820,7 +820,7 @@ function controlFacts() {
     kinds: more.kinds.map(node => ({ role: node.getAttribute('role'), label: node.getAttribute('aria-label') })),
     freshness: Object.fromEntries(Object.entries(more.freshness).map(([state, handle]) => [state, { label: width(handle.el.querySelector('.orbit-ui-btn-label')), busy: handle.el.getAttribute('aria-busy'),
       turn: getComputedStyle(handle.el.querySelector('svg') || handle.el).animationName, delay: getComputedStyle(handle.el.querySelector('svg') || handle.el).animationDelay }])),
-    bar: Number(getComputedStyle(more.bar).opacity), floatBar: Number(getComputedStyle(more.floatBar).opacity), choice: more.choices.get(),
+    bar: Number(getComputedStyle(more.bar).opacity), floatBar: Number(getComputedStyle(more.floatBar).opacity), barRowHovered: more.barRow.matches(':hover'), choice: more.choices.get(),
   };
 }
 
@@ -902,6 +902,23 @@ const center = (host, ref, block = 'nearest') => host.eval((ref, block) => {
   const box = node.getBoundingClientRect();
   return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
 }, ref, block);
+export const HOVER_SETTLE_FRAMES = 60;
+const hoverPoint = (host, ref) => host.eval(async (ref, tries) => {
+  const ids = window.__orbitKit.ids, node = ref.startsWith('#') ? ids[ref.slice(1)]?.el || ids[ref.slice(1)] : document.querySelector(ref);
+  if (!node) return null;
+  node.scrollIntoView({ block: 'center' });
+  const name = item => item ? `${item.tagName.toLowerCase()}.${String(item.className?.baseVal ?? item.className ?? '').trim().split(/\s+/)[0]}` : null;
+  const frame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
+  let last = null;
+  for (let attempt = 0; attempt < tries; attempt++) {
+    await frame();
+    const box = node.getBoundingClientRect(), point = { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) }, hit = document.elementFromPoint(point.x, point.y);
+    const now = { ...point, hit: node.contains(hit) ? 'target' : name(hit) };
+    if (last && now.x === last.x && now.y === last.y && now.hit === 'target') return now;
+    last = now;
+  }
+  return last;
+}, ref, HOVER_SETTLE_FRAMES);
 const mouse = (host, type, { x, y }) => host.cdp.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
 export const DRAG_STEPS = 6;
 export const DRAG_STEP_MS = 30;
@@ -1257,7 +1274,8 @@ export default {
     await park(host);
     await sleep(SETTLE_MS);
     const atRest = await host.eval(controlFacts);
-    await mouse(host, 'mouseMoved', await center(host, '#barRow'));
+    const barPoint = await hoverPoint(host, '#barRow');
+    await mouse(host, 'mouseMoved', barPoint);
     await sleep(SETTLE_MS);
     const hovered = await host.eval(controlFacts);
     await park(host);
@@ -1265,7 +1283,8 @@ export default {
     const fresh = atRest.freshness;
     ctx.check('freshness shows no label while fresh or stale, names offline, limited and error, and marks loading busy',
       fresh.fresh.label === 0 && fresh.stale.label === 0 && fresh.offline.label > 0 && fresh.limited.label > 0 && fresh.error.label > 0 && fresh.loading.busy === 'true', fresh);
-    ctx.check('an action bar is invisible at rest and shows while its row is hovered', atRest.bar === 0 && hovered.bar === 1, { rest: atRest.bar, hovered: hovered.bar, float: [atRest.floatBar, hovered.floatBar] });
+    ctx.check('an action bar is invisible at rest and shows while its row is hovered', atRest.bar === 0 && hovered.bar === 1,
+      { rest: atRest.bar, hovered: hovered.bar, float: [atRest.floatBar, hovered.floatBar], point: barPoint, rowHovered: [atRest.barRowHovered, hovered.barRowHovered] });
     await host.eval(() => { window.__orbitKit.more.choices.el.querySelector('[aria-checked="true"], [aria-pressed="true"], button')?.focus(); return true; });
     await host.key('ArrowDown', 'ArrowDown', 40);
     await sleep(SETTLE_MS);
