@@ -28,7 +28,7 @@ Orbit Personal moves onto the round's shared core: one interface kit stylesheet 
 - **Notify**: The notifications panel shows its frame at once and fills in the to-dos when they are read; My activity shows the outline of its rows while it reads.
 - **Interface**: The five plugins share one interface kit stylesheet that each window gets once; turning the plugins off removes it. Each plugin's `styles.css` holds only its own rules (Notify's drops 71 rules: 57 that the kit now holds and 14 for parts that are no longer drawn).
 - **PDF**: Orbit PDF brings the interface kit for its dialog itself; it still needs Orbit Personal for the interface language.
-- **Developers and agents**: The record service's API gains `status()` (`starting`, `ready`, `failed` with the reason, `stopped`) and `settle()`. The build strips comments from bundles and escapes them to ASCII after proving the program unchanged, writes Notify's copy of the notification code from `Pi/pi-notify`, and refuses a plugin stylesheet with kit rules. The sources, tests and stylesheets hold no comments, and the offline tests grow from 17 to 60, with performance tests that count work instead of time.
+- **Developers and agents**: The record service's API gains `status()` (`starting`, `ready`, `failed` with the reason, `stopped`) and `settle()`. The build strips comments from bundles and escapes them to ASCII after proving the program unchanged, writes Notify's copy of the notification code from `Pi/pi-notify`, and refuses a plugin stylesheet with kit rules. The sources, tests and stylesheets hold no comments, and the offline tests grow from 17 to 64, with performance tests that count work instead of time.
 
 ## 0.0.6 — 2026-11-15
 
