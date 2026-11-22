@@ -6,7 +6,7 @@ import { checkSites, classIndex, isMemberName, isName, isPunct, javaScriptOf, so
 const DIRTY_FLAG_RULE = "A view of an Orbit plugin has no property dirty, no method isDirty and no semaphores.dirty: Orbit Sync reads them as unsaved work before it reloads a plugin (development.md, Compatibility).";
 const DIRTY_FLAGS = new Set(["dirty", "isDirty", "semaphores"]);
 const VIEW_BASES = new Set(["ItemView", "View", "FileView", "TextFileView", "EditableFileView", "MarkdownView"]);
-const DIRTY_FLAG_READERS = Object.freeze(["orbit-sync/src/config-apply.js", "orbit-sync/src/layout-sync.js"]);
+const DIRTY_FLAG_READERS = Object.freeze(["orbit-sync/src/config-apply.js"]);
 const MEMBER_FOLLOWERS = new Set(["=", ";", "(", "}"]);
 
 function dirtyFlagSites(model, isView) {

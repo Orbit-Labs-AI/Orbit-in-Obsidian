@@ -24,7 +24,6 @@ function buildRawIndex(records) {
   const byKind = new Map();
   const ballotsByDecision = new Map();
   const commentsByDecision = new Map();
-  const commentsByTask = new Map();
   const commentsByDocument = new Map();
   const childrenByParent = new Map();
   const reactionsByComment = new Map();
@@ -41,7 +40,6 @@ function buildRawIndex(records) {
       if (pId && pId !== dId) pushMap(ballotsByDecision, pId, record);
     } else if (record.kind === "comment") {
       if (v?.decisionId) pushMap(commentsByDecision, v.decisionId, record);
-      if (v?.taskId) pushMap(commentsByTask, v.taskId, record);
       if (v?.documentId) pushMap(commentsByDocument, v.documentId, record);
       if (v?.parentId) pushMap(childrenByParent, v.parentId, record);
     } else if (record.kind === "reaction") {
@@ -55,7 +53,6 @@ function buildRawIndex(records) {
     byKind,
     ballotsByDecision,
     commentsByDecision,
-    commentsByTask,
     commentsByDocument,
     childrenByParent,
     reactionsByComment,
@@ -96,8 +93,6 @@ function enhanceJournal(journal) {
     snapAdminSig: "",
     attributedByKind: new Map(),
     attributedGet: new Map(),
-    topicMemo: new Map(),
-    targetMemo: new Map(),
     coldMemoKey: "",
     coldMemoMap: new Map(),
   };
@@ -117,8 +112,6 @@ function enhanceJournal(journal) {
       state.snapAdminSig = adminSig;
       state.attributedByKind.clear();
       state.attributedGet.clear();
-      state.topicMemo.clear();
-      state.targetMemo.clear();
     }
     return ensureRaw();
   };
@@ -209,118 +202,6 @@ function enhanceJournal(journal) {
       for (const r of matchedReactions) keys.add(`reaction/${r.id}`);
     }
     return [...keys];
-  };
-
-  journal.listByTopic = function listByTopic(topic) {
-    if (typeof topic !== "string" || !topic) return [];
-    const rawIdx = ensureSnapshot();
-    let cached = state.topicMemo.get(topic);
-    if (!cached) {
-      const colon = topic.indexOf(":");
-      const prefix = colon > 0 ? topic.slice(0, colon) : "";
-      const id = colon > 0 ? topic.slice(colon + 1) : "";
-      let rawList = null;
-      if (prefix === "decision") rawList = rawIdx.commentsByDecision.get(id);
-      else if (prefix === "task") rawList = rawIdx.commentsByTask.get(id);
-      else if (prefix === "document") rawList = rawIdx.commentsByDocument.get(id);
-      else if (prefix === "thread" && id) {
-        const acc = [];
-        const seen = new Set();
-        const root = journal.records.get(`comment/${id}`);
-        if (root) { acc.push(root); seen.add(id); }
-        const queue = [id];
-        for (let q = 0; q < queue.length; q++) {
-          const children = rawIdx.childrenByParent.get(queue[q]);
-          if (!children) continue;
-          for (const child of children) {
-            if (!seen.has(child.id)) { seen.add(child.id); acc.push(child); queue.push(child.id); }
-          }
-        }
-        rawList = acc;
-      }
-      cached = rawList && rawList.length ? rawList.map(attributedOf) : NONE;
-      state.topicMemo.set(topic, cached);
-    }
-    return cached === NONE ? [] : cached.slice();
-  };
-
-  journal.listByTarget = function listByTarget(targetOrKind, maybeId) {
-    const hasKind = maybeId !== undefined;
-    const targetKind = hasKind ? String(targetOrKind || "") : "";
-    const targetId = hasKind ? maybeId : targetOrKind;
-    if (typeof targetId !== "string" || !targetId) return [];
-    const rawIdx = ensureSnapshot();
-    const memoKey = hasKind ? `${targetKind}\0${targetId}` : targetId;
-    let cached = state.targetMemo.get(memoKey);
-    if (!cached) {
-      const out = [];
-      const seen = new Set();
-      const append = list => {
-        if (!list) return;
-        for (const r of list) {
-          const k = `${r.kind}/${r.id}`;
-          if (!seen.has(k)) { seen.add(k); out.push(attributedOf(r)); }
-        }
-      };
-      if (!targetKind || targetKind === "decision") {
-        append(rawIdx.ballotsByDecision.get(targetId));
-        append(rawIdx.commentsByDecision.get(targetId));
-      }
-      if (!targetKind || targetKind === "task") append(rawIdx.commentsByTask.get(targetId));
-      if (!targetKind || targetKind === "document") append(rawIdx.commentsByDocument.get(targetId));
-      if (!targetKind || targetKind === "comment") {
-        append(rawIdx.childrenByParent.get(targetId));
-        append(rawIdx.reactionsByComment.get(targetId));
-      }
-      cached = out.length ? out : NONE;
-      state.targetMemo.set(memoKey, cached);
-    }
-    return cached === NONE ? [] : cached.slice();
-  };
-
-  journal.query = function queryJournal(filter = {}) {
-    if (!filter || typeof filter !== "object") return [];
-    const { kind = "", topic = "", target = "" } = filter;
-    const hasDecisionId = filter.decisionId !== undefined;
-    const hasTaskId = filter.taskId !== undefined;
-    const hasDocumentId = filter.documentId !== undefined;
-    const hasCommentId = filter.commentId !== undefined;
-    const hasParentId = filter.parentId !== undefined;
-    const decisionId = hasDecisionId ? String(filter.decisionId) : "";
-    const taskId = hasTaskId ? String(filter.taskId) : "";
-    const documentId = hasDocumentId ? String(filter.documentId) : "";
-    const commentId = hasCommentId ? String(filter.commentId) : "";
-    const parentId = hasParentId ? String(filter.parentId) : "";
-
-    if (topic && !kind && !target && !hasDecisionId && !hasTaskId && !hasDocumentId && !hasCommentId && !hasParentId) {
-      return journal.listByTopic(topic);
-    }
-    if (target && !kind && !topic && !hasDecisionId && !hasTaskId && !hasDocumentId && !hasCommentId && !hasParentId) {
-      return journal.listByTarget(target);
-    }
-    const rawIdx = ensureSnapshot();
-    let candidates = null;
-    if (kind === "ballot" && decisionId) candidates = rawIdx.ballotsByDecision.get(decisionId) || NONE;
-    else if (kind === "reaction" && commentId) candidates = rawIdx.reactionsByComment.get(commentId) || NONE;
-    else if ((!kind || kind === "comment") && decisionId) candidates = rawIdx.commentsByDecision.get(decisionId) || NONE;
-    else if ((!kind || kind === "comment") && taskId) candidates = rawIdx.commentsByTask.get(taskId) || NONE;
-    else if ((!kind || kind === "comment") && documentId) candidates = rawIdx.commentsByDocument.get(documentId) || NONE;
-    else if ((!kind || kind === "comment") && parentId) candidates = rawIdx.childrenByParent.get(parentId) || NONE;
-    else if (kind) candidates = rawIdx.byKind.get(kind) || NONE;
-    else candidates = [...journal.records.values()];
-
-    const out = [];
-    for (const raw of candidates) {
-      if (kind && raw.kind !== kind) continue;
-      const v = raw.values || {};
-      if (hasDecisionId && (v.decisionId || "") !== decisionId && !(raw.kind === "ballot" && ballotPrefixDecisionId(raw.id) === decisionId)) continue;
-      if (hasTaskId && (v.taskId || "") !== taskId) continue;
-      if (hasDocumentId && (v.documentId || "") !== documentId) continue;
-      if (hasCommentId && (v.commentId || "") !== commentId) continue;
-      if (hasParentId && (v.parentId || "") !== parentId) continue;
-      out.push(attributedOf(raw));
-    }
-    return out;
   };
 
   if (origErrors) {

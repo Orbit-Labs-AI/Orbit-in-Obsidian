@@ -56,4 +56,36 @@ describe("orbit-collab-core AccountState", () => {
     assert.ok(collabStore.stamp("task:pin") > nowMs + FUTURE - 60_000);
     await collabStore.dispose();
   });
+
+  it("hands out the winning entry of each key with its time and device from entries(), the shape Orbit Sync's tab restore reads", async () => {
+    const app = makeMemoryApp();
+    const nowMs = 50_000_000;
+    const localDev = "00000000-0000-4000-8000-000000000000";
+    const remoteDev = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+    const store = new AccountState(app, { login: "al", namespace: "notify", device: localDev, clock: () => nowMs });
+    app.files.set(accountPath("al", "notify", remoteDev), JSON.stringify({
+      schema: 1, login: "al", namespace: "notify", device: remoteDev, entries: { "z:task": [nowMs - 1000, nowMs - 5000] },
+    }));
+    await store.read(accountPath("al", "notify", remoteDev));
+    store.set("z:other", nowMs + 60_000);
+    assert.deepEqual(store.entries("z:").get("z:task"), { value: nowMs - 1000, at: nowMs - 5000, device: remoteDev });
+    assert.deepEqual(store.entries("z:").get("z:other"), { value: nowMs + 60_000, at: nowMs, device: localDev });
+    assert.equal(store.get("z:task"), nowMs - 1000);
+    await store.dispose();
+  });
+
+  it("folds a write of many keys once, not once per key", async () => {
+    const app = makeMemoryApp();
+    const store = new AccountState(app, { login: "al", namespace: "notify", device: "00000000-0000-4000-8000-000000000000", clock: () => 50_000_000 });
+    const fold = store.applyFold.bind(store);
+    let folds = 0;
+    store.applyFold = (...args) => { folds += 1; return fold(...args); };
+    const values = Object.fromEntries(Array.from({ length: 20 }, (_, index) => [`r:${index}`, index]));
+    assert.equal(store.setMany(values), true);
+    assert.equal(folds, 1);
+    for (const [key, value] of Object.entries(values)) assert.equal(store.get(key), value);
+    assert.equal(store.setMany(values), false);
+    assert.equal(folds, 1);
+    await store.dispose();
+  });
 });

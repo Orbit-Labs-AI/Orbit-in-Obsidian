@@ -4,7 +4,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
-const { loadLocal } = require("./load.cjs");
+const { loadLocal, createSandbox } = require("./load.cjs");
 const { newId } = require("../core");
 
 function matchesSelector(node, selector) {
@@ -17,6 +17,7 @@ function matchesSelector(node, selector) {
 }
 class Node {
   constructor(tag, document) {
+    this.nodeType = 1;
     this.tagName = tag.toUpperCase(); this.ownerDocument = document; this.children = []; this.dataset = {}; this.attributes = {}; this.events = new Map();
     this.className = ""; this.hidden = false; this.open = false; this._text = ""; this._value = ""; this.scrollTop = this.scrollLeft = 0;
     this.style = { values: {}, setProperty(name, value) { this.values[name] = value; }, getPropertyValue(name) { return this.values[name] || ""; } };
@@ -116,9 +117,12 @@ const host = {
   setIcon(node, icon) { node.replaceChildren(); const svg = node.ownerDocument.createElement("svg"); svg.dataset.icon = icon; node.appendChild(svg); node.dataset.icon = icon; },
   MarkdownRenderer: { render(app, text, target, sourcePath, owner) { assert.ok(owner instanceof Component); assert.ok(owner.loaded); markdown.push({ text, sourcePath, owner }); target.textContent = text; return Promise.resolve(); } },
 };
-const Board = loadLocal(path.join(__dirname, "../../orbit-board/src/plugin.js"), host, {
-  append: "\nmodule.exports.test = { OrbitBoardView, TaskEditorModal, TaskDetailModal, hierarchy, recordEntries, fieldValue, configureI18n, t };",
-});
+const boardSandbox = createSandbox(host);
+const boardModule = rel => boardSandbox.require(path.join(__dirname, "../../orbit-board/src", rel));
+const Board = boardModule("plugin.js");
+const { hierarchy, fieldValue } = boardModule("ui.js");
+const { t: boardText } = boardSandbox.require(path.join(__dirname, "../../orbit-core/runtime/i18n.js"));
+Board.test = { OrbitBoardView: Board.OrbitBoardView, ...boardModule("task-modals.js"), hierarchy, fieldValue, t: boardText };
 const discussion = loadLocal(path.join(__dirname, "../discussion.js"), host);
 const { discussionTopics } = require("../comments");
 Board.test.renderDiscussion = discussion.renderDiscussion;
@@ -249,10 +253,10 @@ test("inline drafts, reply parent, selection, focus and renderer lifecycle survi
   const card = f.view.board.querySelectorAll(".orbit-board-task-row")[0]; icon(card, "message-square").emit("click");
   icon(card, "reply").emit("click");
   const editor = card.querySelectorAll(".orbit-discussion-input")[0]; editor.value = "**draft** $\\alpha$"; editor.emit("input"); editor.focus(); editor.setSelectionRange(2, 7, "forward");
-  const oldOwner = f.view.cardsOwner, count = f.view.children.size;
+  const count = f.view.children.size;
   for (let i = 0; i < 5; i++) { f.app.workspace.trigger("orbit-workspace:changed"); f.plugin.notifyNow(); }
   assert.equal(f.app.document.activeElement, editor); assert.deepEqual([editor.selectionStart, editor.selectionEnd], [2, 7]);
-  assert.equal(f.view.children.size, count); assert.equal(oldOwner.loaded, true); assert.equal(f.view.board.querySelectorAll(".orbit-board-task-row")[0], card);
+  assert.equal(f.view.children.size, count); assert.equal(f.view.board.querySelectorAll(".orbit-board-task-row")[0], card);
   assert.deepEqual(f.plugin.drafts.get(`task:${item.id}`).parentId, root.id);
   assert.ok(markdown.some(call => call.text === editor.value && call.sourcePath === "Notes/Personal.md"));
   const post = f.view.board.querySelectorAll("button").find(node => node.textContent === "Send"); post.emit("click"); await tick();
@@ -266,6 +270,9 @@ test("shared discussion keeps a deleted comment with live replies as a placehold
   const child = comment(item.id, "Visible reply", { parentId: removed.id, owner: "bob" });
   const a = comment(item.id, "Cycle A"), b = comment(item.id, "Cycle B", { parentId: a.id }); a.values.parentId = b.id;
   const f = await fixture({ tasks: [item], comments: [removed, child, a, b] });
+  assert.equal(f.view.board.querySelectorAll(".orbit-discussion-comment").length, 0);
+  icon(f.view.board.querySelectorAll(".orbit-board-task-row")[0], "message-square").emit("click"); await tick();
+  [...f.view.discussions.values()][0].cleanup.fold(false); await tick();
   const rows = f.view.board.querySelectorAll(".orbit-discussion-comment"); assert.equal(rows.length, 4);
   assert.ok(rows[0].classList.contains("is-placeholder")); assert.ok(rows[0].textContent.includes("This comment was deleted")); assert.equal(rows[0].style.values["--discussion-depth"], 0);
   assert.ok(rows[1].textContent.includes("Visible reply")); assert.equal(rows[1].style.values["--discussion-depth"], 1);
@@ -298,6 +305,7 @@ test("own comments edit with reviewed heads and are deleted for good after a two
   const f = await fixture({ tasks: [item], comments: [own, child] }), purged = [];
   f.api.purge = async (kind, id, options) => { purged.push([kind, id, options]); f.data.comment.length = 0; return [`comment/${own.id}`, `comment/${child.id}`]; };
   const firstHeads = [...own.heads];
+  icon(f.view.board.querySelectorAll(".orbit-board-task-row")[0], "message-square").emit("click");
   const row = () => f.view.board.querySelectorAll(".orbit-discussion-comment")[0];
   icon(row(), "pencil").emit("click");
   let editor = row().querySelectorAll(".orbit-discussion-edit")[0]; const input = editor.querySelectorAll("textarea")[0];
@@ -319,15 +327,16 @@ test("late async Markdown previews cannot append into a newer draft preview", as
   try {
     host.MarkdownRenderer.render = (app, text, target, sourcePath, owner) => new Promise(resolve => pending.push({ text, target, owner, resolve }));
     const card = f.view.board.querySelectorAll(".orbit-board-task-row")[0];
+    icon(card, "message-square").emit("click");
     [...f.view.discussions.values()][0].cleanup.compose();
     const input = card.querySelectorAll("textarea")[0];
-    input.value = "Older draft"; input.emit("input"); input.value = "Newer draft"; input.emit("input");
+    input.value = "*Older* draft"; input.emit("input"); input.value = "*Newer* draft"; input.emit("input");
     await new Promise(resolve => setTimeout(resolve, 200));
     assert.equal(pending[0].owner.loaded, false);
     pending[1].target.textContent = pending[1].text; pending[1].resolve();
     pending[0].target.textContent = pending[0].text; pending[0].resolve(); await tick();
     const preview = card.querySelectorAll(".orbit-discussion-preview")[0];
-    assert.equal(preview.textContent, "Newer draft");
+    assert.equal(preview.textContent, "*Newer* draft");
   } finally { host.MarkdownRenderer.render = renderer; f.cleanup(); }
 });
 
@@ -359,10 +368,24 @@ test("Post member filters include alias mentions in replies without requiring au
   const f = await fixture();
   const topic = task("Other members' topic", "todo", { owner: "carol" }); topic.assignees = ["carol"];
   const snapshot = { actor: "alice", members: [{ id: "bob", values: { label: "小波", aliases: ["Bob Old"] } }] };
-  f.view.state.filters.assignee = "bob";
-  assert.equal(f.view.memberMatches(topic, "task", snapshot, [comment(topic.id, "Please check @小波", { owner: "alice" })]), true);
-  assert.equal(f.view.memberMatches(topic, "task", snapshot, [comment(topic.id, "Please check @{Bob Old}", { owner: "alice" })]), true);
-  assert.equal(f.view.memberMatches(topic, "task", snapshot, [comment(topic.id, "Unrelated", { owner: "alice" })]), false);
+  const members = f.view.mentionRoster(snapshot);
+  assert.deepEqual(f.view.commentMentions(comment(topic.id, "Please check @小波", { owner: "alice" }), members), ["bob"]);
+  assert.deepEqual(f.view.commentMentions(comment(topic.id, "Please check @{Bob Old}", { owner: "alice" }), members), ["bob"]);
+  assert.deepEqual(f.view.commentMentions(comment(topic.id, "Unrelated", { owner: "alice" }), members), []);
+  f.cleanup();
+});
+
+test("A vote without a voter list concerns every member under a member filter", async () => {
+  const f = await fixture();
+  const snapshot = { actor: "alice", members: [] };
+  const open = decision("Open to all", "open"); open.values.eligible = []; open.values.owner = "carol";
+  const listed = decision("Listed voters", "open"); listed.values.eligible = ["bob"]; listed.values.owner = "carol";
+  assert.equal(f.view.memberMatches(open, snapshot, "dave"), true);
+  assert.equal(f.view.memberMatches(listed, snapshot, "dave"), false);
+  assert.equal(f.view.memberMatches(listed, snapshot, "bob"), true);
+  assert.equal(f.view.memberMatches(listed, snapshot, "carol"), true);
+  assert.equal(f.view.memberMatches(open, snapshot, "@unassigned"), true);
+  assert.equal(f.view.memberMatches(listed, snapshot, "@unassigned"), false);
   f.cleanup();
 });
 
@@ -418,7 +441,7 @@ test("default Chinese and English option translate Board/discussion templates, n
   delete f.app.plugins.plugins["orbit-identity"].settings.language;
   assert.equal(Board.test.t("Edit task"), "编辑任务"); assert.equal(Board.test.t("Discussion ({count})", { count: 3 }), "讨论（3）");
   f.app.plugins.plugins["orbit-identity"].settings.language = "en"; assert.equal(Board.test.t("Edit task"), "Edit task");
-  const catalog = require("../locales/board");
+  const catalog = require("../../orbit-core/locales/collab/board");
   for (const [source, translated] of Object.entries(catalog)) {
     assert.notEqual(source, translated); assert.ok(translated.trim());
     assert.deepEqual([...source.matchAll(/\{\w+\}/g)].map(match => match[0]).sort(), [...translated.matchAll(/\{\w+\}/g)].map(match => match[0]).sort());
@@ -486,7 +509,8 @@ test("Comments registers real entry points and source bubbles clean up on exclus
   const plugin = new Comments(); plugin.app = f.app; plugin.load(); const commands = [];
   plugin.registerEditorExtension = extension => { plugin.editorExtension = extension; };
   plugin.addCommand = command => commands.push(command); plugin.registerMarkdownPostProcessor = callback => { plugin.processor = callback; };
-  await plugin.onload();
+  require("../../orbit-core/runtime/startup").startupScheduler(f.app).signal("identity:journal");
+  await plugin.onload(); await new Promise(resolve => setTimeout(resolve, 5));
   assert.deepEqual(commands.map(command => command.id), ["comment-document", "comment-selection", "toggle-margin"]);
   assert.equal(plugin.api.version, 1); assert.equal(markdownView.contentEl.querySelectorAll(".orbit-comments-bubble").length, 1);
   assert.ok(plugin.editorExtension); assert.deepEqual(commands[1].hotkeys, [{ modifiers: ["Mod", "Shift"], key: "m" }]);
@@ -509,10 +533,10 @@ test("task detail keeps its discussion inline instead of routing to another pane
 });
 
 test("static Board and discussion interface strings have Chinese catalog entries", () => {
-  const legacyCatalogs = fs.readdirSync(path.join(__dirname, "../locales")).filter(name => name.endsWith(".js")).map(name => require(`../locales/${name}`));
+  const legacyCatalogs = fs.readdirSync(path.join(__dirname, "../../orbit-core/locales/collab")).filter(name => name.endsWith(".js")).map(name => require(`../../orbit-core/locales/collab/${name}`));
   const coreCollab = name => require(`../../orbit-core/locales/collab/${name}`);
   const boardCatalogs = [
-    "board", "board-tasks", "board-panels", "board-posts", "board-links",
+    "board", "board-tasks", "board-panels", "board-posts", "board-links", "board-view", "board-whiteboard",
     "common", "ui-dialogs", "ui-widgets", "reviews", "discussion",
   ].map(coreCollab).concat(require("../../orbit-board/src/catalog").LOCAL_CATALOG);
   const discussionCatalogs = [...legacyCatalogs, coreCollab("discussion"), coreCollab("common")];

@@ -16,6 +16,7 @@ import {
   installHostGlobals,
   obsidianWrapper,
   resourceSnapshot,
+  runStartupToIdle,
   settle,
 } from "./bundle-host.mjs";
 
@@ -110,6 +111,17 @@ function errorText(error) {
 }
 
 export async function measureLoadCounters(folder, { obsidianRoot = OBSIDIAN_ROOT } = {}) {
+  const unhandledRejections = [];
+  const recordRejection = reason => { unhandledRejections.push(errorText(reason)); };
+  process.on("unhandledRejection", recordRejection);
+  try {
+    return Object.assign(await measureLoadCountersOnce(folder, { obsidianRoot }), { unhandledRejections });
+  } finally {
+    process.off("unhandledRejection", recordRejection);
+  }
+}
+
+async function measureLoadCountersOnce(folder, { obsidianRoot }) {
   const paths = bundlePaths(folder, obsidianRoot);
   const host = createBundleHost({ folder, obsidianRoot });
   installHostGlobals(host);
@@ -172,13 +184,15 @@ export async function measureLoadCounters(folder, { obsidianRoot = OBSIDIAN_ROOT
       layoutErrors.push(errorText(error));
     }
   }
-  const readyDrain = await drainBackground(host);
+  const readyDrain = await runStartupToIdle(host);
   result.layoutReady = {
     ...resourceSnapshot(host),
     callbacks: callbacks.length,
     errors: layoutErrors,
     backgroundIoRounds: readyDrain.rounds,
-    backgroundExhausted: readyDrain.exhausted,
+    backgroundExhausted: host.io.pending.length > 0,
+    timerWaits: readyDrain.timerWaits,
+    startupIdle: readyDrain.idle,
     processes: since(host.record.processes, layoutMark.processes),
     network: since(host.record.network, layoutMark.network),
   };

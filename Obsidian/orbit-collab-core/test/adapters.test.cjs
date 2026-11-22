@@ -4,15 +4,16 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const core = require("../core");
-const { loadLocal } = require("./load.cjs");
+const { loadLocal, createSandbox } = require("./load.cjs");
 const notices = [];
 const host = { Plugin: class {}, PluginSettingTab: class {}, Modal: class { constructor(app) { this.app = app; } }, ItemView: class {}, MarkdownRenderChild: class {},
   EditorSuggest: class {}, FuzzySuggestModal: class {}, MarkdownView: class {}, TFile: class {}, Notice: class { constructor(message) { notices.push(message); } } };
-function load(name, expose) {
-  return loadLocal(path.join(__dirname, "../..", name, "src/plugin.js"), host, { append: `\nmodule.exports.test = { ${expose} };` });
-}
-const Board = load("orbit-board", "OrbitBoardView, matches, compareTasks, between, emptyFilters");
-const Decisions = load("orbit-decisions", "...require('./dialog/shell'), ...require('./modals'), ...require('./blocks'), ...require('./vote-view')");
+const obsidianRoot = path.join(__dirname, "../..");
+const BoardPlugin = createSandbox(host).require(path.join(obsidianRoot, "orbit-board/src/plugin.js"));
+const boardUi = loadLocal(path.join(obsidianRoot, "orbit-board/src/ui.js"), host);
+const decisionsSandbox = createSandbox(host);
+const Decisions = decisionsSandbox.require(path.join(obsidianRoot, "orbit-decisions/src/plugin.js"));
+const decisionModules = Object.assign({}, ...["dialog/shell.js", "modals.js", "blocks.js", "vote-view.js"].map(rel => decisionsSandbox.require(path.join(obsidianRoot, "orbit-decisions/src", rel))));
 function fixture() {
   const files = new Map(), dirs = new Set();
   let actor = "alice";
@@ -34,28 +35,28 @@ function viewWith(f) {
     readyProvider: async () => { await f.api.refresh(); return f.api; }, notify() {},
     snapshot: () => ({ tasks: f.api.list("task"), actor: f.api.getActor(), canWrite: true }),
   };
-  return { view: new Board.test.OrbitBoardView({}, plugin), plugin };
+  return { view: new BoardPlugin.OrbitBoardView({}, plugin), plugin };
 }
 
 test("board filters combine AND, symbolic Me, archived and conflict exclusion", () => {
   const record = { id: core.newId(), values: task(), conflicts: {} };
-  const state = { filters: Board.test.emptyFilters() };
-  state.filters.assignee = "@me"; assert.equal(Board.test.matches(record, state, "alice"), true);
-  assert.equal(Board.test.matches(record, state, null), false);
+  const state = { filters: boardUi.emptyFilters() };
+  state.filters.assignee = "@me"; assert.equal(boardUi.matches(record, state, "alice"), true);
+  assert.equal(boardUi.matches(record, state, null), false);
   const other = { id: core.newId(), values: { ...task(), assignee: "bob", owner: "alice", editors: ["alice"] }, conflicts: {} };
-  assert.equal(Board.test.matches(other, state, "alice"), false);
-  other.values.status = "in-review"; assert.equal(Board.test.matches(other, state, "alice"), true);
-  state.filters.priority = "urgent"; assert.equal(Board.test.matches(record, state, "alice"), false);
-  state.filters.priority = "high"; state.filters.query = "DESIGN"; assert.equal(Board.test.matches(record, state, "alice"), true);
-  record.values.archived = true; assert.equal(Board.test.matches(record, state, "alice"), false);
-  state.filters.status = "archived"; assert.equal(Board.test.matches(record, state, "alice"), true);
-  record.conflicts.status = []; assert.equal(Board.test.matches(record, state, "alice"), false);
+  assert.equal(boardUi.matches(other, state, "alice"), false);
+  other.values.status = "in-review"; assert.equal(boardUi.matches(other, state, "alice"), true);
+  state.filters.priority = "urgent"; assert.equal(boardUi.matches(record, state, "alice"), false);
+  state.filters.priority = "high"; state.filters.query = "DESIGN"; assert.equal(boardUi.matches(record, state, "alice"), true);
+  record.values.archived = true; assert.equal(boardUi.matches(record, state, "alice"), false);
+  state.filters.status = "archived"; assert.equal(boardUi.matches(record, state, "alice"), true);
+  record.conflicts.status = []; assert.equal(boardUi.matches(record, state, "alice"), false);
 });
 test("board rank gaps and priority ordering are deterministic", () => {
-  assert.equal(Board.test.between({ values: { rank: 10 } }, { values: { rank: 20 } }), 15);
-  assert.throws(() => Board.test.between({ values: { rank: 10 } }, { values: { rank: 10 } }), /no space/);
+  assert.equal(boardUi.between({ values: { rank: 10 } }, { values: { rank: 20 } }), 15);
+  assert.throws(() => boardUi.between({ values: { rank: 10 } }, { values: { rank: 10 } }), /no space/);
   const records = ["low", "urgent", "high"].map((priority, i) => ({ id: String(i), values: { priority, rank: 1 } }));
-  assert.deepEqual(records.sort(Board.test.compareTasks("priority")).map(r => r.values.priority), ["urgent", "high", "low"]);
+  assert.deepEqual(records.sort(boardUi.compareTasks("priority")).map(r => r.values.priority), ["urgent", "high", "low"]);
 });
 test("delayed-refresh reorder cannot reopen a newly completed task", async () => {
   const f = fixture(), id = core.newId(); const rendered = await f.api.mutate("task", id, task());
@@ -73,7 +74,7 @@ test("rank-only action never changes assignment and explicit move uses revision 
   await assert.rejects(view.move(id, "alice", null, rendered.heads), /changed since/);
 });
 test("decision preset builds immutable definitions with canonical eligibility", () => {
-  const modal = new Decisions.test.CreateDecisionModal({ app: {} }, {}, "alice");
+  const modal = new decisionModules.CreateDecisionModal({ app: {} }, {}, "alice");
   for (const [name, value] of Object.entries({ optionsInput: "Yes\nNo", presetInput: "yesno", titleInput: "  Ready? ", eligibleInput: "@Alice, bob ALICE", quorumInput: "2", deadlineInput: "", modeInput: "single", taskInput: "" })) modal[name] = { value };
   modal.otherInput = { checked: true }; modal.eligible = ["alice", "bob", "alice"]; modal.draftInput = { checked: false };
   const result = modal.definition(); assert.deepEqual(result.options, [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }]);
@@ -86,13 +87,13 @@ test("decision insertion remains bound to the original editor and refuses change
   const editor = { getValue: () => text, getCursor: () => ({ line: 0, ch: 0 }) };
   const context = { file, editor };
   const app = { vault: { getAbstractFileByPath: () => file }, workspace: { getLeavesOfType: () => [{ view: context }] } };
-  const source = Decisions.test.captureSource(app, editor, context); source.assertCurrent();
+  const source = decisionModules.captureSource(app, editor, context); source.assertCurrent();
   text = "Someone edited this"; assert.throws(source.assertCurrent, /original note/);
   text = "Original"; context.file = { ...file }; assert.throws(source.assertCurrent, /original note/);
 });
 function renderer(f, id) {
   const plugin = { app: f.app, active: true };
-  const child = new Decisions.test.DecisionRenderChild({}, plugin, id);
+  const child = new decisionModules.DecisionRenderChild({}, plugin, id);
   Object.assign(child, { alive: true, canEdit: true, actor: "alice", ownRevision: "missing", refresh() {},
     draft: { choices: new Set(["other"]), otherText: "My alternative", resolve: false } });
   return child;
@@ -101,9 +102,9 @@ test("decision UI saves a real atomic Other ballot, updates and withdraws it", a
   const f = fixture(), id = core.newId(); await f.api.mutate("decision", id, decision());
   const child = renderer(f, id); await child.saveBallot(false);
   let saved = f.api.get("ballot", `${id}--alice`); assert.equal(saved.values.otherText, "My alternative");
-  child.ownRevision = Decisions.test.revision(saved); child.draft.otherText = "Edited alternative"; await child.saveBallot(false);
+  child.ownRevision = decisionModules.revision(saved); child.draft.otherText = "Edited alternative"; await child.saveBallot(false);
   saved = f.api.get("ballot", `${id}--alice`); assert.equal(saved.values.otherText, "Edited alternative");
-  child.ownRevision = Decisions.test.revision(saved); await child.saveBallot(true);
+  child.ownRevision = decisionModules.revision(saved); await child.saveBallot(true);
   assert.equal(f.api.get("ballot", `${id}--alice`).values.withdrawn, true);
 });
 test("decision UI preserves draft and refuses intervening own-ballot changes", async () => {

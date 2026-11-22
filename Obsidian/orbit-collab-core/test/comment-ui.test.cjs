@@ -4,7 +4,6 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { loadLocal } = require("./load.cjs");
 const { documentFixture, Component, host, cm, workspaceFixture } = require("./comment-dom.cjs");
-const { panelLayout, anchoredPanel } = require("../comment-panel");
 const { stackedRanges, underlineStyle, exactSectionMap, attachedRanges } = require("../comment-ranges");
 const { personHue } = require("../person-style");
 const { SelectionToolbar } = require("../comment-selection");
@@ -24,35 +23,6 @@ function fixture(kind = "task") {
   const card = doc.createElement("article"); doc.body.appendChild(card);
   return { doc, owner, api, app, card, writes, records, reactions };
 }
-
-test("panel prefers a lateral gap, clamps viewport edges and never centers without geometry", () => {
-  const vp = { width: 1000, height: 700 };
-  assert.equal(panelLayout({ left: 50, right: 200, top: 90, bottom: 120 }, vp).side, "right");
-  assert.equal(panelLayout({ left: 800, right: 900, top: 90, bottom: 120 }, vp).side, "left");
-  const fallback = panelLayout(null, vp); assert.equal(fallback.side, "sidebar"); assert.equal(fallback.left, 632); assert.equal(fallback.top, 8);
-  const small = panelLayout({ left: -100, right: 900, top: 900, bottom: 930 }, { left: 20, top: 30, width: 280, height: 300 });
-  assert.equal(small.width, 264); assert.equal(small.left, 28); assert.equal(small.top, 38); assert.equal(small.side, "sidebar");
-});
-
-test("nonmodal panel portals beside anchor, tracks scroll/resize, restores focus and cleans listeners", () => {
-  const f = fixture(), content = f.doc.createElement("section"); f.card.appendChild(content);
-  f.card.focus(); let closed = false;
-  const panel = anchoredPanel(content, { owner: f.owner, anchor: f.card, onClose: () => { closed = true; } });
-  panel.show(); assert.equal(content.parentNode, f.doc.body); assert.equal(content.getAttribute("aria-modal"), "false"); assert.equal(content.style.left, "330px");
-  assert.equal(f.doc.activeElement, f.card);
-  f.card.rect = { left: 800, right: 900, top: 600, bottom: 620 }; f.doc.emit("scroll"); assert.equal(content.dataset.placement, "left"); assert.equal(content.style.top, "132px");
-  content.focus(); content.emit("keydown", { key: "Escape" }); assert.equal(closed, true); assert.equal(f.doc.activeElement, f.card);
-  f.owner.unload(); assert.equal(content.isConnected, false); assert.equal(f.doc.listeners.get("scroll").size, 0); assert.equal(f.doc.defaultView.listeners.get("resize").size, 0);
-});
-
-test("panel uses its passage window and drops old window listeners when the anchor changes", () => {
-  const f = fixture(), other = documentFixture(), card = other.createElement("article"), content = f.doc.createElement("section"); other.body.appendChild(card); f.card.appendChild(content);
-  other.defaultView.innerWidth = 600; card.rect = { left: 20, right: 100, top: 50, bottom: 75 };
-  const panel = anchoredPanel(content, { owner: f.owner, anchor: f.card }); panel.show(); panel.setAnchor(card);
-  assert.equal(content.parentNode, other.body); assert.equal(content.style.left, "110px");
-  assert.equal(f.doc.listeners.get("scroll").size, 0); assert.equal(other.listeners.get("scroll").size, 1);
-  card.remove(); panel.place(); assert.equal(content.dataset.placement, "sidebar"); f.owner.unload(); assert.equal(other.listeners.get("scroll").size, 0);
-});
 
 test("native live preview awaits newest generation, contains late success/failure and unloads children", async () => {
   const f = fixture(), target = f.doc.createElement("div"), pending = [], original = host.MarkdownRenderer.render;
@@ -147,6 +117,30 @@ test("selection toolbar appears without context menu or focus stealing and prese
   f.owner.unload(); assert.equal(toolbar.control.isConnected, false); assert.equal(f.doc.listeners.get("scroll").size, 0);
 });
 
+test("the selection toolbar stays busy until its capture settles, so pressing it again captures nothing twice", async () => {
+  const f = fixture(), source = { file: { path: "a.md" }, contentEl: f.card }, raw = "A selected passage", captured = [];
+  const createElement = f.doc.createElement;
+  f.doc.createElement = tag => Object.assign(createElement(tag), { nodeType: 1 });
+  let settle = null;
+  const plugin = { app: f.app, sourceSnapshots: new Map([["a.md", { file: source.file, text: raw, hash: "hash" }]]), toolbars: new Map(), provider: () => f.api,
+    toolbar(doc) { if (!this.toolbars.has(doc)) this.toolbars.set(doc, new SelectionToolbar(doc, f.owner)); return this.toolbars.get(doc); },
+    run: action => new Promise(resolve => { settle = resolve; action(); }), captureOffsets: (...args) => captured.push(args) };
+  f.api.comments.documents = () => [{ path: "a.md", documentHash: "hash" }]; f.api.comments.location = () => ({ status: "detached" }); f.app.workspace.getLeavesOfType = () => [{ view: source }];
+  const { createCommentsExtension } = load("../../orbit-comments/src/editor-extension.js", { overrides: cm });
+  const extension = createCommentsExtension(plugin), dom = f.doc.createElement("div"); f.card.appendChild(dom);
+  const view = { dom, hasFocus: true, state: { doc: { toString: () => raw }, selection: { ranges: [{}], main: { from: 2, to: 10, empty: false } } },
+    coordsAtPos: pos => ({ left: 100 + pos, right: 101 + pos, top: 100, bottom: 120 }),
+    requestMeasure: job => job.write(job.read()), dispatch() {} };
+  new extension.Type(view);
+  const toolbar = plugin.toolbars.get(f.doc);
+  toolbar.activate(); await new Promise(resolve => setTimeout(resolve, 0)); toolbar.activate();
+  assert.equal(captured.length, 1);
+  settle(true); await new Promise(resolve => setTimeout(resolve, 0));
+  toolbar.activate();
+  assert.equal(captured.length, 2);
+  settle(true); await new Promise(resolve => setTimeout(resolve, 0));
+});
+
 test("host CM extension handles selectionSet, Shift+arrows, exact offsets and disposal without bundling CM", () => {
   const f = fixture(), source = { file: { path: "a.md" }, contentEl: f.card }, raw = "A selected passage", captured = [];
   const plugin = { app: f.app, sourceSnapshots: new Map([["a.md", { file: source.file, text: raw, hash: "hash" }]]), toolbars: new Map(), provider: () => f.api,
@@ -193,7 +187,7 @@ test("Reading pointer/keyboard selection shows exact action or safe refusal and 
   await new Promise(resolve => setTimeout(resolve, 5));
   const lines = f.doc.body.querySelectorAll(".orbit-comment-reading-line"); assert.equal(lines.length, 2); assert.notEqual(lines[0].style.top, lines[1].style.top); assert.notEqual(lines[0].style.backgroundColor, lines[1].style.backgroundColor);
   snapshot.text = info.text = "**plain passage**"; f.doc.emit("keyup", { key: "ArrowRight", shiftKey: true }); assert.equal(toolbar.snapshot.refused, true); toolbar.activate(); await tick(); assert.equal(errors.length, 1); assert.equal(capture.length, 1);
-  allowed = false; f.app.workspace.trigger("orbit-workspace:changed"); await new Promise(resolve => setTimeout(resolve, 5)); assert.equal(toolbar.control.hidden, true); assert.equal(f.doc.body.querySelectorAll(".orbit-comment-reading-line").length, 0);
+  allowed = false; for (const refresh of plugin.readingRefresh) refresh(); await new Promise(resolve => setTimeout(resolve, 5)); assert.equal(toolbar.control.hidden, true); assert.equal(f.doc.body.querySelectorAll(".orbit-comment-reading-line").length, 0);
   f.owner.unload(); assert.equal(f.doc.listeners.get("selectionchange").size, 0); assert.equal(f.doc.listeners.get("keyup").size, 0); assert.equal(plugin.readingRefresh.size, 0);
 });
 
@@ -204,8 +198,8 @@ test("Identity raw reaction mutation and JSON requests use guarded CommentsServi
   const options = { expectedHeads: [], expectedCommentHeads: ["comment"], expectedTopicHeads: ["topic"] };
   await Identity.prototype.mutate.call(plugin, "reaction", `${id}--alice`, { commentId: id, value: "like" }, options);
   assert.deepEqual(calls[0], [id, "like", options]);
-  await assert.rejects(Identity.prototype.mutate.call(plugin, "reaction", `${id}--bob`, { commentId: id, value: "like" }, options), /own/);
-  await assert.rejects(Identity.prototype.mutate.call(plugin, "reaction", `${id}--alice`, { commentId: id, value: "like", text: "Other's text" }, options), /own/);
+  await assert.rejects(Identity.prototype.mutate.call(plugin, "reaction", `${id}--bob`, { commentId: id, value: "like" }, options), /own|只能修改自己的评论回应/);
+  await assert.rejects(Identity.prototype.mutate.call(plugin, "reaction", `${id}--alice`, { commentId: id, value: "like", text: "Other's text" }, options), /own|只能修改自己的评论回应/);
   await Identity.prototype.request.call(plugin, { operation: "comment.react", id, value: "neutral", ...options }); assert.equal(calls[1][1], "neutral");
   assert.deepEqual(await Identity.prototype.request.call(plugin, { operation: "comment.reactions", id }), { id });
 });
@@ -216,4 +210,46 @@ test("captured editor selections cannot transfer to a replacement or renamed fil
   await assert.rejects(plugin.captureOffsets(view, "same text", 0, 4, null, { file: original, path: "a.md" }), /changed/);
   view.file = original; original.path = "renamed.md";
   await assert.rejects(plugin.captureOffsets(view, "same text", 0, 4, null, { file: original, path: "a.md" }), /changed/); f.owner.unload();
+});
+
+test("a selection toolbar registers its cleanup on the lifetime it is given, so closing a window's lifetime leaves nothing in the plugin", () => {
+  const f = fixture(), plugin = new Component(); plugin.load();
+  const lifetime = plugin.addChild(new Component());
+  const before = plugin.cleanups.length, delegate = { selectionLabel: () => "Use as the new range" };
+  const toolbar = new SelectionToolbar(f.doc, delegate, { lifetime });
+  assert.equal(plugin.cleanups.length, before);
+  toolbar.show({ anchor: f.card, activate() {} });
+  assert.equal(toolbar.label.textContent, "Use as the new range");
+  plugin.removeChild(lifetime);
+  assert.equal(toolbar.disposed, true);
+  assert.equal(toolbar.control.isConnected, false);
+  assert.equal(plugin.cleanups.length, before);
+  plugin.unload(); f.owner.unload();
+});
+
+test("a thematic break line carries no text into Reading-view offset maps, also when written with spaces", () => {
+  const { thematicBreak, formattedSectionMap } = require("../comment-ranges");
+  for (const line of ["---", "***", "___", "- - -", " * * *", "_ _ _ _"]) assert.equal(thematicBreak(line), true, line);
+  for (const line of ["--", "-\x01\x01", "- item", "* * x", "-*-"]) assert.equal(thematicBreak(line), false, line);
+  const source = "Alpha beta\n- - -", map = formattedSectionMap(source, { text: source, lineStart: 0, lineEnd: 1 }, "Alpha beta");
+  assert.equal(map.formatted, true);
+  assert.deepEqual(map.sourceRange(0, 10), { from: 0, to: 10 });
+});
+
+test("the selection toolbar marks its button busy while the activation runs and refuses a second activation meanwhile", async () => {
+  const doc = documentFixture(), lifetime = new Component(); lifetime.load();
+  const createElement = doc.createElement;
+  doc.createElement = tag => Object.assign(createElement(tag), { nodeType: 1 });
+  const toolbar = new SelectionToolbar(doc, {}, { lifetime });
+  let calls = 0, finish = null;
+  toolbar.show({ anchor: null, activate: () => { calls += 1; return new Promise(resolve => { finish = resolve; }); } });
+  toolbar.activate(); toolbar.activate();
+  assert.equal(calls, 1);
+  assert.equal(toolbar.control.getAttribute("aria-disabled"), "true");
+  finish(); await tick(); await tick();
+  assert.equal(toolbar.control.getAttribute("aria-disabled"), null);
+  toolbar.activate();
+  assert.equal(calls, 2);
+  finish(); await tick();
+  lifetime.unload();
 });

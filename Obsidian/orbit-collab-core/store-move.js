@@ -211,11 +211,6 @@ async function relink(app, moves, planned) {
   return result;
 }
 
-async function plan(app) {
-  const adapter = app.vault.adapter, { files } = await walk(adapter, LEGACY_ROOT);
-  return { layout: await adapter.exists(markerPath()) ? 2 : 1, files: files.filter(path => !IGNORED.has(nameOf(path))) };
-}
-
 async function moveStore(app, { actor, at = new Date().toISOString(), progress = () => {} } = {}) {
   const adapter = app.vault.adapter, result = { moved: 0, removed: 0, kept: [], failed: [], relinked: 0, unresolved: [], marker: false };
   const { files, folders } = await walk(adapter, LEGACY_ROOT);
@@ -287,4 +282,4 @@ async function tidyLegacy(app) {
   return result;
 }
 
-module.exports = { moveStore, tidyLegacy, plan, walk };
+module.exports = { moveStore, tidyLegacy, walk };

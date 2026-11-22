@@ -1,25 +1,83 @@
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
-function loadLocal(file, host, { core, overrides = {}, append = "" } = {}) {
-  const cache = new Map();
-  function load(filename, suffix = "") {
-    filename = path.resolve(filename);
-    if (cache.has(filename)) return cache.get(filename).exports;
-    const module = { exports: {} }; cache.set(filename, module);
-    const localRequire = name => {
-      if (name === "obsidian") return host;
-      if (name === "./core" && core) return core;
-      if (Object.hasOwn(overrides, name)) return overrides[name];
-      if (!name.startsWith(".")) return require(name);
-      let target = path.resolve(path.dirname(filename), name);
-      if (!path.extname(target)) target += ".js";
-      if (!fs.existsSync(target) && name === "./core") target = path.resolve(__dirname, "../core.js");
-      return load(target);
-    };
-    new Function("require", "module", "exports", "__filename", "__dirname", fs.readFileSync(filename, "utf8") + suffix)(localRequire, module, module.exports, filename, path.dirname(filename));
+
+const MODULE_PARAMETERS = Object.freeze(["require", "module", "exports", "__filename", "__dirname"]);
+const compiledFactories = new Map();
+let compiledFactoryCount = 0;
+
+function isFile(candidate) {
+  try {
+    return fs.statSync(candidate).isFile();
+  } catch {
+    return false;
+  }
+}
+
+const resolvedSpecifiers = new Map();
+
+function resolveRelative(fromFile, specifier) {
+  const raw = path.resolve(path.dirname(fromFile), specifier);
+  const known = resolvedSpecifiers.get(raw);
+  if (known) return known;
+  const candidates = path.extname(raw)
+    ? [raw]
+    : [raw, `${raw}.js`, `${raw}.json`, path.join(raw, "index.js"), path.join(raw, "index.json")];
+  const found = candidates.find(isFile);
+  if (found) resolvedSpecifiers.set(raw, found);
+  return found ?? (path.extname(raw) ? raw : `${raw}.js`);
+}
+
+function compiledFactory(cacheKey, source) {
+  const cached = compiledFactories.get(cacheKey);
+  if (cached?.source === source) return cached.factory;
+  const factory = new Function(...MODULE_PARAMETERS, source);
+  compiledFactories.set(cacheKey, { source, factory });
+  compiledFactoryCount += 1;
+  return factory;
+}
+
+function compiledModuleCount() {
+  return compiledFactoryCount;
+}
+
+function loadModule(filename, scope, suffix = "") {
+  const { cache, host, overrides, onModule } = scope;
+  if (cache.has(filename)) return cache.get(filename).exports;
+  const module = { exports: {} };
+  cache.set(filename, module);
+  onModule?.(filename);
+  const text = fs.readFileSync(filename, "utf8");
+  const extension = path.extname(filename);
+  if (extension === ".css") {
+    module.exports = text;
     return module.exports;
   }
-  return load(file, append);
+  if (extension === ".json") {
+    module.exports = JSON.parse(text);
+    return module.exports;
+  }
+  const localRequire = name => {
+    if (name === "obsidian") return host;
+    if (Object.hasOwn(overrides, name)) return overrides[name];
+    if (!name.startsWith(".")) return require(name);
+    return loadModule(resolveRelative(filename, name), scope);
+  };
+  const factory = compiledFactory(suffix ? `${filename}\u0000${suffix}` : filename, text + suffix);
+  factory(localRequire, module, module.exports, filename, path.dirname(filename));
+  return module.exports;
 }
-module.exports = { loadLocal };
+
+function loadLocal(file, host, { overrides = {}, append = "", onModule } = {}) {
+  return loadModule(path.resolve(file), { cache: new Map(), host, overrides, onModule }, append);
+}
+
+function createSandbox(host, { overrides = {}, onModule } = {}) {
+  const scope = { cache: new Map(), host, overrides, onModule };
+  return {
+    require: file => loadModule(path.resolve(file), scope),
+    loaded: () => [...scope.cache.keys()],
+  };
+}
+
+module.exports = { loadLocal, createSandbox, compiledModuleCount };

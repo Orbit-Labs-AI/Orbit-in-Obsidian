@@ -4,7 +4,7 @@ const { execFile } = require("node:child_process");
 const { validLogin } = require("../orbit-core/runtime/login");
 const { inStore } = require("./store-layout");
 const vaultPaths = require("./vault-paths");
-const { safePath, within, hiddenPath, archivedPath, protectedPath, mentionSpans, digest } = require("./markdown");
+const { within, hiddenPath, archivedPath, protectedPath, mentionSpans, digest } = require("./markdown");
 const { documentAuthors, documentOwner, canonicalAuthors, documentPolicy, documentLogins } = require("./document-metadata");
 const { renderPerson, pickMembers, MentionSuggest, personColor, personTitle } = require("./people");
 const props = require("./properties");
@@ -14,6 +14,11 @@ const { canEdit, assertCanEdit } = require("./permissions");
 const { t, language } = require("../orbit-core/runtime/i18n");
 const { getLiveEditorFacet } = require("../orbit-core/ui/live-editor");
 const { ensureKitStyles } = require("../orbit-core/ui/kit-styles");
+
+const STAGE_MILESTONES = Object.freeze({ journal: "identity:journal", workspace: "identity:workspace" });
+const STAGE_ISSUES = Object.freeze({ workspace: "workspace-start", join: "member-join" });
+const STAGE_RETRY_EVENTS = Object.freeze(["orbit-identity:changed", "orbit-collab:changed", "orbit-workspace:changed"]);
+const SPLIT_VIEW_LOAD_WAIT_MS = 30000;
 
 const has = (fm, key) => Object.prototype.hasOwnProperty.call(fm, key);
 const hasAttribution = fm => ["Author", "orbit_author", "author", "authors"].some(key => has(fm, key));
@@ -26,9 +31,14 @@ function refusal(path, reason) {
   return new Error(t("The properties of {path} were left as they are because of {reason}. Fix them by hand.", { path, reason: t(props.REFUSALS[reason] || props.REFUSALS.syntax) }));
 }
 const CONTRIBUTION_DELAY = 1500;
-const BASELINE_SAVE_DELAY = 1000;
 const TRACKED_TTL_MS = 5000;
 const foldPath = value => String(value ?? "").normalize("NFC").toLowerCase();
+const accessBlocks = verdict => Boolean(verdict && !verdict.ok && (verdict.enforced || verdict.reason === "loading" || verdict.reason === "protected"));
+const accessDocOf = fm => ({ owner: documentOwner(fm) || "", permission: fm.orbit_permission || "team", editors: documentLogins(fm.orbit_editors), assignees: documentLogins(fm.orbit_assignees) });
+function excludedFolderOf(folders, path) {
+  const lower = foldPath(path);
+  return (folders || []).some(folder => { const f = foldPath(String(folder).trim().replace(/^\/+|\/+$/g, "")); return Boolean(f) && (lower === f || lower.startsWith(`${f}/`)); });
+}
 const EPISODE_QUIET = 30 * 60 * 1000;
 function authorsUnreadable(fm) {
   if (!has(fm, "Author") && ["author", "authors"].some(key => has(fm, key))) return true;
@@ -128,10 +138,10 @@ function memberSpans(text, members) {
   return mentionSpans(text, members).filter(span => span.all ? known.size > 0 : known.has(span.login));
 }
 function liveMentionExtension(extension) {
-  let ViewPlugin, Decoration, WidgetType, StateEffect, syntaxTree, editorLivePreviewField, editorInfoField;
+  let ViewPlugin, Decoration, WidgetType, StateEffect, RangeSet, syntaxTree, editorLivePreviewField, editorInfoField;
   try {
     ({ ViewPlugin, Decoration, WidgetType } = require("@codemirror/view"));
-    ({ StateEffect } = require("@codemirror/state"));
+    ({ StateEffect, RangeSet } = require("@codemirror/state"));
     ({ syntaxTree } = require("@codemirror/language"));
     ({ editorLivePreviewField, editorInfoField } = require("obsidian"));
   } catch { return null; }
@@ -341,10 +351,14 @@ function liveMentionExtension(extension) {
       this.rescanTimer = setTimeout(() => {
         this.rescanTimer = null;
         if (this.destroyed || extension.disposed || isEmbeddedLiveEditor(view)) return;
+        const scanned = {}, decorations = build(view, scanned, { rescanSpans: true });
+        const adopt = () => { this.decorations = decorations; this.spans = scanned.spans; this.scannedRanges = scanned.scannedRanges; };
+        if (typeof RangeSet?.eq === "function" && this.decorations && RangeSet.eq([this.decorations], [decorations])) { adopt(); return; }
         if (typeof view.dispatch === "function") {
-          try { view.dispatch({ effects: rescan.of(true) }); return; } catch {}
+          this.rescanned = { doc: view.state.doc, adopt };
+          try { view.dispatch({ effects: rescan.of(true) }); return; } catch { this.rescanned = null; }
         }
-        this.decorations = build(view, this, { rescanSpans: true });
+        adopt();
       }, MENTION_RESCAN_DELAY_MS);
       this.rescanTimer?.unref?.();
     }
@@ -360,6 +374,8 @@ function liveMentionExtension(extension) {
         this.decorations = Decoration.none;
         return;
       }
+      const scanned = this.rescanned;
+      this.rescanned = null;
       const effects = Array.isArray(update.transactions) ? update.transactions : [];
       const refreshed = effects.some(tx => tx.effects?.some(effect => effect.is(refresh)));
       const rescanned = effects.some(tx => tx.effects?.some(effect => effect.is(rescan)));
@@ -385,6 +401,7 @@ function liveMentionExtension(extension) {
         this.spans = null;
         this.scannedRanges = null;
       }
+      if (rescanned && !refreshed && scanned?.doc === update.state.doc && !update.viewportChanged && !update.selectionSet) { scanned.adopt(); return; }
       if (refreshed || rescanned || update.viewportChanged || (live && update.selectionSet) || update.startState?.field(editorLivePreviewField, false) !== live) {
         this.decorations = build(this.view, this, { rescanSpans: refreshed || rescanned });
       }
@@ -416,8 +433,6 @@ function refreshTracked(base) {
         const set = new Set(raw.split("\0").filter(Boolean).map(item => String(item).normalize("NFC")));
         trackedRepos.set(base, { at: Date.now(), set, promise: null });
         resolve(set);
-      } else if (error.code === 1 && !(stdout && String(stdout).length)) {
-        resolve(null);
       } else {
         trackedRepos.delete(base);
         reject(new Error(t("Cannot establish local-file provenance; attribution was not written.")));
@@ -436,7 +451,7 @@ async function untracked(base, path, { warmOnly = false } = {}) {
     return null;
   }
   const set = await refreshTracked(base);
-  return set === null ? true : !set.has(key);
+  return !set.has(key);
 }
 
 function untrackedSingle(base, path) {
@@ -449,31 +464,162 @@ function untrackedSingle(base, path) {
   });
 }
 class IdentityExtension {
-  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.known = new Set(); this.localCreates = new Map(); this.timers = new Map(); this.contributions = new Map(); this.episodes = new Map(); this.disposed = false; this.ready = false; this.memberFolders = new MemberFolders(plugin); }
+  constructor(plugin) {
+    this.plugin = plugin; this.app = plugin.app; this.localCreates = new Map(); this.timers = new Map(); this.contributions = new Map(); this.episodes = new Map();
+    this.disposed = false; this.ready = false; this.memberFolders = new MemberFolders(plugin);
+    this.stages = new Map(); this.signalled = new Set(); this.joinQueue = Promise.resolve();
+  }
   ensureMemberFolders(login) { return this.memberFolders.ensure(login); }
-  get baselinePath() { return `${this.app.vault.configDir}/plugins/orbit-identity/creation-baseline.json`; }
   allowed(path) { try { this.plugin.validateNotePath(path); return !inStore(path); } catch { return false; } }
   pillPath(path) { if (!path) return true; try { this.plugin.validateNotePath(path); return true; } catch { return false; } }
   async start() {
     if (this.disposed) return;
     if (this.plugin.settingsTrusted === false) throw new Error(t("Repair local exclusion settings and reload Identity before automatic collaboration starts."));
-    await this.plugin.refresh({ identity: !this.plugin.identityAttempted });
+    this.startedAt ??= Date.now();
+    this.registerEditor();
+    this.installAttribution();
+    this.watchStages();
+    await Promise.all([
+      this.runStage("journal", () => this.plugin.refresh({ identity: !this.plugin.identityAttempted })),
+      this.runStage("scope", () => this.plugin.workspaceService.loadScope()).then(loaded => (loaded ? this.restoreWorkspace() : false)),
+    ]);
     if (this.disposed) return;
-    await this.plugin.workspaceService.loadScope();
-    if (this.disposed) return;
+    await this.runStage("workspace", () => this.startWorkspace());
+  }
+  resume() {
+    if (this.disposed) return Promise.resolve();
+    if (this.resuming) { this.resumeAgain = true; return this.resuming; }
+    this.resuming = (async () => {
+      do {
+        this.resumeAgain = false;
+        if (this.stageState("journal") === "failed") await this.runStage("journal", () => this.assertJournalHealthy());
+        if (this.stageState("scope") === "failed") await this.runStage("scope", () => this.reloadInvalidScope());
+        if (this.stageState("workspace") === "failed") await this.runStage("workspace", () => this.rescanWorkspace());
+        if (this.stageState("join") === "failed") await this.joinWhenReady();
+      } while (this.resumeAgain && !this.disposed);
+    })().finally(() => { this.resuming = null; });
+    return this.resuming;
+  }
+  stageState(name) { return this.stages.get(name)?.state || "idle"; }
+  runStage(name, work) {
+    const current = this.stages.get(name);
+    if (current && current.state !== "failed") return current.promise;
+    const stage = { state: "running", error: current?.error || null, promise: null };
+    this.stages.set(name, stage);
+    stage.promise = Promise.resolve().then(work).then(() => {
+      if (this.disposed) return false;
+      stage.state = "done"; stage.error = null;
+      this.stageReached(name);
+      return true;
+    }, error => {
+      if (this.disposed) return false;
+      stage.state = "failed"; stage.error = error;
+      this.reportStage(name, error);
+      return false;
+    });
+    return stage.promise;
+  }
+  reportStage(name, error) {
+    if (!STAGE_ISSUES[name]) return;
+    this.reportingStage = true;
+    try { this.quiet(STAGE_ISSUES[name], error); } finally { this.reportingStage = false; }
+  }
+  stageReached(name) {
+    if (STAGE_ISSUES[name]) this.plugin.setIssue?.(STAGE_ISSUES[name], null);
+    if (name === "journal") this.ready = true;
+    if (STAGE_MILESTONES[name]) this.milestone(STAGE_MILESTONES[name], true);
+    if (name === "journal" || name === "scope") void this.joinWhenReady();
+  }
+  milestone(name, reached) {
+    try {
+      const { startupScheduler } = require("../orbit-core/runtime/startup");
+      const scheduler = startupScheduler(this.app);
+      if (reached) { scheduler.signal(name); this.signalled.add(name); }
+      else { scheduler.reset(name); this.signalled.delete(name); }
+    } catch (error) { this.plugin.logger?.warn?.("identity.milestone-failed", { milestone: name, error: error?.message }); }
+  }
+  watchStages() {
+    if (this.stagesWatched || this.disposed) return;
+    this.stagesWatched = true;
+    for (const event of STAGE_RETRY_EVENTS) this.plugin.registerEvent(this.app.workspace.on(event, () => this.queueStageRetry()));
+  }
+  queueStageRetry() {
+    if (this.disposed || this.retryQueued || this.reportingStage || ![...this.stages.values()].some(stage => stage.state === "failed")) return;
+    this.retryQueued = true;
+    queueMicrotask(() => { this.retryQueued = false; void this.resume(); });
+  }
+  assertJournalHealthy() {
+    const plugin = this.plugin, stage = this.stages.get("journal");
+    if (plugin.journalError || plugin.identityError || plugin.journal?.errors?.().length) throw stage?.error || new Error(plugin.journalError || plugin.identityError);
+  }
+  async reloadInvalidScope() {
+    const workspace = this.plugin.workspaceService;
+    if (workspace.scopeError) await workspace.loadScope();
+    if (workspace.scopeError) throw new Error(workspace.scopeError);
+  }
+  async restoreWorkspace() {
+    const workspace = this.plugin.workspaceService;
+    if (this.disposed || typeof workspace?.restore !== "function") return false;
+    try {
+      const published = await workspace.restore();
+      if (published && !this.disposed) this.milestone(STAGE_MILESTONES.workspace, true);
+      return Boolean(published);
+    } catch (error) {
+      this.plugin.logger?.warn?.("identity.workspace-restore-failed", { error: error?.message || "Error" });
+      return false;
+    }
+  }
+  async startWorkspace() {
+    const workspace = this.plugin.workspaceService;
+    try { await workspace.start(); }
+    catch (error) {
+      if (this.disposed || workspace.scopeError || typeof workspace.scan !== "function") throw error;
+      await workspace.scan();
+      workspace.schedulePacking?.();
+    }
+  }
+  async rescanWorkspace() {
+    const workspace = this.plugin.workspaceService;
+    if (workspace.scopeError) await workspace.loadScope();
+    await workspace.scan();
+    workspace.schedulePacking?.();
+  }
+  joinWhenReady() {
+    if (this.disposed || this.stageState("journal") !== "done" || this.stageState("scope") !== "done") return Promise.resolve(false);
+    return this.runStage("join", () => this.joinStage());
+  }
+  async joinStage() {
+    const workspace = this.plugin.workspaceService, known = new Set(workspace?.personalPaths || []);
     await this.join();
-    if (this.disposed) return;
-    const paths = this.app.vault.getMarkdownFiles().map(file => file.path).filter(path => this.allowed(path));
-    const exists = await this.app.vault.adapter.exists(this.baselinePath);
-    if (this.disposed) return;
-    if (exists) {
-      const data = JSON.parse(await this.app.vault.adapter.read(this.baselinePath));
-      if (this.disposed) return;
-      if (data.schema !== 1 || !Array.isArray(data.paths) || data.paths.some(p => !safePath(p))) throw new Error(t("Invalid local creation baseline. Review it before enabling automatic attribution."));
-      this.known = new Set(data.paths);
-      this.savedBaselinePayload = `${JSON.stringify({ schema: 1, paths: [...this.known].sort() }, null, 2)}\n`;
-    } else this.known = new Set(paths);
-    this.ready = true;
+    if (this.disposed || this.stageState("workspace") === "idle") return;
+    const unindexed = [...(workspace?.personalPaths || [])].filter(path => !known.has(path) && !workspace.documents?.has?.(path));
+    if (unindexed.length) workspace.schedule?.();
+  }
+  registerEditor() {
+    if (this.editorRegistered || this.disposed) return;
+    this.editorRegistered = true;
+    this.plugin.registerEditorSuggest(new MentionSuggest(this.app));
+    this.plugin.registerMarkdownPostProcessor((element, context) => this.renderMentions(element, context));
+    const mentions = liveMentionExtension(this);
+    if (mentions && typeof this.plugin.registerEditorExtension === "function") this.plugin.registerEditorExtension(mentions);
+    const contributions = contributionExtension(this);
+    if (contributions && typeof this.plugin.registerEditorExtension === "function") this.plugin.registerEditorExtension(contributions);
+    this.plugin.registerEvent(this.app.workspace.on("layout-change", () => { this.queueDecorate(); this.closeEpisodes(); }));
+    this.plugin.registerEvent(this.app.workspace.on("file-open", () => this.queueDecorate()));
+    this.plugin.registerEvent(this.app.metadataCache.on("changed", () => this.queueDecorate()));
+    this.plugin.registerEvent(this.app.workspace.on("orbit-identity:changed", () => this.queueDecorate()));
+    this.plugin.registerEvent(this.app.workspace.on("orbit-workspace:changed", () => this.queueDecorate()));
+    this.plugin.registerEvent(this.app.workspace.on("orbit-collab:changed", () => this.queueDecorate()));
+    this.plugin.registerEvent(this.app.workspace.on("orbit-language:changed", () => this.queueDecorate()));
+    this.observer = new MutationObserver(records => {
+      if (records.some(record => [...record.addedNodes].some(node => node.nodeType === 1 && !node.closest?.(".orbit-author-control, .orbit-person, .orbit-mention-live") && !node.classList?.contains("orbit-author-control")))) this.queueDecorate();
+    });
+    this.observed = new WeakSet();
+    this.queueDecorate();
+  }
+  installAttribution() {
+    if (this.attributionInstalled || this.disposed) return;
+    this.attributionInstalled = true;
     const extension = this; const vault = this.app.vault;
     this.originalCreate = vault.create;
     this.wrappedCreate = async function(path, data, ...args) {
@@ -495,41 +641,21 @@ class IdentityExtension {
       if (hiddenPath(old) && hiddenPath(file.path)) return;
       const intent = this.localCreates.get(old); this.clearIntent(old);
       if (intent?.file === file && this.allowed(file.path)) { this.localCreates.set(file.path, intent); this.schedule(file); }
-      if (!this.known.delete(old)) return;
-      if (this.allowed(file.path)) this.known.add(file.path);
-      this.scheduleBaselineSave();
     }));
     this.plugin.registerEvent(this.app.vault.on("delete", file => {
       if (hiddenPath(file.path)) return;
       this.clearIntent(file.path); this.episodes.delete(file);
-      if (this.known.delete(file.path)) this.scheduleBaselineSave();
     }));
-    await this.saveBaseline();
-    if (this.disposed) return;
-    this.plugin.registerEditorSuggest(new MentionSuggest(this.app));
-    this.plugin.registerMarkdownPostProcessor((element, context) => this.renderMentions(element, context));
-    const mentions = liveMentionExtension(this);
-    if (mentions && typeof this.plugin.registerEditorExtension === "function") this.plugin.registerEditorExtension(mentions);
-    const contributions = contributionExtension(this);
-    if (contributions && typeof this.plugin.registerEditorExtension === "function") this.plugin.registerEditorExtension(contributions);
-    this.plugin.registerEvent(this.app.workspace.on("layout-change", () => { this.queueDecorate(); this.closeEpisodes(); }));
-    this.plugin.registerEvent(this.app.workspace.on("file-open", () => this.queueDecorate()));
-    this.plugin.registerEvent(this.app.metadataCache.on("changed", () => this.queueDecorate()));
-    this.plugin.registerEvent(this.app.workspace.on("orbit-identity:changed", () => this.queueDecorate()));
-    this.plugin.registerEvent(this.app.workspace.on("orbit-workspace:changed", () => this.queueDecorate()));
-    this.plugin.registerEvent(this.app.workspace.on("orbit-collab:changed", () => this.queueDecorate()));
-    this.plugin.registerEvent(this.app.workspace.on("orbit-language:changed", () => this.queueDecorate()));
-    this.observer = new MutationObserver(records => {
-      if (records.some(record => [...record.addedNodes].some(node => node.nodeType === 1 && !node.closest?.(".orbit-author-control, .orbit-person, .orbit-mention-live") && !node.classList?.contains("orbit-author-control")))) this.queueDecorate();
-    });
-    this.observed = new WeakSet();
-    this.queueDecorate();
-    await this.plugin.workspaceService.start();
   }
   quiet(key, error) {
     if (typeof this.plugin.setIssue === "function") this.plugin.setIssue(key, error); else this.plugin.notifyError(error);
   }
-  async join() {
+  join() {
+    const run = this.joinQueue.then(() => this.joinOnce());
+    this.joinQueue = run.catch(() => {});
+    return run;
+  }
+  async joinOnce() {
     const actor = this.plugin.getActor();
     if (actor && !this.plugin.journal.get("member", actor)) await this.plugin.mutate("member", actor, { label: actor });
     if (actor) {
@@ -576,25 +702,6 @@ class IdentityExtension {
     Promise.resolve().then(() => panel ? board.openForMember(login, panel) : board.openForMember(login)).catch(card);
   }
   openBroadcast() { const actor = this.plugin.getActor?.(); if (actor) this.openMember(actor, "mentions"); }
-  scheduleBaselineSave() {
-    if (this.disposed || !this.ready) return;
-    this.baselineDirty = true;
-    clearTimeout(this.baselineTimer);
-    this.baselineTimer = setTimeout(() => {
-      this.baselineTimer = null;
-      void this.saveBaseline().catch(e => this.quiet("baseline", e));
-    }, BASELINE_SAVE_DELAY);
-  }
-  async saveBaseline({ force = false } = {}) {
-    if (this.disposed || !this.ready) return;
-    clearTimeout(this.baselineTimer); this.baselineTimer = null;
-    const sorted = [...this.known].sort();
-    const payload = `${JSON.stringify({ schema: 1, paths: sorted }, null, 2)}\n`;
-    if (!force && payload === this.savedBaselinePayload) { this.baselineDirty = false; return; }
-    await this.app.vault.adapter.write(this.baselinePath, payload);
-    this.savedBaselinePayload = payload;
-    this.baselineDirty = false;
-  }
   schedule(file) {
     if (!file || this.disposed) return;
     const path = file.path; clearTimeout(this.timers.get(path));
@@ -675,7 +782,6 @@ class IdentityExtension {
         })();
         if (written) await this.plugin.workspaceService.audit({ action: "new-note-attribution", actor, path, after: { Author: [...written.frontmatter.Author], orbit_owner: documentOwner(written.frontmatter) } });
       }
-      if (current()) { this.known.add(path); this.scheduleBaselineSave(); }
     } finally { if (!retry && this.localCreates.get(path) === intent) this.clearIntent(path); }
   }
   async withCreationProperties(path, data, intent) {
@@ -688,7 +794,7 @@ class IdentityExtension {
       const isUntracked = typeof quick === "boolean" ? quick : await untrackedSingle(base, path);
       if (!isUntracked || !this.creationTarget(path, intent.actor)) return data;
       const verdict = this.plugin.access?.can?.("create", path, { actor: intent.actor });
-      if (verdict && !verdict.ok && (verdict.enforced || verdict.reason === "loading" || verdict.reason === "protected")) return data;
+      if (accessBlocks(verdict)) return data;
       const date = localDate(), actor = intent.actor;
       const section = this.sectionOf(path);
       if (!section) return data;
@@ -739,31 +845,37 @@ class IdentityExtension {
   }
   async created(file, intent) {
     const path = file.path;
-    this.clearIntent(path); this.known.add(path); this.scheduleBaselineSave();
+    this.clearIntent(path);
     if (!intent.injected.agent) await this.plugin.workspaceService.audit({ action: "new-note-attribution", actor: intent.actor, path, after: intent.injected });
     this.plugin.setIssue?.("attribution", null);
   }
   sectionOf(path) {
     if (vaultPaths.agentFolderOf(path) !== null) return "agent";
     const plugins = this.app.plugins, split = plugins?.plugins?.["orbit-split-explorer"];
-    if (plugins?.enabledPlugins?.has?.("orbit-split-explorer") && (!split || split._loaded === false)) return null;
+    if (plugins?.enabledPlugins?.has?.("orbit-split-explorer") && (!split || split._loaded === false)) { this.splitViewWaiting(); return null; }
+    if (this.splitViewIssue) { this.splitViewIssue = false; this.plugin.setIssue?.("split-view", null); }
     try {
       const section = typeof split?.api?.sectionOf === "function" ? split.api.sectionOf(path) : split?.sectionOfPath?.(path);
       if (section === "human" || section === "agent") return section;
     } catch {}
     return "human";
   }
+  splitViewWaiting() {
+    if (this.splitViewIssue || this.disposed || !this.startedAt || Date.now() - this.startedAt < SPLIT_VIEW_LOAD_WAIT_MS) return;
+    this.splitViewIssue = true;
+    this.quiet("split-view", new Error(t("Orbit Split View did not load, so new notes get no properties.")));
+  }
   contributionTarget(file, actor) {
     if (this.disposed || !this.ready || !this.plugin.settings.autoAttributeNewNotes || !validLogin(actor) || this.plugin.getActor() !== actor) return null;
     if (!file || file.extension !== "md" || this.app.vault.getAbstractFileByPath(file.path) !== file || !this.allowed(file.path)) return null;
-    const path = file.path, lower = foldPath(path);
+    const path = file.path;
     if (inStore(path) || protectedPath(path) || drawing(path) || archivedPath(path, this.app) || this.plugin.workspaceService.personalPaths?.has(path) || this.templatePath(path)) return null;
     const accessVerdict = this.plugin.access?.can?.("edit", path, { actor });
-    if (accessVerdict && !accessVerdict.ok && (accessVerdict.enforced || accessVerdict.reason === "loading" || accessVerdict.reason === "protected")) return null;
+    if (accessBlocks(accessVerdict)) return null;
     const section = this.sectionOf(path);
     if (!section) return null;
     if (section === "agent") return "dates";
-    if ((this.plugin.workspaceService.scope?.excludedFolders || []).some(folder => { const f = foldPath(String(folder).trim().replace(/^\/+|\/+$/g, "")); return Boolean(f) && (lower === f || lower.startsWith(`${f}/`)); })) return "dates";
+    if (excludedFolderOf(this.plugin.workspaceService.scope?.excludedFolders, path)) return "dates";
     return "people";
   }
   templatePath(path) {
@@ -838,8 +950,7 @@ class IdentityExtension {
       const fm = read.frontmatter;
       const changed = episode.ended ? episode.changed : bodyOf(text, end) !== episode.baseline;
       if (!canEdit(documentPolicy(fm), actor)) return null;
-      const accessVerdict = this.plugin.access?.can?.("edit", path, { actor, doc: { owner: documentOwner(fm) || "", permission: fm.orbit_permission || "team", editors: documentLogins(fm.orbit_editors), assignees: documentLogins(fm.orbit_assignees) } });
-      if (accessVerdict && !accessVerdict.ok && (accessVerdict.enforced || accessVerdict.reason === "loading" || accessVerdict.reason === "protected")) return null;
+      if (accessBlocks(this.plugin.access?.can?.("edit", path, { actor, doc: accessDocOf(fm) }))) return null;
       if (!changed) {
         const reverted = revertedFrontmatter(fm, end, episode.applied, actor, text[end] || "");
         if (!reverted) return episode.applied ? { revert: true } : null;
@@ -954,13 +1065,11 @@ class IdentityExtension {
     });
     const authors = [...new Set(wanted)].filter(id => !dropped.has(id));
     if (has(properties, "Author") && JSON.stringify(authors) === JSON.stringify(before)) return { path, authors };
-    const docOf = fm => ({ owner: documentOwner(fm) || "", permission: fm.orbit_permission || "team", editors: documentLogins(fm.orbit_editors), assignees: documentLogins(fm.orbit_assignees) });
     const current = (fm = properties) => {
       if (this.disposed || this.plugin.getActor() !== actor || file.path !== path || this.app.vault.getAbstractFileByPath(path) !== file) throw new Error(t("The note or identity changed before updating the author."));
       this.plugin.validateNotePath(path); this.plugin.workspaceService.assertWrite();
-      this.plugin.access?.assert?.("edit", path, { actor, doc: docOf(fm) });
-      const folded = foldPath(path);
-      if ((this.plugin.workspaceService.scope?.excludedFolders || []).some(folder => { const f = foldPath(String(folder).trim().replace(/^\/+|\/+$/g, "")); return Boolean(f) && (folded === f || folded.startsWith(`${f}/`)); })) throw new Error(t("This document is excluded by the shared scope."));
+      this.plugin.access?.assert?.("edit", path, { actor, doc: accessDocOf(fm) });
+      if (excludedFolderOf(this.plugin.workspaceService.scope?.excludedFolders, path)) throw new Error(t("This document is excluded by the shared scope."));
       for (const leaf of this.app.workspace.getLeavesOfType?.("markdown") || []) {
         const view = leaf.view;
         if (view.file === file && view.editor?.getValue && view.editor.getValue().replace(/\r\n/g, "\n") !== raw.replace(/\r\n/g, "\n")) throw new Error(t("Save the document's unsaved text before changing its author."));
@@ -997,14 +1106,14 @@ class IdentityExtension {
     if (result.changed) {
       const fm = props.parse(text).frontmatter;
       assertCanEdit(documentPolicy(fm), actor);
-      this.plugin.access?.assert?.("edit", path, { actor, doc: { owner: documentOwner(fm) || "", permission: fm.orbit_permission || "team", editors: documentLogins(fm.orbit_editors), assignees: documentLogins(fm.orbit_assignees) } });
+      this.plugin.access?.assert?.("edit", path, { actor, doc: accessDocOf(fm) });
       await this.app.vault.process(file, data => {
         if (this.app.vault.getAbstractFileByPath(path) !== file || this.plugin.getActor() !== actor) throw new Error(t("The note or identity changed before updating the author."));
         result = props.plan(data, options);
         if (result.refused) throw refusal(path, result.refused);
         const liveFm = props.parse(data).frontmatter;
         assertCanEdit(documentPolicy(liveFm), actor);
-        this.plugin.access?.assert?.("edit", path, { actor, doc: { owner: documentOwner(liveFm) || "", permission: liveFm.orbit_permission || "team", editors: documentLogins(liveFm.orbit_editors), assignees: documentLogins(liveFm.orbit_assignees) } });
+        this.plugin.access?.assert?.("edit", path, { actor, doc: accessDocOf(liveFm) });
         return result.text;
       });
     }
@@ -1066,7 +1175,7 @@ class IdentityExtension {
         if (result.kept.length) totals.kept++;
         if (!dryRun && result.changed) {
           const accessVerdict = this.plugin.access?.can?.("edit", file.path, { actor });
-          const blockedByAccess = accessVerdict && !accessVerdict.ok && (accessVerdict.enforced || accessVerdict.reason === "loading" || accessVerdict.reason === "protected");
+          const blockedByAccess = accessBlocks(accessVerdict);
           const skip = blockedByAccess ? "access" : expected && expected[file.path] !== row.hash ? "changed" : this.unsaved(file, text) ? "unsaved" : "";
           if (skip) { row.skipped = skip; totals.skipped++; }
           else {
@@ -1210,15 +1319,7 @@ class IdentityExtension {
     }
   }
   dispose() {
-    clearTimeout(this.baselineTimer); this.baselineTimer = null;
-    if (this.baselineDirty && this.ready) {
-      const payload = `${JSON.stringify({ schema: 1, paths: [...this.known].sort() }, null, 2)}\n`;
-      if (payload !== this.savedBaselinePayload) {
-        this.savedBaselinePayload = payload;
-        void this.app.vault.adapter?.write?.(this.baselinePath, payload).catch(() => {});
-      }
-      this.baselineDirty = false;
-    }
+    for (const name of [...this.signalled]) this.milestone(name, false);
     this.disposed = true; this.ready = false; clearTimeout(this.decorateTimer); clearTimeout(this.folderTimer); this.folderTimer = null; for (const timer of [...this.timers.values(), ...this.contributions.values()]) clearTimeout(timer);
     this.contributions.clear(); for (const stop of [...(this.templateWatches?.values() || [])]) stop();
     if (this.app.vault.create === this.wrappedCreate) this.app.vault.create = this.originalCreate;

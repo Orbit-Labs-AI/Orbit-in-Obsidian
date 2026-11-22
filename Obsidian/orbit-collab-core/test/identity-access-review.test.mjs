@@ -23,6 +23,7 @@ const core = require(path.join(coreCollabDir, "core.js"));
 const coreStoreLayout = require(path.join(coreCollabDir, "store-layout.js"));
 const i18n = require(path.join(collabDir, "i18n.js"));
 const { validateTeam, validateDevice, TEAM_DEFAULTS, DECISION_FORMAT, validLogin, safeNotePath, newId } = core;
+globalThis.MutationObserver ??= class { observe() {} disconnect() {} };
 
 class TFile {
   constructor(p, stat = { mtime: 1000, size: 100 }) {
@@ -112,6 +113,8 @@ function makeObsidian(extra = {}) {
     addSettingTab() {}
     registerMarkdownCodeBlockProcessor() {}
     registerEditorExtension() {}
+    registerEditorSuggest() {}
+    registerMarkdownPostProcessor() {}
     unload() { this.onunload?.(); for (const cleanup of this.cleanups) cleanup(); }
   }
   class Setting {
@@ -577,7 +580,7 @@ test("V3-13, V3-14, V3-15, V3-29: unified review permissions, empty-FM banner, f
   assert.equal(processCalled, false);
 });
 
-test("V2-COMP-06, V3-06, V3-24: AccessHost loading gate, assert(), move isolation, folder normalization & pull-rename guard", async () => {
+test("V2-COMP-06, V3-06, V3-24: AccessHost loading gate, assert(), move isolation, folder normalization, and a rule follows a rename unless a pull names the path", async () => {
   const obsidian = makeObsidian();
   const overrides = makeOverrides();
   const { AccessHost } = loadLocal(path.join(identitySrcDir, "access.js"), obsidian, { overrides });
@@ -645,9 +648,12 @@ test("V2-COMP-06, V3-06, V3-24: AccessHost loading gate, assert(), move isolatio
 
   let rewrites = 0;
   host.write = async () => { rewrites++; };
-  host.syncPullingUntil = Date.now() + 5000;
-  await host.followRename(new TFile("Notes/moved.md"), "Notes/mine.md");
-  assert.equal(rewrites, 0);
+  host.pullPaths = new Set(["Restricted/a.md"]);
+  await host.followRename(new TFolder("Moved"), "Restricted");
+  assert.equal(rewrites, 0, "a path that a running pull names is left to the pull");
+  host.pullPaths = null;
+  await host.followRename(new TFolder("Moved"), "Restricted");
+  assert.equal(rewrites, 1, "a rename outside a pull rewrites the rule");
 });
 
 test("V3-06: request-router and Identity dialogs enforce AccessHost", async () => {
@@ -993,6 +999,35 @@ test("PERF-15 / V3-12 / V2-ARCH-08: maintenance version comparison unblocks 0.1.
     () => maintenance.withTimeout(new Promise(() => {}), 20, "Clean op"),
     /Clean op timed out after 20 ms/,
   );
+});
+
+test("Rebuild caches and clean up forgets the workspace's parse cache, so the build that runs reads every note again", async () => {
+  const obsidian = makeObsidian();
+  const baseOverrides = makeOverrides();
+  const storeLayout = loadLocal(path.join(collabDir, "store-layout.js"), obsidian, { overrides: baseOverrides });
+  storeLayout.setLayout(2);
+  const overrides = { ...baseOverrides, "../../orbit-collab-core/store-layout": storeLayout, "./store-layout": storeLayout };
+  const maintenance = loadLocal(path.join(identitySrcDir, "maintenance.js"), obsidian, { overrides });
+  let forgotten = 0, refreshed = 0;
+  const plugin = {
+    app: makeMemoryApp({}),
+    getActor: () => "alice",
+    isAdmin: () => false,
+    deviceId: () => "22222222-2222-4222-8222-222222222222",
+    devices: new Map(),
+    lifecycle: null,
+    workspaceService: { async forgetSourceCache() { forgotten++; assert.equal(refreshed, 0, "forgotten before the refresh reads the notes"); } },
+    journal: { errors: () => [], async resetCache() {} },
+    withJournal: run => run(),
+    reminderService: null,
+    logger: null,
+    async refresh() { refreshed++; },
+    async writeCatalog() {},
+  };
+  const cleaned = await maintenance.clean(plugin, { dryRun: false });
+  assert.deepEqual(cleaned.failed, []);
+  assert.equal(forgotten, 1);
+  assert.equal(refreshed, 1);
 });
 
 test("V3-29, V2-COMP-03, PERF-14: identity-extension defers on sectionOf=null, protects Agent folders, warms git cache non-blocking, preserves initial-FM undo", async (t) => {
@@ -1682,20 +1717,29 @@ test("PERF-14 regression: withCreationProperties injects frontmatter synchronous
   assert.equal(untouched, "正文\n");
 });
 
-test("PERF-03: orbit-identity owned modules avoid barrel core and orbit-collab-core/i18n while covering all t() keys", () => {
+test("PERF-03: orbit-identity owned modules evaluate neither the barrel core nor orbit-collab-core/i18n, and only plugin.js evaluates the journal", () => {
   const ownedFiles = [
     ...fs.readdirSync(identitySrcDir).filter(f => f.endsWith(".js")).map(f => path.join(identitySrcDir, f)),
     path.join(collabDir, "identity-extension.js"),
     path.join(collabDir, "review.js"),
   ];
+  class HostClass {}
+  const host = new Proxy({}, { get: (_, name) => (name === "setIcon" || name === "parseYaml" ? () => ({}) : HostClass) });
+  const pluginFile = path.join(identitySrcDir, "plugin.js");
+  const barrel = path.join(collabDir, "core.js"), legacyI18n = path.join(collabDir, "i18n.js"), journal = path.join(coreCollabDir, "journal.js");
   for (const file of ownedFiles) {
-    const src = fs.readFileSync(file, "utf8");
-    assert.equal(/require\(\s*["'](?:\.\/core|(?:\.\.\/)*orbit-collab-core\/i18n|\.\/i18n)["']\s*\)/.test(src), false, `Forbidden barrel/legacy i18n import in ${file}`);
-    if (file !== path.join(identitySrcDir, "plugin.js")) {
-      assert.equal(/orbit-core\/collab\/journal/.test(src), false, `Unexpected journal import outside plugin.js: ${file}`);
+    const loaded = new Set();
+    loadLocal(file, host, { onModule: name => loaded.add(name) });
+    assert.ok(loaded.size > 0, file);
+    assert.equal(loaded.has(legacyI18n), false, `${file} evaluates orbit-collab-core/i18n.js`);
+    if (file === pluginFile) {
+      assert.ok(loaded.has(journal) && loaded.has(barrel), "the check sees the modules that plugin.js evaluates");
+      continue;
     }
+    assert.equal(loaded.has(barrel), false, `${file} evaluates the barrel orbit-collab-core/core.js`);
+    assert.equal(loaded.has(journal), false, `${file} evaluates the journal outside plugin.js`);
   }
-  const pluginSrc = fs.readFileSync(path.join(identitySrcDir, "plugin.js"), "utf8");
+  const pluginSrc = fs.readFileSync(pluginFile, "utf8");
   assert.match(pluginSrc, /^const BUILD = "\d{4}\.\d{2}\.\d{2}(?:-dev\.\d+)?";$/m);
   assert.match(pluginSrc, /registerCatalogs\(\[/);
 });

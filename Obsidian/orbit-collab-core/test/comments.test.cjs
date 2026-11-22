@@ -17,11 +17,13 @@ function fixture(entries = { "Notes/a.md": "Before\nA selected passage\nAfter\n"
   const adapter = { exists: async p => files.has(p) || folders.has(p), mkdir: async p => folders.add(p),
     read: async p => { reads.push(p); if (!files.has(p)) throw new Error("Missing source"); return files.get(p); },
     write: async (p, raw) => { writes.push(p); put(p, raw); },
+    rename: async (from, to) => { const raw = files.get(from); if (raw === undefined) throw new Error("Missing rename source"); files.delete(from); objects.delete(from); put(to, raw); },
     list: async p => ({ files: [...files.keys()].filter(file => file.startsWith(`${p}/`) && !file.slice(p.length + 1).includes("/")), folders: [] }) };
   const app = { plugins: { plugins: {} }, vault: { adapter, getAbstractFileByPath: p => objects.get(p), getMarkdownFiles: () => [...objects.values()].filter(file => file.path.endsWith(".md")),
     read: file => adapter.read(file.path), createFolder: adapter.mkdir, create: async (p, raw) => { await adapter.write(p, raw); return objects.get(p); }, process: async (file, callback) => adapter.write(file.path, callback(files.get(file.path))) },
     workspace: { trigger() {}, getLeavesOfType: () => [] } };
-  const plugin = { app, settingsTrusted: true, settings: {}, getActor: () => actor, getMembers: () => [], withJournal: callback => callback(),
+  const memberFolders = { async ensureMemberFolders(login) { const memberFolder = `团队/成员与分工/${login} (@${login})`; await adapter.mkdir(memberFolder); return { memberFolder, tasksPath: `${memberFolder}/任务与待办.md` }; } };
+  const plugin = { app, settingsTrusted: true, settings: {}, getActor: () => actor, getMembers: () => [], withJournal: callback => callback(), extension: memberFolders,
     validateNotePath(p) { if (!md.safePath(p) || p.startsWith("Notes/Blocked/")) throw new Error("Excluded source"); } };
   const workspace = plugin.workspaceService = new WorkspaceService(plugin);
   const comments = plugin.commentsService = new CommentsService(plugin);

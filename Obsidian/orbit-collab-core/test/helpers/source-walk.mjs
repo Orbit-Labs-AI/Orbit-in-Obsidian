@@ -3,6 +3,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as commentTool from "../../../orbit-core/build/comments.mjs";
+import { LOWER_RATCHETS_COMMAND, lowerJsonFile, lowersRatchets } from "./ratchet.mjs";
+import { PLUGIN_FOLDER_NAMES } from "../../plugins.mjs";
 
 const { scanCss, scanJavaScript } = commentTool;
 const helperFolder = path.dirname(fileURLToPath(import.meta.url));
@@ -11,18 +13,7 @@ const OBSIDIAN_ROOT = path.resolve(helperFolder, "../../..");
 export const ALLOWLIST_FOLDER = path.resolve(helperFolder, "../allowlists");
 export const ALLOWLIST_FOLDER_REL = "orbit-collab-core/test/allowlists";
 
-export const COLLAB_PLUGINS = Object.freeze([
-  "orbit-identity",
-  "orbit-board",
-  "orbit-decisions",
-  "orbit-comments",
-  "orbit-notify",
-  "orbit-sync",
-  "orbit-projects",
-  "tweet-card",
-  "split-explorer",
-  "diagrams",
-]);
+export const COLLAB_PLUGINS = PLUGIN_FOLDER_NAMES;
 const CORE_ROOTS = Object.freeze(["orbit-core", "orbit-collab-core"]);
 export const SOURCE_ROOTS = Object.freeze([...CORE_ROOTS, ...COLLAB_PLUGINS]);
 const KIT_FOLDERS = Object.freeze(["orbit-core/ui/", "orbit-core/styles/"]);
@@ -54,6 +45,10 @@ export const RULE_CHECKS = Object.freeze([
   "catalog-placeholders",
   "agent-operations",
   "frame-timing",
+  "format-characters",
+  "appended-test-code",
+  "logger-dispose",
+  "diagnostics-version",
 ]);
 
 export const PLUGIN_SCOPE_PREFIXES = Object.freeze({
@@ -847,14 +842,45 @@ function ruleReport(rule, check, { fresh, gone }) {
     for (const site of fresh) lines.push(`  Obsidian/${site.file}:${site.line}  ${site.key}`);
   }
   if (gone.length) {
-    lines.push(`Allow-list entries of check "${check}" whose site is gone (${gone.length}); remove each from the "${check}" section of ${ALLOWLIST_FOLDER_REL}/<root>.json:`);
+    lines.push(`Allow-list entries of check "${check}" whose site is gone (${gone.length}); remove each from the "${check}" section of ${ALLOWLIST_FOLDER_REL}/<root>.json, or let ${LOWER_RATCHETS_COMMAND} remove them:`);
     for (const site of gone) lines.push(`  ${ALLOWLIST_FOLDER_REL}/${rootOf(site.file)}.json  "${site.file}": "${site.key}"`);
   }
   return lines.join("\n");
 }
 
+export function withoutSites(sections, check, gone) {
+  const next = structuredClone(sections ?? {});
+  for (const { file, key } of gone) {
+    const sites = next[check]?.[file];
+    const index = Array.isArray(sites) ? sites.indexOf(key) : -1;
+    if (index < 0) continue;
+    sites.splice(index, 1);
+    if (!sites.length) delete next[check][file];
+    if (!Object.keys(next[check]).length) delete next[check];
+  }
+  return Object.keys(next).length ? next : null;
+}
+
+export function removeAllowedSites(check, gone, { folder = ALLOWLIST_FOLDER } = {}) {
+  const byRoot = new Map();
+  for (const site of gone) {
+    const root = rootOf(site.file);
+    if (!byRoot.has(root)) byRoot.set(root, []);
+    byRoot.get(root).push(site);
+  }
+  for (const [root, sites] of byRoot) {
+    lowerJsonFile(path.join(folder, `${root}.json`), sections => withoutSites(sections, check, sites), { format: canonicalAllowlist });
+  }
+  allowlistCache = null;
+}
+
 export function checkSites(t, { check, rule, sites }) {
-  const comparison = compareSites(allowedSites(check), sites);
+  let comparison = compareSites(allowedSites(check), sites);
+  if (comparison.gone.length && lowersRatchets()) {
+    removeAllowedSites(check, comparison.gone);
+    t?.diagnostic?.(`Lowered the allow-lists: removed ${comparison.gone.length} gone site(s) of check "${check}"`);
+    comparison = { fresh: comparison.fresh, gone: [] };
+  }
   const counts = countsByRoot(sites);
   t?.diagnostic?.(`${check}: ${sites.length} allowed site(s)${counts.length ? ` (${counts.map(([root, count]) => `${root} ${count}`).join(", ")})` : ""}`);
   return { ...comparison, ok: !comparison.fresh.length && !comparison.gone.length, message: ruleReport(rule, check, comparison) };

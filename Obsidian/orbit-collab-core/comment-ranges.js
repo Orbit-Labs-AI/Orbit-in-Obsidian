@@ -107,6 +107,8 @@ function exactSectionMap(source, info, rendered) {
 const WORD_CHAR = /[\p{L}\p{N}_]/u;
 const PUNCT_CHAR = /[\p{P}\p{S}]/u;
 const ESCAPABLE = /^[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]$/;
+const THEMATIC_BREAK = /^[ \t]{0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+const thematicBreak = line => THEMATIC_BREAK.test(line);
 function isSpace(ch) { return !ch || /\s/.test(ch); }
 function isPunct(ch) { return Boolean(ch && PUNCT_CHAR.test(ch)); }
 function isWord(ch) { return Boolean(ch && WORD_CHAR.test(ch)); }
@@ -146,6 +148,9 @@ function extractBlockSlices(raw) {
       const callout = restAfterQuote.match(/^[ \t]*\[![^\]]+\][+-]?[ \t]*/);
       off += callout[0].length;
       flushBefore = true;
+    } else if (!quote && thematicBreak(restAfterQuote)) {
+      off = line.length;
+      flushBefore = true;
     } else if (/^[ \t]{0,3}#{1,6}(?:[ \t]+|$)/.test(restAfterQuote)) {
       const heading = restAfterQuote.match(/^[ \t]{0,3}#{1,6}[ \t]*/);
       off += heading[0].length;
@@ -157,9 +162,6 @@ function extractBlockSlices(raw) {
     } else if (/^[ \t]*\[\^[^\]]+\]:[ \t]*/.test(restAfterQuote)) {
       const fn = restAfterQuote.match(/^[ \t]*\[\^[^\]]+\]:[ \t]*/);
       off += fn[0].length;
-      flushBefore = true;
-    } else if (/^[ \t]{0,3}(?:[-*_])(?:\s*\1){2,}[ \t]*$/.test(restAfterQuote) && !quote) {
-      off = line.length;
       flushBefore = true;
     }
     let bodyEnd = lineEnd;
@@ -588,4 +590,4 @@ function formattedSectionMap(source, info, rendered) {
   }
   return buildSectionResult(from, raw.length, rendered.length, anchors);
 }
-module.exports = { stackedRanges, underlineStyle, attachedRanges, documentAnchors, threadOwners, exactSectionMap, formattedSectionMap, documentOf, lineStarts };
+module.exports = { stackedRanges, underlineStyle, attachedRanges, documentAnchors, threadOwners, exactSectionMap, formattedSectionMap, documentOf, lineStarts, thematicBreak };

@@ -14,7 +14,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const OBSIDIAN_ROOT = path.resolve(__dirname, "../..");
 const NOTIFY_SRC = path.resolve(OBSIDIAN_ROOT, "orbit-notify/src");
 
-const { loadLocal } = require("./load.cjs");
+const { loadLocal, createSandbox } = require("./load.cjs");
 const { digest, splitFrontmatter } = require("../markdown");
 const { lineKey } = require("../reveal");
 const { sanitizeRenderedDom } = require("../../orbit-core/markdown/safe-markdown");
@@ -347,6 +347,9 @@ const statsBuild = loadLocal(path.join(NOTIFY_SRC, "stats-build.js"), defaultHos
 const statsDataMod = loadLocal(path.join(NOTIFY_SRC, "stats-data.js"), defaultHost, {
   overrides: { "./stats-records": statsRecords, "./stats-build": statsBuild },
 });
+const statsCacheMod = require(path.join(NOTIFY_SRC, "stats-cache.js"));
+const { createStatsLock } = require(path.join(NOTIFY_SRC, "stats-lock.js"));
+const quietScheduler = () => ({ reached: () => false, when: () => new Promise(() => {}) });
 const releasesMod = loadLocal(path.join(NOTIFY_SRC, "releases.js"), defaultHost);
 const teamFeedMod = loadLocal(path.join(NOTIFY_SRC, "team-feed.js"), defaultHost);
 const todosMod = loadLocal(path.join(NOTIFY_SRC, "todos.js"), defaultHost);
@@ -370,6 +373,7 @@ function makeStatsHarness({ dir = "", api = null, git = null } = {}) {
       this.active = true;
       this.epoch = 0;
       this.statsVersion = 0;
+      this.statsOptions = { scheduler: quietScheduler() };
       this.files = new Map();
       this.frontmatters = new Map();
       this.app = {
@@ -438,11 +442,10 @@ test("V2-COMP-01 & V2-COMP-02: the Notify bundle carries the kit's charts layer,
 });
 
 test("V2-ARCH-02 & V2-ARCH-07: stats modules export clean split and splitFrontmatter handles BOM/CRLF YAML", () => {
+  assert.equal(typeof statsDataMod.Stats.prototype.statsData, "function", "stats-data holds only the plugin's statistics methods");
   for (const name of ["SCORE", "classOf", "frontMatterInfo", "frontMatterEnd", "copiesOf", "dayBuilder", "dayRecords", "AGENT_PAGE", "AGENT_KNOWN"]) {
-    assert.equal(statsRecords[name], statsDataMod[name], `stats-data should re-export ${name}`);
+    assert.ok(statsRecords[name] !== undefined, `stats-records exports ${name}`);
   }
-  assert.equal(statsDataMod.buildStats, statsBuild.buildStats);
-  assert.equal(statsDataMod.statsView, statsBuild.statsView);
 
   const crlfAgent = "\uFEFF---\r\norigin: \"Agent\"\r\ntitle: \"X\"\r\n---\r\nFirst body line.\r\nSecond line.";
   const info = statsRecords.frontMatterInfo(crlfAgent);
@@ -510,35 +513,40 @@ test("V3-22: unsafe HTML elements, event handlers, javascript URIs and CSS expre
 });
 
 test("PERF-01: statsDays merges fileEvents/addedFiles across chunks and prioritizes foreground locks", async () => {
-  let fileEventsCalls = 0, addedFilesCalls = 0;
+  let fileEventsCalls = 0, addedFilesCalls = 0, patchLogs = 0;
+  const head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const today = dayKey(Date.now());
+  const shas = Array.from({ length: 28 }, (_, i) => (i + 1).toString(16).padStart(40, "0"));
   const fakeGit = {
-    head: async () => "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    dayIndex: async () => [],
+    head: async () => head,
+    dayIndex: async () => shas.map((sha, i) => ({ sha, at: Date.parse(`${addDays(today, -i)}T12:00:00`) })),
     commitBefore: async () => "",
     fileEvents: async () => { fileEventsCalls++; return []; },
     addedFiles: async () => { addedFilesCalls++; return []; },
-    patchLog: async () => {},
+    patchLog: async () => { patchLogs++; },
     blobs: async () => new Map(),
     ignored: async () => false,
   };
   const harness = makeStatsHarness({ dir: os.tmpdir(), git: fakeGit });
+  const engine = harness.statsEngine();
+  const generation = await engine.cache.open({ identity: "absent" });
   const days = [];
-  const today = dayKey(Date.now());
   for (let i = 0; i < 28; i++) days.push(addDays(today, -i));
-  const index = new Map(days.map(d => [d, { key: `1:${d}`, commits: 0, shas: [] }]));
-  index.history = days.at(-1);
-  const cache = { key: "tz:0", zone: "", tz: 0, days: new Map(), dirty: false, writable: false, epoch: 1 };
-
-  await harness.statsDays(days, { git: fakeGit, head: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", index, cache });
+  await generation.index.cover(fakeGit, head, days.at(-1));
+  const computed = await engine.days(days, { ready: { git: fakeGit, head }, generation, priority: "foreground" });
+  assert.equal(computed, 28);
   assert.equal(fileEventsCalls, 1, "28-day scan (4 chunks) must run one merged fileEvents call");
   assert.equal(addedFilesCalls, 1, "28-day scan (4 chunks) must run one merged addedFiles call");
+  assert.equal(patchLogs, 4, "one patch log per chunk of seven days");
+  harness.dropStats();
 
+  const lock = createStatsLock();
   const order = [];
   let releaseHold;
-  const hold = harness.statsLocked(() => new Promise(resolve => { releaseHold = resolve; }), { priority: "foreground" });
+  const hold = lock.run(() => new Promise(resolve => { releaseHold = resolve; }), { priority: "foreground" });
   await Promise.resolve();
-  const bg = harness.statsLocked(() => order.push("bg"), { priority: "background" });
-  const fg = harness.statsLocked(() => order.push("fg"), { priority: "foreground" });
+  const bg = lock.run(() => order.push("bg"), { priority: "background" });
+  const fg = lock.run(() => order.push("fg"), { priority: "foreground" });
   releaseHold();
   await Promise.all([hold, bg, fg]);
   assert.deepEqual(order, ["fg", "bg"]);
@@ -646,13 +654,12 @@ test("PERF-13: statsMemo reuses results, keywords.days getters evaluate lazily, 
     assert.equal(figureAfter, figureBefore, "figure tile should update DOM in place on scope switch");
     assert.equal(figureAfter.textContent, "120");
 
-    const gridEl = hostEl.querySelector(".orbit-ui-widget-grid");
-    const gridObservers = observers.filter(obs => obs.targets.has(gridEl));
-    assert.ok(gridObservers.length >= 1, "grid ResizeObserver should be registered");
-    const rafBefore = scheduledRaf;
-    for (const obs of gridObservers) obs.cb([{ target: gridEl }]);
-    for (const obs of gridObservers) obs.cb([{ target: gridEl }]);
-    assert.equal(scheduledRaf, rafBefore + 1, "burst resize callbacks should batch into one frame");
+    const wordsBody = wordsTile.querySelector(".orbit-ui-widget-body");
+    const bodyObservers = observers.filter(obs => obs.targets.has(wordsBody));
+    assert.ok(bodyObservers.length >= 1, "tile bodies should be observed for their size");
+    for (const obs of bodyObservers) obs.cb([{ target: wordsBody, contentRect: { width: 300, height: 120 } }]);
+    for (const obs of bodyObservers) obs.cb([{ target: wordsBody, contentRect: { width: 300, height: 120 } }]);
+    assert.equal(wordsTile.querySelector(".orbit-ui-stat-value"), figureBefore, "a burst of size reports redraws no tile whose drawing does not depend on its size");
     await new Promise(r => setTimeout(r, 20));
   } finally {
     board?.destroy?.();
@@ -668,7 +675,9 @@ test("PERF-08: adaptive idle backoff doubles delay to 600s max and resets on Orb
     git("commit", "-q", "-m", "Init");
 
     const { host } = uiFixture();
-    const OrbitNotifyPlugin = loadLocal(path.join(NOTIFY_SRC, "plugin.js"), host);
+    const sandbox = createSandbox(host);
+    const OrbitNotifyPlugin = sandbox.require(path.join(NOTIFY_SRC, "plugin.js"));
+    const { place } = sandbox.require(path.resolve(NOTIFY_SRC, "../../orbit-collab-core/store-layout.js"));
     const plugin = new OrbitNotifyPlugin();
     plugin.active = true;
     plugin.epoch = 0;
@@ -709,7 +718,7 @@ test("PERF-08: adaptive idle backoff doubles delay to 600s max and resets on Orb
     git("commit", "-q", "-m", "Pull");
     let invalidated = 0;
     plugin.invalidateReleases = () => { invalidated++; };
-    await plugin.onSyncPulled({ at: 2, changed: [".orbit-collab/releases/orbit-collab-v0.1.0.json"] });
+    await plugin.onSyncPulled({ at: 2, changed: [`${place("releases")}/orbit-collab-v0.1.0.json`] });
     assert.equal(plugin.pollDelay, 60000);
     assert.equal(invalidated, 1);
     assert.deepEqual(scheduleCalls.at(-1), { feed: true, releases: true });
@@ -856,7 +865,6 @@ test("NOTIFY-BUG-03: classOf prefers Assisted-by, bulkWrites exclude Agent score
   const records = await statsRecords.dayRecords(commits, {
     skip: () => false,
     skipFile: () => false,
-    members: [{ id: "alice", label: "Alice" }],
     frontMatter: blobMap,
     days: new Set([day]),
   });
@@ -971,7 +979,7 @@ test("NOTIFY-BUG-05: keyword privacy threshold counts canonical docs cleanly acr
 
   const { host } = uiFixture();
   const { teamModel } = loadLocal(path.join(NOTIFY_SRC, "stats-team.js"), host);
-  const collabStatsLocale = require("../locales/stats");
+  const collabStatsLocale = require("../../orbit-core/locales/collab/stats");
   const coreCollabStatsLocale = require("../../orbit-core/locales/collab/stats");
   const expectedKey = "A word that fewer than three pages hold is left out: it is those pages' own subject matter, not a subject of the team's work.";
   const expectedZh = collabStatsLocale[expectedKey];
@@ -983,8 +991,8 @@ test("NOTIFY-BUG-05: keyword privacy threshold counts canonical docs cleanly acr
   assert.ok(ruleText.includes(expectedKey) || ruleText.includes(expectedZh), "keywordRule must use shared locale copy");
 });
 
-test("NOTIFY-BUG-06: CACHE_VERSION=3, manual refresh forces baseline days, and cross-midnight D+A keeps net zero", async () => {
-  assert.equal(statsDataMod.CACHE_VERSION, 3);
+test("NOTIFY-BUG-06: CACHE_VERSION=4, manual refresh forces baseline days, and cross-midnight D+A keeps net zero", async () => {
+  assert.equal(statsCacheMod.STATS_CACHE_VERSION, 4);
 
   const forcedSeen = [];
   const today = dayKey(Date.now());
@@ -1002,11 +1010,11 @@ test("NOTIFY-BUG-06: CACHE_VERSION=3, manual refresh forces baseline days, and c
       ignored: async () => false,
     },
   });
-  harness.statsDays = async (days, opts) => {
-    for (const d of opts.force || []) forcedSeen.push(d);
+  harness.statsEngine().days = async (days, opts) => {
+    if (opts.force) forcedSeen.push(...days);
     return 0;
   };
-  await harness.computeStats(7, { refresh: true });
+  await harness.statsData({ days: 7, refresh: true });
   harness.dropStats();
   assert.equal(forcedSeen.length, 14, "manual refresh must force both 7 target days and 7 baseline days");
   assert.ok(forcedSeen.includes(addDays(today, -13)), "oldest baseline day must be forced on refresh");
@@ -1030,7 +1038,6 @@ test("NOTIFY-BUG-06: CACHE_VERSION=3, manual refresh forces baseline days, and c
     moved,
     skip: () => false,
     skipFile: () => false,
-    members: [{ id: "alice", label: "Alice" }],
     days: new Set(["2026-11-10", "2026-11-11"]),
   });
   assert.equal((records["2026-11-10"].series.alice?.pages["Inbox/Draft.md"]?.[statsRecords.FLAGS] || 0) & statsRecords.DELETED, 0);
@@ -1048,68 +1055,45 @@ test("NOTIFY-BUG-06: CACHE_VERSION=3, manual refresh forces baseline days, and c
       getActor: () => "alice",
       getMembers: () => members,
       list: () => [],
-      journal: { revision: () => "1" },
+      journalRevision: () => "1",
     });
     const cacheFile = path.join(dir, ".obsidian/plugins/orbit-notify/stats-cache/days-v1.json");
+    const readWith = async (harness, seen) => {
+      const engine = harness.statsEngine();
+      const original = engine.days.bind(engine);
+      engine.days = async (daysToRun, opts) => {
+        seen.push(...daysToRun);
+        return original(daysToRun, opts);
+      };
+      try {
+        await harness.statsData({ days: 7 });
+        await engine.cache.save();
+      } finally {
+        harness.dropStats();
+      }
+    };
 
-    const h1 = makeStatsHarness({ dir, api: makeApi([{ id: "alice", label: "Alice" }]) });
-    try {
-      await h1.computeStats(7);
-      await h1.saveStatsCache();
-    } finally {
-      h1.dropStats();
-    }
+    await readWith(makeStatsHarness({ dir, api: makeApi([{ id: "alice", label: "Alice" }]) }), []);
     const saved1 = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
-    assert.equal(saved1.version, 3);
+    assert.equal(saved1.version, 4);
     assert.equal(typeof saved1.rules, "string");
     assert.equal(saved1.rules.length, 64);
     assert.ok(Object.keys(saved1.days || {}).length >= 1);
 
-    const h2 = makeStatsHarness({ dir, api: makeApi([{ id: "alice", label: "Alice" }]) });
     const hitStale = [];
-    const origStatsDays2 = h2.statsDays.bind(h2);
-    h2.statsDays = async (daysToRun, opts) => {
-      hitStale.push(...daysToRun);
-      return origStatsDays2(daysToRun, opts);
-    };
-    try {
-      await h2.computeStats(7);
-    } finally {
-      h2.dropStats();
-    }
-    assert.equal(hitStale.length, 0, "matching roster and exclusion rules digest must hit cached days");
+    await readWith(makeStatsHarness({ dir, api: makeApi([{ id: "alice", label: "Alice" }]) }), hitStale);
+    assert.equal(hitStale.length, 0, "matching exclusion rules must hit cached days");
 
-    const h3 = makeStatsHarness({ dir, api: makeApi([{ id: "alice", label: "Alice" }, { id: "bob", label: "Bob" }]) });
     const rosterStale = [];
-    const origStatsDays3 = h3.statsDays.bind(h3);
-    h3.statsDays = async (daysToRun, opts) => {
-      rosterStale.push(...daysToRun);
-      return origStatsDays3(daysToRun, opts);
-    };
-    try {
-      await h3.computeStats(7);
-      await h3.saveStatsCache();
-    } finally {
-      h3.dropStats();
-    }
-    assert.ok(rosterStale.length >= 7, "roster change must invalidate cached days");
+    await readWith(makeStatsHarness({ dir, api: makeApi([{ id: "alice", label: "Alice" }, { id: "bob", label: "Bob" }]) }), rosterStale);
+    assert.equal(rosterStale.length, 0, "a roster change counts no day again: mentions resolve when the result is built");
     const saved3 = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
-    assert.notEqual(saved3.rules, saved1.rules, "cache rules digest must change on roster update");
+    assert.equal(saved3.rules, saved1.rules, "the cache rules digest does not depend on the roster");
 
     const h4 = makeStatsHarness({ dir, api: makeApi([{ id: "alice", label: "Alice" }, { id: "bob", label: "Bob" }]) });
     h4.app.vault.getConfig = key => (key === "userIgnoreFilters" ? ["Drafts/"] : undefined);
     const exclusionStale = [];
-    const origStatsDays4 = h4.statsDays.bind(h4);
-    h4.statsDays = async (daysToRun, opts) => {
-      exclusionStale.push(...daysToRun);
-      return origStatsDays4(daysToRun, opts);
-    };
-    try {
-      await h4.computeStats(7);
-      await h4.saveStatsCache();
-    } finally {
-      h4.dropStats();
-    }
+    await readWith(h4, exclusionStale);
     assert.ok(exclusionStale.length >= 7, "exclusion rules change must invalidate cached days");
     const saved4 = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
     assert.notEqual(saved4.rules, saved3.rules, "cache rules digest must change on exclusion filter update");
@@ -1258,6 +1242,35 @@ test("NOTIFY-BUG-07: team graph drops agent accounts, Monday weekday is 1 start-
     assert.equal(board.editing, false);
   } finally {
     delete globalThis.ResizeObserver;
+    delete globalThis.activeDocument;
+  }
+});
+
+test("the ranking shows its legend only when the tile has room for it, and decides without reading layout", () => {
+  const { document, host } = uiFixture();
+  globalThis.activeDocument = document;
+  try {
+    const { teamModel, rankingLegendFits, RANKING_ROW_PX, RANKING_LEGEND_LINE_PX, RANKING_LEGEND_ITEM_PX } = loadLocal(path.join(NOTIFY_SRC, "stats-team.js"), host);
+    assert.equal(rankingLegendFits({ width: RANKING_LEGEND_ITEM_PX * 6, height: RANKING_ROW_PX * 2 + RANKING_LEGEND_LINE_PX, rows: 2, notes: 0, items: 6 }), true);
+    assert.equal(rankingLegendFits({ width: RANKING_LEGEND_ITEM_PX * 3, height: RANKING_ROW_PX * 2 + RANKING_LEGEND_LINE_PX, rows: 2, notes: 0, items: 6 }), false, "a legend that wraps to two lines needs two lines of room");
+    const today = dayKey(Date.now());
+    const roster = ["alice", "bob", "carol", "dave", "erin", "frank"].map((id, index) => ({ id, label: id, hue: index * 50 }));
+    const stats = statsBuild.buildStats({
+      records: { [today]: { day: today, key: "1:r", commits: 6, series: Object.fromEntries(roster.map(item => [item.id, { commits: 1, files: 0, hours: new Array(24).fill(0), pages: { [`Notes/${item.id}.md`]: [50, 0, 0, 0, 0, 0, 0, 0, 8] }, terms: [], mentions: [] }])) } },
+      roster,
+      range: { days: 7, to: today },
+    });
+    const model = teamModel();
+    const ranking = model.widgets.find(item => item.id === "ranking");
+    const draw = height => {
+      const body = document.createElement("div");
+      Object.defineProperty(body, "scrollHeight", { get() { throw new Error("the ranking read layout"); } });
+      ranking.draw({ stats, body, tile: { setEmpty() {} }, scope: null, setScope() {}, against: () => "", chart: item => item, width: () => 480, height: () => height, onUpdate() {} });
+      return body;
+    };
+    assert.ok(draw(600).querySelector(".orbit-notify-stats-legend"), "a tall tile shows the legend");
+    assert.equal(draw(200).querySelector(".orbit-notify-stats-legend"), null, "six rows leave no room for it in a short tile");
+  } finally {
     delete globalThis.activeDocument;
   }
 });

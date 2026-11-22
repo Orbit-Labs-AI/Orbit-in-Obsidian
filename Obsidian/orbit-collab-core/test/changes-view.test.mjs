@@ -1,0 +1,462 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+
+import { loadOrbitModule } from "../../orbit-core/test/helpers/kit-dom.mjs";
+import { StubEventTarget, createListenerRegistry, createStubDocument } from "./helpers/stub-dom.mjs";
+
+const require = createRequire(import.meta.url);
+const NODE_MODULES = Object.fromEntries(["node:child_process", "node:fs", "node:path", "node:string_decoder", "node:crypto"].map(name => [name, require(name)]));
+const MINUTE_MS = 60000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
+const sha = index => index.toString(16).padStart(40, "0");
+const settle = async (turns = 12) => { for (let turn = 0; turn < turns; turn++) await new Promise(resolve => setImmediate(resolve)); };
+
+function eventHub() {
+  const handlers = new Map();
+  return {
+    on(name, fn) {
+      const ref = { name, fn };
+      if (!handlers.has(name)) handlers.set(name, new Set());
+      handlers.get(name).add(ref);
+      return ref;
+    },
+    offref(ref) { handlers.get(ref?.name)?.delete(ref); },
+    trigger(name, ...args) { for (const ref of [...(handlers.get(name) || [])]) ref.fn(...args); },
+    count(name) { return handlers.get(name)?.size || 0; },
+  };
+}
+
+function fakeGit(history) {
+  const calls = { noteLog: [], blobs: 0, diff: [], head: 0 };
+  const git = {
+    calls,
+    disposed: false,
+    headSha: history.head,
+    async head() { calls.head++; return git.headSha; },
+    async noteLog(path, limit) { calls.noteLog.push({ path, limit }); if (history.hold) await history.hold; return history.commits(path, limit); },
+    async blobs(specs) {
+      calls.blobs++;
+      const found = new Map();
+      for (const spec of specs) { const text = history.text(spec); found.set(spec, text === null ? { missing: true } : { text }); }
+      return found;
+    },
+    async diff(base, head, paths = []) { calls.diff.push({ base, head, paths: [...paths] }); return history.diff ? history.diff(base, head, paths) : []; },
+    async exists() { return true; },
+    dispose() { git.disposed = true; },
+  };
+  return git;
+}
+
+function createWindow() {
+  const registry = createListenerRegistry();
+  const doc = createStubDocument(registry);
+  const win = new StubEventTarget(registry);
+  const timers = new Map(), frames = new Map();
+  let now = 0, serial = 0;
+  const observerClass = () => class {
+    constructor(callback) { this.callback = callback; this.targets = new Set(); }
+    observe(target) { this.targets.add(target); }
+    unobserve(target) { this.targets.delete(target); }
+    disconnect() { this.targets.clear(); }
+  };
+  Object.assign(win, {
+    document: doc,
+    setTimeout(callback, delay = 0) { const id = ++serial; timers.set(id, { callback, at: now + Math.max(0, Number(delay) || 0) }); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    requestAnimationFrame(callback) { const id = ++serial; frames.set(id, callback); return id; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+    getComputedStyle: element => element?.style ?? { getPropertyValue: () => "" },
+    matchMedia: query => ({ media: String(query), matches: false, addEventListener() {}, removeEventListener() {} }),
+    performance: { now: () => now, mark() {} },
+    IntersectionObserver: observerClass(),
+    ResizeObserver: observerClass(),
+    innerWidth: 1200, innerHeight: 800,
+  });
+  doc.defaultView = win;
+  const tick = ms => {
+    const until = now + ms;
+    for (;;) {
+      const due = [...timers.entries()].filter(([, timer]) => timer.at <= until).sort((a, b) => a[1].at - b[1].at)[0];
+      if (!due) break;
+      timers.delete(due[0]); now = due[1].at; due[1].callback();
+    }
+    now = until;
+  };
+  return { win, doc, tick, pendingTimers: () => timers.size };
+}
+
+function harness({ files = [], moves = {}, actor = "bob", git = null } = {}) {
+  const env = createWindow();
+  const workspace = eventHub(), vault = eventHub(), fileSet = new Set(files), storage = new Map(), notices = [];
+  let layoutSaves = 0;
+  const leaves = [];
+  const app = {
+    workspace: Object.assign(workspace, {
+      requestSaveLayout() { layoutSaves++; },
+      onLayoutReady() {},
+      getLeavesOfType: type => leaves.filter(leaf => leaf.getViewState().type === type),
+      getLeaf: () => { const leaf = makeLeaf({ type: "empty", state: {} }); leaves.push(leaf); app.newLeaves++; return leaf; },
+      revealLeaf: async () => {},
+      detachLeavesOfType() {},
+    }),
+    vault: Object.assign(vault, {
+      getAbstractFileByPath: path => (fileSet.has(path) ? { path } : null),
+      adapter: { getBasePath: () => "/orbit-test-vault" },
+      cachedRead: async () => "",
+    }),
+    loadLocalStorage: key => (storage.has(key) ? JSON.parse(storage.get(key)) : null),
+    saveLocalStorage: (key, value) => { if (value === null || value === undefined) storage.delete(key); else storage.set(key, JSON.stringify(value)); },
+    plugins: { plugins: {} },
+    viewRegistry: { getViewCreatorByType: () => () => null, registerView() {}, unregisterView() {} },
+    newLeaves: 0,
+  };
+  app.plugins.plugins["orbit-identity"] = { _loaded: true, api: { version: 1, getActor: () => actor, getMembers: () => [], moves: { resolve: path => moves[path] ?? (fileSet.has(path) ? path : null) } } };
+  app.orbitChangesView = { version: 1, owners: [], active: { plugin: { manifest: { id: "orbit-identity" } } } };
+
+  class Component {
+    constructor() { this.cleanups = []; }
+    register(fn) { this.cleanups.push(fn); }
+    registerEvent(ref) { this.cleanups.push(() => (ref.name === "rename" ? vault : workspace).offref(ref)); }
+  }
+  class ItemView extends Component {
+    constructor(leaf) {
+      super();
+      this.leaf = leaf; this.app = app;
+      this.containerEl = env.doc.createElement("div");
+      this.contentEl = env.doc.createElement("div");
+      this.containerEl.appendChild(this.contentEl);
+      env.doc.body.appendChild(this.containerEl);
+    }
+    async setState() {}
+  }
+  class Notice { constructor(text) { notices.push(text); } }
+  const obsidian = { ItemView, Notice, parseYaml: () => ({}) };
+  const viewModule = loadOrbitModule("collab/changes-view.js", { obsidian, modules: NODE_MODULES });
+  const changes = loadOrbitModule("collab/changes.js", { obsidian, modules: NODE_MODULES });
+
+  function makeLeaf(viewState, view = null) {
+    const leaf = {
+      app, view, saved: viewState, setCalls: [],
+      getViewState: () => (leaf.view ? { type: "orbit-changes", state: leaf.view.getState() } : leaf.saved),
+      async setViewState(next) { leaf.setCalls.push(next); leaf.saved = next; if (leaf.view) await leaf.view.setState(next.state, {}); },
+      updateHeader() {},
+    };
+    return leaf;
+  }
+
+  async function open(state, { reader = git } = {}) {
+    const leaf = makeLeaf({ type: "orbit-changes", state });
+    leaves.push(leaf);
+    const view = new viewModule.ChangesView(leaf);
+    leaf.view = view;
+    await view.onOpen();
+    if (reader) view.git = reader;
+    await view.setState(state, {});
+    await settle();
+    return view;
+  }
+
+  return { env, app, workspace, vault, fileSet, storage, notices, leaves, makeLeaf, open, viewModule, changes, saves: () => layoutSaves };
+}
+
+function linearHistory({ path = "Plan.md", editors, start = Date.UTC(2026, 10, 1), gapMinutes = 60, slots = editors.length, head = null }) {
+  const commits = [{ sha: sha(1), parents: [], at: start, login: "maint", message: "create", paths: [{ status: "A", path, oldPath: "" }] }];
+  editors.forEach((editor, index) => {
+    commits.push({ sha: sha(index + 2), parents: [sha(index + 1)], at: start + (index + 1) * gapMinutes * MINUTE_MS, login: editor, message: "edit", paths: [{ status: "M", path, oldPath: path }] });
+  });
+  const textAt = count => Array.from({ length: slots }, (_, slot) => [`keep ${slot + 1}`, slot < count ? `new ${slot + 1} by ${editors[slot]}` : `old ${slot + 1}`]).flat().join("\n") + "\n";
+  return {
+    head: head || commits.at(-1).sha,
+    commits: () => commits,
+    text(spec) {
+      const [commit, file] = spec.split(":");
+      if (file !== path) return null;
+      const index = commits.findIndex(item => item.sha === commit);
+      return index < 0 ? null : textAt(index);
+    },
+  };
+}
+
+describe("the changes view", () => {
+  it("a tab restored after a restart is found again after its note moved: openChanges reuses it instead of opening a second tab", async () => {
+    const h = harness({ files: ["Docs/Plan.md"], moves: { "Plan.md": "Docs/Plan.md" } });
+    const restored = h.makeLeaf({ type: "orbit-changes", state: { path: "Plan.md", since: 5 } });
+    h.leaves.push(restored);
+    const leaf = await h.changes.openChanges(h.app, "Docs/Plan.md", { since: 7 });
+    assert.equal(leaf, restored);
+    assert.equal(h.app.newLeaves, 0);
+    assert.deepEqual(restored.setCalls.at(-1).state, { path: "Docs/Plan.md", since: 7 });
+  });
+
+  it("follows its note when the folder that holds it is renamed, and saves the layout", async () => {
+    const history = linearHistory({ path: "Projects/Alpha/Plan.md", editors: ["alice"] });
+    const h = harness({ files: ["Projects/Alpha/Plan.md"], git: fakeGit(history) });
+    const view = await h.open({ path: "Projects/Alpha/Plan.md", since: 0 });
+    const saves = h.saves();
+    h.vault.trigger("rename", { path: "Projects/Beta", children: [] }, "Projects/Alpha");
+    assert.equal(view.path, "Projects/Beta/Plan.md");
+    assert.equal(h.saves(), saves + 1);
+    h.vault.trigger("rename", { path: "Elsewhere/Other.md" }, "Projects/Other.md");
+    assert.equal(view.path, "Projects/Beta/Plan.md");
+    await view.onClose();
+  });
+
+  it("a restored tab whose note moved before Identity knew the move follows it once the moves arrive", async () => {
+    const history = linearHistory({ path: "Docs/Plan.md", editors: ["alice"] });
+    const git = fakeGit(history), moves = {};
+    const h = harness({ files: ["Docs/Plan.md"], moves, git });
+    const view = await h.open({ path: "Plan.md", since: 0 });
+    assert.equal(view.path, "Plan.md");
+    moves["Plan.md"] = "Docs/Plan.md";
+    h.workspace.trigger("orbit-moves:changed");
+    await settle();
+    assert.equal(view.path, "Docs/Plan.md");
+    assert.equal(git.calls.noteLog.at(-1).path, "Docs/Plan.md");
+    assert.equal(view.getState().path, "Docs/Plan.md");
+    await view.onClose();
+  });
+
+  it("the member filter keeps the owners of the newest changes when a selection holds more than 64 changes", async () => {
+    const editors = Array.from({ length: 70 }, (_, index) => (index % 2 ? "carol" : "dave"));
+    const history = linearHistory({ editors });
+    const h = harness({ files: ["Plan.md"], git: fakeGit(history) });
+    const view = await h.open({ path: "Plan.md", since: Date.now() });
+    view.selected = view.all.filter(change => change.base).map(change => view.all.indexOf(change) >= 0 && `${change.base}:${change.head}:${change.path}`);
+    await view.renderSelection();
+    await settle();
+    const hunks = view.model.diff.hunks;
+    assert.equal(hunks.length, 70);
+    assert.deepEqual(view.ownersOf(hunks.at(-1)), [editors.at(-1)]);
+    assert.deepEqual(view.ownersOf(hunks[0]), [editors[0]]);
+    await view.onClose();
+  });
+
+  it("the text cache is bounded by bytes, keeps the newest texts and is emptied when the view closes", async () => {
+    const history = linearHistory({ editors: ["alice"] });
+    const h = harness({ files: ["Plan.md"], git: fakeGit(history) });
+    const view = await h.open({ path: "Plan.md", since: 0 });
+    const { CHANGES_TEXT_CACHE_BYTES } = h.viewModule;
+    const half = "x".repeat(CHANGES_TEXT_CACHE_BYTES / 8);
+    view.keepText("a", { before: half, after: half });
+    view.keepText("b", { before: half, after: half });
+    view.keepText("c", { before: half, after: half });
+    assert.ok(view.textCacheBytes <= CHANGES_TEXT_CACHE_BYTES);
+    assert.deepEqual([...view.texts.keys()].slice(-2), ["b", "c"]);
+    assert.equal(view.texts.has("a"), false);
+    view.keepText("huge", { before: "y".repeat(CHANGES_TEXT_CACHE_BYTES), after: "" });
+    assert.equal(view.texts.has("huge"), false);
+    await view.onClose();
+    assert.equal(view.texts.size, 0);
+    assert.equal(view.textCacheBytes, 0);
+  });
+
+  it("changing the range back after an empty range selects a node again and keeps one row in the tab order", async () => {
+    const old = Date.now() - 30 * DAY_MS;
+    const history = linearHistory({ editors: ["alice", "carol"], start: old });
+    const h = harness({ files: ["Plan.md"], git: fakeGit(history) });
+    const view = await h.open({ path: "Plan.md", since: Date.now() });
+    assert.equal(view.range, "all");
+    view.setRange("week");
+    assert.deepEqual(view.selected, []);
+    view.setRange("all");
+    await settle();
+    assert.equal(view.selected.length, 1);
+    const rows = [...view.rail.querySelectorAll(".orbit-changes-node-row")];
+    assert.ok(rows.length > 0);
+    assert.equal(rows.filter(row => row.tabIndex === 0).length, 1);
+    assert.equal(view.pane.dataset.loadPhase, "ready");
+    assert.ok(view.pane.querySelector(".orbit-changes-caption"));
+    await view.onClose();
+  });
+
+  it("shows skeletons from the first frame, and keeps the diff on screen without dimming while the next selection loads", async () => {
+    let release;
+    const history = linearHistory({ editors: ["alice", "carol", "alice"] });
+    history.hold = new Promise(resolve => { release = resolve; });
+    const h = harness({ files: ["Plan.md"], git: fakeGit(history) });
+    const view = await h.open({ path: "Plan.md", since: 0 });
+    assert.equal(view.rail.dataset.loadPhase, "loading");
+    assert.ok(view.rail.querySelector(".orbit-ui-skeleton"));
+    assert.equal(view.pane.dataset.loadPhase, "loading");
+    assert.ok(view.pane.querySelector(".orbit-ui-skeleton"));
+    release(); history.hold = null;
+    await settle();
+    assert.equal(view.rail.dataset.loadPhase, "ready");
+    assert.equal(view.pane.dataset.loadPhase, "ready");
+    const caption = view.pane.querySelector(".orbit-changes-caption");
+    assert.ok(caption);
+    const other = [...view.rail.querySelectorAll(".orbit-changes-node-row")].find(row => !row.classList.contains("is-selected") && row.dataset.key !== "since");
+    let releaseBlobs;
+    const blobs = view.git.blobs;
+    view.git.blobs = async specs => { await new Promise(resolve => { releaseBlobs = resolve; }); return blobs(specs); };
+    view.texts.clear(); view.textCacheBytes = 0;
+    view.pick(other.dataset.key);
+    await settle(3);
+    assert.equal(view.pane.dataset.loadPhase, "refreshing");
+    assert.ok(caption.isConnected);
+    assert.equal(view.pane.classList.contains("is-busy"), false);
+    assert.equal(view.pane.querySelector(".orbit-ui-skeleton"), null);
+    releaseBlobs();
+    view.git.blobs = blobs;
+    await settle();
+    assert.equal(view.pane.dataset.loadPhase, "ready");
+    await view.onClose();
+  });
+
+  it("a HEAD move that does not touch the note costs one diff limited to the note's names and no new history read", async () => {
+    const history = linearHistory({ editors: ["alice", "carol"] });
+    const git = fakeGit(history);
+    const h = harness({ files: ["Plan.md"], git });
+    const view = await h.open({ path: "Plan.md", since: 0 });
+    const reads = git.calls.noteLog.length, first = view.head;
+    git.headSha = sha(99);
+    await view.headMoved();
+    assert.equal(git.calls.diff.length, 1);
+    assert.deepEqual(git.calls.diff[0], { base: first, head: sha(99), paths: ["Plan.md"] });
+    assert.equal(git.calls.noteLog.length, reads);
+    assert.equal(view.head, sha(99));
+    history.diff = () => [{ status: "M", path: "Plan.md" }];
+    git.headSha = sha(100);
+    await view.headMoved();
+    await settle();
+    assert.equal(git.calls.noteLog.length, reads + 1);
+    await view.onClose();
+  });
+
+  it("a git.head change that names other paths moves the view's head without any Git call, and one that names the note reads it again", async () => {
+    const history = linearHistory({ editors: ["alice", "carol"] });
+    const git = fakeGit(history);
+    const h = harness({ files: ["Plan.md"], git });
+    const view = await h.open({ path: "Plan.md", since: 0 });
+    const reads = git.calls.noteLog.length, diffs = git.calls.diff.length, before = view.head;
+    view.headChanged({ before, after: sha(77), added: ["Other.md"], modified: [], deleted: [], own: false });
+    assert.equal(view.head, sha(77));
+    assert.equal(git.calls.diff.length, diffs);
+    assert.equal(git.calls.noteLog.length, reads);
+    view.headChanged({ before: sha(77), after: sha(78), added: [], modified: ["Plan.md"], deleted: [], own: false });
+    await settle();
+    assert.equal(git.calls.noteLog.length, reads + 1);
+    await view.onClose();
+  });
+
+  it("the highlight button turns busy through runBusy and is restored when the highlight ends", async () => {
+    const history = linearHistory({ editors: ["alice"] });
+    const h = harness({ files: [], git: fakeGit(history) });
+    const view = await h.open({ path: "Plan.md", since: 0 });
+    const button = view.highlightButton;
+    const pending = view.highlight();
+    assert.ok(button.classList.contains("is-pressed"));
+    assert.equal(button.classList.contains("is-loading"), false);
+    assert.equal(await pending, false);
+    assert.equal(button.classList.contains("is-pressed"), false);
+    assert.equal(button.hasAttribute("aria-busy"), false);
+    assert.equal(h.notices.length, 1);
+    await view.onClose();
+  });
+
+  it("a refresh that finds the same history leaves every rail row in place", async () => {
+    const history = linearHistory({ editors: ["alice", "carol", "alice"] });
+    const git = fakeGit(history);
+    const h = harness({ files: ["Plan.md"], git });
+    const view = await h.open({ path: "Plan.md", since: 0 });
+    const rows = [...view.rail.querySelectorAll(".orbit-changes-node-row")];
+    const cells = rows.map(row => row.firstChild);
+    await view.read({ keep: true });
+    await settle();
+    const after = [...view.rail.querySelectorAll(".orbit-changes-node-row")];
+    assert.deepEqual(after, rows);
+    assert.deepEqual(after.map(row => row.firstChild), cells);
+    await view.onClose();
+  });
+
+  it("closing the view ends its loads, its HEAD watch and its subscriptions", async () => {
+    const history = linearHistory({ editors: ["alice"] });
+    const git = fakeGit(history);
+    const h = harness({ files: ["Plan.md"], git });
+    const view = await h.open({ path: "Plan.md", since: 0 });
+    await view.onClose();
+    for (const fn of view.cleanups) fn();
+    assert.equal(git.disposed, true);
+    assert.equal(h.workspace.count("orbit-moves:changed"), 0);
+    assert.equal(h.vault.count("rename"), 0);
+    assert.equal(view.contentEl.childNodes.length, 0);
+  });
+});
+
+describe("rules of the changes view", () => {
+  it("openChanges looks the note's tab up before it registers the view, so a tab that the registration rebuilds gets no twin", async () => {
+    const h = harness({ files: ["Plan.md"] });
+    const restored = h.makeLeaf({ type: "orbit-changes", state: { path: "Plan.md", since: 1 } });
+    h.leaves.push(restored);
+    let rebuilding = false;
+    const listed = h.app.workspace.getLeavesOfType;
+    h.app.workspace.getLeavesOfType = type => (rebuilding ? [] : listed(type));
+    delete h.app.orbitChangesView;
+    h.app.viewRegistry = { getViewCreatorByType: () => null, registerView() { rebuilding = true; }, unregisterView() {} };
+    const host = { app: h.app, _loaded: true, manifest: { id: "orbit-identity", version: "0.0.9" }, register() {} };
+    h.app.plugins.plugins["orbit-identity"] = Object.assign(host, { api: h.app.plugins.plugins["orbit-identity"].api });
+    const leaf = await h.changes.openChanges(h.app, "Plan.md");
+    assert.equal(rebuilding, true);
+    assert.equal(leaf, restored);
+    assert.equal(h.app.newLeaves, 0);
+  });
+
+  it("the view has no own icon property: Obsidian's View keeps its tab icon under that name", () => {
+    const h = harness();
+    assert.equal(Object.hasOwn(h.viewModule.ChangesView.prototype, "icon"), false);
+  });
+
+  it("a change from a caller is found by its newest commit and selected; one the history lacks is shown as it came", async () => {
+    const history = linearHistory({ editors: ["alice", "carol", "alice"] });
+    const h = harness({ files: ["Plan.md"], git: fakeGit(history) });
+    const caller = { path: "Plan.md", base: "f".repeat(40), head: sha(3), editor: "carol", at: new Date(Date.UTC(2026, 10, 1, 2)).toISOString() };
+    const view = await h.open({ path: "Plan.md", since: 0, change: caller });
+    assert.equal(view.range, "all");
+    assert.deepEqual(view.selected, [`${sha(2)}:${sha(3)}:Plan.md`]);
+    const foreign = { path: "Plan.md", base: sha(1), head: "e".repeat(40), editor: "dave", at: new Date(Date.UTC(2026, 10, 1, 5)).toISOString() };
+    await view.setState({ path: "Plan.md", since: 0, change: foreign }, {});
+    await settle();
+    assert.deepEqual(view.selected, [`${sha(1)}:${"e".repeat(40)}:Plan.md`]);
+    assert.ok(view.all.some(change => change.extra && change.head === "e".repeat(40)));
+    await view.onClose();
+  });
+
+  it("a narrow toolbar folds the layout switch first, then the content switch, then the range; the highlight never folds", async () => {
+    const history = linearHistory({ editors: ["alice"] });
+    const h = harness({ files: ["Plan.md"], git: fakeGit(history) });
+    const view = await h.open({ path: "Plan.md", since: 0 });
+    assert.deepEqual([view.layoutControl.el.dataset.fold, view.contentControl.el.dataset.fold, view.rangeControl.el.dataset.fold], ["1", "2", "3"]);
+    assert.equal(view.highlightButton.dataset.fold, undefined);
+    await view.onClose();
+  });
+
+  it("a change without a known editor takes part in the member filter under a stand-in", async () => {
+    const history = linearHistory({ editors: ["alice", "carol"] });
+    const commits = history.commits();
+    commits[1].login = null;
+    const h = harness({ files: ["Plan.md"], git: fakeGit(history) });
+    const view = await h.open({ path: "Plan.md", since: 0 });
+    const people = [...view.people.querySelectorAll("[data-login]")].map(node => node.dataset.login);
+    assert.deepEqual([...people].sort(), ["\u0000unknown", "carol", "maint"]);
+    assert.equal(view.people.hidden, false);
+    await view.onClose();
+  });
+});
+
+describe("the view's code loads with the first view", () => {
+  it("changes.js loads without evaluating the view module or Obsidian's view classes", () => {
+    const guarded = new Proxy({}, { get(_target, name) { throw new Error(`obsidian.${String(name)} read while changes.js loaded`); } });
+    const changes = loadOrbitModule("collab/changes.js", { obsidian: guarded, modules: NODE_MODULES });
+    assert.equal(typeof changes.registerChangesView, "function");
+    assert.equal(typeof changes.listChanges, "function");
+  });
+
+  it("follows a renamed folder: renamedPath maps the note under it and leaves other paths alone", () => {
+    const { renamedPath } = loadOrbitModule("collab/changes-view.js", { obsidian: { ItemView: class {}, Notice: class {}, parseYaml: () => ({}) }, modules: NODE_MODULES });
+    assert.equal(renamedPath("A/Plan.md", "B/Plan.md", "A/Plan.md"), "B/Plan.md");
+    assert.equal(renamedPath("A/x/Plan.md", "B", "A"), "B/x/Plan.md");
+    assert.equal(renamedPath("AB/Plan.md", "C", "A"), "");
+    assert.equal(renamedPath("", "B", "A"), "");
+  });
+});

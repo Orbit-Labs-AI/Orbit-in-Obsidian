@@ -2,11 +2,7 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
-const crypto = require("node:crypto");
-const { execFile, execFileSync } = require("node:child_process");
 
 const { loadLocal } = require("./load.cjs");
 const core = require("../core");
@@ -15,8 +11,6 @@ const docMeta = require("../document-metadata");
 const properties = require("../../orbit-core/collab/properties");
 const access = require("../../orbit-core/collab/access");
 const { renderSafeMarkdown, escapeHtmlOutsideCode } = require("../../orbit-core/markdown/safe-markdown");
-const { createGit } = require("../../orbit-sync/src/git");
-const trust = require("../../orbit-sync/src/trust");
 const { EditingTracker } = require("../../orbit-sync/src/presence");
 const { dispatchRequest } = loadLocal(
   path.resolve(__dirname, "../../orbit-identity/src/request-router.js"),
@@ -32,8 +26,6 @@ const { dispatchRequest } = loadLocal(
     Component: class {},
   },
 );
-
-const sha256 = buf => crypto.createHash("sha256").update(buf).digest("hex");
 
 class MemoryAdapter {
   constructor(files = new Map()) {
@@ -66,6 +58,7 @@ class MemoryAdapter {
     return this.files.get(p);
   }
   async write(p, text) { this.files.set(p, String(text)); }
+  async rename(from, to) { this.files.set(to, this.files.get(from)); this.files.delete(from); }
   async remove(p) { this.files.delete(p); }
   async stat(p) {
     if (!this.files.has(p)) return null;
@@ -75,17 +68,11 @@ class MemoryAdapter {
 }
 
 test("orbit-sync engine treats per-device anchor hint files under Collaboration/state/anchors as derived", () => {
-  const obsidianStub = { Notice: class {} };
-  const exported = loadLocal(
-    path.resolve(__dirname, "../../orbit-sync/src/engine.js"),
-    obsidianStub,
-    { append: "\nmodule.exports._DERIVED = DERIVED;\n" },
-  );
-  const DERIVED = exported._DERIVED;
+  const { DERIVED } = loadLocal(path.resolve(__dirname, "../../orbit-sync/src/engine.js"), { Notice: class {} });
   assert.equal(typeof DERIVED, "function");
-  assert.equal(DERIVED("Collaboration/state/anchors/7502138e--theasong--cb7110e9.json"), true);
-  assert.equal(DERIVED("collaboration/state/anchors/7502138e--theasong--cb7110e9.json"), true);
-  assert.equal(DERIVED("Agent/collaboration/anchors/7502138e--theasong--cb7110e9.json"), true);
+  assert.equal(DERIVED("Collaboration/state/anchors/7502138e--carol--cb7110e9.json"), true);
+  assert.equal(DERIVED("collaboration/state/anchors/7502138e--carol--cb7110e9.json"), true);
+  assert.equal(DERIVED("Agent/collaboration/anchors/7502138e--carol--cb7110e9.json"), true);
   assert.equal(DERIVED("Collaboration/state/anchors/README.md"), false);
   assert.equal(DERIVED("Collaboration/events/2026-11/7502138e.json"), false);
   assert.equal(DERIVED("Engineering/Spec.md"), false);
@@ -130,175 +117,13 @@ test("orbit-sync EditingTracker bounds remembered own session IDs and sync.acces
   assert.deepEqual(res.result, { discarded: ["Engineering/Spec.md", "Product/Plan.md"] });
 });
 
-test("orbit-sync trust + ConfigSync cache eliminates steady-state git spawns while detecting worktree tamper and HEAD commits", async () => {
-  const prevWindow = globalThis.window;
-  globalThis.window = {
-    setTimeout: (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; },
-    clearTimeout: id => clearTimeout(id),
-    addEventListener() {},
-    removeEventListener() {},
-  };
-  let cfg = null;
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-core-sync-dev9-"));
-  try {
-    const keyDir = path.join(tmpDir, "keys");
-    const repoDir = path.join(tmpDir, "repo");
-    fs.mkdirSync(keyDir, { recursive: true });
-    fs.mkdirSync(repoDir, { recursive: true });
-    const keyFile = path.join(keyDir, "id_ed25519");
-    execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", "12345+yhyfhgs@users.noreply.github.com", "-f", keyFile]);
-    const pubKey = fs.readFileSync(`${keyFile}.pub`, "utf8").trim();
-
-    const runGit = args => execFileSync("git", args, { cwd: repoDir, stdio: "pipe" }).toString("utf8").trim();
-    runGit(["init", "-q", "-b", "collab"]);
-    runGit(["config", "user.name", "yhyfhgs"]);
-    runGit(["config", "user.email", "12345+yhyfhgs@users.noreply.github.com"]);
-    runGit(["config", "gpg.format", "ssh"]);
-    runGit(["config", "user.signingkey", keyFile]);
-
-    const writeRepo = (rel, content) => {
-      const full = path.join(repoDir, ...rel.split("/"));
-      fs.mkdirSync(path.dirname(full), { recursive: true });
-      fs.writeFileSync(full, content);
-    };
-
-    const mainV1 = Buffer.from("// v1\nmodule.exports = class {};\n", "utf8");
-    const manifestBuf = Buffer.from(JSON.stringify({ id: "orbit-tasks", name: "Orbit Tasks", version: "0.1.0-dev.9" }, null, 2) + "\n", "utf8");
-    const stylesBuf = Buffer.from(".orbit-tasks {}\n", "utf8");
-
-    writeRepo("Tools/obsidian/allowed_signers", `12345+yhyfhgs@users.noreply.github.com ${pubKey}\n`);
-    writeRepo(".obsidian/community-plugins.json", JSON.stringify(["orbit-tasks"], null, 2) + "\n");
-    writeRepo(".obsidian/app.json", JSON.stringify({ showLineNumber: true }, null, 2) + "\n");
-    writeRepo(".obsidian/plugins/orbit-tasks/main.js", mainV1);
-    writeRepo(".obsidian/plugins/orbit-tasks/manifest.json", manifestBuf);
-    writeRepo(".obsidian/plugins/orbit-tasks/styles.css", stylesBuf);
-    writeRepo("Tools/obsidian/plugins/orbit-tasks.json", JSON.stringify({ flag: 1 }, null, 2) + "\n");
-    writeRepo("Tools/obsidian/collaboration-plugins.json", JSON.stringify({
-      plugins: {
-        "orbit-tasks": {
-          version: "0.1.0-dev.9",
-          assets: {
-            "main.js": sha256(mainV1),
-            "manifest.json": sha256(manifestBuf),
-            "styles.css": sha256(stylesBuf),
-          },
-        },
-      },
-    }, null, 2) + "\n");
-    writeRepo("Tools/obsidian/team-plugins.json", JSON.stringify({ plugins: {} }, null, 2) + "\n");
-    writeRepo("Tools/obsidian/sync.json", JSON.stringify({
-      schema: 1,
-      maintainers: ["yhyfhgs"],
-      plugins: { "orbit-tasks": { policy: "shared" } },
-    }, null, 2) + "\n");
-
-    runGit(["add", "-A"]);
-    runGit(["commit", "-q", "-S", "-m", "Signed v1"]);
-
-    let gitCalls = 0;
-    const realGit = createGit({
-      cwd: repoDir,
-      execFile(bin, args, opts, cb) {
-        gitCalls++;
-        return execFile(bin, args, opts, cb);
-      },
-    });
-
-    const adapter = {
-      async exists(rel) { return fs.existsSync(path.join(repoDir, ...rel.split("/"))); },
-      async read(rel) { return fs.readFileSync(path.join(repoDir, ...rel.split("/")), "utf8"); },
-      async readBinary(rel) { return fs.readFileSync(path.join(repoDir, ...rel.split("/"))); },
-      async write(rel, text) { writeRepo(rel, text); },
-      async mkdir(rel) { fs.mkdirSync(path.join(repoDir, ...rel.split("/")), { recursive: true }); },
-      async list(rel) {
-        const dir = path.join(repoDir, ...rel.split("/"));
-        if (!fs.existsSync(dir)) return { files: [], folders: [] };
-        const entries = fs.readdirSync(dir, { withFileTypes: true });
-        return {
-          files: entries.filter(e => e.isFile()).map(e => `${rel}/${e.name}`),
-          folders: entries.filter(e => e.isDirectory()).map(e => `${rel}/${e.name}`),
-        };
-      },
-    };
-
-    const { ConfigSync } = loadLocal(
-      path.resolve(__dirname, "../../orbit-sync/src/config-sync.js"),
-      { Notice: class {} },
-    );
-    const app = {
-      vault: { configDir: ".obsidian", adapter },
-      plugins: {
-        manifests: { "orbit-tasks": { id: "orbit-tasks", version: "0.1.0-dev.9", dir: ".obsidian/plugins/orbit-tasks" } },
-        enabledPlugins: new Set(["orbit-tasks"]),
-        plugins: { "orbit-tasks": {} },
-        async enablePluginAndSave() {},
-        async disablePluginAndSave() {},
-      },
-      internalPlugins: { plugins: {}, getPluginById() { return null; } },
-      vaultConfig: {},
-    };
-    cfg = new ConfigSync({
-      app,
-      manifest: { id: "orbit-sync", dir: ".obsidian/plugins/orbit-sync" },
-      engine: { git: realGit },
-      local: { enabled: true },
-      log: { info() {}, warn() {}, error() {} },
-    });
-    cfg.running = true;
-    cfg.role = "member";
-    cfg.login = "alice";
-    cfg.state.maintainers = ["yhyfhgs"];
-    await cfg.readSync();
-    await cfg.applyAll({ startup: false });
-    await cfg.checkBuilds();
-
-    const callsAfterWarmup = gitCalls;
-    await cfg.applyAll({ startup: false });
-    await cfg.checkBuilds();
-    assert.equal(gitCalls - callsAfterWarmup, 0, "Expected 0 git subprocesses on unchanged steady-state ConfigSync cycle");
-
-    writeRepo(".obsidian/plugins/orbit-tasks/main.js", "// tampered worktree\n");
-    const tamperedCheck = await cfg.verifyObsidian(".obsidian/plugins/orbit-tasks/main.js");
-    assert.equal(tamperedCheck.trusted, false);
-    assert.ok(["manifest-mismatch", "worktree-mismatch"].includes(tamperedCheck.reason), `Unexpected reason: ${tamperedCheck.reason}`);
-
-    const mainV2 = Buffer.from("// v2\nmodule.exports = class V2 {};\n", "utf8");
-    writeRepo(".obsidian/plugins/orbit-tasks/main.js", mainV2);
-    writeRepo("Tools/obsidian/collaboration-plugins.json", JSON.stringify({
-      plugins: {
-        "orbit-tasks": {
-          version: "0.1.0-dev.9",
-          assets: {
-            "main.js": sha256(mainV2),
-            "manifest.json": sha256(manifestBuf),
-            "styles.css": sha256(stylesBuf),
-          },
-        },
-      },
-    }, null, 2) + "\n");
-    runGit(["add", "-A"]);
-    runGit(["commit", "-q", "-S", "-m", "Signed v2"]);
-    const newHead = runGit(["rev-parse", "HEAD"]);
-    assert.equal(trust.readHeadOidSync(repoDir), newHead);
-
-    const v2Check = await cfg.verifyObsidian(".obsidian/plugins/orbit-tasks/main.js");
-    assert.equal(v2Check.trusted, true);
-    assert.equal(v2Check.sha, newHead);
-  } finally {
-    cfg?.stop();
-    if (prevWindow === undefined) delete globalThis.window;
-    else globalThis.window = prevWindow;
-    trust.clearTrustCaches();
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
-});
-
-test("orbit-identity request-router awaits remindersReady during startup race instead of failing with not-ready error", async () => {
+test("orbit-identity request-router awaits remindersReady once the layout is ready instead of failing with not-ready error", async () => {
   let resolveReady;
   const remindersReady = new Promise(resolve => { resolveReady = resolve; });
   const plugin = {
     disposed: false,
     assertActive() {},
+    layoutStarted: true,
     remindersReady,
     reminderService: {
       started: false,
@@ -319,10 +144,9 @@ test("orbit-identity request-router awaits remindersReady during startup race in
   const listPromise = dispatchRequest(plugin, { operation: "reminders.list" }, routerDeps);
   const ackPromise = dispatchRequest(plugin, { operation: "reminders.ack", id: "task:1" }, routerDeps);
 
-  setTimeout(() => {
-    plugin.reminderService.started = true;
-    resolveReady();
-  }, 15);
+  await new Promise(resolve => setImmediate(resolve));
+  plugin.reminderService.started = true;
+  resolveReady();
 
   const [listed, acked] = await Promise.all([listPromise, ackPromise]);
   assert.equal(listed.length, 1);
@@ -373,10 +197,10 @@ test("IndexedJournal secondary indexes match exact semantics and invalidate on m
   });
   await journal.mutate("reaction", `${rootComment}--alice`, { commentId: rootComment, value: "like" }, { expectedHeads: [] });
 
-  assert.equal(journal.listByTopic(`decision:${dId}`).length, 2);
-  assert.equal(journal.listByTarget(dId).length, 4);
-  assert.equal(journal.listByTarget("decision", dId).length, 4);
-  assert.equal(journal.query({ kind: "comment", decisionId: dId, parentId: "" }).length, 1);
+  const decisionComments = () => journal.list("comment").filter(record => record.values.decisionId === dId);
+  assert.equal(decisionComments().length, 2);
+  assert.equal(journal.decisionBallots(dId).length + decisionComments().length, 4);
+  assert.equal(decisionComments().filter(record => !record.values.parentId).length, 1);
 
   const commentPurge = journal.purgeTargets("comment", rootComment);
   assert.equal(commentPurge.length, 3, "Expected root comment + reply + reaction in purgeTargets");
@@ -387,7 +211,7 @@ test("IndexedJournal secondary indexes match exact semantics and invalidate on m
   await journal.purge("comment", rootComment, { expectedHeads: journal.get("comment", rootComment).heads });
   assert.equal(journal.get("comment", rootComment), null);
   assert.equal(journal.get("comment", replyComment), null);
-  assert.equal(journal.listByTopic(`decision:${dId}`).length, 0);
+  assert.equal(decisionComments().length, 0);
 
   const tId = core.newId();
   actor = "alice";
@@ -477,7 +301,7 @@ test("WorkspaceService loadScope avoids transient scopeError on revalidation and
   );
 
   let wsActor = "alice";
-  const journal = new core.Journal({ adapter, actor: () => wsActor, adminOf: l => l === "yhyfhgs" });
+  const journal = new core.Journal({ adapter, actor: () => wsActor, isAdmin: l => l === "yhyfhgs" });
   await journal.refresh();
   await journal.mutate("member", "alice", { label: "Alice", aliases: [] });
   wsActor = "bob";

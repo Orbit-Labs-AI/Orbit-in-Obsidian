@@ -7,7 +7,7 @@ import { assertWithinBudget, probeCounters, readBudget, resourceMetrics } from "
 const counters = new Map();
 
 before(async () => {
-  const measured = await Promise.all(COLLAB_PLUGIN_FOLDERS.map(async folder => [folder, await probeCounters(folder)]));
+  const measured = await Promise.all(COLLAB_PLUGIN_FOLDERS.map(async folder => [folder, await probeCounters(folder).catch(error => ({ probeError: String(error?.message ?? error).slice(0, 600) }))]));
   for (const [folder, result] of measured) counters.set(folder, result);
 });
 
@@ -15,11 +15,13 @@ for (const folder of COLLAB_PLUGIN_FOLDERS) {
   describe(`${folder}: resource budget on the stub app`, () => {
     it("loads, reaches layout-ready and unloads on the stub app without an error", () => {
       const result = counters.get(folder);
+      assert.equal(result.probeError, undefined, `${folder}: the budget probe failed: ${result.probeError}`);
       assert.equal(result.evaluationError, null, `${folder}/main.js failed to evaluate: ${result.evaluationError}`);
       assert.equal(result.onload?.state, "resolved", `${folder} onload did not settle: ${result.onload?.error ?? result.onload?.state}`);
       assert.deepEqual(result.layoutReady?.errors ?? [], [], `${folder} layout-ready callbacks failed on the stub app`);
       assert.equal(result.unloaded?.error ?? null, null, `${folder} onunload threw: ${result.unloaded?.error}`);
       assert.equal(result.loaded?.backgroundExhausted, false, `${folder} kept issuing IO after onload without settling`);
+      assert.deepEqual(result.unhandledRejections ?? [], [], `${folder} left a promise rejection unhandled while it loaded, started or unloaded`);
     });
 
     it("leaves no more timers, listeners, observers or document nodes after onunload than its budget", context => {

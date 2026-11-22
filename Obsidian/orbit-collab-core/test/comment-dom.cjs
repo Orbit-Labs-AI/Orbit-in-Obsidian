@@ -7,7 +7,7 @@ class Events {
 }
 class Element extends Events {
   constructor(tag, doc) {
-    super(); this.tagName = tag.toUpperCase(); this.ownerDocument = doc; this.children = []; this.attributes = {}; this.dataset = {}; this.className = ""; this._text = "";
+    super(); this.tagName = tag.toUpperCase(); this.ownerDocument = doc; this.children = []; this.attributeValues = new Map(); this.dataset = {}; this.className = ""; this._text = "";
     this.style = { values: {}, setProperty(key, value) { this.values[key] = value; } }; this.rect = { left: 80, right: 320, top: 150, bottom: 180 };
     this.classList = { contains: c => this.className.split(" ").includes(c), add: (...classes) => { this.className = [...new Set([...this.className.split(" "), ...classes])].filter(Boolean).join(" "); }, remove: c => { this.className = this.className.split(" ").filter(x => x !== c).join(" "); }, toggle: (c, on) => on ? this.classList.add(c) : this.classList.remove(c) };
   }
@@ -18,12 +18,14 @@ class Element extends Events {
   get textContent() { return this._text + this.children.map(x => x.textContent).join(""); }
   get isConnected() { return this === this.ownerDocument.body || Boolean(this.parentNode?.isConnected); }
   contains(node) { return node === this || this.children.some(c => c.contains(node)); }
-  setAttribute(key, value) { this.attributes[key] = String(value); }
-  getAttribute(key) { return this.attributes[key] ?? null; }
-  removeAttribute(key) { delete this.attributes[key]; }
+  get attributes() { return [...this.attributeValues].map(([name, value]) => ({ name, value })); }
+  setAttribute(key, value) { this.attributeValues.set(key, String(value)); }
+  getAttribute(key) { return this.attributeValues.has(key) ? this.attributeValues.get(key) : null; }
+  hasAttribute(key) { return this.attributeValues.has(key); }
+  removeAttribute(key) { this.attributeValues.delete(key); }
   getBoundingClientRect() { return this.rect; }
   focus() { this.ownerDocument.activeElement = this; }
-  matches(selector) { return selector.startsWith(".") ? this.classList.contains(selector.slice(1)) : this.tagName === selector.toUpperCase(); }
+  matches(selector) { return selector === "*" || (selector.startsWith(".") ? this.classList.contains(selector.slice(1)) : this.tagName === selector.toUpperCase()); }
   closest(selector) { for (let n = this; n; n = n.parentNode) if (selector.split(",").some(s => n.matches(s.trim()))) return n; return null; }
   querySelectorAll(selector) { return this.children.flatMap(c => [...(selector.split(",").some(s => c.matches(s.trim())) ? [c] : []), ...c.querySelectorAll(selector)]); }
   querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }

@@ -92,3 +92,86 @@ test("comment permission is rechecked against the live native topic immediately 
   await assert.rejects(f.journal.mutate("comment", newId(), comment(id)), /permission/);
   assert.equal(f.files.size, 0);
 });
+
+const layout = require("../../orbit-core/collab/store-layout");
+
+function storeVault() {
+  layout.setStoreRoot("Collaboration");
+  layout.setLayout(2);
+  const files = new Map(), stats = new Map(), folders = new Set(), calls = { list: 0 };
+  let tick = 1;
+  const put = (path, text) => { files.set(path, text); stats.set(path, { size: Buffer.byteLength(text, "utf8"), mtime: ++tick }); };
+  const adapter = {
+    async exists(path) { return files.has(path) || folders.has(path) || [...files.keys()].some(key => key.startsWith(`${path}/`)); },
+    async stat(path) { return stats.get(path) || null; },
+    async read(path) { if (!files.has(path)) throw Object.assign(new Error(`ENOENT ${path}`), { code: "ENOENT" }); return files.get(path); },
+    async write(path, text) { put(path, text); },
+    async mkdir(path) { folders.add(path); },
+    async remove(path) { files.delete(path); stats.delete(path); },
+    async rename(from, to) { const text = files.get(from); files.delete(from); stats.delete(from); put(to, text); },
+    async list(path) {
+      calls.list++;
+      const prefix = `${path}/`, out = [], below = new Set();
+      for (const key of files.keys()) {
+        if (!key.startsWith(prefix)) continue;
+        const rest = key.slice(prefix.length);
+        if (rest.includes("/")) below.add(`${prefix}${rest.split("/")[0]}`); else out.push(key);
+      }
+      return { files: out, folders: [...below] };
+    },
+  };
+  return { files, put, adapter, calls };
+}
+
+const view = journal => JSON.parse(JSON.stringify(["task", "decision", "ballot", "comment", "member"].map(kind => journal.list(kind).sort((a, b) => a.id.localeCompare(b.id)))));
+const event = (fields) => ({ schema: 1, id: newId(), parents: [], ...fields });
+const text = value => `${JSON.stringify(value, null, 2)}\n`;
+
+test("every place the installed build writes reads the same through named paths as through a full listing", async (t) => {
+  t.after(() => layout.setLayout(1));
+  const store = storeVault();
+  const settled = [];
+  for (let index = 0; index < 3; index++) {
+    const id = newId(), created = event({ entity: "decision", entityId: id, actor: "bob", at: `2026-09-0${index + 1}T10:00:00.000Z`, patch: { owner: "bob", ...decision({ eligible: [] }) } });
+    const closed = event({ entity: "decision", entityId: id, actor: "bob", at: `2026-09-0${index + 1}T11:00:00.000Z`, parents: [created.id], patch: { status: "closed", outcome: "yes" } });
+    for (const item of [created, closed]) store.put(`Collaboration/log/events/2026-09/${item.id}.json`, text(item));
+    settled.push(id);
+  }
+  const packer = new Journal({ adapter: store.adapter, actor: () => "alice", checkIgnore: async () => false });
+  assert.equal((await packer.compact({ now: Date.UTC(2026, 10, 20) })).topics, 3);
+  const taskId = newId(), decisionId = newId(), commentId = newId(), hiddenId = newId();
+  const taskCreated = event({ entity: "task", entityId: taskId, actor: "alice", at: "2026-10-02T10:00:00.000Z", patch: { owner: "alice", ...task() } });
+  const onBehalf = event({ entity: "task", entityId: taskId, actor: "alice", at: "2026-10-03T10:00:00.000Z", parents: [taskCreated.id], patch: { editors: ["bob"] } });
+  const open = event({ entity: "decision", entityId: decisionId, actor: "alice", at: "2026-10-04T10:00:00.000Z", patch: { owner: "alice", ...decision() } });
+  const ballot = event({ entity: "ballot", entityId: `${decisionId}--bob`, actor: "bob", at: "2026-10-05T10:00:00.000Z", patch: { owner: "bob", decisionId, choices: ["yes"], otherText: "", withdrawn: false } });
+  const reply = event({ entity: "comment", entityId: commentId, actor: "bob", at: "2026-10-06T10:00:00.000Z", patch: { owner: "bob", ...comment(taskId) } });
+  const hidden = event({ entity: "comment", entityId: hiddenId, actor: "bob", at: "2026-10-07T10:00:00.000Z", patch: { owner: "bob", ...comment(taskId) } });
+  const member = event({ entity: "member", entityId: "bob", actor: "bob", at: "2026-10-08T10:00:00.000Z", patch: { owner: "bob", label: "Bob" } });
+  const named = [];
+  const place = (path, value) => { store.put(path, text(value)); named.push(path); };
+  for (const item of [taskCreated, onBehalf, open, ballot, reply, hidden]) place(`Collaboration/log/events/2026-10/${item.id}.json`, item);
+  place(`.orbit-collab/events/${member.id}.json`, member);
+  place(`Collaboration/log/admin/2026-10/${onBehalf.id}.json`, { schema: 1, event: onBehalf.id, entity: "task", entityId: taskId, admin: "carol", owner: "alice", at: onBehalf.at });
+  const receiptId = newId(), archivedId = newId();
+  place(`Collaboration/log/purged/${receiptId}.json`, { schema: 1, id: receiptId, actor: "bob", at: "2026-10-09T10:00:00.000Z", entities: [["comment", hiddenId]] });
+  place(`Collaboration/log/flags/${archivedId}.json`, { schema: 1, id: archivedId, actor: "alice", at: "2026-10-10T10:00:00.000Z", flag: "archived", entities: [["decision", decisionId]] });
+  for (const path of store.files.keys()) if (path.includes("/log/packs/")) named.push(path);
+  const options = { adapter: store.adapter, actor: () => "alice", isAdmin: login => login === "carol" };
+  const listed = new Journal(options);
+  await listed.refresh();
+  const empty = storeVault();
+  const pathsOnly = new Journal({ ...options, adapter: empty.adapter });
+  await pathsOnly.refresh();
+  for (const path of named) empty.put(path, store.files.get(path));
+  empty.calls.list = 0;
+  await pathsOnly.refresh({ paths: named });
+  assert.equal(empty.calls.list, 0);
+  assert.deepEqual(view(pathsOnly), view(listed));
+  assert.equal(listed.get("task", taskId).history.find(item => item.id === onBehalf.id).by, "carol");
+  assert.equal(pathsOnly.get("task", taskId).history.find(item => item.id === onBehalf.id).by, "carol");
+  assert.equal(pathsOnly.archived("decision", decisionId).flag, archivedId);
+  assert.equal(pathsOnly.hidden("comment", hiddenId).receipt, receiptId);
+  assert.equal(pathsOnly.get("member", "bob").values.label, "Bob");
+  assert.deepEqual(settled.map(id => pathsOnly.isCold("decision", id)), [true, true, true]);
+  assert.deepEqual(pathsOnly.coldTopics({ kind: "decision" }), listed.coldTopics({ kind: "decision" }));
+});

@@ -176,7 +176,8 @@ describe("0.1.0-dev.9 Collab UI bug fixes and cache invalidation", () => {
       const ctx = f.view.decisionContext(snap);
       assert.equal(f.view.decisionMatches(f.state.decisions[0], snap, ctx, "@me", ""), true, "active non-composite ballot marks closed decision related to voter");
       assert.equal(f.view.decisionMatches(f.state.decisions[1], snap, ctx, "@me", ""), false, "withdrawn non-composite ballot does not mark closed decision related");
-      assert.equal(typeof html, "string");
+      assert.ok(html.includes("Open team RFC"), "the closed decision that holds the member's active ballot is drawn under Related to me");
+      assert.equal(html.includes("Withdrawn ballot RFC"), false, "the closed decision whose ballot was withdrawn is not drawn under Related to me");
     } finally {
       f.cleanup();
     }
@@ -244,7 +245,7 @@ describe("0.1.0-dev.9 Collab UI bug fixes and cache invalidation", () => {
 
   it("orbit-decisions: DecisionCardChild re-renders across deadline & grace-period transitions and CreateDecisionModal preserves custom 2-option IDs + editor focus", () => {
     const obsidian = createMockObsidian();
-    const core = loadDecisionModule("core.js", obsidian);
+    const core = require("../../orbit-core/collab/core-constants");
     const card = loadDecisionModule("card.js", obsidian);
     const modals = loadDecisionModule("modals.js", obsidian);
 

@@ -1,0 +1,876 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import path from "node:path";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+
+const require = createRequire(import.meta.url);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const { createSandbox } = require("./load.cjs");
+const md = require("../markdown");
+const core = require("../core");
+const personal = require("../personal-tasks");
+
+const CHANGES_KEY = Symbol.for("orbit.changes.v1");
+const BUS_KINDS = ["vault.content", "vault.metadata"];
+const memberPath = login => `团队/成员与分工/${login === "bob" ? "Bob B" : "Alice A"} (@${login})/任务与待办.md`;
+const parseYaml = text => {
+  try { return JSON.parse(text); }
+  catch {
+    if (/^\s*:|\[[^\]\n]*$/m.test(text)) throw new Error("Malformed YAML frontmatter");
+    return require("../properties").parse(`---\n${text}\n---\n`).frontmatter;
+  }
+};
+const frontmatterNote = (fm, body) => `---\n${JSON.stringify(fm, null, 2)}\n---\n${body}`;
+const turns = async (count = 60) => { for (let index = 0; index < count; index++) await new Promise(resolve => setImmediate(resolve)); };
+
+class TFile {
+  constructor(filePath, stat) {
+    this.path = filePath;
+    this.extension = filePath.split(".").at(-1);
+    this.stat = stat;
+  }
+}
+const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
+class TFolder {
+  constructor(folderPath) { this.path = folderPath; this.children = []; }
+}
+
+function workspaceFixture(entries = {}, options = {}) {
+  let actor = options.actor ?? "alice";
+  let members = options.members ?? [{ id: "alice", label: "Alice A" }, { id: "bob", label: "Bob B" }];
+  const files = options.files || new Map();
+  const stats = options.stats || new Map();
+  const restricted = options.restricted || [];
+  let tick = Math.max(1000, ...[...stats.values()].map(stat => stat.mtime));
+  const objects = new Map();
+  const folders = new Set();
+  const reads = [];
+  const writes = [];
+  const events = [];
+  const published = [];
+  const warnings = [];
+  const vaultHandlers = new Map();
+  const workspaceHandlers = new Map();
+  const counts = { parses: new Map(), links: 0, exists: 0, lists: 0, comments: 0 };
+  const failures = { read: new Map(), rename: 0, parse: null };
+  const gates = new Map();
+
+  const objectFor = (filePath, raw) => {
+    if (!stats.has(filePath)) { const mtime = ++tick; stats.set(filePath, { size: Buffer.byteLength(raw, "utf8"), mtime, ctime: mtime }); }
+    const file = new TFile(filePath, stats.get(filePath));
+    objects.set(filePath, file);
+    return file;
+  };
+  const put = (filePath, raw, { keepStat = false } = {}) => {
+    files.set(filePath, raw);
+    const object = objects.get(filePath);
+    if (!object) { stats.delete(filePath); objectFor(filePath, raw); return; }
+    if (keepStat) return;
+    const mtime = ++tick;
+    Object.assign(object.stat, { size: Buffer.byteLength(raw, "utf8"), mtime, ctime: mtime });
+  };
+  const drop = filePath => { files.delete(filePath); objects.delete(filePath); stats.delete(filePath); };
+  for (const [filePath, raw] of files) objectFor(filePath, raw);
+  for (const [filePath, raw] of Object.entries(entries)) put(filePath, raw);
+
+  const adapter = {
+    exists: async p => { counts.exists++; return files.has(p) || folders.has(p) || [...files.keys()].some(k => k.startsWith(`${p}/`)); },
+    read: async p => {
+      reads.push(p);
+      if (gates.has(p)) await gates.get(p);
+      const failure = failures.read.get(p);
+      if (failure) throw failure;
+      if (!files.has(p)) throw Object.assign(new Error(`ENOENT: no such file, open '${p}'`), { code: "ENOENT" });
+      return files.get(p);
+    },
+    write: async (p, raw) => { files.set(p, raw); writes.push(p); if (objects.has(p) || /\.md$/.test(p)) put(p, raw); },
+    remove: async p => { drop(p); },
+    rename: async (from, to) => {
+      if (failures.rename > 0) { failures.rename--; throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" }); }
+      const raw = files.get(from);
+      if (raw === undefined) throw new Error(`Missing rename source: ${from}`);
+      files.delete(from);
+      files.set(to, raw);
+    },
+    mkdir: async p => { let acc = ""; for (const part of p.split("/").filter(Boolean)) { acc = acc ? `${acc}/${part}` : part; folders.add(acc); } },
+    list: async p => {
+      counts.lists++;
+      const prefix = p ? `${p.replace(/\/+$/, "")}/` : "";
+      const outFiles = [], outFolders = new Set();
+      for (const key of files.keys()) {
+        if (!key.startsWith(prefix)) continue;
+        const rest = key.slice(prefix.length);
+        if (!rest.includes("/")) outFiles.push(key); else outFolders.add(`${prefix}${rest.split("/")[0]}`);
+      }
+      return { files: outFiles, folders: [...outFolders] };
+    },
+  };
+  const host = { TFile, parseYaml, stringifyYaml: value => JSON.stringify(value, null, 2) };
+  const markdown = require("../markdown");
+  const countedMarkdown = {
+    ...markdown,
+    scanMarkdown: (filePath, ...rest) => {
+      counts.parses.set(filePath, (counts.parses.get(filePath) || 0) + 1);
+      if (failures.parse?.(filePath, rest[0])) throw new Error("A task block exceeds 64 KiB.");
+      return markdown.scanMarkdown(filePath, ...rest);
+    },
+    linkChildren: records => { counts.links++; return markdown.linkChildren(records); },
+  };
+  const sandbox = createSandbox(host, { overrides: { "./markdown": countedMarkdown } });
+  const loaded = sandbox.require(path.join(__dirname, "../workspace.js"));
+  const { place } = sandbox.require(path.join(__dirname, "../store-layout.js"));
+  const vault = {
+    adapter,
+    configDir: ".obsidian",
+    getMarkdownFiles: () => [...objects.values()].filter(file => file.extension === "md"),
+    getAbstractFileByPath: p => objects.get(p) || null,
+    read: file => adapter.read(file.path),
+    createFolder: p => adapter.mkdir(p),
+    create: async (p, raw) => { if (files.has(p)) throw new Error("Exists"); put(p, raw); writes.push(p); return objects.get(p); },
+    process: async (file, edit) => { const raw = edit(files.get(file.path)); put(file.path, raw); writes.push(file.path); return raw; },
+    on: (name, handler) => { if (!vaultHandlers.has(name)) vaultHandlers.set(name, []); vaultHandlers.get(name).push(handler); return { name, handler }; },
+    getRoot: () => ({ children: [] }),
+  };
+  const app = {
+    vault,
+    workspace: {
+      trigger(name, payload) {
+        events.push({ name, payload, notesRead: reads.filter(p => p.startsWith("Notes/")).length });
+        for (const handler of workspaceHandlers.get(name) || []) handler(payload);
+      },
+      on: (name, handler) => { if (!workspaceHandlers.has(name)) workspaceHandlers.set(name, []); workspaceHandlers.get(name).push(handler); return { name, handler }; },
+      getLeavesOfType: () => [],
+    },
+    plugins: { plugins: { "orbit-identity": { api: { deviceId: () => "11111111-1111-4111-8111-111111111111" } } } },
+  };
+  app[CHANGES_KEY] = Object.freeze({
+    revision: 1,
+    kinds: BUS_KINDS,
+    publish: (kind, detail) => published.push({ kind, detail }),
+    subscribe: () => () => {},
+  });
+  const plugin = {
+    app,
+    manifest: { id: "orbit-identity", dir: ".obsidian/plugins/orbit-identity", version: options.version ?? "0.1.0-dev.12" },
+    suiteBuild: () => options.build ?? `${options.version ?? "0.1.0-dev.12"}+2026.11.22-dev.12`,
+    logger: { warn: (event, data) => warnings.push({ event, data }), info() {}, span: () => ({ end() {} }) },
+    getActor: () => actor,
+    validateNotePath(p) { if (!md.safePath(p) || p.startsWith("Notes/Restricted/") || restricted.some(prefix => p.startsWith(prefix))) throw new Error("Excluded"); return p; },
+    registerEvent() {},
+    getMembers: () => members.map(member => ({ ...member })),
+    extension: {
+      async ensureMemberFolders(login) {
+        const tasksPath = memberPath(login), memberFolder = tasksPath.slice(0, tasksPath.lastIndexOf("/"));
+        await adapter.mkdir(memberFolder);
+        return { memberFolder, tasksPath };
+      },
+    },
+  };
+  const service = new loaded.WorkspaceService(plugin);
+  plugin.journal = new core.Journal({ adapter, actor: () => actor, externalTask: id => Boolean(service.get(id)), checkIgnore: async () => false });
+  const listComments = plugin.journal.list.bind(plugin.journal);
+  plugin.journal.list = kind => { if (kind === "comment") counts.comments++; return listComments(kind); };
+  service.scope = md.validateScope({ version: 1, watchedFolders: options.watched ?? ["Notes"], excludedFolders: options.excluded ?? [] });
+  const fire = (name, ...args) => { for (const handler of vaultHandlers.get(name) || []) handler(...args); };
+  const fireWorkspace = (name, payload) => { for (const handler of workspaceHandlers.get(name) || []) handler(payload); };
+  const changes = () => events.filter(event => event.name === "orbit-workspace:changed");
+  return {
+    service, plugin, app, adapter, files, stats, objects, folders, reads, writes, events, published, warnings, counts, failures, gates, put, drop, fire, fireWorkspace,
+    changes, place, patchProperties: loaded.patchProperties, TFolder,
+    as: login => { actor = login; },
+    setMembers: list => { members = list; },
+    readsOf: prefix => reads.filter(p => p.startsWith(prefix)).length,
+  };
+}
+
+const sortIds = list => [...list].sort();
+async function pendingObservation(f, id) {
+  const member = memberPath("alice");
+  const edit = async title => { f.put(member, personal.updatePersonalTask(f.files.get(member), id, { title })); await f.service.scan(); await f.service.quiet(); };
+  await edit("Typed in the editor once");
+  await f.service.flushHistory();
+  await edit("Typed in the editor twice");
+  assert.ok(f.service.flushPlan, "an observation waits for its flush");
+}
+
+test("the first scan announces the whole index: the event's records and documents are null", async () => {
+  const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n", "Notes/b.md": "Prose only\n" });
+  await f.service.scan();
+  const [first] = f.changes();
+  assert.ok(first, "the first scan fires orbit-workspace:changed");
+  assert.equal(first.payload.records, null);
+  assert.equal(first.payload.documents, null);
+  assert.equal(first.payload.revision, f.service.revision);
+  assert.equal(first.payload.recordsRevision, f.service.recordsRevision);
+  assert.equal(first.payload.documentsRevision, f.service.documentsRevision);
+  assert.ok(Object.isFrozen(first.payload));
+  assert.deepEqual(f.published.map(entry => [entry.kind, entry.detail.paths]), [["vault.content", null], ["vault.metadata", null]]);
+});
+
+test("a save that changes no record raises neither recordsRevision nor the event's records", async () => {
+  const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n", "Notes/prose.md": "First words\n" });
+  await f.service.scan();
+  const { recordsRevision, documentsRevision, revision } = f.service;
+  f.events.length = 0; f.published.length = 0;
+  f.put("Notes/prose.md", "First words, and more\n");
+  await f.service.scan();
+  assert.equal(f.service.recordsRevision, recordsRevision);
+  assert.equal(f.service.documentsRevision, documentsRevision + 1);
+  assert.equal(f.service.revision, revision + 1);
+  const [event] = f.changes();
+  assert.deepEqual(event.payload.records, { changed: [], removed: [], headsOnly: [] });
+  assert.deepEqual(event.payload.documents, { changed: ["Notes/prose.md"], removed: [] });
+  assert.deepEqual(f.published.map(entry => [entry.kind, entry.detail.paths]), [["vault.metadata", ["Notes/prose.md"]]]);
+});
+
+test("a save of a note without records does not rebuild the index", async () => {
+  const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n", "Notes/prose.md": "First words\n" });
+  await f.service.scan();
+  const links = f.counts.links, parses = f.counts.parses.get("Notes/a.md");
+  f.put("Notes/prose.md", "Other words\n");
+  await f.service.scan();
+  assert.equal(f.counts.links, links, "no cross-note relinking for a note that holds no record");
+  assert.equal(f.counts.parses.get("Notes/a.md"), parses, "an unchanged note is not parsed again");
+  assert.equal(f.counts.parses.get("Notes/prose.md"), 2);
+  f.put("Notes/prose.md", "Other words\n- [ ] Now a task @alice\n");
+  await f.service.scan();
+  const [, event] = f.changes().slice(-2);
+  assert.equal(event.payload.records.changed.length, 1, "a note that gains a record changes the records");
+});
+
+test("prose typed beside tasks reports those tasks as heads-only changes", async () => {
+  const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n- [ ] Beta @alice\n" });
+  await f.service.scan();
+  const ids = sortIds(f.service.list().map(record => record.id));
+  const recordsRevision = f.service.recordsRevision;
+  f.events.length = 0; f.published.length = 0;
+  f.put("Notes/a.md", "- [ ] Alpha @alice\n- [ ] Beta @alice\n\nA closing remark.\n");
+  await f.service.scan();
+  const [event] = f.changes();
+  assert.deepEqual(event.payload.records.changed, []);
+  assert.deepEqual(sortIds(event.payload.records.headsOnly), ids);
+  assert.equal(f.service.recordsRevision, recordsRevision + 1);
+  assert.deepEqual(f.published.find(entry => entry.kind === "vault.content").detail.paths, ["Notes/a.md"]);
+});
+
+test("an edited task is a changed record and a deleted task a removed record", async () => {
+  const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n", "Notes/b.md": "- [ ] Beta @alice\n" });
+  await f.service.scan();
+  const beta = f.service.list().find(record => record.values.title.startsWith("Beta"));
+  const alpha = f.service.list().find(record => record.values.title.startsWith("Alpha"));
+  f.events.length = 0;
+  f.put("Notes/a.md", "- [x] Alpha @alice\n");
+  f.drop("Notes/b.md");
+  f.fire("delete", { path: "Notes/b.md" });
+  await f.service.scan();
+  const merged = { changed: new Set(), removed: new Set() };
+  for (const { payload } of f.changes()) {
+    for (const id of payload.records?.changed || []) merged.changed.add(id);
+    for (const id of payload.records?.removed || []) merged.removed.add(id);
+  }
+  assert.ok(merged.changed.has(alpha.id));
+  assert.ok(merged.removed.has(beta.id));
+  assert.ok(f.changes().every(({ payload }) => payload.records !== null), "every delta was named");
+});
+
+test("a scope change announces the whole index again", async () => {
+  const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n", "Other/b.md": "- [ ] Beta @alice\n" });
+  await f.service.scan();
+  f.events.length = 0;
+  f.files.set(f.place("scope"), JSON.stringify({ version: 1, watchedFolders: ["Notes", "Other"], excludedFolders: [] }));
+  await f.service.loadScope();
+  await f.service.scan();
+  const last = f.changes().at(-1);
+  assert.equal(last.payload.records, null);
+  assert.equal(f.service.list().length, 2);
+});
+
+test("snapshot() shares one frozen view per record until that record changes", async () => {
+  const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n", "Notes/b.md": "- [ ] Beta @alice\n" });
+  await f.service.scan();
+  const first = f.service.snapshot();
+  assert.equal(f.service.snapshot(), first, "the same snapshot while the records stay");
+  assert.equal(first.size, 2);
+  assert.equal(first.revision, f.service.recordsRevision);
+  assert.ok(Object.isFrozen(first.records));
+  const alpha = first.records.find(record => record.values.title.startsWith("Alpha"));
+  const beta = first.records.find(record => record.values.title.startsWith("Beta"));
+  assert.ok(Object.isFrozen(alpha) && Object.isFrozen(alpha.values) && Object.isFrozen(alpha.source) && Object.isFrozen(alpha.heads));
+  assert.equal(first.has(alpha.id), true);
+  assert.equal(first.get(alpha.id), alpha);
+  assert.throws(() => { "use strict"; alpha.values.title = "changed"; }, TypeError);
+  f.put("Notes/a.md", "- [x] Alpha @alice\n");
+  await f.service.scan();
+  const second = f.service.snapshot();
+  assert.notEqual(second, first);
+  assert.equal(second.get(beta.id), beta, "an unchanged record keeps its frozen view");
+  assert.notEqual(second.get(alpha.id), alpha);
+  assert.deepEqual(second.changes(first.revision), { changed: [alpha.id], removed: [], headsOnly: [] });
+  assert.deepEqual(second.changes(second.revision), { changed: [], removed: [], headsOnly: [] });
+  assert.equal(second.changes(0), null, "a revision before the first named delta cannot be answered");
+  assert.equal(f.service.size, 2);
+  assert.equal(f.service.has(alpha.id), true);
+});
+
+test("a steady stream of note events still scans within the maximum wait", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+  const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n" });
+  await f.service.scan();
+  let scans = 0;
+  const scan = f.service.scan.bind(f.service);
+  f.service.scan = () => { scans++; return scan(); };
+  for (let elapsed = 0; elapsed < 2000; elapsed += 500) { f.service.schedule(); t.mock.timers.tick(500); await turns(3); }
+  assert.equal(scans, 1, "the first scan runs at the latest 2 s after the first event");
+  for (let elapsed = 0; elapsed < 8000; elapsed += 500) { f.service.schedule(); t.mock.timers.tick(500); await turns(3); }
+  assert.ok(scans >= 4, `a stream of 8 s gives a scan every 2 s at the latest (${scans})`);
+  f.service.dispose();
+});
+
+test("reloading an unchanged scope lets a running scan finish, and only a changed scope tells the review list", async () => {
+  const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n" });
+  const scopeText = JSON.stringify({ version: 1, watchedFolders: ["Notes"], excludedFolders: [] });
+  f.files.set(f.place("scope"), scopeText);
+  await f.service.loadScope();
+  await f.service.scan();
+  const alpha = f.service.list()[0];
+  const reviews = () => f.events.filter(event => event.name === "orbit-reviews:changed").length;
+  const told = reviews();
+  f.put("Notes/a.md", "- [x] Alpha @alice\n");
+  const gate = deferred();
+  f.gates.set("Notes/a.md", gate.promise);
+  const scanning = f.service.scan();
+  await turns(5);
+  await f.service.loadScope();
+  gate.resolve();
+  await scanning;
+  assert.deepEqual(f.service.diagnostics, []);
+  assert.equal(f.service.get(alpha.id).values.status, "done");
+  assert.equal(reviews(), told, "an unchanged scope does not tell the review list");
+  f.files.set(f.place("scope"), JSON.stringify({ version: 1, watchedFolders: ["Notes", "Other"], excludedFolders: [] }));
+  await f.service.loadScope();
+  assert.equal(reviews(), told + 1);
+});
+
+test("a scan that starts while the first scope load is pending waits for it", async () => {
+  const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n" });
+  f.files.set(f.place("scope"), JSON.stringify({ version: 1, watchedFolders: ["Notes"], excludedFolders: [] }));
+  const gate = deferred();
+  f.gates.set(f.place("scope"), gate.promise);
+  const loading = f.service.loadScope();
+  const scanning = f.service.scan();
+  await turns(5);
+  gate.resolve();
+  await loading;
+  await scanning;
+  assert.deepEqual(f.service.diagnostics, []);
+  assert.equal(f.service.list().length, 1);
+});
+
+test("a note deleted on disk before Obsidian reports it is dropped, not quarantined, and scanned again", async () => {
+  const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n", "Notes/b.md": "- [ ] Beta @alice\n" });
+  await f.service.scan();
+  f.files.delete("Notes/b.md");
+  f.objects.get("Notes/b.md").stat.mtime += 1;
+  await f.service.scan();
+  assert.deepEqual(f.service.quarantined(), []);
+  assert.equal(f.warnings.filter(warning => warning.event === "workspace.quarantined").length, 0);
+  assert.deepEqual(f.service.list().map(record => record.values.title), ["Alpha"]);
+  assert.ok(f.service.timer, "another scan is scheduled for the missing note");
+  f.service.dispose();
+});
+
+test("a pull's named notes are read again at once, even when Obsidian's stat has not moved", async () => {
+  const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n" });
+  f.service.listen();
+  await f.service.scan();
+  const alpha = f.service.list()[0];
+  f.put("Notes/a.md", "- [x] Alpha @alice\n", { keepStat: true });
+  await f.service.scan();
+  assert.equal(f.service.get(alpha.id).values.status, "todo", "the stat did not move, so the scan reused the parse");
+  f.fireWorkspace("orbit-sync:pulled", { before: "1", after: "2", added: [], modified: ["Notes/a.md", "Notes/picture.png"], deleted: [] });
+  await turns(10);
+  await f.service.quiet();
+  assert.equal(f.service.get(alpha.id).values.status, "done");
+  assert.equal(f.service.timer ?? null, null, "the pull bypassed the scan debounce");
+});
+
+test("a Board edit and its scan never wait for history persistence", async () => {
+  const f = workspaceFixture();
+  const one = await f.service.createTask({ title: "Task one" });
+  const two = await f.service.createTask({ title: "Task two" });
+  await f.service.quiet();
+  await pendingObservation(f, one.id);
+  let latestAsked = 0;
+  const latest = f.service.historyStore.latest.bind(f.service.historyStore);
+  f.service.historyStore.latest = (...args) => { latestAsked++; return latest(...args); };
+  const held = deferred();
+  void f.service.historyStore.locked(() => held.promise);
+  const flush = f.service.flushHistory();
+  const events = f.changes().length;
+  const outcome = await Promise.race([
+    f.service.updateTask(two.id, { title: "Task two edited on the Board" }, { expectedHeads: f.service.get(two.id).heads }).then(() => "updated"),
+    turns(120).then(() => "stalled"),
+  ]);
+  assert.equal(outcome, "updated");
+  assert.ok(f.changes().length > events, "the edit was announced while the history lock was held");
+  assert.equal(latestAsked, 1, "the flush was waiting for the history lock");
+  held.resolve();
+  await flush;
+});
+
+test("a failed history write never blocks task edits; it is reported apart and retried", async () => {
+  const f = workspaceFixture();
+  const one = await f.service.createTask({ title: "Task one" });
+  await f.service.quiet();
+  await pendingObservation(f, one.id);
+  f.failures.rename = 1;
+  await f.service.flushHistory().catch(error => f.service.historyFailed(error));
+  assert.deepEqual(f.service.diagnostics, []);
+  assert.match(f.service.persistenceIssue, /EBUSY/);
+  assert.match(f.changes().at(-1).payload.persistence, /EBUSY/);
+  assert.ok(f.service.persistRetryTimer, "the history write is retried");
+  const edited = await f.service.updateTask(one.id, { priority: "high" }, { expectedHeads: f.service.get(one.id).heads });
+  assert.equal(edited.values.priority, "high");
+  f.service.dispose();
+});
+
+test("a restart publishes the previous index from the device cache before it reads any note", async () => {
+  const files = new Map(), stats = new Map();
+  const first = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n", "Notes/b.md": "- [ ] Beta @alice\n", "Notes/c.md": "Prose\n" }, { files, stats });
+  await first.service.start();
+  await first.service.quiet();
+  await first.service.writeSourceCache();
+  const titles = first.service.list().map(record => record.values.title).sort();
+  first.service.dispose();
+  await turns(5);
+
+  const second = workspaceFixture({}, { files, stats });
+  await second.service.start();
+  const [restored, verified] = second.changes();
+  assert.equal(restored.payload.restored, true);
+  assert.equal(restored.payload.records, null);
+  assert.equal(restored.notesRead, 0, "the restored index was published before any note was read");
+  assert.deepEqual(second.service.list().map(record => record.values.title).sort(), titles);
+  assert.equal(second.readsOf("Notes/"), 0, "unchanged notes are never read");
+  assert.equal(verified.payload.restored, false, "the verifying scan announces that the index is verified");
+  assert.deepEqual(verified.payload.records, { changed: [], removed: [], headsOnly: [] }, "and that nothing changed meanwhile");
+  assert.equal(second.service.restored, false);
+  assert.equal(second.changes().length, 2);
+  await second.service.whenPublished();
+});
+
+test("after a restart only notes changed meanwhile are read, and they arrive as a delta", async () => {
+  const files = new Map(), stats = new Map();
+  const first = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n", "Notes/b.md": "- [ ] Beta @alice\n" }, { files, stats });
+  await first.service.start();
+  await first.service.writeSourceCache();
+  const beta = first.service.list().find(record => record.values.title.startsWith("Beta"));
+  first.service.dispose();
+  await turns(5);
+  const second = workspaceFixture({}, { files, stats });
+  second.put("Notes/b.md", "- [x] Beta @alice\n");
+  const gate = deferred();
+  second.gates.set("Notes/b.md", gate.promise);
+  const starting = second.service.start();
+  await turns(10);
+  assert.equal(second.service.restored, true);
+  const writesBefore = second.writes.length;
+  const update = second.service.updateTask(beta.id, { title: "Beta renamed @alice" }, { expectedHeads: beta.heads }).catch(error => error);
+  await turns(10);
+  assert.equal(second.writes.length, writesBefore, "a write waits for the first complete scan");
+  gate.resolve();
+  await starting;
+  const delta = second.changes().at(-1).payload.records;
+  assert.ok(delta && delta.changed.includes(beta.id));
+  assert.equal(second.readsOf("Notes/a.md"), 0);
+  const outcome = await update;
+  assert.ok(outcome instanceof Error, "the write saw the verified index, where Beta had changed");
+  assert.match(outcome.message, /Inline tasks support title|changed|Task changed after display|Refresh/);
+});
+
+test("restore() publishes the previous index before the journal and reads no note; a write waits for start(), which runs the first scan", async () => {
+  const files = new Map(), stats = new Map();
+  const first = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n", "Notes/b.md": "- [ ] Beta @alice\n" }, { files, stats });
+  await first.service.start();
+  await first.service.writeSourceCache();
+  const beta = first.service.list().find(record => record.values.title.startsWith("Beta"));
+  first.service.dispose();
+  await turns(5);
+
+  const second = workspaceFixture({}, { files, stats });
+  assert.equal(await second.service.restore(), true);
+  assert.equal(await second.service.restore(), true, "restore() runs once");
+  const [restored] = second.changes();
+  assert.equal(restored.payload.restored, true);
+  assert.equal(second.readsOf("Notes/"), 0, "the restored index needs no note");
+  assert.equal(second.changes().length, 1, "restore() publishes once and starts no scan");
+  second.fireWorkspace("orbit-sync:pulled", { added: [], modified: ["Notes/a.md"], deleted: [] });
+  await turns(10);
+  assert.equal(second.readsOf("Notes/"), 0, "a pull before start() reads nothing: start() listens");
+  await assert.rejects(second.service.updateTask(beta.id, { title: "Beta renamed @alice" }, { expectedHeads: beta.heads }), /has not finished reading the workspace/);
+  assert.equal(second.writes.length, 0, "the refused write wrote nothing");
+  await second.service.start();
+  assert.equal(second.service.restored, false, "start() verified the restored index");
+  await second.service.updateTask(beta.id, { title: "Beta renamed @alice" }, { expectedHeads: beta.heads });
+  assert.ok(second.service.list().some(record => record.values.title.startsWith("Beta renamed")));
+});
+
+test("a damaged or foreign source cache is rebuilt from the notes", async () => {
+  const files = new Map(), stats = new Map();
+  const first = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n" }, { files, stats });
+  await first.service.start();
+  await first.service.writeSourceCache();
+  const cachePath = first.service.sourceCachePath();
+  first.service.dispose();
+  await turns(5);
+  const foreign = workspaceFixture({}, { files, stats, version: "0.1.0-dev.99" });
+  await foreign.service.start();
+  assert.equal(foreign.changes()[0].payload.restored, false, "another build's cache is not trusted");
+  assert.equal(foreign.service.list().length, 1);
+  files.set(cachePath, "{ not json");
+  const damaged = workspaceFixture({}, { files, stats });
+  await damaged.service.start();
+  assert.deepEqual(damaged.service.diagnostics, []);
+  assert.equal(damaged.service.list().length, 1);
+});
+
+test("a later build reads every note again instead of the parse cache an earlier build wrote, also when both carry the same manifest version", async () => {
+  const files = new Map(), stats = new Map();
+  const earlier = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n", "Notes/b.md": "- [ ] Beta @alice\n" }, { files, stats, build: "0.1.0-dev.12+2026.11.22-dev.11" });
+  await earlier.service.start();
+  await earlier.service.writeSourceCache();
+  earlier.service.dispose();
+  await turns(5);
+  const later = workspaceFixture({}, { files, stats, build: "0.1.0-dev.12+2026.11.22-dev.12" });
+  await later.service.start();
+  assert.equal(later.changes()[0].payload.restored, false);
+  assert.equal(later.readsOf("Notes/"), 2);
+  assert.equal(later.service.list().length, 2);
+});
+
+test("forgetting the parse cache removes its file, and the next scan reads every note again", async () => {
+  const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n", "Notes/b.md": "- [ ] Beta @alice\n" });
+  await f.service.start();
+  await f.service.writeSourceCache();
+  const cachePath = f.service.sourceCachePath();
+  assert.ok(f.files.has(cachePath));
+  const reads = f.readsOf("Notes/");
+  await f.service.forgetSourceCache();
+  assert.equal(f.files.has(cachePath), false);
+  await f.service.scan();
+  await f.service.quiet();
+  assert.equal(f.readsOf("Notes/") - reads, 2);
+  assert.equal(f.service.list().length, 2);
+});
+
+test("a note excluded since the last session is not restored from the cache", async () => {
+  const files = new Map(), stats = new Map();
+  const first = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n", "Notes/secret.md": "- [ ] Secret @alice\n" }, { files, stats });
+  await first.service.start();
+  await first.service.writeSourceCache();
+  first.service.dispose();
+  await turns(5);
+  const second = workspaceFixture({}, { files, stats, restricted: ["Notes/secret.md"] });
+  await second.service.restoreSources();
+  assert.deepEqual(second.service.list().map(record => record.values.title), ["Alpha"]);
+});
+
+test("a Board edit of a member task parses its note once", async () => {
+  const f = workspaceFixture();
+  const one = await f.service.createTask({ title: "Task one" });
+  await f.service.createTask({ title: "Task two" });
+  await f.service.quiet();
+  const member = memberPath("alice"), before = f.counts.parses.get(member) || 0;
+  await f.service.updateTask(one.id, { title: "Task one renamed" }, { expectedHeads: f.service.get(one.id).heads });
+  assert.equal((f.counts.parses.get(member) || 0) - before, 1);
+  assert.equal(f.service.get(one.id).values.title, "Task one renamed");
+});
+
+test("narrowing the shared scope never deletes a stored task relation", async () => {
+  const docId = core.newId();
+  const f = workspaceFixture({ "Notes/Project/doc.md": frontmatterNote({ orbit_kind: "document-task", orbit_document_id: docId, orbit_author: "alice", orbit_assignees: ["alice"] }, "# Doc\n") });
+  const task = await f.service.createTask({ title: "Mine" });
+  await f.service.updateTask(task.id, { related: [docId] }, { expectedHeads: f.service.get(task.id).heads });
+  f.service.scope = md.validateScope({ version: 1, watchedFolders: ["Notes"], excludedFolders: ["Notes/Project"] });
+  await f.service.scan();
+  await f.service.repairRelations();
+  const stored = personal.parsePersonalTasks(f.files.get(memberPath("alice"))).tasks.find(entry => entry.data.id === task.id).data.related;
+  assert.deepEqual(stored, [docId]);
+  assert.deepEqual(f.service.get(task.id).relatedIds, []);
+});
+
+test("patchProperties writes into an empty front matter block and keeps a ... terminator", () => {
+  const { patchProperties } = workspaceFixture();
+  const empty = patchProperties("---\n---\nBody\n", { orbit_status: "done" });
+  assert.equal(md.splitFrontmatter(empty, parseYaml).properties.orbit_status, "done");
+  assert.ok(empty.endsWith("---\nBody\n"));
+  const crlf = patchProperties("---\r\n---\r\nBody\r\n", { orbit_status: "done" });
+  assert.equal(md.splitFrontmatter(crlf, parseYaml).properties.orbit_status, "done");
+  assert.ok(crlf.endsWith("---\r\nBody\r\n"));
+  const dotted = patchProperties("---\ntitle: x\n...\nBody\n", { orbit_status: "done" });
+  assert.ok(dotted.endsWith("\n...\nBody\n"));
+  assert.deepEqual(md.splitFrontmatter(dotted, parseYaml).properties, { title: "x", orbit_status: "done" });
+});
+
+test("the store folders are verified once per layout until something under the store is removed", async () => {
+  const f = workspaceFixture();
+  f.service.listen();
+  await f.service.ensureStore();
+  const checked = f.counts.exists;
+  await f.service.ensureStore();
+  assert.equal(f.counts.exists, checked);
+  f.fire("delete", new TFolder(f.place("history")));
+  await f.service.ensureStore();
+  assert.ok(f.counts.exists > checked);
+});
+
+test("a history record renamed from its temporary name causes no repair, no relinking and no announcement", async () => {
+  const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n" });
+  f.service.listen();
+  await f.service.scan();
+  const generation = f.service.vaultGeneration, events = f.changes().length;
+  const record = `${f.place("history")}/2026-11/11111111-1111-4111-8111-111111111111.json`;
+  f.service.historyStore.stale = false;
+  f.fire("create", { path: `${record}.tmp`, extension: "tmp" });
+  f.fire("rename", { path: record, extension: "json" }, `${record}.tmp`);
+  assert.equal(f.service.historyStore.stale, true, "an event in the history folders makes the reader list them again");
+  assert.equal(f.service.vaultGeneration, generation);
+  assert.equal(f.service.repairTimer, null);
+  assert.equal(f.changes().length, events);
+});
+
+test("discussion projections list the comments again only after the journal or the records changed", async () => {
+  const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n" });
+  await f.service.scan();
+  await f.service.syncDiscussionProjections();
+  const listed = f.counts.comments;
+  await f.service.syncDiscussionProjections();
+  assert.equal(f.counts.comments, listed);
+  f.service.discussionSignature = null;
+  await f.service.syncDiscussionProjections();
+  assert.equal(f.counts.comments, listed + 1, "Identity's reset after a failed projection still forces a pass");
+});
+
+test("the first scan never waits for the history read of archived items", async () => {
+  const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n" });
+  f.service.historyStore.removedItems = () => new Promise(() => {});
+  await f.service.start();
+  assert.equal(f.service.list().length, 1);
+});
+
+test("the workspace publishes to the app's change bus only when one exists, and never creates it", async () => {
+  const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n" });
+  delete f.app[CHANGES_KEY];
+  await f.service.scan();
+  f.put("Notes/a.md", "- [x] Alpha @alice\n");
+  await f.service.scan();
+  assert.equal(f.app[CHANGES_KEY], undefined);
+  assert.equal(f.changes().length, 2, "the workspace event still carries every change");
+});
+
+test("a roster change parses again only the notes that name people, and reads no other note", async () => {
+  const f = workspaceFixture({ "Notes/plain.md": "- [ ] Plain task\n", "Notes/named.md": "- [ ] Named task @{Carol C}\n" });
+  await f.service.scan();
+  const task = f.service.list().find(record => record.source.path === "Notes/named.md");
+  assert.deepEqual(task.assignees, []);
+  const reads = f.readsOf("Notes/"), plain = f.counts.parses.get("Notes/plain.md"), named = f.counts.parses.get("Notes/named.md");
+  f.setMembers([{ id: "alice", label: "Alice A" }, { id: "bob", label: "Bob B" }, { id: "carol", label: "Carol C" }]);
+  await f.service.scan();
+  assert.equal(f.counts.parses.get("Notes/plain.md"), plain, "a note that names nobody keeps its parse");
+  assert.equal(f.counts.parses.get("Notes/named.md"), named + 1, "a note that names people is parsed with the new roster");
+  assert.equal(f.readsOf("Notes/"), reads + 1, "only that note is read");
+  assert.deepEqual(f.service.get(task.id).assignees, ["carol"]);
+  assert.deepEqual(f.changes().at(-1).payload.records, { changed: [task.id], removed: [], headsOnly: [] }, "a roster change still names its delta");
+});
+
+test("a restart with another roster restores every note and verifies only those that name people", async () => {
+  const files = new Map(), stats = new Map();
+  const first = workspaceFixture({ "Notes/plain.md": "- [ ] Plain task\n", "Notes/named.md": "- [ ] Named task @bob\n" }, { files, stats });
+  await first.service.start();
+  await first.service.writeSourceCache();
+  first.service.dispose();
+  await turns(5);
+  const second = workspaceFixture({}, { files, stats, members: [{ id: "alice", label: "Alice A" }] });
+  await second.service.start();
+  assert.equal(second.changes()[0].payload.restored, true);
+  assert.equal(second.readsOf("Notes/plain.md"), 0);
+  assert.equal(second.readsOf("Notes/named.md"), 1);
+});
+
+test("a note renamed to a name that is not Markdown leaves the index", async () => {
+  const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n", "Notes/b.md": "- [ ] Beta @alice\n" });
+  f.service.listen();
+  await f.service.scan();
+  const raw = f.files.get("Notes/b.md");
+  f.drop("Notes/b.md");
+  f.put("Notes/b.txt", raw);
+  const generation = f.service.vaultGeneration;
+  f.fire("rename", f.objects.get("Notes/b.txt"), "Notes/b.md");
+  assert.ok(f.service.vaultGeneration > generation, "a Markdown rename dates what follow() found");
+  assert.deepEqual(f.service.list().map(record => record.values.title), ["Alpha"]);
+  assert.deepEqual(f.changes().at(-1).payload.records.removed.length, 1);
+  f.service.dispose();
+});
+
+test("the whiteboard layout reads each device file once until it changes, and a save folds without reading the peers again", async () => {
+  const boardLayout = require("../board-layout");
+  const f = workspaceFixture();
+  f.service.listen();
+  const folder = `${f.place("boards")}/default`, bob = `${folder}/${boardLayout.fileName("bob", "22222222-2222-4222-8222-222222222222")}`;
+  const taskA = core.newId(), taskB = core.newId();
+  f.put(bob, boardLayout.serialize([{ id: taskA, x: 1, y: 2, at: "2026-11-20T10:00:00.000Z" }]));
+  f.put(`${folder}/carol--33333333-3333-4333-8333-333333333333.jsonl`, boardLayout.serialize([{ id: taskB, x: 5, y: 6, at: "2026-11-20T10:00:00.000Z" }]));
+  const boardReads = () => f.reads.filter(p => p.startsWith(folder)).length;
+  const first = await f.service.boardLayout();
+  assert.equal(first.nodes.length, 2);
+  const afterFirst = boardReads();
+  const again = await f.service.boardLayout();
+  assert.equal(boardReads(), afterFirst, "an unchanged fold reads no device file");
+  assert.equal(again.revision, first.revision);
+  await f.service.setBoardLayout({ nodes: [{ id: taskA, x: 9, y: 9, at: "2026-11-21T10:00:00.000Z" }] });
+  assert.equal(boardReads(), afterFirst, "a save reads no peer file again");
+  const moved = await f.service.boardLayout();
+  assert.equal(moved.nodes.find(entry => entry.id === taskA).x, 9);
+  assert.ok(moved.revision > first.revision);
+  f.put(bob, boardLayout.serialize([{ id: taskA, x: 3, y: 3, at: "2026-11-22T10:00:00.000Z" }]));
+  f.fire("modify", f.objects.get(bob));
+  const synced = await f.service.boardLayout();
+  assert.equal(boardReads(), afterFirst + 1, "only the device file that changed is read again");
+  assert.equal(synced.nodes.find(entry => entry.id === taskA).x, 3);
+  f.failures.read.set(bob, Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
+  f.fire("modify", f.objects.get(bob));
+  const gone = await f.service.boardLayout();
+  assert.equal(gone.nodes.some(entry => entry.id === taskB), true, "a device file that went away mid-sync is skipped");
+  f.failures.read.delete(bob);
+  const back = await f.service.boardLayout();
+  assert.equal(back.nodes.find(entry => entry.id === taskA).x, 3, "and counts again at the next fold");
+  f.service.dispose();
+});
+
+test("after a history flush the next change compares projections without rebuilding the baseline's", async () => {
+  const entries = {};
+  for (let index = 0; index < 20; index++) entries[`Notes/n${String(index).padStart(2, "0")}.md`] = `- [ ] Task ${index} @alice\n`;
+  const f = workspaceFixture(entries);
+  await f.service.scan();
+  await f.service.quiet();
+  f.put("Notes/n00.md", "- [x] Task 0 @alice\n");
+  await f.service.scan();
+  await f.service.quiet();
+  await f.service.flushHistory();
+  let rebuilt = 0;
+  const projection = f.service.projection.bind(f.service);
+  f.service.projection = record => { if (!f.service.projections.has(record)) rebuilt++; return projection(record); };
+  f.put("Notes/n01.md", "- [x] Task 1 @alice\n");
+  await f.service.scan();
+  await f.service.quiet();
+  assert.ok(f.service.flushPlan, "the change waits for a flush");
+  assert.ok(rebuilt <= 2, `only the changed item is projected again (${rebuilt})`);
+});
+
+test("a member task note is validated, identities and block limits included, before it is written", async () => {
+  const f = workspaceFixture();
+  await f.service.createTask({ title: "Kept" });
+  const member = memberPath("alice"), before = f.files.get(member);
+  f.failures.parse = (filePath, raw) => filePath === member && raw.includes("Too large");
+  await assert.rejects(f.service.createTask({ title: "Too large" }), /exceeds 64 KiB/);
+  assert.equal(f.files.get(member), before, "nothing was written");
+});
+
+test("a pending history flush never keeps a Node process alive", async () => {
+  const f = workspaceFixture();
+  const one = await f.service.createTask({ title: "Task one" });
+  await f.service.quiet();
+  await pendingObservation(f, one.id);
+  assert.equal(f.service.flushPlan.timer.hasRef(), false);
+  f.service.dispose();
+});
+
+test("invalid task fields are refused with catalog messages", async () => {
+  const f = workspaceFixture();
+  const catalog = require("../../orbit-core/locales/collab/store.js");
+  for (const [values, message] of [[{ title: "x", labels: "not a list" }, "Invalid labels."], [{ title: "x", due: 5 }, "Invalid due."], [{ title: "x", blockedBy: [5] }, "Invalid blockedBy."]]) {
+    await assert.rejects(f.service.createTask(values), error => error.message === message && typeof catalog[message] === "string");
+  }
+});
+
+test("the source cache is written after edits pause, and at the latest ten minutes after the first unsaved change", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+  const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n" });
+  await f.service.scan();
+  const cachePath = f.service.sourceCachePath(), written = () => f.writes.filter(p => p === cachePath).length;
+  t.mock.timers.tick(30000); await turns(5);
+  assert.equal(written(), 1, "a pause of 30 s writes the cache");
+  for (let second = 0; second < 600; second += 20) {
+    f.put("Notes/a.md", `- [ ] Alpha ${second} @alice\n`);
+    await f.service.scan();
+    t.mock.timers.tick(20000); await turns(5);
+  }
+  assert.equal(written(), 2, "steady edits write the cache once in ten minutes");
+  f.service.dispose();
+});
+
+test("views re-read a record after a move only when the move changed where one of its documents is", async () => {
+  const f = workspaceFixture({ "Notes/old.md": "# Old\n" });
+  f.service.listen();
+  const linked = await f.service.createTask({ title: "Linked" });
+  const plain = await f.service.createTask({ title: "Plain" });
+  await f.service.updateTask(linked.id, { links: ["Notes/old.md"] }, { expectedHeads: f.service.get(linked.id).heads });
+  await f.service.quiet();
+  f.put("Notes/new.md", "# Old\n");
+  f.plugin.moves = { resolve: p => p === "Notes/old.md" ? "Notes/new.md" : null };
+  f.events.length = 0;
+  f.fireWorkspace("orbit-moves:changed");
+  const [event] = f.changes();
+  assert.deepEqual(event.payload.records, { changed: [linked.id], removed: [], headsOnly: [] });
+  assert.ok(!event.payload.records.changed.includes(plain.id));
+  assert.deepEqual(f.service.get(linked.id).values.links, ["Notes/new.md"]);
+  f.events.length = 0;
+  f.fireWorkspace("orbit-moves:changed");
+  assert.equal(f.changes().length, 0, "a move that changes no document path tells no view");
+  f.service.dispose();
+});
+
+test("archived items that the history names after the first scan are announced once", async () => {
+  const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n" });
+  const gone = core.newId();
+  const removed = deferred();
+  f.service.historyStore.removedItems = () => removed.promise;
+  await f.service.start();
+  const events = f.changes().length;
+  removed.resolve({ archived: new Set([gone]), deleted: new Set() });
+  await turns(10);
+  const last = f.changes().at(-1);
+  assert.equal(f.changes().length, events + 1);
+  assert.equal(last.payload.archived, true);
+  assert.ok(f.service.archivedIds.has(gone));
+});
+
+test("a quarantined note is read and parsed again on every scan, so its message stays exact", async () => {
+  const f = workspaceFixture({ "Notes/a.md": "- [ ] Alpha @alice\n", "Notes/bad.md": "---\norbit_document_id: not-an-id\n---\nBody\n" });
+  await f.service.scan();
+  assert.deepEqual(f.service.quarantined().map(entry => entry.path), ["Notes/bad.md"]);
+  const reads = f.readsOf("Notes/bad.md");
+  await f.service.scan();
+  assert.equal(f.readsOf("Notes/bad.md"), reads + 1);
+  assert.equal(f.readsOf("Notes/a.md"), 1, "a note that indexed cleanly is not read again");
+});
+
+test("a flush whose plan a later scan replaced does nothing", async () => {
+  const f = workspaceFixture();
+  const one = await f.service.createTask({ title: "Task one" });
+  await f.service.quiet();
+  await pendingObservation(f, one.id);
+  const superseded = f.service.flushPlan;
+  const member = memberPath("alice");
+  f.put(member, personal.updatePersonalTask(f.files.get(member), one.id, { title: "Typed a third time" }));
+  await f.service.scan();
+  await f.service.quiet();
+  const current = f.service.flushPlan;
+  assert.notEqual(current, superseded);
+  const writes = f.writes.length;
+  await f.service.flushHistory({ plan: superseded });
+  assert.equal(f.service.flushPlan, current);
+  assert.equal(f.writes.length, writes);
+  f.service.dispose();
+});

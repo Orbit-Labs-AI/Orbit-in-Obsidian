@@ -21,29 +21,20 @@ import {
   createStubDocument,
   nodesUnder,
 } from "./stub-dom.mjs";
+import { PLUGIN_FOLDER_NAMES } from "../../plugins.mjs";
 
 const helperDir = nodePath.dirname(fileURLToPath(import.meta.url));
 const nodeRequire = createRequire(import.meta.url);
 
 export const OBSIDIAN_ROOT = nodePath.resolve(helperDir, "../../..");
-export const COLLAB_PLUGIN_FOLDERS = Object.freeze([
-  "orbit-identity",
-  "orbit-board",
-  "orbit-decisions",
-  "orbit-comments",
-  "orbit-notify",
-  "orbit-sync",
-  "orbit-projects",
-  "tweet-card",
-  "split-explorer",
-  "diagrams",
-]);
+export const COLLAB_PLUGIN_FOLDERS = PLUGIN_FOLDER_NAMES;
 export const STUB_VAULT_BASE_PATH = "/orbit-budget-vault";
 export const STUB_HOME_PATH = "/orbit-budget-home";
 export const STUB_OBSIDIAN_API_VERSION = "1.15.1";
 export const IO_ROUND_LIMIT = 400;
 export const ANIMATION_FRAME_INTERVAL_MS = 16;
 export const BOOT_PROBE_KEY = "__orbitBudgetBootModules";
+export const STARTUP_SCHEDULER_KEY = Symbol.for("orbit.startup.v1");
 
 const STUB_DISK_FILES = Object.freeze({
   "Collaboration/store.json": "{\"layout\":2}\n",
@@ -1904,6 +1895,25 @@ export async function drainBackground(host) {
   }
   await drainMicrotasks();
   return { rounds, exhausted: host.io.pending.length > 0 };
+}
+
+export async function runStartupToIdle(host) {
+  const scheduler = host.app[STARTUP_SCHEDULER_KEY];
+  let rounds = 0;
+  let timerWaits = 0;
+  for (let attempt = 0; attempt < IO_ROUND_LIMIT; attempt += 1) {
+    await drainMicrotasks();
+    if (host.io.pending.length) {
+      host.io.flush();
+      rounds += 1;
+      continue;
+    }
+    if (typeof scheduler?.reached !== "function" || scheduler.reached("idle")) break;
+    if (!host.clock.advanceToNextTimer()) break;
+    timerWaits += 1;
+  }
+  await drainMicrotasks();
+  return { rounds, timerWaits, idle: typeof scheduler?.reached === "function" ? scheduler.reached("idle") : null };
 }
 
 export function resourceSnapshot(host) {

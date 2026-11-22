@@ -16,6 +16,7 @@ function fixture(entries = {}, actor = "alice") {
   const adapter = { exists: async p => files.has(p) || folders.has(p), mkdir: async p => folders.add(p),
     read: async p => { reads.push(p); if (!files.has(p)) throw new Error("Missing file"); return files.get(p); },
     write: async (p, value) => { writes.push(p); put(p, value); },
+    rename: async (from, to) => { if (!files.has(from)) throw new Error("Missing file"); put(to, files.get(from)); files.delete(from); objects.delete(from); writes.push(to); },
     list: async p => ({ files: [...files.keys()].filter(f => f.startsWith(`${p}/`) && !f.slice(p.length + 1).includes("/")), folders: [] }) };
   const vault = { adapter, configDir: ".obsidian", getMarkdownFiles: () => [...objects.values()].filter(f => f.extension === "md"),
     getAbstractFileByPath: p => objects.get(p) || null, read: f => adapter.read(f.path),
@@ -27,7 +28,8 @@ function fixture(entries = {}, actor = "alice") {
   const app = { vault, plugins: { plugins: {} }, workspace: { trigger() {} }, fileManager: {
     processFrontMatter: async (f, edit) => { const parsed = md.splitFrontmatter(files.get(f.path), parseYaml); edit(parsed.properties); put(f.path, `---\n${JSON.stringify(parsed.properties)}\n---\n${parsed.body}`); writes.push(f.path); }
   } };
-  const plugin = { app, getActor: () => actor, registerEvent() {}, register() {}, settings: { autoAttributeNewNotes: true },
+  const memberFolders = async login => { const memberFolder = `团队/成员与分工/${login} (@${login})`; folders.add(memberFolder); return { memberFolder, tasksPath: `${memberFolder}/任务与待办.md` }; };
+  const plugin = { app, getActor: () => actor, registerEvent() {}, register() {}, settings: { autoAttributeNewNotes: true }, extension: { ensureMemberFolders: memberFolders },
     validateNotePath: p => { if (!md.safePath(p) || p.startsWith("Notes/Restricted/")) throw new Error("Excluded"); return p; } };
   plugin.journal = new core.Journal({ adapter, actor: () => actor, externalTask: id => Boolean(service.get(id)) });
   const service = new WorkspaceService(plugin); plugin.workspaceService = service;
@@ -159,7 +161,7 @@ test("legacy journal mirroring is lossless and de-duplicates identical events", 
 test("automatic attribution requires captured local creation intent, not an untracked file alone", async () => {
   let gitReads = 0;
   const { IdentityExtension } = loadLocal(path.join(__dirname, "../identity-extension.js"), host, { overrides: {
-    "node:child_process": { execFile(_exe, args, _options, done) { gitReads++; assert.ok(args.includes("ls-files")); done({ code: 1 }); } }
+    "node:child_process": { execFile(_exe, args, _options, done) { gitReads++; assert.ok(args.includes("ls-files")); done(null, "Notes/imported.md\0"); } }
   } });
   const f = fixture({ "Notes/imported.md": "Imported prose", "Notes/new.md": "New prose" }); f.app.vault.adapter.getBasePath = () => "/synthetic/vault";
   const extension = new IdentityExtension(f.plugin); extension.ready = true;

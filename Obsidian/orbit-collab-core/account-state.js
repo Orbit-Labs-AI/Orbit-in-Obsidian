@@ -3,7 +3,6 @@
 const {
   ReplicatedState,
   reloadLiveStates,
-  validateStateFile,
   DEVICE,
   LOGIN,
   FUTURE,
@@ -20,14 +19,6 @@ const accountFolder = login => `${ACCOUNTS_ROOT_OF()}/${login}`;
 const accountPath = (login, namespace, device) => `${accountFolder(login)}/${namespace}--${device}.json`;
 const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
-function validateFile(value, name = "") {
-  validateStateFile(value, name);
-  if (!isObject(value) || !LOGIN.test(value.login || "") || Object.keys(value).length !== 5) {
-    throw new Error("Invalid account state file.");
-  }
-  return value;
-}
-
 class AccountState extends ReplicatedState {
   constructor(app, options = {}) {
     const login = String(options?.login || "").trim();
@@ -38,10 +29,6 @@ class AccountState extends ReplicatedState {
       folderOf: actor => accountFolder(actor),
       statePathOf: (actor, namespace, device) => accountPath(actor, namespace, device),
     });
-  }
-
-  name(path) {
-    return this.nameOf(path);
   }
 
   entries(prefix = "") {
@@ -88,13 +75,14 @@ class AccountState extends ReplicatedState {
       updates.push([key, value, targetAt]);
     }
     if (!updates.length) return false;
-    let changed = false;
+    const before = new Map(updates.map(([key]) => [key, this.own.get(key)]));
+    const byTime = new Map();
     for (const [key, value, targetAt] of updates) {
-      const prev = this.own.get(key);
-      super.setMany([[key, value]], targetAt);
-      if (this.own.get(key) !== prev) changed = true;
+      const group = byTime.get(targetAt);
+      if (group) group.push([key, value]); else byTime.set(targetAt, [[key, value]]);
     }
-    return changed;
+    for (const [targetAt, group] of byTime) super.setMany(group, targetAt);
+    return [...before].some(([key, previous]) => this.own.get(key) !== previous);
   }
 }
 
@@ -125,10 +113,6 @@ function reloadAccountStates() {
 module.exports = {
   AccountState,
   reloadAccountStates,
-  accountFolder,
   accountPath,
-  validateFile,
   deviceIdOf,
 };
-
-Object.defineProperty(module.exports, "ACCOUNTS_ROOT", { get: ACCOUNTS_ROOT_OF, enumerable: true });

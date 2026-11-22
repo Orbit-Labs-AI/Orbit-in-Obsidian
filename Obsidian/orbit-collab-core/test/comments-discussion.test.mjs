@@ -329,8 +329,8 @@ describe("Orbit Comments & Discussion regression suite", () => {
     const cardEl = rail.cards.get("t1").el;
     let heightReads = 0, topWrites = 0;
     Object.defineProperty(cardEl, "offsetHeight", { get() { heightReads++; return 72; } });
-    let topVal = "";
-    Object.defineProperty(cardEl.style, "top", { get() { return topVal; }, set(v) { topWrites++; topVal = v; } });
+    const setStyleProperty = cardEl.style.setProperty.bind(cardEl.style);
+    cardEl.style.setProperty = (key, value) => { if (key === "--orbit-comments-note-top") topWrites++; return setStyleProperty(key, value); };
     rail.write(rail.read());
     assert.equal(heightReads, 1);
     assert.equal(topWrites, 1);
@@ -727,36 +727,4 @@ describe("Orbit Comments & Discussion regression suite", () => {
     cleanup();
   });
 
-  test("PERF-03: decoupled orbit-collab-core leaf modules load cleanly without pulling core.js or i18n.js", () => {
-    const collabCoreDir = path.resolve(__dirname, "..");
-    const fullHost = {
-      ...host,
-      ItemView: host.ItemView || class {},
-      SuggestModal: host.SuggestModal || class {},
-      EditorSuggest: host.EditorSuggest || class {},
-      Modal: host.Modal || class {},
-      Notice: host.Notice || class {},
-      Platform: { isDesktop: true },
-      parseYaml: host.parseYaml || (() => ({})),
-      stringifyYaml: host.stringifyYaml || (() => ""),
-    };
-    const targets = [
-      "changes.js", "comment-panel.js", "comment-selection.js", "discussion.js",
-      "history-compact.js", "history-store.js", "member-folders.js", "reminders.js",
-    ];
-    for (const rel of targets) {
-      const seen = new Set();
-      loadLocal(path.join(collabCoreDir, rel), fullHost, {
-        overrides: new Proxy({}, {
-          has: (_t, key) => {
-            if (typeof key === "string" && (key === "./core" || key === "./i18n" || key.endsWith("/core") || key.endsWith("/core.js") || key.endsWith("/i18n") || key.endsWith("/i18n.js"))) {
-              seen.add(key);
-            }
-            return false;
-          },
-        }),
-      });
-      assert.deepEqual([...seen], [], `${rel} must not pull barrel ./core or ./i18n`);
-    }
-  });
 });

@@ -1,19 +1,20 @@
 "use strict";
 
 const { Modal } = require("obsidian");
-const { digest, mentions, archivedPath, protectedPath } = require("./markdown");
+const { digest, mentions, archivedPath } = require("./markdown");
 const { t } = require("../orbit-core/runtime/i18n");
 const kit = require("./ui-kit");
 const clean = record => record && !Object.keys(record.conflicts || {}).length;
 const dateKey = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 const DAY = 86400000;
-const { reviewState, reviewRequester, waitsFor, OPTIONS: REVIEW_OPTIONS, MARKER: REVIEW_MARKER } = require("./review-state");
-const { revealInNote, lineKey, blockKey } = require("./reveal");
+const { reviewState, reviewRequester, waitsFor } = require("./review-state");
 const { decisionState } = require("../orbit-core/collab/decisions-tally");
+const { isReviewDecision, VOTE_GRACE_MS } = require("../orbit-core/collab/core-constants");
 const { dateText, ACCEPTANCE } = require("./notifications");
 const { documentLifecycle, boundDecision, deletedThread } = require("../orbit-core/collab/notification-links");
 const { AccountState } = require("./account-state");
 const { taskRelated, mentionRelated, convertedMentions, assignedDocuments: assignedDocumentsOf } = require("./relevance");
+const targets = () => require("./reminder-targets");
 const RECEIPT = Object.freeze({ shown: "reminder.shown:", acknowledged: "reminder.ack:" });
 const TOUCH_AFTER = 60 * DAY, MIGRATE_MAX = 5000, LEGACY_DAYS = 90;
 const PENDING = Symbol("pending");
@@ -28,10 +29,13 @@ const EDITED = "Edited after your vote: review it and vote again", VOIDED = "You
 
 function notReadyError() { return Object.assign(new Error(t("Local reminders are not ready.")), { notReady: true }); }
 
-function collectReminders({ actor, tasks = [], decisions = [], ballots = [], comments = [], members = [], documentTopic = () => null, pages = [], team = {}, bound = () => null, now = new Date() }) {
-  if (!actor) return [];
+function computeReminders({ actor, tasks = [], decisions = [], ballots = [], comments = [], members = [], documentTopic = () => null, pages = [], team = {}, bound = () => null, now = new Date() }) {
+  if (!actor) return { rows: [], nextChangeAt: Infinity };
   const today = dateKey(now), soon = new Date(now); soon.setDate(soon.getDate() + 3);
   const soonKey = dateKey(soon);
+  const nowMs = now.getTime();
+  let nextChangeAt = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
+  const changesAt = at => { if (Number.isFinite(at) && at > nowMs && at < nextChangeAt) nextChangeAt = at; };
   const tasksById = new Map(), decisionsById = new Map(), ballotsById = new Map(), ballotsByDecision = new Map();
   for (const r of tasks) if (r?.id) tasksById.set(r.id, r);
   for (const r of decisions) if (r?.id) decisionsById.set(r.id, r);
@@ -51,9 +55,7 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
   const reviewed = new Set(reviews.filter(({ info }) => info.reviewers.includes(actor)).map(({ page }) => page.path));
   const converted = new Set([...convertedMentions(tasks), ...decisions.map(r => r.values?.taskId).filter(Boolean)]);
   const reviewDecisions = new Set(reviews.map(({ info }) => info.decisionId).filter(Boolean));
-  const reviewOptions = REVIEW_OPTIONS.map(option => option.id).join(",");
-  const reviewDecision = record => reviewDecisions.has(record.id) || (String(record.values.title || "").startsWith("审阅：")
-    && (record.values.options || []).map(option => option.id).join(",") === reviewOptions);
+  const reviewDecision = record => reviewDecisions.has(record.id) || isReviewDecision(record.values);
   const add = (kind, record, reason, key, category, title = record.values.title, extra = {}) => rows.push({
     id: digest(JSON.stringify([actor, ...key])), kind, targetId: record.id, reason, category,
     title: title || t("Untitled"), sourcePath: record.source?.path || record.values.note || "", due: record.values.due || "", ...extra,
@@ -81,6 +83,7 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     if (value.status !== "open") continue;
     const decisionBallots = ballotsByDecision.get(record.id) || [];
     const state = decisionState(record, decisionBallots, { team, now }), breaker = team.tieBreaker || value.owner, due = state.deadline;
+    changesAt(Date.parse(due || "") + (state.counting ? VOTE_GRACE_MS : 0));
     const eligible = !value.eligible?.length || value.eligible.includes(actor);
     if (state.phase === "ended") {
       if (state.waiting === "owner" && state.result?.other) {
@@ -128,70 +131,36 @@ function collectReminders({ actor, tasks = [], decisions = [], ballots = [], com
     else if (info.reviewers.includes(actor) && info.state === "revised") rows.push({ id: digest(JSON.stringify([actor, "page-revised", page.path, info.round])), reason: "Revised page waits for your re-review", category: "page-rereview", ...base, agent: true });
     else if (info.state === "changes-requested" && waitsFor(info, actor, requester(info))) rows.push({ id: digest(JSON.stringify([actor, "page-changes", page.path, info.round])), reason: "Changes were requested on your page", category: "page-revise", ...base });
   }
-  return rows;
+  return { rows, nextChangeAt };
 }
+function collectReminders(input) { return computeReminders(input).rows; }
 
-const CANDIDATE_CATEGORIES = new Set(["mention-candidate", "decision-request-candidate"]);
-const pluginApi = (app, id) => { const api = app.plugins?.plugins?.[id]?.api; return api?.version === 1 ? api : null; };
-const OPEN = { "orbit-board": ["openTask", "Enable Orbit Board to open this task."], "orbit-decisions": ["openDecision", "Enable Orbit Decisions to open this decision."] };
-async function openDetails(app, id, targetId, options) {
-  const [method, missing] = OPEN[id], api = pluginApi(app, id);
-  if (typeof api?.[method] !== "function") throw new Error(t(missing));
-  return api[method](targetId, options);
+const STORE_FIRST_LOAD_WAIT_MS = 300;
+const RECEIPT_WRITE_WAIT_MS = 10000;
+const STORE_RETRY_MS = 30000, STORE_RETRY_MAX_MS = 600000;
+const REFRESH_DELAY_MS = 500;
+const BOUNDARY_RECHECK_MAX_MS = 15 * 60000;
+const DIALOG_MAX_ROWS = 200;
+const REMINDERS_CHANGED = "orbit-reminders:changed";
+const ONBOARDING_KEY = "onboarding.v1";
+const SERVICE_EVENTS = Object.freeze(["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-identity:lifecycle"]);
+const INPUT_EVENTS = Object.freeze(["orbit-moves:changed", "orbit-reviews:changed"]);
+const VAULT_EVENTS = Object.freeze(["create", "delete", "rename"]);
+const REVIEW_KEYS = Object.freeze(["origin", "status", "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision", "Author", "orbit_author"]);
+
+const messageOf = error => error?.message || String(error);
+const unrefTimer = timer => { timer?.unref?.(); return timer; };
+function settledWithin(promise, limitMs) {
+  let timer = null;
+  const limit = new Promise(resolve => { timer = unrefTimer(setTimeout(resolve, limitMs)); });
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
 }
-async function revealPage(app, path, options) {
-  const file = app.vault.getAbstractFileByPath(path);
-  let line;
-  try { const lines = file ? (await app.vault.cachedRead(file)).replace(/\r\n?/g, "\n").split("\n") : []; const index = lines.findIndex(text => text.startsWith(REVIEW_MARKER)); if (index >= 0) line = index; }
-  catch { line = undefined; }
-  return revealInNote(app, { path, line }, options);
-}
-function revealSource(app, source, options) {
-  const text = typeof source.text === "string" ? source.text : "", first = text.split("\n").find(line => line.trim()) || "";
-  return revealInNote(app, { path: source.path, line: source.line, endLine: source.endLine, blockId: source.blockId || "", lineKey: first ? lineKey(first) : "", blockKey: text ? blockKey(text) : "" }, options);
-}
-async function revealThread(app, { topicId, commentId = "", comments = null, path = "", line } = {}, options) {
-  const api = pluginApi(app, "orbit-comments");
-  let failure = null;
-  if (typeof api?.reveal === "function") {
-    try { const result = await api.reveal({ ...(options || {}), topicId, commentId }); if (result?.ok !== false) return result; }
-    catch (error) { failure = error; }
-  }
-  let location = null;
-  try { location = comments?.location?.(topicId) || null; } catch { location = null; }
-  const at = location?.path || path;
-  if (!at) throw failure || new Error(t("Enable Orbit Comments to open this comment."));
-  if (location?.status === "attached" && location.to > location.from) return revealInNote(app, { path: at, from: location.from, to: location.to, line: location.line }, options);
-  return revealInNote(app, { path: at, line: Number.isInteger(location?.line) ? location.line : line }, options);
-}
-function resolveMovedPage(app, path, moves) {
-  if (typeof path !== "string" || !path) return "";
-  let current = path;
-  if (!app?.vault?.getAbstractFileByPath?.(current) && typeof moves?.resolve === "function") {
-    try { const next = moves.resolve(current); if (typeof next === "string" && next) current = next; } catch {}
-  }
-  return archivedPath(current, app) || protectedPath(current) ? "" : current;
-}
-async function openReminderTarget(app, row, { get = () => null, comments = null, moves = null, newLeaf, leaf } = {}, options = undefined) {
-  const reveal = options ?? (newLeaf !== undefined || leaf ? { ...(newLeaf !== undefined ? { newLeaf } : {}), ...(leaf ? { leaf } : {}) } : undefined);
-  const extra = row.commentId ? { commentId: row.commentId } : undefined;
-  if (row.kind === "page") {
-    const target = resolveMovedPage(app, row.targetId, moves);
-    if (!target) throw new Error(t("This page is no longer available."));
-    return revealPage(app, target, reveal);
-  }
-  if (row.kind === "document") return revealThread(app, { topicId: row.targetId, commentId: row.commentId || "", comments, path: row.sourcePath || "" }, reveal);
-  if (row.kind === "decision") return openDetails(app, "orbit-decisions", row.targetId, extra);
-  if (row.kind === "task") {
-    let record = null; try { record = get("task", row.targetId); } catch { record = null; }
-    if (CANDIDATE_CATEGORIES.has(row.category)) {
-      if (!record?.source?.path) throw new Error(t("This mention is no longer available."));
-      return revealSource(app, record.source, reveal);
-    }
-    if (row.category === "document-review" && record?.source?.path) return revealPage(app, record.source.path, reveal);
-    return openDetails(app, "orbit-board", row.targetId, extra);
-  }
-  throw new Error(t("Enable the matching collaboration plugin to open this reminder."));
+const rowsKey = rows => rows.map(row => `${row.id}:${row.reason}`).join(",");
+const receiptKeys = keys => !keys || typeof keys[Symbol.iterator] !== "function" || [...keys].some(key => typeof key !== "string" || key.startsWith("reminder."));
+const hasDeltaEntries = delta => Boolean(delta?.changed?.length || delta?.removed?.length);
+function workspaceChangeMatters(detail) {
+  if (!detail || typeof detail !== "object") return true;
+  return detail.records === null || detail.documents === null || hasDeltaEntries(detail.records) || Boolean(detail.documents?.removed?.length);
 }
 
 class ReminderService {
@@ -199,6 +168,8 @@ class ReminderService {
     this.plugin = plugin; this.app = plugin.app; this.disposed = false; this.started = false;
     this.state = { schema: 1, shown: {}, acknowledged: {} }; this.queue = Promise.resolve(); this.modals = new Set();
     this.store = null; this.storeActor = undefined; this.storeReady = false; this.legacyBlocked = false;
+    this.storeDevice = null; this.storeLoading = null; this.storeFailures = 0; this.storeRetryTimer = null;
+    this.timer = null; this.boundaryTimer = null; this.listing = null; this.inputsEpoch = 0; this.reviewPaths = new Set(); this.reported = new Set();
   }
   get path() { return `${this.app.vault.configDir}/plugins/orbit-identity/reminders.json`; }
   async readLegacy() {
@@ -220,14 +191,18 @@ class ReminderService {
     await this.readLegacy();
     if (this.disposed) return;
     this.started = true;
-    for (const event of ["orbit-workspace:changed", "orbit-collab:changed", "orbit-identity:changed", "orbit-comments:changed", "orbit-identity:lifecycle"]) this.plugin.registerEvent(this.app.workspace.on(event, () => {
+    const listen = (source, event, handler) => { const ref = source?.on?.(event, handler); if (ref) this.plugin.registerEvent(ref); };
+    for (const event of SERVICE_EVENTS) listen(this.app.workspace, event, detail => {
+      if (event !== "orbit-workspace:changed" || workspaceChangeMatters(detail)) this.inputsEpoch++;
       for (const modal of this.modals) modal.render();
       this.schedule();
-    }));
-    this.plugin.registerEvent(this.app.workspace.on("orbit-notify:changed", () => { this.syncVisibility(); this.schedule(); }));
-    const reviews = this.app.metadataCache?.on?.("changed", (file, _data, cache) => { if (cache?.frontmatter && Object.hasOwn(cache.frontmatter, "orbit_reviewers")) this.schedule(); });
-    if (reviews) this.plugin.registerEvent(reviews);
-    this.plugin.registerInterval(setInterval(() => this.schedule(), 60000));
+    });
+    for (const event of INPUT_EVENTS) listen(this.app.workspace, event, () => this.inputsChanged());
+    for (const event of VAULT_EVENTS) listen(this.app.vault, event, () => this.inputsChanged());
+    listen(this.app.workspace, "orbit-notify:changed", () => { this.syncVisibility(); this.schedule(); });
+    listen(this.app.metadataCache, "changed", (file, _data, cache) => {
+      if (this.reviewPaths.has(file?.path) || (cache?.frontmatter && Object.hasOwn(cache.frontmatter, "orbit_reviewers"))) this.schedule();
+    });
     this.status = this.plugin.addStatusBarItem();
     this.status.addClass?.("orbit-identity-reminders"); this.syncVisibility();
     this.status.setAttribute("role", "button"); this.status.setAttribute("tabindex", "0");
@@ -236,6 +211,16 @@ class ReminderService {
       if (["Enter", " "].includes(event.key)) { event.preventDefault(); void this.show().catch(error => this.plugin.notifyError(error)); }
     });
     this.schedule();
+    await this.awaitReceipts();
+  }
+  inputsChanged() {
+    this.inputsEpoch++;
+    this.schedule();
+  }
+  async awaitReceipts(limitMs = STORE_FIRST_LOAD_WAIT_MS) {
+    this.accountStore();
+    const loading = this.storeLoading;
+    if (loading && !this.storeReady) await settledWithin(loading, limitMs);
   }
   notifyRunning() {
     const plugins = this.app?.plugins, notify = plugins?.plugins?.["orbit-notify"];
@@ -253,8 +238,40 @@ class ReminderService {
   list() {
     this.assertAvailable();
     this.accountStore();
-    const api = this.plugin.api;
-    const tasks = api.list("task").filter(record => !record.source || this.plugin.workspaceService.allowedSource(record.source.path));
+    return this.currentListing().rows.map(row => ({ ...row, acknowledged: Boolean(this.receipt("acknowledged", row.id)) }));
+  }
+  currentListing() {
+    const pages = this.reviewPages(), key = this.listingKey(pages), now = Date.now(), held = this.listing;
+    if (held && key !== null && held.key === key && now < held.nextChangeAt) return held;
+    const { rows, nextChangeAt } = this.computeListing(pages, now);
+    this.listing = { key, rows, nextChangeAt };
+    this.reviewPaths = new Set(pages.map(page => page.path));
+    this.armBoundary(nextChangeAt);
+    return this.listing;
+  }
+  listingKey(pages) {
+    const api = this.plugin.api, workspace = this.plugin.workspaceService;
+    let journal = null;
+    try { journal = typeof api.journalRevision === "function" ? api.journalRevision() : null; } catch { journal = null; }
+    if (journal === null || !Number.isInteger(workspace?.recordsRevision)) return null;
+    let ignored = null;
+    try { ignored = this.app.vault.getConfig?.("userIgnoreFilters") ?? null; } catch { ignored = null; }
+    return JSON.stringify([this.inputsEpoch, journal, workspace.recordsRevision, api.getActor(), api.team?.() || {}, api.getMembers(), workspace.scope ?? null,
+      this.plugin.settings?.excludedFolders ?? null, this.plugin.settingsTrusted ?? null, ignored, pages]);
+  }
+  taskRecords() {
+    const api = this.plugin.api, workspace = this.plugin.workspaceService, journal = this.plugin.journal;
+    const snapshot = typeof workspace?.snapshot === "function" && typeof journal?.list === "function" ? workspace.snapshot() : null;
+    if (!Array.isArray(snapshot?.records) || typeof snapshot.has !== "function") return api.list("task");
+    return [...snapshot.records, ...journal.list("task").filter(record => !snapshot.has(record.id))];
+  }
+  computeListing(pages, now) {
+    const api = this.plugin.api, workspace = this.plugin.workspaceService, allowed = new Map();
+    const allowedSource = path => {
+      if (!allowed.has(path)) allowed.set(path, workspace.allowedSource(path));
+      return allowed.get(path);
+    };
+    const tasks = this.taskRecords().filter(record => !record.source || allowedSource(record.source.path));
     const lifecycle = documentLifecycle(this.app), boundCache = new Map();
     const bound = record => {
       if (!lifecycle) return null;
@@ -266,33 +283,52 @@ class ReminderService {
       if (!clean(root) || root.values.resolved) return null;
       if (lifecycle && (this.plugin.commentsService?.archived?.("document", root.id) === true || deletedThread(this.app, root.id, lifecycle))) return null;
       const doc = this.plugin.commentsService?.sourceFor(record.values, record.id);
-      if (!doc || !this.plugin.workspaceService.allowedSource(doc.source.path)) return null;
+      if (!doc || !allowedSource(doc.source.path)) return null;
       return { ...root, source: doc.source, values: { ...root.values, title: doc.source.path.split("/").at(-1).replace(/\.md$/i, "") } };
     };
-    return collectReminders({ actor: api.getActor(), tasks, decisions: api.list("decision"), ballots: api.list("ballot"), comments: api.list("comment"), members: api.getMembers(), documentTopic, pages: this.reviewPages(),
-      team: api.team?.() || {}, bound })
-      .map(row => ({ ...row, acknowledged: Boolean(this.receipt("acknowledged", row.id)) }));
+    return computeReminders({ actor: api.getActor(), tasks, decisions: api.list("decision"), ballots: api.list("ballot"), comments: api.list("comment"), members: api.getMembers(), documentTopic, pages,
+      team: api.team?.() || {}, bound, now: new Date(now) });
   }
   reviewPages() {
-    const workspace = this.plugin.workspaceService, cache = this.app.metadataCache, pages = [];
-    for (const doc of workspace.documents?.values?.() || []) {
-      const path = doc?.source?.path, file = doc?.file, frontmatter = file && file.path === path ? cache?.getFileCache?.(file)?.frontmatter : null;
+    const workspace = this.plugin.workspaceService, cache = this.app.metadataCache, review = this.plugin.reviewService, pages = [];
+    const frontmatterOf = file => (typeof review?.frontmatterOf === "function" ? review.frontmatterOf(file) : cache?.getFileCache?.(file)?.frontmatter);
+    const documents = typeof review?.pageFiles === "function" && typeof workspace.documents?.get === "function"
+      ? review.pageFiles().map(file => workspace.documents.get(file.path)).filter(Boolean)
+      : workspace.documents?.values?.() || [];
+    for (const doc of documents) {
+      const path = doc?.source?.path, file = doc?.file, frontmatter = file && file.path === path ? frontmatterOf(file) : null;
       if (frontmatter?.origin !== "agent" || frontmatter.status !== "review" || !Object.hasOwn(frontmatter, "orbit_reviewers")) continue;
       if (this.app.vault.getAbstractFileByPath(path) !== file || !workspace.allowedSource(path) || archivedPath(path, this.app)) continue;
-      const keep = ["origin", "status", "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision", "Author", "orbit_author"];
-      pages.push({ path, frontmatter: Object.fromEntries(keep.filter(key => Object.hasOwn(frontmatter, key)).map(key => [key, frontmatter[key]])) });
+      pages.push({ path, frontmatter: Object.fromEntries(REVIEW_KEYS.filter(key => Object.hasOwn(frontmatter, key)).map(key => [key, frontmatter[key]])) });
     }
-    return pages;
+    return pages.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  }
+  armBoundary(at) {
+    clearTimeout(this.boundaryTimer); this.boundaryTimer = null;
+    if (this.disposed || !this.started || !Number.isFinite(at)) return;
+    this.boundaryTimer = unrefTimer(setTimeout(() => this.boundaryReached(), Math.max(0, Math.min(at - Date.now(), BOUNDARY_RECHECK_MAX_MS))));
+  }
+  boundaryReached() {
+    this.boundaryTimer = null;
+    const held = this.listing;
+    if (this.disposed || !this.started || !held) return;
+    if (Date.now() < held.nextChangeAt) { this.armBoundary(held.nextChangeAt); return; }
+    let current = null;
+    try { this.assertAvailable(); current = this.currentListing(); } catch { return; }
+    if (rowsKey(current.rows) === rowsKey(held.rows)) return;
+    for (const modal of this.modals) modal.render();
+    this.schedule();
+    this.app.workspace.trigger(REMINDERS_CHANGED, { cause: "time" });
   }
   schedule() {
     if (this.disposed || !this.started) return;
-    if (this.notifyRunning() && !this.modals.size) { clearTimeout(this.timer); this.syncVisibility(); return; }
-    clearTimeout(this.timer); this.timer = setTimeout(() => { void this.refresh().catch(error => {
+    if (this.notifyRunning() && !this.modals.size) { clearTimeout(this.timer); this.timer = null; this.syncVisibility(); return; }
+    clearTimeout(this.timer); this.timer = setTimeout(() => { this.timer = null; void this.refresh().catch(error => {
       this.lastError = error.message;
       this.syncVisibility(); this.status?.setText(t("Reminders unavailable"));
       this.status?.setAttribute("title", error.message);
       for (const modal of this.modals) modal.render();
-    }); }, 500);
+    }); }, REFRESH_DELAY_MS);
   }
   accountStore() {
     if (this.disposed) return null;
@@ -303,21 +339,37 @@ class ReminderService {
   }
   openStore(actor) {
     const old = this.store;
-    Object.assign(this, { store: null, storeReady: false, storeActor: actor });
+    clearTimeout(this.storeRetryTimer);
+    Object.assign(this, { store: null, storeReady: false, storeActor: actor, storeDevice: null, storeLoading: null, storeFailures: 0, storeRetryTimer: null });
     if (old) void old.dispose();
     let device = null;
     try { device = this.plugin.deviceId?.() || null; } catch { device = null; }
     if (!actor || !device || !this.app?.vault) return;
     let store;
-    try { store = new AccountState(this.app, { login: actor, namespace: "identity", device, forever: ["onboarding.v1"], onChange: () => this.remoteChanged() }); }
-    catch (error) { console.error("Orbit reminders", error); return; }
-    this.store = store;
-    void store.load().then(() => {
+    try { store = new AccountState(this.app, { login: actor, namespace: "identity", device, forever: [ONBOARDING_KEY], onChange: keys => { if (receiptKeys(keys)) this.remoteChanged(); } }); }
+    catch (error) { this.reportOnce("reminders.store-failed", error); return; }
+    Object.assign(this, { store, storeDevice: device });
+    void this.loadStore(store);
+  }
+  loadStore(store) {
+    if (this.storeLoading) return this.storeLoading;
+    const loading = Promise.resolve().then(() => store.load()).then(() => {
+      if (this.store !== store || this.disposed || this.storeReady) return;
+      this.migrate(store, this.storeDevice);
+      this.storeReady = true; this.storeFailures = 0;
+      if (this.listing) this.remoteChanged();
+    }, error => {
       if (this.store !== store || this.disposed) return;
-      this.migrate(store, device);
-      this.storeReady = true;
-      this.remoteChanged();
-    }).catch(error => console.error("Orbit reminders", error));
+      this.storeFailures++;
+      this.reportOnce("reminders.store-load-failed", error);
+      clearTimeout(this.storeRetryTimer);
+      this.storeRetryTimer = unrefTimer(setTimeout(() => {
+        this.storeRetryTimer = null;
+        if (this.store === store && !this.disposed && !this.storeReady) void this.loadStore(store);
+      }, Math.min(STORE_RETRY_MAX_MS, STORE_RETRY_MS * 2 ** (this.storeFailures - 1))));
+    }).finally(() => { if (this.storeLoading === loading) this.storeLoading = null; });
+    this.storeLoading = loading;
+    return loading;
   }
   migrate(store, device) {
     const marker = `reminders.migrated:${device}`;
@@ -334,7 +386,12 @@ class ReminderService {
     if (this.disposed) return;
     for (const modal of this.modals) modal.render();
     this.schedule();
-    this.plugin.changed?.(true);
+    this.app.workspace.trigger(REMINDERS_CHANGED, { cause: "receipts" });
+  }
+  reportOnce(event, error) {
+    if (this.reported?.has(event)) return;
+    (this.reported ??= new Set()).add(event);
+    try { this.plugin.logger?.warn?.(event, { error: messageOf(error) }); } catch { return; }
   }
   receipt(kind, id) {
     const store = this.storeReady ? this.store : null;
@@ -351,7 +408,8 @@ class ReminderService {
     if (store === PENDING) {
       if (!wait) return false;
       const pending = this.store;
-      await pending.load();
+      clearTimeout(this.storeRetryTimer); this.storeRetryTimer = null;
+      await settledWithin(this.loadStore(pending), RECEIPT_WRITE_WAIT_MS);
       store = this.store === pending && this.storeReady ? pending : this.accountStore();
       if (store === PENDING) throw notReadyError();
     }
@@ -367,11 +425,13 @@ class ReminderService {
   }
   keepAlive(rows) {
     const store = this.storeReady ? this.store : null, now = Date.now();
-    if (!store) return;
-    for (const row of rows) for (const prefix of Object.values(RECEIPT)) {
-      const key = prefix + row.id;
-      if (store.has(key) && now - store.stamp(key) > TOUCH_AFTER) store.touch(key);
-    }
+    if (!store || store.writable === false || store.readOnly === true) return;
+    try {
+      for (const row of rows) for (const prefix of Object.values(RECEIPT)) {
+        const key = prefix + row.id;
+        if (store.has(key) && now - store.stamp(key) > TOUCH_AFTER) store.touch(key);
+      }
+    } catch (error) { this.reportOnce("reminders.keep-alive-failed", error); }
   }
   save() {
     if (this.legacyBlocked) return Promise.resolve();
@@ -391,15 +451,18 @@ class ReminderService {
     const unseen = pending.filter(row => !this.receipt("shown", row.id));
     if (!unseen.length) return;
     this.status?.setAttribute("title", t("Orbit: {count} new reminder(s). Open Show my reminders to review them.", { count: unseen.length }));
-    await this.record("shown", unseen.map(row => row.id));
+    try { await this.record("shown", unseen.map(row => row.id)); }
+    catch (error) { this.reportOnce("reminders.shown-failed", error); }
   }
   async acknowledge(id) {
     const row = this.list().find(item => item.id === id);
     if (!row) throw new Error(t("Reminder changed or disappeared; refresh before acknowledging it."));
-    await this.record("acknowledged", [id], { wait: true }); this.schedule();
+    await this.record("acknowledged", [id], { wait: true });
+    this.remoteChanged();
     return { id, acknowledged: true, deviceLocal: !this.store };
   }
   async open(row) {
+    const { openReminderTarget, resolveMovedPage } = targets();
     const list = this.list();
     let current = list.find(item => item.id === row.id);
     if (!current && row.kind === "page") {
@@ -421,38 +484,53 @@ class ReminderService {
     const modal = new ReminderModal(this); this.modals.add(modal); modal.open();
   }
   dispose() {
-    this.disposed = true; clearTimeout(this.timer);
+    this.disposed = true;
+    for (const timer of [this.timer, this.boundaryTimer, this.storeRetryTimer]) clearTimeout(timer);
+    this.timer = this.boundaryTimer = this.storeRetryTimer = null;
     if (this.store) { void this.store.dispose(); this.store = null; this.storeReady = false; }
     for (const modal of [...this.modals]) modal.close(); this.status?.remove();
   }
 }
 class ReminderModal extends Modal {
-  constructor(service) { super(service.app); this.service = service; }
+  constructor(service) { super(service.app); this.service = service; this.renderedKey = null; }
   onOpen() { this.render(); }
   render() {
-    this.contentEl.replaceChildren(); this.contentEl.createEl("h2", { text: t("My reminders") });
-    this.contentEl.createEl("p", { text: t("Your reminders. Acknowledging one archives it on all your devices after they sync; other members see only their own reminders.") });
-    let rows;
+    let rows = null, failure = null;
     const late = row => row.reason === "Overdue" || row.category === "expired";
     try {
       rows = this.service.list().filter(row => !row.acknowledged)
         .sort((a, b) => Number(late(b)) - Number(late(a)) || String(a.due || "9").localeCompare(String(b.due || "9")) || String(a.title).localeCompare(String(b.title)));
     }
-    catch (error) { this.contentEl.createEl("p", { cls: "orbit-identity-inline-error", text: t(error.message) }); return; }
+    catch (error) { failure = error; }
+    const key = JSON.stringify([t("My reminders"), failure ? messageOf(failure) : rows.map(row => [row.id, row.title, row.reason, row.due])]);
+    if (key === this.renderedKey) return;
+    this.renderedKey = key;
+    this.contentEl.replaceChildren(); this.contentEl.createEl("h2", { text: t("My reminders") });
+    this.contentEl.createEl("p", { text: t("Your reminders. Acknowledging one archives it on all your devices after they sync; other members see only their own reminders.") });
+    if (failure) { this.contentEl.createEl("p", { cls: "orbit-identity-inline-error", text: t(failure.message) }); return; }
     if (!rows.length) this.contentEl.createEl("p", { text: t("No pending reminders.") });
-    for (const row of rows.slice(0, 200)) {
+    const { runBusy } = require("../orbit-core/ui/loading");
+    for (const row of rows.slice(0, DIALOG_MAX_ROWS)) {
       const item = this.contentEl.createDiv({ cls: "orbit-reminder" });
       item.createEl("h3", { text: row.title });
       item.createEl("p", { text: `${t(row.reason, { date: row.due ? dateText(row.due) : "" })}${row.due ? ` · ${row.due}` : ""}` });
       const error = item.createDiv({ cls: "orbit-identity-inline-error", attr: { role: "alert" } });
       const actions = item.createDiv({ cls: "orbit-ui-toolbar orbit-reminder-actions" });
-      for (const [label, action, variant] of [["Open item", () => this.service.open(row), ""], ["Acknowledge", () => this.service.acknowledge(row.id), "quiet"]]) {
+      for (const [label, action, variant, name] of [["Open item", () => this.service.open(row), "", "open"], ["Acknowledge", () => this.service.acknowledge(row.id), "quiet", "acknowledge"]]) {
         const button = kit.button(actions, { label: t(label), variant, size: "small" });
-        button.addEventListener("click", () => { button.disabled = true; error.setText(""); void action().then(() => this.render()).catch(failure => { button.disabled = false; error.setText(t(failure.message)); }); });
+        button.dataset.action = name;
+        button.addEventListener("click", () => { error.setText(""); void runBusy(button, () => action()).then(() => this.render(), failure => error.setText(t(failure.message))); });
       }
     }
-    if (rows.length > 200) this.contentEl.createEl("p", { text: t("Showing the first 200 reminders. Acknowledge reviewed items to see more.") });
+    if (rows.length > DIALOG_MAX_ROWS) this.contentEl.createEl("p", { text: t("Showing the first 200 reminders. Acknowledge reviewed items to see more.") });
   }
-  onClose() { this.service.modals.delete(this); this.contentEl.replaceChildren(); }
+  onClose() { this.service.modals.delete(this); this.contentEl.replaceChildren(); this.renderedKey = null; }
 }
-module.exports = { ReminderService, collectReminders, openReminderTarget, revealPage, revealSource, revealThread, LATE_CATEGORIES };
+module.exports = {
+  ReminderService, collectReminders, computeReminders, LATE_CATEGORIES,
+  openReminderTarget: (...args) => targets().openReminderTarget(...args),
+  revealPage: (...args) => targets().revealPage(...args),
+  revealSource: (...args) => targets().revealSource(...args),
+  revealThread: (...args) => targets().revealThread(...args),
+  REMINDERS_CHANGED, STORE_FIRST_LOAD_WAIT_MS, RECEIPT_WRITE_WAIT_MS, STORE_RETRY_MS, STORE_RETRY_MAX_MS, REFRESH_DELAY_MS, BOUNDARY_RECHECK_MAX_MS, DIALOG_MAX_ROWS,
+};

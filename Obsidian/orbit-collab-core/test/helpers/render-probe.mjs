@@ -192,8 +192,10 @@ export async function measureInbox({ obsidianRoot = OBSIDIAN_ROOT } = {}) {
   const host = createBundleHost({ folder: "orbit-notify", obsidianRoot });
   installHostGlobals(host);
   installLayoutCountingStyle(host);
-  const { loadLocal } = require(nodePath.join(obsidianRoot, "orbit-collab-core/test/load.cjs"));
-  const Notify = loadLocal(nodePath.join(obsidianRoot, "orbit-notify/src/plugin.js"), host.obsidian, { append: "\nmodule.exports.ReminderView = ReminderView;" });
+  const { loadLocal, createSandbox } = require(nodePath.join(obsidianRoot, "orbit-collab-core/test/load.cjs"));
+  const notifySandbox = createSandbox(host.obsidian);
+  const Notify = notifySandbox.require(nodePath.join(obsidianRoot, "orbit-notify/src/plugin.js"));
+  const { ReminderView } = notifySandbox.require(nodePath.join(obsidianRoot, "orbit-notify/src/view.js"));
   const { NotificationDelivery, initialState } = loadLocal(nodePath.join(obsidianRoot, "orbit-collab-core/notifications.js"), host.obsidian);
   const reader = TEAMHUB_MEMBER_LOGINS[1];
   const members = TEAMHUB_MEMBER_LOGINS.map(id => ({ id, label: id }));
@@ -240,7 +242,7 @@ export async function measureInbox({ obsidianRoot = OBSIDIAN_ROOT } = {}) {
   plugin.delivery = new NotificationDelivery({ state, save: async () => {}, notify: () => ({ ok: true }), current: () => true });
   plugin.feed = { status: { state: "ok", at: FIXTURE_NOW_MS }, healthy: () => true, held: () => false };
   plugin.snapshot = async () => ({ actor: reader, api, rows: [], signature: "inbox-budget" });
-  const view = new Notify.ReminderView({ app: host.app }, plugin);
+  const view = new ReminderView({ app: host.app }, plugin);
   let rowsBuilt = 0;
   for (const name of ["activityRow", "todoRow"]) {
     const build = view[name].bind(view);
@@ -256,6 +258,7 @@ export async function measureInbox({ obsidianRoot = OBSIDIAN_ROOT } = {}) {
   await drainMicrotasks();
   const open = { ...since(counters, openStart), rowsBuilt };
   const openSettled = await settleWithClock(host, opening);
+  const firstRenderSettled = await settleWithClock(host, view.render(true));
   const drawnRows = view.contentEl.querySelectorAll(".orbit-notify-row").length;
   rowsBuilt = 0;
   plugin.epoch += 1;
@@ -263,7 +266,7 @@ export async function measureInbox({ obsidianRoot = OBSIDIAN_ROOT } = {}) {
   const epochSettled = await settleWithClock(host, view.render(true));
   const unchangedEpoch = { ...since(counters, epochStart), rowsBuilt, settled: epochSettled };
   view.unload();
-  return { open: { ...open, drawnRows, settled: openSettled }, unchangedEpoch };
+  return { open: { ...open, drawnRows, settled: openSettled && firstRenderSettled }, unchangedEpoch };
 }
 
 export function measureKit({ obsidianRoot = OBSIDIAN_ROOT } = {}) {

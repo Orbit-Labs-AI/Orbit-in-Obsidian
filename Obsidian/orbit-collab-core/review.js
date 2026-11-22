@@ -8,14 +8,53 @@ const { documentPolicy } = require("./document-metadata");
 const props = require("./properties");
 const { GitHistory, gitBinary } = require("./git-history");
 const { t } = require("../orbit-core/runtime/i18n");
-const { reviewState, reviewRequester, waitsFor, canStepReview, bannerLine, withBanner, STATES, MOVES, VERDICTS, OPTIONS, MARKER } = require("./review-state");
+const { reviewState, reviewRequester, waitsFor, canStepReview, bannerLine, withBanner, MOVES, VERDICTS, OPTIONS } = require("./review-state");
 
 const titleOf = path => String(path).split("/").at(-1).replace(/\.md$/i, "");
 const normalizeText = text => String(text ?? "").replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
 const digest = text => createHash("sha256").update(normalizeText(text)).digest("hex");
+const isReviewCandidate = frontmatter => frontmatter?.origin === "agent" && Object.hasOwn(frontmatter, "orbit_reviewers");
 
 class ReviewService {
-  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.queues = new Map(); }
+  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.queues = new Map(); this.written = new WeakMap(); this.pages = null; this.watching = false; this.indexComplete = false; }
+
+  frontmatterOf(file) {
+    const written = this.written.get(file);
+    return written ? written.frontmatter : this.app.metadataCache.getFileCache(file)?.frontmatter;
+  }
+  watch() {
+    if (this.watching) return true;
+    const cache = this.app.metadataCache, vault = this.app.vault;
+    if (typeof this.plugin.registerEvent !== "function" || typeof cache?.on !== "function" || typeof vault?.on !== "function") return false;
+    this.plugin.registerEvent(cache.on("changed", (file, data) => this.indexed(file, data)));
+    this.plugin.registerEvent(cache.on("resolved", () => { if (!this.indexComplete) { this.indexComplete = true; this.pages = null; } }));
+    this.plugin.registerEvent(vault.on("delete", file => { this.written.delete(file); this.pages?.delete(file); }));
+    this.watching = true;
+    return true;
+  }
+  indexed(file, data) {
+    const written = this.written.get(file);
+    if (written && digest(data) !== written.replacedDigest) this.written.delete(file);
+    if (!this.pages || !file) return;
+    if (isReviewCandidate(this.frontmatterOf(file))) this.pages.add(file);
+    else this.pages.delete(file);
+  }
+  rememberWrite(file, replaced, text) {
+    if (!this.watch()) return;
+    const frontmatter = props.parse(text).frontmatter;
+    this.written.set(file, { frontmatter, replacedDigest: digest(replaced) });
+    if (!this.pages) return;
+    if (isReviewCandidate(frontmatter)) this.pages.add(file);
+    else this.pages.delete(file);
+  }
+  pageFiles() {
+    if (!this.pages) {
+      const files = this.app.vault.getMarkdownFiles().filter(file => isReviewCandidate(this.frontmatterOf(file)));
+      if (!this.watch() || !this.indexComplete) return files;
+      this.pages = new Set(files);
+    }
+    return [...this.pages].filter(file => file.extension === "md" && this.app.vault.getAbstractFileByPath(file.path) === file);
+  }
 
   isAdmin(actor) { return Boolean(actor && (this.plugin.isAdmin?.(actor) || this.plugin.api?.isAdmin?.(actor))); }
 
@@ -51,7 +90,7 @@ class ReviewService {
     if (!(file instanceof TFile) || file.extension !== "md" || !this.allowed(file.path)) throw new Error(t("This page is not available for review."));
     return file;
   }
-  describe(file, frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter) {
+  describe(file, frontmatter = this.frontmatterOf(file)) {
     const info = reviewState(frontmatter);
     if (!info) return null;
     const actor = this.plugin.getActor();
@@ -72,9 +111,9 @@ class ReviewService {
   }
   list() {
     const rows = [];
-    for (const file of this.app.vault.getMarkdownFiles()) {
-      const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
-      if (frontmatter?.origin !== "agent" || !Object.hasOwn(frontmatter, "orbit_reviewers") || !this.allowed(file.path)) continue;
+    for (const file of this.pageFiles()) {
+      const frontmatter = this.frontmatterOf(file);
+      if (!isReviewCandidate(frontmatter) || !this.allowed(file.path)) continue;
       const row = this.describe(file, frontmatter);
       if (row) rows.push(row);
     }
@@ -83,9 +122,14 @@ class ReviewService {
   get(path) { return this.describe(this.file(path)); }
 
   transition(path, to, { expected, request = false } = {}) {
+    return this.enqueue(path, () => this.step(path, to, expected, request));
+  }
+  enqueue(path, work) {
     const previous = this.queues.get(path) || Promise.resolve();
-    const run = previous.catch(() => {}).then(() => this.step(path, to, expected, request));
+    const run = previous.catch(() => {}).then(work);
     this.queues.set(path, run);
+    const forget = () => { if (this.queues.get(path) === run) this.queues.delete(path); };
+    run.then(forget, forget);
     return run;
   }
   async request(path) {
@@ -134,8 +178,9 @@ class ReviewService {
     const expectedDigest = expectedRaw === null ? null : digest(expectedRaw);
     const extension = this.plugin.extension, path = file.path;
     const options = { path, section: extension?.sectionOf?.(path) ?? null, location: extension?.locationOf?.(path) ?? null };
-    let written = "";
+    let written = "", replaced = "";
     await this.app.vault.process(file, raw => {
+      replaced = raw;
       if (expectedDigest && digest(raw) !== expectedDigest) throw new Error(t("This review changed. Review the page again before choosing."));
       const read = props.parse(raw);
       const { patch, banner } = read.refused ? {} : change(read.frontmatter);
@@ -144,11 +189,11 @@ class ReviewService {
       written = banner !== undefined ? withBanner(result.text, banner) : result.text;
       return written;
     });
+    this.rememberWrite(file, replaced, written);
     return written;
   }
   ensureDecision(path, { propose = false } = {}) {
-    const previous = this.queues.get(path) || Promise.resolve();
-    const run = previous.catch(() => {}).then(async () => {
+    return this.enqueue(path, async () => {
       await this.plugin.access?.ready?.();
       const actor = this.plugin.getActor();
       if (propose && !actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
@@ -173,8 +218,6 @@ class ReviewService {
       this.app.workspace.trigger("orbit-reviews:changed", file.path);
       return info;
     });
-    this.queues.set(path, run);
-    return run;
   }
   async thawDecision(id) {
     const api = this.plugin.api;
@@ -265,4 +308,4 @@ class ReviewService {
   }
 }
 
-module.exports = { ReviewService, reviewState, bannerLine, withBanner, REVIEW_STATES: STATES, REVIEW_MOVES: MOVES, REVIEW_MARKER: MARKER };
+module.exports = { ReviewService };

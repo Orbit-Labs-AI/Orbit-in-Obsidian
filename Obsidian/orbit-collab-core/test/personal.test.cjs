@@ -14,7 +14,7 @@ function fixture(entries = {}, initialActor = "alice") {
   const put = (p, raw) => { files.set(p, raw); if (!objects.has(p)) objects.set(p, new TFile(p, raw)); objects.get(p).stat.size = Buffer.byteLength(raw); };
   for (const [p, raw] of Object.entries(entries)) put(p, raw);
   const adapter = { exists: async p => files.has(p) || folders.has(p), read: async p => { reads.push(p); if (!files.has(p)) throw new Error("Missing"); return files.get(p); },
-    write: async (p, raw) => { put(p, raw); writes.push(p); }, list: async p => ({ files: [...files.keys()].filter(file => file.startsWith(`${p}/`) && !file.slice(p.length + 1).includes("/")), folders: [] }) };
+    write: async (p, raw) => { put(p, raw); writes.push(p); }, rename: async (from, to) => { put(to, files.get(from)); files.delete(from); objects.delete(from); }, list: async p => ({ files: [...files.keys()].filter(file => file.startsWith(`${p}/`) && !file.slice(p.length + 1).includes("/")), folders: [] }) };
   const vault = { adapter, getMarkdownFiles: () => [...objects.values()].filter(file => file.extension === "md"), getAbstractFileByPath: p => objects.get(p) || null,
     read: file => adapter.read(file.path), createFolder: async p => folders.add(p), on: () => ({}),
     create: async (p, raw) => { if (files.has(p)) throw new Error("Exists"); put(p, raw); writes.push(p); return objects.get(p); },
@@ -56,11 +56,10 @@ test("all managed member tasks remain indexed under a narrow scope, but explicit
   await assert.rejects(f.service.createTask({ title: "Excluded", assignees: ["bob"] }), /excluded/);
 });
 
-test("fixture-only folder fallback is safe; a real adapter never guesses missing Identity folders", async () => {
-  const f = fixture(); delete f.plugin.extension;
-  const task = await f.service.createTask({ title: "Fixture" }); assert.equal(task.source.path, "团队/成员与分工/alice (@alice)/任务与待办.md");
+test("without Identity's member folder service a vault never gets a task in a guessed member folder", async () => {
   const live = fixture(); delete live.plugin.extension; live.app.vault.adapter.getBasePath = () => "/synthetic/vault";
   await assert.rejects(live.service.createTask({ title: "No guessing" }), /folders are unavailable/);
+  assert.deepEqual(live.writes, []);
 });
 
 test("acceptance leaves a foreign heading/list/prose unchanged and is idempotent across scans and concurrent calls", async () => {

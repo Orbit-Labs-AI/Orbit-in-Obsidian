@@ -4,7 +4,7 @@ const ACTIVITY_SECTIONS = Object.freeze(["mentions", "comments", "edits", "updat
 const TODO_CATEGORIES = Object.freeze({
   tasks: ["assignment", "deadline"],
   decisions: ["vote", "draft", "expired", "decision-tie", "decision-unanswered", "decision-edited", "decision-close"],
-  reviews: ["page-review", "page-rereview", "page-revise", "document-review"],
+  reviews: ["page-review", "page-rereview", "page-revise", "document-review", "review-request"],
   system: ["sync-conflict", "release-update"],
 });
 const MENTION_CATEGORIES = Object.freeze(["mention-candidate", "decision-request-candidate", "comment-mention"]);

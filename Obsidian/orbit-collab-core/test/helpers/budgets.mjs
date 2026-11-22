@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { OBSIDIAN_ROOT } from "./bundle-host.mjs";
+import { LOWER_RATCHETS_COMMAND, lowerJsonFile, lowersRatchets } from "./ratchet.mjs";
 
 const helperDir = nodePath.dirname(fileURLToPath(import.meta.url));
 const execFileAsync = promisify(execFile);
@@ -16,7 +17,6 @@ export const RENDER_PROBE_PATH = nodePath.join(helperDir, "render-probe.mjs");
 export const PROBE_TIMEOUT_MS = 120_000;
 export const PROBE_OUTPUT_LIMIT_BYTES = 32 * 1024 * 1024;
 export const PROBE_TIME_ZONE = "UTC";
-export const EVALUATION_RATIO_TOLERANCE = 1.3;
 export const EVALUATION_TIMING_ATTEMPTS = 7;
 export const EVALUATION_RATIO_DECIMALS = 2;
 export const KIT_BUDGET_NAME = "orbit-core";
@@ -54,13 +54,12 @@ export function probeRender(surface, options) {
   return runProbe(RENDER_PROBE_PATH, [surface], options);
 }
 
-export async function fastestTiming(folder, { attempts = EVALUATION_TIMING_ATTEMPTS, stopAtRatio = null, ...options } = {}) {
+export async function fastestTiming(folder, { attempts = EVALUATION_TIMING_ATTEMPTS, ...options } = {}) {
   const runs = [];
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     const run = await probeTiming(folder, options);
     runs.push(run);
     if (run.evaluationError) break;
-    if (stopAtRatio !== null && run.ratio <= stopAtRatio) break;
   }
   const fastest = runs.reduce((best, run) => (run.ratio < best.ratio ? run : best), runs[0]);
   return { fastest, runs };
@@ -209,13 +208,26 @@ export function roundedRatio(ratio) {
   return Math.ceil(ratio * scale) / scale;
 }
 
-export function evaluationCeiling(evaluation) {
-  return evaluation.ratio * EVALUATION_RATIO_TOLERANCE;
+export function lowerBudgetFile(name, measured) {
+  return lowerJsonFile(budgetPath(name), budget => lowerNumbers(budget, measured));
+}
+
+export function lowerBootList(name, booted) {
+  const keep = new Set(booted);
+  return lowerJsonFile(budgetPath(name), budget => {
+    if (Array.isArray(budget.startup?.bootModules)) budget.startup.bootModules = budget.startup.bootModules.filter(module => keep.has(module));
+    return budget;
+  });
 }
 
 export function assertWithinBudget(context, label, measured, ceilings, targets) {
   assert.ok(ceilings && typeof ceilings === "object", `${label} has no budget; write one with node Obsidian/orbit-collab-core/test/helpers/measure-budgets.mjs --rebase`);
   const { over, under } = compareCeilings(measured, ceilings);
-  if (under.length) context.diagnostic(`${describeEntries(label, under, targets)}\nLower the budget with ${LOWER_COMMAND}`);
+  if (under.length && lowersRatchets()) {
+    lowerBudgetFile(label, measured);
+    context.diagnostic(`Lowered test/budgets/${label}.json:\n${describeEntries(label, under, targets)}`);
+  } else if (under.length) {
+    context.diagnostic(`${describeEntries(label, under, targets)}\nLower the budget with ${LOWER_COMMAND} or ${LOWER_RATCHETS_COMMAND}`);
+  }
   assert.deepEqual(over, [], `${describeEntries(label, over, targets)}\nA budget only falls; a number that must grow needs a reasoned edit of test/budgets/ in its own commit.`);
 }

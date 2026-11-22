@@ -339,6 +339,7 @@ test("PERF-14: baseline writes are immediate when missing, debounced on edits, a
   const f = createServiceFixture({ "Notes/a.md": "- [ ] Initial task @alice" });
   const baselinePath = f.service.localIndexPath("alice");
   await f.service.scan();
+  await f.service.quiet();
   assert.equal(f.files.has(baselinePath), true);
   const initialBaseline = f.files.get(baselinePath);
   const firstObservedAt = JSON.parse(initialBaseline).observedAt;
@@ -632,8 +633,12 @@ test("S4-03: bilateral related persistence across edits, owner/quarantined safet
   await f.service.scan();
 
   await f.service.updateTask(a.id, { related: [bOwnerOnly.id, archivedId, goneId] }, { expectedHeads: f.service.get(a.id).heads });
+  await f.service.quiet();
+  await f.service.flushHistory();
+  f.plugin.lifecycle = { status: (p) => ({ state: p === gonePath ? "deleted" : "unknown" }) };
   f.drop(gonePath);
   await f.service.scan();
+  await f.service.quiet();
   assert.deepEqual(f.service.get(a.id).relatedIds, [bOwnerOnly.id]);
 
   await f.service.repairRelations();

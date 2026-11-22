@@ -56,7 +56,7 @@ function advanceClockSkew(own, nodes, peers = [], { maxSkewMs = MAX_SKEW_MS } = 
   });
 }
 function merge(own, nodes, exists = () => true, { peers = [], maxSkewMs = MAX_SKEW_MS } = {}) {
-  const adjusted = peers && peers.length ? advanceClockSkew(own, nodes, peers, { maxSkewMs }) : advanceClockSkew(own, nodes, [], { maxSkewMs });
+  const adjusted = advanceClockSkew(own, nodes, peers || [], { maxSkewMs });
   let kept = fold([own, adjusted]).filter(entry => exists(entry.id));
   if (kept.length > MAX_NODES) kept = kept.sort((a, b) => compare(b.at, a.at)).slice(0, MAX_NODES).sort((a, b) => compare(a.id, b.id));
   return kept;

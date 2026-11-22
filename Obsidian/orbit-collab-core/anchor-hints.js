@@ -50,16 +50,16 @@ async function ensureDir(adapter, folder) {
 }
 
 class AnchorHints {
-  constructor(app, { onChange = () => {} } = {}) {
-    this.app = app; this.onChange = onChange; this.byTopic = new Map(); this.loading = null; this.disposed = false;
-    this.epoch = 0;
+  constructor(app, { onChange = () => {}, onRemoved = () => {}, onError = () => {} } = {}) {
+    this.app = app; this.onChange = onChange; this.onRemoved = onRemoved; this.onError = onError; this.byTopic = new Map(); this.loading = null; this.disposed = false;
+    this.epoch = 0; this.version = 0; this.failed = false;
     this.generations = new Map();
     this.revisions = new Map();
   }
   get adapter() { return this.app.vault.adapter; }
   get(topicId) { return [...(this.byTopic.get(topicId)?.values() || [])]; }
   revision(topicId) { return this.revisions.get(topicId) || 0; }
-  bump(topicId) { this.revisions.set(topicId, this.revision(topicId) + 1); }
+  bump(topicId) { this.revisions.set(topicId, this.revision(topicId) + 1); this.version++; }
   set(name, hint) {
     if (!this.byTopic.has(hint.topicId)) this.byTopic.set(hint.topicId, new Map());
     const files = this.byTopic.get(hint.topicId), old = files.get(name);
@@ -67,14 +67,15 @@ class AnchorHints {
     files.set(name, hint); this.bump(hint.topicId); return true;
   }
   drop(name) {
-    const match = FILE.exec(name), files = match && this.byTopic.get(match[1]);
-    if (!files?.delete(name)) return false;
+    const match = FILE.exec(name), files = match && this.byTopic.get(match[1]), hint = files?.get(name) || null;
+    if (!hint) return null;
+    files.delete(name);
     if (!files.size) this.byTopic.delete(match[1]);
     this.bump(match[1]);
-    return true;
+    return hint;
   }
   reset() {
-    this.epoch++; this.byTopic.clear(); this.revisions.clear(); this.generations.clear(); this.loading = null;
+    this.epoch++; this.version++; this.byTopic.clear(); this.revisions.clear(); this.generations.clear(); this.loading = null; this.failed = false;
   }
   load() {
     if (!this.loading) {
@@ -83,8 +84,12 @@ class AnchorHints {
         if (this.disposed || this.epoch !== epoch || !await this.adapter.exists(HINTS_ROOT_OF())) return;
         const files = ((await this.adapter.list(HINTS_ROOT_OF())).files || []).filter(path => FILE.test(fileName(path)));
         for (let index = 0; index < files.length && !this.disposed && this.epoch === epoch; index += READ_BATCH) await Promise.all(files.slice(index, index + READ_BATCH).map(path => this.read(path, false)));
-        if (!this.disposed && this.epoch === epoch) this.onChange();
-      })().catch(() => { if (this.epoch === epoch) this.loading = null; });
+        if (!this.disposed && this.epoch === epoch) { this.failed = false; this.onChange(); }
+      })().catch(error => {
+        if (this.epoch !== epoch || this.disposed) return;
+        this.loading = null; this.failed = true;
+        try { this.onError(error); } catch {}
+      });
     }
     return this.loading;
   }
@@ -109,7 +114,13 @@ class AnchorHints {
   changed(path, removed = false) {
     const name = fileName(path);
     if (!FILE.test(name) || this.disposed) return;
-    if (removed) { this.generations.set(name, (this.generations.get(name) || 0) + 1); if (this.drop(name)) this.onChange(); return; }
+    if (removed) {
+      this.generations.set(name, (this.generations.get(name) || 0) + 1);
+      const dropped = this.drop(name);
+      if (!dropped) return;
+      try { this.onRemoved(dropped); } finally { this.onChange(); }
+      return;
+    }
     void this.read(path);
   }
   async write(hint) {
@@ -138,12 +149,13 @@ class AnchorHints {
     const path = hintPath(topicId, writer, device), name = fileName(path);
     assertPhysicalPath(this.adapter.getBasePath?.(), path);
     this.generations.set(name, (this.generations.get(name) || 0) + 1);
-    if (await this.adapter.exists(path)) await this.adapter.remove(path);
     const dropped = this.drop(name);
+    try { if (await this.adapter.exists(path)) await this.adapter.remove(path); }
+    catch (error) { if (dropped && !this.disposed) this.set(name, dropped); throw error; }
     if (dropped && notify) this.onChange();
-    return dropped;
+    return Boolean(dropped);
   }
-  dispose() { this.disposed = true; this.epoch++; this.byTopic.clear(); this.revisions.clear(); this.generations.clear(); this.loading = null; }
+  dispose() { this.disposed = true; this.epoch++; this.version++; this.byTopic.clear(); this.revisions.clear(); this.generations.clear(); this.loading = null; }
 }
 module.exports = { AnchorHints, hintPath, validateHint, makeHint, canonicalTime };
 Object.defineProperty(module.exports, "HINTS_ROOT", { get: HINTS_ROOT_OF, enumerable: true });

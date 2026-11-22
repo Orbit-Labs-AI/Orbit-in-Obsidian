@@ -175,4 +175,3 @@ if (process.argv[1] && nodePath.resolve(process.argv[1]) === fileURLToPath(impor
     process.exit(1);
   });
 }
-

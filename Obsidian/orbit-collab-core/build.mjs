@@ -5,9 +5,30 @@ import { lstat, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { computeSuiteBuild, runSuiteBuild } from "../orbit-core/build/bundler.mjs";
+import * as bundler from "../orbit-core/build/bundler.mjs";
 import { rerunWithAcorn } from "../orbit-core/build/comments.mjs";
 import { suiteMirrors } from "../orbit-core/build/outputs.mjs";
+import { PLUGIN_FOLDERS } from "./plugins.mjs";
+
+const USAGE = "Usage: node build.mjs [--check | --out <dir> | --sync-suite]";
+
+function parseArguments(args) {
+  const options = { check: false, syncSuite: false, out: null };
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    if (arg === "--check" && !options.check) options.check = true;
+    else if (arg === "--sync-suite" && !options.syncSuite) options.syncSuite = true;
+    else if (arg === "--out" && options.out === null && args[index + 1] && !args[index + 1].startsWith("--")) options.out = args[++index];
+    else return null;
+  }
+  return [options.check, options.syncSuite, options.out !== null].filter(Boolean).length > 1 ? null : options;
+}
+
+const options = parseArguments(process.argv.slice(2));
+if (!options) {
+  console.error(USAGE);
+  process.exit(1);
+}
 
 const rerunStatus = rerunWithAcorn(fileURLToPath(import.meta.url), process.argv.slice(2));
 if (rerunStatus !== null) process.exit(rerunStatus);
@@ -16,59 +37,30 @@ const coreDir = path.dirname(fileURLToPath(import.meta.url));
 const obsidianRoot = path.resolve(coreDir, "..");
 const repoRoot = path.resolve(obsidianRoot, "..");
 
-const args = process.argv.slice(2);
-const check = args.includes("--check");
-const syncSuite = args.includes("--sync-suite");
-const outIndex = args.indexOf("--out");
-const out = outIndex >= 0 ? args[outIndex + 1] : null;
-if (outIndex >= 0 && (!out || check || syncSuite)) throw new Error("Usage: node build.mjs [--check | --out <dir> | --sync-suite]");
-if (check && syncSuite) throw new Error("Usage: node build.mjs [--check | --out <dir> | --sync-suite]");
-if (args.some((arg, index) => arg !== "--check" && arg !== "--out" && arg !== "--sync-suite" && index !== outIndex + 1)) {
-  throw new Error("Usage: node build.mjs [--check | --out <dir> | --sync-suite]");
-}
-
 const exists = async file => {
   try { await lstat(file); return true; }
   catch (error) { if (error.code === "ENOENT") return false; throw error; }
 };
 
-const ALL_PLUGINS = [
-  "orbit-identity",
-  "orbit-board",
-  "orbit-decisions",
-  "orbit-comments",
-  "orbit-notify",
-  "orbit-sync",
-  "orbit-projects",
-  "tweet-card",
-  "split-explorer",
-  "diagrams",
-];
-
 const sourcePlugins = [];
-const prebuiltPlugins = [];
-for (const name of ALL_PLUGINS) {
-  if (await exists(path.join(obsidianRoot, name, "src/plugin.js"))) sourcePlugins.push(name);
-  else if (await exists(path.join(obsidianRoot, name, "main.js"))) prebuiltPlugins.push(name);
+const manifestVersions = {};
+for (const [id, folder] of Object.entries(PLUGIN_FOLDERS)) {
+  if (!(await exists(path.join(obsidianRoot, folder, "src/plugin.js")))) throw new Error(`Obsidian/${folder} has no src/plugin.js to build.`);
+  sourcePlugins.push(folder);
+  const manifest = JSON.parse(await readFile(path.join(obsidianRoot, folder, "manifest.json"), "utf8"));
+  if (typeof manifest.id !== "string" || !manifest.id || typeof manifest.version !== "string" || !manifest.version) {
+    throw new Error(`Invalid manifest metadata in Obsidian/${folder}/manifest.json`);
+  }
+  if (manifest.id !== id) throw new Error(`plugins.mjs names ${id} for Obsidian/${folder}, but its manifest.json says ${manifest.id}.`);
+  manifestVersions[id] = manifest.version;
 }
 
 const suitePath = path.join(coreDir, "suite.json");
 const suiteRaw = await readFile(suitePath, "utf8");
 const suite = JSON.parse(suiteRaw);
-const manifestVersions = {};
-for (const name of ALL_PLUGINS) {
-  const manifest = JSON.parse(await readFile(path.join(obsidianRoot, name, "manifest.json"), "utf8"));
-  if (typeof manifest.id !== "string" || !manifest.id || typeof manifest.version !== "string" || !manifest.version) {
-    throw new Error(`Invalid manifest metadata in Obsidian/${name}/manifest.json`);
-  }
-  manifestVersions[manifest.id] = manifest.version;
-}
-if (syncSuite) {
-  const nextSuite = { ...suite, plugins: manifestVersions };
-  const serialized = JSON.stringify(nextSuite, null, 2) + "\n";
-  if (serialized !== suiteRaw) {
-    await writeFile(suitePath, serialized);
-  }
+if (options.syncSuite) {
+  const serialized = JSON.stringify({ ...suite, plugins: manifestVersions }, null, 2) + "\n";
+  if (serialized !== suiteRaw) await writeFile(suitePath, serialized);
   suite.plugins = manifestVersions;
 } else {
   const suitePlugins = suite.plugins && typeof suite.plugins === "object" ? suite.plugins : {};
@@ -78,30 +70,22 @@ if (syncSuite) {
     }
   }
   for (const id of Object.keys(suitePlugins)) {
-    if (!Object.hasOwn(manifestVersions, id)) {
-      throw new Error(`Unexpected plugin ${id} in suite.json. Run node build.mjs --sync-suite`);
-    }
+    if (!Object.hasOwn(manifestVersions, id)) throw new Error(`Unexpected plugin ${id} in suite.json. Run node build.mjs --sync-suite`);
   }
-  if (manifestVersions["orbit-identity"] && suite.version && manifestVersions["orbit-identity"] !== suite.version) {
+  if (suite.version && manifestVersions["orbit-identity"] !== suite.version) {
     throw new Error(`suite.json version (${suite.version}) does not match orbit-identity manifest.json (${manifestVersions["orbit-identity"]})`);
   }
 }
 
-const suiteBuild = computeSuiteBuild({
-  repoRoot,
-  suiteVersion: suite.version,
-  suiteDate: suite.date,
-});
+const identityBuild = await bundler.readBuildLabel(path.join(obsidianRoot, PLUGIN_FOLDERS["orbit-identity"], "src/plugin.js"));
 
-await runSuiteBuild({
+await bundler.runSuiteBuild({
   obsidianRoot,
   repoRoot,
   sourcePlugins,
-  prebuiltPlugins,
   mirrors: suiteMirrors("collab"),
   banner: "// Generated by orbit-collab-core/build.mjs. Do not edit this installed copy.",
   styleBanner: name => `/* Generated by orbit-collab-core/build.mjs from ${name}/styles/*.css. Edit those files, not this one. */`,
-  fallbackResolve: specifier => (specifier === "./core" ? path.join(coreDir, "core.js") : null),
-  suiteBuild,
-  args: args.filter(arg => arg !== "--sync-suite"),
+  suiteBuild: bundler.computeSuiteBuild({ suiteVersion: suite.version, suiteDate: suite.date, build: identityBuild }),
+  args: options.check ? ["--check"] : options.out !== null ? ["--out", options.out] : [],
 });

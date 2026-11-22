@@ -1,9 +1,10 @@
 "use strict";
 const { rectOf } = require("./comment-panel");
 const { t } = require("../orbit-core/runtime/i18n");
+const nextFrame = (win, run) => require("../orbit-core/runtime/frame").nextFrame(win, run);
 function icon(el, name) { try { require("obsidian").setIcon?.(el, name); } catch {} }
 class SelectionToolbar {
-  constructor(doc, owner) {
+  constructor(doc, owner, { lifetime = owner } = {}) {
     this.doc = doc; this.owner = owner; this.control = doc.createElement("button");
     this.control.type = "button"; this.control.className = "orbit-ui-btn mod-primary orbit-comment-selection"; this.control.hidden = true;
     const glyph = doc.createElement("span"); glyph.className = "orbit-comment-selection-icon"; this.control.appendChild(glyph); icon(glyph, "message-square-plus");
@@ -21,13 +22,12 @@ class SelectionToolbar {
     const win = doc.defaultView;
     this.placeFrame = null;
     const cancelPlace = () => {
-      if (this.placeFrame !== null) { win?.cancelAnimationFrame?.(this.placeFrame); this.placeFrame = null; }
+      if (this.placeFrame !== null) { this.placeFrame(); this.placeFrame = null; }
     };
+    this.cancelPlace = cancelPlace;
     this.schedulePlace = () => {
-      if (!this.snapshot || this.disposed) return;
-      if (typeof win?.requestAnimationFrame !== "function") { this.place(); return; }
-      if (this.placeFrame !== null) return;
-      this.placeFrame = win.requestAnimationFrame(() => { this.placeFrame = null; this.place(); });
+      if (!this.snapshot || this.disposed || this.placeFrame !== null) return;
+      this.placeFrame = nextFrame(win, () => { this.placeFrame = null; this.place(); });
     };
     const reposition = () => this.schedulePlace();
     const menu = () => { cancelPlace(); this.snapshot = null; this.control.hidden = true; this.extra.hidden = true; };
@@ -36,7 +36,7 @@ class SelectionToolbar {
       cancelPlace();
       this.control.remove(); this.extra.remove(); doc.removeEventListener?.("scroll", reposition, true); win?.removeEventListener("resize", reposition); doc.removeEventListener?.("contextmenu", menu, true); this.snapshot = null;
     };
-    owner.register(() => this.dispose());
+    lifetime.register(() => this.dispose());
   }
   dispose() { if (this.disposed) return; this.disposed = true; this.release(); }
   show(snapshot) {
@@ -82,14 +82,16 @@ class SelectionToolbar {
       const fits = x + w + 6 + extraWidth <= left + width - 8;
       Object.assign(this.extra.style, { position: "fixed", zIndex: "var(--layer-popover, 30)", maxWidth: `${width - 16}px`, left: `${fits ? x + w + 6 : x}px`, top: `${fits ? y : y + h + 4}px` });
     }
-    if ((!controlVisible || (this.extraAction && !extraVisible)) && typeof win?.requestAnimationFrame === "function") {
-      this.schedulePlace();
-    }
+    if (!controlVisible || (this.extraAction && !extraVisible)) this.schedulePlace();
   }
-  activate() { if (this.snapshot && !this.disposed) this.snapshot.activate(); }
+  activate() {
+    const snapshot = this.snapshot;
+    if (!snapshot || this.disposed) return;
+    void require("../orbit-core/ui/loading").runBusy(this.control, () => snapshot.activate()).catch(() => {});
+  }
   hide(source) {
     if (source && this.snapshot?.source !== source) return;
-    if (this.placeFrame !== null) { this.doc.defaultView?.cancelAnimationFrame?.(this.placeFrame); this.placeFrame = null; }
+    this.cancelPlace();
     this.snapshot = null; this.extraAction = null; this.control.hidden = true; this.extra.hidden = true;
   }
 }

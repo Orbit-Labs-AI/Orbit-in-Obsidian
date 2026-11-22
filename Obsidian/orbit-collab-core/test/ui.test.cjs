@@ -3,11 +3,12 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { loadLocal } = require("./load.cjs");
+const { loadLocal, createSandbox } = require("./load.cjs");
 const core = require("../core");
 
 class Node {
   constructor(tag, document) {
+    this.nodeType = 1;
     this.tagName = tag.toUpperCase(); this.ownerDocument = document;
     this.children = []; this.dataset = {}; this.attributes = {}; this.events = new Map();
     this.className = ""; this.hidden = false; this.open = false; this.disabled = false; this._text = ""; this._value = "";
@@ -84,11 +85,15 @@ const host = {
   MarkdownRenderChild: class extends Component { constructor(container) { super(); this.containerEl = container; } },
   EditorSuggest: class {}, FuzzySuggestModal: class {}, TFile: class {}, Notice: class {}, setIcon() {},
 };
-function load(name, expose) {
-  return loadLocal(path.join(__dirname, "../..", name, "src/plugin.js"), host, { append: `\nconfigureI18n(() => 'en');\nmodule.exports.test = { ${expose} };` });
-}
-const Board = load("orbit-board", "OrbitBoardView, memberEntries, hasOnlyUnregisteredAssignees");
-const Decisions = load("orbit-decisions", "...require('./dialog/shell'), ...require('./modals'), ...require('./tasks')");
+const obsidianRoot = path.join(__dirname, "../..");
+const boardSandbox = createSandbox(host);
+const Board = boardSandbox.require(path.join(obsidianRoot, "orbit-board/src/plugin.js"));
+boardSandbox.require(path.join(obsidianRoot, "orbit-core/runtime/i18n.js")).configureI18n(() => "en");
+const boardUi = loadLocal(path.join(obsidianRoot, "orbit-board/src/ui.js"), host);
+const decisionsSandbox = createSandbox(host);
+decisionsSandbox.require(path.join(obsidianRoot, "orbit-decisions/src/plugin.js"));
+decisionsSandbox.require(path.join(obsidianRoot, "orbit-core/runtime/i18n.js")).configureI18n(() => "en");
+const Decisions = Object.assign({}, ...["dialog/shell.js", "modals.js", "tasks.js"].map(rel => decisionsSandbox.require(path.join(obsidianRoot, "orbit-decisions/src", rel))));
 const discussion = loadLocal(path.join(__dirname, "../discussion.js"), host);
 const commentsPlugin = () => ({ api: { version: 1, renderDiscussion: discussion.renderDiscussion, openDiscussion: discussion.openDiscussion, topics: () => [] } });
 function renderPerson(parent, login, options = {}) {
@@ -107,7 +112,7 @@ function task(id, assignees) {
     title: id, assignee: assignees[0] || "", status: "todo", priority: "none", labels: [], blockedBy: [], rank: 1,
   } };
 }
-async function boardFixture() {
+async function boardFixture(t) {
   const snapshot = { available: true, canWrite: true, actor: "alice", reason: "", errors: [], views: [], decisions: [], comments: [],
     members: ["alice", "bob"].map(id => ({ id, values: { label: id }, conflicts: {} })),
     tasks: [task("registered", ["alice"]), task("source-only", ["package-name", "2026"]), task("mixed", ["package-name", "bob"]), task("unassigned", [])],
@@ -116,19 +121,21 @@ async function boardFixture() {
   const subscribers = new Set();
   const plugin = { app: { plugins: { plugins: { "orbit-identity": { api, settings: { language: "en" } }, "orbit-comments": commentsPlugin() } }, workspace: {} }, drafts: new Map(), snapshot: () => snapshot, provider: () => api, subscribe: callback => { subscribers.add(callback); return () => subscribers.delete(callback); },
     notify: () => { for (const callback of subscribers) callback(); }, readyProvider: async () => api, run: Board.prototype.run };
-  const view = new Board.test.OrbitBoardView({}, plugin);
-  view.contentEl = documentFixture().createElement("div");
+  const view = new Board.OrbitBoardView({}, plugin);
+  const doc = documentFixture();
+  view.contentEl = doc.body.appendChild(doc.createElement("div"));
+  t.after(() => { view.onClose(); view.unload(); });
   await view.onOpen();
   return { view, snapshot };
 }
 
-test("Board header: tabs, search and display in row 1, members, filters and progress in row 2, without inferring members from task text", async () => {
-  const { view, snapshot } = await boardFixture();
+test("Board header: tabs, search and display in row 1, members, filters and progress in row 2, without inferring members from task text", async t => {
+  const { view, snapshot } = await boardFixture(t);
   const bar = view.contentEl.querySelectorAll(".orbit-board-bar")[0], sub = view.contentEl.querySelectorAll(".orbit-board-sub")[0];
   assert.ok(bar.contains(view.search)); assert.ok(bar.contains(view.tabs.get("tasks")));
   assert.ok(sub.contains(view.memberBar)); assert.ok(sub.contains(view.progress));
   assert.equal(view.contentEl.ownerDocument.body.querySelectorAll(".orbit-ui-popover").length, 0);
-  assert.deepEqual(Board.test.memberEntries(snapshot).map(([id]) => id), ["alice", "bob"]);
+  assert.deepEqual(boardUi.memberEntries(snapshot).map(([id]) => id), ["alice", "bob"]);
   assert.deepEqual(view.memberBar.querySelectorAll(".orbit-person").map(node => node.dataset.login), ["alice", "bob"]);
   assert.equal(view.board.querySelectorAll(".orbit-person").some(node => ["package-name", "2026"].includes(node.dataset.login)), false);
   const circle = view.memberBar.querySelectorAll(".orbit-person")[0]; circle.focus(); circle.emit("click");
@@ -137,8 +144,8 @@ test("Board header: tabs, search and display in row 1, members, filters and prog
   assert.equal(view.contentEl.ownerDocument.activeElement.attributes["aria-pressed"], "true");
 });
 
-test("Unregistered references remain visible in assignee grouping without becoming assignment destinations", async () => {
-  const { view, snapshot } = await boardFixture(); const before = JSON.stringify(snapshot.tasks);
+test("Unregistered references remain visible in assignee grouping without becoming assignment destinations", async t => {
+  const { view, snapshot } = await boardFixture(t); const before = JSON.stringify(snapshot.tasks);
   view.state.groupBy = "assignee"; view.state.filters.assignee = ""; view.renderData();
   assert.deepEqual([...new Set(view.board.querySelectorAll(".orbit-board-task-row").map(node => node.dataset.taskId))].sort(), snapshot.tasks.map(record => record.id).sort());
   assert.equal(view.groupEntries(snapshot, true).some(([id]) => id === "@unregistered"), true);
@@ -149,8 +156,8 @@ test("Unregistered references remain visible in assignee grouping without becomi
   assert.equal(JSON.stringify(snapshot.tasks), before);
 });
 
-test("A status changed in place keeps keyboard focus on the task's status control after the list is drawn again", async () => {
-  const { view, snapshot } = await boardFixture();
+test("A status changed in place keeps keyboard focus on the task's status control after the list is drawn again", async t => {
+  const { view, snapshot } = await boardFixture(t);
   const control = view.board.querySelectorAll("button").find(node => node.dataset.focusKey === "registered-status");
   control.focus();
   view.editTask(snapshot.tasks.find(task => task.id === "registered"), { status: "done" }, control, "Change status");
@@ -168,15 +175,15 @@ test("Duplicate task titles get human-readable context and stable disambiguation
     {}, {},
   ].map(extra => ({ id: core.newId(), values: { title: "Review proposal", project: "Launch" }, conflicts: {}, ...extra }));
   tasks.push({ id: core.newId(), values: { title: "Review proposal — Launch (1)" }, conflicts: {} });
-  const entries = Decisions.test.tasksFor({ list: () => tasks });
+  const entries = Decisions.tasksFor({ list: () => tasks });
   assert.equal(new Set(entries.map(task => task.title)).size, 5);
   assert.ok(entries.some(task => task.title.includes("Notes/Review.md:4")));
   assert.ok(entries.some(task => task.title.includes("Notes/Review.md:10")));
   for (const entry of entries) assert.equal(entry.title.includes(entry.id), false);
-  assert.deepEqual(entries, Decisions.test.tasksFor({ list: () => [...tasks].reverse() }));
+  assert.deepEqual(entries, Decisions.tasksFor({ list: () => [...tasks].reverse() }));
 });
 
-function decisionFixture() {
+function decisionFixture(t) {
   const id = core.newId();
   const record = { id, kind: "decision", heads: ["revision"], conflicts: {}, values: { owner: "alice", title: "Which approach?", status: "open",
     options: [{ id: "a", label: "First approach" }, { id: "b", label: "Second approach" }], allowOther: true, mode: "single", eligible: [], quorum: 1, closesAt: "", outcome: "", rationale: "", taskId: "" } };
@@ -186,20 +193,21 @@ function decisionFixture() {
     list: kind => kind === "ballot" ? [ballot] : [], mutate: () => { throw new Error("Rendering must not write"); } };
   const app = { workspace: {}, plugins: { plugins: { "orbit-identity": { api, settings: { language: "en" } }, "orbit-comments": commentsPlugin() } } };
   const plugin = { app, active: true, modals: new Set(), guard: action => action() };
-  const child = new Decisions.test.DecisionRenderChild(documentFixture().createElement("div"), plugin, id);
+  const child = new Decisions.DecisionRenderChild(documentFixture().createElement("div"), plugin, id);
+  t.after(() => child.unload());
   child.alive = true; child.buildShell(); child.refresh();
   return { child, record, api, plugin };
 }
 
-test("Decision essentials stay visible; properties sit beside them, the tie choice and context editor wait and references stay collapsed, without IDs", async () => {
-  const { child, record } = decisionFixture();
+test("Decision essentials stay visible; properties sit beside them, the tie choice and context editor wait and references stay collapsed, without IDs", async t => {
+  const { child, record } = decisionFixture(t);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(child.bannerEl.hidden, true);
   assert.equal(child.advanced.open, false);
   assert.equal(child.sideEl.contains(child.factsEl), true);
   for (const control of [child.referenceButton, child.resolveCheck]) assert.equal(child.advanced.contains(control), true);
   assert.equal(child.ownerEl.hidden, true);
-  assert.equal(child.contextEditor.hidden, true); assert.equal(child.contextEl.contains(child.rationaleInput.el), true);
+  assert.equal(child.contextEditor.hidden, true); assert.equal(child.rationaleInput.created, false);
   assert.equal(child.statusEl.textContent, "Voting");
   const text = visibleText(child.root);
   for (const required of ["Which approach?", "First approach", "Second approach", "1 voted", "You have not voted yet."]) assert.ok(text.includes(required), required);
@@ -209,13 +217,14 @@ test("Decision essentials stay visible; properties sit beside them, the tie choi
   assert.equal(child.outcomeEl.hidden, true);
 });
 
-test("Opening Advanced and refreshing preserves ballot text and owner drafts", () => {
-  const { child } = decisionFixture();
+test("Opening Advanced and refreshing preserves ballot text and owner drafts", t => {
+  const { child } = decisionFixture(t);
   child.optionElements.get("other").control.emit("click");
   const type = (field, text) => { field.editor.input.value = text; field.editor.input.emit("input"); };
   type(child.otherInput, "A written alternative");
   const input = child.otherInput;
   child.advanced.open = true;
+  child.editContext(true);
   type(child.rationaleInput, "Draft rationale");
   child.refresh();
   assert.equal(child.advanced.open, true);
@@ -228,8 +237,8 @@ test("Opening Advanced and refreshing preserves ballot text and owner drafts", (
   assert.equal(child.otherInput.value, "A written alternative");
 });
 
-test("Decision read failures disable Advanced writes while leaving refresh and copying available", () => {
-  const { child, api } = decisionFixture(); const get = api.get;
+test("Decision read failures disable Advanced writes while leaving refresh and copying available", t => {
+  const { child, api } = decisionFixture(t); const get = api.get;
   api.get = () => { throw new Error("Read failed"); }; child.refresh();
   assert.equal(child.bannerEl.hidden, false); assert.equal(child.statusEl.dataset.state, "unavailable");
   for (const control of [child.saveButton, child.closeButton, child.rationaleInput, child.contextSave]) assert.equal(control.disabled, true);
@@ -238,19 +247,19 @@ test("Decision read failures disable Advanced writes while leaving refresh and c
   assert.equal(child.bannerEl.hidden, true); assert.equal(child.closeButton.disabled, false);
 });
 
-test("Outcome application shows the option label instead of its internal ID", async () => {
-  const { plugin, api, record } = decisionFixture(); const get = api.get;
+test("Outcome application shows the option label instead of its internal ID", async t => {
+  const { plugin, api, record } = decisionFixture(t); const get = api.get;
   record.values.status = "closed"; record.values.outcome = "a"; record.values.taskId = core.newId();
   api.get = (kind, id) => kind === "task" ? { values: { title: "Linked task", status: "todo" } } : get(kind, id);
-  const modal = new Decisions.test.ApplyOutcomeModal(plugin, record.id); modal.onOpen();
+  const modal = new Decisions.ApplyOutcomeModal(plugin, record.id); modal.onOpen();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(modal.contentEl.querySelectorAll("strong")[0].textContent, "Outcome");
   assert.ok(visibleText(modal.contentEl).includes("First approach"));
   assert.equal(visibleText(modal.contentEl).includes(record.id), false);
 });
 
-test("decision modal keeps comments inline under the decision card instead of a separate panel", () => {
-  const { plugin, record } = decisionFixture(); const modal = new Decisions.test.DecisionModal(plugin, record.id);
+test("decision modal keeps comments inline under the decision card instead of a separate panel", t => {
+  const { plugin, record } = decisionFixture(t); const modal = new Decisions.DecisionModal(plugin, record.id);
   plugin.openDiscussion = () => assert.fail("Decision comments must not open a separate panel");
   modal.onOpen(); modal.child.alive = true; modal.child.buildShell();
   assert.equal(modal.child.openAdjacentDiscussion, undefined);
@@ -258,14 +267,17 @@ test("decision modal keeps comments inline under the decision card instead of a 
   modal.onClose(); assert.equal(plugin.modals.has(modal), false);
 });
 
-test("Decision creation shows the question and option rows; every other setting stays under More settings", () => {
-  const { plugin } = decisionFixture();
-  const modal = new Decisions.test.CreateDecisionModal(plugin, null, "alice", { title: "New question?", draft: true });
+test("Decision creation shows the question and option rows; every other setting stays under More settings", t => {
+  const { plugin } = decisionFixture(t);
+  const modal = new Decisions.CreateDecisionModal(plugin, null, "alice", { title: "New question?", draft: true });
   modal.onOpen();
   const advanced = modal.contentEl.querySelectorAll("details")[0];
   assert.equal(advanced.open, false);
   for (const control of [modal.titleInput, ...modal.rows]) assert.equal(advanced.contains(control), false);
-  for (const control of [modal.modeInput, modal.deadlineInput, modal.priorityInput, modal.rationaleInput.el, modal.otherInput, modal.quorumInput, modal.taskBox, modal.permissionInput]) assert.equal(advanced.contains(control), true);
+  for (const control of [modal.modeInput, modal.deadlineInput, modal.priorityInput, modal.otherInput, modal.quorumInput, modal.taskBox, modal.permissionInput]) assert.equal(advanced.contains(control), true);
+  assert.equal(modal.rationaleInput.created, false);
+  advanced.open = true; advanced.emit("toggle");
+  assert.equal(advanced.contains(modal.rationaleInput.el), true);
   assert.equal(modal.definition().status, "draft");
   assert.deepEqual(modal.definition().options.map(item => item.id), ["yes", "no"]);
 });

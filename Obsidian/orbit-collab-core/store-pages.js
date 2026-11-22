@@ -28,11 +28,11 @@ function pageText(layout, path) {
   const folder = path.endsWith("/README.md") ? path.slice(0, -"/README.md".length) : "";
   return folder && (readmeFolders(layout).includes(folder) || folder === storePath(layout, "index")) ? storeReadme(layout, rootOf(layout), folder) : "";
 }
-const prose = text => String(text).replace(/\r\n?/g, "\n").replace(/^﻿?---\n[\s\S]*?\n---(?:\n|$)/, "")
+const prose = text => String(text).replace(/\r\n?/g, "\n").replace(/^\uFEFF?---\n[\s\S]*?\n---(?:\n|$)/, "")
   .replace(/\]\((?:<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))*)(?:\s+"[^"\n]*")?\)/g, "]()").trim();
 function generatedPage(layout, path, text) {
   const page = pageText(layout, path) || (path === storePath(layout, "tasksBase") ? legacyTasksBase(layout) : "");
   return Boolean(page) && typeof text === "string" && prose(text) === prose(page);
 }
 
-module.exports = { GROUP_TEXT, storeReadme, packsReadme, readmeFolders, pageText, prose, generatedPage };
+module.exports = { storeReadme, packsReadme, readmeFolders, pageText, prose, generatedPage };

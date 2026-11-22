@@ -38,70 +38,7 @@ function relatedTo(record, actor, context = {}) {
   return isMention(record) ? mentionRelated(record, actor, context) : taskRelated(record, actor);
 }
 
-function mixStr(h, s) {
-  if (typeof s !== "string" || !s.length) return (Math.imul(h ^ 19, 16777619)) >>> 0;
-  const n = s.length;
-  h = Math.imul(h ^ n, 16777619);
-  h = Math.imul(h ^ s.charCodeAt(0), 16777619);
-  h = Math.imul(h ^ s.charCodeAt(n - 1), 16777619);
-  return (Math.imul(h ^ s.charCodeAt(n >> 1), 16777619)) >>> 0;
-}
-
-const relevanceCache = new WeakMap();
-
-function relevanceIndex(records) {
-  if (!Array.isArray(records)) return null;
-  let h = 2166136261;
-  for (let i = 0; i < records.length; i++) {
-    const r = records[i], v = r?.values;
-    if (v && !isMention(r)) {
-      if (v.sourceId) h = mixStr(h, v.sourceId);
-      if (Array.isArray(v.mentions) && v.mentions.length) {
-        h = Math.imul(h ^ v.mentions.length, 16777619) >>> 0;
-        for (let j = 0; j < v.mentions.length; j++) h = mixStr(h, v.mentions[j]);
-      }
-    }
-    if (r?.source?.structure === "document" && typeof r.source.path === "string") {
-      h = mixStr(h, r.source.path);
-      const a = assigneesOf(r);
-      for (let j = 0; j < a.length; j++) h = mixStr(h, a[j]);
-    }
-  }
-  const stamp = h >>> 0;
-  const hit = relevanceCache.get(records);
-  if (hit && hit.len === records.length && hit.stamp === stamp) return hit;
-  const converted = new Set();
-  const docPathsByActor = new Map();
-  for (let i = 0; i < records.length; i++) {
-    const record = records[i];
-    const values = record?.values;
-    if (values && !isMention(record)) {
-      if (typeof values.sourceId === "string" && values.sourceId) converted.add(values.sourceId);
-      if (Array.isArray(values.mentions)) {
-        for (let j = 0; j < values.mentions.length; j++) {
-          const id = values.mentions[j];
-          if (typeof id === "string" && id) converted.add(id);
-        }
-      }
-    }
-    if (record?.source?.structure === "document" && typeof record.source.path === "string") {
-      const assigned = assigneesOf(record);
-      for (let j = 0; j < assigned.length; j++) {
-        const login = assigned[j];
-        let set = docPathsByActor.get(login);
-        if (!set) { set = new Set(); docPathsByActor.set(login, set); }
-        set.add(record.source.path);
-      }
-    }
-  }
-  const entry = { len: records.length, stamp, converted, docPathsByActor };
-  relevanceCache.set(records, entry);
-  return entry;
-}
-
 function convertedMentions(records) {
-  const indexed = relevanceIndex(records);
-  if (indexed) return new Set(indexed.converted);
   const ids = new Set();
   for (const record of records || []) {
     const values = record?.values;
@@ -113,11 +50,6 @@ function convertedMentions(records) {
 }
 function assignedDocuments(records, actor) {
   if (!actor) return new Set();
-  const indexed = relevanceIndex(records);
-  if (indexed) {
-    const set = indexed.docPathsByActor.get(actor);
-    return set ? new Set(set) : new Set();
-  }
   const paths = new Set();
   for (const record of records || []) if (record?.source?.structure === "document" && typeof record.source.path === "string" && assigneesOf(record).includes(actor)) paths.add(record.source.path);
   return paths;

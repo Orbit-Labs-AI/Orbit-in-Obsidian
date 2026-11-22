@@ -20,7 +20,6 @@ const DAY_MS = 86400000, MIB = 1048576;
 const PACK_LIMITS = Object.freeze({ minAge: 30 * DAY_MS, minFiles: 200, maxRecords: 5000, maxBytes: 8 * MIB });
 const BODY_CACHE_BYTES = 16 * MIB;
 const LOOSE = /^[0-9a-f-]{36}\.json$/, TEMPORARY = /^[0-9a-f-]{36}\.json\.tmp$/, RECORD_ID = /^[0-9a-f-]{36}$/;
-const PACK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const PACK_INDEX = /^([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.index\.json$/;
 const ITEM_FIELDS = ["id", "kind", "nativeKind", "assignees", "parentId"];
 const VALUE_FIELDS = ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "archived", "owner", "permission", "editors"];
@@ -149,7 +148,7 @@ class HistoryStore {
     this.cachePath = typeof cache === "string" ? cache : ""; this.cached = null; this.cacheTimer = null; this.logger = logger;
     this.listedAt = 0; this.stale = true;
   }
-  invalidate() { this.stale = true; }
+  invalidate(path) { if (!this.loose.get(String(path).replace(/\.tmp$/, ""))) this.stale = true; }
   added(file, record) {
     if (this.listedAt && !recordProblem(record, baseName(file).slice(0, -".json".length))) { this.loose.set(file, { ...entryOf(record), observedBy: record.observedBy, file }); this.saveCacheSoon(); }
   }
@@ -244,7 +243,7 @@ class HistoryStore {
   }
   query(id = "", limit = 50) {
     return this.locked(async () => {
-      await this.refresh();
+      await this.refresh({ reuse: true });
       const groups = new Map(), matches = entry => !id || entry.taskId === id || entry.items.includes(id);
       const add = (entry, location) => { const group = groups.get(entry.id); if (group) group.locations.push(location); else groups.set(entry.id, { entry, locations: [location] }); };
       for (const entry of this.loose.values()) if (entry && matches(entry)) add(entry, { file: entry.file });

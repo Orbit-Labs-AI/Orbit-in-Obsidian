@@ -91,6 +91,6 @@ function adminsOf(api) {
 function adminAccess(api, actor) {
   let admin = false;
   try { actor = actor === undefined ? api?.getActor?.() : actor; admin = Boolean(actor) && typeof api?.isAdmin === "function" && api.isAdmin(actor) === true; } catch { admin = false; }
-  return { admin, ready: admin, waiting: [], readiness: admin ? { ready: true, waiting: [] } : null };
+  return { admin };
 }
 module.exports = { discussionTopics, topicState, recentDeletion, adminAccess, adminsOf, UNDO_MS };

@@ -10,6 +10,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 const MAX_STEPS = 64, RECORD_BYTES = 8192, READ_BATCH = 32;
+const EVENT_CODES = Object.freeze(["created", "moved", "archived", "deleted", "restored"]);
+const EVENT_INFERRED = 1;
+const TRACKED_MEMO_MS = 600000;
+const DOCUMENT_ID_READ_MAX_BYTES = 65536;
 const RECORDS_SINCE = Date.parse("2026-10-28T00:00:00.000Z");
 const page = path => typeof path === "string" && /\.md$/i.test(path) && !hiddenPath(path) && !inStore(path);
 
@@ -31,7 +35,7 @@ function validRecord(value, name = "") {
   return value;
 }
 function documentIdOf(text) {
-  const front = /^﻿?---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(String(text || ""));
+  const front = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(String(text || ""));
   const match = front && /^orbit_document_id:[ \t]*["']?([0-9a-f-]{36})["']?[ \t]*$/m.exec(front[1]);
   return match && UUID.test(match[1]) ? match[1] : "";
 }
@@ -74,22 +78,30 @@ class DocumentLifecycle {
     Object.assign(this, { app, moves, tracked, documentsOf: documents, canWrite, ensureFolder, onChange, onNotice });
     this.events = []; this.last = new Map(); this.byPath = new Map(); this.arrivals = new Map(); this.gitRead = false; this.seq = 0;
     this.records = new Map(); this.files = new Map(); this.problems = new Map(); this.written = new Set();
-    this.shared = null; this.upstream = null; this.git = null; this.blobIds = new Map();
+    this.upstream = null; this.git = null; this.blobIds = new Map();
     this.signature = ""; this.cache = null; this.disposed = false; this.started = false;
-    this.unwatch = moves?.watch?.((commits, info) => this.ingest(commits, info)) || null;
+    this.deletions = []; this.factCount = 0; this.trackedMemo = new Map();
+    this.unwatch = moves?.watch?.({
+      key: "lifecycle",
+      ingest: (commits, info) => this.ingest(commits, info),
+      snapshot: encoder => this.indexPart(encoder),
+      restore: (part, decoder) => this.restorePart(part, decoder),
+    }) || null;
   }
   async start() {
     if (this.started || this.disposed) return;
     this.started = true;
     const vault = this.app?.vault;
     if (typeof vault?.on === "function") {
-      const touched = (name, path, old) => {
+      const touched = (name, path, old, folder) => {
         if (this.disposed) return;
+        if (folder || [path, old].includes(place("scope"))) this.trackedMemo.clear();
         if ([path, old].some(item => typeof item === "string" && item.startsWith(`${place("documents")}/`))) { this.scheduleRecords(); return; }
         if (name !== "modify" && [path, old].some(page)) this.scheduleChange();
       };
-      this.refs = ["create", "delete", "rename", "modify"].map(name => vault.on(name, (file, old) => touched(name, file?.path, name === "rename" ? old : null)));
+      this.refs = ["create", "delete", "rename", "modify"].map(name => vault.on(name, (file, old) => touched(name, file?.path, name === "rename" ? old : null, Array.isArray(file?.children))));
     }
+    if (typeof this.app?.workspace?.on === "function") this.scopeRef = this.app.workspace.on("orbit-reviews:changed", () => this.trackedMemo.clear());
     await this.loadRecords();
     void this.persist();
   }
@@ -102,50 +114,92 @@ class DocumentLifecycle {
   exists(path) { try { return Boolean(this.app?.vault?.getAbstractFileByPath?.(path)); } catch { return false; } }
   isArchived(path) { return archivedPath(path, this.app); }
 
-  ingest(commits, { full = false, head = null, git = null } = {}) {
+  ingest(commits, { full = false, head = null, git = null, moves = null } = {}) {
     if (this.disposed) return;
     if (git) this.git = git;
+    const rebuild = full || !this.gitRead;
     if (full) { this.events = []; this.last = new Map(); this.seq = 0; }
-    const { events, last } = eventsOf(commits, movesOf(commits), { before: this.last, archived: path => this.isArchived(path) });
+    const { events, last } = eventsOf(commits, Array.isArray(moves) ? moves : movesOf(commits), { before: this.last, archived: path => this.isArchived(path) });
     for (const event of events) { event.seq = ++this.seq; this.events.push(event); }
     this.last = last; this.gitRead = true; this.head = head;
-    this.reindex();
-    void this.afterIngest(full);
+    if (rebuild) this.reindex(); else this.indexEvents(events);
+    void this.afterIngest();
   }
   reindex() {
-    const source = this.gitRead ? this.events : this.recordEvents();
-    this.byPath = new Map(); this.arrivals = new Map();
-    for (const event of source) {
-      this.byPath.set(event.path, [...(this.byPath.get(event.path) || []), event]);
-      if (event.to) this.arrivals.set(event.to, [...(this.arrivals.get(event.to) || []), event]);
+    this.byPath = new Map(); this.arrivals = new Map(); this.deletions = []; this.factCount = 0;
+    this.indexEvents(this.gitRead ? this.events : this.recordEvents());
+  }
+  indexEvents(events) {
+    for (const event of events) {
+      const own = this.byPath.get(event.path);
+      if (own) own.push(event); else this.byPath.set(event.path, [event]);
+      if (event.to) { const into = this.arrivals.get(event.to); if (into) into.push(event); else this.arrivals.set(event.to, [event]); }
+      if (event.event !== "created") this.factCount++;
+      if (event.event === "deleted") this.deletions.push(event);
     }
     this.cache = null;
   }
-  async afterIngest(full) {
+  async afterIngest() {
     try {
       const git = this.git;
       if (!git) return;
-      const upstream = typeof git.upstream === "function" ? await git.upstream() : null;
-      if (!upstream) { this.shared = null; this.upstream = null; }
-      else if (upstream !== this.upstream) {
-        const incremental = !full && this.shared && this.upstream && await git.isAncestor(this.upstream, upstream);
-        const reached = await git.reachable(incremental ? this.upstream : null, upstream);
-        this.shared = incremental ? new Set([...this.shared, ...reached]) : reached;
-        this.upstream = upstream;
-      }
-      await this.readDocumentIds();
+      this.upstream = typeof git.upstream === "function" ? await git.upstream() : null;
+      if (await this.readDocumentIds()) this.moves?.saveIndex?.();
     } catch {}
     this.changed();
     void this.persist();
   }
+  isTracked(path) {
+    const now = Date.now(), memo = this.trackedMemo.get(path);
+    if (memo && now - memo.at < TRACKED_MEMO_MS) return memo.value;
+    let value = false;
+    try { value = Boolean(this.tracked(path)); } catch { value = false; }
+    this.trackedMemo.set(path, { value, at: now });
+    return value;
+  }
   async readDocumentIds() {
-    const wanted = [...new Set(this.events.filter(event => event.event === "deleted" && this.tracked(event.path))
-      .map(event => event.blob).filter(blob => SHA.test(blob || "") && !this.blobIds.has(blob)))];
+    const wanted = [...new Set(this.deletions.filter(event => SHA.test(event.blob || "") && !this.blobIds.has(event.blob) && this.isTracked(event.path)).map(event => event.blob))];
     for (let at = 0; at < wanted.length && !this.disposed; at += 200) {
-      const results = await this.git.blobs(wanted.slice(at, at + 200));
+      const results = await this.git.blobs(wanted.slice(at, at + 200), { maxBytes: DOCUMENT_ID_READ_MAX_BYTES });
       for (const blob of wanted.slice(at, at + 200)) this.blobIds.set(blob, documentIdOf(results.get(blob)?.text || ""));
     }
     if (wanted.length) this.cache = null;
+    return wanted.length;
+  }
+  indexPart(encoder) {
+    if (!this.gitRead) return null;
+    const position = new Map(this.events.map((event, index) => [event, index]));
+    return {
+      events: this.events.map(event => [encoder.commit({ sha: event.commit, login: event.by, email: "", at: event.at }), EVENT_CODES.indexOf(event.event), encoder.path(event.path),
+        event.to ? encoder.path(event.to) : -1, event.event === "deleted" && SHA.test(event.blob || "") ? event.blob : "", event.inferred ? EVENT_INFERRED : 0]),
+      last: [...this.last].map(([path, event]) => [encoder.path(path), position.has(event) ? position.get(event) : -1]),
+      blobs: [...this.blobIds],
+    };
+  }
+  restorePart(part, decoder) {
+    if (!part || typeof part !== "object" || !Array.isArray(part.events) || !Array.isArray(part.last) || !Array.isArray(part.blobs)) return null;
+    const invalid = () => { throw new TypeError("Invalid document lifecycle state in the moves index."); };
+    const events = part.events.map((row, index) => {
+      if (!Array.isArray(row) || row.length !== 6 || !EVENT_CODES[row[1]] || typeof row[4] !== "string" || (row[4] && !SHA.test(row[4])) || !Number.isInteger(row[5])) invalid();
+      const commit = decoder.commit(row[0]);
+      const event = { event: EVENT_CODES[row[1]], path: decoder.path(row[2]), to: row[3] === -1 ? "" : decoder.path(row[3]), at: commit.at, by: commit.login || "", commit: commit.sha, seq: index + 1 };
+      if (row[4]) event.blob = row[4];
+      if (row[5] & EVENT_INFERRED) event.inferred = true;
+      return event;
+    });
+    const last = new Map(part.last.map(row => {
+      if (!Array.isArray(row) || row.length !== 2 || !Number.isInteger(row[1]) || row[1] < -1 || row[1] >= events.length) invalid();
+      return [decoder.path(row[0]), row[1] === -1 ? { event: "arrived" } : events[row[1]]];
+    }));
+    const blobIds = new Map(part.blobs.map(row => {
+      if (!Array.isArray(row) || row.length !== 2 || !SHA.test(row[0]) || (row[1] !== "" && !UUID.test(row[1]))) invalid();
+      return [row[0], row[1]];
+    }));
+    return () => {
+      if (this.disposed) return;
+      this.events = events; this.last = last; this.seq = events.length; this.blobIds = blobIds; this.gitRead = true;
+      this.reindex();
+    };
   }
   documentIdFor(event) { return event.documentId || this.blobIds.get(event.blob) || ""; }
 
@@ -202,18 +256,26 @@ class DocumentLifecycle {
       .map((record, index) => ({ event: record.event === "moved" && this.isArchived(record.to) ? "archived" : record.event, path: record.path, to: record.to, at: Date.parse(record.at),
         by: record.by, commit: record.commit, documentId: record.documentId, seq: index + 1 }));
   }
-  pendingRecords() {
-    if (!this.gitRead || !this.shared) return [];
+  pendingCandidates() {
+    if (!this.gitRead || !this.upstream) return [];
     const out = [];
-    for (const event of this.events) {
-      if (event.event !== "deleted" || !this.shared.has(event.commit) || !this.tracked(event.path) || !(event.at >= RECORDS_SINCE)) continue;
+    for (const event of this.deletions) {
+      if (!(event.at >= RECORDS_SINCE)) continue;
       if (SHA.test(event.blob || "") && !this.blobIds.has(event.blob)) continue;
-      const live = this.liveWithId(this.documentIdFor(event), event.path);
-      if (!live) continue;
       const id = recordId(event.commit, "moved", event.path);
       if (this.written.has(id)) continue;
+      const live = this.liveWithId(this.documentIdFor(event), event.path);
+      if (!live || !this.isTracked(event.path)) continue;
       out.push({ schema: SCHEMA, id, event: "moved", path: event.path, to: live, documentId: this.documentIdFor(event),
         at: new Date(event.at).toISOString(), by: validLogin(event.by) ? event.by : "", commit: event.commit });
+    }
+    return out;
+  }
+  async pendingRecords() {
+    const candidates = this.pendingCandidates(), upstream = this.upstream, git = this.git, out = [];
+    for (const record of candidates) {
+      if (this.disposed || !git) break;
+      try { if (await git.isAncestor(record.commit, upstream)) out.push(record); } catch { continue; }
     }
     return out;
   }
@@ -222,7 +284,7 @@ class DocumentLifecycle {
     this.writing = true; this.blocked = false;
     try {
       const adapter = this.app.vault.adapter;
-      for (const record of this.pendingRecords()) {
+      for (const record of await this.pendingRecords()) {
         if (this.disposed) break;
         if (!this.canWrite()) { this.blocked = true; break; }
         try { validRecord(record); } catch { this.written.add(record.id); continue; }
@@ -286,7 +348,7 @@ class DocumentLifecycle {
       if (fate.event === "deleted") {
         const live = this.liveWithId(this.documentIdFor(fate), fate.path);
         if (live) return this.result("moved", from, live, fate);
-        return this.tracked(fate.path) ? this.result("deleted", from, fate.path, fate) : this.result("unknown", from, from);
+        return this.isTracked(fate.path) ? this.result("deleted", from, fate.path, fate) : this.result("unknown", from, from);
       }
       return this.result("unknown", from, from);
     } catch { return this.result("unknown", from, from); }
@@ -313,8 +375,8 @@ class DocumentLifecycle {
       if (!this.cache) {
         const deleted = new Set(), queue = [];
         for (const [path, list] of this.byPath) if (list[list.length - 1]?.event === "deleted" && !this.exists(path) && this.status(path).state === "deleted") { deleted.add(path); queue.push(path); }
-        for (let step = 0; queue.length && step < 100000; step++) {
-          const target = queue.shift();
+        for (let at = 0; at < queue.length && at < 100000; at++) {
+          const target = queue[at];
           for (const move of this.arrivals.get(target) || []) {
             if (deleted.has(move.path) || this.exists(move.path) || this.latest(move.path)?.seq !== move.seq) continue;
             if (this.status(move.path).state === "deleted") { deleted.add(move.path); queue.push(move.path); }
@@ -328,8 +390,7 @@ class DocumentLifecycle {
   changed() {
     if (this.disposed) return;
     this.cache = null;
-    const facts = this.events.reduce((count, event) => count + (event.event === "created" ? 0 : 1), 0);
-    const signature = JSON.stringify([this.deletedPaths().sort(), facts, this.records.size, this.blobIds.size]);
+    const signature = JSON.stringify([this.deletedPaths().sort(), this.factCount, this.records.size, this.blobIds.size]);
     if (signature === this.signature) return;
     this.signature = signature;
     try { this.onChange(); } catch {}
@@ -342,38 +403,10 @@ class DocumentLifecycle {
     }
     return paths.sort();
   }
-  async compactDeletedRecords() {
-    if (this.disposed || !this.adapter?.remove) return [];
-    const targets = this.listDeletedRecordPaths();
-    if (!targets.length) return [];
-    const removed = [], dirs = new Set();
-    for (const path of targets) {
-      const id = this.files.get(path);
-      try {
-        await this.adapter.remove(path);
-        removed.push(path);
-        this.files.delete(path);
-        if (id) {
-          let referenced = false;
-          for (const otherId of this.files.values()) { if (otherId === id) { referenced = true; break; } }
-          if (!referenced) { this.records.delete(id); this.written?.delete?.(id); }
-        }
-        const slash = path.lastIndexOf("/");
-        if (slash > 0) dirs.add(path.slice(0, slash));
-      } catch {}
-    }
-    for (const dir of [...dirs].sort((a, b) => b.length - a.length)) {
-      try {
-        const listing = await this.adapter.list?.(dir);
-        if (listing && !listing.files?.length && !listing.folders?.length) await this.adapter.rmdir?.(dir, false);
-      } catch {}
-    }
-    if (removed.length) this.changed();
-    return removed;
-  }
   dispose() {
     this.disposed = true; clearTimeout(this.recordTimer); clearTimeout(this.changeTimer); this.unwatch?.();
     for (const ref of this.refs || []) this.app?.vault?.offref?.(ref);
+    if (this.scopeRef) this.app?.workspace?.offref?.(this.scopeRef);
     this.events = []; this.byPath.clear(); this.arrivals.clear(); this.records.clear(); this.files.clear();
   }
 }
