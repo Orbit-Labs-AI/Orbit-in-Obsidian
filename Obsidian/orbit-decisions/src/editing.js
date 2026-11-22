@@ -1,10 +1,7 @@
 "use strict";
-const { RECHECK_FIELDS: RECHECK, LINK_RELATIONS: RELATIONS } = require("../../orbit-core/collab/core-constants");
+const { RECHECK_FIELDS: RECHECK, LINK_RELATIONS: RELATIONS, DEFINITION, MAX_LINKS, OPTION_ID } = require("../../orbit-core/collab/core-constants");
 const { tallyDecision } = require("../../orbit-core/collab/decisions-tally");
 
-const DEFINITION = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
-const MAX_LINKS = 50;
-const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const NEW_OPTION_ID = "A new option needs a new ID: the IDs of removed options cannot be used again.";
 
 const has = (object, key) => Object.prototype.hasOwnProperty.call(object ?? {}, key);
@@ -190,5 +187,5 @@ function linksTo(decisions, id) {
   return found ? [...found] : [];
 }
 
-module.exports = { DEFINITION, RECHECK, RELATIONS, MAX_LINKS, OPTION_ID, NEW_OPTION_ID, stable, usedOptionIds, freshOptionId, assignOptionIds, definitionChanges,
+module.exports = { DEFINITION, RECHECK, RELATIONS, MAX_LINKS, OPTION_ID, stable, assignOptionIds, definitionChanges,
   editEffects, historicLabel, outgoingLinks, applyLinkChanges, linkPatch, linksTo };

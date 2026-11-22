@@ -3,7 +3,7 @@
 const { setIcon } = require("obsidian");
 const { t } = require("../../../orbit-core/runtime/i18n");
 const { manages } = require("../admin");
-const { validLogin } = require("../core");
+const { validLogin } = require("../../../orbit-core/runtime/login");
 const { decisionRecords } = require("../../../orbit-core/collab/trajectory");
 const { dateField } = require("../../../orbit-core/ui/date-picker");
 const { checkVote } = require("../lists");
@@ -11,7 +11,7 @@ const { localDate } = require("../quick");
 const { RECHECK, assignOptionIds, definitionChanges, editEffects } = require("../editing");
 const { element, kitButton, field, option, checkbox, iconButton, feedbackLine, report, person, namesOf } = require("../ui");
 const { hasConflicts, teamOf, EDITING_OFF, checkQuorum, VOID_EFFECTS, deadlineIso, localTime, pageDeleted, sameHeads } = require("../vote-view");
-const { queued, provider, canPickMembers, withMovedLinks, freshIdentity } = require("../providers");
+const { queued, provider, canPickMembers, withMovedLinks, requireIdentity } = require("../providers");
 
 class DecisionEdit {
   startEdit() {
@@ -205,7 +205,7 @@ class DecisionEdit {
     let patch = null;
     try { patch = definitionChanges(decision.values, this.editValues(decision)); } catch (_) { patch = null; }
     const changed = Boolean(patch) && Object.keys(patch).length > 0, lines = [];
-    this.editSaveButton.disabled = this.busy || (Boolean(patch) && !changed);
+    this.editSaveButton.disabled = Boolean(patch) && !changed;
     if (changed) {
       const effects = editEffects(decision, decisionRecords(api, "ballot", decision.id), patch, Date.now(), { format: teamOf(api).decisionFormat });
       for (const reason of Object.keys(VOID_EFFECTS)) {
@@ -262,11 +262,10 @@ class DecisionEdit {
     const actor = this.actor;
     this.editValues();
     this.busy = true;
-    this.editSaveButton.setAttribute("aria-busy", "true");
     this.refresh();
     let saved = null;
     try {
-      const api = await freshIdentity(this.plugin.app, actor);
+      const api = requireIdentity(this.plugin.app, actor);
       if (!this.alive || !this.plugin.active) throw new Error("The decision view closed before saving. No owner change was submitted.");
       const decision = api.get("decision", this.id);
       if (!decision || !manages(api, decision, actor) || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
@@ -280,10 +279,9 @@ class DecisionEdit {
       saved = patch;
     } finally {
       this.busy = false;
-      this.editSaveButton.removeAttribute("aria-busy");
       if (saved && this.editing === editing) this.endEdit(); else this.refresh();
     }
-    report(this.ownerStatus, t(RECHECK.some(name => Object.hasOwn(saved, name)) ? "Saved. Everyone who voted is asked to check their vote again." : "Saved."));
+    report(this.ownerStatus, t(!Object.keys(saved).length ? "Nothing changed." : RECHECK.some(name => Object.hasOwn(saved, name)) ? "Saved. Everyone who voted is asked to check their vote again." : "Saved."));
     this.editButton?.focus?.();
   }
 }

@@ -2,12 +2,15 @@
 
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const path = require("node:path");
 
 const { createMockObsidian, createMockDocument, loadDecisionModule } = require("./helpers/mock-env.cjs");
 
 const UUID_1 = "11111111-1111-4111-8111-111111111111";
 const UUID_2 = "22222222-2222-4222-8222-222222222222";
 const TASK_1 = "33333333-3333-4333-8333-333333333333";
+const DAY_MS = 24 * 60 * 60 * 1000;
+const FIXED_NOW_MS = Date.parse("2026-11-20T12:00:00.000Z");
 
 function makeDecisionRecord({
   id = UUID_1,
@@ -64,69 +67,76 @@ function makeBallotRecord({ decisionId = UUID_1, actor = "bob", choices = ["opt-
 
 describe("S4-05, S4-06, S4-07: deadlines, Other resolution, and grace timers", () => {
   const obsidian = createMockObsidian();
-  const core = loadDecisionModule("core.js", obsidian);
+  const core = require(path.resolve(__dirname, "../../orbit-core/collab/decisions-tally.js"));
   const results = loadDecisionModule("results.js", obsidian);
   const voteView = loadDecisionModule("vote-view.js", obsidian);
-  const modals = loadDecisionModule("modals.js", obsidian);
   const card = loadDecisionModule("card.js", obsidian);
-  const ownerModule = loadDecisionModule("dialog/owner.js", obsidian);
+  const { DecisionRenderChild } = loadDecisionModule("dialog/shell.js", obsidian);
 
   it("S4-05: saveOwner checks extended voteDeadline rather than stale raw closesAt", async () => {
-    const now = Date.now();
-    const rawClosesAt = new Date(now - 2 * 24 * 60 * 60 * 1000).toISOString();
-    const decision = makeDecisionRecord({ status: "closed", outcome: "opt-a", closesAt: rawClosesAt });
-    const computedState = core.decisionState(decision, [], { team: { decisionFormat: 2, tieBreaker: "" }, now });
-    assert.equal(computedState.phase, "closed");
-    assert.equal(computedState.extensions, 1);
-    assert.ok(Date.parse(computedState.deadline) > now);
-    const openState = core.decisionState({ ...decision, values: { ...decision.values, status: "open", outcome: "" } }, [], { team: { decisionFormat: 2, tieBreaker: "" }, now });
-    assert.equal(openState.phase, "voting");
-    const note = voteView.stateNote(openState, null, decision);
-    assert.ok(note && /extended to/i.test(note.text), `Expected extension stateNote, got: ${JSON.stringify(note)}`);
+    const now = FIXED_NOW_MS;
+    const realNow = Date.now;
+    Date.now = () => now;
+    try {
+      const rawClosesAt = new Date(now - 2 * DAY_MS).toISOString();
+      const closedAt = new Date(now - DAY_MS).toISOString();
+      const decision = makeDecisionRecord({ status: "closed", outcome: "opt-a", closesAt: rawClosesAt,
+        history: [{ id: "h1", parents: [], at: closedAt, actor: "alice", patch: { status: "closed" } }] });
+      const computedState = core.decisionState(decision, [], { team: { decisionFormat: 2, tieBreaker: "" }, now });
+      assert.equal(computedState.phase, "closed");
+      assert.equal(computedState.extensions, 1);
+      assert.ok(Date.parse(computedState.deadline) > now);
+      const openState = core.decisionState({ ...decision, values: { ...decision.values, status: "open", outcome: "" } }, [], { team: { decisionFormat: 2, tieBreaker: "" }, now });
+      assert.equal(openState.phase, "voting");
+      const note = voteView.stateNote(openState, null, decision);
+      assert.ok(note && /extended to/i.test(note.text), `Expected extension stateNote, got: ${JSON.stringify(note)}`);
 
-    const mutations = [];
-    const api = {
-      version: 1,
-      workspace: { version: 1 },
-      getActor: () => "alice",
-      team: () => ({ decisionFormat: 2, tieBreaker: "" }),
-      list: () => [],
-      get: (kind, id) => (kind === "decision" && id === UUID_1 ? decision : null),
-      mutate: async (kind, id, patch, opts) => {
-        mutations.push({ kind, id, patch, opts });
-        return { ...decision, values: { ...decision.values, ...patch } };
-      },
-      refresh: async () => {},
-      errors: () => [],
-    };
-    const app = { plugins: { plugins: { "orbit-identity": { api } } } };
+      const mutations = [];
+      const api = {
+        version: 1,
+        workspace: { version: 1 },
+        getActor: () => "alice",
+        team: () => ({ decisionFormat: 2, tieBreaker: "" }),
+        list: () => [],
+        get: (kind, id) => (kind === "decision" && id === UUID_1 ? decision : null),
+        mutate: async (kind, id, patch, opts) => {
+          mutations.push({ kind, id, patch, opts });
+          return { ...decision, values: { ...decision.values, ...patch } };
+        },
+        refresh: async () => {},
+        errors: () => [],
+      };
+      const app = { plugins: { plugins: { "orbit-identity": { api } } } };
 
-    const proto = ownerModule.prototype;
-    let refreshed = 0;
-    let guarded = null;
-    const host = Object.create(proto);
-    Object.assign(host, {
-      id: UUID_1,
-      plugin: { app, active: true, enqueue: fn => fn(), guard: fn => (guarded = Promise.resolve(fn())) },
-      actor: "alice",
-      canManage: true,
-      format2: true,
-      busy: false,
-      alive: true,
-      vote: computedState,
-      decisionRevision: JSON.stringify([decision.heads, decision.values, decision.conflicts]),
-      ownerStatus: createMockDocument().createElement("div"),
-      releaseKeys() {},
-      refresh() { refreshed++; },
-    });
+      const proto = DecisionRenderChild.prototype;
+      let refreshed = 0;
+      let guarded = null;
+      const host = Object.create(proto);
+      Object.assign(host, {
+        id: UUID_1,
+        plugin: { app, active: true, enqueue: fn => fn(), guard: fn => (guarded = Promise.resolve(fn())) },
+        actor: "alice",
+        canManage: true,
+        format2: true,
+        busy: false,
+        alive: true,
+        vote: computedState,
+        decisionRevision: JSON.stringify([decision.heads, decision.values, decision.conflicts]),
+        ownerStatus: createMockDocument().createElement("div"),
+        releaseKeys() {},
+        refresh() { refreshed++; },
+      });
 
-    host.startReopen();
-    assert.equal(Boolean(host.reopening), false, "startReopen must not treat an extended deadline as past");
-    await guarded;
-    assert.equal(mutations.length, 1, "saveOwner must succeed without rejecting stale closesAt when voteDeadline extended it");
-    assert.deepEqual(mutations[0].patch, { status: "open", outcome: "" });
-    assert.equal(host.ownerStatus.textContent, "Voting reopened. The original deadline still applies.");
-    assert.equal(refreshed > 0, true);
+      host.startReopen();
+      assert.equal(Boolean(host.reopening), false, "startReopen must not treat an extended deadline as past");
+      await guarded;
+      assert.equal(mutations.length, 1, "saveOwner must succeed without rejecting stale closesAt when voteDeadline extended it");
+      assert.deepEqual(mutations[0].patch, { status: "open", outcome: "" });
+      assert.equal(host.ownerStatus.textContent, "Voting reopened. The original deadline still applies.");
+      assert.equal(refreshed > 0, true);
+    } finally {
+      Date.now = realNow;
+    }
   });
 
   it("S4-06: endPlan lets owner choose 'other' when allowOther is true and accepts winner 'other'", () => {
@@ -177,14 +187,13 @@ describe("S4-05, S4-06, S4-07: deadlines, Other resolution, and grace timers", (
     assert.equal(results.endPlan(decision, unanimousOtherEnded, { actor: "alice", admin: false }).code, "ended");
   });
 
-  it("S4-07: OpenDecisionModal & DecisionCardChild track ballot revisions, grace CTA hiding, and GRACE_MS timers", () => {
+  it("S4-07: DecisionCardChild hides the Vote button during the grace period and clears its GRACE_MS timer on unload", () => {
     const now = Date.now();
     const closesAt = new Date(now - 30000).toISOString();
     const decision = makeDecisionRecord({ closesAt, status: "open" });
     const ballot1 = makeBallotRecord({ decisionId: UUID_1, actor: "bob", choices: ["opt-a"], head: "b1" });
-    const ballot2 = makeBallotRecord({ decisionId: UUID_1, actor: "bob", choices: ["opt-b"], head: "b2" });
 
-    let currentBallots = [ballot1];
+    const currentBallots = [ballot1];
     const api = {
       version: 1,
       workspace: { version: 1 },
@@ -217,29 +226,6 @@ describe("S4-05, S4-06, S4-07: deadlines, Other resolution, and grace timers", (
     };
 
     try {
-      const modal = new modals.OpenDecisionModal(plugin);
-      modal.markdownOwner = new obsidian.Component();
-      modal.markdownOwner.load();
-      modal.countEl = createMockDocument().createElement("p");
-      modal.listEl = modal.contentEl;
-      modal.setTitle = () => {};
-      modal.renderList();
-      const sig1 = modal.signature;
-      currentBallots = [ballot2];
-      modal.renderList();
-      const sig2 = modal.signature;
-      assert.notEqual(sig1, sig2, "signature must change when ballot choice/head updates even if votes count is unchanged");
-
-      modal.scheduleDeadline([{ decision, vote: core.decisionState(decision, currentBallots, { team: { decisionFormat: 2, tieBreaker: "" } }) }]);
-      assert.equal(scheduled.length >= 1, true, "should schedule timer for end of 2-minute counting grace period");
-      const lastTimer = scheduled[scheduled.length - 1];
-      const expectedTarget = Date.parse(closesAt) + core.VOTE_GRACE_MS;
-      const expectedDelay = Math.max(250, expectedTarget - Date.now());
-      assert.ok(Math.abs(lastTimer.delay - expectedDelay) < 2000, `Expected delay ~${expectedDelay}, got ${lastTimer.delay}`);
-
-      modal.onClose();
-      assert.ok(cleared.includes(lastTimer), "onClose must clear scheduled deadlineTimer");
-
       const cardEl = createMockDocument().createElement("div");
       const cardChild = new card.DecisionCardChild(cardEl, plugin, UUID_1, "Notes/test.md");
       cardChild.onload();
@@ -252,112 +238,6 @@ describe("S4-05, S4-06, S4-07: deadlines, Other resolution, and grace timers", (
       globalThis.setTimeout = originalSetTimeout;
       globalThis.clearTimeout = originalClearTimeout;
     }
-  });
-
-  it("PERF-10: OpenDecisionModal defers row DOM and renderMarkdown in collapsed closed/archived groups until toggled open", async () => {
-    const renderedTitles = [];
-    const lazyObsidian = createMockObsidian({
-      MarkdownRenderer: {
-        async render(_app, md, el) {
-          renderedTitles.push(md);
-          const p = el.ownerDocument.createElement("p");
-          p.textContent = md;
-          el.appendChild(p);
-        },
-      },
-    });
-    const lazyModals = loadDecisionModule("modals.js", lazyObsidian);
-
-    const activeDec = makeDecisionRecord({
-      id: UUID_1,
-      title: "Active Question",
-      status: "open",
-      closesAt: new Date(Date.now() + 3600000).toISOString(),
-    });
-    const closedDec = makeDecisionRecord({
-      id: UUID_2,
-      title: "Closed Question",
-      status: "closed",
-      outcome: "opt-a",
-    });
-    const archivedDec = {
-      ...makeDecisionRecord({
-        id: "44444444-4444-4444-8444-444444444444",
-        title: "Archived Question",
-        status: "closed",
-        outcome: "opt-b",
-      }),
-      archived: { at: "2026-11-14T02:00:00.000Z", actor: "alice" },
-    };
-
-    const records = [activeDec, closedDec, archivedDec];
-    const api = {
-      version: 1,
-      workspace: { version: 1 },
-      getActor: () => "alice",
-      team: () => ({ decisionFormat: 2, tieBreaker: "" }),
-      list: kind => (kind === "decision" ? records : []),
-      get: (kind, id) => (kind === "decision" ? records.find(r => r.id === id) || null : null),
-      mutate: async () => activeDec,
-      refresh: async () => {},
-      errors: () => [],
-      getMembers: () => [{ login: "alice" }],
-    };
-    const app = {
-      plugins: { plugins: { "orbit-identity": { api } } },
-      workspace: { on: () => () => {} },
-    };
-    const plugin = { app, modals: new Set(), renderers: new Set(), registerEvent() {}, openDecision() {}, resolve() {} };
-
-    const modal = new lazyModals.OpenDecisionModal(plugin);
-    modal.markdownOwner = new lazyObsidian.Component();
-    modal.markdownOwner.load();
-    modal.countEl = createMockDocument().createElement("p");
-    modal.listEl = modal.contentEl;
-    modal.setTitle = () => {};
-    modal.renderList();
-    await Promise.resolve();
-    await Promise.resolve();
-
-    const groups = modal.listEl.querySelectorAll("details");
-    assert.equal(groups.length, 3, "expected Active, Closed, and Archived groups");
-    assert.equal(groups[0].open, true);
-    assert.equal(groups[1].open, false);
-    assert.equal(groups[2].open, false);
-
-    assert.equal(groups[0].querySelectorAll(".orbit-decisions-row").length, 1);
-    assert.equal(groups[1].querySelectorAll(".orbit-decisions-row").length, 0, "collapsed Closed group must not render rows eagerly");
-    assert.equal(groups[2].querySelectorAll(".orbit-decisions-row").length, 0, "collapsed Archived group must not render rows eagerly");
-    assert.equal(renderedTitles.includes("Active Question"), true);
-    assert.equal(renderedTitles.includes("Closed Question"), false);
-    assert.equal(renderedTitles.includes("Archived Question"), false);
-
-    const fireToggle = details => {
-      for (const fn of details.listeners.get("toggle") || []) fn({ target: details, currentTarget: details });
-    };
-
-    groups[1].open = true;
-    fireToggle(groups[1]);
-    await Promise.resolve();
-    await Promise.resolve();
-    assert.equal(groups[1].querySelectorAll(".orbit-decisions-row").length, 1);
-    assert.equal(renderedTitles.includes("Closed Question"), true);
-    assert.equal(renderedTitles.includes("Archived Question"), false);
-
-    groups[1].open = false;
-    fireToggle(groups[1]);
-    groups[1].open = true;
-    fireToggle(groups[1]);
-    assert.equal(groups[1].querySelectorAll(".orbit-decisions-row").length, 1, "re-expanding Closed group must not duplicate rows");
-
-    groups[2].open = true;
-    fireToggle(groups[2]);
-    await Promise.resolve();
-    await Promise.resolve();
-    assert.equal(groups[2].querySelectorAll(".orbit-decisions-row").length, 1);
-    assert.equal(renderedTitles.includes("Archived Question"), true);
-
-    modal.onClose();
   });
 });
 

@@ -3,7 +3,7 @@
 const { TFile } = require("obsidian");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { manages } = require("./admin");
-const { safePath, archivedPath } = require("../../orbit-core/collab/markdown");
+const { safePath, archivedPath } = require("../../orbit-core/storage/vault-paths");
 const { inStore } = require("../../orbit-core/collab/store-layout");
 const { newId } = require("../../orbit-core/runtime/ids");
 const { validLogin } = require("../../orbit-core/runtime/login");
@@ -11,13 +11,13 @@ const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
 const { reviewsByDecision, journalListing, decisionRecords } = require("../../orbit-core/collab/trajectory");
 const { voteResult, tieBreakerOf, tiebreakReady, reviewShape, GRACE_MS } = require("./results");
 const { checkVote } = require("./lists");
-const { placeBlock } = require("./placement");
+const { placeBlock } = require("../../orbit-core/collab/placement");
 const { DEFINITION, RELATIONS, MAX_LINKS, OPTION_ID, assignOptionIds, definitionChanges, editEffects, applyLinkChanges, linkPatch, linksTo } = require("./editing");
 const { errorMessage, coded, agentError } = require("./errors");
 const { PRIORITIES, priorityOf, hasConflicts, teamOf, EDITING_OFF, checkQuorum, deadlineIso, voteState, coldDecision, olderDecisions, pageDeleted, deletedPage, sameHeads } = require("./vote-view");
-const { provider, followPage, followedLinks, withMovedLinks, requireIdentity, freshIdentity } = require("./providers");
+const { provider, followPage, followedLinks, withMovedLinks, requireIdentity, refreshedIdentity } = require("./providers");
 const { checkTask } = require("./tasks");
-const { decisionBlock } = require("./blocks");
+const { decisionBlock, editRefusal } = require("./blocks");
 
 const latestAt = record => (record?.history || []).reduce((latest, event) => event.at > latest ? event.at : latest, "");
 
@@ -162,7 +162,7 @@ class DecisionRequests {
       if (!api) throw new Error("Enable Orbit Identity with API v1, then refresh this decision.");
       return this.queryDecisions(api, request);
     }
-    const api = await freshIdentity(this.app); const actor = api.getActor();
+    const api = await refreshedIdentity(this.app); const actor = api.getActor();
     if (operation === "decision.get") {
       const id = await this.resolveDecision(api, request.id), record = api.get("decision", id);
       if (!record) throw coded("not-found", "No decision matches {id}.", { id });
@@ -445,6 +445,8 @@ class DecisionRequests {
     } catch (error) { throw coded("path", error.message); }
     const file = this.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile) || file.extension !== "md") throw coded("path", "insert.path must name an existing Markdown page.");
+    const refusal = editRefusal(this.app, path);
+    if (refusal) throw refusal;
     return file;
   }
 

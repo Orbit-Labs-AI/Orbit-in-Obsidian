@@ -50,34 +50,46 @@ describe("V3-22: safe Markdown rendering blocks HTML, tracking beacons, and obsi
   });
   const ui = loadDecisionModule("ui.js", obsidian);
 
-  it("escapeUnsafeMarkdownHtml escapes raw HTML and remote images outside fenced code blocks", () => {
+  it("the renderer receives raw HTML as text and remote images as their alt text, while fenced code stays intact", async () => {
     const md = [
       "<script>alert(1)</script> ![track](https://evil.test/p.png)",
       "```html",
       "<script>literal inside code fence</script>",
       "```",
     ].join("\n");
-    const escaped = ui.escapeUnsafeMarkdownHtml(md);
-    assert.ok(escaped.startsWith("&lt;script>"));
-    assert.ok(!escaped.split("\n")[0].includes("<script"));
-    assert.ok(!escaped.split("\n")[0].includes("![track]"), "external markdown image embed must be neutralized");
-    assert.ok(escaped.includes("```html\n<script>literal inside code fence</script>\n```"), "fenced code block stays intact");
+    const parent = doc.createElement("div");
+    ui.renderMarkdown(new obsidian.Component(), parent, md);
+    await new Promise(resolve => setImmediate(resolve));
+    const received = parent.querySelector("p").textContent;
+    assert.ok(received.startsWith("&lt;script>"));
+    assert.ok(!received.split("\n")[0].includes("<script"));
+    assert.ok(!received.split("\n")[0].includes("![track]"), "external markdown image embed must be neutralized");
+    assert.ok(received.includes("```html\n<script>literal inside code fence</script>\n```"), "fenced code block stays intact");
   });
 
-  it("isSafeLinkUrl allows http/https/mailto/relative/#hash and rejects obsidian://, javascript:, data:, file:", () => {
-    assert.equal(ui.isSafeLinkUrl("https://example.com/path"), true);
-    assert.equal(ui.isSafeLinkUrl("http://localhost:8080"), true);
-    assert.equal(ui.isSafeLinkUrl("mailto:team@example.com"), true);
-    assert.equal(ui.isSafeLinkUrl("/notes/plan.md"), true);
-    assert.equal(ui.isSafeLinkUrl("#section"), true);
-
-    assert.equal(ui.isSafeLinkUrl("obsidian://open?vault=TeamHub"), false);
-    assert.equal(ui.isSafeLinkUrl("OBSIDIAN://advanced-uri"), false);
-    assert.equal(ui.isSafeLinkUrl("javascript:alert(1)"), false);
-    assert.equal(ui.isSafeLinkUrl("j a v a s c r i p t:alert(1)"), false);
-    assert.equal(ui.isSafeLinkUrl("vbscript:msgbox(1)"), false);
-    assert.equal(ui.isSafeLinkUrl("data:text/html,<script>1</script>"), false);
-    assert.equal(ui.isSafeLinkUrl("file:///etc/passwd"), false);
+  it("rendered links keep http, https, mailto, relative and #hash targets and lose obsidian://, javascript:, vbscript:, data: and file: targets", async () => {
+    const safe = ["https://example.com/path", "http://localhost:8080", "mailto:team@example.com", "/notes/plan.md", "#section"];
+    const unsafe = ["obsidian://open?vault=TeamHub", "OBSIDIAN://advanced-uri", "javascript:alert(1)", "j a v a s c r i p t:alert(1)", "vbscript:msgbox(1)", "data:text/html,<script>1</script>", "file:///etc/passwd"];
+    const linkObsidian = createMockObsidian({
+      doc,
+      MarkdownRenderer: {
+        async render(_app, _md, container) {
+          for (const href of [...safe, ...unsafe]) {
+            const link = container.ownerDocument.createElement("a");
+            link.setAttribute("href", href);
+            link.textContent = href;
+            container.appendChild(link);
+          }
+        },
+      },
+    });
+    const linkUi = loadDecisionModule("ui.js", linkObsidian);
+    const parent = doc.createElement("div");
+    linkUi.renderMarkdown(new linkObsidian.Component(), parent, "[links](https://example.com/path)");
+    await new Promise(resolve => setImmediate(resolve));
+    const links = parent.querySelectorAll("a");
+    assert.equal(links.length, safe.length + unsafe.length);
+    assert.deepEqual([...links].filter(link => link.hasAttribute("href")).map(link => link.getAttribute("href")), safe);
   });
 
   it("renderMarkdown renders off-DOM and sanitizes dangerous elements, attributes, beacons, and obsidian:// links", async () => {
@@ -107,14 +119,7 @@ describe("V3-22: safe Markdown rendering blocks HTML, tracking beacons, and obsi
 describe("V2-ARCH-02, V2-COMP-01, V2-COMP-02: core exports, standalone operation, locales, and CSS bundling", () => {
   const obsidian = createMockObsidian();
 
-  it("src/core.js composes leaf orbit-core modules without journal.js and src/*.js import leaves directly", () => {
-    const core = require("../src/core.js");
-    for (const key of ["newId", "validLogin", "safeNotePath", "parseDecisionBlock", "decisionState", "tallyDecision", "VOTE_GRACE_MS", "RECHECK_FIELDS", "LINK_RELATIONS"]) {
-      assert.ok(key in core, `Expected export ${key} in src/core.js`);
-    }
-    assert.equal("Journal" in core, false, "src/core.js must not pull Journal");
-    assert.equal("packIndex" in core, false, "src/core.js must not pull pack.js");
-
+  it("src/*.js import orbit-core leaves directly: never ./core, journal.js or pack.js", () => {
     const topJs = fs.readdirSync(DECISIONS_SRC).filter(name => name.endsWith(".js"));
     for (const name of topJs) {
       const text = fs.readFileSync(path.join(DECISIONS_SRC, name), "utf8");

@@ -68,7 +68,7 @@ function fenceCloses(open, line) {
 const fenceLeft = (open, line) => unquote(line).depth < open.depth;
 
 function fencedBlocks(text) {
-  const lines = String(text ?? "").replace(/^﻿/, "").split(/\r?\n/), blocks = [];
+  const lines = String(text ?? "").replace(/^\uFEFF/, "").split(/\r?\n/), blocks = [];
   for (let index = 0; index < lines.length; index++) {
     const open = fenceOpener(lines[index]);
     if (!open) continue;
@@ -91,14 +91,14 @@ function fencedBlocks(text) {
 
 const isDecisionFence = info => String(info || "").split(/\s+/)[0] === "orbit-decision";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const DECISION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function decisionBlocks(text) {
   const found = [];
   for (const block of fencedBlocks(text)) {
     if (!isDecisionFence(block.info)) continue;
-    try { const id = JSON.parse(block.body.trim())?.id; if (typeof id === "string" && UUID.test(id)) found.push({ line: block.line, id: id.toLowerCase() }); } catch {}
+    try { const id = JSON.parse(block.body.trim())?.id; if (typeof id === "string" && DECISION_ID.test(id)) found.push({ line: block.line, id: id.toLowerCase() }); } catch {}
   }
   return found;
 }
 
-module.exports = { MAX_SCAN_LINE, normalizeQuotePrefix, quoteBlankLine, unquote, splitLinePrefix, fenceOpener, fenceCloses, fenceLeft, fencedBlocks, decisionBlocks, isDecisionFence };
+module.exports = { MAX_SCAN_LINE, DECISION_ID, normalizeQuotePrefix, quoteBlankLine, unquote, splitLinePrefix, fenceOpener, fenceCloses, fenceLeft, fencedBlocks, decisionBlocks, isDecisionFence };

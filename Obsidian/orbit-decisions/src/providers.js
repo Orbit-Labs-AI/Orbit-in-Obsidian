@@ -1,7 +1,6 @@
 "use strict";
 
 const { safeNotePath } = require("../../orbit-core/storage/vault-paths");
-const { teamOf } = require("./vote-view");
 
 function queued(plugin, action) { return typeof plugin?.enqueue === "function" ? plugin.enqueue(action) : action(); }
 
@@ -26,7 +25,7 @@ function followedLinks(api, values) {
   return { ...values, links };
 }
 function withMovedLinks(api, values, patch) {
-  if (patch.links || teamOf(api).decisionFormat < 2) return patch;
+  if (patch.links || require("./vote-view").teamOf(api).decisionFormat < 2) return patch;
   const followed = followedLinks(api, values);
   return followed === values || JSON.stringify(followed.links) === JSON.stringify(values.links) ? patch : { ...patch, links: followed.links };
 }
@@ -81,7 +80,7 @@ function requireIdentity(app, expectedActor) {
   return api;
 }
 
-async function freshIdentity(app, actor) {
+async function refreshedIdentity(app, actor) {
   const api = requireIdentity(app, actor);
   await api.refresh();
   if (requireIdentity(app, actor) !== api) {
@@ -90,4 +89,4 @@ async function freshIdentity(app, actor) {
   return api;
 }
 
-module.exports = { queued, provider, followPage, followedLinks, withMovedLinks, boardProvider, canOpenTask, openLinkedTask, canPickMembers, COMMENTS_MISSING, commentsApi, retireComments, requireIdentity, freshIdentity };
+module.exports = { queued, provider, followPage, followedLinks, withMovedLinks, boardProvider, canOpenTask, openLinkedTask, canPickMembers, COMMENTS_MISSING, commentsApi, retireComments, requireIdentity, refreshedIdentity };

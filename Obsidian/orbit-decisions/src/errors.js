@@ -1,15 +1,24 @@
 "use strict";
 
 const { Notice } = require("obsidian");
-const { t } = require("../../orbit-core/runtime/i18n");
-const { personName } = require("./ui");
+const { t, language } = require("../../orbit-core/runtime/i18n");
+
+const UNTRANSLATED_ERROR = "The action could not be completed. Review the current item and diagnostics before retrying; your input is kept.";
+const CJK_TEXT = /[\u3400-\u9fff]/u;
+const ERROR_TEXT_MAX_CHARS = 500;
+
+function localized(error) {
+  const source = error instanceof Error ? error.message : String(error || "Unknown error");
+  const text = t(source, error?.values || {});
+  return text !== source || language() === "en" || CJK_TEXT.test(text) ? text : t(UNTRANSLATED_ERROR);
+}
 
 function errorMessage(error) {
-  return t(error instanceof Error ? error.message : String(error || "Unknown error"), error?.values || {})
+  return localized(error)
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, t("[record reference]"))
     .replace(/\b[0-9a-f]{64}\b/gi, t("[revision]"))
     .replace(/\b[0-9a-f]{40}\b/gi, t("[revision]"))
-    .slice(0, 500);
+    .slice(0, ERROR_TEXT_MAX_CHARS);
 }
 
 function coded(code, message, values = {}, extra = {}) { return Object.assign(new Error(message), { code, values, ...extra }); }
@@ -32,6 +41,7 @@ const END_ERRORS = Object.freeze({
 });
 function endRefusal(plan, api) {
   const key = plan.other && ["choose", "choice"].includes(plan.code) ? `other-${plan.code}` : plan.code;
+  const { personName } = require("./ui");
   return coded(plan.code, END_ERRORS[key] || "The vote cannot end now.", { name: personName(api, plan.decider), options: (plan.tied || []).join(", "), time: plan.readyAt || "" },
     { tied: plan.tied || [], decider: plan.decider || "" });
 }

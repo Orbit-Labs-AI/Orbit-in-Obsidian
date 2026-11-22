@@ -8,7 +8,7 @@ const { localDate } = require("../quick");
 const { element, button, kitButton, setLabel, setButtonIcon, uniqueId, report, personName, clearMarkdown, renderMarkdown } = require("../ui");
 const { END_REASONS, endRefusal } = require("../errors");
 const { hasConflicts, revision, teamOf, EDITING_OFF, REPAIR_LABELS, deadlineIso, localTime, dateLabel, voteState, optionLabel, plainLabel, cascadeCounts, armedText } = require("../vote-view");
-const { queued, provider, withMovedLinks, freshIdentity } = require("../providers");
+const { queued, provider, withMovedLinks, requireIdentity } = require("../providers");
 const { checkTask } = require("../tasks");
 
 class DecisionOwner {
@@ -18,7 +18,7 @@ class DecisionOwner {
     this.busy = true;
     this.refresh();
     try {
-      const api = await freshIdentity(this.plugin.app, actor);
+      const api = requireIdentity(this.plugin.app, actor);
       if (!this.alive || !this.plugin.active) throw new Error("The decision view closed before saving. No owner change was submitted.");
       const decision = api.get("decision", this.id);
       if (!decision || !manages(api, decision, actor)) throw new Error("Only the owner can update a conflict-free decision.");
@@ -39,7 +39,8 @@ class DecisionOwner {
     }
     if (!this.ownerDraft.dirty) this.ownerDraft.rationale = values.rationale || "";
     if (this.rationaleInput.value !== this.ownerDraft.rationale) this.rationaleInput.value = this.ownerDraft.rationale;
-    this.rationaleInput.disabled = this.contextSave.disabled = !this.canManage || unavailable;
+    this.contextSave.disabled = !this.canManage || unavailable;
+    this.rationaleInput.disabled = this.contextSave.disabled || this.busy;
     const status = values.status, phase = vote?.phase || "", frozen = this.archived || Boolean(this.review);
     const otherWaits = phase === "ended" && vote?.waiting === "owner" && Boolean(vote.result?.other);
     const plan = owner && (phase === "voting" || otherWaits) && !unavailable && !frozen
@@ -53,9 +54,15 @@ class DecisionOwner {
     this.editHint.hidden = !(owner && !this.format2 && this.teamKnown && ["draft", "open"].includes(status) && !frozen && !unavailable);
     this.editHint.textContent = this.editHint.hidden ? "" : t("Editing the question, options and voting rules turns on with decision format 2 (Orbit Identity settings → Team decisions).");
     this.renderTieChoice(values, plan);
-    if (owner && api && !this.archived) this.renderDeleteButton(armedText(cascadeCounts(api, this.id)));
+    if (owner && api && !this.archived) {
+      const cascadeKey = typeof api.journalRevision === "function" ? `${api.journalRevision()}:${language()}` : null;
+      if ((cascadeKey === null || cascadeKey !== this.cascadeKey) && !this.deleteButton?.classList.contains("is-armed")) {
+        this.cascadeKey = cascadeKey;
+        this.renderDeleteButton(armedText(cascadeCounts(api, this.id)));
+      }
+    }
     this.deleteButton.hidden = !owner || this.archived;
-    this.deleteButton.disabled = !this.canManageUngated;
+    this.deleteButton.disabled = !this.canManage;
     this.archiveButton.hidden = !owner || typeof api?.archive !== "function" || this.choosing || Boolean(this.archivedDerived);
     setLabel(this.archiveButton, t(this.archived ? "Unarchive" : "Archive"));
     setButtonIcon(this.archiveButton, this.archived ? "archive-restore" : "archive");
@@ -72,7 +79,7 @@ class DecisionOwner {
     this.endReason.hidden = !reason || this.closeButton.hidden;
     this.applyButton.hidden = !owner || !["ended", "closed"].includes(phase) || !vote?.outcome || !values.taskId || frozen;
     this.applyButton.classList.toggle("mod-primary", !this.applyButton.hidden);
-    this.applyButton.disabled = !this.canManageUngated || unavailable;
+    this.applyButton.disabled = !this.canManage || unavailable;
     this.updateOwnerDraftLabel();
   }
 
@@ -89,7 +96,8 @@ class DecisionOwner {
       : "These options have the most votes. You break the tie: the option you choose becomes the result."), "orbit-ui-field-help");
     const row = element(this.ownerEl, "div", undefined, "orbit-decisions-tie-options");
     this.tieButtons = plan.tied.map(id => {
-      const control = kitButton(row, "", () => this.plugin.guard(() => this.endVoting(id), this.ownerStatus), { mods: ["small"] });
+      const control = kitButton(row, "", () => this.act(control, () => this.endVoting(id), this.ownerStatus), { mods: ["small"] });
+      control.dataset.option = id;
       control.labelEl.setAttribute("inert", "");
       renderMarkdown(this, control.labelEl, optionLabel(values, id), this.plugin.app, this.sourcePath);
       control.disabled = !this.canManage;
@@ -113,7 +121,7 @@ class DecisionOwner {
     this.busy = true;
     this.refresh();
     try {
-      const api = await freshIdentity(this.plugin.app, actor);
+      const api = requireIdentity(this.plugin.app, actor);
       if (!this.alive || !this.plugin.active) throw new Error("The decision view closed before saving. No owner change was submitted.");
       const decision = api.get("decision", this.id);
       if (!decision || !manages(api, decision, actor) || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
@@ -139,13 +147,13 @@ class DecisionOwner {
       this.reopenEl?.scrollIntoView?.({ block: "nearest" });
       return;
     }
-    if (vote?.phase === "closed") void this.plugin.guard(() => this.saveOwner("reopen"), this.ownerStatus);
+    if (vote?.phase === "closed") void this.act(this.closeButton, () => this.saveOwner("reopen"), this.ownerStatus);
   }
 
   renderReopen(values, vote, api) {
     const show = Boolean(this.reopening) && Boolean(this.format2) && ["ended", "closed"].includes(vote?.phase) && this.canManage;
     this.reopenEl.hidden = !show;
-    const key = show ? JSON.stringify([vote.phase, vote.deadline, this.busy, language()]) : "";
+    const key = show ? JSON.stringify([vote.phase, vote.deadline, language()]) : "";
     if (this.reopenKey === key) return;
     this.reopenKey = key;
     this.reopenEl.replaceChildren();
@@ -160,7 +168,8 @@ class DecisionOwner {
     const actions = element(this.reopenEl, "div", undefined, "orbit-decisions-actions");
     element(actions, "span", undefined, "orbit-ui-spacer");
     kitButton(actions, "Cancel", () => { this.reopening = false; this.refresh(); this.closeButton?.focus?.(); }, { mods: ["quiet", "small"] });
-    kitButton(actions, "Reopen voting", () => this.plugin.guard(() => this.saveReopen(), this.ownerStatus), { mods: ["primary", "small"] }).disabled = this.busy;
+    const reopen = kitButton(actions, "Reopen voting", () => this.act(reopen, () => this.saveReopen(), this.ownerStatus), { mods: ["primary", "small"] });
+    reopen.dataset.action = "reopen";
   }
 
   async saveReopen() {
@@ -171,7 +180,7 @@ class DecisionOwner {
     this.busy = true;
     this.refresh();
     try {
-      const api = await freshIdentity(this.plugin.app, actor);
+      const api = requireIdentity(this.plugin.app, actor);
       if (!this.alive || !this.plugin.active) throw new Error("The decision view closed before saving. No owner change was submitted.");
       const decision = api.get("decision", this.id);
       if (!decision || !manages(api, decision, actor) || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
@@ -226,7 +235,7 @@ class DecisionOwner {
     this.busy = true;
     this.refresh();
     try {
-      const api = await freshIdentity(this.plugin.app, actor);
+      const api = requireIdentity(this.plugin.app, actor);
       if (!this.alive || !this.plugin.active) throw new Error("The decision view closed before saving. No owner change was submitted.");
       const decision = api.get("decision", this.id);
       if (!decision || !manages(api, decision, actor) || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
@@ -249,7 +258,7 @@ class DecisionOwner {
     this.busy = true;
     this.refresh();
     try {
-      const api = await freshIdentity(this.plugin.app, actor);
+      const api = requireIdentity(this.plugin.app, actor);
       if (!this.alive || !this.plugin.active) throw new Error("The decision view closed before saving. No owner change was submitted.");
       const decision = api.get("decision", this.id);
       if (!decision || !manages(api, decision, actor) || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");
@@ -265,13 +274,13 @@ class DecisionOwner {
   }
 
   async deleteDecision() {
-    if (!this.canManageUngated || this.busy) return;
+    if (!this.canManage || this.busy) return;
     const actor = this.actor;
     const expected = this.decisionRevision;
     this.busy = true;
     this.refresh();
     try {
-      const api = await freshIdentity(this.plugin.app, actor);
+      const api = requireIdentity(this.plugin.app, actor);
       if (!this.alive || !this.plugin.active) throw new Error("The decision view closed before deleting. Nothing was deleted.");
       const decision = api.get("decision", this.id);
       if (!decision || !manages(api, decision, actor)) throw new Error("Only the owner can delete this decision.");
@@ -290,7 +299,7 @@ class DecisionOwner {
     const records = this.actor === values.owner || (Boolean(this.format2) && typeof api?.tiebreak === "function");
     const ready = waits && tiebreakReady(vote), canBreak = waits && mine && records && writable && ready && tied.length > 0;
     this.tieBreakEl.hidden = !waits;
-    const key = waits ? JSON.stringify([canBreak, mine, records, ready, tied, decider, values.options, this.busy, language()]) : "";
+    const key = waits ? JSON.stringify([canBreak, mine, records, ready, tied, decider, values.options, language()]) : "";
     if (this.tieBreakKey === key) return;
     this.tieBreakKey = key;
     clearMarkdown(this, this.tieBreakEl);
@@ -315,10 +324,10 @@ class DecisionOwner {
       : "These options have the most votes. As the team's tie-breaker you choose the result."), "orbit-ui-field-help");
     const row = element(this.tieBreakEl, "div", undefined, "orbit-decisions-tie-options");
     this.tieBreakButtons = tied.map(id => {
-      const control = kitButton(row, "", () => this.plugin.guard(() => this.breakTie(id), this.ownerStatus), { mods: ["small"] });
+      const control = kitButton(row, "", () => this.act(control, () => this.breakTie(id), this.ownerStatus), { mods: ["small"] });
+      control.dataset.option = id;
       control.labelEl.setAttribute("inert", "");
       renderMarkdown(this, control.labelEl, optionLabel(values, id), this.plugin.app, this.sourcePath);
-      control.disabled = this.busy;
       return control;
     });
   }
@@ -330,7 +339,7 @@ class DecisionOwner {
     this.busy = true;
     this.refresh();
     try {
-      const api = await freshIdentity(this.plugin.app, actor);
+      const api = requireIdentity(this.plugin.app, actor);
       if (typeof api.tiebreak !== "function") throw new Error("Update Orbit Identity to break ties.");
       if (!this.alive || !this.plugin.active) throw new Error("The decision view closed before saving. Nothing was recorded.");
       await api.tiebreak(this.id, choice);
@@ -353,7 +362,7 @@ class DecisionOwner {
     if (!plan) return;
     if (!this.repairDraft || this.repairDraft.revision !== recorded) this.repairDraft = { revision: recorded, ...plan.target };
     const draft = this.repairDraft;
-    const key = JSON.stringify([recorded, draft, plan.target, writable, this.busy, language()]);
+    const key = JSON.stringify([recorded, draft, plan.target, writable, language()]);
     if (this.repairKey === key) return;
     this.repairKey = key;
     clearMarkdown(this, this.repairEl);
@@ -382,7 +391,7 @@ class DecisionOwner {
       for (const value of choices) {
         const control = button(group, label(field, value), () => choose(field, value));
         control.setAttribute("aria-pressed", String(draft[field] === value));
-        control.disabled = disabled || !writable || this.busy;
+        control.disabled = disabled || !writable;
       }
     };
     if (Object.hasOwn(conflicts, "status") || Object.hasOwn(conflicts, "outcome")) {
@@ -393,10 +402,11 @@ class DecisionOwner {
     element(this.repairEl, "p", t("From the votes: {state}", { state: summary(plan.target) }), "orbit-decisions-repair-note");
     const actions = element(this.repairEl, "div", undefined, "orbit-decisions-actions");
     const recompute = kitButton(actions, "Recompute from the votes", () => { Object.assign(draft, plan.target); this.refresh(); }, { icon: "refresh-cw", mods: ["quiet", "small"] });
-    recompute.disabled = !writable || this.busy || REPAIRABLE.every(field => draft[field] === plan.target[field]);
+    recompute.disabled = !writable || REPAIRABLE.every(field => draft[field] === plan.target[field]);
     element(actions, "span", undefined, "orbit-ui-spacer");
-    const resolve = kitButton(actions, "Resolve conflicts", () => this.plugin.guard(() => this.resolveConflict(), this.ownerStatus), { mods: ["primary", "small"] });
-    resolve.disabled = !writable || this.busy || (draft.status === "closed" && !multiple && !draft.outcome);
+    const resolve = kitButton(actions, "Resolve conflicts", () => this.act(resolve, () => this.resolveConflict(), this.ownerStatus), { mods: ["primary", "small"] });
+    resolve.dataset.action = "resolve-conflicts";
+    resolve.disabled = !writable || (draft.status === "closed" && !multiple && !draft.outcome);
   }
 
   async resolveConflict() {

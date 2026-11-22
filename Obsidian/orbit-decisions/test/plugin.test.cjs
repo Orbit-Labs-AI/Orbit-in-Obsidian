@@ -1,0 +1,363 @@
+"use strict";
+
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+
+const { createMockObsidian, createMockDocument, loadDecisionModule, createEditor } = require("./helpers/mock-env.cjs");
+
+const coreConstants = require(path.resolve(__dirname, "../../orbit-core/collab/core-constants.js"));
+
+const ID = "11111111-1111-4111-8111-111111111111";
+const STARTUP_KEY = Symbol.for("orbit.startup.v1");
+const CHANGES_KEY = Symbol.for("orbit.changes.v1");
+
+function decisionRecord({ id = ID, title = "Pick runtime", options = [{ id: "a", label: "A" }, { id: "b", label: "B" }] } = {}) {
+  return {
+    id, kind: "decision", heads: ["h1"], conflicts: {}, tiebreak: null, archived: null,
+    history: [{ id: "h1", parents: [], at: "2026-11-20T00:00:00.000Z", actor: "alice", patch: { status: "open" } }],
+    values: { title, options, mode: "single", allowOther: false, eligible: [], quorum: 1, closesAt: "", status: "open", outcome: "",
+      rationale: "", taskId: "", links: [], priority: "none", permission: "team", owner: "alice" },
+  };
+}
+
+function createWorld({ notes = {}, access = null } = {}) {
+  const doc = createMockDocument();
+  const obsidian = createMockObsidian({ doc });
+  const records = new Map();
+  const calls = { refresh: 0, mutate: [], schedule: [], layoutReady: 0, reads: [], marks: [] };
+  const files = new Map();
+  for (const [filePath, note] of Object.entries(notes)) {
+    const file = new obsidian.TFile(filePath);
+    file.stat = { mtime: 1, size: note.text.length, ctime: 1 };
+    files.set(filePath, { file, ...note });
+  }
+  const api = {
+    version: 1,
+    workspace: { version: 1, ensureStore: async () => {}, createDocument: async () => {} },
+    getActor: () => "alice",
+    refresh: async () => { calls.refresh++; },
+    errors: () => [],
+    team: () => ({ decisionFormat: 2, tieBreaker: "" }),
+    getMembers: () => [{ id: "alice", label: "Alice" }],
+    list: kind => [...records.values()].filter(record => record.kind === kind),
+    get: (kind, id) => records.get(`${kind}/${id}`) || null,
+    mutate: async (kind, id, patch, options) => { calls.mutate.push({ kind, id, patch, options }); return { id, kind, heads: ["n1"], values: patch }; },
+    isCold: () => false,
+    ...(access ? { access } : {}),
+  };
+  const app = {
+    workspace: {
+      on: () => ({}),
+      trigger() {},
+      onLayoutReady: () => { calls.layoutReady++; },
+      getLeavesOfType: () => [],
+      getActiveViewOfType: () => null,
+    },
+    vault: {
+      getConfig: name => (name === "language" ? "en" : null),
+      getMarkdownFiles: () => [...files.values()].map(entry => entry.file),
+      getAbstractFileByPath: filePath => files.get(filePath)?.file || null,
+      cachedRead: async file => { calls.reads.push(file.path); return files.get(file.path)?.text ?? ""; },
+      on: () => ({}),
+      adapter: { exists: async () => false },
+    },
+    metadataCache: { on: () => ({}), getFileCache: file => { const sections = files.get(file.path)?.sections; return sections ? { sections } : null; } },
+    plugins: { plugins: { "orbit-identity": { api } } },
+    loadLocalStorage: () => null,
+    saveLocalStorage() {},
+  };
+  app[STARTUP_KEY] = {
+    schedule: (task, options) => { calls.schedule.push({ task, options }); return new Promise(() => {}); },
+    when: () => Promise.resolve(true), signal() {}, reached: () => false, mark: label => { calls.marks.push(label); },
+  };
+  app[CHANGES_KEY] = { publish() {}, subscribe: () => () => {} };
+  const trace = new Set();
+  const PluginClass = loadDecisionModule("plugin.js", obsidian, {}, { trace });
+  const plugin = new PluginClass(app);
+  return { doc, obsidian, records, calls, files, api, app, plugin, trace };
+}
+
+describe("Orbit Decisions plugin (plugin.js)", () => {
+  it("onload schedules the block index at idle through the startup scheduler and never waits for layout-ready itself", () => {
+    const world = createWorld();
+    world.plugin.onload();
+    assert.equal(world.calls.layoutReady, 0);
+    assert.deepEqual(world.calls.schedule.map(entry => [entry.options.label, entry.options.priority]), [["decisions:homes", "idle"]]);
+    assert.equal(world.calls.schedule[0].options.signal, world.plugin.lifetime.signal);
+    assert.deepEqual(world.calls.marks, ["decisions:onload-end"]);
+    world.plugin.onunload();
+    assert.equal(world.plugin.lifetime.signal.aborted, true, "unload withdraws the work it scheduled");
+  });
+
+  it("onload evaluates neither the decision dialog, the forms, the agent requests, the quick vote nor the card", () => {
+    const world = createWorld();
+    world.plugin.onload();
+    for (const lazy of ["dialog/shell.js", "modals.js", "agent.js", "quick.js", "card.js", "ui.js", "vote-view.js"]) {
+      assert.equal(world.trace.has(`orbit-decisions/src/${lazy}`), false, `${lazy} waits for its first use`);
+    }
+  });
+
+  it("a one-click ballot on a decision shaped as a review is refused, also while Identity lists no review row for it", async () => {
+    const world = createWorld();
+    world.plugin.onload();
+    world.records.set(`decision/${ID}`, decisionRecord({ title: "审阅：Agent page", options: [{ id: "approve", label: "Approve" }, { id: "revise", label: "Revise" }] }));
+    await assert.rejects(() => world.plugin.vote(ID, ["approve"]), /Answer a review on its page/);
+    assert.deepEqual(world.calls.mutate, []);
+  });
+
+  it("a member's first one-click ballot is written against an empty head list, so a ballot synced meanwhile is never overwritten", async () => {
+    const world = createWorld();
+    world.plugin.onload();
+    world.records.set(`decision/${ID}`, decisionRecord());
+    await world.plugin.vote(ID, ["a"]);
+    assert.deepEqual(world.calls.mutate.map(call => [call.kind, call.options]), [["ballot", { expectedHeads: [] }]]);
+  });
+
+  it("a write relies on the journal's own load instead of reloading Identity first, while an agent request reloads it", async () => {
+    const world = createWorld();
+    world.plugin.onload();
+    world.records.set(`decision/${ID}`, decisionRecord());
+    await world.plugin.vote(ID, ["a"]);
+    assert.equal(world.calls.refresh, 0);
+    await world.plugin.request({ operation: "decision.get", id: ID });
+    assert.equal(world.calls.refresh, 1);
+  });
+
+  it("locate finds a vote nested in a list before the first scan by running the index's scan, reading each note once", async () => {
+    const world = createWorld({ notes: {
+      "Notes/list.md": { text: `- Topic\n  \`\`\`orbit-decision\n  {"id":"${ID}"}\n  \`\`\`\n`, sections: [{ type: "list" }] },
+      "Notes/plain.md": { text: "Nothing here", sections: [{ type: "paragraph" }] },
+    } });
+    world.plugin.onload();
+    assert.deepEqual(await world.plugin.locate(ID), { path: "Notes/list.md", line: 1 });
+    assert.deepEqual(world.calls.reads, ["Notes/list.md", "Notes/list.md"], "one read by the scan, one by locate for the line");
+    assert.equal(world.plugin.homes.scanned, true);
+    world.plugin.onunload();
+  });
+});
+
+describe("background loads and messages of the plugin", () => {
+  it("after a failed warm, repeated warms of that decision wait a minute, and an explicit retry goes at once", async () => {
+    const world = createWorld();
+    world.plugin.onload();
+    const thaws = [];
+    world.api.thaw = spec => { thaws.push(spec); return Promise.reject(new Error("Pack missing")); };
+    const realNow = Date.now;
+    let now = Date.parse("2026-11-20T12:00:00.000Z");
+    Date.now = () => now;
+    try {
+      assert.equal(await world.plugin.warmDecision(ID), false);
+      assert.equal(world.plugin.warmDecision(ID), null, "a view's next render does not read the pack again");
+      now += 60000;
+      assert.equal(await world.plugin.warmDecision(ID), false);
+      assert.equal(await world.plugin.warmDecision(ID, { retry: true }), false);
+      assert.equal(thaws.length, 3);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
+  it("a backfill that learns where a decision's block was tells the other plugins through orbit-collab:changed", async () => {
+    const world = createWorld();
+    const triggered = [];
+    world.app.workspace.trigger = name => triggered.push(name);
+    world.plugin.onload();
+    world.plugin.homes.fromGit = async () => true;
+    assert.equal(await world.plugin.learnPlacements(), true);
+    world.plugin.homes.fromGit = async () => false;
+    assert.equal(await world.plugin.learnPlacements(), false);
+    assert.deepEqual(triggered, ["orbit-collab:changed"]);
+  });
+
+  it("an error message without a translation shows the generic catalog text in Chinese, and the message itself in English", () => {
+    const i18n = require(path.resolve(__dirname, "../../orbit-core/runtime/i18n.js"));
+    const errors = loadDecisionModule("errors.js", createMockObsidian());
+    try {
+      i18n.configureI18n(() => "zh-CN");
+      assert.equal(errors.errorMessage(new Error("Some low-level refusal.")), i18n.t("The action could not be completed. Review the current item and diagnostics before retrying; your input is kept."));
+      assert.equal(errors.errorMessage(new Error("Unknown ballot option.")), "未知的投票选项。");
+      assert.equal(errors.errorMessage(new Error(`Record ${ID} is gone.`)).includes(ID), false, "record IDs never reach the screen");
+      i18n.configureI18n(() => "en");
+      assert.equal(errors.errorMessage(new Error("Some low-level refusal.")), "Some low-level refusal.");
+    } finally {
+      i18n.configureI18n(() => "en");
+    }
+  });
+  it("every refusal that the record rules give a decision or ballot write reads in Chinese", () => {
+    const i18n = require(path.resolve(__dirname, "../../orbit-core/runtime/i18n.js"));
+    createWorld();
+    const errors = loadDecisionModule("errors.js", createMockObsidian());
+    const refusals = new Set();
+    const refusalOf = run => { try { run(); } catch (error) { refusals.add(error.message); } };
+    const OTHER_ID = "22222222-2222-4222-8222-222222222222";
+    const bad = { bad: true };
+    const decision = { ...decisionRecord().values, owner: "alice" };
+    const ballot = { decisionId: ID, choices: ["a"], otherText: "", withdrawn: false, owner: "bob" };
+    const at = "2026-11-20T00:00:00.000Z";
+    const event = (id, actor, patch, parents = []) => ({ id, actor, at, parents, patch });
+    for (const [kind, values] of [["decision", decision], ["ballot", ballot]]) {
+      for (const field of Object.keys(values)) refusalOf(() => coreConstants.validateFields(kind, { [field]: bad }));
+      refusalOf(() => coreConstants.validateFields(kind, {}, true));
+      refusalOf(() => coreConstants.validateFields(kind, { unknownField: "" }));
+    }
+    refusalOf(() => coreConstants.validateFields("decision", { options: [{ id: "a", label: "A" }, { id: "a", label: "B" }] }));
+    refusalOf(() => coreConstants.validateFields("decision", { ...decision, outcome: "c" }, true));
+    refusalOf(() => coreConstants.validateFields("decision", { links: [{ kind: "decision", relation: "related", target: OTHER_ID }, { kind: "decision", relation: "related", target: OTHER_ID }] }));
+    refusalOf(() => coreConstants.validateRecord("decision", ID, { links: [{ kind: "decision", relation: "related", target: ID }] }));
+    refusalOf(() => coreConstants.project("decision", ID, [event("e1", "alice", decision), event("e2", "bob", { title: "Taken over" }, ["e1"])]));
+    refusalOf(() => coreConstants.project("decision", ID, [event("e1", "alice", decision), event("e2", "alice", { owner: "bob" }, ["e1"])]));
+    refusalOf(() => coreConstants.project("ballot", `${ID}--bob`, [event("b1", "bob", ballot), event("b2", "carol", { choices: ["b"] }, ["b1"])]));
+    refusalOf(() => coreConstants.project("ballot", `${ID}--bob`, [event("b1", "bob", ballot), event("b2", "bob", { decisionId: OTHER_ID }, ["b1"])]));
+    refusalOf(() => coreConstants.project("ballot", `${ID}--carol`, [event("b1", "bob", ballot)]));
+    assert.ok(refusals.size >= 30, `expected the field, owner and identity refusals, got ${refusals.size}`);
+    try {
+      i18n.configureI18n(() => "zh-CN");
+      const generic = i18n.t("The action could not be completed. Review the current item and diagnostics before retrying; your input is kept.");
+      const untranslated = [...refusals].filter(message => errors.errorMessage(new Error(message)) === generic || i18n.t(message) === message);
+      assert.deepEqual(untranslated, []);
+    } finally {
+      i18n.configureI18n(() => "en");
+    }
+  });
+  it("every refusal that the journal gives a decision write reads in Chinese", async () => {
+    const i18n = require(path.resolve(__dirname, "../../orbit-core/runtime/i18n.js"));
+    const { dialogHost, decisionValues, DECISION_ID } = require("./helpers/dialogs-host.cjs");
+    createWorld();
+    const host = await dialogHost();
+    await host.decision();
+    const refusals = new Set();
+    const refusalOf = async run => { try { await run(); } catch (error) { refusals.add(error.message); } };
+    const { journal } = host.device;
+    await refusalOf(() => journal.mutate("decision", "not-a-decision-id", decisionValues()));
+    await refusalOf(() => journal.mutate("decision", DECISION_ID, {}));
+    await refusalOf(() => journal.mutate("decision", DECISION_ID, { priority: "high" }, { expectedHeads: [] }));
+    const bob = host.another({ actor: "bob" });
+    await bob.journal.refresh();
+    await refusalOf(() => bob.journal.mutate("decision", DECISION_ID, { priority: "high" }));
+    refusals.add(coreConstants.TIEBREAK_IGNORED);
+    assert.deepEqual([...refusals].sort(), [
+      "A tie-break record from someone other than the tie-breaker was ignored.",
+      "Invalid record kind or ID.",
+      "Supply changed fields only; owner is managed by identity.",
+      "This record changed during your action. Refresh and review before saving; your draft is not discarded.",
+      "You can edit only your own record.",
+    ]);
+    try {
+      i18n.configureI18n(() => "zh-CN");
+      assert.deepEqual([...refusals].filter(message => i18n.t(message) === message), []);
+    } finally {
+      i18n.configureI18n(() => "en");
+    }
+  });
+});
+
+describe("where a vote's block may go (blocks.js)", () => {
+  const obsidian = createMockObsidian();
+  const blocks = loadDecisionModule("blocks.js", obsidian);
+  const appFor = (file, editor, access = null) => ({
+    vault: { getAbstractFileByPath: filePath => (filePath === file.path ? file : null) },
+    workspace: { getLeavesOfType: () => [{ view: { file, editor } }] },
+    plugins: { plugins: { "orbit-identity": { api: {
+      version: 1, workspace: { version: 1 }, getActor: () => "alice", refresh: async () => {}, list: () => [], get: () => null, mutate: async () => null, errors: () => [],
+      ...(access ? { access } : {}),
+    } } } },
+  });
+
+  it("a vote never goes into a note whose folder rules refuse the member, and the refusal names the people in charge", () => {
+    const file = new obsidian.TFile("Team/Rules.md");
+    const editor = createEditor("Intro\n");
+    editor.setCursor({ line: 1, ch: 0 });
+    const refused = { can: () => ({ ok: false, enforced: true, reason: "rule", owners: ["carol", "dave"] }) };
+    assert.throws(() => blocks.commandSource(appFor(file, editor, refused), editor, { file, editor }), error => error.code === "access" && error.message === "{owners} in charge · you cannot edit this note"
+      && /^@carol(, |、)@dave$/.test(error.values.owners) && error.owners.join() === "carol,dave");
+    const advisory = { can: () => ({ ok: false, enforced: false, reason: "rule", owners: ["carol"] }) };
+    assert.equal(blocks.commandSource(appFor(file, editor, advisory), editor, { file, editor }).path, "Team/Rules.md", "rules that are not enforced never block");
+    const allowed = { can: () => ({ ok: true }) };
+    assert.equal(blocks.commandSource(appFor(file, editor, allowed), editor, { file, editor }).path, "Team/Rules.md");
+  });
+
+  it("while the folder rules still load, a vote waits for them and says so instead of naming anyone in charge", () => {
+    const file = new obsidian.TFile("Team/Rules.md");
+    const editor = createEditor("Intro\n");
+    editor.setCursor({ line: 1, ch: 0 });
+    const loading = { can: () => ({ ok: false, enforced: true, reason: "loading", owners: ["carol"] }) };
+    assert.throws(() => blocks.commandSource(appFor(file, editor, loading), editor, { file, editor }), error => error.code === "access" && error.message === "Access rules are still loading. Wait a moment and try again.");
+  });
+
+  it("an agent's vote is refused before anything is written when the page's folder rules refuse the member", async () => {
+    const { DecisionRequests } = loadDecisionModule("agent.js", obsidian);
+    const file = new obsidian.TFile("Team/Rules.md");
+    const host = new DecisionRequests();
+    host.app = appFor(file, createEditor(""), { can: () => ({ ok: false, enforced: true, reason: "rule", owners: [] }) });
+    host.app.vault.configDir = ".obsidian";
+    assert.throws(() => host.insertTarget({ path: "Team/Rules.md" }), error => error.code === "access" && error.message === "You cannot edit this note");
+  });
+
+  it("a command at the end of a fence's or comment's opening line is refused, and at the end of its closing line it is allowed", () => {
+    const lines = ["Intro", "```js", "let x = 1;", "```", "<!-- note", "hidden", "-->", "Outro"];
+    const file = new obsidian.TFile("Notes/edges.md");
+    const at = line => {
+      const editor = createEditor(lines.join("\n"));
+      editor.setCursor({ line, ch: lines[line].length });
+      return () => blocks.commandSource(appFor(file, editor), editor, { file, editor });
+    };
+    assert.throws(at(1), /cannot go into front matter, a code block or a comment/);
+    assert.throws(at(2), /cannot go into front matter, a code block or a comment/);
+    assert.equal(at(3)().from.line, 3);
+    assert.throws(at(4), /cannot go into front matter, a code block or a comment/);
+    assert.equal(at(6)().from.line, 6);
+    assert.equal(at(7)().from.line, 7);
+  });
+
+  it("a block under a list item continues the item at its content column, whatever the item's text", () => {
+    assert.equal(blocks.lineInsertPrefix("1. 1"), "   ");
+    assert.equal(blocks.lineInsertPrefix("10. 10"), "    ");
+    assert.equal(blocks.lineInsertPrefix("- -"), "  ");
+    assert.equal(blocks.lineInsertPrefix("- [ ] task"), "  ");
+    assert.equal(blocks.lineInsertPrefix("-      far"), "  ");
+    assert.equal(blocks.lineInsertPrefix("> 2) two"), ">    ");
+  });
+});
+
+describe("the vote's limits (lists.js)", () => {
+  const lists = loadDecisionModule("lists.js", createMockObsidian());
+  const journalAccepts = values => { try { coreConstants.validateFields("decision", values); return true; } catch { return false; } };
+  const options = (count, length = 1) => Array.from({ length: count }, (_, index) => ({ id: `o-${index}`, label: `${index}`.padEnd(length, "x") }));
+
+  it("the question and option limits of a vote equal the journal's", () => {
+    for (const length of [lists.QUESTION_MAX_CHARS, lists.QUESTION_MAX_CHARS + 1]) {
+      const title = "q".repeat(length);
+      assert.equal(!lists.checkVote(title, ["a", "b"]), journalAccepts({ title }), `a question of ${length} characters`);
+    }
+    for (const count of [lists.VOTE_OPTIONS_MAX, lists.VOTE_OPTIONS_MAX + 1]) {
+      const list = options(count);
+      assert.equal(!lists.checkVote("Q", list.map(item => item.label)), journalAccepts({ options: list }), `${count} options`);
+    }
+    for (const length of [lists.OPTION_LABEL_MAX_CHARS, lists.OPTION_LABEL_MAX_CHARS + 1]) {
+      const list = [...options(1, length), { id: "z", label: "z" }];
+      assert.equal(!lists.checkVote("Q", list.map(item => item.label)), journalAccepts({ options: list }), `a label of ${length} characters`);
+    }
+  });
+});
+
+describe("conflict repair rules (results.js)", () => {
+  const results = loadDecisionModule("results.js", createMockObsidian());
+  const decisionWith = history => ({
+    id: ID, kind: "decision", heads: history.slice(1).map(event => event.id), archived: null,
+    conflicts: { status: [{ value: "open" }, { value: "closed" }], outcome: [{ value: "" }, { value: "a" }] },
+    history,
+    values: { title: "Q", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }], mode: "single", status: "open", outcome: "", closesAt: "" },
+  });
+
+  it("the latest status write is found in causal order, and two writes of the same moment never swap with the order of the history", () => {
+    const root = { id: "e0", parents: [], at: "2026-11-20T00:00:00.000Z", patch: { status: "open" } };
+    const close = { id: "e2", parents: ["e0"], at: "2026-11-20T01:00:00.000Z", patch: { status: "closed", outcome: "a" } };
+    const reopen = { id: "e1", parents: ["e0"], at: "2026-11-20T01:00:00.000Z", patch: { status: "open", outcome: "" } };
+    const one = results.repairPlan(decisionWith([root, close, reopen]), null);
+    const other = results.repairPlan(decisionWith([root, reopen, close]), null);
+    assert.deepEqual(one, other);
+    const later = results.repairPlan(decisionWith([root, { ...reopen, at: "2026-11-20T02:00:00.000Z" }, close]), null);
+    assert.equal(later.code, "reopened", "a reopening written after the close keeps the vote open");
+  });
+});

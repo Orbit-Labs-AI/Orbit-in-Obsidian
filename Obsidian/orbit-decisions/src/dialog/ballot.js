@@ -5,17 +5,31 @@ const { t, language } = require("../../../orbit-core/runtime/i18n");
 const { VERDICT_STEPS, decisionRecords } = require("../../../orbit-core/collab/trajectory");
 const { voteResult } = require("../results");
 const { historicLabel } = require("../editing");
-const { element, button, kitButton, setLabel, chip, checkbox, liveField, fieldBlock, uniqueId, feedbackLine, report, personName, person, clearMarkdown, renderMarkdown } = require("../ui");
-const { hasConflicts, revision, VOID_REASONS, plainLabel, showConflicts } = require("../vote-view");
-const { provider, freshIdentity } = require("../providers");
+const { isReviewDecision } = require("../../../orbit-core/collab/core-constants");
+const { element, button, kitButton, setLabel, chip, checkbox, liveField, lazyField, fieldBlock, uniqueId, feedbackLine, report, personName, person, membersKey, clearMarkdown, renderMarkdown } = require("../ui");
+const { decisionState } = require("../../../orbit-core/collab/decisions-tally");
+const { hasConflicts, revision, teamOf, voteState, VOID_REASONS, plainLabel, showConflicts } = require("../vote-view");
+const { provider, requireIdentity } = require("../providers");
 
 const BALLOT_FIELDS = new Set(["decisionId", "choices", "otherText", "withdrawn"]);
 const BALLOT_PAUSE_MS = 1500;
 
 class DecisionBallot {
+  shownVote(api, decision) {
+    const pending = this.pendingBallot;
+    if (!pending || pending.decisionId !== decision?.id) return voteState(api, decision);
+    const ballots = decisionRecords(api, "ballot", decision.id).filter(ballot => ballot.id !== pending.record.id);
+    try { return decisionState(decision, [...ballots, pending.record], { team: teamOf(api), now: Date.now() }); } catch { return voteState(api, decision); }
+  }
+
   renderTally(values, tally, unavailable, api) {
-    this.tallyEl.replaceChildren();
     this.tallyEl.hidden = values.status === "draft";
+    const withdrawn = unavailable ? 0 : decisionRecords(api, "ballot", this.id).filter(ballot => ballot.values.withdrawn && !hasConflicts(ballot)).length;
+    const key = JSON.stringify(unavailable ? ["unavailable", language()] : [values.status, values.eligible?.length || 0, values.quorum || 0, tally.voters, tally.quorumMet, tally.excluded, withdrawn,
+      tally.void?.length || 0, values.status === "open" && Boolean(voteResult(values, tally).tied?.length), language()]);
+    if (this.tallyKey === key) return;
+    this.tallyKey = key;
+    this.tallyEl.replaceChildren();
     if (unavailable) { element(this.tallyEl, "span", t("Tally unavailable"), "orbit-decisions-tally-text"); return; }
     const total = values.eligible?.length || 0;
     const line = element(this.tallyEl, "div", undefined, "orbit-decisions-tally-line");
@@ -24,14 +38,13 @@ class DecisionBallot {
       element(line, "span", t("Quorum: {count}", { count: values.quorum }), "orbit-decisions-tally-text");
       chip(line, t(tally.quorumMet ? "Met" : "Not met"), tally.quorumMet ? "green" : "gray");
     }
-    const withdrawn = decisionRecords(api, "ballot", this.id).filter(ballot => ballot.values.withdrawn && !hasConflicts(ballot)).length;
     const excluded = Math.max(0, tally.excluded - withdrawn - (tally.void?.length || 0));
     if (excluded) element(line, "span", t("{count} not counted; review More", { count: excluded }), "orbit-decisions-tally-text is-warning");
     if (values.status === "open" && voteResult(values, tally).tied?.length) chip(line, t("Tied"), "orange");
     const bar = element(this.tallyEl, "div", undefined, "orbit-decisions-progress");
     bar.setAttribute("aria-hidden", "true");
     const goal = Math.max(values.quorum || 0, total, 1);
-    element(bar, "span", undefined, "orbit-decisions-progress-fill").style.width = `${Math.min(100, Math.round(tally.voters / goal * 100))}%`;
+    element(bar, "span", undefined, "orbit-decisions-progress-fill").style.transform = `scaleX(${Math.min(1, tally.voters / goal).toFixed(4)})`;
   }
 
   updateDraft(own, values = null, isVoid = false) {
@@ -105,25 +118,34 @@ class DecisionBallot {
     this.otherField = element(this.ballotEl, "div", undefined, "orbit-decisions-other");
     if (this.otherOwner) this.removeChild(this.otherOwner);
     this.otherOwner = this.addChild(new Component());
-    this.otherInput = fieldBlock(this.otherField, "Your answer", wrap => liveField(this.plugin.app, this.otherOwner, wrap, { className: "orbit-decisions-other-input",
-      sourcePath: () => this.sourcePath, placeholder: t("Shared with your ballot."), minHeight: "3.5em",
-      onChange: text => {
-        if (!this.draft) return;
-        this.draft.otherText = text;
-        this.draft.dirty = true;
-        this.updateDirtyLabel();
-      },
-      onSubmit: () => { if (!this.saveButton.disabled) this.saveButton.click(); }, onEscape: () => this.closeDialog?.() }), "Shared with your ballot.");
-    this.otherInput.el.dataset.field = "other";
+    this.otherInput = fieldBlock(this.otherField, "Your answer", wrap => {
+      const slot = element(wrap, "div", undefined, "orbit-decisions-editor-slot");
+      return lazyField(value => {
+        const field = liveField(this.plugin.app, this.otherOwner, slot, { value, className: "orbit-decisions-other-input",
+          sourcePath: () => this.sourcePath, placeholder: t("Shared with your ballot."), minHeight: "3.5em",
+          onChange: text => {
+            if (!this.draft) return;
+            this.draft.otherText = text;
+            this.draft.dirty = true;
+            this.updateDirtyLabel();
+          },
+          onSubmit: () => { if (!this.saveButton.disabled) this.saveButton.click(); }, onEscape: () => this.closeDialog?.() });
+        field.el.dataset.field = "other";
+        return field;
+      });
+    }, "Shared with your ballot.");
     this.ballotActions = element(this.otherField, "div", undefined, "orbit-decisions-actions");
-    this.saveButton = kitButton(this.ballotActions, "Save answer", () => this.plugin.guard(() => this.saveBallot(false), this.ballotStatus), { mods: ["primary", "small"] });
+    this.saveButton = kitButton(this.ballotActions, "Save answer", () => this.act(this.saveButton, () => this.saveBallot(false), this.ballotStatus), { mods: ["primary", "small"] });
+    this.saveButton.dataset.action = "save-answer";
     this.dirtyLabel = element(this.ballotActions, "span", "", "orbit-decisions-draft-status");
     this.dirtyLabel.setAttribute("role", "status");
     const yours = element(this.ballotEl, "div", undefined, "orbit-decisions-your-vote");
     this.ballotSaved = element(yours, "span", "", "orbit-decisions-your-vote-text");
-    this.confirmButton = kitButton(yours, "Keep my choice", () => this.plugin.guard(() => this.recastBallot(), this.ballotStatus), { icon: "check", mods: ["primary", "small"] });
+    this.confirmButton = kitButton(yours, "Keep my choice", () => this.act(this.confirmButton, () => this.recastBallot(), this.ballotStatus), { icon: "check", mods: ["primary", "small"] });
+    this.confirmButton.dataset.action = "keep-choice";
     this.confirmButton.hidden = true;
-    this.withdrawButton = kitButton(yours, "Withdraw", () => this.plugin.guard(() => this.saveBallot(true), this.ballotStatus), { mods: ["quiet", "small"] });
+    this.withdrawButton = kitButton(yours, "Withdraw", () => this.act(this.withdrawButton, () => this.saveBallot(true), this.ballotStatus), { mods: ["quiet", "small"] });
+    this.withdrawButton.dataset.action = "withdraw";
     this.ballotStatus = feedbackLine(this.ballotEl);
     this.ownConflictEl = element(this.ballotDetails, "div");
     this.ownConflictRevision = undefined;
@@ -137,7 +159,8 @@ class DecisionBallot {
   }
 
   choose(id, values) {
-    if (this.review) return this.plugin.guard(() => this.reviewVerdict(id), this.ballotStatus);
+    if (this.review) return this.act(null, () => this.reviewVerdict(id), this.ballotStatus);
+    if (isReviewDecision(values)) return this.plugin.guard(() => { throw new Error("Answer a review on its page: approve it or request changes."); }, this.ballotStatus);
     if (!this.canVote || !this.draft) return;
     const allowed = new Set([...values.options.map(item => item.id), ...(values.allowOther ? ["other"] : [])]);
     const choices = new Set([...this.draft.choices].filter(choice => allowed.has(choice)));
@@ -173,7 +196,13 @@ class DecisionBallot {
     const same = saved ? choices.length === saved.choices.length && choices.every(choice => saved.choices.includes(choice))
       && (saved.otherText || "") === (draft.choices.has("other") ? draft.otherText : "") : !choices.length && (!own || (!hasConflicts(own) && own.values.withdrawn === true));
     if (same && !draft.resolve) { draft.dirty = false; this.refresh(); return; }
-    return this.plugin.guard(() => this.saveBallot(!choices.length), this.ballotStatus);
+    return this.act(null, () => this.saveBallot(!choices.length), this.ballotStatus);
+  }
+
+  flushQueuedBallot() {
+    if (!this.ballotQueued || this.busy) return;
+    this.ballotQueued = false;
+    void this.saveDraft();
   }
 
   flushBallot() {
@@ -204,7 +233,7 @@ class DecisionBallot {
   }
 
   updateBallot(values, tally, own, state) {
-    const multiple = values.mode === "multiple", review = this.review;
+    const multiple = values.mode === "multiple", review = this.review, api = provider(this.plugin.app), members = membersKey(api);
     this.ballotHelp.textContent = t(state.stale ? "Provider unavailable. Any local draft is kept in this view." :
       state.conflict || state.diagnostics.length ? "Voting is read-only until the journal is repaired." :
       this.archived ? "This decision is archived. Unarchive it to vote again." :
@@ -228,22 +257,26 @@ class DecisionBallot {
       view.count.textContent = state.stale || state.conflict ? "—" : String(count);
       const share = tally.voters ? Math.round(count / tally.voters * 100) : 0;
       view.share.textContent = state.stale || state.conflict || !tally.voters ? "" : `${share}%`;
-      view.fill.style.width = `${share}%`;
-      view.voters.replaceChildren();
+      view.fill.style.transform = `scaleX(${(share / 100).toFixed(4)})`;
       const voters = tally.ballots.filter(ballot => ballot.choices.includes(id));
       view.voters.hidden = voters.length === 0;
+      const votersKey = JSON.stringify([voters.map(ballot => [ballot.actor, ballot.preEdit]), members, language()]);
+      if (view.votersKey === votersKey) continue;
+      view.votersKey = votersKey;
+      view.voters.replaceChildren();
       for (const ballot of voters) {
-        const avatar = provider(this.plugin.app)?.renderPerson?.(view.voters, ballot.actor);
+        const avatar = api?.renderPerson?.(view.voters, ballot.actor);
         if (ballot.preEdit && avatar?.classList) {
           avatar.classList.add("is-pre-edit");
-          avatar.title = t("{name} · cast before the edit", { name: personName(provider(this.plugin.app), ballot.actor) });
+          avatar.title = t("{name} · cast before the edit", { name: personName(api, ballot.actor) });
           avatar.setAttribute?.("aria-label", avatar.title);
         }
       }
     }
     this.otherField.hidden = !values.allowOther || !this.draft?.choices.has("other") || !this.canVote;
+    if (!this.otherField.hidden) this.otherInput.materialize();
     if (this.otherInput.value !== (this.draft?.otherText || "")) this.otherInput.value = this.draft?.otherText || "";
-    this.otherInput.disabled = !this.canEdit;
+    this.otherInput.disabled = !this.canEdit || this.busy;
     if (this.ownConflictRevision !== `${this.actor}:${this.ownRevision}`) {
       showConflicts(this.ownConflictEl, own, provider(this.plugin.app));
       this.ownConflictRevision = `${this.actor}:${this.ownRevision}`;
@@ -252,7 +285,7 @@ class DecisionBallot {
     const resolvable = Object.keys(own?.conflicts || {}).every((name) => BALLOT_FIELDS.has(name));
     this.resolveField.hidden = !conflict;
     this.resolveCheck.checked = Boolean(this.draft?.resolve);
-    this.resolveCheck.disabled = !this.canEdit || !resolvable;
+    this.resolveCheck.disabled = !this.canEdit || this.busy || !resolvable;
     setLabel(this.saveButton, t(conflict ? "Resolve & save ballot" : "Save answer"));
     setLabel(this.withdrawButton, t(conflict ? "Resolve & withdraw" : "Withdraw"));
     const resolutionReady = !conflict || (resolvable && this.draft?.resolve);
@@ -279,9 +312,12 @@ class DecisionBallot {
   }
 
   renderOther(tally) {
-    this.otherResults.replaceChildren();
     const responses = tally.ballots.filter((ballot) => ballot.choices.includes("other"));
     this.otherResults.hidden = responses.length === 0;
+    const key = JSON.stringify([responses.map(response => [response.actor, response.otherText]), membersKey(provider(this.plugin.app)), language()]);
+    if (this.otherResultsKey === key) return;
+    this.otherResultsKey = key;
+    this.otherResults.replaceChildren();
     if (!responses.length) return;
     element(this.otherResults, "h3", t("Other answers"), "orbit-ui-modal-section-title");
     for (const response of responses) {
@@ -312,7 +348,7 @@ class DecisionBallot {
     this.refresh();
     let saved = false;
     try {
-      const api = await freshIdentity(this.plugin.app, actor);
+      const api = requireIdentity(this.plugin.app, actor);
       if ((!this.alive && !this.closing) || !this.plugin.active) throw new Error("The decision view closed before saving. No new ballot was submitted.");
       const decision = api.get("decision", this.id);
       if (!decision || hasConflicts(decision)) throw new Error("The decision is missing or conflicted. Refresh before voting.");
@@ -322,12 +358,15 @@ class DecisionBallot {
       if (conflicted && (!resolve || Object.keys(own.conflicts).some((name) => !BALLOT_FIELDS.has(name)))) {
         throw new Error("Review and explicitly confirm resolution of every conflicting ballot field first.");
       }
+      this.pendingBallot = { decisionId: this.id, record: { kind: "ballot", id: key, heads: [], conflicts: {}, history: [...(own?.history || []), { at: new Date().toISOString(), actor }], values: { ...(own?.values || {}), ...patch, owner: actor } } };
+      this.refresh();
       await api.mutate("ballot", key, patch, { resolve: conflicted && resolve, expectedHeads: own?.heads || [] });
       if ((draft.version || 0) === version) this.drafts.delete(actor);
       else Object.assign(draft, { revision: revision(api.get("ballot", key)), seenRevision: revision(api.get("ballot", key)), resolve: false });
       saved = true;
       report(this.ballotStatus, t(withdrawn ? "Your ballot was withdrawn. History is preserved." : "Your vote was saved."));
     } finally {
+      this.pendingBallot = null;
       this.busy = false;
       this.refresh();
       const queued = this.ballotQueued;
@@ -342,7 +381,7 @@ class DecisionBallot {
     this.busy = true;
     this.refresh();
     try {
-      const api = await freshIdentity(this.plugin.app, actor);
+      const api = requireIdentity(this.plugin.app, actor);
       if (!this.alive || !this.plugin.active) throw new Error("The decision view closed before saving. No new ballot was submitted.");
       const decision = api.get("decision", this.id);
       if (!decision || hasConflicts(decision)) throw new Error("The decision is missing or conflicted. Refresh before voting.");

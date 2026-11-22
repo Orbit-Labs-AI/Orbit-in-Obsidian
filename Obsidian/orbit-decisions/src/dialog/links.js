@@ -7,7 +7,7 @@ const { pickTasks, pickDecision, pickNotes, taskItem, statusChip } = require("..
 const { MAX_LINKS, outgoingLinks, applyLinkChanges, linkPatch } = require("../editing");
 const { element, kitButton, setLabel, chip, iconButton, report, sentence } = require("../ui");
 const { hasConflicts, revision, teamOf, EDITING_OFF, LINK_LABELS, REVERSE_LABELS, LINK_TONES, PICK_TITLES, safeList, plainLabel } = require("../vote-view");
-const { queued, provider, followPage, followedLinks, canOpenTask, openLinkedTask, freshIdentity } = require("../providers");
+const { queued, provider, followPage, followedLinks, canOpenTask, openLinkedTask, requireIdentity } = require("../providers");
 const { checkTask } = require("../tasks");
 const { decisionChip } = require("../card");
 const kit = require("../../../orbit-core/collab/ui-kit");
@@ -54,7 +54,7 @@ class DecisionLinks {
   }
 
   renderLinks(values, decision, api, incoming, writable) {
-    const editable = writable && Boolean(this.format2) && Boolean(this.manages) && !this.archived && !this.review && !this.busy;
+    const editable = writable && Boolean(this.format2) && Boolean(this.manages) && !this.archived && !this.review;
     const rows = [...outgoingLinks(values).map(link => this.linkRow(link, api)),
       ...incoming.map(entry => this.linkRow({ kind: "decision", target: entry.record.id, relation: entry.relation }, api, true, entry.record))];
     const show = rows.length > 0 || editable;
@@ -70,6 +70,7 @@ class DecisionLinks {
     if (editable) {
       const add = kitButton(head, "Add link", event => this.openLinkMenu(event, add), { icon: "plus", mods: ["quiet", "small"] });
       add.classList.add("orbit-decisions-link-add");
+      add.dataset.action = "add-link";
       add.setAttribute("aria-haspopup", "menu");
     }
     const list = element(this.linksBody, "div", undefined, "orbit-decisions-link-rows");
@@ -82,8 +83,13 @@ class DecisionLinks {
       if (row.open) setLabel(kitButton(title, "", () => this.plugin.guard(row.open, this.linksStatus), { mods: ["link"] }), row.title);
       if (row.meta) element(line, "span", row.meta, "orbit-decisions-link-meta");
       if (row.status) chip(line, row.status.text, row.status.tone, "orbit-decisions-link-status");
-      if (editable && !row.incoming) iconButton(line, "x", t("Remove {name}", { name: row.title }),
-        () => this.plugin.guard(() => this.changeLinks({ remove: [{ kind: row.kind, target: row.target }] }), this.linksStatus), "orbit-decisions-link-remove");
+      if (editable && !row.incoming) {
+        const remove = iconButton(line, "x", t("Remove {name}", { name: row.title }),
+          () => this.act(remove, () => this.changeLinks({ remove: [{ kind: row.kind, target: row.target }] }), this.linksStatus).then(result => {
+            if (result !== false && !remove.isConnected) this.linksBody.querySelector("[data-action=\"add-link\"]")?.focus?.();
+          }), "orbit-decisions-link-remove");
+        remove.dataset.action = "remove-link";
+      }
       else if (editable) element(line, "span", undefined, "orbit-decisions-link-spacer");
     }
   }
@@ -106,17 +112,17 @@ class DecisionLinks {
   pickLinkedTasks() {
     const api = provider(this.plugin.app), linked = outgoingLinks(this.lastDecision?.values).filter(link => link.kind === "task").map(link => link.target);
     pickTasks(this.plugin.app, { tasks: safeList(api, "task").filter(task => !hasConflicts(task)), exclude: linked, multiple: true, title: t("Link tasks"), applyLabel: t("Link"),
-      onApply: ids => this.changeLinks({ add: ids.map(target => ({ kind: "task", target, relation: "link" })) }) });
+      onApply: ids => this.afterWrites(() => this.changeLinks({ add: ids.map(target => ({ kind: "task", target, relation: "link" })) })) });
   }
   pickLinkedPages() {
     const linked = outgoingLinks(followedLinks(provider(this.plugin.app), this.lastDecision?.values)).filter(link => link.kind === "page").map(link => link.target);
     pickNotes(this.plugin.app, { exclude: linked, title: t("Link pages"),
-      onApply: paths => this.changeLinks({ add: paths.map(target => ({ kind: "page", target, relation: "link" })) }) });
+      onApply: paths => this.afterWrites(() => this.changeLinks({ add: paths.map(target => ({ kind: "page", target, relation: "link" })) })) });
   }
   pickLinkedDecision(relation) {
     const api = provider(this.plugin.app), same = new Set(outgoingLinks(this.lastDecision?.values).filter(link => link.kind === "decision" && link.relation === relation).map(link => link.target));
     pickDecision(this.plugin.app, { title: t(PICK_TITLES[relation]), decisions: safeList(api, "decision").filter(record => record.id !== this.id && !same.has(record.id)),
-      onApply: id => this.changeLinks({ add: [{ kind: "decision", target: id, relation }] }) });
+      onApply: id => this.afterWrites(() => this.changeLinks({ add: [{ kind: "decision", target: id, relation }] })) });
   }
 
   async changeLinks(change) {
@@ -125,7 +131,7 @@ class DecisionLinks {
     this.busy = true;
     this.refresh();
     try {
-      const api = await freshIdentity(this.plugin.app, actor);
+      const api = requireIdentity(this.plugin.app, actor);
       if (!this.alive || !this.plugin.active) throw new Error("The decision view closed before saving. No owner change was submitted.");
       const decision = api.get("decision", this.id);
       if (!decision || !manages(api, decision, actor) || hasConflicts(decision)) throw new Error("Only the owner can update a conflict-free decision.");

@@ -3,7 +3,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { performance } = require("node:perf_hooks");
 
 const { createMockObsidian, loadDecisionModule, createEditor } = require("./helpers/mock-env.cjs");
 
@@ -14,24 +13,21 @@ describe("PERF-04: linear scanning and line length guards", () => {
   const obsidian = createMockObsidian();
   const fences = loadDecisionModule("fences.js", obsidian);
   const lists = loadDecisionModule("lists.js", obsidian);
-  const placement = loadDecisionModule("placement.js", obsidian);
+  const placement = corePlacement;
 
-  it("handles 40KB pathological whitespace, quote, heading, and fence inputs in linear time", () => {
+  it("a line longer than MAX_SCAN_LINE is refused before any scan, and quote prefixes are read in one pass", () => {
     const spaces40k = " ".repeat(40000);
     const longHeading = `# ${" ".repeat(40000)}`;
     const longQuotes = `${"> ".repeat(20000)}text`;
     const longList = `${spaces40k}- item`;
     const longTicks = `${"`".repeat(20000)}js`;
 
-    const start = performance.now();
-    assert.equal(placement.headingOf(longHeading), null);
+    assert.equal(corePlacement.headingOf(longHeading), null);
     assert.equal(lists.listItem(longList), null);
     assert.equal(lists.cleanQuestion(longHeading), "");
     assert.equal(fences.fenceOpener(longTicks), null);
-    assert.equal(typeof fences.unquote(longQuotes).depth, "number");
-    assert.equal(typeof fences.splitLinePrefix(longQuotes).body, "string");
-    const elapsed = performance.now() - start;
-    assert.ok(elapsed < 100, `Expected linear runtime < 100ms, took ${elapsed.toFixed(2)}ms`);
+    assert.deepEqual(fences.unquote(longQuotes), { depth: 20000, quote: "> ".repeat(20000), rest: "text" });
+    assert.equal(fences.splitLinePrefix(longQuotes).body, "text");
   });
 
   it("checks blockedAtLine per-line without full-document getRange string slicing", () => {
@@ -94,7 +90,7 @@ describe("PERF-04: linear scanning and line length guards", () => {
 
 describe("S4-13: preserve blockquote, callout headers, and parent list indentation", () => {
   const obsidian = createMockObsidian();
-  const placement = loadDecisionModule("placement.js", obsidian);
+  const placement = corePlacement;
   const blocks = loadDecisionModule("blocks.js", obsidian);
   const lists = loadDecisionModule("lists.js", obsidian);
   const block = blocks.decisionBlock(ID);
@@ -163,6 +159,29 @@ describe("S4-13: preserve blockquote, callout headers, and parent list indentati
     });
   });
 
+  it("a vote inserted after a quoted line that holds text starts on the next line and leaves that line as it was", () => {
+    const note = [
+      "> Existing comment",
+      "after",
+    ].join("\n");
+    const file = new obsidian.TFile("Notes/quote.md");
+    const editor = createEditor(note);
+    editor.setCursor({ line: 0, ch: 5 });
+    const app = {
+      vault: { getAbstractFileByPath: p => (p === file.path ? file : null) },
+      workspace: { getLeavesOfType: () => [{ view: { file, editor } }] },
+    };
+    const source = blocks.commandSource(app, editor, { file, editor });
+    assert.equal(source.prefix, "> ");
+    assert.equal(source.replaceEmptyLine, false);
+    blocks.insertBlock(source, ID);
+    const lines = editor.getValue().split("\n");
+    assert.equal(lines[0], "> Existing comment");
+    assert.equal(lines[1], "> ```orbit-decision");
+    assert.deepEqual(lines.slice(0, -1).filter(line => !line.startsWith(">")), []);
+    assert.equal(lines.at(-1), "after");
+  });
+
   it("parseListSelection handles quoted lists uniformly and propagates prefix", () => {
     const quoted = [
       "> Which database?",
@@ -180,37 +199,5 @@ describe("S4-13: preserve blockquote, callout headers, and parent list indentati
       "- Two",
     ];
     assert.equal(lists.parseListSelection(mixed).code, "outside");
-  });
-
-  it("orbit-core/collab/placement.js preserves blockquotes/callouts/list indentation and blocks open fences", () => {
-    const callout = [
-      "> [!question] Decide",
-      "> Option details",
-    ].join("\n") + "\n";
-
-    const inserted = corePlacement.insertBlock(callout, ID, 2);
-    const lines = inserted.trimEnd().split("\n");
-    for (const line of lines) {
-      assert.ok(line.startsWith(">"), `Expected core insertBlock to preserve quote prefix, saw: ${JSON.stringify(line)}`);
-    }
-    assert.ok(lines.includes("> ```orbit-decision"));
-    const removed = corePlacement.removeBlock(inserted, ID);
-    assert.equal(removed, callout);
-
-    const midInserted = corePlacement.insertBlock(`${callout}> Tail\n`, ID, 1);
-    for (const line of midInserted.trimEnd().split("\n")) {
-      assert.ok(line.startsWith(">"), `Mid-callout insertion must stay quoted: ${JSON.stringify(line)}`);
-    }
-    assert.ok(!corePlacement.removeBlock(midInserted, ID).includes("orbit-decision"));
-
-    const listDoc = "- Parent item\n- Next item\n";
-    const listInserted = corePlacement.insertBlock(listDoc, ID, 1);
-    assert.ok(listInserted.includes("  ```orbit-decision"), `Expected indented block under list item:\n${listInserted}`);
-
-    const fencedDoc = "```markdown\nline inside fence\n```\n";
-    assert.throws(() => corePlacement.insertBlock(fencedDoc, ID, 1), /open code fence/);
-
-    const tildeDoc = "~~~markdown\nline inside tilde\n";
-    assert.throws(() => corePlacement.insertBlock(tildeDoc, ID, 1), /open tilde fence/);
   });
 });

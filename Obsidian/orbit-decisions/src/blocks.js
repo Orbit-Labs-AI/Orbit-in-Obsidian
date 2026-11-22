@@ -1,13 +1,15 @@
 "use strict";
 
 const { TFile } = require("obsidian");
-const { t } = require("../../orbit-core/runtime/i18n");
-const { safePath, archivedPath } = require("../../orbit-core/collab/markdown");
+const { t, language } = require("../../orbit-core/runtime/i18n");
+const { safePath, archivedPath } = require("../../orbit-core/storage/vault-paths");
 const { parseDecisionBlock } = require("../../orbit-core/collab/decisions-tally");
-const { blockedAtLine } = require("./placement");
-const { fenceOpener, fencedBlocks, isDecisionFence, splitLinePrefix, quoteBlankLine, unquote } = require("./fences");
+const { blockedAtLine } = require("../../orbit-core/collab/placement");
+const { fenceOpener, fencedBlocks, isDecisionFence, splitLinePrefix, quoteBlankLine } = require("./fences");
 const { listItem } = require("./lists");
 const { element, chip } = require("./ui");
+const { provider } = require("./providers");
+const { coded } = require("./errors");
 
 function blockId(source) {
   const parsed = parseDecisionBlock(source);
@@ -60,10 +62,23 @@ function lineInsertPrefix(lineText, editor = null, line = 0) {
   return "";
 }
 
+function editRefusal(app, path) {
+  const access = provider(app)?.access;
+  if (!access || typeof access.can !== "function") return null;
+  let verdict = null;
+  try { verdict = access.can("edit", path); } catch (_) { return null; }
+  if (!verdict || verdict.ok !== false || verdict.enforced !== true || verdict.reason === "unknown") return null;
+  if (verdict.reason === "loading") return coded("access", "Access rules are still loading. Wait a moment and try again.");
+  const owners = (Array.isArray(verdict.owners) ? verdict.owners : []).filter(login => typeof login === "string" && login).map(login => `@${login}`).join(language() === "en" ? ", " : "、");
+  return owners ? coded("access", "{owners} in charge · you cannot edit this note", { owners }, { owners: verdict.owners }) : coded("access", "You cannot edit this note");
+}
+
 function captureSource(app, editor, context, { range = null, replace = false, prefix = "", replaceEmptyLine = false } = {}) {
   const file = context.file;
   if (file && (!safePath(file.path) || archivedPath(file.path, app))) throw new Error("Protected or unsafe note paths cannot receive collaboration blocks.");
   if (!file || file.extension !== "md") throw new Error("Open a Markdown note before inserting a decision.");
+  const refusal = editRefusal(app, file.path);
+  if (refusal) throw refusal;
   const source = {
     editor, context, file, path: file.path, text: editor.getValue(), replace, prefix, replaceEmptyLine,
     from: { ...(range?.from || editor.getCursor("from")) }, to: { ...(range?.to || editor.getCursor("to")) },
@@ -87,7 +102,7 @@ function commandSource(app, editor, context) {
   const empty = !selected && !parts.body.trim();
   const at = empty ? { line, ch: 0 } : { line, ch: text.length };
   const range = empty ? { from: { line, ch: 0 }, to: { line, ch: text.length } } : { from: at, to: at };
-  if (blockedAtLine(editor, at.line, at.ch)) throw new Error("A vote cannot go into front matter, a code block or a comment. Move the cursor and try again.");
+  if (blockedAtLine(editor, at.line, text.slice(0, at.ch))) throw new Error("A vote cannot go into front matter, a code block or a comment. Move the cursor and try again.");
   const prefix = lineInsertPrefix(text, editor, line);
   return captureSource(app, editor, context, { range, prefix, replaceEmptyLine: empty });
 }
@@ -103,7 +118,7 @@ function insertBlock(source, id) {
   const prevEmpty = line === 0 || !splitLinePrefix(editor.getLine(line - 1) || "").body.trim();
   const emptyLine = Boolean(source.replaceEmptyLine || (!source.replace && source.from.ch === 0 && !curParts.body.trim()));
   const spaced = !source.replace && emptyLine && prevEmpty;
-  const above = spaced ? "" : `${quoteBlank}\n`;
+  const above = spaced ? "" : !source.replace && source.from.ch > 0 ? "\n" : `${quoteBlank}\n`;
   const text = source.replace
     ? `${block}${last ? (quoteBlank ? trailingQuote : "\n") : ""}`
     : `${above}${block}${quoteBlank ? trailingQuote : "\n"}`;
@@ -164,4 +179,4 @@ function cursorRect(editor, pos) {
   return null;
 }
 
-module.exports = { blockId, referenceId, decisionBlock, REFERENCE_HEADING, generatedReference, renderArchivedBlock, lineInsertPrefix, captureSource, commandSource, insertBlock, removePlacement, restoreEditor, cursorRect };
+module.exports = { blockId, referenceId, decisionBlock, REFERENCE_HEADING, generatedReference, renderArchivedBlock, lineInsertPrefix, editRefusal, captureSource, commandSource, insertBlock, removePlacement, restoreEditor, cursorRect };

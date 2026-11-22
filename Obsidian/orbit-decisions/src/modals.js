@@ -1,18 +1,19 @@
 "use strict";
 
-const { Modal, Component, Notice } = require("obsidian");
+const { Modal, Component } = require("obsidian");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { frameBatched } = require("../../orbit-core/runtime/schedule");
 const { newId } = require("../../orbit-core/runtime/ids");
 const { validLogin } = require("../../orbit-core/runtime/login");
-const { openTrajectory, openDecisionHistory, reviewsByDecision, journalListing, decisionRecords } = require("../../orbit-core/collab/trajectory");
+const { openTrajectory, openDecisionHistory, reviewsByDecision, journalListing } = require("../../orbit-core/collab/trajectory");
+const kit = require("../../orbit-core/collab/ui-kit");
 const { dateField } = require("../../orbit-core/ui/date-picker");
 const { outcomeRationale, GRACE_MS } = require("./results");
 const { localDate } = require("./quick");
-const { element, kitButton, setLabel, chip, field, advancedSection, option, checkbox, liveField, fieldBlock, iconButton, feedbackLine, report, person, clearMarkdown, renderMarkdown } = require("./ui");
+const { LONG_TOAST_MS, element, kitButton, setLabel, chip, field, advancedSection, option, checkbox, liveField, lazyField, fieldBlock, iconButton, feedbackLine, report, person, membersKey, busy, clearMarkdown, renderMarkdown } = require("./ui");
 const { errorMessage } = require("./errors");
 const { PRIORITY_ORDER, PRIORITY_LABELS, PRIORITY_TONES, PRIORITY_RANK, STATUS_LABELS, PERMISSION_LABELS, priorityOf, hasConflicts, teamOf, checkQuorum, deadlineIso, localTime, dateLabel, voteState, stateLabel, stateNote, olderDecisions, effective } = require("./vote-view");
-const { queued, provider, canPickMembers, freshIdentity } = require("./providers");
+const { queued, provider, canPickMembers, requireIdentity } = require("./providers");
 const { taskChooser, checkTask } = require("./tasks");
 const { referenceId, decisionBlock, insertBlock } = require("./blocks");
 
@@ -21,6 +22,58 @@ const PRESETS = {
   abcd: { labels: ["A", "B", "C", "D"], ids: ["a", "b", "c", "d"] },
   custom: { labels: ["First option", "Second option"] },
 };
+
+function decisionDefinition({ title = "", labels = [], preset = "", mode = "single", allowOther = true, eligible = [], quorum = "1", deadline = "", time = "", open = false,
+  priority = "none", permission = "team", rationale = "", taskId = "" } = {}, { api = null, now = Date.now() } = {}) {
+  const options = labels.map(label => String(label).trim()).filter(Boolean);
+  if (options.length < 2 || options.length > 20) throw new Error("A decision needs 2–20 option labels.");
+  if (new Set(options.map(label => label.toLocaleLowerCase())).size !== options.length) throw new Error("Each option needs its own wording.");
+  const shape = PRESETS[preset] || PRESETS.custom;
+  const presetIds = shape.ids && options.length === shape.ids.length && shape.labels.every((base, index) => options[index] === base || options[index] === t(base)) ? shape.ids : null;
+  const question = String(title).trim();
+  if (!question) throw new Error("Enter a decision title.");
+  const voters = [...new Set(eligible)];
+  if (voters.some(login => !validLogin(login))) throw new Error("Use valid GitHub logins for eligibility, not names or email addresses.");
+  const minimum = Number(quorum);
+  if (!String(quorum).trim() || !Number.isSafeInteger(minimum) || minimum < 0) throw new Error("Quorum must be a nonnegative whole number.");
+  checkQuorum(api, minimum, voters);
+  const closesAt = deadlineIso(deadline, time);
+  const status = open ? "open" : "draft";
+  if (status === "open" && closesAt && Date.parse(closesAt) <= now) throw new Error("Choose a deadline in the future.");
+  return {
+    title: question, options: options.map((label, index) => ({ id: presetIds?.[index] || `option-${index + 1}`, label })), mode, allowOther,
+    eligible: voters, quorum: minimum, closesAt, priority, permission, status, outcome: "", rationale, taskId,
+  };
+}
+
+const DECISION_GROUPS = Object.freeze([
+  Object.freeze({ key: "active", label: "Active decisions", empty: "No active decisions.", open: true }),
+  Object.freeze({ key: "closed", label: "Closed", empty: "No closed decisions yet.", open: false }),
+  Object.freeze({ key: "archived", label: "Archived", empty: "", open: false }),
+]);
+const BROWSE_EVENTS = Object.freeze(["orbit-collab:changed", "orbit-identity:changed", "orbit-language:changed", "orbit-identity:lifecycle", "orbit-reviews:changed"]);
+const BROWSE_PEOPLE_SHOWN = 3;
+const MAX_TIMER_MS = 2147483647;
+const DEADLINE_SETTLE_MS = 25;
+
+function sortedGroups(records, votes) {
+  const live = records.filter(record => !record.archived), archived = records.filter(record => record.archived);
+  const ended = record => ["ended", "closed"].includes(votes.get(record.id)?.phase) && !hasConflicts(record);
+  const time = value => { const at = Date.parse(value || ""); return Number.isFinite(at) ? at : 0; };
+  const changedAt = record => Math.max(0, ...(Array.isArray(record.history) ? record.history : []).map(event => time(event?.at)));
+  const endedAt = record => {
+    const closes = (Array.isArray(record.history) ? record.history : []).filter(event => event?.patch && Object.hasOwn(event.patch, "status")).map(event => time(event.at));
+    if (record.values?.status === "closed" && closes.length) return Math.max(...closes);
+    return time(votes.get(record.id)?.deadline) || changedAt(record);
+  };
+  const archivedAt = record => time(record.archived?.at) || changedAt(record);
+  const byTitle = (left, right) => String(left.values?.title || "").localeCompare(String(right.values?.title || ""));
+  return {
+    active: live.filter(record => !ended(record)).sort((left, right) => PRIORITY_RANK[priorityOf(left.values)] - PRIORITY_RANK[priorityOf(right.values)] || changedAt(right) - changedAt(left) || byTitle(left, right)),
+    closed: live.filter(ended).sort((left, right) => endedAt(right) - endedAt(left) || byTitle(left, right)),
+    archived: archived.sort((left, right) => archivedAt(right) - archivedAt(left) || byTitle(left, right)),
+  };
+}
 
 class OpenDecisionModal extends Modal {
   constructor(plugin, initial = "") {
@@ -40,6 +93,15 @@ class OpenDecisionModal extends Modal {
     this.markdownOwner.load();
     this.feedback = feedbackLine(this.contentEl);
     this.listEl = element(this.contentEl, "div", undefined, "orbit-decisions-list");
+    this.emptyEl = element(this.listEl, "p", "", "orbit-decisions-empty");
+    this.emptyEl.hidden = true;
+    this.votes = new Map();
+    this.groups = DECISION_GROUPS.map(group => this.buildGroup(group));
+    this.olderButton = kitButton(this.listEl, "", () => this.loadOlder(), { icon: "history", mods: ["quiet"] });
+    this.olderButton.classList.add("orbit-decisions-older");
+    this.olderButton.dataset.action = "load-older";
+    this.olderButton.hidden = true;
+    this.nav = require("../../orbit-core/ui/row-nav").rowNav(this.listEl, { rowSelector: ".orbit-decisions-row" });
     const advanced = advancedSection(this.contentEl, "Open by reference");
     advanced.open = Boolean(this.initial);
     const input = field(advanced, "Decision ID or reference", "Paste a UUID, the JSON reference, or a complete orbit-decision fence.", "textarea");
@@ -51,10 +113,36 @@ class OpenDecisionModal extends Modal {
       this.plugin.openDecision(id);
     }, this.feedback), { mods: ["small"] });
     this.renderSoon = frameBatched(() => this.renderList(), () => this.contentEl?.ownerDocument?.defaultView);
-    this.refs = ["orbit-collab:changed", "orbit-identity:changed", "orbit-language:changed", "orbit-identity:lifecycle"]
-      .map((name) => this.app.workspace?.on?.(name, this.renderSoon)).filter(Boolean);
+    this.refs = BROWSE_EVENTS.map(name => this.app.workspace?.on?.(name, this.renderSoon)).filter(Boolean);
     this.renderList();
     if (this.initial) input.focus();
+  }
+
+  buildGroup({ key, label, empty, open }) {
+    const state = this.plugin.listState ||= new Map();
+    const details = element(this.listEl, "details", undefined, "orbit-ui-section orbit-decisions-group");
+    details.dataset.group = key;
+    details.open = state.has(key) ? state.get(key) : open;
+    const summary = element(details, "summary", undefined, "orbit-ui-section-header");
+    element(summary, "span", t(label), "orbit-ui-section-title");
+    const count = element(summary, "span", "0", "orbit-ui-count");
+    const list = kit.rows(details);
+    list.classList.add("orbit-decisions-rows");
+    const emptyLine = element(details, "p", empty ? t(empty) : "", "orbit-decisions-empty");
+    emptyLine.hidden = true;
+    const rows = require("../../orbit-core/ui/keyed-list").keyedList(list, {
+      key: record => record.id,
+      sig: record => this.rowSig(record),
+      create: record => this.createRow(list, record),
+      update: (row, record) => this.fillRow(row, record),
+      discard: row => clearMarkdown(this.markdownOwner, row),
+    });
+    const group = { key, details, count, emptyLine, rows, records: [], drawn: false };
+    details.addEventListener("toggle", () => {
+      state.set(key, details.open);
+      if (details.open) this.drawGroup(group);
+    });
+    return group;
   }
 
   renderList() {
@@ -63,24 +151,92 @@ class OpenDecisionModal extends Modal {
     let records = [];
     try { records = api ? journalListing(api, "decision").map(record => effective(this.app, record)) : []; } catch (error) { report(this.feedback, errorMessage(error), "error"); }
     const older = olderDecisions(api);
-    const votes = new Map(records.filter(record => !record.archived).map(record => [record.id, voteState(api, record)]));
-    const signature = JSON.stringify([language(), Boolean(api), older, Boolean(this.loadingOlder), records.map((record) => {
-      const vote = votes.get(record.id);
-      const ballotHeads = api ? decisionRecords(api, "ballot", record.id).map(ballot => [ballot.id, ballot.heads]) : [];
-      return [record.id, record.heads, record.values, hasConflicts(record), Boolean(record.archived), record.archived?.derived || "",
-        ballotHeads, vote ? [vote.phase, vote.deadline, Boolean(vote.counting), vote.waiting, vote.outcome, vote.extensions] : null];
-    })]);
-    if (signature === this.signature) return;
-    this.signature = signature;
-    this.votes = votes;
-    clearMarkdown(this.markdownOwner, this.listEl);
-    this.listEl.replaceChildren();
+    this.api = api;
+    this.reviews = reviewsByDecision(this.app);
+    this.members = membersKey(api);
+    this.votes = new Map(records.filter(record => !record.archived).map(record => [record.id, voteState(api, record)]));
     this.countEl.textContent = api ? t("{count} decisions", { count: records.length }) : "";
-    if (!api) { this.scheduleDeadline(null); element(this.listEl, "p", t("Enable Orbit Identity with API v1, then refresh this decision."), "orbit-decisions-empty"); return; }
-    if (!records.length && !older) { this.scheduleDeadline(null); element(this.listEl, "p", t("No decisions yet. Type /decision in a note to start one."), "orbit-decisions-empty"); return; }
-    if (records.length) this.renderGroups(records, api, votes);
-    if (older) this.olderRow(older, api);
-    this.scheduleDeadline(votes);
+    const empty = !api ? t("Enable Orbit Identity with API v1, then refresh this decision.") : !records.length && !older ? t("No decisions yet. Type /decision in a note to start one.") : "";
+    this.emptyEl.textContent = empty;
+    this.emptyEl.hidden = !empty;
+    const sorted = empty ? { active: [], closed: [], archived: [] } : sortedGroups(records, this.votes);
+    for (const group of this.groups) {
+      group.records = sorted[group.key];
+      group.count.textContent = String(group.records.length);
+      group.details.hidden = Boolean(empty) || (group.key === "archived" && !group.records.length);
+      group.drawn = false;
+      if (group.details.open && !group.details.hidden) this.drawGroup(group);
+    }
+    this.olderButton.hidden = !older;
+    if (older) setLabel(this.olderButton, t("Show {count} older decisions", { count: older }));
+    this.scheduleDeadline(empty ? null : this.votes);
+  }
+
+  drawGroup(group) {
+    if (group.drawn) return;
+    group.drawn = true;
+    group.emptyLine.hidden = group.records.length > 0 || !group.emptyLine.textContent;
+    void group.rows.set(group.records);
+  }
+
+  rowSig(record) {
+    const vote = this.votes.get(record.id), review = this.reviews?.get(record.id);
+    return JSON.stringify([record.heads, hasConflicts(record), record.archived ? [record.archived.at || "", record.archived.derived || ""] : null,
+      vote ? [vote.phase, vote.deadline, Boolean(vote.counting), vote.waiting || "", vote.outcome || "", vote.extensions || 0, vote.unanswered || "", Boolean(vote.result?.other), Boolean(vote.result?.empty)] : null,
+      review ? [review.state, review.round] : null, this.members, language()]);
+  }
+
+  createRow(list, record) {
+    const row = kit.row(list, { onOpen: () => this.openRecord(record.id) });
+    row.classList.add("orbit-decisions-row");
+    row.dataset.decision = record.id;
+    this.fillRow(row, record);
+    return row;
+  }
+
+  fillRow(row, record) {
+    const api = this.api, values = record.values || {};
+    const vote = this.votes.get(record.id) ?? voteState(api, record);
+    const state = record.archived ? { state: "archived", label: "Archived", tone: "gray" } : stateLabel(vote);
+    const note = record.archived ? null : stateNote(vote, api, record);
+    const review = this.reviews?.get(record.id) || null;
+    clearMarkdown(this.markdownOwner, row);
+    row.replaceChildren();
+    row.dataset.state = state.state;
+    chip(kit.cell(row, "mod-chips orbit-decisions-row-status"), t(state.label), state.tone, "orbit-decisions-status");
+    const title = kit.cell(row, "mod-title orbit-decisions-row-title");
+    title.setAttribute("inert", "");
+    renderMarkdown(this.markdownOwner, title, values.title || t("Conflicted decision"), this.app);
+    const marks = kit.cell(row, "mod-chips orbit-decisions-row-marks");
+    if (note) chip(marks, note.text, note.tone, "orbit-decisions-state-note");
+    if (review) chip(marks, t("Page review"), "cyan", "orbit-decisions-review-chip");
+    const priority = priorityOf(values);
+    if (priority !== "none" && state.state !== "closed") chip(marks, t(PRIORITY_LABELS[priority]), PRIORITY_TONES[priority], "orbit-decisions-priority");
+    const people = kit.cell(row, "mod-icon orbit-decisions-people");
+    const logins = [...new Set([values.owner, ...(values.eligible || [])].filter(Boolean))];
+    for (const login of logins.slice(0, BROWSE_PEOPLE_SHOWN)) api?.renderPerson?.(people, login);
+    if (logins.length > BROWSE_PEOPLE_SHOWN) element(people, "span", `+${logins.length - BROWSE_PEOPLE_SHOWN}`, "orbit-decisions-more");
+    const actions = kit.cell(row, "mod-actions orbit-decisions-row-actions");
+    if (review) iconButton(actions, "git-graph", "Review trajectory", () => this.plugin.guard(() => { this.close(); return openTrajectory(this.app, review.path); }, this.feedback));
+    else iconButton(actions, "git-graph", "Change history", () => this.plugin.guard(async () => { this.close(); this.plugin.track?.(await openDecisionHistory(this.app, record.id)); }, this.feedback));
+    iconButton(actions, "message-square", "Discussion", () => this.openRecord(record.id, { discussion: true }));
+    iconButton(actions, "copy", "Copy reference", () => this.plugin.guard(async () => {
+      await this.plugin.copy(decisionBlock(record.id));
+      report(this.feedback, t("Copied decision reference."));
+    }, this.feedback));
+    return row;
+  }
+
+  openRecord(id, options) {
+    return this.plugin.guard(() => { this.close(); this.plugin.openDecision(id, options); }, this.feedback);
+  }
+
+  loadOlder() {
+    const api = this.api;
+    return this.plugin.guard(() => busy(this.olderButton, async () => {
+      if (typeof api?.thaw !== "function") throw new Error("Update Orbit Identity to load older decisions.");
+      try { await api.thaw({ kind: "decision" }); } finally { this.renderList(); }
+    }), this.feedback);
   }
 
   scheduleDeadline(votes) {
@@ -96,104 +252,8 @@ class OpenDecisionModal extends Modal {
       if (Number.isFinite(target) && target - now < soonest) soonest = target - now;
     }
     if (Number.isFinite(soonest) && soonest >= 0) {
-      this.deadlineTimer = setTimeout(() => this.renderList(), Math.min(soonest + 25, 2147483647));
+      this.deadlineTimer = setTimeout(() => this.renderList(), Math.min(soonest + DEADLINE_SETTLE_MS, MAX_TIMER_MS));
     }
-  }
-
-  renderGroups(records, api, votes = null) {
-    const live = records.filter(record => !record.archived), archived = records.filter(record => record.archived);
-    this.votes = votes || new Map(live.map(record => [record.id, voteState(api, record)]));
-    const ended = record => ["ended", "closed"].includes(this.votes.get(record.id)?.phase) && !hasConflicts(record);
-    const active = live.filter(record => !ended(record)), closed = live.filter(ended);
-    const time = value => { const at = Date.parse(value || ""); return Number.isFinite(at) ? at : 0; };
-    const changedAt = record => Math.max(0, ...(Array.isArray(record.history) ? record.history : []).map(event => time(event?.at)));
-    const endedAt = record => {
-      const closes = (Array.isArray(record.history) ? record.history : []).filter(event => event?.patch && Object.hasOwn(event.patch, "status")).map(event => time(event.at));
-      if (record.values?.status === "closed" && closes.length) return Math.max(...closes);
-      return time(this.votes.get(record.id)?.deadline) || changedAt(record);
-    };
-    const archivedAt = record => time(record.archived?.at) || changedAt(record);
-    const byTitle = (left, right) => String(left.values?.title || "").localeCompare(String(right.values?.title || ""));
-    const orders = {
-      active: (left, right) => PRIORITY_RANK[priorityOf(left.values)] - PRIORITY_RANK[priorityOf(right.values)] || changedAt(right) - changedAt(left) || byTitle(left, right),
-      closed: (left, right) => endedAt(right) - endedAt(left) || byTitle(left, right),
-      archived: (left, right) => archivedAt(right) - archivedAt(left) || byTitle(left, right),
-    };
-    const state = this.plugin.listState ||= new Map();
-    this.reviews = reviewsByDecision(this.app);
-    for (const [key, label, list, defaultOpen] of [["active", "Active decisions", active, true], ["closed", "Closed", closed, false], ...(archived.length ? [["archived", "Archived", archived, false]] : [])]) {
-      const details = element(this.listEl, "details", undefined, "orbit-ui-section orbit-decisions-group");
-      details.open = state.has(key) ? state.get(key) : defaultOpen;
-      const summary = element(details, "summary", undefined, "orbit-ui-section-header");
-      element(summary, "span", t(label), "orbit-ui-section-title");
-      element(summary, "span", String(list.length), "orbit-ui-count");
-      const rows = element(details, "div", undefined, "orbit-decisions-rows");
-      let populated = false;
-      const populate = () => {
-        if (populated || details.parentNode !== this.listEl) return;
-        populated = true;
-        for (const record of list.slice().sort(orders[key])) this.renderRow(rows, record, api);
-        if (!list.length) element(rows, "p", t(key === "active" ? "No active decisions." : "No closed decisions yet."), "orbit-decisions-empty");
-      };
-      if (details.open) populate();
-      details.addEventListener("toggle", () => {
-        state.set(key, details.open);
-        if (details.open) populate();
-      });
-    }
-  }
-
-  olderRow(count, api) {
-    const row = kitButton(this.listEl, "", null, { icon: "history", mods: ["quiet"] });
-    setLabel(row, t(this.loadingOlder ? "Loading…" : "Show {count} older decisions", { count }));
-    row.classList.add("orbit-decisions-older");
-    row.classList.toggle("is-loading", Boolean(this.loadingOlder));
-    row.setAttribute("aria-busy", String(Boolean(this.loadingOlder)));
-    if (this.loadingOlder) row.setAttribute("aria-disabled", "true");
-    row.addEventListener("click", () => {
-      if (this.loadingOlder) return;
-      this.loadingOlder = true;
-      this.renderList();
-      void this.plugin.guard(async () => {
-        if (typeof api.thaw !== "function") throw new Error("Update Orbit Identity to load older decisions.");
-        try { await api.thaw({ kind: "decision" }); } finally { this.loadingOlder = false; this.renderList(); }
-      }, this.feedback);
-    });
-  }
-
-  renderRow(parent, record, api) {
-    const values = record.values || {};
-    const vote = this.votes?.get(record.id) ?? voteState(api, record);
-    const state = record.archived ? { state: "archived", label: "Archived", tone: "gray" } : stateLabel(vote);
-    const note = record.archived ? null : stateNote(vote, api, record);
-    const review = this.reviews?.get(record.id) || null;
-    const row = element(parent, "div", undefined, "orbit-decisions-row");
-    row.dataset.state = state.state;
-    row.tabIndex = 0;
-    row.setAttribute("role", "button");
-    chip(row, t(state.label), state.tone, "orbit-decisions-status");
-    if (note) chip(row, note.text, note.tone, "orbit-decisions-state-note");
-    if (review) chip(row, t("Page review"), "cyan", "orbit-decisions-review-chip");
-    const title = element(row, "div", undefined, "orbit-decisions-row-title");
-    title.setAttribute("inert", "");
-    renderMarkdown(this.markdownOwner, title, values.title || t("Conflicted decision"), this.app);
-    const priority = priorityOf(values);
-    if (priority !== "none" && state.state !== "closed") chip(row, t(PRIORITY_LABELS[priority]), PRIORITY_TONES[priority], "orbit-decisions-priority");
-    const people = element(row, "div", undefined, "orbit-decisions-people");
-    const logins = [...new Set([values.owner, ...(values.eligible || [])].filter(Boolean))];
-    for (const login of logins.slice(0, 3)) api.renderPerson?.(people, login);
-    if (logins.length > 3) element(people, "span", `+${logins.length - 3}`, "orbit-decisions-more");
-    const actions = element(row, "div", undefined, "orbit-decisions-row-actions");
-    const open = (options) => this.plugin.guard(() => { this.close(); this.plugin.openDecision(record.id, options); }, this.feedback);
-    if (review) iconButton(actions, "git-graph", "Review trajectory", () => this.plugin.guard(() => { this.close(); return openTrajectory(this.app, review.path); }, this.feedback));
-    else iconButton(actions, "git-graph", "Change history", () => this.plugin.guard(async () => { this.close(); this.plugin.track?.(await openDecisionHistory(this.app, record.id)); }, this.feedback));
-    iconButton(actions, "message-square", "Discussion", () => open({ discussion: true }));
-    iconButton(actions, "copy", "Copy reference", () => this.plugin.guard(async () => {
-      await this.plugin.copy(decisionBlock(record.id));
-      report(this.feedback, t("Copied decision reference."));
-    }, this.feedback));
-    row.addEventListener("click", () => open());
-    row.addEventListener("keydown", (event) => { if ((event.key === "Enter" || event.key === " ") && event.target === row) { event.preventDefault(); open(); } });
   }
 
   onClose() {
@@ -201,6 +261,8 @@ class OpenDecisionModal extends Modal {
     for (const ref of this.refs || []) this.app.workspace?.offref?.(ref);
     this.refs = [];
     this.renderSoon?.cancel();
+    this.nav?.dispose();
+    for (const group of this.groups || []) group.rows.dispose();
     this.markdownOwner?.unload();
     this.listEl = null;
     this.plugin.modals.delete(this);
@@ -238,11 +300,12 @@ class ApplyOutcomeModal extends Modal {
     const footer = element(this.contentEl, "footer", undefined, "orbit-ui-modal-footer");
     element(footer, "span", undefined, "orbit-ui-spacer");
     kitButton(footer, "Cancel", () => this.close(), { mods: ["quiet"] });
-    const confirm = kitButton(footer, "Update the task", () => this.plugin.guard(async () => {
+    const confirm = kitButton(footer, "Update the task", () => this.plugin.guard(() => busy(confirm, async () => {
       if (status.value === task.values.status) throw new Error("Choose a different status, or cancel without changing the task.");
       await this.plugin.request({ operation: "decision.apply", id: this.id, confirmed: true, patch: { status: status.value }, expectedHeads: decision.heads, expectedTaskHeads: task.heads });
       this.close();
-    }, feedback), { mods: ["primary"] });
+    }), feedback), { mods: ["primary"] });
+    confirm.dataset.action = "apply";
     const describe = () => {
       const same = status.value === task.values.status;
       change.textContent = same ? t("Choose the task's new status.") : t("Status: {from} → {to}", { from: t(STATUS_LABELS[task.values.status] || task.values.status), to: t(STATUS_LABELS[status.value]) });
@@ -348,19 +411,30 @@ class CreateDecisionModal extends Modal {
     this.otherInput.addEventListener("change", () => { this.markOptions(); summarize(); });
     for (const [name, control] of [["priority", this.priorityInput], ["quorum", this.quorumInput], ["task", taskBox], ["permission", this.permissionInput], ["voters", people], ["other", this.otherInput]]) control.dataset.field = name;
     this.editorOwner = new Component(); this.editorOwner.load();
-    this.rationaleInput = fieldBlock(advanced, "Context", wrap => liveField(this.app, this.editorOwner, wrap, { value: defaults.context || "", className: "orbit-decisions-create-context",
-      sourcePath: () => this.source?.path || "", placeholder: t("Why this decision, and what each option means"), onChange: summarize, onSubmit: () => this.submit(true), onEscape: () => this.close() }),
-      "Optional. Background that helps people vote; Markdown is supported.");
-    this.rationaleInput.el.dataset.field = "context";
+    this.rationaleInput = fieldBlock(advanced, "Context", wrap => {
+      const slot = element(wrap, "div", undefined, "orbit-decisions-editor-slot");
+      return lazyField(value => {
+        const editor = liveField(this.app, this.editorOwner, slot, { value, className: "orbit-decisions-create-context",
+          sourcePath: () => this.source?.path || "", placeholder: t("Why this decision, and what each option means"), onChange: summarize, onSubmit: () => this.submit(true), onEscape: () => this.close() });
+        editor.el.dataset.field = "context";
+        return editor;
+      });
+    }, "Optional. Background that helps people vote; Markdown is supported.");
+    this.rationaleInput.value = defaults.context || "";
+    const showContext = () => { if (advanced.open) this.rationaleInput.materialize(); };
+    advanced.addEventListener("toggle", showContext);
+    showContext();
     element(advanced, "p", t(teamOf(provider(this.app)).decisionFormat >= 2 ? "You can change the question, options and voting rules later; voters are then asked to check their vote."
       : "The question, options and voting rules cannot change after creation."), "orbit-ui-field-help");
     this.feedback = feedbackLine(form);
     const footer = element(form, "footer", undefined, "orbit-ui-modal-footer");
     this.createButton = kitButton(footer, "Save as draft", () => this.submit(false));
+    this.createButton.dataset.action = "save-draft";
     element(footer, "span", undefined, "orbit-ui-spacer");
     kitButton(footer, "Cancel", () => this.close(), { mods: ["quiet"] });
     this.openButton = kitButton(footer, "Start voting", null, { mods: ["primary"] });
     this.openButton.type = "submit";
+    this.openButton.dataset.action = "start-voting";
     form.addEventListener("submit", (event) => { event.preventDefault(); this.submit(true); });
     if (typeof this.scope?.register === "function") this.scope.register(["Mod"], "Enter", () => { this.submit(true); return false; });
     this.summarize();
@@ -460,37 +534,18 @@ class CreateDecisionModal extends Modal {
   }
 
   definition() {
-    const labels = this.optionsInput.value.split(/\r?\n/).map((label) => label.trim()).filter(Boolean);
-    if (labels.length < 2 || labels.length > 20) throw new Error("A decision needs 2–20 option labels.");
-    if (new Set(labels.map(label => label.toLocaleLowerCase())).size !== labels.length) throw new Error("Each option needs its own wording.");
-    const preset = PRESETS[this.presetInput?.value] || PRESETS.custom;
-    const matchesPreset = Boolean(preset.ids && labels.length === preset.ids.length
-      && preset.labels.every((base, idx) => labels[idx] === base || labels[idx] === t(base)));
-    const ids = matchesPreset ? preset.ids : null;
-    const title = this.titleInput.value.trim();
-    if (!title) throw new Error("Enter a decision title.");
-    const eligible = [...new Set(this.eligible)];
-    if (eligible.some((login) => !validLogin(login))) throw new Error("Use valid GitHub logins for eligibility, not names or email addresses.");
-    const quorum = Number(this.quorumInput.value);
-    if (!this.quorumInput.value.trim() || !Number.isSafeInteger(quorum) || quorum < 0) throw new Error("Quorum must be a nonnegative whole number.");
-    checkQuorum(provider(this.plugin?.app || {}), quorum, eligible);
-    const closesAt = deadlineIso(this.deadlineInput.value, this.deadlineTime?.value);
-    const status = this.openNow ? "open" : this.draftInput ? (this.draftInput.checked ? "draft" : "open") : "draft";
-    if (status === "open" && closesAt && Date.parse(closesAt) <= Date.now()) throw new Error("Choose a deadline in the future.");
-    return {
-      title,
-      options: labels.map((label, index) => ({ id: ids?.[index] || `option-${index + 1}`, label })),
-      mode: this.modeInput.value,
-      allowOther: this.otherInput.checked,
-      eligible, quorum, closesAt, priority: this.priorityInput?.value ?? "none", permission: this.permissionInput?.value ?? "team",
-      status, outcome: "", rationale: this.rationaleInput?.value?.trim?.() || "", taskId: this.taskInput.value,
-    };
+    return decisionDefinition({
+      title: this.titleInput.value, labels: this.optionsInput.value.split(/\r?\n/), preset: this.presetInput?.value, mode: this.modeInput.value, allowOther: this.otherInput.checked,
+      eligible: this.eligible, quorum: this.quorumInput.value, deadline: this.deadlineInput.value, time: this.deadlineTime?.value, open: Boolean(this.openNow),
+      priority: this.priorityInput?.value ?? "none", permission: this.permissionInput?.value ?? "team", rationale: this.rationaleInput?.value?.trim?.() || "", taskId: this.taskInput.value,
+    }, { api: provider(this.plugin?.app || {}) });
   }
 
   submit(open) {
     if (this.busy || this.createdId) return;
     this.openNow = open;
-    void this.plugin.guard(() => this.create(), this.feedback);
+    const control = open ? this.openButton : this.createButton;
+    void this.plugin.guard(() => busy(control, () => this.create(), { onSlow: () => report(this.feedback, t("Still saving…"), "info") }), this.feedback);
   }
 
   async create() {
@@ -498,12 +553,8 @@ class CreateDecisionModal extends Modal {
     const definition = this.definition();
     this.source?.assertCurrent();
     this.busy = true;
-    const controls = [...this.contentEl.querySelectorAll("input, textarea, select, button")].filter(control => !control.disabled);
-    for (const control of controls) control.disabled = true;
-    const busy = this.openNow ? this.openButton : this.createButton;
-    busy.setAttribute("aria-busy", "true");
     try {
-      const api = await freshIdentity(this.app, this.actor);
+      const api = requireIdentity(this.app, this.actor);
       if (!this.opened || !this.plugin.active) return;
       this.source?.assertCurrent();
       checkTask(api, definition.taskId);
@@ -511,7 +562,7 @@ class CreateDecisionModal extends Modal {
       await queued(this.plugin, () => api.mutate("decision", id, definition));
       this.createdId = id;
       if (!this.opened || !this.plugin.active) {
-        new Notice(t("Decision saved. The dialog closed, so no block was inserted. Find it under Browse decisions; do not create a duplicate."));
+        require("../../orbit-core/ui/overlay").toast(this.contentEl, { text: t("Decision saved. The dialog closed, so no block was inserted. Find it under Browse decisions; do not create a duplicate."), tone: "warning", timeoutMs: LONG_TOAST_MS, owner: this.plugin });
         return;
       }
       if (!this.source) {
@@ -528,8 +579,6 @@ class CreateDecisionModal extends Modal {
       }
     } finally {
       this.busy = false;
-      busy.removeAttribute?.("aria-busy");
-      if (this.opened && !this.createdId) for (const control of controls) control.disabled = false;
     }
   }
 
@@ -581,4 +630,4 @@ class CreatedModal extends Modal {
   onClose() { this.opened = false; this.plugin.modals.delete(this); this.contentEl.replaceChildren(); }
 }
 
-module.exports = { OpenDecisionModal, ApplyOutcomeModal, CreateDecisionModal, CreatedModal };
+module.exports = { OpenDecisionModal, ApplyOutcomeModal, CreateDecisionModal, CreatedModal, decisionDefinition };

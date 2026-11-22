@@ -1,15 +1,14 @@
 "use strict";
 
 const { t, language } = require("../../orbit-core/runtime/i18n");
-const { VOTE_GRACE_MS } = require("../../orbit-core/collab/core-constants");
+const { VOTE_GRACE_MS, PRIORITIES, EDITING_OFF } = require("../../orbit-core/collab/core-constants");
 const { decisionState } = require("../../orbit-core/collab/decisions-tally");
-const { relativeTime, journalListing, decisionRecords } = require("../../orbit-core/collab/trajectory");
-const { tieBreakerOf } = require("./results");
+const { relativeTime, journalListing, decisionRecords, reviewsByDecision } = require("../../orbit-core/collab/trajectory");
+const { tieBreakerOf, reviewShape } = require("./results");
 const { boundDecision, documentArchived } = require("../../orbit-core/collab/notification-links");
 const { element, personName } = require("./ui");
 const { coded } = require("./errors");
 
-const PRIORITIES = ["none", "low", "medium", "high", "urgent"];
 const PRIORITY_ORDER = ["none", "urgent", "high", "medium", "low"];
 const PRIORITY_LABELS = { none: "None", low: "Low", medium: "Medium", high: "High", urgent: "Urgent" };
 const PRIORITY_TONES = { urgent: "red", high: "orange", medium: "yellow", low: "blue" };
@@ -35,7 +34,6 @@ function teamOf(api) {
     return { tieBreaker: typeof team?.tieBreaker === "string" ? team.tieBreaker : "", decisionFormat: team?.decisionFormat === 2 ? 2 : 1, known: Boolean(team) };
   } catch (_) { return { tieBreaker: "", decisionFormat: 1, known: false }; }
 }
-const EDITING_OFF = "Decision editing is not switched on for this team yet.";
 const QUORUM_LIMIT = "The quorum ({quorum}) is more than the {count} people who can vote.";
 function voterCount(api, eligible) {
   if (Array.isArray(eligible) && eligible.length) return new Set(eligible).size;
@@ -176,6 +174,11 @@ function effective(app, record) {
   return documentArchived(record, boundDecision(app, record));
 }
 const pageDeleted = (app, record) => Boolean(record && !record.archived && boundDecision(app, record));
+function isReviewDecision(app, record) {
+  if (!record) return false;
+  if (reviewShape(record.values)) return true;
+  try { return reviewsByDecision(app).has(record.id); } catch (_) { return false; }
+}
 function deletedPage(app, record) {
   const bound = record && !record.archived ? boundDecision(app, record) : null;
   return bound ? { documentDeleted: { path: bound.path, at: bound.at ? new Date(bound.at).toISOString() : "", by: bound.by } } : {};
@@ -198,4 +201,4 @@ function showConflicts(container, record, api = null) {
 
 const sameHeads = (left, right) => Array.isArray(left) && Array.isArray(right) && JSON.stringify([...left].sort()) === JSON.stringify([...right].sort());
 
-module.exports = { PRIORITIES, PRIORITY_ORDER, PRIORITY_LABELS, PRIORITY_TONES, PRIORITY_RANK, STATUS_LABELS, PERMISSION_LABELS, priorityOf, hasConflicts, revision, teamOf, EDITING_OFF, checkQuorum, VOID_REASONS, VOID_EFFECTS, LINK_LABELS, REVERSE_LABELS, LINK_TONES, PICK_TITLES, REPAIR_LABELS, safeList, deadlineIso, localTime, dateLabel, voteState, stateLabel, stateNote, shownValues, purgedDecision, coldDecision, olderDecisions, optionLabel, resultCounts, countsLine, plainLabel, cascadeCounts, armedText, archivedText, effective, pageDeleted, deletedPage, showConflicts, sameHeads };
+module.exports = { PRIORITIES, PRIORITY_ORDER, PRIORITY_LABELS, PRIORITY_TONES, PRIORITY_RANK, STATUS_LABELS, PERMISSION_LABELS, priorityOf, hasConflicts, revision, teamOf, EDITING_OFF, checkQuorum, VOID_REASONS, VOID_EFFECTS, LINK_LABELS, REVERSE_LABELS, LINK_TONES, PICK_TITLES, REPAIR_LABELS, safeList, deadlineIso, localTime, dateLabel, voteState, stateLabel, stateNote, shownValues, purgedDecision, coldDecision, olderDecisions, optionLabel, resultCounts, countsLine, plainLabel, cascadeCounts, armedText, archivedText, effective, pageDeleted, isReviewDecision, deletedPage, showConflicts, sameHeads };

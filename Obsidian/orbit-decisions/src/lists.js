@@ -2,7 +2,8 @@
 
 const { MAX_SCAN_LINE, normalizeQuotePrefix, unquote } = require("./fences");
 
-const MAX_OPTIONS = 20, MAX_LABEL = 200, MAX_TITLE = 300;
+const VOTE_OPTIONS_MAX = 20, OPTION_LABEL_MAX_CHARS = 200, QUESTION_MAX_CHARS = 300;
+const MARKER_SPACES_MAX = 4;
 
 function indentOf(line) {
   const raw = String(line || "");
@@ -29,9 +30,10 @@ function listItem(line) {
   const indent = leadingWhitespace(rest);
   const after = rest.slice(indent.length);
   if (!after) return null;
-  let bodyStart = -1;
+  let bodyStart = -1, markerEnd = -1;
   const first = after[0];
   if (first === "-" || first === "*" || first === "+") {
+    markerEnd = 1;
     if (after.length === 1) bodyStart = 1;
     else if (after[1] === " " || after[1] === "\t") bodyStart = 2;
   } else if (first >= "0" && first <= "9") {
@@ -39,23 +41,24 @@ function listItem(line) {
     while (digits < 9 && digits < after.length && after[digits] >= "0" && after[digits] <= "9") digits++;
     if (digits > 0 && digits < after.length && (after[digits] === "." || after[digits] === ")")) {
       const next = digits + 1;
+      markerEnd = next;
       if (next === after.length) bodyStart = next;
       else if (after[next] === " " || after[next] === "\t") bodyStart = next + 1;
     }
   }
   if (bodyStart < 0) return null;
   while (bodyStart < after.length && (after[bodyStart] === " " || after[bodyStart] === "\t")) bodyStart++;
+  const contentColumn = bodyStart >= after.length || bodyStart - markerEnd > MARKER_SPACES_MAX ? markerEnd + 1 : bodyStart;
   let content = after.slice(bodyStart);
   if (content.length >= 3 && content[0] === "[" && content[2] === "]" && (content.length === 3 || content[3] === " " || content[3] === "\t")) {
     let afterBox = 3;
     while (afterBox < content.length && (content[afterBox] === " " || content[afterBox] === "\t")) afterBox++;
     content = content.slice(afterBox);
   }
-  const markerWidth = indent.length + (after[bodyStart] === "[" ? bodyStart : bodyStart);
   return {
     depth: indentOf(indent),
     indent,
-    markerWidth: Math.min(after.indexOf(content) >= 0 ? after.indexOf(content) : bodyStart, 16),
+    markerWidth: contentColumn,
     quoteDepth,
     quote: normalizeQuotePrefix(rawQuote),
     text: content.replace(/\s+/g, " ").trim(),
@@ -121,12 +124,12 @@ function optionLines(text) {
 
 function checkVote(title, labels) {
   if (!String(title || "").trim()) return "Enter a decision title.";
-  if (String(title).trim().length > MAX_TITLE) return "Keep the question under 300 characters.";
+  if (String(title).trim().length > QUESTION_MAX_CHARS) return "Keep the question under 300 characters.";
   if (labels.length < 2) return "Add at least two options.";
-  if (labels.length > MAX_OPTIONS) return "A decision needs 2–20 option labels.";
-  if (labels.some(label => label.length > MAX_LABEL)) return "Keep each option under 200 characters.";
+  if (labels.length > VOTE_OPTIONS_MAX) return "A decision needs 2–20 option labels.";
+  if (labels.some(label => label.length > OPTION_LABEL_MAX_CHARS)) return "Keep each option under 200 characters.";
   if (new Set(labels.map(label => label.toLocaleLowerCase())).size !== labels.length) return "Each option needs its own wording.";
   return "";
 }
 
-module.exports = { parseListSelection, optionLines, checkVote, listItem, cleanQuestion, MAX_OPTIONS, MAX_LABEL };
+module.exports = { parseListSelection, optionLines, checkVote, listItem, cleanQuestion, VOTE_OPTIONS_MAX, OPTION_LABEL_MAX_CHARS, QUESTION_MAX_CHARS };

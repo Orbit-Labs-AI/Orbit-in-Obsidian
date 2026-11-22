@@ -141,8 +141,11 @@ class MockNode {
     if (!this.listeners.has(type)) this.listeners.set(type, new Set());
     this.listeners.get(type).add(fn);
   }
+  removeEventListener(type, fn) {
+    this.listeners.get(type)?.delete(fn);
+  }
   click() {
-    for (const fn of this.listeners.get("click") || []) fn({ target: this, currentTarget: this, preventDefault() {} });
+    for (const fn of [...(this.listeners.get("click") || [])]) fn({ target: this, currentTarget: this, preventDefault() {} });
   }
   querySelectorAll(selector) {
     const out = [];
@@ -209,7 +212,14 @@ function createMockObsidian(extra = {}) {
     open() { this.onOpen?.(); }
     close() { this.onClose?.(); }
   }
-  class Plugin { constructor(app) { this.app = app; this.manifest = { id: "orbit-decisions", version: "0.0.9" }; } registerEvent() {} addCommand() {} registerEditorSuggest() {} registerMarkdownCodeBlockProcessor() {} }
+  class Plugin {
+    constructor(app) { this.app = app; this.manifest = { id: "orbit-decisions", version: "0.0.9" }; this._cleanups = []; }
+    register(cb) { if (typeof cb === "function") this._cleanups.push(cb); }
+    registerEvent() {}
+    addCommand() {}
+    registerEditorSuggest() {}
+    registerMarkdownCodeBlockProcessor() {}
+  }
   class EditorSuggest { constructor(app) { this.app = app; } close() {} }
   class MarkdownRenderChild extends Component { constructor(el) { super(); this.containerEl = el; } }
   class MarkdownView {}
@@ -254,7 +264,7 @@ const SHARED_SINGLETONS = new Set([
   path.join(OBSIDIAN_ROOT, "orbit-core/collab/permissions.js"),
 ]);
 
-function loadDecisionModule(relPath, obsidianHost, overrides = {}) {
+function loadDecisionModule(relPath, obsidianHost, overrides = {}, { trace = null } = {}) {
   const cache = new Map();
   const entry = path.resolve(DECISIONS_SRC, relPath);
   function load(filename) {
@@ -262,6 +272,7 @@ function loadDecisionModule(relPath, obsidianHost, overrides = {}) {
     if (cache.has(filename)) return cache.get(filename).exports;
     const mod = { exports: {} };
     cache.set(filename, mod);
+    trace?.add(path.relative(OBSIDIAN_ROOT, filename));
     const localRequire = name => {
       if (name === "obsidian") return obsidianHost;
       if (Object.hasOwn(overrides, name)) return overrides[name];

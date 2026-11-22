@@ -1,8 +1,7 @@
 "use strict";
 
-const REVIEW_OPTION_IDS = "approve,revise";
-const reviewShape = values => String(values?.title || "").startsWith("审阅：") && (values?.options || []).map(option => option.id).join(",") === REVIEW_OPTION_IDS;
-const { VOTE_GRACE_MS: GRACE_MS } = require("../../orbit-core/collab/core-constants");
+const { VOTE_GRACE_MS: GRACE_MS, isReviewDecision: reviewShape } = require("../../orbit-core/collab/core-constants");
+const { latestWith } = require("../../orbit-core/collab/decisions-tally");
 
 function voteResult(values, tally) {
   return tally?.result || { kind: values?.mode === "multiple" ? "multiple" : "single", empty: true, belowQuorum: false };
@@ -52,23 +51,6 @@ function endPlan(decision, state, { actor = "", tieBreaker = "", choice = "", re
   if (!choice) return refuse("choose", { result, tied, decider });
   if (!tied.includes(choice)) return refuse("choice", { result, tied, decider });
   return { ok: true, patch: { status: "closed", outcome: choice }, result, choice };
-}
-
-function latestWith(history, field) {
-  const byId = new Map((history || []).map(event => [event.id, event])), depth = new Map();
-  const depthOf = event => {
-    if (depth.has(event.id)) return depth.get(event.id);
-    let value = 0;
-    for (const parent of event.parents || []) if (byId.has(parent)) value = Math.max(value, depthOf(byId.get(parent)) + 1);
-    depth.set(event.id, value);
-    return value;
-  };
-  let latest = null;
-  for (const event of history || []) {
-    if (!Object.hasOwn(event.patch || {}, field)) continue;
-    if (!latest || depthOf(event) > depthOf(latest) || (depthOf(event) === depthOf(latest) && String(event.at) >= String(latest.at))) latest = event;
-  }
-  return latest;
 }
 
 function tiebreakReady(state, now = Date.now(), { graceMs = GRACE_MS } = {}) {
@@ -122,5 +104,5 @@ function outcomeRationale(decision) {
   return Boolean(latest?.parents?.length) && (Object.hasOwn(latest.patch, "outcome") || latest.patch.status === "closed");
 }
 
-module.exports = { voteResult, endPlan, tieBreakerOf, tiebreakReady, outcomeRationale, latestWith, reviewShape,
-  REPAIRABLE, repairable, repairDeadline, repairView, repairPlan, GRACE_MS };
+module.exports = { voteResult, endPlan, tieBreakerOf, tiebreakReady, outcomeRationale, reviewShape,
+  REPAIRABLE, repairable, repairView, repairPlan, GRACE_MS };

@@ -1,11 +1,14 @@
 "use strict";
 
-const { Component, MarkdownRenderer, setIcon } = require("obsidian");
+const { Component, setIcon } = require("obsidian");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { createLiveEditor } = require("../../orbit-core/ui/live-editor");
 const kit = require("../../orbit-core/collab/ui-kit");
-const { sanitizeRenderedDom: coreSanitizeDom } = require("../../orbit-core/markdown/safe-markdown");
-const { fenceOpener, fenceCloses, fenceLeft } = require("./fences");
+const { renderSafeMarkdown } = require("../../orbit-core/markdown/safe-markdown");
+
+const LONG_TOAST_MS = 10000;
+const PLAIN_TEXT_SYNTAX = /[*_~`[\]!<>#|\\$&^=%]|https?:|mailto:|obsidian:|www\./i;
+const PLAIN_TEXT_BLOCK_START = /^ {4,}|\t|^ {0,3}(?:[-+](?:[ \t]|$)|-(?:[ \t]*-){2,}[ \t]*$|\d+[.)](?:[ \t]|$))/;
 
 function element(parent, tag, text, className) {
   const node = parent.ownerDocument.createElement(tag);
@@ -91,6 +94,40 @@ function liveField(app, owner, parent, options = {}) {
     get disabled() { return editor.disabled; }, set disabled(value) { editor.disabled = value; },
     focus() { editor.focus(); }, contains: node => Boolean(node && editor.el.contains(node)) };
 }
+function lazyField(create) {
+  let field = null, value = "", disabled = false;
+  const lazy = {
+    get created() { return field !== null; },
+    get editor() { return field?.editor || null; },
+    get el() { return field?.el || null; },
+    get value() { return field ? field.value : value; },
+    set value(text) { if (field) field.value = text; else value = String(text ?? ""); },
+    get disabled() { return field ? field.disabled : disabled; },
+    set disabled(next) { if (field) field.disabled = next; else disabled = Boolean(next); },
+    materialize() {
+      if (!field) {
+        field = create(value);
+        field.disabled = disabled;
+      }
+      return field;
+    },
+    focus() { lazy.materialize().focus(); },
+    contains: node => Boolean(field?.contains(node)),
+  };
+  return lazy;
+}
+
+function busy(control, task, { onSlow = null } = {}) {
+  const { runBusy } = require("../../orbit-core/ui/loading"), { LOAD_TIMEOUT_CODE } = require("../../orbit-core/ui/load-state");
+  let running = null;
+  return runBusy(control, () => (running = task())).catch(error => {
+    if (error?.code !== LOAD_TIMEOUT_CODE) throw error;
+    if (!onSlow) throw new Error("Loading took too long.");
+    onSlow();
+    return running;
+  });
+}
+
 function fieldBlock(parent, title, build, description = "") {
   const wrap = element(parent, "div", undefined, "orbit-ui-field orbit-decisions-field");
   element(wrap, "span", t(title), "orbit-ui-field-label");
@@ -134,6 +171,10 @@ function personName(api, login) {
   try { return api?.getMembers?.().find((member) => member.id === login)?.label || login; } catch (_) { return login; }
 }
 
+function membersKey(api) {
+  try { return (api?.getMembers?.() || []).map(member => `${member.id}:${member.label || ""}`).join("|"); } catch { return ""; }
+}
+
 function person(parent, api, login) {
   const node = element(parent, "span", undefined, "orbit-decisions-person");
   api?.renderPerson?.(node, login);
@@ -151,113 +192,34 @@ function sentence(parent, template, key, node, values = {}) {
   if (after) element(parent, "span", after);
 }
 
+function undoToast(target, { text, onUndo, undoName = "", owner = null } = {}) {
+  const { toast } = require("../../orbit-core/ui/overlay");
+  const entry = toast(target, { text, owner, timeoutMs: LONG_TOAST_MS, action: { label: t("Undo"), onClick: onUndo } });
+  const undo = entry.el.querySelector("[data-action=\"toast-action\"]");
+  if (undo) {
+    undo.classList.add("orbit-decisions-undo");
+    if (undoName) undo.setAttribute("aria-label", undoName);
+  }
+  return entry;
+}
+
 function clearMarkdown(owner, parent) {
   if (!owner?.markdownViews) return;
   for (const [target, entry] of owner.markdownViews) {
     if (target === parent || parent.contains(target)) {
-      owner.removeChild(entry.component);
+      if (entry.component) owner.removeChild(entry.component);
       owner.markdownViews.delete(target);
     }
   }
 }
 
-const BLOCKED_TAGS = new Set(["script", "style", "iframe", "object", "embed", "svg", "math", "form", "input", "button", "textarea", "select", "option", "link", "meta", "base", "template", "noscript", "audio", "video", "source", "track"]);
-const ALLOWED_LINK_SCHEMES = new Set(["http", "https", "mailto"]);
-
-function escapeUnsafeMarkdownHtml(markdown) {
-  const lines = String(markdown || "").split(/\r?\n/), out = [];
-  let fence = null;
-  for (const line of lines) {
-    if (fence && fenceLeft(fence, line)) fence = null;
-    if (!fence) {
-      const open = fenceOpener(line);
-      if (open) { fence = open; out.push(line); continue; }
-    } else if (fenceCloses(fence, line)) {
-      fence = null;
-      out.push(line);
-      continue;
-    } else {
-      out.push(line);
-      continue;
-    }
-    let result = "", i = 0;
-    while (i < line.length) {
-      if (line[i] === "`") {
-        let end = i;
-        while (end < line.length && line[end] === "`") end++;
-        const close = line.indexOf(line.slice(i, end), end);
-        if (close >= 0) { result += line.slice(i, close + end - i); i = close + end - i; continue; }
-      }
-      if (line[i] === "!" && line[i + 1] === "[") {
-        const mid = line.indexOf("](", i + 2);
-        const close = mid >= 0 ? line.indexOf(")", mid + 2) : -1;
-        if (mid >= 0 && close > mid + 2) {
-          const alt = line.slice(i + 2, mid), target = line.slice(mid + 2, close).trim().replace(/[\u0000-\u0020]+/g, "");
-          if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(target)) {
-            result += alt;
-            i = close + 1;
-            continue;
-          }
-        }
-      }
-      result += line[i] === "<" ? "&lt;" : line[i];
-      i++;
-    }
-    out.push(result);
-  }
-  return out.join("\n");
-}
-
-function urlSchemeOf(value) {
-  const cleaned = String(value || "").replace(/[\u0000-\u0020]+/g, "");
-  if (!cleaned) return "";
-  if (cleaned.startsWith("//")) return "network";
-  const match = /^([a-z][a-z0-9+.-]*):/i.exec(cleaned);
-  return match ? match[1].toLowerCase() : "";
-}
-
-function isSafeLinkUrl(value) {
-  const scheme = urlSchemeOf(value);
-  return !scheme || ALLOWED_LINK_SCHEMES.has(scheme);
-}
-
-function sanitizeRenderedDom(root) {
-  if (!root || typeof root.querySelectorAll !== "function") return;
-  const nodes = [...root.querySelectorAll("*")];
-  for (let i = nodes.length - 1; i >= 0; i--) {
-    const node = nodes[i], tag = node.tagName?.toLowerCase?.() || "";
-    if (BLOCKED_TAGS.has(tag)) { node.remove(); continue; }
-    if (tag === "img") {
-      const src = node.getAttribute?.("src") || "";
-      if (urlSchemeOf(src)) {
-        const alt = node.getAttribute?.("alt") || "";
-        node.replaceWith?.(alt ? node.ownerDocument.createTextNode(alt) : "");
-        if (node.parentNode) node.remove();
-        continue;
-      }
-    }
-    for (const attr of [...(node.attributes || [])]) {
-      const name = String(attr.name || "").toLowerCase(), value = attr.value || "";
-      if (name.startsWith("on") || ["srcdoc", "formaction", "xlink:href", "action", "ping", "background", "poster", "srcset", "style"].includes(name)) {
-        node.removeAttribute(attr.name);
-        continue;
-      }
-      if ((name === "href" || name === "data-href") && !isSafeLinkUrl(value)) {
-        node.removeAttribute(attr.name);
-        if (tag === "a") {
-          node.removeAttribute("href");
-          node.removeAttribute("data-href");
-          node.removeAttribute("target");
-          node.classList?.remove?.("external-link", "internal-link");
-        }
-        continue;
-      }
-      if ((name === "src" || name === "data") && urlSchemeOf(value)) {
-        node.removeAttribute(attr.name);
-      }
-    }
-  }
-  coreSanitizeDom(root, { extraBlockedTags: ["SVG", "MATH", "AUDIO", "VIDEO", "SOURCE", "PICTURE", "CANVAS"] });
+function plainParagraphs(source) {
+  if (!source.trim()) return [];
+  if (PLAIN_TEXT_SYNTAX.test(source)) return null;
+  const lines = source.replace(/\r\n?/g, "\n").replace(/^(?:[ \t]*\n)+/, "").replace(/(?:\n[ \t]*)+$/, "");
+  const paragraphs = lines.split(/\n(?:[ \t]*\n)+/);
+  if (paragraphs.some(paragraph => paragraph.includes("\n") || PLAIN_TEXT_BLOCK_START.test(paragraph))) return null;
+  return paragraphs.map(paragraph => paragraph.trim());
 }
 
 function renderMarkdown(owner, parent, text, app, sourcePath = "") {
@@ -267,30 +229,27 @@ function renderMarkdown(owner, parent, text, app, sourcePath = "") {
   if (previous?.source === source && previous.sourcePath === sourcePath) return;
   clearMarkdown(owner, parent);
   parent.replaceChildren();
+  const paragraphs = plainParagraphs(source);
+  if (paragraphs) {
+    const plain = element(parent, "div", undefined, "orbit-decisions-markdown");
+    for (const paragraph of paragraphs) element(plain, "p", paragraph);
+    owner.markdownViews.set(parent, { component: null, source, sourcePath });
+    return;
+  }
   const component = new Component();
   owner.addChild(component);
   const entry = { component, source, sourcePath };
   owner.markdownViews.set(parent, entry);
   const target = element(parent, "div", undefined, "orbit-decisions-markdown");
-  const fail = () => {
-    if (owner.markdownViews.get(parent) === entry) target.textContent = source;
-  };
-  try {
-    const escaped = escapeUnsafeMarkdownHtml(source);
-    const scratch = parent.ownerDocument?.createElement ? parent.ownerDocument.createElement("div") : null;
-    if (!scratch) {
-      Promise.resolve(MarkdownRenderer.render(app, escaped, target, sourcePath, component)).then(() => {
-        if (owner.markdownViews.get(parent) === entry) sanitizeRenderedDom(target);
-      }).catch(fail);
-      return;
-    }
-    Promise.resolve(MarkdownRenderer.render(app, escaped, scratch, sourcePath, component)).then(() => {
-      if (owner.markdownViews.get(parent) !== entry) return;
-      sanitizeRenderedDom(scratch);
-      while (scratch.firstChild) target.appendChild(scratch.firstChild);
-      if (!target.firstChild && scratch.textContent) target.textContent = scratch.textContent;
-    }).catch(fail);
-  } catch (_) { fail(); }
+  const current = () => owner.markdownViews.get(parent) === entry;
+  const scratch = parent.ownerDocument.createElement("div");
+  renderSafeMarkdown(app, source, scratch, sourcePath, component, { policy: "strict" }).then(() => {
+    if (!current()) return;
+    while (scratch.firstChild) target.appendChild(scratch.firstChild);
+    if (!target.firstChild && scratch.textContent) target.textContent = scratch.textContent;
+  }).catch(() => {
+    if (current()) target.textContent = source;
+  });
 }
 
-module.exports = { element, button, kitButton, setLabel, setButtonIcon, chip, field, advancedSection, option, checkbox, liveField, fieldBlock, uniqueId, iconButton, feedbackLine, report, personName, person, namesOf, sentence, clearMarkdown, escapeUnsafeMarkdownHtml, isSafeLinkUrl, sanitizeRenderedDom, renderMarkdown };
+module.exports = { LONG_TOAST_MS, element, button, kitButton, setLabel, setButtonIcon, chip, field, advancedSection, option, checkbox, liveField, lazyField, busy, fieldBlock, uniqueId, iconButton, feedbackLine, report, personName, person, membersKey, namesOf, sentence, undoToast, clearMarkdown, renderMarkdown };
