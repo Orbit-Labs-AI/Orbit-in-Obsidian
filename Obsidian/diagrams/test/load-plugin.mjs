@@ -109,7 +109,15 @@ function createFakeElement(tag, ownerDocument) {
       return false;
     },
     get firstElementChild() { return el.children[0] || null; },
+    contains(node) {
+      for (let cur = node; cur; cur = cur.parentElement) if (cur === el) return true;
+      return false;
+    },
     appendChild(child) {
+      if (child.nodeType === 11) {
+        for (const moved of [...child.children]) el.appendChild(moved);
+        return child;
+      }
       if (child.parentElement) child.remove();
       child.parentElement = el;
       el.children.push(child);
@@ -173,13 +181,13 @@ function createFakeElement(tag, ownerDocument) {
       const selectors = String(selector).split(",").map((s) => s.trim()).filter(Boolean);
       let cur = el;
       while (cur) {
-        if (selectors.some((sel) => matchesSimpleSelector(cur, sel))) return cur;
+        if (selectors.some((sel) => matchesDescendantSelector(cur, null, sel))) return cur;
         cur = cur.parentElement;
       }
       return null;
     },
     matches(selector) {
-      return String(selector).split(",").map((s) => s.trim()).some((sel) => matchesSimpleSelector(el, sel));
+      return String(selector).split(",").map((s) => s.trim()).some((sel) => matchesDescendantSelector(el, null, sel));
     },
     querySelectorAll(selector) {
       const out = [];
@@ -298,6 +306,11 @@ export function createDomHarness() {
     defaultView: null,
     createElement(tag) { return createFakeElement(tag, doc); },
     createElementNS(_ns, tag) { return createFakeElement(tag, doc); },
+    createDocumentFragment() {
+      const fragment = createFakeElement("#fragment", doc);
+      fragment.nodeType = 11;
+      return fragment;
+    },
     getElementById(id) {
       return doc.body.querySelectorAll(`[id="${id}"]`)[0] || null;
     },
@@ -432,11 +445,21 @@ export function createFakeApp({ treeSpec = {}, files = {}, plugins = {}, mermaid
   return app;
 }
 
+function versionAtLeast(have, want) {
+  const a = String(have).split(".").map(Number);
+  const b = String(want).split(".").map(Number);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+  }
+  return true;
+}
+
 export function loadDiagrams(names = [], {
   locale = "en",
   dom = createDomHarness(),
   mermaid = null,
   markdownRenderer = null,
+  apiVersion = null,
   overrides: extraOverrides = {},
   host: extraHost = {},
 } = {}) {
@@ -461,6 +484,7 @@ export function loadDiagrams(names = [], {
 
   const postProcessors = [];
   const blockProcessors = new Map();
+  const counters = { mermaidLoads: 0 };
 
   class FakePlugin {
     constructor(app, manifest) {
@@ -524,12 +548,16 @@ export function loadDiagrams(names = [], {
       },
     },
     debounce: (fn) => { const wrapped = (...a) => fn(...a); wrapped.cancel = () => {}; return wrapped; },
-    loadMermaid: async () => mermaid || {
-      detectType: () => "flowchart-v2",
-      initialize() {},
-      registerExternalDiagrams() {},
-      async render(id) { return { svg: `<svg id="${id}" width="300" height="150"></svg>`, diagramType: "flowchart-v2" }; },
+    loadMermaid: async () => {
+      counters.mermaidLoads++;
+      return mermaid || {
+        detectType: () => "flowchart-v2",
+        initialize() {},
+        registerExternalDiagrams() {},
+        async render(id) { return { svg: `<svg id="${id}" width="300" height="150"></svg>`, diagramType: "flowchart-v2" }; },
+      };
     },
+    ...(apiVersion ? { requireApiVersion: (version) => versionAtLeast(apiVersion, version) } : {}),
     setIcon() {},
     setTooltip() {},
     moment: { locale: () => locale },
@@ -543,6 +571,7 @@ export function loadDiagrams(names = [], {
   const picked = {
     postProcessors,
     blockProcessors,
+    counters,
     restoreGlobals() {
       for (const [k, v] of Object.entries(prevGlobal)) {
         if (v === undefined) delete globalThis[k];

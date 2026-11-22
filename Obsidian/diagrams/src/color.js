@@ -92,7 +92,7 @@ function contrast(a, b) {
 const inkOn = (fill, dark, light) => (contrast(fill, dark) >= contrast(fill, light) ? dark : light);
 
 function ramp(stops, t) {
-  const x = Math.min(1, Math.max(0, t)) * (stops.length - 1);
+  const x = (Number.isFinite(t) ? Math.min(1, Math.max(0, t)) : 0) * (stops.length - 1);
   const i = Math.min(stops.length - 2, Math.floor(x));
   return mix(stops[i], stops[i + 1], x - i);
 }

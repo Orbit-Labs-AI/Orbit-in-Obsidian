@@ -25,6 +25,7 @@ test("SLICE7-06: renderCache key isolates heatmap renders by container width whi
     const app = createFakeApp();
     const plugin = new DiagramsPlugin(app, { id: "orbit-diagrams", version: "0.0.2" });
     await plugin.onload();
+    await plugin.loadRenderer();
 
     const hmSource = "heatmap\n  columns [A, B]\n  row R1 [1, 2]";
     const makeContainer = (w) => {

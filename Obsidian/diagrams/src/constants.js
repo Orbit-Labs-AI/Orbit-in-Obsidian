@@ -28,13 +28,36 @@ const CACHE_CHARS = 4e6;
 const CACHE_ITEM = 4e5;
 const ID_TOKEN = '\u0000orbit-id\u0000';
 const SLOW_MS = 100;
+const PELE_FIRST_API_VERSION = '1.15.0';
+const FOLDER_MAP = 'orbit-folders';
+const SPLIT_PLUGIN = 'orbit-split-explorer';
+const MAP_DELAY_MS = 400;
+const FOLDER_MAP_TEXT_CACHE_LIMIT = 64;
+const DIAGNOSTICS_SINK_MIN_VERSION = 1;
+
+function acceptsDiagnostics(sink) {
+  return Boolean(sink) && Number(sink.version) >= DIAGNOSTICS_SINK_MIN_VERSION && typeof sink.push === 'function';
+}
 
 function diagnose(plugin, level, event, ms, data) {
   const sink = plugin?.app?.orbitDiagnostics;
-  if (!sink || sink.version !== 1 || typeof sink.push !== 'function') return;
+  if (!acceptsDiagnostics(sink)) return;
   try {
-    if (!plugin.diagnosticsAttached) { sink.attach?.(plugin.manifest?.id || 'orbit-diagrams'); plugin.diagnosticsAttached = sink; }
-    sink.push({ plugin: plugin.manifest?.id || 'orbit-diagrams', build: plugin.manifest?.version, level, event, ms, data });
+    if (!plugin.diagnosticsAttached && !plugin.unloaded) { sink.attach?.(diagnosticsName(plugin)); plugin.diagnosticsAttached = sink; }
+    sink.push({ plugin: diagnosticsName(plugin), build: plugin.manifest?.version, level, event, ms, data });
+  } catch {}
+}
+
+function diagnosticsName(plugin) {
+  return plugin.manifest?.id || 'orbit-diagrams';
+}
+
+function releaseDiagnostics(plugin) {
+  const sink = plugin.diagnosticsAttached;
+  if (!sink) return;
+  plugin.diagnosticsAttached = null;
+  try {
+    Promise.resolve(sink.detach?.(diagnosticsName(plugin))).catch(() => {});
   } catch {}
 }
 
@@ -67,5 +90,13 @@ module.exports = {
   CACHE_ITEM,
   ID_TOKEN,
   SLOW_MS,
+  PELE_FIRST_API_VERSION,
+  FOLDER_MAP,
+  SPLIT_PLUGIN,
+  MAP_DELAY_MS,
+  FOLDER_MAP_TEXT_CACHE_LIMIT,
+  DIAGNOSTICS_SINK_MIN_VERSION,
+  acceptsDiagnostics,
   diagnose,
+  releaseDiagnostics,
 };

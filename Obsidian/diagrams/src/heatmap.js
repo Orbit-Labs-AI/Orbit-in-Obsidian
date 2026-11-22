@@ -131,24 +131,52 @@ function parseHeatmap(text) {
 }
 
 let measureContext = null;
-function textWidth(text, font) {
-  const s = String(text || '');
-  if (!s) return 0;
+
+function measuringContext() {
   if (!measureContext && typeof document !== 'undefined') {
     const canvas = document.createElement('canvas');
     if (canvas && typeof canvas.getContext === 'function') measureContext = canvas.getContext('2d');
   }
-  if (!measureContext) return s.length * 7.2;
+  return measureContext;
+}
+
+function fontsSettled() {
+  return typeof document === 'undefined' || document.fonts?.status !== 'loading';
+}
+
+function measuredWidth(context, text, font) {
+  context.font = font;
+  return context.measureText(text).width;
+}
+
+function textWidth(text, font) {
+  const s = String(text || '');
+  if (!s) return 0;
+  const context = measuringContext();
+  if (!context) return s.length * 7.2;
   const cacheKey = `${font}\0${s}`;
   const hit = TEXT_WIDTH_CACHE.get(cacheKey);
-  if (hit !== undefined) return hit;
-  measureContext.font = font;
-  const w = measureContext.measureText(s).width;
+  if (hit !== undefined) {
+    TEXT_WIDTH_CACHE.delete(cacheKey);
+    TEXT_WIDTH_CACHE.set(cacheKey, hit);
+    return hit;
+  }
+  const w = measuredWidth(context, s, font);
+  if (!fontsSettled()) return w;
   if (TEXT_WIDTH_CACHE.size >= TEXT_WIDTH_LIMIT) {
     TEXT_WIDTH_CACHE.delete(TEXT_WIDTH_CACHE.keys().next().value);
   }
   TEXT_WIDTH_CACHE.set(cacheKey, w);
   return w;
+}
+
+function probeWidth(text, font) {
+  const context = measuringContext();
+  return context ? measuredWidth(context, text, font) : text.length * 7.2;
+}
+
+function forgetTextWidths() {
+  TEXT_WIDTH_CACHE.clear();
 }
 
 function fitText(text, font, width) {
@@ -157,7 +185,7 @@ function fitText(text, font, width) {
   while (lo <= hi) {
     const mid = (lo + hi) >>> 1;
     const candidate = text.slice(0, mid);
-    if (textWidth(`${candidate}…`, font) <= width) {
+    if (probeWidth(`${candidate}…`, font) <= width) {
       best = candidate;
       lo = mid + 1;
     } else {
@@ -181,6 +209,12 @@ function svgEl(parent, tag, attrs, text) {
   if (text !== undefined) el.textContent = text;
   parent.appendChild(el);
   return el;
+}
+
+function largest(values) {
+  let most = -Infinity;
+  for (const value of values) if (value > most) most = value;
+  return most;
 }
 
 const COS40 = Math.cos((40 * Math.PI) / 180);
@@ -214,12 +248,12 @@ function drawHeatmap(model, svg, p, width) {
     return Math.abs(dHi) < 1e-9 ? 1 : 0.5 * (1 + (v - center) / dHi);
   };
 
-  const rowLabelWidth = Math.min(width * 0.38, Math.max(...model.rows.map(r => textWidth(r.label, labelFont))) + 12);
+  const rowLabelWidth = Math.min(width * 0.38, largest(model.rows.map(r => textWidth(r.label, labelFont))) + 12);
   const cellW = Math.max(22, Math.min(92, (width - rowLabelWidth - 4) / cols));
   const cellH = Math.round(Math.max(26, Math.min(40, cellW * 0.62)));
   const gridW = cellW * cols;
   const colWidths = model.columns.map(c => textWidth(c, smallFont));
-  const colLabelMax = Math.max(...colWidths);
+  const colLabelMax = largest(colWidths);
   const rotate = colLabelMax > cellW - 6;
   const neededHeadH = rotate ? colLabelMax * SIN40 + 20 : 22;
   const headH = rotate ? Math.ceil(Math.min(MAX_ROTATED_HEAD, Math.max(22, neededHeadH))) : 22;
@@ -234,22 +268,19 @@ function drawHeatmap(model, svg, p, width) {
   const top = titleH + headH;
   const gridH = cellH * model.rows.length;
   const legendY = top + gridH + 16;
-  const totalW = Math.max(rowLabelWidth + gridW, ...colEdges, 220);
+  const totalW = Math.max(rowLabelWidth + gridW, largest(colEdges), 220);
   const totalH = legendY + 34;
   const showValues = model.values ?? (cellW >= 30 && cols <= 16);
 
-  svg.replaceChildren?.();
+  svg.replaceChildren();
   svg.setAttribute('viewBox', `0 0 ${Math.ceil(totalW)} ${Math.ceil(totalH)}`);
   svg.setAttribute('width', String(Math.ceil(totalW)));
   svg.setAttribute('height', String(Math.ceil(totalH)));
   const doc = svg.ownerDocument;
-  const frag = typeof doc?.createDocumentFragment === 'function' ? doc.createDocumentFragment() : null;
-  if (frag && !frag.ownerDocument) {
-    try { frag.ownerDocument = doc; } catch {}
-  }
+  const frag = doc.createDocumentFragment();
   const g = doc.createElementNS(SVG_NS, 'g');
   g.setAttribute('class', 'orbit-heatmap');
-  const bodyParent = frag || g;
+  const bodyParent = frag;
   if (model.title) svgEl(bodyParent, 'text', { x: totalW / 2, y: 18, 'text-anchor': 'middle', class: 'orbit-heatmap-title', fill: p.ink, 'font-size': 15, 'font-weight': 600, 'font-family': font }, model.title);
 
   model.columns.forEach((c, i) => {
@@ -293,7 +324,7 @@ function drawHeatmap(model, svg, p, width) {
   legendText(lx, 'start', end(lo));
   legendText(lx + legendW, 'end', end(hi));
   if (center !== null && !(empty && !model.scale)) legendText(lx + legendW / 2, 'middle', formatNumber(center));
-  if (frag) g.appendChild(frag);
+  g.appendChild(frag);
   svg.appendChild(g);
 }
 
@@ -350,6 +381,7 @@ module.exports = {
   parseRowLine,
   parseHeatmap,
   textWidth,
+  forgetTextWidths,
   fitText,
   formatNumber,
   svgEl,

@@ -108,7 +108,7 @@ body button.orbit-diagrams-icon-btn {
   box-shadow: none;
   color: var(--text-muted);
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
+  transition: background-color var(--orbit-ui-feedback, 80ms) ease, color var(--orbit-ui-feedback, 80ms) ease, opacity var(--orbit-ui-feedback, 80ms) ease;
 }
 
 body button.orbit-diagrams-icon-btn.mod-small {
@@ -153,7 +153,7 @@ body button.orbit-diagrams-btn {
   font: 500 13px / 1 var(--font-interface);
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease, opacity 120ms ease, transform 60ms ease;
+  transition: background-color var(--orbit-ui-feedback, 80ms) ease, border-color var(--orbit-ui-feedback, 80ms) ease, box-shadow var(--orbit-ui-feedback, 80ms) ease, opacity var(--orbit-ui-feedback, 80ms) ease, transform var(--orbit-ui-feedback, 80ms) ease;
 }
 
 body button.orbit-diagrams-btn:hover:not(:disabled) {
@@ -191,7 +191,7 @@ body :is(button.orbit-diagrams-icon-btn, button.orbit-diagrams-btn):disabled {
   background: color-mix(in srgb, var(--background-primary) 90%, transparent);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-normal) 9%, transparent), 0 1px 4px rgb(0 0 0 / 0.08);
   opacity: 0;
-  transition: opacity 120ms ease;
+  transition: opacity var(--orbit-ui-fast, 100ms) ease;
 }
 
 .mermaid:hover > .orbit-diagrams-tools,
@@ -610,7 +610,7 @@ body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) {
   color: var(--text-muted) !important;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 150ms ease;
+  transition: opacity var(--orbit-ui-fast, 100ms) ease;
 }
 
 body.orbit-diagrams-pele .mermaid:is(:hover, :focus-within) > :is(.pele-zoom, .orbit-diagrams-tools) {

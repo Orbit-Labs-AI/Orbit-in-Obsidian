@@ -26,11 +26,6 @@ function crop(svg) {
   return true;
 }
 
-function innerWidth(div) {
-  const cs = getComputedStyle(div);
-  return div.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-}
-
 function onScreen(element) {
   const rect = element.getBoundingClientRect();
   const height = element.ownerDocument.defaultView?.innerHeight || 0;
@@ -49,4 +44,4 @@ function linkLabels(svg) {
   }
 }
 
-module.exports = { crop, innerWidth, onScreen, linkLabels };
+module.exports = { crop, onScreen, linkLabels };

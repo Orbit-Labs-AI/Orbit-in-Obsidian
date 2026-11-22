@@ -46,7 +46,7 @@ class DiagramsSettingTab extends PluginSettingTab {
     new Setting(containerEl).setName(t.look).setHeading();
     toggle('theme', t.theme, t.themeDesc);
     toggle('fullView', t.fullViewName, t.fullViewDesc);
-    if (!plugin.peleCapabilities?.autoFit) {
+    if (!plugin.peleMode) {
       new Setting(containerEl).setName(t.size).setHeading();
       toggle('fit', t.fitName, t.fitDesc);
       toggle('wide', t.wide, t.wideDesc);

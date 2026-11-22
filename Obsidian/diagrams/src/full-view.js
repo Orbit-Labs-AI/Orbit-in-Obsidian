@@ -3,6 +3,7 @@
 const { Modal, setIcon } = require('obsidian');
 const { isolateIds, renameCopy } = require('./ids');
 const { peleResetCopySvg } = require('./pele');
+const { nextFrame } = require('../../orbit-core/runtime/frame');
 
 let copyCount = 0;
 
@@ -21,7 +22,7 @@ class FullView extends Modal {
     if (!svg.id) svg.id = `orbit-diagrams-copy-${++copyCount}`;
     isolateIds(svg, `${svg.id}-full`);
     renameCopy(svg, '-full');
-    if (this.plugin.pele && (this.svg.classList?.contains('pele') || !svg.viewBox?.baseVal?.width)) {
+    if (this.plugin.peleMode && (this.svg.classList.contains('pele') || !svg.viewBox?.baseVal?.width)) {
       this.size = peleResetCopySvg(svg, this.svg);
     } else {
       const box = this.svg.viewBox.baseVal;
@@ -91,7 +92,10 @@ class FullView extends Modal {
     this.scope.register([], '+', () => { this.zoom(1.25); return false; });
     this.scope.register([], '-', () => { this.zoom(1 / 1.25); return false; });
     this.scope.register([], '0', () => { this.fitView(); return false; });
-    requestAnimationFrame(() => this.fitView());
+    this.cancelFit = nextFrame(stage.ownerDocument?.defaultView, () => {
+      this.cancelFit = null;
+      this.fitView();
+    });
   }
 
   fitView() {
@@ -130,6 +134,8 @@ class FullView extends Modal {
   }
 
   onClose() {
+    this.cancelFit?.();
+    this.cancelFit = null;
     this.contentEl.empty();
   }
 }

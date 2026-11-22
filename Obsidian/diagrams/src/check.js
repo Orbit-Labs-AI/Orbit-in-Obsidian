@@ -1,9 +1,9 @@
 'use strict';
 
-const { CHECK_ID } = require('./constants');
+const { CHECK_ID, FOLDER_MAP } = require('./constants');
 const { fencedBlocks } = require('../../orbit-core/markdown/fences');
 const { heatmapSource, parseHeatmapSource, peleErrorText } = require('./pele');
-const { FOLDER_MAP, folderByName, validateFolderMapSource } = require('./folder-map');
+const { folderByName, validateFolderMapSource } = require('./folder-map');
 
 function setGlobalCheckReport(value) {
   if (typeof window !== 'undefined') window.orbitDiagramsCheck = value;
@@ -17,8 +17,7 @@ function checkPele(plugin, source) {
     parseHeatmapSource(source);
     return 'heatmap';
   }
-  const engine = plugin.peleOriginal || plugin.pele;
-  const result = engine.render(source, plugin.mountOptions({}));
+  const result = plugin.peleOriginal.render(source, plugin.mountOptions({}));
   return result.mermaidType || result.type;
 }
 
@@ -40,8 +39,8 @@ function rememberCheck(cache, key, value) {
 
 async function validateChartSource(plugin, source, line, lineCount, isFile) {
   const cache = (plugin.checkCache ||= new Map());
-  const engineRef = plugin.pele ? (plugin.peleOriginal || plugin.pele) : plugin.mermaid;
-  const modeKey = plugin.pele
+  const engineRef = plugin.peleMode ? plugin.peleOriginal : plugin.mermaid;
+  const modeKey = plugin.peleMode
     ? `pele:${plugin.styleVersion || 0}:${plugin.settings?.theme ? 1 : 0}`
     : `mermaid:${plugin.signature || ''}`;
   const cacheKey = `${modeKey}\0${source}`;
@@ -52,7 +51,7 @@ async function validateChartSource(plugin, source, line, lineCount, isFile) {
     return buildCheckEntry(hit, line, lineCount, isFile);
   }
 
-  if (plugin.pele) {
+  if (plugin.peleMode) {
     try {
       const type = checkPele(plugin, source);
       const cached = { engineRef, ok: true, type };
@@ -96,20 +95,20 @@ function runCheck(plugin, pathOrText) {
   const runId = (plugin.checkRunId = (plugin.checkRunId || 0) + 1);
   setGlobalCheckReport({ status: 'running', runId, path: input });
 
-  const execute = async () => {
-    const finish = (report) => {
-      const full = { status: 'done', runId, ...report };
-      if (plugin.checkRunId === runId) setGlobalCheckReport(full);
-      return full;
-    };
-    const fail = (error) => finish({ path: input, blocks: 0, failed: 1, results: [{ line: 0, ok: false, error }] });
+  const finish = (report) => {
+    const full = { status: 'done', runId, ...report };
+    if (plugin.checkRunId === runId) setGlobalCheckReport(full);
+    return full;
+  };
+  const fail = (error) => finish({ path: input, blocks: 0, failed: 1, results: [{ line: 0, ok: false, error }] });
 
+  const execute = async () => {
     const vault = plugin.app.vault;
     const file = vault.getAbstractFileByPath(input);
     if (file && !('extension' in file)) return fail('This path is a folder, not a note.');
     if (!file && !input.includes('\n') && /\.(md|canvas)$/i.test(input.trim())) return fail('There is no note at this path.');
-    if (!plugin.mermaid) return fail('Diagrams is still loading. Try again in a moment.');
-    if (!plugin.pele && plugin.app.loadLocalStorage?.('mermaid-vault-trust') !== true) {
+    if (!(await plugin.loadRenderer())) return fail('Diagrams could not load the diagram renderer of this Obsidian version.');
+    if (!plugin.peleMode && plugin.app.loadLocalStorage?.('mermaid-vault-trust') !== true) {
       return fail('Obsidian draws Mermaid diagrams in this vault only after you trust it on this device.');
     }
 
@@ -149,14 +148,15 @@ function runCheck(plugin, pathOrText) {
 
     return finish({
       path: file ? file.path : null,
-      engine: plugin.pele ? 'pele' : 'mermaid',
+      engine: plugin.peleMode ? 'pele' : 'mermaid',
       blocks: results.length,
       failed: results.filter(r => !r.ok).length,
       results,
     });
   };
 
-  plugin.checkQueue = (plugin.checkQueue || Promise.resolve()).then(execute, execute);
+  const settled = () => execute().catch((error) => fail(String(error?.message || error).split('\n')[0]));
+  plugin.checkQueue = (plugin.checkQueue || Promise.resolve()).then(settled, settled);
   return plugin.checkQueue;
 }
 

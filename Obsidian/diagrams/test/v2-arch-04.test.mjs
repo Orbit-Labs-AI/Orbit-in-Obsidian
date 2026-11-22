@@ -28,6 +28,7 @@ test("V2-ARCH-04: Obsidian 1.14 uses scoped container observers and never observ
     const app = createFakeApp();
     const plugin = new DiagramsPlugin(app, { id: "orbit-diagrams", version: "0.0.2" });
     await plugin.onload();
+    await plugin.loadRenderer();
     app.workspace.flushLayoutReady();
 
     const bodySubtreeObs = dom.observerRecords.filter((r) => r.target === dom.doc.body && r.options.subtree === true);
@@ -70,7 +71,7 @@ test("V2-ARCH-04: Obsidian 1.14 uses scoped container observers and never observ
   }
 });
 
-test("V2-ARCH-04: Pele capability fence handles frozen globalThis.pele cleanly and gates autoFit settings", async () => {
+test("V2-ARCH-04: Pele capability fence handles frozen globalThis.pele cleanly, and the size settings show only where Mermaid draws", async () => {
   const dom = createDomHarness();
   const prevPeleDesc = Object.getOwnPropertyDescriptor(globalThis, "pele");
   const fakePele = {
@@ -94,7 +95,7 @@ test("V2-ARCH-04: Pele capability fence handles frozen globalThis.pele cleanly a
     tab.display();
     const names = [...tab.containerEl.querySelectorAll(".setting-item-name")].map((n) => n.textContent);
     assert.equal(names.includes("适应空间"), false);
-    plugin.peleCapabilities = { ...plugin.peleCapabilities, autoFit: false };
+    plugin.peleMode = false;
     tab.display();
     const namesWithCapOff = [...tab.containerEl.querySelectorAll(".setting-item-name")].map((n) => n.textContent);
     assert.equal(namesWithCapOff.includes("适应空间"), true);

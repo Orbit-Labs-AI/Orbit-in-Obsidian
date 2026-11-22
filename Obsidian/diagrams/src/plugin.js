@@ -1,35 +1,47 @@
 'use strict';
 
-const { Plugin, debounce, loadMermaid, moment, setIcon } = require('obsidian');
+const { Plugin, debounce, loadMermaid, moment, requireApiVersion, setIcon } = require('obsidian');
 
 const {
   FONT_SIZE, FRAME_PAD, REDRAW_SHIFT, MIN_CHART, RECENT_MS, SOURCE_LIMIT, CHECK_ID,
   WIDTH_DRIVEN, LIVE, IDENTITY_PLUGIN, SYNC_PLUGIN, PICTURES, PICTURE_FLOOR, SOFT_FLOOR,
   NO_GROW, TABLEAU, PELE_CONFIG, BODY_CLASSES, THEME_DELAY, RESIZE_SETTLE, LAZY_MARGIN,
-  CACHE_CHARS, CACHE_ITEM, ID_TOKEN, SLOW_MS, diagnose,
+  CACHE_CHARS, CACHE_ITEM, ID_TOKEN, SLOW_MS, PELE_FIRST_API_VERSION, FOLDER_MAP, SPLIT_PLUGIN,
+  MAP_DELAY_MS, FOLDER_MAP_TEXT_CACHE_LIMIT, diagnose, releaseDiagnostics,
 } = require('./constants');
 const { DEFAULTS, sanitizeSettings } = require('./settings');
 const { STRINGS } = require('./strings');
-const { mix } = require('./color');
-const { readTheme, buildPalette } = require('./palette');
-const { mermaidConfig, obsidianConfig } = require('./mermaid-config');
-const { withSize, turnDown, keepTurn } = require('./width');
-const { drawHeatmap, parseHeatmap, heatmapDefinition } = require('./heatmap');
 const {
-  peleOf, installPeleWrapper, uninstallPeleWrapper, withDefaults,
+  PELE_GLOBAL_NAME, isPeleRenderer, peleOf, installPeleWrapper, watchPeleGlobal, uninstallPeleWrapper, withDefaults, roomOf,
 } = require('./pele');
-const { isolateIds } = require('./ids');
-const { FullView } = require('./full-view');
-const { FOLDER_MAP, MAP_DELAY, SPLIT_PLUGIN, folderByName, parseFolderMap, folderMapText, FolderMap } = require('./folder-map');
-const { crop, innerWidth, onScreen, linkLabels } = require('./dom-helpers');
-const { runCheck, checkPele } = require('./check');
 const { DiagramsSettingTab } = require('./settings-tab');
 
 const SCOPED_CONTAINER_SELECTOR = '.markdown-preview-view, .cm-editor, .hover-popover, .canvas-wrapper, .modal-container';
 
+function frameTiming() {
+  return require('../../orbit-core/runtime/frame');
+}
+
+function distanceFromView(rect, viewHeight) {
+  if (!rect) return 0;
+  if (rect.bottom < 0) return -rect.bottom;
+  if (rect.top > viewHeight) return rect.top - viewHeight;
+  return 0;
+}
+
+function peleExpected() {
+  if (isPeleRenderer(globalThis[PELE_GLOBAL_NAME])) return true;
+  try {
+    return typeof requireApiVersion === 'function' && requireApiVersion(PELE_FIRST_API_VERSION) === true;
+  } catch {
+    return false;
+  }
+}
+
 class DiagramsPlugin extends Plugin {
   async onload() {
     this.settings = sanitizeSettings(await this.loadData());
+    if (this.unloaded) return;
     this.sources = new Map();
     this.widths = new Map();
     this.targets = new Map();
@@ -53,17 +65,12 @@ class DiagramsPlugin extends Plugin {
     this.api = { check: (pathOrText) => this.check(pathOrText) };
     this.unturnable = new Set();
     this.queued = new Set();
-    this.mermaid = await loadMermaid();
-    if (this.unloaded) return;
+    this.lifetime = new AbortController();
+    this.folderTexts = new Map();
+    this.folderRevision = 0;
+    this.shownWords = this.t();
     globalThis[LIVE] = this;
-    this.pele = peleOf(this.mermaid);
-    if (this.pele) {
-      this.wrapPele();
-    } else {
-      this.patchRender();
-      this.mermaid.registerExternalDiagrams([heatmapDefinition()]);
-    }
-    this.applySettings({ redraw: false });
+    this.peleMode = peleExpected();
     this.setUpFolderMaps();
 
     this.watch(document);
@@ -76,15 +83,17 @@ class DiagramsPlugin extends Plugin {
       const targetWin = win?.win || windowObj;
       if (doc) this.unwatch(doc, targetWin);
     }));
-    if (!this.pele) {
+    if (this.peleMode) {
+      this.registerEvent(this.app.workspace.on('layout-change', () => this.pruneDeferred()));
+    } else {
       const syncAll = () => this.syncWatchers();
       this.registerEvent(this.app.workspace.on('layout-change', syncAll));
       this.registerEvent(this.app.workspace.on('active-leaf-change', syncAll));
     }
-    const themeChanged = debounce(() => requestAnimationFrame(() => this.refreshTheme()), THEME_DELAY, true);
+    const themeChanged = debounce(() => this.refreshThemeNextFrame(), THEME_DELAY, true);
     this.register(() => themeChanged.cancel?.());
     this.registerEvent(this.app.workspace.on('css-change', () => { this.themeEpoch++; themeChanged(); }));
-    if (!this.pele) {
+    if (!this.peleMode) {
       this.innerHeight = window.innerHeight;
       this.registerDomEvent(window, 'resize', () => {
         if (window.innerHeight === this.innerHeight) return;
@@ -97,31 +106,22 @@ class DiagramsPlugin extends Plugin {
     for (const name of ['orbit-identity:preferences', 'orbit-language:changed', 'orbit-identity:loaded', 'orbit-identity:changed', 'orbit-sync:team-settings']) {
       this.registerEvent(this.app.workspace.on(name, () => this.suiteChanged()));
     }
-    this.app.workspace.onLayoutReady(() => {
-      if (this.unloaded) return;
-      this.purge({ unknownOnly: true });
-      if (this.pele) {
-        this.app.workspace.trigger('post-processor-change');
-      } else {
-        this.syncWatchers();
-        this.registerMarkdownPostProcessor((el) => {
-          if (this.unloaded) return;
-          if (el.classList?.contains('mermaid')) this.queue(el);
-          for (const div of el.getElementsByClassName?.('mermaid') || []) this.queue(div);
-        });
-      }
-    });
+    if (this.peleMode) this.attachPeleGlobal();
+    else this.loadRenderer();
+    this.app.workspace.onLayoutReady(() => this.startAfterLayout());
   }
 
   onunload() {
     this.unloaded = true;
     if (globalThis[LIVE] === this) delete globalThis[LIVE];
-    if (this.frame) this.cancelFrame();
-    if (this.pele) {
+    this.lifetime?.abort();
+    this.cancelQueuedFrame?.();
+    this.cancelThemeFrame?.();
+    if (this.peleMode) {
       uninstallPeleWrapper(this);
-    } else {
-      if (this.mermaid && this.mermaid.render === this.wrappedRender) this.mermaid.render = this.originalRender;
-      this.mermaid?.initialize(obsidianConfig());
+    } else if (this.mermaidStarted) {
+      if (this.mermaid.render === this.wrappedRender) this.mermaid.render = this.originalRender;
+      this.mermaid.initialize(require('./mermaid-config').obsidianConfig());
     }
     for (const observer of this.resizers?.values() || []) observer.disconnect();
     for (const observer of this.lazyObservers?.values() || []) observer.disconnect();
@@ -133,9 +133,96 @@ class DiagramsPlugin extends Plugin {
     for (const state of this.watchers?.values() || []) this.disconnectWatcherState(state);
     this.watchers?.clear();
     for (const doc of this.documents()) for (const cls of BODY_CLASSES) doc.body.removeClass(cls);
-    if (!this.mermaid) return;
+    releaseDiagnostics(this);
+    if (!this.peleWrapped && !this.mermaidStarted) return;
     this.purge();
     this.app.workspace.trigger('post-processor-change');
+  }
+
+  attachPeleGlobal() {
+    const present = globalThis[PELE_GLOBAL_NAME];
+    if (present !== undefined) {
+      this.attachPele(present);
+      return;
+    }
+    if (!watchPeleGlobal(this, (pele) => this.attachPele(pele))) this.loadRenderer();
+  }
+
+  attachPele(pele) {
+    if (this.unloaded || this.peleOriginal) return;
+    const wrapped = installPeleWrapper(this, pele);
+    if (wrapped && this.layoutStarted) this.claimDrawnDiagrams();
+  }
+
+  loadRenderer() {
+    this.rendererLoad ||= this.startRenderer().catch((error) => {
+      diagnose(this, 'warn', 'diagrams.renderer-error', undefined, { name: error?.name });
+      return false;
+    });
+    return this.rendererLoad;
+  }
+
+  async startRenderer() {
+    if (this.peleMode && this.peleOriginal) return true;
+    const mermaid = await loadMermaid();
+    if (this.unloaded) return false;
+    this.mermaid = mermaid;
+    const pele = peleOf(mermaid);
+    if (this.peleMode) {
+      if (!this.peleOriginal && pele) this.attachPele(pele);
+      if (!this.peleOriginal) diagnose(this, 'warn', 'diagrams.renderer-mismatch', undefined, { engine: 'pele' });
+      return Boolean(this.peleOriginal);
+    }
+    if (pele || typeof mermaid?.registerExternalDiagrams !== 'function') {
+      diagnose(this, 'warn', 'diagrams.renderer-mismatch', undefined, { engine: 'mermaid' });
+      return false;
+    }
+    this.startMermaid(mermaid);
+    return true;
+  }
+
+  startMermaid(mermaid) {
+    this.patchRender();
+    mermaid.registerExternalDiagrams([require('./heatmap').heatmapDefinition()]);
+    this.mermaidStarted = true;
+    this.applySettings({ redraw: false });
+    if (this.layoutStarted) {
+      this.syncWatchers();
+      this.purge({ unknownOnly: true });
+    }
+    this.registerMarkdownPostProcessor((el) => {
+      if (this.unloaded) return;
+      if (el.classList?.contains('mermaid')) this.queue(el);
+      for (const div of el.getElementsByClassName?.('mermaid') || []) this.queue(div);
+    });
+  }
+
+  startAfterLayout() {
+    if (this.unloaded) return;
+    this.layoutStarted = true;
+    this.listenToFolders();
+    if (this.peleMode) {
+      if (this.peleWrapped) this.claimDrawnDiagrams();
+      return;
+    }
+    if (!this.mermaidStarted) return;
+    this.syncWatchers();
+    this.claimDrawnDiagrams();
+  }
+
+  claimDrawnDiagrams() {
+    if (this.unloaded) return 0;
+    const removed = this.purge({ unknownOnly: true });
+    if (removed) this.app.workspace.trigger('post-processor-change');
+    return removed;
+  }
+
+  refreshThemeNextFrame() {
+    this.cancelThemeFrame?.();
+    this.cancelThemeFrame = frameTiming().nextFrame(window, () => {
+      this.cancelThemeFrame = null;
+      this.refreshTheme();
+    });
   }
 
   disconnectWatcherState(state) {
@@ -147,26 +234,43 @@ class DiagramsPlugin extends Plugin {
 
   setUpFolderMaps() {
     this.folderMaps = new Set();
-    this.registerMarkdownCodeBlockProcessor(FOLDER_MAP, (source, el, ctx) => ctx.addChild(new FolderMap(this, el, source, ctx.sourcePath)));
-    const redraw = debounce(() => { for (const map of [...this.folderMaps]) map.changed(); }, MAP_DELAY, true);
-    this.register(() => redraw.cancel?.());
-    const folderEvent = (file) => { if (Array.isArray(file?.children)) redraw(); };
-    this.app.workspace.onLayoutReady(() => {
-      if (this.unloaded) return;
-      if (this.folderMaps.size) redraw();
-      this.registerEvent(this.app.vault.on('create', folderEvent));
-      this.registerEvent(this.app.vault.on('delete', folderEvent));
-      this.registerEvent(this.app.vault.on('rename', folderEvent));
+    this.registerMarkdownCodeBlockProcessor(FOLDER_MAP, (source, el, ctx) => {
+      const { FolderMap } = require('./folder-map');
+      ctx.addChild(new FolderMap(this, el, source, ctx.sourcePath));
     });
-    this.registerEvent(this.app.workspace.on('orbit-split-view:changed', redraw));
+    this.redrawFolderMaps = debounce(() => { for (const map of [...this.folderMaps]) map.changed(); }, MAP_DELAY_MS, true);
+    this.register(() => this.redrawFolderMaps.cancel?.());
+    this.registerEvent(this.app.workspace.on('orbit-split-view:changed', () => this.foldersChanged()));
+  }
+
+  listenToFolders() {
+    const folderEvent = (file) => { if (Array.isArray(file?.children)) this.foldersChanged(); };
+    this.folderRevision++;
+    if (this.folderMaps.size) this.redrawFolderMaps();
+    this.registerEvent(this.app.vault.on('create', folderEvent));
+    this.registerEvent(this.app.vault.on('delete', folderEvent));
+    this.registerEvent(this.app.vault.on('rename', folderEvent));
+  }
+
+  foldersChanged() {
+    this.folderRevision++;
+    this.redrawFolderMaps();
   }
 
   folderMapText(source) {
-    const vault = this.app.vault, words = this.t();
+    const vault = this.app.vault, words = this.t(), name = vault.getName();
     let split = null;
     try { split = this.app.plugins?.plugins?.[SPLIT_PLUGIN]?.api ?? null; } catch { split = null; }
-    return folderMapText({ root: vault.getRoot(), name: vault.getName(), get: (path) => vault.getAbstractFileByPath(path) ?? folderByName(vault.getRoot(), path) },
+    const kept = this.folderTexts.get(source);
+    if (kept && kept.revision === this.folderRevision && kept.words === words && kept.split === split && kept.name === name) return kept.text;
+    const { folderByName, parseFolderMap, folderMapText } = require('./folder-map');
+    const root = vault.getRoot();
+    const text = folderMapText({ root, name, get: (path) => vault.getAbstractFileByPath(path) ?? folderByName(root, path) },
       parseFolderMap(source), split, { upper: words.mapUpper, middle: words.mapMiddle, agent: words.mapAgent });
+    this.folderTexts.delete(source);
+    this.folderTexts.set(source, { revision: this.folderRevision, words, split, name, text });
+    if (this.folderTexts.size > FOLDER_MAP_TEXT_CACHE_LIMIT) this.folderTexts.delete(this.folderTexts.keys().next().value);
+    return text;
   }
 
   refreshFolderMaps() {
@@ -196,9 +300,17 @@ class DiagramsPlugin extends Plugin {
 
   suiteChanged() {
     if (this.unloaded) return;
+    this.followLanguage();
+    this.redrawSettings();
+  }
+
+  followLanguage() {
+    const words = this.t();
+    if (words === this.shownWords) return false;
+    this.shownWords = words;
     this.relabel();
     this.refreshFolderMaps();
-    this.redrawSettings();
+    return true;
   }
 
   relabel() {
@@ -218,17 +330,14 @@ class DiagramsPlugin extends Plugin {
   }
 
   settingsChanged(before) {
-    const drawn = !before || before.theme !== this.settings.theme || (!this.pele && before.fit !== this.settings.fit);
+    const drawn = !before || before.theme !== this.settings.theme || (!this.peleMode && before.fit !== this.settings.fit);
     this.applySettings({ redraw: drawn });
     if (!drawn) this.queueAll();
-    if (before?.language !== this.settings.language) {
-      this.relabel();
-      this.refreshFolderMaps();
-    }
+    this.followLanguage();
   }
 
   async onExternalSettingsChange() {
-    if (this.unloaded || !this.mermaid) return;
+    if (this.unloaded || !this.settings) return;
     let data;
     try { data = await this.loadData(); } catch (error) { console.error('[Diagrams] could not read the settings', error); return; }
     const next = sanitizeSettings(data);
@@ -242,17 +351,19 @@ class DiagramsPlugin extends Plugin {
   applySettings({ redraw }) {
     const s = this.settings;
     for (const doc of this.documents()) this.markBody(doc);
-    if (this.pele) {
+    if (this.peleMode) {
       this.styleVersion++;
       if (redraw) this.redrawAll(true);
       return;
     }
+    if (!this.mermaidStarted) return;
     this.palette = this.paletteFor(document).palette;
     const signature = this.signatureOf(this.palette);
     if (signature !== this.signature) {
       this.signature = signature;
       this.renderCache.clear();
       this.renderCacheChars = 0;
+      const { mermaidConfig, obsidianConfig } = require('./mermaid-config');
       this.mermaid.initialize(s.theme ? mermaidConfig(this.palette) : obsidianConfig());
     }
     if (redraw) this.redrawAll(true);
@@ -263,13 +374,9 @@ class DiagramsPlugin extends Plugin {
     const body = doc.body;
     body.toggleClass('orbit-diagrams', true);
     body.toggleClass('orbit-diagrams-theme', s.theme);
-    body.toggleClass('orbit-diagrams-fit', s.fit && !this.pele);
-    body.toggleClass('orbit-diagrams-pele', Boolean(this.pele));
+    body.toggleClass('orbit-diagrams-fit', s.fit && !this.peleMode);
+    body.toggleClass('orbit-diagrams-pele', Boolean(this.peleMode));
     body.toggleClass('orbit-diagrams-full', s.fullView);
-  }
-
-  wrapPele() {
-    installPeleWrapper(this, this.pele);
   }
 
   withTools(element, options = {}) {
@@ -307,19 +414,56 @@ class DiagramsPlugin extends Plugin {
     const win = element.ownerDocument.defaultView || window;
     let observer = this.lazyObservers.get(win);
     if (!observer) {
-      observer = new win.IntersectionObserver((entries) => {
-        for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
-          const waiting = this.deferred.get(entry.target);
-          if (waiting) waiting.start();
-          else observer.unobserve(entry.target);
-        }
-      }, { rootMargin: LAZY_MARGIN });
+      observer = new win.IntersectionObserver((entries) => this.cameNear(win, entries), { rootMargin: LAZY_MARGIN });
       this.lazyObservers.set(win, observer);
     }
-    for (const [el, other] of this.deferred) if (!el.isConnected) this.undefer(other);
     this.deferred.set(element, handle);
     observer.observe(element);
+    this.pruneSoon();
+  }
+
+  cameNear(win, entries) {
+    const viewHeight = win.innerHeight || 0;
+    const near = new Map();
+    for (const entry of entries) {
+      const handle = this.deferred.get(entry.target);
+      if (!handle) {
+        this.lazyObservers.get(win)?.unobserve(entry.target);
+        continue;
+      }
+      if (entry.isIntersecting) near.set(handle, distanceFromView(entry.boundingClientRect, viewHeight));
+      else near.delete(handle);
+    }
+    if (!near.size) return;
+    const ordered = [...near].sort((a, b) => a[1] - b[1]).map(([handle]) => handle);
+    this.inSlices(win, ordered, (handle) => handle.start());
+  }
+
+  inSlices(win, handles, step) {
+    if (this.unloaded || !handles.length) return Promise.resolve();
+    const guarded = (handle) => {
+      try {
+        step(handle);
+      } catch (error) {
+        diagnose(this, 'warn', 'diagrams.mount-error', undefined, { engine: 'pele', name: error?.name });
+      }
+    };
+    return frameTiming().sliceWork(handles, guarded, { win, signal: this.lifetime.signal })
+      .catch((error) => diagnose(this, 'warn', 'diagrams.mount-error', undefined, { engine: 'pele', name: error?.name }));
+  }
+
+  pruneSoon() {
+    if (this.pruneQueued || this.unloaded) return;
+    this.pruneQueued = true;
+    frameTiming().frameScheduler(window).task(() => {
+      this.pruneQueued = false;
+      this.pruneDeferred();
+    }, { priority: 'background', signal: this.lifetime.signal })
+      .catch((error) => diagnose(this, 'warn', 'diagrams.mount-error', undefined, { engine: 'pele', name: error?.name }));
+  }
+
+  pruneDeferred() {
+    for (const [element, handle] of [...this.deferred]) if (!element.isConnected) this.undefer(handle);
   }
 
   undefer(handle) {
@@ -332,6 +476,7 @@ class DiagramsPlugin extends Plugin {
   paletteFor(doc) {
     const kept = this.palettes.get(doc);
     if (kept && kept.epoch === this.themeEpoch) return kept;
+    const { readTheme, buildPalette } = require('./palette');
     const palette = buildPalette(readTheme(doc));
     const entry = { epoch: this.themeEpoch, palette, key: JSON.stringify(palette) };
     this.palettes.set(doc, entry);
@@ -342,13 +487,15 @@ class DiagramsPlugin extends Plugin {
     return JSON.stringify({ palette, theme: this.settings.theme, fit: this.settings.fit });
   }
 
-  cacheKey(id, type, source, width, signature) {
+  cacheKey(id, type, source, width) {
     if (!this.cacheable(id, source)) return null;
-    const cacheWidth = type === 'heatmap' || WIDTH_DRIVEN.has(type) ? (width || 0) : '';
-    return `${cacheWidth}\0${signature || ''}\0${source}`;
+    const sized = this.settings.fit && (type === 'heatmap' || WIDTH_DRIVEN.has(type));
+    return `${sized ? (width || 0) : ''}\0${source}`;
   }
 
   patchRender() {
+    const { withSize } = require('./width');
+    const { mix } = require('./color');
     const mermaid = this.mermaid;
     const original = mermaid.render;
     this.originalRender = original;
@@ -366,7 +513,7 @@ class DiagramsPlugin extends Plugin {
         source = withSize(text, type, width);
         plugin.widths.set(id, width);
       }
-      const key = plugin.cacheKey(id, type, source, width, signature);
+      const key = plugin.cacheKey(id, type, source, width);
       const kept = key && plugin.renderCache.get(key);
       try {
         if (kept) {
@@ -430,13 +577,13 @@ class DiagramsPlugin extends Plugin {
   }
 
   parseHeatmap(text) {
-    return parseHeatmap(text);
+    return require('./heatmap').parseHeatmap(text);
   }
 
   drawHeatmap(model, id) {
     let svg = null;
     for (const doc of this.documents()) if ((svg = doc.getElementById(id))) break;
-    if (svg) drawHeatmap(model, svg, this.palette || buildPalette(readTheme(document)), this.widthFor(id) || 640);
+    if (svg) require('./heatmap').drawHeatmap(model, svg, this.palette || this.paletteFor(document).palette, this.widthFor(id) || 640);
   }
 
   queueAddedMermaidNodes(records) {
@@ -478,25 +625,16 @@ class DiagramsPlugin extends Plugin {
   }
 
   syncWatchers() {
-    if (this.unloaded || this.pele) return;
+    if (this.unloaded || this.peleMode) return;
     for (const doc of this.watchers.keys()) this.syncDocumentWatchers(doc);
   }
 
   watch(doc) {
     if (this.watchers.has(doc)) return;
     this.markBody(doc);
-    if (this.pele) { this.watchers.set(doc, null); return; }
+    if (this.peleMode) { this.watchers.set(doc, null); return; }
     const WinObserver = doc.defaultView?.MutationObserver || MutationObserver;
-    const rootObserver = new WinObserver((records) => {
-      let dirty = false;
-      for (const record of records) {
-        if (record.addedNodes.length || record.removedNodes.length) {
-          dirty = true;
-          break;
-        }
-      }
-      if (dirty) this.syncDocumentWatchers(doc);
-    });
+    const rootObserver = new WinObserver((records) => this.bodyChildrenChanged(doc, records));
     rootObserver.observe(doc.body, { childList: true, subtree: false });
     const state = { rootObserver, containers: new Map() };
     this.watchers.set(doc, state);
@@ -504,7 +642,31 @@ class DiagramsPlugin extends Plugin {
     for (const div of doc.body.getElementsByClassName('mermaid')) this.queue(div);
   }
 
+  bodyChildrenChanged(doc, records) {
+    const state = this.watchers.get(doc);
+    if (!state || this.unloaded) return;
+    let removed = false;
+    for (const record of records) {
+      if (record.removedNodes.length) removed = true;
+      for (const node of record.addedNodes) {
+        if (node.nodeType !== 1) continue;
+        if (node.matches?.(SCOPED_CONTAINER_SELECTOR)) this.observeContainer(doc, state, node);
+        else for (const container of node.querySelectorAll?.(SCOPED_CONTAINER_SELECTOR) || []) this.observeContainer(doc, state, container);
+      }
+    }
+    if (!removed) return;
+    for (const [container, observer] of [...state.containers]) {
+      if (container.isConnected) continue;
+      observer.disconnect();
+      state.containers.delete(container);
+    }
+  }
+
   unwatch(doc, win) {
+    if (this.cancelQueuedFrame && this.queuedFrameWindow === win) {
+      this.cancelQueuedFrame();
+      this.flushOnFrameOf(window);
+    }
     this.disconnectWatcherState(this.watchers.get(doc));
     this.watchers.delete(doc);
     for (const map of [this.waiters, this.resizers, this.lazyObservers]) {
@@ -561,38 +723,36 @@ class DiagramsPlugin extends Plugin {
   queue(div) {
     if (this.unloaded || div.parentElement === div.ownerDocument.body || div.classList.contains('orbit-diagrams-temp')) return;
     const container = div.closest?.(SCOPED_CONTAINER_SELECTOR);
-    if (container && !this.pele && this.watchers.has(div.ownerDocument)) {
+    if (container && !this.peleMode && this.watchers.has(div.ownerDocument)) {
       this.observeContainer(div.ownerDocument, this.watchers.get(div.ownerDocument), container);
     }
     this.queued.add(div);
-    if (this.frame) return;
-    const flush = () => {
-      if (!this.frame) return;
-      this.cancelFrame();
-      const list = [...this.queued].filter((el) => el.isConnected);
-      this.queued.clear();
-      if (this.pele) for (const el of list) this.decorate(el);
-      else this.layoutAll(list);
-      for (const d of this.waiting) {
-        if (d.isConnected) continue;
-        this.waiting.delete(d);
-        this.waiters.get(d.ownerDocument.defaultView)?.unobserve(d);
-      }
-      for (const space of this.spaces) {
-        if (space.isConnected) continue;
-        this.spaces.delete(space);
-        this.resizers.get(space.ownerDocument.defaultView)?.unobserve(space);
-      }
-    };
-    this.frameWin = div.ownerDocument.defaultView || window;
-    this.frame = this.frameWin.requestAnimationFrame(flush);
-    this.frameTimer = window.setTimeout(flush, 500);
+    if (this.cancelQueuedFrame) return;
+    this.flushOnFrameOf(div.ownerDocument.defaultView || window);
   }
 
-  cancelFrame() {
-    try { this.frameWin?.cancelAnimationFrame(this.frame); } catch {}
-    window.clearTimeout(this.frameTimer);
-    this.frame = this.frameTimer = null;
+  flushOnFrameOf(win) {
+    this.queuedFrameWindow = win;
+    this.cancelQueuedFrame = frameTiming().nextFrame(win, () => this.flushQueued());
+  }
+
+  flushQueued() {
+    this.cancelQueuedFrame = null;
+    this.queuedFrameWindow = null;
+    const list = [...this.queued].filter((el) => el.isConnected);
+    this.queued.clear();
+    if (this.peleMode) for (const el of list) this.decorate(el);
+    else this.layoutAll(list);
+    for (const d of this.waiting) {
+      if (d.isConnected) continue;
+      this.waiting.delete(d);
+      this.waiters.get(d.ownerDocument.defaultView)?.unobserve(d);
+    }
+    for (const space of this.spaces) {
+      if (space.isConnected) continue;
+      this.spaces.delete(space);
+      this.resizers.get(space.ownerDocument.defaultView)?.unobserve(space);
+    }
   }
 
   queueAll() {
@@ -620,10 +780,10 @@ class DiagramsPlugin extends Plugin {
     const known = this.sources.get(svg.id);
     if (known && (known.signature !== this.signature || div.__orbitStale) && !div.__orbitRedrawing) {
       div.__orbitStale = false;
-      later.push(() => this.redraw(div, svg, known, keepTurn(known)));
+      later.push(() => this.redraw(div, svg, known, require('./width').keepTurn(known)));
       return null;
     }
-    if (!svg.__orbitIds) { svg.__orbitIds = true; isolateIds(svg, svg.id); }
+    if (!svg.__orbitIds) { svg.__orbitIds = true; require('./ids').isolateIds(svg, svg.id); }
     this.observeSpace(this.spaceOf(div));
     this.observeSpace(div.closest('.markdown-preview-view, .cm-scroller'), true);
     if (this.settings.fullView) this.addTools(div);
@@ -631,7 +791,7 @@ class DiagramsPlugin extends Plugin {
     div.style.removeProperty('margin-inline');
     div.style.removeProperty('width');
     if (!this.settings.fit) {
-      div.removeClass('orbit-diagrams-pending', 'orbit-diagrams-sparse', 'orbit-diagrams-scroll');
+      div.removeClass('orbit-diagrams-sparse');
       this.scroller(div, svg, false);
       return null;
     }
@@ -640,8 +800,8 @@ class DiagramsPlugin extends Plugin {
 
   measure(job) {
     const { div, svg } = job;
-    job.inner = innerWidth(div);
-    job.ready = job.inner >= 2 && crop(svg);
+    job.inner = roomOf(div);
+    job.ready = job.inner >= 2 && require('./dom-helpers').crop(svg);
     if (!job.ready) return;
     job.extra = this.settings.wide && job.inner < svg.__orbitBox.w ? this.margins(div) : 0;
     const win = div.ownerDocument.defaultView;
@@ -649,8 +809,7 @@ class DiagramsPlugin extends Plugin {
   }
 
   place({ div, svg, inner, ready, extra, viewH }, later) {
-    if (!ready) { div.addClass('orbit-diagrams-pending'); this.wait(div); return; }
-    div.removeClass('orbit-diagrams-pending');
+    if (!ready) { this.wait(div); return; }
     const line = div.__orbitLine = inner;
     const info = this.sources.get(svg.id);
     const box = svg.__orbitBox;
@@ -674,7 +833,7 @@ class DiagramsPlugin extends Plugin {
     if (info?.original && !s.reflow) { later.push(() => this.redraw(div, svg, { ...info, text: info.original })); return; }
     if (s.reflow && info && type === 'flowchart-v2') {
       if (!info.original && inner / box.w < floor * SOFT_FLOOR && !this.unturnable.has(info.text)) {
-        const down = turnDown(info.text);
+        const down = require('./width').turnDown(info.text);
         if (down) { later.push(() => this.redraw(div, svg, { ...info, text: down }, { original: info.text, wideWidth: box.w })); return; }
       } else if (info.original && (box.w >= info.wideWidth || inner / info.wideWidth >= floor)) {
         if (box.w >= info.wideWidth) {
@@ -727,7 +886,6 @@ class DiagramsPlugin extends Plugin {
 
   scroller(div, svg, on) {
     const wrap = svg.parentElement.classList.contains('orbit-diagrams-scroller') ? svg.parentElement : null;
-    div.toggleClass('orbit-diagrams-scroll', on);
     if (on && !wrap) {
       const scroller = div.ownerDocument.createElement('div');
       scroller.className = 'orbit-diagrams-scroller';
@@ -770,7 +928,7 @@ class DiagramsPlugin extends Plugin {
       e.preventDefault();
       e.stopPropagation();
       const current = div.querySelector(':scope > svg, :scope > .orbit-diagrams-scroller > svg');
-      if (current) new FullView(this, current).open();
+      if (current) new (require('./full-view').FullView)(this, current).open();
     });
   }
 
@@ -782,7 +940,7 @@ class DiagramsPlugin extends Plugin {
     tmp.style.visibility = 'hidden';
     tmp.style.position = 'absolute';
     const id = 'm' + Math.random().toString(16).slice(2, 18);
-    const line = div.__orbitLine ?? (div.clientWidth ? innerWidth(div) : 0);
+    const line = div.__orbitLine ?? (div.clientWidth ? roomOf(div) : 0);
     const target = width ?? (WIDTH_DRIVEN.has(info.type) && line ? Math.max(MIN_CHART, Math.round(line)) : null);
     if (target) this.targets.set(id, target);
     let shown = false;
@@ -791,7 +949,7 @@ class DiagramsPlugin extends Plugin {
       const parsed = new DOMParser().parseFromString(svg, 'text/html').body.firstElementChild;
       if (parsed && oldSvg.isConnected && !this.unloaded) {
         const fresh = div.ownerDocument.importNode(parsed, true);
-        linkLabels(fresh);
+        require('./dom-helpers').linkLabels(fresh);
         oldSvg.replaceWith(fresh);
         this.sources.delete(oldSvg.id);
         const entry = this.sources.get(id);
@@ -810,7 +968,9 @@ class DiagramsPlugin extends Plugin {
   }
 
   redrawAll(all) {
-    if (this.pele) { this.restyleAll(all); return; }
+    if (this.peleMode) { this.restyleAll(all); return; }
+    const { onScreen } = require('./dom-helpers');
+    const { keepTurn } = require('./width');
     let unknown = false;
     const known = [];
     for (const doc of this.documents()) {
@@ -831,51 +991,74 @@ class DiagramsPlugin extends Plugin {
 
   restyleAll(all) {
     this.styleVersion++;
+    if (this.unloaded) return;
+    const { onScreen } = require('./dom-helpers');
     let unknown = false;
+    const now = new Map();
     for (const doc of this.documents()) {
       for (const div of [...doc.body.getElementsByClassName('mermaid')]) {
         const handle = this.handles.get(div);
-        if (handle) handle.restyle();
-        else if (all && div.closest('.markdown-preview-view, .cm-embed-block')) unknown = true;
+        if (!handle) {
+          if (all && div.closest('.markdown-preview-view, .cm-embed-block')) unknown = true;
+          continue;
+        }
+        if (!handle.inner) continue;
+        if (this.deferrable(div) && !onScreen(div)) {
+          handle.stale = true;
+          this.defer(handle);
+          continue;
+        }
+        const win = div.ownerDocument.defaultView || window;
+        if (!now.has(win)) now.set(win, []);
+        now.get(win).push(handle);
       }
     }
-    if (unknown) { this.purge({ unknownOnly: true }); this.app.workspace.trigger('post-processor-change'); }
+    for (const [win, handles] of now) this.inSlices(win, handles, (handle) => handle.restyle());
+    if (unknown && this.peleWrapped) { this.purge({ unknownOnly: true }); this.app.workspace.trigger('post-processor-change'); }
   }
 
   check(pathOrText) {
-    return runCheck(this, pathOrText);
-  }
-
-  checkPele(source) {
-    return checkPele(this, source);
+    return require('./check').runCheck(this, pathOrText);
   }
 
   refreshTheme() {
     if (this.unloaded) return;
-    if (this.pele) {
-      for (const heatmap of [...this.heatmaps]) heatmap.refresh();
+    if (this.peleMode) {
+      for (const heatmap of [...this.heatmaps]) this.refreshHeatmap(heatmap);
       return;
     }
+    if (!this.mermaidStarted) return;
     if (this.signatureOf(this.paletteFor(document).palette) === this.signature) return;
     this.applySettings({ redraw: true });
   }
 
+  refreshHeatmap(heatmap) {
+    try {
+      heatmap.refresh();
+    } catch (error) {
+      diagnose(this, 'warn', 'diagrams.heatmap-error', undefined, { engine: 'pele', name: error?.name });
+    }
+  }
+
   purge({ unknownOnly = false } = {}) {
+    let removed = 0;
     for (const doc of this.documents()) {
       for (const div of [...doc.body.querySelectorAll('.markdown-preview-view .mermaid, .cm-embed-block .mermaid')]) {
         if (unknownOnly) {
-          if (this.pele && this.handles.has(div)) continue;
+          if (this.peleMode && this.handles.has(div)) continue;
           const svg = div.querySelector('svg');
-          if (!this.pele && svg && this.sources.has(svg.id)) continue;
+          if (!this.peleMode && svg && this.sources.has(svg.id)) continue;
         }
         if (div.__orbitSettle) { window.clearTimeout(div.__orbitSettle); div.__orbitSettle = null; }
         if (div.__orbitRecheck) { window.clearTimeout(div.__orbitRecheck); div.__orbitRecheck = null; }
         this.waiting.delete(div);
         this.waiters.get(div.ownerDocument?.defaultView)?.unobserve(div);
-        if (this.pele && !unknownOnly) this.handles.get(div)?.destroy?.();
+        if (this.peleMode && !unknownOnly) this.handles.get(div)?.destroy?.();
         div.remove();
+        removed++;
       }
     }
+    return removed;
   }
 }
 
