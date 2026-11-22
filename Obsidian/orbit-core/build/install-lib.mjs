@@ -41,17 +41,13 @@ async function statOrNull(target) {
   catch (error) { if (error.code === "ENOENT") return null; throw error; }
 }
 
-/**
- * Validates and installs built plugin distribution files (`main.js`, `manifest.json`, `styles.css`)
- * into `<vault>/<configDir>/plugins/<id>/` with canonical containment, symlink refusal, and atomic swap/rollback.
- * Preserves existing `data.json`, `device.json`, and unrelated files in the target plugin folder.
- */
 export async function installPlugin({
   sourceDir,
   vaultPath,
   configDirName = ".obsidian",
   replace = true,
   files = DIST_FILES,
+  rename: moveEntry = rename,
 }) {
   if (!sourceDir || typeof sourceDir !== "string") throw new Error("Source directory is required.");
   if (!vaultPath || typeof vaultPath !== "string") throw new Error("Vault path is required.");
@@ -151,8 +147,8 @@ export async function installPlugin({
   }
 
   await mkdir(pluginsPath, { recursive: true });
-  const stageDir = await mkdtemp(path.join(pluginsPath, `.${manifest.id}-stage-`));
-  const backupDir = `${targetPath}.bak-${process.pid}-${Date.now()}`;
+  const stageDir = await mkdtemp(path.join(configReal, `.orbit-install-${manifest.id}-stage-`));
+  const backupDir = path.join(configReal, `.orbit-install-${manifest.id}-backup-${process.pid}-${Date.now()}`);
   let swappedBackup = false;
   let movedStage = false;
   try {
@@ -163,17 +159,17 @@ export async function installPlugin({
       await copyFile(path.join(sourceReal, name), path.join(stageDir, name));
     }
     if (targetStat) {
-      await rename(targetPath, backupDir);
+      await moveEntry(targetPath, backupDir);
       swappedBackup = true;
     }
-    await rename(stageDir, targetPath);
+    await moveEntry(stageDir, targetPath);
     movedStage = true;
     if (swappedBackup) {
       await rm(backupDir, { recursive: true, force: true });
     }
   } catch (error) {
     if (swappedBackup && !movedStage && !(await statOrNull(targetPath))) {
-      await rename(backupDir, targetPath).catch(() => {});
+      await moveEntry(backupDir, targetPath).catch(() => {});
     }
     await rm(stageDir, { recursive: true, force: true }).catch(() => {});
     throw error;

@@ -1,8 +1,19 @@
 "use strict";
-// The preview of the export dialog: the finished PDF, drawn page by page with the PDF reader that Obsidian ships. Pages
-// are drawn when they come into view. A click on a page reports its number; pages left out of the export are dimmed.
 const obsidian = require('obsidian');
 const { clamp } = require('./model');
+
+const PREVIEW_ROOT_MARGIN = '600px 0px';
+const PREVIEW_CANVASES_MAX = 8;
+const PREVIEW_CANVAS_MAX_PIXELS = 6e6;
+const PREVIEW_CANVAS_MAX_SIDE_PX = 16000;
+const PREVIEW_FALLBACK_WIDTH_PX = 800;
+const PREVIEW_FIRST_PAGES = 2;
+
+function releaseCanvas(canvas) {
+  canvas.remove();
+  canvas.width = 0;
+  canvas.height = 0;
+}
 
 class PdfPreview {
   constructor(containerEl, options) {
@@ -13,9 +24,9 @@ class PdfPreview {
     this.token = 0;
     this.slots = [];
     this.included = null;
+    this.releasePages = null;
   }
 
-  // "included" tells whether a page is part of the export; null means all pages.
   setSelection(included) {
     this.included = included;
     for (const slot of this.slots) {
@@ -52,31 +63,45 @@ class PdfPreview {
       slots.push(slot);
     }
 
-    const rendered = new Set();
+    const drawn = new Map(), drawing = new Set(), nearby = new Set();
+    const release = number => {
+      const canvas = drawn.get(number);
+      if (!canvas) return;
+      drawn.delete(number);
+      releaseCanvas(canvas);
+    };
+    const keepWithinLimit = () => {
+      while (drawn.size > PREVIEW_CANVASES_MAX) {
+        const far = [...drawn.keys()].find(number => !nearby.has(number));
+        release(far ?? drawn.keys().next().value);
+      }
+    };
     const renderPage = async (slot) => {
       const number = Number(slot.dataset.page);
-      if (rendered.has(number) || token !== this.token) return;
-      rendered.add(number);
+      if (drawn.has(number) || drawing.has(number) || token !== this.token) return;
+      drawing.add(number);
       try {
         const page = number === 1 ? firstPage : await pdf.getPage(number);
-        const cssWidth = slot.clientWidth || Math.min(naturalWidth, 800);
-        let scale = (cssWidth / base.width) * (window.devicePixelRatio || 1);
-        // Stay inside the limits of a canvas, for example with one long page.
-        scale = Math.min(scale, 16000 / base.height, Math.sqrt(120e6 / (base.width * base.height)));
+        const cssWidth = slot.clientWidth || Math.min(naturalWidth, PREVIEW_FALLBACK_WIDTH_PX);
+        const scale = Math.min((cssWidth / base.width) * (window.devicePixelRatio || 1), PREVIEW_CANVAS_MAX_SIDE_PX / base.height,
+          Math.sqrt(PREVIEW_CANVAS_MAX_PIXELS / (base.width * base.height)));
         const viewport = page.getViewport({ scale });
         const canvas = createEl('canvas');
         canvas.width = Math.max(1, Math.floor(viewport.width));
         canvas.height = Math.max(1, Math.floor(viewport.height));
         await page.render({ canvasContext: canvas.getContext('2d'), viewport, canvas }).promise;
-        if (token !== this.token) return;
-        for (const old of Array.from(slot.querySelectorAll('canvas'))) old.remove();
+        if (token !== this.token || !nearby.has(number)) { releaseCanvas(canvas); return; }
+        for (const old of Array.from(slot.querySelectorAll('canvas'))) releaseCanvas(old);
         slot.appendChild(canvas);
+        drawn.set(number, canvas);
+        keepWithinLimit();
       } catch (e) {
-        rendered.delete(number);
+        release(number);
+      } finally {
+        drawing.delete(number);
       }
     };
 
-    // Keep the place in the document across refreshes.
     const previous = container.querySelector('.orbit-pdf-pages');
     const scrollRatio = previous && previous.scrollHeight > 0 ? container.scrollTop / previous.scrollHeight : 0;
 
@@ -84,12 +109,17 @@ class PdfPreview {
     pagesEl.style.visibility = 'hidden';
     container.appendChild(pagesEl);
     const firstVisible = clamp(Math.floor(scrollRatio * pdf.numPages), 0, pdf.numPages - 1);
-    await Promise.all(slots.slice(firstVisible, firstVisible + 2).map(renderPage));
+    const first = slots.slice(firstVisible, firstVisible + PREVIEW_FIRST_PAGES);
+    for (const slot of first) nearby.add(Number(slot.dataset.page));
+    await Promise.all(first.map(renderPage));
     if (token !== this.token) {
+      for (const number of [...drawn.keys()]) release(number);
       pagesEl.remove();
       pdf.destroy();
       return null;
     }
+    this.releasePages?.();
+    this.releasePages = () => { for (const number of [...drawn.keys()]) release(number); };
     if (previous) previous.remove();
     pagesEl.style.visibility = '';
     this.slots = slots;
@@ -97,8 +127,12 @@ class PdfPreview {
     container.scrollTop = scrollRatio * pagesEl.scrollHeight;
 
     this.observer = new IntersectionObserver((entries) => {
-      for (const entry of entries) if (entry.isIntersecting) renderPage(entry.target);
-    }, { root: container, rootMargin: '600px 0px' });
+      for (const entry of entries) {
+        const number = Number(entry.target.dataset.page);
+        if (entry.isIntersecting) { nearby.add(number); renderPage(entry.target); }
+        else { nearby.delete(number); release(number); }
+      }
+    }, { root: container, rootMargin: PREVIEW_ROOT_MARGIN });
     for (const slot of slots) this.observer.observe(slot);
 
     const old = this.pdf;
@@ -110,9 +144,11 @@ class PdfPreview {
   destroy() {
     this.token++;
     if (this.observer) this.observer.disconnect();
+    this.releasePages?.();
+    this.releasePages = null;
     if (this.pdf) this.pdf.destroy();
     this.pdf = null;
   }
 }
 
-module.exports = { PdfPreview };
+module.exports = { PdfPreview, PREVIEW_CANVASES_MAX, PREVIEW_CANVAS_MAX_PIXELS };

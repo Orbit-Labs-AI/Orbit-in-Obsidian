@@ -1,10 +1,4 @@
 #!/usr/bin/env node
-// Installs Orbit Personal into an Obsidian vault using orbit-core's atomic installer (or a standalone copy when run
-// from an unpacked release archive): validates manifests, refuses symlinks and path escapes, preserves data.json, and
-// carries over Orbit Personal 0.0.1 settings when updating.
-//
-//   node install.mjs <vault> [--from <build folder>] [--config <name>] [--projects <folder>] [--exclude <folder>]...
-//                            [--enable]
 import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';

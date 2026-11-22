@@ -2,10 +2,9 @@
 
 const { TFolder } = require('obsidian');
 const { parseFenceOpen, isFenceClose, isMathFenceLine } = require('../markdown/fences');
-const { safeVaultPath } = require('./settings-core');
+const { safeVaultPath, errorInfo } = require('./settings-core');
 const { parentOf } = require('./hidden');
 
-// Whether `path` is `folder` or inside it; every path is inside the vault root ('').
 function inside(path, folder) {
   if (folder === '') return true;
   const p = String(path), f = String(folder);
@@ -19,8 +18,6 @@ function joinPath(folder, name) {
   return folder ? `${folder}/${name}` : name;
 }
 
-// Where an item at `path` after the steps comes from before them: { path }, { created } for a folder the
-// steps made, or { gone } when the steps moved or removed what was there and nothing took its place.
 function traceOps(ops, path) {
   let current = path;
   for (let index = ops.length - 1; index >= 0; index--) {
@@ -64,28 +61,34 @@ function checkOp(ops, op, kind) {
   return 'unsafe';
 }
 
-function invalidOp(ops, kind) {
-  for (let index = 0; index < ops.length; index++) {
-    const op = ops[index];
-    const reason = checkOp(ops.slice(0, index), op, kind);
-    if (reason && reason !== 'present' && !(op.kind === 'rmdir' && reason === 'missing')) return { op, reason };
+function hasFolderAbove(lowerPath, folders) {
+  if (folders.has('')) return true;
+  for (let slash = lowerPath.indexOf('/'); slash >= 0; slash = lowerPath.indexOf('/', slash + 1)) {
+    if (folders.has(lowerPath.slice(0, slash))) return true;
   }
-  return null;
+  return false;
 }
 
 function outermost(items) {
+  const entries = items.map((item) => ({ item, lower: String(item.path).toLowerCase() }));
+  const folders = new Set(entries.filter(({ item }) => item.folder).map(({ lower }) => lower));
   const seen = new Set();
-  return items.filter((item) => {
-    const key = item.path.toLowerCase();
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return !items.some((other) => other.folder && other.path.toLowerCase() !== key && inside(item.path, other.path));
-  });
+  return entries.filter(({ lower }) => {
+    if (seen.has(lower)) return false;
+    seen.add(lower);
+    return lower === '' || !hasFolderAbove(lower, folders);
+  }).map(({ item }) => item);
 }
 
 function outermostItems(items) {
-  const unique = [...new Set(items)];
-  return unique.filter((item) => !unique.some((other) => other !== item && other instanceof TFolder && inside(item.path, other.path)));
+  const entries = [...new Set(items)].map((item) => ({ item, lower: String(item.path).toLowerCase() }));
+  const folderCounts = new Map();
+  for (const { item, lower } of entries) if (item instanceof TFolder) folderCounts.set(lower, (folderCounts.get(lower) ?? 0) + 1);
+  const folders = new Set(folderCounts.keys());
+  return entries.filter(({ item, lower }) => {
+    const sameNamed = (folderCounts.get(lower) ?? 0) - (item instanceof TFolder ? 1 : 0);
+    return sameNamed === 0 && (lower === '' || !hasFolderAbove(lower, folders));
+  }).map(({ item }) => item);
 }
 
 function planDrop(items, target, { archive = null, kind, children = () => [], date = '', label = 'archived', realPath = () => null } = {}) {
@@ -185,7 +188,6 @@ function relativeLink(dir, path) {
   return [...Array(from.length - same).fill('..'), ...to.slice(same)].join('/');
 }
 
-// CommonMark inline code span closer: finds exact run of `tickCount` backticks starting at or after `from`.
 function findClosingBackticks(str, from, tickCount) {
   let i = from;
   while (i < str.length) {
@@ -201,7 +203,6 @@ function findClosingBackticks(str, from, tickCount) {
   return -1;
 }
 
-// Parses balanced `[...]` starting at `openBracket`, skipping escaped chars and inline code spans.
 function findClosingBracket(str, openBracket) {
   let depth = 0;
   let i = openBracket;
@@ -226,8 +227,6 @@ function findClosingBracket(str, openBracket) {
   return -1;
 }
 
-// Parses an inline destination inside `(` ... `)` at `openParen`, returning `{ destStart, destEnd }` (just the URL
-// slice, excluding optional title / trailing whitespace) or null when not a valid inline link destination.
 function parseInlineDestination(str, openParen) {
   let i = openParen + 1;
   while (i < str.length && (str[i] === ' ' || str[i] === '\t')) i++;
@@ -268,8 +267,6 @@ function parseInlineDestination(str, openParen) {
   return { destStart, destEnd: i };
 }
 
-// Rewrites relative Markdown links in one non-code segment, honoring CommonMark multi-backtick code spans and
-// balanced `[bracket]` link titles (SLICE7-04).
 function rewriteProseLinks(part, fix) {
   let out = '';
   let i = 0;
@@ -301,7 +298,6 @@ function rewriteProseLinks(part, fix) {
         const dest = parseInlineDestination(part, close + 1);
         if (dest) {
           const inner = part.slice(open + 1, close);
-          // Re-scan inside label only when it contains nested image syntax `![...](...)`.
           const fixedInner = inner.includes('![') ? rewriteProseLinks(inner, fix) : inner;
           const fixedRaw = fix(part.slice(dest.destStart, dest.destEnd));
           out += `${isImage ? '!' : ''}[${fixedInner}${part.slice(close, dest.destStart)}${fixedRaw}`;
@@ -323,8 +319,6 @@ function stripBlockquotePrefix(line) {
   return { depth, text: line.slice(m[0].length) };
 }
 
-// Rewrites moved note's strictly-relative links when prose changes folder (`SLICE7-04`). Uses orbit-core's
-// CommonMark `parseFenceOpen`, `isFenceClose`, `isMathFenceLine` plus multi-backtick inline code & balanced labels.
 function relinkMoved(text, from, to, { exists, moved = (path) => path }) {
   const oldDir = parentOf(from), newDir = parentOf(to);
   if (oldDir === newDir || typeof text !== 'string') return text;
@@ -335,13 +329,13 @@ function relinkMoved(text, from, to, { exists, moved = (path) => path }) {
     const hash = href.indexOf('#');
     const part = hash < 0 ? href : href.slice(0, hash), subpath = hash < 0 ? '' : href.slice(hash);
     let path = part;
-    try { path = decodeURIComponent(part); } catch { /* keep it as written */ }
+    try { path = decodeURIComponent(part); } catch {}
     if (!path) return raw;
-    const now = resolveLink(newDir, path);
-    if (now && exists(now)) return raw;
     const before = resolveLink(oldDir, path);
     const target = before && moved(before);
     if (!target || !exists(target)) return raw;
+    const now = resolveLink(newDir, path);
+    if (now && now.toLowerCase() === target.toLowerCase()) return raw;
     const link = relativeLink(newDir, target);
     if (angle) return `<${link}${subpath}>`;
     const encoded = /%(?!20)[0-9a-f]{2}/i.test(part) ? encodeURI(link) : link.replace(/ /g, '%20');
@@ -410,7 +404,6 @@ module.exports = {
   traceOps,
   kindAfter,
   checkOp,
-  invalidOp,
   outermost,
   outermostItems,
   planDrop,
@@ -418,4 +411,5 @@ module.exports = {
   resolveLink,
   relativeLink,
   relinkMoved,
+  errorInfo,
 };

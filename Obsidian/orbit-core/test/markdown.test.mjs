@@ -11,7 +11,6 @@ const {
 } = require("../markdown/frontmatter.js");
 const {
   digest,
-  lineContext,
   patchBlock,
   scanMarkdown,
   splitTableCells,
@@ -52,9 +51,9 @@ describe("orbit-core markdown & frontmatter", () => {
     assert.equal(table.start, 3);
     assert.equal(table.end, 5);
 
-    const paraCtx = lineContext(md, 9); // inside ``` fence attached to paragraph
-    assert.equal(paraCtx.line, 7);
-    assert.equal(paraCtx.anchorLine, 7); // lands on prose line, never closing ```
+    const paragraph = blocks.find(b => b.type === "paragraph" && b.start === 7);
+    assert.equal(paragraph.end, 10);
+    assert.equal(paragraph.anchorLine, 7);
   });
 
   it("never inserts block anchors inside or onto fenced code delimiters and preserves inline comments (V3-16, V3-30)", () => {
@@ -75,7 +74,6 @@ describe("orbit-core markdown & frontmatter", () => {
     assert.ok(lines[0].includes(`^orbit-${id}`));
     assert.equal(lines[3].trim(), "```");
 
-    // Standalone fenced paragraph also never appends ^orbit-id onto closing fence ```.
     const pureCodeRaw = "```txt\nhello\n```";
     const codeRecord = {
       id,
@@ -92,5 +90,147 @@ describe("orbit-core markdown & frontmatter", () => {
     };
     const patchedCode = patchBlock(pureCodeRaw, codeRecord, {});
     assert.deepEqual(patchedCode.split("\n"), ["```txt", "hello", "```", `^orbit-${id}`]);
+  });
+});
+
+function loadCountingMarkdown() {
+  const fencesPath = require.resolve("../markdown/fences.js");
+  const markdownPath = require.resolve("../markdown/markdown.js");
+  const fences = require(fencesPath);
+  const original = fences.parseFenceOpen;
+  const counts = { fenceChecks: 0 };
+  delete require.cache[markdownPath];
+  fences.parseFenceOpen = line => { counts.fenceChecks++; return original(line); };
+  try {
+    return { markdown: require(markdownPath), counts };
+  } finally {
+    fences.parseFenceOpen = original;
+    delete require.cache[markdownPath];
+  }
+}
+
+function countArrayCallbacks(work) {
+  const names = ["filter", "some", "find", "findIndex", "every", "forEach", "map"];
+  const originals = names.map(name => Array.prototype[name]);
+  let calls = 0;
+  names.forEach((name, index) => {
+    const method = originals[index];
+    Array.prototype[name] = function counted(callback, thisArg) {
+      return method.call(this, function countedCallback(...args) { calls++; return callback.apply(thisArg, args); });
+    };
+  });
+  try { work(); } finally { names.forEach((name, index) => { Array.prototype[name] = originals[index]; }); }
+  return calls;
+}
+
+const sectionedNote = sections => Array.from({ length: sections }, (_, index) => [
+  `## Section ${index}`, "", `Paragraph of section ${index}.`, "More words here.", "", `- [ ] task ${index}`, `  - [x] subtask ${index}`, "",
+].join("\n")).join("\n");
+const flatTasks = count => Array.from({ length: count }, (_, index) => `- [ ] task ${index}`).join("\n");
+const nestedTasks = count => ["- [ ] parent", ...Array.from({ length: count }, (_, index) => `  - [ ] child ${index}`)].join("\n");
+
+describe("orbit-core markdown protected text and linear scans", () => {
+  it("a display math block closes at a later line that holds $$ after content, so later tasks stay indexed", () => {
+    for (const raw of ["$$\na = b\nc = d$$\n\n- [ ] Ship it\n", "$$a = b\nc = d$$\n\n- [ ] Ship it\n"]) {
+      const records = scanMarkdown("Notes/math.md", raw);
+      assert.deepEqual(records.map(record => record.values.title), ["Ship it"], raw);
+    }
+    const blocks = structuralBlocks("$$a = b\nc = d$$\n\n- [ ] Ship it".split("\n"));
+    assert.deepEqual(blocks.map(block => block.type), ["list"]);
+  });
+
+  it("a one-line display math with text after its closing $$ opens no block", () => {
+    const records = scanMarkdown("Notes/math.md", "$$x$$ and more\n\n- [ ] Ship it\n");
+    assert.deepEqual(records.map(record => record.values.title), ["Ship it"]);
+  });
+
+  it("text inside an Obsidian %% comment creates no task, whether the comment opens on its own line or after text", () => {
+    const own = scanMarkdown("Notes/c.md", "Intro\n\n%%\n- [ ] hidden task\n%%\n\n- [ ] visible\n");
+    assert.deepEqual(own.map(record => record.values.title), ["visible"]);
+    const trailing = scanMarkdown("Notes/c.md", "Some text %% a comment starts\n- [ ] hidden task\n%%\n- [ ] visible\n");
+    assert.deepEqual(trailing.map(record => record.values.title), ["visible"]);
+    const inline = scanMarkdown("Notes/c.md", "- [ ] keep `%%` as code\n- [ ] second\n");
+    assert.deepEqual(inline.map(record => record.values.title), ["keep `%%` as code", "second"]);
+  });
+
+  it("%% inside a fenced code block toggles nothing", () => {
+    const records = scanMarkdown("Notes/c.md", "```\n%%\n```\n- [ ] after the fence\n");
+    assert.deepEqual(records.map(record => record.values.title), ["after the fence"]);
+  });
+
+  it("a setext heading underlined with seven = is no Git conflict, and a seven-level quote line is none either", () => {
+    assert.equal(scanMarkdown("Notes/s.md", "Weekly plan\n=======\n\n- [ ] Ship it\n").length, 1);
+    assert.equal(scanMarkdown("Notes/q.md", ">>>>>>> deep quote\n\n- [ ] Ship it\n").length, 1);
+  });
+
+  it("the three Git conflict markers in order still refuse the note", () => {
+    const raw = "- [ ] base\n<<<<<<< HEAD\n- [ ] ours\n=======\n- [ ] theirs\n>>>>>>> origin/main\n";
+    assert.throws(() => scanMarkdown("Notes/x.md", raw), /Conflict markers/);
+    const { hasConflictMarkers } = require("../markdown/markdown.js");
+    assert.equal(hasConflictMarkers(raw), true);
+    assert.equal(hasConflictMarkers("a\r\n<<<<<<< ours\r\nb\r\n||||||| base\r\nc\r\n=======\r\nd\r\n>>>>>>> theirs\r\n"), true);
+    assert.equal(hasConflictMarkers(">>>>>>> theirs\n=======\n<<<<<<< ours\n"), false);
+    assert.equal(hasConflictMarkers("<<<<<<< ours\n=======\n"), false);
+    assert.equal(hasConflictMarkers("Title\n=======\n"), false);
+  });
+
+  it("structuralBlocks checks each line a bounded number of times as the headings of a note double", () => {
+    const work = sections => {
+      const { markdown, counts } = loadCountingMarkdown();
+      markdown.structuralBlocks(sectionedNote(sections).split("\n"));
+      return counts.fenceChecks;
+    };
+    const small = work(200), large = work(400);
+    assert.ok(large <= small * 2.5, `fence checks grew from ${small} to ${large}`);
+  });
+
+  it("scanMarkdown's task pass grows linearly with sibling tasks and with the subtasks of one parent", () => {
+    for (const shape of [flatTasks, nestedTasks]) {
+      const small = countArrayCallbacks(() => scanMarkdown("Notes/t.md", shape(300)));
+      const large = countArrayCallbacks(() => scanMarkdown("Notes/t.md", shape(600)));
+      assert.ok(large <= small * 2.5, `${shape.name}: callbacks grew from ${small} to ${large}`);
+    }
+  });
+});
+
+describe("orbit-core frontmatter fallback parser", () => {
+  it("reads list items written without indentation under their key", () => {
+    const { parseSimpleFrontmatterYaml } = require("../markdown/frontmatter.js");
+    assert.deepEqual(parseSimpleFrontmatterYaml("tags:\n- a\n- b\ntitle: x"), { tags: ["a", "b"], title: "x" });
+    assert.deepEqual(parseSimpleFrontmatterYaml("tags:\n  - a\n  - 'b'\n"), { tags: ["a", "b"] });
+    assert.deepEqual(parseSimpleFrontmatterYaml("tags: []\n- stray"), { tags: [] });
+    assert.deepEqual(parseSimpleFrontmatterYaml("- stray\ntitle: x"), { title: "x" });
+  });
+});
+
+describe("orbit-core shared protected-text rules", () => {
+  const fences = require("../markdown/fences.js");
+  const { scanContainerProtection } = require("../markdown/markdown.js");
+
+  it("scanLineProtection ends a math block at the first later line holding an unescaped $$", () => {
+    const flags = fences.scanLineProtection(["$$", "a = b", "c = d$$", "after", "$$x$$ tail", "plain", "$$", "e \\$$ f", "g$$", "last"]);
+    assert.deepEqual(flags.map(flag => flag.protected), [true, true, true, false, true, false, true, true, true, false]);
+  });
+
+  it("scanContainerProtection marks the lines of a %% comment hidden and protected, and keeps the visible text of the line that opens it", () => {
+    const flags = scanContainerProtection(["- [ ] task %% note", "  hidden", "  end %%", "  visible"]);
+    assert.deepEqual(flags.map(flag => [flag.protected, flag.hidden]), [[false, false], [true, true], [true, true], [false, false]]);
+    const own = scanContainerProtection(["%%", "x", "%%", "y"]);
+    assert.deepEqual(own.map(flag => flag.hidden), [true, true, true, false]);
+  });
+
+  it("obsidianCommentMarks counts %% outside code spans only", () => {
+    assert.equal(fences.obsidianCommentMarks("a %% b %% c"), 2);
+    assert.equal(fences.obsidianCommentMarks("use `%%` and ``%%``"), 0);
+    assert.equal(fences.obsidianCommentMarks("` unclosed %%"), 1);
+  });
+
+  it("patchBlock never places an anchor inside a %% comment", () => {
+    const raw = "- [ ] Task\n  %%\n  hidden\n  %%";
+    const [record] = scanMarkdown("Notes/h.md", raw);
+    assert.equal(record.source.endLine, 0);
+    const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const patched = patchBlock(raw, { ...record, id }, {});
+    assert.equal(patched.split("\n")[0], `- [ ] Task ^orbit-${id}`);
   });
 });

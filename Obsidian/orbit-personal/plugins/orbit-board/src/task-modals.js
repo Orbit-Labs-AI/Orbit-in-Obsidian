@@ -1,6 +1,5 @@
 "use strict";
 
-// The task dialogs on the kit skeleton: a compact editor for a new or an existing task, and a two-column details view.
 const { Component, Notice } = require("obsidian");
 const kit = require("../../../../orbit-core/ui/ui-kit");
 const { t } = require("../../../../orbit-core/runtime/i18n");
@@ -13,34 +12,26 @@ const {
   VIEW_TYPE, TASK_FIELDS, DEFAULT_TASK, element, input, select, titleCase, same, copy, taskTitle, friendly, richText, sourceMarkdown, renderMarkdown,
   fieldLabel, fieldValue, firstRank, changedFields, assertUnchanged, errorText, isOverdue, dueLabel, subtaskProgress, taskLocation, openTaskLocation, localDay,
   options, collator, chip, sortableList, compareTasks, between, rank, isTodo, documentLinks, noteName, missingNote, relatedTasks, holdsRelated, draftTasks,
-  relationRefusal, addRelation, removeRelation, plainTitleOf,
+  pickerReasons, addRelation, removeRelation, plainTitleOf,
 } = require("./ui");
 const { BoardModal, kitButton, kitField } = require("./modals");
 const { renderActivity } = require("./task-activity");
 
-// Pickers list "no priority" first, then the most urgent.
 const PRIORITY_ORDER = ["none", "urgent", "high", "medium", "low"];
-// What the Board changes on a checkbox of a note: its title and its completion; the rest is its note's Markdown.
 const TODO_FIELDS = new Set(["title", "status"]);
 const MAX_LINKS = 20;
 let panelSerial = 0;
 
-// New tasks are due one week from today unless the caller sets a date.
 function inWeek() { const date = new Date(); date.setDate(date.getDate() + 7); return localDay(date); }
 
-// Task titles are Markdown; plain-text messages show them without emphasis markers or link syntax.
 const plainTitle = task => taskTitle(task).replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (match, target, alias) => alias || target)
   .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|~~|==|`/g, "").trim();
 
-// Status choices: the six statuses and Archived. Archived is stored as `archived: true` beside the status; choosing
-// another status clears it. A checkbox only toggles between to do and done.
 function statusChoices({ todo = false, current = "" } = {}) {
   const ids = todo ? ["todo", "done"] : [...STATUSES, "archived"];
   if (current && !ids.includes(current)) ids.push(current);
   return ids.map(id => [id, titleCase(id)]);
 }
-// Labels and projects already in use, so pickers suggest them. Projects also list the subfolders of the project folder
-// (Board's setting projectRoot), or every top-level folder of the vault but Orbit's own while that setting is empty.
 function usedLabels(snapshot) { return [...new Set(snapshot.tasks.flatMap(task => task.values.labels || []))].sort(); }
 function usedProjects(plugin, snapshot) {
   const vault = plugin.app.vault, root = plugin.defaults?.projectRoot || "";
@@ -48,7 +39,6 @@ function usedProjects(plugin, snapshot) {
   const folders = (folder?.children || []).filter(child => Array.isArray(child.children) && !child.name.startsWith(".") && (root || child.path !== place("root"))).map(child => child.name);
   return [...new Set([...snapshot.tasks.map(task => task.values.project), ...folders].filter(Boolean))].sort(collator().compare);
 }
-// A field whose control is not one form element (chips, pickers): a muted label above it, named for assistive technology.
 function kitBlock(parent, label, build, { wide = false, className = "", field = "" } = {}) {
   const wrap = element(parent, "div", `orbit-ui-field${wide ? " is-wide" : ""}${className ? ` ${className}` : ""}`);
   if (field) wrap.dataset.field = field;
@@ -58,26 +48,21 @@ function kitBlock(parent, label, build, { wide = false, className = "", field = 
   build(wrap);
   return wrap;
 }
-// Opens a note in a new tab, so a dialog and its unsaved inputs stay.
 async function openNoteTab(plugin, path) {
   const file = plugin.app.vault.getAbstractFileByPath(path);
   if (!file || typeof file.extension !== "string") throw new Error("The linked Markdown note does not exist. No file was created.");
   await plugin.app.workspace.getLeaf("tab").openFile(file, { active: false });
 }
-// A task as one picker row or relation row: status chip, plain title and where it lives.
 function taskRow(record, id) {
   if (!record) return { id, title: t("Unavailable task"), chip: { text: t("Unavailable"), tone: "gray" } };
   return { ...taskItem(record), chip: statusChip(record) };
 }
-// A related task as a list row (prerequisites, blocking, related tasks): an icon, title, where it lives and status chip.
 function taskListRow(record, id, open) {
   const row = taskRow(record, id);
   return { id, icon: "circle-dot", title: row.title, meta: row.meta, chip: row.chip, status: record?.values.status || "",
     unavailable: !record, onOpen: open, hint: open ? t("Open details") : "" };
 }
 
-// A related document as a list row: file icon, name, its folder as the meta line; the name opens it. A document that is
-// gone keeps its row, muted with a Deleted chip and nothing to open.
 function documentRow(path, open, gone = false) {
   const folder = String(path).split("/").slice(0, -1).join("/");
   if (gone) return { id: path, icon: "file-x", title: noteName(path), meta: folder ? friendly(folder) : "", chip: { text: t("Deleted"), tone: "gray" }, unavailable: true,
@@ -85,15 +70,12 @@ function documentRow(path, open, gone = false) {
   return { id: path, icon: "file-text", title: noteName(path), meta: folder ? friendly(folder) : "", hint: friendly(String(path).replace(/\.md$/i, "")), onOpen: open, openLabel: "Open linked note" };
 }
 
-// Long Markdown clamps with a soft fade; the toggle appears only when the rendered height overflows. `state.expanded`
-// keeps the reader's choice across re-renders.
 function clampMarkdown(app, parent, text, sourcePath, owner, state, className) {
   const clamp = element(parent, "div", `orbit-ui-markdown orbit-ui-clamp ${className}`);
   const body = renderMarkdown(app, clamp, text, sourcePath, owner);
   const more = kit.el(parent, "button", "orbit-ui-more", t("Show more"));
   more.type = "button";
   more.hidden = true;
-  // Compare with the clamp height itself: nested Markdown margins overflow a few pixels even in short text.
   const measure = () => {
     clamp.classList.remove("is-expanded");
     const limit = parseFloat(clamp.ownerDocument.defaultView?.getComputedStyle?.(clamp).maxHeight) || clamp.clientHeight || 0;
@@ -112,9 +94,6 @@ function clampMarkdown(app, parent, text, sourcePath, owner, state, className) {
   return clamp;
 }
 
-// The task editor. Every field is the control its function needs: a Live Preview description, status with Archived, a
-// date picker, related documents as rows, label chips, a project combobox, a recurrence control, a parent task picker
-// and lists of subtasks, related tasks and prerequisites. A checkbox of a note shows only its title and status.
 class TaskEditorModal extends BoardModal {
   constructor(plugin, record = null, defaults = {}) {
     super(plugin);
@@ -130,8 +109,6 @@ class TaskEditorModal extends BoardModal {
     this.watch(() => this.updateLive());
   }
 
-  // Which fields the task holds: a checkbox only TODO_FIELDS; subtasks are chosen when a task is created (its details
-  // adopt more later).
   supports(field) {
     if (this.todo) return TODO_FIELDS.has(field);
     if (field === "children") return !this.record;
@@ -148,24 +125,19 @@ class TaskEditorModal extends BoardModal {
     this.contentEl.classList.add("orbit-board-task-editor");
     const snapshot = this.plugin.snapshot();
     this.base = copy(record?.values || {});
-    // A new task starts due one week out; a reminder stays next to the field until the person changes or confirms it.
     this.dueSuggested = !record && !Object.hasOwn(this.defaults, "due");
     const initial = { ...copy(DEFAULT_TASK), ...(record ? this.base : { rank: firstRank(snapshot.tasks), ...(this.dueSuggested ? { due: inWeek() } : {}), ...this.defaults }) };
     const parentTask = !record && this.defaults.parentId ? snapshot.tasks.find(task => task.id === this.defaults.parentId) : null;
     if (parentTask) element(this.hero, "p", "orbit-ui-meta").textContent = t("Subtask of {title}", { title: taskTitle(parentTask) });
     this.fields = {};
     this.wraps = {};
-    // Values held outside a visible control: status and Archived share one control; rank and the related documents have
-    // no field of their own.
     this.statusValue = initial.status || "todo";
     this.archivedValue = Boolean(initial.archived);
     this.rankValue = initial.rank;
     this.links = record ? documentLinks(record) : [];
     this.initialLinks = [...this.links];
-    // Related tasks this task stores, and those stored on the other task (shown, removed from that task's details).
     this.related = [...(record?.values.related || [])]; this.initialRelated = [...this.related];
     this.incoming = record ? relatedTasks(snapshot, record).filter(id => !this.related.includes(id)) : [];
-    // Subtasks of a new task: existing tasks to adopt ({ id }) and new titles ({ title }).
     this.children = [];
     this.blockedBy = [...(initial.blockedBy || [])];
     this.live = this.statusLine();
@@ -184,7 +156,6 @@ class TaskEditorModal extends BoardModal {
     reload.title = t("Explicitly discard this editor's unsaved inputs and load the latest saved task");
     const form = this.form = element(this.contentEl, "form", "orbit-board-form");
     const editable = this.editable = snapshot.canWrite;
-    // Title and description read like the top of a document; the property grid follows.
     const main = element(form, "div", "orbit-board-editor-main");
     const titleWrap = element(main, "label", "orbit-board-editor-title");
     titleWrap.dataset.field = "title";
@@ -196,14 +167,12 @@ class TaskEditorModal extends BoardModal {
       const wrap = this.wraps.description = element(main, "div", "orbit-board-editor-description");
       wrap.dataset.field = "description";
       element(wrap, "span", "orbit-board-sr-only", "Description");
-      // Live Preview while typing (Markdown, LaTeX and embeds render in place); Mod+Enter saves, Escape closes.
       const editor = createLiveEditor(this.app, wrap, { owner: this.editorOwner, value: initial.description || "", placeholder: t("Add a description… Markdown and LaTeX are supported."),
         sourcePath: () => record?.source?.path || "", className: "orbit-board-description-editor", maxHeight: "360px", minHeight: "5.5em",
         onSubmit: () => this.primary?.click(), onEscape: () => this.close() });
       this.field("description", () => editor.getValue(), value => editor.setValue(value ?? ""), editor.el);
       this.descriptionEditor = editor;
     } else this.field("description", () => initial.description || "", () => {});
-    // Core properties: status, priority, due date and related documents.
     let grid = element(form, "div", "orbit-ui-form-grid orbit-board-editor-grid");
     const status = this.statusControl = kitField(grid, "Status", wrap => select(wrap, statusChoices({ todo: this.todo, current: this.archivedValue ? "archived" : this.statusValue }), this.archivedValue ? "archived" : this.statusValue), { field: "status" });
     status.classList.add("dropdown");
@@ -211,7 +180,6 @@ class TaskEditorModal extends BoardModal {
       if (status.value === "archived") this.archivedValue = true;
       else { this.archivedValue = false; this.statusValue = status.value; }
       this.updateDestination();
-      // Re-render the due date: a done or canceled task is never shown as overdue.
       if (this.dueField) this.dueField.value = this.dueField.value;
     });
     this.wraps.status = status.parentNode;
@@ -225,7 +193,6 @@ class TaskEditorModal extends BoardModal {
     } else this.field("priority", () => initial.priority || "none", () => {});
     if (this.supports("due")) {
       kitBlock(grid, "Due date", wrap => {
-        // Commits only on an explicit choice in the picker; its `value` reads like the other controls.
         this.dueField = dateField(wrap, { value: initial.due, label: t("Due date"), placeholder: t("Set due date"), onChange: () => this.confirmDue(),
           overdue: date => date < localDay() && !["done", "canceled"].includes(this.statusValue) });
       }, { field: "due" });
@@ -236,18 +203,14 @@ class TaskEditorModal extends BoardModal {
         const hint = this.dueHint = element(due.parentNode, "span", "orbit-board-due-hint");
         element(hint, "span", "orbit-ui-dot");
         element(hint, "span", "", "Due in one week by default; change it if needed.");
-        // Opening the picker confirms the default as much as changing it does.
         due.addEventListener("click", () => this.confirmDue());
       }
     } else this.field("due", () => initial.due || "", () => {});
-    // Related documents: rows that open the note (in a new tab, so this dialog stays) and × to remove; "Link document"
-    // adds several at once.
     if (this.supports("links")) {
       this.wraps.links = kitBlock(grid, "Related documents", wrap => { this.docsBox = element(wrap, "div", "orbit-board-editor-docs"); }, { wide: true, field: "links" });
       this.renderDocs();
     }
     this.destination = element(form, "p", "orbit-board-destination");
-    // Relations: parent, subtasks, related tasks and prerequisites, in their own section.
     const relations = element(form, "section", "orbit-ui-section orbit-board-relations");
     relations.dataset.field = "relations";
     element(element(relations, "div", "orbit-ui-section-header"), "span", "orbit-ui-section-title", "Relations");
@@ -266,7 +229,6 @@ class TaskEditorModal extends BoardModal {
     }
     this.field("blockedBy", () => [...this.blockedBy], value => { this.blockedBy = [...(value || [])]; this.renderBlocked(); });
     relations.hidden = !relationGrid.children.length;
-    // Rarely used fields stay behind one disclosure; its summary names the ones already filled.
     const more = element(form, "details", "orbit-ui-section orbit-board-more");
     more.dataset.field = "more";
     const moreSummary = element(more, "summary", "orbit-ui-section-header");
@@ -312,12 +274,9 @@ class TaskEditorModal extends BoardModal {
     title.focus();
   }
 
-  // One entry per task field: read and write the control's value, so drafts and reloads treat every control alike
-  // whatever it looks like.
   field(name, get, set, el = null) { this.fields[name] = { get, set, el }; }
   rawField(field) { return this.fields[field]?.get(); }
   setField(field, value) { this.fields[field]?.set(value); }
-  // Read-only: every control is disabled and the pickers show plain values.
   lock() {
     for (const { el } of Object.values(this.fields)) if (el && "disabled" in el) el.disabled = true;
     this.locked = true;
@@ -328,7 +287,6 @@ class TaskEditorModal extends BoardModal {
     const box = this.docsBox;
     if (!box) return;
     box.replaceChildren();
-    // The same list rows as the details, sortable by drag; the order saves with the task.
     sortableList(this.plugin, box, { rows: this.links.map(path => documentRow(path, () => openNoteTab(this.plugin, path), missingNote(this.app, path))), focusKey: "editor-doc", removeLabel: "Unlink document",
       run: (label, action, control) => this.attempt(label, action, control),
       onMove: this.locked ? null : order => { this.links = order; this.renderDocs(); },
@@ -358,25 +316,15 @@ class TaskEditorModal extends BoardModal {
     }, { icon: value ? "" : "plus", mods: ["quiet", "small"] });
   }
 
-  // The task as the dialog would save it, for the relation checks: its parent, prerequisites, related tasks and the
-  // subtasks it would adopt.
   draftRelations() {
     const values = { parentId: this.parentValue ?? this.base.parentId ?? "", blockedBy: [...(this.blockedBy || [])], related: [...(this.related || [])] };
     return draftTasks(this.plugin.snapshot().tasks, { id: this.id, values }, (this.children || []).filter(child => child.id).map(child => child.id));
   }
 
-  // A picker's `describe`: a task it cannot take is listed, disabled, with the reason. `ends(task)` gives the edge's
-  // [from, to] for that task.
   reasons(kind, ends) {
-    const snapshot = this.plugin.snapshot(), tasks = this.draftRelations();
-    return task => {
-      const [from, to] = ends(task), reason = relationRefusal(snapshot, kind, from, to, tasks);
-      return reason ? { ...taskRow(task), disabled: true, hint: reason } : taskRow(task);
-    };
+    return pickerReasons(this.draftRelations(), kind, ends, taskRow);
   }
 
-  // Subtasks of a new task: existing tasks it adopts and new titles, each a row with ×; a picker adds several existing
-  // tasks, the field below adds a new title with Enter.
   renderChildren() {
     const box = this.childrenBox;
     if (!box) return;
@@ -396,7 +344,6 @@ class TaskEditorModal extends BoardModal {
       this.childrenBox.querySelector?.(".orbit-board-new-child input")?.focus?.();
     };
     title.addEventListener("keydown", event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); event.stopPropagation(); add(); } });
-    // Add sits in the title field's row; every relation control is the same quiet small button with its icon.
     kitButton(line, "Add", add, { icon: "plus", mods: ["quiet", "small"] });
     kitButton(box, "Choose subtasks", () => {
       const chosen = this.children.filter(child => child.id).map(child => child.id);
@@ -406,8 +353,6 @@ class TaskEditorModal extends BoardModal {
     }, { icon: "plus", mods: ["quiet", "small"] }).dataset.focusKey = "editor-children-add";
   }
 
-  // Related tasks: the ones this task stores (removable here) and the ones stored on the other task (removed from that
-  // task's details).
   renderRelated() {
     const box = this.relatedBox;
     if (!box) return;
@@ -425,7 +370,6 @@ class TaskEditorModal extends BoardModal {
     }, { icon: "plus", mods: ["quiet", "small"] }).dataset.focusKey = "editor-related-add";
   }
 
-  // Prerequisites work like subtasks: one row each (status, title, ×) and one button that adds several at once.
   renderBlocked() {
     const box = this.blockedBox;
     if (!box) return;
@@ -444,7 +388,6 @@ class TaskEditorModal extends BoardModal {
       onApply: ids => { this.blockedBy = [...this.blockedBy.filter(id => ids.includes(id)), ...ids.filter(id => !this.blockedBy.includes(id))]; this.renderBlocked(); } });
   }
 
-  // The default due date counts as confirmed once the person opens the picker or picks a date.
   confirmDue() {
     if (!this.dueSuggested) return;
     this.dueSuggested = false;
@@ -452,7 +395,6 @@ class TaskEditorModal extends BoardModal {
     if (this.dueField) delete this.dueField.dataset.suggested;
   }
 
-  // Explicit actions report errors in this dialog's status line, never as a toast.
   attempt(label, action, control) {
     return this.plugin.run(label, async () => {
       this.error = "";
@@ -462,7 +404,6 @@ class TaskEditorModal extends BoardModal {
     }, control);
   }
 
-  // Where the task is kept: an existing one where it is; a new one in the task list, under the heading of its status.
   updateDestination() {
     if (!this.destination) return;
     let text = "";
@@ -476,7 +417,6 @@ class TaskEditorModal extends BoardModal {
     this.destination.hidden = !text;
   }
 
-  // The values to save. A stored field the person did not edit keeps its stored value and form.
   draft() {
     const values = {};
     for (const field of TASK_FIELDS) {
@@ -501,14 +441,10 @@ class TaskEditorModal extends BoardModal {
   updateLive() {
     const snapshot = this.plugin.snapshot();
     const current = snapshot.tasks.find(task => task.id === this.id);
-    // Every task of the task list carries the revision of the whole list, so only the task's own values tell whether it
-    // changed while the dialog was open.
     const changed = Boolean(this.record) && (!current || !same(this.base, current.values));
-    // The status line appears only when it has something to say.
     const message = this.error || (!snapshot.canWrite ? snapshot.reason : changed ? "This task changed elsewhere. Your inputs are kept. Review the latest values before saving." : "");
     this.setStatus(this.live, message, this.error ? "error" : "warning");
     this.latest.hidden = !changed;
-    // The latest saved values are listed only while they differ from the inputs' base, and rebuilt only when they change.
     const latestKey = changed ? JSON.stringify(current?.values || null) : "";
     if (latestKey !== this.latestKey) {
       this.latestKey = latestKey;
@@ -532,7 +468,6 @@ class TaskEditorModal extends BoardModal {
       if (!this.record) {
         const result = await api.workspace.createTask(draft, this.id);
         this.plugin.notify();
-        // The task exists; subtasks that could not be attached are reported where the person looks next.
         const failed = Array.isArray(result?.children) ? result.children.filter(item => item && (item.error || item.ok === false)) : [];
         if (failed.length) announce(this.plugin, t("Created the task. These subtasks could not be attached: {items}", {
           items: failed.map(item => `${item.title || plainTitleOf(this.plugin.snapshot().tasks.find(task => task.id === item.id) || { values: {} })}${item.error ? ` (${errorText(new Error(item.error))})` : ""}`).join(t(", ")) }), "error");
@@ -543,9 +478,7 @@ class TaskEditorModal extends BoardModal {
       if (!current) throw new Error("Task unavailable. Your inputs are kept.");
       const patch = changedFields(this.base, draft);
       assertUnchanged(this.base, current.values, Object.keys(patch).filter(key => key !== "links"));
-      // A checkbox of a note takes its title and its status only.
       if (this.todo) for (const key of Object.keys(patch)) if (!TODO_FIELDS.has(key)) delete patch[key];
-      // Fields that an older task does not hold are not added by merely opening it.
       for (const field of ["parentId", "archived"]) {
         if (!Object.hasOwn(this.base, field) && same(this.rawField(field), this.initialControls[field])) delete patch[field];
       }
@@ -559,8 +492,6 @@ class TaskEditorModal extends BoardModal {
   }
 }
 
-// Details: the hero (title, chips, the note the task lives in), a main column (description, documents, subtasks,
-// prerequisites, related tasks, history) and a properties panel with inline pickers. One column on narrow dialogs.
 class TaskDetailModal extends BoardModal {
   constructor(plugin, id) {
     super(plugin);
@@ -578,7 +509,6 @@ class TaskDetailModal extends BoardModal {
     const layout = element(this.contentEl, "div", "orbit-board-detail-layout");
     this.main = element(layout, "div", "orbit-board-detail-main");
     this.side = element(layout, "aside", "orbit-board-detail-side");
-    // Named by a hidden heading: Obsidian shows aria-label as a hover tooltip, which the whole panel must not have.
     const sideTitle = element(layout, "h3", "orbit-board-sr-only", "Properties");
     sideTitle.id = `orbit-board-properties-${++panelSerial}`;
     this.side.setAttribute("aria-labelledby", sideTitle.id);
@@ -594,7 +524,6 @@ class TaskDetailModal extends BoardModal {
     this.history.addEventListener("toggle", () => { if (this.history.open) void this.loadActivity(); });
     const { start, end } = this.footer();
     this.footerStart = start; this.footerEnd = end;
-    // Results of explicit actions (this.error) show at once; the dialog does not wait for a refresh.
     this.showError = () => this.update();
     this.watch(() => this.update());
     this.update();
@@ -605,15 +534,12 @@ class TaskDetailModal extends BoardModal {
     const record = snapshot.tasks.find((task) => task.id === this.id);
     const message = this.error || (!snapshot.available ? snapshot.reason : !record ? "Task unavailable" : !snapshot.canWrite ? snapshot.reason : "");
     this.setStatus(this.banner, message, this.error ? "error" : "warning");
-    // Rebuilt only when what it shows changed, so a refresh never closes an open select or replaces focus. Every task
-    // of the task list carries the revision of the whole list, so values tell what changed.
     const signature = JSON.stringify([record?.values, record?.progress, record?.relatedIds, record?.source?.path, record?.source?.text, snapshot.canWrite, this.error,
       snapshot.tasks.filter(task => task.values.parentId === this.id || task.id === record?.values.parentId || (task.values.blockedBy || []).includes(this.id) || (record?.values.blockedBy || []).includes(task.id)
         || (record && relatedTasks(snapshot, record).includes(task.id)))
         .map(task => [task.id, task.values.title, task.values.status, task.values.archived, task.values.rank, task.values.parentId])]);
     if (signature === this.signature) return;
     this.signature = signature;
-    // A saving control is disabled and loses focus; pendingFocus brings focus back to its replacement.
     const active = this.contentEl.ownerDocument?.activeElement, focusKey = this.contentEl.contains(active) ? active?.dataset?.focusKey : this.pendingFocus || null;
     this.pendingFocus = null;
     for (const part of [this.chips, this.meta, this.summary, this.documents, this.subtasks, this.prerequisites, this.relatedSection, this.side, this.footerStart, this.footerEnd]) part.replaceChildren();
@@ -637,7 +563,6 @@ class TaskDetailModal extends BoardModal {
     if (focusKey) [...this.contentEl.querySelectorAll("[data-focus-key]")].find(node => node.dataset.focusKey === focusKey)?.focus?.({ preventScroll: true });
   }
 
-  // Chips repeat the key properties for narrow dialogs, where the properties panel moves below the content.
   renderHero(record, snapshot) {
     const value = record.values;
     const status = statusChip(record);
@@ -650,7 +575,6 @@ class TaskDetailModal extends BoardModal {
     if (path) kit.button(this.meta, { label: friendly(path.replace(/\.md$/i, "")), variant: "link", onClick: () => { void this.attempt("Open source", async () => { await openTaskLocation(this.plugin, record); this.close(); }); } });
   }
 
-  // The description (clamped with Show more when long); a checkbox shows its block as it reads in its note.
   renderBody(record, snapshot, writable) {
     const value = record.values, todo = isTodo(record);
     const body = todo ? sourceMarkdown(record) : value.description;
@@ -661,13 +585,10 @@ class TaskDetailModal extends BoardModal {
     this.summary.hidden = !this.summary.children.length;
   }
 
-  // The description clamps like any long Markdown; this.expanded keeps the reader's choice across refreshes.
   clamped(parent, text, sourcePath) {
     return clampMarkdown(this.app, parent, text, sourcePath, this.summaryOwner, this, "orbit-board-detail-description");
   }
 
-  // Related documents as list rows in their stored order (`links`, sortable by drag): the name opens the note, × unlinks
-  // it, "Link document" picks several notes at once. A checkbox links none: its note is its source.
   renderDocuments(record, snapshot, writable) {
     const section = this.documents, links = documentLinks(record), linkable = !isTodo(record);
     section.hidden = !linkable || (!links.length && !writable);
@@ -696,9 +617,6 @@ class TaskDetailModal extends BoardModal {
       } });
   }
 
-  // Subtasks as list rows in their order among siblings (rank; Manual order on the Board shows the same): checkbox,
-  // title (opens its details), status, × (no longer a subtask). Dragging a row, or Move up / Move down, stores its new
-  // rank between its new neighbours. Checkboxes follow their note and do not move.
   renderSubtasks(record, snapshot, writable) {
     const children = snapshot.tasks.filter(task => task.id !== record.id && task.values.parentId === record.id).sort(compareTasks("rank"));
     this.subtasks.hidden = !children.length && !writable;
@@ -710,7 +628,6 @@ class TaskDetailModal extends BoardModal {
     element(header, "span", "orbit-ui-spacer");
     if (writable) {
       kitButton(header, "Add subtask", () => new TaskEditorModal(this.plugin, null, { parentId: record.id }).open(), { icon: "plus", mods: ["quiet", "small"] });
-      // Existing tasks become subtasks too; each is written on its own, and one that cannot is named.
       const adopt = kitButton(header, "Add existing tasks", () => pickTasks(this.app, { tasks: this.plugin.snapshot().tasks, exclude: [record.id, ...children.map(task => task.id)], multiple: true,
         title: t("Choose subtasks"), applyLabel: t("Apply"), describe: this.reasons("parent", task => [record.id, task.id]),
         onApply: ids => { this.pendingFocus = "subtasks-adopt"; void this.attempt("Add existing tasks", () => this.adopt(record.id, ids), adopt); } }), { icon: "list-tree", mods: ["quiet", "small"] });
@@ -729,20 +646,16 @@ class TaskDetailModal extends BoardModal {
       onRemove: id => this.detachSubtask(children.find(task => task.id === id)) });
   }
 
-  // Ticks or unticks a subtask, if it is still as it was displayed.
   async toggle(task) {
     const api = await this.plugin.readyProvider(true), current = api.get("task", task.id);
     if (!current || current.values.status !== task.values.status) throw new Error("The task changed since it was displayed. Review it and try again.");
     await api.workspace.toggleTask(task.id, current.heads);
   }
 
-  // A picker's `describe` for this task's relations: a task that cannot take the edge is disabled with the reason.
   reasons(kind, ends) {
-    const snapshot = this.plugin.snapshot();
-    return task => { const [from, to] = ends(task), reason = relationRefusal(snapshot, kind, from, to); return reason ? { ...taskRow(task), disabled: true, hint: reason } : taskRow(task); };
+    return pickerReasons(this.plugin.snapshot().tasks, kind, ends, taskRow);
   }
 
-  // Adopts existing tasks as subtasks, one write each; the ones that failed are named together.
   async adopt(parentId, ids) {
     const failed = [];
     for (const id of ids) {
@@ -752,8 +665,6 @@ class TaskDetailModal extends BoardModal {
     if (failed.length) throw new Error(t("These tasks could not become subtasks: {items}", { items: failed.join(t(", ")) }));
   }
 
-  // Related tasks, both directions, as list rows; × removes the edge from the task that stores it. One button adds
-  // several.
   renderRelated(record, snapshot, writable) {
     const section = this.relatedSection, ids = relatedTasks(snapshot, record);
     section.hidden = !ids.length && !(writable && holdsRelated(record));
@@ -775,11 +686,8 @@ class TaskDetailModal extends BoardModal {
       onRemove: writable ? id => { this.pendingFocus = "related-add"; return removeRelation(this.plugin, "related", record.id, id); } : null });
   }
 
-  // Stores a subtask's place among its siblings: a rank between its new neighbours. When they have no room between them
-  // (equal ranks), every sibling is renumbered in the new order.
   async rankSubtask(children, order, id) {
     const api = await this.plugin.readyProvider(true), byId = new Map(children.map(task => [task.id, task])), index = order.indexOf(id);
-    // Each write reads the task again: every write changes the revision of the whole task list.
     const write = async (task, value) => {
       const current = api.get("task", task.id);
       if (!current || rank(current) !== rank(task)) throw new Error("The task changed since it was displayed. Review it and try again.");
@@ -800,9 +708,6 @@ class TaskDetailModal extends BoardModal {
     await api.workspace.updateTask(task.id, { parentId: "" }, { expectedHeads: current.heads });
   }
 
-  // Prerequisites (Blocked by) work like subtasks: one list row per task in the stored order of `blockedBy` (sortable by
-  // drag) with its status, open and × remove; one add button picks several at once. A second list names the tasks that
-  // wait for this one (Blocking).
   renderPrerequisites(record, snapshot, writable) {
     const section = this.prerequisites, todo = isTodo(record);
     const blockedBy = record.values.blockedBy || [], blocking = snapshot.tasks.filter(task => task.id !== record.id && (task.values.blockedBy || []).includes(record.id));
@@ -835,8 +740,6 @@ class TaskDetailModal extends BoardModal {
       onApply: ids => { this.pendingFocus = "blocked-add"; this.saveField("blockedBy", [...current.filter(id => ids.includes(id)), ...ids.filter(id => !current.includes(id))], null, record); } });
   }
 
-  // The properties panel: every value is its own control where the task holds it (status with Archived, priority, due
-  // date, label chips, project, cycle, parent); plain values otherwise. Each change saves at once.
   renderProperties(record, snapshot, writable) {
     const value = record.values, todo = isTodo(record);
     const editable = writable && !todo;
@@ -856,17 +759,14 @@ class TaskDetailModal extends BoardModal {
       control.setAttribute("aria-label", fieldLabel(field));
       control.addEventListener("change", () => this.saveField(patch(control.value), null, control, record, { status: "Change status", priority: "Change priority" }[field]));
     };
-    // Plain values sit in a text span sized like one control line, so labels align with their first line.
     const text = (cell, content, empty = false) => { element(cell, "span", `orbit-board-prop-text${empty ? " orbit-board-prop-empty" : ""}`).textContent = content; };
     const focusInner = (control, key) => { const target = control.querySelector?.("input, select"); if (target) target.dataset.focusKey = key; };
     const statusNow = value.archived && !todo ? "archived" : value.status;
     row("status", "Status", writable
       ? picker("status", statusChoices({ todo, current: statusNow }), statusNow, next => next === "archived" ? { archived: true } : { status: next, ...(value.archived ? { archived: false } : {}) })
       : cell => { const status = statusChip(record); chip(cell, status.text, status.tone, true); });
-    // A checkbox keeps its priority and due date in its note's Markdown.
     row("priority", "Priority", editable ? picker("priority", PRIORITY_ORDER.map(id => [id, titleCase(id)]), value.priority || "none")
       : cell => text(cell, t(titleCase(value.priority || "none")), !PRIORITY_TONES[value.priority]));
-    // The date saves once per explicit choice in the picker, never per keystroke.
     row("due", "Due date", cell => {
       const field = dateField(cell, { value: value.due || "", label: t("Due date"), placeholder: t(editable ? "Set due date" : "None"), disabled: !editable,
         className: "mod-quiet orbit-board-prop-date", overdue: date => isOverdue({ ...value, due: date }),
@@ -913,8 +813,6 @@ class TaskDetailModal extends BoardModal {
     });
   }
 
-  // Property edits save at once; errors land in the dialog's status line. `field` is a field name (with `next`) or a
-  // whole patch object. A field that changed since it was displayed is never overwritten.
   saveField(field, next, control, record, label = "") {
     const patch = typeof field === "string" ? { [field]: next } : field, name = typeof field === "string" ? field : Object.keys(field)[0];
     label ||= { status: "Change status", priority: "Change priority", due: "Change due date", links: "Link document", labels: "Change labels",
@@ -922,7 +820,6 @@ class TaskDetailModal extends BoardModal {
     void this.attempt(label, async () => {
       const api = await this.plugin.readyProvider(true), current = api.get("task", this.id);
       if (!current) throw new Error("This task is no longer available.");
-      // Linked documents are compared as shown, at their current paths.
       if (Object.keys(patch).some(key => !same(current.values[key] ?? null, record.values[key] ?? null))) throw new Error("The task changed since it was displayed. Review it and try again.");
       await api.workspace.updateTask(this.id, patch, { expectedHeads: current.heads });
     }, control);
@@ -937,7 +834,6 @@ class TaskDetailModal extends BoardModal {
     edit.disabled = !writable;
   }
 
-  // A Markdown link to the task's block, in the person's own link format.
   async copyLink(record, control) {
     const path = record.source.path;
     const file = this.app.vault?.getAbstractFileByPath?.(path), subpath = record.source?.blockId ? `#^${record.source.blockId}` : "";
@@ -950,7 +846,6 @@ class TaskDetailModal extends BoardModal {
     if (label) { label.textContent = t("Copied"); setTimeout(() => { label.textContent = t("Copy link"); }, 1600); }
   }
 
-  // Read lazily when History opens. Each load has a generation: only the newest one of an open dialog draws.
   async loadActivity() {
     if (this.activityLoaded) return;
     this.activityLoaded = true;
@@ -959,7 +854,6 @@ class TaskDetailModal extends BoardModal {
   }
 }
 
-// A message for after a dialog closed: the status line of the visible Board, else a notice.
 function announce(plugin, text, tone = "success", action = null) {
   const shown = view => { const root = view?.contentEl; return Boolean(root?.isConnected && (typeof root.isShown === "function" ? root.isShown() : root.offsetParent !== null)); };
   const view = (plugin.app.workspace?.getLeavesOfType?.(VIEW_TYPE) || []).map(leaf => leaf.view).find(item => typeof item?.showStatus === "function" && shown(item));

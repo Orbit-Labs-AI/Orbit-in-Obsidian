@@ -1,20 +1,13 @@
 "use strict";
 
-// A task's History section (task details): the lines of the record service's task history (workspace.history), newest
-// first, one row per change: the task was created, a field changed (its name with the old and the new value), it moved
-// to another note, or it was removed. Read when History opens, never on a refresh.
 const { t } = require("../../../../orbit-core/runtime/i18n");
 const { relativeTime } = require("../../../../orbit-core/ui/ui-kit");
 const { element, errorText, dateTime, fieldLabel, fieldValue, noteName } = require("./ui");
 
-// The history lines read for one task, and the rows shown at most.
 const LINES = 100, ROWS = 60;
-// The recorded fields in the order their rows read; `path` (the note that holds the task) reads as a move.
 const ORDER = ["title", "status", "priority", "due", "labels", "project", "cycle", "parentId", "related", "blockedBy", "links", "note", "description", "archived"];
-// A recorded description longer than 240 characters is stored as its digest: only the change is known.
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 
-// The rows of one history line: { at, text }.
 function lineRows(line, snapshot) {
   const at = line.at;
   if (line.event === "created") return [{ at, text: t("Created the task") }];
@@ -32,8 +25,6 @@ function lineRows(line, snapshot) {
   return rows;
 }
 
-// Fills `list` with the task's history. `current()` says whether this load is still the one the dialog wants: a load
-// that a newer one replaced, or that finishes after the dialog closed, draws nothing, so rows never appear twice.
 async function renderActivity(plugin, id, list, current) {
   let lines;
   try {

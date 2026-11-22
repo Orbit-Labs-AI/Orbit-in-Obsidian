@@ -1,25 +1,17 @@
 "use strict";
 
-// Opens a note and shows a place in it: the one navigation the Orbit plugins share (the page of a to-do or a notice, a row
-// of the activity view, a reminder). A target is a line, or the top of the note's body; the block around it is
-// scrolled into the middle and flashed, and folded headings and collapsed callouts that hide it open first. Lines are
-// 0-based and refer to the note text with CRLF turned into LF and without a BOM (excerpt.normalize), like CodeMirror
-// lines minus one and Obsidian's eState line. flashElement flashes any element (a card, a row) the same way.
 const { normalize, widenLines } = require("./excerpt");
 const { t } = require("../../orbit-core/runtime/i18n");
 
 const FLASH_MS = 1800, STYLE_ID = "orbit-reveal-style", FLASH = "orbit-reveal-flash";
 
 const integer = value => Number.isSafeInteger(value) && value >= 0;
-// The first line of the note body: past front matter and blank lines.
 function topLine(lines) {
   let start = 0;
   if (lines[0] === "---") { let end = 1; while (end < lines.length && lines[end] !== "---" && lines[end] !== "...") end++; if (end < lines.length) start = end + 1; }
   while (start < lines.length - 1 && !lines[start].trim()) start++;
   return start;
 }
-// The lines a target covers in the note text, widened to whole Markdown blocks: { line, endLine, exact, found }, where
-// `found` is "line" (the target's line, or the nearest line with text) or "top".
 function resolveTarget(text, target = {}) {
   const source = normalize(text), lines = source.split("\n"), last = lines.length - 1;
   const span = (from, to, found, exact) => {
@@ -37,7 +29,6 @@ function resolveTarget(text, target = {}) {
   return span(top, top, "top", false);
 }
 
-// The flash style, once per document (pop-out windows have their own).
 function ensureStyle(doc) {
   if (!doc || doc.getElementById?.(STYLE_ID)) return;
   const style = doc.createElement("style");
@@ -55,13 +46,12 @@ function ensureStyle(doc) {
   (doc.head || doc.documentElement)?.appendChild(style);
 }
 
-// Flashes an element (a row, a card): scrolls it into view and adds the flash class for flashMs.
 function flashElement(element, { flashMs = FLASH_MS, scroll = true, block = "center", className = FLASH } = {}) {
   if (!element?.classList) return false;
   ensureStyle(element.ownerDocument);
-  try { if (scroll) element.scrollIntoView?.({ block, behavior: "auto" }); } catch { /* Detached element. */ }
+  try { if (scroll) element.scrollIntoView?.({ block, behavior: "auto" }); } catch {}
   element.classList.remove(className);
-  void element.offsetWidth; // Restart the animation when the same element flashes twice.
+  void element.offsetWidth;
   element.style?.setProperty?.("--orbit-reveal-ms", `${flashMs}ms`);
   element.classList.add(className);
   clearTimeout(element.__orbitRevealTimer);
@@ -69,8 +59,6 @@ function flashElement(element, { flashMs = FLASH_MS, scroll = true, block = "cen
   return true;
 }
 
-// CodeMirror flash: one StateField per bundle, installed into a view on first use through StateEffect.appendConfig.
-// The CodeMirror modules are Obsidian's host copies; requiring them lazily keeps this module loadable in Node.
 let editorFlash = null;
 function flashKit() {
   if (editorFlash) return editorFlash;
@@ -89,7 +77,6 @@ function flashKit() {
   editorFlash = { set, field, EditorView, Decoration, StateEffect, installed: new WeakSet() };
   return editorFlash;
 }
-// The flashed lines of a found target in an editor, scrolled into the middle.
 function flashEditor(cm, { line, endLine }, flashMs, center = true) {
   const kit = flashKit(), doc = cm.state.doc;
   ensureStyle(cm.dom?.ownerDocument);
@@ -103,7 +90,6 @@ function flashEditor(cm, { line, endLine }, flashMs, center = true) {
   const effects = [kit.set.of(kit.Decoration.set(decorations, true))];
   if (center) effects.push(kit.EditorView.scrollIntoView(doc.line(first).from, { y: "center" }));
   cm.dispatch({ effects });
-  // Rendered blocks (tables, math, embeds) replace their lines in Live Preview; their widgets flash too.
   const win = cm.dom?.ownerDocument?.defaultView || globalThis;
   win.requestAnimationFrame?.(() => {
     for (const widget of cm.contentDOM?.querySelectorAll?.(".cm-embed-block, .cm-table-widget, .math-block, .cm-callout") || []) {
@@ -112,18 +98,16 @@ function flashEditor(cm, { line, endLine }, flashMs, center = true) {
     }
   });
   clearTimeout(cm.__orbitRevealTimer);
-  cm.__orbitRevealTimer = setTimeout(() => { try { cm.dispatch({ effects: kit.set.of(kit.Decoration.none) }); } catch { /* Destroyed editor. */ } }, flashMs);
+  cm.__orbitRevealTimer = setTimeout(() => { try { cm.dispatch({ effects: kit.set.of(kit.Decoration.none) }); } catch {} }, flashMs);
 }
-// A rendered section's lines: hosts expose lineStart/lineEnd or start/end positions ({ line }), depending on the version.
 const sectionLines = section => {
   const start = Number.isInteger(section?.lineStart) ? section.lineStart : section?.start?.line, end = Number.isInteger(section?.lineEnd) ? section.lineEnd : section?.end?.line;
   return Number.isInteger(start) ? { start, end: Number.isInteger(end) ? end : start } : null;
 };
-// Reading view: the rendered sections that cover the lines, once lazy rendering made them exist (at most about a second).
 async function flashPreview(view, { line, endLine }, flashMs) {
   const win = view.containerEl?.ownerDocument?.defaultView || globalThis;
   const frame = () => new Promise(resolve => (win.requestAnimationFrame ? win.requestAnimationFrame(() => resolve()) : setTimeout(resolve, 16)));
-  try { view.previewMode?.applyScroll?.(line); } catch { /* Older hosts scroll through eState only. */ }
+  try { view.previewMode?.applyScroll?.(line); } catch {}
   const started = Date.now();
   let sections = [];
   while (Date.now() - started < 1000) {
@@ -132,7 +116,6 @@ async function flashPreview(view, { line, endLine }, flashMs) {
     sections = all.filter(section => section.lines.end >= line && section.lines.start <= endLine && section.el.isConnected && section.el.offsetHeight > 0);
     if (sections.length) break;
     if (Date.now() - started > 600 && all.length) {
-      // The nearest rendered section stands in for one that never appeared.
       const shown = all.filter(section => section.el.isConnected && section.el.offsetHeight > 0);
       const best = shown.reduce((pick, section) => !pick || Math.abs(section.lines.start - line) < Math.abs(pick.lines.start - line) ? section : pick, null);
       if (best) { sections = [best]; break; }
@@ -142,10 +125,6 @@ async function flashPreview(view, { line, endLine }, flashMs) {
   return sections.length > 0;
 }
 
-// Where a note opens. `newLeaf` takes a mode: falsy or "reuse" (a leaf that shows the note, else the most recent
-// main-area Markdown or empty leaf unless pinned, else a new tab), "current" (that most recent leaf even when another tab
-// shows the note; a new tab when it is pinned), true or "tab" (a new tab), "split" or "window". A leaf that shows the
-// note counts also while it is a deferred background tab that has not loaded yet; leaves in the main area come first.
 const MODES = new Set(["reuse", "current", "tab", "split", "window"]);
 function leafMode(newLeaf) { return newLeaf === true ? "tab" : MODES.has(newLeaf) ? newLeaf : "reuse"; }
 function leafFor(app, file, newLeaf) {
@@ -166,8 +145,6 @@ function leafFor(app, file, newLeaf) {
   }
   return workspace.getLeaf(mode === "split" || mode === "window" ? mode : "tab");
 }
-// The mode of one click: a modifier click (Cmd/Ctrl, with Alt for a split and Shift for a window: Obsidian's Keymap) or
-// a middle click opens apart whatever the setting; otherwise the person's setting ("reuse", "current" or "tab").
 function clickMode(event, setting = "reuse") {
   if (event && event.button === 1) return "tab";
   let mod = false;
@@ -175,83 +152,68 @@ function clickMode(event, setting = "reuse") {
   if (mod) return mod === true ? "tab" : MODES.has(mod) ? mod : "tab";
   return MODES.has(setting) ? setting : "reuse";
 }
-// openPlace(app, target, { mode, event, ...options }): opens a place in a note by a click, in the leaf that
-// clickMode(event, mode) names; target and options as revealInNote's.
 function openPlace(app, target, { mode = "reuse", event = null, ...options } = {}) {
   return revealInNote(app, target, { ...options, newLeaf: clickMode(event, mode) });
 }
 
-// Folded headings and collapsed callouts that hide the lines from..to (positions) open first, so the flash can be seen.
 function unfoldEditor(cm, from, to) {
   try {
     const { foldedRanges, unfoldEffect } = require("@codemirror/language"), effects = [];
     foldedRanges(cm.state).between(0, cm.state.doc.length, (start, end) => { if (start <= to && end >= from) effects.push(unfoldEffect.of({ from: start, to: end })); });
     if (effects.length) cm.dispatch({ effects });
-  } catch { /* A host without the fold API. */ }
+  } catch {}
   expandCallouts(cm.contentDOM, element => { try { const pos = cm.posAtDOM(element); return pos >= from - 1 && pos <= to; } catch { return false; } });
 }
-// A collapsed callout in Live Preview or Reading view: a click on its title opens it, as the person's own click would.
 function expandCallouts(root, within) {
   for (const callout of root?.querySelectorAll?.(".callout.is-collapsed") || []) {
     if (!within(callout)) continue;
-    try { callout.querySelector(".callout-title")?.click(); } catch { /* Decoration only. */ }
+    try { callout.querySelector(".callout-title")?.click(); } catch {}
   }
 }
-// Reading view: when the line's section is hidden (zero height) under a folded heading, the nearest folded heading above
-// it opens through its own fold toggle; a collapsed callout that holds the line opens too.
 function unfoldPreview(view, line) {
   const sections = (view.previewMode?.renderer?.sections || []).map(section => ({ el: section?.el, span: sectionLines(section) })).filter(item => item.el && item.span);
   const own = sections.find(item => item.span.start <= line && item.span.end >= line);
   if (own && !own.el.offsetHeight) {
     const folded = sections.filter(item => item.span.start < line && item.el.offsetHeight > 0 && item.el.querySelector?.(".is-collapsed .heading-collapse-indicator, .heading-collapse-indicator.is-collapsed")).at(-1);
-    try { folded?.el.querySelector(".heading-collapse-indicator")?.click(); } catch { /* Decoration only. */ }
+    try { folded?.el.querySelector(".heading-collapse-indicator")?.click(); } catch {}
   }
   if (own) expandCallouts(own.el, () => true);
 }
 const nextFrame = win => new Promise(resolve => (win?.requestAnimationFrame ? win.requestAnimationFrame(() => resolve()) : setTimeout(resolve, 16)));
-// Whether the document position is inside the editor's visible area.
 function inView(cm, pos) {
   try { const at = cm.coordsAtPos(pos), box = cm.scrollDOM.getBoundingClientRect(); return Boolean(at) && at.top >= box.top && at.bottom <= box.bottom; } catch { return true; }
 }
 
-// Opens `path` in the leaf leafFor picks (`newLeaf`, above) and lands on the target: opens what hides it, scrolls it into
-// the vertical middle, flashes it, checks one frame later that it is still in view (Obsidian's own scroll to the opened
-// line may land later) and resolves { ok: true, exact, line, endLine, found } (lines 0-based; found is "line" or "top").
-// The leaf is the result's non-enumerable `leaf`. Throws an Error with a message for the person only when the file itself
-// is unavailable.
 async function revealInNote(app, { path, line, endLine, flash = true } = {}, { flashMs = FLASH_MS, newLeaf = false, focus = true } = {}) {
   const file = typeof path === "string" && path ? app.vault.getAbstractFileByPath(path) : null;
   if (!file || file.children !== undefined || typeof file.extension !== "string") throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path: path || "?" }));
   const leaf = leafFor(app, file, newLeaf);
-  try { await leaf.loadIfDeferred?.(); } catch { /* Opened below. */ }
+  try { await leaf.loadIfDeferred?.(); } catch {}
   const already = leaf.view?.file?.path === file.path;
-  // Resolved against the saved text first, to open Reading view at the right line; the editor text, which may hold
-  // unsaved edits, decides the final place in Source and Live Preview.
   let text;
   try { text = await app.vault.cachedRead(file); } catch { throw new Error(t("The note {path} is unavailable. It may have been moved or deleted.", { path })); }
   const target = { line, endLine };
   let found = resolveTarget(text, target);
   if (!already) await leaf.openFile(file, { active: focus, eState: { line: found.line } });
-  if (focus) { try { app.workspace.setActiveLeaf(leaf, { focus: true }); } catch { /* Older host signature. */ } }
-  try { await app.workspace.revealLeaf?.(leaf); } catch { /* Revealing is cosmetic. */ }
+  if (focus) { try { app.workspace.setActiveLeaf(leaf, { focus: true }); } catch {} }
+  try { await app.workspace.revealLeaf?.(leaf); } catch {}
   const view = leaf.view, mode = view?.getMode?.();
   if (mode === "source" && view.editor?.cm) {
     const cm = view.editor.cm, live = normalize(cm.state.doc.toString());
     if (live !== normalize(text)) found = resolveTarget(live, target);
     const span = () => { const doc = cm.state.doc, first = Math.min(doc.lines, found.line + 1), last = Math.min(doc.lines, found.endLine + 1); return [doc.line(first).from, doc.line(last).to]; };
-    try { unfoldEditor(cm, ...span()); } catch { /* Nothing folded. */ }
+    try { unfoldEditor(cm, ...span()); } catch {}
     const scroll = () => cm.dispatch({ effects: flashKit().EditorView.scrollIntoView(Math.min(cm.state.doc.length, span()[0]), { y: "center" }) });
     if (flash) flashEditor(cm, found, flashMs); else scroll();
-    // A leaf that was just revealed or opened may not have its final size yet: one frame later, scroll again if needed.
     await nextFrame(cm.dom?.ownerDocument?.defaultView);
-    try { if (!inView(cm, Math.min(cm.state.doc.length, span()[0]))) scroll(); } catch { /* Destroyed editor. */ }
+    try { if (!inView(cm, Math.min(cm.state.doc.length, span()[0]))) scroll(); } catch {}
   } else if (mode === "preview") {
-    if (already) { try { view.setEphemeralState?.({ line: found.line }); } catch { /* Scroll below. */ } }
-    try { unfoldPreview(view, found.line); } catch { /* Nothing folded. */ }
+    if (already) { try { view.setEphemeralState?.({ line: found.line }); } catch {} }
+    try { unfoldPreview(view, found.line); } catch {}
     if (flash) await flashPreview(view, found, flashMs);
-    else { try { view.previewMode?.applyScroll?.(found.line); } catch { /* Opened at the line already. */ } }
+    else { try { view.previewMode?.applyScroll?.(found.line); } catch {} }
   } else if (already) {
-    try { view?.setEphemeralState?.({ line: found.line }); } catch { /* Unknown view: the note is open. */ }
+    try { view?.setEphemeralState?.({ line: found.line }); } catch {}
   }
   const result = { ok: true, exact: found.exact, line: found.line, endLine: found.endLine, found: found.found };
   Object.defineProperty(result, "leaf", { value: leaf, enumerable: false });

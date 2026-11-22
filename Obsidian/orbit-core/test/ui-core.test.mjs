@@ -6,6 +6,41 @@ import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
+const EAGER_LAYERS = ["tokens", "base", "loading", "overlay", "controls"];
+const KIT_CONTAINERS = ["orbit-ui-popover", "orbit-ui-toolbar", "orbit-ui-group", "orbit-ui-rows", "orbit-ui-chart", "orbit-ui-widget"];
+
+const kitStyles = doc => doc.head.children.filter(node => node.tagName === "STYLE" && node.getAttribute("data-orbit-kit"));
+const kitLayers = doc => kitStyles(doc).map(node => node.getAttribute("data-orbit-kit"));
+
+function cssRules(text) {
+  const rules = [];
+  for (const match of text.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const properties = [...match[2].matchAll(/(--[\w-]+)\s*:/g)].map(found => found[1]);
+    rules.push({ selector: match[1].trim(), properties });
+  }
+  return rules;
+}
+
+function fakeClock(win) {
+  const timers = new Map();
+  let now = 0, serial = 0;
+  win.setTimeout = (callback, ms = 0) => { const id = ++serial; timers.set(id, { callback, at: now + ms }); return id; };
+  win.clearTimeout = id => { timers.delete(id); };
+  return {
+    pending: () => timers.size,
+    tick(ms) {
+      const until = now + ms;
+      for (;;) {
+        const due = [...timers.entries()].filter(([, timer]) => timer.at <= until).sort((a, b) => a[1].at - b[1].at)[0];
+        if (!due) break;
+        timers.delete(due[0]);
+        now = due[1].at;
+        due[1].callback();
+      }
+      now = until;
+    },
+  };
+}
 
 function makeDom({ width = 420, height = 220, dark = false } = {}) {
   const listeners = new Map();
@@ -234,7 +269,7 @@ function makeDom({ width = 420, height = 220, dark = false } = {}) {
   return { doc, win };
 }
 
-function loadOrbit(relPath, hostOverrides = {}) {
+function loadOrbit(relPath, hostOverrides = {}, { build } = {}) {
   const cache = new Map();
   const obsidianStub = {
     Platform: { isMobile: false },
@@ -248,6 +283,7 @@ function loadOrbit(relPath, hostOverrides = {}) {
   };
   const load = file => {
     const abs = path.resolve(file);
+    if (abs.endsWith(".css")) return fs.readFileSync(abs, "utf8");
     if (cache.has(abs)) return cache.get(abs).exports;
     const mod = { exports: {} };
     cache.set(abs, mod);
@@ -259,8 +295,8 @@ function loadOrbit(relPath, hostOverrides = {}) {
       return load(target);
     };
     const code = fs.readFileSync(abs, "utf8");
-    new Function("require", "module", "exports", "__filename", "__dirname", code)(
-      localReq, mod, mod.exports, abs, path.dirname(abs)
+    new Function("require", "module", "exports", "__filename", "__dirname", "__ORBIT_SUITE_BUILD__", code)(
+      localReq, mod, mod.exports, abs, path.dirname(abs), build
     );
     return mod.exports;
   };
@@ -268,7 +304,7 @@ function loadOrbit(relPath, hostOverrides = {}) {
 }
 
 describe("orbit-core UI isolation, state, widgets, charts, live-editor", () => {
-  it("shares uiState per Document across modules (`V3-35`) and coordinates popovers/IDs", () => {
+  it("shares uiState per Document across modules and one overlay stack, so a popover of one bundle closes another bundle's", () => {
     const { doc: docA } = makeDom();
     const { doc: docB } = makeDom();
     const aKit = loadOrbit("ui/ui-kit.js");
@@ -283,20 +319,20 @@ describe("orbit-core UI isolation, state, widgets, charts, live-editor", () => {
 
     const btn1 = aKit.button(docA.body, { label: "A" });
     const btn2 = bKit.button(docA.body, { label: "B" });
-    let firstClosed = 0;
     const p1 = aKit.popover(btn1, () => {});
-    const origClose = p1.close;
-    p1.close = (...args) => { firstClosed++; return origClose(...args); };
+    assert.equal(p1.el.isConnected, true);
     const p2 = bKit.popover(btn2, () => {});
-    assert.equal(firstClosed, 1);
+    assert.equal(p1.el.isConnected, false);
+    assert.equal(p2.el.isConnected, true);
     p2.close();
+    assert.equal(p2.el.isConnected, false);
 
     const f1 = aPicker.dateField(docA.body, { label: "Due" });
     const f2 = aPicker.dateField(docA.body, { label: "Start" });
     assert.notEqual(f1.getAttribute("aria-labelledby"), f2.getAttribute("aria-labelledby"));
   });
 
-  it("sets editorHost.file = null and restores activeEditor on release (`S4-01`, `V2-COMP-04`)", () => {
+  it("a live editor without a file restores the workspace's active editor when it is released or destroyed", () => {
     const { doc } = makeDom();
     const hostPrev = { id: "note-editor", _loaded: true };
     const app = { workspace: { activeEditor: hostPrev }, keymap: { pushScope() {}, popScope() {} } };
@@ -304,7 +340,8 @@ describe("orbit-core UI isolation, state, widgets, charts, live-editor", () => {
     const comp = { addChild() {}, removeChild() {}, register() {} };
 
     const ed = live.createLiveEditor(app, doc.body, { component: comp, native: false });
-    assert.ok(doc.getElementById("orbit-live-editor-style")?.dataset.orbitHash);
+    assert.deepEqual(kitLayers(doc), EAGER_LAYERS);
+    assert.equal(doc.getElementById("orbit-live-editor-style"), null);
     assert.equal(app.workspace.activeEditor, hostPrev);
     ed.disabled = true;
     assert.equal(ed.disabled, true);
@@ -314,7 +351,7 @@ describe("orbit-core UI isolation, state, widgets, charts, live-editor", () => {
     assert.throws(() => live.createLiveEditor(app, doc.body, {}), /Missing component context/);
   });
 
-  it("checks store capability in linkableNotes and keeps pickers hash-synced (`PERF-03`, `V2-COMP-04`)", () => {
+  it("linkableNotes asks the store capability which notes are Orbit data, and the pickers draw with the kit's pickers layer", () => {
     const { doc } = makeDom();
     const { registerCapabilities } = loadOrbit("runtime/capabilities.js");
     const pickers = loadOrbit("ui/pickers.js");
@@ -335,11 +372,74 @@ describe("orbit-core UI isolation, state, widgets, charts, live-editor", () => {
     const found = pickers.linkableNotes(app).map(f => f.path);
     assert.deepEqual(found, ["Notes/Plan.md"]);
 
-    pickers.ensureStyles(doc);
-    assert.ok(doc.getElementById("orbit-pickers-style")?.dataset.orbitHash);
+    assert.equal(pickers.ensureStyles, undefined);
+    pickers.chipList(doc.body, { items: [] });
+    pickers.chipList(doc.body, { items: [] });
+    assert.deepEqual(kitLayers(doc), [...EAGER_LAYERS, "pickers"]);
+    assert.equal(doc.getElementById("orbit-pickers-style"), null);
+    assert.equal(kitStyles(doc).at(-1).textContent, fs.readFileSync(path.join(root, "styles/pickers.css"), "utf8"));
   });
 
-  it("batches segmentBar layout, separates drag cancel vs drop, and renders charts immediately on fallback height (`PERF-15`)", async () => {
+  it("two bundles of different builds draw with one set of kit styles that carries the newer build's text, never downgraded", () => {
+    const { doc } = makeDom();
+    const older = loadOrbit("ui/ui-kit.js", {}, { build: "0.1.0-dev.11+2026.11.20" });
+    const newer = loadOrbit("ui/ui-kit.js", {}, { build: "0.1.0-dev.12+2026.11.22" });
+    older.button(doc.body, { label: "Old" });
+    newer.button(doc.body, { label: "New" });
+    older.button(doc.body, { label: "Old again" });
+    const { doc: other } = makeDom();
+    newer.button(other.body, { label: "New" });
+    older.button(other.body, { label: "Old" });
+    for (const target of [doc, other]) {
+      assert.deepEqual(kitLayers(target), EAGER_LAYERS);
+      assert.deepEqual([...new Set(kitStyles(target).map(node => node.getAttribute("data-build")))], ["0.1.0-dev.12+2026.11.22"]);
+    }
+  });
+
+  it("a tile that is not busy holds no spinner; setBusy(true) shows one after the busy delay and setBusy(false) removes it", () => {
+    const { doc, win } = makeDom();
+    const clock = fakeClock(win);
+    const widgets = loadOrbit("ui/ui-widgets.js");
+    const { BUSY_DELAY_MS } = loadOrbit("ui/loading.js");
+    const grid = widgets.widgetGrid(doc.body);
+    const tiles = Array.from({ length: 20 }, (_, index) => widgets.widget(grid, { id: `tile-${index}`, title: `Tile ${index}` }));
+    const spinners = () => doc.body.querySelectorAll(".orbit-ui-spinner");
+    assert.equal(spinners().length, 0);
+    assert.ok(kitLayers(doc).includes("charts"));
+
+    const tile = tiles[3];
+    tile.setBusy(true);
+    tile.setBusy(true);
+    assert.equal(clock.pending(), 1);
+    clock.tick(BUSY_DELAY_MS - 1);
+    assert.equal(spinners().length, 0);
+    assert.equal(tile.el.hasAttribute("aria-busy"), false);
+    clock.tick(1);
+    assert.equal(spinners().length, 1);
+    const [spinner] = tile.head.querySelectorAll(".orbit-ui-spinner");
+    assert.ok(spinner.classList.contains("orbit-ui-widget-busy"));
+    assert.equal(spinner.nextSibling, tile.head.querySelector(".orbit-ui-widget-actions"));
+    assert.equal(tile.el.getAttribute("aria-busy"), "true");
+    assert.ok(tile.el.classList.contains("is-busy"));
+    tile.setBusy(true);
+    assert.equal(clock.pending(), 0);
+    assert.equal(spinners().length, 1);
+
+    tile.setBusy(false);
+    assert.equal(spinners().length, 0);
+    assert.equal(tile.el.hasAttribute("aria-busy"), false);
+    assert.equal(tile.el.classList.contains("is-busy"), false);
+
+    tiles[5].setBusy(true);
+    clock.tick(BUSY_DELAY_MS / 2);
+    tiles[5].setBusy(false);
+    assert.equal(clock.pending(), 0);
+    clock.tick(BUSY_DELAY_MS);
+    assert.equal(spinners().length, 0);
+    assert.equal(tiles[5].el.hasAttribute("aria-busy"), false);
+  });
+
+  it("batches segmentBar layout, separates drag cancel vs drop, and renders charts immediately on fallback height", async () => {
     const { doc, win } = makeDom({ width: 320, height: 0 });
     const widgets = loadOrbit("ui/ui-widgets.js");
     const charts = loadOrbit("ui/ui-charts.js");
@@ -364,6 +464,7 @@ describe("orbit-core UI isolation, state, widgets, charts, live-editor", () => {
 
     const cloud = charts.wordCloud(doc.body, {
       words: [{ text: "alpha", value: 10 }, { text: "beta", value: 5 }],
+      size: { width: 320, height: 220 },
     });
     cloud.update({});
     const wordNodes = cloud.el.querySelectorAll(".orbit-ui-cloud-word");
@@ -415,7 +516,7 @@ describe("orbit-core UI isolation, state, widgets, charts, live-editor", () => {
     assert.equal(badgeAria.includes("team default"), true);
   });
 
-  it("injects fallback core styles per Document including popouts without overriding plugin styles (V2-COMP-01) and renders safe markdown (V3-22)", async () => {
+  it("el() puts the kit's style elements first in the head of each document, once per document, and no fallback sheet, and renders safe markdown", async () => {
     const { doc: docMain } = makeDom();
     const { doc: docPopout } = makeDom();
     const pluginStyle = docMain.createElement("style");
@@ -423,17 +524,40 @@ describe("orbit-core UI isolation, state, widgets, charts, live-editor", () => {
     docMain.head.appendChild(pluginStyle);
 
     const kit = loadOrbit("ui/ui-kit.js");
+    assert.equal(kit.ensureStyles, undefined);
     kit.button(docMain.body, { label: "Save" });
     kit.button(docPopout.body, { label: "Popout" });
 
-    const mainFallback = docMain.getElementById("orbit-ui-core-style");
-    const popoutFallback = docPopout.getElementById("orbit-ui-core-style");
-    assert.ok(mainFallback);
-    assert.ok(popoutFallback);
-    assert.equal(docMain.head.firstChild, mainFallback);
-    assert.ok(mainFallback.textContent.includes(".orbit-ui-popover"));
-    assert.ok(mainFallback.textContent.includes(".orbit-ui-chart"));
-    assert.ok(mainFallback.textContent.includes("[hidden]"));
+    for (const doc of [docMain, docPopout]) {
+      assert.deepEqual(kitLayers(doc), EAGER_LAYERS);
+      assert.deepEqual(doc.head.children.slice(0, EAGER_LAYERS.length), kitStyles(doc));
+      assert.equal(doc.getElementById("orbit-ui-core-style"), null);
+    }
+    assert.equal(docMain.head.children.at(-1), pluginStyle);
+    assert.equal(kitStyles(docMain)[1].textContent, ["panel.css", "modals.css", "cards.css", "markdown.css"].map(name => fs.readFileSync(path.join(root, "styles", name), "utf8")).join("\n"));
+
+    let styleElements = 0;
+    const createElement = docMain.createElement;
+    docMain.createElement = tag => { if (tag === "style") styleElements++; return createElement(tag); };
+    const headBefore = [...docMain.head.children];
+    for (let index = 0; index < 200; index++) kit.el(docMain.body, "span", "orbit-ui-count", String(index));
+    kit.toolbar(docMain.body);
+    kit.group(docMain.body, { title: "More" });
+    assert.equal(styleElements, 0);
+    assert.deepEqual(docMain.head.children, headBefore);
+
+    const widgets = loadOrbit("ui/ui-widgets.js");
+    widgets.widget(docMain.body, { title: "Tile" });
+    const themeTokens = new Set(cssRules(kitStyles(docMain)[0].textContent).flatMap(rule => rule.properties));
+    assert.ok(themeTokens.has("--orbit-ui-pop-bg"));
+    const containerTokens = [];
+    for (const style of kitStyles(docMain)) {
+      for (const rule of cssRules(style.textContent)) {
+        if (!KIT_CONTAINERS.some(name => new RegExp(`\\.${name}(?![\\w-])`).test(rule.selector))) continue;
+        for (const property of rule.properties) if (themeTokens.has(property)) containerTokens.push(`${rule.selector} { ${property} }`);
+      }
+    }
+    assert.deepEqual(containerTokens, []);
 
     const pickers = loadOrbit("ui/pickers.js");
     const appNoStore = {

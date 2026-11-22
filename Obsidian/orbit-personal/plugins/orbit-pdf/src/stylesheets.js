@@ -1,7 +1,4 @@
 "use strict";
-// Copies the app's style sheets into the print window. The PDF is printed, but it must look like the screen, so rules
-// for "screen" are kept and rules for "print" are dropped (or kept as well, when the person asks for the theme's print
-// styles). BASE_CSS holds what paper needs on top: nothing scrolls, controls are hidden, page breaks are set.
 
 function splitTopLevel(text, separator) {
   const parts = [];
@@ -20,9 +17,6 @@ function splitTopLevel(text, separator) {
   return parts;
 }
 
-// The PDF is printed, but it must look like the screen. So a media query is
-// answered as if the medium were "screen": "screen" is true, "print" is false.
-// With keepPrint, rules for "print" stay as they are and apply as well.
 function rewriteMediaQuery(query, keepPrint) {
   const text = query.trim();
   const lower = text.toLowerCase();
@@ -34,7 +28,6 @@ function rewriteMediaQuery(query, keepPrint) {
   return text;
 }
 
-// Returns null when no query can match, '' when the rule always applies.
 function rewriteMediaList(mediaText, keepPrint) {
   const queries = splitTopLevel(String(mediaText || ''), ',')
     .map((query) => rewriteMediaQuery(query, keepPrint))
@@ -85,7 +78,7 @@ function serializeRules(rules, options, out, imports, baseHref) {
       try {
         childRules = rule.styleSheet ? rule.styleSheet.cssRules : null;
       } catch (e) {
-        childRules = null; // a sheet from another origin cannot be read
+        childRules = null;
       }
       if (!childRules) {
         imports.push(rule.cssText);
@@ -111,10 +104,6 @@ function serializeRules(rules, options, out, imports, baseHref) {
   }
 }
 
-// --- Working on the text of a style sheet ---
-// The text is used wherever it exists, because reading rules back from the
-// browser loses declarations (a shorthand that contains var() comes back empty).
-
 function skipCssString(css, start) {
   const quote = css[start];
   for (let i = start + 1; i < css.length; i++) {
@@ -125,7 +114,6 @@ function skipCssString(css, start) {
   return css.length;
 }
 
-// Index of the "{" or ";" that ends the prelude of an at-rule, or -1.
 function findPreludeEnd(css, from) {
   let depth = 0;
   for (let i = from; i < css.length; i++) {
@@ -147,7 +135,6 @@ function findPreludeEnd(css, from) {
   return -1;
 }
 
-// Index after the "}" that closes the block opened at "open".
 function skipCssBlock(css, open) {
   const finder = /\/\*|["']|[{}]/g;
   let depth = 0;
@@ -170,7 +157,6 @@ function skipCssBlock(css, open) {
   }
 }
 
-// Rewrites every "@media" rule in a style sheet text: see rewriteMediaQuery.
 function rewriteCssText(css, keepPrint) {
   const out = [];
   const finder = /\/\*|["']|@media(?![\w-])/gi;
@@ -214,11 +200,9 @@ function isAppSheet(href) {
   return !!href && /\/app\.css(?:[?#]|$)/.test(href);
 }
 
-// Style sheets that are loaded from a file. Their text is fetched once.
 async function loadLinkedSheets(cache) {
   for (const sheet of Array.from(document.styleSheets)) {
     if (!sheet.href || cache.has(sheet.href)) continue;
-    // Only the app's own files are read. A sheet from the web stays a link that the print window loads itself.
     if (!/^(app|file|capacitor):/i.test(sheet.href)) {
       cache.set(sheet.href, null);
       continue;
@@ -232,12 +216,9 @@ async function loadLinkedSheets(cache) {
   }
 }
 
-// Returns the CSS of one style sheet of the app, ready for the print window.
 function sheetCss(sheet, keepPrint, documentBase, cache) {
   if (sheet.disabled) return '';
   const owner = sheet.ownerNode;
-  // Obsidian's own print rules hide everything outside its ".print" element
-  // and switch the font, so they never apply here.
   const keep = keepPrint && !isAppSheet(sheet.href);
   let css = null;
 
@@ -249,8 +230,7 @@ function sheetCss(sheet, keepPrint, documentBase, cache) {
     }
   } else if (owner && owner.nodeName === 'STYLE') {
     const text = owner.textContent || '';
-    if (text.includes('ͼ1')) return ''; // generated editor styles, not used by rendered notes
-    // Formulas and some plugins add rules through the browser API; those are not in the text.
+    if (text.includes('ͼ1')) return '';
     const addedByScript = /^MJX-/.test(owner.id || '') || !text.trim();
     if (!addedByScript) css = rewriteCssText(text, keep);
   }
@@ -278,8 +258,6 @@ function sheetCss(sheet, keepPrint, documentBase, cache) {
   return css;
 }
 
-// "#orbit-pdf-root" gives these rules more weight than the class selectors of
-// themes and snippets, including their "!important" rules.
 const BASE_CSS = `
 html, body {
   height: auto !important; min-height: 0 !important; width: auto !important; max-width: none !important;
@@ -290,7 +268,6 @@ body { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !
 *, *::before, *::after { animation: none !important; transition: none !important; }
 ::-webkit-scrollbar { display: none !important; }
 
-/* The elements around the note only exist so that selectors match. */
 .orbit-pdf-wrap {
   display: block !important; position: static !important; float: none !important; inset: auto !important;
   width: auto !important; min-width: 0 !important; max-width: none !important;
@@ -301,8 +278,6 @@ body { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !
   flex: none !important; visibility: visible !important; clip-path: none !important; z-index: auto !important;
   -webkit-mask-image: none !important; mask-image: none !important;
 }
-/* Content wider than the page is cut at the page edge. Without this, Chromium
-   would shrink the whole document to make the widest block fit. */
 #orbit-pdf-root.orbit-pdf-wrap { display: flow-root !important; overflow-x: clip !important; overflow-y: visible !important; }
 #orbit-pdf-root .orbit-pdf-view {
   display: block !important; position: static !important; width: auto !important;
@@ -315,7 +290,6 @@ body { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !
   min-height: 0 !important; margin: 0 !important; padding: 0 !important;
 }
 
-/* Controls that only make sense on screen. */
 #orbit-pdf-root :is(.copy-code-button, .heading-collapse-indicator, .list-collapse-indicator, .markdown-embed-link,
   .file-embed-link, .edit-block-button, .mod-footer, .metadata-add-button, .metadata-property-warning-icon,
   .multi-select-pill-remove-button, .multi-select-input, .table-col-drag-handle, .table-row-drag-handle,
@@ -325,7 +299,6 @@ body { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !
 #orbit-pdf-root.orbit-pdf-no-props .orbit-pdf-props { display: none !important; }
 #orbit-pdf-root .orbit-pdf-props .metadata-properties-heading .collapse-indicator { display: none !important; }
 
-/* Nothing can scroll on paper. */
 #orbit-pdf-root :is(.el-table, .table-wrapper) {
   overflow: visible !important; -webkit-mask-image: none !important; mask-image: none !important;
 }
@@ -343,7 +316,6 @@ body { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !
 #orbit-pdf-root img:not([height]) { height: auto; }
 #orbit-pdf-root .mermaid > svg { max-width: 100% !important; height: auto !important; }
 
-/* Page breaks. */
 #orbit-pdf-root :is(h1, h2, h3, h4, h5, h6, .el-h1, .el-h2, .el-h3, .el-h4, .el-h5, .el-h6, .mod-header) {
   break-after: avoid !important;
 }

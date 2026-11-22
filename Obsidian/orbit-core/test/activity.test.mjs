@@ -1,0 +1,134 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const require = createRequire(import.meta.url);
+const coreRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+describe("re-sending a page's mentions", () => {
+  it("resend.js loads without the activity analysis, so Orbit Sync can judge a re-send without bundling activity.js", () => {
+    const probe = `const path = require("node:path"); const resend = require(${JSON.stringify(path.join(coreRoot, "collab/resend.js"))});
+      process.stdout.write(JSON.stringify({ fn: typeof resend.mayResend, loaded: Object.keys(require.cache).map(file => path.relative(${JSON.stringify(coreRoot)}, file)).sort() }));`;
+    const { fn, loaded } = JSON.parse(execFileSync(process.execPath, ["-e", probe], { encoding: "utf8" }));
+    assert.equal(fn, "function");
+    assert.deepEqual(loaded, ["collab/document-metadata.js", "collab/permissions.js", "collab/resend.js", "runtime/login.js"]);
+  });
+
+  const { mayResend, notifyRound, notifySenders } = require("../collab/resend.js");
+  const table = [
+    ["the team's maintainers may re-send any page", "maint", {}, ["maint"], true],
+    ["the page's owner may re-send it", "alice", { orbit_owner: "alice" }, [], true],
+    ["the page's contributors (Author) may re-send it", "carol", { Author: ["carol", "dave"] }, [], true],
+    ["the logins of orbit_notify_senders may re-send it", "erin", { orbit_notify_senders: ["@Erin"] }, [], true],
+    ["orbit_notify_senders: all lets every member re-send it", "frank", { orbit_notify_senders: "all" }, [], true],
+    ["anyone else may not", "mallory", { orbit_owner: "alice", Author: ["carol"] }, ["maint"], false],
+    ["an invalid login never may", "Not A Login", { orbit_notify_senders: "all" }, [], false],
+  ];
+  for (const [title, login, properties, maintainers, expected] of table) {
+    it(title, () => { assert.equal(mayResend(login, properties, maintainers), expected); });
+  }
+
+  it("a round is a positive whole number, anything else is round 0", () => {
+    assert.deepEqual([3, "2", 0, -1, 1.5, "x", null].map(value => notifyRound({ orbit_notify_round: value })), [3, 2, 0, 0, 0, 0, 0]);
+    assert.deepEqual(notifySenders({ orbit_notify_senders: [" @Bob ", 7, "", "carol"] }), ["bob", "carol"]);
+  });
+
+  it("activity.js keeps answering mayResend and notifyRound for its importers", () => {
+    const activity = require("../collab/activity.js");
+    assert.equal(activity.mayResend, mayResend);
+    assert.equal(activity.notifyRound, notifyRound);
+  });
+});
+
+const BASE = "1".repeat(40), HEAD = "2".repeat(40);
+const { recordPath } = require("../collab/store-layout.js");
+const { newId } = require("../runtime/ids.js");
+const { analyzeBatch } = require("../collab/activity.js");
+
+function eventBatch(events, { journal = {} } = {}) {
+  const files = new Map(events.map(({ event, path: file }) => [file, event]));
+  const git = {
+    log: async () => [{ sha: HEAD, at: 1000, login: "alice", email: "", message: "sync", paths: [...files.keys()].map(file => ({ path: file, status: "A" })) }],
+    diff: async () => [...files.keys()].map(file => ({ path: file, status: "A", newMode: "100644" })),
+    blobs: async specs => new Map(specs.map(spec => {
+      const at = spec.indexOf(":"), commit = spec.slice(0, at), file = spec.slice(at + 1);
+      return [spec, commit === HEAD && files.has(file) ? { text: JSON.stringify(files.get(file)) } : { missing: true }];
+    })),
+    blame: async () => new Map(),
+  };
+  const counted = { get: new Map() };
+  const base = { get: (kind, id) => { counted.get.set(`${kind}/${id}`, (counted.get.get(`${kind}/${id}`) || 0) + 1); return null; }, packedEvent: async () => null, thaw: async () => {}, list: () => [], hidden: () => false, ...journal };
+  return { git, journal: base, counted };
+}
+
+const analyze = ({ git, journal }) => analyzeBatch({ git, actor: "bob", base: BASE, head: HEAD, allowed: () => true, parseYaml: () => ({}), journal, members: [{ id: "alice", label: "Alice" }, { id: "bob", label: "Bob" }] });
+
+function commentEvent({ at = "2026-10-15T08:00:00.000Z", text = "Please look @bob" } = {}) {
+  return { schema: 1, id: newId(), entity: "comment", entityId: newId(), actor: "alice", at, parents: [], patch: { owner: "alice", taskId: newId(), text, deleted: false } };
+}
+
+describe("activity rows from journal events", () => {
+  it("an event file filed under another month folder is announced like the journal loads it, not reported unreadable", async () => {
+    const event = commentEvent();
+    const misfiled = recordPath(2, "events", event.id, "2026-11-02T00:00:00.000Z");
+    assert.notEqual(misfiled, recordPath(2, "events", event.id, event.at));
+    const batch = await analyze(eventBatch([{ event, path: misfiled }]));
+    assert.deepEqual(batch.notices.map(notice => notice.reason), []);
+    assert.deepEqual(batch.rows.map(row => row.reason), ["comment-mention"]);
+  });
+
+  it("a file whose name is not its event's ID stays unreadable", async () => {
+    const event = commentEvent(), other = newId();
+    const batch = await analyze(eventBatch([{ event, path: recordPath(2, "events", other, event.at) }]));
+    assert.deepEqual(batch.notices.map(notice => notice.reason), ["event-unreadable"]);
+    assert.deepEqual(batch.rows, []);
+  });
+
+  it("recognizing event paths compiles the path patterns once, whatever the number of paths", async () => {
+    const events = Array.from({ length: 25 }, () => commentEvent());
+    const input = eventBatch(events.map(event => ({ event, path: recordPath(2, "events", event.id, event.at) })));
+    await analyze(input);
+    const Original = globalThis.RegExp;
+    let built = 0;
+    globalThis.RegExp = new Proxy(Original, { construct(target, args) { built++; return new target(...args); }, apply(target, self, args) { built++; return target(...args); } });
+    try { await analyze(input); } finally { globalThis.RegExp = Original; }
+    assert.equal(built, 0);
+  });
+
+  it("a batch asks the journal for each record once, however often its analysis reads that record's history", async () => {
+    const decision = newId(), at = "2026-10-15T08:00:00.000Z";
+    const values = { owner: "alice", title: "Ship it?", options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }], mode: "single", status: "open", eligible: [] };
+    const root = { schema: 1, id: newId(), entity: "decision", entityId: decision, actor: "alice", at, parents: [], patch: values };
+    const close = { schema: 1, id: newId(), entity: "decision", entityId: decision, actor: "alice", at: "2026-10-15T09:00:00.000Z", parents: [root.id], patch: { status: "closed", outcome: "yes" } };
+    const input = eventBatch([{ event: close, path: recordPath(2, "events", close.id, close.at) }]);
+    const record = { values, history: [root] }, get = input.journal.get;
+    input.journal.get = (kind, id) => { get(kind, id); return kind === "decision" && id === decision ? record : null; };
+    const batch = await analyze(input);
+    assert.ok(batch.rows.some(row => row.reason === "decision-result"), JSON.stringify(batch));
+    assert.equal(input.counted.get.get(`decision/${decision}`), 1);
+  });
+});
+
+describe("editing trailers", () => {
+  const { trailerBlock, parseTrailers, formatTrailer } = require("../collab/editing.js");
+
+  it("trailers escape only %, #, white space and controls, and read back as written", () => {
+    const sessions = [
+      { session: "3f9a0c4e2b1d", path: "项目/Orbit/主页 设计#2.md", section: "第三镜头 转场 100%" },
+      { session: "0123456789ab", path: "Notes/a\tb.md", section: "" },
+    ];
+    const block = trailerBlock([...sessions, sessions[0]]);
+    assert.equal(block.split("\n").length, 2);
+    assert.match(block.split("\n")[0], /^Orbit-Editing: 3f9a0c4e2b1d 项目\/Orbit\/主页%20设计%232\.md#第三镜头%20转场%20100%25$/);
+    assert.deepEqual(parseTrailers(`docs(sync): note\n\n${block}`), sessions);
+  });
+
+  it("an unusable session or path gives no trailer, and lines that do not parse are ignored", () => {
+    assert.equal(formatTrailer({ session: "xyz", path: "a.md" }), "");
+    assert.equal(formatTrailer({ session: "3f9a0c4e2b1d", path: "" }), "");
+    assert.deepEqual(parseTrailers("Orbit-Editing: 3f9a0c4e2b1d %E0%A4%A.md\nOrbit-Editing: nope a.md"), []);
+  });
+});

@@ -66,17 +66,12 @@ const validBallotValuesCache = new WeakMap();
 
 function getBallotsForDecision(ballots, decisionId) {
   if (!Array.isArray(ballots) || !ballots.length) return [];
-  const len = ballots.length;
+  const len = ballots.length, frozen = Object.isFrozen(ballots);
   let cached = ballotsIndexCache.get(ballots);
-  let valid = false;
-  if (cached && cached.len === len && cached.r0 === ballots[0] && cached.rMid === ballots[len >> 1] && cached.rLast === ballots[len - 1]) {
-    if (len <= 64) {
-      valid = true;
-      for (let i = 0; i < len; i++) {
-        if (cached.refs[i] !== ballots[i]) { valid = false; break; }
-      }
-    } else {
-      valid = true;
+  let valid = Boolean(cached) && cached.len === len;
+  if (valid && !frozen) {
+    for (let i = 0; i < len; i++) {
+      if (cached.refs[i] !== ballots[i]) { valid = false; break; }
     }
   }
   if (!valid) {
@@ -100,10 +95,7 @@ function getBallotsForDecision(ballots, decisionId) {
     }
     cached = {
       len,
-      r0: ballots[0],
-      rMid: ballots[len >> 1],
-      rLast: ballots[len - 1],
-      refs: len <= 64 ? ballots.slice() : null,
+      refs: frozen ? null : ballots.slice(),
       byDecision,
     };
     ballotsIndexCache.set(ballots, cached);
@@ -202,15 +194,6 @@ const stateCache = new Map();
 const TALLY_CACHE_MAX = 256;
 const STATE_CACHE_MAX = 256;
 
-function voidReason(values, actor, choices, at, deadline = values.closesAt) {
-  if (values.eligible.length && !values.eligible.includes(actor)) return "eligibility";
-  if (deadline && Date.parse(at) > Date.parse(deadline)) return "deadline";
-  const options = new Set(values.options.map((item) => item.id));
-  if (choices.some((choice) => choice !== "other" && !options.has(choice))) return "option-removed";
-  if (choices.includes("other") && !values.allowOther) return "other-disabled";
-  if (values.mode !== "multiple" && choices.length > 1) return "mode";
-  return "";
-}
 
 function tallyDecision(decision, ballots, now = Date.now(), { deadline, format = 1, _bucket = null, _decSig = "", _balSig = "" } = {}) {
   const values = decision.values;
@@ -508,7 +491,7 @@ function decisionBlocks(text) {
   const found = [];
   for (const block of fencedBlocks(text)) {
     if (!isDecisionFence(block.info)) continue;
-    try { const id = JSON.parse(block.body.trim())?.id; if (typeof id === "string" && DECISION_UUID.test(id)) found.push({ line: block.line, id: id.toLowerCase() }); } catch { /* Not a reference. */ }
+    try { const id = JSON.parse(block.body.trim())?.id; if (typeof id === "string" && DECISION_UUID.test(id)) found.push({ line: block.line, id: id.toLowerCase() }); } catch {}
   }
   return found;
 }
@@ -516,7 +499,6 @@ function decisionBlocks(text) {
 module.exports = {
   validateBallot,
   definitionChangedAt,
-  voidReason,
   tallyDecision,
   voteDeadline,
   extensionSince,

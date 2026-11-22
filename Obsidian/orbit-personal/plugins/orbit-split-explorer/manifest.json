@@ -1,7 +1,7 @@
 {
   "id": "orbit-split-explorer",
   "name": "Orbit Split View",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "minAppVersion": "1.14.0",
   "description": "Split the file explorer into Human and Agent without adding folders, switch between top-level folders, and keep logs and agent documents in views of their own. Part of Orbit Personal.",
   "author": "Orbit Labs",

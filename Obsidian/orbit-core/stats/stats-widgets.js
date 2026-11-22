@@ -1,16 +1,9 @@
 "use strict";
-// Orbit Notify: the kinds of tile of the statistics dashboard. figure: one key number with
-// its change against the period before and, two cells wide, its daily sparkline; score: the hero figure, its parts as thin
-// meters and, four cells wide, as one tall segmented bar; heatmap: a year of days with a line of facts above it; trend:
-// lines over the range; folders: where the writing went, split by kind of writing; keywords: the word cloud of the range or
-// of the focused day; hours: weekday × hour; sources: the kinds of writing per day; overview: the whole now; breakdown:
-// the open formula with this period's numbers; daily: the table of days; network: the graph of links between nodes.
-// stats-view.js places the tiles and passes each draw a context; the model names the metrics, the sources, the
-// dimensions and the statuses, lists the tiles with their texts and sizes, and may bring kinds of its own.
 const kit = require("../ui/ui-kit");
 const w = require("../ui/ui-widgets");
 const charts = require("../ui/ui-charts");
-const { levelsOf, levelOf, addDays } = require("./stats");
+const { addDays } = require("./stats");
+const { levelsOf, levelOf } = require("./levels");
 const { t, language } = require("../runtime/i18n");
 
 const EMPTY = Object.freeze({});
@@ -33,7 +26,6 @@ function made(draw, doc) {
   return node || undefined;
 }
 
-// ---- Scores -----------------------------------------------------------------------------------------------------------
 function countedSeries(series) {
   const list = Array.isArray(series) ? series : [], marked = list.filter(item => item.counted);
   return marked.length ? marked : list.filter(item => item.id !== "");
@@ -63,7 +55,6 @@ function partsOf(ctx, score) {
   });
 }
 
-// ---- Shared pieces ------------------------------------------------------------------------------------------------------
 function chosen(ctx, options) {
   const ids = options.map(option => option.id);
   return ids.includes(ctx.choice.metric) ? ctx.choice.metric : ids[0];
@@ -82,7 +73,6 @@ function factList(parent, items) {
   }
   return { row, refs };
 }
-const facts = (parent, items) => factList(parent, items).row;
 function syncFacts(holder, state, items) {
   if (state.refs.length === items.length && state.refs.every((ref, i) => ref.metric === (items[i].metric || ""))) {
     items.forEach((item, i) => {
@@ -96,7 +86,6 @@ function syncFacts(holder, state, items) {
   return next;
 }
 
-// ---- Figure -------------------------------------------------------------------------------------------------------------
 const sliceMemo = (ctx, key, compute) => (typeof ctx.memo === "function" ? ctx.memo(key, compute) : compute());
 const STATS_MEMO = new WeakMap();
 function statsMemo(stats, key, compute) {
@@ -108,6 +97,7 @@ function statsMemo(stats, key, compute) {
   map.set(key, value);
   return value;
 }
+const STATS_CHART_POOL_SIZE = 4;
 const PLAIN_CACHE = new Map();
 function fastPlain(value) {
   if (value === null || value === undefined || !Number.isFinite(value)) return "–";
@@ -122,6 +112,7 @@ function fastPlain(value) {
   }
   return text;
 }
+const bodySize = ctx => ({ width: ctx.width(), height: ctx.height() });
 const deltaKeyOf = change => (change ? `${change.value ?? "null"}\u0000${change.good || ""}\u0000${change.against || ""}\u0000${language()}` : "");
 
 function scopedChart(ctx, { parent = ctx.body, slotKey, renderKey, create, spec }) {
@@ -154,7 +145,7 @@ function scopedChart(ctx, { parent = ctx.body, slotKey, renderKey, create, spec 
       }
       return;
     }
-    if (pool.size >= 16) {
+    if (pool.size >= STATS_CHART_POOL_SIZE) {
       for (const [k, old] of pool) {
         if (old !== active) { old.chart.destroy?.(); pool.delete(k); break; }
       }
@@ -225,7 +216,6 @@ function figureTable(ctx) {
     rows: (ctx.stats.days || []).map((item, index) => ({ day: item.day, value: values[index] })), sort: { id: "day", dir: "desc" } };
 }
 
-// ---- Score --------------------------------------------------------------------------------------------------------------
 function score(ctx) {
   const value = scoreOf(ctx.stats, ctx.scope, ctx.series());
   if (!value) { ctx.tile.setEmpty(t("No data")); return; }
@@ -298,7 +288,6 @@ function scoreTable(ctx) {
     rows: partsOf(ctx, value).map(part => ({ label: part.label, points: round1(part.points), weight: part.weight })) };
 }
 
-// ---- Heatmap ------------------------------------------------------------------------------------------------------------
 function activeOf(ctx, entry, value) {
   const flags = entry?.active;
   if (!flags || typeof flags !== "object") return value > 0;
@@ -391,7 +380,6 @@ function heatTable(ctx) {
     rows: heatValues(ctx, metric).map(item => ({ day: item.day, value: item.value })), sort: { id: "day", dir: "desc" } };
 }
 
-// ---- Trend --------------------------------------------------------------------------------------------------------------
 function scoredFrom(ctx) { const from = ctx.stats.coverage?.counted?.from || ctx.stats.coverage?.from; return typeof from === "string" ? from : ""; }
 function firstScored(ctx, metric) {
   const from = metric === "score" ? scoredFrom(ctx) : "", days = ctx.stats.days || [];
@@ -448,7 +436,7 @@ function trendSpec(ctx, cache = null, liveRef = null) {
     if (cache) { cache.base = base; cache.series = series; }
   }
   const focused = ctx.dayIndex() - base.skip, target = () => (liveRef ? liveRef.ctx : ctx);
-  return { x: base.x, series, area: base.area, legend: base.legend,
+  return { x: base.x, series, area: base.area, legend: base.legend, size: bodySize(ctx),
     selected: ctx.dayIndex() >= 0 && focused >= 0 ? focused : undefined, onPick: index => target().setDay(base.days[index]?.day || null), tipTitle: index => target().date(base.days[index]?.day, "long"),
     format: value => valueOf(target(), metric, value), label: ctx.def.title };
 }
@@ -476,7 +464,6 @@ function trendTable(ctx) {
     rows: days.map((item, row) => Object.fromEntries([["day", item.day], ...values.map((list, index) => [`s${index}`, list[row] === null || list[row] === undefined ? null : num(list[row])])])), sort: { id: "day", dir: "desc" } };
 }
 
-// ---- Folders ------------------------------------------------------------------------------------------------------------
 function folderRows(ctx) {
   return sliceMemo(ctx, `folders:${language()}`, () => {
     const list = (ctx.scope ? ctx.stats.folders?.series?.[ctx.scope] : ctx.stats.folders?.total) || [], sources = ctx.model.sources || [];
@@ -487,6 +474,8 @@ function folderRows(ctx) {
   });
 }
 const folderName = (ctx, path) => (path ? String(path) : ctx.text("root") || t("Vault root"));
+const FOLDER_ROW_PX = 34;
+const FOLDER_LEGEND_GAP_PX = 8;
 function folders(ctx) {
   const rows = folderRows(ctx);
   if (!rows.length) { ctx.tile.setEmpty(t("No data")); return; }
@@ -497,6 +486,7 @@ function folders(ctx) {
   const key = sources.length > 1 ? w.legend(ctx.body, { items: sources.map(source => ({ id: source.id, label: source.label, color: source.color, shape: "square" })) }).el : null;
   key?.classList.add("orbit-notify-stats-legend");
   const pool = [];
+  let rowHeight = 0, keyHeight = -1;
   function syncSlot(slot, row, top) {
     const path = String(row.item.path || "");
     slot.path = path;
@@ -550,8 +540,9 @@ function folders(ctx) {
   function renderRows(targetRows, height) {
     const top = Math.max(1, targetRows[0]?.total || 0);
     ensureSlot(0, targetRows[0], top);
-    const rowHeight = pool[0]?.line.offsetHeight || 34;
-    const fit = Math.max(3, Math.floor((height - (key ? key.offsetHeight + 8 : 0) + 2) / rowHeight));
+    if (!rowHeight) rowHeight = pool[0]?.line.offsetHeight || FOLDER_ROW_PX;
+    if (keyHeight < 0) keyHeight = key ? key.offsetHeight + FOLDER_LEGEND_GAP_PX : 0;
+    const fit = Math.max(3, Math.floor((height - keyHeight + 2) / rowHeight));
     const count = Math.min(targetRows.length, fit);
     for (let i = 1; i < count; i++) ensureSlot(i, targetRows[i], top);
     for (const removed of pool.splice(count)) { removed.bar?.destroy(); removed.line.remove(); }
@@ -574,7 +565,6 @@ function folderTable(ctx) {
     rows: folderRows(ctx).map(row => ({ path: folderName(ctx, row.item.path), pages: num(row.item.pages), ...Object.fromEntries(row.parts.map(part => [part.id, part.value])) })) };
 }
 
-// ---- Keywords, hours ----------------------------------------------------------------------------------------------------
 function keywordList(ctx) {
   const source = ctx.day ? ctx.stats.keywords?.days?.[ctx.day] : ctx.stats.keywords;
   return ((ctx.scope ? source?.series?.[ctx.scope] : source?.total) || []).filter(entry => Array.isArray(entry) && entry[1] > 0);
@@ -587,7 +577,7 @@ function keywords(ctx) {
     slotKey: c => (c.day ? "__day__" : `${c.scope || ""}`),
     renderKey: c => `${c.scope || ""}\u0000${c.day || ""}\u0000${c.color()}\u0000${wide4 ? 1 : 0}`,
     create: (parent, s) => charts.wordCloud(parent, s),
-    spec: c => ({ words: curList.map(([text, value]) => ({ text, value })), color: c.color(), max: 60, minSize: wide4 ? 13 : 12, maxSize: wide4 ? 38 : 30, label: c.def.title }),
+    spec: c => ({ words: curList.map(([text, value]) => ({ text, value })), color: c.color(), max: 60, minSize: wide4 ? 13 : 12, maxSize: wide4 ? 38 : 30, label: c.def.title, size: bodySize(c) }),
   });
   ctx.onUpdate?.(next => {
     curList = keywordList(next);
@@ -623,7 +613,7 @@ function hours(ctx) {
     slotKey: c => `${c.scope || ""}`,
     renderKey: c => `${c.scope || ""}\u0000${c.color()}`,
     create: (parent, s) => charts.punchCard(parent, s),
-    spec: c => ({ matrix: curMatrix, color: c.color(), labels: { hours: hour => String(hour) }, format: plain, label: c.def.title }),
+    spec: c => ({ matrix: curMatrix, color: c.color(), labels: { hours: hour => String(hour) }, format: plain, label: c.def.title, size: bodySize(c) }),
   });
   ctx.onUpdate?.(next => {
     curMatrix = hourMatrix(next);
@@ -645,7 +635,6 @@ function hoursTable(ctx) {
     rows, sort: { id: "value", dir: "desc" } };
 }
 
-// ---- Sources ------------------------------------------------------------------------------------------------------------
 function sourceSeries(ctx) {
   const totals = ctx.metrics();
   return (ctx.model.sources || []).map(source => ({ id: source.id, label: source.label, color: source.color, values: ctx.values(source.words), value: fmt(num(totals[source.words])) }));
@@ -658,7 +647,7 @@ function sourcesSpec(ctx, liveRef = null) {
     return { days, x, series };
   });
   const target = () => (liveRef ? liveRef.ctx : ctx);
-  return { x: base.x, series: base.series, stacked: true, legend: true, selected: ctx.dayIndex() >= 0 ? ctx.dayIndex() : undefined,
+  return { x: base.x, series: base.series, stacked: true, legend: true, size: bodySize(ctx), selected: ctx.dayIndex() >= 0 ? ctx.dayIndex() : undefined,
     onPick: index => target().setDay(base.days[index]?.day || null), tipTitle: index => target().date(base.days[index]?.day, "long"), format: plain, label: ctx.def.title };
 }
 function sources(ctx) {
@@ -691,7 +680,6 @@ function showRule(ctx, anchor, name) {
   }, { placement: "bottom-end", width: 380 });
 }
 
-// ---- Overview -----------------------------------------------------------------------------------------------------------
 function overviewFacts(ctx) {
   return (ctx.model.overview || []).map(item => {
     let value;
@@ -750,7 +738,6 @@ function overview(ctx) {
   });
 }
 
-// ---- Breakdown ----------------------------------------------------------------------------------------------------------
 function formulaText(ctx) {
   const table = ctx.stats.scores?.table || {};
   return table.curve === "linear" ? t("Each part scores its weight × (amount per week ÷ weekly reference), at most its weight; a day counts up to its daily cap. The score adds the parts up, from 0 to 100.")
@@ -808,19 +795,19 @@ function breakdown(ctx) {
     ];
     const columns = fitColumns(all, width), left = all.filter(column => !columns.includes(column));
     const rows = sliceMemo(target, `breakdown:${initLang}`, () => breakdownRows(target));
-    const table = w.dataTable(ctx.body, { sticky: false, rows, columns,
-      decorate: left.length ? (node, row) => { node.title = left.map(column => `${column.label}: ${column.tip(row)}`).join("\n"); } : undefined });
+    const table = ctx.chart(w.dataTable(ctx.body, { sticky: false, rows, columns,
+      decorate: left.length ? (node, row) => { node.title = left.map(column => `${column.label}: ${column.tip(row)}`).join("\n"); } : undefined }));
     return { table, stats: target.stats, scope: target.scope };
   }
 
   function buildMatrixState(target) {
     const parts = partsOf(target, null), rows = matrixRows(target, parts);
     const each = Math.max(36, Math.min(44, Math.floor((width - 16 - 8 * (parts.length + 1) - 72 - 44) / Math.max(1, parts.length))));
-    const table = w.dataTable(ctx.body, { sticky: true, rows, sort: { id: "total", dir: "desc" }, onRow: row => live.setScope(row.id || null),
+    const table = ctx.chart(w.dataTable(ctx.body, { sticky: true, rows, sort: { id: "total", dir: "desc" }, onRow: row => live.setScope(row.id || null),
       decorate: (node, row) => { node.dataset.series = row.id; node.classList.toggle("is-muted", !row.counted); },
       columns: [{ id: "label", label: target.text("seriesName") || t("Name"), width: "minmax(72px, 1.6fr)", format: (label, row) => keyed(live, label, row.color) },
         ...parts.map(part => ({ id: part.id, label: `${part.label} ${part.weight}`, width: `minmax(${each}px, 1fr)`, format: points => fmt(points, { compact: false }) })),
-        { id: "total", label: target.text("score") || t("Total"), width: "minmax(44px, 0.9fr)" }] });
+        { id: "total", label: target.text("score") || t("Total"), width: "minmax(44px, 0.9fr)" }] }));
     return { table, parts, stats: target.stats };
   }
 
@@ -870,7 +857,6 @@ function keyed(ctx, label, color) {
   return span;
 }
 
-// ---- Daily table --------------------------------------------------------------------------------------------------------
 function dailyColumns(ctx) {
   return (ctx.def.metrics || []).map(id => (id === "score" ? { id, label: ctx.text("score"), format: value => (Number.isFinite(value) ? fastPlain(value) : "–") }
     : { id, label: ctx.model.metrics?.[id]?.short || ctx.model.metrics?.[id]?.label || id, format: fastPlain }));
@@ -902,13 +888,13 @@ function daily(ctx) {
     kit.el(span, "span", "", label);
     return span;
   };
-  const table = w.dataTable(ctx.body, { rows: liveRows, sort: { id: "day", dir: "desc" }, onSort: () => { customSorted = true; }, onRow: row => live.setDay(row.day),
+  const table = ctx.chart(w.dataTable(ctx.body, { rows: liveRows, sort: { id: "day", dir: "desc" }, onSort: () => { customSorted = true; }, onRow: row => live.setDay(row.day),
     decorate: (node, row) => {
       node.dataset.day = row.day;
       rowMap.set(row.day, node);
       if (row.day === live.day) { node.classList.add("is-selected"); node.setAttribute("aria-current", "true"); }
     },
-    columns: [{ id: "day", label: t("Day"), width: "minmax(96px, 1.4fr)", format: formatDay }, ...visibleCols] });
+    columns: [{ id: "day", label: t("Day"), width: "minmax(96px, 1.4fr)", format: formatDay }, ...visibleCols] }));
   let rowCells = null;
   function rebuildFastCells() {
     const cells = new Array(liveRows.length);
@@ -988,8 +974,7 @@ function copyCsv(ctx) {
   return write.then(() => ctx.notice(t("Copied")), () => ctx.notice(t("The table could not be copied.")));
 }
 
-// ---- Network ------------------------------------------------------------------------------------------------------------
-function graphOf(ctx) { try { return ctx.model.graph?.(ctx.stats, ctx.scope) || null; } catch { return null; } }
+function graphOf(ctx) { return sliceMemo(ctx, "graph", () => { try { return ctx.model.graph?.(ctx.stats, ctx.scope) || null; } catch { return null; } }); }
 function network(ctx) {
   let curGraph = graphOf(ctx);
   if (!curGraph?.nodes?.length) { ctx.tile.setEmpty(t("No data")); return; }
@@ -998,7 +983,7 @@ function network(ctx) {
     slotKey: c => `${c.scope || ""}`,
     renderKey: c => `${c.scope || ""}`,
     create: (parent, s) => charts.network(parent, s),
-    spec: c => ({ nodes: curGraph.nodes, links: curGraph.links || [], selected: c.scope ?? undefined, onPick: id => liveRef.ctx.model.pick?.(id, liveRef.ctx), format: plain, label: c.def.title }),
+    spec: c => ({ nodes: curGraph.nodes, links: curGraph.links || [], selected: c.scope ?? undefined, onPick: id => liveRef.ctx.model.pick?.(id, liveRef.ctx), format: plain, label: c.def.title, size: bodySize(c) }),
   });
   ctx.onUpdate?.(next => {
     curGraph = graphOf(next);
@@ -1021,19 +1006,18 @@ function networkTable(ctx) {
     sort: { id: "value", dir: "desc" } };
 }
 
-// ---- The catalog --------------------------------------------------------------------------------------------------------
 const KINDS = {
   figure: { sizes: ["1x1", "2x1"], days: true, draw: figure, table: figureTable, caption: ctx => (ctx.day && ctx.wide >= 2 ? ctx.date(ctx.day, "day") : "") },
   score: { sizes: ["2x2", "4x2"], draw: score, table: scoreTable, caption: scoreCaption, tone: "accent", actions: [{ id: "explain", icon: "help-circle", label: () => t("How it is computed"), run: (ctx, anchor) => ctx.explain(anchor) }] },
-  heatmap: { sizes: ["6x2", "4x2"], days: true, fluid: true, draw: heatmap, table: heatTable, caption: heatCaption, choices: ctx => metricChoices(ctx, ctx.def.metrics || ["score"]) },
+  heatmap: { sizes: ["6x2", "4x2"], days: true, fluid: true, history: true, draw: heatmap, table: heatTable, caption: heatCaption, choices: ctx => metricChoices(ctx, ctx.def.metrics || ["score"]) },
   trend: { sizes: ["4x2", "6x2", "2x2"], days: true, draw: trend, table: trendTable, caption: trendCaption, choices: ctx => metricChoices(ctx, ctx.def.metrics) },
-  folders: { sizes: ["2x2", "2x3"], draw: folders, table: folderTable },
+  folders: { sizes: ["2x2", "2x3"], fluid: true, draw: folders, table: folderTable },
   keywords: { sizes: ["2x2", "4x2"], days: true, draw: keywords, table: keywordTable, caption: keywordCaption, actions: [{ id: "rule", icon: "info", label: ctx => ctx.text("keywordRuleTitle") || t("How it is computed"), run: (ctx, anchor) => showRule(ctx, anchor, "keywordRule") }] },
   hours: { sizes: ["2x2", "4x2"], draw: hours, table: hoursTable, caption: hoursCaption },
   sources: { sizes: ["4x2", "2x2"], days: true, draw: sources, table: sourcesTable, caption: sourcesCaption, actions: [{ id: "rule", icon: "info", label: ctx => ctx.text("writtenRuleTitle") || t("How it is computed"), run: (ctx, anchor) => showRule(ctx, anchor, "writtenRule") }] },
   overview: { sizes: ["2x2", "4x2"], draw: overview },
   breakdown: { sizes: ["4x2", "4x3", "6x2"], fluid: true, draw: breakdown },
-  daily: { sizes: ["6x3", "4x3"], days: true, draw: daily, menu: ctx => [{ id: "csv", icon: "clipboard-copy", label: t("Copy as CSV"), run: () => copyCsv(ctx) }] },
+  daily: { sizes: ["6x3", "4x3"], days: true, fluid: true, draw: daily, menu: ctx => [{ id: "csv", icon: "clipboard-copy", label: t("Copy as CSV"), run: () => copyCsv(ctx) }] },
   network: { sizes: ["2x2", "3x3", "4x3"], draw: network, table: networkTable, caption: networkCaption },
 };
 function catalog(model) {
@@ -1050,4 +1034,4 @@ function catalog(model) {
   return out;
 }
 
-module.exports = { catalog, scoreOf, previousScore, countedSeries, partsOf, KINDS };
+module.exports = { catalog, STATS_CHART_POOL_SIZE, FOLDER_ROW_PX, FOLDER_LEGEND_GAP_PX };

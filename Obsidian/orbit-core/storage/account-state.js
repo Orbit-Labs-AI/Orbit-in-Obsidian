@@ -1,10 +1,5 @@
 "use strict";
 
-/**
- * Per-device replicated key/value state store shared across Personal and Collab (`V2-ARCH-01`, `V3-08`, `V3-32`, `V3-37`).
- * Each device writes only its own JSON file (`<namespace>--<device>.json`) so sync tools never encounter file conflicts.
- */
-
 const { assertPhysicalPath, within } = require("./vault-paths");
 
 const SCHEMA = 1;
@@ -23,6 +18,7 @@ const FUTURE = DAY;
 const REMOTE_CEILING_BUFFER = 60000;
 const DEBOUNCE = 1500;
 const READ_BATCH = 16;
+const STATE_READ_COALESCE_MS = 50;
 const RETRY_MS = Object.freeze([5000, 30000, 120000, 300000]);
 
 const textEncoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
@@ -41,9 +37,6 @@ function validNamespace(namespace) {
   return typeof namespace === "string" && namespace.length > 0 && namespace.length <= 32 && NAMESPACE.test(namespace);
 }
 
-/**
- * Validates JSON-roundtrippable small values bounded by UTF-8 byte length (`V3-08`).
- */
 function validValue(value) {
   if (value === null || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) return true;
   if (typeof value === "string" && value.length <= 4000 && value.length * 6 + 2 <= MAX_VALUE) return true;
@@ -55,9 +48,6 @@ function validValue(value) {
   }
 }
 
-/**
- * Validates parsed state JSON structure against expected schema (`login` present vs omitted).
- */
 function validateStateFile(value, name = "", { requireLogin = null } = {}) {
   const fail = () => { throw new Error("Invalid state file."); };
   if (!isObject(value) || value.schema !== SCHEMA || !validNamespace(value.namespace) || !DEVICE.test(value.device) || !isObject(value.entries)) {
@@ -174,6 +164,10 @@ class ReplicatedState {
     this.generations = new Map();
     this.loading = null;
     this.timer = null;
+    this.readTimer = null;
+    this.queuedReads = new Set();
+    this.fileDevices = new Map();
+    this.readyFolder = "";
     this.writing = Promise.resolve();
     this.dirty = false;
     this.disposed = false;
@@ -191,6 +185,10 @@ class ReplicatedState {
 
   get path() {
     return this.pathResolver();
+  }
+
+  get writable() {
+    return !this.disposed && !this.readOnly;
   }
 
   inFolder(path) {
@@ -216,9 +214,6 @@ class ReplicatedState {
     return this.forever.some(prefix => key.startsWith(prefix));
   }
 
-  /**
-   * Tombstones (`value === null`) MUST expire by retention even when matching `forever` (`V3-32`).
-   */
   isImmortal(key, entry) {
     return Boolean(entry) && entry.value !== null && this.isForeverKey(key);
   }
@@ -230,10 +225,6 @@ class ReplicatedState {
     return age;
   }
 
-  cutoffFor(key, time = this.clock()) {
-    return time - this.retentionFor(key);
-  }
-
   isKeepPrefix(key) {
     return this.keep.some(prefix => key.startsWith(prefix));
   }
@@ -243,7 +234,7 @@ class ReplicatedState {
     for (const name of this.others.keys()) {
       this.generations.set(name, (this.generations.get(name) || 0) + 1);
     }
-    const before = this.merged;
+    const before = new Map(this.merged);
     this.others.clear();
     this.loading = null;
     await this.load();
@@ -286,10 +277,10 @@ class ReplicatedState {
   watch() {
     if (this.refs.length || !this.app?.vault?.on) return;
     const vault = this.app.vault;
-    const changed = path => { if (this.nameOf(path)) void this.read(path, { report: true }); };
+    const changed = path => { if (this.nameOf(path)) this.queueRead(path); };
     const renamed = (file, oldPath) => {
       if (this.nameOf(oldPath)) this.removed(oldPath);
-      if (this.nameOf(file?.path)) void this.read(file.path, { report: true });
+      if (this.nameOf(file?.path)) this.queueRead(file.path);
     };
     this.refs.push(
       vault.on("create", file => changed(file?.path)),
@@ -298,6 +289,19 @@ class ReplicatedState {
       vault.on("rename", renamed),
       vault.on("raw", path => changed(path)),
     );
+  }
+
+  queueRead(path) {
+    if (this.disposed) return;
+    this.queuedReads.add(path);
+    if (this.readTimer) return;
+    this.readTimer = setTimeout(() => {
+      this.readTimer = null;
+      const paths = [...this.queuedReads];
+      this.queuedReads.clear();
+      for (const queued of paths) void this.read(queued, { report: true });
+    }, STATE_READ_COALESCE_MS);
+    this.readTimer?.unref?.();
   }
 
   async read(path, { report = true } = {}) {
@@ -386,6 +390,7 @@ class ReplicatedState {
       this.ownText = null;
       this.ownStat = null;
       this.readOnly = false;
+      this.readyFolder = "";
       return;
     }
     const previous = this.others.get(name);
@@ -420,7 +425,7 @@ class ReplicatedState {
       for (const [name, entries] of this.others) {
         const entry = entries.get(key);
         if (!entry || !this.keepEntry(key, entry, time)) continue;
-        const candidate = { value: entry.value, at: entry.at, device: FILE.exec(name)[2] };
+        const candidate = { value: entry.value, at: entry.at, device: this.deviceOfFile(name) };
         if (newer(candidate, winner)) winner = candidate;
       }
       const previous = this.merged.get(key);
@@ -429,6 +434,15 @@ class ReplicatedState {
       if (!sameEntry(winner, previous) || winner?.device !== previous?.device) changed.add(key);
     }
     return changed;
+  }
+
+  deviceOfFile(name) {
+    let device = this.fileDevices.get(name);
+    if (device === undefined) {
+      device = FILE.exec(name)[2];
+      this.fileDevices.set(name, device);
+    }
+    return device;
   }
 
   trimMerged() {
@@ -572,7 +586,6 @@ class ReplicatedState {
         this.schedule(RETRY_MS[Math.min(this.failures++, RETRY_MS.length - 1)]);
       }
     });
-    // Keep the serialization chain fulfilled so subsequent retries, no-op flushes, and dispose never inherit a stale failure.
     this.writing = queued;
     await queued;
     if (hasError) throw failed;
@@ -580,7 +593,7 @@ class ReplicatedState {
 
   fail(error) {
     this.lastError = error instanceof Error ? error : new Error(String(error));
-    try { this.onError(this.lastError); } catch { /* Listener errors never break state writes. */ }
+    try { this.onError(this.lastError); } catch {}
   }
 
   pruneOwn(time = this.clock()) {
@@ -626,7 +639,6 @@ class ReplicatedState {
         .filter(([key, entry]) => !this.isImmortal(key, entry))
         .sort((a, b) => (this.isKeepPrefix(a[0]) - this.isKeepPrefix(b[0])) || a[1].at - b[1].at);
       const selected = [...kept];
-      const rejected = [];
       for (let i = candidates.length - 1; i >= 0; i--) {
         const pair = candidates[i];
         const est = utf8Bytes(JSON.stringify(pair[0])) + utf8Bytes(JSON.stringify([pair[1].value, pair[1].at])) + 2;
@@ -634,7 +646,6 @@ class ReplicatedState {
           used += est;
           selected.push(pair);
         } else {
-          rejected.push(pair);
           this.trimmed = true;
         }
       }
@@ -662,16 +673,10 @@ class ReplicatedState {
     if (!adapter) return;
     const base = adapter.getBasePath?.();
     assertPhysicalPath(base, path);
-    const parts = path.split("/");
-    for (let i = 1; i < parts.length; i++) {
-      const folder = parts.slice(0, i).join("/");
-      if (!(await adapter.exists(folder))) await adapter.mkdir(folder);
-    }
+    await this.ensureFolder(adapter, path);
 
     const text = this.pruneOwn();
-    try {
-      if (await adapter.exists(path) && await adapter.read(path) === text) return;
-    } catch { /* Rewritten below. */ }
+    if (text === this.ownText && await this.ownFileUnchanged(adapter, path)) return;
 
     this.ownText = text;
     this.ownStat = null;
@@ -691,9 +696,18 @@ class ReplicatedState {
         }
       } catch {
         written = false;
+        this.readyFolder = "";
       }
     }
-    if (!written) await adapter.write(path, text);
+    if (!written) {
+      try {
+        await adapter.write(path, text);
+      } catch (error) {
+        this.ownText = null;
+        this.readyFolder = "";
+        throw error;
+      }
+    }
     this.generations.set(this.fileName, (this.generations.get(this.fileName) || 0) + 1);
     try {
       this.ownStat = typeof adapter.stat === "function" ? await adapter.stat(path) || null : null;
@@ -705,20 +719,46 @@ class ReplicatedState {
     this.retrying = false;
   }
 
+  async ensureFolder(adapter, path) {
+    const folder = path.slice(0, Math.max(0, path.lastIndexOf("/")));
+    if (!folder || this.readyFolder === folder) return;
+    const parts = folder.split("/");
+    for (let i = 1; i <= parts.length; i++) {
+      const current = parts.slice(0, i).join("/");
+      if (!(await adapter.exists(current))) await adapter.mkdir(current);
+    }
+    this.readyFolder = folder;
+  }
+
+  async ownFileUnchanged(adapter, path) {
+    if (!this.ownStat || typeof adapter.stat !== "function") return false;
+    try {
+      const stat = await adapter.stat(path);
+      return Boolean(stat) && stat.size === this.ownStat.size && stat.mtime === this.ownStat.mtime;
+    } catch {
+      return false;
+    }
+  }
+
   async dispose() {
     if (this.disposed) return;
     try {
       if (this.dirty && !this.readOnly) await this.flush();
       else await this.writing;
-    } catch { /* Error captured via onError / lastError. */ }
+    } catch {}
     this.disposed = true;
     LIVE.delete(this);
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
     }
+    if (this.readTimer) {
+      clearTimeout(this.readTimer);
+      this.readTimer = null;
+    }
+    this.queuedReads.clear();
     for (const ref of this.refs) {
-      try { this.app.vault.offref(ref); } catch { /* Already unregistered. */ }
+      try { this.app.vault.offref(ref); } catch {}
     }
     this.refs = [];
     this.others.clear();
@@ -738,10 +778,9 @@ module.exports = {
   utf8Bytes,
   SCHEMA,
   MAX_BYTES,
-  FIT_BYTES,
   MAX_ENTRIES,
-  MAX_VALUE,
   FUTURE,
+  STATE_READ_COALESCE_MS,
   DEVICE,
   LOGIN,
   NAMESPACE,

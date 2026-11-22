@@ -1,10 +1,5 @@
 "use strict";
 
-/**
- * Shared agent-folder resolution for Orbit Collab vaults (`V3-32`).
- * Prefers exact target case before falling back to case-insensitive matching.
- */
-
 const AGENT_FOLDERS = Object.freeze({
   archive: Object.freeze(["Archive"]),
   attachments: Object.freeze(["Attachments", "attachments"]),
@@ -17,6 +12,8 @@ const AGENT_FOLDERS = Object.freeze({
 
 const TEAM_CONFIG = "obsidian";
 const ATTACHMENT_INBOX = Object.freeze(["Inbox", "inbox"]);
+const PRIVATE_ROOT_FOLDER = "私有";
+const ROOT_FOLDERS_NEVER_MAPPED = Object.freeze([...AGENT_FOLDERS.archive, PRIVATE_ROOT_FOLDER]);
 
 const lower = value => String(value).toLowerCase();
 const firstSegment = path => String(path || "").split("/")[0];
@@ -27,10 +24,6 @@ function namesOf(key) {
   return names;
 }
 
-/**
- * Returns the root child spelling used for `key`, preferring exact canonical case first
- * so residual lowercase folders do not shadow migrated PascalCase folders (`V3-32`).
- */
 function resolveTop(rootNamesList, key) {
   const names = namesOf(key);
   const exact = new Set();
@@ -84,6 +77,12 @@ function within(path, folder) {
   return !wanted || rest === wanted || rest.startsWith(`${wanted}/`);
 }
 
+function isNeverMappedPath(path) {
+  const parts = String(path ?? "").split("/").filter(Boolean);
+  if (!parts.length) return false;
+  return parts.some(part => part.startsWith(".")) || ROOT_FOLDERS_NEVER_MAPPED.some(name => lower(name) === lower(parts[0]));
+}
+
 function spellAs(path, rootNamesList) {
   const key = agentFolderOf(path);
   if (!key) return path;
@@ -96,6 +95,9 @@ module.exports = {
   AGENT_FOLDERS,
   TEAM_CONFIG,
   ATTACHMENT_INBOX,
+  PRIVATE_ROOT_FOLDER,
+  ROOT_FOLDERS_NEVER_MAPPED,
+  isNeverMappedPath,
   resolveTop,
   rootNames,
   teamConfigFolder,

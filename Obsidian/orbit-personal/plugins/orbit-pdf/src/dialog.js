@@ -1,13 +1,10 @@
 "use strict";
-// The export dialog, on the kit's dialog skeleton: the finished PDF on the left, as it will be saved, and the options on
-// the right. Every change of an option lays the note out again in the hidden print window and prints a new preview; the
-// note itself is rendered once. The page range belongs to one export and is not remembered.
 const { Modal, Notice, debounce } = require("obsidian");
 const fs = require("fs");
 const os = require("os");
 const nodePath = require("path");
-const kit = require("../../../core/ui-kit");
-const { t } = require("../../../core/i18n");
+const kit = require("../../../../orbit-core/ui/ui-kit");
+const { t } = require("../../../../orbit-core/runtime/i18n");
 const { DEFAULT_SETTINGS, PLUGIN_KEYS, sleep, parsePageRange, settingsKey } = require("./model");
 const { PrintDocument } = require("./print-document");
 const { PdfPreview } = require("./preview");
@@ -28,9 +25,9 @@ class ExportDialog extends Modal {
     this.busy = false;
     this.again = false;
     this.closed = false;
-    this.last = null; // { path, key, size }: the preview file and the settings it was printed with
+    this.last = null;
     this.counter = 0;
-    this.pageRange = ""; // what the person typed
+    this.pageRange = "";
     this.pageCount = 0;
     this.info = null;
     this.schedule = debounce(() => this.refresh(), 350, true);
@@ -45,7 +42,6 @@ class ExportDialog extends Modal {
     const heading = kit.el(hero, "h2", "orbit-pdf-title", t("Export to PDF"));
     heading.id = `orbit-pdf-dialog-title-${++dialogSerial}`;
     kit.el(hero, "div", "orbit-pdf-subtitle", this.title);
-    // Named by its visible heading: Obsidian shows an aria-label on the dialog as a hover tooltip.
     this.modalEl.removeAttribute("aria-label");
     this.modalEl.setAttribute("aria-labelledby", heading.id);
 
@@ -75,7 +71,6 @@ class ExportDialog extends Modal {
     kit.el(footer, "span", "orbit-ui-spacer");
     kit.button(footer, { label: t("Cancel"), onClick: () => this.close() });
     this.exportButton = kit.button(footer, { label: t("Export"), icon: "file-down", variant: "primary", onClick: () => this.doExport() });
-    // Cmd/Ctrl+Enter exports. Key names are identifiers, not interface text (single quotes).
     this.scope.register(['Mod'], 'Enter', () => { if (!this.exportButton.disabled) void this.doExport(); return false; });
 
     this.preview = new PdfPreview(this.previewEl, {
@@ -85,7 +80,6 @@ class ExportDialog extends Modal {
     void this.start();
   }
 
-  // The page range (it belongs to this export only), then the options that are remembered.
   drawOptions() {
     this.sideEl.replaceChildren();
     const pages = kit.el(this.sideEl, "div", "orbit-ui-field orbit-pdf-field orbit-pdf-range");
@@ -109,7 +103,6 @@ class ExportDialog extends Modal {
     const options = kit.el(this.sideEl, "div", "orbit-pdf-options");
     buildOptions(options, this.s, {
       multiple: this.files.length > 1,
-      // A new theme needs a new rendering: diagrams and icons take their colors while they render.
       onChange: key => { if (key === "theme") void this.rebuild(); else this.schedule(); },
     });
   }
@@ -125,7 +118,6 @@ class ExportDialog extends Modal {
     if (themeChanged) void this.rebuild(); else this.schedule();
   }
 
-  // A click in the preview sets the first page, Shift+click the last page.
   pickPage(page, toEnd) {
     const total = this.pageCount;
     if (!total) return;
@@ -146,7 +138,6 @@ class ExportDialog extends Modal {
     this.updateRange();
   }
 
-  // Marks the chosen pages in the preview and says above it what will be exported.
   updateRange() {
     const range = parsePageRange(this.pageRange, this.pageCount);
     this.rangeInput.classList.toggle("orbit-pdf-invalid", !range.ok);
@@ -175,7 +166,6 @@ class ExportDialog extends Modal {
     this.modalEl.classList.toggle("is-updating", Boolean(text));
   }
 
-  // One status line: what went wrong in an action the person started. Never a toast.
   fail(error) {
     console.error("Orbit PDF", error);
     const message = error?.message ? t(error.message, error.values || {}) : String(error);
@@ -200,7 +190,6 @@ class ExportDialog extends Modal {
     }
   }
 
-  // Renders the notes again. Needed when the theme changes.
   async rebuild() {
     await this.waitIdle();
     if (this.closed) return;
@@ -210,7 +199,6 @@ class ExportDialog extends Modal {
     await this.start();
   }
 
-  // Lays the document out with the current options and prints the preview file.
   async refresh() {
     if (this.closed || !this.job || !this.job.root) return;
     if (this.busy) { this.again = true; return; }
@@ -253,7 +241,7 @@ class ExportDialog extends Modal {
     if (!this.job || !this.job.root) return;
     const settings = Object.assign({}, this.s);
     const separate = this.files.length > 1 && settings.multiMode === "separate";
-    await this.waitIdle(); // the page count must belong to the current options
+    await this.waitIdle();
     const range = parsePageRange(this.pageRange, this.pageCount);
     if (!range.ok) { this.rangeInput.focus(); return; }
     this.statusEl.hidden = true;
@@ -276,7 +264,7 @@ class ExportDialog extends Modal {
       } else {
         await this.waitIdle();
         if (!range.text && this.last && this.last.key === settingsKey(settings) && fs.existsSync(this.last.path)) {
-          await fs.promises.copyFile(this.last.path, target); // the preview file is the result
+          await fs.promises.copyFile(this.last.path, target);
         } else {
           this.busy = true;
           try {

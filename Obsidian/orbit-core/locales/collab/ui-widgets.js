@@ -1,7 +1,3 @@
 "use strict";
 
-module.exports = Object.assign(
-  {},
-  require("../shared/ui-widgets"),
-  {},
-);
+module.exports = require("../shared/ui-widgets");

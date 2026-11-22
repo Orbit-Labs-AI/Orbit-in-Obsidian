@@ -7,7 +7,6 @@ module.exports = {
   "Show changes by other members (new changes)": "查看其他成员的修改（有新修改）",
   "Changes to {name}": "「{name}」的改动",
   "Changes": "改动",
-  "Loading changes…": "正在读取改动…",
   "Git could not read this note's history.": "Git 无法读取这篇笔记的历史。",
   "Changes need a desktop vault that is a Git repository.": "查看修改需要桌面端的库，且库是一个 Git 仓库。",
   "This change is unavailable.": "这次修改已无法读取。",
