@@ -1,9 +1,5 @@
 "use strict";
 
-/**
- * Shared fenced code, display math, inline code, and HTML remark scanner (`V2-ARCH-07`, `V3-30`).
- */
-
 function parseFenceOpen(line) {
   const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(String(line || ""));
   if (!m) return null;
@@ -23,9 +19,50 @@ function isMathFenceLine(line) {
   return /^ {0,3}\$\$/.test(String(line || ""));
 }
 
-/**
- * Returns one status object per line (`protected`, `inFence`, `inMath`, `inComment`, `isFenceEdge`).
- */
+const UNESCAPED_MATH_DELIMITER = /(?:^|[^\\])\$\$/;
+const OBSIDIAN_COMMENT_SCAN_MAX_CHARS = 4096;
+
+function closesMathBlock(line) {
+  return UNESCAPED_MATH_DELIMITER.test(String(line ?? ""));
+}
+
+function opensMathBlock(line) {
+  const text = String(line ?? "");
+  const opener = /^ {0,3}\$\$/.exec(text);
+  return Boolean(opener) && !closesMathBlock(text.slice(opener[0].length));
+}
+
+function codeSpanEnd(text, start) {
+  let open = start;
+  while (open < text.length && text[open] === "`") open++;
+  const run = open - start;
+  for (let at = text.indexOf("`", open); at >= 0; at = text.indexOf("`", at)) {
+    let close = at;
+    while (close < text.length && text[close] === "`") close++;
+    if (close - at === run) return close;
+    at = close;
+  }
+  return open;
+}
+
+function obsidianCommentMarks(line) {
+  const text = String(line ?? "");
+  const first = text.indexOf("%%");
+  if (first < 0) return 0;
+  const skipsCode = text.includes("`") && text.length <= OBSIDIAN_COMMENT_SCAN_MAX_CHARS;
+  let count = 0;
+  for (let at = skipsCode ? 0 : first; at < text.length;) {
+    if (skipsCode && text[at] === "`") { at = codeSpanEnd(text, at); continue; }
+    if (text[at] === "%" && text[at + 1] === "%") { count++; at += 2; continue; }
+    at++;
+  }
+  return count;
+}
+
+function startsObsidianComment(line) {
+  return /^\s*%%/.test(String(line ?? ""));
+}
+
 function scanLineProtection(lines) {
   const flags = Array.from({ length: lines.length }, () => ({
     protected: false,
@@ -56,7 +93,7 @@ function scanLineProtection(lines) {
     if (inMath) {
       f.protected = true;
       f.inMath = true;
-      if (/^\s*\$\$\s*$/.test(line)) {
+      if (closesMathBlock(line)) {
         f.isFenceEdge = true;
         inMath = false;
       }
@@ -83,7 +120,7 @@ function scanLineProtection(lines) {
       f.protected = true;
       f.inMath = true;
       f.isFenceEdge = true;
-      if (!/^\s*\$\$.+\$\$\s*$/.test(line)) inMath = true;
+      if (opensMathBlock(line)) inMath = true;
       continue;
     }
 
@@ -95,73 +132,6 @@ function scanLineProtection(lines) {
   }
 
   return flags;
-}
-
-/**
- * Scans inline `` `code` ``, `$$...$$`, `$...$`, and `<!-- ... -->` character offsets in a string.
- */
-function protectedCharRanges(text) {
-  const source = String(text ?? "");
-  const ranges = [];
-  const lineStarts = [0];
-  for (let i = 0; i < source.length; i++) {
-    if (source[i] === "\n") lineStarts.push(i + 1);
-  }
-  const lines = source.split("\n");
-  const lineFlags = scanLineProtection(lines);
-
-  for (let idx = 0; idx < lines.length; idx++) {
-    if (!lineFlags[idx].protected) continue;
-    const start = lineStarts[idx];
-    const end = idx + 1 < lineStarts.length ? lineStarts[idx + 1] - 1 : source.length;
-    ranges.push([start, end]);
-  }
-
-  // Inline code spans and remarks on non-fence lines.
-  const INLINE = /(`+)([^`\n]*?)\1|<!--[\s\S]*?(?:-->|$)|\$\$[\s\S]*?\$\$|\$[^$\n]+\$/g;
-  INLINE.lastIndex = 0;
-  for (let match = INLINE.exec(source); match; match = INLINE.exec(source)) {
-    ranges.push([match.index, match.index + match[0].length]);
-  }
-
-  ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  const merged = [];
-  for (const [s, e] of ranges) {
-    if (!merged.length || s > merged.at(-1)[1]) merged.push([s, e]);
-    else merged.at(-1)[1] = Math.max(merged.at(-1)[1], e);
-  }
-  return merged;
-}
-
-function insideRanges(offset, ranges) {
-  let lo = 0;
-  let hi = ranges.length - 1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    const [s, e] = ranges[mid];
-    if (offset < s) hi = mid - 1;
-    else if (offset >= e) lo = mid + 1;
-    else return true;
-  }
-  return false;
-}
-
-/**
- * Selects a safe line index within `[startIdx, endIdx]` for placing a `^block-id` anchor (`V3-30`).
- * Never returns a fenced code delimiter, line inside a code/math block, or multi-line HTML remark.
- * Returns -1 when no unprotected non-blank line exists inside the slice.
- */
-function safeAnchorLineIndex(lines, startIdx = 0, endIdx = lines.length - 1, preferIdx = endIdx) {
-  const flags = scanLineProtection(lines);
-  const lo = Math.max(0, startIdx);
-  const hi = Math.min(lines.length - 1, endIdx);
-  const clampedPrefer = Math.max(lo, Math.min(hi, preferIdx));
-  const isSafe = idx => idx >= lo && idx <= hi && !flags[idx]?.protected && String(lines[idx] ?? "").trim().length > 0;
-
-  if (isSafe(clampedPrefer)) return clampedPrefer;
-  for (let i = clampedPrefer - 1; i >= lo; i--) if (isSafe(i)) return i;
-  for (let i = clampedPrefer + 1; i <= hi; i++) if (isSafe(i)) return i;
-  return -1;
 }
 
 const QUOTE_PREFIX = /^(?:[ \t]{0,3}>[ \t]?)*/;
@@ -206,13 +176,15 @@ function fencedBlocks(text) {
 }
 
 module.exports = {
+  OBSIDIAN_COMMENT_SCAN_MAX_CHARS,
   parseFenceOpen,
   isFenceClose,
   isMathFenceLine,
+  opensMathBlock,
+  closesMathBlock,
+  obsidianCommentMarks,
+  startsObsidianComment,
   scanLineProtection,
-  protectedCharRanges,
-  insideRanges,
-  safeAnchorLineIndex,
   fenceOpener,
   fenceCloses,
   fenceLeft,

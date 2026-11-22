@@ -9,6 +9,12 @@ module.exports = {
   "Decision unavailable.": "决策不可用。",
   "Decision unavailable": "决策不可用",
   "Loading decision": "正在加载决策",
+  "This decision's older history could not be loaded.": "无法从较早的记录中加载这项决策。",
+  "The history files may not have synced yet.": "历史记录文件可能尚未同步。",
+  "Document deleted": "文档已删除",
+  "Loading…": "正在加载…",
+  "Open task source note": "打开任务原笔记",
+  "Show {count} older decisions": "显示更早的 {count} 项决策",
   "Unavailable": "不可用",
   "Eligible voters": "可投票成员",
   "All identified members": "所有成员",
@@ -135,7 +141,6 @@ module.exports = {
   "Linking does not change the task.": "关联不会修改任务。",
   "Allow Other with a written answer": "允许投“其他”并填写回答",
   "The question, options and voting rules cannot change after creation.": "创建后不能修改问题、选项和投票规则。",
-  "No linked task": "不关联任务",
   "Linked task unavailable": "关联任务不可用",
   "Decision created": "决策已创建",
   "Copy block": "复制代码块",
@@ -209,7 +214,6 @@ module.exports = {
   "{count} can vote": "{count} 人可投票",
   "No Other": "不可填写“其他”",
   "Change history": "变更历史",
-  "Loading history…": "正在读取记录…",
   "No history yet. Votes, comments and changes to this decision appear here.": "还没有记录。这项决策的投票、评论和修改会显示在这里。",
   "Created and started voting": "创建并开始了投票",
   "Reopened voting": "重新开始了投票",
@@ -400,5 +404,7 @@ module.exports = {
   "Other has the most votes, but its answers differ (see Other answers). The option you choose becomes the result.": "「其他」票数最多，但各人的回答不同（见“其他”的回答）。你选择的选项即为结果。",
   "Choose the result": "选择结果",
   "Other leads, and its answers differ. Choose the result among the options: {options}.": "「其他」领先，但各人的回答不同。请从以下选项中选择结果：{options}。",
-  "Choose one of the options: {options}.": "请选择其中一个选项：{options}。"
+  "Choose one of the options: {options}.": "请选择其中一个选项：{options}。",
+  "Still saving…": "仍在保存…",
+  "Nothing changed.": "没有任何更改。"
 };

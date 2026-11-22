@@ -1,6 +1,5 @@
 "use strict";
 
-// Collab extensions to `../ui/pickers`: decision list items and `pickDecision`.
 const { t } = require("../runtime/i18n");
 const base = require("../ui/pickers");
 
@@ -25,7 +24,5 @@ function pickDecision(app, { decisions = [], selected = "", onApply, title } = {
 
 module.exports = {
   ...base,
-  DECISION_STATES,
-  decisionItem,
   pickDecision,
 };

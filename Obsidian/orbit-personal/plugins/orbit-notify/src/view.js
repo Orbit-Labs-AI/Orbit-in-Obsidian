@@ -1,8 +1,4 @@
 "use strict";
-// Orbit Notify's panel (the bell, in the right sidebar). Two tabs: To-do lists the tasks of the task list that are due
-// within three days or overdue and the pages that wait for review, each with its steps (complete the task, approve the
-// page or ask for changes, remind later, archive); Notices lists what agents sent with notify.review, unread first. Its
-// header, buttons and tab switch are the UI kit's (core/ui-kit.js); its rows are cards in section panes.
 const { ItemView, Menu } = require("obsidian");
 const kit = require("../../../../orbit-core/ui/ui-kit");
 const { plainTitle } = require("./notifications");
@@ -12,9 +8,7 @@ const { t, language } = require("../../../../orbit-core/runtime/i18n");
 const { relativeTime } = kit;
 const { PAGE, nextCount, sentinel } = require("../../../../orbit-core/ui/windowed-list");
 const { VIEW, HOUR, DAY, SHARE_MIN, PANE_MIN, PANE_STEP, SETTINGS_URL, node, glyph, basename, folderOf, platform, record, dueText, priorityChip, bannerNeeds, bannerSteps } = require("./common");
-// Rows fold away in LEAVE_MS when they change section. Refreshes wait until the person has not scrolled a list for SETTLE_MS.
 const LEAVE_MS = 200, SETTLE_MS = 400;
-// The panes' labels and chip tones.
 function paneLabel(id) {
   switch (id) {
     case "tasks": return [t("Tasks"), "blue"];
@@ -25,7 +19,6 @@ function paneLabel(id) {
     default: return [id, ""];
   }
 }
-// The status line's item for a banner state that needs a look; null when banners work or are off by choice.
 function bannerStatus(state) {
   switch (state) {
     case "untested": return ["bell", t("Banners not tested yet")];
@@ -39,7 +32,6 @@ function bannerStatus(state) {
 }
 const quietHours = os => (os === "mac" ? t("Focus modes hide banners while they are on.") : os === "windows" ? t("Do not disturb hides banners while it is on.") : "");
 const INTERACTIVE = "a, button, input, textarea, select, [contenteditable]";
-// Whether the person selected text inside `element` (to copy it): then a click there is not a request to open.
 function selectedIn(element) {
   try {
     const selection = element.ownerDocument.getSelection?.();
@@ -48,9 +40,6 @@ function selectedIn(element) {
   } catch { return false; }
 }
 function selectionText(element) { try { return String(element.ownerDocument.getSelection?.() || ""); } catch { return ""; } }
-// The kit's quiet icon buttons (named by aria-label, which Obsidian shows as the tooltip; "mod-small" in `className` asks
-// for the 24 px size) and small buttons (the variant from a "mod-primary" or "mod-quiet" class). Labels come translated;
-// a click never reaches the row behind the button.
 const VARIANTS = ["primary", "quiet"];
 function iconButton(parent, name, label, onClick, className = "") {
   const classes = className.split(/\s+/).filter(Boolean);
@@ -74,7 +63,6 @@ function banner(parent, tone, lines, actions = [], dismiss = null) {
   if (dismiss) iconButton(box, "x", t("Dismiss"), dismiss, "mod-small orbit-notify-dismiss");
   return box;
 }
-// To-dos in their panes: tasks by due date (overdue first), pages by their latest change, newest first.
 function sortTodos(rows, app) {
   const mtime = path => { try { return app.vault.getAbstractFileByPath(path)?.stat?.mtime || 0; } catch { return 0; } };
   return [...rows].sort((a, b) => (a.kind !== b.kind ? (a.kind === "task" ? -1 : 1)
@@ -85,14 +73,9 @@ function sortTodos(rows, app) {
 class NotifyView extends ItemView {
   constructor(leaf, plugin) {
     super(leaf); this.plugin = plugin; this.alive = false; this.generation = 0; this.shell = null; this.viewError = "";
-    // Element IDs for aria-labelledby: Obsidian shows any aria-label, including a container's, as a hover tooltip.
     this.uid = `orbit-notify-${Math.random().toString(36).slice(2, 8)}`;
-    // Panes of the shown tab by section id: their elements, how many rows each draws (a page, then a page more as its end
-    // comes into view), the rows drawn by ID (kept between renders while they show the same) and its "new" count.
     this.panes = new Map();
-    // Motion between renders: the section each shown row was in, and the fold-away in progress.
     this.shown = null; this.leaving = Promise.resolve();
-    // When the person last scrolled the list, and whether a pointer or finger holds it.
     this.scrolled = 0; this.gripping = false; this.pressing = false;
   }
   getViewType() { return VIEW; }
@@ -101,34 +84,28 @@ class NotifyView extends ItemView {
   async onOpen() {
     this.alive = true; this.contentEl.classList.add("orbit-notify-inbox");
     for (const name of ["orbit-notify:changed", "orbit-personal:changed", "orbit-workspace:changed", "orbit-reviews:changed"]) this.registerEvent(this.app.workspace.on(name, () => this.queue()));
-    // A new language draws the header again.
     this.registerEvent(this.app.workspace.on("orbit-language:changed", () => { this.wipe(); this.queue(); this.titleEl?.setText?.(this.getDisplayText()); this.leaf.updateHeader?.(); }));
-    // A panel that is not shown (a collapsed sidebar, another tab in front, a hidden window) draws again once it shows.
     const shown = () => { if (this.redrawWhenShown && this.visible()) this.queue(); };
     for (const name of ["layout-change", "active-leaf-change", "resize"]) this.registerEvent(this.app.workspace.on(name, shown));
     const doc = this.contentEl.ownerDocument;
     if (doc) this.registerDomEvent(doc, "visibilitychange", shown);
-    await this.render();
+    this.shell = this.build();
+    void this.render().catch(error => this.plugin.logger?.warn?.("notify.panel-render", { error: error?.name || "Error" }));
   }
   visible() {
     const element = this.contentEl;
     try { return element.isConnected !== false && (typeof element.isShown !== "function" || element.isShown()) && element.ownerDocument?.hidden !== true; } catch { return true; }
   }
-  // Refreshes are batched, and wait while the person scrolls (wheel, scroll, touch or a held scrollbar) until it settles.
   queue(delay = 60) {
     if (!this.alive) return;
     if (!this.visible()) { this.redrawWhenShown = true; clearTimeout(this.timer); this.sleep(); return; }
     this.redrawWhenShown = false;
     clearTimeout(this.timer); this.timer = setTimeout(() => { const wait = this.busy(); if (wait > 0) this.queue(wait); else void this.render(); }, delay);
   }
-  // A hold whose release never arrived (the pointer left the window) stops counting after 10 seconds without movement. A
-  // press on a row (until its click) holds a redraw back too: a redraw between press and release would lose the click.
   busy() { const idle = Date.now() - this.scrolled; return (this.gripping || this.pressing) && idle < 10000 ? SETTLE_MS : Math.max(0, SETTLE_MS - idle); }
-  // `immediate`: the person's own step (a tab, a fold) draws at once, even right after a scroll.
   async render(immediate = false) {
     const generation = ++this.generation, plugin = this.plugin;
     let rows = [], todoError = "";
-    // The person's marks are read before anything is drawn.
     await plugin.ensureStore().catch(() => {});
     try { ({ rows } = await plugin.snapshot()); }
     catch (error) { todoError = error?.message || t("Your to-dos are unavailable."); }
@@ -138,7 +115,6 @@ class NotifyView extends ItemView {
     const data = { tab: plugin.tab(), todoError, todo, archived: lists.archived, notices, epoch: plugin.epoch, generation,
       todoUnread: todo.filter(row => !plugin.todoRead(row.id)).length, noticeUnread: notices.filter(notice => !notice.read).length, failed: plugin.failures(rows) };
     this.renderHeader(shell, data); this.renderStatus(shell, data);
-    // A refresh that arrives while the person scrolls waits until the list settles (the header is already current).
     if (!immediate && this.busy() > 0) { this.queue(this.busy()); return; }
     await this.depart(shell.list, data);
     if (!this.alive || generation !== this.generation) return;
@@ -146,10 +122,7 @@ class NotifyView extends ItemView {
     this.renderList(shell, data);
   }
   wipe() { this.contentEl.replaceChildren(); this.shell = null; this.forget(); }
-  // The view is hidden: its clock stops (no timers while nothing is shown).
   sleep() { clearInterval(this.clock); this.clock = null; }
-  // The header is one kit toolbar row: the To-do / Notices switch with each tab's unread count, then four actions, which
-  // fold into the row's More menu when the sidebar is narrow (settings first, Mark all as read last).
   build() {
     const root = this.contentEl; root.replaceChildren();
     const header = node(root, "div", undefined, "orbit-notify-header"), bar = kit.toolbar(header);
@@ -170,24 +143,20 @@ class NotifyView extends ItemView {
     bar.fit();
     return { bar, readAll, refresh, tabs, status, attention, list };
   }
-  // Scrolling and presses hold refreshes back; arrow keys move between rows.
   wire(list) {
     const moved = () => { this.scrolled = Date.now(); };
     for (const name of ["wheel", "scroll", "touchmove"]) list.addEventListener(name, moved, { capture: true, passive: true });
     const release = () => { if (this.gripping) { this.gripping = false; moved(); } };
     list.addEventListener("touchstart", () => { this.gripping = true; moved(); }, { passive: true });
     for (const name of ["touchend", "touchcancel"]) list.addEventListener(name, release, { passive: true });
-    // A middle press never starts the browser's autoscroll on a row: it opens the row in a new tab (auxclick).
     list.addEventListener("mousedown", event => { if (event.button === 1 && event.target.closest?.(".orbit-notify-row")) event.preventDefault(); });
     list.addEventListener("pointerdown", () => {
-      // What was selected when this press began: a click ignores only a selection that the press itself made.
       try { this.pressSelection = String(list.ownerDocument.getSelection?.() || ""); } catch { this.pressSelection = ""; }
       this.pressing = true; moved();
       const doc = list.ownerDocument, up = () => { doc.removeEventListener("pointerup", up, true); doc.removeEventListener("pointercancel", up, true); setTimeout(() => { this.pressing = false; }, 0); };
       doc.addEventListener("pointerup", up, true); doc.addEventListener("pointercancel", up, true);
     }, { capture: true });
     list.addEventListener("pointerdown", event => {
-      // A press on a scrollbar: the pointer is past the pane's content box (scrollbars are not part of clientWidth).
       const box = event.target;
       if (typeof box?.matches !== "function" || !box.matches(".orbit-ui-pane-body, .orbit-notify-list") || event.offsetX < box.clientWidth) return;
       this.gripping = true; moved();
@@ -213,8 +182,6 @@ class NotifyView extends ItemView {
     shell.list.setAttribute("aria-labelledby", `${this.uid}-tab-${data.tab}`);
     shell.bar.fit();
   }
-  // A calm header: the status line appears only when a state needs a look (banners that do not work yet, read marks that
-  // could not be saved); a kit banner only when something needs action.
   renderStatus(shell, data) {
     const { status, attention } = shell, plugin = this.plugin; status.replaceChildren(); attention.replaceChildren();
     const item = (icon, text, title = "") => {
@@ -223,7 +190,6 @@ class NotifyView extends ItemView {
     };
     const state = plugin.bannerState(), shown = bannerStatus(state);
     if (shown) item(...shown);
-    // State that could not be written stays visible until a write succeeds.
     const stateError = plugin.stateStore?.store?.lastError;
     if (stateError) item("cloud-off", t("Your read marks could not be saved for your other devices"), String(stateError?.message || stateError));
     status.hidden = !status.childElementCount;
@@ -245,7 +211,6 @@ class NotifyView extends ItemView {
     if (data.failed) list.push({ tone: "warning", lines: [t("{count} banners could not be sent. The to-dos and notices are still here.", { count: data.failed })], actions: [action(t("Retry"), () => plugin.retry(), true)] });
     return list;
   }
-  // Header and banner actions: the kit's spinner while running, errors in the view's own status area.
   act(control, task) {
     if (control) { control.disabled = true; control.setAttribute("aria-busy", "true"); control.classList.add("is-loading"); }
     this.viewError = "";
@@ -258,8 +223,6 @@ class NotifyView extends ItemView {
       }
     })();
   }
-  // Row actions show progress on their control and report failures next to the row. The click event goes on (where a
-  // page opens).
   rowAction(error, callback) {
     return event => {
       const control = event?.currentTarget; if (control) { control.setAttribute("aria-busy", "true"); if ("disabled" in control) control.disabled = true; }
@@ -271,15 +234,12 @@ class NotifyView extends ItemView {
       })();
     };
   }
-  // The same element in the row as it is now: a render may replace a row while a menu it opened is still open.
   live(element, selector) {
     if (element.isConnected) return element;
     const id = element.closest?.(".orbit-notify-row")?.dataset.id;
     const row = id && [...(this.shell?.list.querySelectorAll(".orbit-notify-row") || [])].find(item => item.dataset.id === id);
     return row?.querySelector(selector) || element;
   }
-  // Rows that leave their pane (read, archived, restored) fold away before the list is replaced, so the rows below close
-  // the gap instead of jumping. Nothing moves when reduced motion is preferred.
   async depart(list, data) {
     if (list.dataset.tab !== data.tab || reduced(list)) return this.leaving;
     const sections = this.sections(data), rows = [...list.querySelectorAll(".orbit-notify-row[data-section]")]
@@ -292,20 +252,12 @@ class NotifyView extends ItemView {
     }
     return this.leaving;
   }
-  // The pane each row belongs to in this render. A to-do keeps its place when it is read; archiving and restoring move it.
-  // A notice moves to Read when it is read.
   sections(data) {
     const map = new Map();
     if (data.tab === "todo") { for (const row of data.todo) map.set(row.id, todoSection(row)); for (const row of data.archived) map.set(row.id, "archived"); }
     else for (const notice of data.notices) map.set(notice.id, noticeSection(notice));
     return map;
   }
-  // The list: each tab is a fixed stack of section panes, built once per tab. An open pane draws its first page of rows
-  // and the next page when its end comes into view (windowed-list.js); a folded pane computes only its count. Rows are
-  // kept by ID: a row is built again only when what it shows may have changed (its data key), and its node is replaced
-  // only when the rebuilt row differs (its markup, without relative times, which update in place). Every pane keeps its
-  // place by its first visible row; rows that arrive above it while the person reads further down are counted in a
-  // "{n} new" chip instead of pushing the list.
   renderList(shell, data) {
     const list = shell.list, doc = list.ownerDocument;
     this.data = data;
@@ -321,7 +273,6 @@ class NotifyView extends ItemView {
       this.paneState(pane, rows.length, open);
       if (open) { opened++; this.reconcile(pane, rows, data, places.get(id)); } else this.clearPane(pane);
     }
-    // With every pane folded, the free space says why.
     this.box.classList.toggle("is-collapsed", !opened);
     list.querySelector(":scope > .orbit-notify-panes-empty")?.remove();
     if (!opened) {
@@ -337,15 +288,12 @@ class NotifyView extends ItemView {
     if (focus) this.refocus(list, focus);
     this.times(list); this.tick();
   }
-  // The rows of each pane of the tab: its sections, then Archived (To-do) or Read (Notices).
   groups(data) {
     const { sections, last } = TABS[data.tab], groups = new Map([...sections, last].map(id => [id, []]));
     if (data.tab === "todo") { for (const row of data.todo) groups.get(todoSection(row)).push(row); groups.get(last).push(...data.archived); }
     else for (const notice of data.notices) groups.get(noticeSection(notice)).push(notice);
     return groups;
   }
-  // A tab's panes: a header (chip, count, the "new" chip) and a body that scrolls by itself, with dividers between them.
-  // Folds and shares are this device's.
   buildPanes(list, tab) {
     const { sections, last } = TABS[tab], box = node(list, "div", undefined, "orbit-ui-panes orbit-notify-panes");
     for (const id of [...sections, last]) {
@@ -378,17 +326,13 @@ class NotifyView extends ItemView {
     for (const pane of this.panes.values()) pane.end?.disconnect();
     this.panes = new Map(); this.box = null;
   }
-  // What a row shows, as a key: when it is the same as at the row's last build, the row is not built again.
   dataKey(row, data) {
     const plugin = this.plugin, receipt = plugin.delivery?.receipt(row.id), now = new Date();
     return JSON.stringify([data.epoch, data.tab, row, data.tab === "todo" ? plugin.todoRead(row.id) : row.read, receipt?.status || "", receipt?.until > Date.now(),
       `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`]);
   }
-  // One pane's rows: the first `count` of them, kept, rebuilt or added by ID, in order.
   reconcile(pane, rows, data, place = null) {
     const total = rows.length, before = new Set(pane.rows.map(row => row.id));
-    // Rows that arrived above the row the person reads (the pane is scrolled) widen the window by as many, so the same
-    // rows stay drawn, and show as a "{n} new" chip that scrolls back to the top.
     if (place?.id && before.size) {
       const index = rows.findIndex(row => row.id === place.id), added = index > 0 ? rows.slice(0, index).filter(row => !before.has(row.id)).length : 0;
       if (added) { pane.count += added; pane.fresh += added; }
@@ -410,13 +354,10 @@ class NotifyView extends ItemView {
     const built = data.tab === "todo" ? this.todoRow(row) : this.noticeRow(row);
     const signature = built.outerHTML;
     if (old && old.signature === signature) { old.key = key; this.settleRow(old); return old; }
-    // The new row takes the old one's place, so the list does not move.
     if (old?.node.isConnected) old.node.replaceWith(built);
     return { id: row.id, key, signature, node: built };
   }
-  // A row that a superseded refresh began to fold away (depart) and that stays: shown again.
   settleRow(item) { if (item.node.classList.contains("is-leaving")) { item.node.classList.remove("is-leaving"); item.node.style.height = ""; } }
-  // The next page of a pane, drawn into it without a render of the rest.
   grow(pane) {
     if (!this.data || !pane.open || this.panes.get(pane.id) !== pane) return;
     pane.count = nextCount(pane.count, pane.rows.length);
@@ -427,7 +368,6 @@ class NotifyView extends ItemView {
     const button = pane.header.fresh;
     button.hidden = !pane.fresh; button.textContent = pane.fresh ? t("{count} new", { count: pane.fresh }) : "";
   }
-  // Relative times of the drawn rows, in place, and once a minute while the view shows (never while hidden).
   times(root) {
     for (const element of root.querySelectorAll(".orbit-notify-time[data-at]")) {
       const at = Number(element.dataset.at), text = element.dataset.archived ? t("Archived {time}", { time: relativeTime(at) }) : relativeTime(at);
@@ -438,7 +378,6 @@ class NotifyView extends ItemView {
     if (this.clock) return;
     this.clock = setInterval(() => { if (!this.alive || !this.visible()) { this.sleep(); this.redrawWhenShown = true; return; } if (this.shell) this.times(this.shell.list); }, 60000);
   }
-  // Each scrolled pane's first visible row and its offset from the pane's top, with the raw scrollTop as the fallback.
   places(list) {
     const map = new Map();
     for (const pane of list.querySelectorAll(".orbit-ui-pane[data-pane]")) {
@@ -450,7 +389,6 @@ class NotifyView extends ItemView {
     }
     return map;
   }
-  // Rows that arrive or leave above do not move what the person was reading.
   restore(list, places) {
     for (const pane of list.querySelectorAll(".orbit-ui-pane[data-pane]")) {
       const place = places.get(pane.dataset.pane), body = pane.querySelector(".orbit-ui-pane-body");
@@ -459,7 +397,6 @@ class NotifyView extends ItemView {
       body.scrollTop = row ? row.getBoundingClientRect().top - body.getBoundingClientRect().top - place.offset : place.top;
     }
   }
-  // Rows new to their section (just marked unread, or new arrivals) fade in; a tab's first render shows all at once.
   arrive(list, tab) {
     const previous = this.shown?.tab === tab ? this.shown.sections : null, sections = new Map();
     for (const row of list.querySelectorAll(".orbit-notify-row[data-section]")) {
@@ -468,14 +405,12 @@ class NotifyView extends ItemView {
     }
     this.shown = { tab, sections };
   }
-  // Where keyboard focus was: a row (or one of its controls) with its neighbors, a pane's header or a divider.
   focusPoint(list, active) {
     const row = active.closest?.(".orbit-notify-row");
     if (!row) return ["pane", "divider"].includes(active.dataset?.action) ? { pane: active.dataset.pane || "", action: active.dataset.action } : null;
     const rows = [...list.querySelectorAll(".orbit-notify-row")].filter(item => item.getClientRects().length), index = rows.indexOf(row);
     return { id: row.dataset.id, section: row.dataset.section, action: active === row ? "" : active.dataset?.action || "", near: [rows[index + 1], rows[index - 1]].filter(Boolean).map(item => item.dataset.id) };
   }
-  // Focus stays in the list: on the same row, else on a neighbor of a row that moved away, else on its pane's header.
   refocus(list, focus) {
     const header = pane => [...list.querySelectorAll('[data-action="pane"]')].find(item => item.dataset.pane === pane && item.tabIndex >= 0);
     if (focus.pane !== undefined) {
@@ -488,8 +423,6 @@ class NotifyView extends ItemView {
     (focus.near.map(visible).find(Boolean) || header(focus.section) || list.querySelector('[data-action="pane"][tabindex="0"]'))?.focus({ preventScroll: true });
   }
   empty(parent, icon, text) { const box = node(parent, "div", undefined, "orbit-ui-empty orbit-notify-empty"); glyph(box, icon, ""); node(box, "p", text); }
-  // A pane's header folds or opens it (click, Enter or Space); an empty pane stays folded and is skipped by Tab. Its
-  // "{n} new" chip scrolls the pane back to its newest rows.
   paneHeader(pane, tab, id) {
     const [label, tone] = paneLabel(id), element = node(pane, "div", undefined, "orbit-ui-pane-header orbit-notify-pane-header");
     element.dataset.action = "pane"; element.dataset.pane = id; element.setAttribute("role", "button");
@@ -515,12 +448,10 @@ class NotifyView extends ItemView {
     line.setAttribute("role", "separator"); line.setAttribute("aria-orientation", "horizontal"); line.setAttribute("aria-label", t("Drag to resize the sections"));
     return line;
   }
-  // The nearest open panes above and below a divider, as the panes are now.
   pair(box, line) {
     const panes = [...box.querySelectorAll(":scope > .orbit-ui-pane")], open = pane => !pane.classList.contains("is-folded"), index = panes.indexOf(line.nextElementSibling);
     return { above: panes.slice(0, index).reverse().find(open), below: panes.slice(index).find(open) };
   }
-  // A divider between two open panes can be used; others are inert. Runs after every render (folds change).
   inert(box) {
     for (const line of box.querySelectorAll(":scope > .orbit-ui-pane-divider")) {
       const { above, below } = this.pair(box, line), live = Boolean(above && below);
@@ -529,14 +460,11 @@ class NotifyView extends ItemView {
       else line.setAttribute("aria-hidden", "true");
     }
   }
-  // A divider resizes the nearest open panes above and below it: drag it (Escape cancels), use the arrow keys, or
-  // double-click it to share their height equally again. The new shares are saved when the drag ends.
   resizable(box, tab) {
     for (const line of box.querySelectorAll(":scope > .orbit-ui-pane-divider")) {
       line.setAttribute("aria-valuemin", "0"); line.setAttribute("aria-valuemax", "100");
       const share = pane => Number(pane.style.flexGrow) || 1;
       const value = (above, below) => line.setAttribute("aria-valuenow", String(Math.round((100 * share(above)) / (share(above) + share(below)))));
-      // Heights follow the shares (flex-basis 0), so a new height for the upper pane gives its new share of the pair.
       const resize = (start, delta) => {
         const { above, below } = start, total = start.a + start.b, sum = start.sa + start.sb, height = Math.min(Math.max(start.a + delta, PANE_MIN), Math.max(PANE_MIN, total - PANE_MIN));
         const next = Math.min(Math.max((sum * height) / total, SHARE_MIN), sum - SHARE_MIN);
@@ -548,7 +476,7 @@ class NotifyView extends ItemView {
         const start = event.button === 0 ? measure() : null;
         if (!start) return;
         event.preventDefault(); const y = event.clientY;
-        try { line.setPointerCapture(event.pointerId); } catch { /* Moves still arrive while the pointer is over the line. */ }
+        try { line.setPointerCapture(event.pointerId); } catch {}
         line.classList.add("is-dragging"); box.classList.add("is-resizing");
         const move = next => resize(start, next.clientY - y);
         const stop = keep => {
@@ -571,24 +499,19 @@ class NotifyView extends ItemView {
       });
     }
   }
-  // A row is built apart from the list (reconcile places it).
   row(id, className, section) {
     const item = node(this.contentEl.ownerDocument.createElement("div"), "div", undefined, `orbit-notify-row ${className}`.trim()); item.remove();
     item.dataset.id = id; item.dataset.section = section; item.tabIndex = 0; item.setAttribute("role", "listitem");
     return { item, lead: node(item, "div", undefined, "orbit-notify-lead is-slim"), main: node(item, "div", undefined, "orbit-notify-main") };
   }
   dot(lead) { const dot = node(lead, "span", undefined, "orbit-ui-dot orbit-notify-dot"); dot.setAttribute("aria-label", t("Unread")); dot.setAttribute("role", "img"); }
-  // Rows are named by their title; aria-labelledby, because Obsidian shows every aria-label as a hover tooltip.
   label(item, line) { line.id = `${this.uid}-${item.dataset.id.slice(0, 16)}`; item.setAttribute("aria-labelledby", line.id); }
-  // A relative time, kept current in place (times): a row's markup never holds it. `archived` writes "Archived {time}".
   time(parent, at, archived = false) {
     const element = node(parent, "span", "", archived ? "orbit-notify-time is-wrapped" : "orbit-notify-time"); element.dataset.at = String(at);
     if (archived) element.dataset.archived = "true";
     element.title = new Date(at).toLocaleString(language());
     return element;
   }
-  // A click on the card opens; clicks on buttons and text selected by this press keep their own meaning. Cmd/Ctrl-click
-  // and a middle click open a new tab, whatever the setting.
   clickable(item, open) {
     const go = event => {
       const hit = event.target.closest?.(INTERACTIVE);
@@ -599,10 +522,7 @@ class NotifyView extends ItemView {
     item.addEventListener("auxclick", event => { if (event.button === 1) { event.preventDefault(); go(event); } });
     item.addEventListener("keydown", event => { if (event.key === "Enter" && event.target === item) { event.preventDefault(); open(event); } });
   }
-  // The page's review as the record service reads it now, or null.
   review(path) { try { return reviewsApi(this.app)?.get?.(path) || null; } catch { return null; } }
-  // A to-do card: the due date or the review state and the title on line 1, what it is about on line 2, the step that
-  // finishes it as a button, and an overflow menu for the rest. A click opens the task or the page and clears the dot.
   todoRow(row) {
     const plugin = this.plugin, archived = row.archivedAt !== undefined, read = archived || plugin.todoRead(row.id), page = row.kind === "page";
     const receipt = plugin.delivery?.receipt(row.id), snoozed = !archived && receipt?.status === "snoozed" && receipt.until > Date.now(), late = !page && row.reason === "Overdue";
@@ -645,7 +565,6 @@ class NotifyView extends ItemView {
     this.clickable(item, this.rowAction(error, (_control, event) => plugin.openTodo(row, event)));
     return item;
   }
-  // A page's review steps that the person can take now, guarded by the state shown: Approve first, then Request changes.
   reviewButtons(bar, row, review, error) {
     for (const to of ["approved", "changes-requested"].filter(step => review?.next?.includes(step))) {
       const control = textButton(bar, to === "approved" ? t("Approve") : t("Request changes"), this.rowAction(error, async () => {
@@ -655,8 +574,6 @@ class NotifyView extends ItemView {
       control.dataset.action = to === "approved" ? "approve" : "request-changes";
     }
   }
-  // A notice card: what the agent did on line 1, when on line 2, the pages and tasks to look at as links, and Mark as read.
-  // A click opens its first page or task.
   noticeRow(notice) {
     const plugin = this.plugin, read = notice.read;
     const { item, lead, main } = this.row(notice.id, `is-card is-notice ${read ? "is-read" : "is-unread"}`, noticeSection(notice));
@@ -688,7 +605,6 @@ class NotifyView extends ItemView {
     if (targets.length) this.clickable(item, open(null)); else item.classList.add("is-static");
     return item;
   }
-  // The pages and tasks a notice names, as they are now.
   targets(notice) {
     const api = this.plugin.provider();
     return [...notice.paths.map(path => ({ kind: "page", id: path, title: basename(path), unavailable: !this.app.vault.getAbstractFileByPath(path) })),
@@ -702,13 +618,12 @@ class NotifyView extends ItemView {
     link.title = target.kind === "page" ? target.id : target.title;
     link.addEventListener("click", event => { event.stopPropagation(); open(event); });
   }
-  // The overflow button: a menu of [label, icon, run, action] entries; each menu item carries `data-orbit-action`.
   overflow(parent, entries, error) {
     if (!entries.length) return;
     const safe = run => () => { try { run(); } catch (failure) { error.textContent = failure?.message ? t(failure.message) : t("Orbit notifications are unavailable."); } };
     const button = iconButton(parent, "more-horizontal", t("More actions"), event => {
       const menu = new Menu(), rect = event.currentTarget.getBoundingClientRect();
-      for (const [label, icon, run, action] of entries) menu.addItem(entry => { entry.setTitle(label).setIcon(icon).onClick(safe(run)); try { if (action) entry.dom?.setAttribute("data-orbit-action", action); } catch { /* Decoration. */ } });
+      for (const [label, icon, run, action] of entries) menu.addItem(entry => { entry.setTitle(label).setIcon(icon).onClick(safe(run)); try { if (action) entry.dom?.setAttribute("data-orbit-action", action); } catch {} });
       menu.showAtPosition({ x: rect.right, y: rect.bottom + 4 });
     }, "mod-small orbit-notify-overflow");
     button.dataset.action = "more"; button.setAttribute("aria-haspopup", "menu");

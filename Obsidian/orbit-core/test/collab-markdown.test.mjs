@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
+const crypto = require("node:crypto");
 const md = require("../collab/markdown.js");
 const fm = require("../markdown/frontmatter.js");
 const placement = require("../collab/placement.js");
+const personalTasks = require("../collab/personal-tasks.js");
 
 const members = [
   { id: "alice", label: "Alice" },
@@ -49,7 +51,6 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
     assert.ok(!outLines[2].includes("^orbit-"), "must not corrupt GFM table cell syntax");
     assert.ok(outLines.includes(`^orbit-${records[0].id}`));
 
-    // Fence opener inside paragraph must never receive trailing ^orbit anchor
     const fencedPara = "Intro @alice\n```js\nconsole.log(1);\n```\n";
     const fenceRecords = md.scanMarkdown("Notes/fence.md", fencedPara, null, members);
     assert.equal(fenceRecords.length, 1);
@@ -69,7 +70,6 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
     assert.ok(!lines[0].includes("orbit-container-id:"), "container id belongs on callout body quote line");
     assert.match(lines[1], new RegExp(`^> Verify rollback plan <!-- orbit-container-id:${records[0].id} -->$`));
 
-    // Also verify patchBlock title updates preserve > [!type][+-]? marker prefix (V3-30)
     const quotedTaskRaw = "> [!tip]- Prepare\n> - [ ] Verify steps @alice\n";
     const taskRecords = md.scanMarkdown("Notes/callout-task.md", quotedTaskRaw, null, members);
     const taskRec = taskRecords.find(r => r.nativeKind === "todo");
@@ -171,5 +171,116 @@ describe("collab markdown scanner & patchBlock (S4-01, V3-16, V3-30, V2-ARCH-07)
     const placed = placement.placeBlock(sample, { line: 12 }, { block: "```orbit-decision\n{}\n```", mention: "@alice" });
     assert.ok(placed.text.includes("> @alice\n> ```orbit-decision"));
     assert.ok(placed.line >= 12);
+  });
+});
+
+function countWork(owner, name, measure, run) {
+  const original = owner[name];
+  let total = 0;
+  owner[name] = function (...args) {
+    total += measure(this, args);
+    return original.apply(this, args);
+  };
+  try {
+    run();
+  } finally {
+    owner[name] = original;
+  }
+  return total;
+}
+
+function memberTaskFile(tasks) {
+  let raw = `---\norbit_kind: personal-tasks\n---\n\n${personalTasks.emptyRegion("\n")}`;
+  for (let index = 0; index < tasks; index++) {
+    const id = `${(index + 0x10000000).toString(16)}-0000-4000-8000-000000000000`;
+    raw = personalTasks.appendTask(raw, { version: 1, id, status: "todo", owner: "alice", title: `Task ${index}`, assignees: ["alice"], editors: [], permission: "team", priority: "none" }, `Description ${index}`);
+  }
+  return raw;
+}
+
+const MEMBER_TASK_PATH = "Team/Alice (@alice)/任务与待办.md";
+
+describe("collab markdown scanner: conflicts, completion context and work", () => {
+  it("a setext heading underlined with seven = is no Git conflict; the three markers in order are", () => {
+    assert.equal(md.hasConflictMarkers("Project title\n=======\n\n- [ ] Ship it @bob\n"), false);
+    assert.equal(md.hasConflictMarkers(">>>>>>> a seven-level quote\n"), false);
+    assert.equal(md.hasConflictMarkers("=======\n<<<<<<< ours\n>>>>>>> theirs\n"), false);
+    assert.equal(md.hasConflictMarkers("<<<<<<< ours\nmine\n=======\ntheirs\n>>>>>>> theirs\n"), true);
+    assert.equal(md.hasConflictMarkers("<<<<<<< HEAD\r\na\r\n=======\r\nb\r\n>>>>>>> branch\r\n"), true);
+    assert.deepEqual(md.scanMarkdown("Notes/s.md", "Project title\n=======\n\n- [ ] Ship it @bob\n", null, members).map(record => record.assignees), [["bob"]]);
+    assert.throws(() => md.scanMarkdown("Notes/c.md", "<<<<<<< ours\n- [ ] a @bob\n=======\n- [ ] b\n>>>>>>> theirs\n", null, members), /conflict markers/);
+  });
+
+  it("the @ completion context ignores comment openers inside fences and follows Obsidian comments and display math", () => {
+    assert.deepEqual(md.lineContext("```html\n<!-- x\n```\nnow"), { fence: null, yaml: false, comment: false });
+    assert.deepEqual(md.lineContext("<!-- a\nb --> c <!-- d\nnow"), { fence: null, yaml: false, comment: true });
+    assert.deepEqual(md.lineContext("<!-- a -->\nnow"), { fence: null, yaml: false, comment: false });
+    assert.deepEqual(md.lineContext("%%\nhidden\nnow"), { fence: null, yaml: false, comment: true });
+    assert.deepEqual(md.lineContext("%% done %%\nnow"), { fence: null, yaml: false, comment: false });
+    assert.deepEqual(md.lineContext("$$\nx = 1\nnow"), { fence: "$$", yaml: false, comment: false });
+    assert.deepEqual(md.lineContext("- ```js\n  code"), { fence: "```", yaml: false, comment: false });
+    assert.deepEqual(md.lineContext("---\ntitle: x\nnow"), { fence: null, yaml: true, comment: false });
+    assert.deepEqual(md.lineContext("---\ntitle: x\n---\n```\nnow"), { fence: "```", yaml: false, comment: false });
+  });
+
+  it("member task line numbers come from one line index, so their cost grows with the file, not with tasks times the file", () => {
+    for (const tasks of [100, 200]) {
+      const raw = memberTaskFile(tasks);
+      let records = [];
+      const splitChars = countWork(String.prototype, "split", (text, args) => (args[0] === "\n" ? text.length : 0), () => {
+        records = md.scanMarkdown(MEMBER_TASK_PATH, raw, () => ({ orbit_kind: "personal-tasks" }), members);
+      });
+      assert.equal(records.length, tasks);
+      assert.ok(splitChars <= 2 * raw.length, `split read ${splitChars} characters for a ${raw.length}-character file`);
+    }
+    const raw = memberTaskFile(3);
+    const lines = raw.split("\n");
+    for (const record of md.scanMarkdown(MEMBER_TASK_PATH, raw, () => ({ orbit_kind: "personal-tasks" }), members)) {
+      assert.match(lines[record.source.primaryLine], /^- \[ \] Task \d/);
+      assert.ok(record.source.line <= record.source.primaryLine && record.source.primaryLine <= record.source.endLine);
+      assert.equal(lines.slice(record.source.line, record.source.endLine + 1).join("\n"), record.source.text);
+    }
+  });
+
+  it("a scan hashes a note without CRLF or byte order mark once, and uses the hashes its caller already holds", () => {
+    const raw = `# Title\n\n${"Plain words ".repeat(400)}\n\n- [ ] Ship @bob\n`;
+    const fullHashes = text => countWork(crypto.Hash.prototype, "update", (_, args) => (typeof args[0] === "string" && args[0].length > 2000 ? 1 : 0), () => md.scanMarkdown("Notes/h.md", text, null, members));
+    assert.equal(fullHashes(raw), 1);
+    assert.equal(fullHashes(raw.replace(/\n/g, "\r\n")), 2);
+    const documentHash = md.digest(raw);
+    const records = md.scanMarkdown("Notes/h.md", raw, null, members, { documentHash, editorHash: documentHash });
+    assert.equal(records[0].source.documentHash, documentHash);
+    assert.equal(records[0].source.editorHash, documentHash);
+    assert.equal(countWork(crypto.Hash.prototype, "update", (_, args) => (typeof args[0] === "string" && args[0].length > 2000 ? 1 : 0), () => md.scanMarkdown("Notes/h.md", raw, null, members, { documentHash, editorHash: documentHash })), 0);
+    assert.equal(md.scanMarkdown("Notes/h.md", raw, null, members, { documentHash: "not a hash" })[0].source.documentHash, documentHash);
+  });
+
+  it("a mention inside display math or an Obsidian comment never assigns the task that holds it", () => {
+    const records = md.scanMarkdown("Notes/m.md", "Intro\n\n%%\n- [ ] hidden task @bob\n%%\n\n- [ ] visible @bob\n\n- [ ] $$x @alice$$ maths\n", null, members);
+    assert.deepEqual(records.filter(record => record.values.title !== "hidden task").map(record => [record.values.title, record.assignees]), [["visible", ["bob"]], ["$$x @alice$$ maths", []]]);
+    assert.ok(records.every(record => !record.assignees.includes("bob") || record.values.title === "visible"));
+  });
+
+  it("tasks and mentions after display math closed after content on its line stay in the index", () => {
+    for (const raw of ["$$\na = b\nc = d$$\n\n- [ ] Ship @bob\n", "$$a = b\nc = d$$\n\n- [ ] Ship @bob\n", "$$E=mc^2$$ is famous\n\n- [ ] Ship @bob\n"]) {
+      assert.deepEqual(md.scanMarkdown("Notes/m.md", raw, null, members).map(record => [record.nativeKind, record.assignees]), [["todo", ["bob"]]]);
+    }
+  });
+
+  it("a task inside an Obsidian %% comment block is not a task", () => {
+    const records = md.scanMarkdown("Notes/m.md", "Intro\n\n%%\n- [ ] hidden task @bob\n%%\n\n- [ ] visible @bob\n", null, members);
+    assert.deepEqual(records.map(record => record.values.title), ["visible"]);
+  });
+
+  it("a decision block put in at the cursor reads its line up to the cursor column, never the column as text", () => {
+    const lines = ["Intro", "```js", "code", "```", "<!-- c", "x", "-->", "%%", "y", "%%", "end"];
+    const byLine = { getLine: index => lines[index] };
+    const byRange = { getRange: (from, to) => lines.slice(0, to.line).concat(lines[to.line].slice(0, to.ch)).join("\n") };
+    for (const [line, blocked] of [[1, true], [3, false], [4, true], [6, false], [7, true], [9, false], [10, false]]) {
+      assert.equal(placement.blockedAtLine(byLine, line, lines[line].length), blocked, `getLine, line ${line}`);
+      assert.equal(placement.blockedAtLine(byRange, line, lines[line].length), blocked, `getRange, line ${line}`);
+      assert.equal(placement.blockedAtLine(byLine, line, lines[line]), blocked, `text before the cursor, line ${line}`);
+    }
+    assert.equal(placement.blockedAtLine(byLine, 1, 2), false);
   });
 });

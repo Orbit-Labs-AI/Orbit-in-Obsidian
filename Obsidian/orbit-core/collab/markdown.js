@@ -1,24 +1,22 @@
 "use strict";
 
-/**
- * Collab Markdown task, mention, table, callout, and block-anchor engine
- * (`V2-ARCH-02`, `S4-01`, `V3-16`, `V3-30`).
- */
-
 const { parsePersonalTasks, isPersonalTaskPath } = require("./personal-tasks");
 const { documentAuthors, documentOwner } = require("./document-metadata");
-const { LEGACY_ROOT, inStore, place, currentLayout } = require("./store-layout");
+const { inStore, place, currentLayout } = require("./store-layout");
 const { agentFolderOf, within: withinFolder } = require("./vault-paths");
 const {
-  LOGIN,
   BROADCAST_TOKENS,
   isBroadcastToken,
   loginList,
   ownerLogin,
   maskLiterals,
+  literalContextAtEnd,
+  rosterIndex,
+  spansOfMasked,
+  loginsOfSpans,
+  ownPeopleOfSpans,
   mentions,
   mentionSpans,
-  ownPeople,
   ownAssignments,
   resolveAssignments,
   replaceMentions,
@@ -32,25 +30,24 @@ const {
   forgetPhysicalPaths,
   within,
 } = require("../storage/vault-paths");
-const { parseFenceOpen, isMathFenceLine, scanLineProtection } = require("../markdown/fences");
+const { parseFenceOpen, isMathFenceLine } = require("../markdown/fences");
 const { splitFrontmatter } = require("../markdown/frontmatter");
 const {
   digest,
   stableId,
-  splitTableCells,
-  isGfmTableStart,
   calloutHeaderOf,
   structuralBlocks,
   scanContainerProtection,
   checkState,
   emojiPriority,
   linkChildren,
+  hasConflictMarkers,
 } = require("../markdown/markdown");
+const { lineStarts, lineAt } = require("./excerpt");
 
-const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const { UUID_RE: ID } = require("../runtime/ids");
 const STATES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
 const PRIORITIES = ["none", "low", "medium", "high", "urgent"];
-const STORE = LEGACY_ROOT;
 const DEFAULT_SCOPE = Object.freeze({
   version: 1,
   rosterSource: "",
@@ -98,26 +95,25 @@ function validateScope(value) {
   };
 }
 
-function lineContext(text) {
-  const lines = String(text ?? "").split(/\r?\n/);
-  let fence = null;
-  let yaml = lines[0] === "---";
-  let comment = false;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (yaml) {
-      if (i > 0 && line === "---") yaml = false;
-      continue;
-    }
-    const marker = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (marker) {
-      if (!fence) fence = marker[1];
-      else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
-    }
-    if (line.includes("<!--")) comment = true;
-    if (line.includes("-->")) comment = false;
+function frontMatterBodyStart(source) {
+  const firstEnd = source.indexOf("\n");
+  if (source.slice(0, firstEnd < 0 ? source.length : firstEnd).replace(/\r$/, "") !== "---") return 0;
+  if (firstEnd < 0) return -1;
+  for (let start = firstEnd + 1; ; ) {
+    const newline = source.indexOf("\n", start);
+    const end = newline < 0 ? source.length : newline;
+    if (source.slice(start, end).replace(/\r$/, "") === "---") return newline < 0 ? source.length : newline + 1;
+    if (newline < 0) return -1;
+    start = newline + 1;
   }
-  return { fence, yaml, comment };
+}
+
+function lineContext(text) {
+  const source = String(text ?? "");
+  const bodyStart = frontMatterBodyStart(source);
+  if (bodyStart < 0) return { fence: null, yaml: true, comment: false };
+  const { fence, comment } = literalContextAtEnd(bodyStart ? source.slice(bodyStart) : source);
+  return { fence, yaml: false, comment };
 }
 
 function isProtectedAnchorLine(line, flag) {
@@ -156,9 +152,18 @@ function taskBlockHead(fm, blockText) {
   return digest(`${header}\0${stripCommentProjection(blockText)}`);
 }
 
-function scanMarkdown(path, raw, parseYaml, members = []) {
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+function documentHashes(raw, known) {
+  const documentHash = SHA256_HEX.test(known?.documentHash ?? "") ? known.documentHash : digest(raw);
+  if (SHA256_HEX.test(known?.editorHash ?? "")) return { documentHash, editorHash: known.editorHash };
+  const editorText = raw.replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
+  return { documentHash, editorHash: editorText === raw ? documentHash : digest(editorText) };
+}
+
+function scanMarkdown(path, raw, parseYaml, members = [], known = null) {
   if (!safePath(path)) return [];
-  if (/^(<<<<<<<|=======|>>>>>>>)(?:\s|$)/m.test(raw)) {
+  if (hasConflictMarkers(raw)) {
     throw new Error("Git conflict markers in source; no task edits or index overwrite allowed.");
   }
   const { properties: fm, body, offset } = splitFrontmatter(raw, parseYaml);
@@ -167,8 +172,7 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
   const records = [];
   const provisional = [];
   const duplicate = new Map();
-  const documentHash = digest(raw);
-  const editorHash = digest(raw.replace(/\r\n/g, "\n").replace(/^\uFEFF/, ""));
+  const { documentHash, editorHash } = documentHashes(raw, known);
   const own = documentOwner(fm);
   const managed = fm.orbit_kind === "task";
   const documentTask = fm.orbit_kind === "document-task";
@@ -220,12 +224,14 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
     ? parsePersonalTasks(raw)
     : null;
   if (personal) {
+    const rawLineStarts = lineStarts(raw);
+    const lineOf = at => lineAt(rawLineStarts, at);
     for (const task of personal.tasks) {
       const { data } = task;
       const text = task.text.replace(/\r\n/g, "\n").replace(/\n$/, "");
       if (data.note && !safePath(data.note)) throw new Error("Personal task has an unsafe related-note path.");
       if (Buffer.byteLength(text, "utf8") > 65536) throw new Error("A task block exceeds 64 KiB.");
-      const line = raw.slice(0, task.start).split("\n").length - 1;
+      const line = lineOf(task.start);
       const blockHead = taskBlockHead(fm, text);
       records.push({
         ...makeRecord(
@@ -236,7 +242,7 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
           {
             line,
             endLine: line + text.split("\n").length - 1,
-            primaryLine: raw.slice(0, task.primaryStart).split("\n").length - 1,
+            primaryLine: lineOf(task.primaryStart),
             blockId: `orbit-${data.id}`,
             text,
             hash: digest(text),
@@ -255,21 +261,30 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
         heads: [blockHead],
       });
     }
-    const start = raw.slice(0, personal.begin.start).split("\n").length - 1 - offset;
-    const end = raw.slice(0, personal.end.start).split("\n").length - 1 - offset;
+    const start = lineOf(personal.begin.start) - offset;
+    const end = lineOf(personal.end.start) - offset;
     for (let i = Math.max(0, start); i <= end && i < lines.length; i++) lines[i] = "";
   }
 
   const nodes = structuralBlocks(lines);
+  const roster = rosterIndex(members);
+  const maskedBody = maskLiterals(lines.join("\n"));
+  let position = 0;
+  const assignmentLines = lines.map(line => {
+    const masked = maskedBody.slice(position, position + line.length);
+    position += line.length + 1;
+    return masked;
+  });
   const assignedDocument = resolveAssignments(fm.orbit_assignees, members);
   const firstLine = lines.findIndex(line => line.trim());
   const declaration = lines[firstLine] || "";
-  const declared = mentions(declaration, members);
+  const declarationSpans = firstLine >= 0 ? spansOfMasked(assignmentLines[firstLine], roster) : [];
+  const declared = loginsOfSpans(declarationSpans, roster);
   const isDeclaration = !managed && !personal && declared.length && /^[\s,，;；、]*$/.test(replaceMentions(declaration, [], members));
   if (isDeclaration) assignedDocument.push(...declared.filter(login => !assignedDocument.includes(login)));
   const documentOwn = ownAssignments(fm.orbit_assignees, members);
   if (isDeclaration) {
-    const ownPeopleFound = ownPeople(declaration, members);
+    const ownPeopleFound = ownPeopleOfSpans(declarationSpans);
     documentOwn.all ||= ownPeopleFound.all;
     documentOwn.logins = [...new Set([...documentOwn.logins, ...ownPeopleFound.logins])];
   }
@@ -283,14 +298,6 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
     nodes.unshift(document);
     for (const node of nodes.slice(1)) if (!node.parent) node.parent = document;
   }
-
-  const maskedBody = maskLiterals(lines.join("\n"));
-  let position = 0;
-  const assignmentLines = lines.map(line => {
-    const masked = maskedBody.slice(position, position + line.length);
-    position += line.length + 1;
-    return masked;
-  });
 
   for (const node of nodes) {
     if (node.type === "document") node.lines = [];
@@ -308,7 +315,13 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
     for (let parent = node.parent; parent; parent = parent.parent) if (parent.lines.includes(line)) return true;
     return false;
   };
-  const headingText = node => replaceMentions(node.ownText.replace(/<!--[\s\S]*?(?:-->|$)/g, " "), [], members).replace(/\s+\^[\w-]+\s*$/, "").replace(/\s+/g, " ").trim();
+  const headingTexts = new Map();
+  const headingText = node => {
+    if (!headingTexts.has(node)) {
+      headingTexts.set(node, replaceMentions(node.ownText.replace(/<!--[\s\S]*?(?:-->|$)/g, " "), [], members).replace(/\s+\^[\w-]+\s*$/, "").replace(/\s+/g, " ").trim());
+    }
+    return headingTexts.get(node);
+  };
   const headingLink = node => node.ownText.replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/\s+\^[\w-]+\s*$/, "").replace(/\s+/g, " ").trim();
 
   let primaryFound = false;
@@ -318,9 +331,11 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
     const inherited = node.parent?.assigned || assignedDocument;
     const assignmentText = textOf(node.lines);
     const ownText = textOf(node.lines.filter(line => !claimed(node, line)));
-    const assigned = [...new Set([...inherited, ...mentions(assignmentText, members)])];
+    const assignmentSpans = spansOfMasked(assignmentText, roster);
+    let ownSpans = null;
+    const ownSpansOf = () => (ownSpans ??= spansOfMasked(ownText, roster));
+    const assigned = [...new Set([...inherited, ...loginsOfSpans(assignmentSpans, roster)])];
     node.assigned = assigned;
-    // List items absorb child paragraph lines into `node.lines`; skip child paragraphs so anchors are not claimed twice.
     if (node.type === "paragraph" && node.parent?.type === "list") continue;
 
     const checkbox = node.checkbox ?? null;
@@ -426,13 +441,13 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
       if (parent && ["mention", "request"].includes(parent.record.nativeKind)) container = parent;
     }
     if (container) {
-      for (const login of mentions(ownText, members)) {
+      for (const login of loginsOfSpans(ownSpansOf(), roster)) {
         if (!container.record.assignees.includes(login)) {
           folded.add(container);
           (container.folded ||= new Set()).add(login);
         }
       }
-      const ownMentionsFound = ownPeople(ownText, members);
+      const ownMentionsFound = ownPeopleOfSpans(ownSpansOf());
       if (ownMentionsFound.logins.length || ownMentionsFound.all) {
         folded.add(container);
         container.foldedOwn = [...(container.foldedOwn || []), ...ownMentionsFound.logins];
@@ -441,7 +456,7 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
       continue;
     }
 
-    if (!managed && checkbox === null && node.type !== "document" && !explicit && !ownRequest && !mentions(ownText, members).length) continue;
+    if (!managed && checkbox === null && node.type !== "document" && !explicit && !ownRequest && !loginsOfSpans(ownSpansOf(), roster).length) continue;
     if (Buffer.byteLength(block, "utf8") > 65536) throw new Error("A candidate block exceeds 64 KiB; split it before indexing.");
 
     const id = managed ? fm.orbit_id : explicit || stableId(`${key}\0${nth}`);
@@ -501,7 +516,7 @@ function scanMarkdown(path, raw, parseYaml, members = []) {
     );
 
     if (!managed && !wholeTask) {
-      const ownInfo = node.type === "document" ? documentOwn : ownPeople(assignmentText, members);
+      const ownInfo = node.type === "document" ? documentOwn : ownPeopleOfSpans(assignmentSpans);
       record.ownMentions = [...ownInfo.logins];
       if (ownInfo.all) record.broadcast = true;
     }
@@ -670,7 +685,6 @@ function patchBlock(raw, record, patch, promote = false, members = []) {
 }
 
 module.exports = {
-  STORE,
   DEFAULT_SCOPE,
   digest,
   stableId,
@@ -689,17 +703,12 @@ module.exports = {
   isBroadcastToken,
   mentions,
   mentionSpans,
-  ownPeople,
   resolveAssignments,
-  replaceMentions,
   splitFrontmatter,
-  splitTableCells,
-  isGfmTableStart,
-  calloutHeaderOf,
   lineContext,
+  hasConflictMarkers,
   scanMarkdown,
   patchBlock,
   linkChildren,
-  emojiPriority,
   taskBlockHead,
 };

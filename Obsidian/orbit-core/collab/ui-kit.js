@@ -1,6 +1,5 @@
 "use strict";
 
-// Collab extensions to `../ui/ui-kit`: team member avatar stacks and avatar filter pills.
 const { t } = require("../runtime/i18n");
 const kit = require("../ui/ui-kit");
 
@@ -13,10 +12,6 @@ function avatarStack(parent, logins = [], { renderPerson, max = 3 } = {}) {
   return stack;
 }
 
-// A filter by member: their avatars in a row, each a toggle (aria-pressed); several may be chosen, and while any is the
-// others dim. Past `max` avatars the first max - 1 show and +n lists the rest in a popover with check marks (it stays
-// open while you choose); Clear ends the filter. onChange gets the chosen logins. update() takes a new list of members
-// and drops the chosen ones that left; set() chooses without calling onChange.
 function avatarFilter(parent, { logins = [], selected = [], onChange, renderPerson, name = login => login, label, max = 6, title = "" } = {}) {
   const root = el(parent, "div", "orbit-ui-avatar-filter");
   root.setAttribute("role", "group");

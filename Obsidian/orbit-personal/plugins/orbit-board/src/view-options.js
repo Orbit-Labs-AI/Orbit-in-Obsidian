@@ -1,17 +1,5 @@
 "use strict";
 
-// The Board's view options: the two header rows, the Display and Filter popovers, the filter chips and where every
-// choice lives. OrbitBoardView methods applied by plugin.js.
-//
-// Row 1: the tabs (Tasks and Reviews, a segmented control with counts), an expanding search, Filter (with the number of
-// active filters), Display, the layout switch (Tasks), More actions and New task. Row 2 on Tasks: the switch that adds
-// the checkboxes of the notes, the active filter chips with Clear, and the progress or the whiteboard's controls; on
-// Reviews: the pages that wait for review, or all of them. Controls that do not fit fold into the toolbar's More menu;
-// the rows never wrap.
-//
-// Every choice is this device's, in Obsidian's local storage for this vault (key `orbit-board-view`): layout, grouping,
-// sort and direction, fields, density, Show done, Show canceled, the checkboxes switch, folded groups, filters and the
-// Reviews filter. data.json holds the defaults of a device that has chosen nothing yet.
 const { setIcon } = require("obsidian");
 const kit = require("../../../../orbit-core/ui/ui-kit");
 const { t, language } = require("../../../../orbit-core/runtime/i18n");
@@ -20,27 +8,20 @@ const { friendly, titleCase, display, openMenu, isTodo } = require("./ui");
 const { ScopeModal } = require("./modals");
 
 const TABS = [["tasks", "Tasks"], ["reviews", "Reviews"]];
-// "board" is the kanban.
 const LAYOUTS = [["list", "List", "list"], ["table", "Table", "table-2"], ["board", "Board", "columns-3"], ["whiteboard", "Whiteboard", "waypoints"]];
 const GROUPS = [["status", "Status"], ["priority", "Priority"], ["project", "Project"], ["none", "No grouping"]];
-// One sort per tab. Tasks also choose a direction; `NATURAL` is each key's own direction (newest, earliest due and most
-// urgent first).
 const SORTS = {
   tasks: [["rank", "Manual order"], ["created", "Created"], ["due", "Due date"], ["priority", "Priority"], ["updated", "Updated"], ["title", "Title"]],
   reviews: [["updated", "Latest change"], ["title", "Title"]],
 };
 const NATURAL = { rank: "asc", created: "desc", due: "asc", priority: "desc", updated: "desc", title: "asc" };
-// The Tasks fields: columns of the list and the table, the icon line of a board card.
 const FIELDS = [["priority", "Priority", "signal-high"], ["labels", "Labels", "tag"], ["project", "Project", "folder"], ["due", "Due date", "calendar"],
   ["created", "Created", "calendar-plus"], ["updated", "Updated", "clock"]];
 const DEFAULT_FIELDS = ["priority", "labels", "project", "due"];
 const DENSITIES = [["comfortable", "Comfortable"], ["compact", "Compact"]];
 const DUE = [["overdue", "Overdue"], ["today", "Due today"], ["week", "Due within 7 days"], ["none", "No due date"]];
-// Filter fields per tab (each a multi-select), with their name and icon.
 const FILTERS = { tasks: ["status", "priority", "labels", "project", "due"], reviews: [] };
 const FILTER_DEFS = { status: ["Status", "circle-dashed"], priority: ["Priority", "signal-high"], labels: ["Labels", "tag"], project: ["Project", "folder"], due: ["Due date", "calendar"] };
-// Built-in defaults. `todos`: the checkboxes of the notes are listed with the tasks; `waiting`: Reviews lists only the
-// pages that wait for review.
 const DEFAULTS = {
   tasks: { layout: "list", groupBy: "status", sort: "created", dir: "", fields: DEFAULT_FIELDS, density: "comfortable", showDone: true, showCanceled: false, todos: false },
   reviews: { sort: "updated", density: "comfortable", waiting: true },
@@ -54,8 +35,6 @@ const flag = value => typeof value === "boolean" ? value : undefined;
 const fieldsOf = value => Array.isArray(value) ? [...new Set(value.filter(id => FIELDS.some(([key]) => key === id)))] : undefined;
 const valuesOf = value => Array.isArray(value) ? [...new Set(value.filter(item => typeof item === "string" && item && item.length <= 300))].slice(0, 50) : [];
 
-// One tab's choices in their canonical shape: unknown or invalid values are left out (they fall back to data.json's
-// defaults, then to the built-in ones). The same shape serves this device's choices and the defaults.
 function tabPrefs(tab, raw) {
   if (!plain(raw)) return {};
   const out = {}, put = (key, value) => { if (value !== undefined) out[key] = value; };
@@ -70,14 +49,10 @@ function tabPrefs(tab, raw) {
     const folded = Object.entries(raw.folded).filter(([key, value]) => key.length <= 600 && typeof value === "boolean").slice(-FOLD_MAX);
     if (folded.length) out.folded = Object.fromEntries(folded);
   }
-  // An empty filter object is a choice too: the person cleared the filters.
   if (plain(raw.filters)) out.filters = Object.fromEntries((FILTERS[tab] || []).map(field => [field, valuesOf(raw.filters[field])]).filter(([, list]) => list.length));
   return out;
 }
 
-// The defaults of a new device, from data.json: layout, groupBy, sort, fields, density, showDone and showCanceled (older
-// files spell the sort `sorts.tasks` and Show canceled `showSecondary`). projectRoot is the folder whose subfolders the
-// project picker offers ("" offers every top-level folder).
 function defaultsFrom(data) {
   const value = plain(data) ? data : {};
   const tasks = tabPrefs("tasks", { layout: value.layout, groupBy: value.groupBy, sort: value.sort ?? value.sorts?.tasks, fields: value.fields, density: value.density,
@@ -86,17 +61,14 @@ function defaultsFrom(data) {
 }
 function projectRootOf(value) {
   const path = typeof value === "string" ? value.trim().replace(/^\/+|\/+$/g, "") : "";
-  // \x22 is the double quote, written so that source scanners pair this file's string quotes correctly.
   return path && path.length <= 512 && !/[\\:*?\x22<>|\u0000-\u001f]/.test(path) && path.split("/").every(part => part && part !== "." && part !== ".." && !part.startsWith(".")) ? path : "";
 }
 
-// Obsidian's local storage for this vault: read and write by name, and the names of the entries that start with
-// `prefix`. A failure reads as nothing and writes nothing: the choices then hold for this session only.
 function loadLocal(app, name) {
   try { return typeof app?.loadLocalStorage === "function" ? app.loadLocalStorage(name) : null; } catch { return null; }
 }
 function saveLocal(app, name, value) {
-  try { app?.saveLocalStorage?.(name, value); } catch { /* The choice holds for this session. */ }
+  try { app?.saveLocalStorage?.(name, value); } catch {}
 }
 function localNames(app, prefix) {
   const storage = globalThis.localStorage, base = typeof app?.appId === "string" && app.appId ? `${app.appId}-` : "";
@@ -106,9 +78,6 @@ function localNames(app, prefix) {
   catch { return []; }
   return names;
 }
-// This device's choices. Earlier builds kept them under a key that also named an account (`orbit-board-view:<name>`):
-// when this device has no choices of its own yet, the first of those that holds any becomes them, and every such key is
-// removed.
 function readDevice(app) {
   let value = loadLocal(app, DEVICE);
   const older = localNames(app, `${DEVICE}:`);
@@ -122,11 +91,9 @@ function readDevice(app) {
   const tabs = plain(value?.tabs) ? value.tabs : {};
   return Object.fromEntries(Object.keys(DEFAULTS).map(tab => [tab, tabPrefs(tab, tabs[tab])]));
 }
-// A small detached holder for icons drawn by the kit (status, priority) that a popover row then adopts.
 const scratch = doc => doc.createElement("span");
 
 const viewOptions = {
-  // This device's choices, read once and shared by every Board view of the plugin.
   device() {
     const plugin = this.plugin;
     plugin.deviceState ||= { tabs: readDevice(this.app || plugin.app) };
@@ -135,8 +102,6 @@ const viewOptions = {
   saveDevice() {
     saveLocal(this.app || this.plugin.app, DEVICE, { v: 1, tabs: this.device().tabs });
   },
-  // A view option: the current visit's value (a link that jumped here), else this device's choice, else the default
-  // of data.json, else the built-in one.
   opt(key, tab = this.mode) {
     const visit = this.visitOf(tab);
     if (visit && Object.hasOwn(visit, key)) return visit[key];
@@ -145,7 +110,6 @@ const viewOptions = {
     const preset = this.plugin.defaults?.tabs?.[tab]?.[key];
     return preset !== undefined ? preset : DEFAULTS[tab]?.[key];
   },
-  // The person's own choice: saved on this device, and it replaces the visit's value of that option.
   setOpt(key, value, tab = this.mode) {
     const visit = this.visitOf(tab);
     if (visit) delete visit[key];
@@ -153,14 +117,10 @@ const viewOptions = {
     (tabs[tab] ||= {})[key] = value;
     this.saveDevice();
   },
-  // A visit: what a link that jumps to a tab (a page under review) shows there, over this device's choices and never
-  // saved; it ends when the person leaves the tab or closes the Board.
   visitOf(tab = this.mode) { return this.visits?.get(tab) || null; },
   setVisit(tab, values) { (this.visits ||= new Map()).set(tab, { ...(this.visits.get(tab) || {}), ...values }); },
   endVisit(tab) { this.visits?.delete(tab); },
-  // The direction of the Tasks sort: the person's, else the key's own.
   direction() { return this.opt("dir", "tasks") || NATURAL[this.state.sortBy] || "asc"; },
-  // Whether a group is folded: this device's choice, else data.json's, else `fallback` (some groups start folded).
   isFolded(key, tab = this.mode, fallback = false) {
     const own = this.device().tabs[tab]?.folded?.[key];
     if (typeof own === "boolean") return own;
@@ -174,7 +134,6 @@ const viewOptions = {
     for (const old of keys.slice(0, Math.max(0, keys.length - FOLD_MAX))) delete map[old];
     this.saveDevice();
   },
-  // The filter fields of a tab ({ field: [values] }): the visit's, else this device's.
   filtersOf(tab = this.mode) {
     const visit = this.visitOf(tab)?.filters;
     if (visit) return { ...visit };
@@ -185,8 +144,6 @@ const viewOptions = {
     if (values.length) filters[field] = [...values]; else delete filters[field];
     this.setOpt("filters", filters, tab);
   },
-  // A folding group of a tab, folded as this device last left it (`folded`: how it starts otherwise); `build(body)`
-  // draws its rows the first time it is open.
   tabGroup(list, { key, title, icon, count, folded = false, actions = [], build }) {
     const mode = this.mode, closed = this.isFolded(key, mode, folded);
     let built = false;
@@ -202,7 +159,6 @@ const viewOptions = {
     return (FILTERS[tab] || []).filter(field => filters[field]?.length).length;
   },
 
-  // ---- Header ----
   buildHeader(root) {
     const bar = this.bar = kit.toolbar(root), end = bar.end;
     bar.el.classList.add("orbit-board-bar");
@@ -218,11 +174,9 @@ const viewOptions = {
     this.layoutControl = kit.segmented(end, { iconsOnly: true, label: t("Layout"), value: this.layout, onChange: id => this.setLayout(id),
       options: LAYOUTS.map(([id, label, icon]) => ({ id, label: t(label), icon })) });
     this.moreButton = kit.iconButton(end, { icon: "more-horizontal", label: t("More actions"), onClick: event => this.openBoardMenu(event) });
-    // Least important first into More: the board menu, the layout switch (also in Display), Filter, Display.
     for (const [node, fold] of [[this.moreButton, "0"], [this.layoutControl.el, "1"], [this.filterButton, "2"], [this.displayButton, "3"]]) node.dataset.fold = fold;
     for (const node of [this.filterButton, this.displayButton]) node.setAttribute("aria-haspopup", "dialog");
     this.moreButton.setAttribute("aria-haspopup", "menu");
-    // Stable names and hooks: the Filter label shows a count, the name does not.
     for (const [node, action, name] of [[this.filterButton, "filter", "Filter"], [this.displayButton, "display", "Display"], [this.moreButton, "more", "More actions"]]) {
       node.dataset.action = action; node.setAttribute("aria-label", t(name));
     }
@@ -231,12 +185,10 @@ const viewOptions = {
     this.primaryButton.dataset.action = "new-task";
     const sub = this.sub = kit.toolbar(root, { sub: true });
     sub.el.classList.add("orbit-board-sub");
-    // Tasks: the checkboxes of the notes join the tasks of the task list while this is on.
     this.todosButton = kit.button(sub.start, { label: t("Checkboxes of notes"), icon: "list-checks", variant: "quiet", size: "small", onClick: () => {
       this.setOpt("todos", this.opt("todos", "tasks") !== true, "tasks"); this.renderData();
     } });
     this.todosButton.dataset.filter = "todos";
-    // Reviews: the pages that wait for review, or all of them.
     this.reviewScope = kit.el(sub.start, "div", "orbit-board-review-scope");
     this.reviewScope.setAttribute("role", "group"); this.reviewScope.setAttribute("aria-label", t("Reviews"));
     this.waitingButton = kit.button(this.reviewScope, { label: t("Waiting for review"), variant: "quiet", size: "small", onClick: () => this.setWaiting(true) });
@@ -268,7 +220,6 @@ const viewOptions = {
     this.layoutControl.set(this.layout);
     this.primaryButton.hidden = !tasksMode;
     this.primaryButton.disabled = !snapshot.canWrite;
-    // Row 2.
     this.todosButton.hidden = !tasksMode;
     this.todosButton.setAttribute("aria-pressed", String(this.opt("todos", "tasks") === true));
     this.reviewScope.hidden = mode !== "reviews";
@@ -294,15 +245,13 @@ const viewOptions = {
     this.bar.fit();
   },
 
-  // The active filters as chips (each opens its field's values, × removes it), then Clear. Chips are kept per field, so
-  // a popover opened from one stays open while its values change.
   renderChips() {
     const mode = this.mode, filters = this.filtersOf(mode), entries = [];
     for (const field of FILTERS[mode] || []) {
       const values = filters[field] || [];
       if (values.length) entries.push([field, FILTER_DEFS[field][1], FILTER_DEFS[field][0], this.valueText(field, values)]);
     }
-    const box = this.filterChips, chips = new Map([...box.children].filter(node => node.dataset.field).map(node => [node.dataset.field, node]));
+    const box = this.filterChips, chips = new Map([...box.children].filter(node => node.dataset.field).map(node => [node.dataset.field, node])), placed = [];
     for (const [field, icon, name, value] of entries) {
       let chip = chips.get(field);
       if (!chip || chip.dataset.name !== name) {
@@ -313,16 +262,16 @@ const viewOptions = {
       chips.delete(field);
       const text = chip.querySelector(".orbit-ui-filter-chip-value");
       if (text && text.textContent !== value) text.textContent = value;
-      box.appendChild(chip);
+      placed.push(chip);
     }
     for (const chip of chips.values()) chip.remove();
     this.clearChips ||= kit.button(box, { label: t("Clear"), variant: "quiet", size: "small", onClick: () => this.clearFilters() });
-    box.appendChild(this.clearChips);
+    placed.push(this.clearChips);
+    placed.forEach((node, index) => { if (box.children[index] !== node) box.insertBefore(node, box.children[index] || null); });
     this.clearChips.hidden = entries.length < 1;
     box.hidden = !entries.length;
   },
 
-  // A filter's values as one short text: the first value's name, and +n for the rest.
   valueText(field, values) {
     const name = value => this.choiceLabel(field, value);
     return values.length > 1 ? `${name(values[0])} +${values.length - 1}` : name(values[0]);
@@ -344,9 +293,6 @@ const viewOptions = {
     this.filterButton.focus();
   },
 
-  // ---- Display ----
-  // Every option takes one row. Group by and Sort show their value and open their choices in the same popover (a back
-  // row returns), which keeps the popover short.
   openDisplay(anchor) {
     const mode = this.mode;
     let page = null;
@@ -365,7 +311,6 @@ const viewOptions = {
     }, { placement: "bottom-end", width: 284 });
   },
 
-  // The choices of Group by or Sort; a choice applies at once and returns to the first page.
   buildDisplayChoices(panel, mode, which, back) {
     const row = (section, key, options) => { const node = kit.popRow(section, options); node.dataset.key = key; return node; };
     row(kit.popSection(panel), "back", { label: t(which === "group" ? "Group by" : "Sort"), icon: "chevron-left", onClick: back });
@@ -380,7 +325,6 @@ const viewOptions = {
 
   buildDisplay(panel, mode, redraw) {
     const row = (section, key, options) => { const node = kit.popRow(section, options); node.dataset.key = key; return node; };
-    // A row that opens a page of choices: its value as the hint, then a chevron.
     const opener = (section, key, label, value) => {
       const node = row(section, key, { label: t(label), hint: value, onClick: () => redraw(key) });
       node.setAttribute("aria-haspopup", "true");
@@ -407,7 +351,6 @@ const viewOptions = {
     if (!top.childElementCount) top.remove();
     if (tasks && layout !== "whiteboard") {
       const fields = kit.popSection(panel, t("Fields")), shown = this.opt("fields", "tasks");
-      // The table orders its columns as listed here: the shown fields first, in their order; ↑ moves one earlier.
       const order = layout === "table" ? [...shown, ...FIELDS.map(([id]) => id).filter(id => !shown.includes(id))] : FIELDS.map(([id]) => id);
       order.forEach((id, index) => {
         const [, label, icon] = FIELDS.find(([key]) => key === id), on = shown.includes(id);
@@ -439,8 +382,6 @@ const viewOptions = {
     if (!tail.childElementCount) tail.remove();
   },
 
-  // ---- Filter ----
-  // The fields first, then one field's values; a chip opens its field's values directly. Every choice applies at once.
   openFilters(anchor, field = null) {
     const mode = this.mode;
     kit.popover(anchor, panel => {
@@ -480,7 +421,6 @@ const viewOptions = {
       rows.push(row);
     }
     if (!choices.length) kit.el(list, "p", "orbit-board-pop-empty", t("Nothing to choose yet."));
-    // Long lists (labels, projects) narrow as you type.
     if (choices.length > 8) {
       const search = kit.search(panel, { placeholder: t("Search…"), onInput: text => { const query = text.trim().toLocaleLowerCase(); for (const row of rows) row.hidden = Boolean(query) && !row.dataset.search.includes(query); } });
       search.el.classList.remove("mod-expand");
@@ -489,7 +429,6 @@ const viewOptions = {
     }
   },
 
-  // The values a filter offers, in the order people read them; labels and projects from the tasks the switch lists.
   filterChoices(field, snapshot) {
     const doc = this.contentEl.ownerDocument, todos = this.opt("todos", "tasks") === true;
     const tasks = snapshot.tasks.filter(task => todos || !isTodo(task));
@@ -502,7 +441,6 @@ const viewOptions = {
     return [];
   },
 
-  // ---- Layout, grouping, sort ----
   setLayout(layout) {
     if (!LAYOUTS.some(([id]) => id === layout)) return;
     this.layout = layout;
@@ -521,11 +459,10 @@ const viewOptions = {
     this.renderData();
   },
 
-  // ---- The board menu ----
   openBoardMenu(event) {
     const tasks = this.mode === "tasks";
     openMenu(this.plugin, [
-      { title: "Refresh", icon: "refresh-cw", action: async () => { await this.plugin.readyProvider(); this.renderData(); } },
+      { title: "Refresh", icon: "refresh-cw", action: async () => { await this.plugin.rescanProvider(); this.renderData(); } },
       { title: "Export visible items to Canvas", icon: "layout-dashboard", disabled: !tasks, action: () => this.exportCanvas() },
       { title: "Scan scope…", icon: "folder-search", action: () => new ScopeModal(this.plugin).open() },
     ], event, this.moreButton.classList.contains("is-folded") ? this.bar.el.querySelector(".orbit-ui-toolbar-more") || this.moreButton : this.moreButton, this);

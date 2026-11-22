@@ -83,6 +83,8 @@ module.exports = Object.assign(
     "An agent page says origin: agent in its properties or lies in an agent folder.": "Agent 页面：属性里写着 origin: agent，或者位于 Agent 文件夹中。",
     "Some days could not be read from Git.": "有些日期无法从 Git 读取。",
     "Comments, decisions and tasks could not be read.": "评论、决策和任务无法读取。",
-    "Project facts could not be read.": "项目概况无法读取。"
+    "Project facts could not be read.": "项目概况无法读取。",
+    "Comments, decisions and tasks follow once Orbit Identity has started.": "评论、决策和任务会在 Orbit Identity 启动后显示。",
+    "Statistics could not be read from Git.": "无法从 Git 读取统计数据。"
   },
 );

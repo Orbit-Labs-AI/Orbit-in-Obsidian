@@ -1,11 +1,7 @@
 "use strict";
-// The one page the store writes about itself: Orbit/README.md, which says what the folder holds, in the interface
-// language of the moment it is written. The record service writes it where it is missing; the caller adds the front
-// matter. Pure text with no Obsidian imports; store-layout.js has the places.
 const { place, PLACES } = require("../../../core/store-layout");
 const { language } = require("../../../../orbit-core/runtime/i18n");
 
-// A place's path below the store root, and its last segment, as the README names them.
 const below = key => PLACES[key].slice(PLACES.root.length + 1);
 const name = key => PLACES[key].split("/").at(-1);
 
@@ -43,9 +39,7 @@ The Orbit plugins keep everything they store in this vault in this folder.
 `;
 }
 
-// The README's text, without front matter. Earlier callers pass (layout, root, folder); they are ignored.
 function storeReadme() { return language() === "en" ? english() : chinese(); }
-// The folders whose README the store writes: only its root.
 const readmeFolders = () => [place("root")];
 
 module.exports = { storeReadme, readmeFolders };

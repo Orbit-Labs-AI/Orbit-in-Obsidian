@@ -1,6 +1,5 @@
 "use strict";
 
-// Collab wrapper for `../ui/text-width`: uses Collab's team-default badge source and tooltips.
 const { t } = require("../runtime/i18n");
 const base = require("../ui/text-width");
 

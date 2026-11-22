@@ -2,7 +2,7 @@
 
 const { Keymap, Menu, Notice, TFile, TFolder, setIcon, setTooltip } = require('obsidian');
 const { getCapability } = require('../../../../orbit-core/runtime/capabilities');
-const { ensureStyles } = require('../../../../orbit-core/ui/ui-kit');
+const { ensureKitStyles } = require('../../../../orbit-core/ui/kit-styles');
 const { CORE_VIEW, HUMAN, createDetachedDiv } = require('../../../../orbit-core/split-explorer/constants');
 const { treeOrder } = require('../../../../orbit-core/split-explorer/classifier');
 const { errorInfo, inside } = require('../../../../orbit-core/split-explorer/disk-move');
@@ -221,7 +221,7 @@ class PersonalReviewController {
     const container = this.plugin.containerOf(view);
     const tree = view?.navFileContainerEl;
     if (!container || !tree) return;
-    if (container.ownerDocument) ensureStyles?.(container.ownerDocument);
+    if (container.ownerDocument) ensureKitStyles(container.ownerDocument);
     let state = this.reviewLists.get(view);
     if (state?.el.parentElement !== container) {
       state?.observer?.disconnect?.();

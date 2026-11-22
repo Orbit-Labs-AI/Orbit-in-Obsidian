@@ -1,14 +1,7 @@
 "use strict";
 
-/**
- * Linear frontmatter splitter, equivalence checker (`V3-16`), and bounded YAML key scanner (`PERF-04`).
- */
-
 const MAX_FRONTMATTER_LINE = 4096;
 
-/**
- * Parses a YAML scalar/list line without catastrophic regex backtracking (`PERF-04`).
- */
 function parseYamlKeyLine(line) {
   const text = String(line ?? "");
   if (!text || text.length > MAX_FRONTMATTER_LINE) return null;
@@ -23,9 +16,6 @@ function parseYamlKeyLine(line) {
   return { key, rest };
 }
 
-/**
- * Bounded linear YAML frontmatter key/scalar parser for environments without external YAML libs.
- */
 function parseSimpleFrontmatterYaml(yamlText) {
   const result = {};
   const lines = String(yamlText ?? "").split(/\r?\n/);
@@ -35,9 +25,9 @@ function parseSimpleFrontmatterYaml(yamlText) {
       currentListKey = null;
       continue;
     }
-    const item = /^\s+-\s*(.*)$/.exec(line);
+    const item = /^\s+-\s*(.*)$/.exec(line) || /^-(?:\s+(.*))?$/.exec(line);
     if (item && currentListKey) {
-      const val = item[1].trim().replace(/^["']|["']$/g, "");
+      const val = (item[1] || "").trim().replace(/^["']|["']$/g, "");
       if (!Array.isArray(result[currentListKey])) result[currentListKey] = [];
       result[currentListKey].push(val);
       continue;
@@ -49,7 +39,7 @@ function parseSimpleFrontmatterYaml(yamlText) {
     }
     const { key, rest } = kv;
     if (rest === "" || rest === "[]") {
-      result[key] = rest === "[]" ? [] : [];
+      result[key] = [];
       currentListKey = rest === "" ? key : null;
       continue;
     }
@@ -71,14 +61,10 @@ function parseSimpleFrontmatterYaml(yamlText) {
   return result;
 }
 
-/**
- * Splits BOM + YAML frontmatter block cleanly from Markdown body.
- */
 function splitFrontmatter(raw, parseYaml = parseSimpleFrontmatterYaml) {
   const source = String(raw ?? "");
   const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(source);
   if (!match) {
-    // Handle empty frontmatter block (`---\n---`).
     const emptyMatch = /^(?:\uFEFF)?---\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(source);
     if (!emptyMatch) {
       return { properties: {}, frontmatter: "", hasFrontmatter: false, body: source, prefix: "", offset: 0 };
@@ -108,9 +94,6 @@ function splitFrontmatter(raw, parseYaml = parseSimpleFrontmatterYaml) {
   };
 }
 
-/**
- * Compares Markdown bodies modulo frontmatter, BOM, CRLF vs LF, and trailing blank lines (`V3-16`).
- */
 function bodyEquivalent(a, b, parseYaml = null) {
   const extract = text => {
     const { body } = splitFrontmatter(text, parseYaml);

@@ -1,9 +1,5 @@
 "use strict";
 
-/**
- * Shared suite-agnostic store path helpers (month bucketing and state file naming).
- */
-
 const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 const STATE_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const DEVICE_SEG = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/;

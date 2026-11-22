@@ -1,64 +1,22 @@
 "use strict";
-// Field controls shared across Orbit plugins: each field gets the control its function needs instead of
-// free text. Contract (stable; feature-detect new exports):
-// - openListPicker(app, { title, items, multiple, selected, max, placeholder, empty, note, applyLabel, onApply })
-//   A searchable dialog. items: [{ id, title, meta, chip: { text, tone }, icon, disabled, search }]. Single: a click or
-//   Enter applies one id. Multiple: click rows to check several, then Add/Apply. onApply(id | ids) may be async; a
-//   thrown error shows inline and the dialog stays open.
-// - pickTasks(app, { tasks, selected, exclude, multiple, title, applyLabel, describe, onApply }) builds items from records (taskItem).
-// - pickNotes(app, { exclude, max, note, onApply }) multi-selects Markdown notes (never Archive, private, hidden or
-//   Orbit data); onApply(paths).
-// - chipList(parent, { items: [{ id, label, title, icon, tone, onOpen }], onRemove(id), empty, disabled }) removable chips,
-//   drawn as the UI kit's filter chips (value only; no field name).
-// - tokenField(parent, { value, suggestions, placeholder, label, onChange, disabled, maxLength }) multi-select labels:
-//   chips, typing creates, Enter/comma adds, Backspace on empty removes the last, × removes one. `.value` is an array.
-// - comboField(parent, { value, options, placeholder, label, createLabel, onChange, disabled }) single select with
-//   search, "New …" from the typed text and a clear button. `.value` is a string.
-// - frequencyField(parent, { value, onChange, disabled, label }) recurrence: canonical strings (daily, weekdays, weekly,
-//   biweekly, monthly, every N days|weeks|months); an unrecognized stored text shows as it is until replaced.
-// Every field element dispatches "change" after an explicit change and exposes `value` and `disabled` like a control.
 const obsidian = require("obsidian");
-const { Modal, setIcon } = obsidian;
+const { Modal, Notice } = obsidian;
 const { t } = require("../runtime/i18n");
 const { getCapability } = require("../runtime/capabilities");
+const { frameBatched } = require("../runtime/schedule");
 const kit = require("./ui-kit");
 const { uiState } = require("./state");
+const { ensureKitStyles } = require("./kit-styles");
 const { archivedPath, within, safeNotePath } = require("../storage/vault-paths");
 
-// One tone per status and per priority for every chip that shows them (Board's cards, rows and dialogs, these pickers).
-const STATUS_TONES = { backlog: "gray", todo: "gray", "in-progress": "yellow", "in-review": "purple", done: "green", canceled: "gray", archived: "gray" };
-const PRIORITY_TONES = { urgent: "red", high: "orange", medium: "yellow", low: "blue" };
+const { STATUS_TONES, PRIORITY_TONES } = kit;
+const SUGGESTION_OFFSET_PX = 4;
+const SUGGESTION_MIN_WIDTH_PX = 200;
+const SUGGESTION_MAX_WIDTH_PX = 360;
 const STATUS_LABELS = { backlog: "Backlog", todo: "Todo", "in-progress": "In progress", "in-review": "In review", done: "Done", canceled: "Canceled", archived: "Archived" };
 const MAX_ROWS = 150;
 const ORBIT_KINDS = ["personal-tasks", "personal-board"];
 
-function textHash(value) {
-  let hash = 2166136261;
-  for (let i = 0; i < value.length; i++) {
-    hash ^= value.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0).toString(36);
-}
-
-// One stylesheet per document, updated if the bundle CSS hash changes (`V2-COMP-04`).
-function ensureStyles(doc) {
-  if (!doc?.head) return;
-  const hash = textHash(CSS);
-  let style = doc.getElementById("orbit-pickers-style");
-  if (style) {
-    if (style.dataset.orbitHash !== hash) {
-      style.textContent = CSS;
-      style.dataset.orbitHash = hash;
-    }
-    return;
-  }
-  style = doc.createElement("style");
-  style.id = "orbit-pickers-style";
-  style.dataset.orbitHash = hash;
-  style.textContent = CSS;
-  doc.head.appendChild(style);
-}
 function node(parent, tag, className = "", text) {
   const el = parent.ownerDocument.createElement(tag);
   if (className) el.className = className;
@@ -69,7 +27,7 @@ function node(parent, tag, className = "", text) {
 function icon(parent, name, className = "orbit-picker-glyph") {
   const el = node(parent, "span", className);
   el.setAttribute("aria-hidden", "true");
-  try { setIcon?.(el, name); } catch { /* Icons are decoration. */ }
+  kit.fillIcon(el, name);
   return el;
 }
 function chipEl(parent, text, tone = "gray") {
@@ -77,7 +35,6 @@ function chipEl(parent, text, tone = "gray") {
   el.dataset.tone = tone;
   return el;
 }
-// Markdown titles shown as one plain line: no emphasis markers, link syntax, IDs or Orbit markers.
 function plainText(text) {
   return String(text ?? "").replace(/<!--[\s\S]*?-->/g, "").replace(/\s+\^[\w-]+\s*$/, "")
     .replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (match, target, alias) => alias || target)
@@ -85,23 +42,23 @@ function plainText(text) {
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "").replace(/\s+/g, " ").trim();
 }
 const fold = text => String(text ?? "").normalize("NFKC").toLocaleLowerCase();
-// Substring match on every word, so "周会 记录" finds "笔记/会议记录/周会".
-function matcher(query) {
+function foldedMatcher(query) {
   const words = fold(query).split(/\s+/).filter(Boolean);
-  return text => { const haystack = fold(text); return words.every(word => haystack.includes(word)); };
+  return folded => words.every(word => folded.includes(word));
+}
+function matcher(query) {
+  const test = foldedMatcher(query);
+  return text => test(fold(text));
 }
 function fire(el) {
   const Change = el.ownerDocument.defaultView?.Event;
   if (Change) el.dispatchEvent(new Change("change", { bubbles: true }));
 }
-// Exposes `value` and `disabled` on a field element like a form control.
 function controlProps(el, get, set, onDisabled) {
   let disabled = false;
   Object.defineProperty(el, "value", { configurable: true, get, set });
   Object.defineProperty(el, "disabled", { configurable: true, get: () => disabled, set: next => { disabled = Boolean(next); el.classList.toggle("is-disabled", disabled); el.setAttribute("aria-disabled", String(disabled)); onDisabled?.(disabled); } });
 }
-
-// ---- Searchable list dialog --------------------------------------------------------------------------------------
 
 class ListPicker extends Modal {
   constructor(app, options) {
@@ -114,7 +71,7 @@ class ListPicker extends Modal {
     this.busy = false;
   }
   onOpen() {
-    ensureStyles(this.contentEl.ownerDocument);
+    ensureKitStyles(this.contentEl, "pickers");
     this.modalEl.classList.add("orbit-ui-modal", "mod-narrow", "orbit-picker");
     this.titleEl?.setText?.(this.options.title || t("Choose"));
     const contentEl = this.contentEl;
@@ -135,13 +92,15 @@ class ListPicker extends Modal {
       kit.button(footer, { label: t("Cancel"), variant: "quiet", onClick: () => this.close() });
       this.applyButton = kit.button(footer, { label: this.options.applyLabel || t("Apply"), variant: "primary", onClick: () => this.apply() });
     }
-    this.search.addEventListener("input", () => this.render());
+    this.entries = (this.options.items || []).map(item => ({ item, folded: fold([item.title, item.meta, item.search].filter(Boolean).join(" ")) }));
+    this.renderSoon = frameBatched(() => this.render(), () => contentEl.ownerDocument?.defaultView || globalThis);
+    this.search.addEventListener("input", () => this.renderSoon());
     this.search.addEventListener("keydown", event => {
       if (event.isComposing || event.keyCode === 229) return;
+      this.renderSoon.flush();
       if (event.key === "ArrowDown") { event.preventDefault(); this.rows()[0]?.focus(); }
       else if (event.key === "Enter") {
         event.preventDefault();
-        // Single: Enter picks the highlighted first row. Multiple: Enter applies the checked rows.
         if (this.multiple) this.apply(); else this.rows()[0]?.click();
       }
     });
@@ -165,16 +124,15 @@ class ListPicker extends Modal {
       event.preventDefault();
       if (this.multiple) this.apply(); else event.target.click();
     } else if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) {
-      // Typing on a row continues the search.
-      event.preventDefault(); this.search.value += event.key; this.search.focus(); this.render();
+      event.preventDefault(); this.search.value += event.key; this.search.focus(); this.renderSoon();
     }
   }
   render() {
+    this.renderSoon?.cancel();
     const focused = this.list.contains(this.contentEl.ownerDocument.activeElement) ? this.contentEl.ownerDocument.activeElement?.dataset?.id : null;
     this.list.replaceChildren();
-    const test = matcher(this.search.value);
-    const items = (this.options.items || []).filter(item => test([item.title, item.meta, item.search].filter(Boolean).join(" ")));
-    // Selected rows first while the search is empty, so a long list shows what is already chosen.
+    const test = foldedMatcher(this.search.value);
+    const items = this.entries.filter(entry => test(entry.folded)).map(entry => entry.item);
     if (!this.search.value.trim() && this.multiple) items.sort((a, b) => Number(this.initial.has(b.id)) - Number(this.initial.has(a.id)));
     for (const item of items.slice(0, MAX_ROWS)) this.row(item);
     if (items.length > MAX_ROWS) node(this.list, "p", "orbit-picker-more", t("Showing {count} of {total}. Type to narrow the list.", { count: MAX_ROWS, total: items.length }));
@@ -214,35 +172,33 @@ class ListPicker extends Modal {
     this.applyButton.disabled = this.busy || (same && !this.options.allowUnchanged);
   }
   apply() { if (this.multiple && !this.applyButton.disabled) void this.run([...this.selected]); }
-  // The dialog stays open while the choice is written, so a refusal shows here instead of in a toast.
   async run(value) {
     if (this.busy) return;
     this.busy = true; this.error.hidden = true; this.list.setAttribute("aria-busy", "true"); this.counted();
     try { await this.options.onApply?.(value); this.close(); }
-    catch (error) { this.error.textContent = t(error?.message || String(error)); this.error.hidden = false; }
+    catch (error) {
+      const message = t(error?.message || String(error));
+      if (this.dismissed) new Notice(message);
+      else { this.error.textContent = message; this.error.hidden = false; }
+    }
     finally { this.busy = false; this.list.removeAttribute("aria-busy"); if (this.count) this.counted(); }
   }
-  onClose() { this.contentEl.replaceChildren(); }
+  onClose() { this.dismissed = true; this.renderSoon?.cancel(); this.contentEl.replaceChildren(); }
 }
 function openListPicker(app, options) { const picker = new ListPicker(app, options); picker.open(); return picker; }
 
-// ---- Record items ------------------------------------------------------------------------------------------------
-
 const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
-// A task's status as shown everywhere: Archived wins over the stored status (old builds keep both fields).
 function taskStatus(record) { return record?.values?.archived ? "archived" : record?.values?.status || "todo"; }
 function statusChip(record) {
   if (conflicted(record)) return { text: t("Conflict"), tone: "red" };
   const status = taskStatus(record);
   return { text: t(STATUS_LABELS[status] || status), tone: STATUS_TONES[status] || "gray" };
 }
-// Where a task lives, as a short breadcrumb: its note (or project) and heading.
 function taskPlace(record) {
   const path = record?.source?.path || record?.values?.note || "";
   const file = path ? path.split("/").at(-1).replace(/\.md$/i, "") : "";
   const headings = (record?.source?.headings || []).map(item => plainText(typeof item === "string" ? item : item?.text ?? "")).filter(Boolean);
   if (headings[0] && fold(headings[0]) === fold(file)) headings.shift();
-  // Periodic task notes can share one file name; the project says more there.
   if (record?.source?.personal) return [plainText(record.values?.project || ""), ...headings.slice(-1)].filter(Boolean).join(" › ");
   return [record?.values?.project ? plainText(record.values.project) : "", plainText(file), ...headings.slice(-1)].filter(Boolean).join(" › ");
 }
@@ -255,7 +211,6 @@ function pickTasks(app, { tasks = [], selected = [], exclude = [], multiple = fa
   return openListPicker(app, { title: title || t(multiple ? "Choose tasks" : "Choose a task"), multiple, max, note, selected, applyLabel: applyLabel || t("Add"),
     placeholder: t("Find a task…"), empty: empty || t("No other tasks yet."), items: tasks.filter(task => !skip.has(task.id)).map(describe), onApply });
 }
-// Markdown notes a record may link: never Archive, private, hidden or ignored notes, nor Orbit's own data.
 function isStorePath(app, path) {
   const store = getCapability(app, "store");
   if (typeof store?.inStore === "function") return Boolean(store.inStore(path));
@@ -274,11 +229,6 @@ function pickNotes(app, { exclude = [], selected = [], max, note, title, onApply
     onApply });
 }
 
-// ---- Chips -------------------------------------------------------------------------------------------------------
-
-// A value's chip: the kit's valueChip (ui-kit.js; its value is a button only when the chip opens something, × only when
-// it can be removed), with the pickers' focus keys, which bring the focus back after a redraw, and `title` as a tooltip
-// (the value stays the chip's name).
 function valueChip(parent, { label, icon: glyph, title, onOpen, onRemove, focusKey, removable = true }) {
   const chip = kit.valueChip(parent, { icon: glyph, value: label, onOpen: onOpen || undefined, onRemove: removable ? onRemove : undefined });
   chip.classList.add("orbit-picker-chip");
@@ -288,7 +238,7 @@ function valueChip(parent, { label, icon: glyph, title, onOpen, onRemove, focusK
   return chip;
 }
 function chipList(parent, { items = [], onRemove, empty = "", disabled = false, className = "" } = {}) {
-  ensureStyles(parent.ownerDocument);
+  ensureKitStyles(parent, "pickers");
   const list = node(parent, "div", `orbit-picker-chips${className ? ` ${className}` : ""}`);
   for (const item of items) {
     const chip = valueChip(list, { label: item.label, icon: item.icon, title: item.title, focusKey: item.focusKey, onOpen: item.onOpen ? () => item.onOpen(item.id) : null,
@@ -298,36 +248,37 @@ function chipList(parent, { items = [], onRemove, empty = "", disabled = false, 
   if (!items.length && empty) node(list, "span", "orbit-picker-empty-inline", empty);
   return list;
 }
-// ---- Suggestion popover ------------------------------------------------------------------------------------------
 
-// A listbox under an anchor, outside any scrolling dialog body (it joins the modal container, like the date picker).
 class Suggestions {
-  constructor(anchor, { onPick, label }) {
-    this.anchor = anchor; this.onPick = onPick; this.doc = anchor.ownerDocument; this.win = this.doc.defaultView || globalThis;
+  constructor(anchor, { onPick, label, owner, onDismiss }) {
+    this.anchor = anchor; this.onPick = onPick; this.onDismiss = onDismiss; this.owner = owner; this.doc = anchor.ownerDocument;
     this.items = []; this.active = -1; this.id = `orbit-picker-suggest-${++uiState(this.doc).pickerSerial}`; this.label = label || "";
-    this.mutationObserver = null;
+    this.handle = null; this.root = null;
   }
   get open() { return Boolean(this.root?.isConnected); }
   show(items) {
     this.items = items; this.active = items.length ? 0 : -1;
     if (!items.length || !this.anchor.isConnected) { this.hide(); return; }
     if (!this.open) {
-      this.root = this.doc.createElement("div");
-      this.root.className = "orbit-picker-suggest"; this.root.id = this.id;
-      this.root.setAttribute("role", "listbox"); if (this.label) this.root.setAttribute("aria-label", this.label);
-      // pointerdown keeps focus in the input; the click picks.
-      this.root.addEventListener("pointerdown", event => event.preventDefault());
-      const host = this.anchor.closest?.(".modal-container") || this.doc.body;
-      host.appendChild(this.root);
-      this.onMove = () => this.place();
-      this.doc.addEventListener("scroll", this.onMove, true);
-      this.win.addEventListener("resize", this.onMove);
-      if (typeof this.win.MutationObserver === "function") {
-        this.mutationObserver = new this.win.MutationObserver(() => { if (!this.anchor.isConnected) this.hide(); });
-        this.mutationObserver.observe(host, { childList: true, subtree: true });
-      }
+      const { floating } = require("./floating");
+      this.handle = floating(this.anchor, panel => {
+        this.root = panel;
+        panel.id = this.id;
+        panel.addEventListener("pointerdown", event => event.preventDefault());
+      }, {
+        kind: "listbox",
+        label: this.label,
+        trapFocus: false,
+        className: "orbit-picker-suggest",
+        offset: SUGGESTION_OFFSET_PX,
+        anchorWidth: { min: SUGGESTION_MIN_WIDTH_PX, max: SUGGESTION_MAX_WIDTH_PX },
+        owner: this.owner,
+        onClose: reason => this.closed(reason),
+      });
+      if (!this.open) return;
     }
-    this.render(); this.place();
+    this.render();
+    this.handle.update();
   }
   render() {
     this.root.replaceChildren();
@@ -347,29 +298,18 @@ class Suggestions {
     this.render(); return true;
   }
   current() { return this.open && this.active >= 0 ? this.items[this.active] : null; }
-  place() {
-    if (!this.open) return;
-    if (!this.anchor.isConnected) { this.hide(); return; }
-    const box = this.anchor.getBoundingClientRect(), height = this.root.offsetHeight, margin = 8;
-    const below = box.bottom + 4, top = below + height <= this.win.innerHeight - margin ? below : Math.max(margin, box.top - 4 - height);
-    this.root.style.left = `${Math.round(Math.max(margin, Math.min(box.left, this.win.innerWidth - margin - this.root.offsetWidth)))}px`;
-    this.root.style.top = `${Math.round(top)}px`;
-    this.root.style.minWidth = `${Math.round(Math.min(Math.max(box.width, 200), 360))}px`;
-  }
   hide() {
-    if (!this.root) return;
-    this.doc.removeEventListener("scroll", this.onMove, true);
-    this.win.removeEventListener("resize", this.onMove);
-    this.mutationObserver?.disconnect(); this.mutationObserver = null;
-    this.root.remove(); this.root = null; this.active = -1;
+    this.handle?.close("quiet");
+  }
+  closed(reason) {
+    this.handle = null; this.root = null; this.active = -1;
     this.anchor.removeAttribute?.("aria-activedescendant");
+    if (reason === "escape") this.onDismiss?.();
   }
 }
 
-// ---- Labels ------------------------------------------------------------------------------------------------------
-
-function tokenField(parent, { value = [], suggestions = () => [], placeholder = "", label = "", onChange, disabled = false, maxLength = 100, max = 100 } = {}) {
-  ensureStyles(parent.ownerDocument);
+function tokenField(parent, { value = [], suggestions = () => [], placeholder = "", label = "", onChange, disabled = false, maxLength = 100, max = 100, owner } = {}) {
+  ensureKitStyles(parent, "pickers");
   const el = node(parent, "div", "orbit-picker-tokens");
   let values = [...new Set((value || []).map(String))];
   const chips = node(el, "span", "orbit-picker-token-list");
@@ -377,7 +317,7 @@ function tokenField(parent, { value = [], suggestions = () => [], placeholder = 
   input.type = "text"; input.autocomplete = "off"; input.spellcheck = false; input.placeholder = placeholder;
   input.setAttribute("role", "combobox"); input.setAttribute("aria-autocomplete", "list"); input.setAttribute("aria-expanded", "false");
   if (label) input.setAttribute("aria-label", label);
-  const list = new Suggestions(input, { label, onPick: item => add(item.value) });
+  const list = new Suggestions(input, { label, owner, onPick: item => add(item.value), onDismiss: () => input.setAttribute("aria-expanded", "false") });
   input.setAttribute("aria-controls", list.id);
   const commit = () => { onChange?.([...values]); fire(el); };
   const render = () => {
@@ -400,7 +340,6 @@ function tokenField(parent, { value = [], suggestions = () => [], placeholder = 
     if (el.disabled || el.ownerDocument.activeElement !== input) { list.hide(); return; }
     const typed = input.value.trim(), test = matcher(typed), known = [...new Set((suggestions() || []).map(String))];
     const items = known.filter(item => !values.includes(item) && test(item)).slice(0, 8).map(item => ({ label: item, value: item, icon: "tag" }));
-    // Enter adds what was typed: a new label leads the list; an existing one is matched exactly.
     const exact = known.find(item => fold(item) === fold(typed));
     if (typed && !exact && !values.includes(typed)) items.unshift({ label: t("Create “{name}”", { name: typed }), value: typed, icon: "plus" });
     else if (exact) items.sort((a, b) => Number(b.value === exact) - Number(a.value === exact));
@@ -413,7 +352,6 @@ function tokenField(parent, { value = [], suggestions = () => [], placeholder = 
     if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") { if (list.move(event.key === "ArrowDown" ? 1 : -1)) event.preventDefault(); else if (event.key === "ArrowDown") { suggest(); event.preventDefault(); } }
     else if (event.key === "Enter") {
-      // The highlighted suggestion wins (it completes the typed text); otherwise the typed text becomes a new label.
       const current = list.current(), typed = input.value.trim();
       if (current || typed) { event.preventDefault(); event.stopPropagation(); add(current ? current.value : typed); }
     } else if (event.key === "Backspace" && !input.value && values.length) { values = values.slice(0, -1); render(); commit(); }
@@ -427,10 +365,8 @@ function tokenField(parent, { value = [], suggestions = () => [], placeholder = 
   return el;
 }
 
-// ---- Single select with search and creation -----------------------------------------------------------------------
-
-function comboField(parent, { value = "", options = () => [], placeholder = "", label = "", createLabel = "New “{name}”", onChange, disabled = false, maxLength = 120, format = text => text } = {}) {
-  ensureStyles(parent.ownerDocument);
+function comboField(parent, { value = "", options = () => [], placeholder = "", label = "", createLabel = "New “{name}”", onChange, disabled = false, maxLength = 120, format = text => text, owner } = {}) {
+  ensureKitStyles(parent, "pickers");
   const el = node(parent, "div", "orbit-picker-combo");
   let current = String(value || "");
   const input = node(el, "input", "orbit-picker-combo-input");
@@ -439,7 +375,7 @@ function comboField(parent, { value = "", options = () => [], placeholder = "", 
   if (label) input.setAttribute("aria-label", label);
   const clear = kit.iconButton(el, { icon: "x", label: t("Clear"), size: "small" });
   clear.classList.add("orbit-picker-combo-clear");
-  const list = new Suggestions(input, { label, onPick: item => choose(item.value) });
+  const list = new Suggestions(input, { label, owner, onPick: item => choose(item.value), onDismiss: () => { input.setAttribute("aria-expanded", "false"); show(); } });
   input.setAttribute("aria-controls", list.id);
   const show = () => { input.value = current ? format(current) : ""; clear.hidden = !current || el.disabled; };
   function choose(next) {
@@ -459,7 +395,6 @@ function comboField(parent, { value = "", options = () => [], placeholder = "", 
   }
   input.addEventListener("focus", () => { input.select?.(); suggest(true); });
   input.addEventListener("input", () => suggest());
-  // Leaving the field never keeps half-typed text: an explicit choice or Enter commits, anything else reverts.
   input.addEventListener("blur", () => { list.hide(); input.setAttribute("aria-expanded", "false"); show(); });
   input.addEventListener("keydown", event => {
     if (event.isComposing || event.keyCode === 229) return;
@@ -478,11 +413,8 @@ function comboField(parent, { value = "", options = () => [], placeholder = "", 
   return el;
 }
 
-// ---- Recurrence --------------------------------------------------------------------------------------------------
-
 const UNITS = ["days", "weeks", "months"];
 const PRESETS = [["daily", "Every day"], ["weekdays", "Every weekday"], ["weekly", "Every week"], ["biweekly", "Every two weeks"], ["monthly", "Every month"]];
-// Canonical stored form → { kind, n, unit }; null for empty or unrecognized text (shown as typed).
 function parseFrequency(text) {
   const value = String(text ?? "").trim().toLowerCase();
   if (!value) return null;
@@ -496,7 +428,6 @@ function frequencyValue({ kind, n, unit }) {
   const count = Math.max(1, Math.min(365, Math.round(Number(n) || 1))), base = UNITS.includes(unit) ? unit : "weeks";
   return `every ${count} ${count === 1 ? base.slice(0, -1) : base}`;
 }
-// Localized label: 每天, 每个工作日, 每周, 每两周, 每月, 每 N 天/周/月; other text as it is.
 function formatFrequency(text) {
   const parsed = parseFrequency(text);
   if (!parsed) return String(text ?? "").trim();
@@ -504,7 +435,7 @@ function formatFrequency(text) {
   return t({ days: "Every {count} days", weeks: "Every {count} weeks", months: "Every {count} months" }[parsed.unit], { count: parsed.n });
 }
 function frequencyField(parent, { value = "", onChange, disabled = false, label = "" } = {}) {
-  ensureStyles(parent.ownerDocument);
+  ensureKitStyles(parent, "pickers");
   const el = node(parent, "div", "orbit-picker-frequency");
   let current = String(value ?? "");
   const kind = node(el, "select", "dropdown orbit-picker-frequency-kind");
@@ -543,54 +474,8 @@ function frequencyField(parent, { value = "", onChange, disabled = false, label 
   return el;
 }
 
-const CSS = `
-.modal.orbit-ui-modal.orbit-picker { --orbit-ui-modal-width: 480px; margin-top: min(14vh, 120px); }
-.modal-container:has(> .modal.orbit-picker) { align-items: flex-start; }
-.orbit-picker > .modal-content { display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
-.orbit-picker [hidden] { display: none !important; }
-.orbit-picker input.orbit-picker-search { width: 100%; height: 34px; margin: 0; padding: 0 11px; border-radius: var(--orbit-ui-radius-s, 6px); font-size: 14px; }
-.orbit-picker-note { margin: 0; color: var(--text-muted); font-size: 12px; }
-.orbit-picker-list { display: flex; flex-direction: column; gap: 1px; min-height: 0; max-height: min(52vh, 440px); margin: 0 -2px; padding: 2px; overflow-y: auto; }
-.orbit-picker-row { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 6px 12px; border-radius: var(--orbit-ui-radius-s, 6px); color: var(--text-normal); cursor: pointer; }
-.orbit-picker-row:hover, .orbit-picker:has(.orbit-picker-search:focus) .orbit-picker-row[data-active="true"] { background: var(--background-modifier-hover); }
-.orbit-picker-row:focus-visible { outline: none; box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .45); }
-.orbit-picker-row.is-checked { background: hsla(var(--interactive-accent-hsl), .08); }
-.orbit-picker-row[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
-.orbit-picker-check { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 16px; height: 16px; border: 1px solid var(--background-modifier-border-hover); border-radius: 4px; color: var(--text-on-accent); }
-.orbit-picker-row.is-checked .orbit-picker-check { border-color: var(--interactive-accent); background: var(--interactive-accent); }
-.orbit-picker-check svg { width: 12px; height: 12px; }
-.orbit-picker-glyph { display: inline-flex; flex: 0 0 auto; color: var(--text-muted); }
-.orbit-picker-glyph svg { width: 14px; height: 14px; }
-.orbit-picker-current { color: var(--text-accent); }
-.orbit-picker-text { display: flex; flex: 1 1 auto; flex-direction: column; gap: 1px; min-width: 0; }
-.orbit-picker-title { overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-picker-meta { overflow: hidden; color: var(--text-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-picker-empty, .orbit-picker-more { margin: 0; padding: 16px 12px; color: var(--text-muted); font-size: 13px; text-align: center; }
-.orbit-picker-more { padding: 8px 12px; font-size: 12px; }
-.orbit-picker-count { color: var(--text-muted); font-size: 12px; }
-.orbit-picker-error:empty { display: none; }
-.orbit-picker-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 28px; }
-/* Value chips are the kit's value chips (kit.valueChip). In a field a long value may use the field's width; the kit
-   caps filter chips at 280 px for toolbars. */
-.orbit-ui-filter-chip.orbit-picker-chip { max-width: 100%; }
-.orbit-picker-empty-inline { margin: 0; color: var(--text-faint); font-size: 13px; }
-.orbit-picker-add { align-self: flex-start; }
-.orbit-picker-tokens, .orbit-picker-combo { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; width: 100%; min-height: 32px; padding: 2px 6px; border: 1px solid var(--background-modifier-border); border-radius: var(--orbit-ui-radius-s, 6px); background: var(--background-primary); cursor: text; }
-.orbit-picker-tokens:focus-within, .orbit-picker-combo:focus-within { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), .25); }
-.orbit-picker-tokens.is-disabled, .orbit-picker-combo.is-disabled { opacity: .6; cursor: default; }
-.orbit-picker-token-list { display: contents; }
-.orbit-picker-tokens input.orbit-picker-token-input, .orbit-picker-combo input.orbit-picker-combo-input { flex: 1 1 80px; min-width: 80px; height: 26px; margin: 0; padding: 0 4px; border: 0; background: transparent; box-shadow: none; font-size: 14px; }
-.orbit-picker-tokens input:focus, .orbit-picker-combo input:focus { box-shadow: none; }
-.orbit-picker-suggest { position: fixed; z-index: var(--layer-menu, 65); max-width: 360px; max-height: 260px; padding: 4px; overflow-y: auto; border: 1px solid var(--background-modifier-border); border-radius: var(--orbit-ui-radius-m, 10px); background: var(--background-primary); box-shadow: var(--shadow-s); }
-.orbit-picker-suggest-row { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 8px; border-radius: var(--orbit-ui-radius-s, 6px); font-size: 13px; cursor: pointer; }
-.orbit-picker-suggest-row.is-active, .orbit-picker-suggest-row:hover { background: var(--background-modifier-hover); }
-.orbit-picker-suggest-text { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-picker-frequency { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.orbit-picker-frequency input.orbit-picker-frequency-count { width: 64px; }
-`;
-
 module.exports = {
-  openListPicker, pickTasks, pickNotes, linkableNotes, taskItem, taskStatus, statusChip, taskPlace, plainText, conflicted,
-  chipList, tokenField, comboField, frequencyField, parseFrequency, formatFrequency, frequencyValue,
-  STATUS_TONES, PRIORITY_TONES, STATUS_LABELS, ensureStyles,
+  openListPicker, pickTasks, pickNotes, linkableNotes, taskItem, statusChip, plainText, conflicted,
+  chipList, tokenField, comboField, frequencyField, formatFrequency,
+  STATUS_TONES, PRIORITY_TONES, STATUS_LABELS,
 };

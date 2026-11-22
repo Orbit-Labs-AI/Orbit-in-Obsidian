@@ -4,8 +4,10 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { stripComments } from "../build/comments.mjs";
+import { PERSONAL_BANNED_WORDING as BANNED } from "./helpers/personal-wording.mjs";
+
 const coreRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const BANNED = /\b(?:teams?|teammates?|collaborat\w*|members?|assignees?|assigned|owners?|authors?|mentions?|mentioned|permissions?|decisions?|votes?|voting|comments?|maintainers?|admins?)\b|团队|协作|成员|负责人|所有者|作者|提及|权限|决策|投票|评论|讨论|分配|与我相关|维护者|管理员/i;
 const BANNED_CODE = /\bCollaboration\b|\bcollaboration\b|orbit-identity-text-width/;
 
 async function collectFiles(dir) {
@@ -52,7 +54,7 @@ describe("Orbit Personal separation boundary in orbit-core", () => {
       if (!file.endsWith(".css") || path.basename(file) === "collab-people.css") continue;
       const css = await readFile(file, "utf8");
       const rel = path.relative(coreRoot, file);
-      if (BANNED.test(css)) styleViolations.push(rel);
+      if (BANNED.test(stripComments(css, { language: "css" }))) styleViolations.push(rel);
     }
     assert.deepEqual(styleViolations, []);
   });

@@ -1,6 +1,4 @@
 "use strict";
-// The record service's settings: the interface language of the Orbit plugins, reminders and the text width. A change
-// applies at once and is saved in this plugin's data.json; the width of this device stays in its local storage.
 const { PluginSettingTab, Setting } = require("obsidian");
 const { t } = require("../../../../orbit-core/runtime/i18n");
 const textWidth = require("../../../../orbit-core/ui/text-width");
@@ -15,7 +13,6 @@ class PersonalSettingsTab extends PluginSettingTab {
     const plugin = this.plugin, settings = plugin.settings, container = this.containerEl;
     container.empty();
     container.addClass("orbit-personal-settings");
-    // A failed save shows as a notice and as the status issue "settings".
     const save = patch => plugin.updateSettings(patch).catch(error => plugin.notifyError(error));
 
     new Setting(container).setName(t("Language")).setDesc(t("Language of the Orbit plugins. Note content is not translated."))
@@ -41,7 +38,6 @@ class PersonalSettingsTab extends PluginSettingTab {
     container.createEl("p", { cls: "orbit-personal-settings-note", text: t("The width applies only while Obsidian's “Readable line length” is on (Settings → Editor). A note can set its own width with the property editor-width (0–100).") });
   }
 
-  // The settings changed outside this tab (another device's settings arrived): an open tab shows them.
   refresh() { if (this.containerEl?.isConnected) this.display(); }
 }
 

@@ -1,11 +1,8 @@
 "use strict";
 
-// Rows of the Reviews tab: the kit's rows on one grid, a row that opens on click and Enter, its kind mark and its time.
-// The Tasks tab builds its rows in tasks-panel.js, where cells are edited in place.
 const { setIcon } = require("obsidian");
 const kit = require("../../../../orbit-core/ui/ui-kit");
 
-// The rows of a tab on one grid (`cols`), compact when the tab's density says so.
 function rowList(parent, { cols, compact = false, className = "" } = {}) {
   const list = kit.rows(parent, { cols });
   list.classList.add("orbit-board-rows");
@@ -13,7 +10,6 @@ function rowList(parent, { cols, compact = false, className = "" } = {}) {
   list.classList.toggle("mod-compact", compact);
   return list;
 }
-// One row that opens on click and Enter (kit.row); ↑ and ↓ move to the previous and next row of the Board.
 function itemRow(list, { onOpen, focusKey = "", className = "" } = {}) {
   const row = kit.row(list, { onOpen });
   row.classList.add("orbit-board-row");
@@ -27,7 +23,6 @@ function itemRow(list, { onOpen, focusKey = "", className = "" } = {}) {
   });
   return row;
 }
-// What a row is: an icon (a Lucide name or an element) named for assistive technology and the tooltip.
 function kindIcon(parent, icon, label = "", tone = "") {
   const box = kit.el(parent, "span", "orbit-board-kind");
   if (typeof icon === "string") setIcon(box, icon); else if (icon) box.appendChild(icon);
@@ -35,7 +30,6 @@ function kindIcon(parent, icon, label = "", tone = "") {
   if (tone) box.dataset.tone = tone;
   return box;
 }
-// When: a relative time (the kit's words) with the full time as the tooltip.
 function timeCell(row, at, className = "") {
   const ms = typeof at === "number" ? at : Date.parse(at || "");
   const cell = kit.cell(row, `mod-num orbit-board-cell is-time${className ? ` ${className}` : ""}`, Number.isFinite(ms) && ms > 0 ? kit.relativeTime(ms) : "");
