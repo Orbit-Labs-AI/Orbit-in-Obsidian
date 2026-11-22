@@ -1,5 +1,7 @@
 # 更新日志
 
+[English](CHANGELOG.md) | 简体中文
+
 Orbit Personal 的所有重要变更都记录在这里。版本规则见仓库的[发布流程](../../docs/releases.md)（英文）。
 
 ## 0.0.7 — 2026-11-22

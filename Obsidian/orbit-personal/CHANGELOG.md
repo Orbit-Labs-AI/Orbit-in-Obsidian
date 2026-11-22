@@ -1,5 +1,7 @@
 # Changelog
 
+English | [简体中文](CHANGELOG.zh-CN.md)
+
 All notable changes to Orbit Personal are recorded here. Versions follow the repository's [release workflow](../../docs/releases.md).
 
 ## 0.0.7 — 2026-11-22
