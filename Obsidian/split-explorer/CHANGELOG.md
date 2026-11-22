@@ -5,7 +5,47 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 All notable changes to Orbit Split View (Split Explorer before 0.1.0), newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
 ## Unreleased
-Split Explorer becomes **Orbit Split View**: three panes instead of a pile of top-level folders, one row each, and records and AI audits in views of their own (toward Orbit Collab 0.1.0; the changes below are part of its development builds, the newest being 0.1.0-dev.10). Development build 0.1.0-dev.4 adds logs and agent docs by tag, a unified view, **Move to…**, a guardrail for top-level folders and drag and drop that the plugin decides.
+Split Explorer becomes **Orbit Split View**: three panes instead of a pile of top-level folders, one row each, and records and AI audits in views of their own (toward Orbit Collab 0.1.0; the changes below are part of its development builds, the newest being 0.1.0-dev.12). Development build 0.1.0-dev.4 adds logs and agent docs by tag, a unified view, **Move to…**, a guardrail for top-level folders and drag and drop that the plugin decides.
+
+### Development build 0.1.0-dev.12
+
+#### Changed
+
+- The middle and Agent panes are created only when you turn the split on, run Show Agent section, change the layout or the switcher in this device's settings, or on a new device's first start; with the Agent pane closed the split is off and Files lists everything, and with the middle pane closed the upper pane lists every switcher folder.
+- A team settings change that arrives by sync (layout, switcher, Agent list position) no longer rebuilds this device's panes; the team layout or your own action does.
+
+#### Fixed
+
+- Split View no longer changes the stored heights of the sidebar panes: folding the Agent pane, turning the split back on or editing the switcher leaves the team layout as it is, and while the Agent pane is folded the divider above it is hidden.
+- Renaming a folder right after a sync, or during an Orbit Sync cycle, moves its rules and hidden-item lines to the new name instead of leaving them on the old one; after a sync pull fails, renames you make right away are followed at once (rules, hidden items, history) instead of being ignored for up to a minute.
+- A change made in the first seconds after Obsidian starts is the one that Undo last change undoes, not an older one; a restore whose preview went stale says that the split changed after the preview instead of reporting a YAML error.
+- A note's relative link no longer points at an older archived file after archiving into a folder that already holds a file of that name, and after a move a note's relative links keep pointing at the files they pointed at, even when the new folder holds another file of that name.
+- When two devices make the same edit to a line of `.split-explorer`, the edits merge instead of reporting a conflict.
+- The Delete key refuses a top-level folder also while the split is off, and Obsidian's own Move folder to…, Make a copy and New folder with N items are disabled for members on a top-level folder, like rename and delete.
+- The 待审阅 (To review) switch shows that it is on, also to screen readers.
+- Split View's language follows Orbit Identity's setting and switches at once; its own language row reads "Follows Orbit Identity", and command names follow the language too.
+- File operations are no longer all refused while Orbit Identity is still loading its access rules, and when Identity no longer knows the account, the device stops using the previous account's maintainer rights and review counts.
+- The "Team" label next to shared settings is styled.
+- Member folders bound only by `orbit-member-folder.json` serve as the place for new items, and another account's folder is no longer used after switching accounts.
+- The old `.split-explorer-history` moves into the store only on a maintainer's device once every device runs a build that reads the store, and unreadable lines are no longer copied.
+- Protected paths are judged as Orbit Identity judges them, so a folder whose name has accented letters is recognized as protected whichever Unicode form its name is written in.
+
+#### Improved
+
+- Split View starts with one read of its settings, leaves the history tidy-up and the hidden-item scan until Obsidian is idle, creates no panes while Obsidian starts, and awaits two reads in `onload` instead of seven.
+- The history window and the settings' Recent changes show placeholder rows at once and fill in the entries when they have loaded; Save, Resolve, Share and similar buttons in the settings respond at once, refuse a second click while working, and come back after a failure with the draft kept.
+- A file change re-lists only the folders it touches, saving a note no longer re-lists every folder while the explorer sorts by name, opening files no longer redraws the pane rows, and access-rule changes no longer redraw the panes.
+- Collaboration changes that leave the review records alone no longer recheck every page for 待审阅, and a count change updates only the button; a change of the team settings file is read once after 300 ms, and enabling an unrelated plugin no longer reloads the configuration.
+- While Orbit Sync runs, writing rules or history no longer makes Obsidian Git refresh; on a device without Orbit Sync, Obsidian Git is still told as before.
+- Path suggestions in large vaults, and Undo and Restore on long histories, are faster.
+- If an Obsidian update changes an internal that Split View hooks, it falls back to Obsidian's own behaviour and records this in diagnostics instead of breaking the file list.
+- The member root accepts one folder name and re-opens your folders right after a change; the panes example shows the current top-level folders.
+
+#### For agents and developers
+
+- `api.paneFolders()` → `{ upper, middle, agent }` of top-level folder paths, or `null` while the split is off or in the Lists layout; `sectionOf(path)` of a folder below an Agent root is Agent unless a property or rule line says otherwise. A settings change, and opening or closing the middle pane, fire `orbit-split-view:changed` and publish `settings { plugin: "orbit-split-explorer" }` on the change bus.
+- A rename is a pull echo only when an `orbit-sync:pulling` in flight, or an `orbit-sync:pulled` less than 2 s ago, names its old path in `deleted` and its new path in `added`; a failed pull closes the announced pull by its `before`. Split View no longer reads `orbit-sync:changed` for renames.
+- Device-local keys: `split-explorer-agent-height` is no longer written (still read for the default fold); `split-explorer-set-up` may hold `pending` during a first run; new `split-explorer-history-pruned`. Disabling or updating Split View no longer leaves a diagnostics timer; the classifier no longer adds properties to Obsidian's file objects.
 
 ### Changed
 

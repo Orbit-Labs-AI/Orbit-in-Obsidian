@@ -1,5 +1,6 @@
 ---
 added: 2026-11-15
+updated: 2026-11-22
 origin: agent
 status: review
 ---
@@ -9,7 +10,7 @@ status: review
 English | [简体中文](../../zh-CN/orbit-collab/navigation-and-content.md) · [Architecture & contracts](../../../agent/orbit-collab/architecture-and-contracts.md)
 
 > [!CAUTION]
-> This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code and is open for team review.
+> This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code, updated for 0.1.0-dev.12, and is open for team review.
 
 A shared workspace where humans write strategy notes and AI agents maintain technical specifications quickly becomes noisy inside a flat file tree. **Orbit Split View**, **Diagrams**, and **Orbit Cards** keep day-to-day reading and navigation effortless—separating human and agent spaces in the sidebar while turning diagrams and external links into crisp visual blocks.
 
@@ -23,6 +24,8 @@ Instead of dumping dozens of top-level folders into one scrolling list, **Orbit 
 - **Middle domain pane**: Focuses on one active functional area at a time—such as Engineering, Research, Operations, or Design—so deep folder hierarchies have room to breathe.
 - **Bottom collapsible Agent section**: Groups English agent directories (specifications, memory, tools, templates, attachments, and collaboration stores) into a dedicated drawer you can expand when inspecting agent state and collapse during focused writing.
 
+The middle and Agent panes are created when you turn the split on, run **Show Agent section**, change the layout or the switcher in this device's settings, or on a new device's first start. Closing the Agent pane turns the split off, and Files then lists everything; closing the middle pane makes the upper pane list every switcher folder. Folding the Agent pane leaves the team's pane heights as they are and hides the divider above it.
+
 ### Scrollable 26 px Folder Switcher
 
 At the top of the middle pane sits a compact horizontal icon strip for switching between domain folders:
@@ -32,7 +35,7 @@ At the top of the middle pane sits a compact horizontal icon strip for switching
 
 ### Right-Click Pane Options and Folder Menus
 
-To keep pane headers clean and distraction-free, `0.1.0-dev.9` removes header clutter—there is no inline file-search button and no three-dot overflow icon crowding the toolbar. Instead, every control lives right under your cursor:
+To keep pane headers clean and distraction-free, there is no inline file-search button and no three-dot overflow icon crowding the toolbar. Instead, every control lives right under your cursor:
 
 - **Pane options on right-click**: Right-click anywhere on a pane header bar, the folder switcher strip, or empty space inside a file list to open **Pane options**. From there you can create a **New folder**, switch sort order (alphabetical, modified time, created time, or natural `YYYY-MM-DD` date-prefix order), **Collapse all**, **Expand all**, or toggle **Auto-reveal current file**.
 - **Full folder context menus**: Right-clicking any folder row or any icon in the 26 px folder switcher opens Obsidian's native folder menu—including peer plugin actions such as **Open project workspace** and **Bind GitHub repository…** from **Orbit Projects**.
@@ -47,12 +50,13 @@ Quick filter switches let you reshape what appears in the file tree without movi
 
 ## Diagrams: Theme-Matched Visuals and Vault Blocks
 
-### Pele 1.8 Mermaid Styling and Interactive Toolbar
+### Mermaid and Pele Styling and Interactive Toolbar
 
-Standard Mermaid diagrams often clash with Obsidian themes, clip wide labels, or turn unreadable when switching between light and dark mode. The **Diagrams** plugin upgrades every Mermaid code block automatically:
+Standard Mermaid diagrams often clash with Obsidian themes, clip wide labels, or turn unreadable when switching between light and dark mode. Obsidian draws every Mermaid code block itself: up to Obsidian 1.14 with its bundled Mermaid, from Obsidian 1.15 with Pele, its own renderer of Mermaid syntax (Pele 1.8 in Obsidian 1.15.0, Pele 1.13 in Obsidian 1.15.1). The **Diagrams** plugin keeps that renderer and changes what is around it:
 
-- **Pele 1.8 typography & palette**: Diagrams inherit clean Pele 1.8 font metrics, balanced connector contrast, and automatic light/dark adaptation without manual CSS tweaks.
-- **Interactive inspection toolbar**: Hovering a rendered diagram reveals controls to pan and zoom large architectures, reset viewport fit, copy source or SVG output, and inspect complex flows comfortably without leaving the note.
+- **Theme palette and sizing**: Diagrams take their colours and fonts from the current theme, are drawn natively in light and dark mode, and are sized to the space they have. The stylesheet was checked on screen with Pele 1.8; Pele 1.13 has not been checked on screen yet.
+- **Interactive inspection toolbar**: A small button group at the top right of a diagram appears while the pointer is over it. It opens the full view, where you can zoom, pan, fit the window or show the actual size; with Pele, a shrunk diagram can also be zoomed in the note.
+- **Drawn when needed**: The renderer loads when the first note with a diagram opens, not at Obsidian's start. In a long note, diagrams draw as they come near the view, nearest first, and a diagram that fails shows its error without holding back the others.
 
 ### Vault-Only Heatmaps and Folder Maps
 
@@ -70,7 +74,7 @@ whereas GitHub's web Markdown viewer only renders standard Mermaid syntax.
 
 ### Writing Portable Diagrams for Both Obsidian and GitHub
 
-When writing documentation in repositories that people read both on **GitHub** (Mermaid 12.2) and inside **Obsidian** (Mermaid 11.13), stick to portable diagram conventions:
+When writing documentation in repositories that people read both on **GitHub** (Mermaid 12.2) and inside **Obsidian** (Mermaid 11.13 up to Obsidian 1.14, Pele from Obsidian 1.15), stick to portable diagram conventions:
 
 - Use standard Mermaid diagram types (`flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram`, `erDiagram`, `xychart-beta`) and reserve `heatmap` / `orbit-folders` for Obsidian-only vault pages.
 - Use plain ASCII alphanumeric node IDs with quoted display labels (for example, `Sync["Orbit Sync"]`) so multilingual text and parentheses parse identically across engines.
@@ -89,4 +93,5 @@ Raw URLs break reading momentum when referencing external context in product spe
 ### Drag-Resize Widths and Local Metadata Caching
 
 - **Interactive width handles**: Drag the side handle on any rendered card to resize it smoothly beside surrounding prose; your chosen width persists cleanly in the note.
-- **Fast, bounded local caching**: Unfurled metadata caches locally with bounded background concurrency so reopening research-heavy notes renders instantaneously without re-fetching every URL.
+- **Fast, bounded local caching**: Unfurled metadata caches locally with bounded background concurrency so reopening research-heavy notes renders instantaneously without re-fetching every URL. Cards remember their heights, also across restarts, so the scrollbar of a long note does not jump, and the cache file stays under about 2 MB. **Refresh cards in this note** asks again for the note's cards and keeps them on screen meanwhile.
+- **Clear failures**: Cards load through Obsidian's own network requests, so X posts and GitHub cards also load behind a proxy or fake-IP DNS. A card that gets no answer shows its failure with **Retry** after 20 seconds at most, and the cards behind it do not wait. A web address that resolves into a private or reserved network is not loaded, and the card says why.

@@ -1,5 +1,6 @@
 ---
 added: 2026-11-15
+updated: 2026-11-22
 origin: agent
 status: review
 ---
@@ -9,9 +10,9 @@ status: review
 English | [简体中文](../../zh-CN/orbit-collab/index.md) · [Agent specifications](../../../agent/orbit-collab/README.md)
 
 > [!CAUTION]
-> This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code and is open for team review.
+> This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code, updated for 0.1.0-dev.12, and is open for team review.
 
-**Orbit Collab** (`0.1.0-dev.9`) is a suite of ten Obsidian desktop plugins built for teams where people and AI agents share a Git-backed knowledge vault. Every note stays a plain Markdown file on your disk, every collaboration record lives in transparent Git history, and every team workflow—from inline margin comments to GitHub pull request handoffs—runs natively inside Obsidian without external SaaS lock-in.
+**Orbit Collab** (`0.1.0-dev.12`) is a suite of ten Obsidian desktop plugins built for teams where people and AI agents share a Git-backed knowledge vault. Every note stays a plain Markdown file on your disk, every collaboration record lives in transparent Git history, and every team workflow—from inline margin comments to GitHub pull request handoffs—runs natively inside Obsidian without external SaaS lock-in.
 
 ## Why Orbit Collab Exists
 
@@ -28,7 +29,7 @@ Orbit Collab closes that gap without adding a central server:
 
 ### 1. Verify Local Prerequisites
 
-Orbit Collab targets **Obsidian Desktop** (`1.7.7+`) on macOS, Linux, or Windows with **Git** installed locally. Clone your team vault repository and switch to the shared collaboration branch (named `collab` in standard Orbit vaults).
+Orbit Collab targets **Obsidian Desktop** (`1.5.0+`; **Diagrams** and **Orbit Split View** need `1.14.0+`) on macOS, Linux, or Windows with **Git** installed locally. Clone your team vault repository and switch to the shared collaboration branch (named `collab` in standard Orbit vaults).
 
 ### 2. Configure Your Git Identity
 
@@ -59,8 +60,8 @@ All ten plugins share a unified design system and capability bus while remaining
 | **Orbit Comments** | Right editor margin rail & thread popover | Anchors sticky-note discussion threads, emoji reactions, page review verdicts, and inline Git line-change markers directly to prose passages. | Renders existing local state or pauses write actions when Identity is off. |
 | **Orbit Decisions** | Decision center view & embedded `/投票` cards | Runs single-choice and multiple-choice team votes (with Format 2 in-place editing, decision links, and tie-breaks), quorum rules, deadlines, and audit trajectories. | Reads decision records cleanly and enforces verified voter identity on ballots. |
 | **Orbit Notify** | Right sidebar inbox & full-tab analytics | Unifies mentions, assignments, reviews, and votes into an actionable To-do queue, deduplicates Git activity, and computes calibrated 6-dimension team stats. | Displays local Git statistics and notices available on disk. |
-| **Orbit Projects** | Project workspace view & folder context menu | Binds vault folders to GitHub repositories, triages issues and pull requests with ETag caching, and exports sanitized vault notes as pull requests. | Browses bound repositories with local GitHub credentials; fail-closed on shared writes. |
-| **Diagrams** | Reading view & Live Preview code blocks | Aligns Mermaid diagrams with Pele 1.8 light/dark typography, adds interactive pan/zoom/export controls, and renders vault-native heatmaps and folder trees. | Works standalone in any Obsidian vault with zero network access. |
+| **Orbit Projects** | Project workspace view & folder context menu | Binds vault folders to GitHub repositories, shows issues and pull requests from this device's saved lists at once and updates them in the background, offers one-step actions and review requests in **Orbit Notify**, and exports sanitized vault notes as pull requests. | Browses bound repositories with local GitHub credentials; fail-closed on shared writes. |
+| **Diagrams** | Reading view & Live Preview code blocks | Themes and sizes the diagrams that Obsidian draws with Mermaid (up to 1.14) or Pele (from 1.15), adds a full view with zoom and pan, loads the renderer only when a note needs it, and renders vault-native heatmaps and folder trees. | Works standalone in any Obsidian vault with zero network access. |
 | **Orbit Cards** | Reading view & Live Preview embeds | Turns X (Twitter), GitHub issue/PR/repo links, and general URLs into clean, drag-resizable preview cards cached locally. | Works standalone in any Obsidian vault. |
 
 ## Choose Your Next Guide

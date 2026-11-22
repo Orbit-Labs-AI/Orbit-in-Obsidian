@@ -3,7 +3,51 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
-Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.11). Development builds carry the build stamp `<version>+<date>-dev[.N]` in device records; 0.1.0-dev.11 is `0.0.9+2026.11.22-dev.11`.
+Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.12). Development builds carry the build stamp `<version>+<date>-dev[.N]` in device records; 0.1.0-dev.12 is `0.0.9+2026.11.22-dev.12`.
+
+### Development build 0.1.0-dev.12
+
+#### Fixed
+
+- A failed startup step (a first read of the collaboration records while a sync writes a file, the workspace, the member join) no longer leaves the Board's tasks, reminders, mentions, new-note attribution and the guide off for the session: Identity retries it at the next healthy refresh, and reminders no longer wait for it.
+- A damaged local creation-baseline file no longer stops Orbit from starting; Orbit no longer uses that file.
+- When Orbit Split View is enabled but did not load, the status bar says that new notes get no properties for that reason; when this device cannot save the task history, the status bar says so while Orbit retries.
+- Orbit Sync is turned on once when its files arrive in a vault that shares its settings, which failed before; "Let Obsidian Git sync" restarts Obsidian Git's automatic commit, pull and push at once, without a restart.
+- Renaming a folder with owner rules updates its rule even right after a sync cycle.
+- A part failing during an update's unload, or an unload that failed part-way, no longer leaves the reloaded Identity unable to start or inert until Obsidian restarts.
+- An error in an open Identity dialog no longer hides an identity change from the other plugins.
+- Submitting the new attributed note twice in quick succession creates one note.
+- The refusal to change another member's comment reaction, and messages about invalid record fields (for example 标题无效。), appear in the interface language.
+- Notes that a pull deleted are no longer reported as notes Orbit cannot index; re-reading an unchanged scope no longer interrupts a scan in progress, and a scan at startup waits for the scope.
+- A roster note with a heading underlined by `=======` is no longer refused as a merge conflict.
+- Dragging the text width slider in the status bar widens or narrows notes while you drag, not only when you let go.
+- A reminder acknowledged on any device no longer shows as pending for a moment after a start; when the account's receipts cannot be read, Orbit retries, so acknowledging a reminder no longer needs a restart and never waits forever.
+- Right after a review step, Board's Reviews tab, the review trajectory, Notify's review to-dos and Split View show the new state, round and who it waits for, instead of the old ones for a moment.
+- Diagnostics name the build that runs (for example `0.0.9+2026.11.22-dev.11`) instead of an old release date, and records logged before Identity knows the vault's location no longer contain the names of the folders that hold the vault.
+
+#### Improved
+
+- While Orbit starts, the status bar shows your last confirmed identity with a loading state instead of briefly asking you to set it up; one Git read verifies it once Obsidian is idle, and loading starts no Git process (the edit rules are read while Identity loads).
+- Switching back to Obsidian no longer starts Git or redraws the views when the Git configuration is unchanged.
+- Writes of diagnostics, account state, task history and board positions no longer reload the journal; a pull reads only the journal files it changed, and when two pulls arrive back to back the second one's records are read at once. The once-a-minute full check stays in every vault while the window shows, so a change Obsidian did not report is picked up within a minute.
+- While the journal is healthy, comments, votes, decision edits and member cards are written without first waiting for a full journal refresh.
+- Starting Obsidian no longer reloads the journal over and over for older decisions: older decisions on cards and the Board load together, about one frame after they are first shown; plugins no longer wait for a disk check of the store layout while Obsidian loads them.
+- After a restart, the last task list shows at once from this device's parse cache, and only notes changed meanwhile are read again; at startup, document moves and deletions come from an index saved on this device, and only newer commits are read from Git instead of the whole history.
+- Mention pills and @ suggestions no longer wait for the member-folder checks and the other startup steps, and while you type, mention highlighting updates the editor only when a mention changed.
+- The getting started guide opens once startup is idle and Orbit Sync finished its first cycle, instead of checking every five seconds.
+- Reminders update the moment a vote ends or a task falls due, instead of at the next poll, and are no longer recomputed every minute while Obsidian is idle; loading the account's reminder receipts at start no longer makes every Orbit view refresh once more. The reminders dialog shown without Orbit Notify marks a pressed button busy until its action ends and no longer redraws its list when nothing in it changed.
+- In a large vault the review list reads only the pages under review instead of every note on each redraw.
+- Busy buttons show the kit's spinner and keep their width and label; avatars drawn before the member list loads take their roster colour once it arrives.
+- Rebuild caches and clean up also clears this device's parse cache and its index of document moves; the next start reads the notes and the Git history in full once.
+- After each commit Orbit no longer checks the disk path of every deleted page, and starts 3 Git processes for it instead of 6.
+
+#### For agents and developers
+
+- Identity publishes the startup milestones `identity:actor`, `identity:journal`, `identity:workspace` and `identity:reminders` through the startup scheduler, also on failure, and resets them at unload; `reminders.list`, `ack` and `open` reject with `notReady` before the layout stage.
+- API additions: `warming(keys)`, `currentRefresh()`, `problems()`, `membersReady()`, `membersRevision()` and `access.editRefusal(path, { actor })`. `orbit-collab:changed` and the change bus kind `store.records` carry `{ keys, places }` (`keys: null` means read everything); `orbit-identity:changed` and `identity.actor` fire only when the actor, a problem, the admins or the member list change, never on a plain focus; new event `orbit-reminders:changed` `{ cause }`.
+- Unknown request operations reject with `code: "ORBIT_REQUEST_UNKNOWN_OPERATION"`, the whiteboard layout with `ORBIT_BOARD_LAYOUT_UNSUPPORTED`; `workspace.scan` adds `persistence`; `store.catalog` lists the device-local moves index and parse cache and says that any device removes anchor hints.
+
+### Earlier development builds
 
 - **The device records its build in the store that the vault has (0.1.0-dev.11).** At start, a refresh pass that ended before Identity had read the store's layout from the disk recorded the device in the layout that Obsidian's index gave at load. In a vault on store layout 2 that write went toward `Agent/collaboration/devices/` and failed with ENOENT, and the status bar kept "Orbit could not record which build this device runs" for the rest of the session, because the record was tried once per session, login and build. The device record and the diagnostics writer now wait until the layout has been read from the disk; a switch of the layout records the device again in the new place, and a record that failed is tried again five minutes later. The diagnostics record `device.record-failed` names the path. `BUILD` is `2026.11.22-dev.11`.
 - **The task graph comes from the shared core (0.1.0-dev.10).** Identity's task-relation checks use the engine in `Obsidian/orbit-core/tasks/task-graph.js`, shared with Orbit Personal, through `orbit-collab-core/task-graph.js`, which keeps mention and request items out of formal task relations; long lists use `orbit-core/ui/windowed-list.js`. Results and refusal texts are the same as in 0.1.0-dev.9. `BUILD` is `2026.11.16-dev.10`.

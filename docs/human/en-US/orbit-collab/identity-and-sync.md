@@ -1,5 +1,6 @@
 ---
 added: 2026-11-15
+updated: 2026-11-22
 origin: agent
 status: review
 ---
@@ -9,7 +10,7 @@ status: review
 English | [简体中文](../../zh-CN/orbit-collab/identity-and-sync.md) · [Architecture & contracts](../../../agent/orbit-collab/architecture-and-contracts.md) · [Agent bridge reference](../../../agent/orbit-collab/agent-bridge-reference.md)
 
 > [!CAUTION]
-> This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code and is open for team review.
+> This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code, updated for 0.1.0-dev.12, and is open for team review.
 
 **Orbit Identity** and **Orbit Sync** form the foundation of an Orbit Collab vault. Together they answer two questions every team faces on day one: *who is making this change, and how do everyone's edits converge safely in Git without interrupting active writing?*
 
@@ -37,7 +38,7 @@ For every Markdown note, **Orbit Identity** tracks both the original creator and
 
 ### Path-Prefix Ownership Policies
 
-Large team vaults stay orderly when critical folders have clear stewards. Through `Collaboration/access.json`, maintainers and folder owners can assign path-prefix rules:
+Large team vaults stay orderly when critical folders have clear stewards. Through `Tools/obsidian/access.json`, maintainers and folder owners can assign path-prefix rules:
 
 - **Built-in governance protection**: Workspace entry guides, shared templates, tooling scripts, plugin configuration, and another member's personal memory file are automatically protected from non-maintainer edits.
 - **Delegated folder owners**: A product or design lead can be designated owner of a specific folder subtree, allowing them to manage sub-rules and review edits inside their area without needing full vault maintainer privileges.
@@ -49,8 +50,8 @@ What happens if you accidentally edit a read-only guide in Obsidian—or an exte
 Instead, **Orbit Sync** places a **commit-time access hold** on the affected path:
 
 1. Permitted edits in your vault continue syncing to teammates normally without being blocked by the held file.
-2. A clear banner appears in the sync popover listing the held file and explaining which ownership rule paused it.
-3. From the hold banner, you can inspect the diff, **discard** the accidental edit to restore the clean vault version, **keep** a local copy in your private folder, or—once a maintainer grants access—**merge** it back into the next sync cycle.
+2. The status bar says how many changes are not synced for lack of permission, and the sync status lists each held note with the people in charge of it.
+3. For each held change you can **Ask to edit**, or **Discard my change**, which saves your version in `.git/orbit-sync/kept/` first and brings the team's version back (**Discard all** does this for every held change after one confirmation). Once someone in charge gives you the right, or the team turns the rules off, the held change syncs by itself.
 
 ## How Orbit Sync Merges Work Without Friction
 
@@ -74,8 +75,9 @@ When a note you currently have open receives remote updates during a background 
 
 ### Cryptographic Commit and Plugin Verification
 
-- **Commit signature verification**: When repository policy requires signed commits, **Orbit Sync** verifies GPG, SSH, and GitHub web-flow signatures during fetch cycles and flags unverified commits in diagnostics and status views.
-- **Safe plugin hot-reload**: When shared plugin files update on pull, **Orbit Sync** validates bundle SHA-256 hashes before reloading plugins in place, keeping your workspace current without requiring an Obsidian restart.
+- **Who may change the team settings**: **Orbit Sync** judges each change to the team's Obsidian settings and plugin files by the maintainers in force at the commit that wrote it, never by a merge commit, so a member's commit of `Tools/obsidian/sync.json` never makes that member a maintainer. Once the team keeps `Tools/obsidian/allowed_signers`, a maintainer's commit must also carry a valid SSH signature.
+- **Nothing is deleted or turned off because a check failed**: When **Orbit Sync** cannot check who changed a pulled settings or plugin file, this device keeps the version it ran before the pull, holds the file from commits and lists it in the sync status. A file the pull added stays on the device, held. Only plugins missing from the maintainers' list of enabled plugins are turned off.
+- **Safe plugin hot-reload**: When shared plugin files update on pull, **Orbit Sync** validates bundle SHA-256 hashes before reloading plugins in place, keeping your workspace current without requiring an Obsidian restart. A reload waits while you write a comment, while a popover or notice is open, or while the plugin says it has unsaved work, and a build that fails to load goes back to its previous files.
 
 ### Mass-Deletion Holds and the Recovery Journal
 
@@ -93,7 +95,15 @@ Every member can keep personal scratch notes, rough drafts, and private referenc
 
 ## Everyday Controls and Pause Workflows
 
-Most days you never need to touch **Orbit Sync**—the status bar indicator quietly shows when your vault is up to date, syncing, offline, or holding a file for review. When you need manual control:
+Most days you never need to touch **Orbit Sync**. The status bar item shows the time of the last sync and turns only while changes are committed, pulled or pushed, not at every background check; while Orbit Sync starts it says **Sync starting**, and it also shows when you are offline with unpushed commits, paused, or holding a file for review. When you need manual control:
 
-- **Sync Now**: Click the status bar indicator or run **Orbit Sync: Sync now** from the command palette to pull and push immediately.
+- **Sync Now**: Click the status bar item and choose **Sync now**, or run **Orbit Sync: Sync now** from the command palette, to commit, pull and push immediately.
 - **Pause Before Manual Git Work**: Whenever you or a local coding agent plan to run manual `git commit`, `git merge`, or branch operations in a terminal, pause automatic background sync first (via the status bar menu or `sync.pause` on the CLI bridge, defaulting to 60 minutes, up to 7 days) and resume (`sync.resume`) once your terminal work finishes.
+
+### How Quickly Changes Reach Teammates
+
+- **Records travel first**: Comments, votes, tasks and other records are committed and pushed about 0.4 seconds after they are written. Diagnostics wait for other changes (at most 4 hours), and account state goes out within 10 minutes.
+- **Busy moments check more often**: While a teammate has just pushed or someone is editing, a device in use checks for the team's changes every 5 seconds.
+- **Offline and sleep**: Offline, sync retries at least once a minute, and an edit made offline tries again after 15 seconds. When the network comes back or the computer wakes from sleep, **Orbit Sync** syncs at once, and a Git command's time limit counts only the time the computer was awake.
+- **The team layout**: The team's sidebars are in place when Obsidian opens. A maintainer collapsing or resizing a sidebar or switching tabs does not change the team layout, and every member keeps their own sidebar widths and collapse state.
+- **Asking GitHub first**: The maintainers can turn on the team setting **Ask GitHub before each check** (off by default). With **Orbit Projects** connected to GitHub, **Orbit Sync** then asks GitHub every 2 seconds while you work and every 15 seconds otherwise whether the branch moved, and fetches as soon as it did; the regular checks go on.

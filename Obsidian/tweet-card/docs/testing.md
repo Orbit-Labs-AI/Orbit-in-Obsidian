@@ -1,6 +1,12 @@
 # Orbit Cards test record
 
-What was tested for the current release, 0.0.4, and how; the development builds of Orbit Cards are listed under [Unreleased](#unreleased-resizable-cards-010-dev6). Automated tests run with `npm test`. 0.0.4 adds the *Skip archived notes* switch and changes the default language; the path check was exercised outside Obsidian, as described below. The rendering comparison shows that 0.0.3 draws the same cards as 0.0.2, apart from the letter avatar's background; 0.0.2 was checked by hand in Obsidian. The [development record](development.md) explains the decisions behind the behaviour tested here.
+What was tested for the current release, 0.0.4, and how; the development builds of Orbit Cards are listed under [Unreleased](#unreleased-feature-16-010-dev12). Automated tests run with `npm test`. 0.0.4 adds the *Skip archived notes* switch and changes the default language; the path check was exercised outside Obsidian, as described below. The rendering comparison shows that 0.0.3 draws the same cards as 0.0.2, apart from the letter avatar's background; 0.0.2 was checked by hand in Obsidian. The [development record](development.md) explains the decisions behind the behaviour tested here.
+
+## Unreleased: Feature 16 (0.1.0-dev.12)
+
+`npm test` gave 116 passed, 0 failed in each of the three full runs of the round's verification on 2026-11-22 (Node.js 26 on macOS). The tests cover the agent requests and their refusals, the fixed-host path of X and GitHub, the pinned DNS answer and the redirect checks of web cards, the refused state of a reserved address, the 20 s deadline of a stalled request, the reading of `orbit-projects:changed` by reason, the cache's `heights` and its write rules, and `onload` without awaited reads.
+
+The e2e scenario `21-cards.mjs` gained the three agent requests through the bridge and a web card whose name resolves to `198.18.0.37`; neither it nor any other scenario ran in Obsidian in this round, so the cards' look, the pulse and the remembered heights are not verified on screen.
 
 ## Unreleased: resizable cards (0.1.0-dev.6)
 

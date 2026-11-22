@@ -68,14 +68,17 @@ Each area file in `shots/` exports a list of shots, in page order (`shots/index.
 
 The areas are the page's topics, in its order: `start` (first-run guide, display name, status bar), `panes`,
 `mentions`, `comments`, `votes`, `tasks` (Board, task dialogs, the task to-do, whiteboard), `notify`, `activity`
-(team activity, and from 0.1.0-dev.7 its statistics in the shot `team-stats`), `changes` (the margin's button and the
-changes tab), `sync`, `access` (folder owners and the owners bar), `projects` and `cards`. A build that changes one
-feature regenerates the shots of its area.
+(team activity, and its statistics in the shot `team-stats`, which waits until the dashboard's load phase is
+`ready` and no tile is pending), `changes` (the margin's button and the changes tab), `sync`, `access` (folder owners
+and the owners bar), `projects` and `cards`. A build that changes one feature regenerates the shots of its area.
 
 - `ctx` holds `host` (the device), `hosts`, `env`, `seed` and `cal` (the run's dates). `ui.mjs` drives the window
   with real input: `click`, `rightClick`, `hover`, `drag`, `press`, `type`, `command`, `openNote`, `editorAfter`,
   `editorSelect`, `layout` (which sidebars are open), `waitFor`, and `holdSync` with `noteText` / `putNoteText` for a
-  shot that types into a note and must leave it as it was. A shot sets up everything it needs itself, so that
+  shot that types into a note and must leave it as it was. `press(host, combo)` takes a key name or a combination
+  joined by `+`: `Escape`, `Enter`, `Tab`, `Backspace`, `Delete`, `Space`, the arrow keys, `Home`, `End`, a letter,
+  digit or punctuation mark, and the modifiers `Alt`, `Ctrl`, `Meta`, `Shift` and `Mod` (`Meta` on macOS, `Ctrl`
+  elsewhere), for example `Mod+Enter`. A shot sets up everything it needs itself, so that
   `--only` gives the same picture as a full run.
 - A target is a CSS selector, a function `$ => element | [elements] | rect` that runs in the page with the helpers
   of `page.mjs` (`$.q`, `$.text`, `$.label`, `$.viewEl`, `$.pane`, `$.modal`, `$.menu`, `$.menuItem`, `$.row`,
@@ -83,7 +86,8 @@ feature regenerates the shots of its area.
   serialized: they see only their argument and page globals.
 - Keep every selector of a file in its `S` object at the top. Prefer what survives a redesign: a command ID, a view
   type, an `aria-label`, a `data-` attribute, or the visible name of a control (which the step text quotes anyway).
-  Use a class name only where nothing else names the element, and say so in the comment above `S`.
+  Use a class name only where nothing else names the element: the code holds no comments, so name the key in `S`
+  after what the element is.
 - `clip` is a target, `'window'`, a fixed `{ x, y, width, height }`, or `{ target, extend }`; `extend` adds pixels on
   each side (a number or `{ top, right, bottom, left }`, negative to trim). `{ extend }` alone grows the steps' own
   union. `pad` (default 6) adds a margin around the region; the picture also grows to hold every ring and badge. Trim
@@ -103,7 +107,7 @@ feature regenerates the shots of its area.
   before each attempt at the picture: a view that redraws, or the user's own pointer passing over the test window
   (the instances' windows are on screen), ends a hover.
 - A step's `text` is the Chinese sentence of the page. Quote names exactly as the interface shows them: take them
-  from `locales/*.js` or the plugin's string table, and look at the picture. `badge` may force a side (`left`,
+  from the catalogs in `Obsidian/orbit-core/locales/` or the plugin's string table, and look at the picture. `badge` may force a side (`left`,
   `right`, `top`, `bottom`, the four corners, or `inside-…`); without it the badge goes to the first corner or side
   that is inside the picture, off text and icons, and clear of every other target and badge.
 

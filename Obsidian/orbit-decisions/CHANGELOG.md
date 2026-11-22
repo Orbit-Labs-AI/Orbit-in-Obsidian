@@ -3,7 +3,46 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
-Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.9).
+Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.12).
+
+### Development build 0.1.0-dev.12
+
+#### Improved
+
+- Voting, starting and ending votes, saving the context, archiving and the other owner actions no longer refresh all of Orbit Identity first, so results appear sooner; a record changed meanwhile is refused with a message to refresh, and the draft stays.
+- After you vote in the decision dialog, the counts, bars and voter avatars update at once; a refused save puts them back and says why. While a save runs, the pressed button keeps focus and shows that it is pressed, with a spinner only after a moment, and the other controls no longer turn grey; creating a decision marks only the pressed button busy, and if the dialog closed first, a notification says the decision was saved.
+- A decision card that loads older history shows a placeholder at once and draws the decision as soon as it loads; older decisions on cards and the Board appear together, about one frame after they are first shown; a failed or slow load says so and offers Retry.
+- Decision cards in notes no longer redraw when you return to Obsidian or when unrelated records change, and their discussion shows only a button with its count until you open it.
+- Browse decisions updates rows in place without losing keyboard focus, the arrow keys move between rows, and the Page review chip appears as soon as the review changes.
+- The quick vote uses the shared overlay, so its date picker, focus and Escape behave like other popovers; Undo after starting a vote in a note or deleting a decision is an Undo button in an Orbit notification, and the removed, restored and failure messages of those flows use the same notifications, which close when Orbit Decisions is turned off.
+- The decision and New decision dialogs open faster: an editor is created only when you edit the context, choose Other or open More settings; plain-text questions and options appear at once without the Markdown renderer.
+- The change history and review trajectory dialogs show a placeholder while they load and update in place; opening a decision or comment from a history row shows a spinner after a moment, and a second click does nothing.
+- At startup Decisions no longer reads every note to find decision blocks: only notes changed since last time, while Obsidian is idle; it evaluates 30 modules at load instead of 78.
+- The option and progress bars animate with a transform within 100 ms; their ends are square, a side effect of animating them by scaling.
+
+#### Fixed
+
+- Votes inside list items, callouts and quotes are found too: Open source appears, and deleting their note archives the decision like any other.
+- A vote inserted under a numbered item stays inside the item, also when the item's text repeats its number; a vote inserted after a quoted line with text starts on the next line instead of adding a stray ">" to that line.
+- Inserting a vote at the end of a code block's opening line is refused, and at the end of a closing fence or comment line it is no longer refused by mistake.
+- With folder rules on, a vote is not inserted into a note you may not edit: the message names the people in charge, or, while the rules are still loading, says so instead of naming the administrators.
+- One-click voting refuses a review decision even before the review list has loaded, and clicking an option of a review decision whose review is not loaded yet no longer casts a plain ballot: it asks you to review on the page.
+- A priority or permission change made while another save ran is no longer dropped, and an option clicked while another save ran is saved right after; Cancel and other buttons no longer stay unavailable after a decision failed to load once; editing a vote without changes no longer reports "Saved."
+- Escape closes the quick vote also while it saves, and a failure after it closed shows as a notification; when a quick vote fails to save, its message fills in names such as the people in charge.
+- Rows in Browse decisions are no longer buttons that contain buttons, so screen readers read them correctly.
+- Loading older decisions, or one decision from older history, ends after 15 seconds with a reason when nothing answers; a decision that arrives later still shows.
+- Reference-style remote images are replaced by their alt text before rendering, so they send no request, and a link later on the line is no longer swallowed as an image; a "<" inside an indented code block of a decision's context shows as written instead of "&lt;".
+- When saving a decision or a ballot is refused (an invalid field, not the owner, a record changed meanwhile), the reason shows in Chinese instead of only the general message; a low-level error without a translation shows a general message, and the raw text goes to diagnostics.
+- The change history and review trajectory dialogs show an error with Retry when the history fails or Orbit Identity is missing, instead of a loading text that never ended; their errors, such as "Decision unavailable", show in Chinese also when opened from Identity, Notify or Projects.
+
+#### For agents and developers
+
+- The dialogs write through Identity's `api.mutate` with `expectedHeads` and never call `api.refresh()` first (agent requests still refresh first); a block is never inserted into a note that `api.access.can("edit", path)` refuses with `enforced: true`, and agents get `code: "access"`.
+- Cards wait on Identity's batched warm (`api.warming([key])`) and call `api.thaw` only beside an Identity build without it or on the member's Retry; they subscribe to `store.records` and `identity.actor` on the change bus and no longer listen to `orbit-workspace:changed`.
+- The block index (`orbit-decisions-homes`, schema 1) also keeps `stamps` of the notes it read, built at the startup scheduler's `idle` priority (`decisions:homes`); the Git backfill (`decisions:backfill`) runs only while some decision has neither a known placement nor a reference note. The installed build ignores the new field.
+- `QuickVote` options gain `owner`; busy controls follow the kit's `runBusy`; the refusal catalog is `orbit-core/locales/collab/decision-refusals.js`.
+
+### Earlier development builds
 
 - **48x faster ballot tallying, grace-period timer refresh, and ballot lookup fixes (0.1.0-dev.9).** Memoized decision state and ballot tallies per journal revision (48.3x benchmark speedup), fixed card redraw scheduling when the 2-minute `VOTE_GRACE_MS` counting window expires, and tightened voter ballot lookup matching.
 

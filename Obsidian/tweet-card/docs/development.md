@@ -17,6 +17,24 @@ How Orbit Cards (Tweet Card up to 0.0.5) came about and how it changed, newest f
 | 0.0.2 | 2026-10-09 | [#7](https://github.com/Orbit-Labs-AI/orbit-tools/pull/7) | `tweet-card-v0.0.2` | Uncropped media, more post types, a settings page |
 | 0.0.1 | 2026-10-09 | [#6](https://github.com/Orbit-Labs-AI/orbit-tools/pull/6) | `tweet-card-v0.0.1` | First version; first copied into `team-hub` (`collab` c38af17) under the provisional label 1.0.0 |
 
+## Unreleased — 2026-11-22: requests that end, a start that does not wait, agent requests, Feature 16 (0.1.0-dev.12)
+
+**Request (`yhyfhgs`).** Feature 16: every indicator ends, nothing a view shows waits for IO before its first paint, `onload` only registers, and every plugin answers the agents that the bridge routes to it.
+
+**Decisions.**
+
+- *Start.* `onload` registers only: the commands, the editor extension, the post-processor, the paste handler, the settings tab, the event listeners and `api.request`. The settings and `cache.json` are read behind `plugin.ready`; a card drawn before then waits for it, and so do the agent requests. Nothing at start reads the network.
+- *Network.* X's syndication and oEmbed endpoints and GitHub's public API are fixed hosts (`FIXED_API_HOSTS` in `fetch.js`) and go through Obsidian's `requestUrl`, so proxies, PAC files and TUN devices apply to them as to Obsidian; through Node's `https`, a fake-IP DNS answer (`198.18.0.0/15`) made those cards fail behind Surge or Clash. A web card, whose host the member chose, still goes through Node's `https` on the desktop: every DNS answer is checked, the checked address is pinned for the connection, every redirect (five at most) is checked again, and a private or reserved address ends in the state `refused`, drawn as "not loaded" with the reason and Retry. The maintainer's default (round contracts, section 12) keeps refusing reserved ranges, so a web card behind a fake-IP proxy stays not loaded. On mobile Node's modules are missing, and a web card goes through `requestUrl` with only the written link checked; this stays a documented limit until `yhyfhgs` decides it.
+- *Deadlines.* A card's request ends within `FETCH_JOB_DEADLINE_MS` (20 s), DNS included, so a request that never answers frees its place in the queue of four. One X post has 15 s, its oEmbed fallback included.
+- *Less drawing.* `orbit-projects:changed` is read by its `reason`: `connection` draws the GitHub cards again, `cards` with `keys` only the named cards whose answer changed. `orbit-access:changed` updates the controls (handles, menu items) and never draws a card. The near-view observer is one per window and leaves with a closed pop-out window. Card heights are kept (`heights` in `cache.json`, at most 500), so a card takes its place before it loads.
+- *Cache writes.* `cache.json` is written only when its text changed: 2 s after a change at an idle moment, 5 s at the latest, and at unload; never at start unless it holds more entries than the setting. It stays under about 2 MB.
+- *Edit rules.* The refusal comes from Identity's `api.access.editRefusal(path)` when it is offered, else from `api.access.can("edit", path)` through the core leaf `orbit-core/collab/edit-refusal.js`, the one table that Board, Projects and Notify read too. A pending refusal (rules loading, or an account that Identity does not know where rules apply) asks the member to try again; in a vault without rules nothing is refused.
+- *No kit module.* Orbit Cards bundles no module of the UI kit. Its stylesheet reads the kit's motion tokens with fallbacks and pulses its skeleton with the kit's `orbit-ui-pulse` keyframes, which exist only while a kit plugin runs; on its own the skeleton stays still.
+- *Agent requests.* `cards.switch`, `cards.resize` and `cards.refresh`, routed by the bridge to `orbit-tweet-card` ([agent interface](../../orbit-collab-core/CONTRACT.md#agent-querywrite-interface)). They write through `vault.process` on the one named line, after the same edit-rule check as the menu.
+- *Mounted cards.* `host.orbitCard` is `{ ref, where, width, onChange, shown }`; `shown` is the answer on screen, which a forced refresh keeps until the new answer arrives.
+
+**Verification.** See the [test record](testing.md#unreleased-feature-16-010-dev12).
+
 ## Unreleased — 2026-11-11: resizable cards, Feature 12 (0.1.0-dev.6)
 
 **Request (`yhyfhgs`).** Keep improving how link cards render: a card must be as easy to resize as an image.

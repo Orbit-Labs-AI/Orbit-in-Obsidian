@@ -33,13 +33,13 @@
 | [Notion 点赞工作流](https://www.notion.com/help/guides/create-and-use-an-upvote-formula-for-team-decisions) | 按人员透明计数；使用专用选票协议，不声称 Notion 原生拥有此协议。 |
 | [JSON Canvas 1.0 规范（英文）](https://jsoncanvas.org/spec/1.0/) | 新 `.canvas` 白板文件中的原生 Markdown 文件卡片、快照说明／分组及已纳入项之间的依赖边，不使用未公开的 Canvas API。 |
 
-界面默认使用**简体中文**，可在 Identity 的语言设置中切换为 **English**（Orbit Sync 共享该设置时它是团队设置）。界面文字和错误消息（包括扫描器、协作日志、评论协议及白板错误）在 [`locales/`](locales/) 中都有中文条目；少数协作日志诊断（例如“Invalid deleted records.”和“Linked comment is missing or conflicted.”）仍显示英文。源码标识符和已保存用户文字不随语言变化。界面使用 Obsidian 主题变量和共享的 Orbit UI 组件库：样式表在 Identity 中，辅助模块 `ui-kit.js`（0.1.0-dev.6）构建按钮、分段控件、单行工具栏、搜索框、标签、弹出面板、列表行和可折叠分组（此外还有彩色标签、卡片、对话框布局、属性列表和表单字段），并以本地圆形首字母标识显示成员，每位成员在所有插件中颜色一致，不获取远程头像。评论输入框使用 Obsidian 自带的嵌入式 Markdown 编辑器（实时预览模式），回退方案是文本框加实时预览；任务说明以及 Board 和 Decisions 的其他多行字段也使用同一编辑器（`live-editor.js`）。渲染内容不作为原始 HTML 执行，链接和嵌入由宿主渲染器处理。日常和后台事件绝不弹出 Notice：明确操作的错误显示在视图、对话框或行内，只有没有打开的视图可以显示错误时、删除决策后（对话框已关闭，因此用“决策已删除。”加**撤销**的 Notice），或已删除决策的引用笔记无法移到回收站时，才保留 Notice。拖动有键盘替代方式（手动排序和可排序列表中的 Alt+↑／↓，行菜单中的“上移”“下移”）；界面组件还提供可排序的列表行和分区面板；不常用的任务字段收在**更多字段**中。日期统一用日期选择器选择，只保存明确的选择，不会每按一个键就保存。点击单选选项即立即保存；从 0.1.0-dev.5 起，多选选票在最后一次点击 1.5 秒后或焦点离开时只保存一次；只有“其他”回答需要点击**保存回答**。视图保持打开时，普通刷新应保留未保存输入。
+界面默认使用**简体中文**，可在 Identity 的语言设置中切换为 **English**（Orbit Sync 共享该设置时它是团队设置）。界面文字和错误消息（包括扫描器、协作日志、评论协议及白板错误）在 `Obsidian/orbit-core/locales/` 的词典中都有中文条目（[Orbit Core](../orbit-core/README.zh-CN.md)）；少数协作日志诊断（例如“Invalid deleted records.”和“Linked comment is missing or conflicted.”）仍显示英文。源码标识符和已保存用户文字不随语言变化。界面使用 Obsidian 主题变量和共享的 Orbit UI 组件库：每个使用组件库的插件包都会在每个文档中注入一次它的样式表（`orbit-core/ui/kit-styles.js`），辅助模块 `ui-kit.js`（0.1.0-dev.6）构建按钮、分段控件、单行工具栏、搜索框、标签、弹出面板、列表行和可折叠分组（此外还有彩色标签、卡片、对话框布局、属性列表和表单字段），并以本地圆形首字母标识显示成员，每位成员在所有插件中颜色一致，不获取远程头像。评论输入框使用 Obsidian 自带的嵌入式 Markdown 编辑器（实时预览模式），回退方案是文本框加实时预览；任务说明以及 Board 和 Decisions 的其他多行字段也使用同一编辑器（`live-editor.js`）。渲染内容不作为原始 HTML 执行，链接和嵌入由宿主渲染器处理。日常和后台事件绝不弹出 Notice：明确操作的错误显示在视图、对话框或行内，只有没有打开的视图可以显示错误时、删除决策后（对话框已关闭，因此用“决策已删除。”加**撤销**的 Notice），或已删除决策的引用笔记无法移到回收站时，才保留 Notice。拖动有键盘替代方式（手动排序和可排序列表中的 Alt+↑／↓，行菜单中的“上移”“下移”）；界面组件还提供可排序的列表行和分区面板；不常用的任务字段收在**更多字段**中。日期统一用日期选择器选择，只保存明确的选择，不会每按一个键就保存。点击单选选项即立即保存；从 0.1.0-dev.5 起，多选选票在最后一次点击 1.5 秒后或焦点离开时只保存一次；只有“其他”回答需要点击**保存回答**。视图保持打开时，普通刷新应保留未保存输入。
 
 ### 一个服务，轻量适配器
 
 Identity 实例化运行中的协作日志、工作区服务和本地 **ReminderService**，并提供评论服务槽位，由 Orbit Comments 以其 `CommentsService` 填充。使用方每次操作重新获取 `app.plugins.plugins["orbit-identity"]?.api` 并要求 API v1，不能跨重载缓存提供者或另建存储。Board 与 Decisions 可分别启用，但协作数据都依赖 Identity，讨论串依赖 Orbit Comments。它们的版本化 API 提供导航及显式操作；仅建立链接不会结束决策或改变任务状态。
 
-[CONTRACT.md（英文）](CONTRACT.md) 与 [docs/agent/orbit-collab/（英文）](../../docs/agent/orbit-collab/README.md) 是字段、API 与 JSON 请求的权威参考。[build.mjs](build.mjs) 通过 [Orbit Core](../orbit-core/README.zh-CN.md) 从 `src/` 打包全部 10 个插件，将所需共享模块嵌入每个插件的 `main.js`，在每个插件的 `styles.css` 顶部注入独立的 `@layer orbit-tokens, orbit-primitives, orbit-plugin` 样式层（任何插件都不必等待 Identity 先加载样式），并从 pi-notify 重新生成 `native-notification.js`。配套技术文档保持英文。
+[CONTRACT.md（英文）](CONTRACT.md) 与 [docs/agent/orbit-collab/（英文）](../../docs/agent/orbit-collab/README.md) 是字段、API 与 JSON 请求的权威参考。[build.mjs](build.mjs) 通过 [Orbit Core](../orbit-core/README.zh-CN.md) 从 `src/` 打包全部 10 个插件（插件表为 `plugins.mjs`），将所需共享模块去掉注释后嵌入每个插件的 `main.js`，把组件库的样式层变成包内的字符串模块，由 `kit-styles.js` 在每个文档中注入一次（任何插件都不必等待 Identity 先加载样式，每个插件的 `styles.css` 只含自己的规则），给每个包打上套件构建标记 `<套件版本>+<Identity 的 BUILD>`，并从 pi-notify 重新生成 `native-notification.js`；它拒绝未知的参数。配套技术文档保持英文。
 
 | 共享模块 | 职责 |
 | --- | --- |
@@ -59,7 +59,7 @@ Identity 实例化运行中的协作日志、工作区服务和本地 **Reminder
 | `task-graph.js` | 任务关系（0.1.0-dev.5）：任务之间的连线（父任务、前置任务、关联任务）、新连线的检查、构成循环的连线和分层布局，供看板的关系和白板布局使用（[CONTRACT（英文）](CONTRACT.md#shared-ui-modules)）。打包进 Identity 和 Board。从 0.1.0-dev.10 起，本文件只为共享引擎 `../orbit-core/tasks/task-graph.js` 设定团队选项（提及和请求不算正式任务），Orbit Personal 也使用这个引擎。 |
 | `windowed-list.js` | 长列表每次显示 30 行，列表末尾进入视野时再显示 30 行（0.1.0-dev.5），用于 Board、Notify、Identity 的对话框、Orbit Projects，以及从 0.1.0-dev.6 起的改动视图（[CONTRACT（英文）](CONTRACT.md#shared-ui-modules)）。从 0.1.0-dev.10 起，它直接转到 `../orbit-core/ui/windowed-list.js`。 |
 | `ui-kit.js` | 界面组件库的辅助模块（0.1.0-dev.6）：按钮、图标按钮、分段控件、放不下时收进“更多”的单行工具栏、搜索框、筛选标签和值标签、弹出面板、开关、列表行、可折叠分组、头像组和头像筛选、状态与优先级图标、句中链接和相对时间，以组件库的样式类直接生成 DOM，样式表在 Identity 中（[CONTRACT（英文）](CONTRACT.md#shared-ui-modules)）。打包进 Identity、Board、Decisions、Comments、Notify、Orbit Sync 和 Orbit Projects。 |
-| `ui-widgets.js`、`ui-charts.js` | 界面组件库的小组件和图表（0.1.0-dev.7）：像手机主屏幕一样由多种尺寸的卡片组成的网格，带可拖动、调整大小和移除卡片的编辑模式；数值、变化标签、条形列表、分段条、进度条、图例、图表提示框和数据表，以及数字格式；还有支持悬停和键盘操作的 SVG 图表（迷你折线图、折线图、柱状图、日历热力图、打卡图、关系网络图、词云）。样式在 Identity 的样式表中。两个模块的代码中都没有“人”的概念；从 0.1.0-dev.10 起，两个文件都直接转到 `../orbit-core/ui/`，Orbit Personal 也使用那里的同一份代码（[CONTRACT（英文）](CONTRACT.md#shared-ui-modules)）。打包进 Orbit Notify，它的[统计面板（英文）](CONTRACT.md#statistics-dashboard-010-dev7)用这两个模块绘制；面板和各类组件位于 `../orbit-core/stats/stats-view.js` 和 `stats-widgets.js`（Notify 的 `src/` 文件直接转到那里），同样与 Orbit Personal 共用。 |
+| `ui-widgets.js` | 界面组件库的小组件和图表（0.1.0-dev.7；图表位于 `../orbit-core/ui/ui-charts.js`，各插件包直接引用它）：像手机主屏幕一样由多种尺寸的卡片组成的网格，带可拖动、调整大小和移除卡片的编辑模式；数值、变化标签、条形列表、分段条、进度条、图例、图表提示框和数据表，以及数字格式；还有支持悬停和键盘操作的 SVG 图表（迷你折线图、折线图、柱状图、日历热力图、打卡图、关系网络图、词云）。样式是组件库的 `charts` 样式层。两个模块的代码中都没有“人”的概念；从 0.1.0-dev.10 起，该文件直接转到 `../orbit-core/ui/`，Orbit Personal 也使用那里的同一份代码（[CONTRACT（英文）](CONTRACT.md#shared-ui-modules)）。打包进 Orbit Notify，它的[统计面板（英文）](CONTRACT.md#statistics-dashboard-010-dev7)用这两个模块绘制；面板和各类组件位于 `../orbit-core/stats/stats-view.js` 和 `stats-widgets.js`（Notify 的 `src/` 文件直接转到那里），同样与 Orbit Personal 共用。 |
 | `stats.js` | Notify [团队统计（英文）](CONTRACT.md#team-statistics-010-dev7)的计算（0.1.0-dev.7）：按可见文字计算字数和行级增减、关键词、本地日期、指标汇总、公开透明的活跃度评分、热力等级和关系权重。纯函数，代码中没有“人”的概念；从 0.1.0-dev.8 起，本文件直接转到 `../orbit-core/stats/stats.js`，Orbit Personal 也使用那里的同一份代码。打包进 Orbit Notify。 |
 | `store-layout.js`、`store-pages.js`、`store-move.js` | 协作存储在两种结构中的位置、仓库当前使用的结构、存储为自身写入的页面（README 页面；旧 `tasks.base` 已在 0.1.0-dev.8 停用），以及迁移到结构 2 和整理旧文件夹；迁移会保留有人改过的页面，并修复被移动笔记中的相对链接（[存储结构（英文）](CONTRACT.md#store-layouts)）。`store-pages.js` 和 `store-move.js` 只打包进 Orbit Identity。 |
 | `diff.js`、`changes.js` | 修改提醒、摘录和改动视图共用的行与词级差异，以及成员在笔记中改了什么：`revealChange` 在笔记中高亮一次修改，`openChanges` 打开改动视图，从 0.1.0-dev.6 起是笔记旁的标签页，带有像 Git 图一样的历史栏和按编辑者筛选；`changes.js` 打包进 Identity、Comments 和 Notify，三者共用一次视图注册（[共享界面模块（英文）](CONTRACT.md#shared-ui-modules)）。 |
@@ -73,9 +73,11 @@ Identity 实例化运行中的协作日志、工作区服务和本地 **Reminder
 | `diagnostics.js` | 套件的[诊断记录（英文）](CONTRACT.md#diagnostics)：每个应用一个汇集器（`app.orbitDiagnostics`），以 JSON Lines 收集所有插件的错误、警告和慢操作，不含笔记文本；由 Identity 写入存储中的 `log/diagnostics/<YYYY-MM>/<账号>--<设备>.jsonl`。 |
 | `store-catalog.js` | [存储目录（英文）](CONTRACT.md#store-catalog)（`catalog.json`）：供智能体使用，列出存储中的每个位置及其格式、格式版本、写入者和保留方式。只打包进 Orbit Identity。 |
 | `vault-paths.js` | 团队仓库中[智能体文件夹的名称（英文）](CONTRACT.md#agent-folder-names)（`Tools/`、`Guides/`、`Memory/` 等及其旧的小写名称），按仓库中实际存在的拼写解析。 |
-| `schedule.js` | `frameBatched`：一次变化会触发多个事件，视图对它们只在每个动画帧重绘一次。 |
-| `i18n.js`、`locales/` | 以英文文字为键、默认中文的界面词典；最先查找 `ui-dialogs.js`，第一个含有该键的词典生效。从 0.1.0-dev.7 起，`ui-widgets.js` 收录组件库小组件和图表的文字，`stats.js` 收录统计面板的文字：第一部分供共用的面板和组件使用，Orbit Personal 可以直接沿用；第二部分属于 Orbit Collab。 |
-| `agent.mjs`、`build.mjs` | 本地 Agent CLI 桥接及构建器。 |
+| `schedule.js` | `frameBatched`：一次变化会触发多个事件，视图对它们只在每个动画帧重绘一次；使用最新的参数，在给定的或当前活动的窗口中执行，100 毫秒兜底，隐藏窗口重新显示时立即执行；它转到 `../orbit-core/runtime/schedule.js`，帧调度、启动调度、变更总线和可见性运行时位于 `../orbit-core/runtime/`（[CONTRACT（英文）](CONTRACT.md#shared-ui-modules)）。 |
+| `i18n.js` | 以英文文字为键、默认中文的界面词典，词典位于 `../orbit-core/locales/`（`shared/` 供两个套件共用，`collab/` 属于 Orbit Collab）；最先查找 `ui-dialogs.js`，第一个含有该键的词典生效。每个键在一个套件中只有一种中文，在一个文件中只定义一次。`shared/ui-widgets.js` 收录组件库小组件和图表的文字，`shared/stats.js` 收录共用统计面板的文字，`collab/stats.js` 收录 Orbit Collab 的部分。插件以函数形式注册词典，在第一次查中文时才执行。 |
+| `plugins.mjs` | 套件的插件表（清单 ID → 文件夹），由 `build.mjs`、`install.mjs` 和测试运行器读取。 |
+| `reminder-targets.js` | 提醒的导航矩阵（`openReminderTarget`、`revealPage`、`revealSource`、`revealThread`、`resolveMovedPage`）；`reminders.js` 在一个版本内继续导出它们。 |
+| `agent.mjs`、`build.mjs`、`install.mjs` | 本地 Agent CLI 桥接（仅为命令行工具）、构建器和安装器。`install.mjs --plugin` 只接受套件内的 ID 或文件夹；除非用 `--plugin` 指定，`--from` 必须包含套件的全部插件；`--config` 是一个文件夹名；`--enable` 通过临时文件写入 `community-plugins.json`；缺少插件、插件名错误或 `community-plugins.json` 损坏时，安装器给出明确提示，且不写入任何文件。 |
 
 ## 身份、作者与名册
 
@@ -205,9 +207,10 @@ Agent 请求 **`reminders.list`** 和 **`reminders.ack`** 访问同一收件箱�
 | `Agent/collaboration/members.json` | 可选名册来源的派生快照，不是自行加入证据。 |
 | `Agent/collaboration/settings.json` | 共享扫描范围／名册设置。 |
 | `.orbit-collab/events/` | 仍读取的旧协作日志；已验证事件逐字节镜像到新目录，原件保留。 |
-| `<config>/plugins/orbit-identity/data.json`、`creation-baseline.json` | 偏好（Orbit Sync 共享时是团队设置，即时生效）与创建跟踪路径（只在本机），绝不是共享操作者覆盖。 |
+| `<config>/plugins/orbit-identity/data.json` | 偏好（Orbit Sync 共享时是团队设置，即时生效；0.1.0-dev.12 之前的构建还保存 `creation-baseline.json`，之后的构建会忽略它），绝不是共享操作者覆盖。 |
 | `<config>/plugins/orbit-identity/reminders.json` | 早先版本的提醒回执，复制到账号状态一次后保持不变，直到“重建缓存并清理”将其删除（0.1.0-dev.5）；在没有设备 ID 的设备上仍是回执的存放处。不是共享投递或接受证据。 |
 | `<config>/plugins/orbit-identity/journal-cache/`、`rollover.json` | 从 0.1.0-dev.5 起：本机已解析日志文件的缓存，让启动时不必读取未变化的文件，以及本机上一次把已关闭任务分卷到季度页面的时间。只在本机，从不进入 Git。 |
+| `<config>/plugins/orbit-identity/index/sources.cache.json`、`snapshots/moves-index.<device>.json` | 从 0.1.0-dev.12 起：本机对扫描范围内笔记的解析缓存（重启后立即显示上次的任务列表，只重新读取期间改过的笔记；其中包含扫描范围内笔记的摘录），以及本机的文档移动索引和从 Git 读取的生命周期事实（启动时只读取更新的提交）。只在本机，不要放进 Git 或外部同步；**重建缓存并清理** 会删除二者。 |
 | `<config>/plugins/orbit-board/data.json` | Orbit Board 的团队默认显示（Orbit Sync 共享时是团队设置）：布局（从 0.1.0-dev.5 起还有白板，从 0.1.0-dev.6 起还有表格）、分组、每个页签的排序，以及从 0.1.0-dev.6 起的顺序、字段、密度、**显示已完成**和**显示已取消**，此外还保留旧版本仍会读取的旧键。从 0.1.0-dev.6 起只有维护者设备上的**设为团队默认**会写入它。 |
 | Obsidian 本地存储 `orbit-board-view:<login>` | 从 0.1.0-dev.6 起：本机为该账号保存的看板显示选择，按页签区分（布局、分组、排序、字段、密度、筛选、**含 @all**、折叠的分组）；从不写入 `data.json`、Git 或同步。 |
 | `<config>/plugins/orbit-comments/data.json` | Orbit Comments 的设置（Orbit Sync 共享时是团队设置，即时生效）：页边、页边折叠和页边宽度。从 0.1.0-dev.5 起，页边是否显示已解决讨论由每台设备自己选择（本地存储 `orbit-comments-show-resolved`），已停用的 `listFilter` 和 `listSort` 不再保留。 |
@@ -269,15 +272,15 @@ node agent.mjs --vault "Example Vault" --path "/absolute/path/to/vault" --input 
 node Obsidian/orbit-collab-core/build.mjs
 ```
 
-套件的开发、调试、修复和升级遵循其[开发规范（英文）](docs/development.md)：每一轮先收集证据，并行工作前先定好协议，在隔离环境中做端到端测试，然后安装、发送分发通知并写双语修复记录。构建器打包所有带 `src/plugin.js` 的插件，从 0.1.0-dev.5 起也包括 Orbit Projects 和 Orbit Cards；Orbit Split View 和 Diagrams 不需要构建步骤。
+套件的开发、调试、修复和升级遵循其[开发规范（英文）](docs/development.md)：每一轮先收集证据，并行工作前先定好协议，在隔离环境中做端到端测试，然后安装、发送分发通知并写双语修复记录。构建器从 `src/plugin.js` 打包 `plugins.mjs` 中的每个插件；全部十个插件都要构建，包括 Orbit Split View 和 Diagrams。
 
 按各插件文档使用安装器，或将其 **`main.js`、`manifest.json`、`styles.css`** 复制到 `<vault>/<config>/plugins/<id>/`。替换前禁用插件，将已安装的使用方与 Identity 同时更新，然后先启用 Identity，再启用使用方。不要把本核心目录或源码适配器当插件安装。安装器不会启用插件或修改 Git／同步设置。使用稳定副本，保留本地安装链接／配置。
 
-外部 Git／同步分发应明确纳入共享协作记录和相关 Markdown，每个插件只放行上述三个分发文件。使用 Orbit Sync 时，团队设置以 `tools/obsidian/sync.json`、`tools/obsidian/plugins/<id>.json` 和 `tools/obsidian/layout.json` 分发；维护者的设备会在 `.gitignore` 中维护一个受管理区块，逐个放行共享的 Obsidian 文件（已启用插件的构建、当前主题、已启用的 CSS 片段，以及共享的设置文件 `app.json`、`appearance.json`、`community-plugins.json`、`core-plugins.json` 和 `types.json`；`hotkeys.json` 等个人设置文件仍被忽略），因此新启用的插件无需通配符即可共享。绝不提交 `data.json`、`creation-baseline.json`、`reminders.json`、`workspace.json`、缓存或备份。安装某个版本时，维护者提交其[发布记录（英文）](CONTRACT.md#release-records)和更新指南，每位成员都会收到更新待办。`Agent/collaboration/anchors/` 中的锚点提示、Orbit Sync 在 `Agent/collaboration/conflicts/` 中的冲突记录、`Agent/collaboration/purged/` 中的删除回执、`Agent/collaboration/flags/` 中的记录标记，`Agent/collaboration/packs/` 和 `Agent/collaboration/history/packs/` 中的历史记录包，以及团队设置 `Agent/collaboration/team.json`、`Agent/collaboration/devices/` 中的设备就绪记录、`Agent/collaboration/accounts/` 中的账号状态、`Agent/collaboration/releases/` 中的发布记录，以及从 0.1.0-dev.5 起 `Agent/collaboration/boards/`（结构 2：`state/boards/`）中的白板位置和 `log/explorer/`（结构 2）中 Orbit Split View 的历史都是共享记录，应与事件一起分发。若 Git 忽略了某个历史记录包文件夹，Orbit 会在移除任何文件之前停止打包。如果父目录被忽略，也要显式放行；通过 `git check-ignore --no-index` 检查，不能强制加入整个配置目录。迁移期间保留旧事件。成员在本机启用插件并刷新本人身份，不得复制身份缓存或启用列表来配置身份。
+外部 Git／同步分发应明确纳入共享协作记录和相关 Markdown，每个插件只放行上述三个分发文件。使用 Orbit Sync 时，团队设置以 `tools/obsidian/sync.json`、`tools/obsidian/plugins/<id>.json` 和 `tools/obsidian/layout.json` 分发；维护者的设备会在 `.gitignore` 中维护一个受管理区块，逐个放行共享的 Obsidian 文件（已启用插件的构建、当前主题、已启用的 CSS 片段，以及共享的设置文件 `app.json`、`appearance.json`、`community-plugins.json`、`core-plugins.json` 和 `types.json`；`hotkeys.json` 等个人设置文件仍被忽略），因此新启用的插件无需通配符即可共享。绝不提交 `data.json`、`reminders.json`、`workspace.json`、插件保存在 `snapshots/`、`index/` 和 `delivery/` 文件夹中的设备文件（Identity 的文档移动索引和解析缓存、Notify 的投递状态、Projects 的 GitHub 存储）、缓存或备份。安装某个版本时，维护者提交其[发布记录（英文）](CONTRACT.md#release-records)和更新指南，每位成员都会收到更新待办。`Agent/collaboration/anchors/` 中的锚点提示、Orbit Sync 在 `Agent/collaboration/conflicts/` 中的冲突记录、`Agent/collaboration/purged/` 中的删除回执、`Agent/collaboration/flags/` 中的记录标记，`Agent/collaboration/packs/` 和 `Agent/collaboration/history/packs/` 中的历史记录包，以及团队设置 `Agent/collaboration/team.json`、`Agent/collaboration/devices/` 中的设备就绪记录、`Agent/collaboration/accounts/` 中的账号状态、`Agent/collaboration/releases/` 中的发布记录，以及从 0.1.0-dev.5 起 `Agent/collaboration/boards/`（结构 2：`state/boards/`）中的白板位置和 `log/explorer/`（结构 2）中 Orbit Split View 的历史都是共享记录，应与事件一起分发。若 Git 忽略了某个历史记录包文件夹，Orbit 会在移除任何文件之前停止打包。如果父目录被忽略，也要显式放行；通过 `git check-ignore --no-index` 检查，不能强制加入整个配置目录。迁移期间保留旧事件。成员在本机启用插件并刷新本人身份，不得复制身份缓存或启用列表来配置身份。
 
 ## 隐私与信任边界
 
-不使用模型、遥测、头像请求或付费服务。只有 [Orbit Sync](../orbit-sync/README.zh-CN.md) 会提交、获取、合并和推送，使用仓库自己的 Git 和凭据助手，且从不强制推送、重置或变基；Orbit Notify 只用 `rev-parse`、`rev-list`、`cat-file`、`merge-base`、`log`、`diff` 和 `blame` 读取 Git 历史。另有两个插件会发出网络请求：[Orbit Cards](../tweet-card/README.zh-CN.md) 只为接近可见区域的卡片链接从 X、GitHub 和公开的 https 网页获取卡片数据，离线开关打开时从不请求；[Orbit Projects](../orbit-projects/README.zh-CN.md) 用成员自己的令牌调用 GitHub API，事先核对令牌的账号就是 Identity 的操作者；GitHub 的内容不会写入库。五秒协作日志轮询是本地刷新，不是传输。未使用 Orbit Sync 时，Git 传输由另行配置的 **Obsidian Git** 负责。共享 JSON／Markdown 可能包含扫描范围内的源文本、标签、登录名、评论、选票、“其他”回答及旧版本。白板导出还保留说明文字、人员、原文路径及依赖；没有锚点时文件卡片可能展示整篇笔记。后续原文编辑或排除设置不会擦除已有快照。扫描前排除敏感路径，传输、访问和备份由外部管理。删除你自己的评论或决策时，它连同其回复、回应和选票会被一份只含操作者、时间和记录 ID 的回执隐藏；事件文件仍留在仓库和 Git 中，因此删除可以撤销。无论删除、归档、后续编辑还是卸载，都不会从仓库、Git 历史、备份或尚未同步的设备中擦除这些文字。
+不使用模型、遥测、头像请求或付费服务。只有 [Orbit Sync](../orbit-sync/README.zh-CN.md) 会提交、获取、合并和推送，使用仓库自己的 Git 和凭据助手，且从不强制推送、重置或变基；Orbit Notify 只用 `rev-parse`、`rev-list`、`cat-file`、`merge-base`、`log`、`diff` 和 `blame` 读取 Git 历史。另有两个插件会发出网络请求：[Orbit Cards](../tweet-card/README.zh-CN.md) 只为接近可见区域的卡片链接从 X、GitHub 和公开的 https 网页获取卡片数据，离线开关打开时从不请求；[Orbit Projects](../orbit-projects/README.zh-CN.md) 用成员自己的令牌调用 GitHub API，事先核对令牌的账号就是 Identity 的操作者；GitHub 的内容不会写入库。协作日志每分钟的检查是本地刷新，不是传输。未使用 Orbit Sync 时，Git 传输由另行配置的 **Obsidian Git** 负责。共享 JSON／Markdown 可能包含扫描范围内的源文本、标签、登录名、评论、选票、“其他”回答及旧版本。白板导出还保留说明文字、人员、原文路径及依赖；没有锚点时文件卡片可能展示整篇笔记。后续原文编辑或排除设置不会擦除已有快照。扫描前排除敏感路径，传输、访问和备份由外部管理。删除你自己的评论或决策时，它连同其回复、回应和选票会被一份只含操作者、时间和记录 ID 的回执隐藏；事件文件仍留在仓库和 Git 中，因此删除可以撤销。无论删除、归档、后续编辑还是卸载，都不会从仓库、Git 历史、备份或尚未同步的设备中擦除这些文字。
 
 Git noreply 身份是**署名，不是认证**。仓库编辑者可以冒充操作者或修改历史。普通 UI／API 所有权检查是协作规则，不是 ACL 或密码学审计。提供本地应用内提醒，但不提供推送／邮件或离线远程提醒投递、实时共编（Orbit Sync 的编辑在线状态来自已同步的提交，会滞后几秒）、不记名投票、完整 Linear／Notion 对等功能、任意数据库构建器或跨记录回滚保证。
 
@@ -286,18 +289,17 @@ Git noreply 身份是**署名，不是认证**。仓库编辑者可以冒充操�
 在源码仓库根目录执行离线检查：
 
 ```sh
-node Obsidian/orbit-collab-core/build.mjs --check
-node --test Obsidian/orbit-collab-core/test/*.test.cjs Obsidian/orbit-identity/test/*.test.cjs
+pnpm --dir Obsidian/orbit-collab-core test
 node --test Obsidian/orbit-notify/test/*.test.cjs
 (cd Obsidian/orbit-sync && npm test)
 (cd Obsidian/split-explorer && npm test)
 (cd Obsidian/diagrams && npm test)
 (cd Obsidian/tweet-card && npm test)
-(cd Obsidian/orbit-projects && npm run check)
+(cd Obsidian/orbit-projects && npm run check && npm test)
 node --test scripts/release-policy.test.mjs
 ```
 
-`--check` 将原生镜像、生成的构建文件和看板生成的样式表与其源文件比较，不改写它们。在本目录运行 `npm run check` 会对每个共享模块和词典文件、`agent.mjs`、Comments 插件入口（`src/plugin.js`）及其安装器做语法检查，然后运行 `build.mjs --check`。夹具覆盖共享规则及适配器／安装器；原生 Markdown、署名、重复任务和提案回归仍在扩充。没有夹具覆盖 `Journal.purge`、`restore`、`archive`、删除回执、记录标记、审阅服务、审阅轨迹、日期选择器、`assigned-task` 动态行、Notify 的待办操作、跳过 Excalidraw 绘图或包名形式的标记；`board-upgrade.test.cjs` 只用替身 `purge` 检查评论删除菜单、占位及永久删除确认，`native.test.cjs` 检查把提及转为任务时会固定原文。请对当前集成源码运行上述命令；早先结果不能证明本次升级通过，也不承诺固定测试数量。离线检查不是宿主验收或发布批准。端到端场景（两位成员、同一账号的两台设备、裸远程仓库、两种测试库中的合成笔记，其中一种与 TeamHub 当前结构一致，本地的 GitHub API 替身，以及从旧版本升级）只在[测试指南（英文）](docs/testing.md)所述的隔离测试环境（`e2e/`）中运行，绝不针对团队仓库；同一环境也用来生成成员新手指南的带标注截图（`e2e/guide.mjs`，0.1.0-dev.6）。仅语法级 LSP 输出不是类型检查；本 JavaScript 实现使用运行时验证。
+`pnpm --dir Obsidian/orbit-collab-core test` 先运行 `build.mjs --check`（将原生镜像和生成的构建文件与其源文件比较，不改写它们），再运行 `test/run-suites.mjs`：它以每项测试 60 秒的时限和定时器泄漏检查，运行套件十二个文件夹中的每个测试文件；`node Obsidian/orbit-collab-core/test/run-suites.mjs orbit-board` 只运行一个文件夹，`--lower-ratchets` 在合并后把只降不升的允许清单和预算降到当前代码的水平（[测试指南（英文）](docs/testing.md)）。在本目录运行 `npm run check` 会对本文件夹的每个模块（包括 `e2e/`）做语法检查，然后运行 `build.mjs --check`。夹具覆盖共享规则及适配器／安装器；原生 Markdown、署名、重复任务和提案回归仍在扩充。没有夹具覆盖 `Journal.purge`、`restore`、`archive`、删除回执、记录标记、审阅服务、审阅轨迹、日期选择器、`assigned-task` 动态行、Notify 的待办操作、跳过 Excalidraw 绘图或包名形式的标记；`board-upgrade.test.cjs` 只用替身 `purge` 检查评论删除菜单、占位及永久删除确认，`native.test.cjs` 检查把提及转为任务时会固定原文。请对当前集成源码运行上述命令；早先结果不能证明本次升级通过，也不承诺固定测试数量。离线检查不是宿主验收或发布批准。端到端场景（两位成员、同一账号的两台设备、裸远程仓库、两种测试库中的合成笔记，其中一种与 TeamHub 当前结构一致，本地的 GitHub API 替身，以及从旧版本升级）只在[测试指南（英文）](docs/testing.md)所述的隔离测试环境（`e2e/`）中运行，绝不针对团队仓库；同一环境也用来生成成员新手指南的带标注截图（`e2e/guide.mjs`，0.1.0-dev.6）。仅语法级 LSP 输出不是类型检查；本 JavaScript 实现使用运行时验证。
 
 2026-10-20 在隔离的 Obsidian 1.14.4 中检查了评论服务移交、页边便签、全员提及、基于合成仓库的 Git 动态以及 Notify 收件箱；2026-10-21 的隔离检查覆盖了改版，随后又覆盖了“审阅”页、审阅轨迹、可撤销的删除、归档、日期选择器、“转为任务”对话框及 Notify 的待办。见[验收记录（英文）](../../docs/orbit-upgrade-verification.md)；删除回执、归档标记和审阅状态在多设备间的表现仍未验证。**其他宿主 UI 交互、其他主题下的原生渲染、白板／Tasks／Bases 交互、Identity 提醒收件箱／状态计数／提示行为、系统横幅的实际显示及跨设备同步／投递仍未经验证。** 真实 Properties／提及／斜杠界面、嵌入式实时预览输入框及中文输入法输入、看板的各种布局、拖放、键盘／主题、白板原文卡片／锚点渲染与编辑、Tasks 重复规则、Bases 属性协调、实时预览生命周期、CLI 执行、崩溃及多设备冲突都需要隔离宿主验收。不要仅为验证使用私有／共享仓库或付费模型调用。已安装文件、本地构建或手动同步都不是验收证据。
 

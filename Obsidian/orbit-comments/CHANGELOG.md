@@ -3,7 +3,44 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
-Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.9).
+Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.12).
+
+### Development build 0.1.0-dev.12
+
+#### Improved
+
+- A sent comment shows in place at once, marked as saving, and becomes the thread when the write lands; if saving fails, the text returns to the editor with the reason, or, while you write something else, the comment offers Retry and Edit; a retry after a timeout never posts twice.
+- Discussions on Board rows and cards, in Posts and on decision cards in notes show only a button with their count and load when opened; a folded thread renders only the comments it shows, and liking, resolving and deleting no longer redraw the whole thread: the pressed button shows that the action is running.
+- Typing in a note without comments does no margin layout work, and a commented note re-arranges its margin only when lines move; margin notes move and appear within 100 ms, changing only position and opacity.
+- Moving the caret through underlined text opens a thread only once the caret rests; the comment popover uses the shared floating panel, with an icon button to close it, and repositions at most once per frame while you scroll.
+- Opening a thread from Board and elsewhere opens its note at once and refreshes its place in the background.
+- At start, Orbit Comments reads its data once, takes comment places from this device's cache and checks the notes on screen first, refreshes notes once Identity's records are ready (underlines and margin places no longer vanish and get recomputed meanwhile), and reads other members' changes from Git only when Obsidian is idle; it evaluates 64 modules at load instead of 86 and awaits two reads instead of four.
+- Comment views refresh only when comments or reactions change, and Orbit Sync's own commits no longer cause Git reads.
+- Plain-text comments appear at once instead of waiting for the renderer.
+- Orbit Comments no longer carries old copies of five word lists, so wording fixes in them show in Comments too.
+
+#### Fixed
+
+- When a note reloads as a whole (for example after a pull), underlines and margin notes stay on the commented passage instead of landing on unrelated text; a short commented phrase that is cut and pasted next to its old context keeps its comment; typing at the start of a passage nested in another thread no longer leaves a gap in the outer underline.
+- Unsent comments and replies survive when Orbit Sync reloads Orbit Comments, kept on this device per account, and Orbit Sync no longer reloads Orbit Comments while you write or send a comment or while a reply waits to be retried; a comment draft in progress stays open when its note is renamed.
+- An open note no longer misses other members' new threads when refreshes overlap, and a note that cannot be read no longer keeps the underlines of other notes waiting.
+- The text no longer flickers between two widths when making room for the margin brings up a scrollbar.
+- Opening a thread the margin does not list, such as a resolved one, shows its popover at once instead of after 1.5 seconds, and the thread popover shows the saved passage while it loads instead of saying the text was changed or removed.
+- Closed pop-out windows no longer stay in memory; disabling Orbit Comments removes its passage buttons from open Reading views.
+- In Reading view, the margin of a note with embeds no longer attaches to a hidden embed, thematic breaks (`---`, `- - -`) no longer disturb comment underlines, and bars return to normal after a "show in the document" flash.
+- The margin's Unresolved/All choice is kept per account.
+- Replying to a document comment while someone edits the note no longer disables Send at every save of the note; comment position hints that two devices kept deleting and writing back, which made extra sync commits, are settled.
+- The Comment on selection button stays busy until the comment is captured, so a second press does not capture twice.
+- An outside image in a comment is removed entirely instead of leaving an empty image (or its alt text) behind.
+- A comment, archive or deletion that was saved is no longer shown as failed when a sync brings a broken file at the same moment, so a retry no longer posts the same comment twice.
+
+#### For agents and developers
+
+- Drafts live in `orbit-comments-drafts:<login>` (local storage, this device only; at most 64 entries and 200,000 characters), the margin choice in `orbit-comments-show-resolved:<login>`, and comment places per device and account in `.obsidian/plugins/orbit-comments/snapshots/comment-locations.<device>.json`, never in Git.
+- Views start after Identity's `identity:journal` milestone (fallback 10 s); Git reads wait for `idle`; Comments registers the changes view only at its first open; `orbit-comments:ready` fires when the views start. The plugin answers `hasUnsavedWork()`, which Orbit Sync's reloads wait for.
+- The comments service gains `commentsRevision`, frozen shared `location(id)`, cached `query({ path })` per change epoch, and `adminAccess()` in place of `admin()`; anchor hints of another device are removed only when they predate what this device holds, or after 30 days.
+
+### Earlier development builds
 
 - **348x faster anchor resolution, 16x faster diffs, and Reading-view rail clamping (0.1.0-dev.9).** Added revision-keyed exact/fuzzy anchor caches with binary-searched line tables (348.6x benchmark speedup), cached word-token `diffLines` in the changes view (16.4x speedup), and clamped Reading-view margin rail positions cleanly when a note shrinks.
 

@@ -26,7 +26,7 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 | [Orbit Comments](Obsidian/orbit-comments/) | 正文旁页边的便签式评论（实时 Markdown／LaTeX）、选区评论、成员色叠层下划线、赞同／不赞同，并为 Board 与 Decisions 的讨论提供评论服务 | Obsidian + Orbit Identity | [简体中文](Obsidian/orbit-comments/README.zh-CN.md) · [English](Obsidian/orbit-comments/README.md) |
 | [Orbit Notify](Obsidian/orbit-notify/) | 根据只读 Git 动态（含 `@所有人` 在内的提及、评论、编辑、决策结果）、Orbit 提醒和 Agent 审阅请求发出 macOS／Windows 原生横幅；双分区收件箱、合并、延后及本地去重 | Obsidian 桌面端 + Orbit Identity | [简体中文](Obsidian/orbit-notify/README.zh-CN.md) · [English](Obsidian/orbit-notify/README.md) |
 | [Orbit Sync](Obsidian/orbit-sync/) | 共享笔记库的桌面端 Git 同步：在一个周期内提交、拉取、不写冲突标记地合并同时进行的编辑并推送，附冲突记录及团队共享的插件设置 | Obsidian 桌面端 + Orbit Identity | [简体中文](Obsidian/orbit-sync/README.zh-CN.md) · [English](Obsidian/orbit-sync/README.md) |
-| [Orbit Projects](Obsidian/orbit-projects/) | 把团队笔记库的项目文件夹绑定到 GitHub 仓库：在 Obsidian 中查看议题和拉取请求，用自己的 GitHub 账号审阅，并把最终页面以拉取请求发布；GitHub 的内容不会写入笔记库。从 0.1.0 开发版起属于 Orbit 协作套件 | Obsidian 桌面端 + Orbit Identity | [简体中文](Obsidian/orbit-projects/README.zh-CN.md) · [English](Obsidian/orbit-projects/README.md) |
+| [Orbit Projects](Obsidian/orbit-projects/) | 把团队笔记库的项目文件夹绑定到 GitHub 仓库：在 Obsidian 中查看议题和拉取请求（先显示本设备保存的列表），用自己的 GitHub 账号执行一步操作和审阅，在 Orbit Notify 中提示审阅请求，并把最终页面以拉取请求发布；GitHub 的内容不会写入笔记库。从 0.1.0 开发版起属于 Orbit 协作套件 | Obsidian 桌面端 + Orbit Identity | [简体中文](Obsidian/orbit-projects/README.zh-CN.md) · [English](Obsidian/orbit-projects/README.md) |
 | [Orbit Personal](Obsidian/orbit-personal/) | 给个人笔记库用的五个插件（含与屏幕外观一致的 PDF 导出）：任务、对 Agent 所写页面的审阅、带到期横幅的待办、库内改动的动态，以及分成 Human 和 Agent 两部分的文件列表。没有账号，没有人名，不用 Git | Obsidian 桌面版 1.14+ | [简体中文](Obsidian/orbit-personal/README.zh-CN.md) · [English](Obsidian/orbit-personal/README.md) |
 | [WeChat Gateway](Gateways/wechat-gateway/) | 仅绑定者可用的微信 Pi 入口，使用 Pi 当前工具配置，支持持久并行任务、双向媒体、引用续聊、共享偏好／目标、有界任务／每日记忆、单独开启的小时反馈、指定范围复盘、有上下文的提醒及静默等待的编号结果 | Pi、微信 ClawBot；macOS 后台服务 | [简体中文](Gateways/wechat-gateway/README.zh-CN.md) · [English](Gateways/wechat-gateway/README.md) |
 | [Pi Metrics](Pi/pi-metrics/README.zh-CN.md) | 活动 TTFT／TPS 和性能优先单行页脚；显式接入子／其他智能体观测，显示原生用量及独立的 Translator 收据小计 | Pi 1.1.0+ | [简体中文](Pi/pi-metrics/README.zh-CN.md) · [English](Pi/pi-metrics/README.md) |
@@ -113,12 +113,14 @@ Comments 以正文旁页边的便签显示讨论，无需右键即可显示选�
 
 完整产品指南与技术契约请参阅 **[Orbit Tools 文档库](docs/README.md)**：[简体中文产品指南](docs/human/zh-CN/orbit-collab/index.md)、[English Product Guides](docs/human/en-US/orbit-collab/index.md) 与 [Agent 与工程规范（英文）](docs/agent/orbit-collab/README.md)。
 
-这些插件作为套件 **Orbit Collab** 一起发布，最新正式版本为 **0.0.9**（Identity、Board、Decisions 为 0.0.9；Comments、Notify、Sync 为 0.0.8；Orbit Split View 为 0.0.7；Diagrams 为 0.0.2；Orbit Cards 为 0.0.5；`orbit-collab` 分支 **0.1.0-dev.11** 开发构建中的第十个插件 Orbit Projects 为 0.0.1）。每次发布的套件版本和各插件版本记录在 [`suite.json`](Obsidian/orbit-collab-core/suite.json)；插件只在发布的文件有变化时升版本（[版本规则（英文）](docs/releases.md#orbit-collab-versions)）。本实现借鉴 Linear／Notion 的交互方式，不是完整功能替代。Git 身份不是认证，同步不是实时的，结论须由所有者明确记录。[共享设计、参考、构建、检查和信任边界](Obsidian/orbit-collab-core/README.zh-CN.md)说明了具体限制。无需下载依赖即可构建并检查：
+这些插件作为套件 **Orbit Collab** 一起发布，最新正式版本为 **0.0.9**（Identity、Board、Decisions 为 0.0.9；Comments、Notify、Sync 为 0.0.8；Orbit Split View 为 0.0.7；Diagrams 为 0.0.2；Orbit Cards 为 0.0.5；`orbit-collab` 分支 **0.1.0-dev.12** 开发构建中的第十个插件 Orbit Projects 为 0.0.1）。每次发布的套件版本和各插件版本记录在 [`suite.json`](Obsidian/orbit-collab-core/suite.json)；插件只在发布的文件有变化时升版本（[版本规则（英文）](docs/releases.md#orbit-collab-versions)）。本实现借鉴 Linear／Notion 的交互方式，不是完整功能替代。Git 身份不是认证，同步不是实时的，结论须由所有者明确记录。[共享设计、参考、构建、检查和信任边界](Obsidian/orbit-collab-core/README.zh-CN.md)说明了具体限制。无需下载依赖即可构建并检查：
 
 ```sh
 pnpm --dir Obsidian/orbit-collab-core run build
 pnpm --dir Obsidian/orbit-collab-core test
 ```
+
+测试命令先确认已提交的插件包与源码一致，再一次运行两个核心和全部十个插件的离线测试（[开发约定（英文）](Obsidian/orbit-collab-core/docs/development.md#testing-rules)）。
 
 只对已授权的笔记库运行各插件安装器。GitHub Release 附带每个插件的 `main.js`、`manifest.json` 和 `styles.css`；未上架 Community Plugins。
 

@@ -1,7 +1,9 @@
 # Testing the Orbit collaboration suite
 
 The suite has two kinds of checks: the offline Node suites (fast, no Obsidian) and the isolated end-to-end harness in
-`e2e/`, which runs the real plugins in real Obsidian instances that sync through Git. This page covers the harness.
+`e2e/`, which runs the real plugins in real Obsidian instances that sync through Git. This page covers the harness;
+the offline suites run with `pnpm --dir Obsidian/orbit-collab-core test`
+([development conventions](development.md#testing-rules)).
 
 The harness never touches a real vault. It never opens `obsidian://` URLs and never starts or drives the user's own
 Obsidian. Every run builds its own environment in the system temp folder and removes it afterwards.
@@ -27,6 +29,9 @@ node e2e/run.mjs release team-config                   # selected scenarios
 node e2e/run.mjs --fixture teamhub                     # every scenario of the TeamHub-shaped fixture
 node e2e/run.mjs --fixture teamhub board notify        # selected scenarios of that fixture
 node e2e/run.mjs --fixture teamhub --from <ref> upgrade  # the upgrade from an older commit's build to this checkout's
+node e2e/run.mjs --fixture teamhub startup             # the startup scenario, measured on this build
+node e2e/run.mjs --compare <ref>                       # the perf scenarios on that commit's build, then on this checkout
+node e2e/run.mjs --help                                # the options and exit codes
 pnpm test:e2e                                          # same as node e2e/run.mjs
 ```
 
@@ -38,27 +43,65 @@ Options:
 - `--from <git ref>` starts the vault on the build of an older commit and runs the scenarios marked as upgrade
   scenarios, which install this checkout's build into it the way a maintainer does. Without `--from`, upgrade scenarios
   are not chosen.
+- `--compare <ref>` runs the perf scenarios (`startup`) twice, each side in an environment of its own: first on the
+  build of that commit, then on this checkout, and compares the two ([the startup scenario](#the-startup-scenario)). It
+  implies `--fixture teamhub` and cannot be combined with `--from`. A plain run leaves the perf scenarios out unless
+  they are named.
 - `--keep` keeps the environment folder for inspection. Its path is printed. Remove it with
   `node e2e/env.mjs destroy <root>`.
+- `--keep-results <n>` removes all but the newest `n` result folders after the run.
 - `--sync-json <file>` uses a copy of another `sync.json`, for example the policies planned for TeamHub. The
   `maintainers` list is replaced with `maint`. Only the copy is used; the source file is never written.
-- `ORBIT_E2E_TMP=<dir>` puts environments and results somewhere other than `os.tmpdir()`. It must not be inside a Git
-  repository.
+- `ORBIT_E2E_TMP=<dir>` puts environments and results somewhere other than `os.tmpdir()`. The harness refuses a folder
+  inside a Git work tree, the Orbit Tools checkout, TeamHub, a vault (a folder with `.obsidian`) or the Orbit Labs
+  workspace.
+- `ORBIT_E2E_PERF_REPEAT=<n>` sets how often the perf scenarios repeat each measurement (default 3).
+- `ORBIT_E2E_KIT_BASELINE=<results folder>` makes the `kit` scenario compare the computed styles of every kit control
+  with those of an earlier run.
 
 Every scenario prints `PASS`, `FAIL` or `BLOCKED`, with one line of evidence for each check. `BLOCKED` means that the
 build lacks a feature the scenario needs, such as a missing API or an internal method that a scenario drives because a
 background host shows no dialog, and that no check failed before that point. Results go to
 `<tmp>/orbit-e2e-results/<timestamp>/` and stay there after the run:
 
-- `results.json`: every check with its evidence, screenshot paths and the teardown report.
+- `results.json`: the environment (`fixture`, `from`, `compare`), and per scenario its status, checks with evidence,
+  notes, screenshot paths, timed `steps`, the result of each deferred clean-up (`cleanups`) and what the device reset
+  changed (`reset`), with `side` in a `--compare` run; then the scenarios not run, modules that did not load, each
+  device's start (`setup`) and the teardown report.
+- `perf.json`: after a perf scenario, the machine, every sample per side, the compared rows and the caveats of the
+  numbers.
+- `kit-computed-<theme>.json`: after the `kit` scenario, the computed styles of the kit controls.
 - `run.log`: the console output.
 - `shots/*.png`: screenshots. Each scenario takes its own, and a failed scenario adds an `end` screenshot of every
   device it used.
 - `<device>-obsidian.log`: Obsidian's output.
 - `<device>-console-errors.txt`: console errors, when there were any.
 
-The exit code is 0 when every scenario passed, 1 when one failed or teardown could not be verified, and 2 when the only
-problems are blocked scenarios, or when no scenario fits the chosen environment.
+The exit code is 0 when every scenario passed, 1 when one failed or teardown could not be verified, 2 when the only
+problems are blocked scenarios, when no scenario fits the chosen environment or for a usage error, and 128 + n when
+signal n stopped the run.
+
+### Writing a scenario
+
+A scenario is a module in `e2e/scenarios/` whose default export names its `name`, `title`, `devices`, `fixture` and,
+when it needs more than the default, `timeout`; `perf: true` marks a perf scenario and `upgrade: true` one that needs
+`--from`. Its `run(ctx)` gets:
+
+- `ctx.check(label, ok, evidence)`, `ctx.note(text)`, `ctx.shot(host, name)` and `ctx.require(ok, reason)`, which ends
+  the scenario as `BLOCKED` when the build lacks what it needs;
+- `ctx.step(title, fn)`, which times a step into `results.json`;
+- `ctx.defer(cleanup)`, for every restore that must outlive the scenario: deferred clean-ups run in reverse order
+  after the scenario ends, also after a timeout, each in a scope of its own with its own deadline. A `finally` block
+  does not do that: after a timeout the scenario's scope refuses every further host call;
+- `ctx.consoleErrors(host, pattern)`, the console errors the host logged since the scenario started;
+- `ctx.signal` and `ctx.sleep`, which end with the scenario;
+- `ctx.setup`, `ctx.env`, `ctx.results`, `ctx.device(name)`, and for perf scenarios `ctx.side` (`before` or `after`)
+  and `ctx.perf` (`record(name, value, unit)` and `sample(name, measure)`).
+
+After each scenario the runner resets every device it used: it clears viewport emulation, closes dialogs, menus and kit
+overlays, and restores the theme, the sidebars' state and widths and the plugins it found enabled at the start; what it
+had to change is in `reset`. Probes that
+several scenarios use are in `e2e/probes.mjs` and `e2e/probe.mjs`.
 
 ## What the environment contains
 
@@ -71,11 +114,10 @@ workspace. The folder holds:
   is the HOME of its Git and Obsidian processes, and its own `userdata/`, the Obsidian profile. Git never reads the
   user's configuration: `GIT_CONFIG_GLOBAL` points into the environment and `GIT_CONFIG_NOSYSTEM=1` is set.
 - The default devices: `maint` (login `maint`, the maintainer), and `bob1` and `bob2`, two devices of the member `bob`.
-- `build/`: the plugins built from this checkout. `build.mjs --out` bundles every plugin with a `src/plugin.js` (Orbit
-  Identity, Board, Decisions, Comments, Notify, Sync, Projects and Cards) into a folder named after the plugin's id
-  (Orbit Cards: `orbit-tweet-card`); the `main.js`, `manifest.json` and `styles.css` of Orbit Split View and Diagrams,
-  whose `main.js` is their source, are copied as they are. That makes ten plugins. The repository bundles are never
-  rewritten. The builds are committed into the fixture, as TeamHub shares them, and `community-plugins.json` lists every
+- `build/`: the plugins built from this checkout. `build.mjs --out` bundles all ten plugins from their `src/` into
+  folders named after the plugin ids in `plugins.mjs` (Orbit Cards: `orbit-tweet-card`); for an older tree
+  (`--from`, `--compare`) a plugin that build does not bundle has its `main.js`, `manifest.json` and `styles.css`
+  copied as they are, and a plugin folder that tree lacks is skipped. The repository bundles are never rewritten. The builds are committed into the fixture, as TeamHub shares them, and `community-plugins.json` lists every
   plugin of the build, Identity first.
 - With `--from <ref>`: `old-src/`, the `Obsidian/` sources of that commit (read with `git archive`, without a worktree
   or a checkout), whose build goes to `build/` and starts the vault, and `next-build/`, this checkout's build, which an
@@ -119,11 +161,13 @@ it, add a shot and update the pictures after a build is in [the guide runner's p
 
 ## The local stand-in for GitHub
 
-`e2e/mock-github.mjs` answers the GitHub REST endpoints that Orbit Projects calls, for the `projects` scenario. It
-listens on `127.0.0.1` only, on a free port, and holds one synthetic repository (`acme/widgets`: issues, pull requests,
-comments, reviews, changed files and checks); `startMockGitHub({state, token})` returns its URL and the list of every
-request it received. It supports ETags (304), and the token a plugin sends is only compared with the one the scenario
-set. Nothing leaves the machine, and no real repository, user or token is involved. The `cards` scenario needs no
+`e2e/mock-github.mjs` answers the GitHub REST endpoints and the GraphQL queries that Orbit Projects calls, for the
+`projects` and `startup` scenarios. It listens on `127.0.0.1` only, on a free port, and holds one synthetic repository
+(`acme/widgets`: issues, pull requests, comments, reviews, changed files, checks, branches and matching refs);
+`startMockGitHub({state, token, rules})` returns its URL and the list of every request it received. It supports ETags
+(304), keeps rate budgets per resource like GitHub's (`core`, `graphql`, `search`), and `rules` can delay, hold or
+refuse requests (offline, SAML SSO) to test the loading and error states. The token a plugin sends is only compared
+with the one the scenario set. The stand-in does not answer the GraphQL mutations of Orbit Projects' one-step actions, so no scenario drives them. Nothing leaves the machine, and no real repository, user or token is involved. The `cards` scenario needs no
 server: it replaces Orbit Projects' API with a stub that answers from "its cache".
 
 ## How the hosts are isolated
@@ -154,7 +198,10 @@ session opened it and whether its dialog shows) and logs one `start —` line pe
 release as they do for a hand.
 
 Before any plugin loads, and again after every reload, `window.Notification` is replaced with a recorder
-(`window.__e2eBanners`), so no banner reaches the user's screen. The clipboard APIs (`navigator.clipboard` and Electron's
+(`window.__e2eBanners`), so no banner reaches the user's screen. After the plugins are enabled the harness checks that
+the recorder was installed before any plugin loaded (a vault window that started first is reloaded); when it is not in
+place, the run stops before any scenario. The `startup` scenario also sends Notify's test banner after each launch and
+requires it to reach the recorder. The clipboard APIs (`navigator.clipboard` and Electron's
 `clipboard`) write to `window.__e2eClipboard`, so the user's clipboard is never touched.
 
 Teardown always runs, also on errors, Ctrl-C and SIGTERM:
@@ -179,7 +226,7 @@ The teardown result of each device is in `results.json`.
 | `split-drag` | classic | maint | With the Agent pane unfolded first (it starts folded since 0.1.0-dev.5), a note dropped from the Human section onto a folder row in the Agent section moves into that folder on disk, the target folder is highlighted, and the note is then listed only in Agent. A note dropped on `Archive` moves to `Archive/<its path>`: `Archive/项目` is reused, only the missing folders are created, and no folder is duplicated. Two undos reverse both drops exactly: the files go back, the created folder is removed, and no `workspace` property is left. |
 | `team-config` | classic | maint, bob1 | With the Agent pane unfolded on both devices, maint turns Split Explorer's Show hidden items off and opens the local graph in the right sidebar. maint's sync writes `tools/obsidian/plugins/orbit-split-explorer.json` (`showHidden: false`) and `tools/obsidian/layout.json` (with no search queries in it). After one sync, bob1 applies the setting live in the same plugin instance, so `.agents` disappears. The team layout applies only at startup: bob1's sidebars stay as they are, `api.status().teamLayoutPending` is true (the status panel shows `团队布局已更新 · 下次启动时生效`), and the `orbit-sync:apply-team-layout` command then adds the local graph and clears it. bob1's own `author` stays. |
 | `release` | classic | maint, bob1 | maint commits a release record (§2.3) with its fix record and update guide. bob1's Notify shows one release activity row, `maint 发布了 Orbit 协作套件 0.0.3`, at most one banner, and, in the To-do tab, the to-do `更新到 Orbit 协作套件 0.0.3` with the buttons 查看更新说明 and 复制更新提示词, and `restart` (重启 Obsidian) among `api.actions(id)`. The record carries the optional `prompt` field, with the same text as the guide's ```` ```text ```` block, and copying yields exactly that text. A record that bob commits, even one with `"by": "maint"`, produces nothing on maint. |
-| `projects` | teamhub | maint, bob1 | maint binds `产品与研发/示例项目` to `acme/widgets` of the local stand-in through `projects.set`; the binding file is written under `Tools/obsidian/`, reaches bob1 with one sync together with the team setting `apiBase`, and bob may not change it. Nothing is requested from GitHub before bob1 connects; a token whose account is someone else's is refused, naming both accounts and not quoting the token; bob1 then connects with a pasted test token as `@bob`. bob1 lists pull request #3 with "review requested", and a second refresh sends `If-None-Match`. The body shows from GitHub's HTML with the `<script>` gone, the `<img>` as a link with its alt text, `![[x]]` as text and no attribute from GitHub kept. Approve posts one review with the token; afterwards the row stays under "Related to me" and reads approved, also after a refresh. Publishing creates the branch `docs/<slug>-<date>`, puts the file without the suite's properties, opens the pull request and gives the page `orbit_published`. Before bob1 connects, no card address is answered. A repository address, a commit address and a pull request's sub-page each cost one GET with the token and answer `kind: "repo"`, `"commit"` and `"pull"` with the fields Orbit Cards draws; a second call and a short commit SHA answer from the device cache with no request, and the cached commit has no `files`. With no `docs` in the binding the proposed path is `docs/human/zh-CN/项目说明.md` for the Chinese page and `docs/human/en-US/Overview.md` for an English page, which is published there with a card's width removed and an escaped pipe and an ordinary link kept. With a rule that keeps the folder to maint and `enforce` on, publishing the page from bob1 is refused naming `@maint`, through `publishPage` and through the command (its notice), and nothing reaches the stand-in; the rule and `enforce` are reset afterwards. Nothing read from GitHub reaches the vault, the GitHub cache is ignored by Git, and every request went to the stand-in with the token. |
+| `projects` | teamhub | maint, bob1 | maint binds `产品与研发/示例项目` to `acme/widgets` of the local stand-in through `projects.set`; the binding file is written under `Tools/obsidian/` and reaches bob1 with one sync, and bob may not change it; the API address (`apiBase`) stays on the device that set it, so the scenario points each device at the stand-in. Nothing is requested from GitHub before bob1 connects; a token whose account is someone else's is refused, naming both accounts and not quoting the token; bob1 then connects with a pasted test token as `@bob`. bob1 lists pull request #3 with "review requested", and a second refresh sends `If-None-Match`. The body shows from GitHub's HTML with the `<script>` gone, the `<img>` as a link with its alt text, `![[x]]` as text and no attribute from GitHub kept. Approve posts one review with the token; afterwards the row stays under "Related to me" and reads approved, also after a refresh. Publishing creates the branch `docs/<slug>-<date>`, puts the file without the suite's properties, opens the pull request and gives the page `orbit_published`. Before bob1 connects, no card address is answered. A repository address, a commit address and a pull request's sub-page each cost one GET with the token and answer `kind: "repo"`, `"commit"` and `"pull"` with the fields Orbit Cards draws; a second call and a short commit SHA answer from the device cache with no request, and the cached commit has no `files`. With no `docs` in the binding the proposed path is `docs/human/zh-CN/项目说明.md` for the Chinese page and `docs/human/en-US/Overview.md` for an English page, which is published there with a card's width removed and an escaped pipe and an ordinary link kept. With a rule that keeps the folder to maint and `enforce` on, publishing the page from bob1 is refused naming `@maint`, through `publishPage` and through the command (its notice), and nothing reaches the stand-in; the rule and `enforce` are reset afterwards. Nothing read from GitHub reaches the vault, the GitHub cache is ignored by Git, and every request went to the stand-in with the token. |
 | `cards` | teamhub | maint, bob1 | A link titled "card" to a GitHub issue renders a card from a stubbed Orbit Projects API, with the title, the issue number and the state, while a link inside a sentence stays a link. The card menu's "show as link" removes the title, and Reading view shows no card any more. A GitHub URL pasted on an empty line becomes the short card link, pasted inside a line a short link without "card"; only the line that holds the link alone shows a card in Live Preview, and one undo removes the whole pasted link. The request policy refuses `http://127.0.0.1`, `https://10.0.0.5/x` and `file:///etc/hosts`. Resizing, with real mouse input through CDP and the cards' data seeded into the card cache or answered by the Projects stub (the device's switch for network requests is on meanwhile): every card kind (X posts with and without media, a GitHub issue, pull request, repository and commit, a web page) at its minimum width (X 280 px, link cards 240 px), at the default 550 px and as wide as the column, with nothing sticking out of a card, photographed in the light and the dark theme. In Live Preview cards start at the column's edge, only the hovered card shows its handle, a drag changes the width live while the card keeps its element, the release writes `\|<width>` into the link text with the cursor where it was, one undo restores the width, a plugin reload shows the saved width in both views, a double click on the handle removes it, and a bare X link becomes `[X @sample\|<width>](url "card")` in one undoable edit. In Reading view a drag writes through the vault, a write right after an edit above the card lands on the card's own line, and a centred card shows both handles, sits in the middle of the column and grows by twice the drag of its start edge. Edit rules (the scenario also uses `bob1`): while maint enforces the folder owners' rules on a folder of its own, bob1's card of a note there shows no handle in Live Preview or Reading view, the switch and the resize are refused with a notice that names `@maint`, the note stays as it was, and the handles come back once the rules are lifted. |
 | `split-view` | teamhub | maint, bob1 | New note from the middle pane lands in the folder clicked there, not next to the note opened in the upper pane, and New folder from a pane's empty area lands in the pane's folder, not at the vault root. bob may not create at the vault root or inside the protected `Guides/`, and nothing is created there. The Agent pane starts folded on both devices and its stored size stays as it was. A saved split is written to `Collaboration/log/explorer/`, no `.split-explorer-history/` folder is written, and no list shows the history file. A folder's tooltip names the owners of the folder above with 继承自 and the duty, a folder with a rule of its own names its owners first, and the tooltip is empty once the rules are gone. 待审阅 on bob1 counts every page that waits for bob, of any kind, in the upper pane (the vault root's page included) and the middle pane, and leaves out pages that wait for maint only, approved, archived and unreviewed ones; each count is the length of its list, the two add up to the Board's Reviews tab count and the lists hold exactly the Board's pages, also on maint. On, the tree is hidden and the list draws 30 rows, then the rest when its end comes into view, in the tree's order, with 需修改 and 第 N 轮 chips, the button pressed with the count and 日志 and Agent 文档 disabled; ↓ moves through the list and not the hidden tree, Enter and a click open the page, and the open page is marked. An edit of a waiting page's text asks Identity nothing. Each change shows within 2 s: a request for changes, an approval, reviewers added and removed, a move between panes, a rename, a move into the archive, a deletion and a review requested on a new page; after a sync the page bob sent back waits for maint, and its revision returns to bob1 in round 2 within 3 s. With nothing waiting the list says so; off, the tree comes back with its scroll position, first row, open folders and switches. The command 显示待我审阅的页面 lists the upper pane's pages, and without Orbit Identity the switch is hidden and comes back with the same counts. A new request for review (`api.reviews.request`, bridge `review.request`): after maint approved a page, bob, who is not its reviewer but may edit it, asks again; the page reads pending in the next round with the banner 待 maint 审阅, on bob1's disk and, through one sync, byte for byte on maint's; maint's 待审阅 counts it, its review row waits for maint and Notify shows maint a new review to-do (a new ID). Asking again while it is pending, through the API and the bridge, changes no byte. On a page bob may not edit (owned by maint, open to its participants) the request is refused with the reviewers-only message and the file stays as it was. |
 | `board` | teamhub | maint, bob1 | On bob1, Related to me lists the mention of bob and not the `@all` paragraph until **Include @all** is on (kept in the device's local storage, `data.json` unchanged), and leaves out an inline to-do assigned to maint in a note bob owns. A mention that bob1 converts is listed once, as the task. The To do column of the board layout draws 30 cards and more when its end marker comes into view; in a Board opened again, the list draws its To do group in pages of 30 and the rest at its end. `task.create` accepts `parentId`, `related` and `children`, and bob1 shows the same relations after one sync. A whiteboard move is saved through `board.layout.set` into maint's own file under `state/boards/default` and reaches bob1; the whiteboard's controls sit in the header's second row. Connecting two cards as subtask sets the parent; an edge that would close a cycle is refused with a message, writes nothing and keeps the refusal on the card. On a seeded board (a roster of four members, 60 tasks over five statuses with priorities, labels, projects, due dates and subtasks, three votes, three discussions and three pages under review, of which the votes and discussions are only noted): the four layouts switch and persist in local storage, also after the Board is reopened, and never in `data.json`; priority, due date (date picker), assignees and status set in place write the task while the list and the other rows stay (the status change moves the row to its group); the table's headers sort by due date and priority both ways; Display groups by assignee; two filters show two chips and removing one keeps the other; the Project column hides and comes back; a folded group stays folded after the Board is reopened; at 600 px the header is one 36 px row with controls in More; Display shows its label while hovered; the header stays one row on every tab at 1,200 and 600 px in both themes; Display fits a 900 px window; New task, opened for real in a window 800 px tall, stays in the window and shows its footer, and every field scrolls into reach above the sticky footer, those behind 更多字段 once that disclosure is opened; Cancel, clicked by hand, closes it and creates no task; no console error comes from the Board. Screenshots of every layout and tab at both widths and themes, the edits, the popovers and the narrow header. |
@@ -192,9 +239,36 @@ The teardown result of each device is in `results.json`.
 | `kit` | teamhub | maint | A gallery of every helper of `ui-kit.js`, built in a tab of the test host (the scenario evaluates the module and its relative requires in the page, with Obsidian's `Scope` and a stand-in `setIcon` that takes the icons from Obsidian), is photographed in the light and the dark theme with the tab 1,000 and 600 px wide, with an expanding button hovered, the Display popover open, a toolbar's More menu open and a group folded, plus five 2× close-ups. Buttons are 24, 28 and 32 px high, icon buttons 28 and 24 px, a segmented control 28 px and a toolbar 36 px; an expanding label is 0 px wide at rest, wider while hovered and folds back; the segmented thumb moves to the chosen option; the popover opens 8 px from its anchor with focus inside, Escape closes it and returns focus, and its document and window listeners are gone once it is closed; in Identity's member picker, a real dialog, Escape closes only the popover and gives the focus back to its anchor, and the next Escape closes the dialog; a 360 px toolbar folds into More and stays one 36 px row, and More, clicked by hand, lists what folded; a folded group's body is 0 px high and hidden; the kit sweep's additions have a section of their own, with checks that a trailing chevron turns over while its button is expanded, a link wraps inside its sentence, value chips have only the parts they need, and the avatar filter toggles members by avatar and in its +n popover, dims the others and clears; meta lines have a section too (one line, the same line drawn by the separator rule before 0.1.0-dev.6, the line wrapped at 200 px, and a card's meta line with a plain item), measured in both themes at both widths: no item draws a separator before it, no wrapped line starts with "·", a separator stays on the last line of its item, and on one line every item and the line's end sit within 1 px of where the old rule put them, at the same height; from 0.1.0-dev.7 the scenario also loads `ui-widgets.js` and `ui-charts.js`, and the gallery's section of widgets and charts holds a home-screen grid with a tile of each size family, figures and every chart on synthetic numbers (with the statistics dashboard's additions: legend keys with icons and totals, rows that a table's `decorate` marks, small figures in a row of facts and a change shown as a multiple) and a second grid in edit mode: the grid packs its tiles in columns (an even count from five up) and every chart draws; no console error comes from the kit or its widgets and charts. |
 | `undo` | teamhub | maint, bob1 | Text typed in Live Preview and undone 0.45 s later stays gone in the editor, the view's `data` and on disk for 6 s: after a wait, after Obsidian's own Reading-view toggle 60 ms later, after an Orbit Sync cycle between the undo and the editor's save, and after a pull of bob's change to the same note and to another note (bob's changes arrive). Orbit Sync's merge of an open editor after a pull, with its race placed by a hook around Git's fast-forward (Obsidian's reload held until the hook ends): an undo right after Obsidian's save, which landed after Git's write, stays undone with bob's change (failed on 0.1.0-dev.5), typing whose save Git's write overwrote comes back with bob's change, and text typed right after the merge read the editor (placed by a wrapper on the session's read) survives in the editor and on disk with bob's change (lost on 0.1.0-dev.5). Every write to the test notes is recorded with its caller. `ORBIT_E2E_UNDO_PASSES=all,none,single,d1` runs the diagnosis instead: the sequences above apart from the typing race, plus a switch to Reading view inside Obsidian's 10 ms window, a key pressed while the main thread is busy and an undo after another tool's change, with all plugins, with every Orbit plugin disabled and with one plugin at a time (details in `undo-diagnostics.json`). |
 | `sweep` | teamhub | maint | Every dialog and view that the kit sweep moved onto the UI kit opens in the vault window (`app.setting.close()` first) and is photographed in the light and the dark theme, some at 600 or 1,600 px and as 2× close-ups. Phase A: the decision card with its thread, Browse decisions, the decision dialog with its thread and the armed delete, the change history, New decision with More settings, the date picker, the member and task pickers, the quick vote, a Board task's thread, a note's margin thread and the same thread in the comment popover, the reminders dialog, the Orbit Board view of a Base, Orbit Projects' list, item, **Connect GitHub**, **Publish** and settings, and Diagrams. Phase B: the margin's header (forced to show), a new comment's draft, the folded chip, the selection action, a note in Reading view whose paragraphs precede a table, a code block and a card, Identity and members, the member card, a new note, a member's profile, a document's priority and permission, the owners dialog (both pages) and bar (drawn once with a stand-in verdict, since a maintainer may edit everything), the getting started guide, the two maintenance reports and the settings of Identity and Comments; and Orbit Sync's status panel, drawn once with two stand-in held changes and two held deletions (nothing is written), its discard confirmation (left through Cancel) and its settings. Every button carries a kit class or is a listed exception; one-line kit buttons are 24, 28 or 32 px high, in threads too (the Board's task thread is only noted); in Reading view the table, the code block and the card stand where they stand without the passage action, while the old float rule pushes at least one of them down; dialog footers keep the kit order (after the spacer only quiet or secondary buttons and the primary one last), Orbit Sync's too; the hooks are there (`data-action`, `data-option`, `data-field`, `data-source`, `data-tab`, `data-scope`, `data-step`, `data-topic-id`); 暂停 and 立即同步 carry `data-action` (`pause`, `sync-now`), Sync now is the panel's primary action, the held changes and deletions carry theirs, and the discard confirmation keeps the change on Cancel (`keep`) with the red confirmation on the right; the guide's closing button reads 关闭指南; the owners dialog's tabs sit on the page's divider with the kit's section gap and the page has one notice; the member card's 历史别名 (drawn once with a stand-in alias) keeps the section spacing and divider; Orbit Projects writes its times as the suite does; an item's checks and files are the kit's disclosures; Split View's button for a new note carries `data-action="new"`; no console error comes from these surfaces. |
+| `startup` | teamhub, perf | maint, bob1 | Measures starts, view opening and switching, typing, propagation between devices and an idle minute on this build, or on both builds of `--compare`, and checks them against `e2e/perf-budget.json` ([below](#the-startup-scenario)). While no open note holds a `mermaid` or `orbit-folders` block, Obsidian has not loaded Pele. |
+| `stats` | teamhub | maint | The statistics dashboard shows no tile spinner after Orbit Sync, Orbit Projects or Identity reload, reaches one end state after quick range clicks, ends a load that never answers with **Retry**, and keeps the heatmap's data through a resize. |
+| `host-probes` | teamhub | maint | Observations for plugin owners, not claims about the suite: how Reading view renders a fence indented 6 spaces under a task item, and whether a detached `<img>` starts loading. |
 
 Scenarios of one run share one environment and run in order, so later ones see the earlier ones' commits. Each scenario
 uses its own notes.
+
+### The startup scenario
+
+`startup` seeds 120 notes and 20 tasks into the `teamhub` fixture and measures, on this build or on each side of
+`--compare`:
+
+- starts: three reloads with each of three layouts in front (Board, inbox, team activity), and a cold and a warm
+  launch: the time until the layout is interactive, long frames of Orbit code, changes made by Markdown
+  post-processors, and the layout's load;
+- opening and switching views (Board, inbox, the statistics dashboard, and Orbit Projects against the local stand-in,
+  which answers after 400 ms): the first paint and the content;
+- typing 40 keys into a note with five comment threads: the time per key, long tasks and margin renders;
+- propagation from maint to bob1: when a change was pushed and received, and when the Board, the inbox and a banner
+  showed it;
+- an idle minute after 30 quiet seconds: renderer and script time, layouts, style recalculations, Git and other
+  processes, CPU, memory, DOM nodes and listeners.
+
+Each measurement repeats three times (`ORBIT_E2E_PERF_REPEAT`), and the checks run only on this checkout's side. After
+the run, the `perf-budgets` entry of `results.json` compares every metric with `e2e/perf-budget.json`: a metric fails
+when its median (or the statistic its budget names) is above the budget's `max`, or, with `--compare`, when it grew by
+more than 20 % and by more than its floor (50 ms, 1 s for sync times, 5 MB, 2 counts). `perf.json` keeps the numbers.
+Read them with the caveats it lists: the remote is a local bare repository, so propagation measures scheduling, not the
+network; the hosts run with background timer throttling off and focus emulated; and the fixture is small, so start
+times are lower bounds for a vault of TeamHub's size.
 
 ## Limits
 

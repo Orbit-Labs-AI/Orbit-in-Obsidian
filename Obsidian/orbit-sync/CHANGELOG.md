@@ -3,7 +3,73 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
-Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.9). Members' devices keep changes to the maintainers' files aside instead of committing them, and an idle device starts far fewer Git processes.
+Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.12). Members' devices keep changes to the maintainers' files aside instead of committing them, and an idle device starts far fewer Git processes.
+
+### Development build 0.1.0-dev.12
+
+#### Added
+
+- New team setting **Ask GitHub before each check** (off by default). The maintainers make it a team setting in `sync.json` and turn it on; with Orbit Projects connected to GitHub, Orbit Sync then asks every 2 seconds while you work and every 15 seconds otherwise whether the branch moved, and fetches as soon as it did; the regular checks go on.
+
+#### Improved
+
+- The status bar no longer spins at every background check, only while changes are committed, pulled or pushed; Sync now with nothing to commit or pull no longer spins it, and retries while offline keep showing Offline.
+- Comments, votes, tasks and other records are committed and pushed about 0.4 s after they are written instead of 3 s.
+- While someone has just pushed or is editing, a device in use checks for the team's changes every 5 seconds.
+- Diagnostics and account state no longer make commits of their own every minute: diagnostics go with other changes (alone after 4 hours at most), account state after 10 minutes at the latest.
+- A stalled transfer stops after 20 seconds and is retried later instead of holding sync for up to two minutes, and each fetch and push over HTTPS takes one network round trip less.
+- While you use the device offline, sync retries at least once a minute, and an edit made offline tries again after 15 seconds; when the network comes back or the computer wakes from sleep, Orbit Sync syncs at once instead of waiting up to five minutes.
+- The team sidebars are in place when Obsidian opens; Orbit Sync no longer rebuilds the whole workspace seconds after the start.
+- A maintainer collapsing a sidebar, resizing it or switching tabs no longer commits a team layout change, and members keep their own sidebar widths and collapse state.
+- Newer tabs from your other device open at the start; tabs that arrive later wait in the sync status under Open those tabs.
+- At start the status bar says Sync starting instead of Sync off, and the team settings no longer wait for the first network sync.
+- A team settings file that has no maintainers' version stays on the device, neither applied nor shared, and the sync status says so, instead of being deleted.
+- When Orbit Sync cannot check who changed the team's Obsidian settings or plugin files in a pull, this device keeps the version it ran before the pull, holds it and lists it in the sync status; a file the pull added stays on the device, held, instead of being deleted.
+- At startup the team settings are checked against the device's record of what it verified; in TeamHub with nothing changed this drops from 183 Git processes and about 2.8 s to none and about 13 ms. A plugin update re-checks only the files that changed, and each pull is checked once.
+- Shared appearance and app settings apply as soon as Obsidian has reloaded them, about 0.8 s sooner.
+- The Apply, Use the team's appearance and Share buttons in the team settings show progress while they work and ignore repeated clicks.
+- The startup views, such as the inbox, open once Obsidian is idle after starting instead of after the first network sync.
+- The clean-up dialog shows a placeholder while it lists files and offers Retry when listing fails.
+- Typing in a long note costs less: the heading under the cursor is no longer read from the top on every keystroke.
+- On macOS, Orbit Sync runs Xcode's Git directly, about 7 ms faster per Git command.
+- While the team layout still lists the old ribbon IDs, the buttons of the new Orbit Notify and Board follow the team's position and visibility.
+- After a maintainer hand-over, the list of commits that crossed the edit rules judges each rules version by the maintainers in force when it was committed.
+- The conflict card shows how long ago the conflict happened and keeps that time current in place; while a resolution runs its button shows progress and only one choice is accepted, and after 15 seconds it says to try again. In the English interface its title quotes the note with “ ” instead of 《》.
+- Orbit Sync evaluates 53 modules at load instead of 74 and awaits one read in `onload` instead of three; the engine, the settings sync and the trust checks load when first used.
+
+#### Fixed
+
+- Handing the team settings over to another maintainer no longer deletes Obsidian's settings files, such as `app.json` and `community-plugins.json`, on members' devices.
+- Deleting or moving a plugin manifest file no longer turns off every community plugin.
+- A member's commit of `sync.json` can no longer become the list of maintainers at startup, also on a freshly cloned device.
+- The managed pre-commit hook is written once per session instead of first without the member roster.
+- A plugin update waits to reload while a comment draft is open in an embedded editor, while a comment is written, sent or waits to be retried, or while a popover or toast is shown.
+- Brief HTTP/2 and server errors show as offline instead of "Sync failed".
+- Typing merged into an open note during a pull no longer waits up to two minutes before it is committed.
+- With Orbit Sync off or handed to Obsidian Git, discarding, restoring, merging and confirming deletions refuse instead of starting a sync or committing beside Obsidian Git.
+- A running Git command is no longer stopped right after the computer wakes from sleep: its time limit counts only the time the computer was awake.
+- A merge of several large files changed on both sides no longer fails every minute.
+- Other plugins now learn the old path of a file that a pull renamed.
+- Devices with another interface language or their own ribbon buttons no longer rebuild the layout at every start or keep showing "Team layout updated".
+- A maintainer's change to the ribbon is saved to the team layout right away instead of waiting for another layout change.
+- Returning to a minimized or hidden window syncs once instead of twice.
+- The sync status panel keeps updating after you click one of its buttons, and the button stays pressed until its action ends.
+- Closing the settings tab no longer drops a Git program or branch you just typed, and its status line follows the sync state.
+- A protected file that a tool or agent writes again with the same text is no longer restored again and again: from the second time it stays uncommitted on the device, with one notice and one kept copy. If the clean-up removed a kept copy, your version is kept again before the file is restored.
+- When two refreshes overlap, the conflict list no longer misses a newly pulled conflict or shows a resolved one again.
+- Resolving a conflict keeps the note's byte-order mark and line endings, also when the note is open in an editor.
+- A vote of yours put into a list item or a quote now syncs, also in a note you may not edit, instead of being held.
+
+#### For agents and developers
+
+- `sync.access` takes several paths (`paths`) for every acting action; new events `orbit-sync:pulling` and `orbit-sync:pushed`, and `orbit-sync:pulled` gains `after`, `added`, `modified`, `deleted` and `failed` (every `pulling` is followed by exactly one `pulled`); `api.delivery(path)`; the change bus kinds `sync.state`, `git.head` and `sync.delivery`; the startup milestone `sync:first-cycle`.
+- Trust is judged by the maintainer list in force at each commit, and nothing is deleted or turned off because a check could not run; the device keeps what it verified in `.git/orbit-sync/trust-cache.json`, and the transport fallback in `.git/orbit-sync/transport.json`.
+- The maintainers' history reads a version of `sync.json` only when it decides the first list or a list already read names its author, at most 1 MiB per version (`SYNC_LIST_MAX_BYTES`) and 64 MiB in all (`SYNC_LISTS_MAX_BYTES`), so a member's very large or numerous versions cannot stop the check; past the total the history counts as unreadable, and a member device then holds its changed team files instead of putting them back to HEAD.
+- Every Git command has a kill timeout counted in awake time; transfers carry Git's low-speed limit and, over HTTPS, `http.proactiveAuth=basic` with a per-device fallback.
+- `sync.summary` and offline `sync.error` stay in this device's local log; new records `sync.hook-failed`, `sync.proactive-auth-off`, `sync.publish-failed` and `sync.remote-head-refused`.
+- A reload also waits for the optional plugin hook `hasUnsavedWork()`.
+
+### Earlier development builds
 
 - **Zero-spawn steady-state trust checks, first-pull config safety, derived anchor merges, and multi-path `sync.access` (0.1.0-dev.9).** Fixed `ConfigSync.authorship(path, context)` bypassing `trustCache`, added `syncTrustHead()`, `SIGNATURE_LRU` + batched `git verify-commit`, pure-Node Git blob SHA-1 worktree checks, and batched `git log` / `checkout` passes (20.5x trust/cycle speedup, zero Git subprocesses on unchanged steady-state cycles). Ensured `verifyPulledObsidian` and `verifyPluginBuild` read `sync.json` maintainers before verifying a fresh member clone's first pull so `.obsidian/appearance.json` is never unlinked; classified `Collaboration/state/anchors/*.json` as derived state during merges; and added multi-path `paths` support to `sync.access`.
 

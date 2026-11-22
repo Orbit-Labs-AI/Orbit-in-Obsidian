@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-11-16
+updated: 2026-11-22
 origin: agent
 status: review
 ---
@@ -10,7 +10,7 @@ status: review
 English | [简体中文](../../zh-CN/orbit-collab/architecture.md) · [Architecture & contracts reference](../../../agent/orbit-collab/architecture-and-contracts.md)
 
 > [!CAUTION]
-> This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code, updated for 0.1.0-dev.10, and is open for team review.
+> This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code, updated for 0.1.0-dev.12, and is open for team review.
 
 **Orbit Collab** is engineered around two principles that rarely coexist in collaboration software: **instant local plain-text ownership** and **structured, tamper-evident team coordination**. This guide explains how the three-layer architecture keeps ten plugins cohesive without brittle coupling, how Git merges concurrent activity cleanly, and how security boundaries protect shared vaults and external repositories.
 
@@ -76,11 +76,11 @@ No Orbit plugin ever imports internal source files from another plugin's folder.
 
 - **Explicit provider ownership**: When **Orbit Identity** or **Orbit Comments** loads, it registers its versioned domain API and releases it cleanly when unloaded. Another plugin cannot silently overwrite an active provider.
 - **Honest absence instead of fake stubs**: When an optional plugin is disabled, querying its capability returns empty immediately rather than a silent no-op stub. Peer plugins can hide optional buttons or show a clear read-only banner without crashing.
-- **Instant startup**: Every plugin registers its views, commands, and menus synchronously during startup and defers vault indexing, Git inspection, and network requests until Obsidian's workspace layout is ready.
+- **Instant startup**: A plugin's load only registers its views, commands, and menus. Vault indexing, Git inspection, and network requests wait for the start's shared milestones (Identity knows the actor, has read the journal and the workspace, Orbit Sync's first cycle, and Obsidian's idle time), and a view first shows what this device saved last, then updates in the background.
 
 ### Standalone CSS Layer Bundling
 
-In earlier multi-plugin architectures, disabling a central theme plugin could leave remaining views unstyled. In `0.1.0-dev.9`, the **Orbit Core** bundler analyzes each plugin's dependency graph at build time and injects the exact shared CSS layers it needs—design tokens, modals, cards, charts, pickers, virtual lists, and trajectory timelines—directly into that plugin's own stylesheet. Every plugin looks complete whether installed as a full ten-plugin suite or enabled on its own.
+Disabling one plugin must never leave the others unstyled. The **Orbit Core** bundler analyzes each plugin's dependency graph at build time and bundles the shared kit layers it needs—design tokens, overlays, controls, structures, charts, pickers, lists, diffs, and timelines. At run time each window holds one kit stylesheet: its first layers are added when the first plugin loads, the others when a view first needs them, and every bundle carries the suite's build stamp, so the newest build's styles are kept when two builds meet. Every plugin looks complete whether installed as a full ten-plugin suite or enabled on its own.
 
 ## Local-First Git Event Log and CRDT Convergence
 
@@ -117,7 +117,7 @@ Because teams often sync `.obsidian/plugins/` settings across members, Orbit Col
 
 - **Shared vault files**: Team configuration under `Tools/obsidian/` (sync policy, folder access rules, protected paths, and project folder-to-repo bindings), collaboration records under `Collaboration/`, and safe plugin defaults (such as `"auto"` credential discovery).
 - **OS keychain & vault-local storage**: Personal GitHub tokens (keyed per member login), custom GitHub Enterprise API hosts, and per-actor account mismatch preferences.
-- **Git-local & ignored caches**: Sync locks, temporary access holds, and routine performance telemetry live inside `.git/orbit-sync/`, while HTTP `ETag` caches and persistent activity score caches (`days-v3.json`) stay in Git-ignored local plugin folders. Only actionable warnings and errors are redacted and written to shared diagnostic logs.
+- **Git-local & ignored caches**: Sync locks, temporary access holds, and routine performance telemetry live inside `.git/orbit-sync/`, while **Orbit Projects**' GitHub store (`snapshots/`), **Identity**'s parse cache and the activity statistics cache (`stats-cache/days-v1.json`) stay in Git-ignored local plugin folders. Only actionable warnings and errors are redacted and written to shared diagnostic logs.
 
 ## Security and Fail-Closed Trust Model
 
@@ -150,8 +150,9 @@ Every write boundary checks identity and path permissions before anything reache
 
 ### Verified Git Attribution and Bundle Integrity
 
-- **Cryptographic commit checks**: **Orbit Sync** inspects commit signatures (including GitHub web-flow PGP and SSH signatures) when attribution verification is enabled, surfacing unverified commits rather than trusting spoofed author headers blindly.
+- **Maintainers in force at each commit**: **Orbit Sync** judges each change to the team's Obsidian settings and plugin files by the maintainers in force at the commit that wrote it, never by a merge commit; once the team keeps `Tools/obsidian/allowed_signers`, a maintainer's commit must also pass SSH signature verification.
 - **Hot-reload hash verification**: When a background Git pull updates plugin bundles inside the vault, **Orbit Sync** verifies `main.js` SHA-256 digests before reloading code into Obsidian's Electron process.
+- **Keep what ran**: A failed or impossible check never deletes a file and never turns a plugin off: the device keeps the version it ran before the pull, holds the file from commits and reports it.
 
 ### Path Ownership, Private Isolation, and Sanitized Publishing
 

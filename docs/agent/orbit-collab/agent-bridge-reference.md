@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-11-15
+updated: 2026-11-22
 ---
 
 # Orbit Collab Agent Bridge Reference
@@ -45,6 +45,8 @@ Error response:
 {"ok":false,"code":"FORBIDDEN","message":"Path Guides/02-permissions.md requires maintainer access."}
 ```
 
+Each plugin answers through its `api.request(input)` with the whole request object. A refusal carries `error.code` beside an English message; the codes are the plugin's own: Identity rejects an operation it does not know with `ORBIT_REQUEST_UNKNOWN_OPERATION` and the whiteboard layout operations of an older workspace with `ORBIT_BOARD_LAYOUT_UNSUPPORTED`; Orbit Cards uses `invalid`, `not-found` and `refused`; Orbit Decisions uses the codes that CONTRACT.md lists. The table below names the transport's own conditions.
+
 Standard error codes:
 
 | Code | Meaning |
@@ -67,6 +69,7 @@ Standard error codes:
 - `notify.*` -> `app.plugins.getPlugin("orbit-notify").agentRequest(op, params)`
 - `sync.*` -> `app.plugins.getPlugin("orbit-sync").agentRequest(op, params)`
 - `projects.*` -> `app.plugins.getPlugin("orbit-projects").agentRequest(op, params)`
+- `cards.*` -> `app.plugins.plugins["orbit-tweet-card"].api.request(input)` (from `0.1.0-dev.12`; see [section 12](#12-card-operations-cards)). Before that build the bridge sent `cards.*` to `orbit-identity`, which refused them.
 - All other operations -> `app.plugins.getPlugin("orbit-identity").api.request(op, params)` (note: `comment.*` operations require `orbit-comments` to be enabled in `app.plugins.enabledPlugins`).
 
 ## 3. Identity, Roster, Access, and Store Operations
@@ -184,8 +187,8 @@ Routed to `orbit-sync`. Always pause automatic sync (`sync.pause`) before runnin
 | `sync.pause` | `{ minutes?: number, reason?: string }` | `{ paused: true, pausedUntil }` | Pauses background sync for `minutes` (`0..10080`, default `60`). |
 | `sync.resume` | `{}` | `{ paused: false }` | Clears the pause timer and resumes automatic background sync. |
 | `sync.cleanup` | `{ dryRun?: boolean }` | `{ staleLocks, tempFiles, dryRun }` | Cleans stale `.git/orbit-sync/` lock or temp artifacts (`dryRun` defaults to `true`). |
-| `sync.deletions` | `{ action?: "list" \| "confirm" \| "restore", paths?: string[] }` | `{ pending: [...], applied? }` | Inspects, confirms, or restores files held by the mass-deletion safety guard. |
-| `sync.access` | `{ action: "list" \| "merge" \| "discard" \| "restore" \| "keep" \| "ask" \| "dismiss" \| "clear", path?: string, paths?: string[] }` | `{ holds: [...], updated? }` | Inspects or resolves commit-time edit-rule holds (`access.json` / protected path holds). |
+| `sync.deletions` | `{ action?: "list" \| "confirm" \| "restore", paths?: string[] }` | `{ pending: [...], applied? }` | Inspects, confirms, or restores files held by the mass-deletion safety guard. From `0.1.0-dev.12` `confirm` and `restore` refuse while Orbit Sync is off or Obsidian Git has the device. |
+| `sync.access` | `{ action: "list" \| "merge" \| "discard" \| "restore" \| "keep" \| "ask" \| "dismiss" \| "clear", path?: string, paths?: string[] }` | `{ holds: [...], updated? }` | Inspects or resolves commit-time edit-rule holds (`access.json` / protected path holds). From `0.1.0-dev.12` every acting action takes `paths` (its `result`, `kept` and `asked` are then lists), and the acting actions refuse while Orbit Sync is off or Obsidian Git has the device. |
 
 ## 10. GitHub Project Operations (`projects.*`)
 
@@ -195,7 +198,7 @@ Routed to `orbit-projects`. External GitHub mutations (publishing a vault note t
 | --- | --- | --- | --- |
 | `projects.list` | `{}` | `{ projects: {...}, problem: string \| null }` | Reads configured folder-to-repository bindings (`schema: 1`, keyed by project ID with `{ name, folder, repo, docs? }`) from `Tools/obsidian/projects.json`. |
 | `projects.set` | `{ projects: {...} }` | `{ projects: {...} }` | Maintainer-only. Validates (`schema: 1`, max 50 projects, max 16 KiB) and writes `Tools/obsidian/projects.json` atomically through `identity.editRefusal`. |
-| `projects.status` | `{}` | `{ source, resolvedSource, connected, login, apiBase, cache: { entries, bytes, ageMs }, counts }` | Reports configured `source` (`""`, `"auto"`, `"token"`, `"gh"`, `"git"`), `resolvedSource` (`"token"` \| `"gh"` \| `"git"` \| `null`), authenticated GitHub `login`, active `apiBase`, ETag cache metrics, and per-project counts without leaking tokens. |
+| `projects.status` | `{}` | `{ source, resolvedSource, connected, login, apiBase, cache: { account, offline, graphql, rate }, counts }` | Reports configured `source` (`""`, `"auto"`, `"token"`, `"gh"`, `"git"`), `resolvedSource` (`"token"` \| `"gh"` \| `"git"` \| `null`), authenticated GitHub `login`, active `apiBase`, the data layer's state (from `0.1.0-dev.12`: the store's account, whether it is offline, the GraphQL state and the rate budgets) and per-project counts from the stored open lists (`null` when none is stored), without leaking tokens. |
 
 ## 11. Recovery Journal, Maintenance, and Diagnostics
 
@@ -214,3 +217,19 @@ Routed to `orbit-identity`.
 | `diagnostics.recent` | `{ level?: "error" \| "warn" \| "perf", plugin?, limit? }` | `{ events: [...] }` | Reads recent redacted diagnostic entries across shared (`Collaboration/log/diagnostics/`) and local (`.git/orbit-sync/diagnostics/`) sinks. |
 | `diagnostics.stats` | `{}` | `{ errorCount, warnCount, slowSpans, sleepSuppressed, sinkVersion }` | Summarizes error/warning counts, `sleepGuard` suppressions, and slow operations. |
 | `diagnostics.flush` | `{}` | `{ flushed: true }` | Flushes buffered in-memory diagnostic events to disk immediately. |
+
+## 12. Card Operations (`cards.*`)
+
+Routed to `orbit-tweet-card` (Orbit Cards, from `0.1.0-dev.12`). Each operation waits until Orbit Cards has read its settings and cache, refuses a field its operation does not take, needs `path` to name a Markdown note, and writes only the named line through `vault.process`, after the same edit-rule check as the card menu.
+
+| Operation | Parameters | Result Summary | Notes |
+| --- | --- | --- | --- |
+| `cards.switch` | `{ path, line, card }` | `{ changed }` | `line` counts from 1 and names a line on which a link stands alone; `card: true` shows it as a card, `false` as a link. `changed: false` when it already shows that way. |
+| `cards.resize` | `{ path, line, width }` | `{ changed }` | `width` is whole pixels from 100 to 4000, or `null` for the default width. `changed: false` when the line is not a card or has that width already. |
+| `cards.refresh` | `{ path }` | `{ cards }` | Drops the cached cards of the note and asks for them again, keeping each card on screen meanwhile; `cards` is how many. |
+
+Refusals carry `error.code`: `invalid` (a missing, malformed or unknown field, or an unknown operation), `not-found` (no note at `path`, or no link alone on that line) or `refused` (the member may not edit the note; the message names who is in charge, or, while the rules load or Identity does not know the account yet, asks the member to try again).
+
+```json
+{"operation":"cards.switch","path":"Notes/Reading list.md","line":12,"card":true}
+```

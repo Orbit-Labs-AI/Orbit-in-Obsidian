@@ -1,7 +1,7 @@
 # Orbit Tools Documentation / Orbit Tools 文档库
 
-This directory holds the product guides and engineering specifications for **Orbit Tools**, with complete bilingual coverage for **Orbit Collab** (`0.1.0-dev.11`).
-本目录存放 **Orbit Tools** 的产品指南与工程规范，完整覆盖 **Orbit Collab**（`0.1.0-dev.11`）的中英双语产品文档与 Agent 规范。
+This directory holds the product guides and engineering specifications for **Orbit Tools**, with complete bilingual coverage for **Orbit Collab** (`0.1.0-dev.12`).
+本目录存放 **Orbit Tools** 的产品指南与工程规范，完整覆盖 **Orbit Collab**（`0.1.0-dev.12`）的中英双语产品文档与 Agent 规范。
 
 ## Product Documentation (For People) / 产品文档（面向用户与团队）
 
@@ -25,8 +25,9 @@ Agent 与工程规范采用受控技术英文编写，提供编号章节、稳�
 
 - **[Agent Specifications Index](agent/README.md)**: Entry point for all repository-level engineering specs.
 - **[Orbit Collab Agent Index](agent/orbit-collab/README.md)**: Index of Orbit Collab architecture, bridge operations, and maintenance rules:
-	- [Architecture and Contracts](agent/orbit-collab/architecture-and-contracts.md): Layered module boundaries (`orbit-core` vs `orbit-collab-core`), `app.orbit` capability registry, standalone CSS injection, storage tiers, security invariants, and performance guarantees.
-	- [Agent Bridge Reference](agent/orbit-collab/agent-bridge-reference.md): Complete CLI transport and JSON operation reference for `agent.mjs` (`identity.*`, `document.*`, `workspace.*`, `task.*`, `comment.*`, `review.*`, `decision.*`, `notify.*`, `sync.*`, `projects.*`, `journal.*`, `maintenance.*`, `diagnostics.*`).
+	- [Architecture and Contracts](agent/orbit-collab/architecture-and-contracts.md): Layered module boundaries (`orbit-core` vs `orbit-collab-core`), `app.orbit` capability registry, the kit stylesheet, startup, rendering and change propagation, storage tiers, security invariants, performance guarantees and design rationale.
+	- [Agent Bridge Reference](agent/orbit-collab/agent-bridge-reference.md): Complete CLI transport and JSON operation reference for `agent.mjs` (`identity.*`, `document.*`, `workspace.*`, `task.*`, `comment.*`, `review.*`, `decision.*`, `notify.*`, `sync.*`, `projects.*`, `cards.*`, `journal.*`, `maintenance.*`, `diagnostics.*`).
+	- [Platform Notes](agent/orbit-collab/platform-notes.md): Facts about Obsidian, Electron, Chromium, Git and GitHub that the code depends on and no offline test can hold.
 	- [Documentation Maintenance](agent/orbit-collab/documentation-maintenance.md): Mandatory synchronization rule and verification checklist requiring every code or UI change to update repository docs and member guides in the same round.
 
 ## Release & Design Records / 发布规范与历史设计记录

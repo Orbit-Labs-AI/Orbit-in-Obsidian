@@ -5,7 +5,38 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 All notable changes to Diagrams, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
 ## Unreleased
-Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.9). Obsidian 1.15 draws diagrams with its own renderer, Pele, instead of Mermaid; Diagrams now gives Pele's diagrams the look of the Mermaid version, and Pele's zoom buttons show only when wanted.
+Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.12). Obsidian 1.15 draws diagrams with its own renderer, Pele, instead of Mermaid; Diagrams now gives Pele's diagrams the look of the Mermaid version, and Pele's zoom buttons show only when wanted.
+
+### Development build 0.1.0-dev.12
+
+#### Improved
+
+- Obsidian no longer loads the diagram renderer at startup; it loads when the first note with a diagram opens, or when a check needs it.
+- Open notes are no longer rendered a second time right after startup.
+- Diagrams of a long note that come into view together draw nearest first, frame by frame; after a theme change, a change of Diagrams' settings or Redraw diagrams, the diagrams off screen redraw when you scroll near them (also with Pele).
+- Switching windows or focus relabels buttons and redraws folder maps only when the language actually changed.
+- Button hover and press feedback finishes within 80 ms, and a diagram's button group appears within 100 ms.
+- On Obsidian 1.14, tooltips, menus and notices no longer make Diagrams scan the whole page.
+
+#### Fixed
+
+- Folder maps rooted at `私有/`, `Archive/` or a dot folder no longer draw the folders inside them; they draw only the not-found node.
+- Folder maps rooted in the Agent section no longer draw one level only and ignore `depth` and `agent: all`.
+- A diagram that failed to draw no longer leaves the diagrams that came into view with it blank or stops heatmaps from following the theme; the failed diagram shows its error.
+- Heatmap labels no longer keep the fallback font's widths after web fonts load.
+- Folder maps in a pop-out window update, and the full view fits, while the main window is minimised.
+- A reused heatmap block no longer keeps the old heatmap after the plugin is turned off.
+- Team settings that Orbit Sync wrote while Diagrams was loading are no longer ignored.
+
+#### Changed
+
+- Diagrams no longer sets the classes `orbit-diagrams-pending` and `orbit-diagrams-scroll`, so CSS snippets that target them no longer apply.
+
+#### For agents and developers
+
+- The check API loads the renderer when it needs it; a check that cannot read its note ends as `done` with the error; folder maps rooted at a dot folder, `Archive` or `私有`, and `agent: none` below an Agent root, are reported as errors.
+- Diagnostics reach sinks of version 2 and later; new records `diagrams.mount-error`, `diagrams.renderer-error` and `diagrams.renderer-mismatch`, and `diagrams.heatmap-error` also covers a failed theme refresh.
+- `npm test` runs Node tests on the modules of `src/` besides the syntax checks.
 
 ### Added
 

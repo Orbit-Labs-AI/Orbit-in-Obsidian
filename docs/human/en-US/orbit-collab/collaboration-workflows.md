@@ -1,5 +1,6 @@
 ---
 added: 2026-11-15
+updated: 2026-11-22
 origin: agent
 status: review
 ---
@@ -9,7 +10,7 @@ status: review
 English | [简体中文](../../zh-CN/orbit-collab/collaboration-workflows.md) · [Agent bridge reference](../../../agent/orbit-collab/agent-bridge-reference.md) · [Architecture & contracts](../../../agent/orbit-collab/architecture-and-contracts.md)
 
 > [!CAUTION]
-> This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code and is open for team review.
+> This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code, updated for 0.1.0-dev.12, and is open for team review.
 
 Once shared files sync reliably, daily team velocity comes down to four workflows: **coordinating tasks**, **reviewing prose in context**, **making recorded group decisions**, and **staying on top of mentions without notification fatigue**. **Orbit Board**, **Orbit Comments**, **Orbit Decisions**, and **Orbit Notify** connect all four directly to your vault pages.
 
@@ -26,6 +27,8 @@ Different stages of planning call for different lenses on the exact same task ba
 
 Every view reads and updates the same underlying event log—moving a card on the Kanban board or updating a due date in the Table view reflects everywhere immediately.
 
+After a restart the Board shows the last task list at once, with placeholder rows while **Orbit Identity** reads the workspace. Changes to status, priority, due date, assignees and archive, and drag-and-drop moves, show at once; a refused change puts the task back and says why. Task rows and cards show only the comment count and load the discussion when you open it.
+
 ### Task Dependencies, Reminders, and Personal Boards
 
 - **Typed task relations**: Link tasks with explicit relationships—**parent / subtask**, **prerequisite**, or **related**—with automatic cycle detection so dependency chains stay valid.
@@ -40,6 +43,7 @@ Feedback belongs next to the exact sentence under discussion, not buried in a ch
 
 - **Sticky-note margin cards**: Compact margin cards sit alongside the anchored paragraph so prose stays clean and free of inline markup pollution; clicking a card expands replies and emoji reactions.
 - **Resilient quote + context anchoring**: Threads bind to both the quoted phrase and surrounding document context. As teammates edit nearby paragraphs, anchors track the sentence automatically; if the original passage is deleted completely, the thread marks itself orphaned and can be reattached to a new selection in one click.
+- **Instant sending and kept drafts**: A sent comment shows in place at once, marked as saving. If saving fails, the text returns to the editor with the reason, or the comment offers **Retry** and **Edit**. Unsent comments and replies survive a plugin update, kept on this device for your account, and the margin's **Unresolved / All** choice is kept per account.
 
 ### Page Review Requests and Revision Rounds
 
@@ -59,7 +63,7 @@ Alongside margin comments, **Orbit Comments** renders a subtle live Git change r
 
 Important architectural and product choices deserve a durable record rather than a forgotten poll in group chat. **Orbit Decisions** lets you launch a vote right where the discussion happens—typing `/投票` (`/vote`) at the cursor, turning a selected Markdown list into a vote, or opening the full decision dialog:
 
-- **Single-choice and multiple-choice ballots**: Configure 2 to 20 distinct options in single-choice mode (saved on click) or multiple-choice mode (batched smoothly 1.5 seconds after your last tick), with an optional **Other** free-text answer when nuances don't fit preset choices.
+- **Single-choice and multiple-choice ballots**: Configure 2 to 20 distinct options in single-choice mode (saved on click) or multiple-choice mode (batched smoothly 1.5 seconds after your last tick), with an optional **Other** free-text answer when nuances don't fit preset choices. After you vote, the counts, bars and voter avatars update at once; a refused save puts them back and says why. Votes inside list items, callouts and quotes are found too.
 - **Format 1 vs. Format 2 governance**: Under **Decision Format 1**, a vote's question and options stay immutable once created. Once every member device runs a compatible build and the team enables **Decision Format 2** (`Collaboration/team/team.json`), owners can revise open decision definitions in place (clearly marking earlier ballots as cast before the edit), link related tasks/pages/decisions, and rely on a designated team tie-breaker.
 
 ### Quorums, Deadlines, Tie-Breaks, and Trajectories
@@ -78,10 +82,13 @@ Team vaults generate plenty of background Git commits, yet only a handful requir
 
 - **To-do queue**: Surfaces work waiting specifically on *you*—task assignments, missing or upcoming deadlines, agent-page and document reviews, open votes awaiting your ballot, sync conflicts, and suite release updates—with inline actions that complete them.
 - **Deduplicated activity feed**: Lists `@login` and `@all` mentions once as news (never clogging your To-do list) and condenses finished Git editing sessions, comment replies, and decision outcomes into readable cards while filtering out sleep-wake hiccups.
+- **Pull requests from Orbit Projects**: With **Orbit Projects** connected to GitHub, pull requests that ask you for a review appear under **Reviews** in To-do with a **Review requested** chip and an **Open item** button, and news of your own pull requests appears in Activity as **Pull request**. These rows stay on this device.
+
+At start the inbox shows your last notifications at once and updates them in the background; after a pull it follows within about 0.15 seconds.
 
 ### Six-Dimension Calibrated Activity Dashboard
 
-Opening the full **Orbit Notify** analytics tab reveals team rhythm, top active subjects, collaboration link graphs, and a calibrated **six-dimension activity score** over 7, 30, 90, or 365 days. To encourage healthy sustainable work rather than raw line-count gaming, `0.1.0-dev.9` applies diminishing-return square-root curves and daily caps across six balanced dimensions:
+Opening the full **Orbit Notify** analytics tab reveals team rhythm, top active subjects, collaboration link graphs, and a calibrated **six-dimension activity score** over 7, 30, 90, or 365 days. To encourage healthy sustainable work rather than raw line-count gaming, the score applies diminishing-return square-root curves and daily caps across six balanced dimensions. After a commit only the days it touched are counted again, and a refresh keeps the numbers on screen with a thin progress line:
 
 | Dimension | Weight | Weekly Reference | Daily Cap | What Counts Toward It |
 | --- | --- | --- | --- | --- |

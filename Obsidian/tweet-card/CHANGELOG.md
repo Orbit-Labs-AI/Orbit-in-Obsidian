@@ -5,7 +5,41 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 All notable changes to Orbit Cards (Tweet Card up to 0.0.5), newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
 ## Unreleased
-Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.9). Tweet Card becomes Orbit Cards: links to GitHub and web pages can be cards, a pasted URL becomes a short link, and every card can be switched to a link. Cards cost less while you type and scroll.
+Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.12). Tweet Card becomes Orbit Cards: links to GitHub and web pages can be cards, a pasted URL becomes a short link, and every card can be switched to a link. Cards cost less while you type and scroll.
+
+### Development build 0.1.0-dev.12
+
+#### Fixed
+
+- In Reading view, cards that are not cached yet load as they come near the view instead of keeping their placeholder forever, and outdated cached cards refresh.
+- Behind a proxy or fake-IP DNS (such as Surge or Clash), X posts and GitHub cards load: they now go through Obsidian's own network requests, to fixed hosts only.
+- A web card whose address resolves into a private or reserved network (`198.18.0.0/15`, which fake-IP DNS uses, included) says why it was not loaded and offers Retry, instead of a generic failure.
+- When DNS stalls or a request never answers, a card shows its failure with Retry after 20 seconds at most, and the cards behind it no longer wait.
+- Orbit Cards' diagnostics reach the team's diagnostics log again (any sink of version 1 or later), with fixed texts only.
+- Closed pop-out windows are no longer kept in memory by Orbit Cards.
+- While the team's editing rules are still loading, or while Orbit Identity does not know your GitHub account yet, changing a card asks you to try again in a moment (or to set your Git email to your GitHub noreply address) instead of saying you lack the right.
+- In a vault without the team's editing rules, an account that Orbit Identity does not know yet can switch and resize cards.
+- The message that you cannot change a card names each person in charge once.
+
+#### Improved
+
+- Switching windows, an Orbit Projects list refresh or a change of the team's editing rules no longer redraws cards; a rules change updates only the resize handles.
+- Obsidian no longer waits for Orbit Cards to read its settings and cache at startup.
+- In Live Preview, uncached cards are requested as soon as the note opens; only the line being edited waits half a second.
+- Cards remember their heights, also across restarts, so the scrollbar of a long note no longer jumps.
+- Reading view of a long note no longer reprocesses the whole note for every section without a link.
+- Loading placeholders pulse gently instead of repainting every frame; when Orbit Cards runs without the other Orbit plugins they stay still.
+- Refresh cards in this note asks again for those cards and keeps them on screen meanwhile.
+- A GitHub card that needs a GitHub connection asks GitHub's public API again after 10 minutes, not at every redraw.
+- The cards' command names follow a change of the interface language.
+- The card cache file stays under about 2 MB and is written only when it changes.
+
+#### For agents and developers
+
+- Orbit Cards answers the agent requests `cards.switch` (show a line's link as a card or a link), `cards.resize` (set a card's width) and `cards.refresh` (ask again for a note's cards); the bridge routes `cards.*` to Orbit Cards ([agent interface](../orbit-collab-core/CONTRACT.md#agent-querywrite-interface)).
+- `orbit-projects:changed` is read by its `reason`: `connection` draws the GitHub cards again, `cards` with `keys` only the named cards whose answer changed, other reasons nothing. `cache.json` gains `heights`; earlier builds ignore it.
+
+### Earlier development builds
 
 - **7.3x faster Live Preview scanning, merged PR badges, Projects refresh, and sanitization fixes (0.1.0-dev.9).** Added per-`doc` `WeakMap` line caches for CodeMirror 6 Live Preview scanning (7.3x benchmark speedup on 5,000-line notes), fixed merged GitHub PR badge state, refreshed GitHub cards automatically on `orbit-projects:changed`, sanitized X handles and bidirectional control characters, and kept card digests synchronized across consecutive handle resizes.
 

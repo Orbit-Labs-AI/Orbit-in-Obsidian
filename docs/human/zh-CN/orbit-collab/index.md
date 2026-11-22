@@ -1,5 +1,6 @@
 ---
 added: 2026-11-15
+updated: 2026-11-22
 origin: agent
 status: review
 ---
@@ -9,9 +10,9 @@ status: review
 [English](../../en-US/orbit-collab/index.md) | 简体中文 · [智能体规范（英文）](../../../agent/orbit-collab/README.md)
 
 > [!CAUTION]
-> 本文由 Agent 根据已核实的 Orbit Collab 0.1.0-dev.9 源码整理撰写，待人工审阅确认。
+> 本文由 Agent 根据已核实的 Orbit Collab 0.1.0-dev.9 源码整理撰写，已按 0.1.0-dev.12 更新，待人工审阅确认。
 
-**Orbit Collab**（`0.1.0-dev.9`）是一套专为桌面端 Obsidian 打造的十合一团队协作插件套件，服务于人类成员与 AI Agent 共同维护的 Git 知识库。所有文稿均以纯文本 Markdown 保存在本地磁盘，所有协作记录均沉淀在透明可追溯的 Git 历史中；从页边批注、任务看板到 GitHub 拉取请求联动，全部原生运行于 Obsidian 内，无需依赖封闭的云端数据库。
+**Orbit Collab**（`0.1.0-dev.12`）是一套专为桌面端 Obsidian 打造的十合一团队协作插件套件，服务于人类成员与 AI Agent 共同维护的 Git 知识库。所有文稿均以纯文本 Markdown 保存在本地磁盘，所有协作记录均沉淀在透明可追溯的 Git 历史中；从页边批注、任务看板到 GitHub 拉取请求联动，全部原生运行于 Obsidian 内，无需依赖封闭的云端数据库。
 
 ## 为什么需要 Orbit Collab
 
@@ -28,7 +29,7 @@ Orbit Collab 在不引入中心化服务器的前提下弥合了这一鸿沟：
 
 ### 1. 检查本地运行环境
 
-Orbit Collab 运行于 macOS、Linux 或 Windows 上的 **Obsidian 桌面端**（`1.7.7` 及以上版本），并依赖系统已安装的 **Git** 命令行工具。请先克隆团队知识库仓库，并切换至共享协作分支（标准 Orbit 知识库中为 `collab` 分支）。
+Orbit Collab 运行于 macOS、Linux 或 Windows 上的 **Obsidian 桌面端**（`1.5.0` 及以上版本；**Diagrams** 与 **Orbit Split View** 需要 `1.14.0` 及以上），并依赖系统已安装的 **Git** 命令行工具。请先克隆团队知识库仓库，并切换至共享协作分支（标准 Orbit 知识库中为 `collab` 分支）。
 
 ### 2. 配置 Git 成员身份
 
@@ -59,8 +60,8 @@ Orbit Collab 运行于 macOS、Linux 或 Windows 上的 **Obsidian 桌面端**�
 | **Orbit Comments** | 编辑器右侧讨论轨与批注浮层 | 在正文段落旁挂载便签式讨论串、表情回应、文稿审阅结论及 Git 行级增删改标记。 | 当 Identity 未启用时保留只读浏览或暂停写入操作。 |
 | **Orbit Decisions** | 决策中心视图与内嵌 `/投票` 卡片 | 支持单选与多选去中心化团队投票（格式二支持就地修订、决策关联与平票裁决），内置法定人数、截止时间与审阅变更轨迹。 | 可独立读取决策记录，并在投票时严格校验成员身份。 |
 | **Orbit Notify** | 右侧通知收件箱与统计标签页 | 将提及、指派、审阅与投票整合为待办清单，自动去重 Git 动态，并输出经校准的六维团队活跃度看板。 | 独立展示磁盘已有的本地通知与 Git 写作统计。 |
-| **Orbit Projects** | 项目工作区视图与文件夹右键菜单 | 将知识库目录绑定至 GitHub 仓库，基于 ETag 缓存高效查阅议题与拉取请求，并将脱敏后的文稿发布为拉取请求。 | 凭本机 GitHub 凭据浏览绑定仓库；涉及共享写入时严格校验权限。 |
-| **Diagrams** | 阅读视图与实时预览代码块 | 将 Mermaid 图表统一适配 Pele 1.8 明暗双色排版，提供平移缩放与导出工具栏，并支持知识库专属热力图与目录树块。 | 零网络依赖，可在任意 Obsidian 知识库中独立运行。 |
+| **Orbit Projects** | 项目工作区视图与文件夹右键菜单 | 将知识库目录绑定至 GitHub 仓库，先显示本设备保存的议题与拉取请求列表并在后台更新，提供一步操作，在 **Orbit Notify** 中提示审阅请求，并将脱敏后的文稿发布为拉取请求。 | 凭本机 GitHub 凭据浏览绑定仓库；涉及共享写入时严格校验权限。 |
+| **Diagrams** | 阅读视图与实时预览代码块 | 为 Obsidian 用 Mermaid（1.14 及更早）或 Pele（1.15 起）绘制的图表配色并调整尺寸，提供可缩放、拖动的全尺寸视图，只在笔记需要时加载渲染器，并支持知识库专属热力图与目录树块。 | 零网络依赖，可在任意 Obsidian 知识库中独立运行。 |
 | **Orbit Cards** | 阅读视图与实时预览嵌入块 | 将 X（Twitter）、GitHub 议题/拉取请求/仓库链接及常规网页转化为可拖拽调宽的本地缓存预览卡片。 | 可在任意 Obsidian 知识库中独立运行。 |
 
 ## 按场景选择下一篇指南

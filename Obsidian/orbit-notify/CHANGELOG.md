@@ -3,7 +3,65 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
-Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.10).
+Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.12).
+
+### Development build 0.1.0-dev.12
+
+#### Added
+
+- Pull requests that ask you for a review, provided by Orbit Projects, are listed under Reviews in To-do with a Review requested chip and an Open item button, and your pull-request news shows in Activity as Pull request; these rows stay on this device and offer no snooze.
+
+#### Improved
+
+- The inbox and banners follow a pull within about 0.15 s instead of 1–2 s.
+- This device's receipts, inbox and Git position live in a per-device delivery folder in the plugin folder, and `data.json` keeps only the team's preferences: a change no longer rewrites about 0.5 MB, and Orbit Sync no longer re-reads it. The first start of the new build moves the state once and loses nothing.
+- At start the inbox shows your last notifications at once and updates them in the background, without the Orbit Identity error while Obsidian starts; Notify waits for Identity's reminders instead of retrying every 2 s.
+- Routine sync states, window focus and polls no longer read Git files; pulls that change only store state (account state, diagnostics) and your own commits no longer start a Git activity analysis, and typing in a review page's body no longer refreshes the reminders.
+- Reminders update the moment a vote ends or a task falls due instead of at the next poll, and Obsidian no longer recomputes them every minute while idle.
+- A row you mark read or archive leaves its section at once and fades out; the list no longer waits for a 200 ms fold. A sync or record change rebuilds only the rows whose content changed, so an open menu or date picker is no longer interrupted, and inbox banners stay put while unchanged.
+- The ribbon button's ID no longer depends on the interface language (`orbit-notify:Orbit Notify`); its tooltip and the command names follow a language switch at once.
+- Team activity shows the newest 100 commits first, and a refresh keeps the rows on screen instead of clearing them to a spinner.
+- Statistics: after a commit only the days it touched are counted again, commits that change only the team's records cause no recount, and a restart no longer reads the whole history again; when a member joins or changes their name, mentions are matched against the current list without recounting the history.
+- Statistics: a first count shows the newest days first and the rest as it goes, refreshing keeps the numbers on screen with a thin progress line instead of dimming the board, tiles are drawn in slices so the board stays responsive, and a first open shows placeholders shaped like the board.
+- Statistics: older days are filled in only while a heatmap is on the board and the history is incomplete, in idle time; switching the range no longer waits for that fill-in.
+- Statistics: charts are drawn in the frame in which they appear, and while a window or sidebar is dragged each chart redraws at most every 100 ms; switching the day or the member, or refreshing, updates the heatmap, the hours chart and the trend chart in place; moving the pointer over a chart no longer makes the page recompute its layout.
+- Statistics: the detail tables show 30 rows first and the next rows when you scroll to the end or press 展开 +N, and the activity score's dimension meters glide to their new values.
+- Statistics: while the dashboard is shown, its numbers update quietly after new commits or once Orbit Identity has started, and its chart modules load only when team activity first opens.
+- Statistics: a tile's More button reports a menu to screen readers, the arrow keys move between its items, and the metric choices read as single-choice items.
+- Updating the notification state after each commit takes under 0.1 ms instead of about 20 ms (at 1.9 MB of state), and reading it at start is about three times faster.
+- Notify evaluates 85 modules at load instead of 96 and awaits two reads in `onload` instead of four.
+
+#### Fixed
+
+- The notification panel in the right sidebar no longer holds Obsidian's start for up to about 10 seconds, and a restored team activity tab no longer makes Obsidian's layout wait for the Git log.
+- Snoozed reminders (Remind in 1 hour and the like) no longer raise their banner up to 10 minutes late.
+- Refresh no longer spins for as long as teammates keep syncing.
+- A moment of Identity diagnostics during a pull no longer counts as a Git failure with a "Git activity is unavailable" notice, and a banner click during a pull no longer reports that the identity changed.
+- Sending a page's mentions again while the edit rules are loading or cannot be read now says that they are still loading and writes nothing, instead of naming the page's owners.
+- The status bar's to-do count follows your own marks within about 0.06 s instead of 0.27 s.
+- The Chinese wording of the "everyone voted" reminder and of votes in team activity is corrected.
+- A sync-conflict to-do shows Orbit Sync's conflict card alone, without a second title and Resolve button.
+- "Since your last visit" no longer skips comments, decisions and tasks added while the board was open, and the start check of team activity tries again at the next sync after a failure instead of giving up for the session.
+- After a language switch, the inbox's and team activity's labels follow at once.
+- A button that left the page before its task ended no longer stays spinning and disabled.
+- Activity that had already been announced no longer disappears from the inbox after the activity history was rebuilt, and banner text no longer shows "undefined" for some unusual characters.
+- When reading what a banner names gets stuck, the banner goes out after at most 10 seconds, and later notifications are no longer held up.
+- A shared record moved by hand into another month's folder is announced like any other instead of being reported unreadable, and a comment thread whose page was moved is no longer treated as belonging to a deleted page.
+- Statistics: opening them while the member list is still loading no longer throws away the days already counted; while Orbit Identity is still starting they show the Git numbers with a note instead of an error.
+- Statistics: a failed read shows a translated message instead of Git's raw error and leaves a diagnostics record; a read that makes no progress shows "Loading took too long" with Retry after 15 seconds instead of spinning forever; a drawing error or malformed numbers show an error with Retry, and the toolbar's refresh button no longer keeps spinning.
+- Statistics: the dashboard's Refresh now counts the range again.
+- Statistics: a dashboard opened in a background tab redraws its heatmap, folders, daily details and breakdown at their real width when shown; the heatmap caption no longer stays at "Filling in day N of N…"; a long-open team statistics tab no longer grows in memory as you switch members.
+- Statistics: the heatmap no longer falls back to older numbers when the window or a sidebar changes width after an update, its tooltip no longer shows an old value, the trend chart's selected day no longer jumps back after a width change, the activity-hours tooltip takes the new number format, and a chart shown again after switching members follows later width changes.
+- Statistics: the Folder, Name, Vault root and Link labels are translated in the Chinese interface; mentions written with spaces inside the braces (`@{ Alice Chen }`) are counted; reading added files no longer fails when the vault holds a file named `ORBIT-COMMIT`.
+
+#### For agents and developers
+
+- `api.provide(id, { list(), onChange })` and `api.withdraw(id)` let another plugin add device-local to-do and activity rows (Orbit Projects' review requests and news) that never enter account state or snapshots; their read and archive marks use opaque IDs. Notify publishes `settings { plugin: "orbit-notify" }` on the change bus after a settings change.
+- The inbox and team activity move onto the shared load state, keyed list, busy controls and a device-local view snapshot (`orbit-view-snapshot:orbit-notify:inbox:<login>`, no excerpts); the dashboard's styles are the kit's `stats` layer.
+- The statistics cache is `stats-cache/days-v1.json`, version 4, with a persisted day index and hashed @-names; new diagnostics `notify.stats-backfill`, `notify.stats-failed`, `notify.stats-timeout`, `notify.stats-index` and `notify.stats-progress`.
+- Banners and the test banner use the window's `Notification` at the moment they are sent, so the e2e recorder catches them after a relaunch.
+
+### Earlier development builds
 
 - **The statistics dashboard comes from the shared core (0.1.0-dev.10).** The board shell and its tiles (`orbit-core/stats/stats-view.js`, `stats-widgets.js`), the charts and widgets (`orbit-core/ui/ui-charts.js`, `ui-widgets.js`) and the windowed list are shared with Orbit Personal; `src/stats-view.js` and `src/stats-widgets.js` only re-export them, and `src/stats-team.js` keeps the team's model. Tiles, numbers, texts and styles are the same as in 0.1.0-dev.9.
 - **8x to 67x faster inbox, activity feed, and statistics interactions, plus startup readiness fixes (0.1.0-dev.9).** Cached row digests and pooled DOM rows in `ReminderView` (10.4x) and `BulletinView` (8.2x), accelerated CJK/Latin `termCounts` in `orbit-core/stats/stats.js` (4.8x), and pooled `scopedChart` instances with in-place row/table patching in `stats-widgets.js` so 365-day heatmap day clicks drop to 0.16 ms (67.1x) and member switches drop to 0.38 ms (27.9x). Extended startup readiness retry across `remindersReady` so fresh sessions log zero false `notify.failed` warnings.

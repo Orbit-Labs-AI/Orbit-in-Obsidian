@@ -1,6 +1,6 @@
 ---
 added: 2026-11-15
-updated: 2026-11-15
+updated: 2026-11-22
 ---
 
 # Orbit Collab Architecture and Runtime Contracts
@@ -9,7 +9,7 @@ Domain: Orbit Collab. Type: Contract.
 
 ## 1. Suite Topology and Package Layers
 
-Orbit Collab (`0.1.0-dev.11`) uses a three-layer architecture inside `Obsidian/`. Each layer has strict dependency rules so shared foundations remain reusable across product lines while collaboration plugins stay loosely coupled.
+Orbit Collab (`0.1.0-dev.12`) uses a three-layer architecture inside `Obsidian/`. Each layer has strict dependency rules so shared foundations remain reusable across product lines while collaboration plugins stay loosely coupled.
 
 ### 1.1 Layer 1: Shared Foundation (`Obsidian/orbit-core/`)
 
@@ -19,17 +19,17 @@ Orbit Collab (`0.1.0-dev.11`) uses a three-layer architecture inside `Obsidian/`
 - Modules in `orbit-core` (outside `orbit-core/collab/` and `orbit-core/locales/collab/`) MUST NOT import from `Obsidian/orbit-collab-core/` or any plugin directory.
 - `orbit-core` MUST NOT declare runtime npm dependencies. It uses only Node built-ins (`node:*`) and Obsidian host packages (`obsidian`, `electron`, `@codemirror/*`, `@lezer/*`).
 - Subpackages in `orbit-core` cover distinct domains:
-	- `build/`: CommonJS module bundler (`bundler.mjs`) and standalone CSS layer resolver.
-	- `runtime/`: `app.orbit` capability bus (`capabilities.js`), structured diagnostics (`diagnostics.js`), GitHub login validation (`login.js`), and secret storage wrappers.
-	- `storage/`: atomic vault writes, JSON Lines readers, mtime+size caches, and cold compaction helpers.
-	- `markdown/`: YAML frontmatter splitting (`splitFrontmatter`), mention spans, path visibility rules, and sanitized HTML/Markdown helpers.
-	- `ui/`: modal shells, pickers, date pickers, pooled data tables, incremental `.update()` SVG charts, windowed virtual lists, and trajectory timelines.
+	- `build/`: CommonJS module bundler (`bundler.mjs`, which strips comments and turns required `.css` files into string modules), the comment policy tool (`comments.mjs`), the list of generated outputs (`outputs.mjs`) and the build label reader (`readBuildLabel`).
+	- `runtime/`: `app.orbit` capability bus (`capabilities.js`), structured diagnostics (`diagnostics.js`), GitHub login validation (`login.js`), localization (`i18n.js`), and the scheduling runtime: `frame.js` (frame, idle and turn timing), `startup.js` (startup scheduler and milestones), `change-bus.js`, `visibility.js` and `schedule.js`.
+	- `storage/`: account state, store layout, vault path checks with one physical path cache per app, and device-local snapshots (`view-snapshot.js`: `viewSnapshot`, `fileSnapshot`).
+	- `markdown/`: YAML frontmatter splitting (`splitFrontmatter`), the protected-text rules of code, math and `%%` comments (`fences.js`), and sanitized HTML/Markdown helpers (`safe-markdown.js`).
+	- `ui/`: the UI kit (`ui-kit.js`) and its stylesheet injector (`kit-styles.js`), load states and loading visuals (`load-state.js`, `loading.js`), overlays (`floating.js`, `overlay.js`), controls, structures, timeline and composer, diff view, keyed, keyboard-navigable and virtual lists, optimistic edits, pickers, date picker, pooled data tables, incremental `.update()` SVG charts and the review trajectory.
 	- `stats/`: pure numeric scoring curves (`sqrt`), daily caps, term ranking, and the shared Statistics dashboard (`stats-view.js`, `stats-widgets.js`).
-	- `tasks/`: parameterized task-dependency graph engine (`task-graph.js`: parent, prerequisite and related edges, edge checks, cycle detection and layered layout) with stamp-keyed `WeakMap` caching.
+	- `tasks/`: parameterized task-dependency graph engine (`task-graph.js`: parent, prerequisite and related edges, edge checks, cycle detection and layered layout) with an exact-signature cache and `prepare(records)`.
 	- `split-explorer/`: mode-neutral Split View explorer core (`explorer-core.js`, prefix-trie `classifier.js`, rules, hidden filters, history, modals, settings, and hooks) shared by Collab (`Obsidian/split-explorer/src/collab/`) and Personal (`Obsidian/orbit-personal/plugins/orbit-split-explorer/src/`).
-	- `collab/`: shared collaboration data helpers (`changes.js`, `comment-anchor.js`, `comment-render.js`, `personal-tasks.js`, `properties.js`, `trajectory.js`).
+	- `collab/`: shared collaboration data helpers (`changes.js`, `changes-view.js`, `comment-anchor.js`, `comment-render.js`, `edit-refusal.js`, `flash.js`, `journal.js`, `mentions.js`, `personal-tasks.js`, `properties.js`, `resend.js`, `trajectory.js`).
 	- `locales/` and `styles/`: shared, collaboration, and personal locale catalogs plus modular CSS layers (including `split-explorer.css`).
-	- `node/`: temp-file CLI bridge transport (`agent.mjs`).
+	- `node/`: temp-file CLI bridge transport (`agent.mjs`), the Git reader (`git-history.js`) and the Git binary rules (`git-binary.js`).
 - `scripts/sync-orbit-core.mjs` synchronizes `Obsidian/orbit-core/` cleanly across the `orbit-collab` and `orbit-personal` release branches while respecting `scripts/release-policy.mjs` single-tool isolation.
 
 ### 1.2 Layer 2: Collaboration Core (`Obsidian/orbit-collab-core/`)
@@ -38,9 +38,9 @@ Orbit Collab (`0.1.0-dev.11`) uses a three-layer architecture inside `Obsidian/`
 
 - `orbit-collab-core` is NOT an Obsidian plugin and has no `manifest.json`.
 - `suite.json` is the single source of truth for the suite version and the 10 member plugin IDs. Every plugin `manifest.json` on the `orbit-collab` branch MUST match `suite.json.version`.
-- Compatibility re-export shims in `orbit-collab-core/` (for example `changes.js`, `comment-anchor.js`, `comment-render.js`, `personal-tasks.js`, `stats.js`, `trajectory.js`, `ui-charts.js`, `ui-widgets.js` and `windowed-list.js`; most `.js` files there are three-line re-exports) forward directly to `../orbit-core/*` and MUST remain thin wrappers rather than shadowing shared implementations.
-- `orbit-collab-core/task-graph.js` is the one configuring wrapper: from 0.1.0-dev.10 it creates the team's instance with `createTaskGraph({ nonFormalKinds: ["mention", "request"], inlineReason })`. Collab code MUST import the task graph through this file. The default instance that `orbit-core/tasks/task-graph.js` exports has Orbit Personal's semantics (no non-formal kinds and Personal's inline refusal text), so a direct import would let mention and request items become linkable tasks.
-- The task graph caches per records array, and its stamp covers only `id`, `parentId` and `blockedBy`. Callers MUST pass a new array after any change to a task's other fields (`related`, `conflicts`, `source`, `nativeKind`); Board and `workspace.validateRelations` do.
+- Compatibility re-export shims in `orbit-collab-core/` (for example `changes.js`, `comment-anchor.js`, `comment-render.js`, `personal-tasks.js`, `stats.js`, `trajectory.js`, `ui-widgets.js` and `windowed-list.js`; `ui-charts.js` and the folder `locales/` are gone, and bundles require `orbit-core` directly; most `.js` files there are three-line re-exports) forward directly to `../orbit-core/*` and MUST remain thin wrappers rather than shadowing shared implementations.
+- `orbit-collab-core/task-graph.js` is the one configuring wrapper: from 0.1.0-dev.10 it creates the team's instance with `createTaskGraph({ nonFormalKinds: ["mention", "request"], inlineReason })`. Collab code MUST import the task graph through this file. `orbit-core/tasks/task-graph.js` exports no default instance (from 0.1.0-dev.12), and `createTaskGraph` requires `inlineReason`, so no caller can get Orbit Personal's semantics by accident.
+- The task graph's cache sees every in-place change of `id`, `nativeKind`, `values`, `parentId`, `blockedBy`, `related` and `relatedIds` and any replaced element (0.1.0-dev.12); `prepare(records)` gives `refusal`, `edges`, `cycleKeys` and `layered` over one graph.
 
 ### 1.3 Layer 3: Suite Plugins and Product Isolation
 
@@ -56,12 +56,12 @@ Ten Obsidian plugins form the Orbit Collab suite:
 | `orbit-decisions` | `Obsidian/orbit-decisions` | Orbit Decisions | Single-choice and multiple-choice decentralized voting, Decision Format 1/2 in-place editing and tie-breaks, quorum rules, and change/review trajectories. |
 | `orbit-notify` | `Obsidian/orbit-notify` | Orbit Notify | Unified Activity and To-do inbox, deduplicated Git/collab feed, system banners, and calibrated team statistics dashboard. |
 | `orbit-projects` | `Obsidian/orbit-projects` | Orbit Projects | Folder-to-GitHub repository bindings, zero-config Git identity connection, PR/Issue review workspace, and sanitized note-to-PR export. |
-| `orbit-diagrams` | `Obsidian/diagrams` | Diagrams | Pele 1.8 light/dark theme alignment for Mermaid, SVG zoom/export toolbar, and vault-only `heatmap` and `orbit-folders` blocks. |
+| `orbit-diagrams` | `Obsidian/diagrams` | Diagrams | Pele (1.8.0 in Obsidian 1.15.0, 1.13.0 in Obsidian 1.15.1) light/dark theme alignment for Mermaid, loaded lazily, SVG zoom/export toolbar, and vault-only `heatmap` and `orbit-folders` blocks. |
 | `orbit-tweet-card` | `Obsidian/tweet-card` | Orbit Cards | Rich reading/live-preview cards for X (Twitter), GitHub issues/PRs/repos, and web links with drag-resize width persistence. |
 
 Product-line isolation rules:
 
-- Plugins MUST NOT import source files directly from another plugin's `src/` folder. Cross-plugin communication MUST go through `app.orbit`, `app.plugins.getPlugin(id)?.api`, or Obsidian workspace events (`orbit-collab:change`, `orbit-identity:ready`).
+- Plugins MUST NOT import source files directly from another plugin's `src/` folder. Cross-plugin communication MUST go through `app.orbit`, `app.plugins.getPlugin(id)?.api`, the change bus (`orbit-core/runtime/change-bus.js`), or Obsidian workspace events (`orbit-collab:changed`, `orbit-workspace:changed`, `orbit-identity:changed`, `orbit-sync:pulling`, `orbit-sync:pulled`, `orbit-projects:changed` and the others that CONTRACT.md lists).
 - `Orbit Personal` lives on the separate `orbit-personal` branch and ships standalone editions without `Collaboration/` stores or Git roster requirements. Shared `orbit-core` changes MUST preserve both product modes.
 
 ## 2. Capability Registry and Plugin Lifecycle
@@ -76,10 +76,11 @@ Product-line isolation rules:
 
 ### 2.2 Versioned Plugin APIs and Non-Blocking Startup
 
-- `orbit-identity` exposes `plugin.api` (`version: 1`) with an explicit `capabilities` array, read/write store methods, `editRefusal(path)`, `actor()`, and `request(op, params)`.
-- Peer plugins (`orbit-decisions`, `orbit-comments`, `orbit-notify`, `orbit-sync`, `orbit-projects`) expose `plugin.api` and `agentRequest(op, params)` for domain operations routed by `agent.mjs`.
-- Every plugin `onload()` MUST register views, commands, ribbon icons, editor extensions, and menus synchronously without awaiting Git subprocesses, vault scans, or network requests. Heavy initialization MUST wait for `workspace.onLayoutReady` or first view activation.
-- On `onunload()`, a plugin MUST cancel timers, abort in-flight requests, settle `api.ready` cleanly, and detach registered capabilities.
+- `orbit-identity` exposes `plugin.api` (`version: 1`): the actor and roster, journal reads and writes (`mutate` with `onPending`, `warming(keys)`), the workspace service, `access` (with `editRefusal(path, { actor })`), `currentRefresh()`, `problems()`, `membersReady()`, `membersRevision()` and `request(input)` ([CONTRACT.md](../../../Obsidian/orbit-collab-core/CONTRACT.md#live-service)).
+- Peer plugins (`orbit-decisions`, `orbit-notify`, `orbit-sync`, `orbit-projects`, `orbit-tweet-card`) expose `plugin.api.request(input)` for the domain operations that `agent.mjs` routes to them.
+- Every plugin `onload()` MUST only register views, commands, ribbon icons, editor extensions, settings tabs, capabilities and listeners, and MAY await at most one batch of reads (a `Promise.all` of its settings and device-local snapshots). It MUST NOT start Git, the network or a renderer. Work after layout-ready MUST go through the startup scheduler (`orbit-core/runtime/startup.js`), never through a retry loop or a fixed timer. A view's class, a dialog, a settings tab, statistics, charts and migrations MUST be required where they are first used.
+- A view MUST NOT await data in `onOpen`: it paints its device-local snapshot or a skeleton and loads through a load state (`orbit-core/ui/load-state.js`) whose indicator always ends.
+- On `onunload()`, a plugin MUST cancel timers, abort in-flight requests, settle `api.ready` cleanly, detach registered capabilities, dispose its loggers, reset the startup milestones it owns, call `closeOverlays(this)` and then `releaseKitStyles(this)` last. The resource budget test fails a plugin that leaves a timer, interval, frame, idle callback, listener, observer, watcher or node behind.
 
 ## 3. Bundling and the Kit Stylesheet
 
@@ -118,30 +119,57 @@ Shared team state lives under `Collaboration/` (`store-layout.js` Layout 2) and 
 In shared vaults where `.obsidian/plugins/<id>/data.json` may be tracked or copied across machines, plugins MUST enforce strict storage boundaries:
 
 - **Shared plugin config (`data.json`)**: MUST contain only team-safe, non-secret defaults (for example, `"source": "auto"` in `orbit-projects`). It MUST NOT store tokens, filesystem paths outside the vault, machine hostnames, or custom API endpoints (`V3-21`).
-- **OS Secret Storage (`app.secretStorage`)**: Holds credentials keyed per actor (such as `orbit-projects-github:<actor>`).
+- **OS Secret Storage (`app.secretStorage`)**: Holds credentials keyed per actor (`orbit-projects-github-<login>`, lower case, `[a-z0-9-]`, at most 64 characters; the ids `orbit-projects-github:<login>` and `orbit-projects-github` of earlier builds are still read).
 - **Vault-scoped Local Storage (`app.saveLocalStorage`)**: Holds device-specific or per-actor UI preferences, including `orbit-projects:apiBase` (custom GitHub Enterprise endpoint confirmed via `confirmApiHost`) and `orbit-projects:device:<actor>` (per-actor connection source and `allowAccountMismatch`).
-- **Git-local & Ignored Plugin Caches**: `.git/orbit-sync/` holds machine-only sync locks, access holds, last-read access rules, and routine `perf` / `perf.summary` logs (`.git/orbit-sync/diagnostics/`), while `<config>/plugins/orbit-notify/stats-cache/days-v3.json` (`CACHE_VERSION = 3`) and `<config>/plugins/orbit-projects/cache.json` stay strictly Git-ignored on the local device. Nothing device-local is ever committed.
+- **Git-local & Ignored Plugin Caches**: `.git/orbit-sync/` holds machine-only sync locks, access holds, last-read access rules, and routine `perf` / `perf.summary` logs (`.git/orbit-sync/diagnostics/`), while `<config>/plugins/orbit-notify/stats-cache/days-v1.json` (version 4, with a persisted day index), Notify's delivery state (`delivery/<device>/`), Identity's parse cache (`index/sources.cache.json`) and moves index (`snapshots/moves-index.<device>.json`), Comments' locations (`snapshots/comment-locations.<device>.json`) and Projects' GitHub store (`snapshots/`) stay strictly Git-ignored on the local device; `.git/orbit-sync/trust-cache.json` and `transport.json` stay in the Git folder. Nothing device-local is ever committed.
 
 ## 5. Security, Degradation, and Fail-Closed Invariants
 
 ### 5.1 Standalone Degradation vs Fail-Closed Write Enforcement
 
 - **Read/UI Degradation**: If `orbit-identity` is disabled or still loading, peer plugins MUST NOT crash. Views render an informational empty state or read-only local data.
-- **Write Enforcement (`V2-COMP-06`)**: Any action that mutates shared vault files, Collaboration records, or external GitHub publications (including `orbit-projects` note-to-PR publishing) MUST query `identity.editRefusal(path)` / `access.check` first and fail closed when identity or access verification is unavailable or denies the path.
+- **Write Enforcement (`V2-COMP-06`)**: Any action that mutates shared vault files, Collaboration records, or external GitHub publications (including `orbit-projects` note-to-PR publishing) MUST read the edit rules first, through Identity's `api.access.editRefusal(path)` or `api.access.can("edit", path)` read by the core leaf `orbit-core/collab/edit-refusal.js` (`editRefusal(verdict, { managed })`), and fail closed in a managed vault when the answer is missing, still loading or incomplete (agents use `access.check`).
 - **Protected and Hidden Paths**: Non-maintainers MUST NOT modify `AGENTS.md`, `Guides/`, `Tools/`, `Templates/`, `.obsidian/`, or another member's files under `Memory/Members/` (`Tools/obsidian/protection.json` and `Tools/obsidian/access.json`). Automated scans, notifications, search indexes, and bridge queries MUST skip `私有/` (`hiddenPath`) and `Archive/` (`archivedPath`) unless an archive file is explicitly targeted by a human command. `orbit-sync` automatically keeps `私有/` untracked and local.
 
 ### 5.2 Cryptographic Verification and Untrusted Content Sanitization
 
-- **Commit & Bundle Integrity**: `orbit-sync` verifies commit signatures (`signerVerified`) when attribution policy requires it and verifies `main.js` SHA-256 digests against manifest hashes before hot-reloading updated plugins after pull.
-- **Per-Actor GitHub Isolation (`V3-19`)**: `orbit-projects` resolves credentials strictly for the active TeamHub Git actor (`secretStorage` -> `gh auth token --hostname <host> --user <actor>` -> `git credential fill` within a bounded 3 s timeout). If the authenticated GitHub viewer login differs from the TeamHub actor, `orbit-projects` blocks requests unless the user explicitly enables `allowAccountMismatch` for that actor (`TeamHub @actor · GitHub @viewer`).
+- **Commit & Bundle Integrity**: `orbit-sync` judges every commit of the team configuration by the maintainers in force at that commit (the verified chain of `sync.json` versions), requires signatures once `allowed_signers` is active, and verifies `main.js` SHA-256 digests against the maintainers' manifests before loading updated plugins after a pull. A failed or impossible verification never deletes a file and never disables a plugin: the device keeps what it ran and reports the reason. Verified results are kept in `.git/orbit-sync/trust-cache.json`, so a start verifies only what changed since the last session.
+- **Per-Actor GitHub Isolation (`V3-19`)**: `orbit-projects` resolves credentials strictly for the active TeamHub Git actor (`secretStorage` -> `gh auth token --hostname <host> --user <actor>` -> `git credential fill`, each bounded). If the authenticated GitHub viewer login differs from the TeamHub actor, `orbit-projects` blocks requests unless the user explicitly enables `allowAccountMismatch` for that actor (`TeamHub @actor · GitHub @viewer`).
 - **DOM & Markdown Sanitization (`V3-01`, `V3-02`, `V3-13`)**: External GitHub Issue/PR bodies, comments, and web card metadata MUST render through sanitized DOM construction (allowlisted tags, stripped event handlers, `http:`/`https:` URL schemes only). Note-to-PR export (`publish.js`) strips vault-internal frontmatter, resolves or strips internal wikilinks, blocks path traversal, and requires explicit confirmation before contacting any non-default API host.
 
-## 6. Performance and Caching Invariants (`0.1.0-dev.9`)
+## 6. Performance and Caching Invariants
 
 Every plugin MUST keep keystroke latency, pane switching, and background sync free of main-thread stalls:
 
 - **`orbit-identity`**: Uses incremental metadata listeners, `mtime + size` keyed JSON/JSONL shard caches, precompiled access-rule matchers, and coalesced `orbit-collab:change` broadcasts.
 - **`orbit-split-explorer`**: Memoizes path classification (`Classifier`), pre-parses `YYYY-MM-DD` date prefixes once per sort batch, memoizes `getSortedFolderItems` per folder state, and renders the 26 px horizontal folder switcher without synchronous DOM measurement loops.
-- **`orbit-notify`**: Persists extracted daily Git and Collaboration metrics in `<config>/plugins/orbit-notify/stats-cache/days-v3.json` (`CACHE_VERSION = 3`, written only when Git-ignored), runs single-pass `git log` extraction, and guards slow-span diagnostics with `sleepGuard` (Electron `powerMonitor` suspend/resume tracking plus wall-vs-monotonic clock drift detection) so laptop sleep never emits false performance warnings.
-- **`orbit-projects`**: Uses conditional `ETag` / `If-None-Match` HTTP caching, precomputes lowercase search keys and participant sets on load, memoizes `loadPublished` SHA-256 content hashes, sends `User-Agent: Orbit-Projects/0.1.0` on every GitHub REST call, and never triggers 60-minute fetch lockouts on transient network errors (`V2-COMP-05`).
+- **`orbit-notify`**: Persists extracted daily Git and Collaboration metrics in `<config>/plugins/orbit-notify/stats-cache/days-v1.json` (version 4, with the day index that a HEAD move extends by `old..new`, written only when Git-ignored), keeps its delivery state in device files instead of rewriting `data.json`, runs single-pass `git log` extraction, and guards slow-span diagnostics with `sleepGuard` (Electron `powerMonitor` suspend/resume tracking plus wall-vs-monotonic clock drift detection) so laptop sleep never emits false performance warnings.
+- **`orbit-projects`**: Answers the views synchronously from a device store per account (`src/data/`), asks every list page conditionally on its ETag (keeping its `Link`), loads review and check state of a page in one GraphQL query, requests gzip, stops background requests near the rate limit or offline, retries transient connection failures after 15 s doubling to 5 minutes, and sends `User-Agent: Orbit-Projects/0.1.0` on every GitHub REST call.
 - **`orbit-board`, `orbit-comments`, `orbit-decisions`, `orbit-diagrams`, `orbit-tweet-card`**: Use windowed virtual scrolling for long lists, single-pass CodeMirror 6 decoration sets for margin comments and Git change rails, cached Mermaid render dimensions, and bounded concurrency for external card metadata fetches.
+
+## 7. Startup, Rendering and Change Propagation (`0.1.0-dev.12`)
+
+1. **Startup.** `orbit-core/runtime/startup.js` keeps one scheduler per app. Plugins schedule work after layout-ready with a priority (`visible`, `user`, `background`, `idle`) and wait for milestones (`layout`, `identity:actor`, `identity:journal`, `identity:workspace`, `identity:reminders`, `sync:first-cycle`, `personal:started`, `idle`) instead of polling. A milestone's owner MUST signal it on every exit path, failure included, and MUST reset it at unload. At most `STARTUP_GIT_SLOTS` Git processes run before `idle`.
+2. **Frames.** `orbit-core/runtime/frame.js` is the one owner of frame, idle and turn timing (one scheduler per window, shared by every bundle). Views read layout in the read phase and write in the write phase, and long work runs in `sliceWork` slices. A frame task key MUST be an object or Symbol the caller owns, or a string namespaced `<plugin>:<view>:<what>`.
+3. **Change bus.** `orbit-core/runtime/change-bus.js` keeps one bus per app, dispatching once per frame of the main window. Publishers: the workspace (`vault.content`, `vault.metadata`, only when a subscriber created the bus), Identity (`store.records`, `identity.actor`), Orbit Sync (`git.head`, `sync.state`, `sync.delivery`), the head poller for outside tools (`git.head` without lists) and each plugin (`settings`). A listener filters by kind and path prefix and recomputes only what the detail names. The legacy workspace events keep firing for one release with payloads, because a plugin of the previous build may still listen during an update; a listener of this build MUST treat a missing payload as "read everything".
+4. **Journal loads.** The journal has three load modes, recorded as the `journal.load` span's `trigger`: a full `listing` (the slow fallback: the minute check, focus after a long absence, a detected inconsistency), named `paths` (vault events, Orbit Sync's pulled lists), and the batched `warm` of cold records that views asked for in one frame. Copies share frozen events; consumers MUST NOT mutate them.
+5. **Workspace deltas.** Consumers key their caches on `recordsRevision` and apply the deltas of `orbit-workspace:changed`; when `records` is `null`, they read `workspace.snapshot()`. Nobody clones the whole record list per event.
+6. **Board read model.** Board keeps one read model per source (tasks, decisions, comments, views, members, ballots) with its own revision, so a change of one source redraws only what shows it; record identities are frozen, so an unchanged record keeps its object and its row.
+7. **Loading and overlays.** Every surface loads through a load state with an idle deadline, so every indicator ends; `runBusy` is the one way to mark a control busy. Overlays carry an owner, and each plugin closes its own at unload.
+
+## 8. Design Rationale (`0.1.0-dev.12`)
+
+The code holds no comments. Rationale that no test can express lives here; facts about Obsidian, Electron and Git that the code depends on are in [platform-notes.md](platform-notes.md).
+
+1. **Identity's startup stages catch and continue.** A failure of the journal, the scope, the workspace or the member join must not leave the suite off for the session: moves and the document lifecycle keep their last state, reminders start without waiting for the scan, and the failed stage is retried at the next healthy refresh.
+2. **The reminder listing's key** holds every input that can change a row (journal revision, records revision, actor, team settings, members, scope, exclusions, review pages and the service's epoch), so a listing is computed once per change and never served stale. The boundary timer is capped at 15 minutes because Chromium timers do not advance while macOS sleeps.
+3. **The review overlay** (the front matter a review step wrote) is dropped only by an index event whose text differs from the text the step replaced, because Obsidian's index can report the old text once more after the write.
+4. **The workspace.** A document-only change still fires the legacy event, because Comments re-anchors on `documentHash`. The per-scan `allowedSource` filter stays because exclusions change without vault events. Unknown related task IDs are kept, because a task out of the scope is hidden, not deleted. The workspace never creates the change bus: a bus exists only when a subscriber needs it.
+5. **Notify runs the feed first, then delivery,** so a pull is analyzed before reminder banners are decided; a cycle announces a change only when delivery state, reminders, the feed's status or an error changed; without Orbit Sync the team activity board may open once the feed has run; banners name their items from the journal, and a journal behind the feed is refreshed once per row.
+6. **Orbit Sync.** Kill timeouts count awake time, so a timer that fires after a sleep never stops a fast-forward half way. Device state classes wait (account state up to 10 minutes, diagnostics up to 4 hours) to stay within the push budget of a busy team (about six pushes a minute). The team layout is merged by wrapping `readWorkspaceFile` instead of rewriting `workspace.json`: nothing is written, there is no IO in `onload`, and nothing can be torn by a crash. The status panel keys its parts so that a click on one of its buttons keeps the focus. The visible status hides background polls, so the spinner means that something is committed, pulled or pushed.
+7. **Decisions** loads only what `onload` needs and requires the dialogs, the quick vote and the index where they are first used. Its writes are guarded by the journal's load inside `mutate` and by `expectedHeads`, not by a refresh first. The block index keeps `stamps` inside the existing record, so the installed build keeps reading it.
+8. **Comments** keeps one thread hub per app (one set of workspace listeners for every thread), keyed rows and a location cache per device and account; another device's anchor hint is removed only when it predates what this device holds, and a hint that another device removed is written again only after a growing pause, so two devices cannot flap.
+9. **Board** reads per source and, while the legacy events still fire, moves to the change bus only when they retire. Whiteboard gestures listen on the document and always end (pointerup, pointercancel, a move without buttons, the view's disposal).
+10. **Split View** sets up the device state and the classifier in `onload`, patches the explorer at `visible`, and leaves the history tidy-up, the first-run set-up and the hidden-item scan to `idle`. `classifier.listingStamp(folder)` is the per-folder stamp for listing caches.
+11. **Text.** One literal-text scanner (`collab/mentions.js` with `markdown/fences.js`) serves mention counting and the @ completion, so they agree with what Obsidian shows. `collab/flash.js` is a leaf module, so a bundle that flashes rows does not load `reveal.js`. Per-text caches (note models, line tables) have byte and entry budgets.
+12. **End-to-end harness.** Hosts start with `open -g`, so an instance never takes the focus; the performance probe is injected only into perf runs, so its instruments never distort other scenarios.

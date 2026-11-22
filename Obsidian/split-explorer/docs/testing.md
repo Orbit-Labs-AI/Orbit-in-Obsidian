@@ -2,6 +2,12 @@
 
 Verification for 0.0.4 and 0.0.3, followed by historical checks for 0.0.2 and 0.0.1. Automated tests run with `npm test`; host checks use an isolated Obsidian instance and synthetic vault, never the user's profile or notes. The [development record](development.md) explains the decisions behind the behaviour tested here.
 
+## Unreleased verification — 2026-11-22: Feature 16 (0.1.0-dev.12)
+
+- **Offline:** `npm test` 238 passed, 0 failed in each of the three full runs of the round's verification (Node.js 26, macOS); the round added tests in `test/sync-renames.test.mjs` for renames beside a pull, a pull whose end never comes and a failed pull, and `test/explorer-core.test.mjs` checks that folding and the pane rules write no pane size (`setDimension`, `requestSaveLayout`).
+- **Suite:** `node Obsidian/orbit-collab-core/test/run-suites.mjs` ran the suite's rule, budget and leak checks over Split View's bundle in the same runs.
+- **Not checked:** nothing ran in Obsidian or in the isolated e2e harness in this round, so the fold, the hidden divider, the pane creation on a new device and the language switch are not verified on screen.
+
 ## Unreleased verification — 2026-11-09: three panes and newest first
 
 - **Offline:** `npm test` 105 passed, 0 failed, 0 skipped (Node.js 26.12.1, macOS). No tests were added; `settings.test.mjs` expects `layout: "panes"`, the new `newestFirst` key and that a saved `switch` becomes `panes`.

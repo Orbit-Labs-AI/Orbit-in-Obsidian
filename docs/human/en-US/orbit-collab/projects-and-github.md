@@ -1,5 +1,6 @@
 ---
 added: 2026-11-15
+updated: 2026-11-22
 origin: agent
 status: review
 ---
@@ -9,9 +10,9 @@ status: review
 English | [简体中文](../../zh-CN/orbit-collab/projects-and-github.md) · [Agent bridge reference](../../../agent/orbit-collab/agent-bridge-reference.md) · [Architecture & contracts](../../../agent/orbit-collab/architecture-and-contracts.md)
 
 > [!CAUTION]
-> This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code and is open for team review.
+> This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code, updated for 0.1.0-dev.12, and is open for team review.
 
-Teams draft product specs, RFCs, and release plans inside their Obsidian vault, while engineering execution happens in GitHub issues and pull requests. **Orbit Projects** (`0.1.0-dev.9`) connects those two worlds directly inside Obsidian—without turning your vault into a noisy clone of GitHub or leaking internal vault metadata into public repositories.
+Teams draft product specs, RFCs, and release plans inside their Obsidian vault, while engineering execution happens in GitHub issues and pull requests. **Orbit Projects** (`0.1.0-dev.12`) connects those two worlds directly inside Obsidian—without turning your vault into a noisy clone of GitHub or leaking internal vault metadata into public repositories.
 
 ## Where Orbit Projects Fits in Team Work
 
@@ -60,7 +61,7 @@ Folder bindings live in `Tools/obsidian/projects.json` (`schema: 1`, keyed by pr
 
 ### Automatic Git-Identity Credential Matching
 
-In a shared vault where `.obsidian/` settings sync across teammates, storing a single GitHub token or shared username in plugin settings would break immediately for everyone else. In `0.1.0-dev.9`, **Orbit Projects** defaults to **Auto** connection mode, resolving credentials dynamically for whichever member **Orbit Identity** detects on the current machine:
+In a shared vault where `.obsidian/` settings sync across teammates, storing a single GitHub token or shared username in plugin settings would break immediately for everyone else. **Orbit Projects** defaults to **Auto** connection mode, resolving credentials dynamically for whichever member **Orbit Identity** detects on the current machine:
 
 1. **OS Secret Storage**: Checks Obsidian's OS keychain entry scoped to your active member login.
 2. **GitHub CLI (`gh`)**: Queries `gh auth token` specifically for your active GitHub handle (`--user <login>`), picking the exact matching account even when multiple accounts are logged into `gh`.
@@ -73,12 +74,12 @@ For most teammates who already push code with `gh` or Git on their laptop, **Orb
 What if you share a workstation, switch Git identities, or intentionally access a client GitHub repository using a secondary work GitHub account that differs from your vault handle?
 
 - **Per-actor local preferences**: Connection source overrides and account preferences save inside device-local storage keyed to your active member login—never polluting shared `data.json` files synced to teammates.
-- **Explicit multi-account mismatch guard**: By default, if your local GitHub token authenticates as `@alice-work` while your vault Git identity is `@alice`, **Orbit Projects** pauses before sending requests so you never post under the wrong account by accident. Enabling **Allow different GitHub account** for that profile displays a clear dual badge (`TeamHub @alice · GitHub @alice-work`) in the workspace header.
+- **Explicit multi-account mismatch guard**: By default, if your local GitHub token authenticates as `@alice-work` while your vault Git identity is `@alice`, **Orbit Projects** refuses the connection so you never post under the wrong account by accident. Only when you choose **Use @alice-work on this device anyway (cross-account)** in the connect dialog does it connect, and the workspace header then shows a dual badge (`TeamHub @alice · GitHub @alice-work`).
 
 ### GitHub Enterprise Host Confirmation and Clear Error Diagnostics
 
 - **Device-local API endpoint with host confirmation**: Custom GitHub Enterprise API URLs stay strictly in device-local storage (never synced via vault config) and require an explicit confirmation dialog before any token is sent to a non-default host.
-- **Actionable 403 & network diagnostics**: Every GitHub REST call sends a compliant `User-Agent` header and distinguishes SAML SSO authorization requirements, fine-grained token scope gaps, secondary rate limits, and repository permission errors—without locking you into a 60-minute cooldown after a brief Wi-Fi drop.
+- **Actionable 403 & network diagnostics**: Every GitHub request sends a compliant `User-Agent` header, and a 403 answer is told apart as SAML SSO authorization, fine-grained token scope gaps, secondary rate limits, or missing repository permission. After a brief network drop, the connection is tried again after 15 seconds, then less often, at most every 5 minutes.
 
 ## Triaging Issues and Reviewing Pull Requests
 
@@ -86,23 +87,27 @@ What if you share a workstation, switch Git identities, or intentionally access 
 
 Opening the **Orbit Projects** view gives you a responsive workspace built for large active repositories:
 
-- **Conditional HTTP `ETag` caching**: Repeat refreshes send `If-None-Match` headers so unchanged issue and PR lists validate instantaneously without burning your GitHub API rate limit.
-- **Pre-indexed instant search**: Filtering by title, number, label, author, or participant runs against precomputed search keys with zero typing lag.
+- **Shown from your device first**: A project opens with the list your device saved last and updates it in the background; with nothing saved, placeholders show until the first page arrives. Open it from the ribbon button **Open Orbit Projects**, the command or a bound folder; the item you were reading stays open.
+- **One toolbar**: The first row holds the project switcher, the **Pull requests**, **Issues** and **Published** tabs with their counts, the filter, the update state and **New pull request** or **New issue**; the second row holds **Related to me** or **Everyone**, **Open**, **Closed** or **All**, and the state of the default branch's checks.
+- **Conditional HTTP `ETag` caching**: Every list page is asked with `If-None-Match`, so unchanged lists cost no GitHub API rate limit, and answers arrive compressed. While the view is visible it checks its list every minute and when you return to the window; it sends nothing while hidden. Offline, or once GitHub's request limit is reached, a banner says so and the saved list stays.
+- **Pre-indexed instant search**: Filtering by title, number, label, author, or participant runs against precomputed search keys with zero typing lag. The arrow keys move between rows, Enter opens one, `/` jumps to the filter and `r` refreshes.
 - **Sanitized untrusted HTML**: External issue descriptions and pull request comments pass through a strict DOM allowlist that preserves code blocks, tables, and task lists while stripping scripts, inline event handlers, and unsafe URL schemes.
 
 ### Commenting and Submitting Pull Request Reviews
 
 Inside any issue or pull request detail pane, human members can participate without leaving Obsidian:
 
-- Post formatted Markdown replies directly to the thread.
-- Inspect changed metadata, review states, and linked vault notes.
+- Post formatted Markdown replies directly to the thread. Every post asks once before it goes to GitHub, shows at once as pending, and stays with **Retry** and **Edit** if GitHub refuses it; an unsent draft is kept on your device.
+- Inspect the state, reviewers, assignees, labels, branch and changes, the files as a diff view, and the Board tasks and vault notes that refer to the item.
 - Submit pull request review verdicts (**Comment**, **Approve**, or **Request changes**) using your verified GitHub account.
+- Use the item's menu for one-step actions, each confirmed first: **Assign to me**, **Request review**, **Mark ready for review**, closing or reopening, **Add label** and **Remove label**. **Create a task** files a Board task with a neutral title such as `Review owner/repo#12` and a live card link, never the GitHub title.
+- Pull requests that ask you for a review appear among Orbit Notify's to-dos even while the view is closed (checked at most every five minutes while Obsidian is in front), and the news of your own pull requests appears in Orbit Notify's activity; both stay on your device. There is still no merge button.
 
 ## Publishing Vault Notes as Pull Requests
 
 ### Automatic Sanitization and Provenance Tracking
 
-When a specification or public guide inside a bound vault folder is ready to land in the code repository, open the note and run **Publish note to GitHub pull request**:
+When a specification or public guide inside a bound vault folder is ready to land in the code repository, open the note and run **Publish to the repository…**:
 
 1. **Permission check**: **Orbit Projects** verifies through **Orbit Identity** that you have write permission on the source note (`editRefusal` fail-closed check).
 2. **Markdown sanitization**: Vault-only YAML properties (such as internal review rounds), private folder references, and unresolved internal wikilinks are stripped or converted into clean portable Markdown automatically, and target repository paths are validated against path traversal.

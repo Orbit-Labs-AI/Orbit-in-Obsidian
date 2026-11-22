@@ -3,7 +3,55 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
-Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.10).
+Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.12).
+
+### Development build 0.1.0-dev.12
+
+#### Improved
+
+- The Board shows at once at startup: after a restart the last task list shows before Orbit Identity has read the collaboration records, placeholder rows stand in while Identity reads the workspace (they end as soon as it has finished), only notes changed meanwhile are read again, and a read that does not finish ends in an error with Retry instead of "No tasks match" or a read-only notice.
+- Task details (from a row, a notification or a link), New task, Convert and Link to task open at once without waiting for a journal refresh, also while the journal reports a problem.
+- Changes to status, priority, due date, assignees and archive, and drag-and-drop moves, show at once; a refused change puts the task back and says why. A button shows that its action is running without taking keyboard focus away; after 15 seconds it is released, the status line says the action is still working, and the board updates when it finishes.
+- Task rows and cards show only the comment count and load the discussion when you open it, long task lists show the first screen at once and fill in the rest right after, and in the board layout a column loads its next cards before you reach its end.
+- Task History shows placeholder rows while it reads and an error with Retry when the read fails or takes too long, instead of staying blank.
+- Changes of comments, whiteboard positions, folder rules, reviews and notifications no longer make the Board read every task again; a Board tab in the background no longer redraws and catches up when shown; the other tabs' counts fill in right after the list; background refreshes no longer measure the header when nothing in it changed, and toolbars measure once per frame.
+- Typing in a note that holds no task no longer recomputes the tasks; editing a task parses its member task note once instead of three times; task changes that a pull brings show at once, also when Obsidian's file index lags behind.
+- The whiteboard opens with the team layout this device saw last instead of temporary places that then jump; cards appear as they enter the view while you drag it, scrolling or zooming only moves the plane, relation lines keep their width at any zoom and are easier to select, and it reads only the device files that changed (saving a card position no longer reads every device file twice).
+- The ribbon button is named Orbit Board in every interface language (its tooltip is translated), so devices in English follow the team's ribbon order and visibility too.
+- Refresh and Save as team default show a busy state while they run; Show more and the marks in decision and review rows use the kit's common look; the In review status chip is green and Done takes the accent colour, matching the status icons; archived tasks show the archived status icon in rows, cards, group headers and menus.
+- Relation pickers such as Make subtask of… open faster in large vaults.
+- The Board evaluates 46 modules at load instead of 84 and awaits two reads in `onload` instead of four; panels, dialogs and view options load when first used.
+
+#### Fixed
+
+- Dragging a whiteboard card no longer gets stuck when a relation edit on that card finishes, and the Board keeps redrawing; a drag whose end the Board missed (for example a card redrawn during the drag) no longer stops the Board from updating until a reload: the next click ends it.
+- The whiteboard's Remove relation button can be clicked with the pointer; cancelling a second drag no longer discards the card's earlier unsaved move, and a save during a drag is no longer refused; after the whiteboard is redrawn, Tidy layout again needs two presses.
+- An earlier whiteboard layout read no longer moves a card back from where this device just saved it, and a read that never answers ends after 15 seconds.
+- A card's error line is no longer cut off, and its due date turns overdue once the day has passed.
+- Show older decisions and Show older discussions no longer stay busy after a failed or stalled load; a linked decision that does not load shows its reason with Retry after 15 seconds, also in the task editor; when listing discussions fails, the Discussions tab shows one error instead of stacking errors over old groups.
+- Opening a discussion or a review from a link opens its group for this visit without changing your saved folds, and focuses the review row; keyboard focus on a filter chip survives header redraws.
+- With two Board tabs open, a display choice made in one is no longer undone by the other, and a drag in one no longer stops the others from updating.
+- Convert to task and Link to task show their busy state at once; one mention opens one Convert to task dialog, and Create personal task stays off while it is open; a second press of Create personal task in task details no longer opens a second conversion dialog.
+- Convert and Link to task no longer stay unavailable in Mentions & requests after the folder rules finished loading; the Reviews tab updates when another device changes a page's review state.
+- After a language switch, the Board's tabs, header, commands and ribbon tooltip follow; without an interface language set in Orbit Identity (or without Identity), the Board follows Obsidian's interface language instead of always showing Chinese; an Orbit Identity without whiteboard layouts is recognized in the Chinese interface too, with its update notice.
+- Opening a task's details no longer freezes the window in vaults with thousands of tasks, and the open dialog no longer recomputes on every refresh; text you are typing in task details is no longer cleared when someone creates a decision or changes an unrelated task.
+- Task rows update when what they show changes, such as a prerequisite's title, a linked document's name or a member's name; relation checks and the graph see a parent task changed in place, also between task IDs that look alike.
+- Choosing an assignee whose note you cannot edit turns off Create task at once and says why; Copy link in task details works in a pop-out window; drag-sorting in a task dialog follows the pointer while the dialog scrolls; the task editor's More fields section no longer takes the small faint style of the table's "+n" label.
+- A history record that cannot be written (for example a file locked on Windows) no longer blocks task edits and is retried in the background; narrowing the watched folders no longer deletes a task's related tasks (a related task out of scope is only hidden); setting a document's priority or permission no longer fails on a note whose front matter is empty or ends with `...`.
+- While notes keep changing (an agent writing many notes), the task list still updates at least every 2 seconds.
+- Tasks and mentions after a display formula whose closing `$$` follows text no longer vanish from the index; tasks written inside Obsidian `%%` comments are no longer indexed; a heading underlined with exactly seven `=` or a seven-level quote line no longer quarantines its note as a Git conflict.
+- An admin's task edit that changes editors or permission together with other fields is saved whole or not at all.
+- Editing a task or exporting to Canvas in the first moment after start, before Orbit Identity has read the workspace, asks you to retry instead of waiting.
+- Refresh in the Board menu always reads the shared records again instead of reusing a refresh from the last two seconds; no empty read-only notice shows when there is no reason, and the rules-loading and Git email messages use Orbit Identity's wording; messages for invalid task fields and for a Canvas export whose history record failed are translated.
+- Disabling or updating the Board closes the popovers it opened, such as Display and Filter.
+
+#### For agents and developers
+
+- The ribbon id is `orbit-board:Orbit Board` (a title that does not depend on the language, with a localized tooltip); Orbit Sync reads the earlier ids of a team map as this one.
+- `plugin.readyProvider(write)` joins Identity's `api.currentRefresh()` when Identity offers it, else reuses a Board refresh younger than 2 s; new `plugin.liveProvider()`, `plugin.writableProvider()` and `plugin.refreshNow()`; `plugin.run()` marks a control busy through the kit's `runBusy` (`is-pressed`, `aria-disabled`, `is-busy` after 400 ms) and no longer sets `disabled` or `data-busy`; `snapshot()` gains `loading`, and `revisions()` gains `taskRecords`, `decisionRecords`, `commentRecords`, `viewRecords`, `memberRecords` and `ballotRecords`.
+- The Board reads `orbit-workspace:changed` with its new payload (deltas applied while the chain is complete) and `orbit-collab:changed` with `{ keys, places }`; in-place edits pass `onPending` to Identity's `api.mutate`. An Identity without the board operations is recognized by `error.code` `ORBIT_REQUEST_UNKNOWN_OPERATION` or `ORBIT_BOARD_LAYOUT_UNSUPPORTED`. The whiteboard's e2e fields gain `wb.drag`, `wb.gesture` and `wb.saved`.
+
+### Earlier development builds
 
 - **The task graph comes from the shared core (0.1.0-dev.10).** Task relations, the whiteboard's edges and layout and the checks of a new relation use the engine in `Obsidian/orbit-core/tasks/task-graph.js`, shared with Orbit Personal, through `orbit-collab-core/task-graph.js`, which keeps mention and request items out of formal relations; long lists use `orbit-core/ui/windowed-list.js`. Relations, layout and refusal texts are the same as in 0.1.0-dev.9.
 - **5.8x faster relevance and task rendering, plus group fold and drop-listener fixes (0.1.0-dev.9).** Memoized per-revision `relevance` sets and task row fingerprints (5.8x benchmark speedup), cleared stale fold attributes when grouped list containers reuse DOM elements, and cleaned up `acceptDrops` listeners cleanly across redraws.

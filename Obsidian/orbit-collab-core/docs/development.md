@@ -5,9 +5,8 @@ shared core (`Obsidian/orbit-collab-core`) or one of the ten suite plugins: Orbi
 Notify, Sync, from suite 0.0.3 Orbit Split View (`Obsidian/split-explorer`, called Split Explorer before 0.1.0), from
 suite 0.0.5 Diagrams (`Obsidian/diagrams`), from suite 0.0.6 Orbit Cards (`Obsidian/tweet-card`, plugin ID
 `orbit-tweet-card`, called Tweet Card up to 0.0.5) and, from the 0.1.0 development builds, Orbit Projects
-(`Obsidian/orbit-projects`). `build.mjs` bundles every plugin that has a `src/plugin.js`: the first six and, from
-0.1.0-dev.5, Orbit Projects and Orbit Cards. Only Orbit Split View and Diagrams keep a hand-written `main.js`, which is
-their source. The [testing guide](testing.md) covers the isolated end-to-end harness; the
+(`Obsidian/orbit-projects`). `build.mjs` bundles all ten plugins from their `src/plugin.js`; no plugin keeps a hand-written `main.js`, and
+`node Obsidian/orbit-collab-core/build.mjs --check` fails when a committed bundle differs from what the sources build. The [testing guide](testing.md) covers the isolated end-to-end harness; the
 [release workflow](../../../docs/releases.md) covers versions and publication.
 
 ## Why these rules exist
@@ -121,7 +120,8 @@ are the authority for where a TeamHub page lives and what shape it has.
   `python3 Tools/teamhub.py store export --kind diagnostics`. Records hold paths, counts, timings and error messages,
   never note text.
 - A new code path that can fail in the background or take long reports to diagnostics (`createLogger`, or a push to
-  `app.orbitDiagnostics` in plugins without core modules), with paths and counts only.
+  `app.orbitDiagnostics` in plugins without core modules), with paths and counts only. A plugin disposes its logger at
+  unload: `logger.dispose()` stops its sleep guard and detaches it from the sink.
 - Reproduce in an e2e environment with synthetic content. Never copy TeamHub notes, member data or chat text into a
   fixture, a test or a commit.
 - Fix the cause in the shared core when several plugins share the symptom; keep the fix in the plugin otherwise.
@@ -132,7 +132,11 @@ are the authority for where a TeamHub page lives and what shape it has.
 ## Feature upgrades
 
 - Follow the shared design: one object anatomy (state chip, title, one meta line, people, actions), the Orbit UI kit,
-  theme variables, Simplified Chinese by default with English keys in `locales/`.
+  theme variables, and Simplified Chinese by default: English keys with their Chinese text in the catalogs of
+  `Obsidian/orbit-core/locales/` (`shared/`, `collab/`, `personal/`). A plugin registers its catalogs as functions
+  (`registerCatalogs([() => require("../../orbit-core/locales/collab/board")])`), so a catalog is read only when a
+  Chinese text is first looked up in it, and every translation keeps its key's `{placeholders}`
+  (`test/rule-catalogs.test.mjs`).
 - The UI kit is the one source of controls. Build buttons, icon buttons, segmented controls, toolbars, searches, chips,
   popovers, rows, groups and switches with `ui-kit.js` (its helpers write the kit's markup and behaviour; see
   [shared UI modules](../CONTRACT.md#shared-ui-modules)), and write no private button, chip, toolbar, popover or row
@@ -155,13 +159,28 @@ are the authority for where a TeamHub page lives and what shape it has.
   folders>` lists the comments of a file; `--fix <files or folders>` strips them and writes a file only after its proof
   passes (it prints `fixed` or `refused` per file). The build strips every bundled module, so a built `main.js` holds
   its banner and the MIT block only. `test/comment-policy.test.mjs` enforces the rule; its `PENDING_ROOTS` lists the
-  files that held comments before the rule and only shrinks.
-- Offline suites: `pnpm --dir Obsidian/orbit-collab-core test` (it runs `build.mjs --check`), `node --test
-  Obsidian/orbit-notify/test/*.test.cjs`, `cd Obsidian/orbit-sync && npm test` (from 0.1.0-dev.6, the edit rules at
-  commit time), `cd Obsidian/split-explorer && npm test`, `cd Obsidian/diagrams && npm test`,
-  `cd Obsidian/tweet-card && npm test`, `node --test scripts/release-policy.test.mjs`. Orbit Projects has no offline
-  suite; `cd Obsidian/orbit-projects && npm run check` checks its syntax. Add tests only on the maintainer's request;
-  update existing tests when behavior changes on purpose.
+  files that held comments before the rule and only shrinks (it is empty).
+- Offline suites: `pnpm --dir Obsidian/orbit-collab-core test` runs `build.mjs --check` and then
+  `test/run-suites.mjs`, which runs every test file of the twelve suite folders (`orbit-core`, `orbit-collab-core` and
+  the ten plugins; never `orbit-personal`) in one `node --test` with a 60 s limit per test and a leak guard that fails
+  a file which leaves a timer armed after its last test. `node Obsidian/orbit-collab-core/test/run-suites.mjs
+  orbit-board orbit-sync` runs some folders and `--list` prints the files it would run. Each plugin's `npm test` runs
+  its own folder (Orbit Comments' runs the collab-core, Identity and Comments folders), and `node --test
+  scripts/release-policy.test.mjs` checks the release policy. Add tests only on the maintainer's request; update
+  existing tests when behavior changes on purpose.
+- Rules and budgets are tests. A rule that used to be a comment or a review habit is a test whose title is the rule's
+  sentence (`test/rule-*.test.mjs`, for example the busy markup, kit controls, frame timing, startup, store paths,
+  catalogs, agent operations and test loaders), and the cost of each plugin is a budget (`startup-budget`,
+  `resource-budget`, `render-budget`, `bundle-architecture`): bytes, modules evaluated at load, reads awaited in
+  `onload` and what is left after unload. The sites that already broke a rule are listed in
+  `test/allowlists/<plugin>.json`, the budgets in `test/budgets/<plugin>.json`; both may only shrink, so a new site or
+  a higher number fails. After a merge or a clean-up, `node Obsidian/orbit-collab-core/test/run-suites.mjs
+  --lower-ratchets` (after `build.mjs`, on an idle machine) lowers every list and budget to the tree. A number that
+  must grow is raised with `node Obsidian/orbit-collab-core/test/helpers/measure-budgets.mjs --rebase <plugin>` in a
+  commit of its own that gives the reason; without `--rebase` the tool only reports. The
+  [build and verification boundary](../CONTRACT.md#build-and-verification-boundary) lists the rules.
+- A test reaches a module through `createSandbox` of `test/load.cjs` and the module's exports, never by appending code
+  to it (`test/rule-test-loader.test.mjs`), and disposes what it creates in `t.after()`.
 - End-to-end checks run only in the isolated harness: its own temporary Git remote, device clones, Obsidian HOME,
   `--user-data-dir`, `--use-mock-keychain` and debug port, and for Orbit Projects a local stand-in for the GitHub API on
   `127.0.0.1`; never a real GitHub repository, account or token. Each scenario runs in the fixture it was written for
@@ -182,7 +201,10 @@ are the authority for where a TeamHub page lives and what shape it has.
 
 On the maintainer's device, with the TeamHub rules (`Guides/04-git-sync.md`, the `obsidian-cli` skill) in force:
 
-1. Build from a committed state of `orbit-collab`, run the checks and record the commit.
+1. Set `BUILD` in `orbit-identity/src/plugin.js` to the build's label (`YYYY.MM.DD`, or `YYYY.MM.DD-dev.N` for a
+   development build): every bundle and the kit stylesheet carry `<suite version>+<BUILD>` as their stamp, and two
+   builds with one label share it. Build from a committed state of `orbit-collab`, run the checks and record the
+   commit.
 2. Pause Orbit Sync (`sync.pause`), wait until it reports `paused`, and check that no `.git/index.lock` exists.
 3. Copy each plugin's `main.js`, `manifest.json` and `styles.css` into `.obsidian/plugins/<id>/` (Orbit Cards:
    `orbit-tweet-card/`); update `Tools/obsidian/collaboration-plugins.json` (its `suite` entry from the release policy's
