@@ -7,6 +7,13 @@ const PROPERTY = "orbit_published";
 const BRANCH_PREFIX = "docs/";
 const MAX_SUFFIX = 20;
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+const VAULT_SCHEME = /^(?:obsidian|file|app):/i;
+const BARE_VAULT_URL = /<(?:obsidian|file|app):[^>\s]*>|\b(?:obsidian|file|app):\/\/[^\s)>\]]*/gi;
+const REFERENCE_DEFINITION = /^ {0,3}\[(?!\^)(?:\\.|[^\\\]\n])+\]:[ \t]*(?:<([^>\n]*)>|(\S+))(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*$/;
+const HTML_LINK = /<a\b([^>]{0,2000})>([\s\S]{0,2000}?)<\/a\s*>/gi;
+const HTML_SOURCE = /<(img|video|audio|source|iframe|embed|object)\b([^>]{0,2000})>/gi;
+const PUBLISH_DEADLINE_MS = 5 * 60 * 1000;
+const externalTarget = target => SCHEME.test(target) && !VAULT_SCHEME.test(target);
 const SUITE_KEYS = new Set([...ORDER, ...LEGACY_KEYS]);
 const suiteKey = key => SUITE_KEYS.has(key) || /^orbit_/i.test(key);
 
@@ -199,22 +206,63 @@ function stripFrontMatter(yaml) {
   }
   return { yaml: kept.join("\n").trim() ? kept.join("\n") : "", removed };
 }
-function segments(body) {
-  const out = [];
-  let fence = null, buffer = [];
-  const flush = code => { if (buffer.length) out.push({ code, text: buffer.join("\n") }); buffer = []; };
-  for (const line of body.split("\n")) {
-    const marker = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-    if (!fence && marker) { flush(false); fence = marker; buffer.push(line); continue; }
-    if (fence) {
-      buffer.push(line);
-      if (marker && marker[0] === fence[0] && marker.length >= fence.length && /^\s{0,3}[`~]+\s*$/.test(line)) { flush(true); fence = null; }
+const FENCE_OPEN = /^\s{0,3}(`{3,}|~{3,})/;
+const COMMENT_MARK = "%%";
+
+function closesFence(line, fence) {
+  const marker = FENCE_OPEN.exec(line)?.[1];
+  return Boolean(marker && marker[0] === fence[0] && marker.length >= fence.length && /^\s{0,3}[`~]+\s*$/.test(line));
+}
+
+function commentFreeLine(line, startsInComment, report) {
+  let rest = line, kept = "", open = startsInComment;
+  while (rest) {
+    if (open) {
+      const close = rest.indexOf(COMMENT_MARK);
+      if (close === -1) return { kept, open: true };
+      rest = rest.slice(close + COMMENT_MARK.length);
+      open = false;
       continue;
     }
-    buffer.push(line);
+    const masked = maskCodeSpans(rest);
+    const start = masked.text.indexOf(COMMENT_MARK);
+    if (start === -1) return { kept: kept + rest, open: false };
+    report.comments++;
+    kept += restoreCodeSpans(masked.text.slice(0, start), masked.spans, masked.marker);
+    rest = restoreCodeSpans(masked.text.slice(start + COMMENT_MARK.length), masked.spans, masked.marker);
+    open = true;
   }
-  flush(Boolean(fence));
-  return out;
+  return { kept, open };
+}
+
+function splitPage(body, report) {
+  const parts = [];
+  let lines = [], pending = "", fence = null, inComment = false, code = false;
+  const flush = () => {
+    if (pending) { lines.push(pending); pending = ""; }
+    if (lines.length) parts.push({ code, text: lines.join("\n") });
+    lines = [];
+  };
+  for (const line of body.split("\n")) {
+    if (fence) {
+      lines.push(line);
+      if (closesFence(line, fence)) { flush(); fence = null; code = false; }
+      continue;
+    }
+    const marker = inComment ? null : FENCE_OPEN.exec(line)?.[1];
+    if (marker) {
+      flush();
+      fence = marker; code = true;
+      lines.push(line);
+      continue;
+    }
+    const { kept, open } = commentFreeLine(line, inComment, report);
+    pending += kept;
+    inComment = open;
+    if (!open) { lines.push(pending); pending = ""; }
+  }
+  flush();
+  return parts;
 }
 const baseName = target => decodeURIComponentSafe(String(target).split("#")[0].split("|")[0].split("/").pop().trim());
 function decodeURIComponentSafe(value) { try { return decodeURIComponent(value); } catch { return value; } }
@@ -225,6 +273,7 @@ function wikiText(inner) {
   const name = page.trim() ? page.trim().split("/").pop().replace(/\.md$/i, "") : "";
   return [name, ...headings.map(part => part.trim()).filter(Boolean)].filter(Boolean).join(" > ");
 }
+
 
 function rewriteChunk(chunk, report, stripAllTargets = false) {
   const closeOf = buildBracketCloseMap(chunk);
@@ -254,7 +303,7 @@ function rewriteChunk(chunk, report, stripAllTargets = false) {
         if (close !== undefined && chunk[close + 1] === "(") {
           const parsed = parseParenTarget(chunk, close + 1);
           if (parsed) {
-            if (SCHEME.test(parsed.target)) out += stripAllTargets ? chunk.slice(i + 2, close) : chunk.slice(i, parsed.end);
+            if (externalTarget(parsed.target)) out += stripAllTargets ? chunk.slice(i + 2, close) : chunk.slice(i, parsed.end);
             else out += attachment(baseName(parsed.target));
             i = parsed.end;
             continue;
@@ -272,7 +321,7 @@ function rewriteChunk(chunk, report, stripAllTargets = false) {
               report.cardTitles++;
               label = label.replace(/(?<!\\)\|\d{2,4}$/, "");
             }
-            if (SCHEME.test(parsed.target) || parsed.target.startsWith("#")) {
+            if (externalTarget(parsed.target) || parsed.target.startsWith("#")) {
               if (stripAllTargets) out += label;
               else if (cardTitle) out += `[${label}](${parsed.rawDest})`;
               else out += `[${label}${chunk.slice(close, parsed.end)}`;
@@ -291,16 +340,50 @@ function rewriteChunk(chunk, report, stripAllTargets = false) {
   return out;
 }
 
+function attributeOf(attributes, name) {
+  const match = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i").exec(attributes);
+  return match ? (match[1] ?? match[2] ?? match[3] ?? "") : null;
+}
+
+const vaultTarget = value => typeof value === "string" && value.trim() !== "" && !value.trim().startsWith("#") && !externalTarget(value.trim());
+
+function rewriteHtml(text, report) {
+  if (!text.includes("<")) return text;
+  return text
+    .replace(HTML_LINK, (whole, attributes, inner) => {
+      if (!vaultTarget(attributeOf(attributes, "href"))) return whole;
+      report.links++;
+      return inner;
+    })
+    .replace(HTML_SOURCE, (whole, tag, attributes) => {
+      const source = attributeOf(attributes, tag.toLowerCase() === "object" ? "data" : "src");
+      if (!vaultTarget(source)) return whole;
+      const name = baseName(source.trim());
+      report.attachments.push(name);
+      return `(attachment: ${name})`;
+    });
+}
+
+function dropReferenceDefinitions(text, report) {
+  if (!text.includes("]:")) return text;
+  return text.split("\n").filter(line => {
+    const match = REFERENCE_DEFINITION.exec(line);
+    if (!match) return true;
+    const target = unescapeMarkdown((match[1] ?? match[2] ?? "").trim());
+    if (externalTarget(target) || target.startsWith("#")) return true;
+    report.links++;
+    return false;
+  }).join("\n");
+}
+
 function transformProse(text, report) {
   const masked = maskCodeSpans(text);
-  let out = masked.text.replace(/%%[\s\S]*?%%/g, () => { report.comments++; return ""; });
-  const chunks = out.split(/(\n[ \t]*\n)/);
-  for (let c = 0; c < chunks.length; c += 2) {
-    chunks[c] = rewriteChunk(chunks[c], report);
-  }
-  out = chunks.join("").replace(/\n{3,}/g, "\n\n");
+  const chunks = rewriteHtml(dropReferenceDefinitions(masked.text, report), report).split(/(\n[ \t]*\n)/);
+  for (let c = 0; c < chunks.length; c += 2) chunks[c] = rewriteChunk(chunks[c], report);
+  const out = chunks.join("").replace(BARE_VAULT_URL, () => { report.links++; return ""; }).replace(/\n{3,}/g, "\n\n");
   return restoreCodeSpans(out, masked.spans, masked.marker);
 }
+
 function prepare(raw) {
   const source = String(raw || "").replace(/\r\n/g, "\n");
   const report = { keys: [], comments: 0, cardTitles: 0, links: 0, attachments: [] };
@@ -310,7 +393,7 @@ function prepare(raw) {
     const { yaml, removed } = stripFrontMatter(match.yaml);
     report.keys = removed; front = yaml ? `---\n${yaml}\n---\n` : ""; body = source.slice(match.bodyStart);
   }
-  const text = segments(body).map(part => (part.code ? part.text : transformProse(part.text, report))).join("\n");
+  const text = splitPage(body, report).map(part => (part.code ? part.text : transformProse(part.text, report))).join("\n");
   const joined = front ? `${front}${text.startsWith("\n") ? "" : "\n"}${text}` : text.replace(/^\n+/, "");
   return { text: `${joined.replace(/\s+$/, "")}\n`, removed: report };
 }
@@ -331,10 +414,10 @@ function targetPath(value) {
 }
 function pageLanguage(raw) {
   const source = String(raw || "").replace(/\r\n/g, "\n"), front = parseFrontmatterBlock(source);
-  const body = segments(front ? source.slice(front.bodyStart) : source).filter(part => !part.code).map(part => part.text).join("\n");
-  const masked = maskCodeSpans(body);
   const dummy = { keys: [], comments: 0, cardTitles: 0, links: 0, attachments: [] };
-  const cleaned = rewriteChunk(masked.text.replace(/%%[\s\S]*?%%/g, " "), dummy, true)
+  const body = splitPage(front ? source.slice(front.bodyStart) : source, dummy).filter(part => !part.code).map(part => part.text).join("\n");
+  const masked = maskCodeSpans(body);
+  const cleaned = rewriteChunk(masked.text, dummy, true)
     .replace(/\uE000[^\uE001]*\uE001/g, " ")
     .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, " ");
   const han = (cleaned.match(/\p{Script=Han}/gu) || []).length, words = (cleaned.match(/\p{Script=Latin}+/gu) || []).length;
@@ -365,115 +448,198 @@ function refusal(plugin, file) {
   if (!plugin.connected()) return t("Connect GitHub first.");
   return null;
 }
-async function publishPage(plugin, file, { target, pull = null }) {
+const publishing = new Set();
+const openDialogs = new Map();
+
+const encodePathSegments = path => String(path).split("/").map(encodeURIComponent).join("/");
+
+async function takenBranches(client, repo, candidates) {
+  try {
+    const answer = await client.conditional(client.url(`${client.repoPath(repo)}/git/matching-refs/heads/${encodePathSegments(candidates[0])}`));
+    if (!Array.isArray(answer?.body)) return null;
+    return new Set(answer.body.map(entry => String(entry?.ref || "").replace(/^refs\/heads\//, "")));
+  } catch {
+    return null;
+  }
+}
+
+async function freeBranch(client, repo, candidates) {
+  const taken = await takenBranches(client, repo, candidates);
+  if (taken) return candidates.find(name => !taken.has(name)) || "";
+  for (const candidate of candidates) if (!(await client.ref(repo, candidate))) return candidate;
+  return "";
+}
+
+async function publishPage(plugin, file, { target, pull = null, onStep = null }) {
   const problem = refusal(plugin, file);
   if (problem) throw new Error(problem);
   const path = targetPath(target);
   if (!path) throw new Error(t("Choose a repository path that ends in .md."));
+  if (publishing.has(file.path)) throw new Error(t("This page is being published already."));
+  publishing.add(file.path);
+  try { return await publishOnce(plugin, file, path, pull, onStep); }
+  finally { publishing.delete(file.path); }
+}
+
+async function publishOnce(plugin, file, path, pull, onStep) {
   const project = plugin.projectOf(file.path), repo = project.repo, client = await plugin.client();
   if (!client) throw new Error(t("Connect GitHub first."));
+  const tell = text => { try { onStep?.(text); } catch { return; } };
   const { text } = prepare(await plugin.app.vault.read(file));
   let step = t("the branch"), branch = pull?.head?.ref || "", createdBranch = "", pullCreated = false;
   const fail = error => { throw new Error(t("Publishing stopped at {step} on branch {branch}: {reason}", { step, branch: branch || "—", reason: error?.message || String(error) })); };
   try {
-    const info = await client.repo(repo), into = String(info?.default_branch || "main");
+    let into, existing;
     if (pull) {
-      const mine = await openDocsPulls(client, repo, plugin.connection.state().login);
+      tell(t("Checking the pull request…"));
+      const [info, mine, current] = await Promise.all([client.repo(repo), openDocsPulls(client, repo, plugin.connection.state().login), client.getContent(repo, path, branch)]);
+      into = String(info?.default_branch || "main");
       if (!mine.some(item => item.number === pull.number && item.head?.ref === branch)) throw new Error(t("That pull request is no longer open."));
+      existing = current;
     } else {
+      tell(t("Creating the branch…"));
+      const candidates = branchCandidates(file.basename);
+      const [info, free] = await Promise.all([client.repo(repo), freeBranch(client, repo, candidates)]);
+      into = String(info?.default_branch || "main");
+      if (!free) throw new Error(t("Every branch name for today is taken."));
       const head = await client.ref(repo, into);
       if (!head) throw new Error(t("The default branch was not found."));
-      branch = "";
-      for (const candidate of branchCandidates(file.basename)) if (!(await client.ref(repo, candidate))) { branch = candidate; break; }
-      if (!branch) throw new Error(t("Every branch name for today is taken."));
-      await client.createRef(repo, branch, head);
+      branch = free;
+      const [, current] = await Promise.all([client.createRef(repo, branch, head), client.getContent(repo, path, head)]);
       createdBranch = branch;
+      existing = current;
     }
     step = t("the file");
-    const existing = await client.getContent(repo, path, branch);
+    tell(t("Uploading the page…"));
     await client.putContent(repo, path, { message: `docs: publish ${path}`, text, branch, sha: existing?.sha });
     let number = pull?.number, url = pull?.html_url || "";
     if (!pull) {
       step = t("the pull request");
+      tell(t("Opening the pull request…"));
       const created = await client.createPull(repo, { title: `docs: ${file.basename}`, head: branch, base: into, body: "Published from the team vault with Orbit Projects." });
       number = created?.number; url = created?.html_url || "";
       if (!Number.isInteger(number)) throw new Error(t("GitHub answered with an error."));
       pullCreated = true;
     }
     step = t("the page property");
+    tell(t("Recording the publication on the page…"));
     let value = publishedValue({ repo, path, text, pr: number });
     await plugin.app.fileManager.processFrontMatter(file, frontmatter => { frontmatter[PROPERTY] = value; reorder(frontmatter); });
-    const postRaw = await plugin.app.vault.read(file);
-    const { text: postText } = prepare(postRaw);
-    const postValue = publishedValue({ repo, path, text: postText, pr: number });
-    if (postValue !== value) {
-      await plugin.app.fileManager.processFrontMatter(file, frontmatter => { frontmatter[PROPERTY] = postValue; reorder(frontmatter); });
-      value = postValue;
+    const { text: settledText } = prepare(await plugin.app.vault.read(file));
+    const settledValue = publishedValue({ repo, path, text: settledText, pr: number });
+    if (settledValue !== value) {
+      await plugin.app.fileManager.processFrontMatter(file, frontmatter => { frontmatter[PROPERTY] = settledValue; reorder(frontmatter); });
+      value = settledValue;
     }
     return { repo, path, branch, pr: number, url, value };
   } catch (error) {
     if (createdBranch && !pullCreated) {
-      try { await client.deleteRef(repo, createdBranch); } catch {}
+      try { await client.deleteRef(repo, createdBranch); } catch (cleanupError) { plugin.logger?.warn?.("projects.publish-cleanup-failed", { code: typeof cleanupError?.code === "string" ? cleanupError.code : cleanupError?.name || "error" }); }
     }
     return fail(error);
   }
 }
-async function openPublishDialog(plugin, file) {
-  const { Modal, Notice, Setting } = require("obsidian");
-  const kit = require("../../orbit-core/collab/ui-kit");
-  const problem = refusal(plugin, file);
-  if (problem) { new Notice(problem); return null; }
-  const project = plugin.projectOf(file.path), client = await plugin.client();
-  if (!client) { new Notice(t("Connect GitHub first.")); return null; }
-  const raw = await plugin.app.vault.read(file), { removed } = prepare(raw);
-  let pulls = [];
-  try { pulls = await openDocsPulls(client, project.repo, plugin.connection.state().login); } catch { pulls = []; }
-  class PublishModal extends Modal {
-    onOpen() {
-      this.modalEl.classList.add("orbit-ui-modal", "mod-narrow", "orbit-projects-publish");
-      this.titleEl.setText(t("Publish to the repository"));
-      const el = this.contentEl;
-      let target = defaultTarget(project.docs, file.basename, raw) || "", choice = "";
-      new Setting(el).setName(t("Repository")).setDesc(project.repo);
-      new Setting(el).setName(t("Path in the repository")).setDesc(t("The team's repositories keep pages for people under docs/human/<language>/."))
-        .addText(text => { text.inputEl.dataset.field = "path"; text.setValue(target).onChange(value => { target = value; }); });
-      new Setting(el).setName(t("Pull request")).setDesc(t("A new branch {branch}, or one of your open pull requests, so pages in two languages go into one pull request.", { branch: branchCandidates(file.basename)[0] }))
-        .addDropdown(dropdown => {
-          dropdown.selectEl.dataset.field = "pull";
-          dropdown.addOption("", t("New branch and pull request"));
-          for (const pull of pulls) dropdown.addOption(String(pull.number), `#${pull.number} ${pull.title} (${pull.head.ref})`);
-          dropdown.onChange(value => { choice = value; });
-        });
-      const list = el.createEl("ul", { cls: "orbit-projects-publish-removed" });
-      const line = text => list.createEl("li", { text });
-      if (removed.keys.length) line(t("Properties removed: {keys}", { keys: removed.keys.join(", ") }));
-      if (removed.comments) line(t("Comments removed: {count}", { count: removed.comments }));
-      if (removed.cardTitles) line(t("Card link titles removed: {count}", { count: removed.cardTitles }));
-      if (removed.links) line(t("Links to vault pages turned into text: {count}", { count: removed.links }));
-      for (const name of removed.attachments) line(t("Not published: {name}", { name }));
-      if (!list.childElementCount) line(t("The page is published as it is."));
-      const status = el.createDiv({ cls: "orbit-projects-connect-status" });
-      const footer = el.createDiv({ cls: "orbit-ui-modal-footer" });
-      footer.createSpan({ cls: "orbit-ui-spacer" });
-      kit.button(footer, { label: t("Cancel"), variant: "quiet", onClick: () => this.close() });
-      const confirm = kit.button(footer, { label: t("Publish"), variant: "primary" });
-      confirm.dataset.action = "publish";
-      const busy = on => { confirm.disabled = on; confirm.classList.toggle("is-loading", on); if (on) confirm.setAttribute("aria-busy", "true"); else confirm.removeAttribute("aria-busy"); };
-      confirm.addEventListener("click", async () => {
-        busy(true); status.textContent = t("Publishing…"); status.removeAttribute("data-tone");
-        try {
-          const result = await plugin.publishPage(file.path, { target, pull: pulls.find(pull => String(pull.number) === choice) || null });
-          this.close();
-          new Notice(t("Published to {repo} in pull request #{pr}.", { repo: result.repo, pr: result.pr }));
-        } catch (error) { status.textContent = error?.message || String(error); status.dataset.tone = "error"; busy(false); }
-      });
-    }
-    onClose() { this.contentEl.empty(); }
-  }
-  const modal = new PublishModal(plugin.app);
-  modal.open();
-  return modal;
+
+function previousPublication(plugin, file, project) {
+  const published = parsePublished(plugin.frontmatterOf(file)?.[PROPERTY]);
+  return published && published.repo.toLowerCase() === String(project.repo).toLowerCase() ? published : null;
 }
 
-module.exports = { PROPERTY, BRANCH_PREFIX, prepare, textHash, slug, branchCandidates, targetPath, pageLanguage, defaultTarget, publishedValue, parsePublished,
-  openDocsPulls, refusal, publishPage, openPublishDialog };
+async function openPublishDialog(plugin, file) {
+  const { Notice, Setting } = require("obsidian");
+  const problem = refusal(plugin, file);
+  if (problem) { new Notice(problem); return null; }
+  if (openDialogs.has(file.path)) return openDialogs.get(file.path)?.modal || null;
+  openDialogs.set(file.path, null);
+  let raw;
+  try { raw = await plugin.app.vault.read(file); }
+  catch (error) { openDialogs.delete(file.path); throw error; }
+  const { dialog } = require("../../orbit-core/ui/structures");
+  const kit = require("../../orbit-core/collab/ui-kit");
+  const project = plugin.projectOf(file.path);
+  const { removed } = prepare(raw);
+  const previous = previousPublication(plugin, file, project);
+  let target = previous?.path || defaultTarget(project.docs, file.basename, raw) || "";
+  let choice = "", pulls = null, loading = null, dropdown = null, retry = null;
+
+  function fillPulls() {
+    if (!dropdown) return;
+    const select = dropdown.selectEl;
+    select.replaceChildren();
+    dropdown.addOption("", t("New branch and pull request"));
+    if (Array.isArray(pulls)) for (const pull of pulls) dropdown.addOption(String(pull.number), `#${pull.number} ${pull.title} (${pull.head.ref})`);
+    else if (pulls === null) dropdown.addOption("loading", t("Loading your open pull requests…"));
+    else dropdown.addOption("failed", t("Your open pull requests could not be loaded."));
+    for (const option of select.querySelectorAll?.("option") || []) if (option.value === "loading" || option.value === "failed") option.disabled = true;
+    dropdown.setValue(Array.isArray(pulls) && pulls.some(pull => String(pull.number) === choice) ? choice : "");
+    if (retry) retry.hidden = !(pulls instanceof Error);
+  }
+
+  function loadPulls() {
+    pulls = null;
+    fillPulls();
+    loading = (async () => {
+      try {
+        const client = await plugin.client();
+        if (!client) throw new Error(t("Connect GitHub first."));
+        const found = await openDocsPulls(client, project.repo, plugin.connection.state().login);
+        if (!choice && previous && found.some(pull => pull.number === previous.pr)) choice = String(previous.pr);
+        pulls = found;
+      } catch (error) {
+        pulls = error instanceof Error ? error : new Error(String(error));
+      }
+      fillPulls();
+    })();
+    return loading;
+  }
+
+  function build(h) {
+    const body = h.body;
+    new Setting(body).setName(t("Repository")).setDesc(project.repo);
+    new Setting(body).setName(t("Path in the repository")).setDesc(t("The team's repositories keep pages for people under docs/human/<language>/."))
+      .addText(text => { text.inputEl.dataset.field = "path"; text.setValue(target).onChange(value => { target = value; }); });
+    const pullSetting = new Setting(body).setName(t("Pull request")).setDesc(t("A new branch {branch}, or one of your open pull requests, so pages in two languages go into one pull request.", { branch: branchCandidates(file.basename)[0] }))
+      .addDropdown(control => {
+        dropdown = control;
+        control.selectEl.dataset.field = "pull";
+        control.onChange(value => { choice = value === "loading" || value === "failed" ? "" : value; });
+      });
+    retry = kit.iconButton(pullSetting.controlEl, { icon: "rotate-cw", label: t("Retry"), size: "small", onClick: () => { void loadPulls(); } });
+    retry.dataset.action = "retry-pulls";
+    retry.hidden = true;
+    fillPulls();
+    const list = body.createEl("ul", { cls: "orbit-projects-publish-removed" });
+    const line = text => list.createEl("li", { text });
+    if (removed.keys.length) line(t("Properties removed: {keys}", { keys: removed.keys.join(", ") }));
+    if (removed.comments) line(t("Comments removed: {count}", { count: removed.comments }));
+    if (removed.cardTitles) line(t("Card link titles removed: {count}", { count: removed.cardTitles }));
+    if (removed.links) line(t("Links to vault pages turned into text: {count}", { count: removed.links }));
+    for (const name of removed.attachments) line(t("Not published: {name}", { name }));
+    if (!list.childElementCount) line(t("The page is published as it is."));
+    h.status?.el?.classList?.add("orbit-projects-connect-status");
+  }
+
+  async function publishChosen(h) {
+    if (pulls === null && loading) await loading;
+    const pull = Array.isArray(pulls) ? pulls.find(item => String(item.number) === choice) || null : null;
+    const result = await plugin.publishPage(file.path, { target, pull, onStep: text => h.status?.set(text) });
+    new Notice(t("Published to {repo} in pull request #{pr}.", { repo: result.repo, pr: result.pr }));
+    return true;
+  }
+
+  const handle = dialog(plugin.app, {
+    title: t("Publish to the repository"),
+    size: "narrow",
+    className: "orbit-projects-publish",
+    cancel: true,
+    primary: { label: t("Publish"), action: "publish", deadlineMs: PUBLISH_DEADLINE_MS, run: h => publishChosen(h) },
+    onOpen: build,
+    onClose: () => { openDialogs.delete(file.path); },
+  });
+  openDialogs.set(file.path, handle);
+  handle.open();
+  void loadPulls();
+  return handle.modal;
+}
+
+module.exports = { PROPERTY, PUBLISH_DEADLINE_MS, prepare, textHash, branchCandidates, defaultTarget, parsePublished, refusal, publishPage, openPublishDialog };

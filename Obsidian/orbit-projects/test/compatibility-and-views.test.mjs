@@ -7,6 +7,7 @@ import vm from "node:vm";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { createMockApp, installObsidianMock, obsidianState, PLUGIN_ROOT } from "./helpers/mock-env.mjs";
+import { createViewEnv, mountView } from "./helpers/view-env.mjs";
 
 installObsidianMock();
 const require = createRequire(import.meta.url);
@@ -15,8 +16,8 @@ const catalog = require("../src/catalog.js");
 const auth = require("../src/auth.js");
 const settings = require("../src/settings.js");
 const publish = require("../src/publish.js");
-const { itemActions, person } = require("../src/detail-view.js");
-const { ProjectsView } = require("../src/workspace-view.js");
+const parts = require("../src/view-parts.js");
+const { PUBLISHED_RESCAN_DELAY_MS } = require("../src/workspace-view.js");
 
 test("V2-COMP-01: catalog resolves language standalone without orbit-identity and translates every t() string in src/*.js", () => {
   catalog.ensureCatalogs();
@@ -100,9 +101,7 @@ test("V2-COMP-02: standalone vault without orbit-identity binds folders, connect
     assert.equal(published.pr, 5);
 
     const host = app._doc.createElement("div");
-    itemActions(host, plugin, { name: "Docs", repo: "org/docs" }, { title: "Issue", number: 1, html_url: "https://github.com/org/docs/issues/1" });
-    assert.equal(host.children.length, 1, "Only Copy link action rendered without Identity task bridge");
-    const who = person(plugin, host, "solo-user");
+    const who = parts.person(plugin, host, "solo-user");
     assert.equal(who.textContent, "@solo-user");
   } finally {
     plugin.onunload();
@@ -157,6 +156,9 @@ test("V2-COMP-06: managed vault fails closed while Identity is missing, loading,
     const refused = plugin.editRefusal("Docs/team.md");
     assert.deepEqual(refused, { pending: false, owners: ["alice"] });
     assert.match(publish.refusal(plugin, noteFile), /@alice/);
+
+    app.plugins.plugins["orbit-identity"].api.access.can = () => ({ ok: false, owners: ["alice", "not a login"] });
+    assert.deepEqual(plugin.editRefusal("Docs/team.md"), { pending: false, owners: ["alice"] }, "a verdict that does not say whether rules are enforced refuses");
 
     app.plugins.plugins["orbit-identity"].api.access.can = () => ({ ok: true, enforced: true, owners: ["alice"] });
     assert.equal(plugin.editRefusal("Docs/team.md"), null);
@@ -256,28 +258,26 @@ test("SLICE7-16: Published tab auto-refreshes when vault files or metadataCache 
   await plugin.onload();
   await plugin.loadBindings();
   plugin.settings.source = "token";
+  plugin.http = async () => ({ status: 404, headers: {}, text: "{}" });
 
-  const view = new ProjectsView({ app }, plugin);
-  view.view.tab = "published";
-  await view.onOpen();
+  const h = await mountView({ app, plugin, tab: "published" });
   try {
-    await view.loadPublished(plugin.project("docs"));
-    view.render();
-    assert.equal(view.published.rows.length, 1);
-    assert.equal(view.published.rows[0].changed, false);
+    assert.equal(h.view.published.rows.length, 1);
+    assert.equal(h.view.published.rows[0].changed, false);
+    assert.equal(h.view.bodyEl.querySelectorAll(".orbit-projects-row[data-kind=\"published\"]").length, 1);
 
     const file = app.vault.getAbstractFileByPath(notePath);
     await app.vault.modify(file, `---\ntitle: Guide\norbit_published: org/docs:docs/guide.md@${hash}#3\n---\n\nEdited body!\n`);
-    await new Promise(resolve => setTimeout(resolve, 220));
-    assert.equal(view.published.rows[0].changed, true);
+    h.env.advance(PUBLISHED_RESCAN_DELAY_MS);
+    await h.settle();
+    assert.equal(h.view.published.rows[0].changed, true);
 
     app._files.set(notePath, `---\ntitle: Guide\norbit_published: org/docs:docs/guide.md@${hash}#3\n---\n\nInitial\n`);
-    app.workspace.trigger("orbit-projects:changed");
-    await new Promise(resolve => setTimeout(resolve, 40));
-    assert.equal(view.published.rows[0].changed, false);
+    app.workspace.trigger("orbit-projects:changed", { reason: "published", keys: [notePath] });
+    await h.settle();
+    assert.equal(h.view.published.rows[0].changed, false);
   } finally {
-    await view.onClose();
-    plugin.onunload();
+    await h.close();
   }
 });
 
@@ -452,10 +452,9 @@ test("S9-05: openBindDialog create/edit/delete, Settings tab actions, and Projec
     return { status: 200, headers: {}, text: "[]" };
   };
 
-  const view = new ProjectsView({ app }, plugin);
-  await view.onOpen();
+  const h = await mountView({ app, plugin });
+  const view = h.view;
   try {
-    view.render();
     const emptyBindBtn = view.bodyEl.querySelector('[data-action="bind"]');
     assert.ok(emptyBindBtn, "Maintainer sees 1-click Bind GitHub repository… button in empty state");
 
@@ -472,8 +471,7 @@ test("S9-05: openBindDialog create/edit/delete, Settings tab actions, and Projec
     assert.equal(plugin.projects().length, 1);
     assert.equal(plugin.project("sample-calendar")?.repo, "example-org/sample-calendar");
 
-    view.render();
-    await new Promise(resolve => setTimeout(resolve, 20));
+    await h.settle();
     const autoBtn = view.bodyEl.querySelector('[data-action="connect-auto"]');
     const hintEl = view.bodyEl.querySelector('[data-role="connect-hint"]');
     assert.ok(autoBtn, "Primary 1-click auto-connect button rendered");
@@ -501,34 +499,38 @@ test("S9-05: openBindDialog create/edit/delete, Settings tab actions, and Projec
     assert.equal(plugin.connection.state().login, "owner-work");
 
     await view.refresh(true);
-    view.render();
+    await h.settle();
     const folderBadge = view.headerEl.querySelector(".orbit-projects-folder-badge");
     const connChip = view.headerEl.querySelector(".orbit-projects-connection-chip");
     assert.equal(folderBadge?.textContent, "产品与研发/轻舟日程");
     assert.equal(connChip?.textContent, "TeamHub @yhyfhgs · GitHub @owner-work");
     assert.match(connChip?.title || "", /automatic GitHub identity/);
-    const pullsTab = view.bodyEl.querySelector('[data-tab="pulls"]');
+    const pullsTab = view.headerEl.querySelector('[data-tab="pulls"]');
     assert.match(pullsTab?.textContent || "", /1/, "Pull requests tab displays scoped count (1 related PR)");
-    assert.ok(view.bodyEl.querySelector('[data-action="new-issue"]'), "New issue button rendered");
+    const newPull = view.headerEl.querySelector('[data-action="new-pull"]');
+    assert.ok(newPull && !newPull.hidden, "New pull request is the primary action of the Pull requests tab");
+    assert.equal(view.headerEl.querySelector('[data-action="new-issue"]'), null, "New issue shows on the Issues tab only");
 
     plugin._settingTab.display();
     assert.ok(plugin._settingTab.containerEl.querySelector('[data-action="edit"]'));
     assert.ok(plugin._settingTab.containerEl.querySelector('[data-action="bind"]'));
     const editModal = settings.openBindDialog(plugin, { existing: plugin.project("sample-calendar") });
     editModal.contentEl.querySelector('[data-action="delete"]').click();
-    await new Promise(resolve => setTimeout(resolve, 20));
+    const ask = await waitEl(() => obsidianState.openModals.find(modal => modal !== editModal && modal.modalEl.querySelector('[data-action="confirm"]')));
+    assert.ok(ask, "Removing a team binding asks first");
+    assert.equal(plugin.projects().length, 1, "Nothing is removed before the confirmation");
+    ask.modalEl.querySelector('[data-action="confirm"]').click();
+    await waitEl(() => plugin.projects().length === 0);
     assert.equal(plugin.projects().length, 0);
   } finally {
-    await view.onClose();
-    plugin.onunload();
+    await h.close();
     process.env.PATH = prevPath;
     fs.rmSync(emptyBin, { recursive: true, force: true });
   }
 });
 
-test("S9-06: performance caches (projectOf, incremental summaries/reviewedByMe, rows() memo, loadPublished stat memo) invalidate accurately", async () => {
+test("S9-06: projectOf matches the longest bound folder, and the Published scan skips unchanged notes and re-reads a changed one", async () => {
   const bindingsMod = require("../src/bindings.js");
-  const githubMod = require("../src/github.js");
 
   const map = {
     parent: { name: "Orbit", folder: "产品与研发/Orbit", repo: "Orbit-Labs-AI/Orbit" },
@@ -557,52 +559,24 @@ test("S9-06: performance caches (projectOf, incremental summaries/reviewedByMe, 
   const plugin = new OrbitProjectsPlugin(app, { id: "orbit-projects", dir: ".obsidian/plugins/orbit-projects", version: "0.1.0" });
   await plugin.onload();
   await plugin.loadBindings();
-  plugin.cache = githubMod.createCache(null, () => plugin.cacheChanged());
-  plugin.http = async ({ url }) => ({ status: 200, headers: {}, text: url.endsWith("/user") ? '{"login":"alice"}' : "[]" });
-  await plugin.connect({ source: "token", token: "ghp_perf_token_1234" });
-
-  const view = new ProjectsView({ app }, plugin);
-  await view.onOpen();
+  plugin.http = async () => ({ status: 404, headers: {}, text: "{}" });
+  const h = await mountView({ app, plugin, open: false });
   try {
     const project = plugin.project("docs");
-    await view.loadPublished(project);
+    await h.view.loadPublished(project);
     assert.equal(cachedReadCalls, 1);
-    assert.equal(view.published.rows[0].changed, false);
+    assert.equal(h.view.published.rows[0].changed, false);
 
-    await view.loadPublished(project);
+    await h.view.loadPublished(project);
     assert.equal(cachedReadCalls, 1);
 
     const updated = `---\ntitle: Perf\norbit_published: org/docs:docs/perf.md@${hash}#9\n---\n\nUpdated body!\n`;
     stats.set(notePath, { mtime: 2000, size: updated.length });
     app._files.set(notePath, updated);
-    await view.loadPublished(project);
+    await h.view.loadPublished(project);
     assert.equal(cachedReadCalls, 2);
-    assert.equal(view.published.rows[0].changed, true);
-
-    plugin.cache.set("full https://api.github.com/repos/org/docs/issues/42", {
-      etag: '"i42"',
-      body: { number: 42, title: "Initial title", state: "open", html_url: "https://github.com/org/docs/issues/42", user: { login: "bob" }, updated_at: "2026-11-14T01:00:00Z" },
-    });
-    assert.equal(plugin.lookup("https://github.com/org/docs/issues/42")?.title, "Initial title");
-    assert.equal(plugin.reviewedByMe("org/docs", 42), false);
-
-    plugin.cache.set("full https://api.github.com/repos/org/docs/pulls/42/reviews?per_page=100", {
-      etag: '"r42"',
-      body: [{ id: 1, user: { login: "alice" }, state: "APPROVED" }],
-    });
-    assert.equal(plugin.reviewedByMe("org/docs", 42), true);
-
-    plugin.cache.set("full https://api.github.com/repos/org/docs/issues/42", {
-      etag: '"i42-v2"',
-      body: { number: 42, title: "Updated title", state: "closed", html_url: "https://github.com/org/docs/issues/42", user: { login: "bob" }, updated_at: "2026-11-14T02:00:00Z" },
-    });
-    assert.equal(plugin.lookup("https://github.com/org/docs/issues/42")?.title, "Updated title");
-
-    await plugin.clearCache();
-    assert.equal(plugin.lookup("https://github.com/org/docs/issues/42"), null);
-    assert.equal(plugin.reviewedByMe("org/docs", 42), false);
+    assert.equal(h.view.published.rows[0].changed, true);
   } finally {
-    await view.onClose();
-    plugin.onunload();
+    await h.close();
   }
 });

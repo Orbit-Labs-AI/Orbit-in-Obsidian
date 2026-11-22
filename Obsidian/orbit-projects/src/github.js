@@ -6,11 +6,16 @@ const USER_AGENT = "Orbit-Projects/0.1.0";
 const API_VERSION = "2022-11-28";
 const JSON_TYPE = "application/vnd.github+json";
 const FULL_TYPE = "application/vnd.github.full+json";
-const PAGE_SIZE = 100, MAX_PAGES = 5, MAX_FILTER_PAGES = 25;
+const PAGE_SIZE = 100, MAX_PAGES = 5, MAX_FILTER_PAGES = 25, MAX_CHECK_PAGES = 3;
 const CACHE_ENTRIES = 300, CACHE_BYTES = 3 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 15000;
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+const ACCEPTED_ENCODINGS = "gzip, deflate, br";
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+const GHE_REST_PREFIX = "/v3";
+const GHE_GRAPHQL_PATH = "/graphql";
+const GRAPHQL_PATH = "/graphql";
+const HTML_TYPE = "application/vnd.github.html+json";
 
 function errorMessage(code) {
   switch (code) {
@@ -105,8 +110,8 @@ function createTransport({ allowLoopbackHttp = false, timeoutMs = DEFAULT_TIMEOU
       reject(new Error("Refusing private IP target")); return;
     }
     const mod = parsed.protocol === "http:" ? require("http") : require("https");
-    const hasUserAgent = Object.keys(headers || {}).some(k => k.toLowerCase() === "user-agent" && String(headers[k] || "").trim());
-    const reqHeaders = hasUserAgent ? headers : { "User-Agent": USER_AGENT, ...headers };
+    const has = name => Object.keys(headers || {}).some(k => k.toLowerCase() === name && String(headers[k] || "").trim());
+    const reqHeaders = { ...(has("user-agent") ? {} : { "User-Agent": USER_AGENT }), ...(has("accept-encoding") ? {} : { "Accept-Encoding": ACCEPTED_ENCODINGS }), ...headers };
     let settled = false;
     const finish = (err, res) => {
       if (settled) return;
@@ -122,23 +127,40 @@ function createTransport({ allowLoopbackHttp = false, timeoutMs = DEFAULT_TIMEOU
         return;
       }
       const chunks = [];
-      let total = 0;
-      res.on("data", chunk => {
+      let total = 0, received = 0;
+      const decoder = status === 204 || status === 304 ? null : decoderFor(resHeaders["content-encoding"]);
+      if (decoder) res.on("data", chunk => { received += chunk.length; });
+      const body = decoder ? res.pipe(decoder) : res;
+      body.on("data", chunk => {
         total += chunk.length;
         if (total > MAX_RESPONSE_BYTES) {
-          req.destroy(new Error("Response too large"));
+          const tooLarge = new Error("Response too large");
+          finish(tooLarge);
+          req.destroy(tooLarge);
+          decoder?.destroy();
           return;
         }
         chunks.push(chunk);
       });
-      res.on("end", () => finish(null, { status, headers: resHeaders, text: Buffer.concat(chunks).toString("utf8") }));
-      res.on("error", err => finish(err));
+      body.on("end", () => finish(null, { status, headers: resHeaders, text: Buffer.concat(chunks).toString("utf8") }));
+      body.on("error", err => (decoder && !received ? finish(null, { status, headers: resHeaders, text: "" }) : finish(err)));
+      if (decoder) res.on("error", err => finish(err));
     });
     req.on("timeout", () => req.destroy(new Error("Request timed out")));
     req.on("error", err => finish(err));
     if (body !== undefined) req.write(body);
     req.end();
   });
+}
+
+function decoderFor(encoding) {
+  const zlib = require("zlib");
+  switch (String(encoding || "").trim().toLowerCase()) {
+    case "gzip": case "x-gzip": return zlib.createGunzip();
+    case "deflate": return zlib.createInflate();
+    case "br": return zlib.createBrotliDecompress();
+    default: return null;
+  }
 }
 
 function splitRepo(repo) {
@@ -148,12 +170,14 @@ function splitRepo(repo) {
 }
 const encodePath = path => String(path).split("/").map(encodeURIComponent).join("/");
 const lower = headers => { const out = {}; for (const [key, value] of Object.entries(headers || {})) out[key.toLowerCase()] = String(value); return out; };
-function nextLink(header) {
+function linksOf(header) {
+  const links = { next: null, last: null };
   for (const part of String(header || "").split(",")) {
     const match = /<([^>]+)>\s*;\s*rel="([^"]+)"/.exec(part.trim());
-    if (match && match[2].split(/\s+/).includes("next")) return match[1];
+    if (!match) continue;
+    for (const rel of match[2].split(/\s+/)) if (rel in links && !links[rel]) links[rel] = match[1];
   }
-  return null;
+  return links;
 }
 function utf8Base64(text) {
   if (typeof Buffer === "function") return Buffer.from(text, "utf8").toString("base64");
@@ -180,7 +204,7 @@ function createCache(entries = null, onChange = null) {
   const drop = key => { const entry = map.get(key); if (!entry) return false; bytes -= entry.size; map.delete(key); return true; };
   const put = (key, value) => {
     const existed = drop(key);
-    const entry = { etag: String(value.etag || ""), body: value.body, at: Number(value.at) || Date.now() };
+    const entry = { etag: String(value.etag || ""), body: value.body, at: Number(value.at) || Date.now(), ...(value.links ? { links: { next: value.links.next || null, last: value.links.last || null } } : {}) };
     const size = sizeOf(entry) + utf8Bytes(key);
     if (size > CACHE_BYTES) {
       if (existed) { rebuilds++; journal.length = 0; }
@@ -208,14 +232,14 @@ function createCache(entries = null, onChange = null) {
     journal.length = 0;
   }
   return {
-    get(key) { const entry = map.get(key); return entry ? { etag: entry.etag, body: entry.body, at: entry.at } : null; },
+    get(key) { const entry = map.get(key); return entry ? { etag: entry.etag, body: entry.body, at: entry.at, ...(entry.links ? { links: entry.links } : {}) } : null; },
     set(key, value) { if (put(key, value)) { version++; onChange?.(); } },
     touch(key) { const entry = map.get(key); if (!entry) return; map.delete(key); entry.at = Date.now(); map.set(key, entry); },
     clear() { map.clear(); bytes = 0; version++; rebuilds++; journal.length = 0; onChange?.(); },
-    entries() { return [...map].map(([key, entry]) => [key, { etag: entry.etag, body: entry.body, at: entry.at }]); },
+    entries() { return [...map].map(([key, entry]) => [key, { etag: entry.etag, body: entry.body, at: entry.at, ...(entry.links ? { links: entry.links } : {}) }]); },
     forEach(fn) { for (const [key, entry] of map) fn(entry, key); },
     forEachSince(offset, fn) { for (let i = offset; i < journal.length; i++) fn(journal[i][1], journal[i][0]); },
-    toJSON() { const out = {}; for (const [key, entry] of map) out[key] = { etag: entry.etag, body: entry.body, at: entry.at }; return out; },
+    toJSON() { const out = {}; for (const [key, entry] of map) out[key] = { etag: entry.etag, body: entry.body, at: entry.at, ...(entry.links ? { links: entry.links } : {}) }; return out; },
     get size() { return map.size; },
     get bytes() { return bytes; },
     get version() { return version; },
@@ -274,7 +298,7 @@ function checksState(answer) {
   return "success";
 }
 
-function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = null, onFetch = null, onAuthError = null, allowLoopbackHttp } = {}) {
+function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = null, onAuthError = null, allowLoopbackHttp, inflight = new Map(), rate = null } = {}) {
   if (typeof request !== "function") throw new TypeError("createClient needs a request function.");
   const base = normalizeBase(apiBase, { allowLoopbackHttp });
   if (!base) throw new GitHubError("invalid");
@@ -288,40 +312,59 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
     ...(etag ? { "If-None-Match": etag } : {}),
   });
 
-  async function send(method, url, { accept = JSON_TYPE, body, fresh = false, pick = null } = {}) {
-    if (!own(url)) throw new GitHubError("invalid");
-    if (method !== "GET" && !token) throw new GitHubError("auth", 401);
-    const key = `${accept === FULL_TYPE ? "full " : ""}${pick ? "part " : ""}${url}`, cached = method === "GET" && !fresh && cache ? cache.get(key) : null;
+  async function exchange(method, url, { accept, etag = "", body, contentType = "application/json", exactUrl = false }) {
     let answer;
     try {
-      answer = await request({ url, method, headers: { ...headersFor(accept, cached?.etag), ...(body !== undefined ? { "Content-Type": "application/json" } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined, redirect: "manual" });
+      answer = await request({ url, method, headers: { ...headersFor(accept, etag), ...(body !== undefined ? { "Content-Type": contentType } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined, redirect: "manual" });
     } catch {
       throw new GitHubError("offline");
     }
     const status = Number(answer?.status) || 0, headers = lower(answer?.headers);
-    if (answer?.redirected || (status >= 300 && status < 400 && status !== 304) || (answer?.url && !own(answer.url))) {
+    if (answer?.redirected || (status >= 300 && status < 400 && status !== 304) || (answer?.url && !(exactUrl ? answer.url === url : own(answer.url)))) {
       throw new GitHubError("invalid", status || 302);
     }
-    onFetch?.({ method, status, cached: status === 304 });
-    if (status === 304 && cached) { cache.touch(key); return { body: cached.body, headers }; }
-    if (status >= 200 && status < 300) {
-      let parsed = null;
-      try { parsed = answer.text ? JSON.parse(answer.text) : null; } catch { throw new GitHubError("failed", status); }
-      if (pick && parsed && typeof parsed === "object") parsed = pick(parsed);
-      if (method === "GET" && cache && headers.etag && !fresh) cache.set(key, { etag: headers.etag, body: parsed, at: Date.now() });
-      return { body: parsed, headers };
-    }
+    try { rate?.observe?.(headers, { status }); } catch {}
+    return { status, headers, text: answer?.text };
+  }
+  const shared = (flightKey, run) => {
+    const running = inflight.get(flightKey);
+    if (running) return running;
+    const started = run().finally(() => { if (inflight.get(flightKey) === started) inflight.delete(flightKey); });
+    inflight.set(flightKey, started);
+    return started;
+  };
+  const parseJson = (text, status) => { try { return text ? JSON.parse(text) : null; } catch { throw new GitHubError("failed", status); } };
+  function send(method, url, { accept = JSON_TYPE, body, fresh = false, pick = null, page = false } = {}) {
+    if (!own(url)) return Promise.reject(new GitHubError("invalid"));
+    if (method !== "GET" && !token) return Promise.reject(new GitHubError("auth", 401));
+    const key = `${accept === FULL_TYPE ? "full " : ""}${pick ? "part " : ""}${url}`, stored = method === "GET" && !fresh && cache ? cache.get(key) : null;
+    const cached = page && stored && !stored.links ? null : stored;
+    const run = async () => {
+      const { status, headers, text } = await exchange(method, url, { accept, etag: cached?.etag, body });
+      if (status === 304 && cached) { cache.touch(key); return { body: cached.body, headers, links: cached.links || linksOf(headers.link) }; }
+      if (status >= 200 && status < 300) {
+        let parsed = parseJson(text, status);
+        if (pick && parsed && typeof parsed === "object") parsed = pick(parsed);
+        const links = linksOf(headers.link);
+        if (method === "GET" && cache && headers.etag && !fresh) cache.set(key, { etag: headers.etag, body: parsed, at: Date.now(), ...(page ? { links } : {}) });
+        return { body: parsed, headers, links };
+      }
+      throw failureOf(status, headers, text, url);
+    };
+    return method === "GET" ? shared(`${method} ${key} ${cached?.etag || ""} ${fresh}`, run) : run();
+  }
+  function failureOf(status, headers, text, url) {
     if (status === 401) {
       try { onAuthError?.({ status: 401, url, base }); } catch {}
-      throw new GitHubError("auth", status);
+      return new GitHubError("auth", status);
     }
     if (status === 403 && headers["x-github-sso"]) {
-      throw new GitHubError("sso", status);
+      return new GitHubError("sso", status);
     }
     let errorBodyMsg = "";
-    if (status === 403 && answer?.text) {
+    if (status === 403 && text) {
       try {
-        const parsedErr = JSON.parse(answer.text);
+        const parsedErr = JSON.parse(text);
         if (typeof parsedErr?.message === "string") errorBodyMsg = parsedErr.message;
       } catch {}
     }
@@ -334,19 +377,22 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
       const reset = (Number.isFinite(retryAfterSec) && retryAfterSec > 0 ? retryAfterSec * 1000 + Date.now() : 0)
         || Number(headers["x-ratelimit-reset"]) * 1000
         || 0;
-      throw new GitHubError("rate", status, reset);
+      const failure = new GitHubError("rate", status, reset);
+      failure.limit = headers["x-ratelimit-remaining"] === "0" ? "primary" : "secondary";
+      failure.resource = String(headers["x-ratelimit-resource"] || "core");
+      return failure;
     }
     if (status === 403) {
       let isUserPath = false;
       try { isUserPath = new URL(url).pathname === `${prefix}/user`; } catch { isUserPath = false; }
       if (headers["x-accepted-github-permissions"] || isUserPath || /resource not accessible|insufficient|scope|administrative rules/i.test(errorBodyMsg)) {
-        throw new GitHubError("permissions", status);
+        return new GitHubError("permissions", status);
       }
-      throw new GitHubError("access", status);
+      return new GitHubError("access", status);
     }
-    if (status === 404 || status === 410) throw new GitHubError("access", status);
-    if (status === 422) throw new GitHubError("invalid", status);
-    throw new GitHubError(status ? "failed" : "offline", status);
+    if (status === 404 || status === 410) return new GitHubError("access", status);
+    if (status === 422) return new GitHubError("invalid", status);
+    return new GitHubError(status ? "failed" : "offline", status);
   }
   const url = (path, query = {}) => {
     const params = new URLSearchParams();
@@ -360,13 +406,12 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
     const items = [];
     let next = url(path, { per_page: PAGE_SIZE, ...query });
     for (let page = 0; next && page < maxPages && items.length < maxItems; page++) {
-      const { body, headers } = await send("GET", next, sendOptions);
+      const { body, links } = await send("GET", next, { ...sendOptions, page: true });
       if (Array.isArray(body)) {
         const matched = typeof filter === "function" ? body.filter(filter) : body;
         items.push(...matched);
       }
-      const link = nextLink(headers.link);
-      next = link && own(link) ? link : null;
+      next = links.next && own(links.next) ? links.next : null;
     }
     return items.slice(0, maxItems);
   }
@@ -374,18 +419,55 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
   const number = value => { if (!Number.isInteger(value) || value < 1) throw new GitHubError("invalid"); return value; };
   const absent = async work => { try { return await work(); } catch (error) { if (error?.code === "access" && (error.status === 404 || error.status === 410)) return null; throw error; } };
 
+  const graphqlUrl = `${origin}${prefix.endsWith(GHE_REST_PREFIX) ? `${prefix.slice(0, -GHE_REST_PREFIX.length)}${GHE_GRAPHQL_PATH}` : `${prefix}${GRAPHQL_PATH}`}`;
   return {
     base,
+    graphqlUrl,
+    url,
+    repoPath,
+    conditional(target, { etag = "", accept = JSON_TYPE } = {}) {
+      if (!own(target)) return Promise.reject(new GitHubError("invalid"));
+      return shared(`CONDITIONAL ${accept} ${target} ${etag}`, async () => {
+        const { status, headers, text } = await exchange("GET", target, { accept, etag });
+        if (status === 304) return { status, body: null, etag: headers.etag || etag, links: linksOf(headers.link), headers };
+        if (status >= 200 && status < 300) return { status, body: parseJson(text, status), etag: headers.etag || "", links: linksOf(headers.link), headers };
+        throw failureOf(status, headers, text, target);
+      });
+    },
+    async graphql(query, variables = {}) {
+      if (!token) throw new GitHubError("auth", 401);
+      const { status, headers, text } = await exchange("POST", graphqlUrl, { accept: JSON_TYPE, body: { query, variables }, exactUrl: true });
+      if (status < 200 || status >= 300) throw failureOf(status, headers, text, graphqlUrl);
+      const answer = parseJson(text, status);
+      const errors = Array.isArray(answer?.errors) ? answer.errors.map(error => ({ type: String(error?.type || error?.extensions?.code || ""), path: Array.isArray(error?.path) ? error.path.map(String) : [] })) : [];
+      if (!answer || typeof answer !== "object" || !answer.data || typeof answer.data !== "object") {
+        const failure = new GitHubError(errors.some(error => error.type === "RATE_LIMITED") ? "rate" : "invalid", status);
+        failure.graphqlErrors = errors;
+        throw failure;
+      }
+      return { data: answer.data, errors };
+    },
     viewer: () => get("/user", {}, { fresh: true }),
     repo: repo => get(repoPath(repo)),
-    issues: (repo, { state = "open", since } = {}) => list(`${repoPath(repo)}/issues`, { state, since }, { filter: item => !item?.pull_request }),
+    issues: (repo, { state = "open" } = {}) => list(`${repoPath(repo)}/issues`, { state }, { filter: item => !item?.pull_request }),
     pulls: (repo, { state = "open" } = {}) => list(`${repoPath(repo)}/pulls`, { state }),
     issue: (repo, n) => get(`${repoPath(repo)}/issues/${number(n)}`, {}, { accept: FULL_TYPE }),
     pull: (repo, n) => get(`${repoPath(repo)}/pulls/${number(n)}`, {}, { accept: FULL_TYPE }),
     comments: (repo, n) => list(`${repoPath(repo)}/issues/${number(n)}/comments`, {}, { accept: FULL_TYPE }),
     reviews: (repo, n) => list(`${repoPath(repo)}/pulls/${number(n)}/reviews`, {}, { accept: FULL_TYPE }),
     files: (repo, n) => list(`${repoPath(repo)}/pulls/${number(n)}/files`),
-    checks: (repo, sha) => { if (!/^[0-9a-f]{40}$/.test(String(sha))) throw new GitHubError("invalid"); return get(`${repoPath(repo)}/commits/${sha}/check-runs`); },
+    checks: async (repo, sha) => {
+      if (!/^[0-9a-f]{40}$/.test(String(sha))) throw new GitHubError("invalid");
+      const runs = [];
+      let total = 0, next = url(`${repoPath(repo)}/commits/${sha}/check-runs`, { per_page: PAGE_SIZE });
+      for (let page = 0; next && page < MAX_CHECK_PAGES; page++) {
+        const { body, links } = await send("GET", next, { page: true });
+        total = Math.max(total, Number(body?.total_count) || 0);
+        if (Array.isArray(body?.check_runs)) runs.push(...body.check_runs);
+        next = runs.length < total && links.next && own(links.next) ? links.next : null;
+      }
+      return { total_count: Math.max(total, runs.length), check_runs: runs };
+    },
     commit: async (repo, sha) => {
       if (!/^[0-9a-f]{7,40}$/.test(String(sha))) throw new GitHubError("invalid");
       return get(`${repoPath(repo)}/commits/${sha}`, {}, { pick: ({ files, ...commit }) => commit });
@@ -413,6 +495,6 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
   };
 }
 
-module.exports = { DEFAULT_BASE, USER_AGENT, JSON_TYPE, FULL_TYPE, MAX_PAGES, MAX_FILTER_PAGES, CACHE_ENTRIES, CACHE_BYTES, GitHubError,
-  loopbackHttpAllowed, isLoopbackHost, normalizeBase, isGitHubCom, isCardBaseCompatible, createTransport, splitRepo,
-  createCache, createClient, summary, parseCardUrl, cardKey, cardSummary, reviewState, checksState };
+module.exports = { DEFAULT_BASE, USER_AGENT, MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_MS, MAX_CHECK_PAGES, MAX_PAGES, MAX_FILTER_PAGES, CACHE_ENTRIES, CACHE_BYTES, PAGE_SIZE, JSON_TYPE, HTML_TYPE, GitHubError,
+  loopbackHttpAllowed, normalizeBase, isGitHubCom, isCardBaseCompatible, createTransport,
+  createCache, createClient, parseCardUrl, cardKey, cardSummary, reviewState, checksState };

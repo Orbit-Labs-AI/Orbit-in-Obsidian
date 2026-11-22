@@ -69,21 +69,18 @@ function compileProjects(projects) {
   let compiled = compiledProjects.get(projects);
   if (compiled) return compiled;
   const byRoot = new Map();
-  const entries = [];
   for (const [id, project] of Object.entries(projects)) {
     if (!project || typeof project.folder !== "string" || !project.folder) continue;
     const folder = project.folder;
     const slash = folder.indexOf("/");
     const root = slash === -1 ? folder : folder.slice(0, slash);
     const item = { folder, prefix: `${folder}/`, len: folder.length, result: { id, ...project } };
-    entries.push(item);
     let bucket = byRoot.get(root);
     if (!bucket) byRoot.set(root, (bucket = []));
     bucket.push(item);
   }
   for (const bucket of byRoot.values()) bucket.sort((a, b) => b.len - a.len);
-  entries.sort((a, b) => b.len - a.len);
-  compiled = { byRoot, entries };
+  compiled = { byRoot };
   compiledProjects.set(projects, compiled);
   return compiled;
 }

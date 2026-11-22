@@ -1,43 +1,48 @@
-.orbit-projects-view { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px 24px; }
-.orbit-projects-header .orbit-ui-toolbar { flex-wrap: nowrap; min-width: 0; }
-.orbit-projects-switcher { min-width: 0; max-width: 45%; }
-.orbit-projects-folder-badge { flex: 0 1 auto; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-.orbit-projects-folder-badge[data-tone="red"] { cursor: default; }
-.orbit-projects-connection-chip { flex: 0 1 auto; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.orbit-projects-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.orbit-projects-controls { display: flex; flex-direction: column; gap: 8px; }
-.orbit-projects-filter { flex: 1 1 140px; min-width: 100px; }
-.orbit-projects-row { align-items: flex-start; padding-block: 4px; }
-.orbit-projects-row > .orbit-ui-list-chip { margin-top: 6px; }
-.orbit-projects-row-main { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; }
-.orbit-projects-row-main > .orbit-ui-list-title { min-height: 0; padding: 2px 0 0; }
-.orbit-projects-review, .orbit-projects-checks { display: inline-flex; flex: none; align-items: center; margin-top: 6px; }
-.orbit-projects-review:empty, .orbit-projects-checks:empty { display: none; }
-.orbit-projects-row > .orbit-ui-list-people, .orbit-projects-row > .orbit-ui-list-actions { margin-top: 6px; }
-.orbit-projects-connect-state, .orbit-projects-empty-bindings { align-items: stretch; text-align: start; gap: 10px; }
-.orbit-projects-connect-actions { flex-wrap: wrap; gap: 8px; }
-.orbit-projects-ways { margin: 0; padding-inline-start: 1.2em; }
-.orbit-projects-connect-status { min-height: 1.4em; color: var(--text-muted); font-size: var(--font-ui-small); }
-.orbit-projects-connect-status:empty { min-height: 0; }
-.orbit-projects-connect-status[data-tone="error"] { color: var(--text-error); }
-.orbit-projects-mismatch { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 6px 0 10px; padding: 10px 12px; border-radius: var(--radius-s); background: var(--background-secondary); }
-.orbit-projects-mismatch[hidden] { display: none; }
-.orbit-projects-mismatch p { margin: 0; }
-.orbit-projects-connect .setting-item[data-auto-connect="true"] { border-radius: var(--radius-s); padding-inline: 10px; background: var(--background-secondary); }
-.orbit-projects-bind .setting-item input[type="text"] { width: 100%; min-width: 220px; }
-.orbit-projects-back { display: flex; }
-.orbit-projects-detail { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.orbit-projects-html pre { white-space: pre; overflow-x: auto; }
+.orbit-projects-view { display: flex; flex-direction: column; height: 100%; padding: 0; overflow: hidden; container-type: inline-size; }
+.orbit-projects-header { flex: none; padding: 6px 12px 0; }
+.orbit-projects-banners { display: flex; flex: none; flex-direction: column; gap: 6px; padding: 0 12px; }
+.orbit-projects-body { flex: 1 1 auto; min-height: 0; padding: 4px 12px 24px; overflow: auto; }
+.orbit-projects-repo, .orbit-projects-folder, .orbit-projects-account { display: inline-flex; flex: 0 1 auto; align-items: center; min-width: 0; max-width: 260px; }
+.orbit-projects-repo:empty, .orbit-projects-folder:empty, .orbit-projects-account:empty { display: none; }
+.orbit-projects-view .orbit-projects-list[data-list="pulls"] .orbit-projects-rows { --orbit-ui-cols: 20px minmax(0, 1fr) 104px 20px 40px 64px 72px auto; }
+.orbit-projects-view .orbit-projects-list[data-list="issues"] .orbit-projects-rows { --orbit-ui-cols: 20px minmax(0, 1fr) 40px 64px 72px auto; }
+.orbit-projects-view .orbit-projects-list[data-list="published"] .orbit-projects-rows { --orbit-ui-cols: 20px minmax(0, 1fr) minmax(0, 32%) 56px auto auto; }
+.orbit-projects-row .orbit-projects-title { display: flex; align-items: center; gap: 6px; }
+.orbit-projects-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orbit-projects-number { flex: none; color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.orbit-projects-connect-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.orbit-projects-item { display: flex; flex-direction: column; gap: 8px; container-type: inline-size; }
+.orbit-projects-item-title { display: flex; align-items: baseline; gap: 6px; min-width: 0; margin: 0; overflow: hidden; font-size: var(--orbit-ui-text-m); font-weight: 600; white-space: nowrap; }
+.orbit-projects-item-grid { display: grid; grid-template-columns: minmax(0, 1fr) 260px; align-items: start; gap: 16px; }
+.orbit-projects-item-grid[hidden] { display: none; }
+.orbit-projects-main, .orbit-projects-side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.orbit-projects-detail-header, .orbit-projects-conversation, .orbit-projects-sections { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.orbit-projects-heading { margin: 0; color: var(--text-muted); font-size: var(--orbit-ui-text-s); font-weight: 600; }
+.orbit-projects-muted { margin: 0; color: var(--text-muted); }
+.orbit-projects-branch { font-family: var(--font-monospace); }
+.orbit-projects-html pre { overflow-x: auto; white-space: pre; }
 .orbit-projects-html input[type="checkbox"] { margin-inline-end: 6px; vertical-align: middle; }
 .orbit-projects-plain { white-space: pre-wrap; }
-.orbit-projects-section { display: flex; flex-direction: column; gap: 6px; }
-.orbit-projects-file { margin-inline-start: 12px; }
-.orbit-projects-diff { max-height: 480px; margin: 6px 0; padding: 8px; overflow: auto; border-radius: var(--radius-s); background: var(--background-secondary); font-family: var(--font-monospace); font-size: var(--font-ui-smaller); white-space: pre; }
-.orbit-projects-composer { display: flex; flex-direction: column; gap: 8px; }
-.orbit-projects-input { width: 100%; min-height: 84px; resize: vertical; }
-.orbit-projects-publish-removed { margin: 8px 0; padding-inline-start: 1.2em; color: var(--text-muted); font-size: var(--font-ui-small); }
-.orbit-projects-settings .is-broken .setting-item-description { color: var(--text-error); }
-.orbit-projects-settings .setting-item:has(input[data-field="repo"]) { flex-wrap: wrap; }
-.orbit-projects-settings .setting-item:has(input[data-field="repo"]) > .setting-item-control { flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-start; gap: 8px; margin-top: 8px; }
-.orbit-projects-settings .setting-item:has(input[data-field="repo"]) input[type="text"] { flex: 1 1 140px; min-width: 0; }
 .orbit-projects-login { color: var(--text-muted); }
+.orbit-projects-view .orbit-projects-check-list { --orbit-ui-cols: 20px minmax(0, 1fr) minmax(0, 30%) auto; }
+.orbit-projects-linked-task, .orbit-projects-linked-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orbit-projects-connect .setting-item[data-auto-connect="true"] { padding-inline: 10px; border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-well); }
+.orbit-projects-bind .setting-item input[type="text"] { width: 100%; min-width: 220px; }
+.orbit-projects-publish-removed { margin: 8px 0; padding-inline-start: 1.2em; color: var(--text-muted); font-size: var(--orbit-ui-text-s); }
+.orbit-projects-settings .is-broken .setting-item-description { color: var(--text-error); }
+@container (max-width: 640px) {
+  .orbit-projects-view .orbit-projects-list[data-list="pulls"] .orbit-projects-rows { --orbit-ui-cols: 20px minmax(0, 1fr) 104px 20px 72px auto; }
+  .orbit-projects-view .orbit-projects-list[data-list="issues"] .orbit-projects-rows { --orbit-ui-cols: 20px minmax(0, 1fr) 72px auto; }
+  .orbit-projects-view .orbit-projects-list[data-list="published"] .orbit-projects-rows { --orbit-ui-cols: 20px minmax(0, 1fr) 56px auto auto; }
+  .orbit-projects-view .orbit-projects-row > :is(.orbit-projects-comments, .orbit-projects-people, .orbit-projects-path) { display: none; }
+}
+@container (max-width: 420px) {
+  .orbit-projects-view .orbit-projects-list[data-list="pulls"] .orbit-projects-rows { --orbit-ui-cols: 20px minmax(0, 1fr) auto 20px auto; }
+  .orbit-projects-view .orbit-projects-list[data-list="issues"] .orbit-projects-rows { --orbit-ui-cols: 20px minmax(0, 1fr) auto; }
+  .orbit-projects-view .orbit-projects-list[data-list="published"] .orbit-projects-rows { --orbit-ui-cols: 20px minmax(0, 1fr) auto auto; }
+  .orbit-projects-view .orbit-projects-row > :is(.orbit-projects-updated, .orbit-projects-pull) { display: none; }
+}
+@container (max-width: 760px) {
+  .orbit-projects-item-grid { grid-template-columns: minmax(0, 1fr); }
+  .orbit-projects-side { order: -1; }
+}

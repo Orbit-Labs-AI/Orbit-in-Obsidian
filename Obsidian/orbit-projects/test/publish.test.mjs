@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { createMockApp, installObsidianMock } from "./helpers/mock-env.mjs";
+import { createMockApp, installObsidianMock, obsidianState } from "./helpers/mock-env.mjs";
 
 installObsidianMock();
 const require = createRequire(import.meta.url);
@@ -152,4 +152,155 @@ test("SLICE7-17: orphan remote branch created during publish is deleted when put
   await assert.rejects(() => publish.publishPage(h3.plugin, h3.file, { target: "docs/note.md" }));
   assert.equal(h3.created.length, 1);
   assert.deepEqual(h3.deleted, []);
+});
+
+test("B-projects-08: hidden and vault-bound text never leaves the vault: comments to the end of the page or around code, reference definitions, HTML sources and vault links", () => {
+  const unclosed = publish.prepare("Intro\n\n%% private plan\nSecret line\n\nMore secret");
+  assert.equal(unclosed.text, "Intro\n");
+  assert.equal(unclosed.removed.comments, 1);
+  const aroundFence = publish.prepare("Before\n%%\n```js\nconst token = 1;\n```\n%%\nAfter");
+  assert.ok(!aroundFence.text.includes("token"));
+  assert.match(aroundFence.text, /Before[\s\S]*After/);
+  const references = publish.prepare("See [plan][1].\n\n[1]: <Private/Secret Plan.md>\n[2]: https://example.com\n[^1]: footnote");
+  assert.ok(!references.text.includes("Secret Plan"));
+  assert.ok(references.text.includes("[2]: https://example.com"), "a definition of an external address stays");
+  assert.ok(references.text.includes("[^1]: footnote"), "a footnote stays");
+  const schemes = publish.prepare("[open](obsidian://open?vault=V&file=Secret) and [f](file:///Users/me/x.md) and <obsidian://open?file=x> and obsidian://open?file=y end");
+  assert.ok(!/obsidian:|file:/.test(schemes.text));
+  assert.equal(schemes.removed.links, 4);
+  const html = publish.prepare('<img src="Attachments/photo.png" alt="x"> and <a href="Folder/Note.md">note</a> and <a href="https://ok.example">ok</a>');
+  assert.ok(!html.text.includes("Attachments/") && !html.text.includes("Folder/Note.md"));
+  assert.deepEqual(html.removed.attachments, ["photo.png"]);
+  assert.ok(html.text.includes('<a href="https://ok.example">ok</a>'));
+  const code = publish.prepare("Keep `%%` here, %%drop%% this\n\n```\n%% stays in code\n```");
+  assert.ok(code.text.includes("Keep `%%` here,  this"));
+  assert.ok(code.text.includes("%% stays in code"));
+});
+
+test("B-projects-08: a comment that spans lines is removed as Obsidian hides it, so pages published before keep their hash", () => {
+  const { text } = publish.prepare("a %%x\ny%% b");
+  assert.equal(text, "a  b\n");
+});
+
+function dialogHarness({ clientDelay = null, pulls = [], failPulls = false, frontmatter = {} } = {}) {
+  const app = createMockApp({ files: { "Docs/note.md": "Hello\n" } });
+  const file = app.vault.getAbstractFileByPath("Docs/note.md");
+  let clientCalls = 0;
+  const client = { openPulls: async () => { if (failPulls) throw new Error("offline"); return pulls; } };
+  const plugin = {
+    app,
+    connection: { state: () => ({ login: "alice", connected: true }) },
+    projectOf: () => ({ id: "docs", name: "Docs", folder: "Docs", repo: "org/repo" }),
+    frontmatterOf: () => frontmatter,
+    editRefusal: () => null,
+    connected: () => true,
+    client: () => { clientCalls++; return clientDelay || Promise.resolve(client); },
+    publishPage: async () => ({ repo: "org/repo", pr: 1 }),
+  };
+  return { app, file, plugin, clientCalls: () => clientCalls, client };
+}
+
+test("B-projects-12: the publish dialog opens before GitHub answers, opens once per page, and shows a failed pull-request list with Retry", async () => {
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const harness = dialogHarness({ clientDelay: pending });
+  obsidianState.openModals.length = 0;
+  const modal = await publish.openPublishDialog(harness.plugin, harness.file);
+  assert.ok(modal, "the dialog is open while the connection is still being checked");
+  assert.equal(obsidianState.openModals.length, 1);
+  const select = modal.contentEl.querySelector('select[data-field="pull"]');
+  assert.ok(select.children.some(option => option.value === "loading"));
+  const again = await publish.openPublishDialog(harness.plugin, harness.file);
+  assert.equal(again, modal);
+  assert.equal(obsidianState.openModals.length, 1, "a second click does not open a second dialog");
+  release(null);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(select.children.some(option => option.value === "failed"));
+  const retry = modal.contentEl.querySelector('[data-action="retry-pulls"]');
+  assert.equal(retry.hidden, false);
+  modal.close();
+  const failing = dialogHarness({ failPulls: true });
+  const second = await publish.openPublishDialog(failing.plugin, failing.file);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(second.contentEl.querySelector('select[data-field="pull"]').children.some(option => option.value === "failed"));
+  second.close();
+});
+
+test("republishing a page starts from its last publication: the same path and, while it is open, the same pull request", async () => {
+  const pull = { number: 7, title: "docs: note", head: { ref: "docs/note-20261101" }, user: { login: "alice" } };
+  const harness = dialogHarness({ pulls: [pull], frontmatter: { orbit_published: "org/repo:docs/kept/note.md@0123456789ab#7" } });
+  const modal = await publish.openPublishDialog(harness.plugin, harness.file);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(modal.contentEl.querySelector('input[data-field="path"]').value, "docs/kept/note.md");
+  assert.equal(modal.contentEl.querySelector('select[data-field="pull"]').value, "7");
+  modal.close();
+});
+
+test("P-projects-17: publishing a new page reads the taken branch names in one request instead of probing them one by one, and sends independent requests together", async () => {
+  const app = createMockApp({ files: { "Docs/page.md": "Hello\n" } });
+  const file = app.vault.getAbstractFileByPath("Docs/page.md");
+  const log = [];
+  let inFlight = 0, overlap = 0;
+  const step = (name, value) => async (...args) => {
+    log.push(name); inFlight++; overlap = Math.max(overlap, inFlight);
+    await new Promise(resolve => setImmediate(resolve));
+    inFlight--;
+    return typeof value === "function" ? value(...args) : value;
+  };
+  const base = publish.branchCandidates("page")[0];
+  const client = {
+    url: path => `https://api.github.com${path}`,
+    repoPath: repo => `/repos/${repo}`,
+    repo: step("repo", { default_branch: "main" }),
+    conditional: step("matching-refs", { status: 200, body: [{ ref: `refs/heads/${base}` }] }),
+    ref: step("ref", (repo, branch) => (branch === "main" ? "a".repeat(40) : null)),
+    createRef: step("createRef", {}),
+    getContent: step("getContent", null),
+    putContent: step("putContent", {}),
+    createPull: step("createPull", { number: 3, html_url: "https://github.com/o/r/pull/3" }),
+    deleteRef: step("deleteRef", null),
+  };
+  const plugin = {
+    app,
+    connection: { state: () => ({ login: "alice", connected: true }) },
+    projectOf: () => ({ id: "docs", name: "Docs", folder: "Docs", repo: "o/r" }),
+    frontmatterOf: () => ({}),
+    editRefusal: () => null,
+    connected: () => true,
+    client: async () => client,
+  };
+  const result = await publish.publishPage(plugin, file, { target: "docs/page.md" });
+  assert.equal(result.branch, `${base}-2`, "the first free name after the taken one");
+  assert.deepEqual(log.filter(name => name === "ref"), ["ref"], "no branch name is probed one by one");
+  assert.ok(log.indexOf("getContent") < log.indexOf("putContent"));
+  assert.ok(overlap >= 2, "independent requests run together");
+  const fallback = { ...client, conditional: async () => { throw new Error("404"); } };
+  const probes = [];
+  fallback.ref = async (repo, branch) => { probes.push(branch); return branch === "main" ? "a".repeat(40) : null; };
+  await publish.publishPage({ ...plugin, client: async () => fallback }, file, { target: "docs/page.md" });
+  assert.deepEqual(probes, [base, "main"], "without the matching-refs answer the names are probed as before");
+});
+
+test("a page that is being published cannot start a second publication", async () => {
+  const app = createMockApp({ files: { "Docs/busy.md": "Hello\n" } });
+  const file = app.vault.getAbstractFileByPath("Docs/busy.md");
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const client = { repo: async () => { await gate; return { default_branch: "main" }; }, ref: async (repo, branch) => (branch === "main" ? "a".repeat(40) : null), createRef: async () => ({}), getContent: async () => null,
+    putContent: async () => ({}), createPull: async () => ({ number: 2, html_url: "" }), deleteRef: async () => null };
+  const plugin = { app, connection: { state: () => ({ login: "alice" }) }, projectOf: () => ({ repo: "o/r", folder: "Docs" }), frontmatterOf: () => ({}), editRefusal: () => null, connected: () => true, client: async () => client };
+  const first = publish.publishPage(plugin, file, { target: "docs/busy.md" });
+  await assert.rejects(() => publish.publishPage(plugin, file, { target: "docs/busy.md" }), /already/);
+  release();
+  await first;
+});
+
+test("a refused page sends nothing to GitHub", async () => {
+  const app = createMockApp({ files: { "Docs/r.md": "---\nstatus: review\n---\nHello\n" } });
+  const file = app.vault.getAbstractFileByPath("Docs/r.md");
+  let clients = 0;
+  const plugin = { app, connection: { state: () => ({ login: "alice" }) }, projectOf: () => ({ repo: "o/r", folder: "Docs" }), frontmatterOf: () => ({ status: "review" }), editRefusal: () => null, connected: () => true, client: async () => { clients++; return null; } };
+  await assert.rejects(() => publish.publishPage(plugin, file, { target: "docs/r.md" }), /review/);
+  assert.equal(clients, 0);
 });

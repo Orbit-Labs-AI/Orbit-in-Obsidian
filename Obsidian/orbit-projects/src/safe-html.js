@@ -14,7 +14,7 @@ function link(doc, href, text) {
   a.href = href; a.textContent = text; a.className = "external-link"; a.rel = "noopener noreferrer"; a.target = "_blank";
   return a;
 }
-function copyChildren(doc, from, to, depth) {
+function copyChildren(doc, from, to, depth, inLink = false) {
   for (const child of [...from.childNodes]) {
     if (child.nodeType === 3) { to.appendChild(doc.createTextNode(child.nodeValue)); continue; }
     if (child.nodeType !== 1) continue;
@@ -22,13 +22,13 @@ function copyChildren(doc, from, to, depth) {
     if (DROP.has(tag)) continue;
     if (depth >= MAX_DEPTH) { to.appendChild(doc.createTextNode(child.textContent || "")); continue; }
     if (tag === "a") {
-      const href = httpsUrl(child.getAttribute("href"));
-      if (href) { const a = link(doc, href, ""); copyChildren(doc, child, a, depth + 1); if (!a.textContent.trim()) a.textContent = href; to.appendChild(a); }
-      else copyChildren(doc, child, to, depth + 1);
+      const href = inLink ? "" : httpsUrl(child.getAttribute("href"));
+      if (href) { const a = link(doc, href, ""); copyChildren(doc, child, a, depth + 1, true); if (!a.textContent.trim()) a.textContent = href; to.appendChild(a); }
+      else copyChildren(doc, child, to, depth + 1, inLink);
       continue;
     }
     if (tag === "img") {
-      const alt = (child.getAttribute("alt") || "").trim(), src = httpsUrl(child.getAttribute("src"));
+      const alt = (child.getAttribute("alt") || "").trim(), src = inLink ? "" : httpsUrl(child.getAttribute("src"));
       const label = `[${alt || "image"}]`;
       to.appendChild(src ? link(doc, src, label) : doc.createTextNode(label));
       continue;
@@ -43,17 +43,30 @@ function copyChildren(doc, from, to, depth) {
     if (KEEP.has(tag)) {
       const el = doc.createElement(tag);
       if (tag === "details" && child.hasAttribute("open")) el.open = true;
-      copyChildren(doc, child, el, depth + 1);
+      copyChildren(doc, child, el, depth + 1, inLink);
       to.appendChild(el);
       continue;
     }
-    copyChildren(doc, child, to, depth + 1);
+    copyChildren(doc, child, to, depth + 1, inLink);
   }
+}
+function plainTextOf(html) {
+  const source = String(html || "");
+  let text = "", from = 0;
+  while (from < source.length) {
+    const open = source.indexOf("<", from);
+    if (open === -1) break;
+    const close = source.indexOf(">", open + 1);
+    if (close === -1) break;
+    text += `${source.slice(from, open)} `;
+    from = close + 1;
+  }
+  return text + source.slice(from);
 }
 function safeFragment(doc, html) {
   const fragment = doc.createDocumentFragment(), source = String(html || "");
   const Parser = doc.defaultView?.DOMParser || (typeof DOMParser === "function" ? DOMParser : null);
-  if (!Parser || source.length > MAX_HTML) { fragment.appendChild(doc.createTextNode(source.replace(/<[^>]*>/g, " "))); return fragment; }
+  if (!Parser || source.length > MAX_HTML) { fragment.appendChild(doc.createTextNode(plainTextOf(source))); return fragment; }
   const inert = new Parser().parseFromString(source, "text/html");
   copyChildren(doc, inert.body, fragment, 0);
   return fragment;
@@ -74,4 +87,4 @@ function renderBody(parent, item) {
   return parent;
 }
 
-module.exports = { KEEP, DROP, httpsUrl, safeFragment, plainFragment, renderBody };
+module.exports = { KEEP, MAX_DEPTH, MAX_HTML, httpsUrl, plainTextOf, safeFragment, renderBody };

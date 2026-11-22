@@ -8,6 +8,8 @@ const API_BASE_STORAGE_KEY = "orbit-projects:apiBase";
 const DEVICE_STORAGE_PREFIX = "orbit-projects:device:";
 const DEFAULT_SETTINGS = Object.freeze({ apiBase: DEFAULT_BASE, source: "", openIn: "tab", lastProject: "" });
 const SOURCES = ["", "auto", "token", "gh", "git"], OPEN_IN = ["tab", "right"];
+const LOGIN_PATTERN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
+const MAX_PROJECT_NAME_LENGTH = 60;
 
 function deviceStorageKey(actor = "") {
   const clean = String(actor || "").trim().toLowerCase();
@@ -25,7 +27,10 @@ function parseDevicePrefs(raw) {
     if (typeof parsed.lastProject === "string" && (parsed.lastProject === "" || /^[a-z0-9][a-z0-9-]{0,39}$/.test(parsed.lastProject))) {
       out.lastProject = parsed.lastProject;
     }
-    if (typeof parsed.expectedLogin === "string") out.expectedLogin = parsed.expectedLogin.trim().toLowerCase();
+    if (typeof parsed.expectedLogin === "string") {
+      const login = parsed.expectedLogin.trim().toLowerCase();
+      if (login === "" || LOGIN_PATTERN.test(login)) out.expectedLogin = login;
+    }
     if (typeof parsed.disconnected === "boolean") out.disconnected = parsed.disconnected;
     return out;
   } catch { return null; }
@@ -48,11 +53,6 @@ function sharedSettingsOf(settings) {
     openIn: OPEN_IN.includes(settings?.openIn) ? settings.openIn : DEFAULT_SETTINGS.openIn,
     lastProject: typeof settings?.lastProject === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(settings.lastProject) ? settings.lastProject : DEFAULT_SETTINGS.lastProject,
   };
-}
-
-function teamSettings(app) {
-  try { const value = app?.plugins?.plugins?.["orbit-sync"]?.api?.teamSettings?.("orbit-projects"); return value && typeof value === "object" ? value : null; }
-  catch { return null; }
 }
 
 function sourceLabelOf(source, resolvedSource = "") {
@@ -87,214 +87,142 @@ function listSafeVaultFolders(app) {
   } catch { return []; }
 }
 
+function otherProjects(plugin, exceptId = "") {
+  const out = {};
+  for (const { id, broken, ...rest } of plugin.projects()) if (id !== exceptId) out[id] = rest;
+  return out;
+}
+
+function confirmRemoval(plugin, project, anchor) {
+  const { askConfirm } = require("./confirm");
+  return askConfirm(plugin.app, {
+    anchor,
+    owner: plugin,
+    title: t("Remove the binding of {name}?", { name: project.name }),
+    text: t("Members no longer see this project's pull requests and issues in Orbit Projects. The folder and its notes stay."),
+    confirmLabel: t("Remove binding"),
+    danger: true,
+  });
+}
+
+async function removeBinding(plugin, project, anchor) {
+  if (!(await confirmRemoval(plugin, project, anchor))) return false;
+  await plugin.setProjects(otherProjects(plugin, project.id));
+  return true;
+}
+
 function openBindDialog(plugin, { existing = null, folder = "", onSaved = null } = {}) {
-  const { Modal, Notice, Setting } = require("obsidian");
+  const { Notice, Setting } = require("obsidian");
   if (!plugin.isMaintainer()) {
     new Notice(t("Only maintainers bind project folders."));
     return null;
   }
+  const { dialog } = require("../../orbit-core/ui/structures");
+  const { runBusy } = require("../../orbit-core/ui/loading");
   const kit = require("../../orbit-core/collab/ui-kit");
-  const currentProjects = {};
-  for (const item of plugin.projects()) {
-    const { id, broken, ...rest } = item;
-    if (!existing || id !== existing.id) currentProjects[id] = rest;
-  }
-
+  const exceptId = existing?.id || "";
+  const openedWith = otherProjects(plugin, exceptId);
   const initialFolder = String(existing?.folder ?? folder ?? "").trim();
   const initialRepo = String(existing?.repo ?? "").trim();
-  const initialName = String(existing?.name ?? (initialFolder ? initialFolder.split("/").pop() : "")).trim();
-  const initialId = String(existing?.id ?? (initialFolder ? bindings.suggestId(initialFolder, currentProjects, initialRepo) : "")).trim();
-  const initialDocs = String(existing?.docs ?? "").trim();
+  const draft = {
+    folder: initialFolder,
+    repo: initialRepo,
+    name: String(existing?.name ?? (initialFolder ? initialFolder.split("/").pop() : "")).trim(),
+    id: String(existing?.id ?? (initialFolder ? bindings.suggestId(initialFolder, openedWith, initialRepo) : "")).trim(),
+    docs: String(existing?.docs ?? "").trim(),
+  };
+  let nameEdited = Boolean(existing?.name), idEdited = Boolean(existing?.id);
+  let nameCtrl = null, idCtrl = null, handle = null;
 
-  class BindProjectModal extends Modal {
-    onOpen() {
-      this.modalEl.classList.add("orbit-ui-modal", "mod-narrow", "orbit-projects-bind");
-      this.titleEl.setText(existing ? t("Edit repository binding") : t("Bind GitHub repository"));
-      const el = this.contentEl;
-      el.createEl("p", {
-        cls: "setting-item-description",
-        text: t("Bind a vault folder to a GitHub repository so team members can review pull requests, track issues, and publish pages as pull requests."),
-      });
+  const clearStatus = () => handle?.status?.clear();
+  const showError = text => { handle?.status?.set(text, { tone: "error" }); return false; };
+  const syncDerived = () => {
+    const cleanFolder = draft.folder.trim().replace(/^\/+|\/+$/g, "");
+    const cleanRepo = bindings.normalizeRepoInput(draft.repo);
+    if (!nameEdited && nameCtrl) {
+      draft.name = (cleanFolder.split("/").filter(Boolean).pop() || cleanRepo.split("/").pop() || "").slice(0, MAX_PROJECT_NAME_LENGTH);
+      nameCtrl.setValue(draft.name);
+    }
+    if (!idEdited && idCtrl) {
+      draft.id = (cleanFolder || cleanRepo) ? bindings.suggestId(cleanFolder || draft.name, openedWith, cleanRepo) : "";
+      idCtrl.setValue(draft.id);
+    }
+  };
+  const textRow = (parent, { name, desc, field, placeholder, value, onChange, attach }) => new Setting(parent).setName(name).setDesc(desc).addText(text => {
+    text.inputEl.dataset.field = field;
+    text.setPlaceholder(placeholder).setValue(value).onChange(next => { onChange(next); clearStatus(); });
+    attach?.(text);
+  });
 
-      const draft = {
-        folder: initialFolder,
-        repo: initialRepo,
-        name: initialName,
-        id: initialId,
-        docs: initialDocs,
-      };
-      let nameEdited = Boolean(existing?.name);
-      let idEdited = Boolean(existing?.id);
-      let nameCtrl = null, idCtrl = null;
-      const status = el.createDiv({ cls: "orbit-projects-connect-status" });
-      const clearError = () => { status.textContent = ""; status.removeAttribute("data-tone"); };
+  async function save() {
+    const id = draft.id.trim().toLowerCase();
+    const cleanFolder = draft.folder.trim().replace(/^\/+|\/+$/g, "");
+    const cleanRepo = bindings.normalizeRepoInput(draft.repo);
+    const cleanDocs = draft.docs.trim().replace(/^\/+|\/+$/g, "");
+    const others = otherProjects(plugin, exceptId);
+    if (Object.hasOwn(others, id)) return showError(t("Another project already uses ID \"{id}\".", { id }));
+    const next = { ...others, [id]: { name: draft.name.trim(), folder: cleanFolder, repo: cleanRepo, ...(cleanDocs ? { docs: cleanDocs } : {}) } };
+    try { bindings.validate({ schema: bindings.SCHEMA, projects: next }); } catch (error) { return showError(error?.message || String(error)); }
+    await plugin.setProjects(next);
+    onSaved?.(id);
+    new Notice(existing ? t("Project binding updated.") : t("Bound {folder} to {repo}.", { folder: cleanFolder, repo: cleanRepo }));
+    return true;
+  }
 
-      const syncDerived = () => {
-        const cleanFolder = draft.folder.trim().replace(/^\/+|\/+$/g, "");
-        const cleanRepo = bindings.normalizeRepoInput(draft.repo);
-        if (!nameEdited && nameCtrl) {
-          const derivedName = (cleanFolder.split("/").filter(Boolean).pop() || cleanRepo.split("/").pop() || "").slice(0, 60);
-          draft.name = derivedName;
-          nameCtrl.setValue(derivedName);
-        }
-        if (!idEdited && idCtrl) {
-          const derivedId = (cleanFolder || cleanRepo) ? bindings.suggestId(cleanFolder || draft.name, currentProjects, cleanRepo) : "";
-          draft.id = derivedId;
-          idCtrl.setValue(derivedId);
-        }
-      };
-
-      const folderFolders = listSafeVaultFolders(plugin.app);
-      const datalistId = "orbit-projects-folder-suggestions";
-      if (folderFolders.length) {
-        const dl = el.createEl("datalist", { attr: { id: datalistId } });
-        for (const p of folderFolders) dl.createEl("option", { attr: { value: p } });
-      }
-
-      new Setting(el)
-        .setName(t("Vault folder"))
-        .setDesc(t("Relative folder path in the vault (outside Archive and Collaboration)."))
-        .addText(text => {
-          text.inputEl.dataset.field = "folder";
-          if (folderFolders.length) text.inputEl.setAttribute("list", datalistId);
-          text.setPlaceholder("产品与研发/Orbit").setValue(draft.folder).onChange(value => {
-            draft.folder = value;
-            clearError();
-            syncDerived();
-          });
-        });
-
-      new Setting(el)
-        .setName(t("GitHub repository"))
-        .setDesc(t("Repository as owner/name (or paste its GitHub URL)."))
-        .addText(text => {
-          text.inputEl.dataset.field = "repo";
-          text.setPlaceholder("Orbit-Labs-AI/Orbit").setValue(draft.repo).onChange(value => {
-            draft.repo = value;
-            clearError();
-            syncDerived();
-          });
-        });
-
-      new Setting(el)
-        .setName(t("Name"))
-        .setDesc(t("Display name in the project switcher."))
-        .addText(text => {
-          nameCtrl = text;
-          text.inputEl.dataset.field = "name";
-          text.setPlaceholder("Orbit").setValue(draft.name).onChange(value => {
-            nameEdited = Boolean(value.trim());
-            draft.name = value;
-            clearError();
-          });
-        });
-
-      new Setting(el)
-        .setName(t("Project ID"))
-        .setDesc(t("1 to 40 lowercase letters, digits and hyphens."))
-        .addText(text => {
-          idCtrl = text;
-          text.inputEl.dataset.field = "id";
-          text.setPlaceholder("orbit").setValue(draft.id).onChange(value => {
-            idEdited = Boolean(value.trim());
-            draft.id = value;
-            clearError();
-          });
-        });
-
-      new Setting(el)
-        .setName(t("Published docs folder (optional)"))
-        .setDesc(t("Leave blank to use docs/human/zh-CN/ or docs/human/en-US/ automatically by page language."))
-        .addText(text => {
-          text.inputEl.dataset.field = "docs";
-          text.setPlaceholder(t("docs/human/<language>")).setValue(draft.docs).onChange(value => {
-            draft.docs = value;
-            clearError();
-          });
-        });
-
-      const footer = el.createDiv({ cls: "orbit-ui-modal-footer" });
-      if (existing) {
-        const del = kit.button(footer, {
-          label: t("Remove binding"),
-          variant: "quiet danger",
-          onClick: async () => {
-            del.disabled = true;
-            try {
-              await plugin.setProjects(currentProjects);
-              onSaved?.(null);
-              this.close();
-              new Notice(t("Project binding removed."));
-            } catch (error) {
-              status.textContent = error?.message || String(error);
-              status.dataset.tone = "error";
-              del.disabled = false;
-            }
-          },
-        });
-        del.dataset.action = "delete";
-      }
-      footer.createSpan({ cls: "orbit-ui-spacer" });
-      kit.button(footer, { label: t("Cancel"), variant: "quiet", onClick: () => this.close() });
-      const saveBtn = kit.button(footer, { label: existing ? t("Save") : t("Bind folder"), variant: "primary" });
-      saveBtn.dataset.action = "save";
-      const busy = on => {
-        saveBtn.disabled = on;
-        saveBtn.classList.toggle("is-loading", on);
-        if (on) saveBtn.setAttribute("aria-busy", "true"); else saveBtn.removeAttribute("aria-busy");
-      };
-      saveBtn.addEventListener("click", async () => {
-        const id = draft.id.trim().toLowerCase();
-        const cleanFolder = draft.folder.trim().replace(/^\/+|\/+$/g, "");
-        const cleanRepo = bindings.normalizeRepoInput(draft.repo);
-        const cleanName = draft.name.trim();
-        const cleanDocs = draft.docs.trim().replace(/^\/+|\/+$/g, "");
-        if (Object.hasOwn(currentProjects, id)) {
-          status.textContent = t("Another project already uses ID \"{id}\".", { id });
-          status.dataset.tone = "error";
-          return;
-        }
-        const nextProjects = {
-          ...currentProjects,
-          [id]: {
-            name: cleanName,
-            folder: cleanFolder,
-            repo: cleanRepo,
-            ...(cleanDocs ? { docs: cleanDocs } : {}),
-          },
-        };
-        try {
-          bindings.validate({ schema: bindings.SCHEMA, projects: nextProjects });
-        } catch (error) {
-          status.textContent = error?.message || String(error);
-          status.dataset.tone = "error";
-          return;
-        }
-        busy(true); clearError();
-        try {
-          await plugin.setProjects(nextProjects);
-          onSaved?.(id);
-          this.close();
-          new Notice(existing ? t("Project binding updated.") : t("Bound {folder} to {repo}.", { folder: cleanFolder, repo: cleanRepo }));
-        } catch (error) {
-          status.textContent = error?.message || String(error);
-          status.dataset.tone = "error";
-          busy(false);
-        }
+  function build(h) {
+    const body = h.body;
+    const folders = listSafeVaultFolders(plugin.app);
+    const datalistId = "orbit-projects-folder-suggestions";
+    if (folders.length) {
+      const list = body.createEl("datalist", { attr: { id: datalistId } });
+      for (const path of folders) list.createEl("option", { attr: { value: path } });
+    }
+    textRow(body, { name: t("Vault folder"), desc: t("Relative folder path in the vault (outside Archive and Collaboration)."), field: "folder", placeholder: "产品与研发/Orbit", value: draft.folder,
+      onChange: value => { draft.folder = value; syncDerived(); }, attach: text => { if (folders.length) text.inputEl.setAttribute("list", datalistId); } });
+    textRow(body, { name: t("GitHub repository"), desc: t("Repository as owner/name (or paste its GitHub URL)."), field: "repo", placeholder: "Orbit-Labs-AI/Orbit", value: draft.repo,
+      onChange: value => { draft.repo = value; syncDerived(); } });
+    textRow(body, { name: t("Name"), desc: t("Display name in the project switcher."), field: "name", placeholder: "Orbit", value: draft.name,
+      onChange: value => { nameEdited = Boolean(value.trim()); draft.name = value; }, attach: text => { nameCtrl = text; } });
+    textRow(body, { name: t("Project ID"), desc: t("1 to 40 lowercase letters, digits and hyphens."), field: "id", placeholder: "orbit", value: draft.id,
+      onChange: value => { idEdited = Boolean(value.trim()); draft.id = value; }, attach: text => { idCtrl = text; } });
+    textRow(body, { name: t("Published docs folder (optional)"), desc: t("Leave blank to use docs/human/zh-CN/ or docs/human/en-US/ automatically by page language."), field: "docs", placeholder: t("docs/human/<language>"), value: draft.docs,
+      onChange: value => { draft.docs = value; } });
+    h.status?.el?.classList?.add("orbit-projects-connect-status");
+    if (existing && h.footer) {
+      const remove = kit.button(h.footer.start, { label: t("Remove binding"), variant: "quiet danger" });
+      remove.dataset.action = "delete";
+      remove.addEventListener("click", () => {
+        void runBusy(remove, async () => {
+          if (!(await removeBinding(plugin, existing, remove))) return;
+          onSaved?.(null);
+          h.close();
+          new Notice(t("Project binding removed."));
+        }).catch(error => showError(error?.message || String(error)));
       });
     }
-    onClose() { this.contentEl.empty(); }
   }
-  const modal = new BindProjectModal(plugin.app);
-  modal.open();
-  return modal;
+
+  handle = dialog(plugin.app, {
+    title: existing ? t("Edit repository binding") : t("Bind GitHub repository"),
+    hero: t("Bind a vault folder to a GitHub repository so team members can review pull requests, track issues, and publish pages as pull requests."),
+    size: "narrow",
+    className: "orbit-projects-bind",
+    cancel: true,
+    primary: { label: existing ? t("Save") : t("Bind folder"), action: "save", run: () => save() },
+    onOpen: build,
+  });
+  handle.open();
+  return handle.modal;
 }
 
 function addSettingsTab(plugin) {
   const { PluginSettingTab, Setting, Notice } = require("obsidian");
   if (typeof PluginSettingTab !== "function" || typeof Setting !== "function" || typeof plugin.addSettingTab !== "function") return null;
-  const kit = require("../../orbit-core/collab/ui-kit");
-  const action = (setting, options) => kit.button(setting.controlEl, options);
+  const action = (setting, options) => require("../../orbit-core/collab/ui-kit").button(setting.controlEl, options);
+  const busy = (button, task) => {
+    const { runBusy } = require("../../orbit-core/ui/loading");
+    return runBusy(button, task).catch(error => { new Notice(error?.message || String(error)); });
+  };
   class ProjectsSettingsTab extends PluginSettingTab {
     display() {
       const el = this.containerEl, settings = plugin.settings;
@@ -303,6 +231,7 @@ function addSettingsTab(plugin) {
       const connection = new Setting(el).setName(t("GitHub connection"));
       if (state.connected) {
         const via = sourceLabelOf(state.source, state.resolvedSource);
+        require("../../orbit-core/ui/controls").chip(connection.controlEl, { text: `@${state.login}`, tone: "green", icon: "github", title: via }).dataset.role = "account";
         if (actor && state.login && actor.toLowerCase() !== state.login.toLowerCase()) {
           connection.setDesc(t("Connected as @{login} through {source} (vault identity: @{actor}).", { login: state.login, source: via, actor }));
         } else {
@@ -314,24 +243,19 @@ function addSettingsTab(plugin) {
         connection.setDesc(t("Not connected. Nothing is read from GitHub until you connect."));
       }
       if (settings.source || state.connected) {
-        action(connection, { label: t("Disconnect"), onClick: async () => { await plugin.disconnect(); this.display(); } });
+        const disconnect = action(connection, { label: t("Disconnect") });
+        disconnect.dataset.action = "disconnect";
+        disconnect.addEventListener("click", () => { void busy(disconnect, async () => { await plugin.disconnect(); this.display(); }); });
       } else if (isGitHubCom(settings.apiBase) && actor) {
-        const autoBtn = action(connection, {
-          label: t("Connect @{actor}", { actor }),
-          variant: "primary",
-          onClick: async () => {
-            autoBtn.disabled = true;
-            try { await plugin.connect({ source: "auto" }); this.display(); }
-            catch (error) { new Notice(error?.message || String(error)); autoBtn.disabled = false; }
-          },
-        });
+        const autoBtn = action(connection, { label: t("Connect @{actor}", { actor }), variant: "primary" });
         autoBtn.dataset.action = "connect-auto";
+        autoBtn.addEventListener("click", () => { void busy(autoBtn, async () => { await plugin.connect({ source: "auto" }); this.display(); }); });
       }
       action(connection, {
         label: t("Connect GitHub…"),
         variant: (!settings.source && !state.connected && !(isGitHubCom(settings.apiBase) && actor)) ? "primary" : "",
         onClick: () => plugin.openConnect(),
-      });
+      }).dataset.action = "connect";
 
       new Setting(el).setName(t("GitHub API address"))
         .setDesc(t("{base} for github.com. A GitHub Enterprise server needs its own address and a pasted token. Stored locally on this device.", { base: DEFAULT_BASE }))
@@ -353,16 +277,17 @@ function addSettingsTab(plugin) {
         });
       new Setting(el).setName(t("Open the projects view in"))
         .addDropdown(dropdown => dropdown.addOption("tab", t("A tab")).addOption("right", t("The right sidebar")).setValue(settings.openIn).onChange(value => { void plugin.updateSettings({ openIn: value }); }));
-      action(new Setting(el).setName(t("Clear the GitHub cache")).setDesc(t("Lists and items from GitHub are kept on this device only. Clearing them loads everything again.")),
-        { label: t("Clear"), onClick: async () => { await plugin.clearCache(); new Notice(t("The GitHub cache is cleared.")); } });
+      const clear = action(new Setting(el).setName(t("Clear the GitHub cache")).setDesc(t("Lists and items from GitHub are kept on this device only. Clearing them loads everything again.")), { label: t("Clear") });
+      clear.dataset.action = "clear-cache";
+      clear.addEventListener("click", () => { void busy(clear, async () => { await plugin.clearCache(); new Notice(t("The GitHub cache is cleared.")); }); });
       this.projectsSection(el);
     }
 
     projectsSection(el) {
       new Setting(el).setName(t("Projects")).setHeading();
-      const pending = Boolean(plugin.identityPending?.());
+      const pending = Boolean(plugin.identityPending());
       const maintainer = !pending && plugin.isMaintainer(), projects = plugin.projects();
-      if (plugin.bindingsProblem) el.createDiv({ cls: "orbit-ui-banner", attr: { "data-tone": "error" }, text: t("The projects file is invalid and binds nothing: {reason}", { reason: plugin.bindingsProblem }) });
+      if (plugin.bindingsProblem) require("../../orbit-core/ui/controls").banner(el, { tone: "error", text: t("The projects file is invalid and binds nothing: {reason}", { reason: plugin.bindingsProblem }) });
       if (!projects.length) el.createEl("p", { cls: "setting-item-description", text: t("No project folder is bound to a repository yet.") });
       for (const project of projects) {
         const row = new Setting(el)
@@ -370,10 +295,12 @@ function addSettingsTab(plugin) {
           .setDesc(`${project.folder} → ${project.repo}${project.docs ? ` · ${project.docs}` : ""}${project.broken ? ` · ${t("The folder does not exist.")}` : ""}`);
         row.settingEl.dataset.projectId = project.id;
         if (project.broken) row.settingEl.classList.add("is-broken");
-        action(row, { icon: "git-pull-request", variant: "quiet", tooltip: t("Open project workspace"), onClick: () => { void plugin.run(() => plugin.open({ project: project.id })); } }).dataset.action = "open";
+        action(row, { icon: "folder-git-2", variant: "quiet", tooltip: t("Open project workspace"), onClick: () => { void plugin.run(() => plugin.open({ project: project.id })); } }).dataset.action = "open";
         if (maintainer) {
           action(row, { icon: "pencil", variant: "quiet", tooltip: t("Edit"), onClick: () => openBindDialog(plugin, { existing: project, onSaved: () => this.display() }) }).dataset.action = "edit";
-          action(row, { icon: "trash-2", variant: "quiet danger", tooltip: t("Remove"), onClick: () => this.save(projects.filter(item => item.id !== project.id)) }).dataset.action = "remove";
+          const remove = action(row, { icon: "trash-2", variant: "quiet danger", tooltip: t("Remove") });
+          remove.dataset.action = "remove";
+          remove.addEventListener("click", () => { void busy(remove, async () => { if (await removeBinding(plugin, project, remove)) this.display(); }); });
         }
       }
       if (pending) { el.createEl("p", { cls: "setting-item-description", text: t("Waiting for Orbit Identity before editing team bindings.") }); return; }
@@ -384,13 +311,6 @@ function addSettingsTab(plugin) {
       const bindBtn = action(add, { label: t("Bind a folder…"), variant: "primary", onClick: () => openBindDialog(plugin, { onSaved: () => this.display() }) });
       bindBtn.dataset.action = "bind";
     }
-
-    async save(list) {
-      const projects = {};
-      for (const { id, name, folder, repo, docs } of list) projects[id] = { name, folder, repo, ...(docs ? { docs } : {}) };
-      try { await plugin.setProjects(projects); this.display(); }
-      catch (error) { new Notice(error?.message || String(error)); }
-    }
   }
   const tab = new ProjectsSettingsTab(plugin.app, plugin);
   plugin.addSettingTab(tab);
@@ -399,7 +319,6 @@ function addSettingsTab(plugin) {
 
 module.exports = {
   API_BASE_STORAGE_KEY,
-  DEVICE_STORAGE_PREFIX,
   DEFAULT_SETTINGS,
   SOURCES,
   deviceStorageKey,
@@ -407,7 +326,6 @@ module.exports = {
   sourceLabelOf,
   settingsFrom,
   sharedSettingsOf,
-  teamSettings,
   openBindDialog,
   addSettingsTab,
 };

@@ -1,5 +1,5 @@
 "use strict";
-const { DEFAULT_BASE, createClient, isGitHubCom, normalizeBase } = require("./github");
+const { DEFAULT_BASE, GitHubError, createClient, isGitHubCom, normalizeBase } = require("./github");
 const { t } = require("../../orbit-core/runtime/i18n");
 
 const SECRET_ID = "orbit-projects-github";
@@ -7,6 +7,14 @@ const SOURCES = Object.freeze(["auto", "token", "gh", "git"]);
 const PROCESS_MS = 3000;
 const PROBE_BUDGET_MS = 4500;
 const RETRY_MS = 5 * 60 * 1000;
+const TRANSIENT_RETRY_FIRST_MS = 15 * 1000;
+const TRANSIENT_RETRY_MAX_MS = 5 * 60 * 1000;
+const PROBE_MEMO_MS = 10 * 60 * 1000;
+const CONNECT_DEADLINE_MS = 60 * 1000;
+const TRANSIENT_FAILURE_CODES = new Set(["offline", "rate", "failed"]);
+const SECRET_ID_PREFIX = `${SECRET_ID}-`;
+const LEGACY_SECRET_SEPARATOR = ":";
+const LOGIN_PATTERN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 
 const plausible = value => typeof value === "string" && value.length >= 8 && value.length <= 1024 && !/[\s\u0000-\u001f\u007f]/.test(value);
 
@@ -23,10 +31,22 @@ class GitHubIdentityMismatchError extends Error {
   }
 }
 
+const loginOf = actor => {
+  const clean = String(actor || "").trim();
+  return LOGIN_PATTERN.test(clean) ? clean.toLowerCase() : "";
+};
+
 function secretKeyFor(actor = "") {
-  const clean = String(actor || "").trim().toLowerCase();
-  return clean ? `${SECRET_ID}:${clean}` : SECRET_ID;
+  const login = loginOf(actor);
+  return login ? `${SECRET_ID_PREFIX}${login}` : SECRET_ID;
 }
+
+function legacySecretKeyFor(actor = "") {
+  const clean = String(actor || "").trim().toLowerCase();
+  return clean ? `${SECRET_ID}${LEGACY_SECRET_SEPARATOR}${clean}` : "";
+}
+
+const secretIdsFor = actor => [...new Set([secretKeyFor(actor), legacySecretKeyFor(actor), SECRET_ID].filter(Boolean))];
 
 function readSecretById(app, id) {
   try {
@@ -37,35 +57,42 @@ function readSecretById(app, id) {
 }
 
 function readSecret(app, actor = "") {
-  const key = secretKeyFor(actor);
-  if (key !== SECRET_ID) {
-    const scoped = readSecretById(app, key);
-    if (scoped) return scoped;
+  for (const id of secretIdsFor(actor)) {
+    const found = readSecretById(app, id);
+    if (found) return found;
   }
-  return readSecretById(app, SECRET_ID);
+  return null;
+}
+
+function hasSecret(app, id) {
+  try { return Boolean(app?.secretStorage?.getSecret?.(id)); } catch { return false; }
 }
 
 function deleteSecretById(app, id) {
+  const storage = app?.secretStorage;
+  if (!id || !storage) return false;
   try {
-    const storage = app?.secretStorage;
-    if (typeof storage?.deleteSecret === "function") { storage.deleteSecret(id); return true; }
-    if (typeof storage?.setSecret === "function") { storage.setSecret(id, ""); return true; }
-    return false;
+    if (typeof storage.deleteSecret === "function") { storage.deleteSecret(id); return true; }
   } catch { return false; }
+  try {
+    if (typeof storage.setSecret === "function") { storage.setSecret(id, ""); return true; }
+  } catch { return false; }
+  return false;
 }
 
 function writeSecret(app, value, actor = "", clearLegacy = false) {
   const key = secretKeyFor(actor);
   if (!value) {
-    const okScoped = deleteSecretById(app, key);
-    const okLegacy = (key === SECRET_ID || clearLegacy) ? deleteSecretById(app, SECRET_ID) : false;
-    return okScoped || okLegacy;
+    const ids = new Set([key, legacySecretKeyFor(actor), ...(key === SECRET_ID || clearLegacy ? [SECRET_ID] : [])].filter(Boolean));
+    let forgot = false;
+    for (const id of ids) if (hasSecret(app, id)) forgot = deleteSecretById(app, id) || forgot;
+    return forgot;
   }
   try {
     const storage = app?.secretStorage;
     if (typeof storage?.setSecret !== "function") return false;
     storage.setSecret(key, JSON.stringify({ base: value.base, token: value.token }));
-    return true;
+    return readSecretById(app, key)?.token === value.token;
   } catch { return false; }
 }
 
@@ -118,6 +145,7 @@ function candidates(name, first = "") {
 
 async function cliToken(actor = "") {
   const user = String(actor || "").trim();
+  if (user && !LOGIN_PATTERN.test(user)) return null;
   const env = { ...process.env, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" };
   const deadline = Date.now() + PROBE_BUDGET_MS;
   for (const file of candidates("gh")) {
@@ -137,6 +165,7 @@ async function cliToken(actor = "") {
 
 async function gitToken(gitBinary, cwd, actor = "") {
   const user = String(actor || "").trim();
+  if (user && !LOGIN_PATTERN.test(user)) return null;
   const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "" };
   const deadline = Date.now() + PROBE_BUDGET_MS;
   const inputFor = withUser => `protocol=https\nhost=github.com\n${withUser ? `username=${withUser}\n` : ""}\n`;
@@ -158,37 +187,54 @@ async function gitToken(gitBinary, cwd, actor = "") {
   return null;
 }
 
-function createConnection(app, { gitBinary = () => "", cwd = () => undefined, allowLoopbackHttp = () => false, http = undefined, onInvalidate = null } = {}) {
+function codedError(message, code) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+const identityRequiredError = () => codedError(t("Orbit Identity must identify your account before connecting to GitHub."), "identity-required");
+
+function createConnection(app, { gitBinary = () => "", cwd = () => undefined, allowLoopbackHttp = () => false, http = undefined, onInvalidate = null, now = () => Date.now() } = {}) {
   let token = null, login = "", base = "", source = "", resolvedSource = "", activeActor = "", activeSecretId = "", failed = null;
+  let generation = 0, inflight = new Map();
   const memoryByActor = new Map();
+  const restoring = new Map();
+  const probes = new Map();
   const memKey = actor => String(actor || "").trim().toLowerCase() || "__default__";
   const getMemory = actor => memoryByActor.get(memKey(actor)) || (!actor ? null : memoryByActor.get("__default__")) || null;
   const setMemory = (actor, val) => {
     const key = memKey(actor);
     if (val) memoryByActor.set(key, val); else memoryByActor.delete(key);
   };
-  const reset = () => { token = null; login = ""; base = ""; source = ""; resolvedSource = ""; activeActor = ""; activeSecretId = ""; };
+  const reset = () => { token = null; login = ""; base = ""; source = ""; resolvedSource = ""; activeActor = ""; activeSecretId = ""; inflight = new Map(); };
   const norm = value => normalizeBase(value, { allowLoopbackHttp: allowLoopbackHttp() });
+  const sameActor = actor => !actor || !activeActor || activeActor.toLowerCase() === String(actor).toLowerCase();
+  const liveFor = (wanted, at, actor, target, requireActor) => Boolean(token && base === at && source === wanted
+    && (!target ? !requireActor : login.toLowerCase() === target.toLowerCase())
+    && sameActor(actor));
+  const lockedOut = (wanted, at) => Boolean(failed && failed.source === wanted && failed.base === at && now() < failed.until);
+  const failureOf = (wanted, at, error) => {
+    const transient = error instanceof GitHubError && TRANSIENT_FAILURE_CODES.has(error.code);
+    const streak = transient && failed?.transient && failed.source === wanted && failed.base === at ? failed.streak + 1 : 1;
+    const wait = transient ? Math.min(TRANSIENT_RETRY_MAX_MS, TRANSIENT_RETRY_FIRST_MS * 2 ** (streak - 1)) : RETRY_MS;
+    const resetAt = transient && Number(error?.reset) > now() ? Number(error.reset) : 0;
+    return { source: wanted, base: at, at: now(), until: Math.max(now() + wait, resetAt), transient, streak,
+      message: error?.message || t("GitHub could not be reached."), code: error?.code || "" };
+  };
   const invalidate = (message = "", code = "auth") => {
     if (!token && !source) return;
     const prevSource = source, prevBase = base;
     reset();
-    failed = { source: prevSource, base: prevBase, at: Date.now(), message: message || t("GitHub rejected the token. Reconnect your account."), code };
+    failed = { source: prevSource, base: prevBase, at: now(), until: now() + RETRY_MS, transient: false, streak: 1,
+      message: message || t("GitHub rejected the token. Reconnect your account."), code };
     try { onInvalidate?.({ source: prevSource, base: prevBase, code, message: failed.message }); } catch {}
   };
 
   async function check(value, apiBase, actor, request, requireActor = true, expectedActor = "") {
-    if (requireActor && !actor) {
-      const err = new Error(t("Orbit Identity must identify your account before connecting to GitHub."));
-      err.code = "identity-required";
-      throw err;
-    }
+    if (requireActor && !actor) throw identityRequiredError();
     const viewer = String((await createClient({ request: request || http, allowLoopbackHttp: allowLoopbackHttp(), apiBase, token: value }).viewer())?.login || "");
-    if (!viewer) {
-      const err = new Error(t("Could not determine the GitHub account for this token."));
-      err.code = "auth";
-      throw err;
-    }
+    if (!viewer) throw codedError(t("Could not determine the GitHub account for this token."), "auth");
     const target = String(expectedActor || actor || "").trim();
     if (target && viewer.toLowerCase() !== target.toLowerCase()) {
       throw new GitHubIdentityMismatchError(viewer, actor || target);
@@ -206,12 +252,12 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
         return { value, secretId: secretKeyFor(actor) };
       }
       const saved = readSecret(app, actor) || getMemory(actor);
-      if (!saved || saved.base !== apiBase) throw new Error(t("No token is saved for {host}. Connect GitHub again.", { host: new URL(apiBase).host }));
+      if (!saved || saved.base !== apiBase) throw codedError(t("No token is saved for {host}. Connect GitHub again.", { host: new URL(apiBase).host }), "no-credential");
       return { value: saved.token, secretId: saved.id || secretKeyFor(actor) };
     }
     const lookupUser = String(expectedActor || actor || "").trim();
     const value = wanted === "gh" ? await cliToken(lookupUser) : await gitToken(gitBinary(), cwd(), lookupUser);
-    if (!value) throw new Error(wanted === "gh" ? t("The GitHub CLI gave no token. Run gh auth login in a terminal first.") : t("Git has no saved credential for github.com."));
+    if (!value) throw codedError(wanted === "gh" ? t("The GitHub CLI gave no token. Run gh auth login in a terminal first.") : t("Git has no saved credential for github.com."), "no-credential");
     return { value, secretId: "" };
   }
 
@@ -219,94 +265,84 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
     if (!isGitHubCom(apiBase)) {
       throw new Error(t("The GitHub CLI and the Git credential work only with github.com. Paste a token for {host}.", { host: new URL(apiBase).host }));
     }
-    if (requireActor && !actor) {
-      const err = new Error(t("Orbit Identity must identify your account before connecting to GitHub."));
-      err.code = "identity-required";
-      throw err;
-    }
+    if (requireActor && !actor) throw identityRequiredError();
     let mismatchErr = null, otherErr = null;
-    const scopedKey = secretKeyFor(actor);
+    const remember = (error, counted = true) => {
+      if (!counted) return;
+      if (error?.code === "actor-mismatch") mismatchErr ||= error;
+      else otherErr ||= error;
+    };
     const savedCandidates = [];
     const mem = getMemory(actor);
-    if (mem && mem.base === apiBase) savedCandidates.push({ token: mem.token, id: scopedKey, legacy: false });
-    if (scopedKey !== SECRET_ID) {
-      const scoped = readSecretById(app, scopedKey);
-      if (scoped && scoped.base === apiBase) savedCandidates.push({ token: scoped.token, id: scoped.id, legacy: false });
+    if (mem && mem.base === apiBase) savedCandidates.push({ token: mem.token, id: secretKeyFor(actor), legacy: false });
+    for (const id of secretIdsFor(actor)) {
+      const saved = readSecretById(app, id);
+      if (saved && saved.base === apiBase) savedCandidates.push({ token: saved.token, id, legacy: id === SECRET_ID && secretKeyFor(actor) !== SECRET_ID });
     }
-    const legacy = readSecretById(app, SECRET_ID);
-    if (legacy && legacy.base === apiBase) savedCandidates.push({ token: legacy.token, id: SECRET_ID, legacy: scopedKey !== SECRET_ID });
-
-    for (const cand of savedCandidates) {
+    for (const candidate of savedCandidates) {
       try {
-        const viewer = await check(cand.token, apiBase, actor, request, requireActor, expectedActor);
-        return { value: cand.token, viewer, resolved: "token", secretId: cand.id };
-      } catch (err) {
-        if (!cand.legacy) {
-          if (err?.code === "actor-mismatch") mismatchErr ||= err;
-          else otherErr ||= err;
-        }
+        const viewer = await check(candidate.token, apiBase, actor, request, requireActor, expectedActor);
+        return { value: candidate.token, viewer, resolved: "token", secretId: candidate.id };
+      } catch (error) {
+        if (error instanceof GitHubError && TRANSIENT_FAILURE_CODES.has(error.code)) throw error;
+        remember(error, !candidate.legacy);
       }
     }
-
     const lookupUser = String(expectedActor || actor || "").trim();
-    const ghVal = await cliToken(lookupUser);
-    if (ghVal) {
+    for (const [resolved, read] of [["gh", () => cliToken(lookupUser)], ["git", () => gitToken(gitBinary(), cwd(), lookupUser)]]) {
+      const value = await read();
+      if (!value) continue;
       try {
-        const viewer = await check(ghVal, apiBase, actor, request, requireActor, expectedActor);
-        return { value: ghVal, viewer, resolved: "gh", secretId: "" };
-      } catch (err) {
-        if (err?.code === "actor-mismatch") mismatchErr ||= err;
-        else otherErr ||= err;
+        const viewer = await check(value, apiBase, actor, request, requireActor, expectedActor);
+        return { value, viewer, resolved, secretId: "" };
+      } catch (error) {
+        if (error instanceof GitHubError && TRANSIENT_FAILURE_CODES.has(error.code)) throw error;
+        remember(error);
       }
     }
-
-    const gitVal = await gitToken(gitBinary(), cwd(), lookupUser);
-    if (gitVal) {
-      try {
-        const viewer = await check(gitVal, apiBase, actor, request, requireActor, expectedActor);
-        return { value: gitVal, viewer, resolved: "git", secretId: "" };
-      } catch (err) {
-        if (err?.code === "actor-mismatch") mismatchErr ||= err;
-        else otherErr ||= err;
-      }
-    }
-
     if (mismatchErr) throw mismatchErr;
     if (otherErr) throw otherErr;
-    throw new Error(t("No saved GitHub CLI login or Git credential was found on this device. Sign in with gh auth login, sync with Git over HTTPS, or paste a token."));
+    throw codedError(t("No saved GitHub CLI login or Git credential was found on this device. Sign in with gh auth login, sync with Git over HTTPS, or paste a token."), "no-credential");
   }
 
   return {
-    SECRET_ID,
     state: () => ({ source, resolvedSource: resolvedSource || source, login, base, actor: activeActor, connected: Boolean(token) }),
     usable(wanted, apiBase, actor = "") {
       const at = norm(apiBase);
       if (!at || !SOURCES.includes(wanted)) return false;
-      if (token && base === at && source === wanted && (!actor || !activeActor || activeActor.toLowerCase() === String(actor).toLowerCase())) return true;
-      if (failed && failed.source === wanted && failed.base === at && Date.now() - failed.at < RETRY_MS) return false;
+      if (token && base === at && source === wanted && sameActor(actor)) return true;
+      if (lockedOut(wanted, at)) return failed.transient;
       if (wanted === "token") { const saved = readSecret(app, actor) || getMemory(actor); return Boolean(saved && saved.base === at); }
       return isGitHubCom(at);
     },
-    async probeLocalSources({ apiBase = DEFAULT_BASE, actor = "", allowProcess = true } = {}) {
+    probeLocalSources({ apiBase = DEFAULT_BASE, actor = "", allowProcess = true, fresh = false } = {}) {
       const at = norm(apiBase);
-      if (!at || !isGitHubCom(at)) return { available: false, sources: [] };
-      const found = [];
-      const saved = readSecret(app, actor) || getMemory(actor);
-      if (saved && saved.base === at) found.push("token");
-      if (allowProcess) {
-        const [ghVal, gitVal] = await Promise.all([
-          cliToken(actor).catch(() => null),
-          gitToken(gitBinary(), cwd(), actor).catch(() => null),
-        ]);
-        if (ghVal) found.push("gh");
-        if (gitVal) found.push("git");
-      }
-      return { available: found.length > 0, sources: found };
+      if (!at || !isGitHubCom(at)) return Promise.resolve({ available: false, sources: [] });
+      const key = `${at}|${String(actor || "").toLowerCase()}|${allowProcess}`;
+      const memo = probes.get(key);
+      if (memo && !fresh && now() - memo.at < PROBE_MEMO_MS) return memo.result;
+      const result = (async () => {
+        const found = [];
+        const saved = readSecret(app, actor) || getMemory(actor);
+        if (saved && saved.base === at) found.push("token");
+        if (allowProcess) {
+          const [ghVal, gitVal] = await Promise.all([
+            cliToken(actor).catch(() => null),
+            gitToken(gitBinary(), cwd(), actor).catch(() => null),
+          ]);
+          if (ghVal) found.push("gh");
+          if (gitVal) found.push("git");
+        }
+        return { available: found.length > 0, sources: found };
+      })();
+      probes.set(key, { at: now(), result });
+      return result;
     },
     async connect({ source: wanted, token: pasted, apiBase, actor = "", expectedActor = "", allowAccountMismatch = false, request, requireActor = true }) {
       const at = norm(apiBase);
       if (!at) throw new Error(t("The GitHub API address is not valid."));
-      const effectiveExpected = allowAccountMismatch && expectedActor ? String(expectedActor).trim() : "";
+      const expected = String(expectedActor || "").trim();
+      const effectiveExpected = allowAccountMismatch && LOGIN_PATTERN.test(expected) ? expected : "";
       let value = "", viewer = "", resolved = wanted, secretId = "";
       if (wanted === "auto") {
         const out = await resolveAuto(at, actor, effectiveExpected, request, requireActor);
@@ -325,57 +361,62 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
         writeSecret(app, null, actor, activeSecretId === SECRET_ID);
         setMemory(actor, null);
       }
+      generation++;
+      restoring.clear(); probes.clear(); inflight = new Map();
       token = value; login = viewer; base = at; source = wanted; resolvedSource = resolved;
       activeActor = String(actor || ""); activeSecretId = secretId; failed = null;
       return { login: viewer, kept, resolvedSource: resolved };
     },
-    async restore({ source: wanted, apiBase, actor = "", expectedActor = "", request, force = false, requireActor = true }) {
+    restore({ source: wanted, apiBase, actor = "", expectedActor = "", request, force = false, requireActor = true }) {
       const at = norm(apiBase);
       const target = String(expectedActor || actor || "").trim();
-      if (!force && token && base === at && source === wanted
-        && (!target ? !requireActor : login.toLowerCase() === target.toLowerCase())
-        && (!actor || !activeActor || activeActor.toLowerCase() === String(actor).toLowerCase())) {
-        return login;
-      }
+      if (liveFor(wanted, at, actor, target, requireActor)) return Promise.resolve(login);
+      const key = [wanted, at, String(actor || "").toLowerCase(), target.toLowerCase(), Boolean(requireActor)].join("|");
+      const running = restoring.get(key);
+      if (running) return running;
       reset();
-      if (!at || !wanted) return null;
-      if (!force && failed && failed.source === wanted && failed.base === at && Date.now() - failed.at < RETRY_MS) return null;
-      try {
-        if (requireActor && !actor) {
-          const err = new Error(t("Orbit Identity must identify your account before connecting to GitHub."));
-          err.code = "identity-required";
-          throw err;
-        }
-        if (wanted === "auto") {
-          const out = await resolveAuto(at, actor, expectedActor, request, requireActor);
-          token = out.value; login = out.viewer; base = at; source = wanted; resolvedSource = out.resolved;
-          activeActor = String(actor || ""); activeSecretId = out.secretId; failed = null;
+      if (!at || !wanted) return Promise.resolve(null);
+      if (!force && lockedOut(wanted, at)) return Promise.resolve(null);
+      const started = generation;
+      const attempt = (async () => {
+        try {
+          if (requireActor && !actor) throw identityRequiredError();
+          let value, viewer, resolved, secretId;
+          if (wanted === "auto") {
+            ({ value, viewer, resolved, secretId } = await resolveAuto(at, actor, expectedActor, request, requireActor));
+          } else {
+            const fetched = await tokenOf(wanted, at, undefined, actor, expectedActor);
+            viewer = await check(fetched.value, at, actor, request, requireActor, expectedActor);
+            value = fetched.value; resolved = wanted; secretId = fetched.secretId;
+          }
+          if (started !== generation) return liveFor(wanted, at, actor, target, requireActor) ? login : null;
+          token = value; login = viewer; base = at; source = wanted; resolvedSource = resolved;
+          activeActor = String(actor || ""); activeSecretId = secretId; failed = null;
           return login;
+        } catch (error) {
+          if (started !== generation) return null;
+          reset();
+          failed = failureOf(wanted, at, error);
+          return null;
         }
-        const fetched = await tokenOf(wanted, at, undefined, actor, expectedActor);
-        login = await check(fetched.value, at, actor, request, requireActor, expectedActor);
-        token = fetched.value; base = at; source = wanted; resolvedSource = wanted;
-        activeActor = String(actor || ""); activeSecretId = fetched.secretId; failed = null;
-        return login;
-      } catch (error) {
-        reset();
-        failed = { source: wanted, base: at, at: Date.now(), message: error?.message || t("GitHub could not be reached."), code: error?.code || "" };
-        return null;
-      }
+      })().finally(() => { if (restoring.get(key) === attempt) restoring.delete(key); });
+      restoring.set(key, attempt);
+      return attempt;
     },
-    problem: () => (failed ? { message: failed.message, code: failed.code } : null),
+    problem: () => (failed ? { message: failed.message, code: failed.code, transient: failed.transient, until: failed.until } : null),
+    noteOnline() { if (failed?.transient) failed.until = 0; },
     invalidate,
-    resetSession() { reset(); failed = null; },
-    client({ request, cache, onFetch } = {}) {
+    resetSession() { generation++; restoring.clear(); reset(); failed = null; },
+    client({ request, ...options } = {}) {
       const transport = request || http;
       return token
         ? createClient({
+            ...options,
             request: transport,
             allowLoopbackHttp: allowLoopbackHttp(),
             apiBase: base,
             token,
-            cache,
-            onFetch,
+            inflight,
             onAuthError: error => invalidate(error?.message || "", "auth"),
           })
         : null;
@@ -386,6 +427,7 @@ function createConnection(app, { gitBinary = () => "", cwd = () => undefined, al
       if (source === "token" || readSecret(app, who)) writeSecret(app, null, who, clearLegacy);
       setMemory(who, null);
       if (!who) memoryByActor.clear();
+      generation++; restoring.clear(); probes.clear();
       failed = null;
       reset();
     },
@@ -396,34 +438,28 @@ function confirmApiHost(app, targetBase) {
   let host = "";
   try { host = new URL(String(targetBase || "")).host; } catch { return Promise.resolve(false); }
   if (!host || isGitHubCom(targetBase)) return Promise.resolve(true);
-  const { Modal } = require("obsidian");
-  const kit = require("../../orbit-core/collab/ui-kit");
+  const { dialog } = require("../../orbit-core/ui/structures");
+  const { banner } = require("../../orbit-core/ui/controls");
   return new Promise(resolve => {
     let settled = false;
     const finish = answer => { if (!settled) { settled = true; resolve(answer); } };
-    class HostConfirmModal extends Modal {
-      onOpen() {
-        this.modalEl.classList.add("orbit-ui-modal", "mod-narrow");
-        this.titleEl.setText(t("Confirm GitHub API server"));
-        this.contentEl.createEl("p", {
-          cls: "setting-item-description",
-          text: t("Your GitHub token will be sent to {host} instead of api.github.com. Only continue if you trust this server.", { host }),
-        });
-        const actions = this.contentEl.createDiv({ cls: "orbit-ui-modal-footer" });
-        actions.createSpan({ cls: "orbit-ui-spacer" });
-        kit.button(actions, { label: t("Cancel"), variant: "quiet", onClick: () => { finish(false); this.close(); } });
-        const ok = kit.button(actions, { label: t("Confirm server"), variant: "primary", onClick: () => { finish(true); this.close(); } });
-        ok.dataset.action = "confirm";
-      }
-      onClose() { this.contentEl.empty(); finish(false); }
-    }
-    new HostConfirmModal(app).open();
+    dialog(app, {
+      title: t("Confirm GitHub API server"),
+      size: "narrow",
+      className: "orbit-projects-host-confirm",
+      cancel: true,
+      primary: { label: t("Confirm server"), action: "confirm", run: () => { finish(true); } },
+      onOpen: handle => { banner(handle.body, { tone: "warning", text: t("Your GitHub token will be sent to {host} instead of api.github.com. Only continue if you trust this server.", { host }) }); },
+      onClose: () => finish(false),
+    }).open();
   });
 }
 
 function openConnectDialog(app, { apiBase, actor = "", onConnect, probeLocal = null }) {
   const { Modal, Notice, Setting } = require("obsidian");
   const kit = require("../../orbit-core/collab/ui-kit");
+  const { banner } = require("../../orbit-core/ui/controls");
+  const { runBusy, statusLine } = require("../../orbit-core/ui/loading");
   const github = isGitHubCom(apiBase);
   const host = (() => { try { return new URL(apiBase).host; } catch { return String(apiBase || ""); } })();
   class ConnectModal extends Modal {
@@ -433,11 +469,10 @@ function openConnectDialog(app, { apiBase, actor = "", onConnect, probeLocal = n
       this.titleEl.setText(t("Connect GitHub"));
       const el = this.contentEl;
       el.createEl("p", { cls: "setting-item-description", text: t("Orbit Projects reads issues and pull requests and posts your reviews with your own GitHub account. The token stays on this device and is sent only to {host}.", { host }) });
-      if (!github) {
-        el.createDiv({ cls: "orbit-ui-banner", attr: { "data-tone": "warning" }, text: t("Custom server active: tokens pasted here will be sent to {host}.", { host }) });
-      }
+      if (!github) banner(el, { tone: "warning", text: t("Custom server active: tokens pasted here will be sent to {host}.", { host }) });
       let pasted = "";
-      const status = el.createDiv({ cls: "orbit-projects-connect-status" });
+      const status = statusLine(el);
+      status.el.classList.add("orbit-projects-connect-status");
       const mismatchBox = el.createDiv({ cls: "orbit-projects-mismatch" });
       mismatchBox.hidden = true;
 
@@ -448,35 +483,32 @@ function openConnectDialog(app, { apiBase, actor = "", onConnect, probeLocal = n
         }
         mismatchBox.replaceChildren();
         mismatchBox.hidden = true;
-        status.textContent = t("Checking with GitHub…"); status.removeAttribute("data-tone");
-        button.disabled = true; button.classList.add("is-loading"); button.setAttribute("aria-busy", "true");
+        status.set(t("Checking with GitHub…"));
         try {
-          const result = await onConnect({
+          const result = await runBusy(button, () => onConnect({
             source,
             token: source === "token" ? pasted : undefined,
             ...(extra.allowAccountMismatch ? { allowAccountMismatch: true, expectedActor: extra.expectedActor } : {}),
-          });
+          }), { deadlineMs: CONNECT_DEADLINE_MS });
           this.close();
           new Notice(result.kept === false ? t("Connected as @{login} for this session; Obsidian cannot keep the token.", { login: result.login }) : t("Connected as @{login}.", { login: result.login }));
         } catch (error) {
-          status.textContent = error?.message || t("GitHub could not be reached."); status.dataset.tone = "error";
+          status.set(error?.message || t("GitHub could not be reached."), { tone: "error" });
           if (error?.code === "actor-mismatch" && error.viewer) {
             mismatchBox.hidden = false;
-            mismatchBox.createEl("p", {
-              cls: "setting-item-description",
+            const offer = banner(mismatchBox, {
+              tone: "warning",
               text: t("If you sync the vault as @{actor} while collaborating on GitHub repositories with @{viewer}, you can authorize @{viewer} on this device only.", {
                 actor: error.actor || actor || "?",
                 viewer: error.viewer,
               }),
+              actions: [{
+                label: t("Use @{viewer} on this device anyway (cross-account)", { viewer: error.viewer }),
+                action: "allow-mismatch",
+                onClick: () => attempt(source, offer.el.querySelector('[data-action="allow-mismatch"]'), { allowAccountMismatch: true, expectedActor: error.viewer }),
+              }],
             });
-            const allowBtn = kit.button(mismatchBox, {
-              label: t("Use @{viewer} on this device anyway (cross-account)", { viewer: error.viewer }),
-              onClick: () => attempt(source, allowBtn, { allowAccountMismatch: true, expectedActor: error.viewer }),
-            });
-            allowBtn.dataset.action = "allow-mismatch";
           }
-        } finally {
-          button.disabled = false; button.classList.remove("is-loading"); button.removeAttribute("aria-busy");
         }
       };
 
@@ -516,10 +548,10 @@ function openConnectDialog(app, { apiBase, actor = "", onConnect, probeLocal = n
         }
       } else if (typeof probeLocal === "function") {
         void Promise.resolve(probeLocal()).then(probe => {
-          if (!this.openState || !probe?.available || status.textContent) return;
-          status.textContent = actor
+          if (!this.openState || !probe?.available || status.el.textContent) return;
+          status.set(actor
             ? t("Detected local Git/GitHub CLI credentials for @{actor} — click above to enable in one step.", { actor })
-            : t("Detected local Git/GitHub CLI credentials on this device — click above to enable in one step.");
+            : t("Detected local Git/GitHub CLI credentials on this device — click above to enable in one step."));
         }, () => {});
       }
     }
@@ -533,6 +565,11 @@ function openConnectDialog(app, { apiBase, actor = "", onConnect, probeLocal = n
 module.exports = {
   SECRET_ID,
   SOURCES,
+  RETRY_MS,
+  TRANSIENT_RETRY_FIRST_MS,
+  TRANSIENT_RETRY_MAX_MS,
+  PROBE_MEMO_MS,
+  CONNECT_DEADLINE_MS,
   GitHubIdentityMismatchError,
   secretKeyFor,
   createConnection,

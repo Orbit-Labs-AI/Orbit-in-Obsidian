@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const PLUGIN_ROOT = path.resolve(here, "../..");
+export const CONFIG_DIR = ".obsidian";
 
 class ClassList {
   constructor(el) { this.el = el; this.set = new Set(); }
@@ -246,6 +247,15 @@ export function installObsidianMock() {
     registerView() {}
     addCommand() {}
     registerEvent() {}
+    registerDomEvent() {}
+    register() {}
+    registerInterval(id) { return id; }
+    addRibbonIcon(icon, title, callback) {
+      const el = new MockElement("div", this.app?._doc);
+      el.setAttribute("aria-label", title);
+      (this.app._ribbon ||= []).push({ id: `${this.manifest.id}:${title}`, icon, title, callback, el });
+      return el;
+    }
     addSettingTab(tab) { this._settingTab = tab; }
     async loadData() { return this.app._pluginData?.clone?.() ?? structuredClone(this.app._pluginData ?? null); }
     async saveData(data) { this.app._savedData.push(structuredClone(data)); this.app._pluginData = structuredClone(data); }
@@ -338,6 +348,39 @@ export function installObsidianMock() {
   return obsidianState;
 }
 
+export const OBSIDIAN_SECRET_ID = /^[a-z0-9-]+$/;
+export const OBSIDIAN_SECRET_ID_MAX_LENGTH = 64;
+
+export function obsidianSecretStorage(secrets = new Map(), { withDelete = true } = {}) {
+  const valid = id => typeof id === "string" && OBSIDIAN_SECRET_ID.test(id) && id.length <= OBSIDIAN_SECRET_ID_MAX_LENGTH;
+  const storage = {
+    getSecret: id => (secrets.has(id) ? secrets.get(id) : null),
+    setSecret: (id, val) => {
+      if (!valid(id)) throw new Error("The secret ID is invalid.");
+      secrets.set(id, String(val));
+    },
+    listSecrets: () => [...secrets.keys()],
+  };
+  if (withDelete) storage.deleteSecret = id => secrets.delete(id);
+  return storage;
+}
+
+export function recordAdapterWrites(app) {
+  const writes = [];
+  const adapter = app.vault.adapter;
+  for (const method of ["write", "append", "remove", "mkdir"]) {
+    const original = adapter[method];
+    if (typeof original !== "function") continue;
+    adapter[method] = async (path, ...rest) => { writes.push({ method, path }); return original(path, ...rest); };
+  }
+  for (const method of ["create", "modify", "append", "createFolder"]) {
+    const original = app.vault[method];
+    if (typeof original !== "function") continue;
+    app.vault[method] = async (target, ...rest) => { writes.push({ method: `vault.${method}`, path: typeof target === "string" ? target : target?.path }); return original(target, ...rest); };
+  }
+  return writes;
+}
+
 function makeListeners() {
   const map = new Map();
   return {
@@ -373,6 +416,9 @@ export function createMockApp({
   const metaEvents = makeListeners();
   const wsEvents = makeListeners();
   const secrets = new Map();
+  const configFiles = new Map();
+  const isConfigPath = p => String(p).startsWith(`${CONFIG_DIR}/`);
+  const filesOf = p => (isConfigPath(p) ? configFiles : store);
   const localStore = new Map(Object.entries(localStorage));
 
   let cachedTreeVersion = -1;
@@ -419,11 +465,8 @@ export function createMockApp({
     _localStorage: localStore,
     loadLocalStorage: key => (localStore.has(key) ? localStore.get(key) : null),
     saveLocalStorage: (key, val) => { if (val === undefined || val === null) localStore.delete(key); else localStore.set(key, String(val)); },
-    secretStorage: {
-      getSecret: id => secrets.get(id) ?? null,
-      setSecret: (id, val) => { if (val) secrets.set(id, String(val)); else secrets.delete(id); },
-      deleteSecret: id => { secrets.delete(id); },
-    },
+    _configFiles: configFiles,
+    secretStorage: obsidianSecretStorage(secrets),
     plugins: {
       plugins,
       enabledPlugins: new Set(enabledPlugins),
@@ -452,22 +495,30 @@ export function createMockApp({
       async createFolder() {},
       on: (name, fn) => vaultEvents.on(name, fn),
       trigger: (name, ...args) => vaultEvents.trigger(name, ...args),
+      configDir: CONFIG_DIR,
       adapter: {
         getBasePath: () => basePath || undefined,
-        exists: async p => store.has(p),
+        exists: async p => filesOf(p).has(p) || (isConfigPath(p) && [...configFiles.keys()].some(key => key.startsWith(`${p}/`))),
         read: async p => {
-          if (!store.has(p)) throw new Error("ENOENT");
-          return store.get(p);
+          const files = filesOf(p);
+          if (!files.has(p)) throw new Error("ENOENT");
+          return files.get(p);
         },
-        write: async (p, content) => { store.set(p, content); },
-        remove: async p => { store.delete(p); },
+        write: async (p, content) => { filesOf(p).set(p, content); },
+        remove: async p => { filesOf(p).delete(p); },
+        mkdir: async () => {},
+        list: async folder => {
+          const prefix = `${folder}/`;
+          const files = [...filesOf(prefix).keys()].filter(key => key.startsWith(prefix) && !key.slice(prefix.length).includes("/"));
+          return { files, folders: [] };
+        },
       },
     },
     fileManager: {
       async processFrontMatter(file, fn) {
         const p = typeof file === "string" ? file : file.path;
         const raw = store.get(p) ?? "";
-        const fmMatch = /^(?:﻿)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(raw);
+        const fmMatch = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(raw);
         const fm = {};
         if (fmMatch) {
           for (const line of fmMatch[1].split(/\r?\n/)) {
@@ -506,7 +557,7 @@ export function createMockApp({
         const raw = store.get(p) ?? "";
         const prev = fmCache.get(p);
         if (prev && prev.raw === raw) return prev.cache;
-        const fmMatch = /^(?:﻿)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(raw);
+        const fmMatch = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(raw);
         let cache;
         if (!fmMatch) {
           cache = { frontmatter: {} };

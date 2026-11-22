@@ -1,0 +1,552 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { createMockApp, installObsidianMock, recordAdapterWrites } from "./helpers/mock-env.mjs";
+import { createFakeGitHub, issue, pullRequest } from "./helpers/fake-github.mjs";
+
+installObsidianMock();
+const require = createRequire(import.meta.url);
+const auth = require("../src/auth.js");
+const github = require("../src/github.js");
+const { createProjectsData, CARD_REUSE_MS, MAX_LIST_ITEMS, MAX_SESSION_CARDS, PAGE_CONCURRENCY } = require("../src/data/index.js");
+const { deviceIdOf } = require("../src/data/store.js");
+const { LEGACY_IMPORT_STORAGE_KEY } = require("../src/data/legacy-cache.js");
+
+const BASE = "https://api.github.com";
+const PLUGIN_DIR = ".obsidian/plugins/orbit-projects";
+const PULLS = { repo: "o/r", kind: "pulls", state: "open" };
+const turn = () => new Promise(resolve => setImmediate(resolve));
+
+function setup({ repos = {}, viewer = "alice", app = createMockApp(), now = undefined, fake = null } = {}) {
+  const server = fake || createFakeGitHub({ viewer, repos });
+  app.secretStorage.setSecret(auth.secretKeyFor(viewer), JSON.stringify({ base: BASE, token: `ghp_token_of_${viewer}` }));
+  const connection = auth.createConnection(app, { http: server.request, ...(now ? { now } : {}) });
+  let current = { source: "token", apiBase: BASE, actor: viewer, expectedActor: "", requireActor: true };
+  const data = createProjectsData({ app, connection, session: () => current, http: server.request, pluginDir: PLUGIN_DIR, ...(now ? { now } : {}) });
+  const events = [];
+  data.subscribe(event => events.push(event));
+  return { app, fake: server, connection, data, events, setSession: next => { current = next; } };
+}
+
+const pullsOf = (count, options = {}) => Array.from({ length: count }, (_, index) => pullRequest("o/r", 2000 - index, options));
+const apiCalls = fake => fake.log.filter(entry => entry.path !== "/user");
+
+test("a list arrives page by page as chunks and every later revalidation is conditional on each page's ETag", async () => {
+  const { data, fake } = setup({ repos: { "o/r": { pulls: pullsOf(140) } } });
+  assert.equal(data.list(PULLS).items, null, "nothing is stored before the first load");
+  const chunks = [];
+  const first = await data.loadList(PULLS, { onChunk: (items, progress) => chunks.push([items.length, progress.page, progress.total]) });
+  assert.equal(first.items.length, 140);
+  assert.equal(first.complete, true);
+  assert.deepEqual(chunks, [[100, 1, 2], [40, 2, 2]]);
+  fake.reset();
+  const again = await data.loadList(PULLS);
+  assert.equal(again.items.length, 140);
+  assert.deepEqual(apiCalls(fake).map(entry => `${entry.page}:${entry.conditional}:${entry.status}`), ["1:true:304", "2:true:304"]);
+  assert.equal(data.list(PULLS).items, again.items, "an unchanged revalidation keeps the same row array");
+  await data.dispose();
+});
+
+test("further pages load in parallel waves of three after the first, and a list stops at 500 rows", async () => {
+  const { data, fake } = setup({ repos: { "o/r": { pulls: pullsOf(620) } } });
+  const order = [];
+  const shown = await data.loadList(PULLS, { onChunk: (items, progress) => order.push(progress.page) });
+  assert.equal(shown.items.length, MAX_LIST_ITEMS);
+  assert.equal(shown.complete, false);
+  assert.deepEqual(order, [1, 2, 3, 4, 5]);
+  assert.equal(apiCalls(fake).length, 5);
+  assert.equal(fake.state.maxInFlight, PAGE_CONCURRENCY);
+  await data.dispose();
+});
+
+test("loads of one list that overlap share one run", async () => {
+  const { data, fake } = setup({ repos: { "o/r": { pulls: pullsOf(140) } } });
+  const results = await Promise.all([data.loadList(PULLS), data.loadList(PULLS), data.loadList(PULLS)]);
+  assert.deepEqual(results.map(result => result.items.length), [140, 140, 140]);
+  assert.equal(apiCalls(fake).length, 2);
+  assert.equal(fake.count(entry => entry.path === "/user"), 1);
+  await data.dispose();
+});
+
+test("issue lists skip pull requests across pages and keep only issues", async () => {
+  const issues = Array.from({ length: 30 }, (_, index) => issue("o/r", 100 + index));
+  const { data } = setup({ repos: { "o/r": { pulls: pullsOf(150), issues } } });
+  const shown = await data.loadList({ repo: "o/r", kind: "issues", state: "open" });
+  assert.equal(shown.items.length, 30);
+  assert.ok(shown.items.every(item => item.kind === "issue"));
+  assert.equal(shown.items[0].comments, 2);
+  await data.dispose();
+});
+
+test("rows are slim: the device keeps the fields rows, cards and the index read, far less than GitHub sends", async () => {
+  const pulls = pullsOf(140, { requested: ["alice"], labels: ["bug"] });
+  const { app, data } = setup({ repos: { "o/r": { pulls } } });
+  const shown = await data.loadList(PULLS);
+  const row = shown.items[0];
+  assert.deepEqual(Object.keys(row).sort(), ["assignees", "author", "authorType", "base", "closedAt", "createdAt", "draft", "head", "kind", "labels", "mergedAt", "number", "repo", "requested", "requestedTeams", "state", "stateReason", "title", "updatedAt", "url"]);
+  assert.deepEqual(row.labels, [{ name: "bug", color: "0e8a16" }]);
+  assert.deepEqual(row.requested, ["alice"]);
+  await data.flush();
+  const stored = [...app._configFiles].find(([path]) => path.includes("/snapshots/repo-o.r."));
+  assert.ok(stored, "the repository's file is written");
+  const sent = JSON.stringify(pulls).length;
+  assert.ok(stored[1].length * 8 < sent, `${stored[1].length} bytes kept for ${sent} bytes sent`);
+  await data.dispose();
+});
+
+test("nothing read from GitHub is written into the vault: the store lives in this device's files in the plugin folder", async () => {
+  const app = createMockApp();
+  const writes = recordAdapterWrites(app);
+  const { data } = setup({ app, repos: { "o/r": { pulls: pullsOf(3), comments: { 2000: [] } } } });
+  await data.loadList(PULLS);
+  await data.loadDetail({ repo: "o/r", number: 2000, kind: "pull" });
+  await data.comment({ repo: "o/r", number: 2000, body: "Looks good" });
+  await data.fetchCard("https://github.com/o/r/pull/1999");
+  await data.reviewRequests({ repos: ["o/r"] });
+  await data.flush();
+  const device = deviceIdOf(app);
+  assert.ok(writes.length > 0);
+  for (const write of writes) {
+    assert.ok(!write.method.startsWith("vault."), `${write.method} ${write.path}`);
+    if (write.method === "mkdir") continue;
+    assert.ok(write.path.startsWith(`${PLUGIN_DIR}/snapshots/`) && write.path.endsWith(`.${device}.json`), write.path);
+  }
+  assert.ok(![...app._files.keys()].some(path => path.startsWith(".obsidian/")), "no store file appears among the notes");
+  assert.ok(![...app._configFiles.values(), ...app._localStorage.values(), ...app._files.values()].some(text => String(text).includes("ghp_token_of_alice")), "the token is in no file and no local storage value");
+  await data.dispose();
+});
+
+test("after a restart the stored list answers synchronously once its partition is read, and the first revalidation is conditional", async () => {
+  const app = createMockApp();
+  const fake = createFakeGitHub({ viewer: "alice", repos: { "o/r": { pulls: pullsOf(140) } } });
+  const first = setup({ app, fake });
+  await first.data.loadList(PULLS);
+  await first.data.dispose();
+  const second = setup({ app, fake });
+  await second.data.preload(["o/r"]);
+  const shown = second.data.list(PULLS);
+  assert.equal(shown.items.length, 140);
+  assert.ok(shown.fetchedAt > 0);
+  fake.reset();
+  await second.data.loadList(PULLS);
+  assert.deepEqual(apiCalls(fake).map(entry => `${entry.page}:${entry.conditional}`), ["1:true", "2:true"]);
+  await second.data.dispose();
+});
+
+test("B-projects-13: another GitHub account on the same device sees none of the first account's rows or cards", async () => {
+  const app = createMockApp();
+  const fake = createFakeGitHub({ viewer: "alice", repos: { "o/r": { pulls: pullsOf(5) } } });
+  const alice = setup({ app, fake });
+  await alice.data.loadList(PULLS);
+  await alice.data.fetchCard("https://github.com/o/r/pull/2000");
+  assert.equal(alice.data.lookup("https://github.com/o/r/pull/2000")?.title, "Pull 2000");
+  alice.connection.resetSession();
+  fake.state.viewer = "bob";
+  app.secretStorage.setSecret(auth.secretKeyFor("bob"), JSON.stringify({ base: BASE, token: "ghp_token_of_bob" }));
+  alice.setSession({ source: "token", apiBase: BASE, actor: "bob", expectedActor: "", requireActor: true });
+  assert.equal(alice.data.list(PULLS).items, null);
+  assert.equal(alice.data.lookup("https://github.com/o/r/pull/2000"), null);
+  await alice.data.preload(["o/r"]);
+  assert.equal(alice.data.list(PULLS).items, null, "bob's partition holds nothing of alice's");
+  assert.equal(alice.data.lookup("https://github.com/o/r/pull/2000"), null);
+  assert.match(alice.data.account(), /^bob@/);
+  await alice.data.dispose();
+});
+
+test("change events carry a reason and keys, batched per turn; cards hear only of rows that changed", async () => {
+  const { data, events, fake } = setup({ repos: { "o/r": { pulls: pullsOf(3) } } });
+  await data.loadList(PULLS);
+  await turn();
+  assert.ok(events.some(event => event.reason === "lists" && event.keys.includes("o/r|pulls|open")));
+  const cardsEvents = events.filter(event => event.reason === "cards" && event.keys.length);
+  assert.deepEqual(cardsEvents.flatMap(event => event.keys).sort(), ["o/r#1998", "o/r#1999", "o/r#2000"]);
+  events.length = 0;
+  await data.loadList(PULLS);
+  await turn();
+  assert.ok(!events.some(event => event.reason === "cards" && event.keys.length), "an unchanged list says nothing to the cards");
+  fake.state.repos.get("o/r").pulls[0].title = "Renamed";
+  await data.loadList(PULLS);
+  await turn();
+  assert.deepEqual(events.filter(event => event.reason === "cards").flatMap(event => event.keys), ["o/r#2000"]);
+  await data.dispose();
+});
+
+function statefulRepo(count = 30) {
+  const pulls = pullsOf(count, { requested: ["alice"] });
+  const runs = {}, reviews = {};
+  pulls.forEach((pull, index) => {
+    runs[pull.head.sha] = index === 0
+      ? [{ id: 1, name: "build", status: "completed", conclusion: "failure" }, { id: 2, name: "lint", status: "completed", conclusion: "success" }]
+      : index === 1 ? [{ id: 3, name: "build", status: "in_progress", conclusion: null }] : [{ id: 4, name: "build", status: "completed", conclusion: "success" }];
+  });
+  if (pulls[2]) reviews[pulls[2].number] = [{ id: 11, state: "APPROVED", user: { login: "carol" }, submitted_at: "2026-11-20T00:00:00Z", body: "" }];
+  return { pulls, runs, reviews };
+}
+
+test("P-projects-03: the review and check state of a drawn page comes from one GraphQL query instead of two requests per row", async () => {
+  const repo = statefulRepo(30);
+  const { data, fake } = setup({ repos: { "o/r": repo } });
+  const shown = await data.loadList(PULLS);
+  fake.reset();
+  await data.pullStates({ repo: "o/r", numbers: shown.items.map(item => item.number) });
+  assert.deepEqual(fake.log.map(entry => `${entry.method} ${entry.path}`), ["POST /graphql"]);
+  const [failed, running, approved] = repo.pulls.slice(0, 3).map(pull => data.item({ repo: "o/r", number: pull.number }));
+  assert.equal(failed.checks.state, "failure");
+  assert.deepEqual([failed.checks.failed, failed.checks.passed], [1, 1]);
+  assert.equal(running.checks.state, "pending");
+  assert.equal(approved.review.decision, "approved");
+  assert.equal(approved.review.latest.carol, "APPROVED");
+  assert.deepEqual(failed.requested, ["alice"]);
+  assert.equal(data.status().graphql, "available");
+  await data.dispose();
+});
+
+test("when GitHub answers 404 for GraphQL, the page state comes from REST once per row and GraphQL is not asked again this session", async () => {
+  const repo = statefulRepo(6);
+  const { data, fake } = setup({ repos: { "o/r": repo } });
+  fake.state.graphql = "404";
+  const shown = await data.loadList(PULLS);
+  fake.reset();
+  await data.pullStates({ repo: "o/r", numbers: shown.items.map(item => item.number) });
+  assert.equal(fake.count(entry => entry.path === "/graphql"), 1);
+  assert.equal(fake.count(entry => entry.path.endsWith("/reviews")), 6);
+  assert.equal(fake.count(entry => entry.path.endsWith("/check-runs")), 6);
+  assert.equal(fake.count(entry => entry.path.endsWith("/status")), 6);
+  assert.equal(data.item({ repo: "o/r", number: repo.pulls[0].number }).checks.state, "failure");
+  assert.equal(data.item({ repo: "o/r", number: repo.pulls[2].number }).review.decision, "approved");
+  assert.equal(data.status().graphql, "unavailable");
+  fake.reset();
+  await data.pullStates({ repo: "o/r", numbers: shown.items.map(item => item.number) });
+  assert.equal(fake.count(entry => entry.path === "/graphql"), 0);
+  assert.ok(apiCalls(fake).every(entry => entry.conditional && entry.status === 304), "the REST answers revalidate with their ETags");
+  await data.dispose();
+});
+
+test("a GraphQL schema without the check count fields falls back to the rollup query and keeps it", async () => {
+  const repo = statefulRepo(3);
+  const { data, fake } = setup({ repos: { "o/r": repo } });
+  fake.state.graphql = "no-counts";
+  const shown = await data.loadList(PULLS);
+  fake.reset();
+  await data.pullStates({ repo: "o/r", numbers: shown.items.map(item => item.number) });
+  assert.equal(fake.count(entry => entry.path === "/graphql"), 2);
+  assert.equal(data.item({ repo: "o/r", number: repo.pulls[0].number }).checks.state, "failure");
+  assert.equal(data.status().graphql, "rollup");
+  fake.reset();
+  await data.pullStates({ repo: "o/r", numbers: [repo.pulls[1].number] });
+  assert.equal(fake.count(entry => entry.path === "/graphql"), 1);
+  await data.dispose();
+});
+
+test("an item paints from its row at once and streams item, comments, reviews and checks in parallel; files load only when asked", async () => {
+  const repo = statefulRepo(2);
+  const number = repo.pulls[0].number;
+  repo.comments = { [number]: [{ id: 1, body: "first", body_html: "<p>first</p>", user: { login: "bob" }, created_at: "2026-11-02T00:00:00Z", updated_at: "2026-11-02T00:00:00Z", html_url: "https://github.com/o/r/pull/1#c1" }] };
+  repo.reviews[number] = [{ id: 2, state: "CHANGES_REQUESTED", body: "fix", body_html: "<p>fix</p>", user: { login: "carol" }, submitted_at: "2026-11-03T00:00:00Z" }];
+  repo.files = { [number]: [{ filename: "src/a.js", status: "modified", additions: 3, deletions: 1, patch: "@@ -1 +1 @@\n-a\n+b" }] };
+  const { data, fake } = setup({ repos: { "o/r": repo } });
+  await data.loadList(PULLS);
+  const before = data.detail({ repo: "o/r", number });
+  assert.equal(before.entity.title, `Pull ${number}`, "the header is known before any item request");
+  assert.equal(before.timeline, null);
+  fake.reset();
+  const sections = [];
+  const shown = await data.loadDetail({ repo: "o/r", number, kind: "pull" }, { onSection: name => sections.push(name) });
+  assert.deepEqual(sections.sort(), ["checks", "comments", "item", "reviews"]);
+  assert.deepEqual(fake.log.map(entry => entry.path).sort(), [`/repos/o/r/commits/${repo.pulls[0].head.sha}/check-runs`, `/repos/o/r/commits/${repo.pulls[0].head.sha}/status`,
+    `/repos/o/r/issues/${number}/comments`, `/repos/o/r/pulls/${number}`, `/repos/o/r/pulls/${number}/reviews`]);
+  assert.ok(fake.state.maxInFlight >= 4, "the sections are requested together");
+  assert.equal(shown.body.html, `<p>Pull ${number}</p>`);
+  assert.deepEqual(shown.timeline.map(entry => `${entry.kind}:${entry.author}`), ["comment:bob", "review:carol"]);
+  assert.equal(shown.checks.summary.state, "failure");
+  assert.equal(shown.files, null);
+  assert.deepEqual(shown.sections, { item: "ready", comments: "ready", reviews: "ready", checks: "ready", files: "idle" });
+  const files = await data.loadFiles({ repo: "o/r", number });
+  assert.deepEqual(files.map(file => file.path), ["src/a.js"]);
+  assert.equal(fake.count(entry => entry.path.endsWith("/files")), 1);
+  await data.dispose();
+});
+
+test("a comment shows at once, is replaced by GitHub's answer, and rolls back with a failed entry when GitHub refuses it", async () => {
+  const repo = { issues: [issue("o/r", 7, { comments: 0 })], comments: { 7: [] } };
+  const { data, fake } = setup({ repos: { "o/r": repo } });
+  await data.loadList({ repo: "o/r", kind: "issues", state: "open" });
+  await data.loadDetail({ repo: "o/r", number: 7, kind: "issue" });
+  const posting = data.comment({ repo: "o/r", number: 7, body: "On it" });
+  const pending = data.detail({ repo: "o/r", number: 7 });
+  assert.deepEqual(pending.timeline.map(entry => [entry.body, Boolean(entry.pending)]), [["On it", true]]);
+  assert.equal(data.item({ repo: "o/r", number: 7 }).comments, 1);
+  const posted = await posting;
+  assert.equal(posted.id, "c900");
+  const after = data.detail({ repo: "o/r", number: 7 });
+  assert.deepEqual(after.timeline.map(entry => [entry.id, Boolean(entry.pending)]), [["c900", false]]);
+  assert.equal(data.item({ repo: "o/r", number: 7 }).comments, 1);
+  fake.state.failPosts = true;
+  const refused = data.comment({ repo: "o/r", number: 7, body: "Second" });
+  assert.equal(data.detail({ repo: "o/r", number: 7 }).timeline.length, 2);
+  await assert.rejects(refused, error => error.code === "invalid");
+  const rolledBack = data.detail({ repo: "o/r", number: 7 });
+  assert.deepEqual(rolledBack.timeline.map(entry => entry.id), ["c900"]);
+  assert.deepEqual(rolledBack.failed.map(entry => [entry.kind, entry.body, entry.failed]), [["comment", "Second", true]]);
+  assert.equal(data.item({ repo: "o/r", number: 7 }).comments, 1);
+  data.discardFailed({ repo: "o/r", number: 7, id: rolledBack.failed[0].id });
+  assert.deepEqual(data.detail({ repo: "o/r", number: 7 }).failed, []);
+  await data.dispose();
+});
+
+test("an approval changes the row at once, stays after GitHub accepts it, and is undone when GitHub refuses", async () => {
+  const repo = statefulRepo(2);
+  const [first, second] = repo.pulls;
+  const { data, fake } = setup({ repos: { "o/r": repo } });
+  await data.loadList(PULLS);
+  const approving = data.review({ repo: "o/r", number: first.number, event: "APPROVE" });
+  const shown = data.item({ repo: "o/r", number: first.number });
+  assert.equal(shown.review.latest.alice, "APPROVED");
+  assert.deepEqual(shown.requested, []);
+  await approving;
+  assert.equal(data.item({ repo: "o/r", number: first.number }).review.latest.alice, "APPROVED");
+  assert.equal(data.item({ repo: "o/r", number: first.number }).review.decision, "approved");
+  fake.state.failPosts = true;
+  await assert.rejects(data.review({ repo: "o/r", number: second.number, event: "REQUEST_CHANGES", body: "Please split" }));
+  const undone = data.item({ repo: "o/r", number: second.number });
+  assert.equal(undone.review, undefined);
+  assert.deepEqual(undone.requested, ["alice"]);
+  await assert.rejects(data.review({ repo: "o/r", number: second.number, event: "REQUEST_CHANGES", body: "" }), /change/);
+  await data.dispose();
+});
+
+test("background revalidation stops below the rate-limit reserve, a member's own request goes on until zero, and nothing is sent before the reset", async () => {
+  let clock = Date.UTC(2026, 10, 22, 8, 0, 0);
+  const now = () => clock;
+  const { data, fake } = setup({ repos: { "o/r": { pulls: pullsOf(3) } }, now });
+  await data.loadList(PULLS);
+  fake.state.rate.core.remaining = 40;
+  fake.state.rate.core.reset = Math.floor(clock / 1000) + 600;
+  await data.loadList(PULLS, { fresh: true });
+  fake.reset();
+  await assert.rejects(data.loadList(PULLS, { background: true }), error => error.code === "rate");
+  assert.equal(apiCalls(fake).length, 0, "the background poll sends nothing below the reserve");
+  await data.loadList(PULLS);
+  assert.equal(apiCalls(fake).length, 1, "the member's refresh still goes out");
+  fake.state.rate.core.remaining = 0;
+  await data.loadList(PULLS, { fresh: true });
+  fake.reset();
+  await assert.rejects(data.loadList(PULLS), error => error.code === "rate" && error.reset >= clock);
+  assert.equal(apiCalls(fake).length, 0, "at zero nothing is sent until the reset");
+  assert.ok(data.status().blockedUntil > clock);
+  assert.equal(data.status().rate.core.remaining, 0);
+  clock += 601 * 1000;
+  fake.state.rate.core.remaining = 4999;
+  await data.loadList(PULLS);
+  assert.equal(apiCalls(fake).length, 1);
+  await data.dispose();
+});
+
+test("while GitHub cannot be reached, background revalidation sends nothing until the window is online again", async () => {
+  const { data, fake } = setup({ repos: { "o/r": { pulls: pullsOf(3) } } });
+  await data.loadList(PULLS);
+  fake.state.offline = true;
+  await assert.rejects(data.loadList(PULLS), error => error.code === "offline");
+  assert.equal(data.status().offline, true);
+  fake.reset();
+  const failedBefore = data.list(PULLS).error;
+  await assert.rejects(data.loadList(PULLS, { background: true }), error => error.code === "offline");
+  assert.equal(fake.log.length, 0);
+  assert.equal(data.list(PULLS).error, failedBefore, "a skipped background poll leaves the list's state alone");
+  assert.equal(data.list(PULLS).items.length, 3, "the stored rows stay");
+  fake.state.offline = false;
+  data.setOnline(true);
+  await data.loadList(PULLS, { background: true });
+  assert.equal(apiCalls(fake).length, 1);
+  assert.equal(data.status().offline, false);
+  await data.dispose();
+});
+
+test("cards: lookup never sends a request; fetchCard sends one per address and hour, cools down 404 and 410, and refuses a GitHub Enterprise base", async () => {
+  const { app, data, fake, setSession } = setup({ repos: { "o/r": { pulls: pullsOf(2) } } });
+  const url = "https://github.com/o/r/pull/2000", gone = "https://github.com/o/r/issues/9";
+  fake.reset();
+  assert.equal(data.lookup(url), null);
+  await turn();
+  assert.equal(data.lookup(url), null);
+  assert.equal(fake.log.length, 0, "a lookup sends nothing");
+  const cards = await Promise.all([data.fetchCard(url), data.fetchCard(url)]);
+  assert.deepEqual(cards.map(card => card?.title), ["Pull 2000", "Pull 2000"]);
+  assert.equal(apiCalls(fake).length, 1);
+  assert.equal((await data.fetchCard(url))?.title, "Pull 2000");
+  assert.equal(apiCalls(fake).length, 1, "the same address within the hour answers without a request");
+  assert.equal(data.lookup(url).title, "Pull 2000");
+  assert.equal(await data.fetchCard(gone), null);
+  assert.deepEqual(await data.fetchCard(gone, { status: true }), { state: "gone", status: 404 });
+  assert.equal(fake.count(entry => entry.path === "/repos/o/r/issues/9"), 1, "a gone address is not asked again within the hour");
+  const forced = await data.fetchCard(url, { force: true });
+  assert.equal(forced.title, "Pull 2000");
+  assert.ok(fake.log.at(-1).conditional, "a forced card revalidates with its ETag");
+  setSession(null);
+  fake.reset();
+  assert.equal(await data.fetchCard(url, { force: true }), null);
+  assert.equal(fake.log.length, 0, "no request while not connected");
+  setSession({ source: "token", apiBase: "https://ghe.example.com/api/v3", actor: "alice", requireActor: true });
+  assert.equal(await data.fetchCard(url, { status: true }), null, "not connected to the Enterprise server yet");
+  app.secretStorage.setSecret(auth.secretKeyFor("alice"), JSON.stringify({ base: "https://ghe.example.com/api/v3", token: "ghp_enterprise_token" }));
+  assert.deepEqual(await data.fetchCard(url, { status: true }), { state: "mismatch" });
+  assert.equal(fake.log.length, 0);
+  await data.dispose();
+});
+
+test("the cache.json that the installed build wrote answers cards and lists after the update, is imported once and stays on disk", async () => {
+  const app = createMockApp();
+  const legacy = {
+    schema: 1,
+    entries: {
+      "full https://api.github.com/repos/o/r/issues/12": { etag: "\"i12\"", at: 5, body: { number: 12, title: "Old issue", state: "open", user: { login: "bob" }, html_url: "https://github.com/o/r/issues/12", updated_at: "2026-11-01T00:00:00Z" } },
+      "https://api.github.com/repos/o/r": { etag: "\"r\"", at: 6, body: { full_name: "o/r", description: "Repo", stargazers_count: 2, language: "Go", html_url: "https://github.com/o/r" } },
+      "https://api.github.com/repos/o/r/pulls?per_page=100&state=open": { etag: "\"p1\"", at: 7, body: [pullRequest("o/r", 31, { title: "Cached pull" })] },
+    },
+  };
+  const text = JSON.stringify(legacy);
+  app._configFiles.set(`${PLUGIN_DIR}/cache.json`, text);
+  const { data, fake } = setup({ app, repos: { "o/r": { pulls: [pullRequest("o/r", 31, { title: "Live pull" })] } } });
+  await data.client();
+  await data.preload(["o/r"]);
+  await turn();
+  assert.equal(data.lookup("https://github.com/o/r/issues/12")?.title, "Old issue");
+  assert.equal(data.lookup("https://github.com/o/r")?.text, "Repo");
+  assert.equal(data.lookup("https://github.com/o/r/pull/31")?.title, "Cached pull");
+  assert.deepEqual(data.list(PULLS).items.map(item => item.title), ["Cached pull"]);
+  assert.equal(app.loadLocalStorage(LEGACY_IMPORT_STORAGE_KEY), "1");
+  assert.equal(app._configFiles.get(`${PLUGIN_DIR}/cache.json`), text, "the old file is kept as it was");
+  fake.reset();
+  await data.loadList(PULLS);
+  assert.deepEqual(apiCalls(fake).map(entry => `${entry.page}:${entry.conditional}`), ["1:false"], "an imported page without links is fetched once in full");
+  assert.deepEqual(data.list(PULLS).items.map(item => item.title), ["Live pull"]);
+  await data.dispose();
+});
+
+test("remoteHead answers Orbit Sync from one conditional request and nothing while not connected or on another server", async () => {
+  const { data, fake, setSession } = setup({ repos: { "o/r": {} } });
+  fake.state.refs.set("o/r:collab", "a".repeat(40));
+  await data.client();
+  fake.reset();
+  assert.deepEqual(await data.remoteHead({ repo: "o/r", branch: "collab" }), { sha: "a".repeat(40), changed: true, notModified: false });
+  assert.deepEqual(await data.remoteHead({ repo: "o/r", branch: "collab" }), { sha: "a".repeat(40), changed: false, notModified: true });
+  fake.state.refs.set("o/r:collab", "b".repeat(40));
+  assert.deepEqual(await data.remoteHead({ repo: "o/r", branch: "collab" }), { sha: "b".repeat(40), changed: true, notModified: false });
+  assert.deepEqual(fake.log.map(entry => `${entry.path}:${entry.conditional}`), ["/repos/o/r/git/ref/heads/collab:false", "/repos/o/r/git/ref/heads/collab:true", "/repos/o/r/git/ref/heads/collab:true"]);
+  assert.equal(await data.remoteHead({ repo: "o/r", branch: "../main" }), null);
+  assert.equal(await data.remoteHead({ repo: "o/r", branch: "missing" }), null);
+  fake.reset();
+  setSession(null);
+  assert.equal(await data.remoteHead({ repo: "o/r", branch: "collab" }), null);
+  setSession({ source: "token", apiBase: "https://ghe.example.com/api/v3", actor: "alice", requireActor: true });
+  assert.equal(await data.remoteHead({ repo: "o/r", branch: "collab" }), null);
+  assert.equal(fake.log.length, 0);
+  await data.dispose();
+});
+
+test("remoteHead says changed: false only when GitHub answers 304, so Orbit Sync can tell a server that ignores the conditional request", async () => {
+  const server = createFakeGitHub({ viewer: "alice", repos: { "o/r": {} } });
+  const withoutValidator = headers => Object.fromEntries(Object.entries(headers || {}).filter(([name]) => name.toLowerCase() !== "if-none-match"));
+  const ignoring = { ...server, request: input => server.request({ ...input, headers: withoutValidator(input.headers) }) };
+  const { data } = setup({ fake: ignoring });
+  server.state.refs.set("o/r:collab", "a".repeat(40));
+  await data.client();
+  const answers = [];
+  for (let index = 0; index < 3; index++) answers.push(await data.remoteHead({ repo: "o/r", branch: "collab" }));
+  assert.deepEqual(answers, Array.from({ length: 3 }, () => ({ sha: "a".repeat(40), changed: true, notModified: false })));
+  await data.dispose();
+});
+
+test("a start with stored cards sends no card request: fetchCard answers from this device's card while it is younger than an hour, then revalidates it", async () => {
+  const app = createMockApp();
+  let clock = Date.parse("2026-11-22T08:00:00Z");
+  const now = () => clock;
+  const fake = createFakeGitHub({ viewer: "alice", repos: { "o/r": { pulls: pullsOf(2) } } });
+  const url = "https://github.com/o/r/pull/2000";
+  const first = setup({ app, fake, now });
+  assert.equal((await first.data.fetchCard(url))?.title, "Pull 2000");
+  await first.data.dispose();
+  clock += 10 * 60 * 1000;
+  const second = setup({ app, fake, now });
+  fake.reset();
+  assert.equal((await second.data.fetchCard(url))?.title, "Pull 2000");
+  assert.equal(fake.log.length, 0, "a card stored ten minutes ago answers without any request, not even the account check");
+  clock += CARD_REUSE_MS;
+  assert.equal((await second.data.fetchCard(url))?.title, "Pull 2000");
+  assert.deepEqual(apiCalls(fake).map(entry => `${entry.path}:${entry.conditional}`), ["/repos/o/r/issues/2000:true"], "an older card revalidates with its ETag");
+  await second.data.dispose();
+});
+
+test("a card imported from the installed build's cache.json is checked with GitHub at its first fetch, because its age is unknown", async () => {
+  const app = createMockApp();
+  const legacy = { schema: 1, entries: { "full https://api.github.com/repos/o/r/issues/12": { etag: "\"i12\"", at: 5, body: { number: 12, title: "Old issue", state: "open", user: { login: "bob" }, html_url: "https://github.com/o/r/issues/12", updated_at: "2026-11-01T00:00:00Z" } } } };
+  app._configFiles.set(`${PLUGIN_DIR}/cache.json`, JSON.stringify(legacy));
+  const { data, fake } = setup({ app, repos: { "o/r": { issues: [issue("o/r", 12, { title: "Live issue" })] } } });
+  await data.client();
+  await data.preload([]);
+  await turn();
+  const url = "https://github.com/o/r/issues/12";
+  assert.equal(data.lookup(url)?.title, "Old issue");
+  fake.reset();
+  assert.equal((await data.fetchCard(url))?.title, "Live issue");
+  assert.deepEqual(apiCalls(fake).map(entry => entry.path), ["/repos/o/r/issues/12"]);
+  await data.dispose();
+});
+
+test("pull requests that ask the member for a review come from one search per group of repositories and stay on the device", async () => {
+  const app = createMockApp();
+  const fake = createFakeGitHub({ viewer: "alice", repos: { "o/r": { pulls: [pullRequest("o/r", 5, { requested: ["alice"] }), pullRequest("o/r", 6)] }, "o/docs": { pulls: [pullRequest("o/docs", 8, { requested: ["alice"], updated: "2026-11-21T00:00:00Z" })] } } });
+  const { data, events } = setup({ app, fake });
+  assert.equal(data.inbox(), null);
+  const rows = await data.reviewRequests({ repos: ["o/r", "o/docs"] });
+  assert.deepEqual(rows.map(row => row.id), ["o/docs#8", "o/r#5"]);
+  assert.equal(fake.count(entry => entry.path === "/search/issues"), 1);
+  assert.match(fake.log.find(entry => entry.path === "/search/issues").query, /review-requested:@me/);
+  assert.deepEqual(data.inbox().rows.map(row => row.number), [8, 5]);
+  await turn();
+  events.length = 0;
+  fake.reset();
+  await data.reviewRequests({ repos: ["o/r", "o/docs"] });
+  await turn();
+  assert.ok(fake.log.every(entry => entry.conditional), "the next query revalidates with its ETag");
+  assert.ok(!events.some(event => event.reason === "inbox"), "no change, no event");
+  await data.flush();
+  assert.ok([...app._configFiles.keys()].some(path => /\/snapshots\/inbox\.[^/]+\.json$/.test(path)));
+  await data.dispose();
+});
+
+test("P-projects-14: the session's card marks are bounded; past the limit the oldest is forgotten", async () => {
+  const { data, fake } = setup({ repos: { "o/r": {} } });
+  for (let number = 1; number <= MAX_SESSION_CARDS + 1; number++) await data.fetchCard(`https://github.com/o/r/issues/${number}`);
+  fake.reset();
+  await data.fetchCard(`https://github.com/o/r/issues/${MAX_SESSION_CARDS + 1}`);
+  assert.equal(fake.log.length, 0, "a recent gone mark is kept");
+  await data.fetchCard("https://github.com/o/r/issues/1");
+  assert.equal(fake.log.length, 1, "the oldest gone mark was dropped");
+  await data.dispose();
+});
+
+test("creating the data layer reads no file, sends no request and starts no timer; the first list call only queues its partition read", async () => {
+  const app = createMockApp();
+  const reads = [];
+  const read = app.vault.adapter.read, exists = app.vault.adapter.exists;
+  app.vault.adapter.read = async path => { reads.push(path); return read(path); };
+  app.vault.adapter.exists = async path => { reads.push(path); return exists(path); };
+  const timers = [];
+  const setTimeoutBefore = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...rest) => { timers.push(ms); return setTimeoutBefore(fn, ms, ...rest); };
+  let data, fake;
+  try {
+    ({ data, fake } = setup({ app, repos: { "o/r": { pulls: pullsOf(2) } } }));
+  } finally {
+    globalThis.setTimeout = setTimeoutBefore;
+  }
+  assert.deepEqual(reads, []);
+  assert.deepEqual(timers, []);
+  assert.equal(fake.log.length, 0);
+  assert.equal(data.list(PULLS).items, null);
+  assert.equal(fake.log.length, 0, "a snapshot never sends a request");
+  await turn();
+  assert.ok(reads.every(path => path.startsWith(`${PLUGIN_DIR}/snapshots/`)), reads.join(", "));
+  await data.dispose();
+});
