@@ -17,22 +17,19 @@ test("SLICE7-12: balanced [bracket] labels, (paren) URLs, and even/odd backslash
   assert.deepEqual(splitWidth("hello\\\\|480"), { name: "hello\\\\", width: 480 });
 
   const nested = parseLinkLine(
-    '[feat: [v2] parse (test)](https://en.wikipedia.org/wiki/C_(programming_language) "Wiki")',
-    { linkNamed: true, linkFallback: true },
+    '[feat: [v2] parse (test)](https://en.wikipedia.org/wiki/C_(programming_language) "Wiki")'
   );
   assert.equal(nested?.url, "https://en.wikipedia.org/wiki/C_(programming_language)");
   assert.equal(nested?.label, "feat: [v2] parse (test)");
 
   const escapedPipe = parseLinkLine(
-    "[Pipe \\|480](https://example.com)",
-    { linkNamed: true, linkFallback: true },
+    "[Pipe \\|480](https://example.com)"
   );
   assert.equal(escapedPipe?.width, null, "escaped \\|480 must NOT be parsed as width");
   assert.equal(escapedPipe?.name, "Pipe \\|480");
 
   const doubledPipe = parseLinkLine(
-    "[Pipe \\\\|480](https://example.com)",
-    { linkNamed: true, linkFallback: true },
+    "[Pipe \\\\|480](https://example.com)"
   );
   assert.equal(doubledPipe?.width, 480, "doubled backslash before |480 IS a width");
 });
@@ -99,7 +96,8 @@ test("PERF-11 & SLICE7-12: renderLinks uses scalar section ref, registers Markdo
   const children = [];
   const unwatched = [];
   const plugin = {
-    settings: { readingView: true, namedLinks: true, linkFallback: true, center: false },
+    hydrated: true,
+    settings: { readingView: true, namedLinks: true },
     skips: () => false,
     mount(host, ref, _cached, where, width) { mounted.push({ host, ref, where, width }); },
     unwatch(host) { unwatched.push(host); },
@@ -141,7 +139,7 @@ test("PERF-11 & SLICE7-12: renderLinks uses scalar section ref, registers Markdo
   }
 });
 
-test("PERF-11 & SLICE7-12: refreshViews evicts disconnected hosts and lowered cacheSize prunes persisted disk cache immediately", async () => {
+test("PERF-11 & SLICE7-12: a lowered cacheSize prunes the persisted disk cache", async () => {
   const savedPayloads = [];
   const app = {
     vault: {
@@ -155,12 +153,9 @@ test("PERF-11 & SLICE7-12: refreshViews evicts disconnected hosts and lowered ca
     plugins: { plugins: {} },
   };
   const plugin = new OrbitCardsPlugin(app, { id: "orbit-tweet-card", version: "0.0.5", dir: ".obsidian/plugins/orbit-tweet-card" });
-  plugin.settings = { showMedia: true, showQuotes: true, linkNamed: true, linkFallback: true, cacheSize: 5, refreshHours: 24 };
+  plugin.settings = { showMedia: true, showQuotes: true, cacheSize: 5, refreshHours: 24 };
   plugin.app = app;
-  plugin.hosts = new Map();
-  plugin.waiting = new Map();
-  plugin.nearObservers = new Map();
-  plugin.epochs = {};
+  plugin.hydrated = true;
   plugin.saveCache = () => plugin.writeCache();
   const fakeProviders = new Map([["fake", { valid: () => true }]]);
   plugin.store = new CardStore(
@@ -177,16 +172,6 @@ test("PERF-11 & SLICE7-12: refreshViews evicts disconnected hosts and lowered ca
     fakeProviders,
   );
   plugin.store.limit = 5;
-
-  const disconnectedHost = { isConnected: false, closest: () => null };
-  const connectedHost = { isConnected: true, closest: () => null };
-  plugin.hosts.set(disconnectedHost, Date.now());
-  plugin.hosts.set(connectedHost, Date.now());
-  plugin.waiting.set(disconnectedHost, {});
-  plugin.refreshViews("content");
-  assert.equal(plugin.hosts.has(disconnectedHost), false, "disconnected host must be evicted");
-  assert.equal(plugin.waiting.has(disconnectedHost), false, "disconnected waiting host must be evicted");
-  assert.equal(plugin.hosts.has(connectedHost), true, "connected host remains active");
 
   plugin.settings.cacheSize = 1;
   plugin.applySettings();

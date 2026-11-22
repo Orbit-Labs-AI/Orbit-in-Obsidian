@@ -1,7 +1,7 @@
 'use strict';
 
 const { MarkdownRenderChild } = require('obsidian');
-const { postIdOf, splitWidth, parseLinkLine, isCard, sameUrl, sectionDigest } = require('./links');
+const { postIdOf, parseLinkLine, isCard, sameUrl, sectionDigest } = require('./links');
 const { resolve } = require('./registry');
 
 const LINE_EXTRAS = '.list-bullet, .list-collapse-indicator, .collapse-indicator, .task-list-item-checkbox';
@@ -18,31 +18,43 @@ function lineEdge(node, step) {
   return node;
 }
 
+let lastNote = { text: null, lines: [], digest: '' };
+
+function noteSource(text) {
+  if (lastNote.text !== text) {
+    const normalized = text.replace(/\r\n?/g, '\n');
+    lastNote = { text, lines: normalized.split('\n'), digest: sectionDigest(normalized) };
+  }
+  return lastNote;
+}
+
 function extractSection(ctx, el, namedLinks) {
   const info = typeof ctx?.getSectionInfo === 'function' ? ctx.getSectionInfo(el) : null;
   if (!info || typeof info.text !== 'string') return { meta: null, links: [] };
-  const normalized = info.text.replace(/\r\n?/g, '\n');
-  const lines = normalized.split('\n');
-  const start = Math.max(0, Number(info.lineStart) || 0);
-  const end = Math.min(lines.length - 1, Number(info.lineEnd) ?? lines.length - 1);
+  const { lines, digest } = noteSource(info.text);
+  const start = Number.isFinite(info.lineStart) ? Math.max(0, info.lineStart) : 0;
+  const end = Math.min(lines.length - 1, Number.isFinite(info.lineEnd) ? info.lineEnd : lines.length - 1);
   const links = [];
   for (let i = start; i <= end; i += 1) {
     const link = parseLinkLine(lines[i]);
     if (link && isCard(link, namedLinks)) links.push(link);
   }
-  return {
-    meta: { lineStart: start, lineEnd: end, digest: sectionDigest(normalized) },
-    links,
-  };
+  return { meta: { lineStart: start, lineEnd: end, digest }, links };
 }
 
 function renderLinks(plugin, el, ctx) {
+  if (!plugin.hydrated) {
+    plugin.renderedBeforeReady = true;
+    return;
+  }
   if (!plugin.settings.readingView || plugin.skips(ctx?.sourcePath)) return;
+  const anchors = el.querySelectorAll('a.external-link');
+  if (!anchors.length) return;
   const { meta, links: rawLinks } = extractSection(ctx, el, plugin.settings.namedLinks);
   const where = { sourcePath: ctx?.sourcePath || '', ...(meta ? { section: meta } : {}) };
   const hosts = [];
 
-  for (const anchor of el.querySelectorAll('a.external-link')) {
+  for (const anchor of anchors) {
     const href = anchor.getAttribute('href') || '';
     const title = anchor.getAttribute('title') || anchor.getAttribute('aria-label') || '';
     if (title === 'nocard') continue;
@@ -61,7 +73,7 @@ function renderLinks(plugin, el, ctx) {
     if (!before || !after) continue;
 
     const rawIndex = rawLinks.findIndex((link) => sameUrl(link.url, href) || sameUrl(link.url, ref.url));
-    const width = rawIndex >= 0 ? rawLinks.splice(rawIndex, 1)[0].width : splitWidth(anchor.textContent).width;
+    const width = rawIndex >= 0 ? rawLinks.splice(rawIndex, 1)[0].width : null;
     const host = createDiv({ cls: 'tweet-card-host' });
     anchor.replaceWith(host);
     if (after.tagName === 'BR') after.remove();
@@ -79,4 +91,4 @@ function renderLinks(plugin, el, ctx) {
   }
 }
 
-module.exports = { lineEdge, renderLinks };
+module.exports = { noteSource, renderLinks };

@@ -40,17 +40,39 @@ function image(parent, src, alt, cls) {
   });
 }
 
+const DAY_FORMAT = Object.freeze({ year: 'numeric', month: 'short', day: 'numeric' });
+const FORMATS = Object.freeze({
+  count: (locale) => new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }),
+  number: (locale) => new Intl.NumberFormat(locale),
+  calendarDay: (locale) => new Intl.DateTimeFormat(locale, { ...DAY_FORMAT, timeZone: 'UTC' }),
+  day: (locale) => new Intl.DateTimeFormat(locale, DAY_FORMAT),
+  dayAndTime: (locale) => new Intl.DateTimeFormat(locale, { ...DAY_FORMAT, hour: 'numeric', minute: '2-digit' }),
+});
+const formatters = new Map();
+
+function formatter(kind) {
+  const key = `${lang.locale}\u0000${kind}`;
+  let found = formatters.get(key);
+  if (!found) {
+    try { found = FORMATS[kind](lang.locale); } catch (_) { found = FORMATS[kind]('en'); }
+    formatters.set(key, found);
+  }
+  return found;
+}
+
 function formatCount(value) {
-  return new Intl.NumberFormat(lang.locale, { notation: 'compact', maximumFractionDigits: 1 }).format(value);
+  return formatter('count').format(value);
+}
+
+function formatNumber(value) {
+  return formatter('number').format(value);
 }
 
 function formatTime(iso, dateOnly) {
   const date = new Date(iso);
   if (!iso || isNaN(date)) return '';
-  const day = { year: 'numeric', month: 'short', day: 'numeric' };
-  const bare = /^\d{4}-\d{2}-\d{2}$/.test(iso);
-  const options = bare ? { ...day, timeZone: 'UTC' } : dateOnly ? day : { ...day, hour: 'numeric', minute: '2-digit' };
-  return new Intl.DateTimeFormat(lang.locale, options).format(date);
+  const kind = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? 'calendarDay' : dateOnly ? 'day' : 'dayAndTime';
+  return formatter(kind).format(date);
 }
 
 function cleanText(value, max) {
@@ -91,7 +113,7 @@ function renderLinkStatus(host, state, card, retry) {
   const box = linkCardBox(host, card, `link-card--status is-${state}`);
   link(box, card.url, 'link-card__title', card.title);
   const T = lang.T;
-  const text = { gone: T.linkUnavailable, offline: T.offlineCard, connect: T.connectGitHub }[state] || T.linkFailed;
+  const text = { gone: T.linkUnavailable, offline: T.offlineCard, connect: T.connectGitHub, refused: T.linkRefused }[state] || T.linkFailed;
   const row = box.createDiv({ cls: 'link-card__meta' });
   row.createSpan({ cls: 'link-card__status-text', text });
   if (!retry) return;
@@ -139,6 +161,6 @@ function applyStyle(doc, settings) {
 }
 
 module.exports = {
-  ICONS, icon, link, image, formatCount, formatTime, cleanText, renderLinkCard, renderLinkLoading, renderLinkStatus,
+  icon, link, image, formatCount, formatNumber, formatTime, cleanText, renderLinkCard, renderLinkLoading, renderLinkStatus,
   setCardWidth, widthRange, applyStyle,
 };

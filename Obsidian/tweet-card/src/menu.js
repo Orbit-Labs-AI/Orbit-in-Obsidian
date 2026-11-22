@@ -9,6 +9,7 @@ const { setCardWidth, widthRange } = require('./render');
 const STEP = 80;
 const IDENTITY_PLUGIN = 'orbit-identity';
 const SYNC_PLUGIN = 'orbit-sync';
+const UNREADABLE_VERDICT = Object.freeze({ reason: 'loading', owners: Object.freeze([]), pending: true });
 const MANAGED_MARKERS = [
   'Tools/obsidian/access.json',
   'tools/obsidian/access.json',
@@ -49,22 +50,34 @@ function notePath(host) {
   return (where?.view ? attempt(() => where.view.state.field(editorInfoField, false)?.file?.path) : where?.sourcePath) || '';
 }
 
+function verdictRefusal(plugin, access, path) {
+  const verdict = attempt(() => access?.can?.('edit', path));
+  const managed = isManagedVault(plugin);
+  try {
+    return require('../../orbit-core/collab/edit-refusal').editRefusal(verdict, { managed });
+  } catch (_) {
+    return UNREADABLE_VERDICT;
+  }
+}
+
+function offeredRefusal(access, path) {
+  if (typeof access?.editRefusal !== 'function') return undefined;
+  try {
+    const offered = access.editRefusal(path);
+    return offered === null || (offered && typeof offered === 'object' && typeof offered.pending === 'boolean') ? offered : undefined;
+  } catch (_) {
+    return undefined;
+  }
+}
+
 function refusalOf(plugin, path) {
   if (!path) return null;
-  const identity = plugin?.app?.plugins?.plugins?.[IDENTITY_PLUGIN];
-  const verdict = attempt(() => identity?.api?.access?.can?.('edit', path));
-  if (!verdict) return isManagedVault(plugin) ? lang.T.noEditRight('') : null;
-  if (verdict.ok) {
-    if (verdict.pending || (identity?.access && 'state' in identity.access && !identity.access.loadedKey && isManagedVault(plugin))) {
-      return lang.T.noEditRight('');
-    }
-    return null;
-  }
-  const owners = (Array.isArray(verdict.owners) ? verdict.owners : []).map((login) => `@${login}`);
-  if (verdict.reason === 'unknown' || verdict.reason === 'loading') {
-    return lang.T.noEditRight(owners.join(lang.T === STRINGS.zh ? '、' : ', '));
-  }
-  if (!verdict.enforced) return null;
+  const access = plugin?.app?.plugins?.plugins?.[IDENTITY_PLUGIN]?.api?.access;
+  const offered = offeredRefusal(access, path);
+  const refused = offered !== undefined ? offered : verdictRefusal(plugin, access, path);
+  if (!refused) return null;
+  if (refused.pending) return refused.reason === 'unknown' ? lang.T.accountUnknown : lang.T.rulesLoading;
+  const owners = (Array.isArray(refused.owners) ? refused.owners : []).map((login) => `@${login}`);
   return lang.T.noEditRight(owners.join(lang.T === STRINGS.zh ? '、' : ', '));
 }
 
@@ -121,6 +134,36 @@ async function editLine(plugin, host, accept, edit) {
   }
   if (!change) new Notice(stale ? lang.T.noteChanged : lang.T.lineNotFound);
   return Boolean(change);
+}
+
+async function rewriteNoteLine(plugin, path, lineNumber, accept, edit) {
+  const file = plugin.app.vault.getAbstractFileByPath(path);
+  if (!file || !('extension' in file)) throw Object.assign(new Error('No note at this path.'), { code: 'not-found' });
+  const denied = refusalOf(plugin, path);
+  if (denied) throw Object.assign(new Error(denied), { code: 'refused' });
+  let found = false, change = null;
+  await plugin.app.vault.process(file, (text) => {
+    const lines = text.split('\n');
+    const line = lines[lineNumber - 1];
+    const link = typeof line === 'string' ? parseLinkLine(line) : null;
+    found = Boolean(link);
+    change = link && accept(link) ? edit(line) : null;
+    if (!change) return text;
+    lines[lineNumber - 1] = line.slice(0, change.from) + change.insert + line.slice(change.to);
+    return lines.join('\n');
+  });
+  if (!found) throw Object.assign(new Error('No link stands alone on this line.'), { code: 'not-found' });
+  return Boolean(change);
+}
+
+function switchNoteLine(plugin, path, lineNumber, on) {
+  const named = plugin.settings.namedLinks;
+  return rewriteNoteLine(plugin, path, lineNumber, (link) => isCard(link, named) !== on, (text) => switchLink(text, on, named, shortText));
+}
+
+function resizeNoteLine(plugin, path, lineNumber, width) {
+  const named = plugin.settings.namedLinks;
+  return rewriteNoteLine(plugin, path, lineNumber, (link) => isCard(link, named) && link.width !== width, (text) => resizeLink(text, width, shortText));
 }
 
 function switchCard(plugin, host, on) {
@@ -193,4 +236,7 @@ function toggleLine(plugin, checking, editor, info) {
   return true;
 }
 
-module.exports = { STEP, resizable, refusalOf, refusal, editLine, switchCard, resizeCard, openMenu, lineMenu, toggleLine };
+module.exports = {
+  STEP, MANAGED_MARKERS, resizable, refusalOf, refusal, switchCard, resizeCard, switchNoteLine, resizeNoteLine,
+  openMenu, lineMenu, toggleLine,
+};

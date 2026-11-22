@@ -7,20 +7,38 @@ const { resizable, refusal, resizeCard, openMenu } = require('./menu');
 
 const DEAD_ZONE = 3;
 
+function ownControls(host, cls) {
+  return Array.from(host.children || []).filter((child) => child.classList?.contains(cls));
+}
+
 function addControls(plugin, host) {
-  const button = host.createEl('button', { cls: 'tweet-card-menu clickable-icon', attr: { type: 'button', 'aria-label': lang.T.cardMenu } });
-  setIcon(button, 'more-horizontal');
-  if (!resizable(host) || refusal(plugin, host)) return;
+  if (!ownControls(host, 'tweet-card-menu').length) {
+    const button = host.createEl('button', { cls: 'tweet-card-menu clickable-icon', attr: { type: 'button', 'aria-label': lang.T.cardMenu } });
+    setIcon(button, 'more-horizontal');
+  }
+  const handles = ownControls(host, 'tweet-card-resize');
+  if (!resizable(host) || refusal(plugin, host)) {
+    for (const handle of handles) handle.remove();
+    return;
+  }
+  if (handles.length) return;
   for (const edge of ['start', 'end']) host.createDiv({ cls: `tweet-card-resize mod-${edge}`, attr: { 'aria-hidden': 'true' } });
 }
 
 function listen(plugin, doc) {
   if (plugin.listening.has(doc)) return;
-  plugin.listening.add(doc);
-  const on = (type, handle) => plugin.registerDomEvent(doc, type, (event) => {
-    const host = typeof event.target?.closest === 'function' ? event.target.closest('.tweet-card-host') : null;
-    if (host?.orbitCard) handle(event, host);
-  }, { capture: true });
+  const added = [];
+  const on = (type, handle) => {
+    const listener = (event) => {
+      const host = typeof event.target?.closest === 'function' ? event.target.closest('.tweet-card-host') : null;
+      if (host?.orbitCard) handle(event, host);
+    };
+    doc.addEventListener(type, listener, { capture: true });
+    added.push([type, listener]);
+  };
+  plugin.listening.set(doc, () => {
+    for (const [type, listener] of added) doc.removeEventListener(type, listener, { capture: true });
+  });
   on('pointerdown', (event, host) => {
     const handle = event.target.closest('.tweet-card-resize');
     if (handle) startResize(plugin, event, host, handle);
@@ -98,4 +116,4 @@ function startResize(plugin, event, host, handle) {
   doc.body.addClass('tweet-card-resizing');
 }
 
-module.exports = { DEAD_ZONE, addControls, listen, startResize };
+module.exports = { DEAD_ZONE, addControls, listen };

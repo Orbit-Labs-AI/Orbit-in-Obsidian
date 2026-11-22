@@ -1,7 +1,6 @@
 'use strict';
 
 const { lang } = require('../strings');
-const { request, jsonOf, headersOf } = require('../fetch');
 const { cleanText, formatCount, formatTime, renderLinkCard, renderLinkLoading, renderLinkStatus } = require('../render');
 
 const PROJECTS = 'orbit-projects';
@@ -101,10 +100,11 @@ async function publicFetch(t, previous, { suggestConnect = false } = {}) {
     if (suggestConnect) return { state: 'connect' };
     throw new Error('rate-limited');
   }
+  const { fixedHostRequest, jsonOf, headersOf } = require('../fetch');
   const path = { repo: '', issue: `/issues/${t.number}`, pr: `/pulls/${t.number}`, commit: `/commits/${t.sha}` }[t.kind];
   const headers = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
   if (previous?.etag) headers['If-None-Match'] = previous.etag;
-  const response = await request(`${API}/repos/${encodeURIComponent(t.owner)}/${encodeURIComponent(t.repo)}${path}`, headers);
+  const response = await fixedHostRequest(`${API}/repos/${encodeURIComponent(t.owner)}/${encodeURIComponent(t.repo)}${path}`, { headers });
   const head = headersOf(response);
   if (response.status === 304 && previous) return { state: 'same' };
   if (response.status === 404 || response.status === 410) return suggestConnect ? { state: 'connect' } : { state: 'gone' };
@@ -187,4 +187,4 @@ const provider = {
   shortText,
 };
 
-module.exports = { provider, target, match, shortText, fromProjects, fromApi, limit };
+module.exports = { provider };

@@ -73,8 +73,6 @@ function parseIPv6(raw) {
 
 function isPublicIPv6(h) {
   if ((h[0] & 0xe000) !== 0x2000) return false;
-  if (h[0] === 0x0064 && h[1] === 0xff9b) return false;
-  if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && (h[5] === 0xffff || h[5] === 0)) return false;
   if (h[0] === 0x2002) return false;
   if (h[0] === 0x2001 && h[1] === 0x0000) return false;
   if (h[0] === 0x2001 && h[1] === 0x0002 && h[2] === 0x0000) return false;
@@ -108,4 +106,4 @@ function fetchable(href) {
   return host.includes('.') && !LOCAL_NAME.test(host);
 }
 
-module.exports = { fetchable, isPublicIP, privateIPv4, parseIPv6 };
+module.exports = { fetchable, isPublicIP };

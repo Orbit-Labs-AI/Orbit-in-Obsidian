@@ -3,10 +3,12 @@
 const { requestUrl } = require('obsidian');
 const { fetchable, isPublicIP } = require('./policy');
 
-const TIMEOUT = 15e3;
+const REQUEST_TIMEOUT_MS = 15e3;
 const MAX_REDIRECTS = 5;
 const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
 const REDIRECT_CODES = new Set([301, 302, 303, 307, 308]);
+const FIXED_API_HOSTS = new Set(['cdn.syndication.twimg.com', 'publish.x.com', 'api.github.com']);
+const REFUSAL_MESSAGES = new Set(['blocked-url', 'blocked-address', 'blocked-redirect']);
 
 function nodeDeps() {
   try {
@@ -19,26 +21,46 @@ function nodeDeps() {
   return null;
 }
 
-function normalizeOptions(headersOrOptions) {
-  if (!headersOrOptions || typeof headersOrOptions !== 'object') return {};
-  const isOpts = 'headers' in headersOrOptions || 'maxBytes' in headersOrOptions || 'timeout' in headersOrOptions
-    || 'timeoutMs' in headersOrOptions || 'maxRedirects' in headersOrOptions
-    || 'validateUrl' in headersOrOptions || 'truncate' in headersOrOptions || 'lookup' in headersOrOptions
-    || 'httpsRequest' in headersOrOptions || 'httpRequest' in headersOrOptions || 'useNode' in headersOrOptions;
-  return isOpts ? headersOrOptions : { headers: headersOrOptions };
+function abortReason(signal) {
+  return signal.reason instanceof Error ? signal.reason : new Error('timeout');
 }
 
-async function resolvePublicAddrs(hostname, dns, net, customLookup) {
+function abortable(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(abortReason(signal));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(abortReason(signal));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then((value) => {
+      signal.removeEventListener('abort', onAbort);
+      resolve(value);
+    }, (error) => {
+      signal.removeEventListener('abort', onAbort);
+      reject(error);
+    });
+  });
+}
+
+function withTimeout(promise, timeoutMs) {
+  if (!(timeoutMs > 0)) return Promise.reject(new Error('timeout'));
+  const answer = Promise.resolve(promise);
+  answer.catch(() => {});
+  let timer;
+  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); });
+  return Promise.race([answer, timeout]).finally(() => clearTimeout(timer));
+}
+
+async function resolvePublicAddrs(hostname, dns, net, signal) {
   const bare = hostname.replace(/^\[|\]$/g, '');
   const ipKind = typeof net?.isIP === 'function' ? net.isIP(bare) : (bare.includes(':') ? 6 : /^\d+\.\d+\.\d+\.\d+$/.test(bare) ? 4 : 0);
   if (ipKind) {
     if (!isPublicIP(bare)) throw new Error('blocked-address');
     return [{ address: bare, family: ipKind }];
   }
-  const lookupFn = customLookup || ((host, opts) => new Promise((resolve, reject) => {
-    dns.lookup(host, opts, (err, res) => (err ? reject(err) : resolve(res)));
-  }));
-  const records = await lookupFn(bare, { all: true, verbatim: true });
+  const lookup = new Promise((resolve, reject) => {
+    dns.lookup(bare, { all: true, verbatim: true }, (err, res) => (err ? reject(err) : resolve(res)));
+  });
+  const records = await abortable(lookup, signal);
   const list = Array.isArray(records) ? records : records ? [records] : [];
   if (!list.length || list.some((entry) => !isPublicIP(entry?.address))) throw new Error('blocked-address');
   return list.map((entry) => ({ address: entry.address, family: entry.family || (entry.address.includes(':') ? 6 : 4) }));
@@ -159,14 +181,10 @@ function singleHop({ url, headers, addrs, maxBytes, truncate, signal, httpsReque
   });
 }
 
-async function nodeRequest(url, headersOrOptions, deps = null) {
-  const opts = normalizeOptions(headersOrOptions);
-  const resolvedDeps = deps || nodeDeps();
-  if (!resolvedDeps) throw new Error('node-https-unavailable');
-  const { https, http, dns, net } = resolvedDeps;
-  const timeoutRaw = Number.isFinite(opts.timeout) ? opts.timeout : opts.timeoutMs;
+async function nodeRequest(url, opts, deps) {
+  const { https, http, dns, net } = deps;
   const validateUrl = typeof opts.validateUrl === 'function' ? opts.validateUrl : fetchable;
-  const timeoutMs = Number.isFinite(timeoutRaw) && timeoutRaw > 0 ? timeoutRaw : TIMEOUT;
+  const timeoutMs = Number.isFinite(opts.timeout) && opts.timeout > 0 ? opts.timeout : REQUEST_TIMEOUT_MS;
   const maxBytes = Number.isFinite(opts.maxBytes) && opts.maxBytes > 0 ? opts.maxBytes : DEFAULT_MAX_BYTES;
   const maxRedirects = Number.isFinite(opts.maxRedirects) && opts.maxRedirects >= 0 ? opts.maxRedirects : MAX_REDIRECTS;
   const truncate = Boolean(opts.truncate);
@@ -181,11 +199,9 @@ async function nodeRequest(url, headersOrOptions, deps = null) {
     while (true) {
       if (!validateUrl(currentUrl)) throw new Error('blocked-url');
       const parsed = new URL(currentUrl);
-      const transportRequest = parsed.protocol === 'http:'
-        ? (opts.httpRequest || opts.httpsRequest || http?.request)
-        : (opts.httpsRequest || https?.request);
+      const transportRequest = parsed.protocol === 'http:' ? http?.request : https?.request;
       if (typeof transportRequest !== 'function') throw new Error('node-http-unavailable');
-      const addrs = await resolvePublicAddrs(parsed.hostname, dns, net, opts.lookup);
+      const addrs = await resolvePublicAddrs(parsed.hostname, dns, net, controller.signal);
       const hop = await singleHop({
         url: currentUrl,
         headers,
@@ -210,27 +226,28 @@ async function nodeRequest(url, headersOrOptions, deps = null) {
   }
 }
 
-async function request(url, headersOrOptions) {
-  const opts = normalizeOptions(headersOrOptions);
+async function request(url, opts = {}) {
   const deps = nodeDeps();
-  const useNode = Boolean(opts.useNode || opts.httpsRequest || opts.lookup || (deps && (!requestUrl || !requestUrl.__orbitMock)));
-  if (useNode) return nodeRequest(url, opts, deps);
-
+  if (deps) return nodeRequest(url, opts, deps);
   const validateUrl = typeof opts.validateUrl === 'function' ? opts.validateUrl : fetchable;
   if (!validateUrl(url)) throw new Error('blocked-url');
-  const timeoutMs = Number.isFinite(opts.timeout) && opts.timeout > 0 ? opts.timeout : TIMEOUT;
-  let timer;
-  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); });
-  try {
-    const req = opts.headers ? { url, headers: opts.headers, throw: false } : { url, throw: false };
-    const res = await Promise.race([requestUrl(req), timeout]);
-    if (opts.maxBytes && res?.arrayBuffer && res.arrayBuffer.byteLength > opts.maxBytes && !opts.truncate) {
-      throw new Error('response-too-large');
-    }
-    return res;
-  } finally {
-    clearTimeout(timer);
+  const timeoutMs = Number.isFinite(opts.timeout) && opts.timeout > 0 ? opts.timeout : REQUEST_TIMEOUT_MS;
+  const res = await withTimeout(requestUrl(opts.headers ? { url, headers: opts.headers, throw: false } : { url, throw: false }), timeoutMs);
+  if (opts.maxBytes && res?.arrayBuffer && res.arrayBuffer.byteLength > opts.maxBytes && !opts.truncate) throw new Error('response-too-large');
+  return res;
+}
+
+function fixedHostRequest(url, { headers, timeout = REQUEST_TIMEOUT_MS } = {}) {
+  let parsed;
+  try { parsed = new URL(url); } catch (_) { return Promise.reject(new Error('blocked-url')); }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port || !FIXED_API_HOSTS.has(parsed.hostname)) {
+    return Promise.reject(new Error('blocked-url'));
   }
+  return withTimeout(requestUrl(headers ? { url, headers, throw: false } : { url, throw: false }), timeout);
+}
+
+function isRefusal(error) {
+  return REFUSAL_MESSAGES.has(error?.message);
 }
 
 function jsonOf(response) {
@@ -243,4 +260,4 @@ function headersOf(response) {
   return headers;
 }
 
-module.exports = { TIMEOUT, MAX_REDIRECTS, DEFAULT_MAX_BYTES, request, nodeRequest, jsonOf, headersOf };
+module.exports = { REQUEST_TIMEOUT_MS, MAX_REDIRECTS, DEFAULT_MAX_BYTES, request, fixedHostRequest, isRefusal, jsonOf, headersOf };

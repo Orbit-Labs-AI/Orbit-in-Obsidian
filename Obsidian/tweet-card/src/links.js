@@ -186,6 +186,6 @@ function safeUrl(value, hosts) {
 }
 
 module.exports = {
-  POST_URL, LINE_PREFIX, LINK_LINE, postIdOf, splitWidth, parseLinkLine, isCard, matchLinkLine, escapeLabel,
-  linkMarkdown, switchLink, resizeLink, sameUrl, safeUrl, sectionDigest,
+  LINE_PREFIX, postIdOf, splitWidth, parseLinkLine, isCard, matchLinkLine, escapeLabel, linkMarkdown, switchLink, resizeLink,
+  sameUrl, safeUrl, sectionDigest,
 };

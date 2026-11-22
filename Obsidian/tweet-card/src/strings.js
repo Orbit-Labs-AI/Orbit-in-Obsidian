@@ -43,7 +43,10 @@ const STRINGS = {
     offlineCard: 'Network requests are off on this device.',
     linkUnavailable: 'This page is unavailable. It may have been deleted or made private.',
     linkFailed: 'Couldn’t load this link right now.', connectGitHub: 'Connect GitHub to show details',
-    showAsLink: 'Show as link', showAsCard: 'Show as card', copyLink: 'Copy link', openInBrowser: 'Open in browser',
+    linkRefused: 'Not loaded: this address leads into a private or reserved network range, which cards never request. A proxy with fake-IP DNS does this.',
+    rulesLoading: 'The team’s editing rules are still loading. Try again in a moment.',
+    accountUnknown: 'Orbit Identity does not know your GitHub account yet, so you cannot change cards here. Try again in a moment, or set your Git email to your GitHub noreply address.',
+    showAsLink: 'Show as link', copyLink: 'Copy link', openInBrowser: 'Open in browser',
     cardMenu: 'Card menu', toggleLine: 'Show the link on this line as a card / link',
     lineMenu: 'Open the menu of the card on this line',
     wider: 'Wider', narrower: 'Narrower', defaultWidth: 'Default width',
@@ -92,7 +95,10 @@ const STRINGS = {
     offlineCard: '本设备已关闭网络请求。',
     linkUnavailable: '此页面不可用，可能已删除或设为不公开。',
     linkFailed: '暂时无法加载此链接。', connectGitHub: '连接 GitHub 后显示详情',
-    showAsLink: '显示为链接', showAsCard: '显示为卡片', copyLink: '复制链接', openInBrowser: '在浏览器打开',
+    linkRefused: '未加载：这个地址指向私有或保留网段，卡片不会请求这类地址。使用 fake-IP DNS 的代理会造成这种情况。',
+    rulesLoading: '团队的编辑规则仍在加载，请稍后再试。',
+    accountUnknown: 'Orbit Identity 还不知道你的 GitHub 账号，暂时不能改动这里的卡片。请稍后再试，或把 Git 邮箱设为 GitHub noreply 地址。',
+    showAsLink: '显示为链接', copyLink: '复制链接', openInBrowser: '在浏览器打开',
     cardMenu: '卡片菜单', toggleLine: '把当前行的链接显示为卡片 / 链接',
     lineMenu: '打开当前行卡片的菜单',
     wider: '加宽', narrower: '变窄', defaultWidth: '恢复默认宽度',
@@ -107,15 +113,9 @@ const STRINGS = {
 const lang = { locale: 'en', T: STRINGS.en };
 
 function setLanguage(choice) {
-  const appLocale = moment?.locale() || 'en';
-  const locale = choice === 'en' ? 'en' : choice === 'zh' ? 'zh-cn' : appLocale;
-  try {
-    new Intl.NumberFormat(locale);
-    lang.locale = locale;
-  } catch (_) {
-    lang.locale = 'en';
-  }
-  lang.T = /^zh/i.test(lang.locale) ? STRINGS.zh : STRINGS.en;
+  const locale = choice === 'en' ? 'en' : choice === 'zh' ? 'zh-cn' : (moment?.locale() || 'en');
+  lang.locale = locale;
+  lang.T = /^zh/i.test(locale) ? STRINGS.zh : STRINGS.en;
 }
 
 setLanguage('auto');

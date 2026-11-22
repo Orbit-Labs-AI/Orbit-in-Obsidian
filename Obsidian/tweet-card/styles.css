@@ -1,15 +1,3 @@
-.tweet-card-host,
-.tweet-card-settings {
-  --orbit-ui-radius-s: var(--radius-s, 6px);
-  --orbit-ui-radius-m: var(--radius-m, 10px);
-  --orbit-ui-radius-l: var(--radius-l, 14px);
-  --orbit-ui-border: var(--background-modifier-border);
-  --orbit-ui-border-strong: var(--background-modifier-border-hover);
-  --orbit-ui-surface: var(--background-primary);
-  --orbit-ui-surface-alt: var(--background-secondary);
-  --orbit-ui-hover: var(--background-modifier-hover);
-}
-
 .tweet-card-host {
   position: relative;
   display: block;
@@ -71,7 +59,7 @@
   line-height: 1.4;
   text-align: start;
   overflow-wrap: anywhere;
-  transition: border-color 120ms ease, box-shadow 120ms ease;
+  transition: border-color var(--orbit-ui-feedback, 80ms) ease, box-shadow var(--orbit-ui-feedback, 80ms) ease;
 }
 
 .tweet-card-light .tweet-card-host .tweet-card {
@@ -681,9 +669,8 @@
 
 .tweet-card__skeleton {
   border-radius: 6px;
-  background: linear-gradient(90deg, var(--tc-soft) 25%, var(--tc-hover) 50%, var(--tc-soft) 75%);
-  background-size: 200% 100%;
-  animation: tweet-card-shimmer 1.4s ease-in-out infinite;
+  background-color: var(--tc-soft);
+  animation: orbit-ui-pulse var(--orbit-ui-pulse, 1200ms) ease-in-out infinite;
 }
 
 .tweet-card__skeleton--avatar {
@@ -758,16 +745,6 @@
   text-decoration: underline;
 }
 
-@keyframes tweet-card-shimmer {
-  from {
-    background-position: 200% 0;
-  }
-
-  to {
-    background-position: -200% 0;
-  }
-}
-
 .tweet-card-host .tweet-card-menu {
   position: absolute;
   top: 10px;
@@ -782,7 +759,7 @@
   color: var(--text-muted);
   box-shadow: none;
   opacity: 0;
-  transition: opacity 120ms ease;
+  transition: opacity var(--orbit-ui-fast, 100ms) ease;
 }
 
 .tweet-card-host:has(.link-card) .tweet-card-menu {
@@ -817,7 +794,7 @@
   opacity: 0;
   touch-action: none;
   user-select: none;
-  transition: opacity 120ms ease;
+  transition: opacity var(--orbit-ui-fast, 100ms) ease;
 }
 
 .tweet-card-host .tweet-card-resize.mod-end {
@@ -843,7 +820,7 @@
   border-radius: 999px;
   background-color: var(--text-faint);
   box-shadow: 0 0 0 1px var(--background-primary);
-  transition: background-color 120ms ease;
+  transition: background-color var(--orbit-ui-feedback, 80ms) ease;
 }
 
 .tweet-card-host:hover .tweet-card-resize,

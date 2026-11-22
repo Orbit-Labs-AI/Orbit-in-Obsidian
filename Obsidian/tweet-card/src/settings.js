@@ -74,6 +74,11 @@ class TweetCardSettingTab extends PluginSettingTab {
 
   display() {
     const { containerEl, plugin } = this;
+    if (plugin.hydrated === false) {
+      containerEl.empty();
+      plugin.ready?.then(() => { if (containerEl.isConnected) this.display(); });
+      return;
+    }
     const settings = plugin.settings;
     const team = plugin.teamSettings();
     const scroll = containerEl.scrollTop;
@@ -96,8 +101,8 @@ class TweetCardSettingTab extends PluginSettingTab {
       return setting;
     };
     const heading = (name) => new Setting(containerEl).setName(name).setHeading();
-    const toggle = (key, name, desc) => mark(new Setting(containerEl).setName(name).setDesc(desc || '')
-      .addToggle((control) => control.setValue(settings[key]).onChange((value) => this.change(key, value))), key);
+    const toggle = (key, name, desc, apply) => mark(new Setting(containerEl).setName(name).setDesc(desc || '')
+      .addToggle((control) => control.setValue(settings[key]).onChange((value) => this.change(key, value, apply))), key);
     const slider = (key, name, desc, step, apply) => mark(new Setting(containerEl).setName(name).setDesc(desc(DEFAULTS[key]))
       .addSlider((control) => control.setLimits(LIMITS[key][0], LIMITS[key][1], step).setValue(settings[key])
         .setDynamicTooltip().onChange((value) => this.change(key, value, apply))), key);
@@ -110,7 +115,7 @@ class TweetCardSettingTab extends PluginSettingTab {
     toggle('readingView', lang.T.readingView, lang.T.readingViewDesc);
     toggle('namedLinks', lang.T.namedLinks, lang.T.namedLinksDesc);
     toggle('skipArchive', lang.T.skipArchive, lang.T.skipArchiveDesc);
-    toggle('pasteLinks', lang.T.pasteLinks, lang.T.pasteLinksDesc);
+    toggle('pasteLinks', lang.T.pasteLinks, lang.T.pasteLinksDesc, 'data');
     slider('width', lang.T.width, lang.T.widthDesc, 10, 'style');
     slider('mediaHeight', lang.T.mediaHeight, lang.T.mediaHeightDesc, 20, 'style');
     dropdown('align', lang.T.align, '', [lang.T.alignLeft, lang.T.alignCenter], 'style');
@@ -176,4 +181,4 @@ class TweetCardSettingTab extends PluginSettingTab {
   }
 }
 
-module.exports = { DEFAULTS, DETECT_KEYS, LIMITS, CHOICES, sanitizeSettings, samplePost, TweetCardSettingTab };
+module.exports = { DEFAULTS, DETECT_KEYS, LIMITS, sanitizeSettings, TweetCardSettingTab };

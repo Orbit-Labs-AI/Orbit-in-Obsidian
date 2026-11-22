@@ -66,11 +66,12 @@ function insideBlock(editor, lineNo) {
 }
 
 function pasteLink(plugin, evt, editor, info) {
-  if (evt.defaultPrevented || !plugin.settings.pasteLinks || plugin.skips(info?.file?.path) || refusalOf(plugin, info?.file?.path)) return false;
+  if (evt.defaultPrevented || !plugin.settings.pasteLinks || plugin.skips(info?.file?.path)) return false;
   const url = evt.clipboardData?.getData('text/plain')?.trim() || '';
   if (!URL_ONLY.test(url)) return false;
   try { new URL(url); } catch (_) { return false; }
   if (editor.listSelections().length !== 1 || editor.somethingSelected()) return false;
+  if (refusalOf(plugin, info?.file?.path)) return false;
   const cursor = editor.getCursor();
   const state = editor.cm?.state;
   if (!state || insideBlock(editor, cursor.line) || insideSyntax(state, editor.posToOffset(cursor))) return false;

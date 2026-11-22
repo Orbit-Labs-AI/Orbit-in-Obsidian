@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import http from "node:http";
 import test from "node:test";
-import { loadPlugin, network } from "./load-plugin.mjs";
+import { loadPlugin } from "./load-plugin.mjs";
 
 const { fetchable, request } = loadPlugin(["fetchable", "request"]);
 
@@ -72,9 +72,7 @@ test("V3-20: nodeRequest validates pinned DNS IPs, blocks redirects to private I
     },
   });
 
-  const prevUseNode = network.useNode;
-  network.useNode = true;
-  try {
+  {
     await assert.rejects(
       () => dnsBlockedReq("https://public-alias.example/secret", { validateUrl: fetchable }),
       /blocked-address/i,
@@ -163,7 +161,5 @@ test("V3-20: nodeRequest validates pinned DNS IPs, blocks redirects to private I
       srv.closeAllConnections?.();
       await new Promise((resolve) => srv.close(resolve));
     }
-  } finally {
-    network.useNode = prevUseNode;
   }
 });

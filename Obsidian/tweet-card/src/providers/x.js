@@ -2,10 +2,10 @@
 
 const { lang } = require('../strings');
 const { safeUrl, postIdOf } = require('../links');
-const { request, jsonOf } = require('../fetch');
-const { icon, link, image, formatCount, formatTime, cleanText } = require('../render');
+const { icon, link, image, formatCount, formatNumber, formatTime, cleanText } = require('../render');
 
 const SCHEMA = 2;
+const X_FETCH_BUDGET_MS = 15e3;
 const HANDLE_RE = /^[A-Za-z0-9_]{1,30}$/;
 const cleanHandle = (value) => {
   const s = String(value || '').trim().replace(/^@/, '');
@@ -23,20 +23,26 @@ function syndicationToken(id) {
   return ((Number(id) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, '');
 }
 
-async function fetchPost(id) {
-  const response = await request(`https://cdn.syndication.twimg.com/tweet-result?id=${id}&lang=en&token=${syndicationToken(id)}`);
+function http() {
+  return require('../fetch');
+}
+
+async function fetchPost(id, deadlineAt = Date.now() + X_FETCH_BUDGET_MS) {
+  const { fixedHostRequest, jsonOf } = http();
+  const response = await fixedHostRequest(`https://cdn.syndication.twimg.com/tweet-result?id=${id}&lang=en&token=${syndicationToken(id)}`, { timeout: deadlineAt - Date.now() });
   if (response.status === 404) return { state: 'gone' };
   const raw = unwrap(response.status === 200 ? jsonOf(response) : null);
   if (raw?.__typename === 'TweetTombstone' || raw?.tombstone) return { state: 'gone' };
   if (raw?.id_str && raw.user) return { state: 'ok', post: prunePost(raw) };
-  const fallback = await fetchOEmbed(id).catch(() => null);
+  const fallback = await fetchOEmbed(id, deadlineAt).catch(() => null);
   if (fallback) return fallback;
   throw new Error(`syndication HTTP ${response.status}`);
 }
 
-async function fetchOEmbed(id) {
+async function fetchOEmbed(id, deadlineAt) {
+  const { fixedHostRequest, jsonOf } = http();
   const target = encodeURIComponent(statusUrl(id));
-  const response = await request(`https://publish.x.com/oembed?omit_script=1&dnt=true&url=${target}`);
+  const response = await fixedHostRequest(`https://publish.x.com/oembed?omit_script=1&dnt=true&url=${target}`, { timeout: deadlineAt - Date.now() });
   if (response.status === 404) return { state: 'gone' };
   const data = response.status === 200 ? jsonOf(response) : null;
   if (!data || typeof data.html !== 'string') return null;
@@ -462,7 +468,7 @@ function renderPoll(parent, card) {
     row.createSpan({ cls: 'tweet-card__poll-label', text: choice.label });
     row.createSpan({ cls: 'tweet-card__poll-share', text: `${share}%` });
   }
-  const meta = lang.T.votes(new Intl.NumberFormat(lang.locale).format(total)) + (card.final ? ` · ${lang.T.final}` : '');
+  const meta = lang.T.votes(formatNumber(total)) + (card.final ? ` · ${lang.T.final}` : '');
   box.createDiv({ cls: 'tweet-card__poll-meta', text: meta });
 }
 
@@ -648,9 +654,6 @@ const provider = {
 };
 
 module.exports = {
-  provider,
-  SCHEMA, IMAGE_HOSTS, VIDEO_HOSTS, X_HOSTS, statusUrl, profileUrl, syndicationToken, fetchPost, fetchOEmbed,
-  unwrap, emptyPost, splitAtMarks, textSegments, visibleSegments, pruneMedia, pruneCard, pruneArticle,
-  pruneCommunityNote, prunePost, ratioOf, growOf, compositions, mediaLayout, sized, formatDuration, langAttr,
-  renderPost, renderLoading, renderStatus,
+  provider, SCHEMA, X_FETCH_BUDGET_MS, syndicationToken, fetchPost, emptyPost, visibleSegments, prunePost, compositions,
+  mediaLayout, formatDuration, langAttr, renderPost,
 };

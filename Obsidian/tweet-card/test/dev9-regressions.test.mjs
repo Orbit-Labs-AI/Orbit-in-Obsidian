@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { loadPlugin, network, response } from "./load-plugin.mjs";
+import { fakeWebServer, loadPlugin } from "./load-plugin.mjs";
 
-test("dev9: githubProvider maps merged PRs to 'merged' and orbit-projects:changed invalidates stale GitHub failures & cache", async () => {
+test("dev9: githubProvider maps merged PRs to 'merged'; a Projects change that names no connection keeps GitHub failures and cache times", async () => {
   const { resolve, githubProvider, OrbitCardsPlugin } = loadPlugin(["resolve", "githubProvider", "OrbitCardsPlugin"]);
 
   const prRef = resolve("https://github.com/Orbit-Labs-AI/orbit-tools/pull/42", true);
@@ -48,6 +48,8 @@ test("dev9: githubProvider maps merged PRs to 'merged' and orbit-projects:change
   globalThis.document = {
     body: { style: { setProperty() {}, removeProperty() {} }, classList: { toggle() {} } },
     head: { querySelector: () => null, appendChild() {} },
+    addEventListener() {},
+    removeEventListener() {},
     createElement: () => ({ setAttribute() {}, remove() {}, style: {} }),
   };
   try {
@@ -62,18 +64,24 @@ test("dev9: githubProvider maps merged PRs to 'merged' and orbit-projects:change
     plugin.registerDomEvent = () => {};
     plugin.register = () => {};
     await plugin.onload();
+    await plugin.ready;
 
+    const fetched = Date.now();
     plugin.store.failures.set(prRef.id, { state: "connect", at: Date.now() });
     plugin.store.failures.set("x:123", { state: "error", at: Date.now() });
-    plugin.store.entries.set(prRef.id, { state: "ok", data: { v: 1, kind: "pr", repo: "Orbit-Labs-AI/orbit-tools", number: 42, title: "Old", state: "open" }, fetched: Date.now() });
+    plugin.store.entries.set(prRef.id, { state: "ok", data: { v: 1, kind: "pr", repo: "Orbit-Labs-AI/orbit-tools", number: 42, title: "Old", state: "open" }, fetched });
 
     const onProjectsChanged = workspaceHandlers.get("orbit-projects:changed");
     assert.equal(typeof onProjectsChanged, "function");
     onProjectsChanged();
+    onProjectsChanged({ reason: "lists", keys: [] });
+    assert.equal(plugin.store.failures.has(prRef.id), true);
+    assert.equal(plugin.store.entries.get(prRef.id)?.fetched, fetched);
 
+    onProjectsChanged({ reason: "connection" });
     assert.equal(plugin.store.failures.has(prRef.id), false);
     assert.equal(plugin.store.failures.has("x:123"), true);
-    assert.equal(plugin.store.entries.get(prRef.id)?.fetched, 0);
+    assert.equal(plugin.store.entries.get(prRef.id)?.fetched, fetched, "a connection change re-renders, it does not reset the cache");
   } finally {
     globalThis.document = prevDoc;
   }
@@ -129,7 +137,6 @@ test("dev9: consecutive Reading-view resizeCard calls update savedSection.digest
 
 test("dev9: webProvider survives '</head>' inside script tags, matches meta attributes case-insensitively, and skips empty content", async () => {
   const prevDOMParser = globalThis.DOMParser;
-  const prevHandler = network.handler;
   globalThis.DOMParser = class {
     parseFromString(html) {
       const metas = [];
@@ -151,7 +158,6 @@ test("dev9: webProvider survives '</head>' inside script tags, matches meta attr
     }
   };
   try {
-    const { resolve, webProvider } = loadPlugin(["resolve", "webProvider"]);
     const html = [
       "<!doctype html><html><head>",
       "<script>const tpl = '</head>';</script>",
@@ -161,12 +167,8 @@ test("dev9: webProvider survives '</head>' inside script tags, matches meta attr
       "<title>Fallback Title</title>",
       "</head><body><meta property=\"og:title\" content=\"Body Poison\"></body></html>",
     ].join("");
-    const bytes = new TextEncoder().encode(html);
-    network.handler = async () => ({
-      status: 200,
-      headers: { "content-type": "text/html; charset=utf-8" },
-      arrayBuffer: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
-    });
+    const { overrides } = fakeWebServer(() => ({ status: 200, headers: { "content-type": "text/html; charset=utf-8" }, body: html }));
+    const { resolve, webProvider } = loadPlugin(["resolve", "webProvider"], { overrides });
 
     const ref = resolve("https://example.com/docs/guide", true);
     const res = await webProvider.fetch(ref);
@@ -175,7 +177,6 @@ test("dev9: webProvider survives '</head>' inside script tags, matches meta attr
     assert.equal(res.data.text, "Clean metadata summary");
   } finally {
     globalThis.DOMParser = prevDOMParser;
-    network.handler = prevHandler;
   }
 });
 
@@ -210,7 +211,7 @@ test("dev9: xProvider validates handles and strips bidi/control characters acros
   assert.equal(/[\u202a-\u202e\u2066-\u2069]/.test(post.communityNote.title), false);
 });
 
-test("dev9: CM6 editorExtension deduplicates split visibleRanges on one card line and maps prose edits in O(changes)", () => {
+test("dev9: CM6 editorExtension deduplicates split visibleRanges on one card line, and an edit above a card rebuilds it at its new position", () => {
   let capturedClass = null;
   let addedRanges = [];
   let lineAtCalls = 0;
@@ -279,6 +280,19 @@ test("dev9: CM6 editorExtension deduplicates split visibleRanges on one card lin
         const l = this.lineAt(from);
         return l.text.slice(Math.max(0, from - l.from), Math.max(0, to - l.from));
       },
+      iterLines(from, to) {
+        let number = from;
+        return {
+          value: "",
+          done: false,
+          next() {
+            this.done = number >= to;
+            if (!this.done) this.value = lines[number - 1];
+            number += 1;
+            return this;
+          },
+        };
+      },
     };
   };
 
@@ -291,6 +305,7 @@ test("dev9: CM6 editorExtension deduplicates split visibleRanges on one card lin
   lineAtCalls = 0;
 
   editorExtension({
+    hydrated: true,
     settings: { livePreview: true, namedLinks: true },
     epochs: { x: 0, github: 0, web: 0 },
     heights: new Map(),
@@ -337,7 +352,7 @@ test("dev9: CM6 editorExtension deduplicates split visibleRanges on one card lin
       mapPos(pos) { return pos <= 18 ? pos : pos + 1; },
     },
   });
-  assert.equal(pluginInst.decorations, prevDecos);
-  assert.equal(prevDecos.mappedCount, 1);
+  assert.notEqual(pluginInst.decorations, prevDecos, "an edit rebuilds the decorations of the visible lines");
   assert.equal(pluginInst.lines[0][0], cardLine.from + 1);
+  assert.equal(addedRanges.filter(r => r.value.kind === "widget").length, 1);
 });

@@ -15,13 +15,12 @@ const {
   OrbitCardsPlugin,
 } = loadPlugin(["resolve", "githubProvider", "CardStore", "CACHE_VERSION", "RETRY_MAX", "retryAfter", "refusalOf", "openMenu", "OrbitCardsPlugin"]);
 
-test("V2-COMP-01: tweet-card styles define standalone --orbit-ui-* token fallbacks", async () => {
+test("V2-COMP-01: Orbit Cards redeclares no kit token, and every kit token it reads has a fallback for vaults without the kit", async () => {
   const css = await readFile(new URL("../styles.css", import.meta.url), "utf8");
-  assert.match(css, /\.tweet-card-host,\s*\.tweet-card-settings\s*\{[^}]*--orbit-ui-radius-s:\s*var\(--radius-s,\s*6px\)/s);
-  assert.match(css, /--orbit-ui-border:\s*var\(--background-modifier-border\)/);
-  assert.match(css, /--orbit-ui-surface:\s*var\(--background-primary\)/);
-  assert.match(css, /var\(--orbit-ui-radius-s,\s*var\(--radius-s/);
-  assert.match(css, /var\(--orbit-ui-border,\s*var\(--background-modifier-border\)/);
+  assert.deepEqual(css.match(/--orbit-ui-[\w-]+\s*:/g) ?? [], []);
+  const reads = [...css.matchAll(/var\(\s*(--orbit-ui-[\w-]+)\s*([,)])/g)];
+  assert.ok(reads.length > 0);
+  assert.deepEqual(reads.filter((read) => read[2] !== ",").map((read) => read[1]), []);
 });
 
 test("V2-COMP-05: disconnected orbit-projects falls back to public GitHub API, preserves author, maps 403/404 to connect", async () => {
@@ -233,7 +232,7 @@ test("V2-COMP-06: refusalOf and openMenu fail closed for managed vaults when Ide
       },
     };
     const plugin = new PluginRec(app, { id: "orbit-tweet-card", version: "0.0.5" });
-    plugin.settings = { showMedia: true, showQuotes: true, linkNamed: true, linkFallback: true, cacheSize: 100 };
+    plugin.settings = { showMedia: true, showQuotes: true, namedLinks: true, cacheSize: 100 };
     plugin._managedVault = !!managedVault;
     plugin.app = app;
     plugin.hosts = new Map();

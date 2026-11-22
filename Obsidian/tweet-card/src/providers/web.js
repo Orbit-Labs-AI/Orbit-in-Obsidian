@@ -1,7 +1,6 @@
 'use strict';
 
 const { lang, STRINGS } = require('../strings');
-const { request, headersOf } = require('../fetch');
 const { fetchable } = require('../policy');
 const { cleanText, renderLinkCard, renderLinkLoading, renderLinkStatus } = require('../render');
 
@@ -39,13 +38,20 @@ function decode(bytes, type) {
 
 async function fetchPage(ref) {
   if (!fetchable(ref.key)) return { state: 'gone' };
+  const { request, headersOf, isRefusal } = require('../fetch');
   const accept = lang.T === STRINGS.zh ? 'zh-CN,zh;q=0.9,en;q=0.8' : 'en;q=0.9,*;q=0.5';
-  const response = await request(ref.key, {
-    headers: { Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1', 'Accept-Language': accept },
-    maxBytes: MAX_BYTES,
-    truncate: true,
-    validateUrl: fetchable,
-  });
+  let response;
+  try {
+    response = await request(ref.key, {
+      headers: { Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1', 'Accept-Language': accept },
+      maxBytes: MAX_BYTES,
+      truncate: true,
+      validateUrl: fetchable,
+    });
+  } catch (error) {
+    if (isRefusal(error)) return { state: 'refused', reason: error.message };
+    throw error;
+  }
   if (response.status === 404 || response.status === 410) return { state: 'gone' };
   if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
   const host = hostOf(ref.url);
@@ -102,4 +108,4 @@ const provider = {
   shortText: (key, url) => hostText(url),
 };
 
-module.exports = { provider, match, hostText, decode };
+module.exports = { provider };
