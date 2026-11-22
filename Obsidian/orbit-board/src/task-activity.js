@@ -5,7 +5,7 @@ const { t } = require("../../orbit-core/runtime/i18n");
 const { observedItem, stable, changedPair } = require("../../orbit-collab-core/history-store");
 const { documentEvents, documentLifecycle } = require("../../orbit-core/collab/notification-links");
 const { relativeTime } = require("../../orbit-collab-core/ui-kit");
-const { TASK_FIELDS, element, errorText, dateTime, fieldLabel, followTasks, documentLinks, noteName } = require("./ui");
+const { TASK_FIELDS, element, dateTime, fieldLabel, followTasks, documentLinks, noteName } = require("./ui");
 
 const ACTIVITY = {
   "create-task-completed": "Created the task", "accept-candidate-completed": "Accepted it as a task", "task-update-completed": "Updated the task",
@@ -15,6 +15,7 @@ const ACTIVITY = {
 };
 const OBSERVATIONS = new Set(["source-observation", "initial-index"]);
 const ROWS = 40;
+const ACTIVITY_SKELETON_ROWS = 3;
 
 const differing = (a = {}, b = {}) => Object.keys(a).filter(key => key !== "values" && key !== "source" && a[key] !== undefined && b[key] !== undefined && stable(a[key]) !== stable(b[key]));
 function observedChange(entry, id) {
@@ -105,18 +106,7 @@ async function activityEntries(plugin, app, id) {
   return [...entries, ...movedRows(api, shown, times[0] || ""), ...lifecycleRows(app, shown, times[0] || "")].sort((a, b) => b.at.localeCompare(a.at));
 }
 
-async function renderActivity(plugin, app, id, list, current) {
-  let entries;
-  try { entries = await activityEntries(plugin, app, id); }
-  catch (error) {
-    if (!current()) return;
-    list.replaceChildren();
-    element(list, "p", "orbit-ui-field-help").textContent = errorText(error);
-    return;
-  }
-  if (!current()) return;
-  list.replaceChildren();
-  if (!entries.length) { element(list, "p", "orbit-board-dialog-empty", "No recorded activity yet."); return; }
+function drawActivity(plugin, list, entries) {
   const api = plugin.provider();
   for (const entry of entries.slice(0, ROWS)) {
     const row = element(list, "div", `orbit-board-activity-row${entry.observed ? " is-observed" : ""}`);
@@ -131,4 +121,27 @@ async function renderActivity(plugin, app, id, list, current) {
   }
 }
 
-module.exports = { renderActivity, observedChange, observedRows, movedRows, lifecycleRows };
+async function renderActivity(plugin, app, id, list, current) {
+  const { createLoadState } = require("../../orbit-core/ui/load-state");
+  const { loadSurface } = require("../../orbit-core/ui/loading");
+  list.replaceChildren();
+  const holder = { load: null };
+  const surface = loadSurface(list, {
+    skeleton: { shape: "rows", count: ACTIVITY_SKELETON_ROWS, avatar: true },
+    label: t("Loading history…"),
+    render: (host, entries) => drawActivity(plugin, host, entries),
+    renderEmpty: host => { element(host, "p", "orbit-board-dialog-empty", "No recorded activity yet."); },
+    retry: () => holder.load?.retry(),
+  });
+  holder.load = createLoadState({
+    isEmpty: entries => !entries?.length,
+    onChange: snapshot => {
+      if (current()) { surface.update(snapshot); return; }
+      surface.destroy();
+      queueMicrotask(() => holder.load.destroy());
+    },
+  });
+  return holder.load.request(() => activityEntries(plugin, app, id));
+}
+
+module.exports = { renderActivity, ACTIVITY_SKELETON_ROWS };

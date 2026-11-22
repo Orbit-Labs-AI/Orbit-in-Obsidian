@@ -2,7 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { loadLocal } = require("../../../orbit-collab-core/test/load.cjs");
+const { createSandbox } = require("../../../orbit-collab-core/test/load.cjs");
 
 const BOARD_SRC_DIR = path.resolve(__dirname, "../../src");
 const COLLAB_CORE_DIR = path.resolve(__dirname, "../../../orbit-collab-core");
@@ -342,6 +342,9 @@ class FakeElement extends Events {
     else if (key === "disabled") this.disabled = false;
     else if (key === "hidden") this.hidden = false;
   }
+  get parentElement() {
+    return this.parentNode?.nodeType === 1 ? this.parentNode : null;
+  }
   getBoundingClientRect() {
     this.ownerDocument.rectReads++;
     return typeof this._rect === "function" ? this._rect() : this._rect;
@@ -498,7 +501,7 @@ function createHost({ renderHook } = {}) {
     registerView(type, factory) { this._views.set(type, factory); }
     registerObsidianProtocolHandler(action, fn) { this._protocols.set(action, fn); }
     addCommand(cmd) { this._commands.push(cmd); return cmd; }
-    addRibbonIcon(icon, title, cb) { return { icon, title, cb }; }
+    addRibbonIcon(icon, title, cb) { return { icon, title, cb, attributes: {}, setAttribute(key, value) { this.attributes[key] = String(value); } }; }
   }
 
   class ItemView extends Component {
@@ -558,17 +561,20 @@ function createHost({ renderHook } = {}) {
 }
 
 function loadBoard(host) {
-  const core = loadLocal(path.join(COLLAB_CORE_DIR, "core.js"), host);
-  const pluginModule = loadLocal(path.join(BOARD_SRC_DIR, "plugin.js"), host, {
-    core,
-    append: "\nOrbitBoardPlugin._testPanels = { uiModule: require('./ui'), decisionsModule: require('./decisions-panel'), whiteboardModule: require('./whiteboard-panel'), taskModalsModule: require('./task-modals'), modalsModule: require('./modals') };",
-  });
-  const panels = pluginModule._testPanels;
-  delete pluginModule._testPanels;
+  const sandbox = createSandbox(host);
+  const board = name => sandbox.require(path.join(BOARD_SRC_DIR, name));
+  const core = sandbox.require(path.join(COLLAB_CORE_DIR, "core.js"));
+  const pluginModule = board("plugin.js");
   return {
     core,
     pluginModule,
-    ...panels,
+    moduleOf: rel => sandbox.require(path.resolve(BOARD_SRC_DIR, "../..", rel)),
+    uiModule: board("ui.js"),
+    decisionsModule: board("decisions-panel.js"),
+    whiteboardModule: board("whiteboard-panel.js"),
+    taskModalsModule: board("task-modals.js"),
+    modalsModule: board("modals.js"),
+    activityModule: board("task-activity.js"),
   };
 }
 
@@ -583,12 +589,14 @@ async function createBoardFixture({
   initialData = null,
   renderHook = null,
   isAdmin = () => false,
+  refresh = null,
 } = {}) {
   const { doc, win, rafQueue, flushRaf } = createDomFixture();
   const host = createHost({ renderHook });
   const workspaceEvents = new Events();
   const files = new Map();
   let revision = initialSnapshot.revision ?? 1;
+  const calls = { refresh: 0, list: {}, get: 0 };
 
   const state = {
     actor,
@@ -609,7 +617,6 @@ async function createBoardFixture({
     conflicts: initialSnapshot.conflicts || [],
     stale: initialSnapshot.stale || [],
     archived: initialSnapshot.archived || [],
-    documentProps: initialSnapshot.documentProps || [],
   };
 
   const makeRecord = (kind, id, values = {}, extra = {}) => ({
@@ -640,7 +647,6 @@ async function createBoardFixture({
     conflicts: state.conflicts,
     stale: state.stale,
     archived: state.archived,
-    documentProps: state.documentProps,
     staleFiles: [],
     quarantined: [],
     readOnlyReasons: state.canWrite ? [] : ["Read-only in test"],
@@ -661,6 +667,7 @@ async function createBoardFixture({
   const workspace = {
     version: 1,
     get revision() { return revision; },
+    has: id => state.tasks.some(record => record.id === id),
     getAll: kind => kind === "task" ? state.tasks
       : kind === "decision" ? state.decisions
       : kind === "comment" ? state.comments
@@ -704,14 +711,15 @@ async function createBoardFixture({
     getActor: () => state.actor,
     getMembers: () => state.members.map(m => ({ id: m.id, label: m.values?.label || m.id, aliases: m.values?.aliases || [] })),
     errors: () => state.canWrite ? [] : ["Read-only in test"],
-    list: kind => workspace.getAll(kind),
+    list: kind => { calls.list[kind] = (calls.list[kind] || 0) + 1; return workspace.getAll(kind); },
+    refresh: (...args) => { calls.refresh += 1; return refresh ? refresh(...args) : Promise.resolve(); },
     team: () => state.team || { decisionFormat: 2, members: state.members.map(m => m.id) },
     journalRevision: () => revision,
     isAdmin: login => isAdmin(login),
     subscribe: fn => { workspaceEvents.addEventListener("identity:sub", fn); return () => workspaceEvents.removeEventListener("identity:sub", fn); },
     ready: async () => ({ workspace }),
     snapshot: () => buildSnapshot(),
-    get: (kind, id) => getRecord(kind, id),
+    get: (kind, id) => { calls.get += 1; return getRecord(kind, id); },
     setLayout: workspace.setLayout,
     archive: workspace.archive,
     unarchive: workspace.unarchive,
@@ -775,7 +783,7 @@ async function createBoardFixture({
       containerEl: doc.body,
       on(name, fn) { workspaceEvents.addEventListener(name, fn); return { off: () => workspaceEvents.removeEventListener(name, fn) }; },
       offref(ref) { ref?.off?.(); },
-      trigger(name, ...args) { workspaceEvents.emit(name, { args }); },
+      trigger(name, ...args) { for (const fn of [...(workspaceEvents.listeners.get(name) || [])]) fn(...args); },
       getLeavesOfType: () => [],
       getLeaf: () => ({ openFile: async () => {} }),
       getActiveFile: () => null,
@@ -792,7 +800,7 @@ async function createBoardFixture({
       getFileCache: () => null,
       on: () => ({ off() {} }),
     },
-    plugins: { plugins },
+    plugins: { plugins, enabledPlugins: new Set(Object.keys(plugins)) },
     loadLocalStorage: key => localStore.get(key) ?? null,
     saveLocalStorage: (key, val) => { localStore.set(key, val); },
   };
@@ -844,6 +852,7 @@ async function createBoardFixture({
     files,
     workspace,
     identityApi,
+    calls,
     decisionCalls,
     localStore,
     makeRecord,

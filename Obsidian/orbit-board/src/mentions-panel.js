@@ -3,9 +3,10 @@
 const kit = require("../../orbit-collab-core/ui-kit");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { canEdit } = require("../../orbit-collab-core/permissions");
-const { conflicted, friendly, richText, hierarchy, assigneesOf, errorText, collator, openMenu, MENTION_KINDS, MEMBER_ROOT, docPolicyOf, noteAccessRefusal, taskCreateTargetPath } = require("./ui");
+const { conflicted, friendly, richText, hierarchy, assigneesOf, errorText, collator, openMenu, MENTION_KINDS, MEMBER_ROOT, docPolicyOf, noteAccessRefusal, taskCreateTargetPath, kitLoading } = require("./ui");
 const { itemRow, kindIcon, timeCell, threadLast, syncPanelGroups } = require("./rows");
 
+const MENTION_ACTION_DEADLINE_MS = 3600000;
 const GRANULARITY = { heading: ["Section", "heading"], list: ["List", "list"], paragraph: ["Paragraph", "pilcrow"], blockquote: ["Quote", "quote"], document: ["Document", "file-text"] };
 const MAX_DEPTH = 3;
 
@@ -125,7 +126,11 @@ const mentionsPanel = {
         if (p) docTaskCounts.set(p, (docTaskCounts.get(p) || 0) + 1);
       }
     }
-    const sharedLinkRefusal = tasks.length ? this.mentionSharedLinkAccess(snapshot) : undefined;
+    const sharedLinkRefusal = tasks.length ? this.mentionSharedLinkAccess(snapshot) : undefined, accessByRecord = new Map();
+    const accessOf = record => {
+      if (!accessByRecord.has(record.id)) accessByRecord.set(record.id, this.mentionActionAccess(record, snapshot, sharedLinkRefusal));
+      return accessByRecord.get(record.id);
+    };
     const groupSpecs = !tasks.length ? [] : ordered.map(({ path, records }) => {
       const first = records[0], folder = path.split("/").slice(0, -1).join("/");
       const editable = first.source && !first.source.managed && canUpdateDoc;
@@ -149,7 +154,7 @@ const mentionsPanel = {
         },
         rowKey: ({ record }) => record.id,
         rowSig: ({ record, depth }) => {
-          const assignees = assigneesOf(record), access = this.mentionActionAccess(record, snapshot, sharedLinkRefusal);
+          const assignees = assigneesOf(record), access = accessOf(record);
           return JSON.stringify([
             record.heads, record.values?.title, record.nativeKind, record.source,
             Math.min(MAX_DEPTH, record.source?.depth ?? depth), timeOf(record.id),
@@ -159,7 +164,7 @@ const mentionsPanel = {
             this.mentionErrors?.get(record.id)?.text || "", compact, lang,
           ]);
         },
-        renderRow: (body, { record, depth }) => this.renderMentionRow(body, record, snapshot, Math.min(MAX_DEPTH, record.source?.depth ?? depth), timeOf(record.id), docTaskCounts, sharedLinkRefusal),
+        renderRow: (body, { record, depth }) => this.renderMentionRow(body, record, snapshot, Math.min(MAX_DEPTH, record.source?.depth ?? depth), timeOf(record.id), docTaskCounts, sharedLinkRefusal, accessOf(record)),
       };
     });
     syncPanelGroups(this, {
@@ -227,7 +232,7 @@ const mentionsPanel = {
     return { convert, link };
   },
 
-  renderMentionRow(body, record, snapshot, depth, notified, docTaskCounts = null, precomputedLink = undefined) {
+  renderMentionRow(body, record, snapshot, depth, notified, docTaskCounts = null, precomputedLink = undefined, knownAccess = null) {
     const [kind, label, icon] = granularity(record), lines = textLines(record), trail = breadcrumb(record).join(" › ");
     const row = itemRow(body, { focusKey: `${record.id}-row`, className: "orbit-board-mention", onOpen: () => this.openMention(record) });
     row.dataset.kind = kind; row.style.setProperty("--orbit-board-depth", String(depth));
@@ -251,12 +256,12 @@ const mentionsPanel = {
     this.renderPeople(kit.cell(row, "mod-icon orbit-board-cell is-people"), assigneesOf(record), snapshot, { max: 3 });
     timeCell(row, notified);
     const actions = kit.cell(row, "mod-actions orbit-board-cell is-actions orbit-board-hover-actions"), blocked = !snapshot.canWrite || conflicted(record);
-    const access = this.mentionActionAccess(record, snapshot, precomputedLink);
-    const convert = kit.iconButton(actions, { icon: "list-plus", label: t("Convert to task"), size: "small", onClick: () => this.attemptMention(record.id, "Convert to task", () => this.plugin.promote(record)) });
-    convert.disabled = blocked || Boolean(access.convert); convert.dataset.focusKey = `${record.id}-promote`;
+    const access = knownAccess || this.mentionActionAccess(record, snapshot, precomputedLink);
+    const convert = kit.iconButton(actions, { icon: "list-plus", label: t("Convert to task"), size: "small", onClick: () => this.attemptMention(record.id, "Convert to task", () => this.plugin.promote(record), convert) });
+    convert.disabled = blocked || Boolean(access.convert); convert.dataset.focusKey = `${record.id}-promote`; convert.dataset.action = "convert-to-task";
     if (access.convert) convert.title = access.convert.text;
-    const link = kit.iconButton(actions, { icon: "link", label: t("Link to task"), size: "small", onClick: () => this.attemptMention(record.id, "Link to task", () => this.plugin.linkMention(record)) });
-    link.disabled = blocked || Boolean(access.link); link.dataset.focusKey = `${record.id}-link`;
+    const link = kit.iconButton(actions, { icon: "link", label: t("Link to task"), size: "small", onClick: () => this.attemptMention(record.id, "Link to task", () => this.plugin.linkMention(record), link) });
+    link.disabled = blocked || Boolean(access.link); link.dataset.focusKey = `${record.id}-link`; link.dataset.action = "link-to-task";
     if (access.link) link.title = access.link.text;
     const more = kit.iconButton(actions, { icon: "more-horizontal", label: t("More actions"), size: "small", onClick: event => openMenu(this.plugin, [
       { title: "Open details", icon: "panel-right-open", action: () => this.plugin.openTask(record.id) },
@@ -264,7 +269,7 @@ const mentionsPanel = {
       "separator",
       { title: "Propose decision", icon: "vote", disabled: blocked, action: () => this.attemptMention(record.id, "Propose decision", () => this.plugin.propose(record.id)) },
     ], event, more, this) });
-    more.setAttribute("aria-haspopup", "menu"); more.dataset.focusKey = `${record.id}-more`;
+    more.setAttribute("aria-haspopup", "menu"); more.dataset.focusKey = `${record.id}-more`; more.dataset.action = "more";
     const failure = this.mentionErrors?.get(record.id), rest = lines.slice(kind === "document" ? 0 : 1).join(" ");
     if (failure) {
       const line = kit.cell(row, "mod-detail orbit-board-cell is-error");
@@ -289,10 +294,19 @@ const mentionsPanel = {
     this.selectTab("tasks", "");
   },
 
-  async attemptMention(id, label, action) {
-    try { await action(); if (this.mentionErrors?.delete(id)) this.refreshSafely(true); }
-    catch (error) { (this.mentionErrors ||= new Map()).set(id, { text: t("{field}: {value}", { field: t(label), value: errorText(error) }) }); this.refreshSafely(true); }
+  async attemptMention(id, label, action, control = null) {
+    const { runBusy } = kitLoading();
+    const { LOAD_TIMEOUT_CODE } = require("../../orbit-core/ui/load-state");
+    try {
+      if (control?.isConnected) await runBusy(control, () => action(), { deadlineMs: MENTION_ACTION_DEADLINE_MS });
+      else await action();
+      if (this.mentionErrors?.delete(id)) this.refreshSafely(true);
+    } catch (error) {
+      if (error?.code === LOAD_TIMEOUT_CODE) return;
+      (this.mentionErrors ||= new Map()).set(id, { text: t("{field}: {value}", { field: t(label), value: errorText(error) }) });
+      this.refreshSafely(true);
+    }
   },
 };
 
-module.exports = { mentionsPanel, MENTION_KINDS, mentionText, breadcrumb, headingTrail, fileName };
+module.exports = { mentionsPanel, MENTION_KINDS, MENTION_ACTION_DEADLINE_MS, mentionText, breadcrumb, headingTrail, fileName };

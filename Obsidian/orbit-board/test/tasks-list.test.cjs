@@ -1,0 +1,264 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { syntheticTasks, settle, tasksFixture, drainFrames, countCalls } = require("./helpers/tasks-fixture.cjs");
+
+const FIRST_PAINT_ROWS = 24;
+const TASK_LIST_CACHE_LIMIT = 3;
+
+function rows(f) {
+  return f.view.board.querySelectorAll(".orbit-board-task-row");
+}
+
+function rowOf(f, id) {
+  return rows(f).find(node => node.dataset.taskId === id) || null;
+}
+
+function cardOf(f, id) {
+  return f.view.board.querySelectorAll(".orbit-board-card").find(node => node.dataset.taskId === id) || null;
+}
+
+function laneOf(f, key) {
+  return f.view.board.querySelectorAll(".orbit-board-lane").find(node => node.dataset.group === key) || null;
+}
+
+function threadStub(f) {
+  const calls = { mounts: 0, opens: 0 };
+  f.identityApi.comments.renderDiscussion = host => {
+    calls.mounts += 1;
+    const doc = host.ownerDocument;
+    const root = doc.createElement("section");
+    root.className = "orbit-discussion";
+    host.appendChild(root);
+    const toggle = doc.createElement("button");
+    toggle.className = "orbit-discussion-toggle";
+    root.appendChild(toggle);
+    root.orbitDiscussion = { open: () => { calls.opens += 1; } };
+    const cleanup = () => { root.remove(); toggle.remove(); };
+    cleanup.refresh = () => {};
+    cleanup.toggle = toggle;
+    return cleanup;
+  };
+  return calls;
+}
+
+function transfer() {
+  const data = new Map();
+  return { get types() { return [...data.keys()]; }, setData(key, value) { data.set(key, String(value)); }, getData(key) { return data.get(key) || ""; }, setDragImage() {}, effectAllowed: "move", dropEffect: "" };
+}
+
+function gatedMutate(f) {
+  const gates = [], calls = [];
+  f.identityApi.mutate = async (kind, id, patch, options = {}) => {
+    calls.push({ kind, id, patch, options });
+    let gate;
+    const wait = new Promise((resolve, reject) => { gate = { resolve, reject }; });
+    gates.push(gate);
+    await wait;
+    const record = f.state.tasks.find(item => item.id === id);
+    if (record) { record.values = { ...record.values, ...patch }; record.heads = [`${id}-h${calls.length + 1}`]; }
+    return { id };
+  };
+  return { gates, calls };
+}
+
+async function listFixture(tasks) {
+  const f = await tasksFixture();
+  f.state.tasks = typeof tasks === "function" ? tasks(f) : tasks;
+  f.view.selectTab("tasks", "");
+  f.view.layout = "list";
+  f.bumpRevision();
+  return f;
+}
+
+test("Task rows draw a discussion toggle with its comment count and mount no thread until the toggle opens it", async t => {
+  const f = await tasksFixture();
+  t.after(() => f.cleanup());
+  const calls = threadStub(f);
+  f.state.tasks = syntheticTasks(f, 40);
+  f.state.comments = [
+    f.makeRecord("comment", "c1", { taskId: "task-1", text: "First", owner: "bob" }),
+    f.makeRecord("comment", "c2", { taskId: "task-1", text: "Second", owner: "alice" }),
+    f.makeRecord("comment", "c3", { taskId: "task-2", text: "Gone", owner: "alice", deleted: true }),
+  ];
+  f.view.selectTab("tasks", "");
+  f.bumpRevision();
+  await drainFrames(f);
+  assert.equal(calls.mounts, 0, "no row mounts a thread on its own");
+  const toggle = rowOf(f, "task-1").querySelectorAll("button").find(node => node.dataset.action === "open-discussion");
+  assert.ok(toggle, "the row shows the discussion toggle");
+  assert.equal(toggle.textContent, "2");
+  const empty = rowOf(f, "task-2").querySelectorAll("button").find(node => node.dataset.action === "open-discussion");
+  assert.equal(empty.textContent, "", "a deleted comment is not counted");
+  toggle.click();
+  assert.equal(calls.mounts, 1);
+  assert.equal(calls.opens, 1, "the thread opens at once");
+  f.bumpRevision();
+  await drainFrames(f);
+  assert.equal(calls.mounts, 1, "a refresh keeps the open thread and mounts no other");
+  assert.equal(rowOf(f, "task-1").querySelectorAll(".orbit-discussion").length, 1);
+});
+
+test("Opening a long task list builds at most the view's first-paint rows at once and the rest after the frame", async t => {
+  const f = await listFixture(fixture => syntheticTasks(fixture, 600));
+  t.after(() => f.cleanup());
+  assert.ok(rows(f).length > 0, "the first rows show at once");
+  assert.ok(rows(f).length <= FIRST_PAINT_ROWS, `${rows(f).length} rows were built at once`);
+  await drainFrames(f);
+  assert.ok(rows(f).length > FIRST_PAINT_ROWS, "the rest of the first page follows");
+});
+
+test("A refresh that changes nothing draws no task row again", async t => {
+  const f = await listFixture(fixture => syntheticTasks(fixture, 120));
+  t.after(() => f.cleanup());
+  await drainFrames(f);
+  const before = rows(f);
+  const draws = countCalls(f.view, "drawTaskRow");
+  f.bumpRevision();
+  await drainFrames(f);
+  draws.restore();
+  assert.equal(draws.calls, 0);
+  assert.deepEqual(rows(f), before);
+});
+
+test("A row redraws when what it shows changes, such as the title of the task that blocks it", async t => {
+  const f = await listFixture(fixture => [
+    fixture.makeRecord("task", "b1", { title: "Order parts", status: "todo", owner: "alice", assignee: "alice" }, { heads: ["hb"] }),
+    fixture.makeRecord("task", "t1", { title: "Assemble", status: "todo", owner: "alice", assignee: "alice", blockedBy: ["b1"] }, { heads: ["ht"] }),
+  ]);
+  t.after(() => f.cleanup());
+  const label = () => rowOf(f, "t1").querySelector(".is-blocked")?.getAttribute("aria-label") || "";
+  assert.match(label(), /Order parts/);
+  f.bumpRevision(state => { state.tasks[0].values = { ...state.tasks[0].values, title: "Order spare parts" }; state.tasks[0].heads = ["hb2"]; });
+  assert.match(label(), /Order spare parts/);
+});
+
+test("While a write is pending the row shows the record the journal projects for it", async t => {
+  const f = await listFixture(fixture => [fixture.makeRecord("task", "t1", { title: "Plan", status: "todo", priority: "none", owner: "alice", assignee: "alice" }, { heads: ["h1"] })]);
+  t.after(() => f.cleanup());
+  const { gates, calls } = gatedMutate(f);
+  const original = f.identityApi.mutate;
+  f.identityApi.mutate = (kind, id, patch, options = {}) => {
+    options.onPending?.({ ...f.state.tasks[0], values: { ...f.state.tasks[0].values, ...patch, priority: "urgent" } });
+    return original(kind, id, patch, options);
+  };
+  const edit = f.view.editTask(f.plugin.snapshot().tasks[0], { priority: "high" }, null, "Change priority");
+  assert.equal(rowOf(f, "t1").dataset.priority, "high", "the row answers the click at once");
+  await settle(f);
+  assert.equal(calls.length, 1);
+  f.view.renderData(false);
+  assert.equal(rowOf(f, "t1").dataset.priority, "urgent");
+  gates[0].resolve();
+  assert.equal(await edit, true);
+});
+
+test("A dropped card shows in its new column before the write lands, and a refused write puts it back", async t => {
+  const f = await tasksFixture();
+  t.after(() => f.cleanup());
+  f.state.tasks = [
+    f.makeRecord("task", "t1", { title: "Move me", status: "todo", owner: "alice", assignee: "alice" }, { heads: ["h1"] }),
+    f.makeRecord("task", "t2", { title: "Stay", status: "todo", owner: "alice", assignee: "alice" }, { heads: ["h2"] }),
+  ];
+  f.view.selectTab("tasks", "");
+  f.view.layout = "board";
+  f.bumpRevision();
+  const { gates } = gatedMutate(f);
+  const dt = transfer();
+  cardOf(f, "t1").emit("dragstart", { dataTransfer: dt });
+  laneOf(f, "done").emit("drop", { dataTransfer: dt, clientX: 120, clientY: 160 });
+  await settle(f);
+  assert.ok(laneOf(f, "done").contains(cardOf(f, "t1")), "the card shows in Done while the write is pending");
+  gates[0].reject(new Error("The task changed since it was displayed. Review its current column and retry the move."));
+  await settle(f);
+  assert.ok(laneOf(f, "todo").contains(cardOf(f, "t1")), "a refused move puts the card back");
+  assert.match(f.view.statusText.textContent, /changed since it was displayed/);
+});
+
+test("Arrow keys move between rows without reading layout", async t => {
+  const f = await listFixture(fixture => syntheticTasks(fixture, 12));
+  t.after(() => f.cleanup());
+  const prototype = Object.getPrototypeOf(f.doc.body);
+  let reads = 0;
+  prototype.getClientRects = () => { reads += 1; return [{}]; };
+  t.after(() => { delete prototype.getClientRects; });
+  const [first, second] = rows(f);
+  first.focus();
+  first.emit("keydown", { key: "ArrowDown", target: first });
+  assert.equal(f.doc.activeElement, second);
+  assert.equal(reads, 0);
+});
+
+test("A drag whose row left the page ends at the next pointer press, so the Board draws again", async t => {
+  const f = await listFixture(fixture => syntheticTasks(fixture, 6));
+  t.after(() => f.cleanup());
+  const row = rows(f)[0];
+  row.emit("dragstart", { dataTransfer: transfer(), target: row });
+  assert.ok(f.plugin.dragged);
+  row.remove();
+  f.doc.emit("pointerdown", { target: f.doc.body });
+  assert.equal(f.plugin.dragged, null);
+});
+
+test("Switching layouts and groupings keeps only a few task lists cached", async t => {
+  const f = await listFixture(fixture => syntheticTasks(fixture, 30));
+  t.after(() => f.cleanup());
+  for (const [layout, groupBy] of [["list", "status"], ["list", "priority"], ["list", "assignee"], ["table", "status"], ["list", "project"], ["list", "none"]]) {
+    f.view.layout = layout;
+    f.view.setOpt("groupBy", groupBy, "tasks");
+    f.view.renderData();
+  }
+  assert.ok(f.view.taskLists.size <= TASK_LIST_CACHE_LIMIT, `${f.view.taskLists.size} lists are cached`);
+  assert.ok(rows(f).length > 0, "the current list still shows its rows");
+});
+
+test("Before Identity's first workspace scan the task list shows a loading state instead of saying that no task matches", async t => {
+  const f = await tasksFixture({ snapshot: { revision: 0, tasks: [] } });
+  t.after(() => f.cleanup());
+  const { startupScheduler } = require(path.resolve(__dirname, "../../orbit-core/runtime/startup.js"));
+  t.after(() => startupScheduler(f.app).signal("identity:workspace"));
+  f.view.renderData(true);
+  assert.ok(f.view.board.querySelector(".orbit-ui-skeleton"), "a skeleton shows while the workspace loads");
+  assert.equal(f.view.board.querySelector(".orbit-ui-empty"), null);
+  f.bumpRevision();
+  assert.equal(f.view.board.querySelector(".orbit-ui-skeleton"), null);
+  assert.ok(f.view.board.querySelector(".orbit-ui-empty"), "an empty workspace says so once it has loaded");
+});
+
+test("A row whose task took a new revision without a visible change drags with that new revision", async t => {
+  const f = await listFixture(fixture => [fixture.makeRecord("task", "t1", { title: "Keep", status: "todo", owner: "alice", assignee: "alice" }, { heads: ["h1"] })]);
+  t.after(() => f.cleanup());
+  const before = rowOf(f, "t1");
+  f.bumpRevision(state => { state.tasks[0].heads = ["h2"]; });
+  const row = rowOf(f, "t1");
+  assert.equal(row, before, "the row is kept");
+  row.emit("dragstart", { dataTransfer: transfer(), target: row });
+  assert.deepEqual(f.plugin.dragHeads, ["h2"]);
+  row.emit("dragend", { target: row });
+});
+
+test("An inline to-do is not draggable, and its priority and due date refuse edits in place and say why", async t => {
+  const f = await listFixture(fixture => [fixture.makeRecord("task", "i1", { title: "Call the printer", status: "todo", owner: "alice", assignee: "alice" }, { heads: ["hi"], source: { path: "Notes/day.md", line: 4, managed: false } })]);
+  t.after(() => f.cleanup());
+  const row = rowOf(f, "i1");
+  assert.equal(row.draggable, false);
+  const control = id => row.querySelectorAll("button").find(node => node.dataset.focusKey === `i1-${id}`);
+  for (const id of ["priority", "due"]) {
+    assert.equal(control(id).getAttribute("aria-disabled"), "true", id);
+    assert.match(control(id).getAttribute("aria-label"), /Inline tasks keep their original Markdown/, id);
+  }
+  for (const id of ["status", "assignees"]) assert.equal(control(id).getAttribute("aria-disabled"), null, id);
+});
+
+test("A refused edit stays visible: the cell's control says why it is refused", async t => {
+  const f = await tasksFixture();
+  t.after(() => f.cleanup());
+  f.identityApi.access = { can: () => ({ ok: false, reason: "folder", owners: ["bob"], enforced: true }) };
+  f.state.tasks = [f.makeRecord("task", "t1", { title: "Bob's", status: "todo", owner: "alice", assignee: "alice" }, { heads: ["h1"], source: { path: "团队/Bob (@bob)/任务与待办.md", managed: true, personal: true, line: 2 } })];
+  f.view.selectTab("tasks", "");
+  f.bumpRevision();
+  const status = rowOf(f, "t1").querySelectorAll("button").find(node => node.dataset.focusKey === "t1-status");
+  assert.equal(status.getAttribute("aria-disabled"), "true");
+  assert.match(status.getAttribute("aria-label"), /Bob|bob/);
+});

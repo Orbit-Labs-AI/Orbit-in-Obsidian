@@ -17,15 +17,21 @@ function itemRow(list, { onOpen, focusKey = "", className = "" } = {}) {
   const open = onOpen ? event => { if (!event?.target?.closest?.(THREAD)) onOpen(event); } : undefined;
   const row = kit.row(list, { onOpen: open });
   row.classList.add("orbit-board-row");
-  if (className) for (const name of className.split(" ")) row.classList.add(name);
+  for (const name of String(className || "").split(/\s+/).filter(Boolean)) row.classList.add(name);
   if (focusKey) row.dataset.focusKey = focusKey;
   row.addEventListener("keydown", event => {
     if (event.target !== row || event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
     event.preventDefault();
-    const rows = [...(row.closest(".orbit-board-columns") || list).querySelectorAll(".orbit-board-row")].filter(node => node.getClientRects?.().length !== 0);
+    const rows = [...(row.closest(".orbit-board-columns") || list).querySelectorAll(".orbit-board-row")].filter(shownRow);
     rows[rows.indexOf(row) + (event.key === 'ArrowUp' ? -1 : 1)]?.focus();
   });
   return row;
+}
+
+function shownRow(node) {
+  if (node.hidden) return false;
+  const group = node.closest?.(".orbit-ui-group");
+  return !group || group.classList.contains("is-open");
 }
 function kindIcon(parent, icon, label = "", tone = "") {
   const box = kit.el(parent, "span", "orbit-board-kind");
@@ -134,10 +140,9 @@ function fillPanelGroup(view, entry, bodyEl = entry.body) {
     entry.tailEl?.remove();
     entry.tailEl = g.tail(body);
     entry.tailSig = nextTailSig;
-  } else if (entry.tailEl !== body.lastChild) {
-    body.appendChild(entry.tailEl);
+  } else {
+    if (entry.tailEl !== body.lastChild) body.appendChild(entry.tailEl);
   }
-  g.afterFill?.(entry);
 }
 
 function syncPanelGroups(view, { mode, cols, compact = false, className = "", detailCol = "", groups = [], empty = null, older = null }) {
@@ -256,10 +261,10 @@ function syncPanelGroups(view, { mode, cols, compact = false, className = "", de
     board.appendChild(host);
     older.render(host);
     state.olderSig = olderSig;
-  } else if (board.lastChild !== state.olderHost) {
-    board.appendChild(state.olderHost);
+  } else {
+    if (board.lastChild !== state.olderHost) board.appendChild(state.olderHost);
   }
   return state;
 }
 
-module.exports = { rowList, itemRow, kindIcon, timeCell, threadLast, syncPanelGroups };
+module.exports = { itemRow, kindIcon, timeCell, threadLast, syncPanelGroups };

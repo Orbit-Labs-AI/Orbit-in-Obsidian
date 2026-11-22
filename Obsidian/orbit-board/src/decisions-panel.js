@@ -4,31 +4,54 @@ const { Component, TFile } = require("obsidian");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { place } = require("../../orbit-collab-core/store-layout");
 const { openTrajectory, reviewsByDecision, stateChip, REVIEW_STATES } = require("../../orbit-collab-core/trajectory");
-const { PRIORITIES, VOTE_GRACE_MS = 2 * 60 * 1000 } = require("../../orbit-core/collab/core-constants");
+const { PRIORITIES, VOTE_GRACE_MS } = require("../../orbit-core/collab/core-constants");
 const { tallyDecision, decisionState: computedState } = require("../../orbit-core/collab/decisions-tally");
 const kit = require("../../orbit-collab-core/ui-kit");
-const { element, titleCase, conflicted, friendly, renderMarkdown, renderConflicts, taskLocation, openTaskLocation, openMenu, errorText, adminState, chip, memberLabelMap } = require("./ui");
+const { element, titleCase, conflicted, friendly, renderMarkdown, renderConflicts, taskLocation, openTaskLocation, openMenu, errorText, adminState, chip, memberLabelMap, kitLoading, kitControls } = require("./ui");
 const { itemRow, kindIcon, threadLast, syncPanelGroups } = require("./rows");
 const { BoardModal, kitButton } = require("./modals");
 const { PRIORITY_TONES } = require("../../orbit-collab-core/pickers");
+const inlineMark = (parent, options) => kitControls().inlineMark(parent, options);
 
-const thawing = new Map();
+const thawsByApi = new WeakMap();
+function thawsOf(api) {
+  let thaws = thawsByApi.get(api);
+  if (!thaws) { thaws = new Map(); thawsByApi.set(api, thaws); }
+  return thaws;
+}
+function warmByKey(api, kind, id, key) {
+  if (typeof api.warming !== "function") return api.thaw({ keys: [key] });
+  try { api.get?.(kind, id); } catch {}
+  return api.warming([key]);
+}
+function withinLoadDeadline(work) {
+  const { LOAD_DEADLINE_MS, loadTimeoutError } = require("../../orbit-core/ui/load-state");
+  let started, timer = null;
+  try { started = Promise.resolve(work()); } catch (error) { started = Promise.reject(error); }
+  const expired = new Promise((resolve, reject) => { timer = setTimeout(() => reject(loadTimeoutError(LOAD_DEADLINE_MS)), LOAD_DEADLINE_MS); });
+  return Promise.race([started, expired]).finally(() => clearTimeout(timer));
+}
 function coldRecord(plugin, kind, id) {
   const api = plugin.provider(), key = `${kind}/${id}`;
-  if (!id || typeof api?.isCold !== "function" || typeof api.thaw !== "function") return null;
-  const known = thawing.get(key);
-  if (known?.api === api) return known;
+  if (!id || typeof api?.isCold !== "function" || (typeof api.thaw !== "function" && typeof api.warming !== "function")) return null;
+  const thaws = thawsOf(api), known = thaws.get(key);
+  if (known) return known;
   try { if (!api.isCold(kind, id)) return null; } catch { return null; }
-  const state = { api, loading: true, error: "" };
-  thawing.set(key, state);
-  state.promise = api.thaw({ keys: [key] }).then(() => { state.loading = false; }, error => { state.loading = false; state.error = errorText(error); throw error; })
+  const state = { loading: true, error: "" };
+  thaws.set(key, state);
+  state.promise = withinLoadDeadline(() => warmByKey(api, kind, id, key)).then(() => { state.loading = false; }, error => { state.loading = false; state.error = errorText(error); throw error; })
     .finally(() => plugin.notify());
   state.promise.catch(() => {});
   return state;
 }
-function retryCold(plugin, kind, id) { thawing.delete(`${kind}/${id}`); plugin.notify(); }
+function retryCold(plugin, kind, id) {
+  const api = plugin.provider();
+  if (api) thawsOf(api).delete(`${kind}/${id}`);
+  plugin.notify();
+}
 async function warmRecord(plugin, kind, id) {
-  if (thawing.get(`${kind}/${id}`)?.loading === false) thawing.delete(`${kind}/${id}`);
+  const api = plugin.provider(), key = `${kind}/${id}`;
+  if (api && thawsOf(api).get(key)?.loading === false) thawsOf(api).delete(key);
   await coldRecord(plugin, kind, id)?.promise;
 }
 function coldTopics(plugin, spec) {
@@ -42,14 +65,18 @@ async function thawTopics(plugin, specs) {
   for (const spec of specs) await api.thaw(spec);
 }
 function olderRow(view, parent, { key, label, countLabel, count, items, near = "", narrowed, thaw }) {
-  const loading = view.olderLoading ||= new Set();
+  const { runBusy } = kitLoading();
+  const loading = view.olderLoading ||= new Map();
   const row = kit.button(parent, { label: count ? t(countLabel, { count }) : t(label), icon: "history", variant: "quiet", onClick: () => {
     if (loading.has(key)) return;
     const doc = row.ownerDocument, focused = doc.activeElement === row, before = new Set([...view.board.querySelectorAll(items)].map(node => node.dataset.focusKey));
-    loading.add(key); paint(true);
+    const work = runBusy(row, () => thaw());
+    const settled = () => { if (loading.get(key) === work) loading.delete(key); };
+    loading.set(key, work);
+    work.then(settled, settled);
     void view.plugin.run(label, async () => {
-      try { await thaw(); } finally { loading.delete(key); }
-      if (view.renderDeferred || view.plugin.dragged) return;
+      await work;
+      if (view.renderDeferred || view.holdsDrag()) return;
       view.refreshSafely?.(true);
       const shown = node => !node.disabled && (typeof node.getClientRects !== "function" || node.getClientRects().length > 0);
       const listed = [...view.board.querySelectorAll(items)], added = listed.filter(node => !before.has(node.dataset.focusKey));
@@ -60,14 +87,9 @@ function olderRow(view, parent, { key, label, countLabel, count, items, near = "
   } });
   row.classList.add("orbit-board-older");
   row.dataset.focusKey = `older:${key}`;
-  const paint = busy => {
-    const text = row.querySelector(".orbit-ui-btn-label");
-    if (text) text.textContent = busy ? t("Loading…") : count ? t(countLabel, { count }) : t(label);
-    row.classList.toggle("is-loading", busy);
-    row.setAttribute("aria-busy", String(busy));
-    if (busy) row.setAttribute("aria-disabled", "true"); else row.removeAttribute("aria-disabled");
-  };
-  paint(loading.has(key));
+  row.dataset.action = "show-older";
+  const running = loading.get(key);
+  if (running) runBusy(row, () => running).catch(() => {});
   return row;
 }
 
@@ -197,7 +219,7 @@ const decisionsPanel = {
       return state.vote.counting ? end + VOTE_GRACE_MS : end;
     };
     const next = Math.min(...[...this.decisionStates.values()].map(wakeAt).filter(time => time > now));
-    if (Number.isFinite(next)) this.decisionTimer = setTimeout(() => { this.decisionCache = null; this.countsKey = null; this.refreshSafely?.(true); }, Math.min(next - now + 50, 2147483647));
+    if (Number.isFinite(next)) this.decisionTimer = setTimeout(() => { this.decisionCache = null; this.refreshSafely?.(true); }, Math.min(next - now + 50, 2147483647));
     const groups = [
       ["active", "Active decisions", live.filter(record => !done(record)), "vote"],
       ["closed", "Closed", live.filter(done), "circle-check"],
@@ -208,7 +230,7 @@ const decisionsPanel = {
     const canManageDecisions = decisionsApi?.version === 1 && typeof decisionsApi.openDecision === "function";
     const canArchive = typeof this.plugin.provider()?.archive === "function", isAdmin = adminState(app).admin;
     const memberLabels = new Map((snapshot.members || []).map(m => [m.id, m.values?.label || ""]));
-    const olderCount = narrowed ? 0 : older, olderBusy = Boolean(this.olderLoading?.has("decisions"));
+    const olderCount = narrowed ? 0 : older;
     const groupSpecs = !records.length && !older ? [] : groups.flatMap(([id, label, items, icon]) => {
       const showOlder = id === "closed" && older;
       if (!items.length && !showOlder) return [];
@@ -229,8 +251,10 @@ const decisionsPanel = {
           const st = this.decisionStates?.get(record.id), rv = this.reviewIndex?.get(record.id);
           const people = record.values?.eligible?.length ? record.values.eligible : record.values?.owner ? [record.values.owner] : [];
           const actorNames = [...people, record.archived?.actor].filter(Boolean);
+          const value = record.values || {};
           return JSON.stringify([
-            record.heads, record.values, record.archived, record.conflicts,
+            record.heads, value.title, value.priority, value.status, value.mode, value.closesAt, value.outcome, value.allowOther, value.owner, value.eligible,
+            (value.options || []).map(option => [option.id, option.label]), value.taskId, record.archived, record.conflicts,
             st?.key, st?.label, st?.tone, st?.note?.text, st?.note?.tone,
             st?.vote?.counting, st?.vote?.deadline, st?.vote?.outcome, st?.vote?.waiting, st?.vote?.result,
             st?.vote?.tally?.voters, st?.vote?.tally?.counts,
@@ -242,7 +266,7 @@ const decisionsPanel = {
         renderRow: (body, record) => this.renderDecisionRow(body, record, snapshot, ballots),
         tail: showOlder ? body => olderRow(this, body, { key: "decisions", label: "Show older decisions", countLabel: "Show {count} older decisions",
           count: olderCount, items: ".orbit-board-decision", near: '[data-group="closed"]', narrowed, thaw: () => thawTopics(this.plugin, [{ kind: "decision" }]) }) : null,
-        tailSig: showOlder ? JSON.stringify([olderCount, narrowed, olderBusy, lang]) : "",
+        tailSig: showOlder ? JSON.stringify([olderCount, narrowed, lang]) : "",
       }];
     });
     syncPanelGroups(this, {
@@ -270,17 +294,16 @@ const decisionsPanel = {
     else if (state.key === "conflict") kindIcon(iconCell, "triangle-alert", t(label), "red");
     else kindIcon(iconCell, kit.statusIcon(doc.createElement("span"), STATE_ICONS[state.key]), t(label));
     const title = kit.cell(row, "mod-title orbit-board-cell is-title");
-    kit.el(title, "span", "orbit-board-title", friendly(value.title) || t("Unresolved decision")).title = friendly(value.title);
+    kit.el(title, "span", "orbit-board-title", friendly(value.title) || t("Untitled decision")).title = friendly(value.title);
     const marks = kit.el(title, "span", "orbit-board-marks");
-    if (!closed && !archived && state.key !== "conflict" && PRIORITY_TONES[value.priority]) kit.priorityIcon(marks, value.priority).setAttribute("aria-label", t("Priority: {priority}", { priority: t(titleCase(value.priority)) }));
+    if (!closed && !archived && state.key !== "conflict" && PRIORITY_TONES[value.priority]) kit.priorityIcon(marks, value.priority, { label: t("Priority: {priority}", { priority: t(titleCase(value.priority)) }) });
     const result = state.key === "draft" || archived ? null : state.vote?.tally || null;
-    if (!closed && result?.result?.tied?.length) kit.el(marks, "span", "orbit-board-mark is-warning", t("Tied"));
+    if (!closed && result?.result?.tied?.length) inlineMark(marks, { text: t("Tied"), tone: "warning" });
     if (review && !archived) {
-      const page = kit.el(marks, "button", "orbit-board-mark");
-      page.type = "button"; page.dataset.focusKey = `${record.id}-page`;
-      kindIcon(page, "file-check-2"); kit.el(page, "span", "", t(REVIEW_STATES[review.state]?.label || "Page review"));
-      page.setAttribute("aria-label", t("{field}: {value}", { field: t("Page review"), value: friendly(review.title) }));
-      page.addEventListener("click", event => { event.stopPropagation(); void this.plugin.run("Open document", () => this.plugin.openNote(review.path), page, this); });
+      const page = inlineMark(marks, { icon: "file-check-2", text: t(REVIEW_STATES[review.state]?.label || "Page review"), action: "open-review-page",
+        label: t("{field}: {value}", { field: t("Page review"), value: friendly(review.title) }),
+        onClick: () => { void this.plugin.run("Open document", () => this.plugin.openNote(review.path), page, this); } });
+      page.dataset.focusKey = `${record.id}-page`;
     }
     if (!archived) this.discussion(row, record, "decision", "", marks);
     kit.cell(row, "mod-meta orbit-board-cell is-state", this.decisionText(record, state, result, { archived, pageGone })).title = state.note?.text || "";
@@ -293,14 +316,16 @@ const decisionsPanel = {
     const decisionsApi = app?.plugins?.plugins?.["orbit-decisions"]?.api;
     const canManageDecisions = decisionsApi?.version === 1 && typeof decisionsApi.openDecision === "function";
     if (state.key === "open" && !state.vote?.counting && snapshot.actor && (!value.eligible?.length || value.eligible.includes(snapshot.actor)) && !review) {
-      kit.button(actions, { label: t("Vote"), icon: "vote", variant: "soft", size: "small", onClick: () => { void this.plugin.run("Vote", () => this.plugin.openDecision(record.id, { ballot: true }), null, this); } }).dataset.focusKey = `${record.id}-vote`;
+      const vote = kit.button(actions, { label: t("Vote"), icon: "vote", variant: "soft", size: "small", onClick: () => { void this.plugin.run("Vote", () => this.plugin.openDecision(record.id, { ballot: true }), null, this); } });
+      vote.dataset.focusKey = `${record.id}-vote`; vote.dataset.action = "vote";
     } else if (closed && !archived && state.vote?.waiting === "owner" && state.vote?.result?.other && !review && canManageDecisions
       && snapshot.actor && (value.owner === snapshot.actor || adminState(app).admin)) {
-      kit.button(actions, { label: t("Choose the result"), icon: "vote", variant: "soft", size: "small", onClick: () => { void this.plugin.run("Choose the result", () => this.plugin.openDecision(record.id), null, this); } }).dataset.focusKey = `${record.id}-choose`;
+      const choose = kit.button(actions, { label: t("Choose the result"), icon: "vote", variant: "soft", size: "small", onClick: () => { void this.plugin.run("Choose the result", () => this.plugin.openDecision(record.id), null, this); } });
+      choose.dataset.focusKey = `${record.id}-choose`; choose.dataset.action = "choose-result";
     }
     const icon = (name, text, key, action) => {
       const control = kit.iconButton(actions, { icon: name, label: t(text), size: "small", onClick: event => { void this.plugin.run(text, () => action(event, control), control, this); } });
-      control.dataset.focusKey = `${record.id}-${key}`;
+      control.dataset.focusKey = `${record.id}-${key}`; control.dataset.action = key;
       return control;
     };
     if (review) icon("git-graph", "Review trajectory", "trajectory", () => openTrajectory(app, review.path));
@@ -308,7 +333,7 @@ const decisionsPanel = {
     const own = Boolean(snapshot.actor) && (value.owner === snapshot.actor || adminState(app).admin) && typeof this.plugin.provider()?.archive === "function";
     if (own) {
       const more = kit.iconButton(actions, { icon: "more-horizontal", label: t("More actions"), size: "small", onClick: event => openMenu(this.plugin, this.decisionMenu(record, review, snapshot), event, more, this) });
-      more.setAttribute("aria-haspopup", "menu"); more.dataset.focusKey = `${record.id}-more`;
+      more.setAttribute("aria-haspopup", "menu"); more.dataset.focusKey = `${record.id}-more`; more.dataset.action = "more";
     }
     row.addEventListener("contextmenu", event => { event.preventDefault(); openMenu(this.plugin, this.decisionMenu(record, review, snapshot), event, row, this); });
     threadLast(row);

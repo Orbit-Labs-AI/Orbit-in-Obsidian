@@ -17,7 +17,7 @@ const TASK_FIELDS = [
   "title", "description", "status", "assignee", "priority", "labels", "project",
   "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission",
 ];
-const MENTION_KINDS = ["mention", "request"];
+const { MENTION_KINDS, assigneesOf } = relevance;
 const PERMISSION_LABELS = { team: "Team", participants: "Participants", owner: "Owner only" };
 const FILTER_FIELDS = ["assignee", "status", "priority", "label", "project", "cycle", "query"];
 const STATUS_LABELS = {
@@ -563,10 +563,6 @@ function memberLabelMap(snapshot) {
   return raw;
 }
 
-function assigneesOf(task) {
-  return task.assignees || (task.values.assignee ? [task.values.assignee] : []);
-}
-
 function hasOnlyUnregisteredAssignees(task, members) {
   const assigned = assigneesOf(task);
   return assigned.length > 0 && !assigned.some(id => members.has(id));
@@ -932,11 +928,17 @@ function localDay(date = new Date()) {
 function isOverdue(values) {
   return Boolean(values?.due) && values.due < localDay() && !["done", "canceled"].includes(values.status);
 }
+const dueFormats = new Map();
+function dueFormat(locale, withYear) {
+  const key = `${locale}|${withYear}`;
+  if (!dueFormats.has(key)) dueFormats.set(key, new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", ...(withYear ? { year: "numeric" } : {}) }));
+  return dueFormats.get(key);
+}
 function dueLabel(value) {
   const match = /^(\d{4})-(\d\d)-(\d\d)$/.exec(value || "");
   if (!match) return friendly(value);
   const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  try { return date.toLocaleDateString(language() === "en" ? "en-US" : "zh-CN", { month: "short", day: "numeric", ...(date.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) }); }
+  try { return dueFormat(language() === "en" ? "en-US" : "zh-CN", date.getFullYear() !== new Date().getFullYear()).format(date); }
   catch { return value; }
 }
 const ZERO_PROGRESS = Object.freeze({ done: 0, total: 0 });
@@ -1054,9 +1056,13 @@ function adminState(app) {
   try { api = app?.plugins?.plugins?.["orbit-identity"]?.api || null; } catch { api = null; }
   let admin = false;
   try { admin = api?.isAdmin?.() === true; } catch { admin = false; }
-  return { admin, ready: admin, waiting: [] };
+  return { admin };
 }
 Object.assign(module.exports, { adminState });
+
+const kitLoading = () => require("../../orbit-core/ui/loading");
+const kitControls = () => require("../../orbit-core/ui/controls");
+Object.assign(module.exports, { kitLoading, kitControls });
 
 let listSerial = 0;
 function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, removeLabel = "Remove", focusKey = "list", empty = "", className = "" } = {}) {
@@ -1072,9 +1078,12 @@ function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, remove
     if (from === order.indexOf(id)) return;
     act("Change order", () => onMove(order, id));
   };
-  let dragged = null, line = null, rects = null, cachedScrollTop = 0, cachedScrollY = 0;
-  const clear = () => { line?.remove(); for (const node of list.querySelectorAll(".is-dragging")) node.classList.remove("is-dragging"); dragged = null; rects = null; };
-  list.addEventListener("scroll", () => { rects = null; }, { passive: true });
+  let dragged = null, line = null, rects = null;
+  const forget = () => { rects = null; };
+  const clear = () => {
+    line?.remove(); for (const node of list.querySelectorAll(".is-dragging")) node.classList.remove("is-dragging");
+    dragged = null; rects = null; doc.removeEventListener("scroll", forget, true);
+  };
   for (const [index, row] of rows.entries()) {
     const item = element(list, "div", "orbit-ui-list-row");
     item.setAttribute("role", "listitem"); item.dataset.id = row.id;
@@ -1088,6 +1097,7 @@ function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, remove
       item.addEventListener("dragstart", event => {
         if (!item.draggable || !event.dataTransfer) { event.preventDefault(); return; }
         dragged = row.id; rects = null; event.dataTransfer.setData(type, row.id); event.dataTransfer.effectAllowed = "move";
+        doc.addEventListener("scroll", forget, { capture: true, passive: true });
         item.classList.add("is-dragging");
       });
       item.addEventListener("dragend", () => { item.draggable = false; clear(); });
@@ -1145,28 +1155,26 @@ function sortableList(plugin, parent, { rows = [], run, onMove, onRemove, remove
   if (!rows.length && empty) element(list, "p", "orbit-ui-list-empty", empty);
   if (!onMove || rows.length < 2) return list;
   const measureRows = () => {
-    const scrollTop = list.scrollTop || 0, scrollY = doc?.defaultView?.scrollY || 0;
-    if (rects && scrollTop === cachedScrollTop && scrollY === cachedScrollY) return rects;
+    if (rects) return rects;
     const items = [...list.children].filter(node => node.classList?.contains("orbit-ui-list-row") && node.dataset.id !== dragged);
     rects = items.map(node => {
       const box = node.getBoundingClientRect();
-      return { node, mid: box.top + box.height / 2 };
+      return { node, mid: box.top + box.height / 2, top: node.offsetTop, bottom: node.offsetTop + node.offsetHeight };
     });
-    cachedScrollTop = scrollTop; cachedScrollY = scrollY;
     return rects;
   };
   const slot = event => {
     const measured = measureRows();
     const index = measured.findIndex(entry => event.clientY < entry.mid);
-    return { items: measured.map(entry => entry.node), index: index < 0 ? measured.length : index };
+    return { measured, index: index < 0 ? measured.length : index };
   };
   list.addEventListener("dragover", event => {
     if (!dragged || !event.dataTransfer?.types?.includes?.(type)) return;
     event.preventDefault(); event.dataTransfer.dropEffect = "move";
-    const { items, index } = slot(event), below = items[index], above = items[index - 1];
-    line ||= Object.assign(doc.createElement("div"), { className: "orbit-ui-drop-line" });
+    const { measured, index } = slot(event), below = measured[index], above = measured[index - 1];
+    if (!line) { line = doc.createElement("div"); line.className = "orbit-ui-drop-line"; line.style.top = "0px"; }
     if (line.parentNode !== list) list.appendChild(line);
-    line.style.top = `${Math.max(0, below ? below.offsetTop - 1 : above ? above.offsetTop + above.offsetHeight - 1 : 0)}px`;
+    line.style.transform = `translateY(${Math.max(0, below ? below.top - 1 : above ? above.bottom - 1 : 0)}px)`;
   });
   list.addEventListener("dragleave", event => { if (!list.contains(event.relatedTarget)) line?.remove(); });
   list.addEventListener("drop", event => {
@@ -1219,20 +1227,31 @@ function relatedLinkState(snapshot, plugin, record, otherId) {
   else reason = fromState.reason;
   return { canRemove: false, reason, other, fromHas, toHas };
 }
+function firstById(tasks) {
+  const byId = new Map();
+  for (const task of tasks) if (task?.id && !byId.has(task.id)) byId.set(task.id, task);
+  return byId;
+}
+function relationRefuser(snapshot, tasks = snapshot.tasks) {
+  const prepared = graph.prepare(tasks), byId = firstById(tasks), storedById = tasks === snapshot.tasks ? byId : firstById(snapshot.tasks);
+  return (kind, from, to) => {
+    const reason = from === to ? graph.REASONS.self : prepared.refusal(kind, from, to);
+    if (reason) return t(reason);
+    const source = byId.get(from), target = byId.get(to);
+    const stored = record => storedById.get(record.id);
+    const editable = record => !stored(record) || (!conflicted(stored(record)) && !isQuarantinedTask(snapshot, stored(record)) && canEdit(stored(record), snapshot.actor));
+    if (kind === "related") {
+      if (graph.relatedOf(source).includes(to) || graph.relatedOf(target).includes(from)) return "";
+      return [source, target].some(record => (!stored(record) || holdsRelated(stored(record))) && editable(record)) ? ""
+        : t("Neither task can hold this relation for you: you may not edit them, or they are inline to-dos or older tasks.");
+    }
+    if (!editable(target)) return t("You may not edit “{title}”.", { title: plainTitleOf(target) });
+    if (kind === "parent" && ["owner", "participants"].includes(source.values.permission) && !editable(source)) return t("You may not add subtasks to “{title}”.", { title: plainTitleOf(source) });
+    return "";
+  };
+}
 function relationRefusal(snapshot, kind, from, to, tasks = snapshot.tasks) {
-  const reason = graph.refusal(tasks, kind, from, to);
-  if (reason) return t(reason);
-  const find = id => tasks.find(task => task.id === id), source = find(from), target = find(to);
-  const stored = record => snapshot.tasks.find(task => task.id === record.id);
-  const editable = record => !stored(record) || (!conflicted(stored(record)) && !isQuarantinedTask(snapshot, stored(record)) && canEdit(stored(record), snapshot.actor));
-  if (kind === "related") {
-    if (graph.relatedOf(source).includes(to) || graph.relatedOf(target).includes(from)) return "";
-    return [source, target].some(record => (!stored(record) || holdsRelated(stored(record))) && editable(record)) ? ""
-      : t("Neither task can hold this relation for you: you may not edit them, or they are inline to-dos or older tasks.");
-  }
-  if (!editable(target)) return t("You may not edit “{title}”.", { title: plainTitleOf(target) });
-  if (kind === "parent" && ["owner", "participants"].includes(source.values.permission) && !editable(source)) return t("You may not add subtasks to “{title}”.", { title: plainTitleOf(source) });
-  return "";
+  return relationRefuser(snapshot, tasks)(kind, from, to);
 }
 async function editRelation(plugin, id, field, change, shown) {
   for (let attempt = 0; ; attempt++) {
@@ -1294,6 +1313,6 @@ function relatedTasks(snapshot, record, idx) {
 }
 Object.assign(module.exports, {
   MEMBER_ROOT, docPolicyOf, isAccessBlocked, noteAccessRefusal, assertNoteAccess, memberTaskNotePath, taskCreateTargetPath,
-  isQuarantinedTask, relationSideState, relatedLinkState, relatedTasks, holdsRelated, draftTasks, relationRefusal, editRelation, addRelation, removeRelation, plainTitleOf,
+  isQuarantinedTask, relationSideState, relatedLinkState, relatedTasks, holdsRelated, draftTasks, relationRefusal, relationRefuser, editRelation, addRelation, removeRelation, plainTitleOf,
   taskIndexOf, compileTaskFilter, memberLabelMap,
 });

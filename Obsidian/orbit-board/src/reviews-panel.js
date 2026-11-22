@@ -4,8 +4,9 @@ const kit = require("../../orbit-collab-core/ui-kit");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { MOVES, VERDICTS, waitsFor } = require("../../orbit-collab-core/review-state");
 const { openTrajectory, reviewsApi, reviewSteps, performStep, doneText, REVIEW_STATES } = require("../../orbit-collab-core/trajectory");
-const { friendly, errorText, openMenu, commentsApi, collator } = require("./ui");
+const { friendly, errorText, openMenu, commentsApi, collator, kitControls } = require("./ui");
 const { itemRow, kindIcon, timeCell, syncPanelGroups } = require("./rows");
+const inlineMark = (parent, options) => kitControls().inlineMark(parent, options);
 
 const GROUPS = [
   ["pending", "eye", "accent"],
@@ -15,6 +16,7 @@ const GROUPS = [
 ];
 const RECENT = 30 * 86400000;
 const INVOLVED = "@involved";
+const REVIEW_FLASH_MS = 1800;
 
 function waitingFor(row, actor) {
   return waitsFor(row, actor, row.requester || "");
@@ -74,13 +76,14 @@ const reviewsPanel = {
         older = items.length - recent.length; items = recent;
       }
       if (!items.length) return [];
+      if (focus && items.some(row => row.path === focus)) this.unfoldForVisit(`reviews:${state}`, "reviews");
       const label = REVIEW_STATES[state].lane;
       return [{
         key: `reviews:${state}`,
         pageKey: `reviews:${state}`,
         datasetGroup: state,
         title: t(label),
-        icon: kindIcon(listDoc.createElement("span"), icon, "", tone),
+        get icon() { return kindIcon(listDoc.createElement("span"), icon, "", tone); },
         iconKey: `review:${icon}:${tone}`,
         count: items.length,
         folded: state === "approved" && !items.some(row => row.path === focus),
@@ -131,12 +134,8 @@ const reviewsPanel = {
     const title = kit.cell(node, "mod-title orbit-board-cell is-title");
     kit.el(title, "span", "orbit-board-title", friendly(row.title)).title = row.path;
     const marks = kit.el(title, "span", "orbit-board-marks");
-    if (row.round > 1) kit.el(marks, "span", "orbit-board-mark", t("Round {n}", { n: row.round }));
-    if (comments) {
-      const count = kit.el(marks, "span", "orbit-board-mark");
-      kindIcon(count, "message-square"); kit.el(count, "span", "", String(comments));
-      count.setAttribute("aria-label", t(comments === 1 ? "1 comment" : "{count} comments", { count: comments }));
-    }
+    if (row.round > 1) inlineMark(marks, { text: t("Round {n}", { n: row.round }) });
+    if (comments) inlineMark(marks, { icon: "message-square", text: String(comments), label: t(comments === 1 ? "1 comment" : "{count} comments", { count: comments }) });
     const folder = row.path.split("/").slice(0, -1).filter(Boolean).slice(-2).map(part => friendly(part)).join(" › ");
     const where = kit.cell(node, "mod-meta orbit-board-cell is-folder", folder);
     where.title = row.path;
@@ -147,9 +146,10 @@ const reviewsPanel = {
     const actions = kit.cell(node, "mod-actions orbit-board-cell is-actions orbit-board-hover-actions");
     const steps = row.next.filter(to => to !== "pending");
     if (steps.length) reviewSteps(actions, row, { app, steps, focusKey: key, report: (text, result) => this.reviewReport(row.path, text, result), onDone: to => this.reviewMoved(row.path, to) });
-    kit.iconButton(actions, { icon: "git-graph", label: t("Review trajectory"), size: "small", onClick: () => { void this.plugin.run("Review trajectory", () => openTrajectory(app, row.path), null, this); } }).dataset.focusKey = `${key}-trajectory`;
+    const trajectory = kit.iconButton(actions, { icon: "git-graph", label: t("Review trajectory"), size: "small", onClick: () => { void this.plugin.run("Review trajectory", () => openTrajectory(app, row.path), null, this); } });
+    trajectory.dataset.focusKey = `${key}-trajectory`; trajectory.dataset.action = "trajectory";
     const more = kit.iconButton(actions, { icon: "more-horizontal", label: t("More actions"), size: "small", onClick: event => openMenu(this.plugin, this.reviewMenu(row), event, more, this) });
-    more.dataset.focusKey = `${key}-more`; more.setAttribute("aria-haspopup", "menu");
+    more.dataset.focusKey = `${key}-more`; more.dataset.action = "more"; more.setAttribute("aria-haspopup", "menu");
     node.addEventListener("contextmenu", event => { event.preventDefault(); openMenu(this.plugin, this.reviewMenu(row), event, node, this); });
     this.renderReviewNote(row.path, node);
     return node;
@@ -223,13 +223,22 @@ const reviewsPanel = {
     const node = focus && this.reviewCards.get(focus);
     if (!node) return;
     this.flashCard(node);
-    view?.requestAnimationFrame?.(() => { if (node.isConnected) { node.scrollIntoView?.({ block: "nearest" }); node.focus?.({ preventScroll: true }); } });
+    const { frameScheduler } = require("../../orbit-core/runtime/frame");
+    frameScheduler(view).write(() => { if (node.isConnected) { node.scrollIntoView?.({ block: "nearest" }); node.focus?.({ preventScroll: true }); } });
   },
 
   flashCard(node) {
     node.classList.add("is-flash");
-    setTimeout(() => node.classList.remove("is-flash"), 1800);
+    const timers = this.reviewFlashTimers ||= new Set();
+    const timer = setTimeout(() => { timers.delete(timer); node.classList.remove("is-flash"); }, REVIEW_FLASH_MS);
+    timers.add(timer);
+  },
+
+  clearReviewTimers() {
+    for (const timer of this.reviewFlashTimers || []) clearTimeout(timer);
+    this.reviewFlashTimers?.clear();
+    for (const entry of this.reviewNotes?.values() || []) clearTimeout(entry.timer);
   },
 };
 
-module.exports = { reviewsPanel, waitingFor, refusal, INVOLVED };
+module.exports = { reviewsPanel, waitingFor, refusal, INVOLVED, REVIEW_FLASH_MS };

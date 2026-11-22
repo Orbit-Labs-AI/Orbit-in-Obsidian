@@ -555,9 +555,7 @@ test("PERF-03: orbit-board uses orbit-core leaf modules & selective locales whil
   for (const name of files) {
     const content = fs.readFileSync(path.join(srcDir, name), "utf8");
     assert.equal(/require\(["']\.\.\/\.\.\/orbit-collab-core\/i18n["']\)/.test(content), false, `${name} must not import orbit-collab-core/i18n`);
-    if (name !== "core.js") {
-      assert.equal(/require\(["']\.\/core["']\)/.test(content), false, `${name} must not import ./core`);
-    }
+    assert.equal(/require\(["']\.\/core["']\)/.test(content), false, `${name} must not import ./core`);
     assert.equal(/orbit-core\/collab\/(core|journal)(?:["']|\.js)/.test(content), false, `${name} must not import orbit-core/collab/core or journal directly`);
   }
 

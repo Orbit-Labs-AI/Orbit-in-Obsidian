@@ -33,9 +33,6 @@ test("PERF-10: incremental DOM patching preserves unchanged nodes across all 7 B
     f.makeRecord("decision", "d1", { title: "Keep architecture", status: "open", options: [{ id: "approve", label: "Approve" }, { id: "reject", label: "Reject" }], owner: "alice" }),
     f.makeRecord("decision", "d2", { title: "Change colors", status: "open", options: [{ id: "blue", label: "Blue" }, { id: "green", label: "Green" }], owner: "bob" }),
   ];
-  f.state.documentProps = [
-    { path: "docs/spec.md", values: { reviewStatus: "pending", reviewers: ["alice"], owner: "bob" }, heads: ["dp1"] },
-  ];
   const topicRow = {
     id: "t1",
     topicKind: "task",
@@ -136,15 +133,13 @@ test("PERF-10: incremental DOM patching preserves unchanged nodes across all 7 B
   f.bumpRevision(s => { s.tasks[1].values.title = "Unrelated task"; });
   assert.equal(mentionGroup.querySelector(".orbit-board-mention"), mentionRowBefore, "Unfolded mention row survives revision bump");
 
-  f.state.decisions[0].values.document = "docs/spec.md";
-  f.state.decisions[0].values.reviewers = ["alice"];
-  f.state.tasks.push(f.makeRecord("task", "rev-task", { title: "Review doc", status: "open", owner: "bob", assignees: ["alice"], document: "docs/spec.md" }));
-  f.view.selectTab("reviews");
+  const reviewRow = { path: "docs/spec.md", title: "Spec", state: "pending", reviewers: ["alice"], authors: ["bob"], round: 1, updated: Date.now(), decisionId: "", next: [] };
+  f.identityApi.reviews = { version: 1, list: () => [reviewRow], get: () => reviewRow, timeline: () => [] };
+  f.view.selectTab("reviews", "");
   const reviewRowBefore = f.view.board.querySelector(".orbit-board-review");
-  if (reviewRowBefore) {
-    f.bumpRevision(s => { s.tasks[1].values.title = "Other task"; });
-    assert.equal(f.view.board.querySelector(".orbit-board-review"), reviewRowBefore, "Reviews preserves unchanged row node");
-  }
+  assert.ok(reviewRowBefore, "Review row renders");
+  f.bumpRevision(s => { s.tasks[1].values.title = "Other task"; });
+  assert.equal(f.view.board.querySelector(".orbit-board-review"), reviewRowBefore, "Reviews preserves unchanged row node");
 
   f.view.selectTab("posts");
   const postGroup = f.view.board.querySelector(".orbit-ui-group");
@@ -224,14 +219,14 @@ test("PERF-12: whiteboard coalesces wheel/pan/move/connect via rAF, guards point
 
   const card1 = wb.cards.get("t1");
   f.view.wbMoveDrag({ clientX: 100, clientY: 100, button: 0, pointerId: 1, target: card1 }, card1, f.state.tasks[0]);
-  card1.emit("pointermove", { clientX: 140, clientY: 130 });
-  card1.emit("pointermove", { clientX: 180, clientY: 160 });
+  f.doc.emit("pointermove", { clientX: 140, clientY: 130 });
+  f.doc.emit("pointermove", { clientX: 180, clientY: 160 });
   const dT1T3BeforeRaf = pathT1T3.getAttribute("d");
   f.flushRaf();
   assert.notEqual(pathT1T3.getAttribute("d"), dT1T3BeforeRaf, "Incident path updates in rAF");
   assert.equal(pathT2T4.getAttribute("d"), dT2T4Before, "Non-incident edge path stays untouched during t1 move");
   assert.equal(f.plugin.dragged, "whiteboard");
-  card1.emit("pointercancel");
+  f.doc.emit("pointercancel");
   assert.equal(f.plugin.dragged, null, "pointercancel must clear dragged guard");
 
   const handle = card1.querySelector(".orbit-board-wb-handle");
@@ -407,7 +402,7 @@ test("S4-06 & S4-07: Decision panel handles Other-leading tie-break, 2-min count
   await f.cleanup();
 });
 
-test("S4-11: whiteboard auto-arrange spaces tall and related-only cards horizontally and handles ahead-of-local clock skew", async t => {
+test("S4-11: whiteboard auto-arrange spaces layer siblings by the card height, lays related-only cards out horizontally and handles ahead-of-local clock skew", async t => {
   const futureTs = Date.now() + 120_000;
   const futureIso = new Date(futureTs).toISOString();
   const f = await createBoardFixture({
@@ -436,7 +431,6 @@ test("S4-11: whiteboard auto-arrange spaces tall and related-only cards horizont
   const wb = f.view.wb;
   wb.viewport._rect = { left: 0, top: 0, right: 2400, bottom: 1600, width: 2400, height: 1600 };
   f.view.wbApply();
-  wb.cards.get("d-child1").offsetHeight = 260;
 
   const places = f.view.wbArrange(wb.nodes);
   const posParent = places.get("d-parent");
@@ -448,7 +442,7 @@ test("S4-11: whiteboard auto-arrange spaces tall and related-only cards horizont
   const posR4 = places.get("r4");
 
   assert.ok(posChild1.x > posParent.x, `Child layer x (${posChild1.x}) > parent layer x (${posParent.x})`);
-  assert.ok(posChild2.y >= posChild1.y + 260, `Sibling (${posChild2.y}) must sit below tall child1 (${posChild1.y} + 260)`);
+  assert.ok(Math.abs(posChild2.y - posChild1.y) >= 96, `Siblings (${posChild1.y}, ${posChild2.y}) sit a card height apart`);
 
   assert.notEqual(posR1.x, posR2.x, "Related-only pair r1 and r2 should be laid out horizontally, not stacked");
   const relatedXs = new Set([posR1.x, posR2.x, posR3.x, posR4.x]);

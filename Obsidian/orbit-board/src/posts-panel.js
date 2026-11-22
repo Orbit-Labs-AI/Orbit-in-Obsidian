@@ -2,9 +2,9 @@
 
 const kit = require("../../orbit-collab-core/ui-kit");
 const { t, language } = require("../../orbit-core/runtime/i18n");
-const { flashElement } = require("../../orbit-collab-core/reveal");
+const { flashElement } = require("../../orbit-core/collab/flash");
 const {
-  element, conflicted, friendly, errorText, commentsPlaceholder, commentsApi, collator, adminState, MENTION_KINDS, assigneesOf,
+  element, conflicted, friendly, errorText, COMMENTS_MISSING, commentsApi, collator, adminState, MENTION_KINDS, assigneesOf,
 } = require("./ui");
 const { itemRow, kindIcon, timeCell, threadLast, syncPanelGroups } = require("./rows");
 const { olderRow, coldTopics, thawTopics } = require("./decisions-panel");
@@ -100,10 +100,13 @@ function revealThread(comments, topicId, commentId = "") {
 const postsPanel = {
   renderPosts(snapshot) {
     const comments = commentsApi(this.app || this.plugin.app), filter = this.state.filters.assignee;
-    if (typeof comments?.topics !== "function") { commentsPlaceholder(this.board); return; }
+    const compact = this.opt("density", "posts") === "compact", lang = language();
+    const list = { mode: "posts", cols: "20px minmax(0, 1fr) 64px 76px", compact, className: "is-posts", detailCol: "2 / -1" };
+    const unavailable = (icon, text) => syncPanelGroups(this, { ...list, groups: [], empty: { icon, text } });
+    if (typeof comments?.topics !== "function") { unavailable("messages-square", t(COMMENTS_MISSING)); return; }
     let found;
     try { found = this.postTopics(snapshot, filter, this.state.filters.query); }
-    catch (error) { kit.empty(this.board, { icon: "triangle-alert", text: errorText(error) }); return; }
+    catch (error) { unavailable("triangle-alert", errorText(error)); return; }
     const service = this.plugin.provider()?.comments;
     const pending = topic => { try { return typeof service?.pendingUndo === "function" && service.pendingUndo((topic.comments || []).map(comment => comment.id)); } catch { return null; } };
     const live = topic => topic.comments?.some(comment => !comment.values.deleted);
@@ -116,8 +119,7 @@ const postsPanel = {
     const here = filters.here?.length ? this.plugin.lastNote || "" : "";
     const shown = listed.filter(topic => (state === "all" || resolvedOf(topic) === (state === "resolved")) && (!here || documentOf(topic) === here) && (!kinds.length || kinds.includes(topic.section)));
     const older = this.olderPosts(snapshot, kinds), narrowed = Boolean(filter || this.state.filters.query.trim());
-    const compact = this.opt("density", "posts") === "compact", lang = language();
-    const olderCount = narrowed ? 0 : older, olderBusy = Boolean(this.olderLoading?.has("posts"));
+    const olderCount = narrowed ? 0 : older;
     const app = this.app || this.plugin.app, isAdmin = adminState(app).admin;
     const canResolve = typeof service?.resolve === "function";
     const memberLabels = new Map((snapshot.members || []).map(m => [m.id, m.values?.label || ""]));
@@ -132,9 +134,13 @@ const postsPanel = {
     const names = collator();
     const orderedGroups = [...groups.values()].map(group => ({ ...group, last: group.topics.reduce((latest, topic) => topic.last > latest ? topic.last : latest, "") }))
       .sort((a, b) => newest(a.last, b.last) || Number(!a.path) - Number(!b.path) || names.compare(fileName(a.path), fileName(b.path)));
+    const revealing = this.focusPost && this.focusPost !== this.postsRevealed ? this.focusPost : null;
     const groupSpecs = orderedGroups.map(group => {
       const key = `posts:${group.key}`;
-      if (this.focusPost && group.topics.some(topic => topic.topicKind === this.focusPost.kind && topic.id === this.focusPost.id)) this.setFolded(key, false, "posts");
+      if (revealing && group.topics.some(topic => topic.topicKind === revealing.kind && topic.id === revealing.id)) {
+        this.unfoldForVisit(key, "posts");
+        this.postsRevealed = revealing;
+      }
       const title = group.path ? friendly(fileName(group.path)) || t("Untitled document") : t({ decision: "Decisions", mention: "Mentions" }[group.section] || "Tasks");
       const count = group.topics.filter(topic => !topic.ghost).length;
       const folder = group.path.split("/").slice(0, -1).join("/");
@@ -157,7 +163,7 @@ const postsPanel = {
           return JSON.stringify([
             topic.topicKind, topic.id, topic.title, topic.last, topic.ghost, resolvedOf(topic), place.lost,
             topic.source?.path, topic.record?.heads, topic.record?.archived, topic.record?.values?.anchor,
-            (topic.comments || []).map(c => [c.id, c.heads, c.values?.deleted, c.values?.resolved, c.values?.text]),
+            (topic.comments || []).map(c => [c.id, c.heads, c.values?.deleted, c.values?.resolved]), latest ? [latest.id, latest.values?.text] : null,
             snapshot.actor, snapshot.canWrite, isAdmin, canResolve, compact, lang,
             authors.map(id => memberLabels.get(id) || ""), latest ? [latest.values?.owner, memberLabels.get(latest.values?.owner) || ""] : null,
           ]);
@@ -166,12 +172,12 @@ const postsPanel = {
       };
     });
     syncPanelGroups(this, {
-      mode: "posts", cols: "20px minmax(0, 1fr) 64px 76px", compact, className: "is-posts", detailCol: "2 / -1",
+      ...list,
       groups: groupSpecs,
       empty: !shown.length ? { icon: "messages-square", text: t(listed.length ? "No discussions match these filters." : "No discussions match this member or search.") } : null,
       older: older ? {
         key: "posts",
-        sig: JSON.stringify([olderCount, narrowed, olderBusy, lang]),
+        sig: JSON.stringify([olderCount, narrowed, lang]),
         render: host => olderRow(this, host, { key: "posts", label: "Show older discussions", countLabel: "Show {count} older discussions",
           count: olderCount, items: ".orbit-board-post", narrowed, thaw: () => thawTopics(this.plugin, [{ kind: "thread" }, { kind: "decision" }]) }),
       } : null,
@@ -213,7 +219,10 @@ const postsPanel = {
     timeCell(row, topic.last);
     const actions = kit.cell(row, "mod-actions orbit-board-cell is-actions orbit-board-hover-actions");
     const readOnly = topic.ghost || (kind === "decision" && Boolean(topic.record?.archived));
-    if (typeof thread?.compose === "function" && !readOnly) kit.iconButton(actions, { icon: "message-square-plus", label: t(kind === "document" ? "Reply" : "Write a comment"), size: "small", onClick: () => thread.compose() }).dataset.focusKey = `${key}-reply`;
+    if (typeof thread?.compose === "function" && !readOnly) {
+      const reply = kit.iconButton(actions, { icon: "message-square-plus", label: t(kind === "document" ? "Reply" : "Write a comment"), size: "small", onClick: () => thread.compose() });
+      reply.dataset.focusKey = `${key}-reply`; reply.dataset.action = "reply";
+    }
     const admin = adminState(this.app || this.plugin.app);
     const targets = !readOnly && typeof api?.comments?.resolve === "function" ? resolveTargets(topic, api?.getActor?.(), admin.admin) : null;
     if (targets) {
@@ -232,7 +241,7 @@ const postsPanel = {
         }
         this.plugin.notify();
       }, control, this); } });
-      control.dataset.focusKey = `${key}-resolve`;
+      control.dataset.focusKey = `${key}-resolve`; control.dataset.action = resolved ? "reopen" : "resolve";
       if (partial) control.setAttribute("aria-label", t("Resolve your comments; the others' comments stay open until their authors resolve them."));
       if (close) control.setAttribute("aria-label", t("You are in charge of this item: mark the whole discussion as resolved, also while others' conversations are open. Any newer comment reopens it."));
       if (targets.admin) control.setAttribute("aria-label", t(resolved ? "Reopen this thread as an admin." : "Resolve this thread as an admin."));

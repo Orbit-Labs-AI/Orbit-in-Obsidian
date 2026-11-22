@@ -148,7 +148,7 @@ class SaveViewModal extends BoardModal {
     const update = () => {
       const snapshot = this.plugin.snapshot();
       if (!this.error) this.setStatus(this.banner, snapshot.canWrite ? "" : snapshot.reason);
-      this.save.disabled = !snapshot.canWrite || this.save.dataset.busy === "true";
+      this.save.disabled = !snapshot.canWrite;
     };
     this.showError = message => message ? this.setStatus(this.banner, message, "error") : update();
     this.watch(update);
