@@ -81,14 +81,25 @@ class Lists {
       ? memo.clustered
       : cluster(rows, { foldMinutes, threadMinutes }).map(entry => ({ ...entry, read: entry.rows.every(row => row.read) }));
     const mentions = this.mentionEntries(actor, api, reminders, rows, { record: keep });
-    const entries = mentions.length
-      ? [...clustered, ...mentions].sort((a, b) => b.at - a.at || String(a.id).localeCompare(String(b.id)))
+    const provided = this.providedEntries(actor, this.providedActivityOf?.get(reminders), store, { record: keep });
+    const extra = mentions.length || provided.length ? [...mentions, ...provided] : null;
+    const entries = extra
+      ? [...clustered, ...extra].sort((a, b) => b.at - a.at || String(a.id).localeCompare(String(b.id)))
       : clustered;
     this.activityEntriesMemo = {
       actor, api, reminders, bucket, store, epoch: this.epoch, rev: this.markRevision || 0,
-      foldMinutes, threadMinutes, feedKey, rows, clustered, recorded: keep || !mentions.length, entries,
+      foldMinutes, threadMinutes, feedKey, rows, clustered, recorded: keep || !extra, entries,
     };
     return entries;
+  }
+  providedEntries(actor, list, store, { record: keep = true } = {}) {
+    if (!Array.isArray(list) || !list.length) return [];
+    const untimed = list.filter(row => !row.at), times = untimed.length ? this.arrivals(actor, untimed, { record: keep }) : null;
+    return list.map(row => {
+      const item = { ...row, group: `provided:${row.id}`, at: row.at || times?.get(row.id) || Date.now(), count: 1, senders: row.sender ? [row.sender] : [] };
+      item.read = this.activityRead(item, store);
+      return { ...item, rows: [item] };
+    });
   }
   mentionEntries(actor, api, reminders, rows, { record: keep = true } = {}) {
     const list = (reminders || []).filter(row => isNews(row) && !row.acknowledged);

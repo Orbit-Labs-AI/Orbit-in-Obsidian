@@ -4,7 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { loadLocal } = require("../../orbit-collab-core/test/load.cjs");
+const { loadLocal, createSandbox } = require("../../orbit-collab-core/test/load.cjs");
 
 class Node {
   constructor(tag, document) {
@@ -262,23 +262,19 @@ test("PERF-03: orbit-notify uses leaf runtime/collab imports only and registers 
     }
   }
 
-  const Plugin = loadLocal(
-    path.resolve(srcDir, "plugin.js"),
-    makeHost({ lang: "en" }),
-    { append: "\nmodule.exports.__i18n = require('../../orbit-core/runtime/i18n');\nmodule.exports.__resolveLanguage = resolveLanguage;\nmodule.exports.__ensureCatalogs = ensureCatalogs;" }
-  );
+  const sandbox = createSandbox(makeHost({ lang: "en" }));
+  sandbox.require(path.resolve(srcDir, "plugin.js"));
+  const i18n = sandbox.require(path.resolve(srcDir, "../../orbit-core/runtime/i18n.js"));
 
   for (const key of literalKeys) {
-    assert.equal(Plugin.__i18n.hasTranslation(key), true, `Missing translation for key: ${key}`);
+    assert.equal(i18n.hasTranslation(key), true, `Missing translation for key: ${key}`);
   }
-  Plugin.__i18n.resetCatalogs([]);
-  assert.equal(Plugin.__i18n.hasTranslation("Start voting"), false);
-  Plugin.__ensureCatalogs();
-  Plugin.__i18n.configureI18n(() => "zh-CN");
-  assert.equal(Plugin.__i18n.t("Start voting"), "开始投票");
-  assert.equal(Plugin.__i18n.t("No widgets on the board."), "面板上没有组件。");
-  assert.equal(Plugin.__i18n.t("{columns} × {rows}", { columns: 3, rows: 2 }), "3 列 × 2 行");
+  i18n.configureI18n(() => "zh-CN");
+  assert.equal(i18n.t("Start voting"), "开始投票");
+  assert.equal(i18n.t("No widgets on the board."), "面板上没有组件。");
+  assert.equal(i18n.t("{columns} × {rows}", { columns: 3, rows: 2 }), "3 列 × 2 行");
 
-  assert.equal(Plugin.__resolveLanguage({}), "en");
-  assert.equal(Plugin.__resolveLanguage({ plugins: { plugins: { "orbit-identity": { settings: { language: "zh-CN" } } } } }), "zh-CN");
+  const languageOf = app => i18n.languageResolver(app, { preferredBy: "orbit-identity" })();
+  assert.equal(languageOf({}), "en");
+  assert.equal(languageOf({ plugins: { plugins: { "orbit-identity": { settings: { language: "zh-CN" } } } } }), "zh-CN");
 });

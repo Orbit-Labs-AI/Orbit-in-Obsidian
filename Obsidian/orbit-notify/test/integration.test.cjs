@@ -1,7 +1,11 @@
 "use strict";
 const test = require("node:test"), assert = require("node:assert/strict");
 const path = require("node:path"), fs = require("node:fs");
-const { loadLocal } = require("../../orbit-collab-core/test/load.cjs");
+const { loadLocal, createSandbox } = require("../../orbit-collab-core/test/load.cjs");
+const loadNotify = host => {
+  const sandbox = createSandbox(host), src = name => path.resolve(__dirname, "../src", name);
+  return { Notify: sandbox.require(src("plugin.js")), ReminderView: sandbox.require(src("view.js")).ReminderView, BulletinView: sandbox.require(src("bulletin.js")).BulletinView };
+};
 const { Journal, newId, ROOT } = require("../../orbit-collab-core/core");
 const { NotificationDelivery } = require("../../orbit-collab-core/notifications");
 const { collectReminders } = loadLocal(path.resolve(__dirname, "../../orbit-collab-core/reminders.js"), { Modal: class {} });
@@ -63,11 +67,11 @@ test("notification implementation is the generated pi-notify mirror with its com
   assert.equal(mirror, generatedMirrorText("Pi/pi-notify/shared/notification.js", source));
 });
 test("inbox clears the previous identity's content before an asynchronous snapshot", async () => {
-  const Plugin = loadLocal(path.resolve(__dirname, "../src/plugin.js"), { Plugin: class {}, ItemView: class { constructor(content) { this.contentEl = content; } }, PluginSettingTab: class {}, Notice: class {} }, { append: "\nmodule.exports.ReminderView = ReminderView;" });
+  const { ReminderView } = loadNotify({ Plugin: class {}, ItemView: class { constructor(content) { this.contentEl = content; } }, PluginSettingTab: class {}, Notice: class {} });
   let cleared = 0, finish;
   const content = { replaceChildren() { cleared++; } }, api = { getActor: () => "bob" };
   const plugin = { provider: () => api, current: () => true, snapshot: () => new Promise(resolve => { finish = resolve; }) };
-  const view = new Plugin.ReminderView(content, plugin); view.alive = true; view.actor = "alice";
+  const view = new ReminderView(content, plugin); view.alive = true; view.actor = "alice";
   const pending = view.render(); assert.equal(cleared, 1);
   view.alive = false; finish({ rows: [], actor: "bob", api }); await pending; assert.equal(cleared, 1);
 });
@@ -85,13 +89,12 @@ test("Obsidian adapter rechecks live provider and opens right sidebar, not a mod
 test("a reload or an unload of Notify marks no team activity as seen; the member's own close of a tab they looked at does", async () => {
   const pending = [];
   class Component { unload() { for (const view of this.views || []) pending.push(view.onClose()); } }
-  const Notify = loadLocal(path.resolve(__dirname, "../src/plugin.js"), { Plugin: Component, ItemView: class { constructor(leaf) { this.leaf = leaf; } }, PluginSettingTab: class {}, Notice: class {} },
-    { append: "\nmodule.exports.BulletinView = BulletinView;" });
+  const { Notify, BulletinView } = loadNotify({ Plugin: Component, ItemView: class { constructor(leaf) { this.leaf = leaf; } }, PluginSettingTab: class {}, Notice: class {} });
   const setup = () => {
     const plugin = new Notify(), marks = [], warnings = [];
     plugin.active = true; plugin.logger = { warn: (event, data) => warnings.push([event, data?.error]) };
     plugin.markVisit = async head => { marks.push(head); };
-    const view = new Notify.BulletinView({}, plugin);
+    const view = new BulletinView({}, plugin);
     Object.assign(view, { range: "visit", shownHead: "abc", activeMs: 6000 });
     plugin.views = [view];
     return { plugin, view, marks, warnings };
@@ -110,36 +113,36 @@ test("a reload or an unload of Notify marks no team activity as seen; the member
 test("a hidden inbox is no unsaved work: Orbit Sync's busy check lets it reload Notify after an update", () => {
   const { pluginBusy } = require("../../orbit-sync/src/config-apply");
   class ItemView { constructor(leaf) { this.leaf = leaf; this.contentEl = { isConnected: true, isShown: () => false, ownerDocument: { hidden: false } }; } }
-  const Notify = loadLocal(path.resolve(__dirname, "../src/plugin.js"), { Plugin: class {}, ItemView, PluginSettingTab: class {}, Notice: class {} },
-    { append: "\nmodule.exports.ReminderView = ReminderView; module.exports.BulletinView = BulletinView;" });
+  const { Notify, ReminderView, BulletinView } = loadNotify({ Plugin: class {}, ItemView, PluginSettingTab: class {}, Notice: class {} });
   const plugin = new Notify(), leaf = view => ({ view, getViewState: () => ({ type: view.getViewType() }) });
-  const inbox = new Notify.ReminderView(null, plugin), board = new Notify.BulletinView(null, plugin), note = { view: {}, getViewState: () => ({ type: "markdown" }) };
+  const inbox = new ReminderView(null, plugin), board = new BulletinView(null, plugin), note = { view: {}, getViewState: () => ({ type: "markdown" }) };
   inbox.alive = true; inbox.queue();
   const app = { plugins: { plugins: { "orbit-notify": plugin } }, workspace: { activeLeaf: note, rootSplit: { children: [note, leaf(board)] }, rightSplit: { children: [leaf(inbox)] }, leftSplit: { children: [] } } };
   assert.equal(pluginBusy(app, "orbit-notify"), false);
   for (const view of [inbox, board]) for (const name of ["dirty", "isDirty", "semaphores"]) assert.equal(name in view, false, `${view.getViewType()} has ${name}`);
   assert.equal(inbox.redrawWhenShown, true);
 });
-test("at a start only a failure that passes by itself (Identity not ready yet) retries quietly; any other is logged at once", async () => {
+test("at a start only a failure that passes by itself (Identity not ready yet) waits quietly for Identity's reminders; any other is logged at once", async () => {
   const Notify = loadLocal(path.resolve(__dirname, "../src/plugin.js"), { Plugin: class {}, ItemView: class {}, PluginSettingTab: class {}, Notice: class {} });
-  const plugin = new Notify(), warnings = [];
-  Object.assign(plugin, { active: true, cycled: false, readySince: Date.now(), app: { workspace: { trigger() {} } },
-    logger: { warn: (event, data) => warnings.push([event, data?.error]), span: () => ({ end() {} }) } });
-  try {
-    await plugin.run(() => { throw new TypeError("A fault."); }, false);
-    assert.deepEqual(warnings, [["notify.failed", "A fault."]]); assert.equal(plugin.startTimer, undefined);
-    await plugin.run(() => { throw Object.assign(new Error("Local reminders are not ready."), { notReady: true }); }, false);
-    assert.equal(warnings.length, 1); assert.ok(plugin.startTimer);
-    clearTimeout(plugin.startTimer); plugin.startTimer = undefined;
-    plugin.delivery = { state: {} };
-    await assert.rejects(plugin.refresh(), error => error.notReady === true && /Enable Orbit Identity/.test(error.message));
-    let failure = new Error("Local reminders are not ready.");
-    const api = { version: 1, getActor: () => "bob", errors: () => [], workspace: { diagnostics: [] }, request: async () => { throw failure; } };
-    plugin.app = { plugins: { plugins: { "orbit-identity": { api } } }, workspace: { trigger() {} } };
-    await assert.rejects(plugin.snapshot(), error => error === failure && error.notReady === true);
-    failure = new TypeError("A fault in Identity.");
-    await assert.rejects(plugin.snapshot(), error => error === failure && error.notReady === undefined);
-  } finally { clearTimeout(plugin.startTimer); }
+  const plugin = new Notify(), warnings = [], waits = [];
+  Object.assign(plugin, { active: true, lifetime: new AbortController(), app: { workspace: { trigger() {} } },
+    logger: { warn: (event, data) => warnings.push([event, data?.error]), span: () => ({ end() {} }) },
+    startup: { reached: () => false, schedule: (task, options) => { waits.push(options); return new Promise(() => {}); } } });
+  await plugin.run(() => { throw new TypeError("A fault."); }, false);
+  assert.deepEqual(warnings, [["notify.failed", "A fault."]]); assert.equal(waits.length, 0);
+  await plugin.run(() => { throw Object.assign(new Error("Local reminders are not ready."), { notReady: true }); }, false);
+  assert.equal(warnings.length, 1); assert.deepEqual(waits.map(options => options.after), [["identity:reminders"]]);
+  plugin.delivery = { state: {} };
+  const { cycleRunner } = require("../src/refresh-loop");
+  plugin.cycles = cycleRunner(() => plugin.cycle());
+  await assert.rejects(plugin.refresh(), error => error.notReady === true && /Enable Orbit Identity/.test(error.message));
+  let failure = new Error("Local reminders are not ready.");
+  const api = { version: 1, getActor: () => "bob", errors: () => [], workspace: { diagnostics: [] }, request: async () => { throw failure; } };
+  plugin.app = { plugins: { plugins: { "orbit-identity": { api } } }, workspace: { trigger() {} } };
+  await assert.rejects(plugin.snapshot(), error => error === failure && error.notReady === true);
+  failure = new TypeError("A fault in Identity.");
+  await assert.rejects(plugin.snapshot(), error => error === failure && error.notReady === undefined);
+  plugin.cycles.dispose();
 });
 test("mentionEntries produces non-circular entries safe for ReminderView dataKey serialization", () => {
   const Notify = loadLocal(path.resolve(__dirname, "../src/plugin.js"), { Plugin: class {}, ItemView: class {}, PluginSettingTab: class {}, Notice: class {} });

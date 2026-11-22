@@ -1,9 +1,10 @@
 "use strict";
-const { revealChange } = require("../../orbit-collab-core/changes");
 const { openPlace, clickMode } = require("../../orbit-collab-core/reveal");
+const { PROVIDED_KIND } = require("./providers");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { isNews, CANDIDATES, basename, record, reviewUi } = require("./common");
-const navigation = () => require("../../orbit-collab-core/reminders");
+const navigation = () => require("../../orbit-collab-core/reminder-targets");
+const changeViews = () => require("../../orbit-collab-core/changes");
 class Navigation {
   async openConflict(id, { reveal = false, event = null } = {}) {
     const sync = this.syncApi(), item = (await this.conflicts({ fresh: true })).find(entry => entry.id === id);
@@ -18,7 +19,7 @@ class Navigation {
     return result;
   }
   async openTarget(actor, id, api) {
-    if (!this.current(actor, api)) throw new Error("Identity changed. Open the current reminder inbox instead.");
+    if (!this.sameIdentity(actor, api)) throw new Error("Identity changed. Open the current reminder inbox instead.");
     if (!id) return this.openInbox();
     if (this.delivery?.inbox(actor).some(row => row.id === id)) return this.openActivity(actor, id, api);
     const { rows } = await this.snapshot(), result = await this.openReminder(actor, id, api);
@@ -29,6 +30,13 @@ class Navigation {
   openMode(event = null) { return clickMode(event, this.device?.openIn || "reuse"); }
   async openMention(actor, entry, api, event = null) {
     const result = await this.openReminder(actor, entry.id, api, entry.reminder, event);
+    if (!this.sameIdentity(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
+    this.markActivity([entry.id], true);
+    return result;
+  }
+  async openProvided(actor, entry, api, event = null) {
+    if (!this.sameIdentity(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
+    const result = await this.provided.open(entry.id, event);
     if (!this.sameIdentity(actor, api)) throw new Error("Identity changed. Refresh before acting on notifications.");
     this.markActivity([entry.id], true);
     return result;
@@ -88,7 +96,7 @@ class Navigation {
     let reopen = mode;
     if (row.kind === "edit" && row.change && typeof row.change === "object") {
       let flashed = false;
-      try { flashed = await revealChange(app, row.change, { line, path, newLeaf: mode, git: await this.gitReader().catch(() => null) }); } catch { flashed = false; }
+      try { flashed = await changeViews().revealChange(app, row.change, { line, path, newLeaf: mode, git: await this.gitReader().catch(() => null) }); } catch { flashed = false; }
       if (flashed) return null;
       reopen = "reuse";
     }
@@ -142,6 +150,7 @@ class Navigation {
     if (current && (current.api !== api || current.actor !== actor)) throw new Error("Reminder changed or was acknowledged; refresh the inbox.");
     const row = current?.rows.find(item => item.id === id) || (shown?.id === id && (shown.ended || shown.archivedAt || isNews(shown)) ? shown : null) || this.snapshotRow(id);
     if (!row) throw new Error("Reminder changed or was acknowledged; refresh the inbox.");
+    if (row.kind === PROVIDED_KIND) return this.provided.open(row.id, event);
     const mode = this.openMode(event);
     if (row.kind === "sync") return this.openConflict(row.targetId, { reveal: true, event });
     if (row.kind === "release") return this.openRelease(row.targetId, "notes", event);

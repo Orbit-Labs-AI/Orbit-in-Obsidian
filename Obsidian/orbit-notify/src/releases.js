@@ -1,16 +1,16 @@
 "use strict";
-const { Modal } = require("obsidian");
+const { Modal, ButtonComponent } = require("obsidian");
 const { rowId } = require("../../orbit-collab-core/notifications");
 const { archivedPath, protectedPath, safePath } = require("../../orbit-collab-core/markdown");
 const { validLogin } = require("../../orbit-core/runtime/login");
 const { digest } = require("../../orbit-collab-core/markdown");
 const { place } = require("../../orbit-collab-core/store-layout");
-const { teamConfigPath, rootNames } = require("../../orbit-collab-core/vault-paths");
 const { openPlace } = require("../../orbit-collab-core/reveal");
 const { t } = require("../../orbit-core/runtime/i18n");
-const { RELEASES, DAY, HASH, readGitHeadSignature } = require("./common");
+const { RELEASES, DAY, HASH } = require("./common");
 const RELEASE_FILE = /^([a-z0-9][a-z0-9-]{0,63})-v(\d{1,4}\.\d{1,4}\.\d{1,6})\.json$/;
 const RELEASE_KEYS = "at,build,by,guide,notes,plugins,schema,summary,title,tool,version", PROMPT_MAX = 8000;
+const RELEASES_MAX_AGE_MS = 600000, RELEASE_RETRY_MS = 60000, RELEASE_RECORD_MAX_BYTES = 16384, RELEASES_LISTED_MAX = 50;
 function releasePage(app, path) {
   if (typeof path !== "string" || !safePath(path) || protectedPath(path) || archivedPath(path, app)) return null;
   const file = app.vault.getAbstractFileByPath(path);
@@ -71,16 +71,12 @@ class Releases {
     return (this.releasesRun ||= this.readReleases({ force }).finally(() => { this.releasesRun = null; }));
   }
   async readReleases({ force = false } = {}) {
+    const now = Date.now(), memo = this.releasesMemo;
+    if (!force && memo && now - memo.at < RELEASES_MAX_AGE_MS && !(this.nextReleaseRetry && now >= this.nextReleaseRetry)) return memo.rows;
     const adapter = this.app?.vault?.adapter, folder = place("releases"), cache = (this.releaseCache ||= new Map());
-    const root = adapter?.getBasePath?.() || "";
-    try { if (!root || !await adapter.exists(folder)) { this.releasesMemo = null; return []; } } catch { return []; }
-    const now = Date.now();
-    const headSig = await readGitHeadSignature(root, folder);
-    if (!force && headSig && this.releasesMemo && this.releasesMemo.head === headSig && now - this.releasesMemo.at < 600000 && !(this.nextReleaseRetry && now >= this.nextReleaseRetry)) {
-      return this.releasesMemo.rows;
-    }
-    let maintainers = [];
-    try { const config = JSON.parse(await adapter.read(teamConfigPath(rootNames(this.app), "sync.json"))); maintainers = Array.isArray(config?.maintainers) ? config.maintainers.filter(validLogin) : []; } catch { maintainers = []; }
+    const remember = rows => { this.releasesMemo = { at: now, rows }; return rows; };
+    try { if (!adapter?.getBasePath?.() || !await adapter.exists(folder)) return remember([]); } catch { return []; }
+    const maintainers = await this.maintainerLogins();
     if (!maintainers.length) return [];
     let files = [];
     try {
@@ -88,22 +84,22 @@ class Releases {
         .map(path => ({ path, match: RELEASE_FILE.exec(path.slice(folder.length + 1)) }))
         .filter(item => item.match);
       parsed.sort((a, b) => a.match[1].localeCompare(b.match[1]) || compareVersions(a.match[2], b.match[2]) || a.path.localeCompare(b.path));
-      files = parsed.slice(-50).map(item => item.path);
+      files = parsed.slice(-RELEASES_LISTED_MAX).map(item => item.path);
     } catch { files = []; }
-    const listed = [];
-    for (const path of files) {
+    const read = async path => {
       try {
         const stat = await adapter.stat(path), stamp = `${stat?.mtime}:${stat?.size}`;
         let entry = cache.get(path);
         if (entry?.stamp !== stamp) {
-          if (!(stat?.size <= 16384)) throw new Error("Release record too large.");
+          if (!(stat?.size <= RELEASE_RECORD_MAX_BYTES)) throw new Error("Release record too large.");
           const text = await adapter.read(path);
           entry = { stamp, text, record: validRelease(JSON.parse(text), path.slice(folder.length + 1)) };
           cache.set(path, entry);
         }
-        if (entry.record) listed.push({ path, entry, key: digest(JSON.stringify([path, entry.text, maintainers])) });
-      } catch { cache.set(path, { stamp: "", text: "", record: null }); }
-    }
+        return entry.record ? { path, entry, key: digest(JSON.stringify([path, entry.text, maintainers])) } : null;
+      } catch { cache.set(path, { stamp: "", text: "", record: null }); return null; }
+    };
+    const listed = (await Promise.all(files.map(read))).filter(Boolean);
     const trusted = this.trustedReleases(), retry = (this.releaseRetry ||= new Map()), refused = (this.releaseRefused ||= new Set());
     const pending = listed.filter(item => !trusted.has(item.key) && !refused.has(item.key) && !(retry.get(item.path) > now));
     let retryAt = 0;
@@ -114,15 +110,13 @@ class Releases {
       span?.end?.({ records: pending.length });
       for (const item of pending) {
         const list = history?.get(item.path);
-        if (!list?.length) { const until = now + 60000; retry.set(item.path, until); retryAt = retryAt ? Math.min(retryAt, until) : until; continue; }
+        if (!list?.length) { const until = now + RELEASE_RETRY_MS; retry.set(item.path, until); retryAt = retryAt ? Math.min(retryAt, until) : until; continue; }
         if (trustedRelease(item.entry.record, list, maintainers)) trusted.add(item.key); else refused.add(item.key);
       }
       this.saveTrustedReleases(trusted);
     }
     this.nextReleaseRetry = retryAt;
-    const rows = listed.filter(item => trusted.has(item.key)).map(item => ({ ...item.entry.record, path: item.path }));
-    if (headSig) this.releasesMemo = { head: headSig, at: now, rows };
-    return rows;
+    return remember(listed.filter(item => trusted.has(item.key)).map(item => ({ ...item.entry.record, path: item.path })));
   }
   trustedReleases() {
     if (this.trusted) return this.trusted;
@@ -195,12 +189,11 @@ class Releases {
       modal.titleEl.setText(t("Restart Obsidian?"));
       modal.contentEl.createEl("p", { text: t("Obsidian reloads now and every plugin starts with its installed version. Unsaved changes are kept by Obsidian.") });
       const bar = modal.contentEl.createDiv({ cls: "modal-button-container" });
-      const go = bar.createEl("button", { text: t("Restart"), cls: "mod-cta" }), cancel = bar.createEl("button", { text: t("Cancel") });
-      go.addEventListener("click", () => { modal.close(); resolve(true); this.app.commands?.executeCommandById?.("app:reload"); });
-      cancel.addEventListener("click", () => { modal.close(); resolve(false); });
+      new ButtonComponent(bar).setButtonText(t("Restart")).setCta().onClick(() => { resolve(true); modal.close(); this.app.commands?.executeCommandById?.("app:reload"); });
+      new ButtonComponent(bar).setButtonText(t("Cancel")).onClick(() => { resolve(false); modal.close(); });
       modal.onClose = () => resolve(false);
       modal.open();
     });
   }
 }
-module.exports = { Releases, compareVersions, compareBuilds };
+module.exports = { Releases, compareVersions, trustedRelease, validRelease, RELEASES_MAX_AGE_MS, RELEASE_RETRY_MS, RELEASE_RECORD_MAX_BYTES, RELEASES_LISTED_MAX };

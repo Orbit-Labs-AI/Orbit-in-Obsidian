@@ -11,10 +11,11 @@ const { validLogin } = require("../../orbit-core/runtime/login");
 const { openPlace } = require("../../orbit-collab-core/reveal");
 const { t, language } = require("../../orbit-core/runtime/i18n");
 const { PAGE, sentinel } = require("../../orbit-collab-core/windowed-list");
+const loadState = () => require("../../orbit-core/ui/load-state");
+const loading = () => require("../../orbit-core/ui/loading");
 const { DAY, memberList } = require("./common");
 const feed = require("./team-feed");
-const { createStatsBoard, boardState, dateText, RANGES: STATS_RANGES } = require("./stats-view");
-const { teamModel } = require("./stats-team");
+const statsView = () => require("./stats-view");
 
 const BULLETIN = "orbit-notify-bulletin";
 const RANGES = [["visit", "Since your last visit"], ["today", "Today"], ["week", "7 days"], ["month", "30 days"]];
@@ -34,6 +35,21 @@ const VERBS = { created: "created {item}", edited: "edited {item}", moved: "move
 const editKey = row => (row.type === "edited" && row.base ? `e\u0000${row.base}:${row.start}\u0000${row.last}:${row.gitPath}` : row.type === "created" && row.last ? `c\u0000${row.last}:${row.gitPath}` : "");
 const SEARCH_TEXTS = new WeakMap();
 const FEED_MEMO_MAX = 12;
+const FEED_CHUNK_COMMITS = 100;
+const BULLETIN_ROW_CACHE_MAX = 300;
+const BULLETIN_CHECKS_MAX = 4000;
+const BULLETIN_DATA_TTL_MS = 60000;
+const BULLETIN_SKELETON_ROWS = 8;
+const MINUTE_MS = 60000;
+class BoundedCache extends Map {
+  constructor(max) { super(); this.max = max; }
+  set(key, value) {
+    super.delete(key);
+    super.set(key, value);
+    while (this.size > this.max) super.delete(this.keys().next().value);
+    return this;
+  }
+}
 
 class BulletinView extends ItemView {
   constructor(leaf, plugin) {
@@ -41,7 +57,8 @@ class BulletinView extends ItemView {
     this.activeSince = 0; this.activeMs = 0; this.shownHead = ""; this.data = null;
     this.mode = "feed"; this.board = null; this.feedRead = false;
     this.checks = new Map(); this.expanded = new Set();
-    this.feedMemo = new Map(); this.countsMemo = new Map(); this.rowNodes = new Map();
+    this.feedMemo = new Map(); this.countsMemo = new Map(); this.rowNodes = new BoundedCache(BULLETIN_ROW_CACHE_MAX);
+    this.loads = null; this.surface = null; this.feedHost = null; this.frame = null; this.shownAt = 0; this.readRange = ""; this.cancelStatsRead = null; this.cancelStatsRefresh = null;
   }
   getViewType() { return BULLETIN; }
   getDisplayText() { return t("Team activity"); }
@@ -50,10 +67,22 @@ class BulletinView extends ItemView {
     this.contentEl.classList.add("orbit-notify-bulletin");
     if (this.leaf.getRoot?.() !== this.app.workspace.rootSplit) { window.setTimeout(() => { void this.plugin.openBulletin({ focus: false }).then(() => this.leaf.detach()); }, 0); return; }
     this.registerEvent(this.app.workspace.on("active-leaf-change", leaf => { this.track(leaf); if (leaf === this.leaf) this.times(); }));
+    this.registerEvent(this.app.workspace.on("orbit-language:changed", () => this.relabel()));
+    for (const name of ["orbit-identity:loaded", "orbit-identity:changed"]) this.registerEvent(this.app.workspace.on(name, () => { if (this.board?.stats?.coverage?.note) this.statsStale(); }));
+    this.register(require("../../orbit-core/runtime/change-bus").changeBus(this.app).subscribe(["git.head"], () => this.statsStale()));
     this.mode = this.state().view;
     this.track(this.app.workspace.activeLeaf);
     this.build();
-    if (this.mode === "stats") this.showStats(); else await this.read();
+    if (this.mode === "stats") this.showStats(); else void this.read();
+  }
+  relabel() {
+    if (!this.bar) return;
+    const value = this.loads?.snapshot?.value ?? null;
+    this.cancelStatsRead?.(); this.cancelStatsRead = null; this.cancelStatsRefresh?.(); this.cancelStatsRefresh = null;
+    this.board?.destroy(); this.board = null;
+    this.build(value);
+    if (this.mode === "stats") this.showStats();
+    else if (!value) void this.read();
   }
   track(leaf) {
     const now = Date.now();
@@ -63,15 +92,21 @@ class BulletinView extends ItemView {
   async onClose() {
     this.track(null); this.generation++; this.drawing++; this.end?.disconnect(); this.resizer?.disconnect();
     this.feedMemo.clear(); this.countsMemo.clear(); this.rowNodes.clear();
+    this.cancelStatsRead?.(); this.cancelStatsRead = null; this.cancelStatsRefresh?.(); this.cancelStatsRefresh = null; this.disposeFeedLoading();
     this.board?.destroy(); this.board = null;
     if (this.plugin.unloading || !this.plugin.active || this.range !== "visit" || !this.shownHead || this.activeMs < VISIT_MS) return;
-    try { await this.plugin.markVisit(this.shownHead); }
+    try { await this.plugin.markVisit(this.shownHead, this.shownAt); }
     catch (error) { this.plugin.logger?.warn?.("notify.visit-failed", { error: error?.name || "Error" }); }
   }
+  disposeFeedLoading() {
+    this.loads?.destroy(); this.surface?.destroy();
+    this.loads = null; this.surface = null; this.feedHost = null; this.frame = null;
+  }
   state() { return this.plugin.bulletinState(); }
-  setState(patch) { this.plugin.saveBulletin(patch); this.render(); }
+  patchFilters(patch) { this.plugin.saveBulletin(patch); this.render(); }
 
-  build() {
+  build(value = null) {
+    this.disposeFeedLoading();
     const root = this.contentEl;
     root.replaceChildren();
     root.classList.toggle("is-stats", this.mode === "stats");
@@ -96,12 +131,12 @@ class BulletinView extends ItemView {
     this.typeButton = control("list-filter", "Type", "types", "3", () => this.typeMenu());
     this.groupButton = control("layers", "Group by", "grouping", "2", () => this.groupMenu());
     this.foldButton = control("chevrons-down-up", "Fold all", "fold", "1", () => this.foldAll(), false);
-    this.refreshButton = control("refresh-cw", "Refresh", "refresh", "1", () => { void this.read(); }, false);
-    this.seen = kit.button(bar.end, { label: t("Mark all as seen"), variant: "primary", onClick: () => this.act(async () => { await this.plugin.markVisit(this.shownHead); this.range = "visit"; await this.read(); }, this.seen) });
+    this.refreshButton = control("refresh-cw", "Refresh", "refresh", "1", () => { void loading().runBusy(this.refreshButton, () => this.read()); }, false);
+    this.seen = kit.button(bar.end, { label: t("Mark all as seen"), variant: "primary", onClick: () => this.act(async () => { await this.plugin.markVisit(this.shownHead, this.shownAt); this.range = "visit"; await this.read(); }, this.seen) });
     this.seen.dataset.action = "seen";
     this.feedControls = { start: [this.rangeButton], end: [this.search.el, this.memberButton, this.typeButton, this.groupButton, this.foldButton, this.refreshButton, this.seen] };
-    const stats = this.state().stats;
-    this.statsRange = kit.segmented(bar.start, { options: STATS_RANGES.map(days => ({ id: String(days), label: days === 365 ? t("1 year") : t("{count} days", { count: days }) })),
+    const stats = statsView().boardState(this.state().stats);
+    this.statsRange = kit.segmented(bar.start, { options: statsView().RANGES.map(days => ({ id: String(days), label: days === 365 ? t("1 year") : t("{count} days", { count: days }) })),
       value: String(stats.range), label: t("Range"), onChange: id => this.board?.setRange(Number(id)) });
     Object.assign(this.statsRange.el.dataset, { action: "stats-range", fold: "2" });
     const quiet = (label, icon, action, fold, onClick, variant = "quiet") => {
@@ -112,7 +147,7 @@ class BulletinView extends ItemView {
     this.scopeButton = quiet("All members", undefined, "scope", "3", () => this.board?.openScopes(this.scopeButton));
     this.scopeButton.setAttribute("aria-haspopup", "dialog");
     this.layoutButton = quiet("Edit layout", "layout-grid", "layout", "1", () => this.board?.setEditing(true));
-    this.statsRefresh = kit.iconButton(bar.end, { icon: "refresh-cw", label: t("Refresh"), onClick: () => { void this.board?.read(); } });
+    this.statsRefresh = kit.iconButton(bar.end, { icon: "refresh-cw", label: t("Refresh"), onClick: () => { void loading().runBusy(this.statsRefresh, () => this.board?.read({ refresh: true })); } });
     Object.assign(this.statsRefresh.dataset, { action: "refresh", fold: "1" });
     this.addButton = quiet("Add widget", "plus", "add-widget", "", () => this.board?.openGallery(this.addButton));
     this.addButton.setAttribute("aria-haspopup", "dialog");
@@ -123,6 +158,11 @@ class BulletinView extends ItemView {
     this.body = kit.el(root, "div", "orbit-notify-bulletin-body");
     this.statsHost = kit.el(root, "div", "orbit-notify-bulletin-stats");
     this.body.hidden = this.mode === "stats"; this.statsHost.hidden = this.mode !== "stats";
+    this.surface = loading().loadSurface(this.body, { skeleton: { shape: "rows", count: BULLETIN_SKELETON_ROWS, avatar: true }, render: (host, loaded) => this.drawRead(loaded),
+      label: t("Loading team activity…"), retry: () => this.read() });
+    this.feedHost = this.surface.content;
+    this.loads = loadState().createLoadState({ value, onChange: snapshot => this.surface?.update(snapshot) });
+    if (value) this.surface.update(this.loads.snapshot);
     this.controls();
     this.labels();
   }
@@ -154,8 +194,8 @@ class BulletinView extends ItemView {
   }
   showStats() {
     this.body.hidden = true; this.statsHost.hidden = false;
-    this.board ||= createStatsBoard({
-      host: this.statsHost, model: teamModel({ provider: () => this.plugin.provider() }), state: this.state().stats, logger: this.plugin.logger,
+    this.board ||= statsView().createStatsBoard({
+      host: this.statsHost, model: require("./stats-team").teamModel({ provider: () => this.plugin.provider() }), state: this.state().stats, logger: this.plugin.logger,
       load: options => this.plugin.statsData(options),
       backfill: options => this.plugin.statsBackfill(options).then(result => Number(result?.computed) > 0),
       saveState: stats => this.plugin.saveBulletin({ stats }),
@@ -164,7 +204,13 @@ class BulletinView extends ItemView {
       notify: text => new Notice(text),
     });
     this.controls(); this.statsLabels();
-    void this.board.read();
+    this.cancelStatsRead?.();
+    this.cancelStatsRead = require("../../orbit-core/runtime/visibility").whenVisible(this, () => { this.cancelStatsRead = null; if (this.mode === "stats") void this.board?.read(); });
+  }
+  statsStale() {
+    if (this.mode !== "stats" || !this.board) return;
+    this.cancelStatsRefresh?.();
+    this.cancelStatsRefresh = require("../../orbit-core/runtime/visibility").whenVisible(this, () => { if (this.mode === "stats") void this.board?.read({ quiet: true }); });
   }
   statsLabels() {
     const board = this.board;
@@ -178,13 +224,11 @@ class BulletinView extends ItemView {
     if (face.firstElementChild) this.scopeButton.insertBefore(face, this.scopeButton.firstChild);
     this.scopeButton.hidden = Boolean(board.stats) && !board.scopes().length;
     this.statsRange.set(String(board.range));
-    this.statsRefresh.classList.toggle("is-loading", board.busy);
-    if (board.busy) this.statsRefresh.setAttribute("aria-busy", "true"); else this.statsRefresh.removeAttribute("aria-busy");
     if (Boolean(board.editing) !== Boolean(this.statsEditing)) this.controls();
     const { start } = this.sub;
     start.replaceChildren();
     if (board.day) {
-      const chip = kit.valueChip(start, { icon: "calendar", value: dateText(board.day, "day"), title: t("Focused day"), onRemove: () => this.board?.setDay(null) });
+      const chip = kit.valueChip(start, { icon: "calendar", value: statsView().dateText(board.day, "day"), title: t("Focused day"), onRemove: () => this.board?.setDay(null) });
       chip.dataset.action = "day"; chip.dataset.day = board.day;
     }
     this.bar.fit();
@@ -210,42 +254,43 @@ class BulletinView extends ItemView {
   }
   typesChanged(state = this.state()) { return [...state.hidden].sort().join() !== [...feed.HIDDEN_TYPES].sort().join(); }
   act(task, button = null) {
-    if (button) { button.disabled = true; button.classList.add("is-loading"); button.setAttribute("aria-busy", "true"); }
-    void Promise.resolve().then(task).catch(error => new Notice(t(error?.message || "Team activity is unavailable."))).finally(() => {
-      if (!button?.isConnected) return;
-      button.disabled = false; button.classList.remove("is-loading"); button.removeAttribute("aria-busy");
-    });
+    return loading().runBusy(button, () => task()).catch(error => { new Notice(t(error?.message || "Team activity is unavailable.")); });
   }
-
-  async read() {
-    const generation = ++this.generation;
+  read({ quiet = false } = {}) {
     this.feedRead = true;
-    this.drawing++; this.end?.disconnect(); this.end = null; this.data = null; this.checks.clear(); this.expanded.clear();
-    this.feedMemo.clear(); this.countsMemo.clear(); this.rowNodes.clear();
+    if (!this.loads) return Promise.resolve(null);
+    const range = this.range, keepValue = this.readRange === range;
+    this.readRange = range;
     this.labels();
-    this.body.replaceChildren();
-    const loading = kit.el(this.body, "div", "orbit-notify-bulletin-loading");
-    kit.spinner(loading); kit.el(loading, "span", "", t("Loading team activity…"));
-    this.refreshButton.classList.add("is-loading"); this.refreshButton.setAttribute("aria-busy", "true");
-    let data;
-    try { data = await this.plugin.bulletinData(this.range); }
-    catch (error) {
-      if (generation !== this.generation) return;
-      this.body.replaceChildren();
-      kit.empty(this.body, { icon: "circle-alert", text: t(error?.message || "Team activity is unavailable."), action: { label: t("Refresh"), icon: "refresh-cw", size: "small", onClick: () => { void this.read(); } } });
-      return;
-    } finally { if (generation === this.generation) { this.refreshButton.classList.remove("is-loading"); this.refreshButton.removeAttribute("aria-busy"); } }
-    if (generation !== this.generation) return;
-    this.data = data; this.shownHead = data.head;
+    return this.loads.request(({ signal, progress }) => this.loadFeed(range, { signal, progress }), { quiet, keepValue });
+  }
+  async loadFeed(range, { signal, progress }) {
+    const checks = this.plugin.bulletinChecks?.() || this.checks;
+    const firstPage = async data => {
+      await this.plugin.checkBulletinRows(this.plugin.bulletinPending(this.firstPageRows(data), checks), checks);
+      return { data, checks };
+    };
+    const onChunk = async partial => { const value = await firstPage(partial); if (!signal.aborted) progress({ partial: value }); };
+    return firstPage(await this.plugin.bulletinData(range, { onChunk }));
+  }
+  firstPageRows(data) {
+    const state = this.state(), model = this.feedModel(state, data);
+    return model.grouped.flatMap(group => (this.folded(group.key) ? [] : group.rows)).slice(0, 2 * PAGE);
+  }
+  drawRead(loaded) {
+    if (!loaded?.data) return;
+    this.data = loaded.data;
+    if (loaded.checks) this.checks = loaded.checks;
+    if (!loaded.data.partial) { this.shownHead = loaded.data.head; this.shownAt = loaded.data.until || 0; }
     this.render();
   }
-  filterKey(state = this.state()) {
+  filterKey(state = this.state(), data = this.data) {
     const members = state.members.length > 1 ? [...state.members].sort().join(",") : state.members[0] || "";
     const hidden = state.hidden.length > 1 ? [...state.hidden].sort().join(",") : state.hidden[0] || "";
-    return `${this.data?.actor || ""}\u0000${state.own ? 1 : 0}\u0000${members}\u0000${hidden}\u0000${String(this.query || "").trim().toLocaleLowerCase()}`;
+    return `${data?.actor || ""}\u0000${state.own ? 1 : 0}\u0000${members}\u0000${hidden}\u0000${String(this.query || "").trim().toLocaleLowerCase()}`;
   }
-  feedModel(state = this.state()) {
-    const data = this.data, fKey = this.filterKey(state);
+  feedModel(state = this.state(), data = this.data) {
+    const fKey = this.filterKey(state, data);
     let entry = this.feedMemo.get(fKey);
     if (!entry || entry.data !== data) {
       const needle = String(this.query || "").trim().toLocaleLowerCase();
@@ -271,22 +316,30 @@ class BulletinView extends ItemView {
     const drawing = ++this.drawing;
     this.end?.disconnect(); this.end = null;
     this.labels(); this.chips();
-    if (!this.data || !this.body) return;
+    const host = this.feedHost;
+    if (!this.data || !host) return;
     const state = this.state(), model = this.feedModel(state);
     this.activeFilterKey = model.fKey;
     this.rows = model.rows; this.repeated = model.repeated;
     this.groups = model.grouped.map(group => ({ ...group, count: group.rows.length, ui: null, skipped: [], shown: 0, unfolding: null }));
     this.queue = this.groups.flatMap(group => group.rows.map(row => ({ group, row })));
     this.cursor = 0; this.drawnRows = 0;
-    this.body.replaceChildren();
-    this.list = kit.rows(this.body, { cols: `20px 16px minmax(0, 1fr) clamp(56px, 17%, 168px) ${language() === "en" ? 96 : 72}px` });
+    const frame = this.frame = host.ownerDocument.createElement("div");
+    frame.className = "orbit-notify-feed-frame";
+    this.list = kit.rows(frame, { cols: `20px 16px minmax(0, 1fr) clamp(56px, 17%, 168px) ${language() === "en" ? 96 : 72}px` });
     this.list.classList.add("orbit-notify-feed");
     this.list.style.setProperty("--orbit-ui-detail-col", "3 / -1");
+    this.end = sentinel(frame, { root: this.contentEl, more: () => this.more(drawing), label: left => t("Show {count} older", { count: left }) });
+    const ahead = this.queue.slice(0, 2 * PAGE).filter(item => !this.folded(item.group.key)).map(item => item.row);
+    if (!this.plugin.bulletinPending(ahead, this.checks).length || !host.firstElementChild) this.mount(frame, drawing);
+    void this.more(drawing).then(() => this.mount(frame, drawing));
+  }
+  mount(frame, drawing) {
+    if (drawing !== this.drawing || !this.feedHost || frame.parentNode === this.feedHost) return;
+    this.feedHost.replaceChildren(frame);
     this.fitFolders();
     const Observer = this.contentEl.ownerDocument.defaultView?.ResizeObserver;
     this.resizer?.disconnect(); this.resizer = Observer ? new Observer(() => this.fitFolders()) : null; this.resizer?.observe(this.list);
-    this.end = sentinel(this.body, { root: this.contentEl, more: () => this.more(drawing), label: left => t("Show {count} older", { count: left }) });
-    void this.more(drawing);
   }
   fitFolders() {
     const width = this.list?.clientWidth || 0;
@@ -402,19 +455,21 @@ class BulletinView extends ItemView {
     this.labels();
   }
   finish() {
-    this.body.querySelector(":scope > .orbit-notify-bulletin-end")?.remove();
+    const frame = this.frame;
+    if (!frame) return;
+    frame.querySelector(":scope > .orbit-notify-bulletin-end")?.remove();
     const anything = this.groups.some(group => group.ui);
     if (!anything) {
       const state = this.state(), filtered = state.members.length || state.own || this.typesChanged(state) || this.query;
       const wider = this.range === "visit" || this.range === "today" ? "week" : this.range === "week" ? "month" : "";
-      const box = kit.el(this.body, "div", "orbit-notify-bulletin-end");
+      const box = kit.el(frame, "div", "orbit-notify-bulletin-end");
       if (filtered) kit.empty(box, { icon: "search-x", text: t("Nothing here matches these filters."), action: { label: t("Clear filters"), size: "small", onClick: () => this.clear() } });
       else kit.empty(box, { icon: "coffee", text: t(this.range === "visit" ? "Nothing new since your last visit." : "Nothing new in this range."),
         action: wider ? { label: t(wider === "week" ? "Show the last 7 days" : "Show the last 30 days"), size: "small", onClick: () => { this.range = wider; void this.read(); } } : undefined });
-    } else if (this.data?.more) kit.el(kit.el(this.body, "div", "orbit-notify-bulletin-end"), "p", "orbit-notify-bulletin-note", t("And older changes: only the newest {count} commits were read.", { count: MAX_COMMITS }));
+    } else if (this.data?.more && !this.data.partial) kit.el(kit.el(frame, "div", "orbit-notify-bulletin-end"), "p", "orbit-notify-bulletin-note", t("And older changes: only the newest {count} commits were read.", { count: MAX_COMMITS }));
     this.times();
   }
-  clear() { this.query = ""; this.search.set(""); this.setState({ members: [], own: false, hidden: [...feed.HIDDEN_TYPES] }); }
+  clear() { this.query = ""; this.search.set(""); this.patchFilters({ members: [], own: false, hidden: [...feed.HIDDEN_TYPES] }); }
 
   dayTitle(at) {
     const key = feed.dayKey(at), today = new Date();
@@ -494,7 +549,7 @@ class BulletinView extends ItemView {
   drawRow(parent, row, { sub = false } = {}) {
     const unitsNow = this.folderUnits || 22;
     const cacheKey = !sub && row.key
-      ? `${this.activeFilterKey || ""}\u0000${language()}\u0000${row.key}\u0000${row.type}:${row.at}:${row.count || 0}:${row.added || 0}:${row.removed || 0}:${row.sentence || ""}:${row.removedSentence || ""}:${row.members?.length || 0}`
+      ? `${language()}\u0000${row.key}\u0000${row.type}:${row.at}:${row.count || 0}:${row.added || 0}:${row.removed || 0}:${row.sentence || ""}:${row.removedSentence || ""}:${row.members?.length || 0}\u0000${row.path ? feed.pageTitle(row.path, this.repeated || new Set()) : ""}\u0000${row.login ? displayName(row.login, this.data?.roster || []) : ""}`
       : "";
     if (cacheKey) {
       const cached = this.rowNodes.get(cacheKey);
@@ -515,6 +570,13 @@ class BulletinView extends ItemView {
     const opens = said.open === true ? event => this.activate(row, event) : said.open === "toggle" ? () => this.toggle(row, node) : null;
     const node = kit.row(parent, opens ? { onOpen: opens } : {});
     node.classList.add("orbit-notify-feed-row"); if (sub) node.classList.add("is-sub");
+    if (said.open === true) {
+      node.addEventListener("mousedown", event => { if (event.button === 1) event.preventDefault(); });
+      node.addEventListener("auxclick", event => {
+        if (event.button !== 1 || event.target?.closest?.("button, a, input, select, textarea")) return;
+        event.preventDefault(); this.activate(row, event);
+      });
+    }
     Object.assign(node.dataset, { kind: row.type, at: String(row.at), login: row.login || "", key: row.key || "", units: String(unitsNow) });
     if (row.path && row.type !== "release") node.dataset.path = row.path;
     if (row.id) node.dataset.id = row.id;
@@ -628,16 +690,16 @@ class BulletinView extends ItemView {
       const roster = this.data?.roster || [], rows = [];
       const sync = () => { const chosen = this.state().members; everyone.setAttribute("aria-pressed", String(!chosen.length)); for (const row of rows) row.setAttribute("aria-pressed", String(chosen.includes(row.dataset.value))); };
       const top = kit.popSection(panel);
-      const everyone = kit.popRow(top, { label: t("All members"), checked: !this.state().members.length, onClick: () => { this.setState({ members: [] }); sync(); } });
+      const everyone = kit.popRow(top, { label: t("All members"), checked: !this.state().members.length, onClick: () => { this.patchFilters({ members: [] }); sync(); } });
       everyone.dataset.value = "";
       const people = kit.popSection(panel, t("Members"));
       for (const { login, count } of this.memberLogins()) {
         const row = kit.popRow(people, { label: displayName(login, roster), icon: this.avatar(login, undefined, roster), hint: count ? String(count) : "", checked: this.state().members.includes(login),
-          onClick: () => { const chosen = new Set(this.state().members); if (chosen.has(login)) chosen.delete(login); else chosen.add(login); this.setState({ members: [...chosen] }); sync(); } });
+          onClick: () => { const chosen = new Set(this.state().members); if (chosen.has(login)) chosen.delete(login); else chosen.add(login); this.patchFilters({ members: [...chosen] }); sync(); } });
         row.dataset.value = login; rows.push(row);
       }
       const own = kit.popSection(panel), mine = kit.popRow(own, { label: t("Include my own") });
-      kit.switchControl(mine.control, { value: this.state().own, label: t("Include my own"), onChange: value => this.setState({ own: value }) });
+      kit.switchControl(mine.control, { value: this.state().own, label: t("Include my own"), onChange: value => this.patchFilters({ own: value }) });
       mine.dataset.value = "own";
     }, { placement: "bottom-end", width: 260 });
   }
@@ -645,12 +707,12 @@ class BulletinView extends ItemView {
     kit.popover(anchor, panel => {
       const counts = this.counts("type"), rows = [];
       const sync = () => { const hidden = this.state().hidden; for (const row of rows) row.setAttribute("aria-pressed", String(!hidden.includes(row.dataset.value))); };
-      kit.popRow(kit.popSection(panel), { label: t("Default types"), icon: "rotate-ccw", onClick: () => { this.setState({ hidden: [...feed.HIDDEN_TYPES] }); sync(); } }).dataset.value = "default";
+      kit.popRow(kit.popSection(panel), { label: t("Default types"), icon: "rotate-ccw", onClick: () => { this.patchFilters({ hidden: [...feed.HIDDEN_TYPES] }); sync(); } }).dataset.value = "default";
       for (const [section, heading] of SECTIONS) {
         const block = kit.popSection(panel, t(heading));
         for (const [id, , icon, label] of feed.TYPES.filter(type => type[1] === section)) {
           const row = kit.popRow(block, { label: t(label), icon, hint: counts.get(id) ? String(counts.get(id)) : "", checked: !this.state().hidden.includes(id),
-            onClick: () => { const hidden = new Set(this.state().hidden); if (hidden.has(id)) hidden.delete(id); else hidden.add(id); this.setState({ hidden: [...hidden] }); sync(); } });
+            onClick: () => { const hidden = new Set(this.state().hidden); if (hidden.has(id)) hidden.delete(id); else hidden.add(id); this.patchFilters({ hidden: [...hidden] }); sync(); } });
           row.dataset.value = id; rows.push(row);
         }
       }
@@ -659,7 +721,7 @@ class BulletinView extends ItemView {
   groupMenu(anchor = this.groupButton) {
     kit.popover(anchor, (panel, close) => {
       const section = kit.popSection(panel, t("Group by"));
-      for (const [id, label, icon] of GROUPINGS) kit.popRow(section, { label: t(label), icon, checked: this.state().grouping === id, onClick: () => { close(); this.setState({ grouping: id }); } }).dataset.value = id;
+      for (const [id, label, icon] of GROUPINGS) kit.popRow(section, { label: t(label), icon, checked: this.state().grouping === id, onClick: () => { close(); this.patchFilters({ grouping: id }); } }).dataset.value = id;
     }, { placement: "bottom-end", width: 220 });
   }
   chips() {
@@ -669,11 +731,11 @@ class BulletinView extends ItemView {
     const few = (names, more) => (names.length > 2 ? `${names.slice(0, 2).join("、")} +${names.length - 2}` : names.join("、")) || more;
     if (state.members.length || state.own) {
       const names = few(state.members.map(login => displayName(login, roster)), t("All members"));
-      kit.filterChip(start, { icon: "users", field: t("Members"), value: state.own ? t("{names}, with yours", { names }) : names, onOpen: anchor => this.memberMenu(anchor), onRemove: () => this.setState({ members: [], own: false }) }).dataset.filter = "members";
+      kit.filterChip(start, { icon: "users", field: t("Members"), value: state.own ? t("{names}, with yours", { names }) : names, onOpen: anchor => this.memberMenu(anchor), onRemove: () => this.patchFilters({ members: [], own: false }) }).dataset.filter = "members";
     }
     if (this.typesChanged(state)) {
       const shown = feed.TYPES.filter(([id]) => !state.hidden.includes(id)).map(([, , , label]) => t(label));
-      kit.filterChip(start, { icon: "list-filter", field: t("Type"), value: shown.length ? few(shown, "") : t("None"), onOpen: anchor => this.typeMenu(anchor), onRemove: () => this.setState({ hidden: [...feed.HIDDEN_TYPES] }) }).dataset.filter = "types";
+      kit.filterChip(start, { icon: "list-filter", field: t("Type"), value: shown.length ? few(shown, "") : t("None"), onOpen: anchor => this.typeMenu(anchor), onRemove: () => this.patchFilters({ hidden: [...feed.HIDDEN_TYPES] }) }).dataset.filter = "types";
     }
     if (this.query) kit.filterChip(start, { icon: "search", field: t("Search"), value: this.query, onOpen: () => this.search.input.focus(), onRemove: () => { this.search.set(""); this.query = ""; this.render(); } }).dataset.filter = "search";
     if (start.childElementCount) kit.button(start, { label: t("Clear"), variant: "quiet", size: "small", onClick: () => this.clear() }).dataset.action = "clear";
@@ -686,25 +748,48 @@ class Bulletin {
     const next = bulletinState({ ...this.bulletinState(), ...patch });
     this.saveDevice({ bulletin: next }, { quiet: true });
   }
-  async bulletinData(range) {
+  bulletinChecks() { return (this.bulletinCheckCache ||= new BoundedCache(BULLETIN_CHECKS_MAX)); }
+  async bulletinData(range, { onChunk = null } = {}) {
     const api = this.provider(), actor = api?.getActor?.() || "";
     if (api && (!actor || !this.sameIdentity(actor, api))) throw new Error("Enable Orbit Identity, refresh identity and resolve diagnostics first.");
     if (api) await this.ensureAccount(actor, api);
-    const git = await this.gitReader(), head = await git.head(), store = api ? this.store(actor) : null, now = Date.now();
+    const git = await this.gitReader(), head = await git.head(), store = api ? this.store(actor) : null, now = Date.now(), minute = now - (now % MINUTE_MS);
     if (!head) throw new Error("Team activity needs a vault that is a Git repository with commits.");
-    let base = null, since = range === "today" ? new Date(new Date().setHours(0, 0, 0, 0)).getTime() : now - (range === "month" ? 30 : 7) * DAY;
+    let base = null, since = range === "today" ? new Date(new Date().setHours(0, 0, 0, 0)).getTime() : minute - (range === "month" ? 30 : 7) * DAY;
     if (range === "visit") {
       const visit = store ? store.get("visit:head") : this.device?.bulletinVisit?.head;
       const at = store ? store.get("visit:at") : this.device?.bulletinVisit?.at;
       if (typeof visit === "string" && await git.exists(visit).catch(() => false)) { base = visit; if (Number.isSafeInteger(at)) since = at; }
     }
+    const key = JSON.stringify([actor, range, head, base, since, this.epoch || 0]), cached = this.bulletinCache;
+    if (cached?.key === key && now - cached.at < BULLETIN_DATA_TTL_MS) return cached.promise;
+    const promise = this.readBulletin({ api, actor, git, head, base, since, now, onChunk });
+    this.bulletinCache = { key, at: now, promise };
+    promise.catch(() => { if (this.bulletinCache?.promise === promise) this.bulletinCache = null; });
+    return promise;
+  }
+  async readBulletin({ api, actor, git, head, base, since, now, onChunk }) {
     const span = this.logger?.span?.("notify.bulletin");
-    const { commits, more } = base === head ? { commits: [], more: false } : await git.markdownLog({ base, head, since: base ? 0 : since, max: MAX_COMMITS });
+    const log = max => (base === head ? { commits: [], more: false } : git.markdownLog({ base, head, since: base ? 0 : since, max }));
+    let first = null;
+    if (typeof onChunk === "function" && base !== head) {
+      first = await log(FEED_CHUNK_COMMITS);
+      if (first.more && first.commits.length) {
+        try { await onChunk(await this.bulletinEvents({ api, actor, head, since, now, commits: first.commits, files: [], more: true, cutoff: first.commits[0].at || 0 })); }
+        catch (error) { this.logger?.warn?.("notify.bulletin-chunk", { error: error?.name || "Error" }); }
+      }
+    }
+    const { commits, more } = first && !first.more ? first : await log(MAX_COMMITS);
     let files = [];
     if (base !== head) {
       try { const from = base || await git.commitBefore(head, since); if (from !== head) files = await git.changes(from, head); }
       catch (error) { this.logger?.warn?.("notify.bulletin-files", { error: error?.name || "Error" }); files = []; }
     }
+    const data = await this.bulletinEvents({ api, actor, head, since, now, commits, files, more, base });
+    span?.end?.({ range: base ? "visit" : "time", commits: commits.length, files: files.length, events: data.events.length });
+    return data;
+  }
+  async bulletinEvents({ api, actor, head, since, now, commits, files, more, base = null, cutoff = 0 }) {
     const vault = this.app.vault, lifecycle = api ? documentLifecycle(this.app) : null, inRange = new Set(commits.map(commit => commit.sha));
     const exists = path => Boolean(vault.getAbstractFileByPath(path));
     const resolve = path => { try { const found = api?.moves?.resolve?.(path); return typeof found === "string" && found ? found : null; } catch { return null; } };
@@ -718,9 +803,9 @@ class Bulletin {
     const shown = (path, gone = false) => plain(path) && (gone || (this.allowed(path, api) && !kept(path)));
     const pages = feed.placeRows(feed.pageRows(commits), { exists, resolve, fate, arrived, shown });
     const attachments = feed.attachmentRows(files, { exists, resolve, shown: path => plain(path) && !ORBIT_FILES.has(path.split("/").at(-1)), since: base ? 0 : since });
-    const records = api ? this.bulletinRecords(api, { since, until: now, exists, resolve, shown }) : [];
+    const records = api ? this.bulletinRecords(api, { since: Math.max(since, cutoff), until: now, exists, resolve, shown }) : [];
     const releases = (await this.releases().catch(() => [])).map(record => ({ type: "release", login: record.by, at: Date.parse(record.at), path: record.path, title: record.title, summary: record.summary }))
-      .filter(item => Number.isFinite(item.at) && item.at >= since && item.at <= now);
+      .filter(item => Number.isFinite(item.at) && item.at >= Math.max(since, cutoff) && item.at <= now);
     const events = [...pages, ...attachments, ...records, ...releases];
     let roster = api ? memberList(api) : [];
     if (!api) {
@@ -728,8 +813,7 @@ class Bulletin {
       for (const m of await this.maintainerLogins().catch(() => [])) logins.add(m);
       roster = [...logins].sort().map(id => ({ id, label: id }));
     }
-    span?.end?.({ range, commits: commits.length, files: files.length, events: events.length });
-    return { head, since, more, actor, roster, events };
+    return { head, since, until: now, more, actor, roster, events, partial: cutoff > 0 };
   }
   bulletinRecords(api, { since, until, exists, resolve, shown }) {
     const list = kind => { try { return api.list(kind) || []; } catch { return []; } };
@@ -792,7 +876,7 @@ class Bulletin {
     return row;
   }
   async bulletinShows(data) {
-    const state = this.bulletinState(), checks = new Map();
+    const state = this.bulletinState(), checks = this.bulletinChecks();
     const rows = feed.aggregate(data.events.filter(event => feed.passes(event, { actor: data.actor, own: state.own, members: state.members, hidden: state.hidden })));
     for (let at = 0; at < rows.length; at += 2 * PAGE) {
       const batch = rows.slice(at, at + 2 * PAGE);
@@ -801,7 +885,7 @@ class Bulletin {
     }
     return false;
   }
-  async markVisit(head = "") {
+  async markVisit(head = "", seenAt = 0) {
     const going = () => !this.active || this.unloading === true;
     if (going()) throw new Error("Orbit Notify is unloading.");
     const api = this.provider(), actor = api?.getActor?.() || "";
@@ -810,12 +894,12 @@ class Bulletin {
     if (going()) throw new Error("Orbit Notify is unloading.");
     if (api && !store) throw new Error("Enable Orbit Identity, refresh identity and resolve diagnostics first.");
     if (!at) throw new Error("Team activity needs a vault that is a Git repository with commits.");
-    const now = Date.now();
+    const now = head && Number.isSafeInteger(seenAt) && seenAt > 0 ? Math.min(seenAt, Date.now()) : Date.now();
     if (store) store.setMany({ "visit:head": at, "visit:at": now });
     else this.saveDevice({ bulletinVisit: { head: at, at: now } }, { quiet: true });
   }
   async openBulletinItem(row, event = null) {
-    const api = this.provider(), mode = this.openMode(event), nav = require("../../orbit-collab-core/reminders");
+    const api = this.provider(), mode = this.openMode(event), nav = require("../../orbit-collab-core/reminder-targets");
     const page = path => { if (!path || !this.app.vault.getAbstractFileByPath(path)) throw new Error("This page is no longer available."); return path; };
     switch (row.type) {
       case "created": case "edited": case "moved": return openPlace(this.app, { path: page(row.path) }, { mode });
@@ -847,7 +931,7 @@ class Bulletin {
       const previous = workspace.getMostRecentLeaf?.(workspace.rootSplit) || null;
       leaf = workspace.getLeaf("tab");
       await leaf.setViewState({ type: BULLETIN, active: focus });
-      if (!focus && previous && previous !== leaf) { try { workspace.setActiveLeaf(previous, { focus: true }); } catch {} }
+      if (!focus && previous && previous !== leaf) { try { workspace.setActiveLeaf(previous, { focus: false }); } catch {} }
     }
     if (focus) { workspace.setActiveLeaf?.(leaf, { focus: true }); await workspace.revealLeaf?.(leaf); }
     return leaf.view;
@@ -863,15 +947,18 @@ class Bulletin {
     };
     const go = async () => {
       if (this.bulletinStarted || !this.active || !ready()) return;
-      this.bulletinStarted = true; this.bulletinCheck = null;
-      if (this.app.workspace.getLeavesOfType(BULLETIN).length) return;
-      try { const data = await this.bulletinData("visit"); if (this.active && await this.bulletinShows(data)) await this.openBulletin({ focus: false }); }
-      catch { this.bulletinStarted = false; }
+      this.bulletinStarted = true;
+      if (this.app.workspace.getLeavesOfType(BULLETIN).length) { this.bulletinCheck = null; return; }
+      let shows = false;
+      try { shows = await this.bulletinShows(await this.bulletinData("visit")); }
+      catch { this.bulletinStarted = false; return; }
+      this.bulletinCheck = null;
+      if (this.active && shows) await this.openBulletin({ focus: false });
     };
     this.bulletinCheck = () => { void go(); };
     this.registerEvent(this.app.workspace.on("orbit-sync:changed", () => this.bulletinCheck?.()));
-    const timer = setTimeout(() => { if (!this.bulletinStarted) { this.bulletinForce = true; this.bulletinCheck?.(); } }, START_WAIT_MS);
-    this.register(() => clearTimeout(timer));
+    const force = () => { if (!this.bulletinStarted) { this.bulletinForce = true; this.bulletinCheck?.(); } };
+    void this.startup?.schedule(force, { priority: "idle", after: ["sync:first-cycle"], label: "notify:bulletin-start", signal: this.lifetime?.signal, waitMs: START_WAIT_MS })?.catch(() => {});
     void go();
   }
 }
@@ -882,7 +969,7 @@ function bulletinState(value) {
     ? Object.fromEntries(Object.entries(value.folds).filter(([key, open]) => typeof key === "string" && key.length <= 300 && open === false).slice(-FOLDS_MAX)) : {};
   return { grouping: GROUPINGS.some(([id]) => id === value?.grouping) ? value.grouping : "day", members: list(value?.members, validLogin, 50) || [],
     hidden: list(value?.hidden, id => feed.TYPE_IDS.includes(id), feed.TYPE_IDS.length) || [...feed.HIDDEN_TYPES], own: value?.own === true, folds,
-    view: value?.view === "stats" ? "stats" : "feed", stats: boardState(value?.stats) };
+    view: value?.view === "stats" ? "stats" : "feed", stats: value?.stats && typeof value.stats === "object" && !Array.isArray(value.stats) ? value.stats : null };
 }
 
 module.exports = { BulletinView, Bulletin, BULLETIN, bulletinState };

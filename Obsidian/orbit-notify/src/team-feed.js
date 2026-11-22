@@ -64,20 +64,33 @@ function folderLabel(folder, max = 22) {
 }
 
 function pageRows(commits) {
-  const rows = new Map(), key = (login, path) => `${login}\u0000${path}`;
+  const rows = new Map(), byPath = new Map(), order = new WeakMap(), key = (login, path) => `${login}\u0000${path}`;
+  let placed = 0;
+  const place = (id, row) => {
+    const displaced = rows.get(id);
+    if (displaced && displaced !== row) { byPath.get(displaced.path)?.delete(id); order.set(row, order.get(displaced)); }
+    else if (!displaced) order.set(row, placed++);
+    rows.set(id, row);
+    if (!byPath.has(row.path)) byPath.set(row.path, new Set());
+    byPath.get(row.path).add(id);
+  };
   for (const commit of commits || []) {
     const login = commit.login || "";
     for (const entry of commit.paths || []) {
-      const renamed = entry.status === "R" && Boolean(entry.oldPath) && entry.oldPath !== entry.path;
-      if (renamed) for (const [id, row] of [...rows]) if (row.path === entry.oldPath) { rows.delete(id); row.path = entry.path; rows.set(key(row.login, row.path), row); }
-      const id = key(login, entry.path);
+      const { status, path, oldPath } = entry, renamed = status === "R" && Boolean(oldPath) && oldPath !== path;
+      if (renamed) {
+        const moving = [...(byPath.get(oldPath) || [])].map(id => rows.get(id)).filter(Boolean).sort((a, b) => order.get(a) - order.get(b));
+        byPath.delete(oldPath);
+        for (const row of moving) { rows.delete(key(row.login, row.path)); row.path = path; place(key(row.login, row.path), row); }
+      }
+      const id = key(login, path);
       let row = rows.get(id);
       if (!row) {
-        row = { login, path: entry.path, start: renamed ? entry.oldPath : entry.path, created: entry.status === "A", deleted: false, renamed: false, count: 0,
+        row = { login, path, start: renamed ? oldPath : path, created: status === "A", deleted: false, renamed: false, count: 0,
           first: commit.at || 0, at: 0, base: commit.parents?.[0] || "", last: "", lastPath: "", commits: [] };
-        rows.set(id, row);
+        place(id, row);
       }
-      row.count++; row.at = Math.max(row.at, commit.at || 0); row.last = commit.sha; row.lastPath = entry.path; row.deleted = entry.status === "D"; row.commits.push(commit.sha);
+      row.count++; row.at = Math.max(row.at, commit.at || 0); row.last = commit.sha; row.lastPath = path; row.deleted = status === "D"; row.commits.push(commit.sha);
       if (renamed) row.renamed = true;
     }
   }
@@ -152,12 +165,13 @@ function recordEvents({ comments = [], decisions = [], ballots = [], tasks = [] 
     if (done) events.push({ ...base, type: "resolved", login: who(resolved), at: done, text: "" });
   }
   events.push(...replies.values());
-  const byId = new Map(decisions.filter(Boolean).map(record => [record.id, record]));
+  const byId = new Map(decisions.filter(Boolean).map(record => [record.id, record])), ballotById = new Map();
+  for (const ballot of ballots || []) if (ballot && !ballotById.has(ballot.id)) ballotById.set(ballot.id, ballot);
   for (const decision of decisions) {
     if (!clean(decision)) continue;
     const values = decision.values || {}, page = reviewPath(values), created = decision.history?.[0], at = when(created?.at);
     if (page) {
-      const owner = values.owner || who(created), info = review(page), own = (ballots || []).find(ballot => ballot?.id === `${decision.id}--${owner}`);
+      const owner = values.owner || who(created), info = review(page), own = ballotById.get(`${decision.id}--${owner}`);
       const voted = Date.parse(own?.history?.[0]?.at || ""), opened = Date.parse(created?.at || "");
       if (at && info && (!(info.reviewers || []).includes(owner) || !Number.isFinite(voted) || voted - opened > 60000)) events.push({ type: "review", login: owner, at, id: decision.id, path: page, title: values.title || "" });
       continue;
@@ -216,12 +230,21 @@ function passes(event, { actor = "", own = false, members = [], memberSet = null
 }
 
 function bulkGroups(rows, action) {
-  const time = row => (action === "created" ? row.first || row.at : row.at), clusters = [];
+  const time = row => (action === "created" ? row.first || row.at : row.at), clusters = [], bySha = new Map();
+  const join = (cluster, shas) => {
+    for (const sha of shas) {
+      cluster.commits.add(sha);
+      const known = bySha.get(sha);
+      if (!known || cluster.index < known.index) bySha.set(sha, cluster);
+    }
+  };
   for (const row of [...rows].sort((a, b) => time(a) - time(b))) {
-    const shared = clusters.find(cluster => row.commits?.some(sha => cluster.commits.has(sha))), last = clusters.at(-1);
-    const cluster = shared || (last && time(row) - last.start <= BULK_MS ? last : null);
-    if (cluster) { cluster.rows.push(row); for (const sha of row.commits || []) cluster.commits.add(sha); }
-    else clusters.push({ start: time(row), rows: [row], commits: new Set(row.commits || []) });
+    const shas = row.commits || [];
+    let shared = null;
+    for (const sha of shas) { const found = bySha.get(sha); if (found && (!shared || found.index < shared.index)) shared = found; }
+    const last = clusters.at(-1), cluster = shared || (last && time(row) - last.start <= BULK_MS ? last : null);
+    if (cluster) { cluster.rows.push(row); join(cluster, shas); }
+    else { const created = { index: clusters.length, start: time(row), rows: [row], commits: new Set() }; clusters.push(created); join(created, shas); }
   }
   const groups = [], singles = [];
   for (const cluster of clusters) {
@@ -349,5 +372,5 @@ function settled(row, result) {
   return row.renamed ? { ...row, type: "moved" } : null;
 }
 
-module.exports = { TYPES, TYPE_IDS, HIDDEN_TYPES, BULK_MIN, BULK_MS, RECORDS, RELEASES, basename, parentOf, areaOf, isGeneric, units, tail, commonFolder, folderLabel, pageRows, placeRows,
-  attachmentRows, recordEvents, passes, bulkGroups, aggregate, repeatedNames, pageTitle, dayKey, groupKey, groupRows, whatChanged, firstSentence, settled };
+module.exports = { TYPES, TYPE_IDS, HIDDEN_TYPES, BULK_MIN, RECORDS, RELEASES, basename, parentOf, isGeneric, units, tail, folderLabel, pageRows, placeRows,
+  attachmentRows, recordEvents, passes, aggregate, repeatedNames, pageTitle, dayKey, groupRows, whatChanged, settled };

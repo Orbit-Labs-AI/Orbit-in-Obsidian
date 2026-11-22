@@ -45,7 +45,7 @@ function markChanges(previous, next, types = []) {
     return { markdown: next, removed: removed ? plainText(removed, REMOVED_CHARS) : "" };
   }
   const visible = next.replace(/\s+/g, "").length, added = inserted.reduce((sum, h) => sum + b.slice(h.b0, h.b1).join("").replace(/\s+/g, "").length, 0);
-  if (RAW.size && types.some(type => RAW.has(type)) || !visible || added / visible > MARK_SHARE) return { markdown: next, removed: "" };
+  if (types.some(type => RAW.has(type)) || !visible || added / visible > MARK_SHARE) return { markdown: next, removed: "" };
   const unsafe = spansOf(next), starts = lineMap(next), marks = [];
   for (const h of inserted) {
     let from = offsets[h.b0];
@@ -93,4 +93,4 @@ function blockExcerpt(text) {
   return excerptLines(source, 0, lines.length - 1)?.markdown || null;
 }
 
-module.exports = { editExcerpt, lineExcerpt, blockExcerpt, markChanges, oldSpan, tokenize };
+module.exports = { editExcerpt, lineExcerpt, blockExcerpt, markChanges };

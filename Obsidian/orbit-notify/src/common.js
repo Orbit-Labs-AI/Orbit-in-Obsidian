@@ -1,6 +1,4 @@
 "use strict";
-const fs = require("fs");
-const paths = require("path");
 const { Platform, setIcon } = require("obsidian");
 const { ACCEPTANCE } = require("../../orbit-collab-core/notifications");
 const { TODO_SECTIONS, ACTIVITY_SECTIONS, MENTION_CATEGORIES, NEWS_CATEGORIES } = require("../../orbit-collab-core/notify-sections");
@@ -13,7 +11,7 @@ const PANES = {
 const isMention = row => MENTION_CATEGORIES.includes(row?.category) || (row?.category === undefined && Boolean(row?.sender && row?.commentId));
 const isNews = row => isMention(row) || NEWS_CATEGORIES.includes(row?.category);
 const isAcceptance = row => row?.category === "assignment" && row?.reason === ACCEPTANCE;
-const ARCHIVE_KEEP = 30 * DAY, SNAPSHOT_MAX = 500, SNAPSHOT_TOUCH = HOUR, HASH = /^[a-f0-9]{64}$/;
+const ARCHIVE_KEEP = 30 * DAY, SNAPSHOT_MAX = 500, HASH = /^[a-f0-9]{64}$/;
 const SETTINGS_URL = { mac: "x-apple.systempreferences:com.apple.Notifications-Settings.extension", windows: "ms-settings:notifications" };
 const NEEDS = { mac: "System banners need macOS to allow Obsidian to send notifications.", windows: "System banners need Windows to allow Obsidian to send notifications.",
   other: "System banners need your system to allow Obsidian to send notifications." };
@@ -51,28 +49,10 @@ function dueText(value) {
   try { return new Intl.DateTimeFormat(language(), value.length > 10 ? { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" } : { month: "short", day: "numeric" }).format(date); }
   catch { return value; }
 }
-async function readGitHeadSignature(root, extraPath = "") {
-  if (typeof root !== "string" || !root) return "";
-  const io = fs.promises;
-  const read = async file => { try { return await io.readFile(file, "utf8"); } catch { return ""; } };
-  const stat = async file => { try { const s = await io.stat(file); return `${s.mtimeMs}:${s.size}`; } catch { return "-"; } };
-  let dir = paths.join(root, ".git");
-  try {
-    const info = await io.stat(dir);
-    if (!info.isDirectory()) {
-      const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(await read(dir))?.[1];
-      dir = pointer ? paths.resolve(root, pointer) : "";
-    }
-  } catch { dir = ""; }
-  const extraStamp = extraPath ? await stat(paths.join(root, extraPath)) : "";
-  if (!dir) return "";
-  const common = await read(paths.join(dir, "commondir")), shared = common.trim() ? paths.resolve(dir, common.trim()) : dir;
-  const head = await read(paths.join(dir, "HEAD")), ref = /^ref:\s*(\S+)\s*$/.exec(head)?.[1];
-  const parts = [dir, head.trim(), ...(extraPath ? [extraStamp] : [])];
-  if (ref && /^refs\/[^\0\r\n\\]+$/.test(ref) && ref.split("/").every(p => p && p !== "." && p !== "..")) {
-    for (const base of new Set([dir, shared])) parts.push((await read(paths.join(base, ...ref.split("/")))).trim());
-  }
-  parts.push(await stat(paths.join(shared, "packed-refs")));
-  return parts.join("|");
-}
-module.exports = { VIEW, DEVICE, RELEASES, HOUR, DAY, NAME, ITEM, SHARE_MIN, SHARE_MAX, PANE_ID, SEEN_MAX, PANE_MIN, PANE_STEP, PANES, isMention, isNews, isAcceptance, ARCHIVE_KEEP, SNAPSHOT_MAX, SNAPSHOT_TOUCH, HASH, SETTINGS_URL, NEEDS, STEPS, FEED_STATUS, CANDIDATES, node, glyph, memberList, basename, platform, record, reviewUi, snapshotOf, shareable, dueText, readGitHeadSignature };
+const REFRESH_EVENTS = Object.freeze(["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-identity:loaded", "orbit-comments:changed", "orbit-identity:lifecycle", "orbit-reminders:changed"]);
+const REDRAW_EVENTS = Object.freeze(["orbit-reviews:changed", "orbit-moves:changed", "orbit-language:changed"]);
+const EPOCH_EVENTS = Object.freeze([...REFRESH_EVENTS, ...REDRAW_EVENTS]);
+const quietDelta = part => Boolean(part) && typeof part === "object" && ["changed", "removed"].every(key => Array.isArray(part[key]) && !part[key].length);
+const workspaceQuiet = detail => Boolean(detail) && typeof detail === "object" && quietDelta(detail.records) && quietDelta(detail.documents);
+module.exports = { VIEW, DEVICE, RELEASES, HOUR, DAY, NAME, ITEM, SHARE_MIN, SHARE_MAX, PANE_ID, SEEN_MAX, PANE_MIN, PANE_STEP, PANES, isMention, isNews, isAcceptance, ARCHIVE_KEEP, SNAPSHOT_MAX, HASH, SETTINGS_URL, NEEDS, STEPS, FEED_STATUS, CANDIDATES,
+  REFRESH_EVENTS, REDRAW_EVENTS, EPOCH_EVENTS, workspaceQuiet, node, glyph, memberList, basename, platform, record, reviewUi, snapshotOf, shareable, dueText };

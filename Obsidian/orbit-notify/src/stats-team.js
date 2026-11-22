@@ -4,7 +4,18 @@ const kit = require("../../orbit-collab-core/ui-kit");
 const w = require("../../orbit-collab-core/ui-widgets");
 const { t } = require("../../orbit-core/runtime/i18n");
 const { STATUSES } = require("../../orbit-core/collab/core-constants");
-const { SMALL_EDIT_WORDS, LINK_WEIGHTS } = require("./stats-data");
+const { SMALL_EDIT_WORDS, LINK_WEIGHTS } = require("./stats-records");
+
+const RANKING_ROW_PX = 38;
+const RANKING_NOTE_PX = 26;
+const RANKING_LEGEND_LINE_PX = 22;
+const RANKING_LEGEND_ITEM_PX = 80;
+
+function rankingLegendFits({ width, height, rows, notes, items }) {
+  const perLine = Math.max(1, Math.floor((Number.isFinite(width) ? width : 0) / RANKING_LEGEND_ITEM_PX));
+  const legend = Math.ceil(items / perLine) * RANKING_LEGEND_LINE_PX;
+  return rows * RANKING_ROW_PX + notes * RANKING_NOTE_PX + legend <= (Number.isFinite(height) ? height : 0);
+}
 
 const VERSION = 1;
 const num = value => (Number.isFinite(value) ? value : 0);
@@ -42,7 +53,7 @@ function teamModel({ provider = () => null } = {}) {
   const KINDS = { mention: t("Mentions"), reply: t("Replies"), review: t("Reviews"), assign: t("Assignments"), vote: t("Votes"), coedit: t("Edited together") };
 
   const model = {
-    id: "team", version: VERSION,
+    version: VERSION,
     metrics: {
       pages: metric(t("Documents"), { unit: pages, icon: "file-text" }), created: metric(t("New documents"), { short: t("New") }), deleted: metric(t("Deleted documents")),
       words: metric(t("Words"), { unit: words, icon: "pen-line" }), removed: metric(t("Words removed"), { short: t("Removed words"), good: "none" }),
@@ -191,9 +202,10 @@ function teamModel({ provider = () => null } = {}) {
       note.setAttribute("role", "listitem");
       others.forEach(line);
     }
-    const key = w.legend(ctx.body, { items: parts(ctx.stats, null).map(part => ({ id: part.id, label: part.label, color: part.color, shape: "square" })) }).el;
-    key.classList.add("orbit-notify-stats-legend");
-    if (ctx.body.scrollHeight > ctx.body.clientHeight + 1) key.remove();
+    const legendItems = parts(ctx.stats, null).map(part => ({ id: part.id, label: part.label, color: part.color, shape: "square" }));
+    if (rankingLegendFits({ width: ctx.width?.(), height: ctx.height?.(), rows: list.length, notes: others.length ? 1 : 0, items: legendItems.length })) {
+      w.legend(ctx.body, { items: legendItems }).el.classList.add("orbit-notify-stats-legend");
+    }
     ctx.onUpdate?.(next => {
       if (next.stats !== live.stats) return false;
       live = next;
@@ -218,4 +230,4 @@ function teamModel({ provider = () => null } = {}) {
   return model;
 }
 
-module.exports = { teamModel, hueColor };
+module.exports = { teamModel, rankingLegendFits, RANKING_ROW_PX, RANKING_NOTE_PX, RANKING_LEGEND_LINE_PX, RANKING_LEGEND_ITEM_PX };

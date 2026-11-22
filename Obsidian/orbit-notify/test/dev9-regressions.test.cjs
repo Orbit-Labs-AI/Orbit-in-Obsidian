@@ -2,7 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { loadLocal } = require("../../orbit-collab-core/test/load.cjs");
+const { loadLocal, createSandbox } = require("../../orbit-collab-core/test/load.cjs");
 const { NotificationDelivery, initialState } = require("../../orbit-collab-core/notifications");
 const { addDays } = require("../../orbit-collab-core/stats");
 
@@ -282,39 +282,35 @@ function createUiEnv() {
 
 test("dev9: startup and mid-session Identity reload defer localized not-ready errors quietly without spurious notify.failed", async () => {
   const Notify = loadLocal(path.resolve(__dirname, "../src/plugin.js"), { Plugin: class {}, ItemView: class {}, PluginSettingTab: class {}, Notice: class {} });
-  const plugin = new Notify(), warnings = [];
+  const plugin = new Notify(), warnings = [], waits = [];
+  let reached = false;
   Object.assign(plugin, {
     active: true,
-    cycled: false,
-    readySince: Date.now(),
+    lifetime: new AbortController(),
     app: { workspace: { trigger() {} } },
     logger: { warn: (event, data) => warnings.push([event, data?.error]), span: () => ({ end() {} }) },
+    schedule() {},
+    startup: { reached: () => reached, schedule: (task, options) => { const wait = new Promise(() => {}); waits.push({ task, options, wait }); return wait; } },
   });
-  try {
-    await plugin.run(() => { throw new Error("本机提醒尚未就绪。"); }, false);
-    assert.equal(warnings.length, 0);
-    assert.ok(plugin.startTimer);
-    clearTimeout(plugin.startTimer); plugin.startTimer = undefined;
+  const notReady = message => Object.assign(new Error(message), { notReady: true });
 
-    plugin.cycled = true;
-    plugin.readySince = Date.now() - 300_000;
-    plugin.notReadySince = 0;
-    await plugin.run(() => { throw new Error("本机提醒尚未就绪。"); }, false);
-    assert.equal(warnings.length, 0);
-    assert.ok(plugin.startTimer);
-    clearTimeout(plugin.startTimer); plugin.startTimer = undefined;
+  await plugin.run(() => { throw notReady("本机提醒尚未就绪。"); }, false);
+  assert.equal(warnings.length, 0);
+  assert.equal(waits.length, 1);
 
-    plugin.notReadySince = Date.now() - 120_000;
-    await plugin.run(() => { throw new Error("本机提醒尚未就绪。"); }, false);
-    assert.deepEqual(warnings, [["notify.failed", "本机提醒尚未就绪。"]]);
+  reached = true; waits[0].task({ missed: [] });
+  reached = false;
+  await plugin.run(() => { throw notReady("本机提醒尚未就绪。"); }, false);
+  assert.equal(warnings.length, 0);
+  assert.equal(waits.length, 2);
 
-    plugin.notReadySince = 0;
-    await plugin.run(() => { throw new TypeError("Unexpected fault."); }, false);
-    assert.equal(warnings.length, 2);
-    assert.deepEqual(warnings[1], ["notify.failed", "Unexpected fault."]);
-  } finally {
-    clearTimeout(plugin.startTimer);
-  }
+  waits[1].task({ missed: ["identity:reminders"] });
+  await plugin.run(() => { throw notReady("本机提醒尚未就绪。"); }, false);
+  assert.deepEqual(warnings, [["notify.failed", "本机提醒尚未就绪。"]]);
+
+  await plugin.run(() => { throw new TypeError("Unexpected fault."); }, false);
+  assert.equal(warnings.length, 2);
+  assert.deepEqual(warnings[1], ["notify.failed", "Unexpected fault."]);
 });
 
 test("dev9: ReminderView preserves keyed DOM rows across tab switches, markAllRead skips no-op writes, and restoreIds restores snapshot-backed todos", async () => {
@@ -322,11 +318,9 @@ test("dev9: ReminderView preserves keyed DOM rows across tab switches, markAllRe
   const prevDoc = globalThis.document, prevActive = globalThis.activeDocument, prevWin = globalThis.window, prevRO = globalThis.ResizeObserver;
   globalThis.document = doc; globalThis.activeDocument = doc; globalThis.window = doc.defaultView; globalThis.ResizeObserver = doc.defaultView.ResizeObserver;
   try {
-    const Notify = loadLocal(
-      path.resolve(__dirname, "../src/plugin.js"),
-      host,
-      { append: "\nmodule.exports.ReminderView = ReminderView;" },
-    );
+    const sandbox = createSandbox(host);
+    const Notify = sandbox.require(path.resolve(__dirname, "../src/plugin.js"));
+    const { ReminderView } = sandbox.require(path.resolve(__dirname, "../src/view.js"));
     const now = Date.now();
     const todoId = "1".repeat(64), archivedOnlyId = "3".repeat(64), actId = "2".repeat(64);
     const storeMap = new Map([
@@ -390,7 +384,7 @@ test("dev9: ReminderView preserves keyed DOM rows across tab switches, markAllRe
     assert.equal(restored.updated, 1);
     assert.equal(storeMap.has(`a:${archivedOnlyId}`), false);
 
-    const view = new Notify.ReminderView({ app: plugin.app }, plugin);
+    const view = new ReminderView({ app: plugin.app }, plugin);
     try {
       view.alive = true;
       storeMap.set("ui:tab", "todo");
@@ -416,11 +410,9 @@ test("dev9: BulletinView deduplicates concurrent unfold(), recovers skipped rows
   const prevDoc = globalThis.document, prevActive = globalThis.activeDocument, prevWin = globalThis.window, prevRO = globalThis.ResizeObserver;
   globalThis.document = doc; globalThis.activeDocument = doc; globalThis.window = doc.defaultView; globalThis.ResizeObserver = doc.defaultView.ResizeObserver;
   try {
-    const Notify = loadLocal(
-      path.resolve(__dirname, "../src/plugin.js"),
-      host,
-      { append: "\nmodule.exports.BulletinView = BulletinView; module.exports.bulletinState = bulletinState;" },
-    );
+    const sandbox = createSandbox(host);
+    const Notify = sandbox.require(path.resolve(__dirname, "../src/plugin.js"));
+    const { BulletinView, bulletinState } = sandbox.require(path.resolve(__dirname, "../src/bulletin.js"));
     const now = 1763100000000;
     const members = [{ id: "bob", label: "Bob" }, { id: "alice", label: "Alice" }];
     const api = { version: 1, getActor: () => "bob", errors: () => [], getMembers: () => members, workspace: { diagnostics: [], allowedSource: () => true } };
@@ -430,10 +422,10 @@ test("dev9: BulletinView deduplicates concurrent unfold(), recovers skipped rows
       plugins: { plugins: { "orbit-identity": { api } } },
     }, { id: "orbit-notify", version: "0.1.0" });
     plugin.active = true;
-    plugin.device = { bulletin: Notify.bulletinState(null) };
+    plugin.device = { bulletin: bulletinState(null) };
     plugin.saveDevice = patch => { Object.assign(plugin.device, patch); };
 
-    const view = new Notify.BulletinView({ app: plugin.app, getRoot: () => plugin.app.workspace.rootSplit }, plugin);
+    const view = new BulletinView({ app: plugin.app, getRoot: () => plugin.app.workspace.rootSplit }, plugin);
     view.build();
     view.data = {
       head: "a".repeat(40),
@@ -456,7 +448,7 @@ test("dev9: BulletinView deduplicates concurrent unfold(), recovers skipped rows
     const rowDay = view.body.querySelector(".orbit-notify-feed-row");
     assert.equal(Boolean(rowDay), true);
 
-    view.setState({ grouping: "member" });
+    view.patchFilters({ grouping: "member" });
     const rowMember = view.body.querySelector(".orbit-notify-feed-row");
     assert.equal(rowDay === rowMember, true);
 

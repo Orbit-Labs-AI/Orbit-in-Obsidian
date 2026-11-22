@@ -1,7 +1,7 @@
 "use strict";
 const { archivedPath, within, safePath } = require("../../orbit-collab-core/markdown");
 const { inStore } = require("../../orbit-collab-core/store-layout");
-const { readGitHeadSignature } = require("./common");
+const { readGitHeadSignature } = require("./git-head");
 const { rowId, FEED } = require("../../orbit-collab-core/notifications");
 const BACKOFF = [5000, 30000, 120000, 300000], PART = 200, GRACE = 120000, DAY = 86400000, BACKFILL_DAYS = 30;
 const LIMITS = { maxPaths: 2000, bulkFiles: 20, budget: 30000 }, UNLIMITED = { maxPaths: Number.MAX_SAFE_INTEGER, bulkFiles: 20 };
@@ -9,6 +9,7 @@ const RUN_BUDGET = 15000, POOL = 4, BULK = 20, INGEST_EVERY = 40, ARRIVALS = 500
 const RECENT_MS = 6 * 3600000, RECENT_MAX = 300;
 const EPISODE_MS = DAY;
 const FATAL = ["ENOENT", "EACCES", "ORBIT_GIT_DISPOSED"];
+const FEED_BUSY_RETRY_MS = 2000, IDENTITY_BUSY = "ORBIT_NOTIFY_IDENTITY_BUSY", IDENTITY_CHANGED = "ORBIT_NOTIFY_IDENTITY_CHANGED";
 const idle = actor => ({ state: "idle", reason: "", actor, at: 0, failures: 0, since: 0, freshUntil: 0, catchingUp: false });
 function reach(graph, sha) {
   const seen = new Set(), stack = [sha];
@@ -27,8 +28,8 @@ function descends(graph, from, target) {
   return false;
 }
 class ActivityFeed {
-  constructor({ app, delivery, current, parseYaml, git, dropGit = () => {}, clock = Date.now, onStart = () => {}, maintainers = async () => [] }) {
-    Object.assign(this, { app, delivery, current, parseYaml, git, dropGit, clock, onStart, maintainers });
+  constructor({ app, delivery, current, sameIdentity = () => false, parseYaml, git, dropGit = () => {}, clock = Date.now, onStart = () => {}, maintainers = async () => [], headSignature = readGitHeadSignature }) {
+    Object.assign(this, { app, delivery, current, sameIdentity, parseYaml, git, dropGit, clock, onStart, maintainers, headSignature });
     this.status = idle(""); this.retryAt = 0; this.running = null; this.disposed = false; this.checked = "";
     this.memory = this.fresh("");
   }
@@ -43,7 +44,7 @@ class ActivityFeed {
   watch(onChange) {
     const root = this.root();
     if (!root || this.disposed) return () => {};
-    try { return this.modules().watchHead({ root, onChange }); }
+    try { return this.modules().watchHead({ root, onChange, app: this.app }); }
     catch (error) { this.status = { ...idle(this.status.actor), state: "unavailable", reason: error?.message || "Git activity is unavailable." }; return () => {}; }
   }
   run(actor, api, options = {}) {
@@ -58,7 +59,7 @@ class ActivityFeed {
     if (this.memory.actor !== actor) this.memory = this.fresh(actor);
     if (!force && this.clock() < this.retryAt) return {};
     const root = this.root();
-    const headSig = root ? await readGitHeadSignature(root) : "";
+    const headSig = root ? await this.headSignature(root) : "";
     const cursorNow = this.delivery.cursor(actor);
     if (!force && headSig && headSig === this.lastHeadSig && cursorNow && cursorNow === this.lastHeadCursor && !this.hasHeld(actor) && !this.memory.backfill && this.status.state === "ok") {
       return {};
@@ -108,7 +109,7 @@ class ActivityFeed {
       } else if (force || result.more) {
         this.lastHeadSig = "";
       }
-    } catch (error) { this.lastHeadSig = ""; await this.fail(actor, api, error); result = {}; }
+    } catch (error) { this.lastHeadSig = ""; await this.fail(actor, api, error); result = error?.code === IDENTITY_BUSY ? { retry: true } : {}; }
     return result;
   }
   async windowOf(git, base, head) {
@@ -137,6 +138,9 @@ class ActivityFeed {
     const recent = (this.delivery.state.actors[actor]?.recent || []).filter(entry => now - entry.at < RECENT_MS);
     const { units } = groupChanges(commits, { now, arrived: sha => memory.arrived.get(sha) || now, bulk: commit => pages(commit) > BULK, seeds: recent,
       relevant: (path, previous) => relevant(path) || Boolean(previous && relevant(previous)) });
+    const doneKey = unit => `${unit.key}\0${unit.type === "bulk" ? unit.commit.sha : `${unit.paths[0]}\0${unit.last}`}`;
+    const windowKeys = new Set(units.map(doneKey));
+    for (const key of memory.done) if (!windowKeys.has(key)) memory.done.delete(key);
     const identity = entry => `${entry.key}\0${entry.sender}\0${entry.paths[0]}`;
     const remembered = new Map(recent.map(entry => [identity(entry), entry]));
     const remember = unit => {
@@ -145,8 +149,16 @@ class ActivityFeed {
       remembered.set(identity(unit), { key: unit.key, sender: unit.sender, paths: unit.paths.slice(0, 8), base: unit.base, at: unit.at, firstAt: unit.firstAt || unit.at, session: unit.session || "" });
     };
     const memoryList = () => [...remembered.values()].filter(entry => now - entry.at < RECENT_MS).slice(-RECENT_MAX);
+    const thawed = new Set();
+    const thawOnce = spec => {
+      if (typeof api.thaw !== "function") return 0;
+      const keys = Array.isArray(spec?.keys) ? spec.keys.filter(key => !thawed.has(key)) : null;
+      if (keys && !keys.length) return 0;
+      for (const key of keys || []) thawed.add(key);
+      return api.thaw(keys ? { ...spec, keys } : spec);
+    };
     const journal = { get: (kind, id) => api.get(kind, id), list: kind => api.list(kind), hidden: (kind, id) => (typeof api.hidden === "function" ? api.hidden(kind, id) : null),
-      packedEvent: (id, key, batch) => (typeof api.packedEvent === "function" ? api.packedEvent(id, key, batch) : null), thaw: spec => (typeof api.thaw === "function" ? api.thaw(spec) : 0) };
+      packedEvent: (id, key, batch) => (typeof api.packedEvent === "function" ? api.packedEvent(id, key, batch) : null), thaw: thawOnce };
     const maintainers = await this.maintainers().catch(() => []);
     const analyze = (from, to, extra) => analyzeBatch({ git, actor, members: api.getMembers(), base: from, head: to, allowed: path => this.allowed(path, api), parseYaml: this.parseYaml,
       journal, locate: id => api.comments?.location?.(id) ?? null, maintainers, ...extra });
@@ -159,7 +171,6 @@ class ActivityFeed {
       await this.events(actor, api, git, analyze, from, head, quiet, since);
       memory.eventsTo = head;
     }
-    const doneKey = unit => `${unit.key}\0${unit.type === "bulk" ? unit.commit.sha : `${unit.paths[0]}\0${unit.last}`}`;
     const waiting = units.filter(unit => unit.finished && unit.sender !== actor && !memory.done.has(doneKey(unit)));
     memory.held = new Set(units.filter(unit => unit.type === "change" && !unit.finished && unit.sender !== actor).flatMap(unit => unit.paths));
     let rows = [], notices = [], remove = [], next = 0, more = false;
@@ -196,7 +207,7 @@ class ActivityFeed {
       notices.push({ id: rowId(actor, "notice", "git-failed", unit.path || "", unit.key), kind: "notice", reason: "git-failed", ...(unit.path ? { path: unit.path } : {}), at: unit.at || this.clock() });
     };
     while (next < waiting.length) {
-      if (this.disposed || !this.current(actor, api)) throw new Error("Identity changed during Git analysis; the cursor was kept.");
+      if (this.disposed || !this.current(actor, api)) throw this.identityError(actor, api);
       if (this.clock() - started > RUN_BUDGET) { more = true; break; }
       const slice = [], busy = new Set();
       while (next < waiting.length && slice.length < POOL) {
@@ -280,11 +291,18 @@ class ActivityFeed {
     return head;
   }
   async ingest(actor, api, batch) {
-    if (this.disposed || !this.current(actor, api)) throw new Error("Identity changed during Git analysis; the cursor was kept.");
+    if (this.disposed || !this.current(actor, api)) throw this.identityError(actor, api);
     const result = await this.delivery.ingest(actor, { rows: [], notices: [], ...batch }, api);
-    if (result.status === "unavailable") throw new Error("Identity changed during Git analysis; the cursor was kept.");
+    if (result.status === "unavailable") throw this.identityError(actor, api, result.transient === true);
+  }
+  identityError(actor, api, transient = false) {
+    let same = false;
+    try { same = !this.disposed && (transient || this.sameIdentity(actor, api) === true); } catch { same = false; }
+    return Object.assign(new Error(same ? "Identity reported diagnostics during Git analysis; the cursor was kept." : "Identity changed during Git analysis; the cursor was kept."),
+      { code: same ? IDENTITY_BUSY : IDENTITY_CHANGED });
   }
   async fail(actor, api, error) {
+    if (error?.code === IDENTITY_BUSY) { this.retryAt = this.clock() + FEED_BUSY_RETRY_MS; return; }
     this.checked = "";
     if (error?.code === "ENOENT") this.dropGit();
     const now = this.clock(), failures = this.status.failures + 1, since = this.status.since || now;
@@ -297,4 +315,4 @@ class ActivityFeed {
   }
   dispose() { this.disposed = true; }
 }
-module.exports = { ActivityFeed };
+module.exports = { ActivityFeed, FEED_BUSY_RETRY_MS, IDENTITY_BUSY, IDENTITY_CHANGED };

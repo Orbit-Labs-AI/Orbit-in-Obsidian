@@ -9,18 +9,25 @@ const { mayResend, notifyRound, mentionText } = require("../../orbit-collab-core
 const { configurePermissions } = require("../../orbit-collab-core/permissions");
 const { decisionState } = require("../../orbit-core/collab/decisions-tally");
 const { validLogin } = require("../../orbit-core/runtime/login");
-const { inStore, place, recordFile, followLayout } = require("../../orbit-collab-core/store-layout");
+const { inStore, place, placeOf, recordFile, followLayout } = require("../../orbit-collab-core/store-layout");
 const { teamConfigPath, rootNames } = require("../../orbit-collab-core/vault-paths");
 const { AccountState, deviceIdOf, reloadAccountStates } = require("../../orbit-collab-core/account-state");
 const { isPersonalTaskPath, parsePersonalTasks } = require("../../orbit-collab-core/personal-tasks");
-const { t, language, configureI18n, registerCatalogs } = require("../../orbit-core/runtime/i18n");
+const { reviewState } = require("../../orbit-collab-core/review-state");
+const { t, language, configureI18n, registerCatalogs, languageResolver } = require("../../orbit-core/runtime/i18n");
 const { releaseKitStyles } = require("../../orbit-core/ui/kit-styles");
 const { createLogger } = require("../../orbit-collab-core/diagnostics");
 const { useGitLogger, GitHistory, gitBinary } = require("../../orbit-collab-core/git-history");
 const { frameBatched } = require("../../orbit-collab-core/schedule");
 const { reorder } = require("../../orbit-collab-core/properties");
-const { ActivityFeed } = require("./feed");
-const { VIEW, DEVICE, SHARE_MIN, SHARE_MAX, PANE_ID, SEEN_MAX, PANES, isAcceptance, SNAPSHOT_MAX, HASH, SETTINGS_URL, NEEDS, STEPS, FEED_STATUS, CANDIDATES, node, glyph, memberList, basename, platform, record, snapshotOf, shareable, dueText, readGitHeadSignature } = require("./common");
+const { ActivityFeed, FEED_BUSY_RETRY_MS } = require("./feed");
+const { VIEW, DEVICE, SHARE_MIN, SHARE_MAX, PANE_ID, SEEN_MAX, PANES, isAcceptance, SNAPSHOT_MAX, HASH, SETTINGS_URL, NEEDS, STEPS, FEED_STATUS, CANDIDATES, REFRESH_EVENTS, REDRAW_EVENTS, EPOCH_EVENTS, workspaceQuiet, node, glyph, memberList, basename, platform, record, snapshotOf, shareable, dueText } = require("./common");
+const { readGitHeadSignature } = require("./git-head");
+const { DeliveryStore, deliveryFolder, UNREADABLE_STATE } = require("./delivery-store");
+const { leadingEdge, cycleRunner, POLL_INTERVAL_MS, POLL_MAX_INTERVAL_MS, MORE_DELAY_MS, COUNT_DELAY_MS, COUNT_SOON_MS, FOCUS_REFRESH_AFTER_MS, HELD_RECHECK_MS, SNOOZE_SLACK_MS, SNOOZE_TIMER_MAX_MS, MAINTAINERS_MAX_AGE_MS, BALLOTS_MAX_AGE_MS } = require("./refresh-loop");
+const { changeBus } = require("../../orbit-core/runtime/change-bus");
+const { ProvidedRows, PROVIDED_KIND } = require("./providers");
+const { startupScheduler } = require("../../orbit-core/runtime/startup");
 const { ReminderView } = require("./view");
 const { Lists } = require("./todos");
 const { Navigation } = require("./navigate");
@@ -60,7 +67,6 @@ const LOCAL_CATALOG = Object.freeze({
   "Group by": "分组",
   "Just now": "刚刚",
   "Linked task unavailable": "关联任务不可用",
-  "Loading history…": "正在读取记录…",
   "Local reminders are not ready.": "本机提醒尚未就绪。",
   "Member": "成员",
   "Members": "成员",
@@ -116,7 +122,6 @@ const LOCAL_CATALOG = Object.freeze({
   "Your reminders. Acknowledging one archives it on all your devices after they sync; other members see only their own reminders.": "你的提醒。标为已读后，你的所有设备同步后都会归档它；其他成员只看到各自的提醒。",
   "Your vote is requested": "邀请你投票",
   "Your vote no longer counts after an edit: vote again": "修改后你的投票已失效，请重新投票",
-  "{columns} × {rows}": "{columns} × {rows}",
   "{count} replies": "{count} 条回复",
   "{count} votes": "{count} 票",
   "{field}: {changes}": "{field}：{changes}",
@@ -124,53 +129,22 @@ const LOCAL_CATALOG = Object.freeze({
   "{field}: {value}": "{field}：{value}",
 });
 
-const CORE_CATALOGS = [
-  require("../../orbit-core/locales/collab/notify"),
-  require("../../orbit-core/locales/collab/notify-sections"),
-  require("../../orbit-core/locales/collab/stats"),
-  require("../../orbit-core/locales/collab/changes"),
-  require("../../orbit-core/locales/collab/reviews"),
-  require("../../orbit-core/locales/collab/common"),
-  require("../../orbit-core/locales/collab/ui-dialogs"),
-  require("../../orbit-core/locales/collab/ui-widgets"),
-  require("../../orbit-core/locales/shared/loading"),
+registerCatalogs([
+  () => require("../../orbit-core/locales/collab/notify"),
+  () => require("../../orbit-core/locales/collab/notify-sections"),
+  () => require("../../orbit-core/locales/collab/stats"),
+  () => require("../../orbit-core/locales/collab/changes"),
+  () => require("../../orbit-core/locales/collab/reviews"),
+  () => require("../../orbit-core/locales/collab/common"),
+  () => require("../../orbit-core/locales/collab/ui-dialogs"),
+  () => require("../../orbit-core/locales/collab/ui-widgets"),
+  () => require("../../orbit-core/locales/shared/loading"),
   LOCAL_CATALOG,
-];
-
-function ensureCatalogs() {
-  registerCatalogs(CORE_CATALOGS);
-}
-
-function normalizeLanguageTag(value) {
-  const raw = String(value || "").trim().toLowerCase();
-  if (!raw) return "";
-  if (raw.startsWith("zh")) return "zh-CN";
-  if (raw.startsWith("en")) return "en";
-  return "en";
-}
-
-function resolveLanguage(app) {
-  try {
-    const resolved = normalizeLanguageTag(app?.plugins?.plugins?.["orbit-identity"]?.settings?.language);
-    if (resolved) return resolved;
-  } catch {}
-  try {
-    const obsidian = require("obsidian");
-    if (typeof obsidian?.getLanguage === "function") {
-      const resolved = normalizeLanguageTag(obsidian.getLanguage());
-      if (resolved) return resolved;
-    }
-  } catch {}
-  try {
-    const resolved = normalizeLanguageTag(app?.vault?.getConfig?.("language"));
-    if (resolved) return resolved;
-  } catch {}
-  return "zh-CN";
-}
-
-ensureCatalogs();
+]);
 const SNAPSHOT_MS = 30000;
-const START_QUIET_MS = 90000, START_RETRY_MS = 2000;
+const IDENTITY_READY = "identity:reminders";
+const RIBBON_TITLE = "Orbit Notify";
+const QUIET_STORE_PLACES = new Set(["accounts", "devices", "anchors", "index", "conflicts", "boards", "diagnostics", "explorer", "history", "historyPacks", "reports", "catalog"]);
 const notReady = (message, extra = {}) => Object.assign(new Error(message), { notReady: true, ...extra });
 const OPEN_IN = ["reuse", "current", "tab"];
 const OPEN_IN_LABELS = { reuse: "Go to the tab that shows it, else use the current tab", current: "Open in the current tab", tab: "Open in a new tab" };
@@ -193,10 +167,23 @@ const excerpts = () => require("./excerpts");
 function memoryStore() {
   const values = new Map(), stamps = new Map();
   const put = (key, value, at = Date.now()) => { if (value === null) { values.delete(key); stamps.set(key, at); } else { values.set(key, value); stamps.set(key, at); } };
-  return { memory: true, load: async () => {}, get: key => values.get(key), has: key => values.has(key), stamp: key => stamps.get(key) || 0,
+  return { memory: true, load: async () => {}, get: key => values.get(key), stamp: key => stamps.get(key) || 0,
     entries: (prefix = "") => new Map([...values].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => [key, { value, at: stamps.get(key), device: "" }])),
     set: (key, value, at) => { put(key, value, at); return true; }, setMany: (object, at) => { for (const [key, value] of Object.entries(object)) put(key, value, at); return true; },
-    delete: key => { put(key, null); return true; }, touch: () => false, flush: async () => {}, dispose: async () => {} };
+    touch: () => false, dispose: async () => {} };
+}
+function documentHidden() { try { return typeof document !== "undefined" && document.hidden === true; } catch { return false; } }
+function headMoveOf(detail) {
+  const lists = ["added", "modified", "deleted"].map(key => detail?.[key]);
+  return { paths: lists.every(Array.isArray) ? lists.flat().filter(path => typeof path === "string") : null, pulled: detail?.own !== true, own: detail?.own === true };
+}
+function ballotsByDecision(list) {
+  const index = new Map();
+  for (const ballot of Array.isArray(list) ? list : []) {
+    const keys = new Set([ballot?.values?.decisionId, typeof ballot?.id === "string" && ballot.id.includes("--") ? ballot.id.slice(0, ballot.id.lastIndexOf("--")) : ""].filter(key => typeof key === "string" && key));
+    for (const key of keys) { if (!index.has(key)) index.set(key, []); index.get(key).push(ballot); }
+  }
+  return index;
 }
 function dueTone(value) {
   const day = String(value || "").slice(0, 10), key = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -219,7 +206,7 @@ class NotifySettings extends PluginSettingTab {
     const container = this.containerEl, plugin = this.plugin; container.replaceChildren(); container.classList.add("orbit-notify-settings");
     this.errorEl = node(container, "p", "", "orbit-notify-settings-error"); this.errorEl.setAttribute("role", "alert");
     if (!plugin.delivery) { this.errorEl.textContent = t(plugin.lastError || "Notification state is unavailable. Preserve local data and review it before restarting."); return; }
-    const state = plugin.delivery.state, save = patch => this.run(async () => { await plugin.delivery.settings(patch); await plugin.refresh(); });
+    const state = plugin.delivery.state, save = patch => this.run(async () => { await plugin.delivery.settings(patch); plugin.publishSettings(); await plugin.refresh(); });
     const team = plugin.teamSettings(), locked = Boolean(team?.managed && team.editable === false);
     if (team?.managed) {
       const names = (Array.isArray(team.maintainers) ? team.maintainers : []).filter(validLogin).map(login => `@${login}`).join("、");
@@ -271,17 +258,60 @@ class NotifySettings extends PluginSettingTab {
 module.exports = class OrbitNotifyPlugin extends Plugin {
   async onload() {
     this.logger = createLogger(this.app, { plugin: this.manifest?.id || "orbit-notify", build: this.manifest?.version }); useGitLogger(this.logger);
-    this.active = true; this.lastError = ""; this.device = this.loadDevice(); this.epoch = 0; this.markRevision = 0; this.readySince = Date.now();
+    this.active = true; this.lastError = ""; this.device = this.loadDevice(); this.epoch = 0; this.markRevision = 0;
+    this.lifetime = new AbortController();
+    this.startup = startupScheduler(this.app);
     this.announce = frameBatched(() => { if (this.active) this.app.workspace.trigger("orbit-notify:changed"); });
     configurePermissions?.({ isAdmin: login => { try { return this.app.plugins?.plugins?.["orbit-identity"]?.api?.isAdmin?.(login) === true; } catch { return false; } } });
-    ensureCatalogs();
-    configureI18n(() => resolveLanguage(this.app));
-    await followLayout(this, async () => { this.releaseCache?.clear(); await reloadAccountStates(); this.changed(); });
-    this.notifier = createNotifier({ Notification: globalThis.Notification, onError: result => { if (this.active) { this.lastError = result.message; this.changed(); } } });
+    configureI18n(languageResolver(this.app, { preferredBy: "orbit-identity" }));
+    this.cycles = cycleRunner(() => this.cycle());
+    this.edge = leadingEdge(() => { void this.run(() => this.cycles.request(), false); });
+    this.provided = new ProvidedRows({ rowIdOf: (actor, provider, key) => rowId(actor, PROVIDED_KIND, provider, key), onChange: () => { this.epoch++; this.changed(); },
+      report: (step, provider, error) => this.logger?.warn("notify.provider-failed", { step, provider, error: error?.message || "Error" }) });
+    this.registerView(VIEW, leaf => new ReminderView(leaf, this));
+    this.registerView(BULLETIN, leaf => new BulletinView(leaf, this));
+    require("../../orbit-collab-core/changes").registerChangesView(this);
+    this.registerHoverLinkSource?.(VIEW, { display: t("Orbit notifications"), defaultMod: true });
+    this.settingsTab = new NotifySettings(this.app, this); this.addSettingTab(this.settingsTab);
+    this.ribbon = this.addRibbonIcon("bell", RIBBON_TITLE, () => { void this.run(() => this.openInbox()); });
+    this.labelRibbon();
+    this.registerCommands();
+    this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
+      if (!this.active || !(file instanceof TFile) || file.extension !== "md") return;
+      menu.addItem(item => item.setTitle(t("Send mentions again")).setIcon("bell-ring").onClick(() => { void this.run(() => this.resendMentions(file.path)); }));
+    }));
+    this.api = Object.freeze({ version: 1, open: () => this.openInbox(), query: async () => (await this.snapshot()).rows,
+      snooze: (id, milliseconds) => this.snooze(id, milliseconds), refresh: () => this.refresh(), request: input => this.request(input),
+      markRead: (ids, read = true) => this.markReadIds(ids, read), archive: ids => this.archiveIds(ids), restore: ids => this.restoreIds(ids),
+      actions: id => this.menuActions(id), runAction: (id, action) => this.runMenuAction(id, action),
+      mentionTimes: ids => this.mentionTimes(ids),
+      testBanner: () => this.sendTest(),
+      provide: (id, provider) => this.provided.provide(id, provider), withdraw: id => this.provided.withdraw(id) });
+    this.startCount();
+    this.deliveryStore = new DeliveryStore({
+      folder: deliveryFolder({ basePath: this.app.vault?.adapter?.getBasePath?.(), pluginDir: this.manifest?.dir || `${this.app.vault?.configDir || ".obsidian"}/plugins/orbit-notify`, device: deviceIdOf(this.app) }),
+      readData: () => this.loadData(), writeData: data => this.saveData(data), initial: initialState,
+      onStripFailed: error => this.logger?.warn("notify.data-strip-failed", { error: error?.code || error?.name || "Error" }) });
+    const [layout, stored] = await Promise.allSettled([
+      followLayout(this, async () => { this.releaseCache?.clear(); this.invalidateReleases?.(); await reloadAccountStates(); this.changed(); }),
+      this.deliveryStore.load(),
+    ]);
+    if (layout.status === "rejected") this.logger?.warn("notify.layout-failed", { error: layout.reason?.message || "Error" });
+    this.startDelivery(stored);
+    this.registerWorkspaceEvents();
+    this.changed();
+    const signal = this.lifetime.signal;
+    void this.startup.schedule(() => this.layoutReady(), { priority: "visible", label: "notify:layout", signal });
+    void this.startup.schedule(() => this.run(() => this.refresh({ feed: true, releases: true }), false), { priority: "background", after: [IDENTITY_READY], label: "notify:first-cycle", signal });
+  }
+  startDelivery(stored) {
+    if (stored.status === "rejected") {
+      this.lastError = stored.reason?.code === UNREADABLE_STATE ? stored.reason.message : "Notification state could not be loaded. Preserve data.json; no receipts were reset and no banners will be sent.";
+      return;
+    }
     try {
-      const saved = await this.loadData();
-      this.delivery = new NotificationDelivery({ state: saved ?? initialState(), save: state => this.saveData(state),
-        notify: input => this.notifier.notify(input), current: (actor, api) => this.current(actor, api), facts: (row, activity, api) => this.bannerFacts(activity ? this.liveRow(row, api) : row, activity, api),
+      this.delivery = new NotificationDelivery({ state: stored.value, save: (state, change) => this.deliveryStore.save(state, change),
+        notify: input => this.notifierFor().notify(input), current: (actor, api) => this.current(actor, api), clickable: (actor, api) => this.sameIdentity(actor, api), facts: (row, activity, api) => this.bannerFacts(activity ? this.liveRow(row, api) : row, activity, api),
         preview: (row, activity, api) => this.previewText(activity ? this.liveRow(row, api) : row, activity, api),
         open: (actor, id, api) => this.run(() => this.openTarget(actor, id, api)), report: text => { this.lastError = text; this.changed(); },
         shared: {
@@ -293,21 +323,20 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
           readReminder: id => this.todoRead(id),
           archived: row => this.archivedAt(row, this.store()) !== undefined,
         } });
-      this.feed = new ActivityFeed({ app: this.app, delivery: this.delivery, current: (actor, api) => this.current(actor, api), parseYaml, maintainers: () => this.maintainerLogins(),
-        git: () => this.gitReader(), dropGit: () => this.dropReader(),
+      this.feed = new ActivityFeed({ app: this.app, delivery: this.delivery, current: (actor, api) => this.current(actor, api), sameIdentity: (actor, api) => this.sameIdentity(actor, api), parseYaml, maintainers: () => this.maintainerLogins(),
+        git: () => this.gitReader(), dropGit: () => this.dropReader(), headSignature: root => readGitHeadSignature(root),
         onStart: actor => {
           const store = this.store(actor);
           if (store.memory) { (this.pendingStart ||= {})[actor] ||= Date.now(); return; }
           if (!Number.isSafeInteger(store.get("feed:readBefore"))) store.set("feed:readBefore", Date.now());
         } });
-    } catch { this.lastError = "Notification state could not be loaded. Preserve data.json; no receipts were reset and no banners will be sent."; }
-    this.registerView(VIEW, leaf => new ReminderView(leaf, this));
-    this.registerView(BULLETIN, leaf => new BulletinView(leaf, this));
-    require("../../orbit-collab-core/changes").registerChangesView(this);
+    } catch {
+      this.lastError = this.deliveryStore.source === "device" ? "Notification state could not be loaded. Preserve the files in Orbit Notify's delivery folder; no receipts were reset and no banners will be sent."
+        : "Notification state could not be loaded. Preserve data.json; no receipts were reset and no banners will be sent.";
+    }
+  }
+  registerCommands() {
     this.addCommand({ id: "open-bulletin", name: t("Open team activity"), callback: () => { void this.run(() => this.openBulletin({ focus: true })); } });
-    this.registerHoverLinkSource?.(VIEW, { display: t("Orbit notifications"), defaultMod: true });
-    this.settingsTab = new NotifySettings(this.app, this); this.addSettingTab(this.settingsTab);
-    this.addRibbonIcon("bell", t("Orbit notifications"), () => { void this.run(() => this.openInbox()); });
     this.addCommand({ id: "open-inbox", name: t("Open notification inbox"), callback: () => { void this.run(() => this.openInbox()); } });
     this.addCommand({ id: "request-permission", name: t("Enable system notifications"), callback: () => { void this.run(() => this.permission()); } });
     this.addCommand({ id: "send-test-banner", name: t("Send test banner"), callback: () => { void this.run(() => this.sendTest()); } });
@@ -319,84 +348,82 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       if (!checking) void this.run(() => this.resendMentions(file.path));
       return true;
     } });
-    this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
-      if (!this.active || !(file instanceof TFile) || file.extension !== "md") return;
-      menu.addItem(item => item.setTitle(t("Send mentions again")).setIcon("bell-ring").onClick(() => { void this.run(() => this.resendMentions(file.path)); }));
-    }));
-    for (const name of ["orbit-collab:changed", "orbit-workspace:changed", "orbit-identity:changed", "orbit-identity:loaded", "orbit-comments:changed", "orbit-identity:lifecycle"]) this.registerEvent(this.app.workspace.on(name, () => { this.epoch++; this.schedule(); }));
-    this.registerEvent(this.app.workspace.on("orbit-sync:changed", info => { void this.onSyncChanged(info); }));
-    this.registerEvent(this.app.workspace.on("orbit-sync:pulled", info => { void this.onSyncPulled(info); }));
-    for (const name of ["orbit-reviews:changed", "orbit-moves:changed", "orbit-language:changed"]) this.registerEvent(this.app.workspace.on(name, () => { this.epoch++; }));
-    this.registerEvent(this.app.workspace.on("orbit-sync:team-settings", () => this.settingsTab?.refreshTeam?.()));
-    const releasesPrefix = `${place("releases")}/`;
-    if (typeof this.app.vault?.on === "function") {
-      for (const name of ["create", "modify", "delete", "rename"]) {
-        this.registerEvent(this.app.vault.on(name, (file, oldPath) => {
-          if (name !== "modify" && (file?.extension === "md" || (typeof file?.path === "string" && file.path.endsWith(".md")) || (typeof oldPath === "string" && oldPath.endsWith(".md")))) {
-            this.statsVersion = (this.statsVersion || 0) + 1;
-          }
-          if ((typeof file?.path === "string" && file.path.startsWith(releasesPrefix)) || (typeof oldPath === "string" && oldPath.startsWith(releasesPrefix))) {
-            this.invalidateReleases?.();
-            this.schedule({ feed: false, releases: true });
-          }
-        }));
-      }
-    }
+  }
+  labelRibbon() { try { this.ribbon?.setAttribute?.("aria-label", t("Orbit notifications")); } catch (error) { this.logger?.warn("notify.ribbon-label-failed", { error: error?.name || "Error" }); } }
+  registerWorkspaceEvents() {
+    const workspace = this.app.workspace;
+    for (const name of REFRESH_EVENTS) this.registerEvent(workspace.on(name, detail => { if (name === "orbit-workspace:changed" && !this.workspaceMoved(detail)) return; this.epoch++; this.schedule(); }));
+    for (const name of REDRAW_EVENTS) this.registerEvent(workspace.on(name, () => { this.epoch++; }));
+    this.registerEvent(workspace.on("orbit-language:changed", () => { this.labelRibbon(); this.registerCommands(); this.settingsTab?.refreshTeam?.(); }));
+    this.registerEvent(workspace.on("orbit-sync:changed", info => this.onSyncChanged(info)));
+    this.registerEvent(workspace.on("orbit-sync:pulled", info => { void this.onSyncPulled(info); }));
+    this.register(changeBus(this.app).subscribe(["git.head"], detail => { void this.noteHeadMove(headMoveOf(detail)); }));
+    this.registerEvent(workspace.on("orbit-sync:team-settings", () => this.settingsTab?.refreshTeam?.()));
     this.registerEvent(this.app.metadataCache.on("changed", (file, _data, cache) => {
-      if (typeof file?.path === "string" && !protectedPath(file.path) && !archivedPath(file.path, this.app) && cache?.frontmatter) {
-        if (Object.hasOwn(cache.frontmatter, "origin") || Object.hasOwn(cache.frontmatter, "orbit_kind")) {
-          this.statsVersion = (this.statsVersion || 0) + 1;
-        }
-        if (Object.hasOwn(cache.frontmatter, "orbit_reviewers")) { this.epoch++; this.schedule(); }
-      }
+      if (typeof file?.path !== "string" || protectedPath(file.path) || archivedPath(file.path, this.app) || !cache?.frontmatter) return;
+      if (Object.hasOwn(cache.frontmatter, "origin") || Object.hasOwn(cache.frontmatter, "orbit_kind")) this.statsVersion = (this.statsVersion || 0) + 1;
+      if (this.reviewFieldsMoved(file.path, cache.frontmatter)) { this.epoch++; this.schedule(); }
     }));
-    this.pollDelay = 60000;
-    this.schedulePoll(60000);
-    this.registerDomEvent(window, "focus", () => {
-      void (async () => {
-        if (!this.active) return;
-        const root = this.app?.vault?.adapter?.getBasePath?.() || "";
-        const headSig = root ? await readGitHeadSignature(root) : "";
-        const headChanged = Boolean(headSig && headSig !== this.lastKnownHeadSig);
-        if (headSig) this.lastKnownHeadSig = headSig;
-        const actor = this.provider()?.getActor?.() || "", hasHeld = Boolean(actor && this.feed?.hasHeld?.(actor));
-        this.resetPollBackoff();
-        if (headChanged || hasHeld || this.hasSnoozeDue()) {
-          if (headChanged) this.invalidateReleases?.();
-          this.schedule({ feed: headChanged || hasHeld, releases: headChanged });
-        } else {
-          this.schedule({ feed: false, releases: false });
+  }
+  workspaceMoved(detail) {
+    if (!detail || typeof detail !== "object") return true;
+    if (workspaceQuiet(detail)) return false;
+    const seen = this.workspaceSeen, next = { records: detail.recordsRevision, documents: detail.documentsRevision };
+    if (!Number.isSafeInteger(next.records) || !Number.isSafeInteger(next.documents)) return true;
+    this.workspaceSeen = next;
+    return !seen || seen.records !== next.records || seen.documents !== next.documents;
+  }
+  reviewFieldsMoved(path, frontmatter) {
+    const seen = (this.reviewDigests ||= new Map());
+    const now = Object.hasOwn(frontmatter, "orbit_reviewers") ? JSON.stringify(reviewState(frontmatter)) : "";
+    const before = seen.get(path) ?? "";
+    if (now) seen.set(path, now); else seen.delete(path);
+    return now !== before;
+  }
+  layoutReady() {
+    if (!this.active) return;
+    this.watchVault();
+    this.stopWatch = this.feed?.watch(() => { void this.noteHeadMove({ paths: null }); }) || null;
+    this.watching = Boolean(this.stopWatch && this.feed?.root?.());
+    this.schedulePoll(POLL_INTERVAL_MS);
+    this.registerDomEvent(window, "focus", () => this.onFocus());
+    this.bulletinStart();
+  }
+  watchVault() {
+    if (typeof this.app.vault?.on !== "function") return;
+    for (const name of ["create", "modify", "delete", "rename"]) {
+      this.registerEvent(this.app.vault.on(name, (file, oldPath) => {
+        const paths = [file?.path, oldPath].filter(path => typeof path === "string");
+        if (name !== "modify" && (file?.extension === "md" || paths.some(path => path.endsWith(".md")))) this.statsVersion = (this.statsVersion || 0) + 1;
+        if (paths.some(path => path === this.syncConfigPath())) this.maintainersMemo = null;
+        const releasesPrefix = `${place("releases")}/`;
+        if (paths.some(path => path.startsWith(releasesPrefix))) {
+          this.invalidateReleases?.();
+          this.schedule({ releases: true });
         }
-      })();
-    });
-    this.api = Object.freeze({ version: 1, open: () => this.openInbox(), query: async () => (await this.snapshot()).rows,
-      snooze: (id, milliseconds) => this.snooze(id, milliseconds), refresh: () => this.refresh(), request: input => this.request(input),
-      markRead: (ids, read = true) => this.markReadIds(ids, read), archive: ids => this.archiveIds(ids), restore: ids => this.restoreIds(ids),
-      actions: id => this.menuActions(id), runAction: (id, action) => this.runMenuAction(id, action),
-      mentionTimes: ids => this.mentionTimes(ids),
-      testBanner: () => this.sendTest() });
-    this.startCount();
-    this.changed();
-    this.app.workspace.onLayoutReady(() => {
-      if (!this.active) return;
-      this.readySince = Date.now();
-      this.stopWatch = this.feed?.watch(() => { this.invalidateReleases?.(); this.resetPollBackoff(); this.schedule({ feed: true, releases: true }); });
-      this.schedule({ feed: true, releases: true });
-      this.bulletinStart();
-    });
+      }));
+    }
+  }
+  onFocus() {
+    if (!this.active) return;
+    this.resetPollBackoff();
+    const actor = this.provider()?.getActor?.() || "", held = Boolean(actor && this.feed?.hasHeld?.(actor));
+    if (held || this.hasSnoozeDue() || Date.now() - (this.lastCycleAt || 0) >= FOCUS_REFRESH_AFTER_MS) this.schedule({ feed: held });
   }
   async onExternalSettingsChange() {
     if (!this.active || !this.delivery) return;
     let saved = null;
     try { saved = await this.loadData(); } catch { return; }
     if (!saved || typeof saved !== "object") return;
+    this.deliveryStore?.noteData(saved);
     const state = this.delivery.state, patch = {};
     for (const key of ["enabled", "previews", "foldMinutes", "threadFoldMinutes"]) if (Object.hasOwn(saved, key) && saved[key] !== state[key]) patch[key] = saved[key];
     if (saved.kinds && typeof saved.kinds === "object" && JSON.stringify({ ...state.kinds, ...saved.kinds }) !== JSON.stringify(state.kinds)) patch.kinds = saved.kinds;
     if (!Object.keys(patch).length) return;
-    try { await this.delivery.settings(patch); } catch (error) { this.lastError = error?.message || "Invalid notification preferences."; }
+    try { await this.delivery.settings(patch); this.publishSettings(); } catch (error) { this.lastError = error?.message || "Invalid notification preferences."; }
     this.settingsTab?.refreshTeam?.(); this.changed();
   }
+  publishSettings() { try { changeBus(this.app).publish("settings", { plugin: this.manifest?.id || "orbit-notify" }); } catch (error) { this.logger?.warn("notify.settings-publish-failed", { error: error?.name || "Error" }); } }
   teamSettings() { try { const value = this.syncApi()?.teamSettings?.(this.manifest?.id || "orbit-notify"); return value && typeof value === "object" ? value : null; } catch { return null; } }
   provider() { const api = this.app.plugins?.plugins?.["orbit-identity"]?.api; return this.active && api?.version === 1 ? api : null; }
   boardApi() { const api = this.app.plugins?.plugins?.["orbit-board"]?.api; return api?.version === 1 ? api : null; }
@@ -415,11 +442,11 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     let listed;
     try { listed = await api.request({ operation: "reminders.list", accept: ["decision-close"] }); }
     catch (error) {
-      if (error?.notReady === true || error?.name === "Error" || error?.message === "Local reminders are not ready." || error?.message === "本机提醒尚未就绪。") error.notReady = true;
+      if (error?.notReady === true || error?.name === "Error") error.notReady = true;
       throw error;
     }
     const rows = validRows(listed), conflicts = await this.syncRows(actor), releases = await this.releaseRows(actor);
-    if (!this.current(actor, api)) throw notReady("Identity changed while reading reminders.");
+    if (!this.current(actor, api)) throw notReady("Identity changed while reading reminders.", { transient: Boolean(actor === this.account?.login && this.sameIdentity(actor, api)) });
     const reminders = rows.filter(row => CANDIDATES.has(row.category) && typeof row.targetId === "string" && row.targetId), key = `${actor}\u0000${reminders.map(row => `${row.targetId}:${row.id}`).join(",")}`;
     if (this.reminderIds?.key !== key) { this.reminderIds = { key, actor, map: new Map(reminders.map(row => [row.targetId, row.id])) }; this.timesMemo = null; }
     const lifecycle = documentLifecycle(this.app);
@@ -429,9 +456,15 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       if (decision?.archived && ["vote", "draft"].includes(row.category)) return true;
       return Boolean(lifecycle && decision && !decision.archived && boundDecision(this.app, decision, lifecycle));
     };
-    const all = [...rows.filter(row => !frozen(row)), ...conflicts, ...releases];
+    const provided = this.provided ? this.provided.rows(actor) : { todo: [], activity: [] };
+    const all = [...rows.filter(row => !frozen(row)), ...conflicts, ...releases, ...provided.todo];
     const signature = JSON.stringify(all.map(row => [row.id, row.acknowledged === true, row.title, row.reason, row.due || ""]));
-    return { api, actor, rows: all, signature };
+    (this.providedActivityOf ||= new WeakMap()).set(all, provided.activity);
+    return { api, actor, rows: all, providedActivity: provided.activity, signature };
+  }
+  reminderRows(rows) { return rows.filter(row => row.kind !== PROVIDED_KIND); }
+  accessManaged(api) {
+    try { const access = api?.access; return access?.enforce?.() === true || Object.keys(access?.rules?.() || {}).length > 0; } catch { return true; }
   }
   syncApi() { const api = this.app.plugins?.plugins?.["orbit-sync"]?.api; return api?.version === 1 ? api : null; }
   conflicts({ fresh = false } = {}) {
@@ -457,125 +490,125 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   changed() {
     this.markRevision = (this.markRevision || 0) + 1;
     this.timesMemo = null; this.activityMemo = null; this.activityEntriesMemo = null; this.todoListMemo = null; this.arrivalsMemo = null;
-    if (this.active) { this.queueCount?.(60); (this.announce ? this.announce() : this.app.workspace.trigger("orbit-notify:changed")); }
+    if (this.active) { this.queueCount?.(COUNT_SOON_MS); (this.announce ? this.announce() : this.app.workspace.trigger("orbit-notify:changed")); }
   }
-  schedule({ feed = true, releases = false } = {}) {
-    if (!this.active) return;
-    this.feedWanted = Boolean(this.feedWanted || feed);
-    this.releasesWanted = Boolean(this.releasesWanted || releases);
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => { const wanted = this.feedWanted, wantReleases = this.releasesWanted; this.feedWanted = false; this.releasesWanted = false; void this.run(() => this.refresh({ feed: wanted, releases: wantReleases }), false); }, 1000);
-    this.timer?.unref?.();
+  schedule({ feed = false, releases = false } = {}) {
+    if (!this.active || !this.edge) return;
+    if (feed) this.feedPending = true;
+    if (releases) this.releasesPending = true;
+    this.edge.arm();
   }
   resetPollBackoff() {
-    this.pollDelay = 60000;
-    if (this.active) this.schedulePoll(60000);
+    this.pollDelay = POLL_INTERVAL_MS;
+    if (this.active && this.polling) this.schedulePoll(POLL_INTERVAL_MS);
   }
-  schedulePoll(delay = this.pollDelay || 60000) {
+  schedulePoll(delay = this.pollDelay || POLL_INTERVAL_MS) {
     clearTimeout(this.pollTimer);
     if (!this.active) return;
+    this.polling = true;
     this.pollTimer = setTimeout(() => { void this.pollTick(); }, delay);
     this.pollTimer?.unref?.();
   }
-  hasSnoozeDue(now = Date.now()) {
-    const store = this.store?.();
-    if (!store) return false;
-    for (const [, until] of store.entries("z:")) if (Number.isSafeInteger(until) && until <= now) return true;
-    return false;
+  snoozeEnds() {
+    const store = this.store?.(), ends = [];
+    if (!store) return ends;
+    for (const [, entry] of store.entries("z:")) if (Number.isSafeInteger(entry?.value)) ends.push(entry.value);
+    return ends;
   }
-  async onSyncPulled(info) {
+  hasSnoozeDue(now = Date.now()) {
+    const since = this.lastCycleAt || 0;
+    return this.snoozeEnds().some(until => until <= now && until > since);
+  }
+  armSnooze(now = Date.now()) {
+    clearTimeout(this.snoozeTimer);
+    this.snoozeTimer = null;
+    const next = Math.min(...this.snoozeEnds().filter(until => until > now));
+    if (!this.active || !Number.isFinite(next)) return;
+    this.snoozeTimer = setTimeout(() => { this.snoozeTimer = null; this.schedule(); }, Math.min(next - now + SNOOZE_SLACK_MS, SNOOZE_TIMER_MAX_MS));
+    this.snoozeTimer?.unref?.();
+  }
+  feedPath(path) { return typeof path === "string" && (!inStore(path) || !QUIET_STORE_PLACES.has(placeOf(path)?.key || "")); }
+  async noteHeadMove({ paths = null, pulled = false, own = false } = {}) {
     if (!this.active) return;
     const root = this.app?.vault?.adapter?.getBasePath?.() || "";
-    const headSig = root ? await readGitHeadSignature(root) : "";
-    const headMoved = Boolean(!headSig || headSig !== this.lastKnownHeadSig);
-    if (headSig) this.lastKnownHeadSig = headSig;
-    if (Number.isFinite(info?.at) && info.at > 0) this.lastSyncAt = info.at;
-    const changed = Array.isArray(info?.changed) ? info.changed : [];
+    const signature = root ? await readGitHeadSignature(root) : "";
+    if (!this.active || (signature && signature === (pulled ? this.lastPulledSig : this.lastKnownHeadSig))) return;
+    if (signature) { this.lastKnownHeadSig = signature; if (pulled) this.lastPulledSig = signature; }
     const releasesPrefix = `${place("releases")}/`;
-    const releasesTouched = changed.some(path => typeof path === "string" && path.startsWith(releasesPrefix));
-    if (headMoved || releasesTouched) this.invalidateReleases?.();
-    this.epoch++;
+    const feed = !own && (paths === null || paths.some(path => this.feedPath(path)));
+    const releases = paths === null || paths.some(path => typeof path === "string" && path.startsWith(releasesPrefix));
+    if (releases) this.invalidateReleases?.();
+    if (pulled) this.epoch++;
     this.resetPollBackoff();
-    this.schedule({ feed: headMoved || changed.length > 0, releases: headMoved || releasesTouched });
+    if (feed || releases || pulled) this.schedule({ feed, releases });
   }
-  async onSyncChanged(info) {
+  onSyncPulled(info) {
+    if (!this.active) return Promise.resolve();
+    if (Number.isFinite(info?.at) && info.at > 0) this.lastSyncAt = info.at;
+    const lists = ["added", "modified", "deleted"].filter(key => Array.isArray(info?.[key]));
+    const paths = lists.length ? lists.flatMap(key => info[key]) : Array.isArray(info?.changed) ? info.changed : null;
+    return this.noteHeadMove({ paths: paths && paths.filter(path => typeof path === "string"), pulled: true });
+  }
+  onSyncChanged(info) {
     if (!this.active) return;
     const actionableState = info && ["auth", "unavailable", "blocked", "error", "unsupported", "paused"].includes(info.state) ? info.state : "normal";
     const alertSig = info ? JSON.stringify([actionableState, info.conflicts || 0, info.heldDeletes?.count || 0, (info.heldAccess || []).length, (info.waitingMerge || []).length]) : "";
     const baseline = JSON.stringify(["normal", 0, 0, 0, 0]);
     const isNormalQuiet = Boolean(info && actionableState === "normal" && !(info.conflicts || 0) && !(info.heldDeletes?.count || 0) && !(info.heldAccess || []).length && !(info.waitingMerge || []).length);
     const prevAlertSig = this.lastSyncAlertSig ?? (isNormalQuiet ? baseline : "");
-    const alertChanged = alertSig !== prevAlertSig;
     this.lastSyncAlertSig = alertSig;
-    const syncAt = Number.isFinite(info?.at) ? info.at : 0;
-    const root = this.app?.vault?.adapter?.getBasePath?.() || "";
-    const headSig = root ? await readGitHeadSignature(root) : "";
-    const headMoved = Boolean(headSig && headSig !== this.lastKnownHeadSig);
-    if (headSig) this.lastKnownHeadSig = headSig;
-    if (syncAt > 0) this.lastSyncAt = syncAt;
-    const actor = this.provider()?.getActor?.() || "", hasHeld = Boolean(actor && this.feed?.hasHeld?.(actor));
-    if (headMoved || hasHeld) {
-      if (headMoved) this.invalidateReleases?.();
-      this.epoch++;
-      this.resetPollBackoff();
-      this.schedule({ feed: true, releases: headMoved });
-    } else if (alertChanged || !info) {
-      this.epoch++;
-      this.schedule({ feed: false, releases: false });
-    }
+    if (Number.isFinite(info?.at) && info.at > 0) this.lastSyncAt = info.at;
+    if (alertSig === prevAlertSig && info) return;
+    this.epoch++;
+    this.schedule();
   }
   async pollTick() {
     if (!this.active) return;
-    const hidden = (() => { try { return typeof document !== "undefined" && document.hidden === true; } catch { return false; } })();
     const actor = this.provider()?.getActor?.() || "", hasHeld = Boolean(actor && this.feed?.hasHeld?.(actor));
-    if (hidden && !hasHeld) {
-      this.pollDelay = 600000;
+    if (documentHidden() && !hasHeld) {
+      this.pollDelay = POLL_MAX_INTERVAL_MS;
       this.schedulePoll(this.pollDelay);
       return;
     }
-    const root = this.app?.vault?.adapter?.getBasePath?.() || "";
-    const headSig = root ? await readGitHeadSignature(root) : "";
-    const headChanged = Boolean(headSig && headSig !== this.lastKnownHeadSig);
-    if (headSig) this.lastKnownHeadSig = headSig;
     const syncApi = this.syncApi?.(), syncOn = Boolean(syncApi && !syncApi.status?.()?.paused);
     const feedUnhealthy = Boolean(this.feed && this.feed.status?.state !== "ok");
-    const needFeed = headChanged || hasHeld || feedUnhealthy || (!syncOn && !headSig);
-    const snoozeDue = this.hasSnoozeDue();
-    if (needFeed || snoozeDue) {
-      if (headChanged) this.invalidateReleases?.();
-      this.pollDelay = 60000;
-      this.schedule({ feed: needFeed, releases: headChanged });
+    const needFeed = hasHeld || feedUnhealthy || (!syncOn && !this.watching);
+    if (needFeed || this.hasSnoozeDue()) {
+      this.pollDelay = hasHeld ? HELD_RECHECK_MS : POLL_INTERVAL_MS;
+      this.schedule({ feed: needFeed });
     } else {
-      this.pollDelay = Math.min(600000, Math.round((this.pollDelay || 60000) * 2));
+      this.pollDelay = Math.min(POLL_MAX_INTERVAL_MS, Math.round((this.pollDelay || POLL_INTERVAL_MS) * 2));
     }
     this.schedulePoll(this.pollDelay);
   }
   async run(action, showError = true) {
     try {
       const result = await action();
-      if (!showError) this.notReadySince = 0;
+      if (!showError) this.identityGaveUp = false;
       return result;
     }
     catch (error) {
       if (!this.active) return;
+      if (!showError && (error?.transient || this.awaitIdentity(error))) return;
       const message = error?.message || "Orbit notifications are unavailable.";
-      if (!showError && error?.transient) return;
-      const waitingReady = error?.notReady === true
-        || message === "Local reminders are not ready."
-        || message === "本机提醒尚未就绪。";
-      if (!showError && waitingReady) {
-        const since = !this.cycled && this.readySince ? (this.notReadySince ||= this.readySince) : (this.notReadySince ||= Date.now());
-        if (Date.now() - since < START_QUIET_MS) {
-          clearTimeout(this.startTimer);
-          this.startTimer = setTimeout(() => this.schedule(), START_RETRY_MS);
-          this.startTimer?.unref?.();
-          return;
-        }
-      }
       if (message !== this.lastError) this.logger?.warn("notify.failed", { error: message });
       this.lastError = message; if (showError) new Notice(t(this.lastError)); this.changed();
     }
   }
+  awaitIdentity(error) {
+    if (error?.notReady !== true || !this.startup || this.startup.reached(IDENTITY_READY)) return false;
+    if (this.identityWait) return true;
+    if (this.identityGaveUp) return false;
+    const wait = this.startup.schedule(({ missed } = {}) => {
+      if (this.identityWait === wait) this.identityWait = null;
+      if (Array.isArray(missed) && missed.includes(IDENTITY_READY)) this.identityGaveUp = true;
+      if (this.active) this.schedule({ feed: true });
+    }, { priority: "user", after: [IDENTITY_READY], label: "notify:identity-ready", signal: this.lifetime?.signal });
+    this.identityWait = wait;
+    wait.catch(() => { if (this.identityWait === wait) this.identityWait = null; });
+    return true;
+  }
+  identityStarting() { return Boolean(this.startup && !this.startup.reached(IDENTITY_READY) && !this.identityGaveUp); }
   loadDevice() {
     let value = null;
     try { value = typeof this.app.loadLocalStorage === "function" ? this.app.loadLocalStorage(DEVICE) : JSON.parse(globalThis.localStorage?.getItem(`${this.app.appId}-${DEVICE}`) || "null"); }
@@ -683,12 +716,15 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const open = () => { void this.run(async () => { if (this.tab() !== "todo") this.setTab("todo"); await this.openInbox(); }); };
     this.registerDomEvent(el, "click", open);
     this.registerDomEvent(el, "keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); } });
-    for (const name of ["orbit-notify:changed", "orbit-identity:changed", "orbit-workspace:changed", "orbit-collab:changed", "orbit-language:changed", "orbit-identity:lifecycle"]) this.registerEvent(this.app.workspace.on(name, () => this.queueCount()));
+    for (const name of ["orbit-notify:changed", ...EPOCH_EVENTS]) this.registerEvent(this.app.workspace.on(name, () => this.queueCount()));
   }
-  queueCount(delay = 250) {
+  queueCount(delay = COUNT_DELAY_MS) {
     if (!this.active || !this.countEl) return;
+    const due = Date.now() + delay;
+    if (this.countTimer && this.countDue <= due) return;
     clearTimeout(this.countTimer);
-    this.countTimer = setTimeout(() => { void this.renderCount(); }, delay);
+    this.countDue = due;
+    this.countTimer = setTimeout(() => { this.countTimer = null; void this.renderCount(); }, delay);
     this.countTimer?.unref?.();
   }
   async renderCount() {
@@ -713,38 +749,46 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (force) this.forceFeed = true;
     if (feed || force) this.feedPending = true;
     if (releases || force) this.releasesPending = true;
-    if (this.refreshing) { this.refreshPending = true; return this.refreshing; }
-    const span = this.logger?.span("notify.refresh");
-    this.refreshing = (async () => {
-      const state = this.delivery.state, status = JSON.stringify(this.feed?.status || {}), error = this.lastError;
-      let changed = false;
-      do {
-        this.refreshPending = false;
-        const api = this.provider(), actor = api?.getActor();
-        if (!actor || !this.current(actor, api)) throw notReady("Enable Orbit Identity, refresh identity and resolve diagnostics first.", { transient: Boolean(actor && actor === this.account?.login) });
-        const forced = this.forceFeed, runFeed = this.feedPending, runReleases = this.releasesPending; this.forceFeed = false; this.feedPending = false; this.releasesPending = false;
-        await this.ensureAccount(actor, api);
-        if (runFeed) {
-          const ran = await this.feed.run(actor, api, { force: forced });
-          this.bulletinCheck?.();
-          if (ran?.more) { clearTimeout(this.moreTimer); this.moreTimer = setTimeout(() => this.schedule(), 1500); }
-        }
-        await this.ingestReleases(actor, api, { force: forced || runReleases });
-        if (this.journalBehind(actor, api)) { try { await api.refresh(); } catch {} }
-        const snapshot = await this.snapshot({ fresh: true });
-        if (snapshot.actor !== actor || snapshot.api !== api) { this.refreshPending = true; continue; }
-        if (snapshot.signature !== this.lastSignature) {
-          this.lastSignature = snapshot.signature; this.epoch++; changed = true;
-          if (this.snapshotMemo?.api === api) this.snapshotMemo.epoch = this.epoch;
-        }
-        this.lastError = "";
-        await this.delivery.refresh(actor, { reminders: snapshot.rows, feedHealthy: this.feed.healthy(actor), analyzed: path => this.analyzed(path), held: path => this.feed.held(actor, path) }, api);
-        this.cycled = true; this.notReadySince = 0;
-      } while (this.refreshPending && this.active);
-      const { at: _at, ...now } = this.feed?.status || {}, { at: _before, ...before } = JSON.parse(status);
-      if (changed || this.delivery.state !== state || JSON.stringify(now) !== JSON.stringify(before) || error !== this.lastError) this.changed();
-    })().finally(() => { this.refreshing = null; span?.end(); });
-    return this.refreshing;
+    return (this.cycles ||= cycleRunner(() => this.cycle())).request();
+  }
+  get refreshing() { return this.cycles?.running || null; }
+  async cycle() {
+    if (!this.active) return;
+    if (!this.delivery) throw new Error(this.lastError || "Notification receipts are unavailable.");
+    const api = this.provider(), actor = api?.getActor();
+    if (!actor || !this.current(actor, api)) throw notReady("Enable Orbit Identity, refresh identity and resolve diagnostics first.", { transient: Boolean(actor && actor === this.account?.login) });
+    const span = this.logger?.span("notify.refresh"), startedAt = Date.now();
+    const state = this.delivery.state, status = JSON.stringify(this.feed?.status || {}), error = this.lastError;
+    let changed = false;
+    try {
+      const forced = this.forceFeed, runFeed = this.feedPending || this.feed?.status?.actor !== actor, runReleases = this.releasesPending;
+      this.forceFeed = false; this.feedPending = false; this.releasesPending = false;
+      await this.ensureAccount(actor, api);
+      if (runFeed) await this.runFeed(actor, api, forced);
+      await this.ingestReleases(actor, api, { force: forced || runReleases });
+      if (this.journalBehind(actor, api)) { try { await api.refresh(); } catch (failure) { this.logger?.warn("notify.journal-refresh-failed", { error: failure?.name || "Error" }); } }
+      const snapshot = await this.snapshot({ fresh: forced || runReleases });
+      if (snapshot.actor !== actor || snapshot.api !== api) { this.cycles.again(); return; }
+      if (snapshot.signature !== this.lastSignature) {
+        this.lastSignature = snapshot.signature; this.epoch++; changed = true;
+        if (this.snapshotMemo?.api === api) this.snapshotMemo.epoch = this.epoch;
+      }
+      this.lastError = "";
+      await this.delivery.refresh(actor, { reminders: this.reminderRows(snapshot.rows), feedHealthy: this.feed.healthy(actor), analyzed: path => this.analyzed(path), held: path => this.feed.held(actor, path) }, api);
+      this.cycled = true; this.lastCycleAt = startedAt;
+      this.armSnooze();
+      if (this.feed.hasHeld(actor) && this.polling && (this.pollDelay || POLL_INTERVAL_MS) > HELD_RECHECK_MS) { this.pollDelay = HELD_RECHECK_MS; this.schedulePoll(HELD_RECHECK_MS); }
+    } finally { span?.end(); }
+    const { at: _at, ...now } = this.feed?.status || {}, { at: _before, ...before } = JSON.parse(status);
+    if (changed || this.delivery.state !== state || JSON.stringify(now) !== JSON.stringify(before) || error !== this.lastError) this.changed();
+  }
+  async runFeed(actor, api, force) {
+    const release = this.startup && !this.startup.reached("idle") ? await this.startup.gitSlot({ signal: this.lifetime?.signal }).catch(() => null) : null;
+    let ran;
+    try { ran = await this.feed.run(actor, api, { force }); }
+    finally { release?.(); }
+    this.bulletinCheck?.();
+    if (ran?.more || ran?.retry) { clearTimeout(this.moreTimer); this.moreTimer = setTimeout(() => this.schedule({ feed: true }), ran.more ? MORE_DELAY_MS : FEED_BUSY_RETRY_MS); this.moreTimer?.unref?.(); }
   }
   journalBehind(actor, api) {
     const bucket = this.delivery?.state.actors[actor], asked = (this.journalAsked ||= new Set());
@@ -752,6 +796,11 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       && !record(api, row.kind, row.kind === "comment" ? row.commentId : row.decisionId || row.topicId) && !this.gone(api, row.kind, row.kind === "comment" ? row.commentId : row.decisionId || row.topicId, true, row.eventId));
     for (const row of behind) asked.add(row.id);
     return behind.length > 0;
+  }
+  notifierFor() {
+    const host = globalThis.Notification, notifiers = (this.notifiers ||= new Map());
+    if (!notifiers.has(host)) notifiers.set(host, createNotifier({ Notification: host, onError: result => { if (this.active) { this.lastError = result.message; this.changed(); } } }));
+    return notifiers.get(host);
   }
   permissionState() {
     const host = globalThis.Notification;
@@ -764,13 +813,13 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     return permission !== "granted" ? permission : check === "seen" ? "confirmed" : ["pending", "missed"].includes(check) ? check : "untested";
   }
   async permission() {
-    const result = await this.notifier.requestPermission();
+    const result = await this.notifierFor().requestPermission();
     if (!result.ok) throw new Error(result.message);
     this.lastError = ""; await this.retry();
   }
   async sendTest() {
-    if (this.permissionState() === "default") { const granted = await this.notifier.requestPermission(); if (!granted.ok) throw new Error(granted.message); }
-    const result = this.notifier.notify({ title: "Orbit", body: t("This is a test banner from Orbit. If you can read it, banners work on this device."), tag: "orbit-test" });
+    if (this.permissionState() === "default") { const granted = await this.notifierFor().requestPermission(); if (!granted.ok) throw new Error(granted.message); }
+    const result = this.notifierFor().notify({ title: "Orbit", body: t("This is a test banner from Orbit. If you can read it, banners work on this device."), tag: "orbit-test" });
     if (!result.ok) throw new Error(result.message);
     this.saveDevice({ check: "pending", at: Date.now() });
   }
@@ -791,7 +840,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   failures(actor) { const bucket = this.delivery?.state.actors[actor]; return bucket ? Object.values(bucket.receipts).filter(entry => entry.status === "failed").length : 0; }
   async retry() {
     if (!this.delivery) throw new Error("Notification receipts are unavailable.");
-    const { actor, api, rows } = await this.snapshot(); await this.delivery.retry(actor, rows, api); await this.refresh();
+    const { actor, api, rows } = await this.snapshot(); await this.delivery.retry(actor, this.reminderRows(rows), api); await this.refresh();
   }
   async markAllRead() {
     if (!this.delivery) throw new Error("Notification receipts are unavailable.");
@@ -803,8 +852,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!this.delivery) throw new Error("Notification receipts are unavailable.");
     const { actor, api, rows } = await this.snapshot();
     if (expectedActor && actor !== expectedActor) throw new Error("Identity changed before snoozing.");
-    await this.delivery.snooze(actor, id, milliseconds, rows, api);
-    this.store(actor).set(`z:${id}`, Date.now() + milliseconds); this.changed();
+    await this.delivery.snooze(actor, id, milliseconds, this.reminderRows(rows), api);
+    this.store(actor).set(`z:${id}`, Date.now() + milliseconds); this.changed(); this.armSnooze();
   }
   feedDetails() {
     const status = this.feed?.status, actor = this.provider()?.getActor?.(), cursor = actor ? this.delivery?.cursor(actor) : null;
@@ -818,9 +867,17 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     try { const file = this.app.vault.getAbstractFileByPath(path); return !["personal-tasks", "personal-board"].includes(file && this.app.metadataCache.getFileCache(file)?.frontmatter?.orbit_kind); }
     catch { return false; }
   }
-  async maintainerLogins() {
-    try { const config = JSON.parse(await this.app.vault.adapter.read(teamConfigPath(rootNames(this.app), "sync.json"))); return Array.isArray(config?.maintainers) ? config.maintainers.filter(validLogin) : []; }
-    catch { return []; }
+  syncConfigPath() { try { return teamConfigPath(rootNames(this.app), "sync.json"); } catch { return ""; } }
+  maintainerLogins() {
+    const memo = this.maintainersMemo;
+    if (memo && Date.now() - memo.at < MAINTAINERS_MAX_AGE_MS) return memo.promise;
+    const entry = { at: Date.now(), promise: null };
+    entry.promise = (async () => {
+      try { const config = JSON.parse(await this.app.vault.adapter.read(this.syncConfigPath())); return Array.isArray(config?.maintainers) ? config.maintainers.filter(validLogin) : []; }
+      catch { if (this.maintainersMemo === entry) this.maintainersMemo = null; return []; }
+    })();
+    this.maintainersMemo = entry;
+    return entry.promise;
   }
   async resendMentions(path, { notice = true } = {}) {
     const api = this.provider(), actor = api?.getActor();
@@ -829,8 +886,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     if (!(file instanceof TFile) || file.extension !== "md" || !this.allowed(file.path, api)) throw new Error("Choose a Markdown page that Orbit may read.");
     let verdict = null;
     try { verdict = api.access?.can?.("edit", file.path) || null; } catch { verdict = null; }
-    if (verdict && verdict.ok === false && verdict.enforced) {
-      const members = memberList(api), owners = (Array.isArray(verdict.owners) ? verdict.owners : []).filter(validLogin).map(login => `@${members.find(member => member.id === login)?.label || login}`);
+    const refusal = require("../../orbit-core/collab/edit-refusal").editRefusal(verdict, { managed: this.accessManaged(api) });
+    if (refusal?.pending) throw new Error(refusal.reason === "loading" ? "Access rules are still loading. Wait a moment and try again." : "Enable Orbit Identity, refresh identity and resolve diagnostics first.");
+    if (refusal) {
+      const members = memberList(api), owners = refusal.owners.map(login => `@${members.find(member => member.id === login)?.label || login}`);
       throw new Error(owners.length ? t("{owners} in charge of this page: only they can send its mentions again.", { owners: owners.join("、") }) : t("You may not edit this page, so you cannot send its mentions again."));
     }
     const raw = await this.app.vault.read(file);
@@ -901,8 +960,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   voteOf(api, decision) {
     try {
       const now = Date.now();
-      if (this.ballotCache?.api !== api || now - this.ballotCache.at > 1000) this.ballotCache = { api, at: now, list: api?.list?.("ballot") || [] };
-      const ballots = this.ballotCache.list.filter(ballot => ballot.values?.decisionId === decision.id || ballot.id.startsWith(`${decision.id}--`));
+      if (this.ballotCache?.api !== api || now - this.ballotCache.at > BALLOTS_MAX_AGE_MS) this.ballotCache = { api, at: now, byDecision: ballotsByDecision(api?.list?.("ballot") || []) };
+      const ballots = this.ballotCache.byDecision.get(decision.id) || [];
       const state = decisionState(decision, ballots, { team: typeof api?.team === "function" ? api.team() : null, now });
       const eligible = decision.values?.eligible || [];
       return { ...state, total: eligible.length ? new Set(eligible).size : memberList(api).length };
@@ -1258,9 +1317,12 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   unload() { this.unloading = true; return super.unload(); }
   onunload() {
     void this.logger?.dispose().catch(() => {});
-    this.active = false; clearTimeout(this.timer); clearTimeout(this.pollTimer); clearTimeout(this.moreTimer); clearTimeout(this.countTimer); clearTimeout(this.startTimer); this.countEl = null; this.stopWatch?.(); this.feed?.dispose(); this.delivery?.dispose(); this.notifier?.dispose(); this.api = undefined; this.bases = null; this.dropStats(); this.dropReader(); this.announce?.cancel();
+    this.active = false; this.edge?.dispose(); this.cycles?.dispose(); this.lifetime?.abort(); clearTimeout(this.pollTimer); clearTimeout(this.moreTimer); clearTimeout(this.countTimer); clearTimeout(this.snoozeTimer); this.countEl = null; this.stopWatch?.(); this.feed?.dispose(); this.delivery?.dispose();
+    for (const notifier of this.notifiers?.values() || []) notifier.dispose();
+    this.notifiers = null; this.provided?.dispose(); this.api = undefined; this.bases = null; this.dropStats(); this.dropReader(); this.announce?.cancel();
     void this.account?.store?.dispose?.(); this.account = null;
     this.app.workspace.trigger("orbit-notify:changed");
+    require("../../orbit-core/ui/floating").closeOverlays(this);
     releaseKitStyles(this);
   }
 };

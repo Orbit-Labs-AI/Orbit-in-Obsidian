@@ -5,13 +5,13 @@ const {
 } = require("../../orbit-collab-core/stats");
 const { parseTrailers } = require("../../orbit-collab-core/editing");
 const {
-  mentionSpans, hiddenPath, protectedPath, archivedPath, splitFrontmatter,
+  mentionSpans, hiddenPath, protectedPath, archivedPath, splitFrontmatter, digest,
 } = require("../../orbit-collab-core/markdown");
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { isPersonalTaskPath, MEMBER_FILE } = require("../../orbit-collab-core/personal-tasks");
 const { agentFolderOf } = require("../../orbit-collab-core/vault-paths");
-const { reviewPagePath } = require("../../orbit-collab-core/notifications");
 const { reviewRequester } = require("../../orbit-collab-core/review-state");
+const { mentionTokens } = require("../../orbit-core/collab/mentions");
 const { validLogin } = require("../../orbit-core/runtime/login");
 
 const METRICS = Object.freeze([
@@ -76,6 +76,18 @@ const ORBIT_FILES = new Set(["orbit-member-folder.json"]);
 const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
 const num = value => (Number.isFinite(value) ? value : 0);
 const memberIds = members => [...new Set((members || []).map(member => String((typeof member === "string" ? member : member?.id) || "").toLowerCase()).filter(validLogin))];
+
+const MENTION_KEYS_PER_SERIES_DAY = 500;
+const MENTION_KEY_PREFIX = "#";
+const MENTION_KEY_HEX_CHARS = 16;
+const MENTION_BROADCAST_KEY = "all";
+
+const mentionKeyOf = name => `${MENTION_KEY_PREFIX}${digest(name).slice(0, MENTION_KEY_HEX_CHARS)}`;
+const isMentionKey = value => typeof value === "string" && value.length === MENTION_KEY_PREFIX.length + MENTION_KEY_HEX_CHARS && value.startsWith(MENTION_KEY_PREFIX);
+
+function mentionKeys(text) {
+  return mentionTokens(text).map(mention => (mention.all ? MENTION_BROADCAST_KEY : mentionKeyOf(mention.key)));
+}
 
 const DRAWING = /\.excalidraw\.md$/i;
 function skipPage(path, app = null) {
@@ -232,9 +244,9 @@ function copiesOf(commits, { lookback = LOOKBACK_MS } = {}) {
 
 function dayBuilder({
   skip = path => skipPage(path), skipFile: skipAttachment = path => skipFile(path),
-  moved = null, members = [], locale = "zh", days = null, pace = null, frontMatter = null, subject = null,
+  moved = null, locale = "zh", days = null, pace = null, frontMatter = null, subject = null,
 } = {}) {
-  const roster = new Set(memberIds(members)), records = new Map(), rounds = new Map(), renames = new Map();
+  const records = new Map(), rounds = new Map(), renames = new Map();
   const blobMoves = new Map(), pending = [];
   const recordOf = day => { let record = records.get(day); if (!record) records.set(day, record = new Map()); return record; };
   const seriesOf = (day, id) => {
@@ -286,12 +298,13 @@ function dayBuilder({
       termCounts(text, { locale, into: terms, handles: true });
     }
     const column = kind === TYPED ? 0 : kind === SMALL ? 1 : 2;
-    for (const span of mentionSpans(text, members)) {
-      const target = span.all ? "all" : roster.has(span.login) ? span.login : "";
-      if (!target) continue;
-      const key = `${path}\u0000${target}`;
+    for (const mention of mentionKeys(text)) {
+      const key = `${path}\u0000${mention}`;
       let counts = series.mentions.get(key);
-      if (!counts) series.mentions.set(key, counts = [0, 0, 0]);
+      if (!counts) {
+        if (series.mentions.size >= MENTION_KEYS_PER_SERIES_DAY) continue;
+        series.mentions.set(key, counts = [0, 0, 0]);
+      }
       counts[column]++;
     }
   };
@@ -442,8 +455,8 @@ function dayBuilder({
   };
 }
 
-async function dayRecords(commits, { skip, skipFile: skipAttachment, moved = null, members = [], locale = "zh", files = [], index = null, days = null, frontMatter = null, subject = null } = {}) {
-  const builder = dayBuilder({ skip, skipFile: skipAttachment, moved, members, locale, days, frontMatter, subject });
+async function dayRecords(commits, { skip, skipFile: skipAttachment, moved = null, locale = "zh", files = [], index = null, days = null, frontMatter = null, subject = null } = {}) {
+  const builder = dayBuilder({ skip, skipFile: skipAttachment, moved, locale, days, frontMatter, subject });
   for (const commit of commits || []) await builder.add(commit);
   await builder.settle();
   builder.addFiles(files);
@@ -501,7 +514,9 @@ function recordFacts({ comments = [], decisions = [], ballots = [], tasks = [] }
     if (resolved) push("resolved", who(resolved), when(resolved.at), [], record.id);
   }
   const decisionsById = new Map((decisions || []).filter(Boolean).map(record => [record.id, record]));
-  const ballotOf = (decision, login) => (ballots || []).find(ballot => ballot?.id === `${decision.id}--${login}`) || null;
+  const ballotsById = new Map();
+  for (const ballot of ballots || []) if (ballot && !ballotsById.has(ballot.id)) ballotsById.set(ballot.id, ballot);
+  const ballotOf = (decision, login) => ballotsById.get(`${decision.id}--${login}`) || null;
   const eligible = values => (Array.isArray(values.eligible) && values.eligible.length ? values.eligible : roster);
   const reviewersOf = (decision, page) => { const info = review(page); return info && Array.isArray(info.reviewers) ? info : { reviewers: Array.isArray(decision.values?.eligible) ? decision.values.eligible : [] }; };
   for (const decision of decisions || []) {
@@ -576,8 +591,8 @@ function recordFacts({ comments = [], decisions = [], ballots = [], tasks = [] }
 
 module.exports = {
   METRICS, SCORE, LINK_WEIGHTS, ACTIVE, NOTICE_KINDS, SMALL_EDIT_WORDS,
-  CREATED, DELETED, PROPERTIES, TYPED, SMALL, BULK, ASSISTED, AGENT_PAGE, AGENT_KNOWN, BODY, FLAGS,
-  TERMS_DAY, TERMS_RANGE, DAY_KEY, LOOKBACK_MS, pageName, num, memberIds,
-  skipPage, skipFile, propertyShape, frontMatterInfo, frontMatterEnd,
-  fileChange, classOf, copiesOf, dayBuilder, dayRecords, dayKeys, recordFacts,
+  CREATED, DELETED, TYPED, SMALL, BULK, ASSISTED, AGENT_PAGE, AGENT_KNOWN, FLAGS,
+  TERMS_DAY, TERMS_RANGE, DAY_KEY, LOOKBACK_MS, MENTION_KEYS_PER_SERIES_DAY, MENTION_BROADCAST_KEY, num,
+  skipPage, skipFile, frontMatterInfo, frontMatterEnd, mentionKeys, mentionKeyOf, isMentionKey,
+  classOf, copiesOf, dayBuilder, dayRecords, dayKeys, recordFacts,
 };

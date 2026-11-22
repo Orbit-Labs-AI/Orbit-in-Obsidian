@@ -279,8 +279,6 @@ test("ReminderView.renderList skips redundant outer list.scrollTop writes within
     app: { workspace: { on: () => () => {} } },
     paneOpen: (_tab, id, isLast) => openPanes.get(id) ?? !isLast,
     paneShare: () => 1,
-    listFolded: () => false,
-    setFolded: () => {},
     provider: () => ({}),
   };
   const view = new ReminderView({ view: {} }, plugin);
@@ -406,20 +404,16 @@ async function withTempGitRepo(fn) {
   }
 }
 
-test("OrbitNotifyPlugin.onSyncChanged ignores routine sync cycles and fires only on HEAD move, held items, or actionable state changes", async () => {
+test("OrbitNotifyPlugin reads HEAD only when a HEAD move is signalled: routine sync cycles read nothing, and each new commit schedules the feed once", async () => {
   await withTempGitRepo(async ({ dir, git }) => {
-    const OrbitNotifyPlugin = loadLocal(path.resolve(__dirname, "../src/plugin.js"), makeHost());
-    const { readGitHeadSignature } = loadLocal(path.resolve(__dirname, "../src/common.js"), makeHost());
-
+    const reads = [];
+    const { readGitHeadSignature } = require("../src/git-head");
+    const OrbitNotifyPlugin = loadLocal(path.resolve(__dirname, "../src/plugin.js"), makeHost(), { overrides: { "./git-head": { readGitHeadSignature: async root => { reads.push(root); return readGitHeadSignature(root); } } } });
     const plugin = new OrbitNotifyPlugin();
     plugin.active = true;
     plugin.epoch = 0;
-    plugin.pollDelay = 120000;
-    plugin.feed = { hasHeld: () => false };
-    plugin.provider = () => ({ getActor: () => "alice" });
     plugin.app = { vault: { adapter: { getBasePath: () => dir } } };
     plugin.lastKnownHeadSig = await readGitHeadSignature(dir);
-
     const scheduleCalls = [];
     let invalidated = 0;
     plugin.invalidateReleases = () => { invalidated++; };
@@ -429,61 +423,21 @@ test("OrbitNotifyPlugin.onSyncChanged ignores routine sync cycles and fires only
       { state: "synced", conflicts: 0, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: 1000 },
       { state: "syncing", conflicts: 0, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: 1000 },
       { state: "synced", conflicts: 0, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: 2000 },
-      { state: "idle", conflicts: 0, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: 3000 },
-      { state: "waiting", conflicts: 0, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: 4000 },
-      { state: "", conflicts: 0, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: 5000 },
-    ]) {
-      await plugin.onSyncChanged(info);
-    }
-    assert.equal(plugin.epoch, 0);
+    ]) plugin.onSyncChanged(info);
+    assert.deepEqual(reads, []);
     assert.equal(scheduleCalls.length, 0);
-    assert.equal(invalidated, 0);
+
+    await plugin.noteHeadMove({ paths: null });
+    assert.equal(scheduleCalls.length, 0, "the watcher's look at an unchanged HEAD schedules nothing");
 
     fs.writeFileSync(path.join(dir, "Pulled.md"), "# Pulled\n", "utf8");
     git("add", "Pulled.md");
     git("commit", "-q", "-m", "Pulled");
-    await plugin.onSyncChanged({ state: "synced", conflicts: 0, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: 6000 });
-    assert.equal(plugin.epoch, 1);
-    assert.equal(invalidated, 1);
-    assert.equal(plugin.pollDelay, 60000);
+    await plugin.noteHeadMove({ paths: null });
+    await plugin.noteHeadMove({ paths: null });
     assert.deepEqual(scheduleCalls, [{ feed: true, releases: true }]);
-
-    await plugin.onSyncChanged({ state: "syncing", conflicts: 0, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: 6000 });
-    await plugin.onSyncChanged({ state: "synced", conflicts: 0, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: 7000 });
-    assert.equal(plugin.epoch, 1);
-    assert.equal(scheduleCalls.length, 1);
-
-    await plugin.onSyncChanged({ state: "error", conflicts: 0, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: 8000 });
-    assert.equal(plugin.epoch, 2);
-    assert.deepEqual(scheduleCalls.at(-1), { feed: false, releases: false });
-
-    await plugin.onSyncChanged({ state: "paused", conflicts: 0, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: 8100 });
-    await plugin.onSyncChanged({ state: "auth", conflicts: 0, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: 8200 });
-    await plugin.onSyncChanged({ state: "synced", conflicts: 1, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: 8300 });
-    assert.equal(plugin.epoch, 5);
-
-    await plugin.onSyncChanged({ state: "synced", conflicts: 0, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: 8400 });
-    assert.equal(plugin.epoch, 6);
-    assert.deepEqual(scheduleCalls.at(-1), { feed: false, releases: false });
-
-    await plugin.onSyncChanged({ state: "syncing", conflicts: 0, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: 8500 });
-    await plugin.onSyncChanged({ state: "synced", conflicts: 0, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: 8600 });
-    assert.equal(plugin.epoch, 6);
-
-    await plugin.onSyncChanged(null);
-    assert.equal(plugin.epoch, 7);
-    assert.deepEqual(scheduleCalls.at(-1), { feed: false, releases: false });
-
-    await plugin.onSyncChanged({ state: "synced", conflicts: 0, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: 9000 });
-    assert.equal(plugin.epoch, 8);
-    assert.deepEqual(scheduleCalls.at(-1), { feed: false, releases: false });
-
-    plugin.feed = { hasHeld: () => true };
-    await plugin.onSyncChanged({ state: "synced", conflicts: 0, heldDeletes: { count: 0 }, heldAccess: [], waitingMerge: [], at: 9500 });
-    assert.equal(plugin.epoch, 9);
-    assert.deepEqual(scheduleCalls.at(-1), { feed: true, releases: false });
-
+    assert.equal(invalidated, 1);
+    assert.equal(reads.length, 3);
     clearTimeout(plugin.pollTimer);
-    clearTimeout(plugin.timer);
   });
 });
