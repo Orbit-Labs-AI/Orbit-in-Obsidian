@@ -1,6 +1,8 @@
-import { waitFor, layout, hover, click } from '../ui.mjs';
+import { waitFor, layout, hover, click, rectOf, install } from '../ui.mjs';
+import { sleep } from '../../lib.mjs';
 
 const VIEW = '.workspace-leaf-content[data-type="orbit-notify-bulletin"]';
+export const STATUS_BAR_MARGIN_PX = 8;
 const CREATED = '1.4 已知问题', EDITED = '1.4 发布推广计划';
 const row = title => `$.all(${JSON.stringify(`${VIEW} .orbit-notify-feed-row:not(.is-sub)`)}).find(row => row.querySelector('.orbit-notify-feed-item')?.textContent.trim() === ${JSON.stringify(title)})`;
 const S = {
@@ -18,13 +20,43 @@ const T = {
   scope: { fn: `$ => $.q('${VIEW} [data-action="scope"]')`, describe: 'the scope button (全部成员)' },
   layout: { fn: `$ => $.q('${VIEW} [data-action="layout"]')`, describe: 'the 编辑布局 button' },
   score: { fn: `$ => $.q('${VIEW} [data-widget="score"] .orbit-ui-stat-value')`, describe: 'the score tile’s figure' },
-  day: { fn: `$ => { const cells = $.q('${VIEW} [data-widget="heatmap"]')?.querySelectorAll('.orbit-ui-heat-cell[data-day]'); return cells?.length ? cells[cells.length - 1] : null; }`,
-    describe: 'the newest day of the heatmap' },
+  day: { fn: `$ => { const floor = Math.min(innerHeight, document.querySelector('.status-bar')?.getBoundingClientRect().top || innerHeight) - ${STATUS_BAR_MARGIN_PX}; const cells = [...($.q('${VIEW} [data-widget="heatmap"]')?.querySelectorAll('.orbit-ui-heat-cell[data-day]') || [])].filter(cell => { const r = cell.getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.bottom <= floor; }); return cells.length ? cells[cells.length - 1] : null; }`,
+    describe: 'the newest day of the heatmap that the window shows whole, above the status bar' },
   ready: { fn: `$ => { const board = $.q('${VIEW} .orbit-notify-stats[data-load-phase="ready"]'); return board && !board.querySelector('.orbit-ui-widget[data-state="pending"]') ? board : null; }`,
     describe: 'the dashboard, ready, with no tile pending' },
 };
 export const LEGACY_SETTLE_MS = 2500;
 export const READY_WAIT_MS = 30000;
+export const HOVER_ATTEMPTS = 6;
+export const REVEAL_WAIT_MS = 2500;
+export const ROW_STILL_MS = 400;
+export const ROW_STILL_WAIT_MS = 10000;
+
+async function rowAtRest(host, target) {
+  const end = Date.now() + ROW_STILL_WAIT_MS;
+  let before = await waitFor(host, target, { label: 'the rows of team activity' });
+  for (;;) {
+    await sleep(ROW_STILL_MS);
+    const now = await rectOf(host, target, { scroll: false });
+    if (now && ['x', 'y', 'width', 'height'].every(key => Math.abs(now[key] - before[key]) < 1)) return now;
+    if (Date.now() > end) throw new Error(`the row kept moving: ${target.describe}`);
+    before = now || await waitFor(host, target, { label: 'the rows of team activity' });
+  }
+}
+async function pointerOn(host, target) {
+  await install(host);
+  return host.eval(fn => { const found = (0, eval)(`(${fn})`)(window.__guide.$); if (!found) return { row: false }; const r = found.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    return { row: true, hovered: found.matches(':hover'), hit: hit ? (found.contains(hit) ? 'the row' : `${hit.tagName.toLowerCase()}.${String(hit.className).split(' ').slice(0, 2).join('.')}`) : 'nothing' }; }, target.fn);
+}
+async function revealOnHover(host, target, control, label) {
+  let missed = null;
+  for (let attempt = 0; attempt < HOVER_ATTEMPTS; attempt++) {
+    await rowAtRest(host, target);
+    await hover(host, target);
+    try { return await waitFor(host, control, { label, timeout: REVEAL_WAIT_MS }); } catch (error) { missed = error; }
+  }
+  throw new Error(`${missed.message}; after ${HOVER_ATTEMPTS} hovers the row reads ${JSON.stringify(await pointerOn(host, target))}`);
+}
 
 export default [
   {
@@ -32,9 +64,7 @@ export default [
     async prepare({ host }) {
       await layout(host, { left: false, right: false });
       await host.eval(async () => { await window.app.plugins.plugins['orbit-notify'].openBulletin({ focus: true }); return true; });
-      await waitFor(host, S.edited, { label: 'the rows of team activity' });
-      await hover(host, S.edited);
-      await waitFor(host, S.changes, { label: 'the row’s 查看改动' });
+      await revealOnHover(host, S.edited, S.changes, 'the row’s 查看改动');
     },
     pointer: S.edited,
     steps: [
@@ -53,10 +83,10 @@ export default [
       await waitFor(host, T.view, { label: 'the view switch of team activity' });
       if (await host.eval(() => window.app.workspace.getLeavesOfType('orbit-notify-bulletin')[0]?.view?.mode !== 'stats')) await click(host, T.stats);
       await waitFor(host, T.score, { label: 'the dashboard’s score' });
-      await waitFor(host, T.day, { label: 'the heatmap’s days' });
       const phased = await host.eval(view => Boolean(document.querySelector(`${view} .orbit-notify-stats[data-load-phase]`)), VIEW);
       if (phased) await waitFor(host, T.ready, { label: 'the dashboard’s load state ready with every tile drawn', timeout: READY_WAIT_MS });
       else await host.eval(ms => new Promise(resolve => setTimeout(() => resolve(true), ms)), LEGACY_SETTLE_MS);
+      await host.eval(view => { for (const el of document.querySelectorAll(`${view}, ${view} *`)) if (el.scrollTop) el.scrollTop = 0; return true; }, VIEW);
       await waitFor(host, T.day, { label: 'the heatmap’s days after the board settled' });
     },
     async cleanup({ host }) {
@@ -69,6 +99,6 @@ export default [
       { target: T.day, text: '点热力图里的一天，关键数字和关键词就只看那一天；再点一次取消。', badge: 'top' },
       { target: T.layout, text: '“编辑布局”可以拖动、调整大小、移除或添加组件，像整理手机桌面一样。' },
     ],
-    clip: { extend: { top: 14, left: 68, right: 44, bottom: 24 } },
+    clip: { extend: { top: 14, left: 68, right: 34, bottom: 24 } },
   },
 ];

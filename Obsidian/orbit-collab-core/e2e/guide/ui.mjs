@@ -193,16 +193,30 @@ export async function mainWindowActive(host) {
   if (!same) throw new Error(`${host.name}: dialogs would not open in the vault window (activeWindow is another window)`);
 }
 export const layout = (host, { left = true, right = false } = {}) => sidebars(host, { leftOpen: left, rightOpen: right });
+export const SIDEBAR_SETTLE_MS = 400;
+export const SIDEBAR_ROUNDS = 3;
 async function sidebars(host, { left = 300, right = 330, leftOpen = true, rightOpen = true } = {}) {
   await host.eval((left, right, leftOpen, rightOpen) => {
     const ws = window.app.workspace;
-    for (const [split, size, open] of [[ws.leftSplit, left, leftOpen], [ws.rightSplit, right, rightOpen]]) {
+    for (const [split, open] of [[ws.leftSplit, leftOpen], [ws.rightSplit, rightOpen]]) {
       if (!split) continue;
       if (open && split.collapsed) split.expand(); else if (!open && !split.collapsed) split.collapse();
-      if (open && size) { if (typeof split.setSize === 'function') split.setSize(size); else split.containerEl.style.width = `${size}px`; }
     }
     ws.requestSaveLayout?.();
     return true;
   }, left, right, leftOpen, rightOpen);
-  await sleep(400);
+  for (let round = 0; round < SIDEBAR_ROUNDS; round++) {
+    const resized = await host.eval((left, right, leftOpen, rightOpen) => {
+      const ws = window.app.workspace;
+      let resized = false;
+      for (const [split, size, open] of [[ws.leftSplit, left, leftOpen], [ws.rightSplit, right, rightOpen]]) {
+        if (!split || !open || !size || (split.size === size && Math.round(split.containerEl.getBoundingClientRect().width) === size)) continue;
+        if (typeof split.setSize === 'function') split.setSize(size); else split.containerEl.style.width = `${size}px`;
+        resized = true;
+      }
+      return resized;
+    }, left, right, leftOpen, rightOpen);
+    await sleep(SIDEBAR_SETTLE_MS);
+    if (!resized) break;
+  }
 }

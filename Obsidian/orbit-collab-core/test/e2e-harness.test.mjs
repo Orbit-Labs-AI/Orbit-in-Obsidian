@@ -11,6 +11,8 @@ import { fileURLToPath } from "node:url";
 
 import "../e2e/harness.test.mjs";
 import "../e2e/guide/keys.test.mjs";
+import "../e2e/guide/ui.test.mjs";
+import "../e2e/guide/vault.test.mjs";
 
 import { Aborted, createScope, assertActive, scopedSleep, whileActive } from "../e2e/scope.mjs";
 import {

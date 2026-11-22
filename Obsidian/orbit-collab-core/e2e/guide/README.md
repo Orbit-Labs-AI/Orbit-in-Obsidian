@@ -38,7 +38,10 @@ there.
   from the day of the run, so dates in the pictures are always current. The requirements note's latest save rewords a
   line besides adding a section, so its diff shows added, removed and changed words; the checklist's card has its own
   width (`|480`), so the card menu's 恢复默认宽度 is enabled. It also sets Obsidian's theme, the core plugins and
-  Identity's member root (`团队/`), so no first start writes a team file.
+  Identity's member root (`团队/`). `obsidianSettings` writes `app.json`, `appearance.json` and `core-plugins.json`
+  exactly as Obsidian 1.15 saves them (two-space JSON, no final newline, `nativeMenus` in `appearance.json` only), so
+  no first start rewrites a team file. A rewritten file would differ from the committed version on bob's device: Orbit
+  Sync would put the committed version back, and the sync panel would show a 团队设置 line.
 - `seed.mjs`: what members do with the plugins, through their own APIs on the device of the member who does it:
   display names, folder owners, thirteen tasks with priorities, due dates and a parent with subtasks, a vote with three
   options in the meeting note, the two review requests, a comment thread with two replies, the project binding and
@@ -69,13 +72,16 @@ Each area file in `shots/` exports a list of shots, in page order (`shots/index.
 The areas are the page's topics, in its order: `start` (first-run guide, display name, status bar), `panes`,
 `mentions`, `comments`, `votes`, `tasks` (Board, task dialogs, the task to-do, whiteboard), `notify`, `activity`
 (team activity, and its statistics in the shot `team-stats`, which waits until the dashboard's load phase is
-`ready` and no tile is pending), `changes` (the margin's button and the changes tab), `sync`, `access` (folder owners
+`ready` and no tile is pending, and whose heatmap step targets the newest day that the window shows whole, so a run
+on a Sunday does not scroll the dashboard under its toolbar), `changes` (the margin's button and the changes tab), `sync`, `access` (folder owners
 and the owners bar), `projects` and `cards`. A build that changes one feature regenerates the shots of its area.
 
 - `ctx` holds `host` (the device), `hosts`, `env`, `seed` and `cal` (the run's dates). `ui.mjs` drives the window
   with real input: `click`, `rightClick`, `hover`, `drag`, `press`, `type`, `command`, `openNote`, `editorAfter`,
-  `editorSelect`, `layout` (which sidebars are open), `waitFor`, and `holdSync` with `noteText` / `putNoteText` for a
-  shot that types into a note and must leave it as it was. `press(host, combo)` takes a key name or a combination
+  `editorSelect`, `layout` (which sidebars are open; it sets their widths again until they hold, 300 px on the left
+  and 330 px on the right, because Obsidian's expansion can write back the earlier width), `waitFor`, and `holdSync`
+  with `noteText` / `putNoteText` for a shot that types into a note and must leave it as it was. `press(host, combo)`
+  takes a key name or a combination
   joined by `+`: `Escape`, `Enter`, `Tab`, `Backspace`, `Delete`, `Space`, the arrow keys, `Home`, `End`, a letter,
   digit or punctuation mark, and the modifiers `Alt`, `Ctrl`, `Meta`, `Shift` and `Mod` (`Meta` on macOS, `Ctrl`
   elsewhere), for example `Mod+Enter`. A shot sets up everything it needs itself, so that
@@ -105,7 +111,9 @@ and the owners bar), `projects` and `cards`. A build that changes one feature re
   resize handle): `hover` the row in `prepare`, name the row as the shot's `pointer`, and let the step's target
   resolve only once the control is fully shown (`activity.mjs` checks the faded-in opacity). The pointer is put back
   before each attempt at the picture: a view that redraws, or the user's own pointer passing over the test window
-  (the instances' windows are on screen), ends a hover.
+  (the instances' windows are on screen), ends a hover. A view that draws its list again just after its tab comes to
+  the front (team activity does) moves the row from under the pointer, so the shot waits until the row stops moving
+  and hovers again until the control is fully shown.
 - A step's `text` is the Chinese sentence of the page. Quote names exactly as the interface shows them: take them
   from the catalogs in `Obsidian/orbit-core/locales/` or the plugin's string table, and look at the picture. `badge` may force a side (`left`,
   `right`, `top`, `bottom`, the four corners, or `inside-…`); without it the badge goes to the first corner or side

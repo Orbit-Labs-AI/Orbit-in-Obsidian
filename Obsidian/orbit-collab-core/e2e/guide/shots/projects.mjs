@@ -13,6 +13,7 @@ const S = {
   review: n => ({ fn: `$ => $.q('${VIEW} .orbit-projects-row[data-number="${n}"] .orbit-projects-review')`, describe: `the review chip of #${n}` }),
   pulls: byText(`${VIEW} button`, '拉取请求'),
   mine: byText(`${VIEW} button`, '与我相关'),
+  workspace: n => ({ fn: `$ => { const leaf = $.q('${VIEW}'), row = $.q('${VIEW} .orbit-projects-row[data-number="${n}"]'); if (!leaf || !row) return null; const a = leaf.getBoundingClientRect(), b = row.getBoundingClientRect(); return { x: a.x, y: a.y, width: a.width, height: b.bottom - a.y }; }`, describe: `the project workspace from its header to the row of #${n}` }),
 };
 
 export default [
@@ -51,7 +52,8 @@ export default [
       { target: S.review(15), text: '“请你审阅”表示有人请你审这个拉取请求。' },
       { target: S.row(15), text: '点一行打开详情，在 Obsidian 里评论、通过或要求修改；每次发出前会确认一次。' },
     ],
-    clip: { extend: { top: 118, left: 16, right: 16, bottom: 20 } },
+    clip: { target: S.workspace(15), extend: { bottom: 20 } },
+    pad: 0,
     blank: ['.workspace-ribbon.mod-primary'],
   },
   {

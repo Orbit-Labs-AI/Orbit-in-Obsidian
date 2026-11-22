@@ -38,6 +38,16 @@ const CORE_PLUGINS = { 'file-explorer': true, 'global-search': true, switcher: t
   'editor-status': true, bookmarks: true, 'zk-prefixer': false, 'random-note': false, outline: true, 'word-count': true, slides: false, 'audio-recorder': false, workspaces: false,
   'file-recovery': true, publish: false, sync: false, bases: true, webviewer: false };
 
+const APP_SETTINGS = { readableLineLength: true, promptDelete: false, alwaysUpdateLinks: true, newFileLocation: 'current' };
+const asObsidianSaves = value => JSON.stringify(value, null, 2);
+export function obsidianSettings(theme = 'light') {
+  return {
+    '.obsidian/app.json': asObsidianSaves(APP_SETTINGS),
+    '.obsidian/appearance.json': asObsidianSaves({ nativeMenus: false, theme: theme === 'dark' ? 'obsidian' : 'moonstone' }),
+    '.obsidian/core-plugins.json': asObsidianSaves(CORE_PLUGINS),
+  };
+}
+
 function history(now = new Date(), { theme = 'light' } = {}) {
   const c = calendar(now), d = offset => day(now, offset), P = TEAM.project;
   const req = (updated, authors, parts) => fm(human(d(-20), updated, authors, ['orbit_owner: maint']), parts.join('\n'));
@@ -65,8 +75,7 @@ function history(now = new Date(), { theme = 'light' } = {}) {
     'Attachments/README.md': fm([`added: ${d(-30)}`, `updated: ${d(-30)}`], '# Attachments\n\nImages and files that pages link to.\n'),
     'Collaboration/README.md': fm([`added: ${d(-30)}`, `updated: ${d(-30)}`, 'workspace: agent'], '# Collaboration records\n\nWritten by the Orbit plugins. Do not edit by hand.\n'),
     'Archive/2026 Q3/官网改版旧稿.md': fm(human(d(-60), d(-45), ['maint']), '## 首页标语\n\n- 轻舟日程，安排好每一天。\n'),
-    '.obsidian/appearance.json': JSON.stringify({ nativeMenus: false, theme: theme === 'dark' ? 'obsidian' : 'moonstone' }, null, 2) + '\n',
-    '.obsidian/core-plugins.json': JSON.stringify(CORE_PLUGINS, null, 2) + '\n',
+    ...obsidianSettings(theme),
     'Tools/obsidian/plugins/orbit-split-explorer.json': JSON.stringify({ property: 'workspace', language: 'zh', rules: ['AGENTS.md', '/Archive'], labels: true, position: 'below', moves: 'vault', showHidden: false,
       hiddenSection: 'agent', hidden: [], layout: 'panes', switcher: '公司 = building-2\n团队 = users-round\n知识与指南 = library\n\n产品与研发 = flask-conical\n市场与增长 = trending-up\n商务与销售 = handshake\n品牌与设计 = palette\n其他职能 = shapes',
       memberRoot: '团队', newestFirst: true, hiddenExtensions: ['json'] }, null, 2) + '\n',

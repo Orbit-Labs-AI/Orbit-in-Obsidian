@@ -53,7 +53,7 @@ export default [
     },
     steps: [
       { target: S.menuButton(15), text: '把指针移到卡片上，点右上角的菜单按钮（也可以右键卡片）。' },
-      { target: S.asLink, text: '选“显示为链接”，卡片就变回一行链接；以后可以再“显示为卡片”。' },
+      { target: S.asLink, text: '选“显示为链接”，卡片就变回一行链接；要换回卡片，把光标放在这一行，运行命令“把当前行的链接显示为卡片 / 链接”。' },
       { target: S.width, text: '“加宽”“变窄”和“恢复默认宽度”调整卡片的宽度；也可以像图片一样拖动卡片边缘的细手柄，双击手柄恢复默认宽度。' },
     ],
     clip: { target: $ => $.rect($.all('.workspace-leaf.mod-active .tweet-card-host').find(host => host.textContent.includes('#15')), $.menu()), extend: { top: 34, left: 16, right: 16, bottom: 6 } },
