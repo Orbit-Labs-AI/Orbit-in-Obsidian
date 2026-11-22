@@ -1,9 +1,4 @@
 {
-  "agent-folder-literal": {
-    "split-explorer/src/collab/constants.js": [
-      "agent/collaboration"
-    ]
-  },
   "hand-made-button": {
     "split-explorer/src/collab/reviews.js": [
       "createEl(\"button\")"
@@ -13,12 +8,6 @@
     "split-explorer/src/collab/reviews.js": [
       "orbit-ui-btn",
       "orbit-ui-chip"
-    ]
-  },
-  "store-path-literal": {
-    "split-explorer/src/collab/constants.js": [
-      "agent/collaboration",
-      "collaboration"
     ]
   }
 }

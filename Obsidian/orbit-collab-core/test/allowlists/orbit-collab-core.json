@@ -4,23 +4,7 @@
       "Agent/templates"
     ]
   },
-  "busy-markup": {
-    "orbit-collab-core/discussion.js": [
-      "aria-busy",
-      "aria-busy"
-    ]
-  },
-  "frame-timing": {
-    "orbit-collab-core/comment-selection.js": [
-      "requestAnimationFrame",
-      "requestAnimationFrame",
-      "requestAnimationFrame"
-    ]
-  },
   "hand-made-button": {
-    "orbit-collab-core/comment-panel.js": [
-      "createElement(\"button\")"
-    ],
     "orbit-collab-core/comment-selection.js": [
       "createElement(\"button\")",
       "createElement(\"button\")"
@@ -50,10 +34,6 @@
     ]
   },
   "kit-control-class": {
-    "orbit-collab-core/comment-panel.js": [
-      "orbit-ui-btn",
-      "orbit-ui-btn-label"
-    ],
     "orbit-collab-core/comment-selection.js": [
       "orbit-ui-btn",
       "orbit-ui-btn",

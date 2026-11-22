@@ -12,7 +12,7 @@
   "engines": { "node": ">=22.19.0" },
   "scripts": {
     "build": "node ../orbit-collab-core/build.mjs",
-    "test": "node ../orbit-collab-core/build.mjs --check && node --test ../orbit-collab-core/test/*.test.cjs ../orbit-identity/test/*.test.cjs",
-    "check": "node --check src/plugin.js && node --check src/editor-extension.js && node --check src/reading-selection.js && node --check src/margin.js && node --check src/settings.js && bash -n install.sh"
+    "test": "node ../orbit-collab-core/build.mjs --check && node ../orbit-collab-core/test/run-suites.mjs orbit-collab-core orbit-identity orbit-comments",
+    "check": "for f in src/*.js; do node --check \"$f\" || exit 1; done && bash -n install.sh"
   }
 }

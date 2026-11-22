@@ -1,30 +1,5 @@
 {
-  "busy-markup": {
-    "orbit-decisions/src/card.js": [
-      "is-loading"
-    ],
-    "orbit-decisions/src/dialog/edit.js": [
-      "aria-busy",
-      "aria-busy"
-    ],
-    "orbit-decisions/src/modals.js": [
-      "aria-busy",
-      "aria-busy",
-      "aria-busy",
-      "is-loading"
-    ],
-    "orbit-decisions/src/quick.js": [
-      "aria-busy",
-      "aria-busy"
-    ],
-    "orbit-decisions/styles.css": [
-      "is-loading"
-    ]
-  },
   "hand-made-button": {
-    "orbit-decisions/src/modals.js": [
-      "role=\"button\""
-    ],
     "orbit-decisions/src/ui.js": [
       "element(…, \"button\")"
     ]
@@ -92,10 +67,6 @@
       ".orbit-decisions-option-row:focus-within",
       ".orbit-decisions-option-row[data-drop=\"after\"]",
       ".orbit-decisions-option-row[data-drop=\"before\"]",
-      ".orbit-decisions-row",
-      ".orbit-decisions-row-title",
-      ".orbit-decisions-row:focus-visible",
-      ".orbit-decisions-row:hover",
       ".orbit-decisions-vote-row",
       "body .orbit-decisions-repair-choices > button"
     ]

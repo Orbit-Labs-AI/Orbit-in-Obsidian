@@ -1,33 +1,4 @@
 {
-  "busy-markup": {
-    "orbit-identity/src/access.js": [
-      "aria-busy",
-      "aria-busy",
-      "is-loading",
-      "is-loading"
-    ],
-    "orbit-identity/src/dialogs.js": [
-      "aria-busy",
-      "aria-busy",
-      "aria-busy",
-      "aria-busy",
-      "is-loading",
-      "is-loading",
-      "is-loading",
-      "is-loading"
-    ],
-    "orbit-identity/src/plugin.js": [
-      "aria-busy",
-      "aria-busy",
-      "is-loading"
-    ],
-    "orbit-identity/src/settings-tab.js": [
-      "aria-busy",
-      "aria-busy",
-      "is-loading",
-      "is-loading"
-    ]
-  },
   "hand-made-button": {
     "orbit-identity/src/dialogs.js": [
       "createEl(\"button\")",
@@ -58,9 +29,6 @@
       "orbit-ui-icon-btn",
       "orbit-ui-segmented"
     ],
-    "orbit-identity/src/maintenance.js": [
-      "orbit-ui-banner"
-    ],
     "orbit-identity/src/ui.js": [
       "orbit-ui-banner",
       "orbit-ui-btn",
@@ -79,11 +47,6 @@
       ".orbit-person.orbit-member-none { background }",
       ".orbit-person.orbit-member-none { border }",
       ".orbit-person.orbit-member-none { color }"
-    ]
-  },
-  "layout-ready-call": {
-    "orbit-identity/src/plugin.js": [
-      "OrbitIdentityPlugin.onload: onLayoutReady("
     ]
   },
   "onload-await-before-registration": {

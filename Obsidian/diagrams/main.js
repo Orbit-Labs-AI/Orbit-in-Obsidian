@@ -23,41 +23,53 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 "use strict";
-const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.10.29";
+const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.11.22-dev.12";
 const __orbitModules = {
 "diagrams/src/plugin.js": (module, exports) => {
 'use strict';
 
-const { Plugin, debounce, loadMermaid, moment, setIcon } = require('obsidian');
+const { Plugin, debounce, loadMermaid, moment, requireApiVersion, setIcon } = require('obsidian');
 
 const {
   FONT_SIZE, FRAME_PAD, REDRAW_SHIFT, MIN_CHART, RECENT_MS, SOURCE_LIMIT, CHECK_ID,
   WIDTH_DRIVEN, LIVE, IDENTITY_PLUGIN, SYNC_PLUGIN, PICTURES, PICTURE_FLOOR, SOFT_FLOOR,
   NO_GROW, TABLEAU, PELE_CONFIG, BODY_CLASSES, THEME_DELAY, RESIZE_SETTLE, LAZY_MARGIN,
-  CACHE_CHARS, CACHE_ITEM, ID_TOKEN, SLOW_MS, diagnose,
+  CACHE_CHARS, CACHE_ITEM, ID_TOKEN, SLOW_MS, PELE_FIRST_API_VERSION, FOLDER_MAP, SPLIT_PLUGIN,
+  MAP_DELAY_MS, FOLDER_MAP_TEXT_CACHE_LIMIT, diagnose, releaseDiagnostics,
 } = __orbitUse("diagrams/src/constants.js");
 const { DEFAULTS, sanitizeSettings } = __orbitUse("diagrams/src/settings.js");
 const { STRINGS } = __orbitUse("diagrams/src/strings.js");
-const { mix } = __orbitUse("diagrams/src/color.js");
-const { readTheme, buildPalette } = __orbitUse("diagrams/src/palette.js");
-const { mermaidConfig, obsidianConfig } = __orbitUse("diagrams/src/mermaid-config.js");
-const { withSize, turnDown, keepTurn } = __orbitUse("diagrams/src/width.js");
-const { drawHeatmap, parseHeatmap, heatmapDefinition } = __orbitUse("diagrams/src/heatmap.js");
 const {
-  peleOf, installPeleWrapper, uninstallPeleWrapper, withDefaults,
+  PELE_GLOBAL_NAME, isPeleRenderer, peleOf, installPeleWrapper, watchPeleGlobal, uninstallPeleWrapper, withDefaults, roomOf,
 } = __orbitUse("diagrams/src/pele.js");
-const { isolateIds } = __orbitUse("diagrams/src/ids.js");
-const { FullView } = __orbitUse("diagrams/src/full-view.js");
-const { FOLDER_MAP, MAP_DELAY, SPLIT_PLUGIN, folderByName, parseFolderMap, folderMapText, FolderMap } = __orbitUse("diagrams/src/folder-map.js");
-const { crop, innerWidth, onScreen, linkLabels } = __orbitUse("diagrams/src/dom-helpers.js");
-const { runCheck, checkPele } = __orbitUse("diagrams/src/check.js");
 const { DiagramsSettingTab } = __orbitUse("diagrams/src/settings-tab.js");
 
 const SCOPED_CONTAINER_SELECTOR = '.markdown-preview-view, .cm-editor, .hover-popover, .canvas-wrapper, .modal-container';
 
+function frameTiming() {
+  return __orbitUse("orbit-core/runtime/frame.js");
+}
+
+function distanceFromView(rect, viewHeight) {
+  if (!rect) return 0;
+  if (rect.bottom < 0) return -rect.bottom;
+  if (rect.top > viewHeight) return rect.top - viewHeight;
+  return 0;
+}
+
+function peleExpected() {
+  if (isPeleRenderer(globalThis[PELE_GLOBAL_NAME])) return true;
+  try {
+    return typeof requireApiVersion === 'function' && requireApiVersion(PELE_FIRST_API_VERSION) === true;
+  } catch {
+    return false;
+  }
+}
+
 class DiagramsPlugin extends Plugin {
   async onload() {
     this.settings = sanitizeSettings(await this.loadData());
+    if (this.unloaded) return;
     this.sources = new Map();
     this.widths = new Map();
     this.targets = new Map();
@@ -81,17 +93,12 @@ class DiagramsPlugin extends Plugin {
     this.api = { check: (pathOrText) => this.check(pathOrText) };
     this.unturnable = new Set();
     this.queued = new Set();
-    this.mermaid = await loadMermaid();
-    if (this.unloaded) return;
+    this.lifetime = new AbortController();
+    this.folderTexts = new Map();
+    this.folderRevision = 0;
+    this.shownWords = this.t();
     globalThis[LIVE] = this;
-    this.pele = peleOf(this.mermaid);
-    if (this.pele) {
-      this.wrapPele();
-    } else {
-      this.patchRender();
-      this.mermaid.registerExternalDiagrams([heatmapDefinition()]);
-    }
-    this.applySettings({ redraw: false });
+    this.peleMode = peleExpected();
     this.setUpFolderMaps();
 
     this.watch(document);
@@ -104,15 +111,17 @@ class DiagramsPlugin extends Plugin {
       const targetWin = win?.win || windowObj;
       if (doc) this.unwatch(doc, targetWin);
     }));
-    if (!this.pele) {
+    if (this.peleMode) {
+      this.registerEvent(this.app.workspace.on('layout-change', () => this.pruneDeferred()));
+    } else {
       const syncAll = () => this.syncWatchers();
       this.registerEvent(this.app.workspace.on('layout-change', syncAll));
       this.registerEvent(this.app.workspace.on('active-leaf-change', syncAll));
     }
-    const themeChanged = debounce(() => requestAnimationFrame(() => this.refreshTheme()), THEME_DELAY, true);
+    const themeChanged = debounce(() => this.refreshThemeNextFrame(), THEME_DELAY, true);
     this.register(() => themeChanged.cancel?.());
     this.registerEvent(this.app.workspace.on('css-change', () => { this.themeEpoch++; themeChanged(); }));
-    if (!this.pele) {
+    if (!this.peleMode) {
       this.innerHeight = window.innerHeight;
       this.registerDomEvent(window, 'resize', () => {
         if (window.innerHeight === this.innerHeight) return;
@@ -125,31 +134,22 @@ class DiagramsPlugin extends Plugin {
     for (const name of ['orbit-identity:preferences', 'orbit-language:changed', 'orbit-identity:loaded', 'orbit-identity:changed', 'orbit-sync:team-settings']) {
       this.registerEvent(this.app.workspace.on(name, () => this.suiteChanged()));
     }
-    this.app.workspace.onLayoutReady(() => {
-      if (this.unloaded) return;
-      this.purge({ unknownOnly: true });
-      if (this.pele) {
-        this.app.workspace.trigger('post-processor-change');
-      } else {
-        this.syncWatchers();
-        this.registerMarkdownPostProcessor((el) => {
-          if (this.unloaded) return;
-          if (el.classList?.contains('mermaid')) this.queue(el);
-          for (const div of el.getElementsByClassName?.('mermaid') || []) this.queue(div);
-        });
-      }
-    });
+    if (this.peleMode) this.attachPeleGlobal();
+    else this.loadRenderer();
+    this.app.workspace.onLayoutReady(() => this.startAfterLayout());
   }
 
   onunload() {
     this.unloaded = true;
     if (globalThis[LIVE] === this) delete globalThis[LIVE];
-    if (this.frame) this.cancelFrame();
-    if (this.pele) {
+    this.lifetime?.abort();
+    this.cancelQueuedFrame?.();
+    this.cancelThemeFrame?.();
+    if (this.peleMode) {
       uninstallPeleWrapper(this);
-    } else {
-      if (this.mermaid && this.mermaid.render === this.wrappedRender) this.mermaid.render = this.originalRender;
-      this.mermaid?.initialize(obsidianConfig());
+    } else if (this.mermaidStarted) {
+      if (this.mermaid.render === this.wrappedRender) this.mermaid.render = this.originalRender;
+      this.mermaid.initialize(__orbitUse("diagrams/src/mermaid-config.js").obsidianConfig());
     }
     for (const observer of this.resizers?.values() || []) observer.disconnect();
     for (const observer of this.lazyObservers?.values() || []) observer.disconnect();
@@ -161,9 +161,96 @@ class DiagramsPlugin extends Plugin {
     for (const state of this.watchers?.values() || []) this.disconnectWatcherState(state);
     this.watchers?.clear();
     for (const doc of this.documents()) for (const cls of BODY_CLASSES) doc.body.removeClass(cls);
-    if (!this.mermaid) return;
+    releaseDiagnostics(this);
+    if (!this.peleWrapped && !this.mermaidStarted) return;
     this.purge();
     this.app.workspace.trigger('post-processor-change');
+  }
+
+  attachPeleGlobal() {
+    const present = globalThis[PELE_GLOBAL_NAME];
+    if (present !== undefined) {
+      this.attachPele(present);
+      return;
+    }
+    if (!watchPeleGlobal(this, (pele) => this.attachPele(pele))) this.loadRenderer();
+  }
+
+  attachPele(pele) {
+    if (this.unloaded || this.peleOriginal) return;
+    const wrapped = installPeleWrapper(this, pele);
+    if (wrapped && this.layoutStarted) this.claimDrawnDiagrams();
+  }
+
+  loadRenderer() {
+    this.rendererLoad ||= this.startRenderer().catch((error) => {
+      diagnose(this, 'warn', 'diagrams.renderer-error', undefined, { name: error?.name });
+      return false;
+    });
+    return this.rendererLoad;
+  }
+
+  async startRenderer() {
+    if (this.peleMode && this.peleOriginal) return true;
+    const mermaid = await loadMermaid();
+    if (this.unloaded) return false;
+    this.mermaid = mermaid;
+    const pele = peleOf(mermaid);
+    if (this.peleMode) {
+      if (!this.peleOriginal && pele) this.attachPele(pele);
+      if (!this.peleOriginal) diagnose(this, 'warn', 'diagrams.renderer-mismatch', undefined, { engine: 'pele' });
+      return Boolean(this.peleOriginal);
+    }
+    if (pele || typeof mermaid?.registerExternalDiagrams !== 'function') {
+      diagnose(this, 'warn', 'diagrams.renderer-mismatch', undefined, { engine: 'mermaid' });
+      return false;
+    }
+    this.startMermaid(mermaid);
+    return true;
+  }
+
+  startMermaid(mermaid) {
+    this.patchRender();
+    mermaid.registerExternalDiagrams([__orbitUse("diagrams/src/heatmap.js").heatmapDefinition()]);
+    this.mermaidStarted = true;
+    this.applySettings({ redraw: false });
+    if (this.layoutStarted) {
+      this.syncWatchers();
+      this.purge({ unknownOnly: true });
+    }
+    this.registerMarkdownPostProcessor((el) => {
+      if (this.unloaded) return;
+      if (el.classList?.contains('mermaid')) this.queue(el);
+      for (const div of el.getElementsByClassName?.('mermaid') || []) this.queue(div);
+    });
+  }
+
+  startAfterLayout() {
+    if (this.unloaded) return;
+    this.layoutStarted = true;
+    this.listenToFolders();
+    if (this.peleMode) {
+      if (this.peleWrapped) this.claimDrawnDiagrams();
+      return;
+    }
+    if (!this.mermaidStarted) return;
+    this.syncWatchers();
+    this.claimDrawnDiagrams();
+  }
+
+  claimDrawnDiagrams() {
+    if (this.unloaded) return 0;
+    const removed = this.purge({ unknownOnly: true });
+    if (removed) this.app.workspace.trigger('post-processor-change');
+    return removed;
+  }
+
+  refreshThemeNextFrame() {
+    this.cancelThemeFrame?.();
+    this.cancelThemeFrame = frameTiming().nextFrame(window, () => {
+      this.cancelThemeFrame = null;
+      this.refreshTheme();
+    });
   }
 
   disconnectWatcherState(state) {
@@ -175,26 +262,43 @@ class DiagramsPlugin extends Plugin {
 
   setUpFolderMaps() {
     this.folderMaps = new Set();
-    this.registerMarkdownCodeBlockProcessor(FOLDER_MAP, (source, el, ctx) => ctx.addChild(new FolderMap(this, el, source, ctx.sourcePath)));
-    const redraw = debounce(() => { for (const map of [...this.folderMaps]) map.changed(); }, MAP_DELAY, true);
-    this.register(() => redraw.cancel?.());
-    const folderEvent = (file) => { if (Array.isArray(file?.children)) redraw(); };
-    this.app.workspace.onLayoutReady(() => {
-      if (this.unloaded) return;
-      if (this.folderMaps.size) redraw();
-      this.registerEvent(this.app.vault.on('create', folderEvent));
-      this.registerEvent(this.app.vault.on('delete', folderEvent));
-      this.registerEvent(this.app.vault.on('rename', folderEvent));
+    this.registerMarkdownCodeBlockProcessor(FOLDER_MAP, (source, el, ctx) => {
+      const { FolderMap } = __orbitUse("diagrams/src/folder-map.js");
+      ctx.addChild(new FolderMap(this, el, source, ctx.sourcePath));
     });
-    this.registerEvent(this.app.workspace.on('orbit-split-view:changed', redraw));
+    this.redrawFolderMaps = debounce(() => { for (const map of [...this.folderMaps]) map.changed(); }, MAP_DELAY_MS, true);
+    this.register(() => this.redrawFolderMaps.cancel?.());
+    this.registerEvent(this.app.workspace.on('orbit-split-view:changed', () => this.foldersChanged()));
+  }
+
+  listenToFolders() {
+    const folderEvent = (file) => { if (Array.isArray(file?.children)) this.foldersChanged(); };
+    this.folderRevision++;
+    if (this.folderMaps.size) this.redrawFolderMaps();
+    this.registerEvent(this.app.vault.on('create', folderEvent));
+    this.registerEvent(this.app.vault.on('delete', folderEvent));
+    this.registerEvent(this.app.vault.on('rename', folderEvent));
+  }
+
+  foldersChanged() {
+    this.folderRevision++;
+    this.redrawFolderMaps();
   }
 
   folderMapText(source) {
-    const vault = this.app.vault, words = this.t();
+    const vault = this.app.vault, words = this.t(), name = vault.getName();
     let split = null;
     try { split = this.app.plugins?.plugins?.[SPLIT_PLUGIN]?.api ?? null; } catch { split = null; }
-    return folderMapText({ root: vault.getRoot(), name: vault.getName(), get: (path) => vault.getAbstractFileByPath(path) ?? folderByName(vault.getRoot(), path) },
+    const kept = this.folderTexts.get(source);
+    if (kept && kept.revision === this.folderRevision && kept.words === words && kept.split === split && kept.name === name) return kept.text;
+    const { folderByName, parseFolderMap, folderMapText } = __orbitUse("diagrams/src/folder-map.js");
+    const root = vault.getRoot();
+    const text = folderMapText({ root, name, get: (path) => vault.getAbstractFileByPath(path) ?? folderByName(root, path) },
       parseFolderMap(source), split, { upper: words.mapUpper, middle: words.mapMiddle, agent: words.mapAgent });
+    this.folderTexts.delete(source);
+    this.folderTexts.set(source, { revision: this.folderRevision, words, split, name, text });
+    if (this.folderTexts.size > FOLDER_MAP_TEXT_CACHE_LIMIT) this.folderTexts.delete(this.folderTexts.keys().next().value);
+    return text;
   }
 
   refreshFolderMaps() {
@@ -224,9 +328,17 @@ class DiagramsPlugin extends Plugin {
 
   suiteChanged() {
     if (this.unloaded) return;
+    this.followLanguage();
+    this.redrawSettings();
+  }
+
+  followLanguage() {
+    const words = this.t();
+    if (words === this.shownWords) return false;
+    this.shownWords = words;
     this.relabel();
     this.refreshFolderMaps();
-    this.redrawSettings();
+    return true;
   }
 
   relabel() {
@@ -246,17 +358,14 @@ class DiagramsPlugin extends Plugin {
   }
 
   settingsChanged(before) {
-    const drawn = !before || before.theme !== this.settings.theme || (!this.pele && before.fit !== this.settings.fit);
+    const drawn = !before || before.theme !== this.settings.theme || (!this.peleMode && before.fit !== this.settings.fit);
     this.applySettings({ redraw: drawn });
     if (!drawn) this.queueAll();
-    if (before?.language !== this.settings.language) {
-      this.relabel();
-      this.refreshFolderMaps();
-    }
+    this.followLanguage();
   }
 
   async onExternalSettingsChange() {
-    if (this.unloaded || !this.mermaid) return;
+    if (this.unloaded || !this.settings) return;
     let data;
     try { data = await this.loadData(); } catch (error) { console.error('[Diagrams] could not read the settings', error); return; }
     const next = sanitizeSettings(data);
@@ -270,17 +379,19 @@ class DiagramsPlugin extends Plugin {
   applySettings({ redraw }) {
     const s = this.settings;
     for (const doc of this.documents()) this.markBody(doc);
-    if (this.pele) {
+    if (this.peleMode) {
       this.styleVersion++;
       if (redraw) this.redrawAll(true);
       return;
     }
+    if (!this.mermaidStarted) return;
     this.palette = this.paletteFor(document).palette;
     const signature = this.signatureOf(this.palette);
     if (signature !== this.signature) {
       this.signature = signature;
       this.renderCache.clear();
       this.renderCacheChars = 0;
+      const { mermaidConfig, obsidianConfig } = __orbitUse("diagrams/src/mermaid-config.js");
       this.mermaid.initialize(s.theme ? mermaidConfig(this.palette) : obsidianConfig());
     }
     if (redraw) this.redrawAll(true);
@@ -291,13 +402,9 @@ class DiagramsPlugin extends Plugin {
     const body = doc.body;
     body.toggleClass('orbit-diagrams', true);
     body.toggleClass('orbit-diagrams-theme', s.theme);
-    body.toggleClass('orbit-diagrams-fit', s.fit && !this.pele);
-    body.toggleClass('orbit-diagrams-pele', Boolean(this.pele));
+    body.toggleClass('orbit-diagrams-fit', s.fit && !this.peleMode);
+    body.toggleClass('orbit-diagrams-pele', Boolean(this.peleMode));
     body.toggleClass('orbit-diagrams-full', s.fullView);
-  }
-
-  wrapPele() {
-    installPeleWrapper(this, this.pele);
   }
 
   withTools(element, options = {}) {
@@ -335,19 +442,56 @@ class DiagramsPlugin extends Plugin {
     const win = element.ownerDocument.defaultView || window;
     let observer = this.lazyObservers.get(win);
     if (!observer) {
-      observer = new win.IntersectionObserver((entries) => {
-        for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
-          const waiting = this.deferred.get(entry.target);
-          if (waiting) waiting.start();
-          else observer.unobserve(entry.target);
-        }
-      }, { rootMargin: LAZY_MARGIN });
+      observer = new win.IntersectionObserver((entries) => this.cameNear(win, entries), { rootMargin: LAZY_MARGIN });
       this.lazyObservers.set(win, observer);
     }
-    for (const [el, other] of this.deferred) if (!el.isConnected) this.undefer(other);
     this.deferred.set(element, handle);
     observer.observe(element);
+    this.pruneSoon();
+  }
+
+  cameNear(win, entries) {
+    const viewHeight = win.innerHeight || 0;
+    const near = new Map();
+    for (const entry of entries) {
+      const handle = this.deferred.get(entry.target);
+      if (!handle) {
+        this.lazyObservers.get(win)?.unobserve(entry.target);
+        continue;
+      }
+      if (entry.isIntersecting) near.set(handle, distanceFromView(entry.boundingClientRect, viewHeight));
+      else near.delete(handle);
+    }
+    if (!near.size) return;
+    const ordered = [...near].sort((a, b) => a[1] - b[1]).map(([handle]) => handle);
+    this.inSlices(win, ordered, (handle) => handle.start());
+  }
+
+  inSlices(win, handles, step) {
+    if (this.unloaded || !handles.length) return Promise.resolve();
+    const guarded = (handle) => {
+      try {
+        step(handle);
+      } catch (error) {
+        diagnose(this, 'warn', 'diagrams.mount-error', undefined, { engine: 'pele', name: error?.name });
+      }
+    };
+    return frameTiming().sliceWork(handles, guarded, { win, signal: this.lifetime.signal })
+      .catch((error) => diagnose(this, 'warn', 'diagrams.mount-error', undefined, { engine: 'pele', name: error?.name }));
+  }
+
+  pruneSoon() {
+    if (this.pruneQueued || this.unloaded) return;
+    this.pruneQueued = true;
+    frameTiming().frameScheduler(window).task(() => {
+      this.pruneQueued = false;
+      this.pruneDeferred();
+    }, { priority: 'background', signal: this.lifetime.signal })
+      .catch((error) => diagnose(this, 'warn', 'diagrams.mount-error', undefined, { engine: 'pele', name: error?.name }));
+  }
+
+  pruneDeferred() {
+    for (const [element, handle] of [...this.deferred]) if (!element.isConnected) this.undefer(handle);
   }
 
   undefer(handle) {
@@ -360,6 +504,7 @@ class DiagramsPlugin extends Plugin {
   paletteFor(doc) {
     const kept = this.palettes.get(doc);
     if (kept && kept.epoch === this.themeEpoch) return kept;
+    const { readTheme, buildPalette } = __orbitUse("diagrams/src/palette.js");
     const palette = buildPalette(readTheme(doc));
     const entry = { epoch: this.themeEpoch, palette, key: JSON.stringify(palette) };
     this.palettes.set(doc, entry);
@@ -370,13 +515,15 @@ class DiagramsPlugin extends Plugin {
     return JSON.stringify({ palette, theme: this.settings.theme, fit: this.settings.fit });
   }
 
-  cacheKey(id, type, source, width, signature) {
+  cacheKey(id, type, source, width) {
     if (!this.cacheable(id, source)) return null;
-    const cacheWidth = type === 'heatmap' || WIDTH_DRIVEN.has(type) ? (width || 0) : '';
-    return `${cacheWidth}\0${signature || ''}\0${source}`;
+    const sized = this.settings.fit && (type === 'heatmap' || WIDTH_DRIVEN.has(type));
+    return `${sized ? (width || 0) : ''}\0${source}`;
   }
 
   patchRender() {
+    const { withSize } = __orbitUse("diagrams/src/width.js");
+    const { mix } = __orbitUse("diagrams/src/color.js");
     const mermaid = this.mermaid;
     const original = mermaid.render;
     this.originalRender = original;
@@ -394,7 +541,7 @@ class DiagramsPlugin extends Plugin {
         source = withSize(text, type, width);
         plugin.widths.set(id, width);
       }
-      const key = plugin.cacheKey(id, type, source, width, signature);
+      const key = plugin.cacheKey(id, type, source, width);
       const kept = key && plugin.renderCache.get(key);
       try {
         if (kept) {
@@ -458,13 +605,13 @@ class DiagramsPlugin extends Plugin {
   }
 
   parseHeatmap(text) {
-    return parseHeatmap(text);
+    return __orbitUse("diagrams/src/heatmap.js").parseHeatmap(text);
   }
 
   drawHeatmap(model, id) {
     let svg = null;
     for (const doc of this.documents()) if ((svg = doc.getElementById(id))) break;
-    if (svg) drawHeatmap(model, svg, this.palette || buildPalette(readTheme(document)), this.widthFor(id) || 640);
+    if (svg) __orbitUse("diagrams/src/heatmap.js").drawHeatmap(model, svg, this.palette || this.paletteFor(document).palette, this.widthFor(id) || 640);
   }
 
   queueAddedMermaidNodes(records) {
@@ -506,25 +653,16 @@ class DiagramsPlugin extends Plugin {
   }
 
   syncWatchers() {
-    if (this.unloaded || this.pele) return;
+    if (this.unloaded || this.peleMode) return;
     for (const doc of this.watchers.keys()) this.syncDocumentWatchers(doc);
   }
 
   watch(doc) {
     if (this.watchers.has(doc)) return;
     this.markBody(doc);
-    if (this.pele) { this.watchers.set(doc, null); return; }
+    if (this.peleMode) { this.watchers.set(doc, null); return; }
     const WinObserver = doc.defaultView?.MutationObserver || MutationObserver;
-    const rootObserver = new WinObserver((records) => {
-      let dirty = false;
-      for (const record of records) {
-        if (record.addedNodes.length || record.removedNodes.length) {
-          dirty = true;
-          break;
-        }
-      }
-      if (dirty) this.syncDocumentWatchers(doc);
-    });
+    const rootObserver = new WinObserver((records) => this.bodyChildrenChanged(doc, records));
     rootObserver.observe(doc.body, { childList: true, subtree: false });
     const state = { rootObserver, containers: new Map() };
     this.watchers.set(doc, state);
@@ -532,7 +670,31 @@ class DiagramsPlugin extends Plugin {
     for (const div of doc.body.getElementsByClassName('mermaid')) this.queue(div);
   }
 
+  bodyChildrenChanged(doc, records) {
+    const state = this.watchers.get(doc);
+    if (!state || this.unloaded) return;
+    let removed = false;
+    for (const record of records) {
+      if (record.removedNodes.length) removed = true;
+      for (const node of record.addedNodes) {
+        if (node.nodeType !== 1) continue;
+        if (node.matches?.(SCOPED_CONTAINER_SELECTOR)) this.observeContainer(doc, state, node);
+        else for (const container of node.querySelectorAll?.(SCOPED_CONTAINER_SELECTOR) || []) this.observeContainer(doc, state, container);
+      }
+    }
+    if (!removed) return;
+    for (const [container, observer] of [...state.containers]) {
+      if (container.isConnected) continue;
+      observer.disconnect();
+      state.containers.delete(container);
+    }
+  }
+
   unwatch(doc, win) {
+    if (this.cancelQueuedFrame && this.queuedFrameWindow === win) {
+      this.cancelQueuedFrame();
+      this.flushOnFrameOf(window);
+    }
     this.disconnectWatcherState(this.watchers.get(doc));
     this.watchers.delete(doc);
     for (const map of [this.waiters, this.resizers, this.lazyObservers]) {
@@ -589,38 +751,36 @@ class DiagramsPlugin extends Plugin {
   queue(div) {
     if (this.unloaded || div.parentElement === div.ownerDocument.body || div.classList.contains('orbit-diagrams-temp')) return;
     const container = div.closest?.(SCOPED_CONTAINER_SELECTOR);
-    if (container && !this.pele && this.watchers.has(div.ownerDocument)) {
+    if (container && !this.peleMode && this.watchers.has(div.ownerDocument)) {
       this.observeContainer(div.ownerDocument, this.watchers.get(div.ownerDocument), container);
     }
     this.queued.add(div);
-    if (this.frame) return;
-    const flush = () => {
-      if (!this.frame) return;
-      this.cancelFrame();
-      const list = [...this.queued].filter((el) => el.isConnected);
-      this.queued.clear();
-      if (this.pele) for (const el of list) this.decorate(el);
-      else this.layoutAll(list);
-      for (const d of this.waiting) {
-        if (d.isConnected) continue;
-        this.waiting.delete(d);
-        this.waiters.get(d.ownerDocument.defaultView)?.unobserve(d);
-      }
-      for (const space of this.spaces) {
-        if (space.isConnected) continue;
-        this.spaces.delete(space);
-        this.resizers.get(space.ownerDocument.defaultView)?.unobserve(space);
-      }
-    };
-    this.frameWin = div.ownerDocument.defaultView || window;
-    this.frame = this.frameWin.requestAnimationFrame(flush);
-    this.frameTimer = window.setTimeout(flush, 500);
+    if (this.cancelQueuedFrame) return;
+    this.flushOnFrameOf(div.ownerDocument.defaultView || window);
   }
 
-  cancelFrame() {
-    try { this.frameWin?.cancelAnimationFrame(this.frame); } catch {}
-    window.clearTimeout(this.frameTimer);
-    this.frame = this.frameTimer = null;
+  flushOnFrameOf(win) {
+    this.queuedFrameWindow = win;
+    this.cancelQueuedFrame = frameTiming().nextFrame(win, () => this.flushQueued());
+  }
+
+  flushQueued() {
+    this.cancelQueuedFrame = null;
+    this.queuedFrameWindow = null;
+    const list = [...this.queued].filter((el) => el.isConnected);
+    this.queued.clear();
+    if (this.peleMode) for (const el of list) this.decorate(el);
+    else this.layoutAll(list);
+    for (const d of this.waiting) {
+      if (d.isConnected) continue;
+      this.waiting.delete(d);
+      this.waiters.get(d.ownerDocument.defaultView)?.unobserve(d);
+    }
+    for (const space of this.spaces) {
+      if (space.isConnected) continue;
+      this.spaces.delete(space);
+      this.resizers.get(space.ownerDocument.defaultView)?.unobserve(space);
+    }
   }
 
   queueAll() {
@@ -648,10 +808,10 @@ class DiagramsPlugin extends Plugin {
     const known = this.sources.get(svg.id);
     if (known && (known.signature !== this.signature || div.__orbitStale) && !div.__orbitRedrawing) {
       div.__orbitStale = false;
-      later.push(() => this.redraw(div, svg, known, keepTurn(known)));
+      later.push(() => this.redraw(div, svg, known, __orbitUse("diagrams/src/width.js").keepTurn(known)));
       return null;
     }
-    if (!svg.__orbitIds) { svg.__orbitIds = true; isolateIds(svg, svg.id); }
+    if (!svg.__orbitIds) { svg.__orbitIds = true; __orbitUse("diagrams/src/ids.js").isolateIds(svg, svg.id); }
     this.observeSpace(this.spaceOf(div));
     this.observeSpace(div.closest('.markdown-preview-view, .cm-scroller'), true);
     if (this.settings.fullView) this.addTools(div);
@@ -659,7 +819,7 @@ class DiagramsPlugin extends Plugin {
     div.style.removeProperty('margin-inline');
     div.style.removeProperty('width');
     if (!this.settings.fit) {
-      div.removeClass('orbit-diagrams-pending', 'orbit-diagrams-sparse', 'orbit-diagrams-scroll');
+      div.removeClass('orbit-diagrams-sparse');
       this.scroller(div, svg, false);
       return null;
     }
@@ -668,8 +828,8 @@ class DiagramsPlugin extends Plugin {
 
   measure(job) {
     const { div, svg } = job;
-    job.inner = innerWidth(div);
-    job.ready = job.inner >= 2 && crop(svg);
+    job.inner = roomOf(div);
+    job.ready = job.inner >= 2 && __orbitUse("diagrams/src/dom-helpers.js").crop(svg);
     if (!job.ready) return;
     job.extra = this.settings.wide && job.inner < svg.__orbitBox.w ? this.margins(div) : 0;
     const win = div.ownerDocument.defaultView;
@@ -677,8 +837,7 @@ class DiagramsPlugin extends Plugin {
   }
 
   place({ div, svg, inner, ready, extra, viewH }, later) {
-    if (!ready) { div.addClass('orbit-diagrams-pending'); this.wait(div); return; }
-    div.removeClass('orbit-diagrams-pending');
+    if (!ready) { this.wait(div); return; }
     const line = div.__orbitLine = inner;
     const info = this.sources.get(svg.id);
     const box = svg.__orbitBox;
@@ -702,7 +861,7 @@ class DiagramsPlugin extends Plugin {
     if (info?.original && !s.reflow) { later.push(() => this.redraw(div, svg, { ...info, text: info.original })); return; }
     if (s.reflow && info && type === 'flowchart-v2') {
       if (!info.original && inner / box.w < floor * SOFT_FLOOR && !this.unturnable.has(info.text)) {
-        const down = turnDown(info.text);
+        const down = __orbitUse("diagrams/src/width.js").turnDown(info.text);
         if (down) { later.push(() => this.redraw(div, svg, { ...info, text: down }, { original: info.text, wideWidth: box.w })); return; }
       } else if (info.original && (box.w >= info.wideWidth || inner / info.wideWidth >= floor)) {
         if (box.w >= info.wideWidth) {
@@ -755,7 +914,6 @@ class DiagramsPlugin extends Plugin {
 
   scroller(div, svg, on) {
     const wrap = svg.parentElement.classList.contains('orbit-diagrams-scroller') ? svg.parentElement : null;
-    div.toggleClass('orbit-diagrams-scroll', on);
     if (on && !wrap) {
       const scroller = div.ownerDocument.createElement('div');
       scroller.className = 'orbit-diagrams-scroller';
@@ -798,7 +956,7 @@ class DiagramsPlugin extends Plugin {
       e.preventDefault();
       e.stopPropagation();
       const current = div.querySelector(':scope > svg, :scope > .orbit-diagrams-scroller > svg');
-      if (current) new FullView(this, current).open();
+      if (current) new (__orbitUse("diagrams/src/full-view.js").FullView)(this, current).open();
     });
   }
 
@@ -810,7 +968,7 @@ class DiagramsPlugin extends Plugin {
     tmp.style.visibility = 'hidden';
     tmp.style.position = 'absolute';
     const id = 'm' + Math.random().toString(16).slice(2, 18);
-    const line = div.__orbitLine ?? (div.clientWidth ? innerWidth(div) : 0);
+    const line = div.__orbitLine ?? (div.clientWidth ? roomOf(div) : 0);
     const target = width ?? (WIDTH_DRIVEN.has(info.type) && line ? Math.max(MIN_CHART, Math.round(line)) : null);
     if (target) this.targets.set(id, target);
     let shown = false;
@@ -819,7 +977,7 @@ class DiagramsPlugin extends Plugin {
       const parsed = new DOMParser().parseFromString(svg, 'text/html').body.firstElementChild;
       if (parsed && oldSvg.isConnected && !this.unloaded) {
         const fresh = div.ownerDocument.importNode(parsed, true);
-        linkLabels(fresh);
+        __orbitUse("diagrams/src/dom-helpers.js").linkLabels(fresh);
         oldSvg.replaceWith(fresh);
         this.sources.delete(oldSvg.id);
         const entry = this.sources.get(id);
@@ -838,7 +996,9 @@ class DiagramsPlugin extends Plugin {
   }
 
   redrawAll(all) {
-    if (this.pele) { this.restyleAll(all); return; }
+    if (this.peleMode) { this.restyleAll(all); return; }
+    const { onScreen } = __orbitUse("diagrams/src/dom-helpers.js");
+    const { keepTurn } = __orbitUse("diagrams/src/width.js");
     let unknown = false;
     const known = [];
     for (const doc of this.documents()) {
@@ -859,51 +1019,74 @@ class DiagramsPlugin extends Plugin {
 
   restyleAll(all) {
     this.styleVersion++;
+    if (this.unloaded) return;
+    const { onScreen } = __orbitUse("diagrams/src/dom-helpers.js");
     let unknown = false;
+    const now = new Map();
     for (const doc of this.documents()) {
       for (const div of [...doc.body.getElementsByClassName('mermaid')]) {
         const handle = this.handles.get(div);
-        if (handle) handle.restyle();
-        else if (all && div.closest('.markdown-preview-view, .cm-embed-block')) unknown = true;
+        if (!handle) {
+          if (all && div.closest('.markdown-preview-view, .cm-embed-block')) unknown = true;
+          continue;
+        }
+        if (!handle.inner) continue;
+        if (this.deferrable(div) && !onScreen(div)) {
+          handle.stale = true;
+          this.defer(handle);
+          continue;
+        }
+        const win = div.ownerDocument.defaultView || window;
+        if (!now.has(win)) now.set(win, []);
+        now.get(win).push(handle);
       }
     }
-    if (unknown) { this.purge({ unknownOnly: true }); this.app.workspace.trigger('post-processor-change'); }
+    for (const [win, handles] of now) this.inSlices(win, handles, (handle) => handle.restyle());
+    if (unknown && this.peleWrapped) { this.purge({ unknownOnly: true }); this.app.workspace.trigger('post-processor-change'); }
   }
 
   check(pathOrText) {
-    return runCheck(this, pathOrText);
-  }
-
-  checkPele(source) {
-    return checkPele(this, source);
+    return __orbitUse("diagrams/src/check.js").runCheck(this, pathOrText);
   }
 
   refreshTheme() {
     if (this.unloaded) return;
-    if (this.pele) {
-      for (const heatmap of [...this.heatmaps]) heatmap.refresh();
+    if (this.peleMode) {
+      for (const heatmap of [...this.heatmaps]) this.refreshHeatmap(heatmap);
       return;
     }
+    if (!this.mermaidStarted) return;
     if (this.signatureOf(this.paletteFor(document).palette) === this.signature) return;
     this.applySettings({ redraw: true });
   }
 
+  refreshHeatmap(heatmap) {
+    try {
+      heatmap.refresh();
+    } catch (error) {
+      diagnose(this, 'warn', 'diagrams.heatmap-error', undefined, { engine: 'pele', name: error?.name });
+    }
+  }
+
   purge({ unknownOnly = false } = {}) {
+    let removed = 0;
     for (const doc of this.documents()) {
       for (const div of [...doc.body.querySelectorAll('.markdown-preview-view .mermaid, .cm-embed-block .mermaid')]) {
         if (unknownOnly) {
-          if (this.pele && this.handles.has(div)) continue;
+          if (this.peleMode && this.handles.has(div)) continue;
           const svg = div.querySelector('svg');
-          if (!this.pele && svg && this.sources.has(svg.id)) continue;
+          if (!this.peleMode && svg && this.sources.has(svg.id)) continue;
         }
         if (div.__orbitSettle) { window.clearTimeout(div.__orbitSettle); div.__orbitSettle = null; }
         if (div.__orbitRecheck) { window.clearTimeout(div.__orbitRecheck); div.__orbitRecheck = null; }
         this.waiting.delete(div);
         this.waiters.get(div.ownerDocument?.defaultView)?.unobserve(div);
-        if (this.pele && !unknownOnly) this.handles.get(div)?.destroy?.();
+        if (this.peleMode && !unknownOnly) this.handles.get(div)?.destroy?.();
         div.remove();
+        removed++;
       }
     }
+    return removed;
   }
 }
 
@@ -911,173 +1094,13 @@ module.exports = DiagramsPlugin;
 module.exports.default = DiagramsPlugin;
 
 },
-"diagrams/src/settings-tab.js": (module, exports) => {
-'use strict';
-
-const { PluginSettingTab, Setting, setTooltip } = require('obsidian');
-const { DEFAULTS, LIMITS } = __orbitUse("diagrams/src/settings.js");
-const { STRINGS } = __orbitUse("diagrams/src/strings.js");
-
-class DiagramsSettingTab extends PluginSettingTab {
-  constructor(app, plugin) {
-    super(app, plugin);
-    this.plugin = plugin;
-  }
-
-  display() {
-    const { containerEl } = this;
-    const plugin = this.plugin;
-    const s = plugin.settings;
-    const t = plugin.t();
-    const team = plugin.teamSettings();
-    const scroll = containerEl.scrollTop;
-    containerEl.empty();
-    if (team) {
-      const who = team.maintainers.map((login) => `@${login}`).join(t === STRINGS.zh ? '\u3001' : ', ') || t.team;
-      containerEl.createDiv({ cls: 'orbit-diagrams-team-note', text: team.editable ? t.teamMaintainer : t.teamIntro(who) });
-    }
-    const mark = (setting, ...keys) => {
-      if (!team || !keys.some((key) => team.shared.includes(key))) return setting;
-      setTooltip(setting.nameEl.createSpan({ cls: 'orbit-diagrams-team', text: t.team }), t.teamTip);
-      if (!team.editable) {
-        setting.setDisabled(true);
-        setting.settingEl.addClass('orbit-diagrams-locked');
-      }
-      return setting;
-    };
-    const update = async (key, value, redisplay = true) => {
-      const before = { ...plugin.settings };
-      plugin.settings[key] = value;
-      await plugin.saveSettings(before);
-      if (redisplay) this.display();
-    };
-    const toggle = (key, name, desc) => mark(new Setting(containerEl).setName(name).setDesc(desc)
-      .addToggle(c => c.setValue(s[key]).onChange((v) => update(key, v))), key);
-    const slider = (key, name, desc, step) => mark(new Setting(containerEl).setName(name).setDesc(desc(DEFAULTS[key]))
-      .addSlider(c => c.setLimits(LIMITS[key][0], LIMITS[key][1], step).setValue(s[key]).setDynamicTooltip()
-        .onChange((v) => update(key, v, false))), key);
-
-    new Setting(containerEl).setName(t.look).setHeading();
-    toggle('theme', t.theme, t.themeDesc);
-    toggle('fullView', t.fullViewName, t.fullViewDesc);
-    if (!plugin.peleCapabilities?.autoFit) {
-      new Setting(containerEl).setName(t.size).setHeading();
-      toggle('fit', t.fitName, t.fitDesc);
-      toggle('wide', t.wide, t.wideDesc);
-      toggle('reflow', t.reflow, t.reflowDesc);
-      slider('grow', t.grow, t.growDesc, 5);
-      slider('maxHeight', t.maxHeight, t.maxHeightDesc, 5);
-      slider('minFont', t.minFont, t.minFontDesc, 1);
-    }
-    new Setting(containerEl).setName(t.other).setHeading();
-    const suite = plugin.identityLanguage();
-    const names = { auto: t.languageAuto, en: 'English', zh: '\u7b80\u4f53\u4e2d\u6587' };
-    const language = new Setting(containerEl).setName(t.language).setDesc(suite ? t.languageSuite(names[suite]) : t.languageDesc)
-      .addDropdown(d => d.addOptions(names).setValue(suite ?? s.language).setDisabled(Boolean(suite))
-        .onChange((v) => update('language', v)));
-    if (!suite) mark(language, 'language');
-    mark(new Setting(containerEl).setName(t.reset).setDesc(t.resetDesc)
-      .addButton(b => { b.buttonEl.classList.add('orbit-diagrams-btn'); b.setButtonText(t.resetButton).onClick(async () => {
-        const before = { ...plugin.settings };
-        plugin.settings = { ...DEFAULTS };
-        await plugin.saveSettings(before);
-        this.display();
-      }); }), ...Object.keys(DEFAULTS));
-    containerEl.scrollTop = scroll;
-  }
-}
-
-module.exports = { DiagramsSettingTab };
-
-},
-"diagrams/src/strings.js": (module, exports) => {
-'use strict';
-
-const STRINGS = {
-  en: {
-    fullView: 'Open full size', fit: 'Fit', actual: 'Actual size', zoomIn: 'Zoom in', zoomOut: 'Zoom out',
-    redraw: 'Redraw diagrams',
-    look: 'Look', size: 'Size', other: 'Other',
-    theme: 'Orbit theme', themeDesc: 'Draw diagrams in colours read from the current theme, in light and dark mode, inside a quiet frame.',
-    fitName: 'Fit to the space', fitDesc: 'Crop each diagram to its drawing and scale it to the width and height it has.',
-    wide: 'Wide diagrams use the pane', wideDesc: 'In Reading view, a diagram too wide for the line may extend into the pane margins.',
-    reflow: 'Turn wide flowcharts', reflowDesc: 'Where a left-to-right flowchart would need scrolling, draw it top-down; it turns back when there is room again.',
-    grow: 'Largest enlargement', growDesc: (n) => `Small diagrams grow up to this percentage. Default ${n} %.`,
-    maxHeight: 'Tallest diagram', maxHeightDesc: (n) => `Percentage of the visible height. Taller diagrams shrink, down to the smallest text size. Default ${n} %.`,
-    minFont: 'Smallest text size', minFontDesc: (n) => `Pixels. Below it a diagram keeps its size and its frame scrolls. Default ${n}.`,
-    fullViewName: 'Full-size button', fullViewDesc: 'Show a button that opens a diagram with zoom and pan.',
-    language: 'Language', languageDesc: 'Words in these settings and on buttons.', languageAuto: 'Follow Obsidian',
-    languageSuite: (name) => `Follows Orbit Identity: ${name}. Change it in Orbit Identity\u2019s settings.`,
-    team: 'Team', teamTip: 'The team shares this setting: every member gets the same value.',
-    teamIntro: (maintainers) => `Team settings \u00b7 managed by ${maintainers}. Settings marked Team are the same for every member and can only be changed by them; Orbit Sync applies them on this device.`,
-    teamMaintainer: 'Team settings: the settings marked Team are the same for every member, and as a maintainer your changes reach everyone through Orbit Sync.',
-    reset: 'Reset settings', resetDesc: 'Restore every option on this page to its default.', resetButton: 'Reset',
-    mapUpper: 'Upper', mapMiddle: 'Middle', mapAgent: 'Lower (Agent)',
-  },
-  zh: {
-    fullView: '\u5168\u5c3a\u5bf8\u67e5\u770b', fit: '\u9002\u5e94\u7a97\u53e3', actual: '\u5b9e\u9645\u5927\u5c0f', zoomIn: '\u653e\u5927', zoomOut: '\u7f29\u5c0f',
-    redraw: '\u91cd\u65b0\u7ed8\u5236\u56fe\u8868',
-    look: '\u5916\u89c2', size: '\u5c3a\u5bf8', other: '\u5176\u4ed6',
-    theme: 'Orbit \u4e3b\u9898', themeDesc: '\u6309\u5f53\u524d\u4e3b\u9898\u7684\u989c\u8272\u7ed8\u5236\u56fe\u8868\uff0c\u6d45\u8272\u548c\u6df1\u8272\u6a21\u5f0f\u5404\u81ea\u7ed8\u5236\uff0c\u5916\u52a0\u4e00\u4e2a\u5b89\u9759\u7684\u8fb9\u6846\u3002',
-    fitName: '\u9002\u5e94\u7a7a\u95f4', fitDesc: '\u628a\u6bcf\u5f20\u56fe\u88c1\u5230\u7ed8\u5236\u5185\u5bb9\uff0c\u5e76\u6309\u53ef\u7528\u7684\u5bbd\u5ea6\u548c\u9ad8\u5ea6\u7f29\u653e\u3002',
-    wide: '\u5bbd\u56fe\u4f7f\u7528\u6574\u4e2a\u7a97\u683c', wideDesc: '\u9605\u8bfb\u89c6\u56fe\u4e2d\uff0c\u8d85\u51fa\u884c\u5bbd\u7684\u56fe\u53ef\u4ee5\u4f38\u5165\u7a97\u683c\u4e24\u4fa7\u7684\u7a7a\u767d\u3002',
-    reflow: '\u5bbd\u6d41\u7a0b\u56fe\u81ea\u52a8\u8f6c\u5411', reflowDesc: '\u4ece\u5de6\u5230\u53f3\u7684\u6d41\u7a0b\u56fe\u653e\u4e0d\u4e0b\u3001\u9700\u8981\u6eda\u52a8\u65f6\uff0c\u6539\u4e3a\u4ece\u4e0a\u5230\u4e0b\u7ed8\u5236\uff1b\u7a7a\u95f4\u591f\u4e86\u518d\u8f6c\u56de\u6765\u3002',
-    grow: '\u6700\u5927\u653e\u5927\u6bd4\u4f8b', growDesc: (n) => `\u5c0f\u56fe\u6700\u591a\u653e\u5927\u5230\u8fd9\u4e2a\u767e\u5206\u6bd4\u3002\u9ed8\u8ba4 ${n} %\u3002`,
-    maxHeight: '\u6700\u5927\u9ad8\u5ea6', maxHeightDesc: (n) => `\u5360\u53ef\u89c1\u9ad8\u5ea6\u7684\u767e\u5206\u6bd4\u3002\u66f4\u9ad8\u7684\u56fe\u4f1a\u7f29\u5c0f\uff0c\u4f46\u4e0d\u5c0f\u4e8e\u6700\u5c0f\u5b57\u53f7\u3002\u9ed8\u8ba4 ${n} %\u3002`,
-    minFont: '\u6700\u5c0f\u5b57\u53f7', minFontDesc: (n) => `\u50cf\u7d20\u3002\u56fe\u518d\u7f29\u5c0f\u5c31\u4f1a\u4f4e\u4e8e\u5b83\u65f6\uff0c\u56fe\u4fdd\u6301\u5927\u5c0f\uff0c\u8fb9\u6846\u5185\u53ef\u4ee5\u6eda\u52a8\u3002\u9ed8\u8ba4 ${n}\u3002`,
-    fullViewName: '\u5168\u5c3a\u5bf8\u6309\u94ae', fullViewDesc: '\u663e\u793a\u4e00\u4e2a\u6309\u94ae\uff0c\u7528\u6765\u653e\u5927\u67e5\u770b\u56fe\u8868\uff0c\u53ef\u4ee5\u7f29\u653e\u548c\u62d6\u52a8\u3002',
-    language: '\u8bed\u8a00', languageDesc: '\u8bbe\u7f6e\u9875\u548c\u6309\u94ae\u4e0a\u7684\u6587\u5b57\u3002', languageAuto: '\u8ddf\u968f Obsidian',
-    languageSuite: (name) => `\u8ddf\u968f Orbit Identity\uff1a${name}\u3002\u8bf7\u5728 Orbit Identity \u7684\u8bbe\u7f6e\u4e2d\u4fee\u6539\u3002`,
-    team: '\u56e2\u961f', teamTip: '\u8fd9\u662f\u56e2\u961f\u5171\u4eab\u7684\u8bbe\u7f6e\uff1a\u6bcf\u4f4d\u6210\u5458\u7684\u503c\u90fd\u76f8\u540c\u3002',
-    teamIntro: (maintainers) => `\u56e2\u961f\u8bbe\u7f6e \u00b7 \u7531 ${maintainers} \u7edf\u4e00\u7ba1\u7406\u3002\u6807\u6709\u201c\u56e2\u961f\u201d\u7684\u8bbe\u7f6e\u5bf9\u6bcf\u4f4d\u6210\u5458\u90fd\u76f8\u540c\uff0c\u53ea\u80fd\u7531\u7ef4\u62a4\u8005\u4fee\u6539\uff0cOrbit Sync \u4f1a\u628a\u5b83\u4eec\u5e94\u7528\u5230\u672c\u8bbe\u5907\u3002`,
-    teamMaintainer: '\u56e2\u961f\u8bbe\u7f6e\uff1a\u6807\u6709\u201c\u56e2\u961f\u201d\u7684\u8bbe\u7f6e\u5bf9\u6bcf\u4f4d\u6210\u5458\u90fd\u76f8\u540c\u3002\u4f60\u662f\u7ef4\u62a4\u8005\uff0c\u4f60\u7684\u4fee\u6539\u4f1a\u901a\u8fc7 Orbit Sync \u540c\u6b65\u7ed9\u6240\u6709\u4eba\u3002',
-    reset: '\u6062\u590d\u9ed8\u8ba4', resetDesc: '\u628a\u672c\u9875\u6240\u6709\u9009\u9879\u6062\u590d\u4e3a\u9ed8\u8ba4\u503c\u3002', resetButton: '\u6062\u590d',
-    mapUpper: '\u4e0a\u5c42', mapMiddle: '\u4e2d\u5c42', mapAgent: '\u4e0b\u5c42\uff08\u667a\u80fd\u4f53\uff09',
-  },
-};
-
-module.exports = { STRINGS };
-
-},
-"diagrams/src/settings.js": (module, exports) => {
-'use strict';
-
-const DEFAULTS = Object.freeze({
-  theme: true,
-  fit: true,
-  wide: true,
-  reflow: true,
-  grow: 115,
-  maxHeight: 85,
-  minFont: 11,
-  fullView: true,
-  language: 'zh',
-});
-
-const LIMITS = { grow: [100, 160], maxHeight: [40, 100], minFont: [8, 14] };
-const CHOICES = { language: ['auto', 'en', 'zh'] };
-
-function sanitizeSettings(saved) {
-  const settings = { ...DEFAULTS };
-  for (const key of Object.keys(DEFAULTS)) {
-    const value = saved?.[key];
-    if (typeof DEFAULTS[key] === 'boolean' && typeof value === 'boolean') settings[key] = value;
-    else if (LIMITS[key] && Number.isFinite(value)) settings[key] = Math.round(Math.min(Math.max(value, LIMITS[key][0]), LIMITS[key][1]));
-    else if (CHOICES[key] && CHOICES[key].includes(value)) settings[key] = value;
-  }
-  return settings;
-}
-
-module.exports = { DEFAULTS, LIMITS, CHOICES, sanitizeSettings };
-
-},
 "diagrams/src/check.js": (module, exports) => {
 'use strict';
 
-const { CHECK_ID } = __orbitUse("diagrams/src/constants.js");
+const { CHECK_ID, FOLDER_MAP } = __orbitUse("diagrams/src/constants.js");
 const { fencedBlocks } = __orbitUse("orbit-core/markdown/fences.js");
 const { heatmapSource, parseHeatmapSource, peleErrorText } = __orbitUse("diagrams/src/pele.js");
-const { FOLDER_MAP, folderByName, validateFolderMapSource } = __orbitUse("diagrams/src/folder-map.js");
+const { folderByName, validateFolderMapSource } = __orbitUse("diagrams/src/folder-map.js");
 
 function setGlobalCheckReport(value) {
   if (typeof window !== 'undefined') window.orbitDiagramsCheck = value;
@@ -1091,8 +1114,7 @@ function checkPele(plugin, source) {
     parseHeatmapSource(source);
     return 'heatmap';
   }
-  const engine = plugin.peleOriginal || plugin.pele;
-  const result = engine.render(source, plugin.mountOptions({}));
+  const result = plugin.peleOriginal.render(source, plugin.mountOptions({}));
   return result.mermaidType || result.type;
 }
 
@@ -1114,8 +1136,8 @@ function rememberCheck(cache, key, value) {
 
 async function validateChartSource(plugin, source, line, lineCount, isFile) {
   const cache = (plugin.checkCache ||= new Map());
-  const engineRef = plugin.pele ? (plugin.peleOriginal || plugin.pele) : plugin.mermaid;
-  const modeKey = plugin.pele
+  const engineRef = plugin.peleMode ? plugin.peleOriginal : plugin.mermaid;
+  const modeKey = plugin.peleMode
     ? `pele:${plugin.styleVersion || 0}:${plugin.settings?.theme ? 1 : 0}`
     : `mermaid:${plugin.signature || ''}`;
   const cacheKey = `${modeKey}\0${source}`;
@@ -1126,7 +1148,7 @@ async function validateChartSource(plugin, source, line, lineCount, isFile) {
     return buildCheckEntry(hit, line, lineCount, isFile);
   }
 
-  if (plugin.pele) {
+  if (plugin.peleMode) {
     try {
       const type = checkPele(plugin, source);
       const cached = { engineRef, ok: true, type };
@@ -1170,20 +1192,20 @@ function runCheck(plugin, pathOrText) {
   const runId = (plugin.checkRunId = (plugin.checkRunId || 0) + 1);
   setGlobalCheckReport({ status: 'running', runId, path: input });
 
-  const execute = async () => {
-    const finish = (report) => {
-      const full = { status: 'done', runId, ...report };
-      if (plugin.checkRunId === runId) setGlobalCheckReport(full);
-      return full;
-    };
-    const fail = (error) => finish({ path: input, blocks: 0, failed: 1, results: [{ line: 0, ok: false, error }] });
+  const finish = (report) => {
+    const full = { status: 'done', runId, ...report };
+    if (plugin.checkRunId === runId) setGlobalCheckReport(full);
+    return full;
+  };
+  const fail = (error) => finish({ path: input, blocks: 0, failed: 1, results: [{ line: 0, ok: false, error }] });
 
+  const execute = async () => {
     const vault = plugin.app.vault;
     const file = vault.getAbstractFileByPath(input);
     if (file && !('extension' in file)) return fail('This path is a folder, not a note.');
     if (!file && !input.includes('\n') && /\.(md|canvas)$/i.test(input.trim())) return fail('There is no note at this path.');
-    if (!plugin.mermaid) return fail('Diagrams is still loading. Try again in a moment.');
-    if (!plugin.pele && plugin.app.loadLocalStorage?.('mermaid-vault-trust') !== true) {
+    if (!(await plugin.loadRenderer())) return fail('Diagrams could not load the diagram renderer of this Obsidian version.');
+    if (!plugin.peleMode && plugin.app.loadLocalStorage?.('mermaid-vault-trust') !== true) {
       return fail('Obsidian draws Mermaid diagrams in this vault only after you trust it on this device.');
     }
 
@@ -1223,14 +1245,15 @@ function runCheck(plugin, pathOrText) {
 
     return finish({
       path: file ? file.path : null,
-      engine: plugin.pele ? 'pele' : 'mermaid',
+      engine: plugin.peleMode ? 'pele' : 'mermaid',
       blocks: results.length,
       failed: results.filter(r => !r.ok).length,
       results,
     });
   };
 
-  plugin.checkQueue = (plugin.checkQueue || Promise.resolve()).then(execute, execute);
+  const settled = () => execute().catch((error) => fail(String(error?.message || error).split('\n')[0]));
+  plugin.checkQueue = (plugin.checkQueue || Promise.resolve()).then(settled, settled);
   return plugin.checkQueue;
 }
 
@@ -1241,14 +1264,15 @@ module.exports = { runCheck, checkPele };
 'use strict';
 
 const { Component, MarkdownRenderChild, MarkdownRenderer } = require('obsidian');
-const { LAZY_MARGIN, SLOW_MS, diagnose } = __orbitUse("diagrams/src/constants.js");
-const { agentFolderOf } = __orbitUse("orbit-core/collab/vault-paths.js");
+const { FOLDER_MAP, SPLIT_PLUGIN, LAZY_MARGIN, SLOW_MS, diagnose } = __orbitUse("diagrams/src/constants.js");
+const { agentFolderOf, isNeverMappedPath } = __orbitUse("orbit-core/collab/vault-paths.js");
 
-const FOLDER_MAP = 'orbit-folders';
-const MAP_DELAY = 400;
-const NEVER_MAPPED = new Set(['archive', '\u79c1\u6709']);
-const SPLIT_PLUGIN = 'orbit-split-explorer';
-const FOLDER_ORDER = new Intl.Collator('zh-CN', { numeric: true });
+let folderOrder = null;
+
+function folderOrderCollator() {
+  folderOrder ||= new Intl.Collator('zh-CN', { numeric: true });
+  return folderOrder;
+}
 
 function parseFolderMap(source) {
   const options = { root: '', depth: Infinity, agent: 'top' };
@@ -1265,6 +1289,8 @@ function parseFolderMap(source) {
 
 function validateFolderMapSource(source, vault) {
   const lines = String(source ?? '').split(/\r?\n/);
+  let rootFolder = null;
+  let agentNoneLine = 0;
   lines.forEach((raw, idx) => {
     const lineNum = idx + 1;
     const trimmed = raw.trim();
@@ -1274,9 +1300,12 @@ function validateFolderMapSource(source, vault) {
     const key = match[1].toLowerCase(), value = match[2];
     if (key === 'root') {
       const targetPath = value.replace(/^\/+|\/+$/g, '');
+      if (isNeverMappedPath(targetPath)) throw new Error(`Folder map line ${lineNum}: folder "${targetPath}" is never mapped (dot folders, Archive and \u79c1\u6709).`);
       if (targetPath && vault) {
         const target = vault.get(targetPath);
         if (!target || !Array.isArray(target.children)) throw new Error(`Folder map line ${lineNum}: folder "${targetPath}" was not found.`);
+        if (isNeverMappedPath(target.path)) throw new Error(`Folder map line ${lineNum}: folder "${targetPath}" is never mapped (dot folders, Archive and \u79c1\u6709).`);
+        rootFolder = target;
       }
     } else if (key === 'depth') {
       if (!/^all$/i.test(value)) {
@@ -1288,17 +1317,21 @@ function validateFolderMapSource(source, vault) {
       if (!['top', 'none', 'all'].includes(value.toLowerCase())) {
         throw new Error(`Folder map line ${lineNum}: "agent" must be "top", "none", or "all".`);
       }
+      if (value.toLowerCase() === 'none') agentNoneLine = lineNum;
     } else {
       throw new Error(`Folder map line ${lineNum}: unknown option "${match[1]}".`);
     }
   });
+  if (rootFolder && agentNoneLine && agentFolderOf(rootFolder.path) !== null) {
+    throw new Error(`Folder map line ${agentNoneLine}: "agent: none" leaves out every folder below an Agent root; use "top" or "all".`);
+  }
 }
 
 const mapLabel = (name) => String(name).replace(/"/g, '\'').replace(/</g, '\u2039').replace(/>/g, '\u203a').replace(/[\r\n]+/g, ' ');
 
 function mappable(folder) {
   if (!folder || folder.name.startsWith('.')) return false;
-  if (folder.parent && folder.parent.isRoot?.() && NEVER_MAPPED.has(folder.name.toLowerCase())) return false;
+  if (folder.parent && folder.parent.isRoot?.() && isNeverMappedPath(folder.name)) return false;
   return !folder.path.split('/').some((part) => part.startsWith('.'));
 }
 
@@ -1328,8 +1361,9 @@ function folderMapText(vault, options, split, labels) {
     if (s === 'human') return false;
     return agentFolderOf(folder.path) !== null;
   };
+  const order = folderOrderCollator();
   const subfolders = (folder) => (folder.children || []).filter((child) => Array.isArray(child.children) && mappable(child))
-    .sort((a, b) => FOLDER_ORDER.compare(a.name, b.name));
+    .sort((a, b) => order.compare(a.name, b.name));
   const draw = (folder, level, indent, { agent = false, limit = options.depth } = {}) => {
     const node = id(folder);
     lines.push(`${indent}${node}["${mapLabel(folder.name)}"]`);
@@ -1343,12 +1377,14 @@ function folderMapText(vault, options, split, labels) {
   };
   const top = vault.root;
   const start = options.root ? vault.get(options.root) : top;
-  if (!start || !Array.isArray(start.children)) {
+  if (!start || !Array.isArray(start.children) || (start !== top && isNeverMappedPath(start.path))) {
     lines.push(`  f0["${mapLabel(options.root || vault.name)} ?"]`);
     return lines.join('\n');
   }
   const rootNode = id(start);
   lines.push(`  ${rootNode}["${mapLabel(start === top ? vault.name : start.name)}"]`);
+  const agentRoot = start !== top && isAgentFolder(start);
+  const agentRootLimit = options.agent === 'top' ? 1 : options.depth;
   let panes = null;
   try { panes = start === top ? split?.paneFolders?.() ?? null : null; } catch { panes = null; }
   const groups = [];
@@ -1357,6 +1393,8 @@ function folderMapText(vault, options, split, labels) {
     groups.push({ label: labels.upper, folders: pick(panes.upper || []) });
     groups.push({ label: labels.middle, folders: pick(panes.middle || []) });
     if (options.agent !== 'none') groups.push({ label: labels.agent, folders: pick(panes.agent || []), agent: true });
+  } else if (agentRoot) {
+    groups.push({ label: '', folders: options.agent === 'none' ? [] : subfolders(start), agent: true, limit: agentRootLimit });
   } else {
     let folders = subfolders(start);
     if (start === top && options.agent === 'none') folders = folders.filter((folder) => !isAgentFolder(folder));
@@ -1368,7 +1406,8 @@ function folderMapText(vault, options, split, labels) {
     if (group.label) lines.push(`  subgraph g${index}["${mapLabel(group.label)}"]`);
     for (const folder of group.folders) {
       const agentTop = group.agent || (start === top && isAgentFolder(folder));
-      draw(folder, 1, indent, { agent: Boolean(agentTop), limit: agentTop && options.agent === 'top' ? 1 : options.depth });
+      const limit = group.limit ?? (agentTop && options.agent === 'top' ? 1 : options.depth);
+      draw(folder, 1, indent, { agent: Boolean(agentTop), limit });
       edges.push(`  ${rootNode} --> ${id(folder)}`);
     }
     if (group.label) lines.push('  end');
@@ -1376,6 +1415,11 @@ function folderMapText(vault, options, split, labels) {
   lines.push(...edges);
   if (kinds.length) lines.push('  classDef orbitKind stroke-dasharray: 4 3', `  class ${kinds.join(',')} orbitKind`);
   return lines.join('\n');
+}
+
+function secondFrameOf(win) {
+  const { nextFrame } = __orbitUse("orbit-core/runtime/frame.js");
+  return new Promise((resolve) => nextFrame(win, () => nextFrame(win, resolve)));
 }
 
 class FolderMap extends MarkdownRenderChild {
@@ -1428,7 +1472,7 @@ class FolderMap extends MarkdownRenderChild {
     this.text = text;
     const version = ++this.version;
     const host = this.containerEl, old = host.firstElementChild;
-    const shown = this.drawn && this.plugin.pele && old?.querySelector('.mermaid');
+    const shown = this.drawn && this.plugin.peleMode && old?.querySelector('.mermaid');
     const handle = shown && this.plugin.handles.get(shown);
     if (handle) {
       try {
@@ -1454,7 +1498,7 @@ class FolderMap extends MarkdownRenderChild {
     }
     if (this.unloaded || this.plugin.unloaded || version !== this.version) { component.unload(); next.remove(); return; }
     if (!host.isConnected) { component.unload(); next.remove(); this.forget(); return; }
-    if (old) await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (old) await secondFrameOf(host.ownerDocument?.defaultView);
     if (this.unloaded || this.plugin.unloaded || version !== this.version) { component.unload(); next.remove(); return; }
     for (const child of [...host.children]) if (child !== next) child.remove();
     next.removeClass('is-pending');
@@ -1477,10 +1521,7 @@ class FolderMap extends MarkdownRenderChild {
 
 module.exports = {
   FOLDER_MAP,
-  MAP_DELAY,
-  NEVER_MAPPED,
   SPLIT_PLUGIN,
-  FOLDER_ORDER,
   parseFolderMap,
   validateFolderMapSource,
   mapLabel,
@@ -1489,6 +1530,687 @@ module.exports = {
   folderMapText,
   FolderMap,
 };
+
+},
+"orbit-core/runtime/frame.js": (module, exports) => {
+"use strict";
+
+const { frameBatched, hiddenWindow, yieldTurn } = __orbitUse("orbit-core/runtime/schedule.js");
+
+const FRAME_SLICE_MS = 8;
+const BACKGROUND_TIMEOUT_MS = 500;
+const FRAME_FALLBACK_MS = 1000;
+const FRAME_IDLE_FALLBACK_MS = 50;
+const FRAME_REGISTRY_KEY = Symbol.for("orbit.frame.v1");
+const FRAME_TASK_KEY_PATTERN = /^[^:\s]+:[^:\s]+:\S/;
+const FRAME_UNCAUGHT_EVENT = "frame.uncaught";
+const FRAME_CALLBACK_FAILED_EVENT = "frame.callback-failed";
+const PRIORITY_USER_VISIBLE = "user-visible";
+const PRIORITY_BACKGROUND = "background";
+
+function hostOf(win) {
+  return win && typeof win === "object" ? win : globalThis;
+}
+
+function timerHostOf(host) {
+  return typeof host.setTimeout === "function" ? host : globalThis;
+}
+
+function clockOf(host) {
+  const performance = host.performance;
+  if (performance && typeof performance.now === "function") return () => performance.now();
+  return () => Date.now();
+}
+
+function diagnosticsSinkOf(host) {
+  try {
+    const sink = host.app?.orbitDiagnostics;
+    return sink && typeof sink.push === "function" ? sink : null;
+  } catch {
+    return null;
+  }
+}
+
+function reportUncaught(win, error, event = FRAME_UNCAUGHT_EVENT, data = {}) {
+  const host = hostOf(win);
+  const sink = diagnosticsSinkOf(host);
+  if (sink) {
+    try {
+      const { errorFields } = __orbitUse("orbit-core/runtime/error-fields.js");
+      sink.push({ plugin: "orbit", level: "error", event, data: { ...data, error: errorFields(error) } });
+      return;
+    } catch {}
+  }
+  if (typeof host.reportError === "function") {
+    try {
+      host.reportError(error);
+      return;
+    } catch {}
+  }
+  globalThis.console?.error?.(error);
+}
+
+function keyedTask(key) {
+  if (key === undefined || key === null) return false;
+  const kind = typeof key;
+  if (kind === "object" || kind === "function" || kind === "symbol") return true;
+  if (kind === "string" && FRAME_TASK_KEY_PATTERN.test(key)) return true;
+  throw new TypeError("A task key is an object or Symbol its caller owns, or a string namespaced <plugin>:<view>:<what>.");
+}
+
+function removeFrom(queue, item) {
+  const index = queue.indexOf(item);
+  if (index >= 0) queue.splice(index, 1);
+}
+
+function later(win, run, delayMs) {
+  const host = timerHostOf(hostOf(win));
+  const handle = host.setTimeout(run, Math.max(0, Number(delayMs) || 0));
+  return () => {
+    try { host.clearTimeout(handle); } catch {}
+  };
+}
+
+function postTurn(host, run) {
+  let live = true;
+  const Channel = host.MessageChannel;
+  if (typeof Channel !== "function") {
+    if (typeof host.setTimeout === "function") {
+      const cancel = later(host, () => {
+        if (!live) return;
+        live = false;
+        run();
+      }, 0);
+      return () => {
+        live = false;
+        cancel();
+      };
+    }
+    yieldTurn().then(() => {
+      if (!live) return;
+      live = false;
+      run();
+    });
+    return () => { live = false; };
+  }
+  const channel = new Channel();
+  const close = () => {
+    live = false;
+    channel.port1.onmessage = null;
+    try {
+      channel.port1.close();
+      channel.port2.close();
+    } catch {}
+  };
+  channel.port1.onmessage = () => {
+    if (!live) return;
+    close();
+    run();
+  };
+  channel.port2.postMessage(null);
+  return close;
+}
+
+function requestFrame(host, run) {
+  if (hiddenWindow(host) || typeof host.requestAnimationFrame !== "function") return postTurn(host, run);
+  let frame = null;
+  let timer = null;
+  let live = true;
+  const cancel = () => {
+    live = false;
+    if (frame !== null) {
+      try { host.cancelAnimationFrame?.(frame); } catch {}
+      frame = null;
+    }
+    if (timer !== null) {
+      try { host.clearTimeout?.(timer); } catch {}
+      timer = null;
+    }
+  };
+  const fire = () => {
+    if (!live) return;
+    cancel();
+    run();
+  };
+  frame = host.requestAnimationFrame(fire);
+  if (typeof host.setTimeout === "function") timer = host.setTimeout(fire, FRAME_FALLBACK_MS);
+  return cancel;
+}
+
+function requestIdle(host, run, timeoutMs) {
+  if (typeof host.requestIdleCallback === "function") {
+    try {
+      const handle = host.requestIdleCallback(run, { timeout: Math.max(1, Number(timeoutMs) || 1) });
+      return () => {
+        try { host.cancelIdleCallback?.(handle); } catch {}
+      };
+    } catch {}
+  }
+  return later(host, () => run({ didTimeout: true, timeRemaining: () => 0 }), FRAME_IDLE_FALLBACK_MS);
+}
+
+function nextFrame(win, run) {
+  if (typeof run !== "function") throw new TypeError("nextFrame needs a function");
+  return requestFrame(hostOf(win), run);
+}
+
+function nextTurn(win, run) {
+  if (typeof run !== "function") throw new TypeError("nextTurn needs a function");
+  return postTurn(hostOf(win), run);
+}
+
+function whenIdle(win, run, timeoutMs) {
+  if (typeof run !== "function") throw new TypeError("whenIdle needs a function");
+  return requestIdle(hostOf(win), run, timeoutMs);
+}
+
+function windowTiming(win) {
+  const host = hostOf(win);
+  const monotonicNow = clockOf(host);
+  return Object.freeze({
+    win: win && typeof win === "object" ? win : null,
+    later: (run, delayMs) => later(host, run, delayMs),
+    nextFrame: run => nextFrame(host, run),
+    nextTurn: run => nextTurn(host, run),
+    whenIdle: (run, timeoutMs) => whenIdle(host, run, timeoutMs),
+    monotonicNow,
+    wallNow: () => (host.Date && typeof host.Date.now === "function" ? host.Date.now() : Date.now()),
+  });
+}
+
+function createFrameScheduler(host) {
+  const now = clockOf(host);
+  const reads = [];
+  const writes = [];
+  const visible = [];
+  const background = [];
+  const keyed = new Map();
+  let cancelFrame = null;
+  let cancelTaskTurn = null;
+  let cancelIdle = null;
+  let sliceEnd = null;
+  let turnActive = false;
+
+  const idleAvailable = () => typeof host.requestIdleCallback === "function";
+  const tasksWaitForTurn = () => visible.length > 0 || (background.length > 0 && !idleAvailable());
+
+  function requestBackgroundIdle() {
+    let handle = null;
+    try {
+      handle = host.requestIdleCallback(runIdle, { timeout: BACKGROUND_TIMEOUT_MS });
+    } catch (error) {
+      reportUncaught(host, error, FRAME_CALLBACK_FAILED_EVENT);
+      return null;
+    }
+    return () => {
+      try { host.cancelIdleCallback?.(handle); } catch {}
+    };
+  }
+
+  function reconcile() {
+    if (turnActive) return;
+    const tasksWaiting = tasksWaitForTurn();
+    if (!tasksWaiting && cancelTaskTurn) {
+      cancelTaskTurn();
+      cancelTaskTurn = null;
+    }
+    const frameNeeded = reads.length > 0 || writes.length > 0 || (tasksWaiting && !cancelTaskTurn);
+    if (frameNeeded && !cancelFrame) cancelFrame = requestFrame(host, runFrame);
+    else if (!frameNeeded && cancelFrame) {
+      cancelFrame();
+      cancelFrame = null;
+    }
+    const idleNeeded = background.length > 0 && idleAvailable();
+    if (idleNeeded && !cancelIdle) cancelIdle = requestBackgroundIdle();
+    else if (!idleNeeded && cancelIdle) {
+      cancelIdle();
+      cancelIdle = null;
+    }
+  }
+
+  function runJob(job, phase) {
+    if (!job.live) return;
+    job.live = false;
+    try {
+      job.fn();
+    } catch (error) {
+      reportUncaught(host, error, FRAME_CALLBACK_FAILED_EVENT, { phase });
+    }
+  }
+
+  function runFrame() {
+    cancelFrame = null;
+    turnActive = true;
+    sliceEnd = now() + FRAME_SLICE_MS;
+    try {
+      for (const job of reads.splice(0)) runJob(job, "read");
+      for (const job of writes.splice(0)) runJob(job, "write");
+    } finally {
+      sliceEnd = null;
+      turnActive = false;
+    }
+    if (tasksWaitForTurn() && !cancelTaskTurn) cancelTaskTurn = postTurn(host, runTaskTurn);
+    reconcile();
+  }
+
+  function runTask(record) {
+    if (record.hasKey && keyed.get(record.key) === record) keyed.delete(record.key);
+    record.unwatch();
+    if (record.signal?.aborted) {
+      record.resolve(undefined);
+      return;
+    }
+    try {
+      record.resolve(record.fn());
+    } catch (error) {
+      record.reject(error);
+    }
+  }
+
+  function runTaskTurn() {
+    cancelTaskTurn = null;
+    turnActive = true;
+    sliceEnd = now() + FRAME_SLICE_MS;
+    let ran = 0;
+    try {
+      while (visible.length > 0 && (ran === 0 || now() < sliceEnd)) {
+        runTask(visible.shift());
+        ran += 1;
+      }
+      if (!idleAvailable()) {
+        while (visible.length === 0 && background.length > 0 && (ran === 0 || now() < sliceEnd)) {
+          runTask(background.shift());
+          ran += 1;
+        }
+      }
+    } finally {
+      sliceEnd = null;
+      turnActive = false;
+    }
+    reconcile();
+  }
+
+  function runIdle(deadline) {
+    cancelIdle = null;
+    const timedOut = Boolean(deadline?.didTimeout);
+    const remaining = typeof deadline?.timeRemaining === "function" ? Math.max(0, Number(deadline.timeRemaining()) || 0) : 0;
+    if (timedOut || (remaining > 0 && visible.length === 0)) {
+      turnActive = true;
+      sliceEnd = now() + (timedOut ? FRAME_SLICE_MS : Math.min(FRAME_SLICE_MS, remaining));
+      let ran = 0;
+      try {
+        while (background.length > 0 && (ran === 0 || now() < sliceEnd)) {
+          runTask(background.shift());
+          ran += 1;
+        }
+      } finally {
+        sliceEnd = null;
+        turnActive = false;
+      }
+    }
+    reconcile();
+  }
+
+  function drop(record) {
+    record.unwatch();
+    removeFrom(record.lane, record);
+    if (record.hasKey && keyed.get(record.key) === record) keyed.delete(record.key);
+    record.resolve(undefined);
+    reconcile();
+  }
+
+  function createTask(fn, signal, lane, hasKey, key) {
+    let resolve = null;
+    let reject = null;
+    const promise = new Promise((done, fail) => {
+      resolve = done;
+      reject = fail;
+    });
+    const record = { fn, lane, hasKey, key, signal: null, promise, resolve, reject, release: null };
+    record.unwatch = () => {
+      record.release?.();
+      record.release = null;
+    };
+    record.watch = next => {
+      record.unwatch();
+      record.signal = next || null;
+      if (!next) return;
+      const onAbort = () => drop(record);
+      next.addEventListener("abort", onAbort, { once: true });
+      record.release = () => next.removeEventListener("abort", onAbort);
+    };
+    record.watch(signal);
+    return record;
+  }
+
+  function task(fn, { priority = PRIORITY_USER_VISIBLE, signal = null, key } = {}) {
+    if (typeof fn !== "function") throw new TypeError("frameScheduler().task needs a function");
+    const hasKey = keyedTask(key);
+    if (signal?.aborted) return Promise.resolve(undefined);
+    const lane = priority === PRIORITY_BACKGROUND ? background : visible;
+    const pending = hasKey ? keyed.get(key) : null;
+    if (pending) {
+      pending.fn = fn;
+      pending.watch(signal);
+      if (lane === visible && pending.lane === background) {
+        removeFrom(background, pending);
+        pending.lane = visible;
+        visible.push(pending);
+      }
+      reconcile();
+      return pending.promise;
+    }
+    const record = createTask(fn, signal, lane, hasKey, key);
+    lane.push(record);
+    if (hasKey) keyed.set(key, record);
+    reconcile();
+    return record.promise;
+  }
+
+  function enqueue(queue, fn, name) {
+    if (typeof fn !== "function") throw new TypeError(`frameScheduler().${name} needs a function`);
+    const job = { fn, live: true };
+    queue.push(job);
+    reconcile();
+    return () => {
+      if (!job.live) return;
+      job.live = false;
+      removeFrom(queue, job);
+      reconcile();
+    };
+  }
+
+  function budget() {
+    if (sliceEnd === null) return FRAME_SLICE_MS;
+    return Math.max(0, sliceEnd - now());
+  }
+
+  return Object.freeze({
+    read: fn => enqueue(reads, fn, "read"),
+    write: fn => enqueue(writes, fn, "write"),
+    task,
+    budget,
+  });
+}
+
+function isFrameScheduler(value) {
+  return Boolean(value)
+    && typeof value.read === "function"
+    && typeof value.write === "function"
+    && typeof value.task === "function"
+    && typeof value.budget === "function";
+}
+
+function frameScheduler(win) {
+  const host = hostOf(win);
+  let shared = null;
+  try {
+    shared = host[FRAME_REGISTRY_KEY];
+  } catch {}
+  if (isFrameScheduler(shared)) return shared;
+  const scheduler = createFrameScheduler(host);
+  try {
+    Object.defineProperty(host, FRAME_REGISTRY_KEY, { value: scheduler, configurable: true, enumerable: false, writable: false });
+  } catch {}
+  return scheduler;
+}
+
+function announceSlice(host, onSlice, completed, total) {
+  if (typeof onSlice !== "function") return;
+  try {
+    onSlice({ completed, total });
+  } catch (error) {
+    reportUncaught(host, error, FRAME_CALLBACK_FAILED_EVENT, { phase: "slice" });
+  }
+}
+
+function yieldSlice(host, signal) {
+  if (signal?.aborted) return Promise.resolve(false);
+  const browserScheduler = host.scheduler;
+  if (browserScheduler && typeof browserScheduler.yield === "function") {
+    let pending = null;
+    try {
+      pending = browserScheduler.yield();
+    } catch {
+      pending = null;
+    }
+    if (pending && typeof pending.then === "function") {
+      const resumed = () => !signal?.aborted;
+      return pending.then(resumed, resumed);
+    }
+  }
+  return new Promise(resolve => {
+    let cancel = null;
+    const onAbort = () => {
+      cancel?.();
+      resolve(false);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    cancel = requestFrame(host, () => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve(true);
+    });
+  });
+}
+
+async function sliceWork(items, step, { win = null, signal = null, budgetMs = FRAME_SLICE_MS, onSlice = null } = {}) {
+  if (typeof step !== "function") throw new TypeError("sliceWork needs a step function");
+  const list = items ?? [];
+  const host = hostOf(win);
+  const now = clockOf(host);
+  const sliceMs = Math.min(FRAME_SLICE_MS, Math.max(0, Number(budgetMs) || 0)) || FRAME_SLICE_MS;
+  let completed = 0;
+  let available = Math.min(sliceMs, frameScheduler(host).budget());
+  while (completed < list.length) {
+    if (signal?.aborted) return { done: false, completed };
+    if (available > 0) {
+      const sliceEnd = now() + available;
+      do {
+        step(list[completed], completed);
+        completed += 1;
+      } while (completed < list.length && !signal?.aborted && now() < sliceEnd);
+      announceSlice(host, onSlice, completed, list.length);
+      if (completed >= list.length) break;
+      if (signal?.aborted) return { done: false, completed };
+    }
+    if (!(await yieldSlice(host, signal))) return { done: false, completed };
+    available = sliceMs;
+  }
+  return { done: true, completed };
+}
+
+function createRenderRun() {
+  let current = null;
+  const abortRun = run => {
+    if (!run.controller.signal.aborted) run.controller.abort();
+  };
+  return Object.freeze({
+    begin() {
+      if (current) abortRun(current);
+      const controller = new AbortController();
+      const run = { controller };
+      current = run;
+      return Object.freeze({
+        signal: controller.signal,
+        isCurrent: () => current === run && !controller.signal.aborted,
+        end: () => {
+          if (current === run) current = null;
+        },
+      });
+    },
+    abort() {
+      if (!current) return;
+      abortRun(current);
+      current = null;
+    },
+  });
+}
+
+module.exports = {
+  FRAME_SLICE_MS,
+  BACKGROUND_TIMEOUT_MS,
+  FRAME_FALLBACK_MS,
+  FRAME_IDLE_FALLBACK_MS,
+  FRAME_REGISTRY_KEY,
+  FRAME_TASK_KEY_PATTERN,
+  FRAME_UNCAUGHT_EVENT,
+  FRAME_CALLBACK_FAILED_EVENT,
+  frameScheduler,
+  sliceWork,
+  createRenderRun,
+  reportUncaught,
+  nextFrame,
+  nextTurn,
+  whenIdle,
+  windowTiming,
+  frameBatched,
+  hiddenWindow,
+  yieldTurn,
+};
+
+},
+"orbit-core/runtime/error-fields.js": (module, exports) => {
+"use strict";
+
+const ERROR_NAME_MAX_CHARS = 60;
+const ERROR_CODE_MAX_CHARS = 60;
+const ERROR_MESSAGE_MAX_CHARS = 500;
+const ERROR_STACK_MAX_CHARS = 2000;
+
+const cut = (value, limit) => (value.length > limit ? `${value.slice(0, limit - 1)}\u2026` : value);
+
+function errorFields(error) {
+  if (!error || typeof error !== "object") return { message: cut(String(error), ERROR_MESSAGE_MAX_CHARS) };
+  const fields = {
+    name: cut(String(error.name || "Error"), ERROR_NAME_MAX_CHARS),
+    message: cut(String(error.message || ""), ERROR_MESSAGE_MAX_CHARS),
+  };
+  if (error.code !== undefined) fields.code = cut(String(error.code), ERROR_CODE_MAX_CHARS);
+  if (typeof error.stack === "string") fields.stack = cut(error.stack, ERROR_STACK_MAX_CHARS);
+  return fields;
+}
+
+module.exports = {
+  ERROR_NAME_MAX_CHARS,
+  ERROR_CODE_MAX_CHARS,
+  ERROR_MESSAGE_MAX_CHARS,
+  ERROR_STACK_MAX_CHARS,
+  errorFields,
+};
+
+},
+"orbit-core/runtime/schedule.js": (module, exports) => {
+"use strict";
+
+const HIDDEN_DELAY_MS = 1000;
+const FALLBACK_MS = 16;
+const FRAME_BATCH_FALLBACK_MS = 100;
+
+function hiddenWindow(win) {
+  try { return win?.document?.hidden === true; } catch { return false; }
+}
+
+function closedWindow(win) {
+  try { return win?.closed === true; } catch { return true; }
+}
+
+function defaultWindow() {
+  const active = globalThis.activeWindow;
+  if (active && typeof active === "object" && !closedWindow(active)) return active;
+  return typeof window !== "undefined" ? window : null;
+}
+
+function frameBatched(fn, getWindow = null) {
+  let latestArgs = [];
+  let win = null;
+  let frame = null;
+  let timer = null;
+  let watchedDocument = null;
+
+  const targetWindow = () => (typeof getWindow === "function" ? getWindow() : null) || defaultWindow();
+  const pending = () => frame !== null || timer !== null;
+
+  const clear = () => {
+    if (frame !== null) {
+      try { win?.cancelAnimationFrame?.(frame); } catch {}
+      frame = null;
+    }
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (watchedDocument) {
+      try { watchedDocument.removeEventListener?.("visibilitychange", onVisibilityChange); } catch {}
+      watchedDocument = null;
+    }
+  };
+
+  const run = () => {
+    const args = latestArgs;
+    latestArgs = [];
+    clear();
+    fn(...args);
+  };
+
+  function onVisibilityChange() {
+    if (!hiddenWindow(win)) run();
+  }
+
+  const arm = () => {
+    win = targetWindow();
+    if (win && hiddenWindow(win)) {
+      timer = setTimeout(run, HIDDEN_DELAY_MS);
+      const doc = win.document;
+      if (doc && typeof doc.addEventListener === "function") {
+        doc.addEventListener("visibilitychange", onVisibilityChange);
+        watchedDocument = doc;
+      }
+      return;
+    }
+    if (win && typeof win.requestAnimationFrame === "function") {
+      frame = win.requestAnimationFrame(run);
+      timer = setTimeout(run, FRAME_BATCH_FALLBACK_MS);
+      return;
+    }
+    timer = setTimeout(run, FALLBACK_MS);
+  };
+
+  const call = (...args) => {
+    latestArgs = args;
+    if (!pending()) {
+      arm();
+      return;
+    }
+    if (closedWindow(win) || targetWindow() !== win) {
+      clear();
+      arm();
+    }
+  };
+
+  call.cancel = () => {
+    latestArgs = [];
+    clear();
+  };
+  call.flush = () => { if (pending()) run(); };
+  call.pending = pending;
+  return call;
+}
+
+function yieldTurn() {
+  if (typeof globalThis.MessageChannel === "function") {
+    return new Promise(resolve => {
+      const channel = new globalThis.MessageChannel();
+      channel.port1.onmessage = () => {
+        try { channel.port1.close(); channel.port2.close(); } catch {}
+        resolve();
+      };
+      channel.port2.postMessage(undefined);
+    });
+  }
+  return new Promise(resolve => setTimeout(resolve, 0));
+}
+
+module.exports = { FRAME_BATCH_FALLBACK_MS, HIDDEN_DELAY_MS, frameBatched, hiddenWindow, yieldTurn };
 
 },
 "orbit-core/collab/vault-paths.js": (module, exports) => {
@@ -1506,6 +2228,8 @@ const AGENT_FOLDERS = Object.freeze({
 
 const TEAM_CONFIG = "obsidian";
 const ATTACHMENT_INBOX = Object.freeze(["Inbox", "inbox"]);
+const PRIVATE_ROOT_FOLDER = "\u79c1\u6709";
+const ROOT_FOLDERS_NEVER_MAPPED = Object.freeze([...AGENT_FOLDERS.archive, PRIVATE_ROOT_FOLDER]);
 
 const lower = value => String(value).toLowerCase();
 const firstSegment = path => String(path || "").split("/")[0];
@@ -1569,6 +2293,12 @@ function within(path, folder) {
   return !wanted || rest === wanted || rest.startsWith(`${wanted}/`);
 }
 
+function isNeverMappedPath(path) {
+  const parts = String(path ?? "").split("/").filter(Boolean);
+  if (!parts.length) return false;
+  return parts.some(part => part.startsWith(".")) || ROOT_FOLDERS_NEVER_MAPPED.some(name => lower(name) === lower(parts[0]));
+}
+
 function spellAs(path, rootNamesList) {
   const key = agentFolderOf(path);
   if (!key) return path;
@@ -1581,6 +2311,9 @@ module.exports = {
   AGENT_FOLDERS,
   TEAM_CONFIG,
   ATTACHMENT_INBOX,
+  PRIVATE_ROOT_FOLDER,
+  ROOT_FOLDERS_NEVER_MAPPED,
+  isNeverMappedPath,
   resolveTop,
   rootNames,
   teamConfigFolder,
@@ -1623,13 +2356,36 @@ const CACHE_CHARS = 4e6;
 const CACHE_ITEM = 4e5;
 const ID_TOKEN = '\u0000orbit-id\u0000';
 const SLOW_MS = 100;
+const PELE_FIRST_API_VERSION = '1.15.0';
+const FOLDER_MAP = 'orbit-folders';
+const SPLIT_PLUGIN = 'orbit-split-explorer';
+const MAP_DELAY_MS = 400;
+const FOLDER_MAP_TEXT_CACHE_LIMIT = 64;
+const DIAGNOSTICS_SINK_MIN_VERSION = 1;
+
+function acceptsDiagnostics(sink) {
+  return Boolean(sink) && Number(sink.version) >= DIAGNOSTICS_SINK_MIN_VERSION && typeof sink.push === 'function';
+}
 
 function diagnose(plugin, level, event, ms, data) {
   const sink = plugin?.app?.orbitDiagnostics;
-  if (!sink || sink.version !== 1 || typeof sink.push !== 'function') return;
+  if (!acceptsDiagnostics(sink)) return;
   try {
-    if (!plugin.diagnosticsAttached) { sink.attach?.(plugin.manifest?.id || 'orbit-diagrams'); plugin.diagnosticsAttached = sink; }
-    sink.push({ plugin: plugin.manifest?.id || 'orbit-diagrams', build: plugin.manifest?.version, level, event, ms, data });
+    if (!plugin.diagnosticsAttached && !plugin.unloaded) { sink.attach?.(diagnosticsName(plugin)); plugin.diagnosticsAttached = sink; }
+    sink.push({ plugin: diagnosticsName(plugin), build: plugin.manifest?.version, level, event, ms, data });
+  } catch {}
+}
+
+function diagnosticsName(plugin) {
+  return plugin.manifest?.id || 'orbit-diagrams';
+}
+
+function releaseDiagnostics(plugin) {
+  const sink = plugin.diagnosticsAttached;
+  if (!sink) return;
+  plugin.diagnosticsAttached = null;
+  try {
+    Promise.resolve(sink.detach?.(diagnosticsName(plugin))).catch(() => {});
   } catch {}
 }
 
@@ -1662,7 +2418,15 @@ module.exports = {
   CACHE_ITEM,
   ID_TOKEN,
   SLOW_MS,
+  PELE_FIRST_API_VERSION,
+  FOLDER_MAP,
+  SPLIT_PLUGIN,
+  MAP_DELAY_MS,
+  FOLDER_MAP_TEXT_CACHE_LIMIT,
+  DIAGNOSTICS_SINK_MIN_VERSION,
+  acceptsDiagnostics,
   diagnose,
+  releaseDiagnostics,
 };
 
 },
@@ -1671,24 +2435,27 @@ module.exports = {
 
 const { FONT_SIZE, MIN_CHART, REDRAW_SHIFT, SVG_NS, ZOOM_STYLES, SLOW_MS, diagnose } = __orbitUse("diagrams/src/constants.js");
 const { FRONT_MATTER } = __orbitUse("diagrams/src/width.js");
-const { unquote, parseHeatmap, svgEl, drawHeatmap } = __orbitUse("diagrams/src/heatmap.js");
+const { unquote, parseHeatmap, svgEl, drawHeatmap, forgetTextWidths } = __orbitUse("diagrams/src/heatmap.js");
+
+const PELE_GLOBAL_NAME = 'pele';
+
+function isPeleRenderer(value) {
+  return Boolean(value) && typeof value.mount === 'function' && typeof value.render === 'function';
+}
 
 function peleOf(mermaid) {
   if (typeof mermaid?.registerExternalDiagrams === 'function') return null;
-  const pele = globalThis.pele;
-  return pele && typeof pele.mount === 'function' && typeof pele.render === 'function' ? pele : null;
+  const pele = globalThis[PELE_GLOBAL_NAME];
+  return isPeleRenderer(pele) ? pele : null;
 }
 
 function probePeleCapabilities(pele) {
   if (!pele) return null;
-  const desc = Object.getOwnPropertyDescriptor(globalThis, 'pele');
+  const desc = Object.getOwnPropertyDescriptor(globalThis, PELE_GLOBAL_NAME);
   const canWrapGlobal = !desc || desc.writable === true || Boolean(desc.set);
   return Object.freeze({
     canMount: typeof pele.mount === 'function',
-    canRender: typeof pele.render === 'function',
     canWrapGlobal,
-    autoFit: true,
-    hasHandleLifecycle: true,
   });
 }
 
@@ -1713,7 +2480,40 @@ function installPeleWrapper(plugin, pele) {
   return true;
 }
 
+function watchPeleGlobal(plugin, arrived) {
+  if (Object.getOwnPropertyDescriptor(globalThis, PELE_GLOBAL_NAME)) return false;
+  const trap = {
+    configurable: true,
+    enumerable: true,
+    get() { return undefined; },
+    set(value) {
+      Object.defineProperty(globalThis, PELE_GLOBAL_NAME, { value, writable: true, configurable: true, enumerable: true });
+      plugin.peleTrap = null;
+      try {
+        arrived(value);
+      } catch (error) {
+        diagnose(plugin, 'warn', 'diagrams.pele-capabilities', undefined, { name: error?.name });
+      }
+    },
+  };
+  try {
+    Object.defineProperty(globalThis, PELE_GLOBAL_NAME, trap);
+  } catch {
+    return false;
+  }
+  plugin.peleTrap = trap;
+  return true;
+}
+
+function unwatchPeleGlobal(plugin) {
+  const trap = plugin.peleTrap;
+  if (!trap) return;
+  plugin.peleTrap = null;
+  if (Object.getOwnPropertyDescriptor(globalThis, PELE_GLOBAL_NAME)?.set === trap.set) delete globalThis[PELE_GLOBAL_NAME];
+}
+
 function uninstallPeleWrapper(plugin) {
+  unwatchPeleGlobal(plugin);
   if (plugin.peleWrapped && globalThis.pele === plugin.peleWrapped) {
     globalThis.pele = plugin.peleOriginal;
   }
@@ -1764,12 +2564,20 @@ function peleErrorText(error) {
 }
 
 function roomOf(element) {
-  const style = (element.ownerDocument?.defaultView || window).getComputedStyle(element);
+  const style = (element.ownerDocument?.defaultView || globalThis.window || globalThis).getComputedStyle(element);
   const width = element.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
   return width > 0 ? width : 0;
 }
 
 let heatmapCount = 0;
+
+function showMountError(element, error) {
+  const box = element.ownerDocument.createElement('div');
+  box.className = 'pele pele-error';
+  box.setAttribute('style', 'margin:0;font-size:0.8em;font-family:var(--pele-font-mono,monospace);color:var(--pele-error,#e45756);white-space:pre-wrap;');
+  box.textContent = String(error?.message || error);
+  element.replaceChildren(box);
+}
 
 class HeatmapMount {
   constructor(plugin, element, text, options) {
@@ -1782,11 +2590,11 @@ class HeatmapMount {
     this.zoom = undefined;
     this.drawn = null;
     this.id = `orbit-heatmap-${++heatmapCount}`;
-    plugin.heatmaps.add(this);
     this.observe();
     this.draw();
+    if (!this.parked && !this.destroyed) plugin.heatmaps.add(this);
     const fonts = element.ownerDocument?.fonts;
-    if (fonts?.status === 'loading') fonts.ready.then(() => this.refresh(true));
+    if (fonts?.status === 'loading') fonts.ready.then(() => { forgetTextWidths(); this.refresh(true); });
   }
 
   observe() {
@@ -1796,8 +2604,8 @@ class HeatmapMount {
     if (win === this.win || !win.ResizeObserver) return;
     this.observer?.disconnect();
     this.win = win;
-    this.observer = new win.ResizeObserver(() => {
-      if (this.element.isConnected) this.refresh();
+    this.observer = new win.ResizeObserver((entries) => {
+      if (this.element.isConnected) this.refresh(false, entries?.[entries.length - 1]?.contentRect?.width);
       else this.park();
     });
     this.observer.observe(this.element);
@@ -1830,7 +2638,12 @@ class HeatmapMount {
     svg.setAttribute('class', 'pele orbit-heatmap-chart');
     svg.setAttribute('role', 'img');
     if (model.accTitle || model.title) svg.setAttribute('aria-label', model.accTitle || model.title);
-    drawHeatmap(model, svg, palette, Math.max(MIN_CHART, width));
+    try {
+      drawHeatmap(model, svg, palette, Math.max(MIN_CHART, width));
+    } catch (error) {
+      this.fail(error);
+      return;
+    }
     if (model.accDescr) svgEl(svg, 'desc', {}, model.accDescr);
     svg.style.maxWidth = '100%';
     svg.style.height = 'auto';
@@ -1849,19 +2662,15 @@ class HeatmapMount {
     diagnose(this.plugin, 'warn', 'diagrams.heatmap-error', undefined, { engine: 'pele' });
     this.error = error;
     this.drawn = null;
-    const box = this.element.ownerDocument.createElement('div');
-    box.className = 'pele pele-error';
-    box.setAttribute('style', 'margin:0;font-size:0.8em;font-family:var(--pele-font-mono,monospace);color:var(--pele-error,#e45756);white-space:pre-wrap;');
-    box.textContent = String(error?.message || error);
-    this.element.replaceChildren(box);
+    showMountError(this.element, error);
     this.options.onError?.(error);
   }
 
-  refresh(force = false) {
+  refresh(force = false, measuredWidth = undefined) {
     if (this.destroyed || this.plugin.unloaded) return;
     if (!this.element.isConnected) { this.park(); return; }
     this.observe();
-    const width = roomOf(this.element);
+    const width = Number.isFinite(measuredWidth) ? measuredWidth : roomOf(this.element);
     if (!width) return;
     if (force || (!this.drawn && this.error === undefined)) { this.draw(); return; }
     if (!this.drawn) return;
@@ -1899,37 +2708,71 @@ class DiagramHandle {
   }
 
   begin(text) {
-    this.pending = undefined;
-    const engine = this.plugin.peleOriginal || this.plugin.pele;
+    const engine = this.plugin.peleOriginal;
     if (this.plugin.unloaded) {
       this.heatmap = false;
       this.inner = engine.mount(this.element, text, this.given);
+      this.pending = undefined;
       return;
     }
     const started = performance.now();
-    this.heatmap = Boolean(heatmapSource(text));
-    this.inner = this.heatmap
+    const heatmap = Boolean(heatmapSource(text));
+    this.inner = heatmap
       ? new HeatmapMount(this.plugin, this.element, text, this.options)
       : engine.mount(this.element, text, this.plugin.mountOptions(this.options));
+    this.heatmap = heatmap;
+    this.pending = undefined;
+    this.failure = undefined;
     const ms = performance.now() - started;
     if (ms >= SLOW_MS) diagnose(this.plugin, 'perf', 'diagrams.mount', ms, { engine: 'pele', heatmap: this.heatmap, lines: text.split('\n').length });
   }
 
   start() {
-    if (this.pending === undefined || this.destroyed) return;
-    this.plugin.undefer(this);
-    this.begin(this.pending);
+    if (this.destroyed) return;
+    if (this.pending !== undefined) {
+      this.plugin.undefer(this);
+      const text = this.pending;
+      try {
+        this.begin(text);
+      } catch (error) {
+        this.fail(error);
+      }
+      return;
+    }
+    if (this.stale) {
+      this.plugin.undefer(this);
+      this.restyle();
+    }
+  }
+
+  fail(error) {
+    this.inner = null;
+    this.pending = undefined;
+    this.failure = error;
+    diagnose(this.plugin, 'warn', 'diagrams.mount-error', undefined, { engine: 'pele', name: error?.name });
+    showMountError(this.element, error);
   }
 
   get result() { return this.inner?.result; }
   get source() { return this.inner ? this.inner.source : this.pending; }
-  get error() { return this.inner?.error; }
+  get error() { return this.inner ? this.inner.error : this.failure; }
   get zoom() { return this.inner?.zoom; }
 
   update(text, options) {
     if (options) { this.given = options; this.options = this.plugin.withTools(this.element, options); }
-    if (!this.inner) { this.pending = text; return; }
-    if (!this.plugin.unloaded && Boolean(heatmapSource(text)) !== this.heatmap) {
+    if (!this.inner) {
+      this.pending = text;
+      if (this.failure !== undefined) {
+        this.failure = undefined;
+        if (this.plugin.deferrable(this.element)) this.plugin.defer(this);
+        else this.start();
+      }
+      return;
+    }
+    if (this.heatmap && this.plugin.unloaded) {
+      this.inner.destroy();
+      this.begin(text);
+    } else if (!this.plugin.unloaded && Boolean(heatmapSource(text)) !== this.heatmap) {
       this.inner.destroy();
       this.begin(text);
     } else if (this.heatmap) {
@@ -1940,6 +2783,7 @@ class DiagramHandle {
   }
 
   restyle() {
+    this.stale = false;
     if (!this.inner) return;
     if (this.heatmap) this.inner.update(this.source, this.options);
     else this.update(this.source);
@@ -1947,24 +2791,30 @@ class DiagramHandle {
 
   refresh() {
     if (!this.inner) {
+      if (this.failure !== undefined) return;
       if (this.plugin.unloaded) this.start();
       else this.plugin.defer(this);
       return;
     }
+    if (this.stale && !this.plugin.unloaded) this.plugin.defer(this);
     this.inner.refresh();
   }
 
   destroy() {
     this.destroyed = true;
-    if (!this.inner) { this.plugin.undefer(this); return; }
-    this.inner.destroy();
+    this.plugin.undefer(this);
+    this.inner?.destroy();
   }
 }
 
 module.exports = {
+  PELE_GLOBAL_NAME,
+  isPeleRenderer,
   peleOf,
   probePeleCapabilities,
   installPeleWrapper,
+  watchPeleGlobal,
+  unwatchPeleGlobal,
   uninstallPeleWrapper,
   peleResetCopySvg,
   withDefaults,
@@ -2111,24 +2961,52 @@ function parseHeatmap(text) {
 }
 
 let measureContext = null;
-function textWidth(text, font) {
-  const s = String(text || '');
-  if (!s) return 0;
+
+function measuringContext() {
   if (!measureContext && typeof document !== 'undefined') {
     const canvas = document.createElement('canvas');
     if (canvas && typeof canvas.getContext === 'function') measureContext = canvas.getContext('2d');
   }
-  if (!measureContext) return s.length * 7.2;
+  return measureContext;
+}
+
+function fontsSettled() {
+  return typeof document === 'undefined' || document.fonts?.status !== 'loading';
+}
+
+function measuredWidth(context, text, font) {
+  context.font = font;
+  return context.measureText(text).width;
+}
+
+function textWidth(text, font) {
+  const s = String(text || '');
+  if (!s) return 0;
+  const context = measuringContext();
+  if (!context) return s.length * 7.2;
   const cacheKey = `${font}\0${s}`;
   const hit = TEXT_WIDTH_CACHE.get(cacheKey);
-  if (hit !== undefined) return hit;
-  measureContext.font = font;
-  const w = measureContext.measureText(s).width;
+  if (hit !== undefined) {
+    TEXT_WIDTH_CACHE.delete(cacheKey);
+    TEXT_WIDTH_CACHE.set(cacheKey, hit);
+    return hit;
+  }
+  const w = measuredWidth(context, s, font);
+  if (!fontsSettled()) return w;
   if (TEXT_WIDTH_CACHE.size >= TEXT_WIDTH_LIMIT) {
     TEXT_WIDTH_CACHE.delete(TEXT_WIDTH_CACHE.keys().next().value);
   }
   TEXT_WIDTH_CACHE.set(cacheKey, w);
   return w;
+}
+
+function probeWidth(text, font) {
+  const context = measuringContext();
+  return context ? measuredWidth(context, text, font) : text.length * 7.2;
+}
+
+function forgetTextWidths() {
+  TEXT_WIDTH_CACHE.clear();
 }
 
 function fitText(text, font, width) {
@@ -2137,7 +3015,7 @@ function fitText(text, font, width) {
   while (lo <= hi) {
     const mid = (lo + hi) >>> 1;
     const candidate = text.slice(0, mid);
-    if (textWidth(`${candidate}\u2026`, font) <= width) {
+    if (probeWidth(`${candidate}\u2026`, font) <= width) {
       best = candidate;
       lo = mid + 1;
     } else {
@@ -2161,6 +3039,12 @@ function svgEl(parent, tag, attrs, text) {
   if (text !== undefined) el.textContent = text;
   parent.appendChild(el);
   return el;
+}
+
+function largest(values) {
+  let most = -Infinity;
+  for (const value of values) if (value > most) most = value;
+  return most;
 }
 
 const COS40 = Math.cos((40 * Math.PI) / 180);
@@ -2194,12 +3078,12 @@ function drawHeatmap(model, svg, p, width) {
     return Math.abs(dHi) < 1e-9 ? 1 : 0.5 * (1 + (v - center) / dHi);
   };
 
-  const rowLabelWidth = Math.min(width * 0.38, Math.max(...model.rows.map(r => textWidth(r.label, labelFont))) + 12);
+  const rowLabelWidth = Math.min(width * 0.38, largest(model.rows.map(r => textWidth(r.label, labelFont))) + 12);
   const cellW = Math.max(22, Math.min(92, (width - rowLabelWidth - 4) / cols));
   const cellH = Math.round(Math.max(26, Math.min(40, cellW * 0.62)));
   const gridW = cellW * cols;
   const colWidths = model.columns.map(c => textWidth(c, smallFont));
-  const colLabelMax = Math.max(...colWidths);
+  const colLabelMax = largest(colWidths);
   const rotate = colLabelMax > cellW - 6;
   const neededHeadH = rotate ? colLabelMax * SIN40 + 20 : 22;
   const headH = rotate ? Math.ceil(Math.min(MAX_ROTATED_HEAD, Math.max(22, neededHeadH))) : 22;
@@ -2214,22 +3098,19 @@ function drawHeatmap(model, svg, p, width) {
   const top = titleH + headH;
   const gridH = cellH * model.rows.length;
   const legendY = top + gridH + 16;
-  const totalW = Math.max(rowLabelWidth + gridW, ...colEdges, 220);
+  const totalW = Math.max(rowLabelWidth + gridW, largest(colEdges), 220);
   const totalH = legendY + 34;
   const showValues = model.values ?? (cellW >= 30 && cols <= 16);
 
-  svg.replaceChildren?.();
+  svg.replaceChildren();
   svg.setAttribute('viewBox', `0 0 ${Math.ceil(totalW)} ${Math.ceil(totalH)}`);
   svg.setAttribute('width', String(Math.ceil(totalW)));
   svg.setAttribute('height', String(Math.ceil(totalH)));
   const doc = svg.ownerDocument;
-  const frag = typeof doc?.createDocumentFragment === 'function' ? doc.createDocumentFragment() : null;
-  if (frag && !frag.ownerDocument) {
-    try { frag.ownerDocument = doc; } catch {}
-  }
+  const frag = doc.createDocumentFragment();
   const g = doc.createElementNS(SVG_NS, 'g');
   g.setAttribute('class', 'orbit-heatmap');
-  const bodyParent = frag || g;
+  const bodyParent = frag;
   if (model.title) svgEl(bodyParent, 'text', { x: totalW / 2, y: 18, 'text-anchor': 'middle', class: 'orbit-heatmap-title', fill: p.ink, 'font-size': 15, 'font-weight': 600, 'font-family': font }, model.title);
 
   model.columns.forEach((c, i) => {
@@ -2273,7 +3154,7 @@ function drawHeatmap(model, svg, p, width) {
   legendText(lx, 'start', end(lo));
   legendText(lx + legendW, 'end', end(hi));
   if (center !== null && !(empty && !model.scale)) legendText(lx + legendW / 2, 'middle', formatNumber(center));
-  if (frag) g.appendChild(frag);
+  g.appendChild(frag);
   svg.appendChild(g);
 }
 
@@ -2330,6 +3211,7 @@ module.exports = {
   parseRowLine,
   parseHeatmap,
   textWidth,
+  forgetTextWidths,
   fitText,
   formatNumber,
   svgEl,
@@ -2433,7 +3315,7 @@ function contrast(a, b) {
 const inkOn = (fill, dark, light) => (contrast(fill, dark) >= contrast(fill, light) ? dark : light);
 
 function ramp(stops, t) {
-  const x = Math.min(1, Math.max(0, t)) * (stops.length - 1);
+  const x = (Number.isFinite(t) ? Math.min(1, Math.max(0, t)) : 0) * (stops.length - 1);
   const i = Math.min(stops.length - 2, Math.floor(x));
   return mix(stops[i], stops[i + 1], x - i);
 }
@@ -2522,6 +3404,50 @@ function isMathFenceLine(line) {
   return /^ {0,3}\$\$/.test(String(line || ""));
 }
 
+const UNESCAPED_MATH_DELIMITER = /(?:^|[^\\])\$\$/;
+const OBSIDIAN_COMMENT_SCAN_MAX_CHARS = 4096;
+
+function closesMathBlock(line) {
+  return UNESCAPED_MATH_DELIMITER.test(String(line ?? ""));
+}
+
+function opensMathBlock(line) {
+  const text = String(line ?? "");
+  const opener = /^ {0,3}\$\$/.exec(text);
+  return Boolean(opener) && !closesMathBlock(text.slice(opener[0].length));
+}
+
+function codeSpanEnd(text, start) {
+  let open = start;
+  while (open < text.length && text[open] === "`") open++;
+  const run = open - start;
+  for (let at = text.indexOf("`", open); at >= 0; at = text.indexOf("`", at)) {
+    let close = at;
+    while (close < text.length && text[close] === "`") close++;
+    if (close - at === run) return close;
+    at = close;
+  }
+  return open;
+}
+
+function obsidianCommentMarks(line) {
+  const text = String(line ?? "");
+  const first = text.indexOf("%%");
+  if (first < 0) return 0;
+  const skipsCode = text.includes("`") && text.length <= OBSIDIAN_COMMENT_SCAN_MAX_CHARS;
+  let count = 0;
+  for (let at = skipsCode ? 0 : first; at < text.length;) {
+    if (skipsCode && text[at] === "`") { at = codeSpanEnd(text, at); continue; }
+    if (text[at] === "%" && text[at + 1] === "%") { count++; at += 2; continue; }
+    at++;
+  }
+  return count;
+}
+
+function startsObsidianComment(line) {
+  return /^\s*%%/.test(String(line ?? ""));
+}
+
 function scanLineProtection(lines) {
   const flags = Array.from({ length: lines.length }, () => ({
     protected: false,
@@ -2552,7 +3478,7 @@ function scanLineProtection(lines) {
     if (inMath) {
       f.protected = true;
       f.inMath = true;
-      if (/^\s*\$\$\s*$/.test(line)) {
+      if (closesMathBlock(line)) {
         f.isFenceEdge = true;
         inMath = false;
       }
@@ -2579,7 +3505,7 @@ function scanLineProtection(lines) {
       f.protected = true;
       f.inMath = true;
       f.isFenceEdge = true;
-      if (!/^\s*\$\$.+\$\$\s*$/.test(line)) inMath = true;
+      if (opensMathBlock(line)) inMath = true;
       continue;
     }
 
@@ -2591,64 +3517,6 @@ function scanLineProtection(lines) {
   }
 
   return flags;
-}
-
-function protectedCharRanges(text) {
-  const source = String(text ?? "");
-  const ranges = [];
-  const lineStarts = [0];
-  for (let i = 0; i < source.length; i++) {
-    if (source[i] === "\n") lineStarts.push(i + 1);
-  }
-  const lines = source.split("\n");
-  const lineFlags = scanLineProtection(lines);
-
-  for (let idx = 0; idx < lines.length; idx++) {
-    if (!lineFlags[idx].protected) continue;
-    const start = lineStarts[idx];
-    const end = idx + 1 < lineStarts.length ? lineStarts[idx + 1] - 1 : source.length;
-    ranges.push([start, end]);
-  }
-
-  const INLINE = /(`+)([^`\n]*?)\1|<!--[\s\S]*?(?:-->|$)|\$\$[\s\S]*?\$\$|\$[^$\n]+\$/g;
-  INLINE.lastIndex = 0;
-  for (let match = INLINE.exec(source); match; match = INLINE.exec(source)) {
-    ranges.push([match.index, match.index + match[0].length]);
-  }
-
-  ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  const merged = [];
-  for (const [s, e] of ranges) {
-    if (!merged.length || s > merged.at(-1)[1]) merged.push([s, e]);
-    else merged.at(-1)[1] = Math.max(merged.at(-1)[1], e);
-  }
-  return merged;
-}
-
-function insideRanges(offset, ranges) {
-  let lo = 0;
-  let hi = ranges.length - 1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    const [s, e] = ranges[mid];
-    if (offset < s) hi = mid - 1;
-    else if (offset >= e) lo = mid + 1;
-    else return true;
-  }
-  return false;
-}
-
-function safeAnchorLineIndex(lines, startIdx = 0, endIdx = lines.length - 1, preferIdx = endIdx) {
-  const flags = scanLineProtection(lines);
-  const lo = Math.max(0, startIdx);
-  const hi = Math.min(lines.length - 1, endIdx);
-  const clampedPrefer = Math.max(lo, Math.min(hi, preferIdx));
-  const isSafe = idx => idx >= lo && idx <= hi && !flags[idx]?.protected && String(lines[idx] ?? "").trim().length > 0;
-
-  if (isSafe(clampedPrefer)) return clampedPrefer;
-  for (let i = clampedPrefer - 1; i >= lo; i--) if (isSafe(i)) return i;
-  for (let i = clampedPrefer + 1; i <= hi; i++) if (isSafe(i)) return i;
-  return -1;
 }
 
 const QUOTE_PREFIX = /^(?:[ \t]{0,3}>[ \t]?)*/;
@@ -2693,13 +3561,15 @@ function fencedBlocks(text) {
 }
 
 module.exports = {
+  OBSIDIAN_COMMENT_SCAN_MAX_CHARS,
   parseFenceOpen,
   isFenceClose,
   isMathFenceLine,
+  opensMathBlock,
+  closesMathBlock,
+  obsidianCommentMarks,
+  startsObsidianComment,
   scanLineProtection,
-  protectedCharRanges,
-  insideRanges,
-  safeAnchorLineIndex,
   fenceOpener,
   fenceCloses,
   fenceLeft,
@@ -2736,11 +3606,6 @@ function crop(svg) {
   return true;
 }
 
-function innerWidth(div) {
-  const cs = getComputedStyle(div);
-  return div.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-}
-
 function onScreen(element) {
   const rect = element.getBoundingClientRect();
   const height = element.ownerDocument.defaultView?.innerHeight || 0;
@@ -2759,7 +3624,7 @@ function linkLabels(svg) {
   }
 }
 
-module.exports = { crop, innerWidth, onScreen, linkLabels };
+module.exports = { crop, onScreen, linkLabels };
 
 },
 "diagrams/src/full-view.js": (module, exports) => {
@@ -2768,6 +3633,7 @@ module.exports = { crop, innerWidth, onScreen, linkLabels };
 const { Modal, setIcon } = require('obsidian');
 const { isolateIds, renameCopy } = __orbitUse("diagrams/src/ids.js");
 const { peleResetCopySvg } = __orbitUse("diagrams/src/pele.js");
+const { nextFrame } = __orbitUse("orbit-core/runtime/frame.js");
 
 let copyCount = 0;
 
@@ -2786,7 +3652,7 @@ class FullView extends Modal {
     if (!svg.id) svg.id = `orbit-diagrams-copy-${++copyCount}`;
     isolateIds(svg, `${svg.id}-full`);
     renameCopy(svg, '-full');
-    if (this.plugin.pele && (this.svg.classList?.contains('pele') || !svg.viewBox?.baseVal?.width)) {
+    if (this.plugin.peleMode && (this.svg.classList.contains('pele') || !svg.viewBox?.baseVal?.width)) {
       this.size = peleResetCopySvg(svg, this.svg);
     } else {
       const box = this.svg.viewBox.baseVal;
@@ -2856,7 +3722,10 @@ class FullView extends Modal {
     this.scope.register([], '+', () => { this.zoom(1.25); return false; });
     this.scope.register([], '-', () => { this.zoom(1 / 1.25); return false; });
     this.scope.register([], '0', () => { this.fitView(); return false; });
-    requestAnimationFrame(() => this.fitView());
+    this.cancelFit = nextFrame(stage.ownerDocument?.defaultView, () => {
+      this.cancelFit = null;
+      this.fitView();
+    });
   }
 
   fitView() {
@@ -2895,6 +3764,8 @@ class FullView extends Modal {
   }
 
   onClose() {
+    this.cancelFit?.();
+    this.cancelFit = null;
     this.contentEl.empty();
   }
 }
@@ -2960,6 +3831,99 @@ function renameCopy(svg, suffix) {
 }
 
 module.exports = { escapeRegex, isolateIds, renameCopy };
+
+},
+"diagrams/src/palette.js": (module, exports) => {
+'use strict';
+
+const { parseColor, toHex, flatten, mix } = __orbitUse("diagrams/src/color.js");
+
+const SERIES = {
+  light: ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#6250d6', '#e34948'],
+  dark: ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#008300', '#9085e9', '#e66767'],
+};
+const STATUS = { ok: '#0ca30c', warn: '#fab219', serious: '#ec835a', crit: '#d03b3b' };
+const SEQUENTIAL = { light: ['#e8f1fd', '#9ec5f4', '#5598e7', '#256abf', '#0d366b'], dark: ['#1d2a3d', '#1c5cab', '#2a78d6', '#6da7ec', '#cde2fb'] };
+const DIVERGING = { light: ['#1c5cab', '#86b6ef', '#f0efec', '#f0a29f', '#b8332f'], dark: ['#6da7ec', '#235089', '#383835', '#8c3634', '#ef8a87'] };
+
+function readTheme(doc) {
+  const probe = doc.createElement('div');
+  probe.className = 'markdown-rendered orbit-diagrams-probe';
+  doc.body.appendChild(probe);
+  const style = doc.defaultView?.getComputedStyle(probe) || {};
+  const color = (variable, fallback) => {
+    probe.style.color = fallback;
+    probe.style.color = `var(${variable}, ${fallback})`;
+    return parseColor(style.color || fallback);
+  };
+  const dark = doc.body.classList.contains('theme-dark');
+  const theme = {
+    dark,
+    bg: color('--background-primary', dark ? '#1e1e1e' : '#ffffff'),
+    text: color('--text-normal', dark ? '#dadada' : '#222222'),
+    muted: color('--text-muted', dark ? '#b3b3b3' : '#5c5c5c'),
+    faint: color('--text-faint', dark ? '#666666' : '#ababab'),
+    accent: color('--color-accent', 'var(--interactive-accent, #7852ee)'),
+  };
+  probe.style.fontFamily = 'var(--font-text)';
+  theme.font = cleanFont(style.fontFamily, 'sans-serif');
+  probe.style.fontFamily = 'var(--font-monospace)';
+  theme.mono = cleanFont(style.fontFamily, 'monospace');
+  probe.remove();
+  return theme;
+}
+
+function cleanFont(stack, fallback) {
+  const families = (stack || '').match(/"[^"]*"|'[^']*'|[^,]+/g) || [];
+  const seen = new Set();
+  const kept = [];
+  for (const raw of families) {
+    const family = raw.trim();
+    const key = family.replace(/^["']|["']$/g, '').toLowerCase();
+    if (!key || key === '??' || seen.has(key)) continue;
+    seen.add(key);
+    kept.push(family);
+  }
+  return kept.length ? kept.join(', ') : fallback;
+}
+
+function buildPalette(theme) {
+  const dark = theme.dark;
+  const bg = toHex(theme.bg);
+  const ink = flatten(theme.text, bg);
+  const ink2 = flatten(theme.muted, bg);
+  const ink3 = flatten(theme.faint, bg);
+  const accent = flatten(theme.accent, bg);
+  const shade = t => mix(bg, ink, t);
+  const tone = c => ({
+    fill: mix(bg, c, dark ? 0.24 : 0.12),
+    border: mix(bg, c, dark ? 0.7 : 0.62),
+    ink: dark ? mix(c, '#ffffff', 0.5) : mix(c, ink, 0.5),
+    solid: c,
+  });
+  const series = SERIES[dark ? 'dark' : 'light'];
+  return {
+    dark, bg, ink, ink2, ink3, accent,
+    font: theme.font, mono: theme.mono,
+    node: shade(dark ? 0.075 : 0.035),
+    nodeBorder: shade(dark ? 0.3 : 0.24),
+    cluster: shade(dark ? 0.035 : 0.022),
+    clusterBorder: shade(dark ? 0.17 : 0.13),
+    line: shade(dark ? 0.55 : 0.5),
+    grid: shade(dark ? 0.13 : 0.1),
+    axis: shade(dark ? 0.32 : 0.28),
+    tones: { accent: tone(accent), ok: tone(STATUS.ok), warn: tone(STATUS.warn), crit: tone(STATUS.crit) },
+    muted: { fill: bg, border: shade(dark ? 0.32 : 0.28), ink: ink2 },
+    series,
+    sections: series.map(c => mix(bg, c, dark ? 0.32 : 0.17)),
+    sectionBorders: series.map(c => mix(bg, c, dark ? 0.6 : 0.45)),
+    sequential: SEQUENTIAL[dark ? 'dark' : 'light'],
+    diverging: DIVERGING[dark ? 'dark' : 'light'],
+    risk: [mix(bg, STATUS.ok, dark ? 0.35 : 0.28), mix(bg, STATUS.warn, dark ? 0.45 : 0.5), mix(bg, STATUS.serious, dark ? 0.55 : 0.62), mix(bg, STATUS.crit, dark ? 0.7 : 0.72)],
+  };
+}
+
+module.exports = { SERIES, STATUS, SEQUENTIAL, DIVERGING, readTheme, cleanFont, buildPalette };
 
 },
 "diagrams/src/mermaid-config.js": (module, exports) => {
@@ -3213,97 +4177,164 @@ function obsidianConfig() {
 module.exports = { themeVariables, themeCss, mermaidConfig, c4Config, obsidianConfig };
 
 },
-"diagrams/src/palette.js": (module, exports) => {
+"diagrams/src/settings-tab.js": (module, exports) => {
 'use strict';
 
-const { parseColor, toHex, flatten, mix } = __orbitUse("diagrams/src/color.js");
+const { PluginSettingTab, Setting, setTooltip } = require('obsidian');
+const { DEFAULTS, LIMITS } = __orbitUse("diagrams/src/settings.js");
+const { STRINGS } = __orbitUse("diagrams/src/strings.js");
 
-const SERIES = {
-  light: ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#6250d6', '#e34948'],
-  dark: ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#008300', '#9085e9', '#e66767'],
-};
-const STATUS = { ok: '#0ca30c', warn: '#fab219', serious: '#ec835a', crit: '#d03b3b' };
-const SEQUENTIAL = { light: ['#e8f1fd', '#9ec5f4', '#5598e7', '#256abf', '#0d366b'], dark: ['#1d2a3d', '#1c5cab', '#2a78d6', '#6da7ec', '#cde2fb'] };
-const DIVERGING = { light: ['#1c5cab', '#86b6ef', '#f0efec', '#f0a29f', '#b8332f'], dark: ['#6da7ec', '#235089', '#383835', '#8c3634', '#ef8a87'] };
-
-function readTheme(doc) {
-  const probe = doc.createElement('div');
-  probe.className = 'markdown-rendered orbit-diagrams-probe';
-  doc.body.appendChild(probe);
-  const style = doc.defaultView?.getComputedStyle(probe) || {};
-  const color = (variable, fallback) => {
-    probe.style.color = fallback;
-    probe.style.color = `var(${variable}, ${fallback})`;
-    return parseColor(style.color || fallback);
-  };
-  const dark = doc.body.classList.contains('theme-dark');
-  const theme = {
-    dark,
-    bg: color('--background-primary', dark ? '#1e1e1e' : '#ffffff'),
-    text: color('--text-normal', dark ? '#dadada' : '#222222'),
-    muted: color('--text-muted', dark ? '#b3b3b3' : '#5c5c5c'),
-    faint: color('--text-faint', dark ? '#666666' : '#ababab'),
-    accent: color('--color-accent', 'var(--interactive-accent, #7852ee)'),
-  };
-  probe.style.fontFamily = 'var(--font-text)';
-  theme.font = cleanFont(style.fontFamily, 'sans-serif');
-  probe.style.fontFamily = 'var(--font-monospace)';
-  theme.mono = cleanFont(style.fontFamily, 'monospace');
-  probe.remove();
-  return theme;
-}
-
-function cleanFont(stack, fallback) {
-  const families = (stack || '').match(/"[^"]*"|'[^']*'|[^,]+/g) || [];
-  const seen = new Set();
-  const kept = [];
-  for (const raw of families) {
-    const family = raw.trim();
-    const key = family.replace(/^["']|["']$/g, '').toLowerCase();
-    if (!key || key === '??' || seen.has(key)) continue;
-    seen.add(key);
-    kept.push(family);
+class DiagramsSettingTab extends PluginSettingTab {
+  constructor(app, plugin) {
+    super(app, plugin);
+    this.plugin = plugin;
   }
-  return kept.length ? kept.join(', ') : fallback;
+
+  display() {
+    const { containerEl } = this;
+    const plugin = this.plugin;
+    const s = plugin.settings;
+    const t = plugin.t();
+    const team = plugin.teamSettings();
+    const scroll = containerEl.scrollTop;
+    containerEl.empty();
+    if (team) {
+      const who = team.maintainers.map((login) => `@${login}`).join(t === STRINGS.zh ? '\u3001' : ', ') || t.team;
+      containerEl.createDiv({ cls: 'orbit-diagrams-team-note', text: team.editable ? t.teamMaintainer : t.teamIntro(who) });
+    }
+    const mark = (setting, ...keys) => {
+      if (!team || !keys.some((key) => team.shared.includes(key))) return setting;
+      setTooltip(setting.nameEl.createSpan({ cls: 'orbit-diagrams-team', text: t.team }), t.teamTip);
+      if (!team.editable) {
+        setting.setDisabled(true);
+        setting.settingEl.addClass('orbit-diagrams-locked');
+      }
+      return setting;
+    };
+    const update = async (key, value, redisplay = true) => {
+      const before = { ...plugin.settings };
+      plugin.settings[key] = value;
+      await plugin.saveSettings(before);
+      if (redisplay) this.display();
+    };
+    const toggle = (key, name, desc) => mark(new Setting(containerEl).setName(name).setDesc(desc)
+      .addToggle(c => c.setValue(s[key]).onChange((v) => update(key, v))), key);
+    const slider = (key, name, desc, step) => mark(new Setting(containerEl).setName(name).setDesc(desc(DEFAULTS[key]))
+      .addSlider(c => c.setLimits(LIMITS[key][0], LIMITS[key][1], step).setValue(s[key]).setDynamicTooltip()
+        .onChange((v) => update(key, v, false))), key);
+
+    new Setting(containerEl).setName(t.look).setHeading();
+    toggle('theme', t.theme, t.themeDesc);
+    toggle('fullView', t.fullViewName, t.fullViewDesc);
+    if (!plugin.peleMode) {
+      new Setting(containerEl).setName(t.size).setHeading();
+      toggle('fit', t.fitName, t.fitDesc);
+      toggle('wide', t.wide, t.wideDesc);
+      toggle('reflow', t.reflow, t.reflowDesc);
+      slider('grow', t.grow, t.growDesc, 5);
+      slider('maxHeight', t.maxHeight, t.maxHeightDesc, 5);
+      slider('minFont', t.minFont, t.minFontDesc, 1);
+    }
+    new Setting(containerEl).setName(t.other).setHeading();
+    const suite = plugin.identityLanguage();
+    const names = { auto: t.languageAuto, en: 'English', zh: '\u7b80\u4f53\u4e2d\u6587' };
+    const language = new Setting(containerEl).setName(t.language).setDesc(suite ? t.languageSuite(names[suite]) : t.languageDesc)
+      .addDropdown(d => d.addOptions(names).setValue(suite ?? s.language).setDisabled(Boolean(suite))
+        .onChange((v) => update('language', v)));
+    if (!suite) mark(language, 'language');
+    mark(new Setting(containerEl).setName(t.reset).setDesc(t.resetDesc)
+      .addButton(b => { b.buttonEl.classList.add('orbit-diagrams-btn'); b.setButtonText(t.resetButton).onClick(async () => {
+        const before = { ...plugin.settings };
+        plugin.settings = { ...DEFAULTS };
+        await plugin.saveSettings(before);
+        this.display();
+      }); }), ...Object.keys(DEFAULTS));
+    containerEl.scrollTop = scroll;
+  }
 }
 
-function buildPalette(theme) {
-  const dark = theme.dark;
-  const bg = toHex(theme.bg);
-  const ink = flatten(theme.text, bg);
-  const ink2 = flatten(theme.muted, bg);
-  const ink3 = flatten(theme.faint, bg);
-  const accent = flatten(theme.accent, bg);
-  const shade = t => mix(bg, ink, t);
-  const tone = c => ({
-    fill: mix(bg, c, dark ? 0.24 : 0.12),
-    border: mix(bg, c, dark ? 0.7 : 0.62),
-    ink: dark ? mix(c, '#ffffff', 0.5) : mix(c, ink, 0.5),
-    solid: c,
-  });
-  const series = SERIES[dark ? 'dark' : 'light'];
-  return {
-    dark, bg, ink, ink2, ink3, accent,
-    font: theme.font, mono: theme.mono,
-    node: shade(dark ? 0.075 : 0.035),
-    nodeBorder: shade(dark ? 0.3 : 0.24),
-    cluster: shade(dark ? 0.035 : 0.022),
-    clusterBorder: shade(dark ? 0.17 : 0.13),
-    line: shade(dark ? 0.55 : 0.5),
-    grid: shade(dark ? 0.13 : 0.1),
-    axis: shade(dark ? 0.32 : 0.28),
-    tones: { accent: tone(accent), ok: tone(STATUS.ok), warn: tone(STATUS.warn), crit: tone(STATUS.crit) },
-    muted: { fill: bg, border: shade(dark ? 0.32 : 0.28), ink: ink2 },
-    series,
-    sections: series.map(c => mix(bg, c, dark ? 0.32 : 0.17)),
-    sectionBorders: series.map(c => mix(bg, c, dark ? 0.6 : 0.45)),
-    sequential: SEQUENTIAL[dark ? 'dark' : 'light'],
-    diverging: DIVERGING[dark ? 'dark' : 'light'],
-    risk: [mix(bg, STATUS.ok, dark ? 0.35 : 0.28), mix(bg, STATUS.warn, dark ? 0.45 : 0.5), mix(bg, STATUS.serious, dark ? 0.55 : 0.62), mix(bg, STATUS.crit, dark ? 0.7 : 0.72)],
-  };
+module.exports = { DiagramsSettingTab };
+
+},
+"diagrams/src/strings.js": (module, exports) => {
+'use strict';
+
+const STRINGS = {
+  en: {
+    fullView: 'Open full size', fit: 'Fit', actual: 'Actual size', zoomIn: 'Zoom in', zoomOut: 'Zoom out',
+    redraw: 'Redraw diagrams',
+    look: 'Look', size: 'Size', other: 'Other',
+    theme: 'Orbit theme', themeDesc: 'Draw diagrams in colours read from the current theme, in light and dark mode, inside a quiet frame.',
+    fitName: 'Fit to the space', fitDesc: 'Crop each diagram to its drawing and scale it to the width and height it has.',
+    wide: 'Wide diagrams use the pane', wideDesc: 'In Reading view, a diagram too wide for the line may extend into the pane margins.',
+    reflow: 'Turn wide flowcharts', reflowDesc: 'Where a left-to-right flowchart would need scrolling, draw it top-down; it turns back when there is room again.',
+    grow: 'Largest enlargement', growDesc: (n) => `Small diagrams grow up to this percentage. Default ${n} %.`,
+    maxHeight: 'Tallest diagram', maxHeightDesc: (n) => `Percentage of the visible height. Taller diagrams shrink, down to the smallest text size. Default ${n} %.`,
+    minFont: 'Smallest text size', minFontDesc: (n) => `Pixels. Below it a diagram keeps its size and its frame scrolls. Default ${n}.`,
+    fullViewName: 'Full-size button', fullViewDesc: 'Show a button that opens a diagram with zoom and pan.',
+    language: 'Language', languageDesc: 'Words in these settings and on buttons.', languageAuto: 'Follow Obsidian',
+    languageSuite: (name) => `Follows Orbit Identity: ${name}. Change it in Orbit Identity\u2019s settings.`,
+    team: 'Team', teamTip: 'The team shares this setting: every member gets the same value.',
+    teamIntro: (maintainers) => `Team settings \u00b7 managed by ${maintainers}. Settings marked Team are the same for every member and can only be changed by them; Orbit Sync applies them on this device.`,
+    teamMaintainer: 'Team settings: the settings marked Team are the same for every member, and as a maintainer your changes reach everyone through Orbit Sync.',
+    reset: 'Reset settings', resetDesc: 'Restore every option on this page to its default.', resetButton: 'Reset',
+    mapUpper: 'Upper', mapMiddle: 'Middle', mapAgent: 'Lower (Agent)',
+  },
+  zh: {
+    fullView: '\u5168\u5c3a\u5bf8\u67e5\u770b', fit: '\u9002\u5e94\u7a97\u53e3', actual: '\u5b9e\u9645\u5927\u5c0f', zoomIn: '\u653e\u5927', zoomOut: '\u7f29\u5c0f',
+    redraw: '\u91cd\u65b0\u7ed8\u5236\u56fe\u8868',
+    look: '\u5916\u89c2', size: '\u5c3a\u5bf8', other: '\u5176\u4ed6',
+    theme: 'Orbit \u4e3b\u9898', themeDesc: '\u6309\u5f53\u524d\u4e3b\u9898\u7684\u989c\u8272\u7ed8\u5236\u56fe\u8868\uff0c\u6d45\u8272\u548c\u6df1\u8272\u6a21\u5f0f\u5404\u81ea\u7ed8\u5236\uff0c\u5916\u52a0\u4e00\u4e2a\u5b89\u9759\u7684\u8fb9\u6846\u3002',
+    fitName: '\u9002\u5e94\u7a7a\u95f4', fitDesc: '\u628a\u6bcf\u5f20\u56fe\u88c1\u5230\u7ed8\u5236\u5185\u5bb9\uff0c\u5e76\u6309\u53ef\u7528\u7684\u5bbd\u5ea6\u548c\u9ad8\u5ea6\u7f29\u653e\u3002',
+    wide: '\u5bbd\u56fe\u4f7f\u7528\u6574\u4e2a\u7a97\u683c', wideDesc: '\u9605\u8bfb\u89c6\u56fe\u4e2d\uff0c\u8d85\u51fa\u884c\u5bbd\u7684\u56fe\u53ef\u4ee5\u4f38\u5165\u7a97\u683c\u4e24\u4fa7\u7684\u7a7a\u767d\u3002',
+    reflow: '\u5bbd\u6d41\u7a0b\u56fe\u81ea\u52a8\u8f6c\u5411', reflowDesc: '\u4ece\u5de6\u5230\u53f3\u7684\u6d41\u7a0b\u56fe\u653e\u4e0d\u4e0b\u3001\u9700\u8981\u6eda\u52a8\u65f6\uff0c\u6539\u4e3a\u4ece\u4e0a\u5230\u4e0b\u7ed8\u5236\uff1b\u7a7a\u95f4\u591f\u4e86\u518d\u8f6c\u56de\u6765\u3002',
+    grow: '\u6700\u5927\u653e\u5927\u6bd4\u4f8b', growDesc: (n) => `\u5c0f\u56fe\u6700\u591a\u653e\u5927\u5230\u8fd9\u4e2a\u767e\u5206\u6bd4\u3002\u9ed8\u8ba4 ${n} %\u3002`,
+    maxHeight: '\u6700\u5927\u9ad8\u5ea6', maxHeightDesc: (n) => `\u5360\u53ef\u89c1\u9ad8\u5ea6\u7684\u767e\u5206\u6bd4\u3002\u66f4\u9ad8\u7684\u56fe\u4f1a\u7f29\u5c0f\uff0c\u4f46\u4e0d\u5c0f\u4e8e\u6700\u5c0f\u5b57\u53f7\u3002\u9ed8\u8ba4 ${n} %\u3002`,
+    minFont: '\u6700\u5c0f\u5b57\u53f7', minFontDesc: (n) => `\u50cf\u7d20\u3002\u56fe\u518d\u7f29\u5c0f\u5c31\u4f1a\u4f4e\u4e8e\u5b83\u65f6\uff0c\u56fe\u4fdd\u6301\u5927\u5c0f\uff0c\u8fb9\u6846\u5185\u53ef\u4ee5\u6eda\u52a8\u3002\u9ed8\u8ba4 ${n}\u3002`,
+    fullViewName: '\u5168\u5c3a\u5bf8\u6309\u94ae', fullViewDesc: '\u663e\u793a\u4e00\u4e2a\u6309\u94ae\uff0c\u7528\u6765\u653e\u5927\u67e5\u770b\u56fe\u8868\uff0c\u53ef\u4ee5\u7f29\u653e\u548c\u62d6\u52a8\u3002',
+    language: '\u8bed\u8a00', languageDesc: '\u8bbe\u7f6e\u9875\u548c\u6309\u94ae\u4e0a\u7684\u6587\u5b57\u3002', languageAuto: '\u8ddf\u968f Obsidian',
+    languageSuite: (name) => `\u8ddf\u968f Orbit Identity\uff1a${name}\u3002\u8bf7\u5728 Orbit Identity \u7684\u8bbe\u7f6e\u4e2d\u4fee\u6539\u3002`,
+    team: '\u56e2\u961f', teamTip: '\u8fd9\u662f\u56e2\u961f\u5171\u4eab\u7684\u8bbe\u7f6e\uff1a\u6bcf\u4f4d\u6210\u5458\u7684\u503c\u90fd\u76f8\u540c\u3002',
+    teamIntro: (maintainers) => `\u56e2\u961f\u8bbe\u7f6e \u00b7 \u7531 ${maintainers} \u7edf\u4e00\u7ba1\u7406\u3002\u6807\u6709\u201c\u56e2\u961f\u201d\u7684\u8bbe\u7f6e\u5bf9\u6bcf\u4f4d\u6210\u5458\u90fd\u76f8\u540c\uff0c\u53ea\u80fd\u7531\u7ef4\u62a4\u8005\u4fee\u6539\uff0cOrbit Sync \u4f1a\u628a\u5b83\u4eec\u5e94\u7528\u5230\u672c\u8bbe\u5907\u3002`,
+    teamMaintainer: '\u56e2\u961f\u8bbe\u7f6e\uff1a\u6807\u6709\u201c\u56e2\u961f\u201d\u7684\u8bbe\u7f6e\u5bf9\u6bcf\u4f4d\u6210\u5458\u90fd\u76f8\u540c\u3002\u4f60\u662f\u7ef4\u62a4\u8005\uff0c\u4f60\u7684\u4fee\u6539\u4f1a\u901a\u8fc7 Orbit Sync \u540c\u6b65\u7ed9\u6240\u6709\u4eba\u3002',
+    reset: '\u6062\u590d\u9ed8\u8ba4', resetDesc: '\u628a\u672c\u9875\u6240\u6709\u9009\u9879\u6062\u590d\u4e3a\u9ed8\u8ba4\u503c\u3002', resetButton: '\u6062\u590d',
+    mapUpper: '\u4e0a\u5c42', mapMiddle: '\u4e2d\u5c42', mapAgent: '\u4e0b\u5c42\uff08\u667a\u80fd\u4f53\uff09',
+  },
+};
+
+module.exports = { STRINGS };
+
+},
+"diagrams/src/settings.js": (module, exports) => {
+'use strict';
+
+const DEFAULTS = Object.freeze({
+  theme: true,
+  fit: true,
+  wide: true,
+  reflow: true,
+  grow: 115,
+  maxHeight: 85,
+  minFont: 11,
+  fullView: true,
+  language: 'zh',
+});
+
+const LIMITS = { grow: [100, 160], maxHeight: [40, 100], minFont: [8, 14] };
+const CHOICES = { language: ['auto', 'en', 'zh'] };
+
+function sanitizeSettings(saved) {
+  const settings = { ...DEFAULTS };
+  for (const key of Object.keys(DEFAULTS)) {
+    const value = saved?.[key];
+    if (typeof DEFAULTS[key] === 'boolean' && typeof value === 'boolean') settings[key] = value;
+    else if (LIMITS[key] && Number.isFinite(value)) settings[key] = Math.round(Math.min(Math.max(value, LIMITS[key][0]), LIMITS[key][1]));
+    else if (CHOICES[key] && CHOICES[key].includes(value)) settings[key] = value;
+  }
+  return settings;
 }
 
-module.exports = { SERIES, STATUS, SEQUENTIAL, DIVERGING, readTheme, cleanFont, buildPalette };
+module.exports = { DEFAULTS, LIMITS, CHOICES, sanitizeSettings };
 
 }
 };
@@ -3312,7 +4343,8 @@ function __orbitUse(id) {
   if (__orbitCache.has(id)) return __orbitCache.get(id).exports;
   const instance = { exports: {} };
   __orbitCache.set(id, instance);
-  __orbitModules[id](instance, instance.exports);
+  try { __orbitModules[id](instance, instance.exports); }
+  catch (error) { __orbitCache.delete(id); throw error; }
   return instance.exports;
 }
 module.exports = __orbitUse("diagrams/src/plugin.js");

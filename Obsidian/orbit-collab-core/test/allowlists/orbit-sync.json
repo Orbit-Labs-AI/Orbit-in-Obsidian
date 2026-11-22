@@ -3,10 +3,6 @@
     "orbit-sync/src/config-policy.js": [
       "tools/obsidian"
     ],
-    "orbit-sync/src/engine.js": [
-      "Tools/obsidian/sync.json",
-      "tools/obsidian/sync.json"
-    ],
     "orbit-sync/src/layout-sync.js": [
       "tools/obsidian/layout.json"
     ],
@@ -26,31 +22,9 @@
       "tools/obsidian"
     ]
   },
-  "busy-markup": {
-    "orbit-sync/src/plugin.js": [
-      "aria-busy",
-      "aria-busy",
-      "is-loading"
-    ]
-  },
   "hand-made-button": {
-    "orbit-sync/src/conflict-card.js": [
-      "el(…, \"button\")",
-      "el(…, \"button\")",
-      "el(…, \"button\")",
-      "el(…, \"button\")"
-    ],
     "orbit-sync/src/plugin.js": [
       "role=\"button\""
-    ]
-  },
-  "kit-control-class": {
-    "orbit-sync/src/conflict-card.js": [
-      "orbit-ui-btn",
-      "orbit-ui-btn",
-      "orbit-ui-btn",
-      "orbit-ui-btn",
-      "orbit-ui-chip"
     ]
   },
   "kit-override-specificity": {
@@ -59,23 +33,6 @@
       ".modal.orbit-ui-modal.orbit-sync-panel { --orbit-ui-modal-width }",
       ".modal.orbit-ui-modal.orbit-sync-resolver { --orbit-ui-modal-width }",
       ".orbit-sync-panel-notice .orbit-ui-meta { flex }"
-    ]
-  },
-  "layout-ready-call": {
-    "orbit-sync/src/plugin.js": [
-      "OrbitSyncPlugin.onload: onLayoutReady("
-    ]
-  },
-  "onload-await-before-registration": {
-    "orbit-sync/src/plugin.js": [
-      "OrbitSyncPlugin.onload: await followLayout",
-      "OrbitSyncPlugin.onload: await this.readLocal"
-    ]
-  },
-  "store-path-literal": {
-    "orbit-sync/src/engine.js": [
-      "collaboration",
-      "collaboration"
     ]
   }
 }

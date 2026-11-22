@@ -2,7 +2,7 @@
   "render": {
     "kit": {
       "segmented": {
-        "layoutReads": 1
+        "layoutReads": 0
       },
       "toolbar": {
         "layoutReads": 0
@@ -14,16 +14,16 @@
         "layoutReads": 0
       },
       "lineChart": {
-        "layoutReads": 2
+        "layoutReads": 0
       },
       "columnChart": {
         "layoutReads": 0
       },
       "calendarHeatmap": {
-        "layoutReads": 2
+        "layoutReads": 0
       },
       "punchCard": {
-        "layoutReads": 2
+        "layoutReads": 0
       }
     }
   },

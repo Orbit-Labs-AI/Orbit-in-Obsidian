@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { checkVersion, parseVersion, releaseNotes, validateRelease, TOOLS } from './release-policy.mjs';
+import { PLUGIN_FOLDER_NAMES } from '../Obsidian/orbit-collab-core/plugins.mjs';
 
 for (const [before, after] of [['0.0.1', '0.0.2'], ['0.2.0', '0.2.1'], ['0.6.9', '0.6.10'], ['1.0.0', '1.0.1']]) {
   test(`allows the next patch ${before} -> ${after}`, () => assert.equal(checkVersion('tool', before, after), 'patch'));
@@ -48,6 +49,9 @@ test('initial gateway release uses the preserved local baseline and matching tag
   assert.equal(f.check({ tag: 'wechat-gateway-v0.2.1' }).before, '0.2.0');
   assert.throws(() => f.check({ tag: 'translator-v0.2.1' }));
   assert.throws(() => f.check({ branch: 'main' }));
+});
+test('Orbit Collab releases exactly the plugin folders of orbit-collab-core/plugins.mjs', () => {
+  assert.deepEqual(Object.keys(TOOLS['orbit-collab'].plugins).sort(), PLUGIN_FOLDER_NAMES.map(folder => `Obsidian/${folder}`).sort());
 });
 test('Tweet Card is released with Orbit Collab from its 0.0.4 baseline, not on its own branch', () => {
   assert.equal(TOOLS['tweet-card'], undefined);

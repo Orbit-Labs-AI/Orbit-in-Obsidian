@@ -1,8 +1,8 @@
 {
   "startup": {
     "bytes": {
-      "main": 776186,
-      "styles": 965
+      "main": 943911,
+      "styles": 298
     },
     "evaluation": {
       "ratio": 1.42,
@@ -10,7 +10,7 @@
       "arch": "arm64"
     },
     "onload": {
-      "awaitedIoRounds": 7,
+      "awaitedIoRounds": 2,
       "timerWaits": 0,
       "processes": 0,
       "networkRequests": 0,
@@ -20,16 +20,12 @@
       "modulesEvaluated": 34
     },
     "bootModules": [
-      "orbit-core/collab/document-metadata.js",
-      "orbit-core/collab/mentions.js",
-      "orbit-core/collab/permissions.js",
-      "orbit-core/collab/properties.js",
-      "orbit-core/collab/review-state.js",
       "orbit-core/collab/store-layout.js",
       "orbit-core/collab/vault-paths.js",
       "orbit-core/markdown/fences.js",
       "orbit-core/runtime/capabilities.js",
       "orbit-core/runtime/diagnostics.js",
+      "orbit-core/runtime/i18n.js",
       "orbit-core/runtime/login.js",
       "orbit-core/split-explorer/classifier.js",
       "orbit-core/split-explorer/constants.js",
@@ -64,7 +60,7 @@
       "intervals": 1
     },
     "afterUnload": {
-      "intervals": 1,
+      "intervals": 0,
       "timeouts": 0,
       "animationFrames": 0,
       "idleCallbacks": 0,

@@ -1,8 +1,8 @@
 {
   "startup": {
     "bytes": {
-      "main": 556021,
-      "styles": 4501
+      "main": 1113098,
+      "styles": 4807
     },
     "evaluation": {
       "ratio": 1.31,
@@ -10,36 +10,31 @@
       "arch": "arm64"
     },
     "onload": {
-      "awaitedIoRounds": 7,
+      "awaitedIoRounds": 2,
       "timerWaits": 0,
       "processes": 0,
       "networkRequests": 0,
       "synchronousFileCalls": 0,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 27
+      "modulesEvaluated": 16
     },
     "bootModules": [
-      "orbit-core/collab/properties.js",
-      "orbit-core/collab/ui-kit.js",
       "orbit-core/collab/vault-paths.js",
       "orbit-core/runtime/diagnostics.js",
+      "orbit-core/runtime/frame.js",
       "orbit-core/runtime/i18n.js",
       "orbit-core/runtime/schedule.js",
+      "orbit-core/runtime/startup.js",
+      "orbit-core/runtime/visibility.js",
       "orbit-core/ui/kit-styles.js",
-      "orbit-core/ui/state.js",
-      "orbit-core/ui/ui-kit.js",
-      "orbit-core/ui/windowed-list.js",
       "orbit-projects/src/auth.js",
       "orbit-projects/src/bindings.js",
       "orbit-projects/src/catalog.js",
-      "orbit-projects/src/detail-view.js",
       "orbit-projects/src/github.js",
       "orbit-projects/src/plugin.js",
-      "orbit-projects/src/publish.js",
-      "orbit-projects/src/safe-html.js",
       "orbit-projects/src/settings.js",
-      "orbit-projects/src/workspace-view.js"
+      "orbit-projects/src/view-type.js"
     ]
   },
   "resources": {

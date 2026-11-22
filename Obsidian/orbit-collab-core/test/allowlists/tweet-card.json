@@ -5,12 +5,6 @@
       "Tools/obsidian/sync.json",
       "tools/obsidian/access.json",
       "tools/obsidian/sync.json"
-    ],
-    "tweet-card/src/plugin.js": [
-      "Tools/obsidian/access.json",
-      "Tools/obsidian/sync.json",
-      "tools/obsidian/access.json",
-      "tools/obsidian/sync.json"
     ]
   },
   "busy-markup": {
@@ -43,12 +37,6 @@
       "createEl(\"button\")"
     ]
   },
-  "onload-await-before-registration": {
-    "tweet-card/src/plugin.js": [
-      "TweetCardPlugin.onload: await this.loadData",
-      "TweetCardPlugin.onload: await this.readCache"
-    ]
-  },
   "private-control-style": {
     "tweet-card/styles.css": [
       ".tweet-card-host .tweet-card button",
@@ -60,10 +48,6 @@
   },
   "store-path-literal": {
     "tweet-card/src/menu.js": [
-      "Collaboration/team.json",
-      "collaboration/team.json"
-    ],
-    "tweet-card/src/plugin.js": [
       "Collaboration/team.json",
       "collaboration/team.json"
     ]

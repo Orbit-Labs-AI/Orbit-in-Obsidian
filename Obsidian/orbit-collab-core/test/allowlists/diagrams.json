@@ -1,17 +1,4 @@
 {
-  "frame-timing": {
-    "diagrams/src/folder-map.js": [
-      "requestAnimationFrame",
-      "requestAnimationFrame"
-    ],
-    "diagrams/src/full-view.js": [
-      "requestAnimationFrame"
-    ],
-    "diagrams/src/plugin.js": [
-      "requestAnimationFrame",
-      "requestAnimationFrame"
-    ]
-  },
   "hand-made-button": {
     "diagrams/src/full-view.js": [
       "createEl(\"button\")"
@@ -22,19 +9,12 @@
   },
   "layout-ready-call": {
     "diagrams/src/plugin.js": [
-      "DiagramsPlugin.onload: onLayoutReady(",
-      "DiagramsPlugin.setUpFolderMaps: onLayoutReady("
+      "DiagramsPlugin.onload: onLayoutReady("
     ]
   },
   "onload-await-before-registration": {
     "diagrams/src/plugin.js": [
-      "DiagramsPlugin.onload: await loadMermaid",
       "DiagramsPlugin.onload: await this.loadData"
-    ]
-  },
-  "onload-await-mermaid": {
-    "diagrams/src/plugin.js": [
-      "DiagramsPlugin.onload: await loadMermaid"
     ]
   },
   "private-control-style": {

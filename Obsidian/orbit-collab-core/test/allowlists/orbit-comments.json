@@ -1,37 +1,4 @@
 {
-  "busy-markup": {
-    "orbit-comments/src/margin.js": [
-      "aria-busy",
-      "aria-busy",
-      "aria-busy",
-      "is-loading",
-      "is-loading",
-      "is-loading"
-    ],
-    "orbit-comments/src/popover.js": [
-      "aria-busy",
-      "aria-busy",
-      "is-loading",
-      "is-loading"
-    ]
-  },
-  "frame-timing": {
-    "orbit-comments/src/margin.js": [
-      "requestAnimationFrame",
-      "requestAnimationFrame",
-      "requestAnimationFrame",
-      "requestAnimationFrame",
-      "requestAnimationFrame",
-      "requestAnimationFrame",
-      "requestAnimationFrame",
-      "requestAnimationFrame",
-      "requestAnimationFrame"
-    ],
-    "orbit-comments/src/reading-selection.js": [
-      "requestAnimationFrame",
-      "requestAnimationFrame"
-    ]
-  },
   "hand-made-button": {
     "orbit-comments/src/margin.js": [
       "node(…, \"button\")",
@@ -65,17 +32,6 @@
       "body button.orbit-ui-icon-btn.orbit-comments-passage { position }",
       "body button.orbit-ui-icon-btn.orbit-comments-passage { transition }",
       "body button.orbit-ui-icon-btn.orbit-comments-passage { z-index }"
-    ]
-  },
-  "layout-ready-call": {
-    "orbit-comments/src/plugin.js": [
-      "OrbitCommentsPlugin.onload: onLayoutReady("
-    ]
-  },
-  "onload-await-before-registration": {
-    "orbit-comments/src/plugin.js": [
-      "OrbitCommentsPlugin.onload: await followLayout",
-      "OrbitCommentsPlugin.onload: await this.loadData"
     ]
   },
   "private-control-style": {

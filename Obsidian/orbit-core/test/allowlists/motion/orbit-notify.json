@@ -1,9 +1,0 @@
-[
-  "duration | orbit-notify/styles.css | .orbit-notify-row | transition: background-color 120ms ease",
-  "duration | orbit-notify/styles.css | .orbit-notify-row.is-arriving | animation: orbit-notify-arrive 240ms ease-out",
-  "duration | orbit-notify/styles.css | .orbit-notify-row.is-leaving | transition: height 200ms ease, padding 200ms ease, margin 200ms ease, opacity 140ms ease",
-  "duration | orbit-notify/styles.css | .orbit-notify-stats .orbit-ui-widget.is-pointed | animation: orbit-notify-stats-point 1.4s var(--orbit-ui-ease, ease)",
-  "transition-property | orbit-notify/styles.css | .orbit-notify-row.is-leaving | height in transition: height 200ms ease, padding 200ms ease, margin 200ms ease, opacity 140ms ease",
-  "transition-property | orbit-notify/styles.css | .orbit-notify-row.is-leaving | margin in transition: height 200ms ease, padding 200ms ease, margin 200ms ease, opacity 140ms ease",
-  "transition-property | orbit-notify/styles.css | .orbit-notify-row.is-leaving | padding in transition: height 200ms ease, padding 200ms ease, margin 200ms ease, opacity 140ms ease"
-]

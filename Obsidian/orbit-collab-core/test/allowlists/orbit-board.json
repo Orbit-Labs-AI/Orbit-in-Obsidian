@@ -1,29 +1,4 @@
 {
-  "busy-markup": {
-    "orbit-board/src/decisions-panel.js": [
-      "aria-busy",
-      "is-loading"
-    ],
-    "orbit-board/src/plugin.js": [
-      "aria-busy",
-      "aria-busy"
-    ],
-    "orbit-board/styles/10-board.css": [
-      "aria-busy",
-      "aria-busy"
-    ]
-  },
-  "frame-timing": {
-    "orbit-board/src/reviews-panel.js": [
-      "requestAnimationFrame"
-    ],
-    "orbit-board/src/whiteboard-panel.js": [
-      "requestAnimationFrame",
-      "requestAnimationFrame",
-      "requestAnimationFrame",
-      "requestAnimationFrame"
-    ]
-  },
   "hand-made-button": {
     "orbit-board/src/ui.js": [
       "element(…, \"button\")"
@@ -59,10 +34,6 @@
     ],
     "orbit-board/src/ui.js": [
       "orbit-ui-chip"
-    ],
-    "orbit-board/src/whiteboard-panel.js": [
-      "orbit-ui-chip",
-      "orbit-ui-chip"
     ]
   },
   "kit-override-specificity": {
@@ -80,19 +51,12 @@
       ".orbit-board-lane-header:is(:hover, :focus-within) > .orbit-ui-icon-btn { opacity }"
     ]
   },
-  "onload-await-before-registration": {
-    "orbit-board/src/plugin.js": [
-      "OrbitBoardPlugin.onload: await followLayout",
-      "OrbitBoardPlugin.onload: await this.loadData"
-    ]
-  },
   "private-control-style": {
     "orbit-board/styles/10-board.css": [
       ".orbit-board :is(.orbit-board-row, .orbit-board-card).is-drop-into",
       ".orbit-board :is(.orbit-board-row, .orbit-board-card).is-drop-into::after",
       ".orbit-board button.orbit-board-mark",
       ".orbit-board button.orbit-board-mark:hover",
-      ".orbit-board-chip",
       ".orbit-board-rows.is-table .orbit-board-row",
       "body .orbit-board-cell > button.orbit-board-cell-edit",
       "body .orbit-board-cell > button.orbit-board-cell-edit:not(.mod-icon)",
@@ -103,11 +67,6 @@
       ".orbit-board-activity-row",
       ".orbit-board-check-row",
       ".orbit-board-modal button.orbit-board-person"
-    ]
-  },
-  "view-onopen-await": {
-    "orbit-board/src/plugin.js": [
-      "OrbitBoardView.onOpen: await this.plugin.run"
     ]
   }
 }

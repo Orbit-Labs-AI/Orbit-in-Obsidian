@@ -1,8 +1,8 @@
 {
   "startup": {
     "bytes": {
-      "main": 150585,
-      "styles": 23140
+      "main": 163811,
+      "styles": 19275
     },
     "evaluation": {
       "ratio": 1.21,
@@ -10,18 +10,17 @@
       "arch": "arm64"
     },
     "onload": {
-      "awaitedIoRounds": 3,
+      "awaitedIoRounds": 0,
       "timerWaits": 0,
       "processes": 0,
       "networkRequests": 0,
       "synchronousFileCalls": 0,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 17
+      "modulesEvaluated": 16
     },
     "bootModules": [
       "tweet-card/src/controls.js",
-      "tweet-card/src/fetch.js",
       "tweet-card/src/links.js",
       "tweet-card/src/live-preview.js",
       "tweet-card/src/menu.js",

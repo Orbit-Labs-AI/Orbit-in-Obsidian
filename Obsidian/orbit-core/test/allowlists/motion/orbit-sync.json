@@ -1,4 +1,0 @@
-[
-  "duration | orbit-sync/styles.css | .orbit-sync-presence-dot | animation: orbit-sync-pulse 2s ease-in-out infinite",
-  "duration | orbit-sync/styles.css | .orbit-sync-status.is-syncing .orbit-sync-status-icon svg | animation: orbit-sync-spin 1.2s linear infinite"
-]

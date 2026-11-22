@@ -1,8 +1,8 @@
 {
   "startup": {
     "bytes": {
-      "main": 1336053,
-      "styles": 49558
+      "main": 1568031,
+      "styles": 40525
     },
     "evaluation": {
       "ratio": 2.79,
@@ -10,86 +10,41 @@
       "arch": "arm64"
     },
     "onload": {
-      "awaitedIoRounds": 4,
+      "awaitedIoRounds": 2,
       "timerWaits": 0,
       "processes": 0,
       "networkRequests": 0,
       "synchronousFileCalls": 0,
       "fileWrites": 0,
       "mermaidLoads": 0,
-      "modulesEvaluated": 85
+      "modulesEvaluated": 46
     },
     "bootModules": [
-      "orbit-board/src/catalog.js",
-      "orbit-board/src/decisions-panel.js",
-      "orbit-board/src/mentions-panel.js",
-      "orbit-board/src/modals.js",
       "orbit-board/src/plugin.js",
-      "orbit-board/src/posts-panel.js",
-      "orbit-board/src/reviews-panel.js",
-      "orbit-board/src/rows.js",
-      "orbit-board/src/task-activity.js",
-      "orbit-board/src/task-modals.js",
-      "orbit-board/src/tasks-panel.js",
       "orbit-board/src/ui.js",
-      "orbit-board/src/view-options.js",
-      "orbit-board/src/whiteboard-panel.js",
-      "orbit-collab-core/date-picker.js",
       "orbit-collab-core/diagnostics.js",
       "orbit-collab-core/excerpt.js",
-      "orbit-collab-core/history-store.js",
-      "orbit-collab-core/live-editor.js",
-      "orbit-collab-core/markdown.js",
       "orbit-collab-core/permissions.js",
-      "orbit-collab-core/pickers.js",
       "orbit-collab-core/relevance.js",
-      "orbit-collab-core/reveal.js",
-      "orbit-collab-core/review-state.js",
       "orbit-collab-core/schedule.js",
       "orbit-collab-core/store-layout.js",
       "orbit-collab-core/task-graph.js",
-      "orbit-collab-core/trajectory.js",
       "orbit-collab-core/ui-kit.js",
-      "orbit-collab-core/windowed-list.js",
       "orbit-core/collab/comment-anchor.js",
       "orbit-core/collab/core-constants.js",
-      "orbit-core/collab/decisions-tally.js",
       "orbit-core/collab/document-metadata.js",
       "orbit-core/collab/excerpt.js",
-      "orbit-core/collab/markdown.js",
       "orbit-core/collab/mentions.js",
-      "orbit-core/collab/notification-links.js",
       "orbit-core/collab/permissions.js",
-      "orbit-core/collab/personal-tasks.js",
-      "orbit-core/collab/pickers.js",
       "orbit-core/collab/properties.js",
-      "orbit-core/collab/reveal.js",
+      "orbit-core/collab/property-order.js",
       "orbit-core/collab/review-state.js",
       "orbit-core/collab/store-layout.js",
-      "orbit-core/collab/trajectory.js",
       "orbit-core/collab/ui-kit.js",
-      "orbit-core/collab/vault-paths.js",
-      "orbit-core/locales/collab/board-links.js",
-      "orbit-core/locales/collab/board-panels.js",
-      "orbit-core/locales/collab/board-posts.js",
-      "orbit-core/locales/collab/board-tasks.js",
-      "orbit-core/locales/collab/board.js",
-      "orbit-core/locales/collab/common.js",
-      "orbit-core/locales/collab/discussion.js",
-      "orbit-core/locales/collab/reviews.js",
-      "orbit-core/locales/collab/ui-dialogs.js",
-      "orbit-core/locales/collab/ui-widgets.js",
-      "orbit-core/locales/shared/board.js",
-      "orbit-core/locales/shared/common.js",
-      "orbit-core/locales/shared/reviews.js",
-      "orbit-core/locales/shared/ui-dialogs.js",
-      "orbit-core/locales/shared/ui-widgets.js",
       "orbit-core/markdown/fences.js",
       "orbit-core/markdown/frontmatter.js",
       "orbit-core/markdown/markdown.js",
       "orbit-core/markdown/safe-markdown.js",
-      "orbit-core/node/git-ignores.js",
-      "orbit-core/runtime/capabilities.js",
       "orbit-core/runtime/diagnostics.js",
       "orbit-core/runtime/i18n.js",
       "orbit-core/runtime/ids.js",
@@ -98,13 +53,9 @@
       "orbit-core/storage/store-layout.js",
       "orbit-core/storage/vault-paths.js",
       "orbit-core/tasks/task-graph.js",
-      "orbit-core/ui/date-picker.js",
       "orbit-core/ui/kit-styles.js",
-      "orbit-core/ui/live-editor.js",
-      "orbit-core/ui/pickers.js",
       "orbit-core/ui/state.js",
-      "orbit-core/ui/ui-kit.js",
-      "orbit-core/ui/windowed-list.js"
+      "orbit-core/ui/ui-kit.js"
     ]
   },
   "resources": {
@@ -132,20 +83,20 @@
   "render": {
     "board": {
       "open": {
-        "elements": 1430,
-        "layoutReads": 45,
-        "threadsMounted": 41
+        "elements": 921,
+        "layoutReads": 2,
+        "threadsMounted": 0
       },
       "scopeAll": {
-        "elements": 3628,
-        "layoutReads": 39,
-        "threadsMounted": 117
+        "elements": 584,
+        "layoutReads": 2,
+        "threadsMounted": 0
       },
       "unchangedRefresh": {
-        "elements": 23,
-        "layoutReads": 39,
+        "elements": 0,
+        "layoutReads": 2,
         "threadsMounted": 0,
-        "threadRefreshes": 150
+        "threadRefreshes": 0
       }
     }
   },
