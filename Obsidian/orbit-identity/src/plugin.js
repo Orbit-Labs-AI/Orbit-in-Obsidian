@@ -98,7 +98,7 @@ const PROTECTED_FOLDER = /^(?:private|archive|archives|archived|私有|私人|�
 const COMMENTS_REQUIRED = "Enable Orbit Comments to use comments.";
 const PROVIDER_INVALID = "The comment provider is incompatible. Update the collaboration plugins together.";
 const PROVIDER_METHODS = Object.freeze(["start", "dispose", "sourceFor", "location", "documents", "refresh", "query", "capture", "revision",
-  "add", "edit", "resolve", "reattach", "react", "reactions", "open", "canWrite", "archived", "mutate"]);
+  "add", "edit", "resolve", "reattach", "react", "reactions", "open", "canWrite", "archived", "mutate", "sourcesReady"]);
 const liveComments = plugin => plugin.commentsService && !plugin.commentsService.disposed ? plugin.commentsService : null;
 function commentsProvider(plugin) {
   const service = liveComments(plugin);

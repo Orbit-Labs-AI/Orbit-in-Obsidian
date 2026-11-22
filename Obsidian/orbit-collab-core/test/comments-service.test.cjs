@@ -13,6 +13,13 @@ const hintFor = (vault, root, { writer, device: deviceId, at = new Date().toISOS
   makeHint({ topicId: root.id, writer, device: deviceId, source: "mapped", anchor, path: root.values.anchor.path, raw: vault.files.get(root.values.anchor.path), from, to, at });
 const hintNames = (vault, topicId) => [...vault.files.keys()].filter(file => file.includes(`/${topicId}--`));
 
+test("the service has every method that Orbit Identity requires of a comments provider, sourcesReady among them", () => {
+  const identity = require("node:fs").readFileSync(require("node:path").join(__dirname, "../../orbit-identity/src/plugin.js"), "utf8");
+  const required = [.../const PROVIDER_METHODS = Object\.freeze\(\[([^\]]+)\]\)/.exec(identity)[1].matchAll(/"([A-Za-z]+)"/g)].map(match => match[1]);
+  assert.ok(required.includes("sourcesReady"));
+  assert.deepEqual(required.filter(name => typeof CommentsService.prototype[name] !== "function"), []);
+});
+
 test("disposing the comments service disposes its diagnostics logger", async () => {
   const vault = sharedVault(), alice = device(vault);
   let disposed = 0;

@@ -298,6 +298,21 @@ test("API diagnostics stay live and invalid records fail closed visibly", async 
   assert.equal(plugin.statusEl.dataset.state, "ready");
 });
 
+test("a comments service of an older build is refused: it reads the journal before Identity has loaded it and removes position hints", async (t) => {
+  const { plugin } = await loaded();
+  t.after(() => plugin.unload());
+  const olderMethods = ["start", "dispose", "sourceFor", "location", "documents", "refresh", "query", "capture", "revision", "add", "edit", "resolve",
+    "reattach", "react", "reactions", "open", "canWrite", "archived", "mutate"];
+  const serviceWith = methods => { const service = { version: 1, started: 0 }; for (const name of methods) service[name] = () => {}; service.start = () => { service.started += 1; }; return service; };
+  const older = serviceWith(olderMethods);
+  assert.throws(() => plugin.api.registerCommentsProvider(() => older), /incompatible/);
+  assert.equal(older.started, 0);
+  const current = serviceWith([...olderMethods, "sourcesReady"]);
+  const unregister = plugin.api.registerCommentsProvider(() => current);
+  assert.equal(current.started, 1);
+  unregister();
+});
+
 test("identity is never inferred from a label or a non-noreply fallback", async (t) => {
   const { plugin, state } = await loaded({ login: null });
   t.after(() => plugin.unload());
