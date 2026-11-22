@@ -338,6 +338,29 @@ describe("orbit-core runtime/change-bus", () => {
     bus.dispose();
   });
 
+  it("with no subscriber a publish schedules nothing, and the last unsubscribe drops what waits: a plugin that publishes while it unloads leaves no frame or timer behind", async () => {
+    const host = createHost();
+    const bus = createChangeBus(host.app);
+    bus.publish("store.records", { keys: ["task/1"] });
+    assert.deepEqual(host.clock.pending(), nothingPending);
+    const first = recorder();
+    const unsubscribe = bus.subscribe("store.records", first.listener);
+    await host.clock.advance(CHANGE_BUS_FALLBACK_MS);
+    assert.equal(first.calls.length, 0);
+    bus.publish("store.records", { keys: ["task/2"] });
+    assert.notDeepEqual(host.clock.pending(), nothingPending);
+    unsubscribe();
+    assert.deepEqual(host.clock.pending(), nothingPending);
+    const second = recorder();
+    bus.subscribe("store.records", second.listener);
+    await host.clock.advance(CHANGE_BUS_FALLBACK_MS);
+    assert.equal(second.calls.length, 0);
+    bus.publish("store.records", { keys: ["task/3"] });
+    await host.clock.frame();
+    assert.deepEqual(second.calls.map(([, detail]) => detail.keys), [["task/3"]]);
+    bus.dispose();
+  });
+
   it("nothing is scheduled while nothing is pending, and dispose cancels a pending dispatch", async () => {
     const host = createHost();
     const bus = createChangeBus(host.app);

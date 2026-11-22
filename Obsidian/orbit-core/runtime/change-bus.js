@@ -181,7 +181,7 @@ function createChangeBus(app) {
 
   function publish(kind, detail) {
     if (typeof kind !== "string" || !kind) throw new TypeError("publish needs a change kind.");
-    if (disposed) return;
+    if (disposed || !subscribers.size) return;
     if (kind === "sync.delivery") {
       if (queueDelivery(detail)) requestDispatch();
       return;
@@ -259,6 +259,9 @@ function createChangeBus(app) {
     return () => {
       subscriber.active = false;
       subscribers.delete(subscriber);
+      if (subscribers.size) return;
+      cancelDispatch();
+      pending = new Map();
     };
   }
 

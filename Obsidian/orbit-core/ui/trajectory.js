@@ -31,6 +31,32 @@ function reviewsApi(app) {
   return reviews?.version === 1 ? reviews : null;
 }
 function message(error) { return t(error instanceof Error ? error.message : String(error || "")); }
+function stepError(error) {
+  const { LOAD_TIMEOUT_CODE } = require("./load-state");
+  return error?.code === LOAD_TIMEOUT_CODE ? t("The step took too long. Check the review state before you try again.") : message(error);
+}
+function stepButtons(parent, row, { app, steps, order, labels, perform, done, report = () => {}, onDone = null, small = true, focusKey = "", primary = () => true }) {
+  ensureKitStyles(parent, "review");
+  const group = el(parent, "div", "orbit-review-steps");
+  const shown = order.filter(to => steps.includes(to));
+  shown.forEach((to, index) => {
+    const control = button(group, { label: t(labels[to].label), icon: labels[to].icon, size: small ? "small" : undefined, variant: index === 0 && primary(to) ? "primary" : "quiet" });
+    control.dataset.step = to;
+    control.classList.toggle("orbit-review-approve", to === "approved");
+    if (focusKey) control.dataset.focusKey = `${focusKey}-${to}`;
+    control.addEventListener("click", event => {
+      event.stopPropagation();
+      const others = [...group.querySelectorAll("button")].filter(node => node !== control && !node.disabled);
+      for (const node of others) node.disabled = true;
+      report("", "");
+      const step = require("./loading").runBusy(control, () => perform(app, row, to));
+      step.then(() => { for (const node of others) node.disabled = false; }, () => { for (const node of others) node.disabled = false; });
+      step.then(() => { report(done(to), "success"); return onDone?.(to); }).catch(error => report(stepError(error), "error"));
+    });
+  });
+  group.hidden = !shown.length;
+  return group;
+}
 
 function stateChip(parent, state, className = "") {
   ensureKitStyles(parent, "review");
@@ -47,28 +73,7 @@ async function performStep(app, row, to) {
   return reviews.transition(row.path, to, { expected: row.state });
 }
 function reviewSteps(parent, row, { app, steps = row?.next || [], report = () => {}, onDone = null, small = true, focusKey = "" } = {}) {
-  ensureKitStyles(parent, "review");
-  const group = el(parent, "div", "orbit-review-steps");
-  const shown = STEP_ORDER.filter(to => steps.includes(to));
-  shown.forEach((to, index) => {
-    const control = button(group, { label: t(REVIEW_STEPS[to].label), icon: REVIEW_STEPS[to].icon, size: small ? "small" : undefined, variant: index === 0 ? "primary" : "quiet" });
-    control.dataset.step = to;
-    control.classList.toggle("orbit-review-approve", to === "approved");
-    if (focusKey) control.dataset.focusKey = `${focusKey}-${to}`;
-    control.addEventListener("click", async event => {
-      event.stopPropagation();
-      if (control.dataset.busy === "true") return;
-      const buttons = [...group.querySelectorAll("button")];
-      for (const node of buttons) node.disabled = true;
-      control.dataset.busy = "true"; control.setAttribute("aria-busy", "true");
-      report("", "");
-      try { await performStep(app, row, to); report(doneText(to), "success"); await onDone?.(to); }
-      catch (error) { report(message(error), "error"); }
-      finally { for (const node of buttons) node.disabled = false; delete control.dataset.busy; control.removeAttribute("aria-busy"); }
-    });
-  });
-  group.hidden = !shown.length;
-  return group;
+  return stepButtons(parent, row, { app, steps, order: STEP_ORDER, labels: REVIEW_STEPS, perform: performStep, done: doneText, report, onDone, small, focusKey });
 }
 
-module.exports = { reviewsApi, stateChip, doneText, performStep, reviewSteps, REVIEW_STATES, REVIEW_STEPS };
+module.exports = { reviewsApi, stateChip, doneText, performStep, reviewSteps, stepButtons, REVIEW_STATES, REVIEW_STEPS };

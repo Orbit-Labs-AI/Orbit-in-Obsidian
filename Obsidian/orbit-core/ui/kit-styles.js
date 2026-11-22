@@ -9,6 +9,7 @@ const KIT_LAYER_ORDER = Object.freeze([
   "people",
   "structures",
   "charts",
+  "stats",
   "dates",
   "pickers",
   "review",
@@ -16,6 +17,7 @@ const KIT_LAYER_ORDER = Object.freeze([
   "diff",
   "timeline",
   "explorer",
+  "flash",
 ]);
 
 const KIT_LAYER_SOURCES = Object.freeze({
@@ -32,6 +34,7 @@ const KIT_LAYER_SOURCES = Object.freeze({
   people: Object.freeze([() => require("../styles/collab-people.css")]),
   structures: Object.freeze([() => require("../styles/structures.css")]),
   charts: Object.freeze([() => require("../styles/charts.css")]),
+  stats: Object.freeze([() => require("../styles/stats.css")]),
   dates: Object.freeze([() => require("../styles/date-picker.css")]),
   pickers: Object.freeze([() => require("../styles/pickers.css")]),
   review: Object.freeze([() => require("../styles/trajectory.css")]),
@@ -39,6 +42,7 @@ const KIT_LAYER_SOURCES = Object.freeze({
   diff: Object.freeze([() => require("../styles/changes.css"), () => require("../styles/diff-view.css")]),
   timeline: Object.freeze([() => require("../styles/timeline.css")]),
   explorer: Object.freeze([() => require("../styles/split-explorer.css")]),
+  flash: Object.freeze([() => require("../styles/flash.css")]),
 });
 
 const KIT_EAGER_LAYERS = Object.freeze(["tokens", "base", "loading", "overlay", "controls"]);

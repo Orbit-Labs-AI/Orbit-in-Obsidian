@@ -80,13 +80,26 @@ function documentArchived(record, bound) {
   return { ...record, archived: { actor: bound.by || "", at: bound.at ? new Date(bound.at).toISOString() : "", derived: "document-deleted", path: bound.path } };
 }
 
+function movedToExisting(app, path, lifecycle) {
+  try {
+    let current = path;
+    for (let hop = 0; hop < 4; hop++) {
+      const status = lifecycle.status(current);
+      if (status?.state !== "moved" || typeof status.path !== "string" || !status.path || status.path === current) return false;
+      current = status.path;
+      if (exists(app, current)) return true;
+    }
+  } catch { return false; }
+  return false;
+}
+
 function deletedThread(app, id, lifecycle = documentLifecycle(app)) {
   if (!lifecycle || typeof id !== "string" || !id) return null;
   let location = null;
   try { location = identityApi(app)?.comments?.location?.(id) || null; } catch { location = null; }
   if (location?.status === "deleted") {
     const at = Number(location.at), path = typeof location.path === "string" ? location.path : "";
-    if (path && exists(app, path)) return null;
+    if (path && (exists(app, path) || movedToExisting(app, path, lifecycle))) return null;
     const known = path ? deletedDocument(app, path, lifecycle) : null;
     return known || { path, at: Number.isFinite(at) && at > 0 ? at : Number.isFinite(Date.parse(location.at)) ? Date.parse(location.at) : 0, by: validLogin(location.by) ? location.by : "", commit: "" };
   }

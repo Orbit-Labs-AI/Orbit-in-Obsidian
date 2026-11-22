@@ -31,7 +31,7 @@ body {
   --orbit-ui-good-text: var(--color-green);
   --orbit-ui-bad-text: color-mix(in srgb, var(--color-red) 85%, var(--text-normal));
 }
-body, .orbit-ui-widget, .orbit-ui-chart {
+body, .orbit-ui-widget, .orbit-ui-chart, .orbit-ui-chart-tip {
   --orbit-ui-heat-base: var(--orbit-ui-heat);
   --orbit-ui-heat-none: color-mix(in srgb, var(--text-normal) 3.5%, transparent);
   --orbit-ui-heat-0: color-mix(in srgb, var(--text-normal) 8%, transparent);
@@ -40,7 +40,7 @@ body, .orbit-ui-widget, .orbit-ui-chart {
   --orbit-ui-heat-3: color-mix(in srgb, var(--orbit-ui-heat-base) 76%, transparent);
   --orbit-ui-heat-4: var(--orbit-ui-heat-base);
 }
-.theme-dark, .theme-dark .orbit-ui-widget, .theme-dark .orbit-ui-chart {
+.theme-dark, .theme-dark .orbit-ui-widget, .theme-dark .orbit-ui-chart, .theme-dark .orbit-ui-chart-tip {
   --orbit-ui-heat-0: color-mix(in srgb, var(--text-normal) 9%, transparent);
   --orbit-ui-heat-1: color-mix(in srgb, var(--orbit-ui-heat-base) 32%, transparent);
   --orbit-ui-heat-2: color-mix(in srgb, var(--orbit-ui-heat-base) 54%, transparent);
@@ -49,8 +49,8 @@ body, .orbit-ui-widget, .orbit-ui-chart {
 @supports (color: oklch(from red l c h)) {
   body { --orbit-ui-data-accent: oklch(from var(--interactive-accent) min(l, .66) c h); }
   .theme-dark { --orbit-ui-data-accent: oklch(from var(--interactive-accent) max(l, .6) c h); }
-  body, .orbit-ui-widget, .orbit-ui-chart { --orbit-ui-heat-base: oklch(from var(--orbit-ui-heat) min(l, .68) c h); }
-  .theme-dark, .theme-dark .orbit-ui-widget, .theme-dark .orbit-ui-chart { --orbit-ui-heat-base: oklch(from var(--orbit-ui-heat) max(l, .62) c h); }
+  body, .orbit-ui-widget, .orbit-ui-chart, .orbit-ui-chart-tip { --orbit-ui-heat-base: oklch(from var(--orbit-ui-heat) min(l, .68) c h); }
+  .theme-dark, .theme-dark .orbit-ui-widget, .theme-dark .orbit-ui-chart, .theme-dark .orbit-ui-chart-tip { --orbit-ui-heat-base: oklch(from var(--orbit-ui-heat) max(l, .62) c h); }
 }
 
 .orbit-ui-widget-grid, .orbit-ui-chart, .orbit-ui-segbar { --no-tooltip: true; }
@@ -198,10 +198,14 @@ body button.orbit-ui-barlist-more:focus-visible { outline: 2px solid var(--orbit
 .orbit-ui-segbar.mod-tall > .orbit-ui-segbar-part::before { inset: 0; }
 .orbit-ui-segbar-text { padding-inline: 7px; color: #fff; font: 600 11.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .orbit-ui-segbar-part.is-light > .orbit-ui-segbar-text { color: #0b0b0b; }
-.orbit-ui-segbar-text[hidden] { display: none; }
+.orbit-ui-segbar-text.is-clipped { visibility: hidden; }
 
 .orbit-ui-meter { --orbit-ui-meter: var(--orbit-ui-data-accent); position: relative; height: 8px; min-width: 0; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--orbit-ui-meter) 18%, transparent); }
-.orbit-ui-meter-fill { display: block; height: 100%; border-radius: inherit; background: var(--orbit-ui-meter); }
+.orbit-ui-meter-fill {
+  display: block; width: 100%; height: 100%; border-radius: inherit; background: var(--orbit-ui-meter);
+  transform: translateX(calc((var(--orbit-ui-meter-ratio, 1) - 1) * 100%)); transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);
+}
+.orbit-ui-meter:dir(rtl) > .orbit-ui-meter-fill { transform: translateX(calc((1 - var(--orbit-ui-meter-ratio, 1)) * 100%)); }
 
 .orbit-ui-legend { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 2px 12px; min-width: 0; color: var(--text-muted); font: 400 12px / 20px var(--font-interface); }
 .orbit-ui-legend-item { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
@@ -335,7 +339,7 @@ body .orbit-ui-cloud-word:hover { background: var(--orbit-ui-hover); }
 body button.orbit-ui-cloud-word:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  .orbit-ui-widget-actions, .orbit-ui-widget-slot, .orbit-ui-barlist-bar, .orbit-ui-segbar-part, body button.orbit-ui-legend-item,
+  .orbit-ui-widget-actions, .orbit-ui-widget-slot, .orbit-ui-barlist-bar, .orbit-ui-segbar-part, .orbit-ui-meter-fill, body button.orbit-ui-legend-item,
   .orbit-ui-net-link, .orbit-ui-net-node, .orbit-ui-net-icon, .orbit-ui-cloud-word { transition: none; }
 }
 body :is(.orbit-ui-widget-grid, .orbit-ui-widget, .orbit-ui-widget-head, .orbit-ui-widget-icon, .orbit-ui-widget-caption, .orbit-ui-widget-actions,

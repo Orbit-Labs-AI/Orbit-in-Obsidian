@@ -1261,7 +1261,7 @@ function inkRule(theme, selectorPart) {
   return clamp ? { kind: clamp[1], limit: Number(clamp[2]) } : null;
 }
 
-describe("controls: readable chip ink (x-ui-system B-07)", () => {
+describe("controls: readable chip ink", () => {
   const tintOf = (pattern) => Number((pattern.exec(CONTROLS_CSS) || [])[1]);
 
   it("chip ink reaches 4.5:1 against its tint for every palette tone and label colour, in light and dark, however the colour is fitted to sRGB", () => {

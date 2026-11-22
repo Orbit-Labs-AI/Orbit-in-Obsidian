@@ -128,6 +128,37 @@ describe("overlay: one overlay stack per document", () => {
     assert.equal(sticky.el.isConnected, true);
   });
 
+  it("asks a dismiss.outside function about each outside press and closes only when it answers true", () => {
+    const { doc, overlay, anchor, press } = setup();
+    const asked = [];
+    let answer = false;
+    const handle = overlay.floating(anchor, panel => panel.appendChild(doc.createElement("input")), {
+      kind: "dialog",
+      dismiss: { outside: event => { asked.push(event.target); return answer; } },
+    });
+    press(handle.el.firstChild);
+    press(anchor);
+    assert.deepEqual(asked, []);
+    press(doc.body);
+    assert.deepEqual(asked, [doc.body]);
+    assert.equal(handle.el.isConnected, true);
+    answer = "yes";
+    press(doc.body);
+    assert.equal(handle.el.isConnected, true);
+    answer = true;
+    press(doc.body);
+    assert.equal(handle.el.isConnected, false);
+  });
+
+  it("keeps an overlay whose dismiss.outside is a function open when an unrelated overlay opens", () => {
+    const environment = setup();
+    const { overlay, anchor } = environment;
+    const guarded = overlay.floating(anchor, () => {}, { kind: "dialog", dismiss: { outside: () => true } });
+    const menu = overlay.floating(environment.element("button"), () => {}, { kind: "menu" });
+    assert.equal(guarded.el.isConnected, true);
+    assert.equal(menu.el.isConnected, true);
+  });
+
   it("closes a parent's children with it", () => {
     const { overlay, anchor } = setup();
     const { handle: parent, items } = menuWithItems(overlay, anchor, ["A"], { kind: "dialog" });
@@ -333,6 +364,23 @@ describe("overlay: one overlay stack per document", () => {
     assert.equal(doc.querySelectorAll(".orbit-ui-overlay").length, 0);
   });
 
+  it("registers its caller's keys on its keymap scope beside Escape, and they leave with the scope", () => {
+    const app = keymapApp();
+    const { overlay, anchor, element } = setup({ app });
+    const runs = [];
+    const handle = overlay.floating(anchor, () => {}, { kind: "dialog", keys: [{ modifiers: ["Mod"], key: "Enter", run: event => { runs.push(event.key); return false; } }] });
+    const scope = app.scopes.at(-1);
+    const submit = scope.handlers.find(entry => entry.key === "Enter");
+    assert.deepEqual(submit.modifiers, ["Mod"]);
+    assert.ok(scope.handlers.some(entry => entry.key === "Escape"));
+    assert.equal(submit.handler({ key: "Enter" }), false);
+    assert.deepEqual(runs, ["Enter"]);
+    assert.equal(handle.el.isConnected, true);
+    handle.close();
+    assert.equal(app.scopes.length, 0);
+    assert.throws(() => overlay.floating(element("button"), () => {}, { keys: [{ key: "Enter" }] }), TypeError);
+  });
+
   it("joins the dialog container that holds its anchor", () => {
     const environment = setup();
     const container = environment.element("div", { className: "modal-container" });
@@ -355,7 +403,7 @@ describe("overlay: one overlay stack per document", () => {
     assert.deepEqual(overlayPosition({ box, width: 200, height: 100, ...viewport, placement: "top-center" }), { left: 40, top: 136, side: "bottom" });
   });
 
-  it("positions the element from the anchor and keeps it there on scroll and resize", () => {
+  it("positions the element from the anchor at once and follows scrolls and resizes in the next frame", () => {
     const environment = setup();
     const { doc, win, overlay, anchor } = environment;
     const handle = overlay.floating(anchor, () => {}, { kind: "menu" });
@@ -365,12 +413,136 @@ describe("overlay: one overlay stack per document", () => {
     assert.equal(handle.el.style.top, "136px");
     anchor.rect = { left: 300, top: 200, width: 80, height: 28 };
     environment.event(doc.body, "scroll");
+    assert.equal(handle.el.style.left, "100px");
+    environment.flushFrames();
     assert.equal(handle.el.style.left, "300px");
     assert.equal(handle.el.style.top, "236px");
     anchor.rect = { left: 40, top: 40, width: 80, height: 28 };
     win.invoke({ type: "resize" }, false);
+    environment.flushFrames();
     assert.equal(handle.el.style.left, "40px");
     assert.equal(handle.el.getAttribute("data-side"), "bottom");
+  });
+
+  it("measures the anchor once per frame however many scroll events arrive, and reads before it writes", () => {
+    const environment = setup();
+    const { doc, overlay, anchor } = environment;
+    const log = [];
+    const handle = overlay.floating(anchor, () => {}, { kind: "menu" });
+    const rect = anchor.getBoundingClientRect.bind(anchor);
+    anchor.getBoundingClientRect = () => { log.push("read"); return rect(); };
+    const style = handle.el.style;
+    handle.el.style = new Proxy(style, { set(target, name, value) { if (name === "left") log.push("write"); target[name] = value; return true; } });
+    for (let index = 0; index < 25; index++) environment.event(doc.body, "scroll");
+    assert.deepEqual(log, []);
+    environment.flushFrames();
+    assert.deepEqual(log, ["read", "write"]);
+  });
+
+  it("does not move an overlay for a scroll inside itself, and moves a child whose anchor scrolled with its parent", () => {
+    const environment = setup();
+    const { doc, overlay, anchor } = environment;
+    const { handle: parent, items } = menuWithItems(overlay, anchor, ["One"], { kind: "dialog" });
+    const child = overlay.floating(items[0], () => {}, { kind: "menu" });
+    let parentReads = 0, childReads = 0;
+    const parentRect = anchor.getBoundingClientRect.bind(anchor), childRect = items[0].getBoundingClientRect.bind(items[0]);
+    anchor.getBoundingClientRect = () => { parentReads++; return parentRect(); };
+    items[0].getBoundingClientRect = () => { childReads++; return childRect(); };
+    environment.event(parent.el, "scroll");
+    environment.flushFrames();
+    assert.equal(parentReads, 0);
+    assert.equal(childReads, 1);
+    child.close();
+    parent.close();
+  });
+
+  it("cancels a pending placement when the last overlay closes, leaving no frame or timer behind", () => {
+    const environment = setup();
+    const { doc, overlay, anchor, counters } = environment;
+    const handle = overlay.floating(anchor, () => {}, { kind: "menu" });
+    environment.event(doc.body, "scroll");
+    assert.ok(counters.frames > 0);
+    handle.close();
+    assert.equal(counters.frames, 0);
+    assert.equal(counters.timers, 0);
+  });
+
+  it("follows a reference that is a point rather than an element, without observing it", () => {
+    const environment = setup();
+    const { overlay, anchor } = environment;
+    const point = { left: 400, top: 300 };
+    const reference = { getBoundingClientRect: () => ({ left: point.left, top: point.top, right: point.left, bottom: point.top, width: 0, height: 0 }) };
+    const handle = overlay.floating(anchor, () => {}, { kind: "tooltip", reference, offset: 12 });
+    handle.el.size = { width: 100, height: 40 };
+    handle.update();
+    assert.equal(handle.el.style.left, "400px");
+    assert.equal(handle.el.style.top, "312px");
+    assert.deepEqual([...environment.liveObservers()[0].targets], [anchor, handle.el]);
+    point.left = 500;
+    handle.update();
+    assert.equal(handle.el.style.left, "500px");
+    handle.close();
+  });
+
+  it("takes its own size from the ResizeObserver, so following a moving reference reads no layout of the overlay", () => {
+    const environment = setup();
+    const { overlay, anchor } = environment;
+    const point = { left: 400, top: 300 };
+    const reference = { getBoundingClientRect: () => ({ left: point.left, top: point.top, right: point.left, bottom: point.top, width: 0, height: 0 }) };
+    const handle = overlay.floating(anchor, () => {}, { kind: "tooltip", reference });
+    const [observer] = environment.liveObservers();
+    observer.callback([{ target: handle.el, borderBoxSize: [{ inlineSize: 150, blockSize: 30 }] }], observer);
+    let sizeReads = 0;
+    Object.defineProperty(handle.el, "offsetWidth", { get() { sizeReads++; return 150; } });
+    Object.defineProperty(handle.el, "offsetHeight", { get() { sizeReads++; return 30; } });
+    for (let index = 0; index < 10; index++) { point.left += 10; handle.update(); }
+    assert.equal(sizeReads, 0);
+    assert.equal(handle.el.style.left, "500px");
+    handle.close();
+  });
+
+  it("is at least as wide as its anchor within the bounds the caller gives", () => {
+    const environment = setup();
+    const { overlay, anchor } = environment;
+    anchor.rect = { left: 100, top: 100, width: 260, height: 28 };
+    const handle = overlay.floating(anchor, () => {}, { kind: "listbox", trapFocus: false, anchorWidth: { min: 200, max: 360 } });
+    assert.equal(handle.el.style.minWidth, "260px");
+    anchor.rect = { left: 100, top: 100, width: 90, height: 28 };
+    handle.update();
+    assert.equal(handle.el.style.minWidth, "200px");
+    anchor.rect = { left: 100, top: 100, width: 600, height: 28 };
+    handle.update();
+    assert.equal(handle.el.style.minWidth, "360px");
+    handle.close();
+  });
+
+  it("counts a press on its element reference as inside, and returns focus to the reference when the anchor is not drawn", () => {
+    const environment = setup();
+    const { doc, overlay, anchor, press } = environment;
+    const more = environment.element("button", { text: "More" });
+    anchor.focus();
+    const handle = overlay.floating(anchor, panel => panel.appendChild(doc.createElement("button")), { kind: "dialog", reference: () => more });
+    press(more);
+    assert.equal(handle.el.isConnected, true);
+    anchor.rendered = false;
+    handle.close();
+    assert.equal(doc.activeElement, more);
+  });
+
+  it("ignores Escape while its own text field composes, through the keymap scope as well", () => {
+    const app = keymapApp();
+    const environment = setup({ app });
+    const { doc, overlay, anchor, key } = environment;
+    let input;
+    const handle = overlay.floating(anchor, panel => { input = panel.appendChild(doc.createElement("input")); }, { kind: "dialog" });
+    environment.event(input, "compositionstart");
+    const escape = app.scopes.at(-1).handlers.find(entry => entry.key === "Escape");
+    assert.equal(escape.handler({ isComposing: false }), true);
+    key(input, "Escape");
+    assert.equal(handle.el.isConnected, true);
+    environment.event(input, "compositionend");
+    assert.equal(escape.handler({ isComposing: false }), false);
+    assert.equal(handle.el.isConnected, false);
   });
 
   it("asks for the overlay layer at first use, which inserts the first layers together: tokens, base, loading, overlay and controls", () => {
@@ -440,6 +612,55 @@ describe("overlay: one overlay stack per document", () => {
     assert.equal(doc.activeElement, field);
     key(field, "ArrowDown");
     assert.equal(doc.activeElement.textContent, "One");
+  });
+});
+
+describe("overlay: owners", () => {
+  it("closeOverlays(plugin) closes what the plugin opened as owner and what its bundle opened without one, and leaves another bundle's overlays open", async () => {
+    const environment = setup();
+    const { doc, overlay, anchor } = environment;
+    const other = loadOverlay();
+    const plugin = { id: "orbit-board" };
+    const second = environment.element("button", { text: "Second" });
+    const third = environment.element("button", { text: "Third" });
+    const owned = overlay.floating(anchor, () => {}, { kind: "dialog", owner: plugin, dismiss: { outside: false } });
+    const unowned = overlay.floating(second, () => {}, { kind: "dialog", dismiss: { outside: false } });
+    const foreign = other.floating(third, () => {}, { kind: "dialog", dismiss: { outside: false } });
+    const note = overlay.toast(doc, { text: "Saved", owner: plugin, timeoutMs: 0 });
+    const answer = overlay.confirm(environment.element("button", { text: "Delete" }), { title: "Delete?", owner: plugin });
+    assert.equal(overlay.closeOverlays(plugin), 4);
+    assert.equal(owned.el.isConnected, false);
+    assert.equal(unowned.el.isConnected, false);
+    assert.equal(note.el.isConnected, false);
+    assert.equal(foreign.el.isConnected, true);
+    assert.equal(await answer, false);
+    foreign.close();
+    assert.equal(environment.listenerCount(doc), 0);
+    assert.equal(environment.listenerCount(environment.win), 0);
+  });
+
+  it("closeOverlays returns no focus to the anchor of a plugin that is unloading", () => {
+    const { doc, overlay, anchor } = setup();
+    anchor.focus();
+    overlay.floating(anchor, panel => panel.appendChild(doc.createElement("button")), { kind: "dialog" });
+    assert.notEqual(doc.activeElement, anchor);
+    overlay.closeOverlays({ id: "plugin" });
+    assert.notEqual(doc.activeElement, anchor);
+  });
+
+  it("closeOverlays reaches every document the bundle opened overlays in, a pop-out window included", () => {
+    const overlay = loadOverlay();
+    const main = createEnvironment();
+    const popout = createEnvironment();
+    const first = main.element("button", { text: "Main" });
+    const second = popout.element("button", { text: "Pop-out" });
+    const inMain = overlay.floating(first, () => {}, { kind: "menu" });
+    const inPopout = overlay.floating(second, () => {}, { kind: "menu" });
+    assert.equal(overlay.closeOverlays(), 2);
+    assert.equal(inMain.el.isConnected, false);
+    assert.equal(inPopout.el.isConnected, false);
+    assert.equal(main.counters.listeners, 0);
+    assert.equal(popout.counters.listeners, 0);
   });
 });
 

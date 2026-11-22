@@ -12,11 +12,17 @@ function sentinel(parent, { root = null, margin = MARGIN, more, label } = {}) {
   const el = doc.createElement("div"); el.className = "orbit-ui-sentinel"; el.hidden = true;
   const button = doc.createElement("button"); button.type = "button"; button.className = "orbit-ui-sentinel-more";
   el.appendChild(button); parent.appendChild(el);
-  let left = 0, busy = false, gone = false;
+  let left = 0, busy = false, gone = false, wanted = false;
   const grow = async () => {
-    if (busy || gone || left <= 0 || typeof more !== "function") return;
+    if (gone || left <= 0 || typeof more !== "function") return;
+    if (busy) { wanted = true; return; }
     busy = true;
+    wanted = false;
     try { await more(); } finally { busy = false; }
+    if (wanted && !gone && left > 0) {
+      wanted = false;
+      await grow();
+    }
   };
   button.addEventListener("click", event => { event.stopPropagation?.(); void grow(); });
   const Observer = win?.IntersectionObserver;

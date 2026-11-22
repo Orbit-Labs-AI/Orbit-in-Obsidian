@@ -450,7 +450,7 @@ function composer(parent, options = {}) {
   }
   function toggleMenu() {
     if (disposed) return;
-    const { floating } = require("./overlay");
+    const { floating } = require("./floating");
     const empty = !textOf().trim();
     const opened = floating(moreButton, (panel, close) => {
       for (const item of extras) {

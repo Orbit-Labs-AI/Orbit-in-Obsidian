@@ -1,11 +1,10 @@
 "use strict";
 const { createHash } = require("node:crypto");
-const { t } = require("../runtime/i18n");
 const { safeNotePath } = require("../storage/vault-paths");
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const STATUSES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
-const TITLES = ["Backlog", "To do", "In progress", "In review", "Done", "Canceled"];
+const SECTION_TITLES = Object.freeze(["待规划", "待处理", "进行中", "待验收", "已完成", "已取消"]);
 const BEGIN = "<!-- orbit-tasks:begin -->", END = "<!-- orbit-tasks:end -->", META = "<!-- orbit-meta -->";
 const LABEL = Object.freeze({ parent: "↳ 父任务", assignees: "负责", priority: "优先级", due: "截止", documents: "文档", source: "来源", comments: "评论", deleted: "（已删除）" });
 const PRIORITY_LABEL = Object.freeze({ low: "低", medium: "中", high: "高", urgent: "紧急" });
@@ -18,7 +17,7 @@ const FENCE_RE = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/;
 function maskCodeFences(raw) {
   if (!raw.includes("```") && !raw.includes("~~~")) return raw;
   const chunks = [];
-  let fence = null, pos = 0, copyStart = 0;
+  let fence = null, pos = 0, copyStart = 0, backticks = -2, tildes = -2, closer = -2;
   while (pos <= raw.length) {
     const nl = raw.indexOf("\n", pos);
     const lineEnd = nl === -1 ? raw.length : nl;
@@ -27,17 +26,20 @@ function maskCodeFences(raw) {
     let masked = false;
     if (fence) {
       masked = true;
-      if (raw.indexOf(fence, pos) !== -1 && raw.indexOf(fence, pos) < bodyEnd) {
+      if (closer !== -1 && closer < pos) closer = raw.indexOf(fence, pos);
+      if (closer !== -1 && closer < bodyEnd) {
         const marker = FENCE_RE.exec(raw.slice(pos, bodyEnd));
         if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
       }
     } else {
-      const bt = raw.indexOf("```", pos), tl = raw.indexOf("~~~", pos);
-      if ((bt !== -1 && bt < bodyEnd) || (tl !== -1 && tl < bodyEnd)) {
+      if (backticks !== -1 && backticks < pos) backticks = raw.indexOf("```", pos);
+      if (tildes !== -1 && tildes < pos) tildes = raw.indexOf("~~~", pos);
+      if ((backticks !== -1 && backticks < bodyEnd) || (tildes !== -1 && tildes < bodyEnd)) {
         const marker = FENCE_RE.exec(raw.slice(pos, bodyEnd));
         if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
           masked = true;
           fence = marker[1];
+          closer = -2;
         }
       }
     }
@@ -183,6 +185,16 @@ function commentRange(block, id, masked = null) {
 }
 const parsedPersonalCache = new Map();
 const PARSED_PERSONAL_CACHE_MAX = 16;
+const PARSED_PERSONAL_CACHE_MAX_CHARACTERS = 1048576;
+let parsedPersonalCacheCharacters = 0;
+function rememberParsed(raw, value) {
+  if (parsedPersonalCache.has(raw)) parsedPersonalCacheCharacters -= raw.length;
+  parsedPersonalCache.set(raw, value); parsedPersonalCacheCharacters += raw.length;
+  for (const key of parsedPersonalCache.keys()) {
+    if (parsedPersonalCache.size <= PARSED_PERSONAL_CACHE_MAX && parsedPersonalCacheCharacters <= PARSED_PERSONAL_CACHE_MAX_CHARACTERS) break;
+    parsedPersonalCache.delete(key); parsedPersonalCacheCharacters -= key.length;
+  }
+}
 function cloneTaskData(data) {
   const out = { ...data };
   for (const key of ["assignees", "editors", "labels", "blockedBy", "links", "mentions", "related"]) {
@@ -210,10 +222,7 @@ function parsePersonalTasks(raw) {
   const masked = maskCodeFences(raw);
   const begin = uniqueLine(raw, BEGIN, false, masked), end = uniqueLine(raw, END, false, masked);
   if (!begin && !end) {
-    if (cacheable) {
-      if (parsedPersonalCache.size >= PARSED_PERSONAL_CACHE_MAX) parsedPersonalCache.delete(parsedPersonalCache.keys().next().value);
-      parsedPersonalCache.set(raw, null);
-    }
+    if (cacheable) rememberParsed(raw, null);
     return null;
   }
   if (!begin || !end || begin.end > end.start) throw new Error("Invalid personal task region; no text was rewritten.");
@@ -281,14 +290,13 @@ function parsePersonalTasks(raw) {
   if (endings.length !== tasks.length) throw new Error("Unmatched personal task delimiters; preserve all blocks.");
   const result = { begin, end, headings, tasks };
   if (cacheable) {
-    if (parsedPersonalCache.size >= PARSED_PERSONAL_CACHE_MAX) parsedPersonalCache.delete(parsedPersonalCache.keys().next().value);
-    parsedPersonalCache.set(raw, result);
+    rememberParsed(raw, result);
     return cloneParsedPersonal(result);
   }
   return result;
 }
 function emptyRegion(eol = "\n") {
-  return `${BEGIN}${eol}${STATUSES.map((status, i) => `${eol}## ${t(TITLES[i])} <!-- orbit-status-section:${status} -->${eol}${eol}`).join("")}${END}${eol}`;
+  return `${BEGIN}${eol}${STATUSES.map((status, i) => `${eol}## ${SECTION_TITLES[i]} <!-- orbit-status-section:${status} -->${eol}${eol}`).join("")}${END}${eol}`;
 }
 function metadataLine(data) { validateMetadata(data); return `<!-- orbit-task:${stableJson(data)} -->`; }
 function taskBlock(data, content = "", eol = "\n", context = {}) {
@@ -296,8 +304,8 @@ function taskBlock(data, content = "", eol = "\n", context = {}) {
   const meta = metaLine(data, context);
   return `${metadataLine(data)}${eol}- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${data.id}${eol}${eol}${meta ? `${meta}${eol}` : ""}<!-- orbit-content:begin -->${eol}${content.replace(/\r?\n/g, eol)}${eol}<!-- orbit-content:end -->${eol}<!-- orbit-task:end ${data.id} -->${eol}`;
 }
-function insertBlock(raw, block, status) {
-  const parsed = parsePersonalTasks(raw), index = STATUSES.indexOf(status);
+function insertBlock(raw, block, status, parsed = parsePersonalTasks(raw)) {
+  const index = STATUSES.indexOf(status);
   if (!parsed || index < 0) throw new Error("Missing task region or invalid status.");
   const eol = eolOf(raw), limit = parsed.headings[index + 1]?.start ?? parsed.end.start;
   let at = Math.min(parsed.headings[index].end, limit);
@@ -306,10 +314,13 @@ function insertBlock(raw, block, status) {
 }
 function appendTask(raw, data, content = "", context = {}) {
   const eol = eolOf(raw);
-  if (!parsePersonalTasks(raw)) raw += `${raw && !raw.endsWith("\n") ? eol : ""}${eol}${emptyRegion(eol)}`;
-  const parsed = parsePersonalTasks(raw);
+  let parsed = parsePersonalTasks(raw);
+  if (!parsed) {
+    raw += `${raw && !raw.endsWith("\n") ? eol : ""}${eol}${emptyRegion(eol)}`;
+    parsed = parsePersonalTasks(raw);
+  }
   if (parsed.tasks.some(task => task.data.id === data.id)) throw new Error("Task already exists; nothing was overwritten.");
-  return insertBlock(raw, taskBlock(data, content, eol, parentContext(parsed, data, context)), data.status);
+  return insertBlock(raw, taskBlock(data, content, eol, parentContext(parsed, data, context)), data.status, parsed);
 }
 function updatePersonalTask(raw, id, patch, context = {}) {
   const parsed = parsePersonalTasks(raw), task = parsed?.tasks.find(item => item.data.id === id);
@@ -421,4 +432,4 @@ function syncComments(raw, id, comments) {
   const start = task.start + (range?.start ?? task.closeStart - task.start), end = task.start + (range?.end ?? task.closeStart - task.start);
   return raw.slice(0, start) + next + raw.slice(end);
 }
-module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, MEMBER_FILE, isPersonalTaskPath, isLiveTaskPath, isRolledTaskPath, rolledTaskPath, rolledTitle, staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, removeBlocks, insertBlocks, syncComments, projectComments };
+module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, MEMBER_FILE, PARSED_PERSONAL_CACHE_MAX_CHARACTERS, isPersonalTaskPath, isLiveTaskPath, isRolledTaskPath, rolledTaskPath, rolledTitle, staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, removeBlocks, insertBlocks, syncComments, projectComments };

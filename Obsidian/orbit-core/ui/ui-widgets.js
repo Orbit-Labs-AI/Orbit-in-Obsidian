@@ -1,12 +1,19 @@
 "use strict";
 const { setIcon } = require("obsidian");
 const { t, language } = require("../runtime/i18n");
-const { frameBatched } = require("../runtime/schedule");
 const { el, iconButton, popover, rows: kitRows, row: kitRow, cell: kitCell, spinner } = require("./ui-kit");
 const { uiState } = require("./state");
 const { ensureKitStyles } = require("./kit-styles");
 
-const docOf = node => node?.doc || (node?.getRootNode?.()?.nodeType === 9 ? node.getRootNode() : null) || globalThis.activeDocument || globalThis.document;
+const TIP_OFFSET_PX = 14;
+const TIP_MARGIN_PX = 8;
+const SEGMENT_TEXT_ROOM_PX = 12;
+const LIGHT_INK_LUMINANCE = 0.42;
+const COLOR_CACHE_LIMIT = 512;
+const WIDGET_GLIDE_MS = 100;
+const DATA_TABLE_PAGE_ROWS = 30;
+
+const docOf = node => node?.doc || node?.ownerDocument || (node?.nodeType === 9 ? node : null) || globalThis.activeDocument || globalThis.document;
 const winOf = node => node?.win || docOf(node).defaultView || globalThis;
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 const isNumber = value => value !== null && value !== undefined && value !== "" && typeof value !== "boolean" && Number.isFinite(Number(value));
@@ -33,10 +40,15 @@ function drawSvg(parent, width, height, shapes, className) {
 }
 
 const formats = new Map();
-function numberFormat(lang, options) {
-  const key = `${lang}:${JSON.stringify(options)}`;
-  if (!formats.has(key)) formats.set(key, new Intl.NumberFormat(lang, options));
-  return formats.get(key);
+function numberFormat(lang, style, fractionDigits) {
+  const key = `${lang}\u0000${style}\u0000${fractionDigits}`;
+  let format = formats.get(key);
+  if (!format) {
+    format = new Intl.NumberFormat(lang, style === "compact" ? { notation: "compact", maximumFractionDigits: fractionDigits }
+      : style === "percent" ? { style: "percent", maximumFractionDigits: fractionDigits } : { maximumFractionDigits: fractionDigits });
+    formats.set(key, format);
+  }
+  return format;
 }
 const signed = (text, number, sign) => {
   const shown = /[1-9]/.test(text);
@@ -46,13 +58,13 @@ function formatNumber(value, { compact = true, digits = 1, sign = false } = {}) 
   if (!isNumber(value)) return "–";
   const number = Number(value), lang = language(), size = Math.abs(number);
   const short = compact === "always" || (compact && size >= 10000);
-  let text = numberFormat(lang, short ? { notation: "compact", maximumFractionDigits: digits } : { maximumFractionDigits: Number.isInteger(number) ? 0 : digits }).format(size);
+  let text = numberFormat(lang, short ? "compact" : "plain", short || !Number.isInteger(number) ? digits : 0).format(size);
   if (short && lang !== "en") text = text.replace(/(\d)(?=[^\d\s.,])/u, "$1 ");
   return signed(text, number, sign);
 }
 function formatPercent(ratio, { digits = 0, sign = false } = {}) {
   if (!isNumber(ratio)) return "–";
-  const number = Number(ratio), format = numberFormat(language(), { style: "percent", maximumFractionDigits: digits }), step = 10 ** -(digits + 2);
+  const number = Number(ratio), format = numberFormat(language(), "percent", digits), step = 10 ** -(digits + 2);
   if (!sign && number > 0 && number < step / 2) return `<${format.format(step)}`;
   if (!sign && number < 1 && number > 1 - step / 2) return `>${format.format(1 - step)}`;
   return signed(format.format(Math.abs(number)), number, sign);
@@ -63,30 +75,57 @@ function chartTip(host) {
   const doc = docOf(host), win = winOf(host);
   const panel = doc.createElement("div");
   panel.className = "orbit-ui-chart-tip"; panel.setAttribute("role", "tooltip"); panel.setAttribute("aria-hidden", "true");
+  const box = { width: 0, height: 0 }, pointer = { x: 0, y: 0 }, view = { width: 0, height: 0 };
+  let observer = null, measuring = null;
   const away = event => { if (!host.isConnected || !host.contains(event.target)) hide(); };
   const scrolled = event => { if (!panel.contains(event.target)) hide(); };
-  function place(x, y) {
-    const margin = 8, offset = 14, wide = panel.offsetWidth, tall = panel.offsetHeight;
-    let left = x + offset, top = y + offset;
-    if (left + wide > win.innerWidth - margin) left = x - offset - wide;
-    if (top + tall > win.innerHeight - margin) top = y - offset - tall;
-    left = clamp(left, margin, Math.max(margin, win.innerWidth - margin - wide));
-    top = clamp(top, margin, Math.max(margin, win.innerHeight - margin - tall));
+  function place() {
+    const viewWidth = view.width > 0 ? view.width : Infinity, viewHeight = view.height > 0 ? view.height : Infinity;
+    let left = pointer.x + TIP_OFFSET_PX, top = pointer.y + TIP_OFFSET_PX;
+    if (left + box.width > viewWidth - TIP_MARGIN_PX) left = pointer.x - TIP_OFFSET_PX - box.width;
+    if (top + box.height > viewHeight - TIP_MARGIN_PX) top = pointer.y - TIP_OFFSET_PX - box.height;
+    left = clamp(left, TIP_MARGIN_PX, Math.max(TIP_MARGIN_PX, viewWidth - TIP_MARGIN_PX - box.width));
+    top = clamp(top, TIP_MARGIN_PX, Math.max(TIP_MARGIN_PX, viewHeight - TIP_MARGIN_PX - box.height));
     panel.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+  }
+  function adopt(width, height) {
+    box.width = width; box.height = height;
+    view.width = Number(win.innerWidth) || 0; view.height = Number(win.innerHeight) || 0;
+    place();
+  }
+  function measured(entries) {
+    const entry = Array.isArray(entries) ? entries.find(item => item?.target === panel) : null;
+    if (!entry || !panel.isConnected) return;
+    const border = Array.isArray(entry.borderBoxSize) ? entry.borderBoxSize[0] : entry.borderBoxSize;
+    adopt(Number(border?.inlineSize) || Number(entry.contentRect?.width) || 0, Number(border?.blockSize) || Number(entry.contentRect?.height) || 0);
+  }
+  function measureLater() {
+    if (measuring) return;
+    const scheduler = require("../runtime/frame").frameScheduler(win);
+    measuring = scheduler.read(() => {
+      measuring = null;
+      if (!panel.isConnected) return;
+      const width = panel.offsetWidth, height = panel.offsetHeight;
+      scheduler.write(() => { if (panel.isConnected) adopt(width, height); });
+    });
   }
   function show(clientX, clientY, build) {
     if (!host.isConnected) { hide(); return; }
+    pointer.x = clientX; pointer.y = clientY;
     if (!panel.isConnected) {
       doc.body.appendChild(panel);
       doc.addEventListener("pointermove", away, true); doc.addEventListener("pointerdown", away, true); doc.addEventListener("scroll", scrolled, true);
+      if (typeof win.ResizeObserver === "function") { observer ||= new win.ResizeObserver(measured); observer.observe(panel); } else measureLater();
     }
-    if (build) { panel.replaceChildren(); build(panel); }
-    place(clientX, clientY);
+    if (build) { panel.replaceChildren(); build(panel); if (!observer) measureLater(); }
+    place();
   }
   function hide() {
     if (!panel.isConnected) return;
     panel.remove();
     doc.removeEventListener("pointermove", away, true); doc.removeEventListener("pointerdown", away, true); doc.removeEventListener("scroll", scrolled, true);
+    observer?.unobserve(panel);
+    measuring?.(); measuring = null;
   }
   return { show, hide, el: panel };
 }
@@ -186,40 +225,47 @@ function barList(parent, { items = [], max, format, limit } = {}) {
   return { el: root, set };
 }
 
-const pixels = new Map();
-let pixelContext = null;
-function themeSignature(doc) {
-  return `${doc?.body?.className || ""}|${doc?.body?.style?.cssText || ""}`;
+const resolvedColors = new Map(), readbackContexts = new WeakMap();
+const RGB_PATTERN = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[,/]\s*([\d.]+)(%?))?\s*\)$/i;
+const SRGB_PATTERN = /^color\(\s*srgb\s+([-\d.e]+)\s+([-\d.e]+)\s+([-\d.e]+)(?:\s*\/\s*([\d.]+)(%?))?\s*\)$/i;
+const alphaOf = (value, percent) => (value === undefined ? 255 : Math.round(clamp(Number(value) / (percent ? 100 : 1), 0, 1) * 255));
+function parsedColor(text) {
+  let match = RGB_PATTERN.exec(text);
+  if (match) return [Number(match[1]), Number(match[2]), Number(match[3]), alphaOf(match[4], match[5])];
+  match = SRGB_PATTERN.exec(text);
+  if (match) return [Number(match[1]) * 255, Number(match[2]) * 255, Number(match[3]) * 255, alphaOf(match[4], match[5])].map((value, index) => (index < 3 ? Math.round(clamp(value, 0, 255)) : value));
+  return null;
 }
-function rgbaOf(doc, color, themeKey = themeSignature(doc)) {
-  const cacheKey = `${themeKey}\u0000${color}`;
-  if (pixels.has(cacheKey)) return pixels.get(cacheKey);
-  let rgba = null;
+function readBack(doc, text) {
+  let context = readbackContexts.get(doc);
+  if (context === undefined) {
+    try { context = doc.createElement("canvas").getContext?.("2d", { willReadFrequently: true }) || null; } catch { context = null; }
+    readbackContexts.set(doc, context);
+  }
+  if (!context) return null;
   try {
-    pixelContext ||= doc.createElement("canvas").getContext("2d", { willReadFrequently: true });
-    pixelContext.clearRect(0, 0, 1, 1); pixelContext.fillStyle = "rgba(0, 0, 0, 0)"; pixelContext.fillStyle = color; pixelContext.fillRect(0, 0, 1, 1);
-    rgba = [...pixelContext.getImageData(0, 0, 1, 1).data];
-  } catch { rgba = null; }
-  if (pixels.size >= 512) pixels.clear();
-  pixels.set(cacheKey, rgba);
+    context.clearRect(0, 0, 1, 1); context.fillStyle = "rgba(0, 0, 0, 0)"; context.fillStyle = text; context.fillRect(0, 0, 1, 1);
+    return [...context.getImageData(0, 0, 1, 1).data];
+  } catch { return null; }
+}
+function resolvedRgba(doc, color) {
+  const text = String(color ?? "").trim();
+  if (resolvedColors.has(text)) return resolvedColors.get(text);
+  const rgba = parsedColor(text) || readBack(doc, text);
+  if (resolvedColors.size >= COLOR_CACHE_LIMIT) resolvedColors.clear();
+  resolvedColors.set(text, rgba);
   return rgba;
 }
-function shownColor(node, knownBg) {
-  const doc = docOf(node), win = winOf(node), themeKey = themeSignature(doc), layers = [];
-  if (knownBg) {
-    const rgba = rgbaOf(doc, knownBg, themeKey);
-    if (rgba && rgba[3] > 0) layers.push(rgba);
-  }
-  const start = knownBg ? node.parentElement : node;
-  for (let at = start; at?.nodeType === 1; at = at.parentElement) {
-    const rgba = rgbaOf(doc, win.getComputedStyle(at).backgroundColor, themeKey);
+const over = (base, rgba) => (rgba && rgba[3] > 0 ? base.map((value, index) => value + (rgba[index] - value) * (rgba[3] / 255)) : base);
+function compositedBackground(node) {
+  const doc = docOf(node), win = winOf(node), layers = [];
+  for (let at = node; at?.nodeType === 1; at = at.parentElement) {
+    const rgba = resolvedRgba(doc, win.getComputedStyle(at).backgroundColor);
     if (rgba && rgba[3] > 0) layers.push(rgba);
     if (rgba && rgba[3] >= 255) break;
   }
-  const bodyRgba = doc?.body ? rgbaOf(doc, win.getComputedStyle(doc.body).backgroundColor, themeKey) : null;
-  let color = bodyRgba && bodyRgba[3] >= 255 ? [bodyRgba[0], bodyRgba[1], bodyRgba[2]]
-    : doc?.body?.classList?.contains("theme-dark") ? [30, 30, 30] : [255, 255, 255];
-  for (const [r, g, b, a] of layers.reverse()) color = color.map((v, i) => v + ([r, g, b][i] - v) * (a / 255));
+  let color = doc?.body?.classList?.contains("theme-dark") ? [30, 30, 30] : [255, 255, 255];
+  for (const rgba of layers.reverse()) color = over(color, rgba);
   return color;
 }
 const luminance = ([r, g, b]) => [r, g, b].map(v => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
@@ -230,50 +276,54 @@ function segmentBar(parent, { parts = [], tall = false, format = value => format
   root.setAttribute("role", "group");
   if (label) root.setAttribute("aria-label", label);
   const tip = chartTip(root), win = winOf(root);
-  let list = [], total = 0, active = 0, observer = null, width = -1;
+  let list = [], total = 0, active = 0, observer = null, width = -1, described = null, reading = null, stale = true;
   const blocks = () => [...root.children];
-  function describe(block, clientX, clientY) {
-    const part = list[blocks().indexOf(block)];
-    if (!part) return;
+  function describe(part, clientX, clientY) {
     const share = total ? part.value / total : 0;
-    tip.show(clientX, clientY, panel => {
+    tip.show(clientX, clientY, described === part ? null : panel => {
       tipTitle(panel, part.label ?? "");
       tipRow(panel, { color: part.color, shape: "square", label: formatPercent(share), value: format(part.value, part) });
     });
+    described = part;
   }
-  function layout() {
-    if (!tall || !root.isConnected) return;
-    const measured = [];
+  function measure() {
+    reading = null;
+    if (!tall) return;
+    if (!root.isConnected) { destroy(); return; }
+    const doc = docOf(root), surface = compositedBackground(root), found = [];
+    width = root.clientWidth;
     for (const block of blocks()) {
       const text = block.firstElementChild;
       if (!text) continue;
-      text.hidden = false;
-      measured.push({ block, text });
+      found.push({ block, text, clipped: text.scrollWidth + SEGMENT_TEXT_ROOM_PX > block.clientWidth, light: luminance(over(surface, resolvedRgba(doc, win.getComputedStyle(block).backgroundColor))) > LIGHT_INK_LUMINANCE });
     }
-    width = root.clientWidth;
-    for (const item of measured) {
-      item.overflow = item.text.scrollWidth + 12 > item.block.clientWidth;
-      item.light = luminance(shownColor(item.block)) > 0.42;
-    }
-    for (const item of measured) {
-      item.text.hidden = item.overflow;
-      item.block.classList.toggle("is-light", item.light);
-    }
+    stale = false;
+    require("../runtime/frame").frameScheduler(win).write(() => {
+      for (const item of found) {
+        item.text.classList.toggle("is-clipped", item.clipped);
+        item.block.classList.toggle("is-light", item.light);
+      }
+    });
   }
-  const scheduleLayout = frameBatched(() => {
-    if (!root.isConnected) { destroy(); return; }
-    if (root.clientWidth !== width) layout();
-  }, () => win);
+  function scheduleLayout() {
+    if (!tall || reading) return;
+    reading = require("../runtime/frame").frameScheduler(win).read(measure);
+  }
   function arm() {
-    if (!tall || observer || !win.ResizeObserver) return;
-    observer = new win.ResizeObserver(() => scheduleLayout());
+    if (!tall || observer || typeof win.ResizeObserver !== "function") return;
+    observer = new win.ResizeObserver(entries => {
+      if (!root.isConnected) { destroy(); return; }
+      const entry = Array.isArray(entries) ? entries.find(item => item?.target === root && item.contentRect) : null;
+      if (stale || !entry || Math.round(entry.contentRect.width) !== width) scheduleLayout();
+    });
     observer.observe(root);
   }
-  function destroy() { scheduleLayout.cancel(); observer?.disconnect(); observer = null; width = -1; tip.hide(); }
+  function destroy() { reading?.(); reading = null; observer?.disconnect(); observer = null; width = -1; stale = true; tip.hide(); }
   function set(next) {
     list = (Array.isArray(next) ? next : []).filter(part => Number(part.value) > 0).map(part => ({ ...part, value: Number(part.value) }));
     total = list.reduce((sum, part) => sum + part.value, 0);
     active = Math.min(active, Math.max(0, list.length - 1));
+    described = null;
     root.replaceChildren();
     list.forEach((part, index) => {
       const block = el(root, "span", "orbit-ui-segbar-part"), share = total ? part.value / total : 0;
@@ -283,13 +333,15 @@ function segmentBar(parent, { parts = [], tall = false, format = value => format
       block.setAttribute("role", "img");
       block.setAttribute("aria-label", `${part.label ?? ""}: ${format(part.value, part)} (${formatPercent(share)})`);
       if (focusable) block.tabIndex = index === active ? 0 : -1;
-      if (tall) el(block, "span", "orbit-ui-segbar-text", print === "value" ? format(part.value, part) : formatPercent(share));
-      block.addEventListener("pointermove", event => describe(block, event.clientX, event.clientY));
-      block.addEventListener("pointerleave", () => tip.hide());
-      block.addEventListener("focus", () => { const box = block.getBoundingClientRect(); describe(block, box.left + box.width / 2, box.bottom); });
-      block.addEventListener("blur", () => tip.hide());
+      if (tall) el(block, "span", "orbit-ui-segbar-text is-clipped", print === "value" ? format(part.value, part) : formatPercent(share));
+      const leave = () => { tip.hide(); described = null; };
+      block.addEventListener("pointermove", event => describe(part, event.clientX, event.clientY));
+      block.addEventListener("pointerleave", leave);
+      block.addEventListener("focus", () => { const box = block.getBoundingClientRect(); describe(part, box.left + box.width / 2, box.bottom); });
+      block.addEventListener("blur", leave);
     });
-    arm(); layout();
+    stale = true;
+    arm(); scheduleLayout();
   }
   root.addEventListener("keydown", event => {
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
@@ -313,7 +365,7 @@ function meter(parent, { value = 0, max = 100, color, label } = {}) {
   const fill = el(root, "span", "orbit-ui-meter-fill");
   function set(next) {
     const number = clamp(Number(next) || 0, 0, max > 0 ? max : 0), ratio = max > 0 ? number / max : 0;
-    fill.style.width = `${ratio * 100}%`;
+    fill.style.setProperty("--orbit-ui-meter-ratio", String(ratio));
     root.setAttribute("aria-valuenow", String(number)); root.setAttribute("aria-valuetext", formatPercent(ratio));
   }
   set(value);
@@ -353,7 +405,7 @@ function legend(parent, { items = [], onToggle } = {}) {
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
-function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort, onSort, decorate } = {}) {
+function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort, onSort, decorate, page = DATA_TABLE_PAGE_ROWS } = {}) {
   ensureKitStyles(parent, "charts");
   const doc = docOf(parent);
   const tracks = columns.map((column, index) => (typeof column.width === "number" ? `${column.width}px` : column.width) || (index ? "minmax(52px, 1fr)" : "minmax(0, 1.6fr)"));
@@ -363,7 +415,9 @@ function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort
   list.setAttribute("role", "table");
   const head = el(list, "div", "orbit-ui-thead");
   head.setAttribute("role", "row");
-  let data = [];
+  head.setAttribute("aria-rowindex", "1");
+  const pageRows = Math.max(1, Math.floor(Number(page)) || DATA_TABLE_PAGE_ROWS);
+  let data = [], drawn = 0, more = null, moreRow = null;
   let order = sort?.id !== undefined ? { id: sort.id, dir: /^asc/.test(sort.dir) ? "asc" : "desc" } : null;
   const numeric = column => (column.align ? column.align === "end" : data.some(row => typeof row[column.id] === "number"));
   const headers = new Map();
@@ -376,7 +430,7 @@ function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort
     th.addEventListener("click", () => {
       const dir = order?.id === column.id ? (order.dir === "asc" ? "desc" : "asc") : numeric(column) ? "desc" : "asc";
       order = { id: column.id, dir };
-      render(); onSort?.(column.id, dir);
+      render(false); onSort?.(column.id, dir);
     });
     headers.set(column.id, { cell, th });
   }
@@ -431,7 +485,22 @@ function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort
   const pool = [];
   const SENTINEL = Symbol("unset");
 
-  function render() {
+  function showMore(left) {
+    if (left <= 0 && !more) return;
+    if (!more) {
+      const { sentinel, nextCount } = require("./windowed-list");
+      moreRow = el(list, "div", "orbit-ui-data-table-more");
+      moreRow.setAttribute("role", "row");
+      const holder = el(moreRow, "div");
+      holder.setAttribute("role", "cell");
+      more = sentinel(holder, { more: () => { drawn = nextCount(drawn, data.length, pageRows); render(false); }, label: count => `${t("Show more")} +${count}` });
+    }
+    if (list.lastElementChild !== moreRow) list.appendChild(moreRow);
+    moreRow.hidden = left <= 0;
+    more.update(left);
+  }
+
+  function render(fresh) {
     const curLang = language();
     const numbers = columns.map(column => numeric(column));
     for (let c = 0; c < columns.length; c++) {
@@ -443,8 +512,11 @@ function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort
       else cell.removeAttribute("aria-sort");
     }
     const items = sorted();
-    const frag = items.length > pool.length && typeof doc?.createDocumentFragment === "function" ? doc.createDocumentFragment() : null;
-    for (let i = 0; i < items.length; i++) {
+    const count = Math.min(items.length, Math.max(drawn, pageRows));
+    drawn = count;
+    list.setAttribute("aria-rowcount", String(items.length + 1));
+    const frag = count > pool.length && typeof doc?.createDocumentFragment === "function" ? doc.createDocumentFragment() : null;
+    for (let i = 0; i < count; i++) {
       const item = items[i];
       let rec = pool[i];
       if (!rec) {
@@ -467,6 +539,8 @@ function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort
         rec.line.removeAttribute("aria-current");
         if (!rec.line.parentNode) list.appendChild(rec.line);
       }
+      const rowIndex = String(i + 2);
+      if (rec.line.getAttribute("aria-rowindex") !== rowIndex) rec.line.setAttribute("aria-rowindex", rowIndex);
       for (let c = 0; c < columns.length; c++) {
         const column = columns[c];
         const cell = rec.cells[c];
@@ -476,7 +550,7 @@ function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort
         }
         const value = item[column.id];
         const pureFormat = !column.format || column.format.length <= 1;
-        if (pureFormat && rec.prevValues[c] === value && rec.lang === curLang) continue;
+        if (!fresh && pureFormat && rec.prevValues[c] === value && rec.lang === curLang) continue;
         rec.prevValues[c] = value;
         const shown = column.format
           ? column.format(value, item)
@@ -497,21 +571,22 @@ function dataTable(parent, { columns = [], rows = [], sticky = true, onRow, sort
       decorate?.(rec.line, item);
     }
     if (frag) list.appendChild(frag);
-    for (let i = items.length; i < pool.length; i++) {
+    for (let i = count; i < pool.length; i++) {
       if (pool[i].line.parentNode) pool[i].line.remove();
     }
+    showMore(items.length - count);
   }
 
-  const set = next => { data = Array.isArray(next) ? next : []; render(); };
+  const set = next => { data = Array.isArray(next) ? next : []; render(true); };
   set(rows);
-  return { el: list, set };
+  return { el: list, set, destroy: () => { more?.disconnect(); more = null; moreRow?.remove(); moreRow = null; } };
 }
 
 const sizeOf = size => { const match = /^(\d{1,2})x(\d{1,2})$/.exec(String(size ?? "")); return match ? [Math.max(1, Number(match[1])), Math.max(1, Number(match[2]))] : null; };
 const homes = new WeakMap();
 const FLIP = "orbit-ui-flip";
 
-function widgetGrid(parent, { label, editing = false, onReorder, even = true } = {}) {
+function widgetGrid(parent, { label, editing = false, onReorder, onFit, even = true } = {}) {
   ensureKitStyles(parent, "charts");
   const root = el(parent, "div", "orbit-ui-widget-grid");
   root.setAttribute("role", "list");
@@ -520,38 +595,50 @@ function widgetGrid(parent, { label, editing = false, onReorder, even = true } =
   const tiles = new Map(), byElement = new Map();
   const status = el(root, "div", "orbit-ui-sr");
   status.setAttribute("role", "status");
-  let columns = 0, width = -1, observer = null, editingOn = false, drag = null;
+  let columns = 0, width = -1, observer = null, editingOn = false, drag = null, metrics = null;
 
   const motion = () => {
-    const style = win.getComputedStyle(root);
+    const style = win.getComputedStyle(root), duration = parseFloat(style.getPropertyValue("--orbit-ui-fast"));
     return { reduce: Boolean(win.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches),
-      duration: parseFloat(style.getPropertyValue("--orbit-ui-slow")) || 180, easing: style.getPropertyValue("--orbit-ui-ease").trim() || "ease" };
+      duration: Number.isFinite(duration) ? duration : WIDGET_GLIDE_MS, easing: style.getPropertyValue("--orbit-ui-ease").trim() || "ease" };
   };
   const elements = () => [...root.children].filter(node => byElement.has(node));
   const order = () => elements().map(node => byElement.get(node).id);
   function place(tile) {
     const [wide, high] = sizeOf(tile.size) || [2, 2], span = columns ? Math.min(wide, columns) : wide;
-    tile.el.style.gridColumn = `span ${span}`; tile.el.style.gridRow = `span ${high}`;
+    const gridColumn = `span ${span}`, gridRow = `span ${high}`;
+    if (tile.el.style.gridColumn !== gridColumn) tile.el.style.gridColumn = gridColumn;
+    if (tile.el.style.gridRow !== gridRow) tile.el.style.gridRow = gridRow;
   }
-  function fit() {
+  function readMetrics() {
+    const style = win.getComputedStyle(root);
+    metrics = { gap: parseFloat(style.columnGap) || 12, cell: parseFloat(style.getPropertyValue("--orbit-ui-widget-min")) || 164, page: style.getPropertyValue("--orbit-ui-widget-page").trim() };
+  }
+  function fit(measured) {
     arm();
-    const box = root.clientWidth;
-    if (!box) return;
+    const box = measured ?? root.clientWidth;
+    if (!box) return false;
+    if (measured === undefined || !metrics) readMetrics();
+    const resized = box !== width;
     width = box;
-    const style = win.getComputedStyle(root), gap = parseFloat(style.columnGap) || 12, cell = parseFloat(style.getPropertyValue("--orbit-ui-widget-min")) || 164;
-    columns = clamp(Math.floor((box + gap) / (cell + gap)), 2, 12);
-    if (even && columns > 4 && columns % 2) columns--;
-    root.style.setProperty("--orbit-ui-widget-cols", String(columns));
-    if (!style.getPropertyValue("--orbit-ui-widget-page").trim() || root.style.getPropertyValue("--orbit-ui-widget-page")) {
+    let next = clamp(Math.floor((box + metrics.gap) / (metrics.cell + metrics.gap)), 2, 12);
+    if (even && next > 4 && next % 2) next--;
+    const regrouped = next !== columns;
+    columns = next;
+    if (root.style.getPropertyValue("--orbit-ui-widget-cols") !== String(columns)) root.style.setProperty("--orbit-ui-widget-cols", String(columns));
+    if (!metrics.page || root.style.getPropertyValue("--orbit-ui-widget-page")) {
       root.style.setProperty("--orbit-ui-widget-page", root.closest(".mod-left-split, .mod-right-split, .workspace-drawer") ? "var(--background-secondary)" : "var(--background-primary)");
     }
     for (const tile of tiles.values()) place(tile);
+    return regrouped || resized;
   }
   function arm() {
     if (observer || !win.ResizeObserver) return;
-    observer = new win.ResizeObserver(() => {
+    observer = new win.ResizeObserver(entries => {
       if (!root.isConnected) { stop(); return; }
-      if (root.clientWidth !== width) fit();
+      const entry = Array.isArray(entries) ? entries.find(item => item?.target === root && item.contentRect) : null;
+      const box = entry ? Math.round(entry.contentRect.width) : root.clientWidth;
+      if (box !== width && fit(box)) onFit?.(columns, width);
     });
     observer.observe(root);
   }
@@ -593,6 +680,7 @@ function widgetGrid(parent, { label, editing = false, onReorder, even = true } =
   function remove(id) {
     const tile = tiles.get(id);
     if (!tile) return null;
+    tile.setBusy?.(false);
     if (drag?.tile === tile) endDrag(false);
     flip(() => { tile.el.remove(); tiles.delete(id); byElement.delete(tile.el); homes.delete(tile.el); tile.el.removeAttribute("role"); }, tile.el);
     return tile;
@@ -627,7 +715,7 @@ function widgetGrid(parent, { label, editing = false, onReorder, even = true } =
     if (!editingOn || drag || event.button !== 0 || event.target.closest?.("button:not(.orbit-ui-widget-grip), input, select, textarea, a, [contenteditable='true']")) return;
     event.preventDefault();
     try { tile.el.setPointerCapture(event.pointerId); } catch { return; }
-    drag = { tile, pointer: event.pointerId, x0: event.clientX, y0: event.clientY, x: event.clientX, y: event.clientY, lifted: false, start: order(), last: null, frame: 0 };
+    drag = { tile, pointer: event.pointerId, x0: event.clientX, y0: event.clientY, x: event.clientX, y: event.clientY, lifted: false, start: order(), last: null, frame: null };
     for (const [type, listener] of DRAG_EVENTS) tile.el.addEventListener(type, listener);
     docOf(root).addEventListener("keydown", onKey, true);
   }
@@ -677,11 +765,11 @@ function widgetGrid(parent, { label, editing = false, onReorder, even = true } =
     if (!scroller) return;
     const box = scroller.getBoundingClientRect(), zone = 48;
     const push = drag.y < box.top + zone ? drag.y - box.top - zone : drag.y > box.bottom - zone ? drag.y - box.bottom + zone : 0;
-    if (!push) { win.cancelAnimationFrame(drag.frame); drag.frame = 0; return; }
+    if (!push) { drag.frame?.(); drag.frame = null; return; }
     if (drag.frame) return;
-    drag.frame = win.requestAnimationFrame(() => {
+    drag.frame = require("../runtime/frame").nextFrame(win, () => {
       if (!drag) return;
-      drag.frame = 0;
+      drag.frame = null;
       const before = scroller.scrollTop;
       scroller.scrollTop += clamp(push / zone, -1, 1) * 14;
       if (scroller.scrollTop !== before) { follow(); hover(); mark(); }
@@ -701,7 +789,7 @@ function widgetGrid(parent, { label, editing = false, onReorder, even = true } =
     if (!drag) return;
     const { tile, lifted, start, pointer, frame, slot } = drag, node = tile.el;
     drag = null;
-    win.cancelAnimationFrame(frame);
+    frame?.();
     for (const [type, listener] of DRAG_EVENTS) node.removeEventListener(type, listener);
     docOf(root).removeEventListener("keydown", onKey, true);
     try { if (node.hasPointerCapture?.(pointer)) node.releasePointerCapture(pointer); } catch {}
@@ -721,10 +809,10 @@ function widgetGrid(parent, { label, editing = false, onReorder, even = true } =
   }
 
   const internals = { startDrag, moveBy, place, flip, remove, editing: () => editingOn };
-  const destroy = () => { stop(); root.remove(); };
+  const destroy = () => { stop(); for (const tile of tiles.values()) tile.setBusy?.(false); root.remove(); };
   arm();
   setEditing(editing);
-  return { el: root, add, remove, order, setEditing, fit, move, destroy };
+  return { el: root, add, remove, order, setEditing, fit: () => { fit(); }, move, destroy };
 }
 
 function sizeGlyph(parent, wide, high) {
@@ -765,8 +853,8 @@ function widget(target, { id, title = "", icon, size = "2x2", sizes, caption, to
     if (action.id) button.dataset.action = String(action.id);
   }
   if (menu) {
-    const more = iconButton(tools, { icon: "more-horizontal", label: t("More"), size: "small", onClick: () => popover(more, menu, { placement: "bottom-end" }) });
-    more.setAttribute("aria-haspopup", "dialog"); more.dataset.action = "menu";
+    const more = iconButton(tools, { icon: "more-horizontal", label: t("More"), size: "small", onClick: () => popover(more, menu, { placement: "bottom-end", kind: "menu" }) });
+    more.setAttribute("aria-haspopup", "menu"); more.dataset.action = "menu";
   }
   const picker = el(head, "div", "orbit-ui-segmented mod-icons orbit-ui-widget-sizes");
   picker.setAttribute("role", "radiogroup"); picker.setAttribute("aria-label", t("Resize"));

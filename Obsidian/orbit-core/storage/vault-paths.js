@@ -3,9 +3,27 @@
 const PHYSICAL_TTL = 2000;
 const PHYSICAL_BACKSTOP = 600000;
 const PHYSICAL_MAX = 20000;
-const physicalChecks = new Map();
-const baseRealpaths = new Map();
-const dirRealpaths = new Map();
+const PATH_CHECKS_REGISTRY_KEY = Symbol.for("orbit.vaultPaths.v1");
+const BASE_REALPATHS_MAX = 256;
+const DIR_REALPATHS_MAX = 4096;
+
+function isPathCheckRegistry(value) {
+  return Boolean(value) && typeof value === "object"
+    && [value.checks, value.bases, value.dirs].every(map => map && typeof map.get === "function" && typeof map.delete === "function")
+    && Boolean(value.forgotten) && typeof value.forgotten.has === "function" && typeof value.forgotten.add === "function";
+}
+
+function pathCheckRegistry() {
+  const existing = globalThis[PATH_CHECKS_REGISTRY_KEY];
+  if (isPathCheckRegistry(existing)) return existing;
+  const registry = { checks: new Map(), bases: new Map(), dirs: new Map(), forgotten: new Set() };
+  try {
+    Object.defineProperty(globalThis, PATH_CHECKS_REGISTRY_KEY, { value: registry, configurable: true, enumerable: false, writable: false });
+  } catch {
+    globalThis[PATH_CHECKS_REGISTRY_KEY] = registry;
+  }
+  return registry;
+}
 
 function normalizePath(value) {
   return String(value ?? "").replace(/\\/g, "/");
@@ -44,34 +62,73 @@ function safePath(path, extension = "md") {
       && !EXCLUDED_FOLDER_SEGMENT.test(part));
 }
 
-function forgetPhysicalPaths() {
-  physicalChecks.clear();
-  baseRealpaths.clear();
-  dirRealpaths.clear();
+function vaultRelative(path) {
+  return normalizePath(path).replace(/^\/+|\/+$/g, "");
+}
+
+function namedRelatives(paths) {
+  const list = typeof paths === "string" ? [paths] : Array.isArray(paths) ? paths : [];
+  const relatives = list.map(path => (typeof path === "string" ? vaultRelative(path) : ""));
+  return relatives.length && relatives.every(Boolean) ? relatives : null;
+}
+
+function forgetPhysicalPaths(paths) {
+  const registry = pathCheckRegistry();
+  const relatives = namedRelatives(paths);
+  if (relatives) {
+    for (const relative of relatives) registry.forgotten.add(relative);
+    return;
+  }
+  registry.forgotten.clear();
+  registry.checks.clear();
+  registry.bases.clear();
+  registry.dirs.clear();
+}
+
+function coveredByForgotten(forgotten, relative) {
+  if (forgotten.has(relative)) return true;
+  for (let slash = relative.indexOf("/"); slash >= 0; slash = relative.indexOf("/", slash + 1)) {
+    if (forgotten.has(relative.slice(0, slash))) return true;
+  }
+  return false;
+}
+
+function applyForgotten(registry) {
+  const { forgotten } = registry;
+  if (!forgotten.size) return;
+  for (const [key, entry] of registry.checks) {
+    if (coveredByForgotten(forgotten, entry.relative)) registry.checks.delete(key);
+  }
+  for (const [key, entry] of registry.dirs) {
+    if (coveredByForgotten(forgotten, entry.relDir)) registry.dirs.delete(key);
+  }
+  forgotten.clear();
 }
 
 function resolveBaseRealpath(fs, base, now) {
-  const cached = baseRealpaths.get(base);
+  const { bases } = pathCheckRegistry();
+  const cached = bases.get(base);
   if (cached && now - cached.at < PHYSICAL_TTL) return cached.root;
   if (!fs.existsSync(base)) return null;
   const root = fs.realpathSync(base);
-  if (baseRealpaths.size >= 256) baseRealpaths.clear();
-  baseRealpaths.set(base, { at: now, root });
+  if (bases.size >= BASE_REALPATHS_MAX) bases.clear();
+  bases.set(base, { at: now, root });
   return root;
 }
 
 function resolveDirEntry(fs, paths, base, root, relDir, now) {
+  const { dirs } = pathCheckRegistry();
   const key = `${base}\0${relDir}`;
-  const cached = dirRealpaths.get(key);
+  const cached = dirs.get(key);
   if (cached && now - cached.at < PHYSICAL_TTL) return cached;
   const dirTarget = fs.realpathSync(paths.join(base, relDir));
   const resolved = paths.relative(root, dirTarget);
   const visible = resolved.split(paths.sep).join("/");
   const outside = resolved === ".." || resolved.startsWith(`..${paths.sep}`) || paths.isAbsolute(resolved)
     || Boolean(resolved && !safePath(`${visible}/probe.md`));
-  const entry = { at: now, visible, outside };
-  if (dirRealpaths.size >= 4096) dirRealpaths.clear();
-  dirRealpaths.set(key, entry);
+  const entry = { at: now, visible, outside, relDir: vaultRelative(relDir) };
+  if (dirs.size >= DIR_REALPATHS_MAX) dirs.clear();
+  dirs.set(key, entry);
   return entry;
 }
 
@@ -141,9 +198,12 @@ function checkPhysicalPath(base, relative, allowHiddenRoots = []) {
 }
 
 function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
+  const registry = pathCheckRegistry();
+  applyForgotten(registry);
+  const { checks } = registry;
   const key = `${base}\0${relative}\0${allowHiddenRoots.join("\0")}`;
   const now = Date.now();
-  const cached = physicalChecks.get(key);
+  const cached = checks.get(key);
   if (cached && now - cached.at < (hiddenPath(relative) ? PHYSICAL_TTL : PHYSICAL_BACKSTOP)) {
     if (cached.outside) throw new Error("Source resolves outside the vault or into a protected path.");
     return;
@@ -155,8 +215,8 @@ function assertPhysicalPath(base, relative, { allowHiddenRoots = [] } = {}) {
     if (error?.physical !== true) throw error;
     outside = true;
   }
-  if (physicalChecks.size >= PHYSICAL_MAX) physicalChecks.clear();
-  physicalChecks.set(key, { at: now, outside });
+  if (checks.size >= PHYSICAL_MAX) checks.clear();
+  checks.set(key, { at: now, outside, relative: vaultRelative(relative) });
   if (outside) throw new Error("Source resolves outside the vault or into a protected path.");
 }
 
@@ -175,6 +235,11 @@ function parentFolders(path) {
 }
 
 module.exports = {
+  ARCHIVE_FOLDER_SEGMENT,
+  EXCLUDED_FOLDER_SEGMENT,
+  PATH_CHECKS_REGISTRY_KEY,
+  BASE_REALPATHS_MAX,
+  DIR_REALPATHS_MAX,
   normalizePath,
   within,
   archivedPath,

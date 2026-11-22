@@ -392,6 +392,27 @@ describe("loading: the visual side of a load (contract section 5)", () => {
     assert.equal(clock.pending, 0);
   });
 
+  it("a busy control that cannot hold content, a select, an input or a text area, takes aria-busy without a spinner inside it", async () => {
+    const { clock, doc, loading } = environment();
+    const steps = ["select", "input", "textarea"].map(tag => {
+      const control = doc.body.appendChild(doc.createElement(tag));
+      const step = deferred();
+      return { control, step, running: loading.runBusy(control, () => step.promise) };
+    });
+    await clock.advance(loading.BUSY_DELAY_MS);
+    for (const { control } of steps) {
+      assert.equal(control.children.length, 0, control.tagName);
+      assert.equal(control.getAttribute("aria-busy"), "true", control.tagName);
+      assert.ok(control.classList.contains("is-busy") && !control.classList.contains("is-busy-centred"), control.tagName);
+    }
+    for (const { step, running } of steps) {
+      step.resolve();
+      await running;
+    }
+    for (const { control } of steps) assert.ok(control.getAttribute("aria-busy") === null && !control.classList.contains("is-busy"), control.tagName);
+    assert.equal(clock.pending, 0);
+  });
+
   it("a busy button never changes its width: the spinner takes the icon slot, and a button with a label only shows it centred over its transparent label", async () => {
     const { clock, doc, loading, kit } = environment();
     const withIcon = kit.button(doc.body, { label: "Save", icon: "save" });

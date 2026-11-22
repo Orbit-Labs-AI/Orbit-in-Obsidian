@@ -4,7 +4,7 @@ body .orbit-changes-view.view-content { --orbit-changes-rail: 264px; display: fl
 .orbit-changes-people { margin-inline-end: 6px; }
 .orbit-changes-body { flex: 1 1 auto; display: grid; grid-template-columns: var(--orbit-changes-rail) minmax(0, 1fr); min-height: 0; }
 .orbit-changes-rail { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 6px 24px; border-inline-end: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }
-.orbit-changes-rail > .orbit-ui-empty { padding-top: 32px; }
+.orbit-changes-rail > :is(.orbit-ui-load-content, .orbit-ui-load-empty) > .orbit-ui-empty { padding-top: 32px; }
 .orbit-changes-nodes { position: relative; padding-inline-start: var(--orbit-changes-graph, 22px); }
 .orbit-changes-graph { position: absolute; top: 0; inset-inline-start: 0; overflow: hidden; pointer-events: none; }
 .orbit-changes-nodes > .orbit-ui-row { grid-template-rows: 18px 16px; row-gap: 3px; align-content: center; height: var(--orbit-changes-row, 44px); column-gap: 6px; padding-inline: 6px 8px; user-select: none; }
@@ -37,10 +37,7 @@ body .orbit-changes-since-icon svg { width: 12px; height: 12px; }
 .orbit-changes-halo { fill: none; stroke: var(--interactive-accent); stroke-width: 1.5; opacity: 0; }
 .orbit-changes-node.is-selected .orbit-changes-halo { opacity: 1; }
 .orbit-changes-node.is-dimmed { opacity: .3; }
-.orbit-changes-diff { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 0 48px; color: var(--text-normal); font-family: var(--font-text); font-size: 13px; transition: opacity var(--orbit-ui-fast) ease; }
-.orbit-changes-diff.is-busy { opacity: .6; }
-.orbit-changes-loading { display: flex; align-items: center; gap: 8px; padding: 16px 18px; color: var(--text-muted); font: 13px / 1.4 var(--font-interface); }
-.orbit-changes-error { margin: 12px 16px; }
+.orbit-changes-diff { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 0 48px; color: var(--text-normal); font-family: var(--font-text); font-size: 13px; }
 .orbit-changes-caption { min-height: 32px; padding: 4px 16px 4px 18px; font-family: var(--font-interface); }
 .orbit-changes-caption-who { display: inline-flex; align-items: center; gap: 6px; }
 .orbit-changes-caption-who .orbit-person { width: 18px; height: 18px; min-width: 18px; font-size: 7.5px; }
@@ -82,13 +79,13 @@ body button.orbit-changes-fold {
 body button.orbit-changes-fold:hover { background: var(--orbit-ui-hover, var(--background-modifier-hover)); color: var(--text-normal); }
 body button.orbit-changes-fold:focus-visible { outline: 2px solid var(--orbit-ui-focus-color, var(--interactive-accent)); outline-offset: -2px; }
 body button.orbit-changes-fold > svg { flex: none; width: 14px; height: 14px; }
-.orbit-changes-diff > .orbit-ui-empty { padding-top: 40px; }
+.orbit-changes-diff > :is(.orbit-ui-load-content, .orbit-ui-load-empty) > .orbit-ui-empty { padding-top: 40px; }
 @container (max-width: 760px) { .orbit-changes-body { --orbit-changes-rail: 232px; } }
 @container (max-width: 560px) {
   .orbit-changes-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(132px, 38%) minmax(0, 1fr); }
   .orbit-changes-rail { border-inline-end: 0; border-bottom: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }
 }
-@media (prefers-reduced-motion: reduce) { .orbit-changes-node, .orbit-changes-diff, body button.orbit-changes-fold { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .orbit-changes-node, body button.orbit-changes-fold { transition: none; } }
 body :is(.orbit-changes-view.view-content, .orbit-changes-body, .orbit-changes-nodes > .orbit-ui-row > .mod-detail, .orbit-changes-since-icon, .orbit-changes-stats,
-  .orbit-changes-loading, .orbit-changes-caption-who, .orbit-changes-props, .orbit-changes-context, .orbit-changes-line, .orbit-changes-half, .orbit-changes-pair,
+  .orbit-changes-caption-who, .orbit-changes-props, .orbit-changes-context, .orbit-changes-line, .orbit-changes-half, .orbit-changes-pair,
   button.orbit-changes-fold)[hidden] { display: none; }

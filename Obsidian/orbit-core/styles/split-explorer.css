@@ -154,7 +154,7 @@
   line-height: var(--line-height-normal);
 }
 
-.split-explorer-recent > .setting-group,
+.split-explorer-recent .setting-group,
 .split-explorer-recent + .setting-group {
   margin-top: var(--size-4-6);
 }
@@ -214,6 +214,7 @@
 
 .split-explorer-help code {
   font-family: var(--font-monospace);
+  white-space: pre-wrap;
 }
 
 .split-explorer-rule-status {
@@ -429,10 +430,6 @@
   color: var(--icon-color-active, var(--text-accent));
 }
 
-.split-explorer-help code {
-  white-space: pre-wrap;
-}
-
 .split-explorer-pane > .nav-header {
   padding: 0;
 }
@@ -467,6 +464,11 @@
 .split-explorer-pane-folded .split-explorer-empty,
 .split-explorer-pane-folded .nav-header {
   display: none !important;
+}
+
+.split-explorer-pane-folded > .workspace-leaf-resize-handle,
+.workspace-tabs:has(+ .split-explorer-pane-folded) > .workspace-leaf-resize-handle {
+  display: none;
 }
 
 .split-explorer-pane-mark.is-active {
@@ -598,4 +600,19 @@ body.split-explorer-unified .mod-left-split .workspace-tabs:has(+ .split-explore
 
 .split-explorer-review-more {
   height: 1px;
+}
+
+.split-explorer-label[hidden],
+.split-explorer-label-icon[hidden],
+.split-explorer-empty[hidden],
+.split-explorer-status-head[hidden],
+.split-explorer-stats[hidden],
+.split-explorer-row[hidden],
+.split-explorer-switcher-wrap[hidden],
+.split-explorer-switcher[hidden],
+.split-explorer-actions[hidden],
+.split-explorer-pane-mark[hidden],
+.split-explorer-review-text[hidden],
+.split-explorer-review-steps[hidden] {
+  display: none;
 }

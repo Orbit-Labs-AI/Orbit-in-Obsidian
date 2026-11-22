@@ -2,31 +2,13 @@
 
 const { Component, MarkdownRenderer } = require("obsidian");
 const { t } = require("../runtime/i18n");
-const { sanitizeRenderedDom } = require("../markdown/safe-markdown");
+const { sanitizeRenderedDom, safeUrl } = require("../markdown/safe-markdown");
 const { ensureKitStyles } = require("../ui/kit-styles");
 
-const ALLOWED_PROTOCOLS = /^(?:https?:|mailto:)/i;
-const URL_SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
-const REMOTE_MEDIA_URL = /^(?:https?:|\/\/)/i;
 const SAFE_AUTOLINK = /^<(?:https?:\/\/|mailto:)[^\s<>]+>$/i;
 const MEDIA_TAGS = new Set(["IMG", "SOURCE", "PICTURE", "VIDEO", "AUDIO", "TRACK"]);
-const URL_ATTRS = ["href", "xlink:href", "src", "action", "formaction", "poster", "data"];
-
-function compactProtocol(value) {
-  return String(value ?? "").replace(/[\u0000-\u001f\u007f\s]+/g, "");
-}
-
-function isUnsafeExternalUrl(value) {
-  const decoded = compactProtocol(value);
-  if (!decoded) return false;
-  if (decoded.startsWith("//")) return true;
-  return URL_SCHEME.test(decoded) && !ALLOWED_PROTOCOLS.test(decoded);
-}
-
-function isBlockedMediaUrl(value) {
-  const decoded = compactProtocol(value);
-  return isUnsafeExternalUrl(decoded) || REMOTE_MEDIA_URL.test(decoded);
-}
+const URL_ATTRIBUTES = new Set(["href", "xlink:href", "src", "action", "formaction", "poster", "data", "background", "srcset"]);
+const URL_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 
 function escapeTagSegment(segment) {
   if (!segment.includes("<")) return segment;
@@ -169,42 +151,41 @@ function collectElements(root) {
   return out;
 }
 
+function urlOutsideVault(value) {
+  const url = String(value ?? "").replace(/[\u0000-\u001f\u007f\s]+/g, "");
+  return url.startsWith("//") || url.startsWith("\\\\") || (URL_SCHEME.test(url) && !/^mailto:/i.test(url));
+}
+
+function srcsetUrls(value) {
+  return String(value ?? "").split(",").map(part => part.trim().split(/\s+/)[0]).filter(Boolean);
+}
+
+function attributeNames(node) {
+  const attributes = node.attributes;
+  if (attributes && typeof attributes.length === "number") return Array.from(attributes, attribute => attribute.name);
+  if (attributes && typeof attributes === "object") return Object.keys(attributes);
+  return [...URL_ATTRIBUTES].filter(name => node.getAttribute?.(name) != null);
+}
+
 function sanitizeCommentDom(root) {
-  sanitizeRenderedDom(root);
-  if (!root || (typeof root.querySelectorAll !== "function" && !root.children)) return root;
-  const nodes = collectElements(root);
-  for (const node of nodes) {
-    if (!node || !node.parentNode) continue;
+  if (!root || (typeof root.querySelectorAll !== "function" && !root.children)) return sanitizeRenderedDom(root);
+  for (const node of collectElements(root)) {
+    if (!node?.parentNode) continue;
     const tag = String(node.tagName || "").toUpperCase();
-    const rawAttrs = node.attributes;
-    const attrs = rawAttrs && typeof rawAttrs.length === "number"
-      ? Array.from(rawAttrs).map(a => a.name)
-      : rawAttrs && typeof rawAttrs === "object"
-        ? Object.keys(rawAttrs)
-        : [...URL_ATTRS, "srcset"].filter(a => node.getAttribute?.(a) != null);
-    let removeMedia = false;
-    for (const attrName of attrs) {
-      const name = String(attrName || "").toLowerCase();
-      const val = String(node.getAttribute?.(attrName) ?? "");
-      if (name === "srcset") {
-        const compact = compactProtocol(val);
-        const urls = val.split(",").map(part => compactProtocol(part.trim().split(/\s+/)[0])).filter(Boolean);
-        const blocked = isUnsafeExternalUrl(compact) || urls.some(u => isUnsafeExternalUrl(u) || (MEDIA_TAGS.has(tag) && isBlockedMediaUrl(u)));
-        if (blocked) {
-          node.removeAttribute?.(attrName);
-          if (MEDIA_TAGS.has(tag)) removeMedia = true;
-        }
-        continue;
-      }
-      if (!URL_ATTRS.includes(name)) continue;
-      if (isUnsafeExternalUrl(val) || (MEDIA_TAGS.has(tag) && isBlockedMediaUrl(val))) {
-        node.removeAttribute?.(attrName);
-        if (MEDIA_TAGS.has(tag)) removeMedia = true;
-      }
+    const media = MEDIA_TAGS.has(tag);
+    let mediaOutsideVault = false;
+    for (const attribute of attributeNames(node)) {
+      const name = String(attribute || "").toLowerCase();
+      if (!URL_ATTRIBUTES.has(name)) continue;
+      const value = String(node.getAttribute?.(attribute) ?? "");
+      const urls = name === "srcset" ? srcsetUrls(value) : [value];
+      const outside = media && urls.some(urlOutsideVault);
+      if (outside || urls.some(url => !safeUrl(url, name === "srcset" ? "src" : name, tag))) node.removeAttribute?.(attribute);
+      mediaOutsideVault ||= outside;
     }
-    if (removeMedia) node.remove?.();
+    if (mediaOutsideVault) node.remove?.();
   }
-  return root;
+  return sanitizeRenderedDom(root);
 }
 
 function liveMarkdown(app, owner, target, sourcePath = "") {
@@ -229,7 +210,6 @@ function liveMarkdown(app, owner, target, sourcePath = "") {
     job.target.className = "orbit-comment-render markdown-rendered";
     current = job;
     owner.addChild(job.component);
-    target.setAttribute("aria-busy", "true");
     try {
       const path = typeof sourcePath === "function" ? sourcePath() : sourcePath;
       const safeSource = escapeInlineHtml(text || "");
@@ -250,8 +230,6 @@ function liveMarkdown(app, owner, target, sourcePath = "") {
       }
       release(job);
       return false;
-    } finally {
-      if (alive && current === job) target.setAttribute("aria-busy", "false");
     }
   }
   function dispose() {

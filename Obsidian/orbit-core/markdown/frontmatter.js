@@ -25,9 +25,9 @@ function parseSimpleFrontmatterYaml(yamlText) {
       currentListKey = null;
       continue;
     }
-    const item = /^\s+-\s*(.*)$/.exec(line);
+    const item = /^\s+-\s*(.*)$/.exec(line) || /^-(?:\s+(.*))?$/.exec(line);
     if (item && currentListKey) {
-      const val = item[1].trim().replace(/^["']|["']$/g, "");
+      const val = (item[1] || "").trim().replace(/^["']|["']$/g, "");
       if (!Array.isArray(result[currentListKey])) result[currentListKey] = [];
       result[currentListKey].push(val);
       continue;
@@ -39,7 +39,7 @@ function parseSimpleFrontmatterYaml(yamlText) {
     }
     const { key, rest } = kv;
     if (rest === "" || rest === "[]") {
-      result[key] = rest === "[]" ? [] : [];
+      result[key] = [];
       currentListKey = rest === "" ? key : null;
       continue;
     }

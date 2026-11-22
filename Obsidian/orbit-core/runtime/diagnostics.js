@@ -9,10 +9,9 @@ const DEFAULTS = Object.freeze({
   urgentMs: 60 * 1000,
   maxPerFlush: 200,
   maxPending: 1000,
+  writeDeadlineMs: 30 * 1000,
 });
 const MAX_STRING = 300;
-const MAX_MESSAGE = 500;
-const MAX_STACK = 2000;
 const MAX_DEPTH = 3;
 const MAX_ITEMS = 20;
 const MAX_KEYS = 30;
@@ -24,6 +23,14 @@ const SLEEP_MS = 60 * 1000;
 const HEARTBEAT_MS = 15 * 1000;
 const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 const DIAG_STATE = Symbol.for("orbit.diagnostics.state.v2");
+const CONTENT_KEY = /^(?:text|content|body|markdown|excerpt|note)$/i;
+const REDACTED_CONTENT = "<redacted>";
+const LOCAL_TIER = "local";
+const URGENT_LEVELS = Object.freeze(["error", "warn"]);
+const FILE_URGENT_RESERVE_BYTES = 1048576;
+const DIAGNOSTICS_FULL_CODE = "ORBIT_DIAGNOSTICS_FULL";
+const MISSING_FILE = -1;
+const DIAGNOSTICS_WRITE_TIMEOUT_CODE = "ORBIT_DIAGNOSTICS_WRITE_TIMEOUT";
 
 const now = () => Date.now();
 const defaultMonoTicks = () => (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : NaN);
@@ -54,15 +61,28 @@ function tryPowerMonitor() {
   return null;
 }
 
-function redactor(base, home) {
-  const pairs = [];
-  for (const [p, mark] of [[base, "<vault>"], [home, "~"]]) {
-    if (typeof p !== "string" || p.length < 2) continue;
-    const trimmed = p.replace(/[\\/]+$/, "");
-    for (const form of new Set([trimmed, trimmed.replace(/\\/g, "/")])) {
-      if (form.length > 1) pairs.push([form, mark]);
+function pathForms(value) {
+  if (typeof value !== "string" || value.length < 2) return [];
+  const trimmed = value.replace(/[\\/]+$/, "");
+  return [...new Set([trimmed, trimmed.replace(/\\/g, "/")])].filter(form => form.length > 1);
+}
+
+function homeRelativeForms(base, home) {
+  const forms = new Set();
+  for (const baseForm of pathForms(base)) {
+    for (const homeForm of pathForms(home)) {
+      const separator = baseForm[homeForm.length];
+      if (baseForm.startsWith(homeForm) && (separator === "/" || separator === "\\")) forms.add(`~${baseForm.slice(homeForm.length)}`);
     }
   }
+  return [...forms];
+}
+
+function redactor(base, home) {
+  const pairs = [];
+  for (const form of pathForms(base)) pairs.push([form, "<vault>"]);
+  for (const form of homeRelativeForms(base, home)) pairs.push([form, "<vault>"]);
+  for (const form of pathForms(home)) pairs.push([form, "~"]);
   pairs.sort((a, b) => b[0].length - a[0].length);
   return text => {
     let out = text;
@@ -89,14 +109,7 @@ const monthOf = time => iso(time).slice(0, 7);
 const cut = (value, limit) => (value.length > limit ? `${value.slice(0, limit - 1)}…` : value);
 
 function errorFields(error) {
-  if (!error || typeof error !== "object") return { message: cut(String(error), MAX_MESSAGE) };
-  const fields = {
-    name: cut(String(error.name || "Error"), 60),
-    message: cut(String(error.message || ""), MAX_MESSAGE),
-  };
-  if (error.code !== undefined) fields.code = cut(String(error.code), 60);
-  if (typeof error.stack === "string") fields.stack = cut(error.stack, MAX_STACK);
-  return fields;
+  return require("./error-fields").errorFields(error);
 }
 
 function clean(value, depth = 0) {
@@ -114,8 +127,8 @@ function clean(value, depth = 0) {
   if (typeof value === "object") {
     const result = {};
     for (const [key, item] of Object.entries(value).slice(0, MAX_KEYS)) {
-      const copy = clean(item, depth + 1);
-      if (copy !== undefined) result[cut(key, 60)] = copy;
+      if (item === undefined) continue;
+      result[cut(key, 60)] = CONTENT_KEY.test(key) ? REDACTED_CONTENT : clean(item, depth + 1);
     }
     return result;
   }
@@ -265,13 +278,31 @@ function sleepGuard(wallClock = now, ticks = defaultMonoTicks, options = {}) {
   return guard;
 }
 
+function withinDeadline(work, deadlineMs) {
+  const limitMs = Number.isFinite(deadlineMs) && deadlineMs > 0 ? deadlineMs : DEFAULTS.writeDeadlineMs;
+  let timer = null;
+  const deadline = new Promise((resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(Object.assign(new Error("A diagnostics write did not finish in time."), { code: DIAGNOSTICS_WRITE_TIMEOUT_CODE }));
+    }, limitMs);
+    timer?.unref?.();
+  });
+  return Promise.race([Promise.resolve().then(work), deadline]).finally(() => clearTimeout(timer));
+}
+
 function createSink(options = {}) {
   const settings = { ...DEFAULTS, ...options };
-  const ring = [];
+  const capacity = Math.max(1, Math.trunc(Number(settings.ringSize)) || DEFAULTS.ringSize);
+  const ringSlots = new Array(capacity);
   const pending = [];
   const summary = new Map();
-  const plugins = new Set();
+  const attachments = new Map();
+  const localTierRecords = new WeakSet();
+  const createSleepGuard = typeof options.createSleepGuard === "function" ? options.createSleepGuard : () => sleepGuard();
 
+  let ringStart = 0;
+  let ringLength = 0;
+  let sleepDetector = null;
   let writer = null;
   let perfWriter = null;
   let sharedMode = false;
@@ -281,10 +312,13 @@ function createSink(options = {}) {
   let timerAt = 0;
   let flushing = null;
   let dropped = 0;
+  let fullMonth = "";
   let latestBuild = defaultSuiteBuild();
   const home = homeDirectory();
   let scrub = redactor("", home);
   let counts = { error: 0, warn: 0, perf: 0, info: 0, written: 0, writtenLocal: 0, dropped: 0 };
+
+  const writable = () => Boolean(writer || perfWriter);
 
   function clearTimer() {
     if (timer) clearTimeout(timer);
@@ -292,13 +326,8 @@ function createSink(options = {}) {
     timerAt = 0;
   }
 
-  function hasWriterForPending() {
-    if (writer || perfWriter) return true;
-    return false;
-  }
-
   function schedule(delay) {
-    if (!hasWriterForPending() || (!pending.length && !summary.size)) return;
+    if (!writable() || (!pending.length && !summary.size)) return;
     const at = now() + delay;
     if (timer && timerAt <= at) return;
     if (timer) clearTimeout(timer);
@@ -311,9 +340,20 @@ function createSink(options = {}) {
     timer?.unref?.();
   }
 
+  function ringRecords() {
+    const records = new Array(ringLength);
+    for (let index = 0; index < ringLength; index++) records[index] = ringSlots[(ringStart + index) % capacity];
+    return records;
+  }
+
   function remember(record) {
-    ring.push(record);
-    if (ring.length > settings.ringSize) ring.splice(0, ring.length - settings.ringSize);
+    if (ringLength < capacity) {
+      ringSlots[(ringStart + ringLength) % capacity] = record;
+      ringLength += 1;
+      return;
+    }
+    ringSlots[ringStart] = record;
+    ringStart = (ringStart + 1) % capacity;
   }
 
   function keep(record) {
@@ -332,35 +372,65 @@ function createSink(options = {}) {
     summary.set(event, entry);
   }
 
+  function attachName(name) {
+    attachments.set(name, (attachments.get(name) || 0) + 1);
+  }
+
+  function stopSleepDetector() {
+    sleepDetector?.stop?.();
+    sleepDetector = null;
+  }
+
+  function noteWriteFailure(error, month) {
+    if (error?.code === DIAGNOSTICS_FULL_CODE) {
+      if (fullMonth === month) return;
+      fullMonth = month;
+      remember({ v: 1, ts: iso(now()), plugin: "orbit", level: "warn", event: "diagnostics.file-full", data: { month } });
+      return;
+    }
+    remember({
+      v: 1,
+      ts: iso(now()),
+      plugin: "orbit",
+      level: "warn",
+      event: "diagnostics.write-failed",
+      data: scrubDeep(errorFields(error), scrub),
+    });
+  }
+
   async function writeWith(fn, batch) {
     if (!fn || !batch.length) return 0;
     const byMonth = new Map();
     for (const entry of batch) {
       const month = monthOf(Date.parse(entry.ts) || now());
-      byMonth.set(month, `${byMonth.get(month) || ""}${JSON.stringify(entry)}\n`);
+      const group = byMonth.get(month) || { text: "", records: [] };
+      group.text += `${JSON.stringify(entry)}\n`;
+      group.records.push(entry);
+      byMonth.set(month, group);
     }
     let written = 0;
-    for (const [month, text] of byMonth) {
+    for (const [month, { text, records }] of byMonth) {
       try {
-        const countWritten = await fn(month, text);
-        written += Number.isInteger(countWritten) ? countWritten : text.split("\n").length - 1;
+        const countWritten = await withinDeadline(() => fn(month, text, records), settings.writeDeadlineMs);
+        written += Number.isInteger(countWritten) ? countWritten : records.length;
       } catch (error) {
-        remember({
-          v: 1,
-          ts: iso(now()),
-          plugin: "orbit",
-          level: "warn",
-          event: "diagnostics.write-failed",
-          data: scrubDeep(errorFields(error), scrub),
-        });
+        noteWriteFailure(error, month);
       }
     }
     return written;
   }
 
+  function matchesFilter(entry, filter, since) {
+    return (!filter.level || entry.level === filter.level)
+      && (!filter.plugin || entry.plugin === filter.plugin)
+      && (!filter.event || entry.event.startsWith(filter.event))
+      && (!Number.isFinite(since) || Date.parse(entry.ts) >= since);
+  }
+
   const sink = {
     version: SINK_VERSION,
     settings,
+    capacity,
 
     push(record) {
       const level = LEVELS.includes(record?.level) ? record.level : "info";
@@ -378,6 +448,7 @@ function createSink(options = {}) {
         level,
         event: cut(String(record?.event || "event"), 80),
       };
+      if (typeof record?.version === "string" && record.version && record.version !== build) entry.version = cut(record.version, 64);
       if (Number.isFinite(record?.ms)) entry.ms = Math.round(record.ms);
       if (record?.data !== undefined) entry.data = scrubDeep(clean(record.data), scrub);
       counts[level] += 1;
@@ -386,13 +457,14 @@ function createSink(options = {}) {
         keep(entry);
         schedule(settings.urgentMs);
       } else if (level === "perf") {
-        if ((entry.ms || 0) >= settings.slowMs) {
+        if ((entry.ms || 0) >= settings.slowMs || record?.keep) {
           keep(entry);
           schedule(settings.flushMs);
         } else {
           count(entry.event, entry.ms || 0);
         }
       } else if (record?.keep) {
+        if (record.keep === LOCAL_TIER) localTierRecords.add(entry);
         keep(entry);
         schedule(settings.flushMs);
       }
@@ -408,7 +480,7 @@ function createSink(options = {}) {
       if (host !== undefined) sink.host = host || null;
       if (typeof base === "string" && base) {
         scrub = redactor(base, home);
-        for (const entry of [...pending, ...ring]) {
+        for (const entry of [...pending, ...ringRecords()]) {
           if (entry.data !== undefined) entry.data = scrubDeep(entry.data, scrub);
         }
       }
@@ -416,28 +488,39 @@ function createSink(options = {}) {
         if (login) entry.login ??= login;
         entry.device ??= device || undefined;
       }
-      if (hasWriterForPending()) schedule(settings.urgentMs);
+      if (writable()) schedule(settings.urgentMs);
       else clearTimer();
     },
 
-    configured() { return !!(writer || perfWriter); },
-    attach(plugin) { plugins.add(String(plugin)); },
+    configured() { return writable(); },
+
+    attach(plugin) {
+      attachName(String(plugin));
+      sleepDetector ||= createSleepGuard();
+    },
 
     async detach(plugin) {
-      plugins.delete(String(plugin));
-      if (!plugins.size) {
-        clearTimer();
-        try {
-          await sink.flush();
-        } finally {
-          if (!plugins.size) {
-            sink.host = null;
-            if ("orbitOwner" in sink) sink.orbitOwner = null;
-            sink.configure({});
-            latestBuild = defaultSuiteBuild();
-          }
+      const name = String(plugin);
+      const attached = attachments.get(name) || 0;
+      if (attached > 1) attachments.set(name, attached - 1);
+      else attachments.delete(name);
+      if (attachments.size) return;
+      stopSleepDetector();
+      clearTimer();
+      try {
+        await sink.flush();
+      } finally {
+        if (!attachments.size) {
+          sink.host = null;
+          if ("orbitOwner" in sink) sink.orbitOwner = null;
+          sink.configure({});
+          latestBuild = defaultSuiteBuild();
         }
       }
+    },
+
+    sleptWithin(ms) {
+      return sleepDetector ? sleepDetector(Number(ms) || 0) : false;
     },
 
     async detachHost(host) {
@@ -454,7 +537,7 @@ function createSink(options = {}) {
 
     async flush({ includePerf = false } = {}) {
       if (flushing) return flushing;
-      if (!hasWriterForPending() || (!pending.length && !summary.size && !dropped)) return 0;
+      if (!writable() || (!pending.length && !summary.size && !dropped)) return 0;
       flushing = (async () => {
         const time = now();
         const waiting = pending.splice(0);
@@ -485,10 +568,10 @@ function createSink(options = {}) {
         }
 
         let sharedQueue = [];
-        let localQueue = [];
+        const localQueue = [];
         if (perfWriter || sharedMode) {
           for (const entry of thinned) {
-            if (entry.level === "perf") {
+            if (entry.level === "perf" || localTierRecords.has(entry)) {
               if (perfWriter) localQueue.push(entry);
               if (includePerf && writer) sharedQueue.push(entry);
             } else {
@@ -541,12 +624,13 @@ function createSink(options = {}) {
 
     recent(limit = 100, filter = {}) {
       const since = filter.since ? Date.parse(filter.since) : NaN;
-      const rows = ring.filter(entry =>
-        (!filter.level || entry.level === filter.level)
-        && (!filter.plugin || entry.plugin === filter.plugin)
-        && (!filter.event || entry.event.startsWith(filter.event))
-        && (!Number.isFinite(since) || Date.parse(entry.ts) >= since));
-      return rows.slice(-Math.max(1, Math.min(Number(limit) || 100, settings.ringSize)));
+      const wanted = Math.max(1, Math.min(Number(limit) || 100, capacity));
+      const rows = [];
+      for (let index = ringLength - 1; index >= 0 && rows.length < wanted; index--) {
+        const entry = ringSlots[(ringStart + index) % capacity];
+        if (matchesFilter(entry, filter, since)) rows.push(entry);
+      }
+      return rows.reverse();
     },
 
     stats() {
@@ -554,9 +638,11 @@ function createSink(options = {}) {
         ...counts,
         pending: pending.length,
         summarized: summary.size,
-        plugins: [...plugins],
-        configured: !!(writer || perfWriter),
+        plugins: [...attachments.keys()],
+        configured: writable(),
         localPerfConfigured: !!perfWriter,
+        capacity,
+        full: fullMonth && fullMonth === monthOf(now()) ? fullMonth : null,
       };
     },
   };
@@ -565,30 +651,17 @@ function createSink(options = {}) {
     enumerable: false,
     configurable: false,
     value: {
-      ring,
+      get ring() { return ringRecords(); },
       pending,
       summary,
-      plugins,
+      get plugins() { return new Set(attachments.keys()); },
       counts,
       clearTimer,
       seedFromLegacy(oldSink) {
         if (!oldSink || typeof oldSink !== "object") return;
-        const legacyState = oldSink[DIAG_STATE];
-        if (legacyState) {
-          for (const item of legacyState.ring || []) remember(item);
-          for (const item of legacyState.pending || []) keep(item);
-          for (const [k, v] of legacyState.summary || []) {
-            const cur = summary.get(k) || { n: 0, total: 0, max: 0 };
-            cur.n += v.n; cur.total += v.total; cur.max = Math.max(cur.max, v.max);
-            summary.set(k, cur);
-          }
-          for (const p of legacyState.plugins || []) plugins.add(p);
-          legacyState.clearTimer?.();
-          return;
-        }
         try {
-          for (const entry of oldSink.recent?.(settings.ringSize) || []) remember(entry);
-          for (const p of oldSink.stats?.()?.plugins || []) plugins.add(p);
+          for (const entry of oldSink.recent?.(capacity) || []) remember(entry);
+          for (const p of oldSink.stats?.()?.plugins || []) attachName(String(p));
         } catch {}
       },
     },
@@ -618,26 +691,34 @@ function sinkOf(app) {
 function createLogger(app, { plugin, build } = {}) {
   const sink = sinkOf(app);
   const name = String(plugin || "orbit");
-  const resolvedBuild = build || defaultSuiteBuild();
-  const asleep = sleepGuard();
+  const declaredBuild = typeof build === "string" && build ? build : undefined;
+  const recordBuild = defaultSuiteBuild() || declaredBuild;
+  const pluginVersion = declaredBuild && declaredBuild !== recordBuild ? declaredBuild : undefined;
   sink.attach(name);
+  const sinkKeepsLocalRecords = typeof sink.sleptWithin === "function";
+  const ownSleepGuard = sinkKeepsLocalRecords ? null : sleepGuard();
+  const slept = ms => (ownSleepGuard ? ownSleepGuard(ms) : sink.sleptWithin(ms));
+  let disposed = false;
 
   const push = (level, event, extra = {}) =>
-    (level === "perf" && asleep(Number(extra.ms) || 0)
+    (level === "perf" && slept(Number(extra.ms) || 0)
       ? null
-      : sink.push({ plugin: name, build: resolvedBuild, level, event, ...extra }));
+      : sink.push({ plugin: name, build: recordBuild, version: pluginVersion, level, event, ...extra }));
+
+  const info = (event, data, { keep = false } = {}) => push("info", event, { data, keep: keep === LOCAL_TIER && !sinkKeepsLocalRecords ? false : keep });
 
   return {
     sink,
-    info(event, data, { keep = false } = {}) { return push("info", event, { data, keep }); },
+    info,
+    local(event, data) { return info(event, data, { keep: LOCAL_TIER }); },
     warn(event, data) { return push("warn", event, { data }); },
     error(event, error, data) {
       return push("error", event, {
         data: data === undefined ? { error: errorFields(error) } : { ...clean(data), error: errorFields(error) },
       });
     },
-    perf(event, ms, data) { return push("perf", event, { ms, data }); },
-    span(event, data) {
+    perf(event, ms, data, { keep = false } = {}) { return push("perf", event, { ms, data, keep }); },
+    span(event, data, { keep = false } = {}) {
       const start = typeof performance !== "undefined" && performance.now ? performance.now() : now();
       let ended = false;
       return {
@@ -646,7 +727,7 @@ function createLogger(app, { plugin, build } = {}) {
           ended = true;
           const stop = typeof performance !== "undefined" && performance.now ? performance.now() : now();
           const ms = stop - start;
-          push("perf", event, { ms, data: extra === undefined ? data : { ...(data || {}), ...extra } });
+          push("perf", event, { ms, data: extra === undefined ? data : { ...(data || {}), ...extra }, keep });
           return ms;
         },
       };
@@ -658,7 +739,9 @@ function createLogger(app, { plugin, build } = {}) {
       finally { span.end(); }
     },
     async dispose() {
-      asleep.stop?.();
+      if (disposed) return;
+      disposed = true;
+      ownSleepGuard?.stop?.();
       await sink.detach(name);
     },
   };
@@ -675,32 +758,59 @@ function diagnosticsFile(month, login, device) {
   return `${month}/${safeSegment(login, "user")}--${safeSegment(device, "device")}.jsonl`;
 }
 
+function utf8Length(text) {
+  if (typeof Buffer !== "undefined" && typeof Buffer.byteLength === "function") return Buffer.byteLength(text, "utf8");
+  return new TextEncoder().encode(text).length;
+}
+
 function fileWriter({ adapter, folder, login = "", device = "", check = () => {}, mkdir = async () => {} }) {
   let pruned = "";
+  const knownSizes = new Map();
   const hasIdentity = Boolean(String(login || "").trim());
   const relPathFor = month => (hasIdentity
     ? diagnosticsFile(month, login, device)
     : diagnosticsFile(month).slice("diagnostics/".length));
 
-  return async (month, text) => {
+  return async (month, text, given) => {
     const root = folder();
     const target = `${root}/${relPathFor(month)}`;
     await check(target);
-    const exists = await adapter.exists(target);
-    const size = exists && typeof adapter.stat === "function" ? Number((await adapter.stat(target))?.size) || 0 : 0;
-    if (size > FILE_BYTES) throw new Error("This month's diagnostics file is full.");
-
-    const parsed = [];
-    for (const line of String(text).split("\n")) {
-      if (!line) continue;
-      try { parsed.push(JSON.parse(line)); } catch {}
+    let size = knownSizes.get(target);
+    if (size === undefined) {
+      const found = await adapter.exists(target);
+      size = !found ? MISSING_FILE : typeof adapter.stat === "function" ? Number((await adapter.stat(target))?.size) || 0 : 0;
     }
-    const records = thin(parsed).filter(record => size < PERF_BYTES || record.level !== "perf");
+    const exists = size !== MISSING_FILE;
+    const bytes = Math.max(0, size);
+    if (bytes > FILE_BYTES + FILE_URGENT_RESERVE_BYTES) {
+      throw Object.assign(new Error("This month's diagnostics file is full."), { code: DIAGNOSTICS_FULL_CODE });
+    }
+
+    let parsed = given;
+    if (!Array.isArray(parsed)) {
+      parsed = [];
+      for (const line of String(text).split("\n")) {
+        if (!line) continue;
+        try { parsed.push(JSON.parse(line)); } catch {}
+      }
+    }
+    const urgentOnly = bytes > FILE_BYTES;
+    const records = thin(parsed)
+      .filter(record => (bytes < PERF_BYTES || record.level !== "perf") && (!urgentOnly || URGENT_LEVELS.includes(record.level)));
     const lines = records.map(record => `${JSON.stringify(record)}\n`).join("");
-    if (lines && exists) await adapter.append(target, lines);
-    else if (lines) {
-      await mkdir(target);
-      await adapter.write(target, lines);
+    if (lines) {
+      try {
+        if (exists) {
+          await adapter.append(target, lines);
+        } else {
+          await mkdir(target);
+          await adapter.write(target, lines);
+        }
+        knownSizes.set(target, bytes + utf8Length(lines));
+      } catch (error) {
+        knownSizes.delete(target);
+        throw error;
+      }
     }
 
     if (pruned !== month && typeof adapter.list === "function" && typeof adapter.remove === "function") {
@@ -742,8 +852,11 @@ function fileWriter({ adapter, folder, login = "", device = "", check = () => {}
 
 module.exports = {
   SINK_VERSION,
-  LEVELS,
   DEFAULTS,
+  LOCAL_TIER,
+  DIAGNOSTICS_FULL_CODE,
+  DIAGNOSTICS_WRITE_TIMEOUT_CODE,
+  FILE_URGENT_RESERVE_BYTES,
   sinkOf,
   createSink,
   createLogger,
@@ -755,6 +868,5 @@ module.exports = {
   sleepGuard,
   fileWriter,
   FILE_BYTES,
-  PERF_BYTES,
   KEEP_MONTHS,
 };

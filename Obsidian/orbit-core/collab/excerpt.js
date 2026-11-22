@@ -7,8 +7,10 @@ const HEADING = /^\s{0,3}#{1,6}(?:\s|$)/;
 const QUOTE = /^\s{0,3}>/;
 const DELIMITER_ROW = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/;
 const ORBIT_MARKERS = /<!--\s*orbit-[\s\S]*?-->/g, ORBIT_BLOCK_ID = /\s+\^orbit-[A-Za-z0-9-]+\s*$/;
+const NOTE_MODEL_CACHE_ENTRIES = 4;
+const NOTE_MODEL_CACHE_MAX_CHARS = 2 * 1024 * 1024;
 
-const normalize = text => String(text ?? "").replace(/\r\n?/g, "\n").replace(/^﻿/, "");
+const normalize = text => String(text ?? "").replace(/\r\n?/g, "\n").replace(/^\uFEFF/, "");
 const lineStarts = text => { const starts = [0]; for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) starts.push(at + 1); return starts; };
 function lineAt(starts, offset) {
   let low = 0, high = starts.length - 1;
@@ -31,14 +33,15 @@ function dedentLine(line, count) {
 }
 const blank = line => !line.trim();
 const mathOpens = line => /^\s*(?:>\s*)*\$\$/.test(line);
-const mathClosedOnLine = line => { const body = line.replace(/^\s*(?:>\s*)*\$\$/, ""); return /\$\$\s*$/.test(body); };
+const DISPLAY_MATH_DELIMITER = /(?<!\\)\$\$/;
+const mathClosedOnLine = line => DISPLAY_MATH_DELIMITER.test(line.replace(/^\s*(?:>\s*)*\$\$/, ""));
 const tableStart = (lines, i) => lines[i].includes("|") && i + 1 < lines.length && lines[i + 1].includes("-") && DELIMITER_ROW.test(lines[i + 1]);
 const blockStart = (lines, i) => HEADING.test(lines[i]) || QUOTE.test(lines[i]) || FENCE.test(lines[i]) || mathOpens(lines[i]) || LIST.test(lines[i]) || tableStart(lines, i);
 
-function blocks(text) {
-  const lines = normalize(text).split("\n"), result = [], n = lines.length;
+function parseBlocks(lines) {
+  const result = [], n = lines.length;
   let i = 0, lastItemIndent = -1;
-  const push = (type, start, end, extra = {}) => { result.push({ type, start, end, ...extra }); i = end + 1; };
+  const push = (type, start, end, extra = {}) => { result.push(Object.freeze({ type, start, end, ...extra })); i = end + 1; };
   if (lines[0] === "---") {
     let j = 1; while (j < n && lines[j] !== "---" && lines[j] !== "...") j++;
     if (j < n) push("frontmatter", 0, j);
@@ -54,7 +57,7 @@ function blocks(text) {
     }
     if (mathOpens(line)) {
       if (mathClosedOnLine(line)) { push("math", i, i); continue; }
-      let j = i + 1; while (j < n && !/\$\$/.test(lines[j])) j++;
+      let j = i + 1; while (j < n && !DISPLAY_MATH_DELIMITER.test(lines[j])) j++;
       push("math", i, Math.min(j, n - 1)); continue;
     }
     if (/^\s*<!--/.test(line) && !/-->/.test(line)) { let j = i + 1; while (j < n && !/-->/.test(lines[j])) j++; push("html", i, Math.min(j, n - 1)); continue; }
@@ -79,16 +82,45 @@ function blocks(text) {
     let j = i; while (j + 1 < n && !blank(lines[j + 1]) && !blockStart(lines, j + 1)) j++;
     push("paragraph", i, j);
   }
-  return result;
+  return Object.freeze(result);
 }
 
-function widenLines(text, start, end = start) {
-  const list = blocks(text), from = Math.min(start, end), to = Math.max(start, end), hit = list.filter(block => block.end >= from && block.start <= to);
+const noteModels = new Map();
+let noteModelChars = 0;
+function noteModel(text) {
+  const key = String(text ?? "");
+  const cached = noteModels.get(key);
+  if (cached) {
+    noteModels.delete(key);
+    noteModels.set(key, cached);
+    return cached;
+  }
+  const source = normalize(key);
+  const model = { source, lines: source.split("\n"), starts: null, blocks: null };
+  if (key.length > NOTE_MODEL_CACHE_MAX_CHARS) return model;
+  noteModels.set(key, model);
+  noteModelChars += key.length;
+  for (const [oldest] of noteModels) {
+    if (noteModels.size <= NOTE_MODEL_CACHE_ENTRIES && noteModelChars <= NOTE_MODEL_CACHE_MAX_CHARS) break;
+    noteModels.delete(oldest);
+    noteModelChars -= oldest.length;
+  }
+  return model;
+}
+const startsOf = model => (model.starts ??= lineStarts(model.source));
+const blocksOf = model => (model.blocks ??= parseBlocks(model.lines));
+function blocks(text) {
+  return blocksOf(noteModel(text));
+}
+
+function widenModelLines(model, start, end = start) {
+  const list = blocksOf(model), from = Math.min(start, end), to = Math.max(start, end), hit = list.filter(block => block.end >= from && block.start <= to);
   if (!hit.length) return null;
   return { start: Math.min(...hit.map(block => block.start)), end: Math.max(...hit.map(block => block.end)), types: [...new Set(hit.map(block => block.type))] };
 }
-function lineOf(text, offset) { let line = 0; for (let index = text.indexOf("\n"); index !== -1 && index < offset; index = text.indexOf("\n", index + 1)) line++; return line; }
-function lineStart(lines, line) { let offset = 0; for (let index = 0; index < line; index++) offset += lines[index].length + 1; return offset; }
+function widenLines(text, start, end = start) {
+  return widenModelLines(noteModel(text), start, end);
+}
 
 function displayLines(lines, types = []) {
   if (types.includes("frontmatter")) return "```yaml\n" + lines.filter(line => !/^(?:---|\.\.\.)$/.test(line)).join("\n") + "\n```";
@@ -119,17 +151,13 @@ function cap(markdown, maxChars) {
 }
 
 function excerptLines(text, start, end = start, { maxChars = MAX_CHARS } = {}) {
-  const source = normalize(text), lines = source.split("\n");
+  const model = noteModel(text), lines = model.lines;
   if (!Number.isInteger(start) || start < 0 || start >= lines.length) return null;
-  const span = widenLines(source, start, Math.min(Math.max(end, start), lines.length - 1));
+  const span = widenModelLines(model, start, Math.min(Math.max(end, start), lines.length - 1));
   if (!span) return null;
   const markdown = cap(displayLines(lines.slice(span.start, span.end + 1), span.types), maxChars);
-  const from = lineStart(lines, span.start);
+  const starts = startsOf(model), from = starts[span.start];
   return markdown.trim() ? { markdown, start: span.start, end: span.end, from, to: from + lines.slice(span.start, span.end + 1).join("\n").length, types: span.types } : null;
-}
-function excerptRange(text, from, to = from, options) {
-  const source = normalize(text);
-  return excerptLines(source, lineOf(source, Math.max(0, from)), lineOf(source, Math.max(from, to - 1)), options);
 }
 
 function inlineSpans(line) {
@@ -138,16 +166,16 @@ function inlineSpans(line) {
   return spans;
 }
 function quoteMarkdown(text, from, to, { maxChars = MAX_CHARS } = {}) {
-  const source = normalize(text), lines = source.split("\n");
+  const model = noteModel(text), source = model.source, lines = model.lines, starts = startsOf(model);
   from = Math.max(0, Math.min(from, source.length)); to = Math.max(from, Math.min(to, source.length));
-  const first = lineOf(source, from), last = lineOf(source, Math.max(from, to - 1));
+  const first = lineAt(starts, from), last = lineAt(starts, Math.max(from, to - 1));
   const grow = (line, offset, side) => {
-    const base = lineStart(lines, line), column = offset - base;
+    const base = starts[line], column = offset - base;
     for (const [start, end] of inlineSpans(lines[line])) if (start < column && column < end) return base + (side < 0 ? start : end);
     return offset;
   };
   const start = grow(first, from, -1), end = grow(last, to, 1);
-  const owner = blocks(source).find(block => block.start <= first && block.end >= last && ["code", "math"].includes(block.type));
+  const owner = blocksOf(model).find(block => block.start <= first && block.end >= last && ["code", "math"].includes(block.type));
   let body = source.slice(start, end).replace(ORBIT_MARKERS, "").split("\n").map(line => line.replace(ORBIT_BLOCK_ID, ""));
   if (owner?.type === "code" && owner.start < first && owner.end > last) {
     const fence = FENCE.exec(lines[owner.start]), info = lines[owner.start].slice(fence[0].length).trim();
@@ -164,4 +192,4 @@ function quoteMarkdown(text, from, to, { maxChars = MAX_CHARS } = {}) {
   return cap(balance(body.join("\n").replace(/\s+$/, "")), maxChars);
 }
 
-module.exports = { normalize, lineStarts, lineAt, blocks, widenLines, excerptLines, excerptRange, quoteMarkdown, displayLines, balance, dedentLine, columns };
+module.exports = { NOTE_MODEL_CACHE_ENTRIES, NOTE_MODEL_CACHE_MAX_CHARS, normalize, lineStarts, lineAt, blocks, widenLines, excerptLines, quoteMarkdown, displayLines, noteModel, widenModelLines, startsOf, blocksOf };

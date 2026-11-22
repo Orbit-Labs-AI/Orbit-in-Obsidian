@@ -6,18 +6,13 @@ const paths = require("node:path");
 const { StringDecoder } = require("node:string_decoder");
 const { loginFromEmail } = require("../runtime/login");
 const { yieldTurn } = require("../runtime/schedule");
+const { GIT_BINARY_MEMO_MS, gitBinary, gitEnv, isStandardGitLocation, resolveGitShim, trustedGit } = require("./git-binary");
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const MARK = "ORBIT-COMMIT";
+const MARK = "ORBIT//COMMIT";
 const SMALL = 1048576, LARGE = 64 * 1048576, MAX_RANGES = 200;
 const STORE_EXCLUDES = Object.freeze(["Collaboration/**", "collaboration/**"]);
 
-const INHERITED = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE"];
-function gitEnv() {
-  const env = { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", LANG: "C" };
-  for (const name of INHERITED) delete env[name];
-  return env;
-}
 
 function revision(value, head = true) {
   if ((head && value === "HEAD") || (typeof value === "string" && SHA.test(value))) return value;
@@ -44,7 +39,8 @@ function excludePathspec(entry) {
 function blobSpec(value) {
   const at = typeof value === "string" ? value.indexOf(":") : -1;
   if (at < 0) return revision(value, false);
-  revision(value.slice(0, at)); repoPath(value.slice(at + 1)); return value;
+  const rev = value.slice(0, at);
+  revision(rev.endsWith("^") ? rev.slice(0, -1) : rev); repoPath(value.slice(at + 1)); return value;
 }
 
 const statusOf = letter => letter === "C" ? "A" : "ADMRT".includes(letter) ? letter : "";
@@ -73,6 +69,15 @@ function gitFailure(command, error, stderr = "") {
 }
 
 const disposedError = () => Object.assign(new Error("The Git history reader was disposed."), { code: "ORBIT_GIT_DISPOSED" });
+const abortedError = () => Object.assign(new Error("The Git read was cancelled."), { code: "ORBIT_GIT_ABORTED" });
+const isAbort = error => error?.name === "AbortError" || error?.code === "ABORT_ERR";
+
+function onAbort(signal, stop) {
+  if (!signal || typeof signal.addEventListener !== "function") return () => {};
+  const listener = () => stop();
+  signal.addEventListener("abort", listener, { once: true });
+  return () => signal.removeEventListener("abort", listener);
+}
 const unexpected = command => new Error(`Unexpected git ${command} output.`);
 
 function parseLog(text, details = false) {
@@ -171,9 +176,17 @@ function parseRawLog(text) {
   return commits;
 }
 
-function movesOf(commits) {
+const MOVES_PRUNE_EVERY_COMMITS = 200;
+const MOVES_INDEX_VERSION = 1;
+
+function trackMoves(commits, state = null) {
   const moves = [], open = new Map();
-  commits.forEach((commit, index) => {
+  for (const [blob, items] of Array.isArray(state?.open) ? state.open : []) {
+    if (typeof blob === "string" && Array.isArray(items)) open.set(blob, items.map(item => ({ ...item })));
+  }
+  const offset = Number.isSafeInteger(state?.count) && state.count >= 0 ? state.count : 0;
+  commits.forEach((commit, position) => {
+    const index = offset + position;
     const added = new Map(), deleted = new Map();
     for (const change of commit.changes) {
       if (change.status === "R" && change.oldPath && change.path && change.oldPath !== change.path) {
@@ -189,9 +202,50 @@ function movesOf(commits) {
       if (from && from !== found[0]) moves.push({ sha: commit.sha, login: commit.login, email: commit.email, at: commit.at, from, to: found[0], inferred: true });
     }
     for (const [blob, found] of deleted) if (found.length === 1) open.set(blob, [...(open.get(blob) || []), { path: found[0], login: commit.login, at: commit.at, index }]);
-    if (index % 200 === 0) for (const [blob, items] of open) { const kept = items.filter(item => commit.at - item.at <= PASTE_MS); if (kept.length) open.set(blob, kept); else open.delete(blob); }
+    if (index % MOVES_PRUNE_EVERY_COMMITS === 0) for (const [blob, items] of open) { const kept = items.filter(item => commit.at - item.at <= PASTE_MS); if (kept.length) open.set(blob, kept); else open.delete(blob); }
   });
-  return moves;
+  return { moves, state: { open: [...open], count: offset + commits.length } };
+}
+
+function movesOf(commits) {
+  return trackMoves(commits).moves;
+}
+
+function savedMovesIndex(value) {
+  if (!value || typeof value !== "object" || value.version !== MOVES_INDEX_VERSION || !SHA.test(value.head || "")) return null;
+  if (!Array.isArray(value.moves) || !value.state || !Array.isArray(value.state.open) || !Number.isSafeInteger(value.state.count)) return null;
+  const moves = value.moves.filter(move => move && SHA.test(move.sha || "") && typeof move.from === "string" && typeof move.to === "string");
+  return moves.length === value.moves.length ? { head: value.head, moves, state: value.state } : null;
+}
+
+function createMovesIndex({ git, store = null }) {
+  let head = null, moves = [], state = null, loaded = null, fromStore = false, current = false;
+  const load = () => (loaded ||= (async () => {
+    let saved = null;
+    try { saved = savedMovesIndex(await store?.read?.()); } catch { saved = null; }
+    if (saved) { ({ head, moves, state } = saved); fromStore = true; }
+  })());
+  return {
+    async update(target = null) {
+      await load();
+      const first = !current;
+      current = true;
+      const next = target || await git.head();
+      if (!next || next === head) {
+        return { restored: first && fromStore && Boolean(next), full: false, base: head, head: next, commits: [], added: [] };
+      }
+      const base = head && await git.isAncestor(head, next) ? head : null;
+      const commits = await git.changes(base, next);
+      const tracked = trackMoves(commits, base ? state : null);
+      moves = base ? moves.concat(tracked.moves) : tracked.moves;
+      head = next;
+      state = tracked.state;
+      await Promise.resolve(store?.write?.({ version: MOVES_INDEX_VERSION, head, moves, state })).catch(() => null);
+      return { restored: first && Boolean(base), full: !base, base, head, commits, added: tracked.moves };
+    },
+    moves: () => moves,
+    head: () => head,
+  };
 }
 
 const MARKDOWN = ":(glob,icase)**/*.md";
@@ -234,24 +288,68 @@ function diffGitPath(rest) {
 
 const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
-const SHARED_HEAD_KEY = Symbol.for("orbit.gitHistory.headCache");
-const HEAD_RING_LIMIT = 16;
+const GIT_RESULTS_KEY = Symbol.for("orbit.gitHistory.results.v2");
+const GIT_RESULT_CACHE_MAX_BYTES = 16 * 1048576;
+const GIT_RESULT_ENTRY_MAX_BYTES = 8 * 1048576;
+const GIT_RESULT_CACHE_ROOTS_MAX = 32;
+const NOTE_LOG_MAX_STEPS = 8;
 
-function sharedHeadRegistry() {
-  return (globalThis[SHARED_HEAD_KEY] ||= new Map());
+function createGitResultCache() {
+  return { ring: new Map(), inflight: new Map(), toplevel: new Map(), bytes: 0 };
+}
+
+function sharedResultCache(rootKey) {
+  const registry = (globalThis[GIT_RESULTS_KEY] ||= new Map());
+  let cache = registry.get(rootKey);
+  if (!cache) {
+    if (registry.size >= GIT_RESULT_CACHE_ROOTS_MAX) registry.clear();
+    cache = createGitResultCache();
+    registry.set(rootKey, cache);
+  }
+  return cache;
+}
+
+function clearResults(cache) {
+  cache.ring.clear();
+  cache.bytes = 0;
+}
+
+function rememberResult(cache, key, value, bytes) {
+  const size = Number.isSafeInteger(bytes) && bytes > 0 ? bytes : 0;
+  if (size > GIT_RESULT_ENTRY_MAX_BYTES) return;
+  const previous = cache.ring.get(key);
+  if (previous) { cache.bytes -= previous.bytes; cache.ring.delete(key); }
+  cache.ring.set(key, { value, bytes: size });
+  cache.bytes += size;
+  for (const [oldest, entry] of cache.ring) {
+    if (cache.bytes <= GIT_RESULT_CACHE_MAX_BYTES) break;
+    cache.ring.delete(oldest);
+    cache.bytes -= entry.bytes;
+  }
+}
+
+function moveChain(moves) {
+  if (!Array.isArray(moves)) return null;
+  const chain = [];
+  for (const move of moves) {
+    if (!move || !SHA.test(move.sha || "")) continue;
+    try { chain.push({ from: repoPath(move.from), to: repoPath(move.to), sha: move.sha }); } catch { continue; }
+  }
+  return chain;
 }
 
 let gitLogger = null;
 function useGitLogger(logger) { gitLogger = logger || null; }
 
 class GitHistory {
-  constructor({ root, gitPath = "git", execFile = childProcess.execFile, spawn = childProcess.spawn, timeout = 15000, maxBlob = 1048576, logger = gitLogger, remember = false, shareCache = true } = {}) {
+  constructor({ root, gitPath = "git", execFile = childProcess.execFile, spawn = childProcess.spawn, timeout = 15000, maxBlob = 1048576, logger = gitLogger, remember = false, shareCache = true, resultCache = null } = {}) {
     this.root = root; this.gitPath = gitPath; this.execFile = execFile; this.spawn = spawn; this.logger = logger;
     this.timeout = Number.isSafeInteger(timeout) && timeout > 0 ? timeout : 15000;
     this.maxBlob = Number.isSafeInteger(maxBlob) && maxBlob >= 0 ? maxBlob : 1048576;
-    this.children = new Set(); this.disposed = false;
+    this.children = new Set(); this.streams = new Set(); this.disposed = false;
     this.answers = remember ? new Map() : null;
     this.shareCache = Boolean(shareCache && execFile === childProcess.execFile && spawn === childProcess.spawn);
+    this.resultCache = resultCache;
     this._resolvedRoot = null;
   }
 
@@ -261,50 +359,36 @@ class GitHistory {
     return this._resolvedRoot;
   }
 
-  _repoBucket() {
-    if (!this.shareCache) return null;
-    const reg = sharedHeadRegistry();
-    const key = this._rootKey();
-    let bucket = reg.get(key);
-    if (!bucket) {
-      if (reg.size >= 32) reg.clear();
-      bucket = { head: null, headAt: 0, ring: new Map(), inflight: new Map() };
-      reg.set(key, bucket);
-    }
-    return bucket;
+  _results() {
+    if (this.resultCache) return this.resultCache;
+    return this.shareCache ? sharedResultCache(this._rootKey()) : null;
   }
 
   async _withHeadRing(kind, headArg, paramsKey, produce) {
-    const bucket = this._repoBucket();
-    if (!bucket) return produce();
     const sha = SHA.test(headArg || "") ? headArg : await this.head();
-    if (!sha) return produce();
-    if (bucket.head !== sha) {
-      bucket.head = sha;
-      bucket.ring.clear();
+    const cache = this._results();
+    if (!sha || !cache) return (await produce(sha || headArg))[0];
+    const key = `${kind}\0${sha}\0${paramsKey}`;
+    const hit = cache.ring.get(key);
+    if (hit) {
+      cache.ring.delete(key);
+      cache.ring.set(key, hit);
+      return hit.value;
     }
-    const cacheKey = `${kind}\0${sha}\0${paramsKey}`;
-    if (bucket.ring.has(cacheKey)) {
-      const value = bucket.ring.get(cacheKey);
-      bucket.ring.delete(cacheKey);
-      bucket.ring.set(cacheKey, value);
+    const flight = cache.inflight.get(key);
+    if (flight && !flight.owner.disposed) {
+      try { return await flight.promise; }
+      catch (error) { if (this.disposed || error?.code !== "ORBIT_GIT_DISPOSED") throw error; }
+    }
+    const promise = (async () => {
+      const [value, bytes] = await produce(sha);
+      if (!this.disposed) rememberResult(cache, key, value, bytes);
       return value;
-    }
-    if (bucket.inflight.has(cacheKey)) return bucket.inflight.get(cacheKey);
-    const pending = (async () => {
-      const result = await produce();
-      if (!this.disposed && bucket.head === sha) {
-        if (bucket.ring.size >= HEAD_RING_LIMIT) {
-          const oldest = bucket.ring.keys().next().value;
-          if (oldest !== undefined) bucket.ring.delete(oldest);
-        }
-        bucket.ring.set(cacheKey, result);
-      }
-      return result;
     })();
-    bucket.inflight.set(cacheKey, pending);
-    try { return await pending; }
-    finally { bucket.inflight.delete(cacheKey); }
+    const entry = { promise, owner: this };
+    cache.inflight.set(key, entry);
+    try { return await promise; }
+    finally { if (cache.inflight.get(key) === entry) cache.inflight.delete(key); }
   }
 
   async remembered(name, a, b, ask) {
@@ -325,9 +409,10 @@ class GitHistory {
 
   argv(args) { return ["-C", this.root, "-c", "core.quotepath=off", ...args]; }
 
-  run(args, { maxBuffer = SMALL, codes = [] } = {}) {
+  run(args, { maxBuffer = SMALL, codes = [], signal = null } = {}) {
     return new Promise((resolve, reject) => {
       try { this.ready(); } catch (error) { reject(error); return; }
+      if (signal?.aborted) { reject(abortedError()); return; }
       let child = null;
       const started = Date.now();
       const done = (error, stdout, stderr) => {
@@ -339,12 +424,13 @@ class GitHistory {
           }
         }
         if (this.disposed) return reject(disposedError());
+        if (isAbort(error) || (error && signal?.aborted)) return reject(abortedError());
         const output = Buffer.isBuffer(stdout) ? stdout : Buffer.from(String(stdout ?? ""));
         if (!error) return resolve({ code: 0, stdout: output });
         if (Number.isInteger(error.code) && codes.includes(error.code)) return resolve({ code: error.code, stdout: output });
         reject(gitFailure(args[0], error, stderr));
       };
-      try { child = this.execFile(this.gitPath, this.argv(args), { encoding: "buffer", env: gitEnv(), maxBuffer, timeout: this.timeout, windowsHide: true }, done); }
+      try { child = this.execFile(this.gitPath, this.argv(args), { encoding: "buffer", env: gitEnv(), maxBuffer, timeout: this.timeout, windowsHide: true, ...(signal ? { signal } : {}) }, done); }
       catch (error) { reject(gitFailure(args[0], error)); return; }
       if (child && !this.disposed) this.children.add(child);
     });
@@ -353,8 +439,12 @@ class GitHistory {
   async available() {
     this.ready();
     try {
-      const top = (await this.run(["rev-parse", "--show-toplevel"])).stdout.toString("utf8").trim();
-      if (!top || fs.realpathSync(paths.resolve(top)) !== fs.realpathSync(paths.resolve(this.root))) return false;
+      const cache = this._results();
+      if (cache?.toplevel.get(this.gitPath) !== true) {
+        const top = (await this.run(["rev-parse", "--show-toplevel"])).stdout.toString("utf8").trim();
+        if (!top || fs.realpathSync(paths.resolve(top)) !== this._rootKey()) return false;
+        cache?.toplevel.set(this.gitPath, true);
+      }
       return Boolean(await this.head());
     } catch (error) { if (this.disposed) throw error; return false; }
   }
@@ -373,38 +463,25 @@ class GitHistory {
       if (!ref || ref.includes("..") || ref.includes("\\") || ref.startsWith("/") || ref.endsWith("/") || /\/\.invalid$/.test(ref)) {
         return null;
       }
-      const refRaw = (await fs.promises.readFile(paths.join(gitDir, ...ref.split("/")), "utf8")).trim();
-      return SHA.test(refRaw) ? refRaw : null;
+      const refRaw = await fs.promises.readFile(paths.join(gitDir, ...ref.split("/")), "utf8").then(text => text.trim(), () => "");
+      if (SHA.test(refRaw)) return refRaw;
+      return packedRefSha(await fs.promises.readFile(paths.join(gitDir, "packed-refs"), "utf8"), ref) || null;
     } catch {
       return null;
     }
   }
 
   async head() {
-    const bucket = this._repoBucket();
-    let resolved = await this._readLooseHead();
-    if (!resolved) {
-      const { code, stdout } = await this.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { codes: [1] });
-      const sha = code ? "" : stdout.toString("utf8").trim();
-      resolved = SHA.test(sha) ? sha : null;
-    }
-    if (bucket) {
-      if (resolved) {
-        if (bucket.head && bucket.head !== resolved) bucket.ring.clear();
-        bucket.head = resolved;
-        bucket.headAt = Date.now();
-      } else if (bucket.head) {
-        bucket.head = null;
-        bucket.headAt = 0;
-        bucket.ring.clear();
-      }
-    }
-    return resolved;
+    const loose = await this._readLooseHead();
+    if (loose) return loose;
+    const { code, stdout } = await this.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { codes: [1] });
+    const sha = code ? "" : stdout.toString("utf8").trim();
+    return SHA.test(sha) ? sha : null;
   }
 
   invalidateCache() {
-    const bucket = this._repoBucket();
-    if (bucket) { bucket.headAt = 0; bucket.ring.clear(); }
+    const cache = this._results();
+    if (cache) clearResults(cache);
   }
 
   async exists(sha) {
@@ -434,13 +511,13 @@ class GitHistory {
   async markdownLog({ base = null, head = "HEAD", since = 0, max = 2000 } = {}) {
     const count = Number.isSafeInteger(max) && max > 0 ? Math.min(max, 20000) : 2000;
     const rev = revision(head), from = base ? revision(base) : "";
-    return this._withHeadRing("markdownLog", rev, `${from}\0${since}\0${count}`, async () => {
-      const range = from ? `${from}..${rev}` : rev;
+    return this._withHeadRing("markdownLog", rev, `${from}\0${since}\0${count}`, async sha => {
+      const range = from ? `${from}..${sha}` : sha;
       const after = Number.isSafeInteger(since) && since > 0 ? [`--since=${Math.floor(since / 1000)}`] : [];
       const { stdout } = await this.run(["log", "--no-merges", "--name-status", "-z", "-M", "--no-color", "--no-show-signature", `-n${count + 1}`,
         `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%P%x00`, ...after, range, "--", MARKDOWN], { maxBuffer: LARGE });
       const commits = parseLog(stdout.toString("utf8"), true), more = commits.length > count;
-      return { commits: commits.slice(0, count).reverse(), more };
+      return [{ commits: commits.slice(0, count).reverse(), more }, stdout.length];
     });
   }
 
@@ -454,8 +531,6 @@ class GitHistory {
     return graph;
   }
 
-  async pathHistory(path) { return (await this.histories(repoPath(path))).get(path) || []; }
-
   async folderHistory(folder) {
     const spec = repoPath(folder), prefix = `${spec}/`, found = new Map();
     for (const [path, list] of await this.histories(spec)) if (path.startsWith(prefix)) found.set(path, list);
@@ -463,12 +538,12 @@ class GitHistory {
   }
 
   async histories(spec) {
-    return this._withHeadRing("histories", "HEAD", spec, async () => {
+    return this._withHeadRing("histories", "HEAD", spec, async sha => {
       const format = `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, found = new Map();
       const add = (path, entry) => { if (!found.has(path)) found.set(path, []); found.get(path).push(entry); };
       const [plain, merges] = await Promise.all([
-        this.run(["log", "--no-merges", "--full-history", "--reverse", "--name-status", "-z", "--no-renames", "--no-color", "--no-show-signature", format, "HEAD", "--", `:(literal)${spec}`], { maxBuffer: LARGE }),
-        this.run(["log", "--merges", "--full-history", "--reverse", "--cc", "--name-only", "-z", "--no-renames", "--no-color", "--no-show-signature", format, "HEAD", "--", `:(literal)${spec}`], { maxBuffer: LARGE }),
+        this.run(["log", "--no-merges", "--full-history", "--reverse", "--name-status", "-z", "--no-renames", "--no-color", "--no-show-signature", format, sha, "--", `:(literal)${spec}`], { maxBuffer: LARGE }),
+        this.run(["log", "--merges", "--full-history", "--reverse", "--cc", "--name-only", "-z", "--no-renames", "--no-color", "--no-show-signature", format, sha, "--", `:(literal)${spec}`], { maxBuffer: LARGE }),
       ]);
       for (const commit of parseLog(plain.stdout.toString("utf8"))) {
         for (const entry of commit.paths) add(entry.path, { sha: commit.sha, email: commit.email, login: commit.login, at: commit.at, status: entry.status || "" });
@@ -483,17 +558,17 @@ class GitHistory {
         for (const path of changed) add(path, { sha, email, login: loginFromEmail(email), at: /^\d+$/.test(time) ? Number(time) * 1000 : 0, status: "merge" });
       }
       for (const list of found.values()) list.sort((a, b) => a.at - b.at);
-      return found;
+      return [found, plain.stdout.length + merges.stdout.length];
     });
   }
 
   async changes(base, head) {
     const from = base ? revision(base) : "", to = revision(head);
-    return this._withHeadRing("changes", to, from, async () => {
-      const range = from ? `${from}..${to}` : to;
+    return this._withHeadRing("changes", to, from, async sha => {
+      const range = from ? `${from}..${sha}` : sha;
       const { stdout } = await this.run(["log", "--no-merges", "--topo-order", "--reverse", "--diff-filter=ADR", "-M", `-l${RENAME_LIMIT}`, "--raw", "--no-abbrev", "-z",
         "--no-color", "--no-show-signature", `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, range, "--"], { maxBuffer: 4 * LARGE });
-      return parseRawLog(stdout.toString("utf8"));
+      return [parseRawLog(stdout.toString("utf8")), stdout.length];
     });
   }
 
@@ -536,12 +611,36 @@ class GitHistory {
     return commits;
   }
 
-  async noteLog(path, limit = 200) {
+  async noteLog(path, limit = 200, { moves = null } = {}) {
     const file = repoPath(path), count = Number.isSafeInteger(limit) ? Math.min(500, Math.max(1, limit)) : 200;
-    return this._withHeadRing("noteLog", "HEAD", `${file}\0${count}`, async () => {
-      const { stdout } = await this.run(["log", "--follow", "--no-merges", `-n${count}`, "-M", "--name-status", "-z", "--no-color", "--no-show-signature",
-        `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%P%x00%B`, "HEAD", "--", file], { maxBuffer: LARGE });
-      return parseLog(stdout.toString("utf8"), true).reverse();
+    const chain = moveChain(moves);
+    const chainKey = chain ? chain.map(move => `${move.sha}:${move.from}>${move.to}`).join("\0") : "follow";
+    const format = `--format=%x00${MARK}%x00%H%x00%aE%x00%at%x00%P%x00%B`;
+    return this._withHeadRing("noteLog", "HEAD", `${file}\0${count}\0${chainKey}`, async sha => {
+      if (!chain) {
+        const { stdout } = await this.run(["log", "--follow", "--no-merges", `-n${count}`, "-M", "--name-status", "-z", "--no-color", "--no-show-signature",
+          format, sha, "--", file], { maxBuffer: LARGE });
+        return [parseLog(stdout.toString("utf8"), true).reverse(), stdout.length];
+      }
+      const newestFirst = [];
+      let current = file, rev = sha, remaining = count, bytes = 0;
+      for (let step = 0; step < NOTE_LOG_MAX_STEPS && remaining > 0; step++) {
+        const { stdout } = await this.run(["log", "--no-merges", `-n${remaining}`, "-M", "--name-status", "-z", "--no-color", "--no-show-signature",
+          format, rev, "--", `:(literal)${current}`], { maxBuffer: LARGE });
+        bytes += stdout.length;
+        const commits = parseLog(stdout.toString("utf8"), true);
+        newestFirst.push(...commits);
+        remaining -= commits.length;
+        const oldest = commits.at(-1), entry = oldest?.paths.find(item => item.path === current);
+        if (remaining <= 0 || entry?.status !== "A" || !oldest.parents.length) break;
+        const move = chain.find(item => item.to === current && item.sha === oldest.sha);
+        if (!move) break;
+        entry.status = "R";
+        entry.oldPath = move.from;
+        rev = oldest.parents[0];
+        current = move.from;
+      }
+      return [newestFirst.reverse(), bytes];
     });
   }
 
@@ -567,25 +666,31 @@ class GitHistory {
     return current === from ? chain.reverse() : [];
   }
 
-  blobs(specs, { check = false } = {}) {
+  blobs(specs, { check = false, signal = null, maxBytes = null } = {}) {
     return new Promise((resolve, reject) => {
       let list;
       try { this.ready(); list = [...new Set(Array.from(specs || [], blobSpec))]; } catch (error) { reject(error); return; }
+      if (signal?.aborted) { reject(abortedError()); return; }
       const results = new Map();
       if (!list.length) { resolve(results); return; }
       let child;
       try { child = this.spawn(this.gitPath, this.argv(["cat-file", check ? "--batch-check" : "--batch", "--buffer"]), { env: gitEnv(), windowsHide: true, stdio: ["pipe", "pipe", "pipe"] }); }
       catch (error) { reject(gitFailure("cat-file", error)); return; }
       this.children.add(child);
-      let index = 0, pending = null, body = null, stderr = "", settled = false, timer = null;
+      let index = 0, pending = null, body = null, stderr = "", settled = false, timer = null, release = () => {};
       const finish = error => {
-        if (settled) return; settled = true; clearTimeout(timer); this.children.delete(child);
+        if (settled) return; settled = true; clearTimeout(timer); this.children.delete(child); this.streams.delete(finish); release();
         if (error) { try { child.kill(); } catch {} reject(error); } else resolve(results);
       };
+      this.streams.add(finish);
+      release = onAbort(signal, () => finish(abortedError()));
       const arm = () => { clearTimeout(timer); timer = setTimeout(() => finish(gitFailure("cat-file", { timedOut: true, killed: true }, stderr)), this.timeout); };
+      const head = Number.isSafeInteger(maxBytes) && maxBytes >= 0 ? maxBytes : null;
       const close = () => {
         const { spec, type, size, keep, parts } = body; body = null; index++;
-        results.set(spec, type !== "blob" ? { missing: true } : keep ? { text: Buffer.concat(parts).subarray(0, size).toString("utf8") } : { tooLarge: true, size });
+        if (type !== "blob") results.set(spec, { missing: true });
+        else if (head !== null && size > head) results.set(spec, { text: new StringDecoder("utf8").write(Buffer.concat(parts).subarray(0, head)), truncated: true, size });
+        else results.set(spec, keep ? { text: Buffer.concat(parts).subarray(0, size).toString("utf8") } : { tooLarge: true, size });
       };
       const take = chunk => {
         const data = pending ? Buffer.concat([pending, chunk]) : chunk; pending = null;
@@ -593,7 +698,8 @@ class GitHistory {
         while (at < data.length) {
           if (body) {
             const count = Math.min(body.remaining, data.length - at);
-            if (body.keep) body.parts.push(data.subarray(at, at + count));
+            const wanted = head !== null && body.size > head ? Math.max(0, Math.min(count, head - body.kept)) : count;
+            if (body.keep && wanted) { body.parts.push(data.subarray(at, at + wanted)); body.kept += wanted; }
             body.remaining -= count; at += count;
             if (!body.remaining) close();
             continue;
@@ -608,7 +714,7 @@ class GitHistory {
           if (!match) throw unexpected("cat-file");
           const type = match[1], size = Number(match[2]);
           if (check) { results.set(spec, type === "blob" ? { present: true, size } : { missing: true }); index++; continue; }
-          body = { spec, type, size, remaining: size + 1, keep: type === "blob" && size <= this.maxBlob, parts: [] };
+          body = { spec, type, size, remaining: size + 1, keep: type === "blob" && (size <= this.maxBlob || (head !== null && size > head)), parts: [], kept: 0 };
         }
       };
       child.stdout.on("data", chunk => { if (settled) return; arm(); try { take(chunk); } catch (error) { finish(error); } });
@@ -627,22 +733,23 @@ class GitHistory {
   async dayIndex({ since = 0, until = 0, head = "HEAD", exclude = STORE_EXCLUDES } = {}) {
     const rev = revision(head);
     const skip = [...new Set(Array.from(exclude || [], excludePathspec))];
-    return this._withHeadRing("dayIndex", rev, `${since}\0${until}\0${skip.join(",")}`, async () => {
-      const { stdout } = await this.run(["log", "--no-merges", "--full-history", "--no-color", "--no-show-signature", "--format=%H %at", ...windowArgs(since, until), rev, "--", MARKDOWN, ...skip], { maxBuffer: LARGE });
+    return this._withHeadRing("dayIndex", rev, `${since}\0${until}\0${skip.join(",")}`, async sha => {
+      const { stdout } = await this.run(["log", "--no-merges", "--full-history", "--no-color", "--no-show-signature", "--format=%H %at", ...windowArgs(since, until), sha, "--", MARKDOWN, ...skip], { maxBuffer: LARGE });
       const out = [];
       for (const line of stdout.toString("utf8").split("\n")) {
         const match = /^([0-9a-f]{40}|[0-9a-f]{64}) (\d+)$/.exec(line.trim());
         if (match) out.push({ sha: match[1], at: Number(match[2]) * 1000 });
       }
-      return out;
+      return [out, stdout.length];
     });
   }
 
-  patchLog({ since = 0, until = 0, head = "HEAD", commits = null, exclude = STORE_EXCLUDES } = {}, onCommit) {
+  patchLog({ since = 0, until = 0, head = "HEAD", commits = null, exclude = STORE_EXCLUDES, signal = null } = {}, onCommit) {
     return new Promise((resolve, reject) => {
       let args, child, listed = null;
       try {
         this.ready();
+        if (signal?.aborted) throw abortedError();
         if (typeof onCommit !== "function") throw new TypeError("patchLog needs a callback.");
         if (commits !== null) listed = [...new Set(Array.from(commits || [], sha => revision(sha, false)))];
         const skip = [...new Set(Array.from(exclude || [], excludePathspec))];
@@ -657,10 +764,10 @@ class GitHistory {
       if (listed) { child.stdin.on("error", () => {}); child.stdin.end(`${listed.join("\n")}\n`); }
       const started = Date.now(), decoder = new StringDecoder("utf8"), queue = [], ready = [];
       let queued = 0, paused = false, working = false, exit = null, settled = false, timer = null, stderr = "", count = 0, slice = Date.now();
-      let partial = "", cutting = false, header = null, commit = null, file = null, hunk = null;
+      let partial = "", cutting = false, header = null, commit = null, file = null, hunk = null, release = () => {};
       const finish = error => {
         if (settled) return;
-        settled = true; clearTimeout(timer); this.children.delete(child);
+        settled = true; clearTimeout(timer); this.children.delete(child); this.streams.delete(finish); release();
         if (this.logger) {
           this.logger.perf?.("git.log-patch", Date.now() - started);
           if (error && !this.disposed && error.code !== "ORBIT_GIT_DISPOSED") this.logger.warn?.("git.failed", { command: "log-patch", code: error.code ?? null, signal: error.signal ?? null });
@@ -668,6 +775,8 @@ class GitHistory {
         if (error) { try { child.kill(); } catch {} reject(this.disposed ? disposedError() : error); }
         else resolve({ commits: count });
       };
+      this.streams.add(finish);
+      release = onAbort(signal, () => finish(abortedError()));
       const arm = () => { clearTimeout(timer); if (!settled && !paused) timer = setTimeout(() => finish(gitFailure("log", { timedOut: true, killed: true }, stderr)), this.timeout); };
       const closeFile = () => {
         if (file && commit) {
@@ -786,11 +895,12 @@ class GitHistory {
     });
   }
 
-  fileEvents({ since = 0, until = 0, head = "HEAD", exclude = STORE_EXCLUDES } = {}) {
+  fileEvents({ since = 0, until = 0, head = "HEAD", exclude = STORE_EXCLUDES, signal = null } = {}) {
     return new Promise((resolve, reject) => {
       let args, child;
       try {
         this.ready();
+        if (signal?.aborted) throw abortedError();
         const skip = [...new Set(Array.from(exclude || [], excludePathspec))];
         args = this.argv(["log", "--no-merges", "--full-history", "--date-order", "--reverse", "--diff-filter=ADR", "-M", `-l${RENAME_LIMIT}`, "--raw", "--no-abbrev", "-z",
           "--no-color", "--no-show-signature", `--format=%x00${MARK}%x00%H%x00%aE%x00%at`, ...windowArgs(since, until), revision(head), "--", ...skip]);
@@ -800,11 +910,11 @@ class GitHistory {
       this.children.add(child);
       const started = Date.now(), decoder = new StringDecoder("utf8"), queue = [], commits = [];
       let queued = 0, paused = false, working = false, exit = null, settled = false, timer = null, stderr = "", slice = Date.now();
-      let pending = "", current = null, expectedFields = null;
+      let pending = "", current = null, expectedFields = null, release = () => {};
 
       const finish = error => {
         if (settled) return;
-        settled = true; clearTimeout(timer); this.children.delete(child);
+        settled = true; clearTimeout(timer); this.children.delete(child); this.streams.delete(finish); release();
         if (this.logger) {
           this.logger.perf?.("git.file-events", Date.now() - started);
           if (error && !this.disposed && error.code !== "ORBIT_GIT_DISPOSED") this.logger.warn?.("git.failed", { command: "file-events", code: error.code ?? null, signal: error.signal ?? null });
@@ -812,6 +922,8 @@ class GitHistory {
         if (error) { try { child.kill(); } catch {} reject(this.disposed ? disposedError() : error); }
         else resolve(commits);
       };
+      this.streams.add(finish);
+      release = onAbort(signal, () => finish(abortedError()));
       const arm = () => { clearTimeout(timer); if (!settled && !paused) timer = setTimeout(() => finish(gitFailure("log", { timedOut: true, killed: true }, stderr)), this.timeout); };
 
       const pushToken = raw => {
@@ -951,179 +1063,249 @@ class GitHistory {
 
   dispose() {
     this.disposed = true;
+    for (const finish of [...this.streams]) finish(disposedError());
     for (const child of this.children) { try { child.kill(); } catch {} }
     this.children.clear();
   }
 }
 
-function inside(folder, target) {
-  const relative = paths.relative(paths.resolve(folder).toLowerCase(), paths.resolve(target).toLowerCase());
-  return !relative || (relative !== ".." && !relative.startsWith(`..${paths.sep}`) && !paths.isAbsolute(relative));
+const HEAD_WATCHERS_KEY = Symbol.for("orbit.gitHistory.headWatchers.v2");
+const CHANGE_BUS_KEY = Symbol.for("orbit.changes.v1");
+const HEAD_SIGNATURES_KEY = Symbol.for("orbit.gitHistory.headSignatures.v1");
+const HEAD_POLL_ACTIVE_MS = 2000;
+const HEAD_POLL_IDLE_MS = 16000;
+const HEAD_POLL_IDLE_AFTER_MS = 30000;
+const HEAD_POLL_MIN_MS = 100;
+const HEAD_OUTSIDE_GRACE_MS = 1500;
+const HEAD_SIGNATURE_MAX_AGE_MS = 1000;
+const HEAD_ANNOUNCED_KEPT = 64;
+
+const systemClock = Object.freeze({
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: id => clearTimeout(id),
+  now: () => Date.now(),
+});
+
+function packedRefSha(text, ref) {
+  for (const line of String(text || "").split("\n")) {
+    const match = /^([0-9a-f]{40}|[0-9a-f]{64}) (\S+)$/.exec(line.trim());
+    if (match && match[2] === ref) return match[1];
+  }
+  return "";
 }
 
-const POSIX_GIT_PREFIXES = [
-  "/usr/bin/",
-  "/usr/local/bin/",
-  "/bin/",
-  "/opt/homebrew/bin/",
-  "/opt/homebrew/cellar/git/",
-  "/usr/local/cellar/git/",
-  "/opt/local/bin/",
-  "/library/developer/commandlinetools/",
-  "/applications/xcode.app/",
-  "/run/current-system/sw/bin/",
-  "/nix/store/",
-  "/home/linuxbrew/.linuxbrew/",
-];
-
-const WIN_GIT_PREFIXES = [
-  /^[a-z]:\/program files\/git\//i,
-  /^[a-z]:\/program files \(x86\)\/git\//i,
-  /^[a-z]:\/programdata\/chocolatey\/bin\//i,
-  /^[a-z]:\/windows\/system32\//i,
-];
-
-function isStandardGitLocation(target) {
-  const normalized = String(target || "").replace(/\\/g, "/");
-  if (/^(?:\/\/|\\\\\?\\UNC\/)/i.test(normalized)) return false;
-  if (/(?:^|\/)\.\.(?:$|\/)/.test(normalized)) return false;
-  if (/^[a-z]:\//i.test(normalized)) return WIN_GIT_PREFIXES.some(re => re.test(normalized));
-  if (!normalized.startsWith("/")) return false;
-  const lower = normalized.toLowerCase();
-  return POSIX_GIT_PREFIXES.some(prefix => lower.startsWith(prefix));
+function headIo(files) {
+  return files.promises || { stat: async file => files.statSync(file), readFile: async (file, encoding) => files.readFileSync(file, encoding) };
 }
 
-function trustedGit(value, app) {
-  if (typeof value !== "string" || !value.trim() || /[\0\r\n]/.test(value)) return null;
-  const candidate = value.trim();
-  if (/^(?:\\\\|\/\/)/.test(candidate) || /^\\\\\?\\UNC\\/i.test(candidate)) return null;
-  if (!/^git(?:\.exe)?$/i.test(candidate.split(/[\\/]/).at(-1))) return null;
-  if (/^git(?:\.exe)?$/i.test(candidate)) return candidate;
-  const isAbs = paths.posix.isAbsolute(candidate) || paths.win32.isAbsolute(candidate);
-  if (!isAbs) return null;
-  if (!isStandardGitLocation(candidate)) return null;
-  let resolved = null;
-  try {
-    if (fs.existsSync(candidate)) {
-      resolved = fs.realpathSync(candidate);
-      if (!isStandardGitLocation(resolved)) return null;
+async function readHeadState(root, io) {
+  const read = async file => { try { return await io.readFile(file, "utf8"); } catch { return null; } };
+  const stat = async file => { try { const info = await io.stat(file); return `${info.mtimeMs}:${info.size}`; } catch { return "-"; } };
+  const dot = paths.join(root, ".git");
+  let dir = null;
+  try { if ((await io.stat(dot)).isDirectory()) dir = dot; } catch { return { signature: "none", sha: "" }; }
+  if (!dir) {
+    const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(await read(dot) || "")?.[1];
+    if (!pointer) return { signature: "none", sha: "" };
+    dir = paths.resolve(root, pointer);
+  }
+  const common = await read(paths.join(dir, "commondir")), sharedDir = common?.trim() ? paths.resolve(dir, common.trim()) : dir;
+  const headFile = paths.join(dir, "HEAD"), head = await read(headFile), ref = /^ref:\s*(\S+)\s*$/.exec(head || "")?.[1];
+  const safe = Boolean(ref) && /^refs\/[^\0\r\n\\]+$/.test(ref) && ref.split("/").every(part => part && part !== "." && part !== "..");
+  const parts = [dir, await stat(headFile), head];
+  let sha = SHA.test((head || "").trim()) ? head.trim() : "";
+  if (safe) {
+    for (const folder of new Set([dir, sharedDir])) {
+      const file = paths.join(folder, ...ref.split("/")), content = await read(file);
+      parts.push(await stat(file), content);
+      if (!sha && SHA.test((content || "").trim())) sha = content.trim();
     }
-  } catch { return null; }
-  try {
-    const base = app?.vault?.adapter?.getBasePath?.();
-    if (typeof base === "string" && base) {
-      const real = entry => { try { return fs.realpathSync(entry); } catch { return entry; } };
-      const targets = resolved ? [candidate, resolved] : [candidate];
-      if (targets.some(target => [base, real(base)].some(folder => inside(folder, target)))) return null;
-    }
-  } catch { return null; }
-  return candidate;
+  }
+  const packed = await stat(paths.join(sharedDir, "packed-refs"));
+  parts.push(packed, await stat(paths.join(sharedDir, "reftable", "tables.list")));
+  if (!sha && safe && packed !== "-") sha = packedRefSha(await read(paths.join(sharedDir, "packed-refs")), ref);
+  return { signature: JSON.stringify(parts), sha };
 }
 
-async function gitBinary(app) {
-  try {
-    let value = null;
-    try { value = app?.loadLocalStorage?.("obsidian-git:gitPath"); } catch { value = null; }
-    if (typeof value !== "string" || !value.trim()) {
-      const dir = app?.vault?.configDir, adapter = app?.vault?.adapter;
-      if (typeof dir === "string" && dir && typeof adapter?.read === "function") {
-        try { value = JSON.parse(await adapter.read(`${dir}/plugins/obsidian-git/data.json`))?.gitPath; } catch { value = null; }
-      }
-    }
-    if (typeof value !== "string" || !value.trim()) return "git";
-    return trustedGit(value, app) || "git";
-  } catch { return "git"; }
+function signatureRegistry() {
+  return (globalThis[HEAD_SIGNATURES_KEY] ||= new Map());
 }
 
-const HEAD_WATCHERS = "__orbitHeadWatchers1";
-function watchHead({ root, fs: files = fs, interval = 2000, onChange }) {
-  const period = Number.isFinite(interval) && interval >= 100 ? interval : 2000;
-  const shared = files === fs ? (globalThis[HEAD_WATCHERS] ||= new Map()) : null;
+function rememberHeadState(root, state, at) {
+  const entry = signatureRegistry().get(root) || {};
+  signatureRegistry().set(root, { ...entry, value: state.signature, sha: state.sha, at });
+}
+
+async function headSignature(root, { maxAgeMs = HEAD_SIGNATURE_MAX_AGE_MS, fs: files = fs, now = Date.now } = {}) {
+  if (typeof root !== "string" || !root) return "";
+  const registry = signatureRegistry();
+  const entry = registry.get(root);
+  if (entry?.value !== undefined && now() - entry.at <= maxAgeMs) return entry.value;
+  if (entry?.pending) return entry.pending;
+  const pending = readHeadState(root, headIo(files)).then(state => {
+    rememberHeadState(root, state, now());
+    return state.signature;
+  }).finally(() => {
+    const current = registry.get(root);
+    if (current?.pending === pending) delete current.pending;
+  });
+  registry.set(root, { ...(entry || {}), pending });
+  return pending;
+}
+
+function watchHead({ root, fs: files = fs, interval = HEAD_POLL_ACTIVE_MS, onChange, app = null, bus = null, timers = null }) {
+  const period = Number.isFinite(interval) && interval >= HEAD_POLL_MIN_MS ? interval : HEAD_POLL_ACTIVE_MS;
+  const shared = files === fs && !timers ? (globalThis[HEAD_WATCHERS_KEY] ||= new Map()) : null;
   let watcher = shared?.get(root);
   if (!watcher) {
-    watcher = headPoller({ root, files, interval: period, onStop: () => shared?.delete(root) });
+    const created = headPoller({ root, files, clock: timers || systemClock, onStop: () => { if (shared?.get(root) === created) shared.delete(root); } });
+    watcher = created;
     shared?.set(root, watcher);
   }
+  watcher.attach({ app, bus });
   return watcher.subscribe(onChange, period);
 }
 
-function headPoller({ root, files, interval, onStop }) {
-  const io = files.promises || { stat: async file => files.statSync(file), readFile: async (file, encoding) => files.readFileSync(file, encoding) };
-  let stopped = false, busy = false, last = null, timer = null, period = interval;
+function headPoller({ root, files, clock, onStop }) {
+  const io = headIo(files);
   const subscribers = new Set();
-  const read = async file => { try { return await io.readFile(file, "utf8"); } catch { return null; } };
-  const stat = async file => { try { const info = await io.stat(file); return `${info.mtimeMs}:${info.size}`; } catch { return "-"; } };
-  const gitDir = async () => {
-    const dot = paths.join(root, ".git");
-    try { if ((await io.stat(dot)).isDirectory()) return dot; } catch { return null; }
-    const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(await read(dot) || "")?.[1];
-    return pointer ? paths.resolve(root, pointer) : null;
-  };
-  const safeRef = ref => /^refs\/[^\0\r\n\\]+$/.test(ref) && ref.split("/").every(part => part && part !== "." && part !== "..");
-  const signature = async () => {
-    const dir = await gitDir();
-    if (!dir) return "none";
-    const common = await read(paths.join(dir, "commondir")), sharedDir = common?.trim() ? paths.resolve(dir, common.trim()) : dir;
-    const headFile = paths.join(dir, "HEAD"), head = await read(headFile), ref = /^ref:\s*(\S+)\s*$/.exec(head || "")?.[1];
-    const parts = [dir, await stat(headFile), head];
-    if (ref && safeRef(ref)) for (const folder of new Set([dir, sharedDir])) { const file = paths.join(folder, ...ref.split("/")); parts.push(await stat(file), await read(file)); }
-    parts.push(await stat(paths.join(sharedDir, "packed-refs")), await stat(paths.join(sharedDir, "reftable", "tables.list")));
-    return JSON.stringify(parts);
+  const announced = new Set();
+  const detachers = [];
+  let stopped = false, busy = false, again = false, last = null, lastSha = "", timer = null;
+  const channels = new Set(), apps = new Set();
+  let base = HEAD_POLL_ACTIVE_MS, period = HEAD_POLL_ACTIVE_MS, quietSince = clock.now(), publishTo = null;
+  const connect = () => {
+    if (publishTo || stopped) return;
+    const found = [...channels, ...[...apps].map(app => app?.[CHANGE_BUS_KEY])]
+      .find(channel => channel && typeof channel.subscribe === "function" && typeof channel.publish === "function");
+    if (!found) return;
+    publishTo = found;
+    detachers.push(found.subscribe("git.head", detail => {
+      if (detail?.after && announced.has(detail.after)) return;
+      remember(detail?.after);
+      wake();
+    }));
   };
   const hidden = () => { try { return typeof document !== "undefined" && document.hidden === true && last !== null; } catch { return false; } };
-  const tick = async () => {
-    if (busy || stopped || hidden()) return;
-    busy = true;
-    try {
-      const next = await signature();
-      if (stopped) return;
-      const changed = last !== null && next !== last; last = next;
-      if (changed) {
-        const reg = sharedHeadRegistry();
-        try {
-          const resolved = fs.realpathSync(paths.resolve(root));
-          const bucket = reg.get(resolved);
-          if (bucket) { bucket.headAt = 0; bucket.ring.clear(); }
-        } catch {}
-        for (const listener of [...subscribers]) {
-          try { const result = listener?.(); if (typeof result?.catch === "function") result.catch(() => {}); } catch {}
-        }
-      }
-    } catch {} finally { busy = false; }
+  const remember = sha => {
+    if (!sha) return;
+    announced.delete(sha);
+    announced.add(sha);
+    if (announced.size > HEAD_ANNOUNCED_KEPT) announced.delete(announced.values().next().value);
   };
-  const visible = () => { try { if (!document.hidden) void tick(); } catch {} };
-  const start = () => {
-    if (timer) clearInterval(timer);
-    timer = setInterval(() => { void tick(); }, period);
+  const schedule = () => {
+    if (timer !== null) clock.clearTimeout(timer);
+    timer = null;
+    if (stopped) return;
+    period = clock.now() - quietSince >= HEAD_POLL_IDLE_AFTER_MS ? Math.min(Math.max(period * 2, base), Math.max(HEAD_POLL_IDLE_MS, base)) : base;
+    timer = clock.setTimeout(() => { timer = null; void tick(false); }, period);
     timer?.unref?.();
   };
-  try { if (typeof document !== "undefined") document.addEventListener("visibilitychange", visible); } catch {}
-  start();
-  void tick();
+  const publishOutside = move => {
+    if (!publishTo || !move.after) return;
+    clock.setTimeout(() => {
+      if (stopped || announced.has(move.after)) return;
+      remember(move.after);
+      try { publishTo.publish("git.head", { before: move.before, after: move.after, own: false }); } catch { return; }
+    }, HEAD_OUTSIDE_GRACE_MS);
+  };
+  const tick = async woken => {
+    if (stopped) return;
+    connect();
+    if (busy) { again = true; return; }
+    if (!woken && hidden()) { schedule(); return; }
+    busy = true;
+    try {
+      const state = await readHeadState(root, io);
+      if (stopped) return;
+      if (files === fs) rememberHeadState(root, state, clock.now());
+      const changed = last !== null && state.signature !== last;
+      const before = lastSha;
+      last = state.signature;
+      lastSha = state.sha;
+      if (changed) {
+        quietSince = clock.now();
+        period = base;
+        const move = Object.freeze({ before, after: state.sha, own: false });
+        for (const listener of [...subscribers]) {
+          try { const result = listener?.(move); if (typeof result?.catch === "function") result.catch(() => {}); } catch { continue; }
+        }
+        if (state.sha && state.sha !== before) publishOutside(move);
+      }
+    } catch { schedule(); return; } finally { busy = false; }
+    if (again && !stopped) { again = false; void tick(true); return; }
+    schedule();
+  };
+  const wake = () => {
+    if (stopped) return;
+    quietSince = clock.now();
+    period = base;
+    void tick(true);
+  };
+  const listening = typeof document !== "undefined" && typeof document.addEventListener === "function";
+  const visible = () => { if (!document.hidden) wake(); };
+  if (listening) document.addEventListener("visibilitychange", visible);
+  void tick(true);
   return {
+    attach({ app = null, bus = null } = {}) {
+      if (stopped) return;
+      if (bus) channels.add(bus);
+      if (app && !apps.has(app)) {
+        apps.add(app);
+        const workspace = app.workspace;
+        if (typeof workspace?.on === "function") {
+          const ref = workspace.on("orbit-sync:pulled", () => wake());
+          detachers.push(() => workspace.offref?.(ref));
+        }
+      }
+      connect();
+    },
     subscribe(listener, wanted) {
       subscribers.add(listener);
-      if (wanted < period) { period = wanted; start(); }
+      if (wanted < base) {
+        base = wanted;
+        period = wanted;
+        if (!busy) schedule();
+      }
       let done = false;
       return () => {
         if (done) return;
-        done = true; subscribers.delete(listener);
+        done = true;
+        subscribers.delete(listener);
         if (subscribers.size) return;
-        stopped = true; clearInterval(timer); onStop?.();
-        try { if (typeof document !== "undefined") document.removeEventListener("visibilitychange", visible); } catch {}
+        stopped = true;
+        if (timer !== null) clock.clearTimeout(timer);
+        timer = null;
+        for (const detach of detachers.splice(0)) { try { detach(); } catch { continue; } }
+        onStop?.();
+        if (listening) document.removeEventListener("visibilitychange", visible);
       };
     },
   };
 }
 
 module.exports = {
+  GIT_RESULT_CACHE_MAX_BYTES,
+  GIT_RESULT_ENTRY_MAX_BYTES,
+  HEAD_POLL_ACTIVE_MS,
+  HEAD_POLL_IDLE_MS,
+  HEAD_POLL_IDLE_AFTER_MS,
+  HEAD_OUTSIDE_GRACE_MS,
+  HEAD_SIGNATURE_MAX_AGE_MS,
+  GIT_BINARY_MEMO_MS,
   GitHistory,
+  createGitResultCache,
   gitBinary,
+  resolveGitShim,
+  gitEnv,
   trustedGit,
   useGitLogger,
   watchHead,
+  headSignature,
+  MOVES_INDEX_VERSION,
+  createMovesIndex,
+  trackMoves,
   movesOf,
   parseRawLog,
-  RENAME_LIMIT,
   STORE_EXCLUDES,
 };

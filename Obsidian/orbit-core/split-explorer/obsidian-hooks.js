@@ -18,11 +18,45 @@ const {
   yieldToFrame,
 } = require('./constants');
 const { parentOf, revealHidden } = require('./hidden');
-const { isHiddenPath } = require('./settings-core');
+const { errorInfo, isHiddenPath } = require('./settings-core');
 const { isRoot } = require('./classifier');
 
+const MODIFIED_TIME_ORDERS = new Set(['byModifiedTime', 'byModifiedTimeReverse']);
+const reportedHookFailures = new WeakMap();
+
+function reportHookFailure(plugin, hook, error) {
+  const reporter = plugin && typeof plugin === 'object' ? plugin : reportHookFailure;
+  let reported = reportedHookFailures.get(reporter);
+  if (!reported) reportedHookFailures.set(reporter, (reported = new Set()));
+  if (reported.has(hook)) return;
+  reported.add(hook);
+  console.error(`Orbit Split View: the ${hook} hook failed; Obsidian's own behaviour applies`, error);
+  try {
+    plugin?.report?.('error', 'hook.failed', undefined, { hook, error: errorInfo(error) });
+  } catch {}
+}
+
+function guarded(plugin, hook, decide, fallback) {
+  try {
+    return decide();
+  } catch (error) {
+    reportHookFailure(plugin, hook, error);
+    return fallback;
+  }
+}
+
+function assignableMethod(object, name) {
+  for (let level = object; level; level = Object.getPrototypeOf(level)) {
+    const descriptor = Object.getOwnPropertyDescriptor(level, name);
+    if (!descriptor) continue;
+    if (!('value' in descriptor) || descriptor.writable === false) return false;
+    return level === object || Object.isExtensible(object);
+  }
+  return false;
+}
+
 function wrapMethod(object, name, factory) {
-  if (!object || typeof object[name] !== 'function') return () => {};
+  if (!object || typeof object[name] !== 'function' || !assignableMethod(object, name)) return () => {};
   const original = object[name];
   const hadOwn = Object.prototype.hasOwnProperty.call(object, name);
   const replacement = factory(original);
@@ -30,12 +64,19 @@ function wrapMethod(object, name, factory) {
   const wrapper = function (...args) {
     return (active ? replacement : original).apply(this, args);
   };
-  object[name] = wrapper;
+  try {
+    object[name] = wrapper;
+  } catch {
+    return () => {};
+  }
+  if (object[name] !== wrapper) return () => {};
   return () => {
     active = false;
     if (object[name] !== wrapper) return;
-    if (hadOwn) object[name] = original;
-    else delete object[name];
+    try {
+      if (hadOwn) object[name] = original;
+      else delete object[name];
+    } catch {}
   };
 }
 
@@ -133,92 +174,124 @@ function hasExplorerHooks(proto) {
   return Boolean(proto) && EXPLORER_METHODS.every((name) => typeof proto[name] === 'function');
 }
 
+function listingKey(plugin, view, section, scope, targetFolder) {
+  const { classifier, settings } = plugin;
+  const reveals = plugin.reveals?.size ? [...plugin.reveals].join('|') : '';
+  const mode = plugin.modeOf(view);
+  return [
+    typeof classifier?.listingStamp === 'function' ? classifier.listingStamp(targetFolder) : classifier?.generation ?? 0,
+    reveals ? classifier?.generation ?? 0 : 0,
+    MODIFIED_TIME_ORDERS.has(view.sortOrder) ? plugin.sortVersion ?? 0 : 0,
+    section,
+    scope ? scope.path : '',
+    view.sortOrder ?? '',
+    (mode.record ? 1 : 0) | (mode.audit ? 2 : 0) | (mode.review ? 4 : 0),
+    Boolean(settings?.newestFirst),
+    reveals,
+    settings?.hiddenExtensions?.length ? settings.hiddenExtensions.join(',') : '',
+    settings?.switcher ?? '',
+    settings?.layout ?? '',
+  ];
+}
+
+function sameListingKey(a, b) {
+  if (!a || a.length !== b.length) return false;
+  for (let index = 0; index < a.length; index++) if (a[index] !== b[index]) return false;
+  return true;
+}
+
+function sortedFolderItems(plugin, view, folder, original, viewFolderCaches) {
+  const section = plugin.viewSection(view);
+  if (!section) {
+    const items = original.call(view, folder);
+    if (!Array.isArray(items)) return items;
+    const kept = items.filter((item) => !plugin.hidesExtension(item.file));
+    return plugin.settings.newestFirst ? plugin.newestFirst(kept) : kept;
+  }
+  const scope = plugin.scopeFolder(view);
+  if (scope && folder === scope) return [];
+  const root = isRoot(folder);
+  if (!root && !plugin.mayList(view, folder, section, scope)) return [];
+  const targetFolder = scope && root ? scope : folder;
+  const activeFilter = Boolean(view.tree?.filter);
+  const children = targetFolder?.children;
+  const canCache = !activeFilter && Array.isArray(children) && Boolean(view.fileItems);
+  let viewCache = null;
+  let stateKey = null;
+  if (canCache) {
+    viewCache = viewFolderCaches.get(view);
+    if (!viewCache) {
+      viewCache = new WeakMap();
+      viewFolderCaches.set(view, viewCache);
+    }
+    stateKey = listingKey(plugin, view, section, scope, targetFolder);
+    const hit = viewCache.get(folder);
+    const len = children.length;
+    if (hit
+      && sameListingKey(hit.key, stateKey)
+      && hit.target === targetFolder
+      && hit.fileItems === view.fileItems
+      && hit.len === len
+      && hit.first === (len ? children[0] : null)
+      && hit.last === (len ? children[len - 1] : null)) {
+      for (let i = 0; i < hit.shown.length; i++) plugin.markKind(hit.shown[i], section);
+      if (section === AGENT && root) markEmpty(plugin, view, hit.shown.length === 0);
+      if (root && plugin.rows.has(view)) plugin.paintRow(view);
+      return hit.sorted.slice();
+    }
+  }
+  const items = original.call(view, targetFolder);
+  if (!Array.isArray(items)) return items;
+  const shown = items.filter((item) => !plugin.hidesExtension(item.file) && plugin.listed(view, item.file, section, scope));
+  for (let i = 0; i < shown.length; i++) plugin.markKind(shown[i], section);
+  if (section === AGENT && root) markEmpty(plugin, view, shown.length === 0 && !activeFilter);
+  if (root && plugin.rows.has(view)) plugin.paintRow(view);
+  const sorted = plugin.settings.newestFirst ? plugin.newestFirst(shown) : shown;
+  if (canCache) {
+    const len = children.length;
+    viewCache.set(folder, {
+      key: stateKey,
+      target: targetFolder,
+      fileItems: view.fileItems,
+      len,
+      first: len ? children[0] : null,
+      last: len ? children[len - 1] : null,
+      shown,
+      sorted,
+    });
+  }
+  return canCache ? sorted.slice() : sorted;
+}
+
+function markEmpty(plugin, view, empty) {
+  const container = plugin.containerOf(view);
+  if (container && container._orbitEmpty !== empty) {
+    container._orbitEmpty = empty;
+    container.toggleClass?.('split-explorer-is-empty', empty);
+  }
+}
+
 function patchExplorerPrototype(plugin, proto) {
-  if (!hasExplorerHooks(proto)) return false;
+  if (!hasExplorerHooks(proto)) {
+    const missing = proto ? EXPLORER_METHODS.filter((name) => typeof proto[name] !== 'function') : [...EXPLORER_METHODS];
+    reportHookFailure(plugin, 'explorer', new Error(`The file explorer lacks ${missing.join(', ')}.`));
+    return false;
+  }
 
   const outside = (view, item) => Boolean(plugin.viewSection(view) && item && !plugin.listed(view, item));
   const viewFolderCaches = new WeakMap();
 
   plugin.register(wrapMethod(proto, 'getSortedFolderItems', (original) => function (folder) {
-    const section = plugin.viewSection(this);
-    if (!section) {
-      const items = original.call(this, folder).filter((item) => !plugin.hidesExtension(item.file));
-      return plugin.settings.newestFirst ? plugin.newestFirst(items) : items;
+    try {
+      return sortedFolderItems(plugin, this, folder, original, viewFolderCaches);
+    } catch (error) {
+      reportHookFailure(plugin, 'getSortedFolderItems', error);
+      return original.call(this, folder);
     }
-    const scope = plugin.scopeFolder(this);
-    if (scope && folder === scope) return [];
-    const root = isRoot(folder);
-    if (!root && !plugin.mayList(this, folder, section, scope)) return [];
-    const targetFolder = scope && root ? scope : folder;
-    const activeFilter = Boolean(this.tree?.filter);
-    const children = targetFolder?.children;
-    const canCache = !activeFilter && Array.isArray(children) && Boolean(this.fileItems);
-    let viewCache = null;
-    let stateKey = '';
-    if (canCache) {
-      viewCache = viewFolderCaches.get(this);
-      if (!viewCache) {
-        viewCache = new Map();
-        viewFolderCaches.set(this, viewCache);
-      }
-      const mode = plugin.modeOf(this);
-      const modeBits = (mode.record ? 1 : 0) | (mode.audit ? 2 : 0) | (mode.review ? 4 : 0);
-      const revealsSig = plugin.reveals?.size ? [...plugin.reveals].join('|') : '';
-      const extSig = plugin.settings?.hiddenExtensions?.length ? plugin.settings.hiddenExtensions.join(',') : '';
-      stateKey = `${plugin.classifier?.generation ?? 0}|${plugin.sortVersion ?? 0}|${section}|${scope ? scope.path : ''}|${this.sortOrder ?? ''}|${modeBits}|${plugin.settings?.newestFirst ? 1 : 0}|${revealsSig}|${extSig}|${plugin.settings?.switcher ?? ''}|${plugin.settings?.layout ?? ''}`;
-      const hit = viewCache.get(folder);
-      const len = children.length;
-      if (hit
-        && hit.key === stateKey
-        && hit.target === targetFolder
-        && hit.fileItems === this.fileItems
-        && hit.len === len
-        && hit.first === (len ? children[0] : null)
-        && hit.last === (len ? children[len - 1] : null)) {
-        for (let i = 0; i < hit.shown.length; i++) plugin.markKind(hit.shown[i], section);
-        if (section === AGENT && root) {
-          const container = plugin.containerOf(this);
-          const empty = hit.shown.length === 0;
-          if (container && container._orbitEmpty !== empty) {
-            container._orbitEmpty = empty;
-            container.toggleClass?.('split-explorer-is-empty', empty);
-          }
-        }
-        if (root && plugin.rows.has(this)) plugin.paintRow(this);
-        return hit.sorted.slice();
-      }
-    }
-    const items = original.call(this, targetFolder);
-    const shown = items.filter((item) => !plugin.hidesExtension(item.file) && plugin.listed(this, item.file, section, scope));
-    for (let i = 0; i < shown.length; i++) plugin.markKind(shown[i], section);
-    if (section === AGENT && root) {
-      const container = plugin.containerOf(this);
-      const empty = shown.length === 0 && !activeFilter;
-      if (container && container._orbitEmpty !== empty) {
-        container._orbitEmpty = empty;
-        container.toggleClass?.('split-explorer-is-empty', empty);
-      }
-    }
-    if (root && plugin.rows.has(this)) plugin.paintRow(this);
-    const sorted = plugin.settings.newestFirst ? plugin.newestFirst(shown) : shown;
-    if (canCache) {
-      const len = children.length;
-      viewCache.set(folder, {
-        key: stateKey,
-        target: targetFolder,
-        fileItems: this.fileItems,
-        len,
-        first: len ? children[0] : null,
-        last: len ? children[len - 1] : null,
-        shown,
-        sorted,
-      });
-    }
-    return canCache ? sorted.slice() : sorted;
   }));
 
   plugin.register(wrapMethod(proto, 'onFileOpen', (original) => function (file) {
-    return original.call(this, outside(this, file) ? null : file);
+    return original.call(this, guarded(plugin, 'onFileOpen', () => (outside(this, file) ? null : file), file));
   }));
 
   const revealing = (original) => function (...args) {
@@ -232,28 +305,32 @@ function patchExplorerPrototype(plugin, proto) {
   };
 
   plugin.register(wrapMethod(proto, 'revealActiveFile', (original) => function () {
-    if (outside(this, this.activeDom?.file) || plugin.isSpecialListOpen?.(this)) return undefined;
+    const skip = guarded(plugin, 'revealActiveFile', () => outside(this, this.activeDom?.file) || Boolean(plugin.isSpecialListOpen?.(this)), false);
+    if (skip) return undefined;
     return revealing(original).call(this);
   }));
 
   plugin.register(wrapMethod(proto, 'revealInFolder', (original) => function (file) {
-    if (outside(this, file)) return undefined;
-    if (plugin.isSpecialListOpen?.(this)) plugin.closeSpecialList?.(this);
+    if (guarded(plugin, 'revealInFolder', () => outside(this, file), false)) return undefined;
+    guarded(plugin, 'revealInFolder', () => {
+      if (plugin.isSpecialListOpen?.(this)) plugin.closeSpecialList?.(this);
+    });
     return revealing(original).call(this, file);
   }));
 
   plugin.register(wrapMethod(proto, 'afterCreate', (original) => function (file, newLeaf) {
-    const ownerNode = file ? plugin.created.get(file) : null;
-    if (ownerNode && ownerNode !== this && plugin.explorerViews().includes(ownerNode)) {
-      return ownerNode.afterCreate(file, newLeaf);
-    }
-    if (plugin.isSpecialListOpen?.(this)) plugin.closeSpecialList?.(this);
-    const section = plugin.viewSection(this);
-    if (section && file) {
-      if (ownerNode !== this) plugin.assignCreated(file, section);
-      if (plugin.isPanes() && plugin.paneOf(this) !== AGENT) plugin.scopeTo(this, file);
-      plugin.uncover(this, file, section);
-    }
+    const ownerNode = guarded(plugin, 'afterCreate', () => (file ? plugin.created.get(file) ?? null : null), null);
+    const redirect = guarded(plugin, 'afterCreate', () => Boolean(ownerNode && ownerNode !== this && plugin.explorerViews().includes(ownerNode)), false);
+    if (redirect) return ownerNode.afterCreate(file, newLeaf);
+    guarded(plugin, 'afterCreate', () => {
+      if (plugin.isSpecialListOpen?.(this)) plugin.closeSpecialList?.(this);
+      const section = plugin.viewSection(this);
+      if (section && file) {
+        if (ownerNode !== this) plugin.assignCreated(file, section);
+        if (plugin.isPanes() && plugin.paneOf(this) !== AGENT) plugin.scopeTo(this, file);
+        plugin.uncover(this, file, section);
+      }
+    });
     return original.call(this, file, newLeaf);
   }));
 
@@ -264,7 +341,9 @@ function patchExplorerPrototype(plugin, proto) {
         plugin.noticeRefusal(refusal);
         return Promise.resolve();
       }
-      if (plugin.isSpecialListOpen?.(this)) plugin.closeSpecialList?.(this);
+      guarded(plugin, 'startRenameFile', () => {
+        if (plugin.isSpecialListOpen?.(this)) plugin.closeSpecialList?.(this);
+      });
       return original.call(this, file, ...rest);
     }));
   }
@@ -300,8 +379,10 @@ function patchExplorerPrototype(plugin, proto) {
         return original.call(this, kind, folder, ...rest);
       };
       if (!section) return create(parent);
-      if (plugin.headerClick === this || !parent || isRoot(parent)) parent = plugin.targetFolder(plugin.paneOf(this), { picked: true });
-      else plugin.setTarget(this, parent);
+      const hostParent = parent;
+      if (plugin.headerClick === this || !parent || isRoot(parent)) {
+        parent = guarded(plugin, 'createAbstractFile', () => plugin.targetFolder(plugin.paneOf(this), { picked: true }), hostParent);
+      } else guarded(plugin, 'createAbstractFile', () => plugin.setTarget(this, parent));
       if (parent) return create(parent);
       plugin.choosePaneFolder(this, kind, create);
       return Promise.resolve();
@@ -311,27 +392,36 @@ function patchExplorerPrototype(plugin, proto) {
   return true;
 }
 
+async function revealInPane(plugin, file) {
+  if (!plugin.splitActive || plugin.isUnified() || !file) return false;
+  const section = plugin.classifier.revealSection(file);
+  const pane = section === AGENT ? AGENT : plugin.isPanes() ? plugin.paneOfPath(file.path) : 'upper';
+  const view = plugin.paneView(pane);
+  if (!view) return false;
+  if (plugin.isPanes() && pane !== AGENT) plugin.scopeTo(view, file);
+  plugin.uncover(view, file, section);
+  if (pane === 'upper') {
+    view.sort?.();
+    return false;
+  }
+  await plugin.app.workspace.revealLeaf(view.leaf);
+  plugin.app.workspace.setActiveLeaf(view.leaf, { focus: true });
+  view.sort?.();
+  view.revealInFolder?.(file);
+  return true;
+}
+
 function patchCoreRevealCommand(plugin) {
   const instance = plugin.app?.internalPlugins?.plugins?.[CORE_VIEW]?.instance;
   if (typeof instance?.revealInFolder !== 'function') return () => {};
   return wrapMethod(instance, 'revealInFolder', (original) => async function (file) {
-    if (plugin.splitActive && !plugin.isUnified() && file) {
-      const section = plugin.classifier.revealSection(file);
-      const pane = section === AGENT ? AGENT : plugin.isPanes() ? plugin.paneOfPath(file.path) : 'upper';
-      const view = plugin.paneView(pane);
-      if (view) {
-        if (plugin.isPanes() && pane !== AGENT) plugin.scopeTo(view, file);
-        plugin.uncover(view, file, section);
-        if (pane !== 'upper') {
-          await plugin.app.workspace.revealLeaf(view.leaf);
-          plugin.app.workspace.setActiveLeaf(view.leaf, { focus: true });
-          view.sort?.();
-          view.revealInFolder?.(file);
-          return;
-        }
-        view.sort?.();
-      }
+    let revealed = false;
+    try {
+      revealed = await revealInPane(plugin, file);
+    } catch (error) {
+      reportHookFailure(plugin, 'revealInFolder', error);
     }
+    if (revealed) return undefined;
     return original.call(this, file);
   });
 }
@@ -341,24 +431,30 @@ function watchFileManagerCreation(plugin) {
   if (!manager) return;
   if (typeof manager.getNewFileParent === 'function') {
     plugin.register(wrapMethod(manager, 'getNewFileParent', (original) => function (...args) {
-      const pane = plugin.activePane();
-      return plugin.allowedParent((pane && plugin.targetFolder(pane, { picked: true })) || original.apply(this, args));
+      const target = guarded(plugin, 'getNewFileParent', () => {
+        const pane = plugin.activePane();
+        return pane ? plugin.targetFolder(pane, { picked: true }) : null;
+      }, null);
+      return plugin.allowedParent(target || original.apply(this, args));
     }));
   }
   const watch = (name, kindOf) => {
     if (typeof manager[name] !== 'function') return;
     plugin.register(wrapMethod(manager, name, (original) => async function (parent, ...rest) {
-      const pane = plugin.activePane();
-      const view = pane ? plugin.paneView(pane) : null;
-      const section = view ? plugin.viewSection(view) : null;
-      const folder = plugin.allowedParent(parent ?? (pane && plugin.targetFolder(pane, { picked: true })) ?? null);
+      const { pane, view, section } = guarded(plugin, name, () => {
+        const active = plugin.activePane();
+        const paneView = active ? plugin.paneView(active) : null;
+        return { pane: active, view: paneView, section: paneView ? plugin.viewSection(paneView) : null };
+      }, { pane: null, view: null, section: null });
+      const target = parent ?? (pane ? guarded(plugin, name, () => plugin.targetFolder(pane, { picked: true }), null) : null);
+      const folder = plugin.allowedParent(target ?? null);
       const refusal = plugin.createRefusal(kindOf(rest), folder, section);
       if (refusal) {
         plugin.noticeRefusal(refusal);
         throw new Error(plugin.refusalText(refusal));
       }
       const item = await original.call(this, folder, ...rest);
-      if (item instanceof TFile || item instanceof TFolder) plugin.claimCreated(item, view, section);
+      if (item instanceof TFile || item instanceof TFolder) guarded(plugin, name, () => plugin.claimCreated(item, view, section));
       return item;
     }));
   };
@@ -409,7 +505,7 @@ function watchTreeSearch(view, wrappedTrees, onToggle) {
     const before = Boolean(prevFilter);
     const result = original.apply(this, args);
     const after = this.filter !== prevFilter ? Boolean(this.filter) : Boolean(args[0]);
-    if (before !== after) onToggle?.(view, after);
+    if (before !== after) guarded(null, 'setSearchFilter', () => onToggle?.(view, after));
     return result;
   });
 }
@@ -439,14 +535,6 @@ async function expandAllNonBlocking(view, collapsed, isCanceled = () => false) {
   }
 }
 
-function scrollToExplorerItem(app, view, item, offset = 4) {
-  if (!item) return;
-  const scroll = () => view?.tree?.infinityScroll?.scrollIntoView?.(item, offset);
-  if (typeof app?.nextFrame === 'function') app.nextFrame(scroll);
-  else if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(scroll);
-  else scroll();
-}
-
 function iconicApi(app) {
   const plugin = app?.plugins?.getPlugin?.('iconic');
   const manager = plugin?.fileIconManager;
@@ -462,7 +550,7 @@ function attachIconicPlugin(app, state, onRepaintAll) {
     state.unwrap?.();
     state.unwrap = wrapMethod(manager, 'refreshIcons', (original) => function (...args) {
       const result = original.apply(this, args);
-      onRepaintAll({ plugin, manager }, args[0] === true);
+      guarded(null, 'refreshIcons', () => onRepaintAll({ plugin, manager }, args[0] === true));
       return result;
     });
     state.manager = manager;
@@ -520,7 +608,7 @@ function watchPluginEnable(app, callback) {
   if (typeof plugins?.enablePlugin !== 'function') return () => {};
   return wrapMethod(plugins, 'enablePlugin', (original) => async function (...args) {
     const result = await original.apply(this, args);
-    callback();
+    guarded(null, 'enablePlugin', callback);
     return result;
   });
 }
@@ -540,7 +628,6 @@ module.exports = {
   removeEmptyFolderOnDisk,
   watchTreeSearch,
   expandAllNonBlocking,
-  scrollToExplorerItem,
   iconicApi,
   attachIconicPlugin,
   paintIconicView,

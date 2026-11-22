@@ -54,10 +54,6 @@ const STRINGS = {
     actionNew: 'New note (right-click: new folder)',
     actionNewNote: 'New note',
     actionNewFolder: 'New folder',
-    actionFilter: 'Filter files',
-    filterPlaceholder: 'Filter files…',
-    filterClear: 'Clear filter',
-    actionMore: 'More',
     newNoteHere: 'New note here',
     newFolderHere: 'New folder here',
     createPlaceholder: 'Choose the folder to create in…',
@@ -346,10 +342,6 @@ const STRINGS = {
     actionNew: '新建笔记（右键：新建文件夹）',
     actionNewNote: '新建笔记',
     actionNewFolder: '新建文件夹',
-    actionFilter: '筛选文件',
-    filterPlaceholder: '筛选文件…',
-    filterClear: '清除筛选',
-    actionMore: '更多',
     newNoteHere: '在此新建笔记',
     newFolderHere: '在此新建文件夹',
     createPlaceholder: '选择要在其中新建的文件夹…',
@@ -610,6 +602,20 @@ function getT() {
   return T;
 }
 
+function isChinese() {
+  return T === STRINGS.zh;
+}
+
+let kitTextPrepared = false;
+
+function prepareKitText() {
+  if (kitTextPrepared) return;
+  kitTextPrepared = true;
+  const { configureI18n, registerCatalogs } = require('../runtime/i18n');
+  registerCatalogs([require('../locales/shared/loading'), require('../locales/shared/common')]);
+  configureI18n(() => (isChinese() ? 'zh-CN' : 'en'));
+}
+
 function mergeInto(target, patch) {
   for (const [key, value] of Object.entries(patch)) {
     const existing = target[key];
@@ -633,5 +639,7 @@ module.exports = {
   STRINGS,
   setLanguage,
   getT,
+  isChinese,
+  prepareKitText,
   extendStrings,
 };

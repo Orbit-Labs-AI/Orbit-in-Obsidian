@@ -308,12 +308,29 @@ function dialog(host, options = {}) {
       handle.primary = button || null;
     },
     section(sectionTitle = "", { className: extra = "" } = {}) {
-      const box = append(handle.body, "section", classNames("orbit-ui-modal-section", extra));
-      if (sectionTitle) append(box, "h3", "orbit-ui-modal-section-title", sectionTitle);
-      return box;
+      return section(handle.body, sectionTitle, { className: extra });
+    },
+    load(run, { skeleton: skeletonSpec = { shape: "detail" }, render, renderEmpty, renderError, label = "", isEmpty, deadlineMs } = {}) {
+      if (!handle.body) build();
+      stopLoading();
+      const { createLoadState } = require("./load-state");
+      const { loadSurface } = require("./loading");
+      let state = null;
+      const surface = loadSurface(handle.body, { skeleton: skeletonSpec, render, renderEmpty, renderError, label, retry: () => state?.retry() });
+      state = createLoadState({ ...(deadlineMs ? { deadlineMs } : {}), ...(isEmpty ? { isEmpty } : {}), onChange: snapshot => surface.update(snapshot) });
+      loading = { state, surface };
+      void state.request(run);
+      surface.update(state.snapshot);
+      return state;
     },
     dispose,
   };
+  let loading = null;
+  function stopLoading() {
+    loading?.state.destroy();
+    loading?.surface.destroy();
+    loading = null;
+  }
   async function runPrimary(button, spec) {
     if (pressing) return;
     pressing = true;
@@ -393,6 +410,7 @@ function dialog(host, options = {}) {
       modal.scope?.unregister?.(keyHandler);
       keyHandler = null;
     }
+    stopLoading();
     handle.status?.clear?.();
   }
   if (ownsModal) {
@@ -417,6 +435,40 @@ function dialog(host, options = {}) {
     };
   } else build();
   return handle;
+}
+
+function section(parent, title = "", { className = "" } = {}) {
+  requestLayers(parent, ["base"]);
+  const box = append(parent, "section", classNames("orbit-ui-modal-section", className));
+  if (title) append(box, "h3", "orbit-ui-modal-section-title", title);
+  return box;
+}
+
+const FOCUS_KEY_ATTRIBUTES = Object.freeze(["data-focus-key", "data-action", "data-field", "data-tab", "data-id", "id"]);
+
+function focusKeyOf(node) {
+  for (const name of FOCUS_KEY_ATTRIBUTES) {
+    const value = node.getAttribute?.(name);
+    if (value) return { name, value };
+  }
+  return null;
+}
+
+function keepFocus(container, draw) {
+  const doc = documentOf(container);
+  const active = doc?.activeElement;
+  const inside = Boolean(active) && active !== container && container.contains(active);
+  const key = inside ? focusKeyOf(active) : null;
+  const caret = inside && typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd, active.selectionDirection] : null;
+  const result = draw();
+  if (!key || (active.isConnected && container.contains(active))) return result;
+  const next = [...container.querySelectorAll(`[${key.name}]`)].find(node => node.getAttribute(key.name) === key.value);
+  if (!next || typeof next.focus !== "function") return result;
+  next.focus({ preventScroll: true });
+  if (caret && typeof next.setSelectionRange === "function") {
+    try { next.setSelectionRange(...caret); } catch {}
+  }
+  return result;
 }
 
 function props(parent, rows = [], { className = "" } = {}) {
@@ -1573,5 +1625,5 @@ module.exports = {
   STRUCTURES_LAYER, STRUCTURES_REGISTRY_KEY, DIALOG_SIZES, CARD_TONES, CLAMP_FIT_TOLERANCE_PX, MENU_OFFSET_PX,
   PANE_MIN_HEIGHT_PX, PANE_STEP_PX, PANE_SHARE_MIN, PANE_SHARE_MAX,
   SPLIT_BREAKPOINT_PX, SPLIT_LIST_WIDTH_PX, SPLIT_LIST_MIN_WIDTH_PX, SPLIT_DETAIL_MIN_WIDTH_PX, SPLIT_STEP_PX,
-  card, dialog, props, field, formGrid, disclosure, meta, markdown, clamp, list, dropLine, panes, splitView,
+  card, dialog, section, keepFocus, props, field, formGrid, disclosure, meta, markdown, clamp, list, dropLine, panes, splitView,
 };

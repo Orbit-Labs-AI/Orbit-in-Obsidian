@@ -204,7 +204,7 @@ function fallbackEditor(app, parent, options, comp) {
 }
 
 function createLiveEditor(app, parent, options = {}) {
-  const comp = options.component || options.host;
+  const comp = options.component || options.host || options.owner;
   if (!comp || typeof comp.addChild !== "function") throw new Error("Missing component context for live editor.");
   const Base = options.native === false ? null : markdownEditorClass(app);
   let editor = null;
@@ -218,9 +218,10 @@ function createLiveEditor(app, parent, options = {}) {
   } });
   comp.register?.(() => editor.destroy());
   if (options.autofocus) {
-    const win = parent.ownerDocument.defaultView || globalThis;
-    (win.requestAnimationFrame || (callback => setTimeout(callback, 0)))(() => { if (editor.el.isConnected && !disabled) editor.focus(); });
+    const { nextFrame } = require("../runtime/frame");
+    const cancelFocus = nextFrame(parent.ownerDocument.defaultView || globalThis, () => { if (editor.el.isConnected && !disabled) editor.focus(); });
+    comp.register?.(cancelFocus);
   }
   return editor;
 }
-module.exports = { createLiveEditor, markdownEditorClass, getLiveEditorFacet, SUBMIT_SHORTCUT, PREVIEW_DELAY };
+module.exports = { createLiveEditor, getLiveEditorFacet, SUBMIT_SHORTCUT };

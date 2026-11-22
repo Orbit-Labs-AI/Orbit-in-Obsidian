@@ -108,7 +108,6 @@ body button.orbit-trajectory-page:focus-visible { outline: none; box-shadow: var
 .orbit-trajectory-status { margin: -4px 0 12px; }
 .orbit-trajectory-status[hidden] { display: none; }
 .orbit-trajectory-section { min-width: 0; }
-.orbit-trajectory-loading { margin: 0; padding: 18px 2px; color: var(--text-muted); font-size: 13px; }
 .orbit-trajectory-footer .orbit-ui-btn[hidden] { display: none; }
 @media (max-width: 640px) {
   .orbit-trajectory-who { flex-basis: auto; }

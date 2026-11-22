@@ -26,12 +26,15 @@ const PACKS_OF = () => place("packs");
 const eventPath = (event) => recordAt("events", event.id, event.at);
 const parentOf = (path) => path.slice(0, path.lastIndexOf("/"));
 const VERSION = 1;
+const RECORD_TITLE_MAX_CHARS = 300;
+const DECISION_OPTIONS_MAX = 20;
+const OPTION_LABEL_MAX_CHARS = 200;
 const MAX_ACTIVE_EVENTS = 50000;
 const MAX_RECEIPT_ENTITIES = 10000;
 const MAX_RECORD_EVENTS = 1000, MAX_SAFE_EVENTS = 5000;
 const MAX_BYTES = 65536;
 const MAX_PACK_EVENTS = 4000, MAX_PACK_BYTES = 4 * 1048576, MAX_INDEX_BYTES = 512 * 1024;
-const SETTLE_DAYS = 180, HIDDEN_DAYS = 30, DAY = 86400000;
+const DAY = 86400000;
 const PACK_MISSING = "A history pack is missing or unreadable; finish Git sync before writing.";
 const INVALID_PACK = "Invalid history pack.";
 const INVALID_REQUEST = "Invalid request for older history.";
@@ -85,6 +88,7 @@ function freeze(value) {
 }
 
 const READ_BATCH = 32, CACHE_SCHEMA = 1, CACHE_WRITE_MS = 5000, VERIFY_MS = 15000, NONE = Object.freeze([]);
+const VERIFY_SAMPLE_FILES = 8, VERIFY_SAMPLE_EVERY = 8;
 async function inBatches(items, size, work) { for (let at = 0; at < items.length; at += size) await Promise.all(items.slice(at, at + size).map(work)); }
 const plain = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
   && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
@@ -133,7 +137,7 @@ function validateFields(kind, values, full = false) {
   if (full) ensure(["owner", ...FIELDS[kind].filter(key => !has(OPTIONAL[kind] || {}, key))].every((key) => has(values, key)), `Incomplete ${kind} record.`);
   for (const [key, value] of Object.entries(values)) {
     if (key === "owner") ensure(validLogin(value), "Invalid owner.");
-    else if (["label", "name", "title"].includes(key)) text(value, key === "title" ? 300 : 120, key, true);
+    else if (["label", "name", "title"].includes(key)) text(value, key === "title" ? RECORD_TITLE_MAX_CHARS : 120, key, true);
     else if (["description", "text", "rationale", "otherText"].includes(key)) text(value, 10000, key, key === "text");
     else if (["project", "cycle"].includes(key)) text(value, 120, key);
     else if (key === "status") ensure((kind === "task" ? STATUSES : ["draft", "open", "closed"]).includes(value), "Invalid status.");
@@ -154,8 +158,8 @@ function validateFields(kind, values, full = false) {
     else if (key === "rank") ensure(typeof value === "number" && Number.isFinite(value), "Invalid rank.");
     else if (["archived", "allowOther", "withdrawn", "deleted", "resolved"].includes(key)) ensure(typeof value === "boolean", `Invalid ${key}.`);
     else if (key === "options") {
-      array(value, 20, (item) => plain(item) && Object.keys(item).length === 2 && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item.id)
-        && item.id !== "other" && typeof item.label === "string" && item.label.trim().length > 0 && item.label.length <= 200, key);
+      array(value, DECISION_OPTIONS_MAX, (item) => plain(item) && Object.keys(item).length === 2 && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item.id)
+        && item.id !== "other" && typeof item.label === "string" && item.label.trim().length > 0 && item.label.length <= OPTION_LABEL_MAX_CHARS, key);
       ensure(value.length >= 2 && new Set(value.map((item) => item.id)).size === value.length, "Use 2–20 distinct options.");
     } else if (key === "mode") ensure(["single", "multiple"].includes(value), "Invalid voting mode.");
     else if (key === "eligible") array(value, 500, validLogin, key);
@@ -394,12 +398,12 @@ module.exports = {
   ROOT_OF, LEGACY_ROOT, PURGED_OF, PURGEABLE, FLAGS_OF, FLAGGABLE, TEAM_OF, DEVICES_OF, ADMIN_OF, PACKS_OF,
   DECISION_FORMAT, EDITING_OFF, TIEBREAK_IGNORED, ARCHIVED, ADMIN_WORDS, ADMIN_RECEIPT_SKIPPED,
   eventPath, parentOf, monthFolder, assertCanEdit, PERMISSIONS,
-  VERSION, MAX_ACTIVE_EVENTS, MAX_RECEIPT_ENTITIES, MAX_RECORD_EVENTS, MAX_SAFE_EVENTS, MAX_BYTES,
-  MAX_PACK_EVENTS, MAX_PACK_BYTES, MAX_INDEX_BYTES, SETTLE_DAYS, HIDDEN_DAYS, DAY,
+  VERSION, RECORD_TITLE_MAX_CHARS, DECISION_OPTIONS_MAX, OPTION_LABEL_MAX_CHARS, MAX_ACTIVE_EVENTS, MAX_RECEIPT_ENTITIES, MAX_RECORD_EVENTS, MAX_SAFE_EVENTS, MAX_BYTES,
+  MAX_PACK_EVENTS, MAX_PACK_BYTES, MAX_INDEX_BYTES, DAY,
   PACK_MISSING, INVALID_PACK, INVALID_REQUEST, ACTIVE_FULL, RECORD_FULL, RECORD_LEFT_OUT, PACK_SKIPPED, PACKS_IGNORED,
   UUID, isUuid, STATUSES, PRIORITIES, FIELDS, OPTIONAL, DEFINITION, RECHECK_FIELDS, TALLY_FIELDS,
   EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, frozenFields, OPTION_ID, LINK_RELATIONS, MAX_LINKS,
-  has, fieldValue, clone, freeze, READ_BATCH, CACHE_SCHEMA, CACHE_WRITE_MS, VERIFY_MS, NONE, inBatches,
+  has, fieldValue, clone, freeze, READ_BATCH, CACHE_SCHEMA, CACHE_WRITE_MS, VERIFY_MS, VERIFY_SAMPLE_FILES, VERIFY_SAMPLE_EVERY, NONE, inBatches,
   plain, ensure, validLogin, text, array, iso, stampAfter, date, stable, validId, safeNotePath, safePath,
   validateFields, validateRecord, ADMIN_KINDS, adminReceiptEnvelope, envelope, receiptEnvelope, flagEnvelope,
   TEAM_KEYS, TEAM_DEFAULTS, validateTeam, teamOf, BUILD, validateDevice, project,

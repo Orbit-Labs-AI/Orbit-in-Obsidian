@@ -1,11 +1,13 @@
 "use strict";
 
 const { createHash } = require("node:crypto");
-const { normalize, lineStarts, lineAt, blocks, widenLines } = require("./excerpt");
+const { normalize, lineAt, noteModel, startsOf, blocksOf, widenModelLines } = require("./excerpt");
+const { FLASH_MS, CHANGE_MS, FLASH, CHANGE, FLASH_DURATION_PROPERTY, FLASH_TIMER_PROPERTY, ensureFlashStyle, flashElement } = require("./flash");
 const { t } = require("../runtime/i18n");
 
-const FLASH_MS = 1800, STYLE_ID = "orbit-reveal-style", FLASH = "orbit-reveal-flash";
-const CHANGE_MS = 6000, CHANGE = "orbit-change-flash";
+const SECTION_WAIT_MS = 1000;
+const SECTION_SETTLE_MS = 300;
+const SECTION_FALLBACK_MS = 600;
 const MARKERS = /(?:^|\s)\^orbit-[A-Za-z0-9-]+(?=\s*$)|<!--\s*orbit-[\s\S]*?-->/g;
 const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
 const KEY = /^[0-9a-f]{16}$/;
@@ -19,9 +21,9 @@ function blockKey(lines) {
   return text ? hash(text) : "";
 }
 function contentKeys(text, start, end = start) {
-  const source = normalize(text), lines = source.split("\n");
+  const model = noteModel(text), lines = model.lines;
   if (!Number.isInteger(start) || start < 0 || start >= lines.length) return {};
-  const span = widenLines(source, start, Math.min(Math.max(end, start), lines.length - 1));
+  const span = widenModelLines(model, start, Math.min(Math.max(end, start), lines.length - 1));
   let first = start; while (first < lines.length - 1 && !keyText(lines[first]) && first < (span?.end ?? start)) first++;
   const result = {}, line = lineKey(lines[first]), block = span ? blockKey(lines.slice(span.start, span.end + 1)) : "";
   if (line) result.lineKey = line;
@@ -39,11 +41,34 @@ function topLine(lines) {
   return start;
 }
 
+const modelKeys = new WeakMap();
+function keysOf(model) {
+  let keys = modelKeys.get(model);
+  if (!keys) modelKeys.set(model, (keys = { lines: new Map(), spans: new Map() }));
+  return keys;
+}
+function lineKeyAt(model, index) {
+  const { lines } = keysOf(model);
+  if (!lines.has(index)) lines.set(index, lineKey(model.lines[index]));
+  return lines.get(index);
+}
+function spanKeyOf(model, start, end) {
+  const { spans } = keysOf(model), id = `${start}:${end}`;
+  if (!spans.has(id)) spans.set(id, blockKey(model.lines.slice(start, end + 1)));
+  return spans.get(id);
+}
+function hintedLineInBlock(model, target, wantLine, wantBlock) {
+  if (!wantLine || !integer(target.line) || target.line >= model.lines.length || lineKeyAt(model, target.line) !== wantLine) return null;
+  if (!wantBlock) return { line: target.line, block: null };
+  const block = blocksOf(model).find(item => item.start <= target.line && item.end >= target.line);
+  return block && spanKeyOf(model, block.start, block.end) === wantBlock ? { line: target.line, block } : null;
+}
+
 function resolveTarget(text, target = {}) {
-  const source = normalize(text), lines = source.split("\n"), starts = lineStarts(source), last = lines.length - 1;
+  const model = noteModel(text), source = model.source, lines = model.lines, starts = startsOf(model), last = lines.length - 1;
   const hint = integer(target.line) ? Math.min(target.line, last) : integer(target.from) && target.from <= source.length ? lineAt(starts, target.from) : 0;
   const span = (lineFrom, lineTo, found, exact) => {
-    const widened = widenLines(source, lineFrom, lineTo) || { start: lineFrom, end: lineTo };
+    const widened = widenModelLines(model, lineFrom, lineTo) || { start: lineFrom, end: lineTo };
     const start = Math.min(widened.start, lineFrom), end = Math.max(widened.end, lineTo);
     return { from: starts[start], to: starts[end] + lines[end].length, line: start, endLine: end, range: false, exact, found };
   };
@@ -62,19 +87,21 @@ function resolveTarget(text, target = {}) {
   }
   const wantLine = typeof target.lineKey === "string" && KEY.test(target.lineKey) ? target.lineKey : "";
   const wantBlock = typeof target.blockKey === "string" && KEY.test(target.blockKey) ? target.blockKey : "";
+  const hinted = hintedLineInBlock(model, target, wantLine, wantBlock);
+  if (hinted) return hinted.block ? span(hinted.line, Math.max(hinted.line, hinted.block.end), "key", true) : span(hinted.line, hinted.line + Math.min(length, last - hinted.line), "key", true);
   if (wantLine || wantBlock) {
-    const list = blocks(source), blockOf = new Map(), blockHits = [];
+    const list = blocksOf(model), blockOf = new Map(), blockHits = [];
     for (const block of list) {
       if (!wantBlock) break;
-      if (blockKey(lines.slice(block.start, block.end + 1)) === wantBlock) blockHits.push(block);
+      if (spanKeyOf(model, block.start, block.end) === wantBlock) blockHits.push(block);
     }
     if (wantBlock && !blockHits.length) for (let index = 0; index + 1 < list.length; index++) {
       const a = list[index], b = list[index + 1];
-      if (blockKey(lines.slice(a.start, b.end + 1)) === wantBlock) blockHits.push({ start: a.start, end: b.end });
+      if (spanKeyOf(model, a.start, b.end) === wantBlock) blockHits.push({ start: a.start, end: b.end });
     }
     for (const block of blockHits) for (let line = block.start; line <= block.end; line++) blockOf.set(line, block);
     if (wantLine) {
-      const hits = lines.map((line, index) => lineKey(line) === wantLine ? index : -1).filter(index => index >= 0);
+      const hits = lines.map((line, index) => lineKeyAt(model, index) === wantLine ? index : -1).filter(index => index >= 0);
       const inBlock = hits.filter(index => blockOf.has(index)), hit = nearest(inBlock.length ? inBlock : hits, hint);
       if (hit !== null) {
         const block = blockOf.get(hit), exact = hit === target.line && (!wantBlock || Boolean(block));
@@ -109,51 +136,6 @@ function resolveTarget(text, target = {}) {
   return span(top, top, "top", false);
 }
 
-function ensureStyle(doc) {
-  const existing = doc?.getElementById?.(STYLE_ID);
-  if (!doc || (existing && existing.textContent.includes(CHANGE))) return;
-  existing?.remove?.();
-  const style = doc.createElement("style");
-  style.id = STYLE_ID;
-  style.textContent = `@keyframes orbit-reveal-fade {
-  0%, 35% { background-color: color-mix(in srgb, var(--interactive-accent) 26%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 45%, transparent); }
-  100% { background-color: transparent; box-shadow: 0 0 0 2px transparent; }
-}
-.${FLASH} { animation: orbit-reveal-fade var(--orbit-reveal-ms, ${FLASH_MS}ms) ease-out forwards; border-radius: var(--radius-s, 4px); }
-.cm-line.${FLASH} { border-radius: 0; }
-/* Document changes (changes.js): what another member added or changed, in green, for a few seconds. */
-@keyframes orbit-change-fade {
-  0%, 40% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .26); }
-  100% { background-color: transparent; }
-}
-.${CHANGE} { animation: orbit-change-fade var(--orbit-reveal-ms, ${CHANGE_MS}ms) ease-out forwards; border-radius: 3px; }
-.cm-line.${CHANGE} { border-radius: 0; box-shadow: inset 2px 0 0 rgba(var(--color-green-rgb, 8, 185, 78), .7); }
-.${CHANGE}.is-word { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .34); animation-name: orbit-change-word; }
-@keyframes orbit-change-word {
-  0%, 50% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .4); }
-  100% { background-color: transparent; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .${CHANGE}, .${CHANGE}.is-word { animation: none; background-color: rgba(var(--color-green-rgb, 8, 185, 78), .22); }
-  .${FLASH} { animation: none; background-color: color-mix(in srgb, var(--interactive-accent) 20%, transparent); outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
-  .cm-line.${FLASH} { outline: none; }
-}`;
-  (doc.head || doc.documentElement)?.appendChild(style);
-}
-
-function flashElement(element, { flashMs = FLASH_MS, scroll = true, block = "center", className = FLASH } = {}) {
-  if (!element?.classList) return false;
-  ensureStyle(element.ownerDocument);
-  try { if (scroll) element.scrollIntoView?.({ block, behavior: "auto" }); } catch {}
-  element.classList.remove(className);
-  void element.offsetWidth;
-  element.style?.setProperty?.("--orbit-reveal-ms", `${flashMs}ms`);
-  element.classList.add(className);
-  clearTimeout(element.__orbitRevealTimer);
-  element.__orbitRevealTimer = setTimeout(() => { element.classList.remove(className); element.style?.removeProperty?.("--orbit-reveal-ms"); }, flashMs);
-  return true;
-}
-
 let editorFlash = null;
 function flashKit() {
   if (editorFlash) return editorFlash;
@@ -173,40 +155,47 @@ function flashKit() {
   return editorFlash;
 }
 function flashEditor(cm, { from, to, line, endLine, range }, flashMs, center = true) {
-  const kit = flashKit(), doc = cm.state.doc, shift = doc.length && doc.sliceString(0, 1) === "﻿" ? 1 : 0;
-  ensureStyle(cm.dom?.ownerDocument);
+  const kit = flashKit(), doc = cm.state.doc, shift = doc.length && doc.sliceString(0, 1) === "\uFEFF" ? 1 : 0;
+  ensureFlashStyle(cm.dom?.ownerDocument);
   if (!kit.installed.has(cm)) {
     if (cm.state.field(kit.field, false) === undefined) cm.dispatch({ effects: kit.StateEffect.appendConfig.of(kit.field) });
     kit.installed.add(cm);
   }
   const clamp = value => Math.max(0, Math.min(doc.length, value + shift));
   const decorations = [], first = Math.min(doc.lines, line + 1), lastLine = Math.min(doc.lines, endLine + 1);
-  const style = { attributes: { style: `--orbit-reveal-ms: ${flashMs}ms` } };
+  const style = { attributes: { style: `${FLASH_DURATION_PROPERTY}: ${flashMs}ms` } };
   if (range && to > from) decorations.push(kit.Decoration.mark({ class: FLASH, ...style }).range(clamp(from), clamp(to)));
   else for (let number = first; number <= lastLine; number++) decorations.push(kit.Decoration.line({ class: FLASH, ...style }).range(doc.line(number).from));
   const anchor = clamp(range ? from : doc.line(first).from);
   const effects = [kit.set.of(kit.Decoration.set(decorations, true))];
   if (center) effects.push(kit.EditorView.scrollIntoView(anchor, { y: "center" }));
   cm.dispatch({ effects });
-  const win = cm.dom?.ownerDocument?.defaultView || globalThis;
-  win.requestAnimationFrame?.(() => {
+  require("../runtime/frame").nextFrame(cm.dom?.ownerDocument?.defaultView || globalThis, () => {
     for (const widget of cm.contentDOM?.querySelectorAll?.(".cm-embed-block, .cm-table-widget, .math-block, .cm-callout") || []) {
       let pos = -1; try { pos = cm.posAtDOM(widget); } catch { continue; }
       if (pos >= clamp(range ? from : doc.line(first).from) && pos <= clamp(range ? to : doc.line(lastLine).to)) flashElement(widget, { flashMs, scroll: false });
     }
   });
-  clearTimeout(cm.__orbitRevealTimer);
-  cm.__orbitRevealTimer = setTimeout(() => { try { cm.dispatch({ effects: kit.set.of(kit.Decoration.none) }); } catch {} }, flashMs);
+  clearFlashLater(cm, kit, flashMs);
+}
+
+function clearFlashLater(cm, kit, flashMs) {
+  clearTimeout(cm[FLASH_TIMER_PROPERTY]);
+  cm[FLASH_TIMER_PROPERTY] = setTimeout(() => {
+    try {
+      cm.dispatch({ effects: kit.set.of(kit.Decoration.none) });
+    } catch {}
+  }, flashMs);
 }
 
 function flashChanges(cm, { lines = [], marks = [] } = {}, flashMs = CHANGE_MS, center = true) {
   const kit = flashKit(), doc = cm.state.doc, shift = doc.length && doc.sliceString(0, 1) === "\uFEFF" ? 1 : 0;
-  ensureStyle(cm.dom?.ownerDocument);
+  ensureFlashStyle(cm.dom?.ownerDocument);
   if (!kit.installed.has(cm)) {
     if (cm.state.field(kit.field, false) === undefined) cm.dispatch({ effects: kit.StateEffect.appendConfig.of(kit.field) });
     kit.installed.add(cm);
   }
-  const style = { attributes: { style: `--orbit-reveal-ms: ${flashMs}ms` } }, decorations = [], starts = [];
+  const style = { attributes: { style: `${FLASH_DURATION_PROPERTY}: ${flashMs}ms` } }, decorations = [], starts = [];
   for (const line of new Set(lines)) {
     if (!Number.isInteger(line) || line < 0 || line >= doc.lines) continue;
     const from = doc.line(line + 1).from;
@@ -222,28 +211,34 @@ function flashChanges(cm, { lines = [], marks = [] } = {}, flashMs = CHANGE_MS, 
   const effects = [kit.set.of(kit.Decoration.set(decorations, true))];
   if (center) effects.push(kit.EditorView.scrollIntoView(Math.min(...starts), { y: "center" }));
   cm.dispatch({ effects });
-  clearTimeout(cm.__orbitRevealTimer);
-  cm.__orbitRevealTimer = setTimeout(() => { try { cm.dispatch({ effects: kit.set.of(kit.Decoration.none) }); } catch {} }, flashMs);
+  clearFlashLater(cm, kit, flashMs);
   return decorations.length;
 }
+function sectionTiming(view) {
+  const { windowTiming, hiddenWindow } = require("../runtime/frame");
+  const win = view.containerEl?.ownerDocument?.defaultView || globalThis;
+  const timing = windowTiming(win);
+  return { hidden: hiddenWindow(win), now: timing.monotonicNow, frame: () => new Promise(resolve => timing.nextFrame(resolve)) };
+}
+
 async function flashSections(view, lines, flashMs = CHANGE_MS) {
   const wanted = [...new Set(lines)].filter(Number.isInteger).sort((a, b) => a - b);
   if (!wanted.length) return 0;
-  const win = view.containerEl?.ownerDocument?.defaultView || globalThis;
-  const frame = () => new Promise(resolve => (win.requestAnimationFrame ? win.requestAnimationFrame(() => resolve()) : setTimeout(resolve, 16)));
+  const timing = sectionTiming(view);
   try { view.previewMode?.applyScroll?.(wanted[0]); } catch {}
-  ensureStyle(view.containerEl?.ownerDocument);
-  const started = Date.now(), done = new Set();
+  if (timing.hidden) return 0;
+  ensureFlashStyle(view.containerEl?.ownerDocument);
+  const started = timing.now(), done = new Set();
   let first = true;
-  while (Date.now() - started < 1000) {
-    await frame();
+  while (timing.now() - started < SECTION_WAIT_MS) {
+    await timing.frame();
     for (const section of view.previewMode?.renderer?.sections || []) {
       const span = sectionLines(section), el = section?.el;
       if (!span || !el || done.has(el) || !el.isConnected || !el.offsetHeight || !wanted.some(line => line >= span.start && line <= span.end)) continue;
       done.add(el);
       flashElement(el, { flashMs, scroll: first, block: "center", className: CHANGE }); first = false;
     }
-    if (done.size && Date.now() - started > 300) break;
+    if (done.size && timing.now() - started > SECTION_SETTLE_MS) break;
   }
   return done.size;
 }
@@ -252,17 +247,17 @@ const sectionLines = section => {
   return Number.isInteger(start) ? { start, end: Number.isInteger(end) ? end : start } : null;
 };
 async function flashPreview(view, { line, endLine }, flashMs) {
-  const win = view.containerEl?.ownerDocument?.defaultView || globalThis;
-  const frame = () => new Promise(resolve => (win.requestAnimationFrame ? win.requestAnimationFrame(() => resolve()) : setTimeout(resolve, 16)));
+  const timing = sectionTiming(view);
   try { view.previewMode?.applyScroll?.(line); } catch {}
-  const started = Date.now();
+  if (timing.hidden) return false;
+  const started = timing.now();
   let sections = [];
-  while (Date.now() - started < 1000) {
-    await frame();
+  while (timing.now() - started < SECTION_WAIT_MS) {
+    await timing.frame();
     const all = (view.previewMode?.renderer?.sections || []).map(section => ({ el: section?.el, lines: sectionLines(section) })).filter(section => section.el && section.lines);
     sections = all.filter(section => section.lines.end >= line && section.lines.start <= endLine && section.el.isConnected && section.el.offsetHeight > 0);
     if (sections.length) break;
-    if (Date.now() - started > 600 && all.length) {
+    if (timing.now() - started > SECTION_FALLBACK_MS && all.length) {
       const shown = all.filter(section => section.el.isConnected && section.el.offsetHeight > 0);
       const best = shown.reduce((pick, section) => !pick || Math.abs(section.lines.start - line) < Math.abs(pick.lines.start - line) ? section : pick, null);
       if (best) { sections = [best]; break; }
@@ -326,7 +321,7 @@ function unfoldPreview(view, line) {
   }
   if (own) expandCallouts(own.el, () => true);
 }
-const nextFrame = win => new Promise(resolve => (win?.requestAnimationFrame ? win.requestAnimationFrame(() => resolve()) : setTimeout(resolve, 16)));
+const frameAfter = win => new Promise(resolve => require("../runtime/frame").nextFrame(win || globalThis, resolve));
 function inView(cm, pos) {
   try { const at = cm.coordsAtPos(pos), box = cm.scrollDOM.getBoundingClientRect(); return Boolean(at) && at.top >= box.top && at.bottom <= box.bottom; } catch { return true; }
 }
@@ -348,12 +343,12 @@ async function revealInNote(app, { path, line, endLine, from, to, quote, lineKey
   const view = leaf.view, mode = view?.getMode?.();
   if (mode === "source" && view.editor?.cm) {
     const cm = view.editor.cm, live = normalize(cm.state.doc.toString());
-    if (live !== normalize(text)) found = resolveTarget(live, target);
+    if (live !== noteModel(text).source) found = resolveTarget(live, target);
     const span = () => { const doc = cm.state.doc, first = Math.min(doc.lines, found.line + 1), last = Math.min(doc.lines, found.endLine + 1); return [doc.line(first).from, doc.line(last).to]; };
     try { unfoldEditor(cm, ...span()); } catch {}
     const scroll = () => cm.dispatch({ effects: flashKit().EditorView.scrollIntoView(Math.min(cm.state.doc.length, found.range ? found.from : span()[0]), { y: "center" }) });
     if (flash) flashEditor(cm, found, flashMs); else scroll();
-    await nextFrame(cm.dom?.ownerDocument?.defaultView);
+    await frameAfter(cm.dom?.ownerDocument?.defaultView);
     try { if (!inView(cm, Math.min(cm.state.doc.length, found.range ? found.from : span()[0]))) scroll(); } catch {}
   } else if (mode === "preview") {
     if (already) { try { view.setEphemeralState?.({ line: found.line }); } catch {} }
@@ -368,4 +363,4 @@ async function revealInNote(app, { path, line, endLine, from, to, quote, lineKey
   return result;
 }
 
-module.exports = { revealInNote, openPlace, clickMode, leafFor, flashElement, flashChanges, flashSections, resolveTarget, lineKey, blockKey, contentKeys, keyText, FLASH, CHANGE, CHANGE_MS };
+module.exports = { revealInNote, openPlace, clickMode, leafFor, flashElement, flashChanges, flashSections, resolveTarget, lineKey, blockKey, contentKeys, keyText, CHANGE_MS, SECTION_WAIT_MS };

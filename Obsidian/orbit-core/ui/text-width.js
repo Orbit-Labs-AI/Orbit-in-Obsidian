@@ -96,10 +96,10 @@ class TextWidth {
     const input = this.input = item.createEl("input", { cls: "orbit-text-width-slider slider", attr: { type: "range", min: String(MIN), max: String(MAX), step: "1", "data-tooltip-position": "top" } });
     input.type = "range";
     const badge = this.badge = item.createSpan({ cls: "orbit-text-width-value", attr: { role: "button", tabindex: "0", "data-tooltip-position": "top" } });
-    const scheduleInput = frameBatched(val => this.set(val, false), () => input.ownerDocument?.defaultView || globalThis);
+    const scheduleInput = frameBatched(() => this.set(Number(input.value), false), () => input.ownerDocument?.defaultView || globalThis);
     this.cancels.push(() => scheduleInput.cancel());
     if (typeof plugin.register === "function") plugin.register(() => scheduleInput.cancel());
-    plugin.registerDomEvent(input, "input", () => scheduleInput(Number(input.value)));
+    plugin.registerDomEvent(input, "input", () => scheduleInput());
     plugin.registerDomEvent(input, "change", () => this.set(Number(input.value)));
     plugin.registerDomEvent(input, "dblclick", () => this.reset());
     plugin.registerDomEvent(badge, "click", () => this.reset());
@@ -206,4 +206,4 @@ class TextWidth {
   }
 }
 
-module.exports = { TextWidth, DEFAULTS, KEYS, MIN, MAX, STEP, BASE_PX, STEP_PX, PROPERTY, STORAGE_KEY, SLIDER_LENGTH, pixels, widthValue, validSettings };
+module.exports = { TextWidth, DEFAULTS, KEYS, MIN, MAX, STEP, PROPERTY, STORAGE_KEY, SLIDER_LENGTH, pixels, validSettings };

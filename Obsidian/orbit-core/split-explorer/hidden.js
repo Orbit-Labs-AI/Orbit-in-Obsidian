@@ -38,10 +38,6 @@ function hiddenVisibility(path, rules, configDir, all = false) {
   return { shown: true, by: 'shown' };
 }
 
-function hiddenShown(path, rules, configDir, all = false) {
-  return hiddenVisibility(path, rules, configDir, all).shown;
-}
-
 function linesForShow(lines, path, show) {
   const kept = lines.filter((line) => !isLiteralLineFor(line, path));
   if (show === null) return kept;
@@ -51,11 +47,19 @@ function linesForShow(lines, path, show) {
 }
 
 function revealHidden(original, shows) {
+  const accepts = (path) => {
+    try {
+      return Boolean(shows(path));
+    } catch (error) {
+      console.error('Orbit Split View: could not decide whether to show', path, error);
+      return false;
+    }
+  };
   return async function (realPath, path, ...rest) {
-    if (typeof path === 'string' && isHiddenPath(path) && shows(path)) {
+    if (typeof path === 'string' && isHiddenPath(path) && accepts(path)) {
       try {
         const result = await this.reconcileFileInternal(realPath, path);
-        if (shows(path)) return result;
+        if (accepts(path)) return result;
       } catch (error) {
         if (error?.code !== 'ENOENT') console.error('Orbit Split View: could not read', path, error);
       }
@@ -69,7 +73,6 @@ module.exports = {
   parseShowList,
   protectedPath,
   hiddenVisibility,
-  hiddenShown,
   linesForShow,
   revealHidden,
 };

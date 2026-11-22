@@ -24,7 +24,5 @@ function pickDecision(app, { decisions = [], selected = "", onApply, title } = {
 
 module.exports = {
   ...base,
-  DECISION_STATES,
-  decisionItem,
   pickDecision,
 };

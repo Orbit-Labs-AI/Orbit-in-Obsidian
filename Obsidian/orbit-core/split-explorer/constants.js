@@ -9,7 +9,6 @@ const ICONS = Object.freeze({ [AGENT]: 'bot', [HUMAN]: 'user' });
 const CORE_VIEW = 'file-explorer';
 const AGENT_VIEW = 'split-explorer-agent';
 const MIDDLE_VIEW = 'split-explorer-middle';
-const PANE_SIZES = Object.freeze({ upper: 35, middle: 40, agent: 25 });
 const SORT_ORDERS = Object.freeze([
   'alphabetical',
   'alphabeticalReverse',
@@ -36,12 +35,12 @@ const CONFLICT_MARKER = /^(?:<{7}|={7}|>{7}|\|{7})(?:\s|$)/;
 const PENDING_TIMEOUT = 10e3;
 const CORE_MENU_SOURCES = Object.freeze(['file-explorer-context-menu', 'file-explorer', 'more-options', 'tab-header']);
 const UNDOABLE = new Set(['move', 'create', 'rules', 'share', 'resolve', 'restore', 'drop', 'fold']);
-const FS_KINDS = new Set(['path', 'mkdir', 'rmdir']);
-const PATH_TIMEOUT = 10e3;
 const HISTORY_KEEP_MONTHS = 3;
 const PLUGIN_ID = 'orbit-split-explorer';
 const RECENT_CHANGES = 5;
 const HISTORY_PAGE = 50;
+const HISTORY_SKELETON_ROWS = 6;
+const PATH_SUGGESTION_LIMIT = 30;
 const VAULT_RULES_HEADER = '# Orbit Split View: Agent rules for this vault, written as in .gitignore';
 const KIND_LINE = /^(record|audit):\s*(.*)$/i;
 const KINDS = Object.freeze(['record', 'audit']);
@@ -50,7 +49,6 @@ const LEGACY_RECORDS_KEY = 'split-explorer-records';
 const FOLDED_ROW_HEIGHT = 36;
 const AGENT_FOLD_KEY = 'split-explorer-agent-folded';
 const AGENT_HEIGHT_KEY = 'split-explorer-agent-height';
-const AGENT_DIMENSION = PANE_SIZES.agent;
 const REVEALS_KEY = 'split-explorer-reveals';
 const SCOPE_KEY = 'split-explorer-scopes';
 const SPLIT_OFF_KEY = 'split-explorer-split-off';
@@ -59,7 +57,6 @@ const UNIFIED_KEY = 'split-explorer-unified';
 const TAG_KINDS = Object.freeze([['orbit/log', 'record'], ['orbit/agent', 'audit']]);
 const RELIST_MS = 120;
 const HOVER_OPEN_MS = 700;
-const SLOW_MS = 100;
 const YIELD_MS = 12;
 const BULK_CONCURRENCY = 8;
 const PULL_SUPPRESS_MS = 2500;
@@ -119,7 +116,6 @@ module.exports = {
   CORE_VIEW,
   AGENT_VIEW,
   MIDDLE_VIEW,
-  PANE_SIZES,
   SORT_ORDERS,
   DATED_NAME,
   SET_UP_KEY,
@@ -138,12 +134,12 @@ module.exports = {
   PENDING_TIMEOUT,
   CORE_MENU_SOURCES,
   UNDOABLE,
-  FS_KINDS,
-  PATH_TIMEOUT,
   HISTORY_KEEP_MONTHS,
   PLUGIN_ID,
   RECENT_CHANGES,
   HISTORY_PAGE,
+  HISTORY_SKELETON_ROWS,
+  PATH_SUGGESTION_LIMIT,
   VAULT_RULES_HEADER,
   KIND_LINE,
   KINDS,
@@ -152,7 +148,6 @@ module.exports = {
   FOLDED_ROW_HEIGHT,
   AGENT_FOLD_KEY,
   AGENT_HEIGHT_KEY,
-  AGENT_DIMENSION,
   REVEALS_KEY,
   SCOPE_KEY,
   SPLIT_OFF_KEY,
@@ -161,7 +156,6 @@ module.exports = {
   TAG_KINDS,
   RELIST_MS,
   HOVER_OPEN_MS,
-  SLOW_MS,
   YIELD_MS,
   BULK_CONCURRENCY,
   PULL_SUPPRESS_MS,

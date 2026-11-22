@@ -1,5 +1,25 @@
 "use strict";
 
+const TASK_GRAPH_MAX_INTERNED_STRINGS = 200000;
+const ABSENT_ID = 0;
+const MISSING_RECORD = -1;
+const OPAQUE_ID = -2;
+
+const internedIds = new Map();
+let internGeneration = 0;
+
+function internId(value) {
+  if (value === undefined || value === null || value === "") return ABSENT_ID;
+  const key = typeof value === "string" ? value : typeof value === "object" || typeof value === "function" ? null : `\u0000${typeof value}:${String(value)}`;
+  if (key === null) return OPAQUE_ID;
+  let id = internedIds.get(key);
+  if (id === undefined) {
+    id = internedIds.size + 1;
+    internedIds.set(key, id);
+  }
+  return id;
+}
+
 function conflicted(record) {
   const c = record?.conflicts;
   if (!c) return false;
@@ -17,32 +37,6 @@ const list = value => {
   return value;
 };
 
-function mixId(h, s) {
-  if (typeof s !== "string" || !s.length) return (Math.imul(h ^ 17, 16777619)) >>> 0;
-  const n = s.length;
-  const sig = (n << 24) ^ s.charCodeAt(0) ^ (s.charCodeAt(n - 1) << 8) ^ (s.charCodeAt(n >> 1) << 16)
-    ^ (s.charCodeAt(n >> 2) << 4) ^ (s.charCodeAt((n * 3) >> 2) << 12);
-  return Math.imul(h ^ sig, 16777619) >>> 0;
-}
-
-function mixArr(h, arr) {
-  if (!Array.isArray(arr) || !arr.length) return (Math.imul(h ^ 31, 16777619)) >>> 0;
-  h = Math.imul(h ^ arr.length, 16777619);
-  for (let i = 0; i < arr.length; i++) h = mixId(h, arr[i]);
-  return h >>> 0;
-}
-
-function relatedStamp(map) {
-  let h = (2166136261 ^ map.size) >>> 0;
-  for (const record of map.values()) {
-    const rel = record.values?.related;
-    if (Array.isArray(rel) && rel.length) h = mixArr(mixId(h, record.id), rel);
-    const relIds = record.relatedIds;
-    if (Array.isArray(relIds) && relIds.length) h = mixArr(mixId(h, record.id), relIds);
-  }
-  return h >>> 0;
-}
-
 function relatedOf(record) {
   const a = list(record?.values?.related), b = list(record?.relatedIds);
   if (!a.length && !b.length) return [];
@@ -50,6 +44,55 @@ function relatedOf(record) {
   for (let i = 0; i < a.length; i++) { const id = a[i]; if (id !== self && !seen.has(id)) { seen.add(id); out.push(id); } }
   for (let i = 0; i < b.length; i++) { const id = b[i]; if (id !== self && !seen.has(id)) { seen.add(id); out.push(id); } }
   return out;
+}
+
+function createSignature() {
+  let codes = new Int32Array(1024), length = 0;
+  const push = code => {
+    if (length === codes.length) {
+      const grown = new Int32Array(codes.length * 2);
+      grown.set(codes);
+      codes = grown;
+    }
+    codes[length++] = code;
+  };
+  const pushIds = values => {
+    const ids = list(values);
+    push(ids.length);
+    for (let i = 0; i < ids.length; i++) push(internId(ids[i]));
+  };
+  return {
+    read(records) {
+      length = 0;
+      push(records.length);
+      for (let i = 0; i < records.length; i++) {
+        const record = records[i];
+        if (!record || typeof record !== "object" || !record.id) { push(MISSING_RECORD); continue; }
+        push(internId(record.id));
+        push(internId(record.nativeKind));
+        const values = record.values;
+        if (!values) { push(ABSENT_ID); pushIds(record.relatedIds); continue; }
+        push(1);
+        push(internId(values.parentId));
+        pushIds(values.blockedBy);
+        pushIds(values.related);
+        pushIds(record.relatedIds);
+      }
+      return codes.subarray(0, length);
+    },
+  };
+}
+
+function sameCodes(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function sameElements(kept, records) {
+  if (kept.length !== records.length) return false;
+  for (let i = 0; i < kept.length; i++) if (kept[i] !== records[i]) return false;
+  return true;
 }
 
 function ancestorsFromGraph(graph, id) {
@@ -85,7 +128,7 @@ function descendantsFromGraph(graph, id) {
   return found;
 }
 
-function nodesReachingGoal(graph, goal) {
+function dependentsOf(graph, goal) {
   let seen = graph.reverseReachCache.get(goal);
   if (seen) return seen;
   seen = new Set();
@@ -105,9 +148,8 @@ function nodesReachingGoal(graph, goal) {
   return seen;
 }
 
-function computeEdges(graph) {
-  const relStamp = relatedStamp(graph.map);
-  if (graph.edges && graph.edgesRelStamp === relStamp) return graph.edges;
+function edgesIn(graph) {
+  if (graph.edges) return graph.edges;
   const map = graph.map, edges = [], seen = new Set();
   const add = (kind, from, to) => {
     if (!from || !to || from === to || !map.has(from) || !map.has(to)) return;
@@ -128,15 +170,119 @@ function computeEdges(graph) {
     for (let i = 0; i < relIds.length; i++) add("related", relIds[i], record.id);
   }
   graph.edges = edges;
-  graph.edgesRelStamp = relStamp;
-  graph.cycles = null;
   return edges;
 }
 
-function createTaskGraph({
-  nonFormalKinds = [],
-  inlineReason = "This checkbox takes its parent from its indentation in its note. Indent it there.",
-} = {}) {
+function cyclesIn(graph) {
+  if (graph.cycles) return graph.cycles;
+  const map = graph.map, deps = graph.deps, index = new Map(), low = new Map(), onStack = new Set(), stack = [], component = new Map();
+  let counter = 0, group = 0;
+  for (const root of map.keys()) {
+    if (index.has(root)) continue;
+    const work = [[root, 0]];
+    index.set(root, counter); low.set(root, counter); counter++; stack.push(root); onStack.add(root);
+    while (work.length) {
+      const frame = work[work.length - 1], id = frame[0], next = deps.get(id) || [];
+      if (frame[1] < next.length) {
+        const other = next[frame[1]++];
+        if (!index.has(other)) { index.set(other, counter); low.set(other, counter); counter++; stack.push(other); onStack.add(other); work.push([other, 0]); }
+        else if (onStack.has(other)) low.set(id, Math.min(low.get(id), index.get(other)));
+        continue;
+      }
+      work.pop();
+      if (work.length) { const parent = work[work.length - 1][0]; low.set(parent, Math.min(low.get(parent), low.get(id))); }
+      if (low.get(id) === index.get(id)) {
+        let nodeId;
+        do { nodeId = stack.pop(); onStack.delete(nodeId); component.set(nodeId, group); } while (nodeId !== id);
+        group++;
+      }
+    }
+  }
+  const keys = new Set(), size = new Map();
+  for (const value of component.values()) size.set(value, (size.get(value) || 0) + 1);
+  const edges = edgesIn(graph);
+  for (let i = 0; i < edges.length; i++) {
+    const edge = edges[i];
+    if (edge.kind === "related") continue;
+    const a = component.get(edge.from), b = component.get(edge.to);
+    if (a !== undefined && a === b && size.get(a) > 1) keys.add(edge.key);
+  }
+  graph.cycles = keys;
+  return keys;
+}
+
+function layeredIn(graph, ids, { width = 240, height = 96, gapX = 80, gapY = 24, grid = 8, heights = null } = {}) {
+  const map = graph.map, deps = graph.deps, shown = new Set(ids), depth = new Map(), visiting = new Set();
+  const predsById = new Map();
+  const hasDirected = new Set();
+  for (let i = 0; i < ids.length; i++) {
+    const id = ids[i], raw = deps.get(id);
+    if (!raw || !raw.length) { predsById.set(id, []); continue; }
+    const preds = [];
+    for (let j = 0; j < raw.length; j++) {
+      const other = raw[j];
+      if (shown.has(other)) { preds.push(other); hasDirected.add(id); hasDirected.add(other); }
+    }
+    predsById.set(id, preds);
+  }
+  for (let s = 0; s < ids.length; s++) {
+    const start = ids[s];
+    if (depth.has(start)) continue;
+    const work = [[start, 0]];
+    visiting.add(start);
+    while (work.length) {
+      const frame = work[work.length - 1], id = frame[0], preds = predsById.get(id) || [];
+      if (frame[1] < preds.length) {
+        const other = preds[frame[1]++];
+        if (!depth.has(other) && !visiting.has(other)) { visiting.add(other); work.push([other, 0]); }
+        continue;
+      }
+      work.pop(); visiting.delete(id);
+      let maxDepth = 0;
+      for (let j = 0; j < preds.length; j++) {
+        const d = depth.get(preds[j]);
+        if (d !== undefined && d + 1 > maxDepth) maxDepth = d + 1;
+      }
+      depth.set(id, maxDepth);
+    }
+  }
+  const relatedVisited = new Set();
+  for (let s = 0; s < ids.length; s++) {
+    const start = ids[s];
+    if (hasDirected.has(start) || relatedVisited.has(start)) continue;
+    const neighbors = relatedOf(map.get(start)).filter(other => shown.has(other) && !hasDirected.has(other));
+    if (!neighbors.length) continue;
+    relatedVisited.add(start);
+    const queue = [start];
+    let qHead = 0;
+    while (qHead < queue.length) {
+      const id = queue[qHead++], nextDepth = (depth.get(id) || 0) + 1;
+      const peers = relatedOf(map.get(id));
+      for (let j = 0; j < peers.length; j++) {
+        const other = peers[j];
+        if (shown.has(other) && !hasDirected.has(other) && !relatedVisited.has(other)) {
+          relatedVisited.add(other);
+          depth.set(other, nextDepth);
+          queue.push(other);
+        }
+      }
+    }
+  }
+  const heightOf = id => {
+    const h = typeof heights === "function" ? heights(id) : heights instanceof Map ? heights.get(id) : heights?.[id];
+    return Number.isFinite(h) && h > 0 ? h : height;
+  };
+  const colY = new Map(), positions = new Map(), snap = value => Math.round(value / grid) * grid;
+  for (let i = 0; i < ids.length; i++) {
+    const id = ids[i], column = depth.get(id) || 0, y = snap(colY.get(column) || 0);
+    positions.set(id, { x: snap(column * (width + gapX)), y });
+    colY.set(column, y + heightOf(id) + gapY);
+  }
+  return positions;
+}
+
+function createTaskGraph({ nonFormalKinds = [], inlineReason } = {}) {
+  if (typeof inlineReason !== "string" || !inlineReason) throw new TypeError("createTaskGraph needs the suite's inlineReason text.");
   const nonFormalSet = new Set(nonFormalKinds);
   const REASONS = Object.freeze({
     self: "A task cannot be related to itself.",
@@ -149,25 +295,7 @@ function createTaskGraph({
   });
 
   const formal = record => Boolean(record?.values) && !nonFormalSet.has(record.nativeKind);
-
-  function depStamp(records) {
-    let h = (2166136261 ^ records.length) >>> 0;
-    for (let i = 0; i < records.length; i++) {
-      const r = records[i];
-      if (!r || !r.id) { h = Math.imul(h ^ 7, 16777619) >>> 0; continue; }
-      h = mixId(h, r.id);
-      const v = r.values;
-      if (!v || nonFormalSet.has(r.nativeKind)) {
-        h = Math.imul(h ^ 13, 16777619) >>> 0;
-        continue;
-      }
-      if (v.parentId) h = mixId(h, v.parentId);
-      const b = v.blockedBy;
-      if (Array.isArray(b) && b.length) h = mixArr(h, b);
-    }
-    return h >>> 0;
-  }
-
+  const signature = createSignature();
   const graphCache = new WeakMap();
 
   function buildGraph(records) {
@@ -219,37 +347,33 @@ function createTaskGraph({
       reverseReachCache: new Map(),
       edges: null,
       cycles: null,
-      len: 0,
-      stamp: 0,
     };
   }
 
   function graphOf(records) {
-    if (!Array.isArray(records)) return buildGraph(records || []);
-    const stamp = depStamp(records);
+    if (!Array.isArray(records)) return buildGraph(Array.from(records ?? []));
+    if (internedIds.size > TASK_GRAPH_MAX_INTERNED_STRINGS) {
+      internedIds.clear();
+      internGeneration++;
+    }
+    const codes = signature.read(records);
     const hit = graphCache.get(records);
-    if (hit && hit.len === records.length && hit.stamp === stamp) return hit;
-    const built = buildGraph(records);
-    built.len = records.length;
-    built.stamp = stamp;
-    graphCache.set(records, built);
-    return built;
+    if (hit && hit.generation === internGeneration && sameElements(hit.elements, records) && sameCodes(hit.codes, codes)) return hit.graph;
+    const graph = buildGraph(records);
+    graphCache.set(records, { graph, generation: internGeneration, elements: records.slice(), codes: codes.slice() });
+    return graph;
   }
 
-  function edgesOf(records) {
-    return computeEdges(graphOf(records)).slice();
-  }
-
-  function refusal(records, kind, from, to) {
+  function refusalIn(graph, kind, from, to) {
     if (from === to) return REASONS.self;
-    const graph = graphOf(records), map = graph.map, source = map.get(from), target = map.get(to);
+    const map = graph.map, source = map.get(from), target = map.get(to);
     if (!source || !target) return (graph.nonFormalIds.has(from) || graph.nonFormalIds.has(to)) ? REASONS.notTask : REASONS.missing;
     if (conflicted(source) || conflicted(target)) return REASONS.conflicted;
     if (kind === "related") return "";
     if (kind === "parent") {
       if (target.values.parentId === from) return "";
       if (inline(target)) return REASONS.inline;
-      if (nodesReachingGoal(graph, to).has(from)) return REASONS.cycle;
+      if (dependentsOf(graph, to).has(from)) return REASONS.cycle;
       const anc = ancestorsFromGraph(graph, from), desc = descendantsFromGraph(graph, to);
       const above = new Set([from, ...anc]);
       for (const id of above) {
@@ -270,136 +394,31 @@ function createTaskGraph({
       if (targetBlockers.includes(from)) return "";
       if (inline(target)) return REASONS.inline;
       if (ancestorsFromGraph(graph, to).includes(from) || ancestorsFromGraph(graph, from).includes(to)) return REASONS.family;
-      if (nodesReachingGoal(graph, to).has(from)) return REASONS.cycle;
+      if (dependentsOf(graph, to).has(from)) return REASONS.cycle;
       return "";
     }
     return REASONS.missing;
   }
 
-  function cycleKeys(records) {
+  function prepare(records) {
     const graph = graphOf(records);
-    if (graph.cycles) return new Set(graph.cycles);
-    const map = graph.map, deps = graph.deps, index = new Map(), low = new Map(), onStack = new Set(), stack = [], component = new Map();
-    let counter = 0, group = 0;
-    for (const root of map.keys()) {
-      if (index.has(root)) continue;
-      const work = [[root, 0]];
-      index.set(root, counter); low.set(root, counter); counter++; stack.push(root); onStack.add(root);
-      while (work.length) {
-        const frame = work[work.length - 1], id = frame[0], next = deps.get(id) || [];
-        if (frame[1] < next.length) {
-          const other = next[frame[1]++];
-          if (!index.has(other)) { index.set(other, counter); low.set(other, counter); counter++; stack.push(other); onStack.add(other); work.push([other, 0]); }
-          else if (onStack.has(other)) low.set(id, Math.min(low.get(id), index.get(other)));
-          continue;
-        }
-        work.pop();
-        if (work.length) { const parent = work[work.length - 1][0]; low.set(parent, Math.min(low.get(parent), low.get(id))); }
-        if (low.get(id) === index.get(id)) {
-          let nodeId;
-          do { nodeId = stack.pop(); onStack.delete(nodeId); component.set(nodeId, group); } while (nodeId !== id);
-          group++;
-        }
-      }
-    }
-    const keys = new Set(), size = new Map();
-    for (const value of component.values()) size.set(value, (size.get(value) || 0) + 1);
-    const edges = computeEdges(graph);
-    for (let i = 0; i < edges.length; i++) {
-      const edge = edges[i];
-      if (edge.kind === "related") continue;
-      const a = component.get(edge.from), b = component.get(edge.to);
-      if (a !== undefined && a === b && size.get(a) > 1) keys.add(edge.key);
-    }
-    graph.cycles = keys;
-    return new Set(keys);
-  }
-
-  function layered(records, ids, { width = 240, height = 96, gapX = 80, gapY = 24, grid = 8, heights = null } = {}) {
-    const graph = graphOf(records), map = graph.map, deps = graph.deps, shown = new Set(ids), depth = new Map(), visiting = new Set();
-    const predsById = new Map();
-    const hasDirected = new Set();
-    for (let i = 0; i < ids.length; i++) {
-      const id = ids[i], raw = deps.get(id);
-      if (!raw || !raw.length) { predsById.set(id, []); continue; }
-      const preds = [];
-      for (let j = 0; j < raw.length; j++) {
-        const other = raw[j];
-        if (shown.has(other)) { preds.push(other); hasDirected.add(id); hasDirected.add(other); }
-      }
-      predsById.set(id, preds);
-    }
-    for (let s = 0; s < ids.length; s++) {
-      const start = ids[s];
-      if (depth.has(start)) continue;
-      const work = [[start, 0]];
-      visiting.add(start);
-      while (work.length) {
-        const frame = work[work.length - 1], id = frame[0], preds = predsById.get(id) || [];
-        if (frame[1] < preds.length) {
-          const other = preds[frame[1]++];
-          if (!depth.has(other) && !visiting.has(other)) { visiting.add(other); work.push([other, 0]); }
-          continue;
-        }
-        work.pop(); visiting.delete(id);
-        let maxDepth = 0;
-        for (let j = 0; j < preds.length; j++) {
-          const d = depth.get(preds[j]);
-          if (d !== undefined && d + 1 > maxDepth) maxDepth = d + 1;
-        }
-        depth.set(id, maxDepth);
-      }
-    }
-    const relatedVisited = new Set();
-    for (let s = 0; s < ids.length; s++) {
-      const start = ids[s];
-      if (hasDirected.has(start) || relatedVisited.has(start)) continue;
-      const neighbors = relatedOf(map.get(start)).filter(other => shown.has(other) && !hasDirected.has(other));
-      if (!neighbors.length) continue;
-      relatedVisited.add(start);
-      const queue = [start];
-      let qHead = 0;
-      while (qHead < queue.length) {
-        const id = queue[qHead++], nextDepth = (depth.get(id) || 0) + 1;
-        const peers = relatedOf(map.get(id));
-        for (let j = 0; j < peers.length; j++) {
-          const other = peers[j];
-          if (shown.has(other) && !hasDirected.has(other) && !relatedVisited.has(other)) {
-            relatedVisited.add(other);
-            depth.set(other, nextDepth);
-            queue.push(other);
-          }
-        }
-      }
-    }
-    const heightOf = id => {
-      const h = typeof heights === "function" ? heights(id) : heights instanceof Map ? heights.get(id) : heights?.[id];
-      return Number.isFinite(h) && h > 0 ? h : height;
-    };
-    const colY = new Map(), positions = new Map(), snap = value => Math.round(value / grid) * grid;
-    for (let i = 0; i < ids.length; i++) {
-      const id = ids[i], column = depth.get(id) || 0, y = snap(colY.get(column) || 0);
-      positions.set(id, { x: snap(column * (width + gapX)), y });
-      colY.set(column, y + heightOf(id) + gapY);
-    }
-    return positions;
+    return Object.freeze({
+      refusal: (kind, from, to) => refusalIn(graph, kind, from, to),
+      edges: () => edgesIn(graph).slice(),
+      cycleKeys: () => new Set(cyclesIn(graph)),
+      layered: (ids, options) => layeredIn(graph, ids, options),
+    });
   }
 
   return {
     REASONS,
-    edgesOf,
-    refusal,
-    cycleKeys,
-    layered,
+    edgesOf: records => edgesIn(graphOf(records)).slice(),
+    refusal: (records, kind, from, to) => (from === to ? REASONS.self : refusalIn(graphOf(records), kind, from, to)),
+    cycleKeys: records => new Set(cyclesIn(graphOf(records))),
+    layered: (records, ids, options) => layeredIn(graphOf(records), ids, options),
     relatedOf,
-    ancestors: (records, id) => [...ancestorsFromGraph(graphOf(records), id)],
-    descendants: (records, id) => new Set(descendantsFromGraph(graphOf(records), id)),
+    prepare,
   };
 }
 
-const defaultGraph = createTaskGraph();
-
-module.exports = {
-  createTaskGraph,
-  ...defaultGraph,
-};
+module.exports = { createTaskGraph, relatedOf, TASK_GRAPH_MAX_INTERNED_STRINGS };

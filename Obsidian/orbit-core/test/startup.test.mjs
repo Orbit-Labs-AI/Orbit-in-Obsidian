@@ -367,6 +367,84 @@ describe("orbit-core runtime/startup", () => {
     assert.deepEqual(host.clock.pending(), nothingPending);
   });
 
+  it("the idle deadline is held only while startup work waits or runs, and work that comes later still meets idle STARTUP_IDLE_DEADLINE_MS after layout", async () => {
+    const host = createHost();
+    const scheduler = createStartupScheduler(host.app);
+    host.workspace.finishLayout();
+    await host.clock.advance(0);
+    assert.deepEqual(host.clock.pending(), { timers: 0, frames: 0, idles: 1 });
+    await host.clock.advance(STARTUP_IDLE_WAIT_MS / 2);
+    void scheduler.schedule(() => new Promise(() => {}), { priority: "background" });
+    await host.clock.advance(0);
+    assert.deepEqual(host.clock.pending(), { timers: 1, frames: 0, idles: 1 });
+    await host.clock.advance(STARTUP_IDLE_DEADLINE_MS - STARTUP_IDLE_WAIT_MS / 2 - 1);
+    assert.equal(scheduler.reached("idle"), false);
+    await host.clock.advance(1);
+    assert.equal(scheduler.reached("idle"), true);
+    scheduler.dispose();
+    assert.deepEqual(host.clock.pending(), nothingPending);
+  });
+
+  it("tasks that an unloading plugin's signal takes out take the idle deadline and the queue's turn with them: only the app's wait for idle stays", async () => {
+    const host = createHost();
+    const scheduler = createStartupScheduler(host.app);
+    const lifetime = createSignal();
+    const waiting = scheduler.schedule(() => {}, { priority: "background", after: ["identity:journal"], signal: lifetime });
+    const ready = scheduler.schedule(() => {}, { priority: "visible", signal: lifetime });
+    host.workspace.finishLayout();
+    assert.equal(host.clock.pending().timers, 3);
+    lifetime.abort();
+    await Promise.allSettled([waiting, ready]);
+    assert.deepEqual(host.clock.pending(), { timers: 0, frames: 0, idles: 1 });
+    await host.clock.advance(STARTUP_IDLE_WAIT_MS);
+    assert.equal(scheduler.reached("idle"), true);
+    assert.deepEqual(host.clock.pending(), nothingPending);
+    scheduler.dispose();
+  });
+
+  it("an idle task that an unloading plugin's signal takes out after idle takes its idle callback with it", async () => {
+    const host = createHost();
+    const scheduler = createStartupScheduler(host.app);
+    const lifetime = createSignal();
+    const ran = [];
+    const later = scheduler.schedule(() => ran.push("idle task"), { priority: "idle", signal: lifetime });
+    host.workspace.finishLayout();
+    await host.clock.advance(STARTUP_IDLE_WAIT_MS);
+    assert.equal(scheduler.reached("idle"), true);
+    assert.deepEqual(host.clock.pending(), { timers: 0, frames: 0, idles: 1 });
+    lifetime.abort();
+    await assert.rejects(later, error => error.name === "AbortError");
+    assert.deepEqual(host.clock.pending(), nothingPending);
+    assert.deepEqual(ran, []);
+    const kept = scheduler.schedule(() => ran.push("next idle task"), { priority: "idle" });
+    assert.equal(await host.clock.idle(), 1);
+    await kept;
+    assert.deepEqual(ran, ["next idle task"]);
+    scheduler.dispose();
+  });
+
+  it("when() takes a signal: an aborted wait resolves false at once and leaves no timer or listener behind", async () => {
+    const host = createHost();
+    const scheduler = createStartupScheduler(host.app);
+    const lifetime = createSignal();
+    host.workspace.finishLayout();
+    const waiting = scheduler.when("sync:first-cycle", { signal: lifetime });
+    assert.equal(lifetime.listeners.size, 1);
+    assert.equal(host.clock.pending().timers, 1);
+    lifetime.abort();
+    assert.equal(await waiting, false);
+    assert.equal(lifetime.listeners.size, 0);
+    assert.equal(host.clock.pending().timers, 0);
+    assert.equal(await scheduler.when("sync:first-cycle", { signal: lifetime }), false);
+    const kept = createSignal();
+    const reached = scheduler.when("sync:first-cycle", { signal: kept });
+    scheduler.signal("sync:first-cycle");
+    assert.equal(await reached, true);
+    assert.equal(kept.listeners.size, 0);
+    scheduler.dispose();
+    assert.deepEqual(host.clock.pending(), nothingPending);
+  });
+
   it("layout and idle belong to the scheduler: signal() refuses them and reports the attempt", async () => {
     const host = createHost();
     const scheduler = createStartupScheduler(host.app);
@@ -551,5 +629,32 @@ describe("orbit-core runtime/startup", () => {
     assert.equal(typeof (await gitWaiter), "function");
     assert.equal(signal.listeners.size, 0);
     await assert.rejects(scheduler.schedule(() => {}), error => error.name === "AbortError");
+  });
+
+  it("each labelled task and each milestone before idle leaves a kept perf record of its time for the device's local tier", async () => {
+    const host = createHost();
+    const scheduler = createStartupScheduler(host.app);
+    const done = scheduler.schedule(() => {
+      host.clock.tick(40);
+      return "rows";
+    }, { priority: "user", label: "notify:rows" });
+    host.clock.tick(250);
+    host.workspace.finishLayout();
+    await host.clock.advance(0);
+    assert.equal(await done, "rows");
+    scheduler.signal("identity:actor");
+    const tasks = diagnosticsOf(host.app, "startup.task.");
+    assert.deepEqual(tasks.map(record => [record.event, record.level, record.ms, record.data.priority]), [["startup.task.notify:rows", "perf", 40, "user"]]);
+    const milestones = diagnosticsOf(host.app, "startup.milestone.");
+    assert.deepEqual(milestones.map(record => record.event), ["startup.milestone.layout", "startup.milestone.identity:actor"]);
+    assert.equal(milestones[0].ms, 1250);
+    assert.equal(host.app.orbitDiagnostics.stats().pending, 3);
+    await host.clock.advance(STARTUP_IDLE_DEADLINE_MS);
+    assert.equal(scheduler.reached("idle"), true);
+    const late = scheduler.schedule(() => "late", { priority: "user", label: "notify:late" });
+    await host.clock.advance(0);
+    assert.equal(await late, "late");
+    assert.equal(diagnosticsOf(host.app, "startup.task.notify:late").length, 0);
+    scheduler.dispose();
   });
 });

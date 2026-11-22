@@ -22,6 +22,8 @@ const STARTUP_IDLE_DEADLINE_MS = 30000;
 const STARTUP_IDLE_WAIT_MS = 1000;
 const STARTUP_SLICE_BUDGET_MS = 8;
 const STARTUP_MARK_PREFIX = "orbit:";
+const STARTUP_TASK_EVENT_PREFIX = "startup.task.";
+const STARTUP_MILESTONE_EVENT_PREFIX = "startup.milestone.";
 const STARTUP_PRIORITIES_BEFORE_IDLE = Object.freeze(["visible", "user", "background"]);
 const STARTUP_OWN_MILESTONES = Object.freeze(["layout", "idle"]);
 
@@ -40,6 +42,16 @@ function reportStartup(app, level, event, data, failure) {
     const { sinkOf, errorFields } = require("./diagnostics");
     const fields = level === "error" ? { ...data, error: errorFields(failure) } : data;
     sinkOf(app).push({ plugin: "orbit", level, event, data: fields });
+  } catch { return; }
+}
+
+function reportStartupSpan(app, event, ms, data) {
+  if (!app || typeof app !== "object" || !Number.isFinite(ms)) return;
+  try {
+    const { sinkOf } = require("./diagnostics");
+    const sink = sinkOf(app);
+    if (typeof sink.sleptWithin === "function" && sink.sleptWithin(ms)) return;
+    sink.push({ plugin: "orbit", level: "perf", event, ms, data, keep: true });
   } catch { return; }
 }
 
@@ -68,6 +80,7 @@ function createStartupScheduler(app) {
   let gitSlotsInUse = 0;
   let cancelPump = null;
   let cancelIdleDeadline = null;
+  let idleDeadlineAt = 0;
   let cancelIdleWait = null;
   let cancelIdleTask = null;
 
@@ -100,6 +113,7 @@ function createStartupScheduler(app) {
       const waiters = milestoneWaiters.get(waiter.name);
       if (!waiters?.delete(waiter)) return;
       if (!waiters.size) milestoneWaiters.delete(waiter.name);
+      waiter.detachAbort();
       reportMissed([waiter.name], "");
       waiter.resolve(false);
     }, waiter.waitMs);
@@ -131,22 +145,42 @@ function createStartupScheduler(app) {
     return priorities.some(priority => queues.get(priority).some(afterSatisfied));
   }
 
+  function workBeforeIdle() {
+    return runningBeforeIdle > 0 || STARTUP_PRIORITIES_BEFORE_IDLE.some(priority => queues.get(priority).length > 0);
+  }
+
+  function holdIdleDeadline() {
+    if (disposed || !layoutReached || idleReached()) return;
+    if (!workBeforeIdle()) {
+      cancelIdleDeadline?.();
+      cancelIdleDeadline = null;
+      return;
+    }
+    if (cancelIdleDeadline) return;
+    cancelIdleDeadline = timing.later(() => {
+      cancelIdleDeadline = null;
+      reachMilestone("idle");
+    }, Math.max(0, idleDeadlineAt - timing.monotonicNow()));
+  }
+
   function requestPump() {
-    if (disposed || !layoutReached || cancelPump) return;
-    if (idleReached() && !hasRunnable(STARTUP_PRIORITIES_BEFORE_IDLE)) return;
-    cancelPump = timing.nextTurn(pump);
+    if (disposed || !layoutReached) return;
+    holdIdleDeadline();
+    if (!hasRunnable(STARTUP_PRIORITIES_BEFORE_IDLE)) {
+      cancelPump?.();
+      cancelPump = null;
+      considerIdle();
+      return;
+    }
+    if (!cancelPump) cancelPump = timing.nextTurn(pump);
   }
 
   function pump() {
     cancelPump = null;
     if (disposed || !layoutReached) return;
     const entry = takeRunnable(STARTUP_PRIORITIES_BEFORE_IDLE);
-    if (entry) {
-      start(entry);
-      requestPump();
-      return;
-    }
-    considerIdle();
+    if (entry) start(entry);
+    requestPump();
   }
 
   function considerIdle() {
@@ -158,6 +192,12 @@ function createStartupScheduler(app) {
       if (runningBeforeIdle > 0 || hasRunnable(STARTUP_PRIORITIES_BEFORE_IDLE)) return;
       reachMilestone("idle");
     }, STARTUP_IDLE_WAIT_MS);
+  }
+
+  function releaseIdleTask() {
+    if (!cancelIdleTask || hasRunnable(["idle"])) return;
+    cancelIdleTask();
+    cancelIdleTask = null;
   }
 
   function requestIdleTask() {
@@ -173,7 +213,10 @@ function createStartupScheduler(app) {
 
   function settle(entry, outcome) {
     if (entry.countsBeforeIdle) runningBeforeIdle -= 1;
-    if (entry.labelled && !idleReached()) mark(entry.label);
+    if (entry.labelled && !idleReached()) {
+      mark(entry.label);
+      reportStartupSpan(app, `${STARTUP_TASK_EVENT_PREFIX}${entry.label}`, timing.monotonicNow() - entry.startedAt, { priority: entry.priority });
+    }
     if (outcome.failed) {
       reportStartup(app, "error", "startup.task-failed", { label: entry.label, priority: entry.priority }, outcome.error);
       entry.reject(outcome.error);
@@ -192,6 +235,7 @@ function createStartupScheduler(app) {
     }
     entry.countsBeforeIdle = entry.priority !== "idle";
     if (entry.countsBeforeIdle) runningBeforeIdle += 1;
+    entry.startedAt = timing.monotonicNow();
     const missed = entry.after.filter(name => !reachedMilestones.has(name));
     let result;
     try { result = entry.task({ signal: entry.signal || null, missed }); }
@@ -234,6 +278,7 @@ function createStartupScheduler(app) {
       waitOver: false,
       cancelWait: null,
       countsBeforeIdle: false,
+      startedAt: 0,
       detachAbort: releaseNothing,
     };
     if (abortSignal && typeof abortSignal.addEventListener === "function") {
@@ -245,7 +290,8 @@ function createStartupScheduler(app) {
         stopWait(entry);
         entry.detachAbort();
         entry.reject(abortReasonOf(abortSignal));
-        requestPump();
+        if (entry.priority === "idle") releaseIdleTask();
+        else requestPump();
       };
       abortSignal.addEventListener("abort", onAbort, { once: true });
       entry.detachAbort = () => {
@@ -262,7 +308,7 @@ function createStartupScheduler(app) {
 
   function onLayout() {
     layoutReached = true;
-    cancelIdleDeadline = timing.later(() => { cancelIdleDeadline = null; reachMilestone("idle"); }, STARTUP_IDLE_DEADLINE_MS);
+    idleDeadlineAt = timing.monotonicNow() + STARTUP_IDLE_DEADLINE_MS;
     for (const waiters of milestoneWaiters.values()) for (const waiter of waiters) armWaiter(waiter);
     for (const queue of queues.values()) for (const entry of queue) armEntry(entry);
   }
@@ -297,27 +343,46 @@ function createStartupScheduler(app) {
     const marked = !idleReached();
     reachedMilestones.add(name);
     reportedMissing.delete(name);
-    if (marked) mark(name);
+    if (marked) {
+      mark(name);
+      reportStartupSpan(app, `${STARTUP_MILESTONE_EVENT_PREFIX}${name}`, timing.monotonicNow());
+    }
     if (name === "layout") onLayout();
     if (name === "idle") onIdle();
     const waiters = milestoneWaiters.get(name);
     milestoneWaiters.delete(name);
     for (const waiter of waiters || []) {
       stopWait(waiter);
+      waiter.detachAbort();
       waiter.resolve(true);
     }
     requestPump();
     requestIdleTask();
   }
 
-  function when(name, { waitMs } = {}) {
+  function when(name, { waitMs, signal: abortSignal = null } = {}) {
     if (typeof name === "string" && reachedMilestones.has(name)) return Promise.resolve(true);
-    if (disposed || typeof name !== "string" || !name) return Promise.resolve(false);
+    if (disposed || typeof name !== "string" || !name || abortSignal?.aborted) return Promise.resolve(false);
     return new Promise(resolve => {
-      const waiter = { name, resolve, waitMs: waitOf(waitMs), cancelWait: null };
+      const waiter = { name, resolve, waitMs: waitOf(waitMs), cancelWait: null, detachAbort: releaseNothing };
       const waiters = milestoneWaiters.get(name) || new Set();
       waiters.add(waiter);
       milestoneWaiters.set(name, waiters);
+      if (abortSignal && typeof abortSignal.addEventListener === "function") {
+        const onAbort = () => {
+          const current = milestoneWaiters.get(name);
+          if (!current?.delete(waiter)) return;
+          if (!current.size) milestoneWaiters.delete(name);
+          stopWait(waiter);
+          waiter.detachAbort();
+          resolve(false);
+        };
+        abortSignal.addEventListener("abort", onAbort, { once: true });
+        waiter.detachAbort = () => {
+          waiter.detachAbort = releaseNothing;
+          abortSignal.removeEventListener?.("abort", onAbort);
+        };
+      }
       if (layoutReached) armWaiter(waiter);
     });
   }
@@ -405,6 +470,7 @@ function createStartupScheduler(app) {
     for (const waiters of waiting) {
       for (const waiter of waiters) {
         stopWait(waiter);
+        waiter.detachAbort();
         waiter.resolve(false);
       }
     }
@@ -454,6 +520,8 @@ module.exports = {
   STARTUP_IDLE_WAIT_MS,
   STARTUP_SLICE_BUDGET_MS,
   STARTUP_MARK_PREFIX,
+  STARTUP_TASK_EVENT_PREFIX,
+  STARTUP_MILESTONE_EVENT_PREFIX,
   startupScheduler,
   createStartupScheduler,
 };

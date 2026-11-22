@@ -29,6 +29,7 @@ const PENDING_MARK_CLASS = "orbit-ui-mark-pending";
 const FAILED_MARK_CLASS = "orbit-ui-mark-failed";
 const BUSY_CENTRED_CLASS = "is-busy-centred";
 const TRAILING_ICON_CLASS = "orbit-ui-btn-trail";
+const CONTROLS_WITHOUT_CONTENT = new Set(["select", "input", "textarea"]);
 const LOAD_QUIET_FAILED_EVENT = "load.quiet-failed";
 
 const busyControls = new WeakMap();
@@ -321,13 +322,14 @@ function leadingIcon(control) {
 
 function showBusy(control, press) {
   if (press.spinner) return;
+  control.classList.add("is-busy");
+  control.setAttribute("aria-busy", "true");
+  if (CONTROLS_WITHOUT_CONTENT.has(String(control.tagName).toLowerCase())) return;
   const { spinner } = require("./ui-kit");
   const icon = leadingIcon(control);
   press.spinner = spinner(control);
   if (icon) control.insertBefore(press.spinner, icon);
   else control.classList.add(BUSY_CENTRED_CLASS);
-  control.classList.add("is-busy");
-  control.setAttribute("aria-busy", "true");
 }
 
 function releaseControl(control, press) {

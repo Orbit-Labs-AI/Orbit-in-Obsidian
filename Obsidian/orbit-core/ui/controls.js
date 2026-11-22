@@ -558,7 +558,7 @@ function menuButton(parent, {
   function open({ from = "selected" } = {}) {
     if (isOpen() || trigger.disabled || !trigger.isConnected) return;
     const searchable = search === true || (search !== false && choices.length >= MENU_SEARCH_MIN_OPTIONS);
-    const { floating } = require("./overlay");
+    const { floating } = require("./floating");
     const state = { handle: null, fill: null, focusTarget: null };
     menu = state;
     state.handle = floating(trigger, panel => Object.assign(state, buildMenu(panel, { searchable, from })), {

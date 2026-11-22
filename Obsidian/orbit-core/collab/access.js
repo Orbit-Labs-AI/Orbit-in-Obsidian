@@ -3,7 +3,8 @@
 const SCHEMA = 1, MAX_RULES = 200, MAX_BYTES = 65536, MAX_DUTY = 200, MAX_PATH = 512;
 const ACTIONS = Object.freeze(["edit", "create", "rename", "move", "delete", "manage"]);
 const ACTION_SET = new Set(ACTIONS);
-const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const { LOGIN_RE: LOGIN } = require("../runtime/login");
+const { EDIT_REFUSAL_REASONS, editRefusal } = require("./edit-refusal");
 const STORE_ROOTS = ["collaboration", "agent/collaboration", ".orbit-collab"];
 const FOLD_LRU_MAX = 1024;
 const FOLD_LRU = new Map();
@@ -414,8 +415,8 @@ function renamedKey(key, from, to) {
   const nk = String(key).normalize("NFC"), nf = String(from).normalize("NFC"), nt = String(to).normalize("NFC");
   const k = fold(nk), f = fold(nf);
   if (k === f) return nt;
-  if (f.endsWith("/") && k.startsWith(f)) return nt + nk.slice(nf.length);
+  if (f.endsWith("/") && k.startsWith(f)) return nt + nk.split("/").slice(f.split("/").length - 1).join("/");
   return null;
 }
 
-module.exports = { SCHEMA, ACTIONS, parseAccess, serializeAccess, effective, can, restricts, ruleKey, ruleOf, renamedKey, covers };
+module.exports = { SCHEMA, ACTIONS, EDIT_REFUSAL_REASONS, parseAccess, serializeAccess, effective, can, restricts, editRefusal, protectedFor, ruleKey, ruleOf, renamedKey, covers };

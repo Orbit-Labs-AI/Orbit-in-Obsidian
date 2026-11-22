@@ -12,7 +12,7 @@ const STYLES = path.join(ORBIT_CORE_ROOT, "styles");
 const EAGER = ["tokens", "base", "loading", "overlay", "controls"];
 const LAYER_FILES = Object.freeze({
   tokens: ["tokens.css"], base: ["panel.css", "modals.css", "cards.css", "markdown.css"], loading: ["loading.css"], overlay: ["overlay.css"],
-  controls: ["controls.css"], people: ["collab-people.css"], structures: ["structures.css"], charts: ["charts.css"], dates: ["date-picker.css"],
+  controls: ["controls.css"], people: ["collab-people.css"], structures: ["structures.css"], charts: ["charts.css"], stats: ["stats.css"], dates: ["date-picker.css"],
   pickers: ["pickers.css"], review: ["trajectory.css"], lists: ["windowed-list.css"], diff: ["changes.css", "diff-view.css"], timeline: ["timeline.css"],
   explorer: ["split-explorer.css"],
 });
@@ -55,11 +55,11 @@ afterEach(() => {
 });
 
 describe("kit-styles: one kit stylesheet per document", () => {
-  it("names the layers in the contract's order: tokens, base, loading, overlay, controls, people, then the lazy layers", () => {
+  it("names the layers in the contract's order: tokens, base, loading, overlay, controls, people, then the lazy layers with stats after charts", () => {
     const kit = loadKit();
     assert.deepEqual([...kit.KIT_LAYER_ORDER], [
       "tokens", "base", "loading", "overlay", "controls", "people",
-      "structures", "charts", "dates", "pickers", "review", "lists", "diff", "timeline", "explorer",
+      "structures", "charts", "stats", "dates", "pickers", "review", "lists", "diff", "timeline", "explorer", "flash",
     ]);
     assert.ok(Object.isFrozen(kit.KIT_LAYER_ORDER));
   });

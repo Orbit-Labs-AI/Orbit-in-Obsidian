@@ -40,22 +40,54 @@ function parseCompound(text) {
   return compound;
 }
 
+function matchesCompound(node, part) {
+  if (node?.nodeType !== 1) return false;
+  if (part === ":focus-within") return node.contains(node.ownerDocument.activeElement);
+  const negations = [...part.matchAll(/:not\(([^()]*)\)/g)].map(match => match[1]);
+  if (negations.length) {
+    const rest = part.replace(/:not\(([^()]*)\)/g, "");
+    return (!rest || matchesCompound(node, rest)) && negations.every(inner => !inner.split(",").some(option => matchesCompound(node, option.trim())));
+  }
+  const compound = parseCompound(part);
+  if (compound.tag && node.tagName !== compound.tag) return false;
+  if (compound.ids.some(id => node.id !== id)) return false;
+  if (compound.classes.some(name => !node.classList.contains(name))) return false;
+  return compound.attributes.every(({ name, value }) => (value === null ? node.hasAttribute(name) : node.getAttribute(name) === value));
+}
+
+function matchesComplex(node, steps) {
+  const last = steps.length - 1;
+  if (!matchesCompound(node, steps[last].compound)) return false;
+  if (!last) return true;
+  const rest = steps.slice(0, last);
+  const combinator = steps[last].combinator;
+  if (combinator === ">") return matchesComplex(node.parentNode, rest);
+  for (let ancestor = node.parentNode; ancestor && ancestor.nodeType === 1; ancestor = ancestor.parentNode) if (matchesComplex(ancestor, rest)) return true;
+  return false;
+}
+
+function stepsOf(part) {
+  const tokens = part.replace(/\s*>\s*/g, " > ").split(/\s+/).filter(Boolean);
+  const steps = [];
+  let combinator = " ";
+  for (const token of tokens) {
+    if (token === ">") { combinator = ">"; continue; }
+    steps.push({ compound: token, combinator });
+    combinator = " ";
+  }
+  return steps;
+}
+
 function matchesSelector(node, selector) {
   if (node?.nodeType !== 1) return false;
-  return selector.split(",").map(part => part.trim()).filter(Boolean).some(part => {
-    const compound = parseCompound(part);
-    if (compound.tag && node.tagName !== compound.tag) return false;
-    if (compound.ids.some(id => node.id !== id)) return false;
-    if (compound.classes.some(name => !node.classList.contains(name))) return false;
-    return compound.attributes.every(({ name, value }) => (value === null ? node.hasAttribute(name) : node.getAttribute(name) === value));
-  });
+  return selector.split(",").map(part => part.trim()).filter(Boolean).some(part => matchesComplex(node, stepsOf(part)));
 }
 
 const FOCUSABLE_TAGS = new Set(["BUTTON", "INPUT", "SELECT", "TEXTAREA"]);
 
 export function createEnvironment({ width = 1024, height = 768, reducedMotion = false, app = null } = {}) {
   const counters = { listeners: 0, timers: 0, frames: 0, observers: 0, mutationObservers: 0, intervals: 0 };
-  const counts = { inserts: 0, removals: 0, textWrites: 0, attributeWrites: 0, focusMoves: 0 };
+  const counts = { inserts: 0, removals: 0, textWrites: 0, attributeWrites: 0, focusMoves: 0, layoutReads: 0 };
   const hooks = { onInsert: null };
   const timers = new Map();
   const frames = new Map();
@@ -80,6 +112,7 @@ export function createEnvironment({ width = 1024, height = 768, reducedMotion = 
       this.rect = null;
       this.size = { width: 120, height: 40 };
       this.rendered = true;
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(this.tagName)) this.value = "";
       const node = this;
       this.classList = {
         add(...names) { const set = node.classSet(); for (const name of names) set.add(name); node.className = [...set].join(" "); },
@@ -119,8 +152,39 @@ export function createEnvironment({ width = 1024, height = 768, reducedMotion = 
       if (text) this.appendChild(doc.createTextNode(text));
       counts.textWrites++;
     }
-    get offsetWidth() { return this.isConnected && this.rendered ? this.size.width : 0; }
-    get offsetHeight() { return this.isConnected && this.rendered ? this.size.height : 0; }
+    get offsetWidth() { counts.layoutReads++; return this.isConnected && this.rendered ? this.size.width : 0; }
+    get offsetHeight() { counts.layoutReads++; return this.isConnected && this.rendered ? this.size.height : 0; }
+    get offsetLeft() { counts.layoutReads++; return this.isConnected && this.rendered ? (this.rect?.left ?? 0) : 0; }
+    get clientWidth() { counts.layoutReads++; return this.isConnected && this.rendered ? this.size.width : 0; }
+    get clientHeight() { counts.layoutReads++; return this.isConnected && this.rendered ? this.size.height : 0; }
+    get scrollWidth() {
+      counts.layoutReads++;
+      if (!this.isConnected || !this.rendered) return 0;
+      if (this.contentWidth !== undefined) return this.contentWidth;
+      const shown = this.children.filter(child => child.rendered && !child.hidden && !child.classList.contains("is-folded"));
+      const gap = Number.parseFloat(this.style.gap) || 0;
+      return shown.reduce((sum, child) => sum + child.size.width, 0) + Math.max(0, shown.length - 1) * gap;
+    }
+    get childElementCount() { return this.children.length; }
+    get dataset() {
+      const node = this;
+      return new Proxy({}, {
+        get(_target, name) { const key = `data-${String(name).replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`; return node.attributeMap.has(key) ? node.attributeMap.get(key) : undefined; },
+        set(_target, name, value) { node.setAttribute(`data-${String(name).replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`, value); return true; },
+        deleteProperty(_target, name) { node.removeAttribute(`data-${String(name).replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`); return true; },
+        has(_target, name) { return node.attributeMap.has(`data-${String(name).replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`); },
+      });
+    }
+    cloneNode(deep = false) {
+      const copy = this.nodeType === 3 ? doc.createTextNode(this.text) : doc.createElement(this.localName);
+      for (const [name, value] of this.attributeMap) copy.attributeMap.set(name, value);
+      if (deep) for (const child of this.childNodes) copy.appendChild(child.cloneNode(true));
+      return copy;
+    }
+    replaceChildren(...nodes) {
+      for (const child of [...this.childNodes]) this.removeChild(child);
+      for (const node of nodes) this.appendChild(typeof node === "string" ? doc.createTextNode(node) : node);
+    }
     setAttribute(name, value) { this.attributeMap.set(name, String(value)); counts.attributeWrites++; }
     getAttribute(name) { return this.attributeMap.has(name) ? this.attributeMap.get(name) : null; }
     hasAttribute(name) { return this.attributeMap.has(name); }
@@ -157,10 +221,11 @@ export function createEnvironment({ width = 1024, height = 768, reducedMotion = 
     }
     querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
     getBoundingClientRect() {
+      counts.layoutReads++;
       const rect = this.rect || { left: 0, top: 0, width: this.size.width, height: this.size.height };
       return { left: rect.left, top: rect.top, width: rect.width, height: rect.height, right: rect.left + rect.width, bottom: rect.top + rect.height, x: rect.left, y: rect.top };
     }
-    getClientRects() { return this.isConnected && this.rendered && !this.hidden ? [this.getBoundingClientRect()] : []; }
+    getClientRects() { return this.isConnected && this.rendered && !this.hidden && !this.classList.contains("is-folded") ? [this.getBoundingClientRect()] : []; }
     addEventListener(type, listener, options) {
       const capture = typeof options === "boolean" ? options : Boolean(options?.capture);
       const key = `${type}:${capture}`;
@@ -195,10 +260,19 @@ export function createEnvironment({ width = 1024, height = 768, reducedMotion = 
       if (previous === this) return;
       doc.focused = this;
       counts.focusMoves++;
-      if (previous && previous !== doc.body && previous.isConnected) previous.dispatchEvent(new FakeEvent("focusout", { relatedTarget: this }));
+      if (previous && previous !== doc.body && previous.isConnected) {
+        previous.dispatchEvent(new FakeEvent("blur", { relatedTarget: this, bubbles: false }));
+        previous.dispatchEvent(new FakeEvent("focusout", { relatedTarget: this }));
+      }
+      this.dispatchEvent(new FakeEvent("focus", { relatedTarget: previous, bubbles: false }));
       this.dispatchEvent(new FakeEvent("focusin", { relatedTarget: previous }));
     }
-    blur() { if (doc.activeElement === this) doc.focused = null; }
+    blur() {
+      if (doc.activeElement !== this) return;
+      doc.focused = null;
+      this.dispatchEvent(new FakeEvent("blur", { bubbles: false }));
+      this.dispatchEvent(new FakeEvent("focusout", {}));
+    }
     click() { this.dispatchEvent(new FakeEvent("click")); }
   }
 
@@ -235,6 +309,10 @@ export function createEnvironment({ width = 1024, height = 768, reducedMotion = 
     requestAnimationFrame(callback) { const id = ++serial; frames.set(id, callback); counters.frames++; return id; },
     cancelAnimationFrame(id) { if (frames.delete(id)) counters.frames--; },
     matchMedia(query) { return { matches: reducedMotion && /prefers-reduced-motion:\s*reduce/.test(query), media: query }; },
+    getComputedStyle(node) {
+      counts.layoutReads++;
+      return { gap: node.style.gap || "", columnGap: node.style.columnGap || node.style.gap || "", getPropertyValue: name => node.style.getPropertyValue(name) };
+    },
     ResizeObserver: class {
       constructor(callback) { this.callback = callback; this.targets = new Set(); this.live = true; observers.add(this); counters.observers++; }
       observe(target) { this.targets.add(target); }

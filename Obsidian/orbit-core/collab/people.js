@@ -41,10 +41,10 @@ function personInitials(label, login) {
   const letters = words.length > 1 ? words.slice(0, 2).map(word => [...word][0]) : [...words[0]].filter(c => /[\p{L}\p{N}]/u.test(c)).slice(0, 2);
   return letters.join("").toUpperCase();
 }
-function renderPerson(parent, login, { label, onClick, size = "", emptyLabel = t("Choose member"), mention = false, members } = {}) {
+function renderPerson(parent, login, { label, onClick, size = "", emptyLabel = t("Choose member"), emptyInitials = "+", mention = false, members } = {}) {
   ensureKitStyles(parent, "people");
   const node = parent.ownerDocument.createElement(onClick ? "button" : "span");
-  const initials = login ? personInitials(label, login) : "+";
+  const initials = login ? personInitials(label, login) : emptyInitials;
   node.className = `orbit-person${mention ? " orbit-person-mention" : ""}${!mention && CJK.test(initials) ? " orbit-person-cjk" : ""} ${size}`; if (onClick) node.type = "button";
   node.textContent = mention ? `@${label || login}` : initials;
   node.dataset.initials = initials;
@@ -104,14 +104,14 @@ class PickerModal extends Modal {
   empty(count) {
     this.list.createDiv({ cls: "orbit-member-empty", text: count ? t("No member matches “{query}”.", { query: this.search.value.trim() }) : t("No members yet. Teammates appear here after they join and sync.") });
   }
-  async run(value) {
+  async run(value, control = null) {
     if (this.busy) return;
-    this.busy = true; this.error.setText(""); this.list.setAttribute("aria-busy", "true"); this.busyChanged(true);
-    try { await this.choose(value); this.close(); }
-    catch (error) { this.error.setText(t(error?.message || String(error))); }
-    finally { this.busy = false; this.list.removeAttribute("aria-busy"); this.busyChanged(false); }
+    this.busy = true; this.error.setText("");
+    const { runBusy } = require("../ui/loading"), { LOAD_TIMEOUT_CODE } = require("../ui/load-state");
+    try { await runBusy(control, () => this.choose(value)); this.close(); }
+    catch (error) { this.error.setText(error?.code === LOAD_TIMEOUT_CODE ? t("Not saved.") : t(error?.message || String(error))); }
+    finally { this.busy = false; }
   }
-  busyChanged() {}
   onClose() { this.contentEl.empty(); }
 }
 class MemberPicker extends PickerModal {
@@ -128,7 +128,7 @@ class MemberPicker extends PickerModal {
         if (typeof setIcon === "function") setIcon(none, "user-x");
         row.createSpan({ cls: "orbit-member-row-text" }).createSpan({ cls: "orbit-member-row-name", text: member.label });
       }
-      row.addEventListener("click", () => { void this.run(member.id); });
+      row.addEventListener("click", () => { void this.run(member.id, row); });
     }
     this.controls()[0]?.setAttribute("data-active", "true");
     if (!rows.length) this.empty(members.length);
@@ -167,8 +167,7 @@ class MultiMemberPicker extends PickerModal {
     if (event.key === "Enter" && !event.isComposing && event.target.matches?.(".orbit-member-control")) { event.preventDefault(); this.enter(); return; }
     super.listKey(event);
   }
-  enter() { void this.run([...this.selected]); }
-  busyChanged(busy) { this.applyButton.disabled = busy; this.applyButton.setAttribute("aria-busy", String(busy)); }
+  enter() { void this.run([...this.selected], this.applyButton); }
 }
 function pickMembers(app, initial, choose) { new MultiMemberPicker(app, initial, choose).open(); }
 const BROADCAST = Object.freeze({ id: "", all: true });

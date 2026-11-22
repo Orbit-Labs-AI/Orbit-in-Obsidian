@@ -4,9 +4,11 @@ const { execFile } = require("node:child_process");
 const fs = require("node:fs");
 const paths = require("node:path");
 const { newId, isUuid } = require("../runtime/ids");
-const { safePath, safeNotePath, assertPhysicalPath } = require("../storage/vault-paths");
+const { loginFromEmail } = require("../runtime/login");
+const { frameBatched } = require("../runtime/schedule");
+const { assertPhysicalPath } = require("../storage/vault-paths");
 const { monthFolder } = require("../storage/store-layout");
-const { place, currentLayout, within, recordAt, recordName } = require("./store-layout");
+const { currentLayout, within, recordAt, recordName } = require("./store-layout");
 const coreConst = require("./core-constants");
 const { assertCanEdit } = require("./permissions");
 const tallyMod = require("./decisions-tally");
@@ -14,27 +16,44 @@ const packMod = require("./pack");
 const { gitIgnores } = require("../node/git-ignores");
 
 const {
-  ROOT_OF, LEGACY_ROOT, PURGED_OF, PURGEABLE, FLAGS_OF, FLAGGABLE, TEAM_OF, DEVICES_OF, ADMIN_OF, PACKS_OF,
+  ROOT_OF, LEGACY_ROOT, PURGED_OF, PURGEABLE, FLAGS_OF, FLAGGABLE, ADMIN_OF, PACKS_OF,
   DECISION_FORMAT, EDITING_OFF, ARCHIVED, ADMIN_WORDS, ADMIN_RECEIPT_SKIPPED, eventPath, parentOf,
   VERSION, MAX_ACTIVE_EVENTS, MAX_SAFE_EVENTS, MAX_RECORD_EVENTS, MAX_BYTES, MAX_PACK_EVENTS, MAX_PACK_BYTES, MAX_INDEX_BYTES, DAY,
   PACK_MISSING, INVALID_REQUEST, ACTIVE_FULL, RECORD_FULL, RECORD_LEFT_OUT, PACK_SKIPPED, PACKS_IGNORED,
-  UUID, STATUSES, PRIORITIES, FIELDS, OPTIONAL, DEFINITION, RECHECK_FIELDS, TALLY_FIELDS,
-  EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, frozenFields, OPTION_ID, LINK_RELATIONS,
-  has, fieldValue, clone, freeze, READ_BATCH, CACHE_SCHEMA, CACHE_WRITE_MS, VERIFY_MS, NONE, inBatches,
-  plain, ensure, validLogin, text, array, iso, stampAfter, stable, validId,
+  FIELDS, DEFINITION, MAX_EXTENSIONS, frozenFields, OPTION_ID,
+  has, fieldValue, clone, freeze, READ_BATCH, CACHE_SCHEMA, CACHE_WRITE_MS, VERIFY_MS, VERIFY_SAMPLE_FILES, VERIFY_SAMPLE_EVERY, NONE, inBatches,
+  plain, ensure, validLogin, iso, stampAfter, stable, validId,
   validateFields, validateRecord, ADMIN_KINDS, adminReceiptEnvelope, envelope, receiptEnvelope, flagEnvelope,
-  TEAM_DEFAULTS, validateTeam, teamOf, validateDevice, project,
+  teamOf, project,
   isReviewDecision, canTransitionReviewDecision, byId, keyOf, splitKey, namesOf, causalOrder, retireOrder,
 } = coreConst;
 
 const {
-  validateBallot, definitionChangedAt, tallyDecision, voteDeadline, extensionSince, extensionOf, latestWith,
-  decisionState, tiebreakSince, tiebreakOf, parseDecisionBlock,
+  validateBallot, definitionChangedAt, voteDeadline, extensionSince, extensionOf,
+  decisionState, tiebreakSince, tiebreakOf,
 } = tallyMod;
 
 const {
   textBytes, packIndex, packBody, references, refKeys, touchKeys, settleTimes,
 } = packMod;
+
+const JOURNAL_OPTIONS = Object.freeze([
+  "adapter", "actor", "onChange", "externalTask", "externalDocument", "fileStat", "limits", "checkIgnore", "team", "isAdmin",
+  "logger", "configDir", "storeEvents", "nextFrame",
+]);
+const JOURNAL_FILE = /^[0-9a-f-]{36}\.json$/;
+const PACK_FILE = /^[0-9a-f-]{36}(?:\.index)?\.json$/;
+const PACK_TEMPORARY = /^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/;
+const UNLISTED_FILES = Object.freeze(["README.md", ".DS_Store"]);
+const NESTED_RECEIPTS = "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.";
+const NESTED_FLAGS = "Unexpected nested flag folder. Preserve it and inspect before writing.";
+const NESTED_PACKS = "Unexpected nested history pack folder. Preserve it and inspect before writing.";
+const NESTED_ADMIN = "Unexpected nested admin receipt folder.";
+const NESTED_EVENTS = "Unexpected nested journal folder. Preserve it and inspect before writing.";
+const LEGACY_LISTING = Object.freeze({ allowHiddenRoots: [".orbit-collab"] });
+const INVALID_REFRESH = "Invalid journal refresh: paths must be a list of store paths.";
+const UUID_COLLISION = "UUID collision: no file was overwritten. Retry the action.";
+const IDENTITY_CHANGED = "Identity changed before the journal append.";
 
 function extensionFlagEnvelope(flag) {
   const keys = "actor,at,deadline,entities,extensions,flag,id,reason,schema,since";
@@ -44,13 +63,6 @@ function extensionFlagEnvelope(flag) {
     && flag.entities[0][0] === "decision" && validId("decision", flag.entities[0][1]), "A flag must name exactly one record of a supported kind.");
   ensure(iso(flag.deadline) && Number.isInteger(flag.extensions) && flag.extensions >= 1 && flag.extensions <= MAX_EXTENSIONS, "Invalid extension flag.");
   ensure(["empty", "quorum"].includes(flag.reason) && typeof flag.since === "string" && (flag.since === "" || iso(flag.since)), "Invalid extension flag.");
-}
-
-function loginFromEmail(email) {
-  if (typeof email !== "string") return null;
-  const match = /^(?:[0-9]+\+)?([a-z0-9-]+)@users\.noreply\.github\.com$/i.exec(email.trim());
-  const login = match?.[1]?.toLowerCase();
-  return validLogin(login) ? login : null;
 }
 
 function gitOutput(basePath, args) {
@@ -72,12 +84,18 @@ async function readIdentity(basePath) {
 }
 
 class Journal {
-  constructor({ adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null, team = null, isAdmin = null, adminReady = null, logger = null, configDir = ".obsidian" }) {
+  constructor(options) {
+    const unknown = Object.keys(plain(options) ? options : {}).filter((key) => !JOURNAL_OPTIONS.includes(key));
+    ensure(plain(options) && !unknown.length, `Unknown journal option: ${unknown.join(", ") || "options"}.`);
+    const { adapter, actor, onChange = () => {}, externalTask = () => false, externalDocument = () => null, fileStat = null, limits = {}, checkIgnore = null, team = null, isAdmin = null, logger = null, configDir = ".obsidian", storeEvents = false, nextFrame = null } = options;
     this.logger = logger;
     this.adapter = adapter;
     this.actor = actor;
     this.adminOf = typeof isAdmin === "function" ? isAdmin : () => false;
-    void adminReady;
+    this.storeEvents = storeEvents === true;
+    this.nextFrame = typeof nextFrame === "function" ? nextFrame : null;
+    this.storeEpoch = 0; this.unnamedEpoch = 0; this.listingEpoch = -1; this.stalePaths = new Map(); this.lastListing = null; this.forced = null;
+    this.nextWarm = null; this.warmBatches = new Map(); this.warmFailures = new Map(); this.overlays = new WeakMap(); this.signatureParts = null;
     this.adminReceipts = new Map();
     this.team = typeof team === "function" ? team : () => null;
     this.onChange = onChange;
@@ -106,7 +124,7 @@ class Journal {
     this.links = new Set(); this.unverified = 0; this.verifyTimer = null; this.verifying = false; this.counts = { read: 0, cached: 0 };
     this.copies = new WeakMap(); this.byKind = null; this.receiptIndex = null;
     this.notes = []; this.passNotes = []; this.packFailures = new Map(); this.skippedReceipts = new Set();
-    this.thawed = new Set(); this.thawRequests = new Map();
+    this.thawed = new Set();
     this.groups = new Map(); this.loaded = new Map(); this.loose = new Map(); this.rootPaths = new Map(); this.legacyIds = new Set();
     this.packedEvents = new Map(); this.packedTopics = new Map(); this.listings = new WeakMap(); this.packFiles = new Map(); this.coldTopicInfo = new Map();
     this.recordTopics = new Map(); this.warm = new Set();
@@ -139,10 +157,14 @@ class Journal {
     const receipts = this.adminReceipts.size ? this.receiptsOf(`${record.kind}/${record.id}`) : NONE;
     const authors = receipts.map((receipt) => this.authorOf(receipt.event)), key = authors.join(","), hit = this.copies.get(record);
     if (hit && hit.key === key) return hit.copy;
-    const copy = clone(record), by = new Map(receipts.map((receipt, index) => [receipt.event, authors[index]]));
-    if (by.size && Array.isArray(copy.history)) for (const event of copy.history) if (by.get(event.id)) event.by = by.get(event.id);
-    if (by.size) for (const list of Object.values(copy.conflicts || {})) for (const item of list) if (by.get(item.event)) item.by = by.get(item.event);
-    this.copies.set(record, { key, copy: freeze(copy) });
+    const by = new Map();
+    receipts.forEach((receipt, index) => { if (authors[index]) by.set(receipt.event, authors[index]); });
+    const signed = (item, id) => (by.has(id) ? { ...item, by: by.get(id) } : item);
+    const history = by.size && Array.isArray(record.history) ? record.history.map((event) => signed(event, event.id)) : record.history;
+    const conflicts = by.size && record.conflicts
+      ? Object.fromEntries(Object.entries(record.conflicts).map(([field, list]) => [field, list.map((item) => signed(item, item.event))])) : record.conflicts;
+    const copy = freeze({ ...record, history, conflicts });
+    this.copies.set(record, { key, copy });
     return copy;
   }
   receiptsOf(key) {
@@ -166,22 +188,65 @@ class Journal {
   get(kind, id) {
     const key = `${kind}/${id}`, record = this.records.get(key);
     if (record) return this.attributed(record);
-    if (this.isColdKey(key)) this.autoThaw(key);
+    if (this.isColdKey(key)) this.queueWarm(key);
     return null;
   }
-  autoThaw(key) {
-    const state = this.thawRequests.get(key);
-    if (this.diagnostics.length || state === true || state === this.packListing) return;
-    this.thawRequests.set(key, true);
-    this.thaw({ keys: [key] }).then(() => this.thawRequests.delete(key),
-      (error) => { if (error?.code === "ORBIT_PACK") this.thawRequests.set(key, this.packListing); else this.thawRequests.delete(key); });
+  queueWarm(key) {
+    if (this.diagnostics.length || this.disposed || this.warmBatches.has(key)) return;
+    if (this.warmFailures.has(key)) {
+      if (this.warmFailures.get(key) === this.packListing) return;
+      this.warmFailures.delete(key);
+    }
+    let batch = this.nextWarm;
+    if (!batch) {
+      batch = this.nextWarm = { keys: new Set(), cancel: null };
+      batch.done = new Promise((resolve) => { batch.finish = resolve; });
+      batch.cancel = this.scheduleWarm(() => this.startWarm(batch));
+    }
+    batch.keys.add(key);
+    this.warmBatches.set(key, batch);
+  }
+  scheduleWarm(run) {
+    if (this.nextFrame) return this.nextFrame(run);
+    const soon = frameBatched(run);
+    soon();
+    return soon.cancel;
+  }
+  startWarm(batch) {
+    this.serialize(async () => {
+      if (this.nextWarm === batch) this.nextWarm = null;
+      if (!this.disposed) await this.warmBatch(batch);
+    }).catch((error) => this.logger?.warn?.("journal.warm-failed", { keys: batch.keys.size, error: error?.message || "Error" }))
+      .finally(() => this.endWarm(batch));
+  }
+  endWarm(batch) {
+    if (this.nextWarm === batch) this.nextWarm = null;
+    for (const key of batch.keys) if (this.warmBatches.get(key) === batch) this.warmBatches.delete(key);
+    batch.finish();
+  }
+  async warmBatch(batch) {
+    if (this.diagnostics.length) return;
+    const names = new Set();
+    for (const key of batch.keys) for (const name of namesOf(this.recordTopics.get(key))) if (!this.warm.has(name)) names.add(name);
+    if (!names.size) return;
+    try { await this.thawNames([...names]); }
+    catch (error) {
+      if (error?.code === "ORBIT_PACK") for (const key of batch.keys) if (this.isColdKey(key)) this.warmFailures.set(key, this.packListing);
+      throw error;
+    }
+  }
+  warming(keys) {
+    const list = Array.isArray(keys) ? keys.filter((key) => typeof key === "string") : [];
+    const batches = new Set();
+    for (const key of list) { const batch = this.warmBatches.get(key); if (batch) batches.add(batch.done); }
+    return Promise.all(batches).then(() => list.every((key) => !this.isColdKey(key)));
   }
   isColdKey(key) { return namesOf(this.recordTopics.get(key)).some((name) => !this.warm.has(name)); }
   isCold(kind, id) { return this.isColdKey(`${kind}/${id}`); }
   async packedEvent(id, key, batch) {
     if (!this.recordTopics.has(key) && (batch === undefined || batch !== this.packedBatch)) {
       this.packedBatch = batch;
-      try { await this.refresh(); } catch {}
+      try { await this.serialize(() => this.catchUp()); } catch {}
     }
     const packs = new Set();
     for (const name of namesOf(this.recordTopics.get(key))) for (const pack of this.coldTopicInfo.get(name)?.packs || []) packs.add(pack);
@@ -190,68 +255,138 @@ class Journal {
     for (const entry of out.values()) for (const event of entry.events.get(key) || []) if (event.id === id) return clone(event);
     return null;
   }
-  refresh() { return this.serialize(() => this.load()); }
-  load(written = null) {
-    const run = this.loading.then(() => this.loadOnce(written));
+  storeChanged(paths) {
+    if (!Array.isArray(paths)) { this.unnamedEpoch = ++this.storeEpoch; return true; }
+    let stale = false;
+    for (const path of paths) {
+      const file = this.storeFileOf(path);
+      if (!file || (!file.owed && this.holds(file.path))) continue;
+      stale = true;
+      if (file.owed) this.unnamedEpoch = ++this.storeEpoch;
+      else this.stalePaths.set(file.path, ++this.storeEpoch);
+    }
+    return stale;
+  }
+  holds(path) {
+    const hit = this.looseFiles.get(path) || this.metaFiles.get(path), info = hit && this.fileStat ? this.syncStat(path) : undefined;
+    return Boolean(info) && hit.size === info.size && hit.mtime === info.mtime;
+  }
+  storeFileOf(path) {
+    if (typeof path !== "string" || !path) return null;
+    const monthly = currentLayout() === 2;
+    for (const [place, root] of [["legacy", LEGACY_ROOT], ["events", ROOT_OF()], ["purged", PURGED_OF()], ["flags", FLAGS_OF()], ["packs", PACKS_OF()], ["admin", ADMIN_OF()]]) {
+      if (!within(path, root)) continue;
+      if (path.length === root.length) return { place, owed: true };
+      const rest = path.slice(root.length + 1), parts = rest.split("/"), name = parts[parts.length - 1];
+      if (UNLISTED_FILES.includes(name) || (place === "admin" && name.startsWith(".")) || (place === "packs" && parts.length === 1 && PACK_TEMPORARY.test(name))) return null;
+      const shaped = monthly && (place === "events" || place === "admin") ? parts.length === 2 && monthFolder(parts[0]) : parts.length === 1;
+      const named = place === "packs" ? PACK_FILE.test(name) : JOURNAL_FILE.test(name);
+      return shaped && named ? { place, path: `${root}/${rest}` } : { place, owed: true };
+    }
+    return null;
+  }
+  layoutKey() { return `${currentLayout()}:${ROOT_OF()}`; }
+  incremental() {
+    return Boolean(this.lastListing) && this.lastListing.key === this.layoutKey() && !this.diagnostics.length && this.unnamedEpoch <= this.listingEpoch;
+  }
+  reassemblable() {
+    return this.incremental() && Boolean(this.listed) && this.lastLoose?.generation === this.generations.loose;
+  }
+  catchUp() {
+    if (!this.storeEvents || !this.incremental()) return this.load();
+    if (this.stalePaths.size) return this.load({ paths: [...this.stalePaths.keys()] });
+    return Promise.resolve();
+  }
+  refresh(options = {}) {
+    return this.serialize(() => {
+      ensure(plain(options) && Object.keys(options).every((key) => key === "paths"), INVALID_REFRESH);
+      if (options.paths === undefined) return this.load();
+      ensure(Array.isArray(options.paths) && options.paths.every((path) => typeof path === "string"), INVALID_REFRESH);
+      const named = new Set([...options.paths, ...this.stalePaths.keys()]);
+      if (named.size) return this.load({ paths: [...named] });
+      return this.incremental() ? undefined : this.load();
+    });
+  }
+  load(request = null) {
+    const run = this.loading.then(() => this.loadOnce(request));
     this.loading = run.catch(() => {});
     return run;
   }
-  async loadOnce(written) {
+  async loadOnce(request) {
     const span = this.logger?.span?.("journal.load");
     this.counts = { read: 0, cached: 0 };
-    try { return await this.loadInner(written); }
+    this.loadMode = "listing";
+    try { return await this.loadInner(request); }
     finally {
-      span?.end({ events: this.loose?.size ?? 0, ...this.counts });
+      span?.end({ events: this.loose?.size ?? 0, ...this.counts, trigger: this.loadMode });
       this.scheduleCache(); this.scheduleVerify();
     }
   }
-  async loadInner(written = null) {
-    const errors = [], load = ++this.loads, notes = [];
+  async loadInner(request = null) {
+    const errors = [], load = ++this.loads, notes = [], epoch = this.storeEpoch;
     let purged = new Set(), receipts = new Map(), hiddenBy = new Map(), flagged = new Map(), packs = new Map(), adminReceipts = new Map();
     const team = this.teamSettings(), teamKey = `${team.tieBreaker}:${team.decisionFormat}`;
-    let loose = null, next = null;
+    const before = { records: this.records, hidden: this.hiddenRecords, parts: this.signatureParts };
+    let loose = null, next = null, listing = null, mode = "listing";
     try {
-      if (written) {
+      if (request?.reassemble && this.reassemblable()) {
+        mode = "warm";
         ({ purged, receipts, hiddenBy, flagged, packs, adminReceipts } = this.listed);
         notes.push(...this.listed.notes);
-        if (written.receipt) adminReceipts = new Map(adminReceipts).set(written.receipt.event, written.receipt);
-        if (written.flag) {
-          const list = [...(flagged.get(written.flagKey) || []), written.flag].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
-          flagged = new Map(flagged).set(written.flagKey, list);
-          this.listed = { ...this.listed, flagged };
-        }
-        loose = this.insertLoose(written, load);
+        loose = this.lastLoose;
       } else {
-        this.links = new Set();
-        const layout = `${currentLayout()}:${ROOT_OF()}`;
+        const layout = this.layoutKey();
         if (layout !== this.cacheLayout) { this.cacheLayout = layout; this.cacheGroups.clear(); this.cacheListed = false; }
+        if (Array.isArray(request?.paths) && this.incremental()) listing = await this.listingWith(request.paths);
+        if (listing) mode = "paths";
+        else { this.links = new Set(); listing = await this.listStore(); }
+        this.forced = listing.forced || null;
         try {
-          await this.readReceipts(errors, load, receipts, purged, hiddenBy, notes);
-          await this.readFlags(errors, load, flagged);
-          await this.readPacks(errors, load, packs, notes);
-          await this.readAdminReceipts(load, adminReceipts, notes);
+          await this.readReceipts(errors, load, listing.purged, receipts, purged, hiddenBy, notes);
+          await this.readFlags(errors, load, listing.flags, flagged);
+          await this.readPacks(errors, load, listing.packs, packs, notes);
+          await this.readAdminReceipts(load, listing, adminReceipts, notes);
           this.sweep(this.metaFiles, load, "meta");
-          loose = await this.readLoose(errors, load);
-          this.cacheListed = true;
-        } finally { this.releaseCache(); }
-        if (!errors.length) this.listed = { purged, receipts, hiddenBy, flagged, packs, adminReceipts, notes: [...notes] };
+          loose = await this.readLoose(errors, load, [listing.legacy, listing.events]);
+          if (mode === "listing") this.cacheListed = true;
+        } finally { this.releaseCache(); this.forced = null; }
+        if (!errors.length) {
+          this.listed = { purged, receipts, hiddenBy, flagged, packs, adminReceipts, notes: [...notes] };
+          this.lastListing = { key: listing.key, purged: listing.purged, flags: listing.flags, packs: listing.packs, admin: listing.admin, adminError: listing.adminError, legacy: listing.legacy, events: listing.events };
+        }
         const snapshot = this.snapshot;
         if (!errors.length && snapshot && snapshot.meta === this.generations.meta && snapshot.loose === this.generations.loose && snapshot.thawed === this.generations.thawed
           && snapshot.team === teamKey) {
+          this.loadMode = mode;
           this.diagnostics = [];
           this.notes = [...notes, ...snapshot.notes];
-          if (snapshot.signature !== this.signature) { this.signature = snapshot.signature; this.onChange(); }
+          this.settleRead(mode, epoch, listing.named);
+          if (snapshot.signature !== this.signature) {
+            this.signature = snapshot.signature;
+            this.signatureParts = snapshot.parts;
+            this.onChange({ keys: null, places: [] });
+          }
           return;
         }
       }
       next = await this.assemble({ purged, flagged, packs, loose, team }, errors);
     } catch (error) { errors.push({ path: ROOT_OF(), message: error.message }); }
+    this.loadMode = mode;
     const ids = next?.events || new Map();
     let same = ids.size === this.lastIds.size;
     if (same) for (const id of ids.keys()) if (!this.lastIds.has(id)) { same = false; break; }
     if (!same) { this.lastIds = new Set(ids.keys()); this.generations.ids++; }
-    const signature = `${this.generations.ids}:${this.generations.content}:${JSON.stringify([errors.map(({ path, message }) => [path, message]), [...receipts.keys()].sort(),
-      [...flagged.values()].flat().map((flag) => flag.id).sort(), [...packs.keys()].sort(), next ? [...next.warm].sort() : [], teamKey, [...adminReceipts.keys()].sort()])}`;
+    const parts = {
+      events: `${this.generations.ids}:${this.generations.content}`,
+      errors: JSON.stringify(errors.map(({ path, message }) => [path, message])),
+      purged: JSON.stringify([...receipts.keys()].sort()),
+      flags: JSON.stringify([...flagged.values()].flat().map((flag) => flag.id).sort()),
+      packs: JSON.stringify([...packs.keys()].sort()),
+      warm: JSON.stringify(next ? [...next.warm].sort() : []),
+      team: teamKey,
+      admin: JSON.stringify([...adminReceipts.keys()].sort()),
+    };
+    const signature = JSON.stringify(parts);
     this.diagnostics = errors;
     this.notes = [...notes, ...(next?.notes || this.snapshot?.notes || [])];
     if (!errors.length && next) {
@@ -259,16 +394,87 @@ class Journal {
       this.groups = next.groups; this.loaded = next.events; this.loose = loose.events; this.rootPaths = loose.rootPaths; this.legacyIds = loose.legacy;
       this.packedEvents = next.packed; this.packedTopics = next.packedTopics; this.packFiles = packs; this.coldTopicInfo = next.cold.topics; this.recordTopics = next.cold.byRecord;
       this.warm = next.warm; this.stats = next.stats;
-      this.snapshot = { meta: this.generations.meta, loose: this.generations.loose, thawed: this.generations.thawed, team: teamKey, signature, notes: next.notes };
-      if (written) this.listed = { ...this.listed, adminReceipts };
+      this.snapshot = { meta: this.generations.meta, loose: this.generations.loose, thawed: this.generations.thawed, team: teamKey, signature, parts, notes: next.notes };
+      this.settleRead(mode, epoch, listing?.named);
+    } else if (errors.length) this.listingEpoch = -1;
+    if (signature !== this.signature) {
+      const errorsChanged = parts.errors !== before.parts?.errors;
+      const detail = { keys: errorsChanged || errors.length ? null : this.changedKeys(before, next), places: this.changedPlaces(before.parts, parts) };
+      this.signature = signature;
+      this.signatureParts = parts;
+      this.onChange(detail);
     }
-    if (signature !== this.signature) { this.signature = signature; this.onChange(); }
     const failure = errors.length ? errors[0].message : "";
     if (failure !== this.loggedFailure) { this.loggedFailure = failure; if (failure) this.logger?.warn?.("journal.load-failed", { count: errors.length, path: errors[0].path, error: failure }); }
     if (errors.length) throw new Error(`Collaboration journal needs attention: ${errors[0].message}`);
   }
+  settleRead(mode, epoch, named) {
+    if (mode === "listing") {
+      this.listingEpoch = epoch;
+      for (const [path, at] of this.stalePaths) if (at <= epoch) this.stalePaths.delete(path);
+    } else if (mode === "paths") {
+      for (const path of named || []) { const at = this.stalePaths.get(path); if (at !== undefined && at <= epoch) this.stalePaths.delete(path); }
+    }
+  }
+  changedKeys(before, next) {
+    const keys = new Set();
+    for (const [now, then] of [[next.records, before.records], [next.hidden, before.hidden]]) {
+      for (const [key, record] of now) if (then.get(key) !== record) keys.add(key);
+      for (const key of then.keys()) if (!now.has(key)) keys.add(key);
+    }
+    return [...keys];
+  }
+  changedPlaces(before, after) {
+    return ["events", "purged", "flags", "packs", "admin"].filter((place) => !before || before[place] !== after[place]);
+  }
+  async listStore() {
+    const listing = { key: this.layoutKey(), purged: [], flags: [], packs: [], admin: null, adminError: "", legacy: [], events: [] };
+    listing.purged = (await this.listing(PURGED_OF(), NESTED_RECEIPTS)).sort();
+    listing.flags = (await this.listing(FLAGS_OF(), NESTED_FLAGS)).sort();
+    listing.packs = (await this.listing(PACKS_OF(), NESTED_PACKS)).sort();
+    try {
+      const admin = currentLayout() === 2 ? await this.monthListing(ADMIN_OF(), NESTED_ADMIN) : await this.listing(ADMIN_OF(), NESTED_ADMIN);
+      listing.admin = admin.filter((path) => !path.slice(path.lastIndexOf("/") + 1).startsWith(".")).sort();
+    } catch (error) { listing.adminError = error.message; }
+    listing.legacy = await this.listing(LEGACY_ROOT, NESTED_EVENTS, LEGACY_LISTING);
+    listing.events = currentLayout() !== 2 ? await this.listing(ROOT_OF(), NESTED_EVENTS, LEGACY_LISTING) : await this.monthListing(ROOT_OF(), NESTED_EVENTS);
+    return listing;
+  }
+  async listingWith(paths) {
+    const base = this.lastListing, lists = { purged: base.purged, flags: base.flags, packs: base.packs, admin: base.admin, legacy: base.legacy, events: base.events };
+    const files = new Map();
+    for (const path of paths) {
+      const file = this.storeFileOf(path);
+      if (!file) continue;
+      if (file.owed || !lists[file.place]) return null;
+      files.set(file.path, file);
+    }
+    try { await inBatches([...files.values()], READ_BATCH, async (file) => { file.present = await this.onDisk(file.path); }); } catch { return null; }
+    const forced = new Set([...files.values()].filter((file) => file.present).map((file) => file.path));
+    for (const place of new Set([...files.values()].map((file) => file.place))) {
+      const known = new Set(lists[place]), named = [...files.values()].filter((file) => file.place === place);
+      const gone = new Set(named.filter((file) => !file.present).map((file) => file.path));
+      const list = [...lists[place].filter((path) => !gone.has(path)), ...named.filter((file) => file.present && !known.has(file.path)).map((file) => file.path)];
+      lists[place] = place === "legacy" || place === "events" ? list : list.sort();
+    }
+    return { key: base.key, ...lists, adminError: base.adminError, forced, named: [...files.keys()] };
+  }
+  async onDisk(path) {
+    const base = this.diskBase(), folder = parentOf(path);
+    assertPhysicalPath(this.adapter.getBasePath?.(), folder, folder.startsWith(".orbit-collab") ? LEGACY_LISTING : undefined);
+    if (!base) return Boolean(await this.adapter.exists(path));
+    try {
+      const info = await fs.promises.lstat(paths.join(base, ...path.split("/")));
+      if (info.isSymbolicLink()) this.links.add(path); else this.links.delete(path);
+      return true;
+    } catch (error) {
+      if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return false;
+      throw error;
+    }
+  }
   syncStat(path) { try { return this.fileStat(path) || undefined; } catch { return undefined; } }
   async statOf(path) { return (this.fileStat && this.syncStat(path)) || (this.adapter.stat ? await this.adapter.stat(path) || undefined : undefined); }
+  async diskStat(path) { return this.adapter.stat ? await this.adapter.stat(path) || undefined : undefined; }
   async readFile(path, limit, tooLarge, info) {
     if (info || this.adapter.stat) ensure((info || await this.adapter.stat(path))?.size <= limit, tooLarge);
     const body = await this.adapter.read(path);
@@ -402,7 +608,6 @@ class Journal {
   async verify() {
     if (this.verifying || this.disposed) return 0;
     this.verifying = true;
-    const VERIFY_SAMPLE = 8;
     const span = this.logger?.span?.("journal.verify"), items = [];
     let differing = 0, checked = 0;
     try {
@@ -421,7 +626,7 @@ class Journal {
         if (sameStat) matching.push(item);
         else mustRead.push(item);
       });
-      const sampleCount = Math.min(VERIFY_SAMPLE, Math.floor(matching.length / 8));
+      const sampleCount = Math.min(VERIFY_SAMPLE_FILES, Math.floor(matching.length / VERIFY_SAMPLE_EVERY));
       if (sampleCount > 0) {
         const step = matching.length / sampleCount;
         for (let i = 0; i < sampleCount; i++) mustRead.push(matching[Math.floor(i * step)]);
@@ -444,6 +649,8 @@ class Journal {
   async dispose() {
     this.disposed = true;
     clearTimeout(this.verifyTimer); clearTimeout(this.cacheTimer); this.verifyTimer = this.cacheTimer = null;
+    const waiting = this.nextWarm;
+    if (waiting) { waiting.cancel?.(); this.endWarm(waiting); }
     await this.writeCache();
   }
   resetCache() {
@@ -452,16 +659,18 @@ class Journal {
       const dir = this.cacheDir();
       if (dir) await fs.promises.rm(dir, { recursive: true, force: true });
       this.cacheGroups.clear(); this.looseFiles.clear(); this.metaFiles.clear(); this.bodies.clear(); this.packFailures.clear();
-      this.lastLoose = null; this.snapshot = null; this.listed = null; this.unverified = 0;
+      this.lastLoose = null; this.snapshot = null; this.listed = null; this.unverified = 0; this.lastListing = null; this.listingEpoch = -1;
       this.generations.loose++; this.generations.meta++; this.generations.content++;
       await this.load();
     });
   }
 
   async cachedMeta(path, load, limit, tooLarge, check, cacheable = true) {
-    const info = await this.statOf(path), hit = this.metaFiles.get(path);
-    if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; return hit.value; }
-    const cached = cacheable && !hit && info?.size <= limit ? this.cachedValue(path, info) : null;
+    const forced = Boolean(this.forced?.has(path)), hit = this.metaFiles.get(path);
+    if (this.forced && !forced && hit) { hit.load = load; return hit.value; }
+    const info = forced ? await this.diskStat(path) : await this.statOf(path);
+    if (!forced && hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; return hit.value; }
+    const cached = cacheable && !hit && !forced && info?.size <= limit ? this.cachedValue(path, info) : null;
     let value, unverified = false;
     if (cached) { try { value = check(cached[2], null); unverified = true; } catch { unverified = false; } }
     if (!unverified) { const text = await this.readFile(path, limit, tooLarge, info); value = check(JSON.parse(text), text); }
@@ -487,9 +696,8 @@ class Journal {
     for (const [path, entry] of cache) if (entry.load !== load) { cache.delete(path); this.touch(path); gone = true; }
     if (gone) this.generations[generation]++;
   }
-  async readReceipts(errors, load, receipts, purged, hiddenBy, notes = []) {
+  async readReceipts(errors, load, list, receipts, purged, hiddenBy, notes = []) {
     const root = PURGED_OF();
-    const list = (await this.listing(root, "Unexpected nested deletion-receipt folder. Preserve it and inspect before writing.")).sort();
     if (list.length) await this.cacheGroup(root, "purged");
     const skip = (path, message) => {
       notes.push({ path, message });
@@ -530,8 +738,7 @@ class Journal {
       }
     }
   }
-  async readFlags(errors, load, flagged) {
-    const list = (await this.listing(FLAGS_OF(), "Unexpected nested flag folder. Preserve it and inspect before writing.")).sort();
+  async readFlags(errors, load, list, flagged) {
     if (list.length) await this.cacheGroup(FLAGS_OF(), "flags");
     const read = await this.metaBatch(list, (path) => {
       const file = path.slice(FLAGS_OF().length + 1);
@@ -550,11 +757,10 @@ class Journal {
       flagged.set(key, [...(flagged.get(key) || []), flag].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)));
     }
   }
-  async readAdminReceipts(load, adminReceipts, notes) {
-    const root = ADMIN_OF(), nested = "Unexpected nested admin receipt folder.";
-    let list = [];
+  async readAdminReceipts(load, listing, adminReceipts, notes) {
+    const root = ADMIN_OF(), list = listing.admin || [];
     try {
-      list = (currentLayout() === 2 ? await this.monthListing(root, nested) : await this.listing(root, nested)).filter((path) => !path.slice(path.lastIndexOf("/") + 1).startsWith(".")).sort();
+      ensure(!listing.adminError, listing.adminError);
       for (const folder of new Set(list.map(parentOf))) await this.cacheGroup(folder, folder === root ? "admin" : `admin-${folder.slice(root.length + 1)}`);
     } catch (error) { notes.push({ path: root, message: ADMIN_RECEIPT_SKIPPED, detail: error.message }); return; }
     const read = await this.metaBatch(list, (path) => {
@@ -572,8 +778,8 @@ class Journal {
       else if (!adminReceipts.has(receipt.event)) adminReceipts.set(receipt.event, receipt);
     }
   }
-  async readPacks(errors, load, packs, notes) {
-    const names = [], list = (await this.listing(PACKS_OF(), "Unexpected nested history pack folder. Preserve it and inspect before writing.")).sort();
+  async readPacks(errors, load, list, packs, notes) {
+    const names = [];
     if (list.length) await this.cacheGroup(PACKS_OF(), "packs");
     for (const path of list) {
       const file = path.slice(PACKS_OF().length + 1), match = /^([0-9a-f-]{36})(\.index)?\.json$/.exec(file);
@@ -600,25 +806,27 @@ class Journal {
     }
   }
   async cachedPack(path, load, limit, tooLarge, check, cacheable = true) {
-    const failed = this.packFailures.get(path), info = await this.statOf(path);
-    if (failed && info && failed.size === info.size && failed.mtime === info.mtime) throw new Error(failed.message);
+    const forced = Boolean(this.forced?.has(path)), trusted = Boolean(this.forced) && !forced, failed = this.packFailures.get(path);
+    if (trusted && failed) throw new Error(failed.message);
+    const info = trusted ? undefined : forced ? await this.diskStat(path) : await this.statOf(path);
+    if (!forced && failed && info && failed.size === info.size && failed.mtime === info.mtime) throw new Error(failed.message);
     try { const value = await this.cachedMeta(path, load, limit, tooLarge, check, cacheable); this.packFailures.delete(path); return value; }
     catch (error) { this.packFailures.set(path, { size: info?.size, mtime: info?.mtime, message: error.message }); throw error; }
   }
-  async readLoose(errors, load) {
-    const failures = [], listed = [], pending = [];
+  async readLoose(errors, load, listed) {
+    const failures = [], pending = [], forced = this.forced;
     let files = 0, kept = 0;
-    for (const root of [LEGACY_ROOT, ROOT_OF()]) {
-      const nested = "Unexpected nested journal folder. Preserve it and inspect before writing.";
-      const list = root === LEGACY_ROOT || currentLayout() !== 2 ? await this.listing(root, nested, { allowHiddenRoots: [".orbit-collab"] }) : await this.monthListing(root, nested);
-      listed.push(list);
+    listed.forEach((list, index) => {
+      const root = index === 0 ? LEGACY_ROOT : ROOT_OF();
       for (const path of list) {
         files++;
-        const hit = this.looseFiles.get(path), info = this.fileStat ? this.syncStat(path) : undefined;
+        const hit = this.looseFiles.get(path);
+        if (forced && hit && !forced.has(path)) { hit.load = load; kept++; continue; }
+        const info = this.fileStat && !forced?.has(path) ? this.syncStat(path) : undefined;
         if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; kept++; continue; }
         pending.push({ root, path, hit, info });
       }
-    }
+    });
     for (const folder of new Set(pending.map((item) => parentOf(item.path)))) await this.cacheGroup(folder, this.eventsCacheName(folder));
     await inBatches(pending, READ_BATCH, async (item) => {
       try { await this.readEvent(item, load); kept++; }
@@ -655,10 +863,11 @@ class Journal {
     const file = root === LEGACY_ROOT ? path.slice(root.length + 1) : recordName("events", path);
     ensure(path.startsWith(`${root}/`) && /^[0-9a-f-]{36}\.json$/.test(file) && !file.includes("/"), "Unexpected journal filename; keep conflicting files for review.");
     if (this.links.has(path)) assertPhysicalPath(this.adapter.getBasePath?.(), path, { allowHiddenRoots: [".orbit-collab"] });
+    const forced = Boolean(this.forced?.has(path));
     if (!info && this.adapter.stat) info = await this.adapter.stat(path) || undefined;
-    if (hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; return; }
+    if (!forced && hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; return; }
     if (info || this.adapter.stat) ensure(info?.size <= MAX_BYTES, "Event is too large.");
-    const cached = hit ? null : this.cachedValue(path, info);
+    const cached = hit || forced ? null : this.cachedValue(path, info);
     let event = null;
     if (cached) { try { this.checkEvent(cached[2], file); event = cached[2]; } catch { event = null; } }
     const unverified = Boolean(event);
@@ -668,15 +877,6 @@ class Journal {
     this.looseFiles.set(path, { size: info?.size, mtime: info?.mtime, event, load, ...(unverified ? { unverified } : {}) });
     this.generations.loose++;
     this.adopt(path, unverified);
-  }
-  insertLoose({ path, event, info }, load) {
-    const last = this.lastLoose;
-    this.looseFiles.set(path, { size: info?.size, mtime: info?.mtime, event, load });
-    this.generations.loose++;
-    const folder = parentOf(path);
-    if (!this.cacheGroups.has(folder)) this.cacheGroups.set(folder, { name: this.eventsCacheName(folder), entries: null, adopted: 0, dirty: true });
-    this.touch(path);
-    return (this.lastLoose = { generation: this.generations.loose, events: new Map(last.events).set(event.id, event), rootPaths: new Map(last.rootPaths).set(event.id, path), legacy: last.legacy, files: last.files + 1 });
   }
   coldMaps(packs) {
     if (this.coldCache?.meta === this.generations.meta) return this.coldCache;
@@ -784,11 +984,18 @@ class Journal {
       const extension = flags.some((flag) => flag.flag === "extension") ? extensionOf(record, flags) : null;
       const base = extension ? { ...record, extension } : record;
       const tiebreak = flags.some((flag) => flag.flag === "tiebreak") ? tiebreakOf(base, flags, team, notes, ballotsOf(record.id)) : null;
-      if (archived || tiebreak || extension) records.set(key, { ...record, ...(archived ? { archived: { flag: archived.id, actor: archived.actor, at: archived.at } } : {}), ...(tiebreak ? { tiebreak } : {}), ...(extension ? { extension } : {}) });
+      if (archived || tiebreak || extension) records.set(key, this.overlay(record, { ...(archived ? { archived: { flag: archived.id, actor: archived.actor, at: archived.at } } : {}), ...(tiebreak ? { tiebreak } : {}), ...(extension ? { extension } : {}) }));
     }
     let active = 0, hiddenEvents = 0;
     for (const event of loose.events.values()) if (purged.has(keyOf(event))) hiddenEvents++; else active++;
     return { records, hidden, groups, events, packed, packedTopics, cold, warm, notes, stats: { active, hidden: hiddenEvents, loose: loose.files, packs: packs.size } };
+  }
+  overlay(record, fields) {
+    const signature = stable(fields), hit = this.overlays.get(record);
+    if (hit?.signature === signature) return hit.record;
+    const overlaid = { ...record, ...fields };
+    this.overlays.set(record, { signature, record: overlaid });
+    return overlaid;
   }
   listingOf(index) {
     if (!index) return new Map();
@@ -869,17 +1076,17 @@ class Journal {
   }
   async thawNames(names) {
     const added = await this.warmTopics(names);
-    try { await this.load(); }
+    try { await this.load({ reassemble: true }); }
     catch (error) {
       for (const name of added) this.thawed.delete(name);
       this.generations.thawed++;
-      try { await this.load(); } catch {}
+      try { await this.load({ reassemble: true }); } catch {}
       throw Object.assign(error, { code: "ORBIT_PACK" });
     }
     return added;
   }
   async prepare(keysFor) {
-    await this.load();
+    await this.catchUp();
     for (let round = 0; round < 3; round++) {
       const names = new Set();
       for (const key of keysFor()) if (this.isColdKey(key)) for (const name of namesOf(this.recordTopics.get(key))) if (!this.warm.has(name)) names.add(name);
@@ -918,14 +1125,25 @@ class Journal {
     return { count: topics.length, topics };
   }
   thaw(spec) {
+    const joined = this.joinWarm(spec);
+    if (joined) return joined;
     return this.serialize(async () => {
       this.selectTopics(spec, true);
-      await this.load();
+      if (!this.snapshot) await this.load();
+      else if (this.storeEvents) await this.catchUp();
       const names = this.selectTopics(spec, true);
       if (!names.length) return 0;
       await this.thawNames(names);
       return names.filter((name) => this.warm.has(name)).length;
     });
+  }
+  joinWarm(spec) {
+    if (!plain(spec) || Object.keys(spec).length !== 1 || !Array.isArray(spec.keys) || !spec.keys.length) return null;
+    const batches = new Set();
+    for (const key of spec.keys) { const batch = this.warmBatches.get(key); if (!batch) return null; batches.add(batch.done); }
+    let names;
+    try { names = this.selectTopics(spec, true); } catch { return null; }
+    return Promise.all(batches).then(() => names.filter((name) => this.warm.has(name)).length);
   }
   capacity() {
     const { active, hidden, loose, packs } = this.stats, limit = this.limits.activeEvents;
@@ -968,206 +1186,221 @@ class Journal {
   }
   mutate(kind, id, patch, options = {}) {
     return this.serialize(async () => {
-      if (kind === "task" && plain(patch)) {
-        await this.prepare(() => refKeys(kind, id, { ...(this.records.get(`${kind}/${id}`)?.values || {}), ...patch }));
-        const previous = this.records.get(`${kind}/${id}`), actor = this.actor();
-        const policy = previous && !Object.keys(previous.conflicts || {}).length && previous.values.owner !== actor && this.isAdmin(actor)
-          ? Object.keys(patch).filter((field) => ["permission", "editors"].includes(field)) : [];
-        if (policy.length && policy.length < Object.keys(patch).length) {
-          await this.writeRecord(kind, id, Object.fromEntries(Object.entries(patch).filter(([field]) => !policy.includes(field))), options, true);
-          return this.writeRecord(kind, id, Object.fromEntries(policy.map((field) => [field, patch[field]])), { ...options, expectedHeads: undefined });
-        }
-        return this.writeRecord(kind, id, patch, options, true);
+      await this.prepare(() => refKeys(kind, id, { ...(this.records.get(`${kind}/${id}`)?.values || {}), ...(plain(patch) ? patch : {}) }));
+      const previous = this.records.get(`${kind}/${id}`), actor = this.actor();
+      const policy = kind === "task" && plain(patch) && previous && !Object.keys(previous.conflicts || {}).length && previous.values.owner !== actor && this.isAdmin(actor)
+        ? Object.keys(patch).filter((field) => ["permission", "editors"].includes(field)) : [];
+      if (policy.length && policy.length < Object.keys(patch).length) {
+        const first = this.planRecord(kind, id, Object.fromEntries(Object.entries(patch).filter(([field]) => !policy.includes(field))), options);
+        const second = this.planRecord(kind, id, Object.fromEntries(policy.map((field) => [field, patch[field]])), { ...options, expectedHeads: undefined }, first);
+        return this.commitRecords([first, second], options);
       }
-      return this.writeRecord(kind, id, patch, options);
+      return this.commitRecords([this.planRecord(kind, id, patch, options)], options);
     });
   }
-  writeRecord(kind, id, patch, { resolve = false, expectedHeads, beforeWrite, notBefore } = {}, prepared = false) {
-    return (async () => {
-      if (!prepared) await this.prepare(() => refKeys(kind, id, { ...(this.records.get(`${kind}/${id}`)?.values || {}), ...(plain(patch) ? patch : {}) }));
-      const actor = this.actor();
-      ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
-      ensure(has(FIELDS, kind) && validId(kind, id), "Invalid record kind or ID.");
-      validateFields(kind, patch);
-      ensure(!has(patch, "owner") && Object.keys(patch).length > 0, "Supply changed fields only; owner is managed by identity.");
-      const previous = this.get(kind, id);
-      ensure(!this.purged.has(`${kind}/${id}`), "This item was deleted. Refresh to see the current list.");
-      if (kind === "decision") patch = this.decisionPatch(patch, previous);
-      ensure(Object.keys(patch).length > 0, "Supply changed fields only; owner is managed by identity.");
-      if (kind === "reaction") ensure(Array.isArray(expectedHeads), "Provide expectedHeads for your reaction.");
-      if (expectedHeads !== undefined) {
-        ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(previous?.heads || []), "This record changed during your action. Refresh and review before saving; your draft is not discarded.");
+  planRecord(kind, id, patch, { resolve = false, expectedHeads, notBefore } = {}, after = null) {
+    const actor = this.actor();
+    ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
+    ensure(has(FIELDS, kind) && validId(kind, id), "Invalid record kind or ID.");
+    validateFields(kind, patch);
+    ensure(!has(patch, "owner") && Object.keys(patch).length > 0, "Supply changed fields only; owner is managed by identity.");
+    const previous = after ? after.projected : this.get(kind, id);
+    ensure(!this.purged.has(`${kind}/${id}`), "This item was deleted. Refresh to see the current list.");
+    if (kind === "decision") patch = this.decisionPatch(patch, previous);
+    ensure(Object.keys(patch).length > 0, "Supply changed fields only; owner is managed by identity.");
+    if (kind === "reaction") ensure(Array.isArray(expectedHeads), "Provide expectedHeads for your reaction.");
+    if (expectedHeads !== undefined) {
+      ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(previous?.heads || []), "This record changed during your action. Refresh and review before saving; your draft is not discarded.");
+    }
+    const conflicts = Object.keys(previous?.conflicts || {});
+    ensure(!conflicts.length || (resolve && conflicts.every((field) => has(patch, field))), "Review and explicitly resolve every conflicting field before writing.");
+    const foreign = Boolean(previous) && previous.values.owner !== actor, admin = foreign && this.isAdmin(actor);
+    const reviewTransition = kind === "decision" && foreign && !admin && canTransitionReviewDecision(previous.values, actor, patch, previous.conflicts);
+    const onBehalf = admin && (kind === "task" ? ["permission", "editors"].some((field) => has(patch, field)) : ADMIN_KINDS.includes(kind));
+    if (previous && kind !== "task" && !(admin && ADMIN_KINDS.includes(kind)) && !reviewTransition) ensure(previous.values.owner === actor, "You can edit only your own record.");
+    if (onBehalf && kind === "comment") ensure(!has(patch, "text"), ADMIN_WORDS);
+    if (kind === "member") ensure(id === actor, "You can edit only your own member card.");
+    const values = { ...(previous?.values || { owner: actor }), ...clone(patch) };
+    validateFields(kind, values, true);
+    validateRecord(kind, id, values);
+    ensure(!this.archived(kind, id) && !(["ballot", "comment"].includes(kind) && values.decisionId && this.archived("decision", values.decisionId)), ARCHIVED);
+    if (previous) {
+      for (const field of frozenFields(kind)) if (has(patch, field)) ensure(stable(patch[field]) === stable(fieldValue(kind, previous.values, field)), `${field} is immutable. Create a new record for a revised definition.`);
+      if (kind === "task" && !admin) assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
+    }
+    if (kind === "member") {
+      const tokens = [values.label, ...(values.aliases || [])].map(value => value.normalize("NFKC").toLowerCase());
+      for (const member of this.list("member")) if (member.id !== id) {
+        const other = [member.id, member.values.label, ...(member.values.aliases || [])].filter(Boolean).map(value => value.normalize("NFKC").toLowerCase());
+        ensure(!tokens.some(value => other.includes(value)), "This alias already belongs to another member.");
       }
-      const conflicts = Object.keys(previous?.conflicts || {});
-      ensure(!conflicts.length || (resolve && conflicts.every((field) => has(patch, field))), "Review and explicitly resolve every conflicting field before writing.");
-      const foreign = Boolean(previous) && previous.values.owner !== actor, admin = foreign && this.isAdmin(actor);
-      const reviewTransition = kind === "decision" && foreign && !admin && canTransitionReviewDecision(previous.values, actor, patch, previous.conflicts);
-      const onBehalf = admin && (kind === "task" ? ["permission", "editors"].some((field) => has(patch, field)) : ADMIN_KINDS.includes(kind));
-      if (previous && kind !== "task" && !(admin && ADMIN_KINDS.includes(kind)) && !reviewTransition) ensure(previous.values.owner === actor, "You can edit only your own record.");
-      if (onBehalf && kind === "comment") ensure(!has(patch, "text"), ADMIN_WORDS);
-      if (kind === "member") ensure(id === actor, "You can edit only your own member card.");
-      const values = { ...(previous?.values || { owner: actor }), ...clone(patch) };
-      validateFields(kind, values, true);
-      validateRecord(kind, id, values);
-      ensure(!this.archived(kind, id) && !(["ballot", "comment"].includes(kind) && values.decisionId && this.archived("decision", values.decisionId)), ARCHIVED);
-      if (previous) {
-        for (const field of frozenFields(kind)) if (has(patch, field)) ensure(stable(patch[field]) === stable(fieldValue(kind, previous.values, field)), `${field} is immutable. Create a new record for a revised definition.`);
-        if (kind === "task" && !admin) assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
-      }
-      if (kind === "member") {
-        const tokens = [values.label, ...(values.aliases || [])].map(value => value.normalize("NFKC").toLowerCase());
-        for (const member of this.list("member")) if (member.id !== id) {
-          const other = [member.id, member.values.label, ...(member.values.aliases || [])].filter(Boolean).map(value => value.normalize("NFKC").toLowerCase());
-          ensure(!tokens.some(value => other.includes(value)), "This alias already belongs to another member.");
+    }
+    const settling = Boolean(previous) && (kind === "decision" ? patch.status === "closed" && Object.keys(patch).every((field) => ["status", "outcome", "rationale"].includes(field))
+      : kind === "comment" && Object.entries(patch).every(([field, value]) => ["resolved", "deleted"].includes(field) && value === true));
+    ensure(this.stats.active + (after ? 1 : 0) < this.limits.activeEvents || settling, ACTIVE_FULL);
+    ensure(!previous || previous.history.length < MAX_RECORD_EVENTS, RECORD_FULL);
+    ensure(notBefore === undefined || (typeof notBefore === "number" && Number.isFinite(notBefore)) || iso(notBefore), "Invalid write time.");
+    const decision = kind === "ballot" ? this.get("decision", values.decisionId) : null, format = this.teamSettings().decisionFormat;
+    const voteInfo = decision && !Object.keys(decision.conflicts).length ? (time) => voteDeadline(decision, this.decisionBallots(decision.id), format, time) : null;
+    const ends = (time) => voteInfo?.(time).deadline;
+    let ballotFloor = decision ? definitionChangedAt(decision) : "";
+    const deadline = ballotFloor ? ends(Date.now()) : "";
+    if (ballotFloor && deadline && Date.parse(ballotFloor) >= Date.parse(deadline) - 1) ballotFloor = Date.parse(deadline) - 2;
+    const at = stampAfter(notBefore, kind === "decision" && previous && (patch.status === "open" || DEFINITION.some((field) => has(patch, field))) ? this.latestTiebreakAt(id) : "", ballotFloor, after?.event.at || "");
+    let extensionInfo = null, extFlag = null;
+    if (kind === "ballot") {
+      ensure(id === `${values.decisionId}--${actor}`, "You can write only your own ballot.");
+      ensure(decision && decision.values.status === "open", "Decision missing or closed.");
+      extensionInfo = voteInfo ? voteInfo(Date.parse(at)) : null;
+      validateBallot(decision, values, actor, at, extensionInfo?.deadline);
+      if (format >= DECISION_FORMAT && extensionInfo && extensionInfo.extensions > 0) {
+        const persisted = extensionOf(decision, this.flagged.get(`decision/${decision.id}`) || []);
+        if (!persisted || persisted.extensions < extensionInfo.extensions) {
+          extFlag = {
+            schema: VERSION,
+            id: newId(),
+            actor,
+            at,
+            flag: "extension",
+            entities: [["decision", decision.id]],
+            deadline: extensionInfo.deadline,
+            extensions: extensionInfo.extensions,
+            reason: extensionInfo.unanswered || "quorum",
+            since: extensionSince(decision),
+          };
+          extensionFlagEnvelope(extFlag);
         }
       }
-      const settling = Boolean(previous) && (kind === "decision" ? patch.status === "closed" && Object.keys(patch).every((field) => ["status", "outcome", "rationale"].includes(field))
-        : kind === "comment" && Object.entries(patch).every(([field, value]) => ["resolved", "deleted"].includes(field) && value === true));
-      ensure(this.stats.active < this.limits.activeEvents || settling, ACTIVE_FULL);
-      ensure(!previous || previous.history.length < MAX_RECORD_EVENTS, RECORD_FULL);
-      ensure(notBefore === undefined || (typeof notBefore === "number" && Number.isFinite(notBefore)) || iso(notBefore), "Invalid write time.");
-      const decision = kind === "ballot" ? this.get("decision", values.decisionId) : null, format = this.teamSettings().decisionFormat;
-      const voteInfo = decision && !Object.keys(decision.conflicts).length ? (time) => voteDeadline(decision, this.decisionBallots(decision.id), format, time) : null;
-      const ends = (time) => voteInfo?.(time).deadline;
-      let ballotFloor = decision ? definitionChangedAt(decision) : "";
-      const deadline = ballotFloor ? ends(Date.now()) : "";
-      if (ballotFloor && deadline && Date.parse(ballotFloor) >= Date.parse(deadline) - 1) ballotFloor = Date.parse(deadline) - 2;
-      const at = stampAfter(notBefore, kind === "decision" && previous && (patch.status === "open" || DEFINITION.some((field) => has(patch, field))) ? this.latestTiebreakAt(id) : "", ballotFloor);
-      let extensionInfo = null, extFlag = null;
-      if (kind === "ballot") {
-        ensure(id === `${values.decisionId}--${actor}`, "You can write only your own ballot.");
-        ensure(decision && decision.values.status === "open", "Decision missing or closed.");
-        extensionInfo = voteInfo ? voteInfo(Date.parse(at)) : null;
-        validateBallot(decision, values, actor, at, extensionInfo?.deadline);
-        if (format >= DECISION_FORMAT && extensionInfo && extensionInfo.extensions > 0) {
-          const persisted = extensionOf(decision, this.flagged.get(`decision/${decision.id}`) || []);
-          if (!persisted || persisted.extensions < extensionInfo.extensions) {
-            extFlag = {
-              schema: VERSION,
-              id: newId(),
-              actor,
-              at,
-              flag: "extension",
-              entities: [["decision", decision.id]],
-              deadline: extensionInfo.deadline,
-              extensions: extensionInfo.extensions,
-              reason: extensionInfo.unanswered || "quorum",
-              since: extensionSince(decision),
-            };
-            extensionFlagEnvelope(extFlag);
-          }
-        }
-      }
-      const requireRecord = (type, target) => {
-        const record = this.get(type, target);
-        const external = type === "task" && this.externalTask(target);
-        const linked = record || external;
-        ensure(linked && !Object.keys(linked.conflicts || {}).length, `Linked ${type} is missing or conflicted.`);
-        return linked;
+    }
+    const requireRecord = (type, target) => {
+      const record = this.get(type, target);
+      const external = type === "task" && this.externalTask(target);
+      const linked = record || external;
+      ensure(linked && !Object.keys(linked.conflicts || {}).length, `Linked ${type} is missing or conflicted.`);
+      return linked;
+    };
+    if (kind === "task") {
+      ensure(!values.blockedBy.includes(id), "A task cannot block itself.");
+      for (const target of values.blockedBy) requireRecord("task", target);
+      const visited = new Set();
+      const checkCycle = (target) => {
+        ensure(target !== id, "Task dependencies would form a cycle.");
+        if (visited.has(target)) return;
+        visited.add(target);
+        for (const parent of this.get("task", target)?.values.blockedBy || []) checkCycle(parent);
       };
-      if (kind === "task") {
-        ensure(!values.blockedBy.includes(id), "A task cannot block itself.");
-        for (const target of values.blockedBy) requireRecord("task", target);
-        const visited = new Set();
-        const checkCycle = (target) => {
-          ensure(target !== id, "Task dependencies would form a cycle.");
-          if (visited.has(target)) return;
-          visited.add(target);
-          for (const parent of this.get("task", target)?.values.blockedBy || []) checkCycle(parent);
-        };
-        values.blockedBy.forEach(checkCycle);
-        if (values.decisionId && !this.purged.has(`decision/${values.decisionId}`)) requireRecord("decision", values.decisionId);
-        const parents = new Set([id]); let parent = values.parentId;
-        while (parent) {
-          ensure(!parents.has(parent), "Subtasks would form a cycle."); parents.add(parent);
-          const record = requireRecord("task", parent);
-          parent = record.values?.parentId;
+      values.blockedBy.forEach(checkCycle);
+      if (values.decisionId && !this.purged.has(`decision/${values.decisionId}`)) requireRecord("decision", values.decisionId);
+      const parents = new Set([id]); let parent = values.parentId;
+      while (parent) {
+        ensure(!parents.has(parent), "Subtasks would form a cycle."); parents.add(parent);
+        const record = requireRecord("task", parent);
+        parent = record.values?.parentId;
+      }
+    }
+    if (kind === "decision" && values.taskId) requireRecord("task", values.taskId);
+    const checkComment = () => {
+      if (kind !== "comment") return;
+      const type = values.decisionId ? "decision" : "task", target = values.decisionId || values.taskId;
+      const topic = values.documentId ? this.externalDocument(values, id) : requireRecord(type, target);
+      if (!topic || Object.keys(topic.conflicts || {}).length || !this.isAdmin(actor)) assertCanEdit(topic, actor);
+      if (values.documentId) {
+        ensure(values.parentId ? values.documentId !== id : values.documentId === id, "A document topic ID must be its root comment ID.");
+        if (values.parentId) {
+          const root = requireRecord("comment", values.documentId);
+          ensure(root.values.documentId === values.documentId && !root.values.parentId, "Document thread root is unavailable.");
         }
       }
-      if (kind === "decision" && values.taskId) requireRecord("task", values.taskId);
-      const checkComment = () => {
-        if (kind !== "comment") return;
-        const type = values.decisionId ? "decision" : "task", target = values.decisionId || values.taskId;
-        const topic = values.documentId ? this.externalDocument(values, id) : requireRecord(type, target);
-        if (!topic || Object.keys(topic.conflicts || {}).length || !this.isAdmin(actor)) assertCanEdit(topic, actor);
-        if (values.documentId) {
-          ensure(values.parentId ? values.documentId !== id : values.documentId === id, "A document topic ID must be its root comment ID.");
-          if (values.parentId) {
-            const root = requireRecord("comment", values.documentId);
-            ensure(root.values.documentId === values.documentId && !root.values.parentId, "Document thread root is unavailable.");
-          }
-        }
-        const seen = new Set([id]); let parentId = values.parentId;
-        while (parentId) {
-          ensure(!seen.has(parentId), "Comment parents would form a cycle."); seen.add(parentId);
-          const parent = requireRecord("comment", parentId);
-          ensure((parent.values.taskId || "") === (values.taskId || "") && (parent.values.decisionId || "") === (values.decisionId || "") && (parent.values.documentId || "") === (values.documentId || ""), "Reply must belong to the same topic.");
-          if (!previous) ensure(!parent.values.resolved, "Reopen the resolved thread before replying.");
-          parentId = parent.values.parentId;
-        }
-      };
-      const checkReaction = () => {
-        if (kind !== "reaction") return;
-        ensure(id === `${values.commentId}--${actor}`, "You can write only your own reaction.");
-        const comment = requireRecord("comment", values.commentId);
-        ensure(!comment.values.deleted, "Cannot react to a deleted comment.");
-        ensure(!comment.values.decisionId || !this.archived("decision", comment.values.decisionId), "This decision is archived. Restore it before changing it, voting or commenting.");
-        const topic = comment.values.documentId ? this.externalDocument(comment.values, comment.id)
-          : requireRecord(comment.values.decisionId ? "decision" : "task", comment.values.decisionId || comment.values.taskId);
-        if (!topic || Object.keys(topic.conflicts || {}).length || !this.isAdmin(actor)) assertCanEdit(topic, actor);
-      };
+      const seen = new Set([id]); let parentId = values.parentId;
+      while (parentId) {
+        ensure(!seen.has(parentId), "Comment parents would form a cycle."); seen.add(parentId);
+        const parent = requireRecord("comment", parentId);
+        ensure((parent.values.taskId || "") === (values.taskId || "") && (parent.values.decisionId || "") === (values.decisionId || "") && (parent.values.documentId || "") === (values.documentId || ""), "Reply must belong to the same topic.");
+        if (!previous) ensure(!parent.values.resolved, "Reopen the resolved thread before replying.");
+        parentId = parent.values.parentId;
+      }
+    };
+    const checkReaction = () => {
+      if (kind !== "reaction") return;
+      ensure(id === `${values.commentId}--${actor}`, "You can write only your own reaction.");
+      const comment = requireRecord("comment", values.commentId);
+      ensure(!comment.values.deleted, "Cannot react to a deleted comment.");
+      ensure(!comment.values.decisionId || !this.archived("decision", comment.values.decisionId), "This decision is archived. Restore it before changing it, voting or commenting.");
+      const topic = comment.values.documentId ? this.externalDocument(comment.values, comment.id)
+        : requireRecord(comment.values.decisionId ? "decision" : "task", comment.values.decisionId || comment.values.taskId);
+      if (!topic || Object.keys(topic.conflicts || {}).length || !this.isAdmin(actor)) assertCanEdit(topic, actor);
+    };
+    checkComment(); checkReaction();
+    const event = { schema: VERSION, id: newId(), entity: kind, entityId: id, actor: onBehalf ? previous.values.owner : actor, at,
+      parents: previous?.heads || [], patch: previous ? clone(patch) : values };
+    envelope(event);
+    const receipt = onBehalf ? { schema: VERSION, event: event.id, entity: kind, entityId: id, admin: actor, owner: event.actor, at } : null;
+    if (receipt) adminReceiptEnvelope(receipt);
+    const body = `${JSON.stringify(event, null, 2)}\n`;
+    ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
+    const projected = project(kind, id, [...(previous?.history || []), event]);
+    const recheck = (afterBeforeWrite) => {
+      ensure(this.actor() === actor, IDENTITY_CHANGED);
+      if (!afterBeforeWrite && previous && kind === "task" && !admin) assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
       checkComment(); checkReaction();
-      const event = { schema: VERSION, id: newId(), entity: kind, entityId: id, actor: onBehalf ? previous.values.owner : actor, at,
-        parents: previous?.heads || [], patch: previous ? clone(patch) : values };
-      envelope(event);
-      const receipt = onBehalf ? { schema: VERSION, event: event.id, entity: kind, entityId: id, admin: actor, owner: event.actor, at } : null;
-      if (receipt) adminReceiptEnvelope(receipt);
-      const body = `${JSON.stringify(event, null, 2)}\n`;
-      ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
-      project(kind, id, [...(previous?.history || []), event]);
-      const path = eventPath(event);
-      await this.ensureFolder(parentOf(path));
-      assertPhysicalPath(this.adapter.getBasePath?.(), path);
-      ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
-      ensure(this.actor() === actor, "Identity changed before the journal append.");
-      if (previous && kind === "task" && !admin) assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
-      checkComment(); checkReaction();
-      await beforeWrite?.();
-      ensure(this.actor() === actor, "Identity changed before the journal append.");
-      checkComment(); checkReaction();
-      const unpacked = await this.unpack(touchKeys(kind, id, values));
-      let receiptPath = "";
-      if (receipt) {
-        receiptPath = recordAt("admin", event.id, at);
-        await this.ensureFolder(parentOf(receiptPath));
-        assertPhysicalPath(this.adapter.getBasePath?.(), receiptPath);
-        ensure(!await this.adapter.exists(receiptPath), "UUID collision: no file was overwritten. Retry the action.");
-        await this.adapter.write(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
-      }
-      let extPath = "";
-      if (extFlag) {
-        extPath = `${FLAGS_OF()}/${extFlag.id}.json`;
-        await this.ensureFolder(FLAGS_OF());
-        assertPhysicalPath(this.adapter.getBasePath?.(), extPath);
-        ensure(!await this.adapter.exists(extPath), "UUID collision: no file was overwritten. Retry the action.");
-        try { await this.adapter.write(extPath, `${JSON.stringify(extFlag, null, 2)}\n`); }
-        catch (error) {
-          if (receiptPath) { try { await this.adapter.remove?.(receiptPath); } catch {} }
-          throw error;
-        }
-      }
-      try { await this.adapter.write(path, body); }
-      catch (error) {
-        if (receiptPath) { try { await this.adapter.remove?.(receiptPath); } catch {} }
-        if (extPath) { try { await this.adapter.remove?.(extPath); } catch {} }
-        throw error;
-      }
-      let info;
-      try { info = this.adapter.stat ? await this.adapter.stat(path) || undefined : undefined; } catch { info = undefined; }
-      const joins = !unpacked && this.listed && this.lastLoose?.generation === this.generations.loose && !this.looseFiles.has(path);
-      await this.load(joins ? { path, event: JSON.parse(body), info, receipt, ...(extFlag ? { flag: extFlag, flagKey: `decision/${decision.id}` } : {}) } : null);
-      return this.get(kind, id);
-    })();
+    };
+    return { kind, id, values, event, receipt, extFlag, body, projected, recheck };
+  }
+  async commitRecords(plans, { beforeWrite, onPending } = {}) {
+    const base = this.adapter.getBasePath?.(), last = plans[plans.length - 1];
+    let copy = null;
+    const pending = () => (copy ??= this.pendingCopy(last));
+    if (typeof onPending === "function") {
+      try { onPending(pending()); } catch (error) { this.logger?.warn?.("journal.pending-failed", { error: error?.message || "Error" }); }
+    }
+    for (const plan of plans) {
+      plan.path = eventPath(plan.event);
+      await this.ensureFolder(parentOf(plan.path));
+      assertPhysicalPath(base, plan.path);
+      ensure(!await this.adapter.exists(plan.path), UUID_COLLISION);
+    }
+    for (const plan of plans) plan.recheck(false);
+    await beforeWrite?.();
+    for (const plan of plans) plan.recheck(true);
+    const written = await this.unpack([...new Set(plans.flatMap((plan) => touchKeys(plan.kind, plan.id, plan.values)))]);
+    for (const plan of plans) written.push(...await this.writePlan(plan, base));
+    return this.settleWrite(written, () => this.get(last.kind, last.id), pending);
+  }
+  async writePlan({ event, receipt, extFlag, path, body }, base) {
+    const written = [];
+    if (receipt) {
+      const receiptPath = recordAt("admin", event.id, event.at);
+      await this.ensureFolder(parentOf(receiptPath));
+      assertPhysicalPath(base, receiptPath);
+      ensure(!await this.adapter.exists(receiptPath), UUID_COLLISION);
+      await this.adapter.write(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
+      written.push(receiptPath);
+    }
+    if (extFlag) {
+      const extPath = `${FLAGS_OF()}/${extFlag.id}.json`;
+      await this.ensureFolder(FLAGS_OF());
+      assertPhysicalPath(base, extPath);
+      ensure(!await this.adapter.exists(extPath), UUID_COLLISION);
+      try { await this.adapter.write(extPath, `${JSON.stringify(extFlag, null, 2)}\n`); }
+      catch (error) { await this.removeQuietly(written); throw error; }
+      written.push(extPath);
+    }
+    try { await this.adapter.write(path, body); }
+    catch (error) { await this.removeQuietly(written); throw error; }
+    written.push(path);
+    return written;
+  }
+  async removeQuietly(files) {
+    for (const path of files) { try { await this.adapter.remove?.(path); } catch {} }
+  }
+  pendingCopy({ projected, receipt, event }) {
+    const copy = clone(projected);
+    if (receipt) for (const entry of copy.history) if (entry.id === event.id) entry.by = receipt.admin;
+    return freeze(copy);
+  }
+  async settleWrite(files, loaded, fallback) {
+    try { await this.load({ paths: files }); } catch { return fallback(); }
+    return loaded();
   }
   purgeTargets(kind, id) {
     const keys = new Set([`${kind}/${id}`]), comments = this.list("comment");
@@ -1214,8 +1447,7 @@ class Journal {
     });
   }
   async writeBack(keys) {
-    const base = this.adapter.getBasePath?.();
-    let written = 0;
+    const base = this.adapter.getBasePath?.(), written = [];
     for (const key of keys) for (const event of causalOrder(this.groups.get(key) || [])) {
       if (this.loose.has(event.id)) continue;
       const path = eventPath(event), body = `${JSON.stringify(event, null, 2)}\n`;
@@ -1224,14 +1456,14 @@ class Journal {
       ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
       await this.ensureFolder(parentOf(path));
       await this.adapter.write(path, body);
-      written++;
+      written.push(path);
     }
     return written;
   }
   async unpack(keys) {
     const records = new Set();
     for (const key of keys) for (const name of namesOf(this.recordTopics.get(key))) for (const record of this.coldTopicInfo.get(name)?.records || []) records.add(record);
-    return records.size ? this.writeBack([...records]) : 0;
+    return records.size ? this.writeBack([...records]) : [];
   }
   restore(receiptId, { beforeWrite } = {}) {
     return this.serialize(async () => {
@@ -1248,11 +1480,16 @@ class Journal {
       const path = `${PURGED_OF()}/${receipt.id}.json`;
       assertPhysicalPath(this.adapter.getBasePath?.(), path);
       ensure(await this.adapter.exists(path), "This deletion no longer exists. Refresh to see the current list.");
-      await this.unpack(named());
+      const unpacked = await this.unpack(named());
       await this.adapter.remove(path);
-      await this.load();
-      return receipt.entities.map(([kind, id]) => `${kind}/${id}`).filter((key) => this.records.has(key));
+      const keys = receipt.entities.map(([kind, id]) => `${kind}/${id}`);
+      return this.settleWrite([...unpacked, path], () => keys.filter((key) => this.records.has(key)), () => this.restoredKeys(receipt, keys));
     });
+  }
+  restoredKeys(receipt, keys) {
+    const hidden = new Set();
+    for (const other of this.receipts.values()) if (other.id !== receipt.id) for (const [kind, id] of other.entities) hidden.add(`${kind}/${id}`);
+    return keys.filter((key) => !hidden.has(key) && (this.hiddenRecords.has(key) || this.records.has(key)));
   }
   archive(kind, id, { expectedHeads, beforeWrite } = {}) {
     return this.serialize(async () => {
@@ -1274,8 +1511,7 @@ class Journal {
       assertPhysicalPath(this.adapter.getBasePath?.(), path);
       ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
       await this.adapter.write(path, `${JSON.stringify(flag, null, 2)}\n`);
-      await this.load();
-      return this.get(kind, id);
+      return this.settleWrite([path], () => this.get(kind, id), () => freeze({ ...record, archived: { flag: flag.id, actor: flag.actor, at: flag.at } }));
     });
   }
   unarchive(kind, id, { beforeWrite } = {}) {
@@ -1288,14 +1524,15 @@ class Journal {
       ensure(record.values.owner === actor || this.isAdmin(actor), "You can restore only your own decisions.");
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before restoring.");
+      const removed = [];
       for (const flag of this.flagged.get(`${kind}/${id}`) || []) {
         if (flag.flag !== "archived") continue;
         const path = `${FLAGS_OF()}/${flag.id}.json`;
         assertPhysicalPath(this.adapter.getBasePath?.(), path);
         if (await this.adapter.exists(path)) await this.adapter.remove(path);
+        removed.push(path);
       }
-      await this.load();
-      return this.get(kind, id);
+      return this.settleWrite(removed, () => this.get(kind, id), () => freeze(Object.fromEntries(Object.entries(record).filter(([field]) => field !== "archived"))));
     });
   }
   tiebreak(id, choice, { beforeWrite } = {}) {
@@ -1325,8 +1562,7 @@ class Journal {
       assertPhysicalPath(this.adapter.getBasePath?.(), path);
       ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
       await this.adapter.write(path, `${JSON.stringify(flag, null, 2)}\n`);
-      await this.load();
-      return this.get("decision", id);
+      return this.settleWrite([path], () => this.get("decision", id), () => this.get("decision", id));
     });
   }
   persistExtension(id, { now = Date.now(), beforeWrite } = {}) {
@@ -1368,8 +1604,8 @@ class Journal {
       assertPhysicalPath(this.adapter.getBasePath?.(), path);
       ensure(!await this.adapter.exists(path), "UUID collision: no file was overwritten. Retry the action.");
       await this.adapter.write(path, `${JSON.stringify(flag, null, 2)}\n`);
-      await this.load();
-      return { extended: true, extensions: info.extensions, deadline: info.deadline, record: this.get("decision", id) };
+      const extended = () => ({ extended: true, extensions: info.extensions, deadline: info.deadline, record: this.get("decision", id) });
+      return this.settleWrite([path], extended, extended);
     });
   }
   purge(kind, id, { expectedHeads, beforeWrite } = {}) {
@@ -1387,14 +1623,13 @@ class Journal {
       receiptEnvelope(receipt);
       await beforeWrite?.();
       ensure(this.actor() === actor, "Identity changed before the deletion.");
-      await this.unpack(keys);
+      const unpacked = await this.unpack(keys);
       await this.ensureFolder(PURGED_OF());
       const receiptPath = `${PURGED_OF()}/${receipt.id}.json`;
       assertPhysicalPath(this.adapter.getBasePath?.(), receiptPath);
       ensure(!await this.adapter.exists(receiptPath), "UUID collision: no file was overwritten. Retry the action.");
       await this.adapter.write(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
-      await this.load();
-      return keys;
+      return this.settleWrite([...unpacked, receiptPath], () => keys, () => keys);
     });
   }
   topicMap() {
@@ -1477,7 +1712,7 @@ class Journal {
     }
     return result;
   }
-  retirement(now, settle, _actor, { force = false } = {}) {
+  retirement(now, settle, { force = false } = {}) {
     const monthNow = new Date(now).toISOString().slice(0, 7);
     const topics = this.settledTopics(now, settle)
       .map((topic) => ({ ...topic, loose: topic.events.filter((event) => this.rootPaths.has(event.id)).sort(byId) }))
@@ -1589,7 +1824,7 @@ class Journal {
       }
       if (fresh && packedOnly) for (const key of topic.keys) keys.add(key);
     }
-    const written = keys.size ? await this.unpack([...keys]) : 0;
+    const written = keys.size ? (await this.unpack([...keys])).length : 0;
     if (written) await this.load();
     return written;
   }
@@ -1614,7 +1849,7 @@ class Journal {
     if (!keys.size) return 0;
     const cold = [...new Set([...keys].flatMap((key) => namesOf(this.recordTopics.get(key))))].filter((name) => !this.warm.has(name));
     if (cold.length) { try { await this.thawNames(cold); } catch { return 0; } }
-    const written = await this.writeBack([...keys]);
+    const written = (await this.writeBack([...keys])).length;
     if (written) await this.load();
     return written;
   }
@@ -1630,7 +1865,7 @@ class Journal {
         summary.temporary = await this.removeTemporary(now);
         summary.healed = await this.heal();
         summary.repaired = await this.repair();
-        const plan = this.retirement(now, settle, actor, { force });
+        const plan = this.retirement(now, settle, { force });
         if (!plan) return summary.repaired || summary.healed || summary.temporary ? summary : { ...summary, reason: "not-ready" };
         const written = [];
         for (const pack of plan.packs) written.push(await this.writePack(pack, actor));
@@ -1652,7 +1887,6 @@ class Journal {
 
 module.exports = {
   Journal,
-  gitIgnores,
   loginFromEmail,
   readIdentity,
 };

@@ -38,9 +38,7 @@ function reviewRequester(info, decision, ballot) {
   return Number.isFinite(created) && (!Number.isFinite(voted) || voted - created > 60000) ? owner : "";
 }
 function waitsFor(info, actor, requester = "") {
-  if (!info || !actor) return false;
-  if (info.state === "pending" || info.state === "revised") return info.reviewers.includes(actor);
-  return info.state === "changes-requested" && (info.authors.includes(actor) || (!info.authors.length && requester === actor));
+  return require("./review-waits").waitsFor(info, actor, requester);
 }
 function canStepReview(info, to, actor, { requester = "", canEditPage = false } = {}) {
   if (!info || !actor || !MOVES[info.state]?.includes(to)) return false;
@@ -54,8 +52,7 @@ function canStepReview(info, to, actor, { requester = "", canEditPage = false } 
     return info.authors.includes(actor)
       || (!info.authors.length && (requester ? requester === actor : Boolean(canEditPage)));
   }
-  if (VERDICTS.includes(to)) return info.reviewers.includes(actor);
-  return waitsFor(info, actor, requester);
+  return info.reviewers.includes(actor);
 }
 function bannerLine(state, reviewers, actor = "") {
   const who = ["pending", "revised"].includes(state) || !actor ? reviewers.join("、") : actor;

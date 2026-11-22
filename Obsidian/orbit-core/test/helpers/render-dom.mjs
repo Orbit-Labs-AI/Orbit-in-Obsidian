@@ -31,7 +31,7 @@ function splitTopLevel(text, separator) {
 }
 
 function parseCompound(text) {
-  const compound = { tag: null, id: null, classes: [], attributes: [], negations: [] };
+  const compound = { tag: null, id: null, classes: [], attributes: [], negations: [], scope: false, focusWithin: false };
   let rest = text;
   const tagMatch = rest.match(/^([a-zA-Z][\w-]*|\*)/);
   if (tagMatch) {
@@ -60,6 +60,18 @@ function parseCompound(text) {
     match = rest.match(/^:not\(([^()]*)\)/);
     if (match) {
       compound.negations.push(parseSelector(match[1]));
+      rest = rest.slice(match[0].length);
+      continue;
+    }
+    match = rest.match(/^:scope(?![\w-])/);
+    if (match) {
+      compound.scope = true;
+      rest = rest.slice(match[0].length);
+      continue;
+    }
+    match = rest.match(/^:focus-within(?![\w-])/);
+    if (match) {
+      compound.focusWithin = true;
       rest = rest.slice(match[0].length);
       continue;
     }
@@ -106,7 +118,15 @@ function parseSelector(selector) {
   return selectorCache.get(text);
 }
 
-function matchesCompound(element, compound) {
+function holdsFocus(element) {
+  const doc = element.ownerDocument;
+  const active = doc?.activeElement;
+  return Boolean(active && active !== doc.body && element.contains(active));
+}
+
+function matchesCompound(element, compound, scope) {
+  if (compound.scope && element !== scope) return false;
+  if (compound.focusWithin && !holdsFocus(element)) return false;
   if (compound.tag && element.tagName !== compound.tag) return false;
   if (compound.id !== null && element.getAttribute("id") !== compound.id) return false;
   for (const name of compound.classes) if (!element.classList.contains(name)) return false;
@@ -114,13 +134,13 @@ function matchesCompound(element, compound) {
     if (!element.hasAttribute(name)) return false;
     if (value !== null && element.getAttribute(name) !== value) return false;
   }
-  for (const negation of compound.negations) if (matchesSelector(element, negation)) return false;
+  for (const negation of compound.negations) if (matchesSelector(element, negation, scope)) return false;
   return true;
 }
 
-function matchesComplex(element, steps) {
+function matchesComplex(element, steps, scope) {
   let index = steps.length - 1;
-  if (!matchesCompound(element, steps[index].compound)) return false;
+  if (!matchesCompound(element, steps[index].compound, scope)) return false;
   let current = element;
   while (index > 0) {
     const combinator = steps[index].combinator;
@@ -128,18 +148,18 @@ function matchesComplex(element, steps) {
     const wanted = steps[index].compound;
     if (combinator === ">") {
       current = current.parentNode;
-      if (!current || current.nodeType !== 1 || !matchesCompound(current, wanted)) return false;
+      if (!current || current.nodeType !== 1 || !matchesCompound(current, wanted, scope)) return false;
       continue;
     }
     current = current.parentNode;
-    while (current && current.nodeType === 1 && !matchesCompound(current, wanted)) current = current.parentNode;
+    while (current && current.nodeType === 1 && !matchesCompound(current, wanted, scope)) current = current.parentNode;
     if (!current || current.nodeType !== 1) return false;
   }
   return true;
 }
 
-function matchesSelector(element, groups) {
-  return groups.some(steps => matchesComplex(element, steps));
+function matchesSelector(element, groups, scope = element) {
+  return groups.some(steps => matchesComplex(element, steps, scope));
 }
 
 function dataAttributeName(property) {
@@ -526,7 +546,7 @@ class FakeElement extends FakeEventTarget {
   closest(selector) {
     const groups = parseSelector(selector);
     for (let current = this; current && current.nodeType === 1; current = current.parentNode) {
-      if (matchesSelector(current, groups)) return current;
+      if (matchesSelector(current, groups, this)) return current;
     }
     return null;
   }
@@ -536,7 +556,7 @@ class FakeElement extends FakeEventTarget {
     const walk = node => {
       for (const child of node.childNodes) {
         if (child.nodeType !== 1) continue;
-        if (matchesSelector(child, groups)) found.push(child);
+        if (matchesSelector(child, groups, this)) found.push(child);
         walk(child);
       }
     };
@@ -706,6 +726,12 @@ class FakeDocument extends FakeEventTarget {
     this.env.counts.createdText += 1;
     return new FakeText(this.env, this, text);
   }
+  createDocumentFragment() {
+    const fragment = new FakeElement(this.env, this, "#document-fragment");
+    fragment.nodeType = 11;
+    fragment.nodeName = "#document-fragment";
+    return fragment;
+  }
   getElementById(id) {
     return this.documentElement.querySelector(`#${id}`);
   }
@@ -807,6 +833,14 @@ export function renderEnv(options = {}) {
   env.insert = (parent, node, reference) => {
     if (reference && reference.parentNode !== parent) throw new Error("NotFoundError: the reference is not a child");
     if (node === reference) return node;
+    if (node.nodeType === 11) {
+      const children = node.childNodes.splice(0);
+      for (const child of children) {
+        child.parentNode = null;
+        env.insert(parent, child, reference);
+      }
+      return node;
+    }
     if (node.nodeType === 1 && node.contains(parent)) throw new Error("HierarchyRequestError: the node contains the parent");
     if (node.parentNode) {
       counts.moved += 1;

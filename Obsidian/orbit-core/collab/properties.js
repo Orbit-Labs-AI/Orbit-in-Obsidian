@@ -1,20 +1,6 @@
 "use strict";
 
-const ORDER = Object.freeze([
-  "added", "updated", "created",
-  "Author", "Agent",
-  "origin", "status",
-  "orbit_reviewers", "orbit_review", "orbit_review_round", "orbit_review_decision",
-  "orbit_kind", "orbit_owner", "orbit_member", "orbit_folder_token",
-  "orbit_permission", "orbit_editors", "orbit_assignees", "orbit_status", "orbit_priority", "orbit_due", "orbit_decision",
-  "orbit_document_id",
-  "orbit_notify_round", "orbit_notify_senders", "orbit_notify_rewrites",
-  "workspace",
-  "aliases", "tags", "cssclasses",
-  "sources",
-  "editor-width",
-  "orbit_related", "orbit_published",
-]);
+const { ORDER } = require("./property-order");
 const TYPES = Object.freeze({
   added: "date", updated: "date", created: "date", author: "multitext", agent: "multitext", origin: "text", status: "text",
   orbit_reviewers: "multitext", orbit_review: "text", orbit_review_round: "number", orbit_review_decision: "text",
@@ -40,7 +26,9 @@ const SET_KEY_SET = new Set(SET_KEYS);
 const LEGACY_KEY_SET = new Set(LEGACY_KEYS);
 const BAD_KEY_START = new Set(["#", "'", '"', "{", "}", "[", "]", ",", "?", "&", "*", "!", "|", ">", "%", "@", "`", ":"]);
 const PARSE_LRU_MAX = 512;
+const PARSE_LRU_MAX_CHARS = 1024 * 1024;
 const PARSE_LRU = new Map();
+let parseLruChars = 0;
 const DATE_KEYS = new Set(["added", "updated", "created", "orbit_due"]);
 const LOGIN_LISTS = new Set(["Author", "orbit_reviewers", "orbit_editors", "orbit_assignees", "orbit_notify_senders"]);
 const LOGIN_VALUES = new Set(["orbit_owner", "orbit_member"]);
@@ -165,22 +153,25 @@ function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) 
   return { frontmatter: fm, changes, kept };
 }
 
-function span(text) {
-  if (typeof text !== "string") return null;
-  const bom = text.startsWith("﻿") ? 1 : 0, open = /^---(\r?\n)/.exec(text.slice(bom));
-  if (!open) return null;
+function frontMatterScan(text) {
+  if (typeof text !== "string") return { block: null, overLimit: false };
+  const bom = text.startsWith("\uFEFF") ? 1 : 0, open = /^---(\r?\n)/.exec(text.slice(bom));
+  if (!open) return { block: null, overLimit: false };
   const lines = [];
   for (let at = bom + open[0].length, count = 0; count <= MAX_LINES; count++) {
     let end = text.indexOf("\n", at);
     const last = end < 0;
     if (last) end = text.length;
     const line = text.slice(at, end).replace(/\r$/, "");
-    if (line === "---") return { bom: Boolean(bom), eol: open[1], to: at + 3, lines };
-    if (last) return null;
+    if (line === "---") return { block: { bom: Boolean(bom), eol: open[1], to: at + 3, lines }, overLimit: false };
+    if (last) return { block: null, overLimit: false };
     lines.push(line);
     at = end + 1;
   }
-  return null;
+  return { block: null, overLimit: true };
+}
+function span(text) {
+  return frontMatterScan(text).block;
 }
 const NULL = /^(?:~|null|Null|NULL)$/, BOOL = /^(?:true|True|TRUE|false|False|FALSE)$/;
 const INT = /^[-+]?[0-9]+$/, OCT = /^0o[0-7]+$/, HEX = /^0x[0-9a-fA-F]+$/;
@@ -283,7 +274,7 @@ function parse(text) {
   if (text.charCodeAt(bom) !== 45 || text.charCodeAt(bom + 1) !== 45 || text.charCodeAt(bom + 2) !== 45) {
     return { span: null, entries: [], frontmatter: {}, refused: "" };
   }
-  const block = span(text), result = { span: block, entries: [], frontmatter: {}, refused: "" };
+  const scanned = frontMatterScan(text), block = scanned.block, result = { span: block, entries: [], frontmatter: {}, refused: scanned.overLimit ? "long" : "" };
   if (!block) return result;
   const fmSlice = block.to <= 8192 ? text.slice(0, block.to) : "";
   if (fmSlice) {
@@ -296,8 +287,13 @@ function parse(text) {
   }
   const cacheAndReturn = () => {
     if (fmSlice) {
-      if (PARSE_LRU.size >= PARSE_LRU_MAX) PARSE_LRU.delete(PARSE_LRU.keys().next().value);
       PARSE_LRU.set(fmSlice, cloneParsedResult(result));
+      parseLruChars += fmSlice.length;
+      for (const oldest of PARSE_LRU.keys()) {
+        if (PARSE_LRU.size <= PARSE_LRU_MAX && parseLruChars <= PARSE_LRU_MAX_CHARS) break;
+        PARSE_LRU.delete(oldest);
+        parseLruChars -= oldest.length;
+      }
     }
     return result;
   };
@@ -360,7 +356,8 @@ function serialize(frontmatter = {}) {
   return `---\n${lines.map(line => `${line}\n`).join("")}---\n`;
 }
 const REFUSALS = Object.freeze({ duplicate: "a property appears twice", comment: "a comment among the properties",
-  syntax: "a line that is not a property", value: "a value Orbit cannot read", drawing: "a drawing keeps its own properties" });
+  syntax: "a line that is not a property", value: "a value Orbit cannot read", drawing: "a drawing keeps its own properties",
+  long: "properties too long to read" });
 const drawing = (path, keys) => /\.excalidraw\.md$/i.test(path || "") || keys.includes("excalidraw-plugin");
 function plan(text, { section = null, location = null, path = "", patch = null, fill = false } = {}) {
   const source = typeof text === "string" ? text : "";
@@ -412,4 +409,4 @@ function plan(text, { section = null, location = null, path = "", patch = null, 
 }
 
 module.exports = { ORDER, TYPES, SET_KEYS, LATEST_KEYS, KINDS, LEGACY_KEYS, ordered, reorder, kindOf, migrate, missing, login,
-  dateValue, normalizeValues, span, parse, serialize, plan, REFUSALS };
+  normalizeValues, span, parse, serialize, plan, REFUSALS };

@@ -1,0 +1,35 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const tally = require("../collab/decisions-tally.js");
+
+const DECISION = "3f2b8c1e-5a6d-4e7f-9a1b-2c3d4e5f6a7b", OTHER = "11111111-2222-4333-8444-555555555555", AT = "2026-11-20T10:00:00.000Z";
+const TEAM = { decisionFormat: 2, tieBreaker: "" };
+const decision = { id: DECISION, kind: "decision", heads: ["h"], conflicts: {}, history: [{ id: "e1", at: AT, parents: [], patch: { status: "open" } }],
+  values: { title: "Q", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }], mode: "single", allowOther: false, eligible: [], quorum: 1, closesAt: "", status: "open", outcome: "", owner: "alice" } };
+function ballot(login, choice, target = DECISION, at = AT) {
+  return { id: `${target}--${login}`, kind: "ballot", heads: [`${login}-${choice}`], conflicts: {}, history: [{ id: `b-${login}-${choice}`, at, parents: [] }],
+    values: { decisionId: target, owner: login, choices: [choice], otherText: "", withdrawn: false } };
+}
+function manyBallots() {
+  return Array.from({ length: 100 }, (_, index) => (index < 3 ? ballot(`voter${index}`, "a") : ballot(`user${index}`, "a", OTHER)));
+}
+
+describe("decision tallies", () => {
+  it("a cached tally follows a ballot that changed in place in a long list", () => {
+    const ballots = manyBallots();
+    assert.deepEqual(tally.decisionState(decision, ballots, { team: TEAM }).tally.counts, { a: 3, b: 0 });
+    ballots[1] = ballot("voter1", "b", DECISION, "2026-11-20T11:00:00.000Z");
+    assert.deepEqual(tally.decisionState(decision, ballots, { team: TEAM }).tally.counts, { a: 2, b: 1 });
+    assert.deepEqual(tally.decisionState(decision, [...ballots], { team: TEAM }).tally.counts, { a: 2, b: 1 });
+  });
+
+  it("a frozen list of ballots is indexed once and gives the same tally as a copy", () => {
+    const ballots = Object.freeze(manyBallots());
+    const first = tally.decisionState(decision, ballots, { team: TEAM }).tally.counts;
+    assert.deepEqual(first, tally.decisionState(decision, [...ballots], { team: TEAM }).tally.counts);
+    assert.deepEqual(tally.decisionState(decision, ballots, { team: TEAM }).tally.counts, first);
+  });
+});

@@ -208,3 +208,18 @@ describe("collab journal, store-layout, and vault-paths (V2-ARCH-02, V3-32, V3-3
     execFileSync(process.execPath, ["--input-type=commonjs", "-e", script], { encoding: "utf8" });
   });
 });
+
+describe("record limits", () => {
+  it("the record validator enforces the exported limits: a title of RECORD_TITLE_MAX_CHARS characters, DECISION_OPTIONS_MAX options and option labels of OPTION_LABEL_MAX_CHARS characters, and not one more", () => {
+    const { validateFields, RECORD_TITLE_MAX_CHARS, DECISION_OPTIONS_MAX, OPTION_LABEL_MAX_CHARS } = require("../collab/core-constants.js");
+    assert.deepEqual([RECORD_TITLE_MAX_CHARS, DECISION_OPTIONS_MAX, OPTION_LABEL_MAX_CHARS], [300, 20, 200]);
+    const options = count => Array.from({ length: count }, (_, index) => ({ id: `o${index}`, label: `Option ${index}` }));
+    assert.doesNotThrow(() => validateFields("decision", { title: "x".repeat(RECORD_TITLE_MAX_CHARS) }));
+    assert.throws(() => validateFields("decision", { title: "x".repeat(RECORD_TITLE_MAX_CHARS + 1) }));
+    assert.doesNotThrow(() => validateFields("task", { title: "x".repeat(RECORD_TITLE_MAX_CHARS) }));
+    assert.doesNotThrow(() => validateFields("decision", { options: options(DECISION_OPTIONS_MAX) }));
+    assert.throws(() => validateFields("decision", { options: options(DECISION_OPTIONS_MAX + 1) }));
+    assert.doesNotThrow(() => validateFields("decision", { options: [{ id: "a", label: "y".repeat(OPTION_LABEL_MAX_CHARS) }, { id: "b", label: "B" }] }));
+    assert.throws(() => validateFields("decision", { options: [{ id: "a", label: "y".repeat(OPTION_LABEL_MAX_CHARS + 1) }, { id: "b", label: "B" }] }));
+  });
+});

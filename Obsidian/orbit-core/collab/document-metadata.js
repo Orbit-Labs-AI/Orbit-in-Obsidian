@@ -1,7 +1,7 @@
 "use strict";
 
 const { normalizePriority } = require("./permissions");
-const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+const { LOGIN_RE: LOGIN } = require("../runtime/login");
 const has = (fm, key) => fm != null && Object.prototype.hasOwnProperty.call(fm, key);
 function normalizedLogin(value) {
   if (typeof value !== "string") return null;

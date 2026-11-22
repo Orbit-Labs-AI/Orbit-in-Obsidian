@@ -91,17 +91,24 @@ function hueOf(api, login) {
   try { return Number(api?.personColor?.(login)) || 0; } catch { return 0; }
 }
 function message(error) { return t(error instanceof Error ? error.message : String(error || "")); }
+function actionError(error) { return error?.code === require("../ui/load-state").LOAD_TIMEOUT_CODE ? t("Loading took too long.") : message(error); }
+const formatters = new Map();
+function formatter(kind, locale, create) {
+  const key = `${kind}:${locale}`;
+  if (!formatters.has(key)) formatters.set(key, create(locale));
+  return formatters.get(key);
+}
 function relativeTime(ms, now = Date.now()) {
   if (!Number.isFinite(ms) || ms <= 0) return "";
   const seconds = Math.round((ms - now) / 1000), size = Math.abs(seconds);
   if (size < 45) return t("Just now");
   const [unit, span] = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600]].find(([, length]) => size >= length) || ["minute", 60];
-  try { return new Intl.RelativeTimeFormat(language(), { numeric: "auto" }).format(Math.round(seconds / span), unit); }
+  try { return formatter("relative", language(), locale => new Intl.RelativeTimeFormat(locale, { numeric: "auto" })).format(Math.round(seconds / span), unit); }
   catch { return new Date(ms).toLocaleString(); }
 }
 function exactTime(ms) {
   if (!Number.isFinite(ms) || ms <= 0) return "";
-  try { return new Date(ms).toLocaleString(language() === "en" ? "en-US" : "zh-CN", { dateStyle: "medium", timeStyle: "short" }); }
+  try { return formatter("exact", language() === "en" ? "en-US" : "zh-CN", locale => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" })).format(new Date(ms)); }
   catch { return new Date(ms).toLocaleString(); }
 }
 function plain(text, limit = 140) {
@@ -165,7 +172,6 @@ function kitButton(parent, label, icon, mods = []) {
   const size = mods.find(mod => mod === "small" || mod === "large");
   return button(parent, { label: t(label), icon, size, variant: mods.filter(mod => mod !== size).join(" ") });
 }
-function stepLabel(to) { return t(REVIEW_STEPS[to]?.label || "Unknown"); }
 function doneText(to) { return t("Now {state}. The page banner is updated.", { state: t(REVIEW_STATES[to]?.label || "Unknown") }); }
 
 async function performStep(app, row, to) {
@@ -174,29 +180,8 @@ async function performStep(app, row, to) {
   return reviews.transition(row.path, to, { expected: row.state });
 }
 function reviewSteps(parent, row, { app, steps = row?.next || [], report = () => {}, onDone = null, small = true, focusKey = "" } = {}) {
-  ensureKitStyles(parent, "review");
-  const group = el(parent, "div", "orbit-review-steps");
-  const shown = STEP_ORDER.filter(to => steps.includes(to));
-  shown.forEach((to, index) => {
-    const mods = [...(small ? ["small"] : []), index === 0 && to !== "pending" ? "primary" : "quiet"];
-    const control = kitButton(group, REVIEW_STEPS[to].label, REVIEW_STEPS[to].icon, mods);
-    control.dataset.step = to;
-    control.classList.toggle("orbit-review-approve", to === "approved");
-    if (focusKey) control.dataset.focusKey = `${focusKey}-${to}`;
-    control.addEventListener("click", async event => {
-      event.stopPropagation();
-      if (control.dataset.busy === "true") return;
-      const buttons = [...group.querySelectorAll("button")];
-      for (const node of buttons) node.disabled = true;
-      control.dataset.busy = "true"; control.setAttribute("aria-busy", "true");
-      report("", "");
-      try { await performStep(app, row, to); report(doneText(to), "success"); await onDone?.(to); }
-      catch (error) { report(message(error), "error"); }
-      finally { for (const node of buttons) node.disabled = false; delete control.dataset.busy; control.removeAttribute("aria-busy"); }
-    });
-  });
-  group.hidden = !shown.length;
-  return group;
+  return require("../ui/trajectory").stepButtons(parent, row, { app, steps, order: STEP_ORDER, labels: REVIEW_STEPS, perform: performStep, done: doneText, report, onDone, small, focusKey,
+    primary: to => to !== "pending" });
 }
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -213,11 +198,12 @@ function svg(parent, tag, attributes = {}, className = "") {
 function historyOf(timeline) {
   const events = (timeline?.events || []).filter(event => event && typeof event.type === "string");
   if (timeline?.kind === "decision") return events;
-  const commits = new Set(events.filter(event => event.type === "commit" && event.sha).map(event => event.sha)), ordered = [];
+  const commits = new Set(events.filter(event => event.type === "commit" && event.sha).map(event => event.sha)), ordered = [], statesBySha = new Map();
+  for (const event of events) if (event.type === "state" && event.sha) statesBySha.set(event.sha, [...(statesBySha.get(event.sha) || []), event]);
   for (const event of events) {
     if (event.type === "state" && commits.has(event.sha)) continue;
     ordered.push(event);
-    if (event.type === "commit") ordered.push(...events.filter(other => other.type === "state" && other.sha && other.sha === event.sha));
+    if (event.type === "commit") ordered.push(...(statesBySha.get(event.sha) || []));
   }
   const review = timeline?.review, last = ordered.findLast(event => event.type === "state");
   if (review?.state && (last?.to || "") !== review.state) {
@@ -525,19 +511,14 @@ function renderTrajectory(parent, timeline, options = {}) {
       row.classList.add("is-action"); row.tabIndex = 0; row.setAttribute("role", "button");
       setIcon(cue, icon);
       el(row, "span", "orbit-trajectory-sr", ` · ${t(hint)}`);
-      let busy = false;
-      row.addEventListener("click", async () => {
-        if (busy) return;
-        busy = true; row.classList.remove("is-failed");
-        try {
-          const done = await action();
-          if (done) {
-            when.textContent = t(done); row.classList.add("is-done");
-            const timer = setTimeout(() => { when.textContent = relativeTime(event.at); row.classList.remove("is-done"); timers.delete(timer); }, 1600);
-            timers.add(timer);
-          }
-        } catch (error) { when.textContent = message(error); row.classList.add("is-failed"); }
-        finally { busy = false; }
+      row.addEventListener("click", () => {
+        row.classList.remove("is-failed");
+        require("../ui/loading").runBusy(row, () => action()).then(done => {
+          if (!done) return;
+          when.textContent = t(done); row.classList.add("is-done");
+          const timer = setTimeout(() => { when.textContent = relativeTime(event.at); row.classList.remove("is-done"); timers.delete(timer); }, 1600);
+          timers.add(timer);
+        }, error => { when.textContent = actionError(error); row.classList.add("is-failed"); });
       });
       row.addEventListener("focus", () => active(true));
       row.addEventListener("blur", () => active(false));
@@ -556,8 +537,17 @@ function renderTrajectory(parent, timeline, options = {}) {
   return () => { for (const timer of timers) clearTimeout(timer); timers.clear(); root.remove(); };
 }
 
+function historyLoader(modal, label, draw) {
+  const { createLoadState } = require("../ui/load-state"), { loadSurface } = require("../ui/loading");
+  const view = modal.contentEl.ownerDocument?.defaultView || globalThis;
+  let state = null;
+  const surface = loadSurface(modal.body, { skeleton: { shape: "rows", count: 4, avatar: true }, render: draw, label, retry: () => state.retry() });
+  state = createLoadState({ onChange: snapshot => surface.update(snapshot), setTimer: (callback, ms) => view.setTimeout(callback, ms), clearTimer: handle => view.clearTimeout(handle) });
+  return { request: (run, options) => state.request(run, options), destroy() { state.destroy(); surface.destroy(); } };
+}
+
 class TrajectoryModal extends Modal {
-  constructor(app, path) { super(app); this.path = path; this.serial = 0; this.closed = false; }
+  constructor(app, path) { super(app); this.path = path; this.closed = false; }
 
   onOpen() {
     this.closed = false;
@@ -570,7 +560,7 @@ class TrajectoryModal extends Modal {
     this.status = el(this.contentEl, "div", "orbit-ui-banner orbit-trajectory-status");
     this.status.setAttribute("role", "status"); this.status.hidden = true;
     this.body = el(this.contentEl, "section", "orbit-trajectory-section");
-    el(this.body, "p", "orbit-trajectory-loading", t("Loading review history…"));
+    this.loader = historyLoader(this, t("Review trajectory"), (content, value) => this.draw(content, value));
     const footer = el(this.contentEl, "footer", "orbit-ui-modal-footer orbit-trajectory-footer");
     const links = el(footer, "div", "orbit-review-steps");
     el(footer, "span", "orbit-ui-spacer");
@@ -585,7 +575,7 @@ class TrajectoryModal extends Modal {
       else if (typeof board?.openDecision === "function") await board.openDecision(id);
       else throw new Error("Enable Orbit Decisions to open this decision.");
     }); });
-    const schedule = () => { clearTimeout(this.timer); this.timer = setTimeout(() => { void this.load(); }, 350); };
+    const schedule = () => { clearTimeout(this.timer); this.timer = setTimeout(() => { void this.load({ quiet: true }); }, 350); };
     const workspace = this.app.workspace, cache = this.app.metadataCache;
     this.refs = [
       [workspace, workspace?.on?.("orbit-reviews:changed", path => { if (!path || path === this.path) schedule(); })],
@@ -623,24 +613,38 @@ class TrajectoryModal extends Modal {
     await this.app.workspace.getLeaf(false).openFile(file);
   }
 
-  async load() {
-    const serial = ++this.serial, reviews = reviewsApi(this.app);
-    if (!reviews) { this.report(t("Update and enable Orbit Identity first."), "error"); return; }
-    let row, timeline;
-    try { row = reviews.get(this.path); timeline = await reviews.timeline(this.path); }
-    catch (error) { if (!this.closed && serial === this.serial) this.report(message(error), "error"); return; }
-    if (this.closed || serial !== this.serial) return;
+  load({ quiet = false } = {}) {
+    if (this.closed || !this.loader) return Promise.resolve(null);
+    return this.loader.request(() => this.read(), { quiet, coalesce: true });
+  }
+
+  async read() {
+    const reviews = reviewsApi(this.app);
+    if (!reviews) throw new Error("Update and enable Orbit Identity first.");
+    const row = reviews.get(this.path);
+    let timeline = await reviews.timeline(this.path);
     const moved = [...moveEvents(identity(this.app), [this.path]), ...lifecycleEvents(this.app, [this.path])];
     if (moved.length && Array.isArray(timeline?.events)) timeline = { ...timeline, events: insertEvents(timeline.events, moved) };
     const key = JSON.stringify([row, timeline, language()]);
-    if (key === this.key) return;
-    this.key = key; this.row = row;
-    this.renderHero(row, timeline);
-    this.openDecision.hidden = !row?.decisionId;
+    if (key === this.key && this.value) return this.value;
+    this.key = key;
+    return (this.value = { row, timeline });
+  }
+
+  draw(content, value) {
+    if (this.closed || value === this.drawn) return;
+    this.drawn = value; this.row = value.row;
+    this.renderHero(value.row, value.timeline);
+    this.openDecision.hidden = !value.row?.decisionId;
     const scroller = this.contentEl, scroll = scroller.scrollTop;
-    this.cleanup?.(); this.body.replaceChildren();
-    this.cleanup = renderTrajectory(this.body, timeline, { app: this.app, close: () => this.close() });
+    this.cleanup?.(); content.replaceChildren();
+    this.cleanup = renderTrajectory(content, value.timeline, { app: this.app, close: () => this.close() });
     scroller.scrollTop = scroll;
+  }
+
+  stepped(to) {
+    if (this.row && this.drawn) this.renderHero({ ...this.row, state: to, next: [] }, this.drawn.timeline);
+    return this.load({ quiet: true });
   }
 
   renderHero(row, timeline) {
@@ -660,7 +664,7 @@ class TrajectoryModal extends Modal {
       for (const login of people) api?.renderPerson?.(group, login);
     }
     if (row?.updated) { const time = el(meta, "time", "", relativeTime(row.updated)); time.title = exactTime(row.updated); }
-    if (row?.next?.length) reviewSteps(this.hero, row, { app: this.app, small: false, report: (text, tone) => this.report(text, tone), onDone: () => this.load() });
+    if (row?.next?.length) reviewSteps(this.hero, row, { app: this.app, small: false, report: (text, tone) => this.report(text, tone), onDone: to => this.stepped(to) });
   }
 
   onClose() {
@@ -668,6 +672,7 @@ class TrajectoryModal extends Modal {
     clearTimeout(this.timer); clearTimeout(this.statusTimer);
     for (const [source, ref] of this.refs || []) source?.offref?.(ref);
     this.refs = [];
+    this.loader?.destroy(); this.loader = null;
     this.cleanup?.(); this.cleanup = null;
     this.contentEl.replaceChildren();
   }
@@ -709,10 +714,10 @@ async function decisionTimeline(api, id) {
   catch (error) { notes.push(error instanceof Error ? error.message : String(error || "")); }
   const decision = api.get("decision", id);
   if (!decision) throw new Error("Decision unavailable.");
-  const ballots = decisionRecords(api, "ballot", id);
+  const ballots = decisionRecords(api, "ballot", id), orderedBallots = new Map(ballots.map(record => [record, inOrder(record.history)])), decisionEvents = inOrder(decision.history);
   const ballotAt = (record, at) => {
     let state = null;
-    for (const event of inOrder(record.history)) { if (atOf(event.at) > at) break; state = { ...(state || {}), ...(event.patch || {}) }; }
+    for (const event of orderedBallots.get(record)) { if (atOf(event.at) > at) break; state = { ...(state || {}), ...(event.patch || {}) }; }
     return state;
   };
   const resultOf = (definition, at) => {
@@ -728,7 +733,7 @@ async function decisionTimeline(api, id) {
   };
   const events = [], snapshots = [];
   let values = null;
-  for (const event of inOrder(decision.history)) {
+  for (const event of decisionEvents) {
     const patch = event.patch || {}, at = atOf(event.at), actor = event.by || event.actor || "", admin = Boolean(event.by) || event.admin === true;
     const first = events.length;
     if (!values) {
@@ -758,7 +763,7 @@ async function decisionTimeline(api, id) {
   const definitionAt = at => { let found = snapshots[0]?.[1] || decision.values; for (const [when, snapshot] of snapshots) { if (when > at) break; found = snapshot; } return found; };
   for (const record of ballots) {
     let previous = null;
-    for (const event of inOrder(record.history)) {
+    for (const event of orderedBallots.get(record)) {
       const state = { ...(previous || {}), ...(event.patch || {}) }, at = atOf(event.at);
       const same = previous && stable(previous.choices) === stable(state.choices) && Boolean(previous.withdrawn) === Boolean(state.withdrawn) && (previous.otherText || "") === (state.otherText || "");
       if (!same) {
@@ -780,7 +785,7 @@ async function decisionTimeline(api, id) {
   }
   if (decision.archived) events.push({ type: "archived", at: atOf(decision.archived.at), actor: decision.archived.actor || "" });
   const pages = (Array.isArray(decision.values?.links) ? decision.values.links : []).filter(link => link?.kind === "page").map(link => followPath(api, link.target));
-  events.push(...moveEvents(api, pages, { since: atOf(inOrder(decision.history)[0]?.at), linked: true }));
+  events.push(...moveEvents(api, pages, { since: atOf(decisionEvents[0]?.at), linked: true }));
   const tiebreak = decision.tiebreak;
   if (tiebreak?.choice) events.push({ type: "tiebreak", at: atOf(tiebreak.at), actor: tiebreak.actor || "", choice: tiebreak.choice, label: optionLabel(definitionAt(atOf(tiebreak.at)), tiebreak.choice) });
   let team = null, state = null;
@@ -842,7 +847,7 @@ function decisionStatus(decision, state = null, team = null, name = login => `@$
 }
 
 class DecisionHistoryModal extends Modal {
-  constructor(app, id, { fromDialog = false } = {}) { super(app); this.id = id; this.fromDialog = fromDialog; this.serial = 0; this.closed = false; }
+  constructor(app, id, { fromDialog = false } = {}) { super(app); this.id = id; this.fromDialog = fromDialog; this.closed = false; }
 
   onOpen() {
     this.closed = false;
@@ -855,7 +860,7 @@ class DecisionHistoryModal extends Modal {
     this.status = el(this.contentEl, "div", "orbit-ui-banner orbit-trajectory-status");
     this.status.setAttribute("role", "status"); this.status.hidden = true;
     this.body = el(this.contentEl, "section", "orbit-trajectory-section");
-    el(this.body, "p", "orbit-trajectory-loading", t("Loading history…"));
+    this.loader = historyLoader(this, t("Change history"), (content, value) => this.draw(content, value));
     const footer = el(this.contentEl, "footer", "orbit-ui-modal-footer orbit-trajectory-footer");
     const links = el(footer, "div", "orbit-review-steps");
     el(footer, "span", "orbit-ui-spacer");
@@ -865,7 +870,7 @@ class DecisionHistoryModal extends Modal {
     this.openDecision = kitButton(links, "Open decision", "vote", ["quiet"]);
     this.openDecision.hidden = this.fromDialog;
     this.openDecision.addEventListener("click", () => { void this.attempt(() => this.showDecision()); });
-    const schedule = () => { clearTimeout(this.timer); this.timer = setTimeout(() => { void this.load(); }, 350); };
+    const schedule = () => { clearTimeout(this.timer); this.timer = setTimeout(() => { void this.load({ quiet: true }); }, 350); };
     const workspace = this.app.workspace;
     this.refs = [["orbit-collab:changed", journalWatch(this.app, () => this.journalKey(), schedule)], ["orbit-language:changed", schedule], ["orbit-moves:changed", schedule]]
       .map(([name, handler]) => [workspace, workspace?.on?.(name, handler)]).filter(([, ref]) => ref);
@@ -909,24 +914,32 @@ class DecisionHistoryModal extends Modal {
     if (text && tone !== "error") this.statusTimer = setTimeout(() => { this.status.hidden = true; }, 5000);
   }
 
-  async load() {
-    const serial = ++this.serial, api = identity(this.app);
-    if (!api) { this.report(t("Update and enable Orbit Identity first."), "error"); return; }
-    let timeline;
-    try { timeline = await decisionTimeline(api, this.id); }
-    catch (error) { if (!this.closed && serial === this.serial) { this.report(message(error), "error"); this.body.replaceChildren(); } return; }
-    if (this.closed || serial !== this.serial) return;
-    timeline = withPageEvents(this.app, timeline);
+  load({ quiet = false } = {}) {
+    if (this.closed || !this.loader) return Promise.resolve(null);
+    return this.loader.request(({ signal }) => this.read(signal), { quiet, coalesce: true });
+  }
+
+  async read(signal) {
+    const api = identity(this.app);
+    if (!api) throw new Error("Update and enable Orbit Identity first.");
+    const timeline = withPageEvents(this.app, await decisionTimeline(api, this.id));
+    if (signal?.aborted || this.closed) return this.value || timeline;
     clearTimeout(this.deadlineTimer);
     const due = timeline.state?.phase === "voting" ? Date.parse(timeline.state.deadline || "") + (timeline.state.counting ? VOTE_GRACE_MS : 0) - Date.now() : NaN;
-    if (due > 0) this.deadlineTimer = setTimeout(() => { void this.load(); }, Math.min(due + 50, 2147483647));
+    if (due > 0) this.deadlineTimer = setTimeout(() => { void this.load({ quiet: true }); }, Math.min(due + 50, 2147483647));
     const key = JSON.stringify([timeline.events, timeline.lanes, timeline.notes, timeline.decision.values, timeline.decision.archived || null, timeline.status, timeline.state?.outcome || "", language()]);
-    if (key === this.key) return;
+    if (key === this.key && this.value) return this.value;
     this.key = key;
+    return (this.value = timeline);
+  }
+
+  draw(content, timeline) {
+    if (this.closed || timeline === this.drawn) return;
+    this.drawn = timeline;
     this.renderHero(timeline);
     const scroller = this.contentEl, scroll = scroller.scrollTop;
-    this.cleanup?.(); this.body.replaceChildren();
-    this.cleanup = renderTrajectory(this.body, timeline, { app: this.app, close: () => this.close() });
+    this.cleanup?.(); content.replaceChildren();
+    this.cleanup = renderTrajectory(content, timeline, { app: this.app, close: () => this.close() });
     scroller.scrollTop = scroll;
   }
 
@@ -956,6 +969,7 @@ class DecisionHistoryModal extends Modal {
     clearTimeout(this.timer); clearTimeout(this.statusTimer); clearTimeout(this.deadlineTimer);
     for (const [source, ref] of this.refs || []) source?.offref?.(ref);
     this.refs = [];
+    this.loader?.destroy(); this.loader = null;
     this.cleanup?.(); this.cleanup = null;
     this.contentEl.replaceChildren();
   }
@@ -969,5 +983,5 @@ async function openDecisionHistory(app, id, options = {}) {
 }
 
 module.exports = { openTrajectory, renderTrajectory, decisionTimeline, openDecisionHistory, decisionStatus, reviewsApi, reviewRows, reviewsByDecision, reviewSteps,
-  performStep, stateChip, roundChip, stepLabel, doneText, relativeTime, exactTime, REVIEW_STATES, REVIEW_STEPS, VERDICT_STEPS, VERDICT_LABELS,
+  performStep, stateChip, roundChip, doneText, relativeTime, exactTime, REVIEW_STATES, REVIEW_STEPS, VERDICT_STEPS, VERDICT_LABELS,
   journalRevision, journalListing, recordsByDecision, decisionRecords };

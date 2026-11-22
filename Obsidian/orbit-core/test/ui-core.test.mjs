@@ -304,7 +304,7 @@ function loadOrbit(relPath, hostOverrides = {}, { build } = {}) {
 }
 
 describe("orbit-core UI isolation, state, widgets, charts, live-editor", () => {
-  it("shares uiState per Document across modules (`V3-35`) and coordinates popovers/IDs", () => {
+  it("shares uiState per Document across modules and one overlay stack, so a popover of one bundle closes another bundle's", () => {
     const { doc: docA } = makeDom();
     const { doc: docB } = makeDom();
     const aKit = loadOrbit("ui/ui-kit.js");
@@ -319,20 +319,20 @@ describe("orbit-core UI isolation, state, widgets, charts, live-editor", () => {
 
     const btn1 = aKit.button(docA.body, { label: "A" });
     const btn2 = bKit.button(docA.body, { label: "B" });
-    let firstClosed = 0;
     const p1 = aKit.popover(btn1, () => {});
-    const origClose = p1.close;
-    p1.close = (...args) => { firstClosed++; return origClose(...args); };
+    assert.equal(p1.el.isConnected, true);
     const p2 = bKit.popover(btn2, () => {});
-    assert.equal(firstClosed, 1);
+    assert.equal(p1.el.isConnected, false);
+    assert.equal(p2.el.isConnected, true);
     p2.close();
+    assert.equal(p2.el.isConnected, false);
 
     const f1 = aPicker.dateField(docA.body, { label: "Due" });
     const f2 = aPicker.dateField(docA.body, { label: "Start" });
     assert.notEqual(f1.getAttribute("aria-labelledby"), f2.getAttribute("aria-labelledby"));
   });
 
-  it("sets editorHost.file = null and restores activeEditor on release (`S4-01`, `V2-COMP-04`)", () => {
+  it("a live editor without a file restores the workspace's active editor when it is released or destroyed", () => {
     const { doc } = makeDom();
     const hostPrev = { id: "note-editor", _loaded: true };
     const app = { workspace: { activeEditor: hostPrev }, keymap: { pushScope() {}, popScope() {} } };
@@ -351,7 +351,7 @@ describe("orbit-core UI isolation, state, widgets, charts, live-editor", () => {
     assert.throws(() => live.createLiveEditor(app, doc.body, {}), /Missing component context/);
   });
 
-  it("checks store capability in linkableNotes and gives the pickers the kit's pickers layer (`PERF-03`, `V2-COMP-04`)", () => {
+  it("linkableNotes asks the store capability which notes are Orbit data, and the pickers draw with the kit's pickers layer", () => {
     const { doc } = makeDom();
     const { registerCapabilities } = loadOrbit("runtime/capabilities.js");
     const pickers = loadOrbit("ui/pickers.js");
@@ -396,7 +396,7 @@ describe("orbit-core UI isolation, state, widgets, charts, live-editor", () => {
     }
   });
 
-  it("a tile that is not busy holds no spinner; setBusy(true) shows one after the busy delay and setBusy(false) removes it (RC1)", () => {
+  it("a tile that is not busy holds no spinner; setBusy(true) shows one after the busy delay and setBusy(false) removes it", () => {
     const { doc, win } = makeDom();
     const clock = fakeClock(win);
     const widgets = loadOrbit("ui/ui-widgets.js");
@@ -439,7 +439,7 @@ describe("orbit-core UI isolation, state, widgets, charts, live-editor", () => {
     assert.equal(tiles[5].el.hasAttribute("aria-busy"), false);
   });
 
-  it("batches segmentBar layout, separates drag cancel vs drop, and renders charts immediately on fallback height (`PERF-15`)", async () => {
+  it("batches segmentBar layout, separates drag cancel vs drop, and renders charts immediately on fallback height", async () => {
     const { doc, win } = makeDom({ width: 320, height: 0 });
     const widgets = loadOrbit("ui/ui-widgets.js");
     const charts = loadOrbit("ui/ui-charts.js");
@@ -464,6 +464,7 @@ describe("orbit-core UI isolation, state, widgets, charts, live-editor", () => {
 
     const cloud = charts.wordCloud(doc.body, {
       words: [{ text: "alpha", value: 10 }, { text: "beta", value: 5 }],
+      size: { width: 320, height: 220 },
     });
     cloud.update({});
     const wordNodes = cloud.el.querySelectorAll(".orbit-ui-cloud-word");
@@ -515,7 +516,7 @@ describe("orbit-core UI isolation, state, widgets, charts, live-editor", () => {
     assert.equal(badgeAria.includes("team default"), true);
   });
 
-  it("el() puts the kit's style elements first in the head of each document, once per document, and no fallback sheet (V2-COMP-01, B-01), and renders safe markdown (V3-22)", async () => {
+  it("el() puts the kit's style elements first in the head of each document, once per document, and no fallback sheet, and renders safe markdown", async () => {
     const { doc: docMain } = makeDom();
     const { doc: docPopout } = makeDom();
     const pluginStyle = docMain.createElement("style");

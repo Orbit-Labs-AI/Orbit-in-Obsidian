@@ -1,11 +1,17 @@
 "use strict";
-const { setIcon, Scope } = require("obsidian");
+const { setIcon } = require("obsidian");
 const { t, language } = require("../runtime/i18n");
-const { frameBatched } = require("../runtime/schedule");
 const { uiState } = require("./state");
 const { ensureKitStyles } = require("./kit-styles");
 
+const TOOLBAR_SLACK_PX = 8;
+const TOOLBAR_SEARCH_WIDTH_PX = 200;
+const CONTROL_SIZE_PX = 28;
+const TOOLBAR_FOLLOW_UP_LIMIT = 2;
+const STATUS_TONES = Object.freeze({ backlog: "gray", todo: "gray", "in-progress": "yellow", "in-review": "green", done: "accent", canceled: "gray", archived: "gray" });
+const PRIORITY_TONES = Object.freeze({ urgent: "red", high: "orange", medium: "yellow", low: "blue" });
 const styledDocuments = new WeakSet();
+const iconTemplates = new WeakMap();
 
 function el(parent, tag, className, text) {
   const doc = parent.ownerDocument;
@@ -19,21 +25,56 @@ function el(parent, tag, className, text) {
   parent.appendChild(node);
   return node;
 }
+function rememberIcon(doc, name, svg) {
+  if (typeof svg?.cloneNode !== "function") return;
+  let byName = iconTemplates.get(doc);
+  if (!byName) {
+    byName = new Map();
+    iconTemplates.set(doc, byName);
+  }
+  if (!byName.has(name)) byName.set(name, svg.cloneNode(true));
+}
+
+function cachedIcon(doc, name) {
+  return iconTemplates.get(doc)?.get(name)?.cloneNode(true) || null;
+}
+
+function fillIcon(holder, name) {
+  if (!name) return false;
+  const doc = holder.ownerDocument;
+  const cached = cachedIcon(doc, name);
+  if (cached) {
+    holder.replaceChildren?.();
+    holder.appendChild(cached);
+    return true;
+  }
+  try { setIcon?.(holder, name); } catch { return false; }
+  const svg = holder.querySelector?.("svg") || null;
+  if (svg) rememberIcon(doc, name, svg);
+  return Boolean(svg);
+}
+
 function glyph(parent, name, className) {
   if (!name) return null;
-  const holder = parent.ownerDocument.createElement("span");
-  try { setIcon?.(holder, name); } catch { return null; }
-  const svg = holder.querySelector("svg");
-  if (!svg) return null;
+  const doc = parent.ownerDocument;
+  let svg = cachedIcon(doc, name);
+  if (!svg) {
+    const holder = doc.createElement("span");
+    try { setIcon?.(holder, name); } catch { return null; }
+    svg = holder.querySelector?.("svg") || null;
+    if (!svg) return null;
+    rememberIcon(doc, name, svg);
+  }
   if (className) svg.classList.add(className);
   svg.setAttribute("aria-hidden", "true");
   parent.appendChild(svg);
   return svg;
 }
+
 function iconBox(parent, icon, className) {
   const box = el(parent, "span", className);
   box.setAttribute("aria-hidden", "true");
-  if (typeof icon === "string") { try { setIcon?.(box, icon); } catch {} }
+  if (typeof icon === "string") fillIcon(box, icon);
   else if (icon?.nodeType === 1) box.appendChild(icon);
   return box;
 }
@@ -83,12 +124,28 @@ function inlineLink(parent, { label = "", onClick, action = false, tooltip, disa
   return node;
 }
 
-function segmented(parent, { options = [], value, onChange, iconsOnly = false, label } = {}) {
-  const root = el(parent, "div", `orbit-ui-segmented${iconsOnly ? " mod-icons" : ""}`);
+function readThenWrite(win, read, write) {
+  const { frameScheduler } = require("../runtime/frame");
+  let cancelWrite = null;
+  const cancelRead = frameScheduler(win).read(() => {
+    const measured = read();
+    cancelWrite = frameScheduler(win).write(() => {
+      cancelWrite = null;
+      write(measured);
+    });
+  });
+  return () => {
+    cancelRead();
+    cancelWrite?.();
+  };
+}
+
+function segmented(parent, { options = [], value, onChange, iconsOnly = false, label, collapse = false } = {}) {
+  const root = el(parent, "div", `orbit-ui-segmented${iconsOnly ? " mod-icons" : ""}${collapse ? " mod-collapse" : ""}`);
   root.setAttribute("role", "radiogroup");
   if (label) root.setAttribute("aria-label", label);
   const items = new Map();
-  let current;
+  let current, chosen = false, pending = null, observer = null, live = true;
   for (const option of options) {
     const item = el(root, "button");
     item.type = "button"; item.dataset.id = String(option.id); item.setAttribute("role", "radio");
@@ -99,21 +156,41 @@ function segmented(parent, { options = [], value, onChange, iconsOnly = false, l
     item.addEventListener("click", () => choose(option.id));
     items.set(option.id, item);
   }
-  const place = () => {
+  const win = root.ownerDocument.defaultView || globalThis;
+  const release = () => {
+    live = false;
+    pending?.();
+    pending = null;
+    observer?.disconnect();
+    observer = null;
+  };
+  const measureThumb = () => {
+    if (!root.isConnected) return { gone: true };
     const item = items.get(current);
-    if (!item?.offsetWidth) { root.classList.remove("has-thumb"); return; }
-    root.style.setProperty("--orbit-ui-thumb-x", `${item.offsetLeft}px`);
-    root.style.setProperty("--orbit-ui-thumb-w", `${item.offsetWidth}px`);
+    return item?.offsetWidth ? { x: item.offsetLeft, width: item.offsetWidth } : null;
+  };
+  const drawThumb = geometry => {
+    pending = null;
+    if (geometry?.gone) { observer?.disconnect(); observer = null; return; }
+    if (!geometry) { root.classList.remove("has-thumb"); return; }
+    root.style.setProperty("--orbit-ui-thumb-x", `${geometry.x}px`);
+    root.style.setProperty("--orbit-ui-thumb-w", `${geometry.width}px`);
     root.classList.add("has-thumb");
   };
+  const schedulePlace = () => {
+    if (!live || pending) return;
+    pending = readThenWrite(win, measureThumb, drawThumb);
+  };
   function set(id) {
+    if (chosen && id === current) return;
+    chosen = true;
     current = id;
     for (const [key, item] of items) {
       const on = key === id;
       item.classList.toggle("is-active", on); item.setAttribute("aria-checked", String(on)); item.tabIndex = on ? 0 : -1;
     }
     if (!items.has(id) && items.size) items.values().next().value.tabIndex = 0;
-    if (root.isConnected) place();
+    schedulePlace();
   }
   function choose(id, focus = false) {
     const changed = id !== current;
@@ -136,17 +213,29 @@ function segmented(parent, { options = [], value, onChange, iconsOnly = false, l
     const [id] = event.key === "Home" ? list[0] : event.key === "End" ? list.at(-1) : list[(index + step + list.length) % list.length];
     choose(id, true);
   });
-  const win = root.ownerDocument.defaultView || globalThis;
-  let observer = null;
-  const schedulePlace = frameBatched(() => {
-    if (!root.isConnected) { observer?.disconnect(); observer = null; return; }
-    place();
-  }, () => win);
   const Observer = win.ResizeObserver;
   if (Observer) { observer = new Observer(() => schedulePlace()); observer.observe(root); }
-  const destroy = () => { schedulePlace.cancel(); observer?.disconnect(); observer = null; };
   set(value);
-  return { el: root, set, setCount, destroy };
+  return { el: root, set, setCount, destroy: release };
+}
+
+function controlsOpenOverlay(node) {
+  const id = node.getAttribute("aria-controls");
+  return Boolean(id) && Boolean(node.ownerDocument.getElementById?.(id)?.classList?.contains("orbit-ui-overlay"));
+}
+
+function hasOpenOverlay(root) {
+  return [...root.querySelectorAll("[aria-expanded='true']")].some(controlsOpenOverlay);
+}
+
+function toolbarTitle(start) {
+  let node = null;
+  return (text = "", { className = "" } = {}) => {
+    if (!node) node = start.insertBefore(el(start, "span", "orbit-ui-toolbar-title"), start.firstChild);
+    for (const name of String(className).split(/\s+/)) if (name) node.classList.add(name);
+    node.textContent = text;
+    return node;
+  };
 }
 
 function toolbar(parent, { sub = false } = {}) {
@@ -154,95 +243,142 @@ function toolbar(parent, { sub = false } = {}) {
   const start = el(root, "div", "orbit-ui-toolbar-start");
   el(root, "span", "orbit-ui-spacer");
   const end = el(root, "div", "orbit-ui-toolbar-end");
-  if (sub) return { el: root, start, end, fit() {} };
+  const title = toolbarTitle(start);
+  if (sub) return { el: root, start, end, title, fit() {}, destroy() {} };
   const win = root.ownerDocument.defaultView || globalThis;
-  let more = null, folded = [], observer = null;
-  const measureToolbar = () => {
-    const startStyle = win.getComputedStyle(start), endStyle = win.getComputedStyle(end);
-    const startGap = parseFloat(startStyle.columnGap || startStyle.gap) || 0;
-    const endGap = parseFloat(endStyle.columnGap || endStyle.gap) || 0;
-    let grow = 0, label = 0;
-    const fieldExtra = new Map();
+  const widths = new WeakMap();
+  const labelExtras = new WeakMap();
+  let more = null, observer = null, pending = null, waiting = false, live = true, followUps = 0;
+  const gapOf = style => parseFloat(style.columnGap || style.gap) || 0;
+  const isFolded = node => node.classList.contains("is-folded");
+  const controls = () => [...start.children, ...end.children].filter(node => node !== more && !node.hidden);
+  function measure() {
+    if (!root.isConnected) return { gone: true };
+    if (!root.clientWidth) return null;
+    if (hasOpenOverlay(root)) return { wait: true };
+    const startGap = gapOf(win.getComputedStyle(start)), endGap = gapOf(win.getComputedStyle(end));
+    const controlSize = parseFloat(win.getComputedStyle(root).getPropertyValue?.("--orbit-ui-control")) || CONTROL_SIZE_PX;
+    const gapFor = node => (node.parentNode === start ? startGap : endGap);
+    let grow = 0, estimated = false;
+    const searchDelta = new Map();
     for (const field of root.querySelectorAll(".orbit-ui-search.mod-expand")) {
       if (field.closest(".is-folded")) continue;
       const style = win.getComputedStyle(field), open = field.matches(":focus-within, .has-value");
-      const target = open ? parseFloat(style.getPropertyValue("--orbit-ui-search-width")) || 200 : parseFloat(style.getPropertyValue("--orbit-ui-control")) || 28;
+      const target = open ? parseFloat(style.getPropertyValue("--orbit-ui-search-width")) || TOOLBAR_SEARCH_WIDTH_PX : parseFloat(style.getPropertyValue("--orbit-ui-control")) || controlSize;
       const delta = target - field.getBoundingClientRect().width;
-      fieldExtra.set(field, delta);
+      searchDelta.set(field, delta);
       grow += delta;
     }
-    const labelExtras = [];
-    for (const text of root.querySelectorAll(".orbit-ui-icon-btn.mod-expand:not(.is-folded) > .orbit-ui-btn-label")) {
-      const extra = text.scrollWidth - text.clientWidth;
-      labelExtras.push({ button: text.parentElement, extra });
-      label = Math.max(label, extra);
+    for (const text of root.querySelectorAll(".orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label")) {
+      if (text.parentNode.closest(".is-folded")) continue;
+      labelExtras.set(text.parentNode, text.scrollWidth - text.clientWidth);
     }
-    const candidates = [...start.children, ...end.children]
-      .filter(node => node !== more && node.dataset.fold !== undefined && !node.hidden)
-      .map(node => {
-        const gap = node.parentNode === start ? startGap : endGap;
-        let savedExpand = 0;
-        for (const [field, delta] of fieldExtra) if (node === field || node.contains(field)) savedExpand += delta;
-        return { node, order: Number(node.dataset.fold) || 0, savedWidth: node.getBoundingClientRect().width + gap + savedExpand };
-      })
-      .sort((a, b) => a.order - b.order);
-    return { room: root.clientWidth, total: start.scrollWidth + end.scrollWidth + 8 + grow + label, candidates, labelExtras };
-  };
-  function fit() {
-    if (!root.isConnected) { observer?.disconnect(); observer = null; return; }
-    if (!root.clientWidth || root.querySelector("[aria-expanded='true']")) return;
-    for (const node of folded) node.classList.remove("is-folded");
-    folded = [];
-    if (more) more.hidden = true;
-    const initial = measureToolbar();
-    if (initial.total <= initial.room || !initial.candidates.length) return;
-    more ||= moreButton();
-    more.hidden = false;
-    const last = [...end.children].filter(node => node !== more).at(-1), before = last?.matches(".orbit-ui-btn.mod-primary, .orbit-ui-btn-group") ? last : null;
-    if (more.parentNode !== end || more.nextSibling !== before) end.insertBefore(more, before);
-    const withMore = measureToolbar();
-    const foldedSet = new Set();
-    let remaining = withMore.total;
-    const maxLabel = () => {
-      let best = 0;
-      for (const item of withMore.labelExtras) if (!foldedSet.has(item.button) && !folded.some(f => f.contains(item.button))) best = Math.max(best, item.extra);
-      return best;
-    };
-    const baseLabel = maxLabel();
-    for (const item of withMore.candidates) {
-      if (remaining - (baseLabel - maxLabel()) <= withMore.room) break;
-      foldedSet.add(item.node);
-      folded.push(item.node);
-      remaining -= item.savedWidth;
-    }
-    for (const node of folded) node.classList.add("is-folded");
-    if (!folded.length) more.hidden = true;
+    let hiddenWidth = 0;
+    const entries = controls().map(node => {
+      const folded = isFolded(node);
+      if (!folded) widths.set(node, node.getBoundingClientRect().width);
+      const width = widths.get(node);
+      if (folded) {
+        if (width === undefined) estimated = true;
+        else hiddenWidth += width + gapFor(node);
+      }
+      let saved = 0;
+      for (const [field, delta] of searchDelta) if (node === field || node.contains(field)) saved += delta;
+      return { node, folded, known: width !== undefined, foldable: node.dataset.fold !== undefined, order: Number(node.dataset.fold) || 0, savedWidth: (width ?? 0) + gapFor(node) + saved };
+    });
+    const moreShown = Boolean(more) && !more.hidden;
+    const moreWidth = moreShown ? more.getBoundingClientRect().width : (more && widths.get(more)) ?? controlSize;
+    if (moreShown) widths.set(more, moreWidth);
+    const labelOf = node => labelExtras.get(node) ?? 0;
+    const expanding = controls().flatMap(node => (node.matches?.(".orbit-ui-icon-btn.mod-expand") ? [node] : [...node.querySelectorAll?.(".orbit-ui-icon-btn.mod-expand") || []]));
+    const unfolded = start.scrollWidth + end.scrollWidth - (moreShown ? moreWidth + endGap : 0) + hiddenWidth + TOOLBAR_SLACK_PX + grow;
+    return { room: root.clientWidth, unfolded, moreWidth: moreWidth + endGap, entries, expanding, labelOf, estimated };
   }
-  const batchedFit = frameBatched(() => fit(), () => win);
-  const schedule = () => batchedFit();
+  function plan(measured) {
+    const { room, unfolded, moreWidth, entries, expanding, labelOf } = measured;
+    const unknown = entries.filter(entry => !entry.known);
+    const known = entries.filter(entry => entry.known);
+    const labelNeed = foldedSet => Math.max(0, ...expanding.filter(button => ![...foldedSet].some(node => node.contains(button))).map(labelOf));
+    const fold = new Set(unknown.map(entry => entry.node));
+    if (!unknown.length && unfolded + labelNeed(fold) <= room) return { fold, more: false };
+    const candidates = known.filter(entry => entry.foldable).sort((a, b) => a.order - b.order);
+    if (!candidates.length && !unknown.length) return { fold, more: false };
+    let remaining = unfolded + moreWidth;
+    for (const entry of candidates) {
+      if (remaining + labelNeed(fold) <= room) break;
+      fold.add(entry.node);
+      remaining -= entry.savedWidth;
+    }
+    return { fold, more: fold.size > 0 };
+  }
+  function apply(measured) {
+    pending = null;
+    if (!live || !measured) return;
+    if (measured.gone) { observer?.disconnect(); observer = null; return; }
+    if (measured.wait) { waiting = true; return; }
+    waiting = false;
+    const decision = plan(measured);
+    let unfoldedCached = false;
+    for (const entry of measured.entries) {
+      const fold = decision.fold.has(entry.node);
+      if (entry.folded && !fold) unfoldedCached = true;
+      entry.node.classList.toggle("is-folded", fold);
+    }
+    if (decision.more) {
+      more ||= moreButton();
+      more.hidden = false;
+      const last = [...end.children].filter(node => node !== more).at(-1), before = last?.matches(".orbit-ui-btn.mod-primary, .orbit-ui-btn-group") ? last : null;
+      if (more.parentNode !== end || more.nextSibling !== before) end.insertBefore(more, before);
+    } else if (more) more.hidden = true;
+    const verify = unfoldedCached || measured.estimated || (decision.more && !widths.has(more));
+    if (verify && followUps < TOOLBAR_FOLLOW_UP_LIMIT) {
+      followUps += 1;
+      schedule(true);
+    } else followUps = 0;
+  }
+  function schedule(followUp = false) {
+    if (!live || pending) return;
+    if (!followUp) followUps = 0;
+    pending = readThenWrite(win, measure, apply);
+  }
+  function release() {
+    live = false;
+    pending?.();
+    pending = null;
+    observer?.disconnect();
+    observer = null;
+    root.removeEventListener("focusin", onFocusMove);
+    root.removeEventListener("focusout", onFocusMove);
+  }
   function moreButton() {
     const node = iconButton(end, { icon: "more-horizontal", label: t("More"), onClick: () => openMore(node) });
-    node.classList.add("orbit-ui-toolbar-more"); node.setAttribute("aria-haspopup", "dialog");
+    node.classList.add("orbit-ui-toolbar-more"); node.setAttribute("aria-haspopup", "menu");
     return node;
   }
   const openMore = anchor => popover(anchor, (panel, close) => {
     const actions = popSection(panel);
-    for (const node of folded) {
+    for (const node of controls().filter(isFolded)) {
       if (node.classList.contains("orbit-ui-segmented")) {
         const section = popSection(panel, node.getAttribute("aria-label") || "");
-        for (const option of node.querySelectorAll(":scope > button")) {
-          popRow(section, { label: nameOf(option), icon: option.querySelector("svg")?.cloneNode(true), checked: option.classList.contains("is-active"),
+        section.setAttribute("role", "group");
+        if (node.getAttribute("aria-label")) section.setAttribute("aria-label", node.getAttribute("aria-label"));
+        for (const option of node.querySelectorAll("button")) {
+          if (option.parentNode !== node) continue;
+          popRow(section, { label: nameOf(option), icon: option.querySelector("svg")?.cloneNode(true), checked: option.classList.contains("is-active"), choice: "radio",
             onClick: () => { close(); option.click(); } });
         }
       } else popRow(actions, { label: nameOf(node), icon: node.querySelector("svg")?.cloneNode(true), onClick: () => { close(); node.click(); } });
     }
     if (!actions.childElementCount) actions.remove();
-  }, { placement: "bottom-end" });
+  }, { placement: "bottom-end", kind: "menu", label: t("More") });
+  const onFocusMove = event => {
+    if (waiting || event.target?.closest?.(".orbit-ui-search.mod-expand")) schedule();
+  };
   const Observer = win.ResizeObserver;
   if (Observer) { observer = new Observer(() => schedule()); observer.observe(root); }
-  root.addEventListener("focusin", schedule);
-  root.addEventListener("focusout", schedule);
-  return { el: root, start, end, fit, destroy: () => { batchedFit.cancel(); observer?.disconnect(); observer = null; } };
+  root.addEventListener("focusin", onFocusMove);
+  root.addEventListener("focusout", onFocusMove);
+  return { el: root, start, end, title, fit: () => schedule(), destroy: release };
 }
 
 function search(parent, { placeholder = "", value = "", onInput, delay = 0 } = {}) {
@@ -252,13 +388,18 @@ function search(parent, { placeholder = "", value = "", onInput, delay = 0 } = {
   input.type = "search"; input.placeholder = placeholder; input.spellcheck = false; input.autocomplete = "off";
   if (placeholder) input.setAttribute("aria-label", placeholder);
   const win = root.ownerDocument.defaultView || globalThis;
-  let timer = 0, composing = false;
-  const emit = () => { win.clearTimeout(timer); timer = 0; onInput?.(input.value); };
+  let timer = 0, composing = false, destroyed = false;
+  const stopTimer = () => { if (timer) win.clearTimeout(timer); timer = 0; };
+  const emit = () => {
+    stopTimer();
+    if (destroyed || !root.isConnected) return;
+    onInput?.(input.value);
+  };
   const set = text => { input.value = String(text ?? ""); root.classList.toggle("has-value", Boolean(input.value)); };
   const changed = () => {
     root.classList.toggle("has-value", Boolean(input.value));
-    if (composing) return;
-    win.clearTimeout(timer);
+    if (composing || destroyed) return;
+    stopTimer();
     if (delay > 0) timer = win.setTimeout(emit, delay); else emit();
   };
   const clear = iconButton(root, { icon: "x", label: t("Clear"), size: "small", onClick: () => { set(""); emit(); input.focus(); } });
@@ -272,7 +413,7 @@ function search(parent, { placeholder = "", value = "", onInput, delay = 0 } = {
     if (input.value) { set(""); emit(); } else input.blur();
   });
   set(value);
-  return { el: root, input, set };
+  return { el: root, input, set, destroy: () => { destroyed = true; stopTimer(); } };
 }
 
 function filterChip(parent, { icon, field = "", value = "", onOpen, onRemove } = {}) {
@@ -306,84 +447,37 @@ function valueChip(parent, { icon, value = "", title, onOpen, onRemove } = {}) {
   return chip;
 }
 
-const FOCUSABLE = "button, input, select, textarea, a[href], [tabindex]";
-function popover(anchor, build, { placement = "bottom-start", width } = {}) {
-  const doc = anchor.ownerDocument, win = doc.defaultView || globalThis, app = win.app, shared = uiState(doc);
-  ensureKitStyles(doc, "base");
-  if (shared.popover && shared.popover.anchor === anchor) { shared.popover.close(); return shared.popover; }
-  shared.popover?.close({ focus: false });
-  const panel = doc.createElement("div");
-  panel.className = "orbit-ui-popover"; panel.tabIndex = -1; panel.setAttribute("role", "dialog");
-  if (width) panel.style.width = `${width}px`;
-  let closed = false, scope = null, observer = null, composing = false;
-  const target = () => (anchor.getClientRects().length ? anchor
-    : anchor.closest?.(".orbit-ui-toolbar")?.querySelector(":scope > .orbit-ui-toolbar-end > .orbit-ui-toolbar-more:not([hidden])") || anchor);
-  const handle = { anchor, el: panel, close };
-  function place() {
-    if (closed) return;
-    if (!anchor.isConnected) { close({ focus: false }); return; }
-    const box = target().getBoundingClientRect(), margin = 8, gap = 8, [side, align] = placement.split("-");
-    const wide = panel.offsetWidth, tall = panel.offsetHeight, right = win.innerWidth - margin, bottom = win.innerHeight - margin;
-    const below = box.bottom + gap, above = box.top - gap - tall, fitsBelow = below + tall <= bottom, fitsAbove = above >= margin;
-    const roomier = box.top > win.innerHeight - box.bottom;
-    const up = side === "top" ? fitsAbove || !fitsBelow && roomier : !fitsBelow && (fitsAbove || roomier);
-    const top = Math.max(margin, Math.min(up ? above : below, bottom - tall));
-    const left = Math.max(margin, Math.min(align === "end" ? box.right - wide : box.left, right - wide));
-    panel.style.left = `${Math.round(left)}px`; panel.style.top = `${Math.round(top)}px`;
-    panel.dataset.side = up ? "top" : "bottom";
-  }
-  const focusables = () => [...panel.querySelectorAll(FOCUSABLE)].filter(node => node.tabIndex >= 0 && !node.disabled && node.getClientRects().length);
-  const onPointer = event => { if (!panel.contains(event.target) && !anchor.contains(event.target) && !target().contains(event.target)) close({ focus: false }); };
-  const onScroll = event => { if (!panel.contains(event.target)) place(); };
-  const onKey = event => {
-    if (event.key === "Escape" && !scope && !event.isComposing && !composing) { event.preventDefault(); event.stopPropagation(); close(); return; }
-    if (event.key === "Tab") {
-      const items = focusables(), first = items[0], last = items.at(-1), active = doc.activeElement;
-      if (!items.length) { event.preventDefault(); return; }
-      if (event.shiftKey ? active === first || active === panel : active === last) { event.preventDefault(); (event.shiftKey ? last : first).focus(); }
-      return;
-    }
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const rows = [...panel.querySelectorAll("button.orbit-ui-pop-row:not(:disabled)")], index = rows.indexOf(doc.activeElement);
-    if (index < 0) return;
-    event.preventDefault();
-    rows[(index + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length].focus();
+function toolbarMoreOf(anchor) {
+  const bar = anchor.closest?.(".orbit-ui-toolbar");
+  const endGroup = [...(bar?.children || [])].find(node => node.classList?.contains("orbit-ui-toolbar-end"));
+  const more = endGroup?.querySelector?.(".orbit-ui-toolbar-more");
+  return more && !more.hidden ? more : null;
+}
+
+function visibleAnchor(anchor) {
+  return anchor.getClientRects?.().length ? anchor : toolbarMoreOf(anchor) || anchor;
+}
+
+function popoverHandle(entry, anchor) {
+  return {
+    anchor,
+    el: entry.el,
+    close: ({ focus = true } = {}) => entry.close(focus ? "close" : "quiet"),
   };
-  function close({ focus = true } = {}) {
-    if (closed) return;
-    const back = target();
-    closed = true;
-    if (shared.popover === handle) shared.popover = null;
-    panel.remove();
-    doc.removeEventListener("pointerdown", onPointer, true);
-    doc.removeEventListener("scroll", onScroll, true);
-    win.removeEventListener("resize", place);
-    observer?.disconnect();
-    if (scope) app.keymap.popScope(scope);
-    anchor.setAttribute("aria-expanded", "false");
-    if (focus && back.isConnected) back.focus({ preventScroll: true });
-  }
-  build?.(panel, () => close());
-  if (closed) return handle;
-  (anchor.closest?.(".modal-container") || doc.body).appendChild(panel);
-  shared.popover = handle;
-  anchor.setAttribute("aria-expanded", "true");
-  panel.addEventListener("keydown", onKey);
-  panel.addEventListener("compositionstart", () => { composing = true; });
-  panel.addEventListener("compositionend", () => { composing = false; });
-  doc.addEventListener("pointerdown", onPointer, true);
-  doc.addEventListener("scroll", onScroll, true);
-  win.addEventListener("resize", place);
-  if (typeof Scope === "function" && app?.keymap && app.scope) {
-    scope = new Scope(app.scope);
-    scope.register([], "Escape", event => { if (composing || event?.isComposing) return true; close(); return false; });
-    app.keymap.pushScope(scope);
-  }
-  const Observer = win.ResizeObserver;
-  if (Observer) { observer = new Observer(() => place()); observer.observe(panel); observer.observe(target()); }
-  place();
-  (focusables()[0] || panel).focus({ preventScroll: true });
-  return handle;
+}
+
+function popover(anchor, build, { placement = "bottom-start", width, kind = "dialog", label = "", owner } = {}) {
+  const { floating } = require("./floating");
+  const entry = floating(anchor, (panel, close) => build?.(panel, () => close()), {
+    kind,
+    label: label || nameOf(anchor),
+    placement,
+    width,
+    owner,
+    className: "orbit-ui-popover",
+    reference: () => visibleAnchor(anchor),
+  });
+  return popoverHandle(entry, anchor);
 }
 
 function popSection(panel, title) {
@@ -391,14 +485,23 @@ function popSection(panel, title) {
   if (title) el(section, "div", "orbit-ui-pop-title", title);
   return section;
 }
-function popRow(section, { label = "", icon, hint, checked, onClick } = {}) {
+function insideMenu(node) {
+  for (let current = node; current && current.nodeType === 1; current = current.parentNode) {
+    if (current.getAttribute?.("role") === "menu") return true;
+  }
+  return false;
+}
+
+function popRow(section, { label = "", icon, hint, checked, onClick, choice = "check" } = {}) {
   const row = el(section, onClick ? "button" : "div", "orbit-ui-pop-row");
+  const menu = Boolean(onClick) && insideMenu(section);
   if (onClick) { row.type = "button"; row.addEventListener("click", onClick); }
+  if (menu) row.setAttribute("role", checked === undefined ? "menuitem" : choice === "radio" ? "menuitemradio" : "menuitemcheckbox");
   if (icon) iconBox(row, icon, "orbit-ui-pop-icon");
   el(row, "span", "orbit-ui-pop-label", label);
   if (hint) el(row, "span", "orbit-ui-pop-hint", hint);
   row.control = el(row, "span", "orbit-ui-pop-control");
-  if (checked !== undefined) { row.setAttribute("aria-pressed", String(Boolean(checked))); glyph(row.control, "check", "orbit-ui-pop-check"); }
+  if (checked !== undefined) { row.setAttribute(menu ? "aria-checked" : "aria-pressed", String(Boolean(checked))); glyph(row.control, "check", "orbit-ui-pop-check"); }
   if (!onClick) row.addEventListener("click", event => { if (!row.control.contains(event.target)) row.control.querySelector(".orbit-ui-switch")?.click(); });
   return row;
 }
@@ -439,8 +542,8 @@ function group(parent, { key = "", title = "", icon, count, open = true, onToggl
   return { el: root, header, body, setCount, setOpen };
 }
 
-function rows(parent, { cols } = {}) {
-  const list = el(parent, "div", "orbit-ui-rows");
+function rows(parent, { cols, long = false } = {}) {
+  const list = el(parent, "div", `orbit-ui-rows${long ? " mod-long" : ""}`);
   list.setAttribute("role", "list");
   if (cols) list.style.setProperty("--orbit-ui-cols", cols);
   return list;
@@ -466,6 +569,7 @@ function cell(rowNode, className, text) { return el(rowNode, "span", `orbit-ui-c
 const SVG_NS = "http://www.w3.org/2000/svg";
 const RING = ["circle", { cx: 7, cy: 7, r: 5.5, fill: "none", stroke: "currentColor", "stroke-width": 1.5 }];
 const CUT = { fill: "none", class: "orbit-ui-icon-cut", "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round" };
+const OUTLINE = { fill: "none", stroke: "currentColor", "stroke-width": 1.25, "stroke-linecap": "round", "stroke-linejoin": "round" };
 const STATUS_SHAPES = {
   backlog: [["circle", { cx: 7, cy: 7, r: 5.5, fill: "none", stroke: "currentColor", "stroke-width": 1.5, "stroke-dasharray": "1.6 1.28" }]],
   todo: [RING],
@@ -473,6 +577,7 @@ const STATUS_SHAPES = {
   "in-review": [RING, ["path", { d: "M7 7V3.5a3.5 3.5 0 1 1-3.5 3.5z", fill: "currentColor" }]],
   done: [["circle", { cx: 7, cy: 7, r: 6.25, fill: "currentColor" }], ["path", { d: "M4.4 7.2 6.2 9l3.4-3.6", ...CUT }]],
   canceled: [["circle", { cx: 7, cy: 7, r: 6.25, fill: "currentColor" }], ["path", { d: "m5.1 5.1 3.8 3.8m0-3.8-3.8 3.8", ...CUT }]],
+  archived: [["rect", { x: 1.25, y: 1.75, width: 11.5, height: 3, rx: .75, ...OUTLINE }], ["path", { d: "M2.5 4.75v6a1.25 1.25 0 0 0 1.25 1.25h6.5a1.25 1.25 0 0 0 1.25-1.25v-6M5.75 7.5h2.5", ...OUTLINE }]],
 };
 const BARS = [[1.5, 8.5, 3.5], [5.75, 5.5, 6.5], [10, 2.5, 9.5]];
 const PRIORITY_LEVELS = { low: 1, medium: 2, high: 3 };
@@ -481,7 +586,7 @@ function priorityShapes(priority) {
   if (!PRIORITY_LEVELS[priority]) return [3, 7, 11].map(cx => ["circle", { cx, cy: 7, r: 1.15, fill: "currentColor" }]);
   return BARS.map(([x, y, height], index) => ["rect", { x, y, width: 2.5, height, rx: .75, fill: "currentColor", ...(index >= PRIORITY_LEVELS[priority] ? { class: "is-off" } : {}) }]);
 }
-function drawIcon(parent, className, shapes) {
+function drawIcon(parent, className, shapes, label) {
   const box = el(parent, "span", className), doc = parent.ownerDocument, svg = doc.createElementNS(SVG_NS, "svg");
   svg.setAttribute("viewBox", "0 0 14 14"); svg.setAttribute("width", "14"); svg.setAttribute("height", "14"); svg.setAttribute("aria-hidden", "true");
   for (const [tag, attributes] of shapes) {
@@ -490,17 +595,20 @@ function drawIcon(parent, className, shapes) {
     svg.appendChild(shape);
   }
   box.appendChild(svg);
+  if (label) { box.setAttribute("role", "img"); box.setAttribute("aria-label", label); }
+  else box.setAttribute("aria-hidden", "true");
   return box;
 }
-function statusIcon(parent, status) {
+function statusIcon(parent, status, { label = "" } = {}) {
   const known = Object.hasOwn(STATUS_SHAPES, status) ? status : "todo";
-  const box = drawIcon(parent, "orbit-ui-status", STATUS_SHAPES[known]);
+  const box = drawIcon(parent, "orbit-ui-status", STATUS_SHAPES[known], label);
   box.dataset.status = known;
+  box.dataset.tone = STATUS_TONES[known];
   return box;
 }
-function priorityIcon(parent, priority) {
+function priorityIcon(parent, priority, { label = "" } = {}) {
   const known = priority === "urgent" || Object.hasOwn(PRIORITY_LEVELS, priority) ? priority : "none";
-  const box = drawIcon(parent, "orbit-ui-priority", priorityShapes(known));
+  const box = drawIcon(parent, "orbit-ui-priority", priorityShapes(known), label);
   box.dataset.priority = known;
   return box;
 }
@@ -544,6 +652,6 @@ function relativeTime(ms, now = Date.now()) {
 }
 
 module.exports = {
-  el, button, iconButton, inlineLink, segmented, toolbar, search, filterChip, valueChip, popover, popSection, popRow, switchControl, group, rows, row, cell,
-  statusIcon, priorityIcon, spinner, empty, relativeTime,
+  el, fillIcon, button, iconButton, inlineLink, segmented, toolbar, search, filterChip, valueChip, popover, popSection, popRow, switchControl, group, rows, row, cell,
+  statusIcon, priorityIcon, spinner, empty, relativeTime, STATUS_TONES, PRIORITY_TONES,
 };

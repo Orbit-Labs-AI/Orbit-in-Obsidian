@@ -8,6 +8,7 @@ const {
   renderSafeMarkdown,
   escapeHtmlOutsideCode,
   safeUrl,
+  splitPlainTextParagraphs,
 } = require("../markdown/safe-markdown.js");
 
 function makeNode(tag, attrs = {}, children = []) {
@@ -103,5 +104,132 @@ describe("orbit-core markdown/safe-markdown", () => {
     assert.equal(httpsLink.hasAttribute("href"), true);
     assert.equal(beaconImg.hasAttribute("src"), false);
     assert.equal(beaconImg.hasAttribute("srcset"), false);
+  });
+});
+
+describe("orbit-core safe Markdown escaping rules", () => {
+  it("splitPlainTextParagraphs gives the paragraphs of plain text that needs no renderer, and null for anything Markdown would change", () => {
+    assert.deepEqual(splitPlainTextParagraphs("One line"), ["One line"]);
+    assert.deepEqual(splitPlainTextParagraphs("First\r\n\r\nSecond\n"), ["First", "Second"]);
+    assert.equal(splitPlainTextParagraphs("Two\nlines"), null);
+    assert.equal(splitPlainTextParagraphs("**bold**"), null);
+    assert.equal(splitPlainTextParagraphs("- item"), null);
+    assert.equal(splitPlainTextParagraphs("   "), null);
+  });
+
+  it("keeps < inside an indented code block, and still escapes an indented paragraph of a list item", () => {
+    assert.equal(escapeHtmlOutsideCode("Intro\n\n    <div>code</div>\n\nAfter <b>x</b>"), "Intro\n\n    <div>code</div>\n\nAfter &lt;b>x&lt;/b>");
+    assert.equal(escapeHtmlOutsideCode("- item\n\n    <b>in the item</b>"), "- item\n\n    &lt;b>in the item&lt;/b>");
+    assert.equal(escapeHtmlOutsideCode("[^1]: Note.\n\n    <img src=\"https://t.test/p.png\">"), "[^1]: Note.\n\n    &lt;img src=\"https://t.test/p.png\">");
+  });
+
+  it("writes < inside math as \\lt, so math renders and nothing becomes HTML", () => {
+    assert.equal(escapeHtmlOutsideCode("Inline $a<b$ and $$c<d$$ here <i>x</i>"), "Inline $a\\lt b$ and $$c\\lt d$$ here &lt;i>x&lt;/i>");
+    assert.equal(escapeHtmlOutsideCode("$$\na<b\n$$\n<b>after</b>"), "$$\na\\lt b\n$$\n&lt;b>after&lt;/b>");
+    assert.equal(escapeHtmlOutsideCode("costs $5 <img src=x> and $10"), "costs $5 &lt;img src=x> and $10");
+  });
+
+  it("leaves a backslash-escaped < and a < that starts no tag as written", () => {
+    assert.equal(escapeHtmlOutsideCode("\\<b> stays, a < b stays, <3 stays, <b> goes"), "\\<b> stays, a < b stays, <3 stays, &lt;b> goes");
+    assert.equal(escapeHtmlOutsideCode("\\\\<b>"), "\\\\&lt;b>");
+  });
+
+  it("turns remote images into their alt text, inline or by reference, and keeps local images and embeds", () => {
+    const md = [
+      "![pixel](https://tracker.test/p.png) ![local](Attachments/a.png) ![[embed.png]]",
+      "![ref image][r] ![r][] ![r] ![[r]] ![safe][s]",
+      "`![code](https://kept.test/c.png)`",
+      "",
+      "[r]: https://tracker.test/q.png",
+      "[s]: Attachments/s.png",
+    ].join("\n");
+    assert.equal(escapeHtmlOutsideCode(md), [
+      "pixel ![local](Attachments/a.png) ![[embed.png]]",
+      "ref image r r ![[r]] ![safe][s]",
+      "`![code](https://kept.test/c.png)`",
+      "",
+      "[r]: https://tracker.test/q.png",
+      "[s]: Attachments/s.png",
+    ].join("\n"));
+    assert.equal(escapeHtmlOutsideCode("![x](//cdn.test/a.png) ![y](<https://t.test/a b.png>)"), "x y");
+  });
+});
+
+describe("orbit-core safe Markdown rendering", async () => {
+  const { createEnvironment, loadOrbitModule } = await import("./helpers/kit-dom.mjs");
+  function renderer({ render = null } = {}) {
+    const calls = [];
+    class Component { constructor() { this.children = []; } addChild(child) { this.children.push(child); return child; } removeChild(child) { this.children = this.children.filter(item => item !== child); } }
+    const MarkdownRenderer = {
+      async render(app, markdown, container, sourcePath, component) {
+        calls.push(markdown);
+        if (render) return render(markdown, container);
+        const p = container.ownerDocument.createElement("p");
+        p.textContent = `rendered:${markdown}`;
+        container.appendChild(p);
+      },
+    };
+    const module = loadOrbitModule("markdown/safe-markdown.js", { obsidian: { MarkdownRenderer, Component } });
+    return { module, calls, Component };
+  }
+
+  it("draws plain text at once without the renderer, also when a component is given", async () => {
+    const env = createEnvironment();
+    const { module, calls, Component } = renderer();
+    const target = env.element("div");
+    await module.renderSafeMarkdown({}, "Just words.\n\nTwo paragraphs.", target, "n.md", new Component());
+    assert.equal(calls.length, 0);
+    assert.deepEqual(target.children.map(node => node.textContent), ["Just words.", "Two paragraphs."]);
+  });
+
+  it("liveMarkdown shows the text instead of rejecting when rendering fails, and a superseded render never overwrites newer text", async () => {
+    const env = createEnvironment();
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const { module, Component } = renderer({
+      render: async (markdown, container) => {
+        if (markdown.includes("boom")) throw new Error("renderer failed");
+        if (markdown.includes("slow")) await gate;
+        const p = container.ownerDocument.createElement("p");
+        p.textContent = `rendered:${markdown}`;
+        container.appendChild(p);
+      },
+    });
+    const owner = new Component();
+    const target = env.element("div");
+    const live = module.liveMarkdown({}, owner, target, "n.md");
+    await live.update("**boom**");
+    assert.equal(target.textContent, "**boom**");
+    const slow = live.update("**slow**");
+    await live.update("**fast**");
+    release();
+    await slow;
+    assert.equal(target.textContent, "rendered:**fast**");
+    live.dispose();
+    assert.equal(owner.children.length, 0);
+  });
+
+  it("the strict policy blocks svg, math and media, turns remote images into their alt text and keeps only safe links", () => {
+    const env = createEnvironment();
+    const { module } = renderer();
+    const root = env.element("div");
+    Object.defineProperty(Object.getPrototypeOf(root), "attributes", { configurable: true, get() { return [...this.attributeMap].map(([name, value]) => ({ name, value })); } });
+    const svg = env.element("svg", { parent: root });
+    const video = env.element("video", { parent: root });
+    const remote = env.element("img", { parent: root, attributes: { src: "https://tracker.test/p.png", alt: "chart" } });
+    const local = env.element("img", { parent: root, attributes: { src: "app://local/a.png", alt: "local" } });
+    const styled = env.element("span", { parent: root, attributes: { style: "color: red" } });
+    const safe = env.element("a", { parent: root, attributes: { href: "https://example.com", "data-href": "https://example.com" } });
+    const internal = env.element("a", { parent: root, attributes: { href: "obsidian://open?vault=x", "data-href": "obsidian://open" } });
+    module.sanitizeRenderedDom(root, { policy: "strict" });
+    assert.equal(svg.parentNode, null);
+    assert.equal(video.parentNode, null);
+    assert.equal(remote.parentNode, null);
+    assert.equal(local.parentNode, null);
+    assert.ok(root.textContent.includes("chart") && root.textContent.includes("local"));
+    assert.equal(styled.getAttribute("style"), null);
+    assert.equal(safe.getAttribute("href"), "https://example.com");
+    assert.equal(internal.getAttribute("href"), null);
+    assert.equal(internal.getAttribute("data-href"), null);
   });
 });

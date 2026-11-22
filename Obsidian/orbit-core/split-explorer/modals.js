@@ -7,9 +7,35 @@ const {
   Setting,
   TFolder,
 } = require('obsidian');
-const { AGENT, HISTORY_PAGE, ICONS } = require('./constants');
+const { AGENT, HISTORY_PAGE, HISTORY_SKELETON_ROWS, ICONS, PATH_SUGGESTION_LIMIT } = require('./constants');
 const { isRoot } = require('./classifier');
-const { getT } = require('./strings-core');
+const { getT, prepareKitText } = require('./strings-core');
+
+function loadingKit() {
+  prepareKitText();
+  return { ...require('../ui/load-state'), ...require('../ui/loading') };
+}
+
+function hasListedEntries(entries) {
+  return Array.isArray(entries) && entries.some((entry) => entry.type !== 'rename');
+}
+
+function comparePaths(a, b) {
+  return a.path.length - b.path.length || a.path.localeCompare(b.path);
+}
+
+function keepBest(best, item, limit) {
+  if (best.length === limit && comparePaths(item, best[limit - 1]) >= 0) return;
+  let low = 0;
+  let high = best.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (comparePaths(best[middle], item) <= 0) low = middle + 1;
+    else high = middle;
+  }
+  best.splice(low, 0, item);
+  if (best.length > limit) best.pop();
+}
 
 class UnavailableView extends ItemView {
   constructor(leaf, type = 'split-explorer-agent') {
@@ -99,7 +125,9 @@ class HistoryModal extends Modal {
     super(app);
     this.plugin = plugin;
     this.limit = HISTORY_PAGE;
-    this.refresh = () => this.render();
+    this.historyLoad = null;
+    this.historySurface = null;
+    this.refresh = () => this.historyLoad?.request(() => this.plugin.loadHistory(), { quiet: true });
   }
 
   onOpen() {
@@ -111,35 +139,63 @@ class HistoryModal extends Modal {
 
   onClose() {
     this.plugin.historyViews.delete(this.refresh);
+    this.stopLoading();
     this.contentEl.empty();
     this.plugin.settleGit?.();
   }
 
-  async render() {
+  stopLoading() {
+    this.historyLoad?.destroy();
+    this.historySurface?.destroy();
+    this.historyLoad = null;
+    this.historySurface = null;
+  }
+
+  render() {
     const t = getT();
-    const entries = await this.plugin.loadHistory();
     const { contentEl } = this;
+    this.stopLoading();
     contentEl.empty();
     contentEl.createEl('p', { cls: 'setting-item-description', text: t.modalDesc });
     if (!this.plugin.settings.history) contentEl.createEl('p', { cls: 'split-explorer-warning', text: t.historyOffNote });
-    if (this.plugin.historyReadFailed) contentEl.createEl('p', { cls: 'split-explorer-warning', text: t.historyBlocked });
     new Setting(contentEl)
       .setName(t.saveSplit)
       .setDesc(t.saveSplitDesc)
       .addButton((button) => button.setButtonText(t.save).onClick(() => this.plugin.promptSnapshot()));
-    const listed = entries.filter((entry) => entry.type !== 'rename');
     const list = contentEl.createDiv({ cls: 'split-explorer-history-list' });
-    if (listed.length === 0) list.createEl('p', { cls: 'setting-item-description', text: t.recentNone });
+    const more = contentEl.createDiv();
+    const { createLoadState, loadSurface } = loadingKit();
+    const surface = loadSurface(list, {
+      skeleton: { shape: 'rows', count: HISTORY_SKELETON_ROWS },
+      render: (content, entries) => this.drawEntries(content, more, entries),
+      renderEmpty: (box) => this.drawEntries(box, more, []),
+      label: t.modalTitle,
+    });
+    this.historySurface = surface;
+    this.historyLoad = createLoadState({ isEmpty: (entries) => !hasListedEntries(entries), onChange: (snapshot) => surface.update(snapshot) });
+    this.historyLoad.request(() => this.plugin.loadHistory());
+  }
+
+  drawEntries(content, more, entries) {
+    const t = getT();
+    content.empty();
+    more.empty();
+    if (this.plugin.historyReadFailed) content.createEl('p', { cls: 'split-explorer-warning', text: t.historyBlocked });
+    const listed = entries.filter((entry) => entry.type !== 'rename');
+    if (listed.length === 0) {
+      content.createEl('p', { cls: 'setting-item-description', text: t.recentNone });
+      return;
+    }
     const add = (build) => {
-      const setting = new Setting(list);
+      const setting = new Setting(content);
       build(setting);
       return setting;
     };
     this.plugin.renderEntries(add, listed.slice(0, this.limit), entries);
     if (listed.length > this.limit) {
-      new Setting(contentEl).addButton((button) => button.setButtonText(t.more).onClick(() => {
+      new Setting(more).addButton((button) => button.setButtonText(t.more).onClick(() => {
         this.limit += HISTORY_PAGE;
-        this.render();
+        this.drawEntries(content, more, entries);
       }));
     }
   }
@@ -150,14 +206,30 @@ class PathSuggest extends AbstractInputSuggest {
     super(app, inputEl);
     this.vault = app.vault;
     this.onPick = onPick;
+    this.paths = null;
+  }
+
+  pathIndex() {
+    if (!this.paths) {
+      this.paths = this.vault.getAllLoadedFiles()
+        .filter((item) => !isRoot(item))
+        .map((item) => ({ item, lower: item.path.toLowerCase() }));
+    }
+    return this.paths;
   }
 
   getSuggestions(query) {
     const wanted = query.trim().toLowerCase();
-    return this.vault.getAllLoadedFiles()
-      .filter((item) => !isRoot(item) && item.path.toLowerCase().includes(wanted))
-      .sort((a, b) => a.path.length - b.path.length || a.path.localeCompare(b.path))
-      .slice(0, 30);
+    const best = [];
+    for (const { item, lower } of this.pathIndex()) {
+      if (lower.includes(wanted)) keepBest(best, item, PATH_SUGGESTION_LIMIT);
+    }
+    return best;
+  }
+
+  close() {
+    this.paths = null;
+    super.close?.();
   }
 
   renderSuggestion(item, el) {
@@ -172,6 +244,8 @@ class PathSuggest extends AbstractInputSuggest {
 }
 
 module.exports = {
+  loadingKit,
+  hasListedEntries,
   UnavailableView,
   ConfirmModal,
   SnapshotModal,

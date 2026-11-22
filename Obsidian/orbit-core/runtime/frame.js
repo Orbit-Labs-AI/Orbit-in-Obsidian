@@ -41,7 +41,7 @@ function reportUncaught(win, error, event = FRAME_UNCAUGHT_EVENT, data = {}) {
   const sink = diagnosticsSinkOf(host);
   if (sink) {
     try {
-      const { errorFields } = require("./diagnostics");
+      const { errorFields } = require("./error-fields");
       sink.push({ plugin: "orbit", level: "error", event, data: { ...data, error: errorFields(error) } });
       return;
     } catch {}

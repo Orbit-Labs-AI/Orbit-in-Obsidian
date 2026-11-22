@@ -11,7 +11,7 @@ export const CORE_BLOCK_END = "/* === orbit-core-styles:end === */";
 export const STALE_BRANCH_FOLDERS = Object.freeze(["orbit-personal"]);
 
 export const MOTION_PROPERTIES = Object.freeze(["transform", "opacity", "color", "background-color", "border-color", "box-shadow", "outline-color", "fill", "stroke"]);
-export const LONG_KEYFRAMES = Object.freeze(["orbit-ui-spin", "orbit-ui-progress", "orbit-ui-pulse", "orbit-board-flash", "orbit-comment-flash", "orbit-comment-flash-line"]);
+export const LONG_KEYFRAMES = Object.freeze(["orbit-ui-spin", "orbit-ui-progress", "orbit-ui-pulse", "orbit-board-flash", "orbit-comment-flash", "orbit-comment-flash-line", "orbit-reveal-fade", "orbit-change-fade", "orbit-change-word"]);
 export const MOTION_TOKEN_MS = Object.freeze({ "--orbit-ui-feedback": 80, "--orbit-ui-fast": 100, "--orbit-ui-slow": 100 });
 export const LONG_MOTION_TOKEN_MS = Object.freeze({ "--orbit-ui-pulse": 1200 });
 export const DELAY_TOKENS = Object.freeze(["--orbit-ui-busy-delay", "--orbit-ui-progress-delay", "--orbit-ui-reveal-delay", "--orbit-ui-feedback", "--orbit-ui-fast", "--orbit-ui-slow"]);

@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 import { execFile as run, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, posix, resolve, win32 } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const defaultExecFile = promisify(run);
@@ -24,6 +25,7 @@ export function pluginIdForOperation(operation, mode = 'auto') {
   const op = String(operation || '');
   if (op.startsWith('notify.')) return 'orbit-notify';
   if (op.startsWith('projects.')) return 'orbit-projects';
+  if (op.startsWith('cards.')) return 'orbit-tweet-card';
   if (mode === 'personal') return 'orbit-personal';
   if (op.startsWith('decision.')) return 'orbit-decisions';
   if (op.startsWith('sync.')) return 'orbit-sync';
@@ -35,6 +37,7 @@ function resolveAutoFallbackExpr(operation, mode) {
   const op = String(operation || '');
   if (op.startsWith('notify.')) return '"orbit-notify"';
   if (op.startsWith('projects.')) return '"orbit-projects"';
+  if (op.startsWith('cards.')) return '"orbit-tweet-card"';
   if (op.startsWith('decision.')) return '(plugins["orbit-decisions"] ? "orbit-decisions" : "orbit-personal")';
   if (op.startsWith('sync.')) return '(plugins["orbit-sync"] ? "orbit-sync" : "orbit-personal")';
   return '(plugins["orbit-identity"] ? "orbit-identity" : "orbit-personal")';
@@ -225,6 +228,14 @@ export async function runCli(defaultMode = 'auto') {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+export function isMainModule(moduleUrl, entry = process.argv[1]) {
+  if (typeof entry !== 'string' || !entry) return false;
+  const real = target => { try { return realpathSync(target); } catch { return target; } };
+  let modulePath;
+  try { modulePath = real(fileURLToPath(moduleUrl)); } catch { return false; }
+  return modulePath === real(resolve(entry));
+}
+
+if (isMainModule(import.meta.url)) {
   await runCli('auto');
 }

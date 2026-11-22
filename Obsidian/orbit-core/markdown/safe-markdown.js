@@ -1,6 +1,6 @@
 "use strict";
 
-const { parseFenceOpen, isFenceClose } = require("./fences");
+const { parseFenceOpen, isFenceClose, opensMathBlock, closesMathBlock } = require("./fences");
 const { ensureKitStyles } = require("../ui/kit-styles");
 
 const BLOCKED_TAGS = new Set([
@@ -57,97 +57,246 @@ function safeUrl(value, attrName = "", tagName = "") {
   return true;
 }
 
-function escapeInlineParagraph(text) {
-  if (!text.includes("<")) return text;
-  if (!text.includes("`")) return text.replaceAll("<", "&lt;");
+const TAG_START = /[A-Za-z/!?]/;
+const INDENTED_CODE = /^(?: {4}|\t)/;
+const CONTAINER_START = /^ {0,3}(?:(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)|\[\^[^\]\n]+\]:)/;
+const REFERENCE_DEFINITION = /^ {0,3}\[([^\]\n]+)\]:[ \t]*(?:<([^>\n]*)>|(\S+))/;
+const REMOTE_URL = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
+const MATH_LESS_THAN = "\\lt ";
+
+const referenceKey = label => label.trim().replace(/\s+/g, " ").toLowerCase();
+
+function isRemoteImageUrl(url) {
+  const cleaned = String(url ?? "").trim().replace(/[\u0000- ]+/g, "");
+  return REMOTE_URL.test(cleaned) && !SAFE_DATA_IMAGE.test(cleaned);
+}
+
+function closingRun(text, from, run) {
+  for (let at = text.indexOf("`", from); at >= 0; at = text.indexOf("`", at)) {
+    let end = at;
+    while (end < text.length && text[end] === "`") end++;
+    if (end - at === run) return end;
+    at = end;
+  }
+  return -1;
+}
+
+function inlineMathEnd(text, start) {
+  if (text.startsWith("$$", start)) {
+    const close = text.indexOf("$$", start + 2);
+    return close > start + 2 && text[close - 1] !== "\\" ? close + 2 : -1;
+  }
+  const first = text[start + 1];
+  if (!first || /\s|\$/.test(first)) return -1;
+  for (let at = start + 1; at < text.length && text[at] !== "\n"; at++) {
+    if (text[at] === "\\") { at++; continue; }
+    if (text[at] !== "$") continue;
+    if (/\s/.test(text[at - 1]) || /\d/.test(text[at + 1] || "")) return -1;
+    return at + 1;
+  }
+  return -1;
+}
+
+function bracketEnd(text, open) {
+  let depth = 0;
+  for (let at = open; at < text.length; at++) {
+    if (text[at] === "\\") { at++; continue; }
+    if (text[at] === "[") depth++;
+    else if (text[at] === "]" && --depth === 0) return at;
+    else if (text[at] === "\n" && text[at + 1] === "\n") return -1;
+  }
+  return -1;
+}
+
+function imageDestination(target) {
+  if (target.startsWith("<")) {
+    const close = target.indexOf(">");
+    return close >= 0 ? target.slice(1, close) : target.slice(1);
+  }
+  return target.split(/\s+/)[0];
+}
+
+function remoteImageAt(text, start, remoteReferences) {
+  if (text[start + 2] === "[") return null;
+  const altEnd = bracketEnd(text, start + 1);
+  if (altEnd < 0) return null;
+  const alt = text.slice(start + 2, altEnd);
+  if (text[altEnd + 1] === "(") {
+    const close = text.indexOf(")", altEnd + 2);
+    if (close < 0) return null;
+    return isRemoteImageUrl(imageDestination(text.slice(altEnd + 2, close).trim())) ? { end: close + 1, alt } : null;
+  }
+  if (text[altEnd + 1] === "[") {
+    const labelEnd = text.indexOf("]", altEnd + 2);
+    if (labelEnd < 0) return null;
+    const label = text.slice(altEnd + 2, labelEnd) || alt;
+    return remoteReferences.has(referenceKey(label)) ? { end: labelEnd + 1, alt } : null;
+  }
+  return remoteReferences.has(referenceKey(alt)) ? { end: altEnd + 1, alt } : null;
+}
+
+function escapeInlineParagraph(text, remoteReferences) {
+  if (!text.includes("<") && !text.includes("![")) return text;
   let out = "";
   let i = 0;
   while (i < text.length) {
-    if (text[i] === "`") {
-      let bs = 0;
-      while (i - 1 - bs >= 0 && text[i - 1 - bs] === "\\") bs++;
+    const ch = text[i];
+    if (ch === "\\") {
+      out += text.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    if (ch === "`") {
       let end = i;
       while (end < text.length && text[end] === "`") end++;
-      const ticks = end - i;
-      if (bs % 2 === 1) {
-        out += text.slice(i, end);
+      const close = closingRun(text, end, end - i);
+      out += text.slice(i, close >= 0 ? close : end);
+      i = close >= 0 ? close : end;
+      continue;
+    }
+    if (ch === "$") {
+      const end = inlineMathEnd(text, i);
+      if (end > 0) {
+        out += text.slice(i, end).replaceAll("<", MATH_LESS_THAN);
         i = end;
         continue;
       }
-      let closeAt = -1;
-      let search = end;
-      while (search < text.length) {
-        const idx = text.indexOf("`", search);
-        if (idx < 0) break;
-        let cEnd = idx;
-        while (cEnd < text.length && text[cEnd] === "`") cEnd++;
-        if (cEnd - idx === ticks) {
-          closeAt = cEnd;
-          break;
-        }
-        search = cEnd;
-      }
-      if (closeAt >= 0) {
-        out += text.slice(i, closeAt);
-        i = closeAt;
+    }
+    if (ch === "!" && text[i + 1] === "[") {
+      const image = remoteImageAt(text, i, remoteReferences);
+      if (image) {
+        out += image.alt;
+        i = image.end;
         continue;
       }
-      out += text.slice(i, end);
-      i = end;
-      continue;
     }
-    const ch = text[i];
-    out += ch === "<" ? "&lt;" : ch;
+    out += ch === "<" && TAG_START.test(text[i + 1] || "") ? "&lt;" : ch;
     i++;
   }
   return out;
 }
 
+function remoteReferencesOf(lines) {
+  const remote = new Set();
+  let fence = null;
+  for (const line of lines) {
+    if (fence) { if (isFenceClose(line, fence)) fence = null; continue; }
+    fence = parseFenceOpen(line);
+    if (fence) continue;
+    const definition = REFERENCE_DEFINITION.exec(line);
+    if (definition && isRemoteImageUrl(definition[2] ?? definition[3])) remote.add(referenceKey(definition[1]));
+  }
+  return remote;
+}
+
 function escapeHtmlOutsideCode(markdown) {
   const text = String(markdown ?? "");
-  if (!text.includes("<")) return text;
-  if (!text.includes("`") && !text.includes("~")) return text.replaceAll("<", "&lt;");
+  if (!text.includes("<") && !text.includes("![")) return text;
   const parts = text.split(/(\r?\n)/);
+  const remoteReferences = text.includes("![") ? remoteReferencesOf(parts.filter((_, index) => index % 2 === 0)) : new Set();
   const out = [];
   let fence = null;
+  let math = false;
   let chunk = [];
+  let previousBlank = true;
+  let inList = false;
+  let inCode = false;
 
   const flushChunk = () => {
     if (!chunk.length) return;
-    out.push(escapeInlineParagraph(chunk.join("")));
+    out.push(escapeInlineParagraph(chunk.join(""), remoteReferences));
     chunk = [];
   };
 
   for (let i = 0; i < parts.length; i += 2) {
     const line = parts[i];
     const eol = parts[i + 1] || "";
-    if (!fence) {
-      const open = parseFenceOpen(line);
-      if (open) {
-        flushChunk();
-        fence = open;
-        out.push(line, eol);
-        continue;
-      }
-      if (!line.trim()) {
-        chunk.push(line, eol);
-        flushChunk();
-        continue;
-      }
-      chunk.push(line, eol);
-    } else {
+    const blank = !line.trim();
+    if (fence) {
       out.push(line, eol);
       if (isFenceClose(line, fence)) fence = null;
+      previousBlank = false;
+      continue;
     }
+    if (math) {
+      out.push(line.replaceAll("<", MATH_LESS_THAN), eol);
+      if (closesMathBlock(line)) math = false;
+      previousBlank = false;
+      continue;
+    }
+    if (!blank) inCode = INDENTED_CODE.test(line) && !inList && (previousBlank || inCode);
+    if (inCode && !blank) {
+      flushChunk();
+      out.push(line, eol);
+      previousBlank = false;
+      continue;
+    }
+    const open = blank ? null : parseFenceOpen(line);
+    if (open || (!blank && opensMathBlock(line))) {
+      flushChunk();
+      if (open) { fence = open; out.push(line, eol); }
+      else { math = true; out.push(line.replaceAll("<", MATH_LESS_THAN), eol); }
+      previousBlank = false;
+      continue;
+    }
+    if (!blank) inList = CONTAINER_START.test(line) || (inList && /^\s/.test(line));
+    chunk.push(line, eol);
+    if (blank) flushChunk();
+    previousBlank = blank;
   }
   flushChunk();
   return out.join("");
 }
 
-function sanitizeRenderedDom(root, { extraBlockedTags = [] } = {}) {
+const STRICT_BLOCKED_TAGS = new Set(["SVG", "MATH", "AUDIO", "VIDEO", "SOURCE", "TRACK", "PICTURE", "CANVAS", "INPUT", "BUTTON", "TEXTAREA", "SELECT", "OPTION"]);
+const STRICT_REMOVED_ATTRS = new Set(["srcdoc", "formaction", "xlink:href", "action", "ping", "background", "poster", "srcset", "style"]);
+const STRICT_LINK_ATTRS = new Set(["href", "data-href"]);
+
+function urlScheme(value) {
+  const cleaned = String(value ?? "").replace(/[\u0000- \u007f]+/g, "");
+  if (cleaned.startsWith("//") || cleaned.startsWith("\\\\")) return "network";
+  return /^([a-z][a-z0-9+.-]*):/i.exec(cleaned)?.[1].toLowerCase() || "";
+}
+
+function replaceContent(container, nodes) {
+  if (typeof container.replaceChildren === "function") container.replaceChildren(...nodes);
+  else {
+    container.textContent = "";
+    for (const node of nodes) container.appendChild?.(node);
+  }
+}
+
+function sanitizeStrictNode(node, tag) {
+  if (tag === "IMG" && urlScheme(node.getAttribute?.("src"))) {
+    const alt = node.getAttribute?.("alt") || "";
+    if (alt && node.ownerDocument?.createTextNode && node.parentNode?.insertBefore) node.parentNode.insertBefore(node.ownerDocument.createTextNode(alt), node);
+    node.remove();
+    return false;
+  }
+  for (const attr of Array.from(node.attributes || [])) {
+    const name = String(attr.name || "").toLowerCase();
+    if (STRICT_REMOVED_ATTRS.has(name)) node.removeAttribute(attr.name);
+    else if (STRICT_LINK_ATTRS.has(name)) {
+      const scheme = urlScheme(attr.value);
+      if (scheme && !ALLOWED_PROTOCOLS.has(scheme)) {
+        node.removeAttribute(attr.name);
+        if (tag === "A") {
+          node.removeAttribute("href");
+          node.removeAttribute("data-href");
+          node.removeAttribute("target");
+          node.classList?.remove?.("external-link", "internal-link");
+        }
+      }
+    } else if ((name === "src" || name === "data") && urlScheme(attr.value)) node.removeAttribute(attr.name);
+  }
+  return true;
+}
+
+function sanitizeRenderedDom(root, { extraBlockedTags = [], policy = "default" } = {}) {
   if (!root || typeof root.querySelectorAll !== "function") return root;
-  const blocked = extraBlockedTags.length
-    ? new Set([...BLOCKED_TAGS, ...extraBlockedTags.map(t => String(t).toUpperCase())])
+  const strict = policy === "strict";
+  const blocked = extraBlockedTags.length || strict
+    ? new Set([...BLOCKED_TAGS, ...(strict ? STRICT_BLOCKED_TAGS : []), ...extraBlockedTags.map(t => String(t).toUpperCase())])
     : BLOCKED_TAGS;
 
   const nodes = root.querySelectorAll("*");
@@ -159,6 +308,7 @@ function sanitizeRenderedDom(root, { extraBlockedTags = [] } = {}) {
       node.remove();
       continue;
     }
+    if (strict && !sanitizeStrictNode(node, tag)) continue;
 
     const rawAttrs = node.attributes;
     if (!rawAttrs) continue;
@@ -195,26 +345,15 @@ function sanitizeRenderedDom(root, { extraBlockedTags = [] } = {}) {
 async function renderSafeMarkdown(app, markdown, container, sourcePath = "", component = null, options = {}) {
   ensureKitStyles(container, "base");
   const source = String(markdown ?? "");
-  if (!component
-    && !options?.extraBlockedTags?.length
-    && container?.ownerDocument
-    && typeof container.ownerDocument.createElement === "function"
-    && typeof container.replaceChildren === "function") {
+  const doc = container?.ownerDocument;
+  if (!options?.extraBlockedTags?.length && typeof doc?.createElement === "function") {
     const plainParagraphs = splitPlainTextParagraphs(source);
     if (plainParagraphs) {
-      if (plainParagraphs.length === 1) {
-        const p = container.ownerDocument.createElement("p");
-        p.textContent = plainParagraphs[0];
-        container.replaceChildren(p);
-      } else {
-        const nodes = new Array(plainParagraphs.length);
-        for (let i = 0; i < plainParagraphs.length; i++) {
-          const p = container.ownerDocument.createElement("p");
-          p.textContent = plainParagraphs[i];
-          nodes[i] = p;
-        }
-        container.replaceChildren(...nodes);
-      }
+      replaceContent(container, plainParagraphs.map(text => {
+        const paragraph = doc.createElement("p");
+        paragraph.textContent = text;
+        return paragraph;
+      }));
       return container;
     }
   }
@@ -233,10 +372,10 @@ async function renderSafeMarkdown(app, markdown, container, sourcePath = "", com
     rendered = false;
   }
 
-  if (!rendered && container?.ownerDocument) {
-    const p = container.ownerDocument.createElement("p");
-    p.textContent = source;
-    container.replaceChildren(p);
+  if (!rendered && typeof doc?.createElement === "function") {
+    const paragraph = doc.createElement("p");
+    paragraph.textContent = source;
+    replaceContent(container, [paragraph]);
   }
 
   sanitizeRenderedDom(container, options);
@@ -248,52 +387,56 @@ function liveMarkdown(app, owner, target, sourcePath = "", { className = "orbit-
   let currentJob = null;
   let disposed = false;
 
+  const release = component => {
+    if (component && owner?.removeChild) {
+      try { owner.removeChild(component); } catch { return; }
+    }
+  };
+
   const dispose = () => {
     disposed = true;
     latest++;
-    if (currentJob?.component && owner?.removeChild) {
-      try { owner.removeChild(currentJob.component); } catch {}
-    }
+    release(currentJob?.component);
     currentJob = null;
   };
 
   async function update(text) {
     const gen = ++latest;
-    const prev = currentJob;
-    if (prev?.component && owner?.removeChild) {
-      try { owner.removeChild(prev.component); } catch {}
-    }
-    const obsidian = (() => { try { return require("obsidian"); } catch { return null; } })();
+    release(currentJob?.component);
+    const obsidian = getObsidianModule();
     const Comp = obsidian?.Component;
     const component = typeof Comp === "function" ? new Comp() : null;
     if (component && owner?.addChild) owner.addChild(component);
     const doc = target.ownerDocument || globalThis.document;
     const scratch = doc.createElement("div");
     scratch.className = className;
-    const job = { gen, target: scratch, component };
-    currentJob = job;
+    currentJob = { gen, target: scratch, component };
 
-    const resolvedPath = typeof sourcePath === "function" ? sourcePath() : sourcePath;
-    await renderSafeMarkdown(app, text || "", scratch, resolvedPath, component || owner, sanitize);
+    const source = String(text || "");
+    let failed = false;
+    try {
+      const resolvedPath = typeof sourcePath === "function" ? sourcePath() : sourcePath;
+      await renderSafeMarkdown(app, source, scratch, resolvedPath, component || owner, sanitize);
+    } catch {
+      failed = true;
+    }
 
     if (disposed || gen !== latest) {
-      if (component && owner?.removeChild) {
-        try { owner.removeChild(component); } catch {}
-      }
+      release(component);
       return;
     }
     if (!target.className && className) target.className = className;
+    if (failed) {
+      replaceContent(target, []);
+      target.textContent = source;
+      return;
+    }
     const nodes = scratch.childNodes?.length
       ? [...scratch.childNodes]
       : (scratch.children?.length ? [...scratch.children] : null);
-    if (nodes) {
-      if (typeof target.replaceChildren === "function") target.replaceChildren(...nodes);
-      else {
-        target.textContent = "";
-        for (const node of nodes) target.appendChild?.(node);
-      }
-    } else {
-      if (typeof target.replaceChildren === "function") target.replaceChildren();
+    if (nodes) replaceContent(target, nodes);
+    else {
+      replaceContent(target, []);
       target.textContent = scratch.textContent || "";
     }
   }
@@ -307,5 +450,6 @@ module.exports = {
   liveMarkdown,
   escapeHtmlOutsideCode,
   safeUrl,
+  splitPlainTextParagraphs,
   BLOCKED_TAGS,
 };

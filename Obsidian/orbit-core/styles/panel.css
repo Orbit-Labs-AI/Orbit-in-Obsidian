@@ -142,6 +142,10 @@ body .orbit-ui-segmented.has-thumb > button:is([aria-current="true"], [aria-pres
 body .orbit-ui-segmented > button svg { flex: 0 0 auto; width: 14px; height: 14px; }
 body .orbit-ui-segmented.mod-icons > button { width: var(--orbit-ui-control); padding: 0; }
 body .orbit-ui-segmented.mod-icons > button svg { width: 16px; height: 16px; }
+.orbit-ui-toolbar:has(.orbit-ui-segmented.mod-collapse) { container: orbit-ui-toolbar / inline-size; }
+@container orbit-ui-toolbar (max-width: 440px) {
+  body .orbit-ui-segmented.mod-collapse > button > .orbit-ui-segmented-label { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+}
 .orbit-ui-segmented .orbit-ui-count:not(.mod-accent) { min-width: 0; height: auto; padding: 0; background: none; color: var(--text-faint); font-weight: 500; }
 body .orbit-ui-segmented > button:is([aria-current="true"], [aria-pressed="true"], [aria-selected="true"], [aria-checked="true"], .is-active) .orbit-ui-count:not(.mod-accent) { color: var(--text-muted); }
 
@@ -197,7 +201,6 @@ details.orbit-ui-section[open] > .orbit-ui-section-header::before { transform: t
   transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;
 }
 .orbit-ui-modal details.orbit-ui-section[open] > .orbit-ui-section-header::after { margin-top: -5px; transform: rotate(45deg); }
-.orbit-ui-stack { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 
 .orbit-ui-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 24px 12px; color: var(--text-muted); font-size: 13px; line-height: 1.5; text-align: center; }
 .orbit-ui-empty svg:not(.orbit-ui-btn svg) { width: 22px; height: 22px; color: var(--text-faint); }
@@ -253,18 +256,8 @@ body button.orbit-ui-filter-chip-remove:hover { background: var(--orbit-ui-press
 body button.orbit-ui-filter-chip-remove svg { width: 12px; height: 12px; }
 body :is(button.orbit-ui-filter-chip-open, button.orbit-ui-filter-chip-remove):focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }
 
-.orbit-ui-popover {
-  position: fixed; z-index: var(--layer-menu, 65); display: flex; flex-direction: column; box-sizing: border-box;
-  min-width: 220px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); padding: 4px; overflow-y: auto; overscroll-behavior: contain;
-  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-m); background: var(--orbit-ui-pop-bg); box-shadow: var(--orbit-ui-shadow-pop);
-  color: var(--text-normal); font: 400 13px / 1.4 var(--font-interface); text-align: start;
-  animation: orbit-ui-pop-in var(--orbit-ui-fast) var(--orbit-ui-ease);
-}
-.orbit-ui-popover[data-side="top"] { animation-name: orbit-ui-pop-in-above; }
-.orbit-ui-popover:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; }
+body .orbit-ui-popover { min-width: 220px; }
 .orbit-ui-popover [hidden] { display: none !important; }
-@keyframes orbit-ui-pop-in { from { opacity: 0; transform: translateY(4px); } }
-@keyframes orbit-ui-pop-in-above { from { opacity: 0; transform: translateY(-4px); } }
 .orbit-ui-pop-section { display: flex; flex-direction: column; min-width: 0; padding: 2px 0; }
 .orbit-ui-pop-section + .orbit-ui-pop-section { margin: 2px -4px 0; padding: 4px 4px 2px; border-top: var(--orbit-ui-hairline); }
 .orbit-ui-pop-title { padding: 6px 8px 4px; color: var(--text-muted); font: 500 12px / 1.3 var(--font-interface); }
@@ -284,7 +277,7 @@ body .orbit-ui-pop-icon svg { width: 16px; height: 16px; }
 .orbit-ui-pop-control { display: inline-flex; flex: none; align-items: center; gap: 6px; margin-inline-start: auto; }
 .orbit-ui-pop-control:empty { display: none; }
 .orbit-ui-pop-check { width: 16px; height: 16px; color: var(--text-accent); opacity: 0; }
-.orbit-ui-pop-row[aria-pressed="true"] .orbit-ui-pop-check { opacity: 1; }
+.orbit-ui-pop-row:is([aria-pressed="true"], [aria-checked="true"]) .orbit-ui-pop-check { opacity: 1; }
 
 body button.orbit-ui-switch {
   position: relative; display: inline-block; flex: none; box-sizing: border-box; width: 28px; height: 16px; min-width: 0; padding: 0; margin: 0;
@@ -307,6 +300,7 @@ body button.orbit-ui-switch:disabled { opacity: .5; cursor: not-allowed; }
 
 .orbit-ui-rows { --orbit-ui-cols: minmax(0, 1fr); --orbit-ui-row-h: var(--orbit-ui-row); display: flex; flex-direction: column; min-width: 0; }
 .orbit-ui-rows.mod-compact { --orbit-ui-row-h: var(--orbit-ui-row-compact); }
+.orbit-ui-rows.mod-long > .orbit-ui-row { content-visibility: auto; contain-intrinsic-size: auto var(--orbit-ui-row-h); }
 .orbit-ui-row {
   display: grid; grid-template-columns: var(--orbit-ui-cols); grid-template-rows: var(--orbit-ui-row-h); align-items: center; column-gap: 8px;
   min-width: 0; padding-inline: 8px; border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); font-size: 13px; line-height: 1.3;
@@ -350,7 +344,7 @@ body .orbit-ui-group-chevron svg, body .orbit-ui-group-icon svg { width: 14px; h
 .orbit-ui-group-body { display: grid; grid-template-rows: 1fr; }
 .orbit-ui-group:not(.is-open) > .orbit-ui-group-body { grid-template-rows: 0fr; visibility: hidden; }
 .orbit-ui-group-inner { min-height: 0; overflow: clip; transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease); }
-.orbit-ui-group:not(.is-open) > .orbit-ui-group-body > .orbit-ui-group-inner { opacity: 0; transform: translateY(-4px); }
+.orbit-ui-group:not(.is-open) > .orbit-ui-group-body > .orbit-ui-group-inner { opacity: 0; transform: translateY(-4px); content-visibility: hidden; }
 
 .orbit-ui-thead {
   position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: var(--orbit-ui-cols); align-items: center; column-gap: 8px;
@@ -374,7 +368,7 @@ body button.orbit-ui-th:focus-visible { outline: 2px solid var(--orbit-ui-focus-
 
 .orbit-ui-status, .orbit-ui-priority { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 14px; height: 14px; color: var(--text-muted); }
 body .orbit-ui-status svg, body .orbit-ui-priority svg { display: block; width: 14px; height: 14px; overflow: visible; }
-.orbit-ui-status:is([data-status="backlog"], [data-status="canceled"]), .orbit-ui-priority[data-priority="none"] { color: var(--text-faint); }
+.orbit-ui-status:is([data-status="backlog"], [data-status="canceled"], [data-status="archived"]), .orbit-ui-priority[data-priority="none"] { color: var(--text-faint); }
 .orbit-ui-status[data-status="in-progress"] { color: rgb(var(--color-yellow-rgb)); }
 .orbit-ui-status[data-status="in-review"] { color: rgb(var(--color-green-rgb)); }
 .orbit-ui-status[data-status="done"] { color: var(--interactive-accent); }
@@ -428,7 +422,6 @@ body .orbit-ui-avatar-filter > button.orbit-ui-btn { margin-inline-start: 2px; }
   body button.orbit-ui-th,
   .orbit-ui-card, details.orbit-ui-section > .orbit-ui-section-header::before, .orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::after, .orbit-ui-card-actions { transition: none; }
   body button.orbit-ui-btn:active:not(:disabled, [aria-disabled="true"]) { transform: none; }
-  .orbit-ui-popover { animation: none; }
   .orbit-ui-spinner, body :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading::before { animation-duration: 1.6s; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -465,7 +458,7 @@ body .orbit-ui-avatar-filter > button.orbit-ui-btn { margin-inline-start: 2px; }
 @media (prefers-reduced-motion: reduce) { .orbit-ui-pane-header::before, .orbit-ui-pane-divider::after { transition: none; } }
 
 body :is(button.orbit-ui-btn, button.orbit-ui-icon-btn, .orbit-ui-btn-badge, .orbit-ui-btn-group, .orbit-ui-kbd, .orbit-ui-count, .orbit-ui-segmented,
-  .orbit-ui-segmented > button, .orbit-ui-toolbar, .orbit-ui-toolbar-start, .orbit-ui-toolbar-end, .orbit-ui-meta, .orbit-ui-section-header, .orbit-ui-stack,
+  .orbit-ui-segmented > button, .orbit-ui-toolbar, .orbit-ui-toolbar-start, .orbit-ui-toolbar-end, .orbit-ui-meta, .orbit-ui-section-header,
   .orbit-ui-empty, .orbit-ui-empty-icon, .orbit-ui-search, .orbit-ui-search-icon, .orbit-ui-filter-chip, .orbit-ui-filter-chip-open, button.orbit-ui-filter-chip-remove,
   .orbit-ui-popover, .orbit-ui-pop-section, .orbit-ui-pop-row, .orbit-ui-pop-icon, .orbit-ui-pop-control, button.orbit-ui-switch, .orbit-ui-rows, .orbit-ui-row,
   .orbit-ui-cell.mod-icon, .orbit-ui-cell.mod-actions, .orbit-ui-cell.mod-chips, .orbit-ui-group, .orbit-ui-group-header, button.orbit-ui-group-toggle,

@@ -2,7 +2,7 @@
 
 const { TFolder } = require('obsidian');
 const { parseFenceOpen, isFenceClose, isMathFenceLine } = require('../markdown/fences');
-const { safeVaultPath } = require('./settings-core');
+const { safeVaultPath, errorInfo } = require('./settings-core');
 const { parentOf } = require('./hidden');
 
 function inside(path, folder) {
@@ -61,28 +61,34 @@ function checkOp(ops, op, kind) {
   return 'unsafe';
 }
 
-function invalidOp(ops, kind) {
-  for (let index = 0; index < ops.length; index++) {
-    const op = ops[index];
-    const reason = checkOp(ops.slice(0, index), op, kind);
-    if (reason && reason !== 'present' && !(op.kind === 'rmdir' && reason === 'missing')) return { op, reason };
+function hasFolderAbove(lowerPath, folders) {
+  if (folders.has('')) return true;
+  for (let slash = lowerPath.indexOf('/'); slash >= 0; slash = lowerPath.indexOf('/', slash + 1)) {
+    if (folders.has(lowerPath.slice(0, slash))) return true;
   }
-  return null;
+  return false;
 }
 
 function outermost(items) {
+  const entries = items.map((item) => ({ item, lower: String(item.path).toLowerCase() }));
+  const folders = new Set(entries.filter(({ item }) => item.folder).map(({ lower }) => lower));
   const seen = new Set();
-  return items.filter((item) => {
-    const key = item.path.toLowerCase();
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return !items.some((other) => other.folder && other.path.toLowerCase() !== key && inside(item.path, other.path));
-  });
+  return entries.filter(({ lower }) => {
+    if (seen.has(lower)) return false;
+    seen.add(lower);
+    return lower === '' || !hasFolderAbove(lower, folders);
+  }).map(({ item }) => item);
 }
 
 function outermostItems(items) {
-  const unique = [...new Set(items)];
-  return unique.filter((item) => !unique.some((other) => other !== item && other instanceof TFolder && inside(item.path, other.path)));
+  const entries = [...new Set(items)].map((item) => ({ item, lower: String(item.path).toLowerCase() }));
+  const folderCounts = new Map();
+  for (const { item, lower } of entries) if (item instanceof TFolder) folderCounts.set(lower, (folderCounts.get(lower) ?? 0) + 1);
+  const folders = new Set(folderCounts.keys());
+  return entries.filter(({ item, lower }) => {
+    const sameNamed = (folderCounts.get(lower) ?? 0) - (item instanceof TFolder ? 1 : 0);
+    return sameNamed === 0 && (lower === '' || !hasFolderAbove(lower, folders));
+  }).map(({ item }) => item);
 }
 
 function planDrop(items, target, { archive = null, kind, children = () => [], date = '', label = 'archived', realPath = () => null } = {}) {
@@ -325,11 +331,11 @@ function relinkMoved(text, from, to, { exists, moved = (path) => path }) {
     let path = part;
     try { path = decodeURIComponent(part); } catch {}
     if (!path) return raw;
-    const now = resolveLink(newDir, path);
-    if (now && exists(now)) return raw;
     const before = resolveLink(oldDir, path);
     const target = before && moved(before);
     if (!target || !exists(target)) return raw;
+    const now = resolveLink(newDir, path);
+    if (now && now.toLowerCase() === target.toLowerCase()) return raw;
     const link = relativeLink(newDir, target);
     if (angle) return `<${link}${subpath}>`;
     const encoded = /%(?!20)[0-9a-f]{2}/i.test(part) ? encodeURI(link) : link.replace(/ /g, '%20');
@@ -398,7 +404,6 @@ module.exports = {
   traceOps,
   kindAfter,
   checkOp,
-  invalidOp,
   outermost,
   outermostItems,
   planDrop,
@@ -406,4 +411,5 @@ module.exports = {
   resolveLink,
   relativeLink,
   relinkMoved,
+  errorInfo,
 };

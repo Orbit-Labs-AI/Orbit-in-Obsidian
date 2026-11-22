@@ -2,8 +2,8 @@
 
 const { digest } = require("../markdown/markdown");
 const { safePath } = require("../storage/vault-paths");
+const { UUID_RE: UUID } = require("../runtime/ids");
 const HASH = /^[0-9a-f]{64}$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const normalized = text => (text.indexOf("\r") === -1 && text.charCodeAt(0) !== 0xfeff
   ? text
   : text.replace(/\r\n/g, "\n").replace(/^\uFEFF/, ""));
@@ -99,10 +99,32 @@ const RANK = { selected: 3, mapped: 2, confirmed: 1 };
 const EDGE = [24, 16, 12, 8, 6, 4, 3], ALIGNED = 6, KEEP = 0.75;
 const DOC_CACHE_MAX = 32;
 const DOC_CACHE_MAX_LEN = 262144;
+const DOC_CACHE_MAX_CHARS = 4 * 1024 * 1024;
+const LARGE_DOC_CACHE_MAX = 2;
 const ANCHOR_RES_CACHE_MAX = 512;
 const docCache = new Map();
-let largeDocEntry = null;
+const largeDocCache = new Map();
 const lineStartsCache = new Map();
+const cachedChars = new Map([[docCache, 0], [largeDocCache, 0], [lineStartsCache, 0]]);
+
+function touchCached(cache, key) {
+  const value = cache.get(key);
+  if (value === undefined) return undefined;
+  cache.delete(key);
+  cache.set(key, value);
+  return value;
+}
+function rememberCached(cache, key, value, maxEntries) {
+  cache.set(key, value);
+  cachedChars.set(cache, cachedChars.get(cache) + key.length);
+  for (const oldest of cache.keys()) {
+    if (cache.size <= maxEntries && cachedChars.get(cache) <= DOC_CACHE_MAX_CHARS) break;
+    if (oldest === key) break;
+    cache.delete(oldest);
+    cachedChars.set(cache, cachedChars.get(cache) - oldest.length);
+  }
+  return value;
+}
 
 function buildLineStartsArray(text) {
   let count = 1;
@@ -114,63 +136,41 @@ function buildLineStartsArray(text) {
 }
 
 function getLineStartsFor(text) {
-  if (text.length <= DOC_CACHE_MAX_LEN) {
-    const hit = lineStartsCache.get(text);
-    if (hit) {
-      lineStartsCache.delete(text);
-      lineStartsCache.set(text, hit);
-      return hit;
-    }
-    const built = buildLineStartsArray(text);
-    lineStartsCache.set(text, built);
-    if (lineStartsCache.size > DOC_CACHE_MAX) {
-      const oldest = lineStartsCache.keys().next().value;
-      if (oldest !== undefined) lineStartsCache.delete(oldest);
-    }
-    return built;
-  }
-  return buildLineStartsArray(text);
+  if (text.length > DOC_CACHE_MAX_LEN) return buildLineStartsArray(text);
+  return touchCached(lineStartsCache, text) ?? rememberCached(lineStartsCache, text, buildLineStartsArray(text), DOC_CACHE_MAX);
 }
 
-function docOf(raw) {
-  if (raw.length <= DOC_CACHE_MAX_LEN) {
-    const hit = docCache.get(raw);
-    if (hit) {
-      docCache.delete(raw);
-      docCache.set(raw, hit);
-      return hit;
-    }
-    const text = normalized(raw);
-    const entry = { raw, text, hash: digest(text), matterEnd: frontMatterEnd(text), lineStarts: null, resolutions: new Map() };
-    docCache.set(raw, entry);
-    if (docCache.size > DOC_CACHE_MAX) {
-      const oldest = docCache.keys().next().value;
-      if (oldest !== undefined) docCache.delete(oldest);
-    }
-    return entry;
-  }
-  if (largeDocEntry && largeDocEntry.raw === raw) return largeDocEntry;
+function docOf(raw, knownDocumentHash = "") {
+  const cache = raw.length <= DOC_CACHE_MAX_LEN ? docCache : largeDocCache;
+  const hit = touchCached(cache, raw);
+  if (hit) return hit;
   const text = normalized(raw);
-  largeDocEntry = { raw, text, hash: digest(text), matterEnd: frontMatterEnd(text), lineStarts: null, resolutions: new Map() };
-  return largeDocEntry;
-}
-
-function textOf(raw) {
-  return docOf(raw);
+  const hash = text === raw && HASH.test(knownDocumentHash) ? knownDocumentHash : digest(text);
+  const entry = { raw, text, hash, matterEnd: frontMatterEnd(text), lineStarts: null, resolutions: new Map() };
+  return rememberCached(cache, raw, entry, cache === docCache ? DOC_CACHE_MAX : LARGE_DOC_CACHE_MAX);
 }
 const canonical = value => value && typeof value === "object" ? Array.isArray(value) ? value.map(canonical) : Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
-function anchorHash(anchor) {
+function validatedMetaOf(anchor) {
   const meta = getValidatedMeta(anchor);
+  if (meta) return meta;
+  try {
+    validateAnchor(anchor);
+  } catch {
+    return null;
+  }
+  return getValidatedMeta(anchor);
+}
+function anchorHash(anchor) {
+  const meta = validatedMetaOf(anchor);
   if (meta) {
     if (!meta.hash) meta.hash = digest(JSON.stringify(canonical(anchor)));
     return meta.hash;
   }
   return digest(JSON.stringify(canonical(anchor)));
 }
-function lineAt(text, offset) {
-  if (offset <= 0 || !text) return 0;
-  const starts = getLineStartsFor(text);
-  if (offset >= text.length) return starts.length - 1;
+function lineIndexIn(starts, length, offset) {
+  if (offset <= 0 || !length) return 0;
+  if (offset >= length) return starts.length - 1;
   let lo = 0, hi = starts.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
@@ -178,6 +178,15 @@ function lineAt(text, offset) {
     else hi = mid;
   }
   return lo - 1;
+}
+function lineAt(text, offset) {
+  if (offset <= 0 || !text) return 0;
+  return lineIndexIn(getLineStartsFor(text), text.length, offset);
+}
+function entryLineAt(entry, offset) {
+  if (offset <= 0 || !entry.text) return 0;
+  entry.lineStarts ??= getLineStartsFor(entry.text);
+  return lineIndexIn(entry.lineStarts, entry.text.length, offset);
 }
 function commonSuffix(a, b) { let n = 0; while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; }
 function commonPrefix(a, b) { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; }
@@ -215,8 +224,8 @@ function likeness(a, b) {
   for (const [value, count] of b.counts) shared += Math.min(count, a.counts.get(value) || 0);
   return 2 * shared / (a.size + b.size);
 }
-function attached(text, from, to, exact, strong = exact) {
-  const result = { status: "attached", from, to, line: lineAt(text, from), exact, quote: text.slice(from, to), strong };
+function attached(entry, from, to, exact, strong = exact) {
+  const result = { status: "attached", from, to, line: entryLineAt(entry, from), exact, quote: entry.text.slice(from, to), strong };
   if (to === from) result.deleted = true;
   return result;
 }
@@ -399,7 +408,8 @@ function locateBasis(text, basis, matterEnd, memo) {
   if (overflow || (second && best.score - second.score < CLEAR_LEAD)) return { ambiguous: true };
   return { found: best };
 }
-function strictly(text, bases) {
+function strictly(entry, bases) {
+  const text = entry.text;
   let ambiguous = false;
   for (const basis of bases) {
     if (!basis.quote) continue;
@@ -408,7 +418,7 @@ function strictly(text, bases) {
     const at = hits[0];
     if (at === undefined) continue;
     const end = at + basis.quote.length;
-    if (text.slice(Math.max(0, at - basis.prefix.length), at) === basis.prefix && text.slice(end, end + basis.suffix.length) === basis.suffix) return attached(text, at, end, false, true);
+    if (text.slice(Math.max(0, at - basis.prefix.length), at) === basis.prefix && text.slice(end, end + basis.suffix.length) === basis.suffix) return attached(entry, at, end, false, true);
   }
   return { status: ambiguous ? "ambiguous" : "detached" };
 }
@@ -434,11 +444,11 @@ function hintsCacheKey(hints) {
   return out;
 }
 
-function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
+function resolveAnchor(anchor, raw, hints = [], { strict = false, documentHash = "" } = {}) {
   validateAnchor(anchor);
-  const docEntry = docOf(raw);
-  const { text, hash, matterEnd, resolutions } = docEntry;
   if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0, exact: true, quote: "", strong: true };
+  const docEntry = docOf(raw, documentHash);
+  const { text, hash, matterEnd, resolutions } = docEntry;
   const meta = getValidatedMeta(anchor);
   const hKey = hintsCacheKey(hints);
   const resKey = meta ? `${meta.id}\0${strict ? 1 : 0}\0${hKey}` : "";
@@ -454,7 +464,7 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
   const bases = [...valid.sort(order), ...(chosen === undefined ? [anchor] : [])];
   for (const basis of bases) {
     if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) {
-      const exactRes = attached(text, basis.from, basis.to, true);
+      const exactRes = attached(docEntry, basis.from, basis.to, true);
       if (resKey) {
         if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
         resolutions.set(resKey, exactRes);
@@ -463,7 +473,7 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
     }
   }
   if (strict) {
-    const strictRes = strictly(text, bases);
+    const strictRes = strictly(docEntry, bases);
     if (resKey) {
       if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
       resolutions.set(resKey, strictRes);
@@ -480,7 +490,7 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
     if (best && found?.found === best && best.to > best.from && best.score >= weightedLength(basis.prefix) + weightedLength(basis.suffix) + LIKENESS) break;
   }
   if (best && best.from === best.to && verbatim) best = verbatim;
-  const computed = best ? attached(text, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" };
+  const computed = best ? attached(docEntry, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" };
   if (resKey) {
     if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
     resolutions.set(resKey, computed);
@@ -490,4 +500,4 @@ function resolveAnchor(anchor, raw, hints = [], { strict = false } = {}) {
 function commentTopic(values) {
   return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };
 }
-module.exports = { captureAnchor, resolveAnchor, validateAnchor, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix };
+module.exports = { DOC_CACHE_MAX_CHARS, captureAnchor, resolveAnchor, validateAnchor, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix };

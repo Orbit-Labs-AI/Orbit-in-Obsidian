@@ -11,6 +11,7 @@ import { asciiJavaScript, isAscii, proveShippedJavaScript } from "../build/ascii
 import {
   KIT_BLOCK_MARKER,
   bundleCommonJs,
+  bundleModuleIds,
   checkBundleCatalogCoverage,
   computeSuiteBuild,
   cssRuleTexts,
@@ -562,6 +563,75 @@ describe("plugin stylesheets, kit text and generated outputs", () => {
       await assert.rejects(build(["--check"]), /^Error: Stale generated mirror: orbit-collab-core\/native-notification\.js$/);
       await assert.rejects(build(["--out", path.join(root, "dist")]), /Stale generated mirror: orbit-collab-core\/native-notification\.js; run node build\.mjs first/);
       await assert.rejects(build([], [{ ...GENERATED_MIRRORS[0] }]), /Unknown generated mirror "orbit-collab-core\/native-notification\.js"/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("orbit-core bundler entry points and loader", () => {
+  it("refuses an unknown first argument before it writes anything", async () => {
+    const root = await temporaryTree({
+      "Obsidian/alpha-plugin/src/plugin.js": "module.exports = 1;\n",
+      "Obsidian/alpha-plugin/manifest.json": JSON.stringify({ id: "alpha-plugin", version: "1.0.0" }),
+    });
+    try {
+      const obsidianRoot = path.join(root, "Obsidian");
+      for (const args of [["--chek"], ["--bogus", "--check"], ["--out"], ["--check", "--out", "dist"]]) {
+        await assert.rejects(runSuiteBuild({ obsidianRoot, repoRoot: root, sourcePlugins: ["alpha-plugin"], args }), /Usage: node build\.mjs/, args.join(" "));
+      }
+      await assert.rejects(readFile(path.join(obsidianRoot, "alpha-plugin", "main.js")), { code: "ENOENT" });
+      await runSuiteBuild({ obsidianRoot, repoRoot: root, sourcePlugins: ["alpha-plugin"], args: ["--out", path.join(root, "dist")] });
+      await readFile(path.join(root, "dist", "alpha-plugin", "main.js"), "utf8");
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("a module whose factory throws is evaluated again at its next require instead of returning half-made exports", async () => {
+    const root = await temporaryTree({
+      "src/plugin.js": "module.exports = { load: () => require(\"./flaky\") };\n",
+      "src/flaky.js": "if (!globalThis.flakyReady) throw new Error(\"not ready\");\nmodule.exports = { ok: true };\n",
+    });
+    try {
+      const { bundle } = await bundleCommonJs({ entryFile: path.join(root, "src/plugin.js"), sourceRoot: root });
+      const sandbox = { module: { exports: {} }, globalThis: {} };
+      sandbox.globalThis = sandbox;
+      vm.runInNewContext(bundle, sandbox);
+      const plugin = sandbox.module.exports;
+      assert.throws(() => plugin.load(), /not ready/);
+      assert.throws(() => plugin.load(), /not ready/);
+      sandbox.flakyReady = true;
+      assert.deepEqual({ ...plugin.load() }, { ok: true });
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("stamps a development build with its build label so the next development build sorts after it", async () => {
+    assert.equal(computeSuiteBuild({ suiteVersion: "0.0.9", suiteDate: "2026-10-29", build: "2026.11.22-dev.12" }), "0.0.9+2026.11.22-dev.12");
+    assert.equal(computeSuiteBuild({ suiteVersion: "0.0.9", suiteDate: "2026-10-29" }), "0.0.9+2026.10.29");
+    const { readBuildLabel } = await import("../build/bundler.mjs");
+    const root = await temporaryTree({
+      "plugin.js": "\"use strict\";\nconst BUILD_NOTE = \"x\";\nconst BUILD = \"2026.11.22-dev.12\";\nmodule.exports = BUILD;\n",
+      "missing.js": "const build = \"2026.11.22\";\n",
+      "computed.js": "const BUILD = `2026.11.${22}`;\n",
+    });
+    try {
+      assert.equal(await readBuildLabel(path.join(root, "plugin.js")), "2026.11.22-dev.12");
+      await assert.rejects(readBuildLabel(path.join(root, "missing.js")), /BUILD/);
+      await assert.rejects(readBuildLabel(path.join(root, "computed.js")), /BUILD/);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+});
+
+describe("orbit-core bundle module table", () => {
+  it("bundleModuleIds names every module of a bundle from the bundler's own frame, also when a module's text looks like a module header", async () => {
+    const root = await temporaryTree({
+      "orbit-core/shared/decoy.js": 'module.exports = "\\n\\"fake.js\\": (module, exports) => {\\n";\n',
+      "orbit-demo/src/plugin.js": 'const decoy = require("../../orbit-core/shared/decoy");\nmodule.exports = { decoy };\n',
+    });
+    try {
+      const out = await bundleCommonJs({ entryFile: path.join(root, "orbit-demo/src/plugin.js"), sourceRoot: root });
+      assert.deepEqual(bundleModuleIds(out.bundle).sort(), [...out.modules].sort());
+      assert.equal(bundleModuleIds(out.bundle).includes("fake.js"), false);
+      assert.throws(() => bundleModuleIds("module.exports = 1;"), /not a bundle written by the Orbit bundler/);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

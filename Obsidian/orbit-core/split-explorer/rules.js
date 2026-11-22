@@ -498,6 +498,11 @@ function diffLineHunks(base, target) {
   return hunks;
 }
 
+function sameHunk(a, b) {
+  return a.start === b.start && a.end === b.end && a.lines.length === b.lines.length
+    && a.lines.every((line, index) => line === b.lines[index]);
+}
+
 function mergeRuleText(base, ours, theirs) {
   const b = base ?? '';
   const o = ours ?? '';
@@ -514,8 +519,15 @@ function mergeRuleText(base, ours, theirs) {
   let cursor = 0;
   for (let index = 0; index < all.length; index++) {
     const current = all[index];
+    if (current.start < cursor) return { text: null, conflict: true };
     while (cursor < current.start) out.push(baseLines[cursor++]);
     const next = all[index + 1];
+    if (next && current.start < current.end && sameHunk(current, next)) {
+      out.push(...current.lines);
+      cursor = current.end;
+      index++;
+      continue;
+    }
     if (next && next.start < current.end) return { text: null, conflict: true };
     if (next && current.start === current.end && next.start === next.end && next.start === current.start) {
       const first = current.side === 'theirs' ? current : next;
@@ -529,8 +541,6 @@ function mergeRuleText(base, ours, theirs) {
       }
       index++;
       continue;
-    }
-    if (next && next.start === current.end && current.start < current.end && next.start < next.end) {
     }
     out.push(...current.lines);
     cursor = current.end;

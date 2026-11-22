@@ -1,25 +1,34 @@
 "use strict";
 
 const { validLogin } = require("../runtime/login");
-const { validateFields, adminReceiptEnvelope, LEGACY_ROOT, RECHECK_FIELDS } = require("./core-constants");
+const { validateFields, adminReceiptEnvelope, LEGACY_ROOT, RECHECK_FIELDS, UUID, iso, validId, isReviewDecision } = require("./core-constants");
 const { storePath, recordPath, recordAt, inStore, ROOT, PLACES, canonicalPath, spelledLike } = require("./store-layout");
-const { digest, safePath, protectedPath, within, mentionSpans, resolveAssignments, splitFrontmatter } = require("./markdown");
+const { digest, safePath, protectedPath, mentionSpans, resolveAssignments, splitFrontmatter } = require("./markdown");
 const { documentAuthors, documentOwner } = require("./document-metadata");
+const { notifyRound, mayResend } = require("./resend");
 const { resolveAnchor, commentTopic, normalized } = require("./comment-anchor");
 const { isPersonalTaskPath, parsePersonalTasks, MEMBER_FILE } = require("./personal-tasks");
-const { OPTIONS: REVIEW_OPTIONS } = require("./review-state");
 const { contentKeys } = require("./reveal");
 const { parseTrailers, HOLD_MS, STALE_MS, GROUP_GAP_MS } = require("./editing");
 const { diffKeys } = require("../ui/diff");
 const { lineStarts, lineAt } = require("./excerpt");
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const LAYOUT2_EVENTS = () => canonicalPath(`${ROOT}/${PLACES.events[1]}`);
-const EVENT = { test: path => typeof path === "string" && (new RegExp(`^${storePath(1, "events")}/[0-9a-f-]{36}\\.json$`).test(path)
-  || new RegExp(`^${LAYOUT2_EVENTS()}/\\d{4}-(?:0[1-9]|1[0-2])/[0-9a-f-]{36}\\.json$`).test(canonicalPath(path))) };
+const eventPatterns = new Map();
+function eventPattern(prefix, monthly) {
+  const key = `${monthly ? "month" : "flat"}\0${prefix}`;
+  let pattern = eventPatterns.get(key);
+  if (!pattern) {
+    pattern = new RegExp(monthly ? `^${prefix}/\\d{4}-(?:0[1-9]|1[0-2])/[0-9a-f-]{36}\\.json$` : `^${prefix}/[0-9a-f-]{36}\\.json$`);
+    eventPatterns.set(key, pattern);
+  }
+  return pattern;
+}
+const EVENT = { test: path => typeof path === "string" && (eventPattern(storePath(1, "events"), false).test(path) || eventPattern(LAYOUT2_EVENTS(), true).test(canonicalPath(path))) };
 const layout2Event = path => canonicalPath(path).startsWith(`${LAYOUT2_EVENTS()}/`);
 const eventHome = (path, event) => layout2Event(path) ? spelledLike(path, recordPath(2, "events", event.id, event.at)) : `${storePath(1, "events")}/${event.id}.json`;
+const filedAsEvent = (path, event) => (layout2Event(path) ? path.slice(path.lastIndexOf("/") + 1) === `${event.id}.json` : path === eventHome(path, event));
 const receiptHome = (path, event) => layout2Event(path) ? spelledLike(path, recordPath(2, "admin", event.id, event.at)) : `${storePath(1, "admin")}/${event.id}.json`;
 const BOARD = MEMBER_FILE("个人看板\\.md");
 const MANAGED = new Set(["personal-tasks", "personal-board"]);
@@ -33,8 +42,6 @@ const has = (object, key) => object != null && Object.prototype.hasOwnProperty.c
 const plain = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const byTime = (a, b) => String(a.at).localeCompare(String(b.at)) || String(a.id).localeCompare(String(b.id));
 const stable = value => Array.isArray(value) ? `[${value.map(stable).join(",")}]` : plain(value) ? `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}` : JSON.stringify(value);
-const REVIEW_OPTION_IDS = REVIEW_OPTIONS.map(option => option.id).join(",");
-const reviewDecision = values => String(values?.title || "").startsWith("审阅：") && (values?.options || []).map(option => option.id).join(",") === REVIEW_OPTION_IDS;
 const limit = (value, fallback) => Number.isSafeInteger(value) && value >= 0 ? value : fallback;
 const range = (from, to) => Array.from({ length: Math.max(0, to - from) }, (_, index) => from + index);
 const fatal = error => ["ENOENT", "EACCES", "ORBIT_GIT_DISPOSED"].includes(error?.code);
@@ -44,21 +51,13 @@ const LINKS = /(!?\[\[)[^\]|\n]*(\|[^\]\n]*)?\]\]|\]\((?:<[^>\n]*>|(?:[^()\s]|\(
 const linkless = key => key.replace(LINKS, (match, open, alias, title) => (open ? `${open}${alias || ""}]]` : `](${title || ""})`));
 const stripCode = line => line.replace(/(`+)[\s\S]*?\1/g, " ");
 function rowId(actor, ...parts) { return digest(JSON.stringify([actor, ...parts])); }
-function iso(value) {
-  try { return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && new Date(value).toISOString() === value; } catch { return false; }
-}
-function entityId(kind, id) {
-  if (kind === "member") return validLogin(id);
-  if (kind === "ballot" || kind === "reaction") return typeof id === "string" && UUID.test(id.slice(0, 36)) && id.slice(36, 38) === "--" && validLogin(id.slice(38));
-  return typeof id === "string" && UUID.test(id);
-}
 function parseEvent(path, blob) {
   try {
     if (typeof blob?.text !== "string" || Buffer.byteLength(blob.text, "utf8") > MAX_EVENT) return null;
     const event = JSON.parse(blob.text), marked = plain(event) && has(event, "admin");
     if (!plain(event) || Object.keys(event).sort().join(",") !== (marked ? "actor,admin,at,entity,entityId,id,parents,patch,schema" : "actor,at,entity,entityId,id,parents,patch,schema")
       || (marked && (event.admin !== true || !["comment", "decision", "task"].includes(event.entity))) || event.schema !== 1 || !UUID.test(event.id)
-      || path !== eventHome(path, event) || !validLogin(event.actor) || !iso(event.at) || !entityId(event.entity, event.entityId) || !plain(event.patch)
+      || !filedAsEvent(path, event) || !validLogin(event.actor) || !iso(event.at) || !validId(event.entity, event.entityId) || !plain(event.patch)
       || !Array.isArray(event.parents) || event.parents.length > 1000 || new Set(event.parents).size !== event.parents.length
       || event.parents.some(id => typeof id !== "string" || !UUID.test(id) || id === event.id)) return null;
     const creation = !event.parents.length;
@@ -74,16 +73,6 @@ function dice(a, b) {
   for (let i = 0; i < a.length - 1; i++) { const gram = a.slice(i, i + 2); grams.set(gram, (grams.get(gram) || 0) + 1); }
   for (let i = 0; i < b.length - 1; i++) { const gram = b.slice(i, i + 2), left = grams.get(gram); if (left) { hits++; grams.set(gram, left - 1); } }
   return (2 * hits) / (a.length + b.length - 2);
-}
-const notifyRound = properties => { const value = Number(properties?.orbit_notify_round); return Number.isSafeInteger(value) && value > 0 ? value : 0; };
-function notifySenders(properties) {
-  const value = properties?.orbit_notify_senders, list = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
-  return list.filter(item => typeof item === "string").map(item => item.trim().replace(/^@/, "").toLowerCase()).filter(Boolean);
-}
-function mayResend(login, properties = {}, maintainers = []) {
-  if (!validLogin(login)) return false;
-  const senders = notifySenders(properties), team = (Array.isArray(maintainers) ? maintainers : []).map(item => String(item).toLowerCase());
-  return team.includes(login) || documentOwner(properties) === login || documentAuthors(properties).includes(login) || senders.includes("all") || senders.includes(login);
 }
 const roundLine = prefix => { const index = String(prefix || "").split("\n").findIndex(text => /^\s*(?:"orbit_notify_round"|'orbit_notify_round'|orbit_notify_round)\s*:/.test(text)); return index < 0 ? 0 : index + 1; };
 async function planBatch({ git, cursor }) {
@@ -165,13 +154,22 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
   const batch = new Map();
   const authors = new Map();
   const eventWho = new Map();
-  const recordOf = (kind, id) => { try { return journal?.get?.(kind, id) || null; } catch { return null; } };
+  const records = new Map(), histories = new Map();
+  const recordOf = (kind, id) => {
+    const key = `${kind}/${id}`;
+    if (!records.has(key)) { let found = null; try { found = journal?.get?.(kind, id) || null; } catch { found = null; } records.set(key, found); }
+    return records.get(key);
+  };
   const hiddenOf = (kind, id) => { try { return Boolean(id && journal?.hidden?.(kind, id)); } catch { return false; } };
   const historyOf = (kind, id) => {
+    const key = `${kind}/${id}`;
+    if (histories.has(key)) return histories.get(key);
     const all = new Map();
     for (const event of recordOf(kind, id)?.history || []) if (event?.id) all.set(event.id, event);
-    for (const event of batch.get(`${kind}/${id}`) || []) all.set(event.id, event);
-    return [...all.values()].sort(byTime);
+    for (const event of batch.get(key) || []) all.set(event.id, event);
+    const sorted = [...all.values()].sort(byTime);
+    histories.set(key, sorted);
+    return sorted;
   };
   const valuesOf = (kind, id) => {
     const record = recordOf(kind, id);
@@ -277,6 +275,7 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
         try { await journal.thaw({ keys: list.slice(at, at + 1000) }); } catch {}
       }
     }
+    records.clear(); histories.clear();
   }
   const topicContext = async (topic, values, id) => {
     if (topic.kind === "document") {
@@ -372,7 +371,7 @@ async function analyzeBatch({ git, actor, members = [], base, head, allowed, par
       }
     }
     if (!event.parents.length) return;
-    if (after("status") !== "open" || reviewDecision({ title: after("title"), options: after("options") })) return;
+    if (after("status") !== "open" || isReviewDecision({ title: after("title"), options: after("options") })) return;
     if (!RECHECK_FIELDS.some(field => has(patch, field) && has(prior, field) && stable(patch[field]) !== stable(prior[field]))) return;
     const eligible = after("eligible");
     if (Array.isArray(eligible) && eligible.length && !eligible.includes(actor)) return;

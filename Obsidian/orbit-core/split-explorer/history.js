@@ -20,8 +20,14 @@ function keptSince(date = new Date(), months = HISTORY_KEEP_MONTHS) {
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() - months, 1)).toISOString().slice(0, 7);
 }
 
+function addNamedPath(names, path) {
+  const lower = path.toLowerCase();
+  names.add(lower);
+  for (let slash = lower.indexOf('/'); slash >= 0; slash = lower.indexOf('/', slash + 1)) names.add(lower.slice(0, slash + 1));
+}
+
 function namedPaths(entries, names = new Set()) {
-  const add = (path) => { if (typeof path === 'string' && path) names.add(path.toLowerCase()); };
+  const add = (path) => { if (typeof path === 'string' && path) addNamedPath(names, path); };
   for (const entry of entries) {
     add(entry?.from);
     add(entry?.to);
@@ -39,23 +45,20 @@ function namedPaths(entries, names = new Set()) {
 
 function namesPath(names, path) {
   const lower = String(path).toLowerCase();
-  if (names.has(lower)) return true;
-  for (const name of names) if (name.startsWith(`${lower}/`)) return true;
-  return false;
+  return names.has(lower) || names.has(`${lower}/`);
 }
 
-function buildKey(build) {
-  const match = /^(\d+)\.(\d+)\.(\d+)\+(\d{4})\.(\d{2})\.(\d{2})(?:-dev\.(\d+))?$/.exec(String(build ?? '').trim());
-  if (!match) return null;
-  const release = match[7] === undefined;
-  return [...match.slice(1, 7).map(Number), release ? 1 : 0, release ? 0 : Number(match[7])];
-}
+const STORED_ENTRY_FIELDS = new Set([
+  'v', 'id', 'time', 'sequence', 'clock', 'refs', 'device', 'type',
+  'section', 'items', 'changes', 'record', 'as', 'target', 'archive',
+  'undoes', 'before', 'snapshot', 'name', 'auto', 'state', 'from', 'to',
+]);
 
-function buildAtLeast(build, minimum) {
-  const a = buildKey(build), b = buildKey(minimum);
-  if (!a || !b) return false;
-  for (let index = 0; index < a.length; index++) if (a[index] !== b[index]) return a[index] > b[index];
-  return true;
+function storedEntry(entry) {
+  if (entry?.v !== HISTORY_VERSION) return { ...entry };
+  const stored = {};
+  for (const [field, value] of Object.entries(entry)) if (STORED_ENTRY_FIELDS.has(field)) stored[field] = value;
+  return stored;
 }
 
 function isEntry(entry) {
@@ -132,10 +135,55 @@ function compareEntries(a, b) {
   return a.id === b.id ? 0 : a.id < b.id ? -1 : 1;
 }
 
+const SORTED_LISTS = new WeakMap();
+
+function rememberSorted(list) {
+  SORTED_LISTS.set(list, list.length);
+  return list;
+}
+
+function sortedOnce(entries) {
+  return SORTED_LISTS.get(entries) === entries.length ? entries : sortEntries(entries);
+}
+
+function newestFirstHeap() {
+  const items = [];
+  const above = (index, other) => compareEntries(items[index], items[other]) > 0;
+  const swap = (index, other) => { [items[index], items[other]] = [items[other], items[index]]; };
+  return {
+    get size() { return items.length; },
+    push(entry) {
+      items.push(entry);
+      for (let index = items.length - 1; index > 0;) {
+        const parent = (index - 1) >> 1;
+        if (!above(index, parent)) break;
+        swap(index, parent);
+        index = parent;
+      }
+    },
+    pop() {
+      const top = items[0];
+      const last = items.pop();
+      if (items.length === 0) return top;
+      items[0] = last;
+      for (let index = 0; ;) {
+        const left = 2 * index + 1, right = left + 1;
+        let largest = index;
+        if (left < items.length && above(left, largest)) largest = left;
+        if (right < items.length && above(right, largest)) largest = right;
+        if (largest === index) break;
+        swap(index, largest);
+        index = largest;
+      }
+      return top;
+    },
+  };
+}
+
 function sortEntries(entries) {
   const byId = new Map();
   for (const entry of entries) if (entry?.id) byId.set(entry.id, entry);
-  if (byId.size <= 1) return [...byId.values()];
+  if (byId.size <= 1) return rememberSorted([...byId.values()]);
   let hasEdges = false;
   const parents = new Map();
   const childCount = new Map();
@@ -153,34 +201,26 @@ function sortEntries(entries) {
     }
     parents.set(entry.id, p);
   }
-  if (!hasEdges) return [...byId.values()].sort((a, b) => compareEntries(b, a));
-  const tips = [];
+  if (!hasEdges) return rememberSorted([...byId.values()].sort((a, b) => compareEntries(b, a)));
+  const tips = newestFirstHeap();
   for (const [id, count] of childCount) if (count === 0) tips.push(byId.get(id));
   const out = [];
   const emitted = new Set();
-  const pushSortedTip = () => tips.sort((a, b) => compareEntries(a, b));
-  pushSortedTip();
-  while (tips.length) {
+  while (tips.size) {
     const top = tips.pop();
     if (emitted.has(top.id)) continue;
     emitted.add(top.id);
     out.push(top);
-    let added = false;
     for (const pid of parents.get(top.id) ?? []) {
       const next = childCount.get(pid) - 1;
       childCount.set(pid, next);
-      if (next === 0 && !emitted.has(pid)) {
-        tips.push(byId.get(pid));
-        added = true;
-      }
+      if (next === 0 && !emitted.has(pid)) tips.push(byId.get(pid));
     }
-    if (added) pushSortedTip();
   }
   if (out.length < byId.size) {
-    const rest = [...byId.values()].filter((e) => !emitted.has(e.id)).sort((a, b) => compareEntries(b, a));
-    out.push(...rest);
+    out.push(...[...byId.values()].filter((e) => !emitted.has(e.id)).sort((a, b) => compareEntries(b, a)));
   }
-  return out;
+  return rememberSorted(out);
 }
 
 function insertSortedEntry(entries, entry) {
@@ -188,7 +228,7 @@ function insertSortedEntry(entries, entry) {
   const withoutDup = entries.filter((e) => e.id !== entry.id);
   const parents = new Set(parentIdsOf(entry));
   if (withoutDup.length === 0 || (parents.has(withoutDup[0].id) || (!parentIdsOf(withoutDup[0]).includes(entry.id) && compareEntries(entry, withoutDup[0]) > 0))) {
-    return [entry, ...withoutDup];
+    return rememberSorted([entry, ...withoutDup]);
   }
   return sortEntries([entry, ...withoutDup]);
 }
@@ -209,23 +249,9 @@ function isDescendant(candidate, targetId, byId, memo = new Map(), visiting = ne
   return hit;
 }
 
-function isNewer(entry, than, entries = null) {
-  if (!entry || !than || entry.id === than.id) return false;
-  const directEntryParents = parentIdsOf(entry);
-  if (directEntryParents.includes(than.id)) return true;
-  const directThanParents = parentIdsOf(than);
-  if (directThanParents.includes(entry.id)) return false;
-  if (Array.isArray(entries)) {
-    const byId = new Map(entries.map((e) => [e.id, e]));
-    if (isDescendant(entry, than.id, byId)) return true;
-    if (isDescendant(than, entry.id, byId)) return false;
-  }
-  return compareEntries(entry, than) > 0;
-}
-
 function entriesNewerThan(entries, than) {
   if (!than) return [];
-  const sorted = sortEntries(entries);
+  const sorted = sortedOnce(entries);
   const index = sorted.findIndex((e) => e.id === than.id);
   if (index >= 0) return sorted.slice(0, index);
   const byId = new Map(sorted.map((e) => [e.id, e]));
@@ -489,8 +515,7 @@ module.exports = {
   keptSince,
   namedPaths,
   namesPath,
-  buildKey,
-  buildAtLeast,
+  storedEntry,
   isEntry,
   actionableEntry,
   parseHistory,
@@ -498,7 +523,6 @@ module.exports = {
   compareEntries,
   sortEntries,
   insertSortedEntry,
-  isNewer,
   entriesNewerThan,
   shouldSuppressPulledRename,
   undoneIds,
