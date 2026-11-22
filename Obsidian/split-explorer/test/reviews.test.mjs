@@ -71,6 +71,22 @@ test("a change of the waiting pages updates the review button without rebuilding
   assert.equal(button.classes.has("is-empty"), false);
 });
 
+test("a pane's row drawn again for other folders shows the count and the hidden state on its new review button", () => {
+  const { plugin, app, view, row, button } = reviewPlugin({ waiting: { "Notes/a.md": { state: "pending", waiting: true, round: 1 }, "Notes/b.md": { state: "pending", waiting: true, round: 2 } } });
+  plugin.loadReviews();
+  assert.equal(button.dataset.count, "2");
+  const fresh = fakeButton();
+  row._refs = { modeButtons: [] };
+  row.querySelector = selector => (selector === ".split-explorer-review-button" ? fresh : null);
+  plugin.suite.reviews.updateRowActions(view, row);
+  assert.equal(fresh.dataset.count, "2");
+  app.plugins.enabledPlugins.delete("orbit-identity");
+  delete app.plugins.plugins["orbit-identity"];
+  plugin.suite.reviews.updateRowActions(view, row);
+  assert.equal(fresh.classes.has("split-explorer-hidden"), true);
+  assert.equal(fresh.dataset.count, "");
+});
+
 test("an orbit-reviews:changed for one tracked page asks Identity once", () => {
   const { plugin, asked } = reviewPlugin();
   plugin.loadReviews();

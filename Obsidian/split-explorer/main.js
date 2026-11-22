@@ -3863,9 +3863,10 @@ class ReviewController {
   }
 
   updateRowActions(view, row) {
-    const review = row?._reviewBtn ?? row?.querySelector?.('.split-explorer-review-button');
+    const refs = row?._refs;
+    const review = refs?.review ?? row?.querySelector?.('.split-explorer-review-button');
     if (!review) return;
-    if (row) row._reviewBtn = review;
+    if (refs) refs.review = review;
     const hidden = !this.reviewable(view);
     if (review._orbitHidden !== hidden) {
       review._orbitHidden = hidden;
@@ -10365,6 +10366,7 @@ class SplitExplorerCorePlugin extends Plugin {
   }
 
   applyLoaded(saved, vaultText, store) {
+    this.setUpAwaitsTeamSettings = Boolean(this.firstRun) && (saved === null || saved === undefined);
     this.settings = this.sanitize(saved);
     this.savedSettings = this.sanitize(this.settings);
     this.settingsWrite = Promise.resolve(true);
@@ -14337,7 +14339,7 @@ class SplitExplorerCorePlugin extends Plugin {
       return;
     }
     const next = this.sanitize(data);
-    if (sameValue(next, this.settings) && sameValue(next, this.savedSettings)) return;
+    if (sameValue(next, this.settings) && sameValue(next, this.savedSettings)) return this.finishSetUpWithTeamSettings();
     const before = this.settings;
     this.settings = next;
     this.savedSettings = this.sanitize(next);
@@ -14350,6 +14352,16 @@ class SplitExplorerCorePlugin extends Plugin {
     if (!sameLines(before.hidden, next.hidden) || before.showHidden !== next.showHidden) this.syncHidden({ invalidate: false });
     this.publishChange();
     this.redrawSettings();
+    await this.finishSetUpWithTeamSettings();
+  }
+
+  async finishSetUpWithTeamSettings() {
+    if (!this.setUpAwaitsTeamSettings) return;
+    this.setUpAwaitsTeamSettings = false;
+    if (this.firstRun || this.unloading) return;
+    await this.ensuring;
+    if (this.unloading || !this.isPanes() || this.splitOff || this.agentLeaves().length === 0) return;
+    await this.ensurePanes();
   }
 
   promptSnapshot() {

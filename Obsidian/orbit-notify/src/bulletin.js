@@ -131,7 +131,7 @@ class BulletinView extends ItemView {
     this.typeButton = control("list-filter", "Type", "types", "3", () => this.typeMenu());
     this.groupButton = control("layers", "Group by", "grouping", "2", () => this.groupMenu());
     this.foldButton = control("chevrons-down-up", "Fold all", "fold", "1", () => this.foldAll(), false);
-    this.refreshButton = control("refresh-cw", "Refresh", "refresh", "1", () => { void loading().runBusy(this.refreshButton, () => this.read()); }, false);
+    this.refreshButton = control("refresh-cw", "Refresh", "refresh", "1", () => { void this.runRefresh(this.refreshButton, () => this.read()); }, false);
     this.seen = kit.button(bar.end, { label: t("Mark all as seen"), variant: "primary", onClick: () => this.act(async () => { await this.plugin.markVisit(this.shownHead, this.shownAt); this.range = "visit"; await this.read(); }, this.seen) });
     this.seen.dataset.action = "seen";
     this.feedControls = { start: [this.rangeButton], end: [this.search.el, this.memberButton, this.typeButton, this.groupButton, this.foldButton, this.refreshButton, this.seen] };
@@ -147,7 +147,7 @@ class BulletinView extends ItemView {
     this.scopeButton = quiet("All members", undefined, "scope", "3", () => this.board?.openScopes(this.scopeButton));
     this.scopeButton.setAttribute("aria-haspopup", "dialog");
     this.layoutButton = quiet("Edit layout", "layout-grid", "layout", "1", () => this.board?.setEditing(true));
-    this.statsRefresh = kit.iconButton(bar.end, { icon: "refresh-cw", label: t("Refresh"), onClick: () => { void loading().runBusy(this.statsRefresh, () => this.board?.read({ refresh: true })); } });
+    this.statsRefresh = kit.iconButton(bar.end, { icon: "refresh-cw", label: t("Refresh"), onClick: () => { void this.runRefresh(this.statsRefresh, () => this.board?.read({ refresh: true })); } });
     Object.assign(this.statsRefresh.dataset, { action: "refresh", fold: "1" });
     this.addButton = quiet("Add widget", "plus", "add-widget", "", () => this.board?.openGallery(this.addButton));
     this.addButton.setAttribute("aria-haspopup", "dialog");
@@ -255,6 +255,9 @@ class BulletinView extends ItemView {
   typesChanged(state = this.state()) { return [...state.hidden].sort().join() !== [...feed.HIDDEN_TYPES].sort().join(); }
   act(task, button = null) {
     return loading().runBusy(button, () => task()).catch(error => { new Notice(t(error?.message || "Team activity is unavailable.")); });
+  }
+  runRefresh(control, load) {
+    return loading().runBusy(control, load).catch(error => { this.plugin.logger?.warn?.("notify.refresh-failed", { error: error?.name || "Error" }); });
   }
   read({ quiet = false } = {}) {
     this.feedRead = true;

@@ -19963,7 +19963,7 @@ function sentinel(parent, { root = null, margin = MARGIN, more, label } = {}) {
   const el = doc.createElement("div"); el.className = "orbit-ui-sentinel"; el.hidden = true;
   const button = doc.createElement("button"); button.type = "button"; button.className = "orbit-ui-sentinel-more";
   el.appendChild(button); parent.appendChild(el);
-  let left = 0, busy = false, gone = false, wanted = false;
+  let left = 0, busy = false, gone = false, wanted = false, arming = 0;
   const grow = async () => {
     if (gone || left <= 0 || typeof more !== "function") return;
     if (busy) { wanted = true; return; }
@@ -19980,9 +19980,13 @@ function sentinel(parent, { root = null, margin = MARGIN, more, label } = {}) {
   const observer = typeof Observer === "function"
     ? new Observer(entries => { if (entries.some(entry => entry.isIntersecting)) void grow(); }, { root, rootMargin: `0px 0px ${margin}px 0px` })
     : null;
+  const watch = turn => {
+    if (gone || turn !== arming || !left) return;
+    observer.observe(el);
+  };
   return {
     el,
-    update(count) {
+    update(count, { after = null } = {}) {
       if (gone) return;
       left = Math.max(0, count | 0);
       el.hidden = left === 0;
@@ -19990,7 +19994,10 @@ function sentinel(parent, { root = null, margin = MARGIN, more, label } = {}) {
       if (parent.lastElementChild !== el) parent.appendChild(el);
       if (!observer) return;
       observer.unobserve(el);
-      if (left) observer.observe(el);
+      const turn = ++arming;
+      if (!left) return;
+      if (after && typeof after.then === "function") Promise.resolve(after).then(() => watch(turn), () => watch(turn));
+      else watch(turn);
     },
     disconnect() { gone = true; observer?.disconnect(); el.remove(); },
   };

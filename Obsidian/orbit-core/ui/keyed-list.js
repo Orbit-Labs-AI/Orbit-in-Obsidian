@@ -481,9 +481,13 @@ function keyedList(container, options = {}) {
         : { entry, create: true, ref: entry.ref, context: callContext });
     }
     refocus(container, held);
-    end?.update(order.length - limit);
-    if (!queue.length) return Promise.resolve();
-    return startWork(queue, signal);
+    if (!queue.length) {
+      end?.update(order.length - limit);
+      return Promise.resolve();
+    }
+    const drawing = startWork(queue, signal);
+    end?.update(order.length - limit, { after: drawing });
+    return drawing;
   }
 
   function append(chunk, { signal = null, context: callContext } = {}) {
@@ -503,9 +507,13 @@ function keyedList(container, options = {}) {
       added.push(entry);
     }
     const limit = drawLimit();
-    end?.update(order.length - limit);
-    const drawable = added.filter(entry => entry.index < limit);
-    if (!drawable.length) return pass ? pass.promise : Promise.resolve();
+    const pending = drawAppended(added.filter(entry => entry.index < limit), signal, callContext);
+    end?.update(order.length - limit, pending ? { after: pending } : undefined);
+    return pending ?? Promise.resolve();
+  }
+
+  function drawAppended(drawable, signal, callContext) {
+    if (!drawable.length) return pass ? pass.promise : null;
     let drawnRows = 0;
     for (const entry of order) if (entry.attached) drawnRows += 1;
     let budget = Math.max(0, firstPaintRows - drawnRows);
@@ -528,7 +536,7 @@ function keyedList(container, options = {}) {
       placeRow(container, entry.node, endNode());
       entry.attached = true;
     }
-    if (!queue.length) return pass ? pass.promise : Promise.resolve();
+    if (!queue.length) return pass ? pass.promise : null;
     return startWork(queue, signal);
   }
 

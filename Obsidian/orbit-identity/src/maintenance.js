@@ -4,6 +4,7 @@ const { place, rootOf, currentLayout } = require("../../orbit-collab-core/store-
 const { walk } = require("../../orbit-collab-core/store-move");
 const { forgetPhysicalPaths } = require("../../orbit-collab-core/markdown");
 const { t } = require("../../orbit-core/runtime/i18n");
+const { validLogin } = require("../../orbit-core/runtime/login");
 const { REFUSALS } = require("../../orbit-collab-core/properties");
 const { sentinel, nextCount } = require("../../orbit-collab-core/windowed-list");
 const { button, banner } = require("./ui");
@@ -15,6 +16,8 @@ const DEVICE_FILE = /--([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 const SILENT_DAYS = 180;
 
 const nameOf = path => path.slice(path.lastIndexOf("/") + 1);
+const INDEX_SNAPSHOT = /^(.+)\.json$/;
+const snapshotLogin = path => { const login = INDEX_SNAPSHOT.exec(nameOf(path))?.[1]; return validLogin(login) ? login : ""; };
 async function statOf(adapter, path) { try { return typeof adapter.stat === "function" ? await adapter.stat(path) : null; } catch { return null; } }
 async function listOf(adapter, folder) { try { return await adapter.exists(folder) ? await adapter.list(folder) : { files: [], folders: [] }; } catch { return { files: [], folders: [] }; } }
 function compareBuild(a, b) {
@@ -54,7 +57,8 @@ async function deviceItems(plugin) {
   }
   const actor = plugin.getActor();
   for (const path of (await listOf(adapter, `${home}/index`)).files) {
-    if (actor && /\.json$/.test(path) && nameOf(path) !== `${actor}.json`) items.push({ action: "delete", what: "old-index", path });
+    const login = snapshotLogin(path);
+    if (actor && login && login !== actor) items.push({ action: "delete", what: "old-index", path });
   }
   const reminders = plugin.reminderService;
   if (reminders?.legacyRetired?.() && await adapter.exists(reminders.path)) items.push({ action: "delete", what: "reminder-receipts", path: reminders.path });

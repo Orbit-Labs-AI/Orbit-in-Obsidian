@@ -642,7 +642,7 @@ class ReminderView extends ItemView {
     pane.drawn = this.drawnOf(pane, items);
     this.chip(pane);
     if (!pane.end) pane.end = sentinel(pane.body, { root: pane.body, more: () => this.grow(pane), label: left => t("Show {count} older", { count: left }) });
-    pane.end.update(total - pane.count);
+    pane.end.update(total - pane.count, { after: drawing });
     return drawing;
   }
   rowList(pane) {

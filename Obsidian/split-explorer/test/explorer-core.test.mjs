@@ -612,6 +612,65 @@ test("a new device opens the panes once, at idle, without sizing them", async ()
   assert.deepEqual(restart.calls.created, [], "the device was set up once; later starts never create panes");
 });
 
+test("on a new device, the team's settings that arrive after its set-up, in its first session, open the panes they ask for once", async () => {
+  const { SplitExplorerCorePlugin } = loadBundle();
+  const fixture = sidebarFixture({ middle: false, agent: false });
+  const plugin = new SplitExplorerCorePlugin(fixture.app, { id: "orbit-split-explorer", version: "test" });
+  await plugin.onload();
+  await fixture.app.startup.run("visible");
+  await fixture.app.startup.run("idle");
+  assert.equal(fixture.leaves["split-explorer-agent"].length, 1, "the set-up opens the Agent pane");
+  assert.equal(fixture.leaves["split-explorer-middle"].length, 0, "the built-in settings list no folder for the middle pane");
+  fixture.app.loadSettings = () => ({ layout: "panes", switcher: "Alpha\n\nBeta" });
+  await plugin.onExternalSettingsChange();
+  assert.equal(fixture.leaves["split-explorer-middle"].length, 1, "the team's switcher gives the middle pane its folders");
+  assert.equal(fixture.calls.created.length, 2);
+  fixture.leaves["split-explorer-middle"].length = 0;
+  fixture.app.loadSettings = () => ({ layout: "panes", switcher: "Alpha\n\nBeta\n\nGamma" });
+  await plugin.onExternalSettingsChange();
+  assert.equal(fixture.calls.created.length, 2, "a later team change creates nothing");
+  assert.deepEqual(fixture.calls.setDimension, []);
+  assert.equal(fixture.calls.saveLayout, 0);
+});
+
+test("the team's settings open no pane on a device with settings of its own, after a restart, or once the member closed the Agent pane", async () => {
+  const { SplitExplorerCorePlugin } = loadBundle();
+  const own = sidebarFixture({ middle: false, agent: false, settings: { layout: "panes" } });
+  const kept = new SplitExplorerCorePlugin(own.app, { id: "orbit-split-explorer", version: "test" });
+  await kept.onload();
+  await own.app.startup.run("visible");
+  await own.app.startup.run("idle");
+  own.app.loadSettings = () => ({ layout: "panes", switcher: "Alpha\n\nBeta" });
+  await kept.onExternalSettingsChange();
+  assert.equal(own.leaves["split-explorer-middle"].length, 0, "settings of its own: the set-up was the device's only pane creation");
+
+  const storage = new Map();
+  const first = sidebarFixture({ middle: false, agent: false, storage });
+  const before = new SplitExplorerCorePlugin(first.app, { id: "orbit-split-explorer", version: "test" });
+  await before.onload();
+  await first.app.startup.run("visible");
+  await first.app.startup.run("idle");
+  const restart = sidebarFixture({ middle: false, agent: true, storage });
+  const after = new SplitExplorerCorePlugin(restart.app, { id: "orbit-split-explorer", version: "test" });
+  await after.onload();
+  await restart.app.startup.run("visible");
+  await restart.app.startup.run("idle");
+  restart.app.loadSettings = () => ({ layout: "panes", switcher: "Alpha\n\nBeta" });
+  await after.onExternalSettingsChange();
+  assert.deepEqual(restart.calls.created, [], "a later session of the device creates no pane");
+
+  const closed = sidebarFixture({ middle: false, agent: false });
+  const member = new SplitExplorerCorePlugin(closed.app, { id: "orbit-split-explorer", version: "test" });
+  await member.onload();
+  await closed.app.startup.run("visible");
+  await closed.app.startup.run("idle");
+  closed.leaves["split-explorer-agent"].length = 0;
+  closed.app.loadSettings = () => ({ layout: "panes", switcher: "Alpha\n\nBeta" });
+  await member.onExternalSettingsChange();
+  assert.equal(closed.leaves["split-explorer-middle"].length, 0, "the member turned the split off by closing the Agent pane");
+  assert.equal(closed.calls.created.length, 1);
+});
+
 test("start patches the explorer first, keeps going when a phase throws, and leaves history, hidden items and set-up for idle", async () => {
   const { SplitExplorerCorePlugin } = loadBundle();
   const fixture = sidebarFixture({ storage: new Map([["split-explorer-device", "aaaaaa"]]), settings: { layout: "panes" } });

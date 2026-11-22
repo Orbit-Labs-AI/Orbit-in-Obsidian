@@ -11020,6 +11020,7 @@ const { place, rootOf, currentLayout } = __orbitUse("orbit-collab-core/store-lay
 const { walk } = __orbitUse("orbit-collab-core/store-move.js");
 const { forgetPhysicalPaths } = __orbitUse("orbit-collab-core/markdown.js");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
 const { REFUSALS } = __orbitUse("orbit-collab-core/properties.js");
 const { sentinel, nextCount } = __orbitUse("orbit-collab-core/windowed-list.js");
 const { button, banner } = __orbitUse("orbit-identity/src/ui.js");
@@ -11031,6 +11032,8 @@ const DEVICE_FILE = /--([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 const SILENT_DAYS = 180;
 
 const nameOf = path => path.slice(path.lastIndexOf("/") + 1);
+const INDEX_SNAPSHOT = /^(.+)\.json$/;
+const snapshotLogin = path => { const login = INDEX_SNAPSHOT.exec(nameOf(path))?.[1]; return validLogin(login) ? login : ""; };
 async function statOf(adapter, path) { try { return typeof adapter.stat === "function" ? await adapter.stat(path) : null; } catch { return null; } }
 async function listOf(adapter, folder) { try { return await adapter.exists(folder) ? await adapter.list(folder) : { files: [], folders: [] }; } catch { return { files: [], folders: [] }; } }
 function compareBuild(a, b) {
@@ -11070,7 +11073,8 @@ async function deviceItems(plugin) {
   }
   const actor = plugin.getActor();
   for (const path of (await listOf(adapter, `${home}/index`)).files) {
-    if (actor && /\.json$/.test(path) && nameOf(path) !== `${actor}.json`) items.push({ action: "delete", what: "old-index", path });
+    const login = snapshotLogin(path);
+    if (actor && login && login !== actor) items.push({ action: "delete", what: "old-index", path });
   }
   const reminders = plugin.reminderService;
   if (reminders?.legacyRetired?.() && await adapter.exists(reminders.path)) items.push({ action: "delete", what: "reminder-receipts", path: reminders.path });
@@ -11360,7 +11364,7 @@ function sentinel(parent, { root = null, margin = MARGIN, more, label } = {}) {
   const el = doc.createElement("div"); el.className = "orbit-ui-sentinel"; el.hidden = true;
   const button = doc.createElement("button"); button.type = "button"; button.className = "orbit-ui-sentinel-more";
   el.appendChild(button); parent.appendChild(el);
-  let left = 0, busy = false, gone = false, wanted = false;
+  let left = 0, busy = false, gone = false, wanted = false, arming = 0;
   const grow = async () => {
     if (gone || left <= 0 || typeof more !== "function") return;
     if (busy) { wanted = true; return; }
@@ -11377,9 +11381,13 @@ function sentinel(parent, { root = null, margin = MARGIN, more, label } = {}) {
   const observer = typeof Observer === "function"
     ? new Observer(entries => { if (entries.some(entry => entry.isIntersecting)) void grow(); }, { root, rootMargin: `0px 0px ${margin}px 0px` })
     : null;
+  const watch = turn => {
+    if (gone || turn !== arming || !left) return;
+    observer.observe(el);
+  };
   return {
     el,
-    update(count) {
+    update(count, { after = null } = {}) {
       if (gone) return;
       left = Math.max(0, count | 0);
       el.hidden = left === 0;
@@ -11387,7 +11395,10 @@ function sentinel(parent, { root = null, margin = MARGIN, more, label } = {}) {
       if (parent.lastElementChild !== el) parent.appendChild(el);
       if (!observer) return;
       observer.unobserve(el);
-      if (left) observer.observe(el);
+      const turn = ++arming;
+      if (!left) return;
+      if (after && typeof after.then === "function") Promise.resolve(after).then(() => watch(turn), () => watch(turn));
+      else watch(turn);
     },
     disconnect() { gone = true; observer?.disconnect(); el.remove(); },
   };

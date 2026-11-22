@@ -18,6 +18,9 @@ const { PRIORITIES, priorityOf, hasConflicts, teamOf, EDITING_OFF, checkQuorum, 
 const { provider, followPage, followedLinks, withMovedLinks, requireIdentity, refreshedIdentity } = require("./providers");
 const { checkTask } = require("./tasks");
 const { decisionBlock, editRefusal } = require("./blocks");
+const DECISION_FENCE = "```orbit-decision";
+const EVERYONE_MENTION = "@所有人";
+const RESERVED_MENTIONS = new Set(["all", "everyone"]);
 
 const latestAt = record => (record?.history || []).reduce((latest, event) => event.at > latest ? event.at : latest, "");
 
@@ -445,14 +448,23 @@ class DecisionRequests {
     } catch (error) { throw coded("path", error.message); }
     const file = this.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile) || file.extension !== "md") throw coded("path", "insert.path must name an existing Markdown page.");
-    const refusal = editRefusal(this.app, path);
-    if (refusal) throw refusal;
     return file;
+  }
+
+  mentionGoesOut(mention, placed) {
+    if (!mention) return true;
+    const lines = placed.text.split(/\r?\n/);
+    if (lines[placed.line - 2] !== mention || lines[placed.line - 1] !== DECISION_FENCE) return false;
+    if (mention === EVERYONE_MENTION) return true;
+    let roster = [];
+    try { roster = provider(this.app)?.getMembers?.() || []; } catch (_) { roster = []; }
+    const members = new Set(roster.map(member => member?.id).filter(id => typeof id === "string" && id));
+    return mention.split(" ").every(word => !RESERVED_MENTIONS.has(word.slice(1)) && members.has(word.slice(1)));
   }
 
   mentionLine(mention) {
     if (mention === undefined || mention === null) return "";
-    if (mention === "all") return "@所有人";
+    if (mention === "all") return EVERYONE_MENTION;
     if (!Array.isArray(mention) || !mention.length) throw coded("invalid", "mention must be \"all\" or a list of GitHub logins.");
     const logins = [...new Set(mention.map(login => String(login).trim().replace(/^@/, "").toLowerCase()))];
     if (logins.some(login => !validLogin(login))) throw coded("invalid", "mention must be \"all\" or a list of GitHub logins.");
@@ -470,7 +482,9 @@ class DecisionRequests {
     if (request.insert !== undefined) {
       file = this.insertTarget(request.insert);
       mention = this.mentionLine(request.mention);
-      placeBlock(await this.app.vault.read(file), request.insert, { block: decisionBlock(newId()), mention });
+      const placed = placeBlock(await this.app.vault.read(file), request.insert, { block: decisionBlock(newId()), mention });
+      const refusal = this.mentionGoesOut(mention, placed) ? null : editRefusal(this.app, file.path);
+      if (refusal) throw refusal;
     } else if (request.mention !== undefined) throw coded("invalid", "mention needs insert: the @ line goes into the page, right above the block.");
     const id = newId();
     await this.enqueue(() => api.mutate("decision", id, { ...values, status: start ? "open" : "draft" }));

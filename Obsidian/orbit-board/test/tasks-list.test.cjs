@@ -3,7 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { syntheticTasks, settle, tasksFixture, drainFrames, countCalls } = require("./helpers/tasks-fixture.cjs");
+const { syntheticTasks, settle, tasksFixture, drainFrames, countCalls, turns } = require("./helpers/tasks-fixture.cjs");
 
 const FIRST_PAINT_ROWS = 24;
 const TASK_LIST_CACHE_LIMIT = 3;
@@ -108,6 +108,72 @@ test("Opening a long task list builds at most the view's first-paint rows at onc
   assert.ok(rows(f).length <= FIRST_PAINT_ROWS, `${rows(f).length} rows were built at once`);
   await drainFrames(f);
   assert.ok(rows(f).length > FIRST_PAINT_ROWS, "the rest of the first page follows");
+});
+
+const MODEL_ROW_PX = 36;
+const MODEL_VIEW_PX = 800;
+const MODEL_MARGIN_PX = 600;
+
+function laidOutObserver(win, rowSelector) {
+  const observers = new Set(), queued = [];
+  const view = { scrolledPx: 0 };
+  win.IntersectionObserver = class {
+    constructor(callback) { this.callback = callback; this.targets = new Map(); observers.add(this); }
+    observe(target) { this.targets.set(target, null); }
+    unobserve(target) { this.targets.delete(target); }
+    disconnect() { this.targets.clear(); observers.delete(this); }
+  };
+  const inView = target => {
+    const parent = target.parentNode;
+    if (!parent || target.hidden) return false;
+    const above = parent.children.slice(0, parent.children.indexOf(target)).filter(node => node.matches?.(rowSelector)).length;
+    return above * MODEL_ROW_PX - view.scrolledPx <= MODEL_VIEW_PX + MODEL_MARGIN_PX;
+  };
+  return {
+    view,
+    measure() {
+      for (const observer of [...observers]) {
+        const entries = [];
+        for (const [target, last] of observer.targets) {
+          const now = inView(target);
+          if (now === last) continue;
+          observer.targets.set(target, now);
+          entries.push({ target, isIntersecting: now });
+        }
+        if (entries.length) queued.push(() => observer.callback(entries, observer));
+      }
+    },
+    deliver() { for (const run of queued.splice(0)) run(); },
+  };
+}
+
+async function renderedFrames(f, layout, count = 40) {
+  for (let index = 0; index < count; index++) {
+    f.flushRaf();
+    layout.measure();
+    await turns(4);
+    layout.deliver();
+    await turns(2);
+  }
+}
+
+test("A list group of 5,000 tasks draws a next page only once the rows above its end are drawn, so it builds the pages its view needs and no more", async t => {
+  const f = await tasksFixture();
+  t.after(() => f.cleanup());
+  const layout = laidOutObserver(f.win, ".orbit-board-task-row");
+  f.state.tasks = Array.from({ length: 5000 }, (_, index) => {
+    const record = f.makeRecord("task", `task-${index}`, { title: `Task ${index}`, status: "todo", priority: "none", owner: "alice", assignee: "alice", rank: (index + 1) * 1024 }, { heads: [`h-${index}`] });
+    record.assignees = ["alice"];
+    return record;
+  });
+  f.view.selectTab("tasks", "");
+  f.view.layout = "list";
+  f.bumpRevision();
+  await renderedFrames(f, layout);
+  assert.equal(rows(f).length, 60, "the first page and the one its end marker asked for while within the margin");
+  layout.view.scrolledPx = 60 * MODEL_ROW_PX;
+  await renderedFrames(f, layout);
+  assert.equal(rows(f).length, 120, "scrolling to the end draws the pages that come into reach");
 });
 
 test("A refresh that changes nothing draws no task row again", async t => {

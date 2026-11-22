@@ -7,6 +7,8 @@ const path = require("node:path");
 const { createMockObsidian, createMockDocument, loadDecisionModule, createEditor } = require("./helpers/mock-env.cjs");
 
 const coreConstants = require(path.resolve(__dirname, "../../orbit-core/collab/core-constants.js"));
+const guard = require(path.resolve(__dirname, "../../orbit-sync/src/access-guard.js"));
+const { placeBlock } = require(path.resolve(__dirname, "../../orbit-core/collab/placement.js"));
 
 const ID = "11111111-1111-4111-8111-111111111111";
 const STARTUP_KEY = Symbol.for("orbit.startup.v1");
@@ -264,34 +266,83 @@ describe("where a vote's block may go (blocks.js)", () => {
     } } } },
   });
 
-  it("a vote never goes into a note whose folder rules refuse the member, and the refusal names the people in charge", () => {
-    const file = new obsidian.TFile("Team/Rules.md");
-    const editor = createEditor("Intro\n");
-    editor.setCursor({ line: 1, ch: 0 });
-    const refused = { can: () => ({ ok: false, enforced: true, reason: "rule", owners: ["carol", "dave"] }) };
-    assert.throws(() => blocks.commandSource(appFor(file, editor, refused), editor, { file, editor }), error => error.code === "access" && error.message === "{owners} in charge · you cannot edit this note"
-      && /^@carol(, |、)@dave$/.test(error.values.owners) && error.owners.join() === "carol,dave");
-    const advisory = { can: () => ({ ok: false, enforced: false, reason: "rule", owners: ["carol"] }) };
-    assert.equal(blocks.commandSource(appFor(file, editor, advisory), editor, { file, editor }).path, "Team/Rules.md", "rules that are not enforced never block");
-    const allowed = { can: () => ({ ok: true }) };
-    assert.equal(blocks.commandSource(appFor(file, editor, allowed), editor, { file, editor }).path, "Team/Rules.md");
-  });
+  const RULED = { can: () => ({ ok: false, enforced: true, reason: "rule", owners: ["carol", "dave"] }) };
+  const judgedBySync = (before, after) => guard.judgeChange({ before, after, actor: "alice", members: new Set(["alice", "bob"]), decisionOf: () => ({ exists: true, deleted: false, owner: "alice" }) });
+  const LIST_NOTE = "Pick one\n- A\n- B\n";
+  const listRange = { from: { line: 0, ch: 0 }, to: { line: 2, ch: 3 } };
 
-  it("while the folder rules still load, a vote waits for them and says so instead of naming anyone in charge", () => {
+  it("a vote's block goes into a note whose folder rules refuse the member, because Orbit Sync lets exactly that block out", () => {
     const file = new obsidian.TFile("Team/Rules.md");
-    const editor = createEditor("Intro\n");
-    editor.setCursor({ line: 1, ch: 0 });
+    for (const [text, line] of [["Intro\n", 1], ["Intro\n\n- item\n", 2], ["Intro\n\n> quoted\n", 2]]) {
+      const editor = createEditor(text);
+      editor.setCursor({ line, ch: editor.getLine(line).length });
+      const source = blocks.commandSource(appFor(file, editor, RULED), editor, { file, editor });
+      assert.equal(source.path, "Team/Rules.md");
+      blocks.insertBlock(source, ID);
+      assert.equal(judgedBySync(text, editor.getValue()).exempt, true, editor.getValue());
+    }
     const loading = { can: () => ({ ok: false, enforced: true, reason: "loading", owners: ["carol"] }) };
-    assert.throws(() => blocks.commandSource(appFor(file, editor, loading), editor, { file, editor }), error => error.code === "access" && error.message === "Access rules are still loading. Wait a moment and try again.");
+    const editor = createEditor("Intro\n");
+    editor.setCursor({ line: 1, ch: 0 });
+    assert.equal(blocks.commandSource(appFor(file, editor, loading), editor, { file, editor }).path, "Team/Rules.md", "rules that still load never hold a block back");
   });
 
-  it("an agent's vote is refused before anything is written when the page's folder rules refuse the member", async () => {
-    const { DecisionRequests } = loadDecisionModule("agent.js", obsidian);
+  it("turning a list into a vote takes the list out of the note, so a note whose folder rules refuse the member refuses it and names the people in charge", () => {
     const file = new obsidian.TFile("Team/Rules.md");
-    const host = new DecisionRequests();
-    host.app = appFor(file, createEditor(""), { can: () => ({ ok: false, enforced: true, reason: "rule", owners: [] }) });
-    host.app.vault.configDir = ".obsidian";
-    assert.throws(() => host.insertTarget({ path: "Team/Rules.md" }), error => error.code === "access" && error.message === "You cannot edit this note");
+    const editor = createEditor(LIST_NOTE);
+    assert.throws(() => blocks.captureSource(appFor(file, editor, RULED), editor, { file, editor }, { range: listRange, replace: true }), error => error.code === "access" && error.message === "{owners} in charge · you cannot edit this note"
+      && /^@carol(, |、)@dave$/.test(error.values.owners) && error.owners.join() === "carol,dave");
+    const allowed = blocks.captureSource(appFor(file, editor, { can: () => ({ ok: true }) }), editor, { file, editor }, { range: listRange, replace: true });
+    blocks.insertBlock(allowed, ID);
+    assert.equal(judgedBySync(LIST_NOTE, editor.getValue()).exempt, false, "Orbit Sync would hold the list's removal");
+    const advisory = { can: () => ({ ok: false, enforced: false, reason: "rule", owners: ["carol"] }) };
+    const fresh = createEditor(LIST_NOTE);
+    assert.equal(blocks.captureSource(appFor(file, fresh, advisory), fresh, { file, editor: fresh }, { range: listRange, replace: true }).path, "Team/Rules.md", "rules that are not enforced never block");
+  });
+
+  it("while the folder rules still load, turning a list into a vote waits for them and says so instead of naming anyone in charge", () => {
+    const file = new obsidian.TFile("Team/Rules.md");
+    const editor = createEditor(LIST_NOTE);
+    const loading = { can: () => ({ ok: false, enforced: true, reason: "loading", owners: ["carol"] }) };
+    assert.throws(() => blocks.captureSource(appFor(file, editor, loading), editor, { file, editor }, { range: listRange, replace: true }), error => error.code === "access" && error.message === "Access rules are still loading. Wait a moment and try again.");
+  });
+
+  it("an agent's vote goes into a ruled note with the @ line Orbit Sync lets out, and one that Orbit Sync would hold there is refused before anything is written", async () => {
+    const { DecisionRequests } = loadDecisionModule("agent.js", obsidian);
+    const NOTE = "# Rules\n\nIntro\n\n- item\n";
+    const create = async (insert, mention, access = RULED) => {
+      const file = new obsidian.TFile("Team/Rules.md"), records = new Map();
+      let text = NOTE;
+      const api = {
+        version: 1, workspace: { version: 1 }, getActor: () => "alice", refresh: async () => {}, errors: () => [], list: () => [],
+        getMembers: () => [{ id: "alice" }, { id: "bob" }], get: (kind, id) => records.get(id) || null,
+        mutate: async (kind, id, values) => { records.set(id, { id, kind, values: { ...values, owner: "alice" }, heads: ["h1"] }); return records.get(id); }, access,
+      };
+      const host = new DecisionRequests();
+      host.app = {
+        vault: { configDir: ".obsidian", getAbstractFileByPath: filePath => (filePath === file.path ? file : null), read: async () => text, process: async (target, edit) => { text = edit(text); return text; } },
+        metadataCache: { isUserIgnored: () => false }, workspace: { getLeavesOfType: () => [] }, plugins: { plugins: { "orbit-identity": { api } } },
+      };
+      host.enqueue = action => action();
+      host.describeDecision = (_, record, { reference }) => ({ id: record.id, reference });
+      try { return { created: await host.createVote(api, { values: { title: "Pick", options: ["A", "B"] }, insert, ...(mention === undefined ? {} : { mention }) }), text, writes: records.size }; }
+      catch (error) { return { error, text, writes: records.size, wanted: placeBlock(NOTE, insert, { block: blocks.decisionBlock(ID), mention: host.mentionLine(mention) }).text }; }
+    };
+    for (const [insert, mention] of [[{ path: "Team/Rules.md" }], [{ path: "Team/Rules.md" }, "all"], [{ path: "Team/Rules.md" }, ["bob", "alice"]], [{ path: "Team/Rules.md", after: "item" }]]) {
+      const result = await create(insert, mention);
+      assert.equal(result.error, undefined, `${JSON.stringify([insert, mention])}: ${result.error?.message}`);
+      assert.equal(result.created.decision.reference, "Team/Rules.md");
+      assert.equal(judgedBySync(NOTE, result.text).exempt, true, result.text);
+    }
+    for (const [insert, mention] of [[{ path: "Team/Rules.md" }, ["carol"]], [{ path: "Team/Rules.md" }, ["all"]], [{ path: "Team/Rules.md", after: "item" }, ["bob"]]]) {
+      const result = await create(insert, mention);
+      assert.equal(result.error?.code, "access", `${JSON.stringify([insert, mention])}: ${result.error?.message}`);
+      assert.match(result.error.message, /in charge · you cannot edit this note$/);
+      assert.deepEqual([result.writes, result.text], [0, NOTE], "nothing was written");
+      assert.equal(judgedBySync(NOTE, result.wanted).exempt, false, result.wanted);
+    }
+    const open = await create({ path: "Team/Rules.md" }, ["carol"], { can: () => ({ ok: true }) });
+    assert.equal(open.error, undefined, "where the member may edit, any @ line goes in");
   });
 
   it("a command at the end of a fence's or comment's opening line is refused, and at the end of its closing line it is allowed", () => {

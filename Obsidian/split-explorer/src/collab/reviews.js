@@ -553,9 +553,10 @@ class ReviewController {
   }
 
   updateRowActions(view, row) {
-    const review = row?._reviewBtn ?? row?.querySelector?.('.split-explorer-review-button');
+    const refs = row?._refs;
+    const review = refs?.review ?? row?.querySelector?.('.split-explorer-review-button');
     if (!review) return;
-    if (row) row._reviewBtn = review;
+    if (refs) refs.review = review;
     const hidden = !this.reviewable(view);
     if (review._orbitHidden !== hidden) {
       review._orbitHidden = hidden;

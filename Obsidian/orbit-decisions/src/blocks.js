@@ -77,7 +77,7 @@ function captureSource(app, editor, context, { range = null, replace = false, pr
   const file = context.file;
   if (file && (!safePath(file.path) || archivedPath(file.path, app))) throw new Error("Protected or unsafe note paths cannot receive collaboration blocks.");
   if (!file || file.extension !== "md") throw new Error("Open a Markdown note before inserting a decision.");
-  const refusal = editRefusal(app, file.path);
+  const refusal = replace ? editRefusal(app, file.path) : null;
   if (refusal) throw refusal;
   const source = {
     editor, context, file, path: file.path, text: editor.getValue(), replace, prefix, replaceEmptyLine,

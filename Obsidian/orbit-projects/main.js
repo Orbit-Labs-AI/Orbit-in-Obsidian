@@ -16375,9 +16375,13 @@ function keyedList(container, options = {}) {
         : { entry, create: true, ref: entry.ref, context: callContext });
     }
     refocus(container, held);
-    end?.update(order.length - limit);
-    if (!queue.length) return Promise.resolve();
-    return startWork(queue, signal);
+    if (!queue.length) {
+      end?.update(order.length - limit);
+      return Promise.resolve();
+    }
+    const drawing = startWork(queue, signal);
+    end?.update(order.length - limit, { after: drawing });
+    return drawing;
   }
 
   function append(chunk, { signal = null, context: callContext } = {}) {
@@ -16397,9 +16401,13 @@ function keyedList(container, options = {}) {
       added.push(entry);
     }
     const limit = drawLimit();
-    end?.update(order.length - limit);
-    const drawable = added.filter(entry => entry.index < limit);
-    if (!drawable.length) return pass ? pass.promise : Promise.resolve();
+    const pending = drawAppended(added.filter(entry => entry.index < limit), signal, callContext);
+    end?.update(order.length - limit, pending ? { after: pending } : undefined);
+    return pending ?? Promise.resolve();
+  }
+
+  function drawAppended(drawable, signal, callContext) {
+    if (!drawable.length) return pass ? pass.promise : null;
     let drawnRows = 0;
     for (const entry of order) if (entry.attached) drawnRows += 1;
     let budget = Math.max(0, firstPaintRows - drawnRows);
@@ -16422,7 +16430,7 @@ function keyedList(container, options = {}) {
       placeRow(container, entry.node, endNode());
       entry.attached = true;
     }
-    if (!queue.length) return pass ? pass.promise : Promise.resolve();
+    if (!queue.length) return pass ? pass.promise : null;
     return startWork(queue, signal);
   }
 
@@ -16526,7 +16534,7 @@ function sentinel(parent, { root = null, margin = MARGIN, more, label } = {}) {
   const el = doc.createElement("div"); el.className = "orbit-ui-sentinel"; el.hidden = true;
   const button = doc.createElement("button"); button.type = "button"; button.className = "orbit-ui-sentinel-more";
   el.appendChild(button); parent.appendChild(el);
-  let left = 0, busy = false, gone = false, wanted = false;
+  let left = 0, busy = false, gone = false, wanted = false, arming = 0;
   const grow = async () => {
     if (gone || left <= 0 || typeof more !== "function") return;
     if (busy) { wanted = true; return; }
@@ -16543,9 +16551,13 @@ function sentinel(parent, { root = null, margin = MARGIN, more, label } = {}) {
   const observer = typeof Observer === "function"
     ? new Observer(entries => { if (entries.some(entry => entry.isIntersecting)) void grow(); }, { root, rootMargin: `0px 0px ${margin}px 0px` })
     : null;
+  const watch = turn => {
+    if (gone || turn !== arming || !left) return;
+    observer.observe(el);
+  };
   return {
     el,
-    update(count) {
+    update(count, { after = null } = {}) {
       if (gone) return;
       left = Math.max(0, count | 0);
       el.hidden = left === 0;
@@ -16553,7 +16565,10 @@ function sentinel(parent, { root = null, margin = MARGIN, more, label } = {}) {
       if (parent.lastElementChild !== el) parent.appendChild(el);
       if (!observer) return;
       observer.unobserve(el);
-      if (left) observer.observe(el);
+      const turn = ++arming;
+      if (!left) return;
+      if (after && typeof after.then === "function") Promise.resolve(after).then(() => watch(turn), () => watch(turn));
+      else watch(turn);
     },
     disconnect() { gone = true; observer?.disconnect(); el.remove(); },
   };

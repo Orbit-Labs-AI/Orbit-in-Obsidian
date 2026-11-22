@@ -194,6 +194,29 @@ test("a row that is read leaves its pane at once: the list updates without waiti
   } finally { env.done(); }
 });
 
+test("the Read pane's end marker watches for the view only once the rows above it are drawn, so 80 read rows open with one page", async () => {
+  const env = await viewsEnv();
+  try {
+    const watchedAt = [];
+    env.host.document.defaultView.IntersectionObserver = class {
+      observe(target) { if (target.classList.contains("orbit-ui-sentinel")) watchedAt.push(target.parentNode.querySelectorAll(".orbit-notify-row").length); }
+      unobserve() {}
+      disconnect() {}
+    };
+    const inbox = Array.from({ length: 80 }, (_, index) => activityRow(index + 1, { read: true }));
+    const plugin = inboxPlugin(env, { inbox });
+    plugin.setPaneOpen("activity", "read", true);
+    const view = openView(env, env.ReminderView, plugin);
+    await view.onOpen();
+    await env.settle();
+    const pane = view.contentEl.querySelector('.orbit-notify-pane[data-pane="read"]');
+    assert.equal(pane.querySelectorAll(".orbit-notify-row").length, 30);
+    assert.ok(watchedAt.length >= 1);
+    assert.deepEqual(watchedAt.filter(rows => rows !== 30), [], `the end marker started watching with ${watchedAt.join(", ")} rows above it`);
+    await view.onClose();
+  } finally { env.done(); }
+});
+
 test("a banner keeps its element across renders that do not change it, so a press or keyboard focus on it survives", async () => {
   const env = await viewsEnv();
   try {

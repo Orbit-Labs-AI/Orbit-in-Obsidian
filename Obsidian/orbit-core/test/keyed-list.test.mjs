@@ -472,6 +472,29 @@ describe("keyedList windows, anchors, focus and disposal", () => {
     assert.equal(end.hidden, true);
   });
 
+  it("with more, the end marker watches for the view only once the page's rows are drawn, so a page drawn in slices loads no second page", async () => {
+    const env = renderEnv();
+    const { list, container } = fixture(env, { more: { page: 30 }, firstPaint: 10 });
+    const end = container.querySelector(".orbit-ui-sentinel");
+    Object.defineProperty(end, "intersecting", { configurable: true, get: () => rowsOf(container).length < 30 });
+    await finish(env, list.set(items(500)));
+    await env.drain();
+    assert.equal(rowsOf(container).length, 30);
+    assert.equal(end.hidden, false);
+  });
+
+  it("with more, rows appended while a page is still drawn re-arm the end marker only once they are drawn", async () => {
+    const env = renderEnv();
+    const { list, container } = fixture(env, { more: { page: 30 }, firstPaint: 10 });
+    const end = container.querySelector(".orbit-ui-sentinel");
+    Object.defineProperty(end, "intersecting", { configurable: true, get: () => rowsOf(container).length < 30 });
+    const first = list.append(items(20));
+    const second = list.append(items(480).slice(20));
+    await finish(env, first, second);
+    await env.drain();
+    assert.equal(rowsOf(container).length, 30);
+  });
+
   it("reveal(key) widens the window to a row beyond it and resolves with the row", async () => {
     const env = renderEnv();
     const { list, container } = fixture(env, { more: { page: 10 } });

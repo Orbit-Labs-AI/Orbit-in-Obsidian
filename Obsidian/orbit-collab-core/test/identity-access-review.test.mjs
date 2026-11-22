@@ -1030,6 +1030,38 @@ test("Rebuild caches and clean up forgets the workspace's parse cache, so the bu
   assert.equal(refreshed, 1);
 });
 
+test("Clean up deletes only the index snapshots index/<login>.json of other logins, never the workspace's parse cache beside them", async () => {
+  const obsidian = makeObsidian();
+  const baseOverrides = makeOverrides();
+  const storeLayout = loadLocal(path.join(collabDir, "store-layout.js"), obsidian, { overrides: baseOverrides });
+  storeLayout.setLayout(2);
+  const overrides = { ...baseOverrides, "../../orbit-collab-core/store-layout": storeLayout, "./store-layout": storeLayout };
+  const maintenance = loadLocal(path.join(identitySrcDir, "maintenance.js"), obsidian, { overrides });
+  const index = ".obsidian/plugins/orbit-identity/index";
+  const app = makeMemoryApp({ [`${index}/alice.json`]: "{}", [`${index}/bob.json`]: "{}", [`${index}/sources.cache.json`]: "{}" });
+  const plugin = {
+    app,
+    getActor: () => "alice",
+    isAdmin: () => false,
+    deviceId: () => "22222222-2222-4222-8222-222222222222",
+    devices: new Map(),
+    lifecycle: null,
+    workspaceService: { async forgetSourceCache() {} },
+    journal: { errors: () => [], async resetCache() {} },
+    withJournal: run => run(),
+    reminderService: null,
+    logger: null,
+    async refresh() {},
+    async writeCatalog() {},
+  };
+  const listed = (await maintenance.status(plugin)).device.filter(item => item.action === "delete").map(item => `${item.what} ${item.path}`);
+  assert.deepEqual(listed, [`old-index ${index}/bob.json`]);
+  const cleaned = await maintenance.clean(plugin, { dryRun: false });
+  assert.deepEqual(cleaned.removed.map(item => item.path), [`${index}/bob.json`]);
+  assert.deepEqual(cleaned.failed, []);
+  assert.equal(app.files.has(`${index}/alice.json`), true);
+});
+
 test("V3-29, V2-COMP-03, PERF-14: identity-extension defers on sectionOf=null, protects Agent folders, warms git cache non-blocking, preserves initial-FM undo", async (t) => {
   const prevObserver = globalThis.MutationObserver;
   globalThis.MutationObserver = class { observe() {} disconnect() {} };

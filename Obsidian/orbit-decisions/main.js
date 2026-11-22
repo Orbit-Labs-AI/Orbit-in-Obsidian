@@ -659,6 +659,9 @@ const { PRIORITIES, priorityOf, hasConflicts, teamOf, EDITING_OFF, checkQuorum, 
 const { provider, followPage, followedLinks, withMovedLinks, requireIdentity, refreshedIdentity } = __orbitUse("orbit-decisions/src/providers.js");
 const { checkTask } = __orbitUse("orbit-decisions/src/tasks.js");
 const { decisionBlock, editRefusal } = __orbitUse("orbit-decisions/src/blocks.js");
+const DECISION_FENCE = "```orbit-decision";
+const EVERYONE_MENTION = "@\u6240\u6709\u4eba";
+const RESERVED_MENTIONS = new Set(["all", "everyone"]);
 
 const latestAt = record => (record?.history || []).reduce((latest, event) => event.at > latest ? event.at : latest, "");
 
@@ -1086,14 +1089,23 @@ class DecisionRequests {
     } catch (error) { throw coded("path", error.message); }
     const file = this.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile) || file.extension !== "md") throw coded("path", "insert.path must name an existing Markdown page.");
-    const refusal = editRefusal(this.app, path);
-    if (refusal) throw refusal;
     return file;
+  }
+
+  mentionGoesOut(mention, placed) {
+    if (!mention) return true;
+    const lines = placed.text.split(/\r?\n/);
+    if (lines[placed.line - 2] !== mention || lines[placed.line - 1] !== DECISION_FENCE) return false;
+    if (mention === EVERYONE_MENTION) return true;
+    let roster = [];
+    try { roster = provider(this.app)?.getMembers?.() || []; } catch (_) { roster = []; }
+    const members = new Set(roster.map(member => member?.id).filter(id => typeof id === "string" && id));
+    return mention.split(" ").every(word => !RESERVED_MENTIONS.has(word.slice(1)) && members.has(word.slice(1)));
   }
 
   mentionLine(mention) {
     if (mention === undefined || mention === null) return "";
-    if (mention === "all") return "@\u6240\u6709\u4eba";
+    if (mention === "all") return EVERYONE_MENTION;
     if (!Array.isArray(mention) || !mention.length) throw coded("invalid", "mention must be \"all\" or a list of GitHub logins.");
     const logins = [...new Set(mention.map(login => String(login).trim().replace(/^@/, "").toLowerCase()))];
     if (logins.some(login => !validLogin(login))) throw coded("invalid", "mention must be \"all\" or a list of GitHub logins.");
@@ -1111,7 +1123,9 @@ class DecisionRequests {
     if (request.insert !== undefined) {
       file = this.insertTarget(request.insert);
       mention = this.mentionLine(request.mention);
-      placeBlock(await this.app.vault.read(file), request.insert, { block: decisionBlock(newId()), mention });
+      const placed = placeBlock(await this.app.vault.read(file), request.insert, { block: decisionBlock(newId()), mention });
+      const refusal = this.mentionGoesOut(mention, placed) ? null : editRefusal(this.app, file.path);
+      if (refusal) throw refusal;
     } else if (request.mention !== undefined) throw coded("invalid", "mention needs insert: the @ line goes into the page, right above the block.");
     const id = newId();
     await this.enqueue(() => api.mutate("decision", id, { ...values, status: start ? "open" : "draft" }));
@@ -1219,7 +1233,7 @@ function captureSource(app, editor, context, { range = null, replace = false, pr
   const file = context.file;
   if (file && (!safePath(file.path) || archivedPath(file.path, app))) throw new Error("Protected or unsafe note paths cannot receive collaboration blocks.");
   if (!file || file.extension !== "md") throw new Error("Open a Markdown note before inserting a decision.");
-  const refusal = editRefusal(app, file.path);
+  const refusal = replace ? editRefusal(app, file.path) : null;
   if (refusal) throw refusal;
   const source = {
     editor, context, file, path: file.path, text: editor.getValue(), replace, prefix, replaceEmptyLine,
@@ -14612,9 +14626,13 @@ function keyedList(container, options = {}) {
         : { entry, create: true, ref: entry.ref, context: callContext });
     }
     refocus(container, held);
-    end?.update(order.length - limit);
-    if (!queue.length) return Promise.resolve();
-    return startWork(queue, signal);
+    if (!queue.length) {
+      end?.update(order.length - limit);
+      return Promise.resolve();
+    }
+    const drawing = startWork(queue, signal);
+    end?.update(order.length - limit, { after: drawing });
+    return drawing;
   }
 
   function append(chunk, { signal = null, context: callContext } = {}) {
@@ -14634,9 +14652,13 @@ function keyedList(container, options = {}) {
       added.push(entry);
     }
     const limit = drawLimit();
-    end?.update(order.length - limit);
-    const drawable = added.filter(entry => entry.index < limit);
-    if (!drawable.length) return pass ? pass.promise : Promise.resolve();
+    const pending = drawAppended(added.filter(entry => entry.index < limit), signal, callContext);
+    end?.update(order.length - limit, pending ? { after: pending } : undefined);
+    return pending ?? Promise.resolve();
+  }
+
+  function drawAppended(drawable, signal, callContext) {
+    if (!drawable.length) return pass ? pass.promise : null;
     let drawnRows = 0;
     for (const entry of order) if (entry.attached) drawnRows += 1;
     let budget = Math.max(0, firstPaintRows - drawnRows);
@@ -14659,7 +14681,7 @@ function keyedList(container, options = {}) {
       placeRow(container, entry.node, endNode());
       entry.attached = true;
     }
-    if (!queue.length) return pass ? pass.promise : Promise.resolve();
+    if (!queue.length) return pass ? pass.promise : null;
     return startWork(queue, signal);
   }
 
@@ -14763,7 +14785,7 @@ function sentinel(parent, { root = null, margin = MARGIN, more, label } = {}) {
   const el = doc.createElement("div"); el.className = "orbit-ui-sentinel"; el.hidden = true;
   const button = doc.createElement("button"); button.type = "button"; button.className = "orbit-ui-sentinel-more";
   el.appendChild(button); parent.appendChild(el);
-  let left = 0, busy = false, gone = false, wanted = false;
+  let left = 0, busy = false, gone = false, wanted = false, arming = 0;
   const grow = async () => {
     if (gone || left <= 0 || typeof more !== "function") return;
     if (busy) { wanted = true; return; }
@@ -14780,9 +14802,13 @@ function sentinel(parent, { root = null, margin = MARGIN, more, label } = {}) {
   const observer = typeof Observer === "function"
     ? new Observer(entries => { if (entries.some(entry => entry.isIntersecting)) void grow(); }, { root, rootMargin: `0px 0px ${margin}px 0px` })
     : null;
+  const watch = turn => {
+    if (gone || turn !== arming || !left) return;
+    observer.observe(el);
+  };
   return {
     el,
-    update(count) {
+    update(count, { after = null } = {}) {
       if (gone) return;
       left = Math.max(0, count | 0);
       el.hidden = left === 0;
@@ -14790,7 +14816,10 @@ function sentinel(parent, { root = null, margin = MARGIN, more, label } = {}) {
       if (parent.lastElementChild !== el) parent.appendChild(el);
       if (!observer) return;
       observer.unobserve(el);
-      if (left) observer.observe(el);
+      const turn = ++arming;
+      if (!left) return;
+      if (after && typeof after.then === "function") Promise.resolve(after).then(() => watch(turn), () => watch(turn));
+      else watch(turn);
     },
     disconnect() { gone = true; observer?.disconnect(); el.remove(); },
   };

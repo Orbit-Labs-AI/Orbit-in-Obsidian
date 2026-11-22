@@ -2,6 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { viewsEnv, identityApi, memoryStore, inboxPlugin, openView, FIXTURE_NOW_MS } = require("./views-env.cjs");
+const { LOAD_DEADLINE_MS } = require("../../orbit-core/ui/load-state.js");
 
 const sha = n => n.toString(16).padStart(40, "0");
 const commitsOf = (count, newest = FIXTURE_NOW_MS - 60000) => Array.from({ length: count }, (_, index) => ({
@@ -215,6 +216,30 @@ test("the dashboard's Refresh asks for a recount, not the remembered numbers", a
     assert.deepEqual(reads, [{ refresh: true }]);
     await view.onClose();
   } finally { env.done(); }
+});
+
+test("a Refresh whose load never answers ends at the deadline with its failure in diagnostics, and leaves no rejection that nobody handles", async () => {
+  const env = await viewsEnv();
+  const unhandled = [], onUnhandled = reason => { unhandled.push(reason); };
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const { plugin } = boardPlugin(env, { data: () => new Promise(() => {}) });
+    const warnings = [];
+    plugin.logger = { warn: (event, data) => { warnings.push([event, data?.error]); }, span: () => ({ end() {} }) };
+    const view = openView(env, env.BulletinView, plugin);
+    await view.onOpen();
+    view.board = { read: () => new Promise(() => {}), destroy() {}, editing: false };
+    view.read = () => new Promise(() => {});
+    env.fire(view.statsRefresh, "click");
+    env.fire(view.refreshButton, "click");
+    await env.advance(LOAD_DEADLINE_MS + 1000);
+    await env.settle();
+    await env.drain();
+    assert.deepEqual(unhandled.map(reason => reason?.name || String(reason)), []);
+    assert.deepEqual(warnings.filter(([event]) => event === "notify.refresh-failed"), [["notify.refresh-failed", "LoadTimeoutError"], ["notify.refresh-failed", "LoadTimeoutError"]]);
+    for (const control of [view.statsRefresh, view.refreshButton]) assert.equal(control.getAttribute("aria-busy"), null);
+    await view.onClose();
+  } finally { process.off("unhandledRejection", onUnhandled); env.done(); }
 });
 
 test("the board opened by the start check reuses that check's read: Git is read once", async () => {

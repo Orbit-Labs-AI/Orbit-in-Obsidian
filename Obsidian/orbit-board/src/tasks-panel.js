@@ -396,9 +396,9 @@ const tasksPanel = {
     if (count > PAGE) this.pages.set(entry.pageKey, count); else this.pages.delete(entry.pageKey);
     const shown = items.slice(0, count);
     const share = this.paintShare(entry, shown, item => this.rowSignature(item, ctx), Math.max(firstPaint, wanted + 1));
-    void entry.list.set(shown, { context: ctx, firstPaint: share });
+    const drawing = entry.list.set(shown, { context: ctx, firstPaint: share });
     this.followItems(entry, shown);
-    entry.end.update(items.length - count);
+    entry.end.update(items.length - count, { after: drawing });
     return shown.length;
   },
 
@@ -958,9 +958,9 @@ const tasksPanel = {
     if (entry.emptyEl.parentNode !== entry.body) entry.body.appendChild(entry.emptyEl);
     if (entry.end.el.parentNode !== entry.body || entry.body.lastChild !== entry.end.el) entry.body.appendChild(entry.end.el);
     if (entry.emptyEl.nextSibling !== entry.end.el) entry.body.insertBefore(entry.emptyEl, entry.end.el);
-    void entry.list.set(shown, { context: ctx, firstPaint: share });
+    const drawing = entry.list.set(shown, { context: ctx, firstPaint: share });
     this.followItems(entry, shown);
-    entry.end.update(items.length - count);
+    entry.end.update(items.length - count, { after: drawing });
     return shown.length;
   },
 
