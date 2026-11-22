@@ -158,6 +158,28 @@ test("the startup views open through the startup scheduler at idle, once per win
   } finally { restore(); }
 });
 
+test("an Orbit Sync that loads again in the same window compares the team layout again and opens no startup view", async () => {
+  const restore = installWindow();
+  try {
+    const startupKey = Symbol.for("orbit-sync.startup-done");
+    globalThis[startupKey] = true;
+    const { config, app } = configSyncFor("/nonexistent", {});
+    const scheduled = [];
+    app[Symbol.for("orbit.startup.v1")] = { schedule: (task, options) => { scheduled.push({ task, options }); return new Promise(() => {}); } };
+    let startups = 0, compared = 0;
+    config.plugin.layoutSync = { startup: async () => { startups += 1; }, refreshTeam: async () => { compared += 1; throw new Error("the layout file cannot be read"); } };
+    config.sync = { startup: [] };
+    config.startup();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual([scheduled.length, startups, compared], [0, 0, 1]);
+    config.stop();
+    config.startup();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(compared, 1, "a stopped Orbit Sync compares nothing");
+    delete globalThis[startupKey];
+  } finally { restore(); }
+});
+
 test("a team settings button is pressed while its action runs and answers again when it ends", async () => {
   const restore = installWindow();
   try {

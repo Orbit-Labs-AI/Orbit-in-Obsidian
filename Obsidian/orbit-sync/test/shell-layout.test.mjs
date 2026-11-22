@@ -181,6 +181,55 @@ test("A device that kept both an old and a new spelling of one ribbon item gives
   assert.deepEqual(Object.entries(mergeRibbon(device, { "orbit-notify:Orbit Notify": false, x: false })), [["orbit-notify:Orbit 通知", false], ["x", false], ["orbit-notify:Orbit notifications", false]]);
 });
 
+const TEAM_RIBBON_OF_NEW_IDS = {
+  "command-palette:Open command palette": false, "orbit-board:Orbit Board": false, "obsidian-git:Open Git source control": true,
+  "orbit-notify:Orbit Notify": false, "orbit-projects:Orbit Projects": false, "workspaces:Manage workspace layouts": false,
+};
+const RIBBON_AFTER_AN_UPDATE = {
+  "command-palette:Open command palette": false, "orbit-board:打开 Orbit 看板": false, "obsidian-git:Open Git source control": false,
+  "orbit-notify:Orbit 通知": false, "workspaces:Manage workspace layouts": false, "orbit-board:Orbit Board": false,
+  "orbit-notify:Orbit Notify": false, "orbit-projects:Orbit Projects": false,
+};
+const withRibbon = (layout, hiddenItems) => ({ ...layout, "left-ribbon": { hiddenItems: { ...hiddenItems } } });
+
+test("A device that keeps a button's old id beside its new id reads the applied team ribbon as applied", () => {
+  const team = withRibbon(teamLayout(), TEAM_RIBBON_OF_NEW_IDS), device = withRibbon(deviceLayout(), RIBBON_AFTER_AN_UPDATE);
+  assert.equal(sameTeamLayout(device, team), false);
+  const applied = withTeamLayout(device, team);
+  assert.deepEqual(Object.entries(applied["left-ribbon"].hiddenItems).filter(([id]) => Object.hasOwn(TEAM_RIBBON_OF_NEW_IDS, id)), Object.entries(TEAM_RIBBON_OF_NEW_IDS));
+  assert.equal(sameTeamLayout(applied, team), true);
+  const hiddenUnderTheOldId = withRibbon(applied, { ...applied["left-ribbon"].hiddenItems, "orbit-notify:Orbit 通知": true });
+  assert.equal(sameTeamLayout(hiddenUnderTheOldId, team), true, "the button's own id decides, not the id an older build gave it");
+});
+
+test("The capture leaves out an old id whose button the device shows under its new id, and keeps the old id of a device that has only that", () => {
+  const applied = withTeamLayout(withRibbon(deviceLayout(), RIBBON_AFTER_AN_UPDATE), withRibbon(teamLayout(), TEAM_RIBBON_OF_NEW_IDS));
+  assert.equal(captureKey(applied), captureKey(withRibbon(applied, TEAM_RIBBON_OF_NEW_IDS)));
+  const olderBuild = { "command-palette:Open command palette": false, "orbit-notify:Orbit 通知": false };
+  assert.notEqual(captureKey(withRibbon(applied, olderBuild)), captureKey(withRibbon(applied, { "command-palette:Open command palette": false })));
+});
+
+test("A maintainer's device whose ribbon keeps old ids beside the new ones does not rewrite a team layout that it shows, and writes only current ids", async () => {
+  const team = withRibbon(teamLayout(), TEAM_RIBBON_OF_NEW_IDS);
+  const live = withTeamLayout(withRibbon(deviceLayout(), RIBBON_AFTER_AN_UPDATE), team);
+  const parts = makeApp({ layout: live, layoutReady: true, files: new Map([["Tools/obsidian/layout.json", "{}"]]) });
+  const configParts = makeConfig({ role: "maintainer", login: "maint", trustedJson: async () => ({ schema: 1, by: "maint", ...team }) });
+  const { sync } = makeSync(parts, configParts);
+  sync.start();
+  sync.startedAt = 0;
+  sync.accountState = async () => null;
+  sync.lastSidebarKey = "";
+  await sync.capture();
+  assert.equal(configParts.written.length, 0);
+  const projectsHidden = JSON.parse(JSON.stringify(live));
+  projectsHidden["left-ribbon"].hiddenItems["orbit-projects:Orbit Projects"] = true;
+  parts.setLive(projectsHidden);
+  await sync.capture();
+  assert.equal(configParts.written.length, 1);
+  assert.deepEqual(Object.entries(configParts.written[0].value["left-ribbon"].hiddenItems), Object.entries({ ...TEAM_RIBBON_OF_NEW_IDS, "orbit-projects:Orbit Projects": true }));
+  sync.stop();
+});
+
 test("Before Obsidian reads its layout, the team sidebars verified in the last session are merged into it and nothing is rebuilt later", async () => {
   const storage = makeStorage();
   rememberVerifiedLayout(storage, teamLayout());

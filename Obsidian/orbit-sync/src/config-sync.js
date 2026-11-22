@@ -1612,7 +1612,11 @@ class ConfigSync {
   }
 
   startup() {
-    if (globalThis[STARTUP_DONE] || !this.running || this.startupAbort) return;
+    if (!this.running || this.startupAbort) return;
+    if (globalThis[STARTUP_DONE]) {
+      void Promise.resolve().then(() => this.plugin.layoutSync?.refreshTeam?.()).catch(error => { console.error("Orbit Sync: layout", error); });
+      return;
+    }
     const values = {};
     if (this.login) {
       values.login = this.login;

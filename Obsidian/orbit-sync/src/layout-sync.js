@@ -59,7 +59,10 @@ function stripNode(node) {
 function sidebarsOf(layout) {
   if (!isObject(layout) || !isObject(layout.left) || !isObject(layout.right)) return null;
   const out = { left: stripNode(layout.left), right: stripNode(layout.right) };
-  if (isObject(layout["left-ribbon"])) out["left-ribbon"] = clone(layout["left-ribbon"]);
+  if (isObject(layout["left-ribbon"])) {
+    out["left-ribbon"] = clone(layout["left-ribbon"]);
+    if (isObject(out["left-ribbon"].hiddenItems)) out["left-ribbon"].hiddenItems = withoutReplacedIds(out["left-ribbon"].hiddenItems);
+  }
   return out;
 }
 
@@ -77,13 +80,21 @@ const ribbonOf = layout => (isObject(layout?.["left-ribbon"]?.hiddenItems) ? lay
 const ribbonKey = id => (Object.hasOwn(RIBBON_ID_ALIASES, id) ? RIBBON_ID_ALIASES[id] : id);
 
 function canonicalRibbon(ribbon) {
-  const out = {};
-  if (!isObject(ribbon)) return out;
+  const out = new Map();
+  if (!isObject(ribbon)) return {};
   for (const id of Object.keys(ribbon)) {
     const key = ribbonKey(id);
-    if (!Object.hasOwn(out, key) || id === key) out[key] = ribbon[id] === true;
+    if (id === key) out.delete(key);
+    else if (out.has(key)) continue;
+    out.set(key, ribbon[id] === true);
   }
-  return out;
+  return Object.fromEntries(out);
+}
+
+function withoutReplacedIds(ribbon) {
+  if (!isObject(ribbon)) return ribbon;
+  const ids = Object.keys(ribbon), current = new Set(ids.filter(id => ribbonKey(id) === id));
+  return Object.fromEntries(ids.filter(id => ribbonKey(id) === id || !current.has(ribbonKey(id))).map(id => [id, ribbon[id]]));
 }
 
 function listedRibbon(device, team) {
@@ -106,7 +117,7 @@ function sameTeamLayout(layout, team) {
 }
 
 function captureKey(layout) {
-  const ribbon = ribbonOf(layout);
+  const ribbon = withoutReplacedIds(ribbonOf(layout));
   return JSON.stringify([structureKey(layout?.left), structureKey(layout?.right), ribbon ? Object.keys(ribbon).map(id => [id, ribbon[id] === true]) : null]);
 }
 
