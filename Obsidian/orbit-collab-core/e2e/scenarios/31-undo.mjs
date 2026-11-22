@@ -14,7 +14,7 @@ const OBSERVE_MS = DIAGNOSIS.length ? 10000 : 6000;
 
 function install() {
   const app = window.app;
-  const U = window.__undo || (window.__undo = { writes: [], keys: [], idc: [], long: [], marker: '', t0: 0 });
+  const U = window.__undo || (window.__undo = { writes: [], keys: [], idc: [], long: [], marker: '', t0: 0, undo: [] });
   U.view = rel => app.workspace.getLeavesOfType('markdown').map(leaf => leaf.view).find(view => view?.file?.path === rel) || null;
   U.has = text => typeof text === 'string' && Boolean(U.marker) && text.includes(U.marker);
   U.snap = rel => {
@@ -32,12 +32,14 @@ function install() {
   const wrap = (obj, name, label, pathOf, dataOf) => {
     const orig = obj && obj[name];
     if (typeof orig !== 'function') return;
-    obj[name] = function __undoWrap(...args) { try { U.rec(label, pathOf(args), dataOf(args), new Error().stack); } catch {} return orig.apply(this, args); };
+    const wrapper = obj[name] = function __undoWrap(...args) { try { U.rec(label, pathOf(args), dataOf(args), new Error().stack); } catch {} return orig.apply(this, args); };
+    U.undo.push(() => { if (obj[name] === wrapper) obj[name] = orig; });
   };
   const wrapProcess = (obj, label, pathOf) => {
     const orig = obj && obj.process;
     if (typeof orig !== 'function') return;
-    obj.process = function __undoWrap(target, fn, options) { const stack = new Error().stack; return orig.call(this, target, data => { const out = fn(data); try { U.rec(label, pathOf(target), out, stack); } catch {} return out; }, options); };
+    const wrapper = obj.process = function __undoWrap(target, fn, options) { const stack = new Error().stack; return orig.call(this, target, data => { const out = fn(data); try { U.rec(label, pathOf(target), out, stack); } catch {} return out; }, options); };
+    U.undo.push(() => { if (obj.process === wrapper) obj.process = orig; });
   };
   const vault = app.vault, adapter = vault.adapter;
   wrap(vault, 'modify', 'vault.modify', a => a[0]?.path, a => a[1]);
@@ -50,14 +52,17 @@ function install() {
     let fs = null; try { fs = require(name); } catch { continue; }
     if (fs.__undoWrapped) continue;
     fs.__undoWrapped = true;
+    U.undo.push(() => { delete fs.__undoWrapped; });
     wrap(fs.promises, 'writeFile', `${name}.promises.writeFile`, a => String(a[0]), a => a[1]);
     wrap(fs.promises, 'rename', `${name}.promises.rename`, a => String(a[1]), a => `(rename from ${a[0]})`);
     wrap(fs, 'writeFileSync', `${name}.writeFileSync`, a => String(a[0]), a => a[1]);
     wrap(fs, 'writeFile', `${name}.writeFile`, a => String(a[0]), a => a[1]);
     wrap(fs, 'renameSync', `${name}.renameSync`, a => String(a[1]), a => `(rename from ${a[0]})`);
   }
-  window.addEventListener('keydown', event => { if (event.key === 'F8') U.keys.push({ at: Date.now(), key: event.key }); }, true);
-  try { new PerformanceObserver(list => { for (const entry of list.getEntries()) U.long.push({ at: Math.round(performance.timeOrigin + entry.startTime), ms: Math.round(entry.duration) }); }).observe({ type: 'longtask' }); } catch {}
+  const onKey = event => { if (event.key === 'F8') U.keys.push({ at: Date.now(), key: event.key }); };
+  window.addEventListener('keydown', onKey, true);
+  U.undo.push(() => window.removeEventListener('keydown', onKey, true));
+  try { const observer = new PerformanceObserver(list => { for (const entry of list.getEntries()) U.long.push({ at: Math.round(performance.timeOrigin + entry.startTime), ms: Math.round(entry.duration) }); }); observer.observe({ type: 'longtask' }); U.undo.push(() => observer.disconnect()); } catch {}
   return true;
 }
 function tapView(rel) {
@@ -69,11 +74,13 @@ function tapView(rel) {
     const orig = proto.writeData;
     const wrapper = function __undoWrap(file, data, previous) { try { U.rec('TextFileView.writeData', file?.path, data, new Error().stack); } catch {} return orig.call(this, file, data, previous); };
     wrapper.__undoWrapped = true; proto.writeData = wrapper;
+    U.undo.push(() => { if (proto.writeData === wrapper) proto.writeData = orig; });
   }
   if (!view.__undoIdc) {
     view.__undoIdc = true;
     const orig = view.onInternalDataChange;
     view.onInternalDataChange = function () { U.idc.push(Date.now()); return orig.apply(this, arguments); };
+    U.undo.push(() => { if (Object.getPrototypeOf(view).onInternalDataChange === orig) delete view.onInternalDataChange; else view.onInternalDataChange = orig; delete view.__undoIdc; });
   }
   return true;
 }
@@ -81,13 +88,24 @@ function tapSync() {
   const U = window.__undo, engine = window.app.plugins.plugins['orbit-sync']?.engine;
   if (!engine || engine.__undoTapped) return Boolean(engine);
   engine.__undoTapped = true;
+  U.undo.push(() => { delete engine.__undoTapped; });
   const log = what => U.writes.push({ at: Date.now(), fn: 'sync', path: '', head: what, marker: false, stack: [] });
   const run = engine.git.run;
+  U.undo.push(() => { engine.git.run = run; });
   engine.git.run = function (args, options) { if (['merge', 'commit', 'checkout', 'reset', 'restore', 'stash'].includes(args?.[0])) log(`git ${args.slice(0, 3).join(' ')}`); return run.call(this, args, options); };
   for (const name of ['saveEditors', 'editors']) {
     const hook = engine.hooks[name];
-    if (typeof hook === 'function') engine.hooks[name] = function (...args) { log(`hooks.${name}`); return hook.apply(this, args); };
+    if (typeof hook === 'function') { engine.hooks[name] = function (...args) { log(`hooks.${name}`); return hook.apply(this, args); }; U.undo.push(() => { engine.hooks[name] = hook; }); }
   }
+  return true;
+}
+export function uninstall() {
+  const U = window.__undo;
+  if (!U) return false;
+  for (const restore of (U.undo || []).splice(0).reverse()) {
+    try { restore(); } catch (error) { console.warn('undo instruments', error); }
+  }
+  delete window.__undo;
   return true;
 }
 function writer(entry) {
@@ -101,6 +119,7 @@ export default {
   title: 'Undo: text typed and undone stays gone through a wait, a mode switch, a sync cycle and a pull; Orbit Sync\'s editor merge keeps an undo',
   async run(ctx) {
     const maint = ctx.hosts.maint, bob = ctx.hosts.bob1, device = ctx.device('maint');
+    ctx.defer(() => Promise.all([maint, bob].map(host => host.eval(uninstall))));
     const all = [...ctx.env.plugins], report = { obsidian: null, cases: [] };
     report.obsidian = await maint.eval(() => { try { return require('electron').ipcRenderer.sendSync('version'); } catch { return navigator.userAgent; } });
     await maint.eval(install);

@@ -1,5 +1,5 @@
 import { writeFile } from 'node:fs/promises';
-import { install, rectOf, describe, spec, hover } from './ui.mjs';
+import { install, rectOf, describe, hover } from './ui.mjs';
 import { sleep } from '../lib.mjs';
 
 export function pngSize(buffer) { return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) }; }
@@ -87,4 +87,3 @@ async function take(host, shot, file) {
   }
   throw failure || new Error(`shot ${shot.id}: its targets kept moving while the picture was taken`);
 }
-export { spec };

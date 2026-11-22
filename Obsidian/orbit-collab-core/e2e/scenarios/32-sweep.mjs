@@ -9,7 +9,11 @@ const PASSAGE = '首页先展示最近打开的项目，再展示团队动态。
 const TOKEN = 'e2e-test-token-maint-sweep-0123456789';
 
 const KIT = ['orbit-ui-btn', 'orbit-ui-icon-btn', 'orbit-ui-pop-row', 'orbit-ui-switch', 'orbit-ui-filter-chip-open', 'orbit-ui-filter-chip-remove', 'orbit-ui-group-toggle', 'orbit-ui-th', 'orbit-ui-list-title',
-  'orbit-ui-sentinel-more'];
+  'orbit-ui-sentinel-more', 'orbit-ui-more', 'orbit-ui-pane-header', 'orbit-ui-new-items', 'orbit-ui-mark', 'orbit-ui-choice', 'orbit-ui-diff-file-toggle'];
+export const RIBBON_IDS = Object.freeze(['orbit-board:Orbit Board', 'orbit-notify:Orbit Notify', 'orbit-projects:Orbit Projects']);
+export const RIBBON_OPEN_WAIT_MS = 4000;
+export const COMMENT_POPOVER = ':is(.orbit-ui-overlay.orbit-comments-popover, .orbit-comments-popover.orbit-comment-panel)';
+export const COMMENT_POPOVER_CLOSE = ':is([data-action="close"], .orbit-comment-panel-close)';
 const EXCEPTIONS = {
   'orbit-decisions-option': 'a vote option card (mark, label, voters, count and result bar)',
   'orbit-discussion-fold': 'a folded thread\'s summary row on the thread\'s grid (avatars, count, first words, time)',
@@ -67,7 +71,7 @@ const sidebars = (host, restore = null) => host.eval(restore => {
 }, restore);
 async function closeAll(host) {
   for (let i = 0; i < 3; i++) {
-    const open = await host.eval(() => document.querySelectorAll('.modal-container, .orbit-ui-popover, .orbit-ui-date-picker, .orbit-decisions-quick, .menu, .orbit-comment-panel:not([hidden])').length);
+    const open = await host.eval(() => document.querySelectorAll('.modal-container, .orbit-ui-popover, .orbit-ui-date-picker, .orbit-decisions-quick, .menu, .orbit-comment-panel:not([hidden]), .orbit-ui-overlay.orbit-comments-popover').length);
     if (!open) break;
     await host.key('Escape', 'Escape', 27); await sleep(250);
   }
@@ -310,16 +314,17 @@ export default {
           await new Promise(resolve => setTimeout(resolve, 400));
           await window.app.plugins.plugins['orbit-comments'].showThread(id); return true;
         }, THREAD_NOTE, comments.thread);
-        const PANEL = '.orbit-comments-popover.orbit-comment-panel';
+        const PANEL = COMMENT_POPOVER;
         if (await waitFor(host, `${PANEL} .orbit-discussion`)) {
           await sleep(400);
-          hooks.popover = await host.eval(panel => {
-            const button = document.querySelector(`${panel} .orbit-comment-panel-close`);
-            return button ? { quiet: button.classList.contains('orbit-ui-btn') && button.classList.contains('mod-quiet'), height: Math.round(button.getBoundingClientRect().height), label: button.textContent.trim() } : null;
-          }, PANEL);
+          hooks.popover = await host.eval((panel, close) => {
+            const button = document.querySelector(`${panel} ${close}`);
+            return button ? { quiet: button.classList.contains('orbit-ui-btn') && button.classList.contains('mod-quiet'), icon: button.classList.contains('orbit-ui-icon-btn') && Boolean(button.getAttribute('aria-label')),
+              height: Math.round(button.getBoundingClientRect().height), label: button.textContent.trim() || button.getAttribute('aria-label') || '' } : null;
+          }, PANEL, COMMENT_POPOVER_CLOSE);
           await shots(ctx, host, 'comment-popover'); await zoom(ctx, host, 'comment-popover', PANEL);
           await sweep('comment popover', PANEL);
-          await click(host, `${PANEL} .orbit-comment-panel-close`); await sleep(300);
+          await click(host, `${PANEL} ${COMMENT_POPOVER_CLOSE}`); await sleep(300);
           hooks.popoverClosed = await host.eval(panel => ![...document.querySelectorAll(panel)].some(el => !el.hidden && el.getClientRects().length), PANEL);
         } else ctx.note('the comment popover did not open');
         await closeAll(host);
@@ -336,7 +341,8 @@ export default {
       if (reminders === true && await waitFor(host, '.modal-container .modal')) {
         await sleep(300);
         hooks.reminders = await host.eval(() => ({ rows: document.querySelectorAll('.modal-container .orbit-reminder').length,
-          buttons: [...document.querySelectorAll('.modal-container .orbit-reminder-actions')].slice(0, 1).flatMap(row => [...row.querySelectorAll('button')].map(button => button.className)) }));
+          buttons: [...document.querySelectorAll('.modal-container .orbit-reminder-actions')].slice(0, 1).flatMap(row => [...row.querySelectorAll('button')].map(button => button.className)),
+          actions: [...document.querySelectorAll('.modal-container .orbit-reminder-actions')].slice(0, 1).flatMap(row => [...row.querySelectorAll('button')].map(button => button.dataset.action || '')) }));
         await shots(ctx, host, 'reminders'); await zoom(ctx, host, 'reminders', '.modal-container .orbit-reminder');
         await sweep('reminders', '.modal-container .modal');
       } else ctx.note(`the reminders dialog did not open (${reminders})`);
@@ -351,6 +357,33 @@ export default {
         return { tasksBaseFiles, boardBaseCommands, hasBoardBaseView };
       });
       await host.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 4, button: 'none' }).catch(() => {});
+
+      const ribbon = await host.eval(ids => {
+        const items = window.app.workspace.leftRibbon?.items;
+        if (!Array.isArray(items)) return null;
+        return ids.map(id => {
+          const item = items.find(entry => entry.id === id), button = item?.buttonEl;
+          return { id, found: Boolean(item), hidden: Boolean(item?.hidden), label: button?.getAttribute('aria-label') || '', shown: Boolean(button?.getClientRects().length) };
+        });
+      }, RIBBON_IDS);
+      if (!ribbon) ctx.note('this Obsidian has no leftRibbon.items to read the ribbon ids from');
+      else {
+        ctx.check('Board, Notify and Projects register their ribbon items under titles that do not depend on the language, each with a translated name', ribbon.every(item => item.found && item.label), ribbon);
+        const projectsItem = ribbon.find(item => item.id === 'orbit-projects:Orbit Projects');
+        if (projectsItem?.shown) {
+          await host.eval(() => { for (const leaf of window.app.workspace.getLeavesOfType('orbit-projects')) leaf.detach(); return true; });
+          const point = await host.eval(id => {
+            const box = window.app.workspace.leftRibbon.items.find(entry => entry.id === id).buttonEl.getBoundingClientRect();
+            return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
+          }, projectsItem.id);
+          await host.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point, button: 'none' });
+          await host.cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
+          await host.cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
+          const panel = await until(() => host.eval(() => window.app.workspace.getLeavesOfType('orbit-projects').length > 0), Math.ceil(RIBBON_OPEN_WAIT_MS / 250), 250);
+          ctx.check('a click on the Projects ribbon item opens the Projects panel', Boolean(panel), { point });
+          await closeAll(host);
+        } else ctx.note(`the Projects ribbon item is not shown on this device: ${JSON.stringify(projectsItem)}`);
+      }
 
       await host.eval(async () => { await window.app.plugins.plugins['orbit-projects'].api.open({ project: 'sweep' }); return true; });
       const VIEW = '.workspace-leaf-content[data-type="orbit-projects"] > .view-content';
@@ -367,11 +400,12 @@ export default {
         const times = view => [...document.querySelectorAll(`${view} *`)].filter(node => !node.children.length && /前|更新|创建|刚刚|昨天/.test(node.textContent)).map(node => node.textContent.trim());
         hooks.times = await host.eval(times, VIEW);
         await size(host, 600); await shots(ctx, host, 'projects-600'); await size(host, 1200);
-        if (await click(host, `${VIEW} .orbit-projects-row .orbit-ui-list-title`)) {
+        if ((await click(host, `${VIEW} .orbit-projects-row .orbit-ui-list-title`)) || (await click(host, `${VIEW} .orbit-projects-row`))) {
           await waitFor(host, `${VIEW} .orbit-projects-detail-header`); await sleep(600);
           hooks.times.push(...await host.eval(times, VIEW));
-          hooks.disclosures = await host.eval(view => [...document.querySelectorAll(`${view} .orbit-projects-detail details`)]
-            .map(node => node.classList.contains('orbit-ui-section') && Boolean(node.querySelector(':scope > summary.orbit-ui-section-header > .orbit-ui-section-title'))), VIEW);
+          hooks.disclosures = await host.eval(view => [...document.querySelectorAll(`${view} .orbit-projects-detail details, ${view} .orbit-projects-detail section.orbit-ui-group`)]
+            .map(node => (node.matches('details') ? node.classList.contains('orbit-ui-section') && Boolean(node.querySelector(':scope > summary.orbit-ui-section-header > .orbit-ui-section-title'))
+              : Boolean(node.querySelector('.orbit-ui-group-toggle[aria-expanded]')))), VIEW);
           await host.eval(view => { for (const node of document.querySelectorAll(`${view} .orbit-projects-detail details.orbit-projects-section`)) node.open = true; return true; }, VIEW);
           await sleep(200);
           await shots(ctx, host, 'projects-item'); await sweep('projects item', VIEW);
@@ -443,7 +477,7 @@ export default {
           await sweep('margin', MARGIN);
           await host.eval(margin => { document.querySelector(margin)?.classList.remove('is-header-shown'); return true; }, MARGIN);
           await host.eval(() => window.app.commands.executeCommandById('orbit-comments:comment-document'));
-          const DRAFT = `${MARGIN} .orbit-comments-note.is-draft, .orbit-comments-popover.orbit-comment-panel:not([hidden])`;
+          const DRAFT = `${MARGIN} .orbit-comments-note.is-draft, .orbit-comments-popover.orbit-comment-panel:not([hidden]), .orbit-ui-overlay.orbit-comments-popover`;
           if (await waitFor(host, DRAFT)) {
             await sleep(400);
             hooks.draft = await host.eval(draft => [...document.querySelectorAll(draft)].flatMap(node => [...node.querySelectorAll('.orbit-discussion-submit button')].map(button => button.className)), DRAFT);
@@ -623,9 +657,11 @@ export default {
       ctx.check('a decision thread draws its toggle, reaction totals, folded replies, Show more and Undo as kit controls, with data-action="reply"',
         hooks.thread?.toggle && hooks.thread.reactions >= 1 && hooks.thread.replies >= 1 && hooks.thread.more >= 1 && hooks.thread.reply >= 1 && hooks.undo >= 1, { ...hooks.thread, undo: hooks.undo });
       ctx.check('the thread opens in a note\'s margin, beside the decision dialog and the Board\'s task dialog', hooks.margin >= 1, hooks.margin ?? 'not shown');
-      ctx.check('the comment popover\'s close button is a quiet kit button and closes the popover', hooks.popover?.quiet === true && hooks.popoverClosed === true, { ...hooks.popover, closed: hooks.popoverClosed });
-      ctx.check('the reminders dialog draws Open item and Acknowledge as small kit buttons (secondary, then quiet)', hooks.reminders?.rows >= 1 && hooks.reminders.buttons.length === 2
-        && hooks.reminders.buttons.every(name => /\borbit-ui-btn\b/.test(name) && /\bmod-small\b/.test(name)) && !/\bmod-quiet\b/.test(hooks.reminders.buttons[0]) && /\bmod-quiet\b/.test(hooks.reminders.buttons[1]), hooks.reminders);
+      ctx.check('the comment popover\'s close control is a kit control (a quiet button, or the kit icon button named Close) and closes the popover', (hooks.popover?.quiet === true || hooks.popover?.icon === true) && hooks.popoverClosed === true,
+        { ...hooks.popover, closed: hooks.popoverClosed });
+      ctx.check('the reminders dialog draws Open item and Acknowledge as small kit buttons (secondary, then quiet) named data-action open and acknowledge', hooks.reminders?.rows >= 1 && hooks.reminders.buttons.length === 2
+        && hooks.reminders.buttons.every(name => /\borbit-ui-btn\b/.test(name) && /\bmod-small\b/.test(name)) && !/\bmod-quiet\b/.test(hooks.reminders.buttons[0]) && /\bmod-quiet\b/.test(hooks.reminders.buttons[1])
+        && JSON.stringify(hooks.reminders.actions) === JSON.stringify(['open', 'acknowledge']), hooks.reminders);
       ctx.check('retired Bases task view (S4-04): no tasks.base file and no orbit-board Base command or custom view',
         Array.isArray(hooks.bases?.tasksBaseFiles) && hooks.bases.tasksBaseFiles.length === 0
           && Array.isArray(hooks.bases?.boardBaseCommands) && hooks.bases.boardBaseCommands.length === 0
@@ -671,7 +707,7 @@ export default {
         hooks.sync?.primary === 'sync-now' && ['pause', 'sync-now', 'ask', 'restore', 'discard', 'discard-all', 'restore-deletions', 'confirm-deletions'].every(name => hooks.sync.actions.includes(name)), hooks.sync);
       ctx.check('the discard confirmation keeps the change on Cancel (data-action="keep") and has its red confirmation on the right',
         JSON.stringify(hooks.discard) === JSON.stringify(['keep', 'confirm-discard']) && footers['sync-discard']?.[0] === 'spacer quiet primary', { actions: hooks.discard, footer: footers['sync-discard'] });
-      const errors = host.consoleErrors.filter(text => /ui-kit|orbit-ui|orbit-decisions|orbit-projects|orbit-comments|orbit-identity|orbit-access|discussion|diagrams|reminder|bases|comment-panel|popover|guide/i.test(text));
+      const errors = ctx.consoleErrors(host, /ui-kit|orbit-ui|orbit-decisions|orbit-projects|orbit-comments|orbit-identity|orbit-access|discussion|diagrams|reminder|bases|comment-panel|popover|guide/i);
       ctx.check('no console error from the swept surfaces', errors.length === 0, errors.slice(0, 3));
       ctx.note(`exceptions: ${Object.entries(totals.excepted).map(([name, count]) => `${name} ×${count} (${EXCEPTIONS[name]})`).join('; ')}`);
     } finally {

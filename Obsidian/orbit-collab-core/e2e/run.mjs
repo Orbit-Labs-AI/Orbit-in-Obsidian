@@ -1,113 +1,179 @@
 #!/usr/bin/env node
-import { mkdir, writeFile, readdir, copyFile } from 'node:fs/promises';
+import { mkdir, writeFile, copyFile, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
-import { createEnv, destroyEnv, PLUGINS } from './env.mjs';
-import { Host } from './host.mjs';
-import { Blocked, actor, syncNow, waitSynced, sleep } from './lib.mjs';
+import { createEnv, destroyEnv, assertIsolated } from './env.mjs';
+import { Host, onInterrupt, emergencyKill } from './host.mjs';
+import { syncNow, waitSynced, buildOf, DIAGNOSTICS_RING_FALLBACK } from './lib.mjs';
+import {
+  USAGE, EXIT_USAGE, DEVICE_LOGINS, parseArguments, argumentProblems, loadScenarios, chooseScenarios, environmentOf, devicesOf,
+  exitCodeOf, settleAll, createInterruptHandler, pruneResults, runScenarios,
+} from './runner.mjs';
+import { createPerfRecorder, comparePerf, perfTable, machineInfo, PERF_CAVEATS } from './perf.mjs';
+import { PROBE_SCRIPT } from './probe.mjs';
+
+export const IDENTITY_WAIT_MS = 60000;
+export const FIRST_SYNC_WAIT_MS = 90000;
+export const NOTIFY_CYCLE_WAIT_MS = 90000;
+export const GUIDE_WAIT_MS = 75000;
+export const SETTLE_ROUNDS = 2;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const args = process.argv.slice(2);
-const flag = name => { const i = args.indexOf(name); if (i < 0) return false; args.splice(i, 1); return true; };
-const option = name => { const i = args.indexOf(name); if (i < 0) return null; const value = args[i + 1]; args.splice(i, 2); return value; };
-const keep = flag('--keep'), listOnly = flag('--list'), syncJsonFile = option('--sync-json'), fixture = option('--fixture') || 'classic', from = option('--from');
+const options = parseArguments(process.argv.slice(2));
+if (options.help) { console.log(USAGE); process.exit(0); }
+const problems = argumentProblems(options);
+if (problems.length) { console.error(`${problems.join('\n')}\n\n${USAGE}`); process.exit(EXIT_USAGE); }
 
-const scenarioFiles = (await readdir(path.join(here, 'scenarios'))).filter(name => name.endsWith('.mjs')).sort();
-const all = [];
-for (const file of scenarioFiles) all.push((await import(path.join(here, 'scenarios', file))).default);
-if (listOnly) { for (const s of all) console.log(`${s.name.padEnd(18)} ${(s.upgrade ? 'upgrade' : s.fixture || 'classic').padEnd(8)} ${s.title}`); process.exit(0); }
-const unknown = args.filter(name => !all.some(s => s.name === name));
-if (unknown.length) { console.error(`Unknown scenario: ${unknown.join(', ')}. Use --list.`); process.exit(2); }
-const fits = s => (s.fixture || 'classic') === fixture && Boolean(s.upgrade) === Boolean(from);
-const misfit = args.filter(name => !fits(all.find(s => s.name === name)));
-if (misfit.length) { console.error(`Not for this environment (fixture ${fixture}${from ? `, from ${from}` : ''}): ${misfit.join(', ')}. Use --list.`); process.exit(2); }
-const chosen = args.length ? all.filter(s => args.includes(s.name)) : all.filter(s => s.name !== 'smoke' && fits(s));
-if (!chosen.length) { console.error('No scenario for this environment. Use --list.'); process.exit(2); }
+const { scenarios: all, broken } = await loadScenarios(path.join(here, 'scenarios'));
+if (options.list) {
+  for (const scenario of all) console.log(`${scenario.name.padEnd(18)} ${environmentOf(scenario).padEnd(16)} ${scenario.title}`);
+  for (const module of broken) console.log(`${'(did not load)'.padEnd(18)} ${module.file.padEnd(16)} ${module.error}`);
+  process.exit(broken.length ? 1 : 0);
+}
+const choice = chooseScenarios(all, options);
+if (choice.error) {
+  const modules = broken.length ? `\nModules that did not load: ${broken.map(module => `${module.file} (${module.error})`).join('; ')}` : '';
+  console.error(`${choice.error}${modules}`);
+  process.exit(choice.code);
+}
+const chosen = choice.chosen, perfRun = chosen.some(scenario => scenario.perf);
 
+const tmp = await assertIsolated(process.env.ORBIT_E2E_TMP || os.tmpdir());
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-const results = path.join(process.env.ORBIT_E2E_TMP || os.tmpdir(), 'orbit-e2e-results', stamp);
+const resultsRoot = path.join(tmp, 'orbit-e2e-results'), results = path.join(resultsRoot, stamp);
 await mkdir(results, { recursive: true });
 const lines = [];
 const say = text => { const line = `[${new Date().toISOString().slice(11, 19)}] ${text}`; lines.push(line); console.log(line); };
 
-const order = ['maint', 'bob1', 'bob2'];
-const wanted = [...new Set(chosen.flatMap(s => s.devices))].sort((a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99));
-const logins = { maint: 'maint', bob1: 'bob', bob2: 'bob' };
-say(`Scenarios: ${chosen.map(s => s.name).join(', ')}; devices: ${wanted.join(', ')}`);
-const env = await createEnv({ devices: wanted.map(name => ({ name, login: logins[name] || name })), syncJsonFile, fixture, from });
-say(`Environment ${env.root} (fixture ${env.fixture}${env.from ? `, starting on ${env.from}` : ''}; plugins ${Object.entries(env.versions).map(([id, v]) => `${id}@${v}`).join(', ')})`);
+const runAbort = new AbortController();
+const interrupt = createInterruptHandler({ abort: signal => runAbort.abort(signal), emergencyKill, exit: code => process.exit(code), say });
+onInterrupt(interrupt);
 
-const hosts = {}, report = { stamp, env: env.root, results, scenarios: [], teardown: [], setup: {} };
-let exitCode = 0;
-try {
-  for (const device of env.devices) hosts[device.name] = new Host(device, { shots: path.join(results, 'shots'), log: say });
-  await Promise.all(Object.values(hosts).map(async host => {
-    await host.launch(); await host.openVault();
-    const enabled = await host.enablePlugins(env.plugins);
-    const who = await host.waitFor(login => { try { return window.app.plugins.plugins['orbit-identity']?.api?.getActor?.() === login ? login : null; } catch { return null; } }, [host.device.login], { timeout: 60000, label: 'Identity actor' }).catch(error => error.message);
-    const synced = await waitSynced(host, 90000).then(s => s.state).catch(error => error.message);
-    report.setup[host.name] = { enabled, actor: who, sync: synced };
-    say(`${host.name}: plugins ${enabled.enabled.length}/${env.plugins.length}${enabled.missing.length ? ` (missing ${enabled.missing.join(', ')})` : ''}${Object.keys(enabled.errors).length ? ` errors ${JSON.stringify(enabled.errors)}` : ''}; actor ${who}; sync ${synced}`);
-  }));
-  for (let round = 0; round < 2; round++) for (const host of Object.values(hosts)) await syncNow(host);
-  for (const host of Object.values(hosts)) {
-    const notify = await host.waitFor(() => { const plugin = window.app.plugins.plugins['orbit-notify']; return !plugin ? 'absent' : plugin.cycled === true || typeof plugin.lastSignature === 'string' ? 'cycled' : null; },
-      [], { timeout: 90000, label: 'Notify\'s first cycle' }).catch(() => 'not cycled');
-    await host.waitFor(() => { const guide = window.app.plugins.plugins['orbit-identity']?.guide; return !guide || guide.status().value !== null; }, [], { timeout: 30000, label: 'the guide decided' }).catch(() => null);
-    report.setup[host.name].start = await host.eval(notify => {
-      const ring = window.app.orbitDiagnostics?.recent?.(500) || [], guide = window.app.plugins.plugins['orbit-identity']?.guide?.status?.() || null;
-      const dialog = [...document.querySelectorAll('.modal.orbit-guide')].some(node => node.getClientRects().length > 0);
-      return { at: Date.now(), notify, guide: guide && { ...guide, dialog }, ring: ring.length, records: ring.filter(record => record.level === 'warn' || record.level === 'error') };
-    }, notify);
-    const start = report.setup[host.name].start;
-    say(`${host.name}: start — Notify ${start.notify}; guide ${JSON.stringify(start.guide)}; ${start.records.length} warnings or errors in ${start.ring} records`);
-  }
-  for (const scenario of chosen) {
-    const started = Date.now(), checks = [], notes = [], shots = [];
-    const ctx = {
-      env, hosts, results, say, setup: report.setup,
-      device: name => env.devices.find(d => d.name === name),
-      check(label, ok, evidence = '') { checks.push({ label, ok: Boolean(ok), evidence: typeof evidence === 'string' ? evidence : JSON.stringify(evidence) }); say(`  ${ok ? 'ok  ' : 'FAIL'} ${label}${evidence !== '' ? ` — ${(typeof evidence === 'string' ? evidence : JSON.stringify(evidence)).slice(0, 400)}` : ''}`); return Boolean(ok); },
-      require(ok, reason) { if (!ok) throw new Blocked(reason); },
-      note(text) { notes.push(text); say(`  · ${text}`); },
-      async shot(host, name) { const file = await host.screenshot(`${scenario.name}-${host.name}-${name}`); if (file) shots.push(file); return file; },
-      sleep,
-    };
-    say(`▶ ${scenario.name}: ${scenario.title}`);
-    let status = 'PASS', error = null;
-    try {
-      await Promise.race([scenario.run(ctx), sleep(scenario.timeout || 600000).then(() => { throw new Error(`timed out after ${scenario.timeout || 600000} ms`); })]);
-      if (!checks.length) status = 'FAIL', error = 'no checks recorded';
-      else if (checks.some(c => !c.ok)) status = 'FAIL';
-    } catch (caught) {
-      if (caught instanceof Blocked) { status = checks.some(c => !c.ok) ? 'FAIL' : 'BLOCKED'; error = `blocked: ${caught.message}`; }
-      else { status = 'FAIL'; error = caught?.stack || String(caught); }
-      for (const host of Object.values(hosts)) if (scenario.devices.includes(host.name)) await ctx.shot(host, 'end').catch(() => {});
-    }
-    if (status === 'FAIL' && !error) for (const host of Object.values(hosts)) if (scenario.devices.includes(host.name)) await ctx.shot(host, 'end').catch(() => {});
-    const seconds = ((Date.now() - started) / 1000).toFixed(1);
-    say(`${status} ${scenario.name} (${seconds}s)${error ? ` — ${error.split('\n')[0]}` : ''}`);
-    report.scenarios.push({ name: scenario.name, title: scenario.title, status, seconds: Number(seconds), error, checks, notes, shots });
-  }
-} catch (error) {
-  say(`Harness error: ${error?.stack || error}`); exitCode = 1;
-} finally {
-  for (const host of Object.values(hosts)) {
-    if (host.consoleErrors.length) await writeFile(path.join(results, `${host.name}-console-errors.txt`), host.consoleErrors.join('\n')).catch(() => {});
-    const t = await host.quit().catch(error => ({ name: host.name, error: error.message, gone: false }));
-    report.teardown.push(t);
-    say(`teardown ${host.name}: ${t.how || ''} gone=${t.gone} portClosed=${t.portClosed}${t.error ? ` ${t.error}` : ''}`);
-    await copyFile(host.device.log, path.join(results, `${host.name}-obsidian.log`)).catch(() => {});
-  }
-  if (report.teardown.some(t => !t.gone || !t.portClosed)) { say('Teardown could not verify every instance is gone.'); exitCode = 1; }
-  if (keep) say(`Kept environment ${env.root}`);
-  else { await destroyEnv(env.root).catch(error => say(`Could not remove ${env.root}: ${error.message}`)); }
+const devices = devicesOf(chosen);
+const report = { stamp, results, environment: { fixture: options.fixture, from: options.from, compare: options.compare }, scenarios: [], notRun: [], broken, teardown: [], setup: {}, sides: {} };
+const perf = {};
+let harnessError = false;
+say(`Scenarios: ${chosen.map(scenario => scenario.name).join(', ')}; devices: ${devices.join(', ')}`);
+if (broken.length) say(`Modules that did not load: ${broken.map(module => `${module.file} (${module.error})`).join('; ')}`);
+
+async function startDevice(host, env, side, tag) {
+  const phases = {};
+  const timed = async (phase, task) => { const startedAt = Date.now(); try { return await task(); } finally { phases[phase] = Date.now() - startedAt; } };
+  await timed('launch', () => host.launch());
+  await timed('vault', () => host.openVault());
+  const enabled = await timed('plugins', () => host.enablePlugins(env.plugins));
+  const recorder = await timed('recorder', () => host.verifyRecorder());
+  const who = await timed('actor', () => host.waitFor(login => { try { return window.app.plugins.plugins['orbit-identity']?.api?.getActor?.() === login ? login : null; } catch { return null; } },
+    [host.device.login], { timeout: IDENTITY_WAIT_MS, label: 'Identity actor' }).catch(error => error.message));
+  const synced = await timed('sync', () => waitSynced(host, FIRST_SYNC_WAIT_MS).then(status => status.state).catch(error => error.message));
+  side.setup[host.name] = { enabled, actor: who, sync: synced, recorder, phases };
+  const missing = enabled.missing.length ? ` (missing ${enabled.missing.join(', ')})` : '';
+  const errors = Object.keys(enabled.errors).length ? ` errors ${JSON.stringify(enabled.errors)}` : '';
+  say(`${tag}${host.name}: plugins ${enabled.enabled.length}/${env.plugins.length}${missing}${errors}; actor ${who}; sync ${synced}`);
 }
-const statuses = report.scenarios.map(s => s.status);
-if (!exitCode) exitCode = statuses.includes('FAIL') ? 1 : statuses.includes('BLOCKED') ? 2 : 0;
-report.summary = Object.fromEntries(['PASS', 'FAIL', 'BLOCKED'].map(s => [s, statuses.filter(x => x === s).length]));
-await writeFile(path.join(results, 'results.json'), JSON.stringify(report, null, 2) + '\n');
-await writeFile(path.join(results, 'run.log'), lines.join('\n') + '\n');
-console.log(`\n${report.scenarios.map(s => `${s.status.padEnd(7)} ${s.name}`).join('\n')}\nResults: ${results}`);
+
+async function recordStart(host, side, tag) {
+  const phases = side.setup[host.name].phases;
+  let startedAt = Date.now();
+  const notify = await host.waitFor(() => { const plugin = window.app.plugins.plugins['orbit-notify']; return !plugin ? 'absent' : plugin.cycled === true || typeof plugin.lastSignature === 'string' ? 'cycled' : null; },
+    [], { timeout: NOTIFY_CYCLE_WAIT_MS, label: 'Notify\'s first cycle' }).catch(() => 'not cycled');
+  phases.notify = Date.now() - startedAt;
+  startedAt = Date.now();
+  await host.waitFor(() => { const guide = window.app.plugins.plugins['orbit-identity']?.guide; return !guide || guide.status().value !== null; },
+    [], { timeout: GUIDE_WAIT_MS, label: 'the guide decided' }).catch(() => null);
+  phases.guide = Date.now() - startedAt;
+  const start = side.setup[host.name].start = await host.eval((notify, fallback) => {
+    const sink = window.app.orbitDiagnostics, capacity = Number(sink?.capacity) || fallback;
+    const ring = sink?.recent?.(capacity) || [], guide = window.app.plugins.plugins['orbit-identity']?.guide?.status?.() || null;
+    const dialog = [...document.querySelectorAll('.modal.orbit-guide')].some(node => node.getClientRects().length > 0);
+    return { at: Date.now(), notify, guide: guide && { ...guide, dialog }, ring: ring.length, capacity, full: ring.length >= capacity, records: ring.filter(record => record.level === 'warn' || record.level === 'error') };
+  }, notify, DIAGNOSTICS_RING_FALLBACK);
+  const full = start.full ? ` (the ring of ${start.capacity} is full: earlier records are lost)` : '';
+  say(`${tag}${host.name}: start — Notify ${start.notify}; guide ${JSON.stringify(start.guide)}; ${start.records.length} warnings or errors in ${start.ring} records${full}`);
+}
+
+async function runSide({ side, ref }) {
+  const tag = side ? `${side}: ` : '', label = side || 'after';
+  const sideReport = { ref: ref || null, env: null, setup: {}, teardown: [] };
+  if (side) report.sides[side] = sideReport;
+  report.setup = sideReport.setup;
+  const hosts = {};
+  let env = null;
+  try {
+    env = await createEnv({ devices: devices.map(name => ({ name, login: DEVICE_LOGINS[name] || name })), syncJsonFile: options.syncJson, fixture: options.fixture, from: options.from, buildRef: ref });
+    sideReport.env = env.root;
+    if (!side) report.env = env.root;
+    const started = env.from ? `, starting on ${env.from}` : env.buildRef ? `, the build of ${env.buildRef}` : '';
+    say(`${tag}Environment ${env.root} (fixture ${env.fixture}${started}; plugins ${Object.entries(env.versions).map(([id, version]) => `${id}@${version}`).join(', ')})`);
+    for (const device of env.devices) hosts[device.name] = new Host(device, { shots: path.join(results, side ? `shots-${side}` : 'shots'), log: say, probe: perfRun ? PROBE_SCRIPT : '' });
+    await settleAll(Object.values(hosts), host => startDevice(host, env, sideReport, tag));
+    for (let round = 0; round < SETTLE_ROUNDS; round++) for (const host of Object.values(hosts)) await syncNow(host);
+    await Promise.all(Object.values(hosts).map(host => recordStart(host, sideReport, tag)));
+    const baselines = {};
+    for (const host of Object.values(hosts)) baselines[host.name] = await host.captureBaseline();
+    const recorder = perfRun ? createPerfRecorder({ side: label }) : null;
+    const { entries, notRun } = await runScenarios(chosen, {
+      hosts, say, runSignal: runAbort.signal,
+      reset: host => host.restoreBaseline(baselines[host.name]),
+      context: { env, results, setup: sideReport.setup, side: label, perf: recorder },
+    });
+    report.scenarios.push(...entries.map(entry => (side ? { ...entry, side } : entry)));
+    report.notRun.push(...notRun.map(name => (side ? `${side}: ${name}` : name)));
+    if (notRun.length) say(`${tag}Not run: ${notRun.join(', ')}`);
+    if (recorder) perf[label] = { ref: ref || 'this checkout', build: await buildOf(Object.values(hosts)[0]).catch(() => null), loadavg: os.loadavg(), ...recorder.toJSON() };
+  } catch (error) {
+    say(`${tag}Harness error: ${error?.stack || error}`);
+    harnessError = true;
+  } finally {
+    for (const host of Object.values(hosts)) {
+      const prefix = side ? `${side}-` : '';
+      if (host.consoleErrors.length) await writeFile(path.join(results, `${prefix}${host.name}-console-errors.txt`), host.consoleErrors.join('\n')).catch(() => {});
+      const result = await host.quit().catch(error => ({ name: host.name, error: error.message, gone: false }));
+      sideReport.teardown.push(result);
+      report.teardown.push(side ? { ...result, side } : result);
+      say(`${tag}teardown ${host.name}: ${result.how || ''} gone=${result.gone} portClosed=${result.portClosed}${result.error ? ` ${result.error}` : ''}`);
+      await copyFile(host.device.log, path.join(results, `${prefix}${host.name}-obsidian.log`)).catch(() => {});
+    }
+    if (env && options.keep) say(`${tag}Kept environment ${env.root}`);
+    else if (env) await destroyEnv(env.root).catch(error => say(`${tag}Could not remove ${env.root}: ${error.message}`));
+  }
+}
+
+const sides = options.compare ? [{ side: 'before', ref: options.compare }, { side: 'after', ref: null }] : [{ side: null, ref: null }];
+for (const side of sides) {
+  if (runAbort.signal.aborted) break;
+  await runSide(side);
+}
+
+if (perfRun) {
+  const budgets = JSON.parse(await readFile(path.join(here, 'perf-budget.json'), 'utf8'));
+  const rows = comparePerf({ before: perf.before || null, after: perf.after || null, budgets });
+  say('Perf (median unless the metric names another statistic):');
+  for (const line of perfTable(rows)) say(`  ${line}`);
+  await writeFile(path.join(results, 'perf.json'), `${JSON.stringify({ machine: machineInfo(), sides: perf, rows, caveats: PERF_CAVEATS }, null, 2)}\n`);
+  const failing = rows.filter(row => row.verdict === 'fail');
+  report.scenarios.push({
+    name: 'perf-budgets', title: 'Budgets and regressions of the perf scenarios', status: failing.length ? 'FAIL' : 'PASS', seconds: 0, error: null,
+    checks: rows.filter(row => row.verdict !== 'n/a').map(row => ({ label: `${row.metric} (${row.stat})`, ok: row.verdict !== 'fail', evidence: JSON.stringify({ before: row.before, after: row.after, budget: row.budget, reason: row.reason }) })),
+    notes: [], shots: [], steps: [], cleanups: [], reset: {},
+  });
+}
+if (broken.length && !options.names.length) {
+  for (const module of broken) report.scenarios.push({ name: module.file, title: 'A scenario module that did not load', status: 'FAIL', seconds: 0, error: module.error, checks: [], notes: [], shots: [], steps: [], cleanups: [], reset: {} });
+}
+
+const statuses = report.scenarios.map(scenario => scenario.status);
+const teardownVerified = report.teardown.every(result => result.gone && result.portClosed);
+if (!teardownVerified) say('Teardown could not verify every instance is gone.');
+const exitCode = exitCodeOf({ statuses, teardownVerified, harnessError, signal: interrupt.received() });
+report.summary = Object.fromEntries(['PASS', 'FAIL', 'BLOCKED'].map(status => [status, statuses.filter(value => value === status).length]));
+await writeFile(path.join(results, 'results.json'), `${JSON.stringify(report, null, 2)}\n`);
+await writeFile(path.join(results, 'run.log'), `${lines.join('\n')}\n`);
+if (options.keepResults) {
+  const removed = await pruneResults(resultsRoot, options.keepResults, { current: stamp });
+  if (removed.length) console.log(`Removed ${removed.length} older result folders (--keep-results ${options.keepResults}).`);
+}
+console.log(`\n${report.scenarios.map(scenario => `${scenario.status.padEnd(7)} ${scenario.side ? `${scenario.side}: ` : ''}${scenario.name}`).join('\n')}\nResults: ${results}`);
+interrupt.finished();
 process.exit(exitCode);

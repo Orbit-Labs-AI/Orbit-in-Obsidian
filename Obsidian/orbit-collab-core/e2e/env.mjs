@@ -1,22 +1,23 @@
 #!/usr/bin/env node
-import { mkdtemp, mkdir, writeFile, readFile, cp, rm, readdir, realpath, stat } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, cp, rm, readdir, realpath, access } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { PLUGIN_FOLDERS } from '../plugins.mjs';
 
 const run = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const CORE = path.resolve(here, '..');
 export const OBSIDIAN_SRC = path.resolve(CORE, '..');
-export const BUNDLED = ['orbit-identity', 'orbit-board', 'orbit-decisions', 'orbit-comments', 'orbit-notify', 'orbit-sync'];
-export const SOURCE_PLUGINS = { 'orbit-split-explorer': 'split-explorer', 'orbit-diagrams': 'diagrams', 'orbit-tweet-card': 'tweet-card' };
-export let PLUGINS = [...BUNDLED, ...Object.keys(SOURCE_PLUGINS)];
+export const BUILD_FILES = Object.freeze(['main.js', 'manifest.json', 'styles.css']);
+export let PLUGINS = [];
 export const MAINTAINER = 'maint';
 export const BOOTSTRAP = createRequire(import.meta.url)('../../orbit-sync/src/config-policy.js').DEFAULT_MAINTAINERS[0] || MAINTAINER;
 export const PREFIX = 'orbit-e2e-';
+export const ROOT_MARKER = '.orbit-e2e-root';
 const PORT_ENV = Number(process.env.ORBIT_E2E_PORT_BASE);
 export const PORT_BASE = Number.isInteger(PORT_ENV) && PORT_ENV >= 1024 && PORT_ENV <= 65520 ? PORT_ENV : 9350, PORT_MAX = PORT_BASE + 9;
 export const DEFAULT_DEVICES = [{ name: 'maint', login: MAINTAINER }, { name: 'bob1', login: 'bob' }, { name: 'bob2', login: 'bob' }];
@@ -30,12 +31,41 @@ export async function git(cwd, args, home, extraEnv = {}) {
 }
 export const noreply = login => `${login}@users.noreply.github.com`;
 
-async function assertIsolated(root) {
-  const real = await realpath(root);
-  if (/Orbit Labs\/TeamHub/.test(real) || real.startsWith(path.resolve(OBSIDIAN_SRC, '..'))) throw new Error(`Refusing e2e root inside a repository: ${real}`);
-  try { const top = (await run('git', ['rev-parse', '--show-toplevel'], { cwd: real, env: gitEnv(real) })).stdout.trim(); throw new Error(`Refusing e2e root inside the Git work tree ${top}`); }
-  catch (error) { if (/Refusing/.test(error.message)) throw error; }
-  return real;
+const present = async file => { try { await access(file); return true; } catch { return false; } };
+export const isInside = (child, parent) => { const relative = path.relative(parent, child); return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative)); };
+
+async function existingAncestor(folder) {
+  let current = path.resolve(folder);
+  while (!await present(current) && path.dirname(current) !== current) current = path.dirname(current);
+  return current;
+}
+
+export async function resolvedPath(folder) {
+  const target = path.resolve(folder), anchor = await existingAncestor(target);
+  return path.join(await realpath(anchor), path.relative(anchor, target));
+}
+
+export async function isolationProblem(folder) {
+  const real = await resolvedPath(folder), existing = await realpath(await existingAncestor(folder));
+  const checkout = await realpath(path.resolve(OBSIDIAN_SRC, '..')).catch(() => path.resolve(OBSIDIAN_SRC, '..'));
+  if (isInside(real, checkout)) return `it is inside the Orbit Tools checkout ${checkout}`;
+  if (/Orbit Labs\/TeamHub(\/|$)/.test(real)) return 'it is inside TeamHub';
+  for (let current = real; ; current = path.dirname(current)) {
+    if (await present(path.join(current, '.obsidian'))) return `it is inside the vault ${current}`;
+    if (await present(path.join(current, 'TeamHub')) && await present(path.join(current, 'AGENTS.md'))) return `it is inside the Orbit Labs workspace ${current}`;
+    if (path.dirname(current) === current) break;
+  }
+  try {
+    const top = (await run('git', ['rev-parse', '--show-toplevel'], { cwd: existing, env: gitEnv(existing) })).stdout.trim();
+    if (top) return `it is inside the Git work tree ${top}`;
+  } catch { return null; }
+  return null;
+}
+
+export async function assertIsolated(folder) {
+  const problem = await isolationProblem(folder);
+  if (problem) throw new Error(`Refusing e2e root in ${folder}: ${problem}.`);
+  return resolvedPath(folder);
 }
 
 export function parseDevices(spec) {
@@ -89,7 +119,7 @@ const ignoreLines = plugins => [
   '.obsidian/plugins/*/*', '!.obsidian/plugins/*/main.js', '!.obsidian/plugins/*/manifest.json', '!.obsidian/plugins/*/styles.css',
   '.trash/', '.DS_Store', 'Thumbs.db', '私有/', ''].join('\n');
 
-function fixtureFiles(syncJson, plugins = PLUGINS) {
+function fixtureFiles(syncJson, plugins) {
   const fm = (lines, body) => `---\n${lines.join('\n')}\n---\n\n${body}`;
   const files = {
     'README.md': '# Orbit E2E vault\n\nA synthetic vault for the Orbit collaboration suite end-to-end harness. Nothing here is real team data.\n',
@@ -152,11 +182,11 @@ export async function buildPlugins(out, { source = OBSIDIAN_SRC, current = true 
   const core = path.join(source, 'orbit-collab-core');
   await run(process.execPath, [path.join(core, 'build.mjs'), '--out', out], { cwd: core, maxBuffer: 16 * 1024 * 1024 });
   const built = new Set(await readdir(out));
-  for (const [id, directory] of Object.entries(SOURCE_PLUGINS)) {
-    if (built.has(id)) continue;
+  for (const [id, directory] of Object.entries(PLUGIN_FOLDERS)) {
+    if (built.has(id) || !(await present(path.join(source, directory, 'manifest.json')))) continue;
     const target = path.join(out, id);
     await mkdir(target, { recursive: true });
-    for (const name of ['main.js', 'manifest.json', 'styles.css']) await cp(path.join(source, directory, name), path.join(target, name));
+    for (const name of BUILD_FILES) if (await present(path.join(source, directory, name))) await cp(path.join(source, directory, name), path.join(target, name));
   }
   const plugins = [], versions = {};
   for (const folder of (await readdir(out)).sort()) {
@@ -179,17 +209,29 @@ export async function extractTree(ref, target) {
   return path.join(target, 'Obsidian');
 }
 
-export async function createEnv({ devices = DEFAULT_DEVICES, syncJsonFile = null, tmp = process.env.ORBIT_E2E_TMP || os.tmpdir(), fixture = 'classic', from = null } = {}) {
+export async function createEnv({ devices = DEFAULT_DEVICES, syncJsonFile = null, tmp = process.env.ORBIT_E2E_TMP || os.tmpdir(), fixture = 'classic', from = null, buildRef = null } = {}) {
   if (!['classic', 'teamhub'].includes(fixture)) throw new Error(`Unknown fixture ${fixture}`);
+  if (from && buildRef) throw new Error('An environment starts on one older build: from or buildRef, not both.');
   if (devices.length > PORT_MAX - PORT_BASE + 1) throw new Error(`At most ${PORT_MAX - PORT_BASE + 1} devices (ports ${PORT_BASE}–${PORT_MAX}).`);
-  const root = await assertIsolated(await mkdtemp(path.join(tmp, PREFIX)));
+  const base = await assertIsolated(tmp);
+  const root = await mkdtemp(path.join(base, PREFIX));
+  await writeFile(path.join(root, ROOT_MARKER), '');
+  try {
+    return await populateEnv(root, { devices, syncJsonFile, fixture, from, buildRef });
+  } catch (error) {
+    await rm(root, { recursive: true, force: true }).catch(() => {});
+    throw error;
+  }
+}
+
+async function populateEnv(root, { devices, syncJsonFile, fixture, from, buildRef }) {
   const seedHome = path.join(root, 'seed-home'), remote = path.join(root, 'remote.git'), seed = path.join(root, 'seed');
   await mkdir(seedHome, { recursive: true });
   let syncJson = defaultSyncJson();
   if (syncJsonFile) { syncJson = JSON.parse(await readFile(syncJsonFile, 'utf8')); syncJson.maintainers = [MAINTAINER]; }
   const build = path.join(root, 'build'), nextBuild = from ? path.join(root, 'next-build') : null;
   const next = from ? await buildPlugins(nextBuild) : null;
-  const oldObsidian = from ? await extractTree(from, path.join(root, 'old-src')) : null;
+  const oldObsidian = from || buildRef ? await extractTree(from || buildRef, path.join(root, 'old-src')) : null;
   let bootstrapAuthor = BOOTSTRAP;
   if (oldObsidian) {
     try {
@@ -231,16 +273,16 @@ export async function createEnv({ devices = DEFAULT_DEVICES, syncJsonFile = null
     await git(vault, ['config', 'commit.gpgsign', 'false'], home);
     list.push({ ...device, email: noreply(device.login), dir, home, userdata: path.join(dir, 'userdata'), vault, port: PORT_BASE + index, log: path.join(dir, 'obsidian.log') });
   }
-  const env = { root, remote, build, versions, plugins, fixture, from, nextBuild, nextPlugins: next?.plugins || null, nextVersions: next?.versions || null, maintainer: MAINTAINER, devices: list, created: new Date().toISOString() };
+  const env = { root, remote, build, versions, plugins, fixture, from, buildRef, nextBuild, nextPlugins: next?.plugins || null, nextVersions: next?.versions || null, maintainer: MAINTAINER, devices: list, created: new Date().toISOString() };
   await writeFile(path.join(root, 'env.json'), JSON.stringify(env, null, 2) + '\n');
   return env;
 }
 
-export async function destroyEnv(root) {
+export async function destroyEnv(root, { tmp = process.env.ORBIT_E2E_TMP || os.tmpdir() } = {}) {
   const real = await realpath(root);
-  const tmp = await realpath(process.env.ORBIT_E2E_TMP || os.tmpdir());
-  if (!path.basename(real).startsWith(PREFIX) || path.dirname(real) !== tmp) throw new Error(`Not an e2e environment: ${real}`);
-  await stat(path.join(real, 'env.json'));
+  const base = await realpath(tmp);
+  if (!path.basename(real).startsWith(PREFIX) || path.dirname(real) !== base) throw new Error(`Not an e2e environment: ${real}`);
+  if (!await present(path.join(real, 'env.json')) && !await present(path.join(real, ROOT_MARKER))) throw new Error(`Not an e2e environment (neither env.json nor ${ROOT_MARKER}): ${real}`);
   await rm(real, { recursive: true, force: true });
 }
 

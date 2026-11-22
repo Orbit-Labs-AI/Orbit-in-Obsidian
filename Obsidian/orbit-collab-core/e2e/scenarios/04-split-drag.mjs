@@ -1,5 +1,5 @@
 const HUMAN_VIEWS = ['file-explorer', 'split-explorer-middle'];
-import { exists, readDisk, sleep, commandIds, runCommand } from '../lib.mjs';
+import { exists, readDisk, sleep, commandIds, runCommand, waitForPanes } from '../lib.mjs';
 
 const A = '项目/拖拽测试/资料A.md', B = '项目/拖拽测试/资料B.md';
 const TARGET = '项目/智能体资料/目标文件夹', MOVED_A = `${TARGET}/资料A.md`, ARCHIVED_B = `Archive/${B}`;
@@ -48,6 +48,7 @@ const unfoldAgent = host => host.eval(async () => { const plugin = window.app.pl
 export default {
   name: 'split-drag', title: 'Cross-section drop into a folder, drop into Archive → Archive/<path>, undo', devices: ['maint'], timeout: 180000,
   async run(ctx) {
+    await waitForPanes(ctx.hosts.maint, ['split-explorer-agent']);
     await unfoldAgent(ctx.hosts.maint);
     const host = ctx.hosts.maint, device = ctx.device('maint');
     const before = await folders(host);

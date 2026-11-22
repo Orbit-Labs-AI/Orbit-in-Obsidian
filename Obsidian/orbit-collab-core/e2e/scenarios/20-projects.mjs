@@ -1,6 +1,6 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { syncNow, readDisk, sleep, git, diskPath, writeNote } from '../lib.mjs';
+import { syncNow, readDisk, sleep, git, diskPath, writeNote, liftAccessRules } from '../lib.mjs';
 import { startMockGitHub, SAMPLE_COMMIT } from '../mock-github.mjs';
 
 const TOKEN = 'e2e-test-token-bob-0123456789abcdef';
@@ -170,10 +170,15 @@ export default {
       ctx.check('the second call answers the pull request\'s sub-page from the device cache', again.files?.lookup?.number === 3 && again.files?.fetched?.number === 3, again.files);
       ctx.check('the second call sends nothing to the stand-in', repeated.length === 0, repeated.map(request => `${request.method} ${request.path}`));
       ctx.check('a short commit address (seven digits) finds the cached commit', same(again.short, first.commit), again.short);
-      const kept = await bob.eval(sha => {
-        const entry = window.app.plugins.plugins['orbit-projects'].cache?.entries().find(([key]) => key.endsWith(`/commits/${sha}`));
-        return entry ? { files: Object.prototype.hasOwnProperty.call(entry[1].body || {}, 'files'), message: Boolean(entry[1].body?.commit?.message) } : null;
-      }, SAMPLE_COMMIT);
+      const kept = await bob.eval((sha, url) => {
+        const plugin = window.app.plugins.plugins['orbit-projects'];
+        if (typeof plugin.cache?.entries === 'function') {
+          const entry = plugin.cache.entries().find(([key]) => key.endsWith(`/commits/${sha}`));
+          return entry ? { store: 'cache', files: Object.prototype.hasOwnProperty.call(entry[1].body || {}, 'files'), message: Boolean(entry[1].body?.commit?.message) } : null;
+        }
+        const card = plugin.api.lookup(url);
+        return card ? { store: 'cards', files: Object.prototype.hasOwnProperty.call(card, 'files'), message: Boolean(card.title) } : null;
+      }, SAMPLE_COMMIT, CARDS.commit);
       ctx.check('the device cache keeps the commit\'s message, not its changed files', kept?.files === false && kept.message === true, kept);
 
       const refsBefore = new Set(Object.keys(mock.state.refs));
@@ -202,6 +207,13 @@ export default {
       ctx.check('bob1\'s data.json keeps the source, not the token or apiBase', Boolean(data?.includes('"token"')) && !data.includes(TOKEN) && !data.includes('"apiBase"') && !data.includes(mock.url), data);
       const cache = await readDisk(bobDevice, '.obsidian/plugins/orbit-projects/cache.json');
       if (cache !== null) ctx.check('bob1\'s GitHub cache holds no token', !cache.includes(TOKEN));
+      const snapshots = diskPath(bobDevice, '.obsidian/plugins/orbit-projects/snapshots');
+      const stored = await readdir(snapshots).catch(() => []);
+      if (stored.length) {
+        const holding = [];
+        for (const name of stored) if ((await readFile(path.join(snapshots, name), 'utf8').catch(() => '')).includes(TOKEN)) holding.push(name);
+        ctx.check('bob1\'s device store of GitHub data holds no token', holding.length === 0, { files: stored.length, holding });
+      }
       let ignored = false;
       try { await git(bobDevice, ['check-ignore', '-q', '.obsidian/plugins/orbit-projects/cache.json']); ignored = true; } catch { ignored = false; }
       ctx.check('the GitHub cache is ignored by Git', ignored);
@@ -228,6 +240,8 @@ export default {
         && englishText.includes('[Sizes|480](https://example.invalid/sizes)\n'), englishText);
       await syncNow(bob);
 
+      let ruleLifted = false;
+      ctx.defer(async () => { if (!ruleLifted) { await liftAccessRules(maint, [`${FOLDER}/`]); await syncNow(maint); await syncNow(bob); } });
       const ruled = await maint.eval(async folder => {
         const access = window.app.plugins.plugins['orbit-identity']?.api?.access;
         if (!access) return { error: 'Identity has no api.access' };
@@ -264,12 +278,9 @@ export default {
         ctx.check('nothing reached the stand-in for the refused page', mock.requests.length === quiet, mock.requests.slice(quiet).map(request => `${request.method} ${request.path}`));
         await ctx.shot(bob, 'refused');
       } finally {
-        await maint.eval(async folder => {
-          const access = window.app.plugins.plugins['orbit-identity']?.api?.access;
-          try { await access?.remove(folder); await access?.setEnforce(false); } catch {}
-          return true;
-        }, `${FOLDER}/`);
+        await liftAccessRules(maint, [`${FOLDER}/`]);
         await syncNow(maint); await syncNow(bob);
+        ruleLifted = true;
       }
       ctx.check('every request went to the stand-in with the token', mock.requests.every(request => request.auth === 'present'), mock.requests.filter(request => request.auth !== 'present').map(request => request.path));
     } finally {

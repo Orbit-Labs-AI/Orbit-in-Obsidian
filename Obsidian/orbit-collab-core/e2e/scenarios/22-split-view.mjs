@@ -1,6 +1,7 @@
-import { commitOld, exists, notifyList, notifyRefresh, readDisk, sleep, syncNow, waitSynced } from '../lib.mjs';
+import { commitOld, exists, notifyList, notifyRefresh, readDisk, sleep, syncNow, waitSynced, waitForPanes } from '../lib.mjs';
 
 const UPPER = 'file-explorer', MIDDLE = 'split-explorer-middle', AGENT = 'split-explorer-agent';
+const RENAMED_RULE = Object.freeze({ from: '产品与研发/改名规则测试', to: '产品与研发/改名规则测试（新）' });
 const PROJECT = '产品与研发/示例项目', CHOSEN = `${PROJECT}/设计`, OPENED = '公司/会议记录/2026-11-01-周会.md';
 const WAITING = [`${PROJECT}/迭代记录/2026-11-01-Feature 1.md`, `${PROJECT}/Agent 调研/2026-11-02-竞品调研.md`];
 const ADR = `${PROJECT}/迭代记录/2026-10-20-ADR 存储格式.md`;
@@ -137,7 +138,8 @@ export default {
     await waitSynced(maint); await waitSynced(bob);
     const missing = [...await internals(maint), ...await internals(bob)];
     ctx.require(missing.length === 0, `Orbit Split View lacks ${missing.join(', ')}`);
-    ctx.require(await maint.eval(type => window.app.workspace.getLeavesOfType(type).length === 1, MIDDLE), 'the middle pane is not open on maint');
+    const panes = { maint: await waitForPanes(maint, [MIDDLE, AGENT]), bob1: await waitForPanes(bob, [MIDDLE, AGENT]) };
+    ctx.require(panes.maint && await maint.eval(type => window.app.workspace.getLeavesOfType(type).length === 1, MIDDLE), `the middle pane is not open on maint (${JSON.stringify(panes)})`);
 
     ctx.check('the middle pane shows 产品与研发', await maint.eval(type => {
       const plugin = window.app.plugins.plugins['orbit-split-explorer'], view = window.app.workspace.getLeavesOfType(type)[0].view;
@@ -200,7 +202,18 @@ export default {
           dimension: group?.dimension ?? null, kept: window.app.loadLocalStorage('split-explorer-agent-height'), key: window.app.loadLocalStorage('split-explorer-agent-folded'), siblings };
       }, AGENT);
       ctx.check(`${name}: the Agent pane started folded`, fold.folded === true && fold.cls, fold);
-      ctx.check(`${name}: its stored dimension is the one remembered, unchanged by the fold`, fold.kept === null || Number(fold.kept) === fold.dimension, fold);
+      const sizes = await host.eval(async type => {
+        const plugin = window.app.plugins.plugins['orbit-split-explorer'], wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+        const read = () => { const out = []; const walk = node => { if (!node || node.type === 'leaf') return; out.push(node.dimension ?? null); (node.children || []).forEach(walk); }; walk(window.app.workspace.getLayout().left); return out; };
+        if (typeof plugin?.setAgentFolded !== 'function') return { supported: false };
+        const before = read(), folded = Boolean(plugin.agentFolded);
+        plugin.setAgentFolded(!folded); await wait(500);
+        const toggled = read();
+        plugin.setAgentFolded(folded); await wait(500);
+        return { supported: true, before, toggled, after: read(), group: window.app.workspace.getLeavesOfType(type)[0]?.parent?.dimension ?? null };
+      }, AGENT);
+      ctx.check(`${name}: unfolding and folding the Agent pane again leaves every stored pane size of the left sidebar as it was`,
+        sizes.supported && JSON.stringify(sizes.before) === JSON.stringify(sizes.toggled) && JSON.stringify(sizes.before) === JSON.stringify(sizes.after), { ...sizes, kept: fold.kept });
       ctx.check(`${name}: the sidebar's stored sizes still add up`, fold.siblings.every(Number.isFinite) ? Math.abs(fold.siblings.reduce((a, b) => a + b, 0) - 100) < 1 : true, fold.siblings);
     }
 
@@ -244,22 +257,24 @@ export default {
 
     await commitOld(maint, ctx.device('maint'), REVIEW_FILES, 'docs: synthetic pages for the 待审阅 switch', 10 * 60000);
     await syncNow(maint); await syncNow(bob);
-    const mine = { upper: [REVIEW.root, REVIEW.plain], middle: [...WAITING, REVIEW.revise, REVIEW.agent, REVIEW.round, ...BULK] };
+    const mine = { upper: [REVIEW.root, REVIEW.plain], middle: [...WAITING, REVIEW.revise, REVIEW.round, ...BULK] };
     const nobody = [REVIEW.other, REVIEW.approved, REVIEW.archived, ADR];
     const arrived = await settles(bob, s => mine.upper.every(path => s.upper.paths.includes(path)) && mine.middle.every(path => s.middle.paths.includes(path)), Date.now(), 60000);
     const first = arrived.state;
     ctx.check('bob1 counts the ordinary page and the page at the vault root in the upper pane', mine.upper.every(path => first.upper.paths.includes(path)), first.upper.paths);
-    ctx.check('bob1 counts the log, the agent doc, the page bob must revise, the Agent-section page and the ordinary pages in the middle pane',
+    ctx.check('bob1 counts the log, the agent doc, the page bob must revise and the ordinary pages in the middle pane',
       mine.middle.every(path => first.middle.paths.includes(path)), { count: first.middle.count, missing: mine.middle.filter(path => !first.middle.paths.includes(path)) });
     ctx.check('each count is the number of pages its list shows', first.upper.count === first.upper.paths.length && first.middle.count === first.middle.paths.length,
       { upper: first.upper.count, middle: first.middle.count });
     const counted = [...first.upper.paths, ...first.middle.paths];
     ctx.check('pages that wait for maint only, are approved, archived or not under review are not counted', !nobody.some(path => counted.includes(path)), nobody.filter(path => counted.includes(path)));
+    ctx.check('the page in the Agent section stays out of 待审阅, as the code behaves until the maintainer decides (contract 12)', !counted.includes(REVIEW.agent), { agent: REVIEW.agent, counted: counted.length });
     const board = await boardReviews(bob);
     ctx.require(board, 'Orbit Board lacks reviewCount or reviewMatches, or Identity its review service');
-    ctx.check('the two counts add up to the Board\'s Reviews tab count on bob1', board.count === first.upper.count + first.middle.count && board.outside.length === 0,
+    const agentOnBoard = board.paths.includes(REVIEW.agent) ? 1 : 0;
+    ctx.check('the two counts add up to the Board\'s Reviews tab count on bob1, less the Agent-section page', board.count === first.upper.count + first.middle.count + agentOnBoard && board.outside.length === 0,
       { board: board.count, upper: first.upper.count, middle: first.middle.count, outside: board.outside });
-    ctx.check('the two lists hold exactly the pages the Board lists as waiting for bob', JSON.stringify(board.paths) === JSON.stringify([...counted].sort()),
+    ctx.check('the two lists hold exactly the pages the Board lists as waiting for bob, less the Agent-section page', JSON.stringify(board.paths.filter(path => path !== REVIEW.agent)) === JSON.stringify([...counted].sort()),
       { onlyBoard: board.paths.filter(path => !counted.includes(path)), onlySplitView: counted.filter(path => !board.paths.includes(path)) });
     const maintFirst = (await settles(maint, s => s.upper.paths.includes(REVIEW.other), Date.now(), 30000)).state;
     ctx.check('on maint the switch counts the page that waits for maint, and the one with two reviewers', maintFirst.upper.paths.includes(REVIEW.other) && maintFirst.upper.paths.includes(REVIEW.plain), maintFirst.upper.paths);
@@ -492,5 +507,35 @@ export default {
     await sleep(1000);
     ctx.check('a member who may not edit the page is refused with the reviewers-only message, and the file is unchanged',
       !refused.ok && /审阅人|reviewers/.test(refused.error) && (await readDisk(bobDevice, AGAIN.closed)) === closedBefore, refused.ok ? refused.value : refused.error);
+
+    await renameAfterSync(ctx, maint);
   },
 };
+
+async function renameAfterSync(ctx, maint) {
+  const before = await maint.eval(() => [...(window.app.plugins.plugins['orbit-split-explorer']?.settings?.rules || [])]);
+  ctx.defer(() => maint.eval(async (lines, paths) => {
+    const plugin = window.app.plugins.plugins['orbit-split-explorer'], vault = window.app.vault;
+    const current = plugin.rulesOf('device');
+    if (JSON.stringify(current) !== JSON.stringify(lines)) await plugin.saveRulesEdit('device', lines.join('\n'), current);
+    for (const path of paths) { const folder = vault.getAbstractFileByPath(path); if (folder) await vault.delete(folder, true); }
+    return true;
+  }, before, [RENAMED_RULE.from, RENAMED_RULE.to]));
+  const added = await maint.eval(async (from, lines) => {
+    const plugin = window.app.plugins.plugins['orbit-split-explorer'], vault = window.app.vault;
+    if (typeof plugin?.saveRulesEdit !== 'function' || typeof plugin.rulesOf !== 'function') return { error: 'no saveRulesEdit or rulesOf' };
+    if (!vault.getAbstractFileByPath(from)) await vault.createFolder(from);
+    const saved = await plugin.saveRulesEdit('device', [...lines, `/${from}`].join('\n'), lines);
+    return { saved, rules: plugin.rulesOf('device') };
+  }, RENAMED_RULE.from, before);
+  ctx.require(added.saved === true && added.rules.includes(`/${RENAMED_RULE.from}`), `the device rule for ${RENAMED_RULE.from} could not be added: ${JSON.stringify(added)}`);
+  await syncNow(maint);
+  const renamed = await maint.eval(async (from, to) => {
+    const folder = window.app.vault.getAbstractFileByPath(from);
+    if (!folder) return { error: 'no folder' };
+    await window.app.fileManager.renameFile(folder, to);
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    return { rules: [...window.app.plugins.plugins['orbit-split-explorer'].settings.rules], moved: Boolean(window.app.vault.getAbstractFileByPath(to)) };
+  }, RENAMED_RULE.from, RENAMED_RULE.to);
+  ctx.check('the maintainer\'s own rename right after a sync cycle that pulled nothing moves the folder\'s rule with it', renamed.moved && renamed.rules?.includes(`/${RENAMED_RULE.to}`) && !renamed.rules.includes(`/${RENAMED_RULE.from}`), renamed);
+}

@@ -49,6 +49,14 @@ async function folderBytes(device, rel) {
   await walk(diskPath(device, rel));
   return total;
 }
+export function unwatchBoardDraws() {
+  const view = window.app.workspace.getLeavesOfType('orbit-board')[0]?.view;
+  if (!view?.__e2eBody) return false;
+  if (Object.getPrototypeOf(view).renderBody === view.__e2eBody) delete view.renderBody;
+  else view.renderBody = view.__e2eBody;
+  delete view.__e2eBody; delete view.__e2eDraws; delete view.__e2eCallers;
+  return true;
+}
 const head = async device => (await git(device, ['rev-parse', 'HEAD'])).trim();
 const commitsOf = async (device, base, paths) => (await git(device, ['log', '--format=%H', `${base}..HEAD`, '--', ...paths])).split('\n').map(line => line.trim()).filter(Boolean);
 const filesOf = async (device, sha) => (await git(device, ['-c', 'core.quotepath=false', 'show', '--name-status', '--no-renames', '--format=', sha])).split('\n').map(line => line.trim()).filter(Boolean);
@@ -103,6 +111,7 @@ export default {
   name: 'workspace', title: 'Workspace: a bad note is set aside, idle costs nothing, history compacts in one commit, task files roll over', devices: ['maint', 'bob1'], fixture: 'teamhub', timeout: 900000,
   async run(ctx) {
     const maint = ctx.hosts.maint, bob = ctx.hosts.bob1, maintDevice = ctx.device('maint'), bobDevice = ctx.device('bob1');
+    ctx.defer(() => Promise.all([maint, bob].map(host => host.eval(unwatchBoardDraws))));
     await waitSynced(maint); await waitSynced(bob);
     const opened = await Promise.all([maint, bob].map(host => host.eval(async () => Boolean(await window.app.plugins.plugins['orbit-board']?.openBoard?.()))));
     ctx.check('the Board opens on both devices', opened.every(Boolean), opened);
@@ -155,6 +164,7 @@ export default {
     const after = { maint: (await state(maint)).revision, bob: (await state(bob)).revision }, drawn = { maint: await draws(maint), bob: await draws(bob) };
     ctx.check('an idle minute of sync cycles and scans raises workspace.revision on neither device', after.maint === before.maint && after.bob === before.bob, { before, after });
     ctx.check('the Board draws its list on neither device in that minute', drawn.maint === 0 && drawn.bob === 0, drawn.maint || drawn.bob ? { ...drawn, callers: { maint: await callers(maint), bob: await callers(bob) }, sources: { before: sourcesBefore, after: { maint: await sources(maint), bob: await sources(bob) } }, lastMoves: { maint: await lastMoves(maint), bob: await lastMoves(bob) } } : drawn);
+    for (const host of [maint, bob]) await host.eval(unwatchBoardDraws);
 
     const limit = createRequire(import.meta.url)('../../../orbit-sync/src/engine.js').MASS_DELETE;
     ctx.require(Number.isInteger(limit) && limit > 0, 'Orbit Sync exports no MASS_DELETE limit');

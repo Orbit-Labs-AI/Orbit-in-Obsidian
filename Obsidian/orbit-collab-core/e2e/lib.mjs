@@ -1,9 +1,14 @@
-import { readFile, writeFile, mkdir, access } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, access, cp } from 'node:fs/promises';
 import path from 'node:path';
-import { git as gitRaw } from './env.mjs';
+import { git as gitRaw, BUILD_FILES } from './env.mjs';
+import { scopedSleep } from './scope.mjs';
 
-export const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+export const sleep = scopedSleep;
 export class Blocked extends Error {}
+export const POLL_TRIES = 20;
+export const POLL_WAIT_MS = 1000;
+export const DIAGNOSTICS_RING_FALLBACK = 500;
+export const PANES_AT_IDLE_WAIT_MS = 45000;
 
 export function diskPath(device, rel) { return path.join(device.vault, ...rel.split('/')); }
 export async function readDisk(device, rel) { try { return await readFile(diskPath(device, rel), 'utf8'); } catch { return null; } }
@@ -85,9 +90,44 @@ export async function clickElement(host, selector) {
     return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
   }, selector);
   if (!point) return false;
-  const send = type => host.cdp.send('Input.dispatchMouseEvent', { type, ...point, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
-  await send('mouseMoved'); await send('mousePressed'); await sleep(100); await send('mouseReleased');
+  return clickPoint(host, point, { holdMs: 100 });
+}
+export async function clickPoint(host, point, { holdMs = 0 } = {}) {
+  const send = type => host.cdp.send('Input.dispatchMouseEvent', { type, x: point.x, y: point.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
+  await send('mouseMoved'); await send('mousePressed');
+  if (holdMs) await sleep(holdMs);
+  await send('mouseReleased');
   return true;
+}
+export async function pollUntil(test, { tries = POLL_TRIES, waitMs = POLL_WAIT_MS } = {}) {
+  for (let attempt = 0; attempt < tries; attempt++) {
+    let value = null;
+    try { value = await test(); } catch (error) { if (error?.name === 'Aborted') throw error; value = null; }
+    if (value) return value;
+    if (attempt < tries - 1) await sleep(waitMs);
+  }
+  return null;
+}
+export async function waitForPanes(host, types, timeoutMs = PANES_AT_IDLE_WAIT_MS) {
+  return host.waitFor(types => types.every(type => window.app.workspace.getLeavesOfType(type).length > 0), [types],
+    { timeout: timeoutMs, label: `the panes ${types.join(', ')} (a new device opens them at idle)` }).then(() => true, () => false);
+}
+export async function liftAccessRules(host, paths) {
+  return host.eval(async paths => {
+    const access = window.app.plugins.plugins['orbit-identity']?.api?.access;
+    if (!access) return false;
+    for (const path of paths) await access.remove(path).catch(() => null);
+    return access.setEnforce(false).then(() => true, () => false);
+  }, paths);
+}
+export async function pluginRequest(host, plugin, body) {
+  return host.eval(async (plugin, body) => {
+    try { return { ok: true, value: await window.app.plugins.plugins[plugin].api.request(body) }; }
+    catch (error) { return { ok: false, error: String(error?.message || error) }; }
+  }, plugin, body);
+}
+export async function afterFrames(host, count = 2) {
+  return host.eval(count => new Promise(resolve => { const next = left => (left ? requestAnimationFrame(() => next(left - 1)) : resolve(true)); next(count); }), count);
 }
 export async function log(device, range = 'HEAD', max = 50) {
   const out = await git(device, ['log', `--max-count=${max}`, '--format=%H%x1f%an%x1f%ae%x1f%s%x1f%b%x1e', range]);
@@ -107,13 +147,12 @@ export async function commitOld(host, device, files, message, ageMs) {
 
 export async function installNextBuild(host, device, env) {
   if (!env.nextBuild) throw new Blocked('this run has no newer build to install (start it with --from <ref>)');
-  const { cp } = await import('node:fs/promises');
   await host.eval(async () => { await window.app.plugins.plugins['orbit-sync'].api.pause(0); return true; });
   const added = env.nextPlugins.filter(id => !env.plugins.includes(id));
   for (const id of env.nextPlugins) {
     const target = diskPath(device, `.obsidian/plugins/${id}`);
     await mkdir(target, { recursive: true });
-    for (const name of ['main.js', 'manifest.json', 'styles.css']) await cp(path.join(env.nextBuild, id, name), path.join(target, name));
+    for (const name of BUILD_FILES) await cp(path.join(env.nextBuild, id, name), path.join(target, name));
   }
   await writeFile(diskPath(device, '.obsidian/community-plugins.json'), JSON.stringify(env.nextPlugins, null, 2) + '\n');
   if (added.length) {

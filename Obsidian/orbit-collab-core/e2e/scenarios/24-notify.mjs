@@ -2,9 +2,11 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { syncNow, commitOld, notifyList, notifyRefresh, openInbox, writeNote, readNote, pauseSync, resumeSync, git, diskPath, sleep } from '../lib.mjs';
+import { syncNow, commitOld, notifyList, notifyRefresh, openInbox, writeNote, readNote, pauseSync, resumeSync, git, diskPath, sleep, DIAGNOSTICS_RING_FALLBACK } from '../lib.mjs';
 
 const { STALE_MS } = createRequire(import.meta.url)('../../editing.js');
+export const STARTUP_REGISTRY_KEY = 'orbit.startup.v1';
+export const REMINDERS_MILESTONE = 'identity:reminders';
 
 const OWNED = '产品与研发/示例项目/设计/接口设计.md', RENAMED = '产品与研发/示例项目/设计/接口设计（第二版）.md';
 const CREATED = '产品与研发/示例项目/新页面.md', EDITED = '市场与增长/推广计划.md', OWN = '团队/分工.md';
@@ -55,7 +57,10 @@ async function until(test, { tries = 40, wait = 1000 } = {}) {
 const board = host => host.eval(async () => {
   const view = window.app.workspace.getLeavesOfType('orbit-notify-bulletin')[0]?.view;
   if (!view) return { error: 'no team activity view' };
-  for (let i = 0; i < 60 && (!view.data || view.containerEl.querySelector('.orbit-notify-bulletin-loading')); i++) await new Promise(r => setTimeout(r, 250));
+  const loading = () => !view.data || view.data.partial === true || Boolean(view.containerEl.querySelector('.orbit-notify-bulletin-loading, .orbit-notify-bulletin-body[data-load-phase="loading"], .orbit-notify-bulletin-body[data-load-phase="refreshing"]'));
+  const loadStarted = Date.now();
+  for (let i = 0; i < 60 && loading(); i++) await new Promise(r => setTimeout(r, 250));
+  const load = { ended: !loading(), ms: Date.now() - loadStarted };
   for (let i = 0; i < 20 && view.queue && view.cursor < view.queue.length; i++) { view.contentEl.scrollTop = view.contentEl.scrollHeight; await new Promise(r => setTimeout(r, 500)); }
   view.contentEl.scrollTop = 0; await new Promise(r => setTimeout(r, 300));
   const text = (row, selector) => row.querySelector(selector)?.textContent || '';
@@ -63,7 +68,7 @@ const board = host => host.eval(async () => {
     rows: [...view.containerEl.querySelectorAll('.orbit-notify-feed-row:not(.is-sub)')].map(row => ({ kind: row.dataset.kind, login: row.dataset.login, path: row.dataset.path || '', id: row.dataset.id || '',
       at: Number(row.dataset.at), text: text(row, '.orbit-notify-feed-title'), item: text(row, '.orbit-notify-feed-item'), detail: text(row, '.orbit-notify-feed-detail'), visible: row.getClientRects().length > 0 })),
     groups: [...view.containerEl.querySelectorAll('.orbit-notify-feed > .orbit-ui-group')].map(group => ({ key: group.dataset.key, open: group.classList.contains('is-open') })),
-    chips: [...view.containerEl.querySelectorAll('.orbit-ui-filter-chip')].map(chip => chip.dataset.filter || ''), drawn: view.cursor, queued: view.queue?.length ?? -1,
+    chips: [...view.containerEl.querySelectorAll('.orbit-ui-filter-chip')].map(chip => chip.dataset.filter || ''), drawn: view.cursor, queued: view.queue?.length ?? -1, load,
     empty: Boolean(view.containerEl.querySelector('.orbit-notify-bulletin-end .orbit-ui-empty')),
   };
 });
@@ -121,11 +126,11 @@ export default {
     }, { tries: 90, wait: 1000 });
     const start = ['maint', 'bob1', 'bob2'].map(name => ctx.setup?.[name]?.start || null);
     const failures = start.map(entry => (entry?.records || []).filter(record => record.plugin === 'orbit-notify' && record.event === 'notify.failed').map(record => record.data?.error || ''));
-    ctx.check('every device finished a Notify cycle and logged no notify.failed on start', Boolean(started) && start.every(entry => entry?.notify === 'cycled' && entry.ring < 500) && failures.every(list => !list.length),
-      { started, start: start.map(entry => entry && { notify: entry.notify, ring: entry.ring, warnings: entry.records.length }), failures });
+    ctx.check('every device finished a Notify cycle and logged no notify.failed on start', Boolean(started) && start.every(entry => entry?.notify === 'cycled' && entry.ring < (entry.capacity ?? DIAGNOSTICS_RING_FALLBACK)) && failures.every(list => !list.length),
+      { started, start: start.map(entry => entry && { notify: entry.notify, ring: entry.ring, capacity: entry.capacity ?? null, warnings: entry.records.length }), failures });
     const since = Math.min(...start.map(entry => entry?.at || Date.now()));
-    const afterStart = await Promise.all([maint, bob1, bob2].map(host => host.eval(since => (window.app.orbitDiagnostics?.recent?.(500) || [])
-      .filter(record => record.plugin === 'orbit-notify' && record.event === 'notify.failed' && Date.parse(record.ts) > since).map(record => `${record.ts} ${record.data?.error || ''}`), since)));
+    const afterStart = await Promise.all([maint, bob1, bob2].map(host => host.eval((since, fallback) => (window.app.orbitDiagnostics?.recent?.(Number(window.app.orbitDiagnostics?.capacity) || fallback) || [])
+      .filter(record => record.plugin === 'orbit-notify' && record.event === 'notify.failed' && Date.parse(record.ts) > since).map(record => `${record.ts} ${record.data?.error || ''}`), since, DIAGNOSTICS_RING_FALLBACK)));
     if (afterStart.some(list => list.length)) ctx.note(`notify.failed after the start (maint, bob1, bob2): ${JSON.stringify(afterStart)}`);
 
     const actor = await bob1.eval(() => window.app.plugins.plugins['orbit-identity']?.api?.getActor?.());
@@ -221,6 +226,7 @@ export default {
       return { head: data.head, pages: pages.map(item => ({ login: item.login, path: item.path, type: item.type, shown: Boolean(plugin.settleBulletinRow(item, checks)) })) };
     });
     const drawn = await board(bob1);
+    ctx.check('team activity leaves its loading state within 15 s and lists its rows', drawn.load?.ended === true && (drawn.rows || []).length > 0, { load: drawn.load, rows: (drawn.rows || []).length });
     const byMaint = path => read.pages.find(item => item.login === 'maint' && item.path === path);
     ctx.check('the board lists the page maint created under maint', byMaint(CREATED)?.type === 'created' && drawn.rows?.some(row => row.login === 'maint' && row.path === CREATED && row.kind === 'created'), read.pages.filter(item => item.path === CREATED));
     ctx.check('the board lists the page maint edited under maint, as a body change', byMaint(EDITED)?.type === 'edited' && byMaint(EDITED)?.shown && drawn.rows?.some(row => row.path === EDITED && row.kind === 'edited'), read.pages.filter(item => item.path === EDITED));
@@ -457,7 +463,7 @@ export default {
       { alicePick, logins: ownLogins, chips: withOwn.chips, bob: (withOwn.rows || []).filter(row => row.login === 'bob').map(row => [row.kind, row.path]) });
     await bob1.eval(() => { window.app.workspace.getLeavesOfType('orbit-notify-bulletin')[0]?.view.containerEl.querySelector('[data-action="clear"]')?.click(); return true; });
     await sleep(800);
-    const reload = await bob1.eval(async () => {
+    const reload = await bob1.eval(async fallback => {
       const plugins = window.app.plugins, old = plugins.plugins['orbit-notify'], wait = ms => new Promise(r => setTimeout(r, ms));
       for (const leaf of window.app.workspace.getLeavesOfType('orbit-notify-bulletin')) leaf.detach();
       const view = await old.openBulletin({ focus: true });
@@ -478,9 +484,9 @@ export default {
       for (let i = 0; i < 80 && !fresh?.cycled; i++) await wait(250);
       await wait(1500);
       const after = { head: fresh?.store?.().get('visit:head'), at: fresh?.store?.().get('visit:at') };
-      const failed = (window.app.orbitDiagnostics?.recent?.(500) || []).filter(record => record.plugin === 'orbit-notify' && record.event === 'notify.failed' && Date.parse(record.ts) >= started).map(record => record.data?.error || '');
+      const failed = (window.app.orbitDiagnostics?.recent?.(Number(window.app.orbitDiagnostics?.capacity) || fallback) || []).filter(record => record.plugin === 'orbit-notify' && record.event === 'notify.failed' && Date.parse(record.ts) >= started).map(record => record.data?.error || '');
       return { seen, before, after, calls, closes, cycled: Boolean(fresh?.cycled), failed };
-    });
+    }, DIAGNOSTICS_RING_FALLBACK);
     ctx.check('a reload of Notify asks for no visit and leaves the visit marks as they were', reload.seen.range === 'visit' && reload.seen.shownHead && reload.seen.activeMs >= 5000 && reload.closes.length > 0 && reload.closes.every(close => close.unloading)
       && !reload.calls.length && reload.after.head === reload.before.head && reload.after.at === reload.before.at && reload.cycled && !reload.failed.length, reload);
     const looked = await bob1.eval(async () => {
@@ -518,25 +524,34 @@ export default {
     const rowsOf = path => (gone.rows || []).filter(row => row.path === path).map(row => [row.kind, row.login]);
     ctx.check('a deleted page is listed once, as its deletion: maint\'s of the page alice edited, alice\'s of the page she edited and deleted',
       JSON.stringify(rowsOf(P)) === JSON.stringify([['deleted', 'maint']]) && JSON.stringify(rowsOf(Q)) === JSON.stringify([['deleted', 'alice']]), { P: rowsOf(P), Q: rowsOf(Q), rows: gone.rows?.map(row => [row.kind, row.login, row.path]) });
-    const retry = await bob1.eval(async () => {
-      const plugin = window.app.plugins.plugins['orbit-notify'], logger = plugin.logger, warn = logger.warn, provider = plugin.provider, wait = ms => new Promise(r => setTimeout(r, ms));
+    const retry = await bob1.eval(async (key, milestone) => {
+      const plugin = window.app.plugins.plugins['orbit-notify'], startup = window.app[Symbol.for(key)], wait = ms => new Promise(r => setTimeout(r, ms));
+      if (typeof startup?.reset !== 'function' || typeof startup.signal !== 'function' || !('identityWait' in plugin)) return { unsupported: { scheduler: typeof startup?.reset === 'function', identityWait: 'identityWait' in plugin } };
+      const logger = plugin.logger, warn = logger.warn, ownProvider = Object.hasOwn(plugin, 'provider'), provider = plugin.provider;
       for (let i = 0; i < 40 && plugin.refreshing; i++) await wait(250);
-      const saved = { cycled: plugin.cycled, readySince: plugin.readySince, lastError: plugin.lastError }, logged = [], out = {};
-      const timer = () => { const set = Boolean(plugin.startTimer); clearTimeout(plugin.startTimer); plugin.startTimer = null; return set; };
+      const saved = { cycled: plugin.cycled, lastError: plugin.lastError }, logged = [], out = { waitingBefore: Boolean(plugin.identityWait), reached: startup.reached(milestone) };
       logger.warn = event => { logged.push(event); };
       try {
-        plugin.cycled = false; plugin.readySince = Date.now(); timer();
+        startup.reset(milestone);
+        plugin.cycled = false;
         await plugin.run(() => { throw new TypeError('e2e: a fault that does not pass'); }, false);
-        out.fault = { logged: logged.splice(0), retry: timer() };
+        out.fault = { logged: logged.splice(0), waiting: Boolean(plugin.identityWait) };
         await plugin.run(() => { throw Object.assign(new Error('Local reminders are not ready.'), { notReady: true }); }, false);
-        out.waiting = { logged: logged.splice(0), retry: timer() };
+        out.waiting = { logged: logged.splice(0), waiting: Boolean(plugin.identityWait) };
         plugin.provider = () => null;
         try { await plugin.refresh(); out.identity = { error: '' }; } catch (error) { out.identity = { error: error?.message || '', notReady: error?.notReady === true }; }
-      } finally { plugin.provider = provider; logger.warn = warn; timer(); Object.assign(plugin, saved); plugin.changed(); }
+      } finally {
+        if (ownProvider) plugin.provider = provider; else delete plugin.provider;
+        logger.warn = warn;
+        if (out.reached) startup.signal(milestone);
+        Object.assign(plugin, saved); plugin.changed();
+      }
+      for (let i = 0; i < 20 && plugin.identityWait; i++) await wait(250);
+      out.waitingAfter = Boolean(plugin.identityWait);
       return out;
-    });
-    ctx.check('at a start, a failure that passes (Identity not ready yet) retries quietly and any other is logged at once', retry.fault?.logged.includes('notify.failed') && !retry.fault.retry
-      && !retry.waiting?.logged.length && retry.waiting.retry && retry.identity?.notReady === true, retry);
+    }, STARTUP_REGISTRY_KEY, REMINDERS_MILESTONE);
+    ctx.check('at a start, a failure that passes (Identity\'s reminders not ready yet) waits for the milestone quietly and any other is logged at once', !retry.unsupported && !retry.waitingBefore && retry.reached
+      && retry.fault?.logged.includes('notify.failed') && !retry.fault.waiting && !retry.waiting?.logged.length && retry.waiting.waiting && retry.identity?.notReady === true && !retry.waitingAfter, retry);
     const day = offset => { const date = new Date(); date.setDate(date.getDate() + offset); return date.toISOString().slice(0, 10); };
     const ballot = await request(maint, { operation: 'decision.create', values: { title: '1.4 什么时候提审？', options: ['周五照常提审', '等推送文案改完，下周二提审', '先提审，文案在 1.4.1 再改'], closesAt: day(2), allowOther: false }, start: true }, 'orbit-decisions');
     const ballotId = ballot.value?.decision?.id || ballot.value?.decision || ballot.value?.id;

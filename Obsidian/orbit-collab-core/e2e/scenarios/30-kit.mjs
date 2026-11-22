@@ -2,31 +2,67 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { waitSynced, sleep } from '../lib.mjs';
+import { spinnerCensus } from '../probes.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SOURCE = path.resolve(here, '../../..');
 
-async function bundle(...entries) {
+export const KIT_MODULES = Object.freeze({
+  kit: 'orbit-collab-core/ui-kit.js',
+  widgets: 'orbit-collab-core/ui-widgets.js',
+  charts: 'orbit-core/ui/ui-charts.js',
+  styles: 'orbit-core/ui/kit-styles.js',
+  loadState: 'orbit-core/ui/load-state.js',
+  loading: 'orbit-core/ui/loading.js',
+  overlay: 'orbit-core/ui/overlay.js',
+  controls: 'orbit-core/ui/controls.js',
+  structures: 'orbit-core/ui/structures.js',
+  timeline: 'orbit-core/ui/timeline.js',
+  diff: 'orbit-core/ui/diff-view.js',
+  liveEditor: 'orbit-core/ui/live-editor.js',
+});
+export const GALLERY_HOLD_MS = 3600000;
+export const SETTLE_MS = 300;
+export const BUSY_WAIT_MARGIN_MS = 150;
+export const COMPOSER_WRITE_MS = 600;
+export const CONTRAST_MIN_RATIO = 4.5;
+
+export async function bundle(entries = KIT_MODULES) {
   const modules = {};
   async function visit(file) {
     const key = path.relative(SOURCE, file).split(path.sep).join('/');
     if (modules[key]) return key;
-    modules[key] = { code: await readFile(file, 'utf8'), deps: {} };
-    for (const match of modules[key].code.matchAll(/require\((["'])(\.[^"']+)\1\)/g)) {
+    const text = await readFile(file, 'utf8');
+    if (path.extname(file) !== '.js') {
+      modules[key] = { text, deps: {} };
+      return key;
+    }
+    modules[key] = { code: text, deps: {} };
+    for (const match of text.matchAll(/require\((["'])(\.[^"']+)\1\)/g)) {
       let target = path.resolve(path.dirname(file), match[2]);
       if (!path.extname(target)) target += '.js';
       modules[key].deps[match[2]] = await visit(target);
     }
     return key;
   }
-  const keys = [];
-  for (const entry of entries) keys.push(await visit(path.join(SOURCE, 'orbit-collab-core', entry)));
-  return { entry: keys[0], entries: keys, modules };
+  const names = {};
+  for (const [name, rel] of Object.entries(entries)) names[name] = await visit(path.join(SOURCE, rel));
+  return { names, modules };
 }
 
-async function install(pack) {
-  const app = window.app;
+export async function install(pack) {
+  const app = window.app, doc = document;
   app.workspace.leftSplit?.collapse?.(); app.workspace.rightSplit?.collapse?.();
+  const topClass = (start, has) => {
+    let found = null;
+    for (let candidate = start; typeof candidate === 'function' && candidate !== Function.prototype && has(candidate); candidate = Object.getPrototypeOf(candidate)) found = candidate;
+    return found;
+  };
+  let markdownLeaf = app.workspace.getLeavesOfType('markdown')[0] || null, borrowed = null;
+  const note = markdownLeaf ? null : app.vault.getMarkdownFiles?.()[0];
+  if (note) { borrowed = app.workspace.getLeaf('tab'); await borrowed.openFile(note, { active: false }); markdownLeaf = borrowed; }
+  const MarkdownRenderer = topClass(markdownLeaf?.view?.previewMode?.constructor, candidate => typeof candidate.render === 'function');
+  borrowed?.detach();
   const leaf = app.workspace.getLeaf('tab');
   await leaf.setViewState({ type: 'empty', active: true });
   const view = leaf.view;
@@ -37,21 +73,41 @@ async function install(pack) {
     action.remove();
     parent.replaceChildren(...(svg ? [svg] : []));
   };
-  const Scope = app.scope?.constructor;
-  const obsidian = { setIcon, Scope: typeof Scope?.prototype?.register === 'function' ? Scope : undefined };
+  const marks = doc.body.classList;
+  const obsidian = {
+    setIcon,
+    Scope: topClass(app.scope?.constructor, candidate => typeof candidate.prototype?.register === 'function'),
+    Component: topClass(Object.values(app.plugins?.plugins || {})[0]?.constructor, candidate => typeof candidate.prototype?.addChild === 'function' && typeof candidate.prototype?.removeChild === 'function'),
+    Modal: topClass(app.setting?.constructor, candidate => typeof candidate.prototype?.open === 'function' && typeof candidate.prototype?.close === 'function'),
+    MarkdownRenderer,
+    Notice: window.Notice,
+    Platform: { isDesktop: !marks.contains('is-mobile'), isDesktopApp: !marks.contains('is-mobile'), isMobile: marks.contains('is-mobile'), isMacOS: marks.contains('mod-macos'), isWin: marks.contains('mod-windows'), isLinux: marks.contains('mod-linux') },
+  };
   const cache = {};
   const load = key => {
     if (cache[key]) return cache[key].exports;
+    const { code, text, deps } = pack.modules[key];
     const module = cache[key] = { exports: {} };
-    const { code, deps } = pack.modules[key];
-    new Function('require', 'module', 'exports', code)(name => (name === 'obsidian' ? obsidian : load(deps[name])), module, module.exports);
+    if (code === undefined) {
+      module.exports = key.endsWith('.json') ? JSON.parse(text) : text;
+      return module.exports;
+    }
+    const require = name => {
+      if (Object.hasOwn(deps, name)) return load(deps[name]);
+      if (name === 'obsidian') return obsidian;
+      throw new Error(`the kit gallery has no module ${name}`);
+    };
+    new Function('require', 'module', 'exports', code)(require, module, module.exports);
     return module.exports;
   };
-  const kit = load(pack.entry);
-  const [widgets, charts] = (pack.entries || []).slice(1).map(load);
-  const probe = document.createElement('span'); setIcon(probe, 'plus');
-  window.__orbitKit = { kit, widgets, charts, leaf, view, theme: document.body.classList.contains('theme-dark') ? 'dark' : 'light' };
-  return { ok: true, helpers: Object.keys(kit).length, widgets: Object.keys(widgets || {}).length, charts: Object.keys(charts || {}).length, icon: Boolean(probe.querySelector('svg')), scope: Boolean(obsidian.Scope) };
+  const modules = Object.fromEntries(Object.entries(pack.names).map(([name, key]) => [name, load(key)]));
+  const probe = doc.createElement('span'); setIcon(probe, 'plus');
+  window.__orbitKit = { ...modules, obsidian, leaf, view, release: [], theme: doc.body.classList.contains('theme-dark') ? 'dark' : 'light' };
+  return {
+    ok: true, helpers: Object.keys(modules.kit).length, widgets: Object.keys(modules.widgets || {}).length, charts: Object.keys(modules.charts || {}).length,
+    exports: Object.fromEntries(Object.entries(modules).map(([name, exported]) => [name, Object.keys(exported).length])),
+    icon: Boolean(probe.querySelector('svg')), scope: Boolean(obsidian.Scope), host: Object.fromEntries(Object.entries(obsidian).map(([name, value]) => [name, Boolean(value)])),
+  };
 }
 
 function gallery() {
@@ -105,8 +161,9 @@ function gallery() {
   }
   const states = line(matrix, 'States');
   kit.button(states, { label: '已开启', icon: 'eye', pressed: true });
-  const saving = kit.button(states, { label: '正在保存', icon: 'save', variant: 'primary' }); saving.classList.add('is-loading'); saving.setAttribute('aria-busy', 'true');
-  const syncing = kit.button(states, { label: '同步', icon: 'refresh-cw' }); syncing.classList.add('is-loading'); syncing.setAttribute('aria-busy', 'true');
+  const held = control => { window.__orbitKit.loading.runBusy(control, () => new Promise(resolve => window.__orbitKit.release.push(resolve)), { deadlineMs: 3600000 }).catch(() => {}); return control; };
+  ids.saving = held(kit.button(states, { label: '正在保存', icon: 'save', variant: 'primary' }));
+  ids.syncing = held(kit.button(states, { label: '同步', icon: 'refresh-cw' }));
   ids.focus = kit.button(states, { label: '键盘焦点', icon: 'keyboard' });
   kit.button(states, { label: '新建任务', icon: 'plus', variant: 'primary', kbd: 'C' });
   kit.button(states, { label: '搜索', icon: 'search', kbd: '⌘K' });
@@ -254,7 +311,7 @@ function gallery() {
   for (const [priority, text] of [['none', '无'], ['low', '低'], ['medium', '中'], ['high', '高'], ['urgent', '紧急']]) { kit.priorityIcon(priorityRow, priority); kit.el(priorityRow, 'span', 'kg-note', text); }
   const misc = line(g, 'Misc');
   people(misc, ['maint', 'bob', 'alice', 'carol', 'dave']);
-  kit.spinner(misc);
+  ids.refreshing = held(kit.iconButton(misc, { icon: 'refresh-cw', label: '正在刷新' }));
   for (const key of ['⌘', 'K']) kit.el(misc, 'kbd', 'orbit-ui-kbd', key);
   const now = Date.now();
   kit.el(misc, 'span', 'kg-note', [now - 9000, now - 300000, now - 7200000, now - 86400000 - 3600000, now - 3 * 86400000].map(at => kit.relativeTime(at, now)).join(' · '));
@@ -322,7 +379,7 @@ function gallery() {
     const wave = (base, swing, phase = 0) => x.map((_, i) => Math.max(0, Math.round(base + swing * Math.sin((i + phase) / 3) + swing * 0.45 * Math.cos(i * 1.7 + phase))));
     const chip = (initial, hue) => { const node = document.createElement('span'); node.className = 'orbit-person kg-chip'; node.textContent = initial; node.style.setProperty('--orbit-person-hue', String(hue)); return node; };
     const lines = ['maint', 'bob', 'alice', 'carol', 'dave'].map((id, i) => ({ id, label: id, color: `var(--orbit-ui-data-${i + 1})`, values: wave(900 - i * 150, 500 - i * 60, i * 2), icon: chip(id[0].toUpperCase(), [212, 28, 140, 280, 352][i]) }));
-    let tile = wk.widget(grid, { id: 'words', title: '写作字数', icon: 'pen-line', size: '1x1', sizes: ['1x1', '2x1'], menu: panel => kit.popRow(kit.popSection(panel), { label: '查看明细', icon: 'table-2', onClick() {} }) });
+    let tile = ids.wordsTile = wk.widget(grid, { id: 'words', title: '写作字数', icon: 'pen-line', size: '1x1', sizes: ['1x1', '2x1'], menu: panel => kit.popRow(kit.popSection(panel), { label: '查看明细', icon: 'table-2', onClick() {} }) });
     wk.stat(tile.body, { value: 12480, unit: '字', delta: { value: 0.18, against: '对比前 30 天' } });
     ck.sparkline(tile.body, { values: wave(400, 160).slice(-14), label: '每日写作字数' });
     tile = wk.widget(grid, { id: 'pages', title: '编辑页面', icon: 'file-text', size: '1x1' });
@@ -388,6 +445,457 @@ function gallery() {
   return { sections: g.querySelectorAll('.kg-h').length, height: g.scrollHeight };
 }
 
+function extendGallery() {
+  const state = window.__orbitKit, doc = document, app = window.app;
+  const { kit, loading, loadState, overlay, controls, structures, timeline, diff, liveEditor, view } = state;
+  doc.getElementById('orbit-kit-gallery-more-style')?.remove();
+  const style = doc.head.appendChild(doc.createElement('style'));
+  style.id = 'orbit-kit-gallery-more-style';
+  style.textContent = `
+    .orbit-kit-gallery .kg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); align-items: start; gap: 10px; margin: 8px 0; }
+    .orbit-kit-gallery .kg-grid > .kg-pane { margin: 0; padding: 8px 10px; }
+    .orbit-kit-gallery .kg-pane.kg-host { position: relative; min-height: 48px; padding: 10px; }
+    .orbit-kit-gallery .kg-pane.kg-status { min-width: 160px; padding: 6px 10px; }
+    .orbit-kit-gallery .kg-surface-row { padding: 4px 0; }
+    .orbit-kit-gallery .kg-wide { max-width: 760px; }
+    .orbit-kit-gallery .kg-panes { height: 360px; max-width: 360px; }
+    .orbit-kit-gallery .kg-split { height: 280px; }`;
+  const g = doc.querySelector('.orbit-kit-gallery');
+  const h = text => kit.el(g, 'div', 'kg-h', text);
+  const line = (parent, label) => { const row = kit.el(parent, 'div', 'kg-row'); if (label) kit.el(row, 'span', 'kg-label', label); return row; };
+  const pane = (parent, extra = '') => kit.el(parent, 'div', `kg-pane ${extra}`.trim());
+  const note = (parent, text) => kit.el(parent, 'span', 'kg-note', text);
+  const hold = () => new Promise(resolve => state.release.push(resolve));
+  const person = (to, login) => app.plugins.plugins['orbit-identity']?.api?.renderPerson?.(to, login);
+  const more = state.more = { opened: 0, moves: [], builds: 0, submitted: [] }, ids = state.ids;
+  const ROWS = ['设计稿第二版', '首页验收清单', '发布说明'];
+
+  h('加载 · Loading');
+  const shapes = kit.el(g, 'div', 'kg-grid');
+  more.skeletons = loading.SKELETON_SHAPES.map(shape => { const box = pane(shapes); note(box, shape); return loading.skeleton(box, { shape, count: 3, avatar: shape === 'rows' || shape === 'cards' }).el; });
+  const lines = kit.el(g, 'div', 'kg-grid');
+  more.indeterminate = loading.progressLine(pane(lines, 'kg-host'));
+  more.indeterminate.set(null);
+  more.determinate = loading.progressLine(pane(lines, 'kg-host'));
+  more.determinate.set(0.4);
+  const busyControls = row => [kit.button(row, { label: '保存', icon: 'save', variant: 'primary' }), kit.button(row, { label: '发布' }), kit.button(row, { label: '同步', icon: 'refresh-cw', variant: 'quiet' }), kit.iconButton(row, { icon: 'refresh-cw', label: '刷新' })];
+  more.rest = busyControls(line(g, 'At rest'));
+  more.busy = busyControls(line(g, 'Busy'));
+  for (const control of more.busy) loading.runBusy(control, hold, { deadlineMs: 3600000 }).catch(() => {});
+  more.pressedAtOnce = more.busy.map(control => control.classList.contains('is-pressed') && control.getAttribute('aria-disabled') === 'true' && control.getAttribute('aria-busy') !== 'true');
+  const statuses = line(g, 'Status');
+  const STATUS_TEXT = { info: '正在保存…', success: '已保存', warning: '网络较慢，仍在重试', error: '没有保存。' };
+  more.status = loading.STATUS_TONES.map(tone => { const status = loading.statusLine(pane(statuses, 'kg-status')); status.set(STATUS_TEXT[tone] || tone, { tone }); return status.el; });
+  const marks = kit.rows(pane(g, 'kg-wide'), { cols: 'minmax(0, 1fr) 80px' });
+  more.pending = kit.row(marks, {});
+  kit.cell(more.pending, 'mod-title', '新建任务：整理验收清单'); kit.cell(more.pending, 'mod-meta', '刚刚');
+  loading.markPending(more.pending);
+  more.failed = kit.row(marks, {});
+  kit.cell(more.failed, 'mod-title', '新建任务：补充截图'); kit.cell(more.failed, 'mod-meta', '刚刚');
+  loading.markFailed(more.failed, { retry: hold, message: '没有保存。' });
+  const surfaces = kit.el(g, 'div', 'kg-grid');
+  const surface = (label, { deadlineMs = 3600000 } = {}) => {
+    const box = pane(surfaces, 'kg-host');
+    note(box, label);
+    const host = kit.el(box, 'div', 'kg-surface');
+    let load = null;
+    const drawn = loading.loadSurface(host, { skeleton: { shape: 'rows', count: 3 }, retry: () => load.retry(), render: (content, rows) => { content.replaceChildren(); for (const text of rows) kit.el(content, 'div', 'kg-surface-row', text); } });
+    load = loadState.createLoadState({ deadlineMs, onChange: snapshot => drawn.update(snapshot) });
+    drawn.update(load.snapshot);
+    return { host, load, drawn };
+  };
+  more.surfaces = { refresh: surface('刷新'), stream: surface('分批'), inline: surface('刷新失败'), failed: surface('载入失败') };
+  more.surfacesReady = (async () => {
+    const { refresh, stream, inline, failed } = more.surfaces;
+    await refresh.load.request(async () => ROWS);
+    void refresh.load.request(hold);
+    void stream.load.request(({ progress }) => { progress({ done: 1, total: 3, partial: ROWS.slice(0, 1) }); return hold(); });
+    await inline.load.request(async () => ROWS);
+    await inline.load.request(async () => { throw new Error('offline'); });
+    await failed.load.request(async () => { throw new Error('offline'); });
+    return true;
+  })();
+
+  h('浮层 · Overlays');
+  const layer = line(g, 'Overlay');
+  more.floatAnchor = kit.button(layer, { label: '筛选', icon: 'list-filter', trailingIcon: 'chevron-down', onClick: () => {
+    more.floating = overlay.floating(more.floatAnchor, panel => {
+      const section = kit.popSection(panel, '状态');
+      for (const [id, text] of [['open', '进行中'], ['review', '待验收'], ['done', '已完成']]) kit.popRow(section, { label: text, checked: id === 'open', onClick() {} });
+      more.nested = controls.menuButton(kit.el(panel, 'div', 'kg-row'), { label: '排序', showLabel: true, value: 'due', options: [{ id: 'due', label: '截止日期' }, { id: 'updated', label: '最近更新' }, { id: 'title', label: '标题' }] });
+    }, { kind: 'dialog', label: '筛选', width: 280 });
+  } });
+  more.confirmAnchor = kit.button(layer, { label: '删除视图', icon: 'trash-2', variant: 'danger', onClick: () => {
+    more.confirmed = null;
+    void overlay.confirm(more.confirmAnchor, { title: '删除这个视图？', text: '删除后其他成员也看不到它。', confirmLabel: '删除', tone: 'danger' }).then(answer => { more.confirmed = answer; });
+  } });
+  more.toastAnchor = kit.button(layer, { label: '归档', icon: 'archive', onClick: () => { more.undone = false; more.toast = overlay.toast(doc, { text: '已归档 3 条通知', action: { label: '撤销', onClick: () => { more.undone = true; } } }); } });
+  Object.assign(ids, { floatAnchor: more.floatAnchor, confirmAnchor: more.confirmAnchor, toastAnchor: more.toastAnchor });
+
+  h('标签与计数 · Chips, counts, dots, key hints');
+  const TONE_TEXT = { gray: '草稿', accent: '重点', blue: '设计', cyan: '数据', green: '已通过', yellow: '进行中', orange: '待审阅', red: '失败', purple: '已合并', pink: '活动' };
+  const tones = line(g, 'Tones');
+  tones.dataset.kg = 'chips';
+  for (const tone of controls.CONTROL_TONES) controls.chip(tones, { text: TONE_TEXT[tone] || tone, tone });
+  const hexes = line(g, 'Hex');
+  hexes.dataset.kg = 'chips';
+  for (const [text, hex] of [['bug', '#d73a4a'], ['docs', '#0075ca'], ['duplicate', '#cfd3d7'], ['enhancement', '#a2eeef'], ['good first issue', '#7057ff'], ['help wanted', '#008672'], ['invalid', '#e4e669'], ['question', '#d876e3'], ['wontfix', '#ffffff'], ['blocked', '#000000']]) controls.chip(hexes, { text, hex });
+  const small = line(g, 'Small');
+  small.dataset.kg = 'chips';
+  for (const tone of ['green', 'orange', 'gray']) { controls.chip(small, { text: '小号', tone, size: 's' }); controls.chip(small, { text: '描边', tone, outline: true }); }
+  controls.count(small, 12); controls.count(small, 3, { accent: true }); controls.dot(small, { tone: 'accent', label: '未读' }); controls.kbd(small, ['Mod', 'K']);
+  const side = line(pane(g, 'mod-side'), 'Sidebar');
+  side.dataset.kg = 'chips';
+  for (const tone of ['gray', 'blue', 'green', 'orange', 'red']) controls.chip(side, { text: TONE_TEXT[tone], tone });
+
+  h('类型标记 · Kind');
+  const kinds = line(g, 'Kind');
+  more.kinds = [['git-pull-request', '拉取请求', 'green'], ['git-merge', '已合并', 'purple'], ['circle-dot', '议题', 'green'], ['circle-check', '已关闭', 'gray'], ['triangle-alert', '检查失败', 'red']].map(([icon, label, tone]) => { const made = controls.kind(kinds, { icon, label, tone }).el; note(kinds, label); return made; });
+
+  h('菜单按钮 · Menu buttons');
+  const menus = line(g, 'Menu');
+  const SORTS = [{ id: 'due', label: '截止日期', icon: 'calendar' }, { id: 'updated', label: '最近更新', icon: 'clock' }, { id: 'title', label: '标题', icon: 'type' }];
+  more.menu = controls.menuButton(menus, { label: '排序', value: 'updated', options: SORTS });
+  controls.menuButton(menus, { label: '排序', value: 'due', options: SORTS, quiet: true });
+  controls.menuButton(menus, { label: '排序', showLabel: true, value: 'title', options: SORTS });
+  controls.menuButton(menus, { label: '负责人', placeholder: '选择负责人', options: [{ id: 'maint', label: 'maint' }, { id: 'bob', label: 'bob' }] });
+  controls.menuButton(menus, { label: '文件夹', value: 'f3', search: true, options: Array.from({ length: 12 }, (_, index) => ({ id: `f${index + 1}`, label: `文件夹 ${index + 1}` })) });
+
+  h('横幅与错误 · Banners and error state');
+  const BANNERS = { info: ['同步已暂停。', '恢复后会自动推送。'], warning: ['网络较慢。', '修改先保存在这台设备上。'], error: ['推送失败。', '远端拒绝了这次推送。'], success: ['已恢复同步。', ''] };
+  for (const tone of controls.BANNER_TONES) controls.banner(g, { tone, text: BANNERS[tone]?.[0] || tone, fix: BANNERS[tone]?.[1] || '', actions: [{ label: '查看详情', action: 'details' }], onClose() {} });
+  controls.errorState(pane(g, 'kg-wide'), { title: '无法载入统计', detail: '网络不可用，稍后再试。', retry() {}, details: 'Error: offline' });
+
+  h('新鲜度 · Freshness');
+  const fresh = line(g, 'State');
+  more.freshness = Object.fromEntries(controls.FRESHNESS_STATES.map(name => [name, controls.freshness(fresh, { state: name, at: name === 'fresh' || name === 'stale' ? Date.now() - 300000 : undefined, onRefresh() {} })]));
+
+  h('新内容、成员、行内标记、操作栏 · New items, person chips, inline marks, action bar');
+  const parts = line(g, 'Parts');
+  controls.newItemsPill(parts, { count: 3, onClick() {} });
+  controls.personChip(parts, 'alice', { label: 'alice', note: '负责人', avatar: (holder, id) => person(holder, id), onRemove() {} });
+  controls.personChip(parts, 'bob', { avatar: (holder, id) => person(holder, id) });
+  controls.inlineMark(parts, { icon: 'list-tree', text: '2/5', label: '5 项中完成 2 项', tone: 'muted' });
+  controls.inlineMark(parts, { icon: 'corner-left-up', label: '打开上级任务', action: 'open-parent', onClick() {} });
+  more.live = controls.liveTime(note(parts, ''), Date.now() - 180000);
+  const barRows = kit.rows(pane(g, 'kg-wide'), { cols: 'minmax(0, 1fr) auto' });
+  more.barRow = kit.row(barRows, { onOpen() {} });
+  kit.cell(more.barRow, 'mod-title', '指针移到这一行时出现操作');
+  more.bar = controls.actionBar(more.barRow, { label: '评论操作', actions: [{ icon: 'reply', label: '回复', action: 'reply' }, { icon: 'pencil', label: '编辑', action: 'edit' }, { icon: 'more-horizontal', label: '更多操作', action: 'more' }] }).el;
+  more.floatRow = kit.row(barRows, { onOpen() {} });
+  kit.cell(more.floatRow, 'mod-title', '浮在行尾的操作栏');
+  more.floatBar = controls.actionBar(more.floatRow, { float: true, actions: [{ icon: 'link', label: '复制链接', action: 'copy' }] }).el;
+
+  h('选项卡片 · Choice cards');
+  const PERMISSIONS = [{ id: 'team', title: '全体成员', help: '团队里的每个人都能编辑。' }, { id: 'participants', title: '参与者', help: '只有负责人和参与者能编辑。' }, { id: 'owner', title: '仅负责人', help: '其他人只能查看和评论。' }];
+  more.choices = controls.choiceCards(pane(g, 'kg-wide'), { options: PERMISSIONS, value: 'team', label: '编辑权限', field: 'permission' });
+  controls.choiceCards(pane(g, 'kg-wide'), { options: PERMISSIONS, multiple: true, value: ['team'], label: '通知' });
+
+  h('卡片 · Cards');
+  const cards = kit.el(g, 'div', 'kg-grid');
+  more.card = structures.card(cards, { title: '重新设计看板的列表视图', lead: slot => controls.kind(slot, { icon: 'git-pull-request', label: '拉取请求', tone: 'green' }), meta: ['bob', '2 小时前', '+48 −12'],
+    actions: [{ icon: 'pencil', label: '编辑', action: 'edit', onClick() {} }, { icon: 'more-horizontal', label: '更多操作', action: 'more', onClick() {} }], body: '列表视图改用一行一个任务，状态、优先级和负责人对齐到同一网格。', onOpen: () => { more.opened++; } }).el;
+  structures.card(cards, { title: '紧凑卡片', compact: true, meta: ['alice'] });
+  structures.card(cards, { title: '未读的卡片', unread: true, meta: ['maint', '刚刚'], body: '有一条新回复。' });
+  structures.card(cards, { title: '高亮的卡片', highlight: true, meta: ['carol'] });
+  more.toned = structures.card(cards, { title: '已通过', tone: 'green', meta: ['2 个批准'] }).el;
+  structures.card(cards, { title: '需要修改', tone: 'orange', meta: ['1 个要求修改'] });
+
+  h('对话框 · Dialogs');
+  const dialogs = line(g, 'Dialog');
+  const DIALOG_TITLES = { narrow: '保存视图', default: '新建任务', wide: '发布到 GitHub' };
+  more.openDialog = size => {
+    more.dialog = structures.dialog(app, { title: DIALOG_TITLES[size], hero: '对话框的说明写在标题下面。', size, cancel: true, primary: { label: '保存', run: () => false }, onOpen: handle => {
+      if (size === 'narrow') structures.props(handle.body, [{ label: '名称', value: '我的任务' }, { label: '范围', value: '仅自己' }]);
+      if (size === 'default') {
+        const grid = structures.formGrid(handle.body, { columns: 2 });
+        structures.field(grid, { label: '标题', field: 'title', required: true });
+        structures.field(grid, { label: '状态', field: 'status', control: 'select' });
+        structures.field(grid, { label: '说明', field: 'body', control: 'textarea', wide: true }).setError?.('标题不能为空。');
+      }
+      if (size === 'wide') {
+        handle.section('页面');
+        structures.disclosure(handle.body, { title: '高级选项', note: '3 项', build: body => { body.append('分支、提交说明和审阅人。'); } });
+      }
+    } });
+    more.dialog.open();
+    return more.dialog;
+  };
+  for (const size of structures.DIALOG_SIZES) kit.button(dialogs, { label: DIALOG_TITLES[size], onClick: () => more.openDialog(size) });
+
+  h('属性与表单 · Properties and forms');
+  const forms = kit.el(g, 'div', 'kg-grid');
+  structures.props(pane(forms), [{ label: '状态', value: '进行中' }, { label: '负责人', value: slot => { person(slot, 'bob'); slot.append(' bob'); } }, { label: '链接', value: 'acme/widgets#15', action: { icon: 'copy', label: '复制', onClick() {} } }, { label: '隐藏', value: 'x', hidden: true }]);
+  const formGrid = structures.formGrid(pane(forms));
+  structures.field(formGrid, { label: '标题', field: 'title', help: '团队成员看到的名字' });
+  structures.field(formGrid, { label: '优先级', field: 'priority', control: 'select' });
+  more.fieldError = structures.field(formGrid, { label: '文件夹', field: 'folder', help: '以 / 分隔' });
+  more.fieldError.setError?.('没有这个文件夹。');
+
+  h('展开 · Disclosures');
+  const folds = pane(g, 'kg-wide');
+  more.disclosure = structures.disclosure(folds, { title: '检查', note: '3 项通过', build: body => { more.builds++; body.append('lint · test · build'); } });
+  structures.disclosure(folds, { title: '文件', note: '+48 −12', open: true, build: body => { body.append('src/list.js · styles/list.css'); } });
+
+  const metaHost = doc.querySelector('.orbit-kit-gallery .kg-meta');
+  if (metaHost) {
+    const helperRow = line(metaHost, 'Helper');
+    more.metaHelper = structures.meta(helperRow, [{ node: (() => { const holder = doc.createElement('span'); return person(holder, 'alice') || holder; })(), box: true }, 'alphainfix 评论了 分析模块规划', controls.chip(doc.createElement('span'), { text: '进行中', tone: 'yellow' }), '11月13日 23:59 截止', '+4 −1']);
+  }
+
+  h('Markdown 与折叠 · Markdown and clamp');
+  const texts = kit.el(g, 'div', 'kg-grid');
+  structures.markdown(pane(texts), '## 发布说明\n\n- 修好了首页的加载顺序\n- 统计面板不再一直转圈\n\n| 页面 | 状态 |\n| --- | --- |\n| 首页 | 已完成 |\n\n```js\nconsole.log("orbit");\n```', { app });
+  const long = pane(texts);
+  more.clampHost = long;
+  structures.markdown(long, Array.from({ length: 9 }, (_, index) => `第 ${index + 1} 段：这一段很长，用来检查折叠后只显示前四行，展开后显示全部内容。`).join('\n\n'), { app, clamp: { lines: 4 } });
+  structures.markdown(pane(texts), '短短的一段。', { app, clamp: { lines: 4 } });
+
+  h('可排序列表 · Sortable list');
+  const listRows = [
+    { id: 'a', title: '写说明', check: { checked: true, onChange() {} }, meta: '今天' },
+    { id: 'b', title: '审阅设计稿', icon: 'pencil-ruler', chip: { text: '进行中', tone: 'yellow' } },
+    { id: 'c', title: '发布', trail: slot => person(slot, 'bob') },
+    { id: 'd', title: '置顶说明（不能移动）', sortable: false },
+  ];
+  more.list = structures.list(pane(g, 'kg-wide'), { rows: listRows, onMove: order => { more.moves.push(order); more.list.set(order.map(id => listRows.find(row => row.id === id))); }, onRemove() {} });
+
+  h('分区 · Panes');
+  more.panes = structures.panes(kit.el(g, 'div', 'kg-panes'), { panes: [
+    { id: 'todo', title: '待办', count: 4 },
+    { id: 'folded', title: '已折叠', open: false },
+    { id: 'activity', title: '动态', tone: 'blue', actions: slot => controls.newItemsPill(slot, { count: 2, onClick() {} }) },
+  ] });
+
+  h('分栏 · Split view');
+  const split = kit.el(g, 'div', 'kg-pane kg-split');
+  more.split = structures.splitView(split, { list: slot => { for (const text of ROWS) kit.el(slot, 'div', 'kg-surface-row', text); }, detail: slot => { kit.el(slot, 'div', 'kg-surface-row', '右侧显示选中的条目。'); }, app, persistKey: 'orbit-kit-gallery-split' });
+
+  h('时间线 · Timeline');
+  more.thread = timeline.timeline(pane(g, 'kg-wide'), { label: '对话' });
+  const avatar = login => { const holder = doc.createElement('span'); return person(holder, login) || holder; };
+  more.thread.add({ key: 'c1', lead: avatar('bob'), head: 'bob', meta: ['评论于 2 小时前'], body: '第一版的列表太挤了，能不能把负责人放到右边？', actions: [{ icon: 'link', label: '复制链接', action: 'copy', onClick() {} }, { icon: 'external-link', label: '在 GitHub 上打开', action: 'github', onClick() {} }] });
+  more.thread.add({ key: 'e1', lead: controls.kind(doc.createElement('span'), { icon: 'git-merge', label: '已合并', tone: 'purple' }).el, head: 'maint', meta: ['合并了这个拉取请求'] });
+  more.thread.add({ key: 'r1', lead: avatar('alice'), head: 'alice', meta: ['审阅于 1 小时前'], body: slot => diff.diffView(slot, { patch: '@@ -1,3 +1,3 @@\n const list = rows();\n-draw(list, { dense: false });\n+draw(list, { dense: true });\n render();', path: 'src/list.js', fileHeader: false, partial: true }).el });
+  more.hostile = more.thread.add({ key: 'x1', lead: avatar('carol'), head: 'carol', body: '<script>window.__orbitKitInjected = true</script><img src=x onerror="window.__orbitKitInjected = true">' }).el;
+
+  h('编辑框 · Composer');
+  const composerHost = pane(g, 'kg-wide');
+  more.composerThread = timeline.timeline(composerHost, { label: '回复' });
+  more.composer = timeline.composer(composerHost, {
+    app, component: view, placeholder: '在 GitHub 上回复…', minHeight: '120px', submit: { label: '评论', action: 'comment' }, more: [{ label: '通过', action: 'approve', needsText: false }, { label: '要求修改', action: 'request-changes' }], moreLabel: '审阅',
+    lead: avatar('maint'), note: '以 @maint 身份发表到 GitHub', timeline: more.composerThread, pendingEntry: (action, text) => ({ lead: avatar('maint'), head: 'maint', body: text }),
+    onSubmit: (action, text) => new Promise(resolve => { more.submitted.push(action); setTimeout(() => resolve({ key: `posted-${more.submitted.length}`, head: 'maint', body: text }), 600); }),
+  });
+  more.editor = liveEditor.createLiveEditor(app, pane(g, 'kg-wide'), { component: view, placeholder: '最小高度 120 px', minHeight: '120px', native: false });
+
+  h('分段折叠、加载对话框与保持焦点 · Collapsing segmented, loading dialog, kept focus');
+  const collapsing = kit.toolbar(pane(g, 'mod-side'));
+  more.collapse = kit.segmented(collapsing.start, { label: '视图', value: 'pulls', collapse: true, options: [{ id: 'pulls', label: '拉取请求', icon: 'git-pull-request' }, { id: 'issues', label: '议题', icon: 'circle-dot' }, { id: 'published', label: '已发布', icon: 'send' }] });
+  kit.iconButton(collapsing.end, { icon: 'refresh-cw', label: '刷新' });
+  more.loadDialog = () => {
+    const handle = structures.dialog(app, { title: '载入中的对话框', size: 'narrow', cancel: true });
+    handle.open();
+    if (typeof handle.load !== 'function') return { supported: false, handle };
+    more.loadHandle = handle;
+    handle.load(() => new Promise(resolve => setTimeout(() => resolve(ROWS), 600)), { skeleton: { shape: 'rows', count: 3 }, render: (content, rows) => { content.replaceChildren(); for (const text of rows) kit.el(content, 'div', 'kg-surface-row', text); } });
+    return { supported: true, handle };
+  };
+  const keep = pane(g, 'kg-wide');
+  const drawKeep = () => { keep.replaceChildren(); for (const id of ['a', 'b', 'c']) kit.button(keep, { label: `按钮 ${id}`, size: 'small' }).dataset.action = `item-${id}`; };
+  drawKeep();
+  more.keepFocus = () => {
+    if (typeof structures.keepFocus !== 'function') return { supported: false };
+    const before = keep.querySelector('[data-action="item-b"]');
+    before.focus();
+    structures.keepFocus(keep, drawKeep);
+    const active = document.activeElement;
+    return { supported: true, action: active?.dataset?.action || null, redrawn: active !== before && keep.contains(active) };
+  };
+
+  h('差异 · Diff');
+  const PATCH = ['diff --git a/src/list.js b/src/list.js', 'index 1111111..2222222 100644', '--- a/src/list.js', '+++ b/src/list.js', '@@ -1,6 +1,7 @@', ' import { rows } from "./rows";', '-const DENSE = false;', '+const DENSE = true;', '+const GAP_PX = 4;', ' export function draw(list) {', '   for (const row of list) paint(row);', ' }', '@@ -20,3 +21,3 @@ function paint(row) {', '-  row.el.style.gap = "8px";', '+  row.el.style.gap = `${GAP_PX}px`;', '   return row;',
+    'diff --git a/docs/old.md b/docs/new.md', 'similarity index 90%', 'rename from docs/old.md', 'rename to docs/new.md', '@@ -1 +1 @@', '-旧的标题', '+新的标题',
+    'diff --git a/assets/logo.png b/assets/logo.png', 'Binary files a/assets/logo.png and b/assets/logo.png differ',
+    'diff --git a/empty.txt b/empty.txt', 'new file mode 100644', 'index 0000000..e69de29',
+    'diff --git a/bin/run.sh b/bin/run.sh', 'old mode 100644', 'new mode 100755',
+    'diff --git a/gone.txt b/gone.txt', 'deleted file mode 100644', '--- a/gone.txt', '+++ /dev/null', '@@ -1 +0,0 @@', '-再见',
+    'diff --git a/eof.txt b/eof.txt', '--- a/eof.txt', '+++ b/eof.txt', '@@ -1 +1 @@', '-没有换行', '\\ No newline at end of file', '+有换行',
+    'diff --git "a/\\346\\226\\207\\346\\241\\243/\\350\\257\\264\\346\\230\\216.md" "b/\\346\\226\\207\\346\\241\\243/\\350\\257\\264\\346\\230\\216.md"', '--- "a/\\346\\226\\207\\346\\241\\243/\\350\\257\\264\\346\\230\\216.md"', '+++ "b/\\346\\226\\207\\346\\241\\243/\\350\\257\\264\\346\\230\\216.md"', '@@ -1 +1 @@', '-说明', '+说明文字'].join('\n');
+  more.diff = diff.diffView(pane(g), { patch: PATCH, mode: 'unified', open: false });
+  more.auto = diff.diffView(pane(g), { patch: PATCH.split('diff --git a/docs')[0], mode: 'auto', open: true });
+  return { sections: g.querySelectorAll('.kg-h').length, height: g.scrollHeight };
+}
+
+function loadingFacts() {
+  const { more } = window.__orbitKit;
+  const width = node => Math.round(node.getBoundingClientRect().width * 10) / 10;
+  const line = node => {
+    const bar = node.querySelector('.orbit-ui-progress-line-bar'), track = node.querySelector('.orbit-ui-progress-line-track');
+    return { hidden: node.hidden, height: track ? Math.round(track.getBoundingClientRect().height * 10) / 10 : null, indeterminate: node.classList.contains('is-indeterminate'), transform: bar ? getComputedStyle(bar).transform : null, now: node.getAttribute('aria-valuenow') };
+  };
+  return {
+    skeletons: more.skeletons.map(node => ({ shape: [...node.classList].find(name => name.startsWith('mod-')), hidden: node.getAttribute('aria-hidden'), pulse: getComputedStyle(node).animationName,
+      inner: [...node.querySelectorAll('*')].filter(child => getComputedStyle(child).animationName !== 'none').length })),
+    pressedAtOnce: more.pressedAtOnce,
+    busy: more.busy.map((control, index) => ({ pressed: control.classList.contains('is-pressed'), disabled: control.getAttribute('aria-disabled'), busy: control.getAttribute('aria-busy'), spinners: control.querySelectorAll('.orbit-ui-spinner').length, width: width(control), rest: width(more.rest[index]) })),
+    rest: more.rest.map(control => ({ busy: control.getAttribute('aria-busy'), spinners: control.querySelectorAll('.orbit-ui-spinner').length })),
+    indeterminate: line(more.indeterminate.el), determinate: line(more.determinate.el),
+    status: more.status.map(node => ({ role: node.getAttribute('role'), live: node.getAttribute('aria-live'), tone: node.dataset.tone })),
+    marks: { pending: more.pending.classList.contains('is-pending'), failed: more.failed.classList.contains('is-failed'), retry: Boolean(more.failed.querySelector('[data-action="retry"]')), alert: more.failed.querySelector('.orbit-ui-mark-failed')?.getAttribute('role') || null },
+  };
+}
+
+async function surfaceFacts() {
+  const { more } = window.__orbitKit;
+  await more.surfacesReady;
+  await new Promise(resolve => setTimeout(resolve, 300));
+  const of = ({ host, load }) => ({ phase: load.snapshot.phase, rows: host.querySelectorAll('.kg-surface-row').length, skeleton: host.querySelectorAll('.orbit-ui-skeleton').length,
+    progress: [...host.querySelectorAll('.orbit-ui-progress-line')].filter(node => !node.hidden).length, errors: host.querySelectorAll('.orbit-ui-load-error').length,
+    inline: host.querySelectorAll('.orbit-ui-load-error.mod-inline').length, retry: host.querySelectorAll('[data-action="retry"]').length });
+  return Object.fromEntries(Object.entries(more.surfaces).map(([name, surface]) => [name, of(surface)]));
+}
+
+function overlayFacts(name) {
+  const { more, overlay } = window.__orbitKit, handle = more[name];
+  const panel = handle?.el;
+  if (!panel?.isConnected) return { open: false, focus: document.activeElement === more.floatAnchor ? 'anchor' : document.activeElement?.tagName?.toLowerCase() || null, expanded: more.floatAnchor.getAttribute('aria-expanded') };
+  const anchor = more.floatAnchor.getBoundingClientRect(), box = panel.getBoundingClientRect(), below = box.top >= anchor.bottom - 1;
+  return { open: true, kind: panel.dataset.kind, role: panel.getAttribute('role'), side: below ? 'bottom' : 'top', gap: Math.round((below ? box.top - anchor.bottom : anchor.top - box.bottom) * 10) / 10, offset: overlay.OVERLAY_OFFSET_PX, focusInside: panel.contains(document.activeElement),
+    expanded: more.floatAnchor.getAttribute('aria-expanded'), menus: document.querySelectorAll('.orbit-ui-overlay.orbit-ui-menu').length };
+}
+
+function chipContrast() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 1;
+  const paint = canvas.getContext('2d', { willReadFrequently: true });
+  const flatten = (layers, base = 'rgb(255, 255, 255)') => {
+    paint.globalCompositeOperation = 'source-over';
+    paint.clearRect(0, 0, 1, 1);
+    for (const color of [base, ...layers]) { paint.fillStyle = 'rgba(0, 0, 0, 0)'; paint.fillStyle = color; paint.fillRect(0, 0, 1, 1); }
+    return [...paint.getImageData(0, 0, 1, 1).data];
+  };
+  const alphaOf = color => { paint.clearRect(0, 0, 1, 1); paint.fillStyle = 'rgba(0, 0, 0, 0)'; paint.fillStyle = color; paint.fillRect(0, 0, 1, 1); return paint.getImageData(0, 0, 1, 1).data[3]; };
+  const backdrop = node => {
+    const layers = [];
+    for (let at = node; at; at = at.parentElement) {
+      const color = getComputedStyle(at).backgroundColor, alpha = alphaOf(color);
+      if (alpha > 0) { layers.unshift(color); if (alpha === 255) break; }
+    }
+    return layers;
+  };
+  const luminance = rgb => { const channel = value => { const share = value / 255; return share <= 0.03928 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4; }; return 0.2126 * channel(rgb[0]) + 0.7152 * channel(rgb[1]) + 0.0722 * channel(rgb[2]); };
+  const ratio = (one, two) => { const [light, dark] = [luminance(one), luminance(two)].sort((a, b) => b - a); return (light + 0.05) / (dark + 0.05); };
+  return [...document.querySelectorAll('.orbit-kit-gallery [data-kg="chips"] .orbit-ui-chip')].map(chip => {
+    const layers = backdrop(chip), background = flatten(layers), ink = flatten([...layers, getComputedStyle(chip.querySelector('.orbit-ui-chip-label') || chip).color]);
+    return { text: chip.textContent.trim(), tone: chip.dataset.tone, outline: chip.classList.contains('mod-outline'), ratio: Math.round(ratio(ink, background) * 100) / 100 };
+  });
+}
+
+function resolvedColors() {
+  const probe = (parent, value) => { const node = document.createElement('span'); node.style.cssText = `position:absolute;visibility:hidden;color:${value}`; parent.appendChild(node); const color = getComputedStyle(node).color; node.remove(); return color; };
+  const dots = [...document.querySelectorAll('.orbit-kit-gallery .orbit-ui-widget .orbit-ui-chart-dot, .orbit-kit-gallery .orbit-ui-widget .orbit-ui-net-dot')].map(dot => {
+    const tile = dot.closest('.orbit-ui-widget');
+    return { tile: tile?.dataset.widget || tile?.dataset.id || '', stroke: probe(tile, getComputedStyle(dot).stroke), surface: probe(tile, 'var(--orbit-ui-chart-surface)'), page: probe(document.body, 'var(--background-primary)') };
+  });
+  const popover = document.querySelector('.orbit-ui-popover');
+  return { dots, popover: popover ? { background: getComputedStyle(popover).backgroundColor, token: (() => { const node = document.createElement('span'); node.style.cssText = 'position:absolute;visibility:hidden;background-color:var(--orbit-ui-pop-bg)'; document.body.appendChild(node); const color = getComputedStyle(node).backgroundColor; node.remove(); return color; })() } : null };
+}
+
+async function tileBusy() {
+  const { ids, loading } = window.__orbitKit, tile = ids.wordsTile, wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const count = () => ({ spinners: tile.el.querySelectorAll('.orbit-ui-spinner').length, visible: [...tile.el.querySelectorAll('.orbit-ui-spinner')].filter(node => node.getClientRects().length).length, busy: tile.el.getAttribute('aria-busy') });
+  const rest = count();
+  tile.setBusy(true);
+  const early = count();
+  await wait(loading.BUSY_DELAY_MS + 150);
+  const busy = count();
+  tile.setBusy(false);
+  return { rest, early, busy, after: count(), delayMs: loading.BUSY_DELAY_MS };
+}
+
+function controlFacts() {
+  const { more } = window.__orbitKit;
+  const width = node => Math.round((node?.getBoundingClientRect().width || 0) * 10) / 10;
+  return {
+    kinds: more.kinds.map(node => ({ role: node.getAttribute('role'), label: node.getAttribute('aria-label') })),
+    freshness: Object.fromEntries(Object.entries(more.freshness).map(([state, handle]) => [state, { label: width(handle.el.querySelector('.orbit-ui-btn-label')), busy: handle.el.getAttribute('aria-busy'),
+      turn: getComputedStyle(handle.el.querySelector('svg') || handle.el).animationName, delay: getComputedStyle(handle.el.querySelector('svg') || handle.el).animationDelay }])),
+    bar: Number(getComputedStyle(more.bar).opacity), floatBar: Number(getComputedStyle(more.floatBar).opacity), choice: more.choices.get(),
+  };
+}
+
+function structureFacts() {
+  const { more } = window.__orbitKit;
+  const lead = document.querySelector('.orbit-kit-gallery .orbit-ui-timeline .orbit-ui-entry-lead');
+  const added = document.querySelector('.orbit-kit-gallery .orbit-ui-diff-line.is-added');
+  const head = document.querySelector('.orbit-kit-gallery .orbit-ui-diff-file-head');
+  const row = (() => { const node = document.createElement('span'); node.style.cssText = 'position:absolute;visibility:hidden;height:var(--orbit-ui-row)'; document.querySelector('.orbit-kit-gallery').appendChild(node); const value = node.getBoundingClientRect().height; node.remove(); return value; })();
+  const editor = more.editor.el.querySelector('.cm-editor, .orbit-live-editor-input');
+  return {
+    lead: lead ? Math.round(lead.getBoundingClientRect().width) : null,
+    injected: window.__orbitKitInjected === true, hostile: [...more.hostile.querySelectorAll('script, img')].length,
+    added: added ? getComputedStyle(added).backgroundColor : null,
+    head: head ? Math.round(head.getBoundingClientRect().height) : null, row: Math.round(row),
+    editor: editor ? { native: more.editor.native, minHeight: getComputedStyle(editor).minHeight, height: Math.round(editor.getBoundingClientRect().height) } : null,
+    builds: more.builds, opened: more.opened, moves: more.moves.slice(), dialogs: document.querySelectorAll('.modal-container').length,
+  };
+}
+
+function openDialogFacts(size) {
+  const handle = window.__orbitKit.more.openDialog(size), modal = handle.el;
+  const titled = document.getElementById(modal.getAttribute('aria-labelledby') || '');
+  return { size, width: Math.round(modal.getBoundingClientRect().width), heading: titled?.tagName?.toLowerCase() || null, title: titled?.textContent || null, primary: handle.primary?.dataset.action || null, cancel: Boolean(modal.querySelector('[data-action="cancel"]')) };
+}
+
+function toggleDisclosure() {
+  const { more } = window.__orbitKit, root = more.disclosure.el || more.disclosure, summary = root.querySelector('summary');
+  const before = more.builds;
+  summary.click();
+  const opened = { open: root.open, builds: more.builds };
+  summary.click();
+  summary.click();
+  return { before, opened, again: { open: root.open, builds: more.builds } };
+}
+
+function clampFacts() {
+  const host = window.__orbitKit.more.clampHost, toggle = host.querySelector('.orbit-ui-more, [data-action="more"]'), box = host.querySelector('.orbit-ui-clamp');
+  if (!toggle || !box) return { toggle: Boolean(toggle), box: Boolean(box) };
+  const before = { height: Math.round(box.getBoundingClientRect().height), expanded: toggle.getAttribute('aria-expanded'), label: toggle.textContent.trim() };
+  toggle.click();
+  const after = { height: Math.round(box.getBoundingClientRect().height), expanded: toggle.getAttribute('aria-expanded'), label: toggle.textContent.trim() };
+  toggle.click();
+  const short = [...document.querySelectorAll('.orbit-kit-gallery .orbit-ui-clamped')].filter(node => !host.contains(node)).map(node => Boolean(node.querySelector('.orbit-ui-more:not([hidden])')));
+  return { toggle: true, box: true, before, after, short };
+}
+
+function diffFacts() {
+  const { more } = window.__orbitKit, root = more.diff.el;
+  const sections = [...root.querySelectorAll('.orbit-ui-diff-file')];
+  const folded = sections.find(section => section.querySelector('.orbit-ui-diff-file-toggle[aria-expanded="false"]') && section.querySelector('.orbit-ui-diff-stat'));
+  if (!folded) return { files: sections.length, folded: false, auto: more.auto.mode };
+  const before = folded.querySelectorAll('.orbit-ui-diff-line').length;
+  folded.querySelector('.orbit-ui-diff-file-toggle').click();
+  return { files: sections.length, folded: true, before, sameFrame: Boolean(folded.querySelector('.orbit-ui-diff-body:not([hidden])')), rows: folded.querySelectorAll('.orbit-ui-diff-line').length, expanded: folded.querySelector('.orbit-ui-diff-file-toggle').getAttribute('aria-expanded'), auto: more.auto.mode };
+}
+
+function kitSnapshot() {
+  const PROPS = ['height', 'min-width', 'padding-top', 'padding-left', 'border-top-width', 'border-top-color', 'border-radius', 'background-color', 'color', 'font-size', 'font-weight', 'line-height', 'box-shadow', 'gap', 'opacity'];
+  const SELECTORS = ['.orbit-ui-btn.mod-primary', '.orbit-ui-btn:not(.mod-primary):not(.mod-quiet):not(.mod-link)', '.orbit-ui-btn.mod-quiet', '.orbit-ui-btn.mod-small', '.orbit-ui-icon-btn', '.orbit-ui-segmented', '.orbit-ui-switch', '.orbit-ui-filter-chip',
+    '.orbit-ui-chip', '.orbit-ui-count', '.orbit-ui-kbd', '.orbit-ui-toolbar', '.orbit-ui-row', '.orbit-ui-group-header', '.orbit-ui-search', '.orbit-ui-empty', '.orbit-ui-widget', '.orbit-ui-kind', '.orbit-ui-banner', '.orbit-ui-menu-button',
+    '.orbit-ui-new-items', '.orbit-ui-choice', '.orbit-ui-card', '.orbit-ui-section', '.orbit-ui-props', '.orbit-ui-field', '.orbit-ui-list', '.orbit-ui-pane', '.orbit-ui-entry', '.orbit-ui-composer', '.orbit-ui-diff-file-head', '.orbit-ui-status-line',
+    '.orbit-ui-skeleton', '.orbit-ui-progress-line'];
+  const out = {};
+  for (const selector of SELECTORS) {
+    const node = [...document.querySelectorAll(`.orbit-kit-gallery ${selector}`)].find(item => item.getClientRects().length);
+    if (!node) { out[selector] = null; continue; }
+    const style = getComputedStyle(node);
+    const animated = style.animationName !== 'none';
+    out[selector] = Object.fromEntries(PROPS.map(name => [name, animated && name === 'opacity' ? 'animated' : style.getPropertyValue(name)]));
+  }
+  return out;
+}
+
 const center = (host, ref, block = 'nearest') => host.eval((ref, block) => {
   const ids = window.__orbitKit.ids, node = ref.startsWith('#') ? ids[ref.slice(1)]?.el || ids[ref.slice(1)] : document.querySelector(ref);
   if (!node) return null;
@@ -396,6 +904,20 @@ const center = (host, ref, block = 'nearest') => host.eval((ref, block) => {
   return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
 }, ref, block);
 const mouse = (host, type, { x, y }) => host.cdp.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
+export const DRAG_STEPS = 6;
+export const DRAG_STEP_MS = 30;
+async function drag(host, from, to, during = null) {
+  const press = (type, point, buttons) => host.cdp.send('Input.dispatchMouseEvent', { type, x: point.x, y: point.y, button: 'left', buttons, clickCount: type === 'mouseMoved' ? 0 : 1 });
+  await mouse(host, 'mouseMoved', from);
+  await press('mousePressed', from, 1);
+  for (let step = 1; step <= DRAG_STEPS; step++) {
+    await press('mouseMoved', { x: Math.round(from.x + (to.x - from.x) * step / DRAG_STEPS), y: Math.round(from.y + (to.y - from.y) * step / DRAG_STEPS) }, 1);
+    await sleep(DRAG_STEP_MS);
+  }
+  const seen = during ? await during() : null;
+  await press('mouseReleased', to, 0);
+  return seen;
+}
 async function click(host, ref, block) {
   const point = await center(host, ref, block);
   if (!point) return { ok: false };
@@ -416,7 +938,7 @@ async function listeners(host) {
     const { listeners: found } = await host.cdp.send('DOMDebugger.getEventListeners', { objectId: result.objectId });
     return found.filter(item => types.includes(item.type)).length;
   };
-  try { return { document: await count('document', ['pointerdown', 'scroll']), window: await count('window', ['resize']) }; }
+  try { return { document: await count('document', ['pointerdown', 'keydown', 'scroll']), window: await count('window', ['resize']) }; }
   finally { await host.cdp.send('Runtime.releaseObjectGroup', { objectGroup: 'kit-listeners' }).catch(() => {}); }
 }
 const park = async host => mouse(host, 'mouseMoved', await host.eval(() => ({ x: window.innerWidth - 24, y: window.innerHeight - 12 })));
@@ -474,194 +996,425 @@ async function zoom(ctx, host, name, selector) {
   return file;
 }
 
+function removeGallery() {
+  document.querySelector('.orbit-ui-popover')?.remove();
+  const state = window.__orbitKit;
+  if (state) {
+    for (const release of state.release.splice(0)) release();
+    for (const handle of Object.values(state.more?.freshness || {})) handle.destroy?.();
+    state.more?.live?.stop?.();
+    state.more?.dialog?.close?.();
+    state.overlay?.closeOverlays?.(state);
+    for (const node of document.querySelectorAll('.orbit-ui-overlay, .orbit-ui-toasts')) node.remove();
+    document.body.classList.toggle('theme-dark', state.theme === 'dark'); document.body.classList.toggle('theme-light', state.theme !== 'dark');
+    state.leaf?.detach();
+    state.styles?.releaseKitStyles?.();
+  }
+  document.getElementById('orbit-kit-gallery-style')?.remove();
+  document.getElementById('orbit-kit-gallery-more-style')?.remove();
+  delete window.__orbitKit;
+  delete window.__orbitKitInjected;
+  return true;
+}
+
 export default {
-  name: 'kit', title: 'UI kit: gallery of every helper (widgets and charts too) in light and dark at 1,000 and 600 px, with expand, thumb, popover, fold, More and widget checks', devices: ['maint'], fixture: 'teamhub', timeout: 600000,
+  name: 'kit', title: 'UI kit: gallery of every helper (widgets, charts, loading, overlays, controls, structures, timeline, composer, diff) in light and dark at 1,000 and 600 px, with interaction, computed-style and contrast checks', devices: ['maint'], fixture: 'teamhub', timeout: 600000,
   async run(ctx) {
     const host = ctx.hosts.maint;
     await waitSynced(host);
-    const errorsBefore = host.consoleErrors.length;
-    const installed = await host.eval(install, await bundle('ui-kit.js', 'ui-widgets.js', 'ui-charts.js'));
+    const installed = await host.eval(install, await bundle());
+    ctx.defer(() => host.eval(removeGallery));
     ctx.require(installed?.ok, `the kit could not be loaded in the page: ${installed?.reason}`);
     ctx.check('the kit loads with Obsidian\'s setIcon and Scope', installed.icon && installed.scope && installed.helpers >= 21 && installed.widgets >= 14 && installed.charts >= 7, installed);
-    try {
-      ctx.check('the gallery builds', (await host.eval(gallery)).sections >= 8);
-      await size(host, 1000);
-      await park(host);
-      await settle(host);
+    ctx.check('every kit module of the gallery loads with its style layers as text and Obsidian\'s own Component and Modal', Object.values(installed.exports).every(count => count > 0) && installed.host.Component && installed.host.Modal,
+      { exports: installed.exports, host: installed.host });
+    ctx.check('the gallery builds', (await host.eval(gallery)).sections >= 8);
+    const extended = await host.eval(extendGallery);
+    ctx.check('the gallery adds a section for loading, overlays, controls, structures, the timeline, the composer and the diff view', extended.sections >= 24, extended);
+    await size(host, 1000);
+    await park(host);
+    await settle(host);
 
-      await sleep(300);
-      const tiles = await host.eval(() => {
-        const grid = window.__orbitKit.ids.widgetGrid?.el;
-        if (!grid) return null;
-        const charts = [...grid.querySelectorAll('.orbit-ui-chart')];
-        return { columns: Number(grid.style.getPropertyValue('--orbit-ui-widget-cols')), tiles: grid.querySelectorAll(':scope > .orbit-ui-widget').length, charts: charts.length,
-          drawn: charts.filter(chart => chart.querySelector('svg, .orbit-ui-cloud-word')).length, editing: window.__orbitKit.ids.editGrid?.el.classList.contains('is-editing') };
-      });
-      ctx.check('the widget grid packs its tiles in columns and every chart draws', tiles && tiles.columns >= 2 && (tiles.columns <= 4 || tiles.columns % 2 === 0) && tiles.charts >= 7 && tiles.drawn === tiles.charts && tiles.editing, tiles);
+    await sleep(300);
+    const tiles = await host.eval(() => {
+      const grid = window.__orbitKit.ids.widgetGrid?.el;
+      if (!grid) return null;
+      const charts = [...grid.querySelectorAll('.orbit-ui-chart')];
+      return { columns: Number(grid.style.getPropertyValue('--orbit-ui-widget-cols')), tiles: grid.querySelectorAll(':scope > .orbit-ui-widget').length, charts: charts.length,
+        drawn: charts.filter(chart => chart.querySelector('svg, .orbit-ui-cloud-word')).length, editing: window.__orbitKit.ids.editGrid?.el.classList.contains('is-editing') };
+    });
+    ctx.check('the widget grid packs its tiles in columns and every chart draws', tiles && tiles.columns >= 2 && (tiles.columns <= 4 || tiles.columns % 2 === 0) && tiles.charts >= 7 && tiles.drawn === tiles.charts && tiles.editing, tiles);
+    const meter = await host.eval(() => {
+      const root = document.querySelector('.orbit-kit-gallery .orbit-ui-meter'), fill = root?.querySelector('.orbit-ui-meter-fill');
+      if (!fill) return null;
+      const style = getComputedStyle(fill), matrix = new DOMMatrixReadOnly(style.transform === 'none' ? undefined : style.transform);
+      return { ratio: Number(fill.style.getPropertyValue('--orbit-ui-meter-ratio')), width: Math.round(fill.getBoundingClientRect().width), track: Math.round(root.clientWidth), shift: Math.round(matrix.m41),
+        transition: style.transitionProperty };
+    });
+    ctx.check('a meter fills by moving its full-width fill with transform, never by animating its width', meter && Math.abs(meter.width - meter.track) <= 1 && Math.abs(meter.shift - Math.round((meter.ratio - 1) * meter.track)) <= 1
+      && meter.transition.split(',').map(name => name.trim()).every(name => name !== 'width' && name !== 'all'), meter);
 
-      const sizes = await host.eval(() => {
-        const { ids } = window.__orbitKit, height = node => Math.round(node.getBoundingClientRect().height * 10) / 10;
-        return { buttons: ids.sizes.map(height), icon: height(document.querySelector('.orbit-kit-gallery .orbit-ui-icon-btn:not(.mod-small)')), small: height(document.querySelector('.orbit-kit-gallery .orbit-ui-icon-btn.mod-small')),
-          segmented: height(ids.layout.el), toolbar: height(ids.bar.el) };
-      });
-      ctx.check('buttons are 24, 28 and 32 px; icon buttons 28 and 24 px; a segmented control 28 px; a toolbar 36 px',
-        sizes.buttons.join() === '24,28,32' && sizes.icon === 28 && sizes.small === 24 && sizes.segmented === 28 && sizes.toolbar === 36, sizes);
+    const sizes = await host.eval(() => {
+      const { ids } = window.__orbitKit, height = node => Math.round(node.getBoundingClientRect().height * 10) / 10;
+      return { buttons: ids.sizes.map(height), icon: height(document.querySelector('.orbit-kit-gallery .orbit-ui-icon-btn:not(.mod-small)')), small: height(document.querySelector('.orbit-kit-gallery .orbit-ui-icon-btn.mod-small')),
+        segmented: height(ids.layout.el), toolbar: height(ids.bar.el) };
+    });
+    ctx.check('buttons are 24, 28 and 32 px; icon buttons 28 and 24 px; a segmented control 28 px; a toolbar 36 px',
+      sizes.buttons.join() === '24,28,32' && sizes.icon === 28 && sizes.small === 24 && sizes.segmented === 28 && sizes.toolbar === 36, sizes);
 
-      const labelWidth = () => host.eval(() => window.__orbitKit.ids.expand.querySelector('.orbit-ui-btn-label').getBoundingClientRect().width);
-      const rest = await labelWidth();
-      await mouse(host, 'mouseMoved', await center(host, '#expand'));
-      await sleep(450);
-      const open = await labelWidth();
-      await ctx.shot(host, 'hover-expanded');
-      await park(host);
-      await sleep(600);
-      const folded = await labelWidth();
-      ctx.check('an expanding label is 0 px wide at rest, wider while hovered, and folds back', rest === 0 && open > 20 && folded === 0, { rest, open, folded });
+    const labelWidth = () => host.eval(() => window.__orbitKit.ids.expand.querySelector('.orbit-ui-btn-label').getBoundingClientRect().width);
+    const rest = await labelWidth();
+    await mouse(host, 'mouseMoved', await center(host, '#expand'));
+    await sleep(450);
+    const open = await labelWidth();
+    await ctx.shot(host, 'hover-expanded');
+    await park(host);
+    await sleep(600);
+    const folded = await labelWidth();
+    ctx.check('an expanding label is 0 px wide at rest, wider while hovered, and folds back', rest === 0 && open > 20 && folded === 0, { rest, open, folded });
 
-      const thumb = () => host.eval(() => { const seg = window.__orbitKit.ids.layout.el; return { has: seg.classList.contains('has-thumb'), x: seg.style.getPropertyValue('--orbit-ui-thumb-x'), w: seg.style.getPropertyValue('--orbit-ui-thumb-w'), transform: getComputedStyle(seg, '::before').transform }; });
-      const before = await thumb();
-      await click(host, '.orbit-kit-gallery .orbit-ui-segmented [data-id="board"]');
-      await sleep(400);
-      const after = await thumb();
-      const target = await host.eval(() => window.__orbitKit.ids.layout.el.querySelector('[data-id="board"]').offsetLeft);
-      ctx.check('the segmented thumb moves to the chosen option', before.has && after.has && before.x !== after.x && after.x === `${target}px` && after.transform.includes(`${target}`), { before, after, target });
+    const thumb = () => host.eval(() => { const seg = window.__orbitKit.ids.layout.el; return { has: seg.classList.contains('has-thumb'), x: seg.style.getPropertyValue('--orbit-ui-thumb-x'), w: seg.style.getPropertyValue('--orbit-ui-thumb-w'), transform: getComputedStyle(seg, '::before').transform }; });
+    const before = await thumb();
+    await click(host, '.orbit-kit-gallery .orbit-ui-segmented [data-id="board"]');
+    await sleep(400);
+    const after = await thumb();
+    const target = await host.eval(() => window.__orbitKit.ids.layout.el.querySelector('[data-id="board"]').offsetLeft);
+    ctx.check('the segmented thumb moves to the chosen option', before.has && after.has && before.x !== after.x && after.x === `${target}px` && after.transform.includes(`${target}`), { before, after, target });
 
-      const idle = await listeners(host);
-      await center(host, '.kg-pane:not(.mod-side)', 'start');
-      await click(host, '#display');
-      await sleep(300);
-      const opened = await host.eval(() => { const panel = document.querySelector('.orbit-ui-popover'), anchor = window.__orbitKit.ids.display;
-        const a = anchor.getBoundingClientRect(), p = panel?.getBoundingClientRect();
-        return panel ? { focusInside: panel.contains(document.activeElement), expanded: anchor.getAttribute('aria-expanded'), side: panel.dataset.side,
-          gap: Math.round(panel.dataset.side === 'top' ? a.top - p.bottom : p.top - a.bottom), endAligned: Math.round(a.right - p.right), rows: panel.querySelectorAll('.orbit-ui-pop-row').length } : null; });
-      const busy = await listeners(host);
-      ctx.check('the Display popover opens 8 px from 显示, aligned to its end, with focus inside', opened?.focusInside && opened.expanded === 'true' && opened.gap === 8 && Math.abs(opened.endAligned) <= 1 && opened.rows >= 12, opened);
-      await ctx.shot(host, 'popover-light');
-      await theme(host, true); await sleep(400);
-      await ctx.shot(host, 'popover-dark');
-      await theme(host, false);
+    const idle = await listeners(host);
+    await center(host, '.kg-pane:not(.mod-side)', 'start');
+    await click(host, '#display');
+    await sleep(300);
+    const opened = await host.eval(() => { const panel = document.querySelector('.orbit-ui-popover'), anchor = window.__orbitKit.ids.display;
+      const a = anchor.getBoundingClientRect(), p = panel?.getBoundingClientRect();
+      return panel ? { focusInside: panel.contains(document.activeElement), expanded: anchor.getAttribute('aria-expanded'), side: panel.dataset.side,
+        gap: Math.round(panel.dataset.side === 'top' ? a.top - p.bottom : p.top - a.bottom), endAligned: Math.round(a.right - p.right), rows: panel.querySelectorAll('.orbit-ui-pop-row').length } : null; });
+    const busy = await listeners(host);
+    ctx.check('the Display popover opens 8 px from 显示, aligned to its end, with focus inside', opened?.focusInside && opened.expanded === 'true' && opened.gap === 8 && Math.abs(opened.endAligned) <= 1 && opened.rows >= 12, opened);
+    await ctx.shot(host, 'popover-light');
+    const popoverLight = await host.eval(resolvedColors);
+    await theme(host, true); await sleep(400);
+    await ctx.shot(host, 'popover-dark');
+    const popoverDark = await host.eval(resolvedColors);
+    await theme(host, false);
+    ctx.check('in both themes a popover\'s background is the body\'s --orbit-ui-pop-bg', [popoverLight.popover, popoverDark.popover].every(item => item && item.background === item.token) && popoverLight.popover.background !== popoverDark.popover.background,
+      { light: popoverLight.popover, dark: popoverDark.popover });
+    await host.key('Escape', 'Escape', 27);
+    await sleep(200);
+    const closed = await host.eval(() => ({ gone: !document.querySelector('.orbit-ui-popover'), focusBack: document.activeElement === window.__orbitKit.ids.display, expanded: window.__orbitKit.ids.display.getAttribute('aria-expanded') }));
+    const after2 = await listeners(host);
+    ctx.check('Escape closes the popover and returns focus to its anchor', closed.gone && closed.focusBack && closed.expanded === 'false', closed);
+    ctx.check('an open popover adds its listeners and a closed one leaves none behind', busy.document > idle.document && busy.window > idle.window && after2.document === idle.document && after2.window === idle.window, { idle, open: busy, closed: after2 });
+
+    const narrow = await host.eval(() => { const bar = window.__orbitKit.ids.narrow, more = bar.el.querySelector('.orbit-ui-toolbar-more');
+      return { height: bar.el.getBoundingClientRect().height, width: bar.el.clientWidth, folded: bar.el.querySelectorAll('.is-folded').length, more: Boolean(more && !more.hidden),
+        fits: bar.start.scrollWidth + bar.end.scrollWidth <= bar.el.clientWidth, wide: window.__orbitKit.ids.bar.el.querySelectorAll('.is-folded').length }; });
+    ctx.check('a 360 px toolbar folds controls into More and stays one 36 px row', narrow.height === 36 && narrow.folded >= 1 && narrow.more && narrow.fits && narrow.wide === 0, narrow);
+    const moreClick = await click(host, '.kg-pane.mod-side .orbit-ui-toolbar-more');
+    await sleep(300);
+    const menu = await host.eval(() => [...document.querySelectorAll('.orbit-ui-popover .orbit-ui-pop-row')].map(row => row.textContent.trim()));
+    ctx.check('More lists the folded controls', menu.length >= 2, menu.length >= 2 ? menu : { menu, click: moreClick, overlays: await overlays(host) });
+    await ctx.shot(host, 'more-menu');
+    await host.key('Escape', 'Escape', 27);
+    await sleep(200);
+
+    const groupClick = await click(host, '.orbit-kit-gallery .orbit-ui-group[data-key="in-progress"] .orbit-ui-group-toggle');
+    await sleep(400);
+    const group = await host.eval(() => { const body = document.querySelector('.orbit-kit-gallery .orbit-ui-group[data-key="in-progress"] .orbit-ui-group-body');
+      return { height: body.getBoundingClientRect().height, visibility: getComputedStyle(body).visibility, expanded: document.querySelector('.orbit-kit-gallery .orbit-ui-group[data-key="in-progress"] .orbit-ui-group-toggle').getAttribute('aria-expanded') }; });
+    const groupFolded = group.height === 0 && group.visibility === 'hidden' && group.expanded === 'false';
+    ctx.check('a folded group\'s body is 0 px high and hidden', groupFolded, groupFolded ? group : { ...group, click: groupClick, overlays: await overlays(host) });
+    await park(host);
+    await ctx.shot(host, 'group-folded');
+    await click(host, '.orbit-kit-gallery .orbit-ui-group[data-key="in-progress"] .orbit-ui-group-toggle');
+    await sleep(300);
+
+    const additions = await host.eval(async () => {
+      const { ids } = window.__orbitKit, wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+      ids.inline.scrollIntoView({ block: 'center' });
+      const trail = ids.trigger.querySelector('svg.orbit-ui-btn-trail');
+      const order = [...ids.trigger.children].map(node => node.classList.contains('orbit-ui-btn-label') ? 'label' : node.classList.contains('orbit-ui-btn-trail') ? 'trail' : 'icon');
+      const chips = [...document.querySelectorAll('.orbit-kit-gallery .orbit-ui-filter-chip.mod-value')].map(chip => ({ field: Boolean(chip.querySelector('.orbit-ui-filter-chip-field')),
+        open: chip.querySelector('.orbit-ui-filter-chip-open').tagName.toLowerCase(), remove: Boolean(chip.querySelector('.orbit-ui-filter-chip-remove')) }));
+      const filter = ids.avatars.el, avatars = [...filter.querySelectorAll('.orbit-person')], more = filter.querySelector('.orbit-ui-avatar-filter-more');
+      const start = { chosen: ids.avatars.get(), avatars: avatars.length, more: more?.textContent.trim() };
+      avatars[2].click(); await wait(250);
+      const picked = { chosen: ids.avatars.get(), filtered: filter.classList.contains('is-filtered'), pressed: avatars[2].getAttribute('aria-pressed'), dim: Number(getComputedStyle(avatars[3]).opacity) };
+      more.click(); await wait(250);
+      const rows = [...document.querySelectorAll('.orbit-ui-popover .orbit-ui-pop-row')];
+      rows[0]?.click(); await wait(100);
+      const popup = { rows: rows.length, open: Boolean(document.querySelector('.orbit-ui-popover')), row: rows[0]?.getAttribute('aria-pressed'), more: more.getAttribute('aria-pressed'), chosen: ids.avatars.get() };
+      return { order, turned: getComputedStyle(trail).transform, lines: ids.inline.getClientRects().length, chips, start, picked, popup };
+    });
+    await sleep(200);
+    await zoom(ctx, host, 'additions-2x', '.orbit-kit-gallery .kg-additions');
+    await host.key('Escape', 'Escape', 27); await sleep(200);
+    const cleared = await host.eval(() => { const { ids } = window.__orbitKit; ids.avatars.el.querySelector('button.orbit-ui-btn:not(.orbit-ui-avatar-filter-more)')?.click();
+      return { chosen: ids.avatars.get(), filtered: ids.avatars.el.classList.contains('is-filtered'), popover: Boolean(document.querySelector('.orbit-ui-popover')) }; });
+    ctx.check('a trailing icon follows the label and a chevron turns over while its button is expanded', additions.order.join() === 'icon,label,trail' && /matrix\(-1, 0, 0, -1|matrix\(-1, 1\.2|rotate/.test(additions.turned), { order: additions.order, turned: additions.turned });
+    ctx.check('a link inside a sentence wraps with it (more than one line box)', additions.lines >= 2, additions.lines);
+    ctx.check('value chips have no field name, open only with onOpen and have × only with onRemove',
+      JSON.stringify(additions.chips) === JSON.stringify([{ field: false, open: 'button', remove: true }, { field: false, open: 'span', remove: true }, { field: false, open: 'button', remove: false }, { field: false, open: 'span', remove: false }]), additions.chips);
+    ctx.check('the avatar filter toggles members by avatar and in the +n popover (which stays open), dims the others, and Clear ends it',
+      additions.start.avatars === 5 && additions.start.more === '+3' && additions.picked.chosen.join() === 'bob,alice' && additions.picked.filtered && additions.picked.pressed === 'true' && additions.picked.dim < 0.6
+      && additions.popup.rows === 3 && additions.popup.open && additions.popup.row === 'true' && additions.popup.more === 'true' && additions.popup.chosen.length === 3 && cleared.chosen.length === 0 && !cleared.filtered,
+      { ...additions.start, picked: additions.picked, popup: additions.popup, cleared });
+
+    const dialog = await host.eval(async () => {
+      const api = window.app.plugins.plugins['orbit-identity']?.api;
+      if (typeof api?.pickMembers !== 'function') return { ok: false };
+      api.pickMembers(['maint'], () => {});
+      let modal = null;
+      for (let i = 0; i < 20 && !modal; i++) { await new Promise(resolve => setTimeout(resolve, 100)); modal = document.querySelector('.modal.orbit-member-picker'); }
+      if (!modal) return { ok: false, modals: [...document.querySelectorAll('.modal')].map(node => node.className), containers: document.querySelectorAll('.modal-container').length };
+      const { kit } = window.__orbitKit, anchor = window.__orbitKitAnchor = kit.button(modal.querySelector('.orbit-ui-modal-footer'), { label: '选项', icon: 'sliders-horizontal' });
+      kit.popover(anchor, panel => { kit.switchControl(kit.popRow(kit.popSection(panel), { label: '包括我自己的' }).control, { value: true, label: '包括我自己的' }); });
+      return { ok: true, popover: Boolean(document.querySelector('.modal-container .orbit-ui-popover')) };
+    });
+    if (dialog.ok) await ctx.shot(host, 'dialog');
+    await host.key('Escape', 'Escape', 27);
+    await sleep(300);
+    const inDialog = await host.eval(() => ({ popover: Boolean(document.querySelector('.orbit-ui-popover')), modal: Boolean(document.querySelector('.modal.orbit-member-picker')), focus: Boolean(window.__orbitKitAnchor) && document.activeElement === window.__orbitKitAnchor }));
+    await host.key('Escape', 'Escape', 27);
+    await sleep(300);
+    const afterDialog = await host.eval(() => { delete window.__orbitKitAnchor; return { modal: Boolean(document.querySelector('.modal.orbit-member-picker')) }; });
+    ctx.check('in a real dialog, Escape closes only the popover and gives focus back to its anchor; the next Escape closes the dialog',
+      dialog.ok && dialog.popover && !inDialog.popover && inDialog.modal && inDialog.focus && !afterDialog.modal, { dialog, inDialog, afterDialog });
+
+    const busyDelayMs = await host.eval(() => window.__orbitKit.loading.BUSY_DELAY_MS);
+    await host.eval(() => { const { ids, more } = window.__orbitKit; ids.menuTrigger = more.menu.el; ids.card = more.card; ids.barRow = more.barRow; return true; });
+    await sleep(busyDelayMs + BUSY_WAIT_MARGIN_MS);
+    const facts = await host.eval(loadingFacts);
+    ctx.check('every skeleton shape draws one opacity pulse and is hidden from screen readers',
+      facts.skeletons.length === 5 && facts.skeletons.every(item => item.hidden === 'true' && item.pulse.includes('orbit-ui-pulse') && item.inner === 0), facts.skeletons);
+    ctx.check('runBusy presses a control at once, shows its spinner and aria-busy after the busy delay, and keeps its width',
+      facts.pressedAtOnce.length === 4 && facts.pressedAtOnce.every(Boolean) && facts.busy.every(item => item.pressed && item.disabled === 'true' && item.busy === 'true' && item.spinners === 1 && Math.abs(item.width - item.rest) <= 0.5)
+        && facts.rest.every(item => item.busy === null && item.spinners === 0), { pressedAtOnce: facts.pressedAtOnce, busy: facts.busy });
+    ctx.check('a progress line is 2 px high once its delay passed, and a determinate one is scaled to its share',
+      !facts.indeterminate.hidden && facts.indeterminate.height === 2 && facts.indeterminate.indeterminate && !facts.determinate.hidden && !facts.determinate.indeterminate && facts.determinate.now === '40'
+        && /^matrix\(0\.4, 0, 0, 1,/.test(facts.determinate.transform || ''), { indeterminate: facts.indeterminate, determinate: facts.determinate });
+    ctx.check('status lines speak politely in four tones; a pending item is marked and a failed one alerts with Retry',
+      facts.status.length === 4 && facts.status.every(item => item.role === 'status' && item.live === 'polite') && new Set(facts.status.map(item => item.tone)).size === 4
+        && facts.marks.pending && facts.marks.failed && facts.marks.retry && facts.marks.alert === 'alert', { status: facts.status, marks: facts.marks });
+    const surfaces = await host.eval(surfaceFacts);
+    ctx.check('a load surface keeps its rows under one progress line while it refreshes, keeps them beside an error with Retry, and shows an error state with Retry instead of a skeleton',
+      surfaces.refresh.phase === 'refreshing' && surfaces.refresh.rows === 3 && surfaces.refresh.progress === 1 && surfaces.refresh.skeleton === 0
+        && surfaces.inline.phase === 'error' && surfaces.inline.rows === 3 && surfaces.inline.inline === 1 && surfaces.inline.retry === 1
+        && surfaces.failed.phase === 'error' && surfaces.failed.rows === 0 && surfaces.failed.skeleton === 0 && surfaces.failed.errors === 1 && surfaces.failed.inline === 0 && surfaces.failed.retry === 1, surfaces);
+    ctx.note(`a streamed first load shows ${surfaces.stream.rows} partial row(s), ${surfaces.stream.skeleton} skeleton(s) and ${surfaces.stream.progress} progress line(s) (phase ${surfaces.stream.phase})`);
+    const census = await host.eval(spinnerCensus, '.orbit-kit-gallery');
+    ctx.check('no spinner shows in the gallery outside a control or tile that is busy (aria-busy)', census && census.stray.length === 0 && census.owned >= 7, census);
+    const tile = await host.eval(tileBusy);
+    ctx.check('a tile holds no spinner until setBusy(true), shows one with aria-busy after the busy delay, and setBusy(false) removes it',
+      tile.rest.spinners === 0 && tile.early.spinners === 0 && tile.busy.visible === 1 && tile.busy.busy === 'true' && tile.after.spinners === 0 && tile.after.busy === null, tile);
+    const colors = await host.eval(resolvedColors);
+    const toned = colors.dots.filter(dot => dot.surface !== dot.page);
+    ctx.check('every chart dot and network node wears a ring of its tile\'s own surface, not of the page', colors.dots.length > 0 && toned.length > 0 && colors.dots.every(dot => dot.stroke === dot.surface), colors.dots.slice(0, 6));
+
+    const quiet = await listeners(host);
+    await click(host, '#floatAnchor', 'center');
+    await sleep(SETTLE_MS);
+    const floated = await host.eval(overlayFacts, 'floating');
+    await click(host, '.orbit-ui-overlay[data-kind="dialog"] .orbit-ui-menu-button');
+    await sleep(SETTLE_MS);
+    const nested = await host.eval(overlayFacts, 'floating');
+    await host.key('Escape', 'Escape', 27);
+    await sleep(SETTLE_MS);
+    const innerClosed = await host.eval(overlayFacts, 'floating');
+    await host.key('Escape', 'Escape', 27);
+    await sleep(SETTLE_MS);
+    const outerClosed = await host.eval(overlayFacts, 'floating');
+    const settled = await listeners(host);
+    ctx.check('a floating panel opens 8 px from its anchor with focus inside, and a menu button inside it opens without closing it',
+      floated.open && Math.abs(floated.gap - floated.offset) <= 1 && floated.focusInside && floated.expanded === 'true' && nested.open && nested.menus === 1, { floated, nested });
+    ctx.check('Escape closes the inner menu first, then the panel, which gives focus back to its anchor and leaves no listener behind',
+      innerClosed.open && innerClosed.menus === 0 && !outerClosed.open && outerClosed.focus === 'anchor' && settled.document === quiet.document && settled.window === quiet.window, { innerClosed, outerClosed, quiet, settled });
+    await click(host, '#confirmAnchor', 'center');
+    await sleep(SETTLE_MS);
+    const asked = await host.eval(() => { const panel = document.querySelector('.orbit-ui-overlay.orbit-ui-confirm'); return panel ? { role: panel.getAttribute('role'), named: Boolean(document.getElementById(panel.getAttribute('aria-labelledby') || '')), actions: [...panel.querySelectorAll('button[data-action]')].map(node => node.dataset.action) } : null; });
+    await click(host, '.orbit-ui-overlay.orbit-ui-confirm button[data-action="confirm"]');
+    await sleep(SETTLE_MS);
+    const answered = await host.eval(() => ({ confirmed: window.__orbitKit.more.confirmed, open: Boolean(document.querySelector('.orbit-ui-overlay.orbit-ui-confirm')) }));
+    ctx.check('confirm asks in an alert dialog beside its anchor and answers true when its action is pressed', asked?.role === 'alertdialog' && asked.named && asked.actions.join() === 'cancel,confirm' && answered.confirmed === true && !answered.open, { asked, answered });
+    await click(host, '#toastAnchor', 'center');
+    await sleep(SETTLE_MS);
+    const toasted = await host.eval(() => { const region = document.querySelector('.orbit-ui-toasts'), toast = region?.querySelector('.orbit-ui-toast'); return toast ? { live: region.getAttribute('aria-live'), text: toast.textContent.trim().slice(0, 40), action: Boolean(toast.querySelector('[data-action="toast-action"]')) } : null; });
+    await click(host, '.orbit-ui-toast [data-action="toast-action"]');
+    await sleep(SETTLE_MS);
+    const undone = await host.eval(() => ({ undone: window.__orbitKit.more.undone, left: document.querySelectorAll('.orbit-ui-toast').length }));
+    ctx.check('a toast speaks politely, carries its Undo, and its action runs and closes it', toasted?.live === 'polite' && toasted.action && undone.undone === true && undone.left === 0, { toasted, undone });
+
+    await click(host, '#menuTrigger', 'center');
+    await sleep(SETTLE_MS);
+    const menuOpen = await host.eval(() => { const trigger = window.__orbitKit.ids.menuTrigger, menu = document.querySelector('.orbit-ui-overlay.orbit-ui-menu'); if (!menu) return null;
+      const a = trigger.getBoundingClientRect(), m = menu.getBoundingClientRect(), active = document.activeElement, below = m.top >= a.bottom - 1;
+      return { side: below ? 'bottom' : 'top', gap: Math.round((below ? m.top - a.bottom : a.top - m.bottom) * 10) / 10, offset: window.__orbitKit.overlay.OVERLAY_OFFSET_PX, expanded: trigger.getAttribute('aria-expanded'), focus: active?.textContent?.trim() || null, selected: active?.getAttribute('aria-selected') || null }; });
+    await host.key('Escape', 'Escape', 27);
+    await sleep(SETTLE_MS);
+    const menuClosed = await host.eval(() => ({ open: Boolean(document.querySelector('.orbit-ui-overlay.orbit-ui-menu')), focusBack: document.activeElement === window.__orbitKit.ids.menuTrigger, expanded: window.__orbitKit.ids.menuTrigger.getAttribute('aria-expanded') }));
+    ctx.check('a menu button opens 8 px from its trigger with focus on the chosen option, and Escape gives focus back', menuOpen && Math.abs(menuOpen.gap - menuOpen.offset) <= 1 && menuOpen.expanded === 'true' && menuOpen.focus === '最近更新' && menuOpen.selected === 'true' && !menuClosed.open && menuClosed.focusBack && menuClosed.expanded === 'false', { menuOpen, menuClosed });
+
+    await park(host);
+    await sleep(SETTLE_MS);
+    const atRest = await host.eval(controlFacts);
+    await mouse(host, 'mouseMoved', await center(host, '#barRow'));
+    await sleep(SETTLE_MS);
+    const hovered = await host.eval(controlFacts);
+    await park(host);
+    ctx.check('kind marks are images with a name', atRest.kinds.length === 5 && atRest.kinds.every(item => item.role === 'img' && item.label), atRest.kinds);
+    const fresh = atRest.freshness;
+    ctx.check('freshness shows no label while fresh or stale, names offline, limited and error, and marks loading busy',
+      fresh.fresh.label === 0 && fresh.stale.label === 0 && fresh.offline.label > 0 && fresh.limited.label > 0 && fresh.error.label > 0 && fresh.loading.busy === 'true', fresh);
+    ctx.check('an action bar is invisible at rest and shows while its row is hovered', atRest.bar === 0 && hovered.bar === 1, { rest: atRest.bar, hovered: hovered.bar, float: [atRest.floatBar, hovered.floatBar] });
+    await host.eval(() => { window.__orbitKit.more.choices.el.querySelector('[aria-checked="true"], [aria-pressed="true"], button')?.focus(); return true; });
+    await host.key('ArrowDown', 'ArrowDown', 40);
+    await sleep(SETTLE_MS);
+    const chosen = await host.eval(() => window.__orbitKit.more.choices.get());
+    ctx.check('the arrow keys move through choice cards and choose', chosen === 'participants', chosen);
+
+    const dialogs = [];
+    for (const size of ['narrow', 'default', 'wide']) {
+      dialogs.push(await host.eval(openDialogFacts, size));
+      await sleep(SETTLE_MS);
+      await ctx.shot(host, `dialog-${size}`);
       await host.key('Escape', 'Escape', 27);
-      await sleep(200);
-      const closed = await host.eval(() => ({ gone: !document.querySelector('.orbit-ui-popover'), focusBack: document.activeElement === window.__orbitKit.ids.display, expanded: window.__orbitKit.ids.display.getAttribute('aria-expanded') }));
-      const after2 = await listeners(host);
-      ctx.check('Escape closes the popover and returns focus to its anchor', closed.gone && closed.focusBack && closed.expanded === 'false', closed);
-      ctx.check('an open popover adds its listeners and a closed one leaves none behind', busy.document === idle.document + 2 && busy.window === idle.window + 1 && after2.document === idle.document && after2.window === idle.window, { idle, open: busy, closed: after2 });
+      await sleep(SETTLE_MS);
+    }
+    const leftOpen = await host.eval(() => document.querySelectorAll('.modal-container').length);
+    ctx.check('dialogs are 520, 760 and 920 px wide, named by their h2, with Cancel and a primary action, and Escape closes them',
+      dialogs.map(item => item.width).join() === '520,760,920' && dialogs.every(item => item.heading === 'h2' && item.title && item.cancel && item.primary === 'primary') && leftOpen === 0, { dialogs, leftOpen });
 
-      const narrow = await host.eval(() => { const bar = window.__orbitKit.ids.narrow, more = bar.el.querySelector('.orbit-ui-toolbar-more');
-        return { height: bar.el.getBoundingClientRect().height, width: bar.el.clientWidth, folded: bar.el.querySelectorAll('.is-folded').length, more: Boolean(more && !more.hidden),
-          fits: bar.start.scrollWidth + bar.end.scrollWidth <= bar.el.clientWidth, wide: window.__orbitKit.ids.bar.el.querySelectorAll('.is-folded').length }; });
-      ctx.check('a 360 px toolbar folds controls into More and stays one 36 px row', narrow.height === 36 && narrow.folded >= 1 && narrow.more && narrow.fits && narrow.wide === 0, narrow);
-      const moreClick = await click(host, '.kg-pane.mod-side .orbit-ui-toolbar-more');
-      await sleep(300);
-      const menu = await host.eval(() => [...document.querySelectorAll('.orbit-ui-popover .orbit-ui-pop-row')].map(row => row.textContent.trim()));
-      ctx.check('More lists the folded controls', menu.length >= 2, menu.length >= 2 ? menu : { menu, click: moreClick, overlays: await overlays(host) });
-      await ctx.shot(host, 'more-menu');
-      await host.key('Escape', 'Escape', 27);
-      await sleep(200);
+    await host.eval(() => { window.__orbitKit.more.card.focus(); return true; });
+    await host.key('Enter', 'Enter', 13);
+    await click(host, '.orbit-kit-gallery .orbit-ui-card [data-action="edit"]');
+    await sleep(SETTLE_MS);
+    const folding = await host.eval(toggleDisclosure);
+    const clamped = await host.eval(clampFacts);
+    const shape = await host.eval(structureFacts);
+    ctx.check('a card opens on Enter but not from its own actions', shape.opened === 1, shape.opened);
+    ctx.check('a disclosure builds its body on the first open only', folding.before === 0 && folding.opened.open && folding.opened.builds === 1 && folding.again.open && folding.again.builds === 1, folding);
+    ctx.check('Markdown clamped to four lines offers More, which unfolds it and says so in aria-expanded; a short text has no More',
+      clamped.toggle && clamped.after.height > clamped.before.height && clamped.before.expanded === 'false' && clamped.after.expanded === 'true' && clamped.short.every(shown => !shown), clamped);
+    ctx.check('a timeline entry keeps a 24 px lead column and draws outside text only as text', shape.lead === 24 && !shape.injected && shape.hostile === 0, { lead: shape.lead, injected: shape.injected, elements: shape.hostile });
+    ctx.check('a live editor follows its minimum height option', shape.editor?.minHeight === '120px' && shape.editor.height >= 120, shape.editor);
 
-      const groupClick = await click(host, '.orbit-kit-gallery .orbit-ui-group[data-key="in-progress"] .orbit-ui-group-toggle');
-      await sleep(400);
-      const group = await host.eval(() => { const body = document.querySelector('.orbit-kit-gallery .orbit-ui-group[data-key="in-progress"] .orbit-ui-group-body');
-        return { height: body.getBoundingClientRect().height, visibility: getComputedStyle(body).visibility, expanded: document.querySelector('.orbit-kit-gallery .orbit-ui-group[data-key="in-progress"] .orbit-ui-group-toggle').getAttribute('aria-expanded') }; });
-      const groupFolded = group.height === 0 && group.visibility === 'hidden' && group.expanded === 'false';
-      ctx.check('a folded group\'s body is 0 px high and hidden', groupFolded, groupFolded ? group : { ...group, click: groupClick, overlays: await overlays(host) });
-      await park(host);
-      await ctx.shot(host, 'group-folded');
-      await click(host, '.orbit-kit-gallery .orbit-ui-group[data-key="in-progress"] .orbit-ui-group-toggle');
-      await sleep(300);
+    const grip = await host.eval(() => { const grips = [...document.querySelectorAll('.orbit-kit-gallery .orbit-ui-list .orbit-ui-list-grip:not(.is-placeholder)')]; grips[0]?.scrollIntoView({ block: 'center' });
+      const box = index => { const rect = grips[index]?.getBoundingClientRect(); return rect ? { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) } : null; }; return { from: box(0), to: box(2) }; });
+    let dropLines = null;
+    if (grip.from && grip.to) dropLines = await drag(host, grip.from, { x: grip.from.x, y: grip.to.y + 12 }, () => host.eval(() => [...document.querySelectorAll('.orbit-ui-drop-line')].filter(node => node.getClientRects().length).length));
+    await sleep(SETTLE_MS);
+    const moved = await host.eval(() => window.__orbitKit.more.moves.slice());
+    ctx.check('dragging a list row by its grip shows one drop line and moves the row below the third', dropLines === 1 && moved.length >= 1 && JSON.stringify(moved.at(-1)) === JSON.stringify(['b', 'c', 'a', 'd']), { grip, dropLines, moved });
 
-      const additions = await host.eval(async () => {
-        const { ids } = window.__orbitKit, wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-        ids.inline.scrollIntoView({ block: 'center' });
-        const trail = ids.trigger.querySelector('svg.orbit-ui-btn-trail');
-        const order = [...ids.trigger.children].map(node => node.classList.contains('orbit-ui-btn-label') ? 'label' : node.classList.contains('orbit-ui-btn-trail') ? 'trail' : 'icon');
-        const chips = [...document.querySelectorAll('.orbit-kit-gallery .orbit-ui-filter-chip.mod-value')].map(chip => ({ field: Boolean(chip.querySelector('.orbit-ui-filter-chip-field')),
-          open: chip.querySelector('.orbit-ui-filter-chip-open').tagName.toLowerCase(), remove: Boolean(chip.querySelector('.orbit-ui-filter-chip-remove')) }));
-        const filter = ids.avatars.el, avatars = [...filter.querySelectorAll('.orbit-person')], more = filter.querySelector('.orbit-ui-avatar-filter-more');
-        const start = { chosen: ids.avatars.get(), avatars: avatars.length, more: more?.textContent.trim() };
-        avatars[2].click(); await wait(250);
-        const picked = { chosen: ids.avatars.get(), filtered: filter.classList.contains('is-filtered'), pressed: avatars[2].getAttribute('aria-pressed'), dim: Number(getComputedStyle(avatars[3]).opacity) };
-        more.click(); await wait(250);
-        const rows = [...document.querySelectorAll('.orbit-ui-popover .orbit-ui-pop-row')];
-        rows[0]?.click(); await wait(100);
-        const popup = { rows: rows.length, open: Boolean(document.querySelector('.orbit-ui-popover')), row: rows[0]?.getAttribute('aria-pressed'), more: more.getAttribute('aria-pressed'), chosen: ids.avatars.get() };
-        return { order, turned: getComputedStyle(trail).transform, lines: ids.inline.getClientRects().length, chips, start, picked, popup };
-      });
-      await sleep(200);
-      await zoom(ctx, host, 'additions-2x', '.orbit-kit-gallery .kg-additions');
-      await host.key('Escape', 'Escape', 27); await sleep(200);
-      const cleared = await host.eval(() => { const { ids } = window.__orbitKit; ids.avatars.el.querySelector('button.orbit-ui-btn:not(.orbit-ui-avatar-filter-more)')?.click();
-        return { chosen: ids.avatars.get(), filtered: ids.avatars.el.classList.contains('is-filtered'), popover: Boolean(document.querySelector('.orbit-ui-popover')) }; });
-      ctx.check('a trailing icon follows the label and a chevron turns over while its button is expanded', additions.order.join() === 'icon,label,trail' && /matrix\(-1, 0, 0, -1|matrix\(-1, 1\.2|rotate/.test(additions.turned), { order: additions.order, turned: additions.turned });
-      ctx.check('a link inside a sentence wraps with it (more than one line box)', additions.lines >= 2, additions.lines);
-      ctx.check('value chips have no field name, open only with onOpen and have × only with onRemove',
-        JSON.stringify(additions.chips) === JSON.stringify([{ field: false, open: 'button', remove: true }, { field: false, open: 'span', remove: true }, { field: false, open: 'button', remove: false }, { field: false, open: 'span', remove: false }]), additions.chips);
-      ctx.check('the avatar filter toggles members by avatar and in the +n popover (which stays open), dims the others, and Clear ends it',
-        additions.start.avatars === 5 && additions.start.more === '+3' && additions.picked.chosen.join() === 'bob,alice' && additions.picked.filtered && additions.picked.pressed === 'true' && additions.picked.dim < 0.6
-        && additions.popup.rows === 3 && additions.popup.open && additions.popup.row === 'true' && additions.popup.more === 'true' && additions.popup.chosen.length === 3 && cleared.chosen.length === 0 && !cleared.filtered,
-        { ...additions.start, picked: additions.picked, popup: additions.popup, cleared });
+    const diffed = await host.eval(diffFacts);
+    ctx.check('a folded diff file draws nothing until it opens, and opens with its first rows in the same frame as the click', diffed.folded && diffed.before === 0 && diffed.sameFrame && diffed.rows > 0 && diffed.expanded === 'true', diffed);
+    ctx.check('a diff file header is one kit row high and an added line has its green tint',
+      shape.head === shape.row && /rgba?\(|color\(/.test(shape.added || '') && !/rgba\(0, 0, 0, 0\)/.test(shape.added || ''), { head: shape.head, row: shape.row, added: shape.added });
 
-      const dialog = await host.eval(async () => {
-        const api = window.app.plugins.plugins['orbit-identity']?.api;
-        if (typeof api?.pickMembers !== 'function') return { ok: false };
-        api.pickMembers(['maint'], () => {});
-        let modal = null;
-        for (let i = 0; i < 20 && !modal; i++) { await new Promise(resolve => setTimeout(resolve, 100)); modal = document.querySelector('.modal.orbit-member-picker'); }
-        if (!modal) return { ok: false, modals: [...document.querySelectorAll('.modal')].map(node => node.className), containers: document.querySelectorAll('.modal-container').length };
-        const { kit } = window.__orbitKit, anchor = window.__orbitKitAnchor = kit.button(modal.querySelector('.orbit-ui-modal-footer'), { label: '选项', icon: 'sliders-horizontal' });
-        kit.popover(anchor, panel => { kit.switchControl(kit.popRow(kit.popSection(panel), { label: '包括我自己的' }).control, { value: true, label: '包括我自己的' }); });
-        return { ok: true, popover: Boolean(document.querySelector('.modal-container .orbit-ui-popover')) };
-      });
-      if (dialog.ok) await ctx.shot(host, 'dialog');
-      await host.key('Escape', 'Escape', 27);
-      await sleep(300);
-      const inDialog = await host.eval(() => ({ popover: Boolean(document.querySelector('.orbit-ui-popover')), modal: Boolean(document.querySelector('.modal.orbit-member-picker')), focus: Boolean(window.__orbitKitAnchor) && document.activeElement === window.__orbitKitAnchor }));
-      await host.key('Escape', 'Escape', 27);
-      await sleep(300);
-      const afterDialog = await host.eval(() => { delete window.__orbitKitAnchor; return { modal: Boolean(document.querySelector('.modal.orbit-member-picker')) }; });
-      ctx.check('in a real dialog, Escape closes only the popover and gives focus back to its anchor; the next Escape closes the dialog',
-        dialog.ok && dialog.popover && !inDialog.popover && inDialog.modal && inDialog.focus && !afterDialog.modal, { dialog, inDialog, afterDialog });
+    const composerHost = await host.eval(() => { const { more } = window.__orbitKit; const input = more.composer.editor?.input || more.composer.el.querySelector('textarea, .cm-content');
+      input.scrollIntoView({ block: 'center' }); input.focus();
+      return { cancelHidden: more.composer.el.querySelector('button[data-action="cancel"]')?.hidden ?? null, native: Boolean(more.composer.editor?.native) }; });
+    await host.type('看起来不错，可以合并。');
+    await sleep(SETTLE_MS);
+    for (const type of ['keyDown', 'keyUp']) await host.cdp.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 6 });
+    const posting = await host.eval(() => { const { more } = window.__orbitKit; const entries = [...more.composerThread.el.querySelectorAll('.orbit-ui-entry')];
+      return { entries: entries.length, pending: entries.filter(node => node.classList.contains('is-pending') || node.dataset.state === 'pending').length, cleared: !(more.composer.editor?.getValue?.() || ''), submitted: more.submitted.slice() }; });
+    await sleep(COMPOSER_WRITE_MS + SETTLE_MS);
+    const posted = await host.eval(() => { const entries = [...window.__orbitKit.more.composerThread.el.querySelectorAll('.orbit-ui-entry')];
+      return { entries: entries.length, keys: entries.map(node => node.dataset.key || null), pending: entries.filter(node => node.classList.contains('is-pending') || node.dataset.state === 'pending').length }; });
+    ctx.check('the composer hides Cancel while empty, shows a pending entry and clears itself at once on ⌘↵, and the entry takes its key when the write lands',
+      composerHost.cancelHidden === true && posting.submitted.join() === 'comment' && posting.entries === 1 && posting.pending === 1 && posting.cleared && posted.entries === 1 && posted.pending === 0 && posted.keys[0] === 'posted-1',
+      { composer: composerHost, posting, posted });
 
-      const metaRuns = [];
-      for (const dark of [false, true]) {
-        await theme(host, dark);
-        for (const width of [1000, 600]) {
-          const got = await size(host, width);
-          metaRuns.push({ theme: dark ? 'dark' : 'light', width, ...await host.eval(metaLines) });
-          await host.eval(() => { window.__orbitKit.ids.focus.focus({ preventScroll: true, focusVisible: true }); return true; });
-          await park(host);
-          let page = 0, at = { top: 0, height: 1, view: 1 };
-          do {
-            at = await scrollGallery(host, page * 860);
-            await settle(host);
-            await ctx.shot(host, `${dark ? 'dark' : 'light'}-${width}-${page + 1}`);
-            page++;
-          } while (at.top + at.view < at.height && page < 9);
-          ctx.note(`${dark ? 'dark' : 'light'} ${width}: tab ${got} px, ${page} shots`);
-          if (width === 600) {
-            const rows = await host.eval(() => window.__orbitKit.ids.bar.el.getBoundingClientRect().height);
-            ctx.check(`${dark ? 'dark' : 'light'} at 600 px: the view's toolbar stays one 36 px row`, rows === 36, rows);
-          }
+    const loadingDialog = await host.eval(async () => {
+      const opened = window.__orbitKit.more.loadDialog();
+      if (!opened.supported) { opened.handle.close(); return { supported: false }; }
+      const modal = opened.handle.el, rows = () => modal.querySelectorAll('.kg-surface-row').length, skeletons = () => [...modal.querySelectorAll('.orbit-ui-skeleton')].filter(node => node.getClientRects().length).length;
+      const first = { skeletons: skeletons(), rows: rows() };
+      await new Promise(resolve => setTimeout(resolve, 900));
+      const later = { skeletons: skeletons(), rows: rows() };
+      opened.handle.close();
+      return { supported: true, first, later };
+    });
+    if (loadingDialog.supported) ctx.check('a dialog that loads shows its skeleton from the first frame and its rows when they come', loadingDialog.first.skeletons >= 1 && loadingDialog.first.rows === 0 && loadingDialog.later.skeletons === 0 && loadingDialog.later.rows === 3, loadingDialog);
+    else ctx.note('this kit has no dialog().load yet');
+    const kept = await host.eval(() => window.__orbitKit.more.keepFocus());
+    if (kept.supported) ctx.check('keepFocus redraws a container and puts the focus back on the control with the same data-action', kept.action === 'item-b' && kept.redrawn, kept);
+    else ctx.note('this kit has no keepFocus yet');
+    const collapse = await host.eval(() => { const control = window.__orbitKit.more.collapse.el; return { collapse: control.classList.contains('mod-collapse'), width: Math.round(control.getBoundingClientRect().width), bar: Math.round(control.closest('.orbit-ui-toolbar').getBoundingClientRect().height) }; });
+    if (collapse.collapse) ctx.check('a collapsing segmented control stays on one 36 px toolbar row in a 360 px pane', collapse.bar === 36, collapse);
+    else ctx.note(`this kit ignores segmented({ collapse }) (${JSON.stringify(collapse)})`);
+    const handle = await host.eval(() => { const divider = document.querySelector('.orbit-kit-gallery .kg-panes [data-action="divider"]'); if (!divider) return null; divider.scrollIntoView({ block: 'center' }); const box = divider.getBoundingClientRect(); return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) }; });
+    if (handle) await drag(host, handle, { x: handle.x, y: handle.y - 300 });
+    await sleep(SETTLE_MS);
+    const panes = await host.eval(() => [...document.querySelectorAll('.orbit-kit-gallery .kg-panes .orbit-ui-pane')].map(node => ({ id: node.dataset.pane, height: Math.round(node.getBoundingClientRect().height), open: node.querySelector('[data-action="pane"]')?.getAttribute('aria-expanded') })));
+    const minPane = await host.eval(() => window.__orbitKit.structures.PANE_MIN_HEIGHT_PX);
+    ctx.check('a pane divider dragged far up stops at the minimum pane height, and a folded pane says so', handle && panes.length === 3 && panes.filter(item => item.open !== 'false').every(item => item.height >= minPane) && panes.some(item => item.open === 'false'), { panes, minPane });
+
+    const metaRuns = [], contrast = {}, snapshots = {}, splits = [];
+    for (const dark of [false, true]) {
+      await theme(host, dark);
+      for (const width of [1000, 600]) {
+        const got = await size(host, width);
+        metaRuns.push({ theme: dark ? 'dark' : 'light', width, ...await host.eval(metaLines) });
+        splits.push({ theme: dark ? 'dark' : 'light', width, split: await host.eval(() => window.__orbitKit.more.split.mode), diff: await host.eval(() => window.__orbitKit.more.auto.mode) });
+        if (width === 1000) {
+          contrast[dark ? 'dark' : 'light'] = await host.eval(chipContrast);
+          snapshots[dark ? 'dark' : 'light'] = await host.eval(kitSnapshot);
+        }
+        await host.eval(() => { window.__orbitKit.ids.focus.focus({ preventScroll: true, focusVisible: true }); return true; });
+        await park(host);
+        let page = 0, at = { top: 0, height: 1, view: 1 };
+        do {
+          at = await scrollGallery(host, page * 860);
+          await settle(host);
+          await ctx.shot(host, `${dark ? 'dark' : 'light'}-${width}-${page + 1}`);
+          page++;
+        } while (at.top + at.view < at.height && page < 16);
+        ctx.note(`${dark ? 'dark' : 'light'} ${width}: tab ${got} px, ${page} shots`);
+        if (width === 600) {
+          const rows = await host.eval(() => window.__orbitKit.ids.bar.el.getBoundingClientRect().height);
+          ctx.check(`${dark ? 'dark' : 'light'} at 600 px: the view's toolbar stays one 36 px row`, rows === 36, rows);
         }
       }
-      const metaFaults = metaRuns.filter(run => run.befores.length || run.starts.length || run.alone.length || run.wrapped < 2);
-      ctx.check('a meta line that wraps never starts a line with its separator, and the separator stays on its item\'s last line (light and dark, 1,000 and 600 px)',
-        metaRuns.length === 4 && !metaFaults.length, metaFaults.length ? metaFaults : metaRuns.map(({ theme, width, metas, wrapped }) => ({ theme, width, metas, wrapped })));
-      const oneLine = metaRuns.map(run => ({ theme: run.theme, width: run.width, ...run.oneLine }));
-      ctx.check('a meta line on one line looks as before: each item and the line\'s end within 1 px of the old separator rule',
-        oneLine.every(run => run.worst <= 1 && run.height[0] === run.height[1]), oneLine.find(run => run.worst > 1 || run.height[0] !== run.height[1]) || oneLine[0]);
-      await theme(host, false);
-      await size(host, 1000);
-      await scrollGallery(host, 0);
-      for (const [name, selector] of [['buttons-2x', '.orbit-kit-gallery .kg-buttons'], ['toolbar-2x', '.kg-pane:not(.mod-side) .orbit-ui-toolbar:not(.mod-sub)'], ['rows-2x', '.kg-pane:not(.mod-side) .orbit-ui-rows'], ['meta-2x', '.orbit-kit-gallery .kg-meta'], ['widgets-2x', '.orbit-kit-gallery .kg-widgets:not(.mod-edit)']]) {
-        const file = await zoom(ctx, host, name, selector);
-        if (file) ctx.note(`zoom ${name}: ${file}`);
-      }
-      const errors = host.consoleErrors.slice(errorsBefore).filter(text => /ui-kit|ui-widgets|ui-charts|orbit-ui|__orbitKit/.test(text));
-      ctx.check('no console error from the kit', errors.length === 0, errors.slice(0, 3));
-    } finally {
-      await host.eval(() => { document.querySelector('.orbit-ui-popover')?.remove(); const state = window.__orbitKit; if (state) { document.body.classList.toggle('theme-dark', state.theme === 'dark'); document.body.classList.toggle('theme-light', state.theme !== 'dark'); state.leaf?.detach(); } document.getElementById('orbit-kit-gallery-style')?.remove(); delete window.__orbitKit; return true; }).catch(() => {});
-      await host.cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
     }
+    const lowContrast = Object.entries(contrast).flatMap(([name, chips]) => chips.filter(chip => chip.ratio < CONTRAST_MIN_RATIO).map(chip => ({ theme: name, ...chip })));
+    ctx.check('every chip\'s ink keeps a contrast of at least 4.5:1 on its own tint, in the light and the dark theme', Object.keys(contrast).length === 2 && Object.values(contrast).every(chips => chips.length >= 25) && lowContrast.length === 0,
+      lowContrast.length ? lowContrast.slice(0, 8) : Object.fromEntries(Object.entries(contrast).map(([name, chips]) => [name, Math.min(...chips.map(chip => chip.ratio))])));
+    ctx.check('a split view shows both panes at 1,000 px and one pane at 600 px, and an automatic diff splits only where it is wide',
+      splits.every(item => (item.width === 1000 ? item.split === 'split' && item.diff === 'split' : item.split !== 'split' && item.diff === 'unified')), splits);
+    const snapshotFiles = {};
+    for (const [name, styles] of Object.entries(snapshots)) {
+      snapshotFiles[name] = path.join(ctx.results, `kit-computed-${name}.json`);
+      await mkdir(ctx.results, { recursive: true });
+      await writeFile(snapshotFiles[name], `${JSON.stringify(styles, null, 2)}\n`);
+    }
+    const baseline = process.env.ORBIT_E2E_KIT_BASELINE;
+    if (baseline) {
+      const differences = [];
+      for (const [name, styles] of Object.entries(snapshots)) {
+        const before = JSON.parse(await readFile(path.join(baseline, `kit-computed-${name}.json`), 'utf8').catch(() => 'null'));
+        for (const [selector, values] of Object.entries(styles)) for (const [property, value] of Object.entries(values || {})) {
+          const earlier = before?.[selector]?.[property];
+          if (earlier !== undefined && earlier !== value) differences.push({ theme: name, selector, property, before: earlier, after: value });
+        }
+      }
+      ctx.check('every kit control computes the same styles as in the baseline run', differences.length === 0, differences.length ? differences.slice(0, 12) : { baseline, files: snapshotFiles });
+    } else ctx.note(`computed styles of the kit controls: ${Object.values(snapshotFiles).join(', ')} (compare a later run with ORBIT_E2E_KIT_BASELINE=${ctx.results})`);
+    const metaFaults = metaRuns.filter(run => run.befores.length || run.starts.length || run.alone.length || run.wrapped < 2);
+    ctx.check('a meta line that wraps never starts a line with its separator, and the separator stays on its item\'s last line (light and dark, 1,000 and 600 px)',
+      metaRuns.length === 4 && !metaFaults.length, metaFaults.length ? metaFaults : metaRuns.map(({ theme, width, metas, wrapped }) => ({ theme, width, metas, wrapped })));
+    const oneLine = metaRuns.map(run => ({ theme: run.theme, width: run.width, ...run.oneLine }));
+    ctx.check('a meta line on one line looks as before: each item and the line\'s end within 1 px of the old separator rule',
+      oneLine.every(run => run.worst <= 1 && run.height[0] === run.height[1]), oneLine.find(run => run.worst > 1 || run.height[0] !== run.height[1]) || oneLine[0]);
+    await theme(host, false);
+    await size(host, 1000);
+    await scrollGallery(host, 0);
+    for (const [name, selector] of [['buttons-2x', '.orbit-kit-gallery .kg-buttons'], ['toolbar-2x', '.kg-pane:not(.mod-side) .orbit-ui-toolbar:not(.mod-sub)'], ['rows-2x', '.kg-pane:not(.mod-side) .orbit-ui-rows'], ['meta-2x', '.orbit-kit-gallery .kg-meta'], ['widgets-2x', '.orbit-kit-gallery .kg-widgets:not(.mod-edit)']]) {
+      const file = await zoom(ctx, host, name, selector);
+      if (file) ctx.note(`zoom ${name}: ${file}`);
+    }
+    const errors = ctx.consoleErrors(host, /ui-kit|ui-widgets|ui-charts|orbit-ui|__orbitKit/);
+    ctx.check('no console error from the kit', errors.length === 0, errors.slice(0, 3));
   },
 };

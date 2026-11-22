@@ -1,11 +1,30 @@
-import { spawn, execFileSync } from 'node:child_process';
-import { writeFile, mkdir, open as openFile } from 'node:fs/promises';
+import { spawn, execFile, execFileSync } from 'node:child_process';
+import { writeFile, mkdir, rm, open as openFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
+import { promisify } from 'node:util';
+import { assertActive, whileActive, scopedSleep as sleep } from './scope.mjs';
 
 export const OBSIDIAN_APP = process.env.ORBIT_E2E_OBSIDIAN_APP || '/Applications/Obsidian.app';
 const BINARY = process.platform === 'darwin' ? path.join(OBSIDIAN_APP, 'Contents/MacOS/Obsidian') : (process.env.ORBIT_E2E_OBSIDIAN_BIN || 'obsidian');
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+export const PROCESS_POLL_MS = 250;
+export const LAUNCH_WAIT_MS = 30000;
+export const DEVTOOLS_WAIT_MS = 30000;
+export const CDP_CONNECT_TIMEOUT_MS = 15000;
+export const CDP_SEND_TIMEOUT_MS = 60000;
+export const QUIT_WAIT_MS = 10000;
+export const SIGNAL_WAIT_MS = 5000;
+export const PORT_CLOSE_WAIT_MS = 5000;
+export const RELOAD_WAIT_MS = 60000;
+export const RECORDER_BANNER_WAIT_MS = 5000;
+export const ESCAPE_PRESSES = 3;
+export const PS_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
+export const SIGNAL_NUMBERS = Object.freeze({ SIGHUP: 1, SIGINT: 2, SIGTERM: 15 });
+const PS_ARGS = Object.freeze(['-axo', 'pid=,ppid=,time=,rss=,command=']);
+const PROCESS_ROW = /^(\d+)\s+(\d+)\s+(\S+)\s+(\d+)\s+(.*)$/;
+const OVERLAYS = '.modal-container, .menu, .suggestion-container, .orbit-ui-popover, .orbit-ui-overlay';
+const KIT_OVERLAYS_KEY = 'orbit.overlays.v1';
+const runAsync = promisify(execFile);
 
 const STUB = `(() => {
   if (window.__e2eStub) return;
@@ -21,12 +40,25 @@ const STUB = `(() => {
   try { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => keep(text), readText: async () => window.__e2eClipboard.at(-1) || '',
     write: async items => keep('[ClipboardItem]'), read: async () => [] } }); } catch {}
   try { const clip = require('electron').clipboard; clip.writeText = text => keep(text); clip.readText = () => window.__e2eClipboard.at(-1) || ''; clip.write = data => keep(data?.text || ''); } catch {}
+  window.__e2eRecorder = { at: performance.now(), plugins: Object.keys(window.app?.plugins?.plugins || {}).length };
 })();`;
 
 export class Cdp {
-  static async connect(url) {
+  static async connect(url, { timeoutMs = CDP_CONNECT_TIMEOUT_MS } = {}) {
     const socket = new WebSocket(url), cdp = new Cdp(socket);
-    await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = () => reject(new Error(`CDP connection failed: ${url}`)); });
+    let timer = null;
+    try {
+      await new Promise((resolve, reject) => {
+        socket.onopen = resolve;
+        socket.onerror = () => reject(new Error(`CDP connection failed: ${url}`));
+        timer = setTimeout(() => reject(new Error(`CDP connection to ${url} did not open within ${timeoutMs} ms`)), timeoutMs);
+      });
+    } catch (error) {
+      cdp.close();
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
     return cdp;
   }
   constructor(socket) {
@@ -34,17 +66,18 @@ export class Cdp {
     socket.onmessage = event => {
       const message = JSON.parse(event.data);
       if (message.id && this.pending.has(message.id)) { const { resolve, reject } = this.pending.get(message.id); this.pending.delete(message.id); message.error ? reject(new Error(`${message.error.message} ${message.error.data || ''}`)) : resolve(message.result); }
-      else if (message.method) for (const fn of this.listeners.get(message.method) || []) fn(message.params);
+      else if (message.method) for (const fn of this.listeners.get(message.method) || []) fn(message.params, message.sessionId || null);
     };
     socket.onclose = () => { this.closed = true; for (const { reject } of this.pending.values()) reject(new Error('CDP socket closed')); this.pending.clear(); };
   }
-  send(method, params = {}, timeout = 60000) {
+  send(method, params = {}, timeout = CDP_SEND_TIMEOUT_MS, { sessionId = null } = {}) {
+    try { assertActive(); } catch (error) { return Promise.reject(error); }
     if (this.closed) return Promise.reject(new Error('CDP socket closed'));
-    return new Promise((resolve, reject) => {
+    return whileActive(new Promise((resolve, reject) => {
       const id = ++this.next, timer = setTimeout(() => { this.pending.delete(id); reject(new Error(`CDP ${method} timed out after ${timeout} ms`)); }, timeout);
       this.pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } });
-      this.socket.send(JSON.stringify({ id, method, params }));
-    });
+      this.socket.send(JSON.stringify(sessionId ? { id, method, params, sessionId } : { id, method, params }));
+    }));
   }
   on(method, fn) { if (!this.listeners.has(method)) this.listeners.set(method, []); this.listeners.get(method).push(fn); }
   close() { try { this.socket.close(); } catch {} }
@@ -53,16 +86,55 @@ export class Cdp {
 async function portOpen(port) {
   return new Promise(resolve => { const socket = net.connect({ port, host: '127.0.0.1' }); socket.once('connect', () => { socket.destroy(); resolve(true); }); socket.once('error', () => resolve(false)); setTimeout(() => { socket.destroy(); resolve(false); }, 1000); });
 }
+export function cpuSecondsOf(text) {
+  const [days, clock] = String(text).includes('-') ? String(text).split('-') : ['0', String(text)];
+  const seconds = clock.split(':').map(Number).reduce((total, part) => total * 60 + part, 0);
+  return Number(days) * 86400 + seconds;
+}
+
+export function parseProcessTable(text) {
+  return String(text).split('\n').map(line => PROCESS_ROW.exec(line.trim())).filter(Boolean)
+    .map(([, pid, ppid, time, rss, command]) => ({ pid: Number(pid), ppid: Number(ppid), cpuSeconds: cpuSecondsOf(time), rssBytes: Number(rss) * 1024, command }));
+}
+
+export function ownsProcess(command, userdata) {
+  const marker = `--user-data-dir=${userdata}`;
+  for (let index = command.indexOf(marker); index >= 0; index = command.indexOf(marker, index + 1)) {
+    const next = command[index + marker.length];
+    if (next === undefined || /\s/.test(next)) return true;
+  }
+  return false;
+}
+
+export function mainProcessOf(rows, userdata, binary = BINARY) {
+  return rows.find(row => ownsProcess(row.command, userdata) && row.command.startsWith(binary) && !/--type=/.test(row.command)) || null;
+}
+
+export async function listProcesses() {
+  const { stdout } = await runAsync('ps', PS_ARGS, { maxBuffer: PS_MAX_BUFFER_BYTES });
+  return parseProcessTable(stdout);
+}
+
+export function createProcessSampler(list = listProcesses) {
+  let pending = null;
+  return {
+    sample() {
+      if (!pending) pending = Promise.resolve().then(list).finally(() => { pending = null; });
+      return pending;
+    },
+  };
+}
+
+const processes = createProcessSampler();
+
+export async function profileProcesses(userdata, sampler = processes) {
+  return (await sampler.sample()).filter(row => ownsProcess(row.command, userdata) && row.pid !== process.pid);
+}
+
 export function profilePids(userdata) {
   let out = '';
-  try { out = execFileSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }); } catch { return []; }
-  return out.split('\n').map(line => line.trim()).filter(line => line.includes(`--user-data-dir=${userdata}`)).map(line => Number(line.split(/\s+/, 1)[0])).filter(pid => pid && pid !== process.pid);
-}
-function mainPid(userdata) {
-  let out = '';
-  try { out = execFileSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }); } catch { return 0; }
-  const line = out.split('\n').map(l => l.trim()).find(l => l.includes(`--user-data-dir=${userdata}`) && l.split(/\s+/).slice(1).join(' ').startsWith(BINARY) && !/--type=/.test(l));
-  return line ? Number(line.split(/\s+/, 1)[0]) : 0;
+  try { out = execFileSync('ps', PS_ARGS, { encoding: 'utf8', maxBuffer: PS_MAX_BUFFER_BYTES }); } catch { return []; }
+  return parseProcessTable(out).filter(row => ownsProcess(row.command, userdata) && row.pid !== process.pid).map(row => row.pid);
 }
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
@@ -71,20 +143,52 @@ function emergencyKill() {
   for (const host of live) for (const pid of profilePids(host.device.userdata)) { try { process.kill(pid, 'SIGKILL'); } catch {} }
 }
 process.once('exit', emergencyKill);
-for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, () => { emergencyKill(); process.exit(130); });
+let interruptHandler = null;
+export function onInterrupt(handler) {
+  interruptHandler = handler;
+  return () => { if (interruptHandler === handler) interruptHandler = null; };
+}
+export { emergencyKill };
+for (const signal of Object.keys(SIGNAL_NUMBERS)) process.on(signal, () => {
+  if (interruptHandler) { interruptHandler(signal); return; }
+  emergencyKill();
+  process.exit(128 + SIGNAL_NUMBERS[signal]);
+});
+
+export async function prepareAttachedTarget(send, { sessionId, targetInfo, waitingForDebugger }, source, pages) {
+  try {
+    if (targetInfo?.type !== 'page') return;
+    pages.set(targetInfo.targetId, { paused: Boolean(waitingForDebugger), url: targetInfo.url });
+    await send('Page.enable', {}, sessionId);
+    await send('Page.addScriptToEvaluateOnNewDocument', { source }, sessionId);
+  } finally {
+    if (waitingForDebugger) await send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => {});
+  }
+}
+
+export function recorderProblems(state) {
+  const problems = [];
+  if (!state?.stub || !state?.recorder) problems.push('window.Notification is not the recorder');
+  if (state?.pluginsAtInstall) problems.push(`the recorder ran after ${state.pluginsAtInstall} plugins had loaded`);
+  if (state?.banner === false) problems.push('the probe banner did not reach the recorder');
+  return problems;
+}
 
 export class Host {
-  constructor(device, { shots, log = () => {} } = {}) { this.device = device; this.shots = shots; this.log = log; this.cdp = null; this.pid = 0; this.consoleErrors = []; }
+  constructor(device, { shots, log = () => {}, probe = '' } = {}) { this.device = device; this.shots = shots; this.log = log; this.probe = probe; this.cdp = null; this.pid = 0; this.consoleErrors = []; this.early = null; this.lastLaunch = null; }
   get name() { return this.device.name; }
+  get documentScript() { return this.probe ? `${STUB}\n${this.probe}` : STUB; }
 
-  async launch() {
+  async launch({ earlyAttach = false } = {}) {
     const { home, userdata, port, log } = this.device;
     if (await portOpen(port)) throw new Error(`Port ${port} is already in use; refusing to start ${this.name}.`);
-    if (profilePids(userdata).length) throw new Error(`An instance with ${userdata} is already running.`);
+    if ((await profileProcesses(userdata)).length) throw new Error(`An instance with ${userdata} is already running.`);
     await mkdir(home, { recursive: true }); await mkdir(userdata, { recursive: true });
     const args = [`--user-data-dir=${userdata}`, `--remote-debugging-port=${port}`, '--use-mock-keychain',
       '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-background-timer-throttling'];
     live.add(this);
+    this.pid = 0;
+    this.lastLaunch = { launchedAt: Date.now(), earlyAttach, late: null };
     if (process.platform === 'darwin') {
       execFileSync('open', ['-n', '-g', '-a', OBSIDIAN_APP, '--env', `HOME=${home}`, '--env', 'ORBIT_PROJECTS_ALLOW_HTTP=1', '--env', 'ORBIT_E2E_ALLOW_HTTP=1', '--stdout', log, '--stderr', log, '--args', ...args]);
     } else {
@@ -92,10 +196,37 @@ export class Host {
       const child = spawn(BINARY, args, { env: { ...process.env, HOME: home, USERPROFILE: home, ORBIT_PROJECTS_ALLOW_HTTP: '1', ORBIT_E2E_ALLOW_HTTP: '1' }, detached: true, stdio: ['ignore', out.fd, out.fd] });
       child.unref();
     }
-    for (let i = 0; i < 120 && !this.pid; i++) { this.pid = mainPid(userdata); if (!this.pid) await sleep(250); }
-    if (!this.pid) throw new Error(`${this.name}: Obsidian did not start (see ${log}).`);
-    for (let i = 0; i < 120; i++) { try { await (await fetch(`http://127.0.0.1:${port}/json/version`)).json(); break; } catch { await sleep(250); } }
-    this.log(`${this.name}: Obsidian pid ${this.pid} on port ${port}`);
+    for (const end = Date.now() + LAUNCH_WAIT_MS; !this.pid && Date.now() < end;) {
+      this.pid = mainProcessOf(await processes.sample(), userdata)?.pid || 0;
+      if (!this.pid) await sleep(PROCESS_POLL_MS);
+    }
+    if (!this.pid) throw new Error(`${this.name}: Obsidian did not start within ${LAUNCH_WAIT_MS} ms (see ${log}).`);
+    const version = await this.devtoolsVersion();
+    if (earlyAttach) this.early = await this.attachEarly(version.webSocketDebuggerUrl);
+    this.log(`${this.name}: Obsidian pid ${this.pid} on port ${port}${earlyAttach ? ' (attached before its first window)' : ''}`);
+  }
+  async devtoolsVersion() {
+    const { port } = this.device;
+    let failure = null;
+    for (const end = Date.now() + DEVTOOLS_WAIT_MS; Date.now() < end;) {
+      try { return await (await fetch(`http://127.0.0.1:${port}/json/version`)).json(); } catch (error) { failure = error; await sleep(PROCESS_POLL_MS); }
+    }
+    throw new Error(`${this.name}: the DevTools endpoint on port ${port} did not answer within ${DEVTOOLS_WAIT_MS} ms (${failure?.message || 'no answer'}).`);
+  }
+  async attachEarly(browserUrl) {
+    const browser = await Cdp.connect(browserUrl), pages = new Map(), source = this.documentScript;
+    const send = (method, params, sessionId) => browser.send(method, params, CDP_SEND_TIMEOUT_MS, { sessionId });
+    browser.on('Target.attachedToTarget', params => {
+      void prepareAttachedTarget(send, params, source, pages).catch(error => this.log(`${this.name}: could not prepare ${params.targetInfo?.type} ${params.targetInfo?.url}: ${error.message}`));
+    });
+    await browser.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
+    return {
+      pages,
+      async close() {
+        await browser.send('Target.setAutoAttach', { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }).catch(() => {});
+        browser.close();
+      },
+    };
   }
   async targets() { return (await fetch(`http://127.0.0.1:${this.device.port}/json`)).json(); }
   async attach(target) {
@@ -103,27 +234,73 @@ export class Host {
     this.cdp = await Cdp.connect(target.webSocketDebuggerUrl);
     await this.cdp.send('Runtime.enable'); await this.cdp.send('Page.enable');
     await this.cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
-    await this.cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: STUB });
+    await this.cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: this.documentScript });
     this.cdp.on('Runtime.exceptionThrown', params => this.consoleErrors.push(params.exceptionDetails?.exception?.description || params.exceptionDetails?.text || 'exception'));
     this.cdp.on('Runtime.consoleAPICalled', params => { if (params.type === 'error') this.consoleErrors.push(params.args.map(arg => arg.value ?? arg.description ?? '').join(' ').slice(0, 500)); });
-    await this.raw(STUB);
+    await this.raw(this.documentScript);
   }
   async openVault() {
-    let starter = null;
-    for (let i = 0; i < 80 && !starter; i++) { starter = (await this.targets()).find(t => t.type === 'page'); if (!starter) await sleep(250); }
-    if (!starter) throw new Error(`${this.name}: no Obsidian window target.`);
     const vaultName = path.basename(this.device.vault);
-    if (!starter.title.includes(vaultName)) {
-      const cdp = await Cdp.connect(starter.webSocketDebuggerUrl);
-      try { await cdp.send('Runtime.evaluate', { expression: `require('electron').ipcRenderer.sendSync('vault-open', ${JSON.stringify(this.device.vault)}, false)`, returnByValue: true }, 20000); }
-      catch (error) { if (!/closed/.test(error.message)) throw error; }
-      cdp.close();
-    }
+    const vaultTarget = async () => (await this.targets()).find(t => t.type === 'page' && t.title.includes(vaultName)) || null;
     let target = null;
-    for (let i = 0; i < 120 && !target; i++) { target = (await this.targets()).find(t => t.type === 'page' && t.title.includes(vaultName)); if (!target) await sleep(250); }
+    for (const end = Date.now() + (this.early ? LAUNCH_WAIT_MS : 0); !target && Date.now() < end;) { target = await vaultTarget(); if (!target) await sleep(PROCESS_POLL_MS); }
+    if (!target) {
+      let starter = null;
+      for (let i = 0; i < 80 && !starter; i++) { starter = (await this.targets()).find(t => t.type === 'page'); if (!starter) await sleep(250); }
+      if (!starter) throw new Error(`${this.name}: no Obsidian window target.`);
+      if (!starter.title.includes(vaultName)) {
+        const cdp = await Cdp.connect(starter.webSocketDebuggerUrl);
+        try { await cdp.send('Runtime.evaluate', { expression: `require('electron').ipcRenderer.sendSync('vault-open', ${JSON.stringify(this.device.vault)}, false)`, returnByValue: true }, 20000); }
+        catch (error) { if (!/closed/.test(error.message)) throw error; }
+        cdp.close();
+      }
+      for (let i = 0; i < 120 && !target; i++) { target = await vaultTarget(); if (!target) await sleep(250); }
+    }
     if (!target) throw new Error(`${this.name}: the vault window did not open.`);
     await this.attach(target);
+    if (this.early) {
+      const late = !this.early.pages.get(target.id)?.paused;
+      this.lastLaunch = { ...this.lastLaunch, late };
+      await this.early.close();
+      this.early = null;
+      if (late) {
+        this.log(`${this.name}: the vault window started before the recorder was attached; it is reloaded so that the recorder runs first.`);
+        await this.reload();
+      }
+    }
     await this.waitFor(() => Boolean(window.app?.workspace?.layoutReady), [], { timeout: 60000, label: 'layout ready' });
+  }
+  async reload() {
+    const origin = await this.raw('performance.timeOrigin').catch(() => 0);
+    await this.cdp.send('Page.reload', { ignoreCache: false });
+    await this.waitFor(previous => window.performance.timeOrigin !== previous && Boolean(window.app?.workspace?.layoutReady), [origin], { timeout: RELOAD_WAIT_MS, interval: 100, label: 'layout ready after the reload' });
+  }
+  async relaunch({ cold = false } = {}) {
+    const report = await this.quit();
+    if (!report.gone) throw new Error(`${this.name}: the instance did not quit before the relaunch (${report.how}).`);
+    if (cold) for (const cache of ['plugin-scripts', 'Code Cache', 'GPUCache']) await rm(path.join(this.device.userdata, cache), { recursive: true, force: true });
+    await this.launch({ earlyAttach: true });
+    await this.openVault();
+    return { ...this.lastLaunch, cold };
+  }
+  async verifyRecorder({ banner = false } = {}) {
+    const state = await this.eval(() => ({ stub: window.__e2eStub === true, recorder: window.Notification?.name === 'E2ENotification',
+      pluginsAtInstall: window.__e2eRecorder?.plugins ?? null, clipboard: Array.isArray(window.__e2eClipboard) }));
+    if (banner && !recorderProblems(state).length) {
+      state.banner = await this.eval(async waitMs => {
+        const api = window.app.plugins.plugins['orbit-notify']?.api;
+        if (typeof api?.testBanner !== 'function') return 'no test banner in this build';
+        const before = window.__e2eBanners.length;
+        try { await api.testBanner(); } catch (error) { return `the test banner failed: ${error?.message || error}`; }
+        for (const end = Date.now() + waitMs; Date.now() < end && window.__e2eBanners.length === before;) await new Promise(resolve => setTimeout(resolve, 50));
+        const caught = window.__e2eBanners.length > before;
+        window.__e2eBanners.splice(before);
+        return caught;
+      }, RECORDER_BANNER_WAIT_MS);
+    }
+    const problems = recorderProblems(state);
+    if (problems.length) throw new Error(`${this.name}: the banner recorder is not in place (${problems.join('; ')}); the run stops so that no banner of a test instance reaches the screen.`);
+    return state;
   }
   async reattach() {
     const vaultName = path.basename(this.device.vault);
@@ -140,7 +317,8 @@ export class Host {
   async waitFor(fn, args = [], { timeout = 30000, interval = 500, label = 'condition' } = {}) {
     const end = Date.now() + timeout; let last;
     while (Date.now() < end) {
-      try { last = await this.eval(fn, ...args); if (last) return last; } catch (error) { last = error.message; }
+      assertActive();
+      try { last = await this.eval(fn, ...args); if (last) return last; } catch (error) { assertActive(); last = error.message; }
       await sleep(interval);
     }
     throw new Error(`${this.name}: timed out waiting for ${label} (last: ${JSON.stringify(last)?.slice(0, 300)})`);
@@ -160,6 +338,59 @@ export class Host {
         versions: Object.fromEntries(ids.map(id => [id, plugins.manifests[id]?.version || null])) };
     }, ids);
   }
+  async captureBaseline() {
+    return this.eval(() => {
+      const workspace = window.app.workspace;
+      const side = split => (split ? { collapsed: Boolean(split.collapsed), size: Number(split.size) || (split.collapsed ? 0 : Math.round(split.containerEl?.getBoundingClientRect?.().width || 0)) || null } : null);
+      return { dark: document.body.classList.contains('theme-dark'), left: side(workspace.leftSplit), right: side(workspace.rightSplit), plugins: Object.keys(window.app.plugins.plugins).sort(),
+        viewport: { width: window.innerWidth, height: window.innerHeight } };
+    });
+  }
+  async restoreBaseline(baseline) {
+    const changed = [];
+    await this.cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
+    await this.cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
+    const viewport = await this.eval(() => ({ width: window.innerWidth, height: window.innerHeight }));
+    if (baseline?.viewport && (viewport.width !== baseline.viewport.width || viewport.height !== baseline.viewport.height)) changed.push(`viewport ${viewport.width}×${viewport.height}, not ${baseline.viewport.width}×${baseline.viewport.height}`);
+    for (let press = 0; press < ESCAPE_PRESSES && await this.eval(selector => [...document.querySelectorAll(selector)].some(node => node.getClientRects().length > 0), OVERLAYS); press++) {
+      await this.key('Escape', 'Escape', 27);
+      await sleep(100);
+      if (!press) changed.push('closed an open dialog, menu or popover');
+    }
+    if (await this.eval(selector => [...document.querySelectorAll(selector)].some(node => node.getClientRects().length > 0), OVERLAYS)) {
+      const forced = await this.eval((selector, key) => {
+        const stack = document[Symbol.for(key)]?.stack, kit = Array.isArray(stack) ? [...stack].reverse() : [];
+        for (const entry of kit) { try { entry.close('unload'); } catch {} }
+        const modals = [...document.querySelectorAll('.modal-container .modal-close-button')];
+        for (const button of modals) button.click();
+        return { kit: kit.length, modals: modals.length };
+      }, OVERLAYS, KIT_OVERLAYS_KEY);
+      await sleep(100);
+      const open = await this.eval(selector => [...document.querySelectorAll(selector)].some(node => node.getClientRects().length > 0), OVERLAYS);
+      changed.push(open ? 'a dialog, menu or popover stays open' : `closed what Escape left open (${forced.kit} kit overlays, ${forced.modals} dialogs)`);
+    }
+    if (!baseline) return changed;
+    changed.push(...await this.eval(async baseline => {
+      const done = [], workspace = window.app.workspace, plugins = window.app.plugins;
+      if (document.body.classList.contains('theme-dark') !== baseline.dark) {
+        document.body.classList.toggle('theme-dark', baseline.dark); document.body.classList.toggle('theme-light', !baseline.dark);
+        done.push(`theme ${baseline.dark ? 'dark' : 'light'}`);
+      }
+      for (const [name, split] of [['left', workspace.leftSplit], ['right', workspace.rightSplit]]) {
+        const wanted = baseline[name];
+        if (!wanted || !split) continue;
+        if (Boolean(split.collapsed) !== wanted.collapsed) { if (wanted.collapsed) split.collapse(); else split.expand(); done.push(`${name} sidebar ${wanted.collapsed ? 'folded' : 'opened'}`); }
+        const size = Number(split.size) || (split.collapsed ? 0 : Math.round(split.containerEl?.getBoundingClientRect?.().width || 0));
+        if (wanted.size && typeof split.setSize === 'function' && Math.abs(size - wanted.size) > 1) { split.setSize(wanted.size); done.push(`${name} sidebar width ${wanted.size}`); }
+      }
+      for (const id of baseline.plugins) {
+        if (plugins.plugins[id]) continue;
+        try { await plugins.enablePlugin(id); done.push(`enabled ${id}`); } catch (error) { done.push(`could not enable ${id}: ${error?.message || error}`); }
+      }
+      return done;
+    }, baseline));
+    return changed;
+  }
   async type(text) { await this.cdp.send('Input.insertText', { text }); }
   async key(key, code = key, keyCode = 0) {
     for (const type of ['keyDown', 'keyUp']) await this.cdp.send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: keyCode });
@@ -171,30 +402,32 @@ export class Host {
     try { const { data } = await this.cdp.send('Page.captureScreenshot', { format: 'png' }, 15000); await writeFile(file, Buffer.from(data, 'base64')); return file; }
     catch (error) { this.log(`${this.name}: screenshot ${name} failed: ${error.message}`); return null; }
   }
+  async processStats() {
+    const rows = await profileProcesses(this.device.userdata), pids = new Set(rows.map(row => row.pid));
+    const children = (await processes.sample()).filter(row => pids.has(row.ppid) && !pids.has(row.pid));
+    return { pids: rows.length, cpuSeconds: rows.reduce((sum, row) => sum + row.cpuSeconds, 0), rssBytes: rows.reduce((sum, row) => sum + row.rssBytes, 0), children: children.map(row => row.command.split(/\s+/, 1)[0]) };
+  }
+  async metrics({ collectGarbage = false } = {}) {
+    await this.cdp.send('Performance.enable').catch(() => {});
+    if (collectGarbage) await this.cdp.send('HeapProfiler.collectGarbage').catch(() => {});
+    const values = Object.fromEntries(((await this.cdp.send('Performance.getMetrics').catch(() => null))?.metrics || []).map(metric => [metric.name, metric.value]));
+    const dom = await this.cdp.send('Memory.getDOMCounters').catch(() => null);
+    const heap = await this.cdp.send('Runtime.getHeapUsage').catch(() => null);
+    return { performance: values, dom, heap };
+  }
   async quit() {
     const { userdata, port } = this.device, report = { name: this.name, pid: this.pid, how: 'none', gone: false, portClosed: false };
     const quit = `setTimeout(() => { try { require('@electron/remote').app.quit(); } catch { window.app.commands.executeCommandById('app:quit'); } }, 50); true`;
     if (this.cdp && !this.cdp.closed) { this.cdp.send('Runtime.evaluate', { expression: quit }, 5000).catch(() => {}); report.how = 'app.quit'; }
-    const gone = () => !profilePids(userdata).length && !(this.pid && alive(this.pid));
-    for (let i = 0; i < 40 && !gone(); i++) await sleep(250);
-    if (!gone()) { report.how = 'SIGTERM'; for (const pid of profilePids(userdata)) { try { process.kill(pid, 'SIGTERM'); } catch {} } for (let i = 0; i < 20 && !gone(); i++) await sleep(250); }
-    if (!gone()) { report.how = 'SIGKILL'; for (const pid of profilePids(userdata)) { try { process.kill(pid, 'SIGKILL'); } catch {} } for (let i = 0; i < 20 && !gone(); i++) await sleep(250); }
+    const gone = async () => !(await profileProcesses(userdata)).length && !(this.pid && alive(this.pid));
+    const waitGone = async ms => { for (const end = Date.now() + ms; Date.now() < end;) { if (await gone()) return true; await sleep(PROCESS_POLL_MS); } return gone(); };
+    if (!await waitGone(QUIT_WAIT_MS)) { report.how = 'SIGTERM'; for (const row of await profileProcesses(userdata)) { try { process.kill(row.pid, 'SIGTERM'); } catch {} } await waitGone(SIGNAL_WAIT_MS); }
+    if (!await gone()) { report.how = 'SIGKILL'; for (const row of await profileProcesses(userdata)) { try { process.kill(row.pid, 'SIGKILL'); } catch {} } await waitGone(SIGNAL_WAIT_MS); }
     this.cdp?.close();
-    report.gone = gone();
-    for (let i = 0; i < 20 && await portOpen(port); i++) await sleep(250);
+    report.gone = await gone();
+    for (const end = Date.now() + PORT_CLOSE_WAIT_MS; Date.now() < end && await portOpen(port);) await sleep(PROCESS_POLL_MS);
     report.portClosed = !(await portOpen(port));
     if (report.gone) live.delete(this);
     return report;
-  }
-}
-
-export async function withHosts(devices, options, fn) {
-  const hosts = devices.map(device => new Host(device, { ...options, shots: options.shots }));
-  const teardown = [];
-  try {
-    await Promise.all(hosts.map(async host => { await host.launch(); await host.openVault(); }));
-    return { value: await fn(Object.fromEntries(hosts.map(host => [host.name, host]))), teardown };
-  } finally {
-    for (const host of hosts) teardown.push(await host.quit().catch(error => ({ name: host.name, error: error.message, gone: false })));
   }
 }

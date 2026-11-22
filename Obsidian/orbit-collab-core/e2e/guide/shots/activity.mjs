@@ -20,7 +20,11 @@ const T = {
   score: { fn: `$ => $.q('${VIEW} [data-widget="score"] .orbit-ui-stat-value')`, describe: 'the score tile’s figure' },
   day: { fn: `$ => { const cells = $.q('${VIEW} [data-widget="heatmap"]')?.querySelectorAll('.orbit-ui-heat-cell[data-day]'); return cells?.length ? cells[cells.length - 1] : null; }`,
     describe: 'the newest day of the heatmap' },
+  ready: { fn: `$ => { const board = $.q('${VIEW} .orbit-notify-stats[data-load-phase="ready"]'); return board && !board.querySelector('.orbit-ui-widget[data-state="pending"]') ? board : null; }`,
+    describe: 'the dashboard, ready, with no tile pending' },
 };
+export const LEGACY_SETTLE_MS = 2500;
+export const READY_WAIT_MS = 30000;
 
 export default [
   {
@@ -50,7 +54,9 @@ export default [
       if (await host.eval(() => window.app.workspace.getLeavesOfType('orbit-notify-bulletin')[0]?.view?.mode !== 'stats')) await click(host, T.stats);
       await waitFor(host, T.score, { label: 'the dashboard’s score' });
       await waitFor(host, T.day, { label: 'the heatmap’s days' });
-      await host.eval(() => new Promise(resolve => setTimeout(() => resolve(true), 2500)));
+      const phased = await host.eval(view => Boolean(document.querySelector(`${view} .orbit-notify-stats[data-load-phase]`)), VIEW);
+      if (phased) await waitFor(host, T.ready, { label: 'the dashboard’s load state ready with every tile drawn', timeout: READY_WAIT_MS });
+      else await host.eval(ms => new Promise(resolve => setTimeout(() => resolve(true), ms)), LEGACY_SETTLE_MS);
       await waitFor(host, T.day, { label: 'the heatmap’s days after the board settled' });
     },
     async cleanup({ host }) {

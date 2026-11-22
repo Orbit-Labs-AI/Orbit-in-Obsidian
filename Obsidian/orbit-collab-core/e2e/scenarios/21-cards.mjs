@@ -1,8 +1,14 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { writeNote, readNote, sleep, syncNow, Blocked } from '../lib.mjs';
+import { writeNote, readNote, sleep, syncNow, Blocked, liftAccessRules } from '../lib.mjs';
 
 const NOTE = '产品与研发/示例项目/卡片.md';
+const AGENT_NOTE = '产品与研发/示例项目/卡片代理.md';
+const AGENT_LINE = 3;
+const FAKE_IP_NOTE = '产品与研发/示例项目/代理网络卡片.md';
+const FAKE_IP_HOST = 'fakeip.invalid';
+const FAKE_IP_ADDRESS = '198.18.0.37';
+export const FAKE_IP_WAIT_MS = 15000;
 const URL = 'https://github.com/acme/widgets/issues/3';
 const CARD_LINE = `[acme/widgets#3](${URL} "card")`;
 const LINK_LINE = `[acme/widgets#3](${URL})`;
@@ -23,6 +29,85 @@ const ISSUE = KINDS[2][0];
 const gallery = size => `## 卡片宽度\n\n${KINDS.map(([, text, url]) => `[${text}${size}](${url} "card")`).join('\n\n')}\n`;
 const near = (a, b) => Math.abs(a - b) <= 2;
 
+async function agentOperations(ctx, maint) {
+  await writeNote(maint, AGENT_NOTE, `## 代理\n\n${LINK_LINE}\n`);
+  const steps = await maint.eval(async (path, line) => {
+    const api = window.app.plugins.plugins['orbit-tweet-card']?.api;
+    if (typeof api?.request !== 'function') return null;
+    const ask = async input => { try { return { value: await api.request(input) }; } catch (error) { return { error: String(error?.message || error), code: error?.code || '' }; } };
+    const read = async () => (await window.app.vault.read(window.app.vault.getAbstractFileByPath(path))).split('\n')[line - 1];
+    const out = [];
+    for (const input of [{ operation: 'cards.switch', path, line, card: true }, { operation: 'cards.resize', path, line, width: 480 }, { operation: 'cards.resize', path, line, width: null },
+      { operation: 'cards.switch', path, line, card: false }]) out.push({ ...(await ask(input)), line: await read() });
+    out.push(await ask({ operation: 'cards.refresh', path }));
+    out.push(await ask({ operation: 'cards.switch', path, line: 1, card: true }));
+    return out;
+  }, AGENT_NOTE, AGENT_LINE);
+  if (!steps) { ctx.check('Orbit Cards answers agent requests through api.request', false, 'no api.request'); return; }
+  const [on, wide, plain, off, refreshed, missing] = steps;
+  ctx.check('cards.switch shows the link alone on its line as a card', on.value?.changed === true && on.line === CARD_LINE, on);
+  ctx.check('cards.resize writes the width into the card\'s link text, and width null takes it out again', wide.value?.changed === true && wide.line === CARD_LINE.replace('](', '|480](')
+    && plain.value?.changed === true && plain.line === CARD_LINE, { wide, plain });
+  ctx.check('cards.switch with card false shows the card as a link again', off.value?.changed === true && off.line === LINK_LINE, off);
+  ctx.check('cards.refresh answers how many cards of the note it asked again', Number.isInteger(refreshed.value?.cards) && refreshed.value.cards >= 0, refreshed);
+  ctx.check('a line without a link alone on it is refused with code not-found', missing.code === 'not-found', missing);
+}
+
+async function fakeIpCard(ctx, maint) {
+  await writeNote(maint, FAKE_IP_NOTE, `## 代理网络\n\n[${FAKE_IP_HOST}](https://${FAKE_IP_HOST}/page "card")\n`);
+  ctx.defer(() => maint.eval(restoreLookup));
+  const seen = await maint.eval(async (rel, host, address, waitMs) => {
+    const dns = require('node:dns'), plugin = window.app.plugins.plugins['orbit-tweet-card'];
+    if (!plugin || typeof dns?.lookup !== 'function') return { error: 'no node:dns lookup or no Orbit Cards' };
+    const asked = [];
+    window.__e2eLookup ||= { lookup: dns.lookup, offline: plugin.offline === true };
+    dns.lookup = (name, options, callback) => {
+      const done = typeof options === 'function' ? options : callback, all = typeof options === 'object' && options?.all === true;
+      asked.push(name);
+      queueMicrotask(() => (all ? done(null, [{ address, family: 4 }]) : done(null, address, 4)));
+    };
+    if (plugin.offline) plugin.setOffline(false);
+    const leaf = window.app.workspace.getLeaf(false);
+    await leaf.openFile(window.app.vault.getAbstractFileByPath(rel), { active: true, state: { mode: 'preview' } });
+    const status = () => leaf.view.previewMode?.containerEl?.querySelector('.tweet-card-host .link-card--status')?.className || '';
+    for (const end = Date.now() + waitMs; Date.now() < end && !/\bis-refused\b/.test(status());) await new Promise(resolve => setTimeout(resolve, 250));
+    return { status: status(), asked: asked.filter(name => name === host).length };
+  }, FAKE_IP_NOTE, FAKE_IP_HOST, FAKE_IP_ADDRESS, FAKE_IP_WAIT_MS);
+  await maint.eval(restoreLookup);
+  ctx.check(`a web card whose host resolves into the fake-IP range (${FAKE_IP_ADDRESS}) shows the refused state, decided by the address before any request`, /\bis-refused\b/.test(seen.status || '') && seen.asked > 0, seen);
+}
+
+function restoreLookup() {
+  const saved = window.__e2eLookup;
+  if (!saved) return false;
+  require('node:dns').lookup = saved.lookup;
+  const plugin = window.app.plugins.plugins['orbit-tweet-card'];
+  if (plugin && plugin.offline !== saved.offline) plugin.setOffline(saved.offline);
+  delete window.__e2eLookup;
+  return true;
+}
+
+function restoreCards() {
+  const saved = window.__e2eProjects, plugins = window.app.plugins.plugins;
+  if (saved?.stub) delete plugins['orbit-projects']; else if (saved && plugins['orbit-projects']) plugins['orbit-projects'].api = saved.api;
+  const cards = plugins['orbit-tweet-card'];
+  if (cards?.settings && cards.settings.align !== window.__e2eAlign && window.__e2eAlign) { cards.settings.align = window.__e2eAlign; cards.restyle(); }
+  if (typeof window.__e2eOffline === 'boolean' && cards?.offline !== window.__e2eOffline) cards?.setOffline?.(window.__e2eOffline);
+  if (typeof window.__e2eDark === 'boolean') {
+    document.body.classList.toggle('theme-dark', window.__e2eDark);
+    document.body.classList.toggle('theme-light', !window.__e2eDark);
+  }
+  for (const key of ['__e2eProjects', '__e2eCards', '__e2eHost', '__e2eAlign', '__e2eDark', '__e2eOffline']) delete window[key];
+  return true;
+}
+
+function restoreBobOffline() {
+  const plugin = window.app.plugins.plugins['orbit-tweet-card'];
+  if (typeof window.__e2eBobOffline === 'boolean' && plugin && plugin.offline !== window.__e2eBobOffline) plugin.setOffline(window.__e2eBobOffline);
+  delete window.__e2eBobOffline;
+  return true;
+}
+
 export default {
   name: 'cards', fixture: 'teamhub', devices: ['maint', 'bob1'], timeout: 300000,
   title: 'Orbit Cards: a "card" link to GitHub renders through Orbit Projects, the menu switches it off, paste writes short links, local hosts are refused, cards resize by dragging, the edit rules refuse a member',
@@ -33,6 +118,11 @@ export default {
       return Boolean(plugin) && ['paste', 'switchCard', 'fetchable'].every(name => typeof plugin[name] === 'function');
     });
     if (!ready) throw new Blocked('orbit-tweet-card is not loaded, or it has no paste, switchCard and fetchable');
+    ctx.defer(async () => {
+      await maint.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 });
+      await maint.eval(restoreCards);
+      await ctx.hosts.bob1.eval(restoreBobOffline);
+    });
     await maint.eval(() => {
       const plugins = window.app.plugins.plugins, real = plugins['orbit-projects'];
       const api = {
@@ -45,97 +135,80 @@ export default {
       if (real) real.api = api; else plugins['orbit-projects'] = { api };
       return true;
     });
-    try {
-      await writeNote(maint, NOTE, `## 卡片\n\n${CARD_LINE}\n\n正文里的链接 ${LINK_LINE} 保持为链接。\n\n插入点：\n`);
-      await maint.eval(async rel => { const leaf = window.app.workspace.getLeaf(false); await leaf.openFile(window.app.vault.getAbstractFileByPath(rel), { active: true, state: { mode: 'preview' } }); return true; }, NOTE);
-      const shown = await maint.waitFor(rel => {
-        const view = window.app.workspace.getLeavesOfType('markdown').map(leaf => leaf.view).find(v => v.file?.path === rel);
-        const root = view?.previewMode?.containerEl;
-        const card = root?.querySelector('.link-card');
-        return card ? { text: card.innerText, hosts: root.querySelectorAll('.tweet-card-host').length, links: root.querySelectorAll('a.external-link').length } : null;
-      }, [NOTE], { timeout: 20000, label: 'GitHub card in Reading view' }).catch(error => ({ error: error.message }));
-      ctx.check('the "card" link renders a GitHub card with the title from Orbit Projects', Boolean(shown?.text?.includes('Widget fails to load')), shown);
-      ctx.check('the card shows the issue number and state', Boolean(shown?.text?.includes('#3')) && /开放|Open/.test(shown?.text || ''), shown?.text);
-      ctx.check('the link inside a sentence stays a link (one card, one link)', shown?.hosts === 1 && shown?.links >= 1, shown);
-      await ctx.shot(maint, 'github-card');
+    await writeNote(maint, NOTE, `## 卡片\n\n${CARD_LINE}\n\n正文里的链接 ${LINK_LINE} 保持为链接。\n\n插入点：\n`);
+    await maint.eval(async rel => { const leaf = window.app.workspace.getLeaf(false); await leaf.openFile(window.app.vault.getAbstractFileByPath(rel), { active: true, state: { mode: 'preview' } }); return true; }, NOTE);
+    const shown = await maint.waitFor(rel => {
+      const view = window.app.workspace.getLeavesOfType('markdown').map(leaf => leaf.view).find(v => v.file?.path === rel);
+      const root = view?.previewMode?.containerEl;
+      const card = root?.querySelector('.link-card');
+      return card ? { text: card.innerText, hosts: root.querySelectorAll('.tweet-card-host').length, links: root.querySelectorAll('a.external-link').length } : null;
+    }, [NOTE], { timeout: 20000, label: 'GitHub card in Reading view' }).catch(error => ({ error: error.message }));
+    ctx.check('the "card" link renders a GitHub card with the title from Orbit Projects', Boolean(shown?.text?.includes('Widget fails to load')), shown);
+    ctx.check('the card shows the issue number and state', Boolean(shown?.text?.includes('#3')) && /开放|Open/.test(shown?.text || ''), shown?.text);
+    ctx.check('the link inside a sentence stays a link (one card, one link)', shown?.hosts === 1 && shown?.links >= 1, shown);
+    await ctx.shot(maint, 'github-card');
 
-      const switched = await maint.eval(async rel => {
-        const view = window.app.workspace.getLeavesOfType('markdown').map(leaf => leaf.view).find(v => v.file?.path === rel);
-        const root = view?.previewMode?.containerEl;
-        const host = root?.querySelector('.link-card')?.closest('.tweet-card-host');
-        if (!host) return 'no card host';
-        return window.app.plugins.plugins['orbit-tweet-card'].switchCard(host, false);
-      }, NOTE);
-      ctx.check('the menu action reports a change', switched === true, switched);
-      const text = await readNote(maint, NOTE);
-      ctx.check('the note now holds the link without "card"', Boolean(text?.includes(`\n${LINK_LINE}\n`)) && !text.includes('"card"') && !text.includes('nocard'), text);
-      const gone = await maint.waitFor(rel => {
-        const view = window.app.workspace.getLeavesOfType('markdown').map(leaf => leaf.view).find(v => v.file?.path === rel);
-        const root = view?.previewMode?.containerEl;
-        return root && !root.querySelector('.tweet-card-host') ? true : null;
-      }, [NOTE], { timeout: 15000, label: 'card gone' }).catch(() => false);
-      ctx.check('Reading view shows no card any more', gone === true);
+    const switched = await maint.eval(async rel => {
+      const view = window.app.workspace.getLeavesOfType('markdown').map(leaf => leaf.view).find(v => v.file?.path === rel);
+      const root = view?.previewMode?.containerEl;
+      const host = root?.querySelector('.link-card')?.closest('.tweet-card-host');
+      if (!host) return 'no card host';
+      return window.app.plugins.plugins['orbit-tweet-card'].switchCard(host, false);
+    }, NOTE);
+    ctx.check('the menu action reports a change', switched === true, switched);
+    const text = await readNote(maint, NOTE);
+    ctx.check('the note now holds the link without "card"', Boolean(text?.includes(`\n${LINK_LINE}\n`)) && !text.includes('"card"') && !text.includes('nocard'), text);
+    const gone = await maint.waitFor(rel => {
+      const view = window.app.workspace.getLeavesOfType('markdown').map(leaf => leaf.view).find(v => v.file?.path === rel);
+      const root = view?.previewMode?.containerEl;
+      return root && !root.querySelector('.tweet-card-host') ? true : null;
+    }, [NOTE], { timeout: 15000, label: 'card gone' }).catch(() => false);
+    ctx.check('Reading view shows no card any more', gone === true);
 
-      const pasted = await maint.eval(async (rel, url) => {
-        const leaf = window.app.workspace.getLeavesOfType('markdown').find(l => l.view.file?.path === rel);
-        await leaf.setViewState({ type: 'markdown', state: { file: rel, mode: 'source', source: false } });
-        await new Promise(r => setTimeout(r, 500));
-        const view = leaf.view, editor = view.editor, plugin = window.app.plugins.plugins['orbit-tweet-card'];
-        const paste = () => {
-          let evt;
-          try { const data = new DataTransfer(); data.setData('text/plain', url); evt = new ClipboardEvent('paste', { clipboardData: data, cancelable: true }); } catch { evt = null; }
-          if (!evt?.clipboardData) evt = { defaultPrevented: false, clipboardData: { getData: () => url }, preventDefault() { this.defaultPrevented = true; } };
-          return { handled: plugin.paste(evt, editor, view), prevented: evt.defaultPrevented };
-        };
-        const lines = editor.getValue().split('\n');
-        const empty = lines.length - 1;
-        editor.setCursor({ line: empty, ch: 0 });
-        const first = paste();
-        const cardLine = editor.getLine(empty);
-        await new Promise(r => setTimeout(r, 600));
-        const at = editor.getValue().split('\n').findIndex(line => line.startsWith('插入点：'));
-        editor.setCursor({ line: at, ch: editor.getLine(at).length });
-        const second = paste();
-        const inline = editor.getLine(at);
-        await new Promise(r => setTimeout(r, 800));
-        const hosts = view.editor.cm.dom.querySelectorAll('.tweet-card-host').length;
-        editor.undo();
-        const undone = editor.getLine(at);
-        return { first, cardLine, second, inline, hosts, undone };
-      }, NOTE, URL);
-      ctx.check('a paste on an empty line is handled', pasted?.first?.handled === true && pasted.first.prevented === true, pasted?.first);
-      ctx.check('it inserts the short card link', pasted?.cardLine === CARD_LINE, pasted?.cardLine);
-      ctx.check('a paste inside a line inserts the short link without "card"', pasted?.inline === `插入点：${LINK_LINE}`, pasted?.inline);
-      ctx.check('only the pasted line alone shows as a card in Live Preview', pasted?.hosts === 1, pasted?.hosts);
-      ctx.check('one undo removes the whole pasted link', pasted?.undone === '插入点：', pasted?.undone);
-      await ctx.shot(maint, 'pasted');
+    const pasted = await maint.eval(async (rel, url) => {
+      const leaf = window.app.workspace.getLeavesOfType('markdown').find(l => l.view.file?.path === rel);
+      await leaf.setViewState({ type: 'markdown', state: { file: rel, mode: 'source', source: false } });
+      await new Promise(r => setTimeout(r, 500));
+      const view = leaf.view, editor = view.editor, plugin = window.app.plugins.plugins['orbit-tweet-card'];
+      const paste = () => {
+        let evt;
+        try { const data = new DataTransfer(); data.setData('text/plain', url); evt = new ClipboardEvent('paste', { clipboardData: data, cancelable: true }); } catch { evt = null; }
+        if (!evt?.clipboardData) evt = { defaultPrevented: false, clipboardData: { getData: () => url }, preventDefault() { this.defaultPrevented = true; } };
+        return { handled: plugin.paste(evt, editor, view), prevented: evt.defaultPrevented };
+      };
+      const lines = editor.getValue().split('\n');
+      const empty = lines.length - 1;
+      editor.setCursor({ line: empty, ch: 0 });
+      const first = paste();
+      const cardLine = editor.getLine(empty);
+      await new Promise(r => setTimeout(r, 600));
+      const at = editor.getValue().split('\n').findIndex(line => line.startsWith('插入点：'));
+      editor.setCursor({ line: at, ch: editor.getLine(at).length });
+      const second = paste();
+      const inline = editor.getLine(at);
+      await new Promise(r => setTimeout(r, 800));
+      const hosts = view.editor.cm.dom.querySelectorAll('.tweet-card-host').length;
+      editor.undo();
+      const undone = editor.getLine(at);
+      return { first, cardLine, second, inline, hosts, undone };
+    }, NOTE, URL);
+    ctx.check('a paste on an empty line is handled', pasted?.first?.handled === true && pasted.first.prevented === true, pasted?.first);
+    ctx.check('it inserts the short card link', pasted?.cardLine === CARD_LINE, pasted?.cardLine);
+    ctx.check('a paste inside a line inserts the short link without "card"', pasted?.inline === `插入点：${LINK_LINE}`, pasted?.inline);
+    ctx.check('only the pasted line alone shows as a card in Live Preview', pasted?.hosts === 1, pasted?.hosts);
+    ctx.check('one undo removes the whole pasted link', pasted?.undone === '插入点：', pasted?.undone);
+    await ctx.shot(maint, 'pasted');
 
-      const refused = await maint.eval(() => {
-        const plugin = window.app.plugins.plugins['orbit-tweet-card'];
-        return ['http://127.0.0.1', 'https://10.0.0.5/x', 'file:///etc/hosts'].map(url => [url, plugin.fetchable(url)]);
-      });
-      ctx.check('fetchable refuses http://127.0.0.1, https://10.0.0.5/x and file:///etc/hosts', refused.every(([, ok]) => ok === false), refused);
+    const refused = await maint.eval(() => {
+      const plugin = window.app.plugins.plugins['orbit-tweet-card'];
+      return ['http://127.0.0.1', 'https://10.0.0.5/x', 'https://198.18.0.1/x', 'file:///etc/hosts'].map(url => [url, plugin.fetchable(url)]);
+    });
+    ctx.check('fetchable refuses http://127.0.0.1, https://10.0.0.5/x, the fake-IP range https://198.18.0.1/x and file:///etc/hosts', refused.every(([, ok]) => ok === false), refused);
+    await agentOperations(ctx, maint);
+    await fakeIpCard(ctx, maint);
 
-      await resizing(ctx, maint);
-      await rules(ctx, maint, ctx.hosts.bob1);
-    } finally {
-      await maint.cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
-      await maint.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 }).catch(() => {});
-      await maint.eval(() => {
-        const saved = window.__e2eProjects, plugins = window.app.plugins.plugins;
-        if (saved?.stub) delete plugins['orbit-projects']; else if (saved && plugins['orbit-projects']) plugins['orbit-projects'].api = saved.api;
-        const cards = plugins['orbit-tweet-card'];
-        if (cards?.settings && cards.settings.align !== window.__e2eAlign && window.__e2eAlign) { cards.settings.align = window.__e2eAlign; cards.restyle(); }
-        if (typeof window.__e2eOffline === 'boolean' && cards?.offline !== window.__e2eOffline) cards?.setOffline?.(window.__e2eOffline);
-        if (typeof window.__e2eDark === 'boolean') {
-          document.body.classList.toggle('theme-dark', window.__e2eDark);
-          document.body.classList.toggle('theme-light', !window.__e2eDark);
-        }
-        for (const key of ['__e2eProjects', '__e2eCards', '__e2eHost', '__e2eAlign', '__e2eDark', '__e2eOffline']) delete window[key];
-        return true;
-      });
-      await sleep(200);
-    }
+    await resizing(ctx, maint);
+    await rules(ctx, maint, ctx.hosts.bob1);
   },
 };
 
@@ -450,6 +523,8 @@ async function rules(ctx, maint, bob) {
 
   await writeNote(maint, PAGE, `## 权限\n\n${CARD_LINE}\n`);
   await syncNow(maint);
+  let ruleLifted = false;
+  ctx.defer(async () => { if (!ruleLifted) { await liftAccessRules(maint, [`${FOLDER}/`]); await syncNow(maint); await syncNow(bob); } });
   const ruled = await maint.eval(async folder => {
     const access = window.app.plugins.plugins['orbit-identity']?.api?.access;
     if (!access) return { error: 'Identity has no api.access' };
@@ -488,13 +563,10 @@ async function rules(ctx, maint, bob) {
     }, PAGE);
     ctx.check('the switch and the resize are refused, the note stays as it was, and the notice names @maint', refused.switched === false && refused.resized === false && refused.unchanged && refused.notices.some(text => text.includes('@maint')), refused);
   } finally {
-    await maint.eval(async folder => {
-      const access = window.app.plugins.plugins['orbit-identity']?.api?.access;
-      try { await access?.remove(folder); await access?.setEnforce(false); } catch {}
-      return true;
-    }, `${FOLDER}/`);
+    await liftAccessRules(maint, [`${FOLDER}/`]);
     await syncNow(maint);
     await syncNow(bob);
+    ruleLifted = true;
   }
   let back = null;
   for (let i = 0; i < 5 && !(back?.handles > 0); i += 1) {
@@ -502,10 +574,5 @@ async function rules(ctx, maint, bob) {
     if (!(back?.handles > 0)) { await syncNow(bob); await sleep(800); }
   }
   ctx.check('once the rules are lifted, bob1\'s card shows its handles again', back?.handles > 0, back);
-  await bob.eval(() => {
-    const plugin = window.app.plugins.plugins['orbit-tweet-card'];
-    if (typeof window.__e2eBobOffline === 'boolean' && plugin.offline !== window.__e2eBobOffline) plugin.setOffline(window.__e2eBobOffline);
-    delete window.__e2eBobOffline;
-    return true;
-  });
+  await bob.eval(restoreBobOffline);
 }

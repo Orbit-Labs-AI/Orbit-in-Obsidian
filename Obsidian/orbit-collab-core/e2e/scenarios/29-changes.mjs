@@ -57,7 +57,8 @@ function viewOf(note) {
     rows: [...root.querySelectorAll('.orbit-changes-node-row')].map(row => ({ change: row.dataset.change, editor: row.dataset.editor, lane: row.dataset.lane, selected: row.classList.contains('is-selected'), dimmed: row.classList.contains('is-dimmed'), detail: text(row.querySelector('.mod-detail') || row) })),
     branches: root.querySelectorAll('.orbit-changes-graph .orbit-changes-edge.is-branch').length,
     range: root.querySelector('.orbit-ui-segmented [data-id="since"]')?.parentElement.querySelector('.is-active')?.dataset.id || '',
-    busy: pane.classList.contains('is-busy') || Boolean(pane.querySelector('.orbit-changes-loading')),
+    busy: ['loading', 'refreshing'].includes(pane.dataset.loadPhase) || ['loading', 'refreshing'].includes(root.querySelector('.orbit-changes-rail')?.dataset.loadPhase)
+      || pane.classList.contains('is-busy') || Boolean(pane.querySelector('.orbit-changes-loading')),
     caption: text(pane.querySelector('.orbit-changes-caption') || pane), empty: text(pane.querySelector('.orbit-ui-empty') || pane.ownerDocument.createElement('i')),
     chips: [...pane.querySelectorAll('.orbit-changes-prop')].map(chip => [chip.dataset.key, text(chip.querySelector('.orbit-changes-prop-value'))]),
     blocks: [...pane.querySelectorAll('.orbit-changes-block')].map(block => ({ owners: block.dataset.owners, trail: text(block.querySelector('.orbit-changes-trail') || block) })),
@@ -138,9 +139,12 @@ export default {
     const actor = await bob1.eval(() => window.app.plugins.plugins['orbit-identity']?.api?.getActor?.());
     ctx.require(actor === 'bob', `bob1 runs as ${actor}`);
     const errorsBefore = bob1.consoleErrors.length;
+    let paused = true;
+    ctx.defer(async () => { if (paused) { await resumeSync(maint); await resumeSync(bob1); } });
     await pauseSync(maint); await pauseSync(bob1);
-    let history;
-    try { history = await writeHistory(ctx); } finally { await resumeSync(maint); await resumeSync(bob1); }
+    const history = await writeHistory(ctx);
+    await resumeSync(maint); await resumeSync(bob1);
+    paused = false;
     await syncNow(bob1); await syncNow(maint); await syncNow(bob1);
     ctx.require((await readNote(bob1, NOTE)) === history.text, 'bob1 did not receive the note with its twelve changes');
     const sha = (login, ago) => history.heads.find(head => head.login === login && head.ago === ago).sha;

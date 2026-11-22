@@ -85,6 +85,10 @@ export default {
   devices: ['maint', 'bob1'], fixture: 'teamhub', timeout: 1800000,
   async run(ctx) {
     const maint = ctx.hosts.maint, bob = ctx.hosts.bob1;
+    ctx.defer(() => maint.eval(async () => {
+      try { await window.app.plugins.plugins['orbit-identity'].api.workspace.configure({ rosterSource: '' }); } catch { return false; }
+      return true;
+    }));
     await waitSynced(maint); await waitSynced(bob);
     ctx.check('the Board opens on both devices', (await openBoard(maint)) && (await openBoard(bob)));
     const bobData = await readDisk(ctx.device('bob1'), DATA), maintData = await readDisk(ctx.device('maint'), DATA);
@@ -780,11 +784,112 @@ export default {
       await ctx.shot(maint, 'whiteboard-placed-and-free');
       ctx.check('on the whiteboard the tasks without a position sit beside the placed cards, no two cards overlap, a redraw keeps every place, and only the moved card is waiting to be saved',
         plane.cards > 20 && plane.placed >= 2 && plane.overlaps === 0 && plane.beside && plane.stable && plane.pending === 1, plane);
+      const gestures = await maint.eval(() => { const wb = window.app.workspace.getLeavesOfType('orbit-board')[0].view.wb; return Boolean(wb?.cards instanceof Map && Array.isArray(wb.edges) && wb.viewport); });
+      if (!gestures) ctx.note('this Board has no gesture model to drive by pointer (wb.cards, wb.edges, wb.viewport)');
+      else {
+        const send = (type, point, buttons = 0) => maint.cdp.send('Input.dispatchMouseEvent', { type, x: Math.round(point.x), y: Math.round(point.y), button: type === 'mouseMoved' && !buttons ? 'none' : 'left', buttons, clickCount: type === 'mouseMoved' ? 0 : 1 });
+        const press = async point => { await send('mouseMoved', point); await send('mousePressed', point, 1); await send('mouseReleased', point); await sleep(250); };
+        const glide = async (from, to, during = null) => {
+          await send('mouseMoved', from); await send('mousePressed', from, 1);
+          let seen = null;
+          for (let step = 1; step <= 8; step++) {
+            await send('mouseMoved', { x: from.x + (to.x - from.x) * step / 8, y: from.y + (to.y - from.y) * step / 8 }, 1);
+            await sleep(40);
+            if (step === 4 && during) seen = await during();
+          }
+          await send('mouseReleased', to);
+          await sleep(300);
+          return seen;
+        };
+        const fitted = await maint.eval(async () => { const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view; view.wbFit?.(); await new Promise(resolve => setTimeout(resolve, 600)); const box = view.wb.viewport.getBoundingClientRect(); return { left: box.left, top: box.top, right: box.right, bottom: box.bottom }; });
+        const empty = await maint.eval(box => {
+          for (let y = box.bottom - 12; y > box.top + 12; y -= 24) for (let x = box.right - 12; x > box.left + 12; x -= 24) {
+            const hit = document.elementFromPoint(x, y);
+            if (hit && !hit.closest('.orbit-board-wb-card, .orbit-board-wb-hit, .orbit-board-wb-overlay, button')) return { x, y };
+          }
+          return null;
+        }, fitted);
+        const mounted = () => maint.eval(box => [...document.querySelectorAll('.orbit-board-wb-card')].filter(card => { const r = card.getBoundingClientRect(); return r.right > box.left && r.left < box.right && r.bottom > box.top && r.top < box.bottom; }).length, fitted);
+        const panning = empty ? await glide(empty, { x: empty.x - 160, y: empty.y - 120 }, mounted) : null;
+        const panned = await mounted();
+        ctx.check('dragging the whiteboard background keeps the cards in view on screen while the drag runs', Number.isInteger(panning) && panning > 0 && panned > 0, { start: empty, midPan: panning, after: panned });
+
+        const edgeKey = await maint.eval((from, to) => { const wb = window.app.workspace.getLeavesOfType('orbit-board')[0].view.wb; return wb.edges.find(edge => [edge.from, edge.to].includes(from) && [edge.from, edge.to].includes(to))?.key || null; }, a.value?.id, b.value?.id);
+        const midpoint = key => maint.eval(key => {
+          const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view, hit = [...view.wb.viewport.querySelectorAll('.orbit-board-wb-hit')].find(node => node.dataset.edgeKey === key);
+          if (!hit) return null;
+          const at = hit.getPointAtLength(hit.getTotalLength() / 2), point = hit.ownerSVGElement.createSVGPoint();
+          point.x = at.x; point.y = at.y;
+          const screen = point.matrixTransform(hit.getScreenCTM());
+          return { x: screen.x, y: screen.y };
+        }, key);
+        let removal = { key: edgeKey };
+        if (edgeKey) {
+          await maint.eval(() => { const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view; view.selectTab('tasks', ''); view.renderData?.(); view.wbFit?.(); return true; });
+          await sleep(600);
+          const point = await midpoint(edgeKey);
+          if (point) await press(point);
+          const badge = await maint.eval(() => { const button = document.querySelector('.orbit-board-wb-remove [data-action="remove-relation"]'); if (!button || !button.getClientRects().length) return null; const r = button.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+          const selected = await maint.eval(() => window.app.workspace.getLeavesOfType('orbit-board')[0].view.wb.selected || null);
+          if (badge) await press(badge);
+          const gone = await until(() => maint.eval(key => !window.app.workspace.getLeavesOfType('orbit-board')[0].view.wb.edges.some(edge => edge.key === key), edgeKey), 10, 1000);
+          removal = { key: edgeKey, point, selected, badge: Boolean(badge), gone: Boolean(gone) };
+        }
+        ctx.check('a pointer click selects a relation, and a pointer click on Remove relation removes it', removal.selected === edgeKey && removal.badge && removal.gone, removal);
+
+        const cardCenter = id => maint.eval(id => { const card = window.app.workspace.getLeavesOfType('orbit-board')[0].view.wb.cards.get(id); if (!card?.isConnected) return null; const r = card.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + Math.min(r.height / 2, 24) }; }, id);
+        await maint.eval(async () => { window.app.workspace.getLeavesOfType('orbit-board')[0].view.wbFit?.(); await new Promise(resolve => setTimeout(resolve, 600)); return true; });
+        const from = await cardCenter(a.value?.id);
+        const before = await maint.eval(id => window.app.workspace.getLeavesOfType('orbit-board')[0].view.wbPosition(id), a.value?.id);
+        let during = null;
+        if (from) during = await glide(from, { x: from.x + 90, y: from.y + 60 }, () => maint.eval(async (one, two) => { const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view; const linked = await view.connectTasks('parent', one, two); return { linked: linked?.ok ?? null, dragging: Boolean(view.plugin?.dragged ?? view.wb.gesture) }; }, a.value?.id, b.value?.id));
+        await sleep(800);
+        const afterDrag = await maint.eval(id => { const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view; return { position: view.wbPosition(id), pending: view.wb.pending.has(id), gesture: view.wb.gesture ?? null, dragged: view.plugin?.dragged ?? null, card: Boolean(view.wb.cards.get(id)?.isConnected) }; }, a.value?.id);
+        ctx.check('a card dragged by the pointer while a relation of it is written ends its drag where it was dropped and stays drawn',
+          Boolean(from) && during?.dragging === true && afterDrag.gesture === null && afterDrag.dragged === null && afterDrag.card && (afterDrag.position.x !== before.x || afterDrag.position.y !== before.y),
+          { from, during, before, afterDrag });
+
+        await maint.eval(async () => { window.app.workspace.getLeavesOfType('orbit-board')[0].view.wbFit?.(); await new Promise(resolve => setTimeout(resolve, 600)); return true; });
+        const held = await cardCenter(b.value?.id);
+        const kept = await maint.eval(id => { const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view; return { position: view.wbPosition(id), pending: view.wb.pending.get(id) ?? null }; }, b.value?.id);
+        let cancel = null;
+        if (held) {
+          await maint.eval(() => { document.addEventListener('pointermove', event => { window.__e2ePointerId = event.pointerId; }, { capture: true, once: true }); return true; });
+          await send('mouseMoved', held); await send('mousePressed', held, 1);
+          for (let step = 1; step <= 4; step++) { await send('mouseMoved', { x: held.x + step * 20, y: held.y + step * 12 }, 1); await sleep(40); }
+          cancel = await maint.eval(() => {
+            const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view, moving = Boolean(view.wb.drag?.moved);
+            document.dispatchEvent(new PointerEvent('pointercancel', { pointerId: window.__e2ePointerId ?? 1, bubbles: true }));
+            delete window.__e2ePointerId;
+            return { moving, ended: view.wb.gesture === null };
+          });
+          await send('mouseReleased', { x: held.x + 80, y: held.y + 48 });
+          await sleep(400);
+          cancel.after = await maint.eval(id => { const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view; return { position: view.wbPosition(id), pending: view.wb.pending.get(id) ?? null, dragged: view.plugin?.dragged ?? null }; }, b.value?.id);
+        }
+        ctx.check('a drag that the pointer cancels puts the card back where it was and saves nothing', Boolean(held) && cancel?.moving === true && cancel.ended === true && cancel.after.dragged === null
+          && cancel.after.position.x === kept.position.x && cancel.after.position.y === kept.position.y && JSON.stringify(cancel.after.pending) === JSON.stringify(kept.pending), { held, kept, cancel });
+
+        const tidy = await maint.eval(async () => {
+          const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view, wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+          view.renderData?.(); await wait(600);
+          const button = view.wbBar?.querySelector('[data-action="wb-tidy"]');
+          if (!button) return null;
+          const r = button.getBoundingClientRect();
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2, places: Object.fromEntries(view.wb.nodes.map(task => [task.id, view.wbPosition(task.id)])) };
+        });
+        let tidied = null;
+        if (tidy) {
+          await press(tidy); await press(tidy);
+          await sleep(600);
+          tidied = await maint.eval(places => { const view = window.app.workspace.getLeavesOfType('orbit-board')[0].view; return Object.entries(places).filter(([id, place]) => { const now = view.wbPosition(id); return now && (now.x !== place.x || now.y !== place.y); }).length; }, tidy.places);
+        }
+        ctx.check('after a rebuild, two pointer presses on Tidy layout arrange the cards', Number.isInteger(tidied) && tidied > 0, { moved: tidied });
+        await ctx.shot(maint, 'whiteboard-by-pointer');
+      }
       await steps([['setLayout', 'list']]);
     }
-    const errors = maint.consoleErrors.filter(text => /orbit-board|ui-kit|orbit-ui|OrbitBoard/.test(text));
+    const errors = ctx.consoleErrors(maint, /orbit-board|ui-kit|orbit-ui|OrbitBoard/);
     ctx.check('no console error from the Board', errors.length === 0, errors.slice(0, 3));
-    await maint.cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
-    await maint.eval(async () => { try { await window.app.plugins.plugins['orbit-identity'].api.workspace.configure({ rosterSource: '' }); } catch {} return true; });
   },
 };

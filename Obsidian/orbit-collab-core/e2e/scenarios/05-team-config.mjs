@@ -1,4 +1,4 @@
-import { syncNow, readDisk, sleep, runCommand } from '../lib.mjs';
+import { syncNow, readDisk, sleep, runCommand, waitForPanes } from '../lib.mjs';
 
 const SHARED = 'tools/obsidian/plugins/orbit-split-explorer.json', LAYOUT = 'tools/obsidian/layout.json';
 const hiddenShown = host => host.eval(() => { const view = window.app.workspace.getLeavesOfType('split-explorer-agent')[0]?.view; return Boolean(view?.containerEl.querySelector('[data-path=".agents"]')); });
@@ -10,6 +10,7 @@ const unfoldAgent = host => host.eval(async () => { const plugin = window.app.pl
 export default {
   name: 'team-config', title: 'Maintainer changes Split Explorer showHidden and the sidebar layout → member applies both', devices: ['maint', 'bob1'], timeout: 240000,
   async run(ctx) {
+    await Promise.all([ctx.hosts.maint, ctx.hosts.bob1].map(host => waitForPanes(host, ['split-explorer-agent'])));
     await unfoldAgent(ctx.hosts.maint);
     await unfoldAgent(ctx.hosts.bob1);
     const maint = ctx.hosts.maint, bob = ctx.hosts.bob1;

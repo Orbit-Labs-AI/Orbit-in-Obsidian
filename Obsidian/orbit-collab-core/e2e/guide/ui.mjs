@@ -1,7 +1,8 @@
 import { installGuide } from './page.mjs';
 import { sleep } from '../lib.mjs';
+import { keyEventFor } from './keys.mjs';
 
-export const WINDOW = Object.freeze({ width: 1280, height: 800 });
+const WINDOW = Object.freeze({ width: 1280, height: 800 });
 export const spec = target => typeof target === 'function' ? { fn: target.toString() } : typeof target === 'string' ? { selector: target } : target;
 export const describe = target => typeof target === 'string' ? target : typeof target === 'function' ? target.toString().replace(/\s+/g, ' ').slice(0, 160) : target?.describe || JSON.stringify(target);
 export const byText = (selector, text) => ({ fn: `$ => $.text(${JSON.stringify(selector)}, ${JSON.stringify(text)})`, describe: `${selector} reading “${text}”` });
@@ -56,17 +57,10 @@ export async function drag(host, from, to, { steps = 12, hold = false } = {}) {
   if (!hold) await mouse(host, 'mouseReleased', to.x, to.y, { button: 'left' });
 }
 
-const KEYS = {
-  Escape: [27, 'Escape'], Enter: [13, 'Enter', '\r'], Tab: [9, 'Tab'], Backspace: [8, 'Backspace'], Delete: [46, 'Delete'], Space: [32, 'Space', ' '],
-  ArrowDown: [40, 'ArrowDown'], ArrowUp: [38, 'ArrowUp'], ArrowLeft: [37, 'ArrowLeft'], ArrowRight: [39, 'ArrowRight'], Home: [36, 'Home'], End: [35, 'End'],
-};
-const MODIFIERS = { Alt: 1, Ctrl: 2, Meta: 4, Mod: process.platform === 'darwin' ? 4 : 2, Shift: 8 };
 export async function press(host, combo) {
-  const parts = combo.split('+'), name = parts.pop(), modifiers = parts.reduce((sum, part) => sum | (MODIFIERS[part] || 0), 0);
-  const [keyCode, code, text] = KEYS[name] || [name.toUpperCase().charCodeAt(0), `Key${name.toUpperCase()}`, name];
-  const plain = text && !(modifiers & (MODIFIERS.Ctrl | MODIFIERS.Meta));
-  await host.cdp.send('Input.dispatchKeyEvent', { type: plain ? 'keyDown' : 'rawKeyDown', key: name.length === 1 ? name : name, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, modifiers, ...(plain ? { text, unmodifiedText: text } : {}) });
-  await host.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, modifiers });
+  const { key, code, keyCode, text, modifiers } = keyEventFor(combo);
+  await host.cdp.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, modifiers, ...(text ? { text, unmodifiedText: text } : {}) });
+  await host.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, modifiers });
   await sleep(60);
 }
 export async function type(host, text, { each = false } = {}) {
@@ -199,7 +193,7 @@ export async function mainWindowActive(host) {
   if (!same) throw new Error(`${host.name}: dialogs would not open in the vault window (activeWindow is another window)`);
 }
 export const layout = (host, { left = true, right = false } = {}) => sidebars(host, { leftOpen: left, rightOpen: right });
-export async function sidebars(host, { left = 300, right = 330, leftOpen = true, rightOpen = true } = {}) {
+async function sidebars(host, { left = 300, right = 330, leftOpen = true, rightOpen = true } = {}) {
   await host.eval((left, right, leftOpen, rightOpen) => {
     const ws = window.app.workspace;
     for (const [split, size, open] of [[ws.leftSplit, left, leftOpen], [ws.rightSplit, right, rightOpen]]) {

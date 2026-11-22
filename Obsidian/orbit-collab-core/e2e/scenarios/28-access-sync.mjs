@@ -1,6 +1,6 @@
 import { readFile, writeFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { syncNow, waitSynced, writeNote, readDisk, diskPath, git, sleep } from '../lib.mjs';
+import { syncNow, waitSynced, writeNote, readDisk, diskPath, git, sleep, liftAccessRules } from '../lib.mjs';
 
 const FOLDER = '产品与研发/权限测试/';
 const N = name => `${FOLDER}${name}.md`;
@@ -25,6 +25,11 @@ export default {
   name: 'access-sync', fixture: 'teamhub', title: 'Orbit Sync 0.1.0-dev.6: commit-time edit rules (held in place, exempt writes, grant, discard, trust, fail open)', devices: ['maint', 'bob1'], timeout: 900000,
   async run(ctx) {
     const { maint, bob1 } = ctx.hosts, md = ctx.device('maint'), bd = ctx.device('bob1');
+    ctx.defer(async () => {
+      await liftAccessRules(maint, [FOLDER, HELD]);
+      await sleep(1000);
+      await syncNow(maint); await syncNow(bob1);
+    });
     await waitSynced(maint); await waitSynced(bob1);
     const probe = await access(bob1);
     ctx.require(probe.ok && Array.isArray(probe.value?.held), `Orbit Sync answers sync.access (${probe.error || 'no list'})`);
@@ -208,8 +213,5 @@ export default {
     ctx.check('bob1\'s status names the broken file', problem.includes('access.json'), problem);
     const sync = await ask(bob1, 'orbit-sync', { operation: 'sync.status' });
     ctx.check('sync.status carries the problem', (sync.value?.access?.problem || '').includes('access.json'), sync.value?.access);
-
-    await maint.eval(async () => { await window.app.plugins.plugins['orbit-identity'].api.access.setEnforce(false); return true; });
-    await sleep(1000); await syncNow(maint); await syncNow(bob1);
   },
 };
