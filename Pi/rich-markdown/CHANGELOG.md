@@ -2,6 +2,12 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.0.12 — 2026-11-27
+
+### Changed
+
+- The renderer accepts Pi’s read-only cached rows. It reuses painted rows on cache hits and skips scanning for broken inline image placeholders when there are none. Text, image layout and the native fallback are unchanged.
+
 ## 0.0.11 — 2026-11-06
 
 ### Changed

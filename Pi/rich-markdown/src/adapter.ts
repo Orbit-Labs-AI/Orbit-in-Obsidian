@@ -23,11 +23,11 @@ interface NativeMarkdown {
   theme: MarkdownTheme;
   defaultTextStyle?: DefaultTextStyle;
   options: MarkdownOptions;
-  cachedLines?: string[];
+  cachedLines?: readonly string[];
   cachedText?: string;
   cachedWidth?: number;
   cachedTokens?: WeakRef<{ source: string }>;
-  render(width: number): string[];
+  render(width: number): readonly string[];
   invalidate(): void;
   applyDefaultStyle(text: string): string;
   renderToken(token: Token, width: number, next?: string, style?: unknown): string[];
@@ -294,7 +294,7 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
   /** Native Pi's text-only Mermaid transformer runs before extensions. Shield
    * fence language tags only during that display transform, then restore them
    * before lexing. Source, tokens, stored options and messages stay unchanged. */
-  function nativeRender(component: NativeMarkdown, width: number): string[] {
+  function nativeRender(component: NativeMarkdown, width: number): readonly string[] {
     const saved = component.options;
     if (!options.visual || !options.enabled() || options.diagrams?.() === false || !saved.transform) return originalRender.call(component, width);
     const alias = `rich-mermaid-${randomUUID()}`;
@@ -305,7 +305,7 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
     finally { if (component.options === wrapped) component.options = saved; }
   }
 
-  function render(this: NativeMarkdown, width: number): string[] {
+  function render(this: NativeMarkdown, width: number): readonly string[] {
     if (bypass || disposed) return originalRender.call(this, width);
     track(this);
     let frame = frames.get(this);
@@ -361,8 +361,8 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
       // image. Never display scattered image fragments: redo this component
       // with selectable inline text. Normal whitespace-separated runs wrap as
       // whole words and take the cached, single-pass path.
-      const joined = lines.map(stripVTControlCharacters).join('\n');
-      if ([...frame.inlineRuns].some(([run, count]) => joined.split(run).length - 1 < count)) {
+      const joined = frame.inlineRuns.size ? lines.map(stripVTControlCharacters).join('\n') : undefined;
+      if (joined !== undefined && [...frame.inlineRuns].some(([run, count]) => joined.split(run).length - 1 < count)) {
         originalInvalidate.call(this);
         frame.inlineDisabled = true;
         frame.inlineRuns.clear();
