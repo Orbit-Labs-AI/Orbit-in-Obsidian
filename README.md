@@ -29,7 +29,7 @@ Orbit Tools is a collection of independent utilities from [Orbit Labs](https://g
 | [Orbit Personal](Obsidian/orbit-personal/) | Five plugins for one person's vault: tasks, reviews of pages that agents wrote, to-dos with due-date banners, a view of what changed in the vault, the file explorer split into Human and Agent, and an export to PDF that looks like the note on screen. No accounts, no names, no Git | Obsidian desktop 1.14+ | [English](Obsidian/orbit-personal/README.md) · [简体中文](Obsidian/orbit-personal/README.zh-CN.md) |
 | [Pi Metrics](Pi/pi-metrics/README.md) | Activity TTFT/TPS and a performance-first single-line footer; opt-in child/other-agent observations, native usage and separate Translator receipt subtotals | Pi 1.1.0+ | [English](Pi/pi-metrics/README.md) · [简体中文](Pi/pi-metrics/README.zh-CN.md) |
 | [pi-notify](Pi/pi-notify/README.md) | Native macOS banners by default, optional sound/bell, a Pi adapter and the shared native module used by Orbit Notify; OS permissions govern visibility | macOS 12+, Python 3.10+; Pi 1.6.1 verified; desktop JS adapter | [English](Pi/pi-notify/README.md) · [简体中文](Pi/pi-notify/README.zh-CN.md) |
-| [Rich Markdown (richmd)](Pi/rich-markdown/) | Rich Markdown/math, local input assistance and zoomable diagrams/images, plus private previews; saved messages stay unchanged | Pi; runtime API/conflict checks (1.5.0 included in 0.0.11) | [English](Pi/rich-markdown/README.md) · [简体中文](Pi/rich-markdown/README.zh-CN.md) |
+| [Rich Markdown (richmd)](Pi/rich-markdown/) | Rich Markdown/math, local input assistance and zoomable diagrams/images, plus private previews; saved messages stay unchanged | Pi; runtime API/conflict checks (1.6.1 verified) | [English](Pi/rich-markdown/README.md) · [简体中文](Pi/rich-markdown/README.zh-CN.md) |
 
 ### Translator
 
@@ -150,17 +150,17 @@ Existing local copies do not auto-update: remove their exact registration when i
 
 ### Rich Markdown (richmd)
 
-**Rich Markdown 0.0.11 — 2026-11-06** uses runtime API/conflict checks and accepts **Pi 1.5.0 and later by default**, without version-number gates. Missing/incompatible APIs, detected conflicts and rendering errors retain native fallback with warnings. It provides richer headings/lists/tables/code, full-row colored surfaces, structural text equations, MathJax images where supported, terminal Mermaid and bounded local raster thumbnails. An explicit command creates a private browser preview with bundled assets; remote images need per-preview consent. No model calls, source-message rewrites or Pi release-file patches are involved. Dependencies and preferences are unchanged; npm publication is separate from GitHub publication.
+**Rich Markdown 0.0.12** The renderer accepts Pi’s read-only cached rows. It reuses painted rows on cache hits and skips scanning for broken inline image placeholders when there are none. Text, image layout and the native fallback are unchanged.
 
 [Rich Markdown **0.0.7**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/rich-markdown-v0.0.7) adds block-oriented rich input with source reveal, local list/pair/math completion, an opt-in separate draft dock, and full-engine Mermaid/image previews with a zoom/pan viewer. Mermaid uses installed local Chrome/Chromium without downloading a browser; pixel previews need direct Ghostty/Kitty. Fullscreen wheel/buttons and keyboard controls are supported, not native pinch. Rendering remains display-only; typing assistance explicitly edits draft text. Physical-terminal graphics, IME and Linux execution remain unverified.
 
 Existing installations do not update automatically. For **0.0.10**, **0.0.9**, **0.0.8**, older releases or **local 0.0.7 candidates**, choose either [npm migration](Pi/rich-markdown/README.md#npm-installation-and-upgrades) or a [fresh-directory source upgrade](Pi/rich-markdown/README.md#upgrading-from-006-or-a-local-007-snapshot). Remove/replace only the old registration, preserve filters and the old stable source for rollback, and never load both copies. Stop sessions using a managed npm copy before upgrading it. A matching local version number is not proof that release features or fixes are installed; bare `pi update` updates Pi itself, not just this extension.
 
-The read-only status overlay and explicitly approved guided installation from 0.0.6 remain available. The first repository source, **0.0.4**, was imported under `Pi/rich-markdown`. The original local README records 0.0.1–0.0.3, but their separate snapshots are unavailable; those versions remain documented history, not fabricated tags. After npm version **0.0.11** is published, a first installation with Pi's default npm backend is (check for existing registrations first):
+The read-only status overlay and explicitly approved guided installation from 0.0.6 remain available. The first repository source, **0.0.4**, was imported under `Pi/rich-markdown`. The original local README records 0.0.1–0.0.3, but their separate snapshots are unavailable; those versions remain documented history, not fabricated tags. After npm version **0.0.12** is published, a first installation with Pi's default npm backend is (check for existing registrations first):
 
 ```sh
 pi list
-npm_config_ignore_scripts=true pi install npm:fhgs-pi-rich-markdown@0.0.11
+npm_config_ignore_scripts=true pi install npm:fhgs-pi-rich-markdown@0.0.12
 ```
 
 The npm package omits tests, developer/installer scripts, credentials, history and logs; the guided installer and fully locked dependencies remain source-snapshot options. These commands require publication; preparing this release does not publish it or change live installations. See the [Rich Markdown guide](Pi/rich-markdown/README.md) for npm/source installation, upgrades and removal outside Git, `/rich-markdown` commands, automatic local-image reads, privacy, compatibility and visual-test limits; see the [changelog](Pi/rich-markdown/CHANGELOG.md) for the complete recorded version sequence.

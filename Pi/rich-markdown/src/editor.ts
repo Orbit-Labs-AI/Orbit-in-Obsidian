@@ -25,7 +25,7 @@ interface NativeEditor {
   getCursor(): { line: number; col: number };
   getPaddingX(): number;
   isShowingAutocomplete(): boolean;
-  render(width: number): string[];
+  render(width: number): readonly string[];
   handleInput(data: string): void;
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined;
   layoutText(width: number): LayoutLine[];

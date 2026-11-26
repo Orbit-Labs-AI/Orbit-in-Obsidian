@@ -110,16 +110,16 @@ export function paintBackground(tui: Tui, line: string, width: number, backgroun
   return background(surface?.code ? restoreBackground(padded, surface.code) : padded);
 }
 
-interface Painted { input: string[]; output: string[]; sample: string; width: number }
+interface Painted { input: readonly string[]; output: string[]; sample: string; width: number }
 export function backgroundRows(tui: Tui) {
   const cache = new WeakMap<object, Painted>();
-  return (owner: object, lines: string[], width: number, background?: Background, surface = sampleBackground(background)): string[] => {
+  return (owner: object, lines: readonly string[], width: number, background?: Background, surface = sampleBackground(background)): readonly string[] => {
     if (!background || !surface?.code || !lines.length) return lines;
     // Native image reservations are structural empty strings, not blank text.
-    const images = lines.some(imageLine);
     const previous = cache.get(owner);
     if (previous?.sample === surface.sample && previous.width === width &&
       (previous.input === lines || (previous.input.length === lines.length && previous.input.every((line, i) => line === lines[i])))) return previous.output;
+    const images = lines.some(imageLine);
     const output = lines.map(line => images && (line === '' || imageLine(line)) ? line : paintBackground(tui, line, width, background, surface));
     cache.set(owner, { input: lines, output, sample: surface.sample, width });
     return output;
@@ -129,8 +129,8 @@ export function backgroundRows(tui: Tui) {
 /** Pi 1.3.0 scoped compatibility hooks. Never mutate native cached line arrays. */
 export function installSurfaces(tui: typeof import('@earendil-works/pi-tui'), enabled: () => boolean) {
   // Use structural casts because the host fields are deliberately private.
-  const boxes = tui.Box.prototype as unknown as { render(this: object, width: number): string[] };
-  const texts = tui.Text.prototype as unknown as { render(this: object, width: number): string[] };
+  const boxes = tui.Box.prototype as unknown as { render(this: object, width: number): readonly string[] };
+  const texts = tui.Text.prototype as unknown as { render(this: object, width: number): readonly string[] };
   const originalBox = boxes.render;
   const originalText = texts.render;
   const paintRows = backgroundRows(tui);
@@ -139,7 +139,7 @@ export function installSurfaces(tui: typeof import('@earendil-works/pi-tui'), en
   let depth = 0;
   let disposed = false;
 
-  function boxRender(this: object, width: number): string[] {
+  function boxRender(this: object, width: number): readonly string[] {
     if (disposed || !enabled()) return originalBox.call(this, width);
     const box = this as unknown as { bgFn?: Background };
     const surface = sampleBackground(box.bgFn);
@@ -153,7 +153,7 @@ export function installSurfaces(tui: typeof import('@earendil-works/pi-tui'), en
       return lines.some(imageLine) ? lines : paintRows(this, lines, width, box.bgFn, surface);
     } finally { depth--; current = previous; }
   }
-  function textRender(this: object, width: number): string[] {
+  function textRender(this: object, width: number): readonly string[] {
     if (disposed || !enabled()) return originalText.call(this, width);
     const text = this as unknown as { customBgFn?: Background; invalidate(): void };
     const surface = sampleBackground(text.customBgFn);
