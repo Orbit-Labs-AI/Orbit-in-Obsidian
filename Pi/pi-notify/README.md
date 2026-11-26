@@ -31,7 +31,7 @@ the Python CLI or depend on Pi, Obsidian or Electron APIs.
 
 ## Install and upgrade
 
-Release **0.0.6** (`pi-notify-v0.0.6`) verifies the existing runtime on Pi 1.6.1;
+Release **0.0.7** (`pi-notify-v0.0.7`) simplifies the Pi 1.6.1 adapter;
 notification behavior and settings are unchanged. Use that tagged source as a
 reviewed stable copy outside a checkout whose tool branches change. From that
 copy's repository root:
