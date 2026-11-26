@@ -1,20 +1,13 @@
 "use strict";
-// Date picker for due dates and deadlines: a Linear/Notion-style popover with a typed entry, quick choices and a
-// Monday-first month calendar. Contract (stable across Orbit plugins):
-// - openDatePicker(anchor, { value, onPick, onClear }) opens the popover next to anchor and returns a close function;
-//   onPick(YYYY-MM-DD) and onClear() run only on an explicit choice, never on a keystroke.
-// - dateField(parent, { value, onChange, placeholder, disabled, label, overdue, className }) renders a field button that
-//   shows the date (or the placeholder) and opens the picker. onChange(YYYY-MM-DD or "") runs once per explicit choice
-//   that changes the value, then the button fires "change". Its `value` property reads and sets the date like a form
-//   control. `label` names the field for assistive technology; `overdue(date)` decides the red tone (default: past).
-// Explicit choices: a calendar day, a quick choice, Enter in the typed entry, or leaving the popover with a complete
-// typed date (year, month and day). Only dates from 2000-01-01 to 2100-12-31 commit.
-const { Platform, Scope, setIcon } = require("obsidian");
+const { Platform } = require("obsidian");
 const { t, language } = require("../runtime/i18n");
 const kit = require("./ui-kit");
 const { uiState } = require("./state");
+const { ensureKitStyles } = require("./kit-styles");
 
+const DATE_PICKER_OFFSET_PX = 6;
 const MIN = "2000-01-01", MAX = "2100-12-31", DAY = 86400000;
+const LAST_MONTH = "2100-12-01";
 const pad = number => String(number).padStart(2, "0");
 const iso = date => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 function today() { const now = new Date(); return new Date(now.getFullYear(), now.getMonth(), now.getDate()); }
@@ -26,28 +19,52 @@ function fromIso(value) {
 const addDays = (date, days) => new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
 const monthStart = (date, offset = 0) => new Date(date.getFullYear(), date.getMonth() + offset, 1);
 const daysIn = date => new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
-// The same day in another month, clamped to that month's length (Jan 31 + 1 month = Feb 28).
 function addMonths(date, months) { const first = monthStart(date, months); return new Date(first.getFullYear(), first.getMonth(), Math.min(date.getDate(), daysIn(first))); }
-const weekday = date => (date.getDay() + 6) % 7; // Monday 0 … Sunday 6
+const weekday = date => (date.getDay() + 6) % 7;
 const inRange = value => value >= MIN && value <= MAX;
-const daysFrom = value => Math.round((fromIso(value) - today()) / DAY);
+const daysFrom = (value, base = today()) => Math.round((fromIso(value) - base) / DAY);
 const locale = () => language() === "en" ? "en-US" : "zh-CN";
 
-// "10月28日 周三" this year, "2027年1月5日 周二" otherwise, "Wed, Oct 28" in English; yesterday, today and tomorrow as words.
-function formatDate(value, { relative = true } = {}) {
-  const date = fromIso(value);
-  if (!date) return String(value || "");
-  const offset = daysFrom(value), other = date.getFullYear() !== today().getFullYear();
-  if (relative && Math.abs(offset) <= 1) return t(["Yesterday", "Today", "Tomorrow"][offset + 1]);
-  if (language() === "en") return date.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", ...(other ? { year: "numeric" } : {}) });
-  return `${other ? `${date.getFullYear()}年` : ""}${date.getMonth() + 1}月${date.getDate()}日 ${date.toLocaleDateString("zh-CN", { weekday: "short" })}`;
+const DATE_FORMATS = Object.freeze({
+  "day-en": ["en-US", { weekday: "short", month: "short", day: "numeric" }],
+  "day-year-en": ["en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" }],
+  "weekday-zh": ["zh-CN", { weekday: "short" }],
+  "weekday-name-en": ["en-US", { weekday: "short" }],
+  "weekday-name-zh": ["zh-CN", { weekday: "narrow" }],
+  "long-en": ["en-US", { year: "numeric", month: "long", day: "numeric", weekday: "long" }],
+  "long-zh": ["zh-CN", { year: "numeric", month: "long", day: "numeric", weekday: "long" }],
+  "month-en": ["en-US", { year: "numeric", month: "long" }],
+  "month-zh": ["zh-CN", { year: "numeric", month: "long" }],
+});
+const dateFormatters = new Map();
+function dateFormat(kind) {
+  if (!dateFormatters.has(kind)) {
+    const [tag, options] = DATE_FORMATS[kind];
+    dateFormatters.set(kind, new Intl.DateTimeFormat(tag, options));
+  }
+  return dateFormatters.get(kind);
 }
-function longDate(date) { return date.toLocaleDateString(locale(), { year: "numeric", month: "long", day: "numeric", weekday: "long" }); }
-function relativeDays(value) {
-  try { return new Intl.RelativeTimeFormat(language(), { numeric: "auto" }).format(daysFrom(value), "day"); } catch { return ""; }
+const localKind = kind => `${kind}-${language() === "en" ? "en" : "zh"}`;
+const relativeFormatters = new Map();
+function relativeFormat() {
+  const lang = language();
+  if (!relativeFormatters.has(lang)) relativeFormatters.set(lang, new Intl.RelativeTimeFormat(lang, { numeric: "auto" }));
+  return relativeFormatters.get(lang);
 }
 
-// Small counts in digits or Chinese numerals: 3, 三, 两, 十, 十二, 二十.
+function formatDate(value, { relative = true, base = today() } = {}) {
+  const date = fromIso(value);
+  if (!date) return String(value || "");
+  const offset = daysFrom(value, base), other = date.getFullYear() !== base.getFullYear();
+  if (relative && Math.abs(offset) <= 1) return t(["Yesterday", "Today", "Tomorrow"][offset + 1]);
+  if (language() === "en") return dateFormat(other ? "day-year-en" : "day-en").format(date);
+  return `${other ? `${date.getFullYear()}年` : ""}${date.getMonth() + 1}月${date.getDate()}日 ${dateFormat("weekday-zh").format(date)}`;
+}
+function longDate(date) { return dateFormat(localKind("long")).format(date); }
+function relativeDays(value, base = today()) {
+  try { return relativeFormat().format(daysFrom(value, base), "day"); } catch { return ""; }
+}
+
 const NUMERALS = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
 function amount(text) {
   if (/^\d{1,3}$/.test(text)) return Number(text);
@@ -56,12 +73,9 @@ function amount(text) {
   return match[2] ? (match[1] ? NUMERALS[match[1]] : 1) * 10 + (match[3] ? NUMERALS[match[3]] : 0) : NUMERALS[match[1]];
 }
 const ENGLISH_DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
-// 日 and 天 both name Sunday (周日, 周天).
 const dayIndex = word => word.length === 1 ? "一二三四五六日天".indexOf(word) === 7 ? 6 : "一二三四五六日天".indexOf(word) : word.length >= 3 ? ENGLISH_DAYS.findIndex(name => name.startsWith(word)) : -1;
 const WORDS = { 今天: 0, 今日: 0, today: 0, 明天: 1, 明日: 1, tomorrow: 1, tmr: 1, 后天: 2, 大后天: 3, 昨天: -1, 昨日: -1, yesterday: -1, 前天: -2 };
 
-// Typed text → { value, complete } (complete: year, month and day were typed) or { error: "unrecognized" | "range" };
-// null when empty. Without a year, a date means its next occurrence: "1/5" typed in October is next January.
 function parseDate(input, base = today()) {
   const text = String(input ?? "").normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
   if (!text) return null;
@@ -74,7 +88,6 @@ function parseDate(input, base = today()) {
     return done(date && date < base ? exact(base.getFullYear() + 1, +match[1], +match[2]) : date);
   }
   if ((match = /^(\d{1,2}) ?[日号]$/.exec(text))) {
-    // This month's day, or a later month's when it has passed or does not exist (31 号 in November).
     for (let offset = 0; offset < 3; offset++) {
       const month = monthStart(base, offset), date = exact(month.getFullYear(), month.getMonth() + 1, +match[1]);
       if (date && date >= base) return done(date);
@@ -87,17 +100,14 @@ function parseDate(input, base = today()) {
   if (day >= 0) {
     const which = (match[1] || "").trim(), monday = addDays(base, -weekday(base));
     if (which === "下" || which === "next") return done(addDays(monday, 7 + day));
-    // 本周五 is this week's Friday even when it has passed; a bare 周五 is the next one, today included.
     return done(which ? addDays(monday, day) : addDays(base, (day - weekday(base) + 7) % 7));
   }
   if (/^下个?(?:周|星期|礼拜)$|^next week$/.test(text)) return done(addDays(base, 7 - weekday(base)));
   if (/^(?:本|这个?)?周末$|^(?:this )?weekend$/.test(text)) return done(weekday(base) === 6 ? base : addDays(base, 5 - weekday(base)));
-  // "3 天后", "两周", "1 个月后"; a bare "3 月" is a month name, not an offset.
   if ((match = /^(\d{1,3}|[一二两三四五六七八九十]{1,3}) ?个?(天|日|周|星期|礼拜|月)(后|以后|之后)?$/.exec(text)) && (match[3] || !/^[日月]$/.test(match[2]))) {
     const count = amount(match[1]);
     if (Number.isFinite(count)) return done(match[2] === "月" ? addMonths(base, count) : addDays(base, /天|日/.test(match[2]) ? count : count * 7));
   }
-  // "in 3 days", "2w", "+5" (days).
   if ((match = /^(?:in |\+)?(\d{1,3}) ?(d|days?|w|wks?|weeks?|mos?|months?)$/.exec(text) || /^\+(\d{1,3})()$/.exec(text))) {
     const count = Number(match[1]), unit = match[2][0] || "d";
     return done(unit === "m" ? addMonths(base, count) : addDays(base, unit === "w" ? count * 7 : count));
@@ -117,19 +127,32 @@ function create(doc, tag, className = "", text) {
   return node;
 }
 const append = (parent, tag, className, text) => parent.appendChild(create(parent.ownerDocument, tag, className, text));
-
-// At most one picker is open per document (`uiState(doc).datePicker`).
+const COMMIT_ON_CLOSE = new Set(["outside"]);
 
 class DatePicker {
-  constructor(anchor, { value, onPick, onClear }) {
-    this.anchor = anchor; this.value = value; this.onPick = onPick; this.onClear = onClear;
-    this.doc = anchor.ownerDocument; this.win = this.doc.defaultView || globalThis;
+  constructor(anchor, { value, onPick, onClear, owner }) {
+    this.anchor = anchor; this.value = value; this.onPick = onPick; this.onClear = onClear; this.owner = owner;
+    this.doc = anchor.ownerDocument;
     this.active = fromIso(value) || today(); this.view = monthStart(this.active); this.typed = null;
+    this.handle = null; this.days = new Map(); this.shownMonth = "";
   }
 
   open() {
-    const root = this.root = create(this.doc, "div", "orbit-ui-date-picker");
-    root.setAttribute("role", "dialog"); root.setAttribute("aria-label", t("Choose a date"));
+    const { floating } = require("./floating");
+    this.handle = floating(this.anchor, panel => this.build(panel), {
+      kind: "dialog",
+      label: t("Choose a date"),
+      className: "orbit-ui-date-picker",
+      offset: DATE_PICKER_OFFSET_PX,
+      owner: this.owner,
+      initialFocus: () => (Platform?.isMobile ? this.dayButton(iso(this.active)) : this.input),
+      onClose: reason => this.closed(reason),
+    });
+    return this.handle;
+  }
+
+  build(root) {
+    this.root = root;
     const entry = append(root, "div", "orbit-ui-date-picker-entry");
     const input = this.input = append(entry, "input", "orbit-ui-date-picker-input");
     input.type = "text"; input.spellcheck = false; input.autocomplete = "off";
@@ -147,8 +170,6 @@ class DatePicker {
     this.grid = append(calendar, "div", "orbit-ui-date-picker-grid");
     this.grid.setAttribute("role", "grid");
     this.renderMonth();
-    input.addEventListener("compositionstart", () => { this.composing = true; });
-    input.addEventListener("compositionend", () => { this.composing = false; });
     input.addEventListener("input", () => this.onType());
     input.addEventListener("keydown", event => {
       if (event.isComposing || event.keyCode === 229) return;
@@ -157,70 +178,36 @@ class DatePicker {
     });
     this.grid.addEventListener("click", event => { const day = event.target.closest?.("[data-date]"); if (day && !day.disabled) this.pick(day.dataset.date); });
     this.grid.addEventListener("keydown", event => this.gridKey(event));
-    root.addEventListener("keydown", event => this.trapTab(event));
-    // Inside a dialog the popover joins its modal container, so the dialog's scrolling body never clips it.
-    (this.anchor.closest?.(".modal-container") || this.doc.body).appendChild(root);
-    // Obsidian's keymap would close the dialog on Escape before the popover sees the key; a pushed scope takes it first.
-    const app = this.win.app || globalThis.app;
-    if (typeof Scope === "function" && app?.keymap) {
-      this.keymap = app.keymap; this.scope = new Scope(app.scope);
-      this.scope.register([], "Escape", () => { if (!this.composing) this.close({ focus: true }); return false; });
-      this.keymap.pushScope(this.scope);
-    }
-    this.onPointer = event => { if (!root.contains(event.target) && !this.anchor.contains(event.target)) this.close({ commit: true }); };
-    this.onMove = () => this.place();
-    this.doc.addEventListener("pointerdown", this.onPointer, true);
-    this.doc.addEventListener("scroll", this.onMove, true);
-    this.win.addEventListener("resize", this.onMove);
-    // A refresh can replace or disable the field while the popover is open; the popover then goes with it.
-    this.timer = this.win.setInterval(() => { if (!this.anchor.isConnected || this.anchor.disabled) this.close(); }, 400);
-    this.anchor.setAttribute("aria-expanded", "true");
-    this.place();
-    // Touch devices start on the calendar, so the on-screen keyboard does not cover it.
-    if (Platform?.isMobile) this.focusDay(); else input.focus({ preventScroll: true });
   }
 
-  // Below the field, or above it when there is no room; always inside the window.
-  place() {
-    if (!this.root?.isConnected) return;
-    if (!this.anchor.isConnected) { this.close(); return; }
-    const box = this.anchor.getBoundingClientRect(), width = this.root.offsetWidth, height = this.root.offsetHeight;
-    const margin = 8, gap = 6, right = this.win.innerWidth - margin, bottom = this.win.innerHeight - margin;
-    const below = box.bottom + gap, above = box.top - gap - height;
-    const top = below + height <= bottom || above < margin ? Math.max(margin, Math.min(below, bottom - height)) : above;
-    this.root.style.left = `${Math.round(Math.max(margin, Math.min(box.left, right - width)))}px`;
-    this.root.style.top = `${Math.round(top)}px`;
-  }
-
-  // Quick choices are the kit's popover rows (ui-kit.js): the label, the date as the hint and a check mark on the date
-  // that is set; Clear follows in a section of its own.
   renderQuick() {
     this.quick.replaceChildren();
     const base = today(), weekend = weekday(base) > 4, section = kit.popSection(this.quick);
     const choices = [["Today", base], ["Tomorrow", addDays(base, 1)],
-      // On a weekend this week's Friday has passed, so the choice offers next Friday instead.
       weekend ? ["Next Friday", addDays(base, 11 - weekday(base))] : ["This Friday", addDays(base, 4 - weekday(base))],
       ["Next Monday", addDays(base, 7 - weekday(base))], ["In one week", addDays(base, 7)], ["In two weeks", addDays(base, 14)]];
     for (const [label, date] of choices) {
       const value = iso(date);
-      const option = kit.popRow(section, { label: t(label), hint: formatDate(value, { relative: false }), checked: value === this.value, onClick: () => this.pick(value) });
+      const option = kit.popRow(section, { label: t(label), hint: formatDate(value, { relative: false, base }), checked: value === this.value, onClick: () => this.pick(value) });
       if (value === this.value) option.setAttribute("aria-current", "true");
     }
     if (!this.value) return;
-    kit.popRow(kit.popSection(this.quick), { label: t("Clear"), icon: "x", onClick: () => { this.close({ focus: true }); this.onClear?.(); } });
+    kit.popRow(kit.popSection(this.quick), { label: t("Clear"), icon: "x", onClick: () => this.clear() });
   }
 
-  // Six Monday-first weeks, so the popover keeps its height; one roving tab stop on the active day.
-  renderMonth() {
-    const view = this.view, grid = this.grid, base = iso(today()), active = iso(this.active), candidate = this.typed?.value;
-    this.title.textContent = view.toLocaleDateString(locale(), { year: "numeric", month: "long" });
-    grid.setAttribute("aria-label", this.title.textContent);
-    this.prev.disabled = iso(view) <= MIN; this.next.disabled = iso(view) >= "2100-12-01";
+  dayButton(value) {
+    return this.days.get(value) || null;
+  }
+
+  buildMonth(view) {
+    const grid = this.grid;
     grid.replaceChildren();
+    this.days = new Map();
     const head = append(grid, "div", "orbit-ui-date-picker-row");
     head.setAttribute("role", "row");
     for (let index = 0; index < 7; index++) {
-      const monday = new Date(2024, 0, 1 + index), name = language() === "en" ? monday.toLocaleDateString("en-US", { weekday: "short" }).slice(0, 2) : monday.toLocaleDateString("zh-CN", { weekday: "narrow" });
+      const monday = new Date(2024, 0, 1 + index);
+      const name = language() === "en" ? dateFormat("weekday-name-en").format(monday).slice(0, 2) : dateFormat("weekday-name-zh").format(monday);
       append(head, "span", "orbit-ui-date-picker-weekday", name).setAttribute("role", "columnheader");
     }
     const start = addDays(view, -weekday(view));
@@ -229,32 +216,46 @@ class DatePicker {
       row.setAttribute("role", "row");
       for (let index = 0; index < 7; index++) {
         const date = addDays(start, week * 7 + index), value = iso(date), day = append(row, "button", "orbit-ui-date-picker-day", String(date.getDate()));
-        day.type = "button"; day.dataset.date = value; day.tabIndex = value === active ? 0 : -1; day.disabled = !inRange(value);
-        day.setAttribute("role", "gridcell"); day.setAttribute("aria-label", longDate(date)); day.setAttribute("aria-selected", String(value === this.value));
-        if (value === base) day.setAttribute("aria-current", "date");
+        day.type = "button"; day.dataset.date = value; day.disabled = !inRange(value);
+        day.setAttribute("role", "gridcell"); day.setAttribute("aria-label", longDate(date));
         day.classList.toggle("is-outside", date.getMonth() !== view.getMonth());
-        day.classList.toggle("is-past", value < base);
-        day.classList.toggle("is-today", value === base);
-        day.classList.toggle("is-selected", value === this.value);
-        day.classList.toggle("is-candidate", value === candidate && value !== this.value);
+        this.days.set(value, day);
       }
+    }
+    this.shownMonth = iso(view);
+  }
+
+  renderMonth() {
+    const view = this.view, base = iso(today()), active = iso(this.active), candidate = this.typed?.value;
+    if (this.shownMonth !== iso(view)) {
+      this.title.textContent = dateFormat(localKind("month")).format(view);
+      this.grid.setAttribute("aria-label", this.title.textContent);
+      this.prev.disabled = iso(view) <= MIN; this.next.disabled = iso(view) >= LAST_MONTH;
+      this.buildMonth(view);
+    }
+    for (const [value, day] of this.days) {
+      day.tabIndex = value === active ? 0 : -1;
+      day.setAttribute("aria-selected", String(value === this.value));
+      if (value === base) day.setAttribute("aria-current", "date"); else day.removeAttribute("aria-current");
+      day.classList.toggle("is-past", value < base);
+      day.classList.toggle("is-today", value === base);
+      day.classList.toggle("is-selected", value === this.value);
+      day.classList.toggle("is-candidate", value === candidate && value !== this.value);
     }
   }
 
   shift(months) {
     const view = monthStart(this.view, months);
-    if (iso(view) < MIN || iso(view) > "2100-12-01") return;
+    if (iso(view) < MIN || iso(view) > LAST_MONTH) return;
     this.view = view;
     this.active = new Date(view.getFullYear(), view.getMonth(), Math.min(this.active.getDate(), daysIn(view)));
     this.renderMonth();
   }
 
   focusDay() {
-    const value = iso(this.active);
-    [...this.grid.querySelectorAll("[data-date]")].find(day => day.dataset.date === value)?.focus();
+    this.dayButton(iso(this.active))?.focus();
   }
 
-  // Arrows move by day and week, Home/End to the week's ends, PageUp/PageDown by month (with Shift by year).
   gridKey(event) {
     const day = event.target.closest?.("[data-date]");
     if (!day) return;
@@ -269,19 +270,19 @@ class DatePicker {
     event.preventDefault();
     if (!inRange(iso(next))) return;
     this.active = next;
-    if (next.getMonth() !== this.view.getMonth() || next.getFullYear() !== this.view.getFullYear()) { this.view = monthStart(next); this.renderMonth(); }
-    else for (const cell of this.grid.querySelectorAll("[data-date]")) cell.tabIndex = cell.dataset.date === iso(next) ? 0 : -1;
+    if (next.getMonth() !== this.view.getMonth() || next.getFullYear() !== this.view.getFullYear()) this.view = monthStart(next);
+    this.renderMonth();
     this.focusDay();
   }
 
-  // The preview names the parsed date; the calendar moves to it. Nothing commits until Enter.
   onType() {
     const parsed = this.typed = parseDate(this.input.value), preview = this.preview;
     preview.replaceChildren(); preview.hidden = !parsed;
     if (parsed?.value) {
+      const base = today();
       preview.dataset.state = "ok";
-      append(preview, "span", "orbit-ui-date-picker-preview-date", formatDate(parsed.value, { relative: false }));
-      append(preview, "span", "orbit-ui-date-picker-preview-relative", relativeDays(parsed.value));
+      append(preview, "span", "orbit-ui-date-picker-preview-date", formatDate(parsed.value, { relative: false, base }));
+      append(preview, "span", "orbit-ui-date-picker-preview-relative", relativeDays(parsed.value, base));
       append(preview, "span", "orbit-ui-date-picker-preview-hint", t("Press Enter to set"));
       this.active = fromIso(parsed.value); this.view = monthStart(this.active);
     } else if (parsed) {
@@ -289,76 +290,69 @@ class DatePicker {
       preview.textContent = t(parsed.error === "range" ? "Choose a date between 2000 and 2100" : "Unrecognized date");
     }
     this.renderMonth();
-    this.place();
   }
 
   commitTyped() {
     const parsed = parseDate(this.input.value);
     if (parsed?.value) this.pick(parsed.value);
-    else if (!parsed) this.close({ focus: true });
+    else if (!parsed) this.close();
   }
 
-  trapTab(event) {
-    if (event.key !== "Tab") return;
-    const items = [...this.root.querySelectorAll("input, button")].filter(item => !item.disabled && item.tabIndex >= 0);
-    const first = items[0], last = items.at(-1), active = this.doc.activeElement;
-    if (event.shiftKey ? active === first : active === last) { event.preventDefault(); (event.shiftKey ? last : first)?.focus(); }
+  usable() {
+    return this.anchor.isConnected && !this.anchor.disabled;
   }
 
   pick(value) {
     if (!fromIso(value) || !inRange(value)) return;
-    this.close({ focus: true });
+    if (!this.usable()) { this.close("anchor"); return; }
+    this.close("pick");
     this.onPick?.(value);
   }
 
-  // commit: leaving by an outside click keeps a complete typed date (year, month and day), as a native field would.
-  close({ commit = false, focus = false } = {}) {
-    if (this.closed) return;
-    this.closed = true;
-    if (uiState(this.doc).datePicker === this) uiState(this.doc).datePicker = null;
-    const typed = commit ? parseDate(this.input?.value) : null;
-    this.root?.remove();
-    if (this.scope) this.keymap.popScope(this.scope);
-    this.doc.removeEventListener("pointerdown", this.onPointer, true);
-    this.doc.removeEventListener("scroll", this.onMove, true);
-    this.win.removeEventListener("resize", this.onMove);
-    this.win.clearInterval(this.timer);
-    this.anchor.setAttribute?.("aria-expanded", "false");
-    if (focus && this.anchor.isConnected && !this.anchor.disabled) this.anchor.focus({ preventScroll: true });
+  clear() {
+    if (!this.usable()) { this.close("anchor"); return; }
+    this.close("clear");
+    this.onClear?.();
+  }
+
+  close(reason = "close") {
+    this.handle?.close(reason);
+  }
+
+  closed(reason) {
+    if (!COMMIT_ON_CLOSE.has(reason) || !this.input || !this.usable()) return;
+    const typed = parseDate(this.input.value);
     if (typed?.complete && typed.value !== this.value) this.onPick?.(typed.value);
   }
 }
 
-function openDatePicker(anchor, { value = "", onPick, onClear } = {}) {
-  const state = uiState(anchor?.ownerDocument);
-  state.datePicker?.close();
-  const picker = new DatePicker(anchor, { value: fromIso(value) ? value : "", onPick, onClear });
-  state.datePicker = picker;
+function openDatePicker(anchor, { value = "", onPick, onClear, owner } = {}) {
+  ensureKitStyles(anchor, "dates");
+  const picker = new DatePicker(anchor, { value: fromIso(value) ? value : "", onPick, onClear, owner });
   picker.open();
   return () => picker.close();
 }
 
-function dateField(parent, { value = "", onChange, placeholder = t("Choose a date"), disabled = false, label = "", overdue, className = "" } = {}) {
-  const doc = parent.ownerDocument, field = create(doc, "button", `orbit-ui-date-field${className ? ` ${className}` : ""}`);
+function dateField(parent, { value = "", onChange, placeholder = t("Choose a date"), disabled = false, label = "", overdue, className = "", owner } = {}) {
+  const doc = parent.ownerDocument;
+  ensureKitStyles(doc, "dates");
+  const field = create(doc, "button", `orbit-ui-date-field${className ? ` ${className}` : ""}`);
   field.type = "button";
   field.setAttribute("aria-haspopup", "dialog"); field.setAttribute("aria-expanded", "false");
-  setIcon?.(append(field, "span", "orbit-ui-date-field-icon"), "calendar");
+  kit.fillIcon(append(field, "span", "orbit-ui-date-field-icon"), "calendar");
   const text = append(field, "span", "orbit-ui-date-field-text");
-  // The accessible name ("Due date: Oct 28") comes from a hidden span, not aria-label: Obsidian turns aria-label into
-  // a hover tooltip that would cover the open picker.
   const name = label ? append(field, "span", "orbit-ui-date-field-name") : null;
   if (name) { name.id = `orbit-ui-date-field-${++uiState(doc).pickerSerial}`; field.setAttribute("aria-labelledby", name.id); }
   let date = "";
   const render = () => {
-    const late = Boolean(date) && (typeof overdue === "function" ? overdue(date) : date < iso(today()));
-    const shown = date ? formatDate(date) : placeholder, full = date ? formatDate(date, { relative: false }) : placeholder;
+    const base = today();
+    const late = Boolean(date) && (typeof overdue === "function" ? overdue(date) : date < iso(base));
+    const shown = date ? formatDate(date, { base }) : placeholder, full = date ? formatDate(date, { relative: false, base }) : placeholder;
     text.textContent = shown;
     field.dataset.state = !date ? "empty" : late ? "overdue" : "set";
-    // "Today" or "Tomorrow" shows the full date on hover.
     if (shown !== full) field.title = full; else field.removeAttribute?.("title");
     if (name) name.textContent = t("{field}: {value}", { field: label, value: date ? full : t("Not set") });
   };
-  // Stored dates outside the commit range still display; new choices are checked by the picker.
   Object.defineProperty(field, "value", { configurable: true, get: () => date, set: next => { date = fromIso(next) ? next : ""; render(); } });
   field.value = value;
   field.disabled = Boolean(disabled);
@@ -371,9 +365,7 @@ function dateField(parent, { value = "", onChange, placeholder = t("Choose a dat
   };
   field.addEventListener("click", () => {
     if (field.disabled) return;
-    const state = uiState(doc);
-    if (state.datePicker?.anchor === field) state.datePicker.close({ focus: true });
-    else openDatePicker(field, { value: date, onPick: choose, onClear: () => choose("") });
+    openDatePicker(field, { value: date, onPick: choose, onClear: () => choose(""), owner });
   });
   parent.appendChild(field);
   return field;

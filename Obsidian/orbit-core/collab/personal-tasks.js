@@ -1,20 +1,13 @@
 "use strict";
-// This module owns only delimited task blocks. Text outside those blocks is never regenerated.
 const { createHash } = require("node:crypto");
-const { t } = require("../runtime/i18n");
-// core.js loads markdown.js, which loads this module; look the helper up at call time so the cycle never sees a
-// half-initialized core.
 const { safeNotePath } = require("../storage/vault-paths");
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const LOGIN = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const STATUSES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
-const TITLES = ["Backlog", "To do", "In progress", "In review", "Done", "Canceled"];
+const SECTION_TITLES = Object.freeze(["待规划", "待处理", "进行中", "待验收", "已完成", "已取消"]);
 const BEGIN = "<!-- orbit-tasks:begin -->", END = "<!-- orbit-tasks:end -->", META = "<!-- orbit-meta -->";
-// Generated lines are a shared data format: every member's device must write identical bytes, so these labels
-// and the comment clock (team time, UTC+08:00) never follow the local UI language or time zone.
 const LABEL = Object.freeze({ parent: "↳ 父任务", assignees: "负责", priority: "优先级", due: "截止", documents: "文档", source: "来源", comments: "评论", deleted: "（已删除）" });
 const PRIORITY_LABEL = Object.freeze({ low: "低", medium: "中", high: "高", urgent: "紧急" });
-// The one neutral line in Orbit-managed member files (任务与待办.md, 个人看板.md); vault data, not UI text.
 const MANAGED_NOTICE = "> [!info] 由 Orbit 自动维护，请在看板中编辑任务。";
 const TEAM_OFFSET_MS = 8 * 60 * 60 * 1000;
 const hash = text => createHash("sha256").update(text).digest("hex");
@@ -24,7 +17,7 @@ const FENCE_RE = /^\s*(?:>\s*)*(`{3,}|~{3,})(.*)$/;
 function maskCodeFences(raw) {
   if (!raw.includes("```") && !raw.includes("~~~")) return raw;
   const chunks = [];
-  let fence = null, pos = 0, copyStart = 0;
+  let fence = null, pos = 0, copyStart = 0, backticks = -2, tildes = -2, closer = -2;
   while (pos <= raw.length) {
     const nl = raw.indexOf("\n", pos);
     const lineEnd = nl === -1 ? raw.length : nl;
@@ -33,17 +26,20 @@ function maskCodeFences(raw) {
     let masked = false;
     if (fence) {
       masked = true;
-      if (raw.indexOf(fence, pos) !== -1 && raw.indexOf(fence, pos) < bodyEnd) {
+      if (closer !== -1 && closer < pos) closer = raw.indexOf(fence, pos);
+      if (closer !== -1 && closer < bodyEnd) {
         const marker = FENCE_RE.exec(raw.slice(pos, bodyEnd));
         if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
       }
     } else {
-      const bt = raw.indexOf("```", pos), tl = raw.indexOf("~~~", pos);
-      if ((bt !== -1 && bt < bodyEnd) || (tl !== -1 && tl < bodyEnd)) {
+      if (backticks !== -1 && backticks < pos) backticks = raw.indexOf("```", pos);
+      if (tildes !== -1 && tildes < pos) tildes = raw.indexOf("~~~", pos);
+      if ((backticks !== -1 && backticks < bodyEnd) || (tildes !== -1 && tildes < bodyEnd)) {
         const marker = FENCE_RE.exec(raw.slice(pos, bodyEnd));
         if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
           masked = true;
           fence = marker[1];
+          closer = -2;
         }
       }
     }
@@ -64,26 +60,21 @@ function maskCodeFences(raw) {
 const encodeTarget = text => text.replace(/[%\s()<>[\]\\^`]/g, char => ({ "(": "%28", ")": "%29" })[char] || encodeURIComponent(char));
 const linkLabel = text => String(text).replace(/[\\[\]]/g, "\\$&").replace(/</g, "&lt;").replace(/\s+/g, " ").trim();
 function noteLink(label, path, fragment = "") { return `[${linkLabel(label)}](${path ? encodeTarget(path) : ""}${fragment ? `#${fragment}` : ""})`; }
-// One readable line under the checkbox; machine data stays in the metadata comment. Same-note parents use a block link
-// that survives status moves; other notes are linked by vault path so Obsidian can update them on rename.
 function metaLine(data, context = {}) {
   const parts = [], parent = data.parentId ? context.parent : null;
   if (parent?.title) parts.push(`${LABEL.parent}：${parent.blockId ? noteLink(parent.title, parent.path && parent.path !== context.path ? parent.path : "", `^${parent.blockId}`) : parent.path ? noteLink(parent.title, parent.path) : linkLabel(parent.title)}`);
   if (data.assignees.length) parts.push(`${LABEL.assignees}：${data.assignees.map(login => `@${login}`).join(" ")}`);
   if (PRIORITY_LABEL[data.priority]) parts.push(`${LABEL.priority}：${PRIORITY_LABEL[data.priority]}`);
   if (data.due) parts.push(`${LABEL.due}：${data.due}`);
-  // Linked documents stay readable links in the member file: 文档：[name](path) · [name](path).
   if (data.links?.length) parts.push(`${LABEL.documents}：${data.links.map(path => noteLink(path.split("/").at(-1).replace(/\.md$/i, ""), path)).join(" · ")}`);
   if (data.sourceId && data.note) {
     const heading = data.sourceHeading || "", name = data.note.split("/").at(-1).replace(/\.md$/i, "");
     const shown = heading.replace(/(^|\s)@(?:\{[^{}\r\n]*\}|[\p{L}\p{N}_-]+)/gu, "$1").replace(/\s+/g, " ").trim();
-    // Obsidian matches heading links after replacing its reserved link characters with spaces.
     const target = heading.replace(/%%|\[\[|\]\]|[#|^\\:[\]]/g, " ").replace(/\s+/g, " ").trim();
     parts.push(`${LABEL.source}：${noteLink(shown ? `${name} › ${shown}` : name, data.note, data.sourceBlock ? `^${data.sourceBlock}` : target ? encodeTarget(target) : "")}`);
   }
   return parts.length ? `${parts.join(" · ")} ${META}` : "";
 }
-// True when a task block's meta line names its parent with another title than `title` (the parent was renamed since).
 function staleParentLabel(text, title) {
   const line = String(text || "").split(/\r?\n/).find(row => /<!-- orbit-meta -->\s*$/.test(row)), prefix = `${LABEL.parent}：`;
   if (!line?.startsWith(prefix) || typeof title !== "string" || !title) return false;
@@ -95,8 +86,6 @@ function parentContext(parsed, data, context = {}) {
   const parent = parsed?.tasks.find(task => task.data.id === data.parentId);
   return { ...context, parent: parent ? { title: parent.data.title, path: context.path || "", blockId: `orbit-${parent.data.id}` } : null };
 }
-// The meta line lives between the checkbox and the first managed region. Insert it only there and never touch a
-// handwritten line; ambiguous copies are left alone.
 function metaEdit(block, task, meta, eol) {
   const from = task.primaryEnd - task.start, region = /^<!-- orbit-(?:content|comments):begin\b/m.exec(block.slice(from));
   const to = region ? from + region.index : task.closeStart - task.start;
@@ -116,26 +105,16 @@ function stableJson(value) {
     ? Object.fromEntries(Object.keys(item).sort().map(key => [key, sorted(item[key])])) : item;
   return JSON.stringify(sorted(value)).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
 }
-// A member's task list: 任务与待办.md directly in a folder named "<alias> (@<login>)", wherever the member root puts it
-// (0.1.0; builds before 0.1.0 knew only 团队/成员与分工/<member>/).
 const MEMBER_FILE = name => new RegExp(`^(?:[^/]+/)*[^/]+ \\(@[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\\)/${name}$`, "i");
 const TASK_FILE = MEMBER_FILE("任务与待办\\.md");
-// A period page beside it (0.1.0-dev.5): "已完成任务 <YYYY> Q<n>.md" holds the closed tasks that the owner's device rolled
-// out of the live file, as a whole member task document (`orbit_kind: personal-tasks`, the same region and blocks), so
-// every build indexes them with the same IDs. Vault data, not UI text; the name holds no archive word, because sources
-// under an archive segment are never scanned.
 const ROLLED_NAME = "已完成任务", ROLLED_FILE = MEMBER_FILE(`${ROLLED_NAME} \\d{4} Q[1-4]\\.md`);
 function isLiveTaskPath(path) { return typeof path === "string" && TASK_FILE.test(path); }
 function isRolledTaskPath(path) { return typeof path === "string" && ROLLED_FILE.test(path); }
-// A member task document by its path: the live file or one of its period pages.
 function isPersonalTaskPath(path) { return isLiveTaskPath(path) || isRolledTaskPath(path); }
-// The period page of a task last changed at `at` (ms), beside the member task document `path`: by quarter, on the team
-// clock (UTC+08:00), so every device of the member names the same page.
 function rolledTaskPath(path, at) {
   const time = new Date(at + TEAM_OFFSET_MS), folder = path.slice(0, path.lastIndexOf("/") + 1);
   return `${folder}${ROLLED_NAME} ${time.getUTCFullYear()} Q${Math.floor(time.getUTCMonth() / 3) + 1}.md`;
 }
-// A period page's own name, for its heading.
 function rolledTitle(path) { return path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, ""); }
 function validateMetadata(data) {
   if (!data || data.version !== 1 || !ID.test(data.id || "")) throw new Error("Personal task has an invalid orbit_id or metadata version.");
@@ -147,19 +126,11 @@ function validateMetadata(data) {
   for (const field of ["project", "cycle", "due", "note", "decisionId", "sourceId", "sourceBlock", "sourceHeading"]) if (data[field] !== undefined && (typeof data[field] !== "string" || data[field].length > 1024 || data[field].includes("\0"))) throw new Error(`Invalid personal task ${field}.`);
   for (const field of ["decisionId", "sourceId"]) if (data[field] && !ID.test(data[field])) throw new Error(`Invalid personal task ${field}.`);
   for (const field of ["labels", "blockedBy"]) if (data[field] !== undefined && (!Array.isArray(data[field]) || data[field].length > 100 || data[field].some(value => typeof value !== "string" || value.length > 100 || (field === "blockedBy" && !ID.test(value))))) throw new Error(`Invalid personal task ${field}.`);
-  // Optional linked documents. Older builds ignore the field and keep it when they rewrite the metadata.
   if (data.links !== undefined && (!Array.isArray(data.links) || data.links.length > 20 || data.links.some(path => !safeNotePath(path)) || new Set(data.links).size !== data.links.length)) throw new Error("Invalid personal task links.");
-  // Optional linked mentions (Orbit Collab 0.0.6): candidate IDs in the member's chosen order. Builds before 0.0.6 do
-  // not read the field, and keep it when they rewrite the metadata ({ ...data, ...patch }).
   if (data.mentions !== undefined && (!Array.isArray(data.mentions) || data.mentions.length > 100 || data.mentions.some(id => !ID.test(id)) || new Set(data.mentions).size !== data.mentions.length)) throw new Error("Invalid personal task mentions.");
-  // Optional related tasks (0.1.0-dev.5): task IDs, stored once on the task the member was editing; the index gives both
-  // sides `relatedIds`. The readable meta line never shows them. Builds before 0.1.0-dev.5 do not read the field and
-  // keep it when they rewrite the metadata ({ ...data, ...patch }).
   if (data.related !== undefined && (!Array.isArray(data.related) || data.related.length > 100 || data.related.some(id => !ID.test(id) || id === data.id) || new Set(data.related).size !== data.related.length)) throw new Error("Invalid personal task related tasks.");
   if (data.rank !== undefined && !Number.isFinite(data.rank)) throw new Error("Invalid personal task rank.");
   if (data.archived !== undefined && typeof data.archived !== "boolean") throw new Error("Invalid personal task archived value.");
-  // When and by whom the task was created and last changed through Orbit (0.1.0). Builds before 0.1.0 do not read these
-  // fields and keep them when they rewrite the metadata ({ ...data, ...patch }).
   for (const field of ["createdAt", "updatedAt"]) if (data[field] !== undefined && (typeof data[field] !== "string" || data[field].length > 40 || !Number.isFinite(Date.parse(data[field])))) throw new Error(`Invalid personal task ${field}.`);
   for (const field of ["createdBy", "updatedBy"]) if (data[field] !== undefined && !LOGIN.test(data[field])) throw new Error(`Invalid personal task ${field}.`);
 }
@@ -214,6 +185,16 @@ function commentRange(block, id, masked = null) {
 }
 const parsedPersonalCache = new Map();
 const PARSED_PERSONAL_CACHE_MAX = 16;
+const PARSED_PERSONAL_CACHE_MAX_CHARACTERS = 1048576;
+let parsedPersonalCacheCharacters = 0;
+function rememberParsed(raw, value) {
+  if (parsedPersonalCache.has(raw)) parsedPersonalCacheCharacters -= raw.length;
+  parsedPersonalCache.set(raw, value); parsedPersonalCacheCharacters += raw.length;
+  for (const key of parsedPersonalCache.keys()) {
+    if (parsedPersonalCache.size <= PARSED_PERSONAL_CACHE_MAX && parsedPersonalCacheCharacters <= PARSED_PERSONAL_CACHE_MAX_CHARACTERS) break;
+    parsedPersonalCache.delete(key); parsedPersonalCacheCharacters -= key.length;
+  }
+}
 function cloneTaskData(data) {
   const out = { ...data };
   for (const key of ["assignees", "editors", "labels", "blockedBy", "links", "mentions", "related"]) {
@@ -241,10 +222,7 @@ function parsePersonalTasks(raw) {
   const masked = maskCodeFences(raw);
   const begin = uniqueLine(raw, BEGIN, false, masked), end = uniqueLine(raw, END, false, masked);
   if (!begin && !end) {
-    if (cacheable) {
-      if (parsedPersonalCache.size >= PARSED_PERSONAL_CACHE_MAX) parsedPersonalCache.delete(parsedPersonalCache.keys().next().value);
-      parsedPersonalCache.set(raw, null);
-    }
+    if (cacheable) rememberParsed(raw, null);
     return null;
   }
   if (!begin || !end || begin.end > end.start) throw new Error("Invalid personal task region; no text was rewritten.");
@@ -312,14 +290,13 @@ function parsePersonalTasks(raw) {
   if (endings.length !== tasks.length) throw new Error("Unmatched personal task delimiters; preserve all blocks.");
   const result = { begin, end, headings, tasks };
   if (cacheable) {
-    if (parsedPersonalCache.size >= PARSED_PERSONAL_CACHE_MAX) parsedPersonalCache.delete(parsedPersonalCache.keys().next().value);
-    parsedPersonalCache.set(raw, result);
+    rememberParsed(raw, result);
     return cloneParsedPersonal(result);
   }
   return result;
 }
 function emptyRegion(eol = "\n") {
-  return `${BEGIN}${eol}${STATUSES.map((status, i) => `${eol}## ${t(TITLES[i])} <!-- orbit-status-section:${status} -->${eol}${eol}`).join("")}${END}${eol}`;
+  return `${BEGIN}${eol}${STATUSES.map((status, i) => `${eol}## ${SECTION_TITLES[i]} <!-- orbit-status-section:${status} -->${eol}${eol}`).join("")}${END}${eol}`;
 }
 function metadataLine(data) { validateMetadata(data); return `<!-- orbit-task:${stableJson(data)} -->`; }
 function taskBlock(data, content = "", eol = "\n", context = {}) {
@@ -327,10 +304,8 @@ function taskBlock(data, content = "", eol = "\n", context = {}) {
   const meta = metaLine(data, context);
   return `${metadataLine(data)}${eol}- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${data.id}${eol}${eol}${meta ? `${meta}${eol}` : ""}<!-- orbit-content:begin -->${eol}${content.replace(/\r?\n/g, eol)}${eol}<!-- orbit-content:end -->${eol}<!-- orbit-task:end ${data.id} -->${eol}`;
 }
-// New blocks and status moves go to the top of their section (0.1.0), below the heading and its blank line, so the
-// newest task reads first. Builds before 0.1.0 append at the end of the section; both orders parse the same.
-function insertBlock(raw, block, status) {
-  const parsed = parsePersonalTasks(raw), index = STATUSES.indexOf(status);
+function insertBlock(raw, block, status, parsed = parsePersonalTasks(raw)) {
+  const index = STATUSES.indexOf(status);
   if (!parsed || index < 0) throw new Error("Missing task region or invalid status.");
   const eol = eolOf(raw), limit = parsed.headings[index + 1]?.start ?? parsed.end.start;
   let at = Math.min(parsed.headings[index].end, limit);
@@ -339,10 +314,13 @@ function insertBlock(raw, block, status) {
 }
 function appendTask(raw, data, content = "", context = {}) {
   const eol = eolOf(raw);
-  if (!parsePersonalTasks(raw)) raw += `${raw && !raw.endsWith("\n") ? eol : ""}${eol}${emptyRegion(eol)}`;
-  const parsed = parsePersonalTasks(raw);
+  let parsed = parsePersonalTasks(raw);
+  if (!parsed) {
+    raw += `${raw && !raw.endsWith("\n") ? eol : ""}${eol}${emptyRegion(eol)}`;
+    parsed = parsePersonalTasks(raw);
+  }
   if (parsed.tasks.some(task => task.data.id === data.id)) throw new Error("Task already exists; nothing was overwritten.");
-  return insertBlock(raw, taskBlock(data, content, eol, parentContext(parsed, data, context)), data.status);
+  return insertBlock(raw, taskBlock(data, content, eol, parentContext(parsed, data, context)), data.status, parsed);
 }
 function updatePersonalTask(raw, id, patch, context = {}) {
   const parsed = parsePersonalTasks(raw), task = parsed?.tasks.find(item => item.data.id === id);
@@ -356,7 +334,6 @@ function updatePersonalTask(raw, id, patch, context = {}) {
     const range = contentRange(block); if (!range) throw new Error("Task content region is missing; preserve its manual text.");
     edits.push({ ...range, text: patch.description.replace(/\r?\n/g, eol) + eol });
   }
-  // Replace only the primary checkbox line, never any subordinate checklist or prose.
   if (patch.title !== undefined || patch.status !== undefined) {
     const start = task.primaryStart - task.start, end = task.primaryEnd - task.start;
     edits.push({ start, end, text: `- [${data.status === "done" ? "x" : " "}] ${data.title} ^orbit-${id}` });
@@ -366,14 +343,11 @@ function updatePersonalTask(raw, id, patch, context = {}) {
   for (const edit of edits.sort((a, b) => b.start - a.start)) block = block.slice(0, edit.start) + edit.text + block.slice(edit.end);
   block = metadataLine(data) + eol + block.slice(task.metadataEnd - task.start);
   if (data.status !== task.section) {
-    // Take the separator line that insertion added with the block, so repeated moves do not pile up blank lines.
     const end = task.end + (raw.startsWith("\r\n", task.end) ? 2 : raw[task.end] === "\n" ? 1 : 0);
     return insertBlock(raw.slice(0, task.start) + raw.slice(end), block, data.status);
   }
   return raw.slice(0, task.start) + block + raw.slice(task.end);
 }
-// Takes whole task blocks out of a member task document: { raw, blocks } with the text that remains and the blocks
-// ({ data, text }) in their order. A block leaves with the separator line that insertion added, like a status move.
 function removeBlocks(raw, ids) {
   const parsed = parsePersonalTasks(raw), wanted = new Set(ids), tasks = (parsed?.tasks || []).filter(task => wanted.has(task.data.id));
   if (tasks.length !== wanted.size) throw new Error("A task block to move is no longer in its note.");
@@ -384,8 +358,6 @@ function removeBlocks(raw, ids) {
   }
   return { raw: next, blocks: tasks.map(task => ({ data: task.data, text: task.text })) };
 }
-// Puts whole blocks (from removeBlocks) into a member task document, each in the section of its status, in their order.
-// The text of a block is kept byte for byte: description, comments and their digest move as they are.
 function insertBlocks(raw, blocks) {
   const parsed = parsePersonalTasks(raw);
   if (!parsed) throw new Error("Missing task region or invalid status.");
@@ -411,7 +383,6 @@ function projectComments(comments, taskId, eol = "\n") {
   const children = new Map();
   for (const record of items) { const parent = record.values.parentId || ""; if (!children.has(parent)) children.set(parent, []); children.get(parent).push(record); }
   for (const list of children.values()) list.sort((a, b) => createdAt(a).localeCompare(createdAt(b)) || a.id.localeCompare(b.id));
-  // Deleted comments are omitted; one keeps a bare placeholder only while live replies still hang below it.
   const visible = new Map(), shown = record => {
     if (!visible.has(record.id)) visible.set(record.id, !record.values.deleted || (children.get(record.id) || []).some(shown));
     return visible.get(record.id);
@@ -440,7 +411,6 @@ function createdAt(record) {
 }
 function teamTime(at) { const time = Date.parse(at); return Number.isFinite(time) ? new Date(time + TEAM_OFFSET_MS).toISOString().slice(0, 16).replace("T", " ") : ""; }
 function commentRows(text) {
-  // Escape managed delimiters and this task's anchor; close a dangling fence so it cannot hide the delimiters below.
   const rows = text.replace(/\r\n?/g, "\n").replace(/<!--/g, "&lt;!--").replace(/\^(orbit-[0-9a-f-]{36}[ \t]*)$/gm, "&#94;$1").split("\n");
   let fence = null;
   for (const row of rows) {
@@ -462,4 +432,4 @@ function syncComments(raw, id, comments) {
   const start = task.start + (range?.start ?? task.closeStart - task.start), end = task.start + (range?.end ?? task.closeStart - task.start);
   return raw.slice(0, start) + next + raw.slice(end);
 }
-module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, MEMBER_FILE, isPersonalTaskPath, isLiveTaskPath, isRolledTaskPath, rolledTaskPath, rolledTitle, staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, removeBlocks, insertBlocks, syncComments, projectComments };
+module.exports = { STATUSES, BEGIN, END, MANAGED_NOTICE, MEMBER_FILE, PARSED_PERSONAL_CACHE_MAX_CHARACTERS, isPersonalTaskPath, isLiveTaskPath, isRolledTaskPath, rolledTaskPath, rolledTitle, staleParentLabel, stableJson, parsePersonalTasks, emptyRegion, appendTask, updatePersonalTask, removeBlocks, insertBlocks, syncComments, projectComments };

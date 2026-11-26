@@ -1,11 +1,5 @@
 "use strict";
 
-/**
- * Collab store layout paths (layout 1 `Agent/collaboration`, layout 2 `Collaboration/`).
- * Incorporates `V3-32` fixes: exact-first root resolution, TFolder filtering in `childNames`,
- * adapter verification in `layoutAt`, and canonical `"Collaboration"` default root spelling.
- */
-
 const { monthOf: baseMonthOf, monthFolder } = require("../storage/store-layout");
 
 const LEGACY_ROOT = "Agent/collaboration";
@@ -129,10 +123,6 @@ function storePath(layout, key) {
   return `${rootOf(layout)}/${entry[layout - 1]}`;
 }
 
-function storePaths(layout) {
-  return Object.freeze(Object.fromEntries(Object.keys(PLACES).map(key => [key, storePath(layout, key)])));
-}
-
 function monthOf(at) {
   return typeof at === "string" ? baseMonthOf(at) : "";
 }
@@ -165,7 +155,7 @@ async function layoutAt(adapter, names = null) {
           const seg = String(entry).split("/").filter(Boolean).at(-1);
           if (seg) folders.add(seg);
         }
-      } catch { /* Ignore listing errors and probe candidates directly. */ }
+      } catch {}
     }
     const candidates = [];
     for (const candidate of folders) {
@@ -259,15 +249,8 @@ function recordFile(app, key, id, extension = "json") {
       const file = vault.getAbstractFileByPath(`${folder.path}/${id}.${extension}`);
       if (file) return file;
     }
-  } catch { /* An unloading vault has no index. */ }
+  } catch {}
   return null;
-}
-
-async function initLayout(app) {
-  setLayout(layoutOf(app));
-  const names = childNames(app);
-  setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
-  return active;
 }
 
 function watchLayout(plugin, onSwitch = null) {
@@ -297,9 +280,18 @@ function watchLayout(plugin, onSwitch = null) {
   return check;
 }
 
-async function followLayout(plugin, onSwitch = null) {
-  watchLayout(plugin, onSwitch);
-  return initLayout(plugin.app);
+async function initLayout(app) {
+  setLayout(layoutOf(app));
+  const names = childNames(app);
+  setLayout(await layoutAt(app?.vault?.adapter, names.length ? names : null));
+  return active;
+}
+
+function followLayout(plugin, onSwitch = null) {
+  const check = watchLayout(plugin, onSwitch);
+  setLayout(layoutOf(plugin.app));
+  void check();
+  return Promise.resolve(active);
 }
 
 module.exports = {
@@ -319,7 +311,6 @@ module.exports = {
   MONTHLY,
   rootOf,
   storePath,
-  storePaths,
   monthOf,
   recordPath,
   monthFolder,
@@ -336,8 +327,8 @@ module.exports = {
   recordAt,
   recordName,
   recordFile,
-  initLayout,
   watchLayout,
+  initLayout,
   followLayout,
 };
 Object.defineProperty(module.exports, "MARKER", { get: markerPath, enumerable: true });

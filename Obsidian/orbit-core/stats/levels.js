@@ -1,9 +1,5 @@
 "use strict";
 
-/**
- * Isolated heatmap quantization leaf (`V2-ARCH-02`, `PERF-03`) so charts do not pull the full stats engine.
- */
-
 function levelsOf(values, steps = 4) {
   const sorted = Array.from(values || [], Number)
     .filter(value => Number.isFinite(value) && value > 0)

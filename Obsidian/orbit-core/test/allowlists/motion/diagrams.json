@@ -1,0 +1,5 @@
+[
+  "duration | diagrams/styles.css | .orbit-diagrams-scroller | animation: orbit-diagram-fade linear both",
+  "keyframes | diagrams/styles.css | @keyframes orbit-diagram-fade | --orbit-diagram-fade-end",
+  "keyframes | diagrams/styles.css | @keyframes orbit-diagram-fade | --orbit-diagram-fade-start"
+]

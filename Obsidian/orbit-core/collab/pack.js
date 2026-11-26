@@ -101,8 +101,6 @@ function settleTimes(active, limit) {
 module.exports = {
   TOPIC_KINDS,
   textBytes,
-  packTopics,
-  packHeader,
   packIndex,
   packBody,
   references,

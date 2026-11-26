@@ -1,7 +1,6 @@
 'use strict';
 
 const {
-  AbstractInputSuggest,
   PluginSettingTab,
   Setting,
   SettingGroup,
@@ -22,41 +21,45 @@ const {
   CORE_SWITCHER_EXAMPLES,
   DEVICE_EXAMPLES,
   VAULT_EXAMPLES,
+  errorInfo,
   isHiddenPath,
   parseExtensions,
 } = require('./settings-core');
 const { STRINGS, getT } = require('./strings-core');
-const { HistoryModal, PathSuggest } = require('./modals');
+const { HistoryModal, PathSuggest, hasListedEntries, loadingKit } = require('./modals');
 
-// A titled group of settings; Obsidian 1.11 and later draw it as one card. `cls` marks the
-// group, so that the core features can stand apart.
 function settingGroup(containerEl, heading, cls = null) {
-  if (typeof SettingGroup === 'function') {
-    const group = new SettingGroup(containerEl).setHeading(heading);
-    if (cls) {
-      if (typeof group.addClass === 'function') group.addClass(cls);
-      else group.groupEl?.addClass?.(cls);
-    }
-    return (build) => {
-      let added;
-      group.addSetting((setting) => {
-        added = setting;
-        build(setting);
-      });
-      return added;
-    };
+  const group = new SettingGroup(containerEl).setHeading(heading);
+  if (cls) {
+    if (typeof group.addClass === 'function') group.addClass(cls);
+    else group.groupEl?.addClass?.(cls);
   }
-  const parent = cls ? containerEl.createDiv({ cls }) : containerEl;
-  new Setting(parent).setName(heading).setHeading();
   return (build) => {
-    const setting = new Setting(parent);
-    build(setting);
-    return setting;
+    let added;
+    group.addSetting((setting) => {
+      added = setting;
+      build(setting);
+    });
+    return added;
   };
 }
 
-// Below a setting's explanation: its default value, given as `value` text or as `codes`,
-// then examples folded away, each a pattern or value with what it does.
+const settledActions = new WeakMap();
+
+function busyAction(plugin, button, task, settle) {
+  const { runBusy } = loadingKit();
+  const running = runBusy(button?.buttonEl, task);
+  if (!settledActions.has(running)) {
+    settledActions.set(running, running
+      .catch((error) => {
+        console.error('Orbit Split View: a settings action failed', error);
+        plugin?.report?.('warn', 'settings.action', undefined, { error: errorInfo(error) });
+      })
+      .finally(settle));
+  }
+  return settledActions.get(running);
+}
+
 function addHelp(el, { value = '', codes = null, examples = [], open = false }) {
   const t = getT();
   const line = el.createDiv({ cls: 'split-explorer-default' });
@@ -86,6 +89,8 @@ class SplitExplorerSettingTab extends PluginSettingTab {
     this.icon = 'rows-2';
     this.drafts = {};
     this.saves = new Set();
+    this.recentLoad = null;
+    this.recentSurface = null;
   }
 
   defaults() {
@@ -100,6 +105,7 @@ class SplitExplorerSettingTab extends PluginSettingTab {
     const { containerEl } = this;
     const scroll = containerEl.scrollTop;
     this.cancelSaves(true);
+    this.stopRecent();
     containerEl.empty();
     containerEl.addClass('split-explorer-settings');
     this.policy = this.plugin?.suite?.policyState?.() ?? null;
@@ -116,6 +122,7 @@ class SplitExplorerSettingTab extends PluginSettingTab {
 
   hide() {
     this.cancelSaves(true);
+    this.stopRecent();
     this.plugin.historyViews.delete(this.redrawRecent);
     this.plugin.settleGit?.();
     super.hide?.();
@@ -293,10 +300,8 @@ class SplitExplorerSettingTab extends PluginSettingTab {
       if (plugin.vaultConflict) {
         status.addClass('split-explorer-warning');
         status.setText(t.conflict);
-        setting.addButton((button) => button.setButtonText(t.resolve).setWarning().onClick(async () => {
-          await plugin.resolveConflict();
-          this.display();
-        }));
+        setting.addButton((button) => button.setButtonText(t.resolve).setWarning()
+          .onClick(() => busyAction(plugin, button, () => plugin.resolveConflict(), () => this.display())));
       } else {
         status.setText(plugin.vaultText === null ? t.vaultNone : t.vaultCount(ruleLinesOf(plugin.vaultText).filter((line) => !line.startsWith('#')).length));
       }
@@ -313,10 +318,8 @@ class SplitExplorerSettingTab extends PluginSettingTab {
       add((setting) => this.markShared(setting
         .setName(t.shareName)
         .setDesc(t.shareDesc(count))
-        .addButton((button) => button.setButtonText(t.share).onClick(async () => {
-          await plugin.shareDeviceRules();
-          this.display();
-        })), 'rules'));
+        .addButton((button) => button.setButtonText(t.share)
+          .onClick(() => busyAction(plugin, button, () => plugin.shareDeviceRules(), () => this.display()))), 'rules'));
     }
 
     add((setting) => {
@@ -325,7 +328,7 @@ class SplitExplorerSettingTab extends PluginSettingTab {
       const check = (path) => result.setText(path.trim() ? this.explainPath(path.trim()) : '');
       setting.addText((text) => {
         text.setPlaceholder(t.checkPlaceholder).onChange(check);
-        if (typeof AbstractInputSuggest === 'function') new PathSuggest(this.app, text.inputEl, check);
+        new PathSuggest(this.app, text.inputEl, check);
       });
     });
   }
@@ -456,22 +459,41 @@ class SplitExplorerSettingTab extends PluginSettingTab {
 
     const recentEl = containerEl.createDiv({ cls: 'split-explorer-recent' });
     plugin.historyViews.delete(this.redrawRecent);
-    this.redrawRecent = () => this.renderRecent(recentEl);
+    this.redrawRecent = () => this.recentLoad?.request(() => plugin.loadHistory(), { quiet: true });
     plugin.historyViews.add(this.redrawRecent);
     this.renderRecent(recentEl);
   }
 
-  async renderRecent(recentEl) {
+  renderRecent(recentEl) {
+    const { createLoadState, loadSurface } = loadingKit();
+    this.stopRecent();
+    const surface = loadSurface(recentEl, {
+      skeleton: { shape: 'rows', count: RECENT_CHANGES },
+      render: (content, entries) => this.drawRecent(content, entries),
+      renderEmpty: (box) => this.drawRecent(box, []),
+      label: getT().recent,
+    });
+    this.recentSurface = surface;
+    this.recentLoad = createLoadState({ isEmpty: (entries) => !hasListedEntries(entries), onChange: (snapshot) => surface.update(snapshot) });
+    this.recentLoad.request(() => this.plugin.loadHistory());
+  }
+
+  drawRecent(content, entries) {
     const t = getT();
     const { plugin } = this;
-    const entries = await plugin.loadHistory();
-    if (!recentEl.isConnected) return;
-    recentEl.empty();
+    content.empty();
     const listed = entries.filter((entry) => entry.type !== 'rename');
-    const add = settingGroup(recentEl, t.recent);
+    const add = settingGroup(content, t.recent);
     if (plugin.historyReadFailed) add((setting) => setting.setDesc(t.historyBlocked));
     else if (listed.length === 0) add((setting) => setting.setDesc(t.recentNone));
     else plugin.renderEntries(add, listed.slice(0, RECENT_CHANGES), entries);
+  }
+
+  stopRecent() {
+    this.recentLoad?.destroy();
+    this.recentSurface?.destroy();
+    this.recentLoad = null;
+    this.recentSurface = null;
   }
 
   renderGit(containerEl) {
@@ -489,10 +511,8 @@ class SplitExplorerSettingTab extends PluginSettingTab {
         union.controlEl.createDiv({ cls: 'split-explorer-rule-status', text: t.unionDone });
         return;
       }
-      union.addButton((button) => button.setButtonText(t.unionAdd).onClick(async () => {
-        await plugin.addUnionLine();
-        this.display();
-      }));
+      union.addButton((button) => button.setButtonText(t.unionAdd)
+        .onClick(() => busyAction(plugin, button, () => plugin.addUnionLine(), () => this.display())));
     });
   }
 
@@ -509,6 +529,15 @@ class SplitExplorerSettingTab extends PluginSettingTab {
           this.display();
         }));
     this.markShared(setting, 'language');
+  }
+
+  async saveDraft(scope, draft) {
+    let saved;
+    if (scope === 'hidden') saved = await this.plugin.saveHiddenEdit(draft.value, draft.before);
+    else if (scope === 'switcher') saved = await this.plugin.saveSwitcherEdit(draft.value, draft.before);
+    else saved = await this.plugin.saveRulesEdit(scope, draft.value, draft.before);
+    if (saved && this.drafts[scope] === draft) delete this.drafts[scope];
+    return saved;
   }
 
   deferSave(callback, delay) {
@@ -542,18 +571,10 @@ class SplitExplorerSettingTab extends PluginSettingTab {
     });
     setting.addButton((button) => {
       saveButton = button;
-      button.setButtonText(t.save).setCta().setDisabled(!this.drafts[scope]).onClick(async () => {
+      button.setButtonText(t.save).setCta().setDisabled(!this.drafts[scope]).onClick(() => {
         const draft = this.drafts[scope];
-        if (!draft) return;
-        button.setDisabled(true);
-        let saved;
-        if (scope === 'hidden') {
-          saved = await this.plugin.saveHiddenEdit(draft.value, draft.before);
-        } else if (scope === 'switcher') {
-          saved = await this.plugin.saveSwitcherEdit(draft.value, draft.before);
-        } else saved = await this.plugin.saveRulesEdit(scope, draft.value, draft.before);
-        if (saved && this.drafts[scope] === draft) delete this.drafts[scope];
-        this.display();
+        if (!draft) return undefined;
+        return busyAction(this.plugin, button, () => this.saveDraft(scope, draft), () => this.display());
       });
     });
     setting.addButton((button) => {

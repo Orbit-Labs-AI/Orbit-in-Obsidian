@@ -1,0 +1,156 @@
+import { afterEach, describe, it } from "node:test";
+import assert from "node:assert/strict";
+
+import { createEnvironment, loadOrbitModule } from "./helpers/kit-dom.mjs";
+
+const KIT_KEY = Symbol.for("orbit.kitStyles.v1");
+
+function obsidianHost(environment) {
+  const notices = [];
+  class Modal {
+    constructor(app) {
+      this.app = app;
+      this.modalEl = environment.element("div", { className: "modal" });
+      this.contentEl = environment.element("div", { parent: this.modalEl, className: "modal-content" });
+      this.titleEl = { setText: text => { this.title = text; } };
+    }
+    open() { this.isOpen = true; this.onOpen(); }
+    close() { if (!this.isOpen) return; this.isOpen = false; this.onClose(); this.modalEl.remove(); }
+  }
+  class Notice { constructor(message) { notices.push(message); } }
+  return { notices, Modal, Notice };
+}
+
+function setup(options = {}) {
+  const environment = createEnvironment(options);
+  const host = obsidianHost(environment);
+  const pickers = loadOrbitModule("ui/pickers.js", { build: "0.1.0-dev.12+2026.11.22", obsidian: { Modal: host.Modal, Notice: host.Notice } });
+  return Object.assign(environment, { pickers, notices: host.notices });
+}
+
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
+}
+
+afterEach(() => {
+  delete globalThis[KIT_KEY];
+});
+
+describe("list picker", () => {
+  it("a write refused while the dialog is open shows inline, and one refused after it was closed shows a notice", async () => {
+    const { pickers, notices } = setup();
+    const first = deferred();
+    const open = pickers.openListPicker({}, { items: [{ id: "a", title: "Alpha" }], onApply: () => first.promise });
+    open.contentEl.querySelector(".orbit-picker-row").click();
+    first.reject(new Error("Not allowed"));
+    await first.promise.catch(() => {});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(open.contentEl.querySelector(".orbit-picker-error")?.textContent, "Not allowed");
+    assert.deepEqual(notices, []);
+    const second = deferred();
+    const closing = pickers.openListPicker({}, { items: [{ id: "a", title: "Alpha" }], onApply: () => second.promise });
+    closing.contentEl.querySelector(".orbit-picker-row").click();
+    closing.close();
+    second.reject(new Error("Not allowed"));
+    await second.promise.catch(() => {});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(notices, ["Not allowed"]);
+  });
+
+  it("folds each item's text once when it opens, and only the query on each keystroke, drawing once per frame", () => {
+    const environment = setup();
+    const { pickers } = environment;
+    const items = Array.from({ length: 500 }, (_, index) => ({ id: `n${index}`, title: `Note ${index}`, meta: `Folder ${index % 7}` }));
+    const original = String.prototype.normalize;
+    let folds = 0;
+    String.prototype.normalize = function (...args) { folds++; return original.apply(this, args); };
+    let picker;
+    try {
+      picker = pickers.openListPicker({}, { items, multiple: true });
+      assert.equal(folds, items.length + 1);
+      folds = 0;
+      for (const text of ["n", "no", "not", "note 4"]) {
+        picker.search.value = text;
+        environment.event(picker.search, "input");
+      }
+      assert.equal(folds, 0);
+      environment.flushFrames();
+      assert.equal(folds, 1);
+    } finally {
+      String.prototype.normalize = original;
+    }
+    const rows = picker.contentEl.querySelectorAll(".orbit-picker-row");
+    assert.equal(rows[0].querySelector(".orbit-picker-title").textContent, "Note 4");
+    assert.ok(rows.every(row => /note/i.test(row.textContent) && /4/.test(row.textContent)));
+  });
+
+  it("pickNotes never lists Archive, private, hidden or Orbit's own data", () => {
+    const { pickers } = setup();
+    const app = { vault: { getMarkdownFiles: () => ["Notes/Plan.md", "Archive/Old.md", "私有/Diary.md", "Private/Keys.md", ".trash/Gone.md", "Notes/.hidden/Secret.md", "Orbit/store.md", "Personal/Tasks.md"].map(path => ({ path })) }, metadataCache: { getFileCache: file => (file.path === "Personal/Tasks.md" ? { frontmatter: { orbit_kind: "personal-tasks" } } : null) } };
+    assert.deepEqual(pickers.linkableNotes(app).map(file => file.path), ["Notes/Plan.md"]);
+  });
+});
+
+describe("suggestion list of the label and combo fields", () => {
+  it("opens as a listbox on the overlay stack that the input controls, without observing the document", () => {
+    const environment = setup();
+    const { doc, pickers, counters } = environment;
+    const field = pickers.tokenField(environment.element("div"), { label: "Labels", suggestions: () => ["design", "docs"] });
+    const input = field.querySelector("input");
+    input.focus();
+    const list = doc.querySelector(".orbit-picker-suggest");
+    assert.ok(list);
+    assert.equal(list.getAttribute("role"), "listbox");
+    assert.ok(list.classList.contains("orbit-ui-overlay"));
+    assert.equal(input.getAttribute("aria-controls"), list.id);
+    assert.equal(input.getAttribute("aria-activedescendant"), `${list.id}-0`);
+    assert.equal(doc.activeElement, input);
+    assert.equal(counters.mutationObservers, 0);
+    field.remove();
+    environment.fireResize();
+    assert.equal(doc.querySelector(".orbit-picker-suggest"), null);
+    assert.equal(environment.listenerCount(doc), 0);
+  });
+
+  it("is at least as wide as its field, from 200 to 360 px", () => {
+    const environment = setup();
+    const { doc, pickers } = environment;
+    const field = pickers.comboField(environment.element("div"), { label: "Project", options: () => ["Orbit", "Board"] });
+    const input = field.querySelector("input");
+    input.rect = { left: 10, top: 10, width: 120, height: 28 };
+    input.focus();
+    assert.equal(doc.querySelector(".orbit-picker-suggest").style.minWidth, "200px");
+  });
+
+  it("Escape in a combo field closes its list and puts back the chosen value", () => {
+    const app = { scope: {}, keymap: { scopes: [], pushScope(scope) { this.scopes.push(scope); }, popScope(scope) { this.scopes.splice(this.scopes.indexOf(scope), 1); } } };
+    const environment = setup({ app });
+    const { doc, pickers } = environment;
+    const field = pickers.comboField(environment.element("div"), { label: "Project", value: "Orbit", options: () => ["Orbit", "Board"] });
+    const input = field.querySelector("input");
+    input.focus();
+    input.value = "Bo";
+    environment.event(input, "input");
+    assert.ok(doc.querySelector(".orbit-picker-suggest"));
+    const escape = app.keymap.scopes.at(-1).handlers.find(entry => entry.key === "Escape");
+    escape.handler({ isComposing: false });
+    assert.equal(doc.querySelector(".orbit-picker-suggest"), null);
+    assert.equal(input.value, "Orbit");
+    assert.equal(input.getAttribute("aria-expanded"), "false");
+  });
+
+  it("a press on a suggestion keeps the focus in the field, and its click picks it", () => {
+    const environment = setup();
+    const { doc, pickers } = environment;
+    const changes = [];
+    const field = pickers.tokenField(environment.element("div"), { label: "Labels", suggestions: () => ["design"], onChange: value => changes.push(value) });
+    const input = field.querySelector("input");
+    input.focus();
+    const row = doc.querySelector(".orbit-picker-suggest-row");
+    assert.equal(environment.press(row).defaultPrevented, true);
+    row.click();
+    assert.deepEqual(changes, [["design"]]);
+  });
+});

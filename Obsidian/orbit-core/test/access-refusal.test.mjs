@@ -1,0 +1,99 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const access = require("../collab/access.js");
+const { editRefusal, can, EDIT_REFUSAL_REASONS } = access;
+
+const refused = (reason, owners = []) => ({ reason, owners, pending: false });
+const waiting = (reason, owners = []) => ({ reason, owners, pending: true });
+
+describe("editRefusal: one reading of an edit verdict for every writer", () => {
+  const table = [
+    ["an allowed verdict", { ok: true, reason: "", owners: [], enforced: true }, {}, null],
+    ["an allowed verdict in a managed vault", { ok: true, reason: "", owners: [], enforced: false }, { managed: true }, null],
+    ["rules that only remind", { ok: false, reason: "folder", owners: ["alice"], enforced: false }, {}, null],
+    ["enforced folder rules name the people in charge", { ok: false, reason: "folder", owners: ["alice", "bob"], enforced: true }, {}, refused("folder", ["alice", "bob"])],
+    ["a document policy", { ok: false, reason: "document", owners: ["carol"], enforced: true }, {}, refused("document", ["carol"])],
+    ["a protected path is refused even when the rules only remind", { ok: false, reason: "protected", owners: ["maint"], enforced: false }, {}, refused("protected", ["maint"])],
+    ["managing the rules is for admins only", { ok: false, reason: "manage", owners: ["maint"], enforced: false }, {}, refused("manage", ["maint"])],
+    ["rules still loading wait, whatever enforced says", { ok: false, reason: "loading", owners: ["maint"], enforced: false }, {}, waiting("loading", ["maint"])],
+    ["an unknown account waits where rules apply", { ok: false, reason: "unknown", owners: ["maint"], enforced: true }, {}, waiting("unknown", ["maint"])],
+    ["an unknown account in a vault without rules writes", { ok: false, reason: "unknown", owners: [], enforced: false }, {}, null],
+    ["a verdict without enforced fails closed", { ok: false, reason: "folder", owners: ["alice"] }, {}, refused("folder", ["alice"])],
+    ["an unknown reason fails closed as a folder refusal", { ok: false, reason: "no-actor", owners: [], enforced: true }, {}, refused("folder")],
+    ["owners that are not logins are left out", { ok: false, reason: "folder", owners: ["alice", "Not A Login", 7, "alice"], enforced: true }, {}, refused("folder", ["alice"])],
+    ["no answer in a vault without rules writes", null, {}, null],
+    ["no answer in a managed vault waits", null, { managed: true }, waiting("loading")],
+    ["a promise is no answer", Promise.resolve({ ok: true }), { managed: true }, waiting("loading")],
+    ["an object without a boolean ok is no answer", { reason: "folder", enforced: true }, {}, null],
+  ];
+  for (const [title, verdict, options, expected] of table) {
+    it(title, () => {
+      assert.deepEqual(editRefusal(verdict, options), expected);
+    });
+  }
+
+  it("names every reason that can's verdicts carry", () => {
+    assert.deepEqual([...EDIT_REFUSAL_REASONS].sort(), ["document", "folder", "loading", "manage", "protected", "unknown"]);
+  });
+
+  it("reads can's own verdicts: loading waits, an enforced folder refuses with its owners, an admin writes", () => {
+    const rules = { "Team/": { owners: ["alice"], editors: [] } };
+    const context = { rules, enforce: true, protection: null, admins: ["maint"] };
+    assert.deepEqual(editRefusal(can({ ...context, loading: true }, "bob", "edit", "Team/a.md")), waiting("loading", ["maint"]));
+    assert.deepEqual(editRefusal(can(context, "bob", "edit", "Team/a.md")), refused("folder", ["alice"]));
+    assert.equal(editRefusal(can(context, "maint", "edit", "Team/a.md")), null);
+    assert.equal(editRefusal(can({ ...context, enforce: false }, "bob", "edit", "Team/a.md")), null);
+    assert.deepEqual(editRefusal(can({ ...context, managed: true }, "", "edit", "Team/a.md")), waiting("unknown", ["maint"]));
+    assert.equal(editRefusal(can({ rules: {}, enforce: false, admins: [] }, "", "edit", "Notes/a.md")), null);
+  });
+
+  it("returns a fresh object, so a caller's change never reaches another caller", () => {
+    const verdict = { ok: false, reason: "folder", owners: ["alice"], enforced: true };
+    const first = editRefusal(verdict);
+    first.owners.push("mallory");
+    assert.deepEqual(editRefusal(verdict).owners, ["alice"]);
+    assert.deepEqual(verdict.owners, ["alice"]);
+  });
+});
+
+describe("protectedFor: the one reading of protection.json's paths and allow entries", () => {
+  const { protectedFor } = access;
+  const protection = { paths: ["Guides/", "Tools/obsidian/", "README.md"], allow: ["Guides/Drafts/", "Tools/obsidian/members/{login}/"] };
+  const table = [
+    ["a folder entry protects everything below it", "Guides/Setup.md", "bob", true],
+    ["a folder entry protects the folder itself", "Guides", "bob", true],
+    ["a folder entry protects the folder itself written with its slash", "Guides/", "bob", true],
+    ["a folder entry does not reach a sibling that shares its prefix", "Guides-old/Setup.md", "bob", false],
+    ["a file entry protects that file only", "README.md", "bob", true],
+    ["a file entry does not protect a longer name", "README.md.bak", "bob", false],
+    ["ASCII case does not matter", "guides/setup.md", "bob", true],
+    ["Unicode case and composition do not matter", "Guides/Café.md", "bob", true],
+    ["an allow entry opens a protected subfolder", "Guides/Drafts/Idea.md", "bob", false],
+    ["{login} in an allow entry is the actor", "Tools/obsidian/members/bob/prefs.json", "bob", false],
+    ["{login} opens only the actor's own folder", "Tools/obsidian/members/carol/prefs.json", "bob", true],
+    ["without an actor, {login} entries open nothing", "Tools/obsidian/members/bob/prefs.json", "", true],
+    ["paths outside every entry are free", "Notes/a.md", "bob", false],
+  ];
+  for (const [title, path, actor, expected] of table) {
+    it(title, () => { assert.equal(protectedFor(protection, actor, path), expected); });
+  }
+
+  it("no protection, or one without paths, protects nothing", () => {
+    assert.equal(protectedFor(null, "bob", "Guides/a.md"), false);
+    assert.equal(protectedFor({ allow: ["Guides/"] }, "bob", "Guides/a.md"), false);
+  });
+});
+
+describe("renamedKey: a rule key after a folder rename", () => {
+  const { renamedKey } = access;
+  it("keeps every segment below the renamed folder, also when lowercasing changes a name's length", () => {
+    assert.equal(renamedKey("İstanbul/Notes/x/", "i̇stanbul/", "New/"), "New/Notes/x/");
+    assert.equal(renamedKey("Team/Plan.md", "team/", "Group/"), "Group/Plan.md");
+    assert.equal(renamedKey("Team/", "Team/", "Group/"), "Group/");
+    assert.equal(renamedKey("Teams/Plan.md", "Team/", "Group/"), null);
+    assert.equal(renamedKey("Plan.md", "plan.md", "Plans.md"), "Plans.md");
+  });
+});

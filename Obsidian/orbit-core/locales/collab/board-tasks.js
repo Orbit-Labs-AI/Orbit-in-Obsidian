@@ -1,11 +1,9 @@
 "use strict";
 
 module.exports = {
-  "Open in document": "在文档中打开",
   "Add subtask": "添加子任务",
   "New subtask": "新建子任务",
   "Subtasks": "子任务",
-  "Open parent task": "打开父任务",
   "Show {count} subtasks": "展开 {count} 个子任务",
   "Hide {count} subtasks": "收起 {count} 个子任务",
   "{done} of {total} subtasks done": "子任务已完成 {done}/{total}",
@@ -13,7 +11,6 @@ module.exports = {
   "Change status": "更改状态",
   "Inline tasks follow their source order.": "行内任务按原文中的顺序排列，不能调整顺序。",
   "This task has no source document.": "此任务没有对应的原文。",
-  "Advanced fields": "高级",
   "Folder/Note.md": "文件夹/笔记.md",
   "Saved in {path}": "保存在 {path}",
   "Saved to {path} under “{status}”.": "将保存到 {path} 的“{status}”标题下。",
@@ -27,13 +24,9 @@ module.exports = {
   "Unsupported conversion field.": "转为任务时包含不支持的字段。",
   "Linked documents": "关联文档",
   "Link document": "关联文档",
-  "No linked documents yet.": "还没有关联文档。",
   "Only tasks in member task notes can link several documents.": "只有成员任务文档里的任务可以关联多个文档。",
-  "A task links at most 20 documents.": "每个任务最多关联 20 个文档。",
   "Find a note to link…": "查找要关联的笔记…",
-  "Note search is unavailable in this Obsidian version.": "当前 Obsidian 版本无法搜索笔记。",
   "Link up to 20 distinct Markdown notes outside private and archive folders.": "最多关联 20 个不重复的 Markdown 笔记，且不能位于私有或归档文件夹中。",
-  "Invalid personal task links.": "个人任务的关联文档无效。",
   "No tasks match these filters. Clear the search or choose All.": "没有匹配的任务。可清空搜索或选择“全部”。",
   "Drop here": "拖到这里",
   "No tasks: {groups}": "没有任务：{groups}",
@@ -108,5 +101,6 @@ module.exports = {
   "This relation is part of a cycle of subtasks and prerequisites.": "这条关系处在子任务和前置任务的循环中。",
   "Remove relation": "删除关系",
   "Moved to {name}": "归入了“{name}”",
-  "Moved back to the task list": "移回了任务列表"
+  "Moved back to the task list": "移回了任务列表",
+  "The history took too long to load.": "记录加载用时过长。"
 };

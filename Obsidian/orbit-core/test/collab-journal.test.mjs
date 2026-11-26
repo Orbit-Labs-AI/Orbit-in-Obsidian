@@ -103,11 +103,9 @@ describe("collab journal, store-layout, and vault-paths (V2-ARCH-02, V3-32, V3-3
     assert.ok(journal.notes.length >= 2);
     assert.equal(warnings.filter(w => w.event === "journal.receipt-skipped").length, 2);
 
-    // Second load should not spam duplicate warnings for the same skipped receipt paths.
     await journal.load();
     assert.equal(warnings.filter(w => w.event === "journal.receipt-skipped").length, 2);
 
-    // Sync conflict markers still surface as blocking diagnostics.
     const conflictPath = "Collaboration/log/events/2026-11/task_2026-11-10T00-00-00Z_abc_alice.json";
     await adapter.mkdir("Collaboration/log/events");
     await adapter.mkdir("Collaboration/log/events/2026-11");
@@ -162,7 +160,6 @@ describe("collab journal, store-layout, and vault-paths (V2-ARCH-02, V3-32, V3-3
       }
       await j1.dispose();
 
-      // Second Journal loads cached entries as unverified and stat-skips unchanged files on verify()
       reads.length = 0;
       const j2 = new core.Journal({ adapter, actor: () => "alice", externalTask: () => true, checkIgnore: async () => false });
       await j2.load();
@@ -170,10 +167,8 @@ describe("collab journal, store-layout, and vault-paths (V2-ARCH-02, V3-32, V3-3
       assert.equal(j2.looseFiles.size, 20);
       const differing = await j2.verify();
       assert.equal(differing, 0);
-      // With 20 cached files matching stat, verify() samples Math.floor(20 / 8) = 2 files rather than reading all 20
       assert.equal(reads.length, 2);
 
-      // Modify one event file's content & stat; verify() catches it when flagged unverified
       const eventPath = [...j2.looseFiles.keys()][0];
       const orig = JSON.parse(fs.readFileSync(toFs(eventPath), "utf8"));
       orig.patch.text = "Tampered!";
@@ -211,5 +206,20 @@ describe("collab journal, store-layout, and vault-paths (V2-ARCH-02, V3-32, V3-3
       }
     `;
     execFileSync(process.execPath, ["--input-type=commonjs", "-e", script], { encoding: "utf8" });
+  });
+});
+
+describe("record limits", () => {
+  it("the record validator enforces the exported limits: a title of RECORD_TITLE_MAX_CHARS characters, DECISION_OPTIONS_MAX options and option labels of OPTION_LABEL_MAX_CHARS characters, and not one more", () => {
+    const { validateFields, RECORD_TITLE_MAX_CHARS, DECISION_OPTIONS_MAX, OPTION_LABEL_MAX_CHARS } = require("../collab/core-constants.js");
+    assert.deepEqual([RECORD_TITLE_MAX_CHARS, DECISION_OPTIONS_MAX, OPTION_LABEL_MAX_CHARS], [300, 20, 200]);
+    const options = count => Array.from({ length: count }, (_, index) => ({ id: `o${index}`, label: `Option ${index}` }));
+    assert.doesNotThrow(() => validateFields("decision", { title: "x".repeat(RECORD_TITLE_MAX_CHARS) }));
+    assert.throws(() => validateFields("decision", { title: "x".repeat(RECORD_TITLE_MAX_CHARS + 1) }));
+    assert.doesNotThrow(() => validateFields("task", { title: "x".repeat(RECORD_TITLE_MAX_CHARS) }));
+    assert.doesNotThrow(() => validateFields("decision", { options: options(DECISION_OPTIONS_MAX) }));
+    assert.throws(() => validateFields("decision", { options: options(DECISION_OPTIONS_MAX + 1) }));
+    assert.doesNotThrow(() => validateFields("decision", { options: [{ id: "a", label: "y".repeat(OPTION_LABEL_MAX_CHARS) }, { id: "b", label: "B" }] }));
+    assert.throws(() => validateFields("decision", { options: [{ id: "a", label: "y".repeat(OPTION_LABEL_MAX_CHARS + 1) }, { id: "b", label: "B" }] }));
   });
 });

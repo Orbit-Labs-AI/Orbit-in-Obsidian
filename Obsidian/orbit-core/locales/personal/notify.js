@@ -67,6 +67,7 @@ module.exports = Object.assign(
     "Requested changes to {item}": "要求修改{item}",
     "The change log starts once Obsidian has loaded the vault.": "Obsidian 载入仓库后，改动记录才会开始。",
     "The change log is closed.": "改动记录已关闭。",
-    "My activity needs a vault folder on this computer.": "个人动态需要本机上的仓库文件夹。"
+    "My activity needs a vault folder on this computer.": "个人动态需要本机上的仓库文件夹。",
+    "Open task": "打开任务"
   },
 );

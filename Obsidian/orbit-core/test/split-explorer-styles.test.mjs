@@ -1,0 +1,34 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+import { KIT_STYLES_ROOT, parseCss } from "./helpers/kit-css-rules.mjs";
+
+const SHEET = parseCss(fs.readFileSync(path.join(KIT_STYLES_ROOT, "split-explorer.css"), "utf8"), { file: "split-explorer.css" });
+
+function declarationsFor(selector) {
+  return SHEET.rules
+    .filter(rule => !rule.context.length && rule.selectors.some(candidate => candidate.trim() === selector))
+    .flatMap(rule => rule.declarations);
+}
+
+describe("split-explorer explorer layer", () => {
+  it("a folded pane offers no resize handle, neither its own nor the one of the group above it, so no drag changes a stored height", () => {
+    for (const selector of [
+      ".split-explorer-pane-folded > .workspace-leaf-resize-handle",
+      ".workspace-tabs:has(+ .split-explorer-pane-folded) > .workspace-leaf-resize-handle",
+    ]) {
+      assert.deepEqual(declarationsFor(selector).map(item => [item.property, item.value]), [["display", "none"]], selector);
+    }
+  });
+
+  it("the help examples keep their line breaks in one rule", () => {
+    const rules = SHEET.rules.filter(rule => rule.selectors.some(selector => selector.trim() === ".split-explorer-help code"));
+    assert.equal(rules.length, 1);
+    assert.deepEqual(Object.fromEntries(rules[0].declarations.map(item => [item.property, item.value])), {
+      "font-family": "var(--font-monospace)",
+      "white-space": "pre-wrap",
+    });
+  });
+});

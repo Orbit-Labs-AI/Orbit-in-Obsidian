@@ -1,16 +1,5 @@
 "use strict";
 
-// The Tasks tab: OrbitBoardView methods applied by plugin.js. Four layouts:
-// - List (default): flat rows in folding groups. Status and priority icons, the title with its marks (subtasks, parent,
-//   prerequisites, related tasks, documents), then fixed columns for labels, project, dates and due date, so a property
-//   sits at the same x in every row. Status, priority and due date change in place through popovers, without opening
-//   the task.
-// - Table: the same rows under a sticky header whose columns sort, with the fields and their order from Display.
-// - Board: columns by the grouping with compact cards, dragged between columns.
-// - Whiteboard: whiteboard-panel.js.
-// The list and the table keep their rows across redraws of one frame (layout, grouping, fields, density): rows are keyed
-// by task and drawn again only when what they show changed, so an edit in place, a scan or a new filter touches only
-// the rows it concerns. An edit shows at once and stays until the task's revision changes.
 const { setIcon } = require("obsidian");
 const kit = require("../../../../orbit-core/ui/ui-kit");
 const { t, language } = require("../../../../orbit-core/runtime/i18n");
@@ -19,24 +8,18 @@ const { PAGE, nextCount, sentinel } = require("../../../../orbit-core/ui/windowe
 const { STATUSES } = require("../../../core/constants");
 const {
   DRAG_TYPE, element, titleCase, same, copy, plainTitleOf, isTodo, between, isOverdue, dueLabel, hierarchy, subtaskProgress, taskLocation,
-  openTaskLocation, openMenu, selectionWithin, rank, nextRank, descendantsOf, documentLinks, noteName, missingNote, relationRefusal, relatedTasks, friendly,
+  openTaskLocation, openMenu, selectionWithin, rank, nextRank, descendantsOf, documentLinks, noteName, missingNote, pickerReasons, relatedTasks, friendly,
 } = require("./ui");
 const { TaskEditorModal } = require("./task-modals");
 const { pickTasks, taskItem } = require("../../../../orbit-core/ui/pickers");
 const { NATURAL } = require("./view-options");
 
-// Clicks on these keep their own behavior and never open the task.
 const INTERACTIVE = "a, button, input, select, textarea, label, summary, .internal-link, .external-link, .tag";
-// A drop on the middle of a row or card (this share of its height, centred) makes the dragged task its subtask; nearer
-// the edges it reorders.
 const INTO = 0.5;
 const MAX_DEPTH = 3;
 const PRIORITY_ORDER = ["urgent", "high", "medium", "low", "none"];
-// Column widths: fixed, so the same property is at the same x in every row. Each is a variable, so a narrow Board can
-// fold a column to nothing (styles.css) while every row keeps the same tracks.
 const WIDTHS = { status: "24px", priority: "24px", title: "minmax(0, 1fr)", labels: "132px", project: "112px", created: "76px", updated: "76px", due: "76px", actions: "28px" };
 const TABLE_WIDTHS = { status: "112px", priority: "96px", title: "minmax(160px, 1fr)", labels: "132px", project: "120px", created: "88px", updated: "88px", due: "92px", actions: "28px" };
-// The list puts the dates at the right edge.
 const LIST_ORDER = ["labels", "project", "created", "updated", "due"];
 const SORT_OF = { title: "title", priority: "priority", due: "due", created: "created", updated: "updated" };
 const COLUMN_LABELS = { status: "Status", title: "Title", priority: "Priority", labels: "Labels", project: "Project", due: "Due date", created: "Created", updated: "Updated" };
@@ -47,23 +30,18 @@ function groupKeyOf(task, field) {
   if (field === "priority") return task.values.priority || "none";
   return task.values[field] || "";
 }
-// Whether a task belongs to the group `key` of the grouping `field`.
 function inGroup(task, field, key) {
   return field === "none" ? true : groupKeyOf(task, field) === key;
 }
-// The patch that moves a card into the group `to`. Into Archived a task is archived; out of it, it takes that column's
-// status.
 function groupPatch(task, field, to) {
   if (field === "none") return {};
   if (field === "status") return to === "archived" ? { archived: true } : { status: to, ...(task.values.archived ? { archived: false } : {}) };
   return { [field]: to };
 }
-// The parent a row is drawn under in its group ("" at the top level): only a parent in the same group nests it.
 function drawnParent(record, ids) {
   const parentId = record.values.parentId;
   return parentId && parentId !== record.id && ids.has(parentId) ? parentId : "";
 }
-// "Due" text for a row: today, tomorrow and yesterday in words, else a short date.
 function dueText(value) {
   const today = new Date(), day = offset => { const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() + offset); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`; };
   if (value === day(0)) return t("Today");
@@ -73,8 +51,6 @@ function dueText(value) {
 }
 
 const tasksPanel = {
-  // The groups of the current grouping: [key, name, icon] (icon a Lucide name or an element). Status groups follow
-  // Show done and Show canceled (an explicit status filter shows its statuses too); Archived appears when filtered for.
   groupEntries(tasks = []) {
     const field = this.state.groupBy, doc = this.contentEl?.ownerDocument;
     const statuses = this.filtersOf("tasks").status || [];
@@ -91,7 +67,6 @@ const tasksPanel = {
     return [["", "", null]];
   },
 
-  // Group names are catalog words except projects, which are the person's own text.
   groupName(key, label) {
     return this.state.groupBy === "project" && key ? friendly(label) : t(label);
   },
@@ -104,12 +79,9 @@ const tasksPanel = {
     else this.renderTaskRows(groups, snapshot, layout);
   },
 
-  // The groups and their rows: [{ key, name, icon, items: [{ record, depth, children, folded, sig }] }]. Children follow
-  // a parent in the same group; a folded parent hides its subtree.
   taskGroups(tasks, snapshot, flat = false) {
     const field = flat ? "none" : this.state.groupBy;
     const all = new Map(snapshot.tasks.map(record => [record.id, record])), now = Date.now();
-    // Edits not written yet show on their rows until the task's revision changes (or after 15 seconds).
     for (const [id, edit] of this.optimistic) if (!all.has(id) || !same(all.get(id).heads, edit.heads) || now - edit.at > 15000) this.optimistic.delete(id);
     const shown = tasks.map(record => {
       const edit = this.optimistic.get(record.id);
@@ -149,7 +121,6 @@ const tasksPanel = {
     });
   },
 
-  // ---- List and table ----
   columns(layout) {
     const fields = this.opt("fields", "tasks");
     if (layout === "table") return ["status", "title", ...fields, "actions"];
@@ -170,7 +141,6 @@ const tasksPanel = {
     if (table) this.tableHead(list, columns);
     const ctx = { list, columns, layout, snapshot, writable: snapshot.canWrite };
     const shown = groups.filter(group => group.items.length);
-    // Groups in order; each keeps its section and its rows.
     const wanted = new Set(shown.map(group => group.key));
     for (const [key, entry] of list.groups) if (!wanted.has(key)) { entry.end.disconnect(); entry.el.remove(); list.groups.delete(key); }
     let anchor = list.head ? list.head.nextSibling : list.root.firstChild;
@@ -186,21 +156,18 @@ const tasksPanel = {
       anchor = entry.el.nextSibling;
       if (!entry.folded) this.fillGroup(entry, ctx);
     }
-    // Empty groups of the status grouping: one quiet line whose names take drops.
     this.emptyGroups(list, groups, ctx);
     const emptyText = this.noTasksText(snapshot);
     if (list.empty && (shown.length || list.empty.dataset.text !== emptyText)) { list.empty.remove(); list.empty = null; }
     if (!shown.length && !list.empty) { list.empty = kit.empty(list.root, { icon: "list-checks", text: t(emptyText) }); list.empty.dataset.text = emptyText; }
   },
 
-  // Why the list is empty: nothing matches the search or the filters, or there is no task yet.
   noTasksText(snapshot) {
     const searched = Boolean(String(this.state.filters.query || "").trim()) || this.activeFilters("tasks") > 0;
     return searched || snapshot.tasks.some(task => !isTodo(task) || this.opt("todos", "tasks") === true)
       ? "No tasks match these filters. Clear the search or the filters." : "No tasks yet. Choose New task to add one.";
   },
 
-  // The table's sticky header: each sortable column sorts by it, a second click reverses the order.
   tableHead(list, columns) {
     let head = list.head;
     if (!head) { head = list.head = kit.el(list.root, "div", "orbit-ui-thead"); list.root.prepend(head); head.setAttribute("role", "row"); }
@@ -223,8 +190,6 @@ const tasksPanel = {
     }
   },
 
-  // A group's section: a folding header (status or priority icon, name, count, + to add a task to it) over its rows.
-  // The table and No grouping have one group without a header.
   taskGroup(list, group, ctx) {
     const field = this.state.groupBy, plainGroup = ctx.layout === "table" || field === "none";
     const foldKey = `${field}:${group.key}`, entry = { key: group.key, rows: new Map(), drawn: Math.max(PAGE, this.pages.get(`tasks:${foldKey}`) || 0), folded: false };
@@ -250,8 +215,6 @@ const tasksPanel = {
     return entry;
   },
 
-  // The rows of one group, a page at a time, reusing every row whose task is still listed; a row is drawn again only
-  // when its signature (what it shows) changed.
   fillGroup(entry, ctx) {
     const items = entry.group.items, targets = this.focusTargets || [];
     const wanted = targets.length ? items.findIndex(item => targets.some(target => target.includes(item.record.id))) : -1;
@@ -274,7 +237,6 @@ const tasksPanel = {
     entry.end.update(items.length - count);
   },
 
-  // Everything a row shows, so an unchanged row is left alone.
   rowSignature(item, ctx) {
     const record = item.record, value = record.values, lock = this.taskLock(record, ctx.snapshot);
     return JSON.stringify([record.heads, value.title, value.status, value.archived, value.priority, value.labels, value.project, value.due, isOverdue(value),
@@ -283,14 +245,11 @@ const tasksPanel = {
       ctx.columns.includes("created") ? value.createdAt : "", ctx.columns.includes("updated") ? this.updatedAt(record) : 0]);
   },
 
-  // The open prerequisites of a task (a done or canceled one no longer blocks).
   blockers(record, snapshot) {
     const ids = record.values.blockedBy || [];
     return ids.length ? snapshot.tasks.filter(task => ids.includes(task.id) && !["done", "canceled"].includes(task.values.status)) : [];
   },
 
-  // A row's frame: its cells and edit controls are made once, so a popover anchored to one stays open while the row
-  // takes new values. Handlers read the row's current item.
   makeTaskRow(body, item, ctx) {
     const row = kit.el(body, "div", "orbit-ui-row is-action orbit-board-row orbit-board-task-row");
     row.setAttribute("role", ctx.layout === "table" ? "row" : "listitem"); row.tabIndex = 0;
@@ -328,22 +287,17 @@ const tasksPanel = {
 
   fillTaskRow(row, item, ctx) {
     const record = item.record, value = record.values, snapshot = ctx.snapshot, lock = this.taskLock(record, snapshot), table = ctx.layout === "table";
-    // Focus keys name the task, not its group, so focus follows a task that a status change moved to another group.
     const key = record.id, status = value.archived ? "archived" : value.status || "todo", priority = value.priority || "none";
     row.dataset.sig = item.sig; row.dataset.taskId = record.id; row.dataset.status = status; row.dataset.priority = priority; row.dataset.focusKey = `${key}-row`;
     row.classList.toggle("is-closed", ["done", "canceled"].includes(value.status) || Boolean(value.archived));
     row.style.setProperty("--orbit-board-depth", String(item.depth));
-    // A checkbox keeps its note's order, parent and statuses, so no drop could change it: it is not draggable (its
-    // completion changes in place). It can still hold subtasks dropped onto it.
     row.draggable = ctx.writable && !lock && !isTodo(record);
-    // A checkbox keeps its priority and due date: those belong to its note.
     const todo = isTodo(record) ? { text: t("A checkbox of a note keeps its Markdown: its title and completion change here; open its note for the rest.") } : null;
     for (const [id, cell] of row.cells) {
       const control = cell.control;
       if (id === "actions") { control.dataset.focusKey = `${key}-more`; continue; }
       const target = control || cell;
       if (control) control.dataset.focusKey = `${key}-${id}`;
-      // A refused edit stays visible: the control is disabled and its tooltip says why.
       const refused = ["priority", "due"].includes(id) ? lock || todo : lock;
       target.replaceChildren();
       if (id === "status") {
@@ -374,8 +328,6 @@ const tasksPanel = {
     }
   },
 
-  // The accessible name and tooltip of an edit control (or of a plain cell when the Board is read-only). A refused
-  // control stays focusable (aria-disabled), so its tooltip still says why.
   cellLabel(node, text, refused) {
     const button = node.tagName === "BUTTON";
     node.setAttribute("aria-label", refused && button ? `${text} · ${refused.text}` : text);
@@ -383,7 +335,6 @@ const tasksPanel = {
     if (refused) node.setAttribute("aria-disabled", "true"); else node.removeAttribute("aria-disabled");
   },
 
-  // Title, then its marks: subtasks (folds them), parent, prerequisites, related tasks and documents.
   titleCell(cell, item, ctx) {
     const record = item.record, snapshot = ctx.snapshot;
     if (item.children) {
@@ -418,7 +369,6 @@ const tasksPanel = {
     }
   },
 
-  // Opens the editor of one property of the row's task.
   editCell(id, control, row) {
     const item = row.orbitItem, task = item?.record;
     if (!task || control.getAttribute("aria-disabled") === "true") return;
@@ -456,8 +406,6 @@ const tasksPanel = {
     }, { width: 200 });
   },
 
-  // An edit in place: the row shows the new values at once; the write checks the task as displayed (a field that
-  // changed since is not overwritten), and a refusal puts the row back.
   editTask(task, values, control, label) {
     this.optimistic.set(task.id, { heads: task.heads, values: { ...(this.optimistic.get(task.id)?.values || {}), ...values }, at: Date.now() });
     this.refreshSafely(true);
@@ -468,11 +416,9 @@ const tasksPanel = {
         const now = field === "archived" ? Boolean(current.values.archived) : current.values[field] ?? "";
         if (!same(now, value) && !(field === "priority" && (now || "none") === (value || "none"))) throw new Error("The task changed since it was displayed. Review it and try again.");
       }
-      // A checkbox that changes between done and not done is ticked in its note (the record service toggles it).
       await api.workspace.updateTask(current.id, values, { expectedHeads: current.heads });
     }, task.id);
   },
-  // Edits run one after another, so quick clicks land in order; each reads the task again first.
   queueEdit(label, action, id) {
     this.editQueue = (this.editQueue || Promise.resolve()).then(() => this.plugin.run(label, action, null, this)).then(ok => {
       if (!ok) { this.optimistic.delete(id); this.refreshSafely(true); }
@@ -487,12 +433,10 @@ const tasksPanel = {
     return { api, current };
   },
 
-  // Why this task cannot change from the Board now, or null: the record service is not ready to write.
   taskLock(task, snapshot) {
     return snapshot.canWrite ? null : { text: t(snapshot.reason || "Read-only") };
   },
 
-  // Rows: Enter opens like a click, ↑ and ↓ move between rows, Alt+↑ and Alt+↓ reorder in Manual order.
   rowKey(event, row) {
     if (event.target !== row) return;
     const item = row.orbitItem, task = item?.record;
@@ -519,14 +463,12 @@ const tasksPanel = {
     void this.runTask("Move task", () => this.move(task.id, item.groupKey, step < 0 ? siblings[index - 1]?.id || null : siblings[index + 2]?.id || null, task.heads, true));
   },
 
-  // The defaults a group's + gives a new task.
   groupDefaults(key) {
     const field = this.state.groupBy;
     if (field === "none") return {};
     return { [field]: key };
   },
 
-  // Empty groups of the list: one muted line naming them; each name is also a drop target for its group.
   emptyGroups(list, groups, ctx) {
     list.emptyLine?.remove(); list.emptyLine = null;
     if (ctx.layout === "table" || this.state.groupBy !== "status") return;
@@ -542,8 +484,6 @@ const tasksPanel = {
     });
   },
 
-  // ---- Board (kanban) ----
-  // One column per group, each scrolling on its own; compact cards a page at a time; drag between columns.
   cardSignature(item, snapshot) {
     const task = item.record, value = task.values, field = this.state.groupBy, fields = this.opt("fields", "tasks");
     const lock = this.taskLock(task, snapshot), progress = subtaskProgress(task, snapshot.tasks);
@@ -645,8 +585,6 @@ const tasksPanel = {
     }
   },
 
-  // A compact card: the title (two lines at most) and one line of marks. A click opens the task's details (a checkbox
-  // opens its note); ⋯ and right-click open its menu; it drags between columns.
   makeCard(parent) {
     const card = element(parent, "article", "orbit-board-card orbit-ui-card");
     card.tabIndex = 0; card.setAttribute("role", "listitem");
@@ -699,8 +637,6 @@ const tasksPanel = {
     return this.fillCard(this.makeCard(parent), item, snapshot);
   },
 
-  // ---- Menus and actions ----
-  // The task's menu (⋯ and right-click). Entries stay listed when disabled.
   taskMenu(task, snapshot) {
     const value = task.values, writable = !this.taskLock(task, snapshot), todo = isTodo(task);
     return [
@@ -709,11 +645,9 @@ const tasksPanel = {
       "separator",
       { title: "Edit task", icon: "pencil", disabled: !writable, action: () => this.openEditor(task) },
       { title: "Add subtask", icon: "list-plus", disabled: !writable, action: () => this.openEditor(null, { parentId: task.id }) },
-      // The keyboard way to what dropping a row on another row (or on a group's free space) does.
       { title: "Make subtask of…", icon: "list-tree", disabled: !writable || todo, action: () => this.chooseParent(task) },
       value.parentId && { title: "Make top-level task", icon: "corner-left-up", disabled: !writable || todo, action: () => this.unnestTask(task.id, task.heads) },
       { title: "Copy link", icon: "link", action: () => this.copyTaskLink(task) },
-      // A checkbox lives in its note's line, which has no archive flag.
       !todo && "separator",
       !todo && { title: value.archived ? "Unarchive" : "Archive", icon: value.archived ? "archive-restore" : "archive", disabled: !writable, action: () => this.archiveTask(task, !value.archived) },
     ].filter(Boolean);
@@ -732,20 +666,16 @@ const tasksPanel = {
     await api.workspace.updateTask(task.id, { archived }, { expectedHeads: task.heads });
   },
 
-  // A row of a task of the task list opens its details: the task list is Orbit's data, not reading material ("Open
-  // source" stays in the details and the ⋯ menu). A checkbox opens its note at its line.
   openCard(task) {
     return isTodo(task) && taskLocation(task) ? openTaskLocation(this.plugin, task) : this.plugin.openTask(task.id);
   },
 
-  // Reordering needs Manual order; switching is kept on this device and announced inline.
   useManualOrder(message, render = false) {
     this.setOpt("sort", "rank", "tasks");
     this.showStatus?.(t(message), "info");
     if (render) this.renderData();
   },
 
-  // ---- Drag and drop ----
   dragSource(node, itemOf) {
     node.addEventListener("dragstart", event => {
       const item = itemOf(), task = item?.record;
@@ -765,7 +695,6 @@ const tasksPanel = {
     });
   },
 
-  // The row or card that a drop would make the dragged task's parent: an accent outline and a short hint.
   markDropInto(card) {
     if (this.dropInto === card) return;
     this.clearDropInto();
@@ -777,9 +706,6 @@ const tasksPanel = {
     this.dropInto = null;
   },
 
-  // Groups and columns accept dragged rows and cards; a line shows where one lands. On the middle of a row or card the
-  // drop makes the task its subtask; below the last one (the group's free space) a subtask becomes a top-level task.
-  // Caches item geometry across dragover events and invalidates on scroll/leave/dragend (`PERF-12`).
   acceptDrops(container, body, key) {
     if (this.board && !this.boardDragScrollBound) {
       this.boardDragScrollBound = true;
@@ -835,7 +761,6 @@ const tasksPanel = {
       const line = this.dropLine ||= Object.assign(doc.createElement("div"), { className: "orbit-board-drop-line" });
       if (line.parentNode !== body) body.appendChild(line);
       const below = boxes[index], above = boxes[index - 1];
-      // Kept inside the scroll box: above the first row the line would otherwise be clipped.
       line.style.top = `${Math.max(2, below ? below.offsetTop - gap / 2 - 1 : above ? above.offsetTop + above.offsetHeight + gap / 2 - 1 : 6)}px`;
     });
     container.addEventListener("dragleave", event => {
@@ -860,14 +785,10 @@ const tasksPanel = {
     });
   },
 
-  // The field that drops and moves may change: the grouping in the list and the board; none in the table, which is one
-  // flat list (a drop there reorders, nests or lifts a subtask, and never changes status, priority or project).
   dropField() {
     return this.layout === "table" ? "none" : this.state.groupBy;
   },
 
-  // Within its own group a drop reorders (switching to Manual order first); into another group it changes the field.
-  // `free`: the drop landed in the group's free space, where a subtask becomes a top-level task again.
   dropTask(id, groupKey, beforeId, expectedHeads, free = false, field = this.dropField()) {
     const task = this.plugin.snapshot().tasks.find(record => record.id === id);
     const unparent = free && Boolean(task?.values.parentId) && !isTodo(task);
@@ -880,11 +801,6 @@ const tasksPanel = {
     return this.move(id, groupKey, beforeId, expectedHeads, false, unparent ? { parentId: "" } : {}, field);
   },
 
-  // A drop on another task: the dragged task becomes its subtask, last among its subtasks, and follows its parent into
-  // the group it was dropped in: the field the view groups by takes the group's value, as a move between groups does (in
-  // the table, which has no groups, no field follows). `laneKey` is the group of the drop; from the menu it is the
-  // parent's own value. Never onto itself or one of its own subtasks, and never for a checkbox (its parent is its
-  // indentation in the note).
   async nestTask(id, parentId, expectedHeads, laneKey = null, field = this.dropField()) {
     const api = await this.plugin.readyProvider(true), snapshot = this.plugin.snapshot();
     if (!snapshot.canWrite) throw new Error(snapshot.reason);
@@ -904,7 +820,6 @@ const tasksPanel = {
     this.plugin.notify();
   },
 
-  // Errors of explicit row actions go to the view's inline status line, never to a corner toast.
   runTask(label, action, control) {
     return this.plugin.run(label, action, control, this);
   },
@@ -916,7 +831,7 @@ const tasksPanel = {
   chooseParent(task) {
     const snapshot = this.plugin.snapshot();
     pickTasks(this.app, { tasks: snapshot.tasks, exclude: [task.id], selected: task.values.parentId ? [task.values.parentId] : [], title: t("Make subtask of…"),
-      describe: record => { const reason = relationRefusal(snapshot, "parent", record.id, task.id); return reason ? { ...taskItem(record), disabled: true, hint: reason } : taskItem(record); },
+      describe: pickerReasons(snapshot.tasks, "parent", record => [record.id, task.id], taskItem),
       onApply: id => { if (id) void this.runTask("Make subtask", () => this.nestTask(task.id, id, task.heads)); } });
   },
 
@@ -929,9 +844,6 @@ const tasksPanel = {
     this.plugin.notify();
   },
 
-  // `extra`: fields the drop also changes (parentId "" when a subtask lands in a group's free space). The new rank sits
-  // between the task's drawn siblings around the drop position (the tasks drawn under the same parent), so a drop
-  // between nested rows never ranks it among unrelated tasks.
   async move(id, groupKey, beforeId, expectedHeads, rankOnly = false, extra = {}, field = this.dropField()) {
     const state = copy(this.state);
     const api = await this.plugin.readyProvider(true);
@@ -943,7 +855,6 @@ const tasksPanel = {
     if (!snapshot.canWrite) throw new Error(snapshot.reason);
     if (field === "status" && !STATUSES.includes(groupKey) && groupKey !== "archived") throw new Error("Unknown status column.");
     if (rankOnly && !inGroup(task, field, groupKey)) throw new Error("The task changed columns. Reordering will not change its status.");
-    // A checkbox is never dragged: its note decides its order and its parent.
     if (isTodo(task)) throw new Error("Inline tasks follow their source order.");
     const patch = { ...(rankOnly || inGroup(task, field, groupKey) ? {} : groupPatch(task, field, groupKey)), ...(task.values.parentId ? extra : {}) };
     if (this.state.sortBy === "rank") {

@@ -2,9 +2,10 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import Module, { createRequire } from "node:module";
 
+import { renderEnv } from "../../orbit-core/test/helpers/render-dom.mjs";
+
 const require = createRequire(import.meta.url);
 
-// Stub `obsidian` cleanly in Node CJS cache.
 const originalResolve = Module._resolveFilename;
 const MOCK_OBSIDIAN = "__orbit_test_obsidian_board_notify__";
 Module._resolveFilename = function (request, parent, isMain, options) {
@@ -39,6 +40,7 @@ const { tasksPanel } = require("../plugins/orbit-board/src/tasks-panel.js");
 const { whiteboardPanel } = require("../plugins/orbit-board/src/whiteboard-panel.js");
 const { SCORE, buildStats, dayMetrics, Stats } = require("../plugins/orbit-notify/src/stats-data.js");
 const { createStatsBoard } = require("../plugins/orbit-notify/src/stats-view.js");
+const { ownModel } = require("../plugins/orbit-notify/src/stats-own.js");
 const { dayRange, addDays, scoreOf } = require("../../orbit-core/stats/stats.js");
 const { yieldTurn } = require("../../orbit-core/runtime/schedule.js");
 
@@ -275,7 +277,6 @@ describe("Orbit Board Personal fixes (S4-11, PERF-10, PERF-12)", () => {
     const firstCardEl = todoEntry.cards.get("t1");
     const secondCardEl = todoEntry.cards.get("t2");
 
-    // Re-render with updated count and renamed card t1, unchanged card t2, dropped "doing" lane.
     const groups2 = [
       { key: "todo", name: "To do", icon: "circle", count: 2, items: [makeTask("t1", "First updated", 1), makeTask("t2", "Second", 2)] },
     ];
@@ -317,13 +318,11 @@ describe("Orbit Board Personal fixes (S4-11, PERF-10, PERF-12)", () => {
     assert.ok(edge1?.path);
     const originalPath = edge1.path;
 
-    // Selection toggles class in place without recreating `<path>`.
     wb.selected = "blocks:t1:t2";
     view.wbEdges();
     assert.equal(wb.edgeNodes.get("blocks:t1:t2").path, originalPath);
     assert.match(originalPath.getAttribute("class"), /is-selected/);
 
-    // Wheel coalesces in rAF and wbCleanup cancels scheduled frames cleanly.
     view.wbEvents(viewport);
     viewport.dispatch("wheel", { deltaX: 10, deltaY: 20, ctrlKey: false, metaKey: false });
     assert.equal(rafQueue.size, 1);
@@ -352,7 +351,6 @@ describe("Orbit Notify Personal fixes (PERF-01, PERF-13)", () => {
       known: { from: keys[0], wordsFrom: keys[0], ready: true },
     });
 
-    // Verify exact sliding-window parity against reference scoreOf per day.
     const byDay = new Map(records.map((r) => [r.day, r]));
     const empty = dayMetrics(null);
     for (let idx = 0; idx < keys.length; idx++) {
@@ -362,7 +360,6 @@ describe("Orbit Notify Personal fixes (PERF-01, PERF-13)", () => {
       assert.ok(Math.abs(stats.scores.rolling.total[idx] - expected) < 1e-9, `rolling mismatch at ${k}: ${stats.scores.rolling.total[idx]} vs ${expected}`);
     }
 
-    // Verify keywords.days uses lazy property getters.
     const desc = Object.getOwnPropertyDescriptor(stats.keywords.days, keys[0]);
     assert.equal(typeof desc?.get, "function");
     const firstDayKeywords = stats.keywords.days[keys[0]];
@@ -370,7 +367,7 @@ describe("Orbit Notify Personal fixes (PERF-01, PERF-13)", () => {
     assert.equal(firstDayKeywords.total[0][1], 3);
   });
 
-  it("memoizes Stats.statsData across matching revisions and cancels resize rAF on destroy (PERF-01, PERF-13)", async () => {
+  it("memoizes Stats.statsData across matching revisions, and a destroyed board leaves no frame, timer or observer (PERF-01, PERF-13)", async () => {
     let reads = 0;
     const fakeCollector = {
       revision: 3,
@@ -378,7 +375,7 @@ describe("Orbit Notify Personal fixes (PERF-01, PERF-13)", () => {
       settle: async () => {},
       coverage: () => ({ from: "2026-11-01", wordsFrom: "2026-11-01", ready: true }),
       totals: () => ({ notes: 5, words: 1200 }),
-      read: () => {
+      readView: () => {
         reads++;
         return [{ day: "2026-11-14", local: { changes: 1 }, pages: { "note.md": [100, 0, 0, 0, 4] }, terms: [["alpha", 3, 1, "note1"]] }];
       },
@@ -389,7 +386,7 @@ describe("Orbit Notify Personal fixes (PERF-01, PERF-13)", () => {
       changeStats: fakeCollector,
       provider: () => ({ workspace: fakeWorkspace, list: () => [], reviews: { list: () => [] } }),
       current: () => true,
-      manifest: { version: "0.0.4" },
+      manifest: { version: "0.0.7" },
       epoch: 1,
     });
 
@@ -403,27 +400,16 @@ describe("Orbit Notify Personal fixes (PERF-01, PERF-13)", () => {
     assert.notEqual(c, a);
     assert.equal(reads, 2);
 
-    // Also test stats-view destroy cancelling resize rAF and yieldTurn asynchronous resolution.
-    const { doc, createEl, rafQueue } = makeDomEnv();
-    const container = createEl("div");
-    let observerCallback = null;
-    const disconnected = [];
-    doc.defaultView.ResizeObserver = class MockResizeObserver {
-      constructor(cb) { observerCallback = cb; }
-      observe() {}
-      disconnect() { disconnected.push(true); }
-    };
-    const board = createStatsBoard({
-      host: container,
-      load: async () => c,
-      saveState: () => {},
-    });
+    const env = renderEnv();
+    const container = env.doc.createElement("div");
+    env.doc.body.appendChild(container);
+    const board = createStatsBoard({ host: container, model: ownModel(), state: { range: 7 }, load: async () => c, saveState: () => {} });
     await board.read();
-    observerCallback?.();
-    assert.equal(rafQueue.size, 1);
+    await env.drain();
     board.destroy();
-    assert.equal(rafQueue.size, 0, "destroy must cancel pending resize rAF");
-    assert.equal(disconnected.length, 2);
+    await env.drain();
+    assert.deepEqual(env.pending(), { frames: 0, timers: 0, idles: 0, tasks: 0, ports: 0 }, "destroy leaves no frame, timer or task behind");
+    assert.equal(env.observers(), 0, "destroy disconnects every observer");
 
     const turned = await yieldTurn();
     assert.equal(turned, undefined);

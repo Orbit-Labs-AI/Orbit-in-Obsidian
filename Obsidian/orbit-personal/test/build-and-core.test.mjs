@@ -5,16 +5,18 @@ import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import Module, { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import vm from "node:vm";
+
+import { isAscii } from "../../orbit-core/build/ascii.mjs";
+import { KIT_STYLES_PATH, evaluateBundleTranslators, extractTranslationKeys, kitRulesInStylesheet, readKitStyleRules } from "../../orbit-core/build/bundler.mjs";
 
 const execFileAsync = promisify(execFile);
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(testDir, "..");
 const require = createRequire(import.meta.url);
 
-// Minimal in-memory YAML frontmatter parser + Obsidian shim so Personal CJS modules run cleanly in Node tests.
 function mockParseYaml(text) {
   const out = {};
   for (const rawLine of String(text || "").split(/\r?\n/)) {
@@ -167,15 +169,15 @@ function makeMemoryVault() {
 }
 
 describe("Orbit Personal build boundary & core checks", () => {
-  it("passes build.mjs --check and builds valid 0.0.6 bundles without child_process or Collab wording", async () => {
+  it("builds five one-byte bundles that carry the kit text once, need every catalog key they use, name no Collab module, and ship stylesheets with their own rules only", async () => {
     const checkRun = await execFileAsync(process.execPath, [path.join(rootDir, "build.mjs"), "--check"], { cwd: rootDir });
     assert.match(checkRun.stdout, /Verified 5 plugins/);
 
     const suite = JSON.parse(await readFile(path.join(rootDir, "suite.json"), "utf8"));
     const pkg = JSON.parse(await readFile(path.join(rootDir, "package.json"), "utf8"));
-    assert.equal(suite.version, "0.0.6");
     assert.equal(pkg.version, suite.version);
     assert.deepEqual(suite.plugins, ["orbit-personal", "orbit-board", "orbit-notify", "orbit-split-explorer", "orbit-pdf"]);
+    const kitRules = await readKitStyleRules(path.join(rootDir, "..", ...KIT_STYLES_PATH.split("/")));
 
     const dist = await mkdtemp(path.join(os.tmpdir(), "orbit-personal-dist-"));
     try {
@@ -185,18 +187,30 @@ describe("Orbit Personal build boundary & core checks", () => {
         assert.equal(manifest.version, suite.version);
         const bundle = await readFile(path.join(dist, id, "main.js"), "utf8");
         new vm.Script(bundle, { filename: `${id}/main.js` });
+        assert.ok(isAscii(bundle), `${id}/main.js must hold only ASCII`);
         assert.equal(bundle.includes("child_process"), false, `${id} bundle must not include child_process`);
         assert.equal(bundle.includes("orbit-collab-core"), false, `${id} bundle must not import orbit-collab-core`);
+        assert.deepEqual([...bundle.matchAll(/"(orbit-core\/(?:collab|locales\/collab)\/[^"]+)": \(module, exports\)/g)].map(match => match[1]), [], `${id} bundles a Collab module`);
+        assert.equal(bundle.split(`"${KIT_STYLES_PATH}/tokens.css": (module, exports) => {`).length - 1, 1, `${id}/main.js carries the kit tokens once, as a string module`);
+        const translators = await evaluateBundleTranslators(bundle, { instantiate: true });
+        assert.deepEqual(extractTranslationKeys(bundle).filter(key => !translators.some(mod => mod.hasTranslation(key))), [], `${id}/main.js uses keys that no registered catalog holds`);
         const css = await readFile(path.join(dist, id, "styles.css"), "utf8");
-        assert.ok(css.includes("--orbit-ui-") || id === "orbit-pdf", `${id}/styles.css should bundle core UI styles`);
+        assert.deepEqual(kitRulesInStylesheet(css, kitRules), [], `${id}/styles.css must hold its own rules only`);
       }
       const agentSrc = await readFile(path.join(dist, "agent.mjs"), "utf8");
       assert.match(agentSrc, /runCli\(['"]personal['"]\)/);
-      const pdfStat = await stat(path.join(rootDir, "plugins/orbit-pdf/src/plugin.js"));
-      assert.ok(pdfStat.size > 0);
     } finally {
       await rm(dist, { recursive: true, force: true });
     }
+  });
+
+  it("refuses a plugin stylesheet that repeats a rule of the kit", async () => {
+    const kitRules = await readKitStyleRules(path.join(rootDir, "..", ...KIT_STYLES_PATH.split("/")));
+    const [rule] = kitRules.keys();
+    const selector = rule.slice(0, rule.indexOf("{")), body = rule.slice(rule.indexOf("{") + 1, -1);
+    const { ownRulesProblem } = await import(pathToFileURL(path.join(rootDir, "build.mjs")).href);
+    assert.equal(ownRulesProblem("own.css", ".orbit-personal-own { color: red; }", kitRules), null);
+    assert.match(ownRulesProblem("copy.css", `${selector} { ${body} }`, kitRules) || "", /carries 1 rule/);
   });
 
   it("rejects any Collab-only wording inside orbit-split-explorer strings", async () => {
@@ -269,7 +283,6 @@ describe("Orbit Personal build boundary & core checks", () => {
     assert.ok(escaped.includes("&lt;style>body{display:none}&lt;/style>"));
     assert.ok(escaped.includes("a < b && <span>math</span>"));
 
-    // Minimal attribute-only DOM stub for stripUnsafeProtocols + renderSafePersonalMarkdown.
     const mkAttrNode = (tagName, attrs) => {
       const map = new Map(Object.entries(attrs));
       return {
@@ -355,7 +368,6 @@ describe("Orbit Personal build boundary & core checks", () => {
     assert.equal(created.source.path, taskList);
     assert.ok(app.files.has(taskList));
 
-    // Rollback check: inject a failure when `vault.process` rewrites the source file `from` after writing `to`.
     const quarterPath = "Orbit/2026-Q4 Tasks.md";
     const origProcess = app.vault.process;
     let calls = 0;
