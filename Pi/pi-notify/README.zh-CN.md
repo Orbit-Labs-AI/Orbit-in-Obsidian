@@ -69,7 +69,7 @@ pi-notify MESSAGE [--title TITLE] [--mode MODE] [--timeout SECONDS]
 ```
 
 | 选项 | 默认值 | 行为 |
-|---|---|---|
+| --- | --- | --- |
 | `MESSAGE` | — | 必填正文。以 `-` 开头的正文前请加 `--`。 |
 | `--title` | `pi-notify` | 标题。标题以 `-` 开头时使用 `--title=VALUE`。 |
 | `--mode` | `banner` | `banner`：请求通知中心通知；`dialog`：显式选择居中提醒；`both`：显式请求两者；`silent`：仅声音/铃声。 |

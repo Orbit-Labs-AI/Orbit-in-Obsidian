@@ -73,7 +73,7 @@ pi-notify MESSAGE [--title TITLE] [--mode MODE] [--timeout SECONDS]
 ```
 
 | Option | Default | Behavior |
-|---|---|---|
+| --- | --- | --- |
 | `MESSAGE` | — | Required body text. Use `--` before a message that starts with `-`. |
 | `--title` | `pi-notify` | Title. Use `--title=VALUE` if the title starts with `-`. |
 | `--mode` | `banner` | `banner`: Notification Center request. `dialog`: explicit centered alert. `both`: explicitly request both. `silent`: sound/bell only. |
