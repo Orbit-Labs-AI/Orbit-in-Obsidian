@@ -4,6 +4,12 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 User-visible changes to Pi Metrics. Measurement schema versions are independent of package release versions.
 
+## 0.0.10 — 2026-11-27
+
+### Changed
+
+- `/metrics` groups observed HTTP 4xx/5xx attempts by status on the active branch using Pi 1.6.1’s `after_provider_response` event. A retry is not a failed turn. Only the status code is saved, never headers or bodies; latency and usage accounting are unchanged. Coverage depends on the transport.
+
 ## 0.0.9 — 2026-11-10
 
 ### Changed
