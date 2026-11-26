@@ -106,6 +106,20 @@ async function harness(t, options = {}) {
   };
 }
 
+test("HTTP error attempts are branch-local, numeric only and never counted as requests", { skip: hostSkip }, async t => {
+  const h = await harness(t);
+  await h.emit("session_start");
+  for (const status of [429, 429, 503, 200]) {
+    await h.emit("after_provider_response", { status, headers: { "x-private": "never-persist" } });
+  }
+  const errors = h.entries.filter(e => e.data?.kind === "provider_http_error");
+  assert.deepEqual(errors.map(e => e.data), [429, 429, 503].map(status => ({ schemaVersion: 2, kind: "provider_http_error", status })));
+  await h.command();
+  assert.match(h.notifications.at(-1).text, /0 recorded requests[\s\S]*429 × 2, 503 × 1/);
+  h.branch([]); await h.command();
+  assert.doesNotMatch(h.notifications.at(-1).text, /provider HTTP errors/);
+});
+
 test("adapter tracks each assistant request once; raw hooks and tools cannot contaminate latency", { skip: hostSkip }, async t => {
   const h = await harness(t);
   await h.emit("session_start");

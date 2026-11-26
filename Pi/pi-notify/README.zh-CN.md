@@ -19,18 +19,18 @@ Electron API。
 - CLI：macOS 12+、Python 3.10+，仅使用标准库。使用固定系统路径
   `/usr/bin/osascript`；仅在指定 `--sound` 时使用 `/usr/bin/afplay`。
 - Pi 适配器：CLI 已加入 `PATH`，Pi 提供 `agent_settled`、`ctx.hasUI` 和
-  `ctx.mode` API。已通过真实扩展加载器／事件运行器验证 Pi 1.4.0 兼容性；
+  `ctx.mode` API。已通过真实扩展加载器／事件运行器验证 Pi 1.6.1 兼容性；
   早期对 Pi 1.3.0 文档与类型声明的检查仍保留为历史证据。
 - 共享模块：桌面宿主提供公开的 Web `Notification` 构造函数、静态
   `permission` 属性，以及用于显式请求权限的现代 Promise 版
   `requestPermission()` 方法。无运行时依赖。
 - JavaScript 测试：Node.js 22.19+。默认离线测试无需安装依赖或 Pi SDK。
-  独立的 `test:host` 套件要求已安装 Pi 1.4.0 SDK。
+  独立的 `test:host` 套件要求已安装 Pi 1.6.1 SDK。
   CLI 的 `--dry-run` 也可以在非 macOS 宿主上运行。
 
 ## 安装与升级
 
-**0.0.5 发布版**（`pi-notify-v0.0.5`）验证已有运行时兼容 Pi 1.4.0，通知行为
+**0.0.6 发布版**（`pi-notify-v0.0.6`）验证已有运行时兼容 Pi 1.6.1，通知行为
 与设置不变。请使用该标签源码作为经过审阅的稳定副本，不要指向会切换工具
 分支的检出目录。在该副本的仓库根目录执行：
 
@@ -221,7 +221,7 @@ CLI 测试模拟子进程和提示音文件，覆盖缺少依赖、失败、超�
 通知抑制和诊断。模块测试注入模拟构造函数，覆盖权限、长度受限的 Unicode
 文本、错误、点击和释放，不调用宿主 API。
 
-运行额外的 Pi 1.4.0 兼容套件时，显式选择 SDK：
+运行额外的 Pi 1.6.1 兼容套件时，显式选择 SDK：
 
 ```sh
 PI_SDK_PATH="/absolute/path/to/@earendil-works/pi-coding-agent/dist/index.js" npm run test:host
@@ -230,7 +230,7 @@ PI_SDK_PATH="/absolute/path/to/@earendil-works/pi-coding-agent/dist/index.js" np
 该套件在临时配置环境中，通过 Pi 真实加载器和事件运行器加载实际适配器，
 使用合成的运行结束事件及模拟 CLI 执行。覆盖 TUI/RPC、无界面／无 UI／已中断
 的通知抑制、子进程标记、长度受限的失败警告、异步完成、真实上下文失效及
-新替代运行时。SDK 缺失或不是 1.4.0 时失败，不跳过；默认 `npm test` 仍不依赖
+新替代运行时。SDK 缺失或不兼容 时失败，不跳过；默认 `npm test` 仍不依赖
 SDK。不会运行完整智能体任务、真实子智能体启动器或桌面通知投递。
 
 **本地验证（2026-10-23，macOS，Node.js 26.12.0）：**`npm test` 通过

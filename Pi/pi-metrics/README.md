@@ -4,12 +4,12 @@ English | [简体中文](README.zh-CN.md)
 
 Observed activity latency, a reasoning-inclusive **decode-speed estimate excluding TTFT**, and a quick, real-time approximate observed-stream rate for Pi. An opt-in bridge adds separately attributed request TTFT/TPS for child SDK sessions and other agents; compatible `subagent` tool details provide usage-only reports when timing is unavailable. Numerical measurements stay in Pi's session storage. `/metrics` and details also show **Translator reported usage** separately when compatible per-attempt receipts are present; native totals remain native. The extension does not change prompts, wrap providers, make extra model calls, or attempt to recover private model reasoning.
 
-**Version:** `0.0.9`; parent measurement schema **2**, agent event contract **1**. This release is verified on Pi 1.5 and corrects the test suite for it; runtime behavior is unchanged from 0.0.7, which prepared the first public npm distribution as `@orbit-labs-ai/pi-metrics`. The npm commands below apply only after the maintainer verifies that `0.0.9` is available. See the [changelog](CHANGELOG.md).
+**Version:** `0.0.10`; parent measurement schema **2**, agent event contract **1**. `/metrics` groups observed HTTP 4xx/5xx attempts by status on the active branch using Pi 1.6.1’s `after_provider_response` event. A retry is not a failed turn. Only the status code is saved, never headers or bodies; latency and usage accounting are unchanged. Coverage depends on the transport. See the [changelog](CHANGELOG.md).
 
 ## Requirements
 
 - **Pi 1.1.0+**, **Node.js 22.19+**.
-- Pi supplies `@earendil-works/pi-coding-agent`, `@earendil-works/pi-ai`, and `@earendil-works/pi-tui` as host peers; they are not bundled. No separate `npm install` or build is needed. The release candidate is checked against the unmodified official Pi **1.5.1** and **1.5.0** SDKs; releases 0.0.7 and 0.0.8 were checked against Pi 1.4.0.
+- Pi supplies `@earendil-works/pi-coding-agent`, `@earendil-works/pi-ai`, and `@earendil-works/pi-tui` as host peers; they are not bundled. No separate `npm install` or build is needed. This release targets the unmodified Pi 1.6.1 SDK.
 - The footer requires the interactive terminal UI. Recording also works in print, JSON, RPC and SDK sessions. `/metrics` notifications require a UI-capable host, such as the TUI or a supporting RPC client.
 
 ## Quick start
@@ -17,13 +17,13 @@ Observed activity latency, a reasoning-inclusive **decode-speed estimate excludi
 After npm publication is confirmed, load the pinned package for one invocation without registering an installation:
 
 ```sh
-pi -e npm:@orbit-labs-ai/pi-metrics@0.0.9
+pi -e npm:@orbit-labs-ai/pi-metrics@0.0.10
 ```
 
 To record without replacing the footer:
 
 ```sh
-pi -e npm:@orbit-labs-ai/pi-metrics@0.0.9 --metrics-no-footer
+pi -e npm:@orbit-labs-ai/pi-metrics@0.0.10 --metrics-no-footer
 ```
 
 Before publication, or for source development, load from the **repository root** instead:
@@ -39,7 +39,7 @@ The source command also accepts `--metrics-no-footer`. Do not load a second copy
 After the maintainer confirms npm availability:
 
 ```sh
-pi install npm:@orbit-labs-ai/pi-metrics@0.0.9
+pi install npm:@orbit-labs-ai/pi-metrics@0.0.10
 ```
 
 Pi installs the package in its managed npm directory and registers it in your personal Pi settings. Start a new session or use `/reload` when idle. The exact version is **pinned**: `pi update --extensions` reconciles it but does not advance it to a newer version. Updating requires an explicit new version specification; do not replace files used by active sessions or load two copies.
@@ -279,7 +279,7 @@ Parent schema 2 keeps its three entry types; separate agent contract 1 entries d
 |---|---|
 | `orbit.pi-metrics.v2` | Authoritative finalized request, linked by `messageEntryId`, `requestId`, `runId` and request index. |
 | `orbit.pi-metrics.run.v2` | Activity start/progress/final summary. `state` distinguishes `running`, `settled`, `interrupted`. |
-| `orbit.pi-metrics.trace.v2` | `request_start`, `first_observation`, `samples`, provisional `response_checkpoint`, `request_interrupted`, and `tool_start`/`tool_end` events. |
+| `orbit.pi-metrics.trace.v2` | `request_start`, `provider_http_error`, `first_observation`, `samples`, provisional `response_checkpoint`, `request_interrupted`, and `tool_start`/`tool_end` events. |
 | `orbit.pi-metrics.agent.v1` | Validated scalar other-agent request snapshots, with source/agent/request and parent branch/tool attribution. Latest accepted snapshot per identity wins; do not sum successive snapshots. |
 | `orbit.pi-metrics.delegation.v1` | Final `subagent` details usage, linked to the durable `toolResultEntryId`, keeping separate parallel/chain result slots; breakdown only, no invented timing or extra native accounting. |
 | `orbit.translator.usage.v1` | Written by a compatible Translator, **read only** by Metrics: per-attempt numeric usage or `null`, request ID, provider/model, direction/status and `nativeAccounting: false`. No duplicate copy is saved. |
@@ -364,7 +364,7 @@ npm --prefix Pi/pi-metrics run typecheck
 For the pinned npm example:
 
 ```sh
-pi remove npm:@orbit-labs-ai/pi-metrics@0.0.9
+pi remove npm:@orbit-labs-ai/pi-metrics@0.0.10
 ```
 
 For the local-copy example:

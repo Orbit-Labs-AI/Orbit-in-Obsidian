@@ -4,12 +4,12 @@
 
 为 Pi 提供可观测的活动延迟、包含推理用量但**排除 TTFT 的解码速度估计**，以及快速、实时变化的近似已观测流速率。显式接入的 bridge 可为子 SDK 会话及其他 agent 提供独立归属的请求 TTFT／TPS；兼容的 `subagent` 工具 details 在没有计时时提供仅用量报告。数值测量保存在 Pi 会话中。存在兼容的逐次尝试收据时，`/metrics` 和详情还会独立显示 **Translator reported usage（Translator 已报告用量）**；原生总量仍保持原生口径。扩展不修改提示词、不包装 provider、不额外调用模型，也不尝试恢复模型的私有推理内容。
 
-**版本：** `0.0.9`；父会话测量 schema 为 **2**，agent 事件契约为 **1**。本版本已在 Pi 1.5 上验证，并为此修正了测试套件；运行时行为与 0.0.7 相同，0.0.7 为以 `@orbit-labs-ai/pi-metrics` 名称进行首次公开 npm 分发做好了准备。下文 npm 命令仅在维护者验证 `0.0.9` 已可获取后适用。参见[更新日志](CHANGELOG.zh-CN.md)。
+**版本：** `0.0.10`；父会话测量 schema 为 **2**，agent 事件契约为 **1**。`/metrics` 使用 Pi 1.6.1 的 `after_provider_response` 事件，按状态码汇总当前分支观测到的 HTTP 4xx/5xx 尝试。一次重试不等于一个失败回合。只保存状态码，不保存响应头或正文；延迟和用量统计不变。覆盖范围取决于传输方式。 参见[更新日志](CHANGELOG.zh-CN.md)。
 
 ## 环境要求
 
 - **Pi 1.1.0+**、**Node.js 22.19+**。
-- Pi 以宿主 peer 依赖提供 `@earendil-works/pi-coding-agent`、`@earendil-works/pi-ai` 和 `@earendil-works/pi-tui`，不将其打包。无需单独执行 `npm install` 或构建。发布候选版使用未经修改的官方 Pi **1.5.1** 和 **1.5.0** SDK 检查；0.0.7 和 0.0.8 版使用 Pi 1.4.0 检查。
+- Pi 以宿主 peer 依赖提供 `@earendil-works/pi-coding-agent`、`@earendil-works/pi-ai` 和 `@earendil-works/pi-tui`，不将其打包。无需单独执行 `npm install` 或构建。本版使用官方 Pi 1.6.1 检查。
 - 页脚需要交互式终端 UI。print、JSON、RPC 和 SDK 会话仍可记录数据。`/metrics` 通知需要支持 UI 的宿主，例如 TUI 或支持相应协议的 RPC 客户端。
 
 ## 快速开始
@@ -17,13 +17,13 @@
 确认 npm 发布后，加载固定版本的包，仅本次使用，不注册持久安装：
 
 ```sh
-pi -e npm:@orbit-labs-ai/pi-metrics@0.0.9
+pi -e npm:@orbit-labs-ai/pi-metrics@0.0.10
 ```
 
 如需只记录、不替换页脚：
 
 ```sh
-pi -e npm:@orbit-labs-ai/pi-metrics@0.0.9 --metrics-no-footer
+pi -e npm:@orbit-labs-ai/pi-metrics@0.0.10 --metrics-no-footer
 ```
 
 发布前，或进行源码开发时，改在**仓库根目录**加载：
@@ -39,7 +39,7 @@ pi -e ./Pi/pi-metrics/index.ts
 维护者确认 npm 可获取后：
 
 ```sh
-pi install npm:@orbit-labs-ai/pi-metrics@0.0.9
+pi install npm:@orbit-labs-ai/pi-metrics@0.0.10
 ```
 
 Pi 将包安装到其托管 npm 目录，并注册到个人 Pi 设置。新建会话，或在空闲时执行 `/reload`。精确版本已**固定**：`pi update --extensions` 会核对安装状态，但不会将其提升到新版本。更新需要明确指定新版本；不要替换活跃会话正在使用的文件，也不要加载两份副本。
@@ -279,7 +279,7 @@ const childMetrics = createAgentMetricsBridge({
 |---|---|
 | `orbit.pi-metrics.v2` | 权威定稿的请求，以 `messageEntryId`、`requestId`、`runId` 和请求序号关联。 |
 | `orbit.pi-metrics.run.v2` | 活动开始／进度／最终汇总，`state` 区分 `running`、`settled`、`interrupted`。 |
-| `orbit.pi-metrics.trace.v2` | `request_start`、`first_observation`、`samples`、临时 `response_checkpoint`、`request_interrupted` 及 `tool_start`／`tool_end` 事件。 |
+| `orbit.pi-metrics.trace.v2` | `request_start`, `provider_http_error`、`first_observation`、`samples`、临时 `response_checkpoint`、`request_interrupted` 及 `tool_start`／`tool_end` 事件。 |
 | `orbit.pi-metrics.agent.v1` | 经校验的其他 agent 请求标量快照，含 source／agent／request 和父分支／工具归属。每个标识使用最近接收的快照，不可把连续快照相加。 |
 | `orbit.pi-metrics.delegation.v1` | 最终 `subagent` details 用量，关联持久 `toolResultEntryId`，保留并行／chain 的独立结果位置；仅供明细查看，不伪造计时，不额外计入原生总量。 |
 | `orbit.translator.usage.v1` | 由兼容的 Translator 写入，Metrics **只读**：逐次尝试的数值用量或 `null`、请求 ID、provider／model、方向／状态及 `nativeAccounting: false`。不保存重复副本。 |
@@ -364,7 +364,7 @@ npm --prefix Pi/pi-metrics run typecheck
 对于固定 npm 版本示例：
 
 ```sh
-pi remove npm:@orbit-labs-ai/pi-metrics@0.0.9
+pi remove npm:@orbit-labs-ai/pi-metrics@0.0.10
 ```
 
 对于本地副本示例：
