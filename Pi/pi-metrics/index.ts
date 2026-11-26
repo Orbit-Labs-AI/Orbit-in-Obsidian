@@ -12,13 +12,20 @@ import {
 interface RequestIdentity { requestId: string; runId: string; requestIndex: number; requestStartOffsetMs: number | null }
 const SAVE_FAILED = "Pi Metrics could not save measurements.";
 // Trace kinds Pi Metrics writes, besides request and activity records.
-type TraceKind = "samples" | "request_start" | "first_observation" | "response_checkpoint" | "request_interrupted" | "tool_start" | "tool_end";
+type TraceKind = "samples" | "request_start" | "first_observation" | "response_checkpoint" | "request_interrupted" | "provider_http_error" | "tool_start" | "tool_end";
 
 /** The `/metrics` summary of the active branch. */
 function branchSummary(ctx: ExtensionContext, agents: AgentView): string {
   const branch = ctx.sessionManager.getBranch(), records = branchRecords(branch);
   const summary = summarize(records), runs = branchRuns(branch, records);
   const entries = ctx.sessionManager.getEntries(), totals = sessionTotals(entries);
+  const errors = new Map<number, number>();
+  for (const entry of branch) {
+    if (entry.type !== "custom" || entry.customType !== TRACE_ENTRY_TYPE) continue;
+    const data = entry.data as { kind?: string; status?: number } | undefined;
+    if (data?.kind !== "provider_http_error" || typeof data.status !== "number") continue;
+    errors.set(data.status, (errors.get(data.status) ?? 0) + 1);
+  }
   return [
     `Pi Metrics · active branch: ${summary.requests} recorded requests · ${runs.length} activities`,
     `Mean activity TTFT(obs) ${formatTime(mean(runs.map(run => run.ttftMs)))} · mean request TTFT(obs) ${formatTime(summary.meanTtftMs)}`,
@@ -28,6 +35,8 @@ function branchSummary(ctx: ExtensionContext, agents: AgentView): string {
     "OBS TPS ≈ streamed characters / 4, rolling 2s; unstreamed thinking cannot be estimated live.",
     "Per-request, activity, tool timing and all sampled observations are session metadata. Missing reasoning breakdown is not zero.",
     "Historical rates are recomputed from observed stream time where available; schema 1 activity TTFT is unavailable. Session token/cost totals include all branches.",
+    ...(errors.size ? ["Observed provider HTTP errors (attempts, not failed turns): " +
+      [...errors].sort(([a], [b]) => a - b).map(([status, count]) => `${status} × ${count}`).join(", ")] : []),
     "", "Native usage · whole session (all branches)",
     `IN ${totals.input} · OUT ${totals.output} · CACHE R ${totals.cacheRead} W ${totals.cacheWrite} · COST $${totals.cost}`,
     NATIVE_ACCOUNTING_NOTE,
@@ -311,6 +320,11 @@ export default function metricsExtension(pi: ExtensionAPI): void {
       observation: { basis: initial.observedRateBasis, intervalMs: initial.sampleIntervalMs, windowMs: initial.observedWindowMs, bucketMs: initial.observedBucketMs },
       provider: ctx.model?.provider ?? null, model: ctx.model?.id ?? null, thinkingLevel: ctx.thinkingLevel }, ctx);
     redraw?.();
+  });
+  // May include a retried or auxiliary request: the host supplies no request ID.
+  // Do not attach these to a conversational request, change its clock, or copy headers.
+  pi.on("after_provider_response", ({ status }, ctx) => {
+    if (Number.isInteger(status) && status >= 400 && status < 600) trace("provider_http_error", { status }, ctx);
   });
   pi.on("message_update", (event, ctx) => {
     const delta = event.assistantMessageEvent;
