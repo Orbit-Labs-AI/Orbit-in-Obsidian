@@ -2,6 +2,12 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.0.7 — 2026-11-27
+
+### Changed
+
+- Simplified the Pi adapter without changing delivery. It still requests one banner at settlement and strips control characters from UI warnings, without retrying or opening a dialog.
+
 ## 0.0.6 — 2026-11-27
 
 ### Changed
