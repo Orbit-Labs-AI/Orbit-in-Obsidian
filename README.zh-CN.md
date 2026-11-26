@@ -28,7 +28,7 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 | [Orbit Sync](Obsidian/orbit-sync/) | 共享笔记库的桌面端 Git 同步：在一个周期内提交、拉取、不写冲突标记地合并同时进行的编辑并推送，附冲突记录及团队共享的插件设置 | Obsidian 桌面端 + Orbit Identity | [简体中文](Obsidian/orbit-sync/README.zh-CN.md) · [English](Obsidian/orbit-sync/README.md) |
 | [Orbit Personal](Obsidian/orbit-personal/) | 给个人笔记库用的五个插件（含与屏幕外观一致的 PDF 导出）：任务、对 Agent 所写页面的审阅、带到期横幅的待办、库内改动的动态，以及分成 Human 和 Agent 两部分的文件列表。没有账号，没有人名，不用 Git | Obsidian 桌面版 1.14+ | [简体中文](Obsidian/orbit-personal/README.zh-CN.md) · [English](Obsidian/orbit-personal/README.md) |
 | [Pi Metrics](Pi/pi-metrics/README.zh-CN.md) | 活动 TTFT／TPS 和性能优先单行页脚；显式接入子／其他智能体观测，显示原生用量及独立的 Translator 收据小计 | Pi 1.1.0+ | [简体中文](Pi/pi-metrics/README.zh-CN.md) · [English](Pi/pi-metrics/README.md) |
-| [pi-notify](Pi/pi-notify/README.zh-CN.md) | 默认 macOS 原生横幅，可选声音／铃声、Pi 适配器及 Orbit Notify 复用的原生模块；可见性由系统权限控制 | macOS 12+、Python 3.10+；已验证 Pi 1.4.0；桌面 JS 适配器 | [简体中文](Pi/pi-notify/README.zh-CN.md) · [English](Pi/pi-notify/README.md) |
+| [pi-notify](Pi/pi-notify/README.zh-CN.md) | 默认 macOS 原生横幅，可选声音／铃声、Pi 适配器及 Orbit Notify 复用的原生模块；可见性由系统权限控制 | macOS 12+、Python 3.10+；已验证 Pi 1.6.1；桌面 JS 适配器 | [简体中文](Pi/pi-notify/README.zh-CN.md) · [English](Pi/pi-notify/README.md) |
 | [Rich Markdown（richmd）](Pi/rich-markdown/) | 丰富 Markdown／公式、本地输入辅助与可缩放图表／图像，以及私密预览；不改写已存消息 | Pi；运行时 API／冲突检查（0.0.11 包含 1.5.0） | [简体中文](Pi/rich-markdown/README.zh-CN.md) · [English](Pi/rich-markdown/README.md) |
 
 ### Translator

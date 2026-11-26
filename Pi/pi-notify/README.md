@@ -20,18 +20,18 @@ the Python CLI or depend on Pi, Obsidian or Electron APIs.
 - CLI: macOS 12+, Python 3.10+, standard library only. Uses the fixed system paths
   `/usr/bin/osascript` and, only for `--sound`, `/usr/bin/afplay`.
 - Pi adapter: the CLI on `PATH` and Pi's `agent_settled`, `ctx.hasUI` and `ctx.mode`
-  APIs. Pi 1.4.0 compatibility is verified with the real extension loader/runner;
+  APIs. Pi 1.6.1 compatibility is verified with the real extension loader/runner;
   the earlier Pi 1.3.0 documentation/type review remains historical evidence.
 - Shared module: a desktop host that supplies a public Web `Notification`
   constructor, static `permission`, and (for explicit permission requests) the
   modern Promise-based `requestPermission()` method. No runtime dependencies.
 - JavaScript tests: Node.js 22.19+. No dependency installation or Pi SDK is needed
   to run the default offline suites. The separate `test:host` suite requires an
-  installed Pi 1.4.0 SDK. CLI `--dry-run` also works on non-macOS hosts.
+  installed Pi 1.6.1 SDK. CLI `--dry-run` also works on non-macOS hosts.
 
 ## Install and upgrade
 
-Release **0.0.5** (`pi-notify-v0.0.5`) verifies the existing runtime on Pi 1.4.0;
+Release **0.0.6** (`pi-notify-v0.0.6`) verifies the existing runtime on Pi 1.6.1;
 notification behavior and settings are unchanged. Use that tagged source as a
 reviewed stable copy outside a checkout whose tool branches change. From that
 copy's repository root:
@@ -240,7 +240,7 @@ TypeScript example with stubbed execution and cover explicit banner arguments,
 suppression and diagnostics. Module tests inject fake constructors and cover
 permissions, bounded Unicode text, errors, clicks and disposal without host APIs.
 
-For the additional Pi 1.4.0 compatibility suite, select the SDK explicitly:
+For the additional Pi 1.6.1 compatibility suite, select the SDK explicitly:
 
 ```sh
 PI_SDK_PATH="/absolute/path/to/@earendil-works/pi-coding-agent/dist/index.js" npm run test:host
@@ -250,7 +250,7 @@ This loads the actual adapter through Pi's real loader and event runner in a
 temporary profile, with synthetic settlement events and stubbed CLI execution.
 It covers TUI/RPC, headless/no-UI and aborted suppression, child markers, bounded
 failure warnings, asynchronous completion, real context invalidation and a fresh
-replacement runtime. Missing or non-1.4.0 SDKs fail rather than skip; the default
+replacement runtime. Missing or incompatible SDKs fail rather than skip; the default
 `npm test` remains SDK-independent. It does not exercise a complete agent run,
 a real subagent launcher or desktop notification delivery.
 
