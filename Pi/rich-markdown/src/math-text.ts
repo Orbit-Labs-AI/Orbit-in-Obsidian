@@ -88,8 +88,8 @@ function preflight(source: string): boolean {
 
 function attrs(node: Element, allowed: Record<string, string | RegExp> = {}): void {
   for (let i = 0; i < node.attributes.length; i++) {
-    const attr = node.attributes.item(i)!;
-    if (!Object.hasOwn(allowed, attr.name)) fail();
+    const attr = node.attributes.item(i);
+    if (!attr || !Object.hasOwn(allowed, attr.name)) fail();
     const rule = allowed[attr.name];
     if (typeof rule === 'string' ? attr.value !== rule : !rule.test(attr.value)) fail();
   }
@@ -198,7 +198,10 @@ class Layout {
   private pad(box: Box, width: number, align = 'center'): Box {
     const remaining = width - box.width;
     if (remaining < 0) fail();
-    const left = align === 'left' ? 0 : align === 'right' ? remaining : Math.floor(remaining / 2);
+    let left: number;
+    if (align === 'left') left = 0;
+    else if (align === 'right') left = remaining;
+    else left = Math.floor(remaining / 2);
     const result = this.box(box.lines.map(line => ' '.repeat(left) + line + ' '.repeat(remaining - left)), box.baseline, box);
     if (result.width !== width) fail();
     return result;
@@ -229,10 +232,15 @@ class Layout {
       '⌊': ['│', '│', '⌊'], '⌋': ['│', '│', '⌋'],
       '⌈': ['⌈', '│', '│'], '⌉': ['⌉', '│', '│'],
     };
-    const form = forms[box.fence!];
+    const form = box.fence ? forms[box.fence] : undefined;
     if (!form) fail(); // No misleading straight-sided approximation of angle brackets.
-    const lines = Array.from({ length: height }, (_, y) => y === 0 ? form[0] : y === height - 1 ? form[2] :
-      form[3] && y === Math.floor(height / 2) ? form[3] : form[1]);
+    const middle = Math.floor(height / 2);
+    const lines = Array.from({ length: height }, (_, y) => {
+      if (y === 0) return form[0];
+      if (y === height - 1) return form[2];
+      if (form[3] && y === middle) return form[3];
+      return form[1];
+    });
     return this.box(lines, baseline, { left: box.left, right: box.right });
   }
 
@@ -256,18 +264,23 @@ class Layout {
         (!previous || previous === 'binary' || previous === 'open' || previous === 'unary')) {
         box = { ...box, left: 'unary', right: 'unary' };
       }
-      const gap = previous === 'space' || box.left === 'space' || previous === 'open' || box.left === 'close' || box.left === 'punct' ? 0 :
+      const noGap = previous === 'space' || box.left === 'space' || previous === 'open' || box.left === 'close' || box.left === 'punct';
+      const needsGap = !noGap && (
         previous === 'binary' || box.left === 'binary' || previous === 'operator' ||
         (previous !== undefined && (box.left === 'operator' || box.left === 'fraction')) ||
-        previous === 'fraction' || previous === 'punct' ? 1 : 0;
-      if (gap) parts.push(this.literal(' ', { left: 'space', right: 'space' }));
+        previous === 'fraction' || previous === 'punct'
+      );
+      if (needsGap) parts.push(this.literal(' ', { left: 'space', right: 'space' }));
       parts.push(box);
       previous = box.right;
     }
     const result = this.horizontal(parts);
-    return { ...result, flat, left: parts[0].left, right: parts.at(-1)!.right,
-      functionName: boxes.length === 1 ? boxes[0].functionName :
-        boxes.length === 2 && boxes[1].application && /^[\p{L}]+$/u.test(boxes[0].flat ?? '') ? boxes[0].flat : undefined,
+    let functionName: string | undefined;
+    if (boxes.length === 1) functionName = boxes[0].functionName;
+    else if (boxes.length === 2 && boxes[1].application && /^[\p{L}]+$/u.test(boxes[0].flat ?? '')) functionName = boxes[0].flat;
+    const lastPart = parts[parts.length - 1] ?? parts[0];
+    return { ...result, flat, left: parts[0].left, right: lastPart.right,
+      functionName,
       limits: boxes.length === 1 ? boxes[0].limits : boxes.length === 2 && boxes[0].flat !== undefined && boxes[1].limits === true };
   }
 
@@ -292,8 +305,12 @@ class Layout {
     const limits = node.tagName === 'mo' && LARGE_OPERATORS.has(value);
     if (/^ +$/u.test(value)) role = 'space';
     else if (node.tagName === 'mo') {
-      role = OPEN.has(value) ? 'open' : CLOSE.has(value) ? 'close' : limits ? 'operator' :
-        value === ',' || value === ';' ? 'punct' : /^(?:!|′|″|‴|\||∣|∥|‖)$/u.test(value) ? 'atom' : 'binary';
+      if (OPEN.has(value)) role = 'open';
+      else if (CLOSE.has(value)) role = 'close';
+      else if (limits) role = 'operator';
+      else if (value === ',' || value === ';') role = 'punct';
+      else if (/^(?:!|′|″|‴|\||∣|∥|‖)$/u.test(value)) role = 'atom';
+      else role = 'binary';
     }
     const fence = node.getAttribute('fence') === 'true' && node.getAttribute('stretchy') !== 'false' ? value : undefined;
     if (node.getAttribute('stretchy') === 'true' && !fence) fail();
@@ -414,13 +431,17 @@ class Layout {
       if (!width || children(node).length) fail();
       return this.literal(' '.repeat(Math.ceil(this.em(width) * 2)), { left: 'space', right: 'space' });
     }
-    attrs(node, name === 'mstyle' ? { scriptlevel: '0', displaystyle: /^(?:true|false)$/u } :
-      name === 'mfrac' ? { linethickness: '0px' } :
-      ['munder', 'mover', 'munderover'].includes(name) ? { accent: 'false', accentunder: 'false' } : {});
+    let allowedAttrs: Record<string, string | RegExp> = {};
+    if (name === 'mstyle') allowedAttrs = { scriptlevel: '0', displaystyle: /^(?:true|false)$/u };
+    else if (name === 'mfrac') allowedAttrs = { linethickness: '0px' };
+    else if (['munder', 'mover', 'munderover'].includes(name)) allowedAttrs = { accent: 'false', accentunder: 'false' };
+    attrs(node, allowedAttrs);
     const nodes = children(node);
     if (name === 'mrow' || name === 'mstyle') return this.row(nodes.map(child => this.render(child)));
-    const arity = name === 'msqrt' ? 1 : ['mfrac', 'mroot', 'msub', 'msup', 'munder', 'mover'].includes(name) ? 2 :
-      ['msubsup', 'munderover'].includes(name) ? 3 : 0;
+    let arity = 0;
+    if (name === 'msqrt') arity = 1;
+    else if (['mfrac', 'mroot', 'msub', 'msup', 'munder', 'mover'].includes(name)) arity = 2;
+    else if (['msubsup', 'munderover'].includes(name)) arity = 3;
     if (!arity || nodes.length !== arity) fail();
     const boxes = nodes.map(child => this.render(child));
     switch (name) {
@@ -479,8 +500,9 @@ export function createTextMathRenderer(visibleWidth: (text: string) => number): 
         cache.set(key, entry);
         bytes += cost;
         while (cache.size > CACHE_ENTRIES || bytes > CACHE_BYTES) {
-          const oldest = cache.keys().next().value!;
-          bytes -= cache.get(oldest)!.cost;
+          const oldest = cache.keys().next().value;
+          if (oldest === undefined) break;
+          bytes -= cache.get(oldest)?.cost ?? 0;
           cache.delete(oldest);
         }
       } else {

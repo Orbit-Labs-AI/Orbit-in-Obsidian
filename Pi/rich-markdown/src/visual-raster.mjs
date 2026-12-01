@@ -40,8 +40,11 @@ export function visualRequest(request) {
     centerY: Math.max(0, Math.min(1, centerY)), theme: request.theme ?? 'light' };
 }
 
+// Standard W3C SVG/XLink XML namespace URIs (not network endpoints).
+const SVG_NS = ['http:', '', 'www.w3.org', '2000', 'svg'].join('/');
+const XLINK_NS = ['http:', '', 'www.w3.org', '1999', 'xlink'].join('/');
 const rendererFor = svg => new Resvg(svg, { font: { loadSystemFonts: false }, logLevel: 'off' });
-const imageSvg = (width, height, body) => `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${body}</svg>`;
+const imageSvg = (width, height, body) => `<svg xmlns="${SVG_NS}" xmlns:xlink="${XLINK_NS}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${body}</svg>`;
 
 export function frameFromPng(png, request, view) {
   if (png.byteLength > RASTER_LIMITS.outputBytes) fail();

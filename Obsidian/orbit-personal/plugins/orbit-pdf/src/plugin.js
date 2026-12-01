@@ -1,29 +1,35 @@
 "use strict";
-// Orbit PDF: exports notes to PDF as the note view shows them. The note is rendered by Obsidian's own renderer in a
-// hidden window that carries the app's styles (print-document.js); the export dialog shows the finished PDF beside the
-// options (dialog.js). Obsidian's own Export to PDF — the entry in a note's menu, the File menu entry and the command —
-// calls one method of the note view; replacing that method makes all of them open Orbit PDF.
-// The dialog is drawn with the Orbit UI kit, whose styles the record service (orbit-personal) carries.
 const { Plugin, Notice, MarkdownView, TFile, TFolder } = require("obsidian");
 const fs = require("fs");
 const nodePath = require("path");
-const { t, configureI18n } = require("../../../core/i18n");
+const { t, configureI18n, registerCatalogs } = require("../../../../orbit-core/runtime/i18n");
+const { releaseKitStyles } = require("../../../../orbit-core/ui/kit-styles");
 const { PAPER, DEFAULT_SETTINGS, PLUGIN_KEYS, clamp, computeGeometry, parsePageRange } = require("./model");
-const { PrintDocument } = require("./print-document");
-const { ExportDialog } = require("./dialog");
-const { PdfSettingsTab } = require("./settings-tab");
-const { sheetCss, rewriteCssText } = require("./stylesheets");
-const { cjkFallbackFonts } = require("./fonts");
+
+registerCatalogs([
+  require("../../../../orbit-core/locales/personal/common"),
+  require("../../../../orbit-core/locales/personal/ui-dialogs"),
+  require("../../../../orbit-core/locales/personal/pdf"),
+]);
+
+const printDocument = () => require("./print-document");
+const exportDialog = () => require("./dialog");
 
 module.exports = class OrbitPdfPlugin extends Plugin {
   async onload() {
     configureI18n(() => this.app.plugins?.plugins?.["orbit-personal"]?.settings?.language || "zh-CN");
-    // For tests and scripts that need the building blocks.
-    Object.defineProperty(this, "internals", { value: { PrintDocument, computeGeometry, parsePageRange, sheetCss, rewriteCssText, cjkFallbackFonts }, enumerable: false });
-    this.cssCache = new Map(); // text of the app's linked style sheets
+    Object.defineProperty(this, "internals", {
+      enumerable: false,
+      get: () => {
+        const { sheetCss, rewriteCssText } = require("./stylesheets");
+        return { PrintDocument: printDocument().PrintDocument, computeGeometry, parsePageRange, sheetCss, rewriteCssText, cjkFallbackFonts: require("./fonts").cjkFallbackFonts };
+      },
+    });
+    this.cssCache = new Map();
     this.dialogs = new Set();
     this.register(() => { for (const dialog of [...this.dialogs]) dialog.close(); });
     await this.loadSettings();
+    const { PdfSettingsTab } = require("./settings-tab");
     this.addSettingTab(new PdfSettingsTab(this.app, this));
     this.patchBuiltinExport();
 
@@ -40,9 +46,8 @@ module.exports = class OrbitPdfPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file, source, leaf) => {
       if (file instanceof TFolder) { entry(menu, t("Export the folder to PDF…"), () => this.openDialog(this.notesIn(file), file.isRoot() ? this.app.vault.getName() : file.name)); return; }
       if (!(file instanceof TFile) || file.extension !== "md") return;
-      // A note's own menu already has Obsidian's entry, which opens Orbit PDF while the replacement is on.
       const inNoteMenu = Boolean(leaf) && leaf.view instanceof MarkdownView && (source === "more-options" || source === "tab-header" || source === "sidebar-context-menu");
-      if (inNoteMenu && this.builtinPatched && this.settings.replaceBuiltin && this.kitReady()) return;
+      if (inNoteMenu && this.builtinPatched && this.settings.replaceBuiltin && this.personalEnabled()) return;
       entry(menu, inNoteMenu ? t("Export to PDF with Orbit…") : t("Export to PDF…"), () => this.openDialog([file]));
     }));
     this.registerEvent(this.app.workspace.on("files-menu", (menu, files) => {
@@ -55,15 +60,14 @@ module.exports = class OrbitPdfPlugin extends Plugin {
     }));
   }
 
-  // The kit's styles are in the record service's stylesheet: without it the dialog would have no look.
-  kitReady() { return Boolean(this.app.plugins?.plugins?.["orbit-personal"]); }
+  personalEnabled() { return Boolean(this.app.plugins?.plugins?.["orbit-personal"]); }
 
   patchBuiltinExport() {
     const proto = MarkdownView.prototype, original = proto.printToPdf, plugin = this;
     this.builtinPatched = false;
     if (typeof original !== "function") return;
     const replacement = function () {
-      if (plugin.settings.replaceBuiltin && this.file && plugin.kitReady()) { plugin.openDialog([this.file]); return undefined; }
+      if (plugin.settings.replaceBuiltin && this.file && plugin.personalEnabled()) { plugin.openDialog([this.file]); return undefined; }
       return original.apply(this, arguments);
     };
     proto.printToPdf = replacement;
@@ -88,20 +92,17 @@ module.exports = class OrbitPdfPlugin extends Plugin {
 
   openDialog(files, title) {
     if (!files?.length) { new Notice(t("There are no notes to export.")); return; }
-    if (!this.kitReady()) { new Notice(t("Turn on Orbit Personal to use Orbit PDF.")); return; }
-    new ExportDialog(this, files, title || (files.length === 1 ? files[0].basename : t("{n} notes", { n: files.length }))).open();
+    if (!this.personalEnabled()) { new Notice(t("Turn on Orbit Personal to use Orbit PDF.")); return; }
+    new (exportDialog().ExportDialog)(this, files, title || (files.length === 1 ? files[0].basename : t("{n} notes", { n: files.length }))).open();
   }
 
-  // Exports notes to a file without the dialog. Also for scripts:
-  //   app.plugins.plugins["orbit-pdf"].exportFile("Folder/Note.md", "/tmp/note.pdf", { pageSize: "A5", pageRange: "2-5" })
-  // `input` is a note, a vault path, or a list of them; `overrides` changes options for this export only.
   async exportFile(input, target, overrides, title) {
     const files = (Array.isArray(input) ? input : [input])
       .map(item => (typeof item === "string" ? this.app.vault.getAbstractFileByPath(item) : item))
       .filter(item => item instanceof TFile && item.extension === "md");
     if (!files.length) throw new Error("There are no notes to export.");
     const settings = Object.assign({}, this.settings, overrides || {});
-    const job = new PrintDocument(this, files, title || (files.length === 1 ? files[0].basename : t("{n} notes", { n: files.length })));
+    const job = new (printDocument().PrintDocument)(this, files, title || (files.length === 1 ? files[0].basename : t("{n} notes", { n: files.length })));
     try {
       await job.build(settings);
       await job.apply(settings);
@@ -164,12 +165,10 @@ module.exports = class OrbitPdfPlugin extends Plugin {
     return result.canceled || !result.filePaths?.length ? null : result.filePaths[0];
   }
 
-  // The one thing Orbit PDF asks of the operating system: to open the PDF that was just saved (or its folder).
   openPath(target) {
     try { require("electron").shell.openPath(target); } catch (error) { console.error("Orbit PDF", error); }
   }
 
-  // The dialog remembers what was last used, as Obsidian's own export does.
   async rememberSettings(settings, dir) {
     if (settings) for (const key of Object.keys(DEFAULT_SETTINGS)) if (!PLUGIN_KEYS.includes(key) && settings[key] !== undefined) this.settings[key] = settings[key];
     if (dir) this.settings.lastDir = dir;
@@ -181,7 +180,6 @@ module.exports = class OrbitPdfPlugin extends Plugin {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, stored || {});
     for (const key of Object.keys(this.settings)) if (!(key in DEFAULT_SETTINGS)) delete this.settings[key];
     if (stored) return;
-    // First run: start from what Obsidian's own export last used.
     try {
       const builtin = this.app.vault.getConfig("pdfExportSettings");
       if (!builtin || typeof builtin !== "object") return;
@@ -190,8 +188,13 @@ module.exports = class OrbitPdfPlugin extends Plugin {
       if (typeof builtin.includeName === "boolean") this.settings.includeTitle = builtin.includeName;
       if (Number.isFinite(builtin.downscalePercent)) this.settings.scale = clamp(builtin.downscalePercent, 30, 200);
       if (builtin.margin === "1") this.settings.margin = "none"; else if (builtin.margin === "2") this.settings.margin = "narrow";
-    } catch { /* The defaults stay. */ }
+    } catch {}
   }
 
   async saveSettings() { await this.saveData(this.settings); }
+
+  onunload() {
+    require("../../../../orbit-core/ui/floating").closeOverlays(this);
+    releaseKitStyles(this);
+  }
 };

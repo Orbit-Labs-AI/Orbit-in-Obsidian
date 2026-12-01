@@ -2,6 +2,27 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.0.14 — 2026-12-02
+
+### Changed
+
+- Eliminate all remaining static-analysis errors and warnings across the entire Rich Markdown codebase (all 19 remaining TypeScript modules, ESM workers, and helper scripts): replace inert `template.innerHTML` parsing in the headless Mermaid browser worker with `DOMParser.parseFromString(..., 'text/html')`, replace dynamic `RegExp` construction in editor block/raw-tag detection with static literal regexes, wrap `URL` and `JSON.parse` calls with explicit error handling, replace bare `object` parameters with `WeakKey` plus documented `SAFETY:` invariants, and clear all non-null assertions, nested ternaries, index-loop, and SVG namespace lint findings with zero rendered-output or runtime behavior change.
+
+## 0.0.13 — 2026-12-02
+
+### Changed
+
+- Recognize direct Rex sessions (`TERM_PROGRAM=rex` or `TERM=*xterm-rex*`) for Kitty Unicode graphics placeholders when Pi reports `images: "kitty"`, so Mermaid diagrams, math formulas and local image previews render as Kitty graphics instead of falling back to ANSI half-block mosaics; tmux/screen guards remain enforced.
+- Identify Rex in terminal detection and `/rich-markdown setup` so direct Rex sessions are treated as already graphics-capable without suggesting Ghostty installation.
+- Preserve `[Image #N]` markers alongside `[paste #N]` markers in rich editor block projection.
+- Refactor internal status, draft, editor and visual helpers to clear static-analysis diagnostics and improve type safety without changing rendered output or native fallback.
+
+## 0.0.12 — 2026-11-27
+
+### Changed
+
+- The renderer accepts Pi’s read-only cached rows. It reuses painted rows on cache hits and skips scanning for broken inline image placeholders when there are none. Text, image layout and the native fallback are unchanged.
+
 ## 0.0.11 — 2026-11-06
 
 ### Changed

@@ -1,13 +1,5 @@
 "use strict";
 
-// The whiteboard layout of the Tasks tab: OrbitBoardView methods applied by plugin.js. The tasks the tab shows (its
-// filters apply) are cards on a plane that pans and zooms; their parents, prerequisites and related tasks are the edges
-// of one SVG overlay. Only cards near the visible area are in the DOM. Dragging a card moves it on an 8 px grid; dragging
-// from a card's handle to another card connects them, and a small menu asks which relation. Every edge edit is a task
-// write (ui.js addRelation / removeRelation). Positions come from the record service (workspace.boardLayout() folds the
-// files of the person's devices; setBoardLayout() writes this device's moves), saved five seconds after the last move and
-// when the view closes. Tasks without a position take automatic places in free space, to the right of the placed cards
-// (wbAutoPlaces), which are saved only when the person moves the task or chooses Tidy layout.
 const { Menu } = require("obsidian");
 const kit = require("../../../../orbit-core/ui/ui-kit");
 const { t, language } = require("../../../../orbit-core/runtime/i18n");
@@ -17,9 +9,10 @@ const { statusChip } = require("../../../../orbit-core/ui/pickers");
 const { element, dueLabel, isOverdue, addRelation, removeRelation, errorText, plainTitleOf } = require("./ui");
 
 const CARD = { width: 240, height: 96 }, GRID = 8, MARGIN = 240, MIN_ZOOM = 0.25, MAX_ZOOM = 2, SAVE_DELAY = 5000, GAP = 32, COLUMNS = 8;
+const TIDY_CONFIRM_MS = 4000;
+const stampOf = node => Date.parse(node?.at || "");
+const validStamp = node => Number.isFinite(stampOf(node));
 const SVG = "http://www.w3.org/2000/svg";
-// The relations a connection can make, in the menu's order: the target becomes a subtask, waits for the source, or is
-// related to it.
 const CONNECT = [["parent", "As subtask", "list-tree"], ["blocks", "Finish this first", "arrow-right"], ["related", "Relate", "link"]];
 const snap = value => Math.round(value / GRID) * GRID;
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
@@ -48,12 +41,10 @@ function cardHeightOf(wb, id) {
 }
 
 const whiteboardPanel = {
-  // The view's whiteboard state outlives redraws: pan and zoom, the stored positions (`folded`), this device's moves not
-  // saved yet (`pending`), refusals shown on cards.
   wbState() {
     return this.wb ||= {
       x: 40, y: 40, zoom: 1, folded: new Map(), foldedSig: "", pending: new Map(), errors: new Map(),
-      selected: "", loading: null, timer: 0, tidyTimer: 0, edgeNodes: new Map(), cards: new Map(),
+      selected: "", loading: null, reloadAfter: false, timer: 0, tidyTimer: 0, edgeNodes: new Map(), cards: new Map(), drag: new Map(),
       defsReady: false, loadedOnce: false, seenLayoutRev: null, lastAt: 0, eventsViewport: null,
       emptyEl: null, fallbackBar: null, remove: null, removeKey: "", frames: new Set(), activeCleanup: null,
     };
@@ -64,6 +55,8 @@ const whiteboardPanel = {
     if (!wb) return;
     clearTimeout(wb.timer); wb.timer = 0;
     clearTimeout(wb.tidyTimer); wb.tidyTimer = 0;
+    this.wbDisarmTidy();
+    wb.drag?.clear();
     for (const scheduled of wb.frames || []) scheduled.cancel?.();
     wb.frames?.clear();
     wb.activeCleanup?.();
@@ -72,6 +65,14 @@ const whiteboardPanel = {
     wb.edgeNodes?.clear();
     wb.remove?.remove(); wb.remove = null; wb.removeKey = "";
     wb.defsReady = false;
+  },
+
+  wbDisarmTidy() {
+    const tidy = this.wb?.tidyButton;
+    if (!tidy || tidy.dataset.armed !== "true") return;
+    delete tidy.dataset.armed;
+    const label = tidy.querySelector(".orbit-ui-btn-label");
+    if (label) label.textContent = t("Tidy layout");
   },
 
   wbCardSignature(task, error = "") {
@@ -88,7 +89,6 @@ const whiteboardPanel = {
       nodes, byId: new Map(nodes.map(task => [task.id, task])), snapshot, auto: new Map(), autoKey: "",
       edges: graph.edgesOf(nodes), cycles: graph.cycleKeys(snapshot.tasks),
     });
-    // The whiteboard's controls live in the header's second row (view-options.js), where the progress is otherwise.
     const bar = this.wbBar || (reuse && wb.fallbackBar?.isConnected ? wb.fallbackBar : (wb.fallbackBar = element(this.board, "div", "orbit-board-wb-bar")));
     const lang = language();
     if (!bar.childElementCount || bar.dataset.lang !== lang || !wb.zoomLabel?.isConnected) {
@@ -103,22 +103,22 @@ const whiteboardPanel = {
       wb.zoomLabel = element(bar, "span", "orbit-board-wb-zoom");
       icon("zoom-in", "Zoom in", () => this.wbZoom(wb.zoom * 1.25), "zoom-in");
       kit.button(bar, { label: t("Fit to window"), icon: "scan", variant: "quiet", size: "small", onClick: () => this.wbFit() }).dataset.focusKey = "wb-fit";
-      // Tidy layout asks once: the first press arms it, a second within a few seconds writes the automatic positions.
       const tidy = kit.button(bar, { label: t("Tidy layout"), icon: "layout-grid", variant: "quiet", size: "small", onClick: () => {
         const label = tidy.querySelector(".orbit-ui-btn-label");
-        if (!wb.armed) {
-          wb.armed = true;
+        if (tidy.dataset.armed !== "true") {
+          tidy.dataset.armed = "true";
           if (label) label.textContent = t("Press again to arrange every task shown");
           clearTimeout(wb.tidyTimer);
-          wb.tidyTimer = setTimeout(() => { wb.armed = false; if (tidy.isConnected && label) label.textContent = t("Tidy layout"); }, 4000);
+          wb.tidyTimer = setTimeout(() => { delete tidy.dataset.armed; if (tidy.isConnected && label) label.textContent = t("Tidy layout"); }, TIDY_CONFIRM_MS);
           return;
         }
-        wb.armed = false;
+        delete tidy.dataset.armed;
         clearTimeout(wb.tidyTimer); wb.tidyTimer = 0;
         if (label) label.textContent = t("Tidy layout");
         void this.wbTidy();
       } });
       tidy.dataset.focusKey = "wb-tidy";
+      wb.tidyButton = tidy;
     }
     if (!reuse) {
       wb.cards = new Map();
@@ -166,16 +166,11 @@ const whiteboardPanel = {
     }
   },
 
-  // Where a task sits: this device's unsaved move, else the stored position, else its automatic place (wbAutoPlaces,
-  // kept current by wbApply).
   wbPosition(id) {
     const wb = this.wb;
-    return wb.pending.get(id) || wb.folded.get(id) || wb.auto.get(id) || { x: 0, y: 0 };
+    return wb.drag?.get(id) || wb.pending.get(id) || wb.folded.get(id) || wb.auto.get(id) || { x: 0, y: 0 };
   },
 
-  // The places of the shown tasks without a position: arranged on their own (wbArrange) and set to the right of the
-  // placed cards, top-aligned with them, so none covers a placed card. Computed again only when the shown tasks or the
-  // placed cards' extent change; nothing is written.
   wbAutoPlaces() {
     const wb = this.wb, placed = [], free = [];
     for (const task of wb.nodes) (wb.pending.has(task.id) || wb.folded.has(task.id) ? placed : free).push(task);
@@ -190,16 +185,12 @@ const whiteboardPanel = {
     return places;
   },
 
-  // An arrangement of `tasks` from (0, 0), in a stable order (when each was created, then its ID): parent/blocking chains
-  // take layered columns reflowed for measured card heights, pure `related` components group beneath them, and remaining
-  // unlinked tasks form a grid below (`S4-11`).
   wbArrange(tasks) {
     const wb = this.wbState();
     const stable = [...tasks].sort((a, b) => String(a.values.createdAt || "").localeCompare(String(b.values.createdAt || "")) || a.id.localeCompare(b.id));
     const edges = graph.edgesOf(stable);
     const directedIds = new Set(edges.filter(edge => edge.kind !== "related").flatMap(edge => [edge.from, edge.to]));
     const places = graph.layered(wb.snapshot?.tasks || tasks, stable.filter(task => directedIds.has(task.id)).map(task => task.id), CARD);
-    // Reflow columns so taller cards never overlap cards beneath them.
     const byCol = new Map();
     for (const [id, place] of places) {
       const col = byCol.get(place.x) || [];
@@ -218,7 +209,6 @@ const whiteboardPanel = {
         below = Math.max(below, bottom);
       }
     }
-    // Group remaining tasks that participate in `related` edges into connected components (`S4-11`).
     const relatedAdj = new Map();
     for (const edge of edges) {
       if (edge.kind !== "related") continue;
@@ -280,14 +270,18 @@ const whiteboardPanel = {
     return places;
   },
 
-  // The stored positions: the fold of every device's position file (the record service's workspace.boardLayout()).
   async wbLoad() {
     const wb = this.wbState(), api = this.plugin.provider();
-    if (wb.loading || typeof api?.workspace?.boardLayout !== "function") return;
+    if (typeof api?.workspace?.boardLayout !== "function") return;
+    if (wb.loading) { wb.reloadAfter = true; return wb.loading; }
     wb.loading = (async () => {
       try {
         const result = await api.workspace.boardLayout(), folded = new Map();
         for (const node of Array.isArray(result?.nodes) ? result.nodes : []) if (typeof node?.id === "string" && finite(node.x) && finite(node.y)) folded.set(node.id, { x: node.x, y: node.y, at: String(node.at || "") });
+        for (const [id, saved] of wb.saved || []) {
+          const read = folded.get(id);
+          if (!read || !(stampOf(read) >= stampOf(saved))) folded.set(id, saved);
+        }
         const nextSig = layoutSignature(folded);
         if (nextSig !== wb.foldedSig) {
           wb.folded = folded;
@@ -296,12 +290,14 @@ const whiteboardPanel = {
         }
       } catch (error) {
         this.plugin.logger?.warn?.("board.layout-read-failed", { error: error?.name || 'Error' });
-      } finally { wb.loading = null; }
+      } finally {
+        wb.loading = null;
+        if (wb.reloadAfter) { wb.reloadAfter = false; void this.wbLoad(); }
+      }
     })();
     return wb.loading;
   },
 
-  // Moves a card: the position snaps to the grid with a monotonic timestamp and is saved five seconds after the last move.
   wbMove(id, x, y) {
     const wb = this.wbState();
     wb.pending.set(id, { id, x: snap(x), y: snap(y), at: nextStamp(wb, [id]) });
@@ -310,17 +306,16 @@ const whiteboardPanel = {
     if (wb.viewport?.isConnected) this.wbApply();
   },
 
-  // Writes this device's unsaved moves (workspace.setBoardLayout merges them into this device's position file). They
-  // stay in memory when the write fails; a later save tries again.
   async wbSave() {
     const wb = this.wb;
     clearTimeout(wb?.timer);
     if (!wb?.pending.size) return false;
-    const api = this.plugin.provider(), nodes = [...wb.pending.values()].sort((a, b) => a.id.localeCompare(b.id));
+    const api = this.plugin.provider(), nodes = [...wb.pending.values()].filter(validStamp).sort((a, b) => a.id.localeCompare(b.id));
+    if (!nodes.length) return false;
     if (typeof api?.workspace?.setBoardLayout !== "function") return false;
     try {
       await api.workspace.setBoardLayout({ nodes });
-      for (const node of nodes) { if (wb.pending.get(node.id) === node) wb.pending.delete(node.id); wb.folded.set(node.id, node); }
+      for (const node of nodes) { if (wb.pending.get(node.id) === node) wb.pending.delete(node.id); wb.folded.set(node.id, node); (wb.saved ||= new Map()).set(node.id, node); }
       wb.foldedSig = layoutSignature(wb.folded);
       return true;
     } catch (error) {
@@ -330,7 +325,6 @@ const whiteboardPanel = {
     }
   },
 
-  // Tidy layout: every shown task arranged anew (wbArrange) becomes this device's newest positions.
   async wbTidy() {
     const wb = this.wb, at = nextStamp(wb, wb.nodes.map(task => task.id)), places = this.wbArrange(wb.nodes);
     for (const task of wb.nodes) { const place = places.get(task.id); if (place) wb.pending.set(task.id, { id: task.id, x: place.x, y: place.y, at }); }
@@ -341,7 +335,6 @@ const whiteboardPanel = {
   wbZoom(zoom, cx, cy) {
     const wb = this.wb, box = wb.viewport.getBoundingClientRect?.() || { width: 0, height: 0 };
     const next = clamp(zoom, MIN_ZOOM, MAX_ZOOM), px = cx ?? box.width / 2, py = cy ?? box.height / 2;
-    // The point under the pointer (or the centre) stays where it is.
     wb.x = px - (px - wb.x) * next / wb.zoom; wb.y = py - (py - wb.y) * next / wb.zoom; wb.zoom = next;
     this.wbApply();
   },
@@ -358,7 +351,6 @@ const whiteboardPanel = {
     this.wbApply();
   },
 
-  // Applies pan and zoom, then draws the cards near the visible area (and removes the others) and the edges.
   wbApply() {
     const wb = this.wb;
     if (!wb?.layer) return;
@@ -383,7 +375,6 @@ const whiteboardPanel = {
     this.wbEdges();
   },
 
-  // A card: title, status and due date; the handle on its right edge starts a connection.
   wbCard(task) {
     const wb = this.wb, value = task.values, err = wb.errors.get(task.id) || "";
     const card = element(wb.layer, "article", "orbit-board-wb-card orbit-ui-card");
@@ -407,7 +398,6 @@ const whiteboardPanel = {
     return card;
   },
 
-  // Dragging a card: it follows the pointer via rAF and lands on the grid. A press without movement changes nothing.
   wbMoveDrag(event, card, task) {
     const wb = this.wb, start = this.wbPosition(task.id), from = { x: event.clientX, y: event.clientY };
     const doc = card.ownerDocument;
@@ -416,7 +406,7 @@ const whiteboardPanel = {
     const paint = frameBatched(() => {
       if (!latest) return;
       const dx = (latest.clientX - from.x) / wb.zoom, dy = (latest.clientY - from.y) / wb.zoom;
-      wb.pending.set(task.id, { id: task.id, x: start.x + dx, y: start.y + dy, at: "" });
+      wb.drag.set(task.id, { id: task.id, x: start.x + dx, y: start.y + dy });
       card.style.left = `${start.x + dx}px`; card.style.top = `${start.y + dy}px`;
       this.wbEdges();
     }, () => doc?.defaultView);
@@ -435,6 +425,7 @@ const whiteboardPanel = {
       card.removeEventListener("pointerup", end);
       card.removeEventListener("pointercancel", end);
       card.classList.remove("is-moving");
+      wb.drag.delete(task.id);
       if (wb.activeCleanup === cleanup) wb.activeCleanup = null;
     };
     const end = next => {
@@ -442,7 +433,6 @@ const whiteboardPanel = {
       if (!moved) return;
       this.plugin.dragged = null;
       if (next.type === "pointercancel") {
-        wb.pending.delete(task.id);
         this.wbApply();
       } else {
         const dx = ((next.clientX ?? latest?.clientX ?? from.x) - from.x) / wb.zoom;
@@ -455,7 +445,6 @@ const whiteboardPanel = {
     card.addEventListener("pointermove", move); card.addEventListener("pointerup", end); card.addEventListener("pointercancel", end);
   },
 
-  // Dragging from a handle: a line follows the pointer via rAF; released over another card, a menu asks which relation.
   wbConnectDrag(event, task) {
     const wb = this.wb, doc = wb.viewport.ownerDocument, start = this.wbPosition(task.id);
     const line = doc.createElementNS?.(SVG, "path");
@@ -494,8 +483,6 @@ const whiteboardPanel = {
     doc.addEventListener("pointermove", move); doc.addEventListener("pointerup", end); doc.addEventListener("pointercancel", end);
   },
 
-  // Adds a relation: `parent` makes `to` a subtask of `from`, `blocks` makes `to` wait for `from`, `related` relates them.
-  // A refusal shows on the card that would change; returns { ok, error }.
   async connectTasks(kind, from, to) {
     return this.wbEdit(to, () => addRelation(this.plugin, kind, from, to));
   },
@@ -506,12 +493,10 @@ const whiteboardPanel = {
     catch (error) { const text = errorText(error); wb.errors.set(cardId, text); return { ok: false, error: text }; }
     finally {
       const card = wb.cards?.get(cardId);
-      if (card) { card.remove(); wb.cards.delete(cardId); if (wb.viewport?.isConnected) this.wbApply(); }
+      if (card && !card.classList.contains("is-moving")) { card.remove(); wb.cards.delete(cardId); if (wb.viewport?.isConnected) this.wbApply(); }
     }
   },
 
-  // The edges among the shown tasks: parent solid, prerequisites with an arrow in the warning colour, related dashed; an
-  // edge on a cycle in the error colour. Updated incrementally in place instead of rebuilding the whole SVG (`PERF-12`).
   wbEdges() {
     const wb = this.wb, svg = wb.svg, doc = svg?.ownerDocument;
     if (!svg || typeof doc?.createElementNS !== "function") return;
@@ -567,6 +552,7 @@ const whiteboardPanel = {
         wb.remove?.remove();
         wb.remove = kit.iconButton(wb.layer, { icon: "x", label: t("Remove relation"), size: "small", onClick: () => { void this.wbRemoveEdge(selectedEdge); } });
         wb.remove.classList.add("orbit-board-wb-remove");
+        wb.remove.addEventListener("pointerdown", event => event.stopPropagation());
         wb.removeKey = selectedEdge.key;
       }
       wb.remove.style.left = `${selectedMid.x}px`;
@@ -581,15 +567,13 @@ const whiteboardPanel = {
     return this.wbEdit(edge.to, () => removeRelation(this.plugin, edge.kind, edge.from, edge.to));
   },
 
-  // Pan by dragging the background or scrolling; Ctrl/Cmd + wheel zooms around the pointer; Delete removes the
-  // selected edge. Pan and wheel coalesce per animation frame (`PERF-12`).
   wbEvents(viewport) {
     const wb = this.wb;
     if (wb.eventsViewport === viewport) return;
     wb.eventsViewport = viewport;
     const doc = viewport.ownerDocument;
     viewport.addEventListener("pointerdown", event => {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || event.target?.closest?.(".orbit-board-wb-remove, .orbit-board-wb-card")) return;
       if (wb.selected) { wb.selected = ""; this.wbEdges(); }
       const from = { x: event.clientX - wb.x, y: event.clientY - wb.y };
       const origin = { x: event.clientX, y: event.clientY };

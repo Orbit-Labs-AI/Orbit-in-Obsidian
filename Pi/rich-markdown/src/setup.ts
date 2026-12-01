@@ -55,7 +55,8 @@ export async function inspectTerminalSetup(options: TerminalSetupOptions = {}): 
   const remote = ['SSH_CONNECTION', 'SSH_CLIENT', 'SSH_TTY'].some(present);
   const supported = platform === 'darwin' || platform === 'linux';
   // A named different terminal takes precedence over possibly inherited markers.
-  const capableHint = program === 'ghostty' || program === 'kitty' || !program && (
+  const rexHint = program === 'rex' || !program && term === 'xterm-rex';
+  const capableHint = program === 'ghostty' || program === 'kitty' || rexHint || !program && (
     term === 'xterm-ghostty' || term === 'xterm-kitty' || /^\d+$/u.test(text('KITTY_WINDOW_ID')) ||
     absolutePath(text('GHOSTTY_RESOURCES_DIR')));
   const result: TerminalSetup = {
@@ -115,7 +116,9 @@ export async function inspectTerminalSetup(options: TerminalSetupOptions = {}): 
     result.reason = 'This platform has no supported automatic desktop terminal setup.';
     result.guidance.push('Consult the official guide for platform availability; use a supported macOS/Linux desktop. No installation is planned here.');
   } else if (result.usingCapableTerminal) {
-    result.reason = 'The environment identifies a direct Ghostty or Kitty session; no installation is needed.';
+    result.reason = rexHint
+      ? 'The environment identifies a direct Rex session; no installation is needed.'
+      : 'The environment identifies a direct Ghostty or Kitty session; no installation is needed.';
     result.guidance.push('Rendering still depends on actual graphics support and Pi image settings; environment detection alone is not a guarantee.');
   } else if (result.terminals.length) {
     result.reason = 'Ghostty or Kitty is already installed; no additional terminal installation is needed.';

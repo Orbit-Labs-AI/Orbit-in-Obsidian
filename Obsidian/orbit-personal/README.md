@@ -6,7 +6,7 @@ Orbit Personal is five Obsidian plugins for one person's vault: tasks, reviews o
 
 Every task, review and notification in it is yours. So nothing names a person: there are no accounts, no assignees or authors, and an `@name` in a note is plain text. The vault does not have to be a Git repository, and syncing stays with whatever you already use, such as Obsidian Sync.
 
-**Current version: 0.0.5.** Obsidian desktop 1.14 or newer; earlier releases were checked on Obsidian 1.15.0 and 1.15.1 on macOS.
+**Current version: 0.0.7.** Obsidian desktop 1.14 or newer; earlier releases were checked on Obsidian 1.15.0 and 1.15.1 on macOS.
 
 | Plugin | In Obsidian's list | What it does |
 | --- | --- | --- |
@@ -33,7 +33,7 @@ node build.mjs
 node install.mjs "/path/to/your vault" --enable
 ```
 
-Or unpack `orbit-personal-0.0.5.zip` from the [release](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.5) and run its `install.mjs` the same way; without Node.js, copy the five plugin folders into `<vault>/.obsidian/plugins/` yourself and turn them on.
+Or unpack `orbit-personal-0.0.7.zip` from the [release](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.7) and run its `install.mjs` the same way; without Node.js, copy the five plugin folders into `<vault>/.obsidian/plugins/` yourself and turn them on.
 
 The installer copies `main.js`, `manifest.json` and `styles.css` of each plugin into `<vault>/.obsidian/plugins/<id>/`. It keeps every `data.json` and changes no note. Its options:
 
@@ -148,7 +148,7 @@ Orbit PDF exports a note to a PDF that looks like the note on screen. **Export t
 - **Several notes.** A folder or a selection becomes one PDF, or one PDF for each note.
 - **Scripts.** `app.plugins.plugins["orbit-pdf"].exportFile("Folder/Note.md", "/path/note.pdf", { pageSize: "A5", pageRange: "2-5" })` exports without the dialog.
 
-Orbit PDF writes nothing into your vault: the PDF goes where you save it, and the options you used last stay in the plugin's `data.json`. Its dialog is drawn with the interface kit that the record service carries, so Orbit Personal must be on.
+Orbit PDF writes nothing into your vault: the PDF goes where you save it, and the options you used last stay in the plugin's `data.json`. It brings the interface kit for its dialog itself and takes the interface language from the record service, so Orbit Personal must be on.
 
 ### Agents
 
@@ -202,7 +202,7 @@ No file that the plugins write holds a name or an account. The plugins make no n
 
 ## Settings
 
-- **Orbit Personal**: language (Simplified Chinese by default, or English), local reminders, and the text width slider.
+- **Orbit Personal**: language (Simplified Chinese by default, or English), local reminders, and the text width slider. The slider is inspired by [Editor Width Slider](https://github.com/MugishoMp/obsidian-editor-width-slider) by MugishoMp (MIT); written anew for the suite. Notes that already carry Editor Width Slider's `editor-width` keep their width.
 - **Orbit Board**: no settings tab. View choices (layout, grouping, sorting, fields, filters) are kept per device; **Scan scope…** in Board's More menu chooses the folders that are read for checkboxes. `projectRoot` in the plugin's `data.json` (the installer's `--projects`) names the folder whose subfolders are offered as projects.
 - **Orbit Notify**: system banners, the banner test, what a click opens, **Show my activity on start**, previews in banners, and one switch each for banners about page reviews and about agent notices.
 - **Orbit Split View**: the folders and icons of the panes, the Agent rules, the archive folder and the history.
@@ -210,7 +210,7 @@ No file that the plugins write holds a name or an account. The plugins make no n
 
 ## Limits
 
-- One vault scan reads at most 5,000 notes and lists at most 10,000 items; beyond that the scan stops with an error and tasks cannot be edited. Narrow the scan scope in Board (**More → Scan scope…**), which works in that state too. `Orbit/`, hidden folders and the files you excluded in Obsidian (**Settings → Files and links → Excluded files**) are never read.
+- A scan reads the checkboxes of at most 5,000 notes and lists at most 10,000 items. When the scan scope holds more notes, it reads only the notes that Obsidian's index shows with a checkbox, and when more than 5,000 of them hold one, the 5,000 changed last; the checkboxes of notes beyond 10,000 items are left out. The task list and its quarter pages are always read. The status bar says when notes are left out; narrow the scan scope in Board (**More → Scan scope…**) to choose which. `Orbit/`, hidden folders and the files you excluded in Obsidian (**Settings → Files and links → Excluded files**) are never read.
 - The activity log is per device: another device's changes arrive as **Outside** when your sync brings them. A rename made outside Obsidian is seen as a rename only when the file's size and modification time are unchanged; otherwise as a deletion and a new file.
 - The statistics are per device too: each device counts what it saw, and the numbers of your devices are not added up. Days before the statistics' first run on a device have no word counts: they come from the activity log where it has entries, and from file times before that (marked ≈).
 - A note that is neither open nor among the 64 changed last, or whose text Orbit cannot keep (more than 512 KiB in memory, or beyond 16 MiB for all kept notes together), counts whole changed lines, so editing a long paragraph there counts the paragraph as removed and written again.
@@ -224,7 +224,7 @@ No file that the plugins write holds a name or an account. The plugins make no n
 
 ## How it is built
 
-`../orbit-core/` holds the shared runtime, UI, Markdown, stats, locale and build helpers in `personal` capability mode, `core/` holds Personal-specific helpers, and `plugins/<id>/` holds each plugin. `build.mjs` bundles them, verifies translation catalog coverage, and refuses a bundle that can start a process or an interface text that names a person or a shared feature. Orbit Personal was derived from Orbit Collab 0.1.0-dev.6 and keeps its own storage and product rules in [docs/design.md](docs/design.md); [docs/development.md](docs/development.md) explains how to change, check and release it.
+`../orbit-core/` holds the shared runtime, UI, Markdown, stats, locale and build helpers in `personal` capability mode, `core/` holds Personal-specific helpers, and `plugins/<id>/` holds each plugin. `build.mjs` bundles them without comments and with their text escaped to ASCII, after proving that each module's program is unchanged; it verifies translation catalog coverage and refuses a bundle that can start a process, an interface text that names a person or a shared feature, and a plugin stylesheet that repeats a rule of the interface kit. The kit's styles are not in the plugins' `styles.css` files: the shared code adds them to each window once, for all five plugins, and removes them when the last plugin is turned off. Orbit Personal was derived from Orbit Collab 0.1.0-dev.6 and keeps its own storage and product rules in [docs/design.md](docs/design.md); [docs/development.md](docs/development.md) explains how to change, check and release it.
 
 ## Checks
 
@@ -234,13 +234,15 @@ npm run check
 npm test
 ```
 
-`npm run check` checks the syntax of every source file and builds in memory: every module resolves, every bundle parses, no bundle can start a process, every manifest carries the version of `suite.json`, translation catalogs cover used keys, and no interface text holds a banned word. It needs no Obsidian and no network. `npm test` runs `npm run check` and the unit test suite (`test/*.test.mjs`).
+`npm run check` checks the syntax of every source file and builds in memory: every module resolves, every bundle parses, no bundle can start a process, every manifest carries the version of `suite.json`, translation catalogs cover used keys, no interface text holds a banned word, every plugin stylesheet holds its own rules only, and Notify's copy of the notification code matches its source in `Pi/pi-notify`. It needs no Obsidian and no network. `npm test` runs `npm run check` and the unit test suite (`test/*.test.mjs`), which also fails on any comment in the sources, tests and stylesheets.
 
 For 0.0.2 the built plugins were also run in an isolated Obsidian 1.15.0 (its own profile, a synthetic vault without Git): the released 0.0.1 first, then the installer's update, a first start and a restart of this version, twice, and one short launch for the settings pages. Checked there: the tasks of 0.0.1 arrive in `Orbit/任务.md` without fields that name a person; the old folders and an exported canvas go where this guide says; no file under `Orbit/` and no settings file holds a name; no screen, dialog, settings page or command shows a banned word in Chinese or English; a page under review is approved in one step; a due task raises a to-do and one banner, and the update itself raises none; typed edits appear in My activity as Me, and edits by another program or while Obsidian was closed as Outside; a checkbox longer than a title is not cut; nothing is moved twice at a restart. Not checked: Windows and Linux, mobile, vaults near the scan limits in a running Obsidian, and several devices with a real sync service.
 
 For 0.0.3 the build was run in an isolated Obsidian 1.15.1 (its own profile, a synthetic vault without Git): all five plugins loaded; Orbit PDF exported a sample note, two merged notes, a page range, one long page and a dark page; the print window was compared with the same note in the app's own note view (177 elements, their computed styles and the position of every block: no difference); the dialog was opened through Obsidian's own **Export to PDF**, its page range, header choices and export were exercised, in Chinese and in English.
 
 For 0.0.4 the build was run in an isolated Obsidian 1.15.0 (its own profile, synthetic vaults without Git): the released 0.0.3 first, then the installer's update. Checked there: the statistics board opens with its tiles and no console error; text typed into notes is counted as typed, a word typed in three notes shows as a keyword with 3 pages, and a word typed six times in one note does not show; the mouse wheel scrolls the board while the pointer is over a tile; quitting right after typing exits Obsidian, and after a restart the day's numbers are neither lost nor doubled; a My activity tab that was in front at start loads. Independent reviews also ran the collector on a file-backed stand-in for a vault: the update from 0.0.3, interrupted writes, restarts in the middle of a day and a return to 0.0.3. Not checked: Cmd+Q from the macOS menu, Windows and Linux, pop-out windows, a real input method, a trackpad's momentum scrolling, and a vault with months of recorded days.
+
+For 0.0.7 the build was run in an isolated Obsidian 1.15.1 on macOS (its own profile, synthetic vaults without Git: 380 notes, 310 tasks and 670 note checkboxes): a fresh install and two starts, then 0.0.6 followed by the installer's update. Checked there: the update keeps everything 0.0.6 wrote (tasks, reviews, snoozes and read marks, notices, statistics, the whiteboard, Split View's history, device choices and settings) and later starts migrate nothing; Obsidian's layout is ready 323–398 ms after the window starts with Notify's panel, Board or My activity in front; no statistics tile shows a spinner at start, after turning each plugin off and on in three orders, or after range changes and refreshes, and a read that never ends stops after 15 seconds with **Retry**; Board, Notify, the statistics, Split View, the PDF dialog with an export, and the settings tabs were used with real clicks and keys. Not checked: Windows and Linux, native menus, and a vault of more than 5,000 notes.
 
 ## Uninstall
 

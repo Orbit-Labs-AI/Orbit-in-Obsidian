@@ -1,11 +1,8 @@
 // Generated from Pi/pi-notify/shared/notification.js. Do not edit.
 "use strict";
 
-// Host-neutral CommonJS source. Inject the public Web Notification constructor;
-// importing this module never reads browser globals or starts host work.
 const LIMITS = Object.freeze({ title: 120, body: 500, tag: 128, active: 32 });
 
-/** @param {string} value @param {number} limit */
 function boundedText(value, limit) {
 	let text = "";
 	let count = 0;
@@ -16,25 +13,16 @@ function boundedText(value, limit) {
 	return text.trim();
 }
 
-/** @typedef {{ok: false, status: string, message: string}} NotificationFailure */
-
-/**
- * No automatic permission prompt, shell, Electron API, dialog or retry.
- * "submitted" means only that the host constructor accepted the request.
- * @param {{Notification?: typeof Notification, onError?: (failure: NotificationFailure) => void | Promise<void>}} [options]
- */
 function createNotifier({ Notification: HostNotification, onError } = {}) {
 	let disposed = false;
-	/** @type {Set<(close?: boolean) => void>} */
 	const active = new Set();
 
-	/** @param {string} status @param {string} message @returns {NotificationFailure} */
 	function failure(status, message) {
-		const result = { ok: /** @type {const} */ (false), status, message };
+		const result = { ok: (false), status, message };
 		if (!disposed && typeof onError === "function") {
 			try {
 				Promise.resolve(onError(result)).catch(() => {});
-			} catch { /* Diagnostics must not break the host. */ }
+			} catch {}
 		}
 		return result;
 	}
@@ -43,7 +31,6 @@ function createNotifier({ Notification: HostNotification, onError } = {}) {
 		return failure("unsupported", "The host does not provide the public Web Notification API.");
 	}
 
-	/** @param {string} permission */
 	function permissionResult(permission) {
 		if (permission === "granted") return { ok: true, status: "granted" };
 		if (permission === "denied") {
@@ -55,10 +42,6 @@ function createNotifier({ Notification: HostNotification, onError } = {}) {
 		return unavailable();
 	}
 
-	/**
-	 * Call only from an explicit user gesture. Does not send a notification.
-	 * Modern Promise-based requestPermission is required when permission is default.
-	 */
 	async function requestPermission() {
 		if (disposed) return failure("disposed", "The notifier has been disposed.");
 		if (typeof HostNotification !== "function") return unavailable();
@@ -75,18 +58,14 @@ function createNotifier({ Notification: HostNotification, onError } = {}) {
 		}
 	}
 
-	/**
-	 * @param {{title?: string, body?: string, tag?: string, onClick?: () => void | Promise<void>}} [input]
-	 */
 	function notify(input = {}) {
 		if (disposed) return failure("disposed", "The notifier has been disposed.");
 		if (!input || typeof input !== "object" ||
-			/** @type {const} */ (["title", "body", "tag"]).some((key) => input[key] !== undefined && typeof input[key] !== "string") ||
+			(["title", "body", "tag"]).some((key) => input[key] !== undefined && typeof input[key] !== "string") ||
 			(input.onClick !== undefined && typeof input.onClick !== "function")) {
 			return failure("invalid", "Notification text must be strings and onClick must be a function.");
 		}
 		if (typeof HostNotification !== "function") return unavailable();
-		/** @type {((close?: boolean) => void) | undefined} */
 		let release;
 		try {
 			const permission = HostNotification.permission;
@@ -102,8 +81,8 @@ function createNotifier({ Notification: HostNotification, onError } = {}) {
 				live = false;
 				active.delete(cleanup);
 				onClick = undefined;
-				for (const key of /** @type {const} */ (["onclick", "onerror", "onclose"])) {
-					try { notification[key] = null; } catch { /* Guard nonconforming hosts during cleanup. */ }
+				for (const key of (["onclick", "onerror", "onclose"])) {
+					try { notification[key] = null; } catch {}
 				}
 				if (close) {
 					try { notification.close(); } catch { failure("error", "Could not close the host notification."); }
@@ -128,7 +107,6 @@ function createNotifier({ Notification: HostNotification, onError } = {}) {
 				failure("error", "The notification host reported an error; check app and OS notification settings.");
 			};
 			notification.onclose = () => cleanup();
-			// Some hosts never emit close. Bound retained callbacks and native objects.
 			if (active.size > LIMITS.active) active.values().next().value?.(true);
 			return { ok: true, status: "submitted", close: () => cleanup(true) };
 		} catch {

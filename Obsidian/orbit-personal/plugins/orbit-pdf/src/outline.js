@@ -1,12 +1,5 @@
 "use strict";
-// Bookmark titles of a finished PDF.
 const fs = require('fs');
-
-// Chromium builds the bookmarks, but when a heading wraps onto a second line it
-// drops the space at the line break ("LLMPropositional"). The headings are
-// known here, so the affected titles are corrected in the finished file. The
-// corrected objects are appended as a standard PDF incremental update; nothing
-// in the original file is changed, and any doubt leaves the file as it is.
 
 function readPdfString(text, from) {
   let i = from;
@@ -68,13 +61,12 @@ function encodePdfText(value) {
 async function repairOutlineTitles(filepath, headings) {
   if (!headings.length) return false;
   const data = await fs.promises.readFile(filepath);
-  const text = data.toString('latin1'); // one character per byte
+  const text = data.toString('latin1');
   const tail = /startxref\s+(\d+)\s+%%EOF\s*$/.exec(text.slice(-2048));
   if (!tail) return false;
   const xrefOffset = Number(tail[1]);
   if (text.substr(xrefOffset, 4) !== 'xref') return false;
 
-  // The table of object positions.
   const offsets = new Map();
   let pos = xrefOffset + 4;
   for (;;) {
@@ -112,7 +104,6 @@ async function repairOutlineTitles(filepath, headings) {
   const outlines = objectText(reference(catalog, 'Outlines'));
   if (!outlines) return false;
 
-  // Bookmarks in reading order.
   const items = [];
   const visit = (number, depth) => {
     for (let current = number; current !== null && items.length < 50000; ) {

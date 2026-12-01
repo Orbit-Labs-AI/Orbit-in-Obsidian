@@ -1,6 +1,6 @@
 {
   "name": "@orbit-labs-ai/orbit-personal",
-  "version": "0.0.5",
+  "version": "0.0.7",
   "private": true,
   "description": "Orbit Personal: tasks, to-dos, a split file explorer and an export to PDF for one person's Obsidian vault",
   "license": "MIT",
@@ -14,6 +14,7 @@
   },
   "scripts": {
     "build": "node build.mjs",
+    "sync:core": "node ../../scripts/sync-orbit-core.mjs --from orbit-collab",
     "check": "for f in core/*.js plugins/*/src/*.js; do node --check \"$f\" || exit 1; done && node --check install.mjs && node --check agent.mjs && node --check build.mjs && node build.mjs --check",
     "test": "npm run check && node --test test/*.test.mjs"
   }

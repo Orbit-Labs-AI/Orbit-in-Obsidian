@@ -3,14 +3,14 @@
 ## Branches and ownership of changes
 
 | Tool | Long-lived development branch | Directory | Existing baseline |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Translator | `translator` | `Hooks/translator` | 0.6.1 |
 | Orbit Cards (formerly Tweet Card) | `orbit-collab` (its own `tweet-card` branch was deleted on 2026-10-29) | `Obsidian/tweet-card` | Released on its own up to `tweet-card-v0.0.4` (baseline 0.0.4) and through `orbit-collab` from suite 0.0.6 on |
 | Diagrams | `orbit-collab` (its own `diagrams` branch was deleted on 2026-10-29) | `Obsidian/diagrams` | Released on its own up to `diagrams-v0.0.1` (baseline 0.0.1) and through `orbit-collab` from suite 0.0.5 on |
-| WeChat Gateway | `wechat-gateway` | `Gateways/wechat-gateway` | Imported local 0.2.0 |
 | Pi Metrics | `pi-metrics` | `Pi/pi-metrics` | New tool; first release 0.0.1 |
 | pi-notify | `pi-notify` | `Pi/pi-notify` | New tool; first release 0.0.1 |
 | Rich Markdown (richmd) | `rich-markdown` | `Pi/rich-markdown` | Last documented local predecessor 0.0.3; import available 0.0.4 snapshot |
+| Pi Antigravity | `pi-antigravity` | `Pi/pi-antigravity` | New Orbit Labs fork of `@estebanforge/pi-antigravity-bridge@1.17.2`; first release 0.0.1 |
 | Orbit Collab (the Orbit collaboration suite) | `orbit-collab` | `Obsidian/orbit-core` (shared foundation across `orbit-collab` and `orbit-personal`), `Obsidian/orbit-collab-core` (suite manifest `suite.json`) and the plugins `Obsidian/orbit-identity`, `orbit-board`, `orbit-decisions`, `orbit-comments`, `orbit-notify`, `orbit-sync`, `split-explorer`, `diagrams`, `tweet-card` (Orbit Cards), `orbit-projects` | Core, Identity, Board and Decisions in use as 0.0.2 before the first release (baseline 0.0.1); Comments, Notify and Sync new (baseline 0.0.0); Split Explorer released on its own up to `split-explorer-v0.0.4` (baseline 0.0.4) and through `orbit-collab` from suite 0.0.3 on; Diagrams released on its own up to `diagrams-v0.0.1` (baseline 0.0.1) and through `orbit-collab` from suite 0.0.5 on; Tweet Card, renamed Orbit Cards in the 0.1.0 development builds, released on its own up to `tweet-card-v0.0.4` (baseline 0.0.4) and through `orbit-collab` from suite 0.0.6 on; Orbit Projects new with the 0.1.0 development builds (0.0.1, not released yet). Their former `split-explorer`, `diagrams` and `tweet-card` branches were deleted on 2026-10-29 |
 | Orbit Personal (the Orbit suite for one person's vault) | `orbit-personal` | `Obsidian/orbit-personal` (its own sources since 0.0.2: `core/` and `plugins/`) | New tool; first release 0.0.1 |
 
@@ -25,15 +25,14 @@ After publication, merge released `origin/main` back into the tool branch to kee
 Agents may increment **only the last component, exactly once per routine release**:
 
 - Translator: `0.6.1 → 0.6.2`.
-- WeChat Gateway: `0.2.0 → 0.2.1 → 0.2.2`.
-- Pi Metrics and pi-notify: first `0.0.1`, then `0.0.2`.
+- Pi Metrics, pi-notify and Pi Antigravity: first `0.0.1`, then `0.0.2`.
 - Rich Markdown: import the available `0.0.4` snapshot, then `0.0.5`. The baseline `0.0.3` is its last documented local predecessor, not a Git release. Preserve 0.0.1–0.0.3 as documented history only; do not fabricate old snapshots, dates or tags. See [import provenance](../Pi/rich-markdown/docs/provenance.md).
 - Orbit Collab: the suite version, first `0.0.2` (tag `orbit-collab-v0.0.2`), then `0.0.3`, `0.0.4`, `0.0.5`; each plugin keeps its own version under the suite ([Orbit Collab versions](#orbit-collab-versions)). Split Explorer joins with suite 0.0.3 and continues from its last separate release (`0.0.4 → 0.0.5`); it gets no new `split-explorer-v*` tags. Diagrams joins with suite 0.0.5 and continues from its last separate release (`0.0.1 → 0.0.2`); it gets no new `diagrams-v*` tags. Tweet Card joins with suite 0.0.6 and continues from its last separate release (`0.0.4 → 0.0.5`); it gets no new `tweet-card-v*` tags, and the 0.1.0 development builds rename it Orbit Cards (plugin ID `orbit-tweet-card` unchanged). Orbit Projects joins with the 0.1.0 development builds at 0.0.1.
 - Orbit Personal: first `0.0.1` (tag `orbit-personal-v0.0.1`), then `0.0.2`, `0.0.3`. Its version is its own: `package.json`, `suite.json` and the five plugin manifests carry the same number, and the build refuses a manifest that differs ([its development guide](../Obsidian/orbit-personal/docs/development.md)).
 
 “Small version” means the patch component, not resetting an existing version to `0.0.x`. New features, refactoring, many commits or elapsed time never authorize a minor/major bump. `0.3.0`, `0.7.0`, `1.0.0`, and later minor/major releases require `yhyfhgs`' explicit authorization for the **specific tool and target version**. Do not infer authorization from this policy or from a request to improve a feature. If changes are incompatible, wait for a milestone decision rather than hiding them in a patch.
 
-Keep all version manifests synchronized: Translator's package and Claude plugin; Gateway's and Rich Markdown's package and both root versions in their lockfiles; Orbit Personal's package, `suite.json` and five plugin manifests; the suite core's package and each suite plugin's package and Obsidian manifest (Split Explorer, Diagrams, Orbit Cards and Orbit Projects included). Turn Unreleased entries into a dated `## x.y.z — YYYY-MM-DD` section in both changelogs, retaining prior sections. No global repository version is bumped, and releasing one tool never bumps the others. npm/Obsidian registry publication is a separate explicitly authorized operation; Gateway stays npm-private.
+Keep all version manifests synchronized: Translator's package and Claude plugin; Gateway's, Rich Markdown's and Pi Antigravity's package and both root versions in their lockfiles; Orbit Personal's package, `suite.json` and five plugin manifests; the suite core's package and each suite plugin's package and Obsidian manifest (Split Explorer, Diagrams, Orbit Cards and Orbit Projects included). Turn Unreleased entries into a dated `## x.y.z — YYYY-MM-DD` section in both changelogs, retaining prior sections. No global repository version is bumped, and releasing one tool never bumps the others. npm/Obsidian registry publication is a separate explicitly authorized operation; Gateway stays npm-private.
 
 ## Orbit Collab versions
 
@@ -66,13 +65,13 @@ From the repository root, after committing the candidate:
 
 ```sh
 node --test scripts/release-policy.test.mjs
-node scripts/release-policy.mjs --base origin/main --head HEAD --branch wechat-gateway
-cd Gateways/wechat-gateway
-npm ci --ignore-scripts
-npm test
+node scripts/release-policy.mjs --base origin/main --head HEAD --branch rich-markdown
+cd Pi/rich-markdown
+npm ci --ignore-scripts --legacy-peer-deps
+npm run check && npm test
 ```
 
-Use the appropriate branch/test commands for other tools. Orbit Personal uses `npm run check` in `Obsidian/orbit-personal` (syntax, every bundle, no process module, no banned wording); its GitHub Release attaches one archive with the built plugins and the installer. The Orbit collaboration suite uses `pnpm --dir Obsidian/orbit-collab-core test` (which runs `build.mjs --check`), `node --test Obsidian/orbit-notify/test/*.test.cjs`, `cd Obsidian/orbit-sync && npm test`, `cd Obsidian/split-explorer && npm test`, `cd Obsidian/diagrams && npm test` and `cd Obsidian/tweet-card && npm test`; its GitHub Release attaches each plugin's built files. Translator's complete local check is `npm run test:all`; it may skip host integrations that are unavailable. Pi Metrics uses `npm test` and `npm run typecheck` in `Pi/pi-metrics`; the latter requires Pi and a TypeScript compiler (see its README). Rich Markdown uses `npm ci --ignore-scripts --legacy-peer-deps`, `npm run check`, `npm test` and `npm audit --omit=dev` in `Pi/rich-markdown` on macOS/Linux using the selected Pi SDK's own TUI (select Pi 1.5.0 and available older regression hosts with `PI_SDK_PATH`); missing SDK/Translator fixtures fail rather than skip. Report unavailable regression hosts as unverified. Support is determined by runtime API/ownership checks, not version numbers. Report skips and untested phone/host behavior honestly; do not call paid models for release checks.
+Use the appropriate branch/test commands for other tools. Orbit Personal uses `npm run check` in `Obsidian/orbit-personal` (syntax, every bundle, no process module, no banned wording); its GitHub Release attaches one archive with the built plugins and the installer. The Orbit collaboration suite uses `pnpm --dir Obsidian/orbit-collab-core test` (which runs `build.mjs --check`), `node --test Obsidian/orbit-notify/test/*.test.cjs`, `cd Obsidian/orbit-sync && npm test`, `cd Obsidian/split-explorer && npm test`, `cd Obsidian/diagrams && npm test` and `cd Obsidian/tweet-card && npm test`; its GitHub Release attaches each plugin's built files. Translator's complete local check is `npm run test:all`; it may skip host integrations that are unavailable. Pi Metrics uses `npm test` and `npm run typecheck` in `Pi/pi-metrics`; the latter requires Pi and a TypeScript compiler (see its README). Pi Antigravity uses `npm ci --ignore-scripts --legacy-peer-deps`, `npm run typecheck`, `npm test` and `npm audit --omit=dev` in `Pi/pi-antigravity`. Rich Markdown uses `npm ci --ignore-scripts --legacy-peer-deps`, `npm run check`, `npm test` and `npm audit --omit=dev` in `Pi/rich-markdown` on macOS/Linux using the selected Pi SDK's own TUI (select Pi 1.5.0 and available older regression hosts with `PI_SDK_PATH`); missing SDK/Translator fixtures fail rather than skip. Report unavailable regression hosts as unverified. Support is determined by runtime API/ownership checks, not version numbers. Report skips and untested phone/host behavior honestly; do not call paid models for release checks.
 
 The policy rejects mixed-tool releases, unknown tool paths/branches, unchanged/downgraded/skipped-patch/prerelease versions, inconsistent manifests and missing bilingual dated release notes. It compares changed paths from the merge base but versions against current main, so an independent release does not pick up another branch's changes or reuse a stale version.
 
@@ -83,12 +82,12 @@ There is no CI. GitHub Actions is disabled for the Orbit-Labs-AI organization (s
 After the user explicitly approves a particular minor/major milestone, record that authorization on its PR with a comment from `yhyfhgs` whose entire body is, for example:
 
 ```text
-Approve milestone: wechat-gateway-v0.3.0
+Approve milestone: translator-v0.7.0
 ```
 
 Before merging, and again before tagging, the publishing agent reads the PR comments through GitHub's API and accepts only a comment from that account whose body is exactly the target. A comment alone publishes nothing. The approval must exist before merging and must not be edited after the merge. It authorizes no other tool or version. **Agents must never generate this approval on their own initiative or manufacture it to make a check pass.** A shared GitHub login cannot cryptographically distinguish a human from an agent using the same credentials; the explicit user instruction remains mandatory.
 
-Once that comment is confirmed, pass it to the validator as `MILESTONE_APPROVALS='["wechat-gateway-v0.3.0"]'`. The variable is not evidence of user approval and cannot authorize a release on its own; without the comment, use it only for an authorized local dry run. Routine patch releases leave it unset.
+Once that comment is confirmed, pass it to the validator as `MILESTONE_APPROVALS='["translator-v0.7.0"]'`. The variable is not evidence of user approval and cannot authorize a release on its own; without the comment, use it only for an authorized local dry run. Routine patch releases leave it unset.
 
 ### Enforcement limits
 
@@ -143,7 +142,7 @@ A tool that builds toward a milestone publishes its development builds to its us
 
 The publishing agent writes the title and notes itself, from the dated changelog sections and the PR record; do not paste the changelog unedited.
 
-- **Title:** `<Tool> <version>`, for example `Translator 0.6.3`, `Tweet Card 0.0.3` or `WeChat Gateway 0.2.4`; for the suite, `Orbit Collab <suite version>`. The tag message is the same text. Suite notes list every plugin's version after the first sentence and mark the plugins that changed.
+- **Title:** `<Tool> <version>`, for example `Translator 0.6.3`, `Tweet Card 0.0.3` or `Rich Markdown 0.0.11`; for the suite, `Orbit Collab <suite version>`. The tag message is the same text. Suite notes list every plugin's version after the first sentence and mark the plugins that changed.
 - **Body**, in this order:
   1. One sentence on what the release means for users.
   2. The changes, under the changelog's headings (`### Highlights`, `### Added`, `### Changed`, `### Fixed`, `### Notes`) and rewritten for readers. Add `### Upgrading from <previous version>` when users must act.
@@ -151,6 +150,6 @@ The publishing agent writes the title and notes itself, from the dated changelog
   4. `## 简体中文`, with the same content and headings in Simplified Chinese (`### 亮点`, `### 新增`, `### 变更`, `### 修复`, `### 说明`, `### 从 <上一版本> 升级`, `### 验证`).
 - State only what the changelogs and the PR record support; do not invent features, numbers or checks.
 
-## Running services
+## Extracted repositories
 
-A branch-switching checkout is not a deployment. Gateway runs from a tested release snapshot outside Git, not a second repository clone. Keep credentials, SQLite, media, logs and sessions in their existing private locations. Back up source/plist, wait for active and queued jobs and pending replies to clear, gracefully stop, cold-back up state, and install the new release's launchd entry. Do not interrupt work, rebind accounts, reset history or change Pi settings as a side effect of repository maintenance. See the Gateway guides for commands and limitations.
+- **WeChat Gateway** (`Gateways/wechat-gateway`, branch `wechat-gateway`) was extracted on 2026-11-20 into its own standalone repository, `Orbit-Labs-AI/Orbit-Durable`. Historical tags `wechat-gateway-v0.2.1` through `wechat-gateway-v0.2.10` remain immutable in Git history.

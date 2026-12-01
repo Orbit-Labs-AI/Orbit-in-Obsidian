@@ -2,6 +2,48 @@
 
 All notable changes to Orbit Personal are recorded here. Versions follow the repository's [release workflow](../../docs/releases.md).
 
+## 0.0.7 — 2026-11-22
+
+Orbit Personal moves onto the round's shared core: one interface kit stylesheet per window, loading states that always end, and a build that strips comments. It also removes the statistics spinner that never stopped, the freezes of long task lists and the start failure of large vaults.
+
+### Fixed
+
+- **Notify**: The statistics tiles no longer show a spinner that never stops; whether it showed used to depend on the order in which the plugins loaded.
+- **Notify**: A button in My activity no longer stays disabled and spinning when its task ends after the view redrew, and new numbers that arrive while the statistics read never mark the Refresh button.
+- **Board**: Ticking, moving or renaming a task no longer freezes Obsidian for seconds in a task list of 150 or more tasks: the list is read in one pass however many tasks it holds.
+- **Orbit Personal**: In a vault of more than 5,000 notes the record service starts: it reads the notes that hold checkboxes (the 5,000 changed last when more hold one) and says so in the status bar, instead of refusing to start and to take new tasks.
+- **Notify**: When Orbit Personal cannot start, the notifications panel shows the reason instead of saying forever that it is still starting.
+- **PDF**: Scrolling through the preview of a long PDF no longer keeps every page in memory (about 1.5 GB for 100 pages); at most 8 pages stay drawn, each within 6 million pixels.
+- **Board**: On the whiteboard, a card that you drag while a relation edit lands no longer stops the Board from redrawing, cancelling a second drag keeps the card's first move, a layout save during a drag no longer fails, Tidy layout always needs two presses, **Remove relation** works with the pointer, and a card you just moved no longer jumps back when an older layout arrives.
+- **Board**: The filter chips keep the keyboard focus when the Board redraws.
+- **Board**: The task details show the task's title, description and subtask titles again instead of "Preview unavailable. Open the source to read this content."
+- **PDF**: The first export after Obsidian starts no longer stays at "Rendering the note…"; it did when no note had shown math in the session.
+
+### Changed
+
+- **Board**: Opening the Board and each Board action no longer read the whole vault first; an action waits only for a scan that is already due. **Refresh** still reads the vault again.
+- **Board**: The task pickers (parent, subtasks, prerequisites, related tasks) open without delay in large task lists: they check each task against one graph instead of rebuilding it per task.
+- **Board, Notify**: Tasks and to-dos appear as soon as the tasks are read, without waiting for the reminder state of your devices.
+- **Notify**: Obsidian's layout is ready sooner: My activity's change log and statistics start right after it instead of inside it, and files moved or folders renamed while Obsidian was closed are paired and listed with work in proportion to their number.
+- **Notify**: The notifications panel shows its frame at once and fills in the to-dos when they are read; My activity shows the outline of its rows while it reads.
+- **Interface**: The five plugins share one interface kit stylesheet that each window gets once; turning the plugins off removes it. Each plugin's `styles.css` holds only its own rules (Notify's drops 71 rules: 57 that the kit now holds and 14 for parts that are no longer drawn).
+- **PDF**: Orbit PDF brings the interface kit for its dialog itself; it still needs Orbit Personal for the interface language.
+- **Developers and agents**: The record service's API gains `status()` (`starting`, `ready`, `failed` with the reason, `stopped`) and `settle()`. The build strips comments from bundles and escapes them to ASCII after proving the program unchanged, writes Notify's copy of the notification code from `Pi/pi-notify`, and refuses a plugin stylesheet with kit rules. The sources, tests and stylesheets hold no comments, and the offline tests grow from 17 to 60, with performance tests that count work instead of time.
+
+## 0.0.6 — 2026-11-15
+
+Orbit Personal completes single-source consolidation with `Obsidian/orbit-core/` so that UI, Split View and performance upgrades automatically apply across collaborative, personal and standalone local offline modes, removes redundant Split View buttons, and speeds up the Statistics dashboard and Orbit Board.
+
+### Changed
+
+- **Single-source `orbit-core` consolidation across all modes.** Unified the Statistics dashboard (`orbit-core/stats/{stats-view,stats-widgets}.js`), shared charts and widgets (`orbit-core/ui/{ui-charts,ui-widgets}.js`), the task-graph DAG engine (`orbit-core/tasks/task-graph.js`), and the Split Explorer core and stylesheet (`orbit-core/split-explorer/*.js`, `orbit-core/styles/split-explorer.css`) into `Obsidian/orbit-core/`. Replaced duplicated plugin copies in `orbit-split-explorer/src/`, `orbit-notify/src/` and `core/task-graph.js` with thin mode adapters, added `scripts/sync-orbit-core.mjs` (`npm run sync:core`) for branch-isolated `orbit-core` synchronization, and added anti-shadow regression tests in `test/build-and-core.test.mjs`.
+
+### Fixed
+
+- **Orbit Split View pane toolbar and folder switcher.** Inherited the latest `SplitExplorerCorePlugin` chrome and prefix-trie classifier from `orbit-core`: removed the redundant `...` (`more-horizontal`) and broken `🔍` (`search` / filter) buttons from Split View panes, added right-click context-menu pane controls and horizontal folder-bar scrolling with overflow indicators, and preserved `CRLF` line endings and `orbit_kind: tasks` protection during `relinkMoved`.
+- **Statistics dashboard and collector speedups (`orbit-notify`).** Upgraded the Statistics view to incremental per-widget updates (`ctx.onUpdate`), `sliceMemo` series caching and scoped `ResizeObserver` chart rendering (`scopedChart`), plus the fast character-code word scanner in `orbit-core/stats/stats.js`. Added zero-clone `ChangeStats.readView()` and memoized `ChangeStats.totals()` (tracked by `ChangeLog.filesVersion`), removed per-day temporary array allocations in `stats-data.js`, memoized `taskFacts` across unchanged workspace revisions, and fast-rejected stale `stat` checks in `noteShown()`.
+- **Orbit Board filtering and grouping speedups (`orbit-board`).** Memoized `OrbitBoardView.visibleTasks()` across `renderData` / `renderCounts` / `renderProgress` passes for identical task snapshots and filters, and replaced `O(G * N)` per-group filtering in `taskGroups()` with single-pass `O(N)` group bucketing.
+
 ## 0.0.5 — 2026-11-14
 
 Orbit Personal moves onto the shared `Obsidian/orbit-core/` foundation in `personal` mode, hardens the build and installer, modularizes Orbit Split View, and ships security, reliability and UI fixes across all five plugins.

@@ -287,8 +287,10 @@ export function placeholderSupport(
     env.KITTY_WINDOW_ID ||
     program === 'kitty' ||
     program === 'ghostty' ||
+    program === 'rex' ||
     env.GHOSTTY_RESOURCES_DIR ||
     term.includes('xterm-kitty') ||
-    term.includes('ghostty'),
+    term.includes('ghostty') ||
+    term.includes('xterm-rex'),
   );
 }

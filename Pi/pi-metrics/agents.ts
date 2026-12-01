@@ -42,7 +42,7 @@ export interface DelegationRecord {
 }
 export interface AgentView { requests: AgentObservation[]; delegations: DelegationRecord[]; rejected: number }
 
-const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= Number.MAX_SAFE_INTEGER;
 const integer = (n: unknown): n is number => finite(n) && Number.isSafeInteger(n);
 const nullable = (n: unknown) => n === null || finite(n);
@@ -56,6 +56,7 @@ const keys = ["version", "source", "agentId", "requestId", "sessionId", "anchorI
 /** Strict wire validation: reject extra fields, coercion, inconsistent timing and token arithmetic. */
 export function parseAgentObservation(value: unknown): AgentObservation | null {
   if (!object(value) || Object.keys(value).length !== keys.length || !keys.every(key => Object.hasOwn(value, key))) return null;
+  // SAFETY: exact allowlist key set was just verified above; every field type and invariant is checked immediately below before returning.
   const d = value as unknown as AgentObservation;
   if (d.version !== 1 || ![d.source, d.agentId, d.requestId, d.sessionId, d.anchorId].every(identifier)
       || ![d.toolCallId, d.provider, d.model].every(optionalId) || !integer(d.sequence)
@@ -70,7 +71,7 @@ export function parseAgentObservation(value: unknown): AgentObservation | null {
       || (d.reasoningTokens !== null && (d.outputTokens === null || d.reasoningTokens > d.outputTokens))) return null;
   if (d.state === "running" && [d.responseMs, d.outputTokens, d.reasoningTokens, d.stopReason].some(n => n !== null)) return null;
   if (d.state === "complete" && (d.stopReason === null || (d.timingBasis !== "unavailable" && d.responseMs === null))) return null;
-  // A scalar copy avoids retaining mutable objects passed by another extension.
+  // SAFETY: every allowlisted key in `keys` passed runtime validation on `d` above; rebuilding with those exact keys yields a valid scalar AgentObservation copy.
   return Object.fromEntries(keys.map(key => [key, d[key]])) as unknown as AgentObservation;
 }
 const agentOwner = (d: AgentObservation): string => JSON.stringify([d.source, d.agentId]);
@@ -180,7 +181,7 @@ export function summarizeAgents(requests: readonly AgentObservation[]) {
     group.requests++;
     if (d.state === "running") group.active++;
     group.ttftMs = d.ttftMs; // Latest request, not an invented activity-level TTFT.
-    if (agentRate(d) !== null) { group.covered++; group.output += d.outputTokens!; group.streamMs += d.responseMs! - d.ttftMs!; }
+    if (agentRate(d) !== null && d.outputTokens !== null && d.responseMs !== null && d.ttftMs !== null) { group.covered++; group.output += d.outputTokens; group.streamMs += d.responseMs - d.ttftMs; }
     groups.set(key, group);
   }
   return [...groups.values()].map(g => ({ ...g, tps: g.streamMs > 0 && Number.isFinite(g.output / (g.streamMs / 1000)) ? g.output / (g.streamMs / 1000) : null }));

@@ -1,5 +1,19 @@
 # Changelog
 
+English | [简体中文](CHANGELOG.zh-CN.md)
+
+## 0.0.7 — 2026-11-27
+
+### Changed
+
+- Simplified the Pi adapter without changing delivery. It still requests one banner at settlement and strips control characters from UI warnings, without retrying or opening a dialog.
+
+## 0.0.6 — 2026-11-27
+
+### Changed
+
+- The host test now exercises the SDK selected by `PI_SDK_PATH`, including Pi 1.6.1, instead of rejecting every version except 1.4.0. The adapter still relies solely on native `agent_settled`; no second notification mechanism was added.
+
 ## 0.0.5 — 2026-10-23
 
 ### Added

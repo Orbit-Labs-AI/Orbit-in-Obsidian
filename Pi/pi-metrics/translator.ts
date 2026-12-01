@@ -33,7 +33,7 @@ export interface TranslatorSummary extends ReportedUsage {
   conflicts: number;
 }
 
-const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= Number.MAX_SAFE_INTEGER;
 const integer = (n: unknown): n is number => finite(n) && Number.isSafeInteger(n);
 // Bounded labels, not terminal commands. No coercion of arbitrary objects to display strings.
@@ -49,6 +49,7 @@ function parseUsage(value: unknown): Usage | null {
       || !optionalKeys.every(k => !Object.hasOwn(value, k) || integer(value[k]))
       || Object.keys(value.cost).length !== costKeys.length
       || !costKeys.every(k => Object.hasOwn(value.cost as object, k) && finite((value.cost as Record<string, unknown>)[k]))) return null;
+  // SAFETY: all required token, optional, and cost keys and numeric domains were verified by the allowlist guard above.
   const u = value as unknown as Usage;
   if ((u.reasoning !== undefined && u.reasoning > u.output) || (u.cacheWrite1h !== undefined && u.cacheWrite1h > u.cacheWrite)) return null;
   return { input: u.input, output: u.output, cacheRead: u.cacheRead, cacheWrite: u.cacheWrite, totalTokens: u.totalTokens,
@@ -63,6 +64,7 @@ export function parseTranslatorReceipt(value: unknown): TranslatorReceipt | null
       || !["input", "output", "subagent"].includes(value.direction as string)) return null;
   const usage = value.usage === null ? null : parseUsage(value.usage);
   if (value.usage !== null && usage === null) return null;
+  // SAFETY: exact allowlist key set, version, direction, non-native flag, labels, and usage were verified above.
   const d = value as unknown as TranslatorReceipt;
   return { version: 1, requestId: d.requestId, provider: d.provider, model: d.model, usage, status: d.status, direction: d.direction, nativeAccounting: false };
 }
