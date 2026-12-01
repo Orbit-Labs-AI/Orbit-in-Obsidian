@@ -30,6 +30,7 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 | [Pi Metrics](Pi/pi-metrics/README.zh-CN.md) | 活动 TTFT／TPS 和性能优先单行页脚；显式接入子／其他智能体观测，显示原生用量及独立的 Translator 收据小计 | Pi 1.1.0+ | [简体中文](Pi/pi-metrics/README.zh-CN.md) · [English](Pi/pi-metrics/README.md) |
 | [pi-notify](Pi/pi-notify/README.zh-CN.md) | 默认 macOS 原生横幅，可选声音／铃声、Pi 适配器及 Orbit Notify 复用的原生模块；可见性由系统权限控制 | macOS 12+、Python 3.10+；适配器 0.0.7 已验证 Pi 1.6.1；桌面 JS 适配器 | [简体中文](Pi/pi-notify/README.zh-CN.md) · [English](Pi/pi-notify/README.md) |
 | [Rich Markdown（richmd）](Pi/rich-markdown/) | 丰富 Markdown／公式、本地输入辅助与可缩放图表／图像，以及私密预览；不改写已存消息 | Pi；运行时 API／冲突检查（已验证 1.7.0） | [简体中文](Pi/rich-markdown/README.zh-CN.md) · [English](Pi/rich-markdown/README.md) |
+| [Pi Antigravity](Pi/pi-antigravity/) | 面向 Pi 的 Antigravity（`agy`）ACP／stream-json Provider，支持实时回合中 steering 注入、codemode／MCP 桥接与旧配置无损迁移 | Pi 1.5.1+（已验证 1.7.0）、`agy` CLI | [简体中文](Pi/pi-antigravity/README.zh-CN.md) · [English](Pi/pi-antigravity/README.md) |
 
 ### Translator
 
@@ -165,6 +166,12 @@ npm_config_ignore_scripts=true pi install npm:fhgs-pi-rich-markdown@0.0.13
 
 npm 包不含测试、开发／安装器脚本、凭据、历史或日志；引导式安装器和完整锁定依赖仍可通过源码快照使用。这些命令要求对应版本已经发布；准备本次发布不会发布包或改变正在使用的安装。仓库外的 npm／源码安装、升级与移除、`/rich-markdown` 命令、本地图像自动读取、隐私、兼容性及视觉测试边界见 [Rich Markdown 使用指南](Pi/rich-markdown/README.zh-CN.md)；完整的已记录版本演进见[更新日志](Pi/rich-markdown/CHANGELOG.zh-CN.md)。
 
+### Pi Antigravity
+
+**Pi Antigravity 0.0.1**（`@orbit-labs-ai/pi-antigravity`）是 Orbit Labs 独立维护的 Pi Antigravity（`agy`）Provider，支持官方 ACP（`agy acp`，默认）与 `stream-json` 引擎，基于 `@estebanforge/pi-antigravity-bridge@1.17.2` 分叉并通过 [docs/upstream.md](Pi/pi-antigravity/docs/upstream.md)（英文）选择性跟踪上游更新。它在桥接工具返回时实时将 Pi 回合中 steering（文本与图片）直接注入当前回合，原子无损迁移旧版 `~/.pi/agent/antigravity-bridge/` 配置而不覆盖或删除原文件，并提供 `/agy` 控制命令与 `AskAntigravity` 委派工具。
+
+请在经常切换分支的仓库目录外安装发布副本（例如 `~/.local/share/orbit-tools/pi-antigravity-0.0.1`），并在 `~/.pi/agent/settings.json` 中仅保留一个 Antigravity provider。安装、迁移、配置、隐私与卸载说明见 [Pi Antigravity 使用指南](Pi/pi-antigravity/README.zh-CN.md)，版本记录见[更新日志](Pi/pi-antigravity/CHANGELOG.zh-CN.md)。
+
 ## 仓库结构
 
 规范的 GitHub 仓库名和检出目录名分别为 `Orbit-Labs-AI/Orbit-Tools` 和 `Orbit Tools`：Orbit Labs 的本地文件夹用空格分词，GitHub 名称保留连字符。旧的小写 GitHub 链接仍可解析；已有的 `Orbit-Tools` 检出目录直接改名，不要再建第二份。
@@ -190,6 +197,7 @@ Orbit Tools/
 │   ├── split-explorer/          # Split Explorer：Obsidian 插件、安装器、文档与测试
 │   └── tweet-card/              # Tweet Card（Orbit Collab 插件）：Obsidian 插件、安装器、文档与测试
 ├── Pi/
+│   ├── pi-antigravity/          # Antigravity（agy）ACP／stream-json Provider 与实时回合中 steering
 │   ├── pi-metrics/              # Pi 请求指标、终端页脚、指南与测试
 │   ├── pi-notify/               # macOS 通知与 Pi 适配器
 │   └── rich-markdown/           # 丰富 Markdown／公式、本地输入辅助与私密预览
@@ -253,11 +261,23 @@ npm audit --omit=dev
 
 宿主路径覆盖方式及尚需进行的视觉／平台检查见其[验证指南](Pi/rich-markdown/README.zh-CN.md#验证)。
 
+Pi Antigravity 使用基于本地 Pi SDK 的严格类型检查、离线 steering／运行时／打包单元测试及依赖审计，不产生付费 API 调用：
+
+```sh
+cd Pi/pi-antigravity
+npm ci --ignore-scripts --legacy-peer-deps
+npm run typecheck
+npm test
+npm audit --omit=dev
+```
+
+`PI_SDK_PATH`／`PI_TSC_PATH` 路径覆盖及上游选择性跟踪说明见其[开发、测试与验证](Pi/pi-antigravity/README.zh-CN.md#开发测试与验证)。
+
 仓库发布规则测试：`node --test scripts/release-policy.test.mjs`。
 
 ## 分支与发布
 
-使用独立长期分支：`translator`、`pi-metrics`、`pi-notify`、`rich-markdown`、`orbit-personal`、`orbit-collab`（原 `wechat-gateway` 已于 2026-11-20 拆分迁移至独立仓库 `Orbit-Labs-AI/Orbit-Durable`）（九个 Orbit 协作插件及其核心；Split Explorer 从套件 0.0.3 起、Diagrams 从套件 0.0.5 起、Tweet Card 从套件 0.0.6 起在这里发布；原来的 `split-explorer`、`diagrams` 和 `tweet-card` 分支已于 2026-10-29 删除）。短期分支合并进 `main` 后即删除。任何发布都不得混入其他工具的未发布改动。日常改进在各自分支勤提交；只有通过测试的版本发布 PR 才进入 `main`，用 merge commit 保留记录，再创建 `<工具>-v<版本>` 标签及 GitHub Release。Agent 默认**只递增补丁位**，minor/major 必须获得对具体版本的明确授权，详见[发布检查与授权流程](docs/releases.md)（英文）。后台服务不要直接使用经常切换分支的工作目录。
+使用独立长期分支：`translator`、`pi-antigravity`、`pi-metrics`、`pi-notify`、`rich-markdown`、`orbit-personal`、`orbit-collab`（原 `wechat-gateway` 已于 2026-11-20 拆分迁移至独立仓库 `Orbit-Labs-AI/Orbit-Durable`）（九个 Orbit 协作插件及其核心；Split Explorer 从套件 0.0.3 起、Diagrams 从套件 0.0.5 起、Tweet Card 从套件 0.0.6 起在这里发布；原来的 `split-explorer`、`diagrams` 和 `tweet-card` 分支已于 2026-10-29 删除）。短期分支合并进 `main` 后即删除。任何发布都不得混入其他工具的未发布改动。日常改进在各自分支勤提交；只有通过测试的版本发布 PR 才进入 `main`，用 merge commit 保留记录，再创建 `<工具>-v<版本>` 标签及 GitHub Release。Agent 默认**只递增补丁位**，minor/major 必须获得对具体版本的明确授权，详见[发布检查与授权流程](docs/releases.md)（英文）。后台服务不要直接使用经常切换分支的工作目录。
 
 ## 参与贡献
 

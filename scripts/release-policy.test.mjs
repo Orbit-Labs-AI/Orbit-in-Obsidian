@@ -217,3 +217,13 @@ test('Obsidian/orbit-core/ is shared across orbit-personal and orbit-collab but 
   fCollab.commit();
   assert.throws(() => fCollab.check({ base: released, branch: 'orbit-collab' }), /exactly one tool/);
 });
+
+test('pi-antigravity starts from baseline 0.0.0 with first release 0.0.1', t => {
+  const f = fixture(t);
+  f.tool('pi-antigravity', '0.0.1');
+  f.commit();
+  const res = f.check({ branch: 'pi-antigravity', tag: 'pi-antigravity-v0.0.1' });
+  assert.equal(res.tool, 'pi-antigravity');
+  assert.equal(res.version, '0.0.1');
+  assert.equal(res.level, 'patch');
+});
