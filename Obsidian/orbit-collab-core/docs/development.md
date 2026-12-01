@@ -20,9 +20,9 @@ team vault is a write to everyone's vault.
 
 Each request from `yhyfhgs` is one round: **Bug Fix N** for fixes, **Feature N** for new functions.
 
-TeamHub's guides describe the TeamHub side of each step: `Guides/41-orbit-suite.md` (the procedure),
-`Guides/42-orbit-iteration-record.md` (the iteration record) and `Guides/45-changelogs.md` (the changelog page). They
-are the authority for where a TeamHub page lives and what shape it has.
+TeamHub's guide `Guides/10-orbit-suite.md` describes the TeamHub side of each step: the procedure, the changelog
+page and the round summary. It and `Guides/05-files.md` are the authority for where a TeamHub page lives and what
+shape it has.
 
 1. **Intake.** The team writes feedback in TeamHub `产品与研发/Orbit Tools/Orbit Collab/Orbit Collab 使用反馈.md`. A
    task **Bug Fix N** (or Feature N) is created with Board's `task.create` as a subtask of the task "Obsidian协作框架",
@@ -55,16 +55,12 @@ are the authority for where a TeamHub page lives and what shape it has.
    [Installing into TeamHub](#installing-into-teamhub).
 7. **Distribution notice.** Tell every member that an update arrived and how to take it safely
    ([below](#distribution-notice)).
-8. **Records.** For a release, write the round's bilingual iteration record in TeamHub
-   (`产品与研发/Orbit Tools/Orbit Collab/迭代记录/YYYY-MM-DD-Bug Fix N.md` or `YYYY-MM-DD-Feature N.md`, Chinese first,
-   then English) in the shape of release notes: the suite and plugin versions, the changes in layers (category, then
-   topic with its plugins, then details), the resolved feedback items, the round's Board tasks, the decision timeline
-   with a live card of the release decision, verification and known limits. TeamHub's guide
-   `Guides/42-orbit-iteration-record.md` gives the template. Link the record from the round's task and request its
-   review (this creates the round's review decision). Create the release decision for the maintainer, and update this
-   repository's changelogs and TeamHub's project memory page for Orbit Tools (`Memory/Projects/orbit-tools.md`). A
-   development build needs no iteration record: its changelog entry and the update guide of the
-   [distribution notice](#distribution-notice) are enough. When `yhyfhgs` asks for it, a development build is also
+8. **Records.** TeamHub keeps no page per round (since 2026-12-01): add the round's row to the round summary
+   `产品与研发/Orbit Tools/Orbit Collab/迭代记录/Orbit Collab 迭代摘要.md`, and when the round changes the plan or the
+   open choices of the current line, update its condensed page in `Agent 调研/`. Link the changelog entry from the
+   round's task and request the review of the pages that changed. For a release, also create the release decision for
+   the maintainer and update this repository's changelogs. A development build needs nothing more: its changelog
+   entry, its row in the round summary and the update guide of the [distribution notice](#distribution-notice). When `yhyfhgs` asks for it, a development build is also
    published on GitHub as a pre-release, tagged on the installed commit
    ([docs/releases.md](../../../docs/releases.md#development-builds-as-pre-releases)). Keep the record current: when a task changes status, a
    decision ends, the release merges or a later round finds a regression, update the record without being asked.
@@ -199,7 +195,7 @@ are the authority for where a TeamHub page lives and what shape it has.
 
 ## Installing into TeamHub
 
-On the maintainer's device, with the TeamHub rules (`Guides/04-git-sync.md`, the `obsidian-cli` skill) in force:
+On the maintainer's device, with the TeamHub rules (`Guides/03-git-sync.md`, the `obsidian-cli` skill) in force:
 
 1. Set `BUILD` in `orbit-identity/src/plugin.js` to the build's label (`YYYY.MM.DD`, or `YYYY.MM.DD-dev.N` for a
    development build): every bundle and the kit stylesheet carry `<suite version>+<BUILD>` as their stamp, and two
@@ -233,5 +229,5 @@ After the install is read back:
 2. Update the TeamHub guide page `产品与研发/Orbit Tools/Orbit Collab/Orbit 协作套件更新指南.md`: what changed, how to
    update safely, and one ```text block with the agent prompt; it mentions `@all`, so devices on older builds get a
    mention. In the same change, add the build's entry to the changelog page `Orbit Collab 更新日志.md` in that folder
-   (TeamHub's `Guides/45-changelogs.md`).
+   (TeamHub's `Guides/10-orbit-suite.md`, section Changelog).
 3. Read the device records the next day and follow up with members whose devices still run an older suite build.
