@@ -23,7 +23,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 "use strict";
-const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.11.22-dev.12";
+const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.02-dev.13";
 const __orbitModules = {
 "orbit-identity/src/plugin.js": (module, exports) => {
 "use strict";
@@ -94,7 +94,7 @@ const CAPACITY_WARNINGS = Object.freeze({
   full: "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.",
   files: "The journal folder holds more than 100,000 files. Orbit keeps working, but loading slows down; resolve finished threads and close old decisions so settled history can move into packs.",
 });
-const BUILD = "2026.11.22-dev.12";
+const BUILD = "2026.12.02-dev.13";
 const DEVICE_KEY = "orbit-identity-device";
 const DEVICE_RETRY_MS = 300000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -9702,22 +9702,39 @@ function maskCodeFences(raw) {
   if (copyStart < raw.length) chunks.push(raw.slice(copyStart));
   return chunks.join("");
 }
-const encodeTarget = text => text.replace(/[%\s()<>[\]\\^`]/g, char => ({ "(": "%28", ")": "%29" })[char] || encodeURIComponent(char));
 const linkLabel = text => String(text).replace(/[\\[\]]/g, "\\$&").replace(/</g, "&lt;").replace(/\s+/g, " ").trim();
-function noteLink(label, path, fragment = "") { return `[${linkLabel(label)}](${path ? encodeTarget(path) : ""}${fragment ? `#${fragment}` : ""})`; }
+function relativeNotePath(path, from) {
+  const base = from.split("/").slice(0, -1), parts = path.split("/");
+  let shared = 0;
+  while (shared < base.length && shared < parts.length - 1 && base[shared] === parts[shared]) shared++;
+  const up = base.length - shared;
+  return `${up ? "../".repeat(up) : "./"}${parts.slice(shared).join("/")}`;
+}
+const linkDestination = target => /^[^\s()<>[\]\\`%]*$/u.test(target) ? target : `<${target.replace(/[<>\\]/g, char => encodeURIComponent(char))}>`;
+function relativeTarget(path, from) { return typeof from === "string" && from ? relativeNotePath(path, from) : path; }
+function noteLink(label, path, fragment = "", from = "") {
+  const base = path ? relativeTarget(path, from) : "";
+  return `[${linkLabel(label)}](${linkDestination(fragment ? `${base}#${fragment}` : base)})`;
+}
+function parentPart(parent, context, from) {
+  if (parent.blockId) return noteLink(parent.title, parent.path && parent.path !== context.path ? parent.path : "", `^${parent.blockId}`, from);
+  if (parent.path) return noteLink(parent.title, parent.path, "", from);
+  return linkLabel(parent.title);
+}
+function sourcePart(data, from) {
+  const heading = data.sourceHeading || "", name = data.note.split("/").at(-1).replace(/\.md$/i, "");
+  const shown = heading.replace(/(^|\s)@(?:\{[^{}\r\n]*\}|[\p{L}\p{N}_-]+)/gu, "$1").replace(/\s+/g, " ").trim();
+  const target = heading.replace(/%%|\[\[|\]\]|[#|^\\:[\]]/g, " ").replace(/\s+/g, " ").trim();
+  return noteLink(shown ? `${name} \u203a ${shown}` : name, data.note, data.sourceBlock ? `^${data.sourceBlock}` : target, from);
+}
 function metaLine(data, context = {}) {
-  const parts = [], parent = data.parentId ? context.parent : null;
-  if (parent?.title) parts.push(`${LABEL.parent}\uff1a${parent.blockId ? noteLink(parent.title, parent.path && parent.path !== context.path ? parent.path : "", `^${parent.blockId}`) : parent.path ? noteLink(parent.title, parent.path) : linkLabel(parent.title)}`);
+  const parts = [], parent = data.parentId ? context.parent : null, from = context.path || "";
+  if (parent?.title) parts.push(`${LABEL.parent}\uff1a${parentPart(parent, context, from)}`);
   if (data.assignees.length) parts.push(`${LABEL.assignees}\uff1a${data.assignees.map(login => `@${login}`).join(" ")}`);
   if (PRIORITY_LABEL[data.priority]) parts.push(`${LABEL.priority}\uff1a${PRIORITY_LABEL[data.priority]}`);
   if (data.due) parts.push(`${LABEL.due}\uff1a${data.due}`);
-  if (data.links?.length) parts.push(`${LABEL.documents}\uff1a${data.links.map(path => noteLink(path.split("/").at(-1).replace(/\.md$/i, ""), path)).join(" \u00b7 ")}`);
-  if (data.sourceId && data.note) {
-    const heading = data.sourceHeading || "", name = data.note.split("/").at(-1).replace(/\.md$/i, "");
-    const shown = heading.replace(/(^|\s)@(?:\{[^{}\r\n]*\}|[\p{L}\p{N}_-]+)/gu, "$1").replace(/\s+/g, " ").trim();
-    const target = heading.replace(/%%|\[\[|\]\]|[#|^\\:[\]]/g, " ").replace(/\s+/g, " ").trim();
-    parts.push(`${LABEL.source}\uff1a${noteLink(shown ? `${name} \u203a ${shown}` : name, data.note, data.sourceBlock ? `^${data.sourceBlock}` : target ? encodeTarget(target) : "")}`);
-  }
+  if (data.links?.length) parts.push(`${LABEL.documents}\uff1a${data.links.map(path => noteLink(path.split("/").at(-1).replace(/\.md$/i, ""), path, "", from)).join(" \u00b7 ")}`);
+  if (data.sourceId && data.note) parts.push(`${LABEL.source}\uff1a${sourcePart(data, from)}`);
   return parts.length ? `${parts.join(" \u00b7 ")} ${META}` : "";
 }
 function staleParentLabel(text, title) {
@@ -10114,6 +10131,8 @@ const MAP_ROOT_OF = () => place("memberFolders");
 const MARKER = "orbit-member-folder.json";
 const TASK_NAME = "\u4efb\u52a1\u4e0e\u5f85\u529e.md";
 const BOARD_NAME = "\u4e2a\u4eba\u770b\u677f.md";
+const TASKS_LINK = `./${TASK_NAME}`;
+const LEGACY_TASKS_LINK = /^(- \[[^\]\r\n]*\]\()\u4efb\u52a1\u4e0e\u5f85\u529e\.md(\)\r?)$/m;
 const keyOf = value => String(value).normalize("NFKC").toLowerCase();
 const trimSlash = value => String(value).replace(/\/+$/, "");
 const under = (path, folder) => {
@@ -10431,17 +10450,61 @@ class MemberFolders {
     const path = actual.boardPath; this.checkFile(actor, path);
     const board = await this.lookup(path);
     if (board) {
-      const fm = splitFrontmatter(await this.app.vault.read(board), parseYaml).properties;
+      const text = await this.app.vault.read(board), fm = splitFrontmatter(text, parseYaml).properties;
       if (fm.orbit_folder_token !== state.map.token || fm.orbit_member !== login) throw new Error(t("The personal board path contains an unmanaged document. Nothing was overwritten: {path}", { path }));
+      await this.upgradeBoardLink(actor, board, text);
     } else {
       const vault = this.app.vault.getName();
       const url = `obsidian://orbit-board?vault=${encodeURIComponent(vault)}&member=${encodeURIComponent(login)}&panel=tasks`;
       const now = new Date(), added = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-      const body = `${serialize({ added, updated: added, Author: [], orbit_kind: "personal-board", orbit_owner: login, orbit_member: login, orbit_folder_token: state.map.token })}\n${MANAGED_NOTICE}\n\n# ${t("Personal board")}\n\n- [${t("Open personal tasks")}](${url})\n- [${t("Tasks and todos")}](${TASK_NAME})\n`;
+      const body = `${serialize({ added, updated: added, Author: [], orbit_kind: "personal-board", orbit_owner: login, orbit_member: login, orbit_folder_token: state.map.token })}\n${MANAGED_NOTICE}\n\n# ${t("Personal board")}\n\n- [${t("Open personal tasks")}](${url})\n- [${t("Tasks and todos")}](${TASKS_LINK})\n`;
       this.checkFile(actor, path); await this.app.vault.create(path, body);
     }
     this.plugin.workspaceService.personalPaths?.add(actual.tasksPath);
     return actual;
+  }
+  async upgradeBoardLink(actor, board, text) {
+    if (!LEGACY_TASKS_LINK.test(text)) return false;
+    const verdict = this.plugin.access?.can?.("edit", board.path, { actor });
+    if (verdict && verdict.ok === false && verdict.enforced) return false;
+    this.checkFile(actor, board.path);
+    await this.app.vault.process(board, current => current.replace(LEGACY_TASKS_LINK, `$1${TASKS_LINK}$2`));
+    return true;
+  }
+  otherMapLogins(actor) {
+    const root = this.app.vault.getAbstractFileByPath(MAP_ROOT_OF());
+    return (root?.children || []).map(file => file.name).filter(name => /\.json$/i.test(name))
+      .map(name => name.slice(0, -5)).filter(login => validLogin(login) && login !== actor);
+  }
+  async upgradeMemberBoard(actor, map, login) {
+    const folder = map.folders.member;
+    const board = folder.path && !folder.pending ? this.app.vault.getAbstractFileByPath(`${folder.path}/${BOARD_NAME}`) : null;
+    if (!board || Array.isArray(board.children)) return false;
+    const text = await this.app.vault.read(board), fm = splitFrontmatter(text, parseYaml).properties;
+    const managed = fm.orbit_kind === "personal-board" && fm.orbit_folder_token === map.token && fm.orbit_member === login;
+    return managed && this.upgradeBoardLink(actor, board, text);
+  }
+  async relocateMember(actor, login) {
+    const state = await this.readMap(actor, login);
+    if (!state.map) return { relocated: false, upgraded: false };
+    const paths = () => KINDS.map(kind => state.map.folders[kind].path).join("\n"), before = paths();
+    for (const kind of KINDS) await this.locate(actor, state, kind);
+    return { relocated: paths() !== before, upgraded: await this.upgradeMemberBoard(actor, state.map, login) };
+  }
+  async relocateMembers(actor) {
+    const result = { relocated: 0, upgraded: 0, failed: 0 };
+    if (this.actor() !== actor || !this.plugin.isAdmin?.(actor)) return result;
+    for (const login of this.otherMapLogins(actor)) {
+      try {
+        const done = await this.relocateMember(actor, login);
+        if (done.relocated) result.relocated++;
+        if (done.upgraded) result.upgraded++;
+      } catch (error) {
+        result.failed++;
+        this.plugin.logger?.warn?.("member-folders.relocate-failed", { login, error: error?.name || "Error" });
+      }
+    }
+    return result;
   }
 }
 module.exports = { MemberFolders, folderPaths, layoutOf, documentPermission, ROOTS, DEFAULT_LAYOUT, MARKER };
@@ -29917,7 +29980,15 @@ class IdentityExtension {
       await this.ensureMemberFolders(login);
       await this.plugin.workspaceService.ensurePersonalTasks?.(login);
       this.plugin.folderError = ""; this.folderFailures = 0; this.folderLabel = this.labelOf(login);
+      await this.relocateMemberFolders(login);
     } catch (error) { this.folderBlocked(login, error); }
+  }
+  async relocateMemberFolders(login) {
+    if (!this.plugin.isAdmin?.(login)) return;
+    try {
+      const result = await this.memberFolders.relocateMembers(login);
+      if (result.relocated || result.upgraded || result.failed) this.plugin.logger?.info?.("member-folders.relocated", result);
+    } catch (error) { this.plugin.logger?.warn?.("member-folders.relocate-failed", { error: error?.name || "Error" }); }
   }
   folderBlocked(login, error) {
     if (this.disposed) return;

@@ -675,7 +675,15 @@ class IdentityExtension {
       await this.ensureMemberFolders(login);
       await this.plugin.workspaceService.ensurePersonalTasks?.(login);
       this.plugin.folderError = ""; this.folderFailures = 0; this.folderLabel = this.labelOf(login);
+      await this.relocateMemberFolders(login);
     } catch (error) { this.folderBlocked(login, error); }
+  }
+  async relocateMemberFolders(login) {
+    if (!this.plugin.isAdmin?.(login)) return;
+    try {
+      const result = await this.memberFolders.relocateMembers(login);
+      if (result.relocated || result.upgraded || result.failed) this.plugin.logger?.info?.("member-folders.relocated", result);
+    } catch (error) { this.plugin.logger?.warn?.("member-folders.relocate-failed", { error: error?.name || "Error" }); }
   }
   folderBlocked(login, error) {
     if (this.disposed) return;

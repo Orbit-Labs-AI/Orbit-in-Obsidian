@@ -28,7 +28,7 @@ Orbit Identity requires no separate account server, password prompt, or browser 
 
 Maintainers manage the active roster through **Orbit Identity** settings or the command palette:
 
-- **Maintainers** can update workspace governance rules, folder access policies, team roster entries, and repository bindings.
+- **Maintainers** can update workspace governance rules, folder access policies, team roster entries, and repository bindings. When a member's folder is moved outside Obsidian, a maintainer's device updates that member's folder record at its next start, so the member's own device does not have to start first.
 - **Members** have full read/write access across shared domain folders, personal memory files, tasks, comments, reviews, and votes.
 - **Guests** or inactive accounts retain historical attribution on past notes, comments, and ballots without holding write permissions on restricted paths.
 

@@ -3,7 +3,15 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
-Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.12). Development builds carry the build stamp `<version>+<date>-dev[.N]` in device records; 0.1.0-dev.12 is `0.0.9+2026.11.22-dev.12`.
+Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.13). Development builds carry the build stamp `<version>+<date>-dev[.N]` in device records; 0.1.0-dev.13 is `0.0.9+2026.12.02-dev.13`.
+
+### Development build 0.1.0-dev.13
+
+#### Fixed
+
+- A maintainer's device brings the other members' folder records up to date at startup: when a member folder was moved outside Obsidian, its record follows the folder without waiting for that member's device. Only the recorded path changes; no folder is renamed or adopted.
+- The personal board links to the task list as `./任务与待办.md`, so Markdown tools find that member's list and not another member's. Boards from earlier builds get the link at their member's or a maintainer's next start.
+- The readable line under each task links its parent, documents and source relative to the task list, in angle brackets when a path holds spaces.
 
 ### Development build 0.1.0-dev.12
 

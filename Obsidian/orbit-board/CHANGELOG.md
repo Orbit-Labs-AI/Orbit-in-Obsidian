@@ -3,7 +3,13 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
-Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.12).
+Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.13).
+
+### Development build 0.1.0-dev.13
+
+#### Fixed
+
+- Links in member task lists (parent, documents, source) are relative to the list and sit in angle brackets when a path holds spaces, so Markdown tools resolve each one to exactly one note; lists from earlier builds change when a task is next written.
 
 ### Development build 0.1.0-dev.12
 

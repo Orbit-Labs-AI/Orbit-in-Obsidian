@@ -23,7 +23,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 "use strict";
-const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.11.22-dev.12";
+const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.02-dev.13";
 const __orbitModules = {
 "orbit-notify/src/plugin.js": (module, exports) => {
 "use strict";
@@ -15377,22 +15377,39 @@ function maskCodeFences(raw) {
   if (copyStart < raw.length) chunks.push(raw.slice(copyStart));
   return chunks.join("");
 }
-const encodeTarget = text => text.replace(/[%\s()<>[\]\\^`]/g, char => ({ "(": "%28", ")": "%29" })[char] || encodeURIComponent(char));
 const linkLabel = text => String(text).replace(/[\\[\]]/g, "\\$&").replace(/</g, "&lt;").replace(/\s+/g, " ").trim();
-function noteLink(label, path, fragment = "") { return `[${linkLabel(label)}](${path ? encodeTarget(path) : ""}${fragment ? `#${fragment}` : ""})`; }
+function relativeNotePath(path, from) {
+  const base = from.split("/").slice(0, -1), parts = path.split("/");
+  let shared = 0;
+  while (shared < base.length && shared < parts.length - 1 && base[shared] === parts[shared]) shared++;
+  const up = base.length - shared;
+  return `${up ? "../".repeat(up) : "./"}${parts.slice(shared).join("/")}`;
+}
+const linkDestination = target => /^[^\s()<>[\]\\`%]*$/u.test(target) ? target : `<${target.replace(/[<>\\]/g, char => encodeURIComponent(char))}>`;
+function relativeTarget(path, from) { return typeof from === "string" && from ? relativeNotePath(path, from) : path; }
+function noteLink(label, path, fragment = "", from = "") {
+  const base = path ? relativeTarget(path, from) : "";
+  return `[${linkLabel(label)}](${linkDestination(fragment ? `${base}#${fragment}` : base)})`;
+}
+function parentPart(parent, context, from) {
+  if (parent.blockId) return noteLink(parent.title, parent.path && parent.path !== context.path ? parent.path : "", `^${parent.blockId}`, from);
+  if (parent.path) return noteLink(parent.title, parent.path, "", from);
+  return linkLabel(parent.title);
+}
+function sourcePart(data, from) {
+  const heading = data.sourceHeading || "", name = data.note.split("/").at(-1).replace(/\.md$/i, "");
+  const shown = heading.replace(/(^|\s)@(?:\{[^{}\r\n]*\}|[\p{L}\p{N}_-]+)/gu, "$1").replace(/\s+/g, " ").trim();
+  const target = heading.replace(/%%|\[\[|\]\]|[#|^\\:[\]]/g, " ").replace(/\s+/g, " ").trim();
+  return noteLink(shown ? `${name} \u203a ${shown}` : name, data.note, data.sourceBlock ? `^${data.sourceBlock}` : target, from);
+}
 function metaLine(data, context = {}) {
-  const parts = [], parent = data.parentId ? context.parent : null;
-  if (parent?.title) parts.push(`${LABEL.parent}\uff1a${parent.blockId ? noteLink(parent.title, parent.path && parent.path !== context.path ? parent.path : "", `^${parent.blockId}`) : parent.path ? noteLink(parent.title, parent.path) : linkLabel(parent.title)}`);
+  const parts = [], parent = data.parentId ? context.parent : null, from = context.path || "";
+  if (parent?.title) parts.push(`${LABEL.parent}\uff1a${parentPart(parent, context, from)}`);
   if (data.assignees.length) parts.push(`${LABEL.assignees}\uff1a${data.assignees.map(login => `@${login}`).join(" ")}`);
   if (PRIORITY_LABEL[data.priority]) parts.push(`${LABEL.priority}\uff1a${PRIORITY_LABEL[data.priority]}`);
   if (data.due) parts.push(`${LABEL.due}\uff1a${data.due}`);
-  if (data.links?.length) parts.push(`${LABEL.documents}\uff1a${data.links.map(path => noteLink(path.split("/").at(-1).replace(/\.md$/i, ""), path)).join(" \u00b7 ")}`);
-  if (data.sourceId && data.note) {
-    const heading = data.sourceHeading || "", name = data.note.split("/").at(-1).replace(/\.md$/i, "");
-    const shown = heading.replace(/(^|\s)@(?:\{[^{}\r\n]*\}|[\p{L}\p{N}_-]+)/gu, "$1").replace(/\s+/g, " ").trim();
-    const target = heading.replace(/%%|\[\[|\]\]|[#|^\\:[\]]/g, " ").replace(/\s+/g, " ").trim();
-    parts.push(`${LABEL.source}\uff1a${noteLink(shown ? `${name} \u203a ${shown}` : name, data.note, data.sourceBlock ? `^${data.sourceBlock}` : target ? encodeTarget(target) : "")}`);
-  }
+  if (data.links?.length) parts.push(`${LABEL.documents}\uff1a${data.links.map(path => noteLink(path.split("/").at(-1).replace(/\.md$/i, ""), path, "", from)).join(" \u00b7 ")}`);
+  if (data.sourceId && data.note) parts.push(`${LABEL.source}\uff1a${sourcePart(data, from)}`);
   return parts.length ? `${parts.join(" \u00b7 ")} ${META}` : "";
 }
 function staleParentLabel(text, title) {
