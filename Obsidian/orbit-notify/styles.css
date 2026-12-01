@@ -1,8 +1,9 @@
 .status-bar-item.orbit-notify-status { order: 102; cursor: pointer; }
-.status-bar-item.orbit-notify-status[hidden] { display: none !important; }
+body .status-bar-item.orbit-notify-status.orbit-notify-status[hidden] { display: none; }
 .status-bar-item.orbit-notify-status.is-unread { color: var(--text-accent); }
 .status-bar-item.orbit-notify-status:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus, 0 0 0 2px var(--interactive-accent)); border-radius: var(--radius-s); }
-.orbit-notify-inbox { --orbit-notify-bg: var(--background-primary); display: flex; flex-direction: column; padding: 0 !important; overflow: hidden !important; }
+.orbit-notify-inbox { --orbit-notify-bg: var(--background-primary); display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+body .workspace-leaf-content .view-content.orbit-notify-inbox { padding: 0; overflow: hidden; }
 .mod-sidedock .orbit-notify-inbox { --orbit-notify-bg: var(--background-secondary); }
 
 .orbit-notify-header { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 4px 12px 8px; border-bottom: 1px solid var(--background-modifier-border); background: var(--orbit-notify-bg); }
@@ -123,7 +124,8 @@ body .orbit-notify-row button.orbit-notify-overflow { position: absolute; top: -
 }
 .orbit-notify-row.is-static { cursor: default; }
 
-.orbit-notify-bulletin { --orbit-notify-bg: var(--background-primary); padding: 0 !important; background: var(--background-primary); }
+.orbit-notify-bulletin { --orbit-notify-bg: var(--background-primary); padding: 0; background: var(--background-primary); }
+body .workspace-leaf-content .view-content.orbit-notify-bulletin { padding: 0; }
 .orbit-notify-bulletin-head, .orbit-notify-bulletin-body { box-sizing: border-box; width: 100%; max-width: 1080px; margin: 0 auto; padding-inline: 20px; }
 .orbit-notify-bulletin-head { position: sticky; top: 0; z-index: 3; padding-block: 6px 4px; background: var(--background-primary); }
 .orbit-notify-bulletin-body { padding-block: 2px 48px; }

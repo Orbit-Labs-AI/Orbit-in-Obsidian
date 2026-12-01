@@ -66,7 +66,7 @@ const CAPACITY_WARNINGS = Object.freeze({
   full: "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.",
   files: "The journal folder holds more than 100,000 files. Orbit keeps working, but loading slows down; resolve finished threads and close old decisions so settled history can move into packs.",
 });
-const BUILD = "2026.12.02-dev.13";
+const BUILD = "2026.12.02-dev.14";
 const DEVICE_KEY = "orbit-identity-device";
 const DEVICE_RETRY_MS = 300000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -515,7 +515,9 @@ class OrbitIdentityPlugin extends Plugin {
   pulled(detail) {
     if (this.disposed) return;
     const lists = ["added", "modified", "deleted"].map(field => detail?.[field]);
-    const paths = lists.every(Array.isArray) ? lists.flat() : Array.isArray(detail?.changed) ? detail.changed : [];
+    let paths = [];
+    if (lists.every(Array.isArray)) paths = lists.flat();
+    else if (Array.isArray(detail?.changed)) paths = detail.changed;
     for (const path of paths) {
       if (typeof path !== "string") continue;
       const entry = inStore(path) ? placeOf(path) : null;
@@ -1206,7 +1208,7 @@ class OrbitIdentityPlugin extends Plugin {
   async decisionEmbeddedInLiveNote(id, stubPath) {
     const files = this.app.vault.getMarkdownFiles?.() || [];
     const targetId = String(id || "").toLowerCase();
-    const idRe = new RegExp(`"id"\\s*:\\s*"${targetId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`, "i");
+    const idRe = /"id"\s*:\s*"([^"]+)"/gi;
     const containsDecision = text => {
       const normalized = String(text ?? "").replace(
         /^((?:[ \t]{0,3}>[ \t]?)*[ \t]*)(?:[-*+]|\d+[.)])[ \t]+(?=(?:`{3,}|~{3,})[ \t]*orbit-decision(?:\s|$))/gim,
@@ -1215,7 +1217,11 @@ class OrbitIdentityPlugin extends Plugin {
       for (const block of fencedBlocks(normalized)) {
         if (!/^orbit-decision(?:\s|$)/i.test(String(block.info || ""))) continue;
         try { if (String(JSON.parse(block.body)?.id || "").toLowerCase() === targetId) return true; }
-        catch { if (idRe.test(block.body)) return true; }
+        catch {
+          for (const match of block.body.matchAll(idRe)) {
+            if (match[1].toLowerCase() === targetId) return true;
+          }
+        }
       }
       return false;
     };
@@ -1343,19 +1349,28 @@ class OrbitIdentityPlugin extends Plugin {
     const pending = failed && !diagnostics.length && problems.length === 1 && problems[0] === this.folderError && !!this.extension?.memberFolders?.renaming;
     const loading = !failed && !this.actor && !this.identityAttempted;
     const painted = loading ? this.paintedStatus : null;
-    const state = pending ? "pending" : failed ? "error" : this.actor ? "ready" : loading ? "loading" : "unavailable";
+    let state = "unavailable";
+    if (pending) state = "pending";
+    else if (failed) state = "error";
+    else if (this.actor) state = "ready";
+    else if (loading) state = "loading";
     const members = this.memberList(), login = this.actor || painted?.login || null;
     const label = (this.actor ? this.memberLabel(this.actor) : painted?.label) || login;
-    const text = pending ? t("Orbit · {name} · Folders pending", { name: label }) : failed ? t("Orbit · Needs attention") : this.actor ? t("Orbit · {name}", { name: label })
-      : loading ? label ? t("Orbit · {name}", { name: label }) : t("Orbit · Reading identity…") : t("Orbit · Set up identity");
+    let text = t("Orbit · Set up identity");
+    if (pending) text = t("Orbit · {name} · Folders pending", { name: label });
+    else if (failed) text = t("Orbit · Needs attention");
+    else if (this.actor) text = t("Orbit · {name}", { name: label });
+    else if (loading) text = label ? t("Orbit · {name}", { name: label }) : t("Orbit · Reading identity…");
     this.statusEl.dataset.state = state;
     const avatar = `${login || ""}:${label || ""}:${personColor(login, members)}`;
     if (this.statusDot.dataset.actor !== avatar) {
       this.statusDot.empty(); renderPerson(this.statusDot, login, { label, members }); this.statusDot.dataset.actor = avatar;
     }
     this.statusText.setText(text);
-    const detail = failed ? [...problems, t("Open Orbit Identity to review errors and refresh.")].join(" ") : this.actor
-      ? t("{name} · @{login} · Click to edit your alias.", { name: label, login: this.actor }) : loading ? t("Orbit is reading your Git identity.") : t("Set a GitHub noreply Git email, then refresh Orbit Identity.");
+    let detail = t("Set a GitHub noreply Git email, then refresh Orbit Identity.");
+    if (failed) detail = [...problems, t("Open Orbit Identity to review errors and refresh.")].join(" ");
+    else if (this.actor) detail = t("{name} · @{login} · Click to edit your alias.", { name: label, login: this.actor });
+    else if (loading) detail = t("Orbit is reading your Git identity.");
     this.statusEl.setAttribute("aria-label", `${text}. ${detail}`);
     const verified = this.verifiedIdentity;
     if (!verified || verified.login !== this.actor || !verified.stamp) return;

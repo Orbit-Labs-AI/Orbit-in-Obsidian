@@ -7,7 +7,8 @@ const { resolve } = require('./registry');
 const LINE_EXTRAS = '.list-bullet, .list-collapse-indicator, .collapse-indicator, .task-list-item-checkbox';
 
 function lineEdge(node, step) {
-  for (let current = node[step]; current; current = current[step]) {
+  const advance = (current) => (step === 'nextSibling' ? current.nextSibling : current.previousSibling);
+  for (let current = advance(node); current; current = advance(current)) {
     if (current.nodeType === Node.TEXT_NODE) {
       if (current.textContent.trim()) return null;
     } else if (current.nodeType === Node.ELEMENT_NODE) {

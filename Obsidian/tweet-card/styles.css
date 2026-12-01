@@ -432,6 +432,7 @@
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 
 .tweet-card__article-text {
@@ -439,6 +440,7 @@
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
+  line-clamp: 3;
 }
 
 .tweet-card-host .tweet-card .tweet-card__preview--small {
@@ -565,6 +567,7 @@
   white-space: pre-wrap;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 6;
+  line-clamp: 6;
 }
 
 .tweet-card__quote .tweet-card__entity {
@@ -833,10 +836,10 @@
   background-color: var(--interactive-accent);
 }
 
-body.tweet-card-resizing,
-body.tweet-card-resizing * {
-  cursor: ew-resize !important;
-  user-select: none !important;
+body.tweet-card-resizing.tweet-card-resizing,
+body.tweet-card-resizing.tweet-card-resizing.tweet-card-resizing * {
+  cursor: ew-resize;
+  user-select: none;
 }
 
 .link-card__site {
@@ -872,6 +875,7 @@ body.tweet-card-resizing * {
   font-weight: 700;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
+  line-clamp: 3;
 }
 
 .tweet-card-host .tweet-card a.link-card__title:hover {
@@ -884,6 +888,7 @@ body.tweet-card-resizing * {
   color: var(--tc-muted);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
+  line-clamp: 3;
 }
 
 .link-card__meta {

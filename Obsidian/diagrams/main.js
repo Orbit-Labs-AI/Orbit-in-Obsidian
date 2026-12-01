@@ -23,7 +23,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 "use strict";
-const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.02-dev.13";
+const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.02-dev.14";
 const __orbitModules = {
 "diagrams/src/plugin.js": (module, exports) => {
 'use strict';
@@ -45,6 +45,10 @@ const {
 const { DiagramsSettingTab } = __orbitUse("diagrams/src/settings-tab.js");
 
 const SCOPED_CONTAINER_SELECTOR = '.markdown-preview-view, .cm-editor, .hover-popover, .canvas-wrapper, .modal-container';
+const TABLEAU_INDEX = new Map(TABLEAU.map((hex, i) => [hex.toLowerCase(), i]));
+const TABLEAU_RE = /(="|:\s*)(#(?:4e79a7|f28e2c|e15759|76b7b2|59a14f|edc949|af7aa1|ff9da7|9c755f|bab0ab))(?![0-9a-f])/gi;
+const PELE_ZOOM_INLINE = ['display', 'flex-direction', 'gap', 'padding', 'border', 'border-radius', 'background', 'background-color', 'color'];
+const PELE_ZOOM_BUTTON_INLINE = ['width', 'height', 'padding', 'border-radius', 'background', 'background-color'];
 
 function frameTiming() {
   return __orbitUse("orbit-core/runtime/frame.js");
@@ -306,14 +310,16 @@ class DiagramsPlugin extends Plugin {
   }
 
   t() {
-    const own = this.settings.language === 'auto' ? (moment.locale().startsWith('zh') ? 'zh' : 'en') : this.settings.language;
+    let own = this.settings.language;
+    if (own === 'auto') own = moment.locale().startsWith('zh') ? 'zh' : 'en';
     return STRINGS[this.identityLanguage() ?? own] || STRINGS.en;
   }
 
   identityLanguage() {
     let language;
     try { language = this.app.plugins?.plugins?.[IDENTITY_PLUGIN]?.api?.preferences?.()?.language; } catch { return null; }
-    return typeof language === 'string' && language ? (/^zh/i.test(language) ? 'zh' : 'en') : null;
+    if (typeof language !== 'string' || !language) return null;
+    return /^zh/i.test(language) ? 'zh' : 'en';
   }
 
   teamSettings() {
@@ -555,7 +561,10 @@ class DiagramsPlugin extends Plugin {
         if (type === 'sankey' && plugin.settings.theme && plugin.palette && result?.svg) {
           const p = plugin.palette;
           const colors = [...p.series, mix(p.series[1], p.ink, 0.4), mix(p.bg, p.ink, 0.4)];
-          result.svg = TABLEAU.reduce((svg, hex, i) => svg.replace(new RegExp(`(="|:\\s*)${hex}(?![0-9a-f])`, 'gi'), `$1${colors[i]}`), result.svg);
+          result.svg = result.svg.replace(TABLEAU_RE, (match, prefix, hex) => {
+            const index = TABLEAU_INDEX.get(hex.toLowerCase());
+            return index === undefined ? match : `${prefix}${colors[index]}`;
+          });
         }
         const ms = performance.now() - started;
         if (ms >= SLOW_MS) diagnose(plugin, 'perf', 'diagrams.render', ms, { engine: 'mermaid', type, cached: false });
@@ -724,7 +733,13 @@ class DiagramsPlugin extends Plugin {
     observer.observe(div);
   }
 
-  observeSpace(space, pane = false) {
+  observePane(space) {
+    if (!space) return;
+    space.__orbitPane = true;
+    this.observeSpace(space);
+  }
+
+  observeSpace(space) {
     if (!space || this.spaces.has(space)) return;
     const win = space.ownerDocument.defaultView;
     if (!win?.ResizeObserver) return;
@@ -733,7 +748,6 @@ class DiagramsPlugin extends Plugin {
       observer = new win.ResizeObserver((entries) => this.resized(entries));
       this.resizers.set(win, observer);
     }
-    if (pane) space.__orbitPane = true;
     this.spaces.add(space);
     observer.observe(space);
   }
@@ -813,7 +827,7 @@ class DiagramsPlugin extends Plugin {
     }
     if (!svg.__orbitIds) { svg.__orbitIds = true; __orbitUse("diagrams/src/ids.js").isolateIds(svg, svg.id); }
     this.observeSpace(this.spaceOf(div));
-    this.observeSpace(div.closest('.markdown-preview-view, .cm-scroller'), true);
+    this.observePane(div.closest('.markdown-preview-view, .cm-scroller'));
     if (this.settings.fullView) this.addTools(div);
     else div.querySelector(':scope > .orbit-diagrams-tools')?.remove();
     div.style.removeProperty('margin-inline');
@@ -938,8 +952,19 @@ class DiagramsPlugin extends Plugin {
     return Math.max(0, (paneInner - sizer.clientWidth) / 2);
   }
 
+  normalizePeleZoom(div) {
+    const zoom = div.querySelector?.(':scope > .pele-zoom');
+    if (!zoom?.style?.removeProperty) return;
+    for (const prop of PELE_ZOOM_INLINE) zoom.style.removeProperty(prop);
+    for (const button of zoom.querySelectorAll?.(':scope > button') || []) {
+      if (!button?.style?.removeProperty) continue;
+      for (const prop of PELE_ZOOM_BUTTON_INLINE) button.style.removeProperty(prop);
+    }
+  }
+
   decorate(div) {
     if (this.unloaded) return;
+    this.normalizePeleZoom(div);
     if (div.querySelector(':scope > svg') && this.settings.fullView) this.addTools(div);
     else div.querySelector(':scope > .orbit-diagrams-tools')?.remove();
   }
@@ -986,7 +1011,7 @@ class DiagramsPlugin extends Plugin {
         this.queue(div);
       }
     } catch (error) {
-      console.warn('[Diagrams] redraw failed', error);
+      console.error('[Diagrams] redraw failed', error);
     } finally {
       this.targets.delete(id);
       if (!shown) this.sources.delete(id);
@@ -3777,6 +3802,25 @@ module.exports = { FullView };
 'use strict';
 
 const escapeRegex = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const ID_CHAR = /[\w-]/;
+
+function replaceCssId(css, from, to) {
+  if (!css || !from || from === to) return css;
+  const needle = `#${from}`;
+  let index = css.indexOf(needle);
+  if (index === -1) return css;
+  let out = '';
+  let cursor = 0;
+  while (index !== -1) {
+    const end = index + needle.length;
+    if (end === css.length || !ID_CHAR.test(css[end])) {
+      out += css.slice(cursor, index) + `#${to}`;
+      cursor = end;
+    }
+    index = css.indexOf(needle, end);
+  }
+  return out + css.slice(cursor);
+}
 
 function isolateIds(svg, tag) {
   const refs = new Set();
@@ -3805,7 +3849,7 @@ function isolateIds(svg, tag) {
   }
   for (const style of svg.querySelectorAll('style')) {
     let css = style.textContent;
-    for (const [from, to] of rename) css = css.replace(new RegExp(`#${escapeRegex(from)}(?![\\w-])`, 'g'), `#${to}`);
+    for (const [from, to] of rename) css = replaceCssId(css, from, to);
     style.textContent = css;
   }
 }
@@ -3826,7 +3870,7 @@ function renameCopy(svg, suffix) {
     }
   }
   for (const style of svg.querySelectorAll('style')) {
-    style.textContent = style.textContent.replace(new RegExp(`#${escapeRegex(root)}(?![\\w-])`, 'g'), `#${names.get(root)}`);
+    style.textContent = replaceCssId(style.textContent, root, names.get(root));
   }
 }
 

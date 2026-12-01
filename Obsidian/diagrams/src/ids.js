@@ -1,6 +1,25 @@
 'use strict';
 
 const escapeRegex = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const ID_CHAR = /[\w-]/;
+
+function replaceCssId(css, from, to) {
+  if (!css || !from || from === to) return css;
+  const needle = `#${from}`;
+  let index = css.indexOf(needle);
+  if (index === -1) return css;
+  let out = '';
+  let cursor = 0;
+  while (index !== -1) {
+    const end = index + needle.length;
+    if (end === css.length || !ID_CHAR.test(css[end])) {
+      out += css.slice(cursor, index) + `#${to}`;
+      cursor = end;
+    }
+    index = css.indexOf(needle, end);
+  }
+  return out + css.slice(cursor);
+}
 
 function isolateIds(svg, tag) {
   const refs = new Set();
@@ -29,7 +48,7 @@ function isolateIds(svg, tag) {
   }
   for (const style of svg.querySelectorAll('style')) {
     let css = style.textContent;
-    for (const [from, to] of rename) css = css.replace(new RegExp(`#${escapeRegex(from)}(?![\\w-])`, 'g'), `#${to}`);
+    for (const [from, to] of rename) css = replaceCssId(css, from, to);
     style.textContent = css;
   }
 }
@@ -50,7 +69,7 @@ function renameCopy(svg, suffix) {
     }
   }
   for (const style of svg.querySelectorAll('style')) {
-    style.textContent = style.textContent.replace(new RegExp(`#${escapeRegex(root)}(?![\\w-])`, 'g'), `#${names.get(root)}`);
+    style.textContent = replaceCssId(style.textContent, root, names.get(root));
   }
 }
 

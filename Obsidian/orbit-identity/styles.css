@@ -2,7 +2,7 @@
 .status-bar-item.orbit-text-width { order: 60; }
 .status-bar-item.orbit-identity-status { order: 101; margin-inline-start: 8px; }
 .status-bar-item.orbit-identity-reminders { order: 102; }
-.status-bar-item.orbit-identity-reminders[hidden] { display: none !important; }
+body .status-bar-item.orbit-identity-reminders.orbit-identity-reminders[hidden] { display: none; }
 
 .orbit-identity-status {
   display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: var(--radius-s);
@@ -20,7 +20,7 @@
 .orbit-identity-status[data-state="error"] .orbit-identity-status-person::after { background: var(--color-red); }
 .orbit-identity-status[data-state="pending"] { color: var(--text-warning, var(--color-orange)); }
 
-.orbit-identity-dialog [hidden], .orbit-member-picker [hidden] { display: none !important; }
+body .orbit-identity-dialog.orbit-identity-dialog [hidden][hidden], body .orbit-member-picker.orbit-member-picker [hidden][hidden] { display: none; }
 .orbit-ui-modal-hero.orbit-identity-hero { flex-direction: row; align-items: center; gap: 14px; }
 .orbit-identity-hero > .orbit-person.orbit-person-large { width: 48px; height: 48px; min-width: 48px; font-size: 16px; }
 .orbit-identity-hero > .orbit-person-large.orbit-person-cjk { font-size: 20px; }
@@ -163,7 +163,7 @@ body button.orbit-member-row:focus-visible, .orbit-member-row:has(.orbit-member-
 }
 
 .orbit-document-priority { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
-.orbit-document-priority[hidden] { display: none !important; }
+body .orbit-document-priority.orbit-document-priority[hidden] { display: none; }
 .orbit-document-priority:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
 .orbit-document-priority-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-faint); flex: 0 0 auto; }
 .orbit-document-priority[data-priority="low"] .orbit-document-priority-dot { background: var(--color-blue); }
@@ -175,7 +175,7 @@ body button.orbit-member-row:focus-visible, .orbit-member-row:has(.orbit-member-
 .orbit-document-priority-lock svg { width: 12px; height: 12px; }
 
 .orbit-text-width { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); }
-.orbit-text-width[hidden] { display: none !important; }
+body .orbit-text-width.orbit-text-width[hidden] { display: none; }
 .orbit-text-width-icon { display: inline-flex; color: var(--text-faint); }
 .orbit-text-width-icon svg { width: 12px; height: 12px; }
 .status-bar .orbit-text-width input.orbit-text-width-slider {

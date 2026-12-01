@@ -17,6 +17,10 @@ const {
 const { DiagramsSettingTab } = require('./settings-tab');
 
 const SCOPED_CONTAINER_SELECTOR = '.markdown-preview-view, .cm-editor, .hover-popover, .canvas-wrapper, .modal-container';
+const TABLEAU_INDEX = new Map(TABLEAU.map((hex, i) => [hex.toLowerCase(), i]));
+const TABLEAU_RE = /(="|:\s*)(#(?:4e79a7|f28e2c|e15759|76b7b2|59a14f|edc949|af7aa1|ff9da7|9c755f|bab0ab))(?![0-9a-f])/gi;
+const PELE_ZOOM_INLINE = ['display', 'flex-direction', 'gap', 'padding', 'border', 'border-radius', 'background', 'background-color', 'color'];
+const PELE_ZOOM_BUTTON_INLINE = ['width', 'height', 'padding', 'border-radius', 'background', 'background-color'];
 
 function frameTiming() {
   return require('../../orbit-core/runtime/frame');
@@ -278,14 +282,16 @@ class DiagramsPlugin extends Plugin {
   }
 
   t() {
-    const own = this.settings.language === 'auto' ? (moment.locale().startsWith('zh') ? 'zh' : 'en') : this.settings.language;
+    let own = this.settings.language;
+    if (own === 'auto') own = moment.locale().startsWith('zh') ? 'zh' : 'en';
     return STRINGS[this.identityLanguage() ?? own] || STRINGS.en;
   }
 
   identityLanguage() {
     let language;
     try { language = this.app.plugins?.plugins?.[IDENTITY_PLUGIN]?.api?.preferences?.()?.language; } catch { return null; }
-    return typeof language === 'string' && language ? (/^zh/i.test(language) ? 'zh' : 'en') : null;
+    if (typeof language !== 'string' || !language) return null;
+    return /^zh/i.test(language) ? 'zh' : 'en';
   }
 
   teamSettings() {
@@ -527,7 +533,10 @@ class DiagramsPlugin extends Plugin {
         if (type === 'sankey' && plugin.settings.theme && plugin.palette && result?.svg) {
           const p = plugin.palette;
           const colors = [...p.series, mix(p.series[1], p.ink, 0.4), mix(p.bg, p.ink, 0.4)];
-          result.svg = TABLEAU.reduce((svg, hex, i) => svg.replace(new RegExp(`(="|:\\s*)${hex}(?![0-9a-f])`, 'gi'), `$1${colors[i]}`), result.svg);
+          result.svg = result.svg.replace(TABLEAU_RE, (match, prefix, hex) => {
+            const index = TABLEAU_INDEX.get(hex.toLowerCase());
+            return index === undefined ? match : `${prefix}${colors[index]}`;
+          });
         }
         const ms = performance.now() - started;
         if (ms >= SLOW_MS) diagnose(plugin, 'perf', 'diagrams.render', ms, { engine: 'mermaid', type, cached: false });
@@ -696,7 +705,13 @@ class DiagramsPlugin extends Plugin {
     observer.observe(div);
   }
 
-  observeSpace(space, pane = false) {
+  observePane(space) {
+    if (!space) return;
+    space.__orbitPane = true;
+    this.observeSpace(space);
+  }
+
+  observeSpace(space) {
     if (!space || this.spaces.has(space)) return;
     const win = space.ownerDocument.defaultView;
     if (!win?.ResizeObserver) return;
@@ -705,7 +720,6 @@ class DiagramsPlugin extends Plugin {
       observer = new win.ResizeObserver((entries) => this.resized(entries));
       this.resizers.set(win, observer);
     }
-    if (pane) space.__orbitPane = true;
     this.spaces.add(space);
     observer.observe(space);
   }
@@ -785,7 +799,7 @@ class DiagramsPlugin extends Plugin {
     }
     if (!svg.__orbitIds) { svg.__orbitIds = true; require('./ids').isolateIds(svg, svg.id); }
     this.observeSpace(this.spaceOf(div));
-    this.observeSpace(div.closest('.markdown-preview-view, .cm-scroller'), true);
+    this.observePane(div.closest('.markdown-preview-view, .cm-scroller'));
     if (this.settings.fullView) this.addTools(div);
     else div.querySelector(':scope > .orbit-diagrams-tools')?.remove();
     div.style.removeProperty('margin-inline');
@@ -910,8 +924,19 @@ class DiagramsPlugin extends Plugin {
     return Math.max(0, (paneInner - sizer.clientWidth) / 2);
   }
 
+  normalizePeleZoom(div) {
+    const zoom = div.querySelector?.(':scope > .pele-zoom');
+    if (!zoom?.style?.removeProperty) return;
+    for (const prop of PELE_ZOOM_INLINE) zoom.style.removeProperty(prop);
+    for (const button of zoom.querySelectorAll?.(':scope > button') || []) {
+      if (!button?.style?.removeProperty) continue;
+      for (const prop of PELE_ZOOM_BUTTON_INLINE) button.style.removeProperty(prop);
+    }
+  }
+
   decorate(div) {
     if (this.unloaded) return;
+    this.normalizePeleZoom(div);
     if (div.querySelector(':scope > svg') && this.settings.fullView) this.addTools(div);
     else div.querySelector(':scope > .orbit-diagrams-tools')?.remove();
   }
@@ -958,7 +983,7 @@ class DiagramsPlugin extends Plugin {
         this.queue(div);
       }
     } catch (error) {
-      console.warn('[Diagrams] redraw failed', error);
+      console.error('[Diagrams] redraw failed', error);
     } finally {
       this.targets.delete(id);
       if (!shown) this.sources.delete(id);
