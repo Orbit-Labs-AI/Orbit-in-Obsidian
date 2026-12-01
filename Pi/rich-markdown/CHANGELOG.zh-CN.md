@@ -2,6 +2,15 @@
 
 [English](CHANGELOG.md) | 简体中文
 
+## 0.0.13 — 2026-12-02
+
+### 变更
+
+- 在 Pi 报告 `images: "kitty"` 时，为直接运行的 Rex 会话（`TERM_PROGRAM=rex` 或 `TERM=*xterm-rex*`）启用 Kitty Unicode 图形占位符，使 Mermaid 图表、公式与本地图像预览以高分辨率 Kitty 图形渲染，而不再回退到 ANSI 半块马赛克；仍保留 tmux／screen 防护。
+- 在终端识别和 `/rich-markdown setup` 中识别 Rex，直接运行 Rex 时不再提示安装 Ghostty。
+- 富文本输入框投影中保留 `[Image #N]` 标记（与 `[paste #N]` 一致），避免误将图片占位标记当作普通块展开。
+- 清理状态、草稿、编辑器与视觉模块中的静态分析诊断并增强类型安全，渲染效果与原生回退行为不变。
+
 ## 0.0.12 — 2026-11-27
 
 ### 变更

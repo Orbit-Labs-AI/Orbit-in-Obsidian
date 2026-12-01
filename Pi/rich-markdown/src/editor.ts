@@ -61,7 +61,9 @@ export function installRichInput(Editor: typeof CustomEditor, tui: Tui, _version
   if (!Editor?.prototype || !tui.Editor?.prototype || !hasMethods(tui, ['visibleWidth', 'stripTerminalSequences',
     'sliceByColumn', 'truncateToWidth', 'getCellDimensions', 'getCapabilities', 'getTerminalColorMode',
     'getKeybindings', 'isKeyRelease', 'matchesKey', 'decodeKittyPrintable']) || !tui.TUI_KEYBINDINGS) return unavailable;
+  // SAFETY: CustomEditor inherits from tui.Editor; every method on NativeEditor is verified via hasMethods/hasWritableMethods below before patching.
   const prototype = Editor.prototype as unknown as NativeEditor;
+  // SAFETY: tui.Editor.prototype exposes the internal editor methods verified immediately below before wrapping.
   const native = tui.Editor.prototype as unknown as NativeEditor;
   const names = ['layoutText', 'buildVisualLineMap', 'moveToVisualLine', 'handleMouse', 'invalidate', 'setText', 'insertTextAtCursor'] as const;
   const original = Object.fromEntries(names.map(name => [name, prototype[name]])) as Pick<NativeEditor, typeof names[number]>;
@@ -124,7 +126,7 @@ export function installRichInput(Editor: typeof CustomEditor, tui: Tui, _version
       while (nativeIndex < map.length && map[nativeIndex].logicalLine <= block.last) nativeIndex++;
       let rendered: string[] | undefined;
       const hasCursor = offset === block.end;
-      if (width >= 2 && !block.literal && block.source.trim() && !/\[paste #\d+(?: |\])/.test(block.source) &&
+      if (width >= 2 && !block.literal && block.source.trim() && !/\[(?:paste|Image) #\d+(?: |\])/.test(block.source) &&
           !(offset >= block.start && offset < block.end)) {
         try {
           const available = Math.max(1, width - (hasCursor ? 1 : 0));
@@ -151,14 +153,17 @@ export function installRichInput(Editor: typeof CustomEditor, tui: Tui, _version
     if (!rows.length || rows.filter(row => row.layout.hasCursor).length !== 1) { clear(); return; }
     return state.frame = { key, source, rows };
   }
-  function position(editor: NativeEditor, offset: number, exitHistory = true) {
+  function positionCursor(editor: NativeEditor, offset: number) {
     const next = sourcePosition(editor.state.lines, offset);
     const segments = [...editor.segment(editor.state.lines[next.line], 'grapheme')];
     const containing = segments.find(segment => segment.index < next.col && segment.index + segment.segment.length > next.col);
     editor.state.cursorLine = next.line;
     editor.setCursorCol(containing?.index ?? next.col);
     editor.lastAction = null;
-    if (exitHistory) editor.exitHistoryBrowsing();
+  }
+  function positionAndExitHistory(editor: NativeEditor, offset: number) {
+    positionCursor(editor, offset);
+    editor.exitHistoryBrowsing();
   }
   function boundary(editor: NativeEditor, source: string, offset: number) {
     if (!Number.isInteger(offset) || offset < 0 || offset > source.length) return false;
@@ -175,7 +180,7 @@ export function installRichInput(Editor: typeof CustomEditor, tui: Tui, _version
     editor.lastAction = null;
     editor.exitHistoryBrowsing();
     if (next !== source) editor.state.lines = next.split('\n');
-    position(editor, plan.cursor);
+    positionCursor(editor, plan.cursor);
     if (next !== source) editor.onChange?.(editor.getText());
     editor.tui.requestRender();
     return true;
@@ -234,7 +239,7 @@ export function installRichInput(Editor: typeof CustomEditor, tui: Tui, _version
     if (!row || !previous || (!row.block && !previous.block)) return original.moveToVisualLine.call(this, lines, current, target);
     record(this).assist.reset();
     if (row.block) {
-      position(this, target > current ? row.block.start : Math.max(row.block.start, row.block.end - 1), false);
+      positionCursor(this, target > current ? row.block.start : Math.max(row.block.start, row.block.end - 1));
       return;
     }
     // Leaving a rendered block uses terminal columns, never hidden delimiter
@@ -251,7 +256,7 @@ export function installRichInput(Editor: typeof CustomEditor, tui: Tui, _version
     if (next?.logicalLine === row.visual.logicalLine && col >= next.startCol) {
       col = [...this.segment(line.slice(0, col), 'grapheme')].at(-1)?.index ?? col;
     }
-    position(this, lineOffsets(this.state.lines)[row.visual.logicalLine] + col, false);
+    positionCursor(this, lineOffsets(this.state.lines)[row.visual.logicalLine] + col);
     if (cells < columns) this.preferredVisualCol = columns;
   }
   function wrappedMouse(this: NativeEditor, event: TuiMouseEvent): TuiMouseEventResult | undefined {
@@ -259,7 +264,7 @@ export function installRichInput(Editor: typeof CustomEditor, tui: Tui, _version
     if (event.type === 'click' && event.button === 'left' && event.y > 0 && event.y <= this.renderedVisibleLineCount && view) {
       const row = view.rows[this.scrollOffset + event.y - 1];
       record(this).assist.reset();
-      if (row?.block) { position(this, row.block.start); return { handled: true, focus: true }; }
+      if (row?.block) { positionAndExitHistory(this, row.block.start); return { handled: true, focus: true }; }
     }
     return original.handleMouse.call(this, event);
   }
