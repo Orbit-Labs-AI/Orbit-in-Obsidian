@@ -31,6 +31,8 @@ const MAP_ROOT_OF = () => place("memberFolders");
 const MARKER = "orbit-member-folder.json";
 const TASK_NAME = "任务与待办.md";
 const BOARD_NAME = "个人看板.md";
+const TASKS_LINK = `./${TASK_NAME}`;
+const LEGACY_TASKS_LINK = /^(- \[[^\]\r\n]*\]\()任务与待办\.md(\)\r?)$/m;
 const keyOf = value => String(value).normalize("NFKC").toLowerCase();
 const trimSlash = value => String(value).replace(/\/+$/, "");
 const under = (path, folder) => {
@@ -348,17 +350,61 @@ class MemberFolders {
     const path = actual.boardPath; this.checkFile(actor, path);
     const board = await this.lookup(path);
     if (board) {
-      const fm = splitFrontmatter(await this.app.vault.read(board), parseYaml).properties;
+      const text = await this.app.vault.read(board), fm = splitFrontmatter(text, parseYaml).properties;
       if (fm.orbit_folder_token !== state.map.token || fm.orbit_member !== login) throw new Error(t("The personal board path contains an unmanaged document. Nothing was overwritten: {path}", { path }));
+      await this.upgradeBoardLink(actor, board, text);
     } else {
       const vault = this.app.vault.getName();
       const url = `obsidian://orbit-board?vault=${encodeURIComponent(vault)}&member=${encodeURIComponent(login)}&panel=tasks`;
       const now = new Date(), added = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-      const body = `${serialize({ added, updated: added, Author: [], orbit_kind: "personal-board", orbit_owner: login, orbit_member: login, orbit_folder_token: state.map.token })}\n${MANAGED_NOTICE}\n\n# ${t("Personal board")}\n\n- [${t("Open personal tasks")}](${url})\n- [${t("Tasks and todos")}](${TASK_NAME})\n`;
+      const body = `${serialize({ added, updated: added, Author: [], orbit_kind: "personal-board", orbit_owner: login, orbit_member: login, orbit_folder_token: state.map.token })}\n${MANAGED_NOTICE}\n\n# ${t("Personal board")}\n\n- [${t("Open personal tasks")}](${url})\n- [${t("Tasks and todos")}](${TASKS_LINK})\n`;
       this.checkFile(actor, path); await this.app.vault.create(path, body);
     }
     this.plugin.workspaceService.personalPaths?.add(actual.tasksPath);
     return actual;
+  }
+  async upgradeBoardLink(actor, board, text) {
+    if (!LEGACY_TASKS_LINK.test(text)) return false;
+    const verdict = this.plugin.access?.can?.("edit", board.path, { actor });
+    if (verdict && verdict.ok === false && verdict.enforced) return false;
+    this.checkFile(actor, board.path);
+    await this.app.vault.process(board, current => current.replace(LEGACY_TASKS_LINK, `$1${TASKS_LINK}$2`));
+    return true;
+  }
+  otherMapLogins(actor) {
+    const root = this.app.vault.getAbstractFileByPath(MAP_ROOT_OF());
+    return (root?.children || []).map(file => file.name).filter(name => /\.json$/i.test(name))
+      .map(name => name.slice(0, -5)).filter(login => validLogin(login) && login !== actor);
+  }
+  async upgradeMemberBoard(actor, map, login) {
+    const folder = map.folders.member;
+    const board = folder.path && !folder.pending ? this.app.vault.getAbstractFileByPath(`${folder.path}/${BOARD_NAME}`) : null;
+    if (!board || Array.isArray(board.children)) return false;
+    const text = await this.app.vault.read(board), fm = splitFrontmatter(text, parseYaml).properties;
+    const managed = fm.orbit_kind === "personal-board" && fm.orbit_folder_token === map.token && fm.orbit_member === login;
+    return managed && this.upgradeBoardLink(actor, board, text);
+  }
+  async relocateMember(actor, login) {
+    const state = await this.readMap(actor, login);
+    if (!state.map) return { relocated: false, upgraded: false };
+    const paths = () => KINDS.map(kind => state.map.folders[kind].path).join("\n"), before = paths();
+    for (const kind of KINDS) await this.locate(actor, state, kind);
+    return { relocated: paths() !== before, upgraded: await this.upgradeMemberBoard(actor, state.map, login) };
+  }
+  async relocateMembers(actor) {
+    const result = { relocated: 0, upgraded: 0, failed: 0 };
+    if (this.actor() !== actor || !this.plugin.isAdmin?.(actor)) return result;
+    for (const login of this.otherMapLogins(actor)) {
+      try {
+        const done = await this.relocateMember(actor, login);
+        if (done.relocated) result.relocated++;
+        if (done.upgraded) result.upgraded++;
+      } catch (error) {
+        result.failed++;
+        this.plugin.logger?.warn?.("member-folders.relocate-failed", { login, error: error?.name || "Error" });
+      }
+    }
+    return result;
   }
 }
 module.exports = { MemberFolders, folderPaths, layoutOf, documentPermission, ROOTS, DEFAULT_LAYOUT, MARKER };
