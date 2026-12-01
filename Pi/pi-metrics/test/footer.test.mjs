@@ -128,3 +128,12 @@ test("collapsed performance wins over long paths/models while qualifiers, contex
   const ordinary = { ...base(), collapsed: true, run: { state: "settled", ttftMs: 700, effectiveTps: 40 } };
   assert.match(plain(layoutFooter(ordinary, theme, 100).lines), /TTFT 700ms.*TPS 40.0.*CTX 24%.*provider\/model/);
 });
+
+test("footer retains explicit branch cacheHit across zero-usage parked toolUse records", { skip: hostSkip }, async t => {
+  const { layoutFooter } = await harness(t);
+  const zeroLatest = { usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 150000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+  const retained = plain(layoutFooter({ ...base(), latest: zeroLatest, cacheHit: 94.6 }, theme, 180).lines);
+  assert.match(retained, /CACHE R 8\.2k · W 0 · HIT 95%/);
+  const unavailable = plain(layoutFooter({ ...base(), latest: zeroLatest, cacheHit: null }, theme, 180).lines);
+  assert.match(unavailable, /CACHE R 8\.2k · W 0 · HIT —/);
+});

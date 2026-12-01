@@ -27,9 +27,6 @@ commit or preserve your work before a switch, and commit only your own paths.
 - Preserve non-English translation examples, regression fixtures, Unicode
   matching syntax, and user data where exact text is functionally required.
   Do not change translation behavior to make files appear English-only.
-- WeChat Gateway's imported Chinese commands, messages and channel instructions
-  are intentional product behavior. Preserve them; new engineering documents,
-  identifiers and comments use English. Do not redesign a live UI during import.
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) before adding a tool or changing its
   documentation. Supporting technical documents remain English by default.
 
@@ -38,7 +35,7 @@ commit or preserve your work before a switch, and commit only your own paths.
 - Follow the [design and iteration guidelines](CONTRIBUTING.md#design-and-iteration-guidelines):
   small pull requests made of focused commits, merged with merge commits.
 - Use independent long-lived branches: `translator`,
-  `wechat-gateway`, `pi-metrics`, `pi-notify`, `rich-markdown`,
+  `pi-antigravity`, `pi-metrics`, `pi-notify`, `rich-markdown`,
   `orbit-personal` (Orbit Personal, five plugins for one person's vault sharing
   single-source `Obsidian/orbit-core/` via `scripts/sync-orbit-core.mjs` while
   keeping its own Personal storage/product contract) and
@@ -105,6 +102,10 @@ commit or preserve your work before a switch, and commit only your own paths.
   fail rather than skip. See its README for `PI_SDK_PATH` and standalone Translator
   overrides. Preserve the documented 0.0.1–0.0.3 local history without inventing
   source tags; the first available repository snapshot is 0.0.4.
+- For Pi Antigravity: `cd Pi/pi-antigravity && npm ci --ignore-scripts --legacy-peer-deps && npm run typecheck && npm test && npm audit --omit=dev`.
+  Type checking and host runtime tests resolve the installed Pi SDK via
+  `PI_SDK_PATH` or `~/.pi/agent/install/current-version` without paid API calls.
+  Track upstream selectively per `Pi/pi-antigravity/docs/upstream.md`; never replace wholesale from upstream npm releases.
 - Verify README language links, local links/anchors, and example commands after
   documentation changes. Run `git diff --check` before committing.
 - Host-dependent tests may explicitly skip when the host is unavailable; report
@@ -112,9 +113,8 @@ commit or preserve your work before a switch, and commit only your own paths.
   merely to validate documentation.
 - Do not commit credentials, personal configuration, prompt/answer history,
   session logs, generated host declarations, or test artifacts.
-- Run Gateway offline tests with `cd Gateways/wechat-gateway && npm ci --ignore-scripts && npm test`.
 - Deploy running services from stable release snapshots outside Git, never from
-  a checkout used to switch tool branches. Wait for idle queues before restart.
+  a checkout used to switch tool branches.
 - Preserve local installation links and ignored runtime data. Do not run the
   installer against a user's configuration unless the task calls for it.
 - Retain the MIT license and notices. Keep package license/repository metadata

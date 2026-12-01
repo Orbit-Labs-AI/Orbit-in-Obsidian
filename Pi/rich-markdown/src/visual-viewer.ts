@@ -218,14 +218,20 @@ export function createVisualViewer(tui: Tui, options: VisualViewerOptions): Visu
           if (stale || state.state === 'ready' && !matchesFrame(state.frame, request)) cached = undefined;
           else {
             knownKeys.set(state.key, requestSignature);
-            if (knownKeys.size > 64) knownKeys.delete(knownKeys.keys().next().value!);
+            if (knownKeys.size > 64) {
+              const oldest = knownKeys.keys().next().value;
+              if (oldest !== undefined) knownKeys.delete(oldest);
+            }
             expectedKey = state.key;
             cached = state;
           }
         } catch { cached = { state: 'error', key: '', message: 'Visual unavailable.' }; }
       }
       const lines = Array.from({ length: height }, () => '');
-      let status = mode === 'off' ? 'Images off' : cached?.state === 'error' ? 'Visual unavailable' : 'Loading visual';
+      let status = 'Loading visual';
+      if (mode === 'off') status = 'Images off';
+      else if (cached?.state === 'error') status = 'Visual unavailable';
+      const activeLayout = layout;
       if (mode !== 'off' && cached?.state === 'ready') {
         natural = { width: cached.frame.view.naturalWidth, height: cached.frame.view.naturalHeight };
         if (originalPending) {
@@ -235,12 +241,12 @@ export function createVisualViewer(tui: Tui, options: VisualViewerOptions): Visu
         // An original-size action deferred until geometry arrived needs a new raster.
         const now = view();
         if (now?.zoom === cached.frame.view.zoom && now.centerX === cached.frame.view.centerX && now.centerY === cached.frame.view.centerY) {
-          const bitmap = painter.paint(cached.frame, cached.key, layout.columns, layout.rows);
+          const bitmap = painter.paint(cached.frame, cached.key, activeLayout.columns, activeLayout.rows);
           if (bitmap && painter.mode() === mode) {
-            const y = layout.y + Math.floor((layout.rows - bitmap.length) / 2);
-            bitmap.slice(0, layout.rows).forEach((line, index) => {
+            const y = activeLayout.y + Math.floor((activeLayout.rows - bitmap.length) / 2);
+            bitmap.slice(0, activeLayout.rows).forEach((line, index) => {
               const columns = tui.visibleWidth(line);
-              lines[y + index] = ' '.repeat(layout!.x + Math.max(0, Math.floor((layout!.columns - columns) / 2))) + tui.truncateToWidth(line, layout!.columns, '');
+              lines[y + index] = ' '.repeat(activeLayout.x + Math.max(0, Math.floor((activeLayout.columns - columns) / 2))) + tui.truncateToWidth(line, activeLayout.columns, '');
             });
             status = 'Ready';
           } else {
@@ -253,9 +259,11 @@ export function createVisualViewer(tui: Tui, options: VisualViewerOptions): Visu
       if (status !== 'Ready') {
         // Do not display the source or untrusted backend error/stack text.
         const message = mode === 'off' ? 'Images off (terminal.showImages)' : `${status}…`;
-        lines[layout.y + Math.floor(layout.rows / 2)] = ' '.repeat(layout.x) + tui.truncateToWidth(theme.fg('muted', message), layout.columns, '');
+        lines[activeLayout.y + Math.floor(activeLayout.rows / 2)] = ' '.repeat(activeLayout.x) + tui.truncateToWidth(theme.fg('muted', message), activeLayout.columns, '');
       }
-      const path = painter.mode() === 'ansi' && mode !== 'off' ? 'ANSI preview' : mode === 'off' ? 'Images off' : 'Kitty pixels';
+      let path = 'Kitty pixels';
+      if (mode === 'off') path = 'Images off';
+      else if (painter.mode() === 'ansi') path = 'ANSI preview';
       if (layout.title >= 0) lines[layout.title] = theme.fg('accent', theme.bold(`${title || 'Visual viewer'} · ${path}`));
       buttons = [];
       if (layout.toolbar >= 0) lines[layout.toolbar] = theme.fg('accent', toolbar(width));
@@ -291,18 +299,22 @@ export function createVisualViewer(tui: Tui, options: VisualViewerOptions): Visu
       if (!layout || terminalSize !== `${host.terminal.columns}:${host.terminal.rows}`) { drag = undefined; return handled; }
       const inside = event.x >= layout.x && event.x < layout.x + layout.columns && event.y >= layout.y && event.y < layout.y + layout.rows;
       if (event.type === 'wheel') {
-        const delta = Number.isFinite(event.wheelDelta) ? clamp(event.wheelDelta!, -12, 12) : 0;
+        const rawDelta = event.wheelDelta;
+        const delta = rawDelta !== undefined && Number.isFinite(rawDelta) ? clamp(rawDelta, -12, 12) : 0;
         if (event.ctrl) zoomTo(zoom * 1.25 ** -clamp(delta, -4, 4),
           inside ? (event.x - layout.x + 0.5) / layout.columns : 0.5, inside ? (event.y - layout.y + 0.5) / layout.rows : 0.5);
         else if (event.shift) pan(delta, 0);
         else pan(0, delta);
-      } else if (event.type === 'press' && event.button === 'left') {
+        return handled;
+      }
+      if (event.type === 'press' && event.button === 'left') {
         if (inside && Number.isFinite(event.screenX) && Number.isFinite(event.screenY)) {
           drag = { x: event.screenX, y: event.screenY };
           return { ...handled, capture: true, focus: true };
         }
         return { ...handled, focus: true };
-      } else if (event.type === 'drag' && drag) {
+      }
+      if (event.type === 'drag' && drag) {
         if (Number.isFinite(event.screenX) && Number.isFinite(event.screenY)) {
           pan(drag.x - event.screenX, drag.y - event.screenY);
           drag = { x: event.screenX, y: event.screenY };

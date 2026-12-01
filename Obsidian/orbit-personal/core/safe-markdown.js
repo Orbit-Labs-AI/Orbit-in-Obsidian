@@ -1,14 +1,10 @@
 "use strict";
 
-// Shared safe Markdown renderer for Orbit Personal views (`V3-22`).
-// Escapes raw HTML `<` outside protected code/math fences and inline code spans before MarkdownRenderer sees it,
-// delegates rendering and DOM sanitization to orbit-core, and strips disallowed external protocols (`obsidian://`, etc.).
 const { scanLineProtection } = require("../../orbit-core/markdown/fences");
 const { renderSafeMarkdown } = require("../../orbit-core/markdown/safe-markdown");
 
 const INLINE_PROTECTED = /(`+)([^`\n]*?)\1|\$\$[\s\S]*?\$\$|\$[^$\n]+\$/g;
 const URL_ATTRS = ["href", "src", "xlink:href", "action", "formaction", "poster", "data"];
-const URL_SELECTOR = URL_ATTRS.map(attr => `[${attr}]`).join(",");
 const HAS_SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 const ALLOWED_SCHEME = /^(?:https?|mailto):/i;
 const SAFE_DATA_IMAGE = /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp);base64,[a-z0-9+/=]+$/i;
@@ -30,10 +26,6 @@ function escapeUnprotectedLine(line) {
   return out;
 }
 
-/**
- * Escapes raw `<` outside fenced code/math blocks and inline code/math spans so Obsidian never fetches or parses
- * injected HTML tags (`<img>`, `<style>`, `<iframe>`, etc.) while keeping code snippets verbatim.
- */
 function escapeHtmlOutsideCode(markdown) {
   const source = String(markdown ?? "");
   if (!source.includes("<")) return source;
@@ -49,26 +41,18 @@ function allowedExternalUrl(value, attr, tagName) {
   return ALLOWED_SCHEME.test(cleaned);
 }
 
-/**
- * Strips any URI attribute whose scheme is outside `http:`, `https:`, `mailto:` (or safe `IMG` data image).
- */
 function stripUnsafeProtocols(root) {
   if (!root || typeof root.querySelectorAll !== "function") return root;
-  for (const node of Array.from(root.querySelectorAll(URL_SELECTOR))) {
+  for (const node of Array.from(root.querySelectorAll("*"))) {
     const tag = String(node.tagName || "").toUpperCase();
-    for (const attr of Array.from(node.attributes || [])) {
-      const name = String(attr.name || "").toLowerCase();
-      if (!URL_ATTRS.includes(name)) continue;
-      if (!allowedExternalUrl(attr.value, name, tag)) node.removeAttribute(attr.name);
+    for (const name of URL_ATTRS) {
+      const value = node.getAttribute?.(name);
+      if (value !== null && value !== undefined && !allowedExternalUrl(value, name, tag)) node.removeAttribute(name);
     }
   }
   return root;
 }
 
-/**
- * Renders Markdown safely into `container`: escapes raw HTML outside code, renders & sanitizes via `orbit-core`,
- * and strips disallowed URL schemes (`obsidian://`, etc.).
- */
 async function renderSafePersonalMarkdown(app, markdown, container, sourcePath = "", component = null, options = {}) {
   const escaped = escapeHtmlOutsideCode(markdown);
   await renderSafeMarkdown(app, escaped, container, sourcePath, component, options);

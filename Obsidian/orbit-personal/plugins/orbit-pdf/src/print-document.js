@@ -1,16 +1,15 @@
 "use strict";
-// The hidden print window. A note is rendered by Obsidian's own Markdown renderer inside the same chain of elements the
-// reading view uses, with the app's style sheets copied in (stylesheets.js), so the page is laid out with the styles the
-// person sees on screen. Page size, margins, background, header and footer are CSS (@page); Electron prints the window
-// through the channel Obsidian's own export uses.
 const obsidian = require('obsidian');
 const { MarkdownRenderer, MarkdownView, Component } = obsidian;
 const fs = require('fs');
-const { t } = require('../../../core/i18n');
+const { t } = require('../../../../orbit-core/runtime/i18n');
 const { PX_PER_MM, MAX_PAGE_MM, sleep, clamp, num, mm, templateToContent, normalizeHeading, parsePageRange, computeGeometry } = require('./model');
 const { CJK_PATTERN, cjkFallbackFonts } = require('./fonts');
 const { loadLinkedSheets, sheetCss, BASE_CSS } = require('./stylesheets');
 const { repairOutlineTitles } = require('./outline');
+
+const RENDERED_MATH = 'span.math, div.math, mjx-container';
+const MATH_STYLES_WAIT_MS = 3000;
 
 function waitQuiet(target, quietMs, maxMs) {
   return new Promise((resolve) => {
@@ -42,9 +41,6 @@ function waitImage(img) {
   });
 }
 
-// Opens the hidden window. Obsidian 1.15.1 and later open a window only for a caller that shows the app's own
-// window token, as their built-in export does; earlier versions take the "hide" feature instead. Either way the
-// window stays hidden: nothing shows it.
 function openHiddenWindow() {
   const size = ['width=900', 'height=900'];
   if (typeof obsidian.requireApiVersion === 'function' && obsidian.requireApiVersion('1.15.1')) {
@@ -91,13 +87,10 @@ class PrintDocument {
     this.win = win;
     const doc = this.doc = win.document;
 
-    // An empty window lays text out in the old "quirks" mode, which differs from
-    // the app in line heights, tables and images. A doctype selects standard mode.
     doc.open();
     doc.write('<!DOCTYPE html><html><head><meta charset="utf-8"></head><body></body></html>');
     doc.close();
 
-    // Obsidian's renderer needs its DOM helpers (createDiv and so on) in the new window.
     if (typeof window.globalEnhance === 'function') {
       win.eval.call(win, '(' + window.globalEnhance.toString() + ')()');
     }
@@ -121,7 +114,6 @@ class PrintDocument {
     this.pageStyle = this.el(doc.head, 'style', '', { id: 'orbit-pdf-page' });
     this.userStyle = this.el(doc.head, 'style', '', { id: 'orbit-pdf-user' });
 
-    // The same chain of elements as around a note in reading view.
     let node = this.root = this.el(doc.body, 'div', 'app-container orbit-pdf-wrap', { id: 'orbit-pdf-root' });
     node = this.el(node, 'div', 'horizontal-main-container orbit-pdf-wrap');
     node = this.el(node, 'div', 'workspace orbit-pdf-wrap');
@@ -132,7 +124,6 @@ class PrintDocument {
     node = this.el(node, 'div', 'workspace-leaf-content orbit-pdf-wrap', { 'data-type': 'markdown', 'data-mode': 'preview' });
     this.viewContent = this.el(node, 'div', 'view-content orbit-pdf-wrap');
 
-    // Styles come first: callout icons, diagrams and other parts read them while they render.
     await loadLinkedSheets(this.plugin.cssCache);
     if (this.destroyed) return;
     this.root.classList.toggle('print', !!s.usePrintStyles);
@@ -146,7 +137,6 @@ class PrintDocument {
     }
     await this.settle();
     if (this.destroyed) return;
-    // Again, because formulas add their style rules while they render.
     this.copyStyles(!!s.usePrintStyles);
     this.styleKey = String(!!s.usePrintStyles);
     this.prepareContent();
@@ -158,7 +148,6 @@ class PrintDocument {
     this.doc.body.classList.toggle('theme-light', !dark);
   }
 
-  // Width of the text column in the note view, in CSS pixels.
   measureNoteWidth() {
     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
     const readable = this.config('readableLineLength', true);
@@ -203,13 +192,12 @@ class PrintDocument {
   }
 
   async readMarkdown(file) {
-    // Tests and scripts can supply the text of a note instead of reading it.
     if (this.markdownOverride && this.markdownOverride.has(file.path)) return this.markdownOverride.get(file.path);
     let text = null;
     this.app.workspace.iterateAllLeaves((leaf) => {
       const view = leaf.view;
       if (text === null && view instanceof MarkdownView && view.file === file && typeof view.getViewData === 'function') {
-        text = view.getViewData(); // newer than the file while the note is being edited
+        text = view.getViewData();
       }
     });
     return text === null ? await this.app.vault.cachedRead(file) : text;
@@ -234,7 +222,6 @@ class PrintDocument {
     const existing = new Set(Array.from(sizer.childNodes));
     await MarkdownRenderer.render(this.app, markdown, sizer, file.path, this.component);
 
-    // The reading view puts every block into a "div.el-<tag>". Do the same.
     for (const child of Array.from(sizer.childNodes)) {
       if (existing.has(child)) continue;
       if (child.nodeType === 3 && !child.textContent.trim()) continue;
@@ -266,7 +253,7 @@ class PrintDocument {
       try {
         const info = typeManager && typeManager.getAssignedWidget ? typeManager.getAssignedWidget(key) : null;
         type = typeof info === 'string' ? info : '';
-      } catch (e) { /* guess below */ }
+      } catch (e) {}
       if (!type) {
         if (key === 'tags' || key === 'aliases') type = key;
         else if (Array.isArray(value)) type = 'multitext';
@@ -277,7 +264,7 @@ class PrintDocument {
       const row = this.el(list, 'div', 'metadata-property', { 'data-property-key': key, 'data-property-type': type });
       const keyEl = this.el(row, 'div', 'metadata-property-key');
       const icon = this.el(keyEl, 'span', 'metadata-property-icon');
-      try { obsidian.setIcon(icon, icons[type] || 'lucide-text'); } catch (e) { /* no icon */ }
+      try { obsidian.setIcon(icon, icons[type] || 'lucide-text'); } catch (e) {}
       this.el(keyEl, 'input', 'metadata-property-key-input', { type: 'text', value: key, readonly: '' });
       const valueEl = this.el(row, 'div', 'metadata-property-value');
       if (Array.isArray(value)) {
@@ -295,7 +282,6 @@ class PrintDocument {
     }
   }
 
-  // Waits until embeds, formulas, diagrams, code highlighting, images and fonts are ready.
   async settle() {
     const root = this.root;
     const pending = 'span.math:not(.is-loaded), div.math:not(.is-loaded), .internal-embed:not(.is-loaded), '
@@ -311,21 +297,20 @@ class PrintDocument {
         lastCount = count;
         unchangedSince = Date.now();
       } else if (Date.now() - unchangedSince > 1500) {
-        break; // what is left will not load, for example a broken embed
+        break;
       }
     }
-    try {
-      if (typeof obsidian.finishRenderMath === 'function') await obsidian.finishRenderMath();
-    } catch (e) { /* formulas keep the styles they have */ }
+    if (root.querySelector(RENDERED_MATH) && typeof obsidian.finishRenderMath === 'function') {
+      await Promise.race([Promise.resolve().then(() => obsidian.finishRenderMath()).catch(() => {}), sleep(MATH_STYLES_WAIT_MS)]);
+    }
 
     const images = Array.from(root.querySelectorAll('img'));
     for (const img of images) if (img.getAttribute('loading') === 'lazy') img.setAttribute('loading', 'eager');
     await Promise.race([Promise.all(images.map(waitImage)), sleep(10000)]);
   }
 
-  // One-time work on the rendered content: anchors, links, callouts.
   prepareContent() {
-    const anchors = new Map(); // file path -> { doc: id, headings: Map }
+    const anchors = new Map();
     for (const entry of this.docs) {
       const headings = new Map();
       let count = 0;
@@ -337,7 +322,6 @@ class PrintDocument {
       }
       anchors.set(entry.file.path, { doc: entry.el.id, headings });
 
-      // The first block must not start on a new page.
       const first = Array.from(entry.sizer.children).find((child) => !child.classList.contains('mod-ui') && !child.classList.contains('markdown-preview-pusher'));
       if (first) first.classList.add('orbit-pdf-first');
     }
@@ -346,7 +330,7 @@ class PrintDocument {
       for (const link of Array.from(entry.sizer.querySelectorAll('a.internal-link'))) {
         const linktext = link.getAttribute('data-href') || link.getAttribute('href') || '';
         let parsed = { path: linktext, subpath: '' };
-        try { parsed = obsidian.parseLinktext(linktext); } catch (e) { /* keep the raw text */ }
+        try { parsed = obsidian.parseLinktext(linktext); } catch (e) {}
         const target = parsed.path ? this.app.metadataCache.getFirstLinkpathDest(parsed.path, entry.file.path) : entry.file;
         const info = { path: target ? target.path : '', subpath: parsed.subpath || '', anchor: '' };
         const known = target ? anchors.get(target.path) : null;
@@ -365,7 +349,6 @@ class PrintDocument {
 
     this.collapsedCallouts = Array.from(this.root.querySelectorAll('.callout.is-collapsed'));
 
-    // Text and width need a layout before fonts are requested.
     this.root.style.setProperty('width', '700px', 'important');
     this.root.getBoundingClientRect();
     this.root.style.removeProperty('width');
@@ -410,7 +393,6 @@ class PrintDocument {
     return css;
   }
 
-  // Adds the Chinese, Japanese and Korean fonts to the end of the font lists.
   applyCjkFonts(s) {
     for (const patch of this.fontPatches) {
       if (patch.previous) patch.node.style.setProperty('font-family', patch.previous);
@@ -422,7 +404,6 @@ class PrintDocument {
     const marker = fonts.split(',')[0].replace(/["']/g, '').trim().toLowerCase();
     const has = (list) => list.toLowerCase().includes(marker);
 
-    // The font variables of the app cover almost all text.
     const bodyStyle = this.win.getComputedStyle(this.doc.body);
     let css = '';
     for (const name of ['--font-text', '--font-interface', '--font-monospace', '--font-mermaid']) {
@@ -431,7 +412,6 @@ class PrintDocument {
     }
     if (css) this.optionStyle.textContent += 'body.orbit-pdf-body {\n' + css + '}\n';
 
-    // Elements with a font list of their own get the fonts directly.
     const walker = this.doc.createTreeWalker(this.root, NodeFilter.SHOW_TEXT);
     const seen = new Set();
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -473,8 +453,6 @@ class PrintDocument {
     return css + '}\n';
   }
 
-  // Gives the hidden window the size of the page content, so that media
-  // queries and viewport units behave as they will on paper.
   async resizeViewport(width, height) {
     const win = this.win;
     const target = Math.max(100, Math.round(width));
@@ -502,7 +480,6 @@ class PrintDocument {
     }
   }
 
-  // Shrinks blocks that are wider than the page. Call while the root has the layout width.
   fitWide(s) {
     const shrink = (node, available, needed) => {
       if (available <= 0 || needed <= available + 1) return;
@@ -539,7 +516,6 @@ class PrintDocument {
     }
   }
 
-  // Applies the settings to the print window. Cheap: the note is not rendered again.
   async apply(s) {
     if (this.destroyed) return;
     const root = this.root;
@@ -581,7 +557,7 @@ class PrintDocument {
     root.getBoundingClientRect();
     try {
       await Promise.race([this.doc.fonts.ready, sleep(4000)]);
-    } catch (e) { /* print with the fonts that are there */ }
+    } catch (e) {}
     this.clearFits();
     if (s.fitWide) this.fitWide(s);
     g.pageHeight = g.height;
@@ -594,7 +570,6 @@ class PrintDocument {
     this.geometry = g;
   }
 
-  // Prints the window to a file. Obsidian's main process does the work.
   print(filepath, s, open) {
     const electron = this.win.require('electron');
     const ipc = electron.ipcRenderer;
@@ -642,7 +617,6 @@ class PrintDocument {
     });
   }
 
-  // Text of the headings that are visible, in reading order.
   outlineTitles() {
     const titles = [];
     for (const node of Array.from(this.root.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"]'))) {
@@ -656,14 +630,13 @@ class PrintDocument {
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
-    try { this.component.unload(); } catch (e) { /* already unloaded */ }
-    try { if (this.win) this.win.close(); } catch (e) { /* already closed */ }
+    try { this.component.unload(); } catch (e) {}
+    try { if (this.win) this.win.close(); } catch (e) {}
     this.win = null;
     this.doc = null;
   }
 }
 
-// The properties at the top of a note, read from the text that is rendered.
 function frontmatterOf(markdown) {
   try {
     const info = obsidian.getFrontMatterInfo(markdown);

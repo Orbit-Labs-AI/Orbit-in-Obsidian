@@ -12,7 +12,7 @@ export interface TerminalReport {
 
 const TERMINALS: Record<string, string> = {
   ghostty: 'Ghostty', kitty: 'Kitty', 'iterm.app': 'iTerm2', wezterm: 'WezTerm',
-  apple_terminal: 'Apple Terminal', warpterminal: 'Warp',
+  apple_terminal: 'Apple Terminal', warpterminal: 'Warp', rex: 'Rex',
 };
 
 /** A forced protocol cannot add graphics to an unsupported terminal path. */
@@ -34,8 +34,14 @@ export function terminalReport(input: {
   const raw = (env.TERM_PROGRAM ?? 'not reported').toLowerCase();
   const program = TERMINALS[raw] ?? env.TERM_PROGRAM ?? 'not reported';
   const protocol = input.protocol ?? null;
-  const path: MathPath = !input.showImages || !usableProtocol(protocol, input.fullscreen, env) ? 'text' :
-    protocol === 'kitty' && input.placeholders ? 'kitty-placeholders' : 'blocks';
+  let path: MathPath;
+  if (!input.showImages || !usableProtocol(protocol, input.fullscreen, env)) {
+    path = 'text';
+  } else if (protocol === 'kitty' && input.placeholders) {
+    path = 'kitty-placeholders';
+  } else {
+    path = 'blocks';
+  }
   let reason: string;
   const setup: string[] = [];
   if (!input.showImages) {

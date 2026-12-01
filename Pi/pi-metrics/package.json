@@ -1,6 +1,6 @@
 {
   "name": "@orbit-labs-ai/pi-metrics",
-  "version": "0.0.9",
+  "version": "0.0.11",
   "publishConfig": { "access": "public" },
   "files": [
     "index.ts",

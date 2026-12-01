@@ -48,11 +48,24 @@ function lineAt(source: string, cursor: number): Line {
   return parseLine(source.slice(start, next < 0 ? source.length : next), start);
 }
 
+const RAW_TAG_CLOSE = {
+  pre: /<\/pre\s*>/i,
+  code: /<\/code\s*>/i,
+  script: /<\/script\s*>/i,
+  style: /<\/style\s*>/i,
+  textarea: /<\/textarea\s*>/i,
+} as const;
+type RawTag = keyof typeof RAW_TAG_CLOSE;
+
+function isRawTag(value: string): value is RawTag {
+  return Object.hasOwn(RAW_TAG_CLOSE, value);
+}
+
 function parseLine(text: string, start: number): Line {
   let position = 0, lastQuote = -1;
   // Preserve the spelling of indentation and every blockquote level.
-  while (position < text.length) {
-    while (text[position] === ' ' || text[position] === '\t') position++;
+  for (; position < text.length;) {
+    for (; text[position] === ' ' || text[position] === '\t'; position++) { /* skip leading indent */ }
     if (text[position] !== '>') break;
     lastQuote = position++;
     if (text[position] === ' ' || text[position] === '\t') position++;
@@ -106,7 +119,7 @@ function contextAt(source: string, cursor: number): Context {
   let fence: { character: string; length: number } | undefined;
   let ticks = 0;
   let math: MathDelimiter | undefined;
-  let rawTag: string | undefined;
+  let rawTag: RawTag | undefined;
   for (let start = 0; start <= cursor;) {
     const next = source.indexOf('\n', start);
     const end = next < 0 ? source.length : next;
@@ -117,7 +130,7 @@ function contextAt(source: string, cursor: number): Context {
     let literal = false;
     if (rawTag) {
       literal = true;
-      if (new RegExp(`</${rawTag}\\s*>`, 'i').test(line.text)) rawTag = undefined;
+      if (RAW_TAG_CLOSE[rawTag].test(line.text)) rawTag = undefined;
     } else if (fence) {
       literal = true;
       if (fenceMatch && fenceMatch[1][0] === fence.character &&
@@ -126,12 +139,15 @@ function contextAt(source: string, cursor: number): Context {
       // Even a malformed fence header remains literal rather than inviting edits.
       literal = true;
       fence = { character: fenceMatch[1][0], length: fenceMatch[1].length };
-    } else if (!ticks && !math && /<(?:pre|code|script|style|textarea)\b/i.test(body)) {
-      literal = true;
-      rawTag = /<(pre|code|script|style|textarea)\b/i.exec(body)![1].toLowerCase();
-      if (new RegExp(`</${rawTag}\\s*>`, 'i').test(body)) rawTag = undefined;
-    } else if (!ticks && !math && line.lastQuote < 0 && !line.marker && /^(?: {4}|\t)/.test(line.text)) {
-      literal = true;
+    } else if (!ticks && !math) {
+      const tagMatch = /<(pre|code|script|style|textarea)\b/i.exec(body);
+      const matchedTag = tagMatch?.[1].toLowerCase();
+      if (matchedTag && isRawTag(matchedTag)) {
+        literal = true;
+        rawTag = RAW_TAG_CLOSE[matchedTag].test(body) ? undefined : matchedTag;
+      } else if (line.lastQuote < 0 && !line.marker && /^(?: {4}|\t)/.test(line.text)) {
+        literal = true;
+      }
     }
     if (!literal) {
       const stop = current ? cursor - start : line.text.length;
@@ -176,18 +192,20 @@ function newline(source: string, cursor: number): EditPlan | undefined {
   const line = lineAt(source, cursor);
   if (rule(line.text.slice(line.prefix.length))) return;
   if (line.marker) {
-    const minimum = line.prefix.length + line.marker.length + (line.task ? line.spacing!.length + 3 : 1);
+    const spacing = line.spacing ?? '';
+    const minimum = line.prefix.length + line.marker.length + (line.task ? spacing.length + 3 : 1);
     if (cursor < line.start + minimum) return;
     // Decimal numbering is exact only within JS's safe integer range. Preserve padding.
-    const number = line.digits === undefined ? undefined : Number(line.digits);
-    if (number !== undefined && (line.digits!.length > 16 || !Number.isSafeInteger(number))) return;
+    const digits = line.digits;
+    const number = digits === undefined ? undefined : Number(digits);
+    if (digits !== undefined && number !== undefined && (digits.length > 16 || !Number.isSafeInteger(number))) return;
     if (!line.text.slice(line.content).trim()) {
       const start = line.start + line.prefix.length;
       return { start, end: line.end, insert: '', cursor: start };
     }
     if (cursor < line.start + line.content || (number !== undefined && !Number.isSafeInteger(number + 1))) return;
-    const marker = number === undefined ? line.marker :
-      String(number + 1).padStart(line.digits!.length, '0') + line.punctuation;
+    const marker = digits === undefined || number === undefined ? line.marker :
+      String(number + 1).padStart(digits.length, '0') + line.punctuation;
     const insert = '\n' + line.prefix + marker + line.spacing + (line.task ?? '');
     return { start: cursor, end: cursor, insert, cursor: cursor + insert.length };
   }

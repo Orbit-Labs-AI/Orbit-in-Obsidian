@@ -2,6 +2,27 @@
 
 [English](CHANGELOG.md) | 简体中文
 
+## 0.0.14 — 2026-12-02
+
+### 变更
+
+- 清除 Rich Markdown 全包剩余全部静态分析错误与警告（覆盖其余 19 个 TypeScript 模块、ESM worker 与辅助脚本）：将无头 Mermaid 浏览器 worker 中的惰性 `template.innerHTML` 解析替换为 `DOMParser.parseFromString(..., 'text/html')`，将编辑器块／原始标签检测中的动态 `RegExp` 构造替换为静态字面量正则，为 `URL` 与 `JSON.parse` 调用补充显式错误处理，将裸 `object` 参数改为 `WeakKey` 并补充 `SAFETY:` 不变量说明，同时清除全部非空断言、嵌套三元、索引循环与 SVG 命名空间静态告警，渲染输出与运行时行为保持不变。
+
+## 0.0.13 — 2026-12-02
+
+### 变更
+
+- 在 Pi 报告 `images: "kitty"` 时，为直接运行的 Rex 会话（`TERM_PROGRAM=rex` 或 `TERM=*xterm-rex*`）启用 Kitty Unicode 图形占位符，使 Mermaid 图表、公式与本地图像预览以高分辨率 Kitty 图形渲染，而不再回退到 ANSI 半块马赛克；仍保留 tmux／screen 防护。
+- 在终端识别和 `/rich-markdown setup` 中识别 Rex，直接运行 Rex 时不再提示安装 Ghostty。
+- 富文本输入框投影中保留 `[Image #N]` 标记（与 `[paste #N]` 一致），避免误将图片占位标记当作普通块展开。
+- 清理状态、草稿、编辑器与视觉模块中的静态分析诊断并增强类型安全，渲染效果与原生回退行为不变。
+
+## 0.0.12 — 2026-11-27
+
+### 变更
+
+- 渲染器接受 Pi 缓存的只读行。命中时复用已着色的行，没有行内图片占位符时不再扫描全文。文本、图片布局和原生回退行为不变。
+
 ## 0.0.11 — 2026-11-06
 
 ### 变更

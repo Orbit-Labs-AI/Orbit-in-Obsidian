@@ -1,13 +1,11 @@
 "use strict";
-// Orbit PDF's settings and the arithmetic behind a page: paper sizes, margins, the defaults of the export dialog, the
-// page geometry, page ranges and the header and footer templates. No DOM, no Obsidian: plain values and functions.
 
-const PAPER = { // millimetres, portrait
+const PAPER = {
   A3: [297, 420], A4: [210, 297], A5: [148, 210], B5: [176, 250],
   Letter: [215.9, 279.4], Legal: [215.9, 355.6], Tabloid: [279.4, 431.8],
 };
 
-const MARGIN_PRESETS = { // top, right, bottom, left in millimetres
+const MARGIN_PRESETS = {
   normal: [20, 18, 20, 18],
   narrow: [12.7, 12.7, 12.7, 12.7],
   wide: [25.4, 31.8, 25.4, 31.8],
@@ -15,7 +13,7 @@ const MARGIN_PRESETS = { // top, right, bottom, left in millimetres
 };
 
 const PX_PER_MM = 96 / 25.4;
-const MAX_PAGE_MM = 5000; // a PDF page can be at most 200 inches long
+const MAX_PAGE_MM = 5000;
 
 const DEFAULT_SETTINGS = {
   replaceBuiltin: true,
@@ -58,7 +56,6 @@ const DEFAULT_SETTINGS = {
   lastDir: '',
 };
 
-// Keys that belong to the plugin, not to one export. "Reset" keeps them.
 const PLUGIN_KEYS = ['replaceBuiltin', 'customCss', 'lastDir'];
 
 const sleep = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
@@ -77,7 +74,6 @@ function cssString(text) {
   return '"' + String(text).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, '\\a ') + '"';
 }
 
-// Turns "{{page}} / {{pages}}" into a CSS content value. Returns null when empty.
 function templateToContent(template, vars) {
   const text = String(template || '');
   if (!text.trim()) return null;
@@ -101,9 +97,6 @@ function normalizeHeading(text) {
   return String(text || '').replace(/[#|^:%[\]]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
-// Reads "2-5, 8" into sorted ranges. "total" is the number of pages, or 0 when
-// it is not known (then every range must name both ends). An empty text means
-// all pages: the result has no ranges.
 function parsePageRange(input, total) {
   const invalid = { ok: false, ranges: [], text: '', count: 0 };
   const clean = String(input || '').replace(/[，、;；]/g, ',').replace(/[–—－~～至到]/g, '-').replace(/\s+/g, '');
@@ -164,7 +157,6 @@ function computeGeometry(s, noteWidthPx) {
   let [top, right, bottom, left] = preset || [
     num(s.marginTop, 20), num(s.marginRight, 18), num(s.marginBottom, 20), num(s.marginLeft, 18),
   ];
-  // Always leave room for the content.
   const maxSide = Math.max(0, (width - 20) / 2);
   const maxEnd = Math.max(0, (height - 20) / 2);
   left = clamp(left, 0, maxSide);

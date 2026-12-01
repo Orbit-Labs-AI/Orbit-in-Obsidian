@@ -4,16 +4,17 @@ How Orbit Personal is built, changed, checked and released. The user guide is th
 
 ## The source tree
 
-Orbit Personal has its own sources since 0.0.2. They were derived from Orbit Collab 0.1.0-dev.6 (`orbit-collab` commit `7f999be`) and no longer follow that suite: a fix that both need is made in both. The statistics dashboard is the exception: `core/stats.js`, `core/ui-widgets.js`, `core/ui-charts.js` and Notify's `src/stats-view.js` and `src/stats-widgets.js` are the same files as in Orbit Collab (the last two differ only in the paths of their `require` calls), the kit's widget and chart styles in `plugins/orbit-personal/styles.css` are the same rules as in Orbit Collab's Identity stylesheet, and a fix to one of them is made in both.
+Since 0.0.6, Orbit Personal, Orbit Collab and standalone local offline mode share one single-source implementation in `../orbit-core/` for runtime capabilities, UI kit/widgets/charts/windowed lists, the statistics dashboard (`stats/stats-view.js`, `stats/stats-widgets.js`, `stats/stats.js`), the task-graph DAG engine (`tasks/task-graph.js`), the Split Explorer core and stylesheet (`split-explorer/*.js`, `styles/split-explorer.css`), locales and deterministic bundling. Do not duplicate or shadow those modules inside `core/` or `plugins/*/src/`; keep shared feature and performance upgrades in `Obsidian/orbit-core/` and sync `Obsidian/orbit-core/` across release branches with `npm run sync:core` (`node ../../scripts/sync-orbit-core.mjs --from orbit-collab`).
 
 | Part | Holds |
 | --- | --- |
-| `core/` | Modules that two or more plugins share: the store's places (`store-layout.js`), the parsers of notes and of the task list, the review states, the per-device state files, the interface kit (`ui-kit.js`, with the widgets and figures of `ui-widgets.js` and the charts of `ui-charts.js`), the statistics' arithmetic (`stats.js`: word counts, line comparisons, keywords, the score), `i18n.js` and the Chinese texts in `core/locales/`. `stats.js` and the kit's widgets and charts stay in `core/`, as in Orbit Collab, although only Notify draws a dashboard |
-| `plugins/orbit-personal/` | The record service: `src/plugin.js` and its modules (the task model in `workspace.js`, `reminders.js`, `review.js`, the move from 0.0.1 in `migrate.js`), `manifest.json`, `styles.css` (also the interface kit's styles) |
-| `plugins/orbit-board/` | Orbit Board, the same shape |
-| `plugins/orbit-notify/` | Orbit Notify, the same shape; `src/change-log.js` is the change log behind the activity view, `src/change-stats.js` the statistics that count beside it, `src/stats-data.js` the dashboard's numbers and the request `notify.stats`, `src/stats-view.js` and `src/stats-widgets.js` the dashboard, and `src/stats-own.js` Orbit Personal's model of it (its metrics, tiles, texts and default layout) |
-| `plugins/orbit-split-explorer/` | Orbit Split View: one hand-written `main.js`, shipped as it is |
-| `plugins/orbit-pdf/` | Orbit PDF: `src/plugin.js` (menus, commands, the replacement of Obsidian's own export), `print-document.js` (the hidden print window), `stylesheets.js`, `fonts.js`, `outline.js`, `preview.js`, the dialog in `dialog.js` and `options.js`, the settings model in `model.js` |
+| `../orbit-core/` | Single-source shared foundation across `collab`, `personal` and `standalone` modes: capabilities, UI kit/widgets/charts, Markdown/frontmatter, statistics engine and dashboard (`stats/`), task DAG (`tasks/task-graph.js`), Split Explorer core (`split-explorer/`), shared styles (`styles/`), i18n/locales and deterministic bundler (`build/`) |
+| `core/` | Personal-only modules: the store's places (`store-layout.js`), Personal constants (`constants.js`), the task-list parser (`personal-tasks.js`, one pass over the text however many tasks it holds), review states (`review-state.js`), safe Markdown (`safe-markdown.js`), and the thin adapter `task-graph.js` |
+| `plugins/orbit-personal/` | The record service: `src/plugin.js` and its modules (the task model in `workspace.js`, `reminders.js`, `review.js`, the move from 0.0.1 in `migrate.js`), `manifest.json`, `styles.css` |
+| `plugins/orbit-board/` | Orbit Board (`src/plugin.js`, `tasks-panel.js`, `whiteboard-panel.js`, `reviews-panel.js`, modals and options) |
+| `plugins/orbit-notify/` | Orbit Notify: `src/change-log.js` (activity log), `src/change-stats.js` (per-day word/change collector), `src/stats-data.js` (`buildStats` and `notify.stats`), `src/stats-own.js` (Personal's dashboard model), and 1-line re-exports `src/{stats-view,stats-widgets}.js` pointing to `orbit-core/stats/` |
+| `plugins/orbit-split-explorer/` | Orbit Split View: thin Personal adapter (`src/{plugin,personal-suite,personal-reviews,personal-strings}.js`) extending `SplitExplorerCorePlugin` from `orbit-core/split-explorer/` |
+| `plugins/orbit-pdf/` | Orbit PDF: `src/plugin.js` (menus, commands, the replacement of Obsidian's own export, its catalogs), `print-document.js` (the hidden print window), `stylesheets.js`, `fonts.js`, `outline.js`, `preview.js` (at most `PREVIEW_CANVASES_MAX` pages drawn, each within `PREVIEW_CANVAS_MAX_PIXELS`), the dialog in `dialog.js` and `options.js`, the settings model in `model.js`. It requires `orbit-core/runtime/i18n` and `orbit-core/ui/ui-kit` directly. |
 | `agent.mjs` | The request bridge that agents run outside Obsidian |
 | `install.mjs` | The installer |
 | `suite.json`, `package.json` | The version and date; every plugin's `manifest.json` carries the same version |
@@ -22,23 +23,27 @@ A module that only one plugin uses lives in that plugin's `src/`. Modules reach 
 
 ## The build
 
-`node build.mjs` bundles each plugin (one file of modules keyed by path) and writes `dist/<plugin id>/` with `main.js`, `manifest.json` and `styles.css`, plus `dist/agent.mjs` and `dist/suite.json`. `dist/` is not committed. The build stops when:
+`node build.mjs` bundles each plugin (one file of modules keyed by path) and writes `dist/<plugin id>/` with `main.js`, `manifest.json` and `styles.css`, plus `dist/agent.mjs` and `dist/suite.json`. `dist/` is not committed. The bundler (`../orbit-core/build/bundler.mjs`) strips the comments of every bundled module and escapes its text to ASCII after proving with acorn that the program is unchanged; `build.mjs` runs itself again with `--expose-internals` (`rerunWithAcorn`) so that Node's own acorn is there. A `.css` file that a core module requires becomes a string module of the bundle; `styles.css` is copied as it is. The plain build also writes `plugins/orbit-notify/src/native-notification.js`, the copy of `Pi/pi-notify/shared/notification.js` with a header line and without comments (`generatedMirrorText`). The build stops when:
 
 - a `require` names a file that does not exist, or a bundle does not parse;
+- a plugin's `styles.css` repeats a rule of `../orbit-core/styles/` (the kit is added to each window by `orbit-core/ui/kit-styles.js`, never by a plugin stylesheet);
+- `--check` or `--out` finds the notification copy out of date (run `node build.mjs`);
 - a manifest's `id` differs from its folder, or its `version` from `suite.json`;
 - a bundle contains the text `child_process`: Orbit Personal must not be able to start a process, so Git is out of reach as well;
-- a text of the interface holds a word that [design.md](design.md) bans (team, member, assignee, owner, author, mention, permission, decision, vote, comment and their Chinese forms), in a call of `t()`, in a catalog of `core/locales/` or in Split View's table of texts.
+- a text of the interface holds a word that [design.md](design.md) bans (team, member, assignee, owner, author, mention, permission, decision, vote, comment and their Chinese forms), in a call of `t()`, in a catalog of `../orbit-core/locales/` that a bundle carries or in Split View's table of texts.
 
-`node build.mjs --check` does all of this in memory. `npm run check` adds a syntax check of every source file.
+`node build.mjs --check` does all of this in memory. `npm run check` adds a syntax check of every source file. `npm test` runs `npm run check` and `test/*.test.mjs`: besides behavior, the tests check that every bundle is ASCII, carries the kit's tokens once and has a catalog for every key it uses, that no plugin stylesheet holds a kit rule, that every name a module takes from a relative `require` exists, and that no file holds a comment. Performance tests count work (characters scanned, record reads, visits, canvases held), never time.
 
 ## Rules for a change
 
 - Read [design.md](design.md) first. It is the contract: one person, no people fields, no `@`, one store folder.
 - A store path is spelled only in `core/store-layout.js`. Add a place there and to the table in design.md before you use it.
 - A device writes only files that carry its own device ID. A file that every device writes (the task list, a note) is changed through Obsidian's own writers.
-- Interface text goes through `t("English text")`, with the Chinese text in a catalog of `core/locales/`. Remove a key when its last use goes.
+- Interface text goes through `t("English text")`, with the Chinese text in a catalog of `../orbit-core/locales/personal/`. Remove a key when its last use goes.
 - No file the plugins write may hold a field that names a person, and no code keeps an identity, not even a fixed one.
 - A change to the store's layout raises `layout` in `core/store-layout.js` and needs a step in `plugins/orbit-personal/src/migrate.js` that moves what the last release wrote.
+- No comments: name things, and turn a rule into a test. Before a commit run `node ../orbit-core/build/comments.mjs --fix Obsidian/orbit-personal` from the repository root (it writes a file only after proving the program unchanged); `test/comment-policy.test.mjs` fails on any comment but a hashbang.
+- Startup and loading follow the shared contracts: `onload` awaits one batch of reads at most; `onOpen` never awaits data; work after layout-ready goes through `startupScheduler(app)`; busy controls go through `runBusy`, loads through `createLoadState` and `loadSurface`. A plugin entry registers the catalogs of the kit modules it carries (`locales/shared/loading` with `loading.js`) and calls `closeOverlays(this)` and `releaseKitStyles(this)` in `onunload`.
 
 ## Checking a build in Obsidian
 

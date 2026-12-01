@@ -1,8 +1,6 @@
 "use strict";
-// Orbit PDF's settings. The options of an export are chosen in the export dialog, which remembers them; this tab holds
-// only what belongs to the plugin as a whole.
 const { PluginSettingTab, Setting, debounce } = require("obsidian");
-const { t } = require("../../../core/i18n");
+const { t } = require("../../../../orbit-core/runtime/i18n");
 
 class PdfSettingsTab extends PluginSettingTab {
   constructor(app, plugin) {

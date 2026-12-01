@@ -31,7 +31,7 @@ const WIDGET = 'fhgs-rich-markdown-renderer';
 const DEMO_ENTRY = 'fhgs-rich-markdown-demo';
 const BLOCK_DEMO_ENTRY = 'fhgs-rich-markdown-block-demo';
 const MATH_DEMO_ENTRY = 'fhgs-rich-markdown-math-demo';
-const RELEASE_VERSION = '0.0.11';
+const RELEASE_VERSION = '0.0.14';
 const MATH_GUIDELINE =
   'Write mathematics as LaTeX: $...$ for inline math and $$...$$ for display math. Do not replace formulas with Unicode symbols or plain-text notation.';
 
@@ -170,8 +170,11 @@ export default function richMarkdown(pi: ExtensionAPI) {
         images: () => config.math === 'auto' && (settings?.getShowImages() ?? false) &&
           usableProtocol(tui.getCapabilities().images, terminal?.mode === 'fullscreen'),
         placeholders: () => placeholderSupport(process.env, tui.getCapabilities().images),
-        surface: () => terminal instanceof tui.TuiAltScreen ? 'fullscreen' :
-          terminal instanceof tui.TuiMainScreen ? 'regular' : 'unknown',
+        surface: () => {
+          if (terminal instanceof tui.TuiAltScreen) return 'fullscreen';
+          if (terminal instanceof tui.TuiMainScreen) return 'regular';
+          return 'unknown';
+        },
         hint: () => {
           if (hinted || process.env.TERM_PROGRAM !== 'Apple_Terminal') return;
           hinted = true;
@@ -308,7 +311,7 @@ export default function richMarkdown(pi: ExtensionAPI) {
   });
 
   function lastAnswer(ctx: ExtensionContext): string {
-    for (const entry of [...ctx.sessionManager.getBranch()].reverse()) {
+    for (const entry of ctx.sessionManager.getBranch().toReversed()) {
       if (entry.type !== 'message' || entry.message.role !== 'assistant' || !['stop', 'length'].includes(entry.message.stopReason)) continue;
       const text = entry.message.content.filter(part => part.type === 'text').map(part => part.text).join('\n\n');
       if (text) return text;
@@ -342,10 +345,11 @@ export default function richMarkdown(pi: ExtensionAPI) {
       if (stopped || controller.signal.aborted) return;
       if (!visual) { ctx.ui.notify('Image unavailable or permission declined. Remote images require the separate browser-preview confirmation.', 'info'); return; }
       const listeners = new Set<() => void>();
-      cache = new VisualCache({ onChange: () => { for (const listener of listeners) listener(); } });
-      viewerCache = cache;
+      const localCache = new VisualCache({ onChange: () => { for (const listener of listeners) listener(); } });
+      cache = localCache;
+      viewerCache = localCache;
       const task = showVisualViewer(tui, ctx.ui, { source: visual, title: item.title, signal: controller.signal,
-        request: request => cache!.getLatest(request),
+        request: request => localCache.getLatest(request),
         images: () => !controller.signal.aborted && (settings?.getShowImages() ?? false),
         enabled: () => !stopped && config.enabled,
         subscribe: callback => { listeners.add(callback); return () => { listeners.delete(callback); }; } });
@@ -424,9 +428,14 @@ export default function richMarkdown(pi: ExtensionAPI) {
             math: math?.status(), thumbnails: thumbnails?.status(), images: adapter?.mathStatus(), startupError,
           };
         });
-      } else if (command === 'setup') {
+        return;
+      }
+      if (command === 'setup') {
         const protocol = tui.getCapabilities().images;
-        const mode = terminal instanceof tui.TuiMainScreen ? 'regular' : terminal instanceof tui.TuiAltScreen ? 'fullscreen' : settings?.getTuiMode();
+        let mode: string | undefined;
+        if (terminal instanceof tui.TuiMainScreen) mode = 'regular';
+        else if (terminal instanceof tui.TuiAltScreen) mode = 'fullscreen';
+        else mode = settings?.getTuiMode();
         const cells = tui.getCellDimensions();
         const report = terminalReport({ protocol, placeholders: Boolean(protocol === 'kitty' &&
           placeholderSupport(process.env, protocol)), cell: cells, showImages: config.math === 'auto' && (settings?.getShowImages() ?? false),
@@ -451,7 +460,8 @@ export default function richMarkdown(pi: ExtensionAPI) {
           'Setup is read-only. Only setup install can offer an installation, after confirmation.',
         ].join('\n'), 'info');
         return;
-      } else if (command === 'clear-images') {
+      }
+      if (command === 'clear-images') {
         adapter?.clearImages();
         visuals?.clear();
         refresh();
@@ -469,11 +479,12 @@ export default function richMarkdown(pi: ExtensionAPI) {
         ctx.ui.notify(`Saved Pi inline images ${command === 'images on' ? 'enabled' : 'disabled'}. Reloading so native images and Rich Markdown use the same setting.`, 'info');
         await ctx.reload();
         return; // The extension runtime above no longer owns a live context.
-      } else if (command === 'source' || /^(preview|export)(?: demo)?$/.test(command)) {
+      }
+      if (command === 'source' || /^(preview|export)(?: demo)?$/.test(command)) {
         const owner = generation;
         let source = command.endsWith(' demo') ? DEMO : '';
         if (!source) {
-          for (const entry of [...ctx.sessionManager.getBranch()].reverse()) {
+          for (const entry of ctx.sessionManager.getBranch().toReversed()) {
             if (entry.type !== 'message' || entry.message.role !== 'assistant' ||
                 !['stop', 'length'].includes(entry.message.stopReason)) continue;
             source = entry.message.content.filter(part => part.type === 'text').map(part => part.text).join('\n\n');
@@ -511,7 +522,10 @@ export default function richMarkdown(pi: ExtensionAPI) {
           if (!stopped && generation === owner) ctx.ui.notify('Preview could not be generated. Source content was left unchanged.', 'warning');
         }
       } else if (command === 'demo' || command === 'demo blocks' || command === 'demo math') {
-        pi.appendEntry(command === 'demo blocks' ? BLOCK_DEMO_ENTRY : command === 'demo math' ? MATH_DEMO_ENTRY : DEMO_ENTRY, { version: RELEASE_VERSION });
+        let entryType = DEMO_ENTRY;
+        if (command === 'demo blocks') entryType = BLOCK_DEMO_ENTRY;
+        else if (command === 'demo math') entryType = MATH_DEMO_ENTRY;
+        pi.appendEntry(entryType, { version: RELEASE_VERSION });
         refresh();
       } else if (command === 'on' || command === 'off') {
         saveConfig({ ...config, enabled: command === 'on' });

@@ -1,65 +1,106 @@
 #!/usr/bin/env node
-// Builds Orbit Personal's five plugins onto Obsidian/orbit-core/:
-//
-//   node build.mjs [--out <dir>]   write <dir>/<plugin id>/{main.js,manifest.json,styles.css}, <dir>/agent.mjs and
-//                                  <dir>/suite.json (default: dist/)
-//   node build.mjs --check         build in memory only and verify syntax, child_process absence, and Personal wording
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import {
+  KIT_STYLES_PATH,
   bundleCommonJs,
   computeSuiteBuild,
-  styleLayersForModules,
-  collectCoreStyles,
-  stripCoreStyleBlock,
+  kitRulesInStylesheet,
+  readKitStyleRules,
 } from '../orbit-core/build/bundler.mjs';
+import { generatedMirrorText, rerunWithAcorn } from '../orbit-core/build/comments.mjs';
+import { suiteMirrors } from '../orbit-core/build/outputs.mjs';
 
 export const BANNED = /\b(?:teams?|teammates?|collaborat\w*|members?|assignees?|assigned|owners?|authors?|mentions?|mentioned|permissions?|decisions?|votes?|voting|comments?|maintainers?|admins?)\b|团队|协作|成员|负责人|所有者|作者|提及|权限|决策|投票|评论|讨论|分配|与我相关|维护者|管理员/i;
 
-const PLUGINS = [
+export const PLUGINS = Object.freeze([
   { id: 'orbit-personal', entry: 'src/plugin.js' },
   { id: 'orbit-board', entry: 'src/plugin.js' },
   { id: 'orbit-notify', entry: 'src/plugin.js' },
   { id: 'orbit-split-explorer', entry: 'src/plugin.js' },
   { id: 'orbit-pdf', entry: 'src/plugin.js' },
-];
+]);
+
+export const PERSONAL_MIRRORS = suiteMirrors('personal');
+export const KIT_RULES_SHOWN = 3;
 
 const AGENT_MAIN_TAIL = "await runCli('auto');";
 const AGENT_PERSONAL_TAIL = "await runCli('personal');";
+const USAGE = 'Usage: node build.mjs [--check | --out <dir>]';
+
+async function readTextIfPresent(file) {
+  try { return await readFile(file, 'utf8'); }
+  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+}
+
+export async function mirrorStates({ obsidianRoot, repoRoot }) {
+  const states = [];
+  for (const mirror of PERSONAL_MIRRORS) {
+    const text = generatedMirrorText(mirror.source, await readFile(path.join(repoRoot, mirror.source), 'utf8'));
+    const target = path.join(obsidianRoot, mirror.path);
+    states.push({ mirror, target, text, current: await readTextIfPresent(target) === text });
+  }
+  return states;
+}
+
+export function ownRulesProblem(relPath, css, kitRules) {
+  const found = kitRulesInStylesheet(css, kitRules);
+  if (!found.length) return null;
+  const shown = found.slice(0, KIT_RULES_SHOWN).map(({ layer, rule }) => (layer ? `${layer}: ${rule.slice(0, 120)}` : `the core block marker ${rule}`));
+  return `${relPath} carries ${found.length} rule(s) of ${KIT_STYLES_PATH} (${shown.join(' | ')}). A plugin stylesheet holds its own rules only; orbit-core/ui/kit-styles.js adds the kit to each window.`;
+}
+
+export function wordingProblems(id, code) {
+  const problems = [];
+  if (id.includes('/locales/')) {
+    for (const match of code.matchAll(/^\s*(["'])((?:\\.|(?!\1).)*)\1\s*:\s*(["'])((?:\\.|(?!\3).)*)\3/gm)) {
+      const hit = [match[2], match[4]].find(text => BANNED.test(text));
+      if (hit) problems.push(`${id}: ${hit.slice(0, 80)}`);
+    }
+    return problems;
+  }
+  if (id === 'orbit-core/split-explorer/strings-core.js' || id === 'orbit-personal/plugins/orbit-split-explorer/src/personal-strings.js') {
+    for (const match of code.matchAll(/^\s*(?:(["'])((?:\\.|(?!\1).)*)\1|([A-Za-z0-9_]+))\s*:\s*(["'])((?:\\.|(?!\4).)*)\4/gm)) {
+      const hit = [match[2] || match[3] || '', match[5]].find(text => BANNED.test(text));
+      if (hit) problems.push(`${id}: ${hit.slice(0, 80)}`);
+    }
+    return problems;
+  }
+  if (!id.endsWith('.js')) return problems;
+  for (const match of code.matchAll(/\bt\(\s*(["'`])((?:\\.|(?!\1).)*)\1/g)) {
+    if (BANNED.test(match[2])) problems.push(`${id}: t(${match[1]}${match[2].slice(0, 80)}${match[1]})`);
+  }
+  return problems;
+}
 
 export async function buildPersonal({ toolDir, outDir = null, check = false } = {}) {
   const tool = await realpath(toolDir);
   const obsidianRoot = path.dirname(tool);
   const coreRoot = path.join(obsidianRoot, 'orbit-core');
   const repoRoot = path.dirname(obsidianRoot);
-  const stylesRoot = path.join(coreRoot, 'styles');
   const out = outDir ? path.resolve(outDir) : path.join(tool, 'dist');
+  const writesSources = !check && !outDir;
   const license = (await readFile(path.join(repoRoot, 'LICENSE'), 'utf8')).trim();
   const suite = JSON.parse(await readFile(path.join(tool, 'suite.json'), 'utf8'));
-  const suiteBuild = computeSuiteBuild({ repoRoot, suiteVersion: suite.version, suiteDate: suite.date });
+  const suiteBuild = computeSuiteBuild({ suiteVersion: suite.version, suiteDate: suite.date });
+  const kitRules = await readKitStyleRules(path.join(obsidianRoot, ...KIT_STYLES_PATH.split('/')));
 
-  // Preserve plugins/orbit-pdf/src/** completely untouched while resolving its core imports to orbit-core/.
-  const pdfRoot = path.join(tool, 'plugins', 'orbit-pdf') + path.sep;
-  const fallbackResolve = (specifier, importerFile) => {
-    if (importerFile.startsWith(pdfRoot)) {
-      if (specifier === '../../../core/i18n') return path.join(tool, 'core', 'pdf-i18n.js');
-      if (specifier === '../../../core/ui-kit') return path.join(coreRoot, 'ui', 'ui-kit.js');
-    }
-    return null;
-  };
+  for (const state of await mirrorStates({ obsidianRoot, repoRoot })) {
+    if (state.current) continue;
+    if (!writesSources) throw new Error(`Stale generated mirror: ${state.mirror.path}; run node build.mjs first`);
+    await writeFile(state.target, state.text);
+    console.log(`Built ${state.mirror.path} from ${state.mirror.source}`);
+  }
 
   const built = [];
   const bundled = new Set();
-
   for (const plugin of PLUGINS) {
     const folder = path.join(tool, 'plugins', plugin.id);
-    const entryFile = path.join(folder, plugin.entry);
     const result = await bundleCommonJs({
-      entryFile,
+      entryFile: path.join(folder, plugin.entry),
       sourceRoot: obsidianRoot,
       allowedRoots: [tool, coreRoot],
-      fallbackResolve,
       forbidChildProcess: true,
       license,
       banner: `// Generated by orbit-personal/build.mjs: ${suite.name} ${suite.version}. Do not edit this installed copy.`,
@@ -74,10 +115,9 @@ export async function buildPersonal({ toolDir, outDir = null, check = false } = 
       throw new Error(`plugins/${plugin.id}/manifest.json is ${manifest.version}; suite.json says ${suite.version}`);
     }
 
-    const layers = styleLayersForModules(result.modules);
-    const coreCss = await collectCoreStyles(stylesRoot, layers);
-    const ownCss = stripCoreStyleBlock(await readFile(path.join(folder, 'styles.css'), 'utf8')).replace(/^\r?\n/, '');
-    const stylesheet = coreCss ? `${coreCss}${ownCss}` : ownCss;
+    const stylesheet = await readFile(path.join(folder, 'styles.css'), 'utf8');
+    const problem = ownRulesProblem(`plugins/${plugin.id}/styles.css`, stylesheet, kitRules);
+    if (problem) throw new Error(`Plugin stylesheet carries kit rules: ${problem}`);
 
     built.push({
       id: plugin.id,
@@ -90,32 +130,10 @@ export async function buildPersonal({ toolDir, outDir = null, check = false } = 
     });
   }
 
-  // Personal wording gate across every bundled module: locale catalogs (every entry), t()/s() calls, and Split View strings.
   const wording = [];
-  for (const id of bundled) {
-    const file = path.join(obsidianRoot, id);
-    const code = await readFile(file, 'utf8');
-    if (id.includes('/locales/')) {
-      for (const match of code.matchAll(/^\s*(["'])((?:\\.|(?!\1).)*)\1\s*:\s*(["'])((?:\\.|(?!\3).)*)\3/gm)) {
-        const hit = [match[2], match[4]].find(text => BANNED.test(text));
-        if (hit) wording.push(`${id}: ${hit.slice(0, 80)}`);
-      }
-      continue;
-    }
-    if (id === 'orbit-personal/plugins/orbit-split-explorer/src/strings.js') {
-      for (const match of code.matchAll(/^\s*(?:(["'])((?:\\.|(?!\1).)*)\1|([A-Za-z0-9_]+))\s*:\s*(["'])((?:\\.|(?!\4).)*)\4/gm)) {
-        const hit = [match[2] || match[3] || '', match[5]].find(text => BANNED.test(text));
-        if (hit) wording.push(`${id}: ${hit.slice(0, 80)}`);
-      }
-      continue;
-    }
-    for (const match of code.matchAll(/\bt\(\s*(["'`])((?:\\.|(?!\1).)*)\1/g)) {
-      if (BANNED.test(match[2])) wording.push(`${id}: t(${match[1]}${match[2].slice(0, 80)}${match[1]})`);
-    }
-  }
+  for (const id of bundled) wording.push(...wordingProblems(id, await readFile(path.join(obsidianRoot, id), 'utf8')));
   if (wording.length) throw new Error(`Interface text holds a word that docs/design.md bans:\n  ${wording.join('\n  ')}`);
 
-  // Standalone agent bridge generated from orbit-core/node/agent.mjs with personal default mode.
   const coreAgentSource = await readFile(path.join(coreRoot, 'node', 'agent.mjs'), 'utf8');
   if (!coreAgentSource.includes(AGENT_MAIN_TAIL)) {
     throw new Error('orbit-core/node/agent.mjs does not contain the expected CLI entry call.');
@@ -137,13 +155,33 @@ export async function buildPersonal({ toolDir, outDir = null, check = false } = 
   return { built, bundled, suite, out };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
-  const usage = 'Usage: node build.mjs [--check | --out <dir>]';
-  const args = process.argv.slice(2), check = args.includes('--check'), outIndex = args.indexOf('--out');
-  if (args.some((arg, index) => arg !== '--check' && arg !== '--out' && index !== outIndex + 1) || (outIndex >= 0 && (!args[outIndex + 1] || check))) {
-    throw new Error(usage);
+export function parseArguments(args) {
+  const options = { check: false, out: null };
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    if (arg === '--check' && !options.check) options.check = true;
+    else if (arg === '--out' && options.out === null && args[index + 1] && !args[index + 1].startsWith('--')) options.out = args[++index];
+    else return null;
+  }
+  return options.check && options.out !== null ? null : options;
+}
+
+async function runAsCommand() {
+  const args = process.argv.slice(2);
+  const options = parseArguments(args);
+  if (!options) {
+    console.error(USAGE);
+    process.exitCode = 1;
+    return;
+  }
+  const rerunStatus = rerunWithAcorn(fileURLToPath(import.meta.url), args);
+  if (rerunStatus !== null) {
+    process.exitCode = rerunStatus;
+    return;
   }
   const toolDir = path.dirname(fileURLToPath(import.meta.url));
-  const result = await buildPersonal({ toolDir, outDir: outIndex >= 0 ? args[outIndex + 1] : null, check });
-  if (check) console.log(`Verified ${result.built.length} plugins from ${result.bundled.size} modules`);
+  const result = await buildPersonal({ toolDir, outDir: options.out, check: options.check });
+  if (options.check) console.log(`Verified ${result.built.length} plugins from ${result.bundled.size} modules`);
 }
+
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) await runAsCommand();
