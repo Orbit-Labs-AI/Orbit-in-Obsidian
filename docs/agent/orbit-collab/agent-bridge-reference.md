@@ -42,7 +42,7 @@ Success response:
 Error response:
 
 ```json
-{"ok":false,"code":"FORBIDDEN","message":"Path Guides/02-permissions.md requires maintainer access."}
+{"ok":false,"code":"FORBIDDEN","message":"Path Guides/01-permissions.md requires maintainer access."}
 ```
 
 Each plugin answers through its `api.request(input)` with the whole request object. A refusal carries `error.code` beside an English message; the codes are the plugin's own: Identity rejects an operation it does not know with `ORBIT_REQUEST_UNKNOWN_OPERATION` and the whiteboard layout operations of an older workspace with `ORBIT_BOARD_LAYOUT_UNSUPPORTED`; Orbit Cards uses `invalid`, `not-found` and `refused`; Orbit Decisions uses the codes that CONTRACT.md lists. The table below names the transport's own conditions.
