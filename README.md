@@ -30,6 +30,7 @@ Orbit Tools is a collection of independent utilities from [Orbit Labs](https://g
 | [Pi Metrics](Pi/pi-metrics/README.md) | Activity TTFT/TPS and a performance-first single-line footer; opt-in child/other-agent observations, native usage and separate Translator receipt subtotals | Pi 1.1.0+ | [English](Pi/pi-metrics/README.md) · [简体中文](Pi/pi-metrics/README.zh-CN.md) |
 | [pi-notify](Pi/pi-notify/README.md) | Native macOS banners by default, optional sound/bell, a Pi adapter and the shared native module used by Orbit Notify; OS permissions govern visibility | macOS 12+, Python 3.10+; adapter 0.0.7 verified on Pi 1.6.1; desktop JS adapter | [English](Pi/pi-notify/README.md) · [简体中文](Pi/pi-notify/README.zh-CN.md) |
 | [Rich Markdown (richmd)](Pi/rich-markdown/) | Rich Markdown/math, local input assistance and zoomable diagrams/images, plus private previews; saved messages stay unchanged | Pi; runtime API/conflict checks (1.7.0 verified) | [English](Pi/rich-markdown/README.md) · [简体中文](Pi/rich-markdown/README.zh-CN.md) |
+| [Pi Antigravity](Pi/pi-antigravity/) | Antigravity (`agy`) ACP/stream-json provider for Pi with real-time mid-turn steering delivery, codemode/MCP bridging and non-destructive legacy migration | Pi 1.5.1+ (1.7.0 verified), `agy` CLI | [English](Pi/pi-antigravity/README.md) · [简体中文](Pi/pi-antigravity/README.zh-CN.md) |
 
 ### Translator
 
@@ -165,6 +166,12 @@ npm_config_ignore_scripts=true pi install npm:fhgs-pi-rich-markdown@0.0.13
 
 The npm package omits tests, developer/installer scripts, credentials, history and logs; the guided installer and fully locked dependencies remain source-snapshot options. These commands require publication; preparing this release does not publish it or change live installations. See the [Rich Markdown guide](Pi/rich-markdown/README.md) for npm/source installation, upgrades and removal outside Git, `/rich-markdown` commands, automatic local-image reads, privacy, compatibility and visual-test limits; see the [changelog](Pi/rich-markdown/CHANGELOG.md) for the complete recorded version sequence.
 
+### Pi Antigravity
+
+**Pi Antigravity 0.0.1** (`@orbit-labs-ai/pi-antigravity`) is Orbit Labs' independent Antigravity (`agy`) provider for Pi over official ACP (`agy acp`, default) or `stream-json`, forked from `@estebanforge/pi-antigravity-bridge@1.17.2` with selective upstream tracking documented in [docs/upstream.md](Pi/pi-antigravity/docs/upstream.md). It injects Pi mid-turn steering messages (text and attached images) directly into resolving MCP tool results, migrates legacy `~/.pi/agent/antigravity-bridge/` state atomically without overwriting or deleting old files, and exposes `/agy` controls plus `AskAntigravity`.
+
+Install a release copy outside the branch-switching repository (for example `~/.local/share/orbit-tools/pi-antigravity-0.0.1`) and register only one Antigravity provider in `~/.pi/agent/settings.json`. See the [Pi Antigravity guide](Pi/pi-antigravity/README.md) for setup, migration, configuration, privacy and removal, and the [changelog](Pi/pi-antigravity/CHANGELOG.md) for release notes.
+
 ## Repository layout
 
 The canonical GitHub repository and checkout directory are `Orbit-Labs-AI/Orbit-Tools` and `Orbit Tools`: Orbit Labs names local folders with spaces, while GitHub names keep their hyphens. Older lowercase GitHub links still resolve; rename an existing `Orbit-Tools` checkout instead of creating a second one.
@@ -190,6 +197,7 @@ Orbit Tools/
 │   ├── split-explorer/          # Split Explorer: Obsidian plugin, installer, documentation and tests
 │   └── tweet-card/              # Tweet Card (an Orbit Collab plugin): Obsidian plugin, installer, documentation and tests
 ├── Pi/
+│   ├── pi-antigravity/          # Antigravity (agy) ACP/stream-json provider with mid-turn steering
 │   ├── pi-metrics/              # Pi request metrics, terminal footer, guides and tests
 │   ├── pi-notify/               # macOS notifications with a Pi adapter
 │   └── rich-markdown/           # Rich Markdown/math, local typing help and private previews
@@ -253,11 +261,23 @@ npm audit --omit=dev
 
 See its [verification guide](Pi/rich-markdown/README.md#verification) for host overrides and remaining visual/platform checks.
 
+Pi Antigravity runs strict host-aware type checking, offline steering/runtime/package unit tests, and dependency audits without paid API calls:
+
+```sh
+cd Pi/pi-antigravity
+npm ci --ignore-scripts --legacy-peer-deps
+npm run typecheck
+npm test
+npm audit --omit=dev
+```
+
+See its [development and verification section](Pi/pi-antigravity/README.md#development-testing-and-verification) for `PI_SDK_PATH` / `PI_TSC_PATH` overrides and upstream tracking notes.
+
 Repository release-policy tests: `node --test scripts/release-policy.test.mjs`.
 
 ## Branches and releases
 
-Use separate long-lived branches: `translator`, `pi-metrics`, `pi-notify`, `rich-markdown`, `orbit-personal`, and `orbit-collab` (the former `wechat-gateway` tool was extracted to the standalone `Orbit-Labs-AI/Orbit-Durable` repository on 2026-11-20) (the nine Orbit collaboration plugins with their core; Split Explorer is released here from suite 0.0.3 on, Diagrams from suite 0.0.5 on and Tweet Card from suite 0.0.6 on; their former `split-explorer`, `diagrams` and `tweet-card` branches were deleted on 2026-10-29). Delete a short-lived branch once it is merged into `main`. Never bundle another tool's unpublished changes into a release. Commit frequently within a tool branch. Only tested version-release PRs go to `main`, with merge commits followed by `<tool>-v<version>` tags and GitHub Releases. Agents increment **only the patch** by default; minor/major changes require explicit authorization for that exact version. See [release checks and approval](docs/releases.md). Never run a live service from a checkout whose branch is being switched.
+Use separate long-lived branches: `translator`, `pi-antigravity`, `pi-metrics`, `pi-notify`, `rich-markdown`, `orbit-personal`, and `orbit-collab` (the former `wechat-gateway` tool was extracted to the standalone `Orbit-Labs-AI/Orbit-Durable` repository on 2026-11-20) (the nine Orbit collaboration plugins with their core; Split Explorer is released here from suite 0.0.3 on, Diagrams from suite 0.0.5 on and Tweet Card from suite 0.0.6 on; their former `split-explorer`, `diagrams` and `tweet-card` branches were deleted on 2026-10-29). Delete a short-lived branch once it is merged into `main`. Never bundle another tool's unpublished changes into a release. Commit frequently within a tool branch. Only tested version-release PRs go to `main`, with merge commits followed by `<tool>-v<version>` tags and GitHub Releases. Agents increment **only the patch** by default; minor/major changes require explicit authorization for that exact version. See [release checks and approval](docs/releases.md). Never run a live service from a checkout whose branch is being switched.
 
 ## Contributing
 

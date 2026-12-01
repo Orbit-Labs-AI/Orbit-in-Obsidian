@@ -1,0 +1,74 @@
+{
+  "name": "@orbit-labs-ai/pi-antigravity",
+  "version": "0.0.1",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "description": "Orbit Labs Antigravity provider for Pi (ACP and stream-json) with real-time mid-turn steering delivery, codemode/MCP tool bridging, and full /model support.",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "orbit-tools",
+    "antigravity",
+    "antigravity-acp",
+    "agy",
+    "gemini",
+    "acp",
+    "mcp",
+    "steering"
+  ],
+  "license": "MIT",
+  "author": "Orbit Labs",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Orbit-Labs-AI/Orbit-Tools.git",
+    "directory": "Pi/pi-antigravity"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "files": [
+    "extensions",
+    "src",
+    "docs/upstream.md",
+    "LICENSE",
+    "README.md",
+    "README.zh-CN.md",
+    "CHANGELOG.md",
+    "CHANGELOG.zh-CN.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./extensions"
+    ]
+  },
+  "scripts": {
+    "check": "node scripts/typecheck.mjs",
+    "typecheck": "node scripts/typecheck.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:package": "node --test test/package.test.mjs"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-tui": "*"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    },
+    "@earendil-works/pi-ai": {
+      "optional": true
+    },
+    "@earendil-works/pi-tui": {
+      "optional": true
+    }
+  },
+  "dependencies": {
+    "@estebanforge/pi-ask-shared": "^0.1.7",
+    "@estebanforge/pi-tui-dialogs": "^0.1.3",
+    "@modelcontextprotocol/sdk": "^1.31.0"
+  }
+}
