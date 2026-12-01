@@ -44,7 +44,8 @@ async function harness(t, options = {}) {
   };
   const ctx = {
     mode: options.mode ?? "tui", hasUI: !["json", "print"].includes(options.mode), cwd: "/tmp/工作 space", signal: options.signal,
-    model: { provider: "fixture", id: "model", contextWindow: 1000 }, thinkingLevel: "high",
+    model: options.model ?? { provider: "fixture", id: "model", contextWindow: 1000 }, thinkingLevel: "high",
+    ...(options.models ? { modelRegistry: { getAll: () => options.models } } : {}),
     getContextUsage: () => options.unknownContext ? { tokens: null, percent: null, contextWindow: 1000 } : { tokens: 500, percent: 50, contextWindow: 1000 },
     sessionManager: {
       getSessionId: () => "synthetic-session", getLeafId: () => (branch ?? entries).at(-1)?.id ?? null,
@@ -92,14 +93,15 @@ async function harness(t, options = {}) {
       tick(start + 1000);
       await emit("message_update", { assistantMessageEvent: { type: "toolcall_delta", delta: '{"x":1}' } });
       tick(start + 1400);
-      const final = message(stopReason);
+      const final = typeof stopReason === "object" && stopReason !== null ? stopReason : message(stopReason);
+      const reason = final.stopReason;
       await emit("message_end", { message: final });
       entries.push({ type: "message", id, message: final });
       tick(start + 30000); // Tools run after message_end.
       await emit("turn_end", { message: final, messageEntryId: id });
-      if (stopReason !== "toolUse") {
+      if (reason !== "toolUse") {
         await emit("agent_end");
-        await emit("agent_settled", { aborted: stopReason === "aborted" });
+        await emit("agent_settled", { aborted: reason === "aborted" });
       }
       return records().at(-1).data;
     },
@@ -745,4 +747,50 @@ test("native detail totals refresh independently of the active branch and exclud
   assert.doesNotMatch(h.editors.at(-1).text.split("Native usage")[0], /↗ IN|↙ OUT/, "whole-session tokens do not appear as current-activity performance");
   await h.command(); assert.match(h.notifications.at(-1).text, /IN 240 · OUT 80 · CACHE R 160 W 10 · COST \$0.01/);
   assert.equal(h.records.length, 1);
+});
+
+test("Antigravity ACP and -p turns compute catalog cost and preserve cache HIT across parked toolUse turns", { skip: hostSkip }, async t => {
+  const zeroCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+  const models = [
+    { provider: "antigravity", id: "gemini-4-neon", cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+    { provider: "google", id: "gemini-4-neon", cost: { input: 3, output: 15, cacheRead: .15, cacheWrite: 0 } },
+    { provider: "google", id: "gemini-4-hydrogen", cost: { input: 1.5, output: 7.5, cacheRead: .075, cacheWrite: 0 } },
+  ];
+  const h = await harness(t, { model: { provider: "antigravity", id: "gemini-4-neon", contextWindow: 1_000_000 }, models });
+  await h.emit("session_start");
+
+  // 1. ACP synthetic Gate-B toolUse before PromptResponse.usage arrives: not billed, HIT stays —.
+  const synth = { role: "assistant", content: [], provider: "antigravity", api: "agy-bridge", model: "gemini-4-neon", stopReason: "toolUse", timestamp: 1,
+    usage: { input: 2896, output: 413, cacheRead: 0, cacheWrite: 0, totalTokens: 65115, cost: { ...zeroCost } } };
+  await h.response("a1", synth);
+  assert.match(h.view, /COST \$0\.000/);
+  assert.match(h.view, /CACHE R 0 · W 0 · HIT —/);
+  assert.equal(h.lastRecord.usage.cost.total, 0);
+
+  // 2. ACP real PromptResponse.usage on stop: billed with google/gemini-4-neon rates, HIT 91%.
+  const realAcp = { role: "assistant", content: [], provider: "antigravity", api: "agy-bridge", model: "gemini-4-neon", stopReason: "stop", timestamp: 2,
+    usage: { input: 10000, output: 2000, cacheRead: 100000, cacheWrite: 0, totalTokens: 112000, cost: { ...zeroCost } } };
+  await h.response("a2", realAcp);
+  const acpCost = (3 * 10000 + 15 * 2000 + .15 * 100000) / 1_000_000; // $0.075
+  assert.ok(Math.abs(h.lastRecord.usage.cost.total - acpCost) < 1e-10);
+  assert.match(h.view, /COST \$0\.075/);
+  assert.match(h.view, /CACHE R 100k · W 0 · HIT 91%/);
+
+  // 3. Subsequent ACP parked zero-usage toolUse: retains COST $0.075 and HIT 91% (never drops to —).
+  const parked = { role: "assistant", content: [], provider: "antigravity", api: "agy-bridge", model: "gemini-4-neon", stopReason: "toolUse", timestamp: 3,
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 130000, cost: { ...zeroCost } } };
+  await h.response("a3", parked);
+  assert.match(h.view, /COST \$0\.075/);
+  assert.match(h.view, /CACHE R 100k · W 0 · HIT 91%/);
+
+  // 4. agy -p (stream-json) turn on gemini-4-hydrogen: totalTokens === input + output, cacheRead > 0.
+  const streamJson = { role: "assistant", content: [], provider: "antigravity", api: "agy-bridge", model: "gemini-4-hydrogen", stopReason: "stop", timestamp: 4,
+    usage: { input: 2000, output: 1000, cacheRead: 8000, cacheWrite: 0, totalTokens: 3000, cost: { ...zeroCost } } };
+  await h.response("a4", streamJson);
+  const streamCost = (1.5 * 2000 + 7.5 * 1000 + .075 * 8000) / 1_000_000; // $0.0111
+  assert.ok(Math.abs(h.lastRecord.usage.cost.total - streamCost) < 1e-10);
+  assert.match(h.view, /COST \$0\.086/);
+  assert.match(h.view, /CACHE R 108k · W 0 · HIT 80%/);
+  await h.command();
+  assert.match(h.notifications.at(-1).text, /IN 12000 · OUT 3000 · CACHE R 108000 W 0 · COST \$0\.0861 · HIT 80%/);
 });
