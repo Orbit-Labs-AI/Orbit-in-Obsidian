@@ -23,8 +23,9 @@ export function createDiagramRenderer() {
         cache.set(source, { art: art ?? null, cost });
         bytes += cost;
         while (cache.size > 128 || bytes > 2 * 1024 * 1024) {
-          const oldest = cache.keys().next().value!;
-          bytes -= cache.get(oldest)!.cost;
+          const oldest = cache.keys().next().value;
+          if (oldest === undefined) break;
+          bytes -= cache.get(oldest)?.cost ?? 0;
           cache.delete(oldest);
         }
       }

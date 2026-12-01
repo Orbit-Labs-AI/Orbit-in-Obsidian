@@ -38,7 +38,9 @@ export function heading(tui: Tui, theme: MarkdownTheme, level: number, title: st
   const titles = [...title];
   while (titles.length && !tui.visibleWidth(titles.at(-1) ?? '')) titles.pop();
   const desired = ['', '', '▌ ', '  ▸ ', '    · ', '      › '][level - 1] ?? '';
-  const prefix = width >= 12 ? desired : level >= 3 && width >= 5 ? '› ' : '';
+  let prefix = '';
+  if (width >= 12) prefix = desired;
+  else if (level >= 3 && width >= 5) prefix = '› ';
   const indent = ' '.repeat(tui.visibleWidth(prefix));
   const lines = titles.flatMap(line => tui.wrapTextWithAnsi(line, Math.max(1, width - indent.length)))
     .map((line, index) => theme.heading(index === 0 ? prefix : indent) + line);
@@ -76,8 +78,14 @@ export function list(tui: Tui, token: Token, width: number, theme: MarkdownTheme
   items.forEach((item, index) => {
     const indent = ' '.repeat(Math.min(baseIndent, Math.max(0, width - 5)));
     const original = /^(?: {0,3})(\d{1,9}[.)]|[-+*])(?:[ \t]+|$)/.exec(item.raw)?.[1];
-    const bullet = preserve && original ? original : token.ordered ? `${start + index}.` : ['•', '◦', '▪'][depth % 3];
-    const marker = item.task && !preserve ? (item.checked ? '☑' : '☐') : bullet + (item.task ? ` [${item.checked ? 'x' : ' '}]` : '');
+    let bullet: string;
+    if (preserve && original) bullet = original;
+    else if (token.ordered) bullet = `${start + index}.`;
+    else bullet = ['•', '◦', '▪'][depth % 3];
+    let marker: string;
+    if (item.task && !preserve) marker = item.checked ? '☑' : '☐';
+    else if (item.task) marker = `${bullet} [${item.checked ? 'x' : ' '}]`;
+    else marker = bullet;
     const prefix = indent + theme.listBullet(marker + ' ');
     const prefixWidth = tui.visibleWidth(prefix);
     const available = Math.max(1, width - prefixWidth);
@@ -138,7 +146,9 @@ export function table(tui: Tui, token: Token, width: number, theme: MarkdownThem
         const value = tui.truncateToWidth(cell[line] ?? '', widths[column], '');
         const spare = Math.max(0, widths[column] - tui.visibleWidth(value));
         const alignment = token.align?.[column];
-        const left = alignment === 'right' ? spare : alignment === 'center' ? Math.floor(spare / 2) : 0;
+        let left = 0;
+        if (alignment === 'right') left = spare;
+        else if (alignment === 'center') left = Math.floor(spare / 2);
         return ' ' + ' '.repeat(left) + (rowIndex === 0 ? theme.bold(value) : value) + RESET + ' '.repeat(spare - left) + ' ';
       });
       result.push(theme.codeBlockBorder('│') + pieces.join(theme.codeBlockBorder('│')) + theme.codeBlockBorder('│'));

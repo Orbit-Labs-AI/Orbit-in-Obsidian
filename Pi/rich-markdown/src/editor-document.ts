@@ -17,7 +17,8 @@ const parser = new Marked({ extensions: [{
   name: 'editorMath', level: 'block',
   start(source: string) {
     const match = /(?:^|\n) {0,3}(?:\$\$|\\\[)/.exec(source);
-    return match ? match.index + (match[0].startsWith('\n') ? 1 : 0) : undefined;
+    if (!match) return undefined;
+    return match.index + (match[0].startsWith('\n') ? 1 : 0);
   },
   tokenizer(source: string) {
     const opening = /^ {0,3}(\$\$|\\\[)/.exec(source);
@@ -74,7 +75,8 @@ export function editorBlocks(source: string): EditorBlock[] | undefined {
     add(nextLine, first - 1, true, true);
     if (token.type === 'def') definitions.push(raw);
     const fence = /^ {0,3}(`{3,}|~{3,})/.exec(raw)?.[1];
-    const closed = !fence || raw.split('\n').length > 1 && new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[ \\t]*$`).test(lines[last]);
+    const closingFence = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(lines[last])?.[1];
+    const closed = !fence || (raw.split('\n').length > 1 && Boolean(closingFence && closingFence[0] === fence[0] && closingFence.length >= fence.length));
     const plain = token.type === 'paragraph' && (token.tokens ?? []).every(part => part.type === 'text') &&
       !/\$|\\[([]/.test(raw) && !images.some(line => line >= first && line <= last);
     add(first, last, plain || token.type === 'html' || token.type === 'def' ||

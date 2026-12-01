@@ -19,7 +19,7 @@ const ERROR = 'Visual could not be rendered safely.';
 const INVALID_KEY = createHash('sha256').update('invalid-visual-request').digest('hex');
 const exec = promisify(execFile);
 const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
-const milliseconds = (value: number | undefined, max: number) => Number.isFinite(value) ? Math.max(1, Math.min(max, value!)) : max;
+const milliseconds = (value: number | undefined, max: number) => value !== undefined && Number.isFinite(value) ? Math.max(1, Math.min(max, value)) : max;
 
 /** Identity includes start time and direct-parent ownership, never process args
  * or environment. PID-only or process-name-wide kills are forbidden. */
@@ -161,7 +161,7 @@ export class VisualCache {
       this.cache.set(key, cached);
       const frame = cached.frame;
       return { state: 'ready', key, frame: { ...frame, view: { ...frame.view },
-        thumbnail: { ...frame.thumbnail, pixels: frame.thumbnail.pixels.slice() } } };
+        thumbnail: { ...frame.thumbnail, pixels: new Uint8Array(frame.thumbnail.pixels) } } };
     }
     const until = this.negative.get(key);
     if (until !== undefined && until > this.now()) return this.error(key);
@@ -193,7 +193,11 @@ export class VisualCache {
     for (const [old, expires] of this.negative) if (expires <= now) this.negative.delete(old);
     this.negative.delete(key);
     this.negative.set(key, now + this.negativeMs);
-    while (this.negative.size > VISUAL_LIMITS.negativeEntries) this.negative.delete(this.negative.keys().next().value!);
+    while (this.negative.size > VISUAL_LIMITS.negativeEntries) {
+      const oldest = this.negative.keys().next().value;
+      if (oldest === undefined) break;
+      this.negative.delete(oldest);
+    }
   }
   private finish(job: Job, frame?: VisualFrame) {
     if (this.disposed || this.active !== job) return;
@@ -207,8 +211,9 @@ export class VisualCache {
       this.cache.set(job.key, { frame, bytes });
       this.bytes += bytes;
       while (this.cache.size > VISUAL_LIMITS.cacheEntries || this.bytes > VISUAL_LIMITS.cacheBytes) {
-        const oldest = this.cache.keys().next().value!;
-        this.bytes -= this.cache.get(oldest)!.bytes;
+        const oldest = this.cache.keys().next().value;
+        if (oldest === undefined) break;
+        this.bytes -= this.cache.get(oldest)?.bytes ?? 0;
         this.cache.delete(oldest);
         this.rememberError(oldest); // Avoid eviction/repaint loops in a large static transcript.
       }
@@ -235,11 +240,11 @@ export class VisualCache {
   }
   private ownBrowser(record: WorkerRecord, message: { pid?: number; profile?: string }) {
     const pid = message.pid;
-    if (!Number.isSafeInteger(pid) || pid! <= 1 || !privateProfile(message.profile) || record.owner) {
+    if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 1 || !privateProfile(message.profile) || record.owner) {
       try { record.worker.postMessage({ type: 'browser-owned', pid, ok: false }); } catch { /* Retiring worker. */ }
       return;
     }
-    const owner: Owner = { pid: pid!, profile: message.profile };
+    const owner: Owner = { pid, profile: message.profile };
     record.owner = owner;
     record.identifying = (async () => {
       owner.identity = await (this.options.identifyBrowser ?? browserIdentity)(owner.pid).catch(() => undefined);
@@ -336,7 +341,8 @@ export class VisualCache {
     if (this.disposed || this.disabled || this.retiring || this.active || !this.queue.length) return;
     const record = this.ensureWorker();
     if (!record) return;
-    const job = this.queue.shift()!;
+    const job = this.queue.shift();
+    if (!job) return;
     this.active = job;
     job.started = this.now();
     this.timer = setTimeout(() => {

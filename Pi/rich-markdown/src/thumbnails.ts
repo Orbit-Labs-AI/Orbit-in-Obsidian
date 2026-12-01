@@ -50,13 +50,15 @@ export function renderThumbnail(thumbnail: Thumbnail, colors: Colors, canvas?: R
     for (let x = 0; x < width; x++) {
       const top = pixel(x, y);
       const bottom = pixel(x, y + 1);
-      if (top === null && bottom === null) {
-        setBackground(null);
-        line += ' ';
-      } else if (top === null) {
-        setForeground(bottom!);
-        setBackground(null);
-        line += '▄';
+      if (top === null) {
+        if (bottom === null) {
+          setBackground(null);
+          line += ' ';
+        } else {
+          setForeground(bottom);
+          setBackground(null);
+          line += '▄';
+        }
       } else {
         setForeground(top);
         setBackground(bottom);

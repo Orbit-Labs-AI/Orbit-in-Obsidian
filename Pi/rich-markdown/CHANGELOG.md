@@ -2,6 +2,12 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.0.14 — 2026-12-02
+
+### Changed
+
+- Eliminate all remaining static-analysis errors and warnings across the entire Rich Markdown codebase (all 19 remaining TypeScript modules, ESM workers, and helper scripts): replace inert `template.innerHTML` parsing in the headless Mermaid browser worker with `DOMParser.parseFromString(..., 'text/html')`, replace dynamic `RegExp` construction in editor block/raw-tag detection with static literal regexes, wrap `URL` and `JSON.parse` calls with explicit error handling, replace bare `object` parameters with `WeakKey` plus documented `SAFETY:` invariants, and clear all non-null assertions, nested ternaries, index-loop, and SVG namespace lint findings with zero rendered-output or runtime behavior change.
+
 ## 0.0.13 — 2026-12-02
 
 ### Changed
