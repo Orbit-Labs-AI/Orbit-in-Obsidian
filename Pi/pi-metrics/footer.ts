@@ -21,6 +21,8 @@ export interface FooterState {
   retainedEffectiveTps?: number | null;
   context: ContextUsage | null;
   totals: Totals;
+  /** Active branch's latest real cache hit percentage (0..100), or null when unavailable. */
+  cacheHit?: number | null;
   statuses: ReadonlyMap<string, string>;
   recordingError?: boolean;
   collapsed?: boolean;
@@ -52,9 +54,15 @@ export function formatRate(tps: number | null): string {
   return tps === null ? "—" : `${tps.toFixed(1)} tok/s`;
 }
 
+export function formatCacheHit(hit: number | null): string {
+  return hit === null || !Number.isFinite(hit) ? "—" : `${hit.toFixed(0)}%`;
+}
+
 function shortPath(cwd: string): string {
   const path = relative(homedir(), cwd);
-  return path === "" ? "~" : !isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`) ? `~${sep}${path}` : cwd;
+  if (path === "") return "~";
+  if (!isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`)) return `~${sep}${path}`;
+  return cwd;
 }
 
 /** Never grow the footer on resize. Omitted groups stay available in /metrics details. */
@@ -99,8 +107,10 @@ function modelName(state: FooterState): string {
 function location(state: FooterState, theme: Theme, width: number): string {
   if (width <= 0) return "";
   const path = clean(shortPath(state.cwd));
-  const clipped = visibleWidth(path) <= width ? path : width < 2 ? "…" :
-    "…" + sliceByColumn(path, visibleWidth(path) - width + 1, width - 1, true);
+  let clipped: string;
+  if (visibleWidth(path) <= width) clipped = path;
+  else if (width < 2) clipped = "…";
+  else clipped = "…" + sliceByColumn(path, visibleWidth(path) - width + 1, width - 1, true);
   let text = theme.fg("accent", theme.bold(clipped));
   for (const detail of [state.branch ? `⎇ ${clean(state.branch)}` : "", clean(state.name ?? "")].filter(Boolean)) {
     const next = text + theme.fg("dim", " · ") + theme.fg("muted", detail);
@@ -132,17 +142,26 @@ function statusLine(items: Status[], theme: Theme, width: number): string {
   return fitGroups(items.map(item => theme.fg(item.warning ? "warning" : "muted", item.text)), width, theme);
 }
 
+function contextColorFor(percent: number | null | undefined): Color {
+  if (percent != null && percent >= 90) return "error";
+  if (percent != null && percent >= 70) return "warning";
+  return "accent";
+}
+
 function header(state: FooterState, theme: Theme, width: number, activeStatuses: Status[]): FooterLayout {
   const arrow = state.collapsed ? "▸" : "▾";
-  const label = width >= 72 ? `[${arrow} ${state.collapsed ? "Expand" : "Collapse"}]` : width >= 3 ? `[${arrow}]` : arrow;
+  const actionLabel = state.collapsed ? "Expand" : "Collapse";
+  let label: string;
+  if (width >= 72) label = `[${arrow} ${actionLabel}]`;
+  else if (width >= 3) label = `[${arrow}]`;
+  else label = arrow;
   const toggleWidth = visibleWidth(label);
   const available = Math.max(0, width - toggleWidth - 2);
   if (state.collapsed) {
     const p = performanceValues(state);
     const percent = state.context?.percent;
     const high = percent != null && percent >= 70;
-    const context = theme.fg(percent != null && percent >= 90 ? "error" : high ? "warning" : "accent",
-      `◫ CTX ${percent == null ? "?" : Number(percent.toFixed(1))}%`);
+    const context = theme.fg(contextColorFor(percent), `◫ CTX ${percent == null ? "?" : Number(percent.toFixed(1))}%`);
     const performance = `${theme.fg("muted", "TTFT")} ${theme.bold(p.ttft)}  ${theme.fg("success", "TPS")} ${theme.bold(p.rate === null ? "—" : p.rate.toFixed(1))}${p.qualifier}${p.failure}`;
     const groups = [performance, ...(high ? [context] : []),
       ...activeStatuses.map(s => theme.fg(s.warning ? "warning" : "muted", s.text)),
@@ -173,13 +192,21 @@ function performanceValues(state: FooterState) {
   const activity = state.run;
   const waiting = activity?.state === "running" && activity.ttftMs === null && activity.elapsedMs !== null;
   const ttft = waiting ? `… ${formatTime(activity.elapsedMs)}` : formatTime(activity?.ttftMs ?? null);
-  const rate = activity ? activity.effectiveTps : state.latest ? effectiveRate(state.latest) : null;
+  let rate: number | null;
+  if (activity) rate = activity.effectiveTps;
+  else if (state.latest) rate = effectiveRate(state.latest);
+  else rate = null;
   const retained = rate === null && state.retainedEffectiveTps != null;
-  const qualifier = retained ? " · last" : state.active ? " · pending" : activity?.state === "running" ? " · so far" : "";
+  let qualifier = "";
+  if (retained) qualifier = " · last";
+  else if (state.active) qualifier = " · pending";
+  else if (activity?.state === "running") qualifier = " · so far";
   const sameActivity = !activity || (state.latest?.schemaVersion === 2 && state.latest.runId === activity.runId);
-  const failure = activity?.aborted ? " · aborted"
-    : !state.active && sameActivity && state.latest && ["error", "aborted", "deferred"].includes(state.latest.stopReason)
-      ? ` · ${state.latest.stopReason}` : activity?.state === "interrupted" ? " · incomplete" : "";
+  let failure = "";
+  if (activity?.aborted) failure = " · aborted";
+  else if (!state.active && sameActivity && state.latest && ["error", "aborted", "deferred"].includes(state.latest.stopReason)) {
+    failure = ` · ${state.latest.stopReason}`;
+  } else if (activity?.state === "interrupted") failure = " · incomplete";
   return { ttft, rate: rate ?? state.retainedEffectiveTps ?? null, qualifier, failure };
 }
 
@@ -211,13 +238,22 @@ function usageGroups(state: FooterState, theme: Theme): string[] {
   const chip = chips(theme);
   const context = state.context;
   const percent = context?.percent ?? null;
-  const contextColor = percent !== null && percent >= 90 ? "error" : percent !== null && percent >= 70 ? "warning" : "accent";
+  const contextColor = contextColorFor(percent);
   const filled = percent === null ? 0 : Math.max(0, Math.min(6, Math.round(percent / 100 * 6)));
   const bar = percent === null ? "······" : "━".repeat(filled) + "╌".repeat(6 - filled);
-  const capacity = context ? `${context.tokens === null ? "?" : formatTokens(context.tokens)}/${formatTokens(context.contextWindow)}` : "?/?";
+  const usedTokens = context && context.tokens !== null ? formatTokens(context.tokens) : "?";
+  const capacity = context ? `${usedTokens}/${formatTokens(context.contextWindow)}` : "?/?";
   const contextText = `${percent === null ? "?" : percent.toFixed(1)}% · ${capacity}`;
-  const prompt = state.latest ? state.latest.usage.input + state.latest.usage.cacheRead + state.latest.usage.cacheWrite : 0;
-  const hit = prompt > 0 ? `${(state.latest!.usage.cacheRead / prompt * 100).toFixed(0)}%` : "—";
+  let hitValue: number | null;
+  if (state.cacheHit !== undefined) {
+    hitValue = state.cacheHit;
+  } else if (state.latest) {
+    const prompt = state.latest.usage.input + state.latest.usage.cacheRead + state.latest.usage.cacheWrite;
+    hitValue = prompt > 0 ? (state.latest.usage.cacheRead / prompt) * 100 : null;
+  } else {
+    hitValue = null;
+  }
+  const hit = formatCacheHit(hitValue);
   return [
     `${theme.fg(contextColor, "◫")} ${theme.fg("muted", "CTX")} ${theme.fg(contextColor, bar)} ${theme.fg("text", theme.bold(contextText))}`,
     chip("◇", "COST", `$${state.totals.cost.toFixed(3)}`),
@@ -237,8 +273,9 @@ export function layoutFooter(state: FooterState, theme: Theme, width: number): F
     const status = statusLine(activeStatuses, theme, statusWidth);
     const usageWidth = Math.max(0, width - (status ? statusWidth + 3 : 0));
     const usage = fitGroups(usageGroups(state, theme), usageWidth, theme);
-    layout.lines.push(status ? usageWidth < 4 ? statusLine(activeStatuses, theme, width) :
-      usage + " ".repeat(Math.max(0, usageWidth - visibleWidth(usage))) + theme.fg("dim", " │ ") + status : usage);
+    if (!status) layout.lines.push(usage);
+    else if (usageWidth < 4) layout.lines.push(statusLine(activeStatuses, theme, width));
+    else layout.lines.push(usage + " ".repeat(Math.max(0, usageWidth - visibleWidth(usage))) + theme.fg("dim", " │ ") + status);
   }
   layout.lines = layout.lines.map(line => truncateToWidth(line, width, "…"));
   return layout;
@@ -263,8 +300,8 @@ export function agentDetails(view: AgentView): string[] {
 
 function reportedTotals(summary: TranslatorSummary | TranslatorSummary["groups"][number]): string {
   const t = summary.totals;
-  return t ? `IN ${t.input} · OUT ${t.output} · CACHE R ${t.cacheRead} W ${t.cacheWrite} · COST $${t.cost}`
-    : summary.reported ? "Reported totals unavailable (numeric range exceeded)." : "Usage unreported — not free.";
+  if (t) return `IN ${t.input} · OUT ${t.output} · CACHE R ${t.cacheRead} W ${t.cacheWrite} · COST $${t.cost}`;
+  return summary.reported ? "Reported totals unavailable (numeric range exceeded)." : "Usage unreported — not free.";
 }
 
 /** Receipt-only amounts, never a combined native + Translator total or a performance measurement. */

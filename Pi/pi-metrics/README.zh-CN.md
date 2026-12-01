@@ -4,7 +4,7 @@
 
 为 Pi 提供可观测的活动延迟、包含推理用量但**排除 TTFT 的解码速度估计**，以及快速、实时变化的近似已观测流速率。显式接入的 bridge 可为子 SDK 会话及其他 agent 提供独立归属的请求 TTFT／TPS；兼容的 `subagent` 工具 details 在没有计时时提供仅用量报告。数值测量保存在 Pi 会话中。存在兼容的逐次尝试收据时，`/metrics` 和详情还会独立显示 **Translator reported usage（Translator 已报告用量）**；原生总量仍保持原生口径。扩展不修改提示词、不包装 provider、不额外调用模型，也不尝试恢复模型的私有推理内容。
 
-**版本：** `0.0.10`；父会话测量 schema 为 **2**，agent 事件契约为 **1**。`/metrics` 使用 Pi 1.6.1 的 `after_provider_response` 事件，按状态码汇总当前分支观测到的 HTTP 4xx/5xx 尝试。一次重试不等于一个失败回合。只保存状态码，不保存响应头或正文；延迟和用量统计不变。覆盖范围取决于传输方式。 参见[更新日志](CHANGELOG.zh-CN.md)。
+**版本：** `0.0.11`；父会话测量 schema 为 **2**，agent 事件契约为 **1**。Antigravity/agy 桥接模型（ACP 与 `-p`/stream-json）现可从 Pi 模型注册表解析标准价目表计费（不给免费本地模型计费），排除合成 ACP Gate-B `toolUse` 估算，并在停靠 `toolUse` 回合期间于页脚和 `/metrics` 中保留当前分支最近一次真实缓存命中率。参见[更新日志](CHANGELOG.zh-CN.md)。
 
 ## 环境要求
 
@@ -17,13 +17,13 @@
 确认 npm 发布后，加载固定版本的包，仅本次使用，不注册持久安装：
 
 ```sh
-pi -e npm:@orbit-labs-ai/pi-metrics@0.0.10
+pi -e npm:@orbit-labs-ai/pi-metrics@0.0.11
 ```
 
 如需只记录、不替换页脚：
 
 ```sh
-pi -e npm:@orbit-labs-ai/pi-metrics@0.0.10 --metrics-no-footer
+pi -e npm:@orbit-labs-ai/pi-metrics@0.0.11 --metrics-no-footer
 ```
 
 发布前，或进行源码开发时，改在**仓库根目录**加载：
@@ -39,7 +39,7 @@ pi -e ./Pi/pi-metrics/index.ts
 维护者确认 npm 可获取后：
 
 ```sh
-pi install npm:@orbit-labs-ai/pi-metrics@0.0.10
+pi install npm:@orbit-labs-ai/pi-metrics@0.0.11
 ```
 
 Pi 将包安装到其托管 npm 目录，并注册到个人 Pi 设置。新建会话，或在空闲时执行 `/reload`。精确版本已**固定**：`pi update --extensions` 会核对安装状态，但不会将其提升到新版本。更新需要明确指定新版本；不要替换活跃会话正在使用的文件，也不要加载两份副本。
@@ -364,7 +364,7 @@ npm --prefix Pi/pi-metrics run typecheck
 对于固定 npm 版本示例：
 
 ```sh
-pi remove npm:@orbit-labs-ai/pi-metrics@0.0.10
+pi remove npm:@orbit-labs-ai/pi-metrics@0.0.11
 ```
 
 对于本地副本示例：

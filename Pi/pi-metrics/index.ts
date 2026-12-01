@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { agentDetails, footerDetails, formatRate, formatTime, layoutFooter, NATIVE_ACCOUNTING_NOTE, translatorDetails, type FooterState } from "./footer.ts";
+import { agentDetails, footerDetails, formatCacheHit, formatRate, formatTime, layoutFooter, NATIVE_ACCOUNTING_NOTE, translatorDetails, type FooterState } from "./footer.ts";
 import { AGENT_EVENT, AgentLedger, branchDelegations, DELEGATION_ENTRY, subagentUsage, type AgentView } from "./agents.ts";
 import { translatorUsage } from "./translator.ts";
 import {
-  branchRecords, branchRuns, ENTRY_TYPE, RUN_ENTRY_TYPE, TRACE_ENTRY_TYPE, isDeltaKind, lastEffectiveRate, makeRecord, mean, REFRESH_MS,
-  RequestMeter, RunMeter, SAMPLE_CHUNK_SIZE, sessionTotals, snapshotContext, summarize,
-  type Measurement, type MetricRecord, type RequestRecord, type RunRecord,
+  branchCacheHit, branchRecords, branchRuns, createCostLookup, ENTRY_TYPE, isDeltaKind, isSyntheticAgyUsage, lastEffectiveRate, makeRecord, mean, REFRESH_MS,
+  RequestMeter, RUN_ENTRY_TYPE, RunMeter, SAMPLE_CHUNK_SIZE, sessionTotals, snapshotContext, summarize, TRACE_ENTRY_TYPE,
+  type CostLookup, type Measurement, type MetricRecord, type RequestRecord, type RunRecord,
 } from "./metrics.ts";
 
 interface RequestIdentity { requestId: string; runId: string; requestIndex: number; requestStartOffsetMs: number | null }
@@ -14,11 +14,25 @@ const SAVE_FAILED = "Pi Metrics could not save measurements.";
 // Trace kinds Pi Metrics writes, besides request and activity records.
 type TraceKind = "samples" | "request_start" | "first_observation" | "response_checkpoint" | "request_interrupted" | "provider_http_error" | "tool_start" | "tool_end";
 
+function costLookupFor(ctx: ExtensionContext): CostLookup | undefined {
+  try {
+    const models = ctx.modelRegistry?.getAll();
+    return models?.length ? createCostLookup(models) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function formatSummaryCost(cost: number): string {
+  return `${Number.isFinite(cost) ? Number(cost.toFixed(6)) : 0}`;
+}
+
 /** The `/metrics` summary of the active branch. */
 function branchSummary(ctx: ExtensionContext, agents: AgentView): string {
   const branch = ctx.sessionManager.getBranch(), records = branchRecords(branch);
   const summary = summarize(records), runs = branchRuns(branch, records);
-  const entries = ctx.sessionManager.getEntries(), totals = sessionTotals(entries);
+  const entries = ctx.sessionManager.getEntries(), totals = sessionTotals(entries, costLookupFor(ctx));
+  const hit = branchCacheHit(branch);
   const errors = new Map<number, number>();
   for (const entry of branch) {
     if (entry.type !== "custom" || entry.customType !== TRACE_ENTRY_TYPE) continue;
@@ -38,7 +52,7 @@ function branchSummary(ctx: ExtensionContext, agents: AgentView): string {
     ...(errors.size ? ["Observed provider HTTP errors (attempts, not failed turns): " +
       [...errors].sort(([a], [b]) => a - b).map(([status, count]) => `${status} × ${count}`).join(", ")] : []),
     "", "Native usage · whole session (all branches)",
-    `IN ${totals.input} · OUT ${totals.output} · CACHE R ${totals.cacheRead} W ${totals.cacheWrite} · COST $${totals.cost}`,
+    `IN ${totals.input} · OUT ${totals.output} · CACHE R ${totals.cacheRead} W ${totals.cacheWrite} · COST $${formatSummaryCost(totals.cost)} · HIT ${formatCacheHit(hit)}`,
     NATIVE_ACCOUNTING_NOTE,
     "", ...translatorDetails(translatorUsage(entries)),
     "", ...agentDetails(agents),
@@ -71,7 +85,7 @@ export default function metricsExtension(pi: ExtensionAPI): void {
   let redraw: (() => void) | undefined;
   let footerEnabled = true, footerCollapsed = false, recordingError = false;
   let footerSnapshot: (() => FooterState) | undefined;
-  let stats: { key: string; totals: ReturnType<typeof sessionTotals>; context: ReturnType<typeof snapshotContext> } | undefined;
+  let stats: { key: string; costLookup: CostLookup | undefined; totals: ReturnType<typeof sessionTotals>; context: ReturnType<typeof snapshotContext>; cacheHit: number | null } | undefined;
 
   pi.registerFlag("metrics-no-footer", { description: "Record Pi Metrics without replacing the footer", type: "boolean", default: false });
 
@@ -99,19 +113,33 @@ export default function metricsExtension(pi: ExtensionAPI): void {
   function persist(type: string, data: unknown, ctx: ExtensionContext): void {
     if (!save(type, data, ctx)) throw new Error(SAVE_FAILED);
   }
-  const trace = (kind: TraceKind, data: object, ctx: ExtensionContext) => persist(TRACE_ENTRY_TYPE, { schemaVersion: 2, kind, ...data }, ctx);
+  const trace = (kind: TraceKind, data: Record<string, unknown>, ctx: ExtensionContext) => persist(TRACE_ENTRY_TYPE, { schemaVersion: 2, kind, ...data }, ctx);
   function getStats(ctx: ExtensionContext) {
-    const key = `${ctx.sessionManager.getSessionId()}/${ctx.sessionManager.getLeafId()}/${ctx.model?.provider}/${ctx.model?.id}`;
-    if (stats?.key !== key) stats = { key, totals: sessionTotals(ctx.sessionManager.getEntries()), context: snapshotContext(ctx.getContextUsage()) };
+    const entries = ctx.sessionManager.getEntries();
+    const key = `${ctx.sessionManager.getSessionId()}/${ctx.sessionManager.getLeafId()}/${entries.length}/${ctx.model?.provider}/${ctx.model?.id}`;
+    if (stats?.key !== key) {
+      const costLookup = costLookupFor(ctx);
+      stats = {
+        key, costLookup,
+        totals: sessionTotals(entries, costLookup),
+        context: snapshotContext(ctx.getContextUsage()),
+        cacheHit: branchCacheHit(ctx.sessionManager.getBranch()),
+      };
+    }
     return stats;
   }
   function displayState(ctx: ExtensionContext): FooterState {
     const current = getStats(ctx);
+    let cacheHit = current.cacheHit;
+    if (latest && !latest.messageEntryId && !isSyntheticAgyUsage(latest)) {
+      const prompt = latest.usage.input + latest.usage.cacheRead + latest.usage.cacheWrite;
+      if (prompt > 0) cacheHit = (latest.usage.cacheRead / prompt) * 100;
+    }
     return {
       cwd: ctx.cwd, branch: null, name: ctx.sessionManager.getSessionName(),
       model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "no model", thinking: ctx.thinkingLevel,
       active: meter?.view(), latest, run: run?.view() ?? latestRun, retainedEffectiveTps,
-      context: current.context, totals: current.totals, statuses: new Map(), recordingError, collapsed: footerCollapsed, agents: agentView(),
+      context: current.context, totals: current.totals, cacheHit, statuses: new Map(), recordingError, collapsed: footerCollapsed, agents: agentView(),
     };
   }
   function toggleFooter(): void {
@@ -345,7 +373,8 @@ export default function metricsExtension(pi: ExtensionAPI): void {
     // batch remains in the request's inline samples instead of being silently dropped.
     flushSamples(ctx, true);
     completed = request.view(true);
-    latest = makeRecord(completed, event.message, "", undefined, getStats(ctx).totals, identity);
+    const current = getStats(ctx);
+    latest = makeRecord(completed, event.message, "", undefined, current.totals, identity, current.costLookup);
     attachRecordDetails(latest);
     meter = undefined;
     // Provisional: later message_end transformers may still change the reported usage.
@@ -385,7 +414,8 @@ export default function metricsExtension(pi: ExtensionAPI): void {
     if (event.message.role !== "assistant" || !completed || saved.has(event.messageEntryId)) return;
     context = ctx;
     stats = undefined;
-    latest = makeRecord(completed, event.message, event.messageEntryId, ctx.getContextUsage(), getStats(ctx).totals, identity);
+    const current = getStats(ctx);
+    latest = makeRecord(completed, event.message, event.messageEntryId, ctx.getContextUsage(), current.totals, identity, current.costLookup);
     attachRecordDetails(latest);
     persist(ENTRY_TYPE, latest, ctx);
     saved.add(event.messageEntryId);

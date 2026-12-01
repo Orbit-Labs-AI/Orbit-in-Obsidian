@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 Observed activity latency, a reasoning-inclusive **decode-speed estimate excluding TTFT**, and a quick, real-time approximate observed-stream rate for Pi. An opt-in bridge adds separately attributed request TTFT/TPS for child SDK sessions and other agents; compatible `subagent` tool details provide usage-only reports when timing is unavailable. Numerical measurements stay in Pi's session storage. `/metrics` and details also show **Translator reported usage** separately when compatible per-attempt receipts are present; native totals remain native. The extension does not change prompts, wrap providers, make extra model calls, or attempt to recover private model reasoning.
 
-**Version:** `0.0.10`; parent measurement schema **2**, agent event contract **1**. `/metrics` groups observed HTTP 4xx/5xx attempts by status on the active branch using Pi 1.6.1’s `after_provider_response` event. A retry is not a failed turn. Only the status code is saved, never headers or bodies; latency and usage accounting are unchanged. Coverage depends on the transport. See the [changelog](CHANGELOG.md).
+**Version:** `0.0.11`; parent measurement schema **2**, agent event contract **1**. Antigravity/agy bridge models (ACP and `-p`/stream-json) now resolve canonical catalog pricing from Pi's model registry without pricing free local models, exclude synthetic ACP Gate-B `toolUse` estimates from totals/cache HIT, and retain the active branch's latest real cache HIT across parked `toolUse` turns in both the footer and `/metrics`. See the [changelog](CHANGELOG.md).
 
 ## Requirements
 
@@ -17,13 +17,13 @@ Observed activity latency, a reasoning-inclusive **decode-speed estimate excludi
 After npm publication is confirmed, load the pinned package for one invocation without registering an installation:
 
 ```sh
-pi -e npm:@orbit-labs-ai/pi-metrics@0.0.10
+pi -e npm:@orbit-labs-ai/pi-metrics@0.0.11
 ```
 
 To record without replacing the footer:
 
 ```sh
-pi -e npm:@orbit-labs-ai/pi-metrics@0.0.10 --metrics-no-footer
+pi -e npm:@orbit-labs-ai/pi-metrics@0.0.11 --metrics-no-footer
 ```
 
 Before publication, or for source development, load from the **repository root** instead:
@@ -39,7 +39,7 @@ The source command also accepts `--metrics-no-footer`. Do not load a second copy
 After the maintainer confirms npm availability:
 
 ```sh
-pi install npm:@orbit-labs-ai/pi-metrics@0.0.10
+pi install npm:@orbit-labs-ai/pi-metrics@0.0.11
 ```
 
 Pi installs the package in its managed npm directory and registers it in your personal Pi settings. Start a new session or use `/reload` when idle. The exact version is **pinned**: `pi update --extensions` reconciles it but does not advance it to a newer version. Updating requires an explicit new version specification; do not replace files used by active sessions or load two copies.
@@ -364,7 +364,7 @@ npm --prefix Pi/pi-metrics run typecheck
 For the pinned npm example:
 
 ```sh
-pi remove npm:@orbit-labs-ai/pi-metrics@0.0.10
+pi remove npm:@orbit-labs-ai/pi-metrics@0.0.11
 ```
 
 For the local-copy example:
