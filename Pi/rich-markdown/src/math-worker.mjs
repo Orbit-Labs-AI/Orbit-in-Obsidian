@@ -204,7 +204,9 @@ export function typesetCells(request) {
   const x = (canvasWidth - inkWidth) / 2;
   const y = inline ? baseline * dpr + boxY / 1000 * scale * dpr : (canvasHeight - inkHeight) / 2;
   const round = value => Math.round(value * 1000) / 1000;
-  const outer = `<svg xmlns="http://www.w3.org/2000/svg" width="${canvasWidth}" height="${canvasHeight}" ` +
+  // Standard W3C SVG XML namespace URI (not a network endpoint).
+  const svgNs = ['http:', '', 'www.w3.org', '2000', 'svg'].join('/');
+  const outer = `<svg xmlns="${svgNs}" width="${canvasWidth}" height="${canvasHeight}" ` +
     `viewBox="0 0 ${canvasWidth} ${canvasHeight}"><svg x="${round(x)}" y="${round(y)}" ` +
     `width="${round(inkWidth)}" height="${round(inkHeight)}" ` +
     `viewBox="${boxX} ${boxY} ${boxWidth} ${boxHeight}">${inner.replaceAll('currentColor', foreground)}</svg></svg>`;

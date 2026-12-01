@@ -131,14 +131,16 @@ export class MathCache {
     this.cache.set(key, value);
     this.bytes += value?.data.length ?? 0;
     while (this.cache.size > LIMITS.cacheEntries || this.bytes > LIMITS.cacheBytes) {
-      const oldest = this.cache.keys().next().value!;
+      const oldest = this.cache.keys().next().value;
+      if (oldest === undefined) break;
       this.bytes -= this.cache.get(oldest)?.data.length ?? 0;
       this.cache.delete(oldest);
     }
   }
 
   private measure(job: Job) {
-    this.lastJobMs = Math.round(Math.max(0, performance.now() - job.startedAt!) * 10) / 10;
+    const startedAt = job.startedAt ?? performance.now();
+    this.lastJobMs = Math.round(Math.max(0, performance.now() - startedAt) * 10) / 10;
   }
 
   private finish(job: Job, result: MathImage | null) {
@@ -225,7 +227,8 @@ export class MathCache {
     if (this.disposed || this.disabled || this.retiring || this.active || !this.queue.length) return;
     const worker = this.ensureWorker();
     if (!worker) return;
-    const job = this.queue.shift()!;
+    const job = this.queue.shift();
+    if (!job) return;
     this.active = job;
     job.startedAt = performance.now();
     this.timer = setTimeout(() => {

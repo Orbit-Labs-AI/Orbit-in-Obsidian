@@ -151,17 +151,17 @@ Existing local copies do not auto-update: remove their exact registration when i
 
 ### Rich Markdown (richmd)
 
-**Rich Markdown 0.0.13** Direct Rex sessions now use Kitty Unicode graphics placeholders for Mermaid diagrams, math formulas and local image previews, and `/rich-markdown setup` recognizes Rex as already capable. Rich input also preserves `[Image #N]` markers alongside `[paste #N]`.
+**Rich Markdown 0.0.14** Clears all remaining static-analysis errors and warnings across every TypeScript module, ESM worker and helper script (inert `DOMParser` SVG parsing, static literal regexes, explicit `URL`/`JSON.parse` guards, and `WeakKey` surface hooks) while preserving 0.0.13's direct Rex Kitty graphics and `[Image #N]` rich input support.
 
 [Rich Markdown **0.0.7**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/rich-markdown-v0.0.7) adds block-oriented rich input with source reveal, local list/pair/math completion, an opt-in separate draft dock, and full-engine Mermaid/image previews with a zoom/pan viewer. Mermaid uses installed local Chrome/Chromium without downloading a browser; pixel previews need direct Ghostty/Kitty. Fullscreen wheel/buttons and keyboard controls are supported, not native pinch. Rendering remains display-only; typing assistance explicitly edits draft text. Physical-terminal graphics, IME and Linux execution remain unverified.
 
 Existing installations do not update automatically. For **0.0.10**, **0.0.9**, **0.0.8**, older releases or **local 0.0.7 candidates**, choose either [npm migration](Pi/rich-markdown/README.md#npm-installation-and-upgrades) or a [fresh-directory source upgrade](Pi/rich-markdown/README.md#upgrading-from-006-or-a-local-007-snapshot). Remove/replace only the old registration, preserve filters and the old stable source for rollback, and never load both copies. Stop sessions using a managed npm copy before upgrading it. A matching local version number is not proof that release features or fixes are installed; bare `pi update` updates Pi itself, not just this extension.
 
-The read-only status overlay and explicitly approved guided installation from 0.0.6 remain available. The first repository source, **0.0.4**, was imported under `Pi/rich-markdown`. The original local README records 0.0.1–0.0.3, but their separate snapshots are unavailable; those versions remain documented history, not fabricated tags. After npm version **0.0.13** is published, a first installation with Pi's default npm backend is (check for existing registrations first):
+The read-only status overlay and explicitly approved guided installation from 0.0.6 remain available. The first repository source, **0.0.4**, was imported under `Pi/rich-markdown`. The original local README records 0.0.1–0.0.3, but their separate snapshots are unavailable; those versions remain documented history, not fabricated tags. After npm version **0.0.14** is published, a first installation with Pi's default npm backend is (check for existing registrations first):
 
 ```sh
 pi list
-npm_config_ignore_scripts=true pi install npm:fhgs-pi-rich-markdown@0.0.13
+npm_config_ignore_scripts=true pi install npm:fhgs-pi-rich-markdown@0.0.14
 ```
 
 The npm package omits tests, developer/installer scripts, credentials, history and logs; the guided installer and fully locked dependencies remain source-snapshot options. These commands require publication; preparing this release does not publish it or change live installations. See the [Rich Markdown guide](Pi/rich-markdown/README.md) for npm/source installation, upgrades and removal outside Git, `/rich-markdown` commands, automatic local-image reads, privacy, compatibility and visual-test limits; see the [changelog](Pi/rich-markdown/CHANGELOG.md) for the complete recorded version sequence.

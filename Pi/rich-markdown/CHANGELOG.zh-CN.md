@@ -2,6 +2,12 @@
 
 [English](CHANGELOG.md) | 简体中文
 
+## 0.0.14 — 2026-12-02
+
+### 变更
+
+- 清除 Rich Markdown 全包剩余全部静态分析错误与警告（覆盖其余 19 个 TypeScript 模块、ESM worker 与辅助脚本）：将无头 Mermaid 浏览器 worker 中的惰性 `template.innerHTML` 解析替换为 `DOMParser.parseFromString(..., 'text/html')`，将编辑器块／原始标签检测中的动态 `RegExp` 构造替换为静态字面量正则，为 `URL` 与 `JSON.parse` 调用补充显式错误处理，将裸 `object` 参数改为 `WeakKey` 并补充 `SAFETY:` 不变量说明，同时清除全部非空断言、嵌套三元、索引循环与 SVG 命名空间静态告警，渲染输出与运行时行为保持不变。
+
 ## 0.0.13 — 2026-12-02
 
 ### 变更
