@@ -4,13 +4,14 @@ import { terminalReport } from '../src/terminal.ts';
 
 const base = { protocol: 'kitty', placeholders: true, cell: { widthPx: 9, heightPx: 18 }, showImages: true, fullscreen: false };
 
-test('Ghostty and Kitty use scroll-safe inline and display placeholders', () => {
-  for (const env of [{ TERM_PROGRAM: 'Ghostty' }, { TERM_PROGRAM: 'kitty' }, { KITTY_WINDOW_ID: '7' }]) {
+test('Ghostty, Kitty and Rex use scroll-safe inline and display placeholders', () => {
+  for (const env of [{ TERM_PROGRAM: 'Ghostty' }, { TERM_PROGRAM: 'kitty' }, { TERM_PROGRAM: 'rex' }, { KITTY_WINDOW_ID: '7' }]) {
     const report = terminalReport({ ...base, env });
     assert.equal(report.path, 'kitty-placeholders');
     assert.match(report.reason, /placeholders/u);
     assert.deepEqual(report.setup, []);
   }
+  assert.equal(terminalReport({ ...base, env: { TERM_PROGRAM: 'rex' } }).program, 'Rex');
 });
 
 test('iTerm2 gets display blocks and Apple Terminal gets actionable setup steps', () => {

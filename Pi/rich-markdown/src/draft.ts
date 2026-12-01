@@ -83,9 +83,9 @@ export function parseDraft(source: string, onImageLine?: (line: number, paths: s
       const offset = raw.indexOf(token.raw, cursor);
       if (offset < 0) continue;
       output += raw.slice(cursor, offset);
-      output += token.type === 'image' ? label(token.href) :
-        token.type === 'codespan' || token.type === 'html' ? token.raw :
-        inline(token.raw, 'tokens' in token ? token.tokens : undefined);
+      if (token.type === 'image') output += label(token.href);
+      else if (token.type === 'codespan' || token.type === 'html') output += token.raw;
+      else output += inline(token.raw, 'tokens' in token ? token.tokens : undefined);
       cursor = offset + token.raw.length;
     }
     return output + raw.slice(cursor);
@@ -202,31 +202,33 @@ export function createDraftPreview(tui: Tui, options: DraftOptions) {
     const caption = `[Image · ${imageName(href)}]`;
     if (!options.showImages() || !parsed.images.includes(href)) return [fit(theme.fg('muted', caption))];
     const state = images.get(href);
-    if (state?.state !== 'ready') {
-      const hint = state?.state === 'blocked' ? 'Ctrl+Alt+I to allow preview' :
-        state?.state === 'unavailable' ? 'preview unavailable' : 'loading preview…';
+    if (state?.state !== 'ready' || !state.data || !state.mime || !state.dimensions) {
+      let hint = 'loading preview…';
+      if (state?.state === 'blocked') hint = 'Ctrl+Alt+I to allow preview';
+      else if (state?.state === 'unavailable') hint = 'preview unavailable';
       return [fit(theme.fg('muted', `${caption} · ${hint}`))];
     }
+    const { data, mime, dimensions } = state;
     const lines = [fit(theme.fg('muted', caption))];
     const remaining = Math.min(6, height - 1);
     if (remaining < 1) return lines;
     if (options.renderImage && remaining > 1) {
-      lines.push(...options.renderImage(`data:${state.mime};base64,${state.data}`, width, remaining - 1, pixels ? 'draft' : 'input'));
+      lines.push(...options.renderImage(`data:${mime};base64,${data}`, width, remaining - 1, pixels ? 'draft' : 'input'));
       return lines;
     }
     const cell = tui.getCellDimensions(), protocol = tui.getCapabilities().images;
     const safeWidth = protocol === 'iterm2' ? Math.floor(remaining * cell.heightPx *
-      state.dimensions!.widthPx / (state.dimensions!.heightPx * cell.widthPx)) : 48;
+      dimensions.widthPx / (dimensions.heightPx * cell.widthPx)) : 48;
     // Native image reservation rows are safe only in the bounded dock. The
     // scrollable input uses ordinary ANSI cells so clipping cannot orphan pixels.
     if (pixels && safeWidth >= 1 && usableProtocol(protocol, options.host.mode === 'fullscreen')) {
       const maxWidth = Math.max(1, Math.min(48, width, safeWidth));
-      const key = `${remaining}:${maxWidth}:${state.mime}`;
+      const key = `${remaining}:${maxWidth}:${mime}`;
       let cached = native.get(href);
       if (cached?.key !== key) {
         removeNative(href);
-        cached = { key, image: new tui.Image(state.data!, state.mime!, { fallbackColor: text => options.ui.theme.fg('dim', text) },
-          { maxWidthCells: maxWidth, maxHeightCells: remaining, filename: imageName(href) }, state.dimensions) };
+        cached = { key, image: new tui.Image(data, mime, { fallbackColor: text => options.ui.theme.fg('dim', text) },
+          { maxWidthCells: maxWidth, maxHeightCells: remaining, filename: imageName(href) }, dimensions) };
         native.set(href, cached);
       }
       try {
@@ -236,8 +238,8 @@ export function createDraftPreview(tui: Tui, options: DraftOptions) {
     } else {
       const aspect = 2 * cell.widthPx / cell.heightPx;
       const columns = Math.max(1, Math.min(32, width,
-        Math.floor(2 * remaining * state.dimensions!.widthPx / (state.dimensions!.heightPx * aspect))));
-      const thumb = thumbnails.get(`data:${state.mime};base64,${state.data}`, columns, aspect);
+        Math.floor(2 * remaining * dimensions.widthPx / (dimensions.heightPx * aspect))));
+      const thumb = thumbnails.get(`data:${mime};base64,${data}`, columns, aspect);
       const mode = tui.getTerminalColorMode();
       const bitmap = thumb ? renderThumbnail(thumb, {
         foreground: (r, g, b) => tui.foregroundAnsi(tui.rgbColor(r, g, b), mode),
@@ -248,7 +250,7 @@ export function createDraftPreview(tui: Tui, options: DraftOptions) {
     }
     return lines;
   }
-  const result = {
+  return {
     renderInput(text: string, width: number): string[] {
       if (disposed || !options.enabled() || !options.useInput || width < 1) return [];
       sync();
@@ -267,7 +269,11 @@ export function createDraftPreview(tui: Tui, options: DraftOptions) {
           inputViews.set(part.markdown, component);
         }
         lines.push(...component.render(width));
-        while (lines.length && !tui.stripTerminalSequences(lines.at(-1)!).trim()) lines.pop();
+        while (lines.length) {
+          const tail = lines.at(-1);
+          if (tail === undefined || tui.stripTerminalSequences(tail).trim()) break;
+          lines.pop();
+        }
       }
       for (const href of part.images) lines.push(...imageCard(href, width, 5, false));
       return lines;
@@ -333,5 +339,4 @@ export function createDraftPreview(tui: Tui, options: DraftOptions) {
       markdown = undefined;
     },
   };
-  return result;
 }

@@ -2,6 +2,15 @@
 
 English | [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.0.13 — 2026-12-02
+
+### Changed
+
+- Recognize direct Rex sessions (`TERM_PROGRAM=rex` or `TERM=*xterm-rex*`) for Kitty Unicode graphics placeholders when Pi reports `images: "kitty"`, so Mermaid diagrams, math formulas and local image previews render as Kitty graphics instead of falling back to ANSI half-block mosaics; tmux/screen guards remain enforced.
+- Identify Rex in terminal detection and `/rich-markdown setup` so direct Rex sessions are treated as already graphics-capable without suggesting Ghostty installation.
+- Preserve `[Image #N]` markers alongside `[paste #N]` markers in rich editor block projection.
+- Refactor internal status, draft, editor and visual helpers to clear static-analysis diagnostics and improve type safety without changing rendered output or native fallback.
+
 ## 0.0.12 — 2026-11-27
 
 ### Changed

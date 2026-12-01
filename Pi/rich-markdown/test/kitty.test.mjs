@@ -82,13 +82,17 @@ test('invalid or oversized geometry and payloads never reach the terminal', asyn
   assert.deepEqual(writes, []);
 });
 
-test('placeholder support is limited to direct Kitty and Ghostty sessions', () => {
+test('placeholder support is limited to direct Kitty, Ghostty and Rex sessions', () => {
   assert.equal(placeholderSupport({ TERM_PROGRAM: 'Ghostty' }, 'kitty'), true);
   assert.equal(placeholderSupport({ TERM_PROGRAM: 'kitty', TERM: 'xterm-kitty' }, 'kitty'), true);
+  assert.equal(placeholderSupport({ TERM_PROGRAM: 'rex', TERM: 'xterm-rex' }, 'kitty'), true);
+  assert.equal(placeholderSupport({ TERM: 'xterm-rex' }, 'kitty'), true);
   assert.equal(placeholderSupport({ KITTY_WINDOW_ID: '1' }, 'kitty'), true);
   assert.equal(placeholderSupport({ TERM_PROGRAM: 'Ghostty', TMUX: '/tmp/tmux' }, 'kitty'), false);
+  assert.equal(placeholderSupport({ TERM_PROGRAM: 'rex', TMUX: '/tmp/tmux' }, 'kitty'), false);
   assert.equal(placeholderSupport({ TERM_PROGRAM: 'Ghostty', TERM: 'tmux-256color' }, 'kitty'), false);
   assert.equal(placeholderSupport({ TERM_PROGRAM: 'Ghostty' }, 'iterm2'), false);
+  assert.equal(placeholderSupport({ TERM_PROGRAM: 'rex' }, 'iterm2'), false);
   assert.equal(placeholderSupport({ TERM_PROGRAM: 'Apple_Terminal' }, null), false);
   assert.equal(placeholderSupport({ TERM_PROGRAM: 'WezTerm' }, 'kitty'), false);
 });

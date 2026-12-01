@@ -29,7 +29,8 @@ export function collectVisuals(tui: Tui, source: string): VisualItem[] {
       if (token.type === 'image') image(token.href, token.text);
       if (token.type !== 'code' || token.lang?.trim().split(/\s+/)[0]?.toLowerCase() !== 'mermaid') return;
       const fence = /^ {0,3}(`{3,}|~{3,})/.exec(token.raw)?.[1];
-      if (!fence || !new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[ \\t]*$`).test(token.raw.trimEnd().split('\n').at(-1) ?? '')) return;
+      const closing = (token.raw.trimEnd().split('\n').at(-1) ?? '').replace(/^ {0,3}/, '').replace(/[ \t]*$/, '');
+      if (!fence || closing.length < fence.length || ![...closing].every(ch => ch === fence[0])) return;
       result.push({ kind: 'mermaid', source: token.text, title: `Mermaid · ${result.length + 1}` });
     });
     for (const href of parseDraft(source).images) image(href);
@@ -64,9 +65,10 @@ export function createVisuals(tui: Tui, options: {
   let geometry = '';
 
   async function pump() {
-    if (active || disposed || !queue.length) return;
+    if (active || disposed) return;
+    const job = queue.shift();
+    if (!job) return;
     active = true;
-    const job = queue.shift()!;
     try {
       const data = (await loadImages([job.href], { cwd: options.cwd, signal: controller.signal })).get(job.href);
       if (disposed || job.epoch !== epoch) return;
@@ -131,18 +133,23 @@ export function createVisuals(tui: Tui, options: {
         geometry = signature;
         for (const target of Object.values(painters)) target.clear();
       }
-      const available = scope === 'input' ? Math.max(1, Math.floor(options.rows() * 0.3) - 4) :
-        scope === 'draft' ? Math.max(1, Math.min(18, Math.floor(options.rows() * 0.35)) - 4) : Math.max(1, Math.min(24, Math.floor(options.rows() * 0.6)));
+      let available: number;
+      if (scope === 'input') available = Math.max(1, Math.floor(options.rows() * 0.3) - 4);
+      else if (scope === 'draft') available = Math.max(1, Math.min(18, Math.floor(options.rows() * 0.35)) - 4);
+      else available = Math.max(1, Math.min(24, Math.floor(options.rows() * 0.6)));
+      let cellW = 1;
+      if (mode !== 'ansi') cellW = Number.isFinite(cell.widthPx) && cell.widthPx >= 1 ? cell.widthPx : 8;
+      let cellH = 2;
+      if (mode !== 'ansi') cellH = Number.isFinite(cell.heightPx) && cell.heightPx >= 1 ? cell.heightPx : 16;
       const viewport = visualViewport(Math.max(1, Math.min(width, mode === 'ansi' ? 64 : 240)),
         Math.max(1, Math.min(maxRows ?? available, available, mode === 'ansi' ? 20 : 100)),
-        mode === 'ansi' ? 1 : Number.isFinite(cell.widthPx) && cell.widthPx >= 1 ? cell.widthPx : 8,
-        mode === 'ansi' ? 2 : Number.isFinite(cell.heightPx) && cell.heightPx >= 1 ? cell.heightPx : 16);
+        cellW, cellH);
       let data = source.source;
       if (source.kind === 'image' && !authorized) {
         if (scope !== 'transcript') return [fit('Image reference · draft previews require the exact-file loader')];
         const entry = image(data);
-        if (entry.state !== 'ready') return [fit(entry.state === 'loading' ? 'Loading local image…' : 'Image unavailable · remote/outside files are not read automatically')];
-        data = entry.data!;
+        if (entry.state !== 'ready' || !entry.data) return [fit(entry.state === 'loading' ? 'Loading local image…' : 'Image unavailable · remote/outside files are not read automatically')];
+        data = entry.data;
       }
       const state = (scope === 'transcript' ? cache : draftCache).get({ ...source, source: data, ...viewport, theme: options.theme() });
       if (state.state !== 'ready') return [fit(state.state === 'loading' ? 'Rendering locally…' : 'Visual unavailable · check Chrome, syntax and rendering limits')];
@@ -163,6 +170,38 @@ export function createVisuals(tui: Tui, options: {
   };
 }
 
+function waitForLoaderState(
+  loader: DraftImages,
+  href: string,
+  signal: AbortSignal,
+  setNotify: (cb: (() => void) | undefined) => void,
+): Promise<void> {
+  return new Promise<void>(resolve => {
+    let timer: ReturnType<typeof setTimeout>;
+    const finish = () => {
+      clearTimeout(timer);
+      setNotify(undefined);
+      signal.removeEventListener('abort', finish);
+      resolve();
+    };
+    const check = () => {
+      if (loader.get(href)?.state !== 'loading' || signal.aborted) finish();
+    };
+    setNotify(check);
+    timer = setTimeout(finish, 6000);
+    signal.addEventListener('abort', finish, { once: true });
+    check();
+  });
+}
+
+function confirmViewerFiles(ctx: ExtensionContext, signal: AbortSignal) {
+  return (names: string[], approvalSignal: AbortSignal) => ctx.ui.confirm(
+    'Allow this local image in the viewer?',
+    names.join('\n') + '\n\nRead only these exact files for this viewer. Nothing is uploaded or attached to a model request.',
+    { signal: AbortSignal.any([signal, approvalSignal]) },
+  );
+}
+
 /** Viewer permission is local to this invocation, never a directory allowlist. */
 export async function viewerSource(item: VisualItem, ctx: ExtensionContext, tui: Tui, signal: AbortSignal): Promise<VisualSource | undefined> {
   if (item.kind === 'mermaid') return { kind: 'mermaid', source: item.source };
@@ -173,25 +212,22 @@ export async function viewerSource(item: VisualItem, ctx: ExtensionContext, tui:
     return data ? { kind: 'image', source: data } : undefined;
   }
   let notify: (() => void) | undefined;
-  const loader = new DraftImages({ cwd: ctx.cwd, dimensions: (data, mime) => tui.getImageDimensions(data, mime) ?? undefined,
-    onChange: () => notify?.() });
-  const settle = () => new Promise<void>(resolve => {
-    let timer: ReturnType<typeof setTimeout>;
-    const finish = () => { clearTimeout(timer); notify = undefined; signal.removeEventListener('abort', finish); resolve(); };
-    const check = () => { if (loader.get(item.source)?.state !== 'loading' || signal.aborted) finish(); };
-    notify = check; timer = setTimeout(finish, 6000); signal.addEventListener('abort', finish, { once: true }); check();
+  const loader = new DraftImages({
+    cwd: ctx.cwd,
+    dimensions: (data, mime) => tui.getImageDimensions(data, mime) ?? undefined,
+    onChange: () => notify?.(),
   });
+  const setNotify = (cb: (() => void) | undefined) => { notify = cb; };
   try {
     loader.update([item.source]);
-    await settle();
+    await waitForLoaderState(loader, item.source, signal, setNotify);
     if (signal.aborted) return;
     if (loader.get(item.source)?.state === 'blocked') {
-      await loader.approve((names, approvalSignal) => ctx.ui.confirm('Allow this local image in the viewer?',
-        names.join('\n') + '\n\nRead only these exact files for this viewer. Nothing is uploaded or attached to a model request.',
-        { signal: AbortSignal.any([signal, approvalSignal]) }));
-      await settle();
+      await loader.approve(confirmViewerFiles(ctx, signal));
+      await waitForLoaderState(loader, item.source, signal, setNotify);
     }
     const state = loader.get(item.source);
-    return !signal.aborted && state?.state === 'ready' ? { kind: 'image', source: `data:${state.mime};base64,${state.data}` } : undefined;
+    if (signal.aborted || state?.state !== 'ready') return undefined;
+    return { kind: 'image', source: `data:${state.mime};base64,${state.data}` };
   } finally { loader.dispose(); }
 }

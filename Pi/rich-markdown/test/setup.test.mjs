@@ -354,6 +354,17 @@ for (const platform of ['win32', 'freebsd', 'openbsd', 'aix']) {
   });
 }
 
+test('direct Rex terminal evidence is recognized as capable without offering Ghostty install', async () => {
+  for (const env of [{ TERM_PROGRAM: 'rex', TERM: 'xterm-rex' }, { TERM: 'xterm-rex' }]) {
+    const { setup } = await inspect({ env, files: [BREW] });
+    assert.equal(setup.usingCapableTerminal, true);
+    noInstall(setup);
+    assert.match(setup.reason, /direct Rex session/u);
+  }
+  const underTmux = await inspect({ env: { TERM_PROGRAM: 'rex', TERM: 'tmux-256color', TMUX: '/tmp/tmux' }, files: [BREW] });
+  assert.equal(underTmux.setup.usingCapableTerminal, false);
+});
+
 test('inspection is idempotent, does not mutate inputs, and refreshes rather than caching decisions', async () => {
   const files = new Set([BREW]);
   const options = Object.freeze({
