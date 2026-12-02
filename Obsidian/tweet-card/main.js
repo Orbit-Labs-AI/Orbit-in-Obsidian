@@ -323,7 +323,7 @@ class TweetCardPlugin extends Plugin {
 
   reportFetch(ms, state, error, provider) {
     if (state === 'error') diagnose(this, 'warn', 'tweet-card.fetch-error', ms, { provider, name: error?.name, message: REPORTABLE_FETCH_ERROR.test(error?.message) ? error.message : undefined });
-    else if (state === 'refused') diagnose(this, 'warn', 'tweet-card.fetch-refused', ms, { provider });
+    else if (state === 'refused') diagnose(this, 'info', 'tweet-card.fetch-refused', ms, { provider });
     else if (ms >= SLOW_FETCH_MS) diagnose(this, 'perf', 'tweet-card.fetch', ms, { provider, state });
   }
 
