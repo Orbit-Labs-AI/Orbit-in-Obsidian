@@ -21,7 +21,7 @@ export interface AgentObservation extends AgentTarget {
   reasoningTokens: number | null;
   stopReason: "stop" | "length" | "toolUse" | "error" | "aborted" | "deferred" | null;
 }
-export interface DelegationUsage {
+interface DelegationUsage {
   slot: number;
   agent: string;
   model: string | null;
@@ -42,9 +42,10 @@ export interface DelegationRecord {
 }
 export interface AgentView { requests: AgentObservation[]; delegations: DelegationRecord[]; rejected: number }
 
-const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
-const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= Number.MAX_SAFE_INTEGER;
-const integer = (n: unknown): n is number => finite(n) && Number.isSafeInteger(n);
+// Strict wire guards shared with translator.ts: no coercion, non-negative and within the safe-integer range.
+export const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+export const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= Number.MAX_SAFE_INTEGER;
+export const integer = (n: unknown): n is number => finite(n) && Number.isSafeInteger(n);
 const nullable = (n: unknown) => n === null || finite(n);
 const tokens = (n: unknown): number | null => integer(n) ? n : null;
 // Identifiers, not arbitrary display strings. Never persist prompt/result/error text.
@@ -75,7 +76,7 @@ export function parseAgentObservation(value: unknown): AgentObservation | null {
   return Object.fromEntries(keys.map(key => [key, d[key]])) as unknown as AgentObservation;
 }
 const agentOwner = (d: AgentObservation): string => JSON.stringify([d.source, d.agentId]);
-export const agentKey = (d: AgentObservation): string => JSON.stringify([d.source, d.agentId, d.requestId]);
+const agentKey = (d: AgentObservation): string => JSON.stringify([d.source, d.agentId, d.requestId]);
 export function agentRate(d: AgentObservation): number | null {
   if (d.state !== "complete" || !["stop", "length", "toolUse"].includes(d.stopReason ?? "") || !integer(d.outputTokens) || d.outputTokens === 0
       || !finite(d.ttftMs) || !finite(d.responseMs) || d.responseMs <= d.ttftMs
