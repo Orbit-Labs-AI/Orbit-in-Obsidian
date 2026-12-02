@@ -1,6 +1,6 @@
 # pi-notify
 
-[English](README.md) | 简体中文
+[English](./README.md) | 简体中文
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](../../LICENSE)
 
@@ -30,7 +30,7 @@ Electron API。
 
 ## 安装与升级
 
-**0.0.7 发布版**（`pi-notify-v0.0.7`）精简了 Pi 1.6.1 适配器，通知行为
+**0.0.8 发布版**（`pi-notify-v0.0.8`）沿用 Pi 1.6.1 适配器，通知行为
 与设置不变。请使用该标签源码作为经过审阅的稳定副本，不要指向会切换工具
 分支的检出目录。在该副本的仓库根目录执行：
 
@@ -69,7 +69,7 @@ pi-notify MESSAGE [--title TITLE] [--mode MODE] [--timeout SECONDS]
 ```
 
 | 选项 | 默认值 | 行为 |
-|---|---|---|
+| --- | --- | --- |
 | `MESSAGE` | — | 必填正文。以 `-` 开头的正文前请加 `--`。 |
 | `--title` | `pi-notify` | 标题。标题以 `-` 开头时使用 `--title=VALUE`。 |
 | `--mode` | `banner` | `banner`：请求通知中心通知；`dialog`：显式选择居中提醒；`both`：显式请求两者；`silent`：仅声音/铃声。 |
@@ -232,6 +232,10 @@ PI_SDK_PATH="/absolute/path/to/@earendil-works/pi-coding-agent/dist/index.js" np
 的通知抑制、子进程标记、长度受限的失败警告、异步完成、真实上下文失效及
 新替代运行时。SDK 缺失或不兼容 时失败，不跳过；默认 `npm test` 仍不依赖
 SDK。不会运行完整智能体任务、真实子智能体启动器或桌面通知投递。
+
+编辑器或语言服务器需要类型时，运行 `npm run link-host-types`：它把已安装的
+Pi SDK 及其附带的类型包链接到 `node_modules/`，使 `tsconfig.json` 用真实宿主
+声明检查 TypeScript 示例。这些链接只在本机，Git 会忽略。
 
 **本地验证（2026-10-23，macOS，Node.js 26.12.0）：**`npm test` 通过
 24 项 Python CLI、21 项扩展及 27 项共享模块测试；`npm run test:host` 通过
