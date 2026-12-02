@@ -7,7 +7,7 @@ export interface Surface { sample: string; code?: string; rgb?: [number, number,
 const SGRS = /\x1b\[[\d;:]*m/g;
 const SGR = /^\x1b\[([\d;:]*)m$/;
 const SENTINEL = '\0pi-rich-background\0';
-export const imageLine = (line: string) => /\x1b_G|\x1b\]1337;File=/.test(line);
+const imageLine = (line: string) => /\x1b_G|\x1b\]1337;File=/.test(line);
 
 /** undefined: untouched; null: reset; string: explicit background set. */
 function backgroundChange(sequence: string): string | null | undefined {

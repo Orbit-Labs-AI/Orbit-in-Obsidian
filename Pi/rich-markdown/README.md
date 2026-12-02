@@ -2,7 +2,7 @@
 
 English | [简体中文](./README.zh-CN.md)
 
-**Rich Markdown (richmd) 0.0.15** provides richer Markdown and locally typeset LaTeX to **Pi, including 1.5.0 and later when the runtime APIs are compatible**, including completed formulas while an answer is still streaming. It does not modify Pi's installed source or rewrite messages, saved conversations or tool results. An optional, enabled-by-default prompt guideline asks the model to write mathematics as LaTeX rather than Unicode/plain-text substitutions. Rendering makes no model calls and uses no cloud service.
+**Rich Markdown (richmd) 0.0.16** provides richer Markdown and locally typeset LaTeX to **Pi, including 1.5.0 and later when the runtime APIs are compatible**, including completed formulas while an answer is still streaming. It does not modify Pi's installed source or rewrite messages, saved conversations or tool results. An optional, enabled-by-default prompt guideline asks the model to write mathematics as LaTeX rather than Unicode/plain-text substitutions. Rendering makes no model calls and uses no cloud service.
 
 **GitHub release 0.0.7 — 2026-10-19:** live Markdown/LaTeX **inside the input field**, with whole-block source reveal on caret entry and deterministic local typing assistance, plus full-engine Mermaid/image previews and a zoom/pan viewer. Defaults are `input: "rich"`, `assist: true` and `draft: false`; the separate live draft dock, local image cards and compact path labels remain available. This is the first GitHub 0.0.7 release, incorporating and superseding the earlier local candidates recorded in the changelog.
 
@@ -16,6 +16,8 @@ Existing installations never upgrade automatically. Choose [npm installation/mig
 
 ## Requirements and installation
 
+**0.0.16 on Pi 1.7.0:** The formula and thumbnail caches share one worker-queue implementation, and module-internal names are no longer exported. Rendering, limits, commands and settings are unchanged.
+
 **0.0.15 on Pi 1.7.0:** Adds `npm run link-host-types`, so an editor or language server resolves the host SDK through `tsconfig.json`, and clears the remaining lint findings. Rendering, commands and settings are unchanged.
 
 **0.0.14 on Pi 1.7.0:** Clears all remaining static-analysis errors and warnings across every TypeScript module, ESM worker and helper script (inert `DOMParser` SVG parsing, static literal regexes, explicit `URL`/`JSON.parse` guards and `WeakKey` surface hooks), while retaining 0.0.14's direct Rex Kitty graphics placeholders (`TERM_PROGRAM=rex` or `TERM=*xterm-rex*`), `/rich-markdown setup` Rex recognition and `[Image #N]` rich input preservation. Compatibility still depends on runtime API and hook ownership checks, not version numbers.
@@ -24,11 +26,11 @@ Requires **Node.js 22.19+** and **Pi with compatible Markdown/default-editor API
 
 ### npm installation and upgrades
 
-After **`fhgs-pi-rich-markdown@0.0.15`** is published, a **first installation** can use Pi's package manager. Review the package source first: extensions execute with Pi's OS permissions. Check `pi list` and both personal/project settings, explicit `-e` paths and auto-discovered extension directories before installing. Do not load an npm copy alongside a local, Git or legacy extension copy.
+After **`fhgs-pi-rich-markdown@0.0.16`** is published, a **first installation** can use Pi's package manager. Review the package source first: extensions execute with Pi's OS permissions. Check `pi list` and both personal/project settings, explicit `-e` paths and auto-discovered extension directories before installing. Do not load an npm copy alongside a local, Git or legacy extension copy.
 
 ```sh
 pi list
-npm_config_ignore_scripts=true pi install npm:fhgs-pi-rich-markdown@0.0.15
+npm_config_ignore_scripts=true pi install npm:fhgs-pi-rich-markdown@0.0.16
 ```
 
 These examples use Pi's default npm backend and disable dependency lifecycle scripts for that invocation. If you customized `npmCommand`, use the equivalent no-lifecycle option for that manager or use the source installer. Pi supplies the SDK/TUI peers and suppresses duplicate peer installation. There is no plugin install/postinstall hook, browser download, model call or automatic Ghostty installation. The personal package declaration goes into `<agent-dir>/settings.json` and the package into Pi-managed npm storage outside the checkout. Use `--local` only for an intentionally project-scoped installation, subject to Pi's project-trust rules. Restart Pi or `/reload`, then run `/rich-markdown status`, `/rich-markdown setup` and `/rich-markdown demo math`.
@@ -39,7 +41,7 @@ These examples use Pi's default npm backend and disable dependency lifecycle scr
 2. Remove only the old registration in its own scope. For a personal local package, `pi remove /absolute/path/to/old/copy` removes the declaration, not the local source directory; use `--local` for a project declaration. An `extensions` entry, wildcard, auto-discovered copy/symlink or explicit `-e` argument must instead be removed/disabled at its actual source. Do not replace the whole settings file or remove unrelated extensions. Pi treats npm, Git and local paths as different identities and does not deduplicate them just because their manifests have the same name.
 3. Install the pinned npm source above in the chosen scope, retaining any previous resource filters (including disabled ones), then verify with `pi list` and `pi config`. If installation fails, restore only the old registration and its filters; never keep both entries active. Resume/reload only after exactly one copy is selected.
 
-**Later npm upgrades:** stop sessions using the managed copy first. Re-run `pi install npm:fhgs-pi-rich-markdown@<chosen-version>` in the same scope with lifecycle scripts disabled. On the supported hosts, Pi replaces the same npm-name entry and preserves object-form filters rather than appending a second version. The explicit `@0.0.15` pin does not advance with `pi update --extensions`; select a new version deliberately. Do not use bare `pi update` to upgrade this extension: that updates Pi itself, not just Rich Markdown. This release does not require a plugin update merely because Pi's version number changes.
+**Later npm upgrades:** stop sessions using the managed copy first. Re-run `pi install npm:fhgs-pi-rich-markdown@<chosen-version>` in the same scope with lifecycle scripts disabled. On the supported hosts, Pi replaces the same npm-name entry and preserves object-form filters rather than appending a second version. The explicit `@0.0.16` pin does not advance with `pi update --extensions`; select a new version deliberately. Do not use bare `pi update` to upgrade this extension: that updates Pi itself, not just Rich Markdown. This release does not require a plugin update merely because Pi's version number changes.
 
 The npm tarball contains only explicit runtime modules/workers, the synthetic demo image, both complete guides/changelogs, design/provenance documents, package metadata and `LICENSE`. It excludes tests, developer/installer scripts, lockfiles, credentials, settings, conversation/history files, logs and dependency trees. The `setup`, `check`, `test` and `test:package` npm scripts are **source-checkout tools**, not commands for the installed npm tarball. `/rich-markdown setup` and `/rich-markdown setup install` remain available and unchanged inside Pi.
 
@@ -63,7 +65,7 @@ The installer detects and explains the plan before asking for approval:
 - **Optional Ghostty:** on a local Mac with neither terminal found and Homebrew available, offer `brew install --cask ghostty` separately. It repackages the official signed macOS DMG. Homebrew itself is never installed. Missing Homebrew, SSH, Linux distro differences and unsupported platforms receive [official installation guidance](https://ghostty.org/docs/install/binary), not downloaded shell scripts, new repositories or automatic privilege escalation. The plugin installer supports macOS/Linux; native Windows stays manual.
 - **Other Pi plugins:** none are required. MathJax, KaTeX and Resvg are package dependencies, not separate Pi extensions. Competing math renderers are not installed or removed.
 
-Approved installation copies only this package and its license into `<agent-dir>/local/rich-markdown-<version>` by default, outside Git. An identical copy is reused; a different/incomplete source copy is never overwritten. Every bundle path component must be a real directory or regular file, not a symlink into a checkout or elsewhere. Use `--dir` to choose a fresh directory, including when upgrading published 0.0.10, 0.0.9, 0.0.8 or an earlier release/local candidate to release 0.0.15. Broken dependencies in a registered copy are not repaired in place. Only the personal Rich Markdown package entry is added/replaced, preserving object-form resource filters and unrelated settings under Pi's settings lock. Existing settings are backed up with mode `0600` under `<agent-dir>/backups/`. Concurrent changes to this package's registration stop the update. Local `file://` registrations are recognized too. Multiple known personal registrations or a known personal `extensions` entry must be resolved/migrated first; project, command-line, wildcard and automatically discovered extension copies remain your responsibility. Preserved disabled filters stay disabled; review them in `pi config` if needed.
+Approved installation copies only this package and its license into `<agent-dir>/local/rich-markdown-<version>` by default, outside Git. An identical copy is reused; a different/incomplete source copy is never overwritten. Every bundle path component must be a real directory or regular file, not a symlink into a checkout or elsewhere. Use `--dir` to choose a fresh directory, including when upgrading published 0.0.10, 0.0.9, 0.0.8 or an earlier release/local candidate to release 0.0.16. Broken dependencies in a registered copy are not repaired in place. Only the personal Rich Markdown package entry is added/replaced, preserving object-form resource filters and unrelated settings under Pi's settings lock. Existing settings are backed up with mode `0600` under `<agent-dir>/backups/`. Concurrent changes to this package's registration stop the update. Local `file://` registrations are recognized too. Multiple known personal registrations or a known personal `extensions` entry must be resolved/migrated first; project, command-line, wildcard and automatically discovered extension copies remain your responsibility. Preserved disabled filters stay disabled; review them in `pi config` if needed.
 
 ```sh
 # Non-interactive: approve only the plugin, not an external terminal.
@@ -80,14 +82,14 @@ Approved installation copies only this package and its license into `<agent-dir>
 
 This source-only procedure also covers published **0.0.8**, **0.0.9** and **0.0.10**. For npm migration, use the [separate procedure](#npm-installation-and-upgrades) instead.
 
-- **Published 0.0.6, 0.0.7, 0.0.8, 0.0.9 or 0.0.10:** install the GitHub 0.0.15 source snapshot, not an older local candidate. Keep the previous source directory intact until no session uses it and rollback is no longer needed.
-- **Earlier local 0.0.7:** the unchanged version number does not mean the release features and fixes are installed. A different snapshot at the default `rich-markdown-0.0.7` path is deliberately not overwritten; choose an unused `--dir` outside Git for 0.0.15, regardless of the old version label.
+- **Published 0.0.6, 0.0.7, 0.0.8, 0.0.9 or 0.0.10:** install the GitHub 0.0.16 source snapshot, not an older local candidate. Keep the previous source directory intact until no session uses it and rollback is no longer needed.
+- **Earlier local 0.0.7:** the unchanged version number does not mean the release features and fixes are installed. A different snapshot at the default `rich-markdown-0.0.7` path is deliberately not overwritten; choose an unused `--dir` outside Git for 0.0.16, regardless of the old version label.
 
 Use the release source's `Pi/rich-markdown` directory (or the standalone archive root). Review the read-only plan, then explicitly approve installation into the **same fresh destination**. If the example destination already exists, choose another; never target the active copy or run dependency repair in it.
 
 ```sh
-./install.sh --check --dir "$HOME/.local/share/pi-extensions/rich-markdown-0.0.15-release"
-./install.sh --dir "$HOME/.local/share/pi-extensions/rich-markdown-0.0.15-release" --without-ghostty
+./install.sh --check --dir "$HOME/.local/share/pi-extensions/rich-markdown-0.0.16-release"
+./install.sh --dir "$HOME/.local/share/pi-extensions/rich-markdown-0.0.16-release" --without-ghostty
 ```
 
 The approved installer verifies the new copy before replacing only the recognized personal Rich Markdown registration, preserving unrelated settings and resource filters. Resolve duplicate/legacy registrations first; do not add a second `pi install` entry for another path or load two copies. Keep the old copy for rollback, then `/reload` or restart Pi to activate the new registration. This source installer performs no automatic upgrade, active-copy overwrite or npm publication.
@@ -108,17 +110,17 @@ For a **first installation**, install a tagged snapshot in a fresh stable direct
 ```sh
 (
   set -eu
-  install_dir="$HOME/.local/share/pi-extensions/rich-markdown-0.0.15"
+  install_dir="$HOME/.local/share/pi-extensions/rich-markdown-0.0.16"
   test ! -e "$install_dir" || { printf 'Choose a new installation directory.\n' >&2; exit 1; }
-  git rev-parse --verify 'rich-markdown-v0.0.15^{commit}' >/dev/null
+  git rev-parse --verify 'rich-markdown-v0.0.16^{commit}' >/dev/null
   mkdir -p "$install_dir"
-  git archive rich-markdown-v0.0.15 Pi/rich-markdown | tar -x -C "$install_dir" --strip-components=2
+  git archive rich-markdown-v0.0.16 Pi/rich-markdown | tar -x -C "$install_dir" --strip-components=2
   npm --prefix "$install_dir" ci --ignore-scripts --legacy-peer-deps
   pi install "$install_dir"
 )
 ```
 
-The tag-based example requires the published `rich-markdown-v0.0.15` tag. Earlier local candidates identified themselves as 0.0.7, but are not the final 0.0.7 release or this 0.0.15 release; do not reuse their source directories. Test development snapshots in a fresh directory, never over an active copy.
+The tag-based example requires the published `rich-markdown-v0.0.16` tag. Earlier local candidates identified themselves as 0.0.7, but are not the final 0.0.7 release or this 0.0.16 release; do not reuse their source directories. Test development snapshots in a fresh directory, never over an active copy.
 
 `pi install` registers a personal local package; it does not publish anything. **When upgrading, replace only the existing Rich Markdown package entry after testing the new copy. Never register two copies, overwrite the whole settings file, or overwrite the active source directory.** Keep the old copy for rollback. Run `/reload` or restart Pi to activate the new registration. Source installation does not publish to npm.
 
@@ -170,7 +172,7 @@ The tag-based example requires the published `rich-markdown-v0.0.15` tag. Earlie
 - `prompt on|off`: controls the one stable LaTeX guideline added to interactive TUI turns. It requests `$...$` inline and `$$...$$` display syntax. It cannot force provider compliance and never rewrites an existing answer. Code, currency and literal symbols are not guessed into formulas.
 - `clear-images`: frees owned Kitty images and visual caches, then renders current content again; useful after an external terminal-side clear or a failed image snapshot.
 
-Preferences live in `<agent-dir>/rich-markdown.json` (normally `~/.pi/agent/rich-markdown.json`). Release 0.0.15 retains the 0.0.7–0.0.10 defaults: `enabled: true`, `math: "auto"`, `prompt: true`, `input: "rich"`, `assist: true` and **`draft: false`**. An explicitly saved `draft` boolean is respected, including an existing `true`; a missing `draft` now defaults to `false`. Missing `input` and `assist` default to rich input and enabled assistance. Rich input/assistance require the compatible default editor; source mode, custom editors and an off/unavailable renderer retain native input. The dock remains independent and can accompany either input view. Existing `math: "unicode"` configurations remain valid. Pi's `terminal.showImages`, `markdown.mermaid`, theme and project-trust settings are respected; closed input/dock Mermaid fences can now render, while entering their source block still reveals editable code. RPC, JSON and print mode get no input assistance, draft views, rendering hooks or prompt guideline.
+Preferences live in `<agent-dir>/rich-markdown.json` (normally `~/.pi/agent/rich-markdown.json`). Release 0.0.16 retains the 0.0.7–0.0.10 defaults: `enabled: true`, `math: "auto"`, `prompt: true`, `input: "rich"`, `assist: true` and **`draft: false`**. An explicitly saved `draft` boolean is respected, including an existing `true`; a missing `draft` now defaults to `false`. Missing `input` and `assist` default to rich input and enabled assistance. Rich input/assistance require the compatible default editor; source mode, custom editors and an off/unavailable renderer retain native input. The dock remains independent and can accompany either input view. Existing `math: "unicode"` configurations remain valid. Pi's `terminal.showImages`, `markdown.mermaid`, theme and project-trust settings are respected; closed input/dock Mermaid fences can now render, while entering their source block still reveals editable code. RPC, JSON and print mode get no input assistance, draft views, rendering hooks or prompt guideline.
 
 ### Reading the status screen
 

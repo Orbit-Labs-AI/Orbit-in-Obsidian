@@ -1,0 +1,12 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
+  "entry": [
+    // The Pi extension entry (package.json "pi.extensions").
+    "index.ts",
+    // Run by hand, as the README's verification section describes.
+    "scripts/benchmark.mjs",
+    // Declarations that TypeScript reads for the sibling .mjs modules; nothing imports them by name.
+    "src/raster.d.mts",
+    "src/visual-geometry.d.mts"
+  ]
+}
