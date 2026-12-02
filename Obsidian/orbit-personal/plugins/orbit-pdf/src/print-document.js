@@ -175,7 +175,7 @@ class PrintDocument {
     try {
       const value = this.app.vault.getConfig(key);
       return value === undefined || value === null ? fallback : value;
-    } catch (e) {
+    } catch {
       return fallback;
     }
   }
@@ -253,7 +253,7 @@ class PrintDocument {
       try {
         const info = typeManager && typeManager.getAssignedWidget ? typeManager.getAssignedWidget(key) : null;
         type = typeof info === 'string' ? info : '';
-      } catch (e) {}
+      } catch {}
       if (!type) {
         if (key === 'tags' || key === 'aliases') type = key;
         else if (Array.isArray(value)) type = 'multitext';
@@ -264,7 +264,7 @@ class PrintDocument {
       const row = this.el(list, 'div', 'metadata-property', { 'data-property-key': key, 'data-property-type': type });
       const keyEl = this.el(row, 'div', 'metadata-property-key');
       const icon = this.el(keyEl, 'span', 'metadata-property-icon');
-      try { obsidian.setIcon(icon, icons[type] || 'lucide-text'); } catch (e) {}
+      try { obsidian.setIcon(icon, icons[type] || 'lucide-text'); } catch {}
       this.el(keyEl, 'input', 'metadata-property-key-input', { type: 'text', value: key, readonly: '' });
       const valueEl = this.el(row, 'div', 'metadata-property-value');
       if (Array.isArray(value)) {
@@ -330,7 +330,7 @@ class PrintDocument {
       for (const link of Array.from(entry.sizer.querySelectorAll('a.internal-link'))) {
         const linktext = link.getAttribute('data-href') || link.getAttribute('href') || '';
         let parsed = { path: linktext, subpath: '' };
-        try { parsed = obsidian.parseLinktext(linktext); } catch (e) {}
+        try { parsed = obsidian.parseLinktext(linktext); } catch {}
         const target = parsed.path ? this.app.metadataCache.getFirstLinkpathDest(parsed.path, entry.file.path) : entry.file;
         const info = { path: target ? target.path : '', subpath: parsed.subpath || '', anchor: '' };
         const known = target ? anchors.get(target.path) : null;
@@ -467,7 +467,7 @@ class PrintDocument {
       win.addEventListener('resize', done);
       try {
         win.resizeTo(target, Math.max(100, Math.round(height)));
-      } catch (e) {
+      } catch {
         done();
       }
     });
@@ -557,7 +557,7 @@ class PrintDocument {
     root.getBoundingClientRect();
     try {
       await Promise.race([this.doc.fonts.ready, sleep(4000)]);
-    } catch (e) {}
+    } catch {}
     this.clearFits();
     if (s.fitWide) this.fitWide(s);
     g.pageHeight = g.height;
@@ -599,7 +599,7 @@ class PrintDocument {
         try {
           const stat = fs.statSync(filepath);
           if (!(stat.size > 0 && stat.mtimeMs >= started - 2000)) throw new Error('empty');
-        } catch (e) {
+        } catch {
           reject(new Error(options.pageRanges
             ? 'The PDF file was not written. Check that the page range fits the document.'
             : 'The PDF file was not written.'));
@@ -630,8 +630,8 @@ class PrintDocument {
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
-    try { this.component.unload(); } catch (e) {}
-    try { if (this.win) this.win.close(); } catch (e) {}
+    try { this.component.unload(); } catch {}
+    try { if (this.win) this.win.close(); } catch {}
     this.win = null;
     this.doc = null;
   }
@@ -643,7 +643,7 @@ function frontmatterOf(markdown) {
     if (!info || !info.exists) return null;
     const data = obsidian.parseYaml(info.frontmatter);
     return data && typeof data === 'object' && !Array.isArray(data) ? data : null;
-  } catch (e) {
+  } catch {
     return null;
   }
 }

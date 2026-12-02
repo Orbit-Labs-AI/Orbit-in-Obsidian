@@ -160,7 +160,7 @@ function buildStats({ records = [], range = {}, now = Date.now(), tz = -new Date
     }
   }
   const heatFrom = [addDays(to, 1 - HEAT_DAYS), first || to].sort(byText).at(-1);
-  const tasks = { ...emptyTasks(), ...(project.tasks || {}) };
+  const tasks = { ...emptyTasks(), ...project.tasks };
   return {
     version: 1, generatedAt: now, tz,
     range: { days, from, to, previousFrom, previousTo },

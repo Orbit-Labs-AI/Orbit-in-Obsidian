@@ -407,7 +407,7 @@ const tasksPanel = {
   },
 
   editTask(task, values, control, label) {
-    this.optimistic.set(task.id, { heads: task.heads, values: { ...(this.optimistic.get(task.id)?.values || {}), ...values }, at: Date.now() });
+    this.optimistic.set(task.id, { heads: task.heads, values: { ...this.optimistic.get(task.id)?.values, ...values }, at: Date.now() });
     this.refreshSafely(true);
     const shown = Object.fromEntries(Object.keys(values).map(field => [field, field === "archived" ? Boolean(task.values.archived) : task.values[field] ?? ""]));
     this.queueEdit(label, async () => {
@@ -755,7 +755,7 @@ const tasksPanel = {
       if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
       container.classList.add("is-drop-target");
       if (!body || !body.offsetParent) return;
-      const { items, boxes, gap, index, into } = slot(event), doc = body.ownerDocument;
+      const { boxes, gap, index, into } = slot(event), doc = body.ownerDocument;
       this.markDropInto(into);
       if (into) { this.dropLine?.remove(); return; }
       const line = this.dropLine ||= Object.assign(doc.createElement("div"), { className: "orbit-board-drop-line" });

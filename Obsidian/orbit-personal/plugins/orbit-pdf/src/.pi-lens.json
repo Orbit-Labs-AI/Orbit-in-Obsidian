@@ -1,0 +1,7 @@
+{
+  "rules": {
+    "print-window-opens-about-blank": {
+      "disable": ["no-open-redirect-js"]
+    }
+  }
+}

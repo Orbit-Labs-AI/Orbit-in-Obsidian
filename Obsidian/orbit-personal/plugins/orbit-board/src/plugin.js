@@ -420,7 +420,7 @@ class OrbitBoardPlugin extends Plugin {
   }
 
   revisions() {
-    const api = this.provider(), revisions = { ...(this.serials || {}) };
+    const api = this.provider(), revisions = { ...this.serials };
     if (api && !providers.has(api)) providers.set(api, ++providerSerial);
     revisions.provider = api ? providers.get(api) : 0;
     try { if (Number.isFinite(api?.workspace?.revision)) revisions.workspace = `r${api.workspace.revision}`; } catch {}

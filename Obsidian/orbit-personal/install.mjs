@@ -177,7 +177,7 @@ if (writeScope) {
   await writeFile(scopeFile, `${JSON.stringify({ version: 1, watchedFolders: scope?.watchedFolders ?? [''], excludedFolders: allExcluded }, null, 2)}\n`);
   report.push(`Notes in ${allExcluded.join(', ')} are not read for checkboxes (${STORE}/data/scope.json).`);
 }
-if (projects !== null) await writeSettings('orbit-board', { ...(settings['orbit-board'] || {}), projectRoot: projects }, 'Set projectRoot');
+if (projects !== null) await writeSettings('orbit-board', { ...(settings['orbit-board']), projectRoot: projects }, 'Set projectRoot');
 const manual = 'Turn the five plugins on in Settings → Community plugins, Orbit Personal first; reload them there after an update.';
 if (enabled !== null) {
   const kept = enabled.filter(id => id !== OLD_ID || !update), replaced = update && enabled.includes(OLD_ID) && !enabled.includes('orbit-personal');

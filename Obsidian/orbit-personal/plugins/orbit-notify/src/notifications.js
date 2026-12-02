@@ -160,7 +160,7 @@ class NotificationDelivery {
       const valid = object(patch) && Object.keys(patch).length > 0 && Object.entries(patch).every(([key, value]) => (["enabled", "previews"].includes(key) ? typeof value === "boolean"
         : key === "kinds" && object(value) && Object.entries(value).every(([kind, on]) => KINDS.includes(kind) && typeof on === "boolean")));
       if (!valid) throw new Error(t("Invalid notification preferences."));
-      const next = { ...clone(this.config), ...clone(patch), kinds: { ...this.config.kinds, ...(patch.kinds || {}) } };
+      const next = { ...clone(this.config), ...clone(patch), kinds: { ...this.config.kinds, ...patch.kinds } };
       if (save) await this.saveSettings(validateSettings(next));
       this.config = validateSettings(next);
     });
