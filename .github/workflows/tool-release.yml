@@ -88,7 +88,8 @@ jobs:
             fs.appendFileSync(process.env.GITHUB_OUTPUT, `tag=${r.tag}\n`); console.log(r);'
       - name: Install the exact Rich Markdown test host
         if: steps.context.outputs.branch == 'rich-markdown'
-        run: |
+        # One exact host version for the host tests; the package itself installs from its lockfile.
+        run: |  # zizmor: ignore[adhoc-packages]
           npm install --prefix "$RUNNER_TEMP/rich-markdown-host" --ignore-scripts --no-audit --no-fund \
             @earendil-works/pi-coding-agent@1.3.0
           host="$RUNNER_TEMP/rich-markdown-host/node_modules/@earendil-works/pi-coding-agent/dist/index.js"
