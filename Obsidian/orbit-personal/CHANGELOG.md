@@ -4,6 +4,18 @@ English | [简体中文](./CHANGELOG.zh-CN.md)
 
 All notable changes to Orbit Personal are recorded here. Versions follow the repository's [release workflow](../../docs/releases.md).
 
+## 0.0.8 — 2026-12-03
+
+Orbit Personal takes the cleaned shared core and clears every finding of the static checks; what you see and do stays the same.
+
+### Fixed
+
+- **PDF**: Exporting a folder to separate PDFs names each file after its note without the characters a file name may not hold, as the save dialog already did for a single export, and stops with a message when the chosen folder is not an absolute path.
+
+### Changed
+
+- **Developers and agents**: The task list finds a task's anchor line, and Orbit PDF the outline references of an exported file, with fixed patterns instead of regular expressions built from data; the shared core drops a list item's indent and finds a block anchor without them, and passes plugin names to `console.error` as arguments. The exemptions written for the Semgrep rule ids, which no longer matched anything, are gone. Unused bindings, needless escapes and the deprecated `substr` are cleaned up without changing behavior. The 64 offline tests pass.
+
 ## 0.0.7 — 2026-11-22
 
 Orbit Personal moves onto the round's shared core: one interface kit stylesheet per window, loading states that always end, and a build that strips comments. It also removes the statistics spinner that never stopped, the freezes of long task lists and the start failure of large vaults.
