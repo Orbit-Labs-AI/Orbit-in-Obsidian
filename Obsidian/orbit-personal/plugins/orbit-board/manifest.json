@@ -1,7 +1,7 @@
 {
   "id": "orbit-board",
   "name": "Orbit Board",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "minAppVersion": "1.5.0",
   "description": "Your tasks in list, table, board and whiteboard layouts, the checkboxes of your notes, and pages that wait for your review. Part of Orbit Personal.",
   "author": "Orbit Labs",

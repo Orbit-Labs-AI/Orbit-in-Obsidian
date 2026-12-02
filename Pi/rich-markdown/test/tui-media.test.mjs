@@ -91,7 +91,7 @@ test('unsupported, lossy, oversized, unclosed, disabled, and streaming diagrams 
 });
 
 test('colored and padded math stays centered, frameless, and free of pixel-image reservations', async t => {
-  const { card, markdown, adapter } = fixture(t);
+  const { card, markdown } = fixture(t);
   const box = card(formula + '\n\n> ' + formula + '\n\n```math\n\\sum_{k=1}^n k\n```');
   const lines = box.render(64);
   assert.doesNotMatch(plain(lines), /Equation · text|[╭╰]/);

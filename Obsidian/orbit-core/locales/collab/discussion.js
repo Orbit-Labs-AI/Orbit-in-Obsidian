@@ -32,7 +32,6 @@ module.exports = {
   "Comments are read-only here.": "这里的评论为只读。",
   "This topic changed while you were writing.": "你在撰写时，这个讨论有了更新。",
   "Your identity changed while you were writing. Review before posting.": "你在撰写时身份发生了变化，请检查后再发送。",
-  "Post comment ({shortcut})": "发送评论（{shortcut}）",
   "Show this topic on the Board or in its note to discuss it.": "请先在看板或其所在笔记中显示此主题，再参与讨论。",
   "Enable Orbit Comments to read and write comments.": "请启用 Orbit Comments 以读写评论。",
   "Enable Orbit Comments to use comments.": "请启用 Orbit Comments 以使用评论。",

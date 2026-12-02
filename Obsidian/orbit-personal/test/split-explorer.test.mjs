@@ -4,7 +4,6 @@ import Module, { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 
-// Stub `obsidian` cleanly in Node CJS cache.
 const originalResolve = Module._resolveFilename;
 const MOCK_OBSIDIAN = "__orbit_test_obsidian_split_explorer__";
 Module._resolveFilename = function (request, parent, isMain, options) {
@@ -398,7 +397,6 @@ describe("Orbit Split Explorer incremental cache & unified pane chrome (PERF-09,
       assert.deepEqual(firstUpper.map((x) => x.folder.path), ["Notes"]);
       const gen0 = classifier.generation;
 
-      // Single file metadata change updates visibility and invalidates cache incrementally.
       frontmatters.set(noteB, { origin: "human" });
       host.setPending(noteB, HUMAN, HUMAN, "human");
       assert.ok(classifier.generation > gen0);
@@ -406,7 +404,6 @@ describe("Orbit Split Explorer incremental cache & unified pane chrome (PERF-09,
       assert.deepEqual(secondUpper.map((x) => x.folder.path), ["AgentLogs", "Notes"]);
       host.clearPending(noteB);
 
-      // Verify flushRelist runs forgetMany incrementally rather than wiping full classifier state.
       const spy = [];
       const origForgetMany = classifier.forgetMany.bind(classifier);
       classifier.forgetMany = (items) => { spy.push(items.map((i) => i.path)); return origForgetMany(items); };
@@ -427,7 +424,6 @@ describe("Orbit Split Explorer incremental cache & unified pane chrome (PERF-09,
     };
     globalThis.window = globalThis.window ?? { setTimeout, clearTimeout };
     try {
-      // 1. Fold & pane-group cleanup + regression check against redundant `...` / `search` buttons
       const groupEl = makeDomNode("div");
       const containerEl = makeDomNode("div");
       const navHeaderEl = makeDomNode("div");
@@ -484,7 +480,6 @@ describe("Orbit Split Explorer incremental cache & unified pane chrome (PERF-09,
       assert.equal(rowEl.querySelectorAll('[data-icon="more-horizontal"]').length, 0, "redundant ... button must not render");
       assert.equal(rowEl.querySelectorAll('[data-action="new"]').length, 1, "new note/folder button must render");
 
-      // Detach group / exit fold: stale markers & CSS property & dataset must all be stripped.
       groupAttached = false;
       layoutHost.markPaneGroups();
       layoutHost.applyAgentFold();
@@ -493,7 +488,6 @@ describe("Orbit Split Explorer incremental cache & unified pane chrome (PERF-09,
       assert.equal(groupEl.style.getPropertyValue("--split-explorer-folded-height"), "");
       assert.equal(groupEl.dataset.foldMeasured, undefined);
 
-      // 2. Review list End key pagination when no row currently has focus (at < 0)
       const listEl = makeDomNode("div");
       const reviewState = { pages: Array.from({ length: 10 }, (_, i) => ({ file: new MockTFile(`Notes/P${i}.md`), state: "waiting" })), steps: false, shown: 0, el: listEl };
       layoutHost.reviewLists.set(view, reviewState);
@@ -504,7 +498,6 @@ describe("Orbit Split Explorer incremental cache & unified pane chrome (PERF-09,
       assert.equal(allRows.length, 10);
       assert.equal(allRows[9].hasClass("has-focus"), true);
 
-      // 3. History record updates historyCache incrementally + ignores matching self-write onHistoryRaw
       const disk = new Map();
       let changedCalls = 0;
       let redrawCalls = 0;
@@ -554,7 +547,6 @@ describe("Orbit Split Explorer incremental cache & unified pane chrome (PERF-09,
       await histHost.onHistoryRaw(writtenPath);
       assert.equal(changedCalls, 1, "external append changing byte size must trigger historyChanged");
 
-      // 4. Macrotask noteCarry cleanup
       const carryHost = Object.assign(Object.create(SplitExplorerPlugin.prototype), {});
       carryHost.noteCarry("OldDir", "NewDir");
       assert.equal(carryHost.carriedRename({ path: "NewDir/sub.md" }, "OldDir/sub.md"), true);

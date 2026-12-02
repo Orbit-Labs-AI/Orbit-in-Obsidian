@@ -1,6 +1,6 @@
 {
   "name": "pi-notify",
-  "version": "0.0.5",
+  "version": "0.0.8",
   "description": "macOS Notification Center banners by default, a Pi adapter, and a host-neutral Web Notification adapter for desktop apps.",
   "license": "MIT",
   "repository": {
@@ -22,6 +22,7 @@
     "test:cli": "python3 -m unittest discover -s test -v",
     "test:extension": "node --test test/extension.test.mjs",
     "test:host": "node --test test/extension-host.test.mjs",
-    "test:notification": "node --test test/notification.test.cjs"
+    "test:notification": "node --test test/notification.test.cjs",
+    "link-host-types": "node scripts/link-host-types.mjs"
   }
 }

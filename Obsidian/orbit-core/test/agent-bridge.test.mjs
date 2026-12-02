@@ -28,6 +28,9 @@ describe("orbit-core agent bridge (V3-18)", () => {
     assert.equal(pluginIdForOperation("projects.list", "personal"), "orbit-projects");
     assert.equal(pluginIdForOperation("sync.status", "collab"), "orbit-sync");
     assert.equal(pluginIdForOperation("identity.get", "auto"), "orbit-identity");
+    assert.equal(pluginIdForOperation("cards.refresh", "auto"), "orbit-tweet-card");
+    assert.equal(pluginIdForOperation("cards.switch", "personal"), "orbit-tweet-card");
+    assert.match(buildEvalCode({ operation: "cards.resize", mode: "auto", copyPath: "/tmp/r.json", resultPath: "/tmp/o.json", sha256: "00" }), /const id = "orbit-tweet-card";/);
   });
 
   it("builds pure-ASCII async eval code handling null rejections safely", () => {
@@ -86,5 +89,27 @@ describe("orbit-core agent bridge (V3-18)", () => {
     assert.deepEqual(removed, []);
     assert.equal(normalizeFailureReason(new Error("boom")), "boom");
     assert.equal(asciiJson("中文"), "\"\\u4e2d\\u6587\"");
+  });
+});
+
+describe("orbit-core agent bridge entry point", () => {
+  it("runs as the main module when Node reaches it through a symlinked folder", async () => {
+    const { mkdtemp, symlink, rm, realpath } = await import("node:fs/promises");
+    const { spawnSync } = await import("node:child_process");
+    const os = await import("node:os");
+    const { fileURLToPath } = await import("node:url");
+    const nodeFolder = path.dirname(fileURLToPath(import.meta.url)).replace(/test$/, "node");
+    const holder = await mkdtemp(path.join(await realpath(os.tmpdir()), "orbit-agent-link-"));
+    try {
+      const linked = path.join(holder, "linked");
+      await symlink(nodeFolder, linked, "dir");
+      const run = spawnSync(process.execPath, [path.join(linked, "agent.mjs"), "--help"], { encoding: "utf8" });
+      assert.equal(run.status, 0);
+      assert.match(run.stdout, /^Usage: node agent\.mjs/);
+      const { isMainModule } = await import("../node/agent.mjs");
+      assert.equal(isMainModule(import.meta.url, path.join(linked, "agent.mjs")), false);
+      assert.equal(isMainModule(new URL("../node/agent.mjs", import.meta.url).href, path.join(linked, "agent.mjs")), true);
+      assert.equal(isMainModule(import.meta.url, ""), false);
+    } finally { await rm(holder, { recursive: true, force: true }); }
   });
 });

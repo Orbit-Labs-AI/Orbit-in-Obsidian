@@ -1,0 +1,7 @@
+{
+  "rules": {
+    "no-control-regex": "off",
+    "no-new-array": "off",
+    "prefer-string-starts-ends-with": "off"
+  }
+}

@@ -188,7 +188,7 @@ class PersonalSuite {
       };
       const sink = this.logger?.sink ?? sinkOf(this.app) ?? this.plugin.diagnostics;
       sink?.push?.(payload);
-    } catch { /* Diagnostics never disrupt UX. */ }
+    } catch {}
   }
 
   pruneViews(views) {
@@ -253,7 +253,7 @@ class PersonalSuite {
         for (const line of splitText(await adapter.read(path))) {
           if (!line.trim()) continue;
           let entry = null;
-          try { entry = JSON.parse(line); } catch { /* Keep unreadable line intact. */ }
+          try { entry = JSON.parse(line); } catch {}
           if (!entry || typeof entry !== 'object' || Array.isArray(entry)) lines.push(line);
           else if (entry.type !== 'moved' && !present.has(entry.id)) lines.push(JSON.stringify(storedEntry(entry)));
         }

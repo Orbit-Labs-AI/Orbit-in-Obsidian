@@ -23,7 +23,9 @@ The code keeps no identity at all, not even a fixed one: there is no "current us
 | `orbit-split-explorer` | Orbit Split View | The file explorer in a Human and an Agent section |
 | `orbit-pdf` | Orbit PDF | The export of notes to PDF: the hidden print window, the export dialog with its preview, and the replacement of Obsidian's own export |
 
-Board, Notify and Split View reach the record service as `app.plugins.plugins["orbit-personal"]?.api` on every use. Orbit PDF takes only two things from it: the interface language and the styles of the interface kit, which its dialog is drawn with.
+Board, Notify and Split View reach the record service as `app.plugins.plugins["orbit-personal"]?.api` on every use. Orbit PDF takes only the interface language from it; the interface kit that its dialog is drawn with comes in its own bundle.
+
+The record service's state is `api.status()`: `{ state, message }` with `state` one of `starting`, `ready`, `failed` (the start stopped; `message` says why, and a refresh tries again) or `stopped` (the plugin was turned off). `api.ready()` stays true only for `ready`. `orbit-personal:changed` fires as soon as the first scan is in, before the reminder state of the person's devices has loaded. `api.settle()` runs a scan that is due at once (a vault event is followed by a scan 900 ms later) and otherwise reads nothing; Board calls it before an action. `api.refresh()` reads the vault again and serves an explicit refresh only.
 
 ## Storage
 
@@ -76,6 +78,7 @@ Orbit/
 - The task list's properties: `orbit_kind: tasks`; a quarter page adds `orbit_period: <YYYY>-Q<n>`.
 - Every checkbox (`- [ ]`) of a note in the scan scope is listed as well. Its text is read as it is; `@name` and `#tag` mean nothing. Board can tick it and rename it; a checkbox whose line is longer than a title (300 characters) is renamed only in its note, so no text is cut.
 - Board shows the task list by default; a switch adds the notes' checkboxes. There is no "related to me".
+- The task list and its quarter pages are always read. Of the other notes in the scan scope a scan reads at most 5,000 (`maxFiles` of the scope): over that, only the notes whose metadata in Obsidian's index shows a checkbox (or is not known yet), and of those the 5,000 changed last. The index lists at most 10,000 items; the checkboxes of further notes are left out. Either limit is the status issue `scope-size`, never an error that stops the start.
 
 ## Reviews
 
@@ -123,7 +126,9 @@ The activity view has a second view, the statistics (动态 | 统计): a board o
 
   A part counts each day up to its daily cap, turns the period's amount into an amount per week and scores its weight × √(amount per week ÷ weekly reference), at most its weight: half its weight at a quarter of the reference. The score adds the parts up. It reads only days with real word counts: from the first run on and not estimated, at least the last 7 days and at most the range; a day of that span before the first run counts as empty. A day of the heatmap shows its own score (the parts without the rhythm, scaled to 100, each against a fifth of its weekly reference); an estimated day or a day before the first run shows how many pages changed. The board says that the score reflects how much is put in, not the quality of the work.
 - **An active day** is a day on which the person changed a note in Obsidian on this device, or created or completed a task, or took a review step. Changes from outside alone make no active day, and neither does a day estimated from file times (file times cannot say who changed a note). The heatmap counts active days and runs by the same rule (each day of its data says whether it was active).
-- **Choices.** The view, the range, the layout, the hidden tiles and each tile's metric or table are this device's, in Obsidian's local storage (`orbit-notify-device`, field `activity`). The board reads when it is shown, and again, quietly, when the statistics report new numbers (at most every 10 seconds) while it is shown. A tab restored at start waits, showing that it loads, until the change log has started (Obsidian has loaded the vault).
+- **Choices.** The view, the range, the layout, the hidden tiles and each tile's metric or table are this device's, in Obsidian's local storage (`orbit-notify-device`, field `activity`). The board reads when it is shown, and again, quietly, when the statistics report new numbers (at most every 10 seconds) while it is shown. Quiet reads join: news that comes while a read runs leads to one more read after it, never to a read that replaces it, and a quiet read never marks the Refresh button. A tab restored at start waits, showing the board's skeleton, until the change log has started (Obsidian has loaded the vault).
+- **Loading.** The board is the shared `orbit-core/stats/stats-view.js` on the shared load state: `load({ days, refresh, onProgress, signal })` is `plugin.statsData`, which reports each stage as progress and stops when the board aborts the read. A read that stops reporting ends after 15 seconds with Retry. No tile holds a spinner of its own.
+- **Start.** Notify opens the change log and then the statistics as two background tasks of the shared startup scheduler (`orbit-core/runtime/startup.js`) right after the layout is ready, never inside Obsidian's layout-ready callback, so the layout never waits for a pass over the vault.
 - **Written on quit.** Orbit Notify writes the change log's open batch and the statistics on Obsidian's quit event and on the window's `pagehide`, and from `pagehide` on writes each change at once, because the save of an editor that a quit starts ends after the page hid. It never listens to `beforeunload`: with a plugin's listener there, Obsidian's quit, when it first has to save an editor, closes the window but leaves Obsidian running on macOS.
 
 ## Agent requests
@@ -159,6 +164,9 @@ The installer replaces the plugin folder `orbit-identity` by `orbit-personal` an
 - `core/` holds what two plugins share; a module only one plugin uses lives in that plugin's `src/`.
 - No module starts a process, calls Git or makes a network request. `build.mjs` refuses a bundle that names `child_process`. Two things ask the operating system for something: **Open System Settings** in Notify opens the system's notification settings page, so the person can allow banners; and Orbit PDF shows the system's save dialog and, when the person wants it, opens the PDF it has just saved. Orbit PDF reads the app's own style sheet from the app's local address (`app://`), never from the web.
 - No file the plugins write holds a field that names a person.
-- Interface text goes through `t()` (`core/i18n.js`) with the English text as key and the Chinese text in `core/locales/`. A catalog holds only keys the code uses.
+- No comments in code, tests or stylesheets, apart from a hashbang: names say what a thing is, a rule is a test, and rationale goes to the commit message or to these documents (`test/comment-policy.test.mjs`).
+- A plugin's `styles.css` holds its own rules only. The kit's layers come from `orbit-core/ui/kit-styles.js`, once per window for all plugins; each plugin calls `closeOverlays(this)` and `releaseKitStyles(this)` when it unloads, so turning the plugins off removes the kit's styles.
+- `onload` registers and awaits at most one batch of reads; a view paints in `onOpen` and loads afterwards; work after the layout is ready goes through the startup scheduler; a busy control goes through `runBusy`, a load through the shared load state.
+- Interface text goes through `t()` (`orbit-core/runtime/i18n.js`) with the English text as key and the Chinese text in `orbit-core/locales/personal/` (and the shared catalogs it includes). A catalog holds only keys the code uses.
 - A background failure becomes a status issue of the record service or a diagnostics record, never a popup.
 - Derived from Orbit Collab 0.1.0-dev.6 (`orbit-collab` commit `7f999be`). The two code bases no longer follow each other: a fix that both need is made in both.

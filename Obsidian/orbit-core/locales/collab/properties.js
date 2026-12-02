@@ -6,6 +6,7 @@ module.exports = {
   "a line that is not a property": "有一行不是属性",
   "a value Orbit cannot read": "有 Orbit 读不懂的值",
   "a drawing keeps its own properties": "绘图保留自己的属性",
+  "properties too long to read": "属性太长，无法读取",
   "legacy key": "旧属性",
   "changed value": "值已更改",
   "empty, removed": "空值，已移除",

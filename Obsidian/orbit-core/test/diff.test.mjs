@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { diffKeys, words, wordRanges, hunkWords, lineDiff, MAX_EDITS } = require("../ui/diff.js");
+const { diffKeys, words, wordRanges, hunkWords, lineDiff, lineDiffCacheUsage, MAX_EDITS, LINE_DIFF_CACHE_MAX_CHARS } = require("../ui/diff.js");
 
 function applyHunks(a, b, hunks) {
   const out = [];
@@ -18,7 +18,7 @@ function applyHunks(a, b, hunks) {
   return out;
 }
 
-describe("orbit-core ui/diff (PERF-06)", () => {
+describe("orbit-core ui/diff", () => {
   it("handles empty, equal, disjoint, prefix/suffix, odd and even delta cases", () => {
     assert.deepEqual(diffKeys([], []), []);
     assert.deepEqual(diffKeys(["a", "b"], ["a", "b"]), []);
@@ -67,5 +67,40 @@ describe("orbit-core ui/diff (PERF-06)", () => {
     assert.deepEqual(words("中文 testing 123"), ["中", "文", " ", "testing", " ", "123"]);
     const cjk = wordRanges("今日计划：完成模块", "今日计划：重构核心");
     assert.ok(cjk.removed.length >= 1 && cjk.added.length >= 1);
+  });
+});
+
+describe("orbit-core ui/diff: the line diff cache", () => {
+  const note = (seed, lines) => Array.from({ length: lines }, (_, index) => `line ${seed}-${index} ${"x".repeat(60)}`).join("\n");
+
+  it("the line diff cache holds a bounded number of characters, however many large notes the changes view opens", () => {
+    for (let index = 0; index < 40; index++) lineDiff(note(index, 1700), `${note(index, 1700)}\nadded`);
+    const usage = lineDiffCacheUsage();
+    assert.ok(usage.chars <= LINE_DIFF_CACHE_MAX_CHARS, `${usage.chars} characters cached`);
+    assert.ok(usage.entries >= 1);
+  });
+
+  it("keeps the newest diffs cached and answers them again without diffing", () => {
+    const before = note("a", 20), after = `${before}\nmore`;
+    const first = lineDiff(before, after);
+    const second = lineDiff(before, after);
+    assert.equal(second._cacheId, first._cacheId);
+  });
+
+  it("weighs a diff keyed by blob ids by its lines only, since it keeps no raw text", () => {
+    const before = note("b", 400), after = `${before}\nmore`;
+    const startUsage = lineDiffCacheUsage().chars;
+    lineDiff(before, after, { oidA: "1111111", oidB: "2222222" });
+    const byBlob = lineDiffCacheUsage().chars - startUsage;
+    lineDiff(`${before} `, `${after} `);
+    const byText = lineDiffCacheUsage().chars - startUsage - byBlob;
+    assert.ok(byText > byBlob * 1.5, `${byText} vs ${byBlob}`);
+  });
+
+  it("a line diff asked for without words leaves the word ranges to render time", () => {
+    const diff = lineDiff("alpha\nbeta\n", "alpha\nbeta two\n", { words: false });
+    assert.equal(diff.hunks.length, 1);
+    assert.equal(diff.hunks[0].words, null);
+    assert.ok(Array.isArray(hunkWords(diff, diff.hunks[0])));
   });
 });

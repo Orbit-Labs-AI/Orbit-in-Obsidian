@@ -57,7 +57,7 @@ export function createAgentMetricsBridge(options: AgentBridgeOptions): (pi: Exte
       if (event.message.role !== "assistant") return;
       if (!current) begin(false, ctx.model?.provider ?? null, ctx.model?.id ?? null);
       // Freeze BEFORE tools. Final usage must wait for turn_end transformations.
-      current!.responseMs = elapsed();
+      if (current) current.responseMs = elapsed();
       ended = true;
     });
     pi.on("turn_end", event => {

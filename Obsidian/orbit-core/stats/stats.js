@@ -1,9 +1,4 @@
 "use strict";
-// Statistics maths of the activity dashboard: words, line deltas of `-U0` patches and of two versions of a
-// note, keywords, local day keys, metric sums, the activity score, heat levels and the weight of graph links.
-// Pure and suite-agnostic: touches no DOM, vault or clock.
-
-const { levelsOf, levelOf } = require("./levels");
 
 const CJK = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}";
 const LETTER = `(?:(?![${CJK}])[\\p{L}\\p{N}\\p{M}])`;
@@ -14,9 +9,6 @@ const UNICODE_NUMBER_CHAR = /^\p{N}$/u;
 const URLS = /\b(?:https?|ftp|file|obsidian):\/\/[^\s<>()[\]"'`]+|\bwww\.[^\s<>()[\]"'`]+/giu;
 const LIST = /^[ \t]*(?:>[ \t]?)*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[^\]\n]\](?:[ \t]+|$))?/gmu;
 
-// Per-code-point character classification table (initialized lazily for BMP, Map for supplementary planes):
-// bit 0 (1): CJK script; bit 1 (2): non-CJK word char (\p{L}|\p{N}|\p{M}); bit 2 (4): word connector (' ’ _ -);
-// bit 3 (8): \p{L}; bit 4 (16): \p{N}; bit 7 (128): initialized.
 const BMP_FLAGS = new Uint8Array(0x10000);
 const ASTRAL_FLAGS = new Map();
 for (let c = 0; c < 0x80; c++) {
@@ -62,12 +54,8 @@ function codePointFlags(cp) {
   return flags;
 }
 
-function hasUrlHint(value) {
-  if (value.indexOf("://") >= 0) return true;
-  const low = value.indexOf("www.");
-  if (low >= 0) return true;
-  return /www\./i.test(value);
-}
+const WWW_HINT = /www\./i;
+const hasUrlHint = value => value.indexOf("://") >= 0 || WWW_HINT.test(value);
 
 function hasListHint(value) {
   for (let i = 0, len = value.length; i < len;) {
@@ -353,25 +341,40 @@ function segmenter(locale) {
   return segmenters.get(locale);
 }
 
-const KEEP_CACHE = new Map();
 const KEEP_CACHE_MAX = 8192;
 const SEGMENT_RUN_CACHE = new WeakMap();
 const SEGMENT_RUN_CACHE_MAX = 4096;
 const EMPTY_TERMS = Object.freeze([]);
 
-// 1 = guaranteed UAX #29 word-breaker in ASCII; 0 = word or interior joiner ([0-9A-Za-z_',.:;]).
+function twoGenerationCache(limit) {
+  let current = new Map(), previous = new Map();
+  const set = (key, value) => {
+    if (current.size >= limit) { previous = current; current = new Map(); }
+    current.set(key, value);
+  };
+  const get = key => {
+    const found = current.get(key);
+    if (found !== undefined) return found;
+    const kept = previous.get(key);
+    if (kept !== undefined) set(key, kept);
+    return kept;
+  };
+  return { get, set };
+}
+const KEEP_CACHE = twoGenerationCache(KEEP_CACHE_MAX);
+
 const ASCII_BREAKER = (() => {
   const table = new Uint8Array(128);
   table.fill(1);
   for (let c = 48; c <= 57; c++) table[c] = 0;
   for (let c = 65; c <= 90; c++) table[c] = 0;
   for (let c = 97; c <= 122; c++) table[c] = 0;
-  table[39] = 0; // '
-  table[44] = 0; // ,
-  table[46] = 0; // .
-  table[58] = 0; // :
-  table[59] = 0; // ;
-  table[95] = 0; // _
+  table[39] = 0;
+  table[44] = 0;
+  table[46] = 0;
+  table[58] = 0;
+  table[59] = 0;
+  table[95] = 0;
   return table;
 })();
 
@@ -396,7 +399,7 @@ function addSegmentedRun(words, chunk, into) {
   if (chunk.length <= 96) {
     let cache = SEGMENT_RUN_CACHE.get(words);
     if (!cache) {
-      cache = new Map();
+      cache = twoGenerationCache(SEGMENT_RUN_CACHE_MAX);
       SEGMENT_RUN_CACHE.set(words, cache);
     }
     let terms = cache.get(chunk);
@@ -408,7 +411,6 @@ function addSegmentedRun(words, chunk, into) {
         if (keep(term)) list.push(term);
       }
       terms = list.length ? list : EMPTY_TERMS;
-      if (cache.size >= SEGMENT_RUN_CACHE_MAX) cache.clear();
       cache.set(chunk, terms);
     }
     for (let i = 0; i < terms.length; i++) {
@@ -493,7 +495,6 @@ function keep(term) {
     }
     length++;
     if (length > 32) {
-      if (KEEP_CACHE.size >= KEEP_CACHE_MAX) KEEP_CACHE.clear();
       KEEP_CACHE.set(term, false);
       return false;
     }
@@ -507,7 +508,6 @@ function keep(term) {
   else if (asciiDigits && (hasUnderscore || asciiDigits * 2 >= length)) ok = false;
   else if (hasCjk) ok = length > 1;
   else ok = length >= 3 && hasLetter;
-  if (KEEP_CACHE.size >= KEEP_CACHE_MAX) KEEP_CACHE.clear();
   KEEP_CACHE.set(term, ok);
   return ok;
 }
@@ -604,11 +604,38 @@ function termCounts(text, { locale = "zh", into = new Map(), handles = false } =
 
 const byCount = (a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
 
-function topTerms(counts, max = 40) {
-  return [...(counts instanceof Map ? counts : new Map(counts || []))]
-    .filter(([, n]) => n > 0)
-    .sort(byCount)
-    .slice(0, Math.max(0, max));
+function topTerms(pairs, max = 40) {
+  const limit = Math.max(0, Math.trunc(Number(max)) || 0);
+  if (!limit) return [];
+  if (pairs.length <= limit * 2) return pairs.filter(pair => pair[1] > 0).sort(byCount).slice(0, limit);
+  const heap = [];
+  const sink = index => {
+    for (;;) {
+      const left = index * 2 + 1, right = left + 1;
+      let worst = index;
+      if (left < heap.length && byCount(heap[left], heap[worst]) > 0) worst = left;
+      if (right < heap.length && byCount(heap[right], heap[worst]) > 0) worst = right;
+      if (worst === index) return;
+      [heap[index], heap[worst]] = [heap[worst], heap[index]];
+      index = worst;
+    }
+  };
+  const rise = index => {
+    while (index > 0) {
+      const parent = (index - 1) >> 1;
+      if (byCount(heap[index], heap[parent]) <= 0) return;
+      [heap[index], heap[parent]] = [heap[parent], heap[index]];
+      index = parent;
+    }
+  };
+  for (const pair of pairs) {
+    if (!(pair[1] > 0)) continue;
+    if (heap.length < limit) { heap.push(pair); rise(heap.length - 1); continue; }
+    if (byCount(pair, heap[0]) >= 0) continue;
+    heap[0] = pair;
+    sink(0);
+  }
+  return heap.sort(byCount);
 }
 
 const MIN_PAGES = 3;
@@ -705,14 +732,14 @@ function addResolvedPageKey(item, rk) {
   }
 }
 
-function rankTerms(lists, { max = 60, exclude = null, keyMap = null, allowNamed = false } = {}) {
+function rankListsDirectly(lists, { max, exclude, keyMap, allowNamed }) {
   const terms = new Map();
   const resolveKey = keyMap instanceof Map
-    ? key => keyMap.get(key) || key
+    ? (keyMap.size ? key => keyMap.get(key) || key : null)
     : keyMap && typeof keyMap === "object"
       ? key => keyMap[key] || key
       : null;
-  for (const list of lists || []) {
+  for (const list of lists) {
     for (const entry of list || []) {
       if (!Array.isArray(entry) || typeof entry[0] !== "string" || typeof entry[1] !== "number" || !(entry[1] > 0) || exclude?.has(entry[0])) continue;
       let item = terms.get(entry[0]);
@@ -740,7 +767,6 @@ function rankTerms(lists, { max = 60, exclude = null, keyMap = null, allowNamed 
           if (!addedAny) item.unkeyed += entry[1];
         }
       } else {
-        // Fallback only for unkeyed callers or legacy inputs without page hashes.
         item.unkeyed += entry[1];
       }
     }
@@ -752,6 +778,194 @@ function rankTerms(lists, { max = 60, exclude = null, keyMap = null, allowNamed 
     if (pages >= MIN_PAGES || (allowNamed && item.named)) ranked.push([term, pages]);
   }
   return topTerms(ranked, max);
+}
+
+const TERM_INDEX_LIMIT = 32;
+const TERM_INDEX_MIN_LISTS = 8;
+const TERM_INDEX_TAIL_LISTS = 32;
+const TERM_INDEX_SHORT_KEYS = 8;
+
+const sealedTermLists = new WeakSet();
+const termIndexes = [];
+let termIndexClock = 0;
+
+const validTermEntry = entry => Array.isArray(entry) && typeof entry[0] === "string" && typeof entry[1] === "number" && entry[1] > 0;
+
+function sealTerms(list) {
+  if (!Array.isArray(list)) return list;
+  for (const entry of list) if (entry && typeof entry === "object") Object.freeze(entry);
+  Object.freeze(list);
+  sealedTermLists.add(list);
+  return list;
+}
+
+function isSealedTermList(list) {
+  if (sealedTermLists.has(list)) return true;
+  if (!Array.isArray(list) || !Object.isFrozen(list)) return false;
+  for (const entry of list) if (entry && typeof entry === "object" && !Object.isFrozen(entry)) return false;
+  sealedTermLists.add(list);
+  return true;
+}
+
+function forEachPageKey(raw, visit) {
+  let pos = 0, keyed = false;
+  while (pos < raw.length) {
+    while (pos < raw.length && raw.charCodeAt(pos) === 32) pos++;
+    if (pos >= raw.length) break;
+    let end = raw.indexOf(" ", pos);
+    if (end < 0) end = raw.length;
+    visit(raw.slice(pos, end));
+    keyed = true;
+    pos = end + 1;
+  }
+  return keyed;
+}
+
+function termIndexConfig(exclude, keyMap) {
+  const excluded = exclude ? [...exclude].filter(term => typeof term === "string").sort() : [];
+  const moves = keyMap instanceof Map
+    ? [...keyMap].filter(([from, to]) => typeof from === "string" && typeof to === "string" && to)
+    : keyMap && typeof keyMap === "object"
+      ? Object.entries(keyMap).filter(([, to]) => typeof to === "string" && to)
+      : [];
+  moves.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  return { key: JSON.stringify([excluded, moves]), excluded: new Set(excluded), moves: new Map(moves) };
+}
+
+function hasSortedId(ids, id) {
+  let low = 0, high = ids.length - 1;
+  while (low <= high) {
+    const middle = (low + high) >> 1, value = ids[middle];
+    if (value === id) return true;
+    if (value < id) low = middle + 1; else high = middle - 1;
+  }
+  return false;
+}
+
+function exactCounts(lists) {
+  for (const list of lists) {
+    for (const entry of list || []) {
+      if (validTermEntry(entry) && !Number.isSafeInteger(entry[1]) && !(typeof entry[3] === "string" && entry[3].trim())) return false;
+    }
+  }
+  return true;
+}
+
+function buildTermIndex(config, lists, cut) {
+  const keyIds = new Map(), building = new Map();
+  const keyId = text => {
+    const resolved = config.moves.get(text) || text;
+    let id = keyIds.get(resolved);
+    if (id === undefined) { id = keyIds.size; keyIds.set(resolved, id); }
+    return id;
+  };
+  for (let at = 0; at < cut; at++) {
+    for (const entry of lists[at]) {
+      if (!validTermEntry(entry) || config.excluded.has(entry[0])) continue;
+      let item = building.get(entry[0]);
+      if (!item) building.set(entry[0], item = { keys: [], unkeyed: 0, named: false });
+      if (entry[2]) item.named = true;
+      const raw = typeof entry[3] === "string" ? entry[3] : "";
+      if (!forEachPageKey(raw, text => item.keys.push(keyId(text)))) item.unkeyed += entry[1];
+    }
+  }
+  const terms = new Map(), unkeyed = new Map(), named = new Set();
+  for (const [term, item] of building) {
+    const sorted = item.keys.sort((a, b) => a - b);
+    let size = 0;
+    for (let at = 0; at < sorted.length; at++) if (!size || sorted[at] !== sorted[size - 1]) sorted[size++] = sorted[at];
+    terms.set(term, size > TERM_INDEX_SHORT_KEYS ? Int32Array.from(sorted.slice(0, size)) : sorted.slice(0, size));
+    if (item.unkeyed) unkeyed.set(term, item.unkeyed);
+    if (item.named) named.add(term);
+  }
+  return { config, built: true, prefix: lists.slice(0, cut), terms, unkeyed, named, keyIds, used: ++termIndexClock };
+}
+
+function rankWithTermIndex(index, lists, { max, allowNamed }) {
+  const { config, terms, unkeyed, named, keyIds, prefix } = index;
+  const fresh = new Map(), localKeys = new Map();
+  const keyId = text => {
+    const resolved = config.moves.get(text) || text;
+    let id = keyIds.get(resolved);
+    if (id === undefined) id = localKeys.get(resolved);
+    if (id === undefined) { id = keyIds.size + localKeys.size; localKeys.set(resolved, id); }
+    return id;
+  };
+  for (let at = prefix.length; at < lists.length; at++) {
+    for (const entry of lists[at] || []) {
+      if (!validTermEntry(entry) || config.excluded.has(entry[0])) continue;
+      let item = fresh.get(entry[0]);
+      if (!item) fresh.set(entry[0], item = { added: null, unkeyed: 0, named: false });
+      if (entry[2]) item.named = true;
+      const base = terms.get(entry[0]);
+      const raw = typeof entry[3] === "string" ? entry[3] : "";
+      const keyed = forEachPageKey(raw, text => {
+        const id = keyId(text);
+        if (base && hasSortedId(base, id)) return;
+        (item.added ||= new Set()).add(id);
+      });
+      if (!keyed) item.unkeyed += entry[1];
+    }
+  }
+  const ranked = [];
+  for (const [term, base] of terms) {
+    const extra = fresh.get(term);
+    const pages = base.length + (unkeyed.get(term) || 0) + (extra ? (extra.added?.size || 0) + extra.unkeyed : 0);
+    if (pages >= MIN_PAGES || (allowNamed && (named.has(term) || extra?.named))) ranked.push([term, pages]);
+  }
+  for (const [term, extra] of fresh) {
+    if (terms.has(term)) continue;
+    const pages = (extra.added?.size || 0) + extra.unkeyed;
+    if (pages >= MIN_PAGES || (allowNamed && extra.named)) ranked.push([term, pages]);
+  }
+  index.used = ++termIndexClock;
+  return topTerms(ranked, max);
+}
+
+function sharedPrefix(kept, lists) {
+  if (kept.length > lists.length) return false;
+  for (let at = 0; at < kept.length; at++) if (kept[at] !== lists[at]) return false;
+  return true;
+}
+
+function remember(index) {
+  if (termIndexes.length >= TERM_INDEX_LIMIT) {
+    let oldest = 0;
+    for (let at = 1; at < termIndexes.length; at++) if (termIndexes[at].used < termIndexes[oldest].used) oldest = at;
+    termIndexes.splice(oldest, 1);
+  }
+  termIndexes.push(index);
+}
+
+function releaseTermIndexes() {
+  termIndexes.length = 0;
+}
+
+function rankTerms(lists, { max = 60, exclude = null, keyMap = null, allowNamed = false } = {}) {
+  const source = Array.isArray(lists) ? lists : [...(lists || [])];
+  const options = { max, exclude, keyMap, allowNamed };
+  let sealed = 0;
+  while (sealed < source.length && isSealedTermList(source[sealed])) sealed++;
+  if (sealed < TERM_INDEX_MIN_LISTS) return rankListsDirectly(source, options);
+  const config = termIndexConfig(exclude, keyMap);
+  let found = null;
+  for (const index of termIndexes) {
+    if (index.config.key !== config.key || index.prefix[0] !== source[0]) continue;
+    if (!sharedPrefix(index.prefix, source) || index.prefix.length > sealed) continue;
+    if (index.built && source.length - index.prefix.length > TERM_INDEX_TAIL_LISTS * 2) continue;
+    if (!found || index.prefix.length > found.prefix.length) found = index;
+  }
+  if (!found || !exactCounts(source.slice(found.built ? found.prefix.length : 0))) {
+    if (!found) remember({ config, built: false, prefix: source.slice(0, Math.min(sealed, TERM_INDEX_MIN_LISTS)), used: ++termIndexClock });
+    return rankListsDirectly(source, options);
+  }
+  if (!found.built) {
+    termIndexes.splice(termIndexes.indexOf(found), 1);
+    const cut = Math.max(TERM_INDEX_MIN_LISTS, sealed - TERM_INDEX_TAIL_LISTS);
+    found = buildTermIndex(config, source, Math.min(cut, sealed));
+    remember(found);
+  }
+  return rankWithTermIndex(found, source, options);
 }
 
 const pad = value => String(value).padStart(2, "0");
@@ -791,14 +1005,36 @@ function weekdayOf(key) {
   return (new Date(year, month, day, 12).getDay() + 6) % 7;
 }
 
+const METRIC_TEMPLATE_LIMIT = 64;
+const metricTemplatesByList = new WeakMap();
+const metricTemplatesByKey = new Map();
+
+function metricTemplate(ids) {
+  const list = Array.isArray(ids) ? ids : [...(ids || [])];
+  const known = Array.isArray(ids) && Object.isFrozen(ids) ? metricTemplatesByList.get(ids) : undefined;
+  if (known) return known;
+  const key = list.map(String).join("\u0000");
+  let template = metricTemplatesByKey.get(key);
+  if (!template) {
+    const fields = {};
+    for (const id of list) fields[id] = 0;
+    template = Object.freeze(fields);
+    if (metricTemplatesByKey.size >= METRIC_TEMPLATE_LIMIT) metricTemplatesByKey.clear();
+    metricTemplatesByKey.set(key, template);
+  }
+  if (Array.isArray(ids) && Object.isFrozen(ids)) metricTemplatesByList.set(ids, template);
+  return template;
+}
+
 function emptyMetrics(ids) {
-  const out = {};
-  for (const id of ids || []) out[id] = 0;
-  return out;
+  return { ...metricTemplate(ids) };
 }
 
 function addMetrics(target, source) {
-  for (const [key, value] of Object.entries(source || {})) {
+  if (!source) return target;
+  for (const key in source) {
+    if (!Object.hasOwn(source, key)) continue;
+    const value = source[key];
     if (typeof value === "number" && Number.isFinite(value)) {
       target[key] = (Number.isFinite(target[key]) ? target[key] : 0) + value;
     }
@@ -869,7 +1105,8 @@ function linkWeight(kinds, weights = {}) {
 }
 
 module.exports = {
-  countWords, visibleText, visibleKey, hiddenLines, lineDelta, termCounts, topTerms, nameTermsOf, dayTerms,
-  rankTerms, pathKey, MIN_PAGES, STOP_WORDS, dayKey, dayStart, addDays, dayRange, weekdayOf,
-  emptyMetrics, addMetrics, scoreOf, dayScoreOf, levelsOf, levelOf, linkWeight,
+  countWords, visibleText, visibleKey, hiddenLines, lineDelta, termCounts, nameTermsOf, dayTerms,
+  rankTerms, sealTerms, releaseTermIndexes, pathKey, MIN_PAGES, dayKey, dayStart, addDays, dayRange, weekdayOf,
+  emptyMetrics, addMetrics, scoreOf, dayScoreOf, curveOf, capOf, shareOf, linkWeight,
+  TERM_INDEX_LIMIT, TERM_INDEX_MIN_LISTS, TERM_INDEX_TAIL_LISTS,
 };

@@ -42,7 +42,6 @@ function isHiddenPath(path) {
   return String(path).split('/').some((name) => name.startsWith('.'));
 }
 
-// File extensions from text such as "json, .canvas yaml": lower case, without the dot, each once.
 function parseExtensions(text) {
   const seen = new Set();
   for (const part of String(text ?? '').split(/[\s,;]+/)) {
@@ -64,18 +63,15 @@ function sameValue(a, b) {
   return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 }
 
-// Today's date in the local time zone, as 2026-10-23.
 function localDate(date = new Date()) {
   const pad = (n) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-// An error's name and message for diagnostics, never its full stack or file contents.
 function errorInfo(error) {
   return { name: String(error?.name ?? 'Error').slice(0, 60), message: String(error?.message ?? error ?? '').slice(0, 300) };
 }
 
-// Keeps known keys only, with values of the right type. Rule lines are trimmed and blank ones dropped.
 function sanitizeCoreSettings(saved, extraDefaults = null, extraSanitizer = null) {
   const base = extraDefaults ? { ...CORE_DEFAULTS, ...extraDefaults } : CORE_DEFAULTS;
   const settings = {

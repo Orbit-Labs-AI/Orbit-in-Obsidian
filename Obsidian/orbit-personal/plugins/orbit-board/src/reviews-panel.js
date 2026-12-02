@@ -1,10 +1,5 @@
 "use strict";
 
-// The Reviews tab: OrbitBoardView methods applied by plugin.js. The pages under review (the record service's
-// api.reviews.list()) in one list, grouped by state: pending review, revised, changes requested, and approved in the last
-// 30 days (folded at first). A row shows the page's name with its state chip, its folder and the time of its last change;
-// the steps the person can take now (Approve, Request changes) show on hover, and a click opens the page. Row 2 of the
-// header chooses between the pages that wait for review (the default) and all of them.
 const kit = require("../../../../orbit-core/ui/ui-kit");
 const { t, language } = require("../../../../orbit-core/runtime/i18n");
 const { reviewsApi, reviewSteps, stateChip, REVIEW_STATES } = require("../../../../orbit-core/ui/trajectory");
@@ -21,20 +16,16 @@ const GROUPS = [
 const RECENT = 30 * 86400000;
 
 const reviewsPanel = {
-  // The pages under review, newest change first; none while the record service is off.
   reviewRows() {
     try { return reviewsApi(this.app || this.plugin.app)?.list() || []; } catch { return []; }
   },
 
-  // Whether the tab lists a page: only pages that wait for review while the filter says so, and the search (title and
-  // path).
   reviewMatches(row, { waiting = this.opt("waiting", "reviews") !== false, query = this.state.filters.query } = {}) {
     if (waiting && !row.waiting) return false;
     const text = String(query || "").trim().toLocaleLowerCase();
     return !text || [row.title, row.path].some(value => String(value || "").toLocaleLowerCase().includes(text));
   },
 
-  // Tab count: the pages that wait for review and match the search.
   reviewCount() {
     return this.reviewRows().filter(row => this.reviewMatches(row, { waiting: true })).length;
   },
@@ -75,7 +66,6 @@ const reviewsPanel = {
     if (!reviews) { showEmpty("file-check-2", t("Enable Orbit Personal first.")); return; }
     let rows = [];
     try { rows = reviews.list(); } catch (error) { showEmpty("triangle-alert", errorText(error)); return; }
-    // A page opened through openReviews stays visible whatever the filter or its age.
     const focus = this.focusReview || "", now = Date.now();
     const shown = rows.filter(row => row.path === focus || this.reviewMatches(row));
     const names = collator();
@@ -88,7 +78,6 @@ const reviewsPanel = {
       return;
     }
     dom.empty?.remove(); dom.empty = null; dom.emptyKey = "";
-    // State | page | folder | when; the steps show over the end of the row on hover.
     if (!dom.list || !dom.list.isConnected) {
       dom.list = rowList(this.board, { cols: "20px minmax(0, 1fr) 144px 76px", compact: this.opt("density", "reviews") === "compact", className: "is-reviews" });
       dom.list.style.setProperty("--orbit-ui-detail-col", "2 / -1");
@@ -206,8 +195,6 @@ const reviewsPanel = {
     }
   },
 
-  // A row: the state's icon, the page's name and state chip, folder, when; the person's steps and the menu on hover; a
-  // step's result on a second line.
   renderReviewRow(body, row, { icon, tone } = {}) {
     const app = this.app || this.plugin.app, key = `review:${row.path}`;
     const node = itemRow(body, { focusKey: key, className: "orbit-board-review", onOpen: () => { void this.plugin.run("Open document", () => this.plugin.openNote(row.path), null, this); } });
@@ -223,7 +210,6 @@ const reviewsPanel = {
     timeCell(node, row.updated);
     const actions = kit.cell(node, "mod-actions orbit-board-cell is-actions orbit-board-hover-actions");
     if (row.next?.length) reviewSteps(actions, row, { app, focusKey: key, report: (text, result) => this.reviewReport(row.path, text, result), onDone: to => this.reviewMoved(row.path, to) });
-    // The menu opens straight from the click: a run's closing refresh would redraw the row and close it.
     const more = kit.iconButton(actions, { icon: "more-horizontal", label: t("More actions"), size: "small", onClick: event => openMenu(this.plugin, this.reviewMenu(row), event, more, this) });
     more.dataset.focusKey = `${key}-more`; more.setAttribute("aria-haspopup", "menu");
     node.addEventListener("contextmenu", event => { event.preventDefault(); openMenu(this.plugin, this.reviewMenu(row), event, node, this); });
@@ -242,8 +228,6 @@ const reviewsPanel = {
     ];
   },
 
-  // The moved row flashes in its new group and keeps keyboard focus. The metadata cache may report the new state a
-  // moment after the step, so the flash waits for a render that shows it.
   reviewMoved(path, to) {
     this.flashReview = { path, state: to, until: Date.now() + 5000 };
     if (to === "approved") this.setFolded("reviews:approved", false, "reviews");
@@ -252,7 +236,6 @@ const reviewsPanel = {
     this.refreshSafely?.(true);
   },
 
-  // Results of explicit row actions stay under the row: errors until the next action, confirmations for a few seconds.
   reviewReport(path, text, tone) {
     this.reviewNotes ||= new Map();
     clearTimeout(this.reviewNotes.get(path)?.timer);
@@ -277,7 +260,6 @@ const reviewsPanel = {
     this.reviewNoteNodes.set(node, line);
   },
 
-  // After a render: flash a row that just moved; scroll to and focus the page openReviews asked for.
   revealReview() {
     const flash = this.flashReview, focus = this.focusReview, view = this.contentEl.ownerDocument.defaultView;
     this.focusReview = "";
@@ -287,7 +269,6 @@ const reviewsPanel = {
     const node = focus && this.reviewCards.get(focus);
     if (!node) return;
     this.flashCard(node);
-    // After renderData restores the scroll position.
     view?.requestAnimationFrame?.(() => { if (node.isConnected) { node.scrollIntoView?.({ block: "nearest" }); node.focus?.({ preventScroll: true }); } });
   },
 

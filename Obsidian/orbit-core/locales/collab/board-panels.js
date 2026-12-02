@@ -14,8 +14,6 @@ module.exports = {
   "No mentions match these filters. Choose All or clear the search.": "没有匹配的提及。可选择“全部”或清空搜索。",
   "Contains {count} tasks": "含 {count} 个任务",
   "Show this document's tasks": "查看此文档中的任务",
-  "Show full document": "展开全文",
-  "Archived · {count}": "已归档 · {count}",
   "{name} archived {time}": "{name} · {time}",
   "Update Orbit Identity to archive decisions.": "请更新 Orbit Identity 后再归档决策。",
   "Archived. Find it under Archived at the end of Closed.": "已归档。可在“已结束”列底部的“已归档”中找到。",

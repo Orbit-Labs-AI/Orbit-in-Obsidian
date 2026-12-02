@@ -1,6 +1,41 @@
 # Changelog
 
-English | [简体中文](CHANGELOG.zh-CN.md)
+English | [简体中文](./CHANGELOG.zh-CN.md)
+
+## 0.0.15 — 2026-12-02
+
+### Added
+
+- `npm run link-host-types` links the Pi SDK and TUI that `npm run check` uses into `node_modules/`, so an editor or language server resolves the host imports through `tsconfig.json` as well. The links are local, and the npm package and lockfile do not change.
+
+### Changed
+
+- Clear the remaining lint findings without changing rendered output: the guides' language links, redundant regex escapes, a `this` alias in the Kitty transport, an empty-variable prefix in `install.sh`, and unused test variables. The Mermaid sanitizer keeps copying an element's attributes before it removes unsafe ones.
+
+### Fixed
+
+- The lockfile takes `ws` 8.23.1 for the headless-browser driver (`puppeteer-core`), which fixes a high-severity memory-exhaustion advisory (GHSA-37g9-w4hg-h9qr). Direct dependency pins are unchanged.
+
+## 0.0.14 — 2026-12-02
+
+### Changed
+
+- Eliminate all remaining static-analysis errors and warnings across the entire Rich Markdown codebase (all 19 remaining TypeScript modules, ESM workers, and helper scripts): replace inert `template.innerHTML` parsing in the headless Mermaid browser worker with `DOMParser.parseFromString(..., 'text/html')`, replace dynamic `RegExp` construction in editor block/raw-tag detection with static literal regexes, wrap `URL` and `JSON.parse` calls with explicit error handling, replace bare `object` parameters with `WeakKey` plus documented `SAFETY:` invariants, and clear all non-null assertions, nested ternaries, index-loop, and SVG namespace lint findings with zero rendered-output or runtime behavior change.
+
+## 0.0.13 — 2026-12-02
+
+### Changed
+
+- Recognize direct Rex sessions (`TERM_PROGRAM=rex` or `TERM=*xterm-rex*`) for Kitty Unicode graphics placeholders when Pi reports `images: "kitty"`, so Mermaid diagrams, math formulas and local image previews render as Kitty graphics instead of falling back to ANSI half-block mosaics; tmux/screen guards remain enforced.
+- Identify Rex in terminal detection and `/rich-markdown setup` so direct Rex sessions are treated as already graphics-capable without suggesting Ghostty installation.
+- Preserve `[Image #N]` markers alongside `[paste #N]` markers in rich editor block projection.
+- Refactor internal status, draft, editor and visual helpers to clear static-analysis diagnostics and improve type safety without changing rendered output or native fallback.
+
+## 0.0.12 — 2026-11-27
+
+### Changed
+
+- The renderer accepts Pi’s read-only cached rows. It reuses painted rows on cache hits and skips scanning for broken inline image placeholders when there are none. Text, image layout and the native fallback are unchanged.
 
 ## 0.0.11 — 2026-11-06
 
@@ -94,7 +129,7 @@ The first GitHub 0.0.7 release follows published 0.0.6 and incorporates the earl
 
 ### Upgrading from 0.0.6 or a local 0.0.7 snapshot
 
-- Use the release snapshot and a fresh `--dir` outside Git for both published 0.0.6 and earlier local 0.0.7 installations. A matching version string does not mean the new features or fixes are installed. Never overwrite an active source copy or repair its dependencies in place; replace only the existing Rich Markdown registration, retain the old copy for rollback and reload Pi. Follow the [upgrade guide](README.md#upgrading-from-006-or-a-local-007-snapshot); do not load two copies.
+- Use the release snapshot and a fresh `--dir` outside Git for both published 0.0.6 and earlier local 0.0.7 installations. A matching version string does not mean the new features or fixes are installed. Never overwrite an active source copy or repair its dependencies in place; replace only the existing Rich Markdown registration, retain the old copy for rollback and reload Pi. Follow the [upgrade guide](./README.md#upgrading-from-006-or-a-local-007-snapshot); do not load two copies.
 - Missing `input`/`assist` preferences select rich input and assistance; missing `draft` now means false, while an explicitly saved `draft: true` remains enabled. Use `input source`, `assist off` or `draft on` to choose the desired behavior without rewriting existing draft text.
 
 ### Notes

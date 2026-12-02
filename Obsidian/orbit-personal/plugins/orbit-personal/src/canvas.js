@@ -4,9 +4,6 @@ const { STATUSES } = require("../../../core/constants");
 const MAX_CANVAS_ITEMS = 200;
 const escape = text => String(text || "").replace(/[\\`*_{}\[\]()#+.!|<>$]/g, "\\$&").replace(/[\r\n]+/g, " ");
 
-// A snapshot of tasks as a canvas: one column per status, a caption card per task and, below it, a file card of the note
-// that holds it. JSON Canvas 1.0 only, never Obsidian's undocumented canvas internals. Positions and captions are a
-// snapshot; the notes stay the source.
 function canvasData(records, { title = "Orbit tasks" } = {}) {
   if (!Array.isArray(records) || !records.length || records.length > MAX_CANVAS_ITEMS) throw new Error("Choose 1–200 tasks for a Canvas snapshot.");
   if (typeof title !== "string" || !title.trim() || title.length > 160) throw new Error("Canvas title must contain 1–160 characters.");

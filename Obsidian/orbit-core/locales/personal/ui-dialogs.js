@@ -1,7 +1,3 @@
 "use strict";
 
-module.exports = Object.assign(
-  {},
-  require("../shared/ui-dialogs"),
-  {},
-);
+module.exports = require("../shared/ui-dialogs");

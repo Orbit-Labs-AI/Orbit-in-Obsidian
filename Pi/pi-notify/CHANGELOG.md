@@ -1,5 +1,29 @@
 # Changelog
 
+English | [简体中文](./CHANGELOG.zh-CN.md)
+
+## 0.0.8 — 2026-12-02
+
+### Added
+
+- `npm run link-host-types` and a `tsconfig.json` let an editor or language server check the TypeScript example against the installed Pi SDK.
+
+### Changed
+
+- The CLI tests keep their `subprocess.run` stub in `self.subprocess_run` instead of shadowing `TestCase.run`, and one invalid-sound case uses `/etc/file`. The banner branch of `main()` is one condition. The guides' language links and tables follow the repository's Markdown rules. Notification behavior and settings are unchanged.
+
+## 0.0.7 — 2026-11-27
+
+### Changed
+
+- Simplified the Pi adapter without changing delivery. It still requests one banner at settlement and strips control characters from UI warnings, without retrying or opening a dialog.
+
+## 0.0.6 — 2026-11-27
+
+### Changed
+
+- The host test now exercises the SDK selected by `PI_SDK_PATH`, including Pi 1.6.1, instead of rejecting every version except 1.4.0. The adapter still relies solely on native `agent_settled`; no second notification mechanism was added.
+
 ## 0.0.5 — 2026-10-23
 
 ### Added

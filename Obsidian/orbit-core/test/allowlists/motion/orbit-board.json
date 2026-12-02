@@ -1,0 +1,4 @@
+[
+  "duration | orbit-board/styles/40-dialogs.css | .orbit-board-editor-main | transition: border-color 120ms ease",
+  "reduced-motion | orbit-board/styles/10-board.css | .orbit-board-row.is-flash | animation: orbit-board-flash 1.6s ease-out"
+]

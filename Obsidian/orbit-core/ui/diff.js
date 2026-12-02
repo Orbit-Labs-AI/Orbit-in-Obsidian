@@ -1,11 +1,11 @@
 "use strict";
 
-// Myers O(ND) linear-space diff, shared across diff views and excerpts (`PERF-06`).
-// Inputs are arrays of keys; the result is hunks of half-open ranges { a0, a1, b0, b1 } where a[a0..a1) became b[b0..b1).
-// Past MAX_EDITS edits, the region between the common prefix and suffix becomes one hunk.
 const MAX_EDITS = 1000;
 const LINE_DIFF_CACHE_MAX = 96;
 const MAX_CACHE_CHARS = 524288;
+const LINE_DIFF_CACHE_MAX_CHARS = 2000000;
+const SCRATCH_KEEP_LENGTH = 65536;
+const SCRATCH_DEFAULT_LENGTH = 256;
 
 let scratchA = new Int32Array(256);
 let scratchB = new Int32Array(256);
@@ -15,6 +15,7 @@ const scratchSnake = new Int32Array(6);
 let scratchBusy = false;
 let nextDiffCacheId = 1;
 const lineDiffByKey = new Map();
+let lineDiffCacheChars = 0;
 
 function trimTrailingSpace(line) {
   const len = line.length;
@@ -232,16 +233,23 @@ function diffKeys(a, b, maxEdits = MAX_EDITS, keyOf = null) {
     if (!bisect(A, B, 0, n, 0, m, vf, vb, offset, limit, out, snake, start, start)) return whole;
     return out;
   } finally {
-    if (useScratch) scratchBusy = false;
+    if (useScratch) {
+      scratchBusy = false;
+      if (scratchA.length > SCRATCH_KEEP_LENGTH || scratchB.length > SCRATCH_KEEP_LENGTH || scratchVf.length > SCRATCH_KEEP_LENGTH) releaseScratch();
+    }
   }
 }
 
-// Words for word-level highlights: runs of letters or digits, single CJK characters, runs of
-// white space and single other characters. Joined again they give the text back exactly.
+function releaseScratch() {
+  scratchA = new Int32Array(SCRATCH_DEFAULT_LENGTH);
+  scratchB = new Int32Array(SCRATCH_DEFAULT_LENGTH);
+  scratchVf = new Int32Array(SCRATCH_DEFAULT_LENGTH * 2);
+  scratchVb = new Int32Array(SCRATCH_DEFAULT_LENGTH * 2);
+}
+
 const WORD = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[\p{L}\p{N}_]+|\s+|[^\s\p{L}\p{N}_]/gu;
 function words(text) { return String(text ?? "").match(WORD) || []; }
 
-// The changed character ranges of two lines (or blocks): { removed: [[from, to]] in a, added: [[from, to]] in b }.
 function wordRanges(a, b, maxEdits = 400) {
   const sA = String(a ?? ""), sB = String(b ?? "");
   if (sA === sB) return { removed: [], added: [] };
@@ -278,16 +286,39 @@ function splitNormalizedLines(raw) {
   return (str.indexOf("\r") >= 0 ? str.replace(/\r\n?/g, "\n") : str).split("\n");
 }
 
-// A line diff for display: hunks over raw lines. Pass `{ words: false }` to defer wordRanges until render (`PERF-06`).
+function forgetOldestDiff() {
+  const oldest = lineDiffByKey.keys().next().value;
+  if (oldest === undefined) return false;
+  lineDiffCacheChars -= lineDiffByKey.get(oldest).chars;
+  lineDiffByKey.delete(oldest);
+  return true;
+}
+
+function rememberDiff(cacheKey, entry) {
+  const previous = lineDiffByKey.get(cacheKey);
+  if (previous) {
+    lineDiffCacheChars -= previous.chars;
+    lineDiffByKey.delete(cacheKey);
+  }
+  lineDiffByKey.set(cacheKey, entry);
+  lineDiffCacheChars += entry.chars;
+  while (lineDiffByKey.size > 1 && (lineDiffByKey.size > LINE_DIFF_CACHE_MAX || lineDiffCacheChars > LINE_DIFF_CACHE_MAX_CHARS)) forgetOldestDiff();
+}
+
+function lineDiffCacheUsage() {
+  return { entries: lineDiffByKey.size, chars: lineDiffCacheChars };
+}
+
 function lineDiff(before, after, { words: computeWords = true, oidA = "", oidB = "" } = {}) {
   const sA = String(before ?? ""), sB = String(after ?? "");
+  const byBlob = Boolean(oidA && oidB);
   const canCache = sA.length + sB.length <= MAX_CACHE_CHARS;
   const cacheKey = canCache
-    ? (oidA && oidB ? `oid:${oidA}\0${oidB}` : `txt:${sA.length}:${sB.length}:${fastTextHash(sA)}:${fastTextHash(sB)}`)
+    ? (byBlob ? `oid:${oidA}\0${oidB}` : `txt:${sA.length}:${sB.length}:${fastTextHash(sA)}:${fastTextHash(sB)}`)
     : "";
   if (cacheKey) {
     const hit = lineDiffByKey.get(cacheKey);
-    if (hit && ((oidA && oidB) || (hit.rawA === sA && hit.rawB === sB))) {
+    if (hit && (byBlob || (hit.rawA === sA && hit.rawB === sB))) {
       lineDiffByKey.delete(cacheKey);
       lineDiffByKey.set(cacheKey, hit);
       if (computeWords && !hit.wordsComputed) {
@@ -307,21 +338,18 @@ function lineDiff(before, after, { words: computeWords = true, oidA = "", oidB =
   }
 
   if (cacheKey) {
-    lineDiffByKey.set(cacheKey, {
-      rawA: oidA && oidB ? "" : sA,
-      rawB: oidA && oidB ? "" : sB,
+    rememberDiff(cacheKey, {
+      rawA: byBlob ? "" : sA,
+      rawB: byBlob ? "" : sB,
       a,
       b,
       hunks: list,
       wordsComputed: Boolean(computeWords),
       _cacheId: diff._cacheId,
+      chars: (sA.length + sB.length) * (byBlob ? 1 : 2),
     });
-    if (lineDiffByKey.size > LINE_DIFF_CACHE_MAX) {
-      const oldest = lineDiffByKey.keys().next().value;
-      if (oldest !== undefined) lineDiffByKey.delete(oldest);
-    }
   }
   return diff;
 }
 
-module.exports = { diffKeys, words, wordRanges, hunkWords, lineDiff, trimTrailingSpace, MAX_EDITS };
+module.exports = { diffKeys, words, wordRanges, hunkWords, lineDiff, lineDiffCacheUsage, trimTrailingSpace, MAX_EDITS, LINE_DIFF_CACHE_MAX_CHARS };

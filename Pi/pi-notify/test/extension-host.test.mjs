@@ -8,13 +8,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import test, { after } from "node:test";
 
 // This optional suite must select the real host explicitly, never silently skip.
-assert.ok(process.env.PI_SDK_PATH, "Set PI_SDK_PATH to Pi 1.4.0's dist/index.js for npm run test:host.");
+assert.ok(process.env.PI_SDK_PATH, "Set PI_SDK_PATH to the selected Pi SDK's dist/index.js for npm run test:host.");
 const sdkPath = realpathSync(process.env.PI_SDK_PATH);
 assert.equal(basename(sdkPath), "index.js");
 assert.equal(basename(dirname(sdkPath)), "dist");
 const manifest = JSON.parse(readFileSync(join(dirname(sdkPath), "../package.json"), "utf8"));
 assert.equal(manifest.name, "@earendil-works/pi-coding-agent");
-assert.equal(manifest.version, "1.4.0", "This compatibility suite targets Pi exactly 1.4.0.");
+const host = `Pi ${manifest.version}`;
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "pi-notify-host-")));
 const savedEnv = new Map(["HOME", "PI_CODING_AGENT_DIR", "PI_SUBAGENT_CHILD", "JITI_FS_CACHE", "PI_OFFLINE"]
@@ -79,7 +79,7 @@ async function harness(t, launchError) {
 }
 
 for (const mode of ["tui", "rpc"]) {
-	test(`Pi 1.4.0 loader/runner: ${mode} launches only at settlement, without waiting for the CLI`, async t => {
+	test(`${host} loader/runner: ${mode} launches only at settlement, without waiting for the CLI`, async t => {
 		const h = await harness(t);
 		h.mode(mode);
 		await h.runner.emit({ type: "agent_start" });
@@ -96,7 +96,7 @@ for (const mode of ["tui", "rpc"]) {
 	});
 }
 
-test("Pi 1.4.0 aborted settlements, headless modes and no-UI contexts remain silent", async t => {
+test(`${host} aborted settlements, headless modes and no-UI contexts remain silent`, async t => {
 	const h = await harness(t);
 	await h.settle(true); // Real idle runner context has no AbortSignal.
 	for (const mode of ["print", "json", "tui", "rpc"]) {
@@ -110,7 +110,7 @@ test("Pi 1.4.0 aborted settlements, headless modes and no-UI contexts remain sil
 	assert.equal(h.calls.length, 1, "headless dispatch did not disable a later main-session notification");
 });
 
-test("Pi 1.4.0 marked children stay silent without suppressing unmarked main sessions", async t => {
+test(`${host} marked children stay silent without suppressing unmarked main sessions`, async t => {
 	const h = await harness(t);
 	process.env.PI_SUBAGENT_CHILD = "1";
 	for (const mode of ["tui", "rpc"]) { h.mode(mode); await h.settle(); }
@@ -120,7 +120,7 @@ test("Pi 1.4.0 marked children stay silent without suppressing unmarked main ses
 	assert.equal(h.calls.length, 1);
 });
 
-test("Pi 1.4.0 runner contains bounded CLI failures without retries or dialog fallback", async t => {
+test(`${host} runner contains bounded CLI failures without retries or dialog fallback`, async t => {
 	const h = await harness(t);
 	await h.settle();
 	h.complete(Object.assign(new Error("missing"), { code: "ENOENT" }));
@@ -134,14 +134,14 @@ test("Pi 1.4.0 runner contains bounded CLI failures without retries or dialog fa
 	assert.doesNotMatch(h.warnings[1][0], /[\u0000-\u001f\u007f-\u009f]/);
 });
 
-test("Pi 1.4.0 synchronous launch failures do not escape the real event dispatcher", async t => {
+test(`${host} synchronous launch failures do not escape the real event dispatcher`, async t => {
 	const h = await harness(t, new Error("Synthetic launch failure"));
 	await h.settle();
 	assert.deepEqual(h.warnings, [["pi-notify: Synthetic launch failure", "warning"]]);
 	assert.equal(h.calls.length, 1);
 });
 
-test("Pi 1.4.0 invalidation contains late callbacks through actual guarded context getters", async t => {
+test(`${host} invalidation contains late callbacks through actual guarded context getters`, async t => {
 	const h = await harness(t);
 	await h.settle();
 	h.runner.invalidate();

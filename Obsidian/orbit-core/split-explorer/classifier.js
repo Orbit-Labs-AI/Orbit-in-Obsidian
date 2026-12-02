@@ -4,7 +4,6 @@ const { TFile, TFolder } = require('obsidian');
 const { AGENT, HUMAN, SECTIONS, BIT, KINDS, TAG_KINDS } = require('./constants');
 const { parseRules, parseKindRules, ruleMatch, ruleSection, ruleKind, dateKey } = require('./rules');
 
-// Core (Personal-safe) property placement order used only when a suite canonical order array is not supplied.
 const CORE_PROPERTY_ORDER = Object.freeze([
   'added',
   'updated',
@@ -37,7 +36,6 @@ function kindOf(item) {
 }
 
 const ITEM_DESC_CACHE = new WeakMap();
-let NEXT_CLASSIFIER_ID = 0;
 
 function describe(item) {
   return { path: item.path, name: item.name, folder: item instanceof TFolder };
@@ -65,18 +63,11 @@ function buildDesc(item) {
 
 function describeFast(item) {
   if (!item || typeof item !== 'object') return buildDesc(item);
-  let cached = item._orbitDesc;
-  if (cached && cached.path === item.path && cached.name === item.name) return cached;
-  if (!Object.isExtensible(item)) {
-    cached = ITEM_DESC_CACHE.get(item);
-    if (!cached || cached.path !== item.path || cached.name !== item.name) {
-      cached = buildDesc(item);
-      ITEM_DESC_CACHE.set(item, cached);
-    }
-    return cached;
+  let cached = ITEM_DESC_CACHE.get(item);
+  if (cached === undefined || cached.path !== item.path || cached.name !== item.name) {
+    cached = buildDesc(item);
+    ITEM_DESC_CACHE.set(item, cached);
   }
-  cached = buildDesc(item);
-  item._orbitDesc = cached;
   return cached;
 }
 
@@ -98,8 +89,6 @@ function propertyEntry(frontmatter, key) {
   return actual === undefined ? null : { key: actual, value: frontmatter[actual] };
 }
 
-// Sets a property in front matter: in place when the key is there, else right after the last key that comes before it
-// in `order` (first when there is none). `order` should be supplied from the host's canonical `ORDER` array.
 function placeProperty(frontmatter, key, value, order = null) {
   if (Object.hasOwn(frontmatter, key)) { frontmatter[key] = value; return; }
   const entries = Object.entries(frontmatter);
@@ -184,13 +173,13 @@ function toSection(value) {
   return SECTIONS.includes(section) ? section : null;
 }
 
-// Decides which section every file and folder belongs to, and which folders each section
-// shows. Results are cached until the vault, the rules or a section property changes.
 class Classifier {
   constructor({ readProperty, isDisplayable, hiddenDefault = () => null, readTagKind = () => null, isStoreRoot = () => false }) {
-    this._id = ++NEXT_CLASSIFIER_ID;
     this._epoch = 1;
-    this._frozenSlots = null;
+    this._slots = new WeakMap();
+    this._listingClock = 0;
+    this._listingBase = 0;
+    this._listingStamps = new WeakMap();
     this.readProperty = readProperty;
     this.readTagKind = readTagKind;
     this.tagKinds = new WeakMap();
@@ -201,42 +190,32 @@ class Classifier {
     this.kinds = [];
     this.pending = new Map();
     this.properties = new WeakMap();
-    this.sections = new Map();
-    this.kindStates = new Map();
     this.kindMasks = new Map();
-    this.displayableCache = new Map();
     this.generation = 0;
   }
 
   _slot(item) {
-    let s = item._orbitCls;
-    if (s && s.cid === this._id) {
-      if (s.epoch !== this._epoch) {
-        s.epoch = this._epoch;
-        s.section = null;
-        s.kind = undefined;
-        s.displayable = undefined;
-      }
-      return s;
+    let slot = this._slots.get(item);
+    if (slot === undefined) {
+      slot = { epoch: this._epoch, section: null, kind: undefined, displayable: undefined };
+      this._slots.set(item, slot);
+    } else if (slot.epoch !== this._epoch) {
+      slot.epoch = this._epoch;
+      slot.section = null;
+      slot.kind = undefined;
+      slot.displayable = undefined;
     }
-    if (!Object.isExtensible(item)) {
-      if (!this._frozenSlots) this._frozenSlots = new WeakMap();
-      s = this._frozenSlots.get(item);
-      if (!s || s.epoch !== this._epoch) {
-        s = { cid: this._id, epoch: this._epoch, section: null, kind: undefined, displayable: undefined };
-        this._frozenSlots.set(item, s);
-      }
-      return s;
-    }
-    s = { cid: this._id, epoch: this._epoch, section: null, kind: undefined, displayable: undefined };
-    item._orbitCls = s;
-    return s;
+    return slot;
   }
 
-  _dropSlot(each) {
-    const s = each._orbitCls;
-    if (s && s.cid === this._id) s.epoch = 0;
-    else if (this._frozenSlots) this._frozenSlots.delete(each);
+  _forgetFolderListing(folder, clock) {
+    this.kindMasks.delete(folder);
+    this._listingStamps.set(folder, clock);
+  }
+
+  listingStamp(folder) {
+    const own = folder ? this._listingStamps.get(folder) : undefined;
+    return own !== undefined && own > this._listingBase ? own : this._listingBase;
   }
 
   setRules(lines) {
@@ -248,41 +227,49 @@ class Classifier {
   invalidate() {
     this._epoch += 1;
     this.kindMasks.clear();
-    if (this.sections.size) this.sections.clear();
-    if (this.kindStates.size) this.kindStates.clear();
-    if (this.displayableCache.size) this.displayableCache.clear();
+    this._listingClock += 1;
+    this._listingBase = this._listingClock;
     this.generation += 1;
   }
 
-  // Incrementally invalidates one item (and descendants if a folder) plus ancestor folder masks (`PERF-09`).
   forget(item, folders = []) {
+    const clock = ++this._listingClock;
     const drop = (each) => {
-      this._dropSlot(each);
-      this.kindMasks.delete(each);
-      if (each instanceof TFolder) for (const child of each.children) drop(child);
+      this._slots.delete(each);
+      if (each instanceof TFolder) {
+        this._forgetFolderListing(each, clock);
+        for (const child of each.children) drop(child);
+      } else this.kindMasks.delete(each);
     };
     if (item) drop(item);
-    for (const start of folders) for (let folder = start; folder; folder = folder.parent) this.kindMasks.delete(folder);
+    for (const start of [item?.parent, ...folders]) {
+      for (let folder = start; folder; folder = folder.parent) {
+        if (this._listingStamps.get(folder) === clock && !this.kindMasks.has(folder)) break;
+        this._forgetFolderListing(folder, clock);
+      }
+    }
     this.generation += 1;
   }
 
-  // Incrementally invalidates a batch of changed items with one generation bump (`PERF-09`).
   forgetMany(items) {
     if (!items || !items.length) return;
+    const clock = ++this._listingClock;
     const dropped = new Set();
     const drop = (each) => {
       if (dropped.has(each)) return;
       dropped.add(each);
-      this._dropSlot(each);
-      this.kindMasks.delete(each);
-      if (each instanceof TFolder) for (const child of each.children) drop(child);
+      this._slots.delete(each);
+      if (each instanceof TFolder) {
+        this._forgetFolderListing(each, clock);
+        for (const child of each.children) drop(child);
+      } else this.kindMasks.delete(each);
     };
     for (const item of items) {
       if (!item) continue;
       drop(item);
       for (let folder = item.parent; folder; folder = folder.parent) {
-        if (dropped.has(folder) && !this.kindMasks.has(folder)) break;
-        this.kindMasks.delete(folder);
+        if (this._listingStamps.get(folder) === clock && !this.kindMasks.has(folder)) break;
+        this._forgetFolderListing(folder, clock);
       }
     }
     this.generation += 1;
@@ -394,10 +381,6 @@ class Classifier {
     if (kind !== 'record' && kind !== 'audit') kind = null;
     this.tagKinds.set(file, kind);
     return kind;
-  }
-
-  isRecord(item) {
-    return this.kindOf(item) === 'record';
   }
 
   canDisplayFile(file) {

@@ -98,8 +98,9 @@ export class ThumbnailCache {
     this.cache.set(key, value);
     this.bytes += value.pixels.byteLength;
     while (this.cache.size > 96 || this.bytes > MAX_CACHE_BYTES) {
-      const oldest = this.cache.keys().next().value!;
-      this.bytes -= this.cache.get(oldest)!.pixels.byteLength;
+      const oldest = this.cache.keys().next().value;
+      if (oldest === undefined) break;
+      this.bytes -= this.cache.get(oldest)?.pixels.byteLength ?? 0;
       this.cache.delete(oldest);
     }
   }
@@ -188,7 +189,10 @@ export class ThumbnailCache {
       if (!prefix) throw new Error('Unsupported image.');
       const base64 = data.slice(prefix[0].length);
       const padding = base64.indexOf('=');
-      const byteLength = base64.length / 4 * 3 - (base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0);
+      let padBytes = 0;
+      if (base64.endsWith('==')) padBytes = 2;
+      else if (base64.endsWith('=')) padBytes = 1;
+      const byteLength = base64.length / 4 * 3 - padBytes;
       if (base64.length < 4 || base64.length > MAX_BASE64 || base64.length % 4 !== 0 || byteLength > MAX_BYTES ||
           /[^A-Za-z0-9+/=]/.test(base64) || (padding >= 0 && !/^={1,2}$/.test(base64.slice(padding)))) throw new Error('Invalid image data.');
       const mime = prefix[1].toLowerCase();
@@ -207,7 +211,8 @@ export class ThumbnailCache {
 
   private pump() {
     if (this.disposed || this.disabled || this.active || this.loading || this.retiring || !this.queue.length) return;
-    const job = this.queue.shift()!;
+    const job = this.queue.shift();
+    if (!job) return;
     this.active = job;
     this.timer = setTimeout(() => {
       if (!this.current(job)) return;

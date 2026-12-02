@@ -1,30 +1,20 @@
 "use strict";
 
-/**
- * Shared cross-bundle UI state mounted on `document.__orbitUiState` (`V3-35`)
- * so multiple Orbit plugins coordinate overlay exclusivity and unique DOM/ARIA IDs.
- */
+const freshState = () => ({
+  groupSerial: 0,
+  pickerSerial: 0,
+  widgetSerial: 0,
+  chartSerial: 0,
+  popover: null,
+  datePicker: null,
+});
+const detachedState = freshState();
+
 function uiState(doc) {
   const target = doc || globalThis.activeDocument || globalThis.document;
-  if (!target || typeof target !== "object") {
-    return {
-      groupSerial: 0,
-      pickerSerial: 0,
-      widgetSerial: 0,
-      chartSerial: 0,
-      popover: null,
-      datePicker: null,
-    };
-  }
+  if (!target || typeof target !== "object") return detachedState;
   if (!target.__orbitUiState || typeof target.__orbitUiState !== "object") {
-    target.__orbitUiState = {
-      groupSerial: 0,
-      pickerSerial: 0,
-      widgetSerial: 0,
-      chartSerial: 0,
-      popover: null,
-      datePicker: null,
-    };
+    target.__orbitUiState = freshState();
   } else {
     target.__orbitUiState.groupSerial ??= 0;
     target.__orbitUiState.pickerSerial ??= 0;

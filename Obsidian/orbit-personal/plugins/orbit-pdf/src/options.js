@@ -1,13 +1,9 @@
 "use strict";
-// The options of an export, drawn with the Orbit UI kit: sections that fold, fields with a label above the control,
-// rows with a switch, and segmented choices. buildOptions() draws them for one settings object and calls onChange(key)
-// after each change; it keeps no state of its own.
-const kit = require("../../../core/ui-kit");
-const { t } = require("../../../core/i18n");
+const kit = require("../../../../orbit-core/ui/ui-kit");
+const { t } = require("../../../../orbit-core/runtime/i18n");
 const { MAX_PAGE_MM, clamp, num } = require("./model");
 const { fontChoices } = require("./fonts");
 
-// What a header or footer place can show. The value is the template that the print window turns into text.
 const SLOT_CHOICES = [
   ["", "Nothing"],
   ["{{title}}", "Note title"],
@@ -27,14 +23,12 @@ function buildOptions(parent, s, { onChange, multiple = false } = {}) {
   const set = (key, value) => { s[key] = value; refresh(); onChange?.(key); };
   const showWhen = (node, test) => { const update = () => { node.hidden = !test(); }; updates.push(update); update(); return node; };
 
-  // A section that folds: its title is the summary of a <details>.
   const section = (title, open = true) => {
     const details = kit.el(parent, "details", "orbit-ui-section orbit-pdf-section");
     details.open = open;
     kit.el(kit.el(details, "summary", "orbit-ui-section-header"), "span", "orbit-ui-section-title", t(title));
     return kit.el(details, "div", "orbit-pdf-section-body");
   };
-  // A field: a muted label, the control that `build` adds, and one line of help.
   const field = (body, label, build, { help = "", tag = "label" } = {}) => {
     const wrap = kit.el(body, tag, "orbit-ui-field orbit-pdf-field");
     kit.el(wrap, "span", "orbit-ui-field-label", t(label));
@@ -59,7 +53,6 @@ function buildOptions(parent, s, { onChange, multiple = false } = {}) {
     input.addEventListener("input", () => { const value = parseFloat(input.value); if (Number.isFinite(value)) set(key, clamp(value, min, max)); });
     return input;
   };
-  // A row: what it turns on, on the left; the switch on the right. A click anywhere on the row turns it.
   const toggle = (body, label, key, help = "") => {
     const row = kit.el(body, "div", "orbit-pdf-row");
     const text = kit.el(row, "div", "orbit-pdf-row-text");
@@ -70,7 +63,6 @@ function buildOptions(parent, s, { onChange, multiple = false } = {}) {
     return row;
   };
 
-  /* Paper */
   const paper = section("Paper");
   select(paper, "Size", "pageSize", [["A4", "A4"], ["A3", "A3"], ["A5", "A5"], ["B5", "B5"], ["Letter", "Letter"], ["Legal", "Legal"], ["Tabloid", "Tabloid"],
     ["Custom", t("Custom size")], ["Single", t("One long page")]]);
@@ -100,7 +92,6 @@ function buildOptions(parent, s, { onChange, multiple = false } = {}) {
   }), () => s.zoomMode !== "match");
   showWhen(kit.el(paper, "p", "orbit-ui-field-help orbit-pdf-note", t("The page is scaled so that each line ends where it ends in the note.")), () => s.zoomMode === "match");
 
-  /* Content */
   const content = section("Content");
   toggle(content, "File name as title", "includeTitle");
   toggle(content, "Properties of the note", "showProperties");
@@ -109,14 +100,12 @@ function buildOptions(parent, s, { onChange, multiple = false } = {}) {
   choice(content, "Colors", "theme", [["light", "Light"], ["dark", "Dark"], ["app", "As in the app"]]);
   toggle(content, "Page in the theme's background color", "pageBackground");
 
-  /* Page breaks and fit */
   const layout = section("Page breaks and fit", false);
   select(layout, "Start a new page", "breakBefore", [["none", t("Only when a page is full")], ["h1", t("Before each heading 1")], ["h2", t("Before each heading 1 and 2")], ["hr", t("At each horizontal line")]]);
   toggle(layout, "Keep images, tables and code blocks on one page", "avoidBreaks");
   toggle(layout, "Wrap long lines of code", "wrapCode");
   toggle(layout, "Shrink wide tables and formulas to the page", "fitWide");
 
-  /* Header and footer: three places each. A place shows nothing, something ready-made, or the person's own text. */
   const marks = section("Header and footer");
   const captions = kit.el(marks, "div", "orbit-pdf-places orbit-pdf-places-head");
   for (const side of ["Left", "Center", "Right"]) kit.el(captions, "span", "", t(side));
@@ -132,7 +121,6 @@ function buildOptions(parent, s, { onChange, multiple = false } = {}) {
       kit.el(control, "option", "", t("Your own text…")).value = CUSTOM;
       let custom = !SLOT_CHOICES.some(([value]) => value === s[key]);
       control.value = custom ? CUSTOM : s[key];
-      // The person's own text gets a field of its own below the two rows.
       const own = field(customFields, "{place}: your own text", wrap => {
         const input = kit.el(wrap, "input");
         input.type = "text"; input.value = custom ? s[key] : ""; input.placeholder = "{{title}} · {{page}} / {{pages}}";
@@ -153,7 +141,6 @@ function buildOptions(parent, s, { onChange, multiple = false } = {}) {
     () => Boolean(customFields.querySelector(".orbit-ui-field:not([hidden])")));
   choice(marks, "Size of this text", "hfFontSize", [[8, "Small"], [9, "Medium"], [11, "Large"]]);
 
-  /* Fonts */
   const fonts = section("Fonts", false);
   const fontSelect = (label, key, automatic, onlyCjk, help) => {
     const choices = fontChoices(onlyCjk);
@@ -180,14 +167,12 @@ function buildOptions(parent, s, { onChange, multiple = false } = {}) {
   fontSelect("Font for Chinese, Japanese and Korean", "cjkFont", "Chosen for you", true, "Used where the text font has no such characters.");
   select(fonts, "Text size", "fontSize", [["0", t("Same as the note")], ...[12, 13, 14, 15, 16, 17, 18, 20].map(size => [String(size), `${size} px`])]);
 
-  /* More */
   const more = section("More", false);
   choice(more, "Links to other notes", "internalLinks", [["obsidian", "Open the note in Obsidian"], ["plain", "Text only"]]);
   toggle(more, "Print styles of the theme", "usePrintStyles", "Off: the PDF looks like the note on screen. On: styles that the theme and your snippets keep for printing apply as well.");
   toggle(more, "Open the PDF when it is saved", "openAfterExport");
   if (multiple) choice(more, "Several notes", "multiMode", [["merge", "One PDF"], ["separate", "One PDF for each note"]]);
 
-  // Numbers come back from a <select> as text.
   const numeric = ["fontSize", "hfFontSize"];
   updates.push(() => { for (const key of numeric) if (typeof s[key] === "string") s[key] = num(s[key], 0); });
   refresh();
