@@ -27,12 +27,17 @@ export function isPublicAddress(address: string): boolean {
     globalV6.check(address, 'ipv6') && !blocked.check(address, 'ipv6');
 }
 
+function detectImageMime(bytes: Buffer): 'png' | 'jpeg' | 'gif' | 'webp' | undefined {
+  if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'png';
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'jpeg';
+  if (/^GIF8[79]a$/.test(bytes.subarray(0, 6).toString())) return 'gif';
+  if (bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP') return 'webp';
+  return undefined;
+}
+
 export function rasterData(bytes: Buffer): string {
   if (bytes.length > LIMIT) throw new Error('Image size limit exceeded.');
-  const mime = bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ? 'png' :
-    bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff ? 'jpeg' :
-    /^GIF8[79]a$/.test(bytes.subarray(0, 6).toString()) ? 'gif' :
-    bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP' ? 'webp' : undefined;
+  const mime = detectImageMime(bytes);
   if (!mime) throw new Error('Unsupported image format.');
   return `data:image/${mime};base64,${bytes.toString('base64')}`;
 }
@@ -109,7 +114,8 @@ export async function readLocalImage(href: string, cwd: string, signal?: AbortSi
 export async function readRemoteImage(href: string, redirects = 0, signal?: AbortSignal): Promise<string> {
   const deadline = AbortSignal.any([AbortSignal.timeout(5000), ...(signal ? [signal] : [])]);
   deadline.throwIfAborted();
-  const url = new URL(href);
+  let url: URL;
+  try { url = new URL(href); } catch { throw new Error('Only public HTTPS images without credentials are supported.'); }
   if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443') || redirects > 2) {
     throw new Error('Only public HTTPS images without credentials are supported.');
   }
@@ -150,7 +156,9 @@ export async function readRemoteImage(href: string, redirects = 0, signal?: Abor
     });
     request.on('error', reject);
   });
-  return response.redirect ? readRemoteImage(response.redirect, redirects + 1, signal) : rasterData(response.bytes!);
+  if (response.redirect) return readRemoteImage(response.redirect, redirects + 1, signal);
+  if (!response.bytes) throw new Error('Empty image response.');
+  return rasterData(response.bytes);
 }
 
 export async function loadImages(hrefs: string[], options: { cwd: string; remote?: boolean; signal?: AbortSignal }): Promise<Map<string, string>> {
@@ -161,8 +169,10 @@ export async function loadImages(hrefs: string[], options: { cwd: string; remote
     if (deadline.aborted) break;
     try {
       const embedded = /^data:image\/(?:png|jpeg|gif|webp);base64,([A-Za-z0-9+/=]+)$/.exec(href);
-      const data = embedded ? rasterData(Buffer.from(embedded[1], 'base64')) : /^https?:/i.test(href) ?
-        options.remote ? await readRemoteImage(href, 0, deadline) : undefined : await readLocalImage(href, options.cwd, deadline);
+      let data: string | undefined;
+      if (embedded) data = rasterData(Buffer.from(embedded[1], 'base64'));
+      else if (/^https?:/i.test(href)) data = options.remote ? await readRemoteImage(href, 0, deadline) : undefined;
+      else data = await readLocalImage(href, options.cwd, deadline);
       if (!data || bytes + data.length > 24 * 1024 * 1024) continue;
       bytes += data.length;
       result.set(href, data);

@@ -194,7 +194,12 @@ export class VisualBrowser {
       const nonce = randomBytes(24).toString('base64');
       await this.page.setContent(`<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src 'none'; font-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'none'"><style>html,body{margin:0;overflow:hidden;background:transparent}*{animation:none!important;transition:none!important}#stage{width:1024px;height:768px;overflow:hidden}#stage>div>svg{max-width:1024px!important;max-height:768px!important}</style></head><body><div id="stage"></div></body></html>`);
       const path = require.resolve('mermaid/dist/mermaid.min.js');
-      const metadata = JSON.parse(await readFile(require.resolve('mermaid/package.json'), 'utf8'));
+      let metadata;
+      try {
+        metadata = JSON.parse(await readFile(require.resolve('mermaid/package.json'), 'utf8'));
+      } catch {
+        fail();
+      }
       if (metadata.version !== '12.2.0' || (await stat(path)).size > BROWSER_LIMITS.bundleBytes) fail();
       const bundle = await readFile(path, 'utf8');
       // Only the local pinned full bundle is code. Source text is never put in
@@ -270,19 +275,18 @@ export class VisualBrowser {
         // Never call bindFunctions, registerIconPacks, callbacks or plugins.
         if (rendered.diagramType === 'error' || rendered.svg.length > limits.svgChars) throw new Error('Invalid visual.');
         // Mermaid serializes foreignObject's HTML with HTML void tags (for
-        // example <br>, not XML <br/>). An inert template preserves those labels
-        // without treating user source as markup or loading any resources.
-        const template = document.createElement('template');
-        template.innerHTML = rendered.svg;
-        const svg = template.content.firstElementChild;
-        if (!svg || svg.localName !== 'svg' || template.content.childElementCount !== 1 ||
+        // example <br>, not XML <br/>). An inert DOMParser document preserves
+        // those labels without executing scripts or loading any resources.
+        const parsed = new DOMParser().parseFromString(rendered.svg, 'text/html');
+        const svg = parsed.body.firstElementChild;
+        if (!svg || svg.localName !== 'svg' || parsed.body.childElementCount !== 1 ||
             svg.querySelectorAll('*').length > limits.domNodes ||
             svg.querySelectorAll('path,line,polyline').length > limits.vectorPrimitives) throw new Error('Invalid visual.');
         // Defense in depth after Mermaid's strict DOMPurify pass. Keep HTML
         // labels/foreignObject, titles and local marker references intact.
         for (const node of svg.querySelectorAll('script,iframe,object,embed,image,img,video,audio,source,link,meta,base,form,input,button,animate,animateMotion,animateTransform,set')) node.remove();
         for (const node of [svg, ...svg.querySelectorAll('*')]) {
-          for (const attr of [...node.attributes]) {
+          for (const attr of Array.from(node.attributes)) {
             if (/^on/i.test(attr.name) || /^(?:href|xlink:href|src|action|formaction)$/i.test(attr.name) && !/^#[\w:.-]+$/.test(attr.value)) node.removeAttribute(attr.name);
           }
         }
@@ -334,9 +338,8 @@ export class VisualBrowser {
     await this.page.setViewport({ width: request.widthPx, height: request.heightPx, deviceScaleFactor: 1 });
     await this.page.evaluate(({ svg, x, y, view }) => {
       const stage = document.getElementById('stage');
-      const template = document.createElement('template');
-      template.innerHTML = svg;
-      const root = template.content.firstElementChild;
+      const parsed = new DOMParser().parseFromString(svg, 'text/html');
+      const root = parsed.body.firstElementChild;
       // The SVG camera changes, never a huge CSS surface or scaled screenshot.
       root.setAttribute('viewBox', `${x - view.x / view.scale} ${y - view.y / view.scale} ${view.widthPx / view.scale} ${view.heightPx / view.scale}`);
       root.setAttribute('preserveAspectRatio', 'none');

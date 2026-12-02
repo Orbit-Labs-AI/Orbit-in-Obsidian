@@ -26,7 +26,9 @@ function backgroundChange(sequence: string): string | null | undefined {
         continue;
       }
       const mode = Number(parameters[i + 1]);
-      const count = mode === 5 ? 2 : mode === 2 ? (parameters[i + 2] === '' ? 5 : 4) : 0;
+      let count = 0;
+      if (mode === 5) count = 2;
+      else if (mode === 2) count = parameters[i + 2] === '' ? 5 : 4;
       if (count && i + count < parameters.length) {
         if (code === 48) change = `\x1b[${parameters.slice(i, i + count + 1).join(';')}m`;
         i += count;
@@ -57,7 +59,7 @@ export function sampleBackground(background?: Background): Surface | undefined {
   if (!background) return undefined;
   const sample = background(SENTINEL);
   const index = sample.indexOf(SENTINEL);
-  if (index < 0 || sample.indexOf(SENTINEL, index + SENTINEL.length) >= 0) return { sample };
+  if (index < 0 || sample.includes(SENTINEL, index + SENTINEL.length)) return { sample };
   const prefix = sample.slice(0, index);
   const suffix = sample.slice(index + SENTINEL.length);
   // An opaque callback can transform content or move the cursor. Do not infer
@@ -81,11 +83,9 @@ export function restoreBackground(text: string, code: string): string {
     if (escape < 0) break;
     const kind = text[escape + 1];
     if (kind && ']PX^_'.includes(kind)) {
-      i = escape + 2;
-      while (i < text.length) {
+      for (i = escape + 2; i < text.length; i++) {
         if (kind === ']' && text[i] === '\x07') { i++; break; }
         if (text[i] === '\x1b' && text[i + 1] === '\\') { i += 2; break; }
-        i++;
       }
     } else if (kind === '[') {
       i = escape + 2;
@@ -112,8 +112,8 @@ export function paintBackground(tui: Tui, line: string, width: number, backgroun
 
 interface Painted { input: readonly string[]; output: string[]; sample: string; width: number }
 export function backgroundRows(tui: Tui) {
-  const cache = new WeakMap<object, Painted>();
-  return (owner: object, lines: readonly string[], width: number, background?: Background, surface = sampleBackground(background)): readonly string[] => {
+  const cache = new WeakMap<WeakKey, Painted>();
+  return (owner: WeakKey, lines: readonly string[], width: number, background?: Background, surface = sampleBackground(background)): readonly string[] => {
     if (!background || !surface?.code || !lines.length) return lines;
     // Native image reservations are structural empty strings, not blank text.
     const previous = cache.get(owner);
@@ -128,19 +128,21 @@ export function backgroundRows(tui: Tui) {
 
 /** Pi 1.3.0 scoped compatibility hooks. Never mutate native cached line arrays. */
 export function installSurfaces(tui: typeof import('@earendil-works/pi-tui'), enabled: () => boolean) {
-  // Use structural casts because the host fields are deliberately private.
-  const boxes = tui.Box.prototype as unknown as { render(this: object, width: number): readonly string[] };
-  const texts = tui.Text.prototype as unknown as { render(this: object, width: number): readonly string[] };
+  // SAFETY: Box.prototype.render is verified by the Pi TUI runtime adapter; structural cast exposes the private prototype method.
+  const boxes = tui.Box.prototype as unknown as { render(this: WeakKey, width: number): readonly string[] };
+  // SAFETY: Text.prototype.render is verified by the Pi TUI runtime adapter; structural cast exposes the private prototype method.
+  const texts = tui.Text.prototype as unknown as { render(this: WeakKey, width: number): readonly string[] };
   const originalBox = boxes.render;
   const originalText = texts.render;
   const paintRows = backgroundRows(tui);
-  const textSamples = new WeakMap<object, string | undefined>();
+  const textSamples = new WeakMap<WeakKey, string | undefined>();
   let current: Surface | undefined;
   let depth = 0;
   let disposed = false;
 
-  function boxRender(this: object, width: number): readonly string[] {
+  function boxRender(this: WeakKey, width: number): readonly string[] {
     if (disposed || !enabled()) return originalBox.call(this, width);
+    // SAFETY: boxRender is installed on Box.prototype, whose instances hold the private optional bgFn field.
     const box = this as unknown as { bgFn?: Background };
     const surface = sampleBackground(box.bgFn);
     const previous = current;
@@ -153,8 +155,9 @@ export function installSurfaces(tui: typeof import('@earendil-works/pi-tui'), en
       return lines.some(imageLine) ? lines : paintRows(this, lines, width, box.bgFn, surface);
     } finally { depth--; current = previous; }
   }
-  function textRender(this: object, width: number): readonly string[] {
+  function textRender(this: WeakKey, width: number): readonly string[] {
     if (disposed || !enabled()) return originalText.call(this, width);
+    // SAFETY: textRender is installed on Text.prototype, whose instances provide customBgFn and invalidate().
     const text = this as unknown as { customBgFn?: Background; invalidate(): void };
     const surface = sampleBackground(text.customBgFn);
     if (textSamples.has(this) && textSamples.get(this) !== surface?.sample) text.invalidate();

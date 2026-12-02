@@ -83,6 +83,16 @@ export interface AdapterOptions {
   warn(): void;
 }
 const OWNER = Symbol.for('fhgs.pi.rich-markdown.adapter');
+type TrackedComponent = WeakKey;
+function isClosingFence(closing: string, fence: string): boolean {
+  const trimmed = closing.replace(/^ {0,3}/, '').replace(/[ \t]*$/, '');
+  return trimmed.length >= fence.length && [...trimmed].every(ch => ch === fence[0]);
+}
+function visualScope(frame: Frame): 'input' | 'draft' | 'transcript' {
+  if (frame.input) return 'input';
+  if (frame.draft) return 'draft';
+  return 'transcript';
+}
 
 export function installAdapter(tui: Tui, version: string, options: AdapterOptions) {
   if (!hasMethods(tui, ['Markdown', 'Box', 'Text', 'Image', 'visibleWidth', 'wrapTextWithAnsi',
@@ -90,6 +100,7 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
     'getTerminalColorMode', 'renderLatex', 'foregroundAnsi', 'backgroundAnsi', 'rgbColor'])) {
     throw new Error(`Required TUI APIs are missing in Pi ${version}. Native rendering retained.`);
   }
+  // SAFETY: tui.Markdown.prototype is checked immediately below for every method/property on NativeMarkdown before patching.
   const prototype = tui.Markdown.prototype as unknown as NativeMarkdown & { [OWNER]?: boolean };
   if (!prototype) throw new Error('The Markdown prototype is missing. Native rendering retained.');
   const originalRender = prototype.render;
@@ -103,6 +114,7 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
       tui.Box.prototype.render, tui.Text.prototype.render].some(method => typeof method !== 'function')) {
     throw new Error('Another renderer is active or the Markdown API changed. Native rendering retained.');
   }
+  // SAFETY: probe is a freshly constructed tui.Markdown instance whose runtime fields (text, paddingX, paddingY, theme, options) are verified immediately below.
   const probe = new tui.Markdown('', 0, 0, {} as MarkdownTheme) as unknown as NativeMarkdown;
   if (typeof probe.text !== 'string' || typeof probe.paddingX !== 'number' ||
     typeof probe.paddingY !== 'number' || !probe.theme || !probe.options || typeof probe.options !== 'object') {
@@ -144,7 +156,12 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
   // retained-image budget or delete pixels from an already displayed answer.
   const draftKitty = new KittyTransport({ enabled: placeholderMath, write: options.sequence });
   const inputKitty = new KittyTransport({ enabled: placeholderMath, write: options.sequence });
-  const drafts = new WeakSet<object>(), inputs = new WeakSet<object>();
+  const drafts = new WeakSet<TrackedComponent>(), inputs = new WeakSet<TrackedComponent>();
+  const selectTransport = (frame: Frame) => {
+    if (frame.input) return inputKitty;
+    if (frame.draft) return draftKitty;
+    return kitty;
+  };
   let draftSignature = '', inputSignature = '';
   let inputEpoch = 0, inputAdmissions = 0, inputVisualAdmissions = 0;
   let environment = '';
@@ -157,7 +174,7 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
       if (match) return '#' + [match[1], match[2], match[3]]
         .map(value => Math.min(255, Number(value)).toString(16).padStart(2, '0')).join('');
     } catch { /* Fall back to the message-type theme color. */ }
-    return options.foreground(frame.context!);
+    return options.foreground(frame.context ?? { messageType: 'assistant', isStreaming: false, availableWidth: frame.inlineWidth });
   }
 
   /**
@@ -189,7 +206,7 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
         maxColumns, maxRows: inline ? 1 : 32 },
     });
     if (!result?.columns || !result.rows || result.columns > maxColumns) return undefined;
-    const transport = frame.input ? inputKitty : frame.draft ? draftKitty : kitty;
+    const transport = selectTransport(frame);
     const id = transport.id(JSON.stringify([source, result.columns, result.rows, cell.widthPx, cell.heightPx, inline, foreground]));
     if (!transport.transmit(id, result.data, result.columns, result.rows)) return undefined;
     const lines = transport.placeholders(id, result.columns, result.rows);
@@ -251,7 +268,7 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
     if (!result) return fallback(component, formula, width);
     // MathCache returns a defensive object copy. Compare immutable raster
     // content, not wrapper identity, or every repaint allocates a new host ID.
-    if (formula.imageData?.data !== result.data || formula.imageData?.widthPx !== result.widthPx ||
+    if (!formula.image || formula.imageData?.data !== result.data || formula.imageData?.widthPx !== result.widthPx ||
         formula.imageData?.heightPx !== result.heightPx) {
       formula.imageData = result;
       formula.image = new tui.Image(result.data, 'image/png', { fallbackColor: text => text }, {
@@ -260,7 +277,7 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
       }, result);
     }
     const available = Math.max(3, width - component.paddingX * 2);
-    const lines = formula.image!.render(available);
+    const lines = formula.image.render(available);
     const naturalColumns = Math.min(Math.max(1, available - 2), Math.ceil(result.widthPx / (2 * cell.widthPx)));
     const offset = component.paddingX + Math.max(0, Math.floor((available - naturalColumns) / 2));
     // Images use the same quiet, centered presentation as text equations.
@@ -275,8 +292,7 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
     const cell = tui.getCellDimensions();
     // Draft image cards must come through DraftImages, never transcript access.
     if (options.visual && frame && !frame.draft && !frame.context?.isStreaming && frame.context?.messageType !== 'assistant-thinking') {
-      const bitmap = options.visual({ kind: 'image', source: token.href ?? '' }, inner,
-        frame.input ? 'input' : frame.draft ? 'draft' : 'transcript');
+      const bitmap = options.visual({ kind: 'image', source: token.href ?? '' }, inner, visualScope(frame));
       return panel(tui, width, 'Image', [...bitmap, ...reference], paint(component));
     }
     const thumbnail = width >= 12 && !frame?.draft && !frame?.context?.isStreaming && frame?.context?.messageType !== 'assistant-thinking'
@@ -296,9 +312,10 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
    * before lexing. Source, tokens, stored options and messages stay unchanged. */
   function nativeRender(component: NativeMarkdown, width: number): readonly string[] {
     const saved = component.options;
-    if (!options.visual || !options.enabled() || options.diagrams?.() === false || !saved.transform) return originalRender.call(component, width);
+    const savedTransform = saved.transform;
+    if (!options.visual || !options.enabled() || options.diagrams?.() === false || !savedTransform) return originalRender.call(component, width);
     const alias = `rich-mermaid-${randomUUID()}`;
-    const wrapped = { ...saved, transform: (text: string, columns: number) => saved.transform!(
+    const wrapped = { ...saved, transform: (text: string, columns: number) => savedTransform(
       text.replace(/^( {0,3}(?:`{3,}|~{3,})[ \t]*)mermaid(?=[ \t\r\n]|$)/gim, `$1${alias}`), columns).split(alias).join('mermaid') };
     component.options = wrapped;
     try { return originalRender.call(component, width); }
@@ -371,14 +388,21 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
         frame.formulas.clear();
         lines = nativeRender(this, width);
       }
-      const rendered = !frame.formulas.size ? lines : lines.flatMap(line => {
-        const formula = frame!.formulas.get(stripVTControlCharacters(line).trim());
-        return formula ? imageLines(this, frame!, formula, width) : [line];
-      });
+      const activeFrame = frame;
+      let rendered: readonly string[];
+      if (!activeFrame.formulas.size) {
+        rendered = lines;
+      } else {
+        rendered = lines.flatMap(line => {
+          const formula = activeFrame.formulas.get(stripVTControlCharacters(line).trim());
+          return formula ? imageLines(this, activeFrame, formula, width) : [line];
+        });
+      }
       // Clamp AFTER substitution: pending/failed image fallbacks can contain
       // wide glyphs too. Never pad or truncate native image reservation rows.
       const overflow = (line: string) => !line.includes('\x1b_G') && !line.includes('\x1b]1337;') && tui.visibleWidth(line) > width;
-      const fitted = rendered.some(overflow) ? rendered.map(line => overflow(line) ? tui.truncateToWidth(line, Math.max(0, width), '') : line) : rendered;
+      const clampRow = (line: string) => (overflow(line) ? tui.truncateToWidth(line, Math.max(0, width), '') : line);
+      const fitted = rendered.some(overflow) ? rendered.map(clampRow) : rendered;
       return surfaces.paintRows(this, fitted, width, this.defaultTextStyle?.bgColor, ownSurface);
     } catch {
       originalInvalidate.call(this);
@@ -402,8 +426,8 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
   }
 
   function renderInline(this: NativeMarkdown, tokens: Token[], style?: unknown): string {
-    if (bypass || disposed || !options.enabled() || !frames.has(this)) return originalInline.call(this, tokens, style);
-    const frame = frames.get(this)!;
+    const frame = frames.get(this);
+    if (bypass || disposed || !options.enabled() || !frame) return originalInline.call(this, tokens, style);
     // Inline rasters have one row. Keep them narrow enough for prose, table
     // cells and list content; longer expressions keep Pi's Unicode text.
     const inlineWidth = Math.max(1, Math.min(24, frame.inlineWidth - 2));
@@ -417,8 +441,11 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
       const href = token.href ?? '';
       const target = linkTarget(href);
       const label = tui.stripTerminalSequences(token.text || (token.type === 'image' ? 'Image' : 'Link'));
-      if (token.type === 'link') return target ? { ...token, href: target, text: token.text === href ? target : token.text } :
-        { type: 'text', raw: token.raw, text: label + (href.startsWith('#') ? ` (${tui.stripTerminalSequences(href)})` : ' (unsupported link)') };
+      if (token.type === 'link') {
+        if (target) return { ...token, href: target, text: token.text === href ? target : token.text };
+        const detail = href.startsWith('#') ? ` (${tui.stripTerminalSequences(href)})` : ' (unsupported link)';
+        return { type: 'text', raw: token.raw, text: label + detail };
+      }
       const text = `▧ ${label}`;
       if (!target) return { type: 'text', raw: token.raw, text: text + (href.startsWith('data:') ? ' (embedded image)' : ' (image reference)') };
       return { type: 'link', raw: token.raw, href: target, text, tokens: [{ type: 'text', raw: label, text }] };
@@ -454,8 +481,7 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
       }
       const fence = token.type === 'code' ? /^ {0,3}(`{3,}|~{3,})/.exec(token.raw)?.[1] : undefined;
       const closing = token.raw.trimEnd().split('\n').at(-1) ?? '';
-      const completeFence = Boolean(fence && token.raw.includes('\n') &&
-        new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[ \\t]*$`).test(closing));
+      const completeFence = Boolean(fence && token.raw.includes('\n') && isClosingFence(closing, fence));
       const isMathFence = token.type === 'code' && token.lang?.trim().toLowerCase() === 'math' && completeFence;
       const completeMath = token.type === 'latexBlock' && !token.pending;
       // Non-placeholder image backends need native, top-level reservation rows.
@@ -488,9 +514,12 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
         let label = lang.toLowerCase() === 'mermaid' ? 'Mermaid · source' : lang;
         if (lang.toLowerCase() === 'mermaid' && options.visual && options.diagrams?.(frame.context?.isStreaming) !== false && completeFence &&
             frame.context?.messageType !== 'assistant-thinking') {
-          const lines = frame.visuals++ < 8 && (!frame.input || inputVisualAdmissions++ < 8)
-            ? options.visual({ kind: 'mermaid', source: code }, Math.max(1, width - 4), frame.input ? 'input' : frame.draft ? 'draft' : 'transcript')
-            : ['Preview limit · open /rich-markdown view'];
+          let lines: string[];
+          if (frame.visuals++ < 8 && (!frame.input || inputVisualAdmissions++ < 8)) {
+            lines = options.visual({ kind: 'mermaid', source: code }, Math.max(1, width - 4), visualScope(frame));
+          } else {
+            lines = ['Preview limit · open /rich-markdown view'];
+          }
           return spaceAfter(panel(tui, width, 'Mermaid', lines, paint(this)), next);
         }
         if (lang.toLowerCase() === 'mermaid' && !frame.draft && options.diagrams?.() !== false && !frame.context?.isStreaming && completeFence) {
@@ -525,8 +554,8 @@ export function installAdapter(tui: Tui, version: string, options: AdapterOption
       return markdown;
     },
     invalidate() { generation++; },
-    useDraft(component: object) { drafts.add(component); },
-    useInput(component: object) { inputs.add(component); },
+    useDraft(component: TrackedComponent) { drafts.add(component); },
+    useInput(component: TrackedComponent) { inputs.add(component); },
     beginInput(signature: string) {
       inputAdmissions = 0;
       inputVisualAdmissions = 0;

@@ -1,6 +1,6 @@
 # Orbit Tools
 
-[English](README.md) | 简体中文
+[English](./README.md) | 简体中文
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![npm](https://img.shields.io/npm/v/@orbit-labs-ai/translator?logo=npm&label=npm)](https://www.npmjs.com/package/@orbit-labs-ai/translator)
@@ -29,7 +29,8 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 | [Orbit Personal](Obsidian/orbit-personal/) | 给个人笔记库用的五个插件（含与屏幕外观一致的 PDF 导出）：任务、对 Agent 所写页面的审阅、带到期横幅的待办、库内改动的动态，以及分成 Human 和 Agent 两部分的文件列表。没有账号，没有人名，不用 Git | Obsidian 桌面版 1.14+ | [简体中文](Obsidian/orbit-personal/README.zh-CN.md) · [English](Obsidian/orbit-personal/README.md) |
 | [Pi Metrics](Pi/pi-metrics/README.zh-CN.md) | 活动 TTFT／TPS 和性能优先单行页脚；显式接入子／其他智能体观测，显示原生用量及独立的 Translator 收据小计 | Pi 1.1.0+ | [简体中文](Pi/pi-metrics/README.zh-CN.md) · [English](Pi/pi-metrics/README.md) |
 | [pi-notify](Pi/pi-notify/README.zh-CN.md) | 默认 macOS 原生横幅，可选声音／铃声、Pi 适配器及 Orbit Notify 复用的原生模块；可见性由系统权限控制 | macOS 12+、Python 3.10+；适配器 0.0.7 已验证 Pi 1.6.1；桌面 JS 适配器 | [简体中文](Pi/pi-notify/README.zh-CN.md) · [English](Pi/pi-notify/README.md) |
-| [Rich Markdown（richmd）](Pi/rich-markdown/) | 丰富 Markdown／公式、本地输入辅助与可缩放图表／图像，以及私密预览；不改写已存消息 | Pi；运行时 API／冲突检查（已验证 1.6.1） | [简体中文](Pi/rich-markdown/README.zh-CN.md) · [English](Pi/rich-markdown/README.md) |
+| [Rich Markdown（richmd）](Pi/rich-markdown/) | 丰富 Markdown／公式、本地输入辅助与可缩放图表／图像，以及私密预览；不改写已存消息 | Pi；运行时 API／冲突检查（已验证 1.7.0） | [简体中文](Pi/rich-markdown/README.zh-CN.md) · [English](Pi/rich-markdown/README.md) |
+| [Pi Antigravity](Pi/pi-antigravity/) | 面向 Pi 的 Antigravity（`agy`）ACP／stream-json Provider，支持实时回合中 steering 注入、codemode／MCP 桥接与旧配置无损迁移 | Pi 1.5.1+（已验证 1.7.0）、`agy` CLI | [简体中文](Pi/pi-antigravity/README.zh-CN.md) · [English](Pi/pi-antigravity/README.md) |
 
 ### Translator
 
@@ -132,12 +133,12 @@ node install.mjs "/path/to/your vault" --enable
 
 本地 Pi 扩展：活动 TTFT 跨工具轮次保持不变，有效 TPS 用报告的输出量（包含推理）除以首次观测到 token 至响应完成的时间来估计解码速度，排除每个请求的 TTFT，并另行显示实时近似已观测流速率。性能优先单行布局也显示显式接入的子／其他智能体 TTFT／TPS。自带 subagent 详情只有用量、没有请求时钟；调度器接入文档所述桥接前，这些报告仍只显示用量，绝不用父工具总耗时替代。带版本的会话记录保留逐请求、活动／工具计时及所有采样点，不降采样、不额外调用模型。页脚显示上下文、缓存及原生全会话用量／费用，性能跟随当前分支。无法观测的隐藏思考细节保持未知：这些是客户端观测估计，不是精确的服务端 TTFT 或解码速度测量。
 
-**0.0.10** `/metrics` 使用 Pi 1.6.1 的 `after_provider_response` 事件，按状态码汇总当前分支观测到的 HTTP 4xx/5xx 尝试。一次重试不等于一个失败回合。只保存状态码，不保存响应头或正文；延迟和用量统计不变。覆盖范围取决于传输方式。
+**0.0.11** Antigravity/agy 桥接模型（ACP 与 `-p`/stream-json）可从 Pi 模型注册表解析标准价目表计费（不给免费本地模型计费），排除合成 ACP Gate-B `toolUse` 估算，并在停靠 `toolUse` 回合期间于页脚和 `/metrics` 中保留当前分支最近一次真实缓存命中率。
 
 需要 Pi 1.1.0+ 和 Node.js 22.19+；候选版使用未经修改的官方 Pi 1.5.1 和 1.5.0 SDK 检查。宿主 peer 依赖由 Pi 提供，不内置 Pi，无需单独安装依赖或构建。已为以 `@orbit-labs-ai/pi-metrics` 名称进行**首次公开 npm 分发**及 GitHub 发布做好准备，尚未确认发布完成。维护者验证 npm 可获取后：
 
 ```sh
-pi install npm:@orbit-labs-ai/pi-metrics@0.0.10
+pi install npm:@orbit-labs-ai/pi-metrics@0.0.11
 ```
 
 该版本已固定。发布前，或从仓库根目录单次试用源码：
@@ -150,20 +151,26 @@ pi -e ./Pi/pi-metrics/index.ts
 
 ### Rich Markdown（richmd）
 
-**Rich Markdown 0.0.12** 渲染器接受 Pi 缓存的只读行。命中时复用已着色的行，没有行内图片占位符时不再扫描全文。文本、图片布局和原生回退行为不变。
+**Rich Markdown 0.0.14** 清除全部 TypeScript 模块、ESM worker 与辅助脚本中的剩余静态分析错误与警告（改用惰性 `DOMParser` 解析 SVG、静态字面量正则、显式 `URL`/`JSON.parse` 校验与 `WeakKey` 表面钩子），并完整保留 0.0.13 的直接 Rex Kitty 图形与 `[Image #N]` 富输入支持。
 
 [Rich Markdown **0.0.7**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/rich-markdown-v0.0.7) 新增以块为单位、进入时展开源码的富输入、本地列表／配对／数学补全，可选的独立草稿预览区，以及带缩放／平移查看器的完整引擎 Mermaid／图像预览。Mermaid 使用已安装的本地 Chrome／Chromium，不下载浏览器；像素预览需要直接运行 Ghostty／Kitty。支持全屏滚轮／按钮与键盘控制，不支持原生捏合。渲染仍只影响显示；输入辅助会显式编辑草稿文字。真实终端图形、IME 和 Linux 执行仍未验证。
 
 已有安装不会自动更新。从 **0.0.10**、**0.0.9**、**0.0.8**、更早发布版或**本地 0.0.7 候选快照**升级时，请选择 [npm 迁移](Pi/rich-markdown/README.zh-CN.md#npm-安装与升级)或[全新目录源码升级](Pi/rich-markdown/README.zh-CN.md#从-006-或本地-007-快照升级)。只移除／替换旧登记，保留过滤条件和旧稳定源码以便回滚，不要同时加载两份。升级受管理 npm 副本前先停止使用它的会话。相同的本地版本号不能证明已安装发布版功能或修复；不带参数的 `pi update` 更新的是 Pi 本身，不只是本扩展。
 
-0.0.6 提供的只读状态覆盖层及需要显式批准的引导式安装仍然可用。首次仓库源码 **0.0.4** 导入到 `Pi/rich-markdown`。原始本地 README 记载了 0.0.1–0.0.3，但没有可用的独立快照；这些版本只保留为文档历史，不编造标签。npm **0.0.12** 发布后，可通过 Pi 默认 npm 后端首次安装（先检查是否已有登记）：
+0.0.6 提供的只读状态覆盖层及需要显式批准的引导式安装仍然可用。首次仓库源码 **0.0.4** 导入到 `Pi/rich-markdown`。原始本地 README 记载了 0.0.1–0.0.3，但没有可用的独立快照；这些版本只保留为文档历史，不编造标签。npm **0.0.14** 发布后，可通过 Pi 默认 npm 后端首次安装（先检查是否已有登记）：
 
 ```sh
 pi list
-npm_config_ignore_scripts=true pi install npm:fhgs-pi-rich-markdown@0.0.12
+npm_config_ignore_scripts=true pi install npm:fhgs-pi-rich-markdown@0.0.14
 ```
 
 npm 包不含测试、开发／安装器脚本、凭据、历史或日志；引导式安装器和完整锁定依赖仍可通过源码快照使用。这些命令要求对应版本已经发布；准备本次发布不会发布包或改变正在使用的安装。仓库外的 npm／源码安装、升级与移除、`/rich-markdown` 命令、本地图像自动读取、隐私、兼容性及视觉测试边界见 [Rich Markdown 使用指南](Pi/rich-markdown/README.zh-CN.md)；完整的已记录版本演进见[更新日志](Pi/rich-markdown/CHANGELOG.zh-CN.md)。
+
+### Pi Antigravity
+
+**Pi Antigravity 0.0.1**（`@orbit-labs-ai/pi-antigravity`）是 Orbit Labs 独立维护的 Pi Antigravity（`agy`）Provider，支持官方 ACP（`agy acp`，默认）与 `stream-json` 引擎，基于 `@estebanforge/pi-antigravity-bridge@1.17.2` 分叉并通过 [docs/upstream.md](Pi/pi-antigravity/docs/upstream.md)（英文）选择性跟踪上游更新。它在桥接工具返回时实时将 Pi 回合中 steering（文本与图片）直接注入当前回合，原子无损迁移旧版 `~/.pi/agent/antigravity-bridge/` 配置而不覆盖或删除原文件，并提供 `/agy` 控制命令与 `AskAntigravity` 委派工具。
+
+请在经常切换分支的仓库目录外安装发布副本（例如 `~/.local/share/orbit-tools/pi-antigravity-0.0.1`），并在 `~/.pi/agent/settings.json` 中仅保留一个 Antigravity provider。安装、迁移、配置、隐私与卸载说明见 [Pi Antigravity 使用指南](Pi/pi-antigravity/README.zh-CN.md)，版本记录见[更新日志](Pi/pi-antigravity/CHANGELOG.zh-CN.md)。
 
 ## 仓库结构
 
@@ -190,6 +197,7 @@ Orbit Tools/
 │   ├── split-explorer/          # Split Explorer：Obsidian 插件、安装器、文档与测试
 │   └── tweet-card/              # Tweet Card（Orbit Collab 插件）：Obsidian 插件、安装器、文档与测试
 ├── Pi/
+│   ├── pi-antigravity/          # Antigravity（agy）ACP／stream-json Provider 与实时回合中 steering
 │   ├── pi-metrics/              # Pi 请求指标、终端页脚、指南与测试
 │   ├── pi-notify/               # macOS 通知与 Pi 适配器
 │   └── rich-markdown/           # 丰富 Markdown／公式、本地输入辅助与私密预览
@@ -253,11 +261,23 @@ npm audit --omit=dev
 
 宿主路径覆盖方式及尚需进行的视觉／平台检查见其[验证指南](Pi/rich-markdown/README.zh-CN.md#验证)。
 
+Pi Antigravity 使用基于本地 Pi SDK 的严格类型检查、离线 steering／运行时／打包单元测试及依赖审计，不产生付费 API 调用：
+
+```sh
+cd Pi/pi-antigravity
+npm ci --ignore-scripts --legacy-peer-deps
+npm run typecheck
+npm test
+npm audit --omit=dev
+```
+
+`PI_SDK_PATH`／`PI_TSC_PATH` 路径覆盖及上游选择性跟踪说明见其[开发、测试与验证](Pi/pi-antigravity/README.zh-CN.md#开发测试与验证)。
+
 仓库发布规则测试：`node --test scripts/release-policy.test.mjs`。
 
 ## 分支与发布
 
-使用独立长期分支：`translator`、`pi-metrics`、`pi-notify`、`rich-markdown`、`orbit-personal`、`orbit-collab`（原 `wechat-gateway` 已于 2026-11-20 拆分迁移至独立仓库 `Orbit-Labs-AI/Orbit-Durable`）（九个 Orbit 协作插件及其核心；Split Explorer 从套件 0.0.3 起、Diagrams 从套件 0.0.5 起、Tweet Card 从套件 0.0.6 起在这里发布；原来的 `split-explorer`、`diagrams` 和 `tweet-card` 分支已于 2026-10-29 删除）。短期分支合并进 `main` 后即删除。任何发布都不得混入其他工具的未发布改动。日常改进在各自分支勤提交；只有通过测试的版本发布 PR 才进入 `main`，用 merge commit 保留记录，再创建 `<工具>-v<版本>` 标签及 GitHub Release。Agent 默认**只递增补丁位**，minor/major 必须获得对具体版本的明确授权，详见[发布检查与授权流程](docs/releases.md)（英文）。后台服务不要直接使用经常切换分支的工作目录。
+使用独立长期分支：`translator`、`pi-antigravity`、`pi-metrics`、`pi-notify`、`rich-markdown`、`orbit-personal`、`orbit-collab`（原 `wechat-gateway` 已于 2026-11-20 拆分迁移至独立仓库 `Orbit-Labs-AI/Orbit-Durable`）（九个 Orbit 协作插件及其核心；Split Explorer 从套件 0.0.3 起、Diagrams 从套件 0.0.5 起、Tweet Card 从套件 0.0.6 起在这里发布；原来的 `split-explorer`、`diagrams` 和 `tweet-card` 分支已于 2026-10-29 删除）。短期分支合并进 `main` 后即删除。任何发布都不得混入其他工具的未发布改动。日常改进在各自分支勤提交；只有通过测试的版本发布 PR 才进入 `main`，用 merge commit 保留记录，再创建 `<工具>-v<版本>` 标签及 GitHub Release。Agent 默认**只递增补丁位**，minor/major 必须获得对具体版本的明确授权，详见[发布检查与授权流程](docs/releases.md)（英文）。后台服务不要直接使用经常切换分支的工作目录。
 
 ## 参与贡献
 

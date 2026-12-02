@@ -1,8 +1,30 @@
 # Changelog
 
-English | [简体中文](CHANGELOG.zh-CN.md)
+English | [简体中文](./CHANGELOG.zh-CN.md)
 
 User-visible changes to Pi Metrics. Measurement schema versions are independent of package release versions.
+
+## 0.0.12 — 2026-12-02
+
+### Added
+
+- `npm run link-host-types` links the installed Pi SDK and the type packages it ships into `node_modules/`, and a `tsconfig.json` with the type check's options lets an editor or language server check the sources against the real host declarations. Neither ships in the npm package.
+
+### Changed
+
+- The guides' language links and tables follow the repository's Markdown rules, and one identifier pattern drops a redundant escape. Runtime behavior, measurement schemas and settings are unchanged.
+
+### Notes
+
+- Upgrading from 0.0.11 is optional.
+
+## 0.0.11 — 2026-12-02
+
+### Changed
+
+- Resolve catalog pricing for zero-priced Antigravity/agy bridge models (both ACP and `-p`/stream-json engines) from Pi's model registry using canonical provider preference, model alias and effort-suffix normalization, without pricing intentionally free local models.
+- Exclude client-side ACP Gate-B synthetic `toolUse` usage estimates from billing, session totals and cache HIT calculations, while retaining the active branch's latest real cache hit percentage across zero-usage parked `toolUse` turns in both the footer and `/metrics`.
+- Normalize summary cost formatting and refactor internal validators, footer formatting and record helpers to eliminate non-null assertions, nested ternaries and undocumented casts while keeping runtime behavior unchanged.
 
 ## 0.0.10 — 2026-11-27
 

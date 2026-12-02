@@ -1,10 +1,10 @@
 # Pi Metrics
 
-[English](README.md) | 简体中文
+[English](./README.md) | 简体中文
 
 为 Pi 提供可观测的活动延迟、包含推理用量但**排除 TTFT 的解码速度估计**，以及快速、实时变化的近似已观测流速率。显式接入的 bridge 可为子 SDK 会话及其他 agent 提供独立归属的请求 TTFT／TPS；兼容的 `subagent` 工具 details 在没有计时时提供仅用量报告。数值测量保存在 Pi 会话中。存在兼容的逐次尝试收据时，`/metrics` 和详情还会独立显示 **Translator reported usage（Translator 已报告用量）**；原生总量仍保持原生口径。扩展不修改提示词、不包装 provider、不额外调用模型，也不尝试恢复模型的私有推理内容。
 
-**版本：** `0.0.10`；父会话测量 schema 为 **2**，agent 事件契约为 **1**。`/metrics` 使用 Pi 1.6.1 的 `after_provider_response` 事件，按状态码汇总当前分支观测到的 HTTP 4xx/5xx 尝试。一次重试不等于一个失败回合。只保存状态码，不保存响应头或正文；延迟和用量统计不变。覆盖范围取决于传输方式。 参见[更新日志](CHANGELOG.zh-CN.md)。
+**版本：** `0.0.12`；父会话测量 schema 为 **2**，agent 事件契约为 **1**。Antigravity/agy 桥接模型（ACP 与 `-p`/stream-json）现可从 Pi 模型注册表解析标准价目表计费（不给免费本地模型计费），排除合成 ACP Gate-B `toolUse` 估算，并在停靠 `toolUse` 回合期间于页脚和 `/metrics` 中保留当前分支最近一次真实缓存命中率。参见[更新日志](./CHANGELOG.zh-CN.md)。
 
 ## 环境要求
 
@@ -17,13 +17,13 @@
 确认 npm 发布后，加载固定版本的包，仅本次使用，不注册持久安装：
 
 ```sh
-pi -e npm:@orbit-labs-ai/pi-metrics@0.0.10
+pi -e npm:@orbit-labs-ai/pi-metrics@0.0.12
 ```
 
 如需只记录、不替换页脚：
 
 ```sh
-pi -e npm:@orbit-labs-ai/pi-metrics@0.0.10 --metrics-no-footer
+pi -e npm:@orbit-labs-ai/pi-metrics@0.0.12 --metrics-no-footer
 ```
 
 发布前，或进行源码开发时，改在**仓库根目录**加载：
@@ -39,7 +39,7 @@ pi -e ./Pi/pi-metrics/index.ts
 维护者确认 npm 可获取后：
 
 ```sh
-pi install npm:@orbit-labs-ai/pi-metrics@0.0.10
+pi install npm:@orbit-labs-ai/pi-metrics@0.0.12
 ```
 
 Pi 将包安装到其托管 npm 目录，并注册到个人 Pi 设置。新建会话，或在空闲时执行 `/reload`。精确版本已**固定**：`pi update --extensions` 会核对安装状态，但不会将其提升到新版本。更新需要明确指定新版本；不要替换活跃会话正在使用的文件，也不要加载两份副本。
@@ -70,7 +70,7 @@ pi install "$HOME/.local/share/orbit-tools/pi-metrics"
 ## 命令与默认值
 
 | 命令或参数 | 行为 |
-|---|---|
+| --- | --- |
 | `/metrics` | 当前分支的活动／请求延迟均值、有效吞吐量、请求覆盖率、原生全会话用量、独立的 Translator 已报告用量，以及其他 agent 的观测／明细。 |
 | `/metrics details` | 在 Pi 原生编辑器中查看／复制所有当前页脚指标和扩展状态，包括隐藏的空闲状态。即使提交，编辑也会被丢弃，不发送任何内容；RPC 改用通知。 |
 | `/metrics footer on` | 在 TUI 中启用／重新取得 Metrics 页脚。 |
@@ -112,7 +112,7 @@ TTFT 840ms  TPS 38.4 · last   ◫ CTX 24%   provider/model · high   … +1  [�
 无需 Nerd Font。字体家族和字号由终端而非 Pi 控制；可选带有真实粗体字重的等宽字体，如 **JetBrains Mono** 或 **SF Mono**。本扩展只调整主题颜色、字重和间距，不修改终端配置，也不安装字体。
 
 | 字段 | 含义 |
-|---|---|
+| --- | --- |
 | 标题行 | 突出的当前目录、按空间显示的 Git 分支、会话名、选定 provider／model 和 thinking level，以及折叠按钮。最近实际响应模型不同时，完整详情始终另行标出。 |
 | `TTFT … obs` | 本次活动首次**观测到**内容的时间。跨工具轮次和自动续接循环保持不变，不按每次 API 请求重新开始。 |
 | `EFF TPS` | 已报告输出量／从首次观测到 token 至响应完成的时间，按活动内的请求汇总。用于估计解码速度；包含已报告推理 token，但排除每个请求的 TTFT、工具执行及请求间空隙。 |
@@ -223,7 +223,7 @@ const childMetrics = createAgentMetricsBridge({
 以下字段全部必需，不可用时明确用 `null`。**仅数值测量**指不含提示词、回答、推理文本、参数、结果、任意标签或原始事件；仅允许这些白名单标识符／枚举及数值。出现未知字段会拒绝整条快照，而非将其保存。
 
 | 字段 | 契约 |
-|---|---|
+| --- | --- |
 | `version` | 固定为 `1`。 |
 | `source`、`agentId`、`requestId` | 生产者命名空间、唯一子调用、唯一请求／尝试。跨传输和重放使用同一三元组。不要用可复用角色名充当调用 ID，也不要通过此通道再次报告父会话自己的请求。 |
 | `sessionId`、`anchorId`、`toolCallId` | 目标**父会话** ID、调度时捕获的现存父分支 entry；`toolCallId` 是已知父工具 ID 或 `null`。会话不匹配或 anchor 不在当前分支时拒绝。helper 固定这些 ID，不会重新指向新目标。 |
@@ -258,7 +258,7 @@ const childMetrics = createAgentMetricsBridge({
 这些自定义 entry 由兼容的 Translator 生产者负责；Metrics 仅读取。`data` 必须且只能包含以下字段（不含提示词、回答、错误文本或 provider 原始载荷）：
 
 | 字段 | 契约 |
-|---|---|
+| --- | --- |
 | `version` | 固定为 `1`。 |
 | `requestId` | **一次实际尝试**的唯一字符串，重放／转发时保持不变；不同重试使用不同 ID。 |
 | `provider`、`model` | Provider 和模型标识字符串。 |
@@ -276,7 +276,7 @@ const childMetrics = createAgentMetricsBridge({
 父会话 schema 2 保持原有三种 entry，独立的 agent 契约 1 entry 不改写它们：
 
 | `customType` | 保存内容 |
-|---|---|
+| --- | --- |
 | `orbit.pi-metrics.v2` | 权威定稿的请求，以 `messageEntryId`、`requestId`、`runId` 和请求序号关联。 |
 | `orbit.pi-metrics.run.v2` | 活动开始／进度／最终汇总，`state` 区分 `running`、`settled`、`interrupted`。 |
 | `orbit.pi-metrics.trace.v2` | `request_start`, `provider_http_error`、`first_observation`、`samples`、临时 `response_checkpoint`、`request_interrupted` 及 `tool_start`／`tool_end` 事件。 |
@@ -349,6 +349,8 @@ npm --prefix Pi/pi-metrics run typecheck
 
 `PI_SDK_PATH` 指向文件而非目录；`PI_TSC_PATH` 指向编译器 JavaScript 入口，而非 shell wrapper。运行时不需要这两个设置。类型检查不生成构建产物。
 
+编辑器或语言服务器需要类型时，运行 `npm --prefix Pi/pi-metrics run link-host-types`：它把已安装的 Pi SDK 及其附带的类型包（`@earendil-works/pi-coding-agent`、`pi-ai`、`pi-tui` 和 `@types/node`）链接到 `Pi/pi-metrics/node_modules/`，使 `tsconfig.json` 解析到与类型检查相同的声明。这些链接只在本机，Git 会忽略；升级 Pi 后请重新运行该命令。
+
 **0.0.9 发布验证（2026-11-10）：** 在 macOS、**未经修改的官方 Pi 1.5.1 和 1.5.0** SDK、Node.js 26.12.1 和 tmux 3.8 下，不加过滤的 `npm test` 在每个宿主上均**通过 95 项测试，零失败／跳过**，包括安装／移除 CLI、终端及打包测试。使用现有 TypeScript **5.9.3** 编译器，两个宿主均通过严格 SDK 类型检查。本机未安装 Pi 1.4.0，未在其上重新运行测试套件。在本版本修正之前，全屏终端测试的首次点击在 Pi 1.5.1 上的 21 次整文件运行中丢失了 4 次；首次点击丢失会使未修正的测试超时。事件日志显示该点击落在宿主 `invalidate()` 与下一次渲染之间。自 0.0.7 以来运行时代码未改变；本版本修正了集成测试和终端测试的首次点击，新增一项单元断言，并更新了使用指南。
 
 **0.0.8 发布验证（2026-10-29）：** 在 macOS、**未经修改的官方 Pi 1.4.0** SDK、Node.js 26.12.1 和 tmux 3.8 下，不加过滤的 `npm test` **通过 95 项测试，零失败／跳过**，包括安装／移除 CLI、终端及打包测试。使用现有 TypeScript **5.9.3** 编译器，通过严格 SDK 类型检查。自 0.0.7 以来只改变了许可证版权人。
@@ -364,7 +366,7 @@ npm --prefix Pi/pi-metrics run typecheck
 对于固定 npm 版本示例：
 
 ```sh
-pi remove npm:@orbit-labs-ai/pi-metrics@0.0.10
+pi remove npm:@orbit-labs-ai/pi-metrics@0.0.12
 ```
 
 对于本地副本示例：

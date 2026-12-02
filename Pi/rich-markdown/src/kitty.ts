@@ -131,10 +131,10 @@ export class KittyTransport {
     const original = terminal.write;
     const previousSink = this.write;
     this.write = text => original.call(terminal, text);
-    const transport = this;
+    const observe = (text: string) => this.observe(text);
     function write(this: TerminalWriter, text: string) {
       original.call(this, text);
-      transport.observe(text);
+      observe(text);
     }
     terminal.write = write;
     this.detach = () => {
@@ -287,8 +287,10 @@ export function placeholderSupport(
     env.KITTY_WINDOW_ID ||
     program === 'kitty' ||
     program === 'ghostty' ||
+    program === 'rex' ||
     env.GHOSTTY_RESOURCES_DIR ||
     term.includes('xterm-kitty') ||
-    term.includes('ghostty'),
+    term.includes('ghostty') ||
+    term.includes('xterm-rex'),
   );
 }

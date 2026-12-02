@@ -90,6 +90,7 @@ const deletions = writes => [...writes.join('').matchAll(/\x1b_Ga=d,d=I,i=(\d+),
 
 for (const [name, protocol, env, fullscreen, expected] of [
   ['direct Ghostty', 'kitty', {}, true, 'kitty'], ['direct Kitty', 'kitty', { TERM: 'xterm-kitty', TERM_PROGRAM: 'kitty' }, false, 'kitty'],
+  ['direct Rex', 'kitty', { TERM: 'xterm-rex', TERM_PROGRAM: 'rex' }, true, 'kitty'],
   ['other Kitty protocol', 'kitty', { TERM: 'xterm-256color', TERM_PROGRAM: 'WezTerm' }, true, 'ansi'],
   ['iTerm2 regular', 'iterm2', { TERM: 'xterm-256color', TERM_PROGRAM: 'iTerm.app' }, false, 'ansi'],
   ['iTerm2 fullscreen', 'iterm2', { TERM: 'xterm-256color', TERM_PROGRAM: 'iTerm.app' }, true, 'ansi'],
