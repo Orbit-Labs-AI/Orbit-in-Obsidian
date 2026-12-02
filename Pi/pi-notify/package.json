@@ -1,6 +1,6 @@
 {
   "name": "pi-notify",
-  "version": "0.0.8",
+  "version": "0.0.9",
   "description": "macOS Notification Center banners by default, a Pi adapter, and a host-neutral Web Notification adapter for desktop apps.",
   "license": "MIT",
   "repository": {
@@ -17,6 +17,14 @@
   ],
   "private": true,
   "type": "module",
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    }
+  },
   "scripts": {
     "test": "npm run test:cli && npm run test:extension && npm run test:notification",
     "test:cli": "python3 -m unittest discover -s test -v",
