@@ -15,8 +15,8 @@ const LEGACY_THROUGHPUT_BASIS = "reported_output_tokens/full_request_elapsed_sec
 type ThroughputBasis = typeof THROUGHPUT_BASIS | typeof LEGACY_THROUGHPUT_BASIS;
 
 export interface Totals { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number }
-export interface CostRates { input: number; output: number; cacheRead: number; cacheWrite: number }
-export interface CostTier extends CostRates { inputTokensAbove: number }
+interface CostRates { input: number; output: number; cacheRead: number; cacheWrite: number }
+interface CostTier extends CostRates { inputTokensAbove: number }
 export interface CostSchedule extends CostRates { imageOutput?: number; tiers?: readonly CostTier[] }
 export interface CostCatalogModel { provider: string; id: string; cost?: CostSchedule }
 export type CostLookup = (provider?: string, model?: string, api?: string, responseModel?: string) => CostSchedule | undefined;
@@ -29,7 +29,7 @@ export interface RateSample {
   observedCharacters?: CharacterCounts; // Absent in v1 samples.
 }
 
-export interface Timing {
+interface Timing {
   startedAt: string | null;
   timingBasis: "context_with_system" | "unavailable";
   ttftMs: number | null;
@@ -68,8 +68,8 @@ interface RecordBase extends Timing {
   context: ContextUsage | null;
   sessionTotals: Totals;
 }
-export interface LegacyMetricRecord extends RecordBase { schemaVersion: 1; run?: undefined }
-export type RateUnavailable = "incomplete-response" | "invalid-output-usage" | "missing-output-usage" | "unknown-stream-duration" | "unknown-request-duration";
+interface LegacyMetricRecord extends RecordBase { schemaVersion: 1; run?: undefined }
+type RateUnavailable = "incomplete-response" | "invalid-output-usage" | "missing-output-usage" | "unknown-stream-duration" | "unknown-request-duration";
 export interface RequestRecord extends RecordBase, Measurement {
   schemaVersion: 2;
   requestId: string;
