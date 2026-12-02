@@ -1,6 +1,16 @@
 # 更新日志
 
-[English](CHANGELOG.md) | 简体中文
+[English](./CHANGELOG.md) | 简体中文
+
+## 0.0.8 — 2026-12-02
+
+### 新增
+
+- 新增 `npm run link-host-types` 和 `tsconfig.json`，让编辑器或语言服务器用已安装的 Pi SDK 检查 TypeScript 示例。
+
+### 变更
+
+- CLI 测试把 `subprocess.run` 的替身放在 `self.subprocess_run`，不再遮盖 `TestCase.run`；一项无效声音名称用例改用 `/etc/file`。`main()` 的横幅分支合并为一个条件。指南中的语言链接和表格符合仓库的 Markdown 规则。通知行为和设置均不变。
 
 ## 0.0.7 — 2026-11-27
 

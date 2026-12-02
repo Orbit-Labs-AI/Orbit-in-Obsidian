@@ -1,6 +1,6 @@
 # pi-notify
 
-English | [简体中文](README.zh-CN.md)
+English | [简体中文](./README.zh-CN.md)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](../../LICENSE)
 
@@ -31,7 +31,7 @@ the Python CLI or depend on Pi, Obsidian or Electron APIs.
 
 ## Install and upgrade
 
-Release **0.0.7** (`pi-notify-v0.0.7`) simplifies the Pi 1.6.1 adapter;
+Release **0.0.8** (`pi-notify-v0.0.8`) keeps the Pi 1.6.1 adapter;
 notification behavior and settings are unchanged. Use that tagged source as a
 reviewed stable copy outside a checkout whose tool branches change. From that
 copy's repository root:
@@ -253,6 +253,11 @@ failure warnings, asynchronous completion, real context invalidation and a fresh
 replacement runtime. Missing or incompatible SDKs fail rather than skip; the default
 `npm test` remains SDK-independent. It does not exercise a complete agent run,
 a real subagent launcher or desktop notification delivery.
+
+For an editor or language server, `npm run link-host-types` links the installed
+Pi SDK and the type packages it ships into `node_modules/`, so `tsconfig.json`
+checks the TypeScript example against the real host declarations. The links are
+local and ignored by Git.
 
 **Local verification (2026-10-23, macOS, Node.js 26.12.0):** `npm test` passed
 24 Python CLI, 21 extension and 27 shared-module tests; `npm run test:host` passed
