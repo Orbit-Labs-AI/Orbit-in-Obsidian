@@ -22851,14 +22851,16 @@ function locatePassage(raw, record) {
   if (record.prefix || record.suffix) { const at = unique(record.prefix + record.suffix); return at >= 0 ? { from: at + record.prefix.length, to: at + record.prefix.length } : null; }
   return null;
 }
+const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+function keyAt(parent, step) {
+  const key = step && typeof step === "object" ? (Array.isArray(parent) ? parent.findIndex(item => String(item?.id) === String(step.id)) : -1) : step;
+  if (key === -1 || parent === null || typeof parent !== "object" || UNSAFE_KEYS.has(key) || !Object.hasOwn(parent, key)) throw new Error(t("The changed value is no longer in the file. Open it and edit it by hand."));
+  return key;
+}
 function setAt(root, pointer, value) {
-  let parent = root;
-  for (let index = 0; index < pointer.length; index++) {
-    const step = pointer[index], last = index === pointer.length - 1;
-    const key = step && typeof step === "object" ? (Array.isArray(parent) ? parent.findIndex(item => String(item?.id) === String(step.id)) : -1) : step;
-    if (key === -1 || parent === null || typeof parent !== "object" || !(key in parent)) throw new Error(t("The changed value is no longer in the file. Open it and edit it by hand."));
-    if (last) parent[key] = value; else parent = parent[key];
-  }
+  if (!pointer.length) return root;
+  const parent = pointer.slice(0, -1).reduce((node, step) => node[keyAt(node, step)], root);
+  parent[keyAt(parent, pointer.at(-1))] = value;
   return root;
 }
 

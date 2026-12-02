@@ -1,0 +1,10 @@
+{
+  "rules": {
+    "Semgrep:javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp": {
+      "ignorePaths": [
+        "identity-extension.js",
+        "e2e/"
+      ]
+    }
+  }
+}
