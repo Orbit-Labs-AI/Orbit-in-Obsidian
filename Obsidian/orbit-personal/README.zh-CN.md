@@ -1,6 +1,6 @@
 # Orbit Personal
 
-[English](README.md) | 简体中文
+[English](./README.md) | 简体中文
 
 Orbit Personal 是给个人笔记库用的五个 Obsidian 插件：任务、对 Agent 所写页面的审阅、带到期横幅的待办、库内改动的动态、把你自己的笔记和 Agent 的文件分开显示的文件列表，以及与屏幕上的笔记外观一致的 PDF 导出。
 
@@ -224,7 +224,7 @@ Orbit/
 
 ## 构建方式
 
-`../orbit-core/` 以 `personal` 能力模式提供共享的运行时、界面、Markdown、统计、本地化和构建模块，`core/` 放个人版专用辅助模块，`plugins/<id>/` 放各个插件。`build.mjs` 把它们打包：先证明每个模块的程序不变，再去掉注释并把文字转义为 ASCII；它校验翻译词条覆盖，并拒绝能启动进程的插件包、提到人或多人功能的界面文字，以及重复界面组件库规则的插件样式表。组件库的样式不在各插件的 `styles.css` 里：共享代码为五个插件在每个窗口只加入一次，最后一个插件关闭时随之移除。Orbit Personal 源自 Orbit Collab 0.1.0-dev.6，在 [docs/design.md](docs/design.md)（英文）记录产品和存储规则，[docs/development.md](docs/development.md)（英文）说明如何修改、检查和发布。
+`../orbit-core/` 以 `personal` 能力模式提供共享的运行时、界面、Markdown、统计、本地化和构建模块，`core/` 放个人版专用辅助模块，`plugins/<id>/` 放各个插件。`build.mjs` 把它们打包：先证明每个模块的程序不变，再去掉注释并把文字转义为 ASCII；它校验翻译词条覆盖，并拒绝能启动进程的插件包、提到人或多人功能的界面文字，以及重复界面组件库规则的插件样式表。组件库的样式不在各插件的 `styles.css` 里：共享代码为五个插件在每个窗口只加入一次，最后一个插件关闭时随之移除。Orbit Personal 源自 Orbit Collab 0.1.0-dev.6，在 [docs/design.md](docs/design.md)（英文）记录产品和存储规则，[docs/development.md](./docs/development.md)（英文）说明如何修改、检查和发布。
 
 ## 检查
 

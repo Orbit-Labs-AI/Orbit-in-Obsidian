@@ -53,6 +53,7 @@ function hasUnclosedFence(text) {
   return fence !== null;
 }
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const ANCHOR_LINE = /^.*\^orbit-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})[ \t]*\r?$/gm;
 const STATUSES = ["backlog", "todo", "in-progress", "in-review", "done", "canceled"];
 const TITLES = ["Backlog", "To do", "In progress", "In review", "Done", "Canceled"];
 const PRIORITIES = ["none", "low", "medium", "high", "urgent"];
@@ -203,7 +204,7 @@ function parsePersonalTasks(raw) {
     const section = headings.findLast(heading => heading.start < start);
     if (!section || close.end > (headings[headings.indexOf(section) + 1]?.start ?? end.start)) throw new Error("A task crosses a status heading.");
     const block = raw.slice(start, close.end), blockMasked = masked.slice(start, close.end), innerMasked = masked.slice(metadataEnd, close.start);
-    const anchors = [...innerMasked.matchAll(new RegExp(`^.*\\^orbit-${data.id}[ \\t]*\\r?$`, "gm"))];
+    const anchors = [...innerMasked.matchAll(ANCHOR_LINE)].filter(match => match[1] === data.id);
     if (anchors.length !== 1) throw new Error(anchors.length ? "Task has multiple primary anchors." : "Task is missing its primary checkbox anchor.");
     const anchorLine = raw.slice(metadataEnd + anchors[0].index, metadataEnd + anchors[0].index + anchors[0][0].length);
     const primary = /^- \[([^\]])\] (.*) \^orbit-[0-9a-f-]{36}[ \t]*\r?$/.exec(anchorLine);

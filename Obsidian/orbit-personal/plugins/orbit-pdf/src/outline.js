@@ -37,7 +37,7 @@ function readPdfString(text, from) {
     if (close < 0) return null;
     const hex = text.slice(i + 1, close).replace(/\s+/g, '');
     let bytes = '';
-    for (let j = 0; j + 1 < hex.length; j += 2) bytes += String.fromCharCode(parseInt(hex.substr(j, 2), 16));
+    for (let j = 0; j + 1 < hex.length; j += 2) bytes += String.fromCharCode(parseInt(hex.slice(j, j + 2), 16));
     return { start: i, end: close + 1, value: decodePdfText(bytes) };
   }
   return null;
@@ -65,18 +65,18 @@ async function repairOutlineTitles(filepath, headings) {
   const tail = /startxref\s+(\d+)\s+%%EOF\s*$/.exec(text.slice(-2048));
   if (!tail) return false;
   const xrefOffset = Number(tail[1]);
-  if (text.substr(xrefOffset, 4) !== 'xref') return false;
+  if (!text.startsWith('xref', xrefOffset)) return false;
 
   const offsets = new Map();
   let pos = xrefOffset + 4;
   for (;;) {
-    const header = /^\s*(\d+) (\d+)[ \r]*\n/.exec(text.substr(pos, 40));
+    const header = /^\s*(\d+) (\d+)[ \r]*\n/.exec(text.slice(pos, pos + 40));
     if (!header) break;
     pos += header[0].length;
     const first = Number(header[1]);
     const count = Number(header[2]);
     for (let i = 0; i < count; i++) {
-      const entry = text.substr(pos + i * 20, 20);
+      const at = pos + i * 20, entry = text.slice(at, at + 20);
       if (entry[17] === 'n') offsets.set(first + i, Number(entry.slice(0, 10)));
     }
     pos += count * 20;
@@ -95,8 +95,9 @@ async function repairOutlineTitles(filepath, headings) {
     const stop = text.indexOf('endobj', at);
     return stop < 0 ? null : text.slice(at, stop);
   };
+  const references = { Outlines: /\/Outlines (\d+) 0 R/, First: /\/First (\d+) 0 R/, Next: /\/Next (\d+) 0 R/ };
   const reference = (source, key) => {
-    const match = new RegExp('/' + key + ' (\\d+) 0 R').exec(source || '');
+    const match = references[key].exec(source || '');
     return match ? Number(match[1]) : null;
   };
 

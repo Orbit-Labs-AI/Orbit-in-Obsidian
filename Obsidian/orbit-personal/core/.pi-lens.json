@@ -1,9 +1,0 @@
-{
-  "rules": {
-    "Semgrep:javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp": {
-      "ignorePaths": [
-        "personal-tasks.js"
-      ]
-    }
-  }
-}
