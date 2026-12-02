@@ -1,6 +1,20 @@
 # Changelog
 
-English | [简体中文](CHANGELOG.zh-CN.md)
+English | [简体中文](./CHANGELOG.zh-CN.md)
+
+## 0.0.2 — 2026-12-02
+
+### Added
+
+- `npm run link-host-types` runs the existing host-type linker, so an editor or language server resolves the Pi SDK through `tsconfig.json`.
+
+### Fixed
+
+- Move three argument helpers of the ACP activity renderer (`callIdArg`, `acpFileArg`, `acpQueryArg`) out of the middle of its `switch` to module level. They had been declared after a `return` inside the `tool_start` case; behavior is unchanged, and the `tool_start` case now ends where it returns.
+
+### Changed
+
+- Clear the remaining lint findings without changing behavior: loops that cancel or settle entries walk a named snapshot of the collection, an unused generation counter and an unused file flag are removed, a redundant empty-list check is dropped, and the shadow tool's parameters are typed `unknown`.
 
 ## 0.0.1 — 2026-12-02
 

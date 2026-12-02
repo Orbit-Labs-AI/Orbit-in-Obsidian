@@ -1,6 +1,6 @@
 # Pi Antigravity
 
-[English](README.md) | 简体中文
+[English](./README.md) | 简体中文
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](../../LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.19-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
@@ -28,14 +28,14 @@ Pi Antigravity（`@orbit-labs-ai/pi-antigravity`）在 Pi 中通过官方 Antigr
 
 ## 安装与快速开始
 
-建议将生产运行的插件副本放在独立目录（不要直接指向频繁切换分支的 Git 工作区），例如 `~/.local/share/orbit-tools/pi-antigravity-0.0.1`。
+建议将生产运行的插件副本放在独立目录（不要直接指向频繁切换分支的 Git 工作区），例如 `~/.local/share/orbit-tools/pi-antigravity-0.0.2`。
 
 ### 方式一：本地版本化快照安装（Orbit Tools 推荐）
 
 ```sh
-mkdir -p ~/.local/share/orbit-tools/pi-antigravity-0.0.1
-# 从 Orbit Tools 0.0.1 发布版或检出目录复制 Pi/pi-antigravity 后执行：
-cd ~/.local/share/orbit-tools/pi-antigravity-0.0.1
+mkdir -p ~/.local/share/orbit-tools/pi-antigravity-0.0.2
+# 从 Orbit Tools 0.0.2 发布版或检出目录复制 Pi/pi-antigravity 后执行：
+cd ~/.local/share/orbit-tools/pi-antigravity-0.0.2
 npm ci --omit=dev --ignore-scripts --legacy-peer-deps
 ```
 
@@ -44,7 +44,7 @@ npm ci --omit=dev --ignore-scripts --legacy-peer-deps
 ```json
 {
   "packages": [
-    "/Users/<你的用户名>/.local/share/orbit-tools/pi-antigravity-0.0.1"
+    "/Users/<你的用户名>/.local/share/orbit-tools/pi-antigravity-0.0.2"
   ]
 }
 ```
@@ -52,7 +52,7 @@ npm ci --omit=dev --ignore-scripts --legacy-peer-deps
 ### 方式二：npm 安装
 
 ```sh
-pi install npm:@orbit-labs-ai/pi-antigravity@0.0.1
+pi install npm:@orbit-labs-ai/pi-antigravity@0.0.2
 ```
 
 重启 Pi 或执行 `/reload`，通过 `/model` 选择 `antigravity/*` 模型，或运行 `/agy doctor` 查看状态。
@@ -124,13 +124,14 @@ npm audit --omit=dev
 ```
 
 - `npm run typecheck` 自动解析已安装的 Pi SDK（通过 `PI_SDK_PATH` 或 `~/.pi/agent/install/current-version`）并对 `src/` 与 `extensions/` 执行严格 TypeScript 检查。
+- `npm run link-host-types` 把该 Pi SDK 及其附带的类型包链接到 `node_modules/`，让编辑器或语言服务器通过 `tsconfig.json` 解析宿主导入。这些链接只在本机，Git 会忽略；`npm ci` 会删除它们，之后请重新运行。
 - `npm test` 运行离线自动化测试，覆盖实时 mid-turn steering 注入（`test/steering.test.mjs`）、运行时/schema 克隆/配置迁移（`test/runtime.test.mjs`）及打包与文档完整性检查（`test/package.test.mjs`），不触发付费模型调用。
 - **已知边界**：当 `agy` 仅使用内部思考或原生工具完成整个回合、未触发任何 Pi 桥接工具调用时，Pi 会像对待其他所有 provider 一样将 steering 消息排队至本轮结束；只要触发了桥接工具往返，Pi 在工具返回后排入的 steering 消息都会实时回合中注入。
 
 ## 卸载与清理
 
 1. 从 `~/.pi/agent/settings.json` 中移除该插件路径（或 `npm:@orbit-labs-ai/pi-antigravity`），然后重启 Pi 或执行 `/reload`。
-2. 删除本地安装目录 `~/.local/share/orbit-tools/pi-antigravity-0.0.1`。
+2. 删除本地安装目录 `~/.local/share/orbit-tools/pi-antigravity-0.0.2`。
 3. 如需清理状态与日志，可删除 `~/.pi/agent/pi-antigravity/` 与 `~/.pi/extensions-data/orbit-labs-ai/pi-antigravity/`。
 
 ## 许可证

@@ -4,7 +4,7 @@
 
 import fs from "node:fs";
 
-const FALLBACK_VERSION = "0.0.1";
+const FALLBACK_VERSION = "0.0.2";
 let cachedVersion: string | undefined;
 
 export function getPackageVersion(): string {

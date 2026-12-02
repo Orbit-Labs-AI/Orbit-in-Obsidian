@@ -626,7 +626,9 @@ export async function startMcpServer(
 					close: async () => {
 						// Pending approvals fail closed on shutdown: the hook gets a
 						// terminal deny instead of a 404 on its next poll.
-						for (const [ticket, p] of [...parks]) {
+						// settlePark removes the entry, so walk a snapshot.
+						const parked = [...parks];
+						for (const [ticket, p] of parked) {
 							if (p.terminal) continue;
 							settlePark(ticket, { allow: false, reason: "approval gate bridge shut down" });
 						}
