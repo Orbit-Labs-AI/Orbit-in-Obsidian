@@ -181,8 +181,8 @@ test("real Claude, drawn as the desktop app draws: English prompt rows, Chinese 
     const folded = transcript().find((row) => row.attachment?.type === "queued_command" && row.attachment.source_uuid === inserted);
     assert.ok(folded, "The app's id for a folded prompt is the queued_command's source_uuid");
     assert.deepEqual(f.requests.filter((body) => /\p{Script=Han}/u.test(body)), [], "No main-model request carries the Chinese");
-    // The queue keeps what was typed; the row's rendering, which the model reads, is the English.
-    assert.equal(folded.attachment.prompt, "插入的提示");
+    // Like a prompt row, the stored queued_command holds the English the model read.
+    assert.equal(folded.attachment.prompt, "The inserted prompt.");
     assert.match(JSON.stringify(folded.rendered), /The inserted prompt\./);
     const original = await eventually(() => app.render("UserMessage", inserted, { text: "The inserted prompt.", origin: { kind: "sdk" }, isExpanded: true }),
       (drawn) => drawn.lines.includes("插入的提示"));

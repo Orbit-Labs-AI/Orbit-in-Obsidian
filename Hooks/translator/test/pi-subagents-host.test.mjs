@@ -210,10 +210,12 @@ for (const kind of ["input", "output"]) test(`real Pi ${kind} translator failure
   assert.deepEqual(f.errors, []);
 });
 
-for (const boundary of ["shortcut", "abort", "reload", "dispose"]) test(`real Pi ${boundary} cancels pending subagent input before dispatch`, options, async (t) => {
+// Pi refuses a reload while the run that prepares the batch streams.
+for (const boundary of ["shortcut", "abort", "dispose"]) test(`real Pi ${boundary} cancels pending subagent input before dispatch`, options, async (t) => {
   const f = await fixture(t, { mode: "chain", hold: "input" });
   const pending = f.session.prompt("Run a held fixture.");
   await f.started.promise;
+  if (boundary !== "dispose") await assert.rejects(f.session.reload(), /Wait for the current response to finish/);
   if (boundary === "shortcut") await f.cancel();
   else if (boundary === "dispose") f.session.dispose();
   else await f.session[boundary]();
@@ -227,7 +229,7 @@ for (const boundary of ["shortcut", "abort", "reload", "dispose"]) test(`real Pi
     assert.equal(f.session.getLastAssistantText(), "主任务完成。");
   }
   if (boundary === "dispose") assert.deepEqual(f.errors, [{ extensionPath: "<boundary>", event: "turn_end",
-    error: "turn_end could not resolve the persisted assistant entry ID" }], "Pi 1.3.0 reports this host boundary diagnostic after bare mid-tool disposal");
+    error: "turn_end could not resolve the persisted assistant entry ID" }], "Pi reports this host boundary diagnostic after bare mid-tool disposal");
   else assert.deepEqual(f.errors, []);
 });
 

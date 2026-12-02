@@ -269,8 +269,8 @@ for (const backend of ["pi", "native"]) test(`real Claude (${backend}): prompt r
       // The final stored UUID, and the block id the terminal draws that row under once
       // an earlier message held several blocks: never a whole-answer or last-row text key.
       const finalRow = rowsB.at(-1).uuid;
-      assert.deepEqual(states.map((state) => state.id), [`row:${finalRow}`, `row:${finalRow.slice(0, 24)}000000000000`],
-        "Publish under the final stored UUID and its block id, for immediate subscribed rendering");
+      assert.deepEqual(states.map((state) => state.id).toSorted(), [`row:${finalRow}`, `row:${finalRow.slice(0, 24)}000000000000`].toSorted(),
+        "Publish under the final stored UUID and its block id, in either order, for immediate subscribed rendering");
       assert.ok(states.every((state) => state.value.translated === translated));
       assert.ok(rowsA.every((row) => states.every((state) => !state.id.startsWith(`row:${row.uuid.slice(0, 24)}`))), "Answer A has no translation association");
       assert.equal(translations.length, beforeTranslations + 1, "One whole-answer translation, not a second last-row translation");

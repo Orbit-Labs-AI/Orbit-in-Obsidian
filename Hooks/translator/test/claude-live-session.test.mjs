@@ -144,9 +144,9 @@ test("real Claude long-lived session: originals under mid-turn prompts, and tran
     const folded = await linkedRow("插入的提示");
     assert.equal(folded.type, "attachment");
     assert.equal(folded.attachment.type, "queued_command");
-    // The queue keeps what was typed, as the prompt history does; the model reads the English.
+    // Like a prompt row, the stored queued_command holds the English the model read.
     assert.deepEqual(f.requests.filter((body) => /\p{Script=Han}/u.test(body)), [], "No main-model request carries the Chinese");
-    assert.equal(folded.attachment.prompt, "插入的提示");
+    assert.equal(folded.attachment.prompt, "The inserted prompt.");
     assert.match(JSON.stringify(folded.rendered), /The inserted prompt\./, "Its rendering, which the model reads, is the English");
 
     // Typed while a turn without tools runs: stored when it runs as its own turn.

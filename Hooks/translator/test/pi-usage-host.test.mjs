@@ -135,7 +135,8 @@ test("real Pi no-session: receipts reload in memory without session/cache files"
   assert.deepEqual(f.errors, []);
 });
 
-for (const boundary of ["reload", "tree", "replacement"]) test(`real Pi ${boundary}: pending attempts seal once under their original owner`, options, async (t) => {
+// Pi holds the branch while input hooks run, so tree navigation waits for the attempt.
+for (const boundary of ["reload", "replacement"]) test(`real Pi ${boundary}: pending attempts seal once under their original owner`, options, async (t) => {
   const f = await fixture(t);
   const runtime = await f.createAgentSessionRuntime(async ({ sessionManager }) => f.create(sessionManager), {
     cwd: f.dir, agentDir: join(f.dir, "agent"), sessionManager: f.SessionManager.create(f.dir, join(f.dir, "sessions")),
@@ -149,8 +150,8 @@ for (const boundary of ["reload", "tree", "replacement"]) test(`real Pi ${bounda
   f.hold = Promise.withResolvers();
   const pending = session.prompt("请检查 `late.ts`");
   await f.started.promise;
+  await assert.rejects(session.navigateTree(target), /Wait for the current response to finish/);
   if (boundary === "reload") await session.reload();
-  else if (boundary === "tree") await session.navigateTree(target);
   else await runtime.newSession();
   f.hold.resolve(); await pending;
   assert.deepEqual(receipts(manager).map((row) => [row.status, row.usage]), [["interrupted", null]]);

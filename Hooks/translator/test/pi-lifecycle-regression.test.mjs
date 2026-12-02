@@ -22,7 +22,17 @@ const previews = (manager) => manager.getEntries().filter((entry) => entry.custo
 const deferred = () => Promise.withResolvers();
 
 // All model traffic stays on loopback. Do not read the user's settings or auth.
-async function fixture(t, { outputEnabled = false, mode = "print" } = {}) {
+// A UI that draws nothing. With a UI, Pi ends an interrupted turn without waiting
+// for its answer's translation, as the terminal does.
+const silentUI = {
+  ...Object.fromEntries(["select", "confirm", "input", "notify", "setStatus", "setWorkingMessage", "setWorkingVisible", "setWorkingIndicator",
+    "setHiddenThinkingLabel", "setWidget", "setFooter", "setHeader", "setTitle", "custom", "pasteToEditor", "setEditorText", "editor",
+    "addAutocompleteProvider", "setEditorComponent", "getEditorComponent", "getTheme", "setTheme", "getToolsExpanded", "setToolsExpanded",
+  ].map((name) => [name, () => undefined])),
+  onTerminalInput: () => () => undefined, getEditorText: () => "", getAllThemes: () => [],
+};
+
+async function fixture(t, { outputEnabled = false, mode = "print", ui = false } = {}) {
   const sdk = await import(pathToFileURL(sdkPath).href);
   const dir = mkdtempSync(join(tmpdir(), "pi-translation-lifecycle-"));
   const saved = Object.fromEntries(["TRANSLATOR_CONFIG", "TRANSLATOR_DISABLE"].map((key) => [key, process.env[key]]));
@@ -89,7 +99,7 @@ async function fixture(t, { outputEnabled = false, mode = "print" } = {}) {
       model: modelRuntime.getModel("lifecycle-fixture", "local"), noTools: "all", thinkingLevel: "off",
     });
     sessions.push(result.session);
-    await result.session.bindExtensions({ mode, onError: (error) => errors.push(error) });
+    await result.session.bindExtensions({ mode, ...(ui && { uiContext: silentUI }), onError: (error) => errors.push(error) });
     const cancel = async () => {
       const extension = services.resourceLoader.getExtensions().extensions.find((entry) => entry.shortcuts.has("ctrl+alt+c"));
       assert.deepEqual([...extension.commands.keys()], ["translator"]);
@@ -157,7 +167,7 @@ test("real SDK runtime replacement cannot save an old translation into the repla
   assert.deepEqual(f.errors, []);
 });
 
-test("Pi 1.0.4 limitation: SDK abort during input returns idle without cancelling preprocessing", options, async (t) => {
+test("Pi limitation: SDK abort during input returns idle without cancelling preprocessing", options, async (t) => {
   const f = await fixture(t);
   const { session } = await f.create();
   let settled = false;
@@ -176,36 +186,25 @@ test("Pi 1.0.4 limitation: SDK abort during input returns idle without cancellin
   assert.deepEqual(f.errors, []);
 });
 
-test("real SDK tree navigation cancels input before a delayed post-navigation handler", options, async (t) => {
+test("real SDK tree navigation waits for a prompt being translated, which goes out with its original", options, async (t) => {
   const f = await fixture(t);
-  const { session, manager, services } = await f.create();
+  const { session, manager } = await f.create();
   const target = manager.appendCustomEntry("test-target", {});
   manager.appendCustomEntry("test-old-branch", {});
-  const changed = deferred(), releaseTree = deferred();
-  const extension = services.resourceLoader.getExtensions().extensions.find((entry) => entry.shortcuts.has("ctrl+alt+c"));
-  // A preceding handler is allowed to wait after the host changes the leaf.
-  extension.handlers.get("session_tree").unshift(async () => {
-    changed.resolve();
-    await releaseTree.promise;
-  });
-  t.after(() => releaseTree.resolve());
   let disposition;
   const pending = session.prompt("请检查等待中的请求。", { preflightResult: (value) => { disposition = value; } });
   await f.started.promise;
-  const navigation = session.navigateTree(target);
-  try {
-    await changed.promise;
-    assert.equal(manager.getLeafId(), target);
-    f.release.resolve();
-    await pending;
-    assert.equal(disposition, "handled", "Branch replacement must block submission before post-event handlers finish");
-    assert.equal(f.requests.length, 1);
-    assert.equal(previews(manager).length, 0, "No old translation may be appended to the new branch");
-    assert.deepEqual(f.errors, []);
-  } finally {
-    releaseTree.resolve();
-    await navigation;
-  }
+  await assert.rejects(session.navigateTree(target), /Wait for the current response to finish/,
+    "Pi holds the branch while input hooks run, so no translation outlives its branch");
+  f.release.resolve();
+  await pending;
+  assert.equal(disposition, "started");
+  assert.equal(f.requests.length, 2, "The isolated translation, then the main request in English");
+  assert.ok(!JSON.stringify(f.requests[1]).includes("请检查"));
+  assert.deepEqual(previews(manager).map((entry) => entry.data.status), ["translated"]);
+  await session.navigateTree(target);
+  assert.equal(manager.getLeafId(), target);
+  assert.deepEqual(f.errors, []);
 });
 
 test("real SDK registered Ctrl+Alt+C aborts input translation and blocks the pending main request", options, async (t) => {
@@ -287,20 +286,36 @@ test("real SDK registered cancellation handles simultaneous input and output con
   assert.deepEqual(f.errors, []);
 });
 
-for (const boundary of ["reload", "dispose"]) {
-  test(`real SDK ${boundary} cleans up pending output and blocks late translation writes`, options, async (t) => {
-    const f = await fixture(t, { outputEnabled: true });
-    const { session, manager } = await f.create();
-    const pending = session.prompt("An English prompt with a completed answer.");
-    await f.started.promise;
-    if (boundary === "reload") await session.reload();
-    else session.dispose();
-    const snapshot = manager.getEntries().filter((item) => item.customType === "output-translation");
-    f.release.resolve();
-    await pending;
-    assert.deepEqual(manager.getEntries().filter((item) => item.customType === "output-translation"), snapshot);
-    assert.ok(!snapshot.some((entry) => entry.data.status === "translated"));
-    assert.equal(session.getLastAssistantText(), "OK");
-    assert.deepEqual(f.errors, []);
-  });
-}
+test("real SDK reload after an interrupted turn cleans up pending output and blocks late translation writes", options, async (t) => {
+  const f = await fixture(t, { outputEnabled: true, mode: "rpc", ui: true });
+  const { session, manager } = await f.create();
+  const pending = session.prompt("An English prompt with a completed answer.");
+  await f.started.promise;
+  await assert.rejects(session.reload(), /Wait for the current response to finish/, "Pi reloads only between runs");
+  await session.abort();
+  await pending;
+  await session.reload();
+  const snapshot = manager.getEntries().filter((item) => item.customType === "output-translation");
+  f.release.resolve();
+  await f.disconnected.promise;
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual(manager.getEntries().filter((item) => item.customType === "output-translation"), snapshot);
+  assert.ok(!snapshot.some((entry) => entry.data.status === "translated"));
+  assert.equal(session.getLastAssistantText(), "OK");
+  assert.deepEqual(f.errors, []);
+});
+
+test("real SDK dispose cleans up pending output and blocks late translation writes", options, async (t) => {
+  const f = await fixture(t, { outputEnabled: true });
+  const { session, manager } = await f.create();
+  const pending = session.prompt("An English prompt with a completed answer.");
+  await f.started.promise;
+  session.dispose();
+  const snapshot = manager.getEntries().filter((item) => item.customType === "output-translation");
+  f.release.resolve();
+  await pending;
+  assert.deepEqual(manager.getEntries().filter((item) => item.customType === "output-translation"), snapshot);
+  assert.ok(!snapshot.some((entry) => entry.data.status === "translated"));
+  assert.equal(session.getLastAssistantText(), "OK");
+  assert.deepEqual(f.errors, []);
+});
