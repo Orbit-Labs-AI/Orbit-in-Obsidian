@@ -1,8 +1,22 @@
 # Changelog
 
-English | [简体中文](CHANGELOG.zh-CN.md)
+English | [简体中文](./CHANGELOG.zh-CN.md)
 
 User-visible changes to Pi Metrics. Measurement schema versions are independent of package release versions.
+
+## 0.0.12 — 2026-12-02
+
+### Added
+
+- `npm run link-host-types` links the installed Pi SDK and the type packages it ships into `node_modules/`, and a `tsconfig.json` with the type check's options lets an editor or language server check the sources against the real host declarations. Neither ships in the npm package.
+
+### Changed
+
+- The guides' language links and tables follow the repository's Markdown rules, and one identifier pattern drops a redundant escape. Runtime behavior, measurement schemas and settings are unchanged.
+
+### Notes
+
+- Upgrading from 0.0.11 is optional.
 
 ## 0.0.11 — 2026-12-02
 

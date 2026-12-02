@@ -1,6 +1,6 @@
 {
   "name": "@orbit-labs-ai/pi-metrics",
-  "version": "0.0.11",
+  "version": "0.0.12",
   "publishConfig": { "access": "public" },
   "files": [
     "index.ts",
@@ -40,6 +40,7 @@
     "test": "node --test test/*.test.mjs",
     "test:cli": "node --test test/pi-cli.test.mjs",
     "test:package": "node --test test/package.test.mjs",
-    "typecheck": "node scripts/typecheck.mjs"
+    "typecheck": "node scripts/typecheck.mjs",
+    "link-host-types": "node scripts/link-host-types.mjs"
   }
 }
