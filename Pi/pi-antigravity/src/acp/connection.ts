@@ -367,9 +367,11 @@ export class AcpConnection {
 		// digest), then the text question last (it refers to everything before
 		// it). Shapes per the ACP v1 content-block schema; embeddedContext is
 		// advertised in promptCapabilities (verified run 5).
-		const blocks: Array<Record<string, unknown>> = [
-			...images.map((i) => ({ type: "image", data: i.data, mimeType: i.mimeType })),
-		];
+		const blocks: Array<Record<string, unknown>> = images.map((i) => ({
+			type: "image",
+			data: i.data,
+			mimeType: i.mimeType,
+		}));
 		if (contextBlock) {
 			blocks.push({
 				type: "resource",
@@ -402,7 +404,9 @@ export class AcpConnection {
 	cancel(sessionId: string): void {
 		if (!this.#rpc || !this.alive) throw new Error("ACP connection is not running");
 		this.#rpc.notify("session/cancel", { sessionId });
-		for (const cancel of [...this.#permissionPending]) cancel();
+		// Each cancel removes itself from the set, so walk a snapshot.
+		const pending = [...this.#permissionPending];
+		for (const cancel of pending) cancel();
 	}
 
 	async closeSession(sessionId: string): Promise<void> {

@@ -538,7 +538,7 @@ test('directories, FIFOs, empty and missing files fail without byte reads', { ti
 });
 
 test('unsupported platforms, URL schemes, UNC paths and unsafe names reject before any filesystem access', async t => {
-  const { cwd, create } = await fixture(t);
+  const { create } = await fixture(t);
   const platform = Object.getOwnPropertyDescriptor(process, 'platform');
   const original = { realpath: fsPromises.realpath, lstat: fsPromises.lstat, open: fsPromises.open };
   let filesystemCalls = 0;

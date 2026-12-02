@@ -74,7 +74,7 @@ A later text edit of a comment that adds a mention of the reader produces relati
 ### 3.5 Attribution
 
 - The sender is the commit or blame author login, or the event `actor`. An unknown email shows as *Someone*. The observing device's own user is never shown as the sender of another member's change.
-- When the page has `origin: agent`, the sender shows as *<alias> (Agent)*.
+- When the page has `origin: agent`, the sender shows as *\<alias\> (Agent)*.
 - The reader's own commits never produce activity for the reader. Pages that the reader's own agent wrote reach the reader through review requests (section 6).
 
 ## 4. Deduplication and banners

@@ -28,7 +28,7 @@ function editor(source = '', cursor = source.length) {
         this.source = this.source.slice(0, this.cursor) + '\n' + this.source.slice(this.cursor);
         this.cursor++;
       } else if (key === 'backspace' && this.cursor) {
-        const length = [...this.source.slice(0, this.cursor)].at(-1).length;
+        const length = Array.from(this.source.slice(0, this.cursor)).at(-1).length;
         this.source = this.source.slice(0, this.cursor - length) + this.source.slice(this.cursor);
         this.cursor -= length;
       } else if ([...key].length === 1) {
