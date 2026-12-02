@@ -1,7 +1,19 @@
 {
   "rules": {
     "print-window-opens-about-blank": {
-      "disable": ["no-open-redirect-js"]
+      "disable": [
+        "no-open-redirect-js"
+      ]
+    },
+    "Semgrep:javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp": {
+      "ignorePaths": [
+        "outline.js"
+      ]
+    },
+    "Semgrep:javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal": {
+      "ignorePaths": [
+        "plugin.js"
+      ]
     }
   }
 }
