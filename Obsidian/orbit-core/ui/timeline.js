@@ -260,7 +260,7 @@ function timeline(parent, { label = "", firstPaint = TIMELINE_FIRST_PAINT_ENTRIE
     handle.optimistic = false;
     handle.setState("");
     if (spec && typeof spec === "object") {
-      const { state: ignored, ...content } = spec;
+      const { state: _state, ...content } = spec;
       void handle.set({ ...content, key: handle.key });
       handle.sig = spec.sig;
     }

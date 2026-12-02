@@ -1,7 +1,6 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const path = require("node:path");
 const Module = require("node:module");
 
 const HOST = new Proxy({ Platform: {}, setIcon() {}, Modal: class Modal { constructor(app) { this.app = app; } } }, { get: (target, key) => (key in target ? target[key] : class {}) });

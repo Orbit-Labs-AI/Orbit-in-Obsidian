@@ -81,7 +81,7 @@ function fixture(options = {}) {
   state.files.set("Notes", new TFolder("Notes"));
   class HostPlugin {
     constructor() { this.cleanups = []; this.commands = []; }
-    async loadData() { if (options.loadError) throw new Error("Cannot read local settings"); return { language: "en", ...(options.settings || {}) }; }
+    async loadData() { if (options.loadError) throw new Error("Cannot read local settings"); return { language: "en", ...options.settings }; }
     async saveData(data) { if (state.saveFailure) throw new Error("Disk full"); state.settingsWrites.push(data); }
     register(cleanup) { this.cleanups.push(cleanup); }
     registerInterval(id) { this.cleanups.push(() => window.clearInterval(id)); }

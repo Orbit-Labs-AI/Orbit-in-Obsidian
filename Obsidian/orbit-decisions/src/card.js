@@ -89,7 +89,7 @@ class DecisionCardChild extends MarkdownRenderChild {
         Object.keys(record?.conflicts || {}), record?.tiebreak || null, raw ? boundDecision(app, raw) : null,
         vote ? [vote.phase, Boolean(vote.counting), vote.waiting || "", vote.deadline || "", vote.extensions || 0, vote.outcome || ""] : null,
         decisionRecords(api, "ballot", this.id).map(ballot => [ballot.id, ballot.heads]), superseded, coldDecision(api, this.id), this.coldPhase()]);
-    } catch (_) { return null; }
+    } catch { return null; }
   }
 
   update() {
@@ -217,7 +217,7 @@ class DecisionCardChild extends MarkdownRenderChild {
     }
     const app = this.plugin.app, api = provider(app);
     let decision = null;
-    try { decision = effective(app, api?.get("decision", this.id)) || null; } catch (_) { decision = null; }
+    try { decision = effective(app, api?.get("decision", this.id)) || null; } catch { decision = null; }
     this.root.hidden = this.discussionEl.hidden = !decision;
     if (!decision) {
       this.showMissing(api);

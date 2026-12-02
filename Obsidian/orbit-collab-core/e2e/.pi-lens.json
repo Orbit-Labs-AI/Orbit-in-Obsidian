@@ -1,0 +1,7 @@
+{
+  "rules": {
+    "e2e-host-drivers": {
+      "disable": ["no-global-eval-js", "no-inner-html-js"]
+    }
+  }
+}

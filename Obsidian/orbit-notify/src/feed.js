@@ -1,5 +1,5 @@
 "use strict";
-const { archivedPath, within, safePath } = require("../../orbit-collab-core/markdown");
+const { archivedPath, safePath } = require("../../orbit-collab-core/markdown");
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { readGitHeadSignature } = require("./git-head");
 const { rowId, FEED } = require("../../orbit-collab-core/notifications");

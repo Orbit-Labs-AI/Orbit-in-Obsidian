@@ -470,7 +470,7 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
     },
     commit: async (repo, sha) => {
       if (!/^[0-9a-f]{7,40}$/.test(String(sha))) throw new GitHubError("invalid");
-      return get(`${repoPath(repo)}/commits/${sha}`, {}, { pick: ({ files, ...commit }) => commit });
+      return get(`${repoPath(repo)}/commits/${sha}`, {}, { pick: ({ files: _files, ...commit }) => commit });
     },
     addComment: async (repo, n, body) => (await send("POST", url(`${repoPath(repo)}/issues/${number(n)}/comments`), { accept: FULL_TYPE, body: { body: String(body) } })).body,
     review: async (repo, n, { event, body = "" }) => {

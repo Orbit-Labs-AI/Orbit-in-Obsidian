@@ -207,7 +207,7 @@ class OrbitDecisionsPlugin extends Plugin {
       callback: () => this.guard(() => {
         const selection = this.app.workspace.getActiveViewOfType(MarkdownView)?.editor.getSelection().trim() || "";
         if (selection) {
-          try { this.openDecision(notes().referenceId(selection)); return; } catch (_) {}
+          try { this.openDecision(notes().referenceId(selection)); return; } catch {}
         }
         new (forms().OpenDecisionModal)(this, selection).open();
       }),
@@ -480,7 +480,7 @@ class OrbitDecisionsPlugin extends Plugin {
     const usable = file => file instanceof TFile && file.extension === "md" && safePath(file.path) && !archivedPath(file.path, this.app);
     const inFile = async file => {
       let text = "";
-      try { text = await this.app.vault.cachedRead(file); } catch (_) { return null; }
+      try { text = await this.app.vault.cachedRead(file); } catch { return null; }
       const block = blockIn(text);
       return block ? { path: file.path, line: block.line } : null;
     };
@@ -538,7 +538,7 @@ class OrbitDecisionsPlugin extends Plugin {
   offerUndo(id) {
     const api = provider(this.app);
     let receipt = "";
-    try { receipt = api?.hidden?.("decision", id)?.receipt || ""; } catch (_) { receipt = ""; }
+    try { receipt = api?.hidden?.("decision", id)?.receipt || ""; } catch { receipt = ""; }
     if (!receipt || typeof api.restore !== "function") { this.notify(t("Decision deleted.")); return; }
     ui().undoToast(globalThis.activeDocument || globalThis.document, {
       text: t("Decision deleted."), owner: this,
@@ -575,7 +575,7 @@ class OrbitDecisionsPlugin extends Plugin {
       this.commentDrafts ||= new Map();
       try {
         return comments.openDiscussion({ app: this.app, owner: this, anchor, drafts: this.commentDrafts, topicKind: "decision", topicId: id, sourcePath: renderer?.sourcePath || "" });
-      } catch (_) {}
+      } catch {}
     }
     if (renderer?.discussionCleanup?.open) {
       renderer.discussionCleanup.open({ scroll: true });
@@ -707,7 +707,7 @@ function createValues(input, { draft = false } = {}) {
   let closesAt = "";
   if (input.closesAt !== undefined && input.closesAt !== "") {
     const value = typeof input.closesAt === "string" ? input.closesAt.trim() : "";
-    try { closesAt = /^\d{4}-\d\d-\d\d$/.test(value) ? deadlineIso(value) : value ? new Date(value).toISOString() : ""; } catch (_) { closesAt = ""; }
+    try { closesAt = /^\d{4}-\d\d-\d\d$/.test(value) ? deadlineIso(value) : value ? new Date(value).toISOString() : ""; } catch { closesAt = ""; }
     if (!closesAt) throw coded("invalid", "closesAt must be an ISO time or a YYYY-MM-DD date.");
   }
   return { title, options, mode, allowOther, eligible: logins, quorum, closesAt, priority, permission: "team", outcome: "", rationale: context.trim(), taskId };
@@ -763,7 +763,7 @@ function editPatch(decision, input, now = Date.now()) {
   if (given("closesAt")) {
     const value = typeof input.closesAt === "string" ? input.closesAt.trim() : null;
     let closesAt = "";
-    if (value) { try { closesAt = /^\d{4}-\d\d-\d\d$/.test(value) ? deadlineIso(value) : new Date(value).toISOString(); } catch (_) { closesAt = ""; } }
+    if (value) { try { closesAt = /^\d{4}-\d\d-\d\d$/.test(value) ? deadlineIso(value) : new Date(value).toISOString(); } catch { closesAt = ""; } }
     if (value === null || (value && !closesAt)) throw coded("invalid", "closesAt must be an ISO time or a YYYY-MM-DD date.");
     if (closesAt && closesAt !== values.closesAt && Date.parse(closesAt) <= now) throw coded("invalid", "closesAt must be in the future.");
     draft.closesAt = closesAt;
@@ -837,7 +837,7 @@ class DecisionRequests {
       if (!sameHeads(request.expectedHeads, decision.heads)) throw coded("stale", "The decision changed. Query it again and pass its current expectedHeads.");
       const keys = await this.enqueue(() => this.deleteDecision(id, decision.heads, { notice: false }));
       let receipt = "";
-      try { receipt = api.hidden?.("decision", id)?.receipt || ""; } catch (_) { receipt = ""; }
+      try { receipt = api.hidden?.("decision", id)?.receipt || ""; } catch { receipt = ""; }
       return { receipt, keys };
     }
     if (operation === "decision.propose") {
@@ -864,7 +864,7 @@ class DecisionRequests {
         const liveTask = api.get("task", values.taskId);
         if (liveTask && !hasConflicts(liveTask) && !liveTask.values?.decisionId && (!liveTask.source || liveTask.source.managed || liveTask.source.documentTask)) {
           try { await this.enqueue(() => api.mutate("task", values.taskId, { decisionId: id }, { expectedHeads: liveTask.heads })); }
-          catch (_) {}
+          catch {}
         }
       }
       try { await this.saveReference(id); }
@@ -899,11 +899,11 @@ class DecisionRequests {
     const text = typeof value === "string" ? value.trim().toLowerCase() : "";
     if (!/^[0-9a-f-]{8,36}$/.test(text)) throw coded("invalid", "id must be a decision ID or a unique prefix of at least 8 characters.");
     const ids = new Set(api.list("decision").map(record => record.id));
-    try { for (const topic of api.coldTopics?.({ kind: "decision" })?.topics || []) ids.add(topic.id); } catch (_) {}
+    try { for (const topic of api.coldTopics?.({ kind: "decision" })?.topics || []) ids.add(topic.id); } catch {}
     const matches = text.length === 36 ? (ids.has(text) || coldDecision(api, text) ? [text] : []) : [...ids].filter(id => id.startsWith(text));
     if (!matches.length) {
       let hidden = null;
-      try { hidden = text.length === 36 ? api.hidden?.("decision", text) : null; } catch (_) { hidden = null; }
+      try { hidden = text.length === 36 ? api.hidden?.("decision", text) : null; } catch { hidden = null; }
       if (hidden) throw coded("deleted", "This decision was deleted; journal.restore with receipt {receipt} brings it back.", { receipt: hidden.receipt });
       throw coded("not-found", "No decision matches {id}.", { id: text });
     }
@@ -1028,7 +1028,7 @@ class DecisionRequests {
     if (request.closesAt !== undefined && request.closesAt !== "") {
       if (!format2) throw coded("format", EDITING_OFF);
       const value = typeof request.closesAt === "string" ? request.closesAt.trim() : "";
-      try { closesAt = /^\d{4}-\d\d-\d\d$/.test(value) ? deadlineIso(value) : value ? new Date(value).toISOString() : ""; } catch (_) { closesAt = ""; }
+      try { closesAt = /^\d{4}-\d\d-\d\d$/.test(value) ? deadlineIso(value) : value ? new Date(value).toISOString() : ""; } catch { closesAt = ""; }
       if (!closesAt) throw coded("invalid", "closesAt must be an ISO time or a YYYY-MM-DD date.");
       if (Date.parse(closesAt) <= Date.now()) throw coded("invalid", "closesAt must be in the future.");
     }
@@ -1098,7 +1098,7 @@ class DecisionRequests {
     if (lines[placed.line - 2] !== mention || lines[placed.line - 1] !== DECISION_FENCE) return false;
     if (mention === EVERYONE_MENTION) return true;
     let roster = [];
-    try { roster = provider(this.app)?.getMembers?.() || []; } catch (_) { roster = []; }
+    try { roster = provider(this.app)?.getMembers?.() || []; } catch { roster = []; }
     const members = new Set(roster.map(member => member?.id).filter(id => typeof id === "string" && id));
     return mention.split(" ").every(word => !RESERVED_MENTIONS.has(word.slice(1)) && members.has(word.slice(1)));
   }
@@ -1134,7 +1134,7 @@ class DecisionRequests {
       try { path = await this.saveReference(id); }
       catch (error) { throw coded("note-failed", "The vote {id} was created, but its reference note could not be written: {message} Do not create a duplicate.", { id, message: error.message }); }
       let line = 0;
-      try { const raw = await this.app.vault.adapter.read(path), index = raw.indexOf(JSON.stringify({ id })); line = index >= 0 ? raw.slice(0, index).split("\n").length - 1 : 0; } catch (_) { line = 0; }
+      try { const raw = await this.app.vault.adapter.read(path), index = raw.indexOf(JSON.stringify({ id })); line = index >= 0 ? raw.slice(0, index).split("\n").length - 1 : 0; } catch { line = 0; }
       return { decision: this.describeDecision(api, api.get("decision", id), { reference: path }), path, line };
     }
     let line = 0;
@@ -1142,7 +1142,7 @@ class DecisionRequests {
       await this.app.vault.process(file, text => { const placed = placeBlock(text, request.insert, { block: decisionBlock(id), mention }); line = placed.line; return placed.text; });
     } catch (error) {
       let reference = "";
-      try { reference = await this.saveReference(id); } catch (_) { reference = ""; }
+      try { reference = await this.saveReference(id); } catch { reference = ""; }
       throw coded("insert-failed", reference ? "The vote {id} was created, but its block could not go into {path}: {message} It is in its reference note {reference}; do not create a duplicate."
         : "The vote {id} was created, but its block could not go into {path}: {message} Do not create a duplicate.", { id, path: file.path, message: error.message, reference });
     }
@@ -1222,7 +1222,7 @@ function editRefusal(app, path) {
   const access = provider(app)?.access;
   if (!access || typeof access.can !== "function") return null;
   let verdict = null;
-  try { verdict = access.can("edit", path); } catch (_) { return null; }
+  try { verdict = access.can("edit", path); } catch { return null; }
   if (!verdict || verdict.ok !== false || verdict.enforced !== true || verdict.reason === "unknown") return null;
   if (verdict.reason === "loading") return coded("access", "Access rules are still loading. Wait a moment and try again.");
   const owners = (Array.isArray(verdict.owners) ? verdict.owners : []).filter(login => typeof login === "string" && login).map(login => `@${login}`).join(language() === "en" ? ", " : "\u3001");
@@ -1279,7 +1279,7 @@ function insertBlock(source, id) {
     ? `${block}${last ? (quoteBlank ? trailingQuote : "\n") : ""}`
     : `${above}${block}${quoteBlank ? trailingQuote : "\n"}`;
   let replaced = "";
-  try { replaced = editor.getRange?.(source.from, source.to) ?? ""; } catch (_) { replaced = ""; }
+  try { replaced = editor.getRange?.(source.from, source.to) ?? ""; } catch { replaced = ""; }
   editor.replaceRange(text, source.from, source.to);
   try {
     const below = source.from.line + (source.replace || spaced ? 3 : 4);
@@ -1288,7 +1288,7 @@ function insertBlock(source, id) {
     const ch = quoteBlank && afterText.trim() === quoteBlank ? afterText.length : 0;
     editor.setCursor({ line: targetLine, ch });
     editor.focus?.();
-  } catch (_) {}
+  } catch {}
   return { path: source.path, block, inserted: text, replaced };
 }
 
@@ -1322,7 +1322,7 @@ async function removePlacement(app, placement) {
 }
 
 function restoreEditor(source) {
-  try { source.editor.focus?.(); source.editor.setSelection?.(source.from, source.to); } catch (_) {}
+  try { source.editor.focus?.(); source.editor.setSelection?.(source.from, source.to); } catch {}
 }
 
 function cursorRect(editor, pos) {
@@ -1331,7 +1331,7 @@ function cursorRect(editor, pos) {
     if (rect) return rect;
     const box = view?.contentDOM?.getBoundingClientRect?.();
     if (box) return { left: box.left + 24, top: box.top + 24, bottom: box.top + 24 };
-  } catch (_) {}
+  } catch {}
   return null;
 }
 
@@ -1565,7 +1565,7 @@ function report(node, message, kind = "success") {
 
 function personName(api, login) {
   if (!login) return t("Unknown");
-  try { return api?.getMembers?.().find((member) => member.id === login)?.label || login; } catch (_) { return login; }
+  try { return api?.getMembers?.().find((member) => member.id === login)?.label || login; } catch { return login; }
 }
 
 function membersKey(api) {
@@ -1769,7 +1769,6 @@ function toast(target, { text = "", tone = "neutral", icon = "", action = null, 
   let closed = false;
   let timer = 0;
   let cancelEntryFrame = null;
-  let exitTimer = 0;
   const entry = { el, close, owner: owner ?? bundleOwner };
   if (action?.label) {
     const button = kit.button(el, {
@@ -1815,7 +1814,6 @@ function toast(target, { text = "", tone = "neutral", icon = "", action = null, 
   }
 
   function finish() {
-    exitTimer = 0;
     el.removeEventListener("pointerenter", onEnter);
     el.removeEventListener("pointerleave", onLeave);
     el.removeEventListener("focusin", onEnter);
@@ -1837,7 +1835,7 @@ function toast(target, { text = "", tone = "neutral", icon = "", action = null, 
       return reason;
     }
     el.classList.add("is-leaving");
-    exitTimer = view.setTimeout(finish, TOAST_EXIT_MS);
+    view.setTimeout(finish, TOAST_EXIT_MS);
     return reason;
   }
 
@@ -6170,7 +6168,6 @@ module.exports = {
 "use strict";
 const obsidian = require("obsidian");
 const { liveMarkdown } = __orbitUse("orbit-core/markdown/safe-markdown.js");
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { ensureKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
 
 const PREVIEW_DELAY = 150;
@@ -6526,12 +6523,12 @@ function teamOf(api) {
   try {
     const team = typeof api?.team === "function" ? api.team() : null;
     return { tieBreaker: typeof team?.tieBreaker === "string" ? team.tieBreaker : "", decisionFormat: team?.decisionFormat === 2 ? 2 : 1, known: Boolean(team) };
-  } catch (_) { return { tieBreaker: "", decisionFormat: 1, known: false }; }
+  } catch { return { tieBreaker: "", decisionFormat: 1, known: false }; }
 }
 const QUORUM_LIMIT = "The quorum ({quorum}) is more than the {count} people who can vote.";
 function voterCount(api, eligible) {
   if (Array.isArray(eligible) && eligible.length) return new Set(eligible).size;
-  try { return (api?.getMembers?.() || []).length; } catch (_) { return 0; }
+  try { return (api?.getMembers?.() || []).length; } catch { return 0; }
 }
 function checkQuorum(api, quorum, eligible) {
   const count = voterCount(api, eligible);
@@ -6551,7 +6548,7 @@ const REVERSE_LABELS = Object.freeze({ supersedes: "Superseded by", follows: "Fo
 const LINK_TONES = Object.freeze({ task: "blue", page: "gray", supersedes: "orange", follows: "purple", related: "cyan" });
 const PICK_TITLES = Object.freeze({ supersedes: "Choose the decision this one supersedes", follows: "Choose the decision this one follows", related: "Choose a related decision" });
 const REPAIR_LABELS = Object.freeze({ status: "Status", outcome: "Outcome", closesAt: "Deadline" });
-const safeList = (api, kind) => { try { return api?.list(kind) || []; } catch (_) { return []; } };
+const safeList = (api, kind) => { try { return api?.list(kind) || []; } catch { return []; } };
 
 const pad = number => String(number).padStart(2, "0");
 function deadlineIso(date, time = "") {
@@ -6572,12 +6569,12 @@ function dateLabel(value, withTime = true) {
   if (!Number.isFinite(date.getTime())) return String(value || "");
   const year = date.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" };
   try { return date.toLocaleString(language() === "en" ? "en-US" : "zh-CN", { month: "short", day: "numeric", ...(withTime ? { hour: "2-digit", minute: "2-digit" } : {}), ...year }); }
-  catch (_) { return date.toLocaleString(); }
+  catch { return date.toLocaleString(); }
 }
 
 function voteState(api, record, now = Date.now()) {
   if (!record) return null;
-  try { return decisionState(record, decisionRecords(api, "ballot", record.id), { team: teamOf(api), now }); } catch (_) { return null; }
+  try { return decisionState(record, decisionRecords(api, "ballot", record.id), { team: teamOf(api), now }); } catch { return null; }
 }
 function stateLabel(state, { stale = false } = {}) {
   if (stale || !state) return { state: "unavailable", label: "Unavailable", tone: "gray" };
@@ -6608,14 +6605,14 @@ function purgedDecision(app, id) {
     const api = app?.plugins?.plugins?.["orbit-identity"]?.api;
     if (typeof api?.hidden === "function") return Boolean(api.hidden("decision", id));
     return false;
-  } catch (_) { return false; }
+  } catch { return false; }
 }
 
 function coldDecision(api, id) {
-  try { return typeof api?.isCold === "function" && api.isCold("decision", id) === true; } catch (_) { return false; }
+  try { return typeof api?.isCold === "function" && api.isCold("decision", id) === true; } catch { return false; }
 }
 function olderDecisions(api) {
-  try { return typeof api?.coldTopics === "function" && typeof api.thaw === "function" ? Number(api.coldTopics({ kind: "decision" })?.count) || 0 : 0; } catch (_) { return 0; }
+  try { return typeof api?.coldTopics === "function" && typeof api.thaw === "function" ? Number(api.coldTopics({ kind: "decision" })?.count) || 0 : 0; } catch { return 0; }
 }
 
 function optionLabel(values, id) {
@@ -6644,7 +6641,7 @@ function cascadeCounts(api, id) {
       for (const comment of comments) if (!ids.has(comment.id) && ids.has(comment.values.parentId)) { ids.add(comment.id); grew = true; }
     }
     return { ballots, comments: ids.size };
-  } catch (_) { return { ballots: 0, comments: 0 }; }
+  } catch { return { ballots: 0, comments: 0 }; }
 }
 
 function armedText({ ballots, comments }) {
@@ -6671,7 +6668,7 @@ const pageDeleted = (app, record) => Boolean(record && !record.archived && bound
 function isReviewDecision(app, record) {
   if (!record) return false;
   if (reviewShape(record.values)) return true;
-  try { return reviewsByDecision(app).has(record.id); } catch (_) { return false; }
+  try { return reviewsByDecision(app).has(record.id); } catch { return false; }
 }
 function deletedPage(app, record) {
   const bound = record && !record.archived ? boundDecision(app, record) : null;
@@ -8041,7 +8038,7 @@ function kindOf(frontmatter = {}, { section = null } = {}) {
   return "human";
 }
 function migrate(frontmatter = {}, { kind = kindOf(frontmatter), location = null } = {}) {
-  const fm = { ...(frontmatter || {}) }, changes = [], kept = [];
+  const fm = { ...frontmatter }, changes = [], kept = [];
   const drop = key => { if (has(fm, key)) { delete fm[key]; changes.push(key); } };
   const fold = (target, sources, valid) => {
     const present = sources.filter(key => has(fm, key));
@@ -8115,7 +8112,7 @@ function canonicalValue(key, value) {
   return typeof value === "string" && !/[\x00-\x1f]/.test(value) ? value : undefined;
 }
 function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
-  const fm = { ...(frontmatter || {}) }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
+  const fm = { ...frontmatter }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
   for (const key of Object.keys(fm)) {
     if (!ORDER_SET.has(key)) continue;
     const next = canonicalValue(key, fm[key]);
@@ -11062,7 +11059,7 @@ function cachedListing(api, kind) {
   let records = [];
   try { records = api?.list?.(kind) || []; } catch { records = []; }
   const entry = { revision, records, byDecision: null };
-  if (revision !== null) listings.set(api, { ...(cache || {}), [kind]: entry });
+  if (revision !== null) listings.set(api, { ...cache, [kind]: entry });
   return entry;
 }
 function journalListing(api, kind) { return cachedListing(api, kind).records; }
@@ -11734,7 +11731,7 @@ async function decisionTimeline(api, id) {
   const ballots = decisionRecords(api, "ballot", id), orderedBallots = new Map(ballots.map(record => [record, inOrder(record.history)])), decisionEvents = inOrder(decision.history);
   const ballotAt = (record, at) => {
     let state = null;
-    for (const event of orderedBallots.get(record)) { if (atOf(event.at) > at) break; state = { ...(state || {}), ...(event.patch || {}) }; }
+    for (const event of orderedBallots.get(record)) { if (atOf(event.at) > at) break; state = { ...state, ...event.patch }; }
     return state;
   };
   const resultOf = (definition, at) => {
@@ -11781,7 +11778,7 @@ async function decisionTimeline(api, id) {
   for (const record of ballots) {
     let previous = null;
     for (const event of orderedBallots.get(record)) {
-      const state = { ...(previous || {}), ...(event.patch || {}) }, at = atOf(event.at);
+      const state = { ...previous, ...event.patch }, at = atOf(event.at);
       const same = previous && stable(previous.choices) === stable(state.choices) && Boolean(previous.withdrawn) === Boolean(state.withdrawn) && (previous.otherText || "") === (state.otherText || "");
       if (!same) {
         const change = state.withdrawn ? "withdrawn" : previous && !previous.withdrawn ? "changed" : "cast", definition = definitionAt(at);
@@ -13954,7 +13951,7 @@ class CreateDecisionModal extends Modal {
     if (!this.summaryEl) return;
     const parts = [];
     if (this.modeInput?.value === "multiple") parts.push(t("Multiple choices"));
-    try { if (this.deadlineInput?.value) parts.push(t("Closes {date}", { date: dateLabel(deadlineIso(this.deadlineInput.value, this.deadlineTime?.value)) })); } catch (_) {}
+    try { if (this.deadlineInput?.value) parts.push(t("Closes {date}", { date: dateLabel(deadlineIso(this.deadlineInput.value, this.deadlineTime?.value)) })); } catch {}
     if (this.eligible?.length) parts.push(t("{count} can vote", { count: this.eligible.length }));
     const priority = this.priorityInput?.value;
     if (priority && priority !== "none") parts.push(t(PRIORITY_LABELS[priority]));
@@ -14122,7 +14119,7 @@ class CreateDecisionModal extends Modal {
     this.plugin.modals.delete(this);
     this.contentEl.replaceChildren();
     if (restore) {
-      try { restore.focus?.(); } catch (_) {}
+      try { restore.focus?.(); } catch {}
     }
   }
 }
@@ -15286,7 +15283,6 @@ function addMonths(date, months) { const first = monthStart(date, months); retur
 const weekday = date => (date.getDay() + 6) % 7;
 const inRange = value => value >= MIN && value <= MAX;
 const daysFrom = (value, base = today()) => Math.round((fromIso(value) - base) / DAY);
-const locale = () => language() === "en" ? "en-US" : "zh-CN";
 
 const DATE_FORMATS = Object.freeze({
   "day-en": ["en-US", { weekday: "short", month: "short", day: "numeric" }],
@@ -15617,6 +15613,7 @@ function dateField(parent, { value = "", onChange, placeholder = t("Choose a dat
     if (name) name.textContent = t("{field}: {value}", { field: label, value: date ? full : t("Not set") });
   };
   Object.defineProperty(field, "value", { configurable: true, get: () => date, set: next => { date = fromIso(next) ? next : ""; render(); } });
+  field.refresh = render;
   field.value = value;
   field.disabled = Boolean(disabled);
   const choose = next => {
@@ -15651,7 +15648,7 @@ const { outcomeRationale, repairable, GRACE_MS } = __orbitUse("orbit-decisions/s
 const { linksTo } = __orbitUse("orbit-decisions/src/editing.js");
 const { element, kitButton, setLabel, chip, advancedSection, option, liveField, lazyField, uniqueId, feedbackLine, report, personName, person, membersKey, busy, clearMarkdown, renderMarkdown } = __orbitUse("orbit-decisions/src/ui.js");
 const { errorMessage } = __orbitUse("orbit-decisions/src/errors.js");
-const { PRIORITY_ORDER, PRIORITY_LABELS, PRIORITY_TONES, PERMISSION_LABELS, priorityOf, hasConflicts, revision, teamOf, dateLabel, voteState, stateLabel, stateNote, shownValues, purgedDecision, coldDecision, resultCounts, archivedText, effective, showConflicts, localTime } = __orbitUse("orbit-decisions/src/vote-view.js");
+const { PRIORITY_ORDER, PRIORITY_LABELS, PRIORITY_TONES, PERMISSION_LABELS, priorityOf, hasConflicts, revision, teamOf, dateLabel, stateLabel, stateNote, shownValues, purgedDecision, coldDecision, resultCounts, archivedText, effective, showConflicts, localTime } = __orbitUse("orbit-decisions/src/vote-view.js");
 const { provider, boardProvider, canOpenTask, openLinkedTask, COMMENTS_MISSING, commentsApi } = __orbitUse("orbit-decisions/src/providers.js");
 const { taskChooser } = __orbitUse("orbit-decisions/src/tasks.js");
 const { decisionBlock } = __orbitUse("orbit-decisions/src/blocks.js");
@@ -16631,7 +16628,7 @@ class DecisionCardChild extends MarkdownRenderChild {
         Object.keys(record?.conflicts || {}), record?.tiebreak || null, raw ? boundDecision(app, raw) : null,
         vote ? [vote.phase, Boolean(vote.counting), vote.waiting || "", vote.deadline || "", vote.extensions || 0, vote.outcome || ""] : null,
         decisionRecords(api, "ballot", this.id).map(ballot => [ballot.id, ballot.heads]), superseded, coldDecision(api, this.id), this.coldPhase()]);
-    } catch (_) { return null; }
+    } catch { return null; }
   }
 
   update() {
@@ -16759,7 +16756,7 @@ class DecisionCardChild extends MarkdownRenderChild {
     }
     const app = this.plugin.app, api = provider(app);
     let decision = null;
-    try { decision = effective(app, api?.get("decision", this.id)) || null; } catch (_) { decision = null; }
+    try { decision = effective(app, api?.get("decision", this.id)) || null; } catch { decision = null; }
     this.root.hidden = this.discussionEl.hidden = !decision;
     if (!decision) {
       this.showMissing(api);
@@ -17020,7 +17017,7 @@ class DecisionEdit {
     if (!editing?.effects || !decision) return;
     const api = provider(this.plugin.app), box = editing.effects;
     let patch = null;
-    try { patch = definitionChanges(decision.values, this.editValues(decision)); } catch (_) { patch = null; }
+    try { patch = definitionChanges(decision.values, this.editValues(decision)); } catch { patch = null; }
     const changed = Boolean(patch) && Object.keys(patch).length > 0, lines = [];
     this.editSaveButton.disabled = Boolean(patch) && !changed;
     if (changed) {
@@ -17259,7 +17256,7 @@ class DecisionOwner {
     if (vote?.phase === "closed") void this.act(this.closeButton, () => this.saveOwner("reopen"), this.ownerStatus);
   }
 
-  renderReopen(values, vote, api) {
+  renderReopen(values, vote) {
     const show = Boolean(this.reopening) && Boolean(this.format2) && ["ended", "closed"].includes(vote?.phase) && this.canManage;
     this.reopenEl.hidden = !show;
     const key = show ? JSON.stringify([vote.phase, vote.deadline, language()]) : "";
@@ -17912,7 +17909,7 @@ class DecisionBallot {
       if (conflicted && (!resolve || Object.keys(own.conflicts).some((name) => !BALLOT_FIELDS.has(name)))) {
         throw new Error("Review and explicitly confirm resolution of every conflicting ballot field first.");
       }
-      this.pendingBallot = { decisionId: this.id, record: { kind: "ballot", id: key, heads: [], conflicts: {}, history: [...(own?.history || []), { at: new Date().toISOString(), actor }], values: { ...(own?.values || {}), ...patch, owner: actor } } };
+      this.pendingBallot = { decisionId: this.id, record: { kind: "ballot", id: key, heads: [], conflicts: {}, history: [...(own?.history || []), { at: new Date().toISOString(), actor }], values: { ...own?.values, ...patch, owner: actor } } };
       this.refresh();
       await api.mutate("ballot", key, patch, { resolve: conflicted && resolve, expectedHeads: own?.heads || [] });
       if ((draft.version || 0) === version) this.drafts.delete(actor);
@@ -18392,7 +18389,7 @@ const paths = require("node:path");
 const { StringDecoder } = require("node:string_decoder");
 const { loginFromEmail } = __orbitUse("orbit-core/runtime/login.js");
 const { yieldTurn } = __orbitUse("orbit-core/runtime/schedule.js");
-const { GIT_BINARY_MEMO_MS, gitBinary, gitEnv, isStandardGitLocation, resolveGitShim, trustedGit } = __orbitUse("orbit-core/node/git-binary.js");
+const { GIT_BINARY_MEMO_MS, gitBinary, gitEnv, resolveGitShim, trustedGit } = __orbitUse("orbit-core/node/git-binary.js");
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const MARK = "ORBIT//COMMIT";
@@ -19535,7 +19532,7 @@ async function headSignature(root, { maxAgeMs = HEAD_SIGNATURE_MAX_AGE_MS, fs: f
     const current = registry.get(root);
     if (current?.pending === pending) delete current.pending;
   });
-  registry.set(root, { ...(entry || {}), pending });
+  registry.set(root, { ...entry, pending });
   return pending;
 }
 
@@ -23085,7 +23082,7 @@ function createLogger(app, { plugin, build } = {}) {
           ended = true;
           const stop = typeof performance !== "undefined" && performance.now ? performance.now() : now();
           const ms = stop - start;
-          push("perf", event, { ms, data: extra === undefined ? data : { ...(data || {}), ...extra }, keep });
+          push("perf", event, { ms, data: extra === undefined ? data : { ...data, ...extra }, keep });
           return ms;
         },
       };

@@ -54,7 +54,7 @@ function formatter(kind) {
   const key = `${lang.locale}\u0000${kind}`;
   let found = formatters.get(key);
   if (!found) {
-    try { found = FORMATS[kind](lang.locale); } catch (_) { found = FORMATS[kind]('en'); }
+    try { found = FORMATS[kind](lang.locale); } catch { found = FORMATS[kind]('en'); }
     formatters.set(key, found);
   }
   return found;

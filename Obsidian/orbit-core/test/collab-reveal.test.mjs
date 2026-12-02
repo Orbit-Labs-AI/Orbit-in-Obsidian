@@ -12,20 +12,6 @@ const flash = require("../collab/flash.js");
 const reveal = require("../collab/reveal.js");
 const excerpt = require("../collab/excerpt.js");
 
-function countWork(owner, name, measure, run) {
-  const original = owner[name];
-  let total = 0;
-  owner[name] = function (...args) {
-    total += measure(this, args);
-    return original.apply(this, args);
-  };
-  try {
-    return { total, result: run() };
-  } finally {
-    owner[name] = original;
-  }
-}
-
 function hashesDuring(run) {
   const original = crypto.Hash.prototype.update;
   let count = 0;

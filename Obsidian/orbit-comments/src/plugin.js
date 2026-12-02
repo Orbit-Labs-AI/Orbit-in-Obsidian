@@ -495,7 +495,7 @@ class OrbitCommentsPlugin extends Plugin {
       this.pruneAt = Math.max(64, this.discussions.size * 2);
     }
     const tracked = () => { this.discussions.delete(tracked); return cleanup(); };
-    const { length, name, ...properties } = Object.getOwnPropertyDescriptors(cleanup);
+    const { length: _length, name: _name, ...properties } = Object.getOwnPropertyDescriptors(cleanup);
     Object.defineProperties(tracked, properties); this.discussions.add(tracked);
     return tracked;
   }

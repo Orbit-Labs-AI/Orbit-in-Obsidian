@@ -1,6 +1,6 @@
 'use strict';
 
-const { FONT_SIZE, MIN_CHART, REDRAW_SHIFT, SVG_NS, ZOOM_STYLES, SLOW_MS, diagnose } = require('./constants');
+const { MIN_CHART, REDRAW_SHIFT, SVG_NS, ZOOM_STYLES, SLOW_MS, diagnose } = require('./constants');
 const { FRONT_MATTER } = require('./width');
 const { unquote, parseHeatmap, svgEl, drawHeatmap, forgetTextWidths } = require('./heatmap');
 

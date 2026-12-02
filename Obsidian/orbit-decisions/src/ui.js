@@ -168,7 +168,7 @@ function report(node, message, kind = "success") {
 
 function personName(api, login) {
   if (!login) return t("Unknown");
-  try { return api?.getMembers?.().find((member) => member.id === login)?.label || login; } catch (_) { return login; }
+  try { return api?.getMembers?.().find((member) => member.id === login)?.label || login; } catch { return login; }
 }
 
 function membersKey(api) {

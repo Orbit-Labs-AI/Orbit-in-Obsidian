@@ -1,0 +1,7 @@
+{
+  "rules": {
+    "links-checked-by-safe-url": {
+      "disable": ["no-open-redirect-js"]
+    }
+  }
+}

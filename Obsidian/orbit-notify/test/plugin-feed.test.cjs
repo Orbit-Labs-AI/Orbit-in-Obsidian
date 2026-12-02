@@ -111,7 +111,7 @@ test("a batch the delivery refuses for a moment that it marks transient is no Gi
   assert.deepEqual(await f.feed.run("bob", f.api), { more: false });
   const ingest = f.feed.delivery.ingest;
   let refused = 0;
-  f.feed.delivery.ingest = async (actor, batch) => { refused++; return { status: "unavailable", transient: true, added: 0, folded: 0, duplicates: 0 }; };
+  f.feed.delivery.ingest = async () => { refused++; return { status: "unavailable", transient: true, added: 0, folded: 0, duplicates: 0 }; };
   f.move(NEXT);
   assert.deepEqual(await f.feed.run("bob", f.api), { retry: true });
   assert.ok(refused >= 1);

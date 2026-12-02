@@ -11,7 +11,7 @@ How Diagrams is built, how it hooks into Obsidian's renderer (Mermaid up to Obsi
 ## Files
 
 | File | Role |
-|---|---|
+| --- | --- |
 | `src/` | The plugin's modules, plain CommonJS (code map below). No dependency besides what Obsidian supplies (`obsidian`, and Mermaid or Pele) and three core modules: `orbit-core/runtime/frame.js` (frame timing and `sliceWork`, with `schedule.js`), `orbit-core/markdown/fences.js` (`fencedBlocks`, for the check API) and `orbit-core/collab/vault-paths.js` (`isNeverMappedPath`, `agentFolderOf`) |
 | `main.js` | Built from `src/` by `node Obsidian/orbit-collab-core/build.mjs`; do not edit it |
 | `test/` | Node tests that load the modules of `src/` on a stub host (`load-plugin.mjs`) |
@@ -25,7 +25,7 @@ How Diagrams is built, how it hooks into Obsidian's renderer (Mermaid up to Obsi
 Each part is one module of `src/`; `plugin.js` requires the others where it first needs them.
 
 | Module | Contents |
-|---|---|
+| --- | --- |
 | `constants.js` | `FONT_SIZE` (Mermaid's base text size, the reference for the smallest text size, and Pele's text size while the theme is on), crop and frame padding (`FRAME_PAD` matches `--orbit-diagram-pad` in `styles.css`), `REDRAW_SHIFT` (6 %), `MIN_CHART` (200 px, the narrowest drawing of a width-driven chart), `SOURCE_LIMIT` (400 kept sources), `CHECK_ID` (render ids of the check API, never kept), `LIVE` (the global key of the running plugin), and the type sets `WIDTH_DRIVEN`, `PICTURES` (may shrink to `PICTURE_FLOOR`, half size), `NO_GROW`, plus `SOFT_FLOOR` (text may go 10 % below the smallest size) and `TABLEAU` (Sankey's d3 colours, replaced by the series colours); for Pele `PELE_CONFIG` (Mermaid defaults: `sequence.mirrorActors: false`), `ZOOM_STYLES` (inline properties of Pele's zoom that the full view drops), `BODY_CLASSES` and `SVG_NS` |
 | `settings.js` | `DEFAULTS`, `LIMITS`, `CHOICES` and `sanitizeSettings`, which keeps only known keys with values of the right type, clamped to range |
 | `strings.js` | `STRINGS.en` and `STRINGS.zh` for the settings page, buttons and the command |

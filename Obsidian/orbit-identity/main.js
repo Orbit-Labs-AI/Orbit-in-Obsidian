@@ -1302,7 +1302,7 @@ class OrbitIdentityPlugin extends Plugin {
     if (memo && revision !== null && memo.revision === revision && memo.roster === roster) return memo.list;
     const members = new Map((roster || []).map(member => [member.id, { ...member, joined: false }]));
     for (const record of this.journal.list("member").filter(record => !hasConflicts(record))) {
-      members.set(record.id, { ...(members.get(record.id) || {}), id: record.id, label: record.values.label, aliases: [...(record.values.aliases || [])], joined: true });
+      members.set(record.id, { ...members.get(record.id), id: record.id, label: record.values.label, aliases: [...(record.values.aliases || [])], joined: true });
     }
     const list = Object.freeze([...members.values()].sort((a, b) => a.id.localeCompare(b.id)).map(member => Object.freeze(member)));
     const key = JSON.stringify(list);
@@ -10607,7 +10607,7 @@ function kindOf(frontmatter = {}, { section = null } = {}) {
   return "human";
 }
 function migrate(frontmatter = {}, { kind = kindOf(frontmatter), location = null } = {}) {
-  const fm = { ...(frontmatter || {}) }, changes = [], kept = [];
+  const fm = { ...frontmatter }, changes = [], kept = [];
   const drop = key => { if (has(fm, key)) { delete fm[key]; changes.push(key); } };
   const fold = (target, sources, valid) => {
     const present = sources.filter(key => has(fm, key));
@@ -10681,7 +10681,7 @@ function canonicalValue(key, value) {
   return typeof value === "string" && !/[\x00-\x1f]/.test(value) ? value : undefined;
 }
 function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
-  const fm = { ...(frontmatter || {}) }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
+  const fm = { ...frontmatter }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
   for (const key of Object.keys(fm)) {
     if (!ORDER_SET.has(key)) continue;
     const next = canonicalValue(key, fm[key]);
@@ -12803,7 +12803,7 @@ function createLogger(app, { plugin, build } = {}) {
           ended = true;
           const stop = typeof performance !== "undefined" && performance.now ? performance.now() : now();
           const ms = stop - start;
-          push("perf", event, { ms, data: extra === undefined ? data : { ...(data || {}), ...extra }, keep });
+          push("perf", event, { ms, data: extra === undefined ? data : { ...data, ...extra }, keep });
           return ms;
         },
       };
@@ -13117,7 +13117,7 @@ function computeChanges(commits, path) {
     open.path = entry.path; open.head = commit.sha; open.last = commit.at; open.at = commit.at; open.session = session || open.session; open.commits++;
     if (entry.status === "D") open = null;
   }
-  return changes.reverse().map(({ last, session, at, firstAt, ...change }) => ({ ...change, at: new Date(at).toISOString(), firstAt: new Date(firstAt).toISOString() }));
+  return changes.reverse().map(({ last: _last, session: _session, at, firstAt, ...change }) => ({ ...change, at: new Date(at).toISOString(), firstAt: new Date(firstAt).toISOString() }));
 }
 async function readHistory(app, path, { limit = LIMIT, git: given = null } = {}) {
   const count = Number.isSafeInteger(limit) && limit > 0 ? limit : LIMIT;
@@ -13688,7 +13688,6 @@ const CHANGES_HEAD_SETTLE_MS = 1500;
 const CHANGES_LAZY_MARGIN_PX = 600;
 const CHANGES_RAIL_SKELETON_ROWS = 8;
 const CHANGES_DIFF_SKELETON_LINES = 10;
-const CHANGES_SUMMARY_CHARS = 40;
 const UNKNOWN_EDITOR = "\u0000unknown";
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -15521,7 +15520,7 @@ const paths = require("node:path");
 const { StringDecoder } = require("node:string_decoder");
 const { loginFromEmail } = __orbitUse("orbit-core/runtime/login.js");
 const { yieldTurn } = __orbitUse("orbit-core/runtime/schedule.js");
-const { GIT_BINARY_MEMO_MS, gitBinary, gitEnv, isStandardGitLocation, resolveGitShim, trustedGit } = __orbitUse("orbit-core/node/git-binary.js");
+const { GIT_BINARY_MEMO_MS, gitBinary, gitEnv, resolveGitShim, trustedGit } = __orbitUse("orbit-core/node/git-binary.js");
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const MARK = "ORBIT//COMMIT";
@@ -16664,7 +16663,7 @@ async function headSignature(root, { maxAgeMs = HEAD_SIGNATURE_MAX_AGE_MS, fs: f
     const current = registry.get(root);
     if (current?.pending === pending) delete current.pending;
   });
-  registry.set(root, { ...(entry || {}), pending });
+  registry.set(root, { ...entry, pending });
   return pending;
 }
 
@@ -19290,7 +19289,7 @@ async function revealThread(app, { topicId, commentId = "", comments = null, pat
   const api = pluginApi(app, "orbit-comments");
   let failure = null;
   if (typeof api?.reveal === "function") {
-    try { const result = await api.reveal({ ...(options || {}), topicId, commentId }); if (result?.ok !== false) return result; }
+    try { const result = await api.reveal({ ...options, topicId, commentId }); if (result?.ok !== false) return result; }
     catch (error) { failure = error; }
   }
   let location = null;
@@ -20930,7 +20929,7 @@ class NotificationDelivery {
   async settings(patch) {
     return this.serial(async () => {
       if (!object(patch) || !Object.keys(patch).length || Object.entries(patch).some(([key, value]) => !Object.hasOwn(SETTINGS, key) || !SETTINGS[key](value))) throw new Error("Invalid notification preferences.");
-      const next = { ...this.state, ...patch, kinds: Object.freeze(withKinds({ ...this.state.kinds, ...(patch.kinds || {}) })) };
+      const next = { ...this.state, ...patch, kinds: Object.freeze(withKinds({ ...this.state.kinds, ...patch.kinds })) };
       checkPreferences(next);
       await this.commit(Object.freeze(next), { settings: true, actors: {} });
     });
@@ -23863,7 +23862,6 @@ module.exports = { AccessHost };
 "use strict";
 const obsidian = require("obsidian");
 const { liveMarkdown } = __orbitUse("orbit-core/markdown/safe-markdown.js");
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { ensureKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
 
 const PREVIEW_DELAY = 150;
@@ -26320,7 +26318,7 @@ class PathMoves {
     const folders = index.folders.filter(move => move[side] === path || within(path, move[side]));
     return folders.length ? [...exact, ...folders].sort((a, b) => position.get(a) - position.get(b)) : exact;
   }
-  list() { return this.moves.slice().sort((a, b) => a.seq - b.seq).map(({ seq, ...move }) => move); }
+  list() { return this.moves.slice().sort((a, b) => a.seq - b.seq).map(({ seq: _seq, ...move }) => move); }
   dispose() {
     if (!this.disposed && this.unsavedCommits > 0) this.saveIndex();
     this.disposed = true; this.stopWatch?.(); this.stopWatch = null;
@@ -30685,7 +30683,7 @@ const { STATUSES, PRIORITIES, LEGACY_ROOT, eventPath } = __orbitUse("orbit-core/
 const { place, storeRoot, currentLayout, recordAt, inStore } = __orbitUse("orbit-collab-core/store-layout.js");
 const { agentFolderOf } = __orbitUse("orbit-collab-core/vault-paths.js");
 const { storeReadme, packsReadme, readmeFolders } = __orbitUse("orbit-collab-core/store-pages.js");
-const { DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, assertPhysicalPath, within, inScope, validateScope, loginList, ownerLogin, splitFrontmatter, scanMarkdown, patchBlock, linkChildren, hasConflictMarkers } = __orbitUse("orbit-collab-core/markdown.js");
+const { DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, assertPhysicalPath, within, inScope, validateScope, loginList, splitFrontmatter, scanMarkdown, patchBlock, linkChildren, hasConflictMarkers } = __orbitUse("orbit-collab-core/markdown.js");
 const { canvasData, MAX_CANVAS_ITEMS } = __orbitUse("orbit-collab-core/canvas.js");
 const { assertCanEdit, canEdit } = __orbitUse("orbit-collab-core/permissions.js");
 const { appendTask, updatePersonalTask, parsePersonalTasks, staleParentLabel, syncComments, emptyRegion, MANAGED_NOTICE, isPersonalTaskPath, isLiveTaskPath, isRolledTaskPath, rolledTaskPath, rolledTitle, removeBlocks, insertBlocks } = __orbitUse("orbit-collab-core/personal-tasks.js");
@@ -32366,7 +32364,7 @@ class WorkspaceService {
       assertCanEdit(live, writer, patch); this.validateRelations(record.id, { ...live.values, ...patch }, live.values);
       if (live.source.personal) {
         assertCanEdit(liveDoc, writer);
-        const base = { ...(this.staleRelations(live.values, this.metaHints(live.source.text, file.path)) || {}), ...patch };
+        const base = { ...this.staleRelations(live.values, this.metaHints(live.source.text, file.path)), ...patch };
         let next = updatePersonalTask(raw, record.id, base, this.taskContext(file.path, { ...live.values, ...base }));
         if (next !== raw) {
           const write = { ...base, updatedAt: new Date().toISOString(), updatedBy: writer };
@@ -33183,7 +33181,7 @@ class WorkspaceService {
       this.assertSourceEditor(snapshot, file, actor); options.beforeWrite?.();
       if (digest(current) !== expectedHash) throw new Error("Document changed; refresh before editing properties.");
       checkAuthor(current);
-      const fm = splitFrontmatter(current, parseYaml).properties;
+      splitFrontmatter(current, parseYaml);
       const changes = Object.fromEntries(Object.entries(patch).filter(([key]) => MAP[key]).map(([key, value]) => [MAP[key], value]));
       if (patch.assignees !== undefined || patch.assignee !== undefined) changes.orbit_assignees = loginList(patch.assignees ?? patch.assignee);
       const task = this.parsedRecords(path, current).find(item => item.source.structure === "document");
@@ -34324,7 +34322,7 @@ module.exports = { MAX_NODES, MAX_SKEW_MS, node, parse, serialize, fold, advance
 
 const { STATUSES } = __orbitUse("orbit-core/collab/core-constants.js");
 const MAX_CANVAS_ITEMS = 200;
-const escape = text => String(text || "").replace(/[\\`*_{}\[\]()#+.!|<>$]/g, "\\$&").replace(/[\r\n]+/g, " ");
+const escape = text => String(text || "").replace(/[\\`*_{}[\]()#+.!|<>$]/g, "\\$&").replace(/[\r\n]+/g, " ");
 
 function canvasData(records, { title = "Orbit tasks", actor = "" } = {}) {
   if (!Array.isArray(records) || !records.length || records.length > MAX_CANVAS_ITEMS) throw new Error("Choose 1\u2013200 tasks or candidates for a Canvas snapshot.");
@@ -35888,7 +35886,7 @@ class Journal {
   }
   mutate(kind, id, patch, options = {}) {
     return this.serialize(async () => {
-      await this.prepare(() => refKeys(kind, id, { ...(this.records.get(`${kind}/${id}`)?.values || {}), ...(plain(patch) ? patch : {}) }));
+      await this.prepare(() => refKeys(kind, id, { ...this.records.get(`${kind}/${id}`)?.values, ...(plain(patch) ? patch : {}) }));
       const previous = this.records.get(`${kind}/${id}`), actor = this.actor();
       const policy = kind === "task" && plain(patch) && previous && !Object.keys(previous.conflicts || {}).length && previous.values.owner !== actor && this.isAdmin(actor)
         ? Object.keys(patch).filter((field) => ["permission", "editors"].includes(field)) : [];

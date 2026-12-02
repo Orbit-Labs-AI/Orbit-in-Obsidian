@@ -554,7 +554,7 @@ class OrbitBoardView extends ItemView {
   }
 
   viewKey(snapshot) {
-    const { folded, ...tabOptions } = this.device().tabs[this.mode] || {};
+    const { folded: _folded, ...tabOptions } = this.device().tabs[this.mode] || {};
     return [this.mode, this.state, this.selectedViewId, tabOptions, this.visitOf(this.mode), this.plugin.teamPrefs?.tabs?.[this.mode], this.includeBroadcast,
       this.mode === "posts" && this.filtersOf("posts").here?.length ? this.plugin.lastNote || "" : "", [...this.optimistic], snapshot.actor, snapshot.canWrite, snapshot.available,
       Boolean(snapshot.loading), snapshot.loading ? this.dataLoad?.snapshot.phase || "" : "", language()];

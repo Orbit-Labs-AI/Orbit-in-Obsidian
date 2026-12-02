@@ -605,8 +605,7 @@ test("PERF-13: statsMemo reuses results, keywords.days getters evaluate lazily, 
 
   const { document, host } = uiFixture();
   globalThis.activeDocument = document;
-  let scheduledRaf = 0;
-  document.defaultView.requestAnimationFrame = fn => { scheduledRaf++; return setTimeout(() => fn(Date.now()), 0); };
+  document.defaultView.requestAnimationFrame = fn => setTimeout(() => fn(Date.now()), 0);
   const observers = [];
   globalThis.ResizeObserver = class {
     constructor(cb) { this.cb = cb; this.targets = new Set(); observers.push(this); }

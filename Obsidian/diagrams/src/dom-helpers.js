@@ -6,7 +6,7 @@ function crop(svg) {
   if (svg.__orbitBox) return true;
   const vb = svg.viewBox?.baseVal;
   let x = 0, y = 0, w = parseFloat(svg.getAttribute('width')) || 0, h = parseFloat(svg.getAttribute('height')) || 0;
-  if (vb && vb.width && vb.height) ({ x, y, width: w, height: h } = vb);
+  if (vb && vb.width && vb.height) { ({ x, y, width: w, height: h } = vb); }
   if (!w || !h) return false;
   const lifelines = [...svg.querySelectorAll('line.actor-line')];
   for (const line of lifelines) line.style.display = 'none';

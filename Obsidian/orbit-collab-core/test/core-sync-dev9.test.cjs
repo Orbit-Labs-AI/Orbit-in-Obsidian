@@ -6,7 +6,6 @@ const path = require("node:path");
 
 const { loadLocal } = require("./load.cjs");
 const core = require("../core");
-const { place } = require("../store-layout");
 const docMeta = require("../document-metadata");
 const properties = require("../../orbit-core/collab/properties");
 const access = require("../../orbit-core/collab/access");

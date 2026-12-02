@@ -64,7 +64,7 @@ test("Without a language of Orbit Identity the Board follows Obsidian's interfac
   f.app.vault.getConfig = key => (key === "language" ? "en" : undefined);
   assert.equal(text("Orbit Board"), "Orbit Board");
   f.app.vault.getConfig = key => (key === "language" ? "zh" : undefined);
-  f.app.plugins.plugins["orbit-identity"].settings = { ...(f.app.plugins.plugins["orbit-identity"].settings || {}), language: "zh-CN" };
+  f.app.plugins.plugins["orbit-identity"].settings = { ...f.app.plugins.plugins["orbit-identity"].settings, language: "zh-CN" };
   assert.notEqual(text("Orbit Board"), "Orbit Board");
 });
 

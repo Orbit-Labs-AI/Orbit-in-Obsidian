@@ -114,7 +114,6 @@ function toast(target, { text = "", tone = "neutral", icon = "", action = null, 
   let closed = false;
   let timer = 0;
   let cancelEntryFrame = null;
-  let exitTimer = 0;
   const entry = { el, close, owner: owner ?? bundleOwner };
   if (action?.label) {
     const button = kit.button(el, {
@@ -160,7 +159,6 @@ function toast(target, { text = "", tone = "neutral", icon = "", action = null, 
   }
 
   function finish() {
-    exitTimer = 0;
     el.removeEventListener("pointerenter", onEnter);
     el.removeEventListener("pointerleave", onLeave);
     el.removeEventListener("focusin", onEnter);
@@ -182,7 +180,7 @@ function toast(target, { text = "", tone = "neutral", icon = "", action = null, 
       return reason;
     }
     el.classList.add("is-leaving");
-    exitTimer = view.setTimeout(finish, TOAST_EXIT_MS);
+    view.setTimeout(finish, TOAST_EXIT_MS);
     return reason;
   }
 

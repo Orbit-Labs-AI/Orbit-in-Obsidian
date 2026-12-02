@@ -153,6 +153,7 @@ Nothing is written when a deadline passes. Every device computes the vote from t
 **Reopen voting** opens a closed vote again and clears its outcome, so its result follows from the votes again. After the deadline, under decision format 2 the dialog asks for a new deadline (ballots count until then); before format 2 a closed vote reopens with its ballots closed, and a vote that ended at its deadline cannot be reopened. Review decisions and archived decisions never end this way. Ending writes only the decision's `status` and `outcome`, which every installed build accepts.
 
 **Two of your devices changed a vote at once.** When two of your devices ended or reopened a vote, or moved its deadline, before they synced, its status, result or deadline is in conflict, and nobody can vote on it or change it until you resolve it; nothing repairs it by itself. In the dialog, **Resolve conflicts** shows each conflicting field with its versions and the value the votes give, chosen first; pick one, or **Recompute from the votes**, then **Resolve conflicts**.
+
 ## Decision format 2: editing, links and tie-breaks
 
 These need the team's **decision format 2**, which the maintainer switches on in Orbit Identity's settings (**Team decisions**) once every member runs a build that reads it ([Identity](../orbit-identity/README.md)). Before that, the owner of a draft or open vote reads one quiet line under the properties: "Editing the question, options and voting rules turns on with decision format 2 (Orbit Identity settings → Team decisions)."

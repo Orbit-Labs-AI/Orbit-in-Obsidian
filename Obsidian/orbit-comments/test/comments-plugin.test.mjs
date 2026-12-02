@@ -167,7 +167,7 @@ test("Revealing a thread the margin does not list opens its popover once the mar
     scene.app.workspace.getActiveViewOfType = () => scene.view;
     plugin.railOf = () => rail;
     const opened = [];
-    plugin.showThread = (id, options) => opened.push(id);
+    plugin.showThread = (id) => opened.push(id);
     plugin.flashThread = () => {};
     const done = plugin.focusThread("resolved-thread", { path: "shown.md" });
     await tick();

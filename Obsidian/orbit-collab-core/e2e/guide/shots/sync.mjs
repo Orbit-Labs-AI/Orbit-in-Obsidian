@@ -1,4 +1,4 @@
-import { command, waitFor, byText, layout } from '../ui.mjs';
+import { command, waitFor, byText } from '../ui.mjs';
 
 const S = {
   panel: '.modal.orbit-sync-panel',

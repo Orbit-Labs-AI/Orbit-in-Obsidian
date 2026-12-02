@@ -320,9 +320,6 @@ const CODE = /(`+)[^`\n]*?\1|\$\$[\s\S]*?\$\$|\$[^$\n]+\$/g;
 const HANDLES = /(^|[^\p{L}\p{N}_@/\\.+-])@(?:\{[^{}\r\n]*\}|[\p{L}\p{N}_-]+)/gu;
 const CALLOUTS = /\[![^\]\n]*\][+-]?/g;
 const ANCHORS = /(^|\s)\^[A-Za-z0-9-]+(?=\s|$)/g;
-const NUMBER = /^\p{N}+$/u;
-const HEX = /^(?=.*\d)[0-9a-f]{7,}$/;
-const VERSION = /^v?\d[\d._]*$/;
 const FALLBACK = new RegExp(`[${CJK}]+|[\\p{L}\\p{N}\\p{M}_'’\\-]+`, "gu");
 const segmenters = new Map();
 
@@ -520,7 +517,7 @@ function termCounts(text, { locale = "zh", into = new Map(), handles = false } =
   if (!words) {
     if (!clean.trim()) return into;
     for (const match of clean.matchAll(FALLBACK)) {
-      const term = match[0].replace(/^['’_\-]+|['’_\-]+$/g, "").toLowerCase();
+      const term = match[0].replace(/^['’_-]+|['’_-]+$/g, "").toLowerCase();
       if (keep(term)) into.set(term, (into.get(term) || 0) + 1);
     }
     return into;

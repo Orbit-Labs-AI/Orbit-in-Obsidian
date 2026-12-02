@@ -47,7 +47,7 @@ function plant(folder, name, body) {
 }
 
 function plantedEnvironment(env) {
-  const { NODE_TEST_CONTEXT, ...inherited } = process.env;
+  const { NODE_TEST_CONTEXT: _nodeTestContext, ...inherited } = process.env;
   return { ...inherited, [RATCHET_MODE_VARIABLE]: "", ...env };
 }
 

@@ -6,7 +6,7 @@ import { renderEnv } from "./helpers/render-dom.mjs";
 
 const require = createRequire(import.meta.url);
 const { keyedList, fadeOutRow, KEYED_LIST_FIRST_PAINT_ROWS, KEYED_LIST_SLICE_MS, KEYED_LIST_KEEP_ROWS, KEYED_LIST_EXIT_MS, KEYED_LIST_EXIT_KEYFRAMES } = require("../ui/keyed-list.js");
-const { registerCatalogs, resetCatalogs } = require("../runtime/i18n.js");
+const { resetCatalogs } = require("../runtime/i18n.js");
 const keyedListCatalog = require("../locales/shared/keyed-list.js");
 
 const QUIET = { frames: 0, timers: 0, idles: 0, tasks: 0, ports: 0 };

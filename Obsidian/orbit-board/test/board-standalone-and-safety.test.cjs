@@ -4,7 +4,6 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { pathToFileURL } = require("node:url");
 const { createBoardFixture, createDomFixture, createHost, loadBoard } = require("./helpers/board-test-env.cjs");
 
 const BOARD_ROOT = path.resolve(__dirname, "..");

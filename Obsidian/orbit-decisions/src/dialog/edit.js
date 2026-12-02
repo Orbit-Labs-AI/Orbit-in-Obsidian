@@ -203,7 +203,7 @@ class DecisionEdit {
     if (!editing?.effects || !decision) return;
     const api = provider(this.plugin.app), box = editing.effects;
     let patch = null;
-    try { patch = definitionChanges(decision.values, this.editValues(decision)); } catch (_) { patch = null; }
+    try { patch = definitionChanges(decision.values, this.editValues(decision)); } catch { patch = null; }
     const changed = Boolean(patch) && Object.keys(patch).length > 0, lines = [];
     this.editSaveButton.disabled = Boolean(patch) && !changed;
     if (changed) {

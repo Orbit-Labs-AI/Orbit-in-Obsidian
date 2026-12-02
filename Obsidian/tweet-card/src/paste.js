@@ -69,7 +69,7 @@ function pasteLink(plugin, evt, editor, info) {
   if (evt.defaultPrevented || !plugin.settings.pasteLinks || plugin.skips(info?.file?.path)) return false;
   const url = evt.clipboardData?.getData('text/plain')?.trim() || '';
   if (!URL_ONLY.test(url)) return false;
-  try { new URL(url); } catch (_) { return false; }
+  try { new URL(url); } catch { return false; }
   if (editor.listSelections().length !== 1 || editor.somethingSelected()) return false;
   if (refusalOf(plugin, info?.file?.path)) return false;
   const cursor = editor.getCursor();

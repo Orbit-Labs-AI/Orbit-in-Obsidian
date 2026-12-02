@@ -3,6 +3,7 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
+
 Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.12).
 
 ### Development build 0.1.0-dev.12
@@ -100,6 +101,7 @@ Toward Orbit Collab 0.1.0 (not released; the changes below are part of its devel
 - **Quicker refreshes (0.1.0-dev.4).** A refresh asks once per run whether a path counts for activity, keeps the answers Git gives about two commits (ancestor and merge base, which never change), and benefits from Identity's reused path checks. On a copy of TeamHub a refresh with nothing new takes about 40 ms instead of 110 ms, and the first one after a pull about 150 ms instead of 470 ms.
 
 ## 0.0.8 — 2026-10-29
+
 Released with Orbit Collab 0.0.9. Round "Feature 3": the list holds still during syncs, To-do cards act on tasks, votes and reviews, and review cards show their real state and round.
 
 - **Review to-dos say where the review is.** A review card names its round, the first one too. When its to-do leaves the list because the review moved on (your verdict, a revision, a new round), the card no longer reads **Completed**: it shows the review's state and round as they are now (for example *Changes were requested in round 1*), and a newer to-do of the same page replaces it.
@@ -110,18 +112,21 @@ Released with Orbit Collab 0.0.9. Round "Feature 3": the list holds still during
 - **Every to-do shows its state.** The meta line carries a chip with the task's status (**To do**, **In progress**, **In review**, …) or the vote's phase (**Draft**, **Voting** with "{count}/{total} voted" and its deadline, **Ended**); a review page keeps its state chip in the title line.
 
 ## 0.0.7 — 2026-10-29
+
 Round "Bug Fix 4": mentions that are written again notify again, and a page's mentions can be sent again.
 
 - **Mentions written again notify again.** A passage that someone erases and writes again mentions its members again, as an update notice should; a typo fix in a mention line stays quiet. `orbit_notify_rewrites: false` keeps a page to new mentions only.
 - **Send this page's mentions again.** A command for the open note, **Send mentions again** in a Markdown file's menu and the agent request `notify.resend` raise the page's `orbit_notify_round`. Once Orbit Sync shares the change, every member the page mentions gets a new mention. The page's owner and contributors, the team's maintainers and the members listed in `orbit_notify_senders` may do it (`all` lets every member); a raise by anyone else announces nothing.
 
 ## 0.0.6 — 2026-10-29
+
 Round "Feature 2", with the maintainer's review decision: overdue to-dos come first again.
 
 - **Overdue first.** Each To-do pane lists overdue to-dos first, still marked in red, then the others newest first.
 - **Build.** The build includes the shared translations of Board's **Resolve discussion** and the license notice that names Orbit Labs.
 
 ## 0.0.5 — 2026-10-29
+
 Round "Feature 2": To-do keeps only work, mentions move to Activity, both tabs are divided into section panes, and an edit notice arrives once per editor.
 
 - **Author.** The plugin's author is Orbit Labs; Obsidian's plugin list no longer says "Orbit Labs contributors".
@@ -135,11 +140,13 @@ Round "Feature 2": To-do keeps only work, mentions move to Activity, both tabs a
 - **Account state across the switch.** Read marks, archived to-dos and other account state from your other devices stay after the store layout switches.
 
 ## 0.0.4 — 2026-10-27
+
 Released with Orbit Collab 0.0.5. The build includes the shared translation that Orbit Sync's new status line uses.
 
 - **To-do count in the status bar.** A new status bar item, **To-do {count}**, shows how many to-dos are open: exactly the open rows of the To-do tab, so to-dos you archived are not counted (Identity's old count included them). The tooltip names the open and unread counts, the accent colour means some are unread, and clicking it opens the inbox on the To-do tab. It is hidden while nothing is open and follows your marks and other devices at once. Counting writes nothing to your account state. While Notify runs, Identity's reminder count is hidden, so the bar shows one count.
 
 ## 0.0.3 — 2026-10-26
+
 Round 6 ("Bug Fix 3"): no more duplicate notifications and activity rows.
 
 - **Moves are silent.** Moving or renaming notes no longer notifies anyone: page moves and the link updates Obsidian makes in other notes are not edits. Changes to properties only (such as the automatic author and update-date entries) and comments following their text stay silent as before. A move of many notes no longer turns a real edit in the same commit into a "changed N pages" summary.
@@ -148,6 +155,7 @@ Round 6 ("Bug Fix 3"): no more duplicate notifications and activity rows.
 - **Moved pages open at their new place.** A notification about a page that moved opens it at its new place instead of saying it is no longer available.
 
 ## 0.0.2 — 2026-10-23
+
 - **The same Notify on every device of your account.** Read marks, archived to-dos, snoozes, delivered banners and the inbox's tab and groups follow your GitHub account through account state (`Agent/collaboration/accounts/<login>/notify--<device>.json`); this device's earlier marks move there once. Archived to-dos no longer come back: archive marks never expire while the to-do is listed, and task and decision to-dos stay archived when their reminder renews (a deadline turning overdue).
 - **Identical activity history.** Rows are derived from the commits (one row per finished editing change, IDs and times from the commits), so every device shows the same history. A new device loads the last 30 days quietly; the first run of this version rebuilds the history once and counts everything before the upgrade as read.
 - **Edits are announced when they are finished.** While a member is still editing a section (Orbit Sync's editing sessions, or 5 minutes without a commit for older clients), nothing is shown or announced; then one row and at most one banner describe the net change.

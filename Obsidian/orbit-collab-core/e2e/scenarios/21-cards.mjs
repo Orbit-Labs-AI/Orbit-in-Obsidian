@@ -322,7 +322,7 @@ async function resizing(ctx, maint) {
     }, GALLERY);
     await shotClip(`gallery-${name}`, clip);
     if (name === 'default') {
-      await maint.eval(() => { document.body.classList.replace('theme-light', 'theme-dark') || document.body.classList.add('theme-dark'); return true; });
+      await maint.eval(() => { if (!document.body.classList.replace('theme-light', 'theme-dark')) document.body.classList.add('theme-dark'); return true; });
       await sleep(300);
       await shotClip('gallery-default-dark', clip);
       await maint.eval(dark => { document.body.classList.toggle('theme-dark', dark); document.body.classList.toggle('theme-light', !dark); return true; }, await maint.eval(() => window.__e2eDark));

@@ -16,7 +16,6 @@ export const RATE_LIMIT_KINDS = Object.freeze(['primary', 'secondary']);
 const DOCS = 'https://docs.github.com/rest';
 const sha1 = text => createHash('sha1').update(text).digest('hex');
 const opaqueTag = tag => String(tag).trim().replace(/^W\//, '');
-const escapeRegExp = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const now = () => new Date().toISOString();
 const failure = (status, message, extra = {}) => ({ status, body: { message, documentation_url: DOCS, ...extra } });
@@ -59,7 +58,8 @@ export function sampleState(repo = 'acme/widgets') {
 }
 
 export function normalizeRule(rule = {}) {
-  const pathPattern = rule.path instanceof RegExp ? rule.path : typeof rule.path === 'string' ? new RegExp(`^${escapeRegExp(rule.path)}$`) : null;
+  const exact = rule.path;
+  const pathPattern = exact instanceof RegExp ? exact : typeof exact === 'string' ? { test: value => value === exact } : null;
   if (rule.rateLimit && !RATE_LIMIT_KINDS.includes(rule.rateLimit)) throw new TypeError(`rateLimit must be ${RATE_LIMIT_KINDS.join(' or ')}`);
   return {
     method: rule.method ? String(rule.method).toUpperCase() : null, path: pathPattern,
@@ -417,7 +417,7 @@ export async function startMockGitHub({ state = sampleState(), token = null, rul
       res.end();
       return;
     }
-    const headers = { ...rate, ...(answer.headers || {}), ...(etag ? { etag } : {}) };
+    const headers = { ...rate, ...answer.headers, ...(etag ? { etag } : {}) };
     if (payload) headers['content-type'] ||= 'application/json; charset=utf-8';
     if (gzip && payload && /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''))) { payload = gzipSync(payload); headers['content-encoding'] = 'gzip'; }
     entry.status = answer.status;

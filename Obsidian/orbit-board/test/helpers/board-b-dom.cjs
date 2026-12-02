@@ -22,7 +22,7 @@ const ticks = async (count = 6) => { for (let i = 0; i < count; i += 1) await ne
 
 const validStamp = value => typeof value === "string" && Number.isFinite(Date.parse(value));
 
-function gridTasks(f, count, columns = 10) {
+function gridTasks(f, count) {
   return Array.from({ length: count }, (_, index) => f.makeRecord("task", `t${index + 1}`, {
     title: `Task ${index + 1}`, status: "todo", owner: "alice", assignee: "alice", createdAt: `2026-11-01T00:00:${String(index % 60).padStart(2, "0")}.000Z`,
   }));

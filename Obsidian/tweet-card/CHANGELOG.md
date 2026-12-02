@@ -5,6 +5,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 All notable changes to Orbit Cards (Tweet Card up to 0.0.5), newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
 ## Unreleased
+
 Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.12). Tweet Card becomes Orbit Cards: links to GitHub and web pages can be cards, a pasted URL becomes a short link, and every card can be switched to a link. Cards cost less while you type and scroll.
 
 ### Development build 0.1.0-dev.12
@@ -66,6 +67,7 @@ Toward Orbit Collab 0.1.0 (not released; the changes below are part of its devel
 - **Diagnostics (0.1.0-dev.4).** While Orbit Collab provides the suite's diagnostics, failed fetches and fetches that take 3 s or more are reported.
 
 ## 0.0.5 — 2026-10-29
+
 Tweet Card joins the Orbit collaboration suite.
 
 - **Part of Orbit Collab.** Tweet Card is part of the Orbit collaboration suite, Orbit Collab, from suite 0.0.6 on, and is installed and updated with it; it still works on its own.

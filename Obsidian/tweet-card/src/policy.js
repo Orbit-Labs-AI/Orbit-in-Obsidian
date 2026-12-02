@@ -94,7 +94,7 @@ function isPublicIP(address) {
 
 function fetchable(href) {
   let url;
-  try { url = new URL(href); } catch (_) { return false; }
+  try { url = new URL(href); } catch { return false; }
   if (url.protocol !== 'https:' || url.username || url.password || url.port) return false;
   const host = url.hostname.toLowerCase().replace(/\.$/, '');
   const v4 = parseIPv4(host);

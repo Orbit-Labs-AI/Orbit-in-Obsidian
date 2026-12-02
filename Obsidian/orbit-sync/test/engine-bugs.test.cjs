@@ -7,7 +7,7 @@ const path = require("node:path");
 const { execFile } = require("node:child_process");
 const { SyncEngine } = require("../src/engine");
 const { createGit, GitError } = require("../src/git");
-const { fakeClock, scratchRepos, engineFor, gitCalls } = require("./engine-helpers.cjs");
+const { fakeClock, scratchRepos, engineFor } = require("./engine-helpers.cjs");
 
 const B = text => Buffer.from(text, "utf8");
 

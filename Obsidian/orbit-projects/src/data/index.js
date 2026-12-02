@@ -38,7 +38,8 @@ const pageNumberOf = url => { try { const page = Number(new URL(url).searchParam
 const withPage = (url, page) => { const next = new URL(url); next.searchParams.set("page", String(page)); return next.toString(); };
 const encodePath = path => String(path).split("/").map(encodeURIComponent).join("/");
 const errorCode = error => (typeof error?.code === "string" ? error.code : error?.name || "error");
-const itemUrlPattern = number => new RegExp(`/(?:issues|pulls)/${number}(?:/comments|/reviews)?(?:[?]|$)`);
+const ITEM_URL = /\/(?:issues|pulls)\/(\d+)(?:\/comments|\/reviews)?(?:[?]|$)/g;
+const itemUrlPattern = number => ({ test: url => [...String(url).matchAll(ITEM_URL)].some(match => match[1] === String(number)) });
 const remember = (map, key, value, max) => {
   map.delete(key);
   map.set(key, value);
@@ -391,7 +392,7 @@ function createProjectsData({ app, connection, session, http, pluginDir = "", lo
       if (!state) continue;
       const updated = db.patchEntity(repo, number, entity => {
         const next = { ...entity, review: state.review, checks: state.checks };
-        if (state.merge) next.merge = { ...(entity.merge || {}), ...state.merge, behind: entity.merge?.behind ?? null, state: entity.merge?.state ?? null };
+        if (state.merge) next.merge = { ...entity.merge, ...state.merge, behind: entity.merge?.behind ?? null, state: entity.merge?.state ?? null };
         if (state.draft !== undefined) next.draft = state.draft;
         if (state.comments !== undefined) next.comments = state.comments;
         if (state.review?.requested) next.requested = state.review.requested;
@@ -482,7 +483,7 @@ function createProjectsData({ app, connection, session, http, pluginDir = "", lo
     if (!gh) throw notConnectedError();
     await db.ready(repo);
     const base = gh.repoPath(repo);
-    const states = { ...(sectionStates.get(key) || {}) };
+    const states = { ...sectionStates.get(key) };
     const mark = (name, status) => { states[name] = status; remember(sectionStates, key, { ...states }, MAX_SESSION_ITEMS); emit("items", [key]); };
     const update = patch => { const current = db.detail(repo, number) || { at: 0 }; db.putDetail(repo, number, { ...current, ...patch, at: now() }); };
     const section = async (name, work) => {
@@ -664,7 +665,7 @@ function createProjectsData({ app, connection, session, http, pluginDir = "", lo
     const pendingEntry = { id: `pending-${++sequence}`, kind: "review", state, author: viewer, body: text, at: isoAt(now()), pending: true };
     const opinion = state !== "COMMENTED";
     const reviewed = entity => {
-      const latest = { ...(entity?.review?.latest || {}) };
+      const latest = { ...entity?.review?.latest };
       if (opinion) latest[login] = state;
       const requested = (entity?.requested || []).filter(name => name.toLowerCase() !== login);
       const summary = entities.reviewSummary(Object.entries(latest).map(([author, value]) => ({ author, state: value })), { requested, requestedTeams: entity?.requestedTeams || [], at: now() });

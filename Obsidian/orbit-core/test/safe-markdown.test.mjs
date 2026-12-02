@@ -5,7 +5,6 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const {
   sanitizeRenderedDom,
-  renderSafeMarkdown,
   escapeHtmlOutsideCode,
   safeUrl,
   splitPlainTextParagraphs,
@@ -161,7 +160,7 @@ describe("orbit-core safe Markdown rendering", async () => {
     const calls = [];
     class Component { constructor() { this.children = []; } addChild(child) { this.children.push(child); return child; } removeChild(child) { this.children = this.children.filter(item => item !== child); } }
     const MarkdownRenderer = {
-      async render(app, markdown, container, sourcePath, component) {
+      async render(app, markdown, container) {
         calls.push(markdown);
         if (render) return render(markdown, container);
         const p = container.ownerDocument.createElement("p");

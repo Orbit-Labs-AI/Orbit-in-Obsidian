@@ -2,7 +2,7 @@
 
 const { STATUSES } = require("../orbit-core/collab/core-constants");
 const MAX_CANVAS_ITEMS = 200;
-const escape = text => String(text || "").replace(/[\\`*_{}\[\]()#+.!|<>$]/g, "\\$&").replace(/[\r\n]+/g, " ");
+const escape = text => String(text || "").replace(/[\\`*_{}[\]()#+.!|<>$]/g, "\\$&").replace(/[\r\n]+/g, " ");
 
 function canvasData(records, { title = "Orbit tasks", actor = "" } = {}) {
   if (!Array.isArray(records) || !records.length || records.length > MAX_CANVAS_ITEMS) throw new Error("Choose 1–200 tasks or candidates for a Canvas snapshot.");

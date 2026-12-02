@@ -150,7 +150,7 @@ class DecisionOwner {
     if (vote?.phase === "closed") void this.act(this.closeButton, () => this.saveOwner("reopen"), this.ownerStatus);
   }
 
-  renderReopen(values, vote, api) {
+  renderReopen(values, vote) {
     const show = Boolean(this.reopening) && Boolean(this.format2) && ["ended", "closed"].includes(vote?.phase) && this.canManage;
     this.reopenEl.hidden = !show;
     const key = show ? JSON.stringify([vote.phase, vote.deadline, language()]) : "";

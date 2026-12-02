@@ -5,6 +5,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 All notable changes to Orbit Split View (Split Explorer before 0.1.0), newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
 ## Unreleased
+
 Split Explorer becomes **Orbit Split View**: three panes instead of a pile of top-level folders, one row each, and records and AI audits in views of their own (toward Orbit Collab 0.1.0; the changes below are part of its development builds, the newest being 0.1.0-dev.12). Development build 0.1.0-dev.4 adds logs and agent docs by tag, a unified view, **Move to…**, a guardrail for top-level folders and drag and drop that the plugin decides.
 
 ### Development build 0.1.0-dev.12
@@ -94,7 +95,7 @@ Split Explorer becomes **Orbit Split View**: three panes instead of a pile of to
 
 - **The emptied old history folder is removed on Obsidian 1.15 (after 0.1.0-dev.6).** After a device moved its change history from `.split-explorer-history/` into the store, removing the emptied folder failed on Obsidian 1.15 (`EISDIR`: that version refuses to remove a folder without the recursive option), so the folder stayed and the device logged "could not move the history into the store" at every start. The folder is now removed. Found while building Orbit Personal, which carries the same fix from its 0.0.1.
 - **To review counts every page that waits for you (0.1.0-dev.6).** The switch counted only the logs and agent docs that the other two switches fold away, so most pages under review were missing from its number. It now counts every page in the pane's folders that waits for your review, whatever kind of page it is and wherever it lies (in closed folders, in the Agent section, at the vault root in the upper pane), exactly as Orbit Board's Reviews tab lists it: Orbit Identity's review service decides each page (archived and excluded pages wait for nobody), a revised page waits again in its next round, requested changes wait for the page's authors (or, on a page no member wrote, for the member who asked for the review), and the two panes' numbers add up to the Board's. The number follows review steps, reviewers, moves, renames, deletions, sync and changes of the folders Identity reviews within a second or two, asking Identity only about the page that changed. Without Orbit Identity the switch is hidden.
-- **Folder tooltips name who is in charge, also from a folder above (0.1.0-dev.6).** A folder row's tooltip named owners only when the folder had a rule of its own. It now names the owners that Identity's effective rule gives the folder, those of a folder above marked 「继承自 <folder>」 ("inherited from <folder>"), with the duty, worked out when the pointer comes to the row and again after the rules change, never while the rows are drawn.
+- **Folder tooltips name who is in charge, also from a folder above (0.1.0-dev.6).** A folder row's tooltip named owners only when the folder had a rule of its own. It now names the owners that Identity's effective rule gives the folder, those of a folder above marked 「继承自 \<folder>」 ("inherited from \<folder>"), with the duty, worked out when the pointer comes to the row and again after the rules change, never while the rows are drawn.
 - **New items land where you work (0.1.0-dev.5).** Each pane keeps one folder for new items: the folder of the row last clicked, right-clicked or moved to with the keyboard there (a file's row counts as its folder), kept when the file opens and when another pane takes the focus, following renames and dropped when the folder goes, the pane shows another top-level folder or its empty area is right-clicked. **New note** and **New folder** create there, also from the empty area's menu, which used the vault root; without such a folder a pane that shows several top-level folders, and the Agent pane, offer their folders in a picker instead of Obsidian's default location or the vault root. File rows get **New note here** and **New folder here**.
 - **Obsidian's own commands and other plugins follow the pane (0.1.0-dev.5).** **New note** (Mod+N), the **New folder** command, **New folder with the selected items**, Templater, new canvases and bases create in the focused pane's folder and give the item that pane's section; the new folder's rename starts in the pane that lists it. With the focus in a note, Obsidian's location for new notes stays. A member's new item never lands at the vault root or in a protected path: it goes to the upper pane's folder, else the member's own folder, else it is refused with the reason.
 - **No rule lines that Orbit Sync undoes (0.1.0-dev.5).** On a member's device where `.split-explorer` is protected or the team shares the rules, moving a folder or another file that is not a note to the other section, marking one as a log or agent doc, creating a folder that would need a rule line and following renames no longer write rule lines that Orbit Sync reverted; the member is told why and nothing is recorded. **Set as log / agent doc** and **No longer …** now add or remove the `orbit/log` or `orbit/agent` tag of a note on every device.
@@ -108,11 +109,13 @@ Split Explorer becomes **Orbit Split View**: three panes instead of a pile of to
 - **No re-sort after a drop (0.1.0-dev.4).** A drop no longer sorts every list again when no rule changed.
 
 ## 0.0.7 — 2026-10-29
+
 Split Explorer keeps the Orbit collaboration store in the Agent section.
 
 - **The Orbit store is agent data.** The collaboration store folders, `Agent/collaboration` and `collaboration`, always appear in the Agent section, whatever the rules say, so the store keeps its place when the team moves it to the vault root.
 
 ## 0.0.6 — 2026-10-26
+
 Round 6 ("Bug Fix 3"): drags between the Human and Agent sections keep links working, never land at the vault root by accident and never leave redundant properties behind.
 
 ### Fixed
@@ -128,11 +131,12 @@ Round 6 ("Bug Fix 3"): drags between the Human and Agent sections keep links wor
 - `api.sectionOf(path)` (`plugin.api`, version 1): `"human"`, `"agent"` or `null`, so other suite plugins (Identity's contributors) follow the sections.
 
 ## 0.0.5 — 2026-10-23
+
 Split Explorer joins the Orbit collaboration suite: dragging works like normal dragging, archiving keeps folder paths and every drop can be undone.
 
 ### Added
 
-- **Archiving keeps the folder path.** Items dropped into the archive folder (the new **Archive folder** setting, `Archive` by default) from outside it, or archived with the new menu item **Archive (keep the folder path)**, go to `Archive/<their path>`. Existing archived folders are reused and merged into one by one, missing ones are created, an emptied source folder is removed, and a taken file name gets ` (归档 YYYY-MM-DD)` (in English ` (archived YYYY-MM-DD)`) and then a number. Nothing is ever overwritten.
+- **Archiving keeps the folder path.** Items dropped into the archive folder (the new **Archive folder** setting, `Archive` by default) from outside it, or archived with the new menu item **Archive (keep the folder path)**, go to `Archive/<their path>`. Existing archived folders are reused and merged into one by one, missing ones are created, an emptied source folder is removed, and a taken file name gets a space and `(归档 YYYY-MM-DD)` (in English `(archived YYYY-MM-DD)`) and then a number. Nothing is ever overwritten.
 - **Every drop is one undoable change.** The history records the files and folders a drop moved, created or removed together with its property and rule changes. **Undo** moves the items back, removes the folders the drop created when they are empty and restores properties and rules; it refuses, and moves nothing, when an item is gone or its old place is taken. A notice after a drop between the lists or into the archive offers **Undo**.
 - **Suite adaptation.** With Orbit Identity running, the language follows its setting live and the history names changes by the member's GitHub login. With Orbit Sync sharing the plugin's settings, the settings page marks team settings with **Team**, says who manages them and locks them on members' devices; team settings received from Orbit Sync apply at once (`onExternalSettingsChange`). Without the other Orbit plugins nothing changes.
 

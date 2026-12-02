@@ -5,6 +5,7 @@
 Diagrams 的重要变化，按时间倒序排列。常规发布只提升版本号的最后一位；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
 ## Unreleased
+
 面向 Orbit Collab 0.1.0（尚未发布；以下改动属于它的开发版，最新为 0.1.0-dev.12）。Obsidian 1.15 改用自己的渲染器 Pele 绘制图表，不再使用 Mermaid；Diagrams 现在让 Pele 绘制的图表沿用 Mermaid 版本的外观，Pele 的缩放按钮也只在需要时出现。
 
 ### 开发版 0.1.0-dev.12
@@ -73,6 +74,7 @@ Diagrams 的重要变化，按时间倒序排列。常规发布只提升版本�
 - **包装 Pele 而不是复制（0.1.0-dev.5）。** 插件的 `pele` 对象继承 Obsidian 的 Pele，而不是一份冻结的副本，因此 Pele 或 Obsidian 之后添加的属性仍然可用，向它写入也不再报错。
 
 ## 0.0.2 — 2026-10-27
+
 Diagrams 加入 Orbit 协作套件，随 Orbit Collab 0.0.5 发布。
 
 ### 新增

@@ -65,7 +65,7 @@ export function floorOf(name, unit, floors = PERF_FLOORS) {
 
 export function comparePerf({ before = null, after = null, budgets = {} } = {}) {
   const ratio = Number(budgets.regressionRatio) || PERF_REGRESSION_RATIO;
-  const floors = { ...PERF_FLOORS, ...(budgets.floors || {}) };
+  const floors = { ...PERF_FLOORS, ...budgets.floors };
   const limits = budgets.metrics || {};
   const names = [...new Set([...Object.keys(before?.metrics || {}), ...Object.keys(after?.metrics || {}), ...Object.keys(limits)])].sort();
   return names.map(name => {

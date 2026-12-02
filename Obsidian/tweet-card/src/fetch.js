@@ -17,7 +17,7 @@ function nodeDeps() {
     const dns = require('node:dns');
     const net = require('node:net');
     if (typeof https?.request === 'function' && typeof dns?.lookup === 'function') return { https, http, dns, net };
-  } catch (_) {}
+  } catch {}
   return null;
 }
 
@@ -103,8 +103,8 @@ function singleHop({ url, headers, addrs, maxBytes, truncate, signal, httpsReque
       settled = true;
       signal?.removeEventListener('abort', onAbort);
       if (err) {
-        try { activeRes?.destroy(); } catch (_) {}
-        try { req?.destroy(); } catch (_) {}
+        try { activeRes?.destroy(); } catch {}
+        try { req?.destroy(); } catch {}
         reject(err);
       } else {
         resolve(value);
@@ -239,7 +239,7 @@ async function request(url, opts = {}) {
 
 function fixedHostRequest(url, { headers, timeout = REQUEST_TIMEOUT_MS } = {}) {
   let parsed;
-  try { parsed = new URL(url); } catch (_) { return Promise.reject(new Error('blocked-url')); }
+  try { parsed = new URL(url); } catch { return Promise.reject(new Error('blocked-url')); }
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port || !FIXED_API_HOSTS.has(parsed.hostname)) {
     return Promise.reject(new Error('blocked-url'));
   }
@@ -251,7 +251,7 @@ function isRefusal(error) {
 }
 
 function jsonOf(response) {
-  try { return response.json; } catch (_) { return null; }
+  try { return response.json; } catch { return null; }
 }
 
 function headersOf(response) {

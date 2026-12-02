@@ -16,9 +16,8 @@ const boardLayout = require("../board-layout");
 const taskGraph = require("../task-graph");
 const storePages = require("../store-pages");
 const { moveStore } = require("../store-move");
-const { packIndex, packBody, settleTimes } = require("../../orbit-core/collab/pack.js");
+const { settleTimes } = require("../../orbit-core/collab/pack.js");
 const { captureAnchor } = require("../../orbit-core/collab/comment-anchor.js");
-const tally = require("../../orbit-core/collab/decisions-tally.js");
 
 const DEVICE_ID = "11111111-1111-4111-8111-111111111111";
 const DAY_MS = 86400000;

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
 import { createRequire } from "node:module";
@@ -61,7 +60,7 @@ function makeElement(tag = "div", opts = {}) {
       },
     },
     dataset: {},
-    attributes: { ...(opts.attr || {}) },
+    attributes: { ...opts.attr },
     textContent: opts.text || "",
     disabled: false,
     hidden: false,
@@ -374,7 +373,7 @@ function loadIdentityPlugin(app, obsidian, opts = {}) {
     validateDevice,
     TEAM_DEFAULTS,
     DECISION_FORMAT,
-    ...(opts.coreOverrides || {}),
+    ...opts.coreOverrides,
   };
   overrides["../../orbit-core/collab/journal"] = fakeCore;
   const factory = new vm.Script(`(function(require, module, exports) { ${source}\n})`, { filename: "plugin.js" }).runInContext(sandbox);
@@ -392,7 +391,7 @@ function loadIdentityPlugin(app, obsidian, opts = {}) {
   const plugin = new mod.exports();
   plugin.app = app;
   plugin.manifest = { id: "orbit-identity", version: "0.1.0-dev.7" };
-  plugin.loadData = async () => ({ language: "en", ...(opts.settings || {}) });
+  plugin.loadData = async () => ({ language: "en", ...opts.settings });
   plugin.saveData = async (d) => { opts.savedSettings?.push(d); };
   app.plugins.plugins["orbit-identity"] = plugin;
   return { plugin, localStorageMap, PluginClass: mod.exports };
@@ -527,11 +526,11 @@ test("V3-13, V3-14, V3-15, V3-29: unified review permissions, empty-FM banner, f
     api: {
       isAdmin: (id) => currentAdmin && id === "bob",
       get: (kind, id) => kind === "decision" ? decisions.get(id) || null : ballots.get(id) || null,
-      async mutate(kind, id, patch, opts) {
+      async mutate(kind, id, patch) {
         mutations.push({ kind, id, patch, actor: currentActor });
         if (kind === "decision") {
           const prev = decisions.get(id);
-          const next = { id, kind, heads: [`h${mutations.length + 1}`], values: { owner: currentActor, ...(prev?.values || {}), ...patch }, conflicts: {} };
+          const next = { id, kind, heads: [`h${mutations.length + 1}`], values: { owner: currentActor, ...prev?.values, ...patch }, conflicts: {} };
           decisions.set(id, next);
           return next;
         }
@@ -1371,7 +1370,7 @@ test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded Orb
                 from: changes.mapPos(m.from, 1),
                 to: changes.mapPos(m.to, -1),
               })),
-              map(nextChanges) {
+              map() {
                 decorationMapCalls++;
                 return this;
               },
@@ -1403,7 +1402,7 @@ test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded Orb
     "../orbit-core/ui/live-editor": liveEditorMod,
     "../../orbit-core/ui/live-editor": liveEditorMod,
   };
-  const { IdentityExtension, liveMentionExtension } = loadLocal(path.join(collabDir, "identity-extension.js"), obsidian, {
+  const { liveMentionExtension } = loadLocal(path.join(collabDir, "identity-extension.js"), obsidian, {
     core,
     overrides: extOverrides,
   });
@@ -1462,7 +1461,7 @@ test("V2-ARCH-06 & PERF-04 (#90.3, #93.5): getLiveEditorFacet skips embedded Orb
   };
   const liveField = obsidian.editorLivePreviewField;
   const infoField = obsidian.editorInfoField;
-  const mentionExt = liveMentionExtension(extPlugin);
+  liveMentionExtension(extPlugin);
   assert.ok(capturedMentionClass);
 
   const embeddedMentionView = {

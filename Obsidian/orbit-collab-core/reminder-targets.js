@@ -28,7 +28,7 @@ async function revealThread(app, { topicId, commentId = "", comments = null, pat
   const api = pluginApi(app, "orbit-comments");
   let failure = null;
   if (typeof api?.reveal === "function") {
-    try { const result = await api.reveal({ ...(options || {}), topicId, commentId }); if (result?.ok !== false) return result; }
+    try { const result = await api.reveal({ ...options, topicId, commentId }); if (result?.ok !== false) return result; }
     catch (error) { failure = error; }
   }
   let location = null;

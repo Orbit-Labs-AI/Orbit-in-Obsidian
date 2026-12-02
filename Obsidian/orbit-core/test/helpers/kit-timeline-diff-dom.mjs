@@ -346,7 +346,7 @@ export function makeDom({ width = 800, dark = false, elementCostMs = 0 } = {}) {
         [Symbol.iterator]() { return this._names()[Symbol.iterator](); },
       };
     }
-    _track(entry, type, added) {}
+    _track() {}
     get attributes() { return [...this._attributes].map(([name, value]) => ({ name, value })); }
     getAttribute(name) { return this._attributes.has(name.toLowerCase()) ? this._attributes.get(name.toLowerCase()) : null; }
     setAttribute(name, value) { this._attributes.set(name.toLowerCase(), String(value)); }

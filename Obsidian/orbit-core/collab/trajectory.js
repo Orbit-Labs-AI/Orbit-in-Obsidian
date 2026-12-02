@@ -45,7 +45,7 @@ function cachedListing(api, kind) {
   let records = [];
   try { records = api?.list?.(kind) || []; } catch { records = []; }
   const entry = { revision, records, byDecision: null };
-  if (revision !== null) listings.set(api, { ...(cache || {}), [kind]: entry });
+  if (revision !== null) listings.set(api, { ...cache, [kind]: entry });
   return entry;
 }
 function journalListing(api, kind) { return cachedListing(api, kind).records; }
@@ -717,7 +717,7 @@ async function decisionTimeline(api, id) {
   const ballots = decisionRecords(api, "ballot", id), orderedBallots = new Map(ballots.map(record => [record, inOrder(record.history)])), decisionEvents = inOrder(decision.history);
   const ballotAt = (record, at) => {
     let state = null;
-    for (const event of orderedBallots.get(record)) { if (atOf(event.at) > at) break; state = { ...(state || {}), ...(event.patch || {}) }; }
+    for (const event of orderedBallots.get(record)) { if (atOf(event.at) > at) break; state = { ...state, ...event.patch }; }
     return state;
   };
   const resultOf = (definition, at) => {
@@ -764,7 +764,7 @@ async function decisionTimeline(api, id) {
   for (const record of ballots) {
     let previous = null;
     for (const event of orderedBallots.get(record)) {
-      const state = { ...(previous || {}), ...(event.patch || {}) }, at = atOf(event.at);
+      const state = { ...previous, ...event.patch }, at = atOf(event.at);
       const same = previous && stable(previous.choices) === stable(state.choices) && Boolean(previous.withdrawn) === Boolean(state.withdrawn) && (previous.otherText || "") === (state.otherText || "");
       if (!same) {
         const change = state.withdrawn ? "withdrawn" : previous && !previous.withdrawn ? "changed" : "cast", definition = definitionAt(at);

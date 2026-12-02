@@ -86,7 +86,7 @@ class OrbitProjectsPlugin extends Plugin {
     this.activeSettingsActor = actor.toLowerCase();
     this.expectedLogin = prefs?.expectedLogin || "";
     this.localDisconnected = Boolean(prefs?.disconnected);
-    this.settings = settingsFrom({ ...plainObject(this.storedData), ...(prefs || {}) }, this.settings?.apiBase || this.loadLocalApiBase());
+    this.settings = settingsFrom({ ...plainObject(this.storedData), ...prefs }, this.settings?.apiBase || this.loadLocalApiBase());
   }
   syncActorSettings() {
     if (!this.active) return false;
@@ -98,7 +98,7 @@ class OrbitProjectsPlugin extends Plugin {
     if (switched) this.connection.resetSession();
     const prefs = this.loadDevicePrefs(nextActor);
     const stored = plainObject(this.storedData);
-    this.settings = settingsFrom(switched && !prefs ? { ...stored, source: "" } : { ...stored, ...(prefs || {}) }, this.settings.apiBase);
+    this.settings = settingsFrom(switched && !prefs ? { ...stored, source: "" } : { ...stored, ...prefs }, this.settings.apiBase);
     this.expectedLogin = prefs?.expectedLogin || "";
     this.localDisconnected = Boolean(prefs?.disconnected);
     return true;
@@ -487,7 +487,7 @@ class OrbitProjectsPlugin extends Plugin {
     if (!this.active) return;
     this.storedData = plainObject(loaded);
     const prefs = this.loadDevicePrefs(this.actor());
-    const next = settingsFrom({ ...this.storedData, ...(prefs || {}) }, this.settings.apiBase);
+    const next = settingsFrom({ ...this.storedData, ...prefs }, this.settings.apiBase);
     if (JSON.stringify(next) === JSON.stringify(this.settings)) return;
     this.settings = next;
     this.changed("settings");

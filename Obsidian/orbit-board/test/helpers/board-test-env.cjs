@@ -1,6 +1,5 @@
 "use strict";
 
-const fs = require("node:fs");
 const path = require("node:path");
 const { createSandbox } = require("../../../orbit-collab-core/test/load.cjs");
 
