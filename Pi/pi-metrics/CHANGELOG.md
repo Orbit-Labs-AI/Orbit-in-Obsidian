@@ -4,6 +4,16 @@ English | [简体中文](./CHANGELOG.zh-CN.md)
 
 User-visible changes to Pi Metrics. Measurement schema versions are independent of package release versions.
 
+## 0.0.13 — 2026-12-03
+
+### Changed
+
+- The Translator receipt parser reuses the strict number and object guards of the agent parser instead of a second copy, and types used only inside a module are no longer exported. A `knip.jsonc` tells the unused-code check that the type check takes `@types/node` from the installed Pi. Runtime behavior, measurement schemas and settings are unchanged.
+
+### Notes
+
+- Upgrading from 0.0.12 is optional.
+
 ## 0.0.12 — 2026-12-02
 
 ### Added

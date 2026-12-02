@@ -1,5 +1,6 @@
 import type { Usage } from "@earendil-works/pi-ai";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+import { finite, integer, object } from "./agents.ts";
 import type { Totals } from "./metrics.ts";
 
 /** Translator owns these non-context receipts. Metrics only reads them, never legacy outcome aggregates. */
@@ -20,7 +21,7 @@ interface ReportedUsage {
   unreported: number;
   totals: Totals | null;
 }
-export interface TranslatorGroup extends ReportedUsage {
+interface TranslatorGroup extends ReportedUsage {
   provider: string;
   model: string;
   direction: TranslatorReceipt["direction"];
@@ -33,9 +34,6 @@ export interface TranslatorSummary extends ReportedUsage {
   conflicts: number;
 }
 
-const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
-const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= Number.MAX_SAFE_INTEGER;
-const integer = (n: unknown): n is number => finite(n) && Number.isSafeInteger(n);
 // Bounded labels, not terminal commands. No coercion of arbitrary objects to display strings.
 const label = (s: unknown): s is string => typeof s === "string" && s.trim().length > 0 && s.length <= 256 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(s);
 const keys = ["version", "requestId", "provider", "model", "usage", "status", "direction", "nativeAccounting"] as const;
