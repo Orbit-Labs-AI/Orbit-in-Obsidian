@@ -222,9 +222,21 @@ export function protectLiterals(text, options) {
 // Every placeholder must come back exactly once. English and Chinese word order
 // may move an inline literal; code blocks on their own lines keep their order in
 // a prompt (`ordered`), while display-only Chinese may move any of them.
+// The placeholders of one protection run, in the order a global search for
+// `<prefix>\d+__` finds them.
+const PLACEHOLDER_TAIL = /\d+__/y;
+function placeholdersOf(text, prefix) {
+  const found = [];
+  for (let at = text.indexOf(prefix); at >= 0; at = text.indexOf(prefix, at)) {
+    PLACEHOLDER_TAIL.lastIndex = at + prefix.length;
+    const tail = PLACEHOLDER_TAIL.exec(text);
+    if (tail) { found.push(prefix + tail[0]); at = PLACEHOLDER_TAIL.lastIndex; } else at += 1;
+  }
+  return found;
+}
 function restoreLiterals({ prefix, literals, expectedOrder }, translated, { ordered = true } = {}) {
   if (!/^__PT_[a-f0-9]{8}_$/.test(prefix)) throw new Error("Invalid literal protection state");
-  const found = [...translated.matchAll(new RegExp(`${prefix}\\d+__`, "g"))].map((m) => m[0]);
+  const found = placeholdersOf(translated, prefix);
   const expected = literals.map(({ token }) => token);
   if (JSON.stringify(found.toSorted()) !== JSON.stringify(expected.toSorted())) {
     throw new Error("Translator changed, omitted, or duplicated protected literals");

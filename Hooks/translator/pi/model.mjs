@@ -48,3 +48,22 @@ export function translationOptions(model, config, signal) {
     cacheRetention: "none", sessionId: randomUUID(), maxRetries: 0,
   };
 }
+
+// The completion behind each part of one translation, input and output alike.
+// `names` keeps the model that answered and its thinking level for the record,
+// and once a part fell back, the model it fell back from; parts run at once, so
+// a record that fell back names the fallback model. `onRequest` runs before each
+// request is sent; the usage receipts record it under `direction`.
+export function translationRequest(ctx, names, { assertCurrent, onRequest, usage, direction }) {
+  return (fallback) => async (context, { config, signal }) => {
+    assertCurrent();
+    signal.throwIfAborted();
+    const model = translationModel(ctx, config, fallback);
+    const options = translationOptions(model, config, signal);
+    if (fallback) names.fallbackFrom ??= names.model;
+    if (fallback || !names.fallbackFrom) [names.model, names.thinkingLevel] = [`${model.provider}/${model.id}`, options.reasoning ?? "off"];
+    onRequest();
+    return usage ? usage.complete(ctx, model, context, options, direction)
+      : ctx.modelRegistry.streamSimple(model, context, options).result();
+  };
+}

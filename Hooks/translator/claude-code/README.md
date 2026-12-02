@@ -1,6 +1,6 @@
 # Translator for Claude Code
 
-English | [简体中文](README.zh-CN.md)
+English | [简体中文](./README.zh-CN.md)
 
 [![npm](https://img.shields.io/npm/v/@orbit-labs-ai/translator?logo=npm&label=npm)](https://www.npmjs.com/package/@orbit-labs-ai/translator)
 
@@ -24,7 +24,7 @@ This directory is the Claude Code adapter of [Translator](../README.md), package
 
 ## Requirements
 
-- **Claude Code 2.1.292 or newer**, the installer's existing minimum. Version **0.7.3** is verified against CLI **2.1.312** on **2026-10-29**, using isolated local fixtures rather than paid models; see the [0.7.3 record](../docs/testing.md#verification-record-for-073). Claude runtime behavior and settings are unchanged. The `/translator usage` command added in 0.7.2 and its auxiliary receipt contract are Pi-only. The 0.7.0 CLI **2.1.302** and desktop-engine **2.1.299** results (app **2.42304.0**) remain historical; the desktop engine is not newly retested. Optional `agent.spawn` and `session.send` registrations are guarded; missing support does not disable ordinary translation, but those task-input paths need a host that offers the events. The older minimum is not newly verified; [earlier verification records](../docs/testing.md#verification-record-for-0616) remain historical.
+- **Claude Code 2.1.334 or newer**, the installer's minimum since 0.7.4. Version **0.7.4** is verified against CLI **2.1.334** on **2026-12-03**, using isolated local fixtures rather than paid models; see the [0.7.4 record](../docs/testing.md#verification-record-for-074). The `/translator usage` command added in 0.7.2 and its auxiliary receipt contract are Pi-only. The 0.7.0 CLI **2.1.302** and desktop-engine **2.1.299** results (app **2.42304.0**) remain historical; the desktop engine is not newly retested. Optional `agent.spawn` and `session.send` registrations are guarded: a host that refuses them does not disable ordinary translation. Older Claude Code versions keep Translator 0.7.3; [earlier verification records](../docs/testing.md#verification-record-for-073) remain historical.
 - **Node.js 22.19 or newer.**
 - The **complete `translator` directory**, not just this folder: the worker, `bridge.mjs`, imports `../shared/`.
 - Pi is **not** required. The default native backend translates through Claude Code's own isolated `$.model.complete` API, without copying credentials or starting another Claude process.
@@ -61,7 +61,7 @@ Use one loading method at a time: do not add `--plugin-dir` in an account that a
 **`/translator` is the only translation slash command.** With no arguments, it opens a native `Pane` with two groups. **Switches** lists **Input**, **Instruction** and **Output**, each with its state and a one-line hint. **Translation model** lists **Model**, **Thinking** and a **Model ID** field. Every row has a hotkey, so the pane needs no Tab navigation:
 
 | Key | Action |
-|---|---|
+| --- | --- |
 | `1` `2` `3` | Toggle Input, Instruction, Output |
 | `m` | Next model: follow the session, `haiku`, `sonnet`, `opus` (Pi backend: follow Pi's configured default) |
 | `t` | Next thinking level: `low` → `max`, then back to `low` |
@@ -131,9 +131,8 @@ after recording. Cancellation does not change settings or disable future transla
 controller for each translation and cancels old-session work on session refresh.
 A prompt's translation also stops with its `prompt.submit` dispatch, which an
 interrupt (Esc, the desktop app's Stop or Send now) abandons; a prompt typed
-while a turn runs is then handed down untranslated, so it stays queued and the
-engine submits it again (2.1.295) or keeps it (2.1.300), while Cancel and a
-session change drop it. Where a surface draws the session, an answer's
+while a turn runs is then handed down untranslated, so it stays in the engine's
+queue, while Cancel and a session change drop it. Where a surface draws the session, an answer's
 translation of completed answers runs independently (selection steps start before
 the choice is answered) and stops only for Cancel: an interrupt, a session
 change, or a plugin's `$.turn.abort` of a later turn, leaves it alone, and the mod
@@ -163,7 +162,7 @@ cancel binding.
 
 The maximum is two plugin-level completion attempts per part, including a rejected-token-cap correction. This is not an HTTP-attempt limit: Claude internally retries some transport failures; the real fixture observed three failed HTTP requests in the first completion and one successful fallback request. Explicit cancellation, local configuration/allowlist/storage errors and literal-restoration failures never retry.
 
-Native completions run at the effective translator `thinkingLevel` effort (file default `medium`, or `/translator thinking`; never the main session's own effort), with a 32,000-token limit shared with thinking (the model's own limit instead when `$.model.complete` refuses 32,000 and names a lower one), and no deadline unless `timeoutMs` is set. An answer goes to the model that answered its step (`TurnStepInput.model`, a fallback model when the engine fell back) unless a translator model is pinned. The pane/status reports the requested thinking; the host handles model support and omits effort for models that take none. `$.session.model()` returns the resolved ID of the main loop's model (`opus` becomes `claude-opus-5-5`, and `opus[1m]` becomes `claude-opus-5-5[1m]`), which `$.model.complete` accepts unchanged; this was checked on 2.1.292 against a local fixture. Because the completion result does not say why a reply stopped, every request carries a random end marker, and a reply without it is rejected as incomplete or truncated. The worker removes the marker before saving or submitting the translation. API, worker or validation failures block input, failed replies are never cached, and continuations are never written to disk.
+Native completions run at the effective translator `thinkingLevel` effort (file default `medium`, or `/translator thinking`; never the main session's own effort), with a 32,000-token limit shared with thinking (the model's own limit instead when `$.model.complete` refuses 32,000 and names a lower one), and no deadline unless `timeoutMs` is set. An answer goes to the model that answered its step (`TurnStepInput.model`, a fallback model when the engine fell back) unless a translator model is pinned. The pane/status reports the requested thinking; the host handles model support and omits effort for models that take none. `$.session.model()` returns the resolved ID of the main loop's model (`opus` becomes `claude-opus-5-5`, and `opus[1m]` becomes `claude-opus-5-5[1m]`), which `$.model.complete` accepts unchanged; this is checked against a local fixture. Because the completion result does not say why a reply stopped, every request carries a random end marker, and a reply without it is rejected as incomplete or truncated. The worker removes the marker before saving or submitting the translation. API, worker or validation failures block input, failed replies are never cached, and continuations are never written to disk.
 
 ### Literal-aware preflight and response safety
 
@@ -255,7 +254,7 @@ await $.session.append({
 
 This `system` row is a **transcript notice**, not a system prompt for the model. The engine gives it an ID and stores it as an informational row in the native JSONL. A `user` row would be hidden like other non-typed input but still **sent to the model**, so the mod never appends one. The `session.append` event, which every stored row passes through, can rewrite rows and so change context; the mod hooks it to note which rows hold reply text, relaying them unchanged, and to store the person's prompt rows in English (see [Translating the submitted prompt](#translating-the-submitted-prompt), [Drawing the Chinese answer](#drawing-the-chinese-answer) and [Drawing the original prompt](#drawing-the-original-prompt)).
 
-The notice holds the full original and translated text, the submitted instruction when there is one, and a request ID and path that match the private local journal. How notices are shown is up to the host: 2.1.292 stores them as `info` rows, which the terminal draws only in the transcript view (Ctrl+O) or with `--verbose`. Only native notices, never the truncated lines of `$.ui.log`, serve as translation records; the Chinese answer is drawn separately.
+The notice holds the full original and translated text, the submitted instruction when there is one, and a request ID and path that match the private local journal. How notices are shown is up to the host: Claude Code stores them as `info` rows, which the terminal draws only in the transcript view (Ctrl+O) or with `--verbose`. Only native notices, never the truncated lines of `$.ui.log`, serve as translation records; the Chinese answer is drawn separately.
 
 ### Translating final answers
 
@@ -331,7 +330,7 @@ The model receives the submitted translation, not a separate copy of your origin
 
 The row can be stored well after `prompt.submit` returns, which only tells that the prompt entered or was queued. A prompt sent while a turn runs is stored in one of two ways:
 
-- **Folded into the running turn,** as a `queued_command` row whose text frames the prompt with lines of the engine's own. This happens with Ctrl+X Ctrl+S or Ctrl+Enter, and with Enter at a tool boundary; on 2.1.294 the row comes by door `delivery`, and the mod matches it by name whatever the door. Its `attachment.prompt` keeps what you typed, as the queue does; its rendering, which the model reads, holds the English.
+- **Folded into the running turn,** as a `queued_command` row whose text frames the prompt with lines of the engine's own. This happens with Ctrl+X Ctrl+S or Ctrl+Enter, and with Enter at a tool boundary; the mod matches the row by name whatever door it comes by. Like a prompt row, the stored row holds the English: both its `attachment.prompt` and its rendering, which the model reads.
 - **As the next turn's own prompt row** (door `prompt`), when the turn ends first.
 
 Both match when the original fills whole lines of the row's text, never part of a longer prompt; identical English from different originals no longer confuses them, since rows are matched by what you typed. A translation waits until its row is stored, at most 20 per session, and is forgotten if a plugin below drops the prompt. As a safety net for a row stored in a shape not recognized here, a prompt row from the person that shows exactly the English of a waiting translation gets its original drawn too.
@@ -428,13 +427,13 @@ pane/command/button updates, persistent and memory-only queues, failed updates,
 stale session callbacks and repeated answer endings. Cancellation tests cover
 pending worker/model/finish phases and discarded late results; the separate
 real-host fixtures distinguish explicit output cancellation from ordinary headless interruption in both backends. No paid
-model calls are made by these fixtures. The [0.7.3 verification record](../docs/testing.md#verification-record-for-073)
-records the full suite on CLI 2.1.312, including **61 native plugin tests** with
+model calls are made by these fixtures. The [0.7.4 verification record](../docs/testing.md#verification-record-for-074)
+records the full suite on CLI 2.1.334, including **61 native plugin tests** with
 zero failures/skips. The missing-icon warning and marketplace advice remain
 non-gating; no marketplace acceptance or registry publication is implied.
 The [0.7.0 verification record](../docs/testing.md#verification-record-for-070)
 retains the earlier CLI and bundled desktop-engine evidence; that engine and
-manual GUI acceptance were not rerun for 0.7.2 or 0.7.3.
+manual GUI acceptance were not rerun for 0.7.2 to 0.7.4.
 
 To remove the mod, delete the `translator` link under each account's `skills/` directory and restart Claude Code. Keep the shared `translator` directory if Pi still uses it. Local records and caches are not deleted automatically.
 

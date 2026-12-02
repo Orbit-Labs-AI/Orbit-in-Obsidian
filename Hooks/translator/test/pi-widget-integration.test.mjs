@@ -299,61 +299,59 @@ test("real Pi TUI: installed below-editor toggles respond to raw mouse events wi
       for (const setting of ["input", "instruction", "output"]) await session.prompt(`/translator ${setting} on`);
     });
 
-    // Stacking is a Pi 1.4.0 feature; the same fixture still runs on Pi 1.3.0.
-    if (typeof mode.pushExtensionDialog === "function") {
-      await t.test("closing Translator restores the previous native dialog, not the editor", async () => {
-        const other = mode.showExtensionSelector("Other extension", ["Continue"]);
-        const selector = tui.getFocusedComponent();
+    assert.equal(typeof mode.pushExtensionDialog, "function", "Pi stacks extension dialogs");
+    await t.test("closing Translator restores the previous native dialog, not the editor", async () => {
+      const other = mode.showExtensionSelector("Other extension", ["Continue"]);
+      const selector = tui.getFocusedComponent();
+      const open = session.prompt("/translator");
+      await new Promise(setImmediate);
+      const mounted = panel;
+      assert.equal(tui.getFocusedComponent(), mounted);
+      assert.equal(mode.extensionDialogs.length, 2);
+      terminal.input("\x1b");
+      await open;
+      assert.equal(panel, undefined);
+      assert.deepEqual(mounted.render(100), []);
+      assert.equal(tui.getFocusedComponent(), selector);
+      assert.equal(mode.extensionDialogs.length, 1);
+      assert.equal(editor.getText(), "保留这个草稿");
+      terminal.input("\r");
+      assert.equal(await other, "Continue", "The hidden dialog remains answerable");
+      assert.equal(tui.getFocusedComponent(), editor);
+      assert.equal(mode.extensionDialogs.length, 0);
+    });
+
+    // SDK lifecycle invalidation with the UI retained. InteractiveMode's full
+    // /reload additionally resets all extension UI; it is not simulated here.
+    for (const boundary of ["tree navigation", "reload"]) {
+      await t.test(`SDK ${boundary} closes a hidden Translator panel without stealing another dialog's focus`, async () => {
+        const leaf = manager.getLeafId();
         const open = session.prompt("/translator");
         await new Promise(setImmediate);
-        const mounted = panel;
-        assert.equal(tui.getFocusedComponent(), mounted);
+        const stale = panel;
+        assert.equal(tui.getFocusedComponent(), stale);
+        const other = mode.showExtensionSelector("Other extension", ["Continue"]);
+        const selector = tui.getFocusedComponent();
+        assert.notEqual(selector, stale);
         assert.equal(mode.extensionDialogs.length, 2);
-        terminal.input("\x1b");
+        if (boundary === "reload") await session.reload();
+        else await session.navigateTree(rootId, { summarize: false });
         await open;
         assert.equal(panel, undefined);
-        assert.deepEqual(mounted.render(100), []);
         assert.equal(tui.getFocusedComponent(), selector);
-        assert.equal(mode.extensionDialogs.length, 1);
+        assert.deepEqual(mode.extensionDialogs.map(({ component }) => component), [selector]);
+        const count = manager.getEntries().length;
+        stale.handleInput("\r");
+        assert.equal(manager.getEntries().length, count, "Stale callbacks cannot change settings");
+        assert.deepEqual(stale.render(100), []);
         assert.equal(editor.getText(), "保留这个草稿");
         terminal.input("\r");
-        assert.equal(await other, "Continue", "The hidden dialog remains answerable");
+        assert.equal(await other, "Continue");
         assert.equal(tui.getFocusedComponent(), editor);
         assert.equal(mode.extensionDialogs.length, 0);
+        if (boundary === "tree navigation") await session.navigateTree(leaf, { summarize: false });
+        assert.deepEqual(session.messages, messages);
       });
-
-      // SDK lifecycle invalidation with the UI retained. InteractiveMode's full
-      // /reload additionally resets all extension UI; it is not simulated here.
-      for (const boundary of ["tree navigation", "reload"]) {
-        await t.test(`SDK ${boundary} closes a hidden Translator panel without stealing another dialog's focus`, async () => {
-          const leaf = manager.getLeafId();
-          const open = session.prompt("/translator");
-          await new Promise(setImmediate);
-          const stale = panel;
-          assert.equal(tui.getFocusedComponent(), stale);
-          const other = mode.showExtensionSelector("Other extension", ["Continue"]);
-          const selector = tui.getFocusedComponent();
-          assert.notEqual(selector, stale);
-          assert.equal(mode.extensionDialogs.length, 2);
-          if (boundary === "reload") await session.reload();
-          else await session.navigateTree(rootId, { summarize: false });
-          await open;
-          assert.equal(panel, undefined);
-          assert.equal(tui.getFocusedComponent(), selector);
-          assert.deepEqual(mode.extensionDialogs.map(({ component }) => component), [selector]);
-          const count = manager.getEntries().length;
-          stale.handleInput("\r");
-          assert.equal(manager.getEntries().length, count, "Stale callbacks cannot change settings");
-          assert.deepEqual(stale.render(100), []);
-          assert.equal(editor.getText(), "保留这个草稿");
-          terminal.input("\r");
-          assert.equal(await other, "Continue");
-          assert.equal(tui.getFocusedComponent(), editor);
-          assert.equal(mode.extensionDialogs.length, 0);
-          if (boundary === "tree navigation") await session.navigateTree(leaf, { summarize: false });
-          assert.deepEqual(session.messages, messages);
-        });
-      }
     }
 
     await t.test("real layout clips/wraps safely and routes clicks after resizing and scrolling", () => {

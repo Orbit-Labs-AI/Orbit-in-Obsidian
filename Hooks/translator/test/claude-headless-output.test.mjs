@@ -25,7 +25,7 @@ async function eventually(read, check, message) {
 // A minimal public-API probe, with no Translator code or worker involved. A
 // fresh, never-aborted controller is passed to a completion from a host timer;
 // the provider step waits for it just as a one-shot headless notice needs to.
-// On 2.1.302, only the session-start-owned callback survives that step's abort.
+// Only the session-start-owned callback survives that step's abort.
 for (const owner of ['step', 'session']) test(`real Claude headless timer ownership: ${owner}`, {
   skip: version.status !== 0 && 'Claude Code not installed', timeout: 15000,
 }, async (t) => {

@@ -1,8 +1,29 @@
 # 更新日志
 
-[English](CHANGELOG.md) | 简体中文
+[English](./CHANGELOG.md) | 简体中文
 
 Translator 的重要变化，按时间倒序排列。常规发布只提升版本号的最后一位；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
+
+## 0.7.4 — 2026-12-03
+
+### 新增
+
+- 新增 `npm run link-host-types` 和 `tsconfig.json`，让编辑器或语言服务器用已安装的 Pi SDK 检查 `pi/index.ts`。这些链接只在本机，Git 会忽略。
+
+### 变更
+
+- **需要 Pi 1.7.0 和 Claude Code 2.1.334。** 安装器拒绝更早的版本；为 Pi 1.0.4 至 1.6 和 Claude Code 2.1.292 至 2.1.333 保留的测试和代码注释已删除，这些宿主请继续使用 0.7.3。测试遵循新宿主的保证：Pi 在运行输出期间拒绝 `/reload`，在准备提示期间拒绝树导航，因此提示的翻译不会越过它所在的分支；Claude Code 的测试套件现在提供引擎的 `session.append`，因此运行中输入的提示的插件测试总会运行。
+- 在 Claude Code 中，Claude 工作时输入的提示在其 `queued_command` 行中以英文保存，与其他提示行相同，原文照旧绘制在该行下方。模型仍然只读到英文，提示历史保留你输入的文字。
+- 清理 lint 问题，行为不变：去掉多余的正则转义、未使用的绑定和数组复制；历史重新加载检查逐个字段赋值；Pi 入口为控制回调标注类型。字面量扫描器改用固定的正则表达式查找代码块的结束围栏，以及 `<pre>`、`<code>`、`<script>`、`<style>` 原始块的结束标签，不再根据文本拼接正则；与旧扫描器的随机比对未发现差异。Claude 插件测试传入完整的 `command.run` 输入，并有自己的 `tsconfig.json`，语言服务器可以用宿主类型检查它。两份 README 的功能小标题改为真正的标题，Markdown 表格和链接符合仓库规则。技能文件（`SKILL.md`）是提示词，Markdown 检查会跳过它。
+
+### 修复
+
+- 在 Pi 中，带图片的提示重新显示原文卡片。Pi 送达提示行时会缩放并重新编码其中的每张图片（自 Pi 1.5.1 起排队的提示也是如此），并可能附加 `[Image: original …]` 或 `[Image omitted: …]` 这类行；Translator 按图片字节匹配送达的行，因此漏掉了卡片。现在按文本匹配送达的行，文本之后只允许出现 Pi 的图片说明行，并核对图片数量。只有图片不同的两条提示仍然不显示卡片，不做猜测。
+- 在含有多内容块消息（例如粘贴了图片的提示）的 Claude Code 会话中，中文回答和提示原文重新显示。从这样一条消息起，引擎改用块 ID（行 UUID 的前 24 个字符加上块序号）而不是行 UUID 绘制之后的每条消息；绘制内容按 UUID 保存，所以一直没有显示，尽管 `[Translator · Output · display only]` 通知已经写入。现在每个绘制内容也按块 ID 保存；未注明父会话的分支会话也能凭这类 ID 找到它延续的会话。翻译、通知、日志和设置都不变。
+
+### 说明
+
+- 使用隔离的本地 fixture，在未经修改的官方 Pi 1.7.0 和 Claude Code CLI 2.1.334 上验证：1,386 项 Node 测试及 61 项原生 Claude 插件测试通过，零失败／跳过。详见 [0.7.4 验证记录](./docs/testing.md#verification-record-for-074)（英文）。
 
 ## 0.7.3 — 2026-10-29
 
@@ -12,7 +33,7 @@ Translator 的重要变化，按时间倒序排列。常规发布只提升版本
 
 ### 说明
 
-- 运行时代码、偏好、缓存及数据格式均未改变；从 0.7.2 升级为可选。使用隔离的本地 fixture，在未经修改的官方 Pi 1.4.0 和 Claude Code CLI 2.1.312 上验证：1,387 项 Node 测试及 61 项原生 Claude 插件测试通过，零失败／跳过。详见 [0.7.3 验证记录](docs/testing.md#verification-record-for-073)（英文）。
+- 运行时代码、偏好、缓存及数据格式均未改变；从 0.7.2 升级为可选。使用隔离的本地 fixture，在未经修改的官方 Pi 1.4.0 和 Claude Code CLI 2.1.312 上验证：1,387 项 Node 测试及 61 项原生 Claude 插件测试通过，零失败／跳过。详见 [0.7.3 验证记录](./docs/testing.md#verification-record-for-073)（英文）。
 
 ## 0.7.2 — 2026-10-28
 
@@ -27,7 +48,7 @@ Translator 的重要变化，按时间倒序排列。常规发布只提升版本
 
 ### 说明
 
-- 使用隔离的本地 fixture，在未经修改的官方 Pi 1.4.0 和 Claude Code CLI 2.1.311 上验证：1,387 项 Node 测试及 61 项原生 Claude 插件测试通过，零失败／跳过。打包检查明确要求包含新的 `pi/usage.mjs` 辅助模块和完整 MIT 许可证，并排除个人数据、测试及生成的宿主声明。检查、警告和边界见 [0.7.2 验证记录](docs/testing.md#verification-record-for-072)（英文）。
+- 使用隔离的本地 fixture，在未经修改的官方 Pi 1.4.0 和 Claude Code CLI 2.1.311 上验证：1,387 项 Node 测试及 61 项原生 Claude 插件测试通过，零失败／跳过。打包检查明确要求包含新的 `pi/usage.mjs` 辅助模块和完整 MIT 许可证，并排除个人数据、测试及生成的宿主声明。检查、警告和边界见 [0.7.2 验证记录](./docs/testing.md#verification-record-for-072)（英文）。
 - 已有偏好、翻译／缓存契约及 Claude 运行时行为保持不变。无需修改 Pi 核心或迁移配置。更新稳定的已安装副本前，请先完成／取消翻译，保留数据及登记，然后重载 Pi 和 Claude 插件或新建会话。用量收据从新尝试开始，不回填旧记录。GitHub 与 npm 发布独立于本地验证，也不会自动更新已有安装。
 
 ## 0.7.1 — 2026-10-23
@@ -41,7 +62,7 @@ Translator 的重要变化，按时间倒序排列。常规发布只提升版本
 ### 说明
 
 - 发布 GitHub 标签与打包文件，不更新 npm 注册表。安装到全新稳定目录，保留已有 npm 数据／登记，在宿主空闲时重载。克隆安装切换为 npm 布局前，必须保留或明确迁移源码旁的配置与日志，不要盲目套用仅适用于 npm 的改链接步骤。
-- 实际检查和边界见 [0.7.1 验证记录](docs/testing.md#verification-record-for-071)（英文）。Claude 验证器仍有非阻塞的缺少图标警告及 marketplace 建议；物理 GUI／终端和 Linux 验收仍未验证。
+- 实际检查和边界见 [0.7.1 验证记录](./docs/testing.md#verification-record-for-071)（英文）。Claude 验证器仍有非阻塞的缺少图标警告及 marketplace 建议；物理 GUI／终端和 Linux 验收仍未验证。
 
 ## 0.7.0 — 2026-10-18
 
@@ -76,7 +97,7 @@ Translator 的重要变化，按时间倒序排列。常规发布只提升版本
 
 ### 验证与发布状态
 
-- 这是用户明确授权的 **0.7.0 里程碑版本**，package 与插件版本一致。本地检查和验收边界见[验证记录](docs/testing.md#verification-record-for-070)（英文）；GitHub Release 记录发布 PR、合并提交和发布制品。
+- 这是用户明确授权的 **0.7.0 里程碑版本**，package 与插件版本一致。本地检查和验收边界见[验证记录](./docs/testing.md#verification-record-for-070)（英文）；GitHub Release 记录发布 PR、合并提交和发布制品。
 - 测试宿主为 Pi **1.3.0**、Claude Code CLI **2.1.302** 和桌面应用自带引擎 **2.1.299**。已核对官方 Mods API 与生成声明。宿主测试使用隔离的本地模型 fixture；Pi 子代理集成既覆盖真实 SDK 与合成工具，也覆盖官方示例启动的实际子进程。不宣称已验证人工桌面绘制、在线模型质量、任意第三方子代理结构或更早的最低宿主版本。
 
 ## 0.6.16 — 2026-10-16
@@ -103,7 +124,7 @@ Translator 的重要变化，按时间倒序排列。常规发布只提升版本
 
 ### 说明
 
-- 这是例行补丁 **0.6.16**；参见其[验证记录](docs/testing.md#verification-record-for-0616)（英文）。扫描规则和缓存契约均不变，现有缓存和设置继续有效，安装链接也无需更改。Claude Code 会自行加载新的 mod；在桌面应用运行的会话中，新建会话或执行 `/reload-plugins`。在 Pi 中执行 `/reload`。早期版本以英文保存在 Claude Code 提示词历史中的条目，会在 Claude Code 下次以本版本启动时换回原文；Translator 在其中改动哪些内容、以及它在系统临时目录中保留的小型租约文件，见[数据与隐私](README.zh-CN.md#数据与隐私)。更新期间由 0.6.15 的 worker 准备、由新 worker 完成的翻译仍能完成。
+- 这是例行补丁 **0.6.16**；参见其[验证记录](./docs/testing.md#verification-record-for-0616)（英文）。扫描规则和缓存契约均不变，现有缓存和设置继续有效，安装链接也无需更改。Claude Code 会自行加载新的 mod；在桌面应用运行的会话中，新建会话或执行 `/reload-plugins`。在 Pi 中执行 `/reload`。早期版本以英文保存在 Claude Code 提示词历史中的条目，会在 Claude Code 下次以本版本启动时换回原文；Translator 在其中改动哪些内容、以及它在系统临时目录中保留的小型租约文件，见[数据与隐私](./README.zh-CN.md#数据与隐私)。更新期间由 0.6.15 的 worker 准备、由新 worker 完成的翻译仍能完成。
 
 ## 0.6.15 — 2026-10-15
 
@@ -113,7 +134,7 @@ Translator 的重要变化，按时间倒序排列。常规发布只提升版本
 
 ### 说明
 
-- 这是常规补丁 **0.6.15**，详见其[验证记录](docs/testing.md#verification-record-for-0615)（英文）。翻译行为、扫描规则和缓存契约均不变，现有缓存和设置继续有效，安装链接也无需更改。桌面应用的会话不会自行重新加载 mod：更新实际安装副本后，新建会话，或在仍运行 0.6.14 的会话中执行 `/reload-plugins`。Pi 部分没有变化。
+- 这是常规补丁 **0.6.15**，详见其[验证记录](./docs/testing.md#verification-record-for-0615)（英文）。翻译行为、扫描规则和缓存契约均不变，现有缓存和设置继续有效，安装链接也无需更改。桌面应用的会话不会自行重新加载 mod：更新实际安装副本后，新建会话，或在仍运行 0.6.14 的会话中执行 `/reload-plugins`。Pi 部分没有变化。
 
 ## 0.6.14 — 2026-10-14
 
@@ -123,7 +144,7 @@ Translator 的重要变化，按时间倒序排列。常规发布只提升版本
 
 ### 说明
 
-- 这是常规补丁 **0.6.14**，详见其[验证记录](docs/testing.md#verification-record-for-0614)（英文）。扫描规则、提示词和缓存契约均不变，现有缓存和设置继续有效，安装链接也无需更改。更新实际安装副本后，新建 Claude Code 会话，或在仍运行 0.6.13 的会话中执行 `/reload-plugins`：在仍运行旧 mod 的会话里，新 worker 请求的后备调用会像以前一样拦下提示词。Pi 部分没有变化。
+- 这是常规补丁 **0.6.14**，详见其[验证记录](./docs/testing.md#verification-record-for-0614)（英文）。扫描规则、提示词和缓存契约均不变，现有缓存和设置继续有效，安装链接也无需更改。更新实际安装副本后，新建 Claude Code 会话，或在仍运行 0.6.13 的会话中执行 `/reload-plugins`：在仍运行旧 mod 的会话里，新 worker 请求的后备调用会像以前一样拦下提示词。Pi 部分没有变化。
 
 ## 0.6.13 — 2026-10-14
 
@@ -138,7 +159,7 @@ Translator 的重要变化，按时间倒序排列。常规发布只提升版本
 
 ### 说明
 
-- 这是常规补丁 **0.6.13**，详见其[验证记录](docs/testing.md#verification-record-for-0613)（英文）。翻译行为、扫描规则和缓存契约均不变，现有缓存和设置继续有效。更新实际安装副本后，新建 Claude Code 会话，或在仍运行 0.6.12 的会话中执行 `/reload-plugins`。Pi 部分没有变化。
+- 这是常规补丁 **0.6.13**，详见其[验证记录](./docs/testing.md#verification-record-for-0613)（英文）。翻译行为、扫描规则和缓存契约均不变，现有缓存和设置继续有效。更新实际安装副本后，新建 Claude Code 会话，或在仍运行 0.6.12 的会话中执行 `/reload-plugins`。Pi 部分没有变化。
 - 安装链接无需更改：现有的 `skills/translator` 链接就会让 `SKILL.md` 生效。安装器现在也要求源码中存在 `claude-code/SKILL.md`。桌面应用会把命令列表保留一段时间，因此更新后，`/translator` 可能要过几分钟或重启桌面应用，才会出现在新会话的菜单中。
 
 ## 0.6.12 — 2026-10-14
@@ -154,7 +175,7 @@ Translator 的重要变化，按时间倒序排列。常规发布只提升版本
 
 ### 说明
 
-- 这是常规补丁 **0.6.12**，详见其[验证记录](docs/testing.md#verification-record-for-0612)（英文）。扫描规则和缓存契约不变，现有缓存继续有效。除上述 `timeoutMs` 默认值外，行为不变。安装链接无需更改。更新实际安装副本后，在 Pi 执行 `/reload`；仍运行旧代码的 Claude Code 会话执行 `/reload-plugins`。若要去掉沿用的 `30000` 时限，请在重载后删除该字段或改为 `null`：0.6.11 及更早版本不接受 `null`。
+- 这是常规补丁 **0.6.12**，详见其[验证记录](./docs/testing.md#verification-record-for-0612)（英文）。扫描规则和缓存契约不变，现有缓存继续有效。除上述 `timeoutMs` 默认值外，行为不变。安装链接无需更改。更新实际安装副本后，在 Pi 执行 `/reload`；仍运行旧代码的 Claude Code 会话执行 `/reload-plugins`。若要去掉沿用的 `30000` 时限，请在重载后删除该字段或改为 `null`：0.6.11 及更早版本不接受 `null`。
 
 ## 0.6.11 — 2026-10-14
 
@@ -164,7 +185,7 @@ Translator 的重要变化，按时间倒序排列。常规发布只提升版本
 
 ### 说明
 
-- 这是常规补丁 **0.6.11**，只更新文档：代码与 0.6.10 相同，因此 [0.6.10 验证记录](docs/testing.md#verification-record-for-0610)（英文）仍然适用。无需更改配置或安装链接，正在运行的会话也无需重载。
+- 这是常规补丁 **0.6.11**，只更新文档：代码与 0.6.10 相同，因此 [0.6.10 验证记录](./docs/testing.md#verification-record-for-0610)（英文）仍然适用。无需更改配置或安装链接，正在运行的会话也无需重载。
 
 ## 0.6.10 — 2026-10-12
 
@@ -185,7 +206,7 @@ Translator 的重要变化，按时间倒序排列。常规发布只提升版本
 ### 说明
 
 - 这是常规补丁 **0.6.10**。无需更改配置或安装链接。更新实际安装副本后，在 Pi 执行 `/reload`；仍运行旧代码的 Claude Code 会话执行 `/reload-plugins`。原本命中的旧版带版本缓存现在可能需要重新翻译，无需手动清空缓存。
-- 已在 Pi 1.1.0 和 Claude Code 2.1.296 上离线验证：**1,013 项 Node 测试和 48 项 Claude 插件测试通过，无跳过项**。真实 Pi 队列与 Claude 终端历史 / 重放回归使用本地合成模型 fixture。命令及仍存在的宿主 / 版本边界见[验证记录](docs/testing.md#verification-record-for-0610)（英文）。
+- 已在 Pi 1.1.0 和 Claude Code 2.1.296 上离线验证：**1,013 项 Node 测试和 48 项 Claude 插件测试通过，无跳过项**。真实 Pi 队列与 Claude 终端历史 / 重放回归使用本地合成模型 fixture。命令及仍存在的宿主 / 版本边界见[验证记录](./docs/testing.md#verification-record-for-0610)（英文）。
 
 ## 0.6.9 — 2026-10-11
 
@@ -346,7 +367,7 @@ Translator 的重要变化，按时间倒序排列。常规发布只提升版本
 4. 把所有 `AGENT_TRANSLATE_*` 环境变量改名为 `TRANSLATOR_*`。
 5. 重启 Claude Code，并重载 Pi。
 
-详细说明见 [README](README.zh-CN.md#从早期版本升级)。
+详细说明见 [README](./README.zh-CN.md#从早期版本升级)。
 
 ### 新增
 
@@ -365,7 +386,7 @@ Translator 的重要变化，按时间倒序排列。常规发布只提升版本
 - **改名为 Translator：**
 
   | 0.6.0 | 0.6.1 |
-  |---|---|
+  | --- | --- |
   | npm 包 `@orbit-labs-ai/prompt-translate` | `@orbit-labs-ai/translator` |
   | npm 安装命令 `prompt-translate` | `translator install` |
   | `agent-translate input\|language\|output\|cache` | `translator input\|instruction\|output\|cache` |

@@ -114,7 +114,11 @@ async function fixture(t, { secondTool = false } = {}) {
 for (const behavior of ["steer", "followUp"]) test(`real Pi ${behavior}: no original while a tool keeps the translated prompt queued; one card after each delivered user row`, options, async (t) => {
   const f = await fixture(t);
   const original = "请检查排队的请求。";
+  // Pi delivers the first image and stands its note "[Image omitted: ...]" in for
+  // the second, which it cannot decode: the card still finds its row.
   const images = [{ type: "image", mimeType: "image/png",
+    data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==" },
+  { type: "image", mimeType: "image/png",
     data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/wtcAAAAASUVORK5CYII=" }];
   assert.equal(await f.session[behavior](original, images), "queued");
   assert.equal(await f.session[behavior](original, images), "queued");
@@ -133,14 +137,16 @@ for (const behavior of ["steer", "followUp"]) test(`real Pi ${behavior}: no orig
     assert.equal(f.timeline[index - 1].kind, "user", "The card follows its user row, before any later message");
     const row = f.manager.getEntry(card.data.userMessageId);
     assert.equal(row.message, f.timeline[index - 1].message);
-    assert.deepEqual(row.message.content.filter((part) => part.type === "image"), images, "Queue delivery keeps the original image bytes");
-    assert.equal(card.data.imageCount, 1);
+    assert.deepEqual(row.message.content.filter((part) => part.type === "image"), images.slice(0, 1),
+      "Pi normalizes queued images at delivery as it does an idle prompt's");
+    assert.match(textOf(row.message), /^Please check the queued request\.\n\n\[Image omitted: [^\n]*\]$/u);
+    assert.equal(card.data.imageCount, 2);
     assert.equal(card.parentId, row.id, "Persistent history has the same user-then-original order");
     assert.equal(card.data.original, original);
   }
   assert.equal(new Set(cards(f.manager).map((entry) => entry.data.requestId)).size, 2);
   assert.ok(!JSON.stringify(f.session.messages).includes(original));
-  const translatedUsers = f.session.messages.filter((message) => message.role === "user" && textOf(message) === "Please check the queued request.");
+  const translatedUsers = f.session.messages.filter((message) => message.role === "user" && textOf(message).startsWith("Please check the queued request.\n\n"));
   assert.equal(translatedUsers.length, 2, "Display code neither duplicates a message nor triggers a turn");
   const after = cards(f.manager).length;
   await f.session.reload();
@@ -171,23 +177,19 @@ test("real Pi steer into a long task: the card follows its delivered row while t
   assert.deepEqual(f.errors, []);
 });
 
-for (const boundary of ["discard", "reload"]) test(`real Pi queued success ${boundary}: no stale original is attached to later identical English`, options, async (t) => {
+// Pi refuses a reload while the run that holds the queue streams, so clearing the
+// queue is the one way a translated prompt leaves it undelivered.
+test("real Pi queued success discard: no stale original is attached to later identical English", options, async (t) => {
   const f = await fixture(t);
   assert.equal(await f.session.steer("请丢弃这条请求。"), "queued");
   assert.equal(cards(f.manager).length, 0);
-  if (boundary === "discard") f.session.clearQueue();
-  else {
-    // Start reload/abort before releasing the signal-ignoring fixture tool.
-    // The queued input must not publish through the replacement runtime.
-    const reloading = f.session.reload();
-    f.releaseTool.resolve();
-    await reloading;
-  }
+  f.session.clearQueue();
+  await assert.rejects(f.session.reload(), /Wait for the current response to finish/);
   assert.equal(cards(f.manager).length, 0);
   f.releaseTool.resolve();
   await f.running;
   await f.session.prompt("Please check the queued request.", { source: "extension" });
-  assert.equal(cards(f.manager).length, 0, "Undelivered/reload-invalidated originals stay journal/cache-only");
+  assert.equal(cards(f.manager).length, 0, "Undelivered originals stay journal/cache-only");
   assert.deepEqual(f.errors, []);
 });
 

@@ -52,7 +52,7 @@ function session(dir, env, args, { sessionId = randomUUID(), pluginDir } = {}) {
       let event;
       try { event = JSON.parse(buffer.slice(0, end)); } catch { continue; }
       events.push(event);
-      for (const waiter of [...waiters]) if (waiter.test(event)) { waiters.splice(waiters.indexOf(waiter), 1); waiter.resolve(event); }
+      for (const waiter of waiters.slice()) if (waiter.test(event)) { waiters.splice(waiters.indexOf(waiter), 1); waiter.resolve(event); }
     }
   });
   child.stderr.on("data", (chunk) => { stderr += chunk; });
@@ -131,7 +131,7 @@ test("real Claude, as the desktop app lists and starts a new session: /translato
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   // A parent session started with --bare or --safe-mode would hand these down.
-  const { CLAUDE_CODE_SIMPLE, CLAUDE_CODE_SAFE_MODE, ...inherited } = process.env;
+  const { CLAUDE_CODE_SIMPLE: _simple, CLAUDE_CODE_SAFE_MODE: _safeMode, ...inherited } = process.env;
   const env = {
     ...inherited, HOME: dir, CLAUDE_CONFIG_DIR: join(dir, "claude"), ANTHROPIC_API_KEY: "offline-fixture-only", ANTHROPIC_AUTH_TOKEN: "",
     ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.address().port}`, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_TELEMETRY: "1",

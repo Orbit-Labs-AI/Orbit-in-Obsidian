@@ -266,8 +266,12 @@ function parentOf(sessionId, candidates) {
 // The session whose journal links a row a fork draws (`seen`): a fork that names no
 // parent (--fork-session, the desktop app's Rewind) is tied to one by row identity,
 // never by time. The project's sessions are read newest first, within a budget.
+// A row drawn under a block id (after a message with several blocks, such as a
+// prompt with an image) keeps only the first 24 characters of its uuid.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 function holderOf(seen, candidates) {
-  const rows = Array.isArray(seen) ? seen.filter((row) => typeof row === "string" && ROW.test(row)).slice(-100) : [];
+  const rows = Array.isArray(seen) ? seen.filter((row) => typeof row === "string" && ROW.test(row)).slice(-100)
+    .map((row) => UUID.test(row) ? row.slice(0, 24) : `${row}"`) : [];
   let bytes = 0;
   for (const id of rows.length ? candidates.slice(0, 50) : []) {
     let text;
@@ -275,7 +279,7 @@ function holderOf(seen, candidates) {
       if ((bytes += statSync(journalPath(id)).size) > 64 * 1024 * 1024) return undefined;
       text = readFileSync(journalPath(id), "utf8");
     } catch { continue; }
-    if (rows.some((row) => text.includes(`"linkedRow":"${row}"`))) return id;
+    if (rows.some((row) => text.includes(`"linkedRow":"${row}`))) return id;
   }
 }
 // The sessions a conversation continues, nearest first: a branch of a branch, a
