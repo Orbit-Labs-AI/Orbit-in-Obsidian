@@ -10,6 +10,7 @@ export const TOOLS = {
   // See Pi/rich-markdown/docs/provenance.md; do not synthesize older release tags.
   'rich-markdown': { directory: 'Pi/rich-markdown', branch: 'rich-markdown', baseline: '0.0.3', manifests: ['package.json', 'package-lock.json'] },
   'pi-notify': { directory: 'Pi/pi-notify', branch: 'pi-notify', baseline: '0.0.0', manifests: ['package.json'] },
+  'pi-antigravity': { directory: 'Pi/pi-antigravity', branch: 'pi-antigravity', baseline: '0.0.0', manifests: ['package.json', 'package-lock.json'] },
   // Orbit Personal: five Obsidian plugins for one person's vault, with their own sources (core/ and plugins/). It has
   // one version, in its package, in suite.json and in each plugin's manifest.
   'orbit-personal': { directory: 'Obsidian/orbit-personal', branch: 'orbit-personal', baseline: '0.0.0',
@@ -45,7 +46,26 @@ export const TOOLS = {
   },
 };
 
+const SHARED_PATHS = /^(?:README(?:\.zh-CN)?\.md|AGENTS\.md|CONTRIBUTING\.md|LICENSE|\.gitignore|\.pi-lens\.json|\.oxlintrc\.json|\.markdownlint(?:-cli2)?\.jsonc|\.yamllint\.yaml|\.github\/.*|docs\/.*|scripts\/.*|Obsidian\/orbit-core\/.*)$/;
+const DATED_HEADING = /^## (\S+) (?:—|-) (\d{4}-\d{2}-\d{2})$/;
+
 const ownsPath = (tool, file) => [tool.directory, ...Object.keys(tool.plugins ?? {})].some(directory => file.startsWith(`${directory}/`));
+
+function parseJson(text, label) {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    throw new Error(`Invalid JSON in ${label}`, { cause: error });
+  }
+}
+
+function findDatedHeading(lines, version) {
+  for (let index = 0; index < lines.length; index += 1) {
+    const match = DATED_HEADING.exec(lines[index]);
+    if (match && match[1] === version) return { index, date: match[2] };
+  }
+  return null;
+}
 
 export function parseVersion(version) {
   if (typeof version !== 'string' || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) {
@@ -68,104 +88,154 @@ export function checkVersion(tool, before, after, approvals = []) {
 
 export function releaseNotes(text, version) {
   const lines = text.split('\n');
-  const heading = new RegExp(`^## ${version.replaceAll('.', '\\.')} (?:—|-) \\d{4}-\\d{2}-\\d{2}$`);
-  const start = lines.findIndex(line => heading.test(line));
-  if (start < 0) throw new Error(`Missing dated changelog heading for ${version}`);
-  const end = lines.findIndex((line, index) => index > start && /^## /.test(line));
-  const notes = lines.slice(start + 1, end < 0 ? undefined : end).join('\n').trim();
+  const found = findDatedHeading(lines, version);
+  if (!found) throw new Error(`Missing dated changelog heading for ${version}`);
+  const end = lines.findIndex((line, index) => index > found.index && line.startsWith('## '));
+  const notes = lines.slice(found.index + 1, end < 0 ? undefined : end).join('\n').trim();
   if (!notes) throw new Error(`Empty release notes for ${version}`);
   return notes;
 }
 
-export function validateRelease({ base, head = 'HEAD', branch, approvals = [], tag }, cwd = process.cwd()) {
+function createGitReader(cwd) {
   const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trimEnd();
   const resolve = ref => git('rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`);
-  const baseSha = resolve(base), headSha = resolve(head);
-  const common = git('merge-base', baseSha, headSha);
-  const files = git('diff', '--name-only', '--no-renames', '-z', common, headSha).split('\0').filter(Boolean);
+  const readRequired = (ref, file) => {
+    try { return git('show', `${ref}:${file}`); }
+    catch (error) { throw new Error(`Missing ${file} at ${ref}`, { cause: error }); }
+  };
+  const readOptional = (ref, file) => {
+    try { return git('show', `${ref}:${file}`); }
+    catch { return null; }
+  };
+  const blob = (ref, file) => {
+    try { return git('rev-parse', '--verify', '--quiet', `${ref}:${file}`); }
+    catch { return null; }
+  };
+  return { git, resolve, readRequired, readOptional, blob };
+}
+
+function resolveReleaseTool(files, branch) {
   const changed = Object.entries(TOOLS).filter(([, tool]) => files.some(file => ownsPath(tool, file)));
   if (changed.length !== 1) throw new Error(`A release must change exactly one tool; found ${changed.length}`);
   const [name, tool] = changed[0];
   if (branch !== tool.branch) throw new Error(`${name} releases must come from ${tool.branch}, not ${branch}`);
-  const shared = /^(?:README(?:\.zh-CN)?\.md|AGENTS\.md|CONTRIBUTING\.md|LICENSE|\.gitignore|\.github\/.*|docs\/.*|scripts\/.*|Obsidian\/orbit-core\/.*)$/;
   for (const file of files) {
-    if (!ownsPath(tool, file) && !shared.test(file)) throw new Error(`Unregistered or unrelated release path: ${file}`);
+    if (!ownsPath(tool, file) && !SHARED_PATHS.test(file)) throw new Error(`Unregistered or unrelated release path: ${file}`);
   }
-  const read = (ref, file, optional = false) => {
-    try { return git('show', `${ref}:${file}`); }
-    catch (error) { if (optional) return null; throw new Error(`Missing ${file} at ${ref}`, { cause: error }); }
-  };
-  const packageFile = `${tool.directory}/package.json`;
-  const oldPackage = read(baseSha, packageFile, true);
-  const before = oldPackage ? JSON.parse(oldPackage).version : tool.baseline;
-  const version = JSON.parse(read(headSha, packageFile)).version;
-  const level = checkVersion(name, before, version, approvals);
+  return [name, tool];
+}
+
+function validateManifests(readRequired, headSha, tool, version) {
   for (const manifest of tool.manifests) {
-    const data = JSON.parse(read(headSha, `${tool.directory}/${manifest}`));
+    const file = `${tool.directory}/${manifest}`;
+    const data = parseJson(readRequired(headSha, file), file);
     if (data.version !== version) throw new Error(`${manifest} must match ${version}`);
     if (manifest === 'package-lock.json' && data.packages?.['']?.version !== version) {
       throw new Error(`package-lock.json packages[""] must match ${version}`);
     }
   }
-  const requireNotes = (directory, release) => {
-    for (const file of ['CHANGELOG.md', 'CHANGELOG.zh-CN.md']) {
-      const changelog = `${directory}/${file}`;
-      if (!files.includes(changelog)) throw new Error(`Update ${changelog} in this release`);
-      releaseNotes(read(headSha, changelog), release);
-    }
-  };
-  requireNotes(tool.directory, version);
-  // A suite plugin raises its version by one patch, with its own dated notes, exactly when the files
-  // it ships change against main; a plugin that ships the same files keeps its version.
-  // Bundles exceed the output buffer of `git show`, so files are compared by blob ID; a manifest is
-  // compared without its version field.
-  const blob = (ref, file) => { try { return git('rev-parse', '--verify', '--quiet', `${ref}:${file}`); } catch { return null; } };
-  const withoutVersion = text => { const { version: _, ...rest } = JSON.parse(text); return JSON.stringify(rest); };
-  const shippedChanged = directory => (tool.shipped ?? []).some(file => {
-    const before = blob(baseSha, `${directory}/${file}`), after = blob(headSha, `${directory}/${file}`);
+}
+
+function requireChangelogs(readRequired, headSha, files, directory, release) {
+  for (const file of ['CHANGELOG.md', 'CHANGELOG.zh-CN.md']) {
+    const changelog = `${directory}/${file}`;
+    if (!files.includes(changelog)) throw new Error(`Update ${changelog} in this release`);
+    releaseNotes(readRequired(headSha, changelog), release);
+  }
+}
+
+function withoutVersion(text, label) {
+  const { version: _, ...rest } = parseJson(text, label);
+  return JSON.stringify(rest);
+}
+
+// Bundles exceed the output buffer of `git show`, so files are compared by blob ID;
+// a manifest is compared without its version field.
+function hasShippedChanges({ readRequired, blob, baseSha, headSha, shipped, directory }) {
+  return (shipped ?? []).some(file => {
+    const rel = `${directory}/${file}`;
+    const before = blob(baseSha, rel), after = blob(headSha, rel);
     if (before === after) return false;
-    if (file === 'manifest.json' && before && after) return withoutVersion(read(baseSha, `${directory}/${file}`)) !== withoutVersion(read(headSha, `${directory}/${file}`));
+    if (file === 'manifest.json' && before && after) {
+      return withoutVersion(readRequired(baseSha, rel), rel) !== withoutVersion(readRequired(headSha, rel), rel);
+    }
     return true;
   });
-  const plugins = Object.entries(tool.plugins ?? {}).map(([directory, baseline]) => {
-    const oldPlugin = read(baseSha, `${directory}/package.json`, true);
-    const previous = oldPlugin ? JSON.parse(oldPlugin).version : baseline;
-    const current = JSON.parse(read(headSha, `${directory}/package.json`)).version;
-    const changed = shippedChanged(directory);
+}
+
+// A suite plugin raises its version by one patch, with its own dated notes, exactly when the files
+// it ships change against main; a plugin that ships the same files keeps its version.
+function validateSuitePlugins({ readRequired, readOptional, blob, baseSha, headSha, files, tool, approvals }) {
+  return Object.entries(tool.plugins ?? {}).map(([directory, baseline]) => {
+    const pkgFile = `${directory}/package.json`;
+    const oldPlugin = readOptional(baseSha, pkgFile);
+    const previous = oldPlugin ? parseJson(oldPlugin, pkgFile).version : baseline;
+    const current = parseJson(readRequired(headSha, pkgFile), pkgFile).version;
+    const changed = hasShippedChanges({ readRequired, blob, baseSha, headSha, shipped: tool.shipped, directory });
     if (changed && current === previous) throw new Error(`${directory} ships changed files: raise its version to the next patch`);
     if (!changed && current !== previous) throw new Error(`${directory} ships the same files: keep its version ${previous}`);
     if (current !== previous) {
       checkVersion(path.basename(directory), previous, current, approvals);
-      requireNotes(directory, current);
+      requireChangelogs(readRequired, headSha, files, directory, current);
     }
-    const manifest = JSON.parse(read(headSha, `${directory}/manifest.json`));
-    if (manifest.version !== current) {
-      throw new Error(`${directory}/manifest.json must match ${current}`);
-    }
+    const manifestFile = `${directory}/manifest.json`;
+    const manifest = parseJson(readRequired(headSha, manifestFile), manifestFile);
+    if (manifest.version !== current) throw new Error(`${manifestFile} must match ${current}`);
     return { directory, id: manifest.id, before: previous, version: current };
   });
-  // The suite manifest names the release: its version, its date (the dated changelog heading) and the
-  // version of every plugin in it. The host plugin carries the suite version and build date.
-  let suite;
-  if (tool.suite) {
-    const data = JSON.parse(read(headSha, `${tool.directory}/${tool.suite.manifest}`));
-    if (data.name !== tool.suite.name) throw new Error(`${tool.suite.manifest} must name the suite ${tool.suite.name}`);
-    const heading = read(headSha, `${tool.directory}/CHANGELOG.md`).match(new RegExp(`^## ${version.replaceAll('.', '\\.')} (?:—|-) (\\d{4}-\\d{2}-\\d{2})$`, 'm'));
-    if (!heading || data.date !== heading[1]) throw new Error(`${tool.suite.manifest} date must be the release date of ${version} in CHANGELOG.md`);
-    const expected = Object.fromEntries(plugins.map(plugin => [plugin.id, plugin.version]));
-    const listed = data.plugins && typeof data.plugins === 'object' && !Array.isArray(data.plugins) ? data.plugins : {};
-    if (JSON.stringify(Object.keys(listed).sort()) !== JSON.stringify(Object.keys(expected).sort()) || Object.entries(expected).some(([id, value]) => listed[id] !== value)) {
-      throw new Error(`${tool.suite.manifest} plugins must list ${Object.entries(expected).map(([id, value]) => `${id} ${value}`).join(', ')}`);
-    }
-    const host = plugins.find(plugin => plugin.directory === tool.suite.host);
-    if (!host || host.version !== version) throw new Error(`${tool.suite.host} carries the suite version: it must be ${version}`);
-    const build = read(headSha, tool.suite.build.file).match(tool.suite.build.pattern);
-    if (!build || build[1] !== data.date.replaceAll('-', '.')) throw new Error(`${tool.suite.build.file} BUILD must be "${data.date.replaceAll('-', '.')}"`);
-    suite = { name: data.name, version, date: data.date, build: `${version}+${build[1]}`, plugins: expected };
+}
+
+function pluginMapsEqual(listed, expected) {
+  if (JSON.stringify(Object.keys(listed).sort()) !== JSON.stringify(Object.keys(expected).sort())) return false;
+  return !Object.entries(expected).some(([id, value]) => listed[id] !== value);
+}
+
+// The suite manifest names the release: its version, its date (the dated changelog heading) and the
+// version of every plugin in it. The host plugin carries the suite version and build date.
+function validateSuiteManifest({ readRequired, headSha, tool, version, plugins }) {
+  const suiteFile = `${tool.directory}/${tool.suite.manifest}`;
+  const data = parseJson(readRequired(headSha, suiteFile), suiteFile);
+  if (data.name !== tool.suite.name) throw new Error(`${tool.suite.manifest} must name the suite ${tool.suite.name}`);
+  const heading = findDatedHeading(readRequired(headSha, `${tool.directory}/CHANGELOG.md`).split('\n'), version);
+  if (!heading || data.date !== heading.date) {
+    throw new Error(`${tool.suite.manifest} date must be the release date of ${version} in CHANGELOG.md`);
   }
+  const expected = Object.fromEntries(plugins.map(plugin => [plugin.id, plugin.version]));
+  const listed = data.plugins && typeof data.plugins === 'object' && !Array.isArray(data.plugins) ? data.plugins : {};
+  if (!pluginMapsEqual(listed, expected)) {
+    const formatted = Object.entries(expected).map(([id, value]) => `${id} ${value}`).join(', ');
+    throw new Error(`${tool.suite.manifest} plugins must list ${formatted}`);
+  }
+  const host = plugins.find(plugin => plugin.directory === tool.suite.host);
+  if (!host || host.version !== version) throw new Error(`${tool.suite.host} carries the suite version: it must be ${version}`);
+  const build = readRequired(headSha, tool.suite.build.file).match(tool.suite.build.pattern);
+  if (!build || build[1] !== data.date.replaceAll('-', '.')) {
+    throw new Error(`${tool.suite.build.file} BUILD must be "${data.date.replaceAll('-', '.')}"`);
+  }
+  return { name: data.name, version, date: data.date, build: `${version}+${build[1]}`, plugins: expected };
+}
+
+export function validateRelease({ base, head = 'HEAD', branch, approvals = [], tag }, cwd = process.cwd()) {
+  const { git, resolve, readRequired, readOptional, blob } = createGitReader(cwd);
+  const baseSha = resolve(base), headSha = resolve(head);
+  const common = git('merge-base', baseSha, headSha);
+  const files = git('diff', '--name-only', '--no-renames', '-z', common, headSha).split('\0').filter(Boolean);
+  const [name, tool] = resolveReleaseTool(files, branch);
+  const packageFile = `${tool.directory}/package.json`;
+  const oldPackage = readOptional(baseSha, packageFile);
+  const before = oldPackage ? parseJson(oldPackage, packageFile).version : tool.baseline;
+  const version = parseJson(readRequired(headSha, packageFile), packageFile).version;
+  const level = checkVersion(name, before, version, approvals);
+  validateManifests(readRequired, headSha, tool, version);
+  requireChangelogs(readRequired, headSha, files, tool.directory, version);
+  const plugins = validateSuitePlugins({ readRequired, readOptional, blob, baseSha, headSha, files, tool, approvals });
+  const suite = tool.suite ? validateSuiteManifest({ readRequired, headSha, tool, version, plugins }) : undefined;
   const expectedTag = `${name}-v${version}`;
   if (tag && tag !== expectedTag) throw new Error(`Expected tag ${expectedTag}, not ${tag}`);
-  return { tool: name, directory: tool.directory, before, version, level, tag: expectedTag, base: baseSha, head: headSha, ...(tool.plugins ? { plugins } : {}), ...(suite ? { suite } : {}) };
+  const result = { tool: name, directory: tool.directory, before, version, level, tag: expectedTag, base: baseSha, head: headSha };
+  if (tool.plugins) result.plugins = plugins;
+  if (suite) result.suite = suite;
+  return result;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -177,7 +247,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       options[key] = args[index + 1];
     }
     if (!options.base || !options.branch) throw new Error('--base and --branch are required');
-    options.approvals = JSON.parse(process.env.MILESTONE_APPROVALS || '[]');
+    options.approvals = parseJson(process.env.MILESTONE_APPROVALS || '[]', 'MILESTONE_APPROVALS');
     if (!Array.isArray(options.approvals) || options.approvals.some(item => typeof item !== 'string')) throw new Error('Invalid milestone approvals');
     console.log(JSON.stringify(validateRelease(options), null, 2));
   } catch (error) { console.error(error.message); process.exitCode = 1; }

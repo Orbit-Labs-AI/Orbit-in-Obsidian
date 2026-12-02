@@ -173,11 +173,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     ok = True
-    if args.mode in ("banner", "both"):
-        if not notify_banner(args.title, args.message):
-            error("banner request failed; check System Settings > Notifications (usually Script Editor) "
-                  "and Focus. No dialog fallback was attempted")
-            ok = False
+    if args.mode in ("banner", "both") and not notify_banner(args.title, args.message):
+        error("banner request failed; check System Settings > Notifications (usually Script Editor) "
+              "and Focus. No dialog fallback was attempted")
+        ok = False
     # Independent, explicitly requested actions still run after a failure.
     if args.sound and not play_sound(args.sound):
         ok = False

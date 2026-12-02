@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  branchRecords, branchRuns, effectiveRate, ENTRY_TYPE, LEGACY_ENTRY_TYPE, RUN_ENTRY_TYPE, isMetricRecord, isRunRecord, lastEffectiveRate,
-  makeRecord, SAMPLE_CHUNK_SIZE, RequestMeter, RunMeter, sessionTotals, snapshotContext, snapshotUsage, summarize, THROUGHPUT_BASIS, TRACE_ENTRY_TYPE,
+  branchCacheHit, branchRecords, branchRuns, computeUsageCost, createCostLookup, effectiveRate, ENTRY_TYPE, isAntigravityProvider, isMetricRecord,
+  isRunRecord, isSyntheticAgyUsage, lastEffectiveRate, LEGACY_ENTRY_TYPE, makeRecord, RequestMeter, resolveUsage, RUN_ENTRY_TYPE, RunMeter,
+  SAMPLE_CHUNK_SIZE, sessionTotals, snapshotContext, snapshotUsage, summarize, THROUGHPUT_BASIS, TRACE_ENTRY_TYPE,
 } from "../metrics.ts";
 
 const usage = (output = 100, reasoning = 40) => ({
@@ -357,4 +358,96 @@ test("summary uses aggregate output/stream duration with explicit coverage, not 
   const failed = { ...record("c"), ttftMs: null, outputTps: null, rateUnavailable: "incomplete-response", stopReason: "error" };
   assert.deepEqual(summarize([a, b, failed]), { requests: 3, measuredRequests: 2, meanTtftMs: 800, outputTps: 125 });
   assert.deepEqual(summarize([]), { requests: 0, measuredRequests: 0, meanTtftMs: null, outputTps: null });
+});
+
+test("Antigravity/agy ACP and -p models resolve catalog pricing without pricing free local models", () => {
+  const zeroCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+  const lookup = createCostLookup([
+    { provider: "antigravity", id: "gemini-4-neon", cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+    { provider: "google", id: "gemini-4-neon", cost: { input: 3, output: 15, cacheRead: .15, cacheWrite: 0 } },
+    { provider: "google", id: "gemini-4-carbon", cost: { input: 2, output: 10, cacheRead: .1, cacheWrite: 0 } },
+    { provider: "google", id: "gemini-4-hydrogen", cost: { input: 1.5, output: 7.5, cacheRead: .075, cacheWrite: 0 } },
+    { provider: "google", id: "gemini-3.8-flash", cost: { input: .75, output: 3.75, cacheRead: .075, cacheWrite: 0 } },
+    { provider: "google", id: "gemini-3.1-pro-preview", cost: { input: 2, output: 12, cacheRead: .2, cacheWrite: 0, tiers: [{ inputTokensAbove: 200000, input: 4, output: 18, cacheRead: .4, cacheWrite: 0 }] } },
+    { provider: "anthropic", id: "claude-opus-5-5", cost: { input: 4, output: 20, cacheRead: .2, cacheWrite: 5 } },
+    { provider: "anthropic", id: "claude-sonnet-5-5", cost: { input: 2, output: 10, cacheRead: .1, cacheWrite: 2.5 } },
+    { provider: "fhgs", id: "qwen3.8-27b", cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+  ]);
+  assert.equal(isAntigravityProvider("antigravity", "agy-bridge"), true);
+  assert.equal(isAntigravityProvider("antigravity-acp", "antigravity-acp"), true);
+  assert.equal(isAntigravityProvider("fhgs", "openai-completions"), false);
+
+  // Effort suffixes, dot/dash slugs, preview fallback, orchestrator aliases and Claude models.
+  assert.equal(lookup("antigravity", "gemini-4-neon", "agy-bridge")?.input, 3);
+  assert.equal(lookup("antigravity", "gemini-4-neon-xhigh", "agy-bridge")?.output, 15);
+  assert.equal(lookup("antigravity", "gemini-pro-orchestrator-neon", "agy-bridge")?.input, 3);
+  assert.equal(lookup("antigravity", "gemini-pro-orchestrator", "agy-bridge")?.input, 2);
+  assert.equal(lookup("antigravity", "gemini-3-8-flash", "agy-bridge")?.input, .75);
+  assert.equal(lookup("antigravity", "gemini-3-1-pro", "agy-bridge")?.tiers?.[0].input, 4);
+  assert.equal(lookup("antigravity", "claude-opus-5-5-high", "agy-bridge")?.cacheWrite, 5);
+  assert.equal(lookup("antigravity-acp", "gemini-4-carbon", "antigravity-acp")?.input, 2);
+  assert.equal(lookup("fhgs", "gemini-4-neon", "openai-completions"), undefined, "non-antigravity providers are never repriced");
+
+  // Tiered pricing matches pi-ai calculateCost.
+  const tiered = computeUsageCost({ input: 100000, output: 10000, cacheRead: 150000, cacheWrite: 0, totalTokens: 260000, cost: zeroCost }, lookup("antigravity", "gemini-3-1-pro", "agy-bridge"));
+  assert.ok(Math.abs(tiered.total - (.4 + .18 + .06)) < 1e-10);
+
+  // Already-billed usage stays untouched.
+  const billed = resolveUsage({ input: 1000, output: 1000, cacheRead: 0, cacheWrite: 0, totalTokens: 2000, cost: { input: .001, output: .002, cacheRead: 0, cacheWrite: 0, total: .003 } },
+    { provider: "antigravity", model: "gemini-4-neon", api: "agy-bridge" }, lookup);
+  assert.equal(billed.cost.total, .003);
+});
+
+test("ACP synthetic toolUse estimates are excluded from billing/totals/cache HIT while parked turns retain last real HIT", () => {
+  const zeroCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+  const lookup = createCostLookup([{ provider: "google", id: "gemini-4-neon", cost: { input: 3, output: 15, cacheRead: .15, cacheWrite: 0 } }]);
+  const syntheticTool = { role: "assistant", provider: "antigravity", api: "agy-bridge", model: "gemini-4-neon", stopReason: "toolUse", content: [], timestamp: 1,
+    usage: { input: 2896, output: 454, cacheRead: 0, cacheWrite: 0, totalTokens: 69891, cost: { ...zeroCost } } };
+  const realStop1 = { role: "assistant", provider: "antigravity", api: "agy-bridge", model: "gemini-4-neon", stopReason: "stop", content: [], timestamp: 2,
+    usage: { input: 10000, output: 2000, cacheRead: 90000, cacheWrite: 0, totalTokens: 102000, cost: { ...zeroCost } } };
+  const parkedZeroTool = { role: "assistant", provider: "antigravity", api: "agy-bridge", model: "gemini-4-neon", stopReason: "toolUse", content: [], timestamp: 3,
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 120000, cost: { ...zeroCost } } };
+
+  assert.equal(isSyntheticAgyUsage(syntheticTool), true);
+  assert.equal(isSyntheticAgyUsage(realStop1), false);
+  assert.equal(isSyntheticAgyUsage(parkedZeroTool), false);
+
+  // Before first real PromptResponse: no fake tokens/cost and HIT is unavailable (not fake 0%).
+  const beforeReal = [{ type: "message", id: "s1", message: syntheticTool }];
+  assert.deepEqual(sessionTotals(beforeReal, lookup), { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 });
+  assert.equal(branchCacheHit(beforeReal), null);
+
+  // After real stop + subsequent parked zero-usage toolUse: exact cost and retained 90% HIT.
+  const entries = [
+    { type: "message", id: "s1", message: syntheticTool },
+    { type: "message", id: "r1", message: realStop1 },
+    { type: "message", id: "p1", message: parkedZeroTool },
+  ];
+  const totals = sessionTotals(entries, lookup);
+  assert.equal(totals.input, 10000); assert.equal(totals.output, 2000); assert.equal(totals.cacheRead, 90000);
+  const expectedCost = (3 * 10000 + 15 * 2000 + .15 * 90000) / 1_000_000;
+  assert.ok(Math.abs(totals.cost - expectedCost) < 1e-10);
+  assert.equal(branchCacheHit(entries), 90);
+});
+
+test("agy -p (stream-json) per-step toolUse and cached stop turns bill accurately and compute cache HIT", () => {
+  const zeroCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+  const lookup = createCostLookup([{ provider: "google", id: "gemini-4-hydrogen", cost: { input: 1.5, output: 7.5, cacheRead: .075, cacheWrite: 0 } }]);
+  // Live agy -p stream-json shape: total_tokens === input_tokens + output_tokens (excludes cache_read_tokens).
+  const coldTool = { role: "assistant", provider: "antigravity", api: "agy-bridge", model: "gemini-4-hydrogen", stopReason: "toolUse", content: [], timestamp: 1,
+    usage: { input: 11670, output: 277, cacheRead: 0, cacheWrite: 0, totalTokens: 11947, cost: { ...zeroCost } } };
+  const cachedStop = { role: "assistant", provider: "antigravity", api: "agy-bridge", model: "gemini-4-hydrogen", stopReason: "stop", content: [], timestamp: 2,
+    usage: { input: 2550, output: 182, cacheRead: 9621, cacheWrite: 0, totalTokens: 2732, cost: { ...zeroCost } } };
+
+  assert.equal(isSyntheticAgyUsage(coldTool), false, "real stream-json cold toolUse has totalTokens === input + output");
+  assert.equal(isSyntheticAgyUsage(cachedStop), false);
+
+  const step1 = [{ type: "message", id: "m1", message: coldTool }];
+  assert.equal(branchCacheHit(step1), 0);
+  const both = [...step1, { type: "message", id: "m2", message: cachedStop }];
+  const totals = sessionTotals(both, lookup);
+  assert.equal(totals.input, 14220); assert.equal(totals.output, 459); assert.equal(totals.cacheRead, 9621);
+  const expectedCost = (1.5 * 14220 + 7.5 * 459 + .075 * 9621) / 1_000_000;
+  assert.ok(Math.abs(totals.cost - expectedCost) < 1e-10);
+  assert.ok(Math.abs(branchCacheHit(both) - (9621 / (2550 + 9621) * 100)) < 1e-10);
 });

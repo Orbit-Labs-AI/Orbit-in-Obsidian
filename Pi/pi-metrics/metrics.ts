@@ -15,6 +15,11 @@ const LEGACY_THROUGHPUT_BASIS = "reported_output_tokens/full_request_elapsed_sec
 type ThroughputBasis = typeof THROUGHPUT_BASIS | typeof LEGACY_THROUGHPUT_BASIS;
 
 export interface Totals { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number }
+export interface CostRates { input: number; output: number; cacheRead: number; cacheWrite: number }
+export interface CostTier extends CostRates { inputTokensAbove: number }
+export interface CostSchedule extends CostRates { imageOutput?: number; tiers?: readonly CostTier[] }
+export interface CostCatalogModel { provider: string; id: string; cost?: CostSchedule }
+export type CostLookup = (provider?: string, model?: string, api?: string, responseModel?: string) => CostSchedule | undefined;
 export type DeltaKind = "text_delta" | "thinking_delta" | "toolcall_delta";
 export interface CharacterCounts { text: number; thinking: number; toolArguments: number }
 export interface RateSample {
@@ -194,15 +199,210 @@ export function snapshotUsage(usage: Usage): Usage {
       cacheWrite: number(usage?.cost?.cacheWrite), total: number(usage?.cost?.total) },
   };
 }
+const CANONICAL_COST_PROVIDERS = ["google", "anthropic", "openai", "google-vertex", "google-gemini-cli"];
+const EFFORT_SUFFIX_RE = /-(?:low|medium|high|xhigh|max)$/;
+const AGY_MODEL_ALIASES: Record<string, string> = {
+  "gemini-pro-orchestrator-neon": "gemini-4-neon",
+  "gemini-pro-orchestrator": "gemini-4-carbon",
+  "gemini-pro-orchestrator-carbon": "gemini-4-carbon",
+  "gemini-pro-orchestrator-argon": "gemini-4-argon",
+  "gemini-pro-orchestrator-hydrogen": "gemini-4-hydrogen",
+};
+
+const slugifyModelId = (id: string) => id.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+
+function hasPositiveRates(rates: CostRates | undefined): boolean {
+  return rates !== undefined && (number(rates.input) > 0 || number(rates.output) > 0 || number(rates.cacheRead) > 0 || number(rates.cacheWrite) > 0);
+}
+function hasNonZeroCost(schedule: CostSchedule | undefined): schedule is CostSchedule {
+  return schedule !== undefined && (hasPositiveRates(schedule) || (schedule.tiers?.some(hasPositiveRates) ?? false));
+}
+
+/** Matches Antigravity/agy bridge providers (both ACP and stream-json/-p engines). */
+export function isAntigravityProvider(provider: string | undefined, api?: string): boolean {
+  const p = provider?.trim().toLowerCase() ?? "";
+  const a = api?.trim().toLowerCase() ?? "";
+  return p === "antigravity" || p.startsWith("antigravity-") || p === "agy" || p.startsWith("agy-")
+    || a === "agy-bridge" || a.startsWith("agy-") || a === "antigravity-acp" || a.startsWith("antigravity-");
+}
+
+/** Detects client-side ACP Gate-B synthetic usage estimates emitted on parked toolUse turns
+ *  before the server sends its first exact PromptResponse.usage. Real server usage (both ACP
+ *  PromptResponse and stream-json/-p step_update) always satisfies input + output + cache >= totalTokens. */
+export function isSyntheticAgyUsage(message: { provider?: string; api?: string; stopReason?: string; usage?: Usage }): boolean {
+  if (!isAntigravityProvider(message.provider, message.api) || message.stopReason !== "toolUse") return false;
+  const u = message.usage;
+  if (!u) return false;
+  const input = number(u.input), output = number(u.output), cacheRead = number(u.cacheRead), cacheWrite = number(u.cacheWrite);
+  const totalTokens = number(u.totalTokens);
+  return input > 0 && cacheRead === 0 && cacheWrite === 0 && totalTokens > input + output;
+}
+
+function modelCandidates(model: string): string[] {
+  const seen = new Set<string>();
+  const add = (value: string) => {
+    const clean = value.trim().toLowerCase();
+    if (clean && !seen.has(clean)) seen.add(clean);
+  };
+  const raw = model.trim().toLowerCase();
+  if (!raw) return [];
+  const slash = raw.indexOf("/");
+  const unprefixed = slash >= 0 ? raw.slice(slash + 1) : raw;
+  for (const base of [raw, unprefixed]) {
+    add(base);
+    const stripped = base.replace(EFFORT_SUFFIX_RE, "");
+    add(stripped);
+    const alias = AGY_MODEL_ALIASES[base] ?? AGY_MODEL_ALIASES[stripped]
+      ?? AGY_MODEL_ALIASES[slugifyModelId(base)] ?? AGY_MODEL_ALIASES[slugifyModelId(stripped)];
+    if (alias) add(alias);
+  }
+  return [...seen];
+}
+
+/** Builds a pricing lookup from Pi's model registry so zero-priced Antigravity/agy models
+ *  (ACP and -p/stream-json) resolve to their canonical upstream model rates without pricing
+ *  intentionally free local models. */
+export function createCostLookup(models: readonly CostCatalogModel[]): CostLookup {
+  const exact = new Map<string, CostSchedule>();
+  const byId = new Map<string, { priority: number; cost: CostSchedule }>();
+  const bySlug = new Map<string, { priority: number; cost: CostSchedule }>();
+  const setPreferred = (map: Map<string, { priority: number; cost: CostSchedule }>, key: string, priority: number, cost: CostSchedule) => {
+    if (!key) return;
+    const prev = map.get(key);
+    if (!prev || priority < prev.priority) map.set(key, { priority, cost });
+  };
+  for (const model of models) {
+    if (!hasNonZeroCost(model.cost)) continue;
+    const prov = model.provider.trim().toLowerCase();
+    const id = model.id.trim().toLowerCase();
+    if (!prov || !id) continue;
+    const exactKey = `${prov}\0${id}`;
+    if (!exact.has(exactKey)) exact.set(exactKey, model.cost);
+    const rank = CANONICAL_COST_PROVIDERS.indexOf(prov);
+    const priority = rank >= 0 ? rank : CANONICAL_COST_PROVIDERS.length;
+    setPreferred(byId, id, priority, model.cost);
+    setPreferred(bySlug, slugifyModelId(id), priority, model.cost);
+  }
+  return (provider, model, api, responseModel) => {
+    if (!isAntigravityProvider(provider, api)) return undefined;
+    const prov = provider?.trim().toLowerCase() ?? "";
+    const rawIds = [responseModel, model].filter((id): id is string => typeof id === "string" && id.trim().length > 0);
+    if (!rawIds.length) return undefined;
+    if (prov) {
+      for (const raw of rawIds) {
+        const direct = exact.get(`${prov}\0${raw.trim().toLowerCase()}`);
+        if (direct) return direct;
+      }
+    }
+    for (const raw of rawIds) {
+      for (const candidate of modelCandidates(raw)) {
+        const slug = slugifyModelId(candidate);
+        const found = byId.get(candidate) ?? bySlug.get(slug)
+          ?? byId.get(`${candidate}-preview`) ?? bySlug.get(`${slug}-preview`)
+          ?? byId.get(`${candidate}-latest`) ?? bySlug.get(`${slug}-latest`);
+        if (found) return found.cost;
+      }
+    }
+    return undefined;
+  };
+}
+
+/** Computes usage cost matching @earendil-works/pi-ai's calculateCost (including tiered rates). */
+export function computeUsageCost(usage: Usage, schedule: CostSchedule): Usage["cost"] {
+  const input = number(usage.input), output = number(usage.output), cacheRead = number(usage.cacheRead), cacheWrite = number(usage.cacheWrite);
+  const inputTokens = input + cacheRead + cacheWrite;
+  let rates: CostRates = schedule;
+  let matchedThreshold = -1;
+  for (const tier of schedule.tiers ?? []) {
+    if (finite(tier.inputTokensAbove) && inputTokens > tier.inputTokensAbove && tier.inputTokensAbove > matchedThreshold) {
+      rates = tier;
+      matchedThreshold = tier.inputTokensAbove;
+    }
+  }
+  const longWrite = Math.min(cacheWrite, number(usage.cacheWrite1h));
+  const shortWrite = cacheWrite - longWrite;
+  const imageRate = finite(schedule.imageOutput) ? schedule.imageOutput : undefined;
+  const rawImageOutput = (usage as { imageOutput?: unknown }).imageOutput;
+  let imageTokens = 0;
+  if (imageRate !== undefined) {
+    const reportedImageTokens = finite(rawImageOutput) ? rawImageOutput : output;
+    imageTokens = Math.min(output, reportedImageTokens);
+  }
+  const inputCost = (number(rates.input) / 1_000_000) * input;
+  const outputCost = (number(rates.output) * (output - imageTokens) + (imageRate ?? 0) * imageTokens) / 1_000_000;
+  const cacheReadCost = (number(rates.cacheRead) / 1_000_000) * cacheRead;
+  const cacheWriteCost = (number(rates.cacheWrite) * shortWrite + number(rates.input) * 2 * longWrite) / 1_000_000;
+  const total = inputCost + outputCost + cacheReadCost + cacheWriteCost;
+  return {
+    input: finite(inputCost) ? inputCost : 0,
+    output: finite(outputCost) ? outputCost : 0,
+    cacheRead: finite(cacheReadCost) ? cacheReadCost : 0,
+    cacheWrite: finite(cacheWriteCost) ? cacheWriteCost : 0,
+    total: finite(total) ? total : 0,
+  };
+}
+
+/** Snapshots usage and fills catalog cost when an Antigravity/agy provider reported zero cost. */
+export function resolveUsage(
+  usage: Usage,
+  meta?: { provider?: string; model?: string; responseModel?: string; api?: string },
+  costLookup?: CostLookup,
+): Usage {
+  const snap = snapshotUsage(usage);
+  if (snap.cost.total > 0 || !costLookup || !meta) return snap;
+  if (snap.input === 0 && snap.output === 0 && snap.cacheRead === 0 && snap.cacheWrite === 0) return snap;
+  const schedule = costLookup(meta.provider, meta.model, meta.api, meta.responseModel);
+  if (!schedule) return snap;
+  return { ...snap, cost: computeUsageCost(snap, schedule) };
+}
+
+/** Latest real cache hit percentage (0..100) on the active branch, or null when unavailable.
+ *  Skips zero-prompt turns (e.g. parked ACP toolUse occupancy frames) and synthetic ACP estimates. */
+export function branchCacheHit(entries: readonly SessionEntry[]): number | null {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i];
+    if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+    if (isSyntheticAgyUsage(entry.message)) continue;
+    const u = entry.message.usage;
+    if (!u) continue;
+    const prompt = number(u.input) + number(u.cacheRead) + number(u.cacheWrite);
+    if (prompt > 0) return (number(u.cacheRead) / prompt) * 100;
+  }
+  return null;
+}
+
 /** Pi-native whole-session accounting, including abandoned branches and auxiliary usage. */
-export function sessionTotals(entries: readonly SessionEntry[]): Totals {
+export function sessionTotals(entries: readonly SessionEntry[], costLookup?: CostLookup): Totals {
   const totals: Totals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+  let activeProvider: string | undefined;
+  let activeModel: string | undefined;
   for (const entry of entries) {
-    const usage = entry.type === "usage" || entry.type === "compaction" || entry.type === "branch_summary" ? entry.usage
-      : entry.type === "message" && (entry.message.role === "assistant" || entry.message.role === "toolResult") ? entry.message.usage : undefined;
+    if (entry.type === "model_change") {
+      activeProvider = entry.provider;
+      activeModel = entry.modelId;
+      continue;
+    }
+    let usage: Usage | undefined;
+    let meta: { provider?: string; model?: string; responseModel?: string; api?: string } | undefined;
+    if (entry.type === "usage") {
+      usage = entry.usage;
+      meta = { provider: entry.provider, model: entry.model };
+    } else if (entry.type === "compaction" || entry.type === "branch_summary") {
+      usage = entry.usage;
+      meta = { provider: activeProvider, model: activeModel };
+    } else if (entry.type === "message" && entry.message.role === "assistant") {
+      activeProvider = entry.message.provider;
+      activeModel = entry.message.model;
+      if (isSyntheticAgyUsage(entry.message)) continue;
+      usage = entry.message.usage;
+      meta = { provider: entry.message.provider, model: entry.message.model, responseModel: entry.message.responseModel, api: entry.message.api };
+    } else if (entry.type === "message" && entry.message.role === "toolResult") {
+      usage = entry.message.usage;
+    }
     if (!usage) continue;
-    for (const key of ["input", "output", "cacheRead", "cacheWrite"] as const) totals[key] += number(usage[key]);
-    totals.cost += number(usage.cost?.total);
+    const resolved = costLookup && meta ? resolveUsage(usage, meta, costLookup) : usage;
+    for (const key of ["input", "output", "cacheRead", "cacheWrite"] as const) totals[key] += number(resolved[key]);
+    totals.cost += number(resolved.cost?.total);
   }
   return totals;
 }
@@ -262,7 +462,7 @@ export class RequestMeter {
     this.totalSamples++;
     this.samples.push({ elapsedMs, tps: this.rate(now), observedCharacters: { ...this.characters } });
   }
-  pendingSamples(): RateSample[] { return this.samples.map(sample => ({ ...sample, observedCharacters: { ...sample.observedCharacters! } })); }
+  pendingSamples(): RateSample[] { return this.samples.map(sample => ({ ...sample, ...(sample.observedCharacters ? { observedCharacters: { ...sample.observedCharacters } } : {}) })); }
   get pendingSampleCount(): number { return this.samples.length; }
   acknowledgeSamples(count: number): void { this.samples.splice(0, count); }
   finish(): void {
@@ -297,15 +497,15 @@ function rateUnavailable(record: RateRecord): RateUnavailable | null {
 }
 /** Decode-speed estimate from the first observed token to completion, excluding TTFT. */
 export function effectiveRate(record: RateRecord): number | null {
-  if (rateUnavailable(record)) return null;
-  const value = record.usage.output / (record.streamMs! / 1000);
+  if (rateUnavailable(record) || record.streamMs === null) return null;
+  const value = record.usage.output / (record.streamMs / 1000);
   return finite(value) ? value : null;
 }
 function throughputCoverage(records: readonly MetricRecord[]) {
   const eligible = records.filter(record => effectiveRate(record) !== null);
   const coveredOutputTokens = total(eligible, record => record.usage.output);
   const coveredRequestMs = total(eligible, record => record.responseMs ?? 0);
-  const coveredStreamMs = total(eligible, record => record.streamMs!);
+  const coveredStreamMs = total(eligible, record => record.streamMs ?? 0);
   return { eligibleRequests: eligible.length, coveredOutputTokens, coveredRequestMs, coveredStreamMs,
     effectiveTps: coveredStreamMs > 0 ? coveredOutputTokens / (coveredStreamMs / 1000) : null };
 }
@@ -313,8 +513,11 @@ export function makeRecord(
   measurement: Measurement, message: AssistantMessage, messageEntryId: string, context: ContextUsage | undefined, totals: Totals,
   identity: { requestId: string; runId: string | null; requestIndex: number; requestStartOffsetMs: number | null } =
     { requestId: messageEntryId || randomUUID(), runId: null, requestIndex: 1, requestStartOffsetMs: null },
+  costLookup?: CostLookup,
 ): RequestRecord {
-  const usage = snapshotUsage(message.usage);
+  const usage = isSyntheticAgyUsage(message)
+    ? snapshotUsage(message.usage)
+    : resolveUsage(message.usage, { provider: message.provider, model: message.model, responseModel: message.responseModel, api: message.api }, costLookup);
   const raw = { stopReason: message.stopReason, usage: message.usage, streamMs: measurement.streamMs };
   return {
     ...measurement, ...identity, schemaVersion: 2, messageEntryId,
@@ -404,9 +607,9 @@ export class RunMeter {
       measuredRequestMs: total(records, record => record.responseMs ?? 0),
       effectiveTps: state !== "interrupted" && coverage.eligibleRequests === this.requests.length ? coverage.effectiveTps : null,
       throughputBasis: THROUGHPUT_BASIS, toolWallMs: coveredTime(tools.map((tool): [number, number] => [tool.start, tool.end ?? now])),
-      tools: running ? [] : tools.map(tool => this.toolTiming(tool.toolCallId, tool.requestId, now)!),
+      tools: running ? [] : tools.flatMap(tool => { const timing = this.toolTiming(tool.toolCallId, tool.requestId, now); if (!timing) return []; return [timing]; }),
       aborted, recordingComplete: this.recordingComplete && (running ||
-        (records.length === this.requests.length && records.every(record => !!record.messageEntryId && record.samplesComplete)
+        (records.length === this.requests.length && records.every(record => Boolean(record.messageEntryId) && record.samplesComplete)
           && tools.every(tool => tool.end !== null))),
     };
   }
@@ -451,14 +654,17 @@ export function branchRecords(entries: readonly SessionEntry[]): MetricRecord[] 
 }
 
 /** The activity summary an entry carries: a run entry, or the run inside a record or trace. */
-function carriedRun(entry: SessionEntry, messages: Set<string>): unknown {
+function carriedRun(entry: SessionEntry, messages: Set<string>): RunRecord | null {
   if (entry.type !== "custom") return null;
-  if (entry.customType === RUN_ENTRY_TYPE) return entry.data;
-  if (entry.customType === ENTRY_TYPE) return isMetricRecord(entry.data) && messages.has(entry.data.messageEntryId) ? entry.data.run : null;
-  if (entry.customType !== TRACE_ENTRY_TYPE || !entry.data || typeof entry.data !== "object") return null;
-  const trace = entry.data as { kind?: string; run?: unknown; record?: unknown };
-  if (trace.kind === "first_observation" || trace.kind === "request_interrupted") return trace.run;
-  return trace.kind === "response_checkpoint" && isMetricRecord(trace.record) ? trace.record.run : null;
+  let raw: unknown = null;
+  if (entry.customType === RUN_ENTRY_TYPE) raw = entry.data;
+  else if (entry.customType === ENTRY_TYPE) raw = isMetricRecord(entry.data) && messages.has(entry.data.messageEntryId) ? entry.data.run : null;
+  else if (entry.customType === TRACE_ENTRY_TYPE && entry.data && typeof entry.data === "object") {
+    const trace = entry.data as { kind?: string; run?: unknown; record?: unknown };
+    if (trace.kind === "first_observation" || trace.kind === "request_interrupted") raw = trace.run;
+    else if (trace.kind === "response_checkpoint" && isMetricRecord(trace.record)) raw = trace.record.run;
+  }
+  return isRunRecord(raw) ? raw : null;
 }
 
 /** The latest summary of each activity on the branch, with rates on the stream-time basis.
@@ -501,10 +707,10 @@ export function lastEffectiveRate(records: readonly MetricRecord[]): number | nu
     const coverage = runs.get(record.runId) ?? { requests: 0, eligible: 0, output: 0, streamMs: 0 };
     runs.set(record.runId, coverage);
     coverage.requests++;
-    if (rate !== null) {
+    if (rate !== null && record.streamMs !== null) {
       coverage.eligible++;
       coverage.output += record.usage.output;
-      coverage.streamMs += record.streamMs!;
+      coverage.streamMs += record.streamMs;
     }
     const expected = record.run?.requestCount ?? record.requestIndex;
     if (coverage.requests === expected && coverage.eligible === expected && record.run?.state !== "interrupted") {

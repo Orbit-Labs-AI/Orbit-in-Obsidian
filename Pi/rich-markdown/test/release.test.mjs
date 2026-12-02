@@ -51,8 +51,8 @@ test('bilingual guides retain identical command examples and honest local versio
   const chinese = await read('README.zh-CN.md');
   const commands = text => [...text.matchAll(/```(?:sh|text)\n([\s\S]*?)```/g)].map(match => match[1]);
   assert.deepEqual(commands(chinese), commands(english));
-  assert.match(english, /\[简体中文\]\(README\.zh-CN\.md\)/);
-  assert.match(chinese, /\[English\]\(README\.md\)/);
+  assert.match(english, /\[简体中文\]\(\.\/README\.zh-CN\.md\)/);
+  assert.match(chinese, /\[English\]\(\.\/README\.md\)/);
   for (const text of [english, chinese]) {
     assert.ok(text.includes('docs/provenance.md'));
     assert.ok(text.includes('[MIT](LICENSE)'));

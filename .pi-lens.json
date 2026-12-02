@@ -1,0 +1,77 @@
+{
+  "rules": {
+    "structure-heuristics": {
+      "disable": [
+        "high-complexity",
+        "high-fan-out",
+        "deep-nesting",
+        "large-class",
+        "long-parameter-list",
+        "high-import-coupling",
+        "nested-ternary",
+        "no-flag-argument",
+        "pass-through-wrappers",
+        "async-noise",
+        "async-unnecessary-wrapper",
+        "mixed-async-styles",
+        "unsafe-boundary"
+      ]
+    },
+    "typing-heuristics": {
+      "disable": [
+        "no-runtime-typeof",
+        "no-unknown-parameters",
+        "no-unsafe-dictionary-unknown",
+        "no-known-value-widening",
+        "no-shape-in-symbol-names",
+        "no-unknown-returns"
+      ]
+    },
+    "style-preferences": {
+      "disable": [
+        "no-await-expression-member",
+        "no-conditional-empty-object-spread",
+        "prefer-dom-node-append",
+        "prefer-at",
+        "prefer-math-min-max",
+        "prefer-query-selector",
+        "prefer-dom-node-text-content",
+        "prefer-keyboard-event-key",
+        "prefer-structured-clone",
+        "no-typeof-undefined",
+        "no-sort-without-comparator",
+        "find-import-file-without-extension",
+        "ts-slice-copy",
+        "ts-while-index-length",
+        "ts-json-stringify-parse",
+        "ts-string-split-index",
+        "ts-redundant-filter-map",
+        "ts-double-negation",
+        "ts-unnecessary-else-return",
+        "prefer-string-slice",
+        "prefer-array-find",
+        "prefer-number-properties",
+        "no-extra-boolean-cast",
+        "no-single-promise-in-promise-methods",
+        "no-array-reverse-mutation",
+        "no-array-constructor",
+        "consistent-existence-index-check"
+      ]
+    },
+    "imprecise-rules": {
+      "disable": [
+        "unreachable-except",
+        "python-path-traversal",
+        "python-sleep-in-test"
+      ]
+    },
+    "obsidian-and-tooling": {
+      "disable": [
+        "unchecked-throwing-call",
+        "no-console-except-error",
+        "console-statement",
+        "no-important"
+      ]
+    }
+  }
+}

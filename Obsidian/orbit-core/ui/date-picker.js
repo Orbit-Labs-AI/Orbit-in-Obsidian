@@ -23,7 +23,6 @@ function addMonths(date, months) { const first = monthStart(date, months); retur
 const weekday = date => (date.getDay() + 6) % 7;
 const inRange = value => value >= MIN && value <= MAX;
 const daysFrom = (value, base = today()) => Math.round((fromIso(value) - base) / DAY);
-const locale = () => language() === "en" ? "en-US" : "zh-CN";
 
 const DATE_FORMATS = Object.freeze({
   "day-en": ["en-US", { weekday: "short", month: "short", day: "numeric" }],
@@ -354,6 +353,7 @@ function dateField(parent, { value = "", onChange, placeholder = t("Choose a dat
     if (name) name.textContent = t("{field}: {value}", { field: label, value: date ? full : t("Not set") });
   };
   Object.defineProperty(field, "value", { configurable: true, get: () => date, set: next => { date = fromIso(next) ? next : ""; render(); } });
+  field.refresh = render;
   field.value = value;
   field.disabled = Boolean(disabled);
   const choose = next => {

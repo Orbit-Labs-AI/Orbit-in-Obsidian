@@ -4,7 +4,7 @@ import type { Token } from './layout.ts';
 // Translated labels commonly lose that separating space, or gain a space just
 // before the closer. Recover only short, complete CJK colon labels in plain
 // text leaves. This is deliberately not a general emphasis/Markdown parser.
-const LABEL = /(?<![\\*\/=?&])\*\*([\p{L}][\p{L}\p{N}\p{M} ()（）·、，,.\/+-]{0,78}[:：][ \t]{0,3})\*\*(?=[ \t]*[\p{L}\p{N}])/gu;
+const LABEL = /(?<![\\*/=?&])\*\*([\p{L}][\p{L}\p{N}\p{M} ()（）·、，,./+-]{0,78}[:：][ \t]{0,3})\*\*(?=[ \t]*[\p{L}\p{N}])/gu;
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 const MAX_TEXT = 65_536;
 const MAX_LABELS = 64;

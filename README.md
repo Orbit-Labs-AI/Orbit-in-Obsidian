@@ -1,6 +1,6 @@
 # Orbit Tools
 
-English | [简体中文](README.zh-CN.md)
+English | [简体中文](./README.zh-CN.md)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![npm](https://img.shields.io/npm/v/@orbit-labs-ai/translator?logo=npm&label=npm)](https://www.npmjs.com/package/@orbit-labs-ai/translator)
@@ -15,7 +15,7 @@ Orbit Tools is a collection of independent utilities from [Orbit Labs](https://g
 ## Tools
 
 | Tool | What it does | Works with | Documentation |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | [Translator](Hooks/translator/) | Write prompts in Chinese and send English to the model; optionally read each answer in Chinese. Original prompts and display translations stay out of model context | Pi, Claude Code | [English](Hooks/translator/README.md) · [简体中文](Hooks/translator/README.zh-CN.md) |
 | [Tweet Card](Obsidian/tweet-card/) | Paste an X post link on its own line and see the post as a card with its text, uncropped media, quoted post, link preview, poll, article or Community Note. Part of the Orbit collaboration suite from 0.0.6 on | Obsidian | [English](Obsidian/tweet-card/README.md) · [简体中文](Obsidian/tweet-card/README.zh-CN.md) |
 | [Diagrams](Obsidian/diagrams/) | Mermaid diagrams in calm colours read from the current theme, natively in light and dark mode, sized to their space, with a full-size view with zoom and pan and a heatmap diagram type. Part of the Orbit collaboration suite from 0.0.5 on | Obsidian 1.14+ | [English](Obsidian/diagrams/README.md) · [简体中文](Obsidian/diagrams/README.zh-CN.md) |
@@ -28,8 +28,9 @@ Orbit Tools is a collection of independent utilities from [Orbit Labs](https://g
 | [Orbit Sync](Obsidian/orbit-sync/) | Desktop Git sync for a shared vault: commit, fetch, merge simultaneous edits without conflict markers and push in one cycle, with conflict records and the team's shared plugin settings | Obsidian desktop + Orbit Identity | [English](Obsidian/orbit-sync/README.md) · [简体中文](Obsidian/orbit-sync/README.zh-CN.md) |
 | [Orbit Personal](Obsidian/orbit-personal/) | Five plugins for one person's vault: tasks, reviews of pages that agents wrote, to-dos with due-date banners, a view of what changed in the vault, the file explorer split into Human and Agent, and an export to PDF that looks like the note on screen. No accounts, no names, no Git | Obsidian desktop 1.14+ | [English](Obsidian/orbit-personal/README.md) · [简体中文](Obsidian/orbit-personal/README.zh-CN.md) |
 | [Pi Metrics](Pi/pi-metrics/README.md) | Activity TTFT/TPS and a performance-first single-line footer; opt-in child/other-agent observations, native usage and separate Translator receipt subtotals | Pi 1.1.0+ | [English](Pi/pi-metrics/README.md) · [简体中文](Pi/pi-metrics/README.zh-CN.md) |
-| [pi-notify](Pi/pi-notify/README.md) | Native macOS banners by default, optional sound/bell, a Pi adapter and the shared native module used by Orbit Notify; OS permissions govern visibility | macOS 12+, Python 3.10+; Pi 1.4.0 verified; desktop JS adapter | [English](Pi/pi-notify/README.md) · [简体中文](Pi/pi-notify/README.zh-CN.md) |
-| [Rich Markdown (richmd)](Pi/rich-markdown/) | Rich Markdown/math, local input assistance and zoomable diagrams/images, plus private previews; saved messages stay unchanged | Pi; runtime API/conflict checks (1.5.0 included in 0.0.11) | [English](Pi/rich-markdown/README.md) · [简体中文](Pi/rich-markdown/README.zh-CN.md) |
+| [pi-notify](Pi/pi-notify/README.md) | Native macOS banners by default, optional sound/bell, a Pi adapter and the shared native module used by Orbit Notify; OS permissions govern visibility | macOS 12+, Python 3.10+; adapter 0.0.7 verified on Pi 1.6.1; desktop JS adapter | [English](Pi/pi-notify/README.md) · [简体中文](Pi/pi-notify/README.zh-CN.md) |
+| [Rich Markdown (richmd)](Pi/rich-markdown/) | Rich Markdown/math, local input assistance and zoomable diagrams/images, plus private previews; saved messages stay unchanged | Pi; runtime API/conflict checks (1.7.0 verified) | [English](Pi/rich-markdown/README.md) · [简体中文](Pi/rich-markdown/README.zh-CN.md) |
+| [Pi Antigravity](Pi/pi-antigravity/) | Antigravity (`agy`) ACP/stream-json provider for Pi with real-time mid-turn steering delivery, codemode/MCP bridging and non-destructive legacy migration | Pi 1.5.1+ (1.7.0 verified), `agy` CLI | [English](Pi/pi-antigravity/README.md) · [简体中文](Pi/pi-antigravity/README.zh-CN.md) |
 
 ### Translator
 
@@ -132,12 +133,12 @@ The [Orbit Personal guide](Obsidian/orbit-personal/README.md) covers what each p
 
 A local Pi extension with activity TTFT that stays fixed across tool rounds, effective TPS estimating decode speed from reported output (including reasoning) over first-observed-token-to-completion time, excluding each request's TTFT, and a separate real-time approximate observed-stream rate. The performance-first one-line layout also shows explicitly instrumented child/other-agent TTFT/TPS. The shipped subagent details expose usage but not request clocks: those reports remain usage-only until their dispatcher uses the documented bridge; parent tool wall time is never substituted. Versioned session records retain individual requests, activity/tool timings and all sampled observations without downsampling or extra model calls. Its footer shows context, cache and native whole-session usage/cost; performance follows the current branch. Unobservable hidden-thinking details remain unknown: these are client-observed estimates, not exact server TTFT or decode-speed measurements.
 
-Version **0.0.9** is verified on Pi 1.5 and corrects the test suite for it; **0.0.8** names Orbit Labs as the license holder. Runtime behavior is unchanged from **0.0.7**, which clarifies native whole-session accounting (reported child tool usage is already included) and adds separate **Translator reported usage** subtotals from compatible per-attempt receipts. Missing receipts or unreported usage are not zero-cost proof; no combined bill is shown and performance/native totals stay unchanged.
+**0.0.11** Antigravity/agy bridge models (ACP and `-p`/stream-json) resolve canonical catalog pricing from Pi's model registry without pricing free local models, exclude synthetic ACP Gate-B `toolUse` estimates from totals/cache HIT, and retain the active branch's latest real cache HIT across parked `toolUse` turns in both the footer and `/metrics`.
 
 Requires Pi 1.1.0+ and Node.js 22.19+; the candidate is checked on the unmodified official Pi 1.5.1 and 1.5.0 SDKs. Host peers come from Pi, with no bundled Pi, separate dependency installation or build. **First public npm distribution is prepared** under `@orbit-labs-ai/pi-metrics`, alongside GitHub; publication is not yet confirmed. After the maintainer verifies npm availability:
 
 ```sh
-pi install npm:@orbit-labs-ai/pi-metrics@0.0.9
+pi install npm:@orbit-labs-ai/pi-metrics@0.0.11
 ```
 
 The version is pinned. Before publication, or to try the source for one invocation from the repository root:
@@ -150,20 +151,26 @@ Existing local copies do not auto-update: remove their exact registration when i
 
 ### Rich Markdown (richmd)
 
-**Rich Markdown 0.0.11 — 2026-11-06** uses runtime API/conflict checks and accepts **Pi 1.5.0 and later by default**, without version-number gates. Missing/incompatible APIs, detected conflicts and rendering errors retain native fallback with warnings. It provides richer headings/lists/tables/code, full-row colored surfaces, structural text equations, MathJax images where supported, terminal Mermaid and bounded local raster thumbnails. An explicit command creates a private browser preview with bundled assets; remote images need per-preview consent. No model calls, source-message rewrites or Pi release-file patches are involved. Dependencies and preferences are unchanged; npm publication is separate from GitHub publication.
+**Rich Markdown 0.0.14** Clears all remaining static-analysis errors and warnings across every TypeScript module, ESM worker and helper script (inert `DOMParser` SVG parsing, static literal regexes, explicit `URL`/`JSON.parse` guards, and `WeakKey` surface hooks) while preserving 0.0.13's direct Rex Kitty graphics and `[Image #N]` rich input support.
 
 [Rich Markdown **0.0.7**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/rich-markdown-v0.0.7) adds block-oriented rich input with source reveal, local list/pair/math completion, an opt-in separate draft dock, and full-engine Mermaid/image previews with a zoom/pan viewer. Mermaid uses installed local Chrome/Chromium without downloading a browser; pixel previews need direct Ghostty/Kitty. Fullscreen wheel/buttons and keyboard controls are supported, not native pinch. Rendering remains display-only; typing assistance explicitly edits draft text. Physical-terminal graphics, IME and Linux execution remain unverified.
 
 Existing installations do not update automatically. For **0.0.10**, **0.0.9**, **0.0.8**, older releases or **local 0.0.7 candidates**, choose either [npm migration](Pi/rich-markdown/README.md#npm-installation-and-upgrades) or a [fresh-directory source upgrade](Pi/rich-markdown/README.md#upgrading-from-006-or-a-local-007-snapshot). Remove/replace only the old registration, preserve filters and the old stable source for rollback, and never load both copies. Stop sessions using a managed npm copy before upgrading it. A matching local version number is not proof that release features or fixes are installed; bare `pi update` updates Pi itself, not just this extension.
 
-The read-only status overlay and explicitly approved guided installation from 0.0.6 remain available. The first repository source, **0.0.4**, was imported under `Pi/rich-markdown`. The original local README records 0.0.1–0.0.3, but their separate snapshots are unavailable; those versions remain documented history, not fabricated tags. After npm version **0.0.11** is published, a first installation with Pi's default npm backend is (check for existing registrations first):
+The read-only status overlay and explicitly approved guided installation from 0.0.6 remain available. The first repository source, **0.0.4**, was imported under `Pi/rich-markdown`. The original local README records 0.0.1–0.0.3, but their separate snapshots are unavailable; those versions remain documented history, not fabricated tags. After npm version **0.0.14** is published, a first installation with Pi's default npm backend is (check for existing registrations first):
 
 ```sh
 pi list
-npm_config_ignore_scripts=true pi install npm:fhgs-pi-rich-markdown@0.0.11
+npm_config_ignore_scripts=true pi install npm:fhgs-pi-rich-markdown@0.0.14
 ```
 
 The npm package omits tests, developer/installer scripts, credentials, history and logs; the guided installer and fully locked dependencies remain source-snapshot options. These commands require publication; preparing this release does not publish it or change live installations. See the [Rich Markdown guide](Pi/rich-markdown/README.md) for npm/source installation, upgrades and removal outside Git, `/rich-markdown` commands, automatic local-image reads, privacy, compatibility and visual-test limits; see the [changelog](Pi/rich-markdown/CHANGELOG.md) for the complete recorded version sequence.
+
+### Pi Antigravity
+
+**Pi Antigravity 0.0.1** (`@orbit-labs-ai/pi-antigravity`) is Orbit Labs' independent Antigravity (`agy`) provider for Pi over official ACP (`agy acp`, default) or `stream-json`, forked from `@estebanforge/pi-antigravity-bridge@1.17.2` with selective upstream tracking documented in [docs/upstream.md](Pi/pi-antigravity/docs/upstream.md). It injects Pi mid-turn steering messages (text and attached images) directly into resolving MCP tool results, migrates legacy `~/.pi/agent/antigravity-bridge/` state atomically without overwriting or deleting old files, and exposes `/agy` controls plus `AskAntigravity`.
+
+Install a release copy outside the branch-switching repository (for example `~/.local/share/orbit-tools/pi-antigravity-0.0.1`) and register only one Antigravity provider in `~/.pi/agent/settings.json`. See the [Pi Antigravity guide](Pi/pi-antigravity/README.md) for setup, migration, configuration, privacy and removal, and the [changelog](Pi/pi-antigravity/CHANGELOG.md) for release notes.
 
 ## Repository layout
 
@@ -190,6 +197,7 @@ Orbit Tools/
 │   ├── split-explorer/          # Split Explorer: Obsidian plugin, installer, documentation and tests
 │   └── tweet-card/              # Tweet Card (an Orbit Collab plugin): Obsidian plugin, installer, documentation and tests
 ├── Pi/
+│   ├── pi-antigravity/          # Antigravity (agy) ACP/stream-json provider with mid-turn steering
 │   ├── pi-metrics/              # Pi request metrics, terminal footer, guides and tests
 │   ├── pi-notify/               # macOS notifications with a Pi adapter
 │   └── rich-markdown/           # Rich Markdown/math, local typing help and private previews
@@ -253,11 +261,23 @@ npm audit --omit=dev
 
 See its [verification guide](Pi/rich-markdown/README.md#verification) for host overrides and remaining visual/platform checks.
 
+Pi Antigravity runs strict host-aware type checking, offline steering/runtime/package unit tests, and dependency audits without paid API calls:
+
+```sh
+cd Pi/pi-antigravity
+npm ci --ignore-scripts --legacy-peer-deps
+npm run typecheck
+npm test
+npm audit --omit=dev
+```
+
+See its [development and verification section](Pi/pi-antigravity/README.md#development-testing-and-verification) for `PI_SDK_PATH` / `PI_TSC_PATH` overrides and upstream tracking notes.
+
 Repository release-policy tests: `node --test scripts/release-policy.test.mjs`.
 
 ## Branches and releases
 
-Use separate long-lived branches: `translator`, `pi-metrics`, `pi-notify`, `rich-markdown`, `orbit-personal`, and `orbit-collab` (the former `wechat-gateway` tool was extracted to the standalone `Orbit-Labs-AI/Orbit-Durable` repository on 2026-11-20) (the nine Orbit collaboration plugins with their core; Split Explorer is released here from suite 0.0.3 on, Diagrams from suite 0.0.5 on and Tweet Card from suite 0.0.6 on; their former `split-explorer`, `diagrams` and `tweet-card` branches were deleted on 2026-10-29). Delete a short-lived branch once it is merged into `main`. Never bundle another tool's unpublished changes into a release. Commit frequently within a tool branch. Only tested version-release PRs go to `main`, with merge commits followed by `<tool>-v<version>` tags and GitHub Releases. Agents increment **only the patch** by default; minor/major changes require explicit authorization for that exact version. See [release checks and approval](docs/releases.md). Never run a live service from a checkout whose branch is being switched.
+Use separate long-lived branches: `translator`, `pi-antigravity`, `pi-metrics`, `pi-notify`, `rich-markdown`, `orbit-personal`, and `orbit-collab` (the former `wechat-gateway` tool was extracted to the standalone `Orbit-Labs-AI/Orbit-Durable` repository on 2026-11-20) (the nine Orbit collaboration plugins with their core; Split Explorer is released here from suite 0.0.3 on, Diagrams from suite 0.0.5 on and Tweet Card from suite 0.0.6 on; their former `split-explorer`, `diagrams` and `tweet-card` branches were deleted on 2026-10-29). Delete a short-lived branch once it is merged into `main`. Never bundle another tool's unpublished changes into a release. Commit frequently within a tool branch. Only tested version-release PRs go to `main`, with merge commits followed by `<tool>-v<version>` tags and GitHub Releases. Agents increment **only the patch** by default; minor/major changes require explicit authorization for that exact version. See [release checks and approval](docs/releases.md). Never run a live service from a checkout whose branch is being switched.
 
 ## Contributing
 
