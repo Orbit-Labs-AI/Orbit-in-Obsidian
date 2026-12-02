@@ -9,6 +9,11 @@
         "markdown/markdown.js",
         "split-explorer/rules.js"
       ]
+    },
+    "Semgrep:javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag": {
+      "ignorePaths": [
+        "test/timeline.test.mjs"
+      ]
     }
   }
 }
