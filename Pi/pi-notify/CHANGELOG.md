@@ -2,6 +2,12 @@
 
 English | [简体中文](./CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+### Changed
+
+- `package.json` declares the Pi SDK (`@earendil-works/pi-coding-agent`), which the TypeScript example imports, as an optional peer dependency: Pi provides it, and npm never installs a copy. Notification behavior and settings are unchanged.
+
 ## 0.0.8 — 2026-12-02
 
 ### Added
