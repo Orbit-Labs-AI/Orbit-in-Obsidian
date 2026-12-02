@@ -2,7 +2,7 @@ import { Resvg } from '@resvg/resvg-js';
 import { boundedRaster } from './raster.mjs';
 import { cameraGeometry } from './visual-geometry.mjs';
 
-export const RASTER_LIMITS = Object.freeze({
+const RASTER_LIMITS = Object.freeze({
   inputBytes: 8 * 1024 * 1024, inputPixels: 4_000_000, inputSide: 8192,
   sourceChars: 64_000, outputBytes: 2_000_000, outputBase64: 2_666_668,
   outputPixels: 4_000_000, outputSide: 4096, columns: 240, rows: 100,
