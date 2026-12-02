@@ -63,7 +63,6 @@ function makeDom({ width = 420, height = 220, dark = false } = {}) {
       tagName: tag.toUpperCase(),
       namespaceURI: ns,
       id: "",
-      className: "",
       style: {
         cssText: "",
         props: new Map(),

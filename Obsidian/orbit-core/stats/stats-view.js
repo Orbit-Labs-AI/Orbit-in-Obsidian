@@ -602,7 +602,7 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSta
   }
 
   function choose(id, patch) {
-    const entry = { ...(choices.choices[id] || {}), ...patch };
+    const entry = { ...choices.choices[id], ...patch };
     for (const key of Object.keys(entry)) if (entry[key] === false || entry[key] === null || entry[key] === undefined) delete entry[key];
     const next = { ...choices.choices };
     if (Object.keys(entry).length) next[id] = entry; else delete next[id];

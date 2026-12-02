@@ -6,7 +6,6 @@ import path from "node:path";
 import { ORBIT_CORE_ROOT, createEnvironment, loadOrbitModule } from "./helpers/kit-dom.mjs";
 
 const KIT_KEY = Symbol.for("orbit.kitStyles.v1");
-const FRAME_KEY = Symbol.for("orbit.frame.v1");
 
 function iconHost() {
   const calls = [];
@@ -209,7 +208,7 @@ describe("kit toolbar: folding measures in the read phase", () => {
 
   it("a focus move refits the row only when it enters or leaves an expanding search field", () => {
     const environment = setup();
-    const { bar, filter, find } = buildToolbar(environment, { room: 1000 });
+    const { filter, find } = buildToolbar(environment, { room: 1000 });
     filter.focus();
     assert.equal(environment.counters.frames, 0);
     find.input.focus();

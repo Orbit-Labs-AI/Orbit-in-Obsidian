@@ -1186,7 +1186,7 @@ class Journal {
   }
   mutate(kind, id, patch, options = {}) {
     return this.serialize(async () => {
-      await this.prepare(() => refKeys(kind, id, { ...(this.records.get(`${kind}/${id}`)?.values || {}), ...(plain(patch) ? patch : {}) }));
+      await this.prepare(() => refKeys(kind, id, { ...this.records.get(`${kind}/${id}`)?.values, ...(plain(patch) ? patch : {}) }));
       const previous = this.records.get(`${kind}/${id}`), actor = this.actor();
       const policy = kind === "task" && plain(patch) && previous && !Object.keys(previous.conflicts || {}).length && previous.values.owner !== actor && this.isAdmin(actor)
         ? Object.keys(patch).filter((field) => ["permission", "editors"].includes(field)) : [];
