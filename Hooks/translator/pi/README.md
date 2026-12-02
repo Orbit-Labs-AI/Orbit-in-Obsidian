@@ -52,7 +52,7 @@ reusing Node's native ESM cache. Host SDK/TUI imports keep their shared identity
 
 **`/translator` is the only translation slash command.** With no arguments in the TUI, it opens a compact native panel: **Input**, **Instruction**, **Output**, **Model** and **Thinking**. The default view is nine lines: a short heading, five controls and one keyboard hint. ON/OFF badges distinguish the switches; the model resolves inline, and thinking shows an arrow only when the effective level differs (for example, `max → high` or `medium → off`). Locks and unavailable models remain visible without expanding help.
 
-Use **↑/↓** to move, **Enter/Space** to change, and **Esc** to close; changes apply immediately. Press **?** to show or hide the selected setting's explanation, including the reason for a thinking difference. Full details also remain available through `/translator status`. The panel uses Pi's `SettingsList`, with a searchable `SelectList`/`Input` model picker offering **Follow session** and available registry models. Inside the picker, `?` is ordinary search text and **Esc** goes back. Closing the panel leaves the draft unchanged. On Pi 1.4.0 it restores the previous dialog, or the editor when no dialog remains; invalidating a hidden panel leaves the dialog above it focused. Pi's full `/reload` still resets all extension UI as usual.
+Use **↑/↓** to move, **Enter/Space** to change, and **Esc** to close; changes apply immediately. Press **?** to show or hide the selected setting's explanation, including the reason for a thinking difference. Full details also remain available through `/translator status`. The panel uses Pi's `SettingsList`, with a searchable `SelectList`/`Input` model picker offering **Follow session** and available registry models. Inside the picker, `?` is ordinary search text and **Esc** goes back. Closing the panel leaves the draft unchanged. It restores the previous dialog, or the editor when no dialog remains; invalidating a hidden panel leaves the dialog above it focused. Pi's full `/reload` still resets all extension UI as usual.
 
 ```text
 /translator
@@ -79,11 +79,14 @@ The input handler combines its own cancellation signal with `ctx.signal` when
 the host supplies one. Completed-output translation uses its own controller in
 all modes; ordinary run abort never cancels it. Ordinary SDK/RPC `abort()` during idle input preprocessing is
 not a reliable substitute for the shortcut; the regression suite retains this
-limitation separately from the successful cancellation checks. Tree navigation,
-reload and shutdown invalidate both input and output work and block late writes.
-Bare SDK disposal blocks late results but may leave a request running until
-completion or timeout. Checks on Pi 1.0.4 and 1.1.0 invoke the registered
-shortcut against real SDK requests; physical Escape/key delivery is not claimed.
+limitation separately from the successful cancellation checks. Pi holds tree
+navigation until a prompt's translation is done and refuses `/reload` while a run
+streams. A reload while a prompt is prepared, tree navigation or a reload after an
+interrupted turn whose answer is still being translated, shutdown and session
+replacement invalidate the pending work and block late writes. Bare SDK disposal
+blocks late results but may leave a request running until completion or timeout.
+The checks invoke the registered shortcut against real SDK requests; physical
+Escape/key delivery is not claimed.
 
 ### Startup defaults
 
@@ -123,11 +126,11 @@ data: {
 
 **Cancellation and ownership.** Ordinary cancellation/timeout does not invent a zero receipt while the provider is still pending: the command shows that pending attempt, and its eventual result can still carry numeric usage even though its text is discarded. Before tree navigation, reload, shutdown or session replacement, unresolved attempts are sealed on the original branch with `status: "interrupted"` and `usage: null`. Those immutable receipts cannot later be revised by a late reply, and an invalid context never writes into a new owner. This deliberately leaves unknown costs when a provider reports too late for the owning session. Bare SDK disposal without a shutdown hook, or process termination, can lose pending accounting altogether.
 
-**Persistence and privacy.** No usage sidecar is added. Pi 1.4.0 buffers custom entries until its first user/assistant conversation message: a blocked first input has receipts in memory, not durable receipts on disk. In-process reload retains that buffer; exit or replacing that session can lose it. A later conversation message flushes buffered receipts. `--no-session` remains entirely in memory. A write failure warns and keeps best-effort in-memory totals for the current runtime; it never retries a model call and cannot promise durability after reload/exit. The older text-bearing translation journals remain separate, with their existing privacy rules; they are not recovered into this accounting stream. Durable receipts remain in the native session file after uninstall until that session is deleted. Do not treat these limits as complete provider billing coverage.
+**Persistence and privacy.** No usage sidecar is added. Pi buffers custom entries until its first user/assistant conversation message: a blocked first input has receipts in memory, not durable receipts on disk. In-process reload retains that buffer; exit or replacing that session can lose it. A later conversation message flushes buffered receipts. `--no-session` remains entirely in memory. A write failure warns and keeps best-effort in-memory totals for the current runtime; it never retries a model call and cannot promise durability after reload/exit. The older text-bearing translation journals remain separate, with their existing privacy rules; they are not recovered into this accounting stream. Durable receipts remain in the native session file after uninstall until that session is deleted. Do not treat these limits as complete provider billing coverage.
 
 ## Subagents
 
-Subagent support uses the public tool contract verified on **Pi 1.3.0 and 1.4.0**. It recognizes the tool named **`subagent`** with the parameter/result contract of Pi's shipped subagent example, also used by the inspected workbench adapter. It does not install, replace or launch a subagent tool, discover agent profiles, or change its trust/approval policy. Load your existing subagent extension separately.
+Subagent support uses the public tool contract verified on **Pi 1.7.0**. It recognizes the tool named **`subagent`** with the parameter/result contract of Pi's shipped subagent example, also used by the inspected workbench adapter. It does not install, replace or launch a subagent tool, discover agent profiles, or change its trust/approval policy. Load your existing subagent extension separately.
 
 ### Task input
 
@@ -157,7 +160,7 @@ Translations are `output-translation` custom entries rendered by Pi's Markdown c
 
 A batch's answer translations run sequentially; an individual long answer still uses the shared concurrent-part translator. In TUI/RPC, interruption or queued input releases Pi's wait while the display batch and all completed siblings continue sequentially. Print/JSON waits for the batch before exiting. **Ctrl+Alt+C** cancels current subagent input/output translations and prevents remaining batch translations from starting; it does not stop already-dispatched agents or change settings. Use Pi's ordinary run abort to stop tool execution. A failed output translation leaves the original tool result intact and does not prevent another successful child's answer from being translated.
 
-Tree navigation, session replacement, reload and shutdown invalidate pending batches. Live context/session checks reject late results; IDs plus task indices prevent duplicate completion cards on the active branch, including public nested `ctx.executeTool("subagent", …)` calls with `parentToolCallId`. Completed cards survive resume and reload without replaying translations. Bare SDK `dispose()` prevents dispatch/late writes, but Pi 1.3.0 can emit its own `turn_end could not resolve the persisted assistant entry ID` boundary diagnostic when disposed mid-tool; that diagnostic is not a successful orderly shutdown.
+Session replacement, shutdown and an aborted run invalidate pending batches; Pi allows no reload or tree navigation while the run that prepares them streams. Live context/session checks reject late results; IDs plus task indices prevent duplicate completion cards on the active branch, including public nested `ctx.executeTool("subagent", …)` calls with `parentToolCallId`. Completed cards survive resume and reload without replaying translations. Bare SDK `dispose()` prevents dispatch/late writes, but Pi can emit its own `turn_end could not resolve the persisted assistant entry ID` boundary diagnostic when disposed mid-tool; that diagnostic is not a successful orderly shutdown.
 
 Subagent input traces share `prompt-translations/`, and output traces share `output-translations/`, beside the parent's session file. Originals and translations also live in the parent's non-context custom entries; the usual enabled shared input cache applies. `--no-session` uses memory only. These are plain-text local records with the same privacy and cleanup rules as [ordinary translations](../README.md#data-and-privacy).
 
@@ -190,7 +193,7 @@ For supported tasks, the parent publishes an explicit `TRANSLATOR_PI_HANDOFF` co
 
 **Input.** Pre-submission failures, including UI, storage or runtime errors, return `action: "handled"`, blocking the prompt; Pi's ordinary extension-error handling could otherwise let the original through. Success writes the journal and enabled cache before returning `action: "transform"` with the English and original images, but appends no successful display entry yet. Public `message_start` / `message_end` identify delivery. Because Pi persists the row after `message_end`, the next ordered message/provider boundary confirms that exact user object on the active branch and appends a custom entry with `userMessageId` after it, before a later row. No timer, message injection, context mutation or extra turn is used. A post-delivery display error warns that the prompt was sent; it cannot fail submission retroactively. A blocked prompt names its reason (`Prompt NOT sent: translation failed (…)`).
 
-**Delivery limits.** Pi exposes no input-to-queue ID or extension queue-removal event. Exact submitted text and image bytes are matched within the live session/generation; repeated identical originals consume separate occurrences, and repeat message events cannot duplicate cards. Different originals with indistinguishable pending translations, conflicting bypassed inputs (including `source: "extension"` or Input off), and normalized/rewritten images or text are deliberately not guessed. Their display may be omitted while persistent journals and enabled caches remain. Cleared queues are forgotten when no pending work is observed at input while Pi is idle, or at settlement; tree/session navigation, reload and shutdown discard pending display associations. Nothing rebuilds them from historical text. Existing delivered cards survive resume in their original order; a legacy card from an older version is not moved.
+**Delivery limits.** Pi exposes no input-to-queue ID or extension queue-removal event. Pi re-encodes every delivered image, so the submitted text, followed by nothing but Pi's own image lines (`[Image: …]`, `[Image omitted: …]`), and the number of images are matched within the live session/generation; repeated identical originals consume separate occurrences, and repeat message events cannot duplicate cards. Different originals with indistinguishable pending translations, conflicting bypassed inputs (including `source: "extension"` or Input off), prompts that differ only in their images, and text another extension rewrites are deliberately not guessed. Their display may be omitted while persistent journals and enabled caches remain. Cleared queues are forgotten when no pending work is observed at input while Pi is idle, or at settlement; tree/session navigation, reload and shutdown discard pending display associations. Nothing rebuilds them from historical text. Existing delivered cards survive resume in their original order; a legacy card from an older version is not moved.
 
 **Translation requests.** Each translation is a separate `ctx.modelRegistry.streamSimple` request with no conversation history, no tools, no cache session and no provider retries. It uses the effective branch/file model pin, or the session's current model read for each request when following. Translator `thinkingLevel` (default `medium`, overridden by `/translator thinking`) is independent of the main session's level: without an override, a session at `max` translates at requested `medium`. Pi clamps it to model support, and a model without reasoning gets no reasoning option. API/transport failures, empty/incomplete replies and request timeouts retry once on the same model. Each attempt has its own configured deadline. Explicit cancellation, local configuration/storage and literal-integrity faults do not retry. A missing pinned model fails rather than silently switching to the main model. A reply the provider reports as a refusal (`rawStopReason: "refusal"`, which pi-ai reports as an error) is asked once more of the newest available model of another family from the same provider (Sonnet, or Haiku when the translator already is a Sonnet model), on the same route and API (the same text before the family word, no variant such as `:batch`), ordered by the version after the family word; the record names it as `model` and the first one as `fallbackFrom`. Without such a model, the translation fails and says so. Neither the model pin nor thinking changes call Pi's main-model setters. The language instruction and answer translation remain independent switches.
 
@@ -216,7 +219,7 @@ node --test test/pi-*.test.mjs test/output-parts.test.mjs test/backend.test.mjs
 
 The integration test uses the real Pi SDK, a settings entry generated by the installer, an isolated agent directory and a local HTTP model fixture. It checks the requests actually sent, the renderers, cache reuse, resuming from disk, restoring branch settings, translator-only model/thinking overrides in both directions, the isolation of answers, and the journal written when the first input fails. If the SDK is missing, the test is skipped and says so, which is not a pass. Set `PI_SDK_PATH` when Pi is not installed in its usual managed layout.
 
-`test/pi-usage.test.mjs` covers failed validation, refusal/fallback, missing/malformed usage, cancellation, timeout, concurrent-part failures, whole-session deduplication, stale owners, cache/skips, subagent previews/limits and persistence errors. `test/pi-usage-host.test.mjs` uses Pi 1.4.0 and a localhost-only provider to verify actual custom entries, unchanged native totals/context, disk resume, reload, tree/session replacement, first-input buffering and no-session storage. Run both with `node --test --test-concurrency=1 test/pi-usage*.test.mjs`.
+`test/pi-usage.test.mjs` covers failed validation, refusal/fallback, missing/malformed usage, cancellation, timeout, concurrent-part failures, whole-session deduplication, stale owners, cache/skips, subagent previews/limits and persistence errors. `test/pi-usage-host.test.mjs` uses the installed Pi and a localhost-only provider to verify actual custom entries, unchanged native totals/context, disk resume, reload, tree/session replacement, first-input buffering and no-session storage. Run both with `node --test --test-concurrency=1 test/pi-usage*.test.mjs`.
 
 The focused subagent checks are:
 
@@ -224,7 +227,7 @@ The focused subagent checks are:
 node --test --test-concurrency=1 test/pi-subagents.test.mjs test/pi-subagents-host.test.mjs test/pi-subagents-process.test.mjs test/task-display.test.mjs
 ```
 
-`pi-subagents.test.mjs` checks atomic batches, chain operators/cache integrity, literal protection, immutable results, unsupported shapes, errors, cancellation, output-wait release, session invalidation and card labels. `pi-subagents-host.test.mjs` uses the selected real Pi SDK (verified on 1.3.0 and 1.4.0) and a localhost provider with an **offline subagent-tool fixture**, not real child agents. It verifies argument mutation at execution, single/parallel/chain handoffs, nested `executeTool` IDs, original tool results on the next provider request, disk resume/reload, input/output cancellation and runtime replacement, and the automation bypass with broken config. It records the bare-disposal host diagnostic above. That SDK fixture does not spawn child agents. Separately, `pi-subagents-process.test.mjs` runs the actual Pi CLI and its **unmodified official subagent example**, launching real JSON child processes for single, parallel and chain modes. A localhost provider verifies English/Chinese task delivery, Chinese previews, unchanged parent/chain context, original human history and parent-coordinated suppression of duplicate child translation. Neither suite tests physical keys, reads personal agent profiles or makes paid calls. The shipped example and installed adapter's matching contract were inspected; other custom tools/launchers and older Pi subagent APIs are not claimed as verified.
+`pi-subagents.test.mjs` checks atomic batches, chain operators/cache integrity, literal protection, immutable results, unsupported shapes, errors, cancellation, output-wait release, session invalidation and card labels. `pi-subagents-host.test.mjs` uses the selected real Pi SDK (verified on 1.7.0) and a localhost provider with an **offline subagent-tool fixture**, not real child agents. It verifies argument mutation at execution, single/parallel/chain handoffs, nested `executeTool` IDs, original tool results on the next provider request, disk resume/reload, input/output cancellation and runtime replacement, and the automation bypass with broken config. It records the bare-disposal host diagnostic above. That SDK fixture does not spawn child agents. Separately, `pi-subagents-process.test.mjs` runs the actual Pi CLI and its **unmodified official subagent example**, launching real JSON child processes for single, parallel and chain modes. A localhost provider verifies English/Chinese task delivery, Chinese previews, unchanged parent/chain context, original human history and parent-coordinated suppression of duplicate child translation. Neither suite tests physical keys, reads personal agent profiles or makes paid calls. The shipped example and installed adapter's matching contract were inspected; other custom tools/launchers and older Pi subagent APIs are not claimed as verified.
 
 `pi-lifecycle-e2e.test.mjs` tests actual RPC abort, a later turn, session replacement, and print/JSON exit waiting. `pi-retry-host.test.mjs` checks real SDK HTTP 400/503, empty/truncated responses, transport loss and deadlines in both directions, with exactly two HTTP requests on recovery. `pi-tui.test.mjs` also injects Escape through tmux while output is pending. These are real host executions with synthetic localhost responses, not live-model linguistic or physical GUI acceptance.
 
@@ -237,7 +240,7 @@ model search, keyboard/focus and mouse routing, all five thinking choices, inlin
 requested/effective feedback, shortcut synchronization, environment locks, Unicode,
 theme changes, CSI-u question-mark input, search selection stability and stale
 callbacks. The real TUI fixture mounts the panel through the host's actual
-custom-dialog implementation and checks mouse routing after resize. Pi 1.4.0
+custom-dialog implementation and checks mouse routing after resize. The
 checks also preserve another native dialog above/below the panel across dismissal,
 tree navigation and SDK reload, without changing the draft or accepting stale callbacks.
 These retained-UI lifecycle checks do not simulate the full TUI `/reload` reset. Real SDK tests inspect pinned/follow-model
@@ -246,17 +249,15 @@ local translator responses to verify Ctrl+Alt+C cancellation of input, output an
 both simultaneously. Reload/dispose/session replacement reject late results; a
 separate regression documents the ordinary idle-input abort limitation. Real CLI
 wire tests exclude synthetic global/ancestor instructions. These are not
-physical-terminal tests. The [0.7.3 verification record](../docs/testing.md#verification-record-for-073)
-records the full suite on **unmodified official Pi 1.4.0**; the
-[0.7.2 record](../docs/testing.md#verification-record-for-072) details the auxiliary
-usage checks. No host-core patch or configuration migration is required; reload
-after updating to 0.7.2 or later to enable the usage receipts. Pi 1.3.0 and older hosts were not rerun for
-0.7.2 or 0.7.3, and auxiliary usage is verified only on 1.4.0.
-The [0.7.0 verification record](../docs/testing.md#verification-record-for-070)
-reports the complete passing suite on Pi 1.3.0, including task boundaries,
-asymmetric filtering, literal safety, long parts, cache integrity and real
-steer/follow-up delivery ordering. Older minimum hosts were not retested for this
-release. SDK contract fixtures and actual spawned-child cases are distinguished above; neither uses live paid models.
+physical-terminal tests. The [0.7.4 verification record](../docs/testing.md#verification-record-for-074)
+records the full suite on **unmodified official Pi 1.7.0**, the minimum since 0.7.4.
+No host-core patch or configuration migration is required. The
+[0.7.3](../docs/testing.md#verification-record-for-073) and
+[0.7.2](../docs/testing.md#verification-record-for-072) records keep the results
+on Pi 1.4.0, including the auxiliary usage checks, and the
+[0.7.0 record](../docs/testing.md#verification-record-for-070) the results on
+Pi 1.3.0. SDK contract fixtures and actual spawned-child cases are distinguished
+above; neither uses live paid models.
 
 See the [main guide](../README.md), the [architecture](../docs/architecture.md) and the [test matrix](../docs/testing.md) for configuration, privacy and limitations.
 

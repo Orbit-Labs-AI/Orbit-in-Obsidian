@@ -2,7 +2,11 @@
 
 This document describes how Translator is built: the source layout, the
 dependency rules, what the installer creates, and how each agent translates a
-prompt, task or answer. Version **0.7.2** adds [Pi auxiliary usage receipts](#pi-auxiliary-usage-receipts)
+prompt, task or answer. Version **0.7.4** requires Pi 1.7.0 and Claude Code 2.1.334
+and follows their lifecycle guarantees: Pi refuses `/reload` while a run streams and
+tree navigation while a prompt is prepared, and it re-encodes the images of every
+prompt it delivers. See the [0.7.4 verification record](./testing.md#verification-record-for-074).
+Version **0.7.2** added [Pi auxiliary usage receipts](#pi-auxiliary-usage-receipts)
 through public custom entries, separately from native accounting, and validates
 subagent batches before any translation call. It needs no Pi core patch; see the
 [0.7.2 verification record](./testing.md#verification-record-for-072) for the
@@ -114,7 +118,7 @@ translator/
 │   ├── defaults.test.mjs             # Host isolation, legacy config, precedence and reset
 │   ├── output-filtering.test.mjs     # Tolerant output spans, Chinese masking, bounded preface
 │   ├── pi-subagents.test.mjs         # Task schemas, atomicity, operators, cancellation and cards
-│   ├── pi-subagents-host.test.mjs    # Real Pi 1.3.0 SDK with offline subagent tool fixture
+│   ├── pi-subagents-host.test.mjs    # Real Pi SDK with offline subagent tool fixture
 │   ├── pi-subagents-process.test.mjs # Real CLI + unmodified example, actual local-provider children
 │   ├── task-display.test.mjs         # Task previews, multilingual paths, history isolation
 │   ├── claude-tasks.test.mjs         # Real Agent/SendMessage, background delivery and choices
@@ -125,7 +129,7 @@ translator/
 │   ├── pi-input.test.mjs             # Pi submission, images, failure blocking
 │   ├── pi-output.test.mjs            # Pi final-answer lifecycle and failure isolation
 │   ├── pi-usage.test.mjs             # Numeric receipts, ownership, failure and deduplication
-│   ├── pi-usage-host.test.mjs        # Official Pi 1.4.0 persistence and native/context isolation
+│   ├── pi-usage-host.test.mjs        # Official Pi persistence and native/context isolation
 │   ├── pi-history.test.mjs           # Pi editor history: refilled English rows mapped to originals
 │   ├── pi-tui.test.mjs               # Real Pi terminal via tmux: /tree and /fork put originals back
 │   ├── output-parts.test.mjs         # Long answers: cuts, parts at once, deadlines, stops
@@ -511,7 +515,7 @@ a configuration change alone.
    or shutdown first records a `cancelled` card for each running job. A config
    error warns once and adds no card.
 
-`subagents.mjs` hooks Pi 1.3.0's documented mutable `tool_call.event.input` for the
+`subagents.mjs` hooks Pi's documented mutable `tool_call.event.input` for the
 `subagent` tool's single, parallel and chain schemas. It prepares every task
 before mutating the dispatch payload; input-conversion/recording failure or
 cancellation blocks the entire batch. An English task keeps its exact submission,
@@ -534,7 +538,7 @@ both a real SDK with a synthetic tool and an actual Pi CLI running the unmodifie
 official example: real child processes, isolated agents and a localhost provider.
 
 Successful input display has a separate delivery lifetime. A live in-memory
-queue matches exact submitted text and image bytes at public `message_start`,
+queue matches the submitted text and the number of images at public `message_start`,
 then stages that same user object at `message_end`. Pi persists it **after** the
 extension's end hook. The next ordered `message_start`, `before_provider_request`
 or `agent_end` therefore flushes the staged item only if that exact object is a
@@ -551,8 +555,11 @@ Pi exposes no input-to-queue ID or queue-removal event to extensions. Identical
 originals consume separate occurrences; repeated lifecycle objects cannot produce
 duplicate cards. Different originals with indistinguishable pending submissions
 or a conflicting bypass (including disabled/extension input) are suppressed, not
-matched by guessed FIFO across steering/follow-up queues. Host image normalization
-or later input transformations can also omit a card. Input (while `ctx.isIdle()` is
+matched by guessed FIFO across steering/follow-up queues. Pi re-encodes every
+delivered image and may append one block of its own lines (`[Image: …]`,
+`[Image omitted: …]`, `[Image converted from …]`): only that block may follow the
+submitted text, and an omitted image counts as delivered. Prompts that differ only
+in their images, and later input transformations, omit the card. Input (while `ctx.isIdle()` is
 not false: a run that is starting has not delivered its prompt yet) and final
 settlement prune waiting records when the host reports no queued messages; navigation,
 reload and session replacement invalidate them. Pending displays are never
@@ -667,7 +674,7 @@ become immutable `interrupted` / null receipts on the old branch. `/translator
 usage` reads all session entries, not only the active branch, deduplicates request
 IDs, and reports auxiliary totals separately from native totals. Persistence
 errors keep best-effort memory totals and never cause another provider call.
-There is no usage sidecar: Pi 1.4.0's first-conversation-message flush boundary and
+There is no usage sidecar: Pi's first-conversation-message flush boundary and
 no-session behavior apply, so a blocked first input's receipts are not yet durable.
 
 ### Claude native (default; Pi not required)
@@ -756,8 +763,8 @@ with a single `response`, which the worker still accepts.
 `prompt.submit` translates the person's prompts: origin `composer`, `sdk`,
 `bridge` (remote control) or `scheduled-trigger`, and a plugin's prompt sent
 `asUser`. Other plugins, peers, notifications and subagents pass through, as do
-`e.isMeta`, `e.command` (2.1.300) and a line whose `/name` `$.command.list()`
-lists (2.1.295 raises prompt-type skills without `e.command`): Claude Code never
+`e.isMeta`, `e.command` and a line whose `/name` `$.command.list()`
+lists (the engine raises prompt-type skills without `e.command`): Claude Code never
 applies a rewrite of a command's line. Any other slash line, a path or a typo,
 is the person's prompt. Context blocks the desktop app adds
 around a prompt (`system-reminder`, `widget_context_hint`, `session-mentions`
@@ -846,7 +853,7 @@ The person's prompt enters as typed. `prompt.submit` translates it, keeps
 the module and in the `$.state` family `waiting`, the last 20), and calls
 `next(e)` unchanged, so Claude Code's own prompt history (`history.jsonl`)
 records the typed text. `session.append` hooks on door `prompt` and on rows named
-`queued_command` (door `delivery` on 2.1.294) rewrite the row before it is stored
+`queued_command` (whatever door it comes by) rewrite the row before it is stored
 (`next({ ...e, message })`; content rewrites are "stored and sent after"): a text
 block that is exactly a waiting original becomes its English, and originals that
 fill whole lines of a block (a `queued_command` frames its prompt; the engine can
@@ -873,8 +880,9 @@ restores the line (below). A
 `classic.UserPromptSubmit` hook gives settings `UserPromptSubmit` hooks the
 English the same way. An interrupt (Stop, Send now) that abandons a prompt typed
 while a turn runs before it went down hands it down untranslated instead of
-dropping it: 2.1.295 keeps it queued and submits it again, 2.1.300 keeps it
-itself. Cancel and a session change still drop it.
+dropping it, and the engine keeps it in its queue. Cancel and a session change
+still drop it. A rewritten `queued_command` row stores the English in both its
+`attachment.prompt` and its rendering, as a prompt row does.
 
 The rewritten row is keyed to its original in the `$.state` family `prompts`
 under `row:<uuid>` (originals joined when the engine joined several), and
@@ -962,7 +970,7 @@ Claude Code Desktop is a remote surface (`e.surface` `desktop`): it runs the
 session headless, attaches over the SDK stream (`ui_attach`) and asks the session
 to draw each row it shows (`ui_render`). It sends the props it holds and draws the
 engine's node with the props the hook chain hands core. Two things differ from the
-terminal, both seen on the app's engine (2.1.293) and in its logs:
+terminal, both seen on the app's engine and in its logs:
 
 - **It draws a prompt from its own copy of what was sent.** Its `UserMessage` props
   carry the Chinese, so without a rewrite the row and the drawn original are the
@@ -1088,7 +1096,7 @@ With `claudeBackend: "pi"`, the worker completes `input` / `output` in one call 
 clears the pair, selecting Pi's configured default rather than Claude's session
 model. Pi runs with tools, extensions, MCP, skills, context files, prompts, themes and
 session persistence disabled. An explicit `--append-system-prompt ""` replaces
-Pi 1.0.4's discovered APPEND_SYSTEM list; `--no-context-files` alone does not do
+Pi's discovered APPEND_SYSTEM list; `--no-context-files` alone does not do
 that. The source is stdin, never shell interpolation or process arguments. Only
 this explicitly chosen mode requires Pi on a Claude host. A long answer runs one
 Pi process per [part](#long-answers), at most four at a time, within that one
@@ -1118,7 +1126,7 @@ The installer is not a general dotfile migration tool: no `--force`, recursive
 removal, credentials discovery, agent installation or shell-profile rewriting.
 `shared/file-update.mjs` also serializes global control read/modify/write through
 canonical paths, including symlink aliases. Locks use the same directory name as
-Pi 1.0.4's proper-lockfile `realpath: false` settings lock. An owner marker protects
+Pi's proper-lockfile `realpath: false` settings lock. An owner marker protects
 active locks from stale-lock removal; unknown locks are never stolen. Acquisition
 waits up to five seconds; a crash can require manual removal after verifying that
 no writer is active. Pi may report ELOCKED/ENOTEMPTY on contention; retry when idle.

@@ -4,7 +4,7 @@ English | [简体中文](./CHANGELOG.zh-CN.md)
 
 All notable changes to Translator, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
-## Unreleased
+## 0.7.4 — 2026-12-03
 
 ### Added
 
@@ -12,11 +12,18 @@ All notable changes to Translator, newest first. A routine release raises only t
 
 ### Changed
 
+- **Pi 1.7.0 and Claude Code 2.1.334 are required.** The installer refuses older versions, and the tests and code comments that served Pi 1.0.4 to 1.6 and Claude Code 2.1.292 to 2.1.333 are gone; those hosts keep 0.7.3. The tests follow what the new hosts guarantee: Pi refuses `/reload` while a run streams and tree navigation while a prompt is being prepared, so a prompt's translation never outlives its branch, and Claude Code's test kit now provides the engine's `session.append`, so the plugin tests of prompts typed mid-turn always run.
+- In Claude Code, a prompt typed while Claude works is stored in English in its `queued_command` row, as every other prompt row is, and its original is drawn under the row as before. The model still reads only the English, and the prompt history keeps what you typed.
 - Lint cleanup without behavior changes: needless regular-expression escapes, unused bindings and array copies are gone, the history reload check assigns its fields one by one, and the Pi entry types its control callbacks. The literal scanner finds a closing code fence and the end tag of a raw `<pre>`, `<code>`, `<script>` or `<style>` block with fixed regular expressions instead of building one from the text; a randomized comparison with the previous scanner found no difference. The Claude plugin test passes complete `command.run` inputs and has its own `tsconfig.json`, so a language server checks it against the host's types. Feature headings in both READMEs are real headings, and Markdown tables and links follow the repository's rules. A skill file (`SKILL.md`) is a prompt, so the Markdown linter skips it.
 
 ### Fixed
 
+- In Pi, a prompt with images gets the card with its original again. Pi resizes and re-encodes every image of a prompt when it delivers the row, queued prompts included since Pi 1.5.1, and may add lines such as `[Image: original …]` or `[Image omitted: …]`; Translator matched the delivered row by its image bytes and so left the card out. A row is now matched by its text, where only Pi's image lines may follow, and by its number of images. Two prompts that differ only in their images are still left without a card rather than guessed.
 - Chinese answers and prompt originals are drawn again in Claude Code sessions that hold a message with several content blocks, such as a prompt with a pasted image. From that message on, the engine draws every message under a block id (the row's uuid cut to 24 characters, then the block's index) instead of the row's uuid, so the drawings, which were stored under the uuid, never appeared, although the `[Translator · Output · display only]` notice was written. Each drawing is now also kept under its block id, and a fork that names no parent finds the session it continues by such ids. Translations, notices, journals and settings are unchanged.
+
+### Notes
+
+- Verified with unmodified official Pi 1.7.0 and Claude Code CLI 2.1.334 using isolated local fixtures: 1,386 Node tests and 61 native Claude plugin tests passed, zero failures/skips. See the [0.7.4 verification record](./docs/testing.md#verification-record-for-074).
 
 ## 0.7.3 — 2026-10-29
 

@@ -85,19 +85,19 @@ Translator 是面向 **Pi** 编程 agent 和 **Claude Code** 的翻译层。提�
 ## 环境要求
 
 - **Node.js 22.19 或更高版本**，并可在 `PATH` 中以 `node` 调用。本工具没有 npm 依赖。
-- 至少一个宿主：**Pi 1.0.4 或更高版本**，或 **Claude Code 2.1.292 或更高版本**；这些仍是安装器对普通翻译的最低要求。**Pi 子 agent 支持要求 Pi 1.3.0 的公开工具契约。** **0.7.3** 于 **2026-10-29** 使用隔离的本地模型 fixture，在**未经修改的官方 Pi 1.4.0** 和 Claude Code CLI **2.1.312** 上验证。无需修改 Pi 核心或迁移配置。详见 [0.7.3 验证记录](./docs/testing.md#verification-record-for-073)（英文）；[0.7.2 记录](./docs/testing.md#verification-record-for-072)（英文）详述辅助用量收据及 Pi 原生对话框栈回归。Claude 使用官方 Mods API；远程渲染测试不等于人工 GUI 验收。
-- **历史宿主。** [0.7.0 记录](./docs/testing.md#verification-record-for-070)（英文）保留完整的 Pi **1.3.0**、CLI **2.1.302** 和桌面引擎 **2.1.299** 结果（应用 **2.42304.0**）。[0.7.1 记录](./docs/testing.md#verification-record-for-071)（英文）保留其 Pi 1.3.0 针对性 UI 重跑结果。0.7.2 和 0.7.3 均未重新测试 Pi 1.3.0、更早最低版本或桌面引擎；辅助用量仅在 Pi 1.4.0 上验证。
+- 至少一个宿主：**Pi 1.7.0 或更高版本**，或 **Claude Code 2.1.334 或更高版本**；安装器会拒绝更早的版本。**0.7.4** 于 **2026-12-03** 使用隔离的本地模型 fixture，在**未经修改的官方 Pi 1.7.0** 和 Claude Code CLI **2.1.334** 上验证。无需修改 Pi 核心或迁移配置。详见 [0.7.4 验证记录](./docs/testing.md#verification-record-for-074)（英文）。Claude 使用官方 Mods API；远程渲染测试不等于人工 GUI 验收。
+- **更早的宿主。** 0.7.4 不再支持 1.7.0 之前的 Pi 和 2.1.334 之前的 Claude Code；这些版本请继续使用 0.7.3。[0.7.3](./docs/testing.md#verification-record-for-073)、[0.7.2](./docs/testing.md#verification-record-for-072)、[0.7.1](./docs/testing.md#verification-record-for-071) 和 [0.7.0](./docs/testing.md#verification-record-for-070) 记录（英文）保留 Pi 1.3.0 与 1.4.0、CLI 2.1.302 至 2.1.312 及桌面引擎 2.1.299（应用 2.42304.0）的验证证据。
 - **macOS 或 Linux。** 已在 macOS 上实际使用；不支持 Windows，安装器会拒绝在 Windows 上运行。不需要 `sudo`。
 - agent 中已登录可用的模型。翻译使用 agent 自己的模型，因此走你平时的账号；安装器本身从不调用模型，也不接触凭据。
 
 ## 快速开始
 
-**0.7.3 将许可证版权人改为 Orbit Labs，行为与 0.7.2 相同；0.7.2 新增了 Pi 辅助用量报告，不改变原生合计或你的偏好。** GitHub 与 npm 发布是独立步骤；本地验证不代表任一渠道已经可用。发布后，请使用下面的精确 npm 版本，或按[从早期版本升级](#从早期版本升级)使用对应的 GitHub 打包文件。不指定版本的 npm 安装可能选择更早版本。
+**0.7.4 跟进 Pi 1.7.0 和 Claude Code 2.1.334（现为最低要求），并让 Pi 中带图片的提示重新显示原文。** GitHub 与 npm 发布是独立步骤；本地验证不代表任一渠道已经可用。发布后，请使用下面的精确 npm 版本，或按[从早期版本升级](#从早期版本升级)使用对应的 GitHub 打包文件。不指定版本的 npm 安装可能选择更早版本。
 
-1. npm 上的 0.7.3 可用后，安装本工具并运行它的安装器：
+1. npm 上的 0.7.4 可用后，安装本工具并运行它的安装器：
 
    ```sh
-   npm install -g --ignore-scripts @orbit-labs-ai/translator@0.7.3
+   npm install -g --ignore-scripts @orbit-labs-ai/translator@0.7.4
    translator install
    ```
 
@@ -154,7 +154,7 @@ Translator 是面向 **Pi** 编程 agent 和 **Claude Code** 的翻译层。提�
 
 收据是不进入上下文的 `orbit.translator.usage.v1` custom entry，只包含唯一请求 ID、提供方 / 模型、数值 Pi 用量（或 `null`）、结果状态和方向，以及 `nativeAccounting: false`。不包含提示词、回答或错误原文。合计在**整个会话**中按请求 ID 去重，包含已放弃的分支；不统计旧翻译卡片中的汇总用量。主模型合计、工具结果和上下文保持不变。Claude Code 与独立 CLI 不输出此 Pi 契约。
 
-**持久化限制：**收据只使用 Pi 的公开会话条目 API，不新增旁路文件。在 Pi 1.4.0 中，首次对话消息保存之前（包括首次输入被拦截的情况），收据仅在内存中，退出或替换会话时可能丢失；之后的对话消息会将缓冲条目写入磁盘。`--no-session` 始终仅使用内存。收据写入失败时会警告，并尽力保留内存合计，不重试模型调用。取消 / 超时仍可能返回数值用量；尚无回复时，命令将其显示为待完成。导航、重载或替换会话会在旧分支上将未完成尝试关闭为 `interrupted`、`usage: null`；迟到回复不能覆盖这些收据，也不能写入新归属。直接 dispose 或进程终止可能丢失未完成的用量记录。详见 [Pi 收据契约与限制](pi/README.zh-CN.md#辅助用量统计)。
+**持久化限制：**收据只使用 Pi 的公开会话条目 API，不新增旁路文件。Pi 保存首条对话消息之前（包括首次输入被拦截之后），收据仅在内存中，退出或替换会话时可能丢失；之后的对话消息会将缓冲条目写入磁盘。`--no-session` 始终仅使用内存。收据写入失败时会警告，并尽力保留内存合计，不重试模型调用。取消 / 超时仍可能返回数值用量；尚无回复时，命令将其显示为待完成。导航、重载或替换会话会在旧分支上将未完成尝试关闭为 `interrupted`、`usage: null`；迟到回复不能覆盖这些收据，也不能写入新归属。直接 dispose 或进程终止可能丢失未完成的用量记录。详见 [Pi 收据契约与限制](pi/README.zh-CN.md#辅助用量统计)。
 
 ### 取消待处理的翻译
 
@@ -214,7 +214,7 @@ translator output off                  # 原有的共同默认值命令
 ### 子 agent 与选择框
 
 - **中文任务预览（Input）。** 含中文正文的任务先译成英文再交付；英文任务逐字节原样交付，不附加语言要求。两者都提供中文任务预览：保留已有中文，将英文正文译成仅供显示的中文，即使 Output 关闭也生效。混合任务保留原有中文段落。这可能增加一次独立的显示翻译调用；纯字面量任务仍跳过。回答适用的“简短英文引言”豁免不适用于任务指令。显示翻译失败会警告并保留有效英文任务；取消仍阻止尚未派发的工作。你自己的提示词历史始终保留实际输入的原文，不分中英文；生成的任务与预览绝不会成为用户历史回填条目。
-- **Pi 1.3.0 / 1.4.0：** 父代理在执行前翻译受支持的 `subagent` 工具中的 `task`、每个 `tasks[].task` 或每个 `chain[].task`。中文转英文失败、记录失败或准备被取消，都会拦下整批。agent 名称、目录、信任标志和 `{previous}` 运算符保持原样；链式任务接收原始上一步结果。成功完成的子代理回答显示为带标签的卡片。Input 开启时，未知的自定义结构、无效批次，以及不符合 1–8 项限制的并行批次，会在任何预览模型调用前被说明原因后拦下，不猜测处理。通过显式的任务哈希交接协调匹配的直接 JSON 子进程，不抑制无关子会话，也不重复翻译链式原始结果。Input 开启时，链式任务必须在 `{previous}` 之外包含固定的非空白任务文字；只有占位符的任务会被拦下，不作为归属通配。见 [Pi 支持的契约](pi/README.zh-CN.md#子代理)。
+- **Pi：** 父代理在执行前翻译受支持的 `subagent` 工具中的 `task`、每个 `tasks[].task` 或每个 `chain[].task`。中文转英文失败、记录失败或准备被取消，都会拦下整批。agent 名称、目录、信任标志和 `{previous}` 运算符保持原样；链式任务接收原始上一步结果。成功完成的子代理回答显示为带标签的卡片。Input 开启时，未知的自定义结构、无效批次，以及不符合 1–8 项限制的并行批次，会在任何预览模型调用前被说明原因后拦下，不猜测处理。通过显式的任务哈希交接协调匹配的直接 JSON 子进程，不抑制无关子会话，也不重复翻译链式原始结果。Input 开启时，链式任务必须在 `{previous}` 之外包含固定的非空白任务文字；只有占位符的任务会被拦下，不作为归属通配。见 [Pi 支持的契约](pi/README.zh-CN.md#子代理)。
 - **Claude Code：** `agent.spawn` 处理前台 / 后台 / 嵌套 agent 和队友；`session.send` 处理可明确识别的父到子后续任务，包括恢复的子代理。已完成且未中止的报告可在子代理行、匹配的 Agent 结果或后台通知上显示译文。其他 peer 消息及子到父交付保持不变。不支持改写的工作流提示词失败时拦截；不提供本地完成事件的远程子代理无法显示本地译文。见 [Claude 任务契约](claude-code/README.zh-CN.md#子-agent-输入与仅供显示的输出)。
 - **选择框：** 只调用 `AskUserQuestion` / `ExitPlanMode` 的回答在等待选择时翻译。问题文字 / 选项通过官方对话框渲染契约，在原生问题上方附加译文。审批控件、选项值和用户答案绝不改写。普通操作工具过程文本仍跳过。
 - **中断与显示：** Cancel 停止翻译，不停止已经派发的子代理。失败保留原回答 / 结果。并行身份、重复事件和重载会去重；已完成的任务 / 选择框绘制可从日志恢复。Pi 导航 / 重载使待处理任务失效；Claude 已完成回答的翻译可跨越轮次或会话切换。退出仍会结束未完成任务。工具结果从不被替换，显示译文也不进入父 / 子模型上下文。
@@ -522,6 +522,8 @@ npm 每次更新都会替换包目录，因此通过 npm 安装时，`config.jso
 
 ### 从早期版本升级
 
+**从 0.7.3 升级到 0.7.4。** 请先将 Pi 更新到 1.7.0 或更高版本、Claude Code 更新到 2.1.334 或更高版本：安装器会拒绝更早的版本，0.7.4 也未在这些版本上测试。偏好、缓存和数据均不变，无需迁移。请按下面的流程使用 0.7.4。
+
 **从 0.7.2 升级到 0.7.3。** 只有许可证版权人改为 Orbit Labs；运行时代码、偏好、缓存及数据均不变，因此升级为可选。请按下面的流程使用 0.7.3。
 
 **从 0.7.0 或 0.7.1 升级到 0.7.2 或 0.7.3。** Pi 新增 `/translator usage`，并在翻译前拒绝格式错误或超出上限的子代理批次。翻译规则、偏好、缓存契约及 Claude 运行时行为不变。无需修改 Pi 核心、重置缓存或迁移配置。新收据从重载后的实际尝试开始，不回填旧翻译记录。请阅读[收据持久化限制](#pi-辅助用量)，尤其是首次输入被拦截的情况。
@@ -529,17 +531,17 @@ npm 每次更新都会替换包目录，因此通过 npm 安装时，`config.jso
 GitHub Release 发布后，下载其打包文件（需要 GitHub CLI 访问权限），安装到全新稳定前缀，不覆盖活动副本：
 
 ```sh
-gh release download translator-v0.7.3 --repo Orbit-Labs-AI/Orbit-Tools \
-  --pattern orbit-labs-ai-translator-0.7.3.tgz --dir /path/to/downloads
-npm install -g --prefix "$HOME/.local/share/orbit-tools/translator-0.7.3" \
-  --ignore-scripts /path/to/downloads/orbit-labs-ai-translator-0.7.3.tgz
+gh release download translator-v0.7.4 --repo Orbit-Labs-AI/Orbit-Tools \
+  --pattern orbit-labs-ai-translator-0.7.4.tgz --dir /path/to/downloads
+npm install -g --prefix "$HOME/.local/share/orbit-tools/translator-0.7.4" \
+  --ignore-scripts /path/to/downloads/orbit-labs-ai-translator-0.7.4.tgz
 ```
 
 npm 发布后，等价的固定版本安装命令为：
 
 ```sh
-npm install -g --prefix "$HOME/.local/share/orbit-tools/translator-0.7.3" \
-  --ignore-scripts @orbit-labs-ai/translator@0.7.3
+npm install -g --prefix "$HOME/.local/share/orbit-tools/translator-0.7.4" \
+  --ignore-scripts @orbit-labs-ai/translator@0.7.4
 ```
 
 软件包位于该前缀的 `lib/node_modules/@orbit-labs-ai/translator`。首次安装请运行其中的 `install.sh`。已有 **npm 安装**请先完成／取消翻译，备份后仅将已有 `~/.agents/hooks/translator` 符号链接和 CLI 链接明确改指向此软件包；安装器会正确拒绝冲突的旧目标。保留 `~/.agents/translator/` 及已有 Pi／Claude 登记不变。重载 Pi 和 Claude 插件，或新建会话；只要仍有会话使用旧包，就保留旧包。本地安装打包文件不等于向 npm 发布。
@@ -615,7 +617,7 @@ node "$HOOK/cli.mjs" --help
 
 ## 已知限制
 
-- 成功原文必须有送达证据。Pi 的公开 API 没有从输入到队列项的关联 ID：文本和图片采用保守的精确匹配；不同原文产生无法区分的待送达译文、相冲突的跳过输入，或宿主改写图片 / 文本时，可能省略卡片，持久化日志和已开启的缓存仍可查阅。丢弃队列、导航、重载或替换会话后，不会从历史重建待显示卡片；已送达的卡片保留。
+- 成功原文必须有送达证据。Pi 的公开 API 没有从输入到队列项的关联 ID：送达的行必须恰好是提交的文本、之后只跟 Pi 自己的图片说明行，且图片数量相同；不同原文产生无法区分的待送达译文（包括只有图片不同的提示）、相冲突的跳过输入，或其他扩展改写了文本时，可能省略卡片，持久化日志和已开启的缓存仍可查阅。丢弃队列、导航、重载或替换会话后，不会从历史重建待显示卡片；已送达的卡片保留。
 
 - 预检的中文检测依据汉字，因此日文汉字也会被识别。它只在翻译之前运行。回复完成且非空、字面量完整，并不保证原意、翻译完整度或目标语言；保留的字面量内容从不触发语言拒绝。
 - 不翻译隐藏推理、任意工具输出、失败 / 中止的子代理报告和未完成回答。受支持的子代理任务 / 报告及 Claude 仅选择类步骤按上述说明处理；操作工具过程文本仍跳过。其他模板 / 插件之后添加的文本、自定义子代理结构，以及没有公开本地事件的远程工作流不在契约范围内。
@@ -662,7 +664,7 @@ bash -n install.sh
 
 `test/claude-tui.test.mjs` 和 `test/pi-tui.test.mjs` 通过 tmux 驱动真实的 Claude Code 和 Pi 终端界面；未安装 tmux 或对应 agent 时会跳过并说明原因。
 
-[0.7.3 验证记录](./docs/testing.md#verification-record-for-073)（英文）覆盖未经修改的官方 Pi 1.4.0、Claude Code 2.1.312 及打包：**1,387 项 Node 测试和 61 项原生 Claude 插件测试通过，零失败／跳过**。所有检查使用隔离的本地 fixture，不调用付费提供方。[0.7.2 记录](./docs/testing.md#verification-record-for-072)（英文）详述辅助用量；[0.7.1 记录](./docs/testing.md#verification-record-for-071)（英文）保留此前兼容性证据；[0.7.0 记录](./docs/testing.md#verification-record-for-070)（英文）保留 Pi 1.3.0 / CLI / 桌面引擎结果及 GUI 验收边界。0.7.2 和 0.7.3 均未重新测量覆盖率。
+[0.7.4 验证记录](./docs/testing.md#verification-record-for-074)（英文）覆盖未经修改的官方 Pi 1.7.0、Claude Code 2.1.334 及打包：**1,386 项 Node 测试和 61 项原生 Claude 插件测试通过，零失败／跳过**。所有检查使用隔离的本地 fixture，不调用付费提供方。更早的记录保留旧宿主的证据：[0.7.3](./docs/testing.md#verification-record-for-073) 和 [0.7.2](./docs/testing.md#verification-record-for-072) 记录（英文，Pi 1.4.0 上的辅助用量）、[0.7.1 记录](./docs/testing.md#verification-record-for-071)（英文）及 [0.7.0 记录](./docs/testing.md#verification-record-for-070)（英文，Pi 1.3.0、CLI 与桌面引擎结果及 GUI 验收边界）。0.7.2 至 0.7.4 均未重新测量覆盖率。
 
 ## 延伸阅读
 

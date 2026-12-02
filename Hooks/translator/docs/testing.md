@@ -1,5 +1,56 @@
 # Test plan, coverage and verification record
 
+## Verification record for 0.7.4
+
+Local release preparation: **2026-12-03**, macOS, Node **26.14.0**, npm
+**11.21.3**, **unmodified official Pi 1.7.0**, Claude Code CLI **2.1.334** and
+tmux **3.8**, the newest releases of both hosts on that date and the new
+installer minimums. The package and Claude plugin manifests both advance
+**0.7.3 → 0.7.4**. `PI_SDK_PATH` was not set, so the tests used the managed
+Pi 1.7.0 install; every model reply came from a synthetic localhost fixture.
+
+| Check | Actual result |
+| --- | --- |
+| `npm run test:all` | **1,386 Node tests and 61 native Claude plugin tests passed**, zero failures/skips; generated shared-copy parity and plugin validation passed |
+| `npm pack --dry-run --json --ignore-scripts` | **50 files**, version **0.7.4**; no tests or generated host declarations |
+| `bash -n install.sh` | Passed |
+
+Before this release, 10 host tests failed on these hosts. Each failure came
+from a change in the hosts, not from a test fixture, and the tests now state
+the new behavior instead of the old:
+
+- **Pi refuses `/reload` while a run streams** and **tree navigation while a
+  prompt is prepared** (Pi 1.5.1). Five tests reloaded or navigated in those
+  states. A prompt being translated now asserts that navigation waits and the
+  prompt goes out with its card; pending output is reloaded away after an
+  interrupted turn, the only state in which Pi allows it; the reload variants of
+  the queued-discard and subagent-input tests and the tree variant of the usage
+  test, whose states Pi no longer reaches, are gone, and the remaining variants
+  assert that Pi refuses them.
+- **Pi re-encodes the images of every delivered prompt**, queued ones too
+  (Pi 1.5.1), and may append lines such as `[Image omitted: …]`. The queue
+  tests found no card for a prompt with images. The matching is fixed in
+  `pi/input.mjs` (see the changelog), the queue tests deliver one image Pi keeps
+  and one it omits, and three unit tests cover re-encoded, noted and omitted
+  images, lines that only resemble Pi's notes, and prompts that differ only in
+  their images.
+- **Claude Code stores a prompt typed mid-turn in English** in its
+  `queued_command` row, `attachment.prompt` included. Two tests expected the
+  typed Chinese there; they now expect the English, and the original is still
+  drawn under the row, live and after resume.
+- **Claude Code writes the two answer drawings of a reply row in either order.**
+  One test expected the row's uuid first; it now compares the set.
+
+Compatibility tests and comments for older hosts are gone: the Pi 1.3.0 branch
+of the dialog-stack checks, the guard for Claude Code test kits without
+`session.append`, and the installer's old minimums (Pi 1.0.4, Claude Code
+2.1.292), whose refusal the installer tests now check with Pi 1.6.1 and
+Claude Code 2.1.333.
+
+Not verified: Linux, the desktop app's bundled engine, physical-terminal input,
+hosted-model translation quality and real-provider billing. Coverage was not
+remeasured. Local preparation does not publish the package to npm.
+
 ## Verification record for 0.7.3
 
 Local release preparation: **2026-10-29**, macOS, Node **26.12.1**, npm

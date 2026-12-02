@@ -24,7 +24,7 @@
 
 ## 环境要求
 
-- **Claude Code 2.1.292 或更高版本**，仍为安装器现有的最低要求。**0.7.3** 于 **2026-10-29** 使用隔离的本地 fixture 在 CLI **2.1.312** 上验证，不调用付费模型，详见 [0.7.3 记录](../docs/testing.md#verification-record-for-073)（英文）。Claude 运行时行为和设置不变。0.7.2 新增的 `/translator usage` 命令及其辅助收据契约仅属于 Pi。0.7.0 的 CLI **2.1.302** 和桌面引擎 **2.1.299**（应用 **2.42304.0**）结果保留为历史记录，本次未重测桌面引擎。可选的 `agent.spawn` 和 `session.send` 注册带有保护；宿主不支持时不会禁用普通翻译，但对应的任务输入路径需要宿主提供这些事件。本次未重新验证旧的最低版本；[早期验证记录](../docs/testing.md#verification-record-for-0616)（英文）仍为历史记录。
+- **Claude Code 2.1.334 或更高版本**，自 0.7.4 起为安装器的最低要求。**0.7.4** 于 **2026-12-03** 使用隔离的本地 fixture 在 CLI **2.1.334** 上验证，不调用付费模型，详见 [0.7.4 记录](../docs/testing.md#verification-record-for-074)（英文）。0.7.2 新增的 `/translator usage` 命令及其辅助收据契约仅属于 Pi。0.7.0 的 CLI **2.1.302** 和桌面引擎 **2.1.299**（应用 **2.42304.0**）结果保留为历史记录，本次未重测桌面引擎。可选的 `agent.spawn` 和 `session.send` 注册带有保护：宿主拒绝这些注册时不会禁用普通翻译。更早的 Claude Code 版本请继续使用 Translator 0.7.3；[早期验证记录](../docs/testing.md#verification-record-for-073)（英文）仍为历史记录。
 - **Node.js 22.19 或更高版本。**
 - **完整的 `translator` 目录**，而不只是本文件夹：worker（`bridge.mjs`）会导入 `../shared/`。
 - **不需要** Pi。默认的原生后端通过 Claude Code 自身隔离的 `$.model.complete` API 翻译，不复制凭据，也不另外启动 Claude 进程。
@@ -104,7 +104,7 @@ claude --plugin-dir /path/to/orbit-tools/Hooks/translator/claude-code
 
 输入或输出翻译进行期间，输入框上方按钮行和已打开的设置面板中会出现 **Cancel translation** 按钮，设置面板中它的按键为 **4**。它在模型调用开始时或稍等片刻后才显示，因此关闭的方向或命中缓存的提示词不会让它一闪而过。点击它，或按 **Ctrl+X，再按 Tab** 移到按钮行。**没有用于取消的斜杠命令或子命令**，也不拦截任意 Ctrl 快捷键。
 
-在翻译期间取消，会阻止原始输入和译后输入的提交。对于输出，保留已完成的原回答，不发布该次取消翻译的迟到结果。完整结果开始发布后，按钮即消失：宿主 state / 通知写入不可回滚，取消不是撤销操作。记录完成后，原生 abort 仍会检查并阻止输入提交。取消不改变设置，也不关闭后续翻译。mod 为每次翻译维护独立 controller，并在会话刷新时取消旧会话工作。提示词的翻译还会随其 `prompt.submit` dispatch 一起停止，而打断（Esc、桌面应用的 Stop 或 Send now）会放弃这次 dispatch；此时，本轮进行中输入的提示词会不经翻译交给下层，因此它留在队列中，由引擎再次提交（2.1.295）或自行保留（2.1.300），而 Cancel 和会话变化会丢弃它。有界面绘制会话时，已完成回答的翻译独立运行（选择 step 在用户回答前启动），只会因 Cancel 而停止：打断、会话变化，或插件对之后某一轮调用 `$.turn.abort`，都不影响它，mod 也不再 hook `turn.abort`。在没有界面的运行中（`-p`、SDK），会话启动时建立的事件驱动输出 runner 让翻译不属于 step 的中止生命周期。通常 step 会等待，以便退出前保存原生通知；普通中断只释放等待，不取消输出任务。宿主仍可能等独立 completion 完成后才接收下一条提示词。明确 Cancel 会中止原生 completion 或终止可选 Pi 子进程。被取消的输出不会通过 fallback handler 重试。
+在翻译期间取消，会阻止原始输入和译后输入的提交。对于输出，保留已完成的原回答，不发布该次取消翻译的迟到结果。完整结果开始发布后，按钮即消失：宿主 state / 通知写入不可回滚，取消不是撤销操作。记录完成后，原生 abort 仍会检查并阻止输入提交。取消不改变设置，也不关闭后续翻译。mod 为每次翻译维护独立 controller，并在会话刷新时取消旧会话工作。提示词的翻译还会随其 `prompt.submit` dispatch 一起停止，而打断（Esc、桌面应用的 Stop 或 Send now）会放弃这次 dispatch；此时，本轮进行中输入的提示词会不经翻译交给下层，因此它留在引擎的队列中，而 Cancel 和会话变化会丢弃它。有界面绘制会话时，已完成回答的翻译独立运行（选择 step 在用户回答前启动），只会因 Cancel 而停止：打断、会话变化，或插件对之后某一轮调用 `$.turn.abort`，都不影响它，mod 也不再 hook `turn.abort`。在没有界面的运行中（`-p`、SDK），会话启动时建立的事件驱动输出 runner 让翻译不属于 step 的中止生命周期。通常 step 会等待，以便退出前保存原生通知；普通中断只释放等待，不取消输出任务。宿主仍可能等独立 completion 完成后才接收下一条提示词。明确 Cancel 会中止原生 completion 或终止可选 Pi 子进程。被取消的输出不会通过 fallback handler 重试。
 
 原生 test kit / Node 测试检查两个方向的取消按钮、dispatch signal、会话变化和迟到结果，并检查在轮次结束后翻译的回答不受打断影响、完成后会绘制。真实 Claude Code fixture 检查两个后端的明确取消；另有不连接界面的真实 stream-json 测试，在回答翻译待处理时中断，观察完成日志恰好一次，并验证后续模型上下文保持不变。物理 Escape 键路由未经测试；设置面板的 close-on-Escape 行为只是关闭 UI，不是翻译取消绑定。
 
@@ -117,7 +117,7 @@ claude --plugin-dir /path/to/orbit-tools/Hooks/translator/claude-code
 
 每个分段最多两次插件层 completion 尝试，包括降低被拒绝的 token 上限。这不是 HTTP 次数上限：Claude 内部会重试某些传输故障；真实 fixture 观察到第一次 completion 中三个失败 HTTP 请求，再加一次成功后备请求。明确取消、本地配置 / 允许列表 / 存储错误及字面量恢复失败均不重试。Pi 后端对 API / 传输、空 / 不完整回复及超时向同一模型重试一次；拒绝才换模型系列，共用同一预算。
 
-原生 completion 以翻译器实际采用的 `thinkingLevel` 作为 effort（文件默认 `medium`，或 `/translator thinking` 覆盖值；从不使用主会话自身的 effort），输出上限 32,000 tokens（与思考共用；当 `$.model.complete` 拒绝 32,000 并给出更低的上限时，改用模型自身的上限）；除非设置了 `timeoutMs`，否则不设时限。除非固定了翻译模型，回答交给回答该 step 的模型翻译（`TurnStepInput.model`；引擎发生回退时为回退模型）。面板 / 状态报告请求的思考档位；宿主处理模型支持情况，对不接受 effort 的模型省略该值。`$.session.model()` 返回主循环模型解析后的 ID（`opus` 变为 `claude-opus-5-5`，`opus[1m]` 变为 `claude-opus-5-5[1m]`），`$.model.complete` 可以直接接受；这一点已在 2.1.292 上通过本地 fixture 核验。由于 completion 结果不说明回复停止的原因，每个请求都带有一个随机结束标记，缺少标记的回复会被视为不完整或被截断而拒绝。worker 在保存或提交译文前移除标记。API、worker 或校验失败都会阻止输入，失败的回复从不缓存，continuation 也从不写入磁盘。
+原生 completion 以翻译器实际采用的 `thinkingLevel` 作为 effort（文件默认 `medium`，或 `/translator thinking` 覆盖值；从不使用主会话自身的 effort），输出上限 32,000 tokens（与思考共用；当 `$.model.complete` 拒绝 32,000 并给出更低的上限时，改用模型自身的上限）；除非设置了 `timeoutMs`，否则不设时限。除非固定了翻译模型，回答交给回答该 step 的模型翻译（`TurnStepInput.model`；引擎发生回退时为回退模型）。面板 / 状态报告请求的思考档位；宿主处理模型支持情况，对不接受 effort 的模型省略该值。`$.session.model()` 返回主循环模型解析后的 ID（`opus` 变为 `claude-opus-5-5`，`opus[1m]` 变为 `claude-opus-5-5[1m]`），`$.model.complete` 可以直接接受；这一点通过本地 fixture 核验。由于 completion 结果不说明回复停止的原因，每个请求都带有一个随机结束标记，缺少标记的回复会被视为不完整或被截断而拒绝。worker 在保存或提交译文前移除标记。API、worker 或校验失败都会阻止输入，失败的回复从不缓存，continuation 也从不写入磁盘。
 
 ### 字面量预检与回复安全
 
@@ -180,7 +180,7 @@ await $.session.append({
 
 这里的 `system` 行是 **transcript 通知**，不是给模型的系统提示词。引擎为它分配 ID，并将它作为 informational 行存入原生 JSONL。`user` 行虽然像其他非手动输入一样不显示为输入，但仍会**发送给模型**，因此本 mod 从不追加这种行。每个被存储的行都会经过 `session.append` 事件，该事件可以改写行内容，从而改变上下文；本 mod 用它记录哪些行包含回复文本（这些行原样转发），并把用户本人的提示词行保存为英文（见[翻译提交的提示词](#翻译提交的提示词)、[绘制中文回答](#绘制中文回答)和[绘制原始提示词](#绘制原始提示词)）。
 
-通知包含完整的原文和译文、存在时附加的实际提交要求，以及与本地私有日志对应的请求 ID 和路径。通知如何显示由宿主决定：2.1.292 将其存为 `info` 级别的行，终端只在 transcript 视图（Ctrl+O）中或使用 `--verbose` 时绘制它们。翻译记录只使用原生通知，从不使用会被截断的 `$.ui.log` 行；中文回答另行绘制。
+通知包含完整的原文和译文、存在时附加的实际提交要求，以及与本地私有日志对应的请求 ID 和路径。通知如何显示由宿主决定：Claude Code 将其存为 `info` 级别的行，终端只在 transcript 视图（Ctrl+O）中或使用 `--verbose` 时绘制它们。翻译记录只使用原生通知，从不使用会被截断的 `$.ui.log` 行；中文回答另行绘制。
 
 ### 翻译最终回答
 
@@ -227,7 +227,7 @@ Input 开启时，英文任务指令也会获得**仅供显示的中文预览**�
 
 这一行可能在 `prompt.submit` 返回很久之后才被保存；`prompt.submit` 返回只说明提示词已进入会话或已排队。轮次运行期间发送的提示词有两种保存方式：
 
-- **并入正在运行的轮次**，成为一行 `queued_command`，其文本用引擎自己的若干行包住提示词。用 Ctrl+X Ctrl+S 或 Ctrl+Enter 发送、或在工具调用边界按 Enter 时就是这样；在 2.1.294 上这一行经由 door `delivery` 到达，mod 按名称匹配它，不论经由哪个 door。它的 `attachment.prompt` 与队列一样保留你键入的内容；模型读取的渲染文本则是英文。
+- **并入正在运行的轮次**，成为一行 `queued_command`，其文本用引擎自己的若干行包住提示词。用 Ctrl+X Ctrl+S 或 Ctrl+Enter 发送、或在工具调用边界按 Enter 时就是这样；mod 按名称匹配这一行，不论它经由哪个 door 到达。与提示词行一样，保存的这一行是英文：它的 `attachment.prompt` 和模型读取的渲染文本都是英文。
 - **作为下一轮自己的提示词行**（door `prompt`），当本轮先结束时。
 
 两种行都要求原文占满该行文本中的完整行才算匹配，从不匹配更长提示词中的一部分；由于按你键入的内容匹配行，不同原文得到相同英文也不再造成混淆。译文会一直等待到它的行被保存，每个会话最多保留 20 条；如果下层插件丢弃了该提示词，译文也会被丢弃。作为安全网，对于以这里无法识别的形式保存的行，只要它是用户发出的提示词行、且显示的正好是某条等待中译文的英文，也会在下方绘制原文。
@@ -303,7 +303,7 @@ node --test test/bridge.test.mjs test/claude-safety-regression.test.mjs test/cla
 
 `claude-skill.test.mjs` 像安装器那样把 mod 链接进 skills 文件夹，并像桌面应用为新会话所做的那样在关闭所有 hook 的情况下列出命令：`/translator` 恰好出现一次，来自 `SKILL.md`，名称、描述和提示都与 mod 一致。作为新会话的第一条消息发送时，`/translator` 打开设置面板，按钮行显示文件中的设置，且没有模型请求；随后一条设置命令会改变按钮行；普通提示词的请求会向模型提供另一个 skill，但从不提供 `/translator`；会话的调试日志中没有 mod 被跳过的 hook。用 `--plugin-dir` 加载同一副本时，只列出 mod 自己的 `/translator`。一项 Node 检查确保 `SKILL.md` 与 `COMMAND_SPEC` 一致，并确保清单中的 `"skills": []` 仍在。
 
-真实 fixture 还会核对多文本块消息 UUID 与显示状态、两个方向的固定 / 跟随模型及思考档位请求、主模型 / 配置未被修改、恢复会话时设置还原，以及新会话的默认值。原生和 Node 回归覆盖格式错误的设置、环境锁、面板 / 命令 / 按钮同步更新、持久化与仅内存队列、失败更新、过期会话回调及重复回答结尾。取消测试覆盖 worker / model / finish 待处理阶段及迟到结果的丢弃；单独的真实宿主 fixture 区分两种后端的明确输出取消与普通无界面中断。这些 fixture 不调用付费模型。[0.7.3 验证记录](../docs/testing.md#verification-record-for-073)（英文）记录 CLI 2.1.312 上的完整套件，包括 **61 项原生插件测试**，零失败／跳过。缺少图标警告和 marketplace 建议仍为非阻塞项；这不代表 marketplace 验收或注册表发布。[0.7.0 验证记录](../docs/testing.md#verification-record-for-070)（英文）保留此前 CLI 及自带桌面引擎证据；0.7.2 和 0.7.3 均未重跑该引擎，也未进行人工 GUI 验收。
+真实 fixture 还会核对多文本块消息 UUID 与显示状态、两个方向的固定 / 跟随模型及思考档位请求、主模型 / 配置未被修改、恢复会话时设置还原，以及新会话的默认值。原生和 Node 回归覆盖格式错误的设置、环境锁、面板 / 命令 / 按钮同步更新、持久化与仅内存队列、失败更新、过期会话回调及重复回答结尾。取消测试覆盖 worker / model / finish 待处理阶段及迟到结果的丢弃；单独的真实宿主 fixture 区分两种后端的明确输出取消与普通无界面中断。这些 fixture 不调用付费模型。[0.7.4 验证记录](../docs/testing.md#verification-record-for-074)（英文）记录 CLI 2.1.334 上的完整套件，包括 **61 项原生插件测试**，零失败／跳过。缺少图标警告和 marketplace 建议仍为非阻塞项；这不代表 marketplace 验收或注册表发布。[0.7.0 验证记录](../docs/testing.md#verification-record-for-070)（英文）保留此前 CLI 及自带桌面引擎证据；0.7.2 至 0.7.4 均未重跑该引擎，也未进行人工 GUI 验收。
 
 要移除本 mod，删除每个账号 `skills/` 目录下的 `translator` 链接，然后重启 Claude Code。如果 Pi 仍在使用共享的 `translator` 目录，请保留它。本地记录和缓存不会被自动删除。
 
