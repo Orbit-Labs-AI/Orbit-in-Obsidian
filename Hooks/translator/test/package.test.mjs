@@ -18,7 +18,7 @@ function installedCopy(t, ...parts) {
   for (const path of [home, bin, ...["scripts", "shared", "pi", "claude-code/.claude-plugin", "claude-code/hooks"].map((p) => join(sourceRoot, p))]) mkdirSync(path, { recursive: true });
   for (const file of ["scripts/install.mjs", "shared/core.mjs", "shared/features.mjs", "shared/literals.mjs", "shared/recall.mjs", "shared/file-update.mjs", "claude-code/hooks/features.js", "claude-code/hooks/literals.js", "claude-code/hooks/recall.js", "config.example.json", "control.mjs"]) copyFileSync(join(root, file), join(sourceRoot, file));
   for (const file of ["pi/index.ts", "claude-code/bridge.mjs", "claude-code/SKILL.md", "claude-code/.claude-plugin/plugin.json"]) writeFileSync(join(sourceRoot, file), "{}");
-  writeFileSync(join(bin, "claude"), "#!/bin/sh\nprintf '%s\\n' '2.1.292'\n", { mode: 0o755 });
+  writeFileSync(join(bin, "claude"), "#!/bin/sh\nprintf '%s\\n' '2.1.334'\n", { mode: 0o755 });
   const cli = (args) => spawnSync(process.execPath, [join(sourceRoot, "scripts/install.mjs"), ...args], {
     env: { HOME: home, PATH: bin }, encoding: "utf8", timeout: 10000,
   });

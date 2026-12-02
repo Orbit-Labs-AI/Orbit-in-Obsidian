@@ -1,9 +1,9 @@
 import { expect, mock, test } from 'claude-code/testing'
 import { applySettings, DEFAULTS } from '../hooks/settings.js'
 
-// 2.1.292's test kit does not implement $.session.append. Native transcript
-// appends, prompt replacement and resume isolation are tested with the real
-// binary + local HTTP fixture in ../../test/claude-integration.test.mjs.
+// The kit stands in for the engine. Native transcript appends, prompt replacement
+// and resume isolation are also tested with the real binary + local HTTP fixture
+// in ../../test/claude-integration.test.mjs.
 // `rows` is the journal's linked rows, the first `rowsFailures` asks for them
 // failing; `surfaceIds` the transcript's ids for rows (absent: not stored yet),
 // `storedAfter` how many asks miss them first.
@@ -629,13 +629,8 @@ for (const direction of ['input', 'output']) test(`band key 4 cancels a pending 
 
 // A prompt typed while a turn runs: prompt.submit returns once it is queued, and
 // the engine stores it later, folded into the running turn as a queued_command
-// row (door delivery on 2.1.294) or as the next turn's prompt row.
-// These need the kit's session.append, which 2.1.292's kit lacks (a translated
-// prompt appends its notice there). On that kit they are reported by name as not
-// run; the real-binary tests cover the same behavior on every host version.
-const appendKit = typeof mock.session === 'function'
-const kitTest: typeof test = appendKit ? test : () => {}
-if (!appendKit) test('NOT RUN on this test kit (no session.append): mid-turn prompt and reply-row cases; see claude-live-session and claude-tui', () => {})
+// row or as the next turn's prompt row; a translated prompt appends its notice
+// through the kit's session.append.
 const userRow = ($, requestId: string, text: string, kind = 'composer') => $.ui.mount({ plugin: 'translator', surface: 'terminal',
   component: 'UserMessage', requestId, props: { text, origin: { kind }, isExpanded: false }, viewport: { columns: 100, rows: 30 } })
 const folded = (text: string) => ({ type: 'attachment' as const, name: 'queued_command', role: 'user' as const, content: [{ type: 'text' as const,
@@ -727,7 +722,7 @@ test('the first row a remote surface draws gives the rows linked so far the ids 
   expect(h.calls.filter((r) => r.operation === 'ids').map((r) => r.rows)).toEqual([['reply-row', 'folded-row']])
 })
 
-for (const door of ['delivery', 'attachment'] as const) kitTest(`a prompt typed mid-turn shows its original under its queued_command row (door ${door})`, async ($, on) => {
+for (const door of ['delivery', 'attachment'] as const) test(`a prompt typed mid-turn shows its original under its queued_command row (door ${door})`, async ($, on) => {
   const h = setup(on, { inputTranslated: true })
   mock.session(on)
   expect((await $.prompt.submit({ ...prompt, turnId: 'running-turn' })).text).toBe('请检查')
@@ -742,7 +737,7 @@ for (const door of ['delivery', 'attachment'] as const) kitTest(`a prompt typed 
   expect(await (await userRow($, 'later-row', ENGLISH)).find({ text: '请检查' })).toBeUndefined()
 })
 
-kitTest('a prompt queued behind a turn shows its original under the prompt row stored when it runs', async ($, on) => {
+test('a prompt queued behind a turn shows its original under the prompt row stored when it runs', async ($, on) => {
   const h = setup(on, { inputTranslated: true })
   mock.session(on)
   await $.prompt.submit({ ...prompt, turnId: 'running-turn' })
@@ -752,7 +747,7 @@ kitTest('a prompt queued behind a turn shows its original under the prompt row s
   expect(h.calls.filter(r => r.operation === 'link').map(r => r.row)).toEqual(['next-turn-row'])
 })
 
-kitTest('a waiting original is drawn only under a prompt row showing exactly its English', async ($, on) => {
+test('a waiting original is drawn only under a prompt row showing exactly its English', async ($, on) => {
   setup(on, { inputTranslated: true })
   mock.session(on)
   await $.prompt.submit({ ...prompt, turnId: 'running-turn' })
@@ -761,7 +756,7 @@ kitTest('a waiting original is drawn only under a prompt row showing exactly its
   expect(await (await userRow($, 'longer-row', `${ENGLISH} Then stop.`)).find({ text: '请检查' })).toBeUndefined()
 })
 
-kitTest("an answer is drawn under this turn's last reply row when no step of this copy noted it", async ($, on) => {
+test("an answer is drawn under this turn's last reply row when no step of this copy noted it", async ($, on) => {
   const h = setup(on, { translated: true })
   mock.session(on)
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
@@ -780,7 +775,7 @@ kitTest("an answer is drawn under this turn's last reply row when no step of thi
   expect(h.calls.filter(r => r.operation === 'output').length).toBe(2)
 })
 
-kitTest('with a remote surface attached, a prompt folded mid-turn and an answer get its ids once the transcript holds them', async ($, on) => {
+test('with a remote surface attached, a prompt folded mid-turn and an answer get its ids once the transcript holds them', async ($, on) => {
   const h = setup(on, { inputTranslated: true, translated: true, surfaces: ['desktop'], storedAfter: 1,
     surfaceIds: { 'queued-row': { ids: ['sent-id'] }, 'reply-row': { ids: ['msg_a-t0'], text: 'Keep this answer.' } } })
   mock.session(on)
@@ -810,7 +805,7 @@ kitTest('with a remote surface attached, a prompt folded mid-turn and an answer 
 // A long step can keep the engine from writing a folded row for minutes, past the
 // asks that follow its delivery: the row keeps its original, drawn by its English,
 // and gets its id when a step ends.
-kitTest('a prompt folded into a long step keeps its original until the transcript holds its row, then gets its id when a step ends', async ($, on) => {
+test('a prompt folded into a long step keeps its original until the transcript holds its row, then gets its id when a step ends', async ($, on) => {
   const h = setup(on, { inputTranslated: true, surfaces: ['desktop'], storedAfter: 8, surfaceIds: { 'queued-row': { ids: ['sent-id'] } } })
   mock.session(on)
   // The host runs turn.step handlers as async generators; this stub only returns its result.
@@ -840,7 +835,7 @@ kitTest('a prompt folded into a long step keeps its original until the transcrip
   expect(await (await appPrompt($, 'other-id', ENGLISH)).find({ text: '请检查' })).toBeUndefined()
 })
 
-kitTest('identical English folded from different originals draws no original under an id not known yet, as in Pi', async ($, on) => {
+test('identical English folded from different originals draws no original under an id not known yet, as in Pi', async ($, on) => {
   setup(on, { inputTranslated: true, surfaces: ['desktop'], storedAfter: 99 })
   mock.session(on)
   await $.prompt.submit({ ...prompt, text: '请检查甲', turnId: 'running-turn' })
@@ -855,7 +850,7 @@ kitTest('identical English folded from different originals draws no original und
 })
 
 for (const [stored, surfaces] of [['its own row', ['desktop']], ['a folded row', ['terminal']]] as const) {
-  kitTest(`a prompt stored as ${stored}, with ${surfaces[0]} attached, asks the transcript for nothing`, async ($, on) => {
+  test(`a prompt stored as ${stored}, with ${surfaces[0]} attached, asks the transcript for nothing`, async ($, on) => {
     const h = setup(on, { inputTranslated: true, surfaces: [...surfaces], surfaceIds: { 'queued-row': { ids: ['sent-id'] } } })
     mock.session(on)
     await $.prompt.submit({ ...prompt, turnId: 'running-turn' })

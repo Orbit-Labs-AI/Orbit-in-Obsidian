@@ -26,7 +26,7 @@ export async function completeWithPi(context, { signal, config }) {
     "--no-tools", "--no-skills", "--no-prompt-templates", "--no-themes",
     "--no-context-files", "--no-approve", "--offline", "--thinking", config.thinkingLevel,
     "--system-prompt", context.systemPrompt,
-    // An explicit append list replaces APPEND_SYSTEM.md discovery in Pi 1.0.4.
+    // An explicit append list replaces Pi's APPEND_SYSTEM.md discovery.
     // The empty argument adds no text; --no-context-files alone is insufficient.
     "--append-system-prompt", "",
   ];

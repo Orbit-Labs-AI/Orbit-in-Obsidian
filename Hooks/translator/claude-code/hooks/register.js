@@ -3,7 +3,7 @@ import { createRecall } from './recall.js';
 import { COMMAND, compactStatus, DEFAULTS, displayLabel, FEATURES, featureState, FIELDS, LOCKED, modeValue, noticeTitle, THINKING_LEVELS, TOOL } from './features.js';
 import { applySettings, COMMAND_SPEC, HELP, modelSetting, parseCommand, summary } from './settings.js';
 
-// Tested on Claude Code 2.1.292 and later, in the terminal and as the desktop app
+// Requires Claude Code 2.1.334 or later, in the terminal and as the desktop app
 // draws; docs/testing.md records the versions of each release. Of the rows this
 // mod appends, only a system notice is guaranteed absent from model context.
 const SETTINGS_PANE = 'translation-settings';
@@ -163,8 +163,8 @@ async function invoke($, payload, signal, timeoutMs = WORKER_CALL_MS) {
     if (result.isStdoutTruncated) throw new Error('Translation worker output was truncated');
     ({ stdout, exitCode } = result);
   } else {
-    // 2.1.292 supports stream.return(), not a process.run signal. Closing it
-    // kills the fixed worker; SIGTERM aborts the bridge's optional Pi child.
+    // $.process.run takes no signal; return() on a spawned stream kills the
+    // fixed worker, and SIGTERM aborts the bridge's optional Pi child.
     // No fixed time limit: a set timeoutMs bounds each model request, and
     // cancelling the translation closes the worker.
     const stream = $.process.spawn({ argv: ['node', file], input });
@@ -1058,8 +1058,8 @@ export function register(on, options) {
     if (!needsTranslation(body)) return next(e);
     const task = beginTranslation($, sessionId, 'input', next.signal);
     // An interrupt (Stop, Send now) abandons a prompt typed while a turn runs: handed
-    // down untranslated, it stays queued and the engine submits it again (2.1.295)
-    // or keeps it (2.1.300). Cancel and a session change drop it.
+    // down untranslated, it stays in the engine's queue. Cancel and a session change
+    // drop it.
     let passed = false, waiting;
     const cancelled = () => e.turnId && next.signal?.aborted && !passed ? next(e)
       : { drop: 'Prompt NOT sent: translation was cancelled or the session changed.' };
@@ -1125,8 +1125,8 @@ export function register(on, options) {
     return next(taken.length ? { ...e, prompt: textOf(content) } : e);
   }).catch(($, e, next) => next(e));
 
-  // Optional public events: an older host rejecting a registration must not
-  // prevent the ordinary prompt/output hooks from loading. No private events.
+  // Optional public events: a host that refuses one of these registrations must
+  // not prevent the ordinary prompt/output hooks from loading. No private events.
   try {
     on('agent.spawn', async ($, e, next) => {
       const sessionId = await $.session.id();
@@ -1243,8 +1243,8 @@ export function register(on, options) {
     return stored;
   }).catch(($, e, next) => next(e));
   // The person's prompt is stored: in English, keyed to its original. A prompt
-  // typed while a turn runs is folded into it as a queued_command row (door
-  // delivery on 2.1.294), matched by name whatever door it comes by.
+  // typed while a turn runs is folded into it as a queued_command row, matched by
+  // name whatever door it comes by.
   on('session.append', { door: 'prompt' }, placePrompt).catch(($, e, next) => next(e));
   on('session.append', { message: { name: 'queued_command' } }, placePrompt).catch(($, e, next) => next(e));
   on('turn.complete', async ($, e, next) => {

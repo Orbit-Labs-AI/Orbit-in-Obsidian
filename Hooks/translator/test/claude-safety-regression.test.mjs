@@ -14,8 +14,8 @@ const deferred = () => {
   return { promise, resolve };
 };
 
-// Exercise the actual hook, including the response door missing from Claude
-// 2.1.292's native test kit. This is not a replacement for the real-host tests.
+// Exercise the actual hook with a stand-in engine, including the response door.
+// This is not a replacement for the real-host tests.
 // `surfaces`: what draws the session; with one, an answer is translated after its turn.
 async function harness({ noPersist = false, native = false, backend = 'native', locked = false, surfaces, unsupported = [] } = {}) {
   const { register } = await import(`../claude-code/hooks/register.js?safety=${++instance}`);
