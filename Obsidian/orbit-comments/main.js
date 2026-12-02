@@ -23,7 +23,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 "use strict";
-const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.02-dev.14";
+const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.03-dev.15";
 const __orbitModules = {
 "orbit-comments/src/plugin.js": (module, exports) => {
 "use strict";
@@ -3054,7 +3054,12 @@ function resolveTarget(text, target = {}) {
   }
   const blockId = typeof target.blockId === "string" ? target.blockId.replace(/^\^/, "").trim() : "";
   if (blockId && /^[A-Za-z0-9-]+$/.test(blockId)) {
-    const pattern = new RegExp(`(?:^|\\s)\\^${blockId}\\s*$`), hits = lines.map((line, index) => pattern.test(line) ? index : -1).filter(index => index >= 0);
+    const anchor = `^${blockId}`;
+    const endsWithAnchor = line => {
+      const text = line.trimEnd();
+      return text.endsWith(anchor) && (text.length === anchor.length || /\s/u.test(text[text.length - anchor.length - 1]));
+    };
+    const hits = lines.map((line, index) => endsWithAnchor(line) ? index : -1).filter(index => index >= 0);
     const hit = nearest(hits, hint);
     if (hit !== null) return span(hit, hit, "blockId", hits.length === 1 && (!integer(target.line) || hit === target.line));
   }
@@ -9199,11 +9204,10 @@ const headingOf = line => /^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(line);
 const isQuoteLine = line => /^ {0,3}> ?/.test(line);
 const isRemarkStart = line => /^\s*<!--/.test(line);
 const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)\s*$/;
-const listIndentPatterns = new Map();
-const listIndentPattern = width => {
-  let pattern = listIndentPatterns.get(width);
-  if (!pattern) listIndentPatterns.set(width, pattern = new RegExp(`^ {0,${width}}`));
-  return pattern;
+const dropListIndent = (text, width) => {
+  let at = 0;
+  while (at < width && text[at] === " ") at++;
+  return at ? text.slice(at) : text;
 };
 
 function structuralBlocks(lines) {
@@ -9325,8 +9329,7 @@ function structuralBlocks(lines) {
         }
         end = trimEnd(rows, i, end);
         const node = add("list", i, end, marker[3], { checkbox: /^\[([^\]])\]\s+/.exec(marker[3])?.[1] ?? null });
-        const indent = listIndentPattern(width);
-        const children = rows.slice(i + 1, end + 1).map(row => ({ ...row, text: row.text.replace(indent, "") }));
+        const children = rows.slice(i + 1, end + 1).map(row => ({ ...row, text: dropListIndent(row.text, width) }));
         const childStart = nodes.length;
         const firstBody = marker[3].replace(/^\[[^\]]\]\s+/, "");
         const openRich = parseFenceOpen(firstBody) || isMathFenceLine(firstBody);

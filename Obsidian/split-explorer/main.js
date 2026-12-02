@@ -23,7 +23,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 "use strict";
-const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.02-dev.14";
+const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.03-dev.15";
 const __orbitModules = {
 "split-explorer/src/plugin.js": (module, exports) => {
 'use strict';
@@ -4407,7 +4407,7 @@ function reportHookFailure(plugin, hook, error) {
   if (!reported) reportedHookFailures.set(reporter, (reported = new Set()));
   if (reported.has(hook)) return;
   reported.add(hook);
-  console.error(`Orbit Split View: the ${hook} hook failed; Obsidian's own behaviour applies`, error);
+  console.error("Orbit Split View: a hook failed; Obsidian's own behaviour applies", hook, error);
   try {
     plugin?.report?.('error', 'hook.failed', undefined, { hook, error: errorInfo(error) });
   } catch {}
@@ -10551,7 +10551,7 @@ class SplitExplorerCorePlugin extends Plugin {
 
   startPhase(name, run) {
     const fail = (error) => {
-      console.error(`Orbit Split View: could not start (${name})`, error);
+      console.error("Orbit Split View: could not start", name, error);
       this.report('error', `start.${name}`, undefined, { error: errorInfo(error) });
     };
     try {
