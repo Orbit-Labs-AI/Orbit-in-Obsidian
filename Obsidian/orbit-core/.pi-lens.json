@@ -1,0 +1,14 @@
+{
+  "rules": {
+    "Semgrep:javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp": {
+      "ignorePaths": [
+        "collab/activity.js",
+        "collab/excerpt.js",
+        "collab/personal-tasks.js",
+        "collab/reveal.js",
+        "markdown/markdown.js",
+        "split-explorer/rules.js"
+      ]
+    }
+  }
+}

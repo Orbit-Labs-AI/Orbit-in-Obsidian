@@ -22999,7 +22999,9 @@ async function saveTeamPatch(plugin, patch) {
       await readDevicesState(plugin);
       const { waiting } = buildReadinessSummary(plugin);
       if (waiting.length && patch.force !== true) throw new Error(t("Not every member runs a build that reads decision format 2 yet: {members}. Wait until they update Orbit, or pass force: true.", { members: waiting.map(login => `@${login}`).join(", ") }));
-      Object.assign(next, { decisionFormat: patch.decisionFormat, decisionFormatBy: actor, decisionFormatAt: at });
+      next.decisionFormat = patch.decisionFormat;
+      next.decisionFormatBy = actor;
+      next.decisionFormatAt = at;
     }
     if (exists && JSON.stringify(next) === JSON.stringify(current)) return plugin.team();
     const value = { schema: 1, tieBreaker: next.tieBreaker, decisionFormat: next.decisionFormat,
