@@ -131,10 +131,10 @@ export class KittyTransport {
     const original = terminal.write;
     const previousSink = this.write;
     this.write = text => original.call(terminal, text);
-    const transport = this;
+    const observe = (text: string) => this.observe(text);
     function write(this: TerminalWriter, text: string) {
       original.call(this, text);
-      transport.observe(text);
+      observe(text);
     }
     terminal.write = write;
     this.detach = () => {

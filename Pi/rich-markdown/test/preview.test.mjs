@@ -39,7 +39,7 @@ test('links use conventional heading anchors, unique slugs, and bounded local fi
   assert.match(output, /id="energy-emc2"/);
   assert.match(output, /href="#hello-world"/);
   assert.match(output, /href="file:\/\/\/synthetic-project\/docs\/readme.md"/);
-  assert.doesNotMatch(output, /href="[^\"]*outside/);
+  assert.doesNotMatch(output, /href="[^"]*outside/);
   assert.match(html, /href="#energy-emc2">Energy E=mc\^2<\/a>/);
 });
 
@@ -137,7 +137,7 @@ test('Mermaid uses only nonce-authorized bundled scripts and retains its origina
 
 test('bundled browser scripts parse and the Mermaid bootstrap enforces strict mode and safe error fallbacks', async () => {
   const html = buildPreviewHtml('```mermaid\nflowchart LR\n A-->B\n```');
-  const scripts = [...html.matchAll(/src="data:application\/javascript;base64,([^\"]+)"/g)]
+  const scripts = [...html.matchAll(/src="data:application\/javascript;base64,([^"]+)"/g)]
     .map(match => Buffer.from(match[1], 'base64').toString('utf8'));
   assert.equal(scripts.length, 2);
   new Script(scripts[0]);
