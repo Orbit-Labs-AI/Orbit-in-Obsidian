@@ -5,7 +5,7 @@ import { CONTRACT } from "../shared/history.mjs";
 import { ENTRY_TYPE, sessionHistory } from "./history.mjs";
 import { showPreview } from "./card.mjs";
 import { createTraceWriter } from "./trace.mjs";
-import { translationModel, translationOptions } from "./model.mjs";
+import { translationRequest } from "./model.mjs";
 import { displayLabel, TOOL } from "../shared/features.mjs";
 
 export { ENTRY_TYPE };
@@ -111,8 +111,7 @@ export function createInputHandler(pi, { getConfig = () => loadConfig(undefined,
     const receivedAt = new Date().toISOString();
     const owner = generation;
     let started = false;
-    let modelName, fallbackFrom;
-    let thinkingLevel;
+    const names = {};
     let writer;
     let trace;
     let journalStarted = false;
@@ -148,7 +147,8 @@ export function createInputHandler(pi, { getConfig = () => loadConfig(undefined,
     };
     const saveOutcome = (outcome) => {
       startTrace();
-      const data = { ...trace, ...outcome, model: modelName, ...(fallbackFrom && { fallbackFrom }), thinkingLevel, completedAt: new Date().toISOString() };
+      const data = { ...trace, ...outcome, model: names.model, ...(names.fallbackFrom && { fallbackFrom: names.fallbackFrom }),
+        thinkingLevel: names.thinkingLevel, completedAt: new Date().toISOString() };
       // Write before allowing the main turn to start, including on a new session
       // with no on-disk Pi conversation file yet. Never write Pi's file directly.
       writer.append(data);
@@ -177,19 +177,11 @@ export function createInputHandler(pi, { getConfig = () => loadConfig(undefined,
       // Own cancellation independently; a host turn signal still cancels queued input.
       hostSignal = ctx.signal;
       const signal = hostSignal ? AbortSignal.any([hostSignal, controller.signal]) : controller.signal;
-      const ask = (fallback) => async (context, { signal, config }) => {
-        assertCurrent();
-        signal.throwIfAborted();
-        const model = translationModel(ctx, config, fallback);
-        const options = translationOptions(model, config, signal);
-        if (fallback) fallbackFrom ??= modelName;
-        if (fallback || !fallbackFrom) [modelName, thinkingLevel] = [`${model.provider}/${model.id}`, options.reasoning ?? "off"];
+      const ask = translationRequest(ctx, names, { assertCurrent, usage, direction: "input", onRequest: () => {
         if (!started) pending++;
         started = true;
         if (ctx.hasUI) ctx.ui.setStatus(ENTRY_TYPE, `${TOOL} · Input: translating to English…${ctx.mode === "tui" ? " (Ctrl+Alt+C to cancel)" : ""}`);
-        return usage ? usage.complete(ctx, model, context, options, "input")
-          : ctx.modelRegistry.streamSimple(model, context, options).result();
-      };
+      } });
       let result = await translatePrompt(event.text, {
         config, history, source: event.source, signal, onStart: startTrace, complete: ask(false), fallback: ask(true),
       });
@@ -210,8 +202,8 @@ export function createInputHandler(pi, { getConfig = () => loadConfig(undefined,
         showPreview(data, ctx);
         return { action: "handled" };
       }
-      modelName ??= result.model;
-      thinkingLevel ??= result.thinkingLevel;
+      names.model ??= result.model;
+      names.thinkingLevel ??= result.thinkingLevel;
       const submitted = submittedPrompt(result.text, config);
       const data = saveOutcome({
         status: "translated", translated: result.text, submitted,
