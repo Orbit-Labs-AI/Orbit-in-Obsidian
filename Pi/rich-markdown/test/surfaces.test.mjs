@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { tui, piVersion, styledTheme } from './host.mjs';
 import { installAdapter } from '../src/adapter.ts';
-import { paintBackground, sampleBackground, restoreBackground } from '../src/background.ts';
+import { backgroundRows, paintBackground, sampleBackground, restoreBackground } from '../src/background.ts';
 import { renderedCells } from './terminal.mjs';
 import { createTranslationCard } from './translator.mjs';
 
@@ -62,6 +62,17 @@ test('real translator cards preserve full-row backgrounds in collapsed and expan
       { output, expanded }, theme, { ...tui, markdownTheme: styledTheme });
     await assertSolid(card.render(64), 64, colors.pink, `translator ${output}/${expanded}`);
   }
+});
+
+test('host-owned frozen rows are reused and never painted in place', () => {
+  const paint = backgroundRows(tui), owner = {}, bg = background(colors.blue);
+  const native = Object.freeze(['one', 'two']);
+  assert.equal(paint(owner, native, 10), native);
+  const colored = paint(owner, native, 10, bg);
+  assert.notEqual(colored, native);
+  assert.equal(paint(owner, native, 10, bg), colored);
+  assert.notEqual(paint(owner, native, 12, bg), colored);
+  assert.deepEqual(native, ['one', 'two']);
 });
 
 test('standalone Text and Text inside display-like Boxes restore backgrounds after compound resets', async t => {

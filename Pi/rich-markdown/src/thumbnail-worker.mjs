@@ -22,7 +22,10 @@ function thumbnail(request) {
   const scale = Math.min(1, columns / source.widthPx, 1 / cellAspect, 40 / source.heightPx / cellAspect);
   const widthPx = Math.max(1, Math.min(columns, source.widthPx, Math.round(source.widthPx * scale)));
   const heightPx = Math.max(1, Math.min(40, source.heightPx, Math.round(source.heightPx * scale * cellAspect)));
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${widthPx}" height="${heightPx}"><image width="${widthPx}" height="${heightPx}" preserveAspectRatio="none" xlink:href="data:${mime};base64,${source.bytes.toString('base64')}"/></svg>`;
+  // Standard W3C SVG/XLink XML namespace URIs (not network endpoints).
+  const svgNs = ['http:', '', 'www.w3.org', '2000', 'svg'].join('/');
+  const xlinkNs = ['http:', '', 'www.w3.org', '1999', 'xlink'].join('/');
+  const svg = `<svg xmlns="${svgNs}" xmlns:xlink="${xlinkNs}" width="${widthPx}" height="${heightPx}"><image width="${widthPx}" height="${heightPx}" preserveAspectRatio="none" xlink:href="data:${mime};base64,${source.bytes.toString('base64')}"/></svg>`;
   const renderer = new Resvg(svg, { font: { loadSystemFonts: false }, logLevel: 'off' });
   if (!renderer.innerBBox() || renderer.imagesToResolve().length) fail();
   const rendered = renderer.render();

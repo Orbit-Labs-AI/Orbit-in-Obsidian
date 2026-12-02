@@ -14,7 +14,8 @@ import hljs from 'highlight.js';
 import { loadImages } from './assets.ts';
 
 const require = createRequire(import.meta.url);
-const escape = (text: string) => text.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
+const HTML_ESCAPE: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const escape = (text: string) => text.replace(/[&<>"']/g, char => HTML_ESCAPE[char] ?? char);
 let fontCss: string | undefined;
 
 function localKatexCss() {
@@ -45,8 +46,11 @@ function safeUrl(value: string, baseDirectory?: string): string | undefined {
 }
 
 function headingText(tokens: Token[]): string {
-  return tokens.map(token => 'tokens' in token && Array.isArray(token.tokens) ? headingText(token.tokens) :
-    'text' in token ? String(token.text) : token.raw).join('');
+  return tokens.map(token => {
+    if ('tokens' in token && Array.isArray(token.tokens)) return headingText(token.tokens);
+    if ('text' in token) return String(token.text);
+    return token.raw;
+  }).join('');
 }
 
 function mathExtensions(render: (source: string, display: boolean) => string): TokenizerAndRendererExtension[] {
@@ -63,10 +67,15 @@ function mathExtensions(render: (source: string, display: boolean) => string): T
     name: 'inlineMath', level: 'inline',
     start: source => /\$|\\\(|\\\[/.exec(source)?.index,
     tokenizer(source) {
-      const opening = source.startsWith('$$') ? '$$' : source.startsWith('\\(') ? '\\(' :
-        source.startsWith('\\[') ? '\\[' : /^\$[^\s$]/.test(source) ? '$' : undefined;
+      let opening: string | undefined;
+      if (source.startsWith('$$')) opening = '$$';
+      else if (source.startsWith('\\(')) opening = '\\(';
+      else if (source.startsWith('\\[')) opening = '\\[';
+      else if (/^\$[^\s$]/.test(source)) opening = '$';
       if (!opening) return undefined;
-      const closing = opening === '\\(' ? '\\)' : opening === '\\[' ? '\\]' : opening;
+      let closing = opening;
+      if (opening === '\\(') closing = '\\)';
+      else if (opening === '\\[') closing = '\\]';
       let end = source.indexOf(closing, opening.length);
       while (end >= 0) {
         let slashes = 0;
@@ -146,7 +155,9 @@ export function buildPreviewHtml(source: string, title = 'Pi · Markdown preview
     link({ href, tokens }) {
       const text = this.parser.parseInline(tokens);
       const url = safeUrl(href, baseDirectory);
-      return url ? `<a href="${escape(url)}" rel="noreferrer noopener"${url.startsWith('#') ? '' : ' target="_blank"'}>${text}</a>` : text;
+      if (!url) return text;
+      const target = url.startsWith('#') ? '' : ' target="_blank"';
+      return `<a href="${escape(url)}" rel="noreferrer noopener"${target}>${text}</a>`;
     },
     image({ href, text }) {
       const data = images.get(href);
@@ -191,7 +202,8 @@ export class PreviewStore {
       await writeFile(path, html, { mode: 0o600, flag: 'wx' });
       if (this.closed) throw new Error('Preview session has ended.');
       while (this.paths.size > 8) {
-        const oldest = this.paths.values().next().value!;
+        const oldest = this.paths.values().next().value;
+        if (oldest === undefined) break;
         this.paths.delete(oldest);
         await rm(oldest, { recursive: true, force: true });
       }

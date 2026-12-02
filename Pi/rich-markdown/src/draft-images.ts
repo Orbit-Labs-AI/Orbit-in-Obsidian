@@ -61,7 +61,8 @@ function localPath(href: string, cwd: string): string {
   let reference = href;
   if (SCHEME.test(href)) {
     if (!/^file:\/\/\//i.test(href)) throw new Error('Not a local image.');
-    const url = new URL(href);
+    let url: URL;
+    try { url = new URL(href); } catch { throw new Error('Not a local file URL.'); }
     if (url.hostname || url.search || url.hash) throw new Error('Not a local file URL.');
     reference = fileURLToPath(url);
     checkPath(reference);
@@ -140,7 +141,8 @@ export class DraftImages {
   /** Results are detached from internal state; only ready entries carry bytes. */
   get(href: string): DraftImage | undefined {
     const image = this.entries.get(href)?.image;
-    return image ? { ...image, ...(image.dimensions ? { dimensions: { ...image.dimensions } } : {}) } : undefined;
+    if (!image) return undefined;
+    return image.dimensions ? { ...image, dimensions: { ...image.dimensions } } : { ...image };
   }
 
   /** One dialog for the currently blocked, verified exact targets (at most
@@ -149,11 +151,13 @@ export class DraftImages {
    * wait even if the caller's dialog promise has not settled yet. */
   async approve(confirm: (names: string[], signal: AbortSignal) => Promise<boolean>): Promise<void> {
     if (this.disposed || this.approval) return;
-    const entries = [...this.entries.values()].filter(entry => entry.image.state === 'blocked' && entry.file);
+    const entries = [...this.entries.values()].filter(
+      (entry): entry is Entry & { file: NonNullable<Entry['file']> } => entry.image.state === 'blocked' && Boolean(entry.file),
+    );
     if (!entries.length) return;
     const approval: Approval = { generation: this.generation, controller: new AbortController() };
     this.approval = approval;
-    const names = [...new Set(entries.map(entry => entry.file!.target))];
+    const names = [...new Set(entries.map(entry => entry.file.target))];
     const signal = approval.controller.signal;
     const accepted = await new Promise<boolean>(done => {
       const finish = (value: boolean) => { signal.removeEventListener('abort', cancel); done(value); };
@@ -283,7 +287,7 @@ export class DraftImages {
       if (cached + size > MAX_TOTAL) throw new Error('Draft image byte limit exceeded.');
       const bytes = Buffer.alloc(size + 1);
       let total = 0;
-      while (total < bytes.length) {
+      for (; total < bytes.length;) {
         this.check(job);
         const { bytesRead } = await file.read(bytes, total, Math.min(64 * 1024, bytes.length - total), total);
         this.check(job);

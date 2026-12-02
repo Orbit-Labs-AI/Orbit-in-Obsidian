@@ -85,7 +85,13 @@ function inspectPackage(entry, name) {
     throw new Error(`Expected ${name}/dist/index.js, received ${path}`);
   }
   const manifestPath = join(dirname(dirname(path)), 'package.json');
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`Invalid JSON in package manifest at ${manifestPath}: ${detail}`, { cause: error });
+  }
   if (manifest.name !== name) throw new Error(`Expected package ${name} at ${manifestPath}, found ${manifest.name}`);
   // Package identity and resolution matter here, not release numbers. The
   // runtime adapters check actual APIs/ownership when the extension loads.

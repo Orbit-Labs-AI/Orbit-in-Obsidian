@@ -59,7 +59,10 @@ function localPath(value, base, home) {
   if (typeof value !== 'string' || !value || /[\x00-\x1f\x7f-\x9f\\]/u.test(value) || value.startsWith('//')) {
     throw new Error('Use a local path without control characters or network/UNC syntax.');
   }
-  return resolve(base, value === '~' ? home : value.startsWith('~/') ? join(home, value.slice(2)) : value);
+  let expanded = value;
+  if (value === '~') expanded = home;
+  else if (value.startsWith('~/')) expanded = join(home, value.slice(2));
+  return resolve(base, expanded);
 }
 function samePath(a, b) {
   try { return realpathSync(a) === realpathSync(b); } catch { return resolve(a) === resolve(b); }
