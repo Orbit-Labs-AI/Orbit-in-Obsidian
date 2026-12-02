@@ -1,16 +1,14 @@
 {
   "rules": {
-    "Semgrep:javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp": {
+    "opengrep:javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp": {
       "ignorePaths": [
         "collab/activity.js",
         "collab/excerpt.js",
         "collab/personal-tasks.js",
-        "collab/reveal.js",
-        "markdown/markdown.js",
         "split-explorer/rules.js"
       ]
     },
-    "Semgrep:javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag": {
+    "opengrep:javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag": {
       "ignorePaths": [
         "test/timeline.test.mjs"
       ]

@@ -81,7 +81,12 @@ function resolveTarget(text, target = {}) {
   }
   const blockId = typeof target.blockId === "string" ? target.blockId.replace(/^\^/, "").trim() : "";
   if (blockId && /^[A-Za-z0-9-]+$/.test(blockId)) {
-    const pattern = new RegExp(`(?:^|\\s)\\^${blockId}\\s*$`), hits = lines.map((line, index) => pattern.test(line) ? index : -1).filter(index => index >= 0);
+    const anchor = `^${blockId}`;
+    const endsWithAnchor = line => {
+      const text = line.trimEnd();
+      return text.endsWith(anchor) && (text.length === anchor.length || /\s/u.test(text[text.length - anchor.length - 1]));
+    };
+    const hits = lines.map((line, index) => endsWithAnchor(line) ? index : -1).filter(index => index >= 0);
     const hit = nearest(hits, hint);
     if (hit !== null) return span(hit, hit, "blockId", hits.length === 1 && (!integer(target.line) || hit === target.line));
   }

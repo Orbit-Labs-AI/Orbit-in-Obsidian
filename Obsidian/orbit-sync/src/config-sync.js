@@ -1447,7 +1447,7 @@ class ConfigSync {
     if (plugin && typeof plugin.onExternalSettingsChange !== "function") this.reloads.set(id, { settings: true });
     else {
       await this.writeJson(result.localPath, result.merged);
-      if (plugin) { try { await plugin.onExternalSettingsChange(); } catch (error) { console.error(`Orbit Sync: ${id} settings`, error); } }
+      if (plugin) { try { await plugin.onExternalSettingsChange(); } catch (error) { console.error("Orbit Sync: plugin settings", id, error); } }
       if (id === GIT_PLUGIN) await this.retakeObsidianGit();
     }
     if (drifted && !reverted && !this.told.has(`settings:${id}`)) {

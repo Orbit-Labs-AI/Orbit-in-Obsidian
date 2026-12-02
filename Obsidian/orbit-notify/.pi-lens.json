@@ -1,6 +1,6 @@
 {
   "rules": {
-    "Semgrep:javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal": {
+    "opengrep:javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal": {
       "ignorePaths": [
         "src/delivery-store.js",
         "src/git-head.js"

@@ -539,7 +539,7 @@ class SplitExplorerCorePlugin extends Plugin {
 
   startPhase(name, run) {
     const fail = (error) => {
-      console.error(`Orbit Split View: could not start (${name})`, error);
+      console.error("Orbit Split View: could not start", name, error);
       this.report('error', `start.${name}`, undefined, { error: errorInfo(error) });
     };
     try {

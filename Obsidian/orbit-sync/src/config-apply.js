@@ -57,7 +57,7 @@ async function applyCorePlugins(app, value) {
     try {
       if (on && has(plugin, "enable")) { await plugin.enable(false); result.enabled.push(id); }
       else if (!on && has(plugin, "disable")) { plugin.disable(false); result.disabled.push(id); }
-    } catch (error) { console.error(`Orbit Sync: core plugin ${id}`, error); }
+    } catch (error) { console.error("Orbit Sync: core plugin", id, error); }
   }
   if (manager.config && typeof manager.config === "object") Object.assign(manager.config, wanted);
   return result;
