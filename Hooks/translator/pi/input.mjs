@@ -13,20 +13,34 @@ export { ENTRY_TYPE };
 // which shows only their English until they are delivered.
 export const QUEUE_KEY = "translation-queue";
 
-// Match the complete user content, not a substring or image count. Pi may
-// normalize images after input: if bytes/text change, omit the card, never guess.
-function contentKey(content) {
+// A delivered row is matched by its complete text and its number of images, never
+// by a substring. Pi resizes and re-encodes the images of every prompt it delivers,
+// queued ones included, and may then append one block of lines that say what it
+// did ("[Image: original WxH, ...]", "[Image converted from ...]") or that stand
+// for an image it could not use ("[Image omitted: ...]"). That block is the only
+// text it adds; any other difference omits the card instead of guessing.
+const promptKey = (text, images) => createHash("sha256").update(JSON.stringify([["text", text], ["images", images]])).digest("hex");
+const inputKey = (text, images) => promptKey(text, images?.length ?? 0);
+const IMAGE_NOTE = /^\[Image[ :].*\]$/u;
+function deliveredKeys(content) {
   const parts = typeof content === "string" ? [{ type: "text", text: content }] : content;
-  if (!Array.isArray(parts)) return;
-  const values = [];
+  if (!Array.isArray(parts)) return [];
+  const texts = [];
+  let images = 0;
   for (const part of parts) {
-    if (part?.type === "text" && typeof part.text === "string") values.push(["text", part.text]);
-    else if (part?.type === "image") values.push(["image", part.mimeType, part.data]);
-    else return;
+    if (part?.type === "text" && typeof part.text === "string") texts.push(part.text);
+    else if (part?.type === "image") images++;
+    else return [];
   }
-  return createHash("sha256").update(JSON.stringify(values)).digest("hex");
+  if (texts.length !== 1) return [];
+  const [text] = texts, keys = [promptKey(text, images)], at = text.lastIndexOf("\n\n");
+  const notes = at < 0 ? [] : text.slice(at + 2).split("\n");
+  if (notes.length && notes.every((line) => IMAGE_NOTE.test(line))) {
+    keys.push(promptKey(text.slice(0, at), images + notes.filter((line) => line.startsWith("[Image omitted:")).length));
+  }
+  return keys;
 }
-const inputKey = (text, images) => contentKey([{ type: "text", text }, ...(images || [])]);
+const delivers = (content, item) => deliveredKeys(content).includes(item.key);
 // A skill (/skill:name, up to the first space) or prompt-template (/name) line Pi
 // expands after this hook, splitting a template's arguments itself: it goes out as
 // typed, as in Claude Code. Any other line that starts with a slash (a path, a typo)
@@ -159,7 +173,7 @@ export function createInputHandler(pi, { getConfig = () => loadConfig(undefined,
       }) : undefined;
       controller = new AbortController();
       active.add(controller);
-      // Pi 1.0.4 has no operation signal during idle input preprocessing.
+      // Pi passes no operation signal to input hooks while it is idle.
       // Own cancellation independently; a host turn signal still cancels queued input.
       hostSignal = ctx.signal;
       const signal = hostSignal ? AbortSignal.any([hostSignal, controller.signal]) : controller.signal;
@@ -253,7 +267,7 @@ export function createInputHandler(pi, { getConfig = () => loadConfig(undefined,
         const row = rows.find((entry) => entry.message === item.message);
         // Confirm both the exact lifecycle object and persisted content, and
         // never publish behind a later message if a host changes event ordering.
-        if (!row || row !== rows.at(-1) || row.message.role !== "user" || contentKey(row.message.content) !== item.key) continue;
+        if (!row || row !== rows.at(-1) || row.message.role !== "user" || !delivers(row.message.content, item)) continue;
         const data = { ...item.data, userMessageId: row.id, deliveredAt: new Date().toISOString() };
         pi.appendEntry(ENTRY_TYPE, data);
         handler.onDelivered?.(data);
@@ -277,9 +291,14 @@ export function createInputHandler(pi, { getConfig = () => loadConfig(undefined,
     seen.add(message);
     try {
       waiting = waiting.filter((item) => current(item, ctx));
-      const key = contentKey(message.content);
-      const index = waiting.findIndex((item) => item.key === key && message.timestamp >= item.readyAt);
+      const keys = deliveredKeys(message.content);
+      const index = waiting.findIndex((item) => keys.includes(item.key) && message.timestamp >= item.readyAt);
       if (index < 0) return;
+      // Text that reads as the English of one prompt with Pi's notes and as another
+      // prompt in full names two candidates: neither gets its original.
+      if (waiting.some((item) => keys.includes(item.key) && item.key !== waiting[index].key && message.timestamp >= item.readyAt)) {
+        for (const item of waiting) if (keys.includes(item.key)) item.ambiguous = true;
+      }
       const [item] = waiting.splice(index, 1);
       if (!item.ambiguous) starts.set(message, { ...item, message, leaf: ctx.sessionManager.getLeafId() });
       showQueue(ctx);
@@ -289,7 +308,7 @@ export function createInputHandler(pi, { getConfig = () => loadConfig(undefined,
     const item = starts.get(event.message);
     if (!item) return;
     starts.delete(event.message);
-    if (contentKey(event.message.content) === item.key) delivered.push(item);
+    if (delivers(event.message.content, item)) delivered.push(item);
   };
   // After Pi has handled a key (Alt+Up, Esc), and when a run settles.
   handler.afterKey = (ctx) => { if (waiting.length) setImmediate(() => giveBack(ctx)); };
