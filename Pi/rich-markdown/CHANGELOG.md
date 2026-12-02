@@ -2,6 +2,13 @@
 
 English | [简体中文](./CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+### Changed
+
+- The formula and thumbnail caches share one worker-queue base (`src/worker-queue.ts`, now shipped) for their request budgets, least-recently-used result cache, worker start-up and retirement, instead of two copies. Limits, timeouts and rendered output are unchanged; the synthetic render proofs are byte-identical.
+- Three names used only inside their module are no longer exported (`imageLine`, `RASTER_LIMITS`, `MathPath`), and a `knip.jsonc` (not shipped) declares the extension entry, the hand-run benchmark and the `.d.mts` declarations for the unused-code check.
+
 ## 0.0.15 — 2026-12-02
 
 ### Added

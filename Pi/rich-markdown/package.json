@@ -47,6 +47,7 @@
     "src/visual-viewer.ts",
     "src/visual-worker.mjs",
     "src/visuals.ts",
+    "src/worker-queue.ts",
     "assets/demo.png",
     "README.md",
     "README.zh-CN.md",
