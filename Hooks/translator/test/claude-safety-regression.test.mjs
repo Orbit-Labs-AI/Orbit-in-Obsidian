@@ -14,8 +14,8 @@ const deferred = () => {
   return { promise, resolve };
 };
 
-// Exercise the actual hook, including the response door missing from Claude
-// 2.1.292's native test kit. This is not a replacement for the real-host tests.
+// Exercise the actual hook with a stand-in engine, including the response door.
+// This is not a replacement for the real-host tests.
 // `surfaces`: what draws the session; with one, an answer is translated after its turn.
 async function harness({ noPersist = false, native = false, backend = 'native', locked = false, surfaces, unsupported = [] } = {}) {
   const { register } = await import(`../claude-code/hooks/register.js?safety=${++instance}`);
@@ -172,6 +172,8 @@ async function harness({ noPersist = false, native = false, backend = 'native', 
   h.step = async (turnId, rows, signal, { beforeRows, stopReason = "end_turn", index = 0, agentId, toolUses = [] } = {}) => {
     const answer = rows.map((row) => row.text).join("\n");
     const e = { turnId, index, agentId };
+    // The host passes turn.step its next step as an async generator; this stub only awaits and returns.
+    // oxlint-disable-next-line require-yield
     const stream = handler("turn.step", e)($, e, Object.assign(async function* () {
       await beforeRows?.();
       for (const { uuid, text } of rows) {
@@ -319,7 +321,7 @@ for (const noPersist of [false, true]) {
     const first = h.command("input", "off");
     await started.promise; // The OFF value is being saved when the session switches.
     h.sessionId = "session-b";
-    const next = await h.command("output", "on");
+    await h.command("output", "on");
     release.resolve();
     assert.match((await first).text, /session changed/);
     assert.deepEqual(h.statuses, [], "No status line is pinned; the prompt hint carries it");

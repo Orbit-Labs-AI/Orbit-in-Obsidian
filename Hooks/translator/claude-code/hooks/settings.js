@@ -40,7 +40,7 @@ function validateModel(value, backend) {
   // Availability/allowlists are checked by the host on completion, not by a
   // paid probe. Reject whitespace, control characters and malformed paths.
   if (typeof value !== 'string' || value.trim() !== value || value.length > 512 ||
-      !/^[a-zA-Z0-9][a-zA-Z0-9._:/@+\-]*(?:\[[a-zA-Z0-9]+\])?$/.test(value) ||
+      !/^[a-zA-Z0-9][a-zA-Z0-9._:/@+-]*(?:\[[a-zA-Z0-9]+\])?$/.test(value) ||
       value.endsWith('/') || value.includes('//')) throw new Error('Model must be a single alias or full model ID, without whitespace.');
   if (value === 'follow') return value;
   if (backend === 'pi' && !/^[a-zA-Z0-9][a-zA-Z0-9._-]*\/[a-zA-Z0-9]/.test(value)) {

@@ -2,7 +2,7 @@
 
 [English](./README.md) | 简体中文
 
-**Rich Markdown（richmd）0.0.15** 为 **Pi（包括运行时 API 兼容的 1.5.0 及后续版本）** 提供更丰富的 Markdown 和本地 LaTeX 排版，在回答仍流式输出时即可渲染已经闭合的公式。它不修改 Pi 的安装源码，不重写消息、已保存会话或工具结果。默认启用、可关闭的提示词规则要求模型使用 LaTeX，而非 Unicode／纯文本替代公式。渲染不调用模型，也不使用云服务。
+**Rich Markdown（richmd）0.0.16** 为 **Pi（包括运行时 API 兼容的 1.5.0 及后续版本）** 提供更丰富的 Markdown 和本地 LaTeX 排版，在回答仍流式输出时即可渲染已经闭合的公式。它不修改 Pi 的安装源码，不重写消息、已保存会话或工具结果。默认启用、可关闭的提示词规则要求模型使用 LaTeX，而非 Unicode／纯文本替代公式。渲染不调用模型，也不使用云服务。
 
 **GitHub 发布 0.0.7 — 2026-10-19：**提供**输入框内**的实时 Markdown／LaTeX 预览，光标进入时展开整个块的源码，并提供确定性的本地输入辅助，以及完整引擎 Mermaid／图像预览和缩放／平移查看器。默认值为 `input: "rich"`、`assist: true` 和 `draft: false`；独立实时草稿预览区、本地图像卡片及紧凑路径标签仍然可用。这是首次 GitHub 0.0.7 发布，包含并取代更新日志中记录的更早本地候选快照。
 
@@ -16,6 +16,8 @@
 
 ## 要求与安装
 
+**0.0.16（Pi 1.7.0）：** 公式缓存和缩略图缓存共用一套 worker 队列实现，模块内部名称不再导出。渲染、限额、命令和设置均不变。
+
 **0.0.15（Pi 1.7.0）：** 新增 `npm run link-host-types`，让编辑器或语言服务器通过 `tsconfig.json` 解析宿主 SDK，并清除剩余静态检查问题。渲染、命令和设置均不变。
 
 **0.0.14（Pi 1.7.0）：** 清除全部 TypeScript 模块、ESM worker 与辅助脚本中的剩余静态分析错误与警告（惰性 `DOMParser` SVG 解析、静态字面量正则、显式 `URL`/`JSON.parse` 防护与 `WeakKey` 表面钩子），并保留 0.0.14 的直接 Rex Kitty 图形占位符（`TERM_PROGRAM=rex` 或 `TERM=*xterm-rex*`）、`/rich-markdown setup` Rex 识别与 `[Image #N]` 富输入保留。不按 Pi 版本号限制，而按运行时 API 与钩子归属检查。
@@ -24,11 +26,11 @@
 
 ### npm 安装与升级
 
-**`fhgs-pi-rich-markdown@0.0.15`** 发布后，**首次安装**可使用 Pi 包管理器。安装前请审阅源码：扩展以 Pi 的操作系统权限执行。先检查 `pi list`、个人／项目设置、显式 `-e` 路径及自动发现的扩展目录。不要同时加载 npm 副本和本地、Git 或旧式扩展副本。
+**`fhgs-pi-rich-markdown@0.0.16`** 发布后，**首次安装**可使用 Pi 包管理器。安装前请审阅源码：扩展以 Pi 的操作系统权限执行。先检查 `pi list`、个人／项目设置、显式 `-e` 路径及自动发现的扩展目录。不要同时加载 npm 副本和本地、Git 或旧式扩展副本。
 
 ```sh
 pi list
-npm_config_ignore_scripts=true pi install npm:fhgs-pi-rich-markdown@0.0.15
+npm_config_ignore_scripts=true pi install npm:fhgs-pi-rich-markdown@0.0.16
 ```
 
 示例使用 Pi 默认的 npm 后端，仅在本次调用中禁用依赖生命周期脚本。如果自定义了 `npmCommand`，请使用对应包管理器的禁用生命周期选项，或改用源码安装器。Pi 提供 SDK/TUI peer 并禁止重复安装这些依赖。没有插件 install/postinstall 钩子，不下载浏览器、不调用模型，也不自动安装 Ghostty。个人包声明写入 `<agent-dir>/settings.json`，包存放于检出目录之外、由 Pi 管理的 npm 存储。只有确实需要项目范围安装时才使用 `--local`，并遵守 Pi 项目信任规则。重启 Pi 或 `/reload`，再运行 `/rich-markdown status`、`/rich-markdown setup` 和 `/rich-markdown demo math`。
@@ -39,7 +41,7 @@ npm_config_ignore_scripts=true pi install npm:fhgs-pi-rich-markdown@0.0.15
 2. 仅在原范围内移除旧登记。个人本地包使用 `pi remove /absolute/path/to/old/copy`，只移除声明，不删除本地源码目录；项目声明加 `--local`。`extensions` 条目、通配符、自动发现副本／符号链接或显式 `-e` 参数则必须在实际来源处移除／禁用。不要覆盖整个设置文件或删除无关扩展。Pi 将 npm、Git 和本地路径视为不同身份，不会因为清单中的包名相同就自动去重。
 3. 在所选范围安装上方固定版本的 npm 来源，保留原资源过滤条件（包括禁用项），再通过 `pi list` 和 `pi config` 核对。如果安装失败，仅恢复旧登记及其过滤条件，不要让两项同时生效。确认只选中一份后再恢复／重载会话。
 
-**后续 npm 升级：**先停止使用受管理副本的会话，再在相同范围运行 `pi install npm:fhgs-pi-rich-markdown@<chosen-version>`，并禁用生命周期脚本。在受支持宿主上，Pi 替换同名 npm 条目并保留对象形式过滤条件，不会追加第二个版本。显式 `@0.0.15` 固定版本不会因 `pi update --extensions` 自动升到新版本，需主动选择。不要用不带参数的 `pi update` 升级本扩展：该命令更新 Pi 本身，而不只是 Rich Markdown。本版本不会仅因 Pi 版本号变化就要求更新插件。
+**后续 npm 升级：**先停止使用受管理副本的会话，再在相同范围运行 `pi install npm:fhgs-pi-rich-markdown@<chosen-version>`，并禁用生命周期脚本。在受支持宿主上，Pi 替换同名 npm 条目并保留对象形式过滤条件，不会追加第二个版本。显式 `@0.0.16` 固定版本不会因 `pi update --extensions` 自动升到新版本，需主动选择。不要用不带参数的 `pi update` 升级本扩展：该命令更新 Pi 本身，而不只是 Rich Markdown。本版本不会仅因 Pi 版本号变化就要求更新插件。
 
 npm 包只包含明确列出的运行时模块／worker、合成演示图、完整双语指南／更新日志、设计／来源文档、包元数据及 `LICENSE`。不包含测试、开发／安装器脚本、锁文件、凭据、设置、会话／历史文件、日志或依赖树。`setup`、`check`、`test` 和 `test:package` npm 脚本是**源码工作副本工具**，不是已安装 npm 包的命令。Pi 内的 `/rich-markdown setup` 和 `/rich-markdown setup install` 仍然可用且行为不变。
 
@@ -63,7 +65,7 @@ cd Pi/rich-markdown
 - **可选 Ghostty**：本地 Mac 上未找到两种终端且 Homebrew 可用时，单独询问是否执行 `brew install --cask ghostty`。该 cask 重新打包官方签名 macOS DMG，不会安装 Homebrew 本身。缺少 Homebrew、SSH、Linux 发行版差异及不支持平台会获得[官方安装指引（英文）](https://ghostty.org/docs/install/binary)，而不是下载并执行 shell 脚本、添加软件源或自动提权。插件安装器支持 macOS／Linux，原生 Windows 仍需手动安装。
 - **其他 Pi 插件**：没有必需项。MathJax、KaTeX 和 Resvg 是包依赖，不是独立 Pi 扩展；不会安装或删除可能冲突的数学渲染插件。
 
-批准后，默认仅将本包及许可证复制到 Git 工作副本之外的 `<agent-dir>/local/rich-markdown-<version>`。已有相同源码副本会复用，不覆盖不同或不完整的源码副本。包内路径的每个组成部分都必须是真实目录或普通文件，不能是指向 Git 工作副本或其他位置的符号链接。可用 `--dir` 选择新目录；将已发布的 0.0.10、0.0.9、0.0.8 或更早发布版／本地候选快照升级到 0.0.15 发布版时也应这样做。已登记副本的损坏依赖不会原位修复。只新增／替换个人 Rich Markdown 包条目，使用 Pi 的设置锁，保留对象形式的资源过滤条件和无关设置。已有设置以 `0600` 权限备份到 `<agent-dir>/backups/`；安装期间若该包登记发生并发变化，则停止更新。也识别本地 `file://` 登记。多个已知个人登记或已知个人 `extensions` 条目必须先解决重复／完成迁移；项目、命令行、通配符及自动发现的扩展副本仍需用户自行管理。已有禁用过滤规则会保留，必要时使用 `pi config` 检查。
+批准后，默认仅将本包及许可证复制到 Git 工作副本之外的 `<agent-dir>/local/rich-markdown-<version>`。已有相同源码副本会复用，不覆盖不同或不完整的源码副本。包内路径的每个组成部分都必须是真实目录或普通文件，不能是指向 Git 工作副本或其他位置的符号链接。可用 `--dir` 选择新目录；将已发布的 0.0.10、0.0.9、0.0.8 或更早发布版／本地候选快照升级到 0.0.16 发布版时也应这样做。已登记副本的损坏依赖不会原位修复。只新增／替换个人 Rich Markdown 包条目，使用 Pi 的设置锁，保留对象形式的资源过滤条件和无关设置。已有设置以 `0600` 权限备份到 `<agent-dir>/backups/`；安装期间若该包登记发生并发变化，则停止更新。也识别本地 `file://` 登记。多个已知个人登记或已知个人 `extensions` 条目必须先解决重复／完成迁移；项目、命令行、通配符及自动发现的扩展副本仍需用户自行管理。已有禁用过滤规则会保留，必要时使用 `pi config` 检查。
 
 ```sh
 # Non-interactive: approve only the plugin, not an external terminal.
@@ -80,14 +82,14 @@ cd Pi/rich-markdown
 
 本源码专用流程也适用于已发布的 **0.0.8**、**0.0.9** 和 **0.0.10**。npm 迁移请改用[单独流程](#npm-安装与升级)。
 
-- **已发布的 0.0.6、0.0.7、0.0.8、0.0.9 或 0.0.10：**安装 GitHub 0.0.15 源码快照，而非更早的本地候选快照。保留旧源码目录，直到没有会话使用且不再需要回滚。
-- **更早的本地 0.0.7：**版本号相同不代表已安装发布版的功能与修复。默认 `rich-markdown-0.0.7` 路径中的不同快照会被刻意保留，不会覆盖；无论旧版本标签是什么，都要通过 `--dir` 为 0.0.15 选择 Git 之外尚未使用的目录。
+- **已发布的 0.0.6、0.0.7、0.0.8、0.0.9 或 0.0.10：**安装 GitHub 0.0.16 源码快照，而非更早的本地候选快照。保留旧源码目录，直到没有会话使用且不再需要回滚。
+- **更早的本地 0.0.7：**版本号相同不代表已安装发布版的功能与修复。默认 `rich-markdown-0.0.7` 路径中的不同快照会被刻意保留，不会覆盖；无论旧版本标签是什么，都要通过 `--dir` 为 0.0.16 选择 Git 之外尚未使用的目录。
 
 在发布源码的 `Pi/rich-markdown` 目录（或独立归档根目录）中操作。先检查只读计划，再显式批准安装到**同一个全新目标目录**。如果示例目标已存在，请另选目录；不要指向正在使用的副本，也不要在其中原位修复依赖。
 
 ```sh
-./install.sh --check --dir "$HOME/.local/share/pi-extensions/rich-markdown-0.0.15-release"
-./install.sh --dir "$HOME/.local/share/pi-extensions/rich-markdown-0.0.15-release" --without-ghostty
+./install.sh --check --dir "$HOME/.local/share/pi-extensions/rich-markdown-0.0.16-release"
+./install.sh --dir "$HOME/.local/share/pi-extensions/rich-markdown-0.0.16-release" --without-ghostty
 ```
 
 批准后的安装器先验证新副本，再仅替换识别出的个人 Rich Markdown 登记，保留无关设置与资源过滤条件。请先处理重复／旧式登记；不要用 `pi install` 为另一条路径再新增一项，也不要同时加载两份。保留旧副本以便回滚，然后 `/reload` 或重启 Pi 以启用新登记。本源码安装器不会自动升级、覆盖正在使用的副本或发布到 npm。
@@ -108,17 +110,17 @@ pi -e ./Pi/rich-markdown/index.ts
 ```sh
 (
   set -eu
-  install_dir="$HOME/.local/share/pi-extensions/rich-markdown-0.0.15"
+  install_dir="$HOME/.local/share/pi-extensions/rich-markdown-0.0.16"
   test ! -e "$install_dir" || { printf 'Choose a new installation directory.\n' >&2; exit 1; }
-  git rev-parse --verify 'rich-markdown-v0.0.15^{commit}' >/dev/null
+  git rev-parse --verify 'rich-markdown-v0.0.16^{commit}' >/dev/null
   mkdir -p "$install_dir"
-  git archive rich-markdown-v0.0.15 Pi/rich-markdown | tar -x -C "$install_dir" --strip-components=2
+  git archive rich-markdown-v0.0.16 Pi/rich-markdown | tar -x -C "$install_dir" --strip-components=2
   npm --prefix "$install_dir" ci --ignore-scripts --legacy-peer-deps
   pi install "$install_dir"
 )
 ```
 
-基于标签的示例要求 `rich-markdown-v0.0.15` 标签已经发布。更早的本地候选快照标为 0.0.7，但既不是最终 0.0.7 发布版，也不是此次 0.0.15 发布版；不要复用其源码目录。请在新目录中测试开发快照，不要覆盖正在使用的副本。
+基于标签的示例要求 `rich-markdown-v0.0.16` 标签已经发布。更早的本地候选快照标为 0.0.7，但既不是最终 0.0.7 发布版，也不是此次 0.0.16 发布版；不要复用其源码目录。请在新目录中测试开发快照，不要覆盖正在使用的副本。
 
 `pi install` 只登记个人本地包，不发布任何内容。**升级时，先测试新副本，再只替换已有 Rich Markdown 包条目。不要同时登记两份、覆盖整个设置文件，或覆盖正在使用的源码目录。** 保留旧副本以便回滚。运行 `/reload` 或重启 Pi 后，新登记才生效。源码安装不会向 npm 发布包。
 
@@ -170,7 +172,7 @@ pi -e ./Pi/rich-markdown/index.ts
 - `prompt on|off`：控制交互式 TUI 轮次中的一条稳定 LaTeX 指引，要求行内使用 `$...$`、独立公式使用 `$$...$$`。它无法强制模型遵守，也不会重写已有回答；不会把代码、货币或普通符号猜测为公式。
 - `clear-images`：释放插件拥有的 Kitty 图像及可视化缓存，再重新渲染当前内容；适用于外部终端清屏后的恢复或重试失败的图像快照。
 
-偏好位于 `<agent-dir>/rich-markdown.json`，通常为 `~/.pi/agent/rich-markdown.json`。0.0.15 发布版保留 0.0.7–0.0.10 的默认值： `enabled: true`、`math: "auto"`、`prompt: true`、`input: "rich"`、`assist: true` 和 **`draft: false`**。尊重显式保存的 `draft` 布尔值，包括已有的 `true`；缺少 `draft` 时，现在默认为 `false`。缺少 `input` 和 `assist` 时，默认使用富输入并启用辅助。富输入／辅助要求兼容的默认编辑器；源码模式、自定义编辑器及关闭／不可用的渲染器保留原生输入。独立预览区可与任一输入视图同时使用。已有的 `math: "unicode"` 配置继续有效。遵守 Pi 的 `terminal.showImages`、`markdown.mermaid`、主题和项目信任设置；输入框／预览区中的闭合 Mermaid 围栏现在可以渲染，进入源码块时仍展开可编辑代码。RPC、JSON 和 print 模式均不提供输入辅助、草稿视图、渲染钩子或提示词规则。
+偏好位于 `<agent-dir>/rich-markdown.json`，通常为 `~/.pi/agent/rich-markdown.json`。0.0.16 发布版保留 0.0.7–0.0.10 的默认值： `enabled: true`、`math: "auto"`、`prompt: true`、`input: "rich"`、`assist: true` 和 **`draft: false`**。尊重显式保存的 `draft` 布尔值，包括已有的 `true`；缺少 `draft` 时，现在默认为 `false`。缺少 `input` 和 `assist` 时，默认使用富输入并启用辅助。富输入／辅助要求兼容的默认编辑器；源码模式、自定义编辑器及关闭／不可用的渲染器保留原生输入。独立预览区可与任一输入视图同时使用。已有的 `math: "unicode"` 配置继续有效。遵守 Pi 的 `terminal.showImages`、`markdown.mermaid`、主题和项目信任设置；输入框／预览区中的闭合 Mermaid 围栏现在可以渲染，进入源码块时仍展开可编辑代码。RPC、JSON 和 print 模式均不提供输入辅助、草稿视图、渲染钩子或提示词规则。
 
 ### 阅读状态界面
 

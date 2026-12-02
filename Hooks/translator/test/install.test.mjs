@@ -8,7 +8,7 @@ import test from "node:test";
 import { applyPlan, atLeast, buildPlan, chooseAgents, discoverAgents, parseArgs } from "../scripts/install.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const found = { pi: { version: "1.0.4" }, claude: { version: "2.1.292" } };
+const found = { pi: { version: "1.7.0" }, claude: { version: "2.1.334" } };
 let sdkPath = process.env.PI_SDK_PATH;
 if (!sdkPath) {
   try {
@@ -98,8 +98,8 @@ for (const [answer, expected] of [["1", ["pi"]], ["2", ["claude"]], ["3", ["pi",
 test("invalid choices, unavailable agents, unsupported versions, and malformed arguments fail", async () => {
   await assert.rejects(chooseAgents(found, { ask: async () => "wrong" }), /Invalid selection/);
   await assert.rejects(chooseAgents({ pi: found.pi }, { agent: "both" }), /claude is not installed/);
-  for (const version of [null, "0.99.1"]) await assert.rejects(chooseAgents({ pi: { version } }), /required/);
-  await assert.rejects(chooseAgents({ claude: { version: "2.1.100" } }), /required/);
+  for (const version of [null, "0.99.1", "1.6.1"]) await assert.rejects(chooseAgents({ pi: { version } }), /required/);
+  for (const version of ["2.1.100", "2.1.333"]) await assert.rejects(chooseAgents({ claude: { version } }), /required/);
   for (const args of [["--wat"], ["--agent"], ["--agent", "codex"], ["--pi-dir", "--yes"], ["--yes", "--yes"]]) assert.throws(() => parseArgs(args));
   assert.equal(atLeast("22.19.0", "22.19.0"), true);
   assert.equal(atLeast("22.18.9", "22.19.0"), false);
@@ -109,10 +109,10 @@ test("invalid choices, unavailable agents, unsupported versions, and malformed a
 test("managed paths, executability, and version probes are checked", (t) => {
   const f = fixture(t);
   writeFileSync(join(f.bin, "pi"), "not executable", { mode: 0o644 });
-  f.binary("pi", "1.0.4", join(f.home, ".pi/agent/bin"));
-  f.binary("claude", "2.1.292", join(f.home, ".local/bin"));
-  assert.equal(discoverAgents(f.options).pi.version, "1.0.4");
-  assert.equal(discoverAgents(f.options).claude.version, "2.1.292");
+  f.binary("pi", "1.7.0", join(f.home, ".pi/agent/bin"));
+  f.binary("claude", "2.1.334", join(f.home, ".local/bin"));
+  assert.equal(discoverAgents(f.options).pi.version, "1.7.0");
+  assert.equal(discoverAgents(f.options).claude.version, "2.1.334");
   f.binary("pi", "garbage");
   chmodSync(join(f.bin, "pi"), 0o755);
   assert.equal(discoverAgents(f.options).pi.version, null, "Do not silently bypass a broken PATH installation");

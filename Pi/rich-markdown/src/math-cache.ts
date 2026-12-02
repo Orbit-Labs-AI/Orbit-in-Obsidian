@@ -1,5 +1,6 @@
-import { Worker } from 'node:worker_threads';
+import type { Worker } from 'node:worker_threads';
 import { createHash } from 'node:crypto';
+import { WorkerQueue } from './worker-queue.ts';
 
 export interface MathRequest {
   source: string;
@@ -51,33 +52,15 @@ function snapshot(request: MathRequest): MathRequest | undefined {
 }
 
 /** A bounded, lazy, local-only worker. Rendering never blocks the TUI thread. */
-export class MathCache {
-  private worker?: Worker;
-  private retiring?: Promise<void>;
-  private active?: Job;
-  private timer?: ReturnType<typeof setTimeout>;
-  private queue: Job[] = [];
-  private pending = new Set<string>();
-  private pendingBytes = 0;
-  // Evicted results must not be requeued by whole-transcript repaints. Retain
-  // bounded request tombstones; /reload starts a fresh rendering budget.
-  private attempted = new Set<string>();
-  private cache = new Map<string, MathImage | null>();
-  private bytes = 0;
-  private nextId = 0;
-  private disposed = false;
-  private disabled = false;
-  private failures = 0;
-  private completed = 0;
+export class MathCache extends WorkerQueue<Job, MathImage | null> {
   private timeouts = 0;
   private consecutiveTimeouts = 0;
   private workerStarts = 0;
   private lastJobMs?: number;
-  private onChange: () => void;
   private timeoutMs: number;
 
   constructor(onChange: () => void, timeoutMs: number = LIMITS.timeoutMs) {
-    this.onChange = onChange;
+    super(onChange, LIMITS);
     this.timeoutMs = Number.isFinite(timeoutMs) ? Math.max(1, Math.min(LIMITS.timeoutMs, timeoutMs)) : LIMITS.timeoutMs;
   }
 
@@ -95,14 +78,7 @@ export class MathCache {
     }
     // Conservative UTF-16 request storage, including the active job.
     const bytes = serialized.length * 2;
-    if (!this.disabled && !this.attempted.has(key) && this.attempted.size < LIMITS.attempts &&
-        this.pending.size < LIMITS.pendingJobs && this.pendingBytes + bytes <= LIMITS.pendingBytes) {
-      this.attempted.add(key);
-      this.pending.add(key);
-      this.pendingBytes += bytes;
-      this.queue.push({ id: ++this.nextId, key, request: copy, bytes });
-      this.pump();
-    }
+    if (this.admits(key, bytes)) this.enqueue({ id: ++this.nextId, key, request: copy, bytes });
     return undefined;
   }
 
@@ -119,23 +95,8 @@ export class MathCache {
     this.ensureWorker();
   }
 
-  private notify() {
-    if (!this.disposed) {
-      try { this.onChange(); } catch { /* A repaint callback cannot break queue cleanup. */ }
-    }
-  }
-
-  private remember(key: string, value: MathImage | null) {
-    this.bytes -= this.cache.get(key)?.data.length ?? 0;
-    this.cache.delete(key);
-    this.cache.set(key, value);
-    this.bytes += value?.data.length ?? 0;
-    while (this.cache.size > LIMITS.cacheEntries || this.bytes > LIMITS.cacheBytes) {
-      const oldest = this.cache.keys().next().value;
-      if (oldest === undefined) break;
-      this.bytes -= this.cache.get(oldest)?.data.length ?? 0;
-      this.cache.delete(oldest);
-    }
+  protected sizeOf(value: MathImage | null | undefined) {
+    return value?.data.length ?? 0;
   }
 
   private measure(job: Job) {
@@ -148,8 +109,7 @@ export class MathCache {
     clearTimeout(this.timer);
     this.measure(job);
     this.active = undefined;
-    this.pending.delete(job.key);
-    this.pendingBytes -= job.bytes;
+    this.settle(job);
     this.remember(job.key, result);
     if (result) this.completed++;
     else this.failures++;
@@ -163,14 +123,10 @@ export class MathCache {
     if (!worker) return;
     // Set the retirement barrier before terminate() can settle or throw. Neither
     // a repaint, prewarm(), nor a timeout may spawn a replacement behind it.
-    const retiring = Promise.resolve().then(() => worker.terminate()).then(() => {}, () => this.disable());
-    this.retiring = retiring;
-    void retiring.then(() => {
-      if (this.retiring === retiring) { this.retiring = undefined; this.pump(); }
-    });
+    this.retire(Promise.resolve().then(() => worker.terminate()).then(() => {}, () => this.disable()));
   }
 
-  private disable() {
+  protected disable() {
     if (this.disposed || this.disabled) return;
     this.disabled = true;
     this.stopWorker();
@@ -180,11 +136,8 @@ export class MathCache {
       this.remember(this.active.key, null);
     }
     for (const job of this.queue) this.remember(job.key, null);
-    this.failures += this.pending.size;
+    this.failures += this.dropPending();
     this.active = undefined;
-    this.queue = [];
-    this.pending.clear();
-    this.pendingBytes = 0;
     this.notify();
   }
 
@@ -193,37 +146,18 @@ export class MathCache {
     if (this.worker) return this.worker;
     try {
       this.workerStarts++;
-      const worker = new Worker(new URL('./math-worker.mjs', import.meta.url), {
-        resourceLimits: { maxOldGenerationSizeMb: 128 }, stdout: true, stderr: true,
-      });
-      this.worker = worker;
-      // Discard native diagnostics too: formula source must never reach logs.
-      worker.stdout.resume();
-      worker.stderr.resume();
-      worker.on('message', (message: { id?: number; result?: MathImage }) => {
-        const job = this.active;
-        if (this.worker !== worker || this.disposed || !job || job.id !== message?.id) return;
+      return this.spawnWorker(new URL('./math-worker.mjs', import.meta.url), (job, message: { id?: number; result?: MathImage }) => {
         // A handled TeX failure still proves the worker is responsive.
         this.consecutiveTimeouts = 0;
         this.finish(job, message.result ?? null);
       });
-      const failed = () => {
-        // A broken installation stays disabled until /reload, not just until the
-        // next repaint. Delayed events from a retiring worker are harmless.
-        if (this.worker === worker && !this.disposed) this.disable();
-      };
-      worker.on('error', failed);
-      worker.on('exit', failed);
-      // Unref after adding listeners (which can otherwise ref the message port).
-      worker.unref();
-      return worker;
     } catch {
       this.disable();
       return undefined;
     }
   }
 
-  private pump() {
+  protected pump() {
     if (this.disposed || this.disabled || this.retiring || this.active || !this.queue.length) return;
     const worker = this.ensureWorker();
     if (!worker) return;
@@ -250,13 +184,7 @@ export class MathCache {
     clearTimeout(this.timer);
     this.stopWorker();
     this.active = undefined;
-    this.queue = [];
-    this.pending.clear();
-    this.attempted.clear();
-    this.cache.clear();
-    this.pendingBytes = 0;
-    this.bytes = 0;
-    this.onChange = () => {};
+    this.clearAll();
     return this.retiring ?? Promise.resolve();
   }
 }

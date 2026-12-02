@@ -1,0 +1,6 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
+  // scripts/typecheck.mjs resolves @types/node from the installed Pi host (createRequire on the SDK),
+  // never from this package: pi-metrics installs no dependencies.
+  "ignoreDependencies": ["@types/node"]
+}

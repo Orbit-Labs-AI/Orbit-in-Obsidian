@@ -185,7 +185,7 @@ function pathEnd(text, start) {
 // Limit lookahead so a long near-match stays cheap, including nested brackets.
 const TOKEN_LEFT = /[\s(（【[{“‘「『《"'，。；：！？、,;:!?]/u;
 const TOKEN_RIGHT = /[\s)）】\]}>”’」』》"'，。；：！？、,;:!?]/u;
-const BARE_RUN = /^[\p{L}\p{N}\p{M}._~+@%#=:\\/()（）【】\[\]-]+/u;
+const BARE_RUN = /^[\p{L}\p{N}\p{M}._~+@%#=:\\/()（）【】[\]-]+/u;
 // Without a script boundary, 打开中文说明.md can be a request rather than a
 // filename. Common instruction leads are deliberately uncertain. Explicit code
 // or a path prefix can disambiguate an actual filename with one of these leads.
@@ -194,7 +194,7 @@ const INSTRUCTION_LEAD = /^(?:请|麻烦|打开|查看|检查|阅读|修改|删�
 function boundedLiteral(token) {
   // A Markdown label and destination are separate spans, not one bare path.
   if (/[：、]|\]\(/u.test(token)) return false;
-  if (!/^[\p{L}\p{N}\p{M}._~+@%#=:\\/()（）【】\[\]-]+$/u.test(token)) return false;
+  if (!/^[\p{L}\p{N}\p{M}._~+@%#=:\\/()（）【】[\]-]+$/u.test(token)) return false;
   // An apparent extension followed by Han can be an instruction between two
   // filenames (./old.ts改为new.ts). Leave that ambiguity visible, even though the
   // entire token also ends in an extension. Backticks disambiguate actual names.
@@ -248,7 +248,7 @@ function quotedPath(inner) {
   if (!inner || inner.includes("\n") || inner.trim() !== inner || /[，。；！？、]/u.test(inner)) return false;
   if (PATH_PREFIX.test(inner)) return true;
   if (INSTRUCTION_LEAD.test(inner) || /^(?:please|read|open|check|inspect|rename|copy|move|see)\s/iu.test(inner)) return false;
-  return STRICT_FILE_END.test(inner) && /^[\p{L}\p{N}\p{M} ._~+@%\\/()（）【】\[\]-]+$/u.test(inner);
+  return STRICT_FILE_END.test(inner) && /^[\p{L}\p{N}\p{M} ._~+@%\\/()（）【】[\]-]+$/u.test(inner);
 }
 
 function pairedEnd(text, start, open, close, markdown = false) {
@@ -269,6 +269,12 @@ function pairedEnd(text, start, open, close, markdown = false) {
   return 0;
 }
 
+// A closing fence: a run of one fence character, then only spaces to the end of the line.
+const CLOSING_FENCE = /^(?: {0,3}> ?)* {0,3}(`+|~+)[ \t\r]*$/u;
+// The end tag of each raw block that inlineLiteralEnd recognizes. With the iu flags
+// "ſ" (U+017F) matches "s", as it does when the opening tag is read.
+const END_TAGS = { pre: /<\/pre\s*>/iu, code: /<\/code\s*>/iu, script: /<\/script\s*>/iu, style: /<\/style\s*>/iu };
+
 // Block literals start a line: code fences and Markdown reference definitions.
 function lineLiteralEnd(text, start) {
   const lineEnd = text.indexOf("\n", start);
@@ -278,12 +284,16 @@ function lineLiteralEnd(text, start) {
   // A backtick fence's info string cannot contain backticks. In particular,
   // ```code``` is an inline span, not an unclosed fence swallowing later prose.
   if (fence && (fence[1][0] !== "`" || !line.slice(fence[0].length).includes("`"))) {
-    const closing = new RegExp(`^(?: {0,3}> ?)* {0,3}${fence[1][0]}{${fence[1].length},}[ \\t\\r]*$`);
+    // It closes with the opening character, repeated at least as many times.
+    const closes = (row) => {
+      const run = CLOSING_FENCE.exec(row)?.[1];
+      return run !== undefined && run[0] === fence[1][0] && run.length >= fence[1].length;
+    };
     let next = lineEnd < 0 ? text.length : lineEnd + 1;
     while (next < text.length) {
       const newline = text.indexOf("\n", next);
       const stop = newline < 0 ? text.length : newline;
-      if (closing.test(text.slice(next, stop))) return stop;
+      if (closes(text.slice(next, stop))) return stop;
       next = stop + 1;
     }
     return text.length; // Unclosed fences remain opaque, never translate code.
@@ -319,7 +329,7 @@ function inlineLiteralEnd(text, start, references) {
   if (ch === "<") {
     const block = /^<(pre|code|script|style)(?=[\s/>])[^<>]*>/iu.exec(text.slice(start, start + 2048));
     if (block && !/\/\s*>$/u.test(block[0])) {
-      const close = new RegExp(`</${block[1]}\\s*>`, "iu").exec(text.slice(start + block[0].length));
+      const close = END_TAGS[block[1].toLowerCase().replaceAll("ſ", "s")].exec(text.slice(start + block[0].length));
       return close ? start + block[0].length + close.index + close[0].length : text.length;
     }
   }

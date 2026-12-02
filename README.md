@@ -37,7 +37,7 @@ Orbit Tools is a collection of independent utilities from [Orbit Labs](https://g
 
 You type in Chinese; your agent's model receives clear English. Answers stay in English for the model and, if you want, also appear in Chinese for you.
 
-Version **0.7.3** names Orbit Labs as the license holder and is otherwise unchanged from **0.7.2**, which adds Pi `/translator usage`: numeric per-attempt translation tokens/cost, separate from native totals and model context, with explicit unknown-usage and persistence limits. It also rejects malformed or oversized subagent batches before translation. Verified on **unmodified official Pi 1.4.0** and Claude Code CLI **2.1.312** with local fixtures on **2026-10-29**, without changing preferences or requiring a Pi core patch. GitHub and npm publication are separate from local verification; existing installations do not update automatically. See the [verification and limits](Hooks/translator/docs/testing.md#verification-record-for-073).
+Version **0.7.4** requires and follows **Pi 1.7.0** and **Claude Code 2.1.334**: a Pi prompt with images shows its original again, and support for older hosts ends (they keep 0.7.3). Verified on **unmodified official Pi 1.7.0** and Claude Code CLI **2.1.334** with local fixtures on **2026-12-03**, without changing preferences or requiring a Pi core patch. GitHub and npm publication are separate from local verification; existing installations do not update automatically. See the [verification and limits](Hooks/translator/docs/testing.md#verification-record-for-074).
 
 - **Translates before sending.** Chinese prose is translated in a separate, isolated request; English passes through untouched.
 - **Keeps contexts apart.** Your original text and any Chinese answers are display-only records that the model never reads.
@@ -128,7 +128,7 @@ Use each plugin's installer only for an authorized vault. The GitHub Release car
 
 Five plugins for one person's vault: Orbit Board (tasks and reviews), Orbit Notify (to-dos, due-date banners, notices from agents and **My activity**, a view of what changed in the vault, with a statistics board), Orbit Split View, Orbit PDF (an export to PDF that looks like the note on screen, Chinese text included) and the record service behind them. Every task, review and notification belongs to the one person who uses the vault, so nothing in it names a person: no accounts, no `@`, no shared features. The vault does not have to be a Git repository, no plugin can start a process, and syncing stays with what you already use. Everything the plugins keep in the vault is in one folder, `Orbit/`. A vault runs either Orbit Personal or Orbit Collab, never both.
 
-[**0.0.4**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.4) is the current release. Since 0.0.2 Orbit Personal has its own source tree; it was derived from Orbit Collab 0.1.0-dev.6 and no longer follows it.
+[**0.0.8**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.8) is the current release. Since 0.0.2 Orbit Personal has its own source tree; it was derived from Orbit Collab 0.1.0-dev.6 and no longer follows it.
 
 ```sh
 cd "Orbit Tools/Obsidian/orbit-personal"

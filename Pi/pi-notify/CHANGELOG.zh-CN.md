@@ -2,6 +2,12 @@
 
 [English](./CHANGELOG.md) | 简体中文
 
+## 0.0.9 — 2026-12-03
+
+### 变更
+
+- `package.json` 把 TypeScript 示例导入的 Pi SDK（`@earendil-works/pi-coding-agent`）声明为可选的 peer 依赖：它由 Pi 提供，npm 不会安装副本。通知行为和设置均不变。
+
 ## 0.0.8 — 2026-12-02
 
 ### 新增

@@ -180,7 +180,7 @@ class TaskEditorModal extends BoardModal {
       if (status.value === "archived") this.archivedValue = true;
       else { this.archivedValue = false; this.statusValue = status.value; }
       this.updateDestination();
-      if (this.dueField) this.dueField.value = this.dueField.value;
+      this.dueField?.refresh?.();
     });
     this.wraps.status = status.parentNode;
     const showStatus = () => { status.value = this.archivedValue && !this.todo ? "archived" : this.statusValue; };

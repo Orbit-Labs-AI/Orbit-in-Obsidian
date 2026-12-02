@@ -1,5 +1,5 @@
 "use strict";
-const { place, deviceFile, inStore } = require("../../../core/store-layout");
+const { place, deviceFile } = require("../../../core/store-layout");
 const { ensureFolder } = require("./store-start");
 
 const NAME = "me", STORE = "collaboration", MARKER = "store.json", BINDING = "orbit-member-folder.json";

@@ -374,17 +374,43 @@ test("different originals with indistinguishable queued translations are omitted
   assert.equal(h.notifications.length, 0);
 });
 
-test("image bytes distinguish identical translated text; changed images or text never steal a card", async () => {
+// Pi re-encodes every delivered image, so only the text and the number of images
+// tell two prompts apart.
+test("prompts told apart only by image bytes are omitted; changed text or image count never steals a card", async () => {
   const h = harness();
   const image = (data) => [{ type: "image", mimeType: "image/png", data }];
   const first = await h.handler({ text: "请检查甲", source: "interactive", images: image("A") }, h.ctx);
   const second = await h.handler({ text: "请检查乙", source: "interactive", images: image("B") }, h.ctx);
   h.deliver({ ...first, text: `${first.text} Extra` });
-  h.deliver({ ...first, images: image("normalized") });
+  h.deliver({ ...first, images: [] });
   assert.equal(h.entries.length, 0);
   h.deliver(second);
   h.deliver(first);
-  assert.deepEqual(h.entries.map(([, data]) => data.original), ["请检查乙", "请检查甲"]);
+  assert.equal(h.entries.length, 0, "Different originals with the same English and image count are omitted rather than guessed");
+});
+
+test("a row whose images Pi re-encoded, noted or omitted still gets its original", async () => {
+  const h = harness();
+  const images = [{ type: "image", mimeType: "image/png", data: "A" }, { type: "image", mimeType: "image/bmp", data: "B" }];
+  const result = await h.handler({ text: "请检查", source: "interactive", images }, h.ctx);
+  const notes = "[Image: original 4000x3000, displayed at 2000x1500. Multiply coordinates by 2.00 to map to original image.]\n" +
+    "[Image omitted: could not be converted to a supported inline image format.]";
+  h.deliver(result, { message: { role: "user", timestamp: Date.now(), content: [
+    { type: "text", text: `${result.text}\n\n${notes}` }, { type: "image", mimeType: "image/jpeg", data: "resized" }] } });
+  assert.deepEqual(h.entries.map(([, data]) => data.original), ["请检查"]);
+  assert.equal(h.entries[0][1].imageCount, 2);
+});
+
+test("lines that only resemble Pi's image notes never stand in for a missing image or other text", async () => {
+  const h = harness();
+  const result = await h.handler({ text: "请检查", source: "interactive", images: [{ type: "image", mimeType: "image/png", data: "A" }] }, h.ctx);
+  const row = (text, images = []) => ({ message: { role: "user", timestamp: Date.now(), content: [{ type: "text", text }, ...images] } });
+  h.deliver(result, row(`${result.text}\n\n[Image: original 10x10, displayed at 5x5. Multiply coordinates by 2.00 to map to original image.]`));
+  h.deliver(result, row(`${result.text}\n\nAnd more.\n[Image omitted: could not be converted to a supported inline image format.]`));
+  h.deliver(result, row(`${result.text}\n\n[Image omitted: could not be converted to a supported inline image format.]`, result.images));
+  assert.equal(h.entries.length, 0);
+  h.deliver(result);
+  assert.equal(h.entries.length, 1);
 });
 
 for (const order of ["before", "after"]) test(`extension bypass ${order} a matching translation cannot inherit its original`, async () => {

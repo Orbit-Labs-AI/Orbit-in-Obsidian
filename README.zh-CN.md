@@ -37,7 +37,7 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 
 你用中文输入，agent 的模型收到清晰的英文。回答对模型而言仍是英文；需要的话，也会以中文显示给你。
 
-**0.7.3** 将许可证版权人改为 Orbit Labs，其余与 **0.7.2** 相同；0.7.2 新增 Pi `/translator usage`：逐次尝试记录翻译 token／费用数值，独立于原生合计及模型上下文，并明确未知用量和持久化限制。还会在翻译前拒绝格式错误或超出上限的子代理批次。**2026-10-29** 使用本地 fixture 在**未经修改的官方 Pi 1.4.0** 和 Claude Code CLI **2.1.312** 上验证，不改变偏好，也无需修改 Pi 核心。GitHub 与 npm 发布独立于本地验证，已有安装不会自动更新。详见[验证与边界](Hooks/translator/docs/testing.md#verification-record-for-073)（英文）。
+**0.7.4** 以 **Pi 1.7.0** 和 **Claude Code 2.1.334** 为最低要求并跟进它们：Pi 中带图片的提示重新显示原文，对更早宿主的支持结束（这些宿主请继续使用 0.7.3）。**2026-12-03** 使用本地 fixture 在**未经修改的官方 Pi 1.7.0** 和 Claude Code CLI **2.1.334** 上验证，不改变偏好，也无需修改 Pi 核心。GitHub 与 npm 发布独立于本地验证，已有安装不会自动更新。详见[验证与边界](Hooks/translator/docs/testing.md#verification-record-for-074)（英文）。
 
 - **提交前翻译。** 中文正文由单独的隔离请求翻译；英文原样放行。
 - **上下文互不混淆。** 你的原文和中文回答都是仅供显示的记录，模型从不读取。
@@ -128,7 +128,7 @@ pnpm --dir Obsidian/orbit-collab-core test
 
 给个人笔记库用的五个插件：Orbit PDF（按屏幕上的外观导出 PDF，保留中文）、Orbit Board（任务和审阅）、Orbit Notify（待办、到期横幅、Agent 发来的通知，以及列出库内改动、带统计面板的 **个人动态**）、Orbit Split View，以及它们背后的记录服务。所有任务、审阅和通知都属于使用这个库的那一个人，所以其中不出现任何人名：没有账号，没有 `@`，没有多人共用的功能。库不必是 Git 仓库，任何插件都无法启动进程，同步继续用你现有的方案。插件在库里保存的内容都在 `Orbit/` 这一个文件夹里。一个库要么运行 Orbit Personal，要么运行 Orbit Collab，不能同时运行。
 
-[**0.0.4**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.4) 是当前版本。从 0.0.2 起，Orbit Personal 有自己的源码；它源自 Orbit Collab 0.1.0-dev.6，此后不再跟随它。
+[**0.0.8**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.8) 是当前版本。从 0.0.2 起，Orbit Personal 有自己的源码；它源自 Orbit Collab 0.1.0-dev.6，此后不再跟随它。
 
 ```sh
 cd "Orbit Tools/Obsidian/orbit-personal"

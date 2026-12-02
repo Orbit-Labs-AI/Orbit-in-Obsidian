@@ -54,7 +54,7 @@ function acquireLock(path, deadline) {
 }
 
 // Synchronous, bounded critical sections only. The canonical target serializes our
-// writers. lockAliases additionally covers Pi 1.0.4's realpath:false settings locks.
+// writers. lockAliases additionally covers Pi's settings lock, taken with realpath:false.
 // Pi's proper-lockfile uses mkdir(<path>.lock). Our owner marker prevents its stale
 // rmdir from stealing a live, paused writer's lock. We never evict unknown/stale
 // locks: after a crash, manual inspection/removal may be needed (no PID-reuse race).

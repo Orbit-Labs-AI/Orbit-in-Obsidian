@@ -1,6 +1,20 @@
 # Changelog
 
+English | [简体中文](./CHANGELOG.zh-CN.md)
+
 All notable changes to Orbit Personal are recorded here. Versions follow the repository's [release workflow](../../docs/releases.md).
+
+## 0.0.8 — 2026-12-03
+
+Orbit Personal takes the cleaned shared core and clears every finding of the static checks; what you see and do stays the same.
+
+### Fixed
+
+- **PDF**: Exporting a folder to separate PDFs names each file after its note without the characters a file name may not hold, as the save dialog already did for a single export, and stops with a message when the chosen folder is not an absolute path.
+
+### Changed
+
+- **Developers and agents**: The task list finds a task's anchor line, and Orbit PDF the outline references of an exported file, with fixed patterns instead of regular expressions built from data; the shared core drops a list item's indent and finds a block anchor without them, and passes plugin names to `console.error` as arguments. The exemptions written for the Semgrep rule ids, which no longer matched anything, are gone. Unused bindings, needless escapes and the deprecated `substr` are cleaned up without changing behavior. The 64 offline tests pass.
 
 ## 0.0.7 — 2026-11-22
 
@@ -28,7 +42,7 @@ Orbit Personal moves onto the round's shared core: one interface kit stylesheet 
 - **Notify**: The notifications panel shows its frame at once and fills in the to-dos when they are read; My activity shows the outline of its rows while it reads.
 - **Interface**: The five plugins share one interface kit stylesheet that each window gets once; turning the plugins off removes it. Each plugin's `styles.css` holds only its own rules (Notify's drops 71 rules: 57 that the kit now holds and 14 for parts that are no longer drawn).
 - **PDF**: Orbit PDF brings the interface kit for its dialog itself; it still needs Orbit Personal for the interface language.
-- **Developers and agents**: The record service's API gains `status()` (`starting`, `ready`, `failed` with the reason, `stopped`) and `settle()`. The build strips comments from bundles and escapes them to ASCII after proving the program unchanged, writes Notify's copy of the notification code from `Pi/pi-notify`, and refuses a plugin stylesheet with kit rules. The sources, tests and stylesheets hold no comments, and the offline tests grow from 17 to 60, with performance tests that count work instead of time.
+- **Developers and agents**: The record service's API gains `status()` (`starting`, `ready`, `failed` with the reason, `stopped`) and `settle()`. The build strips comments from bundles and escapes them to ASCII after proving the program unchanged, writes Notify's copy of the notification code from `Pi/pi-notify`, and refuses a plugin stylesheet with kit rules. The sources, tests and stylesheets hold no comments, and the offline tests grow from 17 to 64, with performance tests that count work instead of time.
 
 ## 0.0.6 — 2026-11-15
 

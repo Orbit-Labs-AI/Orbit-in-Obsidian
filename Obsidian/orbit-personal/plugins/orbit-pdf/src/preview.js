@@ -95,7 +95,7 @@ class PdfPreview {
         slot.appendChild(canvas);
         drawn.set(number, canvas);
         keepWithinLimit();
-      } catch (e) {
+      } catch {
         release(number);
       } finally {
         drawing.delete(number);

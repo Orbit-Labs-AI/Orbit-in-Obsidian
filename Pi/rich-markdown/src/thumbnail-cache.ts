@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { Worker } from 'node:worker_threads';
+import type { Worker } from 'node:worker_threads';
 import { readLocalImage } from './assets.ts';
 import type { Thumbnail } from './thumbnails.ts';
+import { WorkerQueue } from './worker-queue.ts';
 
 interface ImageDimensions { widthPx: number; heightPx: number }
 export interface ThumbnailCacheOptions {
@@ -24,35 +25,22 @@ const MAX_BASE64 = 4 * Math.ceil(MAX_BYTES / 3);
 const MAX_PENDING_BYTES = 24 * 1024 * 1024; // UTF-16 request storage, including the active job.
 const MAX_CACHE_BYTES = 512 * 1024;
 const DATA_PREFIX = /^data:(image\/(?:png|jpeg|gif|webp));base64,/i;
+const LIMITS = Object.freeze({
+  attempts: 4096, pendingJobs: 8, pendingBytes: MAX_PENDING_BYTES, cacheEntries: 96, cacheBytes: MAX_CACHE_BYTES,
+});
 
 /** Synchronous lookup; at most one asynchronous load/decode is active. Source
  * strings live only in the bounded pending queue, never in keys or results.
  * Files at the same path and evicted/failed requests stay unchanged until reload. */
-export class ThumbnailCache {
+export class ThumbnailCache extends WorkerQueue<Job, Thumbnail> {
   private cwd: string;
   private dimensions: ThumbnailCacheOptions['dimensions'];
-  private onChange: () => void;
-  private worker?: Worker;
-  private retiring?: Promise<void>;
   private loading = false;
-  private active?: Job;
-  private timer?: ReturnType<typeof setTimeout>;
-  private queue: Job[] = [];
-  private pending = new Set<string>();
-  private pendingBytes = 0;
-  private attempted = new Set<string>();
-  private cache = new Map<string, Thumbnail>();
-  private bytes = 0;
-  private nextId = 0;
-  private completed = 0;
-  private failures = 0;
-  private disabled = false;
-  private disposed = false;
 
   constructor(options: ThumbnailCacheOptions) {
+    super(options.onChange, LIMITS);
     this.cwd = options.cwd;
     this.dimensions = options.dimensions;
-    this.onChange = options.onChange;
   }
 
   /** cellAspect = 2 * terminal cell width / height; default square half-pixels. */
@@ -71,13 +59,8 @@ export class ThumbnailCache {
       return cached;
     }
     const bytes = href.length * 2;
-    if (!this.disabled && !this.attempted.has(key) && this.attempted.size < 4096 && this.pending.size < 8 &&
-        this.pendingBytes + bytes <= MAX_PENDING_BYTES) {
-      this.attempted.add(key);
-      this.pending.add(key);
-      this.pendingBytes += bytes;
-      this.queue.push({ id: ++this.nextId, key, href, columns, cellAspect, bytes, controller: new AbortController() });
-      this.pump();
+    if (this.admits(key, bytes)) {
+      this.enqueue({ id: ++this.nextId, key, href, columns, cellAspect, bytes, controller: new AbortController() });
     }
     return undefined;
   }
@@ -88,21 +71,8 @@ export class ThumbnailCache {
 
   private current(job: Job) { return !this.disposed && this.active === job; }
 
-  private notify() {
-    if (!this.disposed) {
-      try { this.onChange(); } catch { /* A repaint callback cannot break queue cleanup. */ }
-    }
-  }
-
-  private remember(key: string, value: Thumbnail) {
-    this.cache.set(key, value);
-    this.bytes += value.pixels.byteLength;
-    while (this.cache.size > 96 || this.bytes > MAX_CACHE_BYTES) {
-      const oldest = this.cache.keys().next().value;
-      if (oldest === undefined) break;
-      this.bytes -= this.cache.get(oldest)?.pixels.byteLength ?? 0;
-      this.cache.delete(oldest);
-    }
+  protected sizeOf(value: Thumbnail | undefined) {
+    return value?.pixels.byteLength ?? 0;
   }
 
   private finish(job: Job, result: Thumbnail | undefined) {
@@ -111,8 +81,7 @@ export class ThumbnailCache {
     job.controller.abort();
     job.href = '';
     this.active = undefined;
-    this.pending.delete(job.key);
-    this.pendingBytes -= job.bytes;
+    this.settle(job);
     if (result) { this.remember(job.key, result); this.completed++; }
     else this.failures++;
     this.pump();
@@ -123,42 +92,26 @@ export class ThumbnailCache {
     const worker = this.worker;
     this.worker = undefined;
     if (!worker) return;
-    const retiring = worker.terminate().then(() => {}, () => {});
-    this.retiring = retiring;
-    void retiring.then(() => {
-      if (this.retiring === retiring) { this.retiring = undefined; this.pump(); }
-    });
+    this.retire(worker.terminate().then(() => {}, () => {}));
   }
 
-  private disable() {
+  protected disable() {
     // A broken installation must not spawn a worker for every queued repaint.
     this.disabled = true;
     this.stopWorker();
     clearTimeout(this.timer);
     this.active?.controller.abort();
     if (this.active) this.active.href = '';
-    const count = this.pending.size;
+    const count = this.dropPending();
     this.failures += count;
     this.active = undefined;
-    this.queue = [];
-    this.pending.clear();
-    this.pendingBytes = 0;
     if (count) this.notify();
   }
 
   private ensureWorker(): Worker | undefined {
     if (this.worker) return this.worker;
     try {
-      const worker = new Worker(new URL('./thumbnail-worker.mjs', import.meta.url), {
-        resourceLimits: { maxOldGenerationSizeMb: 128 }, stdout: true, stderr: true,
-      });
-      this.worker = worker;
-      // Discard native diagnostics as well: never echo source bytes or paths.
-      worker.stdout.resume();
-      worker.stderr.resume();
-      worker.on('message', (message: { id?: number; result?: Thumbnail }) => {
-        const job = this.active;
-        if (this.worker !== worker || !job || message?.id !== job.id) return;
+      return this.spawnWorker(new URL('./thumbnail-worker.mjs', import.meta.url), (job, message: { id?: number; result?: Thumbnail }) => {
         const result = message.result;
         const valid = result && Number.isInteger(result.widthPx) && Number.isInteger(result.heightPx) &&
           result.widthPx >= 1 && result.widthPx <= job.columns && result.heightPx >= 1 && result.heightPx <= 40 &&
@@ -166,11 +119,6 @@ export class ThumbnailCache {
           result.pixels instanceof Uint8Array && result.pixels.byteLength === result.widthPx * result.heightPx * 4;
         this.finish(job, valid ? result : undefined);
       });
-      const failed = () => { if (this.worker === worker && !this.disposed) this.disable(); };
-      worker.on('error', failed);
-      worker.on('exit', failed);
-      worker.unref();
-      return worker;
     } catch {
       this.disable();
       return undefined;
@@ -209,7 +157,7 @@ export class ThumbnailCache {
     }
   }
 
-  private pump() {
+  protected pump() {
     if (this.disposed || this.disabled || this.active || this.loading || this.retiring || !this.queue.length) return;
     const job = this.queue.shift();
     if (!job) return;
@@ -237,12 +185,6 @@ export class ThumbnailCache {
     if (this.active) this.active.href = '';
     this.stopWorker();
     this.active = undefined;
-    this.queue = [];
-    this.pending.clear();
-    this.attempted.clear();
-    this.cache.clear();
-    this.pendingBytes = 0;
-    this.bytes = 0;
-    this.onChange = () => {};
+    this.clearAll();
   }
 }

@@ -600,7 +600,7 @@ class WorkspaceService {
     const blockers = ids(values.blockedBy).filter(other => !ids(before.blockedBy).includes(other));
     const related = ids(values.related).filter(other => !ids(before.related).includes(other));
     if (!parent && !blockers.length && !related.length) return;
-    const draft = { ...(this.records.get(id) || {}), id, values: { ...values, parentId: parent ? "" : values.parentId || "",
+    const draft = { ...this.records.get(id), id, values: { ...values, parentId: parent ? "" : values.parentId || "",
       blockedBy: ids(values.blockedBy).filter(other => !blockers.includes(other)), related: ids(values.related).filter(other => !related.includes(other)) } };
     const records = [...[...this.records.values()].filter(record => record.id !== id), draft];
     const refuse = reason => { if (reason) throw new Error(reason); };
@@ -744,7 +744,7 @@ class WorkspaceService {
       const expectedHead = Array.isArray(record.heads) && record.heads.length ? record.heads[0] : record.source.hash;
       if (!expectedHead || live.heads?.[0] !== expectedHead) throw new Error("Task changed after display; review before saving.");
       this.validateRelations(record.id, { ...live.values, ...patch }, live.values);
-      const base = { ...(this.staleRelations(live.values, this.metaHints(live.source.text, file.path)) || {}), ...patch };
+      const base = { ...this.staleRelations(live.values, this.metaHints(live.source.text, file.path)), ...patch };
       const mergedValues = { ...live.values, ...base };
       const localParent = mergedValues.parentId ? liveRecords.find(item => item.id === mergedValues.parentId) : null;
       const context = localParent

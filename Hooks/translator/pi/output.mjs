@@ -3,7 +3,7 @@ import { needsTranslation } from "../shared/literals.mjs";
 import { loadConfig, translateOutput } from "../shared/core.mjs";
 import { createTraceWriter } from "./trace.mjs";
 import { showPreview } from "./card.mjs";
-import { translationModel, translationOptions } from "./model.mjs";
+import { translationRequest } from "./model.mjs";
 import { TOOL } from "../shared/features.mjs";
 
 // Stored in Pi session files; keep it, so earlier records still render.
@@ -45,7 +45,8 @@ export function createOutputHandler(pi, { getConfig = () => loadConfig(undefined
       ? data?.subagent?.toolCallId === subagent.toolCallId && data.subagent.index === subagent.index
       : !data?.subagent && data?.messageEntryId === event.messageEntryId;
     let manager, sessionId, controller, claim, started = false, config, hasUI, tui;
-    let writer, trace, modelName, fallbackFrom, thinkingLevel;
+    let writer, trace;
+    const names = {};
     const assertCurrent = () => {
       if (disposed || owner !== generation || !manager || ctx.sessionManager !== manager || manager.getSessionId() !== sessionId) {
         throw new Error("Session changed while translating output");
@@ -66,7 +67,7 @@ export function createOutputHandler(pi, { getConfig = () => loadConfig(undefined
         ? e.type === "message" && e.message?.role === "toolResult" && e.message.toolCallId === (subagent.parentToolCallId ?? subagent.toolCallId)
         : e.id === event.messageEntryId);
       const late = at >= 0 && branch.slice(at + 1).some((e) => e.type === "message");
-      const data = { ...trace, ...outcome, model: modelName, ...(fallbackFrom && { fallbackFrom }), thinkingLevel,
+      const data = { ...trace, ...outcome, model: names.model, ...(names.fallbackFrom && { fallbackFrom: names.fallbackFrom }), thinkingLevel: names.thinkingLevel,
         ...(late && { answerStart: original.trim().split("\n")[0].slice(0, 80) }), completedAt: new Date().toISOString() };
       writer.append(data);
       pi.appendEntry(OUTPUT_ENTRY_TYPE, data); // NEVER sendMessage or replace the assistant's message
@@ -101,21 +102,12 @@ export function createOutputHandler(pi, { getConfig = () => loadConfig(undefined
     // any mode. Only explicit cancellation, invalidation or the display batch's
     // owned signal stops this work; never inherit the producing turn's signal.
     const signal = AbortSignal.any([controller.signal, event.signal].filter(Boolean));
-    const ask = (fallback) => async (context, { config, signal }) => {
-      assertCurrent();
-      signal.throwIfAborted();
-      const model = translationModel(ctx, config, fallback);
-      const options = translationOptions(model, config, signal);
-      // Parts run at once: once one fell back, the record names the fallback model.
-      if (fallback) fallbackFrom ??= modelName;
-      if (fallback || !fallbackFrom) [modelName, thinkingLevel] = [`${model.provider}/${model.id}`, options.reasoning ?? "off"];
-      // A long answer may make several part requests; count the answer once.
+    // A long answer may make several part requests; count the answer once.
+    const ask = translationRequest(ctx, names, { assertCurrent, usage, direction: subagent ? "subagent" : "output", onRequest: () => {
       if (!started) pending++;
       started = true;
       if (ctx.hasUI) ctx.ui.setStatus(OUTPUT_ENTRY_TYPE, `${TOOL} · Output: translating to Chinese…${tui ? " (Ctrl+Alt+C to cancel)" : ""}`);
-      return usage ? usage.complete(ctx, model, context, options, subagent ? "subagent" : "output")
-        : ctx.modelRegistry.streamSimple(model, context, options).result();
-    };
+    } });
     const done = (async () => {
       try {
         let result = await translateOutput(original, { config, signal, onStart: () => save(), complete: ask(false), fallback: ask(true) });

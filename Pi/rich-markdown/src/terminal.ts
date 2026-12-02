@@ -1,4 +1,4 @@
-export type MathPath = 'kitty-placeholders' | 'blocks' | 'text';
+type MathPath = 'kitty-placeholders' | 'blocks' | 'text';
 
 export interface TerminalReport {
   program: string;
