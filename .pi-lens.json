@@ -13,7 +13,8 @@
         "pass-through-wrappers",
         "async-noise",
         "async-unnecessary-wrapper",
-        "mixed-async-styles"
+        "mixed-async-styles",
+        "unsafe-boundary"
       ]
     },
     "typing-heuristics": {

@@ -40,6 +40,8 @@ export const GATE_MARKER = "__agyGate";
  *  Stripped before delegating to the real builtin. */
 export const MARKER_FIELDS = [GATE_MARKER, "__agyTicket", "__agyTool"] as const;
 
+// Any registered tool, whatever its schema: Pi's own ToolDefinition defaults its state to `any`.
+// pi-lens-ignore: no-any-type
 export type AnyToolDefinition = ToolDefinition<any, any, any>;
 
 export interface GateDecision {
@@ -155,7 +157,7 @@ export function mapNativeToShadow(name: string, args: Record<string, unknown>): 
 			});
 			// Fail closed: a path with no resolvable chunk is a shadow edit
 			// carrying no change information - deny instead of parking it.
-			if (edits.length === 0 || edits.every((e) => e.oldText === "" && e.newText === "")) return null;
+			if (edits.every((e) => e.oldText === "" && e.newText === "")) return null;
 			return { shadow: "edit", input: { path, edits } };
 		}
 		default:
@@ -180,9 +182,9 @@ export interface ShadowOptions {
 export function createShadowTool(base: AnyToolDefinition, policy: GatePolicy, opts: ShadowOptions = {}): AnyToolDefinition {
 	const execute = async (
 		toolCallId: string,
-		params: any,
+		params: unknown,
 		signal: AbortSignal | undefined,
-		onUpdate: AgentToolUpdateCallback<any> | undefined,
+		onUpdate: AgentToolUpdateCallback<unknown> | undefined,
 		ctx: ExtensionToolContext,
 	): Promise<AgentToolResult<unknown>> => {
 		const p = (params ?? {}) as Record<string, unknown>;

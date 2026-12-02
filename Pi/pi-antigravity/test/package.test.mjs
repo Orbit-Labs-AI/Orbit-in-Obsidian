@@ -23,15 +23,15 @@ test("package manifest, bilingual docs, MIT attribution, and npm pack contents a
   }
   const enReadme = readFileSync(join(source, "README.md"), "utf8");
   const zhReadme = readFileSync(join(source, "README.zh-CN.md"), "utf8");
-  assert.ok(enReadme.includes("(README.zh-CN.md)"), "English README links to Chinese README");
-  assert.ok(zhReadme.includes("(README.md)"), "Chinese README links to English README");
+  assert.match(enReadme, /\((?:\.\/)?README\.zh-CN\.md\)/, "English README links to Chinese README");
+  assert.match(zhReadme, /\((?:\.\/)?README\.md\)/, "Chinese README links to English README");
   assert.ok(enReadme.includes("docs/upstream.md"), "English README links to upstream tracking doc");
   assert.ok(zhReadme.includes("docs/upstream.md"), "Chinese README links to upstream tracking doc");
 
   const enChangelog = readFileSync(join(source, "CHANGELOG.md"), "utf8");
   const zhChangelog = readFileSync(join(source, "CHANGELOG.zh-CN.md"), "utf8");
-  assert.ok(enChangelog.includes("(CHANGELOG.zh-CN.md)"), "English changelog links to Chinese changelog");
-  assert.ok(zhChangelog.includes("(CHANGELOG.md)"), "Chinese changelog links to English changelog");
+  assert.match(enChangelog, /\((?:\.\/)?CHANGELOG\.zh-CN\.md\)/, "English changelog links to Chinese changelog");
+  assert.match(zhChangelog, /\((?:\.\/)?CHANGELOG\.md\)/, "Chinese changelog links to English changelog");
 
   const license = readFileSync(join(source, "LICENSE"), "utf8");
   assert.ok(license.includes("Orbit Labs"), "LICENSE names Orbit Labs");

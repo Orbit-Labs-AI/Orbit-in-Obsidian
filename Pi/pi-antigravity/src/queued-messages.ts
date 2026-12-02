@@ -65,11 +65,9 @@ export function ensureQueuedMessagesInFile(
 	}
 
 	let settings: Record<string, unknown> = {};
-	let fileExists = false;
 
 	try {
 		const raw = fs.readFileSync(resolvedPath, "utf8");
-		fileExists = true;
 		let parsed: unknown;
 		try {
 			parsed = JSON.parse(raw);
