@@ -770,7 +770,7 @@ async function scheduleAnswer($, job, signal) {
   // of a Chinese answer. Skip before model/mode reads or worker startup.
   if (!needsTranslation(job.answer, { output: true })) return;
   const reply = job.display?.kind === 'tool' || job.row ? undefined : await replyRow($, job);
-  const { rows, ...work } = { ...job, ...(job.display?.kind === 'tool' ? { row: undefined }
+  const { rows: _rows, ...work } = { ...job, ...(job.display?.kind === 'tool' ? { row: undefined }
     : reply && { row: reply.uuid, ...(Number.isSafeInteger(reply.block) && { block: reply.block }) }) };
   const wait = !(await drawsLater($)) && !job.selection && job.display?.kind !== 'tool';
   // A host/copy with no running session-start callback keeps its safe legacy path.
@@ -1045,7 +1045,7 @@ export function register(on, options) {
     drafts.clear();
     loaded.clear();
     lookups.clear();
-    await Promise.allSettled([...links]);
+    await Promise.allSettled(links);
     return next(e);
   });
 
@@ -1224,7 +1224,7 @@ export function register(on, options) {
     } finally {
       if (stepRows.get(key) === rows) stepRows.delete(key);
       if (!e.agentId) {
-        await Promise.allSettled([...links]);
+        await Promise.allSettled(links);
         void mapRows($, sessionId).catch(() => {});
       }
     }

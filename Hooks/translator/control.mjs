@@ -21,7 +21,7 @@ const USAGE = [
 ].join("\n");
 
 function modelPatch(value, config, host) {
-  if (value !== "follow" && (!/^[a-zA-Z0-9][a-zA-Z0-9._:/@+\-]*(?:\[[a-zA-Z0-9]+\])?$/.test(value) ||
+  if (value !== "follow" && (!/^[a-zA-Z0-9][a-zA-Z0-9._:/@+-]*(?:\[[a-zA-Z0-9]+\])?$/.test(value) ||
       value.length > 512 || value.endsWith("/") || value.includes("//"))) {
     throw new Error("Model must be a single alias or full model ID, without whitespace");
   }

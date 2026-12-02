@@ -77,7 +77,7 @@ function session(dir, env, sessionId, args) {
     for (let end; (end = buffer.indexOf("\n")) >= 0; buffer = buffer.slice(end + 1)) {
       let event;
       try { event = JSON.parse(buffer.slice(0, end)); } catch { continue; }
-      for (const waiter of [...waiters]) if (waiter.test(event)) { waiters.splice(waiters.indexOf(waiter), 1); waiter.resolve(event); }
+      for (const waiter of waiters.slice()) if (waiter.test(event)) { waiters.splice(waiters.indexOf(waiter), 1); waiter.resolve(event); }
     }
   });
   child.stderr.on("data", (chunk) => { stderr += chunk; });

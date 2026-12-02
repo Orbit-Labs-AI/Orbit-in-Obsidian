@@ -100,7 +100,7 @@ test("real Claude long-lived session: originals under mid-turn prompts, and tran
       let event;
       try { event = JSON.parse(buffer.slice(0, end)); } catch { continue; }
       events.push(event);
-      for (const waiter of [...waiters]) if (waiter.test(event)) { waiters.splice(waiters.indexOf(waiter), 1); waiter.resolve(event); }
+      for (const waiter of waiters.slice()) if (waiter.test(event)) { waiters.splice(waiters.indexOf(waiter), 1); waiter.resolve(event); }
     }
   });
   child.stderr.on("data", (chunk) => { stderr += chunk; });

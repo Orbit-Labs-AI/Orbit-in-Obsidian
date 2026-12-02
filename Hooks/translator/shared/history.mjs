@@ -80,7 +80,11 @@ export function createHistory(path) {
       if (path) {
         const written = appendRecord(path, record), next = stat();
         // Only this append changed the file: no reload. Another writer's still causes one.
-        if (next.size === size + written && (!stamp || next.ino === ino)) ({ stamp, ino, size } = next);
+        if (next.size === size + written && (!stamp || next.ino === ino)) {
+          stamp = next.stamp;
+          ino = next.ino;
+          size = next.size;
+        }
       }
       values.set(key, record);
     },

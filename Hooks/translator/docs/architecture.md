@@ -5,12 +5,12 @@ dependency rules, what the installer creates, and how each agent translates a
 prompt, task or answer. Version **0.7.2** adds [Pi auxiliary usage receipts](#pi-auxiliary-usage-receipts)
 through public custom entries, separately from native accounting, and validates
 subagent batches before any translation call. It needs no Pi core patch; see the
-[0.7.2 verification record](testing.md#verification-record-for-072) for the
+[0.7.2 verification record](./testing.md#verification-record-for-072) for the
 unmodified official Pi 1.4.0 checks and persistence limits. The **0.7.0** release added independent host defaults,
 Pi/Claude subagent boundaries, pending-selection display, and asymmetric
 input/output filtering (`literal-whitelist-v9`), including Chinese display previews
 for English task instructions without rewriting their English submission. See the
-[0.7.0 verification record](testing.md#verification-record-for-070) for tested
+[0.7.0 verification record](./testing.md#verification-record-for-070) for tested
 hosts and evidence limits. Earlier history, cancellation, reload and long-answer
 contracts remain except where the current behavior below explicitly extends them.
 Agent entry points and host-specific code live in parallel `pi/` and `claude-code/`
@@ -603,7 +603,7 @@ prompt. Another editor class or module instance keeps Pi's behaviour.
 `handoff.mjs` publishes `TRANSLATOR_PI_HANDOFF` only for supported prepared
 subagent calls. It contains parent PID plus SHA-256 hashes and UTF-16 lengths of
 task segments, never source text. A direct JSON child checks its actual initial
-prompt (raw or the example's `Task: ` wrapper), including exact repeated
+prompt (raw or the example's `Task:` wrapper), including exact repeated
 `{previous}` substitution, before delegating input/final-report display to the
 parent. Chain templates require non-whitespace fixed text outside `{previous}`;
 with Input on, the parent blocks unanchored tasks before dispatch, while Input off
@@ -1131,7 +1131,7 @@ fail instead of silently merging. Avoid concurrent settings edits during install
 ## 6. Migration map and extension policy
 
 | Previous location | Current location |
-|---|---|
+| --- | --- |
 | `pi.ts` | `pi/index.ts` |
 | `pi-input.mjs`, `pi-output.mjs`, `pi-controls.mjs` | `pi/input.mjs`, `pi/output.mjs`, `pi/controls.mjs` |
 | `trace.mjs` | `pi/trace.mjs` |

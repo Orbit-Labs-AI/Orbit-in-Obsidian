@@ -8,7 +8,7 @@ import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { runBridge } from "../claude-code/bridge.mjs";
 import { CONTRACT, createHistory, readRecords } from "../shared/history.mjs";
-import { DEFAULTS, LANGUAGE_INSTRUCTION, THINKING_LEVELS, validateConfig } from "../shared/core.mjs";
+import { LANGUAGE_INSTRUCTION, THINKING_LEVELS, validateConfig } from "../shared/core.mjs";
 import { CHINESE_ARTIFACT_ANSWER, CHINESE_STORAGE_ANSWER } from "./fixtures/language-gates.mjs";
 
 function setup(t, config = {}) {
@@ -451,7 +451,7 @@ test("display links persist with the session journal and rebuild rows; memory mo
 test("a continuation an earlier worker prepared finishes after an update, as one part", async (t) => {
   const f = setup(t);
   const p = await runBridge(input);
-  const { endMarkers, pending, prepared, ...rest } = p.continuation, [part] = prepared.parts;
+  const { endMarkers, pending: _pending, prepared, ...rest } = p.continuation, [part] = prepared.parts;
   // What 0.6.15 prepared: one request and its marker, the masked text in a model context.
   const v1 = { ...rest, version: 1, endMarker: endMarkers[0], expiresAt: null, prepared: { status: "prepared", original: prepared.original,
     output: prepared.output, literals: part.literals, context: { systemPrompt: prepared.systemPrompt,

@@ -51,6 +51,7 @@
   "publishConfig": { "access": "public" },
   "scripts": {
     "sync:shared": "node scripts/sync-shared.mjs",
+    "link-host-types": "node scripts/link-host-types.mjs",
     "check:shared": "node scripts/sync-shared.mjs --check",
     "test": "npm run check:shared && node --test test/*.test.mjs",
     "test:claude": "npm run check:shared && claude plugin validate ./claude-code && claude plugin test ./claude-code",

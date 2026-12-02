@@ -11,7 +11,7 @@ Labs, matching the repository license. Runtime code, preferences, caches and
 data formats are unchanged.
 
 | Check | Actual result |
-|---|---|
+| --- | --- |
 | `npm run test:all` | **1,387 Node tests and 61 native Claude plugin tests passed**, zero failures/skips; generated shared-copy parity and plugin validation passed |
 | `npm pack --dry-run --json --ignore-scripts` | **50 files**, version **0.7.3**; the packed `LICENSE` is the complete repository MIT license naming Orbit Labs |
 | `bash -n install.sh` | Passed |
@@ -42,7 +42,7 @@ No credentials or private histories were inspected; no live installation,
 activation, host selection, project resources or Pi release files were changed.
 
 | Check | Actual result |
-|---|---|
+| --- | --- |
 | `npm run test:all` | **1,387 Node tests and 61 native Claude plugin tests passed**, zero failures/skips; generated shared-copy parity and plugin validation passed |
 | `node --test --test-concurrency=1 test/package.test.mjs test/pi-usage*.test.mjs` | **38 passed**, zero failures/skips: 4 package checks, 28 usage unit regressions and 6 real official-SDK cases |
 | `npm pack --dry-run --json --ignore-scripts` | **50 files**, version **0.7.2**; includes `pi/usage.mjs`, `pi/subagents.mjs`, `pi/handoff.mjs` and the complete repository MIT license; excludes personal config/history, tests and generated host declarations |
@@ -245,7 +245,7 @@ that fix, not from the dirty mixed-tool checkout.
 ### New regression coverage
 
 | Contract | Evidence |
-|---|---|
+| --- | --- |
 | Independent common/Pi/Claude defaults, flat-file compatibility, partial layers, explicit follow versus inheritance, reset, malformed fields, environment lock and canonical locked writes | `defaults.test.mjs`, `control.test.mjs`, existing adapter settings tests |
 | Atomic Pi single/parallel/chain task preparation, English Chinese-preview without rewriting submission, protected `{previous}`, failure/cancel, nested IDs, immutable tool results/chain handoffs, output cards and resume/reload | `pi-subagents.test.mjs`, `pi-subagents-host.test.mjs`, `pi-subagents-process.test.mjs`; real SDK fixtures, **4 actual official-example cases** (including Chinese chain reports) and **3 custom JSON-child cases**, with `pi-handoff.test.mjs` covering exact assignment matching |
 | Claude agent launches, identifiable parent-to-child SendMessage, nested/peer exclusions, delivered reports, background notifications, selections before turn completion, pending-state concurrency and reload | `claude-tasks.test.mjs`, `claude-safety-regression.test.mjs`, native plugin tests on both CLI and bundled engines |
@@ -255,7 +255,7 @@ that fix, not from the dirty mixed-tool checkout.
 ### Observed end-to-end behavior and earlier-release goals
 
 | Scenario / prior goal | Observed result in the final host tests |
-|---|---|
+| --- | --- |
 | 0.6.15–0.6.16: output and originals survive ordinary interruption and later work | Pi tmux Escape retains the completed output, later turns remain usable, and Ctrl+Alt+C explicitly cancels. Real RPC abort and print/JSON exit waiting pass. Claude selection/plan dialogs remain pending while translations finish; stream-json interruption retains native/Pi-backend output with no attached UI. |
 | Retry recovery, without hidden extra Translator attempts | Actual Pi SDK and Claude HTTP fixtures recover from API, transport, empty/incomplete and deadline failures in both directions. Pi asserts exactly two HTTP requests; Claude asserts its two-completion budget, separately from host-internal HTTP retries. |
 | New subagent contract without regressing 0.5.0 context isolation | Real official Pi single/parallel/chain children receive English tasks; English tasks remain exact and get Chinese previews. Reports, including Chinese `{previous}` results, stay original on the next model request. Real Claude foreground/background children, completed-child `SendMessage` and process restart pass. Display translations never enter the main model context. |
@@ -314,7 +314,7 @@ all runtime/scanner fixes, with both manifests still at 0.7.0. Documentation was
 then reconciled with the observed results.
 
 | Check | Result |
-|---|---|
+| --- | --- |
 | `npm pack --dry-run --json --ignore-scripts` | **49 files**, version **0.7.0**; includes `pi/subagents.mjs`, `pi/handoff.mjs` and generated runtime mirrors; no tests, personal config/history or generated host declarations |
 | Local documentation check | Relative links/anchors across **15 documents** and **4 reciprocal README pairs** checked; all **18 startup-default command examples** executed successfully against a temporary config. The release PR records the final exported-tree link count. |
 | `bash -n install.sh`, `git diff --check` | Passed, including the task-preview/path-protection follow-up |
@@ -697,7 +697,7 @@ Local run: **2026-10-10**, macOS (Darwin), Node **26.8.2**, Pi **1.1.0** and Cla
 Code **2.1.296**.
 
 | Check | Result |
-|---|---|
+| --- | --- |
 | `npm run test:all` | **809 Node tests + 47 native Claude tests passed, 0 failed, 0 skipped**; plugin validation and shared-copy parity passed. This includes the real Pi SDK integration, now with a long answer whose parts reach the local model at the same time, and the real `claude` binary with both backends |
 | `npm run test:coverage` | 809 passed; raw V8 report: **96.58% lines, 89.91% branches, 93.26% functions** |
 | Regression evidence | On 0.6.6 a local model whose response time grows with its text cannot translate a 6,669-character answer within a 400 ms `timeoutMs` (`Translation timed out`, one request); 0.6.7 translates it in four parts at once. Both Pi status checks in `pi-output.test.mjs` fail on 0.6.6: the status line stayed on |
@@ -721,7 +721,7 @@ credential files.
 ### Earlier records
 
 | Date | State | Hosts | Result |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | 2026-10-10 | 0.6.6 release (drawing in the Claude Code desktop app) | Pi 1.1.0, Claude Code 2.1.296 (whole suite also on 2.1.293, desktop test on 2.1.294) | 797 Node + 47 native tests passed, none skipped; raw coverage 85.3% lines, 89.8% branches, 93.2% functions; the packed tarball held 44 files and installed into a temporary prefix and home |
 | 2026-10-10 | 0.6.5 release (the `pi-package` npm keyword only) | Recorded in [PR #21](https://github.com/Orbit-Labs-AI/orbit-tools/pull/21) | 795 Node + 39 native tests passed, none skipped; the packed tarball held 44 files with matching 0.6.5 manifests |
 | 2026-10-09 | 0.6.4 release | Pi 1.1.0 (Pi tests also on 1.0.4), Claude Code 2.1.295 | 795 Node + 39 native tests passed; raw coverage 90.6% lines, 89.6% branches, 93.0% functions; a real Pi 1.1.0 terminal showed single-language Markdown cards; the packed npm tarball installed into a temporary prefix and home |
@@ -802,7 +802,7 @@ is outside the original-path coverage scope.
 Selected raw V8 line figures from the 0.6.1 run:
 
 | Module | Lines |
-|---|---:|
+| --- | ---: |
 | Shared translation core | 97.26% |
 | Shared literal scanner | 93.55% |
 | Shared feature names, defaults and parsing | 91.53% |
@@ -837,7 +837,7 @@ baseline for host defaults, subagents, selections and tolerant output filtering.
 ### Shared translation and data protection
 
 | Behavior / failure | Test locations |
-|---|---|
+| --- | --- |
 | Chinese input and mixed answers are translated; entirely English input, entirely Chinese output, empty text and extension input bypass | `core.test.mjs` |
 | Literal-only input and output, including certain bare Chinese filenames, paths, identifiers/settings/mentions, skip without translation calls or logs; English input that only names Chinese resources passes through; quoted Chinese prose remains translatable | `core.test.mjs`, `bridge.test.mjs`, `literals.test.mjs`, `literal-edge-cases.test.mjs`, adapter/native tests and real-host fixtures |
 | Whitelist only: a masked span never swallows prose (glued URLs and paths, closing tags, `和/或`, a lone slash after Chinese as in `项目/Orbit`); uncertain spans go to the translator | `literals.test.mjs`, `literal-edge-cases.test.mjs`, `hard-prompts.test.mjs` |
@@ -867,7 +867,7 @@ model's ability to detect every linguistic mistake.
 ### Cache, controls, persistence and CLI
 
 | Behavior / failure | Test locations |
-|---|---|
+| --- | --- |
 | Exact whitespace-sensitive matching and rule-version isolation; model/thinking/backend choice remains outside the cache key | `features.test.mjs`, `shared/history.mjs` cache contract |
 | Cross-store refresh, no double-counted usage, suffix applied after reuse | `features.test.mjs`, `bridge.test.mjs` |
 | Failed/empty/obsolete entries rejected; equality to source alone is not a rejection reason; torn and non-record JSON recovery | `control.test.mjs`, `audit-regressions.test.mjs`, `features.test.mjs` |
@@ -1262,7 +1262,7 @@ record.
 ### Installer and directory structure
 
 | Scenario | Expected result / test |
-|---|---|
+| --- | --- |
 | Neither host present | Nonzero error; no config, registration, directory or backup writes |
 | Only Pi / only Claude present | Automatic selection; other agent's directories remain absent |
 | Both present | Interactive Pi/Claude/both/cancel choices; non-TTY requires explicit choice |

@@ -1,6 +1,6 @@
 # Translator for Pi
 
-English | [简体中文](README.zh-CN.md)
+English | [简体中文](./README.zh-CN.md)
 
 [![npm](https://img.shields.io/npm/v/@orbit-labs-ai/translator?logo=npm&label=npm)](https://www.npmjs.com/package/@orbit-labs-ai/translator)
 
@@ -134,7 +134,7 @@ Subagent support uses the public tool contract verified on **Pi 1.3.0 and 1.4.0*
 With Input on, a public `tool_call` handler translates only these task strings:
 
 | Mode | Parameters | Translated fields |
-|---|---|---|
+| --- | --- | --- |
 | Single | `{ agent, task, cwd? }` | `task` |
 | Parallel | `{ tasks: [{ agent, task, cwd? }, …] }` | Every `tasks[i].task` |
 | Chain | `{ chain: [{ agent, task, cwd? }, …] }` | Every `chain[i].task` template |
@@ -167,12 +167,12 @@ A launcher can set `TRANSLATOR_PI_BYPASS=1` in its Pi child's environment to kee
 
 The switch is process-local and requires an updated Translator as well as a launcher that sets it. Do not export it globally: normal Pi sessions without it still translate, including JSON/print/RPC input, with their existing fail-closed behavior. Saved settings remain intact for later interactive use. `TRANSLATOR_DISABLE=1` retains its separate, input-only meaning. This bypass disables `/translator` and its UI for the opted-out process; it is not a session setting or prompt-text heuristic.
 
-For supported tasks, the parent publishes an explicit `TRANSLATOR_PI_HANDOFF` containing its PID and hashes/lengths of prepared task segments, never task text. Only a direct JSON child whose initial prompt matches that assignment (optionally with the official example's `Task: ` prefix) leaves input/final-report translation to the parent. Repeated `{previous}` substitutions must match exactly; original Chinese chain reports are not retranslated. With Input on, chain tasks need fixed non-whitespace task text outside `{previous}` (for example, `Review {previous}`); placeholder-only tasks fail closed with an explanation. Input off preserves them but does not publish ownership. Children reject unanchored tickets even from older parents, so those tickets cannot suppress unrelated input/output. The child still handles its own nested subagent calls. This avoids duplicate report calls without disabling arbitrary children merely because of a parent PID. Metadata is captured once across reload and cleared at completion/invalidation; no files are added, including in memory-only mode. Custom-launched sessions without a matching handoff translate normally when they load Translator, under their own defaults. Launchers that omit Translator, strip the handoff, insert an intermediate process or expose no supported results cannot guarantee parent-visible previews or cross-process deduplication.
+For supported tasks, the parent publishes an explicit `TRANSLATOR_PI_HANDOFF` containing its PID and hashes/lengths of prepared task segments, never task text. Only a direct JSON child whose initial prompt matches that assignment (optionally with the official example's `Task:` prefix) leaves input/final-report translation to the parent. Repeated `{previous}` substitutions must match exactly; original Chinese chain reports are not retranslated. With Input on, chain tasks need fixed non-whitespace task text outside `{previous}` (for example, `Review {previous}`); placeholder-only tasks fail closed with an explanation. Input off preserves them but does not publish ownership. Children reject unanchored tickets even from older parents, so those tickets cannot suppress unrelated input/output. The child still handles its own nested subagent calls. This avoids duplicate report calls without disabling arbitrary children merely because of a parent PID. Metadata is captured once across reload and cleared at completion/invalidation; no files are added, including in memory-only mode. Custom-launched sessions without a matching handoff translate normally when they load Translator, under their own defaults. Launchers that omit Translator, strip the handoff, insert an intermediate process or expose no supported results cannot guarantee parent-visible previews or cross-process deduplication.
 
 ## How it works
 
 | Module | Responsibility |
-|---|---|
+| --- | --- |
 | `index.ts` | Entry point: renderers, controls, input/output hooks and public message/delivery lifecycle handlers |
 | `card.mjs` | The card for each record: only the Chinese, as Markdown, with details when expanded |
 | `input.mjs` | Translates or reuses input, journals it before any model call, keeps images, and replaces or blocks the prompt |

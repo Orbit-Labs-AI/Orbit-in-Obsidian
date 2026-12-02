@@ -1,6 +1,6 @@
 # Translator for Claude Code
 
-English | [简体中文](README.zh-CN.md)
+English | [简体中文](./README.zh-CN.md)
 
 [![npm](https://img.shields.io/npm/v/@orbit-labs-ai/translator?logo=npm&label=npm)](https://www.npmjs.com/package/@orbit-labs-ai/translator)
 
@@ -61,7 +61,7 @@ Use one loading method at a time: do not add `--plugin-dir` in an account that a
 **`/translator` is the only translation slash command.** With no arguments, it opens a native `Pane` with two groups. **Switches** lists **Input**, **Instruction** and **Output**, each with its state and a one-line hint. **Translation model** lists **Model**, **Thinking** and a **Model ID** field. Every row has a hotkey, so the pane needs no Tab navigation:
 
 | Key | Action |
-|---|---|
+| --- | --- |
 | `1` `2` `3` | Toggle Input, Instruction, Output |
 | `m` | Next model: follow the session, `haiku`, `sonnet`, `opus` (Pi backend: follow Pi's configured default) |
 | `t` | Next thinking level: `low` → `max`, then back to `low` |

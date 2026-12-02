@@ -1,10 +1,18 @@
 # Changelog
 
-English | [简体中文](CHANGELOG.zh-CN.md)
+English | [简体中文](./CHANGELOG.zh-CN.md)
 
 All notable changes to Translator, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
 ## Unreleased
+
+### Added
+
+- `npm run link-host-types` and a `tsconfig.json` let an editor or language server check `pi/index.ts` against the installed Pi SDK. The links are local and ignored by Git.
+
+### Changed
+
+- Lint cleanup without behavior changes: needless regular-expression escapes, unused bindings and array copies are gone, the history reload check assigns its fields one by one, and the Pi entry types its control callbacks. The literal scanner finds a closing code fence and the end tag of a raw `<pre>`, `<code>`, `<script>` or `<style>` block with fixed regular expressions instead of building one from the text; a randomized comparison with the previous scanner found no difference. The Claude plugin test passes complete `command.run` inputs and has its own `tsconfig.json`, so a language server checks it against the host's types. Feature headings in both READMEs are real headings, and Markdown tables and links follow the repository's rules. A skill file (`SKILL.md`) is a prompt, so the Markdown linter skips it.
 
 ### Fixed
 
@@ -18,7 +26,7 @@ All notable changes to Translator, newest first. A routine release raises only t
 
 ### Notes
 
-- Runtime code, preferences, caches and data formats are unchanged; upgrading from 0.7.2 is optional. Verified with unmodified official Pi 1.4.0 and Claude Code CLI 2.1.312 using isolated local fixtures: 1,387 Node tests and 61 native Claude plugin tests passed, zero failures/skips. See the [0.7.3 verification record](docs/testing.md#verification-record-for-073).
+- Runtime code, preferences, caches and data formats are unchanged; upgrading from 0.7.2 is optional. Verified with unmodified official Pi 1.4.0 and Claude Code CLI 2.1.312 using isolated local fixtures: 1,387 Node tests and 61 native Claude plugin tests passed, zero failures/skips. See the [0.7.3 verification record](./docs/testing.md#verification-record-for-073).
 
 ## 0.7.2 — 2026-10-28
 
@@ -33,7 +41,7 @@ All notable changes to Translator, newest first. A routine release raises only t
 
 ### Notes
 
-- Verified with unmodified official Pi 1.4.0 and Claude Code CLI 2.1.311 using isolated local fixtures: 1,387 Node tests and 61 native Claude plugin tests passed, zero failures/skips. Packaging checks explicitly require the new `pi/usage.mjs` helper and the complete MIT license, and exclude personal data, tests and generated host declarations. See the [0.7.2 verification record](docs/testing.md#verification-record-for-072) for checks, warnings and limits.
+- Verified with unmodified official Pi 1.4.0 and Claude Code CLI 2.1.311 using isolated local fixtures: 1,387 Node tests and 61 native Claude plugin tests passed, zero failures/skips. Packaging checks explicitly require the new `pi/usage.mjs` helper and the complete MIT license, and exclude personal data, tests and generated host declarations. See the [0.7.2 verification record](./docs/testing.md#verification-record-for-072) for checks, warnings and limits.
 - Existing preferences, translation/cache contracts and Claude runtime behavior remain unchanged. No Pi core patch or configuration migration is required. Finish/cancel translations before updating a stable installed copy, preserve its data and registrations, then reload Pi and Claude plugins or start new sessions. Usage receipts begin with new attempts; old records are not backfilled. GitHub and npm publication are separate from local verification and do not update existing installations automatically.
 
 ## 0.7.1 — 2026-10-23
@@ -47,7 +55,7 @@ All notable changes to Translator, newest first. A routine release raises only t
 ### Notes
 
 - Publish the GitHub tag and packed package, not an npm registry update. Install into a fresh stable directory, preserve existing npm data/registrations and reload hosts when idle. Clone installs must preserve or explicitly migrate their source-local configuration and journals before switching to npm layout; do not apply the npm-only link procedure blindly.
-- See the [0.7.1 verification record](docs/testing.md#verification-record-for-071) for actual checks and limits. Claude's validator retains a non-gating missing-icon warning and marketplace advice; physical GUI/terminal and Linux acceptance remain unverified.
+- See the [0.7.1 verification record](./docs/testing.md#verification-record-for-071) for actual checks and limits. Claude's validator retains a non-gating missing-icon warning and marketplace advice; physical GUI/terminal and Linux acceptance remain unverified.
 
 ## 0.7.0 — 2026-10-18
 
@@ -82,7 +90,7 @@ All notable changes to Translator, newest first. A routine release raises only t
 
 ### Verification and release status
 
-- This is the explicitly authorized **0.7.0 milestone**, with matching package and plugin versions. See the [verification record](docs/testing.md#verification-record-for-070) for local checks and acceptance limits; the GitHub Release records the release PR, merge commit and published artifact.
+- This is the explicitly authorized **0.7.0 milestone**, with matching package and plugin versions. See the [verification record](./docs/testing.md#verification-record-for-070) for local checks and acceptance limits; the GitHub Release records the release PR, merge commit and published artifact.
 - Tested hosts: Pi **1.3.0**, Claude Code CLI **2.1.302**, and the desktop app's bundled engine **2.1.299**. Official Mods APIs and generated declarations were checked. Host tests use isolated local model fixtures; Pi subagent integration covers both a synthetic tool with the real SDK and actual child processes launched by the official example. Manual desktop painting, live-model quality, arbitrary third-party subagent schemas and older minimum hosts are not claimed verified.
 
 ## 0.6.16 — 2026-10-16
@@ -109,7 +117,7 @@ All notable changes to Translator, newest first. A routine release raises only t
 
 ### Notes
 
-- This is routine patch **0.6.16**; see its [verification record](docs/testing.md#verification-record-for-0616). Scanner rules and the cache contract are unchanged, so existing caches and settings stay valid, and installation links do not change. Claude Code picks the new mod up by itself; in a session the desktop app runs, start a new session or run `/reload-plugins`. Run `/reload` in Pi. Entries an earlier release saved in English in Claude Code's prompt history get their originals the next time Claude Code starts with this release; see [Data and privacy](README.md#data-and-privacy) for what Translator changes there and the small lease files it keeps in the system's temporary directory. A translation that 0.6.15's worker prepared and the new one finishes during the update still completes.
+- This is routine patch **0.6.16**; see its [verification record](./docs/testing.md#verification-record-for-0616). Scanner rules and the cache contract are unchanged, so existing caches and settings stay valid, and installation links do not change. Claude Code picks the new mod up by itself; in a session the desktop app runs, start a new session or run `/reload-plugins`. Run `/reload` in Pi. Entries an earlier release saved in English in Claude Code's prompt history get their originals the next time Claude Code starts with this release; see [Data and privacy](./README.md#data-and-privacy) for what Translator changes there and the small lease files it keeps in the system's temporary directory. A translation that 0.6.15's worker prepared and the new one finishes during the update still completes.
 
 ## 0.6.15 — 2026-10-15
 
@@ -119,7 +127,7 @@ All notable changes to Translator, newest first. A routine release raises only t
 
 ### Notes
 
-- This is routine patch **0.6.15**; see its [verification record](docs/testing.md#verification-record-for-0615). Translation behavior, scanner rules and the cache contract are unchanged, so existing caches and settings stay valid, and installation links do not change. The desktop app's sessions do not reload mods by themselves: after updating the installed copy, start a new session or run `/reload-plugins` in one still running 0.6.14. Pi is unchanged.
+- This is routine patch **0.6.15**; see its [verification record](./docs/testing.md#verification-record-for-0615). Translation behavior, scanner rules and the cache contract are unchanged, so existing caches and settings stay valid, and installation links do not change. The desktop app's sessions do not reload mods by themselves: after updating the installed copy, start a new session or run `/reload-plugins` in one still running 0.6.14. Pi is unchanged.
 
 ## 0.6.14 — 2026-10-14
 
@@ -129,7 +137,7 @@ All notable changes to Translator, newest first. A routine release raises only t
 
 ### Notes
 
-- This is routine patch **0.6.14**; see its [verification record](docs/testing.md#verification-record-for-0614). Scanner rules, prompts and the cache contract are unchanged, so existing caches and settings stay valid, and installation links do not change. After updating the installed copy, start a new Claude Code session, or run `/reload-plugins` in one still running 0.6.13: in a session still running the old mod, a fallback the new worker asks for blocks the prompt as before. Pi is unchanged.
+- This is routine patch **0.6.14**; see its [verification record](./docs/testing.md#verification-record-for-0614). Scanner rules, prompts and the cache contract are unchanged, so existing caches and settings stay valid, and installation links do not change. After updating the installed copy, start a new Claude Code session, or run `/reload-plugins` in one still running 0.6.13: in a session still running the old mod, a fallback the new worker asks for blocks the prompt as before. Pi is unchanged.
 
 ## 0.6.13 — 2026-10-14
 
@@ -144,7 +152,7 @@ All notable changes to Translator, newest first. A routine release raises only t
 
 ### Notes
 
-- This is routine patch **0.6.13**; see its [verification record](docs/testing.md#verification-record-for-0613). Translation behavior, scanner rules and the cache contract are unchanged, so existing caches and settings stay valid. After updating the installed copy, start a new Claude Code session, or run `/reload-plugins` in one still running 0.6.12. Pi is unchanged.
+- This is routine patch **0.6.13**; see its [verification record](./docs/testing.md#verification-record-for-0613). Translation behavior, scanner rules and the cache contract are unchanged, so existing caches and settings stay valid. After updating the installed copy, start a new Claude Code session, or run `/reload-plugins` in one still running 0.6.12. Pi is unchanged.
 - Installation links do not change: the existing `skills/translator` link exposes `SKILL.md`. The installer now also requires `claude-code/SKILL.md` in the source. The desktop app keeps its command list for a while, so after updating, `/translator` can take a few minutes, or a restart of the app, to appear in a new session's menu.
 
 ## 0.6.12 — 2026-10-14
@@ -160,7 +168,7 @@ All notable changes to Translator, newest first. A routine release raises only t
 
 ### Notes
 
-- This is routine patch **0.6.12**; see its [verification record](docs/testing.md#verification-record-for-0612). Scanner rules and the cache contract are unchanged, so existing caches stay valid. Besides the `timeoutMs` default above, behavior is unchanged. Installation links do not need to change. After updating the installed copy, run `/reload` in Pi and `/reload-plugins` in a Claude Code session still running the old code. To remove an inherited `30000` limit, delete the field or set it to `null` after reloading: 0.6.11 and earlier reject `null`.
+- This is routine patch **0.6.12**; see its [verification record](./docs/testing.md#verification-record-for-0612). Scanner rules and the cache contract are unchanged, so existing caches stay valid. Besides the `timeoutMs` default above, behavior is unchanged. Installation links do not need to change. After updating the installed copy, run `/reload` in Pi and `/reload-plugins` in a Claude Code session still running the old code. To remove an inherited `30000` limit, delete the field or set it to `null` after reloading: 0.6.11 and earlier reject `null`.
 
 ## 0.6.11 — 2026-10-14
 
@@ -170,7 +178,7 @@ All notable changes to Translator, newest first. A routine release raises only t
 
 ### Notes
 
-- This is routine patch **0.6.11**, a documentation release: the code is the same as 0.6.10, so the [0.6.10 verification record](docs/testing.md#verification-record-for-0610) still applies. Configuration and installation links do not need to change, and running sessions need no reload.
+- This is routine patch **0.6.11**, a documentation release: the code is the same as 0.6.10, so the [0.6.10 verification record](./docs/testing.md#verification-record-for-0610) still applies. Configuration and installation links do not need to change, and running sessions need no reload.
 
 ## 0.6.10 — 2026-10-12
 
@@ -191,7 +199,7 @@ All notable changes to Translator, newest first. A routine release raises only t
 ### Notes
 
 - This is routine patch **0.6.10**. Configuration and installation links do not need to change. After updating the installed copy, reload Pi with `/reload`; use `/reload-plugins` in a Claude Code session still running the old code. An older versioned cache hit may now require a fresh translation; no manual cache reset is needed.
-- Verified offline with **1,013 Node tests and 48 Claude plugin tests passing, none skipped**, on Pi 1.1.0 and Claude Code 2.1.296. Real Pi queue and Claude terminal history/replay regressions use local synthetic model fixtures. See [the verification record](docs/testing.md#verification-record-for-0610) for commands and remaining host/version limits.
+- Verified offline with **1,013 Node tests and 48 Claude plugin tests passing, none skipped**, on Pi 1.1.0 and Claude Code 2.1.296. Real Pi queue and Claude terminal history/replay regressions use local synthetic model fixtures. See [the verification record](./docs/testing.md#verification-record-for-0610) for commands and remaining host/version limits.
 
 ## 0.6.9 — 2026-10-11
 
@@ -352,7 +360,7 @@ Everything was renamed, and the installer does not remove the 0.6.0 entries. Do 
 4. Rename any `AGENT_TRANSLATE_*` environment variables to `TRANSLATOR_*`.
 5. Restart Claude Code and reload Pi.
 
-The [README](README.md#upgrading-from-earlier-versions) has the details.
+The [README](./README.md#upgrading-from-earlier-versions) has the details.
 
 ### Added
 
@@ -371,7 +379,7 @@ The [README](README.md#upgrading-from-earlier-versions) has the details.
 - **Renamed to Translator:**
 
   | 0.6.0 | 0.6.1 |
-  |---|---|
+  | --- | --- |
   | npm package `@orbit-labs-ai/prompt-translate` | `@orbit-labs-ai/translator` |
   | npm installer command `prompt-translate` | `translator install` |
   | `agent-translate input\|language\|output\|cache` | `translator input\|instruction\|output\|cache` |

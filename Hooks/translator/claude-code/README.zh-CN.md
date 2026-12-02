@@ -1,6 +1,6 @@
 # Translator for Claude Code
 
-[English](README.md) | 简体中文
+[English](./README.md) | 简体中文
 
 [![npm](https://img.shields.io/npm/v/@orbit-labs-ai/translator?logo=npm&label=npm)](https://www.npmjs.com/package/@orbit-labs-ai/translator)
 
@@ -61,7 +61,7 @@ claude --plugin-dir /path/to/orbit-tools/Hooks/translator/claude-code
 **`/translator` 是唯一的翻译斜杠命令。** 不带参数时，打开分为两组的原生 `Pane`。**Switches**（开关）列出 **Input**（输入）、**Instruction**（语言要求）、**Output**（输出），每行显示状态和一行说明。**Translation model**（翻译模型）列出 **Model**（模型）、**Thinking**（思考档位）和 **Model ID**（模型 ID）输入框。每一行都有热键，因此面板不需要 Tab 导航：
 
 | 按键 | 操作 |
-|---|---|
+| --- | --- |
 | `1` `2` `3` | 切换 Input、Instruction、Output |
 | `m` | 切换到下一个模型：跟随会话、`haiku`、`sonnet`、`opus`（Pi 后端：跟随 Pi 配置的默认模型） |
 | `t` | 切换到下一个思考档位：`low` → `max`，之后回到 `low` |

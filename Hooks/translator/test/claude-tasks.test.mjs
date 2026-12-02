@@ -135,7 +135,7 @@ function session(dir, env, id, args = []) {
             response: { behavior: 'allow', updatedInput: event.request.input } } });
         }
       }
-      for (const waiter of [...waiters]) if (waiter.test(event)) { waiters.splice(waiters.indexOf(waiter), 1); waiter.resolve(event); }
+      for (const waiter of waiters.slice()) if (waiter.test(event)) { waiters.splice(waiters.indexOf(waiter), 1); waiter.resolve(event); }
     }
   });
   child.stderr.on('data', (chunk) => { stderr += chunk; });

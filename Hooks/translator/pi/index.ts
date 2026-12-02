@@ -43,9 +43,10 @@ export default function (pi: ExtensionAPI) {
       { Box, Text, Spacer, Markdown, markdownTheme: getMarkdownTheme() }));
   const usage = createUsageAccounting(pi);
   const controls = createControls(pi, {
-    getUsage: (ctx) => usage.summary(ctx),
-    createWidget: (tui, theme, options) => createToggleWidget(tui, theme, options, { visibleWidth, truncateToWidth }),
-    createPanel: (tui, theme, keybindings, options) => createSettingsPanel(tui, theme, keybindings, options,
+    getUsage: (ctx: ExtensionContext) => usage.summary(ctx),
+    createWidget: (tui: unknown, theme: unknown, options: unknown) =>
+      createToggleWidget(tui, theme, options, { visibleWidth, truncateToWidth }),
+    createPanel: (tui: unknown, theme: unknown, keybindings: unknown, options: unknown) => createSettingsPanel(tui, theme, keybindings, options,
       { SettingsList, SelectList, Input, decodeKittyPrintable, fuzzyFilter, matchesKey, truncateToWidth }),
     cancelTranslations,
   });
