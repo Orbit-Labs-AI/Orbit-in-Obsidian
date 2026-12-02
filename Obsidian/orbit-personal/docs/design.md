@@ -1,6 +1,6 @@
 # Orbit Personal: design
 
-What Orbit Personal is from 0.0.2 on, and the rules its code follows. The user guide is the [README](../README.md); [development.md](development.md) covers building, checking and releasing.
+What Orbit Personal is from 0.0.2 on, and the rules its code follows. The user guide is the [README](../README.md); [development.md](./development.md) covers building, checking and releasing.
 
 ## One person
 

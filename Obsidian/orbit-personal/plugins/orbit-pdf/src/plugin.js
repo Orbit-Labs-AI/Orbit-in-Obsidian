@@ -12,6 +12,13 @@ registerCatalogs([
   require("../../../../orbit-core/locales/personal/pdf"),
 ]);
 
+const sanitizeFileName = (basename) => String(basename).replace(/[\\/:*?"<>|]/g, " ").trim() || "export";
+const sanitizeFolder = (folder) => {
+  const directory = nodePath.normalize(String(folder ?? ""));
+  if (!nodePath.isAbsolute(directory)) throw new Error("The folder dialog is not available.");
+  return directory;
+};
+
 const printDocument = () => require("./print-document");
 const exportDialog = () => require("./dialog");
 
@@ -127,15 +134,16 @@ module.exports = class OrbitPdfPlugin extends Plugin {
   }
 
   async exportSeparately(files, settings, folder, onProgress) {
-    const used = new Set();
+    const used = new Set(), directory = sanitizeFolder(folder);
     let count = 0;
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
       onProgress?.(i + 1, files.length);
-      let name = file.basename;
-      for (let n = 2; used.has(name.toLowerCase()); n++) name = `${file.basename} ${n}`;
+      const base = sanitizeFileName(file.basename);
+      let name = base;
+      for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base} ${n}`;
       used.add(name.toLowerCase());
-      await this.exportFile(file, nodePath.join(folder, `${name}.pdf`), settings);
+      await this.exportFile(file, nodePath.join(directory, `${name}.pdf`), settings);
       count++;
     }
     return count;
@@ -146,7 +154,7 @@ module.exports = class OrbitPdfPlugin extends Plugin {
   async pickSavePath(basename) {
     const remote = this.remote();
     if (!remote) throw new Error("The save dialog is not available.");
-    const name = String(basename).replace(/[\\/:*?"<>|]/g, " ").trim() || "export";
+    const name = sanitizeFileName(basename);
     const dir = this.settings.lastDir && fs.existsSync(this.settings.lastDir) ? this.settings.lastDir : "";
     const result = await remote.dialog.showSaveDialog(remote.getCurrentWindow(), {
       defaultPath: dir ? nodePath.join(dir, `${name}.pdf`) : `${name}.pdf`,

@@ -539,7 +539,7 @@ class SplitExplorerCorePlugin extends Plugin {
 
   startPhase(name, run) {
     const fail = (error) => {
-      console.error(`Orbit Split View: could not start (${name})`, error);
+      console.error("Orbit Split View: could not start", name, error);
       this.report('error', `start.${name}`, undefined, { error: errorInfo(error) });
     };
     try {
@@ -705,7 +705,7 @@ class SplitExplorerCorePlugin extends Plugin {
     view.icon = pane === AGENT ? ICONS[AGENT] : 'folders';
     const getState = view.getState;
     view.getState = function (...args) {
-      return { ...(getState?.apply(this, args) ?? {}), splitPane: pane };
+      return { ...getState?.apply(this, args), splitPane: pane };
     };
     if (view.tree) view.tree.id = type;
     (pane === AGENT ? this.agentViews : this.middleViews).add(view);
@@ -4059,7 +4059,7 @@ class SplitExplorerCorePlugin extends Plugin {
     const t = getT();
     const files = items.filter((item) => (item instanceof TFile || item instanceof TFolder) && !isRoot(item));
     if (files.length === 0) return null;
-    await Promise.all([...this.writes.values()]);
+    await Promise.all(this.writes.values());
     const plan = planDrop(files.map(describe), target, {
       archive: archive ? this.archivePath() : null,
       kind: (path) => this.kindAt(path),

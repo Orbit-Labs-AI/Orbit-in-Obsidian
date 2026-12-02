@@ -113,7 +113,7 @@ describe("Board's whiteboard", () => {
   });
 
   it("Remove relation can be pressed with a pointer", async () => {
-    const { env, view, list } = whiteboard();
+    const { env, view } = whiteboard();
     view.wb.view = null;
     view.wb.selected = view.wb.edges[0].key;
     view.wbEdges();

@@ -55,7 +55,7 @@ function rebaseCssUrls(css, baseHref) {
     if (/^(data:|blob:|https?:|app:|file:|capacitor:|about:|#)/i.test(url)) return all;
     try {
       return 'url("' + new URL(url, baseHref).href + '")';
-    } catch (e) {
+    } catch {
       return all;
     }
   });
@@ -77,7 +77,7 @@ function serializeRules(rules, options, out, imports, baseHref) {
       let childRules = null;
       try {
         childRules = rule.styleSheet ? rule.styleSheet.cssRules : null;
-      } catch (e) {
+      } catch {
         childRules = null;
       }
       if (!childRules) {
@@ -210,7 +210,7 @@ async function loadLinkedSheets(cache) {
     try {
       const response = await fetch(sheet.href);
       cache.set(sheet.href, response.ok ? await response.text() : null);
-    } catch (e) {
+    } catch {
       cache.set(sheet.href, null);
     }
   }
@@ -239,7 +239,7 @@ function sheetCss(sheet, keepPrint, documentBase, cache) {
     let rules;
     try {
       rules = sheet.cssRules;
-    } catch (e) {
+    } catch {
       return sheet.href ? '@import url(' + JSON.stringify(sheet.href) + ');' : '';
     }
     const out = [];

@@ -30,7 +30,7 @@ function reportHookFailure(plugin, hook, error) {
   if (!reported) reportedHookFailures.set(reporter, (reported = new Set()));
   if (reported.has(hook)) return;
   reported.add(hook);
-  console.error(`Orbit Split View: the ${hook} hook failed; Obsidian's own behaviour applies`, error);
+  console.error("Orbit Split View: a hook failed; Obsidian's own behaviour applies", hook, error);
   try {
     plugin?.report?.('error', 'hook.failed', undefined, { hook, error: errorInfo(error) });
   } catch {}

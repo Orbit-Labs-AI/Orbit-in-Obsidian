@@ -333,11 +333,10 @@ const headingOf = line => /^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(line);
 const isQuoteLine = line => /^ {0,3}> ?/.test(line);
 const isRemarkStart = line => /^\s*<!--/.test(line);
 const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)\s*$/;
-const listIndentPatterns = new Map();
-const listIndentPattern = width => {
-  let pattern = listIndentPatterns.get(width);
-  if (!pattern) listIndentPatterns.set(width, pattern = new RegExp(`^ {0,${width}}`));
-  return pattern;
+const dropListIndent = (text, width) => {
+  let at = 0;
+  while (at < width && text[at] === " ") at++;
+  return at ? text.slice(at) : text;
 };
 
 function structuralBlocks(lines) {
@@ -459,8 +458,7 @@ function structuralBlocks(lines) {
         }
         end = trimEnd(rows, i, end);
         const node = add("list", i, end, marker[3], { checkbox: /^\[([^\]])\]\s+/.exec(marker[3])?.[1] ?? null });
-        const indent = listIndentPattern(width);
-        const children = rows.slice(i + 1, end + 1).map(row => ({ ...row, text: row.text.replace(indent, "") }));
+        const children = rows.slice(i + 1, end + 1).map(row => ({ ...row, text: dropListIndent(row.text, width) }));
         const childStart = nodes.length;
         const firstBody = marker[3].replace(/^\[[^\]]\]\s+/, "");
         const openRich = parseFenceOpen(firstBody) || isMathFenceLine(firstBody);

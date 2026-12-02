@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { createControlsEnvironment, loadControls, FakeEvent, ORBIT_CORE_ROOT } from "./helpers/controls-dom.mjs";
+import { createControlsEnvironment, loadControls, ORBIT_CORE_ROOT } from "./helpers/controls-dom.mjs";
 
 const MINUTE_MS = 60000;
 const NOW_MS = Date.UTC(2026, 10, 22, 4, 0, 0);

@@ -5,7 +5,6 @@ const {
   withinFolder,
   monthOf,
   monthFolder,
-  validStateName,
   validDeviceId,
   stateFileIn,
   parseStateFile,

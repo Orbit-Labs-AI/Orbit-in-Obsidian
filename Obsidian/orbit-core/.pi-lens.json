@@ -1,0 +1,17 @@
+{
+  "rules": {
+    "opengrep:javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp": {
+      "ignorePaths": [
+        "collab/activity.js",
+        "collab/excerpt.js",
+        "collab/personal-tasks.js",
+        "split-explorer/rules.js"
+      ]
+    },
+    "opengrep:javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag": {
+      "ignorePaths": [
+        "test/timeline.test.mjs"
+      ]
+    }
+  }
+}

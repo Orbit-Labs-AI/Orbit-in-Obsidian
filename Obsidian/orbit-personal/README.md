@@ -1,12 +1,12 @@
 # Orbit Personal
 
-English | [简体中文](README.zh-CN.md)
+English | [简体中文](./README.zh-CN.md)
 
 Orbit Personal is five Obsidian plugins for one person's vault: tasks, reviews of pages that your agents wrote, to-dos with due-date banners, a view of what changed in the vault, a file explorer split into your own notes and your agents' files, and an export to PDF that looks like the note on screen.
 
 Every task, review and notification in it is yours. So nothing names a person: there are no accounts, no assignees or authors, and an `@name` in a note is plain text. The vault does not have to be a Git repository, and syncing stays with whatever you already use, such as Obsidian Sync.
 
-**Current version: 0.0.7.** Obsidian desktop 1.14 or newer; earlier releases were checked on Obsidian 1.15.0 and 1.15.1 on macOS.
+**Current version: 0.0.8.** Obsidian desktop 1.14 or newer; earlier releases were checked on Obsidian 1.15.0 and 1.15.1 on macOS.
 
 | Plugin | In Obsidian's list | What it does |
 | --- | --- | --- |
@@ -33,7 +33,7 @@ node build.mjs
 node install.mjs "/path/to/your vault" --enable
 ```
 
-Or unpack `orbit-personal-0.0.7.zip` from the [release](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.7) and run its `install.mjs` the same way; without Node.js, copy the five plugin folders into `<vault>/.obsidian/plugins/` yourself and turn them on.
+Or unpack `orbit-personal-0.0.8.zip` from the [release](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.8) and run its `install.mjs` the same way; without Node.js, copy the five plugin folders into `<vault>/.obsidian/plugins/` yourself and turn them on.
 
 The installer copies `main.js`, `manifest.json` and `styles.css` of each plugin into `<vault>/.obsidian/plugins/<id>/`. It keeps every `data.json` and changes no note. Its options:
 
@@ -224,7 +224,7 @@ No file that the plugins write holds a name or an account. The plugins make no n
 
 ## How it is built
 
-`../orbit-core/` holds the shared runtime, UI, Markdown, stats, locale and build helpers in `personal` capability mode, `core/` holds Personal-specific helpers, and `plugins/<id>/` holds each plugin. `build.mjs` bundles them without comments and with their text escaped to ASCII, after proving that each module's program is unchanged; it verifies translation catalog coverage and refuses a bundle that can start a process, an interface text that names a person or a shared feature, and a plugin stylesheet that repeats a rule of the interface kit. The kit's styles are not in the plugins' `styles.css` files: the shared code adds them to each window once, for all five plugins, and removes them when the last plugin is turned off. Orbit Personal was derived from Orbit Collab 0.1.0-dev.6 and keeps its own storage and product rules in [docs/design.md](docs/design.md); [docs/development.md](docs/development.md) explains how to change, check and release it.
+`../orbit-core/` holds the shared runtime, UI, Markdown, stats, locale and build helpers in `personal` capability mode, `core/` holds Personal-specific helpers, and `plugins/<id>/` holds each plugin. `build.mjs` bundles them without comments and with their text escaped to ASCII, after proving that each module's program is unchanged; it verifies translation catalog coverage and refuses a bundle that can start a process, an interface text that names a person or a shared feature, and a plugin stylesheet that repeats a rule of the interface kit. The kit's styles are not in the plugins' `styles.css` files: the shared code adds them to each window once, for all five plugins, and removes them when the last plugin is turned off. Orbit Personal was derived from Orbit Collab 0.1.0-dev.6 and keeps its own storage and product rules in [docs/design.md](docs/design.md); [docs/development.md](./docs/development.md) explains how to change, check and release it.
 
 ## Checks
 

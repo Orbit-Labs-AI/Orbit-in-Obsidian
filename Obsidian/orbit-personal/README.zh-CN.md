@@ -1,12 +1,12 @@
 # Orbit Personal
 
-[English](README.md) | 简体中文
+[English](./README.md) | 简体中文
 
 Orbit Personal 是给个人笔记库用的五个 Obsidian 插件：任务、对 Agent 所写页面的审阅、带到期横幅的待办、库内改动的动态、把你自己的笔记和 Agent 的文件分开显示的文件列表，以及与屏幕上的笔记外观一致的 PDF 导出。
 
 里面的每一项任务、审阅和通知都是你自己的，所以任何地方都不出现人名：没有账号，没有负责人或作者，笔记里的 `@名字` 只是普通文字。库不必是 Git 仓库，同步继续用你现有的方案，例如 Obsidian Sync。
 
-**当前版本：0.0.7。** 需要 Obsidian 桌面版 1.14 或更新版本；早期版本已在 macOS 的 Obsidian 1.15.0 和 1.15.1 上检查。
+**当前版本：0.0.8。** 需要 Obsidian 桌面版 1.14 或更新版本；早期版本已在 macOS 的 Obsidian 1.15.0 和 1.15.1 上检查。
 
 | 插件 | 在 Obsidian 列表中的名称 | 功能 |
 | --- | --- | --- |
@@ -33,7 +33,7 @@ node build.mjs
 node install.mjs "/path/to/your vault" --enable
 ```
 
-也可以从[发布页](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.7)下载 `orbit-personal-0.0.7.zip`，解压后用同样的方式运行其中的 `install.mjs`；没有 Node.js 时，把五个插件文件夹手动复制到 `<库>/.obsidian/plugins/` 再启用即可。
+也可以从[发布页](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.8)下载 `orbit-personal-0.0.8.zip`，解压后用同样的方式运行其中的 `install.mjs`；没有 Node.js 时，把五个插件文件夹手动复制到 `<库>/.obsidian/plugins/` 再启用即可。
 
 安装脚本把每个插件的 `main.js`、`manifest.json` 和 `styles.css` 复制到 `<库>/.obsidian/plugins/<id>/`。它保留所有 `data.json`，不改动任何笔记。选项如下：
 
@@ -224,7 +224,7 @@ Orbit/
 
 ## 构建方式
 
-`../orbit-core/` 以 `personal` 能力模式提供共享的运行时、界面、Markdown、统计、本地化和构建模块，`core/` 放个人版专用辅助模块，`plugins/<id>/` 放各个插件。`build.mjs` 把它们打包：先证明每个模块的程序不变，再去掉注释并把文字转义为 ASCII；它校验翻译词条覆盖，并拒绝能启动进程的插件包、提到人或多人功能的界面文字，以及重复界面组件库规则的插件样式表。组件库的样式不在各插件的 `styles.css` 里：共享代码为五个插件在每个窗口只加入一次，最后一个插件关闭时随之移除。Orbit Personal 源自 Orbit Collab 0.1.0-dev.6，在 [docs/design.md](docs/design.md)（英文）记录产品和存储规则，[docs/development.md](docs/development.md)（英文）说明如何修改、检查和发布。
+`../orbit-core/` 以 `personal` 能力模式提供共享的运行时、界面、Markdown、统计、本地化和构建模块，`core/` 放个人版专用辅助模块，`plugins/<id>/` 放各个插件。`build.mjs` 把它们打包：先证明每个模块的程序不变，再去掉注释并把文字转义为 ASCII；它校验翻译词条覆盖，并拒绝能启动进程的插件包、提到人或多人功能的界面文字，以及重复界面组件库规则的插件样式表。组件库的样式不在各插件的 `styles.css` 里：共享代码为五个插件在每个窗口只加入一次，最后一个插件关闭时随之移除。Orbit Personal 源自 Orbit Collab 0.1.0-dev.6，在 [docs/design.md](docs/design.md)（英文）记录产品和存储规则，[docs/development.md](./docs/development.md)（英文）说明如何修改、检查和发布。
 
 ## 检查
 

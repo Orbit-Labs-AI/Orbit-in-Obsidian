@@ -119,7 +119,7 @@ Use each plugin's installer only for an authorized vault. The GitHub Release car
 
 Five plugins for one person's vault: Orbit Board (tasks and reviews), Orbit Notify (to-dos, due-date banners, notices from agents and **My activity**, a view of what changed in the vault, with a statistics board), Orbit Split View, Orbit PDF (an export to PDF that looks like the note on screen, Chinese text included) and the record service behind them. Every task, review and notification belongs to the one person who uses the vault, so nothing in it names a person: no accounts, no `@`, no shared features. The vault does not have to be a Git repository, no plugin can start a process, and syncing stays with what you already use. Everything the plugins keep in the vault is in one folder, `Orbit/`. A vault runs either Orbit Personal or Orbit Collab, never both.
 
-[**0.0.4**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.4) is the current release. Since 0.0.2 Orbit Personal has its own source tree; it was derived from Orbit Collab 0.1.0-dev.6 and no longer follows it.
+[**0.0.8**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.8) is the current release. Since 0.0.2 Orbit Personal has its own source tree; it was derived from Orbit Collab 0.1.0-dev.6 and no longer follows it.
 
 ```sh
 cd "Orbit Tools/Obsidian/orbit-personal"

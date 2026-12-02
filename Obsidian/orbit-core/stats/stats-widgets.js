@@ -1024,7 +1024,7 @@ function catalog(model) {
   const out = [];
   for (const entry of Array.isArray(model?.widgets) ? model.widgets : []) {
     if (!entry || typeof entry.id !== "string") continue;
-    const def = { ...(KINDS[entry.kind || entry.id] || {}), ...entry };
+    const def = { ...KINDS[entry.kind || entry.id], ...entry };
     if (typeof def.draw !== "function") continue;
     def.sizes = [...new Set((def.sizes || ["2x2"]).filter(size => SIZE.test(size)))];
     if (!def.sizes.length) def.sizes = ["2x2"];

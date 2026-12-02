@@ -68,7 +68,7 @@ function installedFonts() {
     for (const font of FONT_LIST) {
       if (bases.some(([base, plain]) => width('"' + font.family + '", ' + base) !== plain)) installed.push(font);
     }
-  } catch (e) {
+  } catch {
     installed = [];
   }
   return installed;

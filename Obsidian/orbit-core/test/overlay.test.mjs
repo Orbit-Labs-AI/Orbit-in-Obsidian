@@ -441,7 +441,7 @@ describe("overlay: one overlay stack per document", () => {
 
   it("does not move an overlay for a scroll inside itself, and moves a child whose anchor scrolled with its parent", () => {
     const environment = setup();
-    const { doc, overlay, anchor } = environment;
+    const { overlay, anchor } = environment;
     const { handle: parent, items } = menuWithItems(overlay, anchor, ["One"], { kind: "dialog" });
     const child = overlay.floating(items[0], () => {}, { kind: "menu" });
     let parentReads = 0, childReads = 0;
