@@ -7,7 +7,6 @@ const {
   MAX_FRONTMATTER_LINE,
   bodyEquivalent,
   parseYamlKeyLine,
-  splitFrontmatter,
 } = require("../markdown/frontmatter.js");
 const {
   digest,

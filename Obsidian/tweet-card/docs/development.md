@@ -11,7 +11,7 @@ How Orbit Cards (Tweet Card up to 0.0.5) came about and how it changed, newest f
 ## Versions
 
 | Version | Date | Pull request | Tag | Summary |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | 0.0.4 | 2026-10-22 | [#65](https://github.com/Orbit-Labs-AI/orbit-tools/pull/65) | `tweet-card-v0.0.4` | Skip archived notes; Simplified Chinese by default |
 | 0.0.3 | 2026-10-14 | [#33](https://github.com/Orbit-Labs-AI/orbit-tools/pull/33) | `tweet-card-v0.0.3` | Simpler code, the same cards; letter avatars get their accent background |
 | 0.0.2 | 2026-10-09 | [#7](https://github.com/Orbit-Labs-AI/orbit-tools/pull/7) | `tweet-card-v0.0.2` | Uncropped media, more post types, a settings page |

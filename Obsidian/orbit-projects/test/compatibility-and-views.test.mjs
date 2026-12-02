@@ -7,7 +7,7 @@ import vm from "node:vm";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { createMockApp, installObsidianMock, obsidianState, PLUGIN_ROOT } from "./helpers/mock-env.mjs";
-import { createViewEnv, mountView } from "./helpers/view-env.mjs";
+import { mountView } from "./helpers/view-env.mjs";
 
 installObsidianMock();
 const require = createRequire(import.meta.url);

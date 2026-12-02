@@ -243,7 +243,7 @@ class PathMoves {
     const folders = index.folders.filter(move => move[side] === path || within(path, move[side]));
     return folders.length ? [...exact, ...folders].sort((a, b) => position.get(a) - position.get(b)) : exact;
   }
-  list() { return this.moves.slice().sort((a, b) => a.seq - b.seq).map(({ seq, ...move }) => move); }
+  list() { return this.moves.slice().sort((a, b) => a.seq - b.seq).map(({ seq: _seq, ...move }) => move); }
   dispose() {
     if (!this.disposed && this.unsavedCommits > 0) this.saveIndex();
     this.disposed = true; this.stopWatch?.(); this.stopWatch = null;

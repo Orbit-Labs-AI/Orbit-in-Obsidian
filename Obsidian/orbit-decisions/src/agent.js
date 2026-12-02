@@ -66,7 +66,7 @@ function createValues(input, { draft = false } = {}) {
   let closesAt = "";
   if (input.closesAt !== undefined && input.closesAt !== "") {
     const value = typeof input.closesAt === "string" ? input.closesAt.trim() : "";
-    try { closesAt = /^\d{4}-\d\d-\d\d$/.test(value) ? deadlineIso(value) : value ? new Date(value).toISOString() : ""; } catch (_) { closesAt = ""; }
+    try { closesAt = /^\d{4}-\d\d-\d\d$/.test(value) ? deadlineIso(value) : value ? new Date(value).toISOString() : ""; } catch { closesAt = ""; }
     if (!closesAt) throw coded("invalid", "closesAt must be an ISO time or a YYYY-MM-DD date.");
   }
   return { title, options, mode, allowOther, eligible: logins, quorum, closesAt, priority, permission: "team", outcome: "", rationale: context.trim(), taskId };
@@ -122,7 +122,7 @@ function editPatch(decision, input, now = Date.now()) {
   if (given("closesAt")) {
     const value = typeof input.closesAt === "string" ? input.closesAt.trim() : null;
     let closesAt = "";
-    if (value) { try { closesAt = /^\d{4}-\d\d-\d\d$/.test(value) ? deadlineIso(value) : new Date(value).toISOString(); } catch (_) { closesAt = ""; } }
+    if (value) { try { closesAt = /^\d{4}-\d\d-\d\d$/.test(value) ? deadlineIso(value) : new Date(value).toISOString(); } catch { closesAt = ""; } }
     if (value === null || (value && !closesAt)) throw coded("invalid", "closesAt must be an ISO time or a YYYY-MM-DD date.");
     if (closesAt && closesAt !== values.closesAt && Date.parse(closesAt) <= now) throw coded("invalid", "closesAt must be in the future.");
     draft.closesAt = closesAt;
@@ -196,7 +196,7 @@ class DecisionRequests {
       if (!sameHeads(request.expectedHeads, decision.heads)) throw coded("stale", "The decision changed. Query it again and pass its current expectedHeads.");
       const keys = await this.enqueue(() => this.deleteDecision(id, decision.heads, { notice: false }));
       let receipt = "";
-      try { receipt = api.hidden?.("decision", id)?.receipt || ""; } catch (_) { receipt = ""; }
+      try { receipt = api.hidden?.("decision", id)?.receipt || ""; } catch { receipt = ""; }
       return { receipt, keys };
     }
     if (operation === "decision.propose") {
@@ -223,7 +223,7 @@ class DecisionRequests {
         const liveTask = api.get("task", values.taskId);
         if (liveTask && !hasConflicts(liveTask) && !liveTask.values?.decisionId && (!liveTask.source || liveTask.source.managed || liveTask.source.documentTask)) {
           try { await this.enqueue(() => api.mutate("task", values.taskId, { decisionId: id }, { expectedHeads: liveTask.heads })); }
-          catch (_) {}
+          catch {}
         }
       }
       try { await this.saveReference(id); }
@@ -258,11 +258,11 @@ class DecisionRequests {
     const text = typeof value === "string" ? value.trim().toLowerCase() : "";
     if (!/^[0-9a-f-]{8,36}$/.test(text)) throw coded("invalid", "id must be a decision ID or a unique prefix of at least 8 characters.");
     const ids = new Set(api.list("decision").map(record => record.id));
-    try { for (const topic of api.coldTopics?.({ kind: "decision" })?.topics || []) ids.add(topic.id); } catch (_) {}
+    try { for (const topic of api.coldTopics?.({ kind: "decision" })?.topics || []) ids.add(topic.id); } catch {}
     const matches = text.length === 36 ? (ids.has(text) || coldDecision(api, text) ? [text] : []) : [...ids].filter(id => id.startsWith(text));
     if (!matches.length) {
       let hidden = null;
-      try { hidden = text.length === 36 ? api.hidden?.("decision", text) : null; } catch (_) { hidden = null; }
+      try { hidden = text.length === 36 ? api.hidden?.("decision", text) : null; } catch { hidden = null; }
       if (hidden) throw coded("deleted", "This decision was deleted; journal.restore with receipt {receipt} brings it back.", { receipt: hidden.receipt });
       throw coded("not-found", "No decision matches {id}.", { id: text });
     }
@@ -387,7 +387,7 @@ class DecisionRequests {
     if (request.closesAt !== undefined && request.closesAt !== "") {
       if (!format2) throw coded("format", EDITING_OFF);
       const value = typeof request.closesAt === "string" ? request.closesAt.trim() : "";
-      try { closesAt = /^\d{4}-\d\d-\d\d$/.test(value) ? deadlineIso(value) : value ? new Date(value).toISOString() : ""; } catch (_) { closesAt = ""; }
+      try { closesAt = /^\d{4}-\d\d-\d\d$/.test(value) ? deadlineIso(value) : value ? new Date(value).toISOString() : ""; } catch { closesAt = ""; }
       if (!closesAt) throw coded("invalid", "closesAt must be an ISO time or a YYYY-MM-DD date.");
       if (Date.parse(closesAt) <= Date.now()) throw coded("invalid", "closesAt must be in the future.");
     }
@@ -457,7 +457,7 @@ class DecisionRequests {
     if (lines[placed.line - 2] !== mention || lines[placed.line - 1] !== DECISION_FENCE) return false;
     if (mention === EVERYONE_MENTION) return true;
     let roster = [];
-    try { roster = provider(this.app)?.getMembers?.() || []; } catch (_) { roster = []; }
+    try { roster = provider(this.app)?.getMembers?.() || []; } catch { roster = []; }
     const members = new Set(roster.map(member => member?.id).filter(id => typeof id === "string" && id));
     return mention.split(" ").every(word => !RESERVED_MENTIONS.has(word.slice(1)) && members.has(word.slice(1)));
   }
@@ -493,7 +493,7 @@ class DecisionRequests {
       try { path = await this.saveReference(id); }
       catch (error) { throw coded("note-failed", "The vote {id} was created, but its reference note could not be written: {message} Do not create a duplicate.", { id, message: error.message }); }
       let line = 0;
-      try { const raw = await this.app.vault.adapter.read(path), index = raw.indexOf(JSON.stringify({ id })); line = index >= 0 ? raw.slice(0, index).split("\n").length - 1 : 0; } catch (_) { line = 0; }
+      try { const raw = await this.app.vault.adapter.read(path), index = raw.indexOf(JSON.stringify({ id })); line = index >= 0 ? raw.slice(0, index).split("\n").length - 1 : 0; } catch { line = 0; }
       return { decision: this.describeDecision(api, api.get("decision", id), { reference: path }), path, line };
     }
     let line = 0;
@@ -501,7 +501,7 @@ class DecisionRequests {
       await this.app.vault.process(file, text => { const placed = placeBlock(text, request.insert, { block: decisionBlock(id), mention }); line = placed.line; return placed.text; });
     } catch (error) {
       let reference = "";
-      try { reference = await this.saveReference(id); } catch (_) { reference = ""; }
+      try { reference = await this.saveReference(id); } catch { reference = ""; }
       throw coded("insert-failed", reference ? "The vote {id} was created, but its block could not go into {path}: {message} It is in its reference note {reference}; do not create a duplicate."
         : "The vote {id} was created, but its block could not go into {path}: {message} Do not create a duplicate.", { id, path: file.path, message: error.message, reference });
     }

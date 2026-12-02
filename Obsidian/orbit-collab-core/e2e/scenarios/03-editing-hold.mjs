@@ -26,7 +26,7 @@ export default {
     const during = [];
     for (const [i, step] of steps.entries()) {
       if (step === null) {
-        await maint.eval(rel => { const editor = window.app.workspace.activeEditor?.editor; const text = editor.getValue(), at = text.indexOf('第二轮：@bob 临时提及');
+        await maint.eval(_rel => { const editor = window.app.workspace.activeEditor?.editor; const text = editor.getValue(), at = text.indexOf('第二轮：@bob 临时提及');
           if (at < 0) return false; const from = editor.offsetToPos(at), to = editor.offsetToPos(at + '第二轮：@bob 临时提及'.length); editor.replaceRange('', from, to); return true; }, REL);
       } else { await maint.type(i ? ` ${step}` : `\n${step}`); }
       await sleep(4000);

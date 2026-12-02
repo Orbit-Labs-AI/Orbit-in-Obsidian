@@ -114,7 +114,7 @@ class OrbitProjectsPlugin extends Plugin {
     this.activeSettingsActor = actor.toLowerCase();
     this.expectedLogin = prefs?.expectedLogin || "";
     this.localDisconnected = Boolean(prefs?.disconnected);
-    this.settings = settingsFrom({ ...plainObject(this.storedData), ...(prefs || {}) }, this.settings?.apiBase || this.loadLocalApiBase());
+    this.settings = settingsFrom({ ...plainObject(this.storedData), ...prefs }, this.settings?.apiBase || this.loadLocalApiBase());
   }
   syncActorSettings() {
     if (!this.active) return false;
@@ -126,7 +126,7 @@ class OrbitProjectsPlugin extends Plugin {
     if (switched) this.connection.resetSession();
     const prefs = this.loadDevicePrefs(nextActor);
     const stored = plainObject(this.storedData);
-    this.settings = settingsFrom(switched && !prefs ? { ...stored, source: "" } : { ...stored, ...(prefs || {}) }, this.settings.apiBase);
+    this.settings = settingsFrom(switched && !prefs ? { ...stored, source: "" } : { ...stored, ...prefs }, this.settings.apiBase);
     this.expectedLogin = prefs?.expectedLogin || "";
     this.localDisconnected = Boolean(prefs?.disconnected);
     return true;
@@ -515,7 +515,7 @@ class OrbitProjectsPlugin extends Plugin {
     if (!this.active) return;
     this.storedData = plainObject(loaded);
     const prefs = this.loadDevicePrefs(this.actor());
-    const next = settingsFrom({ ...this.storedData, ...(prefs || {}) }, this.settings.apiBase);
+    const next = settingsFrom({ ...this.storedData, ...prefs }, this.settings.apiBase);
     if (JSON.stringify(next) === JSON.stringify(this.settings)) return;
     this.settings = next;
     this.changed("settings");
@@ -2648,7 +2648,7 @@ function parseParenTarget(chunk, parenPos) {
 function stripFrontMatter(yaml) {
   const entries = [];
   for (const line of yaml.split(/\r?\n/)) {
-    const key = /^([^\s#\-][^:]*?)\s*:(?:\s|$)/.exec(line)?.[1]?.replace(/^(["'])(.*)\1$/, "$2");
+    const key = /^([^\s#-][^:]*?)\s*:(?:\s|$)/.exec(line)?.[1]?.replace(/^(["'])(.*)\1$/, "$2");
     if (key !== undefined || !entries.length) entries.push({ key: key ?? null, lines: [line] });
     else entries.at(-1).lines.push(line);
   }
@@ -2793,8 +2793,13 @@ function rewriteChunk(chunk, report, stripAllTargets = false) {
   return out;
 }
 
+const ATTRIBUTES = {
+  href: /(?:^|\s)href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i,
+  data: /(?:^|\s)data\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i,
+  src: /(?:^|\s)src\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i,
+};
 function attributeOf(attributes, name) {
-  const match = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i").exec(attributes);
+  const match = ATTRIBUTES[name].exec(attributes);
   return match ? (match[1] ?? match[2] ?? match[3] ?? "") : null;
 }
 
@@ -8211,7 +8216,7 @@ function kindOf(frontmatter = {}, { section = null } = {}) {
   return "human";
 }
 function migrate(frontmatter = {}, { kind = kindOf(frontmatter), location = null } = {}) {
-  const fm = { ...(frontmatter || {}) }, changes = [], kept = [];
+  const fm = { ...frontmatter }, changes = [], kept = [];
   const drop = key => { if (has(fm, key)) { delete fm[key]; changes.push(key); } };
   const fold = (target, sources, valid) => {
     const present = sources.filter(key => has(fm, key));
@@ -8285,7 +8290,7 @@ function canonicalValue(key, value) {
   return typeof value === "string" && !/[\x00-\x1f]/.test(value) ? value : undefined;
 }
 function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
-  const fm = { ...(frontmatter || {}) }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
+  const fm = { ...frontmatter }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
   for (const key of Object.keys(fm)) {
     if (!ORDER_SET.has(key)) continue;
     const next = canonicalValue(key, fm[key]);
@@ -9151,7 +9156,7 @@ function createClient({ request, apiBase = DEFAULT_BASE, token = null, cache = n
     },
     commit: async (repo, sha) => {
       if (!/^[0-9a-f]{7,40}$/.test(String(sha))) throw new GitHubError("invalid");
-      return get(`${repoPath(repo)}/commits/${sha}`, {}, { pick: ({ files, ...commit }) => commit });
+      return get(`${repoPath(repo)}/commits/${sha}`, {}, { pick: ({ files: _files, ...commit }) => commit });
     },
     addComment: async (repo, n, body) => (await send("POST", url(`${repoPath(repo)}/issues/${number(n)}/comments`), { accept: FULL_TYPE, body: { body: String(body) } })).body,
     review: async (repo, n, { event, body = "" }) => {
@@ -9329,7 +9334,6 @@ function toast(target, { text = "", tone = "neutral", icon = "", action = null, 
   let closed = false;
   let timer = 0;
   let cancelEntryFrame = null;
-  let exitTimer = 0;
   const entry = { el, close, owner: owner ?? bundleOwner };
   if (action?.label) {
     const button = kit.button(el, {
@@ -9375,7 +9379,6 @@ function toast(target, { text = "", tone = "neutral", icon = "", action = null, 
   }
 
   function finish() {
-    exitTimer = 0;
     el.removeEventListener("pointerenter", onEnter);
     el.removeEventListener("pointerleave", onLeave);
     el.removeEventListener("focusin", onEnter);
@@ -9397,7 +9400,7 @@ function toast(target, { text = "", tone = "neutral", icon = "", action = null, 
       return reason;
     }
     el.classList.add("is-leaving");
-    exitTimer = view.setTimeout(finish, TOAST_EXIT_MS);
+    view.setTimeout(finish, TOAST_EXIT_MS);
     return reason;
   }
 
@@ -10473,7 +10476,7 @@ function createLogger(app, { plugin, build } = {}) {
           ended = true;
           const stop = typeof performance !== "undefined" && performance.now ? performance.now() : now();
           const ms = stop - start;
-          push("perf", event, { ms, data: extra === undefined ? data : { ...(data || {}), ...extra }, keep });
+          push("perf", event, { ms, data: extra === undefined ? data : { ...data, ...extra }, keep });
           return ms;
         },
       };
@@ -11710,7 +11713,8 @@ const pageNumberOf = url => { try { const page = Number(new URL(url).searchParam
 const withPage = (url, page) => { const next = new URL(url); next.searchParams.set("page", String(page)); return next.toString(); };
 const encodePath = path => String(path).split("/").map(encodeURIComponent).join("/");
 const errorCode = error => (typeof error?.code === "string" ? error.code : error?.name || "error");
-const itemUrlPattern = number => new RegExp(`/(?:issues|pulls)/${number}(?:/comments|/reviews)?(?:[?]|$)`);
+const ITEM_URL = /\/(?:issues|pulls)\/(\d+)(?:\/comments|\/reviews)?(?:[?]|$)/g;
+const itemUrlPattern = number => ({ test: url => [...String(url).matchAll(ITEM_URL)].some(match => match[1] === String(number)) });
 const remember = (map, key, value, max) => {
   map.delete(key);
   map.set(key, value);
@@ -12063,7 +12067,7 @@ function createProjectsData({ app, connection, session, http, pluginDir = "", lo
       if (!state) continue;
       const updated = db.patchEntity(repo, number, entity => {
         const next = { ...entity, review: state.review, checks: state.checks };
-        if (state.merge) next.merge = { ...(entity.merge || {}), ...state.merge, behind: entity.merge?.behind ?? null, state: entity.merge?.state ?? null };
+        if (state.merge) next.merge = { ...entity.merge, ...state.merge, behind: entity.merge?.behind ?? null, state: entity.merge?.state ?? null };
         if (state.draft !== undefined) next.draft = state.draft;
         if (state.comments !== undefined) next.comments = state.comments;
         if (state.review?.requested) next.requested = state.review.requested;
@@ -12154,7 +12158,7 @@ function createProjectsData({ app, connection, session, http, pluginDir = "", lo
     if (!gh) throw notConnectedError();
     await db.ready(repo);
     const base = gh.repoPath(repo);
-    const states = { ...(sectionStates.get(key) || {}) };
+    const states = { ...sectionStates.get(key) };
     const mark = (name, status) => { states[name] = status; remember(sectionStates, key, { ...states }, MAX_SESSION_ITEMS); emit("items", [key]); };
     const update = patch => { const current = db.detail(repo, number) || { at: 0 }; db.putDetail(repo, number, { ...current, ...patch, at: now() }); };
     const section = async (name, work) => {
@@ -12336,7 +12340,7 @@ function createProjectsData({ app, connection, session, http, pluginDir = "", lo
     const pendingEntry = { id: `pending-${++sequence}`, kind: "review", state, author: viewer, body: text, at: isoAt(now()), pending: true };
     const opinion = state !== "COMMENTED";
     const reviewed = entity => {
-      const latest = { ...(entity?.review?.latest || {}) };
+      const latest = { ...entity?.review?.latest };
       if (opinion) latest[login] = state;
       const requested = (entity?.requested || []).filter(name => name.toLowerCase() !== login);
       const summary = entities.reviewSummary(Object.entries(latest).map(([author, value]) => ({ author, state: value })), { requested, requestedTeams: entity?.requestedTeams || [], at: now() });
@@ -18005,7 +18009,7 @@ function timeline(parent, { label = "", firstPaint = TIMELINE_FIRST_PAINT_ENTRIE
     handle.optimistic = false;
     handle.setState("");
     if (spec && typeof spec === "object") {
-      const { state: ignored, ...content } = spec;
+      const { state: _state, ...content } = spec;
       void handle.set({ ...content, key: handle.key });
       handle.sig = spec.sig;
     }
@@ -18325,7 +18329,6 @@ module.exports = {
 "use strict";
 const obsidian = require("obsidian");
 const { liveMarkdown } = __orbitUse("orbit-core/markdown/safe-markdown.js");
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { ensureKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
 
 const PREVIEW_DELAY = 150;
@@ -18666,7 +18669,7 @@ function listSafeVaultFolders(app) {
 
 function otherProjects(plugin, exceptId = "") {
   const out = {};
-  for (const { id, broken, ...rest } of plugin.projects()) if (id !== exceptId) out[id] = rest;
+  for (const { id, broken: _broken, ...rest } of plugin.projects()) if (id !== exceptId) out[id] = rest;
   return out;
 }
 

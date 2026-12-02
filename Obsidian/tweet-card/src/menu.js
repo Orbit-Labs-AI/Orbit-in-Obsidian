@@ -20,7 +20,7 @@ const MANAGED_MARKERS = [
 ];
 
 function attempt(call) {
-  try { return call(); } catch (_) { return null; }
+  try { return call(); } catch { return null; }
 }
 
 function lf(text) {
@@ -55,7 +55,7 @@ function verdictRefusal(plugin, access, path) {
   const managed = isManagedVault(plugin);
   try {
     return require('../../orbit-core/collab/edit-refusal').editRefusal(verdict, { managed });
-  } catch (_) {
+  } catch {
     return UNREADABLE_VERDICT;
   }
 }
@@ -65,7 +65,7 @@ function offeredRefusal(access, path) {
   try {
     const offered = access.editRefusal(path);
     return offered === null || (offered && typeof offered === 'object' && typeof offered.pending === 'boolean') ? offered : undefined;
-  } catch (_) {
+  } catch {
     return undefined;
   }
 }

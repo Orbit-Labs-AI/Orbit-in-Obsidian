@@ -1,6 +1,6 @@
 # Pi Antigravity
 
-English | [简体中文](README.zh-CN.md)
+English | [简体中文](./README.zh-CN.md)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](../../LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.19-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
@@ -28,14 +28,14 @@ Pi Antigravity (`@orbit-labs-ai/pi-antigravity`) registers Antigravity (`agy`) m
 
 ## Installation
 
-Keep the live installation outside a branch-switching git checkout (for example under `~/.local/share/orbit-tools/pi-antigravity-0.0.1`).
+Keep the live installation outside a branch-switching git checkout (for example under `~/.local/share/orbit-tools/pi-antigravity-0.0.2`).
 
 ### Option 1: Local Versioned Snapshot (Recommended for Orbit Tools)
 
 ```sh
-mkdir -p ~/.local/share/orbit-tools/pi-antigravity-0.0.1
-# Copy Pi/pi-antigravity from the Orbit Tools 0.0.1 release or checkout, then:
-cd ~/.local/share/orbit-tools/pi-antigravity-0.0.1
+mkdir -p ~/.local/share/orbit-tools/pi-antigravity-0.0.2
+# Copy Pi/pi-antigravity from the Orbit Tools 0.0.2 release or checkout, then:
+cd ~/.local/share/orbit-tools/pi-antigravity-0.0.2
 npm ci --omit=dev --ignore-scripts --legacy-peer-deps
 ```
 
@@ -44,7 +44,7 @@ Add the path to `~/.pi/agent/settings.json` under `packages` (and remove any pre
 ```json
 {
   "packages": [
-    "/Users/<you>/.local/share/orbit-tools/pi-antigravity-0.0.1"
+    "/Users/<you>/.local/share/orbit-tools/pi-antigravity-0.0.2"
   ]
 }
 ```
@@ -52,7 +52,7 @@ Add the path to `~/.pi/agent/settings.json` under `packages` (and remove any pre
 ### Option 2: npm Package
 
 ```sh
-pi install npm:@orbit-labs-ai/pi-antigravity@0.0.1
+pi install npm:@orbit-labs-ai/pi-antigravity@0.0.2
 ```
 
 Restart Pi or run `/reload`, then pick an `antigravity/*` model via `/model` or inspect health with `/agy doctor`.
@@ -124,13 +124,14 @@ npm audit --omit=dev
 ```
 
 - `npm run typecheck` resolves the installed Pi SDK (via `PI_SDK_PATH` or `~/.pi/agent/install/current-version`) and runs strict TypeScript checks across `src/` and `extensions/`.
+- `npm run link-host-types` links that Pi SDK and the type packages it ships into `node_modules/`, so an editor or language server resolves the host imports through `tsconfig.json`. The links are local and ignored by Git; `npm ci` removes them, so run it again afterwards.
 - `npm test` runs offline unit tests covering mid-turn steering delivery (`test/steering.test.mjs`), runtime/schema/migration behavior (`test/runtime.test.mjs`), and dry-run packaging/documentation checks (`test/package.test.mjs`). No paid API calls are made by `npm test`.
 - **Known limitations**: When `agy` completes a turn using only internal thinking or native tools without calling any bridged Pi tool, Pi itself keeps steering messages queued until turn end (matching standard Pi behavior for all providers). Mid-turn injection applies whenever Pi drains steering after a bridged tool round-trip.
 
 ## Uninstall and Cleanup
 
 1. Remove the package path (or `npm:@orbit-labs-ai/pi-antigravity`) from `~/.pi/agent/settings.json` and restart Pi or run `/reload`.
-2. Delete the local install directory `~/.local/share/orbit-tools/pi-antigravity-0.0.1`.
+2. Delete the local install directory `~/.local/share/orbit-tools/pi-antigravity-0.0.2`.
 3. Optionally remove state and logs: `~/.pi/agent/pi-antigravity/` and `~/.pi/extensions-data/orbit-labs-ai/pi-antigravity/`.
 
 ## License

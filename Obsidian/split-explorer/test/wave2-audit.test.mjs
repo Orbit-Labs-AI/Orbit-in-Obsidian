@@ -651,7 +651,7 @@ function loadCollabPolicyModules() {
     setTooltip: () => {},
   };
   const origLoad = Module._load;
-  Module._load = function (request, parent, isMain) {
+  Module._load = function (request, _parent, _isMain) {
     if (request === "obsidian") return obsidianStub;
     return origLoad.apply(this, arguments);
   };
@@ -1402,7 +1402,7 @@ test("Live strings-core keeps EN/ZH parity and Personal purity for switcher nav 
 });
 
 test("paintRow omits more-horizontal button, handles horizontal switcher overflow/wheel/nav, and disconnects observers cleanly", () => {
-  const { SplitExplorerCorePlugin, AGENT, makeVault } = loadLiveCoreModules();
+  const { SplitExplorerCorePlugin, makeVault } = loadLiveCoreModules();
   const folderList = ["Alpha/", "Beta/", "Gamma/", "Delta/", "Epsilon/"];
   const v = makeVault(folderList);
   const observers = [];
@@ -1715,7 +1715,7 @@ test("watchDrops routes pane contextmenu to moreMenu while addMenuItems provides
 });
 
 test("DEV9-FIX-02: switcher folder right-click triggers file-menu (with orbit-projects/identity items, leaf arg, no moreMenu) and guardMenu preserves onHideCallback", () => {
-  const { SplitExplorerCorePlugin, setLanguage, menuCfg, MockMenu, makeVault } = loadLiveCoreModules();
+  const { SplitExplorerCorePlugin, setLanguage, menuCfg, makeVault } = loadLiveCoreModules();
   const { SplitExplorerPlugin } = loadPlugin(["SplitExplorerPlugin"], { locale: "en" });
   const v = makeVault(["Alpha/", "Alpha/note.md", "Beta/"]);
   const origWindow = globalThis.window;

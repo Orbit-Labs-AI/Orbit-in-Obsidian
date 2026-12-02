@@ -90,7 +90,7 @@ flowchart LR
 ````
 
 | Diagram | How to apply a class |
-|---|---|
+| --- | --- |
 | Flowchart | `A:::accent` or `class A accent` |
 | State | `A:::accent` or `class A accent` |
 | Class | `cssClass "A" accent` or `class A:::accent` |
@@ -119,7 +119,7 @@ heatmap
 ````
 
 | Line | Meaning | Default |
-|---|---|---|
+| --- | --- | --- |
 | `heatmap` | First line of the block | Required |
 | `title …` | Title above the grid | None |
 | `columns [a, b, …]` | Column labels; quote a label that contains a comma | Required |
@@ -162,7 +162,7 @@ agent: top
 **Settings → Diagrams** applies every change to open notes straight away.
 
 | Setting | What it does | Default |
-|---|---|---|
+| --- | --- | --- |
 | **Look** | | |
 | Orbit theme | Draw diagrams in colours read from the current theme, in light and dark mode, inside a quiet frame. When off, Obsidian's own colours return | On |
 | Full-size button | Show the button that opens a diagram with zoom and pan | On |

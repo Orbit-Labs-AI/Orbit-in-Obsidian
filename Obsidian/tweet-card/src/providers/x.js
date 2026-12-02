@@ -359,7 +359,7 @@ function sized(src, name) {
     if (url.protocol !== 'https:') return src;
     url.searchParams.set('name', name);
     return url.href;
-  } catch (_) {
+  } catch {
     return src;
   }
 }
@@ -632,7 +632,7 @@ function renderStatus(host, state, url, retry) {
 
 function shortText(key, url) {
   let parts;
-  try { parts = new URL(url).pathname.split('/').filter(Boolean); } catch (_) { return ''; }
+  try { parts = new URL(url).pathname.split('/').filter(Boolean); } catch { return ''; }
   const index = parts.findIndex((part) => /^status(es)?$/i.test(part));
   const handle = cleanHandle(index > 0 ? parts[index - 1] : '');
   return handle && !/^(i|web)$/i.test(handle) ? `X @${handle}` : '';

@@ -104,14 +104,12 @@ function exactSectionMap(source, info, rendered) {
   if (end - from !== rendered.length || source.slice(from, end) !== rendered) return null;
   return { from, length: rendered.length };
 }
-const WORD_CHAR = /[\p{L}\p{N}_]/u;
 const PUNCT_CHAR = /[\p{P}\p{S}]/u;
 const ESCAPABLE = /^[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]$/;
 const THEMATIC_BREAK = /^[ \t]{0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const thematicBreak = line => THEMATIC_BREAK.test(line);
 function isSpace(ch) { return !ch || /\s/.test(ch); }
 function isPunct(ch) { return Boolean(ch && PUNCT_CHAR.test(ch)); }
-function isWord(ch) { return Boolean(ch && WORD_CHAR.test(ch)); }
 function appendSlice(seq, raw, from, to) {
   for (let i = from; i < to; i++) seq.push({ ch: raw[i], pos: i });
 }

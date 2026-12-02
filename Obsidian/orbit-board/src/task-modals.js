@@ -257,7 +257,7 @@ class TaskEditorModal extends BoardModal {
       if (status.value === "archived") { this.archivedValue = true; this.touch("archived"); }
       else { this.archivedValue = false; this.statusValue = status.value; this.touch("status"); this.touch("archived"); }
       this.updateDestination();
-      if (this.dueField) this.dueField.value = this.dueField.value;
+      this.dueField?.refresh?.();
     });
     this.wraps.status = status.parentNode;
     const showStatus = () => { status.value = this.archivedValue && this.supports("archived") ? "archived" : this.statusValue; };
@@ -536,7 +536,7 @@ class TaskEditorModal extends BoardModal {
     for (const child of [...box.children]) if (!child.classList.contains("orbit-ui-field-label")) child.remove();
     const snapshot = this.plugin.snapshot(), byId = taskRelations(snapshot).byId, find = id => byId.get(id);
     const api = this.plugin.provider?.() || null, current = this.id ? find(this.id) : null;
-    const draftRecord = { ...(current || { id: this.id }), values: { ...(current?.values || {}), related: this.related } };
+    const draftRecord = { ...(current || { id: this.id }), values: { ...current?.values, related: this.related } };
     const quarantined = Boolean(current && isQuarantinedTask(snapshot, current));
     const accessRefusal = current?.source?.path ? noteAccessRefusal(this.app, api, current.source.path, { action: "edit", actor: snapshot.actor, doc: docPolicyOf(current) }) : null;
     const locked = this.locked || quarantined || Boolean(accessRefusal) || Boolean(current && !canWriteTask(current, snapshot.actor, true, api, this.app));

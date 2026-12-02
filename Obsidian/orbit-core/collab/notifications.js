@@ -397,7 +397,7 @@ class NotificationDelivery {
   async settings(patch) {
     return this.serial(async () => {
       if (!object(patch) || !Object.keys(patch).length || Object.entries(patch).some(([key, value]) => !Object.hasOwn(SETTINGS, key) || !SETTINGS[key](value))) throw new Error("Invalid notification preferences.");
-      const next = { ...this.state, ...patch, kinds: Object.freeze(withKinds({ ...this.state.kinds, ...(patch.kinds || {}) })) };
+      const next = { ...this.state, ...patch, kinds: Object.freeze(withKinds({ ...this.state.kinds, ...patch.kinds })) };
       checkPreferences(next);
       await this.commit(Object.freeze(next), { settings: true, actors: {} });
     });

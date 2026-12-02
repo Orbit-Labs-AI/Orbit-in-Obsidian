@@ -1,10 +1,10 @@
 # Pi Metrics
 
-English | [简体中文](README.zh-CN.md)
+English | [简体中文](./README.zh-CN.md)
 
 Observed activity latency, a reasoning-inclusive **decode-speed estimate excluding TTFT**, and a quick, real-time approximate observed-stream rate for Pi. An opt-in bridge adds separately attributed request TTFT/TPS for child SDK sessions and other agents; compatible `subagent` tool details provide usage-only reports when timing is unavailable. Numerical measurements stay in Pi's session storage. `/metrics` and details also show **Translator reported usage** separately when compatible per-attempt receipts are present; native totals remain native. The extension does not change prompts, wrap providers, make extra model calls, or attempt to recover private model reasoning.
 
-**Version:** `0.0.11`; parent measurement schema **2**, agent event contract **1**. Antigravity/agy bridge models (ACP and `-p`/stream-json) now resolve canonical catalog pricing from Pi's model registry without pricing free local models, exclude synthetic ACP Gate-B `toolUse` estimates from totals/cache HIT, and retain the active branch's latest real cache HIT across parked `toolUse` turns in both the footer and `/metrics`. See the [changelog](CHANGELOG.md).
+**Version:** `0.0.12`; parent measurement schema **2**, agent event contract **1**. Antigravity/agy bridge models (ACP and `-p`/stream-json) now resolve canonical catalog pricing from Pi's model registry without pricing free local models, exclude synthetic ACP Gate-B `toolUse` estimates from totals/cache HIT, and retain the active branch's latest real cache HIT across parked `toolUse` turns in both the footer and `/metrics`. See the [changelog](./CHANGELOG.md).
 
 ## Requirements
 
@@ -17,13 +17,13 @@ Observed activity latency, a reasoning-inclusive **decode-speed estimate excludi
 After npm publication is confirmed, load the pinned package for one invocation without registering an installation:
 
 ```sh
-pi -e npm:@orbit-labs-ai/pi-metrics@0.0.11
+pi -e npm:@orbit-labs-ai/pi-metrics@0.0.12
 ```
 
 To record without replacing the footer:
 
 ```sh
-pi -e npm:@orbit-labs-ai/pi-metrics@0.0.11 --metrics-no-footer
+pi -e npm:@orbit-labs-ai/pi-metrics@0.0.12 --metrics-no-footer
 ```
 
 Before publication, or for source development, load from the **repository root** instead:
@@ -39,7 +39,7 @@ The source command also accepts `--metrics-no-footer`. Do not load a second copy
 After the maintainer confirms npm availability:
 
 ```sh
-pi install npm:@orbit-labs-ai/pi-metrics@0.0.11
+pi install npm:@orbit-labs-ai/pi-metrics@0.0.12
 ```
 
 Pi installs the package in its managed npm directory and registers it in your personal Pi settings. Start a new session or use `/reload` when idle. The exact version is **pinned**: `pi update --extensions` reconciles it but does not advance it to a newer version. Updating requires an explicit new version specification; do not replace files used by active sessions or load two copies.
@@ -70,7 +70,7 @@ Run this from the repository root. It deliberately fails if the destination exis
 ## Commands and defaults
 
 | Command or flag | Behavior |
-|---|---|
+| --- | --- |
 | `/metrics` | Active-branch activity/request latency means, effective throughput, request coverage, native whole-session usage, separate Translator reported usage, and other-agent observations/breakdowns. |
 | `/metrics details` | All current footer values and extension statuses, including hidden idle states, in Pi's native editor for inspection/copy. Edits are discarded even on submit; nothing is sent. RPC uses a notification instead. |
 | `/metrics footer on` | Enable/reclaim the Metrics footer in the TUI. |
@@ -112,7 +112,7 @@ On narrower terminals, less-important groups are omitted with `… +N` (the numb
 No Nerd Font is required. Font family and size belong to the terminal, not Pi: a monospaced font such as **JetBrains Mono** or **SF Mono** with a real bold face is a suitable choice. This extension changes only theme colors, weight and spacing; it never changes terminal configuration or installs fonts.
 
 | Field | Meaning |
-|---|---|
+| --- | --- |
 | Header | Prominent directory, Git branch, session name, selected provider/model and thinking level as space allows, plus the collapse button. The full details view always identifies the latest concrete responder when it differs. |
 | `TTFT … obs` | Time to first **observed** content in the activity. Fixed across tool rounds and automatic continuation loops, not restarted with each API request. |
 | `EFF TPS` | Reported output / time from the first observed token to response completion, aggregated across the activity's requests. Estimates decode speed; includes reported reasoning tokens but excludes every request's TTFT, tool execution and gaps between requests. |
@@ -223,7 +223,7 @@ Emit `pi.events.emit("orbit.pi-metrics.agent.v1", snapshot)` in the **parent run
 All fields below are required; use explicit `null` for unavailable values. **Numeric-only measurements** means no prompts, answers, reasoning text, arguments, results, arbitrary tags or raw events; only these allowlisted identifiers/enums and numeric measurements are accepted. Unknown fields reject the entire snapshot, rather than persisting them.
 
 | Fields | Contract |
-|---|---|
+| --- | --- |
 | `version` | Exactly `1`. |
 | `source`, `agentId`, `requestId` | Producer namespace, unique child invocation, unique request/attempt. Keep the same triple across transports and replays. Never reuse a role name as an invocation ID, or report the parent's own requests through this channel. |
 | `sessionId`, `anchorId`, `toolCallId` | Target **parent** session ID and existing parent branch entry captured at dispatch; `toolCallId` is a known parent tool ID or `null`. Reject mismatched sessions and anchors absent from the current branch. The helper snapshots these IDs, never retargets them. |
@@ -258,7 +258,7 @@ This is **not a combined session bill**. Native footer `IN`/`OUT`/`CACHE`/`COST`
 The compatible Translator producer owns these custom entries; Metrics only reads them. `data` has exactly these fields (no prompt, answer, error text or raw provider payload):
 
 | Field | Contract |
-|---|---|
+| --- | --- |
 | `version` | Exactly `1`. |
 | `requestId` | Unique string for **one actual attempt**, retained across replay/forwarding; distinct retries have distinct IDs. |
 | `provider`, `model` | Provider and model identifier strings. |
@@ -276,7 +276,7 @@ All data is stored as Pi **custom entries**, excluded from model context, normal
 Parent schema 2 keeps its three entry types; separate agent contract 1 entries do not rewrite them:
 
 | `customType` | Stored data |
-|---|---|
+| --- | --- |
 | `orbit.pi-metrics.v2` | Authoritative finalized request, linked by `messageEntryId`, `requestId`, `runId` and request index. |
 | `orbit.pi-metrics.run.v2` | Activity start/progress/final summary. `state` distinguishes `running`, `settled`, `interrupted`. |
 | `orbit.pi-metrics.trace.v2` | `request_start`, `provider_http_error`, `first_observation`, `samples`, provisional `response_checkpoint`, `request_interrupted`, and `tool_start`/`tool_end` events. |
@@ -349,6 +349,8 @@ npm --prefix Pi/pi-metrics run typecheck
 
 `PI_SDK_PATH` points to a file, not a directory. `PI_TSC_PATH` points to the compiler's JavaScript entry, not a shell wrapper. Neither setting is required at runtime. Type checking emits no build output.
 
+For an editor or language server, `npm --prefix Pi/pi-metrics run link-host-types` links the installed Pi SDK and the type packages it ships (`@earendil-works/pi-coding-agent`, `pi-ai`, `pi-tui` and `@types/node`) into `Pi/pi-metrics/node_modules/`, so `tsconfig.json` resolves the same declarations as the type check. The links are local and ignored by Git; run the command again after a Pi upgrade.
+
 **0.0.9 release verification (2026-11-10):** on macOS with the **unmodified official Pi 1.5.1 and 1.5.0** SDKs, Node.js 26.12.1 and tmux 3.8, the unfiltered `npm test` passed **95 tests, zero failures/skips** on each host, including the install/remove CLI, terminal and package cases. Strict SDK type checking passed on both hosts with the existing TypeScript **5.9.3** compiler. The suite was not rerun on Pi 1.4.0, which was not installed. Before the correction in this release, the first click of the fullscreen terminal test was lost in 4 of 21 whole-file runs on Pi 1.5.1; a lost first click made the uncorrected test time out. Event logs show that click arriving between the host's `invalidate()` and the next render. Runtime code is unchanged since 0.0.7; this release corrects the integration test and the terminal test's first click, adds one unit assertion and updates the guides.
 
 **0.0.8 release verification (2026-10-29):** on macOS with the **unmodified official Pi 1.4.0** SDK, Node.js 26.12.1 and tmux 3.8, the unfiltered `npm test` passed **95 tests, zero failures/skips**, including the install/remove CLI, terminal and package cases. Strict SDK type checking passed with the existing TypeScript **5.9.3** compiler. Only the license holder changed since 0.0.7.
@@ -364,7 +366,7 @@ npm --prefix Pi/pi-metrics run typecheck
 For the pinned npm example:
 
 ```sh
-pi remove npm:@orbit-labs-ai/pi-metrics@0.0.11
+pi remove npm:@orbit-labs-ai/pi-metrics@0.0.12
 ```
 
 For the local-copy example:

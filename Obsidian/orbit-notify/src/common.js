@@ -42,7 +42,7 @@ function snapshotOf(id, item) {
   if (item.acknowledged === true) result.acknowledged = true;
   return result;
 }
-const shareable = ({ id, title, at, archivedAt, ...rest }) => Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== "" && value !== undefined));
+const shareable = ({ id: _id, title: _title, at: _at, archivedAt: _archivedAt, ...rest }) => Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== "" && value !== undefined));
 function dueText(value) {
   const date = /^\d{4}-\d\d-\d\d$/.test(value) ? new Date(`${value}T00:00:00`) : new Date(value);
   if (!value || Number.isNaN(date.getTime())) return value || "";

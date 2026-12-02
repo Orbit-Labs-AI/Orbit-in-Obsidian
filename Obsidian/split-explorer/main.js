@@ -5018,7 +5018,7 @@ module.exports = {
 'use strict';
 
 const { TFile, TFolder } = require('obsidian');
-const { AGENT, HUMAN, SECTIONS, BIT, KINDS, TAG_KINDS } = __orbitUse("orbit-core/split-explorer/constants.js");
+const { AGENT, HUMAN, SECTIONS, BIT, TAG_KINDS } = __orbitUse("orbit-core/split-explorer/constants.js");
 const { parseRules, parseKindRules, ruleMatch, ruleSection, ruleKind, dateKey } = __orbitUse("orbit-core/split-explorer/rules.js");
 
 const CORE_PROPERTY_ORDER = Object.freeze([
@@ -6057,7 +6057,7 @@ module.exports = {
 "orbit-core/split-explorer/settings-core.js": (module, exports) => {
 'use strict';
 
-const { AGENT, HUMAN, SECTIONS, LAYOUTS } = __orbitUse("orbit-core/split-explorer/constants.js");
+const { AGENT, SECTIONS, LAYOUTS } = __orbitUse("orbit-core/split-explorer/constants.js");
 
 const CORE_DEFAULTS = Object.freeze({
   property: 'workspace',
@@ -9783,7 +9783,7 @@ function createLogger(app, { plugin, build } = {}) {
           ended = true;
           const stop = typeof performance !== "undefined" && performance.now ? performance.now() : now();
           const ms = stop - start;
-          push("perf", event, { ms, data: extra === undefined ? data : { ...(data || {}), ...extra }, keep });
+          push("perf", event, { ms, data: extra === undefined ? data : { ...data, ...extra }, keep });
           return ms;
         },
       };
@@ -10717,7 +10717,7 @@ class SplitExplorerCorePlugin extends Plugin {
     view.icon = pane === AGENT ? ICONS[AGENT] : 'folders';
     const getState = view.getState;
     view.getState = function (...args) {
-      return { ...(getState?.apply(this, args) ?? {}), splitPane: pane };
+      return { ...getState?.apply(this, args), splitPane: pane };
     };
     if (view.tree) view.tree.id = type;
     (pane === AGENT ? this.agentViews : this.middleViews).add(view);
@@ -14071,7 +14071,7 @@ class SplitExplorerCorePlugin extends Plugin {
     const t = getT();
     const files = items.filter((item) => (item instanceof TFile || item instanceof TFolder) && !isRoot(item));
     if (files.length === 0) return null;
-    await Promise.all([...this.writes.values()]);
+    await Promise.all(this.writes.values());
     const plan = planDrop(files.map(describe), target, {
       archive: archive ? this.archivePath() : null,
       kind: (path) => this.kindAt(path),

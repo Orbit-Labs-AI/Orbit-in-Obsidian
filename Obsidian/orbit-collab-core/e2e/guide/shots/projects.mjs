@@ -1,4 +1,4 @@
-import { waitFor, layout, rightClick, command, byText, rectOf } from '../ui.mjs';
+import { waitFor, layout, rightClick, byText, rectOf } from '../ui.mjs';
 
 const VIEW = '.workspace-leaf-content[data-type="orbit-projects"]';
 const S = {

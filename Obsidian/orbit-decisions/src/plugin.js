@@ -179,7 +179,7 @@ class OrbitDecisionsPlugin extends Plugin {
       callback: () => this.guard(() => {
         const selection = this.app.workspace.getActiveViewOfType(MarkdownView)?.editor.getSelection().trim() || "";
         if (selection) {
-          try { this.openDecision(notes().referenceId(selection)); return; } catch (_) {}
+          try { this.openDecision(notes().referenceId(selection)); return; } catch {}
         }
         new (forms().OpenDecisionModal)(this, selection).open();
       }),
@@ -452,7 +452,7 @@ class OrbitDecisionsPlugin extends Plugin {
     const usable = file => file instanceof TFile && file.extension === "md" && safePath(file.path) && !archivedPath(file.path, this.app);
     const inFile = async file => {
       let text = "";
-      try { text = await this.app.vault.cachedRead(file); } catch (_) { return null; }
+      try { text = await this.app.vault.cachedRead(file); } catch { return null; }
       const block = blockIn(text);
       return block ? { path: file.path, line: block.line } : null;
     };
@@ -510,7 +510,7 @@ class OrbitDecisionsPlugin extends Plugin {
   offerUndo(id) {
     const api = provider(this.app);
     let receipt = "";
-    try { receipt = api?.hidden?.("decision", id)?.receipt || ""; } catch (_) { receipt = ""; }
+    try { receipt = api?.hidden?.("decision", id)?.receipt || ""; } catch { receipt = ""; }
     if (!receipt || typeof api.restore !== "function") { this.notify(t("Decision deleted.")); return; }
     ui().undoToast(globalThis.activeDocument || globalThis.document, {
       text: t("Decision deleted."), owner: this,
@@ -547,7 +547,7 @@ class OrbitDecisionsPlugin extends Plugin {
       this.commentDrafts ||= new Map();
       try {
         return comments.openDiscussion({ app: this.app, owner: this, anchor, drafts: this.commentDrafts, topicKind: "decision", topicId: id, sourcePath: renderer?.sourcePath || "" });
-      } catch (_) {}
+      } catch {}
     }
     if (renderer?.discussionCleanup?.open) {
       renderer.discussionCleanup.open({ scroll: true });

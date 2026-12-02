@@ -32,12 +32,12 @@ function teamOf(api) {
   try {
     const team = typeof api?.team === "function" ? api.team() : null;
     return { tieBreaker: typeof team?.tieBreaker === "string" ? team.tieBreaker : "", decisionFormat: team?.decisionFormat === 2 ? 2 : 1, known: Boolean(team) };
-  } catch (_) { return { tieBreaker: "", decisionFormat: 1, known: false }; }
+  } catch { return { tieBreaker: "", decisionFormat: 1, known: false }; }
 }
 const QUORUM_LIMIT = "The quorum ({quorum}) is more than the {count} people who can vote.";
 function voterCount(api, eligible) {
   if (Array.isArray(eligible) && eligible.length) return new Set(eligible).size;
-  try { return (api?.getMembers?.() || []).length; } catch (_) { return 0; }
+  try { return (api?.getMembers?.() || []).length; } catch { return 0; }
 }
 function checkQuorum(api, quorum, eligible) {
   const count = voterCount(api, eligible);
@@ -57,7 +57,7 @@ const REVERSE_LABELS = Object.freeze({ supersedes: "Superseded by", follows: "Fo
 const LINK_TONES = Object.freeze({ task: "blue", page: "gray", supersedes: "orange", follows: "purple", related: "cyan" });
 const PICK_TITLES = Object.freeze({ supersedes: "Choose the decision this one supersedes", follows: "Choose the decision this one follows", related: "Choose a related decision" });
 const REPAIR_LABELS = Object.freeze({ status: "Status", outcome: "Outcome", closesAt: "Deadline" });
-const safeList = (api, kind) => { try { return api?.list(kind) || []; } catch (_) { return []; } };
+const safeList = (api, kind) => { try { return api?.list(kind) || []; } catch { return []; } };
 
 const pad = number => String(number).padStart(2, "0");
 function deadlineIso(date, time = "") {
@@ -78,12 +78,12 @@ function dateLabel(value, withTime = true) {
   if (!Number.isFinite(date.getTime())) return String(value || "");
   const year = date.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" };
   try { return date.toLocaleString(language() === "en" ? "en-US" : "zh-CN", { month: "short", day: "numeric", ...(withTime ? { hour: "2-digit", minute: "2-digit" } : {}), ...year }); }
-  catch (_) { return date.toLocaleString(); }
+  catch { return date.toLocaleString(); }
 }
 
 function voteState(api, record, now = Date.now()) {
   if (!record) return null;
-  try { return decisionState(record, decisionRecords(api, "ballot", record.id), { team: teamOf(api), now }); } catch (_) { return null; }
+  try { return decisionState(record, decisionRecords(api, "ballot", record.id), { team: teamOf(api), now }); } catch { return null; }
 }
 function stateLabel(state, { stale = false } = {}) {
   if (stale || !state) return { state: "unavailable", label: "Unavailable", tone: "gray" };
@@ -114,14 +114,14 @@ function purgedDecision(app, id) {
     const api = app?.plugins?.plugins?.["orbit-identity"]?.api;
     if (typeof api?.hidden === "function") return Boolean(api.hidden("decision", id));
     return false;
-  } catch (_) { return false; }
+  } catch { return false; }
 }
 
 function coldDecision(api, id) {
-  try { return typeof api?.isCold === "function" && api.isCold("decision", id) === true; } catch (_) { return false; }
+  try { return typeof api?.isCold === "function" && api.isCold("decision", id) === true; } catch { return false; }
 }
 function olderDecisions(api) {
-  try { return typeof api?.coldTopics === "function" && typeof api.thaw === "function" ? Number(api.coldTopics({ kind: "decision" })?.count) || 0 : 0; } catch (_) { return 0; }
+  try { return typeof api?.coldTopics === "function" && typeof api.thaw === "function" ? Number(api.coldTopics({ kind: "decision" })?.count) || 0 : 0; } catch { return 0; }
 }
 
 function optionLabel(values, id) {
@@ -150,7 +150,7 @@ function cascadeCounts(api, id) {
       for (const comment of comments) if (!ids.has(comment.id) && ids.has(comment.values.parentId)) { ids.add(comment.id); grew = true; }
     }
     return { ballots, comments: ids.size };
-  } catch (_) { return { ballots: 0, comments: 0 }; }
+  } catch { return { ballots: 0, comments: 0 }; }
 }
 
 function armedText({ ballots, comments }) {
@@ -177,7 +177,7 @@ const pageDeleted = (app, record) => Boolean(record && !record.archived && bound
 function isReviewDecision(app, record) {
   if (!record) return false;
   if (reviewShape(record.values)) return true;
-  try { return reviewsByDecision(app).has(record.id); } catch (_) { return false; }
+  try { return reviewsByDecision(app).has(record.id); } catch { return false; }
 }
 function deletedPage(app, record) {
   const bound = record && !record.archived ? boundDecision(app, record) : null;

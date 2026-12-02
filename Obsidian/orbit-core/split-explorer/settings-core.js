@@ -1,6 +1,6 @@
 'use strict';
 
-const { AGENT, HUMAN, SECTIONS, LAYOUTS } = require('./constants');
+const { AGENT, SECTIONS, LAYOUTS } = require('./constants');
 
 const CORE_DEFAULTS = Object.freeze({
   property: 'workspace',

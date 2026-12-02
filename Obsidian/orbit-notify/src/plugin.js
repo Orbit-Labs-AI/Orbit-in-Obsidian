@@ -490,7 +490,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   changed() {
     this.markRevision = (this.markRevision || 0) + 1;
     this.timesMemo = null; this.activityMemo = null; this.activityEntriesMemo = null; this.todoListMemo = null; this.arrivalsMemo = null;
-    if (this.active) { this.queueCount?.(COUNT_SOON_MS); (this.announce ? this.announce() : this.app.workspace.trigger("orbit-notify:changed")); }
+    if (this.active) { this.queueCount?.(COUNT_SOON_MS); if (this.announce) this.announce(); else this.app.workspace.trigger("orbit-notify:changed"); }
   }
   schedule({ feed = false, releases = false } = {}) {
     if (!this.active || !this.edge) return;
@@ -635,7 +635,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.device = { ...this.device, ...patch };
     if ("titles" in patch) this.todoListMemo = null;
     if ("seen" in patch) this.arrivalsMemo = null;
-    const { legacy, ...kept } = this.device;
+    const { legacy: _legacy, ...kept } = this.device;
     try {
       if (typeof this.app.saveLocalStorage === "function") this.app.saveLocalStorage(DEVICE, kept);
       else globalThis.localStorage?.setItem(`${this.app.appId}-${DEVICE}`, JSON.stringify(kept));
@@ -736,7 +736,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       open = list.length; unread = list.filter(row => !this.todoRead(row.id)).length; this.lastCount = { actor, open, unread };
     } catch {
       const actor = this.provider()?.getActor?.();
-      if (actor && this.lastCount?.actor === actor) ({ open, unread } = this.lastCount); else { open = 0; unread = 0; }
+      if (actor && this.lastCount?.actor === actor) { ({ open, unread } = this.lastCount); } else { open = 0; unread = 0; }
     }
     if (!this.active || el !== this.countEl || generation !== this.countGeneration) return;
     el.hidden = !open; el.classList.toggle("is-unread", unread > 0);
@@ -1305,7 +1305,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   async listRequest() {
     const { actor, api, rows } = await this.snapshot(), receipts = this.delivery?.state.actors[actor]?.receipts || {};
-    const strip = ({ title, summary, reminder, rows: _rows, ...row }) => row;
+    const strip = ({ title: _title, summary: _summary, reminder: _reminder, rows: _rows, ...row }) => row;
     const status = this.feed?.status || {};
     const activity = [...this.activityMap(actor, api, rows).values()].map(row => {
       const extra = row.reminder ? { targetId: row.reminder.targetId, sourcePath: row.reminder.sourcePath || "", ...(row.reminder.commentId ? { commentId: row.reminder.commentId } : {}) } : {};

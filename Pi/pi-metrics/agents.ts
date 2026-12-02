@@ -48,7 +48,7 @@ const integer = (n: unknown): n is number => finite(n) && Number.isSafeInteger(n
 const nullable = (n: unknown) => n === null || finite(n);
 const tokens = (n: unknown): number | null => integer(n) ? n : null;
 // Identifiers, not arbitrary display strings. Never persist prompt/result/error text.
-const identifier = (s: unknown): s is string => typeof s === "string" && /^[\p{L}\p{N}][\p{L}\p{N}._:/@+\-]{0,255}$/u.test(s);
+const identifier = (s: unknown): s is string => typeof s === "string" && /^[\p{L}\p{N}][\p{L}\p{N}._:/@+-]{0,255}$/u.test(s);
 const optionalId = (s: unknown) => s === null || identifier(s);
 const keys = ["version", "source", "agentId", "requestId", "sessionId", "anchorId", "toolCallId", "sequence", "state", "provider", "model",
   "timingBasis", "elapsedMs", "ttftMs", "responseMs", "outputTokens", "reasoningTokens", "stopReason"] as const;

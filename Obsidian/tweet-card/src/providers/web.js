@@ -16,16 +16,16 @@ function match(url) {
 }
 
 function hostOf(url) {
-  try { return new URL(url).hostname.replace(/^www\./i, ''); } catch (_) { return ''; }
+  try { return new URL(url).hostname.replace(/^www\./i, ''); } catch { return ''; }
 }
 
 function hostText(href) {
   let url;
-  try { url = new URL(href); } catch (_) { return href; }
+  try { url = new URL(href); } catch { return href; }
   const host = url.hostname.replace(/^www\./i, '');
   const segment = url.pathname.split('/').filter(Boolean).pop() || '';
   let tail = segment;
-  try { tail = decodeURIComponent(segment); } catch (_) {}
+  try { tail = decodeURIComponent(segment); } catch {}
   tail = cleanText(tail, 60);
   return tail ? `${host} › ${tail}` : host;
 }
@@ -33,7 +33,7 @@ function hostText(href) {
 function decode(bytes, type) {
   const head = new TextDecoder('latin1').decode(bytes.subarray(0, 1024));
   const label = /charset=["']?([\w-]+)/i.exec(type)?.[1] || /<meta[^>]+charset=["']?([\w-]+)/i.exec(head)?.[1] || 'utf-8';
-  try { return new TextDecoder(label).decode(bytes); } catch (_) { return new TextDecoder('utf-8').decode(bytes); }
+  try { return new TextDecoder(label).decode(bytes); } catch { return new TextDecoder('utf-8').decode(bytes); }
 }
 
 async function fetchPage(ref) {

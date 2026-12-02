@@ -7,7 +7,6 @@ import { createFakeGitHub, issue, pullRequest } from "./helpers/fake-github.mjs"
 installObsidianMock();
 const require = createRequire(import.meta.url);
 const auth = require("../src/auth.js");
-const github = require("../src/github.js");
 const { createProjectsData, CARD_REUSE_MS, MAX_LIST_ITEMS, MAX_SESSION_CARDS, PAGE_CONCURRENCY } = require("../src/data/index.js");
 const { deviceIdOf } = require("../src/data/store.js");
 const { LEGACY_IMPORT_STORAGE_KEY } = require("../src/data/legacy-cache.js");

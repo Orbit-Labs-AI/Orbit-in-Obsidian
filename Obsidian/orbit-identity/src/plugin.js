@@ -1274,7 +1274,7 @@ class OrbitIdentityPlugin extends Plugin {
     if (memo && revision !== null && memo.revision === revision && memo.roster === roster) return memo.list;
     const members = new Map((roster || []).map(member => [member.id, { ...member, joined: false }]));
     for (const record of this.journal.list("member").filter(record => !hasConflicts(record))) {
-      members.set(record.id, { ...(members.get(record.id) || {}), id: record.id, label: record.values.label, aliases: [...(record.values.aliases || [])], joined: true });
+      members.set(record.id, { ...members.get(record.id), id: record.id, label: record.values.label, aliases: [...(record.values.aliases || [])], joined: true });
     }
     const list = Object.freeze([...members.values()].sort((a, b) => a.id.localeCompare(b.id)).map(member => Object.freeze(member)));
     const key = JSON.stringify(list);

@@ -1,6 +1,6 @@
 # Orbit Tools
 
-English | [简体中文](README.zh-CN.md)
+English | [简体中文](./README.zh-CN.md)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![npm](https://img.shields.io/npm/v/@orbit-labs-ai/translator?logo=npm&label=npm)](https://www.npmjs.com/package/@orbit-labs-ai/translator)
@@ -15,7 +15,7 @@ Orbit Tools is a collection of independent utilities from [Orbit Labs](https://g
 ## Tools
 
 | Tool | What it does | Works with | Documentation |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | [Translator](Hooks/translator/) | Write prompts in Chinese and send English to the model; optionally read each answer in Chinese. Original prompts and display translations stay out of model context | Pi, Claude Code | [English](Hooks/translator/README.md) · [简体中文](Hooks/translator/README.zh-CN.md) |
 | [Orbit Cards](Obsidian/tweet-card/) | Paste a link on its own line and see it as a card: an X post with its text, uncropped media, quoted post, link preview, poll, article or Community Note, and, for links titled "card", GitHub issues, pull requests, repositories and commits and other web pages. Formerly Tweet Card; part of the Orbit collaboration suite from 0.0.6 on | Obsidian | [English](Obsidian/tweet-card/README.md) · [简体中文](Obsidian/tweet-card/README.zh-CN.md) |
 | [Diagrams](Obsidian/diagrams/) | Mermaid diagrams in calm colours read from the current theme, natively in light and dark mode, sized to their space, with a full-size view with zoom and pan and a heatmap diagram type. Part of the Orbit collaboration suite from 0.0.5 on | Obsidian 1.14+ | [English](Obsidian/diagrams/README.md) · [简体中文](Obsidian/diagrams/README.zh-CN.md) |

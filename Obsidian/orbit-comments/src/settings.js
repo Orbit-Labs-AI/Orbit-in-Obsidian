@@ -12,7 +12,7 @@ function settingsFrom(data) {
     showResolved: typeof source.showResolved === "boolean" ? source.showResolved : DEFAULT_SETTINGS.showResolved,
   };
 }
-function teamValues(settings) { const { showResolved, ...team } = settings; return team; }
+function teamValues(settings) { const { showResolved: _showResolved, ...team } = settings; return team; }
 function storedChoice(app, key) {
   try { return app?.loadLocalStorage?.(key); } catch { return null; }
 }

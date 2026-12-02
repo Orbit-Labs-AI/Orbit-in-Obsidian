@@ -63,7 +63,7 @@ The **Property** name is a per-device setting. Changing it does not migrate exis
 One pattern per line, matched without regard to case:
 
 | Pattern | Matches |
-|---|---|
+| --- | --- |
 | `AGENTS.md` | Every item named `AGENTS.md`, at any depth (no slash: a name) |
 | `*.prompt.md` | Every name ending in `.prompt.md` |
 | `/00-System` | The folder `00-System` at the vault root, and everything in it (a slash: a path from the root) |
@@ -192,7 +192,6 @@ Some notes are written to be kept rather than read every day: logs (iteration re
   ---
   ```
 
-
 - **Left out of the list.** Records, audit items and folders that hold only such items are not listed, in every pane and list. Nothing else moves, so no row jumps.
 - **To review.** A third switch in the upper and middle panes' rows, left of **Logs** (an inbox), counts the pages that wait for your review in that pane's folders, whatever kind of page they are and wherever they lie: in closed folders, among the logs and Agent docs, in the Agent section, at the vault root (upper pane). These are exactly the pages that Orbit Board's Reviews tab lists as waiting for you, as Orbit Identity's review service decides: an agent page (`origin: agent`) under review (`status: review`) waits for the reviewers in its `orbit_reviewers` while its review is pending or revised, also in a second or later round after a revision, and for the authors in its `Author` list while changes are requested (`orbit_review: changes-requested`), or for the member who asked for the review when no member wrote the page; an approved, archived or excluded page waits for nobody. The button shows their number (99+ at most), is dimmed when none waits and looks pressed while on. A click shows only those pages, in place of the pane's tree: one row per page with its name, its folder in a muted second line and a chip for **Changes requested** or a later **Round n**, in the order of the tree, 30 rows at a time. Click a row to open the page (Mod-click or a middle click in a new tab), right-click for the file's menu, drag it into a note to link it, or use ↑, ↓ and Enter. While the list shows, **Logs** and **Agent docs** do not apply. Click the switch again, or a folder icon, and the tree comes back exactly as it was: its scroll position, open folders and the other two switches. With nothing waiting the list says so. The count and the list follow review steps, added or removed reviewers, moves, renames and deletions, also those that Orbit Sync brings from other devices, and changes of the folders Identity reviews, within a second or two. The command **Show the pages waiting for my review** does the same for the pane used last. The switch needs Orbit Identity, which knows your GitHub login and decides the reviews; without it the switch is hidden.
 - **Two buttons, in place.** **Logs** (a clock) and **Agent docs** (a magnifier) sit in the upper and middle panes' rows (in Two lists, after Obsidian's own buttons in each list). Each shows its kind in place in that pane, inside the folders as they are, quieter than the other items and with a small dot after the name; nothing opens or closes, only the folders that hold such items are listed again, and the row at the top of the list stays where it is. Click the pressed button again to fold them away the same way. The two are independent, each pane has its own, and the Agent pane lists every kind. The commands **Show logs** and **Show agent docs** do the same for the pane used last.
@@ -201,7 +200,7 @@ Some notes are written to be kept rather than read every day: logs (iteration re
 - **Lines say what they are.** A line `record: <pattern>` in `.split-explorer` (or in this device's rules) marks records, `audit: <pattern>` marks AI audits and research, and `record: !<pattern>` or `audit: !<pattern>` makes an item ordinary again. The pattern is written like an [Agent rule](#agent-rules). **The last line that matches an item decides, whichever kind it names**: in `record: Logs/` followed by `audit: /Projects/App/Logs`, that folder holds audits. An item that no line matches takes its folder's kind, so everything inside a folder of records is a record, unless a line for an item inside says otherwise:
 
   | Line | Means |
-  |---|---|
+  | --- | --- |
   | `record: Changelog/` | Every folder named `Changelog`, at any depth, with everything in it, is a record |
   | `record: /Daily` | The folder `Daily` at the vault root |
   | `record: *.log.md` | Every note whose name ends in `.log.md` |
@@ -264,7 +263,7 @@ Repeat `git check-ignore -v --` and `git ls-files --` with the actual note and j
 Settings:
 
 | Setting | What it does | Default |
-|---|---|---|
+| --- | --- | --- |
 | **Core features** | | |
 | Split the file explorer | Show the Agent section next to Files; turned off, Files lists everything | On once installed |
 | Show hidden items | List every file and folder whose name starts with a dot, apart from the protected ones, in the section chosen beside the switch: **In Agent** or **In Human**. Turned off, only the exceptions under **Hidden items** are shown; see [Hidden items](#hidden-items) | On, In Agent |

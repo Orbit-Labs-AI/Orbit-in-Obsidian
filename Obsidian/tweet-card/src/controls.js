@@ -111,7 +111,7 @@ function startResize(plugin, event, host, handle) {
   };
   const listeners = [['pointermove', move], ['pointerup', finish], ['pointercancel', finish], ['keydown', finish]];
   for (const [type, listener] of listeners) doc.addEventListener(type, listener, true);
-  try { handle.setPointerCapture(event.pointerId); } catch (_) {}
+  try { handle.setPointerCapture(event.pointerId); } catch {}
   host.addClass('is-resizing');
   doc.body.addClass('tweet-card-resizing');
 }

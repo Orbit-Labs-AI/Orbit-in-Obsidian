@@ -141,7 +141,7 @@ function sourceMarkdown(record) {
   const source = normalize(text);
   return displayLines(source.split("\n"), [...new Set(blocks(source).map(block => block.type))]) || richText(record, true);
 }
-const HTML_START_CHAR = /[A-Za-z!/\?%]/;
+const HTML_START_CHAR = /[A-Za-z!/?%]/;
 const BOARD_MEDIA_TAGS = new Set(["IMG", "VIDEO", "AUDIO", "SOURCE", "TRACK", "IMAGE", "FEIMAGE"]);
 const BOARD_URL_ATTRS = new Set(["href", "xlink:href", "action", "formaction", "data-href"]);
 const BOARD_MEDIA_ATTRS = new Set(["src", "poster", "data"]);
@@ -703,10 +703,6 @@ function dueMatchWithBounds(value, kinds, today, week) {
       : false) return true;
   }
   return false;
-}
-function dueMatch(value, kinds) {
-  const { today, week } = dueBounds();
-  return dueMatchWithBounds(value, kinds, today, week);
 }
 
 const haystackCache = new WeakMap();

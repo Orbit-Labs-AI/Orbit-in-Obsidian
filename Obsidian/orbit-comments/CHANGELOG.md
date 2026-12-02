@@ -3,6 +3,7 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
+
 Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.12).
 
 ### Development build 0.1.0-dev.12
@@ -61,6 +62,7 @@ Toward Orbit Collab 0.1.0 (not released; the changes below are part of its devel
 - **Threads share one listing (0.1.0-dev.4).** Discussion threads rendered together (a Board redraw, a thread list) share one listing of comments and reactions while the journal is unchanged, instead of each listing and copying every comment in the vault; each thread still gets its own copies. The check that a path stays inside the vault is reused briefly (see Orbit Identity).
 
 ## 0.0.8 — 2026-10-29
+
 Released with Orbit Collab 0.0.9. Round "Feature 3": admins close discussions, and the wheel scrolls the note over an open comment.
 
 - **The wheel scrolls the note over an open comment.** With the pointer over an expanded margin note, the wheel scrolls the note's text again; a long thread still scrolls by itself first and then hands the wheel on to the text.
@@ -69,12 +71,15 @@ Released with Orbit Collab 0.0.9. Round "Feature 3": admins close discussions, a
 - The comments provider's `query()` / `topics()` pass Identity's admins: admins join `responsible` on task and decision topics, and document topics carry `adminResolve: { allowed, waiting }` for an admin who is not the thread's starter (null otherwise).
 
 ## 0.0.7 — 2026-10-29
+
 Released with Orbit Collab 0.0.8. The build includes the shared fixes for store layout 2 (member folders, history packing), the property model's new notification properties and the shared translations; Comments itself did not change.
 
 ## 0.0.6 — 2026-10-29
+
 Released with Orbit Collab 0.0.7. The build includes the shared discussion state (comments.js `topicState`: a discussion closed by its person in charge counts as resolved), the translations of Board's **Resolve discussion** and the license notice that names Orbit Labs; Comments itself did not change.
 
 ## 0.0.5 — 2026-10-29
+
 Round "Feature 2": a changes button beside the comment chip opens a diff view of the note.
 
 - **Author.** The plugin's author is Orbit Labs; Obsidian's plugin list no longer says "Orbit Labs contributors".
@@ -82,9 +87,11 @@ Round "Feature 2": a changes button beside the comment chip opens a diff view of
 - **Store layout.** Follows the collaboration store's layout: from `Agent/collaboration/` to `collaboration/` at the vault root once the team moves the store (anchor hints).
 
 ## 0.0.4 — 2026-10-27
+
 Released with Orbit Collab 0.0.5. The build includes the shared translation that Orbit Sync's new status line uses; Comments itself did not change.
 
 ## 0.0.3 — 2026-10-26
+
 Round 6 ("Bug Fix 3"): comments keep exactly their passage, follow renamed notes and can be given a new range.
 
 - **Edge text stays out.** Text you type right before or after a commented passage no longer becomes part of the comment, also after saving, in Reading view, on other devices and after reloads. Edits inside the passage still belong to it.
@@ -93,6 +100,7 @@ Round 6 ("Bug Fix 3"): comments keep exactly their passage, follow renamed notes
 - A lost thread can now be given a new passage by anyone who may edit the note, not only by its author (**Change range** replaces **Reattach**).
 
 ## 0.0.2 — 2026-10-23
+
 - **Team settings apply live.** Where Orbit Sync shares Comments' settings, a change from the maintainers applies at once (margin, folding, width, resolved threads) and refreshes an open settings tab, without reloading the plugin (`onExternalSettingsChange`).
 - **The settings tab shows team-managed settings.** On a member's device it says **Team settings · managed by @…** and disables the shared controls; it updates when Orbit Sync's policy or the device's role changes. The note below the settings now says that the maintainers' values apply where Orbit Sync shares them, instead of asking to keep the file out of sync.
 

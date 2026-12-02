@@ -575,7 +575,7 @@ class StatsEngine {
     return wanted.length;
   }
 
-  async assemble({ ready, generation, context, days, today, notes, signal, partial = false, facts: shared = null, report = null }) {
+  async assemble({ ready, generation, context, days, today, notes, signal, partial = false, report = null }) {
     const { api, identity, head } = ready;
     const now = this.now();
     const members = context.members;

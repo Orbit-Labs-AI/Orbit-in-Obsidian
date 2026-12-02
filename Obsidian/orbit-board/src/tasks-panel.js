@@ -18,6 +18,7 @@ const { NATURAL } = require("./view-options");
 
 const INTERACTIVE = "a, button, input, select, textarea, label, summary, .orbit-board-discussion-slot, .internal-link, .external-link, .tag, .orbit-person";
 const INTO = 0.5;
+const INLINE_PARENT = "This todo line takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.";
 const MAX_DEPTH = 3;
 const PRIORITY_ORDER = ["urgent", "high", "medium", "low", "none"];
 const WIDTHS = { status: "24px", priority: "24px", title: "minmax(0, 1fr)", labels: "132px", project: "112px", created: "76px", updated: "76px", due: "76px", assignees: "64px", actions: "28px" };
@@ -1256,7 +1257,7 @@ const tasksPanel = {
       if (!canEdit(task, api.getActor())) throw new Error("You do not have permission to edit this item.");
       if (task.source?.path) await assertNoteAccess(this.plugin.app, api, task.source.path, { action: "edit", doc: docPolicyOf(task) });
       if (!expectedHeads || !same(expectedHeads, task.heads)) throw new Error("The task changed since it was displayed. Review its current column and retry the move.");
-      if (inlineTask(task)) throw new Error("This todo line takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.");
+      if (inlineTask(task)) throw new Error(INLINE_PARENT);
       if (!parent || conflicted(parent) || MENTION_KINDS.includes(parent.nativeKind)) throw new Error("Only a formal task can hold subtasks.");
       if (parentId === id || descendantsOf(id, snapshot.tasks).has(parentId)) throw new Error("A task cannot become a subtask of itself or of one of its own subtasks.");
       if (guard) guard.before = task.heads;
@@ -1312,7 +1313,7 @@ const tasksPanel = {
       if (!canEdit(task, api.getActor())) throw new Error("You do not have permission to edit this item.");
       if (task.source?.path) await assertNoteAccess(this.plugin.app, api, task.source.path, { action: "edit", doc: docPolicyOf(task) });
       if (!same(expectedHeads, task.heads)) throw new Error("The task changed since it was displayed. Review its current column and retry the move.");
-      if (inlineTask(task)) throw new Error("This todo line takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.");
+      if (inlineTask(task)) throw new Error(INLINE_PARENT);
       if (guard) guard.before = task.heads;
       if (task.values.parentId) await api.mutate("task", id, { parentId: "" }, { expectedHeads });
       else if (guard) guard.noop = true;

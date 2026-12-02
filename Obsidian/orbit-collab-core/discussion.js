@@ -925,7 +925,7 @@ function renderDiscussion(parent, options = {}) {
   }
 
   function buildRow(row, base, layout) {
-    const { entry, hidden } = row, { record, depth, parentRecord, kind } = entry, id = record.id;
+    const { entry, hidden } = row, { record, depth, kind } = entry, id = record.id;
     const el = doc.createElement("article"); el.className = "orbit-discussion-comment";
     const state = { id, el, main: null, controls: [], time: null, body: null, edit: null, confirm: null, undo: null, more: null, live: false, article: kind !== "pending" && !record.receiptHidden, formKey: formKeyOf(id) };
     el.classList.toggle("is-reply", depth > 0); el.classList.toggle("is-deep", depth > MAX_DEPTH);
@@ -981,7 +981,7 @@ function renderDiscussion(parent, options = {}) {
     } else loadingKit().markPending(state.el);
   }
   function buildLiveRow(state, row, base, layout, avatar) {
-    const { record, depth, parentRecord } = row.entry, { api, members, actor } = base, id = record.id, main = state.main, login = record.values.owner;
+    const { record, depth, parentRecord } = row.entry, { api, members } = base, id = record.id, main = state.main, login = record.values.owner;
     try { api?.renderPerson?.(avatar, login, { members }); } catch {}
     state.live = true;
     const meta = node(main, "div", "orbit-discussion-meta");
@@ -1030,7 +1030,7 @@ function renderDiscussion(parent, options = {}) {
       const edit = action(tools, "pencil", "Edit", () => {
         if (draft.editId === record.id) { editEditor?.focus(); return; }
         if (draft.editId && draft.editText !== (draft.editOriginal ?? "")) {
-          draft.editDrafts = { ...(draft.editDrafts || {}), [draft.editId]: draft.editText };
+          draft.editDrafts = { ...draft.editDrafts, [draft.editId]: draft.editText };
         }
         const original = record.values.text || "", savedDraft = draft.editDrafts?.[record.id];
         draft.editId = record.id; draft.editOriginal = original;

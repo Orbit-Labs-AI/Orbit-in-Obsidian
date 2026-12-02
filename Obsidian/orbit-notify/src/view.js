@@ -334,7 +334,7 @@ class ReminderView extends ItemView {
     list.addEventListener("touchstart", () => { this.gripping = true; moved(); }, { passive: true });
     for (const name of ["touchend", "touchcancel"]) list.addEventListener(name, release, { passive: true });
     list.addEventListener("mousedown", event => { if (event.button === 1 && event.target.closest?.(".orbit-notify-row")) event.preventDefault(); });
-    list.addEventListener("pointerdown", event => {
+    list.addEventListener("pointerdown", () => {
       try { this.pressSelection = String(list.ownerDocument.getSelection?.() || ""); } catch { this.pressSelection = ""; }
       this.pressing = true; moved();
       const doc = list.ownerDocument, up = () => { doc.removeEventListener("pointerup", up, true); doc.removeEventListener("pointercancel", up, true); setTimeout(() => { this.pressing = false; }, 0); };
@@ -618,7 +618,7 @@ class ReminderView extends ItemView {
     pane.end?.disconnect(); pane.end = null;
   }
   resetPanes() {
-    const seenPanes = new Set([...this.panes.values()]);
+    const seenPanes = new Set(this.panes.values());
     if (this.tabBoxes) {
       for (const entry of this.tabBoxes.values()) {
         for (const pane of entry.panes.values()) seenPanes.add(pane);

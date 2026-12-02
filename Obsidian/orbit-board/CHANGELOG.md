@@ -3,6 +3,7 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
+
 Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.13).
 
 ### Development build 0.1.0-dev.13
@@ -93,6 +94,7 @@ Toward Orbit Collab 0.1.0 (not released; the changes below are part of its devel
 - **The Bases view on the UI kit (0.1.0-dev.6).** The Orbit Board view of a Base lists its task notes as the kit's rows: the done box, the title (a click or Enter on the row opens the task), the state in words with its colour (it showed the raw status ID), the assignees and, on hover, the button that opens the task's note.
 
 ## 0.0.9 — 2026-10-29
+
 Released with Orbit Collab 0.0.9. Round "Feature 3": Related to me by default, folded and time-ordered Mentions and Discussions, admin controls.
 
 - **Related to me by default.** Every tab (Tasks, Mentions & requests, Reviews, Decisions, Posts) starts on **Related to me**, and **Reset filters** returns to it. It follows Orbit Identity's current account, also when that becomes known after the Board opened or changes. The toggle reads **Related to me** on every tab; on Tasks it means assigned to you, owned (created) by you, or listing you among its editors; on Mentions it still means mentions of you; on Decisions a vote open to everyone (no voter list) counts for every member. Links that open one item (a discussion, a review card) switch that tab to **All** only when **Related to me** would hide it.
@@ -101,9 +103,11 @@ Released with Orbit Collab 0.0.9. Round "Feature 3": Related to me by default, f
 - **Admins.** The team's admins (its maintainers) close task and decision discussions like the person in charge, resolve or reopen document threads others started, archive and unarchive every decision and change every task's permissions. Changes that write into another member's item stay disabled, with the waiting members in the tooltip, until every member runs Orbit Collab 0.0.9 or later.
 
 ## 0.0.8 — 2026-10-29
+
 Released with Orbit Collab 0.0.8. The build includes the shared fixes for store layout 2 (member folders, history packing), the property model's new notification properties and the shared translations; Board itself did not change.
 
 ## 0.0.7 — 2026-10-29
+
 Round "Feature 2", with the maintainer's review decisions: the person in charge can resolve a whole discussion, and a new subtask follows its parent's lane.
 
 - **Resolve discussion.** The person in charge of a task (its owner or an assignee) or of a decision (its owner) can close the whole discussion with **Resolve discussion**, also while other members' conversations are still open: it resolves the conversations they started and, unless one of them is already the newest comment, adds a resolved closing note ("Marked this discussion as resolved."), and the discussion moves to Resolved. Any newer comment, a reply included, reopens it; while it is closed, only the member who closed it has **Reopen**, which reopens the closing note. Other members still resolve only their own conversations.
@@ -111,6 +115,7 @@ Round "Feature 2", with the maintainer's review decisions: the person in charge 
 - **License.** The build's license notice names Orbit Labs.
 
 ## 0.0.6 — 2026-10-29
+
 Round "Feature 2": resolved discussions move to Resolved, tasks nest by drag, related items become sortable lists, and mentions link to existing tasks.
 
 - **Author.** The plugin's author is Orbit Labs; Obsidian's plugin list no longer says "Orbit Labs contributors".
@@ -121,9 +126,11 @@ Round "Feature 2": resolved discussions move to Resolved, tasks nest by drag, re
 - **Store layout.** Follows the collaboration store's layout: from `Agent/collaboration/` to `collaboration/` at the vault root once the team moves the store (the task Bases, earlier task notes and decision notes).
 
 ## 0.0.5 — 2026-10-27
+
 Released with Orbit Collab 0.0.5. The build includes the shared translation that Orbit Sync's new status line uses; Board itself did not change.
 
 ## 0.0.4 — 2026-10-26
+
 Round 6 ("Bug Fix 3"): task relations no longer break when a document or task is renamed.
 
 ### Fixed
@@ -134,6 +141,7 @@ Round 6 ("Bug Fix 3"): task relations no longer break when a document or task is
 - Properties that Board writes (member task notes, new documents) follow the standard order.
 
 ## 0.0.3 — 2026-10-23
+
 ### Changed
 
 - **View options** can be team settings: where Orbit Sync shares them, a change applies to open boards at once, without a reload. No stored option names a member, so one shared setting still shows every member their own panels. On a member's device, **View options** says "Team view · changes this session are not saved" and adjustments last for the session only.
@@ -254,7 +262,7 @@ First release of Orbit Board: personal tasks, mentions, reviews, decisions and d
 
 The earlier unreleased 0.0.1 entries below are retained as implementation history; the 0.0.2 notes above supersede changed defaults and behavior.
 
-### Added
+### Added in 0.0.1
 
 - Initial `0.0.1` desktop Obsidian plugin, with a theme-native board, ribbon action and commands backed by the separate Orbit Identity v1 provider.
 - Status and assignee columns; search, member, status, priority, label, project and cycle filters; My tasks; manual-rank, priority and due-date sorting; shared saved views with owner-only updates.

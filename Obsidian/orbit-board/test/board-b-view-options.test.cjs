@@ -91,7 +91,7 @@ test("A group's fold comes from this visit, else this device, else the team's de
   t.after(() => f.cleanup());
   const key = "decisions:archived";
   assert.equal(f.view.isFolded(key, "decisions", true), true);
-  f.plugin.data = { ...(f.plugin.data || {}), archivedOpen: true };
+  f.plugin.data = { ...f.plugin.data, archivedOpen: true };
   assert.equal(f.view.isFolded(key, "decisions", true), false);
   f.view.setFolded(key, true, "decisions");
   assert.equal(f.view.isFolded(key, "decisions", true), true);

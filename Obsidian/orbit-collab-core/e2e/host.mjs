@@ -65,7 +65,7 @@ export class Cdp {
     this.socket = socket; this.next = 0; this.pending = new Map(); this.listeners = new Map(); this.closed = false;
     socket.onmessage = event => {
       const message = JSON.parse(event.data);
-      if (message.id && this.pending.has(message.id)) { const { resolve, reject } = this.pending.get(message.id); this.pending.delete(message.id); message.error ? reject(new Error(`${message.error.message} ${message.error.data || ''}`)) : resolve(message.result); }
+      if (message.id && this.pending.has(message.id)) { const { resolve, reject } = this.pending.get(message.id); this.pending.delete(message.id); if (message.error) reject(new Error(`${message.error.message} ${message.error.data || ''}`)); else resolve(message.result); }
       else if (message.method) for (const fn of this.listeners.get(message.method) || []) fn(message.params, message.sessionId || null);
     };
     socket.onclose = () => { this.closed = true; for (const { reject } of this.pending.values()) reject(new Error('CDP socket closed')); this.pending.clear(); };

@@ -445,7 +445,7 @@ class CreateDecisionModal extends Modal {
     if (!this.summaryEl) return;
     const parts = [];
     if (this.modeInput?.value === "multiple") parts.push(t("Multiple choices"));
-    try { if (this.deadlineInput?.value) parts.push(t("Closes {date}", { date: dateLabel(deadlineIso(this.deadlineInput.value, this.deadlineTime?.value)) })); } catch (_) {}
+    try { if (this.deadlineInput?.value) parts.push(t("Closes {date}", { date: dateLabel(deadlineIso(this.deadlineInput.value, this.deadlineTime?.value)) })); } catch {}
     if (this.eligible?.length) parts.push(t("{count} can vote", { count: this.eligible.length }));
     const priority = this.priorityInput?.value;
     if (priority && priority !== "none") parts.push(t(PRIORITY_LABELS[priority]));
@@ -613,7 +613,7 @@ class CreateDecisionModal extends Modal {
     this.plugin.modals.delete(this);
     this.contentEl.replaceChildren();
     if (restore) {
-      try { restore.focus?.(); } catch (_) {}
+      try { restore.focus?.(); } catch {}
     }
   }
 }

@@ -172,7 +172,7 @@ function resizeLink(text, width, short) {
 }
 
 function sameUrl(a, b) {
-  try { return new URL(a).href === new URL(b).href; } catch (_) { return a === b; }
+  try { return new URL(a).href === new URL(b).href; } catch { return a === b; }
 }
 
 function safeUrl(value, hosts) {
@@ -180,7 +180,7 @@ function safeUrl(value, hosts) {
     const url = new URL(value);
     if (hosts ? url.protocol !== 'https:' || !hosts.includes(url.hostname) : !/^https?:$/.test(url.protocol)) return null;
     return url.href;
-  } catch (_) {
+  } catch {
     return null;
   }
 }

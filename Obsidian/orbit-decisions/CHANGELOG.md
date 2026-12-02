@@ -3,6 +3,7 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
+
 Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.12).
 
 ### Development build 0.1.0-dev.12
@@ -58,6 +59,7 @@ Toward Orbit Collab 0.1.0 (not released; the changes below are part of its devel
 - **Buttons on the suite's UI kit (0.1.0-dev.6).** Every button of the card, the decision dialog, Browse decisions, New decision, the quick vote and the Undo notices is the kit's button in one variant (primary, secondary, quiet, danger, link) at the kit's sizes (28 px, small 24 px). Dialog footers put the alternative on the left and Cancel, then the primary action, on the right; the trash arms as a red fill and still needs a second click; the quick vote's **Start voting** carries its shortcut; the reviewed page, linked items and a newer decision open from kit links; loading older decisions shows a spinner; a focused button shows one focus ring instead of two. A superseded decision's banner names the newer decision with a link that wraps with its sentence.
 
 ## 0.0.9 — 2026-10-29
+
 Released with Orbit Collab 0.0.9. Round "Feature 3": admins manage others' decisions, and `api.vote` lets Notify cast a ballot.
 
 - **`api.vote(id, choices)`** casts your ballot from Notify's To-do with the dialog's checks (voting now, eligible, current options, no Other); a review decision is answered on its page instead.
@@ -67,20 +69,25 @@ Released with Orbit Collab 0.0.9. Round "Feature 3": admins manage others' decis
 - Agent requests follow the same rules; a write that waits fails with `admin-wait`. Decisions configures the shared permission checks with Identity's `isAdmin` on load.
 
 ## 0.0.8 — 2026-10-29
+
 Released with Orbit Collab 0.0.8. The build includes the shared fixes for store layout 2 (member folders, history packing), the property model's new notification properties and the shared translations; Decisions itself did not change.
 
 ## 0.0.7 — 2026-10-29
+
 Released with Orbit Collab 0.0.7. The build includes the shared discussion state (comments.js `topicState`: a discussion closed by its person in charge counts as resolved), the translations of Board's **Resolve discussion** and the license notice that names Orbit Labs; Decisions itself did not change.
 
 ## 0.0.6 — 2026-10-29
+
 Round "Feature 2": Decisions follows the new store layout.
 
 - **Store layout.** Decision notes and the checks that keep votes out of the store follow the collaboration store's layout: from `Agent/collaboration/` to `collaboration/` at the vault root once the team moves the store.
 
 ## 0.0.5 — 2026-10-27
+
 Released with Orbit Collab 0.0.5. The build includes the shared translation that Orbit Sync's new status line uses; Decisions itself did not change.
 
 ## 0.0.4 — 2026-10-26
+
 Round 6 ("Bug Fix 3"): page links follow moved pages.
 
 ### Fixed
@@ -210,7 +217,7 @@ First release of Orbit Decisions: attributed votes started in place, with result
 
 The earlier unreleased 0.0.1 entries below are retained as implementation history; the 0.0.2 notes above supersede changed defaults and behavior.
 
-### Added
+### Added in 0.0.1
 
 - Initial unreleased 0.0.1 desktop Obsidian plugin, requiring Obsidian 1.5.0+ and the live Orbit Identity v1 provider.
 - Theme-native `orbit-decision` fenced JSON references, with the same interactive renderer available in standalone decision modals and through `api.version = 1` / `api.openDecision(id)`.

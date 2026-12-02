@@ -1,6 +1,16 @@
 # Changelog
 
-English | [简体中文](CHANGELOG.zh-CN.md)
+English | [简体中文](./CHANGELOG.zh-CN.md)
+
+## 0.0.8 — 2026-12-02
+
+### Added
+
+- `npm run link-host-types` and a `tsconfig.json` let an editor or language server check the TypeScript example against the installed Pi SDK.
+
+### Changed
+
+- The CLI tests keep their `subprocess.run` stub in `self.subprocess_run` instead of shadowing `TestCase.run`, and one invalid-sound case uses `/etc/file`. The banner branch of `main()` is one condition. The guides' language links and tables follow the repository's Markdown rules. Notification behavior and settings are unchanged.
 
 ## 0.0.7 — 2026-11-27
 

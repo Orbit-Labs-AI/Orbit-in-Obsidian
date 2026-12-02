@@ -160,7 +160,7 @@ function computeChanges(commits, path) {
     open.path = entry.path; open.head = commit.sha; open.last = commit.at; open.at = commit.at; open.session = session || open.session; open.commits++;
     if (entry.status === "D") open = null;
   }
-  return changes.reverse().map(({ last, session, at, firstAt, ...change }) => ({ ...change, at: new Date(at).toISOString(), firstAt: new Date(firstAt).toISOString() }));
+  return changes.reverse().map(({ last: _last, session: _session, at, firstAt, ...change }) => ({ ...change, at: new Date(at).toISOString(), firstAt: new Date(firstAt).toISOString() }));
 }
 async function readHistory(app, path, { limit = LIMIT, git: given = null } = {}) {
   const count = Number.isSafeInteger(limit) && limit > 0 ? limit : LIMIT;

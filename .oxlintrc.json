@@ -1,0 +1,21 @@
+{
+  "rules": {
+    "no-control-regex": "off",
+    "unicorn/no-new-array": "off",
+    "unicorn/prefer-string-starts-ends-with": "off"
+  },
+  "overrides": [
+    {
+      "files": ["Obsidian/**"],
+      "rules": { "unicorn/no-useless-spread": "off" }
+    },
+    {
+      "files": ["Obsidian/orbit-collab-core/e2e/**"],
+      "rules": { "no-eval": "off" }
+    },
+    {
+      "files": ["Obsidian/orbit-collab-core/test/helpers/**"],
+      "rules": { "unicorn/no-thenable": "off" }
+    }
+  ]
+}

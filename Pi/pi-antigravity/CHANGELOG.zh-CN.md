@@ -1,6 +1,20 @@
 # 更新日志
 
-[English](CHANGELOG.md) | 简体中文
+[English](./CHANGELOG.md) | 简体中文
+
+## 0.0.2 — 2026-12-02
+
+### 新增
+
+- 新增 `npm run link-host-types`，调用已有的宿主类型链接脚本，让编辑器或语言服务器通过 `tsconfig.json` 解析 Pi SDK。
+
+### 修复
+
+- 把 ACP 活动渲染器 `switch` 中间的三个参数辅助函数（`callIdArg`、`acpFileArg`、`acpQueryArg`）移到模块层级。它们此前声明在 `tool_start` 分支的 `return` 之后；行为不变，`tool_start` 分支现在在返回处结束。
+
+### 变更
+
+- 清除剩余静态检查问题，行为不变：会取消或结算条目的循环改为遍历集合的具名快照，删除未使用的代数计数器和文件标志，去掉多余的空列表判断，影子工具的参数类型改为 `unknown`。
 
 ## 0.0.1 — 2026-12-02
 

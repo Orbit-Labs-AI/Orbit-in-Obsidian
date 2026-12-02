@@ -45,7 +45,7 @@ function diagnose(plugin, level, event, ms, data) {
       plugin.diagnosticsAttached = sink;
     }
     sink.push({ plugin: name, build: plugin.manifest?.version, level, event, ms, data });
-  } catch (_) {
+  } catch {
     plugin.diagnosticsAttached = null;
   }
 }
@@ -154,7 +154,7 @@ class TweetCardPlugin extends Plugin {
   async moveCache(data) {
     try {
       await this.app.vault.adapter.write(this.cachePath(), this.store.serialize());
-      const { cache, ...rest } = data;
+      const { cache: _cache, ...rest } = data;
       await this.saveData(rest);
     } catch (error) {
       diagnose(this, 'warn', 'tweet-card.cache-move', undefined, { name: error?.name });
@@ -190,13 +190,13 @@ class TweetCardPlugin extends Plugin {
 
   identityLanguage() {
     let language;
-    try { language = this.app.plugins?.plugins?.[IDENTITY_PLUGIN]?.api?.preferences?.()?.language; } catch (_) { return null; }
+    try { language = this.app.plugins?.plugins?.[IDENTITY_PLUGIN]?.api?.preferences?.()?.language; } catch { return null; }
     return typeof language === 'string' && language ? (/^zh/i.test(language) ? 'zh' : 'en') : null;
   }
 
   teamSettings() {
     let info;
-    try { info = this.app.plugins?.plugins?.[SYNC_PLUGIN]?.api?.teamSettings?.(this.manifest.id); } catch (_) { return null; }
+    try { info = this.app.plugins?.plugins?.[SYNC_PLUGIN]?.api?.teamSettings?.(this.manifest.id); } catch { return null; }
     if (!info || typeof info !== 'object' || !info.managed) return null;
     const list = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string') : []);
     const names = (key) => ['settings', `settings.${key}`];
@@ -266,7 +266,7 @@ class TweetCardPlugin extends Plugin {
     if (!adapter || typeof adapter.exists !== 'function') return;
     for (const path of MANAGED_MARKERS) {
       let found = false;
-      try { found = await adapter.exists(path); } catch (_) { found = false; }
+      try { found = await adapter.exists(path); } catch { found = false; }
       if (this.unloaded) return;
       if (!found) continue;
       if (!this._managedVault) {
@@ -490,7 +490,7 @@ class TweetCardPlugin extends Plugin {
   }
 
   projectsConnected() {
-    try { return this.app.plugins?.plugins?.[PROJECTS_PLUGIN]?.api?.connected?.() === true; } catch (_) { return false; }
+    try { return this.app.plugins?.plugins?.[PROJECTS_PLUGIN]?.api?.connected?.() === true; } catch { return false; }
   }
 
   projectsChanged(detail) {

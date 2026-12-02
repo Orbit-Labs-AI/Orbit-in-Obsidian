@@ -137,7 +137,7 @@ function escapeInlineHtml(markdown) {
 
 function collectElements(root) {
   const seen = new Set(), out = [];
-  const stack = [...Array.from(root.children || [])].reverse();
+  const stack = Array.from(root.children || []).reverse();
   while (stack.length) {
     const el = stack.pop();
     if (!el || seen.has(el)) continue;

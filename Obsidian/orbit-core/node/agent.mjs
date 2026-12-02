@@ -5,7 +5,7 @@ import { realpathSync } from 'node:fs';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, posix, resolve, win32 } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const defaultExecFile = promisify(run);
@@ -198,9 +198,9 @@ export async function runAgentBridge({
     resultRead = true;
     const payload = JSON.parse(text);
     if (!payload.ok) {
-      throw Object.assign(new Error(typeof payload.error === 'string' ? payload.error : String(payload.error ?? 'Unknown error')), {
-        code: typeof payload.code === 'string' ? payload.code : '',
-      });
+      const error = new Error(typeof payload.error === 'string' ? payload.error : String(payload.error ?? 'Unknown error'));
+      error.code = typeof payload.code === 'string' ? payload.code : '';
+      throw error;
     }
     const output = payload.result ?? null;
     log(JSON.stringify(output, null, 2));

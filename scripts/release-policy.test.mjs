@@ -154,6 +154,14 @@ test('rejects unsynchronized lock root and other manifests', t => {
   f.write(lock, JSON.stringify({ version: '0.0.3' })); f.commit();
   assert.throws(() => f.check(), /must match/);
 });
+test('the repository lint settings may accompany a tool release', t => {
+  const f = fixture(t); f.tool('pi-metrics', '0.0.1');
+  for (const file of ['.pi-lens.json', '.oxlintrc.json', '.markdownlint.jsonc', '.markdownlint-cli2.jsonc', '.yamllint.yaml']) f.write(file, '{}\n');
+  f.commit();
+  assert.equal(f.check({ branch: 'pi-metrics' }).version, '0.0.1');
+  f.write('.eslintrc.json', '{}\n'); f.commit();
+  assert.throws(() => f.check({ branch: 'pi-metrics' }), /Unregistered/);
+});
 test('requires both changelogs and rejects unregistered tool paths', t => {
   const f = fixture(t); f.tool('rich-markdown', '0.0.4');
   fs.unlinkSync(path.join(f.cwd, 'Pi/rich-markdown/CHANGELOG.zh-CN.md')); f.commit();

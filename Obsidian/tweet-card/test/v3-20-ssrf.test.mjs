@@ -4,7 +4,7 @@ import http from "node:http";
 import test from "node:test";
 import { loadPlugin } from "./load-plugin.mjs";
 
-const { fetchable, request } = loadPlugin(["fetchable", "request"]);
+const { fetchable } = loadPlugin(["fetchable", "request"]);
 
 test("V3-20: fetchable blocks IPv6-mapped IPv4, NAT64, 6to4, Teredo, benchmark, carrier-grade, and documentation IPs", () => {
   const blocked = [

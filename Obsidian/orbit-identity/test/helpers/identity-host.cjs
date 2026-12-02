@@ -85,7 +85,7 @@ function obsidianModule(state) {
     addCommand(command) { this.commands.set(command.id, command); }
     addStatusBarItem() { const element = new Element(); this.statusItems.push(element); return element; }
     addSettingTab(tab) { this.settingTab = tab; }
-    async loadData() { if (state.loadDataGate) await state.loadDataGate; return { language: "en", ...(state.settings || {}) }; }
+    async loadData() { if (state.loadDataGate) await state.loadDataGate; return { language: "en", ...state.settings }; }
     async saveData(data) { state.settingsWrites.push(data); }
     unload() { this.onunload(); for (const cleanup of this.cleanups.splice(0)) cleanup(); }
   }

@@ -83,7 +83,7 @@ function taskPlan(cal) {
   ];
 }
 
-export async function seedTeam({ env, hosts, say, cal }) {
+export async function seedTeam({ hosts, say, cal }) {
   const { maint, bob1: bob } = hosts, seed = { cal, team: TEAM, pages: Object.fromEntries(Object.entries(PAGES).map(([key, value]) => [key, typeof value === 'function' ? value(cal) : value])) };
   const folders = Object.entries(TEAM.names).map(([login, name]) => `团队/${name} (@${login})`);
   for (const host of [maint, bob]) {
@@ -175,7 +175,7 @@ export async function seedTeam({ env, hosts, say, cal }) {
   await syncAll(hosts, 2);
   const rows = await until(async () => {
     await bob.eval(async () => { try { await window.app.plugins.plugins['orbit-notify'].api.refresh(); } catch {} return true; });
-    const list = await bob.eval(async () => { try { return await window.app.plugins.plugins['orbit-notify'].api.request({ operation: 'notify.list' }); } catch (error) { return null; } });
+    const list = await bob.eval(async () => { try { return await window.app.plugins.plugins['orbit-notify'].api.request({ operation: 'notify.list' }); } catch { return null; } });
     const found = (list?.activity || []).filter(row => row.kind === 'mention' || (row.kind === 'edit' && row.sender === 'maint'));
     return found.some(row => row.kind === 'mention') ? found : null;
   }, { tries: 30, wait: 2000, label: 'the mention in bob1\'s notifications' }).catch(error => { say(`note: ${error.message}`); return []; });

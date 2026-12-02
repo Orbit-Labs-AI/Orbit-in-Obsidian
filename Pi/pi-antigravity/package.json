@@ -1,6 +1,6 @@
 {
   "name": "@orbit-labs-ai/pi-antigravity",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
@@ -47,6 +47,7 @@
   "scripts": {
     "check": "node scripts/typecheck.mjs",
     "typecheck": "node scripts/typecheck.mjs",
+    "link-host-types": "node scripts/link-host-types.mjs",
     "test": "node --test test/*.test.mjs",
     "test:package": "node --test test/package.test.mjs"
   },

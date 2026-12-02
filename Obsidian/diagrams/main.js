@@ -2458,7 +2458,7 @@ module.exports = {
 "diagrams/src/pele.js": (module, exports) => {
 'use strict';
 
-const { FONT_SIZE, MIN_CHART, REDRAW_SHIFT, SVG_NS, ZOOM_STYLES, SLOW_MS, diagnose } = __orbitUse("diagrams/src/constants.js");
+const { MIN_CHART, REDRAW_SHIFT, SVG_NS, ZOOM_STYLES, SLOW_MS, diagnose } = __orbitUse("diagrams/src/constants.js");
 const { FRONT_MATTER } = __orbitUse("diagrams/src/width.js");
 const { unquote, parseHeatmap, svgEl, drawHeatmap, forgetTextWidths } = __orbitUse("diagrams/src/heatmap.js");
 
@@ -3611,7 +3611,7 @@ function crop(svg) {
   if (svg.__orbitBox) return true;
   const vb = svg.viewBox?.baseVal;
   let x = 0, y = 0, w = parseFloat(svg.getAttribute('width')) || 0, h = parseFloat(svg.getAttribute('height')) || 0;
-  if (vb && vb.width && vb.height) ({ x, y, width: w, height: h } = vb);
+  if (vb && vb.width && vb.height) { ({ x, y, width: w, height: h } = vb); }
   if (!w || !h) return false;
   const lifelines = [...svg.querySelectorAll('line.actor-line')];
   for (const line of lifelines) line.style.display = 'none';

@@ -516,7 +516,7 @@ class CommentsService {
   }
   confirm(root, result, doc, hash, memberSet = null, precomputedHints = null) {
     const device = this.deviceId(), rawHints = this.hints.get(root.id);
-    const recent = rawHints.length > 0 && rawHints.some(hint => hint.device !== device && Date.now() - Date.parse(hint.at) < QUIET_MS);
+    const recent = rawHints.some(hint => hint.device !== device && Date.now() - Date.parse(hint.at) < QUIET_MS);
     if (result.status !== "attached" || result.exact || !result.strong || recent || root.values.resolved || root.values.anchor?.kind !== "range" || root.values.owner !== this.plugin.getActor()
       || this.reproducible(root, doc, result, precomputedHints || this.hintsFor(root, doc, memberSet))) { this.clearConfirmation(root.id); return; }
     const key = `${hash}:${result.from}:${result.to}`, seen = this.confirmations.get(root.id);

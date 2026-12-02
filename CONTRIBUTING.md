@@ -84,7 +84,7 @@ English is the default for source identifiers, filenames, code comments, user-fa
 The repository root, **every current and future tool**, and any adapter with its own README must include both:
 
 | File | Language | Role |
-|---|---|---|
+| --- | --- | --- |
 | `README.md` | English | The default entry point on GitHub and locally |
 | `README.zh-CN.md` | Simplified Chinese | A complete counterpart, not a summary or a redirect |
 

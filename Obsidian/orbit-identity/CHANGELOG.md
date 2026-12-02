@@ -3,6 +3,7 @@
 English | [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
+
 Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.13). Development builds carry the build stamp `<version>+<date>-dev[.N]` in device records; 0.1.0-dev.13 is `0.0.9+2026.12.02-dev.13`.
 
 ### Development build 0.1.0-dev.13
@@ -97,6 +98,7 @@ Toward Orbit Collab 0.1.0 (not released; the changes below are part of its devel
 - **`api.journalRevision()` (0.1.0-dev.4).** A value that changes whenever `list` or `get` of a journal kind could return something else (a new projection or other admins), so views can reuse one listing per redraw.
 
 ## 0.0.9 — 2026-10-29
+
 Carries Orbit Collab 0.0.9: device records name the suite build `0.0.9+2026.10.29`. Round "Feature 3": the admin role and to-dos for every open decision.
 
 - **Open decisions always have a to-do.** Changes requested on an agent page (no member in `Author`) remind the owner of its review decision, the member whose agent asked for the review, to revise it. A vote without a deadline that every eligible member answered reminds its owner to end it (`decision-close`). `reminders.list` lists that new category only when the request names it in `accept`, because older inboxes reject unknown categories.
@@ -106,6 +108,7 @@ Carries Orbit Collab 0.0.9: device records name the suite build `0.0.9+2026.10.2
 - **A store move that keeps people's pages.** Moving the store keeps the README pages and `tasks.base` that someone wrote or changed, in place of the pages Orbit writes, points the relative links of moved notes where their targets went, and lists the links that resolve nowhere in the team settings, in the move's notice and in `store.status` (`last.unresolved`). The tidy pass on every device follows the same rules.
 
 ## 0.0.8 — 2026-10-29
+
 Carries Orbit Collab 0.0.8: device records name the suite build `0.0.8+2026.10.29`. Round "Bug Fix 4": member folders and history packing work in store layout 2.
 
 - **Member folders in layout 2.** Creating tasks and keeping member folders no longer fail with "A member-folder path is excluded by the shared scope" when the scope excludes `collaboration/`.
@@ -113,9 +116,11 @@ Carries Orbit Collab 0.0.8: device records name the suite build `0.0.8+2026.10.2
 - **Properties.** The property model knows Notify's `orbit_notify_round`, `orbit_notify_senders` and `orbit_notify_rewrites`.
 
 ## 0.0.7 — 2026-10-29
+
 Carries Orbit Collab 0.0.7: device records name the suite build `0.0.7+2026.10.29`. The build includes the shared translations of Board's **Resolve discussion** and the license notice that names Orbit Labs.
 
 ## 0.0.6 — 2026-10-29
+
 Carries Orbit Collab 0.0.6: device records name the suite build `0.0.6+2026.10.29`. Round "Feature 2": contributions follow the net change, every note keeps its dates, and the UI kit gains sortable lists and section panes.
 
 - **Contributions follow the net change.** When you edit a note, you join `Author` and `updated` becomes today only while the text differs from how it was before your first change; undoing or deleting what you typed takes both back (the front matter returns byte for byte when nobody touched it meanwhile). An editing episode ends when the note closes, after 30 quiet minutes, or when its text changes from outside, such as a pull.
@@ -126,12 +131,14 @@ Carries Orbit Collab 0.0.6: device records name the suite build `0.0.6+2026.10.2
 - **A safe store move.** Moving the store waits until every recently active device of each member runs Orbit Collab 0.0.6, and names the devices still waiting; a move that stopped half way can always be finished; when an older device still writes the old folder, the newer copy of its own state is kept. Read marks and other account state from your other devices stay after the layout switches.
 
 ## 0.0.5 — 2026-10-27
+
 Carries Orbit Collab 0.0.5: device records name the suite build `0.0.5+2026.10.27`. The build also includes the shared translation that Orbit Sync's new status line uses.
 
 - **A fixed status bar order.** The Orbit items now keep one place at the right end of the status bar, also after a plugin reloads: your name, then the to-do count, then Orbit Sync, with a little space before the group. The document priority badge sits right after the note's own items (backlinks, word count).
 - **One reminder count.** The reminder count is now a fallback: while Orbit Notify runs it is hidden, and Notify's **To-do** count (the open to-dos of its To-do tab) shows instead. Before, Identity's count also included reminders you had archived in Notify, so it could read 16 while Notify listed 10. Without Notify it shows as before, now labelled **Reminders: {count}** (without the repeated "Orbit").
 
 ## 0.0.4 — 2026-10-26
+
 Round 6 ("Bug Fix 3"): authors follow edits and can be chosen by everyone who may edit a note, and document properties follow one standard order.
 
 ### Added
@@ -147,6 +154,7 @@ Round 6 ("Bug Fix 3"): authors follow edits and can be chosen by everyone who ma
 - Orbit writes properties in the standard order everywhere. The setting **Automatically attribute locally created notes** is now **Automatically record document authors** and also covers edits.
 
 ## 0.0.3 — 2026-10-23
+
 ### Changed
 
 - Reminder receipts belong to your account: acknowledging a reminder on one device archives it on every device of your login (account state `Agent/collaboration/accounts/<login>/identity--<device>.json`). Each device copies its earlier `reminders.json` receipts once and keeps the old file; receipts of reminders that still apply no longer expire. The inbox button now reads **Acknowledge**.
@@ -183,7 +191,7 @@ First release of Orbit Identity: Git attribution, the member roster, mentions, r
 - Alignment pass in the shared Orbit UI kit: alignment tokens (`--orbit-ui-inset`, `--orbit-ui-section-gap`, `--orbit-ui-label-width`, `--orbit-ui-line`, `--orbit-ui-avatar`, `--orbit-ui-indent`, `--orbit-ui-list-indent`) and `mod-flush` for quiet buttons that start a line; rendered lists hang their bullets, numbers and checkboxes on the text edge; group chevrons sit on the edge; property labels center on their value's first line; the date and member pickers share one edge for fields, highlights and labels.
 - Decision reminders follow the vote as every device computes it; nothing is written at a deadline. Votes are requested until voting ends (under decision format 2 also during a 3-day step, and each step tells the tie-breaker the new end). Once voting ended, the tie-breaker (or the owner when there is none) hears about a tie that waits for them and, under format 1, about a vote nobody or too few answered; the owner and the eligible members get one notice that voting ended, without the result, instead of the owner's daily deadline reminder. A voter whose ballot an edit affected is asked to review the decision and vote again.
 
-### Added
+### Added (team settings and devices)
 
 - Team settings and decision format 2: `api.team()`, `api.setTeam({tieBreaker?, decisionFormat?, force?})` and the JSON requests `team.get` and `team.set` read and write `Agent/collaboration/team.json` (the tie-breaker and the decision format). Identity reads the file on every refresh and hands it to the journal, which accepts decision edits, links and tie-breaks always and writes them only under format 2. A missing or invalid file (also mid-merge, or one that resolves outside the vault) means format 1 with the last valid tie-breaker this device read (kept in local storage, `orbit-identity-team`; none on a device that never read one) plus a status issue. When the file names a tie-breaker, only that member changes it (anyone while it names none; while it is missing, the kept tie-breaker), and every write records `changedBy` and `changedAt`. Switching to format 2 records who and when, never goes back, and is refused while a member has no ready device unless `force: true`, and always while no members are known or the journal has diagnostics. Event `orbit-team:changed`.
 - Device readiness: after layout is ready each device records its build in `Agent/collaboration/devices/<login>--<device>.json` when that record is missing or the build changed (the random device ID stays in Obsidian's local storage, `orbit-identity-device`). `api.readiness()` returns `{ready, waiting, devices, members}`, with each member's devices and when each first recorded itself with its build (`recordedAt`); invalid records, and records that resolve outside the vault, are ignored with a status issue. Devices on older builds never record themselves.
@@ -263,7 +271,7 @@ First release of Orbit Identity: Git attribution, the member roster, mentions, r
 
 The earlier unreleased 0.0.1 entries below are retained as implementation history; the 0.0.2 notes above supersede changed defaults and behavior.
 
-### Added
+### Added in 0.0.1
 
 - Initial desktop Obsidian plugin source for version 0.0.1, with a theme-native identity status chip, keyboard-accessible dialogs, and local preferences.
 - GitHub login discovery exclusively through Git's noreply email, manual/focus identity refresh, and explicit member-card self-registration without roles or access claims.

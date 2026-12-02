@@ -124,7 +124,8 @@ export function armBackgroundWatch(opts: BackgroundWatchOptions): BackgroundWatc
 					prev.task = t;
 				}
 			}
-			for (const id of [...tracked.keys()]) {
+			const trackedIds = [...tracked.keys()];
+			for (const id of trackedIds) {
 				if (!seen.has(id)) tracked.delete(id);
 			}
 			if (!everSeen) {

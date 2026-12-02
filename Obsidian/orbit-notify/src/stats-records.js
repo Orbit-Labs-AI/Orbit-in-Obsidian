@@ -461,7 +461,7 @@ async function dayRecords(commits, { skip, skipFile: skipAttachment, moved = nul
   await builder.settle();
   builder.addFiles(files);
   const out = {};
-  for (const day of builder.days()) out[day] = { ...builder.record(day), ...(index?.get(day) || {}) };
+  for (const day of builder.days()) out[day] = { ...builder.record(day), ...index?.get(day) };
   return out;
 }
 

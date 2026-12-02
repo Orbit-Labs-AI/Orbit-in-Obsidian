@@ -61,7 +61,7 @@ Hidden items by default and the settings layout. The checks below were first run
 ### New automated coverage
 
 | File | Additional coverage |
-|---|---|
+| --- | --- |
 | `hidden.test.mjs` | Allowlist names/paths and exclusions; nested hidden boundaries; case-insensitive protected paths and custom configuration paths; invalid paths; adapter indexing, missing-file fallback, and hiding during an in-flight index |
 | `history.test.mjs` | Payload/version validation; exact property-value and property-name checks; ordered rule reversal and ambiguous conflicts; undo/redo; snapshot observation coverage and explicit absence; renames; same-time numeric sequence ordering; cyclic descriptions |
 | `persistence.test.mjs` | Full plugin operations with an in-memory adapter: reload and undo, two-device journal exchange and remote undo, failed rule/settings/journal writes, overlapping note/folder operations, initial snapshots, omitted unavailable metadata, stale rule/hidden-item drafts and restore previews, failed-predecessor settings queues and fresh retries, actual front-matter pre-write values, renames after property removal, interrupted journal tails, unreadable history, history-off guards, idempotent Git attributes, and timer-only Git notification |
@@ -79,7 +79,7 @@ A read-only AI review identified three additional edge cases. The parent reprodu
 Obsidian **1.14.4** on macOS, default theme, a fresh temporary vault, separate home/user-data directories and mock keychain. Only Split Explorer was installed in that instance. Tests used its API plus Playwright-driven settings buttons; screenshots confirmed the rules editor layout. The final 0.0.3 source was copied into this synthetic vault and reloaded after the release-review fixes. Hidden-note opening, unavailable-metadata omission, stale hidden-list rejection, a saved split, move/undo, settings rendering, reload persistence and unload cleanup all passed again. The browser was detached and the separate instance stopped afterward.
 
 | Check | Result |
-|---|---|
+| --- | --- |
 | Plugin enables, the two sections open, and the hidden-adapter capability check succeeds | Pass |
 | `.claude` shown in Agent, `.github` in Human; their contents are indexed; a hidden Markdown note opens in the editor | Pass |
 | Unsupported JSON appears with the native Detect all file extensions setting enabled | Pass |
@@ -97,7 +97,7 @@ Obsidian **1.14.4** on macOS, default theme, a fresh temporary vault, separate h
 `npm test` runs `node --check main.js` and the tests in `test/` with Node.js's built-in runner. They load `main.js` the way Obsidian does, with Obsidian replaced by stubs, and build small stub vaults of files and folders.
 
 | File | Covers |
-|---|---|
+| --- | --- |
 | `rules.test.mjs` | Name and path patterns, `*`, `**` and `?`, folder-only patterns, `!` and last-match-wins, comments and blank lines, case, literal regular expression characters and Chinese names, skipping a path's own lines, the lines a move adds or removes, renames of literal paths, moves against the vault's rules, renames inside a rules file (comments, blank lines, spaces and line endings kept), reading a rules file |
 | `classify.test.mjs` | Human by default; properties, rules and folders at the nearest level; a property beating a rule for the same note; only notes reading the property; which folders each section lists; empty folders and folders holding only hidden files; pending moves and cache invalidation; which section a reveal goes to; property keys and values |
 | `settings.test.mjs` | Defaults, invalid and unknown values, trimmed rule lines, defaults not shared, English and Chinese strings with the same keys, the language following Obsidian |
@@ -111,7 +111,7 @@ Result on 2026-10-17 for 0.0.2: 36 passed, 0 failed (Node.js 26.8.2 on macOS). F
 The same separate Obsidian 1.14.4 instance and test vault as for 0.0.1, described below. `.split-explorer` was written from the shell, outside Obsidian, as a Git pull would write it.
 
 | Check | Result |
-|---|---|
+| --- | --- |
 | A `.split-explorer` created outside Obsidian is read within a second through the `raw` event. Its `/00-System` line sends the folder's scripts to Agent and its `!/00-System/Templates` line keeps the templates in Human, so `00-System` shows in both sections | Pass |
 | The device's rules still apply after the vault's | Pass |
 | Moving `00-System` to Human writes `!/00-System` to the device's rules and leaves the file unchanged; moving it back removes that line and the vault's rule applies again | Pass |
@@ -127,7 +127,7 @@ Obsidian 1.14.4 (installer 1.14.4) on macOS with the Things theme. The test vaul
 To keep the maintainer's running Obsidian and its vault list untouched, the test used a separate Obsidian instance with its own user data directory and home directory and `--use-mock-keychain`, driven through the Chrome DevTools Protocol: JavaScript evaluated in the vault window, and screenshots. (A first attempt to open the test vault in the running Obsidian with an `obsidian://open?path=` URL failed: for a folder Obsidian does not know, it shows a synchronous "Vault not found" error box that blocks its main process, and with it the CLI, until dismissed. Without `--use-mock-keychain` the separate instance waits on a macOS keychain prompt.)
 
 | Check | Result |
-|---|---|
+| --- | --- |
 | First run: the Agent section opens below Files, with 65% of the sidebar for Files and 35% for Agent | Pass |
 | The position setting moves an open Agent section above Files and back below, keeping the folders it had expanded | Pass, after the fix described in the development record |
 | Agent lists the two notes marked by property and both `AGENTS.md` files, with the folders that lead to them; Human lists everything else, including the empty folder; the `.py` file stays hidden as before | Pass |

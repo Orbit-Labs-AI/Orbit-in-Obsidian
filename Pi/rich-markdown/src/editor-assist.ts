@@ -307,7 +307,7 @@ export class MarkdownAssist {
       }
       if (key === 'tab' && context.math) {
         const match = /\\([A-Za-z]{1,32})$/.exec(source.slice(0, cursor));
-        if (match && !escaped(source, match.index) && !/[A-Za-z{\[]/.test(source[cursor] ?? '')) {
+        if (match && !escaped(source, match.index) && !/[A-Za-z{[]/.test(source[cursor] ?? '')) {
           const candidates = commands.filter(([name]) => name.startsWith(match[1]));
           if (candidates.length === 1) {
             const [name, args] = candidates[0];

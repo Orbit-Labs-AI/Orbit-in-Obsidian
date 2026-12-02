@@ -27,7 +27,7 @@ Not covered: the menu items Wider, Narrower and Default width and the command th
 Up to 0.0.5, `npm test` ran `node --check main.js` and the tests in `test/` with Node.js's built-in runner. They loaded `main.js` the way Obsidian does, with Obsidian and CodeMirror replaced by stubs, used synthetic fixtures shaped like X's responses, and made no network requests.
 
 | File | Covers |
-|---|---|
+| --- | --- |
 | `links.test.mjs` | Post URL recognition, look-alike hosts and non-ASCII digits, which lines become cards, URL safety, the syndication token |
 | `posts.test.mjs` | Text entities, replies, link and video previews, polls, quoted posts, video selection, long posts, X Articles, Community Notes in both index conventions and next to emoji and punctuation, unavailable and wrapped quotes, edits, links that return when their block is hidden, fetch outcomes, formatting, normalisation without `Array.prototype.at` (iOS 15.0 to 15.3) |
 | `layout.test.mjs` | Every row arrangement is considered; single items keep their ratio; familiar arrangements for common mixes; the box's aspect ratio |
@@ -48,7 +48,7 @@ Not verified for 0.0.4: the switch, the default language and the settings page i
 0.0.3 changes how `main.js` is written, not what it draws. To show that, the cards were rendered through both versions with a minimal stand-in for Obsidian's DOM helpers, and the resulting markup was compared:
 
 | Rendered | Result |
-|---|---|
+| --- | --- |
 | Every test fixture, in English and Chinese, each with the default settings, every switch inverted, and date-only with inline playback off | Identical, apart from the `data-count` attribute 0.0.3 no longer writes |
 | The loading card, both status cards, the settings preview's sample post | Identical |
 | The settings page: each row's name, description and control values | Identical |
@@ -61,7 +61,7 @@ The one visible change, the letter avatar's accent background, was checked in Ch
 These checks were made for 0.0.2 and not repeated for 0.0.3, which renders the same markup. Obsidian 1.14.4 on macOS (Electron 43, Chromium 150) with the Things theme. The Obsidian window was in a fullscreen Space that was not on screen, so it did not repaint: cards were rendered through Obsidian's own Markdown renderer and Live Preview editor, measured in the DOM, and photographed by loading the rendered cards with the theme's colour variables in headless Chrome.
 
 | Check | Result |
-|---|---|
+| --- | --- |
 | 20 real public posts: portrait and landscape charts, tall screenshots, square and tall videos, a GIF, four-photo grids, quoted posts, a poll, a link preview, two X Articles, Community Notes on a post and on a quoted post, an outdated edit, a deleted post, text only | All render. Every photo and video cell matches its image's aspect ratio within 1%; the remainder is the 2 px gap between grid cells |
 | Light and dark themes, card columns from 300 to 620 px | Layouts hold; the footer stays on one line at 300 px |
 | Settings page | 25 rows render; width, colours, density and counts update the preview and the cards in open notes at once; size, colour and density are set on `<body>` and reach a card without touching it; switching the language rebuilds the page in Chinese; Reset restores every default |

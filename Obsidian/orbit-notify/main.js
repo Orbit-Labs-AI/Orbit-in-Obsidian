@@ -518,7 +518,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   changed() {
     this.markRevision = (this.markRevision || 0) + 1;
     this.timesMemo = null; this.activityMemo = null; this.activityEntriesMemo = null; this.todoListMemo = null; this.arrivalsMemo = null;
-    if (this.active) { this.queueCount?.(COUNT_SOON_MS); (this.announce ? this.announce() : this.app.workspace.trigger("orbit-notify:changed")); }
+    if (this.active) { this.queueCount?.(COUNT_SOON_MS); if (this.announce) this.announce(); else this.app.workspace.trigger("orbit-notify:changed"); }
   }
   schedule({ feed = false, releases = false } = {}) {
     if (!this.active || !this.edge) return;
@@ -663,7 +663,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.device = { ...this.device, ...patch };
     if ("titles" in patch) this.todoListMemo = null;
     if ("seen" in patch) this.arrivalsMemo = null;
-    const { legacy, ...kept } = this.device;
+    const { legacy: _legacy, ...kept } = this.device;
     try {
       if (typeof this.app.saveLocalStorage === "function") this.app.saveLocalStorage(DEVICE, kept);
       else globalThis.localStorage?.setItem(`${this.app.appId}-${DEVICE}`, JSON.stringify(kept));
@@ -764,7 +764,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       open = list.length; unread = list.filter(row => !this.todoRead(row.id)).length; this.lastCount = { actor, open, unread };
     } catch {
       const actor = this.provider()?.getActor?.();
-      if (actor && this.lastCount?.actor === actor) ({ open, unread } = this.lastCount); else { open = 0; unread = 0; }
+      if (actor && this.lastCount?.actor === actor) { ({ open, unread } = this.lastCount); } else { open = 0; unread = 0; }
     }
     if (!this.active || el !== this.countEl || generation !== this.countGeneration) return;
     el.hidden = !open; el.classList.toggle("is-unread", unread > 0);
@@ -1333,7 +1333,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   async listRequest() {
     const { actor, api, rows } = await this.snapshot(), receipts = this.delivery?.state.actors[actor]?.receipts || {};
-    const strip = ({ title, summary, reminder, rows: _rows, ...row }) => row;
+    const strip = ({ title: _title, summary: _summary, reminder: _reminder, rows: _rows, ...row }) => row;
     const status = this.feed?.status || {};
     const activity = [...this.activityMap(actor, api, rows).values()].map(row => {
       const extra = row.reminder ? { targetId: row.reminder.targetId, sourcePath: row.reminder.sourcePath || "", ...(row.reminder.commentId ? { commentId: row.reminder.commentId } : {}) } : {};
@@ -3043,7 +3043,6 @@ function addMonths(date, months) { const first = monthStart(date, months); retur
 const weekday = date => (date.getDay() + 6) % 7;
 const inRange = value => value >= MIN && value <= MAX;
 const daysFrom = (value, base = today()) => Math.round((fromIso(value) - base) / DAY);
-const locale = () => language() === "en" ? "en-US" : "zh-CN";
 
 const DATE_FORMATS = Object.freeze({
   "day-en": ["en-US", { weekday: "short", month: "short", day: "numeric" }],
@@ -3374,6 +3373,7 @@ function dateField(parent, { value = "", onChange, placeholder = t("Choose a dat
     if (name) name.textContent = t("{field}: {value}", { field: label, value: date ? full : t("Not set") });
   };
   Object.defineProperty(field, "value", { configurable: true, get: () => date, set: next => { date = fromIso(next) ? next : ""; render(); } });
+  field.refresh = render;
   field.value = value;
   field.disabled = Boolean(disabled);
   const choose = next => {
@@ -5097,7 +5097,7 @@ function computeChanges(commits, path) {
     open.path = entry.path; open.head = commit.sha; open.last = commit.at; open.at = commit.at; open.session = session || open.session; open.commits++;
     if (entry.status === "D") open = null;
   }
-  return changes.reverse().map(({ last, session, at, firstAt, ...change }) => ({ ...change, at: new Date(at).toISOString(), firstAt: new Date(firstAt).toISOString() }));
+  return changes.reverse().map(({ last: _last, session: _session, at, firstAt, ...change }) => ({ ...change, at: new Date(at).toISOString(), firstAt: new Date(firstAt).toISOString() }));
 }
 async function readHistory(app, path, { limit = LIMIT, git: given = null } = {}) {
   const count = Number.isSafeInteger(limit) && limit > 0 ? limit : LIMIT;
@@ -5668,7 +5668,6 @@ const CHANGES_HEAD_SETTLE_MS = 1500;
 const CHANGES_LAZY_MARGIN_PX = 600;
 const CHANGES_RAIL_SKELETON_ROWS = 8;
 const CHANGES_DIFF_SKELETON_LINES = 10;
-const CHANGES_SUMMARY_CHARS = 40;
 const UNKNOWN_EDITOR = "\u0000unknown";
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -8222,7 +8221,7 @@ function createLogger(app, { plugin, build } = {}) {
           ended = true;
           const stop = typeof performance !== "undefined" && performance.now ? performance.now() : now();
           const ms = stop - start;
-          push("perf", event, { ms, data: extra === undefined ? data : { ...(data || {}), ...extra }, keep });
+          push("perf", event, { ms, data: extra === undefined ? data : { ...data, ...extra }, keep });
           return ms;
         },
       };
@@ -9766,7 +9765,7 @@ const paths = require("node:path");
 const { StringDecoder } = require("node:string_decoder");
 const { loginFromEmail } = __orbitUse("orbit-core/runtime/login.js");
 const { yieldTurn } = __orbitUse("orbit-core/runtime/schedule.js");
-const { GIT_BINARY_MEMO_MS, gitBinary, gitEnv, isStandardGitLocation, resolveGitShim, trustedGit } = __orbitUse("orbit-core/node/git-binary.js");
+const { GIT_BINARY_MEMO_MS, gitBinary, gitEnv, resolveGitShim, trustedGit } = __orbitUse("orbit-core/node/git-binary.js");
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const MARK = "ORBIT//COMMIT";
@@ -10909,7 +10908,7 @@ async function headSignature(root, { maxAgeMs = HEAD_SIGNATURE_MAX_AGE_MS, fs: f
     const current = registry.get(root);
     if (current?.pending === pending) delete current.pending;
   });
-  registry.set(root, { ...(entry || {}), pending });
+  registry.set(root, { ...entry, pending });
   return pending;
 }
 
@@ -12888,7 +12887,7 @@ class NotificationDelivery {
   async settings(patch) {
     return this.serial(async () => {
       if (!object(patch) || !Object.keys(patch).length || Object.entries(patch).some(([key, value]) => !Object.hasOwn(SETTINGS, key) || !SETTINGS[key](value))) throw new Error("Invalid notification preferences.");
-      const next = { ...this.state, ...patch, kinds: Object.freeze(withKinds({ ...this.state.kinds, ...(patch.kinds || {}) })) };
+      const next = { ...this.state, ...patch, kinds: Object.freeze(withKinds({ ...this.state.kinds, ...patch.kinds })) };
       checkPreferences(next);
       await this.commit(Object.freeze(next), { settings: true, actors: {} });
     });
@@ -18583,7 +18582,7 @@ function kindOf(frontmatter = {}, { section = null } = {}) {
   return "human";
 }
 function migrate(frontmatter = {}, { kind = kindOf(frontmatter), location = null } = {}) {
-  const fm = { ...(frontmatter || {}) }, changes = [], kept = [];
+  const fm = { ...frontmatter }, changes = [], kept = [];
   const drop = key => { if (has(fm, key)) { delete fm[key]; changes.push(key); } };
   const fold = (target, sources, valid) => {
     const present = sources.filter(key => has(fm, key));
@@ -18657,7 +18656,7 @@ function canonicalValue(key, value) {
   return typeof value === "string" && !/[\x00-\x1f]/.test(value) ? value : undefined;
 }
 function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
-  const fm = { ...(frontmatter || {}) }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
+  const fm = { ...frontmatter }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
   for (const key of Object.keys(fm)) {
     if (!ORDER_SET.has(key)) continue;
     const next = canonicalValue(key, fm[key]);
@@ -20559,7 +20558,6 @@ function buildStats({
   for (const [id, metrics] of current.series) if (METRICS.some(key => metrics[key] > 0)) ids.add(id);
 
   const startDay = id => minDay(sinceMap.get(id) || "", firstSeen.get(id) || "");
-  const effectiveFrom = maxDay(from, firstKnown || from);
   const memberWindow = (id, winFrom, winTo) => {
     const baseFrom = firstKnown ? maxDay(winFrom, firstKnown) : winFrom;
     if (baseFrom > winTo) return [];
@@ -20796,7 +20794,7 @@ function buildStats({
       open: num(taskInfo.open),
       done,
       canceled,
-      byStatus: { ...(taskInfo.byStatus || {}) },
+      byStatus: { ...taskInfo.byStatus },
       created: current.total.tasksCreated,
       completed: current.total.tasksDone,
       overdue: num(taskInfo.overdue),
@@ -21363,7 +21361,7 @@ async function dayRecords(commits, { skip, skipFile: skipAttachment, moved = nul
   await builder.settle();
   builder.addFiles(files);
   const out = {};
-  for (const day of builder.days()) out[day] = { ...builder.record(day), ...(index?.get(day) || {}) };
+  for (const day of builder.days()) out[day] = { ...builder.record(day), ...index?.get(day) };
   return out;
 }
 
@@ -21865,9 +21863,6 @@ const CODE = /(`+)[^`\n]*?\1|\$\$[\s\S]*?\$\$|\$[^$\n]+\$/g;
 const HANDLES = /(^|[^\p{L}\p{N}_@/\\.+-])@(?:\{[^{}\r\n]*\}|[\p{L}\p{N}_-]+)/gu;
 const CALLOUTS = /\[![^\]\n]*\][+-]?/g;
 const ANCHORS = /(^|\s)\^[A-Za-z0-9-]+(?=\s|$)/g;
-const NUMBER = /^\p{N}+$/u;
-const HEX = /^(?=.*\d)[0-9a-f]{7,}$/;
-const VERSION = /^v?\d[\d._]*$/;
 const FALLBACK = new RegExp(`[${CJK}]+|[\\p{L}\\p{N}\\p{M}_'\u2019\\-]+`, "gu");
 const segmenters = new Map();
 
@@ -22065,7 +22060,7 @@ function termCounts(text, { locale = "zh", into = new Map(), handles = false } =
   if (!words) {
     if (!clean.trim()) return into;
     for (const match of clean.matchAll(FALLBACK)) {
-      const term = match[0].replace(/^['\u2019_\-]+|['\u2019_\-]+$/g, "").toLowerCase();
+      const term = match[0].replace(/^['\u2019_-]+|['\u2019_-]+$/g, "").toLowerCase();
       if (keep(term)) into.set(term, (into.get(term) || 0) + 1);
     }
     return into;
@@ -23241,7 +23236,7 @@ class StatsEngine {
     return wanted.length;
   }
 
-  async assemble({ ready, generation, context, days, today, notes, signal, partial = false, facts: shared = null, report = null }) {
+  async assemble({ ready, generation, context, days, today, notes, signal, partial = false, report = null }) {
     const { api, identity, head } = ready;
     const now = this.now();
     const members = context.members;
@@ -25643,7 +25638,7 @@ async function revealThread(app, { topicId, commentId = "", comments = null, pat
   const api = pluginApi(app, "orbit-comments");
   let failure = null;
   if (typeof api?.reveal === "function") {
-    try { const result = await api.reveal({ ...(options || {}), topicId, commentId }); if (result?.ok !== false) return result; }
+    try { const result = await api.reveal({ ...options, topicId, commentId }); if (result?.ok !== false) return result; }
     catch (error) { failure = error; }
   }
   let location = null;
@@ -27491,7 +27486,7 @@ function createStatsBoard({ host, model, load, backfill, state, saveState, onSta
   }
 
   function choose(id, patch) {
-    const entry = { ...(choices.choices[id] || {}), ...patch };
+    const entry = { ...choices.choices[id], ...patch };
     for (const key of Object.keys(entry)) if (entry[key] === false || entry[key] === null || entry[key] === undefined) delete entry[key];
     const next = { ...choices.choices };
     if (Object.keys(entry).length) next[id] = entry; else delete next[id];
@@ -28680,7 +28675,7 @@ function catalog(model) {
   const out = [];
   for (const entry of Array.isArray(model?.widgets) ? model.widgets : []) {
     if (!entry || typeof entry.id !== "string") continue;
-    const def = { ...(KINDS[entry.kind || entry.id] || {}), ...entry };
+    const def = { ...KINDS[entry.kind || entry.id], ...entry };
     if (typeof def.draw !== "function") continue;
     def.sizes = [...new Set((def.sizes || ["2x2"]).filter(size => SIZE.test(size)))];
     if (!def.sizes.length) def.sizes = ["2x2"];
@@ -30235,7 +30230,7 @@ function snapshotOf(id, item) {
   if (item.acknowledged === true) result.acknowledged = true;
   return result;
 }
-const shareable = ({ id, title, at, archivedAt, ...rest }) => Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== "" && value !== undefined));
+const shareable = ({ id: _id, title: _title, at: _at, archivedAt: _archivedAt, ...rest }) => Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== "" && value !== undefined));
 function dueText(value) {
   const date = /^\d{4}-\d\d-\d\d$/.test(value) ? new Date(`${value}T00:00:00`) : new Date(value);
   if (!value || Number.isNaN(date.getTime())) return value || "";
@@ -30305,7 +30300,7 @@ function cachedListing(api, kind) {
   let records = [];
   try { records = api?.list?.(kind) || []; } catch { records = []; }
   const entry = { revision, records, byDecision: null };
-  if (revision !== null) listings.set(api, { ...(cache || {}), [kind]: entry });
+  if (revision !== null) listings.set(api, { ...cache, [kind]: entry });
   return entry;
 }
 function journalListing(api, kind) { return cachedListing(api, kind).records; }
@@ -30977,7 +30972,7 @@ async function decisionTimeline(api, id) {
   const ballots = decisionRecords(api, "ballot", id), orderedBallots = new Map(ballots.map(record => [record, inOrder(record.history)])), decisionEvents = inOrder(decision.history);
   const ballotAt = (record, at) => {
     let state = null;
-    for (const event of orderedBallots.get(record)) { if (atOf(event.at) > at) break; state = { ...(state || {}), ...(event.patch || {}) }; }
+    for (const event of orderedBallots.get(record)) { if (atOf(event.at) > at) break; state = { ...state, ...event.patch }; }
     return state;
   };
   const resultOf = (definition, at) => {
@@ -31024,7 +31019,7 @@ async function decisionTimeline(api, id) {
   for (const record of ballots) {
     let previous = null;
     for (const event of orderedBallots.get(record)) {
-      const state = { ...(previous || {}), ...(event.patch || {}) }, at = atOf(event.at);
+      const state = { ...previous, ...event.patch }, at = atOf(event.at);
       const same = previous && stable(previous.choices) === stable(state.choices) && Boolean(previous.withdrawn) === Boolean(state.withdrawn) && (previous.otherText || "") === (state.otherText || "");
       if (!same) {
         const change = state.withdrawn ? "withdrawn" : previous && !previous.withdrawn ? "changed" : "cast", definition = definitionAt(at);
@@ -32633,7 +32628,7 @@ class ReminderView extends ItemView {
     list.addEventListener("touchstart", () => { this.gripping = true; moved(); }, { passive: true });
     for (const name of ["touchend", "touchcancel"]) list.addEventListener(name, release, { passive: true });
     list.addEventListener("mousedown", event => { if (event.button === 1 && event.target.closest?.(".orbit-notify-row")) event.preventDefault(); });
-    list.addEventListener("pointerdown", event => {
+    list.addEventListener("pointerdown", () => {
       try { this.pressSelection = String(list.ownerDocument.getSelection?.() || ""); } catch { this.pressSelection = ""; }
       this.pressing = true; moved();
       const doc = list.ownerDocument, up = () => { doc.removeEventListener("pointerup", up, true); doc.removeEventListener("pointercancel", up, true); setTimeout(() => { this.pressing = false; }, 0); };
@@ -32917,7 +32912,7 @@ class ReminderView extends ItemView {
     pane.end?.disconnect(); pane.end = null;
   }
   resetPanes() {
-    const seenPanes = new Set([...this.panes.values()]);
+    const seenPanes = new Set(this.panes.values());
     if (this.tabBoxes) {
       for (const entry of this.tabBoxes.values()) {
         for (const pane of entry.panes.values()) seenPanes.add(pane);
@@ -35285,7 +35280,7 @@ module.exports = { readGitHeadSignature };
 },
 "orbit-notify/src/feed.js": (module, exports) => {
 "use strict";
-const { archivedPath, within, safePath } = __orbitUse("orbit-collab-core/markdown.js");
+const { archivedPath, safePath } = __orbitUse("orbit-collab-core/markdown.js");
 const { inStore } = __orbitUse("orbit-collab-core/store-layout.js");
 const { readGitHeadSignature } = __orbitUse("orbit-notify/src/git-head.js");
 const { rowId, FEED } = __orbitUse("orbit-collab-core/notifications.js");

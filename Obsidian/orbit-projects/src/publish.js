@@ -195,7 +195,7 @@ function parseParenTarget(chunk, parenPos) {
 function stripFrontMatter(yaml) {
   const entries = [];
   for (const line of yaml.split(/\r?\n/)) {
-    const key = /^([^\s#\-][^:]*?)\s*:(?:\s|$)/.exec(line)?.[1]?.replace(/^(["'])(.*)\1$/, "$2");
+    const key = /^([^\s#-][^:]*?)\s*:(?:\s|$)/.exec(line)?.[1]?.replace(/^(["'])(.*)\1$/, "$2");
     if (key !== undefined || !entries.length) entries.push({ key: key ?? null, lines: [line] });
     else entries.at(-1).lines.push(line);
   }
@@ -340,8 +340,13 @@ function rewriteChunk(chunk, report, stripAllTargets = false) {
   return out;
 }
 
+const ATTRIBUTES = {
+  href: /(?:^|\s)href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i,
+  data: /(?:^|\s)data\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i,
+  src: /(?:^|\s)src\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i,
+};
 function attributeOf(attributes, name) {
-  const match = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i").exec(attributes);
+  const match = ATTRIBUTES[name].exec(attributes);
   return match ? (match[1] ?? match[2] ?? match[3] ?? "") : null;
 }
 

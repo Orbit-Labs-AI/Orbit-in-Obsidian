@@ -66,7 +66,7 @@ function editRefusal(app, path) {
   const access = provider(app)?.access;
   if (!access || typeof access.can !== "function") return null;
   let verdict = null;
-  try { verdict = access.can("edit", path); } catch (_) { return null; }
+  try { verdict = access.can("edit", path); } catch { return null; }
   if (!verdict || verdict.ok !== false || verdict.enforced !== true || verdict.reason === "unknown") return null;
   if (verdict.reason === "loading") return coded("access", "Access rules are still loading. Wait a moment and try again.");
   const owners = (Array.isArray(verdict.owners) ? verdict.owners : []).filter(login => typeof login === "string" && login).map(login => `@${login}`).join(language() === "en" ? ", " : "、");
@@ -123,7 +123,7 @@ function insertBlock(source, id) {
     ? `${block}${last ? (quoteBlank ? trailingQuote : "\n") : ""}`
     : `${above}${block}${quoteBlank ? trailingQuote : "\n"}`;
   let replaced = "";
-  try { replaced = editor.getRange?.(source.from, source.to) ?? ""; } catch (_) { replaced = ""; }
+  try { replaced = editor.getRange?.(source.from, source.to) ?? ""; } catch { replaced = ""; }
   editor.replaceRange(text, source.from, source.to);
   try {
     const below = source.from.line + (source.replace || spaced ? 3 : 4);
@@ -132,7 +132,7 @@ function insertBlock(source, id) {
     const ch = quoteBlank && afterText.trim() === quoteBlank ? afterText.length : 0;
     editor.setCursor({ line: targetLine, ch });
     editor.focus?.();
-  } catch (_) {}
+  } catch {}
   return { path: source.path, block, inserted: text, replaced };
 }
 
@@ -166,7 +166,7 @@ async function removePlacement(app, placement) {
 }
 
 function restoreEditor(source) {
-  try { source.editor.focus?.(); source.editor.setSelection?.(source.from, source.to); } catch (_) {}
+  try { source.editor.focus?.(); source.editor.setSelection?.(source.from, source.to); } catch {}
 }
 
 function cursorRect(editor, pos) {
@@ -175,7 +175,7 @@ function cursorRect(editor, pos) {
     if (rect) return rect;
     const box = view?.contentDOM?.getBoundingClientRect?.();
     if (box) return { left: box.left + 24, top: box.top + 24, bottom: box.top + 24 };
-  } catch (_) {}
+  } catch {}
   return null;
 }
 

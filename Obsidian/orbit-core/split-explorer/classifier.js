@@ -1,7 +1,7 @@
 'use strict';
 
 const { TFile, TFolder } = require('obsidian');
-const { AGENT, HUMAN, SECTIONS, BIT, KINDS, TAG_KINDS } = require('./constants');
+const { AGENT, HUMAN, SECTIONS, BIT, TAG_KINDS } = require('./constants');
 const { parseRules, parseKindRules, ruleMatch, ruleSection, ruleKind, dateKey } = require('./rules');
 
 const CORE_PROPERTY_ORDER = Object.freeze([

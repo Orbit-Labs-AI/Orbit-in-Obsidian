@@ -14,7 +14,6 @@ const { documentFixture, Component, host, cm, workspaceFixture } = require("./co
 const REPO_OBS = path.resolve(__dirname, "../..");
 const CORE_ANCHOR_PATH = path.join(REPO_OBS, "orbit-core/collab/comment-anchor.js");
 const SHIM_ANCHOR_PATH = path.join(REPO_OBS, "orbit-collab-core/comment-anchor.js");
-const CORE_RENDER_PATH = path.join(REPO_OBS, "orbit-core/collab/comment-render.js");
 const SHIM_RENDER_PATH = path.join(REPO_OBS, "orbit-collab-core/comment-render.js");
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -284,7 +283,6 @@ describe("Orbit Comments & Discussion regression suite", () => {
       dispatch() {},
     };
     noteView.contentDOM = viewDom;
-    const origCreateMark = cm["@codemirror/view"].Decoration.mark;
     const inst = new ext.Type(noteView);
     inst.anchors.set("t1", { from: 6, to: 17, mapped: true });
     inst.owners.set("t1", ["alice"]);
@@ -364,7 +362,7 @@ describe("Orbit Comments & Discussion regression suite", () => {
       constructor() { this.items = []; MockMenu.latest = this; }
       addItem(fn) {
         const entry = {
-          title: "", icon: "", warning: false, disabled: false, onClick: null,
+          title: "", icon: "", warning: false, disabled: false,
           setTitle(t) { entry.title = t; return entry; },
           setIcon(i) { entry.icon = i; return entry; },
           setWarning(w) { entry.warning = Boolean(w); return entry; },
@@ -428,7 +426,7 @@ describe("Orbit Comments & Discussion regression suite", () => {
       constructor() { this.items = []; MockMenu.latest = this; }
       addItem(fn) {
         const entry = {
-          title: "", icon: "", warning: false, disabled: false, onClick: null,
+          title: "", icon: "", warning: false, disabled: false,
           setTitle(t) { entry.title = t; return entry; },
           setIcon(i) { entry.icon = i; return entry; },
           setWarning(w) { entry.warning = Boolean(w); return entry; },
@@ -533,7 +531,6 @@ describe("Orbit Comments & Discussion regression suite", () => {
   });
 
   test("S6-08: tracks two-step Mod+X -> Mod+V across transactions and anchors <12-char Chinese phrases through moves and minor edits", () => {
-    const doc = documentFixture();
     const { mapRange } = load("../../orbit-comments/src/editor-extension.js", { overrides: cm });
     const doc0 = "Intro paragraph before target phrase in first section. Duplicate: target phrase later.";
     const cutFrom = doc0.indexOf("target phrase"), cutTo = cutFrom + "target phrase".length;
@@ -541,7 +538,7 @@ describe("Orbit Comments & Discussion regression suite", () => {
     const makeDoc = s => ({ length: s.length, sliceString: (a, b) => s.slice(a, b) });
     const afterCut = mapRange(
       { from: cutFrom, to: cutTo, mapped: true },
-      { iterChanges: fn => fn(cutFrom, cutTo, cutFrom, cutFrom), mapPos: (p, side) => p <= cutFrom ? cutFrom : p },
+      { iterChanges: fn => fn(cutFrom, cutTo, cutFrom, cutFrom), mapPos: (p, _side) => p <= cutFrom ? cutFrom : p },
       makeDoc(doc0), makeDoc(doc1), true,
     );
     assert.equal(afterCut.from, cutFrom);

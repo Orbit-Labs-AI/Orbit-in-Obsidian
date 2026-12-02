@@ -512,7 +512,7 @@ function normalizePath(value) {
 }
 
 function createObsidianModule({ host }) {
-  const { record, io, disk } = host;
+  const { record, io } = host;
 
   class Component {
     constructor() {
@@ -1625,7 +1625,7 @@ export function installHostGlobals(host) {
     },
   };
   const performanceMarks = [];
-  const fetchRecorder = (input, init) => {
+  const fetchRecorder = (input) => {
     const url = typeof input === "string" ? input : input?.url ?? "";
     record.network.push(`fetch ${String(url).slice(0, 120)}`);
     return io.issue("network", `fetch ${String(url).slice(0, 120)}`, () => {

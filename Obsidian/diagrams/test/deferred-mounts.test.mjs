@@ -10,7 +10,7 @@ async function settle(rounds = 6) {
 
 function recordingPele(log) {
   return {
-    mount(el, text, options) {
+    mount(el, text) {
       log.push(text);
       if (text.includes("BOOM")) throw new Error("boom");
       const inner = { source: text, result: {}, error: undefined, updates: [], update(next, opts) { inner.updates.push({ next, opts }); inner.source = next; }, refresh() {}, destroy() { inner.destroyed = true; } };

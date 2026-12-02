@@ -73,7 +73,7 @@ The card replaces the link. Put the cursor on that line to see or change the lin
 **Settings → Orbit Cards** starts with a sample card that shows the effect of every change at once. Changes apply to open notes straight away.
 
 | Setting | What it does | Default |
-|---|---|---|
+| --- | --- | --- |
 | **Display** | | |
 | Cards in Live Preview | Show cards while editing | On |
 | Cards in Reading view | Show cards in Reading view, embeds, callouts and hover previews | On |

@@ -3,6 +3,7 @@
 [English](CHANGELOG.md) | 简体中文
 
 ## Unreleased
+
 面向 Orbit Collab 0.1.0（尚未发布；首次随开发构建 0.1.0-dev.5 提供；以下改动属于各开发构建，最新为 0.1.0-dev.12）。
 
 ### 开发版 0.1.0-dev.12

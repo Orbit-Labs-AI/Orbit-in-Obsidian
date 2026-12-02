@@ -523,7 +523,7 @@ class OrbitCommentsPlugin extends Plugin {
       this.pruneAt = Math.max(64, this.discussions.size * 2);
     }
     const tracked = () => { this.discussions.delete(tracked); return cleanup(); };
-    const { length, name, ...properties } = Object.getOwnPropertyDescriptors(cleanup);
+    const { length: _length, name: _name, ...properties } = Object.getOwnPropertyDescriptors(cleanup);
     Object.defineProperties(tracked, properties); this.discussions.add(tracked);
     return tracked;
   }
@@ -6472,7 +6472,7 @@ function renderDiscussion(parent, options = {}) {
   }
 
   function buildRow(row, base, layout) {
-    const { entry, hidden } = row, { record, depth, parentRecord, kind } = entry, id = record.id;
+    const { entry, hidden } = row, { record, depth, kind } = entry, id = record.id;
     const el = doc.createElement("article"); el.className = "orbit-discussion-comment";
     const state = { id, el, main: null, controls: [], time: null, body: null, edit: null, confirm: null, undo: null, more: null, live: false, article: kind !== "pending" && !record.receiptHidden, formKey: formKeyOf(id) };
     el.classList.toggle("is-reply", depth > 0); el.classList.toggle("is-deep", depth > MAX_DEPTH);
@@ -6528,7 +6528,7 @@ function renderDiscussion(parent, options = {}) {
     } else loadingKit().markPending(state.el);
   }
   function buildLiveRow(state, row, base, layout, avatar) {
-    const { record, depth, parentRecord } = row.entry, { api, members, actor } = base, id = record.id, main = state.main, login = record.values.owner;
+    const { record, depth, parentRecord } = row.entry, { api, members } = base, id = record.id, main = state.main, login = record.values.owner;
     try { api?.renderPerson?.(avatar, login, { members }); } catch {}
     state.live = true;
     const meta = node(main, "div", "orbit-discussion-meta");
@@ -6577,7 +6577,7 @@ function renderDiscussion(parent, options = {}) {
       const edit = action(tools, "pencil", "Edit", () => {
         if (draft.editId === record.id) { editEditor?.focus(); return; }
         if (draft.editId && draft.editText !== (draft.editOriginal ?? "")) {
-          draft.editDrafts = { ...(draft.editDrafts || {}), [draft.editId]: draft.editText };
+          draft.editDrafts = { ...draft.editDrafts, [draft.editId]: draft.editText };
         }
         const original = record.values.text || "", savedDraft = draft.editDrafts?.[record.id];
         draft.editId = record.id; draft.editOriginal = original;
@@ -12286,7 +12286,6 @@ module.exports = __orbitUse("orbit-core/ui/live-editor.js");
 "use strict";
 const obsidian = require("obsidian");
 const { liveMarkdown } = __orbitUse("orbit-core/markdown/safe-markdown.js");
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { ensureKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
 
 const PREVIEW_DELAY = 150;
@@ -13116,7 +13115,7 @@ function escapeInlineHtml(markdown) {
 
 function collectElements(root) {
   const seen = new Set(), out = [];
-  const stack = [...Array.from(root.children || [])].reverse();
+  const stack = Array.from(root.children || []).reverse();
   while (stack.length) {
     const el = stack.pop();
     if (!el || seen.has(el)) continue;
@@ -13387,7 +13386,6 @@ function toast(target, { text = "", tone = "neutral", icon = "", action = null, 
   let closed = false;
   let timer = 0;
   let cancelEntryFrame = null;
-  let exitTimer = 0;
   const entry = { el, close, owner: owner ?? bundleOwner };
   if (action?.label) {
     const button = kit.button(el, {
@@ -13433,7 +13431,6 @@ function toast(target, { text = "", tone = "neutral", icon = "", action = null, 
   }
 
   function finish() {
-    exitTimer = 0;
     el.removeEventListener("pointerenter", onEnter);
     el.removeEventListener("pointerleave", onLeave);
     el.removeEventListener("focusin", onEnter);
@@ -13455,7 +13452,7 @@ function toast(target, { text = "", tone = "neutral", icon = "", action = null, 
       return reason;
     }
     el.classList.add("is-leaving");
-    exitTimer = view.setTimeout(finish, TOAST_EXIT_MS);
+    view.setTimeout(finish, TOAST_EXIT_MS);
     return reason;
   }
 
@@ -14304,14 +14301,12 @@ function exactSectionMap(source, info, rendered) {
   if (end - from !== rendered.length || source.slice(from, end) !== rendered) return null;
   return { from, length: rendered.length };
 }
-const WORD_CHAR = /[\p{L}\p{N}_]/u;
 const PUNCT_CHAR = /[\p{P}\p{S}]/u;
 const ESCAPABLE = /^[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]$/;
 const THEMATIC_BREAK = /^[ \t]{0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const thematicBreak = line => THEMATIC_BREAK.test(line);
 function isSpace(ch) { return !ch || /\s/.test(ch); }
 function isPunct(ch) { return Boolean(ch && PUNCT_CHAR.test(ch)); }
-function isWord(ch) { return Boolean(ch && WORD_CHAR.test(ch)); }
 function appendSlice(seq, raw, from, to) {
   for (let i = from; i < to; i++) seq.push({ ch: raw[i], pos: i });
 }
@@ -14808,7 +14803,7 @@ const paths = require("node:path");
 const { StringDecoder } = require("node:string_decoder");
 const { loginFromEmail } = __orbitUse("orbit-core/runtime/login.js");
 const { yieldTurn } = __orbitUse("orbit-core/runtime/schedule.js");
-const { GIT_BINARY_MEMO_MS, gitBinary, gitEnv, isStandardGitLocation, resolveGitShim, trustedGit } = __orbitUse("orbit-core/node/git-binary.js");
+const { GIT_BINARY_MEMO_MS, gitBinary, gitEnv, resolveGitShim, trustedGit } = __orbitUse("orbit-core/node/git-binary.js");
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const MARK = "ORBIT//COMMIT";
@@ -15951,7 +15946,7 @@ async function headSignature(root, { maxAgeMs = HEAD_SIGNATURE_MAX_AGE_MS, fs: f
     const current = registry.get(root);
     if (current?.pending === pending) delete current.pending;
   });
-  registry.set(root, { ...(entry || {}), pending });
+  registry.set(root, { ...entry, pending });
   return pending;
 }
 
@@ -16438,7 +16433,7 @@ function computeChanges(commits, path) {
     open.path = entry.path; open.head = commit.sha; open.last = commit.at; open.at = commit.at; open.session = session || open.session; open.commits++;
     if (entry.status === "D") open = null;
   }
-  return changes.reverse().map(({ last, session, at, firstAt, ...change }) => ({ ...change, at: new Date(at).toISOString(), firstAt: new Date(firstAt).toISOString() }));
+  return changes.reverse().map(({ last: _last, session: _session, at, firstAt, ...change }) => ({ ...change, at: new Date(at).toISOString(), firstAt: new Date(firstAt).toISOString() }));
 }
 async function readHistory(app, path, { limit = LIMIT, git: given = null } = {}) {
   const count = Number.isSafeInteger(limit) && limit > 0 ? limit : LIMIT;
@@ -17009,7 +17004,6 @@ const CHANGES_HEAD_SETTLE_MS = 1500;
 const CHANGES_LAZY_MARGIN_PX = 600;
 const CHANGES_RAIL_SKELETON_ROWS = 8;
 const CHANGES_DIFF_SKELETON_LINES = 10;
-const CHANGES_SUMMARY_CHARS = 40;
 const UNKNOWN_EDITOR = "\u0000unknown";
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -19563,7 +19557,7 @@ function createLogger(app, { plugin, build } = {}) {
           ended = true;
           const stop = typeof performance !== "undefined" && performance.now ? performance.now() : now();
           const ms = stop - start;
-          push("perf", event, { ms, data: extra === undefined ? data : { ...(data || {}), ...extra }, keep });
+          push("perf", event, { ms, data: extra === undefined ? data : { ...data, ...extra }, keep });
           return ms;
         },
       };
@@ -21230,7 +21224,7 @@ function settingsFrom(data) {
     showResolved: typeof source.showResolved === "boolean" ? source.showResolved : DEFAULT_SETTINGS.showResolved,
   };
 }
-function teamValues(settings) { const { showResolved, ...team } = settings; return team; }
+function teamValues(settings) { const { showResolved: _showResolved, ...team } = settings; return team; }
 function storedChoice(app, key) {
   try { return app?.loadLocalStorage?.(key); } catch { return null; }
 }
@@ -23249,7 +23243,7 @@ class CommentsService {
   }
   confirm(root, result, doc, hash, memberSet = null, precomputedHints = null) {
     const device = this.deviceId(), rawHints = this.hints.get(root.id);
-    const recent = rawHints.length > 0 && rawHints.some(hint => hint.device !== device && Date.now() - Date.parse(hint.at) < QUIET_MS);
+    const recent = rawHints.some(hint => hint.device !== device && Date.now() - Date.parse(hint.at) < QUIET_MS);
     if (result.status !== "attached" || result.exact || !result.strong || recent || root.values.resolved || root.values.anchor?.kind !== "range" || root.values.owner !== this.plugin.getActor()
       || this.reproducible(root, doc, result, precomputedHints || this.hintsFor(root, doc, memberSet))) { this.clearConfirmation(root.id); return; }
     const key = `${hash}:${result.from}:${result.to}`, seen = this.confirmations.get(root.id);
@@ -25644,7 +25638,7 @@ function kindOf(frontmatter = {}, { section = null } = {}) {
   return "human";
 }
 function migrate(frontmatter = {}, { kind = kindOf(frontmatter), location = null } = {}) {
-  const fm = { ...(frontmatter || {}) }, changes = [], kept = [];
+  const fm = { ...frontmatter }, changes = [], kept = [];
   const drop = key => { if (has(fm, key)) { delete fm[key]; changes.push(key); } };
   const fold = (target, sources, valid) => {
     const present = sources.filter(key => has(fm, key));
@@ -25718,7 +25712,7 @@ function canonicalValue(key, value) {
   return typeof value === "string" && !/[\x00-\x1f]/.test(value) ? value : undefined;
 }
 function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
-  const fm = { ...(frontmatter || {}) }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
+  const fm = { ...frontmatter }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
   for (const key of Object.keys(fm)) {
     if (!ORDER_SET.has(key)) continue;
     const next = canonicalValue(key, fm[key]);

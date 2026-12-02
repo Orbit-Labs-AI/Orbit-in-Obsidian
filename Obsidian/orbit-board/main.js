@@ -582,7 +582,7 @@ class OrbitBoardView extends ItemView {
   }
 
   viewKey(snapshot) {
-    const { folded, ...tabOptions } = this.device().tabs[this.mode] || {};
+    const { folded: _folded, ...tabOptions } = this.device().tabs[this.mode] || {};
     return [this.mode, this.state, this.selectedViewId, tabOptions, this.visitOf(this.mode), this.plugin.teamPrefs?.tabs?.[this.mode], this.includeBroadcast,
       this.mode === "posts" && this.filtersOf("posts").here?.length ? this.plugin.lastNote || "" : "", [...this.optimistic], snapshot.actor, snapshot.canWrite, snapshot.available,
       Boolean(snapshot.loading), snapshot.loading ? this.dataLoad?.snapshot.phase || "" : "", language()];
@@ -5099,7 +5099,7 @@ function kindOf(frontmatter = {}, { section = null } = {}) {
   return "human";
 }
 function migrate(frontmatter = {}, { kind = kindOf(frontmatter), location = null } = {}) {
-  const fm = { ...(frontmatter || {}) }, changes = [], kept = [];
+  const fm = { ...frontmatter }, changes = [], kept = [];
   const drop = key => { if (has(fm, key)) { delete fm[key]; changes.push(key); } };
   const fold = (target, sources, valid) => {
     const present = sources.filter(key => has(fm, key));
@@ -5173,7 +5173,7 @@ function canonicalValue(key, value) {
   return typeof value === "string" && !/[\x00-\x1f]/.test(value) ? value : undefined;
 }
 function normalizeValues(frontmatter = {}, { kind = kindOf(frontmatter) } = {}) {
-  const fm = { ...(frontmatter || {}) }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
+  const fm = { ...frontmatter }, changes = [], kept = [], required = new Set(KINDS[kind]?.required || []);
   for (const key of Object.keys(fm)) {
     if (!ORDER_SET.has(key)) continue;
     const next = canonicalValue(key, fm[key]);
@@ -6755,7 +6755,7 @@ function sourceMarkdown(record) {
   const source = normalize(text);
   return displayLines(source.split("\n"), [...new Set(blocks(source).map(block => block.type))]) || richText(record, true);
 }
-const HTML_START_CHAR = /[A-Za-z!/\?%]/;
+const HTML_START_CHAR = /[A-Za-z!/?%]/;
 const BOARD_MEDIA_TAGS = new Set(["IMG", "VIDEO", "AUDIO", "SOURCE", "TRACK", "IMAGE", "FEIMAGE"]);
 const BOARD_URL_ATTRS = new Set(["href", "xlink:href", "action", "formaction", "data-href"]);
 const BOARD_MEDIA_ATTRS = new Set(["src", "poster", "data"]);
@@ -7317,10 +7317,6 @@ function dueMatchWithBounds(value, kinds, today, week) {
       : false) return true;
   }
   return false;
-}
-function dueMatch(value, kinds) {
-  const { today, week } = dueBounds();
-  return dueMatchWithBounds(value, kinds, today, week);
 }
 
 const haystackCache = new WeakMap();
@@ -13447,7 +13443,7 @@ function cachedListing(api, kind) {
   let records = [];
   try { records = api?.list?.(kind) || []; } catch { records = []; }
   const entry = { revision, records, byDecision: null };
-  if (revision !== null) listings.set(api, { ...(cache || {}), [kind]: entry });
+  if (revision !== null) listings.set(api, { ...cache, [kind]: entry });
   return entry;
 }
 function journalListing(api, kind) { return cachedListing(api, kind).records; }
@@ -14119,7 +14115,7 @@ async function decisionTimeline(api, id) {
   const ballots = decisionRecords(api, "ballot", id), orderedBallots = new Map(ballots.map(record => [record, inOrder(record.history)])), decisionEvents = inOrder(decision.history);
   const ballotAt = (record, at) => {
     let state = null;
-    for (const event of orderedBallots.get(record)) { if (atOf(event.at) > at) break; state = { ...(state || {}), ...(event.patch || {}) }; }
+    for (const event of orderedBallots.get(record)) { if (atOf(event.at) > at) break; state = { ...state, ...event.patch }; }
     return state;
   };
   const resultOf = (definition, at) => {
@@ -14166,7 +14162,7 @@ async function decisionTimeline(api, id) {
   for (const record of ballots) {
     let previous = null;
     for (const event of orderedBallots.get(record)) {
-      const state = { ...(previous || {}), ...(event.patch || {}) }, at = atOf(event.at);
+      const state = { ...previous, ...event.patch }, at = atOf(event.at);
       const same = previous && stable(previous.choices) === stable(state.choices) && Boolean(previous.withdrawn) === Boolean(state.withdrawn) && (previous.otherText || "") === (state.otherText || "");
       if (!same) {
         const change = state.withdrawn ? "withdrawn" : previous && !previous.withdrawn ? "changed" : "cast", definition = definitionAt(at);
@@ -15241,7 +15237,7 @@ const viewOptions = {
     this.saveDevice();
   },
   visitOf(tab = this.mode) { return this.visits?.get(tab) || null; },
-  setVisit(tab, values) { (this.visits ||= new Map()).set(tab, { ...(this.visits.get(tab) || {}), ...values }); },
+  setVisit(tab, values) { (this.visits ||= new Map()).set(tab, { ...this.visits.get(tab), ...values }); },
   endVisit(tab) { this.visits?.delete(tab); },
   direction() { return this.opt("dir", "tasks") || NATURAL[this.state.sortBy] || "asc"; },
   isFolded(key, tab = this.mode, fallback = false) {
@@ -15253,7 +15249,7 @@ const viewOptions = {
     return typeof team === "boolean" ? team : fallback;
   },
   unfoldForVisit(key, tab = this.mode) {
-    this.setVisit(tab, { folded: { ...(this.visitOf(tab)?.folded || {}), [key]: false } });
+    this.setVisit(tab, { folded: { ...this.visitOf(tab)?.folded, [key]: false } });
   },
   setFolded(key, folded, tab = this.mode) {
     const visit = this.visitOf(tab);
@@ -15268,7 +15264,7 @@ const viewOptions = {
     const visit = this.visitOf(tab)?.filters;
     if (visit) return { ...visit };
     const own = this.device().tabs[tab]?.filters;
-    return { ...(own || this.plugin.teamPrefs?.tabs?.[tab]?.filters || {}) };
+    return { ...(own || this.plugin.teamPrefs?.tabs?.[tab]?.filters) };
   },
   setFilter(field, values, tab = this.mode) {
     const filters = this.filtersOf(tab);
@@ -16198,7 +16194,7 @@ class TaskEditorModal extends BoardModal {
       if (status.value === "archived") { this.archivedValue = true; this.touch("archived"); }
       else { this.archivedValue = false; this.statusValue = status.value; this.touch("status"); this.touch("archived"); }
       this.updateDestination();
-      if (this.dueField) this.dueField.value = this.dueField.value;
+      this.dueField?.refresh?.();
     });
     this.wraps.status = status.parentNode;
     const showStatus = () => { status.value = this.archivedValue && this.supports("archived") ? "archived" : this.statusValue; };
@@ -16477,7 +16473,7 @@ class TaskEditorModal extends BoardModal {
     for (const child of [...box.children]) if (!child.classList.contains("orbit-ui-field-label")) child.remove();
     const snapshot = this.plugin.snapshot(), byId = taskRelations(snapshot).byId, find = id => byId.get(id);
     const api = this.plugin.provider?.() || null, current = this.id ? find(this.id) : null;
-    const draftRecord = { ...(current || { id: this.id }), values: { ...(current?.values || {}), related: this.related } };
+    const draftRecord = { ...(current || { id: this.id }), values: { ...current?.values, related: this.related } };
     const quarantined = Boolean(current && isQuarantinedTask(snapshot, current));
     const accessRefusal = current?.source?.path ? noteAccessRefusal(this.app, api, current.source.path, { action: "edit", actor: snapshot.actor, doc: docPolicyOf(current) }) : null;
     const locked = this.locked || quarantined || Boolean(accessRefusal) || Boolean(current && !canWriteTask(current, snapshot.actor, true, api, this.app));
@@ -20534,7 +20530,6 @@ module.exports = __orbitUse("orbit-core/ui/live-editor.js");
 "use strict";
 const obsidian = require("obsidian");
 const { liveMarkdown } = __orbitUse("orbit-core/markdown/safe-markdown.js");
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { ensureKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
 
 const PREVIEW_DELAY = 150;
@@ -20792,7 +20787,6 @@ function addMonths(date, months) { const first = monthStart(date, months); retur
 const weekday = date => (date.getDay() + 6) % 7;
 const inRange = value => value >= MIN && value <= MAX;
 const daysFrom = (value, base = today()) => Math.round((fromIso(value) - base) / DAY);
-const locale = () => language() === "en" ? "en-US" : "zh-CN";
 
 const DATE_FORMATS = Object.freeze({
   "day-en": ["en-US", { weekday: "short", month: "short", day: "numeric" }],
@@ -21123,6 +21117,7 @@ function dateField(parent, { value = "", onChange, placeholder = t("Choose a dat
     if (name) name.textContent = t("{field}: {value}", { field: label, value: date ? full : t("Not set") });
   };
   Object.defineProperty(field, "value", { configurable: true, get: () => date, set: next => { date = fromIso(next) ? next : ""; render(); } });
+  field.refresh = render;
   field.value = value;
   field.disabled = Boolean(disabled);
   const choose = next => {
@@ -22427,7 +22422,7 @@ function createLogger(app, { plugin, build } = {}) {
           ended = true;
           const stop = typeof performance !== "undefined" && performance.now ? performance.now() : now();
           const ms = stop - start;
-          push("perf", event, { ms, data: extra === undefined ? data : { ...(data || {}), ...extra }, keep });
+          push("perf", event, { ms, data: extra === undefined ? data : { ...data, ...extra }, keep });
           return ms;
         },
       };
@@ -23714,6 +23709,7 @@ const { NATURAL } = __orbitUse("orbit-board/src/view-options.js");
 
 const INTERACTIVE = "a, button, input, select, textarea, label, summary, .orbit-board-discussion-slot, .internal-link, .external-link, .tag, .orbit-person";
 const INTO = 0.5;
+const INLINE_PARENT = "This todo line takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.";
 const MAX_DEPTH = 3;
 const PRIORITY_ORDER = ["urgent", "high", "medium", "low", "none"];
 const WIDTHS = { status: "24px", priority: "24px", title: "minmax(0, 1fr)", labels: "132px", project: "112px", created: "76px", updated: "76px", due: "76px", assignees: "64px", actions: "28px" };
@@ -24952,7 +24948,7 @@ const tasksPanel = {
       if (!canEdit(task, api.getActor())) throw new Error("You do not have permission to edit this item.");
       if (task.source?.path) await assertNoteAccess(this.plugin.app, api, task.source.path, { action: "edit", doc: docPolicyOf(task) });
       if (!expectedHeads || !same(expectedHeads, task.heads)) throw new Error("The task changed since it was displayed. Review its current column and retry the move.");
-      if (inlineTask(task)) throw new Error("This todo line takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.");
+      if (inlineTask(task)) throw new Error(INLINE_PARENT);
       if (!parent || conflicted(parent) || MENTION_KINDS.includes(parent.nativeKind)) throw new Error("Only a formal task can hold subtasks.");
       if (parentId === id || descendantsOf(id, snapshot.tasks).has(parentId)) throw new Error("A task cannot become a subtask of itself or of one of its own subtasks.");
       if (guard) guard.before = task.heads;
@@ -25008,7 +25004,7 @@ const tasksPanel = {
       if (!canEdit(task, api.getActor())) throw new Error("You do not have permission to edit this item.");
       if (task.source?.path) await assertNoteAccess(this.plugin.app, api, task.source.path, { action: "edit", doc: docPolicyOf(task) });
       if (!same(expectedHeads, task.heads)) throw new Error("The task changed since it was displayed. Review its current column and retry the move.");
-      if (inlineTask(task)) throw new Error("This todo line takes its parent from its list indentation in the note. Indent it there, or convert it to a task first.");
+      if (inlineTask(task)) throw new Error(INLINE_PARENT);
       if (guard) guard.before = task.heads;
       if (task.values.parentId) await api.mutate("task", id, { parentId: "" }, { expectedHeads });
       else if (guard) guard.noop = true;

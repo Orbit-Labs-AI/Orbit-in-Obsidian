@@ -92,22 +92,24 @@ function validStartup(step) {
 
 const policyOf = (sync, id) => sync?.plugins?.[id] || { policy: "local", local: [], defaults: {} };
 const split = path => path.split(".");
+const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const writable = path => { const parts = split(path); return parts.some(part => UNSAFE_KEYS.has(part)) ? null : parts; };
 function getPath(object, path) {
-  let value = object;
-  for (const part of split(path)) { if (!value || typeof value !== "object" || !Object.prototype.hasOwnProperty.call(value, part)) return undefined; value = value[part]; }
-  return value;
+  return split(path).reduce((value, part) => value && typeof value === "object" && Object.prototype.hasOwnProperty.call(value, part) ? value[part] : undefined, object);
 }
 function setPath(object, path, value) {
-  const parts = split(path); let target = object;
-  for (const part of parts.slice(0, -1)) {
-    if (!target[part] || typeof target[part] !== "object" || Array.isArray(target[part])) target[part] = {};
-    target = target[part];
-  }
+  const parts = writable(path);
+  if (!parts) return;
+  const target = parts.slice(0, -1).reduce((node, part) => {
+    if (!node[part] || typeof node[part] !== "object" || Array.isArray(node[part])) node[part] = {};
+    return node[part];
+  }, object);
   target[parts.at(-1)] = value;
 }
 function deletePath(object, path) {
-  const parts = split(path); let target = object;
-  for (const part of parts.slice(0, -1)) { if (!target || typeof target !== "object") return; target = target[part]; }
+  const parts = writable(path);
+  if (!parts) return;
+  const target = parts.slice(0, -1).reduce((node, part) => node && typeof node === "object" ? node[part] : undefined, object);
   if (target && typeof target === "object") delete target[parts.at(-1)];
 }
 const clone = value => value === undefined ? undefined : JSON.parse(JSON.stringify(value));
@@ -232,7 +234,7 @@ function compareVersions(a, b) {
 
 const GITIGNORE_BEGIN = "# BEGIN Orbit Sync: shared Obsidian files (written by Orbit Sync on maintainer devices; edit outside this block)";
 const GITIGNORE_END = "# END Orbit Sync";
-const ignoreName = name => String(name).replace(/[\\*?[\]!#]/g, char => `\\${char}`).replace(/ +$/, match => match.replace(/ /g, "\\ "));
+const ignoreName = name => String(name).replace(/[\\*?[\]!#]/g, char => `\\${char}`).replace(/ +$/, match => "\\ ".repeat(match.length));
 function gitignoreBlock({ configDir = ".obsidian", plugins = [], theme = "", snippets = [] }) {
   const dir = configDir, lines = [GITIGNORE_BEGIN, `${dir}/*`];
   for (const name of [...CONFIG_FILES].sort()) lines.push(`!${dir}/${name}`);
@@ -346,7 +348,7 @@ function insideFolder(folder, target) {
 
 function isStandardSystemGit(candidate, platform = process.platform) {
   if (platform === "win32" || /^[A-Za-z]:[\\/]/.test(candidate)) {
-    const winNorm = candidate.replace(/\//g, "\\").toLowerCase();
+    const winNorm = candidate.replaceAll("/", "\\").toLowerCase();
     const sysRoot = String(process.env.SystemRoot || "C:\\Windows").replace(/\//g, "\\").toLowerCase();
     return /^c:\\program files(?: \(x86\))?\\git\\(?:cmd|bin|mingw64\\bin|usr\\bin)\\git\.exe$/i.test(winNorm)
       || winNorm === `${sysRoot}\\system32\\git.exe`;

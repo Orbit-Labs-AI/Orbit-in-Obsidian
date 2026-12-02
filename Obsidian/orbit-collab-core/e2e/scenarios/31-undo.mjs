@@ -316,7 +316,7 @@ export default {
               typed = true;
               const editor = U.view(rel).editor, line = editor.getValue().split('\n').findIndex(text => text.startsWith(first));
               editor.replaceRange(late, { line, ch: editor.getLine(line).length });
-              U.merge = { ...(U.merge || {}), late: Date.now() - U.t0 };
+              U.merge = { ...U.merge, late: Date.now() - U.t0 };
             }
             return state;
           };

@@ -89,7 +89,7 @@ function listSafeVaultFolders(app) {
 
 function otherProjects(plugin, exceptId = "") {
   const out = {};
-  for (const { id, broken, ...rest } of plugin.projects()) if (id !== exceptId) out[id] = rest;
+  for (const { id, broken: _broken, ...rest } of plugin.projects()) if (id !== exceptId) out[id] = rest;
   return out;
 }
 

@@ -5,6 +5,7 @@
 Orbit Cards（0.0.5 及以前名为 Tweet Card）的重要变化，按时间倒序排列。常规发布只提升版本号的最后一位；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
 ## Unreleased
+
 面向 Orbit Collab 0.1.0（尚未发布；以下改动属于它的开发版，最新为 0.1.0-dev.12）。Tweet Card 改名为 Orbit Cards：GitHub 链接和网页也能显示为卡片，粘贴网址时自动生成短链接，每张卡片都能切换回链接。输入和滚动时卡片的开销更低。
 
 ### 开发版 0.1.0-dev.12
@@ -66,6 +67,7 @@ Orbit Cards（0.0.5 及以前名为 Tweet Card）的重要变化，按时间倒�
 - **诊断（0.1.0-dev.4）。** 当 Orbit Collab 提供套件的诊断记录时，会报告失败的获取和耗时 3 秒以上的获取。
 
 ## 0.0.5 — 2026-10-29
+
 Tweet Card 加入 Orbit 协作套件。
 
 - **加入 Orbit Collab。** 从套件 0.0.6 起，Tweet Card 属于 Orbit 协作套件 Orbit Collab，随套件一起安装和更新；它仍可单独使用。

@@ -73,7 +73,7 @@ function diagnose(plugin, level, event, ms, data) {
       plugin.diagnosticsAttached = sink;
     }
     sink.push({ plugin: name, build: plugin.manifest?.version, level, event, ms, data });
-  } catch (_) {
+  } catch {
     plugin.diagnosticsAttached = null;
   }
 }
@@ -182,7 +182,7 @@ class TweetCardPlugin extends Plugin {
   async moveCache(data) {
     try {
       await this.app.vault.adapter.write(this.cachePath(), this.store.serialize());
-      const { cache, ...rest } = data;
+      const { cache: _cache, ...rest } = data;
       await this.saveData(rest);
     } catch (error) {
       diagnose(this, 'warn', 'tweet-card.cache-move', undefined, { name: error?.name });
@@ -218,13 +218,13 @@ class TweetCardPlugin extends Plugin {
 
   identityLanguage() {
     let language;
-    try { language = this.app.plugins?.plugins?.[IDENTITY_PLUGIN]?.api?.preferences?.()?.language; } catch (_) { return null; }
+    try { language = this.app.plugins?.plugins?.[IDENTITY_PLUGIN]?.api?.preferences?.()?.language; } catch { return null; }
     return typeof language === 'string' && language ? (/^zh/i.test(language) ? 'zh' : 'en') : null;
   }
 
   teamSettings() {
     let info;
-    try { info = this.app.plugins?.plugins?.[SYNC_PLUGIN]?.api?.teamSettings?.(this.manifest.id); } catch (_) { return null; }
+    try { info = this.app.plugins?.plugins?.[SYNC_PLUGIN]?.api?.teamSettings?.(this.manifest.id); } catch { return null; }
     if (!info || typeof info !== 'object' || !info.managed) return null;
     const list = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string') : []);
     const names = (key) => ['settings', `settings.${key}`];
@@ -294,7 +294,7 @@ class TweetCardPlugin extends Plugin {
     if (!adapter || typeof adapter.exists !== 'function') return;
     for (const path of MANAGED_MARKERS) {
       let found = false;
-      try { found = await adapter.exists(path); } catch (_) { found = false; }
+      try { found = await adapter.exists(path); } catch { found = false; }
       if (this.unloaded) return;
       if (!found) continue;
       if (!this._managedVault) {
@@ -518,7 +518,7 @@ class TweetCardPlugin extends Plugin {
   }
 
   projectsConnected() {
-    try { return this.app.plugins?.plugins?.[PROJECTS_PLUGIN]?.api?.connected?.() === true; } catch (_) { return false; }
+    try { return this.app.plugins?.plugins?.[PROJECTS_PLUGIN]?.api?.connected?.() === true; } catch { return false; }
   }
 
   projectsChanged(detail) {
@@ -716,7 +716,7 @@ function startResize(plugin, event, host, handle) {
   };
   const listeners = [['pointermove', move], ['pointerup', finish], ['pointercancel', finish], ['keydown', finish]];
   for (const [type, listener] of listeners) doc.addEventListener(type, listener, true);
-  try { handle.setPointerCapture(event.pointerId); } catch (_) {}
+  try { handle.setPointerCapture(event.pointerId); } catch {}
   host.addClass('is-resizing');
   doc.body.addClass('tweet-card-resizing');
 }
@@ -747,7 +747,7 @@ const MANAGED_MARKERS = [
 ];
 
 function attempt(call) {
-  try { return call(); } catch (_) { return null; }
+  try { return call(); } catch { return null; }
 }
 
 function lf(text) {
@@ -782,7 +782,7 @@ function verdictRefusal(plugin, access, path) {
   const managed = isManagedVault(plugin);
   try {
     return __orbitUse("orbit-core/collab/edit-refusal.js").editRefusal(verdict, { managed });
-  } catch (_) {
+  } catch {
     return UNREADABLE_VERDICT;
   }
 }
@@ -792,7 +792,7 @@ function offeredRefusal(access, path) {
   try {
     const offered = access.editRefusal(path);
     return offered === null || (offered && typeof offered === 'object' && typeof offered.pending === 'boolean') ? offered : undefined;
-  } catch (_) {
+  } catch {
     return undefined;
   }
 }
@@ -1075,7 +1075,7 @@ function formatter(kind) {
   const key = `${lang.locale}\u0000${kind}`;
   let found = formatters.get(key);
   if (!found) {
-    try { found = FORMATS[kind](lang.locale); } catch (_) { found = FORMATS[kind]('en'); }
+    try { found = FORMATS[kind](lang.locale); } catch { found = FORMATS[kind]('en'); }
     formatters.set(key, found);
   }
   return found;
@@ -1362,16 +1362,16 @@ function match(url) {
 }
 
 function hostOf(url) {
-  try { return new URL(url).hostname.replace(/^www\./i, ''); } catch (_) { return ''; }
+  try { return new URL(url).hostname.replace(/^www\./i, ''); } catch { return ''; }
 }
 
 function hostText(href) {
   let url;
-  try { url = new URL(href); } catch (_) { return href; }
+  try { url = new URL(href); } catch { return href; }
   const host = url.hostname.replace(/^www\./i, '');
   const segment = url.pathname.split('/').filter(Boolean).pop() || '';
   let tail = segment;
-  try { tail = decodeURIComponent(segment); } catch (_) {}
+  try { tail = decodeURIComponent(segment); } catch {}
   tail = cleanText(tail, 60);
   return tail ? `${host} \u203a ${tail}` : host;
 }
@@ -1379,7 +1379,7 @@ function hostText(href) {
 function decode(bytes, type) {
   const head = new TextDecoder('latin1').decode(bytes.subarray(0, 1024));
   const label = /charset=["']?([\w-]+)/i.exec(type)?.[1] || /<meta[^>]+charset=["']?([\w-]+)/i.exec(head)?.[1] || 'utf-8';
-  try { return new TextDecoder(label).decode(bytes); } catch (_) { return new TextDecoder('utf-8').decode(bytes); }
+  try { return new TextDecoder(label).decode(bytes); } catch { return new TextDecoder('utf-8').decode(bytes); }
 }
 
 async function fetchPage(ref) {
@@ -1477,7 +1477,7 @@ function nodeDeps() {
     const dns = require('node:dns');
     const net = require('node:net');
     if (typeof https?.request === 'function' && typeof dns?.lookup === 'function') return { https, http, dns, net };
-  } catch (_) {}
+  } catch {}
   return null;
 }
 
@@ -1563,8 +1563,8 @@ function singleHop({ url, headers, addrs, maxBytes, truncate, signal, httpsReque
       settled = true;
       signal?.removeEventListener('abort', onAbort);
       if (err) {
-        try { activeRes?.destroy(); } catch (_) {}
-        try { req?.destroy(); } catch (_) {}
+        try { activeRes?.destroy(); } catch {}
+        try { req?.destroy(); } catch {}
         reject(err);
       } else {
         resolve(value);
@@ -1699,7 +1699,7 @@ async function request(url, opts = {}) {
 
 function fixedHostRequest(url, { headers, timeout = REQUEST_TIMEOUT_MS } = {}) {
   let parsed;
-  try { parsed = new URL(url); } catch (_) { return Promise.reject(new Error('blocked-url')); }
+  try { parsed = new URL(url); } catch { return Promise.reject(new Error('blocked-url')); }
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port || !FIXED_API_HOSTS.has(parsed.hostname)) {
     return Promise.reject(new Error('blocked-url'));
   }
@@ -1711,7 +1711,7 @@ function isRefusal(error) {
 }
 
 function jsonOf(response) {
-  try { return response.json; } catch (_) { return null; }
+  try { return response.json; } catch { return null; }
 }
 
 function headersOf(response) {
@@ -1820,7 +1820,7 @@ function isPublicIP(address) {
 
 function fetchable(href) {
   let url;
-  try { url = new URL(href); } catch (_) { return false; }
+  try { url = new URL(href); } catch { return false; }
   if (url.protocol !== 'https:' || url.username || url.password || url.port) return false;
   const host = url.hostname.toLowerCase().replace(/\.$/, '');
   const v4 = parseIPv4(host);
@@ -1853,7 +1853,7 @@ const limit = { until: 0 };
 
 function target(href) {
   let url;
-  try { url = new URL(href); } catch (_) { return null; }
+  try { url = new URL(href); } catch { return null; }
   if (!/^https?:$/.test(url.protocol) || url.port || !/^(www\.)?github\.com$/i.test(url.hostname)) return null;
   const [owner, name, kind, ref, ...rest] = url.pathname.split('/').filter(Boolean);
   const repo = String(name || '').replace(/\.git$/i, '');
@@ -1887,7 +1887,7 @@ function projects(app) {
 }
 
 function attempt(call) {
-  try { return call(); } catch (_) { return null; }
+  try { return call(); } catch { return null; }
 }
 
 function fromProjects(hit, t) {
@@ -2390,7 +2390,7 @@ function sized(src, name) {
     if (url.protocol !== 'https:') return src;
     url.searchParams.set('name', name);
     return url.href;
-  } catch (_) {
+  } catch {
     return src;
   }
 }
@@ -2663,7 +2663,7 @@ function renderStatus(host, state, url, retry) {
 
 function shortText(key, url) {
   let parts;
-  try { parts = new URL(url).pathname.split('/').filter(Boolean); } catch (_) { return ''; }
+  try { parts = new URL(url).pathname.split('/').filter(Boolean); } catch { return ''; }
   const index = parts.findIndex((part) => /^status(es)?$/i.test(part));
   const handle = cleanHandle(index > 0 ? parts[index - 1] : '');
   return handle && !/^(i|web)$/i.test(handle) ? `X @${handle}` : '';
@@ -2865,7 +2865,7 @@ function resizeLink(text, width, short) {
 }
 
 function sameUrl(a, b) {
-  try { return new URL(a).href === new URL(b).href; } catch (_) { return a === b; }
+  try { return new URL(a).href === new URL(b).href; } catch { return a === b; }
 }
 
 function safeUrl(value, hosts) {
@@ -2873,7 +2873,7 @@ function safeUrl(value, hosts) {
     const url = new URL(value);
     if (hosts ? url.protocol !== 'https:' || !hosts.includes(url.hostname) : !/^https?:$/.test(url.protocol)) return null;
     return url.href;
-  } catch (_) {
+  } catch {
     return null;
   }
 }
@@ -2956,7 +2956,7 @@ function pasteLink(plugin, evt, editor, info) {
   if (evt.defaultPrevented || !plugin.settings.pasteLinks || plugin.skips(info?.file?.path)) return false;
   const url = evt.clipboardData?.getData('text/plain')?.trim() || '';
   if (!URL_ONLY.test(url)) return false;
-  try { new URL(url); } catch (_) { return false; }
+  try { new URL(url); } catch { return false; }
   if (editor.listSelections().length !== 1 || editor.somethingSelected()) return false;
   if (refusalOf(plugin, info?.file?.path)) return false;
   const cursor = editor.getCursor();

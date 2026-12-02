@@ -286,7 +286,7 @@ export class VisualBrowser {
         // labels/foreignObject, titles and local marker references intact.
         for (const node of svg.querySelectorAll('script,iframe,object,embed,image,img,video,audio,source,link,meta,base,form,input,button,animate,animateMotion,animateTransform,set')) node.remove();
         for (const node of [svg, ...svg.querySelectorAll('*')]) {
-          for (const attr of [...node.attributes]) {
+          for (const attr of Array.from(node.attributes)) {
             if (/^on/i.test(attr.name) || /^(?:href|xlink:href|src|action|formaction)$/i.test(attr.name) && !/^#[\w:.-]+$/.test(attr.value)) node.removeAttribute(attr.name);
           }
         }

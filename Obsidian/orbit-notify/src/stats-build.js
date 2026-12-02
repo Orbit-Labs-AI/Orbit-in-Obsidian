@@ -477,7 +477,6 @@ function buildStats({
   for (const [id, metrics] of current.series) if (METRICS.some(key => metrics[key] > 0)) ids.add(id);
 
   const startDay = id => minDay(sinceMap.get(id) || "", firstSeen.get(id) || "");
-  const effectiveFrom = maxDay(from, firstKnown || from);
   const memberWindow = (id, winFrom, winTo) => {
     const baseFrom = firstKnown ? maxDay(winFrom, firstKnown) : winFrom;
     if (baseFrom > winTo) return [];
@@ -714,7 +713,7 @@ function buildStats({
       open: num(taskInfo.open),
       done,
       canceled,
-      byStatus: { ...(taskInfo.byStatus || {}) },
+      byStatus: { ...taskInfo.byStatus },
       created: current.total.tasksCreated,
       completed: current.total.tasksDone,
       overdue: num(taskInfo.overdue),

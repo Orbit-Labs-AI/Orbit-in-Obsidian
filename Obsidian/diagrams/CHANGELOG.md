@@ -5,6 +5,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 All notable changes to Diagrams, newest first. A routine release raises only the last version number; see the [design and iteration guidelines](../../CONTRIBUTING.md#design-and-iteration-guidelines).
 
 ## Unreleased
+
 Toward Orbit Collab 0.1.0 (not released; the changes below are part of its development builds, the newest being 0.1.0-dev.12). Obsidian 1.15 draws diagrams with its own renderer, Pele, instead of Mermaid; Diagrams now gives Pele's diagrams the look of the Mermaid version, and Pele's zoom buttons show only when wanted.
 
 ### Development build 0.1.0-dev.12
@@ -73,6 +74,7 @@ Toward Orbit Collab 0.1.0 (not released; the changes below are part of its devel
 - **Pele is wrapped, not copied (0.1.0-dev.5).** The plugin's `pele` object inherits from Obsidian's Pele instead of being a frozen copy, so properties that Pele or Obsidian add later are still there and writing to it no longer throws.
 
 ## 0.0.2 — 2026-10-27
+
 Diagrams joins the Orbit collaboration suite and ships with Orbit Collab 0.0.5.
 
 ### Added

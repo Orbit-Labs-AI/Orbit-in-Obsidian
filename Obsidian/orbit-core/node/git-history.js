@@ -6,7 +6,7 @@ const paths = require("node:path");
 const { StringDecoder } = require("node:string_decoder");
 const { loginFromEmail } = require("../runtime/login");
 const { yieldTurn } = require("../runtime/schedule");
-const { GIT_BINARY_MEMO_MS, gitBinary, gitEnv, isStandardGitLocation, resolveGitShim, trustedGit } = require("./git-binary");
+const { GIT_BINARY_MEMO_MS, gitBinary, gitEnv, resolveGitShim, trustedGit } = require("./git-binary");
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const MARK = "ORBIT//COMMIT";
@@ -1149,7 +1149,7 @@ async function headSignature(root, { maxAgeMs = HEAD_SIGNATURE_MAX_AGE_MS, fs: f
     const current = registry.get(root);
     if (current?.pending === pending) delete current.pending;
   });
-  registry.set(root, { ...(entry || {}), pending });
+  registry.set(root, { ...entry, pending });
   return pending;
 }
 

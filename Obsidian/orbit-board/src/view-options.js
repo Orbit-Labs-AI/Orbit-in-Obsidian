@@ -129,7 +129,7 @@ const viewOptions = {
     this.saveDevice();
   },
   visitOf(tab = this.mode) { return this.visits?.get(tab) || null; },
-  setVisit(tab, values) { (this.visits ||= new Map()).set(tab, { ...(this.visits.get(tab) || {}), ...values }); },
+  setVisit(tab, values) { (this.visits ||= new Map()).set(tab, { ...this.visits.get(tab), ...values }); },
   endVisit(tab) { this.visits?.delete(tab); },
   direction() { return this.opt("dir", "tasks") || NATURAL[this.state.sortBy] || "asc"; },
   isFolded(key, tab = this.mode, fallback = false) {
@@ -141,7 +141,7 @@ const viewOptions = {
     return typeof team === "boolean" ? team : fallback;
   },
   unfoldForVisit(key, tab = this.mode) {
-    this.setVisit(tab, { folded: { ...(this.visitOf(tab)?.folded || {}), [key]: false } });
+    this.setVisit(tab, { folded: { ...this.visitOf(tab)?.folded, [key]: false } });
   },
   setFolded(key, folded, tab = this.mode) {
     const visit = this.visitOf(tab);
@@ -156,7 +156,7 @@ const viewOptions = {
     const visit = this.visitOf(tab)?.filters;
     if (visit) return { ...visit };
     const own = this.device().tabs[tab]?.filters;
-    return { ...(own || this.plugin.teamPrefs?.tabs?.[tab]?.filters || {}) };
+    return { ...(own || this.plugin.teamPrefs?.tabs?.[tab]?.filters) };
   },
   setFilter(field, values, tab = this.mode) {
     const filters = this.filtersOf(tab);

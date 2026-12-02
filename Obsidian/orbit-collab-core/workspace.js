@@ -7,7 +7,7 @@ const { STATUSES, PRIORITIES, LEGACY_ROOT, eventPath } = require("../orbit-core/
 const { place, storeRoot, currentLayout, recordAt, inStore } = require("./store-layout");
 const { agentFolderOf } = require("./vault-paths");
 const { storeReadme, packsReadme, readmeFolders } = require("./store-pages");
-const { DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, assertPhysicalPath, within, inScope, validateScope, loginList, ownerLogin, splitFrontmatter, scanMarkdown, patchBlock, linkChildren, hasConflictMarkers } = require("./markdown");
+const { DEFAULT_SCOPE, digest, stableId, safePath, archivedPath, hiddenPath, assertPhysicalPath, within, inScope, validateScope, loginList, splitFrontmatter, scanMarkdown, patchBlock, linkChildren, hasConflictMarkers } = require("./markdown");
 const { canvasData, MAX_CANVAS_ITEMS } = require("./canvas");
 const { assertCanEdit, canEdit } = require("./permissions");
 const { appendTask, updatePersonalTask, parsePersonalTasks, staleParentLabel, syncComments, emptyRegion, MANAGED_NOTICE, isPersonalTaskPath, isLiveTaskPath, isRolledTaskPath, rolledTaskPath, rolledTitle, removeBlocks, insertBlocks } = require("./personal-tasks");
@@ -1688,7 +1688,7 @@ class WorkspaceService {
       assertCanEdit(live, writer, patch); this.validateRelations(record.id, { ...live.values, ...patch }, live.values);
       if (live.source.personal) {
         assertCanEdit(liveDoc, writer);
-        const base = { ...(this.staleRelations(live.values, this.metaHints(live.source.text, file.path)) || {}), ...patch };
+        const base = { ...this.staleRelations(live.values, this.metaHints(live.source.text, file.path)), ...patch };
         let next = updatePersonalTask(raw, record.id, base, this.taskContext(file.path, { ...live.values, ...base }));
         if (next !== raw) {
           const write = { ...base, updatedAt: new Date().toISOString(), updatedBy: writer };
@@ -2505,7 +2505,7 @@ class WorkspaceService {
       this.assertSourceEditor(snapshot, file, actor); options.beforeWrite?.();
       if (digest(current) !== expectedHash) throw new Error("Document changed; refresh before editing properties.");
       checkAuthor(current);
-      const fm = splitFrontmatter(current, parseYaml).properties;
+      splitFrontmatter(current, parseYaml);
       const changes = Object.fromEntries(Object.entries(patch).filter(([key]) => MAP[key]).map(([key, value]) => [MAP[key], value]));
       if (patch.assignees !== undefined || patch.assignee !== undefined) changes.orbit_assignees = loginList(patch.assignees ?? patch.assignee);
       const task = this.parsedRecords(path, current).find(item => item.source.structure === "document");

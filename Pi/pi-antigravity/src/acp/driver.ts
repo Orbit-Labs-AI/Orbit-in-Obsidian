@@ -148,7 +148,6 @@ export class AcpDriver implements TurnDriver {
 	#opts: AcpDriverOptions;
 	#state: DriverState = "idle";
 	#conn: AcpConnection | undefined;
-	#generation = 0;
 	#active: ActiveTurn | undefined;
 	#queueTail: Promise<void> = Promise.resolve();
 	#lifecycle: string[] = [];
@@ -683,7 +682,6 @@ export class AcpDriver implements TurnDriver {
 
 	#ensureConnection(request: DriverTurnRequest): Promise<AcpConnection> {
 		if (this.#conn?.alive) return Promise.resolve(this.#conn);
-		this.#generation += 1;
 		this.#state = "starting";
 		this.#stats.spawns += 1;
 		const conn = new AcpConnection({

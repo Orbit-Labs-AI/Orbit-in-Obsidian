@@ -15,7 +15,7 @@ const limit = { until: 0 };
 
 function target(href) {
   let url;
-  try { url = new URL(href); } catch (_) { return null; }
+  try { url = new URL(href); } catch { return null; }
   if (!/^https?:$/.test(url.protocol) || url.port || !/^(www\.)?github\.com$/i.test(url.hostname)) return null;
   const [owner, name, kind, ref, ...rest] = url.pathname.split('/').filter(Boolean);
   const repo = String(name || '').replace(/\.git$/i, '');
@@ -49,7 +49,7 @@ function projects(app) {
 }
 
 function attempt(call) {
-  try { return call(); } catch (_) { return null; }
+  try { return call(); } catch { return null; }
 }
 
 function fromProjects(hit, t) {

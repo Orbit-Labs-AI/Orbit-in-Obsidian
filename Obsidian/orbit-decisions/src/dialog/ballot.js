@@ -358,7 +358,7 @@ class DecisionBallot {
       if (conflicted && (!resolve || Object.keys(own.conflicts).some((name) => !BALLOT_FIELDS.has(name)))) {
         throw new Error("Review and explicitly confirm resolution of every conflicting ballot field first.");
       }
-      this.pendingBallot = { decisionId: this.id, record: { kind: "ballot", id: key, heads: [], conflicts: {}, history: [...(own?.history || []), { at: new Date().toISOString(), actor }], values: { ...(own?.values || {}), ...patch, owner: actor } } };
+      this.pendingBallot = { decisionId: this.id, record: { kind: "ballot", id: key, heads: [], conflicts: {}, history: [...(own?.history || []), { at: new Date().toISOString(), actor }], values: { ...own?.values, ...patch, owner: actor } } };
       this.refresh();
       await api.mutate("ballot", key, patch, { resolve: conflicted && resolve, expectedHeads: own?.heads || [] });
       if ((draft.version || 0) === version) this.drafts.delete(actor);
