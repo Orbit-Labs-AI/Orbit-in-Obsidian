@@ -5475,7 +5475,17 @@ function patchExplorerPrototype(plugin, proto) {
   }));
 
   plugin.register(wrapMethod(proto, 'revealInFolder', (original) => function (file) {
-    if (guarded(plugin, 'revealInFolder', () => outside(this, file), false)) return undefined;
+    if (guarded(plugin, 'revealInFolder', () => outside(this, file), false)) {
+      if (!plugin.routingReveal) {
+        plugin.routingReveal = true;
+        void revealInPane(plugin, file).then((revealed) => {
+          if (revealed) return;
+          const view = plugin.paneView('upper');
+          if (view && !outside(view, file)) revealing(original).call(view, file);
+        }).catch((error) => reportHookFailure(plugin, 'revealInFolder', error)).finally(() => { plugin.routingReveal = false; });
+      }
+      return undefined;
+    }
     guarded(plugin, 'revealInFolder', () => {
       if (plugin.isSpecialListOpen?.(this)) plugin.closeSpecialList?.(this);
     });
