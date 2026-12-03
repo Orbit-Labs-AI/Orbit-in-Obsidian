@@ -190,7 +190,6 @@ export function createEnvironment({ width = 1024, height = 768, reducedMotion = 
     hasAttribute(name) { return this.attributeMap.has(name); }
     removeAttribute(name) { this.attributeMap.delete(name); }
     insertBefore(child, reference) {
-      if (reference === child) reference = this.childNodes[this.childNodes.indexOf(child) + 1] || null;
       if (child.parentNode) child.parentNode.removeChild(child);
       const index = reference ? this.childNodes.indexOf(reference) : -1;
       if (reference && index < 0) throw new Error("reference is not a child");

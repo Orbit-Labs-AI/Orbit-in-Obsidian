@@ -393,5 +393,7 @@ module.exports = {
   "A member task note changed; the next run moves the tasks.": "成员任务文档已改动，下次运行时会移动这些任务。",
   "Rolled task note changed during duplicate cleanup.": "清理重复任务时，滚动后的任务文档已改动。",
   "A task is in both member task notes with different data; both are kept for review.": "同一任务在两篇成员任务文档中的内容不同，两份都已保留，请检查。",
-  "Collaboration data is not writable; the history flush stopped.": "协作数据当前无法写入，历史记录已暂停写入。"
+  "Collaboration data is not writable; the history flush stopped.": "协作数据当前无法写入，历史记录已暂停写入。",
+  "Supply changed fields only; owner and authors are managed by identity.": "只提交有变化的字段；所有者和作者由身份自动管理。",
+  "Only comments record the agent that wrote them.": "只有评论会记录撰写它的智能体。"
 };

@@ -12,7 +12,7 @@ registerCatalogs([require("../locales/shared/loading")]);
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const VIEW_GAP = 30 * 60000, LIMIT = 100, HISTORY = 300, CONTEXT = 3, MIN_FOLD = 4, SEEN_KEY = "orbit-changes-seen", SEEN_MAX = 1000;
-const VIEW = "orbit-changes", HUB = "orbitChangesView", HOSTS = Object.freeze(["orbit-identity", "orbit-comments", "orbit-notify", "orbit-personal"]);
+const VIEW = "orbit-changes", HUB = "orbitChangesView", HOSTS = Object.freeze(["orbit-identity", "orbit-comments", "orbit-notify"]);
 const SEEN_REGISTRY_KEY = Symbol.for("orbit.changesSeen.v1");
 const SEEN_SAVE_DELAY_MS = 1000;
 
@@ -539,10 +539,9 @@ async function revealChange(app, change, options = {}) {
     catch {}
     return false;
   };
-  const valid = typeof options?.valid === "function" ? options.valid : validChange;
-  if (!valid(change) || !file()) return fallback();
+  if (!validChange(change) || !file()) return fallback();
   let texts;
-  try { texts = typeof options?.read === "function" ? await options.read(change) : await readChange(app, change, { git: options?.git || null }); } catch { return fallback(); }
+  try { texts = await readChange(app, change, { git: options?.git || null }); } catch { return fallback(); }
   if (texts.after === null) return fallback();
   const diff = lineDiff(texts.before, texts.after), found = headMarks(diff);
   if (!found.lines.length && !found.marks.length && !found.gaps.length) return fallback();
@@ -688,6 +687,6 @@ function viewClass() {
 module.exports = {
   revealChange, openChanges, registerChangesView, listChanges, movedPaths, readChange, lastSeen, markSeen, flushSeen, headMarks, lineMap, sizes, validChange,
   laneLayout, rangeKeys, netChange, changeSummary, propertyChanges, headingsOf, trailAt, lineOwners, hunkOwners, diffModel, VIEW_TYPE: VIEW,
-  readHistory, readTexts, computeChanges, startupTurn, followPath, report, actorOf, identityApi, frontmatterEnd, keyOf, timeOf, titleOf,
+  readHistory, readTexts, startupTurn, followPath, report, actorOf, identityApi, frontmatterEnd, keyOf, timeOf, titleOf,
   NOTE_CHANGES_LIMIT: LIMIT, VIEW_HISTORY_LIMIT: HISTORY, SEEN_SAVE_DELAY_MS, SEEN_REGISTRY_KEY,
 };
