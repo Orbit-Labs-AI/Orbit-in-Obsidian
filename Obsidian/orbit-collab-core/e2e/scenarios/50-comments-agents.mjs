@@ -32,7 +32,7 @@ export default {
   name: 'comments-agents', fixture: 'teamhub', devices: ['maint', 'bob1'], timeout: 420000,
   title: 'Agents read and write comments through the bridge: selectors, refusals with candidates, plural authors and agent tags on another device, origins of replies written versions later, structure anchors through heavy edits, and journal events that older builds still read',
   async run(ctx) {
-    const maint = ctx.hosts.maint, bob1 = ctx.hosts.bob1;
+    const maint = ctx.hosts.maint, bob1 = ctx.hosts.bob1, started = new Date(Date.now() - 1000).toISOString();
     await waitSynced(maint);
     await writeNote(maint, NOTE, RICH);
     await maint.eval(async () => { await window.app.plugins.plugins['orbit-identity'].api.request({ operation: 'workspace.scan' }); return true; });
@@ -77,18 +77,17 @@ export default {
     const resolved = replied.ok ? await request(maint, { operation: 'comment.state', id: thread.id, resolved: true, agent: AGENT, expectedHeads: replied.value.heads }) : replied;
     ctx.check('the agent resolves the thread with the operator\'s rights and the change names the agent', resolved.ok && resolved.value.state === 'resolved' && resolved.value.comments[0].changes.some(change => change.to === 'resolved' && change.agent?.model === 'Model X' && change.authors.join(',') === 'agent,maint'), resolved.ok ? resolved.value.comments[0].changes : resolved);
 
-    const disk = await maint.eval(async () => {
-      const adapter = window.app.vault.adapter, root = 'Collaboration/log', out = { events: [], provenance: [] };
-      const walk = async folder => { const listing = await adapter.list(folder); for (const file of listing.files) { if (file.endsWith('.json')) out[folder.includes('/provenance') ? 'provenance' : 'events'].push(file); } for (const sub of listing.folders) await walk(sub); };
-      for (const place of ['events', 'provenance']) if (await adapter.exists(`${root}/${place}`)) await walk(`${root}/${place}`);
+    const disk = await maint.eval(async started => {
+      const adapter = window.app.vault.adapter, root = 'Collaboration/log', files = [];
+      const walk = async folder => { const listing = await adapter.list(folder); for (const file of listing.files) if (file.endsWith('.json')) files.push(file); for (const sub of listing.folders) await walk(sub); };
+      if (await adapter.exists(`${root}/events`)) await walk(`${root}/events`);
       const events = [];
-      for (const file of out.events) { try { const value = JSON.parse(await adapter.read(file)); if (value.entity === 'comment') events.push(value); } catch {} }
-      const provenance = [];
-      for (const file of out.provenance) { try { provenance.push(JSON.parse(await adapter.read(file))); } catch {} }
-      return { commentEvents: events.length, withNewFields: events.filter(event => ['agent', 'authors', 'origin', 'range'].some(key => Object.hasOwn(event, key) || Object.hasOwn(event.patch || {}, key))).length,
-        provenance: provenance.length, agentAuthored: provenance.filter(item => item.authors?.join(',') === 'agent,maint' && item.agent?.harness === 'E2E Harness').length };
-    });
-    ctx.check('comment events keep the format of the previous build, and the agent, plural authors and origins live in provenance records', disk.commentEvents > 0 && disk.withNewFields === 0 && disk.agentAuthored >= 5, disk);
+      for (const file of files) { try { const value = JSON.parse(await adapter.read(file)); if (value.entity === 'comment' && value.at >= started) events.push(value); } catch {} }
+      return { commentEvents: events.length, withAuthors: events.filter(event => Array.isArray(event.patch?.authors) && event.patch.authors.at(-1) === 'maint').length,
+        agentAuthored: events.filter(event => event.patch?.authors?.join(',') === 'agent,maint' && event.patch?.agent?.harness === 'E2E Harness').length,
+        withOrigin: events.filter(event => !event.parents.length && event.patch?.origin?.version?.blob).length, provenanceFolder: await adapter.exists(`${root}/provenance`) };
+    }, started);
+    ctx.check('every comment event this build writes carries its authors in the record, agent content names the agent, roots carry their origin, and no provenance folder exists', disk.commentEvents > 0 && disk.withAuthors === disk.commentEvents && disk.agentAuthored >= 5 && disk.withOrigin > 0 && !disk.provenanceFolder, disk);
 
     await syncNow(maint); await waitSynced(maint);
     await syncNow(bob1); await waitSynced(bob1);
@@ -107,6 +106,39 @@ export default {
     await sleep(300);
     await ctx.shot(bob1, 'comments-agents-margin-dark');
     await bob1.eval(() => { document.body.classList.replace('theme-dark', 'theme-light'); return true; });
+    const HELD_NOTE = '产品与研发/评论测试/无法读取的回复.md';
+    await writeNote(maint, HELD_NOTE, ['# 无法读取', '这一段有一条读不到的回复。', ''].join('\n'));
+    await maint.eval(async () => { await window.app.plugins.plugins['orbit-identity'].api.request({ operation: 'workspace.scan' }); return true; });
+    const openThread = await pollUntil(async () => { const made = await request(maint, { operation: 'comment.post', path: HELD_NOTE, selector: { quote: '这一段有一条读不到的回复。' }, text: '这一段要再看。', agent: AGENT }); return made.ok ? made : null; }, { tries: 10, waitMs: 800 });
+    ctx.require(Boolean(openThread), 'the thread for the unreadable reply could not be written');
+    const heldThread = openThread.value;
+    const heldId = crypto.randomUUID(), heldAt = new Date().toISOString();
+    const planted = await maint.eval(async (threadId, heldId, heldAt) => {
+      const event = { schema: 1, id: crypto.randomUUID(), entity: 'comment', entityId: heldId, actor: 'maint', at: heldAt, parents: [],
+        patch: { owner: 'maint', taskId: '', decisionId: '', documentId: threadId, parentId: threadId, text: '由更新的版本写下的回复。', deleted: false, mood: 'a field of a newer build' } };
+      const folder = `Collaboration/log/events/${heldAt.slice(0, 7)}`, adapter = window.app.vault.adapter;
+      if (!await adapter.exists(folder)) await adapter.mkdir(folder);
+      await adapter.write(`${folder}/${event.id}.json`, JSON.stringify(event, null, 2));
+      await window.app.plugins.plugins['orbit-identity'].api.refresh?.();
+      return true;
+    }, heldThread?.id, heldId, heldAt);
+    const heldSeen = await pollUntil(async () => {
+      const answer = await request(maint, { operation: 'comment.thread', id: heldThread?.id });
+      const entry = answer.ok ? answer.value.comments.find(comment => comment.id === heldId) : null;
+      return entry?.held ? { entry, count: answer.value.comments.length } : null;
+    }, { tries: 15, waitMs: 800 });
+    ctx.check('a reply this device cannot read stays in its thread: comment.thread lists it as held by a newer build, without text', planted && Boolean(heldSeen) && heldSeen.entry.held.state === 'newer' && heldSeen.entry.body === '' && heldSeen.entry.depth === 1, heldSeen || await request(maint, { operation: 'comment.thread', id: heldThread?.id }));
+    const placeholder = await maint.eval(async (path, threadId) => {
+      const plugin = window.app.plugins.plugins['orbit-comments'];
+      await plugin.showSidebar({ path, focus: false });
+      for (let i = 0; i < 30; i++) {
+        const card = document.querySelector(`.orbit-comments-card[data-topic-id="${threadId}"]`), row = card?.querySelector('.is-held');
+        if (row) return { text: row.textContent, actions: row.querySelectorAll('.orbit-discussion-actions button').length, reply: Boolean(card.querySelector('.orbit-discussion-start')) };
+        await new Promise(resolve => setTimeout(resolve, 200));
+      }
+      return null;
+    }, HELD_NOTE, heldThread?.id);
+    ctx.check('the sidebar card shows the unreadable reply as a placeholder without content or actions of its own, and the thread keeps Reply', Boolean(placeholder) && /无法读取|cannot be read/.test(placeholder.text) && !placeholder.text.includes('由更新的版本写下的回复') && placeholder.actions === 0 && placeholder.reply, placeholder);
     const errors = await ctx.consoleErrors(maint, /orbit-comments|comment/i);
     ctx.check('no console error from comments on the writing device', errors.length === 0, errors.slice(0, 3));
   },

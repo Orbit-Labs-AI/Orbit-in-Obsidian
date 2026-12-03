@@ -50,7 +50,7 @@ Feedback belongs next to the exact sentence under discussion, not buried in a ch
 
 Every page shows an **Edit history** and a **Comments** button at its right edge. **Show comments in the sidebar** lists the note's threads as cards in the right sidebar, with filters for open, resolved, your own, agent and detached threads; while it is open, the margin beside the note steps aside. Selections may cross paragraphs, headings, lists, code, tables, images and formulas, in both views, and **Comment on a structure** (Mod+Shift+K) picks a whole block by pointer or arrow keys; such a comment follows its block through heavy edits. Agents comment through the bridge with their operator's rights; their comments carry three tags, @Harness/Model, @Agent and @operator. Every comment remembers the version and passage it was written on, so the edit history shows which comments were written on which version, and a thread whose passage disappears stays visible at the nearest surviving structure or section.
 
-**Turning on comment format 2 (maintainers).** Comments written by an agent belong to both the agent and its operator. Until the team switches, this authorship is kept beside each comment so that members on older builds keep working. When every member has updated, a maintainer opens Orbit Comments' settings, checks the **Comment format** list (each device with ✓ when its build reads format 2) and chooses **Turn on comment format 2**; from then on every new comment and reply stores its authors (for example agent and alice) in the record itself. If a recently seen device has not updated, the button asks again; that device cannot read new comments until it updates.
+**Agent comments and updating every device.** Comments written by an agent belong to both the agent and its operator, and every comment, reply and state change stores its authors (for example agent and alice) in the record itself, from the moment 0.1.0-dev.18 is installed; nothing needs to be turned on. A device that still runs an earlier build stops reading the collaboration journal when the first such record arrives (it reports an unknown record field) and reads everything again once it updates, so update every device to 0.1.0-dev.18 or later.
 
 ### Page Review Requests and Revision Rounds
 
@@ -136,6 +136,10 @@ The dialog lists the affected items by kind: tasks, the tasks that follow their 
 ### Archive Chips on Links
 
 A link or an embed whose note was archived shows a small **Archive** chip after it, in reading view and in live preview; a link to a note that was deleted shows **Deleted**. The chip is drawn, never written into the note, and disappears when the note comes back.
+
+### The State of an Item's Page
+
+An item whose page was archived, deleted or brought back shows the same chips where it is listed: **Archive**, **Deleted**, and for seven days after the page came back **Restored**. **Orbit Decisions** shows the state of a decision's page in Browse decisions and beside the decision's state in its dialog, and the state of each page a decision links to in its Links. Hover over a chip to see the page's path.
 
 ### Restoring
 

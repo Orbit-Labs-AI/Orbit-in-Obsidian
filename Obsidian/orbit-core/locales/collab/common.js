@@ -112,6 +112,13 @@ module.exports = Object.assign(
     "Written by the agent {agent}": "由智能体 {agent} 撰写",
     "Written by an agent for @{login}": "Agent 代 @{login} 撰写",
     "Written by an agent": "Agent 撰写",
+    "Archive": "归档",
+    "Deleted": "已删除",
+    "Restored": "已恢复",
+    "Page archived": "页面已归档",
+    "Page deleted": "页面已删除",
+    "Page restored": "页面已恢复",
+    "{state}: {path}": "{state}：{path}",
     "Update Orbit Comments to use this request.": "请先更新 Orbit Comments，再使用此请求。"
   },
 );

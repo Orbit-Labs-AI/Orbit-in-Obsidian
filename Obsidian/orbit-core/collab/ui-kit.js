@@ -38,11 +38,11 @@ function avatarFilter(parent, { logins = [], selected = [], onChange, renderPers
     }
     more = null;
     if (rest.length) {
-      more = button(root, { label: `+${rest.length}`, size: "small", variant: "quiet", tooltip: title || t("Members") });
+      more = button(root, { label: `+${rest.length}`, size: "small", variant: "quiet", tooltip: title });
       more.classList.add("orbit-ui-avatar-filter-more");
       const anchor = more;
       anchor.addEventListener("click", () => popover(anchor, panel => {
-        const section = popSection(panel, title || t("Members"));
+        const section = popSection(panel, title);
         for (const login of rest) {
           const item = popRow(section, { label: name(login), checked: chosen.has(login), onClick: () => { toggle(login); item.setAttribute("aria-pressed", String(chosen.has(login))); } });
           item.dataset.login = login;

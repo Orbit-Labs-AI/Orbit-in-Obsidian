@@ -9,6 +9,7 @@ const { mayResend, mentionText } = require("../../orbit-collab-core/activity");
 const { configurePermissions } = require("../../orbit-collab-core/permissions");
 const { decisionState } = require("../../orbit-core/collab/decisions-tally");
 const { validLogin } = require("../../orbit-core/runtime/login");
+const requestErrors = () => require("../../orbit-core/runtime/request-errors");
 const { inStore, place, placeOf, recordFile, followLayout } = require("../../orbit-collab-core/store-layout");
 const { teamConfigPath, rootNames } = require("../../orbit-collab-core/vault-paths");
 const { AccountState, deviceIdOf, reloadAccountStates } = require("../../orbit-collab-core/account-state");
@@ -35,6 +36,7 @@ const { Releases } = require("./releases");
 const noticesModule = () => require("./notices");
 const { BulletinView, Bulletin, BULLETIN, bulletinState } = require("./bulletin");
 const { Stats } = require("./stats-data");
+const requestFields = () => require("./request-fields");
 
 const LOCAL_CATALOG = Object.freeze({
   "@All": "@所有人",
@@ -145,7 +147,7 @@ registerCatalogs([
 const SNAPSHOT_MS = 30000;
 const IDENTITY_READY = "identity:reminders";
 const RIBBON_TITLE = "Orbit Notify";
-const QUIET_STORE_PLACES = new Set(["accounts", "devices", "anchors", "index", "conflicts", "boards", "diagnostics", "explorer", "history", "historyPacks", "reports", "catalog", "provenance", "provenancePacks", "staging", "capabilities", "commentFormat"]);
+const QUIET_STORE_PLACES = new Set(["accounts", "devices", "anchors", "index", "conflicts", "boards", "diagnostics", "explorer", "history", "historyPacks", "reports", "catalog", "staging"]);
 const notReady = (message, extra = {}) => Object.assign(new Error(message), { notReady: true, ...extra });
 const OPEN_IN = ["reuse", "current", "tab"];
 const OPEN_IN_LABELS = { reuse: "Go to the tab that shows it, else use the current tab", current: "Open in the current tab", tab: "Open in a new tab" };
@@ -160,8 +162,6 @@ const KIND_SETTINGS = [
   ["review", "Agent page reviews", "An agent page waits for your review or re-review, or a reviewer asks for changes to your page."],
   ["agent", "Notices", "Announcements to everyone, messages to you, and your own agents' reports."],
 ];
-const REVIEW_FIELDS = ["operation", "summary", "paths", "decisions", "tasks", "key", "to", "title", "body", "days", "agent"];
-const NOTICE_FIELDS = ["operation", "to", "title", "body", "paths", "decisions", "tasks", "key", "days", "agent"];
 const PRIORITY = { urgent: ["Urgent", "red"], high: ["High", "orange"], medium: ["Medium", "yellow"], low: ["Low", "gray"] };
 const TASK_STATUS = { backlog: ["Backlog", "gray"], todo: ["To do", "gray"], "in-progress": ["In progress", "yellow"], "in-review": ["In review", "purple"], done: ["Done", "green"], canceled: ["Canceled", "gray"] };
 const VOTE_PHASE = { draft: ["Draft", "gray"], voting: ["Voting", "purple"], ended: ["Ended", "gray"], closed: ["Closed", "gray"] };
@@ -1310,38 +1310,37 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     await this.app.workspace.revealLeaf(leaf); return leaf.view;
   }
   async request(input) {
-    if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.operation !== "string") throw new Error("Provide a JSON request object with an operation.");
-    if (input.operation === "notify.review") return this.reviewRequest(input);
-    if (input.operation === "notify.notice") return this.noticeRequest(input);
-    if (input.operation === "notify.withdraw") {
-      const unknown = Object.keys(input).filter(key => !["operation", "notice"].includes(key));
-      if (unknown.length) throw new Error(`Unknown notify.withdraw fields: ${unknown.join(", ")}.`);
-      return this.withdrawNotice(input.notice);
+    try { return await this.handleRequest(input); }
+    catch (error) { throw requestErrors().requestError(error); }
+  }
+  async handleRequest(input) {
+    if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.operation !== "string") throw requestErrors().requestRefusal("Provide a JSON request object with an operation.", "INVALID_ARGUMENT");
+    const { NOTIFY_REQUEST_FIELDS } = requestFields();
+    const fields = Object.hasOwn(NOTIFY_REQUEST_FIELDS, input.operation) ? NOTIFY_REQUEST_FIELDS[input.operation] : null;
+    if (!fields) throw requestErrors().requestRefusal(`Unknown Orbit Notify operation: ${input.operation}`, "UNKNOWN_OPERATION");
+    const unknown = Object.keys(input).filter(key => !fields.includes(key));
+    if (unknown.length) throw requestErrors().requestRefusal(`Unknown ${input.operation} fields: ${unknown.join(", ")}.`, "INVALID_ARGUMENT");
+    if (input.read !== undefined && typeof input.read !== "boolean") throw requestErrors().requestRefusal("read must be true or false.", "INVALID_ARGUMENT");
+    switch (input.operation) {
+      case "notify.review": return this.reviewRequest(input);
+      case "notify.notice": return this.noticeRequest(input);
+      case "notify.withdraw": return this.withdrawNotice(input.notice);
+      case "notify.list": return this.listRequest();
+      case "notify.stats": return this.statsRequest(input);
+      case "notify.resend": return this.resendMentions(input.path, { notice: false });
+      case "notify.read": return this.markReadIds(input.ids, input.read !== false);
+      case "notify.archive": return this.archiveIds(input.ids);
+      case "notify.restore": return this.restoreIds(input.ids);
     }
-    if (input.operation === "notify.list") return this.listRequest();
-    if (input.operation === "notify.stats") return this.statsRequest(input);
-    if (input.operation === "notify.resend") {
-      const unknown = Object.keys(input).filter(key => !["operation", "path"].includes(key));
-      if (unknown.length) throw new Error(`Unknown notify.resend fields: ${unknown.join(", ")}.`);
-      return this.resendMentions(input.path, { notice: false });
-    }
-    if (["notify.read", "notify.archive", "notify.restore"].includes(input.operation)) {
-      const allowed = input.operation === "notify.read" ? ["operation", "ids", "read"] : ["operation", "ids"];
-      const unknown = Object.keys(input).filter(key => !allowed.includes(key));
-      if (unknown.length) throw new Error(`Unknown ${input.operation} fields: ${unknown.join(", ")}.`);
-      if (input.read !== undefined && typeof input.read !== "boolean") throw new Error("read must be true or false.");
-      if (input.operation === "notify.read") return this.markReadIds(input.ids, input.read !== false);
-      return input.operation === "notify.archive" ? this.archiveIds(input.ids) : this.restoreIds(input.ids);
-    }
-    throw new Error(`Unknown Orbit Notify operation: ${input.operation}`);
+    throw requestErrors().requestRefusal(`Unknown Orbit Notify operation: ${input.operation}`, "UNKNOWN_OPERATION");
   }
   checkIds(ids) {
-    if (!Array.isArray(ids) || !ids.length || ids.length > 500 || ids.some(id => typeof id !== "string" || !HASH.test(id))) throw new Error("Invalid notification IDs.");
+    if (!Array.isArray(ids) || !ids.length || ids.length > 500 || ids.some(id => typeof id !== "string" || !HASH.test(id))) throw requestErrors().requestRefusal("Invalid notification IDs.", "INVALID_ARGUMENT");
     return [...new Set(ids)];
   }
   async markReadIds(ids, read = true) {
     const list = this.checkIds(ids);
-    if (typeof read !== "boolean") throw new Error("read must be true or false.");
+    if (typeof read !== "boolean") throw requestErrors().requestRefusal("read must be true or false.", "INVALID_ARGUMENT");
     const { actor, api, rows: reminders } = await this.snapshot(), activity = this.activityMap(actor, api, reminders);
     const notices = new Map((this.noticeBoard(actor)?.items || []).filter(item => item.row).map(item => [item.row, item]));
     const rows = list.filter(id => (activity.has(id) ? activity.get(id).read !== read : notices.has(id) && notices.get(id).read !== read));
@@ -1370,30 +1369,28 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   menuActions(id) { return (this.menuView()?.menus?.get(id) || []).map(({ action, label }) => ({ action, label })); }
   runMenuAction(id, action) {
     const entry = this.menuView()?.menus?.get(id)?.find(item => item.action === action);
-    if (!entry) throw new Error("This action is not available for that to-do.");
+    if (!entry) throw requestErrors().requestRefusal("This action is not available for that to-do.", "CONFLICT");
     entry.run(); return { ran: action };
   }
   async reviewRequest(input) { return this.noticeRequest(input, { review: true }); }
   async noticeRequest(input, { review = false } = {}) {
-    if (!this.delivery) throw new Error("Notification state is unavailable. Review Orbit Notify before sending a notice.");
+    if (!this.delivery) throw requestErrors().requestRefusal("Notification state is unavailable. Review Orbit Notify before sending a notice.", "NOT_READY");
     const api = this.provider(), actor = api?.getActor();
-    if (!actor || !this.current(actor, api)) throw new Error(`No current Orbit identity: enable Orbit Identity with the operator's Git identity and resolve its diagnostics before ${input.operation}.`);
-    const unknown = Object.keys(input).filter(key => !(review ? REVIEW_FIELDS : NOTICE_FIELDS).includes(key));
-    if (unknown.length) throw new Error(`Unknown ${input.operation} fields: ${unknown.join(", ")}.`);
-    if (!review && input.agent === undefined) throw new Error("agent is required: { harness, model } names the agent session that sends the notice.");
+    if (!actor || !this.current(actor, api)) throw requestErrors().requestRefusal(`No current Orbit identity: enable Orbit Identity with the operator's Git identity and resolve its diagnostics before ${input.operation}.`, "NOT_READY");
+    if (!review && input.agent === undefined) throw requestErrors().requestRefusal("agent is required: { harness, model } names the agent session that sends the notice.", "INVALID_ARGUMENT");
     const summary = typeof input.summary === "string" ? input.summary.replace(/[\x00-\x1f\x7f-\x9f]/g, " ").trim() : "";
-    if (review && (!summary || summary.length > 200)) throw new Error("summary must be 1–200 characters.");
+    if (review && (!summary || summary.length > 200)) throw requestErrors().requestRefusal("summary must be 1–200 characters.", "INVALID_ARGUMENT");
     const list = (name, max) => {
       const value = input[name] ?? [];
-      if (!Array.isArray(value) || value.length > 20 || value.some(item => typeof item !== "string" || !item || item.length > max) || new Set(value).size !== value.length) throw new Error(`${name} must be a list of at most 20 unique, non-empty strings.`);
+      if (!Array.isArray(value) || value.length > 20 || value.some(item => typeof item !== "string" || !item || item.length > max) || new Set(value).size !== value.length) throw requestErrors().requestRefusal(`${name} must be a list of at most 20 unique, non-empty strings.`, "INVALID_ARGUMENT");
       return [...value];
     };
     const paths = list("paths", 1024), decisions = list("decisions", 256), tasks = list("tasks", 256);
-    if (input.key !== undefined && (typeof input.key !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.key))) throw new Error("key must be 1–128 characters from A–Z, a–z, 0–9, '.', '_', ':' and '-'.");
-    if (input.to !== undefined && input.to !== "*" && !Array.isArray(input.to)) throw new Error('to must be "*" for everyone or a list of member logins.');
+    if (input.key !== undefined && (typeof input.key !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.key))) throw requestErrors().requestRefusal("key must be 1–128 characters from A–Z, a–z, 0–9, '.', '_', ':' and '-'.", "INVALID_ARGUMENT");
+    if (input.to !== undefined && input.to !== "*" && !Array.isArray(input.to)) throw requestErrors().requestRefusal('to must be "*" for everyone or a list of member logins.', "INVALID_ARGUMENT");
     const to = input.to === undefined ? [actor] : input.to === "*" ? ["*"] : input.to;
     const members = new Set(memberList(api).map(member => member.id));
-    for (const login of to) if (login !== "*" && !members.has(login)) throw new Error(`Not a member of the team: ${login}`);
+    for (const login of to) if (login !== "*" && !members.has(login)) throw requestErrors().requestRefusal(`Not a member of the team: ${login}`, "INVALID_ARGUMENT");
     if (review) {
       for (const path of paths) {
         try { const page = this.review(api, path); if (page && page.state !== "approved" && typeof api.reviews?.ensureDecision === "function") await api.reviews.ensureDecision(path); }
@@ -1406,7 +1403,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const local = posted.notice.to.includes(actor) ? this.noticeRowOf(actor, posted.path, posted.notice) : null;
     if (!local) return { notice: posted.notice.id, status: posted.duplicate ? "duplicate" : "posted" };
     const ingested = await this.delivery.ingest(actor, { rows: [local] }, api);
-    if (ingested.status === "unavailable") throw new Error("Identity changed while recording the notice.");
+    if (ingested.status === "unavailable") throw requestErrors().requestRefusal("Identity changed while recording the notice.", "CONFLICT");
     if (ingested.duplicates || posted.duplicate) return { id: local.id, notice: posted.notice.id, status: "duplicate" };
     try { await this.refresh(); } catch {}
     const status = this.delivery.receipt(actor, local.id)?.status;

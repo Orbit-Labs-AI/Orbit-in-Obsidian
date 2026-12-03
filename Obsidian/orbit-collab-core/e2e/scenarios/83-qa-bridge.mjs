@@ -1,11 +1,18 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { waitSynced } from '../lib.mjs';
 
 const AGENT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../agent.mjs');
+const REFERENCE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../docs/agent/orbit-collab/agent-bridge-reference.md');
+function referenceRow(text, operation) {
+  const row = text.split('\n').find(line => line.startsWith('| `' + operation + '` |'));
+  if (!row) return null;
+  const cells = row.slice(2, -2).split(' | ');
+  return { params: [...(cells[1] || '').matchAll(/`([^`]+)`/g)].map(match => match[1]), text: cells.slice(2).join(' | ') };
+}
 const run = (args, env) => new Promise(resolve => {
   execFile(process.execPath, args, { env, timeout: 120000, maxBuffer: 16 * 1048576 }, (error, stdout, stderr) => resolve({ code: error ? (error.code ?? 1) : 0, stdout: String(stdout), stderr: String(stderr) }));
 });
@@ -40,27 +47,35 @@ export default {
     }
     const call = (name, request) => bridge(devices[name], folder, request);
 
-    await ctx.step('the documented invocation and envelope', async () => {
-      const documented = await run([AGENT, 'path=' + devices.maint.vault, 'identity.get', '{}'], { ...process.env, HOME: devices.maint.home });
-      ctx.check('qa-8: the invocation the reference documents (agent.mjs path=<vault> <operation> <json>) works', documented.code === 0, (documented.stderr || documented.stdout).slice(0, 200));
+    const reference = await readFile(REFERENCE, 'utf8');
+    await ctx.step('the documented invocation and result', async () => {
+      const syntax = /```bash\n(node Obsidian\/orbit-collab-core\/agent\.mjs [^\n]+)\n```/.exec(reference)?.[1] || '';
+      ctx.check('qa-8: the reference documents the invocation agent.mjs --vault <name> --path <vault> --input <request.json>', ['--vault', '--path', '--input'].every(flag => syntax.includes(flag)), syntax);
       const identity = await call('maint', { operation: 'identity.get' });
-      ctx.check('identity.get answers through the real CLI', identity.ok, identity.raw);
-      ctx.check('qa-8: identity.get answers the documented fields (login, name, role)', identity.ok && ['login', 'name', 'role'].every(key => key in (identity.value || {})), identity.value && Object.keys(identity.value));
-      ctx.check('qa-8: a success prints the documented envelope {"ok":true,"result":...}', identity.ok && identity.value?.ok === true && 'result' in identity.value, identity.raw.slice(0, 120));
+      ctx.check('qa-8: the invocation the reference documents works', identity.ok, identity.raw);
+      const positional = await run([AGENT, 'path=' + devices.maint.vault, 'identity.get', '{}'], { ...process.env, HOME: devices.maint.home });
+      ctx.check('qa-8: a positional operation is refused as the reference says, before anything is sent', positional.code !== 0 && /Use --help for the exact arguments/.test(positional.stderr + positional.stdout), (positional.stderr || positional.stdout).slice(0, 200));
+      const row = referenceRow(reference, 'identity.get');
+      ctx.check('qa-8: identity.get answers what the reference documents (the actor and the member roster)', identity.ok && Boolean(row) && /Actor and merged member roster/.test(row.text) && 'actor' in (identity.value || {}) && 'members' in (identity.value || {}), identity.value && Object.keys(identity.value));
+      ctx.check('qa-8: a success prints the result itself, as the reference documents (no envelope)', identity.ok && /no envelope/.test(reference) && !('ok' in (identity.value || {})) && !('result' in (identity.value || {})), identity.raw.slice(0, 120));
     });
 
     await ctx.step('the documented parameters of the common operations', async () => {
       const page = '产品与研发/示例项目/项目说明.md';
+      const task = { id: '', heads: [], hash: '' };
       const cases = [
-        ['access.check', { path: page }, value => value && 'allowed' in value],
-        ['document.author', { path: page }, value => value && 'creator' in value],
-        ['task.create', { title: 'QA 桥接任务', assignees: ['bob'] }, value => value && (value.task || value.id)],
-        ['comment.add', { path: page, body: 'QA 桥接评论' }, value => value && (value.comment || value.id)],
-        ['notify.list', { view: 'todo' }, value => value && Array.isArray(value.items)],
-        ['sync.deletions', { action: 'list' }, value => value && Array.isArray(value.pending)],
-        ['history.query', { entityId: 'unknown-entity', limit: 2 }, value => Array.isArray(value?.events ?? value) && (value.events ?? value).length === 0],
+        ['access.check', () => ({ action: 'edit', path: page }), value => value && 'effective' in value],
+        ['document.author', () => ({ path: page, member: 'bob' }), value => Array.isArray(value?.authors) && value.authors.includes('bob')],
+        ['task.create', () => ({ values: { title: 'QA 桥接任务', assignees: ['bob'] } }), value => { task.id = value?.id || ''; task.heads = Array.isArray(value?.heads) ? value.heads : []; task.hash = value?.source?.documentHash || ''; return Boolean(task.id); }],
+        ['comment.add', () => ({ topicKind: 'task', topicId: task.id, text: 'QA 桥接评论', expectedTopicHeads: task.heads, expectedSourceHash: task.hash }), value => Boolean(value && (value.comment || value.id))],
+        ['notify.list', () => ({}), value => Array.isArray(value?.todo) && Array.isArray(value?.activity)],
+        ['sync.status', () => ({}), value => Boolean(value && 'conflicts' in value)],
+        ['history.query', () => ({ id: 'unknown-entity', limit: 2 }), value => Array.isArray(value?.events ?? value) && (value.events ?? value).length === 0],
       ];
-      for (const [operation, params, shape] of cases) {
+      for (const [operation, paramsOf, shape] of cases) {
+        const params = paramsOf(), row = referenceRow(reference, operation);
+        const undocumented = Object.keys(params).filter(key => !(row && (row.params.includes(key) || row.text.includes('`' + key + '`'))));
+        ctx.check('qa-8: the reference lists ' + operation + ' with the parameters ' + JSON.stringify(Object.keys(params)), Boolean(row) && undocumented.length === 0, row ? { undocumented, documented: row.params } : 'no row');
         const answer = await call('maint', { operation, ...params });
         ctx.check('qa-8: ' + operation + ' accepts the documented parameters ' + JSON.stringify(Object.keys(params)) + ' and answers the documented shape', answer.ok && Boolean(shape(answer.value)), answer.ok ? JSON.stringify(answer.value).slice(0, 160) : answer.raw);
       }

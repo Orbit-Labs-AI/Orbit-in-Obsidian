@@ -1,15 +1,15 @@
 "use strict";
 const { Component, setIcon } = require("obsidian");
-const { personColor } = require("../../orbit-collab-core/person-style");
-const { t, language } = require("../../orbit-core/runtime/i18n");
-const kit = require("../../orbit-collab-core/ui-kit");
-const { lineAt } = require("../../orbit-collab-core/comment-anchor");
-const { nextFrame } = require("../../orbit-core/runtime/frame");
+const { personColor } = require("../collab/person-style");
+const { t, language } = require("../runtime/i18n");
+const kit = require("../collab/ui-kit");
+const { lineAt } = require("../collab/comment-anchor");
+const { nextFrame } = require("../runtime/frame");
 
-const discussion = () => require("../../orbit-collab-core/discussion");
-const liveMarkdown = (...args) => require("../../orbit-collab-core/comment-render").liveMarkdown(...args);
-const busy = () => require("../../orbit-core/ui/loading");
-const agentTags = () => require("../../orbit-collab-core/agent-tags");
+const discussion = () => require("./discussion");
+const liveMarkdown = (...args) => require("../collab/comment-render").liveMarkdown(...args);
+const busy = () => require("../ui/loading");
+const agentTags = () => require("../collab/agent-tags");
 function node(parent, tag, className, text) {
   const el = parent.ownerDocument.createElement(tag);
   if (className) el.className = className;
@@ -231,7 +231,7 @@ class NoteCard {
 
 class DraftCard {
   constructor(rail, capture) {
-    const { createLiveEditor, SUBMIT_SHORTCUT } = require("../../orbit-collab-core/live-editor");
+    const { createLiveEditor, SUBMIT_SHORTCUT } = require("../ui/live-editor");
     this.rail = rail; this.capture = capture; this.id = DRAFT; this.document = capture.anchor.kind === "document"; this.created = ""; this.wantsFocus = true;
     this.settling = null;
     const path = capture.anchor.path, kept = (rail.plugin.composeDrafts ||= new Map());
@@ -327,10 +327,10 @@ class MarginRail {
     this.filter.el.classList.add("orbit-comments-margin-filter"); this.filter.el.dataset.group = "resolved";
     const tools = node(header, "div", "orbit-comments-margin-tools");
     this.add = iconButton(tools, "message-square-plus", "Comment on the selection or the whole document", () => { void plugin.run(() => adapter.captureNew()); });
-    this.board = iconButton(tools, "kanban-square", "Show all comments on the Board", () => { void plugin.run(() => plugin.openBoard(this.path)); });
+    this.board = iconButton(tools, "kanban-square", "Show all comments on the Board", () => { void plugin.run(() => plugin.openBoard(this.notePath)); });
     this.changesTool = iconButton(tools, "history", "Edit history of this note", () => this.openChanges(), "orbit-comments-changes-tool");
     node(this.changesTool, "span", "orbit-comments-changes-dot").setAttribute("aria-hidden", "true");
-    this.sidebarTool = iconButton(tools, "panel-right", "Show comments in the sidebar", () => { void plugin.run(() => plugin.showSidebar({ path: this.path, focus: true })); }, "orbit-comments-sidebar-tool");
+    this.sidebarTool = iconButton(tools, "panel-right", "Show comments in the sidebar", () => { void plugin.run(() => plugin.showSidebar({ path: this.notePath, focus: true })); }, "orbit-comments-sidebar-tool");
     this.structureTool = iconButton(tools, "box-select", "Comment on a structure", () => { const view = this.adapter.source?.(); void plugin.run(() => plugin.startStructureMode(view)); }, "orbit-comments-structure-tool");
     this.changesTool.dataset.action = "history"; this.sidebarTool.dataset.action = "sidebar"; this.structureTool.dataset.action = "structure";
     this.attention = kit.button(header, { label: t("{count} need attention", { count: 0 }), icon: "triangle-alert", variant: "quiet", size: "small", onClick: () => this.showLost() });
@@ -339,7 +339,7 @@ class MarginRail {
     this.chip.setAttribute("aria-label", t("Show comments ({count})", { count: 0 }));
     setIcon(node(this.chip, "span", "orbit-comments-margin-chip-icon"), "message-square"); this.chipCount = node(this.chip, "span", "");
     this.chip.addEventListener("click", event => {
-      if (this.mode === "compact" || this.commentable === false) { void plugin.run(() => plugin.showSidebar?.({ path: this.path, focus: event.detail === 0 })); return; }
+      if (this.mode === "compact" || this.commentable === false) { void plugin.run(() => plugin.showSidebar?.({ path: this.notePath, focus: event.detail === 0 })); return; }
       if (this.unfold() && event.detail === 0) this.focusInside();
     });
     this.changes = node(cap, "button", "orbit-comments-margin-changes"); this.changes.type = "button"; this.changes.hidden = true; this.changes.dataset.action = "history";
@@ -478,7 +478,8 @@ class MarginRail {
     for (const button of [this.changes, this.changesTool]) { button.setAttribute("aria-label", text); button.classList.toggle("has-unseen", unseen); }
     this.changesTool.hidden = false;
   }
-  openChanges() { if (this.path) void this.plugin.run(() => this.plugin.openNoteChanges(this.path)); }
+  get notePath() { return this.path || this.adapter?.path?.() || ""; }
+  openChanges() { const path = this.notePath; if (path) void this.plugin.run(() => this.plugin.openNoteChanges(path)); }
   place() {
     if (!this.alive) return;
     const { scroller } = this.adapter;
@@ -507,7 +508,7 @@ class MarginRail {
     for (const item of this.items) if (item.fixed != null && !tops.has(item.id)) tops.set(item.id, item.fixed);
     const mark = this.pendingGlide ? this.markPlace(this.pendingGlide.keep, tops, scroller) : null;
     const drift = !this.pendingGlide && this.glide?.mark ? this.driftOf(this.glide.mark, tops, scroller) : 0;
-    return { mark, drift, width: scroller.clientWidth, frame: Math.round(box.width / (sx || 1)), contentRight: content ? toX(content.right) : 0, bottom: extent ? toY(extent.bottom) : 0,
+    return { mark, drift, width: scroller.clientWidth, frame: Math.round(box.width / (sx || 1)), contentRight: content ? toX(content.right) : 0, extentRight: extent ? toX(extent.right) : 0, bottom: extent ? toY(extent.bottom) : 0,
       readable: Boolean(this.adapter.root?.classList.contains("is-readable-line-width")), header: (this.header.offsetHeight || 0) + inset,
       headerHeight: this.header.offsetHeight || 0, chip: this.chip.offsetHeight || 0, older: this.older.offsetHeight || 0, inset, scrollTop: scroller.scrollTop, scrollLeft: scroller.scrollLeft,
       box: { left: box.left, top: box.top, right: box.left + scroller.clientWidth * sx, bottom: box.top + scroller.clientHeight * sy, sx, sy, capTop: cap.top },
@@ -529,7 +530,9 @@ class MarginRail {
       const mode = room ? "wide" : m.width >= COMPACT_BELOW && this.adapter.root ? "reserve" : "compact";
       if (mode !== this.mode) { this.setMode(mode, key, width); if (mode === "reserve") return true; }
     }
-    const markers = this.markersShown, chip = markers && !this.chip.hidden ? m.chip || 22 : markers && !this.changes.hidden ? 24 : 0;
+    const markers = this.markersShown, stacked = markers && !this.chip.hidden && !this.changes.hidden;
+    const chip = markers && !this.chip.hidden ? (m.chip || 22) + (stacked ? MARKER + 4 : 0) : markers && !this.changes.hidden ? MARKER : 0;
+    this.gutter(markers ? Math.max(0, MARKER + 8 - (m.width - (m.extentRight || m.contentRight))) : 0);
     const left = markers ? m.width - MARKER - 4 : this.mode === "wide" ? m.contentRight + Math.min(48, Math.max(GUTTER, (m.width - m.contentRight - width) / 2)) : m.width - width - GUTTER;
     if (this.pendingGlide) {
       const glide = this.pendingGlide; this.pendingGlide = null;
@@ -543,12 +546,10 @@ class MarginRail {
     if (applied.railLeft !== leftPx) { applied.railLeft = leftPx; this.el.style.left = leftPx; }
     if (applied.railWidth !== widthPx) { applied.railWidth = widthPx; this.el.style.width = widthPx; }
     const capTop = this.mode === "compact" ? `${Math.round(m.inset)}px` : "0px";
-    if (applied.chipTop !== capTop) { applied.chipTop = capTop; this.chip.style.top = capTop; this.changes.style.top = capTop; }
-    const beside = !this.chip.hidden;
-    this.changes.classList.toggle("is-beside", beside);
-    const changesHeight = beside && m.chip ? `${Math.round(m.chip)}px` : "";
-    if (applied.changesHeight !== changesHeight) { applied.changesHeight = changesHeight; this.changes.style.height = changesHeight; }
-    const cluster = markers ? (!this.chip.hidden && !this.changes.hidden ? 52 : !this.chip.hidden || !this.changes.hidden ? 24 : 0) : 0;
+    if (applied.chipTop !== capTop) { applied.chipTop = capTop; this.chip.style.top = capTop; }
+    const changesTop = stacked ? `${Math.round(m.inset + (m.chip || 22) + 4)}px` : capTop;
+    if (applied.changesTop !== changesTop) { applied.changesTop = changesTop; this.changes.style.top = changesTop; }
+    const cluster = markers && (!this.chip.hidden || !this.changes.hidden) ? MARKER : 0;
     const barEnd = cluster ? cluster + 4 : 0, barRight = railLeft + railWidth - barEnd, barLeft = markers ? barRight - width : railLeft;
     const barW = `${width}px`, barE = `${barEnd}px`;
     if (applied.barWidth !== barW) { applied.barWidth = barW; this.el.style.setProperty("--orbit-comments-bar-width", barW); }
@@ -600,6 +601,13 @@ class MarginRail {
     }
     this.applyState();
     if (shown !== this.shown) this.defer(() => this.plugin.syncBubbles?.());
+  }
+  gutter(px) {
+    const root = this.adapter.root, value = px > 0 ? `${Math.ceil(px)}px` : "";
+    if (!root || this.appliedStyles.gutter === value) return;
+    this.appliedStyles.gutter = value;
+    root.classList.toggle("orbit-comments-gutter", Boolean(value));
+    if (value) root.style.setProperty("--orbit-comments-gutter", value); else root.style.removeProperty("--orbit-comments-gutter");
   }
   reserve(on, width = 0) {
     const root = this.adapter.root; if (!root) return;
@@ -887,7 +895,7 @@ class MarginRail {
     this.draft?.destroy(); this.draft = null;
     for (const card of this.cards.values()) card.destroy();
     this.cards.clear(); this.items = [];
-    this.reserve(false); this.el.remove(); this.adapter.teardown?.();
+    this.reserve(false); this.gutter(0); this.el.remove(); this.adapter.teardown?.();
     try { this.adapter.highlight(""); } catch {}
     if (typeof this.plugin.removeChild === "function") this.plugin.removeChild(this.owner); else this.owner.unload();
     this.plugin.rails?.delete(this);

@@ -336,6 +336,7 @@ body button.orbit-ui-switch:disabled { opacity: .5; cursor: not-allowed; }
 .orbit-ui-cell.mod-num { font-variant-numeric: tabular-nums; text-align: end; }
 .orbit-ui-cell:is(.mod-icon, .mod-actions) { display: flex; align-items: center; gap: 2px; overflow: visible; }
 .orbit-ui-cell.mod-chips { display: flex; align-items: center; gap: 4px; }
+.orbit-ui-cell.mod-end { justify-content: flex-end; }
 .orbit-ui-cell.mod-actions { justify-content: flex-end; opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }
 .orbit-ui-row:is(:hover, :focus-within) > .orbit-ui-cell.mod-actions { opacity: 1; }
 @media (hover: none) { .orbit-ui-cell.mod-actions { opacity: 1; } }
@@ -362,7 +363,7 @@ body .orbit-ui-group-chevron svg, body .orbit-ui-group-icon svg { width: 14px; h
 @media (hover: none) { .orbit-ui-group-actions { opacity: 1; } }
 .orbit-ui-group-body { display: grid; grid-template-rows: 1fr; }
 .orbit-ui-group.mod-sticky > .orbit-ui-group-header { position: sticky; top: -14px; z-index: 1; background: var(--orbit-ui-surface); }
-.orbit-ui-group-header > .orbit-ui-segmented { flex: none; margin-inline-start: auto; }
+.orbit-ui-group-header > .orbit-ui-segmented { flex: none; margin-inline: auto 8px; }
 .orbit-ui-group:not(.is-open) > .orbit-ui-group-body { grid-template-rows: 0fr; visibility: hidden; }
 .orbit-ui-group-inner { min-height: 0; overflow: clip; transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease); }
 .orbit-ui-group:not(.is-open) > .orbit-ui-group-body > .orbit-ui-group-inner { opacity: 0; transform: translateY(-4px); content-visibility: hidden; }

@@ -44,18 +44,18 @@ function compiledModuleCount() {
 function loadModule(filename, scope, suffix = "") {
   const { cache, host, overrides, onModule } = scope;
   if (cache.has(filename)) return cache.get(filename).exports;
-  const module = { exports: {} };
-  cache.set(filename, module);
+  const loaded = { exports: {} };
+  cache.set(filename, loaded);
   onModule?.(filename);
   const text = fs.readFileSync(filename, "utf8");
   const extension = path.extname(filename);
   if (extension === ".css") {
-    module.exports = text;
-    return module.exports;
+    loaded.exports = text;
+    return loaded.exports;
   }
   if (extension === ".json") {
-    module.exports = JSON.parse(text);
-    return module.exports;
+    loaded.exports = JSON.parse(text);
+    return loaded.exports;
   }
   const localRequire = name => {
     if (name === "obsidian") return host;
@@ -64,8 +64,8 @@ function loadModule(filename, scope, suffix = "") {
     return loadModule(resolveRelative(filename, name), scope);
   };
   const factory = compiledFactory(suffix ? `${filename}\u0000${suffix}` : filename, text + suffix);
-  factory(localRequire, module, module.exports, filename, path.dirname(filename));
-  return module.exports;
+  factory(localRequire, loaded, loaded.exports, filename, path.dirname(filename));
+  return loaded.exports;
 }
 
 function loadLocal(file, host, { overrides = {}, append = "", onModule } = {}) {

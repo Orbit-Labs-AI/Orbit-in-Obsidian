@@ -10,7 +10,7 @@ const { checkVote } = require("../lists");
 const { localDate } = require("../quick");
 const { RECHECK, assignOptionIds, definitionChanges, editEffects } = require("../editing");
 const { element, kitButton, field, option, checkbox, iconButton, feedbackLine, report, person, namesOf } = require("../ui");
-const { hasConflicts, teamOf, EDITING_OFF, checkQuorum, VOID_EFFECTS, deadlineIso, localTime, pageDeleted, sameHeads } = require("../vote-view");
+const { hasConflicts, teamOf, heldBallotsFor, EDITING_OFF, checkQuorum, VOID_EFFECTS, deadlineIso, localTime, pageDeleted, sameHeads } = require("../vote-view");
 const { queued, provider, canPickMembers, withMovedLinks, requireIdentity } = require("../providers");
 
 class DecisionEdit {
@@ -207,7 +207,7 @@ class DecisionEdit {
     const changed = Boolean(patch) && Object.keys(patch).length > 0, lines = [];
     this.editSaveButton.disabled = Boolean(patch) && !changed;
     if (changed) {
-      const effects = editEffects(decision, decisionRecords(api, "ballot", decision.id), patch, Date.now(), { format: teamOf(api).decisionFormat });
+      const effects = editEffects(decision, decisionRecords(api, "ballot", decision.id), patch, Date.now(), { format: teamOf(api).decisionFormat, held: heldBallotsFor(api)(decision.id) });
       for (const reason of Object.keys(VOID_EFFECTS)) {
         const actors = effects.voided.filter(entry => entry.reason === reason).map(entry => entry.actor);
         if (actors.length) lines.push([t(VOID_EFFECTS[reason], { names: namesOf(api, actors) }), "warning"]);

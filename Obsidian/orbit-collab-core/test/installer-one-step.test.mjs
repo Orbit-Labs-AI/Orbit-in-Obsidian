@@ -69,9 +69,9 @@ function vault(name, { plugins = ["other-plugin"], files = {} } = {}) {
   return folder;
 }
 
-async function install(args, { env = {}, homeDir = home(`home-${Math.random().toString(36).slice(2)}`) } = {}) {
+async function install(args, { env = {}, homeDir = home(`home-${Math.random().toString(36).slice(2)}`), cwd = root } = {}) {
   try {
-    const result = await run(BASH, [INSTALL, ...args], { env: { PATH: `${fakeBin}${path.delimiter}${process.env.PATH}`, HOME: homeDir, TMPDIR: root, ...env }, encoding: "utf8", timeout: 40000 });
+    const result = await run(BASH, [INSTALL, ...args], { cwd, env: { PATH: `${fakeBin}${path.delimiter}${process.env.PATH}`, HOME: homeDir, TMPDIR: root, ...env }, encoding: "utf8", timeout: 40000 });
     return { code: 0, out: result.stdout + result.stderr };
   } catch (error) {
     return { code: error.code ?? 1, out: `${error.stdout ?? ""}${error.stderr ?? ""}` };
@@ -112,6 +112,7 @@ describe("one-step installer for macOS and Linux", { skip: !supported && "bash i
     for (const id of TEAM.plugins) assert.equal(readFileSync(path.join(target, ".obsidian", "plugins", id, "main.js"), "utf8"), `// ${id} 0.2.0\n`);
     assert.equal(readFileSync(path.join(target, ".obsidian", "plugins", "orbit-board", "data.json"), "utf8"), "{\"keep\":true}\n");
     assert.match(result.out, /update {2}orbit-board 0\.0\.1 -> 0\.2\.0/);
+    assert.match(result.out, /The checksums come from the same release as the archives: they show that the downloads are complete and undamaged, not who published them\./);
     const again = await install(["--offline", release, "--vault", target, "--yes"]);
     assert.equal(again.code, 0, again.out);
     assert.match(again.out, /0 newly enabled/);
@@ -178,6 +179,70 @@ describe("one-step installer for macOS and Linux", { skip: !supported && "bash i
     assert.deepEqual(tree(path.join(target, ".obsidian", "plugins")), { "orbit-board": { "data.json": "{\"keep\":1}\n" } });
   });
 
+  it("writes each build through a new temporary file, so a link planted at a staged name is never followed and every build ends as a regular file", async () => {
+    const outside = path.join(root, "outside-target.js");
+    writeFileSync(outside, "// outside the vault\n");
+    const target = vault("Planted Link", { files: { "plugins/orbit-sync/main.js": "// mine\n" } });
+    const folder = path.join(target, ".obsidian", "plugins", "orbit-sync");
+    for (const name of ["main.js", "manifest.json", "styles.css"]) symlinkSync(outside, path.join(folder, `.${name}.orbit-new`));
+    const result = await install(["--offline", release, "--vault", target, "--yes"]);
+    assert.equal(result.code, 0, result.out);
+    assert.equal(readFileSync(outside, "utf8"), "// outside the vault\n", "the file outside the vault is untouched");
+    for (const name of ["main.js", "manifest.json", "styles.css"]) assert.ok(lstatSync(path.join(folder, name)).isFile(), `${name} is a regular file`);
+    assert.equal(readFileSync(path.join(folder, "main.js"), "utf8"), "// orbit-sync 0.2.0\n");
+    assert.deepEqual(readdirSync(folder).filter(name => name.startsWith(".orbit-new.")), [], "no temporary file is left");
+  });
+
+  it("leaves a team vault to Orbit Sync: it stops there, installs only with --team-vault, and never uninstalls there", async () => {
+    for (const marker of ["Tools/obsidian/sync.json", "tools/obsidian/collaboration-plugins.json", ".git/orbit-sync/"]) {
+      const target = vault(`Team ${marker.replace(/[^A-Za-z]/g, "-")}`);
+      const file = path.join(target, marker);
+      if (marker.endsWith("/")) mkdirSync(file, { recursive: true });
+      else { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, "{}\n"); }
+      const before = tree(path.join(target, ".obsidian"));
+      const refused = await install(["--offline", release, "--vault", target, "--yes"]);
+      assert.equal(refused.code, 1, refused.out);
+      assert.match(refused.out, /this is a team vault/);
+      assert.match(refused.out, /Nothing was changed/);
+      assert.deepEqual(tree(path.join(target, ".obsidian")), before, `${marker}: the vault is unchanged`);
+    }
+    const team = vault("Team Maintainer");
+    mkdirSync(path.join(team, "Tools", "obsidian"), { recursive: true });
+    writeFileSync(path.join(team, "Tools", "obsidian", "sync.json"), "{}\n");
+    const forced = await install(["--offline", release, "--vault", team, "--yes", "--team-vault"]);
+    assert.equal(forced.code, 0, forced.out);
+    const removing = await install(["--vault", team, "--uninstall", "--yes", "--team-vault"]);
+    assert.equal(removing.code, 1, removing.out);
+    assert.match(removing.out, /removes nothing here/);
+    assert.ok(existsSync(path.join(team, ".obsidian", "plugins", "orbit-identity", "main.js")));
+  });
+
+  it("needs --downgrade to put an older build over a newer one, and names both versions", async () => {
+    const target = vault("Newer Build", { files: { "plugins/orbit-board/manifest.json": "{\"id\":\"orbit-board\",\"version\":\"0.9.0\"}", "plugins/orbit-board/main.js": "// newer\n" } });
+    const before = tree(target);
+    const refused = await install(["--offline", release, "--vault", target, "--yes"]);
+    assert.equal(refused.code, 1, refused.out);
+    assert.match(refused.out, /orbit-board 0\.9\.0 -> 0\.2\.0/);
+    assert.match(refused.out, /--downgrade/);
+    assert.deepEqual(tree(target), before);
+    const allowed = await install(["--offline", release, "--vault", target, "--yes", "--downgrade"]);
+    assert.equal(allowed.code, 0, allowed.out);
+    assert.match(allowed.out, /downgrade orbit-board 0\.9\.0 -> 0\.2\.0/);
+    assert.equal(readFileSync(path.join(target, ".obsidian", "plugins", "orbit-board", "main.js"), "utf8"), "// orbit-board 0.2.0\n");
+  });
+
+  it("runs python3 isolated, so nothing in the folder the installer runs from is imported", async (t) => {
+    const python = await run("bash", ["-c", "command -v python3"]).then(() => true, () => false);
+    if (!python) { t.skip("python3 is not installed"); return; }
+    const downloads = path.join(root, "Downloads");
+    mkdirSync(downloads, { recursive: true });
+    const marker = path.join(root, "hijacked");
+    writeFileSync(path.join(downloads, "json.py"), `open(${JSON.stringify(marker)}, "w").write("x")\n`);
+    const result = await install(["--offline", release, "--vault", vault("From Downloads"), "--yes"], { cwd: downloads, env: { PYTHONPATH: downloads } });
+    assert.equal(existsSync(marker), false, "the json.py next to the installer was not imported");
+    assert.equal(result.code, 0, result.out);
+  });
+
   it("refuses a vault whose plugin folder or list is a link, and one that Obsidian has open while it runs", async () => {
     const outside = path.join(root, "outside");
     mkdirSync(outside, { recursive: true });
@@ -219,13 +284,14 @@ describe("one-step installer for macOS and Linux", { skip: !supported && "bash i
     ];
     const files = readdirSync(release);
     const assets = files.map((name, index) => ({ id: 100 + index, name }));
+    const forged = [{ id: "1/../../../escape", name: "SHA256SUMS" }, { id: 7, name: "SHA256SUMS\tescape" }, { id: true, name: "SHA256SUMS" }];
     const server = createServer({ key: readFileSync(path.join(certs, "key.pem")), cert: readFileSync(path.join(certs, "cert.pem")) }, (request, response) => {
       const url = new URL(request.url, "https://127.0.0.1");
       requests.push({ host: request.headers.host, path: url.pathname, auth: request.headers.authorization ?? null });
       const send = (status, body, type = "application/json") => { response.writeHead(status, { "content-type": type }); response.end(body); };
       if (url.pathname === `/repos/${repo}/releases`) return send(200, JSON.stringify(releases));
       const tagged = url.pathname.match(new RegExp(`^/repos/${repo}/releases/tags/(.+)$`));
-      if (tagged) return send(200, JSON.stringify({ tag_name: decodeURIComponent(tagged[1]), assets: decodeURIComponent(tagged[1]) === `orbit-collab-v${LABEL}` ? assets : [] }));
+      if (tagged) return send(200, JSON.stringify({ tag_name: decodeURIComponent(tagged[1]), assets: decodeURIComponent(tagged[1]) === `orbit-collab-v${LABEL}` ? [...forged, ...assets] : [] }));
       const asset = url.pathname.match(new RegExp(`^/repos/${repo}/releases/assets/(\\d+)$`));
       if (asset) {
         if (request.headers.authorization !== "Bearer test-token") return send(404, "{}");
@@ -250,11 +316,17 @@ describe("one-step installer for macOS and Linux", { skip: !supported && "bash i
       assert.match(pre.out, new RegExp(`orbit-collab-v${LABEL.replace(/\./g, "\\.")}`));
       assert.ok(existsSync(path.join(target, ".obsidian", "plugins", "orbit-diagrams", "main.js")));
       requests.length = 0;
-      const tokened = await install(["--vault", vault("Download Token"), "--yes", "--version", LABEL], { env: { ...env, FAKE_GH_TOKEN: "test-token" } });
+      const withheld = await install(["--vault", vault("Download Withheld"), "--yes", "--version", LABEL], { env: { ...env, FAKE_GH_TOKEN: "test-token", GITHUB_TOKEN: "test-token" } });
+      assert.equal(withheld.code, 0, withheld.out);
+      assert.ok(requests.length > 0 && requests.every(item => item.auth === null), "an overridden API address gets no token without the test switch");
+      assert.match(withheld.out, /no token is sent to https:\/\/127\.0\.0\.1/);
+      requests.length = 0;
+      const tokened = await install(["--vault", vault("Download Token"), "--yes", "--version", LABEL], { env: { ...env, FAKE_GH_TOKEN: "test-token", ORBIT_INSTALL_SEND_TOKEN: "1" } });
       assert.equal(tokened.code, 0, tokened.out);
       const api = requests.filter(item => item.path.startsWith("/repos/")), storage = requests.filter(item => item.path.startsWith("/storage/"));
       assert.ok(api.length > 0 && api.every(item => item.auth === "Bearer test-token"), "every API request carries the token that the GitHub CLI gives");
       assert.ok(storage.length === TEAM.plugins.length + 1 && storage.every(item => item.auth === null), "no download from the storage host carries it");
+      assert.ok(requests.every(item => !item.path.includes("escape")), "asset entries with a forged ID or name are ignored");
       const offline = await install(["--vault", vault("No Network"), "--yes"], { env: { ...env, ORBIT_INSTALL_API: "https://127.0.0.1:9", ORBIT_INSTALL_WEB: "https://127.0.0.1:9" } });
       assert.equal(offline.code, 4, offline.out);
       assert.match(offline.out, /cannot reach .* Nothing was changed/);
@@ -282,6 +354,24 @@ describe("one-step installer for macOS and Linux", { skip: !supported && "bash i
 
 describe("one-step installer for Windows", () => {
   const text = readFileSync(PS1, "utf8");
+  it("the double-click wrapper starts Windows PowerShell by its full path, never a powershell.exe from the current folder", () => {
+    const cmd = readFileSync(path.join(installerDir, "Install-Orbit.cmd"), "utf8");
+    assert.match(cmd, /"%SystemRoot%\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0install\.ps1" %\*/);
+    assert.doesNotMatch(cmd.replace(/"%SystemRoot%[^"]*powershell\.exe"/i, ""), /powershell/i);
+  });
+  it("mirrors the shell installer's guards: new temporary files only, team vaults, downgrades, the token's host, checked asset fields, the checksum's limit", () => {
+    assert.doesNotMatch(text, /\.orbit-new"/, "no fixed staged name");
+    assert.match(text, /\[System\.IO\.FileMode\]::CreateNew/);
+    assert.match(text, /\[System\.IO\.File\]::Copy\(\$Source, \$staged, \$false\)/);
+    assert.match(text, /\[switch\]\$TeamVault/);
+    assert.match(text, /\[switch\]\$Downgrade/);
+    assert.match(text, /this is a team vault/i);
+    assert.match(text, /removes nothing here/);
+    assert.match(text, /ORBIT_INSTALL_SEND_TOKEN/);
+    assert.match(text, /'\^\\d\+\$'/);
+    assert.match(text, /not who published them/);
+    assert.doesNotMatch(text, /New-Item -ItemType Directory/, "folders are created with .NET, without wildcard paths");
+  });
   it("lists the same edition as the shared table", () => {
     assert.match(text, new RegExp(`Repo = '${TEAM.repository}'`));
     assert.match(text, new RegExp(`Product = '${TEAM.product}'`));

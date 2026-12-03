@@ -213,3 +213,22 @@ test("Before the engine starts, the status says sync is starting on a device tha
   plugin.unloadAll();
   panel.remove();
 });
+
+test("qa-15 and qa-sync: the status bar item shows a short state that does not wrap, and its label gives the reason to screen readers and the tooltip", async () => {
+  const plugin = await loadPlugin();
+  const engine = withEngine(plugin);
+  const reason = "Two spellings of one path arrived: README.md and ReadMe.md. Remove one, then sync again.";
+  engine.set({ state: "blocked", message: reason, at: Date.UTC(2026, 10, 22, 8, 0) });
+  plugin.render();
+  assert.equal(plugin.statusLabel.textContent, "Sync stopped");
+  assert.equal(plugin.statusEl.getAttribute("aria-label"), reason);
+  engine.set({ state: "offline", unpushed: 2, at: Date.UTC(2026, 10, 22, 8, 0) });
+  plugin.render();
+  assert.equal(plugin.statusLabel.textContent, "Offline");
+  assert.match(plugin.statusEl.getAttribute("aria-label"), /Offline/);
+  engine.set({ state: "synced", at: Date.UTC(2026, 10, 22, 8, 0) });
+  plugin.render();
+  assert.match(plugin.statusLabel.textContent, /^\d{1,2}:\d{2}/);
+  assert.notEqual(plugin.statusEl.getAttribute("aria-label"), plugin.statusLabel.textContent);
+  plugin.unloadAll();
+});

@@ -9,8 +9,49 @@ const request = (host, body) => pluginRequest(host, 'orbit-identity', body);
 
 function modeState() {
   const box = document.querySelector('.orbit-comments-structure-box'), sink = document.querySelector('.orbit-comments-structure-sink');
-  return { active: Boolean(box), shown: Boolean(box && !box.hidden && box.getBoundingClientRect().height > 0), tag: box?.textContent || '', status: sink?.querySelector('[role="status"]')?.textContent || '',
+  const label = document.querySelector('.orbit-comments-structure-label');
+  return { active: Boolean(box), shown: Boolean(box && !box.hidden && box.getBoundingClientRect().height > 0), tag: label && !label.hidden ? label.textContent || label.querySelector('[title]')?.getAttribute('title') || '' : '', status: sink?.querySelector('[role="status"]')?.textContent || '',
     focused: document.activeElement === sink, role: sink?.getAttribute('role') || '', name: sink?.getAttribute('aria-label') || '' };
+}
+
+function labelClash(path) {
+  const label = document.querySelector('.orbit-comments-structure-label');
+  if (!label || label.hidden || !label.getClientRects().length) return { shown: false };
+  const rect = label.getBoundingClientRect();
+  const leaf = window.app.workspace.getLeavesOfType('markdown').find(item => item.view?.file?.path === path && item.view === window.app.workspace.activeLeaf?.view);
+  const root = leaf?.view.containerEl.querySelector('.cm-sizer, .markdown-preview-sizer');
+  const texts = [];
+  const walker = document.createTreeWalker(root || document.body, 4);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!node.textContent.trim() || node.parentElement?.closest('.orbit-comments-margin, .orbit-comments-structure-label')) continue;
+    const range = document.createRange(); range.selectNodeContents(node);
+    for (const box of range.getClientRects()) if (box.width > 0) texts.push(box);
+  }
+  const clash = texts.filter(box => rect.left < box.right - 1 && box.left < rect.right - 1 && rect.top < box.bottom - 1 && box.top < rect.bottom - 1);
+  return { shown: true, text: label.textContent.trim(), rect: [Math.round(rect.left), Math.round(rect.top), Math.round(rect.width), Math.round(rect.height)], texts: texts.length, clash: clash.length };
+}
+
+async function marksState(path, id) {
+  const leaf = window.app.workspace.getLeavesOfType('markdown').find(item => item.view?.file?.path === path && item.view.getMode() === 'preview');
+  const root = leaf?.view.previewMode.containerEl;
+  if (!root) return { error: 'no reading view' };
+  const frame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
+  const sections = [...root.querySelectorAll('.markdown-preview-sizer > div')].filter(el => el.getClientRects().length && (el.textContent.trim() || el.querySelector('pre, .math, table, img')));
+  const first = sections.findIndex(el => el.textContent.includes('开头的一段话')), last = sections.findIndex(el => el.textContent.includes('结尾的一段话'));
+  const covered = [];
+  let underlines = 0, bars = 0;
+  for (const el of sections.slice(first, last + 1)) {
+    el.scrollIntoView({ block: 'center' });
+    for (let i = 0; i < 4; i++) await frame();
+    await new Promise(resolve => setTimeout(resolve, 60));
+    const box = el.getBoundingClientRect();
+    const marks = [...document.querySelectorAll('.orbit-comment-reading-marks .orbit-comment-reading-line')].filter(line => line.dataset.orbitTopics === id && line.isConnected)
+      .map(line => ({ block: line.classList.contains('is-block'), rect: line.getBoundingClientRect() }));
+    const mine = marks.filter(mark => mark.block ? mark.rect.bottom > box.top + 1 && mark.rect.top < box.bottom - 1 : mark.rect.top >= box.top - 2 && mark.rect.top <= box.bottom + 8 && mark.rect.left < box.right && mark.rect.right > box.left);
+    underlines += mine.filter(mark => !mark.block).length; bars += mine.filter(mark => mark.block).length;
+    covered.push({ text: el.textContent.trim().slice(0, 10), kind: el.querySelector('pre') ? 'code' : el.querySelector('.math') ? 'math' : el.querySelector('table') ? 'table' : el.querySelector('h1, h2, h3') ? 'heading' : 'text', hit: mine.length > 0, bar: mine.some(mark => mark.block) });
+  }
+  return { underlines, bars, first, last, covered };
 }
 
 async function open(host, path, mode) {
@@ -35,6 +76,8 @@ export default {
     await runCommand(maint, 'orbit-comments:comment-structure'); await sleep(300);
     const start = await maint.eval(modeState);
     ctx.check('the command starts structure selection with the structure at the cursor outlined, focus on a named application element and its description announced', start.active && start.shown && start.focused && start.role === 'application' && start.name.length > 10 && /列表/.test(start.status), start);
+    const label = await maint.eval(labelClash, NOTE);
+    ctx.check('the label of the outlined structure stands beside the text column and covers no text', label.shown && label.clash === 0 && label.texts > 0, label);
     await ctx.shot(maint, 'comments-structure-mode-light');
     await press(maint, 'ArrowLeft'); await sleep(120);
     const parent = await maint.eval(modeState);
@@ -90,6 +133,15 @@ export default {
       await clickElement(maint, '.orbit-comments-note.is-draft [data-action="send"], .orbit-comments-popover [data-action="send"]');
       const across = await pollUntil(async () => { const result = await request(maint, { operation: 'comment.threads', path: NOTE }); return result.ok && result.value.threads.find(thread => thread.comments[0].body === '跨段落的阅读视图评论。') || null; }, { tries: 10, waitMs: 700 });
       ctx.check('the Reading view comment spans the blocks between its two ends', Boolean(across) && across.anchor.quote.includes('a^2') && across.anchor.quote.includes('| 甲 |'), across ? { startLine: across.anchor.startLine, endLine: across.anchor.endLine, quote: across.anchor.quote.slice(0, 80) } : 'not posted');
+      await maint.eval(() => { window.getSelection()?.removeAllRanges(); document.dispatchEvent(new Event('selectionchange')); return true; });
+      for (let i = 0; i < 3; i++) await maint.key('Escape', 'Escape', 27);
+      await sleep(300);
+      const marked = await pollUntil(async () => { const state = await maint.eval(marksState, NOTE, across?.id || ''); return state.covered?.length && state.covered.every(item => item.hit) ? state : null; }, { tries: 10, waitMs: 500 });
+      ctx.check('Reading view marks every rendered section of the passage: text with an underline, the code block and the formula with a block mark of the same color', Boolean(marked) && marked.underlines >= 2 && marked.covered.filter(item => item.kind === 'code' || item.kind === 'math').length >= 2 && marked.covered.filter(item => item.kind === 'code' || item.kind === 'math').every(item => item.bar), marked || await maint.eval(marksState, NOTE, across?.id || ''));
+      await ctx.shot(maint, 'comments-reading-marks-light');
+      await maint.eval(() => { document.body.classList.replace('theme-light', 'theme-dark') || document.body.classList.add('theme-dark'); return true; }); await sleep(300);
+      await ctx.shot(maint, 'comments-reading-marks-dark');
+      await maint.eval(() => { document.body.classList.replace('theme-dark', 'theme-light'); return true; });
     }
     const tree = await maint.cdp.send('Accessibility.getFullAXTree', {}).catch(() => ({ nodes: [] }));
     ctx.note(`accessibility nodes in the window: ${(tree.nodes || []).length}`);

@@ -80,3 +80,60 @@ test("when the signing key cannot be used, a team change stays on the device wit
     assert.equal(verdict(s, "collab", allowed), "G");
   } finally { s.cleanup(); }
 });
+
+test("REV-1: when Orbit Sync cannot tell whether the team requires signatures and cannot sign, team changes stay on the device and notes go out", async () => {
+  const s = scratchRepos();
+  try {
+    s.commitAs(s.maint, "team settings", { ".obsidian/app.json": "{}\n" });
+    s.git(s.maint, "config", "gpg.format", "ssh"); s.git(s.maint, "config", "user.signingkey", path.join(s.root, "missing_key"));
+    const maint = engineFor(s, s.maint, { hooks: { signingRequired: () => null, signedOnly: file => file.startsWith(".obsidian/") } });
+    await maint.cycle("manual");
+    s.write(s.maint, "notes/plan.md", "plan\n");
+    s.write(s.maint, ".obsidian/app.json", "{\"a\":1}\n");
+    maint.touch("notes/plan.md"); maint.touch(".obsidian/app.json");
+    await maint.cycle("change");
+    assert.equal(s.remoteText("notes/plan.md"), "plan\n");
+    assert.equal(s.remoteText(".obsidian/app.json"), "{}\n", "an unknown requirement holds like a known one");
+    assert.match(JSON.stringify(maint.status().skipped), /\.obsidian\/app\.json.*signing is unavailable/);
+  } finally { s.cleanup(); }
+});
+
+test("REV-1: when the team requires no signature, a failed signature holds only the signers file and the rest goes out unsigned", async () => {
+  const s = scratchRepos();
+  try {
+    s.commitAs(s.maint, "team settings", { ".obsidian/app.json": "{}\n" });
+    s.git(s.maint, "config", "gpg.format", "ssh"); s.git(s.maint, "config", "user.signingkey", path.join(s.root, "missing_key")); s.git(s.maint, "config", "commit.gpgsign", "true");
+    const signers = "Tools/obsidian/allowed_signers";
+    const maint = engineFor(s, s.maint, { hooks: { signingRequired: () => false, signedOnly: file => file.startsWith(".obsidian/") || file === signers, signersFile: file => file === signers } });
+    await maint.cycle("manual");
+    s.write(s.maint, ".obsidian/app.json", "{\"a\":1}\n");
+    s.write(s.maint, signers, "maint@users.noreply.github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOrbitOrbitOrbitOrbitOrbitOrbitOrbitOrbitOrbit\n");
+    maint.touch(".obsidian/app.json"); maint.touch(signers);
+    await maint.cycle("change");
+    assert.equal(s.remoteText(".obsidian/app.json"), "{\"a\":1}\n", "commit.gpgsign alone does not hold a team change");
+    assert.equal(s.remoteText(signers), null, "the signers file goes out only signed");
+    assert.match(JSON.stringify(maint.status().skipped), /allowed_signers.*signing is unavailable/);
+  } finally { s.cleanup(); }
+});
+
+test("REV-1: a commit of the signers file is signed whenever the device can sign, and the commit hook learns that it was", async () => {
+  const s = scratchRepos();
+  try {
+    const key = keyOf(s, "maint"), allowed = allowedFor(s, [["maint@users.noreply.github.com", key]]);
+    s.git(s.maint, "config", "gpg.format", "ssh"); s.git(s.maint, "config", "user.signingkey", key);
+    const signers = "Tools/obsidian/allowed_signers", details = [];
+    const maint = engineFor(s, s.maint, { hooks: { signingRequired: () => false, signersFile: file => file === signers, afterCommit: (staged, detail) => details.push([staged, detail]) } });
+    await maint.cycle("manual");
+    s.write(s.maint, signers, require("node:fs").readFileSync(allowed, "utf8"));
+    maint.touch(signers);
+    await maint.cycle("change");
+    assert.equal(verdict(s, "collab", allowed), "G", "the activation is signed though neither the team nor commit.gpgsign asks for it");
+    const [staged, detail] = details.at(-1);
+    assert.deepEqual(staged, [signers]);
+    assert.equal(detail.signed, true);
+    s.write(s.maint, "notes/plain.md", "plain\n");
+    maint.touch("notes/plain.md");
+    await maint.cycle("change");
+    assert.equal(details.at(-1)[1].signed, false, "an ordinary commit without a requirement stays unsigned");
+  } finally { s.cleanup(); }
+});

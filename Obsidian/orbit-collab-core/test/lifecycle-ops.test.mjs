@@ -92,3 +92,36 @@ describe("who completes the undo after a restore", () => {
     assert.equal(undoDue({ ...archive, action: "restore" }, { actor: "alice" }).due, false);
   });
 });
+
+describe("partial restores and reused paths", () => {
+  const { createOperation, withState, resolveFacts } = require("../lifecycle-ops.js");
+  const ID = n => "00000000-0000-4000-8000-" + String(n).padStart(12, "0");
+  const archive = withState(createOperation({ id: ID(1), action: "archive", actor: "alice", device: "d1", at: "2026-12-01T00:00:00.000Z",
+    documents: ["A.md", "B.md", "C.md"].map(path => ({ path, to: "Archive/x/" + path })),
+    items: [{ kind: "task", id: "t-a", choice: "archive", step: "fact" }, { kind: "task", id: "t-b", choice: "archive", step: "fact" }] }), "applied");
+  const restoreOf = (n, paths, ids) => withState(createOperation({ id: ID(n), action: "restore", actor: "alice", device: "d2", at: "2026-12-02T00:00:0" + n + ".000Z",
+    documents: paths.map(path => ({ path })), items: ids.map(id => ({ kind: "task", id, choice: "restore", step: "fact", done: true })), restores: [ID(1)] }), "applied");
+  it("a restore record that names some documents brings back only the items it lists", () => {
+    const live = new Set(["A.md"]);
+    const facts = resolveFacts([archive, restoreOf(2, ["A.md"], ["t-a"])], { docLive: path => live.has(path) });
+    assert.equal(facts.reverted.has(ID(1)), false);
+    assert.deepEqual([...facts.archived], ["task:t-b"]);
+    assert.equal(facts.tombstones.has("A.md"), false);
+    assert.equal(facts.tombstones.has("B.md"), true);
+    assert.deepEqual(facts.returned.get(ID(1)), ["A.md"]);
+  });
+  it("the operation ends once restore records and returned documents cover every document", () => {
+    const live = new Set(["A.md", "B.md", "C.md"]);
+    const facts = resolveFacts([archive, restoreOf(2, ["A.md"], ["t-a"])], { docLive: path => live.has(path) });
+    assert.equal(facts.reverted.has(ID(1)), true);
+    assert.equal(facts.archived.size, 0);
+    const recorded = resolveFacts([archive, restoreOf(2, ["A.md"], ["t-a"]), restoreOf(3, ["B.md", "C.md"], ["t-b"])], { docLive: () => false });
+    assert.equal(recorded.reverted.has(ID(1)), true);
+  });
+  it("a document at the old path while the archived copy is still in the archive is another document", () => {
+    const facts = resolveFacts([archive], { docLive: () => true, docBack: () => false });
+    assert.equal(facts.reverted.has(ID(1)), false);
+    assert.deepEqual([...facts.archived].sort(), ["task:t-a", "task:t-b"]);
+    assert.equal(facts.tombstones.size, 0);
+  });
+});

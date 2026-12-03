@@ -1,4 +1,4 @@
-.status-bar-item.orbit-notify-status { order: 102; cursor: pointer; }
+.status-bar-item.orbit-notify-status { order: 102; cursor: pointer; white-space: nowrap; }
 body .status-bar-item.orbit-notify-status.orbit-notify-status[hidden] { display: none; }
 .status-bar-item.orbit-notify-status.is-unread { color: var(--text-accent); }
 .status-bar-item.orbit-notify-status:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus, 0 0 0 2px var(--interactive-accent)); border-radius: var(--radius-s); }

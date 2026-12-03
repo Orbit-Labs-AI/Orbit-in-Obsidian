@@ -43,11 +43,11 @@ function definitionChanges(values, draft) {
   return patch;
 }
 
-function editEffects(decision, ballots, patch, now = Date.now(), { format = 1 } = {}) {
+function editEffects(decision, ballots, patch, now = Date.now(), { format = 1, held = 0 } = {}) {
   const recheck = RECHECK.some(field => has(patch, field));
   try {
-    const before = tallyDecision(decision, ballots, now, { format });
-    const after = tallyDecision({ ...decision, values: { ...decision.values, ...patch } }, ballots, now, { format });
+    const before = tallyDecision(decision, ballots, now, { format, held });
+    const after = tallyDecision({ ...decision, values: { ...decision.values, ...patch } }, ballots, now, { format, held });
     const wasVoid = new Set((before.void || []).map(entry => entry.actor)), isVoid = new Set((after.void || []).map(entry => entry.actor));
     return { recheck, counted: after.ballots || [], voided: (after.void || []).filter(entry => !wasVoid.has(entry.actor)),
       restored: (before.void || []).filter(entry => !isVoid.has(entry.actor)) };
