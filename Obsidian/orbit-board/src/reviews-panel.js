@@ -60,9 +60,13 @@ const reviewsPanel = {
     return (Array.isArray(rows) ? rows : []).filter(row => typeof row?.id === "string" && (!text || [row.title, row.reason].some(value => String(value || "").toLocaleLowerCase().includes(text))));
   },
 
-  reviewCount(snapshot) {
+  reviewPages(snapshot) {
     const reviews = reviewsApi(this.app || this.plugin.app);
-    return (reviews?.list() || []).filter(row => waitingFor(row, snapshot.actor) && this.reviewMatches(row, snapshot, "")).length + this.reviewRequests("@me").length;
+    return (reviews?.list() || []).filter(row => waitingFor(row, snapshot.actor) && this.reviewMatches(row, snapshot, "")).length;
+  },
+
+  reviewCount(snapshot) {
+    return this.reviewPages(snapshot) + this.reviewRequests("@me").length;
   },
 
   renderReviews(snapshot) {
