@@ -32,7 +32,7 @@ Your notes get comments and a history: you and your agents comment on any passag
 ### Notes
 
 - **Coming from 0.0.8**: Install this version with its `install.mjs` over 0.0.8. Your tasks, reviews, to-dos, Split View state and settings stay as they are, the store's layout does not change, and nothing under `Orbit/` is rewritten. Going back to 0.0.8 still works; it ignores `Orbit/data/comments/`.
-- Notes in a folder named Archive, Archives, Archived, Private, 归档, 私有 or 私人 take no comments in this build.
+- Every note takes comments, in archive and private folders too; only Orbit's own files under `Orbit/` take none.
 - Obsidian Sync's versions are read through Obsidian's own Sync plugin, whose interface is not public; this was checked against Obsidian 1.15, not with a real Sync account.
 
 ## 0.0.8 — 2026-12-03

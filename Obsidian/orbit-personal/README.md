@@ -104,7 +104,7 @@ You and your agents comment on a passage of a note: a sentence, several paragrap
 
 - Orbit Notify's **Comments** tab lists every comment and reply that your agents wrote, newest first and unread first, with the passage and its place (the note, the heading and the line). **Reply** answers as you, **Resolve** resolves the thread, and a click opens the note with the passage selected. Read marks follow you to your other devices.
 - A thread follows its note when you rename or move the note in Obsidian. A deleted note keeps its threads.
-- A note in a folder named Archive, Archives, Archived, Private, 归档, 私有 or 私人 (at any depth, in any case), and a note whose path holds a `#` or a name that starts or ends with a dot, takes no comments.
+- Every note takes comments, in archive and private folders too. Only Orbit's own files under `Orbit/` and a note whose path holds a `#` or a name that starts or ends with a dot take none.
 - The margin's width and folding are kept in Orbit Personal's settings file; "show resolved" is kept per device.
 
 ### To-dos and banners

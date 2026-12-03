@@ -32,7 +32,7 @@ Orbit Personal 的所有重要变更都记录在这里。版本规则见仓库�
 ### 说明
 
 - **从 0.0.8 升级**：用这个版本的 `install.mjs` 覆盖安装 0.0.8。你的任务、审阅、待办、Split View 状态和设置保持不变，存储布局不变，`Orbit/` 下的文件不会被改写。之后仍可退回 0.0.8，它会忽略 `Orbit/data/comments/`。
-- 这个版本中，位于名为 Archive、Archives、Archived、Private、归档、私有或私人的文件夹中的笔记不能评论。
+- 每篇笔记都可以评论，归档和私人文件夹中的笔记也可以；只有 `Orbit/` 下 Orbit 自己的文件不能评论。
 - Obsidian Sync 的版本通过 Obsidian 自己的 Sync 插件读取，这个接口不是公开接口；它针对 Obsidian 1.15 检查过，没有用真实的 Sync 账号检查。
 
 ## 0.0.8 — 2026-12-03
