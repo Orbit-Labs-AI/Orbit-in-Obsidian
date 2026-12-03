@@ -16,14 +16,19 @@ const noticeIdOf = row => (typeof row?.group === "string" && row.group.startsWit
 class Notices {
   invalidateNotices() { if (this.noticesMemo) this.noticesMemo = { ...this.noticesMemo, at: 0 }; }
   notices({ force = false } = {}) {
-    if (force) this.noticesMemo = null;
+    if (force) this.invalidateNotices();
     return (this.noticesRun ||= this.readNotices().finally(() => { this.noticesRun = null; }));
   }
   async readNotices() {
     const now = Date.now(), memo = this.noticesMemo;
     if (memo && now - memo.at < NOTICES_MAX_AGE_MS) return memo.list;
     const adapter = this.app?.vault?.adapter, folder = place("notices"), cache = (this.noticeCache ||= new Map());
-    const remember = list => { this.noticesMemo = { at: now, list, index: new Map(list.map(item => [item.record.id, item])) }; return list; };
+    const remember = list => {
+      const before = this.noticesMemo?.list;
+      this.noticesMemo = { at: now, list, index: new Map(list.map(item => [item.record.id, item])) };
+      if (!before || before.length !== list.length || before.some((item, index) => item.record !== list[index].record || item.path !== list[index].path)) this.changed();
+      return list;
+    };
     try { if (!adapter?.exists || !await adapter.exists(folder)) return remember([]); } catch { return this.noticesMemo?.list || []; }
     const cutoff = monthKey(now - (NOTICE_MONTHS - 1) * 31 * 86400000), files = [];
     try {
@@ -133,17 +138,15 @@ class Notices {
     if (!item) throw new Error("This notice is no longer on the message board.");
     if (item.record.by !== actor) throw new Error("Only the member who sent a notice can withdraw it.");
     await this.app.vault.adapter.remove(item.path);
-    this.invalidateNotices();
+    const memo = this.noticesMemo;
+    if (memo) { const list = memo.list.filter(entry => entry.record.id !== id); this.noticesMemo = { at: 0, list, index: new Map(list.map(entry => [entry.record.id, entry])) }; }
     this.changed();
     void this.refresh().catch(() => {});
     return { withdrawn: id };
   }
   noticeBoard(actor = this.provider()?.getActor?.()) {
     if (!actor) return null;
-    if ((!this.noticesMemo || Date.now() - this.noticesMemo.at >= NOTICES_MAX_AGE_MS) && !this.noticesRun) {
-      const before = (this.noticesMemo?.list || []).map(item => item.path).join("\n");
-      void this.notices().then(list => { if (list.map(item => item.path).join("\n") !== before) this.changed(); }, () => {});
-    }
+    if ((!this.noticesMemo || Date.now() - this.noticesMemo.at >= NOTICES_MAX_AGE_MS) && !this.noticesRun) void this.notices().catch(() => {});
     const list = this.noticesMemo?.list || [], now = Date.now(), { addressedTo, sentBy, shownUntil, forEveryone, fromAgent } = model();
     const store = this.store(actor);
     const items = list.filter(({ record }) => shownUntil(record) > now && (addressedTo(record, actor) || sentBy(record, actor))).map(({ path, record }) => {

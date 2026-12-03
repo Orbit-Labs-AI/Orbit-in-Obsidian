@@ -89,10 +89,30 @@ test("a withdrawn notice leaves the recipients' Activity and the message board; 
   assert.equal(alice.plugin.activity("alice").filter(row => row.kind === "message").length, 1);
   await assert.rejects(() => alice.plugin.withdrawNotice(notice.id), /Only the member who sent/);
   await bob.plugin.withdrawNotice(notice.id);
+  assert.equal(bob.plugin.noticeBoard("bob").items.length, 0, "the sender's own board drops it at once");
   await alice.plugin.notices({ force: true });
-  alice.plugin.markRevision++;
   assert.equal(alice.plugin.activity("alice").filter(row => row.kind === "message").length, 0);
   assert.equal(alice.plugin.noticeBoard("alice").items.length, 0);
+});
+
+test("a notice withdrawn on another device leaves the open Activity and the message board at the next read of the notices, without reopening the view (qa-26)", async () => {
+  const vault = memoryVault(), bob = device("bob", vault), alice = device("alice", vault);
+  const { notice } = await bob.plugin.postNotice({ to: ["*"], body: "Office closed on Friday." });
+  await alice.plugin.ingestNotices("alice", alice.api, { force: true });
+  const shown = () => alice.plugin.activity("alice").filter(row => row.kind === "message").length;
+  assert.equal(shown(), 1);
+  assert.equal(alice.plugin.noticeBoard("alice").items.length, 1);
+  await bob.plugin.withdrawNotice(notice.id);
+  const revision = alice.plugin.markRevision;
+  alice.plugin.invalidateNotices();
+  await alice.plugin.ingestNotices("alice", alice.api);
+  assert.ok(alice.plugin.markRevision > revision, "reading a changed list of notices announces a change, so open views draw again");
+  assert.equal(shown(), 0);
+  assert.equal(alice.plugin.noticeBoard("alice").items.length, 0);
+  const steady = alice.plugin.markRevision;
+  alice.plugin.invalidateNotices();
+  await alice.plugin.ingestNotices("alice", alice.api);
+  assert.equal(alice.plugin.markRevision, steady, "an unchanged list announces nothing");
 });
 
 test("a notice read on the message board before its row reached the inbox stays read when the row arrives", async () => {
