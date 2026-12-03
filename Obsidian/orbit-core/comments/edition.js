@@ -64,6 +64,17 @@ function knownMessage(message, adapter = current) {
   }
   return list.some(catalog => Object.hasOwn(catalog, message));
 }
+function storeFoldersOf(adapter = current) {
+  const store = adapter?.store;
+  return (Array.isArray(store) ? store : [store]).filter(folder => typeof folder === "string" && folder);
+}
+function excludedIn(path, adapter = current) {
+  if (typeof path !== "string" || !path) return false;
+  if (typeof adapter?.excluded === "function") {
+    try { return Boolean(adapter.excluded(path)); } catch { return true; }
+  }
+  return storeFoldersOf(adapter).some(folder => path === folder || path.startsWith(folder + "/"));
+}
 function archivedIn(path, app, adapter = current) {
   try { return Boolean(adapter?.archived?.(path, app)); } catch { return false; }
 }
@@ -71,4 +82,4 @@ function hiddenIn(path, adapter = current) {
   try { return Boolean(adapter?.hidden?.(path)); } catch { return false; }
 }
 
-module.exports = { DEFAULT_TEXTS, useEdition, edition, serviceOf, allows, wordingOf, eventsOf, hostOf, catalogsOf, knownMessage, archivedIn, hiddenIn };
+module.exports = { DEFAULT_TEXTS, useEdition, edition, serviceOf, allows, wordingOf, eventsOf, hostOf, catalogsOf, knownMessage, storeFoldersOf, excludedIn, archivedIn, hiddenIn };
