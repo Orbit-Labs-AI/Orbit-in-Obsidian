@@ -32,6 +32,7 @@ const PLACE_INFO = Object.freeze({
   catalog: ["json", CATALOG_SCHEMA, "Identity on the maintainers' devices, when it differs", "rewritten when the catalog changes", "This map of the store."],
   explorer: ["jsonl", 1, "Orbit Split View on each device, appended", "one file per device and month", "Orbit Split View's change history <YYYY-MM>/<device>.jsonl: one JSON object per line for a change of the shared sections, order or rules."],
   boards: ["jsonl", 1, "Board on each device, its own file", "rewritten by the device that owns it", "Whiteboard positions default/<login>--<device>.jsonl: one JSON Lines file per device; a device rewrites only its own."],
+  provenance: ["json", 1, "the device that writes the journal event it describes (Comments; any plugin through the journal's provenance option)", "kept while its event is kept; removed with its event's record", "Provenance records <event-id>.json in month folders: who wrote an event through an agent ({harness, model}) and, for comments, the version and passage the comment was written against (origin) and the extended anchor (range)."],
 });
 const LOCAL = Object.freeze([
   { path: "<config>/plugins/orbit-identity/index/<login>.json", format: "json", schema: 1, holds: "This device's index snapshot (history baseline) of an observer, from 0.1.0: {schema, observer, observedAt, items}." },

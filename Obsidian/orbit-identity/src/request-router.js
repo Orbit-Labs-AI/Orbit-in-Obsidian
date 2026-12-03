@@ -46,6 +46,12 @@ async function assertTaskWriteAccess(plugin, id) {
   return task;
 }
 
+function commentsWith(commentsProvider, plugin, method) {
+  const service = commentsProvider(plugin);
+  if (typeof service[method] !== "function") throw codedError(t("Update Orbit Comments to use this request."), "ORBIT_COMMENTS_OUTDATED");
+  return service;
+}
+
 async function dispatchRequest(plugin, request, { commentsProvider, liveComments, topicSpec }) {
   plugin.assertActive();
   if (!request || typeof request !== "object") throw new Error(t("Provide a JSON request object."));
@@ -61,6 +67,12 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "comment.open": return commentsProvider(plugin).open(args.id, args);
     case "comment.react": return commentsProvider(plugin).react(args.id, args.value, args);
     case "comment.reactions": return commentsProvider(plugin).reactions(args.id);
+    case "comment.threads": return commentsWith(commentsProvider, plugin, "threads").threads(args);
+    case "comment.thread": return commentsWith(commentsProvider, plugin, "thread").thread(args.id);
+    case "comment.select": return commentsWith(commentsProvider, plugin, "select").select(args);
+    case "comment.post": return commentsWith(commentsProvider, plugin, "post").post(args);
+    case "comment.reply": return commentsWith(commentsProvider, plugin, "reply").reply(args);
+    case "comment.state": return commentsWith(commentsProvider, plugin, "setState").setState(args);
     case "reminders.list": {
       await remindersStarted(plugin);
       const accept = new Set(Array.isArray(args.accept) ? args.accept.filter(item => typeof item === "string") : []);

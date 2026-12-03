@@ -1,0 +1,179 @@
+"use strict";
+const { afterEach, test } = require("node:test");
+const assert = require("node:assert/strict");
+const md = require("../markdown");
+const { envelope } = require("../../orbit-core/collab/core-constants");
+const { provenancePath } = require("../provenance");
+const { sharedVault, device, disposeDevices } = require("./comment-service-fixture.cjs");
+
+afterEach(() => disposeDevices());
+
+const AGENT = { harness: "Claude Code", model: "Opus 5.5" };
+const PLAN = "# Plan\nWe ship on Friday.\n\n## Risks\nThe build may slip.\n\n## Notes\nfoo one\nfoo two\nfoo three\nfoo four\nfoo five\n";
+const eventFileOf = (vault, event) => [...vault.files.keys()].find(file => file.endsWith(`/${event.id}.json`) && file !== provenancePath(event.id, event.at));
+async function rewrite(node, vault, path, raw) { vault.put(path, raw); await node.workspace.scan(); await node.comments.refresh(); }
+
+test("an agent's thread keeps the journal event in the format every older build reads; the agent and the origin live in a provenance record", async () => {
+  const vault = sharedVault({ "Notes/plan.md": PLAN }), alice = device(vault);
+  await alice.workspace.scan();
+  const thread = await alice.comments.post({ path: "Notes/plan.md", selector: { quote: "The build may slip." }, text: "Add a fallback date.", agent: AGENT });
+  assert.equal(thread.comments[0].author, "alice");
+  assert.deepEqual(thread.comments[0].agent, AGENT);
+  assert.deepEqual([thread.anchor.mode, thread.anchor.status, thread.anchor.startLine, thread.anchor.endLine, thread.anchor.block], ["text", "attached", 5, 5, "paragraph"]);
+  assert.deepEqual(thread.anchor.headings, ["Plan", "Risks"]);
+  assert.equal(thread.anchor.quote, "The build may slip.");
+  const origin = thread.comments[0].origin;
+  assert.deepEqual([origin.recorded, origin.state, origin.quote, origin.startLine, origin.version.hash], [true, "range", "The build may slip.", 5, md.digest(PLAN)]);
+  assert.match(origin.version.blob, /^[0-9a-f]{40}$/);
+  const genesis = alice.journal.get("comment", thread.id).history[0];
+  const event = JSON.parse(vault.files.get(eventFileOf(vault, genesis)));
+  assert.doesNotThrow(() => envelope(event));
+  assert.deepEqual(Object.keys(event.patch).sort(), ["anchor", "decisionId", "deleted", "documentId", "owner", "parentId", "resolved", "taskId", "text"]);
+  const provenance = JSON.parse(vault.files.get(provenancePath(genesis.id, genesis.at)));
+  assert.deepEqual([provenance.event, provenance.entity, provenance.entityId, provenance.actor, provenance.at], [genesis.id, "comment", thread.id, "alice", genesis.at]);
+  assert.deepEqual(provenance.agent, AGENT);
+  assert.deepEqual(provenance.authors, ["agent", "alice"]);
+  assert.deepEqual(thread.comments[0].authors, ["agent", "alice"]);
+  assert.equal(provenance.range.mode, "text");
+});
+
+test("a selector that matches several places or none is refused with its candidates, never guessed", async () => {
+  const vault = sharedVault({ "Notes/plan.md": PLAN }), alice = device(vault);
+  await alice.workspace.scan();
+  await assert.rejects(alice.comments.post({ path: "Notes/plan.md", selector: { quote: "foo" }, text: "x", agent: AGENT }), error => {
+    assert.equal(error.code, "ORBIT_COMMENT_SELECTOR_AMBIGUOUS");
+    const candidates = JSON.parse(error.message.slice(error.message.indexOf("Candidates: ") + 12));
+    assert.deepEqual(candidates.map(item => item.line), [8, 9, 10, 11, 12]);
+    return true;
+  });
+  await assert.rejects(alice.comments.post({ path: "Notes/plan.md", selector: { quote: "absent text" }, text: "x", agent: AGENT }), { code: "ORBIT_COMMENT_SELECTOR_NOT_FOUND" });
+  await assert.rejects(alice.comments.post({ path: "Notes/plan.md", selector: { quote: "foo", occurrence: 6 }, text: "x", agent: AGENT }), { code: "ORBIT_COMMENT_SELECTOR_NOT_FOUND" });
+  const third = await alice.comments.post({ path: "Notes/plan.md", selector: { quote: "foo", occurrence: 3 }, text: "third", agent: AGENT });
+  assert.equal(third.anchor.startLine, 10);
+  const fourth = await alice.comments.post({ path: "Notes/plan.md", selector: { quote: "foo", suffix: " four" }, text: "fourth", agent: AGENT });
+  assert.equal(fourth.anchor.startLine, 11);
+  assert.equal(alice.comments.index().roots.length, 2);
+});
+
+test("agent writes need a valid agent; the older comment.add keeps working without one", async () => {
+  const vault = sharedVault({ "Notes/plan.md": PLAN }), alice = device(vault);
+  await alice.workspace.scan();
+  for (const agent of [undefined, null, { harness: "Claude Code" }, { harness: "Claude\nCode", model: "Opus" }, { harness: "@Claude", model: "Opus" }]) {
+    await assert.rejects(alice.comments.post({ path: "Notes/plan.md", selector: { quote: "We ship on Friday." }, text: "x", agent }), { code: "INVALID_ARGUMENT" });
+  }
+  const anchor = await alice.comments.capture({ path: "Notes/plan.md", expectedHash: md.digest(PLAN), from: PLAN.indexOf("We ship"), to: PLAN.indexOf("We ship") + 18 });
+  const human = await alice.comments.add({ topicKind: "document", anchor, text: "by hand", expectedSourceHash: anchor.documentHash });
+  const thread = await alice.comments.thread(human.id);
+  assert.equal(thread.comments[0].agent, null);
+  assert.deepEqual(thread.comments[0].authors, ["alice"]);
+  assert.equal(thread.comments[0].origin.recorded, true);
+  await assert.rejects(alice.comments.reply({ threadId: human.id, text: "x", expectedHeads: thread.heads }), { code: "INVALID_ARGUMENT" });
+  await assert.rejects(alice.comments.setState({ id: human.id, resolved: true, expectedHeads: thread.heads }), { code: "INVALID_ARGUMENT" });
+});
+
+test("a reply written three versions later records the version and the passage it answered", async () => {
+  const vault = sharedVault({ "Notes/plan.md": PLAN }), alice = device(vault);
+  await alice.workspace.scan();
+  const thread = await alice.comments.post({ path: "Notes/plan.md", selector: { quote: "The build may slip." }, text: "Add a fallback date.", agent: AGENT });
+  let raw = PLAN;
+  for (const edit of ["# Plan\nIntro line.\n", "We ship on Monday.", "The build may slip by a week."]) {
+    raw = edit.startsWith("#") ? raw.replace("# Plan\n", edit) : edit.startsWith("We") ? raw.replace("We ship on Friday.", edit) : raw.replace("The build may slip.", edit);
+    await rewrite(alice, vault, "Notes/plan.md", raw);
+  }
+  const replied = await alice.comments.reply({ threadId: thread.id, text: "Moved to Monday.", agent: AGENT, expectedHeads: thread.heads });
+  const reply = replied.comments[1];
+  assert.deepEqual([reply.depth, reply.parentId, reply.author], [1, thread.id, "alice"]);
+  assert.deepEqual(reply.agent, AGENT);
+  assert.equal(reply.origin.version.hash, md.digest(raw));
+  assert.notEqual(reply.origin.version.hash, replied.comments[0].origin.version.hash);
+  assert.equal(reply.origin.quote, "The build may slip by a week.");
+  assert.equal(reply.origin.startLine, 6);
+  assert.equal(replied.comments[0].origin.quote, "The build may slip.");
+  assert.equal(replied.anchor.quote, "The build may slip by a week.");
+});
+
+test("an agent resolves and reopens a thread with the operator's rights and the change names the agent", async () => {
+  const vault = sharedVault({ "Notes/plan.md": PLAN }), alice = device(vault), bob = device(vault, { actor: "bob" });
+  await alice.workspace.scan();
+  const thread = await alice.comments.post({ path: "Notes/plan.md", selector: { quote: "We ship on Friday." }, text: "Confirm the date.", agent: AGENT });
+  await bob.workspace.scan(); await bob.journal.refresh();
+  await assert.rejects(bob.comments.setState({ id: thread.id, resolved: true, expectedHeads: thread.heads, agent: AGENT }), /owner/);
+  const resolved = await alice.comments.setState({ id: thread.id, resolved: true, expectedHeads: thread.heads, agent: AGENT });
+  assert.equal(resolved.state, "resolved");
+  assert.deepEqual(resolved.comments[0].changes.map(change => [change.to, change.by, change.agent?.model]), [["resolved", "alice", "Opus 5.5"]]);
+  await assert.rejects(alice.comments.setState({ id: thread.id, resolved: false, expectedHeads: thread.heads, agent: AGENT }), /changed/);
+  const reopened = await alice.comments.setState({ id: thread.id, resolved: false, expectedHeads: resolved.heads, agent: AGENT });
+  assert.equal(reopened.state, "open");
+});
+
+test("another device reads the agent tags and the origins from the shared store", async () => {
+  const vault = sharedVault({ "Notes/plan.md": PLAN }), alice = device(vault), bob = device(vault, { actor: "bob" });
+  await alice.workspace.scan();
+  const thread = await alice.comments.post({ path: "Notes/plan.md", selector: { quote: "We ship on Friday." }, text: "Confirm the date.", agent: AGENT });
+  await bob.workspace.scan(); await bob.journal.refresh();
+  const seen = await bob.comments.threads({ path: "Notes/plan.md" });
+  assert.equal(seen.threads.length, 1);
+  assert.equal(seen.threads[0].id, thread.id);
+  assert.deepEqual(seen.threads[0].comments[0].agent, AGENT);
+  assert.equal(seen.threads[0].comments[0].origin.quote, "We ship on Friday.");
+});
+
+test("a provenance record that does not match its event is ignored", async () => {
+  const vault = sharedVault({ "Notes/plan.md": PLAN }), alice = device(vault);
+  await alice.workspace.scan();
+  const anchor = await alice.comments.capture({ path: "Notes/plan.md", expectedHash: md.digest(PLAN), from: PLAN.indexOf("We ship"), to: PLAN.indexOf("We ship") + 18 });
+  const human = await alice.comments.add({ topicKind: "document", anchor, text: "by hand", expectedSourceHash: anchor.documentHash });
+  const genesis = alice.journal.get("comment", human.id).history[0], path = provenancePath(genesis.id, genesis.at);
+  const forged = { ...JSON.parse(vault.files.get(path)), actor: "mallory", agent: AGENT };
+  vault.put(path, JSON.stringify(forged));
+  const fresh = device(vault);
+  await fresh.workspace.scan(); await fresh.journal.refresh();
+  const thread = await fresh.comments.thread(human.id);
+  assert.equal(thread.comments[0].agent, null);
+  assert.equal(thread.comments[0].origin.recorded, false);
+});
+
+test("a provenance record whose authors are not the agent and its actor is refused", () => {
+  const { validateProvenance, makeProvenance, provenanceFor } = require("../provenance");
+  const event = { id: "11111111-2222-4333-8444-555555555555", entity: "comment", entityId: "66666666-7777-4888-9999-aaaaaaaaaaaa", actor: "alice", at: "2026-12-03T10:00:00.000Z" };
+  const made = makeProvenance(event, { agent: AGENT });
+  assert.deepEqual(made.authors, ["agent", "alice"]);
+  for (const authors of [["agent", "bob"], ["alice", "agent"], ["alice"], ["agent", "alice", "bob"]]) assert.throws(() => validateProvenance({ ...made, authors }), /Invalid provenance/);
+  assert.throws(() => validateProvenance({ ...made, agent: undefined }), /Invalid provenance/);
+  assert.throws(() => makeProvenance(event, {}), /Invalid provenance/);
+  assert.equal(provenanceFor({ agent: null, origin: null, range: null }), null);
+});
+
+test("a failed event write leaves no provenance record behind", async () => {
+  const vault = sharedVault({ "Notes/plan.md": PLAN }), alice = device(vault);
+  await alice.workspace.scan();
+  const write = vault.adapter.write;
+  vault.adapter.write = async (file, raw) => { if (!file.includes("provenance") && file.endsWith(".json") && raw.includes("\"entity\": \"comment\"")) throw new Error("disk full"); return write(file, raw); };
+  try { await assert.rejects(alice.comments.post({ path: "Notes/plan.md", selector: { quote: "We ship on Friday." }, text: "x", agent: AGENT }), /disk full/); }
+  finally { vault.adapter.write = write; }
+  assert.deepEqual([...vault.files.keys()].filter(file => file.includes("provenance")), []);
+});
+
+test("threads filter by state, writer, author and time and page with a cursor", async () => {
+  const vault = sharedVault({ "Notes/plan.md": PLAN, "Notes/other.md": "Other note text\n" }), alice = device(vault);
+  await alice.workspace.scan();
+  const first = await alice.comments.post({ path: "Notes/plan.md", selector: { quote: "We ship on Friday." }, text: "one", agent: AGENT });
+  const anchor = await alice.comments.capture({ path: "Notes/other.md", expectedHash: md.digest("Other note text\n"), from: 0, to: 10 });
+  await alice.comments.add({ topicKind: "document", anchor, text: "two", expectedSourceHash: anchor.documentHash });
+  await alice.comments.setState({ id: first.id, resolved: true, expectedHeads: first.heads, agent: AGENT });
+  const all = await alice.comments.threads();
+  assert.equal(all.total, 2);
+  assert.deepEqual((await alice.comments.threads({ state: "resolved" })).threads.map(thread => thread.id), [first.id]);
+  assert.deepEqual((await alice.comments.threads({ writer: "agent" })).threads.map(thread => thread.id), [first.id]);
+  assert.equal((await alice.comments.threads({ writer: "human" })).threads.length, 1);
+  assert.equal((await alice.comments.threads({ author: "bob" })).threads.length, 0);
+  assert.equal((await alice.comments.threads({ since: "2999-01-01T00:00:00.000Z" })).threads.length, 0);
+  const page = await alice.comments.threads({ limit: 1 });
+  assert.equal(page.threads.length, 1);
+  const next = await alice.comments.threads({ limit: 1, cursor: page.next });
+  assert.equal(next.threads.length, 1);
+  assert.notEqual(next.threads[0].id, page.threads[0].id);
+  assert.equal(next.next, null);
+  await assert.rejects(alice.comments.threads({ state: "closed" }), { code: "INVALID_ARGUMENT" });
+  await assert.rejects(alice.comments.threads({ limit: 1000 }), { code: "INVALID_ARGUMENT" });
+});

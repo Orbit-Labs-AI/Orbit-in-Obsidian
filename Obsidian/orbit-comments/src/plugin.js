@@ -224,7 +224,9 @@ class OrbitCommentsPlugin extends Plugin {
       canChangeRange: id => { try { return Boolean(this.provider()?.comments?.canChangeRange?.(id)); } catch { return false; } },
       startRangeChange: id => this.startRangeChange(id),
       react: (id, value, options) => comments().react(id, value, options),
-      reactions: id => comments().reactions(id) });
+      reactions: id => comments().reactions(id),
+      threads: filters => comments().threads(filters), thread: id => comments().thread(id),
+      threadsRevision: () => comments().threadsRevision() });
     this.ensureProvider();
     const signal = this.startupAbort.signal;
     void this.startup.schedule(() => this.startViews(), { priority: "visible", after: ["identity:journal"], label: "orbit-comments:views", waitMs: VIEWS_START_WAIT_MS, signal }).catch(() => {});

@@ -1198,7 +1198,7 @@ class Journal {
       return this.commitRecords([this.planRecord(kind, id, patch, options)], options);
     });
   }
-  planRecord(kind, id, patch, { resolve = false, expectedHeads, notBefore } = {}, after = null) {
+  planRecord(kind, id, patch, { resolve = false, expectedHeads, notBefore, provenance } = {}, after = null) {
     const actor = this.actor();
     ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
     ensure(has(FIELDS, kind) && validId(kind, id), "Invalid record kind or ID.");
@@ -1336,6 +1336,7 @@ class Journal {
     envelope(event);
     const receipt = onBehalf ? { schema: VERSION, event: event.id, entity: kind, entityId: id, admin: actor, owner: event.actor, at } : null;
     if (receipt) adminReceiptEnvelope(receipt);
+    const companion = typeof provenance === "function" ? this.provenanceOf(provenance(event), event) : null;
     const body = `${JSON.stringify(event, null, 2)}\n`;
     ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Event is too large.");
     const projected = project(kind, id, [...(previous?.history || []), event]);
@@ -1344,7 +1345,13 @@ class Journal {
       if (!afterBeforeWrite && previous && kind === "task" && !admin) assertCanEdit({ ...previous, conflicts: resolve ? {} : previous.conflicts }, actor, patch);
       checkComment(); checkReaction();
     };
-    return { kind, id, values, event, receipt, extFlag, body, projected, recheck };
+    return { kind, id, values, event, receipt, extFlag, companion, body, projected, recheck };
+  }
+  provenanceOf(record, event) {
+    ensure(plain(record) && record.event === event.id && record.entity === event.entity && record.entityId === event.entityId && record.actor === event.actor && record.at === event.at, "Invalid provenance record.");
+    const body = `${JSON.stringify(record, null, 2)}\n`;
+    ensure(Buffer.byteLength(body, "utf8") <= MAX_BYTES, "Provenance record is too large.");
+    return { path: recordAt("provenance", event.id, event.at), body };
   }
   async commitRecords(plans, { beforeWrite, onPending } = {}) {
     const base = this.adapter.getBasePath?.(), last = plans[plans.length - 1];
@@ -1366,14 +1373,22 @@ class Journal {
     for (const plan of plans) written.push(...await this.writePlan(plan, base));
     return this.settleWrite(written, () => this.get(last.kind, last.id), pending);
   }
-  async writePlan({ event, receipt, extFlag, path, body }, base) {
+  async writePlan({ event, receipt, extFlag, companion, path, body }, base) {
     const written = [];
+    if (companion) {
+      await this.ensureFolder(parentOf(companion.path));
+      assertPhysicalPath(base, companion.path);
+      ensure(!await this.adapter.exists(companion.path), UUID_COLLISION);
+      await this.adapter.write(companion.path, companion.body);
+      written.push(companion.path);
+    }
     if (receipt) {
       const receiptPath = recordAt("admin", event.id, event.at);
       await this.ensureFolder(parentOf(receiptPath));
       assertPhysicalPath(base, receiptPath);
       ensure(!await this.adapter.exists(receiptPath), UUID_COLLISION);
-      await this.adapter.write(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
+      try { await this.adapter.write(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`); }
+      catch (error) { await this.removeQuietly(written); throw error; }
       written.push(receiptPath);
     }
     if (extFlag) {
