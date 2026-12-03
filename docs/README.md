@@ -32,7 +32,7 @@ Agent 与工程规范采用受控技术英文编写，提供编号章节、稳�
 
 ## Release & Design Records / 发布规范与历史设计记录
 
-- [Release Policy and Workflow](releases.md): Multi-product branch topology, tag prefixes, changelog extraction, and GitHub Actions verification.
+- [Release Policy and Workflow](releases.md): Multi-product branch topology, tag prefixes, the structure of the changelogs, release notes and the local release checks (GitHub Actions is disabled).
 - [Orbit Notifications Design](orbit-notifications-design.md): Notification deduplication, Git activity classification, and system banner design record.
 - [Orbit Suite Roadmap](orbit-suite-roadmap.md): Suite milestones and historical evolution notes.
 - [Orbit Upgrade Verification](orbit-upgrade-verification.md): Host verification records across Obsidian desktop builds.
