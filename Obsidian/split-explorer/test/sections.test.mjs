@@ -4,7 +4,7 @@ import { loadPlugin } from "./load-plugin.mjs";
 
 const { sections } = loadPlugin(["sections"]);
 const {
-  SectionLayout, SECTIONS_KEY, SECTIONS_ACCOUNT_KEY, receiverOf, visibleSizes, receiverGrows, moveBoundary,
+  followLayers, SectionLayout, SECTIONS_KEY, SECTIONS_ACCOUNT_KEY, receiverOf, visibleSizes, receiverGrows, moveBoundary,
   dimensionsFromVisible, unfoldDimensions, restoreDimensions, sameDimensions, sharesOf, mergeShares, readRecord, legacyAgentFolded,
 } = sections;
 
@@ -190,4 +190,43 @@ test("folding writes no pane size, and a folded pane draws at its header with th
   layout.dispose();
   assert.ok(!split.children[2].containerEl.hasClass("split-explorer-pane-folded"), "unloading removes the fold");
   assert.equal(split.children[2].containerEl.style.getPropertyValue("--split-explorer-folded-height"), "");
+});
+
+test("the dividers and the pane marks leave the tab order while a dialog, a menu or a popover covers them, and come back when it closes", () => {
+  const names = ["modal-container", "menu", "suggestion-container", "orbit-ui-overlay"];
+  const body = { children: [], querySelector(selector) { return this.children.find((child) => selector.includes(":scope > ." + child.cls)) ?? null; } };
+  const separator = { inert: false }, mark = { inert: false };
+  const doc = { body, querySelectorAll: () => [separator, mark] };
+  assert.equal(followLayers(doc), false);
+  for (const name of names) {
+    body.children = [{ cls: name }];
+    followLayers(doc);
+    assert.deepEqual([separator.inert, mark.inert], [true, true], name + " covers them");
+    body.children = [];
+    followLayers(doc);
+    assert.deepEqual([separator.inert, mark.inert], [false, false], name + " closed");
+  }
+  body.children = [{ cls: "workspace" }];
+  assert.equal(followLayers(doc), false, "the workspace itself covers nothing");
+  const observers = [];
+  globalThis.MutationObserver = class { constructor(fn) { this.fn = fn; observers.push(this); } observe(target, options) { this.target = target; this.options = options; } disconnect() { this.off = true; } };
+  globalThis.document = doc;
+  try {
+    const { plugin } = fixture({ login: "bob" });
+    const layout = new SectionLayout(plugin);
+    layout.watchLayers();
+    layout.watchLayers();
+    assert.equal(observers.length, 1, "one observer");
+    assert.equal(observers[0].target, body);
+    assert.deepEqual(observers[0].options, { childList: true });
+    body.children = [{ cls: "modal-container" }];
+    observers[0].fn();
+    assert.deepEqual([separator.inert, mark.inert], [true, true]);
+    layout.dispose();
+    assert.equal(observers[0].off, true);
+    assert.deepEqual([separator.inert, mark.inert], [false, false], "an unload leaves nothing out of reach");
+  } finally {
+    delete globalThis.MutationObserver;
+    delete globalThis.document;
+  }
 });
