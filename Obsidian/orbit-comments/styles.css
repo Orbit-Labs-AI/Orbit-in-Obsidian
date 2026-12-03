@@ -324,3 +324,12 @@ body.orbit-comments-structure-mode .workspace-leaf.mod-active :is(.cm-content, .
 .orbit-comment-structure-line { box-shadow: inset 3px 0 0 hsl(var(--orbit-person-hue, 215) 60% 55% / .75); background: hsl(var(--orbit-person-hue, 215) 60% 55% / .06); }
 .orbit-comment-structure-line.is-hovered, .orbit-comment-structure-line.is-flash { background: hsl(var(--orbit-person-hue, 215) 60% 55% / .16); }
 @media (prefers-reduced-motion: reduce) { .orbit-comments-structure-box { transition: none; } }
+.orbit-changes-comment-mark { display: inline-flex; align-items: center; gap: 2px; margin-inline-end: var(--orbit-ui-space-3, 6px); color: var(--text-accent); font-variant-numeric: tabular-nums; }
+.orbit-changes-comment-mark > svg { width: 12px; height: 12px; }
+.orbit-changes-comments { display: flex; flex-direction: column; gap: var(--orbit-ui-space-3, 6px); margin: 0 0 var(--orbit-ui-space-5, 10px); padding: var(--orbit-ui-space-4, 8px); border: 1px solid var(--background-modifier-border); border-radius: var(--orbit-ui-radius-m, 8px); }
+.orbit-changes-comments-title { margin: 0; font-size: var(--font-ui-small); font-weight: var(--orbit-ui-weight-strong, 600); }
+.orbit-changes-comment { display: flex; flex-direction: column; gap: var(--orbit-ui-space-2, 4px); }
+.orbit-changes-comment-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-3, 6px); font-size: var(--font-ui-small); }
+.orbit-changes-comment-time { color: var(--text-faint); }
+.orbit-changes-comment-body { margin: 0; font-size: var(--font-ui-small); white-space: pre-wrap; }
+.orbit-changes-comment-quote { margin: 0; padding-inline-start: var(--orbit-ui-space-4, 8px); border-inline-start: 3px solid var(--background-modifier-border); color: var(--text-muted); font-size: var(--font-ui-smaller); white-space: pre-wrap; }
