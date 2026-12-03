@@ -61,6 +61,13 @@ function installIntercept(app, { intercept, disposed = () => false } = {}) {
       return outcome === "applied";
     });
   }
+  wrap("trashFile", (original, state) => async function trashFile(file, ...rest) {
+    const path = file?.path;
+    if (state.inert || disposed() || typeof path !== "string" || passing.has(path) || archivedPath(path, app)) return original.call(this, file, ...rest);
+    const outcome = await ask("delete", [file], { quiet: true });
+    if (outcome === "native") return through(path, () => original.call(this, file, ...rest));
+    return undefined;
+  });
   wrap("renameFile", (original, state) => async function renameFile(file, newPath, ...rest) {
     if (state.inert || disposed()) return original.call(this, file, newPath, ...rest);
     const from = file?.path;
