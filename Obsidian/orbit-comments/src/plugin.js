@@ -196,6 +196,7 @@ class OrbitCommentsPlugin extends Plugin {
     } });
     this.registerView(SIDEBAR_VIEW, leaf => new (sidebar().CommentsSidebarView)(leaf, this));
     this.addCommand({ id: "show-sidebar", name: t("Show comments in the sidebar"), callback: () => { void this.run(() => this.showSidebar({ focus: true })); } });
+    this.addCommand({ id: "comment-structure", name: t("Comment on a structure"), hotkeys: [{ modifiers: ["Mod", "Shift"], key: "k" }], callback: () => { void this.run(() => this.startStructureMode()); } });
     this.addCommand({ id: "toggle-margin", name: t("Show comments in the margin"), callback: () => {
       const view = this.activeMarkdown(), rail = view && this.railOf(view);
       if (rail) rail.toggle(); else if (!this.settings.margin) new Notice(t("Comments in the margin are turned off in the Orbit Comments settings."));
@@ -734,10 +735,17 @@ class OrbitCommentsPlugin extends Plugin {
       return this.reveal({ topicId: reattach.id });
     }
     for (const rail of this.rails || []) {
-      if (!rail.shown || rail.adapter.kind !== kind || !(element ? rail.contains(element) : rail.adapter.source() === view)) continue;
+      if (!rail.shown || rail.handedOff || rail.adapter.kind !== kind || !(element ? rail.contains(element) : rail.adapter.source() === view)) continue;
       if (rail.compose({ anchor, api, actor, file }, ref)) return rail;
     }
     return this.popover.compose({ anchor, api, actor, file }, geometry || element || view?.contentEl || null);
+  }
+  startStructureMode(view = this.activeMarkdown()) {
+    if (!view?.file) throw new Error("Open a Markdown note first.");
+    this.structureMode?.exit();
+    const { StructureMode } = require("./structure-mode");
+    this.structureMode = new StructureMode(this, view, { onExit: mode => { if (this.structureMode === mode) this.structureMode = null; } });
+    return this.structureMode;
   }
   sidebarView() {
     for (const leaf of this.app.workspace.getLeavesOfType?.(SIDEBAR_VIEW) || []) if (leaf.view?.getViewType?.() === SIDEBAR_VIEW && typeof leaf.view.isShown === "function") return leaf.view;
@@ -788,7 +796,7 @@ class OrbitCommentsPlugin extends Plugin {
     const normalizedOffset = offset => normalized(raw.slice(0, offset)).length;
     return this.captureOffsets(view, raw, normalizedOffset(from), normalizedOffset(to), rect);
   }
-  async captureOffsets(view, raw, from, to, geometry, expected = { file: view.file, path: view.file?.path }) {
+  async captureOffsets(view, raw, from, to, geometry, expected = { file: view.file, path: view.file?.path }, mode = "text") {
     const editor = view.editor, { file, path } = expected, api = this.requireProvider(), actor = api.getActor();
     const same = () => Boolean(file) && view.file === file && file.path === path && this.app.vault.getAbstractFileByPath(path) === file;
     const current = () => same() && editor?.getValue?.() === raw && this.provider() === api && api.getActor() === actor && this.active;
@@ -805,7 +813,7 @@ class OrbitCommentsPlugin extends Plugin {
       if (normalized(saved) !== normalized(raw)) throw new Error("Save the source before capturing a comment.");
     }
     if (!documentOf(api.comments, path)) throw new Error("Save and reindex the document before capturing a comment.");
-    const anchor = await api.comments.capture({ path, expectedHash: digest(saved), from, to });
+    const anchor = await api.comments.capture({ path, expectedHash: digest(saved), from, to, mode });
     if (!current()) throw new Error(CHANGED);
     await this.stageCapture(anchor, api, actor, { view, kind: "editor", ref: from + (raw.startsWith("\uFEFF") ? 1 : 0), geometry });
   }
@@ -821,9 +829,9 @@ class OrbitCommentsPlugin extends Plugin {
     if (this.provider() !== api || api.getActor() !== actor || view.file !== file || file.path !== path || this.app.vault.getAbstractFileByPath(path) !== file) throw new Error(CHANGED);
     await this.stageCapture(anchor, api, actor, { view, kind: "reading", geometry: view.contentEl });
   }
-  async captureReading(path, snapshot, from, to, geometry, container = null) {
+  async captureReading(path, snapshot, from, to, geometry, container = null, mode = "text") {
     const api = this.requireProvider(), actor = api.getActor();
-    const anchor = await api.comments.capture({ path, expectedHash: snapshot.hash, from, to });
+    const anchor = await api.comments.capture({ path, expectedHash: snapshot.hash, from, to, mode });
     if (this.provider() !== api || api.getActor() !== actor || this.app.vault.getAbstractFileByPath(path) !== snapshot.file) throw new Error(CHANGED);
     await this.stageCapture(anchor, api, actor, { kind: "reading", element: container, ref: container ? { element: container } : null, geometry });
   }

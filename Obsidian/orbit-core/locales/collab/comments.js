@@ -13,7 +13,6 @@ module.exports = {
   "Comment on selection": "评论",
   "Comment on selection (Mod+Shift+M)": "评论选中的文字（Mod+Shift+M）",
   "Use source mode for exact selection": "请切换到源码模式再选择",
-  "This rendered selection cannot be mapped exactly. Select it in source mode instead.": "无法把这段渲染后的选区准确对应到原文。请在源码模式中重新选择。",
   "Review comment and own reaction revisions before reacting.": "回应前请查看评论和你自己回应的最新版本。",
   "Comment changed. Review before reacting.": "评论已改变，请查看后再回应。",
   "Topic changed. Review before reacting.": "主题已改变，请查看后再回应。",
@@ -118,5 +117,12 @@ module.exports = {
   "Unresolved": "未解决",
   "Edit history of this note": "修改记录",
   "Edit history of this note (new changes by other members)": "修改记录（其他成员有新的修改）",
-  "Passage moved": "位置已变化"
+  "Passage moved": "位置已变化",
+  "Select text inside the note to comment on it.": "请在笔记中选中文字后再评论。",
+  "Comment on a structure": "评论一个结构",
+  "Structure selection": "结构选择",
+  "Select a structure to comment on. Arrow keys move between structures, Shift with an arrow takes the next one too, Enter comments, Escape leaves.": "选择要评论的结构。方向键在结构之间移动，按住 Shift 再按方向键可同时选中相邻结构，Enter 评论，Esc 退出。",
+  "{count} structures": "{count} 个结构",
+  "This note has no structure to comment on yet.": "这篇笔记还没有可以评论的结构。",
+  "Open a Markdown note first.": "请先打开一篇 Markdown 笔记。"
 };

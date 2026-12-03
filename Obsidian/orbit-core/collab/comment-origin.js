@@ -158,8 +158,8 @@ function resolveRange(range, raw, legacy, { key = "" } = {}) {
   const text = normalized(raw), parsed = parseStructure(text, key);
   if (range.mode === "structure") {
     const found = resolveStructure(range.structure, text, { structure: parsed });
-    if (found.status === "attached") return attachedAt(text, found.from, found.to, found.exact, true, found.moved ? "moved" : "structure");
-    return { ...legacy, status: found.status === "ambiguous" ? "ambiguous" : "detached", fallback: fallbackLocation(text, parsed, range), via: "structure" };
+    if (found.status === "attached") return { ...attachedAt(text, found.from, found.to, found.exact, true, found.moved ? "moved" : "structure"), mode: "structure" };
+    return { ...legacy, status: found.status === "ambiguous" ? "ambiguous" : "detached", fallback: fallbackLocation(text, parsed, range), via: "structure", mode: "structure" };
   }
   const truncated = range.length > (legacy.quote?.length || 0) && legacy.status === "attached";
   if (legacy.status === "attached" && !truncated) return { ...legacy, via: legacy.via || "text" };

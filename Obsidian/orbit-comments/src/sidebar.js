@@ -10,8 +10,7 @@ const SIDEBAR_VIEW = "orbit-comments-sidebar";
 const RELOAD_MS = 80, PAGE = 30;
 const STATE_TONES = Object.freeze({ open: "accent", resolved: "green", detached: "orange", moved: "yellow" });
 const STATE_LABELS = Object.freeze({ open: "Unresolved", resolved: "Resolved", detached: "Detached", moved: "Passage moved" });
-const BLOCK_LABELS = Object.freeze({ paragraph: "Paragraph", list: "List", item: "List item", code: "Code block", math: "Formula", table: "Table", callout: "Callout", quote: "Quote", heading: "Section",
-  embed: "Embed", footnote: "Footnote", html: "HTML block", rule: "Divider", comment: "Hidden comment", frontmatter: "Properties" });
+const { BLOCK_LABELS } = require("./block-labels");
 const discussion = () => require("../../orbit-collab-core/discussion");
 const liveMarkdown = (...args) => require("../../orbit-collab-core/comment-render").liveMarkdown(...args);
 const agentTags = () => require("../../orbit-collab-core/agent-tags");
@@ -58,6 +57,8 @@ class CommentsSidebarView extends ItemView {
     this.titleEl = node(head, "span", "orbit-comments-sidebar-note"); this.countEl = node(head, "span", "orbit-ui-count");
     this.addButton = kit.iconButton(bar.end, { icon: "message-square-plus", label: t("Comment on the selection or the whole document"), size: "small", onClick: () => { void this.plugin.run(() => this.plugin.captureActive(true)); } });
     this.addButton.dataset.action = "comment";
+    this.structureButton = kit.iconButton(bar.end, { icon: "box-select", label: t("Comment on a structure"), size: "small", onClick: () => { void this.plugin.run(() => this.plugin.startStructureMode(this.plugin.lastMarkdown || undefined)); } });
+    this.structureButton.dataset.action = "structure";
     const filters = node(root, "div", "orbit-comments-sidebar-filters");
     this.stateControl = kit.segmented(filters, { label: t("Filter"), value: this.state, options: [{ id: "open", label: t("Unresolved") }, { id: "resolved", label: t("Resolved") }, { id: "all", label: t("All") }], onChange: id => { this.state = id; if (id !== "open" && !this.thawed?.has(this.path)) { this.revision = ""; void this.reload(); } else this.render(); } });
     this.stateControl.el.dataset.group = "state";
@@ -133,7 +134,7 @@ class CommentsSidebarView extends ItemView {
     this.titleEl.textContent = file?.basename || t("Comments");
     this.titleEl.title = this.path;
     const commentable = Boolean(api && this.path && api.comments?.document?.(this.path));
-    this.addButton.disabled = !commentable;
+    this.addButton.disabled = !commentable; this.structureButton.disabled = !commentable;
     this.shown = commentable ? this.threads.filter(thread => this.matches(thread, actor)) : [];
     const open = this.threads.filter(thread => thread.state === "open").length;
     this.countEl.textContent = open ? String(open) : ""; this.countEl.hidden = !open;

@@ -213,7 +213,7 @@ function createCommentsExtension(plugin) {
       for (const anchor of documentAnchors(context.api, context.path, snapshot.hash)) {
         const id = anchor.topicId, held = this.anchors.get(id);
         owners.set(id, anchor.owners);
-        const service = anchor.status === "attached" ? { from: anchor.from + shift, to: anchor.to + shift } : null;
+        const service = anchor.status === "attached" ? { from: anchor.from + shift, to: anchor.to + shift, ...(anchor.structure ? { structure: true } : {}) } : null;
         const moved = held && held.from === held.to && service && service.to > service.from;
         const keep = held?.mapped && !held.loose && !moved && held.from >= shift && !anchor.resolved && (typeof comments.canHint !== "function" || comments.canHint(id));
         if (anchor.status === "attached" && anchor.exact) next.set(id, service);
@@ -273,7 +273,17 @@ function createCommentsExtension(plugin) {
     }
     decorate() {
       const doc = this.view.state.doc, length = Number.isInteger(doc.length) ? doc.length : doc.toString().length, ranges = [];
-      for (const [topicId, range] of this.anchors) for (const owner of this.owners.get(topicId) || []) ranges.push({ id: `${topicId}:${owner}`, topicId, owner, from: range.from, to: range.to });
+      for (const [topicId, range] of this.anchors) if (!range.structure) for (const owner of this.owners.get(topicId) || []) ranges.push({ id: `${topicId}:${owner}`, topicId, owner, from: range.from, to: range.to });
+      const boxes = [];
+      for (const [topicId, range] of this.anchors) {
+        const owners = this.owners.get(topicId) || [];
+        if (!range.structure || range.to <= range.from || range.to > length || !owners.length) continue;
+        const state = `${this.hovered === topicId ? " is-hovered" : ""}${this.flashed === topicId ? " is-flash" : ""}`, first = doc.lineAt(range.from).number, last = doc.lineAt(Math.max(range.from, range.to - 1)).number;
+        for (let number = first; number <= last; number++) {
+          boxes.push(Decoration.line({ class: `orbit-comment-structure-line${number === first ? " is-first" : ""}${number === last ? " is-last" : ""}${state}`,
+            attributes: { style: `--orbit-person-hue:${personColor(owners[0])}`, "data-orbit-topics": topicId, title: owners.map(owner => `@${owner}`).join(", ") } }).range(doc.line(number).from));
+        }
+      }
       const points = [];
       for (const [topicId, range] of this.anchors) {
         const owners = this.owners.get(topicId) || [];
@@ -289,7 +299,7 @@ function createCommentsExtension(plugin) {
       });
       const flashed = this.flashed && !(this.owners.get(this.flashed) || []).length && this.anchors.get(this.flashed);
       if (flashed && flashed.to > flashed.from && flashed.to <= length) marks.push(Decoration.mark({ class: "orbit-comment-underline is-flash", attributes: { "data-orbit-topics": this.flashed } }).range(flashed.from, flashed.to));
-      this.decorations = Decoration.set([...marks, ...points], true);
+      this.decorations = Decoration.set([...marks, ...points, ...boxes], true);
     }
     flash(topicId) {
       const range = this.anchors.get(topicId);
@@ -389,14 +399,14 @@ function createCommentsExtension(plugin) {
     pointerup() { if (!this.embedded) this.selection(); }, mouseup() { if (!this.embedded) this.selection(); },
     mouseover(event) {
       if (this.embedded) return false;
-      const mark = event.target.closest?.(".orbit-comment-underline, .orbit-comment-point");
+      const mark = event.target.closest?.(".orbit-comment-underline, .orbit-comment-point, .orbit-comment-structure-line");
       this.rail?.highlight(mark?.getAttribute("data-orbit-topics")?.split(" ").filter(Boolean) || []);
       return false;
     },
     mouseleave() { if (!this.embedded) this.rail?.highlight([]); return false; },
     click(event) {
       if (this.embedded) return false;
-      const mark = event.target.closest?.(".orbit-comment-underline, .orbit-comment-point");
+      const mark = event.target.closest?.(".orbit-comment-underline, .orbit-comment-point, .orbit-comment-structure-line");
       if (!this.view.state.selection.main.empty) return false;
       if (!mark) { this.rail?.textClick(); return false; }
       const topics = mark.getAttribute("data-orbit-topics")?.split(" ").filter(Boolean) || [];

@@ -331,7 +331,8 @@ class MarginRail {
     this.changesTool = iconButton(tools, "history", "Edit history of this note", () => this.openChanges(), "orbit-comments-changes-tool");
     node(this.changesTool, "span", "orbit-comments-changes-dot").setAttribute("aria-hidden", "true");
     this.sidebarTool = iconButton(tools, "panel-right", "Show comments in the sidebar", () => { void plugin.run(() => plugin.showSidebar({ path: this.path, focus: true })); }, "orbit-comments-sidebar-tool");
-    this.changesTool.dataset.action = "history"; this.sidebarTool.dataset.action = "sidebar";
+    this.structureTool = iconButton(tools, "box-select", "Comment on a structure", () => { const view = this.adapter.source?.(); void plugin.run(() => plugin.startStructureMode(view)); }, "orbit-comments-structure-tool");
+    this.changesTool.dataset.action = "history"; this.sidebarTool.dataset.action = "sidebar"; this.structureTool.dataset.action = "structure";
     this.attention = kit.button(header, { label: t("{count} need attention", { count: 0 }), icon: "triangle-alert", variant: "quiet", size: "small", onClick: () => this.showLost() });
     this.attention.classList.add("orbit-comments-margin-attention"); this.attention.hidden = true;
     this.chip = node(cap, "button", "orbit-ui-chip orbit-comments-margin-chip"); this.chip.type = "button"; this.chip.hidden = true; this.chip.setAttribute("aria-expanded", "false"); this.chip.dataset.action = "comments";

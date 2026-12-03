@@ -86,7 +86,7 @@ function samePublishedLocation(a, b) {
   return a.status === b.status && a.path === b.path && a.documentHash === b.documentHash
     && a.from === b.from && a.to === b.to && a.line === b.line && a.lastLine === b.lastLine
     && a.exact === b.exact && a.strong === b.strong && a.deleted === b.deleted
-    && a.quote === b.quote && a.at === b.at && a.by === b.by && a.via === b.via
+    && a.quote === b.quote && a.at === b.at && a.by === b.by && a.via === b.via && a.mode === b.mode
     && (a.fallback?.level || "") === (b.fallback?.level || "") && a.fallback?.line === b.fallback?.line && a.fallback?.from === b.fallback?.from && a.fallback?.to === b.fallback?.to;
 }
 
