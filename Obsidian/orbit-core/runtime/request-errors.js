@@ -1,10 +1,10 @@
 "use strict";
 
 const REQUEST_CODES = Object.freeze({
-  INVALID_ARGUMENT: "A parameter is missing, unknown or invalid. Fix the request; do not send it unchanged again.",
+  INVALID_ARGUMENT: "A parameter is missing, unknown or invalid, a path among them that climbs out of the vault or starts at its root. Fix the request; do not send it unchanged again.",
   UNKNOWN_OPERATION: "No plugin of this build answers the operation.",
-  FORBIDDEN: "The operator may not do this: the edit rules, the page's or folder's owners, the maintainers or the tie-breaker decide.",
-  HIDDEN_PATH: "The path lies outside what agents may use: hidden, archived, private, protected or outside the vault.",
+  FORBIDDEN: "The operator may not do this: the edit rules, a protected page, the page's or folder's owners, the maintainers or the tie-breaker decide.",
+  HIDDEN_PATH: "The path lies where agents do not work: a hidden, archived or private folder, or a path that the settings or the protocol exclude.",
   NOT_FOUND: "The item does not exist, or no longer exists.",
   CONFLICT: "The item changed during the request, or its state does not allow the action now. Read it again, then decide.",
   NOT_READY: "The vault or the plugin is not ready: the identity, the store, the shared log or the rules are loading or need repair.",
