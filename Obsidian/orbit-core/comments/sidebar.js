@@ -1,22 +1,22 @@
 "use strict";
 
 const { ItemView, MarkdownView, setIcon } = require("obsidian");
-const { t } = require("../../orbit-core/runtime/i18n");
-const { nextFrame } = require("../../orbit-core/runtime/frame");
-const kit = require("../../orbit-collab-core/ui-kit");
-const { chip } = require("../../orbit-core/ui/controls");
-const { leafVisible } = require("../../orbit-core/runtime/visibility");
+const { t } = require("../runtime/i18n");
+const { nextFrame } = require("../runtime/frame");
+const kit = require("../collab/ui-kit");
+const { chip } = require("../ui/controls");
+const { leafVisible } = require("../runtime/visibility");
 
 const SIDEBAR_VIEW = "orbit-comments-sidebar";
 const RELOAD_MS = 80, PAGE = 30;
 const STATE_TONES = Object.freeze({ open: "accent", resolved: "green", detached: "orange", moved: "yellow" });
 const STATE_LABELS = Object.freeze({ open: "Unresolved", resolved: "Resolved", detached: "Detached", moved: "Passage moved" });
 const { BLOCK_LABELS } = require("./block-labels");
-const discussion = () => require("../../orbit-collab-core/discussion");
-const liveMarkdown = (...args) => require("../../orbit-collab-core/comment-render").liveMarkdown(...args);
-const agentTags = () => require("../../orbit-collab-core/agent-tags");
-const documentState = () => require("../../orbit-core/collab/document-state");
-const windowed = () => require("../../orbit-core/ui/windowed-list");
+const discussion = () => require("./discussion");
+const liveMarkdown = (...args) => require("../collab/comment-render").liveMarkdown(...args);
+const agentTags = () => require("../collab/agent-tags");
+const documentState = () => require("../collab/document-state");
+const windowed = () => require("../ui/windowed-list");
 
 function node(parent, tag, className, text) {
   const el = parent.ownerDocument.createElement(tag);

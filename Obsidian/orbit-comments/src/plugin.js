@@ -3,13 +3,13 @@
 const { Plugin, MarkdownView, MarkdownRenderChild, Notice, Component } = require("obsidian");
 const { digest, archivedPath, hiddenPath } = require("../../orbit-collab-core/markdown");
 const { normalized } = require("../../orbit-collab-core/comment-anchor");
-const { documentOf } = require("../../orbit-collab-core/comment-ranges");
+const { documentOf } = require("../../orbit-core/comments/comment-ranges");
 const { CommentsService } = require("../../orbit-collab-core/comments");
-const { createCommentsExtension } = require("./editor-extension");
-const { readingRail } = require("./margin");
+const { createCommentsExtension } = require("../../orbit-core/comments/editor-extension");
+const { readingRail } = require("../../orbit-core/comments/margin");
 const { createLogger } = require("../../orbit-collab-core/diagnostics");
 const { settingsFrom, addSettingsTab, deviceSettings, saveDeviceSettings, teamValues } = require("./settings");
-const { KeptDrafts, draftKeeper } = require("./drafts");
+const { KeptDrafts, draftKeeper } = require("../../orbit-core/comments/drafts");
 const { t, language, configureI18n, registerCatalogs, languageResolver } = require("../../orbit-core/runtime/i18n");
 const { releaseKitStyles } = require("../../orbit-core/ui/kit-styles");
 const { changeBus } = require("../../orbit-core/runtime/change-bus");
@@ -22,8 +22,8 @@ const permissions = require("../../orbit-collab-core/permissions");
 
 const changes = () => require("../../orbit-collab-core/changes");
 const gitHistory = () => require("../../orbit-collab-core/git-history");
-const discussion = () => require("../../orbit-collab-core/discussion");
-const readingSelection = () => require("./reading-selection");
+const discussion = () => require("../../orbit-core/comments/discussion");
+const readingSelection = () => require("../../orbit-core/comments/reading-selection");
 
 const COMMENT_LOCAL_CATALOG = Object.freeze({
   "{field}: {value}": "{field}：{value}",
@@ -112,7 +112,7 @@ const COMMENT_CATALOGS = Object.freeze([
 registerCatalogs(COMMENT_CATALOGS);
 const RETIRED_VIEW = "orbit-comments";
 const SIDEBAR_VIEW = "orbit-comments-sidebar";
-const sidebar = () => require("./sidebar");
+const sidebar = () => require("../../orbit-core/comments/sidebar");
 const CHANGED = "Source or identity changed. Capture the passage again.";
 const FLASH_MS = 1700, SETTLE_MS = 1500, FLASH_SETTLE_MS = 16;
 const CHANGES_DELAY = 3000;
@@ -247,7 +247,7 @@ class OrbitCommentsPlugin extends Plugin {
     if (JSON.stringify(next) !== JSON.stringify(this.settings)) { this.settings = next; this.applySettings(); }
   }
   get popover() {
-    if (!this.popoverInstance) { const { CommentPopover } = require("./popover"); this.popoverInstance = new CommentPopover(this); }
+    if (!this.popoverInstance) { const { CommentPopover } = require("../../orbit-core/comments/popover"); this.popoverInstance = new CommentPopover(this); }
     return this.popoverInstance;
   }
   account() { try { return this.provider()?.getActor?.() || ""; } catch { return ""; } }
@@ -520,7 +520,7 @@ class OrbitCommentsPlugin extends Plugin {
     const known = this.toolbars.get(doc);
     if (known && !known.disposed) return known;
     this.dropToolbar(doc);
-    const { SelectionToolbar } = require("../../orbit-collab-core/comment-selection");
+    const { SelectionToolbar } = require("../../orbit-core/comments/comment-selection");
     const lifetime = this.addChild(new Component());
     const toolbar = new SelectionToolbar(doc, this, { lifetime });
     this.toolbars.set(doc, toolbar); this.toolbarLifetimes.set(doc, lifetime);
@@ -743,7 +743,7 @@ class OrbitCommentsPlugin extends Plugin {
   startStructureMode(view = this.activeMarkdown()) {
     if (!view?.file) throw new Error("Open a Markdown note first.");
     this.structureMode?.exit();
-    const { StructureMode } = require("./structure-mode");
+    const { StructureMode } = require("../../orbit-core/comments/structure-mode");
     this.structureMode = new StructureMode(this, view, { onExit: mode => { if (this.structureMode === mode) this.structureMode = null; } });
     return this.structureMode;
   }

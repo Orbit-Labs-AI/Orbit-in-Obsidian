@@ -5,7 +5,7 @@ const path = require("node:path");
 const { loadLocal } = require("./load.cjs");
 const { documentFixture, Component, host, workspaceFixture } = require("./comment-dom.cjs");
 
-const DISCUSSION_PATH = process.env.ORBIT_DISCUSSION_MODULE || path.join(__dirname, "../discussion.js");
+const DISCUSSION_PATH = process.env.ORBIT_DISCUSSION_MODULE || path.join(__dirname, "../../orbit-core/comments/discussion.js");
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const settle = () => new Promise(resolve => setTimeout(resolve, 40));
 const load = () => loadLocal(DISCUSSION_PATH, host);

@@ -1,5 +1,5 @@
 "use strict";
-const { validLogin } = require("../orbit-core/runtime/login");
+const { validLogin } = require("../runtime/login");
 function reactionSummary(records, commentId, actor) {
   const result = { like: 0, dislike: 0, own: "neutral", excluded: 0 };
   const groups = new Map();

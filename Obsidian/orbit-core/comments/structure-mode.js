@@ -1,12 +1,12 @@
 "use strict";
 
-const { t } = require("../../orbit-core/runtime/i18n");
-const { nextFrame } = require("../../orbit-core/runtime/frame");
-const { normalized } = require("../../orbit-collab-core/comment-anchor");
+const { t } = require("../runtime/i18n");
+const { nextFrame } = require("../runtime/frame");
+const { normalized } = require("../collab/comment-anchor");
 const { BLOCK_LABELS, BLOCK_ICONS } = require("./block-labels");
-const { chip } = require("../../orbit-core/ui/controls");
+const { chip } = require("../ui/controls");
 
-const structures = () => require("../../orbit-collab-core/structure");
+const structures = () => require("../collab/structure");
 const readingMarks = () => require("./reading-selection");
 const BOM = String.fromCharCode(0xfeff);
 const KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", "Escape", "Home", "End"]);

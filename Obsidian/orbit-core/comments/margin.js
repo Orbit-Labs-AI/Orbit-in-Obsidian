@@ -1,15 +1,15 @@
 "use strict";
 const { Component, setIcon } = require("obsidian");
-const { personColor } = require("../../orbit-collab-core/person-style");
-const { t, language } = require("../../orbit-core/runtime/i18n");
-const kit = require("../../orbit-collab-core/ui-kit");
-const { lineAt } = require("../../orbit-collab-core/comment-anchor");
-const { nextFrame } = require("../../orbit-core/runtime/frame");
+const { personColor } = require("../collab/person-style");
+const { t, language } = require("../runtime/i18n");
+const kit = require("../collab/ui-kit");
+const { lineAt } = require("../collab/comment-anchor");
+const { nextFrame } = require("../runtime/frame");
 
-const discussion = () => require("../../orbit-collab-core/discussion");
-const liveMarkdown = (...args) => require("../../orbit-collab-core/comment-render").liveMarkdown(...args);
-const busy = () => require("../../orbit-core/ui/loading");
-const agentTags = () => require("../../orbit-collab-core/agent-tags");
+const discussion = () => require("./discussion");
+const liveMarkdown = (...args) => require("../collab/comment-render").liveMarkdown(...args);
+const busy = () => require("../ui/loading");
+const agentTags = () => require("../collab/agent-tags");
 function node(parent, tag, className, text) {
   const el = parent.ownerDocument.createElement(tag);
   if (className) el.className = className;
@@ -231,7 +231,7 @@ class NoteCard {
 
 class DraftCard {
   constructor(rail, capture) {
-    const { createLiveEditor, SUBMIT_SHORTCUT } = require("../../orbit-collab-core/live-editor");
+    const { createLiveEditor, SUBMIT_SHORTCUT } = require("../ui/live-editor");
     this.rail = rail; this.capture = capture; this.id = DRAFT; this.document = capture.anchor.kind === "document"; this.created = ""; this.wantsFocus = true;
     this.settling = null;
     const path = capture.anchor.path, kept = (rail.plugin.composeDrafts ||= new Map());

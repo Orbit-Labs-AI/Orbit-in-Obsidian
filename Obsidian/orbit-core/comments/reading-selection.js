@@ -1,8 +1,8 @@
 "use strict";
-const { normalized } = require("../../orbit-collab-core/comment-anchor");
-const { exactSectionMap, formattedSectionMap, stackedRanges, attachedRanges, documentAnchors, documentOf, lineStarts } = require("../../orbit-collab-core/comment-ranges");
-const { t } = require("../../orbit-core/runtime/i18n");
-const { nextFrame } = require("../../orbit-core/runtime/frame");
+const { normalized } = require("../collab/comment-anchor");
+const { exactSectionMap, formattedSectionMap, stackedRanges, attachedRanges, documentAnchors, documentOf, lineStarts } = require("./comment-ranges");
+const { t } = require("../runtime/i18n");
+const { nextFrame } = require("../runtime/frame");
 const NORMALIZED_SOURCES_KEPT = 8;
 const normalizedSources = new Map();
 function normalizedSource(text) {

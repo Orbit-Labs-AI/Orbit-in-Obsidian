@@ -1,30 +1,30 @@
 "use strict";
 
 const { Component, setIcon, Menu, Scope } = require("obsidian");
-const { liveMarkdown } = require("./comment-render");
-const { createLiveEditor, SUBMIT_SHORTCUT } = require("./live-editor");
+const { liveMarkdown } = require("../collab/comment-render");
+const { createLiveEditor, SUBMIT_SHORTCUT } = require("../ui/live-editor");
 const { moveNode, reveal } = require("./comment-panel");
-const { flashElement } = require("../orbit-core/collab/flash");
+const { flashElement } = require("../collab/flash");
 const { recentDeletion, topicState, adminAccess, adminsOf } = require("./comment-topics");
-const { newId } = require("../orbit-core/runtime/ids");
-const { canEdit } = require("./permissions");
-const { commentTopic } = require("./comment-anchor");
-const { personColor } = require("./person-style");
-const { t, language, configureI18n, registerCatalogs, languageResolver } = require("../orbit-core/runtime/i18n");
-const { boundDecision } = require("../orbit-core/collab/notification-links");
-const kit = require("./ui-kit");
+const { newId } = require("../runtime/ids");
+const { canEdit } = require("../collab/permissions");
+const { commentTopic } = require("../collab/comment-anchor");
+const { personColor } = require("../collab/person-style");
+const { t, language, configureI18n, registerCatalogs, languageResolver } = require("../runtime/i18n");
+const { boundDecision } = require("../collab/notification-links");
+const kit = require("../collab/ui-kit");
 const THREAD_CATALOGS = Object.freeze([
-  () => require("../orbit-core/locales/collab/board"), () => require("../orbit-core/locales/collab/discussion"), () => require("../orbit-core/locales/collab/comments"),
-  () => require("../orbit-core/locales/collab/store"), () => require("../orbit-core/locales/collab/common"),
+  () => require("../locales/collab/board"), () => require("../locales/collab/discussion"), () => require("../locales/collab/comments"),
+  () => require("../locales/collab/store"), () => require("../locales/collab/common"),
 ]);
 let catalogList = null;
 const threadCatalogs = () => (catalogList ||= THREAD_CATALOGS.map(load => load()));
-const loadingKit = () => require("../orbit-core/ui/loading");
-const agentTags = () => require("./agent-tags");
+const loadingKit = () => require("../ui/loading");
+const agentTags = () => require("../collab/agent-tags");
 function attributionOf(api, record) {
   try { return api?.comments?.attribution?.(record) || null; } catch { return null; }
 }
-registerCatalogs([() => require("../orbit-core/locales/shared/loading"), ...THREAD_CATALOGS]);
+registerCatalogs([() => require("../locales/shared/loading"), ...THREAD_CATALOGS]);
 
 const TOPIC_KINDS = { task: "task", mention: "task", request: "task", decision: "decision", document: "document" };
 const MAX_DEPTH = 2, REPLY_PEEK = 2;
@@ -82,7 +82,7 @@ function threadHub(app) {
   const flush = () => {
     timer = null;
     for (const thread of [...threads]) {
-      try { thread.refresh(); } catch (error) { require("../orbit-core/runtime/frame").reportUncaught(thread.root?.ownerDocument?.defaultView, error, "discussion.refresh-failed"); }
+      try { thread.refresh(); } catch (error) { require("../runtime/frame").reportUncaught(thread.root?.ownerDocument?.defaultView, error, "discussion.refresh-failed"); }
     }
   };
   const schedule = () => { if (timer === null && threads.size) timer = setTimeout(flush, THREAD_REFRESH_DELAY_MS); };
