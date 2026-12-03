@@ -39,6 +39,68 @@ test("on Related to me, a tab's number is the number Orbit Notify shows in its m
   assert.equal(countOf(f, "mentions"), "");
 });
 
+test("a page mention that Orbit Notify still holds while its page is being written waits on the Board too and lists when the hold ends; a vote's own @ line never lists, and an Orbit block never shows in a mention's text", async t => {
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  const mention = (id, path, text) => ({ ...f.makeRecord("task", id, { title: text.split("\n")[0], assignee: f.plugin.snapshot().actor }, { nativeKind: "mention", source: { path, text, line: 3 } }), ownMentions: [f.plugin.snapshot().actor], assignees: [f.plugin.snapshot().actor] });
+  const me = f.plugin.snapshot().actor;
+  f.bumpRevision(state => {
+    state.tasks = [mention("m1", "Notes/plan.md", `@${me} look at this`), mention("m2", "Notes/vote.md", `@${me}\n\`\`\`orbit-decision\n{"id":"d1"}\n\`\`\``),
+      mention("m3", "Notes/other.md", `@${me} the chart below\n\`\`\`orbit-chart\n{"kind":"bar"}\n\`\`\``)];
+  });
+  let held = ["Notes/plan.md"];
+  f.app.plugins.plugins["orbit-notify"] = { api: { version: 1, sections: () => null, heldPaths: () => held } };
+  const listed = () => f.view.visibleTasks(f.plugin.snapshot(), "mentions", "@me").map(task => task.id).sort();
+  assert.deepEqual(listed(), ["m3"]);
+  held = [];
+  assert.deepEqual(listed(), ["m1", "m3"]);
+  for (const path of ["Notes/plan.md", "Notes/other.md"]) f.view.setFolded(`mentions:${path}`, false, "mentions");
+  f.view.selectTab("mentions", "@me");
+  f.bumpRevision(state => { state.tasks = state.tasks.map(task => ({ ...task, heads: [`${task.heads[0]}+`] })); });
+  const titles = [...f.view.board.querySelectorAll(".orbit-board-mention .orbit-board-title")].map(node => `${node.textContent}|${node.title}`);
+  assert.equal(titles.length, 2, JSON.stringify(titles));
+  assert.ok(titles.every(text => !/orbit-|"kind"|"id"/.test(text)), JSON.stringify(titles));
+});
+
+test("Mentions lists the @all mentions that Notify counts, so its number and its listing agree; turning Include @all off is a filter and shows the listing's own count", async t => {
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  const me = f.plugin.snapshot().actor;
+  const mention = (id, text, extra) => ({ ...f.makeRecord("task", id, { title: text, assignee: extra.assignee || "" }, { nativeKind: "mention", source: { path: `Notes/${id}.md`, text, line: 1 } }), ...extra });
+  f.bumpRevision(state => { state.tasks = [mention("m1", `@${me} one`, { ownMentions: [me], assignees: [me] }), mention("m2", "@all two", { ownMentions: [], broadcast: true, assignees: [] })]; });
+  f.app.plugins.plugins["orbit-notify"] = { api: { version: 1, sections: () => sections({}, { mentions: 2 }) } };
+  assert.equal(f.view.includeBroadcast, true, "Include @all is on by default");
+  assert.deepEqual(f.view.visibleTasks(f.plugin.snapshot(), "mentions", "@me").map(task => task.id).sort(), ["m1", "m2"]);
+  f.view.drawStaleCounts();
+  assert.equal(countOf(f, "mentions"), "2");
+  f.view.includeBroadcast = false;
+  f.view.drawStaleCounts();
+  assert.deepEqual(f.view.visibleTasks(f.plugin.snapshot(), "mentions", "@me").map(task => task.id), ["m1"]);
+  assert.equal(countOf(f, "mentions"), "1");
+});
+
+test("Reviews lists the pull requests that Orbit Notify counts in its Reviews section, and a click opens one through Notify", async t => {
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  f.identityApi.reviews = { version: 1, list: () => [], get: () => null };
+  const opened = [];
+  const requests = [{ id: "a".repeat(64), title: "acme/widgets #12 Fix the parser", reason: "@carol asks for your review.", sender: "carol" }];
+  f.app.plugins.plugins["orbit-notify"] = { api: { version: 1, sections: () => sections({ reviews: 1 }), reviewRequests: () => requests, openReviewRequest: async id => { opened.push(id); } } };
+  f.view.selectTab("reviews", "@me");
+  f.flushRaf();
+  const rows = [...f.view.board.querySelectorAll(".orbit-board-review.is-request")];
+  assert.equal(rows.length, 1);
+  assert.match(rows[0].textContent, /Fix the parser/);
+  f.view.drawStaleCounts();
+  assert.equal(countOf(f, "reviews"), "1");
+  rows[0].click();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(opened, [requests[0].id]);
+  f.view.selectTab("reviews", "");
+  f.flushRaf();
+  assert.equal(f.view.board.querySelectorAll(".orbit-board-review.is-request").length, 0, "another scope lists only page reviews");
+});
+
 test("another member, All, a search or a filter shows the tab's own listing count, never Notify's", async t => {
   const f = await tasksFixture(t);
   f.app.plugins.plugins["orbit-notify"] = { api: { version: 1, sections: () => sections({ tasks: 1 }) } };

@@ -127,11 +127,12 @@ export default {
     ctx.check('bob2, another device of the account, sees the notice read', readThere === true, String(readThere));
     const taskId = task.value?.id || task.value?.task?.id || '';
     const heads = await bob.eval(id => window.app.plugins.plugins['orbit-identity'].api.get('task', id)?.heads || [], taskId);
+    const tasksBefore = (await numbers(bob)).find(item => item.tab === 'tasks')?.notify ?? null;
     const done = await request(bob, { operation: 'task.toggle', id: taskId, done: true, expectedHeads: heads });
     ctx.check('bob completes the task', done.ok, JSON.stringify(done).slice(0, 160));
     const settled = await pollUntil(async () => {
       const list = await numbers(bob);
-      return list.find(item => item.tab === 'tasks')?.notify === 0 ? list : null;
+      return tasksBefore !== null && list.find(item => item.tab === 'tasks')?.notify === tasksBefore - 1 ? list : null;
     }, { tries: 20, waitMs: 1000 });
     ctx.check('the task\'s to-do settles by itself and both numbers drop together', Boolean(settled) && agree(settled), JSON.stringify(settled || await numbers(bob)));
     await openInbox(bob);
@@ -139,11 +140,13 @@ export default {
     await pollUntil(() => bob.eval(() => Boolean(document.querySelector('.orbit-notify-pane[data-pane="decisions"] .orbit-notify-row [data-action^="vote:"]'))), { tries: 20, waitMs: 500 });
     await closeDialogs(bob);
     await closeDialogs(bob);
-    const voted = await clickElement(bob, '.orbit-notify-pane[data-pane="decisions"] .orbit-notify-row [data-action^="vote:"]');
+    const decisionsBefore = (await numbers(bob)).find(item => item.tab === 'decisions')?.notify ?? null;
+    const voteRow = await bob.eval(title => [...document.querySelectorAll('.orbit-notify-pane[data-pane="decisions"] .orbit-notify-row')].find(row => row.textContent.includes(title))?.dataset.id || '', VOTE);
+    const voted = await clickElement(bob, `.orbit-notify-pane[data-pane="decisions"] .orbit-notify-row[data-id="${voteRow}"] [data-action^="vote:"]`);
     ctx.check('bob votes from the to-do\'s option button', voted);
     const afterVote = await pollUntil(async () => {
       const list = await numbers(bob);
-      return list.find(item => item.tab === 'decisions')?.notify === 0 ? list : null;
+      return decisionsBefore !== null && list.find(item => item.tab === 'decisions')?.notify === decisionsBefore - 1 ? list : null;
     }, { tries: 20, waitMs: 1000 });
     if (!afterVote) ctx.note(`after the vote: ${await bob.eval(() => JSON.stringify({ error: document.querySelector('.orbit-notify-pane[data-pane="decisions"] .orbit-notify-row-error')?.textContent || '', ballots: window.app.plugins.plugins['orbit-identity'].api.list('ballot').filter(item => item.id.endsWith('--bob')).length, modals: [...document.querySelectorAll('.modal-container .modal-title')].map(node => node.textContent).slice(0, 3) }))}`);
     ctx.check('the vote leaves the Decisions section and Board\'s Decisions number follows', Boolean(afterVote) && agree(afterVote), JSON.stringify(afterVote || await numbers(bob)));
@@ -151,6 +154,8 @@ export default {
     await afterFrames(bob, 4);
     const archived = await todoRows(bob, 'archived');
     ctx.check('the settled task waits under Archived with its end state', archived.some(row => row.text.includes(TASK)), JSON.stringify(archived).slice(0, 300));
+    const restorable = await bob.eval(() => [...document.querySelectorAll('.orbit-notify-pane[data-pane="archived"] .orbit-notify-row')].map(row => ({ text: row.textContent.slice(0, 40), restore: Boolean(row.querySelector('[data-action="restore"]')) })));
+    ctx.check('the vote that bob answered from its to-do ends like the settled task, without Restore, since nothing waits any more', restorable.some(row => row.text.includes(VOTE)) && restorable.filter(row => row.text.includes(VOTE) || row.text.includes(TASK)).every(row => !row.restore), JSON.stringify(restorable));
     for (const dark of [false, true]) { await theme(bob, dark); await afterFrames(bob, 3); await ctx.shot(bob, `inbox-todo-${dark ? 'dark' : 'light'}`); }
     await theme(bob, false);
     const withdrawn = await maint.eval(async id => window.app.plugins.plugins['orbit-notify'].api.withdrawNotice(id).then(() => true, error => String(error?.message || error)), announcement);

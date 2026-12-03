@@ -170,6 +170,14 @@ class TaskEditorModal extends BoardModal {
     this.saving = false;
     this.error = "";
   }
+  leaveDescription(wrap) {
+    const focusable = [...this.modalEl.querySelectorAll("input:not([disabled]):not([type='hidden']), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex='-1'])")]
+      .filter(node => !wrap.contains(node) && node.getClientRects().length > 0);
+    const following = wrap.ownerDocument.defaultView?.Node?.DOCUMENT_POSITION_FOLLOWING ?? 4;
+    const after = focusable.find(node => wrap.compareDocumentPosition(node) & following);
+    (after || this.primary || this.modalEl).focus();
+  }
+
 
   onOpen() {
     this.showError = () => this.updateLive();
@@ -246,7 +254,7 @@ class TaskEditorModal extends BoardModal {
       element(wrap, "span", "orbit-ui-sr", "Description");
       const editor = createLiveEditor(this.app, wrap, { owner: this.editorOwner, value: initial.description || "", placeholder: t("Add a description… Markdown and LaTeX are supported."),
         sourcePath: () => record?.source?.path || this.candidate?.source?.path || "", className: "orbit-board-description-editor", maxHeight: "360px", minHeight: "5.5em",
-        onChange: () => this.touch("description"), onSubmit: () => this.primary?.click(), onEscape: () => this.close() });
+        onChange: () => this.touch("description"), onSubmit: () => this.primary?.click(), onEscape: () => this.leaveDescription(wrap) });
       this.field("description", () => editor.getValue(), value => editor.setValue(value ?? ""), editor.el);
       this.descriptionEditor = editor;
     } else this.field("description", () => initial.description || "", () => {});

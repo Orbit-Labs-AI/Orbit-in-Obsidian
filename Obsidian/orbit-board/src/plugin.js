@@ -123,7 +123,7 @@ class OrbitBoardView extends ItemView {
 
   get layout() { return this.opt("layout", "tasks"); }
   set layout(value) { this.setOpt("layout", value, "tasks"); }
-  get includeBroadcast() { return this.opt("broadcast", "mentions") === true; }
+  get includeBroadcast() { return this.opt("broadcast", "mentions") !== false; }
   set includeBroadcast(value) { this.setOpt("broadcast", Boolean(value), "mentions"); }
 
   getViewType() { return VIEW_TYPE; }
@@ -363,10 +363,11 @@ class OrbitBoardView extends ItemView {
     const sortBy = mode === "tasks" ? this.state.sortBy : "rank";
     const dir = mode === "tasks" ? this.direction() : "";
     const broadcast = this.includeBroadcast === true;
+    const held = mentionMode && member === "@me" ? this.heldMentionPaths() : null;
     const idx = sortBy !== "updated" ? taskIndexOf(snapshot.tasks) : null;
     let cacheKey = "";
     if (idx) {
-      cacheKey = JSON.stringify([mode, member, display, sorted, snapshot.actor || "", broadcast, hideDone, hideCanceled, sortBy, dir, sortBy === "title" ? language() : "", filters, query]);
+      cacheKey = JSON.stringify([mode, member, display, sorted, snapshot.actor || "", broadcast, hideDone, hideCanceled, sortBy, dir, sortBy === "title" ? language() : "", filters, query, held ? [...held].sort() : null]);
       const cached = idx.visibleCache.get(cacheKey);
       if (cached) return cached.slice();
     }
@@ -378,7 +379,7 @@ class OrbitBoardView extends ItemView {
     for (let i = 0; i < list.length; i++) {
       const task = list[i];
       const isMent = task.nativeKind === "mention" || task.nativeKind === "request";
-      if (mentionMode ? (!isMent || context.converted.has(task.id)) : isMent) continue;
+      if (mentionMode ? (!isMent || context.converted.has(task.id) || held?.has(task.source?.path)) : isMent) continue;
       if (!task.values.archived && ((hideDone && task.values.status === "done") || (hideCanceled && task.values.status === "canceled"))) continue;
       if (!matchFn(task)) continue;
       if (mentionMode && query && !mentionText(task).includes(query)) continue;
@@ -432,7 +433,7 @@ class OrbitBoardView extends ItemView {
 
   notifyCount(tab, snapshot) {
     const { BOARD_PANELS, TODO_SECTIONS } = notifySections(), section = BOARD_PANELS[tab];
-    if (!section || this.tabMember(tab) !== DEFAULT_MEMBER || this.state.filters.query.trim() || this.activeFilters(tab) > 0) return null;
+    if (!section || this.tabMember(tab) !== DEFAULT_MEMBER || this.state.filters.query.trim() || this.activeFilters(tab) > 0 || (tab === "mentions" && !this.includeBroadcast)) return null;
     const api = this.app?.plugins?.plugins?.["orbit-notify"]?.api;
     let counts = null;
     try { counts = api?.version === 1 && typeof api.sections === "function" ? api.sections() : null; } catch { counts = null; }
@@ -488,6 +489,15 @@ class OrbitBoardView extends ItemView {
   notifyCountsChanged() {
     if (!this.tabsControl || !this.countKeys) return;
     this.scheduleCounts();
+    const listing = JSON.stringify([[...this.heldMentionPaths()].sort(), this.reviewRequests?.("@me", "").map(row => [row.id, row.title, row.reason])]);
+    if (listing !== this.notifyListingKey) { const was = this.notifyListingKey; this.notifyListingKey = listing; if (was !== undefined && ["mentions", "reviews"].includes(this.mode)) this.renderData(true); }
+  }
+
+  heldMentionPaths() {
+    const api = this.app?.plugins?.plugins?.["orbit-notify"]?.api;
+    let paths = [];
+    try { paths = api?.version === 1 && typeof api.heldPaths === "function" ? api.heldPaths() : []; } catch { paths = []; }
+    return new Set(Array.isArray(paths) ? paths.filter(path => typeof path === "string") : []);
   }
 
   scheduleCounts() {

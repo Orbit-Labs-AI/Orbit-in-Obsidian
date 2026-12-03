@@ -17,6 +17,12 @@ const GROUPS = [
 const RECENT = 30 * 86400000;
 const INVOLVED = "@involved";
 const REVIEW_FLASH_MS = 1800;
+const REQUEST_GROUP = ["requests", "git-pull-request", "purple"];
+
+function notifyReviews(app) {
+  const api = app?.plugins?.plugins?.["orbit-notify"]?.api;
+  return api?.version === 1 && typeof api.reviewRequests === "function" ? api : null;
+}
 
 function waitingFor(row, actor) {
   return waitsFor(row, actor, row.requester || "");
@@ -46,9 +52,17 @@ const reviewsPanel = {
     return Boolean(row) && this.reviewMatches(row, this.plugin.snapshot(), member, "");
   },
 
+  reviewRequests(member = this.state.filters.assignee, query = this.state.filters.query) {
+    if (member !== "@me") return [];
+    let rows = [];
+    try { rows = notifyReviews(this.app || this.plugin.app)?.reviewRequests() || []; } catch { rows = []; }
+    const text = String(query || "").trim().toLocaleLowerCase();
+    return (Array.isArray(rows) ? rows : []).filter(row => typeof row?.id === "string" && (!text || [row.title, row.reason].some(value => String(value || "").toLocaleLowerCase().includes(text))));
+  },
+
   reviewCount(snapshot) {
     const reviews = reviewsApi(this.app || this.plugin.app);
-    return (reviews?.list() || []).filter(row => waitingFor(row, snapshot.actor) && this.reviewMatches(row, snapshot, "")).length;
+    return (reviews?.list() || []).filter(row => waitingFor(row, snapshot.actor) && this.reviewMatches(row, snapshot, "")).length + this.reviewRequests("@me").length;
   },
 
   renderReviews(snapshot) {
@@ -58,12 +72,12 @@ const reviewsPanel = {
     if (!reviews) { fail("file-check-2", t("Update and enable Orbit Identity first.")); return; }
     let rows = [];
     try { rows = reviews.list(); } catch (error) { fail("triangle-alert", errorText(error)); return; }
-    const focus = this.focusReview || "", now = Date.now();
+    const focus = this.focusReview || "", now = Date.now(), requests = this.reviewRequests();
     const shown = rows.filter(row => row.path === focus || this.reviewMatches(row, snapshot)), filtered = shown.length < rows.length;
     const names = collator();
     const order = this.sortFor?.("reviews") === "title" ? (a, b) => names.compare(a.title, b.title) || b.updated - a.updated
       : (a, b) => b.updated - a.updated || a.path.localeCompare(b.path);
-    if (!shown.length) {
+    if (!shown.length && !requests.length) {
       fail("file-check-2", t(filtered ? "No reviews match these filters." : "No pages are waiting for review. Pages that name reviewers in Reviewer appear here."));
       return;
     }
@@ -103,6 +117,18 @@ const reviewsPanel = {
         tailSig: older ? `${older}:${lang}` : "",
       }];
     });
+    if (requests.length) {
+      const [key, icon, tone] = REQUEST_GROUP;
+      groupSpecs.push({
+        key: `reviews:${key}`, pageKey: `reviews:${key}`, datasetGroup: key, title: t("Pull requests waiting for your review"),
+        get icon() { return kindIcon(listDoc.createElement("span"), icon, "", tone); },
+        iconKey: `review:${icon}:${tone}`, count: requests.length, folded: false,
+        items: () => requests,
+        rowKey: row => `request:${row.id}`,
+        rowSig: row => JSON.stringify([row.id, row.title, row.reason, row.sender, compact, lang]),
+        renderRow: (body, row) => this.renderRequestRow(body, row, { icon, tone }),
+      });
+    }
     const listState = syncPanelGroups(this, {
       mode: "reviews", cols: "20px minmax(0, 1fr) 144px 64px 76px", compact, className: "is-reviews", detailCol: "2 / -1",
       groups: groupSpecs,
@@ -111,6 +137,23 @@ const reviewsPanel = {
       for (const node of entry.rows.values()) if (node.dataset.path) this.reviewCards.set(node.dataset.path, node);
     }
     this.revealReview();
+  },
+
+  renderRequestRow(body, row, { icon, tone }) {
+    const app = this.app || this.plugin.app, key = `request:${row.id}`;
+    const open = () => { void this.plugin.run("Open pull request", () => notifyReviews(app)?.openReviewRequest(row.id), null, this); };
+    const node = itemRow(body, { focusKey: key, className: "orbit-board-review is-request", onOpen: open });
+    node.dataset.request = row.id;
+    kindIcon(kit.cell(node, "mod-icon orbit-board-cell is-kind"), icon, t("Pull request"), tone);
+    const title = kit.cell(node, "mod-title orbit-board-cell is-title");
+    kit.el(title, "span", "orbit-board-title", row.title);
+    kit.cell(node, "mod-meta orbit-board-cell is-folder", row.reason);
+    kit.cell(node, "mod-icon orbit-board-cell is-people");
+    kit.cell(node, "mod-num orbit-board-cell");
+    const actions = kit.cell(node, "mod-actions orbit-board-cell is-actions orbit-board-hover-actions");
+    const button = kit.iconButton(actions, { icon: "external-link", label: t("Open pull request"), size: "small", onClick: open });
+    button.dataset.focusKey = `${key}-open`; button.dataset.action = "open";
+    return node;
   },
 
   reviewComments(app) {
