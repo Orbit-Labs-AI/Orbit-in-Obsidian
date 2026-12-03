@@ -38,8 +38,33 @@ function domRange(doc, nodes, from, to) {
 const mappings = new WeakMap(), EDGE_PROBE = 24;
 const BLOCK_CONTENT = "pre, .math-block, .internal-embed, .image-embed, .media-embed, img, video, audio, iframe";
 const MARKUP = /[\s#>*_`~=+|$!\[\]()-]/g;
+function textRects(doc, nodes, from, to) {
+  const out = [];
+  let n = 0;
+  for (const node of nodes) {
+    const size = node.textContent.length, start = Math.max(from, n), end = Math.min(to, n + size);
+    if (end > start) {
+      const range = doc.createRange(); range.setStart(node, start - n); range.setEnd(node, end - n);
+      for (const rect of range.getClientRects()) if (rect.width > 0) out.push(rect);
+    }
+    n += size;
+    if (n >= to) break;
+  }
+  return out;
+}
+function inlineRects(el, range) {
+  const out = [];
+  for (const item of el.querySelectorAll?.("img, mjx-container, .internal-embed") || []) {
+    if (item.parentElement?.closest?.("mjx-container, .internal-embed")) continue;
+    try { if (!range.intersectsNode(item)) continue; } catch { continue; }
+    const rect = item.getBoundingClientRect?.();
+    if (rect && rect.width > 0) out.push(rect);
+  }
+  return out;
+}
 function blockContent(el, rendered) {
-  const lead = el.children?.length === 1 ? el.firstElementChild : null;
+  const kids = [...(el.children || [])].filter(child => !/\borbit-comment/.test(String(child.className || "")));
+  const lead = kids.length === 1 ? kids[0] : null;
   if (lead?.matches?.("pre, .math-block, .math")) return lead;
   const found = el.querySelector?.(BLOCK_CONTENT);
   return found && !String(rendered || "").trim() ? found : null;
@@ -151,9 +176,17 @@ class ReadingMarks {
     if (this.overlay) this.overlay.hidden = Boolean(plugin.pauseMarks);
     if (plugin.pauseMarks) return;
     const byPath = new Map(), lines = [], occupied = [], height = this.win?.innerHeight || 0;
+    const clips = new Map();
+    const clipOf = el => {
+      const view = el.closest?.(".markdown-preview-view") || null;
+      if (!clips.has(view)) { const box = view?.getBoundingClientRect?.(); clips.set(view, box ? { top: Math.max(0, box.top), bottom: Math.min(height, box.bottom) } : { top: 0, bottom: height }); }
+      return clips.get(view);
+    };
+    let clip = { top: 0, bottom: height };
     const bar = (rect, mark) => {
-      if (rect.bottom < 0 || rect.top > height) return;
-      lines.push({ topicId: mark.topicId, left: rect.left - 8 - mark.lane * 5, top: rect.top, width: 3, height: rect.height, hue: mark.hue, block: true });
+      const top = Math.max(rect.top, clip.top), bottom = Math.min(rect.bottom, clip.bottom);
+      if (bottom <= top) return;
+      lines.push({ topicId: mark.topicId, left: rect.left - 8 - mark.lane * 5, top, width: 3, height: bottom - top, hue: mark.hue, block: true });
     };
     for (const entry of this.entries) {
       if (!byPath.has(entry.path)) byPath.set(entry.path, this.segmentsOf(api, entry.path));
@@ -163,6 +196,7 @@ class ReadingMarks {
       if (box && (((box.width ?? box.right - box.left) <= 0 && (box.height ?? box.bottom - box.top) <= 0) || box.bottom < 0 || box.top > height)) continue;
       const ctx = this.context(entry);
       if (!ctx) continue;
+      clip = clipOf(entry.el);
       const mapping = ctx.renderMapping || ctx.mapping, bounds = sectionBounds(ctx.snapshot, entry.info), whole = blockContent(entry.el, ctx.rendered);
       for (const segment of segments) {
         const start = Math.max(segment.from, bounds.from), end = Math.min(segment.to, bounds.to);
@@ -177,10 +211,10 @@ class ReadingMarks {
           from = Math.max(0, start - mapping.from); to = Math.min(mapping.length, end - mapping.from);
         }
         const range = Number.isInteger(from) && to > from ? domRange(this.doc, ctx.nodes, from, to) : null;
-        const rects = range ? [...range.getClientRects()].filter(rect => rect.width > 0) : [];
+        const rects = range ? [...textRects(this.doc, ctx.nodes, from, to), ...inlineRects(entry.el, range)] : [];
         if (!rects.length) { blockMark(); continue; }
         for (const rect of rects) for (const mark of segment.marks) {
-          if (rect.bottom < 0 || rect.top > height) continue;
+          if (rect.bottom < clip.top || rect.bottom + mark.lane * 3 > clip.bottom) continue;
           let top = rect.bottom + mark.lane * 3;
           while (occupied.some(r => Math.abs(r.top - top) < 3 && r.left < rect.right && r.right > rect.left)) top += 3;
           occupied.push({ left: rect.left, right: rect.right, top });
