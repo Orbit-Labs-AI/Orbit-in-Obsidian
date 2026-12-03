@@ -341,6 +341,22 @@ test("a change of the signers file counts only when a key of the version before 
   } finally { s.cleanup(); }
 });
 
+test("after the activation, a file the maintainer wrote before it stays trusted, so a forged change of it falls back to that version", async () => {
+  const { s, keyOf, line, commitAs } = signingScratch();
+  try {
+    const key = await keyOf("maint");
+    const before = await commitAs({ [SYNC]: syncFile(["maint"]), ".obsidian/app.json": "{\"a\":1}" });
+    await commitAs({ "Tools/obsidian/allowed_signers": await line("maint@users.noreply.github.com", key) }, { key, message: "activate" });
+    const { git } = countingGit(s.maint, s.env);
+    let who = await trust.authorship(git, ".obsidian/app.json", await authority(s, s.maint), [], null, chainOptions);
+    assert.equal(who.trusted, true, "written before the activation and still trusted");
+    await commitAs({ ".obsidian/app.json": "{\"a\":2}" }, { author: "maint <maint@users.noreply.github.com>", message: "forged after the activation" });
+    who = await trust.authorship(git, ".obsidian/app.json", await authority(s, s.maint), [], null, chainOptions);
+    assert.equal(who.trusted, false);
+    assert.equal(who.sha, before, "the version to restore is the maintainer's from before the activation");
+  } finally { s.cleanup(); }
+});
+
 test("a forged signers version dated before the activation is still judged after it, by the order of the history, not by its date", async () => {
   const { s, keyOf, line, commitAs, signers } = signingScratch();
   try {

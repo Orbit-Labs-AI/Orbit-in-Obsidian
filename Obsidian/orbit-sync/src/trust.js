@@ -750,7 +750,7 @@ async function loadSigners(git, maintainers, members = [], options = {}) {
   return result;
 }
 
-async function checkCommitsTrust(git, path, maintainers, members, commits, signers, context = null, headTreeEntry = null) {
+async function checkCommitsTrust(git, path, maintainers, members, commits, signers, context = null, headTreeEntry = null, exempt = null) {
   if (!commits.length) return { trusted: true, login: "", sha: null, untracked: true };
   const authority = authorityOf(maintainers);
   const settle = (result, ...lists) => (rosterUsed(commits, ...lists) ? { ...result, roster: true } : result);
@@ -761,9 +761,11 @@ async function checkCommitsTrust(git, path, maintainers, members, commits, signe
     if (signers.compromised || !signers.text) {
       own = [];
     } else {
-      const bySha = new Map(candidates.map(item => [item.sha, item]));
-      const verifiedMap = await verifyCommitSignaturesBatch(git, candidates.map(item => item.sha), signers, context, sha => bySha.get(sha) || null);
-      own = candidates.filter(item => verifiedMap.get(item.sha) === true);
+      const before = item => Boolean(exempt?.has(item.sha.toLowerCase()));
+      const due = candidates.filter(item => !before(item));
+      const bySha = new Map(due.map(item => [item.sha, item]));
+      const verifiedMap = due.length ? await verifyCommitSignaturesBatch(git, due.map(item => item.sha), signers, context, sha => bySha.get(sha) || null) : new Map();
+      own = candidates.filter(item => before(item) || verifiedMap.get(item.sha) === true);
     }
   }
   const ownSet = new Set(own.map(item => item.sha));
@@ -804,6 +806,15 @@ async function checkCommitsTrust(git, path, maintainers, members, commits, signe
   return settle({ trusted: true, login: matchingOwn[0].login, sha: matchingOwn[0].sha }, looseRaw);
 }
 
+async function signedSinceExempt(git, signers, context, options = {}) {
+  if (!signers?.active || signers.compromised || !signers.since) return null;
+  try {
+    const headState = await resolveHeadState(git, context);
+    const graph = headState ? await loadHistoryGraph(git, headState, prefixDirsForOptions(options)) : null;
+    return graph ? ancestorsOf(graph, String(signers.since).toLowerCase()) : null;
+  } catch { return null; }
+}
+
 async function authorship(git, path, maintainers, members = [], list = null, options = {}) {
   if (!git) return { trusted: false, login: "", sha: null, noGit: true };
   const context = options.context || { signatures: new Map() };
@@ -821,7 +832,7 @@ async function authorship(git, path, maintainers, members = [], list = null, opt
     if (cacheKey) headState.authorshipCache.set(cacheKey, untrackedRes);
     return untrackedRes;
   }
-  const res = await checkCommitsTrust(git, path, maintainers, members, commits, signers, context, headTree?.get(path));
+  const res = await checkCommitsTrust(git, path, maintainers, members, commits, signers, context, headTree?.get(path), await signedSinceExempt(git, signers, context, options));
   if (cacheKey) headState.authorshipCache.set(cacheKey, res);
   return res;
 }
@@ -1047,6 +1058,7 @@ module.exports = {
   authorityOf,
   loadSigners,
   verifyCommitSignature,
+  signedSinceExempt,
   principalBinds,
   signaturePrincipals,
   mergeCommitsAuthored,

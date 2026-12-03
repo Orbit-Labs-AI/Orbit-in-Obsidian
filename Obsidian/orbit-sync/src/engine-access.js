@@ -887,7 +887,7 @@ class AccessPart {
     const versions = [];
     for (const item of adminCandidates) {
       if (item.parents.length > 1 && !mergeAuthored.has(item.sha)) continue;
-      if (signers.active && !(await verifyCommitSignature(this.git, item.sha, signers, null, null, item))) continue;
+      if (signers.active && !(signers.since && await this.git.run(["merge-base", "--is-ancestor", item.sha, signers.since], { ok: [0, 1, 128] }).then(result => result.code === 0, () => false)) && !(await verifyCommitSignature(this.git, item.sha, signers, null, null, item))) continue;
       versions.push(item.sha);
     }
     const left = new Set(shas);
