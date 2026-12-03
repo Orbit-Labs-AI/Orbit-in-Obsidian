@@ -40,7 +40,7 @@ export async function buildInto(folder) {
   return folder;
 }
 
-export async function installBuild(vault, build, plugins = PLUGINS) {
+export async function installBuild(vault, build, plugins = PLUGINS, { guide = false } = {}) {
   const config = path.join(vault, '.obsidian');
   await mkdir(path.join(config, 'plugins'), { recursive: true });
   for (const id of plugins) await cp(path.join(build, id), path.join(config, 'plugins', id), { recursive: true });
@@ -48,6 +48,10 @@ export async function installBuild(vault, build, plugins = PLUGINS) {
   const appFile = path.join(config, 'app.json');
   const app = existsSync(appFile) ? JSON.parse(await readFile(appFile, 'utf8')) : {};
   await writeFile(appFile, `${JSON.stringify({ ...app, trashOption: 'local' }, null, 2)}\n`);
+  if (guide || !plugins.includes('orbit-personal')) return;
+  const dataFile = path.join(config, 'plugins', 'orbit-personal', 'data.json');
+  const data = existsSync(dataFile) ? JSON.parse(await readFile(dataFile, 'utf8')) : {};
+  await writeFile(dataFile, `${JSON.stringify({ ...data, guide: 'dismissed' }, null, 2)}\n`);
 }
 
 export async function writeNotes(vault, notes) {
