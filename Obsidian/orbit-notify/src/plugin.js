@@ -145,6 +145,7 @@ registerCatalogs([
   LOCAL_CATALOG,
 ]);
 const SNAPSHOT_MS = 30000;
+const THREAD_CACHE_MAX = 200, THREAD_WARM_MAX = 40, THREAD_WARM_MS = 300;
 const IDENTITY_READY = "identity:reminders";
 const RIBBON_TITLE = "Orbit Notify";
 const QUIET_STORE_PLACES = new Set(["accounts", "devices", "anchors", "index", "conflicts", "boards", "diagnostics", "explorer", "history", "historyPacks", "reports", "catalog", "staging"]);
@@ -785,30 +786,60 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const api = this.app.plugins?.plugins?.["orbit-comments"]?.api;
     return api?.version === 1 && typeof api.thread === "function" ? api : null;
   }
+  threadCacheFor(api) {
+    let actor = "", revision = "";
+    try { actor = this.provider()?.getActor?.() || ""; } catch { actor = ""; }
+    try { revision = String(api.threadsRevision?.() ?? ""); } catch { revision = ""; }
+    if (!this.threadCache || this.threadCache.actor !== actor || this.threadCache.api !== api) this.threadCache = { actor, api, models: new Map(), pending: new Map() };
+    return { cache: this.threadCache, revision };
+  }
+  fetchThread(api, id) {
+    const { cache, revision } = this.threadCacheFor(api), running = cache.pending.get(id);
+    if (running) return running;
+    const job = { quiet: false, done: null };
+    job.done = Promise.resolve().then(() => api.thread(id)).then(model => model || null, () => null).then(model => {
+      if (cache.pending.get(id) === job) cache.pending.delete(id);
+      if (this.threadCache !== cache) return model;
+      const before = cache.models.get(id)?.model ?? null;
+      cache.models.delete(id); cache.models.set(id, { revision, model });
+      if (cache.models.size > THREAD_CACHE_MAX) cache.models.delete(cache.models.keys().next().value);
+      if (!job.quiet && JSON.stringify(before) !== JSON.stringify(model)) this.changed();
+      return model;
+    });
+    cache.pending.set(id, job);
+    return job;
+  }
   commentThread(id) {
     const api = this.commentsPluginApi();
     if (!api || typeof id !== "string" || !id) return null;
-    let revision = "";
-    try { revision = String(api.threadsRevision?.() ?? ""); } catch { revision = ""; }
-    const cache = (this.threadCache ||= { models: new Map(), pending: new Set() });
-    const entry = cache.models.get(id);
-    if ((!entry || entry.revision !== revision) && !cache.pending.has(id)) {
-      cache.pending.add(id);
-      void Promise.resolve().then(() => api.thread(id)).then(model => model, () => null).then(model => {
-        cache.pending.delete(id);
-        const before = cache.models.get(id)?.model;
-        cache.models.set(id, { revision, model });
-        if (cache.models.size > 200) cache.models.delete(cache.models.keys().next().value);
-        if (JSON.stringify(before ?? null) !== JSON.stringify(model ?? null)) this.changed();
-      });
-    }
+    const { cache, revision } = this.threadCacheFor(api), entry = cache.models.get(id);
+    if (!entry || entry.revision !== revision) this.fetchThread(api, id);
     return entry?.model || null;
+  }
+  async warmCommentThreads(rows, { limit = THREAD_WARM_MAX, waitMs = THREAD_WARM_MS } = {}) {
+    const api = this.commentsPluginApi();
+    if (!api || !Array.isArray(rows)) return;
+    const { cache, revision } = this.threadCacheFor(api), ids = new Set();
+    for (const row of rows) {
+      if (ids.size >= limit) break;
+      if (row?.kind === "comment" && row.topicKind === "document" && typeof row.topicId === "string" && row.topicId) ids.add(row.topicId);
+    }
+    const jobs = [...ids].filter(id => cache.models.get(id)?.revision !== revision).map(id => this.fetchThread(api, id));
+    if (!jobs.length) return;
+    for (const job of jobs) job.quiet = true;
+    let timer = null;
+    await Promise.race([Promise.all(jobs.map(job => job.done)), new Promise(resolve => { timer = setTimeout(resolve, waitMs); })]);
+    clearTimeout(timer);
+    for (const job of jobs) job.quiet = false;
   }
   async replyToComment(row, text) {
     const api = this.commentsPluginApi();
     if (!api || typeof api.add !== "function") throw new Error("Enable Orbit Comments to reply.");
-    const thread = this.threadCache?.models.get(row.topicId)?.model || await api.thread(row.topicId), comment = thread?.comments.find(item => item.id === row.commentId);
-    const result = await api.add({ topicKind: "document", topicId: row.topicId, parentId: row.commentId, text, expectedTopicHeads: [...(thread?.heads || [])], expectedParentHeads: [...(comment?.heads || [])] });
+    const thread = await api.thread(row.topicId), comment = thread?.comments?.find(item => item.id === row.commentId);
+    if (!thread || thread.deleted || !comment || comment.deleted) throw new Error("This comment is no longer available.");
+    let result;
+    try { result = await api.add({ topicKind: "document", topicId: row.topicId, parentId: row.commentId, text, expectedTopicHeads: [...(thread.heads || [])], expectedParentHeads: [...(comment.heads || [])] }); }
+    catch (error) { throw new Error(t("The reply was not sent. {reason}", { reason: t(String(error?.message || "")) }).trim()); }
     this.markActivity((row.rows || [row]).map(item => item.id), true);
     return result;
   }

@@ -291,6 +291,10 @@ class ReminderView extends ItemView {
     }
     const data = { actor, api, error, activity, todo: todoModel.todo, archived: lists.archived, tab: plugin.tab(), epoch: plugin.epoch, rev, now, dayStamp,
       unread: unreadModel.unread, todoUnread: todoModel.todoUnread, roster: memberList(api), failed: error ? 0 : plugin.failures(actor), generation };
+    if (!error) {
+      await plugin.warmCommentThreads(activity);
+      if (!this.alive || generation !== this.generation) return;
+    }
     this.renderHeader(shell, data); this.renderStatus(shell, data);
     if (!error) plugin.publishSections(actor, data.todo, activity);
     if (!immediate && this.busy() > 0) { this.queue(this.busy()); return; }

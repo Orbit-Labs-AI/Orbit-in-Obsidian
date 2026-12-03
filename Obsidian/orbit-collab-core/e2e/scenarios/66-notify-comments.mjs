@@ -30,9 +30,10 @@ export default {
     await afterFrames(bob, 2);
     await bob.eval(id => { const field = document.querySelector(`.orbit-notify-row[data-id="${id}"] .orbit-notify-composer textarea`); field.value = '已核对，数字无误。'; field.dispatchEvent(new Event('input')); document.querySelector(`.orbit-notify-row[data-id="${id}"] [data-action="send"]`)?.click(); return true; }, shown?.id);
     await sleep(1500);
+    ctx.note(`after send: ${await bob.eval(async (id, path) => { const row = document.querySelector(`.orbit-notify-row[data-id="${id}"]`); const api = window.app.plugins.plugins['orbit-identity'].api; let local = null; try { const { threads } = await api.comments.threads({ path }); local = threads.map(thread => thread.comments.map(comment => comment.body)); } catch (error) { local = String(error?.message || error); } return JSON.stringify({ error: row?.querySelector('.orbit-notify-row-error')?.textContent || '', composer: Boolean(row?.querySelector('.orbit-notify-composer')), local }); }, shown?.id, NOTE)}`);
     await syncNow(bob); await syncNow(maint);
     const replied = await pollUntil(async () => {
-      await syncNow(maint);
+      await syncNow(bob); await syncNow(maint);
       return maint.eval(async path => {
         const api = window.app.plugins.plugins['orbit-comments'].api, { threads } = await api.threads({ path });
         return threads.find(thread => thread.comments.some(comment => comment.body.includes('已核对')))?.comments.map(comment => ({ author: comment.author, body: comment.body })) || null;

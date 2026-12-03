@@ -300,6 +300,8 @@ module.exports = Object.assign(
     "Reply to {name}": "回复 {name}",
     "Send": "发送",
     "Cancel": "取消",
-    "Enable Orbit Comments to reply.": "启用 Orbit Comments 后才能回复。"
+    "Enable Orbit Comments to reply.": "启用 Orbit Comments 后才能回复。",
+    "This comment is no longer available.": "这条评论已不可用。",
+    "The reply was not sent. {reason}": "回复没有发出。{reason}"
   },
 );
