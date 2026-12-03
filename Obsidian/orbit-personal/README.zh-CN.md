@@ -102,8 +102,8 @@ Board 的 **审阅** 标签页、Notify 的待办和 Split View 的审阅列表�
 - 选中文字后点旁边的评论按钮，或使用 **评论选中的文字**（Mod+Shift+M）或编辑器菜单。**评论一个结构**（Mod+Shift+K）用方向键选择整个段落、列表、代码块、表格、公式或图片，按 Enter 评论。**评论当前文档** 针对整篇笔记。
 - 每篇笔记右侧都有评论栏，顶部有两个页面按钮：这篇笔记的评论和它的历史。卡片跟随对应的段落；点击卡片打开评论，可以回复、编辑、解决、重新打开或删除。窄窗格中评论栏收起为这两个按钮。**在侧栏中查看评论** 列出这篇笔记的评论，可按状态（未解决、已解决、全部）和来源（我的、智能体、已脱离）筛选。
 
-- Orbit Notify 的 **评论** 标签页列出 Agent 写的每条评论和回复，未读的在前、最新的在前，并显示所选内容及其位置（笔记、标题和行号）。**回复** 以你的身份回答，**解决** 解决这个讨论串，点击一行会打开笔记并选中那段内容。已读标记会跟随你到其他设备。
-- 在 Obsidian 里重命名或移动笔记时，讨论串会跟随笔记。删除笔记后，它的讨论串仍然保留。
+- Orbit Notify 的 **评论** 标签页列出 Agent 写的每条评论和回复，未读的在前、最新的在前，并显示所选内容及其位置（笔记、标题和行号）。**回复** 以你的身份回答，**解决** 解决这组评论，点击一行会打开笔记并选中那段内容。已读标记会跟随你到其他设备。
+- 在 Obsidian 里重命名或移动笔记时，评论会跟随笔记。放进回收站的笔记，或被 Git、Obsidian Sync 移走又带回的笔记，都会保留它的评论，即使它回到归档之前的位置也一样。
 - 每篇笔记都可以评论，归档和私人文件夹中的笔记也可以。只有 `Orbit/` 下 Orbit 自己的文件，以及路径里含有 `#` 或有以点开头或结尾的名称的笔记不能评论。
 - 评论栏的宽度和收起状态保存在 Orbit in Obsidian 个人效率版的设置文件中；“显示已解决”按设备保存。
 
@@ -196,7 +196,7 @@ node agent.mjs --vault "<库名>" --path "/path/to/your vault" --input request.j
 | `review.list`、`review.get`、`review.request`、`review.revised`、`review.approve`、`review.changes` | 审阅：Agent 用 `review.request` 送审，用 `review.revised` 报告已修改 |
 | `notify.review`、`notify.list`、`notify.read` | 通知：Agent 告诉你它做了什么，以及要看哪些页面或任务 |
 | `notify.stats` | 近 7、30、90 或 365 天的统计，与面板显示的相同，包括关键词（`"keywords": false` 时不返回） |
-| `comment.threads`、`comment.thread`、`comment.select`、`comment.post`、`comment.reply`、`comment.state` | 评论：一篇笔记或整个库的讨论串、不写入地查找一段内容、在上面评论、回复，以及解决、重新打开或删除 |
+| `comment.threads`、`comment.thread`、`comment.select`、`comment.post`、`comment.reply`、`comment.state` | 评论：一篇笔记或整个库的评论、不写入地查找一段内容、在上面评论、回复，以及解决、重新打开或删除 |
 | `diagnostics.recent`、`diagnostics.stats`、`diagnostics.flush`、`maintenance.rebuild` | 诊断和修复 |
 
 请求里不带任何人名：没有别人可以指名。

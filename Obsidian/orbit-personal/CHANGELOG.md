@@ -18,7 +18,7 @@ Your notes get comments and a history: you and your agents comment on any passag
 
 ### Added
 
-- **Orbit in Obsidian Personal**: Comments on notes, kept as one file per change under `Orbit/data/comments/`, so two of your devices never write the same file. A thread follows its note when you rename or move it in Obsidian; a deleted note keeps its threads. Commands **Comment on selected source text** (Mod+Shift+M), **Comment on a structure** (Mod+Shift+K), **Comment on active document**, **Show comments in the sidebar** and **Show comments in the margin**.
+- **Orbit in Obsidian Personal**: Comments on notes, kept as one file per change under `Orbit/data/comments/`, so two of your devices never write the same file. A thread follows its note when you rename or move it in Obsidian. A note you put into the trash, or that Git or Obsidian Sync takes away and brings back, keeps its threads, also when it comes back to the place it had before an archive move. Commands **Comment on selected source text** (Mod+Shift+M), **Comment on a structure** (Mod+Shift+K), **Comment on active document**, **Show comments in the sidebar** and **Show comments in the margin**.
 - **Orbit in Obsidian Personal**: Every note has a comment margin with two page buttons, its comments and its history; in a narrow pane the margin folds into the two buttons.
 - **Orbit in Obsidian Personal**: The history page of a note: Git commits (also across renames) and the changes not committed yet, Obsidian Sync's versions, and File recovery's snapshots, in one timeline with each version's source and a filter by source. A note without versions says what would give it one. Open it from a note's menu, the file explorer's menu or the command list.
 - **Orbit in Obsidian Personal**: A getting started guide opens once in a vault where Orbit in Obsidian Personal starts for the first time: the plugins that arrived and your first steps. It never interrupts an update; **Open the getting started guide** and **Getting started** in the settings open it again.
@@ -27,9 +27,14 @@ Your notes get comments and a history: you and your agents comment on any passag
 ### Changed
 
 - **Orbit in Obsidian Personal**: The installer still refuses a vault that runs Orbit in Obsidian Team's Orbit Comments, now that Orbit in Obsidian Personal keeps comments of its own.
+- **Orbit Split View**: The dividers between the panes and the pane marks leave the tab order while a dialog, a menu or a suggestion list is open, so Tab stays in the dialog. A reveal in a pane scoped to another folder switches the pane and shows the item.
+- **Board**: In **New task**, the subtask row's **Add** is no Tab stop until a title is typed; Enter in the title adds as well.
+- **Notify**: In the **Comments** tab, **Send** under a reply waits until something is written.
+- **Board, Notify, PDF**: A row of tabs too narrow for its tabs pages to the next hidden tab with its arrows.
 - **Developers and agents**: New requests `comment.threads`, `comment.thread`, `comment.select`, `comment.post`, `comment.reply` and `comment.state`, with Orbit in Obsidian Team's parameters, answers and error codes; a write names the agent (`{"harness", "model"}`) and changes take the `expectedHeads` they read. Comment records use Orbit in Obsidian Team's one format (writers, origin and range in every record).
 - **Developers and agents**: Orbit in Obsidian Personal starts one program, `git`, and only with read commands, to read a note's history; the build refuses `child_process` in any other module or bundle. The comment interface comes from the shared `orbit-core/comments` with a Personal adapter, and the bundle carries exactly the shared modules that `docs/design.md` lists.
-- **Developers and agents**: The shared core is synced from Orbit in Obsidian Team's integrated tree. The offline tests grow from 64 to 103, and hidden end-to-end scenarios in `e2e/` cover the history page, comments, the guide, the margin, the thread view and the update from 0.0.8.
+- **Developers and agents**: `comment.threads` with a `path` that names a note's earlier path (before a rename or an archive move) finds its threads, which report the note's current path.
+- **Developers and agents**: The shared core is synced from Orbit in Obsidian Team's integrated tree. The offline tests grow from 64 to 105, and hidden end-to-end scenarios in `e2e/` cover the history page, comments, the guide, the margin, the thread view and the update from 0.0.8.
 
 ### Notes
 
