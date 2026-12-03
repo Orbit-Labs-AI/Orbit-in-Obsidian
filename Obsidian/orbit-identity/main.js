@@ -10556,7 +10556,7 @@ module.exports = __orbitUse("orbit-core/collab/properties.js");
 
 const { ORDER } = __orbitUse("orbit-core/collab/property-order.js");
 const AGENT_ID = "agent";
-const PAGE_TYPES = Object.freeze(["State", "Changelog", "Log", "Research", "Summary"]);
+const PAGE_TYPES = Object.freeze(["Guide", "Plan", "Design", "Meeting", "Report", "Content", "Board", "Note", "Changelog", "Log", "Research", "Summary"]);
 const TYPES = Object.freeze({
   added: "date", updated: "date", created: "date", author: "multitext", owner: "text", agent: "multitext", reviewer: "multitext", types: "multitext",
   origin: "text", orbit_reviewers: "multitext", orbit_review: "text", orbit_review_round: "number", orbit_review_decision: "text",
@@ -31007,14 +31007,14 @@ class IdentityExtension {
   renderPeople(parent, field, members, failed) {
     for (const login of field.values) {
       const chip = parent.ownerDocument.createElement("span"); chip.className = "orbit-author-chip"; parent.appendChild(chip);
-      renderPerson(chip, login, { label: field.label(login), members, ...(field.editable && !field.multi ? { onClick: field.choose } : {}) });
+      renderPerson(chip, login, { label: field.label(login), members });
       if (!field.editable || !field.remove) continue;
       const remove = parent.ownerDocument.createElement("button"); remove.type = "button"; remove.className = "orbit-author-remove"; remove.textContent = "\u00d7";
       remove.title = t(field.removeLabel, { name: field.label(login) || login }); remove.setAttribute("aria-label", remove.title);
       remove.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); void field.remove(login).catch(failed); });
       chip.appendChild(remove);
     }
-    if (field.editable && (field.multi || !field.values.length)) renderPerson(parent, "", { onClick: field.choose, emptyLabel: field.emptyLabel });
+    if (field.editable) renderPerson(parent, "", { onClick: field.choose, emptyLabel: field.emptyLabel });
     else if (!field.values.length) parent.appendChild(parent.ownerDocument.createTextNode(field.none));
   }
   async setReviewers(path, set) {

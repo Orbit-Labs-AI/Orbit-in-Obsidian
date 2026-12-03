@@ -6982,7 +6982,7 @@ module.exports = __orbitUse("orbit-core/collab/properties.js");
 
 const { ORDER } = __orbitUse("orbit-core/collab/property-order.js");
 const AGENT_ID = "agent";
-const PAGE_TYPES = Object.freeze(["State", "Changelog", "Log", "Research", "Summary"]);
+const PAGE_TYPES = Object.freeze(["Guide", "Plan", "Design", "Meeting", "Report", "Content", "Board", "Note", "Changelog", "Log", "Research", "Summary"]);
 const TYPES = Object.freeze({
   added: "date", updated: "date", created: "date", author: "multitext", owner: "text", agent: "multitext", reviewer: "multitext", types: "multitext",
   origin: "text", orbit_reviewers: "multitext", orbit_review: "text", orbit_review_round: "number", orbit_review_decision: "text",

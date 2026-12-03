@@ -184,7 +184,7 @@ Sometimes you want the whole vault in one tree, for example to move a folder fro
 
 Some notes are written to be kept rather than read every day: logs (iteration records, change logs, agent completion logs and daily summaries) and Agent docs (agent research, audits and analyses). They belong with their project and stay in their section, Human or Agent, but listed among the project's other pages they bury those pages. Orbit Split View gives each kind a view of its own. The code and the rule lines still call them records (`record`) and audits (`audit`):
 
-- **`Types` first (0.1.0-dev.17).** A note whose `Types` property holds `Log` or `Changelog` is a log, one with `Research` or `Summary` an Agent doc, and one with `State` stays in the main view even inside a log or Agent doc folder. Without `Types`, the tags below decide.
+- **`Types` first (0.1.0-dev.17).** A note whose `Types` property holds `Log` or `Changelog` is a log, one with `Research` or `Summary` an Agent doc, and one with any other type (`Guide`, `Plan`, `Design`, `Meeting`, `Report`, `Content`, `Board`, `Note`) stays in the main view, even inside a log or Agent doc folder. Without `Types`, the tags below decide.
 - **Tags first.** A note whose front matter `tags` hold `orbit/log` is a log, one with `orbit/agent` an Agent doc: as a list or as text, with or without `#`, in any letter case; child tags such as `orbit/log/weekly` count too, tags in the note's text do not. Tags win over the lines below, which name untagged pages and whole folders.
 
   ```yaml

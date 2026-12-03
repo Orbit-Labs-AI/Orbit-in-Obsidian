@@ -184,7 +184,7 @@ node Obsidian/orbit-collab-core/build.mjs
 
 有些笔记写下来是为了留存，而不是每天阅读：日志（迭代记录、更新日志、Agent 完成日志和每日总结）和 Agent 文档（智能体的调研、审计和分析）。它们属于各自的项目，也留在原来的区（人工或智能体），但和项目的其他页面列在一起时，会把那些页面淹没。Orbit Split View 为每一类提供单独的视图。代码和规则行中仍称它们为记录（`record`）和审计（`audit`）：
 
-- **`Types` 优先（0.1.0-dev.17）。** 笔记属性 `Types` 中有 `Log` 或 `Changelog` 的笔记是日志，有 `Research` 或 `Summary` 的是 Agent 文档；有 `State` 的留在主视图中，即使它在日志或 Agent 文档文件夹里。没有 `Types` 时由下面的标签决定。
+- **`Types` 优先（0.1.0-dev.17）。** 笔记属性 `Types` 中有 `Log` 或 `Changelog` 的笔记是日志，有 `Research` 或 `Summary` 的是 Agent 文档；有其他类型（`Guide`、`Plan`、`Design`、`Meeting`、`Report`、`Content`、`Board`、`Note`）的留在主视图中，即使它在日志或 Agent 文档文件夹里。没有 `Types` 时由下面的标签决定。
 - **标签优先。** 笔记属性 `tags` 中有 `orbit/log` 的笔记是日志，有 `orbit/agent` 的是 Agent 文档：可以写成列表或文本，带不带 `#`、大小写如何都可以；`orbit/log/weekly` 这样的子标签也算，正文中的标签不算。标签优先于下面的规则行，规则行用于没有标签的页面和整个文件夹。
 
   ```yaml
