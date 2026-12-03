@@ -2,7 +2,7 @@
 
 const { chip } = require("../ui/controls");
 const { personColor } = require("./person-style");
-const { agentTags, agentLabel } = require("./agent-identity");
+const { agentTags, agentLabel, memberAuthors } = require("./agent-identity");
 const { t } = require("../runtime/i18n");
 
 const TAG_TONES = Object.freeze({ model: "blue", agent: "purple" });
@@ -14,19 +14,20 @@ function hueHex(hue) {
   return `#${[0, 8, 4].map(n => channel(n).toString(16).padStart(2, "0")).join("")}`;
 }
 
-function agentTagsLabel(agent, operator = "") {
+function agentTagsLabel(agent, operators = "") {
   const label = agentLabel(agent);
   if (!label) return "";
-  return operator ? t("Written by the agent {agent} for @{login}", { agent: label, login: operator }) : t("Written by the agent {agent}", { agent: label });
+  const people = Array.isArray(operators) ? memberAuthors(operators) : operators ? [operators] : [];
+  return people.length ? t("Written by the agent {agent} for @{login}", { agent: label, login: people.join(", @") }) : t("Written by the agent {agent}", { agent: label });
 }
 
-function renderAgentTags(parent, { agent, operator = "", members, size = "s", className = "" } = {}) {
-  const tags = agentTags(agent, operator);
+function renderAgentTags(parent, { agent, authors = null, operator = "", members, size = "s", className = "" } = {}) {
+  const tags = agentTags(agent, Array.isArray(authors) ? authors : operator);
   if (!tags.length || !parent?.ownerDocument) return null;
   const row = parent.ownerDocument.createElement("span");
   row.className = className ? `orbit-ui-agent-tags ${className}` : "orbit-ui-agent-tags";
   row.setAttribute("role", "group");
-  row.setAttribute("aria-label", agentTagsLabel(agent, tags.find(tag => tag.kind === "operator")?.login || ""));
+  row.setAttribute("aria-label", agentTagsLabel(agent, tags.filter(tag => tag.kind === "operator").map(tag => tag.login)));
   parent.appendChild(row);
   for (const tag of tags) {
     const options = tag.kind === "operator" ? { text: tag.text, size, hex: hueHex(personColor(tag.login, members)) } : { text: tag.text, size, tone: TAG_TONES[tag.kind] };

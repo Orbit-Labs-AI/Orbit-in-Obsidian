@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { normalizeAgent, validateAgent, agentLabel, sameAgent, agentTags, agentLine, AGENT_TEXT_MAX } = require("../agent-identity.js");
+const { normalizeAgent, validateAgent, agentLabel, sameAgent, agentTags, agentLine, AGENT_TEXT_MAX, normalizeAuthors, validateAuthors, authorsFor, authorsOf, agentAuthored, memberAuthors } = require("../agent-identity.js");
 const path = require("node:path");
 const { fileURLToPath } = require("node:url");
 const { loadLocal } = require("./load.cjs");
@@ -42,6 +42,24 @@ describe("agent identity on records (contract C1)", () => {
     assert.equal(agentLine(agent, "alice"), "@Claude Code/Opus 5.5 @Agent @alice");
     assert.deepEqual(agentTags(null, "alice"), []);
     assert.deepEqual(agentTags(agent, "").map(tag => tag.kind), ["model", "agent"]);
+  });
+
+  it("authorship is an ordered list of member logins with at most one agent, like a page's Author", () => {
+    assert.deepEqual(normalizeAuthors(["alice"]), ["alice"]);
+    assert.deepEqual(normalizeAuthors(["agent", "@Alice", "agent", "alice"]), ["agent", "alice"]);
+    for (const value of [[], ["agent"], ["bad login!"], "alice", null, Array.from({ length: 33 }, (_, index) => `m${index}`)]) {
+      assert.equal(normalizeAuthors(value), null, JSON.stringify(value));
+      assert.throws(() => validateAuthors(value), error => error.code === "INVALID_ARGUMENT");
+    }
+    assert.deepEqual(authorsFor("alice", { harness: "Claude Code", model: "Opus 5.5" }), ["agent", "alice"]);
+    assert.deepEqual(authorsFor("alice"), ["alice"]);
+    assert.throws(() => authorsFor("agent"), error => error.code === "INVALID_ARGUMENT");
+    assert.throws(() => authorsFor("Not A Login"), error => error.code === "INVALID_ARGUMENT");
+    assert.deepEqual(authorsOf(undefined, "bob"), ["bob"]);
+    assert.deepEqual(authorsOf(["agent", "bob"], "bob"), ["agent", "bob"]);
+    assert.ok(agentAuthored(["agent", "bob"]) && !agentAuthored(["bob"]));
+    assert.deepEqual(memberAuthors(["agent", "bob"]), ["bob"]);
+    assert.deepEqual(agentTags({ harness: "Claude Code", model: "Opus 5.5" }, ["agent", "bob"]).map(tag => tag.text), ["@Claude Code/Opus 5.5", "@Agent", "@bob"]);
   });
 
   it("draws the three tags as kit chips in a labelled group, the operator in the member's color", () => {
