@@ -108,7 +108,8 @@ describe("the one-step installer's Orbit Personal edition", { skip: !supported &
         const before = tree(target);
         const result = await install(["--edition", "personal", "--offline", release, "--vault", target, "--yes", ...extra]);
         assert.notEqual(result.code, 0, `${id} ${extra}: ${result.out}`);
-        assert.match(result.out, new RegExp(`has the plugin ${id}`), id);
+        assert.match(result.out, new RegExp(`this vault runs Orbit Collab: it has the plugin ${id}`), id);
+        assert.match(result.out, /--edition team --uninstall/, id);
         assert.match(result.out, /Nothing was changed/, id);
         assert.deepEqual(tree(target), before, `${id} ${extra} left the vault as it was`);
       }
@@ -133,7 +134,9 @@ describe("the one-step installer's Orbit Personal edition", { skip: !supported &
     assert.match(sh, new RegExp(`edition_tag_personal="${PERSONAL.tagPrefix}"`));
     assert.match(sh, new RegExp(`edition_plugins_personal="${PERSONAL.plugins.join(" ")}"`));
     assert.match(sh, new RegExp(`edition_refuses_personal="${PERSONAL.refuses.join(" ")}"`));
-    assert.match(sh, /^edition_refuses_team=""$/m);
+    assert.match(sh, new RegExp(`^edition_refuses_team="${EDITIONS.team.refuses.join(" ")}"$`, "m"));
+    assert.match(sh, new RegExp(`^edition_other_personal="${PERSONAL.other}"$`, "m"));
+    assert.match(ps, new RegExp(`Refuses = @\\(${PERSONAL.refuses.map(id => `'${id}'`).join(", ")}\\)\\s+Other = '${PERSONAL.other}'`));
     assert.match(ps, /^ {2}personal = \[ordered\]@\{$/m);
     assert.match(ps, new RegExp(`Product = '${PERSONAL.product}'`));
     assert.match(ps, new RegExp(`TagPrefix = '${PERSONAL.tagPrefix}'`));

@@ -16,7 +16,8 @@ export const EDITIONS = Object.freeze({
     plugins: PLUGIN_IDS,
     folders: PLUGIN_FOLDERS,
     version: suite.version,
-    refuses: Object.freeze([]),
+    refuses: Object.freeze(["orbit-personal", "orbit-pdf"]),
+    other: "personal",
   }),
   personal: Object.freeze({
     repository: "Orbit-Labs-AI/Orbit-Tools",
@@ -26,6 +27,7 @@ export const EDITIONS = Object.freeze({
     folders: Object.freeze(Object.fromEntries(PERSONAL_PLUGINS.map(id => [id, `orbit-personal/dist/${id}`]))),
     version: "",
     refuses: Object.freeze(["orbit-identity", "orbit-sync", "orbit-decisions", "orbit-comments", "orbit-projects"]),
+    other: "team",
   }),
 });
 

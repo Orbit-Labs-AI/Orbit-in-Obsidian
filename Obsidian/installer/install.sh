@@ -8,12 +8,14 @@ edition_repo_team="Orbit-Labs-AI/Orbit-Tools"
 edition_name_team="Orbit Collab"
 edition_tag_team="orbit-collab-v"
 edition_plugins_team="orbit-identity orbit-board orbit-decisions orbit-comments orbit-notify orbit-sync orbit-projects orbit-tweet-card orbit-split-explorer orbit-diagrams"
-edition_refuses_team=""
+edition_refuses_team="orbit-personal orbit-pdf"
+edition_other_team="personal"
 edition_repo_personal="Orbit-Labs-AI/Orbit-Tools"
 edition_name_personal="Orbit Personal"
 edition_tag_personal="orbit-personal-v"
 edition_plugins_personal="orbit-personal orbit-board orbit-notify orbit-split-explorer orbit-pdf"
 edition_refuses_personal="orbit-identity orbit-sync orbit-decisions orbit-comments orbit-projects"
+edition_other_personal="team"
 
 build_files=(main.js manifest.json styles.css)
 CHECKSUMS="SHA256SUMS"
@@ -109,8 +111,9 @@ case " $EDITIONS " in
   *" $edition "*) ;;
   *) die "unknown edition $edition (known: $EDITIONS)." ;;
 esac
-repo_var="edition_repo_$edition"; name_var="edition_name_$edition"; tag_var="edition_tag_$edition"; plugins_var="edition_plugins_$edition"; refuses_var="edition_refuses_$edition"
+repo_var="edition_repo_$edition"; name_var="edition_name_$edition"; tag_var="edition_tag_$edition"; plugins_var="edition_plugins_$edition"; refuses_var="edition_refuses_$edition"; other_var="edition_other_$edition"
 REPO="${!repo_var}"; PRODUCT="${!name_var}"; TAG_PREFIX="${!tag_var}"
+OTHER_EDITION="${!other_var}"; other_name_var="edition_name_$OTHER_EDITION"; OTHER_PRODUCT="${!other_name_var}"
 read -r -a plugin_ids <<< "${!plugins_var}"
 
 if [[ "$version" != "latest" && ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
@@ -519,7 +522,9 @@ if [[ -n "$team_reason" && "$edition" != "team" ]]; then
 fi
 for id in ${!refuses_var}; do
   if [[ -e "$plugins_dir/$id" || -L "$plugins_dir/$id" ]]; then
-    die "this vault has the plugin $id, which belongs to Orbit Collab (or, as orbit-identity, to Orbit Personal 0.0.1, which the install.mjs of its release updates); $PRODUCT is never mixed with it. Nothing was changed."
+    hint=""
+    if [[ "$edition" == "personal" && "$id" == "orbit-identity" ]]; then hint=" (orbit-identity is also the record service of Orbit Personal 0.0.1, whose own install.mjs updates such a vault)"; fi
+    die "this vault runs $OTHER_PRODUCT: it has the plugin $id$hint. $PRODUCT is never installed beside $OTHER_PRODUCT, and removing it here would delete plugins that both editions share. Nothing was changed. Keep $OTHER_PRODUCT in this vault, or remove it first with its own installer (--edition $OTHER_EDITION --uninstall) and run this one again."
   fi
 done
 if [[ -n "$team_reason" ]]; then
