@@ -493,12 +493,31 @@ class OrbitIdentityPlugin extends Plugin {
 
   lifecycleMenu(menu, files) {
     const { archivedPath, hiddenPath } = __orbitUse("orbit-collab-core/markdown.js");
+    const single = Array.isArray(files) && files.length === 1 ? files[0] : null;
+    if (single && typeof single.path === "string" && archivedPath(single.path, this.app) && !this.disposed && this.getActor()) {
+      let restorable = false;
+      try { restorable = this.referencesService()?.restorable?.(single.path) === true; } catch { restorable = false; }
+      if (restorable) menu.addItem(item => item.setTitle(t("Restore with what went with it\u2026")).setIcon("archive-restore").onClick(() => { void this.restoreFromMenu(single); }));
+      return;
+    }
     const list = (Array.isArray(files) ? files : []).filter(file => typeof file?.path === "string" && file.path && !archivedPath(file.path, this.app) && !hiddenPath(file.path) && !inStore(file.path));
     if (!list.length || list.length !== (Array.isArray(files) ? files.length : 0) || this.disposed || !this.getActor()) return;
     menu.addItem(item => item.setTitle(list.length === 1 ? t("Archive with what belongs to it\u2026") : t("Archive {count} items with what belongs to them\u2026", { count: list.length }))
       .setIcon("archive").onClick(() => { void this.archiveFromMenu(list); }));
   }
 
+  async restoreFromMenu(file) {
+    const { Notice } = require("obsidian");
+    const service = this.referencesService();
+    let plan = null;
+    try { plan = await service.restore({ path: file.path, dryRun: true }); } catch (error) { new Notice(String(error?.message || error)); return; }
+    const { openRestoreDialog } = __orbitUse("orbit-collab-core/lifecycle-dialog.js");
+    if (!await openRestoreDialog(service, { path: file.path, plan })) return;
+    try {
+      await service.restore({ path: file.path, dryRun: false });
+      new Notice(t("Restored {name} with what went with it.", { name: file.name || file.path }));
+    } catch (error) { new Notice(String(error?.message || error)); }
+  }
   async archiveFromMenu(files) {
     const service = this.referencesService();
     if (!service) return;
@@ -727,6 +746,14 @@ class OrbitIdentityPlugin extends Plugin {
       const file = this.activeMarkdownFile();
       if (!file || this.disposed || !this.journal || __orbitUse("orbit-collab-core/markdown.js").archivedPath(file.path, this.app)) return false;
       if (!checking) void this.archiveFromMenu([file]);
+      return true;
+    } });
+    this.addCommand({ id: "restore-document", name: t("Restore this archived document with what went with it"), checkCallback: checking => {
+      const file = this.activeMarkdownFile();
+      let restorable = false;
+      try { restorable = Boolean(file) && !this.disposed && Boolean(this.journal) && this.referencesService()?.restorable?.(file.path) === true; } catch { restorable = false; }
+      if (!restorable) return false;
+      if (!checking) void this.restoreFromMenu(file);
       return true;
     } });
     this.addCommand({ id: "normalize-document-properties", name: t("Normalize document properties"), checkCallback: (checking) => {
@@ -12078,7 +12105,7 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
       if (current.links.length) add(action === "delete" ? t("{count} link(s) show Deleted", { count: current.links.length }) : t("{count} link(s) show Archive", { count: current.links.length }), action === "delete" ? "red" : "gray", "link-2", "links");
       const attachments = current.attachments.collected.length;
       if (attachments) add(t("Attachments: keep {keep} \u00b7 archive {archive} \u00b7 delete {delete}", files), "gray", "paperclip", "attachments");
-      add(t("Restorable"), "green", "rotate-ccw", "restore", action === "delete" ? t("Bring the page back from the trash or from Git; Orbit then brings back what went with it.") : t("Restore it from the archive with Restore; Orbit brings back what went with it."));
+      add(t("Restorable"), "green", "rotate-ccw", "restore", action === "delete" ? t("To restore, bring the page back from Obsidian's trash (.trash) or the system trash, or with Git; Orbit then brings back what went with it.") : t("To restore, choose Restore with what went with it\u2026 in the archived page's menu, or run the command Restore this archived document; Orbit brings back what went with it."));
       const details = box.createEl("details", { cls: "orbit-lifecycle-details" });
       details.createEl("summary", { cls: "orbit-ui-field-help", text: t("What will happen, in detail") });
       const detail = text => details.createDiv({ cls: "orbit-ui-field-help", text });
@@ -12088,7 +12115,7 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
       if (current.shared.length) detail(action === "delete" ? t("{count} item(s) stay linked to other documents; their link to this one shows Deleted.", { count: current.shared.length }) : t("{count} item(s) stay linked to other documents; their link to this one shows Archive.", { count: current.shared.length }));
       if (attachments) detail(t("Attachments: keep {keep}, archive {archive}, delete {delete}.", files));
       if (current.links.length) detail(action === "delete" ? t("{count} note(s) link here; their links show a Deleted chip.", { count: current.links.length }) : t("{count} note(s) link here; their links show an Archive chip.", { count: current.links.length }));
-      detail(t("Restoring the document brings back what this archives."));
+      detail(action === "delete" ? t("To restore, bring the page back from Obsidian's trash (.trash) or the system trash, or with Git; Orbit then brings back what went with it.") : t("To restore, choose Restore with what went with it\u2026 in the archived page's menu, or run the command Restore this archived document; Orbit brings back what went with it."));
       detail(t("History, logs and diagnostics keep their retention; nothing in them is deleted."));
     };
     function fit() {
@@ -12220,7 +12247,48 @@ function openImpactDialog(service, { action, paths, impact, to = "", mode = "imp
   });
 }
 
-module.exports = { openImpactDialog, reasonText, choicesFor, CATEGORY_ORDER };
+const KIND_COUNT = Object.freeze({ task: "{count} task(s)", decision: "{count} decision(s)", comment: "{count} comment thread(s)", mention: "{count} mention(s)", review: "{count} review(s)" });
+
+function openRestoreDialog(service, { path, plan }) {
+  return new Promise(resolve => {
+    let settled = false;
+    const finish = value => { if (!settled) { settled = true; resolve(value); } };
+    const ops = service.operations().filter(op => (plan?.operations || []).includes(op.id));
+    const byKind = {};
+    for (const op of ops) for (const item of op.items) if (item.choice === "archive" || item.choice === "delete") byKind[item.kind] = (byKind[item.kind] || 0) + 1;
+    const attachments = ops.reduce((sum, op) => sum + op.attachments.filter(entry => entry.done && entry.choice === "archive" && entry.to).length, 0);
+    const moves = Array.isArray(plan?.moves) ? plan.moves : [];
+    const modal = new ImpactModal(service.app, {
+      title: t("Restore {name}", { name: titleOf(path) || path }),
+      onClose: () => finish(false),
+      onOpen: shell => {
+        shell.modalEl.dataset.dialog = "restore";
+        const content = shell.contentEl;
+        const box = content.createDiv({ cls: "orbit-ui-modal-hero" });
+        box.dataset.section = "summary";
+        const line = kit.el(box, "div", "orbit-ui-meta");
+        chip(line, { text: t("{count} page(s) come back", { count: moves.length }), tone: "green", icon: "archive-restore", size: "s" });
+        for (const [kind, count] of Object.entries(byKind)) chip(line, { text: t(KIND_COUNT[kind] || "{count} item(s)", { count }), tone: "gray", size: "s" });
+        if (attachments) chip(line, { text: t("{count} attachment(s)", { count: attachments }), tone: "gray", icon: "paperclip", size: "s" });
+        const list = content.createDiv({ cls: "orbit-ui-modal-section" });
+        for (const move of moves.slice(0, 20)) list.createDiv({ cls: "orbit-ui-field-help", text: t("{from} \u2192 {to}", { from: move.from, to: move.to }) });
+        const footer = content.createDiv({ cls: "orbit-ui-modal-footer" });
+        footer.createDiv({ cls: "orbit-ui-spacer" });
+        const cancel = kit.button(footer, { label: t("Cancel"), variant: "quiet", onClick: () => shell.close() });
+        cancel.dataset.action = "cancel";
+        const apply = kit.button(footer, { label: t("Restore"), icon: "archive-restore", variant: "primary" });
+        apply.dataset.action = "apply";
+        const confirm = () => { finish(true); shell.close(); };
+        apply.addEventListener("click", confirm);
+        content.addEventListener("keydown", event => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.isComposing) { event.preventDefault(); confirm(); } });
+        void Promise.resolve().then(() => apply.focus());
+      },
+    });
+    modal.open();
+  });
+}
+
+module.exports = { openImpactDialog, openRestoreDialog, reasonText, choicesFor, CATEGORY_ORDER };
 
 },
 "orbit-collab-core/windowed-list.js": (module, exports) => {
@@ -16330,11 +16398,21 @@ class LifecycleService {
     return written;
   }
 
+  restoreMatcher(path) {
+    return doc => doc.path === path || doc.to === path || storeWithin(path, doc.to) || storeWithin(doc.path, path) || Boolean(doc.to && storeWithin(doc.to, path)) || Boolean(doc.to && this.follow(doc.to) === path);
+  }
+
+  restorable(path) {
+    if (typeof path !== "string" || !path || !archivedPath(path, this.app)) return false;
+    const facts = this.facts(), matches = this.restoreMatcher(path);
+    return this.operations().some(op => op.action === "archive" && !facts.reverted.has(op.id) && op.state !== "rolled-back" && op.documents.some(matches));
+  }
+
   async restore({ path = "", operation = "", dryRun = false } = {}) {
     const actor = this.actor();
     if (!actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
     const facts = this.facts(), list = this.operations().filter(op => op.action !== "restore" && !facts.reverted.has(op.id) && op.state !== "rolled-back");
-    const matches = doc => doc.path === path || doc.to === path || storeWithin(path, doc.to) || storeWithin(doc.path, path) || (doc.to && this.follow(doc.to) === path);
+    const matches = this.restoreMatcher(path);
     const wanted = operation ? list.filter(op => op.id === operation) : list.filter(op => op.documents.some(matches));
     if (!wanted.length) throw new Error(t("No archive or deletion of {path} can be restored.", { path: operation || path }));
     const moves = [], scope = new Map();
@@ -16529,7 +16607,9 @@ class LifecycleService {
   async collect({ dryRun = true } = {}) {
     if (typeof dryRun !== "boolean") throw new Error(t("lifecycle.collect takes dryRun (true or false)."));
     const report = await this.scan();
-    const disposable = report.findings.filter(finding => finding.written === "derived" && ["orphan", "dangling", "stale-operation"].includes(finding.type) && ["position"].includes(finding.kind || "") && !this.heldKey(finding.owner) && !this.heldKey(finding.target));
+    const holding = this.plugin.workspaceService?.journalHolds?.() === true;
+    const archivedTask = key => { const id = typeof key === "string" && key.startsWith("task:") ? key.slice(5) : ""; return Boolean(id) && (this.plugin.workspaceService?.archivedIds?.has?.(id) === true || this.recordState("task", id)?.state === "archived"); };
+    const disposable = report.findings.filter(finding => finding.written === "derived" && ["orphan", "dangling", "stale-operation"].includes(finding.type) && ["position"].includes(finding.kind || "") && !this.heldKey(finding.owner) && !this.heldKey(finding.target) && !archivedTask(finding.owner));
     const temporary = [];
     try {
       const root = place("lifecycle"), adapter = this.app.vault.adapter;
@@ -16539,10 +16619,10 @@ class LifecycleService {
         if (Date.now() - (stat?.mtime || 0) > TMP_STALE_MS) temporary.push(path);
       }
     } catch {}
-    const plan = { positions: disposable.map(finding => finding.id), temporary, kept: report.findings.filter(finding => !disposable.includes(finding)).length };
+    const plan = { positions: disposable.map(finding => finding.id), temporary, kept: report.findings.filter(finding => !disposable.includes(finding)).length, ...(holding && disposable.length ? { positionsKept: t("The shared log holds records this device cannot read, so no whiteboard position is removed until it reads them all.") } : {}) };
     if (dryRun) return { dryRun: true, ...plan, findings: report.counts };
     let positions = 0, removed = 0;
-    if (plan.positions.length && typeof this.plugin.workspaceService?.setBoardLayout === "function") {
+    if (plan.positions.length && !holding && typeof this.plugin.workspaceService?.setBoardLayout === "function") {
       try { const result = await this.plugin.workspaceService.setBoardLayout({ nodes: [] }); positions = result?.changed ? plan.positions.length : 0; } catch {}
     }
     for (const path of temporary) { try { await this.app.vault.adapter.remove(path); removed++; } catch {} }
@@ -25734,7 +25814,7 @@ function cluster(rows, { foldMinutes = 30, threadMinutes = 5 } = {}) {
   const sorted = [...rows].sort((a, b) => b.at - a.at || byCodeUnits(String(a.id), String(b.id))), last = new Map(), open = new Map(), edits = new Map(), out = [];
   const join = (entry, row) => { entry.rows.push(row); entry.oldest = row.at; entry.unread &&= row.read !== true && lasting(row); };
   for (const row of sorted) {
-    const window = (String(row.group).startsWith("thread:") ? threadMinutes : foldMinutes) * MINUTE, solo = ["notice", "release", "message"].includes(row.kind);
+    const window = (String(row.group).startsWith("thread:") ? threadMinutes : foldMinutes) * MINUTE, solo = ["notice", "release", "message", "agent"].includes(row.kind);
     if (row.kind === "edit" && row.path) {
       const previous = edits.get(row.path);
       if (previous && row.sender && previous.sender === row.sender && (previous.oldest - row.at < window || previous.unread === (row.read !== true))) { join(previous, row); continue; }
@@ -31428,6 +31508,23 @@ module.exports = {
   "Only the member who ran it or a maintainer can try it again.": "\u53ea\u6709\u6267\u884c\u5b83\u7684\u6210\u5458\u6216\u7ef4\u62a4\u8005\u53ef\u4ee5\u91cd\u8bd5\u3002",
   "Done with problems: {errors}. Open Rebuild caches and clean up to try again.": "\u5df2\u5b8c\u6210\uff0c\u4f46\u6709\u95ee\u9898\uff1a{errors}\u3002\u6253\u5f00\u300c\u91cd\u5efa\u7f13\u5b58\u5e76\u6e05\u7406\u300d\u91cd\u8bd5\u3002",
   "Try again ({count})": "\u91cd\u8bd5\uff08{count}\uff09",
+  "Restore with what went with it\u2026": "\u6062\u590d\uff08\u8fde\u540c\u4e00\u8d77\u5904\u7406\u7684\u5185\u5bb9\uff09\u2026",
+  "Restore this archived document with what went with it": "\u6062\u590d\u6b64\u5df2\u5f52\u6863\u6587\u6863\uff08\u8fde\u540c\u4e00\u8d77\u5904\u7406\u7684\u5185\u5bb9\uff09",
+  "Restored {name} with what went with it.": "\u5df2\u6062\u590d\u300c{name}\u300d\u53ca\u4e0e\u5b83\u4e00\u8d77\u5904\u7406\u7684\u5185\u5bb9\u3002",
+  "To restore, bring the page back from Obsidian's trash (.trash) or the system trash, or with Git; Orbit then brings back what went with it.": "\u6062\u590d\u65b9\u6cd5\uff1a\u4ece Obsidian \u56de\u6536\u7ad9\uff08.trash\uff09\u3001\u7cfb\u7edf\u56de\u6536\u7ad9\u6216\u7528 Git \u627e\u56de\u9875\u9762\uff1b\u968f\u540e Orbit \u4f1a\u5e26\u56de\u4e0e\u5b83\u4e00\u8d77\u5904\u7406\u7684\u5185\u5bb9\u3002",
+  "To restore, choose Restore with what went with it\u2026 in the archived page's menu, or run the command Restore this archived document; Orbit brings back what went with it.": "\u6062\u590d\u65b9\u6cd5\uff1a\u5728\u5df2\u5f52\u6863\u9875\u9762\u7684\u83dc\u5355\u4e2d\u9009\u62e9\u300c\u6062\u590d\uff08\u8fde\u540c\u4e00\u8d77\u5904\u7406\u7684\u5185\u5bb9\uff09\u2026\u300d\uff0c\u6216\u8fd0\u884c\u547d\u4ee4\u300c\u6062\u590d\u6b64\u5df2\u5f52\u6863\u6587\u6863\u300d\uff1bOrbit \u4f1a\u5e26\u56de\u4e0e\u5b83\u4e00\u8d77\u5904\u7406\u7684\u5185\u5bb9\u3002",
+  "Restore {name}": "\u6062\u590d\u300c{name}\u300d",
+  "{count} page(s) come back": "{count} \u7bc7\u9875\u9762\u56de\u5230\u539f\u5904",
+  "{count} task(s)": "{count} \u4e2a\u4efb\u52a1",
+  "{count} decision(s)": "{count} \u9879\u51b3\u7b56",
+  "{count} comment thread(s)": "{count} \u4e2a\u8bc4\u8bba\u4e32",
+  "{count} mention(s)": "{count} \u5904\u63d0\u53ca",
+  "{count} review(s)": "{count} \u6b21\u5ba1\u9605",
+  "{count} item(s)": "{count} \u9879",
+  "{count} attachment(s)": "{count} \u4e2a\u9644\u4ef6",
+  "{from} \u2192 {to}": "{from} \u2192 {to}",
+  "Restore": "\u6062\u590d",
+  "The shared log holds records this device cannot read, so no whiteboard position is removed until it reads them all.": "\u5171\u4eab\u65e5\u5fd7\u4e2d\u6709\u6b64\u8bbe\u5907\u65e0\u6cd5\u8bfb\u53d6\u7684\u8bb0\u5f55\uff0c\u5728\u5168\u90e8\u53ef\u8bfb\u4e4b\u524d\u4e0d\u4f1a\u5220\u9664\u4efb\u4f55\u767d\u677f\u4f4d\u7f6e\u3002",
 };
 
 },
@@ -32098,6 +32195,12 @@ module.exports = {
   "Saves the current filters, grouping and sort for the whole team; @me means each reader.": "\u4e3a\u5168\u961f\u4fdd\u5b58\u5f53\u524d\u7684\u7b5b\u9009\u3001\u5206\u7ec4\u548c\u6392\u5e8f\uff1b@me \u6307\u6bcf\u4f4d\u67e5\u770b\u8005\u81ea\u5df1\u3002",
   "Announcements": "\u516c\u544a",
   "Messages to me": "\u7ed9\u6211\u7684\u7559\u8a00",
+  "From Orbit": "\u6765\u81ea Orbit",
+  "Orbit": "Orbit",
+  "Release": "\u7248\u672c\u53d1\u5e03",
+  "Orbit notice": "Orbit \u63d0\u793a",
+  "Report": "\u62a5\u544a",
+  "Open": "\u6253\u5f00",
   "Sent": "\u5df2\u53d1\u9001",
   "Unread": "\u672a\u8bfb",
   "From": "\u6765\u81ea",
@@ -38292,6 +38395,12 @@ class WorkspaceService {
     for (const file of [...cache.keys()]) if (!listed.has(file)) cache.delete(file);
     return foldLayout(lists, { now: Date.now() });
   }
+  journalHolds() {
+    try {
+      const journal = this.plugin.journal, state = journal?.held?.();
+      return Boolean(state && (state.records?.length || state.files?.length)) || Boolean(journal?.errors?.()?.length);
+    } catch { return true; }
+  }
   setBoardLayout({ nodes } = {}) {
     const run = (this.boardQueue || Promise.resolve()).then(async () => {
       this.assertWrite(); await this.indexReady(); const actor = this.actor;
@@ -38303,8 +38412,8 @@ class WorkspaceService {
       const before = await adapter.exists(path) ? await adapter.read(path) : "";
       const peers = await this.foldBoardFiles();
       const preserved = this.quarantinedPersistedIds();
-      const complete = Boolean(this.stateKey) && !this.diagnostics.length && !this.hasQuarantinedTaskSource();
-      const exists = id => !complete || this.records.has(id) || preserved.has(id) || Boolean(this.plugin.journal.get("task", id));
+      const complete = Boolean(this.stateKey) && !this.diagnostics.length && !this.hasQuarantinedTaskSource() && !this.journalHolds();
+      const exists = id => !complete || this.records.has(id) || preserved.has(id) || this.archivedIds?.has(id) || Boolean(this.plugin.journal.get("task", id)) || Boolean(this.plugin.journal.heldRecord?.("task", id));
       const text = serializeLayout(mergeLayout(parseLayout(before), nodes, exists, { peers }));
       this.assertActor(actor);
       if (text !== before) {

@@ -180,7 +180,8 @@ await api.archive([inbox.todo[0].id]);           // to-dos only; api.restore(ids
 api.actions(inbox.todo[0].id);                   // the overflow menu of a shown to-do: [{ action, label }]
 api.mentionTimes([taskId]);                      // Map: Board mention/request record ID -> last notification time (ms)
 api.sections();                                  // { actor, todo: { tasks, decisions, reviews, system }, activity: { mentions, discussions, progress, edits, notices } } or null
-api.notices();                                   // the message board for the current account: { actor, items: [{ id, row, record, mine, everyone, agent, read, expires }] }
+api.notices();                                   // the message board for the current account: { actor, items: [{ id, kind, row, record, mine, everyone, agent, read, expires }] }; a Notices row without a notice (kind release, orbit or report) has record null and title, body, by, at, paths, open
+await api.openActivity(rowId);                   // runs an Activity row's own open, as a click in the inbox does (the message board's Open)
 await api.postNotice({ to: ["*"], title, body });  // a member's own notice; api.withdrawNotice(id) takes one back
 await api.testBanner();                          // sends the test banner (the command Send test banner)
 ```

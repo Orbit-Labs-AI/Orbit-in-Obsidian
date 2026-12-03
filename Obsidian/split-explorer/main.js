@@ -419,6 +419,18 @@ function keyScope(app, el, keys = SEPARATOR_KEYS) {
 }
 
 const MARK_KEYS = Object.freeze([[[], 'Enter'], [[], ' ']]);
+const LAYERS = ':scope > .modal-container, :scope > .menu, :scope > .suggestion-container, :scope > .orbit-ui-overlay';
+const BEHIND = '.workspace-leaf-resize-handle[data-action="resize-sections"], .split-explorer-pane-mark';
+
+function layerOpen(doc) {
+  try { return Boolean(doc?.body?.querySelector?.(LAYERS)); } catch { return false; }
+}
+
+function followLayers(doc, nodes = doc?.querySelectorAll?.(BEHIND) ?? []) {
+  const behind = layerOpen(doc);
+  for (const node of nodes) if (node.inert !== behind) node.inert = behind;
+  return behind;
+}
 
 function markKeyScope(app, el) {
   return keyScope(app, el, MARK_KEYS);
@@ -664,7 +676,17 @@ class SectionLayout {
     return this.strings?.()?.sectionName?.[key] ?? key ?? '';
   }
 
+  watchLayers() {
+    if (this.layers || this.disposed) return;
+    const doc = globalThis.document, Observer = globalThis.MutationObserver;
+    if (!doc?.body || typeof Observer !== 'function') return;
+    this.layers = new Observer(() => followLayers(doc));
+    this.layers.observe(doc.body, { childList: true });
+    followLayers(doc);
+  }
+
   paintSeparators(layout, visible) {
+    this.watchLayers();
     const live = new Set();
     for (let at = 0; at < layout.children.length - 1; at += 1) {
       const handle = layout.children[at].resizeHandleEl;
@@ -679,6 +701,7 @@ class SectionLayout {
         handle.setAttribute('role', 'separator');
         handle.setAttribute('aria-orientation', 'horizontal');
         handle.setAttribute('data-action', 'resize-sections');
+        followLayers(handle.ownerDocument, [handle]);
       }
       const t = this.strings?.();
       const above = this.nameOf(layout.keys[at]) || t?.sectionOther || '';
@@ -704,6 +727,7 @@ class SectionLayout {
   releaseSeparator(handle, { onKey, release }) {
     handle.removeEventListener('keydown', onKey);
     release();
+    handle.inert = false;
     for (const name of ['tabindex', 'role', 'aria-orientation', 'aria-label', 'aria-valuemin', 'aria-valuemax', 'aria-valuenow', 'aria-valuetext', 'data-action']) handle.removeAttribute?.(name);
     if (handle.dataset) delete handle.dataset.splitBoundary;
     this.separators.delete(handle);
@@ -893,6 +917,9 @@ class SectionLayout {
     this.announceTimer = null;
     this.live?.remove?.();
     this.live = null;
+    this.layers?.disconnect?.();
+    this.layers = null;
+    for (const node of globalThis.document?.querySelectorAll?.(BEHIND) ?? []) node.inert = false;
     this.disposed = true;
   }
 }
@@ -907,6 +934,7 @@ module.exports = {
   KEY_PAGE_PX,
   SectionLayout,
   markKeyScope,
+  followLayers,
   receiverOf,
   visibleSizes,
   receiverGrows,
@@ -5475,7 +5503,17 @@ function patchExplorerPrototype(plugin, proto) {
   }));
 
   plugin.register(wrapMethod(proto, 'revealInFolder', (original) => function (file) {
-    if (guarded(plugin, 'revealInFolder', () => outside(this, file), false)) return undefined;
+    if (guarded(plugin, 'revealInFolder', () => outside(this, file), false)) {
+      if (!plugin.routingReveal) {
+        plugin.routingReveal = true;
+        void revealInPane(plugin, file).then((revealed) => {
+          if (revealed) return;
+          const view = plugin.paneView('upper');
+          if (view && !outside(view, file)) revealing(original).call(view, file);
+        }).catch((error) => reportHookFailure(plugin, 'revealInFolder', error)).finally(() => { plugin.routingReveal = false; });
+      }
+      return undefined;
+    }
     guarded(plugin, 'revealInFolder', () => {
       if (plugin.isSpecialListOpen?.(this)) plugin.closeSpecialList?.(this);
     });
@@ -12903,6 +12941,8 @@ class SplitExplorerCorePlugin extends Plugin {
           toggle();
         });
         (this.markScopes ||= new Map()).set(view, __orbitUse("orbit-core/split-explorer/sections.js").markKeyScope(this.app, markEl));
+        __orbitUse("orbit-core/split-explorer/sections.js").followLayers(markEl.ownerDocument, [markEl]);
+        this.sections.watchLayers();
       }
       let left = null;
       let prevBtn = null;

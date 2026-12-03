@@ -16754,8 +16754,10 @@ const inlineMark = (parent, options) => __orbitUse("orbit-core/ui/controls.js").
 const NOTICE_GROUPS = Object.freeze([
   ["everyone", "megaphone", "accent", "Announcements"],
   ["direct", "message-circle", "blue", "Messages to me"],
+  ["orbit", "triangle-alert", "gray", "From Orbit"],
   ["sent", "send", "gray", "Sent"],
 ]);
+const ROW_KINDS = Object.freeze({ release: ["package", "Release"], orbit: ["triangle-alert", "Orbit notice"], report: ["bot", "Report"] });
 const NOTIFY_MISSING = "Enable Orbit Notify to read and post notices.";
 
 function notifyApi(app) {
@@ -16770,8 +16772,17 @@ function followPath(app, plugin, path) {
   } catch { return path; }
 }
 function groupOf(item, actor) {
+  if (item.kind === "release") return "everyone";
+  if (item.kind === "orbit") return "orbit";
+  if (!item.record) return "direct";
   if (item.mine && !(item.agent && item.record.to.includes(actor))) return "sent";
   return item.everyone ? "everyone" : "direct";
+}
+function noticeTitle(item) {
+  return item.record ? item.record.title || plainLine(item.record.body) : item.title || plainLine(item.body || "");
+}
+function noticeBody(item) {
+  return item.record ? item.record.body : item.body || "";
 }
 function recipientsText(record, actor, label) {
   if (noticeModel().forEveryone(record)) return t("To everyone");
@@ -16789,14 +16800,15 @@ const noticesPanel = {
     if (!board || board.actor !== snapshot.actor) return [];
     const member = this.state.filters.assignee, query = this.state.filters.query.trim().toLocaleLowerCase();
     return board.items.filter(item => {
-      if (member && member !== "@me" && !(item.record.by === member || item.record.to.includes(member))) return false;
-      return !query || [item.record.title || "", item.record.body].some(text => text.toLocaleLowerCase().includes(query));
+      const by = item.record ? item.record.by : item.by || "", to = item.record ? item.record.to : [];
+      if (member && member !== "@me" && !(by === member || to.includes(member))) return false;
+      return !query || [noticeTitle(item), noticeBody(item)].some(text => text.toLocaleLowerCase().includes(query));
     });
   },
 
   noticeCount(snapshot) {
     const items = this.noticeItems(snapshot) || [];
-    return this.tabMember("notices") === "@me" ? items.filter(item => !item.read).length : items.length;
+    return this.tabMember("notices") === "@me" ? items.filter(item => item.row && !item.read).length : items.length;
   },
 
   renderNotices(snapshot) {
@@ -16817,8 +16829,8 @@ const noticesPanel = {
         iconKey: `notice:${icon}:${tone}`, count: shown.length, folded: false,
         items: () => shown,
         rowKey: item => `notice:${item.id}`,
-        rowSig: item => JSON.stringify([item.id, item.read, item.record.title || "", item.record.body, item.record.to, item.record.authors, item.record.agent || null,
-          item.record.to.map(label), label(item.record.by), compact, lang]),
+        rowSig: item => JSON.stringify([item.id, item.kind || "", item.read, noticeTitle(item), noticeBody(item), item.record?.to || [], item.record?.authors || [], item.record?.agent || null,
+          (item.record?.to || []).map(label), label(item.record?.by || item.by || ""), item.record ? "" : item.at, item.open === true, compact, lang]),
         renderRow: (body, item) => this.renderNoticeRow(body, item, { icon, tone, actor, label, members: snapshot.members }),
       }];
     });
@@ -16831,19 +16843,24 @@ const noticesPanel = {
     const app = this.app || this.plugin.app, api = notifyApi(app), record = item.record, key = `notice:${item.id}`;
     const node = itemRow(body, { focusKey: key, className: `orbit-board-notice${item.read ? "" : " is-unread"}`, onOpen: () => this.readNotice(item, true) });
     node.dataset.notice = item.id;
-    kindIcon(kit.cell(node, "mod-icon orbit-board-cell is-kind"), icon, t(item.everyone ? "Announcement" : "Message"), tone);
+    const [glyph, kindLabel] = ROW_KINDS[item.kind] || [icon, item.everyone ? "Announcement" : "Message"];
+    kindIcon(kit.cell(node, "mod-icon orbit-board-cell is-kind"), glyph, t(kindLabel), tone);
     const title = kit.cell(node, "mod-title orbit-board-cell is-title");
-    kit.el(title, "span", "orbit-board-title", record.title || plainLine(record.body).slice(0, 120));
+    kit.el(title, "span", "orbit-board-title", noticeTitle(item).slice(0, 120));
     const marks = kit.el(title, "span", "orbit-board-marks");
     if (!item.read) inlineMark(marks, { text: t("Unread"), tone: "accent" });
-    timeCell(node, record.at);
+    timeCell(node, record ? record.at : item.at);
     const actions = kit.cell(node, "mod-actions orbit-board-cell is-actions orbit-board-hover-actions");
     if (item.row) {
       const toggle = kit.iconButton(actions, { icon: item.read ? "circle-dot" : "check", label: t(item.read ? "Mark as unread" : "Mark as read"), size: "small",
         onClick: () => { void this.plugin.run(item.read ? "Mark as unread" : "Mark as read", () => api.markRead([item.row], !item.read), toggle, this); } });
       toggle.dataset.focusKey = `${key}-read`; toggle.dataset.action = item.read ? "unread" : "read";
     }
-    if (item.mine) {
+    if (!record && item.open) {
+      const open = kit.iconButton(actions, { icon: "arrow-up-right", label: t("Open"), size: "small", onClick: () => { void this.plugin.run("Open", () => api.openActivity(item.row), open, this); } });
+      open.dataset.focusKey = `${key}-open`; open.dataset.action = "open";
+    }
+    if (item.mine && record) {
       const withdraw = kit.iconButton(actions, { icon: "trash-2", label: t("Withdraw"), size: "small", onClick: () => { void this.plugin.run("Withdraw", () => api.withdrawNotice(item.id), withdraw, this); } });
       withdraw.dataset.focusKey = `${key}-withdraw`; withdraw.dataset.action = "withdraw";
     }
@@ -16851,14 +16868,15 @@ const noticesPanel = {
     more.dataset.focusKey = `${key}-more`; more.dataset.action = "more"; more.setAttribute("aria-haspopup", "menu");
     node.addEventListener("contextmenu", event => { event.preventDefault(); openMenu(this.plugin, this.noticeMenu(item), event, node, this); });
     const meta = kit.el(kit.cell(node, "mod-detail orbit-board-cell is-meta"), "span", "orbit-ui-meta");
-    if (!agentTags().renderAgentTags(meta, { agent: record.agent, authors: record.authors, members })) {
-      const from = kit.el(meta, "span", "orbit-board-notice-from", label(record.by));
-      from.setAttribute("aria-label", t("{field}: {value}", { field: t("From"), value: label(record.by) }));
+    const sender = record ? record.by : item.by;
+    if (!agentTags().renderAgentTags(meta, record ? { agent: record.agent, authors: record.authors, members } : { agent: null, authors: item.kind === "report" ? ["agent", actor] : [], members })) {
+      const name = sender ? label(sender) : t("Orbit"), from = kit.el(meta, "span", "orbit-board-notice-from", name);
+      from.setAttribute("aria-label", t("{field}: {value}", { field: t("From"), value: name }));
     }
-    kit.el(meta, "span", "orbit-board-notice-to", recipientsText(record, actor, label));
+    if (record || item.kind === "release") kit.el(meta, "span", "orbit-board-notice-to", record ? recipientsText(record, actor, label) : t("To everyone"));
     const line = kit.cell(node, "mod-detail orbit-board-cell is-latest");
-    line.textContent = plainLine(record.body);
-    line.title = record.body;
+    line.textContent = plainLine(noticeBody(item));
+    line.title = noticeBody(item);
     return node;
   },
 
@@ -16866,14 +16884,16 @@ const noticesPanel = {
     const app = this.app || this.plugin.app, api = notifyApi(app), record = item.record;
     return [
       ...(item.row ? [{ title: item.read ? "Mark as unread" : "Mark as read", icon: item.read ? "circle-dot" : "check", action: () => api.markRead([item.row], !item.read) }] : []),
-      ...(record.paths || []).slice(0, 5).map(path => followPath(app, this.plugin, path)).map(path => ({ title: t("Open {name}", { name: path.split("/").at(-1).replace(/\.md$/i, "") }), icon: "file-text", action: () => this.plugin.openNote(path) })),
-      ...(item.mine ? ["separator", { title: "Withdraw", icon: "trash-2", action: () => api.withdrawNotice(item.id) }] : []),
+      ...(!record && item.open ? [{ title: "Open", icon: "arrow-up-right", action: () => api.openActivity(item.row) }] : []),
+      ...(record?.paths || []).slice(0, 5).map(path => followPath(app, this.plugin, path)).map(path => ({ title: t("Open {name}", { name: path.split("/").at(-1).replace(/\.md$/i, "") }), icon: "file-text", action: () => this.plugin.openNote(path) })),
+      ...(item.mine && record ? ["separator", { title: "Withdraw", icon: "trash-2", action: () => api.withdrawNotice(item.id) }] : []),
     ];
   },
 
   readNotice(item, open = false) {
     const api = notifyApi(this.app || this.plugin.app);
-    if (!api || !item.row || item.read) return open && item.record.paths?.length === 1 ? this.plugin.openNote(followPath(this.app || this.plugin.app, this.plugin, item.record.paths[0])) : undefined;
+    if (api && open && !item.record && item.open) { void this.plugin.run("Open", () => api.openActivity(item.row), null, this); return undefined; }
+    if (!api || !item.row || item.read) return open && item.record?.paths?.length === 1 ? this.plugin.openNote(followPath(this.app || this.plugin.app, this.plugin, item.record.paths[0])) : undefined;
     void this.plugin.run("Mark as read", () => api.markRead([item.row], true), null, this);
     return undefined;
   },
@@ -28264,6 +28284,12 @@ module.exports = {
   "Saves the current filters, grouping and sort for the whole team; @me means each reader.": "\u4e3a\u5168\u961f\u4fdd\u5b58\u5f53\u524d\u7684\u7b5b\u9009\u3001\u5206\u7ec4\u548c\u6392\u5e8f\uff1b@me \u6307\u6bcf\u4f4d\u67e5\u770b\u8005\u81ea\u5df1\u3002",
   "Announcements": "\u516c\u544a",
   "Messages to me": "\u7ed9\u6211\u7684\u7559\u8a00",
+  "From Orbit": "\u6765\u81ea Orbit",
+  "Orbit": "Orbit",
+  "Release": "\u7248\u672c\u53d1\u5e03",
+  "Orbit notice": "Orbit \u63d0\u793a",
+  "Report": "\u62a5\u544a",
+  "Open": "\u6253\u5f00",
   "Sent": "\u5df2\u53d1\u9001",
   "Unread": "\u672a\u8bfb",
   "From": "\u6765\u81ea",

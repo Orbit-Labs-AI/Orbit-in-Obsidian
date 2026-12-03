@@ -300,6 +300,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       reviewRequests: () => this.sections()?.reviewRequests || [],
       openReviewRequest: id => this.openReviewRequest(id),
       notices: () => this.noticeBoard(),
+      openActivity: id => this.openActivity(this.provider()?.getActor?.(), id, this.provider()),
       postNotice: input => this.postNotice({ to: input?.to, title: input?.title, body: input?.body, paths: input?.paths, days: input?.days }),
       withdrawNotice: id => this.withdrawNotice(id),
       testBanner: () => this.sendTest(),
@@ -1518,7 +1519,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     releaseKitStyles(this);
   }
 };
-for (const name of ["invalidateNotices", "notices", "readNotices", "noticeOf", "noticeRowOf", "noticeOfAgentRow", "noticeRows", "noticeShown", "ingestNotices", "pruneNotices", "postNotice", "withdrawNotice", "noticeBoard"]) {
+for (const name of ["invalidateNotices", "notices", "readNotices", "noticeOf", "noticeRowOf", "noticeOfAgentRow", "noticeRows", "noticeShown", "ingestNotices", "pruneNotices", "postNotice", "withdrawNotice", "noticeBoard", "noticeItemOf"]) {
   Object.defineProperty(module.exports.prototype, name, { configurable: true, writable: true, value(...args) { return noticesModule().Notices.prototype[name].apply(this, args); } });
 }
 for (const part of [Lists, Navigation, Releases, Bulletin, Stats]) {
