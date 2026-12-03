@@ -57,6 +57,14 @@ export default {
       narrow && narrow.overflowing && narrow.end && !narrow.start && narrow.inside && chosen(narrow)?.inView && narrow.tabs.some(tab => !tab.inView), narrow);
     await ctx.shot(maint, 'board-tabs-narrow');
     await zoom(ctx, maint, 'narrow-2x');
+    const narrowRows = await maint.eval(() => {
+      const board = window.app.workspace.getLeavesOfType('orbit-board')[0]?.view?.board;
+      return [...(board?.querySelectorAll('.orbit-board-row') || [])].filter(row => row.getClientRects().length).slice(0, 6).map(row => {
+        const box = row.getBoundingClientRect(), title = row.querySelector('.orbit-board-title'), avatar = row.querySelector('.is-assignees .orbit-person')?.getBoundingClientRect();
+        return { title: Math.round(title?.getBoundingClientRect().width || 0), text: (title?.textContent || '').trim().length, avatarWhole: !avatar || (avatar.left >= box.left - 0.5 && avatar.right <= box.right + 0.5) };
+      });
+    });
+    ctx.check(`at ${NARROW} px every task row keeps a readable title and a whole avatar: the secondary columns give way first`, narrowRows.length > 0 && narrowRows.every(row => row.text > 0 && row.title >= 40 && row.avatarWhole), narrowRows);
     { const box = await maint.eval(() => { const step = document.querySelector('.orbit-board .orbit-board-tabs > .orbit-ui-segmented-step.mod-end'); const r = step.getBoundingClientRect(); return { x: r.left - 30, y: r.top - 4, width: r.width + 40, height: r.height + 8, bg: getComputedStyle(step).backgroundColor, before: getComputedStyle(step, '::before').backgroundImage.slice(0, 80), well: getComputedStyle(step.parentNode).backgroundColor }; });
       const { data } = await maint.cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: box.x, y: box.y, width: box.width, height: box.height, scale: 6 } });
       await writeFile(path.join(ctx.results, 'shots', 'board-tabs-step-6x.png'), Buffer.from(data, 'base64')); }

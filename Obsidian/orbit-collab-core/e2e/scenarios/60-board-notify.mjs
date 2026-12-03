@@ -142,7 +142,14 @@ export default {
     await closeDialogs(bob);
     const decisionsBefore = (await numbers(bob)).find(item => item.tab === 'decisions')?.notify ?? null;
     const voteRow = await bob.eval(title => [...document.querySelectorAll('.orbit-notify-pane[data-pane="decisions"] .orbit-notify-row')].find(row => row.textContent.includes(title))?.dataset.id || '', VOTE);
-    const voted = await clickElement(bob, `.orbit-notify-pane[data-pane="decisions"] .orbit-notify-row[data-id="${voteRow}"] [data-action^="vote:"]`);
+    const voteSelector = `.orbit-notify-pane[data-pane="decisions"] .orbit-notify-row[data-id="${voteRow}"] [data-action^="vote:"]`;
+    const steady = await pollUntil(async () => {
+      const boxes = [];
+      for (let i = 0; i < 3; i++) { boxes.push(await bob.eval(selector => { const box = document.querySelector(selector)?.getBoundingClientRect(); return box ? `${Math.round(box.left)},${Math.round(box.top)}` : ''; }, voteSelector)); await sleep(120); }
+      return boxes[0] && boxes.every(box => box === boxes[0]);
+    }, { tries: 20, waitMs: 250 });
+    if (!steady) ctx.note('the vote button kept moving before the click');
+    const voted = await clickElement(bob, voteSelector);
     ctx.check('bob votes from the to-do\'s option button', voted);
     const afterVote = await pollUntil(async () => {
       const list = await numbers(bob);

@@ -744,7 +744,7 @@ export function fixedText(relPath, source) {
 }
 
 function mirrorHeader(sourceRelPath) {
-  return `// Generated from ${sourceRelPath}. Do not edit.`;
+  return languageOf(sourceRelPath) === "css" ? `/* Generated from ${sourceRelPath}. Do not edit. */` : `// Generated from ${sourceRelPath}. Do not edit.`;
 }
 
 export function generatedMirrorText(sourceRelPath, source) {

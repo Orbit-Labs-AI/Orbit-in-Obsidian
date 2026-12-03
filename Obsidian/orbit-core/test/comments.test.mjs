@@ -334,8 +334,11 @@ describe("comment policy", () => {
         "plugin-b/main.js",
         "plugin-b/styles.css",
       ]);
-      assert.ok(GENERATED_MIRRORS.every(mirror => mirror.source === "Pi/pi-notify/shared/notification.js"));
-      assert.deepEqual(GENERATED_MIRRORS.map(mirror => mirror.suite), ["collab", "personal"]);
+      assert.deepEqual(GENERATED_MIRRORS.map(mirror => [mirror.suite, mirror.path, mirror.source]), [
+        ["collab", "orbit-collab-core/native-notification.js", "Pi/pi-notify/shared/notification.js"],
+        ["collab", "orbit-comments/styles.css", "Obsidian/orbit-core/comments/styles.css"],
+        ["personal", "orbit-personal/plugins/orbit-notify/src/native-notification.js", "Pi/pi-notify/shared/notification.js"],
+      ]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

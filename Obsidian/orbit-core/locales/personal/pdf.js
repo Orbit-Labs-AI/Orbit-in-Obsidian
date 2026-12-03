@@ -10,7 +10,7 @@ module.exports = {
   "Export the current note to PDF with the last options": "按上次的选项将当前笔记导出为 PDF",
   "{n} notes": "{n} 篇笔记",
   "There are no notes to export.": "没有可导出的笔记。",
-  "Turn on Orbit Personal to use Orbit PDF.": "请先启用 Orbit Personal，再使用 Orbit PDF。",
+  "Turn on Orbit in Obsidian Personal to use Orbit PDF.": "请先启用 Orbit in Obsidian 个人效率版，再使用 Orbit PDF。",
   "PDF saved: {path}": "PDF 已保存：{path}",
   "{n} PDF files saved in {path}": "已在 {path} 保存 {n} 个 PDF 文件",
   "The PDF could not be made: {error}": "无法生成 PDF：{error}",

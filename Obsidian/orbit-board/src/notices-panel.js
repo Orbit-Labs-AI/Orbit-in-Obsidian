@@ -22,6 +22,13 @@ function notifyApi(app) {
   const api = app?.plugins?.plugins?.["orbit-notify"]?.api;
   return api?.version === 1 && typeof api.notices === "function" && typeof api.postNotice === "function" ? api : null;
 }
+function followPath(app, plugin, path) {
+  if (typeof path !== "string" || !path || app?.vault?.getAbstractFileByPath?.(path)) return path;
+  try {
+    const moves = plugin?.provider?.()?.moves, found = moves?.version === 1 && typeof moves.resolve === "function" ? moves.resolve(path) : null;
+    return typeof found === "string" && found && app.vault.getAbstractFileByPath(found) ? found : path;
+  } catch { return path; }
+}
 function groupOf(item, actor) {
   if (item.mine && !(item.agent && item.record.to.includes(actor))) return "sent";
   return item.everyone ? "everyone" : "direct";
@@ -119,14 +126,14 @@ const noticesPanel = {
     const app = this.app || this.plugin.app, api = notifyApi(app), record = item.record;
     return [
       ...(item.row ? [{ title: item.read ? "Mark as unread" : "Mark as read", icon: item.read ? "circle-dot" : "check", action: () => api.markRead([item.row], !item.read) }] : []),
-      ...(record.paths || []).slice(0, 5).map(path => ({ title: t("Open {name}", { name: path.split("/").at(-1).replace(/\.md$/i, "") }), icon: "file-text", action: () => this.plugin.openNote(path) })),
+      ...(record.paths || []).slice(0, 5).map(path => followPath(app, this.plugin, path)).map(path => ({ title: t("Open {name}", { name: path.split("/").at(-1).replace(/\.md$/i, "") }), icon: "file-text", action: () => this.plugin.openNote(path) })),
       ...(item.mine ? ["separator", { title: "Withdraw", icon: "trash-2", action: () => api.withdrawNotice(item.id) }] : []),
     ];
   },
 
   readNotice(item, open = false) {
     const api = notifyApi(this.app || this.plugin.app);
-    if (!api || !item.row || item.read) return open && item.record.paths?.length === 1 ? this.plugin.openNote(item.record.paths[0]) : undefined;
+    if (!api || !item.row || item.read) return open && item.record.paths?.length === 1 ? this.plugin.openNote(followPath(this.app || this.plugin.app, this.plugin, item.record.paths[0])) : undefined;
     void this.plugin.run("Mark as read", () => api.markRead([item.row], true), null, this);
     return undefined;
   },
@@ -217,4 +224,4 @@ class NoticeModal extends BoardModal {
   showError(message) { this.setStatus(this.status, message, "error"); }
 }
 
-module.exports = { noticesPanel, NoticeModal, notifyApi, groupOf };
+module.exports = { noticesPanel, NoticeModal, notifyApi, groupOf, followPath };

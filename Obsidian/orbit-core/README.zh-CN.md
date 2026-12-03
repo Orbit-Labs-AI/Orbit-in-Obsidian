@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-为 Orbit 旗下的桌面端 Obsidian 插件套件（**[Orbit Collab](../orbit-collab-core/README.zh-CN.md)** 与 **Orbit Personal**）提供零第三方依赖的共享运行时、UI 组件库、存储原语、Markdown 解析工具、统计计算引擎、模块化 CSS 样式层、CommonJS 单文件打包器以及命令行桥接传输层。
+为 Orbit 旗下的桌面端 Obsidian 插件套件（**[Orbit in Obsidian 团队协作版](../orbit-collab-core/README.zh-CN.md)** 与 **Orbit in Obsidian 个人效率版**）提供零第三方依赖的共享运行时、UI 组件库、存储原语、Markdown 解析工具、统计计算引擎、模块化 CSS 样式层、CommonJS 单文件打包器以及命令行桥接传输层。
 
 `Obsidian/orbit-core` 是内部共享基础设施库，**不是**可直接安装的 Obsidian 插件。完整的产品说明与工程契约请参阅 **[Orbit Tools 文档库](../../docs/README.md)**、[分层架构与安全信任模型](../../docs/human/zh-CN/orbit-collab/architecture.md) 以及英文版 [架构与运行时契约](../../docs/agent/orbit-collab/architecture-and-contracts.md)。
 

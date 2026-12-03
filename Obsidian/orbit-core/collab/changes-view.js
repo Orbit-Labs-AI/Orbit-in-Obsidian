@@ -371,9 +371,15 @@ class ChangesView extends ItemView {
     let run = null;
     if (wanted && pick && pick.base !== wanted.base) {
       const byHead = new Map(all.filter(change => !change.extra).map(change => [change.head, change]));
+      const heads = new Set((Array.isArray(wanted.heads) ? wanted.heads : []).filter(head => typeof head === "string" && SHA.test(head)));
+      const covered = () => heads.size > 1 && [...heads].every(head => run.some(change => change.head === head));
       run = [pick];
-      for (let next = byHead.get(pick.base); next && !run.includes(next); next = byHead.get(next.base)) { run.push(next); if (next.base === wanted.base) break; }
-      if (run.at(-1).base !== wanted.base) run = null;
+      for (let next = byHead.get(pick.base); next && !run.includes(next) && !covered(); next = byHead.get(next.base)) { run.push(next); if (next.base === wanted.base) break; }
+      if (run.at(-1).base !== wanted.base && !covered()) {
+        const real = all.filter(change => !change.extra), from = real.indexOf(pick), first = real.findIndex(change => change.base === wanted.base);
+        const to = first >= 0 ? first + 1 : real.findIndex(change => change.head === wanted.base);
+        run = from >= 0 && to > from ? real.slice(from, to) : null;
+      }
     }
     if (wanted && !pick) { pick = { ...wanted, oldPath: wanted.oldPath ?? wanted.path, firstAt: wanted.firstAt || wanted.at, extra: true }; all = [...all, pick].sort((a, b) => timeOf(b.at) - timeOf(a.at)); }
     const unchanged = value.keep && !pick && this.all && value.head === this.head && all.map(keyOf).join("\n") === this.all.map(keyOf).join("\n");

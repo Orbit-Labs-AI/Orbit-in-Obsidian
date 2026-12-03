@@ -44,6 +44,7 @@ Modules without a plugin at hand (the thread view, the sidebar, the popover, the
 | `follow(plugin)` | no | follows the store layout; a promise | (hook) | absent |
 | `loadSettings()`, `saveSettings(values)` | no | the margin settings `{margin, marginAutoFold, marginWidth}`; without them the plugin's own `data.json` | `data.json` | under one key of Personal's data |
 | `deviceKey` | no | the local-storage key of "show resolved" (`:<login>` is appended) | `"orbit-comments-show-resolved"` | its own key |
+| `board` | no | `false`: the edition has no Board view of comments, so the margin hides its Board tool and the note's comments bubble (seam S9) | absent | `false` |
 | `openHistory(path)`, `changesOf(path)`, `changesSince(path)` | no | the history button shows only with `openHistory`; `changesOf` answers `{all, others}`, `changesSince` a time in ms | (hooks: the Git history) | its history page |
 
 ### Texts that name people or roles (`text(key)`)

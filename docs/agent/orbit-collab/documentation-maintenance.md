@@ -5,7 +5,7 @@ updated: 2026-11-15
 
 # Documentation Maintenance Specification
 
-Domain: Orbit Collab. Type: Procedure.
+Domain: Orbit in Obsidian Team. Type: Procedure.
 
 ## 1. Mandatory Same-Round Synchronization Rule
 
@@ -17,7 +17,7 @@ Every code change that adds, removes, renames, or alters a user-visible feature,
 
 ## 2. Documentation Surfaces and Audience Boundaries
 
-Orbit Collab maintains distinct documentation surfaces by audience. Each surface has strict language and content rules:
+Orbit in Obsidian Team maintains distinct documentation surfaces by audience. Each surface has strict language and content rules:
 
 | Surface | Path | Language | Audience and Rules |
 | --- | --- | --- | --- |
@@ -38,7 +38,7 @@ Orbit Collab maintains distinct documentation surfaces by audience. Each surface
 ### 3.2 Public Repository Hygiene
 
 1. Files in `Orbit Tools` MUST NOT contain links, relative paths, or wiki links pointing to files inside a private or shared team vault. When a historical team decision is relevant, describe the rule in plain words without internal links.
-2. Human prose MUST use product names with spaces (`Orbit Tools`, `Orbit Collab`, `Orbit Split View`, `Orbit Projects`, `Orbit Cards`) rather than directory slugs (`split-explorer`, `tweet-card`), except when naming a filesystem path, plugin ID, or CLI command.
+2. Human prose MUST use product names with spaces (`Orbit Tools`, `Orbit in Obsidian Team`, `Orbit Split View`, `Orbit Projects`, `Orbit Cards`) rather than directory slugs (`split-explorer`, `tweet-card`), except when naming a filesystem path, plugin ID, or CLI command.
 3. Human prose MUST keep inline backticks to actual commands, file paths, front-matter property keys, and literal syntax tokens. UI button labels and view names use bold text instead of backticks.
 4. Nested bullet lists MUST indent with tabs (`\t- `) rather than two spaces.
 

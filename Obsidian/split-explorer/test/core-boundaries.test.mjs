@@ -43,7 +43,7 @@ function texts(value, out = [], seen = new Set()) {
   return out;
 }
 
-test("the shared explorer core loads no Collab module and no child_process, so Orbit Personal can ship it", () => {
+test("the shared explorer core loads no Collab module and no child_process, so Orbit in Obsidian Personal can ship it", () => {
   const { modules, requests } = loadCore();
   assert.ok(Object.keys(modules).length >= 10);
   assert.ok(requests.length >= 10);

@@ -7,7 +7,7 @@ module.exports = Object.assign(
     "Notices": "通知",
     "Drag to resize the sections": "拖动调整分区高度",
     "Your to-dos are unavailable.": "待办暂时无法读取。",
-    "Orbit Personal is still starting. Your to-dos appear once it is ready.": "Orbit Personal 仍在启动，就绪后会显示你的待办。",
+    "Orbit in Obsidian Personal is still starting. Your to-dos appear once it is ready.": "Orbit in Obsidian 个人效率版仍在启动，就绪后会显示你的待办。",
     "Nothing to do. Archived to-dos stay below while they apply.": "没有待办。已归档的待办在仍然有效时保留在下方。",
     "Nothing to do: tasks due within three days and pages that wait for your review appear here.": "没有待办。三天内到期的任务和等你审阅的页面会显示在这里。",
     "No unread notices.": "没有未读通知。",
