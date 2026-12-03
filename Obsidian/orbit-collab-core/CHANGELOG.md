@@ -8,8 +8,9 @@ Toward Orbit Collab 0.1.0 (not released; the changes below are part of its devel
 
 ### Published development build sources
 
-The existing dev.6–dev.10, dev.12 and dev.15 entries below correspond to these published pre-releases from `orbit-collab`, not version-release PRs to `main`. They retain package version 0.0.9 and identify the build separately; 0.1.0 is not a formal release. The last formal release remains [0.0.9 (PR #91)](https://github.com/Orbit-Labs-AI/Orbit-Tools/pull/91). Dates here follow the tags' +08:00 calendar dates, not UTC publication dates. Each linked release includes its verification record; none of these builds has a release PR.
+The existing dev.6–dev.10, dev.12, dev.15 and dev.16 entries below correspond to these published pre-releases from `orbit-collab`, not version-release PRs to `main`. They retain package version 0.0.9 and identify the build separately; 0.1.0 is not a formal release. The last formal release remains [0.0.9 (PR #91)](https://github.com/Orbit-Labs-AI/Orbit-Tools/pull/91). Dates here follow the tags' +08:00 calendar dates, not UTC publication dates. Each linked release includes its verification record; none of these builds has a release PR.
 
+- [0.1.0-dev.16 — 2026-12-03](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.16), tag commit `22be958758912eb2cb4ea675aeefde9b913db0bd`.
 - [0.1.0-dev.15 — 2026-12-03](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.15), tag commit `2b5af4021f0959b4ba710b9b21aae2e4d3e55504`.
 - [0.1.0-dev.12 — 2026-11-22](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.12), tag commit `189b218baea0b33b19fabf5573392be57080983d`.
 - [0.1.0-dev.10 — 2026-11-16](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.10), tag commit `f8817c8f44cd217faf7929188fe0c981d46678b0`.

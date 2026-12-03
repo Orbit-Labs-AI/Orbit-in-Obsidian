@@ -8,8 +8,9 @@
 
 ### 已发布开发构建的来源
 
-下方已有的 dev.6–dev.10、dev.12 与 dev.15 条目对应这些来自 `orbit-collab` 的已发布预发布版本，不是合入 `main` 的正式版本发布 PR。这些构建保留包版本号 0.0.9，另用构建标识区分；0.1.0 尚未正式发布。上一个正式版仍是 [0.0.9（PR #91）](https://github.com/Orbit-Labs-AI/Orbit-Tools/pull/91)。此处日期采用标签的 +08:00 日历日期，而非 UTC 发布日期。各链接的发布说明均包含验证记录；这些构建都没有发布 PR。
+下方已有的 dev.6–dev.10、dev.12、dev.15 与 dev.16 条目对应这些来自 `orbit-collab` 的已发布预发布版本，不是合入 `main` 的正式版本发布 PR。这些构建保留包版本号 0.0.9，另用构建标识区分；0.1.0 尚未正式发布。上一个正式版仍是 [0.0.9（PR #91）](https://github.com/Orbit-Labs-AI/Orbit-Tools/pull/91)。此处日期采用标签的 +08:00 日历日期，而非 UTC 发布日期。各链接的发布说明均包含验证记录；这些构建都没有发布 PR。
 
+- [0.1.0-dev.16 — 2026-12-03](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.16)，标签提交 `22be958758912eb2cb4ea675aeefde9b913db0bd`。
 - [0.1.0-dev.15 — 2026-12-03](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.15)，标签提交 `2b5af4021f0959b4ba710b9b21aae2e4d3e55504`。
 - [0.1.0-dev.12 — 2026-11-22](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.12)，标签提交 `189b218baea0b33b19fabf5573392be57080983d`。
 - [0.1.0-dev.10 — 2026-11-16](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.10)，标签提交 `f8817c8f44cd217faf7929188fe0c981d46678b0`。
