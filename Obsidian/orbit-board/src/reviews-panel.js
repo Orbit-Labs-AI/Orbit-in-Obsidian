@@ -38,8 +38,8 @@ function refusal(row, to) {
 
 const reviewsPanel = {
   reviewMatches(row, snapshot, member = this.state.filters.assignee, query = this.state.filters.query) {
-    const who = member === "@me" || member === INVOLVED ? snapshot.actor : member;
-    if (member === "@me" && !waitingFor(row, who)) return false;
+    const who = member === "@me" || member === INVOLVED ? snapshot.actor : member, todo = member === "@me" ? this.notifyKeys?.("reviews", snapshot) || null : null;
+    if (member === "@me" && !(todo?.has(`page:${row.path}`) || waitingFor(row, who))) return false;
     if (member && member !== "@me" && (!who || ![...row.reviewers, ...row.authors].includes(who))) return false;
     const text = String(query || "").trim().toLocaleLowerCase();
     return !text || [row.title, row.path].some(value => String(value || "").toLocaleLowerCase().includes(text));
@@ -62,7 +62,8 @@ const reviewsPanel = {
 
   reviewPages(snapshot) {
     const reviews = reviewsApi(this.app || this.plugin.app);
-    return (reviews?.list() || []).filter(row => waitingFor(row, snapshot.actor) && this.reviewMatches(row, snapshot, "")).length;
+    const todo = this.notifyKeys?.("reviews", snapshot) || null;
+    return (reviews?.list() || []).filter(row => (todo ? todo.has(`page:${row.path}`) : waitingFor(row, snapshot.actor)) && this.reviewMatches(row, snapshot, "")).length;
   },
 
   reviewCount(snapshot) {
@@ -81,13 +82,19 @@ const reviewsPanel = {
     const names = collator();
     const order = this.sortFor?.("reviews") === "title" ? (a, b) => names.compare(a.title, b.title) || b.updated - a.updated
       : (a, b) => b.updated - a.updated || a.path.localeCompare(b.path);
-    if (!shown.length && !requests.length) {
+    const waitingKeys = this.state.filters.assignee === "@me" ? this.notifyKeys?.("reviews", snapshot) || null : null;
+    if (!shown.length && !requests.length && !waitingKeys) {
       fail("file-check-2", t(filtered ? "No reviews match these filters." : "No pages are waiting for review. Pages that name reviewers in Reviewer appear here."));
       return;
     }
     const comments = this.reviewComments(app), listDoc = this.board.ownerDocument;
     const memberLabels = new Map((snapshot.members || []).map(m => [m.id, m.values?.label || ""]));
-    const groupSpecs = GROUPS.flatMap(([state, icon, tone]) => {
+    const pageSig = row => {
+      const note = this.reviewNotes?.get(row.path);
+      return JSON.stringify([row.path, row.state, row.title, row.round, row.updated, row.next, Boolean(row.incomplete), row.reviewers, (row.reviewers || []).map(id => memberLabels.get(id) || ""),
+        row.decisionId, comments.get(row.path) || 0, note?.text || "", note?.tone || "", compact, lang]);
+    };
+    const groupSpecs = waitingKeys ? this.waitingReviewGroups(shown, requests, waitingKeys, { order, pageSig, comments, listDoc, compact, lang }) : GROUPS.flatMap(([state, icon, tone]) => {
       let items = shown.filter(row => row.state === state), older = 0;
       if (state === "approved") {
         const recent = items.filter(row => now - row.updated <= RECENT || row.path === focus);
@@ -121,7 +128,7 @@ const reviewsPanel = {
         tailSig: older ? `${older}:${lang}` : "",
       }];
     });
-    if (requests.length) {
+    if (requests.length && !waitingKeys) {
       const [key, icon, tone] = REQUEST_GROUP;
       groupSpecs.push({
         key: `reviews:${key}`, pageKey: `reviews:${key}`, datasetGroup: key, title: t("Pull requests waiting for your review"),
@@ -141,6 +148,31 @@ const reviewsPanel = {
       for (const node of entry.rows.values()) if (node.dataset.path) this.reviewCards.set(node.dataset.path, node);
     }
     this.revealReview();
+  },
+
+  waitingReviewGroups(shown, requests, waitingKeys, { order, pageSig, comments, listDoc, compact, lang }) {
+    const waits = row => waitingKeys.has(`page:${row.path}`);
+    const items = [...shown.filter(waits).sort(order).map(page => ({ page })), ...requests.filter(row => waitingKeys.has(`request:${row.id}`)).map(request => ({ request }))];
+    const others = shown.filter(row => !waits(row)).sort(order), [, requestIcon, requestTone] = REQUEST_GROUP, toneOf = row => GROUPS.find(([state]) => state === row.state) || GROUPS[0];
+    const rowOf = item => ({
+      rowKey: entry => (entry.page ? `review:${entry.page.path}` : `request:${entry.request.id}`),
+      rowSig: entry => (entry.page ? pageSig(entry.page) : JSON.stringify([entry.request.id, entry.request.title, entry.request.reason, entry.request.sender, compact, lang])),
+      renderRow: (body, entry) => {
+        if (entry.request) return this.renderRequestRow(body, entry.request, { icon: requestIcon, tone: requestTone });
+        const [, icon, tone] = toneOf(entry.page);
+        return this.renderReviewRow(body, entry.page, { icon, tone, comments: comments.get(entry.page.path) || 0 });
+      },
+      ...item,
+    });
+    return [rowOf({
+      key: "reviews:@waiting", pageKey: "reviews:@waiting", datasetGroup: "@waiting", title: t("Waiting for me"), tip: t(require("../../orbit-collab-core/notify-sections").SECTION_INFO.reviews.describe),
+      get icon() { return kindIcon(listDoc.createElement("span"), "inbox", "", "accent"); }, iconKey: "review:inbox:accent", count: items.length, folded: false, items: () => items,
+      tail: items.length ? null : body => kit.el(body, "p", "orbit-board-group-note", t("Nothing waits for you here.")), tailSig: items.length ? "" : `nothing:${lang}`,
+    }), ...(others.length ? [rowOf({
+      key: "reviews:@others", pageKey: "reviews:@others", datasetGroup: "@others", title: t("Other reviews involving you"),
+      get icon() { return kindIcon(listDoc.createElement("span"), "file-check-2", "", "gray"); }, iconKey: "review:file-check-2:gray", count: others.length, folded: true,
+      items: () => others.map(page => ({ page })),
+    })] : [])];
   },
 
   renderRequestRow(body, row, { icon, tone }) {

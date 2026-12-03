@@ -354,6 +354,7 @@ class OrbitBoardView extends ItemView {
 
   visibleTasks(snapshot, mode = this.mode, member = this.state.filters.assignee, { display = true, sorted = true } = {}) {
     const mentionMode = mode === "mentions", query = this.state.filters.query.trim().toLocaleLowerCase(), own = this.filtersOf(mode);
+    const todo = mode === "tasks" && member === "@me" ? this.notifyKeys("tasks", snapshot) : null;
     const filters = mentionMode ? { assignee: member, priority: own.priority || [], query: "" }
       : { assignee: member, status: own.status || [], priority: own.priority || [], label: own.labels || [], project: own.project || [], assignees: own.assignees || [],
         due: own.due || [], cycle: this.state.filters.cycle || "", query: this.state.filters.query };
@@ -367,12 +368,12 @@ class OrbitBoardView extends ItemView {
     const idx = sortBy !== "updated" ? taskIndexOf(snapshot.tasks) : null;
     let cacheKey = "";
     if (idx) {
-      cacheKey = JSON.stringify([mode, member, display, sorted, snapshot.actor || "", broadcast, hideDone, hideCanceled, sortBy, dir, sortBy === "title" ? language() : "", filters, query, held ? [...held].sort() : null]);
+      cacheKey = JSON.stringify([mode, member, display, sorted, snapshot.actor || "", broadcast, hideDone, hideCanceled, sortBy, dir, sortBy === "title" ? language() : "", filters, query, held ? [...held].sort() : null, todo ? [...todo] : null]);
       const cached = idx.visibleCache.get(cacheKey);
       if (cached) return cached.slice();
     }
     const context = { ...relations(snapshot), broadcast };
-    const matchFn = compileTaskFilter({ filters }, snapshot.actor, context);
+    const matchFn = compileTaskFilter({ filters }, snapshot.actor, context), waitingFn = todo ? compileTaskFilter({ filters: { ...filters, assignee: "" } }, snapshot.actor, context) : null;
     const mentionText = mentionMode ? require("./mentions-panel").mentionText : null;
     const list = snapshot.tasks;
     const out = [];
@@ -380,8 +381,9 @@ class OrbitBoardView extends ItemView {
       const task = list[i];
       const isMent = task.nativeKind === "mention" || task.nativeKind === "request";
       if (mentionMode ? (!isMent || context.converted.has(task.id) || held?.has(task.source?.path)) : isMent) continue;
-      if (!task.values.archived && ((hideDone && task.values.status === "done") || (hideCanceled && task.values.status === "canceled"))) continue;
-      if (!matchFn(task)) continue;
+      const waiting = Boolean(todo?.has(`task:${task.id}`));
+      if (!waiting && !task.values.archived && ((hideDone && task.values.status === "done") || (hideCanceled && task.values.status === "canceled"))) continue;
+      if (!(waiting ? waitingFn(task) : matchFn(task))) continue;
       if (mentionMode && query && !mentionText(task).includes(query)) continue;
       out.push(task);
     }
@@ -431,6 +433,41 @@ class OrbitBoardView extends ItemView {
     if (stale.some(tab => tab !== this.mode)) this.scheduleCounts();
   }
 
+  notifyKeys(section, snapshot) {
+    const api = this.app?.plugins?.plugins?.["orbit-notify"]?.api;
+    let counts = null;
+    try { counts = api?.version === 1 && typeof api.sections === "function" ? api.sections() : null; } catch { counts = null; }
+    const list = counts && counts.actor === snapshot?.actor ? counts.keys?.[section] : null;
+    if (!Array.isArray(list)) return null;
+    const memo = (this.notifyKeyMemo ||= new WeakMap());
+    if (!memo.has(counts)) memo.set(counts, new Map());
+    const sets = memo.get(counts);
+    if (!sets.has(section)) sets.set(section, new Set(list));
+    return sets.get(section);
+  }
+
+  markNotifyRead(section, keys) {
+    const api = this.app?.plugins?.plugins?.["orbit-notify"]?.api;
+    let counts = null;
+    try { counts = api?.version === 1 && typeof api.sections === "function" ? api.sections() : null; } catch { counts = null; }
+    const map = counts?.rows?.[section] || {}, ids = [...new Set(keys.flatMap(key => map[key] || []))];
+    if (!ids.length || typeof api?.markRead !== "function") return;
+    void Promise.resolve().then(() => api.markRead(ids, true)).catch(error => this.plugin.reportOnce?.("board.notify-read-failed", error, { section }));
+  }
+
+  markMentionRead(id) {
+    const record = this.plugin.snapshot?.()?.tasks?.find(task => task.id === id);
+    if (record) this.markNotifyRead("mentions", notifySections().mentionKeysOf(record));
+  }
+
+  markTopicRead(topic) {
+    this.markNotifyRead("discussions", [notifySections().topicKey(topic.topicKind || (["decision", "document"].includes(topic.kind) ? topic.kind : "task"), topic.id)]);
+  }
+
+  mentionUnread(record, keys) {
+    return Boolean(keys) && notifySections().mentionKeysOf(record).some(key => keys.has(key));
+  }
+
   notifyCount(tab, snapshot) {
     const { BOARD_PANELS, TODO_SECTIONS } = notifySections(), section = BOARD_PANELS[tab];
     if (!section || this.tabMember(tab) !== DEFAULT_MEMBER || this.state.filters.query.trim() || this.activeFilters(tab) > 0 || (tab === "mentions" && !this.includeBroadcast)) return null;
@@ -458,20 +495,31 @@ class OrbitBoardView extends ItemView {
     const key = this.countKey(tab, snapshot, revisions);
     const query = this.state.filters.query.trim().toLocaleLowerCase();
     const counts = {
-      tasks: () => this.visibleTasks(snapshot, "tasks", this.tabMember("tasks"), { sorted: false }).filter(task => !["done", "canceled"].includes(task.values.status) && !task.values.archived).length,
-      mentions: () => this.visibleTasks(snapshot, "mentions", this.tabMember("mentions"), { sorted: false }).length,
+      tasks: () => {
+        const member = this.tabMember("tasks"), list = this.visibleTasks(snapshot, "tasks", member, { sorted: false }), waiting = member === "@me" ? this.notifyKeys("tasks", snapshot) : null;
+        return waiting ? list.filter(task => waiting.has(`task:${task.id}`)).length : list.filter(task => !["done", "canceled"].includes(task.values.status) && !task.values.archived).length;
+      },
+      mentions: () => {
+        const member = this.tabMember("mentions"), list = this.visibleTasks(snapshot, "mentions", member, { sorted: false }), keys = member === "@me" ? this.notifyKeys("mentions", snapshot) : null;
+        return keys ? list.filter(record => this.mentionUnread(record, keys)).length : list.length;
+      },
       reviews: () => this.reviewCount(snapshot),
       notices: () => this.noticeCount(snapshot),
       decisions: () => {
         const { decisionWaits } = decisionsModule();
-        const member = this.tabMember("decisions"), context = this.decisionContext(snapshot);
+        const member = this.tabMember("decisions"), context = this.decisionContext(snapshot), todo = member === "@me" ? this.notifyKeys("decisions", snapshot) : null;
         return snapshot.decisions.filter(record => {
+          if (todo) return todo.has(`decision:${record.id}`) && this.decisionMatches(record, snapshot, context, member, query);
           if (conflicted(record) || record.archived || !this.decisionMatches(record, snapshot, context, member, query)) return false;
           const state = context.states.get(record.id);
           return ["draft", "open"].includes(state.key) || (member === "@me" && decisionWaits(record, snapshot.actor, state, context));
         }).length;
       },
-      posts: () => this.visiblePosts(this.postTopics(snapshot, this.tabMember("posts"), this.state.filters.query)).filter(topic => topic.comments?.some(comment => !comment.values.deleted)).length,
+      posts: () => {
+        const member = this.tabMember("posts"), unread = member === "@me" ? this.notifyKeys("discussions", snapshot) : null;
+        const topics = this.visiblePosts(this.postTopics(snapshot, member, this.state.filters.query), unread).filter(topic => topic.comments?.some(comment => !comment.values.deleted));
+        return unread ? topics.filter(topic => unread.has(notifySections().topicKey(topic.topicKind || (["decision", "document"].includes(topic.kind) ? topic.kind : "task"), topic.id))).length : topics.length;
+      },
     };
     const notified = this.notifyCount(tab, snapshot);
     let count = 0;
@@ -489,8 +537,10 @@ class OrbitBoardView extends ItemView {
   notifyCountsChanged() {
     if (!this.tabsControl || !this.countKeys) return;
     this.scheduleCounts();
-    const listing = JSON.stringify([[...this.heldMentionPaths()].sort(), this.reviewRequests?.("@me", "").map(row => [row.id, row.title, row.reason])]);
-    if (listing !== this.notifyListingKey) { const was = this.notifyListingKey; this.notifyListingKey = listing; if (was !== undefined && ["mentions", "reviews"].includes(this.mode)) this.renderData(true); }
+    const snapshot = this.plugin.snapshot?.() || null, panes = { tasks: "tasks", decisions: "decisions", reviews: "reviews", mentions: "mentions", posts: "discussions" };
+    const keys = snapshot ? Object.fromEntries(Object.entries(panes).map(([tab, section]) => [tab, [...(this.notifyKeys(section, snapshot) || [])]])) : null;
+    const listing = JSON.stringify([[...this.heldMentionPaths()].sort(), this.reviewRequests?.("@me", "").map(row => [row.id, row.title, row.reason]), keys?.[this.mode] || null]);
+    if (listing !== this.notifyListingKey) { const was = this.notifyListingKey; this.notifyListingKey = listing; if (was !== undefined && Object.hasOwn(panes, this.mode)) this.renderData(true); }
   }
 
   heldMentionPaths() {
@@ -549,7 +599,8 @@ class OrbitBoardView extends ItemView {
   }
 
   decisionMatches(record, snapshot, context, member = this.state.filters.assignee, query = this.state.filters.query.trim().toLocaleLowerCase()) {
-    if (member === "@me" ? !decisionsModule().decisionRelated(record, snapshot.actor, { ...context, state: context.states.get(record.id) }) : !this.memberMatches(record, snapshot, member)) return false;
+    const todo = member === "@me" ? this.notifyKeys("decisions", snapshot) : null;
+    if (!todo?.has(`decision:${record.id}`) && (member === "@me" ? !decisionsModule().decisionRelated(record, snapshot.actor, { ...context, state: context.states.get(record.id) }) : !this.memberMatches(record, snapshot, member))) return false;
     const priorities = this.filtersOf("decisions").priority || [];
     if (priorities.length && !priorities.includes(record.values.priority || "none")) return false;
     return !query || [record.values.title, ...(record.values.options || []).map(option => option.label)].some(text => String(text || "").toLocaleLowerCase().includes(query));
@@ -563,8 +614,9 @@ class OrbitBoardView extends ItemView {
     const topics = withoutDeletedPages(this.app || this.plugin.app, comments.topics({ member: member === "@unassigned" ? member : "", text }) || []);
     if (!member || member === "@unassigned") return topics;
     if (!login) return [];
-    const members = this.mentionRoster(snapshot);
-    return topics.filter(topic => postRelated(topic, login, comment => this.commentMentions(comment, members)));
+    const members = this.mentionRoster(snapshot), unread = member === "@me" ? this.notifyKeys("discussions", snapshot) : null, { topicKey } = notifySections();
+    const kindOf = topic => topic.topicKind || (["decision", "document"].includes(topic.kind) ? topic.kind : "task");
+    return topics.filter(topic => unread?.has(topicKey(kindOf(topic), topic.id)) || postRelated(topic, login, comment => this.commentMentions(comment, members)));
   }
 
   mentionRoster(snapshot) {

@@ -3,7 +3,7 @@ const { Plugin, PluginSettingTab, Setting, Notice, TFile, parseYaml } = require(
 const { createNotifier } = require("../../orbit-collab-core/native-notification");
 const { documentLifecycle, boundDecision } = require("../../orbit-collab-core/notifications");
 const { NotificationDelivery, initialState, validRows, quote, plainTitle, rowId, KINDS } = require("../../orbit-collab-core/notifications");
-const { todoSection, activitySection, legacyPaneOf, TODO_SECTIONS, ACTIVITY_SECTIONS } = require("../../orbit-collab-core/notify-sections");
+const { todoSection, activitySection, legacyPaneOf, sectionKeyOf, activityKeysOf, TODO_SECTIONS, ACTIVITY_SECTIONS } = require("../../orbit-collab-core/notify-sections");
 const { archivedPath, hiddenPath, protectedPath, safePath, mentionSpans, splitFrontmatter, digest } = require("../../orbit-collab-core/markdown");
 const { mayResend, mentionText } = require("../../orbit-collab-core/activity");
 const { configurePermissions } = require("../../orbit-collab-core/permissions");
@@ -779,18 +779,28 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   publishSections(actor, todo, activity) {
     const todoCounts = Object.fromEntries(TODO_SECTIONS.map(id => [id, 0])), activityCounts = Object.fromEntries(ACTIVITY_SECTIONS.map(id => [id, 0]));
-    for (const row of todo) todoCounts[todoSection(row) || "tasks"] += 1;
-    for (const entry of activity) if (!entry.read) activityCounts[activitySection(entry)] += 1;
+    const keys = Object.fromEntries([...TODO_SECTIONS, ...ACTIVITY_SECTIONS].map(id => [id, new Set()])), rows = Object.fromEntries(ACTIVITY_SECTIONS.map(id => [id, {}]));
+    for (const row of todo) { const section = todoSection(row) || "tasks"; todoCounts[section] += 1; keys[section].add(sectionKeyOf(row)); }
+    for (const entry of activity) {
+      if (entry.read) continue;
+      const section = activitySection(entry);
+      activityCounts[section] += 1;
+      for (const row of entry.rows || [entry]) for (const key of activityKeysOf(row)) { keys[section].add(key); (rows[section][key] ||= []).push(row.id); }
+    }
     const requests = Object.freeze(todo.filter(row => row.kind === PROVIDED_KIND && row.category === "review-request")
       .map(row => Object.freeze({ id: row.id, title: row.title || "", reason: row.reason || "", sender: row.sender || "" })));
-    const next = Object.freeze({ actor, todo: Object.freeze(todoCounts), activity: Object.freeze(activityCounts), reviewRequests: requests });
+    const next = Object.freeze({ actor, todo: Object.freeze(todoCounts), activity: Object.freeze(activityCounts), reviewRequests: requests,
+      keys: Object.freeze(Object.fromEntries(Object.entries(keys).map(([id, set]) => [id, Object.freeze([...set].sort())]))),
+      rows: Object.freeze(Object.fromEntries(Object.entries(rows).map(([id, map]) => [id, Object.freeze(Object.fromEntries(Object.entries(map).sort(([a], [b]) => a.localeCompare(b)).map(([key, ids]) => [key, Object.freeze([...new Set(ids)].sort())])))]))) });
     if (JSON.stringify(next) === JSON.stringify(this.sectionCounts || null)) return;
     this.sectionCounts = next;
     if (this.active) this.app.workspace.trigger("orbit-notify:counts", next);
   }
   sections() {
     const actor = this.provider()?.getActor?.();
-    return actor && this.sectionCounts?.actor === actor ? this.sectionCounts : null;
+    if (actor && this.sectionCounts?.actor === actor) return this.sectionCounts;
+    if (actor) this.queueCount?.(0);
+    return null;
   }
   commentsPluginApi() {
     const api = this.app.plugins?.plugins?.["orbit-comments"]?.api;

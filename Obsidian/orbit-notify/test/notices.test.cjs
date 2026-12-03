@@ -188,6 +188,45 @@ test("qa-26: a release, Orbit's own notice and a report recorded before the mess
   assert.deepEqual([now.counted, now.unread], [2, 2]);
 });
 
+test("each section publishes, with its number, the keys of what it holds, so Board's Related to me lists the same set: to-dos by object, activity by unread row", () => {
+  const vault = memoryVault(), alice = device("alice", vault);
+  const todo = [
+    { id: "a1", kind: "task", targetId: "t1", category: "assignment", reason: "Waiting for your acceptance" },
+    { id: "a2", kind: "decision", targetId: "d1", category: "vote" },
+    { id: "a3", kind: "page", targetId: "Agent/Plan.md", category: "page-review" },
+    { id: "a4", kind: "page", targetId: "Notes/Plan.md", category: "page-revise" },
+    { id: "r".repeat(64), kind: "provided", category: "review-request", title: "acme/widgets #3", reason: "@maint asks for your review.", sender: "maint" },
+  ];
+  const entry = (row, read = false) => ({ ...row, read, rows: [{ ...row, read }] });
+  const activity = [
+    entry({ id: "m1", kind: "mention", category: "mention-candidate", reason: "mention", reminder: { kind: "task", targetId: "mention-record-1", category: "mention-candidate" } }),
+    entry({ id: "m2", kind: "mention", reason: "mention", path: "Notes/Now.md", origin: "Notes/Then.md", line: 4 }),
+    entry({ id: "m3", kind: "mention", reason: "mention", path: "Notes/Read.md", line: 9 }, true),
+    entry({ id: "c1", kind: "comment", reason: "comment-reply", topicKind: "document", topicId: "root-1", commentId: "c-1" }),
+    entry({ id: "c2", kind: "comment", reason: "comment-mention", category: "comment-mention", reminder: { kind: "task", targetId: "t9", commentId: "c-2", category: "comment-mention" } }),
+  ];
+  alice.plugin.publishSections("alice", todo, activity);
+  const counts = alice.plugin.sections();
+  assert.deepEqual(counts.todo, { tasks: 1, decisions: 1, reviews: 3, system: 0 });
+  assert.deepEqual(counts.activity, { mentions: 2, discussions: 2, progress: 0, edits: 0, notices: 0 });
+  assert.deepEqual({ tasks: counts.keys.tasks, decisions: counts.keys.decisions, reviews: counts.keys.reviews }, { tasks: ["task:t1"], decisions: ["decision:d1"], reviews: ["page:Agent/Plan.md", "page:Notes/Plan.md", `request:${"r".repeat(64)}`] });
+  assert.deepEqual(counts.keys.mentions, ["line:Notes/Now.md:4", "line:Notes/Then.md:4", "task:mention-record-1"], "an unread mention by its record and by the lines of its page, a moved page's old path included; a read one is not counted");
+  assert.deepEqual(counts.keys.discussions, ["topic:document:root-1", "topic:task:t9"]);
+  assert.deepEqual(counts.rows.mentions, { "line:Notes/Now.md:4": ["m2"], "line:Notes/Then.md:4": ["m2"], "task:mention-record-1": ["m1"] }, "the rows behind each key, so Board can mark them read when it handles the item");
+  assert.deepEqual(counts.rows.discussions, { "topic:document:root-1": ["c1"], "topic:task:t9": ["c2"] });
+});
+
+test("a new review round is a new to-do: an archived earlier round, even under the page's earlier path, does not archive it; the same round archived there does", () => {
+  const vault = memoryVault(), alice = device("alice", vault);
+  const { digest } = loader.createSandbox(HOST).require(core("markdown.js"));
+  const api = { moves: { version: 1, history: () => [{ from: "Old/Plan.md", to: "Notes/Plan.md" }] } };
+  const round2 = { id: digest(JSON.stringify(["alice", "page", "Notes/Plan.md", 2])), kind: "page", targetId: "Notes/Plan.md", category: "page-review", round: 2 };
+  alice.store.set(`a:${digest(JSON.stringify(["alice", "page", "Old/Plan.md"]))}`, 1700000000000);
+  assert.equal(alice.plugin.archivedAt(round2, alice.store, { api, actor: "alice" }), undefined, "round 1 archived before the move leaves round 2 waiting");
+  alice.store.set(`a:${digest(JSON.stringify(["alice", "page", "Old/Plan.md", 2]))}`, 1700000001000);
+  assert.equal(alice.plugin.archivedAt(round2, alice.store, { api, actor: "alice" }), 1700000001000, "round 2 archived before the move stays archived");
+});
+
 test("a notice read on the message board before its row reached the inbox stays read when the row arrives", async () => {
   const vault = memoryVault(), bob = device("bob", vault), alice = device("alice", vault);
   await bob.plugin.postNotice({ to: ["alice"], body: "Please look at the plan." });

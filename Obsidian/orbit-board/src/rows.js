@@ -55,6 +55,7 @@ function updateGroupHeader(entry, spec) {
   entry.handle.setCount(spec.count);
   const title = entry.header.querySelector(".orbit-ui-group-title");
   if (title && title.textContent !== spec.title) title.textContent = spec.title;
+  if (spec.tip) entry.header.title = spec.tip; else entry.header.removeAttribute("title");
   const folderText = spec.folder || "";
   if (folderText) {
     if (!entry.folderEl) {
