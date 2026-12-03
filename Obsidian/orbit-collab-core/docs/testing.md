@@ -194,15 +194,14 @@ Obsidian shows each window itself, and showing a window activates the applicatio
 the application the user was working in. So, before the first window is shown, the harness installs a small script in
 the host's main process (through `@electron/remote` and `vm.runInThisContext`). The script sets the opacity of every
 window to 0, makes the windows ignore the mouse, hides the application, makes `BrowserWindow.show()` show without
-activating, and treats every window that the instance creates later (the vault window, Settings, pop-out windows) the
-same way. A window that is shown by its constructor would still activate the application, so for 1.5 seconds around
-the creation of a window the activation policy is `prohibited`. It must not stay so: macOS force-quits an application
-that is neither regular nor allowed in the background after about 30 seconds (Background Task Management), which
-ended every host of an earlier version of this script. The page does not notice any of it: `document.visibilityState`
-stays `visible`, `document.hasFocus()` stays true, frames run at the display's rate, transitions and observers fire,
-timers are not throttled, and `Page.captureScreenshot` returns the full picture, so the scenarios that take
-screenshots run hidden as well. With `ORBIT_E2E_VISIBLE=1` the windows stay on screen, and a host takes the focus
-whenever one of its windows opens.
+activating and `focus()` do nothing, and treats every window that the instance creates later (the vault window,
+Settings, pop-out windows) the same way. It leaves the activation policy alone on purpose: macOS force-quits an
+application that is neither regular nor allowed in the background after about 30 seconds (Background Task
+Management), which ended the hosts of two earlier versions of this script. The page does not notice any of it:
+`document.visibilityState` stays `visible`, `document.hasFocus()` stays true, frames run at the display's rate,
+transitions and observers fire, timers are not throttled, and `Page.captureScreenshot` returns the full picture, so
+the scenarios that take screenshots run hidden as well. With `ORBIT_E2E_VISIBLE=1` the windows stay on screen, and a
+host takes the focus whenever one of its windows opens.
 
 Obsidian 1.15 opens its Settings in a separate window when community plugins are turned on. While that window is open
 it is the active window, and every dialog and menu opens there instead of in the vault window, which is why dialogs

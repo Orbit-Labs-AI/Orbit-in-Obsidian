@@ -9,7 +9,6 @@ export const OBSIDIAN_APP = process.env.ORBIT_E2E_OBSIDIAN_APP || '/Applications
 export const VISIBLE = process.env.ORBIT_E2E_VISIBLE === '1';
 export const VEIL_WAIT_MS = 4000;
 export const VEIL_POLL_MS = 40;
-export const VEIL_GUARD_MS = 1500;
 const HIDDEN = VISIBLE ? [] : ['-j'];
 const BINARY = process.platform === 'darwin' ? path.join(OBSIDIAN_APP, 'Contents/MacOS/Obsidian') : (process.env.ORBIT_E2E_OBSIDIAN_BIN || 'obsidian');
 export const PROCESS_POLL_MS = 250;
@@ -34,18 +33,14 @@ const runAsync = promisify(execFile);
 const VEIL_MAIN = `(() => {
   if (globalThis.__orbitE2eVeil) return true;
   const { app, BrowserWindow } = process.mainModule.require('electron');
-  let timer = null;
   const hide = () => { try { if (!app.isHidden()) app.hide(); } catch {} };
-  const release = () => { timer = null; try { app.setActivationPolicy('regular'); } catch {} hide(); };
-  const guard = () => { try { app.setActivationPolicy('prohibited'); } catch {} if (!timer) timer = setTimeout(release, ${VEIL_GUARD_MS}); };
   const veil = win => { try { win.setOpacity(0); win.setIgnoreMouseEvents(true); win.on('show', hide); } catch {} };
   BrowserWindow.prototype.show = BrowserWindow.prototype.showInactive;
   BrowserWindow.prototype.focus = function () {};
   app.focus = () => {};
   app.show = () => {};
   for (const win of BrowserWindow.getAllWindows()) veil(win);
-  app.on('browser-window-created', (event, win) => { guard(); veil(win); });
-  guard();
+  app.on('browser-window-created', (event, win) => veil(win));
   hide();
   globalThis.__orbitE2eVeil = true;
   return true;
