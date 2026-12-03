@@ -223,7 +223,7 @@ class OrbitPersonalPlugin extends Plugin {
     if (!this.layoutReady) return;
     if (!this.started) {
       await this.start();
-      if (!this.started) throw new Error(this.issues.startup || t("Orbit Personal is still starting. Try again in a moment."));
+      if (!this.started) throw new Error(this.issues.startup || t("Orbit in Obsidian Personal is still starting. Try again in a moment."));
       return;
     }
     await this.workspaceService.scan();
@@ -234,7 +234,7 @@ class OrbitPersonalPlugin extends Plugin {
     if (!this.layoutReady) return;
     if (!this.started) {
       await this.start();
-      if (!this.started) throw new Error(this.issues.startup || t("Orbit Personal is still starting. Try again in a moment."));
+      if (!this.started) throw new Error(this.issues.startup || t("Orbit in Obsidian Personal is still starting. Try again in a moment."));
       return;
     }
     await this.workspaceService.settle();
@@ -292,15 +292,15 @@ class OrbitPersonalPlugin extends Plugin {
   }
 
   assertActive() {
-    if (this.disposed) throw new Error(t("Orbit Personal is not running. Enable the plugin and try again."));
+    if (this.disposed) throw new Error(t("Orbit in Obsidian Personal is not running. Enable the plugin and try again."));
   }
   assertScope() {
     this.assertActive();
-    if (!this.workspaceStarted || !this.workspaceService?.started) throw new Error(t("Orbit Personal is still starting. Try again in a moment."));
+    if (!this.workspaceStarted || !this.workspaceService?.started) throw new Error(t("Orbit in Obsidian Personal is still starting. Try again in a moment."));
   }
   assertReady() {
     this.assertActive();
-    if (!this.started) throw new Error(this.issues.startup || t("Orbit Personal is still starting. Try again in a moment."));
+    if (!this.started) throw new Error(this.issues.startup || t("Orbit in Obsidian Personal is still starting. Try again in a moment."));
   }
 
   async request(request) {

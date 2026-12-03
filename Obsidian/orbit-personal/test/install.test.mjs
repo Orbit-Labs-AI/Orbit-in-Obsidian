@@ -36,7 +36,7 @@ describe("the installer", () => {
   });
   after(async () => { if (temp) await rm(temp, { recursive: true, force: true }); });
 
-  it("still refuses a vault with Orbit Collab's Orbit Comments, now that Orbit Personal has comments of its own, and the other plugins of the suite for shared vaults, changing nothing", async () => {
+  it("still refuses a vault with Orbit in Obsidian Team's Orbit Comments, now that Orbit in Obsidian Personal has comments of its own, and the other plugins of the suite for shared vaults, changing nothing", async () => {
     for (const id of SHARED_SUITE) {
       const vault = await vaultWith(`shared-${id}`, { [`.obsidian/plugins/${id}/manifest.json`]: JSON.stringify({ id, version: "0.1.0" }) });
       const result = await install(vault);
@@ -47,7 +47,7 @@ describe("the installer", () => {
     }
   });
 
-  it("installs into a vault that holds Orbit Personal's own comments and leaves them as they are", async () => {
+  it("installs into a vault that holds Orbit in Obsidian Personal's own comments and leaves them as they are", async () => {
     const event = JSON.stringify({ schema: 1, id: "00000001-0000-4000-8000-000000000000", entity: "comment", entityId: "00000002-0000-4000-8000-000000000000", at: "2026-12-03T10:00:00.000Z", parents: [], patch: { text: "A comment" } });
     const rel = "Orbit/data/comments/2026-12/00000001-0000-4000-8000-000000000000.json";
     const vault = await vaultWith("personal", { [rel]: event, "Notes/Plan.md": "# Plan\n" });

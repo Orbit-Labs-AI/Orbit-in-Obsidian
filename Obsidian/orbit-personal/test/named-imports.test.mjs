@@ -215,7 +215,7 @@ function personalSources() {
   return files.sort();
 }
 
-describe("named imports of Orbit Personal", () => {
+describe("named imports of Orbit in Obsidian Personal", () => {
   it("every name that a Personal module destructures from a relative require exists in the exports of the module it names", () => {
     const { problems, checked, unreadable } = createImportCheck()(personalSources(), OBSIDIAN_ROOT);
     assert.deepEqual(problems, []);

@@ -26,7 +26,7 @@ const reload = async host => {
   await host.eval(async () => { await window.app.plugins.disablePlugin('orbit-personal'); return true; });
   await sleep(500);
   await host.eval(async () => { await window.app.plugins.enablePlugin('orbit-personal'); return true; });
-  await host.waitFor(() => window.app.plugins.plugins['orbit-personal']?.api?.status?.().state === 'ready', [], { timeout: 60000, label: 'Orbit Personal ready again' });
+  await host.waitFor(() => window.app.plugins.plugins['orbit-personal']?.api?.status?.().state === 'ready', [], { timeout: 60000, label: 'Orbit in Obsidian Personal ready again' });
 };
 
 export async function run(env, built, run, results) {
@@ -43,7 +43,7 @@ export async function run(env, built, run, results) {
         plugins: [...modal.querySelectorAll('[data-plugin]')].map(item => item.dataset.plugin), steps: [...modal.querySelectorAll('[data-step]')].map(item => item.dataset.step),
         actions: [...modal.querySelectorAll('button[data-action]')].map(item => item.dataset.action), focusInside: modal.contains(document.activeElement) };
     });
-    run.check('On a vault where Orbit Personal starts for the first time, the guide opens by itself as a labelled dialog with the five plugins and the first steps', appeared === true && facts?.role === 'dialog' && facts.modal === 'true' && facts.title === '新手指南'
+    run.check('On a vault where Orbit in Obsidian Personal starts for the first time, the guide opens by itself as a labelled dialog with the five plugins and the first steps', appeared === true && facts?.role === 'dialog' && facts.modal === 'true' && facts.title === '新手指南'
       && facts.plugins.join() === 'orbit-personal,orbit-board,orbit-notify,orbit-split-explorer,orbit-pdf' && facts.steps.join() === 'task,notify,history,agents' && facts.actions.includes('close'), { appeared, facts });
     run.check('Opening it records only that it was shown', await settledRecord(built.fresh, 'shown') === 'shown', await recorded(built.fresh));
     await viewport(fresh, 1200, 860);
@@ -92,7 +92,7 @@ export async function run(env, built, run, results) {
     const existing = await launch(device(env, 'existing', 1, built.existing), { shots }); hosts.push(existing);
     await sleep(4000);
     const existingOpen = await guideOpen(existing), existingValue = await settledRecord(built.existing, 'existing');
-    run.check('On a vault that held Orbit Personal before (an update), the guide stays closed and that is recorded', !existingOpen && existingValue === 'existing', { existingOpen, existingValue });
+    run.check('On a vault that held Orbit in Obsidian Personal before (an update), the guide stays closed and that is recorded', !existingOpen && existingValue === 'existing', { existingOpen, existingValue });
     await existing.eval(() => window.app.commands.executeCommandById('orbit-personal:open-guide'));
     const existingCommand = await waitGuide(existing, 'the guide on the updated vault').then(() => true, error => error.message);
     run.check('There the command opens it too', existingCommand === true, existingCommand);

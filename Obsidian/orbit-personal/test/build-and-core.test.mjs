@@ -170,7 +170,7 @@ function makeMemoryVault() {
   };
 }
 
-describe("Orbit Personal build boundary & core checks", () => {
+describe("Orbit in Obsidian Personal build boundary & core checks", () => {
   it("allows the words comment and 评论 for the comment feature and keeps every other banned word banned, in the build and in the catalog check", () => {
     for (const banned of [BUILD_BANNED, PERSONAL_BANNED_WORDING]) {
       for (const allowed of ["Comment on the selection", "3 comments", "添加评论", "评论"]) assert.equal(banned.test(allowed), false, allowed);
@@ -178,7 +178,7 @@ describe("Orbit Personal build boundary & core checks", () => {
     }
   });
 
-  it("lets only Orbit Personal's Git reader start a process, and only the listed Collab modules into a bundle", () => {
+  it("lets only Orbit in Obsidian Personal's Git reader start a process, and only the listed Collab modules into a bundle", () => {
     assert.deepEqual(PROCESS_MODULES, { "orbit-personal": ["orbit-core/node/git-history.js"] });
     assert.deepEqual(processProblems("orbit-personal", [["orbit-core/node/git-history.js", "require('node:child_process')"], ["orbit-core/collab/changes.js", "require('../node/git-history')"]]), []);
     assert.deepEqual(processProblems("orbit-personal", [["orbit-core/collab/journal.js", "require('node:child_process')"]]), ["orbit-core/collab/journal.js"]);

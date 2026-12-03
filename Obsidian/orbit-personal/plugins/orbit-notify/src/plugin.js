@@ -246,7 +246,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   async takeSnapshot(api) {
     if (!this.current(api)) {
       const failure = this.startFailure(api);
-      throw failure ? new Error(failure) : notReady(t("Orbit Personal is still starting. Your to-dos appear once it is ready."));
+      throw failure ? new Error(failure) : notReady(t("Orbit in Obsidian Personal is still starting. Your to-dos appear once it is ready."));
     }
     await this.ensureStore(api);
     let listed;
@@ -426,7 +426,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   async completeTask(id) {
     const api = this.provider();
-    if (!this.current(api)) throw new Error(t("Orbit Personal is still starting. Try again in a moment."));
+    if (!this.current(api)) throw new Error(t("Orbit in Obsidian Personal is still starting. Try again in a moment."));
     const task = record(api, "task", id);
     if (!task) throw new Error(t("This task is no longer available."));
     await api.request({ operation: "task.update", id, patch: { status: "done" }, expectedHeads: task.heads });
@@ -464,7 +464,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   async reviewRequest(input) {
     if (!this.delivery) throw new Error("Orbit Notify is not loaded, so no notice was recorded.");
     const api = this.provider();
-    if (!this.current(api)) throw new Error("Orbit Personal is not ready yet, so no notice was recorded. Try again in a moment.");
+    if (!this.current(api)) throw new Error("Orbit in Obsidian Personal is not ready yet, so no notice was recorded. Try again in a moment.");
     const summary = typeof input.summary === "string" ? input.summary.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim() : "";
     if (!summary || summary.length > SUMMARY_CHARS) throw new Error(`summary must be 1–${SUMMARY_CHARS} characters.`);
     const list = (name, max) => {

@@ -1,8 +1,8 @@
-# Orbit Personal
+# Orbit in Obsidian Personal
 
 English | [简体中文](./README.zh-CN.md)
 
-Orbit Personal is five Obsidian plugins for one person's vault: tasks, reviews of pages that your agents wrote, to-dos with due-date banners, the history of each note, the comments of your agents on your notes, a view of what changed in the vault, a file explorer split into your own notes and your agents' files, and an export to PDF that looks like the note on screen.
+Orbit in Obsidian Personal is five Obsidian plugins for one person's vault: tasks, reviews of pages that your agents wrote, to-dos with due-date banners, the history of each note, the comments of your agents on your notes, a view of what changed in the vault, a file explorer split into your own notes and your agents' files, and an export to PDF that looks like the note on screen.
 
 Every task, review and notification in it is yours. So nothing names a person: there are no accounts, no assignees or authors, and an `@name` in a note is plain text. The vault does not have to be a Git repository, and syncing stays with whatever you already use, such as Obsidian Sync.
 
@@ -10,7 +10,7 @@ Every task, review and notification in it is yours. So nothing names a person: t
 
 | Plugin | In Obsidian's list | What it does |
 | --- | --- | --- |
-| `orbit-personal` | Orbit Personal | The record service behind the other plugins: it keeps your tasks, reminders, reviews and comments in the vault, shows the history of each note and answers your agents' requests. Also the text width slider in the status bar and the getting started guide. |
+| `orbit-personal` | Orbit in Obsidian Personal | The record service behind the other plugins: it keeps your tasks, reminders, reviews and comments in the vault, shows the history of each note and answers your agents' requests. Also the text width slider in the status bar and the getting started guide. |
 | `orbit-board` | Orbit Board | Your tasks in list, table, board and whiteboard layouts, with subtasks, due dates, priorities, projects and relations; the checkboxes of your notes; the pages that wait for your review. |
 | `orbit-notify` | Orbit Notify | To-dos for tasks that are due soon or overdue and for pages that wait for your review, with system banners; notices from your agents; the comments and replies your agents write on your notes; **My activity**, a view of what changed in the vault. |
 | `orbit-split-explorer` | Orbit Split View | The file explorer in a Human and an Agent section over the same folders, with a row of icons for your top-level folders, drops that move files, archiving and an undo history. |
@@ -20,9 +20,9 @@ Every task, review and notification in it is yours. So nothing names a person: t
 
 - Obsidian desktop 1.14 or newer (the plugins are desktop only). Obsidian 1.15.0 on macOS is the version this release was checked on; Windows and Linux are not checked.
 - Node.js 22.19 or newer, to build and install from this repository. No other dependency, no network access.
-- A vault that does not run the Orbit suite for shared vaults (Orbit Collab). The installer refuses a vault that has Orbit Sync, Orbit Decisions, Orbit Comments, Orbit Projects or Orbit Identity. Orbit Personal keeps comments of its own, so Orbit Collab's Orbit Comments stays refused.
+- A vault that does not run the Orbit suite for shared vaults (Orbit in Obsidian Team). The installer refuses a vault that has Orbit Sync, Orbit Decisions, Orbit Comments, Orbit Projects or Orbit Identity. Orbit in Obsidian Personal keeps comments of its own, so Orbit in Obsidian Team's Orbit Comments stays refused.
 - Git, only if you want the versions that Git keeps in the history of a note.
-- No folder named `Orbit` at the top of the vault, unless Orbit Personal created it: the plugins keep their files there.
+- No folder named `Orbit` at the top of the vault, unless Orbit in Obsidian Personal created it: the plugins keep their files there.
 
 ## Install
 
@@ -40,7 +40,7 @@ The installer copies `main.js`, `manifest.json` and `styles.css` of each plugin 
 
 | Option | Effect | Default |
 | --- | --- | --- |
-| `--enable` | Adds the five plugins to `community-plugins.json`; restart Obsidian to load them. Without it, turn them on in **Settings → Community plugins**, Orbit Personal first. | off |
+| `--enable` | Adds the five plugins to `community-plugins.json`; restart Obsidian to load them. Without it, turn them on in **Settings → Community plugins**, Orbit in Obsidian Personal first. | off |
 | `--projects <folder>` | The folder whose subfolders Board offers as projects of a task. | every top-level folder is offered |
 | `--exclude <folder>` | A folder whose notes are not read for checkboxes; repeat it for several. You can change this later in Board (**Scan scope…**). | none |
 | `--from <folder>` | Where the built plugins are. | `dist/` |
@@ -63,7 +63,7 @@ Version 0.0.1 kept its records in a folder named `Collaboration/` and your task 
 
 ### Getting started
 
-The first time Orbit Personal starts in a vault, a short guide shows the plugins that arrived and your first steps: a task, what needs you in Notify, the history of a note and your agents, each with a button that takes you there. It opens by itself once; after you close it, open it again with the command **Open the getting started guide** or in Orbit Personal's settings (**Getting started**). A vault that held Orbit Personal before is not interrupted by an update.
+The first time Orbit in Obsidian Personal starts in a vault, a short guide shows the plugins that arrived and your first steps: a task, what needs you in Notify, the history of a note and your agents, each with a button that takes you there. It opens by itself once; after you close it, open it again with the command **Open the getting started guide** or in Orbit in Obsidian Personal's settings (**Getting started**). A vault that held Orbit in Obsidian Personal before is not interrupted by an update.
 
 ### Tasks
 
@@ -87,7 +87,7 @@ Board's **Reviews** tab, a to-do in Notify and Split View's review list show the
 
 ### History of a note
 
-**Show the history of this note** (in a note's menu, the file explorer's menu and the command list) opens the versions of the note in one timeline, newest first, with the comparison that Orbit Collab shows for its edit history: the words added and removed, the properties changed, one column or side by side, and **Highlight in the note**. The versions come from what already keeps them:
+**Show the history of this note** (in a note's menu, the file explorer's menu and the command list) opens the versions of the note in one timeline, newest first, with the comparison that Orbit in Obsidian Team shows for its edit history: the words added and removed, the properties changed, one column or side by side, and **Highlight in the note**. The versions come from what already keeps them:
 
 - **Git**: every commit that changed the note, also across renames, and **Not committed** for what changed since the last commit. The vault may be the repository or a folder inside one. Orbit only reads Git (`git rev-parse`, `git log`, `git cat-file`, `git check-ignore`) and never writes into the repository; a note that Git ignores, or a vault without a repository, has no Git versions.
 - **Obsidian Sync**: the versions that Sync keeps of the note, also across renames, each read when you open it. When Sync cannot answer, the page says so and shows the other sources.
@@ -105,7 +105,7 @@ You and your agents comment on a passage of a note: a sentence, several paragrap
 - Orbit Notify's **Comments** tab lists every comment and reply that your agents wrote, newest first and unread first, with the passage and its place (the note, the heading and the line). **Reply** answers as you, **Resolve** resolves the thread, and a click opens the note with the passage selected. Read marks follow you to your other devices.
 - A thread follows its note when you rename or move the note in Obsidian. A deleted note keeps its threads.
 - Every note takes comments, in archive and private folders too. Only Orbit's own files under `Orbit/` and a note whose path holds a `#` or a name that starts or ends with a dot take none.
-- The margin's width and folding are kept in Orbit Personal's settings file; "show resolved" is kept per device.
+- The margin's width and folding are kept in Orbit in Obsidian Personal's settings file; "show resolved" is kept per device.
 
 ### To-dos and banners
 
@@ -175,7 +175,7 @@ Orbit PDF exports a note to a PDF that looks like the note on screen. **Export t
 - **Several notes.** A folder or a selection becomes one PDF, or one PDF for each note.
 - **Scripts.** `app.plugins.plugins["orbit-pdf"].exportFile("Folder/Note.md", "/path/note.pdf", { pageSize: "A5", pageRange: "2-5" })` exports without the dialog.
 
-Orbit PDF writes nothing into your vault: the PDF goes where you save it, and the options you used last stay in the plugin's `data.json`. It brings the interface kit for its dialog itself and takes the interface language from the record service, so Orbit Personal must be on.
+Orbit PDF writes nothing into your vault: the PDF goes where you save it, and the options you used last stay in the plugin's `data.json`. It brings the interface kit for its dialog itself and takes the interface language from the record service, so Orbit in Obsidian Personal must be on.
 
 ### Agents
 
@@ -201,7 +201,7 @@ A request is one JSON object, for example `{"operation":"task.create","values":{
 
 No request carries a name: there is nobody else to name.
 
-The comment requests take Orbit Collab's parameters and give its answers and error codes, so one agent works in both editions. A passage is chosen by a selector: `{"quote", "prefix", "suffix", "occurrence"}` (an exact quote), `{"start": {"quote"}, "end": {"quote"}}` (from one quote to another, across paragraphs and headings), `{"lines": {"from", "to"}}`, `{"heading": [titles]}` (a heading with its section), `{"block": {"kind", "heading", "occurrence"}}` (an image, a formula, a code block or another structure as a whole) or `{"document": true}`. A selector that matches several places fails with `ORBIT_COMMENT_SELECTOR_AMBIGUOUS` and lists the candidates, one that matches none with `ORBIT_COMMENT_SELECTOR_NOT_FOUND`; `comment.select` tries a selector without writing. Every write names the agent, `"agent": {"harness": "Claude Code", "model": "Opus 5.5"}`, and Orbit records the comment as written by that agent for you; a request cannot choose the writers. `comment.reply` and `comment.state` take the `expectedHeads` of the comment they change, as `comment.thread` returned them, and fail with `CONFLICT` when it changed since. For example:
+The comment requests take Orbit in Obsidian Team's parameters and give its answers and error codes, so one agent works in both editions. A passage is chosen by a selector: `{"quote", "prefix", "suffix", "occurrence"}` (an exact quote), `{"start": {"quote"}, "end": {"quote"}}` (from one quote to another, across paragraphs and headings), `{"lines": {"from", "to"}}`, `{"heading": [titles]}` (a heading with its section), `{"block": {"kind", "heading", "occurrence"}}` (an image, a formula, a code block or another structure as a whole) or `{"document": true}`. A selector that matches several places fails with `ORBIT_COMMENT_SELECTOR_AMBIGUOUS` and lists the candidates, one that matches none with `ORBIT_COMMENT_SELECTOR_NOT_FOUND`; `comment.select` tries a selector without writing. Every write names the agent, `"agent": {"harness": "Claude Code", "model": "Opus 5.5"}`, and Orbit records the comment as written by that agent for you; a request cannot choose the writers. `comment.reply` and `comment.state` take the `expectedHeads` of the comment they change, as `comment.thread` returned them, and fail with `CONFLICT` when it changed since. For example:
 
 ```json
 {"operation":"comment.post","path":"Notes/Plan.md","selector":{"start":{"quote":"First paragraph"},"end":{"quote":"Late delivery"}},"text":"Is the budget final?","agent":{"harness":"Claude Code","model":"Opus 5.5"}}
@@ -233,11 +233,11 @@ Orbit/
 - **`.split-explorer`** at the vault root: your rules for the Agent section, written when you save the split. It is the one Orbit file outside `Orbit/`, so that every device shows the same split.
 - Task history and Split View's history are kept for 24 months; each device removes its own older files.
 
-No file that the plugins write holds a person's name or an account; a comment that an agent wrote records the agent program (its harness and model). The plugins make no network request. The one program they start is `git`, which Orbit Personal runs to read the history of a note, through one module; the build refuses any other module that names Node's `child_process` module.
+No file that the plugins write holds a person's name or an account; a comment that an agent wrote records the agent program (its harness and model). The plugins make no network request. The one program they start is `git`, which Orbit in Obsidian Personal runs to read the history of a note, through one module; the build refuses any other module that names Node's `child_process` module.
 
 ## Settings
 
-- **Orbit Personal**: language (Simplified Chinese by default, or English), **Getting started** (opens the guide), local reminders, and the text width slider. The slider is inspired by [Editor Width Slider](https://github.com/MugishoMp/obsidian-editor-width-slider) by MugishoMp (MIT); written anew for the suite. Notes that already carry Editor Width Slider's `editor-width` keep their width.
+- **Orbit in Obsidian Personal**: language (Simplified Chinese by default, or English), **Getting started** (opens the guide), local reminders, and the text width slider. The slider is inspired by [Editor Width Slider](https://github.com/MugishoMp/obsidian-editor-width-slider) by MugishoMp (MIT); written anew for the suite. Notes that already carry Editor Width Slider's `editor-width` keep their width.
 - **Orbit Board**: no settings tab. View choices (layout, grouping, sorting, fields, filters) are kept per device; **Scan scope…** in Board's More menu chooses the folders that are read for checkboxes. `projectRoot` in the plugin's `data.json` (the installer's `--projects`) names the folder whose subfolders are offered as projects.
 - **Orbit Notify**: system banners, the banner test, what a click opens, **Show my activity on start**, previews in banners, and one switch each for banners about page reviews and about agent notices.
 - **Orbit Split View**: the folders and icons of the panes, the Agent rules, the archive folder and the history.
@@ -261,7 +261,7 @@ No file that the plugins write holds a person's name or an account; a comment th
 
 ## How it is built
 
-`../orbit-core/` holds the shared runtime, UI, Markdown, stats, locale and build helpers in `personal` capability mode, `core/` holds Personal-specific helpers, and `plugins/<id>/` holds each plugin. `build.mjs` bundles them without comments and with their text escaped to ASCII, after proving that each module's program is unchanged; it verifies translation catalog coverage and refuses a bundle that can start a process other than through the Git reader of the history, an interface text that names a person or a shared feature, and a plugin stylesheet that repeats a rule of the interface kit. The kit's styles are not in the plugins' `styles.css` files: the shared code adds them to each window once, for all five plugins, and removes them when the last plugin is turned off. Orbit Personal was derived from Orbit Collab 0.1.0-dev.6 and keeps its own storage and product rules in [docs/design.md](docs/design.md); [docs/development.md](./docs/development.md) explains how to change, check and release it.
+`../orbit-core/` holds the shared runtime, UI, Markdown, stats, locale and build helpers in `personal` capability mode, `core/` holds Personal-specific helpers, and `plugins/<id>/` holds each plugin. `build.mjs` bundles them without comments and with their text escaped to ASCII, after proving that each module's program is unchanged; it verifies translation catalog coverage and refuses a bundle that can start a process other than through the Git reader of the history, an interface text that names a person or a shared feature, and a plugin stylesheet that repeats a rule of the interface kit. The kit's styles are not in the plugins' `styles.css` files: the shared code adds them to each window once, for all five plugins, and removes them when the last plugin is turned off. Orbit in Obsidian Personal was derived from Orbit Collab 0.1.0-dev.6 and keeps its own storage and product rules in [docs/design.md](docs/design.md); [docs/development.md](./docs/development.md) explains how to change, check and release it.
 
 ## Checks
 

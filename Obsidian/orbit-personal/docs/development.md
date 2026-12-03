@@ -1,10 +1,10 @@
-# Orbit Personal: development
+# Orbit in Obsidian Personal: development
 
-How Orbit Personal is built, changed, checked and released. The user guide is the [README](../README.md); [design.md](design.md) holds what the product is and the rules its code follows; the repository's [release workflow](../../../docs/releases.md) holds the version and publication rules.
+How Orbit in Obsidian Personal is built, changed, checked and released. The user guide is the [README](../README.md); [design.md](design.md) holds what the product is and the rules its code follows; the repository's [release workflow](../../../docs/releases.md) holds the version and publication rules.
 
 ## The source tree
 
-Since 0.0.6, Orbit Personal, Orbit Collab and standalone local offline mode share one single-source implementation in `../orbit-core/` for runtime capabilities, UI kit/widgets/charts/windowed lists, the statistics dashboard (`stats/stats-view.js`, `stats/stats-widgets.js`, `stats/stats.js`), the task-graph DAG engine (`tasks/task-graph.js`), the Split Explorer core and stylesheet (`split-explorer/*.js`, `styles/split-explorer.css`), locales and deterministic bundling. Do not duplicate or shadow those modules inside `core/` or `plugins/*/src/`; keep shared feature and performance upgrades in `Obsidian/orbit-core/` and sync `Obsidian/orbit-core/` across release branches with `npm run sync:core` (`node ../../scripts/sync-orbit-core.mjs --from orbit-collab`).
+Since 0.0.6, Orbit in Obsidian Personal, Orbit in Obsidian Team and standalone local offline mode share one single-source implementation in `../orbit-core/` for runtime capabilities, UI kit/widgets/charts/windowed lists, the statistics dashboard (`stats/stats-view.js`, `stats/stats-widgets.js`, `stats/stats.js`), the task-graph DAG engine (`tasks/task-graph.js`), the Split Explorer core and stylesheet (`split-explorer/*.js`, `styles/split-explorer.css`), locales and deterministic bundling. Do not duplicate or shadow those modules inside `core/` or `plugins/*/src/`; keep shared feature and performance upgrades in `Obsidian/orbit-core/` and sync `Obsidian/orbit-core/` across release branches with `npm run sync:core` (`node ../../scripts/sync-orbit-core.mjs --from orbit-collab`).
 
 | Part | Holds |
 | --- | --- |
@@ -48,14 +48,14 @@ A module that only one plugin uses lives in that plugin's `src/`. Modules reach 
 
 ## Checking a build in Obsidian
 
-A build is checked in an isolated Obsidian (its own HOME, profile and debug port) on a synthetic vault, never in a person's vault. The host launcher of the Orbit suite for shared vaults (`Obsidian/orbit-collab-core/e2e/host.mjs`) starts and stops such a host; its fixtures and scenarios assume Git and are not used. Orbit Personal's own scenarios are in `e2e/`:
+A build is checked in an isolated Obsidian (its own HOME, profile and debug port) on a synthetic vault, never in a person's vault. The host launcher of the Orbit suite for shared vaults (`Obsidian/orbit-collab-core/e2e/host.mjs`) starts and stops such a host; its fixtures and scenarios assume Git and are not used. Orbit in Obsidian Personal's own scenarios are in `e2e/`:
 
 ```sh
 ORBIT_E2E_PORT_BASE=9700 ORBIT_E2E_TMP=/private/tmp/orbit-e2e-personal node e2e/run.mjs [history] [comments] [guide] [--keep]
 ```
 
 - `ORBIT_E2E_PORT_BASE` is the first of ten free ports; `ORBIT_E2E_TMP` a folder outside any Git work tree and any vault. Each run builds the plugins into a new environment there, makes its vaults, starts the hosts, and writes `results/results.json` (every check with its evidence), the screenshots and the Obsidian logs into it.
-- `history`: the history page on a vault inside a Git repository (commits, a rename, changes not committed, an ignored and an untracked note), File recovery's snapshots, a stand-in for Obsidian Sync's interface, and a vault without a repository. `comments`: agents' comments through the request channel, Notify's rows, a rename, and two vaults that exchange their comment files. `guide`: the getting started guide on a new vault and on a vault that held Orbit Personal before.
+- `history`: the history page on a vault inside a Git repository (commits, a rename, changes not committed, an ignored and an untracked note), File recovery's snapshots, a stand-in for Obsidian Sync's interface, and a vault without a repository. `comments`: agents' comments through the request channel, Notify's rows, a rename, and two vaults that exchange their comment files. `guide`: the getting started guide on a new vault and on a vault that held Orbit in Obsidian Personal before.
 - The vaults keep deleted files in their own `.trash` (`trashOption: "local"`), never in the system's trash, and start with the guide closed except in `guide`.
 - A host never gets window focus, so Obsidian's `activeWindow` can stay on another window, such as the Settings window, and keys then go to that window: make the main window active before pressing keys in it.
 
@@ -68,7 +68,7 @@ ORBIT_E2E_PORT_BASE=9700 ORBIT_E2E_TMP=/private/tmp/orbit-e2e-personal node e2e/
 
 ## Releasing
 
-Orbit Personal is its own tool: branch `orbit-personal`, tag `orbit-personal-v<version>`, a version-release pull request to `main` with a merge commit, as the [release workflow](../../../docs/releases.md) describes. A release raises the last number of the version in `package.json`, `suite.json` and the five manifests together and dates the changelog sections in both languages.
+Orbit in Obsidian Personal is its own tool: branch `orbit-personal`, tag `orbit-personal-v<version>`, a version-release pull request to `main` with a merge commit, as the [release workflow](../../../docs/releases.md) describes. A release raises the last number of the version in `package.json`, `suite.json` and the five manifests together and dates the changelog sections in both languages.
 
 The GitHub Release attaches one archive, `orbit-personal-<version>.zip`, built from the tagged commit: `install.mjs`, both READMEs, the license and `dist/` with the five plugin folders, `agent.mjs` and `suite.json`.
 

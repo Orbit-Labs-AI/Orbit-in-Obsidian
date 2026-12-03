@@ -32,7 +32,7 @@ async function setup() {
 const offsets = quote => { const text = normalized(TEXT), from = text.indexOf(quote); return { from, to: from + quote.length }; };
 const failure = async promise => { try { await promise; return "resolved"; } catch (error) { return error.code || error.message; } };
 
-describe("the comment interface of Orbit Personal (the core's comment API)", () => {
+describe("the comment interface of Orbit in Obsidian Personal (the core's comment API)", () => {
   it("captures a selection and saves the person's comment with the passage's range and origin, naming only the person", async () => {
     const { ui, store } = await setup();
     const { from, to } = offsets("First paragraph about the budget.");

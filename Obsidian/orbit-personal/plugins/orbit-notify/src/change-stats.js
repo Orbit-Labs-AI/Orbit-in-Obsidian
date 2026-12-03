@@ -17,7 +17,7 @@ const MONTH_FILE = /^(\d{4}-(?:0[1-9]|1[0-2]))\.json$/, DAY_KEY = /^\d{4}-(?:0[1
 const PAGE_KEY = /^[0-9a-z]{1,7}$/;
 const SIDES = Object.freeze(["local", "outside"]), REVIEW_STEPS = Object.freeze(["requested", "approved", "changes"]);
 const READING = "Orbit is still reading your notes: the vault's word count and the days before the statistics began fill in when it is done.";
-const LATER = "These statistics were written by a later version of Orbit Personal; this version leaves them as they are.";
+const LATER = "These statistics were written by a later version of Orbit in Obsidian Personal; this version leaves them as they are.";
 const DRAWING = /\.excalidraw\.md$/i, DRAWING_PROPERTY = /^excalidraw-plugin[ \t]*:/m;
 const isMarkdown = path => /\.md$/i.test(String(path || ""));
 const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);

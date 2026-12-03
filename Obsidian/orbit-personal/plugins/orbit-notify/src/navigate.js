@@ -33,7 +33,7 @@ class Navigation {
   }
   requireComments() {
     const api = this.commentsApi();
-    if (!api) throw new Error(t("Orbit Personal is still starting. Try again in a moment."));
+    if (!api) throw new Error(t("Orbit in Obsidian Personal is still starting. Try again in a moment."));
     return api;
   }
   async openComment(row) {

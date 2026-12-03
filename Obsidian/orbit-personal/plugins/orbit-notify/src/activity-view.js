@@ -558,7 +558,7 @@ class Activity {
     if (going()) throw new Error(t("Orbit Notify is unloading."));
     const store = await this.ensureStore();
     if (going()) throw new Error(t("Orbit Notify is unloading."));
-    if (!store || store.memory) throw new Error(t("Orbit Personal is still starting. Try again in a moment."));
+    if (!store || store.memory) throw new Error(t("Orbit in Obsidian Personal is still starting. Try again in a moment."));
     store.setMany({ "visit:at": Math.min(at, Date.now()) });
   }
   async openActivityItem(row, event = null) {

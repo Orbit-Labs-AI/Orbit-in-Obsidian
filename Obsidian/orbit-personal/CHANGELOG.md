@@ -2,9 +2,9 @@
 
 English | [简体中文](./CHANGELOG.zh-CN.md)
 
-All notable changes to Orbit Personal are recorded here. Versions follow the repository's [release workflow](../../docs/releases.md).
+All notable changes to Orbit in Obsidian Personal are recorded here. Versions follow the repository's [release workflow](../../docs/releases.md).
 
-Earlier versions: [0.0.1 to 0.0.8](CHANGELOG-0.0.md).
+Earlier versions: [0.0.1 to 0.0.8](CHANGELOG-0.0.md). Until 0.1.0 the product was called Orbit Collab, and its Personal edition Orbit Personal.
 
 ## Unreleased
 
@@ -13,23 +13,23 @@ Your notes get comments and a history: you and your agents comment on any passag
 ### Highlights
 
 - **Comments**: Select a passage, or use structure mode for a whole paragraph, list, code block, table, formula or image, and write in the margin beside it. Reply, edit, resolve, reopen and delete in the thread; the Comments sidebar lists a note's threads with filters.
-- **History**: **Show the history of this note** opens one timeline of the versions that Git, Obsidian Sync and File recovery keep, with the detailed comparison of Orbit Collab's edit history.
+- **History**: **Show the history of this note** opens one timeline of the versions that Git, Obsidian Sync and File recovery keep, with the detailed comparison of Orbit in Obsidian Team's edit history.
 - **Agents**: Agents comment, reply, resolve and reopen for you through the request channel; their comments carry the tags @Harness/Model and @Agent, yours show 你 (You).
 
 ### Added
 
-- **Orbit Personal**: Comments on notes, kept as one file per change under `Orbit/data/comments/`, so two of your devices never write the same file. A thread follows its note when you rename or move it in Obsidian; a deleted note keeps its threads. Commands **Comment on selected source text** (Mod+Shift+M), **Comment on a structure** (Mod+Shift+K), **Comment on active document**, **Show comments in the sidebar** and **Show comments in the margin**.
-- **Orbit Personal**: Every note has a comment margin with two page buttons, its comments and its history; in a narrow pane the margin folds into the two buttons.
-- **Orbit Personal**: The history page of a note: Git commits (also across renames) and the changes not committed yet, Obsidian Sync's versions, and File recovery's snapshots, in one timeline with each version's source and a filter by source. A note without versions says what would give it one. Open it from a note's menu, the file explorer's menu or the command list.
-- **Orbit Personal**: A getting started guide opens once in a vault where Orbit Personal starts for the first time: the plugins that arrived and your first steps. It never interrupts an update; **Open the getting started guide** and **Getting started** in the settings open it again.
+- **Orbit in Obsidian Personal**: Comments on notes, kept as one file per change under `Orbit/data/comments/`, so two of your devices never write the same file. A thread follows its note when you rename or move it in Obsidian; a deleted note keeps its threads. Commands **Comment on selected source text** (Mod+Shift+M), **Comment on a structure** (Mod+Shift+K), **Comment on active document**, **Show comments in the sidebar** and **Show comments in the margin**.
+- **Orbit in Obsidian Personal**: Every note has a comment margin with two page buttons, its comments and its history; in a narrow pane the margin folds into the two buttons.
+- **Orbit in Obsidian Personal**: The history page of a note: Git commits (also across renames) and the changes not committed yet, Obsidian Sync's versions, and File recovery's snapshots, in one timeline with each version's source and a filter by source. A note without versions says what would give it one. Open it from a note's menu, the file explorer's menu or the command list.
+- **Orbit in Obsidian Personal**: A getting started guide opens once in a vault where Orbit in Obsidian Personal starts for the first time: the plugins that arrived and your first steps. It never interrupts an update; **Open the getting started guide** and **Getting started** in the settings open it again.
 - **Notify**: A **Comments** tab lists the comments and replies your agents write on your notes, unread first, with the passage and its place; **Reply** answers as you, **Resolve** resolves, and a click opens the note with the passage selected.
 
 ### Changed
 
-- **Orbit Personal**: The installer still refuses a vault that runs Orbit Collab's Orbit Comments, now that Orbit Personal keeps comments of its own.
-- **Developers and agents**: New requests `comment.threads`, `comment.thread`, `comment.select`, `comment.post`, `comment.reply` and `comment.state`, with Orbit Collab's parameters, answers and error codes; a write names the agent (`{"harness", "model"}`) and changes take the `expectedHeads` they read. Comment records use Orbit Collab's one format (writers, origin and range in every record).
-- **Developers and agents**: Orbit Personal starts one program, `git`, and only with read commands, to read a note's history; the build refuses `child_process` in any other module or bundle. The comment interface comes from the shared `orbit-core/comments` with a Personal adapter, and the bundle carries exactly the shared modules that `docs/design.md` lists.
-- **Developers and agents**: The shared core is synced from Orbit Collab's integrated tree. The offline tests grow from 64 to 103, and hidden end-to-end scenarios in `e2e/` cover the history page, comments, the guide, the margin, the thread view and the update from 0.0.8.
+- **Orbit in Obsidian Personal**: The installer still refuses a vault that runs Orbit in Obsidian Team's Orbit Comments, now that Orbit in Obsidian Personal keeps comments of its own.
+- **Developers and agents**: New requests `comment.threads`, `comment.thread`, `comment.select`, `comment.post`, `comment.reply` and `comment.state`, with Orbit in Obsidian Team's parameters, answers and error codes; a write names the agent (`{"harness", "model"}`) and changes take the `expectedHeads` they read. Comment records use Orbit in Obsidian Team's one format (writers, origin and range in every record).
+- **Developers and agents**: Orbit in Obsidian Personal starts one program, `git`, and only with read commands, to read a note's history; the build refuses `child_process` in any other module or bundle. The comment interface comes from the shared `orbit-core/comments` with a Personal adapter, and the bundle carries exactly the shared modules that `docs/design.md` lists.
+- **Developers and agents**: The shared core is synced from Orbit in Obsidian Team's integrated tree. The offline tests grow from 64 to 103, and hidden end-to-end scenarios in `e2e/` cover the history page, comments, the guide, the margin, the thread view and the update from 0.0.8.
 
 ### Notes
 

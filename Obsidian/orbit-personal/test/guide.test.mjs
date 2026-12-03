@@ -42,7 +42,7 @@ function fixture({ guide, tasks = [], active = null, manifests = ["orbit-persona
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
 describe("the getting started guide", () => {
-  it("opens by itself once, on the vault where Orbit Personal has just created its store, and never again after the person closes it", async () => {
+  it("opens by itself once, on the vault where Orbit in Obsidian Personal has just created its store, and never again after the person closes it", async () => {
     const plugin = fixture();
     const first = new GuideService(plugin);
     assert.equal(await first.check({ created: true }), true);
@@ -58,7 +58,7 @@ describe("the getting started guide", () => {
     assert.deepEqual(plugin.saved, ["shown", "dismissed"]);
   });
 
-  it("stays closed on a vault that held Orbit Personal before, an update or a second device, and records that", async () => {
+  it("stays closed on a vault that held Orbit in Obsidian Personal before, an update or a second device, and records that", async () => {
     const plugin = fixture();
     const guide = new GuideService(plugin);
     assert.equal(await guide.check({ created: false }), false);

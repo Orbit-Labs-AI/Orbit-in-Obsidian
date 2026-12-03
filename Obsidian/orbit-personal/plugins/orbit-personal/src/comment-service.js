@@ -80,10 +80,10 @@ class CommentService {
   }
   refuseChosenAuthors(input) {
     const chosen = CHOSEN.filter(key => Object.hasOwn(input || {}, key));
-    if (chosen.length) throw coded(`Orbit Personal names the writer itself; remove ${chosen.join(", ")} from the request.`, "INVALID_ARGUMENT");
+    if (chosen.length) throw coded(`Orbit in Obsidian Personal names the writer itself; remove ${chosen.join(", ")} from the request.`, "INVALID_ARGUMENT");
   }
   async threads(filters = {}) {
-    if (filters && typeof filters === "object" && Object.hasOwn(filters, "author")) throw coded("Orbit Personal has one person: filter with writer (agent or human) instead of author.", "INVALID_ARGUMENT");
+    if (filters && typeof filters === "object" && Object.hasOwn(filters, "author")) throw coded("Orbit in Obsidian Personal has one person: filter with writer (agent or human) instead of author.", "INVALID_ARGUMENT");
     const spec = threadFilter(filters);
     if (!this.healthy()) throw coded("Comments are not ready. Try again once the vault has loaded.", "NOT_READY");
     const roots = this.roots().filter(root => !spec.path || this.pathOf(root) === spec.path);

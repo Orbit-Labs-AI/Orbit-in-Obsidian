@@ -87,7 +87,7 @@ export async function launch(dev, { shots, log = message => console.log(message)
   await host.openVault();
   const enabled = await host.enablePlugins(PLUGINS);
   if (enabled.missing.length || Object.keys(enabled.errors).length) throw new Error(`${dev.name}: plugins did not load: ${JSON.stringify(enabled)}`);
-  await host.waitFor(() => window.app.plugins.plugins['orbit-personal']?.api?.status?.().state === 'ready', [], { timeout: 90000, label: 'Orbit Personal ready' });
+  await host.waitFor(() => window.app.plugins.plugins['orbit-personal']?.api?.status?.().state === 'ready', [], { timeout: 90000, label: 'Orbit in Obsidian Personal ready' });
   return host;
 }
 

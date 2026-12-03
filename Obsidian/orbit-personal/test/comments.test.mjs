@@ -25,7 +25,7 @@ function setup({ files = { [NOTE]: TEXT }, clock = Date.UTC(2026, 11, 3, 10) } =
 }
 const codeOf = async promise => { try { await promise; return "resolved"; } catch (error) { return error.code || error.message; } };
 
-describe("comments in Orbit Personal: the agent interface", () => {
+describe("comments in Orbit in Obsidian Personal: the agent interface", () => {
   it("posts on a passage across paragraphs and headings, as the agent for the person, with the record holding the authors", async () => {
     const { app, service, events } = setup();
     await service.start();
@@ -125,7 +125,7 @@ describe("comments in Orbit Personal: the agent interface", () => {
   });
 });
 
-describe("comments in Orbit Personal: the store", () => {
+describe("comments in Orbit in Obsidian Personal: the store", () => {
   it("follows a renamed note, also into an Archive folder, and keeps the threads of a note that is gone; only Orbit's own folder takes no comments", async () => {
     const { app, plugin, service } = setup();
     const release = useEdition(personalAdapter(plugin));

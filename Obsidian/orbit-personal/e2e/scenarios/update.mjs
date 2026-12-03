@@ -78,7 +78,7 @@ export async function run(env, built, run, results) {
     const after = { tasks: await tasksOf(host), reviews: await reviewsOf(host), todos: await todosOf(host), split: await splitState(host), settings: await settingsOf(host) };
     run.check('This build starts over 0.0.8 with no problem reported', now.comments && now.state === 'ready' && !now.errors.length, now);
     run.check('Everything 0.0.8 wrote still reads: tasks, the page under review, Notify to-dos, Split View state and settings', JSON.stringify(after.tasks) === JSON.stringify(before.tasks) && JSON.stringify(after.reviews) === JSON.stringify(before.reviews) && Array.isArray(before.todos) && JSON.stringify(after.todos) === JSON.stringify(before.todos) && after.split.ideaProperty === 'agent' && after.split.agentFolded === true && after.settings.textWidthDefault === 20 && after.settings.textWidthSliderLength === 180, { before, after });
-    run.check('The guide does not interrupt an update and records that the vault held Orbit Personal before', !guide.open && guide.value === 'existing', guide);
+    run.check('The guide does not interrupt an update and records that the vault held Orbit in Obsidian Personal before', !guide.open && guide.value === 'existing', guide);
 
     const filesAfter = await listing(built.vault, 'Orbit');
     const changed = Object.keys(filesBefore).filter(rel => filesAfter[rel] !== filesBefore[rel]);

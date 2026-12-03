@@ -112,7 +112,7 @@ class ScopeModal extends BoardModal {
     const service = this.plugin.provider()?.workspace;
     element(this.hero, "p", "orbit-board-dialog-lead", t("Orbit reads the checkboxes of the notes in these folders. Your task list is always read; the {folder} folder, hidden folders and Obsidian's excluded files are always skipped.", { folder: place("root") }));
     this.banner = this.statusLine();
-    if (!service) { this.setStatus(this.banner, "Enable Orbit Personal first.", "error"); return; }
+    if (!service) { this.setStatus(this.banner, "Enable Orbit in Obsidian Personal first.", "error"); return; }
     const form = element(this.contentEl, "form", "orbit-board-dialog-form");
     const area = (label, help, value, rows, placeholder, field) => kitField(form, label, wrap => {
       const node = element(wrap, "textarea", "orbit-board-folder-list");
@@ -134,7 +134,7 @@ class ScopeModal extends BoardModal {
       event.preventDefault();
       void this.attempt("Save and scan", async () => {
         const api = this.plugin.provider(), folders = lines(watched);
-        if (!this.plugin.active || !api) throw new Error("Enable Orbit Personal first.");
+        if (!this.plugin.active || !api) throw new Error("Enable Orbit in Obsidian Personal first.");
         await api.request({ operation: "scope.set", watchedFolders: folders.length ? folders : [""], excludedFolders: lines(excluded) });
         this.close();
       }, save);

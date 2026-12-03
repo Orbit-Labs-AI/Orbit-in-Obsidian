@@ -98,7 +98,7 @@ class GuideModal extends Modal {
     const doc = this.contentEl.ownerDocument, active = doc?.activeElement, focused = active && this.contentEl.contains(active) ? active.dataset?.action || "" : "";
     this.revision = revision;
     this.contentEl.empty();
-    this.contentEl.createEl("p", { cls: "orbit-personal-guide-lead", text: t("Orbit Personal keeps your tasks, reviews, reminders, comments and the history of your notes in this vault, and lets your agents work with them.") });
+    this.contentEl.createEl("p", { cls: "orbit-personal-guide-lead", text: t("Orbit in Obsidian Personal keeps your tasks, reviews, reminders, comments and the history of your notes in this vault, and lets your agents work with them.") });
     if (arrived.length) {
       const section = this.contentEl.createDiv({ cls: "orbit-personal-guide-section" });
       const heading = section.createDiv({ cls: "orbit-personal-guide-heading", text: t("What arrived") });
