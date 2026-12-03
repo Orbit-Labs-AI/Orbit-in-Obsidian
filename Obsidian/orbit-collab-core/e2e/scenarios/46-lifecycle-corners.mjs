@@ -212,6 +212,22 @@ export default {
       ctx.check('a third page moved back outside the app brings back its own task only', after && after.join() === 'active,active,active,archived,archived', after || await Promise.all(ids.map(id => stateOf(maint, 'task', id))));
     });
 
+    await ctx.step('a deletion archives the attachment that only its page used, in one applied operation', async () => {
+      const PAGE = DIR + '/带图片的页.md', PIC = 'Attachments/lc-corner-pic.png';
+      await maint.eval(async pic => {
+        const folder = pic.split('/').slice(0, -1).join('/');
+        if (!window.app.vault.getAbstractFileByPath(folder)) await window.app.vault.createFolder(folder);
+        if (!window.app.vault.getAbstractFileByPath(pic)) await window.app.vault.createBinary(pic, new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]).buffer);
+        return true;
+      }, PIC);
+      await writeNote(maint, PAGE, '# 带图片的页\n\n![[lc-corner-pic.png]]\n');
+      await task(maint, '带图片 任务', [PAGE]);
+      await until(() => maint.eval(path => Object.keys(window.app.metadataCache.resolvedLinks[path] || {}).length > 0, PAGE), 20, 500);
+      const gone = await request(maint, { operation: 'document.delete', paths: [PAGE], dryRun: false });
+      const op = gone.value?.operation, entry = op?.attachments?.find(item => item.path === PIC);
+      ctx.check('the operation is applied, not partial, and the picture moved into the archive', gone.ok && op.state === 'applied' && entry?.done === true && entry.to.startsWith('Archive/') && await has(maint, entry.to) && !(await has(maint, PIC)), gone.ok ? { state: op.state, entry, errors: op.errors } : gone.error);
+    });
+
     await ctx.step('archiving a page whose task another page\'s task depends on', async () => {
       const blocker = await task(maint, '被依赖 任务', [N9]);
       const waiting = await task(maint, '依赖方 任务', [M9], { blockedBy: [blocker] });

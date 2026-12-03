@@ -559,4 +559,5 @@ module.exports = {
   "The guide and the tour that a new member sees on the first start; open them again here at any time.": "新成员第一次启动时看到的指南和导览；可以随时在这里再次打开。",
   "Open the guide": "打开指南",
   "Show me around: a tour of the interface": "带我看看：界面导览",
+  "Orbit Collab": "Orbit 协作套件",
 };

@@ -4,6 +4,7 @@ const { floating } = require("../ui/overlay");
 const { t } = require("../runtime/i18n");
 const kit = require("../collab/ui-kit");
 const { createSender } = require("./send");
+const { eventsOf } = require("./edition");
 
 const POPOVER_WIDTH_PX = 360;
 const POPOVER_SETTLE_MS = 15000;
@@ -103,7 +104,7 @@ class CommentPopover {
       if (this.showPosted(current, result?.id, anchor)) return;
       loading().clearMark(sent);
       const retry = () => { if (this.current === current) this.showPosted(current, result?.id, anchor); };
-      for (const event of ["orbit-comments:changed", "orbit-collab:changed"]) owner.registerEvent(plugin.app.workspace.on(event, retry));
+      for (const event of eventsOf("posted", plugin.adapter || undefined)) owner.registerEvent(plugin.app.workspace.on(event, retry));
       const timer = setTimeout(() => { if (this.current === current) this.close(); }, POPOVER_SETTLE_MS);
       owner.register(() => clearTimeout(timer));
     };

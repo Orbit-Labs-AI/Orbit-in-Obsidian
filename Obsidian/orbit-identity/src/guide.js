@@ -24,7 +24,10 @@ const hasCommand = (app, id) => Boolean(app.commands?.commands?.[id]);
 const LOGIN = /^[a-z\d](?:[a-z\d-]{0,38})$/;
 
 function suiteName() {
-  try { return require("../../orbit-collab-core/suite.json").name; } catch { return ""; }
+  try {
+    const name = require("../../orbit-collab-core/suite.json").name;
+    return typeof name === "string" && name ? t(name) : "";
+  } catch { return ""; }
 }
 
 function inMainWindow(task) {
@@ -273,4 +276,4 @@ class GuideModal extends Modal {
   }
 }
 
-module.exports = { GuideService, readProgress };
+module.exports = { GuideService, readProgress, suiteName };

@@ -376,7 +376,7 @@ describe("Orbit Comments & Discussion regression suite", () => {
     }
     host.Menu = MockMenu;
     try {
-      const { renderDiscussion } = load("../../orbit-core/comments/discussion.js");
+      const { renderDiscussion } = load("../../orbit-comments/src/discussion.js");
       for (const scenario of [
         { name: "deleted note", docStatus: "detached", docAvailable: true },
         { name: "unbound note", docStatus: "detached", docAvailable: false },
@@ -440,7 +440,7 @@ describe("Orbit Comments & Discussion regression suite", () => {
     }
     host.Menu = MockMenu;
     try {
-      const { renderDiscussion } = load("../../orbit-core/comments/discussion.js");
+      const { renderDiscussion } = load("../../orbit-comments/src/discussion.js");
       const f = makeDiscussionFixture({ docAvailable: true, actor: "admin", owner: "alice", isAdmin: true });
       f.records.splice(0, f.records.length, { id: "r1", values: { owner: "bob", documentId: "doc-purged", parentId: "doc-purged", text: "Offline reply" }, heads: ["hr1"], conflicts: {} });
       f.api.get = (_k, id) => f.records.find(r => r.id === id) || null;
@@ -635,7 +635,7 @@ describe("Orbit Comments & Discussion regression suite", () => {
     assert.notEqual(keyA, keyB);
     assert.notEqual(keyA, keyDoc);
 
-    const { renderDiscussion } = load("../../orbit-core/comments/discussion.js");
+    const { renderDiscussion } = load("../../orbit-comments/src/discussion.js");
     const f = makeDiscussionFixture({ actor: "alice", owner: "alice" });
     f.records.push({ id: "own-2", values: { owner: "alice", documentId: "topic-1", parentId: "topic-1", text: "Second comment" }, heads: ["h3"], conflicts: {} });
     const drafts = new Map();
@@ -684,7 +684,7 @@ describe("Orbit Comments & Discussion regression suite", () => {
         return editor;
       },
     };
-    const { renderDiscussion } = load("../../orbit-core/comments/discussion.js", { overrides: { "../ui/live-editor": spyLiveEditor } });
+    const { renderDiscussion } = load("../../orbit-comments/src/discussion.js", { overrides: { "../ui/live-editor": spyLiveEditor } });
     const f = makeDiscussionFixture({ actor: "alice", owner: "alice" });
     const cleanup = renderDiscussion(f.hostEl, {
       app: f.app, owner: f.ownerComp, topicKind: "document", topicId: "topic-1",

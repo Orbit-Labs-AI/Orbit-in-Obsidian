@@ -1,7 +1,7 @@
 "use strict";
 
 const { validLogin } = require("../runtime/login");
-const { mentions } = require("../collab/markdown");
+const { mentions } = require("../collab/mentions");
 const { commentTopic } = require("../collab/comment-anchor");
 
 const conflict = record => Object.keys(record?.conflicts || {}).length > 0;

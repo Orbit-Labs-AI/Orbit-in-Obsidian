@@ -1337,11 +1337,14 @@ class IdentityExtension {
       if (field.key === "Author") found = true;
       let control = value.querySelector(":scope > .orbit-author-control");
       const focused = Boolean(active && value.contains(active) && !control?.contains(active));
+      const inside = Boolean(active && control?.contains(active));
       row.classList.add("orbit-property-person");
       if (!control) { control = value.ownerDocument.createElement("span"); control.className = "orbit-author-control"; value.appendChild(control); }
+      control.setAttribute("role", "group"); control.setAttribute("aria-label", field.key);
       if (control.dataset.member !== revision) {
         control.replaceChildren(); control.dataset.member = revision;
         this.renderPeople(control, field, members, failed);
+        if (inside) focusControl(control);
       }
       if (focused) focusControl(control);
     }
@@ -1365,12 +1368,33 @@ class IdentityExtension {
     }
     if (this.keyContainers.has(container)) return;
     const handler = event => {
-      if (event.isComposing || event.defaultPrevented || !(event.key === "Enter" || (event.key === "Tab" && !event.shiftKey))) return;
-      const input = event.target, row = input?.closest?.(".metadata-property.orbit-property-person");
-      if (!row || !input.classList?.contains("metadata-property-key-input")) return;
+      if (event.isComposing || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+      const target = event.target, row = target?.closest?.(".metadata-property.orbit-property-person");
+      if (!row) return;
       const control = row.querySelector(".metadata-property-value > .orbit-author-control");
-      if (!control || !focusControl(control)) return;
-      event.preventDefault(); event.stopPropagation();
+      if (!control) return;
+      const done = () => { event.preventDefault(); event.stopPropagation(); };
+      const into = event.key === "Enter" || (event.key === "Tab" && !event.shiftKey);
+      if (target.classList?.contains("metadata-property-key-input")) {
+        if (into && focusControl(control)) done();
+        return;
+      }
+      const buttons = [...control.querySelectorAll("button")].filter(button => !button.disabled && button.getClientRects().length > 0);
+      if (target === row) {
+        if (event.key === "Tab" && !event.shiftKey && buttons.length) { buttons[0].focus({ preventScroll: true }); done(); }
+        else if ((event.key === "Enter" || event.key === " ") && focusControl(control)) done();
+        return;
+      }
+      if (!control.contains(target)) return;
+      const at = buttons.indexOf(target);
+      if (event.key === "Escape") { row.focus({ preventScroll: true }); done(); return; }
+      if (event.key === "Tab") {
+        const next = buttons[at + (event.shiftKey ? -1 : 1)];
+        if (next) { next.focus({ preventScroll: true }); done(); }
+        else if (event.shiftKey) { row.focus({ preventScroll: true }); done(); }
+        return;
+      }
+      if ((event.key === "Enter" || event.key === " ") && at >= 0) { done(); target.click(); }
     };
     container.addEventListener("keydown", handler, true);
     this.keyContainers.set(container, handler);
@@ -1396,13 +1420,14 @@ class IdentityExtension {
     const row = (...keys) => keys.map(key => `.metadata-property[data-property-key="${key}" i]`).join(", ");
     const rows = { Author: row(has(fm, "Author") ? "Author" : "orbit_author"), Reviewer: row(has(fm, "Reviewer") || !has(fm, "orbit_reviewers") ? "Reviewer" : "orbit_reviewers"), Owner: row(has(fm, "Owner") || !has(fm, "orbit_owner") ? "Owner" : "orbit_owner") };
     const back = key => ({ onClosed: () => { if (root) this.returnFocusTo(root, rows[key]); } });
+    const keep = key => () => { if (root) this.returnFocusTo(root, rows[key]); };
     return [
       { key: "Author", rows: rows.Author, values: authors, label, editable, multi: true,
         choose: () => pickMembers(this.app, authors, selected => this.setAuthors(path, { set: selected }), { extra: [{ id: props.AGENT_ID, label: t("Agent") }], ...back("Author") }),
-        remove: login => this.setAuthors(path, { remove: [login] }), emptyLabel: t("Choose document authors"), none: t("No document authors"), removeLabel: "Remove {name} from the document authors" },
+        remove: login => this.setAuthors(path, { remove: [login] }), keep: keep("Author"), emptyLabel: t("Choose document authors"), none: t("No document authors"), removeLabel: "Remove {name} from the document authors" },
       { key: "Reviewer", rows: rows.Reviewer, values: reviewers, label, editable, multi: true,
         choose: () => pickMembers(this.app, reviewers, selected => this.setReviewers(path, selected), back("Reviewer")),
-        remove: login => this.setReviewers(path, reviewers.filter(id => id !== login)), emptyLabel: t("Choose reviewers"), none: t("No reviewers"), removeLabel: "Remove {name} from the reviewers" },
+        remove: login => this.setReviewers(path, reviewers.filter(id => id !== login)), keep: keep("Reviewer"), emptyLabel: t("Choose reviewers"), none: t("No reviewers"), removeLabel: "Remove {name} from the reviewers" },
       { key: "Owner", rows: rows.Owner, values: owner ? [owner] : [], label, editable: ownerEditable, multi: false,
         choose: () => pickMember(this.app, login => this.setOwner(path, login), false, back("Owner")), remove: null, emptyLabel: t("Choose the owner"), none: t("No owner"), removeLabel: "" },
     ];
@@ -1414,7 +1439,7 @@ class IdentityExtension {
       if (!field.editable || !field.remove) continue;
       const remove = parent.ownerDocument.createElement("button"); remove.type = "button"; remove.className = "orbit-author-remove"; remove.textContent = "×";
       remove.title = t(field.removeLabel, { name: field.label(login) || login }); remove.setAttribute("aria-label", remove.title);
-      remove.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); void field.remove(login).catch(failed); });
+      remove.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); field.keep?.(); void field.remove(login).catch(failed); });
       chip.appendChild(remove);
     }
     if (field.editable) renderPerson(parent, "", { onClick: field.choose, emptyLabel: field.emptyLabel });
