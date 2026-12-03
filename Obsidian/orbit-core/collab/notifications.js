@@ -254,12 +254,13 @@ function cluster(rows, { foldMinutes = 30, threadMinutes = 5 } = {}) {
       out.push(next); edits.set(row.path, next);
       continue;
     }
-    const near = solo ? null : last.get(row.group), entry = solo ? null : open.get(row.group);
+    const fold = row.kind === "comment" && row.topicId ? `${row.group}\n${row.topicKind || ""}:${row.topicId}` : row.group;
+    const near = solo ? null : last.get(fold), entry = solo ? null : open.get(fold);
     if (near && near.oldest - row.at < window) { join(near, row); continue; }
     if (entry && row.read !== true && lasting(row) && entry.unread && entry.newest - row.at < UNREAD_FOLD) { join(entry, row); continue; }
     const next = { rows: [row], oldest: row.at, newest: row.at, unread: row.read !== true && lasting(row) };
     out.push(next);
-    if (!solo) { last.set(row.group, next); if (lasting(row)) open.set(row.group, next); }
+    if (!solo) { last.set(fold, next); if (lasting(row)) open.set(fold, next); }
   }
   return out.map(({ rows: members }) => {
     const lead = members[0], best = members.reduce((top, row) => (rank(row.reason) > rank(top.reason) ? row : top), lead);

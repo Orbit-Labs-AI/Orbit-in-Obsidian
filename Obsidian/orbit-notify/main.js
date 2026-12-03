@@ -31,7 +31,7 @@ const { Plugin, PluginSettingTab, Setting, Notice, TFile, parseYaml } = require(
 const { createNotifier } = __orbitUse("orbit-collab-core/native-notification.js");
 const { documentLifecycle, boundDecision } = __orbitUse("orbit-collab-core/notifications.js");
 const { NotificationDelivery, initialState, validRows, quote, plainTitle, rowId, KINDS } = __orbitUse("orbit-collab-core/notifications.js");
-const { todoSection, activitySection, legacyPaneOf, TODO_SECTIONS, ACTIVITY_SECTIONS } = __orbitUse("orbit-collab-core/notify-sections.js");
+const { todoSection, activitySection, legacyPaneOf, sectionKeyOf, activityKeysOf, TODO_SECTIONS, ACTIVITY_SECTIONS } = __orbitUse("orbit-collab-core/notify-sections.js");
 const { archivedPath, hiddenPath, protectedPath, safePath, mentionSpans, splitFrontmatter, digest } = __orbitUse("orbit-collab-core/markdown.js");
 const { mayResend, mentionText } = __orbitUse("orbit-collab-core/activity.js");
 const { configurePermissions } = __orbitUse("orbit-collab-core/permissions.js");
@@ -510,7 +510,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     };
     const provided = this.provided ? this.provided.rows(actor) : { todo: [], activity: [] };
     const all = [...rows.filter(row => !frozen(row)), ...conflicts, ...releases, ...provided.todo];
-    const signature = JSON.stringify(all.map(row => [row.id, row.acknowledged === true, row.title, row.reason, row.due || ""]));
+    const signature = JSON.stringify(all.map(row => [row.id, row.acknowledged === true, row.title, row.reason, row.due || "", row.since || ""]));
+    this.noteSince?.(all);
     (this.providedActivityOf ||= new WeakMap()).set(all, provided.activity);
     return { api, actor, rows: all, providedActivity: provided.activity, signature };
   }
@@ -807,18 +808,28 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   publishSections(actor, todo, activity) {
     const todoCounts = Object.fromEntries(TODO_SECTIONS.map(id => [id, 0])), activityCounts = Object.fromEntries(ACTIVITY_SECTIONS.map(id => [id, 0]));
-    for (const row of todo) todoCounts[todoSection(row) || "tasks"] += 1;
-    for (const entry of activity) if (!entry.read) activityCounts[activitySection(entry)] += 1;
+    const keys = Object.fromEntries([...TODO_SECTIONS, ...ACTIVITY_SECTIONS].map(id => [id, new Set()])), rows = Object.fromEntries(ACTIVITY_SECTIONS.map(id => [id, {}]));
+    for (const row of todo) { const section = todoSection(row) || "tasks"; todoCounts[section] += 1; keys[section].add(sectionKeyOf(row)); }
+    for (const entry of activity) {
+      if (entry.read) continue;
+      const section = activitySection(entry);
+      activityCounts[section] += 1;
+      for (const row of entry.rows || [entry]) for (const key of activityKeysOf(row)) { keys[section].add(key); (rows[section][key] ||= []).push(row.id); }
+    }
     const requests = Object.freeze(todo.filter(row => row.kind === PROVIDED_KIND && row.category === "review-request")
       .map(row => Object.freeze({ id: row.id, title: row.title || "", reason: row.reason || "", sender: row.sender || "" })));
-    const next = Object.freeze({ actor, todo: Object.freeze(todoCounts), activity: Object.freeze(activityCounts), reviewRequests: requests });
+    const next = Object.freeze({ actor, todo: Object.freeze(todoCounts), activity: Object.freeze(activityCounts), reviewRequests: requests,
+      keys: Object.freeze(Object.fromEntries(Object.entries(keys).map(([id, set]) => [id, Object.freeze([...set].sort())]))),
+      rows: Object.freeze(Object.fromEntries(Object.entries(rows).map(([id, map]) => [id, Object.freeze(Object.fromEntries(Object.entries(map).sort(([a], [b]) => a.localeCompare(b)).map(([key, ids]) => [key, Object.freeze([...new Set(ids)].sort())])))]))) });
     if (JSON.stringify(next) === JSON.stringify(this.sectionCounts || null)) return;
     this.sectionCounts = next;
     if (this.active) this.app.workspace.trigger("orbit-notify:counts", next);
   }
   sections() {
     const actor = this.provider()?.getActor?.();
-    return actor && this.sectionCounts?.actor === actor ? this.sectionCounts : null;
+    if (actor && this.sectionCounts?.actor === actor) return this.sectionCounts;
+    if (actor) this.queueCount?.(0);
+    return null;
   }
   commentsPluginApi() {
     const api = this.app.plugins?.plugins?.["orbit-comments"]?.api;
@@ -13186,12 +13197,13 @@ function cluster(rows, { foldMinutes = 30, threadMinutes = 5 } = {}) {
       out.push(next); edits.set(row.path, next);
       continue;
     }
-    const near = solo ? null : last.get(row.group), entry = solo ? null : open.get(row.group);
+    const fold = row.kind === "comment" && row.topicId ? `${row.group}\n${row.topicKind || ""}:${row.topicId}` : row.group;
+    const near = solo ? null : last.get(fold), entry = solo ? null : open.get(fold);
     if (near && near.oldest - row.at < window) { join(near, row); continue; }
     if (entry && row.read !== true && lasting(row) && entry.unread && entry.newest - row.at < UNREAD_FOLD) { join(entry, row); continue; }
     const next = { rows: [row], oldest: row.at, newest: row.at, unread: row.read !== true && lasting(row) };
     out.push(next);
-    if (!solo) { last.set(row.group, next); if (lasting(row)) open.set(row.group, next); }
+    if (!solo) { last.set(fold, next); if (lasting(row)) open.set(fold, next); }
   }
   return out.map(({ rows: members }) => {
     const lead = members[0], best = members.reduce((top, row) => (rank(row.reason) > rank(top.reason) ? row : top), lead);
@@ -19781,18 +19793,18 @@ function replay(decision, ballots = []) {
     }
   }
   steps.sort((a, b) => String(a.at).localeCompare(String(b.at)));
-  let state = "pending", round = 1, start = "pending";
+  let state = "pending", round = 1, start = "pending", since = "";
   for (const step of steps) {
     if (step.kind === "ballot" && step.choice === "revise" && state !== "approved") state = "changes-requested";
     else if (step.kind === "closed") state = CLOSED_STATES[step.outcome] || state;
     else if (step.kind === "opened") {
-      if (state === "approved") { state = "pending"; round += 1; }
-      else if (state === "changes-requested") { state = "revised"; round += 1; }
+      if (state === "approved") { state = "pending"; round += 1; since = step.at; }
+      else if (state === "changes-requested") { state = "revised"; round += 1; since = step.at; }
       start = state;
     }
   }
   if (decision?.values?.status === "closed" && decision.values.outcome === "approve") state = "approved";
-  return { state, round, start };
+  return { state, round, start, since };
 }
 function roundAt(decision, ballots = [], at = Infinity) {
   const limit = typeof at === "number" ? at : Date.parse(at), early = event => !(Date.parse(event?.at) > limit);
@@ -19814,9 +19826,9 @@ function reviewState(frontmatter, { decision = null, ballots = [], callout = nul
     return { state, reviewers, decisionId, round, authors: documentAuthors(frontmatter) };
   }
   if (decision) {
-    const { state, round, start } = replay(decision, ballots);
-    if (held > 0) return { state: start, reviewers, decisionId: decision.id, round, authors: documentAuthors(frontmatter), incomplete: true, held };
-    return { state, reviewers, decisionId: decision.id, round, authors: documentAuthors(frontmatter) };
+    const { state, round, start, since } = replay(decision, ballots), begun = round > 1 && typeof since === "string" && since ? { since } : {};
+    if (held > 0) return { state: start, reviewers, decisionId: decision.id, round, ...begun, authors: documentAuthors(frontmatter), incomplete: true, held };
+    return { state, reviewers, decisionId: decision.id, round, ...begun, authors: documentAuthors(frontmatter) };
   }
   if (callout?.state) return { state: callout.state, reviewers, decisionId: callout.decisionId || "", round: 1, authors: documentAuthors(frontmatter) };
   return null;
@@ -32734,9 +32746,30 @@ function activitySection(row) {
   return ACTIVITY_BY_KIND.get(row?.kind) || "progress";
 }
 const legacyPaneOf = id => Object.keys(LEGACY_SECTIONS).find(old => LEGACY_SECTIONS[old] === id) || "";
+const topicKey = (kind, id) => `topic:${kind || "task"}:${id}`;
+function sectionKeyOf(row) {
+  if (row?.kind === "provided") return `request:${row.id}`;
+  if (row?.kind === "page") return `page:${row.targetId}`;
+  return `${row?.kind}:${row?.targetId || row?.id}`;
+}
+function activityKeysOf(row) {
+  const reminder = row?.reminder;
+  if (reminder) return [reminder.commentId ? topicKey(reminder.kind, reminder.targetId) : `task:${reminder.targetId}`];
+  if (row?.kind === "comment" && row.topicId) return [topicKey(row.topicKind, row.topicId)];
+  if (row?.kind === "mention") return [...new Set([row.path, row.origin].filter(Boolean))].map(path => `line:${path}:${row.line}`);
+  return [`row:${row?.id}`];
+}
+function mentionKeysOf(record) {
+  const keys = [`task:${record?.id}`], source = record?.source;
+  if (typeof source?.path === "string" && Number.isSafeInteger(source.line) && source.line >= 0) {
+    const end = Number.isSafeInteger(source.endLine) ? Math.min(Math.max(source.endLine, source.line), source.line + 50) : source.line;
+    for (let line = source.line; line <= end; line++) keys.push(`line:${source.path}:${line + 1}`);
+  }
+  return keys;
+}
 
 module.exports = { TODO_SECTIONS, ACTIVITY_SECTIONS, TODO_CATEGORIES, MENTION_CATEGORIES, DISCUSSION_CATEGORIES, NEWS_CATEGORIES, MENTION_REASONS, DISCUSSION_REASONS, ACTIVITY_KINDS,
-  SECTION_INFO, LEGACY_SECTIONS, BOARD_PANELS, todoSection, activitySection, legacyPaneOf };
+  SECTION_INFO, LEGACY_SECTIONS, BOARD_PANELS, todoSection, activitySection, legacyPaneOf, topicKey, sectionKeyOf, activityKeysOf, mentionKeysOf };
 
 },
 "orbit-collab-core/windowed-list.js": (module, exports) => {
@@ -33584,6 +33617,8 @@ const { notifyRound, mentionText } = __orbitUse("orbit-collab-core/activity.js")
 const { digest, archivedPath, protectedPath } = __orbitUse("orbit-collab-core/markdown.js");
 const { SEEN_MAX, isMention, isNews, isAcceptance, ARCHIVE_KEEP, SNAPSHOT_MAX, HASH, CANDIDATES, record, snapshotOf, shareable } = __orbitUse("orbit-notify/src/common.js");
 const sortedJson = value => (value && typeof value === "object" && !Array.isArray(value) ? JSON.stringify(Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))) : JSON.stringify(value ?? null));
+const sinceOf = row => { const time = Date.parse(row?.since || ""); return Number.isFinite(time) ? time : NaN; };
+const holds = (time, since) => Number.isSafeInteger(time) && !(time < since);
 function subjectKey(row) {
   if (!row || !["task", "decision"].includes(row.kind) || typeof row.targetId !== "string" || !row.targetId) return "";
   return digest(JSON.stringify([row.kind, row.targetId, row.category || "", ...(isAcceptance(row) ? ["acceptance"] : [])]));
@@ -33799,12 +33834,30 @@ class Lists {
     if (Object.keys(values).length) store.setMany(values);
     if (ids.length) this.changed();
   }
-  todoRead(id, actor = this.account?.login) { return this.store(actor).get(`t:${id}`) === 1; }
+  noteSince(rows) {
+    const since = new Map();
+    for (const row of rows || []) { const time = sinceOf(row); if (Number.isFinite(time) && HASH.test(row.id)) since.set(row.id, time); }
+    this.todoSince = since;
+  }
+  todoRead(id, actor = this.account?.login) {
+    const store = this.store(actor), key = `t:${id}`;
+    if (store.get(key) !== 1) return false;
+    const since = this.todoSince?.get(id);
+    return !(Number.isFinite(since) && typeof store.stamp === "function" && store.stamp(key) < since);
+  }
   markTodos(ids, read, options = {}) {
     const actor = options.actor || this.account?.login || this.provider?.()?.getActor?.();
-    const store = this.store(actor), values = {};
-    for (const id of ids) if (HASH.test(id) && this.todoRead(id, actor) !== read) values[`t:${id}`] = read ? 1 : null;
-    if (Object.keys(values).length) store.setMany(values);
+    const store = this.store(actor), values = {}, renewed = [];
+    for (const id of ids) {
+      if (!HASH.test(id) || this.todoRead(id, actor) === read) continue;
+      values[`t:${id}`] = read ? 1 : null;
+      if (read && store.get(`t:${id}`) === 1) renewed.push(id);
+    }
+    if (renewed.length) store.setMany(Object.fromEntries(renewed.map(id => [`t:${id}`, null])));
+    if (Object.keys(values).length) {
+      const now = Date.now(), starts = ids.map(id => this.todoSince?.get(id)).filter(Number.isFinite), at = starts.length ? Math.max(now, ...starts) : undefined;
+      if (read && at !== undefined && at > now) store.setMany(values, at); else store.setMany(values);
+    }
     if (!options.quiet && (Object.keys(values).length || ids.length)) this.changed();
   }
   async markAllTodosRead() {
@@ -33816,10 +33869,11 @@ class Lists {
     const store = this.store(actor), now = Date.now(), values = {}, byId = new Map(rows.map(row => [row.id, row]));
     for (const id of ids) {
       if (!HASH.test(id)) continue;
-      if (store.get(`a:${id}`) === undefined) values[`a:${id}`] = now;
-      const row = byId.get(id) || this.snapshotRow(id, store);
+      const row = byId.get(id) || this.snapshotRow(id, store), found = sinceOf(row), since = Number.isFinite(found) ? found : this.todoSince?.get(id) ?? NaN;
+      const at = Number.isFinite(since) && since > now ? since : now;
+      if (!holds(store.get(`a:${id}`), since)) values[`a:${id}`] = at;
       const subject = row && subjectKey(row);
-      if (subject && store.get(`as:${subject}`) === undefined) values[`as:${subject}`] = now;
+      if (subject && !holds(store.get(`as:${subject}`), since)) values[`as:${subject}`] = at;
     }
     this.markTodos(ids, true, { quiet: true, actor });
     if (Object.keys(values).length) store.setMany(values);
@@ -33852,19 +33906,18 @@ class Lists {
       if (typeof from !== "string" || !from || from === row.targetId || seen.has(from)) continue;
       seen.add(from);
       out.push(digest(JSON.stringify([actor, tag, from, ...round])));
-      if (tag === "page" && round.length) out.push(digest(JSON.stringify([actor, tag, from])));
     }
     return out;
   }
   archivedAt(row, store = this.store(), { api = null, actor = "" } = {}) {
-    const own = store.get(`a:${row.id}`), subject = subjectKey(row), shared = subject ? store.get(`as:${subject}`) : undefined;
-    if (Number.isSafeInteger(own)) return own;
-    if (Number.isSafeInteger(shared)) return shared;
+    const own = store.get(`a:${row.id}`), subject = subjectKey(row), shared = subject ? store.get(`as:${subject}`) : undefined, since = sinceOf(row);
+    if (holds(own, since)) return own;
+    if (holds(shared, since)) return shared;
     if (row?.kind === "page") {
       const resolvedApi = api || this.provider?.(), who = actor || this.account?.login || resolvedApi?.getActor?.() || "";
       for (const oldId of this.priorPageIds(row, who, resolvedApi)) {
         const prev = store.get(`a:${oldId}`);
-        if (Number.isSafeInteger(prev)) return prev;
+        if (holds(prev, since)) return prev;
       }
     }
     return undefined;
@@ -33881,6 +33934,7 @@ class Lists {
       return memo.result;
     }
     const listed = this.todos(rows), acknowledged = rows.filter(row => row.acknowledged && !isNews(row));
+    this.noteSince(listed);
     const pageOf = path => this.pageTarget(path, api) || path;
     const subject = row => `${row.kind}:${row.kind === "page" ? pageOf(row.targetId) : row.targetId}`;
     const subjects = new Set([...listed, ...acknowledged].map(subject)), ids = new Set([...listed, ...acknowledged].map(row => row.id));
@@ -33907,7 +33961,7 @@ class Lists {
         }
         done.push({ ...row, archivedAt });
       } else {
-        if (keep && row.kind === "page" && store.get(`t:${row.id}`) === undefined && this.priorPageIds(row, actor, api).some(oldId => store.get(`t:${oldId}`) === 1)) {
+        if (keep && row.kind === "page" && store.get(`t:${row.id}`) === undefined && this.priorPageIds(row, actor, api).some(oldId => store.get(`t:${oldId}`) === 1 && !(store.stamp(`t:${oldId}`) < sinceOf(row)))) {
           writes[`t:${row.id}`] = 1;
         }
         open.push(row);
@@ -35831,6 +35885,8 @@ const KEYED_LIST_EXIT_KEYFRAMES = Object.freeze([
 const KEYED_LIST_LEAVING_CLASS = "is-leaving";
 const KEYED_LIST_SLIDE_PX = 24;
 const KEYED_LIST_GLIDE_EASING = "cubic-bezier(.2, .8, .2, 1)";
+const KEYED_LIST_TALL_EASING = "cubic-bezier(.25, .5, .25, 1)";
+const KEYED_LIST_GLIDE_FRAME_MS = 1000 / 60, KEYED_LIST_GLIDE_STEP_PX = 40, KEYED_LIST_GLIDE_LONGEST_MS = 280, KEYED_LIST_GLIDE_SLOPE = 4.07;
 const KEYED_LIST_LEAVE_GRACE_MS = 120;
 const END_OF_LIST = Symbol("orbit.keyedList.end");
 
@@ -35925,6 +35981,13 @@ function fadeOutRow(node, done) {
 
 const KEYED_LIST_MOTION = Object.freeze({ leaveMs: KEYED_LIST_EXIT_MS, glideMs: KEYED_LIST_EXIT_MS, enterMs: KEYED_LIST_EXIT_MS, slide: KEYED_LIST_SLIDE_PX,
   ease: KEYED_LIST_GLIDE_EASING, exitEase: KEYED_LIST_EXIT_EASING });
+
+function glideTiming(distance) {
+  const span = Math.abs(Number(distance)) || 0, needed = Math.ceil(span * KEYED_LIST_GLIDE_SLOPE * KEYED_LIST_GLIDE_FRAME_MS / KEYED_LIST_GLIDE_STEP_PX);
+  if (needed <= KEYED_LIST_MOTION.glideMs) return { duration: KEYED_LIST_MOTION.glideMs, easing: KEYED_LIST_GLIDE_EASING };
+  if (needed <= KEYED_LIST_GLIDE_LONGEST_MS) return { duration: needed, easing: KEYED_LIST_GLIDE_EASING };
+  return { duration: KEYED_LIST_GLIDE_LONGEST_MS, easing: KEYED_LIST_TALL_EASING };
+}
 
 function windowOptions(more) {
   const options = more && typeof more === "object" ? more : {};
@@ -36060,39 +36123,42 @@ function keyedList(container, options = {}) {
 
   function glideFrom(before) {
     for (const node of before.keys()) glides.get(node)?.cancel();
-    const { glideMs, ease } = timings();
-    let moved = 0;
+    const moves = [];
     for (const [node, top] of before) {
       if (!node.isConnected || node.classList.contains(KEYED_LIST_LEAVING_CLASS) || typeof node.animate !== "function") continue;
       const delta = top - node.getBoundingClientRect().top;
-      if (Math.abs(delta) < 0.5) continue;
+      if (Math.abs(delta) >= 0.5) moves.push([node, delta]);
+    }
+    const { duration, easing } = glideTiming(Math.max(0, ...moves.map(([, delta]) => Math.abs(delta))));
+    let moved = 0;
+    for (const [node, delta] of moves) {
       let animation = null;
-      try { animation = node.animate([{ transform: `translateY(${delta}px)` }, { transform: "translateY(0)" }], { duration: glideMs, easing: ease }); } catch { continue; }
+      try { animation = node.animate([{ transform: `translateY(${delta}px)` }, { transform: "translateY(0)" }], { duration, easing }); } catch { continue; }
       glides.set(node, animation);
       moved += 1;
       const clear = () => { if (glides.get(node) === animation) glides.delete(node); };
       animation.onfinish = clear;
       animation.oncancel = clear;
     }
-    return moved;
+    return { moved, duration };
   }
 
-  function enter(entries, delayed) {
-    const { enterMs, glideMs, slide, ease } = timings();
+  function enter(entries, delay) {
+    const { enterMs, slide, ease } = timings();
     for (const entry of entries) {
       const node = entry.node;
       if (!node || !entry.attached || typeof node.animate !== "function") continue;
       try {
         node.animate([{ opacity: 0, transform: `translateX(${-slide}px)` }, { opacity: 1, transform: "translateX(0)" }],
-          { duration: enterMs, delay: delayed ? glideMs : 0, easing: ease, fill: "backwards" });
+          { duration: enterMs, delay, easing: ease, fill: "backwards" });
       } catch (error) { report(error); }
     }
   }
 
   function settle(before, arrivals) {
     if (disposed) return;
-    const moved = glideFrom(before);
-    enter(arrivals, moved > 0);
+    const { moved, duration } = glideFrom(before);
+    enter(arrivals, moved > 0 ? duration : 0);
   }
 
   function flushRemovals() {
@@ -36560,6 +36626,9 @@ module.exports = {
   KEYED_LIST_SLIDE_PX,
   KEYED_LIST_GLIDE_EASING,
   KEYED_LIST_MOTION,
+  KEYED_LIST_TALL_EASING,
+  KEYED_LIST_GLIDE_LONGEST_MS,
+  glideTiming,
   keyedList,
   fadeOutRow,
   placeRow,

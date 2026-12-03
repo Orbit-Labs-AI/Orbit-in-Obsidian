@@ -5,6 +5,8 @@ const { notifyRound, mentionText } = require("../../orbit-collab-core/activity")
 const { digest, archivedPath, protectedPath } = require("../../orbit-collab-core/markdown");
 const { SEEN_MAX, isMention, isNews, isAcceptance, ARCHIVE_KEEP, SNAPSHOT_MAX, HASH, CANDIDATES, record, snapshotOf, shareable } = require("./common");
 const sortedJson = value => (value && typeof value === "object" && !Array.isArray(value) ? JSON.stringify(Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))) : JSON.stringify(value ?? null));
+const sinceOf = row => { const time = Date.parse(row?.since || ""); return Number.isFinite(time) ? time : NaN; };
+const holds = (time, since) => Number.isSafeInteger(time) && !(time < since);
 function subjectKey(row) {
   if (!row || !["task", "decision"].includes(row.kind) || typeof row.targetId !== "string" || !row.targetId) return "";
   return digest(JSON.stringify([row.kind, row.targetId, row.category || "", ...(isAcceptance(row) ? ["acceptance"] : [])]));
@@ -220,12 +222,30 @@ class Lists {
     if (Object.keys(values).length) store.setMany(values);
     if (ids.length) this.changed();
   }
-  todoRead(id, actor = this.account?.login) { return this.store(actor).get(`t:${id}`) === 1; }
+  noteSince(rows) {
+    const since = new Map();
+    for (const row of rows || []) { const time = sinceOf(row); if (Number.isFinite(time) && HASH.test(row.id)) since.set(row.id, time); }
+    this.todoSince = since;
+  }
+  todoRead(id, actor = this.account?.login) {
+    const store = this.store(actor), key = `t:${id}`;
+    if (store.get(key) !== 1) return false;
+    const since = this.todoSince?.get(id);
+    return !(Number.isFinite(since) && typeof store.stamp === "function" && store.stamp(key) < since);
+  }
   markTodos(ids, read, options = {}) {
     const actor = options.actor || this.account?.login || this.provider?.()?.getActor?.();
-    const store = this.store(actor), values = {};
-    for (const id of ids) if (HASH.test(id) && this.todoRead(id, actor) !== read) values[`t:${id}`] = read ? 1 : null;
-    if (Object.keys(values).length) store.setMany(values);
+    const store = this.store(actor), values = {}, renewed = [];
+    for (const id of ids) {
+      if (!HASH.test(id) || this.todoRead(id, actor) === read) continue;
+      values[`t:${id}`] = read ? 1 : null;
+      if (read && store.get(`t:${id}`) === 1) renewed.push(id);
+    }
+    if (renewed.length) store.setMany(Object.fromEntries(renewed.map(id => [`t:${id}`, null])));
+    if (Object.keys(values).length) {
+      const now = Date.now(), starts = ids.map(id => this.todoSince?.get(id)).filter(Number.isFinite), at = starts.length ? Math.max(now, ...starts) : undefined;
+      if (read && at !== undefined && at > now) store.setMany(values, at); else store.setMany(values);
+    }
     if (!options.quiet && (Object.keys(values).length || ids.length)) this.changed();
   }
   async markAllTodosRead() {
@@ -237,10 +257,11 @@ class Lists {
     const store = this.store(actor), now = Date.now(), values = {}, byId = new Map(rows.map(row => [row.id, row]));
     for (const id of ids) {
       if (!HASH.test(id)) continue;
-      if (store.get(`a:${id}`) === undefined) values[`a:${id}`] = now;
-      const row = byId.get(id) || this.snapshotRow(id, store);
+      const row = byId.get(id) || this.snapshotRow(id, store), found = sinceOf(row), since = Number.isFinite(found) ? found : this.todoSince?.get(id) ?? NaN;
+      const at = Number.isFinite(since) && since > now ? since : now;
+      if (!holds(store.get(`a:${id}`), since)) values[`a:${id}`] = at;
       const subject = row && subjectKey(row);
-      if (subject && store.get(`as:${subject}`) === undefined) values[`as:${subject}`] = now;
+      if (subject && !holds(store.get(`as:${subject}`), since)) values[`as:${subject}`] = at;
     }
     this.markTodos(ids, true, { quiet: true, actor });
     if (Object.keys(values).length) store.setMany(values);
@@ -273,19 +294,18 @@ class Lists {
       if (typeof from !== "string" || !from || from === row.targetId || seen.has(from)) continue;
       seen.add(from);
       out.push(digest(JSON.stringify([actor, tag, from, ...round])));
-      if (tag === "page" && round.length) out.push(digest(JSON.stringify([actor, tag, from])));
     }
     return out;
   }
   archivedAt(row, store = this.store(), { api = null, actor = "" } = {}) {
-    const own = store.get(`a:${row.id}`), subject = subjectKey(row), shared = subject ? store.get(`as:${subject}`) : undefined;
-    if (Number.isSafeInteger(own)) return own;
-    if (Number.isSafeInteger(shared)) return shared;
+    const own = store.get(`a:${row.id}`), subject = subjectKey(row), shared = subject ? store.get(`as:${subject}`) : undefined, since = sinceOf(row);
+    if (holds(own, since)) return own;
+    if (holds(shared, since)) return shared;
     if (row?.kind === "page") {
       const resolvedApi = api || this.provider?.(), who = actor || this.account?.login || resolvedApi?.getActor?.() || "";
       for (const oldId of this.priorPageIds(row, who, resolvedApi)) {
         const prev = store.get(`a:${oldId}`);
-        if (Number.isSafeInteger(prev)) return prev;
+        if (holds(prev, since)) return prev;
       }
     }
     return undefined;
@@ -302,6 +322,7 @@ class Lists {
       return memo.result;
     }
     const listed = this.todos(rows), acknowledged = rows.filter(row => row.acknowledged && !isNews(row));
+    this.noteSince(listed);
     const pageOf = path => this.pageTarget(path, api) || path;
     const subject = row => `${row.kind}:${row.kind === "page" ? pageOf(row.targetId) : row.targetId}`;
     const subjects = new Set([...listed, ...acknowledged].map(subject)), ids = new Set([...listed, ...acknowledged].map(row => row.id));
@@ -328,7 +349,7 @@ class Lists {
         }
         done.push({ ...row, archivedAt });
       } else {
-        if (keep && row.kind === "page" && store.get(`t:${row.id}`) === undefined && this.priorPageIds(row, actor, api).some(oldId => store.get(`t:${oldId}`) === 1)) {
+        if (keep && row.kind === "page" && store.get(`t:${row.id}`) === undefined && this.priorPageIds(row, actor, api).some(oldId => store.get(`t:${oldId}`) === 1 && !(store.stamp(`t:${oldId}`) < sinceOf(row)))) {
           writes[`t:${row.id}`] = 1;
         }
         open.push(row);

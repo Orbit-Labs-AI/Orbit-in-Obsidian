@@ -93,7 +93,7 @@ export default {
           root.querySelector('[data-tab="' + tab + '"]')?.click(); await new Promise(resolve => setTimeout(resolve, 1200));
           for (const toggle of root.querySelectorAll('.orbit-ui-group-toggle[aria-expanded="false"]')) toggle.click();
           await new Promise(resolve => setTimeout(resolve, 600));
-          lists[tab] = [...root.querySelectorAll('.orbit-ui-group')].filter(group => group.textContent.includes(page.split('/').pop().replace(/\.md$/, ''))).map(group => group.textContent.replace(/\s+/g, ' ').trim());
+          lists[tab] = [...root.querySelectorAll('.orbit-ui-group')].filter(group => group.dataset.group === '@waiting' || group.textContent.includes(page.split('/').pop().replace(/\.md$/, ''))).map(group => group.textContent.replace(/\s+/g, ' ').trim());
         }
         return { counts, lists };
       }, PAGE);
@@ -114,7 +114,7 @@ export default {
       }, MENTION_ONLY);
       const onlyNotify = notify.ok && [...(notify.value.activity || [])].some(item => item.path === MENTION_ONLY);
       ctx.check('qa-5: a mention in a page changed 10 minutes ago is listed by the Board and by Notify alike', onlyBoard === onlyNotify, { board: onlyBoard, notify: onlyNotify, note: 'Notify holds a change that is not older than STALE_MS for GROUP_GAP_MS after it arrived; the Board does not' });
-      const todo = notify.ok ? (notify.value.todo || []).length : -1;
+      const todo = notify.ok ? (notify.value.todo || []).filter(row => !row.archived).length : -1;
       ctx.check('the to-do side agrees: Board tasks + reviews + decisions = Notify to-dos', notify.ok && (board.counts.tasks || 0) + (board.counts.reviews || 0) + (board.counts.decisions || 0) === todo, { board: board.counts, todo });
       let releaseRow = null;
       for (let attempt = 0; attempt < 20 && !releaseRow; attempt++) {

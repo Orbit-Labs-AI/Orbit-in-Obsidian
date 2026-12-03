@@ -230,7 +230,13 @@ const decisionsPanel = {
     };
     const next = Math.min(...[...this.decisionStates.values()].map(wakeAt).filter(time => time > now));
     if (Number.isFinite(next)) this.decisionTimer = setTimeout(() => { this.decisionCache = null; this.refreshSafely?.(true); }, Math.min(next - now + 50, 2147483647));
-    const groups = [
+    const waitingKeys = this.state.filters.assignee === "@me" ? this.notifyKeys?.("decisions", snapshot) || null : null, waits = record => Boolean(waitingKeys?.has(`decision:${record.id}`));
+    const groups = waitingKeys ? [
+      ["@waiting", "Waiting for me", records.filter(waits), "inbox"],
+      ["active", "Open and answered", live.filter(record => !waits(record) && !done(record)), "vote"],
+      ["closed", "Closed", live.filter(record => !waits(record) && done(record)), "circle-check"],
+      ["archived", "Archived", archived.filter(record => !waits(record)), "archive"],
+    ] : [
       ["active", "Active decisions", live.filter(record => !done(record)), "vote"],
       ["closed", "Closed", live.filter(done), "circle-check"],
       ["archived", "Archived", archived, "archive"],
@@ -241,9 +247,9 @@ const decisionsPanel = {
     const canArchive = typeof this.plugin.provider()?.archive === "function", isAdmin = adminState(app).admin;
     const memberLabels = new Map((snapshot.members || []).map(m => [m.id, m.values?.label || ""]));
     const olderCount = narrowed ? 0 : older;
-    const groupSpecs = !records.length && !older ? [] : groups.flatMap(([id, label, items, icon]) => {
-      const showOlder = id === "closed" && older;
-      if (!items.length && !showOlder) return [];
+    const groupSpecs = !records.length && !older && !waitingKeys ? [] : groups.flatMap(([id, label, items, icon]) => {
+      const showOlder = id === "closed" && older, nothing = id === "@waiting" && !items.length;
+      if (!items.length && !showOlder && !nothing) return [];
       const order = id === "archived" ? (a, b) => String(b.archived?.at || "").localeCompare(String(a.archived?.at || "")) || byTitle(a, b)
         : id === "closed" && sort === "priority" ? ORDER.updated : ORDER[sort];
       return [{
@@ -254,7 +260,8 @@ const decisionsPanel = {
         icon,
         iconKey: `dec:${icon}`,
         count: items.length,
-        folded: id === "archived",
+        folded: id === "archived" || (Boolean(waitingKeys) && id === "closed"),
+        ...(id === "@waiting" ? { tip: t(require("../../orbit-collab-core/notify-sections").SECTION_INFO.decisions.describe) } : {}),
         items: () => [...items].sort((a, b) => Number(conflicted(b)) - Number(conflicted(a)) || order(a, b)),
         rowKey: record => record.id,
         rowSig: record => {
@@ -274,9 +281,9 @@ const decisionsPanel = {
           ]);
         },
         renderRow: (body, record) => this.renderDecisionRow(body, record, snapshot, ballots),
-        tail: showOlder ? body => olderRow(this, body, { key: "decisions", label: "Show older decisions", countLabel: "Show {count} older decisions",
+        tail: nothing ? body => kit.el(body, "p", "orbit-board-group-note", t("Nothing waits for you here.")) : showOlder ? body => olderRow(this, body, { key: "decisions", label: "Show older decisions", countLabel: "Show {count} older decisions",
           count: olderCount, items: ".orbit-board-decision", near: '[data-group="closed"]', narrowed, thaw: () => thawTopics(this.plugin, [{ kind: "decision" }]) }) : null,
-        tailSig: showOlder ? JSON.stringify([olderCount, narrowed, lang]) : "",
+        tailSig: nothing ? JSON.stringify(["nothing", lang]) : showOlder ? JSON.stringify([olderCount, narrowed, lang]) : "",
       }];
     });
     syncPanelGroups(this, {
