@@ -20,7 +20,7 @@ const LAYOUT_ACCOUNT_STORAGE_KEY = "orbit-sync-layout-account";
 const VERIFIED_LAYOUT_FORMAT = 1;
 const SIDES = Object.freeze(["left", "right"]);
 const VOLATILE_VIEW_STATE_KEYS = new Set(["file", "query", "searchQuery", "showSearch"]);
-const CAPTURED_NODE_KEYS = Object.freeze(["id", "type", "direction", "width", "dimension", "collapsed", "currentTab", "pinned", "group"]);
+const CAPTURED_NODE_KEYS = Object.freeze(["id", "type", "direction", "width", "collapsed", "currentTab", "pinned", "group"]);
 const GOVERNED_NODE_KEYS = Object.freeze(["type", "direction"]);
 const ACCOUNT_TABS_FILE = /^workspace--([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.json$/;
 const RIBBON_ID_ALIASES = Object.freeze({
@@ -140,13 +140,31 @@ function mergeRibbon(device, team) {
   return Object.fromEntries(order);
 }
 
+function keepOwnSizes(sidebar, own) {
+  const sizes = new Map();
+  const collect = node => {
+    if (!isObject(node)) return;
+    if (typeof node.id === "string" && node.dimension !== undefined) sizes.set(node.id, node.dimension);
+    for (const child of Array.isArray(node.children) ? node.children : []) collect(child);
+  };
+  const apply = node => {
+    if (!isObject(node)) return;
+    delete node.dimension;
+    if (typeof node.id === "string" && sizes.has(node.id)) node.dimension = sizes.get(node.id);
+    for (const child of Array.isArray(node.children) ? node.children : []) apply(child);
+  };
+  collect(own);
+  apply(sidebar);
+  return sidebar;
+}
+
 function withTeamLayout(layout, team) {
   const base = isObject(layout) ? layout : {};
   const next = { ...base };
   for (const side of SIDES) {
     if (!isObject(team?.[side]) || structureKey(base[side]) === structureKey(team[side])) continue;
     const own = isObject(base[side]) ? base[side] : {};
-    const sidebar = clone(team[side]);
+    const sidebar = keepOwnSizes(clone(team[side]), own);
     if (own.width !== undefined) sidebar.width = own.width;
     if (own.collapsed !== undefined) sidebar.collapsed = own.collapsed; else delete sidebar.collapsed;
     next[side] = sidebar;
@@ -541,6 +559,7 @@ module.exports = {
   LAYOUT_ACCOUNT_STORAGE_KEY,
   TABS_APPLIED_STORAGE_KEY,
   hasGhostLeaf,
+  sidebarsOf,
   sameTeamLayout,
   withTeamLayout,
   mergeRibbon,

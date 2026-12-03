@@ -71,6 +71,7 @@ class CollabSuite {
     this.logger = null;
     this.policy = new PolicyController(plugin, {
       onLoginResolved: async () => {
+        this.plugin.applySections?.();
         this.reviews.loadReviews();
         await this.policy.showMemberFolders();
       },

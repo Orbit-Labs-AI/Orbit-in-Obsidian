@@ -177,8 +177,10 @@ describe("journal warms: one batch per frame", () => {
     const frames = manualFrames();
     const journal = journalOn(vault, { nextFrame: frames.request });
     await journal.refresh();
-    vault.put(`${EVENTS}/2026-11/${newId()}.json`, "<<<<<<< HEAD\n{");
+    const list = vault.adapter.list;
+    vault.adapter.list = async () => { throw new Error("EIO: the store cannot be listed"); };
     await assert.rejects(journal.refresh(), /needs attention/);
+    vault.adapter.list = list;
     assert.equal(journal.get("decision", ids[0]), null);
     assert.equal(frames.pending, 0);
   });
@@ -223,8 +225,9 @@ describe("journal warms: one batch per frame", () => {
     vault.put(body, text);
     vault.put(index, `${JSON.stringify({ ...JSON.parse(vault.files.get(index)), count: pack.events.length, bytes: Buffer.byteLength(text, "utf8") })}\n`);
     await journal.refresh();
-    await assert.rejects(journal.thaw({ keys }), /Missing causal parent/);
-    assert.equal(journal.isCold("decision", ids[0]), true);
+    await journal.thaw({ keys });
+    assert.match(journal.heldRecord("decision", ids[0]).reason, /Missing causal parent/);
+    assert.equal(journal.get("decision", ids[0]), null);
     assert.deepEqual(journal.errors(), []);
     await journal.mutate("task", newId(), task());
   });
@@ -363,8 +366,9 @@ describe("journal reads: store events and named paths", () => {
     await journal.refresh();
     vault.put(`${EVENTS}/2026-11/stray.json`, "{}");
     vault.reset();
-    await assert.rejects(journal.refresh({ paths: [`${EVENTS}/2026-11/stray.json`] }), /needs attention/);
+    await journal.refresh({ paths: [`${EVENTS}/2026-11/stray.json`] });
     assert.ok(vault.calls.list > 0);
+    assert.deepEqual(journal.held().ignored.map((entry) => entry.path), [`${EVENTS}/2026-11/stray.json`]);
   });
 
   it("refresh() refuses options other than a list of paths", async () => {
@@ -500,7 +504,9 @@ describe("journal writes: pending records, atomic admin edits and settled writes
     const archived = await journal.archive("decision", id, { expectedHeads: created.heads });
     assert.equal(archived.archived.actor, "alice");
     vault.hooks.afterWrite = null;
-    await assert.rejects(journal.refresh(), /needs attention/);
+    await journal.refresh();
+    assert.equal(journal.held().files.length, 1);
+    assert.equal(journal.get("decision", id).archived.actor, "alice");
     assert.equal(vault.under("/log/flags/").length, 1);
   });
 
@@ -534,8 +540,8 @@ describe("journal change events", () => {
     await journal.archive("decision", decisionId, { expectedHeads: created.heads });
     assert.deepEqual(details.at(-1), { keys: [`decision/${decisionId}`], places: ["flags"] });
     vault.put(`${EVENTS}/2026-11/${newId()}.json`, "<<<<<<< HEAD\n{");
-    await assert.rejects(journal.refresh(), /needs attention/);
-    assert.equal(details.at(-1).keys, null);
+    await journal.refresh();
+    assert.deepEqual(details.at(-1), { keys: [], places: ["events"] });
   });
 
   it("an archived decision keeps its record object across loads that do not touch it", async () => {

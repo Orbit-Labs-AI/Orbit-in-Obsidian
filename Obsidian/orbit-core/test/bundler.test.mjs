@@ -382,7 +382,7 @@ describe("shipped module text", () => {
   });
 
   it("refuses a shipped text whose meaning differs: another value, another pattern, a tagged template's raw text, or a lost line break", () => {
-    const accepts = (before, after) => assert.deepEqual(proveShippedJavaScript(before, after), { ok: true, problems: [], checks: ["tokens"] }, after);
+    const accepts = (before, after) => assert.deepEqual(proveShippedJavaScript(before, after), { ok: true, problems: [], checks: ["tokens", "v8"] }, after);
     const refuses = (before, after) => assert.equal(proveShippedJavaScript(before, after).ok, false, after);
     accepts(`x = "${CJK_MIDDLE}"; // note`, "x = \"\\u4e2d\";");
     accepts(`x = /${GRINNING}/u;`, "x = /\\ud83d\\ude00/u;");

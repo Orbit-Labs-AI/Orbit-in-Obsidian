@@ -43,7 +43,7 @@ class Lists {
   }
   deletedSubject(row, api = this.provider()) {
     const lifecycle = documentLifecycle(this.app);
-    if (!lifecycle || !row || ["notice", "release", "summary", "task"].includes(row.kind) || row.reason === "assigned-task") return null;
+    if (!lifecycle || !row || ["notice", "release", "summary", "task", "message"].includes(row.kind) || row.reason === "assigned-task") return null;
     try {
       if (row.kind === "decision" || row.topicKind === "decision") {
         const decision = record(api, "decision", row.kind === "decision" ? row.topicId || row.decisionId : row.topicId);
@@ -61,7 +61,7 @@ class Lists {
   activity(actor) {
     const store = this.store(actor), api = this.provider(), bucket = this.delivery?.state.actors[actor], rev = this.markRevision || 0, memo = this.activityMemo;
     if (memo && memo.actor === actor && memo.bucket === bucket && memo.store === store && memo.api === api && memo.epoch === this.epoch && memo.rev === rev) return memo.rows;
-    const rows = (this.delivery?.inbox(actor) || []).map(row => ({ ...this.liveRow(row, api), read: this.activityRead(row, store) }));
+    const rows = (this.delivery?.inbox(actor) || []).filter(row => this.noticeShown(row)).map(row => ({ ...this.liveRow(row, api), read: this.activityRead(row, store) }));
     this.activityMemo = { actor, bucket, store, api, epoch: this.epoch, rev, rows };
     return rows;
   }
@@ -206,7 +206,7 @@ class Lists {
     } catch { return path; }
   }
   liveRow(row, api) {
-    if (!row || ["notice", "release"].includes(row.kind)) return row;
+    if (!row || ["notice", "release", "message"].includes(row.kind)) return row;
     const path = this.livePath(row.path, api), paths = Array.isArray(row.paths) ? row.paths.map(item => this.livePath(item, api)) : row.paths;
     if (path === row.path && (!Array.isArray(paths) || paths.every((item, index) => item === row.paths[index]))) return row;
     const next = { ...row, origin: row.origin || row.path, path, ...(Array.isArray(paths) ? { paths } : {}) };
@@ -361,7 +361,7 @@ class Lists {
       kept.push(item);
       if (resolvedItem.acknowledged) done.push({ ...resolvedItem, archivedAt: archivedAt ?? seen, ended });
       else if (archivedAt !== undefined) done.push({ ...resolvedItem, archivedAt, ended });
-      else open.push({ ...resolvedItem, ended });
+      else done.push({ ...resolvedItem, archivedAt: seen, ended, settled: true });
     }
     if (kept.length > SNAPSHOT_MAX) for (const item of kept.sort((a, b) => b.at - a.at).slice(SNAPSHOT_MAX)) writes[`s:${item.id}`] = null;
     if (keep && Object.keys(writes).length) { try { store.setMany(writes); } catch (error) { console.error("Orbit Notify", error); } }

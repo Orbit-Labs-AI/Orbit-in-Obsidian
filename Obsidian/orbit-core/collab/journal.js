@@ -52,6 +52,13 @@ const NESTED_FLAGS = "Unexpected nested flag folder. Preserve it and inspect bef
 const NESTED_PACKS = "Unexpected nested history pack folder. Preserve it and inspect before writing.";
 const NESTED_ADMIN = "Unexpected nested admin receipt folder.";
 const NESTED_EVENTS = "Unexpected nested journal folder. Preserve it and inspect before writing.";
+const UNEXPECTED_EVENT_NAME = "Unexpected journal filename; keep conflicting files for review.";
+const UNEXPECTED_FLAG_NAME = "Unexpected flag filename; keep it for review.";
+const UNEXPECTED_PACK_NAME = "Unexpected history pack filename; keep it for review.";
+const HELD_NEWER = "Written by a newer Orbit build; update Orbit on this device to read it.";
+const HELD_REFUSAL = "This item cannot be changed on this device until Orbit is updated or its files are repaired";
+const ENVELOPE_KEYS = new Set(["schema", "id", "entity", "entityId", "actor", "at", "parents", "patch", "admin"]);
+const FLAG_KEYS = new Set(["schema", "id", "actor", "at", "flag", "entities", "choice"]);
 const LEGACY_LISTING = Object.freeze({ allowHiddenRoots: [".orbit-collab"] });
 const INVALID_REFRESH = "Invalid journal refresh: paths must be a list of store paths.";
 const UUID_COLLISION = "UUID collision: no file was overwritten. Retry the action.";
@@ -65,6 +72,34 @@ function extensionFlagEnvelope(flag) {
     && flag.entities[0][0] === "decision" && validId("decision", flag.entities[0][1]), "A flag must name exactly one record of a supported kind.");
   ensure(iso(flag.deadline) && Number.isInteger(flag.extensions) && flag.extensions >= 1 && flag.extensions <= MAX_EXTENSIONS, "Invalid extension flag.");
   ensure(["empty", "quorum"].includes(flag.reason) && typeof flag.since === "string" && (flag.since === "" || iso(flag.since)), "Invalid extension flag.");
+}
+
+function safeKey(entity, entityId) {
+  try { return typeof entity === "string" && typeof entityId === "string" && has(FIELDS, entity) && validId(entity, entityId) ? `${entity}/${entityId}` : ""; } catch { return ""; }
+}
+
+function newerEvent(value) {
+  if (!plain(value)) return false;
+  if (Object.keys(value).some((key) => !ENVELOPE_KEYS.has(key))) return true;
+  if (typeof value.schema === "number" && value.schema > VERSION) return true;
+  if (typeof value.entity === "string" && !has(FIELDS, value.entity)) return true;
+  return has(FIELDS, value.entity) && plain(value.patch) && Object.keys(value.patch).some((key) => key !== "owner" && !FIELDS[value.entity].includes(key));
+}
+
+function eventProblem(error, value) {
+  const newer = newerEvent(value);
+  return { kind: newer ? "newer" : "invalid", reason: newer ? HELD_NEWER : String(error?.message || error || "Invalid event."), key: plain(value) ? safeKey(value.entity, value.entityId) : "" };
+}
+
+function flagProblem(error, value) {
+  const listed = plain(value) && Array.isArray(value.entities) && Array.isArray(value.entities[0]) ? value.entities[0] : [];
+  const newer = plain(value) && (Object.keys(value).some((key) => !FLAG_KEYS.has(key)) || (typeof value.schema === "number" && value.schema > VERSION)
+    || (typeof value.flag === "string" && !has(FLAGGABLE, value.flag)));
+  return { kind: newer ? "newer" : "invalid", reason: newer ? HELD_NEWER : String(error?.message || error || "Invalid record flag."), key: newer ? safeKey(listed[0], listed[1]) : "" };
+}
+
+function heldProblem(message, kind, key = "") {
+  return Object.assign(new Error(message), { held: { kind, reason: message, key } });
 }
 
 function gitOutput(basePath, args) {
@@ -130,6 +165,7 @@ class Journal {
     this.groups = new Map(); this.loaded = new Map(); this.loose = new Map(); this.rootPaths = new Map(); this.legacyIds = new Set();
     this.packedEvents = new Map(); this.packedTopics = new Map(); this.listings = new WeakMap(); this.packFiles = new Map(); this.coldTopicInfo = new Map();
     this.recordTopics = new Map(); this.warm = new Set();
+    this.heldState = { files: [], records: [], ignored: [] }; this.heldKeys = new Map(); this.heldRefs = new Set(); this.heldLogged = new Set(); this.failedFiles = new Map(); this.heldSignature = "";
     this.stats = { active: 0, hidden: 0, loose: 0, packs: 0 }; this.lastLoose = null;
   }
   serialize(action) {
@@ -138,6 +174,12 @@ class Journal {
     return pending;
   }
   errors() { return clone(this.diagnostics); }
+  held() { return clone(this.heldState); }
+  heldRecord(kind, id) { const entry = this.heldIndex?.get(`${kind}/${id}`); return entry ? clone(entry) : null; }
+  assertNotHeld(key) {
+    const entry = this.heldKeys.get(key);
+    ensure(!entry, entry ? `${HELD_REFUSAL}: ${entry.reason}` : "");
+  }
   isAdmin(login) { try { return validLogin(login) && this.adminOf(login) === true; } catch { return false; } }
   authorOf(eventId) {
     const event = this.loaded.get(eventId);
@@ -326,15 +368,18 @@ class Journal {
   }
   async loadInner(request = null) {
     const errors = [], load = ++this.loads, notes = [], epoch = this.storeEpoch;
+    let held = { files: [], ignored: [], keys: new Map(), refs: new Set() }, readerHeld = "";
     let purged = new Set(), receipts = new Map(), hiddenBy = new Map(), flagged = new Map(), packs = new Map(), adminReceipts = new Map();
     const team = this.teamSettings(), teamKey = `${team.tieBreaker}:${team.decisionFormat}`;
-    const before = { records: this.records, hidden: this.hiddenRecords, parts: this.signatureParts };
+    const before = { records: this.records, hidden: this.hiddenRecords, parts: this.signatureParts, heldKeys: this.heldKeys };
     let loose = null, next = null, listing = null, mode = "listing";
     try {
       if (request?.reassemble && this.reassemblable()) {
         mode = "warm";
         ({ purged, receipts, hiddenBy, flagged, packs, adminReceipts } = this.listed);
         notes.push(...this.listed.notes);
+        held = this.copyHeld(this.listed.held);
+        readerHeld = this.heldText(held);
         loose = this.lastLoose;
       } else {
         const layout = this.layoutKey();
@@ -344,21 +389,23 @@ class Journal {
         else { this.links = new Set(); listing = await this.listStore(); }
         this.forced = listing.forced || null;
         try {
-          await this.readReceipts(errors, load, listing.purged, receipts, purged, hiddenBy, notes);
-          await this.readFlags(errors, load, listing.flags, flagged);
-          await this.readPacks(errors, load, listing.packs, packs, notes);
+          await this.readReceipts(errors, load, listing.purged, receipts, purged, hiddenBy, notes, held);
+          await this.readFlags(errors, load, listing.flags, flagged, held);
+          await this.readPacks(errors, load, listing.packs, packs, notes, held);
           await this.readAdminReceipts(load, listing, adminReceipts, notes);
           this.sweep(this.metaFiles, load, "meta");
-          loose = await this.readLoose(errors, load, [listing.legacy, listing.events]);
+          loose = await this.readLoose(errors, load, [listing.legacy, listing.events], held);
+          held.ignored.push(...(listing.ignored || []));
+          readerHeld = this.heldText(held);
           if (mode === "listing") this.cacheListed = true;
         } finally { this.releaseCache(); this.forced = null; }
         if (!errors.length) {
-          this.listed = { purged, receipts, hiddenBy, flagged, packs, adminReceipts, notes: [...notes] };
-          this.lastListing = { key: listing.key, purged: listing.purged, flags: listing.flags, packs: listing.packs, admin: listing.admin, adminError: listing.adminError, legacy: listing.legacy, events: listing.events };
+          this.listed = { purged, receipts, hiddenBy, flagged, packs, adminReceipts, notes: [...notes], held: this.copyHeld(held) };
+          this.lastListing = { key: listing.key, purged: listing.purged, flags: listing.flags, packs: listing.packs, admin: listing.admin, adminError: listing.adminError, legacy: listing.legacy, events: listing.events, ignored: listing.ignored || [] };
         }
         const snapshot = this.snapshot;
         if (!errors.length && snapshot && snapshot.meta === this.generations.meta && snapshot.loose === this.generations.loose && snapshot.thawed === this.generations.thawed
-          && snapshot.team === teamKey) {
+          && snapshot.team === teamKey && snapshot.readerHeld === readerHeld) {
           this.loadMode = mode;
           this.diagnostics = [];
           this.notes = [...notes, ...snapshot.notes];
@@ -371,7 +418,7 @@ class Journal {
           return;
         }
       }
-      next = await this.assemble({ purged, flagged, packs, loose, team }, errors);
+      next = await this.assemble({ purged, flagged, packs, loose, team, held }, errors);
     } catch (error) { errors.push({ path: ROOT_OF(), message: error.message }); }
     this.loadMode = mode;
     const ids = next?.events || new Map();
@@ -387,6 +434,7 @@ class Journal {
       warm: JSON.stringify(next ? [...next.warm].sort() : []),
       team: teamKey,
       admin: JSON.stringify([...adminReceipts.keys()].sort()),
+      held: errors.length ? this.signatureParts?.held || "" : this.heldText(held),
     };
     const signature = JSON.stringify(parts);
     this.diagnostics = errors;
@@ -396,12 +444,15 @@ class Journal {
       this.groups = next.groups; this.loaded = next.events; this.loose = loose.events; this.rootPaths = loose.rootPaths; this.legacyIds = loose.legacy;
       this.packedEvents = next.packed; this.packedTopics = next.packedTopics; this.packFiles = packs; this.coldTopicInfo = next.cold.topics; this.recordTopics = next.cold.byRecord;
       this.warm = next.warm; this.stats = next.stats;
-      this.snapshot = { meta: this.generations.meta, loose: this.generations.loose, thawed: this.generations.thawed, team: teamKey, signature, parts, notes: next.notes };
+      this.adoptHeld(held);
+      this.snapshot = { meta: this.generations.meta, loose: this.generations.loose, thawed: this.generations.thawed, team: teamKey, signature, parts, notes: next.notes, readerHeld };
       this.settleRead(mode, epoch, listing?.named);
     } else if (errors.length) this.listingEpoch = -1;
     if (signature !== this.signature) {
-      const errorsChanged = parts.errors !== before.parts?.errors;
-      const detail = { keys: errorsChanged || errors.length ? null : this.changedKeys(before, next), places: this.changedPlaces(before.parts, parts) };
+      const errorsChanged = parts.errors !== before.parts?.errors, heldChanged = parts.held !== before.parts?.held;
+      const keys = errorsChanged || errors.length ? null : [...new Set([...this.changedKeys(before, next), ...(heldChanged ? this.heldKeyChanges(before.heldKeys) : [])])];
+      const places = this.changedPlaces(before.parts, parts);
+      const detail = { keys, places: heldChanged && !places.includes("events") ? [...places, "events"] : places };
       this.signature = signature;
       this.signatureParts = parts;
       this.onChange(detail);
@@ -429,17 +480,54 @@ class Journal {
   changedPlaces(before, after) {
     return ["events", "purged", "flags", "packs", "admin"].filter((place) => !before || before[place] !== after[place]);
   }
+  heldKeyChanges(before) {
+    const keys = [];
+    for (const key of this.heldKeys.keys()) if (!before?.has(key)) keys.push(key);
+    for (const key of before?.keys() || []) if (!this.heldKeys.has(key)) keys.push(key);
+    return keys;
+  }
+  copyHeld(held) {
+    return { files: (held?.files || []).map((entry) => ({ ...entry })), ignored: (held?.ignored || []).map((entry) => ({ ...entry })),
+      keys: new Map([...(held?.keys || [])].map(([key, entry]) => [key, { ...entry, paths: [...entry.paths] }])), refs: new Set(held?.refs || []) };
+  }
+  heldText(held) {
+    return stable([held.files.map(({ path, kind, reason, key }) => [path, kind, reason, key]).sort(), held.ignored.map(({ path, reason }) => [path, reason]).sort(),
+      [...held.keys].map(([key, entry]) => [key, entry.kind, entry.reason, [...entry.paths].sort()]).sort()]);
+  }
+  adoptHeld(held) {
+    const unique = (list, keyOfEntry) => [...new Map(list.map((entry) => [keyOfEntry(entry), entry])).values()].sort((a, b) => a.path.localeCompare(b.path));
+    const files = unique(held.files, (entry) => `${entry.path}\0${entry.kind}`).map(({ path, kind, reason, key }) => ({ path, kind, reason, key }));
+    const ignored = unique(held.ignored, (entry) => entry.path).map(({ path, reason }) => ({ path, reason }));
+    const records = [...held.keys].map(([key, entry]) => ({ key, kind: splitKey(key)[0], id: splitKey(key)[1], hold: entry.kind, reason: entry.reason, paths: [...entry.paths].sort() }))
+      .sort((a, b) => a.key.localeCompare(b.key));
+    const refs = new Set([...held.refs, ...held.keys.keys()]);
+    for (const key of held.keys.keys()) {
+      const [kind, id] = splitKey(key), cut = id.indexOf("--");
+      if (cut > 0 && kind === "ballot") refs.add(`decision/${id.slice(0, cut)}`);
+      if (cut > 0 && kind === "reaction") refs.add(`comment/${id.slice(0, cut)}`);
+    }
+    this.heldState = freeze({ files, records, ignored });
+    this.heldIndex = new Map(this.heldState.records.map((entry) => [entry.key, entry]));
+    this.heldKeys = new Map(held.keys); this.heldRefs = refs;
+    for (const entry of [...files, ...ignored]) {
+      const mark = `${entry.path}\0${entry.reason}`;
+      if (this.heldLogged.has(mark)) continue;
+      this.heldLogged.add(mark);
+      this.logger?.warn?.(entry.kind ? "journal.held" : "journal.ignored", { path: entry.path, kind: entry.kind || "ignored", reason: entry.reason });
+    }
+  }
   async listStore() {
-    const listing = { key: this.layoutKey(), purged: [], flags: [], packs: [], admin: null, adminError: "", legacy: [], events: [] };
-    listing.purged = (await this.listing(PURGED_OF(), NESTED_RECEIPTS)).sort();
-    listing.flags = (await this.listing(FLAGS_OF(), NESTED_FLAGS)).sort();
-    listing.packs = (await this.listing(PACKS_OF(), NESTED_PACKS)).sort();
+    const listing = { key: this.layoutKey(), purged: [], flags: [], packs: [], admin: null, adminError: "", legacy: [], events: [], ignored: [] };
+    listing.purged = (await this.listing(PURGED_OF(), NESTED_RECEIPTS, undefined, listing.ignored)).sort();
+    listing.flags = (await this.listing(FLAGS_OF(), NESTED_FLAGS, undefined, listing.ignored)).sort();
+    listing.packs = (await this.listing(PACKS_OF(), NESTED_PACKS, undefined, listing.ignored)).sort();
     try {
       const admin = currentLayout() === 2 ? await this.monthListing(ADMIN_OF(), NESTED_ADMIN) : await this.listing(ADMIN_OF(), NESTED_ADMIN);
       listing.admin = admin.filter((path) => !path.slice(path.lastIndexOf("/") + 1).startsWith(".")).sort();
     } catch (error) { listing.adminError = error.message; }
-    listing.legacy = await this.listing(LEGACY_ROOT, NESTED_EVENTS, LEGACY_LISTING);
-    listing.events = currentLayout() !== 2 ? await this.listing(ROOT_OF(), NESTED_EVENTS, LEGACY_LISTING) : await this.monthListing(ROOT_OF(), NESTED_EVENTS);
+    listing.legacy = await this.listing(LEGACY_ROOT, NESTED_EVENTS, LEGACY_LISTING, listing.ignored);
+    listing.events = currentLayout() !== 2 ? await this.listing(ROOT_OF(), NESTED_EVENTS, LEGACY_LISTING, listing.ignored) : await this.monthListing(ROOT_OF(), NESTED_EVENTS, listing.ignored);
+    listing.ignored.sort((a, b) => a.path.localeCompare(b.path));
     return listing;
   }
   async listingWith(paths) {
@@ -459,7 +547,7 @@ class Journal {
       const list = [...lists[place].filter((path) => !gone.has(path)), ...named.filter((file) => file.present && !known.has(file.path)).map((file) => file.path)];
       lists[place] = place === "legacy" || place === "events" ? list : list.sort();
     }
-    return { key: base.key, ...lists, adminError: base.adminError, forced, named: [...files.keys()] };
+    return { key: base.key, ...lists, adminError: base.adminError, ignored: base.ignored || [], forced, named: [...files.keys()] };
   }
   async onDisk(path) {
     const base = this.diskBase(), folder = parentOf(path);
@@ -513,20 +601,27 @@ class Journal {
     }
     return { files, folders };
   }
-  async monthListing(root, nested) {
+  async monthListing(root, nested, ignored = null) {
     assertPhysicalPath(this.adapter.getBasePath?.(), root);
     const listing = await this.entries(root), out = [];
     if (!listing) return out;
-    ensure(listing.folders.every((folder) => monthFolder(folder.slice(root.length + 1))), nested);
+    const months = listing.folders.filter((folder) => monthFolder(folder.slice(root.length + 1)));
+    if (months.length !== listing.folders.length) {
+      ensure(ignored, nested);
+      for (const folder of listing.folders) if (!months.includes(folder)) ignored.push({ path: folder, reason: nested });
+    }
     out.push(...listing.files.filter((path) => path !== `${root}/.DS_Store` && path !== `${root}/README.md`));
-    for (const folder of [...listing.folders].sort()) out.push(...await this.listing(folder, nested));
+    for (const folder of [...months].sort()) out.push(...await this.listing(folder, nested, undefined, ignored));
     return out;
   }
-  async listing(root, nested, options) {
+  async listing(root, nested, options, ignored = null) {
     assertPhysicalPath(this.adapter.getBasePath?.(), root, options);
     const listing = await this.entries(root);
     if (!listing) return [];
-    ensure(!listing.folders.length, nested);
+    if (listing.folders.length) {
+      ensure(ignored, nested);
+      for (const folder of listing.folders) ignored.push({ path: folder, reason: nested });
+    }
     return listing.files.filter((path) => path !== `${root}/.DS_Store` && path !== `${root}/README.md`);
   }
 
@@ -698,7 +793,7 @@ class Journal {
     for (const [path, entry] of cache) if (entry.load !== load) { cache.delete(path); this.touch(path); gone = true; }
     if (gone) this.generations[generation]++;
   }
-  async readReceipts(errors, load, list, receipts, purged, hiddenBy, notes = []) {
+  async readReceipts(errors, load, list, receipts, purged, hiddenBy, notes = [], held = null) {
     const root = PURGED_OF();
     if (list.length) await this.cacheGroup(root, "purged");
     const skip = (path, message) => {
@@ -723,7 +818,8 @@ class Journal {
       const entry = read.get(path);
       if (entry?.error) {
         const message = entry.error.message || "Malformed deletion receipt; skipped.";
-        if (/conflict/i.test(message)) errors.push({ path, message });
+        if (/conflict/i.test(message) && held) held.files.push({ path, kind: "invalid", reason: message, key: "" });
+        else if (/conflict/i.test(message)) errors.push({ path, message });
         else skip(path, message);
         continue;
       }
@@ -740,11 +836,12 @@ class Journal {
       }
     }
   }
-  async readFlags(errors, load, list, flagged) {
+  async readFlags(errors, load, list, flagged, held = null) {
     if (list.length) await this.cacheGroup(FLAGS_OF(), "flags");
     const read = await this.metaBatch(list, (path) => {
       const file = path.slice(FLAGS_OF().length + 1);
-      ensure(path.startsWith(`${FLAGS_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected flag filename; keep it for review.");
+      if (held && !(path.startsWith(`${FLAGS_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file))) return { ignored: true };
+      ensure(path.startsWith(`${FLAGS_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file), UNEXPECTED_FLAG_NAME);
       return this.cachedMeta(path, load, MAX_BYTES, "Flag is too large.", (value) => {
         if (value && value.flag === "extension") extensionFlagEnvelope(value);
         else flagEnvelope(value);
@@ -754,6 +851,15 @@ class Journal {
     });
     for (const path of list) {
       const { value: flag, error } = read.get(path);
+      if (flag?.ignored) { held.ignored.push({ path, reason: UNEXPECTED_FLAG_NAME }); continue; }
+      if (error && held) {
+        let value = null;
+        try { value = JSON.parse(await this.adapter.read(path)); } catch { value = null; }
+        const problem = flagProblem(error, value);
+        held.files.push({ path, ...problem });
+        if (problem.key) held.keys.set(problem.key, { kind: problem.kind, reason: problem.reason, paths: [path] });
+        continue;
+      }
       if (error) { errors.push({ path, message: error.message }); continue; }
       const key = `${flag.entities[0][0]}/${flag.entities[0][1]}`;
       flagged.set(key, [...(flagged.get(key) || []), flag].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)));
@@ -780,13 +886,16 @@ class Journal {
       else if (!adminReceipts.has(receipt.event)) adminReceipts.set(receipt.event, receipt);
     }
   }
-  async readPacks(errors, load, list, packs, notes) {
+  async readPacks(errors, load, list, packs, notes, held = null) {
     const names = [];
     if (list.length) await this.cacheGroup(PACKS_OF(), "packs");
     for (const path of list) {
       const file = path.slice(PACKS_OF().length + 1), match = /^([0-9a-f-]{36})(\.index)?\.json$/.exec(file);
       if (path.startsWith(`${PACKS_OF()}/`) && /^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(file)) continue;
-      if (!path.startsWith(`${PACKS_OF()}/`) || !match) { errors.push({ path, message: "Unexpected history pack filename; keep it for review." }); continue; }
+      if (!path.startsWith(`${PACKS_OF()}/`) || !match) {
+        if (held) held.ignored.push({ path, reason: UNEXPECTED_PACK_NAME }); else errors.push({ path, message: UNEXPECTED_PACK_NAME });
+        continue;
+      }
       names.push(file);
       if (!packs.has(match[1])) packs.set(match[1], {});
       const pack = packs.get(match[1]);
@@ -815,7 +924,7 @@ class Journal {
     try { const value = await this.cachedMeta(path, load, limit, tooLarge, check, cacheable); this.packFailures.delete(path); return value; }
     catch (error) { this.packFailures.set(path, { size: info?.size, mtime: info?.mtime, message: error.message }); throw error; }
   }
-  async readLoose(errors, load, listed) {
+  async readLoose(errors, load, listed, held = null) {
     const failures = [], pending = [], forced = this.forced;
     let files = 0, kept = 0;
     listed.forEach((list, index) => {
@@ -831,12 +940,22 @@ class Journal {
     });
     for (const folder of new Set(pending.map((item) => parentOf(item.path)))) await this.cacheGroup(folder, this.eventsCacheName(folder));
     await inBatches(pending, READ_BATCH, async (item) => {
-      try { await this.readEvent(item, load); kept++; }
-      catch (error) { failures.push({ path: item.path, message: error.message }); }
+      try { await this.readEvent(item, load); kept++; this.failedFiles.delete(item.path); }
+      catch (error) {
+        if (held && error?.held) failures.push({ path: item.path, ...error.held, refs: error.refs || [] });
+        else failures.push({ path: item.path, message: error.message });
+        if (this.looseFiles.delete(item.path)) this.generations.loose++;
+      }
     });
     if (kept !== this.looseFiles.size) this.sweep(this.looseFiles, load, "loose");
-    if (!failures.length && this.lastLoose?.generation === this.generations.loose) return this.lastLoose;
-    const events = new Map(), rootPaths = new Map(), legacy = new Set();
+    for (const path of this.failedFiles.keys()) if (!listed.some((list) => list.includes(path))) this.failedFiles.delete(path);
+    failures.sort((a, b) => a.path.localeCompare(b.path));
+    const failKey = stable(failures);
+    if (this.lastLoose?.generation === this.generations.loose && this.lastLoose.failKey === failKey && (held || !failures.length)) {
+      if (held) this.noteLooseFailures(this.lastLoose, held);
+      return this.lastLoose;
+    }
+    const events = new Map(), rootPaths = new Map(), legacy = new Set(), duplicates = [];
     listed.forEach((list, index) => {
       for (const path of list) {
         const hit = this.looseFiles.get(path);
@@ -846,14 +965,32 @@ class Journal {
         if (!copy) events.set(event.id, event);
         else if (copy !== event && this.verified.get(copy) !== event) {
           if (stable(copy) === stable(event)) this.verified.set(copy, event);
-          else failures.push({ path, message: "Legacy and Agent event copies disagree; preserve both and review." });
+          else duplicates.push({ path, kind: "duplicate", reason: "Legacy and Agent event copies disagree; preserve both and review.", key: keyOf(event) });
         }
       }
     });
-    errors.push(...failures.sort((a, b) => a.path.localeCompare(b.path)));
-    const result = { generation: this.generations.loose, events, rootPaths, legacy, files };
-    this.lastLoose = failures.length ? null : result;
+    duplicates.sort((a, b) => a.path.localeCompare(b.path));
+    if (!held) {
+      errors.push(...failures, ...duplicates.map(({ path, reason }) => ({ path, message: reason })));
+      const plainResult = { generation: this.generations.loose, events, rootPaths, legacy, files, failKey, failures, duplicates };
+      this.lastLoose = failures.length || duplicates.length ? null : plainResult;
+      return plainResult;
+    }
+    const result = { generation: this.generations.loose, events, rootPaths, legacy, files, failKey, failures, duplicates };
+    this.lastLoose = result;
+    this.noteLooseFailures(result, held);
     return result;
+  }
+  noteLooseFailures(result, held) {
+    for (const failure of [...result.failures, ...result.duplicates]) {
+      if (failure.kind === "ignored") { held.ignored.push({ path: failure.path, reason: failure.reason }); continue; }
+      held.files.push({ path: failure.path, kind: failure.kind, reason: failure.reason, key: failure.key || "" });
+      for (const ref of failure.refs || []) held.refs.add(ref);
+      if (!failure.key) continue;
+      const entry = held.keys.get(failure.key);
+      if (entry) { if (!entry.paths.includes(failure.path)) entry.paths.push(failure.path); }
+      else held.keys.set(failure.key, { kind: failure.kind, reason: failure.reason, paths: [failure.path] });
+    }
   }
   eventsCacheName(folder) { return folder === LEGACY_ROOT ? "legacy" : folder === ROOT_OF() ? "events" : folder.slice(folder.lastIndexOf("/") + 1); }
   checkEvent(event, file) {
@@ -863,22 +1000,43 @@ class Journal {
   }
   async readEvent({ root, path, hit, info }, load) {
     const file = root === LEGACY_ROOT ? path.slice(root.length + 1) : recordName("events", path);
-    ensure(path.startsWith(`${root}/`) && /^[0-9a-f-]{36}\.json$/.test(file) && !file.includes("/"), "Unexpected journal filename; keep conflicting files for review.");
+    if (!(path.startsWith(`${root}/`) && /^[0-9a-f-]{36}\.json$/.test(file) && !file.includes("/"))) throw heldProblem(UNEXPECTED_EVENT_NAME, "ignored");
     if (this.links.has(path)) assertPhysicalPath(this.adapter.getBasePath?.(), path, { allowHiddenRoots: [".orbit-collab"] });
     const forced = Boolean(this.forced?.has(path));
     if (!info && this.adapter.stat) info = await this.adapter.stat(path) || undefined;
     if (!forced && hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; return; }
-    if (info || this.adapter.stat) ensure(info?.size <= MAX_BYTES, "Event is too large.");
-    const cached = hit || forced ? null : this.cachedValue(path, info);
-    let event = null;
-    if (cached) { try { this.checkEvent(cached[2], file); event = cached[2]; } catch { event = null; } }
-    const unverified = Boolean(event);
-    if (!event) { event = JSON.parse(await this.readFile(path, MAX_BYTES, "Event is too large.", info)); this.checkEvent(event, file); }
-    if (hit && stable(hit.event) === stable(event)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); this.touch(path); return; }
-    if (hit) this.generations.content++;
-    this.looseFiles.set(path, { size: info?.size, mtime: info?.mtime, event, load, ...(unverified ? { unverified } : {}) });
-    this.generations.loose++;
-    this.adopt(path, unverified);
+    const failed = this.failedFiles.get(path);
+    if (!forced && failed && info && failed.size === info.size && failed.mtime === info.mtime) throw failed.error;
+    try {
+      if (info || this.adapter.stat) ensure(info?.size <= MAX_BYTES, "Event is too large.");
+      const cached = hit || forced ? null : this.cachedValue(path, info);
+      let event = null;
+      if (cached) { try { this.checkEvent(cached[2], file); event = cached[2]; } catch { event = null; } }
+      const unverified = Boolean(event);
+      if (!event) {
+        let text;
+        try { text = await this.readFile(path, MAX_BYTES, "Event is too large.", info); }
+        catch (error) { throw Object.assign(heldProblem(error?.message || String(error), "invalid"), { transient: true }); }
+        let value;
+        try { value = JSON.parse(text); } catch (error) { throw heldProblem(error.message, "invalid"); }
+        try { this.checkEvent(value, file); } catch (error) {
+          const problem = eventProblem(error, value);
+          let refs = [];
+          try { refs = plain(value) && plain(value.patch) ? references(value) : []; } catch { refs = []; }
+          throw Object.assign(heldProblem(problem.reason, problem.kind, problem.key), { refs });
+        }
+        event = value;
+      }
+      if (hit && stable(hit.event) === stable(event)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); this.touch(path); return; }
+      if (hit) this.generations.content++;
+      this.looseFiles.set(path, { size: info?.size, mtime: info?.mtime, event, load, ...(unverified ? { unverified } : {}) });
+      this.generations.loose++;
+      this.adopt(path, unverified);
+    } catch (error) {
+      const problem = error?.held ? error : heldProblem(error?.message || String(error), "invalid");
+      if (info && error?.held && !error.transient) this.failedFiles.set(path, { size: info.size, mtime: info.mtime, error: problem });
+      throw problem;
+    }
   }
   coldMaps(packs) {
     if (this.coldCache?.meta === this.generations.meta) return this.coldCache;
@@ -906,7 +1064,7 @@ class Journal {
     }
     return (this.coldCache = { meta: this.generations.meta, topics, byRecord });
   }
-  async assemble({ purged, flagged, packs, loose, team = teamOf(null) }, errors) {
+  async assemble({ purged, flagged, packs, loose, team = teamOf(null), held = null }, errors) {
     const cold = this.coldMaps(packs), warm = new Set();
     for (const name of this.thawed) if (cold.topics.has(name)) warm.add(name);
     if (cold.byRecord.size) {
@@ -938,7 +1096,11 @@ class Journal {
       }
     }
     const { out, failures } = await this.packEvents(needs, packs);
-    for (const { path, message } of failures) errors.push({ path, message });
+    for (const { id, path, message } of failures) {
+      if (!held) { errors.push({ path, message }); continue; }
+      held.files.push({ path, kind: "pack", reason: message, key: "" });
+      for (const key of needs.get(id) || []) this.holdKey(held, key, "pack", message, path);
+    }
     const events = out.size ? new Map(loose.events) : loose.events, packed = new Map(), packedTopics = new Map();
     for (const [pack, entry] of out) {
       const wanted = needs.get(pack), listing = this.listingOf(packs.get(pack)?.index);
@@ -949,6 +1111,7 @@ class Journal {
           if (!copy) events.set(event.id, event);
           else if (copy !== event && this.verified.get(copy) !== event) {
             if (stable(copy) === stable(event)) this.verified.set(copy, event);
+            else if (held) this.holdKey(held, keyOf(event), "duplicate", "Event copies disagree; preserve both and review.", `${PACKS_OF()}/${pack}.json`);
             else errors.push({ path: `${PACKS_OF()}/${pack}.json`, message: "Event copies disagree; preserve both and review." });
           }
           if (!packed.has(event.id)) packed.set(event.id, event);
@@ -961,6 +1124,7 @@ class Journal {
     const groups = new Map();
     for (const event of events.values()) {
       const key = keyOf(event);
+      if (held?.keys.has(key)) { for (const ref of references(event)) held.refs.add(ref); continue; }
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(event);
     }
@@ -971,7 +1135,10 @@ class Journal {
       if (group.length > 1) group.sort(byId);
       const result = this.projection(key, group), target = purged.has(key) ? hidden : records;
       if (result.record) target.set(key, result.record);
-      else if (target === records) errors.push({ path: ROOT_OF(), message: `${key}: ${result.error}` });
+      else if (target === records && held) {
+        this.holdKey(held, key, "projection", result.error, "");
+        for (const event of group) for (const ref of references(event)) held.refs.add(ref);
+      } else if (target === records) errors.push({ path: ROOT_OF(), message: `${key}: ${result.error}` });
     }
     if (this.projections.size > groups.size) for (const key of this.projections.keys()) if (!groups.has(key)) this.projections.delete(key);
     let ballots = null;
@@ -991,6 +1158,11 @@ class Journal {
     let active = 0, hiddenEvents = 0;
     for (const event of loose.events.values()) if (purged.has(keyOf(event))) hiddenEvents++; else active++;
     return { records, hidden, groups, events, packed, packedTopics, cold, warm, notes, stats: { active, hidden: hiddenEvents, loose: loose.files, packs: packs.size } };
+  }
+  holdKey(held, key, kind, reason, path) {
+    const entry = held.keys.get(key);
+    if (entry) { if (path && !entry.paths.includes(path)) entry.paths.push(path); return; }
+    held.keys.set(key, { kind, reason, paths: path ? [path] : [] });
   }
   overlay(record, fields) {
     const signature = stable(fields), hit = this.overlays.get(record);
@@ -1204,6 +1376,7 @@ class Journal {
     const actor = this.actor();
     ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
     ensure(has(FIELDS, kind) && validId(kind, id), "Invalid record kind or ID.");
+    this.assertNotHeld(`${kind}/${id}`);
     validateFields(kind, patch);
     ensure(!has(patch, "owner") && Object.keys(patch).length > 0, "Supply changed fields only; owner is managed by identity.");
     const previous = after ? after.projected : this.get(kind, id);
@@ -1413,7 +1586,7 @@ class Journal {
   }
   async settleWrite(files, loaded, fallback) {
     try { await this.load({ paths: files }); } catch { return fallback(); }
-    return loaded();
+    return loaded() ?? fallback();
   }
   purgeTargets(kind, id) {
     const keys = new Set([`${kind}/${id}`]), comments = this.list("comment");
@@ -1510,6 +1683,7 @@ class Journal {
       const actor = this.actor();
       ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
       ensure(FLAGGABLE.archived.includes(kind) && validId(kind, id), "Only decisions can be archived.");
+      this.assertNotHeld(`${kind}/${id}`);
       const record = this.get(kind, id);
       ensure(record, "This item no longer exists. Refresh to see the current list.");
       ensure(record.values.owner === actor || this.isAdmin(actor), "You can archive only your own decisions.");
@@ -1532,6 +1706,7 @@ class Journal {
       await this.prepare(() => refKeys(kind, id, this.records.get(`${kind}/${id}`)?.values));
       const actor = this.actor();
       ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
+      this.assertNotHeld(`${kind}/${id}`);
       const record = this.get(kind, id);
       ensure(record?.archived, "This decision is not archived. Refresh to see the current list.");
       ensure(record.values.owner === actor || this.isAdmin(actor), "You can restore only your own decisions.");
@@ -1556,6 +1731,7 @@ class Journal {
       ensure(isUuid(id) && typeof choice === "string" && OPTION_ID.test(choice), "Invalid tie-break.");
       const team = this.teamSettings();
       ensure(team.decisionFormat >= DECISION_FORMAT, EDITING_OFF);
+      this.assertNotHeld(`decision/${id}`);
       const record = this.get("decision", id);
       ensure(record, "This item no longer exists. Refresh to see the current list.");
       ensure(!record.archived, ARCHIVED);
@@ -1585,6 +1761,7 @@ class Journal {
       ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
       ensure(isUuid(id), "Invalid decision ID.");
       const team = this.teamSettings();
+      this.assertNotHeld(`decision/${id}`);
       const record = this.get("decision", id);
       ensure(record, "This item no longer exists. Refresh to see the current list.");
       if (team.decisionFormat < DECISION_FORMAT || record.values.status !== "open" || !record.values.closesAt
@@ -1627,6 +1804,7 @@ class Journal {
       const actor = this.actor();
       ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
       ensure(PURGEABLE.includes(kind) && validId(kind, id), "Only comments and decisions can be deleted.");
+      this.assertNotHeld(`${kind}/${id}`);
       const record = this.get(kind, id);
       ensure(record, "This item no longer exists. Refresh to see the current list.");
       ensure(record.values.owner === actor || this.isAdmin(actor), "You can delete only your own comments and decisions.");
@@ -1693,6 +1871,7 @@ class Journal {
   settledTopics(now, settle) {
     const result = [], team = this.teamSettings();
     for (const [name, topic] of this.topicMap()) {
+      if (topic.keys.some((key) => this.heldRefs.has(key))) continue;
       const records = topic.keys.map((key) => this.records.get(key) || this.hiddenRecords.get(key)), events = records.flatMap((record) => record.history);
       if (events.some((event) => this.legacyIds.has(event.id))) continue;
       const last = events.reduce((latest, event) => event.at > latest ? event.at : latest, "");

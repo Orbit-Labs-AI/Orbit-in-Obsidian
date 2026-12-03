@@ -264,3 +264,42 @@ describe("PathMoves", () => {
     lifecycle.dispose();
   });
 });
+
+describe("path moves across Unicode spellings and letter case", () => {
+  const composed = "Notes/Caf\u{e9}.md", decomposed = "Notes/Cafe\u{301}.md";
+
+  it("follows a Git move recorded in NFC for a reference stored in NFD, and answers with the vault's own spelling", async () => {
+    const app = appWith(["Moved/Caf\u{e9}.md"]);
+    const moves = new PathMoves({ app, git: fakeGit([commit(1, [add(composed, 1)]), commit(2, [rename(composed, "Moved/Caf\u{e9}.md", 1)])]), index: memoryIndex() });
+    await moves.refresh();
+    assert.equal(moves.resolve(decomposed), "Moved/Caf\u{e9}.md");
+    assert.equal(moves.resolve(composed), "Moved/Caf\u{e9}.md");
+    assert.deepEqual(moves.history("Moved/Cafe\u{301}.md".normalize("NFD")).map(step => step.from), [composed]);
+    moves.dispose();
+  });
+
+  it("answers the path of the file the vault holds when the reference differs only in its Unicode form", () => {
+    const app = appWith([decomposed]);
+    const moves = new PathMoves({ app, index: memoryIndex() });
+    assert.equal(moves.resolve(composed), decomposed);
+    moves.dispose();
+  });
+
+  it("follows a rename that changes only the letter case, made in this session", () => {
+    const app = appWith(["Notes/doc.md"]);
+    const moves = new PathMoves({ app, index: memoryIndex() });
+    moves.noteRename("Notes/Doc.md", "Notes/doc.md");
+    assert.equal(moves.resolve("Notes/Doc.md"), "Notes/doc.md");
+    moves.dispose();
+  });
+
+  it("says a page deleted on the shared branch is deleted whichever Unicode form a record kept", async () => {
+    const app = appWith([]);
+    const moves = new PathMoves({ app, git: fakeGit([commit(1, [add(composed, 1)]), commit(2, [remove(composed, 1)])]), index: memoryIndex() });
+    const lifecycle = new DocumentLifecycle({ app, moves });
+    await moves.refresh();
+    assert.equal(lifecycle.status(decomposed).state, "deleted");
+    assert.equal(lifecycle.status(composed).state, "deleted");
+    lifecycle.dispose(); moves.dispose();
+  });
+});

@@ -1,3 +1,4 @@
+import vm from "node:vm";
 import { scanJavaScript } from "./comments.mjs";
 
 export const ASCII_MAX_CODE_POINT = 0x7f;
@@ -342,6 +343,15 @@ function firstDifference(left, right) {
   return index;
 }
 
+function v8Refusal(text) {
+  try {
+    new vm.Script(`${BUNDLED_MODULE_PREFIX}${text}${BUNDLED_MODULE_SUFFIX}`, { filename: "shipped-module.js" });
+    return "";
+  } catch (error) {
+    return String(error?.message || error);
+  }
+}
+
 export function proveShippedJavaScript(before, after, { acorn = null } = {}) {
   const problems = [];
   const checks = [];
@@ -374,5 +384,8 @@ export function proveShippedJavaScript(before, after, { acorn = null } = {}) {
   } catch (error) {
     problems.push(`the tokens cannot be compared: ${error.message}`);
   }
+  checks.push("v8");
+  const refused = v8Refusal(String(after));
+  if (refused) problems.push(v8Refusal(String(before)) ? `V8 rejects the module as written too, so nothing can be proven: ${refused}` : `V8 rejects the output: ${refused}`);
   return { ok: problems.length === 0, problems, checks };
 }

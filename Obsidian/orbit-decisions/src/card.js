@@ -202,7 +202,10 @@ class DecisionCardChild extends MarkdownRenderChild {
     }
     this.endColdLoad();
     this.missingEl.hidden = false;
-    this.missingEl.textContent = t(!api ? "Enable Orbit Identity to show this decision." : api.errors().length ? "Decision unavailable" : "This decision was deleted.");
+    const held = api && typeof api.held === "function" ? api.held("decision", this.id) : null;
+    this.missingEl.textContent = t(!api ? "Enable Orbit Identity to show this decision." : api.errors().length ? "Decision unavailable"
+      : held ? (held.hold === "newer" ? "A newer Orbit build changed this decision. Update Orbit to show it." : "This decision cannot be read on this device. A maintainer can find it in Rebuild caches and clean up.")
+        : "This decision was deleted.");
   }
 
   refresh(key = this.cardKey()) {

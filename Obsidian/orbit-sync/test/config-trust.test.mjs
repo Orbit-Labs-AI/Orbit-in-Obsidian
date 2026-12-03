@@ -230,6 +230,163 @@ test("B-sync-b-03: a hook that runs before the device state is read never makes 
   } finally { restore(); s.cleanup(); }
 });
 
+test("a signature counts only for the commit's own author, so a member whose key is listed cannot sign a change as a maintainer", async () => {
+  const s = scratch();
+  try {
+    const { execFileSync } = await import("node:child_process");
+    const fs = await import("node:fs");
+    const keyOf = name => { const key = `${s.root}/${name}_key`; execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", name, "-f", key], { stdio: "pipe" }); return key; };
+    const maintKey = keyOf("maint"), carolKey = keyOf("carol");
+    const line = (principal, key) => `${principal} namespaces="git" ${fs.readFileSync(`${key}.pub`, "utf8").trim()}\n`;
+    const signedBy = key => ["-c", "gpg.format=ssh", "-c", `user.signingkey=${key}`];
+    const commitSigned = (key, message, files, author = null) => {
+      for (const [rel, content] of Object.entries(files)) s.write(s.maint, rel, content);
+      s.git(s.maint, "add", "-A");
+      s.git(s.maint, ...signedBy(key), "commit", "-q", "-S", "-m", message, ...(author ? ["--author", author] : []));
+      return s.git(s.maint, "rev-parse", "HEAD").trim();
+    };
+    s.commit(s.maint, "team", { [SYNC]: syncFile(["maint"]), ".obsidian/app.json": "{\"a\":1}" });
+    commitSigned(maintKey, "signatures from now on", { "Tools/obsidian/allowed_signers": line("maint@users.noreply.github.com", maintKey) + line("123+carol@users.noreply.github.com", carolKey) });
+    const forgedList = commitSigned(carolKey, "carol signs as maint", { [SYNC]: syncFile(["maint", "carol"]) }, "maint <maint@users.noreply.github.com>");
+    const forgedApp = commitSigned(carolKey, "carol signs a setting as maint", { ".obsidian/app.json": "{\"a\":2}" }, "maint <maint@users.noreply.github.com>");
+    const chain = await authority(s, s.maint);
+    assert.deepEqual(chain.maintainers, ["maint"], "the list carol signed in maint's name is no version");
+    assert.equal(chain.allows({ sha: forgedList, login: "maint" }), true, "maint was in force at that commit; the signature decides, not the list");
+    const { git } = countingGit(s.maint, s.env);
+    const who = await trust.authorship(git, ".obsidian/app.json", chain, [], null, chainOptions);
+    assert.equal(who.trusted, false, "a setting carol signed in maint's name is not trusted");
+    assert.notEqual(who.sha, forgedApp);
+    commitSigned(maintKey, "dave joins, signed by maint", { [SYNC]: syncFile(["maint", "dave"]) });
+    const genuine = await authority(s, s.maint);
+    assert.deepEqual(genuine.maintainers, ["maint", "dave"], "maint's own signature still counts");
+  } finally { s.cleanup(); }
+});
+
+function signingScratch() {
+  const s = scratch();
+  const keys = {};
+  const keyOf = async name => {
+    const { execFileSync } = await import("node:child_process");
+    const key = `${s.root}/${name}_key`;
+    execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", name, "-f", key], { stdio: "pipe" });
+    return (keys[name] = key);
+  };
+  const line = async (principal, key) => `${principal} ${(await import("node:fs")).readFileSync(`${key}.pub`, "utf8").trim()}\n`;
+  const commitAs = async (files, { key = null, author = null, message = "change", date = null } = {}) => {
+    for (const [rel, content] of Object.entries(files)) {
+      if (content === null) s.git(s.maint, "rm", "-q", "--", rel); else s.write(s.maint, rel, content);
+    }
+    s.git(s.maint, "add", "-A");
+    const { execFileSync } = await import("node:child_process");
+    const env = date ? { ...s.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } : s.env;
+    execFileSync("git", [...(key ? ["-c", "gpg.format=ssh", "-c", `user.signingkey=${key}`] : []), "commit", "-q", ...(key ? ["-S"] : ["--no-gpg-sign"]), "-m", message,
+      ...(author ? ["--author", author] : [])], { cwd: s.maint, env, stdio: "pipe" });
+    return s.git(s.maint, "rev-parse", "HEAD").trim();
+  };
+  const signers = async () => {
+    const { git } = countingGit(s.maint, s.env);
+    const first = await trust.maintainerChain(git, { ...chainOptions, context: { signatures: new Map() }, signers: null });
+    return trust.loadSigners(git, first, [], { ...chainOptions, context: { signatures: new Map() } });
+  };
+  return { s, keyOf, line, commitAs, signers };
+}
+
+test("once signing is active, a forged unsigned commit that deletes, empties, replaces or extends allowed_signers changes nothing", async () => {
+  const forged = "maint <maint@users.noreply.github.com>";
+  for (const change of ["delete", "empty", "replace", "extend"]) {
+    const { s, keyOf, line, commitAs, signers } = signingScratch();
+    try {
+      const maintKey = await keyOf("maint"), bobKey = await keyOf("bob");
+      const listed = await line("maint@users.noreply.github.com", maintKey);
+      await commitAs({ [SYNC]: syncFile(["maint"]) });
+      await commitAs({ "Tools/obsidian/allowed_signers": listed }, { key: maintKey, message: "signatures from now on" });
+      const bobLine = await line("maint@users.noreply.github.com", bobKey);
+      const next = { delete: null, empty: "", replace: bobLine, extend: listed + bobLine }[change];
+      const forgedSha = await commitAs({ "Tools/obsidian/allowed_signers": next }, { author: forged, message: `forged ${change}` });
+      const state = await signers();
+      assert.equal(state.active, true, change);
+      assert.equal(state.compromised, false, change);
+      assert.equal(state.text, listed, `${change}: the maintainer's signed version stays in force`);
+      assert.ok(state.ignored.includes(forgedSha), `${change}: the forged version is reported`);
+      await commitAs({ ".obsidian/app.json": "{\"a\":1}" }, { key: maintKey, message: "maintainer setting, signed" });
+      const chain = await authority(s, s.maint);
+      const { git } = countingGit(s.maint, s.env);
+      assert.equal((await trust.authorship(git, ".obsidian/app.json", chain, [], null, chainOptions)).trusted, true, `${change}: maintainer commits still count`);
+      if (change === "replace" || change === "extend") {
+        await commitAs({ ".obsidian/app.json": "{\"a\":2}" }, { key: bobKey, author: forged, message: "bob signs as maint" });
+        const after = await authority(s, s.maint);
+        assert.equal((await trust.authorship(git, ".obsidian/app.json", after, [], null, chainOptions)).trusted, false, `${change}: bob's key signs nothing`);
+      }
+    } finally { s.cleanup(); }
+  }
+});
+
+test("a change of the signers file counts only when a key of the version before it signs it, so a rotated-out key signs nothing more", async () => {
+  const { s, keyOf, line, commitAs, signers } = signingScratch();
+  try {
+    const oldKey = await keyOf("old"), newKey = await keyOf("new");
+    const oldLine = await line("maint@users.noreply.github.com", oldKey), newLine = await line("maint@users.noreply.github.com", newKey);
+    await commitAs({ [SYNC]: syncFile(["maint"]) });
+    await commitAs({ "Tools/obsidian/allowed_signers": oldLine }, { key: oldKey, message: "activate" });
+    const unsignedRotation = await commitAs({ "Tools/obsidian/allowed_signers": newLine }, { key: newKey, message: "rotation signed only by the new key" });
+    assert.equal((await signers()).text, oldLine, "the new key is not yet listed, so it cannot sign its own admission");
+    assert.ok((await signers()).ignored.includes(unsignedRotation));
+    await commitAs({ "Tools/obsidian/allowed_signers": oldLine + newLine }, { key: oldKey, message: "admit the new key" });
+    await commitAs({ "Tools/obsidian/allowed_signers": newLine }, { key: newKey, message: "retire the old key" });
+    assert.equal((await signers()).text, newLine);
+    await commitAs({ ".obsidian/app.json": "{\"a\":3}" }, { key: oldKey, message: "signed with the retired key" });
+    const chain = await authority(s, s.maint);
+    const { git } = countingGit(s.maint, s.env);
+    assert.equal((await trust.authorship(git, ".obsidian/app.json", chain, [], null, chainOptions)).trusted, false);
+  } finally { s.cleanup(); }
+});
+
+test("after the activation, a file the maintainer wrote before it stays trusted, so a forged change of it falls back to that version", async () => {
+  const { s, keyOf, line, commitAs } = signingScratch();
+  try {
+    const key = await keyOf("maint");
+    const before = await commitAs({ [SYNC]: syncFile(["maint"]), ".obsidian/app.json": "{\"a\":1}" });
+    await commitAs({ "Tools/obsidian/allowed_signers": await line("maint@users.noreply.github.com", key) }, { key, message: "activate" });
+    const { git } = countingGit(s.maint, s.env);
+    let who = await trust.authorship(git, ".obsidian/app.json", await authority(s, s.maint), [], null, chainOptions);
+    assert.equal(who.trusted, true, "written before the activation and still trusted");
+    await commitAs({ ".obsidian/app.json": "{\"a\":2}" }, { author: "maint <maint@users.noreply.github.com>", message: "forged after the activation" });
+    who = await trust.authorship(git, ".obsidian/app.json", await authority(s, s.maint), [], null, chainOptions);
+    assert.equal(who.trusted, false);
+    assert.equal(who.sha, before, "the version to restore is the maintainer's from before the activation");
+  } finally { s.cleanup(); }
+});
+
+test("a forged signers version dated before the activation is still judged after it, by the order of the history, not by its date", async () => {
+  const { s, keyOf, line, commitAs, signers } = signingScratch();
+  try {
+    const maintKey = await keyOf("maint"), bobKey = await keyOf("bob");
+    const listed = await line("maint@users.noreply.github.com", maintKey);
+    await commitAs({ [SYNC]: syncFile(["maint"]) });
+    await commitAs({ "Tools/obsidian/allowed_signers": listed }, { key: maintKey, message: "activate" });
+    const backdated = await commitAs({ "Tools/obsidian/allowed_signers": await line("maint@users.noreply.github.com", bobKey) },
+      { key: bobKey, author: "maint <maint@users.noreply.github.com>", message: "backdated", date: "2001-01-01T00:00:00Z" });
+    const state = await signers();
+    assert.equal(state.text, listed);
+    assert.ok(state.ignored.includes(backdated));
+  } finally { s.cleanup(); }
+});
+
+test("a signer's principal binds to a commit through the author's address, the login or a noreply address of that login", () => {
+  const author = { email: "maint@users.noreply.github.com", login: "maint" };
+  assert.equal(trust.principalBinds("maint@users.noreply.github.com", author), true);
+  assert.equal(trust.principalBinds("42+Maint@users.noreply.github.com", author), true, "the numbered noreply form and any letter case");
+  assert.equal(trust.principalBinds("maint", author), true, "the bare login");
+  assert.equal(trust.principalBinds("carol@users.noreply.github.com,maint", author), true, "one of several principals of a key");
+  assert.equal(trust.principalBinds("work@example.com", { email: "work@example.com", login: "maint" }), true, "the commit's own address");
+  assert.equal(trust.principalBinds("carol@users.noreply.github.com", author), false);
+  assert.equal(trust.principalBinds("maint@example.com", author), false, "another domain is another person");
+  assert.equal(trust.principalBinds("", author), false);
+  assert.equal(trust.principalBinds(null, author), false, "no good signature");
+  assert.equal(trust.principalBinds("maint", null), false, "no known author");
+  assert.deepEqual(trust.signaturePrincipals('Good "git" signature for a b@x with ED25519 key SHA256:abc\nGood "git" signature with ED25519 key SHA256:def\nNo principal matched.'), ["a b@x"], "a key without a principal yields none");
+});
+
 test("once allowed_signers is active, an unsigned sync.json change is no version, and the unsigned ones made before stay valid", async () => {
   const s = scratch();
   try {
