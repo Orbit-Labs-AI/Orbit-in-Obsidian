@@ -782,7 +782,6 @@ class CommentsCorePlugin extends Plugin {
         const control = kit.button(host, { label: t("Comments ({count})", { count: 0 }), icon: "message-square", onClick: () => { void this.run(() => this.openBoard(path)); } });
         control.classList.add("orbit-comments-bubble"); control.dataset.action = "open-board-comments"; entry = { path, host, button: control, counted: false }; this.bubbles.set(view, entry);
       }
-      entry.button.hidden = this.adapter?.board === false;
       entry.button.disabled = !boardReady; entry.button.setAttribute("aria-disabled", String(!boardReady));
       entry.button.title = boardReady ? "" : t("Enable Orbit Board to see all comments.");
       if (dirty.has(entry.path)) entry.counted = false;
