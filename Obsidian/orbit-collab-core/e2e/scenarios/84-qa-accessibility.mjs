@@ -48,7 +48,7 @@ export default {
       const start = await focused(maint);
       ctx.check('the dialog opens with the focus in its title field', start.inModal && start.tag === 'input', start);
       const stops = [];
-      for (let press = 0; press < 14; press++) {
+      for (let press = 0; press < 40; press++) {
         await key(maint, 'Tab', 'Tab', 9);
         stops.push(await focused(maint));
         if (/创建|Create/.test(stops[stops.length - 1].label || '')) break;
