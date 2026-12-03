@@ -99,3 +99,23 @@ Opening the full **Orbit Notify** analytics tab reveals team rhythm, top active 
 | **Decisions & reviews** | 15 | 12 units | 6 units | Page reviews (`1.5`), decisions started (`1.5`), votes cast (`1.0`), decisions closed (`0.5`), and review requests (`0.5`). |
 | **Tasks** | 15 | 8 units | 10 units | Completed tasks (`1.0`), tasks created (`0.5`), and assignments coordinated (`0.25`). |
 | **Rhythm** | 15 | 5 days | — | Distinct active days across the window. |
+
+## Archiving and Deleting Documents
+
+### What Belongs to a Document
+
+Tasks, decisions, reviews, comment threads, mentions and attachments refer to the documents they are about. Before a document or a folder goes to the archive or the trash, **Orbit Identity** looks at everything that refers to it. When something would lose its last live document, when a chain of tasks would be left with nothing below it, or when an attachment would lose the last note that uses it, the **impact dialog** opens instead of Obsidian's own prompt. When nothing is affected, Obsidian's own delete or move runs as before, so you never confirm twice.
+
+The dialog lists the affected items by kind: tasks, the tasks that follow their subtasks, decisions, reviews, comment threads, mentions, notifications and to-dos, reminders and attachments. Every row shows the item, why it is affected, its owner or assignees and a choice: **Keep** or **Archive**, and **Delete** where you delete and the item may be deleted. Each group and the footer have **Keep all**, **Archive all** and **Delete all**. Items that stay linked to other documents are listed apart: they are only marked, and their count of live documents goes down by one. Items you may not change are kept and name the person in charge. An open mention that you keep becomes a task first. A summary at the top says what will happen. **Cancel** changes nothing.
+
+### Archive Chips on Links
+
+A link or an embed whose note was archived shows a small **Archive** chip after it, in reading view and in live preview; a link to a note that was deleted shows **Deleted**. The chip is drawn, never written into the note, and disappears when the note comes back.
+
+### Restoring
+
+Moving a document back out of the archive, restoring it from the trash or reverting its deletion with Git brings back what was archived with it: items archived by that operation are active again and their links lose the chip. The file menu's **Archive with what belongs to it…** and the command **Archive this document with what belongs to it** archive into `Archive/<date>-<topic>/` with the original path kept.
+
+### Changes Made Elsewhere
+
+When another device, Git or an agent's script archived or deleted documents, the items that lost them wait for a decision instead of being archived silently. **Rebuild caches and clean up** shows them in its **Document lifecycle** section with **Review**, which opens the same rows and choices, and lists the scan's other findings. Orbit collects by itself only derived data, never what a person wrote.
