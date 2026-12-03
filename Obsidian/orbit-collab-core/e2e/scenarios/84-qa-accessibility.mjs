@@ -1,4 +1,5 @@
-import { clickPoint, sleep, waitSynced, writeNote } from '../lib.mjs';
+import { writeFile } from 'node:fs/promises';
+import { clickPoint, sleep, waitSynced, writeNote, syncNow, git, diskPath } from '../lib.mjs';
 
 const key = async (host, name, code, keyCode, text) => {
   await host.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: name, code, windowsVirtualKeyCode: keyCode, ...(text ? { text, unmodifiedText: text } : {}) });
@@ -103,9 +104,26 @@ export default {
         for (const node of await axOf(maint, selector)) if (!node.ignored && !node.name) unnamed.push(surface + ': ' + node.cls);
       }
       ctx.check('every button of the Board, the inbox and team activity has an accessible name', unnamed.length === 0, unnamed.slice(0, 10));
-      const rows = await axOf(maint, '.workspace-leaf-content[data-type="orbit-notify-bulletin"] [tabindex="0"]');
+      if (!await maint.eval(() => document.querySelectorAll('.workspace-leaf-content[data-type="orbit-notify-bulletin"] .orbit-notify-feed-row').length)) {
+        const device = ctx.device('maint'), path = '产品与研发/协作测试/qa-成员动态-' + Date.now().toString(36) + '.md';
+        await maint.eval(async () => { await window.app.plugins.plugins['orbit-sync'].api.pause(0); return true; });
+        try {
+          await writeFile(diskPath(device, path), '---\nadded: 2026-12-01\nupdated: 2026-12-01\nAuthor:\n  - bob\nOwner: bob\nAgent: []\nReviewer: []\nTypes:\n  - 文档\n---\n\n# 成员动态\n\nbob 写的一页。\n');
+          await git(device, ['add', '--', path]);
+          await git(device, ['commit', '-q', '-m', 'docs: a page by bob', '--', path], { GIT_AUTHOR_NAME: 'bob', GIT_AUTHOR_EMAIL: 'bob@users.noreply.github.com', GIT_COMMITTER_NAME: 'bob', GIT_COMMITTER_EMAIL: 'bob@users.noreply.github.com' });
+        } finally { await maint.eval(async () => { await window.app.plugins.plugins['orbit-sync'].api.resume(); return true; }); }
+        await syncNow(maint);
+        await maint.waitFor(async () => {
+          try { await window.app.plugins.plugins['orbit-notify'].api.refresh(); } catch {}
+          window.app.commands.executeCommandById('orbit-notify:open-bulletin');
+          await new Promise(resolve => setTimeout(resolve, 1500));
+          return document.querySelectorAll('.workspace-leaf-content[data-type="orbit-notify-bulletin"] .orbit-notify-feed-row').length > 0;
+        }, [], { timeout: 45000, interval: 2000, label: 'a row in team activity' }).catch(() => null);
+      }
+      const feedRows = await maint.eval(() => document.querySelectorAll('.workspace-leaf-content[data-type="orbit-notify-bulletin"] .orbit-notify-feed-row').length);
+      const rows = await axOf(maint, '.workspace-leaf-content[data-type="orbit-notify-bulletin"] .orbit-notify-feed-row');
       const bad = rows.filter(node => !node.ignored && (node.role === 'generic' || !node.name));
-      ctx.check('qa-13: every focusable row of team activity has a role and an accessible name', rows.length > 0 && bad.length === 0, { focusable: rows.length, unnamedOrGeneric: bad.slice(0, 5) });
+      ctx.check('qa-13: every focusable row of team activity has a role and an accessible name', feedRows > 0 && bad.length === 0, { feedRows, unnamedOrGeneric: bad.slice(0, 5) });
     });
 
     await ctx.step('reduced motion', async () => {
