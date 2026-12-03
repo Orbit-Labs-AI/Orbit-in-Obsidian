@@ -95,7 +95,8 @@ const boardReviews = host => host.eval(async () => {
   const panes = new Set([...(folders?.upper ?? []), ...(folders?.middle ?? [])]);
   const inPanes = path => !path.includes('/') || panes.has(path.split('/')[0]);
   const waiting = reviews.list().filter(row => view.reviewMatches(row, snapshot, '@me', '')).map(row => row.path);
-  return { count: view.reviewCount(snapshot), paths: waiting.filter(inPanes).sort(), outside: waiting.filter(path => !inPanes(path)) };
+  const requests = (view.reviewRequests?.('@me', '') || []).map(row => row.title);
+  return { count: view.reviewCount(snapshot), pages: waiting.length, requests, paths: waiting.filter(inPanes).sort(), outside: waiting.filter(path => !inPanes(path)) };
 });
 const reviewStep = (host, path, to, expected) => host.eval(async (path, to, expected) => {
   try { await window.app.plugins.plugins['orbit-identity'].api.reviews.transition(path, to, { expected }); return { ok: true }; }
@@ -272,8 +273,9 @@ export default {
     const board = await boardReviews(bob);
     ctx.require(board, 'Orbit Board lacks reviewCount or reviewMatches, or Identity its review service');
     const agentOnBoard = board.paths.includes(REVIEW.agent) ? 1 : 0;
-    ctx.check('the two counts add up to the Board\'s Reviews tab count on bob1, less the Agent-section page', board.count === first.upper.count + first.middle.count + agentOnBoard && board.outside.length === 0,
-      { board: board.count, upper: first.upper.count, middle: first.middle.count, outside: board.outside });
+    ctx.check('the Board\'s Reviews tab counts its pages and the review requests that are no page (pull requests that Orbit Projects asks to review, which Split View cannot place in a pane)', board.count === board.pages + board.requests.length, { count: board.count, pages: board.pages, requests: board.requests });
+    ctx.check('the two counts add up to the pages of the Board\'s Reviews tab on bob1, less the Agent-section page', board.pages === first.upper.count + first.middle.count + agentOnBoard && board.outside.length === 0,
+      { pages: board.pages, upper: first.upper.count, middle: first.middle.count, outside: board.outside, requests: board.requests });
     ctx.check('the two lists hold exactly the pages the Board lists as waiting for bob, less the Agent-section page', JSON.stringify(board.paths.filter(path => path !== REVIEW.agent)) === JSON.stringify([...counted].sort()),
       { onlyBoard: board.paths.filter(path => !counted.includes(path)), onlySplitView: counted.filter(path => !board.paths.includes(path)) });
     const maintFirst = (await settles(maint, s => s.upper.paths.includes(REVIEW.other), Date.now(), 30000)).state;
@@ -432,8 +434,8 @@ export default {
 
     const last = await reviewState(bob), boardLast = await boardReviews(bob), all = [...last.upper.paths, ...last.middle.paths];
     const agentOnBoardLast = boardLast.paths.includes(REVIEW.agent) ? 1 : 0;
-    ctx.check('the counts still add up to the Board\'s Reviews tab count, less the Agent-section page', boardLast.count === last.upper.count + last.middle.count + agentOnBoardLast && boardLast.outside.length === 0,
-      { board: boardLast.count, upper: last.upper.count, middle: last.middle.count });
+    ctx.check('the counts still add up to the pages of the Board\'s Reviews tab, less the Agent-section page, and the tab still adds only the review requests', boardLast.pages === last.upper.count + last.middle.count + agentOnBoardLast && boardLast.outside.length === 0 && boardLast.count === boardLast.pages + boardLast.requests.length,
+      { count: boardLast.count, pages: boardLast.pages, upper: last.upper.count, middle: last.middle.count, requests: boardLast.requests });
     ctx.check('and the lists still hold exactly the Board\'s pages, less the Agent-section page', JSON.stringify(boardLast.paths.filter(path => path !== REVIEW.agent)) === JSON.stringify([...all].sort()),
       { onlyBoard: boardLast.paths.filter(path => !all.includes(path)), onlySplitView: all.filter(path => !boardLast.paths.includes(path)) });
 
