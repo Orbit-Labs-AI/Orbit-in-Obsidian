@@ -238,3 +238,20 @@ body .orbit-text-width.orbit-text-width[hidden] { display: none; }
 .orbit-guide-step[data-done="true"] .orbit-guide-mark { color: var(--color-green, var(--interactive-accent)); }
 .orbit-guide-body { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
 .orbit-guide-title { font-weight: 600; }
+.orbit-guide-intro { margin-bottom: 12px; }
+.orbit-guide-lead { margin: 0; line-height: 1.5; }
+.orbit-guide-section { margin: 12px 0; }
+.orbit-guide-heading { margin: 16px 0 8px; font-weight: 600; color: var(--text-muted); font-size: var(--font-ui-small); }
+.orbit-guide-arrived { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 16px; margin: 0; padding: 0; list-style: none; }
+.orbit-guide-plugin { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.orbit-guide-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.orbit-guide-actions:empty { display: none; }
+.orbit-guide-update { margin: 12px 0 0; }
+.orbit-tour-panel { padding: 12px; }
+.orbit-tour-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
+.orbit-tour-title { flex: 1 1 auto; min-width: 0; font-weight: 600; }
+.orbit-tour-count { flex: none; }
+.orbit-tour-try { margin: 0 0 10px; }
+.orbit-tour-text { margin: 0 0 10px; color: var(--text-muted); font-size: var(--font-ui-small); line-height: 1.5; }
+.orbit-tour-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.orbit-tour-gap { flex: 1 1 auto; }
