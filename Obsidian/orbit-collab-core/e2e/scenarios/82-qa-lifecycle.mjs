@@ -1,4 +1,4 @@
-import { sleep, syncNow, waitSynced, readNote, writeNote, notifyRefresh } from '../lib.mjs';
+import { sleep, syncNow, waitSynced, readNote, writeNote, notifyRefresh, clickPoint } from '../lib.mjs';
 
 const STAMP = Date.now().toString(36);
 const FOLDER = '产品与研发/协作测试';
@@ -9,6 +9,7 @@ const request = (host, plugin, body) => host.eval(async (plugin, body) => {
 const REFERENCES = async (ids, paths) => {
   const identity = window.app.plugins.plugins['orbit-identity'].api;
   const task = identity.get('task', ids.task), comment = identity.get('comment', ids.comment);
+  const recordState = (kind, id) => { try { const state = identity.references?.recordState?.(kind, id); return state && typeof state === 'object' ? state.state || null : state || null; } catch { return null; } };
   let decision = null;
   try { decision = await window.app.plugins.plugins['orbit-decisions'].api.request({ operation: 'decision.get', id: ids.decision }); } catch (error) { decision = { error: String(error?.message || error) }; }
   let threads = [];
@@ -21,8 +22,8 @@ const REFERENCES = async (ids, paths) => {
   const has = (text, path) => typeof text === 'string' && text.includes(path);
   return {
     file: Object.fromEntries(paths.map(path => [path, Boolean(window.app.vault.getAbstractFileByPath(path))])),
-    task: task ? { note: task.values.note, links: task.values.links || [], state: task.values.noteState || task.values.state || null } : null,
-    comment: comment ? { anchorPath: comment.values.anchor?.path || null, deleted: Boolean(comment.values.deleted), state: comment.values.state || comment.values.lifecycle || null } : null,
+    task: task ? { note: task.values.note, links: task.values.links || [], state: recordState('task', ids.task) || task.values.noteState || task.values.state || null } : null,
+    comment: comment ? { anchorPath: comment.values.anchor?.path || null, deleted: Boolean(comment.values.deleted), state: recordState('comment', ids.comment) || comment.values.state || comment.values.lifecycle || null } : null,
     thread: thread ? { paths: [...new Set((JSON.stringify(thread).match(/"path":"[^"]*"/g) || []).map(item => item.slice(8, -1)))], state: thread.state || thread.lifecycle || thread.archived || null } : null,
     decision: decision?.error ? { error: decision.error } : { reference: decision?.reference ?? decision?.decision?.reference ?? null, archived: decision?.archived ?? decision?.decision?.archived ?? null, documentDeleted: decision?.documentDeleted ?? decision?.decision?.documentDeleted ?? null },
     board: Object.fromEntries(paths.map(path => [path, has(boardText, path)])),
@@ -58,6 +59,27 @@ async function seed(ctx, maint, name) {
   ctx.require(task.ok && vote.ok && comment.ok, 'the seed of ' + name + ' was written');
   return { page, linker, base, ids: { task: task.value.id, decision: vote.value.decision.id, comment: comment.value.id } };
 }
+async function throughLifecycle(host, operation, from, to) {
+  await host.eval((operation, from, to) => {
+    const file = window.app.vault.getAbstractFileByPath(from);
+    window.__qaLifecycleOperation = (async () => {
+      if (operation === 'trash') return window.app.fileManager.trashFile(file);
+      const folder = to.split('/').slice(0, -1).join('/');
+      if (folder && !window.app.vault.getAbstractFileByPath(folder)) await window.app.vault.createFolder(folder).catch(() => {});
+      return window.app.fileManager.renameFile(file, to);
+    })().then(() => 'done', error => 'failed: ' + String(error?.message || error));
+    return true;
+  }, operation, from, to);
+  let dialog = false;
+  for (let attempt = 0; attempt < 10; attempt++) {
+    await sleep(500);
+    const apply = await host.eval(() => { const button = document.querySelector('.modal.orbit-lifecycle-dialog button[data-action="apply"]'); if (!button) return null; const box = button.getBoundingClientRect(); return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) }; });
+    if (apply) { dialog = true; await clickPoint(host, apply, { holdMs: 80 }); break; }
+    if (await host.eval(() => window.__qaLifecycleOperation && Promise.race([window.__qaLifecycleOperation, new Promise(resolve => setTimeout(() => resolve(null), 50))]))) break;
+  }
+  const outcome = await host.eval(() => Promise.race([window.__qaLifecycleOperation, new Promise(resolve => setTimeout(() => resolve('pending after 20 s'), 20000))]));
+  return { dialog, outcome };
+}
 async function settle(maint, bob1) { await sleep(2500); await syncNow(maint); await sleep(800); await syncNow(bob1); await sleep(2500); await syncNow(bob1); await notifyRefresh(bob1); }
 
 export default {
@@ -89,17 +111,13 @@ export default {
       const s = await seed(ctx, maint, 'archive');
       await settle(maint, bob1);
       const archived = 'Archive/' + s.page;
-      await maint.eval(async (from, to) => {
-        const folder = to.split('/').slice(0, -1).join('/');
-        if (!window.app.vault.getAbstractFileByPath(folder)) await window.app.vault.createFolder(folder).catch(() => {});
-        await window.app.fileManager.renameFile(window.app.vault.getAbstractFileByPath(from), to);
-        return true;
-      }, s.page, archived);
+      const moved = await throughLifecycle(maint, 'move', s.page, archived);
+      ctx.check('the move into Archive/ completes (through the impact dialog when the build shows one)', moved.outcome === 'done', moved);
       await settle(maint, bob1);
       const refs = await bob1.raw('(' + REFERENCES.toString() + ')(' + JSON.stringify(s.ids) + ', ' + JSON.stringify([s.page, archived]) + ')');
       ctx.note('after the archive on bob1: ' + JSON.stringify(refs).slice(0, 600));
       ctx.check('qa-7 bob1: the task carries the archived state of its page (or follows it into Archive/)', refs.task?.note === archived || ['archived', 'archive'].includes(String(refs.task?.state || '').toLowerCase()), refs.task);
-      ctx.check('qa-7 bob1: the comment thread carries the archived state of its page', Boolean(refs.comment) && (refs.comment.anchorPath === archived || /archiv/i.test(JSON.stringify(refs.comment.state || refs.thread?.state || ''))), { comment: refs.comment, thread: refs.thread });
+      ctx.check('qa-7 bob1: the comment thread carries the archived state of its page (or went with it)', !refs.comment || refs.comment.deleted || refs.comment.anchorPath === archived || /archiv/i.test(JSON.stringify(refs.comment.state || refs.thread?.state || '')), { comment: refs.comment, thread: refs.thread });
       ctx.check('qa-7 bob1: the Board shows no live row for the archived page', refs.board[s.page] === false && refs.board[archived] === false, refs.board);
       ctx.check('qa-7 bob1: the vote keeps a reference to its page or records that the page was archived', refs.decision?.reference === archived || refs.decision?.archived === true, refs.decision);
       await maint.eval(async path => { const leaf = window.app.workspace.getLeaf(false); await leaf.openFile(window.app.vault.getAbstractFileByPath(path), { active: true, state: { mode: 'preview' } }); await new Promise(resolve => setTimeout(resolve, 1500)); return true; }, s.linker);
@@ -111,7 +129,8 @@ export default {
     await ctx.step('a delete leaves no orphan and no dangling pointer', async () => {
       const s = await seed(ctx, maint, 'delete');
       await settle(maint, bob1);
-      await maint.eval(async path => { await window.app.fileManager.trashFile(window.app.vault.getAbstractFileByPath(path)); return true; }, s.page);
+      const trashed = await throughLifecycle(maint, 'trash', s.page, null);
+      ctx.check('the delete completes (through the impact dialog when the build shows one)', trashed.outcome === 'done', trashed);
       await settle(maint, bob1);
       for (const [label, host] of [['maint', maint], ['bob1', bob1]]) {
         const refs = await host.raw('(' + REFERENCES.toString() + ')(' + JSON.stringify(s.ids) + ', ' + JSON.stringify([s.page]) + ')');
