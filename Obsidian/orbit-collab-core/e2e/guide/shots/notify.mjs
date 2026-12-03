@@ -39,7 +39,7 @@ export default [
     },
     cleanup: unfold,
     steps: [
-      { target: S.todoTab, text: '“待办”里是等你处理的任务、投票、审阅和更新，按类别分组。' },
+      { target: S.todoTab, text: '“待办”里是等你处理的任务、投票、审阅、同步冲突和新版本，按“任务”“决策”“审阅”和“冲突与升级”分组。' },
       { target: S.options, text: '投票直接点选项按钮，一下就投了。' },
       { target: S.pullRequest, text: '有人在 GitHub 上请你审阅拉取请求时，“审阅”里也有一条，点“打开条目”在项目工作区里打开它。' },
       { target: S.review, text: 'Agent 写的页面等你审阅时，读完点“通过”或“需修改”。' },

@@ -672,13 +672,35 @@ class CommentsService {
     return [...result];
   }
   listTopics(api, filters) {
-    const listing = this.index(), path = typeof filters?.path === "string" ? filters.path : "";
+    const listing = this.index(), asked = typeof filters?.path === "string" ? filters.path : "", path = asked ? this.currentPathOf(asked) : "";
     const comments = path ? this.commentsOnPath(listing, path) : listing.comments;
     const topicIds = { task: new Set(), decision: new Set() };
     for (const record of comments) { const topic = commentTopic(record.values); if (topicIds[topic.kind] && topic.id) topicIds[topic.kind].add(topic.id); }
     const records = kind => [...topicIds[kind]].map(id => { try { return api.isCold?.(kind, id) === true ? null : api.get(kind, id); } catch { return null; } }).filter(Boolean);
     return discussionTopics({ tasks: records("task"), decisions: records("decision"), comments, actor: api.getActor(), members: api.getMembers(),
-      location: id => this.location(id), archived: (kind, id) => this.archived(kind, id), hidden: (kind, id) => this.topicHidden(kind, id), admins: adminsOf(api) }, filters);
+      location: id => this.location(id), archived: (kind, id) => this.archived(kind, id), hidden: (kind, id) => this.topicHidden(kind, id), admins: adminsOf(api) }, path === asked ? filters : { ...filters, path })
+      .map(topic => this.currentTopic(topic));
+  }
+  currentPathOf(path) {
+    if (typeof path !== "string" || !path) return path;
+    try { if (this.app.vault.getAbstractFileByPath?.(path)) return path; } catch { return path; }
+    return this.movedPath(path) || path;
+  }
+  currentTopic(topic) {
+    const current = topic?.topicKind === "document" ? topic.path : "";
+    if (!current) return topic;
+    const moved = values => {
+      const anchor = values?.anchor;
+      return anchor && typeof anchor === "object" && typeof anchor.path === "string" && anchor.path !== current ? { ...values, anchor: { ...anchor, path: current } } : values;
+    };
+    const placed = item => {
+      if (!item?.values || typeof item.values !== "object") return item;
+      const values = moved(item.values), history = Array.isArray(item.history) ? item.history.map(entry => (entry?.patch && typeof entry.patch === "object" ? { ...entry, patch: moved(entry.patch) } : entry)) : item.history;
+      return values === item.values && (!Array.isArray(item.history) || history.every((entry, index) => entry.patch === item.history[index].patch)) ? item : { ...item, values, history };
+    };
+    const shown = {};
+    for (const [key, value] of Object.entries(topic)) shown[key] = Array.isArray(value) ? value.map(placed) : placed(value);
+    return shown;
   }
   commentsOnPath(listing, path) {
     const placed = new Set(), here = new Set(this.pathTopics.get(path) || []);
@@ -1094,7 +1116,9 @@ class CommentsService {
     return { state, path: info.path || path, at: info.at || null, by: info.by || null, kept };
   }
   async threads(filters = {}) {
-    const { threadFilter, threadMatches, byActivity, afterCursor, cursorOf } = readModel(), spec = threadFilter(filters);
+    const { threadFilter, threadMatches, byActivity, afterCursor, cursorOf } = readModel(), spec = threadFilter(filters), asked = spec.path;
+    if (asked) spec.path = this.currentPathOf(asked);
+    if (asked && asked !== spec.path && spec.state !== "open") await this.thawThreads(asked);
     if (!this.healthy()) throw this.coded("Comments are not ready. Try again once the vault has loaded.", "NOT_READY");
     if (spec.path && spec.state !== "open") await this.thawThreads(spec.path);
     await this.refresh();
