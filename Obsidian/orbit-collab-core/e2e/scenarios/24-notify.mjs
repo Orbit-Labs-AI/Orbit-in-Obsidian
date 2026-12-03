@@ -34,7 +34,7 @@ async function readPane(host, scroll = false) {
   }, scroll);
 }
 async function mainTabs(host) {
-  return host.eval(() => window.app.workspace.getLeavesOfType('markdown').filter(leaf => leaf.getRoot() === window.app.workspace.rootSplit).map(leaf => leaf.view?.file?.path || ''));
+  return host.eval(() => ['markdown', 'orbit-changes'].flatMap(type => window.app.workspace.getLeavesOfType(type)).filter(leaf => leaf.getRoot() === window.app.workspace.rootSplit).map(leaf => leaf.view?.file?.path || leaf.view?.path || ''));
 }
 async function dirty(device) {
   return (await git(device, ['status', '--porcelain', '-uall', '-z'])).split('\0').filter(Boolean).map(line => line.slice(3));
@@ -183,13 +183,15 @@ export default {
     await bob1.eval(id => window.app.plugins.plugins['orbit-notify'].api.markRead([id], false), edit.id);
     await openInbox(bob1); await sleep(1500);
     const clicked = await bob1.eval(async id => {
-      const view = window.app.workspace.getLeavesOfType('orbit-notify-inbox')[0]?.view;
-      const row = [...(view?.containerEl.querySelectorAll('.orbit-notify-row') || [])].find(item => item.dataset.id === id);
+      const view = window.app.workspace.getLeavesOfType('orbit-notify-inbox')[0]?.view, plugin = window.app.plugins.plugins['orbit-notify'], snap = await plugin.snapshot();
+      const key = plugin.activityEntries(snap.actor, snap.api, snap.rows).find(entry => entry.id === id || (entry.rows || []).some(item => item.id === id))?.id || id;
+      const row = [...(view?.containerEl.querySelectorAll('.orbit-notify-row') || [])].find(item => item.dataset.id === key);
       if (!row) return { error: 'row not drawn' };
       row.click(); await new Promise(r => setTimeout(r, 2500));
-      return { active: window.app.workspace.getActiveFile()?.path || '', error: row.querySelector('.orbit-notify-row-error')?.textContent || '' };
+      const history = window.app.workspace.getLeavesOfType('orbit-changes').map(leaf => leaf.view?.path || '');
+      return { active: window.app.workspace.getActiveFile()?.path || '', history, error: row.querySelector('.orbit-notify-row-error')?.textContent || '' };
     }, edit.id);
-    ctx.check('the click opened the renamed note', clicked.active === RENAMED, clicked);
+    ctx.check('the click opened the renamed note, or its edit history at the change', clicked.active === RENAMED || clicked.history?.includes(RENAMED), clicked);
     const after = ((await notifyList(bob1))?.activity || []).find(row => row.id === edit.id);
     ctx.check('the row is read after the click', Boolean(after && (after.read === true || after.readAt)), after ? { read: after.read } : 'row missing');
 
@@ -198,15 +200,15 @@ export default {
       const plugin = window.app.plugins.plugins['orbit-notify'];
       plugin.saveDevice({ openIn: 'tab' }, { quiet: true }); plugin.setPaneOpen('activity', 'read', true); plugin.changed();
       await new Promise(r => setTimeout(r, 1500));
-      const view = window.app.workspace.getLeavesOfType('orbit-notify-inbox')[0]?.view;
-      const row = [...(view?.containerEl.querySelectorAll('.orbit-notify-row') || [])].find(item => item.dataset.id === id);
-      if (!row) return { error: 'row not drawn' };
-      row.click(); await new Promise(r => setTimeout(r, 2500));
+      const snap = await plugin.snapshot();
+      const entry = plugin.activityEntries(snap.actor, snap.api, snap.rows).find(item => item.id === id || (item.rows || []).some(member => member.id === id));
+      if (!entry) return { error: 'row not listed' };
+      await plugin.openActivity(snap.actor, entry, snap.api, null, { page: true }); await new Promise(r => setTimeout(r, 2500));
       plugin.saveDevice({ openIn: 'reuse' }, { quiet: true });
       return { ok: true };
     }, edit.id);
     const tabsAfter = await mainTabs(bob1);
-    ctx.check('with openIn "tab" a row click opens a second tab', !second.error && tabsAfter.length === tabsBefore.length + 1 && tabsAfter.filter(path => path === RENAMED).length >= 2, { second, before: tabsBefore, after: tabsAfter });
+    ctx.check('with openIn "tab" a row\'s Open page opens the page in a second tab next to its edit history', !second.error && tabsAfter.length === tabsBefore.length + 1 && tabsAfter.filter(path => path === RENAMED).length >= 2, { second, before: tabsBefore, after: tabsAfter });
 
     const visited = await bob1.eval(async () => { try { await window.app.plugins.plugins['orbit-notify'].markVisit(); return true; } catch (error) { return String(error?.message || error); } });
     ctx.require(visited === true, `bob1 could not record a visit: ${visited}`);
