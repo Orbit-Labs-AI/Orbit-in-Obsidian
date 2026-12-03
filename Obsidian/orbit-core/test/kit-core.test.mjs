@@ -391,7 +391,7 @@ describe("kit segmented control: the thumb is measured in the read phase", () =>
     assert.equal(environment.event(control.el, "wheel", { deltaY: 0, deltaX: 20 }).defaultPrevented, false);
   });
 
-  it("a step pages by whole options: the option cut at the end comes fully into view after the start step, and back", () => {
+  it("a step pages by whole options: the first option whose middle is hidden comes fully into view after the start step, and back", () => {
     const environment = setup();
     const control = environment.kit.segmented(environment.element("div"), { value: "a", options: ["a", "b", "c", "d"].map(id => ({ id, label: id })) });
     const buttons = [...control.el.children];
@@ -400,11 +400,27 @@ describe("kit segmented control: the thumb is measured in the read phase", () =>
     control.el.contentWidth = 244;
     environment.flushFrames();
     control.el.querySelector(".orbit-ui-segmented-step.mod-end").click();
-    assert.equal(control.el.scrollLeft, 42, "b, cut at the end, now starts right after the start step");
+    assert.equal(control.el.scrollLeft, 102, "b showed all but its edge under the step; c, hidden, now starts right after the start step");
     control.el.querySelector(".orbit-ui-segmented-step.mod-end").click();
-    assert.equal(control.el.scrollLeft, 102, "c next, its last pixel is the strip's end");
+    assert.equal(control.el.scrollLeft, 114, "then the strip's end, d whole");
     control.el.querySelector(".orbit-ui-segmented-step.mod-start").click();
     assert.equal(control.el.scrollLeft, 10, "back: b, hidden under the start step, now ends right before the end step");
+  });
+
+  it("the end step of a narrow strip whose second option sits mostly in view still shows an option that was hidden", () => {
+    const environment = setup();
+    const control = environment.kit.segmented(environment.element("div"), { value: "a", options: ["a", "b", "c", "d", "e", "f"].map(id => ({ id, label: id })) });
+    const widths = [69, 60, 62, 58, 64, 70];
+    let at = 0;
+    [...control.el.children].forEach((button, index) => { button.rect = { left: at, top: 0, width: widths[index], height: 24 }; sized(button, widths[index], 24); at += widths[index]; });
+    sized(control.el, 135, 28);
+    control.el.contentWidth = at;
+    environment.flushFrames();
+    const inView = left => [...control.el.children].filter(button => button.rect && button.rect.left >= left && button.rect.left + button.rect.width <= left + 135).map(button => button.dataset.id);
+    const before = inView(0);
+    control.el.querySelector(".orbit-ui-segmented-step.mod-end").click();
+    const after = inView(control.el.scrollLeft);
+    assert.ok(after.some(id => !before.includes(id)), `a hidden option comes into view (${before} → ${after} at ${control.el.scrollLeft})`);
   });
 
   it("a strip that fits shows no steps and does not take the wheel", () => {
