@@ -15,6 +15,7 @@ const { BLOCK_LABELS } = require("./block-labels");
 const discussion = () => require("../../orbit-collab-core/discussion");
 const liveMarkdown = (...args) => require("../../orbit-collab-core/comment-render").liveMarkdown(...args);
 const agentTags = () => require("../../orbit-collab-core/agent-tags");
+const documentState = () => require("../../orbit-core/collab/document-state");
 const windowed = () => require("../../orbit-core/ui/windowed-list");
 
 function node(parent, tag, className, text) {
@@ -224,12 +225,13 @@ class SidebarCard {
     const resolveLabel = this.resolveButton.querySelector(".orbit-ui-btn-label");
     if (resolveLabel) resolveLabel.textContent = t(resolved ? "Reopen" : "Mark as resolved");
     this.resolveButton.setAttribute("aria-label", t(resolved ? "Reopen" : "Mark as resolved"));
-    const key = JSON.stringify([state, thread.anchor.quote, thread.anchor.original, thread.anchor.headings, thread.anchor.startLine, thread.anchor.endLine, thread.anchor.fallback, root?.authors, root?.agent, root?.author, root?.createdAt, thread.anchor.mode]);
+    const key = JSON.stringify([state, thread.anchor.quote, thread.anchor.original, thread.anchor.headings, thread.anchor.startLine, thread.anchor.endLine, thread.anchor.fallback, root?.authors, root?.agent, root?.author, root?.createdAt, thread.anchor.mode, documentState().documentStateKey(thread.document || {})]);
     if (key !== this.key) {
       this.key = key;
       this.top.replaceChildren();
       const badge = chip(this.top, { text: t(STATE_LABELS[state]), tone: STATE_TONES[state], size: "s" });
       badge.dataset.state = state;
+      if (thread.document) documentState().documentStateChip(this.top, thread.document);
       const meta = node(this.top, "span", "orbit-comments-card-meta");
       const parts = [thread.anchor.mode === "document" ? t("Whole document") : thread.anchor.headings.join(" › "), lines(thread.anchor), thread.anchor.mode === "structure" && BLOCK_LABELS[thread.anchor.block] ? t(BLOCK_LABELS[thread.anchor.block]) : ""].filter(Boolean);
       meta.textContent = parts.join(" · ");

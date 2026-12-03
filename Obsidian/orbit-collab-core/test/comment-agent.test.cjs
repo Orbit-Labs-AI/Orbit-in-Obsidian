@@ -205,6 +205,17 @@ test("an admin who resolves a member's thread is named in the change, and the ev
   assert.deepEqual(resolved.comments[0].authors, ["agent", "alice"]);
 });
 
+test("the read model lists threads of live, restored and kept pages by default and the others on request", () => {
+  const { threadFilter, threadMatches } = require("../../orbit-core/collab/comment-read-model");
+  const thread = (state, kept = false) => ({ state: "open", comments: [], lastActivity: "2026-12-03T10:00:00.000Z", document: { state, path: "a.md", kept } });
+  assert.deepEqual(["live", "restored", "unknown", "archived", "deleted"].filter(state => threadMatches(thread(state), threadFilter({}))), ["live", "restored", "unknown"]);
+  assert.equal(threadMatches(thread("archived", true), threadFilter({})), true);
+  assert.equal(threadMatches(thread("archived"), threadFilter({ document: "archived" })), true);
+  assert.equal(threadMatches(thread("live"), threadFilter({ document: "deleted" })), false);
+  assert.equal(threadMatches(thread("deleted"), threadFilter({ document: "any" })), true);
+  assert.throws(() => threadFilter({ document: "gone" }), { code: "INVALID_ARGUMENT" });
+});
+
 test("threads filter by state, writer, author and time and page with a cursor", async () => {
   const vault = sharedVault({ "Notes/plan.md": PLAN, "Notes/other.md": "Other note text\n" }), alice = device(vault);
   await alice.workspace.scan();

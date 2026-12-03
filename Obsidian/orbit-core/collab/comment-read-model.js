@@ -8,7 +8,8 @@ const { parseStructure, blockAt, headingsAt } = require("./structure");
 const THREAD_PAGE_MAX = 100, THREAD_PAGE_DEFAULT = 50;
 const STATES = Object.freeze(["open", "resolved", "all"]);
 const WRITERS = Object.freeze(["agent", "human", "any"]);
-const FILTER_KEYS = Object.freeze(["path", "state", "author", "writer", "since", "limit", "cursor"]);
+const DOCUMENTS = Object.freeze(["live", "archived", "deleted", "any"]);
+const FILTER_KEYS = Object.freeze(["path", "state", "author", "writer", "since", "limit", "cursor", "document"]);
 const LOGIN = /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 
 const conflicted = record => Object.keys(record?.conflicts || {}).length > 0;
@@ -105,7 +106,7 @@ function anchorModel(root, location, text, mode, key) {
   };
 }
 
-function threadModel(root, replies, { path, location, text, textKey = "", mode = "text", reactionsOf = () => null }) {
+function threadModel(root, replies, { path, location, text, textKey = "", mode = "text", reactionsOf = () => null, document = null }) {
   const options = { reactionsOf };
   const comments = [commentModel(root, 0, options), ...orderedReplies(root.id, replies).map(([record, depth]) => commentModel(record, depth, options))];
   const times = [root, ...replies].flatMap(record => (record.history || []).map(event => String(event?.at || ""))).filter(Boolean).sort();
@@ -113,6 +114,7 @@ function threadModel(root, replies, { path, location, text, textKey = "", mode =
     id: root.id, path, state: root.values.resolved ? "resolved" : "open", deleted: Boolean(root.values.deleted), conflicted: conflicted(root), heads: [...(root.heads || [])],
     createdAt: comments[0].createdAt, lastActivity: times.length ? times[times.length - 1] : comments[0].createdAt,
     anchor: anchorModel(root, location, text, mode, textKey), comments,
+    document: document ? { state: document.state, path: document.path || path, at: document.at || null, by: document.by || null, kept: Boolean(document.kept) } : { state: "unknown", path, at: null, by: null, kept: false },
   };
 }
 
@@ -120,10 +122,11 @@ function threadFilter(filters = {}) {
   if (!filters || typeof filters !== "object" || Array.isArray(filters)) throw coded("Give the filters as an object.", "INVALID_ARGUMENT");
   const unknown = Object.keys(filters).filter(key => !FILTER_KEYS.includes(key) && key !== "operation");
   if (unknown.length) throw coded(`comment.threads takes ${FILTER_KEYS.join(", ")}.`, "INVALID_ARGUMENT");
-  const spec = { path: "", state: "all", author: "", writer: "any", since: "", limit: THREAD_PAGE_DEFAULT, cursor: null };
+  const spec = { path: "", state: "all", author: "", writer: "any", since: "", limit: THREAD_PAGE_DEFAULT, cursor: null, document: "live" };
   if (filters.path !== undefined) { if (typeof filters.path !== "string" || !filters.path || filters.path.length > 1024) throw coded("path names one document of the vault.", "INVALID_ARGUMENT"); spec.path = filters.path; }
   if (filters.state !== undefined) { if (!STATES.includes(filters.state)) throw coded("state is open, resolved or all.", "INVALID_ARGUMENT"); spec.state = filters.state; }
   if (filters.author !== undefined) { if (typeof filters.author !== "string" || !LOGIN.test(filters.author)) throw coded("author is a member's login.", "INVALID_ARGUMENT"); spec.author = filters.author; }
+  if (filters.document !== undefined) { if (!DOCUMENTS.includes(filters.document)) throw coded("document is live, archived, deleted or any.", "INVALID_ARGUMENT"); spec.document = filters.document; }
   if (filters.writer !== undefined) { if (!WRITERS.includes(filters.writer)) throw coded("writer is agent, human or any.", "INVALID_ARGUMENT"); spec.writer = filters.writer; }
   if (filters.since !== undefined) { if (typeof filters.since !== "string" || !Number.isFinite(Date.parse(filters.since))) throw coded("since is an ISO time.", "INVALID_ARGUMENT"); spec.since = new Date(Date.parse(filters.since)).toISOString(); }
   if (filters.limit !== undefined) { if (!Number.isInteger(filters.limit) || filters.limit < 1 || filters.limit > THREAD_PAGE_MAX) throw coded(`limit is 1 to ${THREAD_PAGE_MAX}.`, "INVALID_ARGUMENT"); spec.limit = filters.limit; }
@@ -136,6 +139,9 @@ function threadFilter(filters = {}) {
 }
 
 function threadMatches(thread, spec) {
+  const page = thread.document?.state || "unknown";
+  if ((spec.document || "live") === "live" && !["live", "restored", "unknown"].includes(page) && !thread.document?.kept) return false;
+  if (["archived", "deleted"].includes(spec.document) && page !== spec.document) return false;
   if (spec.state !== "all" && thread.state !== spec.state) return false;
   if (spec.author && !thread.comments.some(comment => comment.authors.includes(spec.author))) return false;
   if (spec.writer === "agent" && !thread.comments.some(comment => agentAuthored(comment.authors))) return false;

@@ -14,6 +14,7 @@ const { deviceIdOf } = require("./account-state");
 const { createLogger } = require("./diagnostics");
 const { discussionTopics, recentDeletion, adminAccess, adminsOf, UNDO_MS } = require("./comment-topics");
 const agentIdentity = () => require("./agent-identity");
+const documentStates = () => require("../orbit-core/collab/document-state");
 const origins = () => require("./comment-origin");
 const selectors = () => require("./comment-selector");
 const readModel = () => require("./comment-read-model");
@@ -1013,8 +1014,8 @@ class CommentsService {
   }
   threadsRevision() { return `${this.index().commentsRevision}:${this.locationsVersion}`; }
   threadPath(id) {
-    const location = this.location(id), root = this.journal.get("comment", id);
-    return location.path || this.bindings.get(id)?.path || root?.values.anchor?.path || "";
+    const location = this.location(id), root = this.journal.get("comment", id), anchored = root?.values.anchor?.path || "";
+    return location.path || this.bindings.get(id)?.path || (anchored && this.movedPath(anchored)) || anchored;
   }
   async threadModels(roots, listing) {
     const replies = new Map(roots.map(root => [root.id, []]));
@@ -1028,13 +1029,26 @@ class CommentsService {
       texts.set(path, entry); return entry;
     };
     const models = [];
+    let states = null;
+    try { states = documentStates().documentStates(this.app); } catch { states = null; }
     for (const root of roots) {
       const path = this.threadPath(root.id), location = this.location(root.id), source = await textOf(location.status === "attached" || location.fallback ? path : "");
       const usable = source.text !== null && source.key === location.documentHash ? source : { text: null, key: "" };
       models.push(readModel().threadModel(root, replies.get(root.id), { path, location, text: usable.text, textKey: usable.key, mode: this.extensionOf(root)?.range?.mode || "text",
-        reactionsOf: id => this.reactions(id) }));
+        reactionsOf: id => this.reactions(id), document: this.documentOfThread(root, path, location, states) }));
     }
     return models;
+  }
+  documentOfThread(root, path, location, states) {
+    const gone = this.archived("document", root.id);
+    let info = { state: "unknown", path };
+    try { info = states?.stateOf(path || root.values.anchor?.path || "") || info; } catch { info = { state: "unknown", path }; }
+    let state = info.state;
+    if (gone && ["live", "restored", "unknown"].includes(state)) state = "archived";
+    else if (!gone && state === "unknown" && ["attached", "pending"].includes(location?.status)) state = "live";
+    let kept = false;
+    try { kept = this.plugin.api?.references?.recordState?.("comment", root.id)?.state === "kept"; } catch { kept = false; }
+    return { state, path: info.path || path, at: info.at || null, by: info.by || null, kept };
   }
   async threads(filters = {}) {
     const { threadFilter, threadMatches, byActivity, afterCursor, cursorOf } = readModel(), spec = threadFilter(filters);
@@ -1042,7 +1056,7 @@ class CommentsService {
     if (spec.path && spec.state !== "open") await this.thawThreads(spec.path);
     await this.refresh();
     const listing = this.index();
-    const roots = listing.roots.filter(root => !this.archived("document", root.id) && (!spec.path || this.threadPath(root.id) === spec.path));
+    const roots = listing.roots.filter(root => !spec.path || this.threadPath(root.id) === spec.path || this.movedPath(root.values.anchor?.path || "") === spec.path);
     const models = (await this.threadModels(roots, listing)).filter(thread => threadMatches(thread, spec)).sort(byActivity);
     const page = models.filter(thread => afterCursor(thread, spec.cursor)).slice(0, spec.limit);
     const last = page[page.length - 1];
