@@ -58,8 +58,17 @@ function validError(entry) {
   if (!shortText(entry.target, 1100) || !shortText(entry.error, 300)) fail("invalid error entry");
 }
 
+function validAgent(agent) {
+  exactKeys(agent, ["harness", "model"], "an agent");
+  for (const key of ["harness", "model"]) {
+    const value = agent[key];
+    if (typeof value !== "string" || !value.trim() || value !== value.trim() || value.length > 40 || CONTROL.test(value) || value.includes("@")) fail("invalid agent " + key);
+  }
+}
+
 function validOperation(value, name = "") {
-  exactKeys(value, KEYS, "an operation");
+  exactKeys(value, Object.hasOwn(value || {}, "agent") ? [...KEYS, "agent"] : KEYS, "an operation");
+  if (Object.hasOwn(value, "agent")) validAgent(value.agent);
   if (value.schema !== SCHEMA) fail("unknown schema");
   if (!isUuid(value.id)) fail("invalid ID");
   if (name && name !== value.id + ".json") fail("file name does not match the ID");
@@ -81,7 +90,8 @@ function validOperation(value, name = "") {
 }
 
 function operationText(op) {
-  return JSON.stringify(Object.fromEntries(KEYS.map(key => [key, op[key]])), null, 2) + "\n";
+  const keys = Object.hasOwn(op, "agent") ? [...KEYS, "agent"] : KEYS;
+  return JSON.stringify(Object.fromEntries(keys.map(key => [key, op[key]])), null, 2) + "\n";
 }
 
 function parseOperation(text, name = "") {
@@ -89,7 +99,7 @@ function parseOperation(text, name = "") {
   return validOperation(JSON.parse(text), name);
 }
 
-function createOperation({ id, action, actor, device, at, documents = [], items = [], attachments = [], supersedes = [], restores = [] }) {
+function createOperation({ id, action, actor, device, at, documents = [], items = [], attachments = [], supersedes = [], restores = [], agent = null }) {
   const op = {
     schema: SCHEMA, id, action, actor, device, at, state: "planned",
     documents: documents.map(doc => ({ path: doc.path, to: doc.to || "", documentId: doc.documentId || "" })),
@@ -97,6 +107,7 @@ function createOperation({ id, action, actor, device, at, documents = [], items 
     attachments: attachments.map(entry => ({ path: entry.path, to: entry.to || "", choice: entry.choice, done: entry.done === true })),
     supersedes: [...new Set(supersedes)], restores: [...new Set(restores)], errors: [],
   };
+  if (agent) op.agent = { harness: agent.harness, model: agent.model };
   return validOperation(op);
 }
 
