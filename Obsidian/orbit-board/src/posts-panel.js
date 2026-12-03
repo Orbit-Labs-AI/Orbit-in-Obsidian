@@ -138,8 +138,10 @@ const postsPanel = {
     const app = this.app || this.plugin.app, isAdmin = adminState(app).admin;
     const canResolve = typeof service?.resolve === "function";
     const memberLabels = new Map((snapshot.members || []).map(m => [m.id, m.values?.label || ""]));
-    const groups = new Map(), waitingTopics = unread ? shown.filter(topic => unread.has(topicKey(topic))) : [];
-    const browsing = unread ? shown.filter(topic => !unread.has(topicKey(topic))) : shown;
+    const groups = new Map(), entries = unread ? require("./waiting").notifyEntries(this, "discussions", snapshot) : null;
+    let waitingTopics = unread ? shown.filter(topic => unread.has(topicKey(topic))) : [], extra = [];
+    if (entries) { const joined = require("./waiting").joinWaiting(entries, waitingTopics, topic => [topicKey(topic)]); waitingTopics = joined.items; extra = joined.entries; }
+    const browsing = unread ? shown.filter(topic => !waitingTopics.includes(topic)) : shown;
     if (browsing.length) {
       for (const topic of browsing) {
         const path = documentOf(topic), key = path ? `doc:${path}` : `kind:${topic.section}`;
@@ -187,7 +189,7 @@ const postsPanel = {
         renderRow: (body, { topic, place }) => this.renderPostTopic(body, topic, snapshot, comments, place),
       };
     });
-    if (unread) groupSpecs.unshift({
+    if (unread) groupSpecs.unshift(require("./waiting").withEntries({
       key: "posts:@waiting", pageKey: "posts:@waiting", datasetGroup: "@waiting", title: t("Waiting for me"), tip: t(require("../../orbit-collab-core/notify-sections").SECTION_INFO.discussions.describe),
       icon: "inbox", iconKey: "post:inbox", count: waitingTopics.length, folded: false,
       items: () => waitingTopics.map(topic => ({ topic, place: placeOf(topic) })).sort((a, b) => newest(a.topic.last, b.topic.last)),
@@ -195,7 +197,7 @@ const postsPanel = {
       rowSig: ({ topic, place }) => JSON.stringify([topic.topicKind, topic.id, topic.title, topic.last, topic.ghost, resolvedOf(topic), place.lost, true, (topic.comments || []).map(c => [c.id, c.heads, c.values?.deleted, c.values?.resolved]), snapshot.actor, compact, lang]),
       renderRow: (body, { topic, place }) => this.renderPostTopic(body, topic, snapshot, comments, place),
       tail: waitingTopics.length ? null : body => kit.el(body, "p", "orbit-board-group-note", t("Nothing waits for you here.")), tailSig: waitingTopics.length ? "" : `nothing:${lang}`,
-    });
+    }, extra, this));
     syncPanelGroups(this, {
       ...list,
       groups: groupSpecs,
