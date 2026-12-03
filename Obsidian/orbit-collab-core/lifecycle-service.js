@@ -489,6 +489,19 @@ class LifecycleService {
     return map;
   }
 
+  besideArchived(rootPath, explicit) {
+    const mirrored = explicit.endsWith("/" + rootPath), base = mirrored ? explicit.slice(0, explicit.length - rootPath.length - 1) : parentOf(explicit);
+    return path => (base ? base + "/" : "") + (mirrored ? path : nameOf(path));
+  }
+
+  freePath(path, taken = new Set()) {
+    const dot = path.lastIndexOf("."), slash = path.lastIndexOf("/"), stem = dot > slash ? path.slice(0, dot) : path, ext = dot > slash ? path.slice(dot) : "";
+    let candidate = path;
+    for (let n = 2; (this.exists(candidate) || taken.has(candidate)) && n < 100; n++) candidate = stem + " " + n + ext;
+    taken.add(candidate);
+    return candidate;
+  }
+
   archiveDestination(roots, explicit = "") {
     if (explicit) return () => explicit;
     const top = resolveTop(rootNames(this.app), "archive");
@@ -525,8 +538,10 @@ class LifecycleService {
       return { kind: item.kind, id: item.id, choice, step: this.stepOf({ ...item, detailStep: node?.detail?.step }, choice), done: false, ref: "" };
     });
     const documents = targets.roots.map(root => ({ path: root.path, to: destination ? destination(root.path) : "", documentId: this.documentIdAt(root.path) }));
-    const attachmentBase = destination || this.archiveDestination(targets.roots, "");
-    const attachments = impact.attachments.collected.map(entry => ({ path: entry.path, to: entry.choice === "archive" && attachmentBase ? attachmentBase(entry.path) : "", choice: entry.choice, done: false }));
+    const explicit = action === "archive" && targets.roots.length === 1 && typeof to === "string" && to ? to : "";
+    const attachmentBase = explicit ? this.besideArchived(targets.roots[0].path, explicit) : destination || this.archiveDestination(targets.roots, "");
+    const taken = new Set();
+    const attachments = impact.attachments.collected.map(entry => ({ path: entry.path, to: entry.choice === "archive" && attachmentBase ? this.freePath(attachmentBase(entry.path), taken) : "", choice: entry.choice, done: false }));
     const named = new Set(items.map(item => item.kind + ":" + item.id));
     const supersedes = this.operations().filter(op => ops.STATES.includes(op.state) && op.state !== "rolled-back" && op.items.some(item => named.has(item.kind + ":" + item.id))).map(op => op.id);
     const op = ops.createOperation({ id: newId(), action, actor, device: this.device(), at: new Date().toISOString(), documents, items, attachments, supersedes, agent });

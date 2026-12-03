@@ -469,13 +469,16 @@ class OrbitIdentityPlugin extends Plugin {
     if (single && typeof single.path === "string" && archivedPath(single.path, this.app) && !this.disposed && this.getActor()) {
       let restorable = false;
       try { restorable = this.referencesService()?.restorable?.(single.path) === true; } catch { restorable = false; }
-      if (restorable) menu.addItem(item => item.setTitle(t("Restore with what went with it…")).setIcon("archive-restore").onClick(() => { void this.restoreFromMenu(single); }));
+      if (restorable) menu.addItem(item => { item.setTitle(t("Restore with what went with it…")).setIcon("archive-restore").onClick(() => { void this.restoreFromMenu(single); }); item.setSection?.("action"); });
       return;
     }
     const list = (Array.isArray(files) ? files : []).filter(file => typeof file?.path === "string" && file.path && !archivedPath(file.path, this.app) && !hiddenPath(file.path) && !inStore(file.path));
     if (!list.length || list.length !== (Array.isArray(files) ? files.length : 0) || this.disposed || !this.getActor()) return;
-    menu.addItem(item => item.setTitle(list.length === 1 ? t("Archive with what belongs to it…") : t("Archive {count} items with what belongs to them…", { count: list.length }))
-      .setIcon("archive").onClick(() => { void this.archiveFromMenu(list); }));
+    menu.addItem(item => {
+      item.setTitle(list.length === 1 ? t("Archive with what belongs to it…") : t("Archive {count} items with what belongs to them…", { count: list.length }))
+        .setIcon("archive").onClick(() => { void this.archiveFromMenu(list); });
+      item.setSection?.("action");
+    });
   }
 
   async restoreFromMenu(file) {
