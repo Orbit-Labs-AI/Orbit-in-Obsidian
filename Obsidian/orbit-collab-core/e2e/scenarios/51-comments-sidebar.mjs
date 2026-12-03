@@ -172,6 +172,8 @@ export default {
     if (onReply) { await press('Enter', 'Enter', 13); await sleep(500); }
     const composing = await maint.eval(focusState);
     if (composing.editor) { await maint.type('键盘写下的回复。'); await press('Enter', 'Enter', 13, 4); await sleep(1200); }
+    const shownReply = composing.editor ? await pollUntil(async () => { const state = await maint.eval(cardState, id); return state && state.bodies.some(body => body.includes('键盘写下的回复')) ? state : null; }, { tries: 6, waitMs: 500 }) : null;
+    ctx.check('a reply sent from the sidebar shows its text in its new row, without a redraw from outside (seam S12)', Boolean(shownReply), shownReply || await maint.eval(cardState, id));
     const typed = await request(maint, { operation: 'comment.thread', id });
     const onResolve = await tabTo(where => where.action === 'resolve' && where.card === id);
     if (onResolve) { await press('Enter', 'Enter', 13); await sleep(1200); }

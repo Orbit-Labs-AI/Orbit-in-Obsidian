@@ -53,8 +53,11 @@ export default {
     await sleep(20000); view = await bobView(bob);
     const fold = await bob.eval(() => { const s = window.app.plugins.plugins['orbit-notify'].delivery?.state || {}; return { foldMinutes: s.foldMinutes || 30, threadMinutes: s.threadFoldMinutes || 5 }; });
     const entries = cluster(view.shown, fold);
-    ctx.check('exactly one inbox entry (cluster) on bob1 for the finished change', entries.length === 1,
-      entries.map(e => ({ rows: e.rows.map(r => `${r.kind}/${r.reason}`), more: e.rows.length - 1 })));
+    const bySection = new Map();
+    for (const entry of entries) for (const row of entry.rows) bySection.set(row.section, [...(bySection.get(row.section) || []), `${row.kind}/${row.reason}`]);
+    ctx.check('the finished change is one row in each of its sections on bob1: the edit once in Edits, the mention once in Mentions (edits have a section of their own), never a row per commit or per round',
+      entries.length === 2 && entries.every(e => e.rows.length === 1) && JSON.stringify(bySection.get('edits')) === '["edit/edited-your-page"]' && (bySection.get('mentions') || []).length === 1,
+      { sections: Object.fromEntries(bySection), entries: entries.map(e => ({ rows: e.rows.map(r => `${r.kind}/${r.reason}`), more: e.rows.length - 1 })) });
     ctx.check('the row arrived only after the hold', arrived && arrived - lastCommit >= HOLD_MS - 30000, arrived ? `${Math.round((arrived - lastCommit) / 1000)} s after the last commit` : 'never');
     ctx.check('exactly one banner on bob1 for the whole change, sent after the session', view.sent.length === 1 && view.sent[0].at >= lastCommit, view.sent);
     ctx.check('the transient mention never notified', !JSON.stringify(view.sent).includes('临时提及') && !view.shown.some(r => JSON.stringify(r).includes('临时提及')));

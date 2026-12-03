@@ -39,6 +39,7 @@ export default {
     const replyId = readCard?.id || shown?.id;
     await bob.eval(id => { document.querySelector(`.orbit-notify-row[data-id="${id}"]:not(.is-leaving):not(.is-snapshot) [data-action="reply"]`)?.click(); return true; }, replyId);
     const composing = await pollUntil(() => bob.eval(id => Boolean(document.querySelector(`.orbit-notify-row[data-id="${id}"]:not(.is-leaving):not(.is-snapshot) .orbit-notify-composer textarea`)), replyId), { tries: 20, waitMs: 250 });
+    if (!composing) ctx.note(`reply: ${await bob.eval(id => JSON.stringify({ rows: [...document.querySelectorAll(`.orbit-notify-row[data-id="${id}"]`)].map(row => ({ classes: row.className, pane: row.closest('.orbit-notify-pane')?.dataset.pane || '', folded: Boolean(row.closest('.orbit-notify-pane.is-folded')), shown: row.getClientRects().length > 0, reply: Boolean(row.querySelector('[data-action="reply"]')), inert: Boolean(row.closest('[inert]')), composer: Boolean(row.querySelector('.orbit-notify-composer')) })), drafts: [...(window.app.plugins.plugins['orbit-notify'].replyDrafts?.keys() || [])] }), replyId)}`);
     ctx.check('Reply opens a composer in the row', Boolean(composing));
     await bob.eval(id => { const row = document.querySelector(`.orbit-notify-row[data-id="${id}"]:not(.is-leaving):not(.is-snapshot)`), field = row?.querySelector('.orbit-notify-composer textarea'); if (!field) return false; field.value = '已核对，数字无误。'; field.dispatchEvent(new Event('input')); row.querySelector('[data-action="send"]')?.click(); return true; }, replyId);
     await sleep(1500);

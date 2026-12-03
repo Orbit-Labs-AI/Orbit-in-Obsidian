@@ -3,9 +3,9 @@
 module.exports = {
   "Getting started": "新手指南",
   "Open the getting started guide": "打开新手指南",
-  "What Orbit Personal offers and your first steps.": "Orbit Personal 提供的功能和你的第一步。",
+  "What Orbit in Obsidian Personal offers and your first steps.": "Orbit in Obsidian 个人效率版提供的功能和你的第一步。",
   "Open the guide": "打开指南",
-  "Orbit Personal keeps your tasks, reviews, reminders, comments and the history of your notes in this vault, and lets your agents work with them.": "Orbit Personal 把你的任务、审阅、提醒、评论和笔记的历史保存在这个库里，并让你的 Agent 使用它们。",
+  "Orbit in Obsidian Personal keeps your tasks, reviews, reminders, comments and the history of your notes in this vault, and lets your agents work with them.": "Orbit in Obsidian 个人效率版把你的任务、审阅、提醒、评论和笔记的历史保存在这个库里，并让你的 Agent 使用它们。",
   "What arrived": "已安装的插件",
   "Keeps your tasks, reminders, reviews and comments in the vault, shows the history of each note and answers your agents' requests.": "把任务、提醒、审阅和评论保存在库里，显示每篇笔记的历史，并响应 Agent 的请求。",
   "Your tasks and the pages that wait for your review.": "你的任务，以及等待你审阅的页面。",

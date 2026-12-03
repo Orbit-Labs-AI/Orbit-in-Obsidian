@@ -3,7 +3,7 @@
   "name": "Orbit Split View",
   "version": "0.0.7",
   "minAppVersion": "1.14.0",
-  "description": "Split the file explorer into Human and Agent without adding folders, switch between top-level folders, and keep records and AI audits in views of their own. Part of the Orbit collaboration suite.",
+  "description": "Split the file explorer into Human and Agent without adding folders, switch between top-level folders, and keep records and AI audits in views of their own. Part of the Team edition of Orbit in Obsidian.",
   "author": "Orbit Labs",
   "authorUrl": "https://github.com/Orbit-Labs-AI",
   "isDesktopOnly": true

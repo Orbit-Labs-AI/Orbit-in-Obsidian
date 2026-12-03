@@ -57,6 +57,8 @@ body .workspace-leaf-content .view-content.orbit-notify-inbox { padding: 0; over
 .orbit-notify-comment-quote { margin: 4px 0 0; overflow-wrap: anywhere; }
 .orbit-notify-comment-place { margin-top: 2px; }
 .orbit-notify-composer { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.orbit-notify-glue { display: inline-flex; flex-wrap: nowrap; align-items: center; min-width: 0; max-width: 100%; white-space: nowrap; }
+.orbit-notify-glue > * + *::before { content: "\2060·"; margin-inline: 8px; color: var(--text-faint); font-style: normal; font-weight: 400; }
 .orbit-notify-composer-input { width: 100%; resize: vertical; }
 body .orbit-notify-row button.orbit-ui-more { align-self: flex-start; margin: 0 0 0 -6px; }
 body .orbit-notify-inbox button[hidden] { display: none; }

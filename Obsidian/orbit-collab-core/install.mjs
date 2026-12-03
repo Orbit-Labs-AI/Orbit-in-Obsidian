@@ -15,7 +15,7 @@ const USAGE = "Usage: node install.mjs <vault> [--from <dir>] [--config <name>] 
 const ENABLED_LIST_FILE = "community-plugins.json";
 
 function fail(message) {
-  console.error(`Orbit Collab installer: ${message}`);
+  console.error(`Orbit in Obsidian Team installer: ${message}`);
   process.exit(1);
 }
 
@@ -59,7 +59,7 @@ if (!vaultPath) fail(USAGE);
 if (!singleFolderName(configDirName)) fail("The config directory must be a single directory name.");
 
 const unknown = requested.filter(name => !pluginIdOf(name));
-if (unknown.length) fail(`${unknown.join(", ")} ${unknown.length === 1 ? "is" : "are"} not a plugin of Orbit Collab. Name one of: ${PLUGIN_IDS.join(", ")}.`);
+if (unknown.length) fail(`${unknown.join(", ")} ${unknown.length === 1 ? "is" : "are"} not a plugin of Orbit in Obsidian Team. Name one of: ${PLUGIN_IDS.join(", ")}.`);
 const targets = requested.length ? [...new Set(requested.map(pluginIdOf))] : PLUGIN_IDS;
 
 async function sourceDirOf(id) {

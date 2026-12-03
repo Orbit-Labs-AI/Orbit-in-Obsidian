@@ -34,6 +34,24 @@ test("Board's dialogs are announced as modal dialogs named by their title", asyn
   }
 });
 
+test("New task's subtask row offers Add only once a title is typed, so Tab from the title reaches Create in at most 14 presses (qa-12)", async t => {
+  const f = await tasksFixture();
+  t.after(() => f.cleanup());
+  const editor = new f.taskModalsModule.TaskEditorModal(f.plugin, null, {});
+  editor.open();
+  const line = editor.modalEl.querySelector(".orbit-board-new-child");
+  assert.ok(line, "the dialog offers a new subtask row");
+  const input = line.querySelector("input"), add = line.querySelector("button");
+  assert.equal(add.disabled, true, "Add waits for a title, so the keyboard skips it");
+  input.value = "Draft the outline";
+  input.emit("input");
+  assert.equal(add.disabled, false, "a typed title enables Add");
+  input.value = "  ";
+  input.emit("input");
+  assert.equal(add.disabled, true);
+  editor.close();
+});
+
 test("Opening task details reads each task of the list a bounded number of times, and an update with the same data reads none", async t => {
   const f = await tasksFixture();
   t.after(() => f.cleanup());

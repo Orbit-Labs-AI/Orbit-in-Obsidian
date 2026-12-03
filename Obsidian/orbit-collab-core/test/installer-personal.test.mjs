@@ -71,8 +71,8 @@ before(() => {
 });
 after(() => rmSync(root, { recursive: true, force: true }));
 
-describe("the one-step installer's Orbit Personal edition", { skip: !supported && "bash installer" }, () => {
-  it("packages an Orbit Personal release under its own tag, with its five plugins and installers that install Orbit Personal by default", () => {
+describe("the one-step installer's Orbit in Obsidian Personal edition", { skip: !supported && "bash installer" }, () => {
+  it("packages an Orbit in Obsidian Personal release under its own tag, with its five plugins and installers that install Orbit in Obsidian Personal by default", () => {
     const listed = readdirSync(release).sort();
     for (const id of PERSONAL.plugins) assert.ok(listed.includes(`${id}-${LABEL}.zip`), id);
     for (const id of EDITIONS.team.plugins.filter(id => !PERSONAL.plugins.includes(id))) assert.equal(listed.some(name => name.startsWith(`${id}-`)), false, id);
@@ -86,14 +86,14 @@ describe("the one-step installer's Orbit Personal edition", { skip: !supported &
     const target = vault("Personal Vault 个人", { plugins: ["other-plugin", "orbit-board"], files: { "plugins/orbit-board/main.js": "// old\n", "plugins/orbit-board/manifest.json": "{\"id\":\"orbit-board\",\"version\":\"0.0.8\"}", "plugins/orbit-board/data.json": "{\"keep\":true}\n" } });
     const result = await install(["--edition", "personal", "--offline", release, "--vault", target, "--yes"]);
     assert.equal(result.code, 0, result.out);
-    assert.match(result.out, /Orbit Personal \(offline\) into/);
+    assert.match(result.out, /Orbit in Obsidian Personal \(offline\) into/);
     assert.deepEqual(JSON.parse(readFileSync(path.join(target, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit-board", ...PERSONAL.plugins.filter(id => id !== "orbit-board")]);
     for (const id of PERSONAL.plugins) assert.equal(readFileSync(path.join(target, ".obsidian", "plugins", id, "main.js"), "utf8"), `// ${id} ${LABEL}\n`);
     assert.equal(readFileSync(path.join(target, ".obsidian", "plugins", "orbit-board", "data.json"), "utf8"), "{\"keep\":true}\n");
     assert.equal(existsSync(path.join(target, ".obsidian", "plugins", "orbit-identity")), false);
   });
 
-  it("the installer that comes with a Personal release installs Orbit Personal without being told the edition", async () => {
+  it("the installer that comes with a Personal release installs Orbit in Obsidian Personal without being told the edition", async () => {
     const target = vault("Double Click");
     const result = await install(["--offline", release, "--vault", target, "--yes"], { script: path.join(release, "install.sh") });
     assert.equal(result.code, 0, result.out);
@@ -101,14 +101,14 @@ describe("the one-step installer's Orbit Personal edition", { skip: !supported &
     assert.equal(existsSync(path.join(target, ".obsidian", "plugins", "orbit-sync")), false);
   });
 
-  it("refuses a vault with a plugin of Orbit Collab or the record service of Orbit Personal 0.0.1, and a team vault even with --team-vault; installing and uninstalling alike change nothing", async () => {
+  it("refuses a vault with a plugin of Orbit in Obsidian Team or the record service of Orbit Personal 0.0.1, and a team vault even with --team-vault; installing and uninstalling alike change nothing", async () => {
     for (const id of PERSONAL.refuses) {
       for (const extra of [[], ["--uninstall"]]) {
         const target = vault(`Refused ${id}${extra.length ? " uninstall" : ""}`, { plugins: ["other-plugin", id, "orbit-board"], files: { [`plugins/${id}/main.js`]: "// theirs\n", "plugins/orbit-board/main.js": "// theirs too\n" } });
         const before = tree(target);
         const result = await install(["--edition", "personal", "--offline", release, "--vault", target, "--yes", ...extra]);
         assert.notEqual(result.code, 0, `${id} ${extra}: ${result.out}`);
-        assert.match(result.out, new RegExp(`this vault runs Orbit Collab: it has the plugin ${id}`), id);
+        assert.match(result.out, new RegExp(`this vault runs Orbit in Obsidian Team: it has the plugin ${id}`), id);
         assert.match(result.out, /--edition team --uninstall/, id);
         assert.match(result.out, /Nothing was changed/, id);
         assert.deepEqual(tree(target), before, `${id} ${extra} left the vault as it was`);
@@ -120,7 +120,7 @@ describe("the one-step installer's Orbit Personal edition", { skip: !supported &
         const before = tree(target);
         const result = await install(["--edition", "personal", "--offline", release, "--vault", target, "--yes", ...extra]);
         assert.notEqual(result.code, 0, `${marker}: ${result.out}`);
-        assert.match(result.out, /team vault .*Orbit Personal is for one person's vault/, marker);
+        assert.match(result.out, /team vault .*Orbit in Obsidian Personal is for one person's vault/, marker);
         assert.deepEqual(tree(target), before, marker);
       }
     }

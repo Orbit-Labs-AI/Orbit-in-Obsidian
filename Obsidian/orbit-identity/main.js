@@ -23,7 +23,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 "use strict";
-const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.03-dev.17";
+const __ORBIT_SUITE_BUILD__ = "0.0.9+2026.12.04-dev.18";
 const __orbitModules = {
 "orbit-identity/src/plugin.js": (module, exports) => {
 "use strict";
@@ -62,6 +62,7 @@ registerCatalogs([
   () => __orbitUse("orbit-core/locales/collab/decisions.js"),
   () => __orbitUse("orbit-core/locales/collab/discussion.js"),
   () => __orbitUse("orbit-core/locales/collab/ui-dialogs.js"),
+  () => __orbitUse("orbit-core/locales/collab/lifecycle.js"),
   () => __orbitUse("orbit-core/locales/shared/loading.js"),
   () => __orbitUse("orbit-core/locales/shared/controls.js"),
 ]);
@@ -86,6 +87,7 @@ const { identityStamp } = __orbitUse("orbit-identity/src/git-identity.js");
 const { parentFolders, readsLayout2, syncFileOf, isSyncFile, readTeamState, keptTieBreaker, readDevicesState, buildReadinessSummary, saveTeamPatch, buildReadiness, refreshAdminList, readSyncFileAdmins } = __orbitUse("orbit-identity/src/team-admin.js");
 const { getStoreStatus, migrateStoreLayout, onLayoutSwitched, tidyLegacyStore, configureDiagnosticsSink, writeMissingPropertyTypes, writeStoreCatalog } = __orbitUse("orbit-identity/src/store-ops.js");
 const { dispatchRequest } = __orbitUse("orbit-identity/src/request-router.js");
+const requestErrors = () => __orbitUse("orbit-core/runtime/request-errors.js");
 
 const POLL_MS = 60000, STORE_EVENT_DELAY_MS = 400, FRESH_MS = 2000;
 const COMPACT_DELAY_MS = 120000, COMPACT_RETRY_MS = 3600000, COMPACT_DAILY_MS = 86400000;
@@ -94,7 +96,7 @@ const CAPACITY_WARNINGS = Object.freeze({
   full: "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.",
   files: "The journal folder holds more than 100,000 files. Orbit keeps working, but loading slows down; resolve finished threads and close old decisions so settled history can move into packs.",
 });
-const BUILD = "2026.12.03-dev.17";
+const BUILD = "2026.12.04-dev.18";
 const DEVICE_KEY = "orbit-identity-device";
 const DEVICE_RETRY_MS = 300000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -139,11 +141,11 @@ function relativeSegments(path, allowEmpty = false) {
   if (allowEmpty && path === "") return [];
   if (typeof path !== "string" || !path || path.length > 1024 || path !== path.trim()
     || /[\\:*?"<>|\u0000-\u001f\u007f]/.test(path)) {
-    throw new Error(t("Use a vault-relative path with ordinary folder and file names, separated by /."));
+    throw requestErrors().requestRefusal(t("Use a vault-relative path with ordinary folder and file names, separated by /."), "INVALID_ARGUMENT");
   }
   const segments = path.split("/");
   if (segments.some((part) => !part || part === "." || part === ".." || part !== part.trim() || part.endsWith("."))) {
-    throw new Error(t("Empty segments, traversal, and leading or trailing spaces or dots are not allowed."));
+    throw requestErrors().requestRefusal(t("Empty segments, traversal, and leading or trailing spaces or dots are not allowed."), "INVALID_ARGUMENT");
   }
   return segments;
 }
@@ -299,6 +301,8 @@ class OrbitIdentityPlugin extends Plugin {
       archive: (kind, id, options) => this.flagRecord("archive", kind, id, options),
       unarchive: (kind, id) => this.flagRecord("unarchive", kind, id),
       errors: () => { this.assertActive(); return this.journal.errors(); },
+      held: (kind, id) => { this.assertActive(); return kind === undefined ? this.journal.held() : this.journal.heldRecord(kind, id); },
+      heldFiles: () => { this.assertActive(); return this.heldWithAuthors(); },
       isCold: (kind, id) => { this.assertActive(); return this.journal.isCold(kind, id); },
       coldTopics: spec => { this.assertActive(); return this.journal.coldTopics(spec); },
       thaw: spec => this.thaw(spec),
@@ -320,6 +324,19 @@ class OrbitIdentityPlugin extends Plugin {
         history: path => this.lifecycleCall(() => this.lifecycle.history(path), []), deletedPaths: () => this.lifecycleCall(() => this.lifecycle.deletedPaths(), []) }),
       properties: Object.freeze({ ...properties, version: 1, order: properties.ORDER,
         plan: (text, options = {}) => this.extension.planText(typeof text === "string" ? text : "", options?.path) }),
+      references: Object.freeze({ version: 1,
+        linkState: (target, source) => this.referencesService()?.linkState(target, source) || "live",
+        recordState: (kind, id) => this.referencesService()?.recordState(kind, id) || null,
+        impact: input => this.referencesService().impact(input || {}),
+        scan: () => this.referencesService().scan(),
+        collect: input => this.referencesService().collect(input || {}),
+        settle: input => this.referencesService().settle(input || {}),
+        archive: input => this.referencesService().apply({ ...(input || {}), action: "archive" }),
+        delete: input => this.referencesService().apply({ ...(input || {}), action: "delete" }),
+        restore: input => this.referencesService().restore(input || {}),
+        operations: () => this.referencesService()?.operations() || [],
+        register: provider => this.referencesService().registry.register(provider),
+        declarations: () => this.referencesService()?.registry.declarations() || [] }),
     };
     Object.defineProperty(api, "comments", { enumerable: true, get: () => this.disposed ? null : liveComments(this) });
     const reviews = Object.freeze({ version: 1, list: () => this.reviewService.list(), get: path => this.reviewService.get(path),
@@ -344,6 +361,8 @@ class OrbitIdentityPlugin extends Plugin {
         properties: this.api.properties,
         documentLifecycle: this.api.documentLifecycle,
         moves: this.api.moves,
+        references: this.api.references,
+        changes: Object.freeze({ lanes: __orbitUse("orbit-core/collab/changes-people.js").peopleLanes(this.app) }),
       },
     });
 
@@ -402,6 +421,7 @@ class OrbitIdentityPlugin extends Plugin {
     this.register(this.bus.subscribe(["git.head"], detail => this.headMoved(detail)));
     void Promise.resolve(this.workspaceService.whenPublished()).then(() => this.signalMilestone("identity:workspace"));
     this.startDocumentUi();
+    this.startReferences();
     this.textWidth?.start();
     const layoutChecked = watchLayout(this, layout => this.layoutSwitched(layout))();
     this.startJournalPoll();
@@ -424,6 +444,68 @@ class OrbitIdentityPlugin extends Plugin {
   async withGitSlot(work) {
     const release = await this.startup.gitSlot({ signal: this.lifetime.signal });
     try { return await work(); } finally { release(); }
+  }
+
+  referencesService() {
+    if (this.disposed) return null;
+    if (!this.references) {
+      const { LifecycleService } = __orbitUse("orbit-collab-core/lifecycle-service.js");
+      this.references = new LifecycleService(this);
+    }
+    return this.references;
+  }
+
+  startReferences() {
+    if (this.referencesStarted || this.disposed) return;
+    this.referencesStarted = true;
+    const stateOf = (target, source) => this.referencesService()?.linkState(target, source) || "live";
+    this.registerMarkdownPostProcessor((element, context) => {
+      if (this.disposed || !element?.querySelector?.("a.internal-link, .internal-embed")) return;
+      __orbitUse("orbit-collab-core/link-status.js").decorateRendered(element, context?.sourcePath || "", stateOf);
+    });
+    this.linkExtensions = [];
+    if (typeof this.registerEditorExtension === "function") this.registerEditorExtension(this.linkExtensions);
+    this.registerEvent(this.app.workspace.on("orbit-references:changed", () => {
+      if (this.disposed) return;
+      __orbitUse("orbit-collab-core/link-status.js").refreshRendered(this.app, stateOf);
+      this.liveLinks?.refresh();
+    }));
+    this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => this.lifecycleMenu(menu, [file])));
+    this.registerEvent(this.app.workspace.on("files-menu", (menu, files) => this.lifecycleMenu(menu, files)));
+    const signal = this.lifetime.signal;
+    void this.startup.schedule(() => {
+      if (this.disposed || this.lifecycleIntercept) return;
+      this.lifecycleIntercept = __orbitUse("orbit-collab-core/lifecycle-intercept.js").installIntercept(this.app, {
+        intercept: (action, files, options) => this.referencesService()?.intercept(action, files, options) ?? Promise.resolve("native"),
+        disposed: () => this.disposed,
+      });
+    }, { priority: "user", after: ["identity:actor"], label: "identity:lifecycle-intercept", signal }).catch(() => {});
+    void this.startup.schedule(async () => {
+      const service = this.referencesService();
+      if (!service) return;
+      await service.start();
+      const live = __orbitUse("orbit-collab-core/link-status.js").liveLinkExtension({ stateOf });
+      if (live && !this.disposed) { this.liveLinks = live; this.linkExtensions.push(live.extension); this.app.workspace.updateOptions?.(); }
+      this.app.workspace.trigger("orbit-references:changed", {});
+      if (!this.disposed) void service.backgroundScan().catch(error => this.logger?.warn?.("lifecycle.background-scan-failed", { error: error?.name || "Error" }));
+    }, { priority: "idle", after: ["identity:journal", "identity:workspace"], label: "identity:lifecycle-operations", signal }).catch(error => this.logger?.warn?.("lifecycle.start-failed", { error: error?.name || "Error" }));
+  }
+
+  lifecycleMenu(menu, files) {
+    const { archivedPath, hiddenPath } = __orbitUse("orbit-collab-core/markdown.js");
+    const list = (Array.isArray(files) ? files : []).filter(file => typeof file?.path === "string" && file.path && !archivedPath(file.path, this.app) && !hiddenPath(file.path) && !inStore(file.path));
+    if (!list.length || list.length !== (Array.isArray(files) ? files.length : 0) || this.disposed || !this.getActor()) return;
+    menu.addItem(item => item.setTitle(list.length === 1 ? t("Archive with what belongs to it\u2026") : t("Archive {count} items with what belongs to them\u2026", { count: list.length }))
+      .setIcon("archive").onClick(() => { void this.archiveFromMenu(list); }));
+  }
+
+  async archiveFromMenu(files) {
+    const service = this.referencesService();
+    if (!service) return;
+    try {
+      const outcome = await service.intercept("archive", files);
+      if (outcome === "native") await service.apply({ action: "archive", paths: files.map(file => file.path) });
+    } catch (error) { new Notice(messageOf(error)); }
   }
 
   signalMilestone(name) {
@@ -632,6 +714,7 @@ class OrbitIdentityPlugin extends Plugin {
       return true;
     } });
     this.addCommand({ id: "open-guide", name: t("Open the getting started guide"), callback: () => this.guide?.open() });
+    this.addCommand({ id: "start-tour", name: t("Show me around: a tour of the interface"), callback: () => this.guide?.startTour({ resume: true }) });
     this.addCommand({ id: "open-access", name: t("Owners and permissions of this note"), checkCallback: checking => {
       const file = this.activeMarkdownFile();
       if (!file || this.disposed || !this.access) return false;
@@ -640,6 +723,12 @@ class OrbitIdentityPlugin extends Plugin {
     } });
     this.addCommand({ id: "normalize-all-document-properties", name: t("Normalize all document properties"), callback: () => { if (!this.disposed && this.extension) new (__orbitUse("orbit-identity/src/maintenance.js").NormalizeReportModal)(this).open(); } });
     this.addCommand({ id: "rebuild-caches", name: t("Rebuild caches and clean up"), callback: () => { if (!this.disposed && this.journal) new (__orbitUse("orbit-identity/src/maintenance.js").MaintenanceModal)(this).open(); } });
+    this.addCommand({ id: "archive-document", name: t("Archive this document with what belongs to it"), checkCallback: checking => {
+      const file = this.activeMarkdownFile();
+      if (!file || this.disposed || !this.journal || __orbitUse("orbit-collab-core/markdown.js").archivedPath(file.path, this.app)) return false;
+      if (!checking) void this.archiveFromMenu([file]);
+      return true;
+    } });
     this.addCommand({ id: "normalize-document-properties", name: t("Normalize document properties"), checkCallback: (checking) => {
       const file = this.activeMarkdownFile();
       if (!this.policyTarget(file) || !this.extension) return false;
@@ -703,7 +792,7 @@ class OrbitIdentityPlugin extends Plugin {
   }
 
   assertActive() {
-    if (this.disposed || !this.journal) throw new Error(t("Orbit Identity is unavailable. Enable the plugin and try again."));
+    if (this.disposed || !this.journal) throw requestErrors().requestRefusal(t("Orbit Identity is unavailable. Enable the plugin and try again."), "NOT_READY");
   }
 
   getActor() {
@@ -1301,11 +1390,11 @@ class OrbitIdentityPlugin extends Plugin {
   }
 
   memberList() {
-    const roster = this.workspaceService?.roster, revision = typeof this.journal.revision === "function" ? this.journal.revision() : null;
+    const roster = this.workspaceService?.roster, journal = this.journal, revision = typeof journal?.revision === "function" ? journal.revision() : null;
     const memo = this.membersMemo;
     if (memo && revision !== null && memo.revision === revision && memo.roster === roster) return memo.list;
     const members = new Map((roster || []).map(member => [member.id, { ...member, joined: false }]));
-    for (const record of this.journal.list("member").filter(record => !hasConflicts(record))) {
+    for (const record of (typeof journal?.list === "function" ? journal.list("member") : []).filter(record => !hasConflicts(record))) {
       members.set(record.id, { ...members.get(record.id), id: record.id, label: record.values.label, aliases: [...(record.values.aliases || [])], joined: true });
     }
     const list = Object.freeze([...members.values()].sort((a, b) => a.id.localeCompare(b.id)).map(member => Object.freeze(member)));
@@ -1326,8 +1415,9 @@ class OrbitIdentityPlugin extends Plugin {
     return labels.get(login);
   }
 
-  request(request) {
-    return dispatchRequest(this, request, { commentsProvider, liveComments, topicSpec });
+  async request(request) {
+    try { return await dispatchRequest(this, request, { commentsProvider, liveComments, topicSpec }); }
+    catch (error) { throw requestErrors().requestError(error); }
   }
 
   subscribe(listener) {
@@ -1363,6 +1453,7 @@ class OrbitIdentityPlugin extends Plugin {
 
   journalChanged(detail) {
     if (this.disposed) return;
+    this.noteHeld();
     const keys = Array.isArray(detail?.keys) ? Object.freeze([...detail.keys]) : null;
     const places = Array.isArray(detail?.places) ? Object.freeze([...detail.places]) : null;
     this.changed();
@@ -1372,6 +1463,23 @@ class OrbitIdentityPlugin extends Plugin {
 
   problems() {
     return [...new Set([this.identityError, this.journalError, this.settingsError, this.folderError, this.backgroundError, ...Object.values(this.issues || {})].filter(Boolean))];
+  }
+
+  async heldWithAuthors() {
+    const held = this.journal.held();
+    const by = await this.journal.addedBy?.([...held.files, ...held.ignored].map(entry => entry.path)) || {};
+    const named = entry => ({ ...entry, addedBy: by[entry.path] || "" });
+    return { ...held, files: held.files.map(named), ignored: held.ignored.map(named) };
+  }
+  noteHeld() {
+    let held = null;
+    try { held = this.journal?.held?.() || null; } catch { held = null; }
+    const records = held?.records?.length || 0, files = held?.files?.length || 0;
+    const message = records || files ? t("{records} record(s) and {files} file(s) of the shared log cannot be read on this device and are set aside; see Rebuild caches and clean up.", { records, files }) : "";
+    if (message === this.heldNotice) return;
+    this.heldNotice = message;
+    if (message) this.logger?.info?.("journal.held-summary", { records, files, ignored: held?.ignored?.length || 0 });
+    this.setIssue("journal-held", message && this.isAdmin(this.getActor()) ? new Error(message) : null);
   }
 
   renderStatus() {
@@ -1459,20 +1567,20 @@ class OrbitIdentityPlugin extends Plugin {
   }
 
   validateNotePath(path, settings = this.settings, { physical = true } = {}) {
-    if (settings === this.settings && !this.settingsTrusted) throw new Error(t("Local exclusion settings could not be read. Repair and save preferences before file operations."));
+    if (settings === this.settings && !this.settingsTrusted) throw requestErrors().requestRefusal(t("Local exclusion settings could not be read. Repair and save preferences before file operations."), "NOT_READY");
     const segments = relativeSegments(path);
     if (!/\.md$/i.test(path) || segments.some((segment) => segment.startsWith(".") || PROTECTED_FOLDER.test(segment))) {
-      throw new Error(t("Choose a Markdown (.md) path outside hidden, private, and archive folders."));
+      throw requestErrors().requestRefusal(t("Choose a Markdown (.md) path outside hidden, private, and archive folders."), "HIDDEN_PATH");
     }
-    if (!safeNotePath(path)) throw new Error(t("The collaboration protocol does not allow this note path."));
+    if (!safeNotePath(path)) throw requestErrors().requestRefusal(t("The collaboration protocol does not allow this note path."), "HIDDEN_PATH");
     if (physical) assertPhysicalPath(this.app.vault.adapter.getBasePath?.(), path);
     const fold = text => String(text ?? "").normalize("NFC").replace(/\/+$/, "").toLowerCase();
     const lower = fold(path);
     if (settings.excludedFolders.some((folder) => { const f = fold(folder); return Boolean(f) && (lower === f || lower.startsWith(`${f}/`)); })) {
-      throw new Error(t("This path is excluded in Orbit Identity settings."));
+      throw requestErrors().requestRefusal(t("This path is excluded in Orbit Identity settings."), "HIDDEN_PATH");
     }
     if (typeof this.app.metadataCache?.isUserIgnored === "function" && this.app.metadataCache.isUserIgnored(path)) {
-      throw new Error(t("This path is excluded in Obsidian settings."));
+      throw requestErrors().requestRefusal(t("This path is excluded in Obsidian settings."), "HIDDEN_PATH");
     }
     return path;
   }
@@ -1641,6 +1749,10 @@ class OrbitIdentityPlugin extends Plugin {
     this.unloadStep("access", () => this.access?.dispose());
     this.unloadStep("guide", () => this.guide?.dispose());
     this.unloadStep("journal", () => { void this.journal?.dispose?.()?.catch?.(() => {}); });
+    this.unloadStep("intercept", () => this.lifecycleIntercept?.());
+    this.lifecycleIntercept = null;
+    this.unloadStep("references", () => this.references?.dispose());
+    this.references = null; this.liveLinks = null;
     this.unloadStep("lifecycle", () => this.lifecycle?.dispose());
     this.unloadStep("moves", () => this.moves?.dispose());
     this.unloadStep("snapshot", () => this.statusSnapshot?.dispose());
@@ -2583,7 +2695,7 @@ module.exports = {
 module.exports = "@keyframes orbit-reveal-fade {\n  0%, 35% { background-color: color-mix(in srgb, var(--interactive-accent) 26%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 45%, transparent); }\n  100% { background-color: transparent; box-shadow: 0 0 0 2px transparent; }\n}\n.orbit-reveal-flash { animation: orbit-reveal-fade var(--orbit-reveal-ms, 1800ms) ease-out forwards; border-radius: var(--radius-s, 4px); }\n.cm-line.orbit-reveal-flash { border-radius: 0; }\n@keyframes orbit-change-fade {\n  0%, 40% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .26); }\n  100% { background-color: transparent; }\n}\n.orbit-change-flash { animation: orbit-change-fade var(--orbit-reveal-ms, 6000ms) ease-out forwards; border-radius: 3px; }\n.cm-line.orbit-change-flash { border-radius: 0; box-shadow: inset 2px 0 0 rgba(var(--color-green-rgb, 8, 185, 78), .7); }\n.orbit-change-flash.is-word { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .34); animation-name: orbit-change-word; }\n@keyframes orbit-change-word {\n  0%, 50% { background-color: rgba(var(--color-green-rgb, 8, 185, 78), .4); }\n  100% { background-color: transparent; }\n}\n@media (prefers-reduced-motion: reduce) {\n  .orbit-change-flash, .orbit-change-flash.is-word { animation: none; background-color: rgba(var(--color-green-rgb, 8, 185, 78), .22); }\n  .orbit-reveal-flash { animation: none; background-color: color-mix(in srgb, var(--interactive-accent) 20%, transparent); outline: 2px solid var(--interactive-accent); outline-offset: 1px; }\n  .cm-line.orbit-reveal-flash { outline: none; }\n}\n";
 },
 "orbit-core/styles/split-explorer.css": (module, exports) => {
-module.exports = ".split-explorer-label {\n  display: flex;\n  flex: 0 0 auto;\n  align-items: center;\n  gap: var(--size-4-1);\n  margin: 0 var(--size-4-2);\n  padding: var(--size-4-1) var(--size-4-2);\n  border-radius: var(--orbit-ui-radius-s, var(--radius-s));\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n  font-weight: var(--font-semibold);\n  letter-spacing: 0.04em;\n  text-transform: uppercase;\n  user-select: none;\n}\n\n.split-explorer-label > * {\n  pointer-events: none;\n}\n\n.split-explorer-label-icon {\n  display: flex;\n  --icon-size: var(--icon-xs);\n  --icon-stroke: var(--icon-xs-stroke-width);\n}\n\n.split-explorer-label.is-drop-target {\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n}\n\n.split-explorer-empty {\n  display: none;\n  flex: 0 0 auto;\n  padding: var(--size-4-2) var(--size-4-4);\n  color: var(--text-faint);\n  font-size: var(--font-ui-smaller);\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-is-empty > .split-explorer-empty {\n  display: block;\n}\n\n.split-explorer-unavailable {\n  padding: var(--size-4-4);\n  color: var(--text-muted);\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-rules {\n  flex-direction: column;\n  align-items: stretch;\n  gap: var(--size-4-2);\n}\n\n.split-explorer-rules .setting-item-control {\n  width: 100%;\n  flex-wrap: wrap;\n  justify-content: flex-start;\n}\n\n.split-explorer-rules textarea {\n  flex: 1 1 100%;\n  width: 100%;\n  min-height: 10em;\n  font-family: var(--font-monospace);\n  font-size: var(--font-ui-small);\n  white-space: pre;\n  overflow-x: auto;\n}\n\n.split-explorer-status {\n  width: 100%;\n  max-width: var(--setting-group-max-width);\n  margin: 0 auto var(--size-4-6);\n  padding: var(--size-4-3) var(--size-4-4);\n  border: var(--border-width) solid var(--background-modifier-border);\n  border-radius: var(--radius-l);\n  background-color: var(--background-secondary);\n}\n\n.split-explorer-status-head {\n  display: flex;\n  align-items: center;\n  gap: var(--size-4-2);\n  font-weight: var(--font-semibold);\n}\n\n.split-explorer-status-dot {\n  flex: none;\n  width: var(--size-4-2);\n  height: var(--size-4-2);\n  border-radius: 50%;\n  background-color: var(--text-faint);\n}\n\n.split-explorer-status-dot.is-on {\n  background-color: var(--color-green);\n}\n\n.split-explorer-stats {\n  display: flex;\n  flex-wrap: wrap;\n  gap: var(--size-4-2);\n  margin-top: var(--size-4-3);\n}\n\n.split-explorer-stat {\n  flex: 1 1 0;\n  min-width: 8em;\n  padding: var(--size-4-2) var(--size-4-3);\n  border-radius: var(--radius-m);\n  background-color: var(--background-primary);\n}\n\n.split-explorer-stat-value {\n  font-size: var(--font-ui-large);\n  font-weight: var(--font-semibold);\n  font-variant-numeric: tabular-nums;\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-stat-label,\n.split-explorer-small,\n.split-explorer-default {\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-status > .split-explorer-small {\n  margin-top: var(--size-4-3);\n}\n\n.split-explorer-small,\n.split-explorer-default {\n  margin-top: var(--size-4-1);\n}\n\n.split-explorer-core .setting-items {\n  border: var(--border-width) solid color-mix(in srgb, var(--interactive-accent) 45%, var(--background-modifier-border));\n  background-color: color-mix(in srgb, var(--interactive-accent) 4%, var(--setting-items-background));\n}\n\n.split-explorer-core .setting-item:not(.setting-item-heading) .setting-item-name {\n  font-size: calc(var(--font-ui-medium) * 1.1);\n  font-weight: var(--font-bold);\n}\n\n.split-explorer-core .setting-item:not(.setting-item-heading) .setting-item-description {\n  color: var(--text-normal);\n  font-size: var(--font-ui-small);\n  line-height: var(--line-height-normal);\n}\n\n.split-explorer-recent .setting-group,\n.split-explorer-recent + .setting-group {\n  margin-top: var(--size-4-6);\n}\n\n.split-explorer-footer {\n  width: 100%;\n  max-width: var(--setting-group-max-width);\n  margin: var(--size-4-6) auto 0;\n  border-top: var(--border-width) solid var(--background-modifier-border);\n}\n\n.split-explorer-footer .setting-item {\n  margin: 0;\n  padding: var(--size-4-3) var(--size-4-1) 0;\n  border: none;\n  background-color: transparent;\n}\n\n.split-explorer-footer .setting-item-name {\n  color: var(--text-muted);\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-text .setting-item-info {\n  width: 100%;\n}\n\n.split-explorer-text .setting-item-control:empty,\n.split-explorer-text .setting-item-name:empty {\n  display: none;\n}\n\n.split-explorer-help {\n  margin-top: var(--size-4-2);\n}\n\n.split-explorer-help summary {\n  cursor: pointer;\n  color: var(--text-accent);\n}\n\n.split-explorer-help table {\n  width: 100%;\n  margin-top: var(--size-4-2);\n  border-collapse: collapse;\n}\n\n.split-explorer-help td {\n  padding: var(--size-2-2) var(--size-4-2) var(--size-2-2) 0;\n  border-top: 1px solid var(--background-modifier-border);\n  vertical-align: top;\n}\n\n.split-explorer-help td:first-child {\n  white-space: nowrap;\n}\n\n.split-explorer-help code {\n  font-family: var(--font-monospace);\n  white-space: pre-wrap;\n}\n\n.split-explorer-rule-status {\n  flex: 1 1 auto;\n  text-align: start;\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n}\n\n.split-explorer-warning {\n  color: var(--text-error);\n}\n\n.split-explorer-check-result {\n  margin-top: var(--size-4-1);\n  color: var(--text-normal);\n}\n\n.split-explorer-check-result:empty {\n  display: none;\n}\n\n.split-explorer-entry .setting-item-control {\n  flex-shrink: 0;\n}\n\n.split-explorer-history-modal {\n  width: min(760px, 90vw);\n}\n\n.split-explorer-history-list {\n  max-height: 60vh;\n  overflow-y: auto;\n}\n\n.split-explorer-notice-undo {\n  margin-inline-start: var(--size-4-2);\n  padding: 0 var(--size-4-2);\n  height: auto;\n  border-radius: var(--orbit-ui-radius-s, var(--radius-s));\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-row {\n  display: flex;\n  flex: 0 0 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: var(--size-2-2);\n  min-width: 0;\n  overflow: hidden;\n  padding: var(--size-2-2) var(--size-4-2);\n}\n\n.split-explorer-row .split-explorer-switcher-wrap {\n  flex: 1 1 auto;\n  min-width: 0;\n  overflow: hidden;\n  display: flex;\n  align-items: center;\n  gap: 1px;\n  position: relative;\n}\n\n.split-explorer-row .split-explorer-switcher {\n  display: flex;\n  flex: 1 1 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: 2px;\n  min-width: 0;\n  overflow-x: auto;\n  overflow-y: hidden;\n  scrollbar-width: none;\n}\n\n.split-explorer-row .split-explorer-switcher::-webkit-scrollbar {\n  display: none;\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-left:not(.has-overflow-right) {\n  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px);\n  mask-image: linear-gradient(to right, transparent, #000 12px);\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-right:not(.has-overflow-left) {\n  -webkit-mask-image: linear-gradient(to left, transparent, #000 12px);\n  mask-image: linear-gradient(to left, transparent, #000 12px);\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-left.has-overflow-right {\n  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);\n  mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);\n}\n\n.split-explorer-row .split-explorer-actions {\n  display: flex;\n  flex: 0 0 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: 1px;\n  margin-inline-start: auto;\n  padding-inline-start: var(--size-2-2);\n  border-inline-start: var(--border-width) solid var(--background-modifier-border);\n}\n\n.split-explorer-row .clickable-icon {\n  flex: 0 0 auto;\n  width: 26px;\n  min-width: 26px;\n  height: 26px;\n  padding: 5px;\n  box-sizing: border-box;\n  --icon-size: var(--icon-s, 16px);\n  --icon-stroke: var(--icon-s-stroke-width, 1.75px);\n}\n\n.split-explorer-row .clickable-icon svg {\n  flex: 0 0 auto;\n  width: var(--icon-size, 16px);\n  height: var(--icon-size, 16px);\n}\n\n.split-explorer-row .split-explorer-action[data-count]:not([data-count=\"\"]),\n.split-explorer-row .split-explorer-review-button {\n  width: auto;\n  min-width: 26px;\n}\n\n.split-explorer-row .split-explorer-switcher-nav {\n  position: relative;\n  flex: 0 0 auto;\n  width: 22px;\n  min-width: 22px;\n  height: 26px;\n  padding: 3px;\n  color: var(--text-muted);\n  --icon-size: var(--icon-xs, 14px);\n}\n\n.split-explorer-row .split-explorer-switcher-nav > * {\n  pointer-events: none;\n}\n\n.split-explorer-row .split-explorer-switcher-nav.is-hidden {\n  display: none;\n}\n\n.split-explorer-row .split-explorer-switcher-nav.is-next[data-count]:not([data-count=\"\"])::after {\n  content: attr(data-count);\n  position: absolute;\n  top: 0;\n  inset-inline-end: 0;\n  min-width: 12px;\n  padding: 0 2px;\n  border-radius: 6px;\n  background-color: var(--background-modifier-border-hover);\n  color: var(--text-normal);\n  font-size: 9px;\n  line-height: 11px;\n  font-variant-numeric: tabular-nums;\n  text-align: center;\n  pointer-events: none;\n}\n\n.split-explorer-row .split-explorer-pane-mark {\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  color: var(--text-faint);\n  --icon-size: var(--icon-xs, 14px);\n  --icon-stroke: var(--icon-xs-stroke-width, 1.75px);\n}\n\n.split-explorer-pane > .nav-header > .nav-buttons-container {\n  display: none;\n}\n\n.split-explorer-pane-group > .workspace-tab-header-container {\n  display: none;\n}\n\n.split-explorer-switch {\n  position: relative;\n}\n\n.split-explorer-switch > * {\n  pointer-events: none;\n}\n\n.split-explorer-switch.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-switch.is-active::after {\n  content: \"\";\n  position: absolute;\n  inset-inline: 25%;\n  bottom: 0;\n  height: 2px;\n  border-radius: 1px;\n  background-color: var(--interactive-accent);\n}\n\n.split-explorer-switch.is-drop-target {\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n}\n\n.split-explorer-mode-button.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-pane > .nav-header {\n  padding: 0;\n}\n\n.split-explorer-record,\n.split-explorer-audit {\n  --nav-item-color: var(--text-faint);\n}\n\n.split-explorer-record > .tree-item-self .tree-item-inner::after,\n.split-explorer-audit > .tree-item-self .tree-item-inner::after {\n  content: \"\u00b7\";\n  margin-inline-start: var(--size-2-2);\n  color: var(--text-faint);\n}\n\n.split-explorer-pane-folded {\n  flex: 0 0 var(--split-explorer-folded-height, 36px) !important;\n  height: var(--split-explorer-folded-height, 36px) !important;\n  min-height: var(--split-explorer-folded-height, 36px) !important;\n  max-height: var(--split-explorer-folded-height, 36px) !important;\n  overflow: hidden;\n}\n\n.split-explorer-pane-folded > .workspace-tab-container,\n.split-explorer-pane-folded .workspace-leaf,\n.split-explorer-pane-folded .workspace-leaf-content {\n  min-height: 0;\n}\n\n.split-explorer-pane-folded .nav-files-container,\n.split-explorer-pane-folded .split-explorer-empty,\n.split-explorer-pane-folded .nav-header {\n  display: none !important;\n}\n\n.split-explorer-pane-folded > .workspace-leaf-resize-handle,\n.workspace-tabs:has(+ .split-explorer-pane-folded) > .workspace-leaf-resize-handle {\n  display: none;\n}\n\n.split-explorer-pane-mark.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-hidden {\n  display: none !important;\n}\n\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-above > .workspace-leaf-resize-handle,\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-hidden > .workspace-leaf-resize-handle,\nbody.split-explorer-unified .mod-left-split .workspace-tabs:has(+ .split-explorer-unified-hidden) > .workspace-leaf-resize-handle {\n  display: none;\n}\n\n.split-explorer-view-switch {\n  flex: 0 0 auto;\n}\n\n.split-explorer-view-switch.is-on .workspace-tab-header-inner-icon {\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-review-button {\n  position: relative;\n}\n\n.split-explorer-row .split-explorer-hidden {\n  display: none;\n}\n\n.split-explorer-review-button.is-empty:not(.is-active) {\n  opacity: 0.45;\n}\n\n.split-explorer-row .split-explorer-mode-button.is-disabled {\n  opacity: 0.35;\n  cursor: default;\n  background-color: transparent;\n}\n\n.split-explorer-review-button[data-count]:not([data-count=\"\"])::after {\n  content: attr(data-count);\n  position: absolute;\n  top: 0;\n  inset-inline-end: 0;\n  min-width: 12px;\n  padding: 0 2px;\n  border-radius: 6px;\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n  font-size: 9px;\n  line-height: 12px;\n  font-variant-numeric: tabular-nums;\n  text-align: center;\n  pointer-events: none;\n}\n\n.split-explorer-reviewing > .nav-files-container,\n.split-explorer-reviewing > .nav-header {\n  display: none;\n}\n\n.split-explorer-review-list {\n  flex: 1 1 auto;\n  min-height: 0;\n  overflow-x: hidden;\n  overflow-y: auto;\n  padding: var(--size-4-1) var(--size-4-3) var(--size-4-6);\n}\n\n.split-explorer-review-list > .split-explorer-review-row {\n  align-items: center;\n  gap: var(--size-4-2);\n  padding-inline-start: var(--size-4-2);\n}\n\n.split-explorer-review-text {\n  display: flex;\n  flex: 1 1 auto;\n  flex-direction: column;\n  gap: 1px;\n  min-width: 0;\n}\n\n.split-explorer-review-text > * {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.split-explorer-review-folder {\n  color: var(--text-faint);\n  font-size: var(--font-ui-smaller);\n}\n\n.split-explorer-review-row.is-active .split-explorer-review-folder {\n  color: var(--text-muted);\n}\n\n.split-explorer-review-steps {\n  display: flex;\n  flex: 0 0 auto;\n  align-items: center;\n  gap: 1px;\n}\n\n.split-explorer-review-step {\n  padding: var(--size-2-1) var(--size-2-2);\n  color: var(--text-faint);\n  --icon-size: var(--icon-xs);\n  --icon-stroke: var(--icon-xs-stroke-width);\n}\n\n.split-explorer-review-row:hover .split-explorer-review-step,\n.split-explorer-review-row.has-focus .split-explorer-review-step {\n  color: var(--icon-color);\n}\n\n.split-explorer-review-step:hover {\n  color: var(--icon-color-hover);\n}\n\n.split-explorer-review-step > * {\n  pointer-events: none;\n}\n\n.split-explorer-review-more {\n  height: 1px;\n}\n\n.split-explorer-label[hidden],\n.split-explorer-label-icon[hidden],\n.split-explorer-empty[hidden],\n.split-explorer-status-head[hidden],\n.split-explorer-stats[hidden],\n.split-explorer-row[hidden],\n.split-explorer-switcher-wrap[hidden],\n.split-explorer-switcher[hidden],\n.split-explorer-actions[hidden],\n.split-explorer-pane-mark[hidden],\n.split-explorer-review-text[hidden],\n.split-explorer-review-steps[hidden] {\n  display: none;\n}\n";
+module.exports = ".split-explorer-label {\n  display: flex;\n  flex: 0 0 auto;\n  align-items: center;\n  gap: var(--size-4-1);\n  margin: 0 var(--size-4-2);\n  padding: var(--size-4-1) var(--size-4-2);\n  border-radius: var(--orbit-ui-radius-s, var(--radius-s));\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n  font-weight: var(--font-semibold);\n  letter-spacing: 0.04em;\n  text-transform: uppercase;\n  user-select: none;\n}\n\n.split-explorer-label > * {\n  pointer-events: none;\n}\n\n.split-explorer-label-icon {\n  display: flex;\n  --icon-size: var(--icon-xs);\n  --icon-stroke: var(--icon-xs-stroke-width);\n}\n\n.split-explorer-label.is-drop-target {\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n}\n\n.split-explorer-empty {\n  display: none;\n  flex: 0 0 auto;\n  padding: var(--size-4-2) var(--size-4-4);\n  color: var(--text-faint);\n  font-size: var(--font-ui-smaller);\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-is-empty > .split-explorer-empty {\n  display: block;\n}\n\n.split-explorer-unavailable {\n  padding: var(--size-4-4);\n  color: var(--text-muted);\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-rules {\n  flex-direction: column;\n  align-items: stretch;\n  gap: var(--size-4-2);\n}\n\n.split-explorer-rules .setting-item-control {\n  width: 100%;\n  flex-wrap: wrap;\n  justify-content: flex-start;\n}\n\n.split-explorer-rules textarea {\n  flex: 1 1 100%;\n  width: 100%;\n  min-height: 10em;\n  font-family: var(--font-monospace);\n  font-size: var(--font-ui-small);\n  white-space: pre;\n  overflow-x: auto;\n}\n\n.split-explorer-status {\n  width: 100%;\n  max-width: var(--setting-group-max-width);\n  margin: 0 auto var(--size-4-6);\n  padding: var(--size-4-3) var(--size-4-4);\n  border: var(--border-width) solid var(--background-modifier-border);\n  border-radius: var(--radius-l);\n  background-color: var(--background-secondary);\n}\n\n.split-explorer-status-head {\n  display: flex;\n  align-items: center;\n  gap: var(--size-4-2);\n  font-weight: var(--font-semibold);\n}\n\n.split-explorer-status-dot {\n  flex: none;\n  width: var(--size-4-2);\n  height: var(--size-4-2);\n  border-radius: 50%;\n  background-color: var(--text-faint);\n}\n\n.split-explorer-status-dot.is-on {\n  background-color: var(--color-green);\n}\n\n.split-explorer-stats {\n  display: flex;\n  flex-wrap: wrap;\n  gap: var(--size-4-2);\n  margin-top: var(--size-4-3);\n}\n\n.split-explorer-stat {\n  flex: 1 1 0;\n  min-width: 8em;\n  padding: var(--size-4-2) var(--size-4-3);\n  border-radius: var(--radius-m);\n  background-color: var(--background-primary);\n}\n\n.split-explorer-stat-value {\n  font-size: var(--font-ui-large);\n  font-weight: var(--font-semibold);\n  font-variant-numeric: tabular-nums;\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-stat-label,\n.split-explorer-small,\n.split-explorer-default {\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n  line-height: var(--line-height-tight);\n}\n\n.split-explorer-status > .split-explorer-small {\n  margin-top: var(--size-4-3);\n}\n\n.split-explorer-small,\n.split-explorer-default {\n  margin-top: var(--size-4-1);\n}\n\n.split-explorer-core .setting-items {\n  border: var(--border-width) solid color-mix(in srgb, var(--interactive-accent) 45%, var(--background-modifier-border));\n  background-color: color-mix(in srgb, var(--interactive-accent) 4%, var(--setting-items-background));\n}\n\n.split-explorer-core .setting-item:not(.setting-item-heading) .setting-item-name {\n  font-size: calc(var(--font-ui-medium) * 1.1);\n  font-weight: var(--font-bold);\n}\n\n.split-explorer-core .setting-item:not(.setting-item-heading) .setting-item-description {\n  color: var(--text-normal);\n  font-size: var(--font-ui-small);\n  line-height: var(--line-height-normal);\n}\n\n.split-explorer-recent .setting-group,\n.split-explorer-recent + .setting-group {\n  margin-top: var(--size-4-6);\n}\n\n.split-explorer-footer {\n  width: 100%;\n  max-width: var(--setting-group-max-width);\n  margin: var(--size-4-6) auto 0;\n  border-top: var(--border-width) solid var(--background-modifier-border);\n}\n\n.split-explorer-footer .setting-item {\n  margin: 0;\n  padding: var(--size-4-3) var(--size-4-1) 0;\n  border: none;\n  background-color: transparent;\n}\n\n.split-explorer-footer .setting-item-name {\n  color: var(--text-muted);\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-text .setting-item-info {\n  width: 100%;\n}\n\n.split-explorer-text .setting-item-control:empty,\n.split-explorer-text .setting-item-name:empty {\n  display: none;\n}\n\n.split-explorer-help {\n  margin-top: var(--size-4-2);\n}\n\n.split-explorer-help summary {\n  cursor: pointer;\n  color: var(--text-accent);\n}\n\n.split-explorer-help table {\n  width: 100%;\n  margin-top: var(--size-4-2);\n  border-collapse: collapse;\n}\n\n.split-explorer-help td {\n  padding: var(--size-2-2) var(--size-4-2) var(--size-2-2) 0;\n  border-top: 1px solid var(--background-modifier-border);\n  vertical-align: top;\n}\n\n.split-explorer-help td:first-child {\n  white-space: nowrap;\n}\n\n.split-explorer-help code {\n  font-family: var(--font-monospace);\n  white-space: pre-wrap;\n}\n\n.split-explorer-rule-status {\n  flex: 1 1 auto;\n  text-align: start;\n  color: var(--text-muted);\n  font-size: var(--font-ui-smaller);\n}\n\n.split-explorer-warning {\n  color: var(--text-error);\n}\n\n.split-explorer-check-result {\n  margin-top: var(--size-4-1);\n  color: var(--text-normal);\n}\n\n.split-explorer-check-result:empty {\n  display: none;\n}\n\n.split-explorer-entry .setting-item-control {\n  flex-shrink: 0;\n}\n\n.split-explorer-history-modal {\n  width: min(760px, 90vw);\n}\n\n.split-explorer-history-list {\n  max-height: 60vh;\n  overflow-y: auto;\n}\n\n.split-explorer-notice-undo {\n  margin-inline-start: var(--size-4-2);\n  padding: 0 var(--size-4-2);\n  height: auto;\n  border-radius: var(--orbit-ui-radius-s, var(--radius-s));\n  font-size: var(--font-ui-small);\n}\n\n.split-explorer-row {\n  display: flex;\n  flex: 0 0 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: var(--size-2-2);\n  min-width: 0;\n  overflow: hidden;\n  padding: var(--size-2-2) var(--size-4-2);\n}\n\n.split-explorer-row .split-explorer-switcher-wrap {\n  flex: 1 1 auto;\n  min-width: 0;\n  overflow: hidden;\n  display: flex;\n  align-items: center;\n  gap: 1px;\n  position: relative;\n}\n\n.split-explorer-row .split-explorer-switcher {\n  display: flex;\n  flex: 1 1 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: 2px;\n  min-width: 0;\n  overflow-x: auto;\n  overflow-y: hidden;\n  scrollbar-width: none;\n}\n\n.split-explorer-row .split-explorer-switcher::-webkit-scrollbar {\n  display: none;\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-left:not(.has-overflow-right) {\n  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px);\n  mask-image: linear-gradient(to right, transparent, #000 12px);\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-right:not(.has-overflow-left) {\n  -webkit-mask-image: linear-gradient(to left, transparent, #000 12px);\n  mask-image: linear-gradient(to left, transparent, #000 12px);\n}\n\n.split-explorer-row .split-explorer-switcher.has-overflow-left.has-overflow-right {\n  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);\n  mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);\n}\n\n.split-explorer-row .split-explorer-actions {\n  display: flex;\n  flex: 0 0 auto;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: 1px;\n  margin-inline-start: auto;\n  padding-inline-start: var(--size-2-2);\n  border-inline-start: var(--border-width) solid var(--background-modifier-border);\n}\n\n.split-explorer-row .clickable-icon {\n  flex: 0 0 auto;\n  width: 26px;\n  min-width: 26px;\n  height: 26px;\n  padding: 5px;\n  box-sizing: border-box;\n  --icon-size: var(--icon-s, 16px);\n  --icon-stroke: var(--icon-s-stroke-width, 1.75px);\n}\n\n.split-explorer-row .clickable-icon svg {\n  flex: 0 0 auto;\n  width: var(--icon-size, 16px);\n  height: var(--icon-size, 16px);\n}\n\n.split-explorer-row .split-explorer-action[data-count]:not([data-count=\"\"]),\n.split-explorer-row .split-explorer-review-button {\n  width: auto;\n  min-width: 26px;\n}\n\n.split-explorer-row .split-explorer-switcher-nav {\n  position: relative;\n  flex: 0 0 auto;\n  width: 22px;\n  min-width: 22px;\n  height: 26px;\n  padding: 3px;\n  color: var(--text-muted);\n  --icon-size: var(--icon-xs, 14px);\n}\n\n.split-explorer-row .split-explorer-switcher-nav > * {\n  pointer-events: none;\n}\n\n.split-explorer-row .split-explorer-switcher-nav.is-hidden {\n  display: none;\n}\n\n.split-explorer-row .split-explorer-switcher-nav.is-next[data-count]:not([data-count=\"\"])::after {\n  content: attr(data-count);\n  position: absolute;\n  top: 0;\n  inset-inline-end: 0;\n  min-width: 12px;\n  padding: 0 2px;\n  border-radius: 6px;\n  background-color: var(--background-modifier-border-hover);\n  color: var(--text-normal);\n  font-size: 9px;\n  line-height: 11px;\n  font-variant-numeric: tabular-nums;\n  text-align: center;\n  pointer-events: none;\n}\n\n.split-explorer-row .split-explorer-pane-mark {\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  color: var(--text-faint);\n  --icon-size: var(--icon-xs, 14px);\n  --icon-stroke: var(--icon-xs-stroke-width, 1.75px);\n}\n\n.split-explorer-pane > .nav-header > .nav-buttons-container {\n  display: none;\n}\n\n.split-explorer-pane-group > .workspace-tab-header-container {\n  display: none;\n}\n\n.split-explorer-switch {\n  position: relative;\n}\n\n.split-explorer-switch > * {\n  pointer-events: none;\n}\n\n.split-explorer-switch.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-switch.is-active::after {\n  content: \"\";\n  position: absolute;\n  inset-inline: 25%;\n  bottom: 0;\n  height: 2px;\n  border-radius: 1px;\n  background-color: var(--interactive-accent);\n}\n\n.split-explorer-switch.is-drop-target {\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n}\n\n.split-explorer-mode-button.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-pane > .nav-header {\n  padding: 0;\n}\n\n.split-explorer-record,\n.split-explorer-audit {\n  --nav-item-color: var(--text-faint);\n}\n\n.split-explorer-record > .tree-item-self .tree-item-inner::after,\n.split-explorer-audit > .tree-item-self .tree-item-inner::after {\n  content: \"\u00b7\";\n  margin-inline-start: var(--size-2-2);\n  color: var(--text-faint);\n}\n\n.split-explorer-pane-folded {\n  flex: 0 0 var(--split-explorer-folded-height, 36px) !important;\n  height: var(--split-explorer-folded-height, 36px) !important;\n  min-height: var(--split-explorer-folded-height, 36px) !important;\n  max-height: var(--split-explorer-folded-height, 36px) !important;\n  overflow: hidden;\n}\n\n.split-explorer-pane-folded > .workspace-tab-container,\n.split-explorer-pane-folded .workspace-leaf,\n.split-explorer-pane-folded .workspace-leaf-content {\n  min-height: 0;\n}\n\n.split-explorer-pane-folded .nav-files-container,\n.split-explorer-pane-folded .split-explorer-empty,\n.split-explorer-pane-folded .nav-header {\n  display: none !important;\n}\n\n.split-explorer-pane-folded > .workspace-leaf-resize-handle,\n.workspace-tabs:has(+ .split-explorer-pane-folded) > .workspace-leaf-resize-handle {\n  display: none;\n}\n\n.split-explorer-pane-receiver {\n  flex-grow: var(--split-explorer-receiver-grow, 1) !important;\n}\n\n.workspace-leaf-resize-handle[data-action=\"resize-sections\"]:focus-visible {\n  outline: none;\n  background-color: var(--orbit-ui-focus-color);\n  border-color: var(--orbit-ui-focus-color);\n  box-shadow: var(--orbit-ui-focus-ring);\n}\n\n.split-explorer-pane-mark.is-active {\n  background-color: var(--background-modifier-active-hover);\n  color: var(--icon-color-active, var(--text-accent));\n}\n\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-hidden {\n  display: none !important;\n}\n\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-above > .workspace-leaf-resize-handle,\nbody.split-explorer-unified .mod-left-split .split-explorer-unified-hidden > .workspace-leaf-resize-handle,\nbody.split-explorer-unified .mod-left-split .workspace-tabs:has(+ .split-explorer-unified-hidden) > .workspace-leaf-resize-handle {\n  display: none;\n}\n\n.split-explorer-view-switch {\n  flex: 0 0 auto;\n}\n\n.split-explorer-view-switch.is-on .workspace-tab-header-inner-icon {\n  color: var(--icon-color-active, var(--text-accent));\n}\n\n.split-explorer-review-button {\n  position: relative;\n}\n\n.split-explorer-row .split-explorer-hidden {\n  display: none;\n}\n\n.split-explorer-review-button.is-empty:not(.is-active) {\n  opacity: 0.45;\n}\n\n.split-explorer-row .split-explorer-mode-button.is-disabled {\n  opacity: 0.35;\n  cursor: default;\n  background-color: transparent;\n}\n\n.split-explorer-review-button[data-count]:not([data-count=\"\"])::after {\n  content: attr(data-count);\n  position: absolute;\n  top: 0;\n  inset-inline-end: 0;\n  min-width: 12px;\n  padding: 0 2px;\n  border-radius: 6px;\n  background-color: var(--interactive-accent);\n  color: var(--text-on-accent);\n  font-size: 9px;\n  line-height: 12px;\n  font-variant-numeric: tabular-nums;\n  text-align: center;\n  pointer-events: none;\n}\n\n.split-explorer-reviewing > .nav-files-container,\n.split-explorer-reviewing > .nav-header {\n  display: none;\n}\n\n.split-explorer-review-list {\n  flex: 1 1 auto;\n  min-height: 0;\n  overflow-x: hidden;\n  overflow-y: auto;\n  padding: var(--size-4-1) var(--size-4-3) var(--size-4-6);\n}\n\n.split-explorer-review-list > .split-explorer-review-row {\n  align-items: center;\n  gap: var(--size-4-2);\n  padding-inline-start: var(--size-4-2);\n}\n\n.split-explorer-review-text {\n  display: flex;\n  flex: 1 1 auto;\n  flex-direction: column;\n  gap: 1px;\n  min-width: 0;\n}\n\n.split-explorer-review-text > * {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.split-explorer-review-folder {\n  color: var(--text-faint);\n  font-size: var(--font-ui-smaller);\n}\n\n.split-explorer-review-row.is-active .split-explorer-review-folder {\n  color: var(--text-muted);\n}\n\n.split-explorer-review-steps {\n  display: flex;\n  flex: 0 0 auto;\n  align-items: center;\n  gap: 1px;\n}\n\n.split-explorer-review-step {\n  padding: var(--size-2-1) var(--size-2-2);\n  color: var(--text-faint);\n  --icon-size: var(--icon-xs);\n  --icon-stroke: var(--icon-xs-stroke-width);\n}\n\n.split-explorer-review-row:hover .split-explorer-review-step,\n.split-explorer-review-row.has-focus .split-explorer-review-step {\n  color: var(--icon-color);\n}\n\n.split-explorer-review-step:hover {\n  color: var(--icon-color-hover);\n}\n\n.split-explorer-review-step > * {\n  pointer-events: none;\n}\n\n.split-explorer-review-more {\n  height: 1px;\n}\n\n.split-explorer-label[hidden],\n.split-explorer-label-icon[hidden],\n.split-explorer-empty[hidden],\n.split-explorer-status-head[hidden],\n.split-explorer-stats[hidden],\n.split-explorer-row[hidden],\n.split-explorer-switcher-wrap[hidden],\n.split-explorer-switcher[hidden],\n.split-explorer-actions[hidden],\n.split-explorer-pane-mark[hidden],\n.split-explorer-review-text[hidden],\n.split-explorer-review-steps[hidden] {\n  display: none;\n}\n";
 },
 "orbit-core/styles/timeline.css": (module, exports) => {
 module.exports = "body ol.orbit-ui-timeline {\n  --orbit-ui-entry-surface: var(--background-primary);\n  position: relative;\n  display: flex;\n  flex-direction: column;\n  gap: var(--orbit-ui-space-7, 16px);\n  min-width: 0;\n  margin: 0;\n  padding: 0;\n  list-style: none;\n}\n.workspace-split:is(.mod-left-split, .mod-right-split) ol.orbit-ui-timeline { --orbit-ui-entry-surface: var(--background-secondary); }\nol.orbit-ui-timeline::before {\n  content: \"\";\n  position: absolute;\n  inset-block: var(--orbit-ui-space-6, 12px);\n  inset-inline-start: calc(var(--orbit-ui-avatar) / 2 - .5px);\n  width: 1px;\n  background-color: var(--orbit-ui-border);\n  pointer-events: none;\n}\nol.orbit-ui-timeline > li.orbit-ui-entry {\n  position: relative;\n  display: grid;\n  grid-template-columns: var(--orbit-ui-avatar) minmax(0, 1fr);\n  column-gap: var(--orbit-ui-space-4, 8px);\n  align-items: start;\n  min-width: 0;\n  margin: 0;\n  padding: 0;\n  list-style: none;\n}\n.orbit-ui-entry-lead {\n  position: relative;\n  z-index: 1;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  min-width: 0;\n  min-height: var(--orbit-ui-avatar-l, 24px);\n}\n.orbit-ui-entry-main { display: flex; flex-direction: column; gap: var(--orbit-ui-space-1, 2px); min-width: 0; }\n.orbit-ui-entry-head { display: flex; align-items: center; gap: var(--orbit-ui-space-3, 6px); min-width: 0; min-height: var(--orbit-ui-avatar-l, 24px); }\n.orbit-ui-entry-name {\n  flex: 0 1 auto;\n  min-width: 0;\n  overflow: hidden;\n  color: var(--text-normal);\n  font: var(--orbit-ui-weight-strong, 600) var(--orbit-ui-text-m, 13px) / 1.3 var(--font-interface);\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.orbit-ui-entry-name:empty { display: none; }\n.orbit-ui-meta.orbit-ui-entry-meta { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; overflow: hidden; white-space: nowrap; }\n.orbit-ui-entry-actions { display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-1, 2px); margin-inline-start: auto; }\nbody li.orbit-ui-entry:is(:hover, :focus-within) .orbit-ui-entry-actions > .orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 1; }\n.orbit-ui-entry-body { min-width: 0; }\n.orbit-ui-entry-text { white-space: pre-wrap; }\nol.orbit-ui-timeline > li.orbit-ui-entry > .orbit-ui-mark-failed { grid-column: 2; padding-block-start: var(--orbit-ui-space-1, 2px); }\n.orbit-ui-entry-body > .orbit-ui-diff { margin-block: var(--orbit-ui-space-2, 4px); border: var(--orbit-ui-hairline); border-radius: var(--orbit-ui-radius-s); overflow: hidden; }\nol.orbit-ui-timeline > li.orbit-ui-entry.is-event { align-items: center; }\nol.orbit-ui-timeline > li.orbit-ui-entry.is-event > .orbit-ui-entry-lead { min-height: var(--orbit-ui-icon-m, 16px); }\nol.orbit-ui-timeline > li.orbit-ui-entry.is-event > .orbit-ui-entry-lead > * {\n  border-radius: 50%;\n  background-color: var(--orbit-ui-entry-surface);\n  box-shadow: 0 0 0 3px var(--orbit-ui-entry-surface);\n}\nli.orbit-ui-entry.is-event .orbit-ui-entry-head { min-height: var(--orbit-ui-icon-m, 16px); }\nli.orbit-ui-entry.is-event .orbit-ui-entry-name { color: var(--text-muted); font-weight: normal; font-size: var(--orbit-ui-text-s, 12px); white-space: normal; }\nli.orbit-ui-entry.is-event .orbit-ui-entry-body { color: var(--text-muted); font-size: var(--orbit-ui-text-s, 12px); }\n.orbit-ui-composer { display: flex; flex-direction: column; gap: var(--orbit-ui-space-3, 6px); min-width: 0; }\n.orbit-ui-composer-foot { display: flex; align-items: center; gap: var(--orbit-ui-space-4, 8px); min-width: 0; min-height: var(--orbit-ui-control); }\n.orbit-ui-composer-lead { display: inline-flex; flex: none; align-items: center; }\n.orbit-ui-composer-note { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--text-muted); font-size: var(--orbit-ui-text-s, 12px); text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-composer-spacer { flex: 1 1 auto; }\n.orbit-ui-composer-foot > .orbit-ui-btn-group, body .orbit-ui-composer-foot > button.orbit-ui-btn { flex: none; }\n:is(.orbit-ui-entry-lead, .orbit-ui-entry-main, .orbit-ui-entry-head, .orbit-ui-entry-actions, .orbit-ui-entry-body, .orbit-ui-composer, .orbit-ui-composer-foot, .orbit-ui-composer-lead)[hidden], .orbit-ui-meta.orbit-ui-entry-meta[hidden], ol.orbit-ui-timeline[hidden], ol.orbit-ui-timeline > li.orbit-ui-entry[hidden] { display: none; }\n";
@@ -2592,7 +2704,7 @@ module.exports = "body ol.orbit-ui-timeline {\n  --orbit-ui-entry-surface: var(-
 module.exports = ".orbit-ui-diff {\n  --orbit-ui-diff-line: 20px;\n  --orbit-ui-diff-sign: 18px;\n  --orbit-ui-diff-surface: var(--background-primary);\n  min-width: 0;\n  color: var(--text-normal);\n  font: var(--orbit-ui-text-s, 12px) / 1.4 var(--font-interface);\n}\n.workspace-split:is(.mod-left-split, .mod-right-split) .orbit-ui-diff { --orbit-ui-diff-surface: var(--background-secondary); }\n.orbit-ui-diff-file { min-width: 0; border-bottom: var(--orbit-ui-hairline); }\n.orbit-ui-diff-file:last-child { border-bottom: 0; }\n.orbit-ui-diff-file-head {\n  position: sticky;\n  top: 0;\n  z-index: var(--orbit-ui-z-sticky, 3);\n  display: flex;\n  align-items: center;\n  gap: var(--orbit-ui-space-2, 4px);\n  min-width: 0;\n  background-color: var(--orbit-ui-diff-surface);\n}\nbody button.orbit-ui-diff-file-toggle {\n  display: flex;\n  flex: 1 1 auto;\n  align-items: center;\n  justify-content: flex-start;\n  gap: var(--orbit-ui-space-3, 6px);\n  min-width: 0;\n  height: var(--orbit-ui-row);\n  margin: 0;\n  padding: 0 var(--orbit-ui-space-4, 8px);\n  border: 0;\n  border-radius: var(--orbit-ui-radius-s);\n  background-color: transparent;\n  box-shadow: none;\n  color: var(--text-normal);\n  font: var(--orbit-ui-weight-medium, 500) var(--orbit-ui-text-m, 13px) / 1.3 var(--font-interface);\n  text-align: start;\n  cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-diff-file-toggle:hover { background-color: var(--orbit-ui-hover); }\nbody button.orbit-ui-diff-file-toggle:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; box-shadow: none; }\n.orbit-ui-diff-chevron { display: inline-flex; flex: none; color: var(--text-faint); transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease); }\nbody .orbit-ui-diff-chevron > svg { width: var(--orbit-ui-icon-s, 14px); height: var(--orbit-ui-icon-s, 14px); }\n.orbit-ui-diff-file.is-open .orbit-ui-diff-chevron { transform: rotate(90deg); }\n.orbit-ui-diff-path { display: flex; flex: 0 1 auto; align-items: baseline; min-width: 0; overflow: hidden; white-space: nowrap; }\n.orbit-ui-diff-old, .orbit-ui-diff-dir { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--text-faint); text-overflow: ellipsis; }\n.orbit-ui-diff-arrow { flex: none; padding-inline: var(--orbit-ui-space-2, 4px); color: var(--text-faint); }\n.orbit-ui-diff-name { flex: none; color: var(--text-normal); }\n.orbit-ui-diff-stat {\n  display: inline-flex;\n  flex: none;\n  align-items: center;\n  gap: var(--orbit-ui-space-2, 4px);\n  margin-inline-start: auto;\n  font: var(--orbit-ui-weight-medium, 500) var(--orbit-ui-text-xs, 11.5px) / 1 var(--font-interface);\n  font-variant-numeric: tabular-nums;\n}\n.orbit-ui-diff-stat > .is-added { color: rgb(var(--color-green-rgb)); }\n.orbit-ui-diff-stat > .is-removed { color: rgb(var(--color-red-rgb)); }\n.orbit-ui-diff-blocks { display: inline-flex; gap: 1px; margin-inline-start: var(--orbit-ui-space-1, 2px); }\n.orbit-ui-diff-block { width: 7px; height: 7px; background-color: var(--background-modifier-border); }\n.orbit-ui-diff-block.is-added { background-color: rgb(var(--color-green-rgb)); }\n.orbit-ui-diff-block.is-removed { background-color: rgb(var(--color-red-rgb)); }\n.orbit-ui-diff-file-actions { display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-1, 2px); padding-inline-end: var(--orbit-ui-space-2, 4px); }\n.orbit-ui-diff-body { min-width: 0; padding-block-end: var(--orbit-ui-space-4, 8px); font: var(--orbit-ui-text-s, 12px) / var(--orbit-ui-diff-line) var(--font-monospace); }\n.orbit-ui-diff.mod-bare .orbit-ui-diff-body { padding-block-end: 0; }\n.orbit-ui-diff.mod-bare .orbit-ui-diff-file { border-bottom: 0; }\n.orbit-ui-diff-hunk {\n  display: flex;\n  align-items: center;\n  gap: var(--orbit-ui-space-4, 8px);\n  min-width: 0;\n  min-height: var(--orbit-ui-diff-line);\n  padding-inline: var(--orbit-ui-space-4, 8px);\n  background-color: var(--orbit-ui-well);\n  color: var(--text-faint);\n  font: var(--orbit-ui-text-xs, 11.5px) / var(--orbit-ui-diff-line) var(--font-interface);\n  font-variant-numeric: tabular-nums;\n}\n.orbit-ui-diff-range { flex: none; }\n.orbit-ui-diff-context { min-width: 0; overflow: hidden; color: var(--text-muted); font-family: var(--font-monospace); text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-diff-line, .orbit-ui-diff-half {\n  display: grid;\n  grid-template-columns: var(--orbit-ui-diff-sign) calc(var(--orbit-ui-diff-digits, 3) * 1ch + var(--orbit-ui-space-6, 12px)) minmax(0, 1fr);\n  align-items: start;\n  min-width: 0;\n  min-height: var(--orbit-ui-diff-line);\n}\n.orbit-ui-diff-body[data-numbers=\"both\"] > .orbit-ui-diff-line {\n  grid-template-columns: var(--orbit-ui-diff-sign) repeat(2, calc(var(--orbit-ui-diff-digits, 3) * 1ch + var(--orbit-ui-space-6, 12px))) minmax(0, 1fr);\n}\n.orbit-ui-diff-sign, .orbit-ui-diff-num {\n  color: var(--text-faint);\n  font: var(--orbit-ui-weight-medium, 500) var(--orbit-ui-text-xs, 11.5px) / var(--orbit-ui-diff-line) var(--font-interface);\n  font-variant-numeric: tabular-nums;\n  -webkit-user-select: none;\n  user-select: none;\n}\n.orbit-ui-diff-sign { text-align: center; }\n.orbit-ui-diff-num { padding-inline-end: var(--orbit-ui-space-4, 8px); text-align: end; }\n.orbit-ui-diff-text { min-width: 0; padding-inline-end: var(--orbit-ui-space-6, 12px); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }\n.orbit-ui-diff-text :is(ins, del) { border-radius: var(--orbit-ui-radius-xs, 4px); color: inherit; text-decoration: none; }\n.orbit-ui-diff-line.is-added, .orbit-ui-diff-half.is-added { background-color: rgba(var(--color-green-rgb), .09); box-shadow: inset 3px 0 0 rgb(var(--color-green-rgb)); }\n.orbit-ui-diff-line.is-removed, .orbit-ui-diff-half.is-removed { background-color: rgba(var(--color-red-rgb), .08); box-shadow: inset 3px 0 0 rgb(var(--color-red-rgb)); }\n:is(.orbit-ui-diff-line, .orbit-ui-diff-half).is-added > .orbit-ui-diff-sign { color: rgb(var(--color-green-rgb)); }\n:is(.orbit-ui-diff-line, .orbit-ui-diff-half).is-removed > .orbit-ui-diff-sign { color: rgb(var(--color-red-rgb)); }\n.orbit-ui-diff-text ins { background-color: rgba(var(--color-green-rgb), .28); }\n.orbit-ui-diff-text del { background-color: rgba(var(--color-red-rgb), .24); }\n.theme-dark .orbit-ui-diff-text ins { background-color: rgba(var(--color-green-rgb), .32); }\n.theme-dark .orbit-ui-diff-text del { background-color: rgba(var(--color-red-rgb), .3); }\n.orbit-ui-diff-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-width: 0; }\n.orbit-ui-diff-half + .orbit-ui-diff-half { border-inline-start: var(--orbit-ui-hairline); }\n.orbit-ui-diff-half.is-empty { background-color: var(--orbit-ui-well); }\n.orbit-ui-diff-eof { display: inline-flex; margin-inline-start: var(--orbit-ui-space-2, 4px); color: rgb(var(--color-red-rgb)); vertical-align: -2px; }\nbody .orbit-ui-diff-eof > svg { width: var(--orbit-ui-icon-xs, 12px); height: var(--orbit-ui-icon-xs, 12px); }\n.orbit-ui-diff-cut { margin-inline-start: var(--orbit-ui-space-1, 2px); color: var(--text-faint); }\n.orbit-ui-diff-tail { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-diff-note {\n  display: flex;\n  align-items: center;\n  gap: var(--orbit-ui-space-3, 6px);\n  min-width: 0;\n  min-height: var(--orbit-ui-control);\n  padding-inline: var(--orbit-ui-space-4, 8px);\n  color: var(--text-muted);\n  font: var(--orbit-ui-text-s, 12px) / 1.4 var(--font-interface);\n}\n.orbit-ui-diff-note-icon { display: inline-flex; flex: none; color: var(--text-faint); }\nbody .orbit-ui-diff-note-icon > svg { width: var(--orbit-ui-icon-s, 14px); height: var(--orbit-ui-icon-s, 14px); }\n.orbit-ui-diff-note-text { min-width: 0; }\n.orbit-ui-diff-more { display: flex; align-items: center; min-width: 0; padding: var(--orbit-ui-space-2, 4px) var(--orbit-ui-space-4, 8px); font-family: var(--font-interface); }\n.orbit-ui-diff-empty { padding: var(--orbit-ui-space-6, 12px) var(--orbit-ui-space-4, 8px); color: var(--text-muted); font: var(--orbit-ui-text-s, 12px) / 1.4 var(--font-interface); }\n@media (prefers-reduced-motion: reduce) {\n  body button.orbit-ui-diff-file-toggle, .orbit-ui-diff-chevron { transition: none; }\n}\n:is(.orbit-ui-diff-file-head, .orbit-ui-diff-path, .orbit-ui-diff-stat, .orbit-ui-diff-blocks, .orbit-ui-diff-file-actions, .orbit-ui-diff-chevron, .orbit-ui-diff-body, .orbit-ui-diff-hunk, .orbit-ui-diff-line, .orbit-ui-diff-pair, .orbit-ui-diff-half, .orbit-ui-diff-eof, .orbit-ui-diff-tail, .orbit-ui-diff-note, .orbit-ui-diff-note-icon, .orbit-ui-diff-more, .orbit-ui-diff-empty)[hidden], body button.orbit-ui-diff-file-toggle[hidden] { display: none; }\n";
 },
 "orbit-core/styles/changes.css": (module, exports) => {
-module.exports = "body .orbit-changes-view.view-content { --orbit-changes-rail: 264px; display: flex; flex-direction: column; padding: 0; overflow: hidden; container-type: inline-size; }\n.orbit-changes-head { flex: none; padding: 6px 12px; border-bottom: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }\n.orbit-ui-toolbar-title.orbit-changes-title { flex: none; max-width: 40cqi; }\n.orbit-changes-people { margin-inline-end: 6px; }\n.orbit-changes-body { flex: 1 1 auto; display: grid; grid-template-columns: var(--orbit-changes-rail) minmax(0, 1fr); min-height: 0; }\n.orbit-changes-rail { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 6px 24px; border-inline-end: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }\n.orbit-changes-rail > :is(.orbit-ui-load-content, .orbit-ui-load-empty) > .orbit-ui-empty { padding-top: 32px; }\n.orbit-changes-nodes { position: relative; padding-inline-start: var(--orbit-changes-graph, 22px); }\n.orbit-changes-graph { position: absolute; top: 0; inset-inline-start: 0; overflow: hidden; pointer-events: none; }\n.orbit-changes-nodes > .orbit-ui-row { grid-template-rows: 18px 16px; row-gap: 3px; align-content: center; height: var(--orbit-changes-row, 44px); column-gap: 6px; padding-inline: 6px 8px; user-select: none; }\n.orbit-changes-nodes > .orbit-ui-row > .mod-icon { grid-row: 1; }\n.orbit-changes-nodes > .orbit-ui-row .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }\n.orbit-changes-nodes > .orbit-ui-row .orbit-person.orbit-person-cjk { font-size: 9.5px; }\n.orbit-changes-nodes > .orbit-ui-row > .mod-title { font-weight: 500; }\n.orbit-changes-nodes > .orbit-ui-row.is-unseen > .mod-title { font-weight: 600; }\n.orbit-changes-nodes > .orbit-ui-row > .mod-meta { font-variant-numeric: tabular-nums; }\n.orbit-changes-nodes > .orbit-ui-row > .mod-detail { grid-column: 2 / -1; display: flex; align-items: center; gap: 6px; margin: 0; padding: 0; line-height: 16px; }\n.orbit-changes-nodes > .orbit-ui-row > .mod-detail:empty { display: block; }\n.orbit-changes-nodes > .orbit-ui-row > .mod-detail .orbit-ui-avatars > .orbit-person { width: 16px; height: 16px; min-width: 16px; font-size: 7px; box-shadow: 0 0 0 1.5px var(--background-primary); }\n.orbit-changes-detail-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody .orbit-changes-nodes > .orbit-ui-row.is-dimmed > .orbit-ui-cell { opacity: .45; }\n.orbit-changes-since-icon { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: var(--orbit-ui-accent-soft, hsla(var(--interactive-accent-hsl), .12)); color: var(--text-accent); }\nbody .orbit-changes-since-icon svg { width: 12px; height: 12px; }\n.orbit-changes-stats { display: inline-flex; gap: 4px; font: 500 11.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums; }\n.orbit-changes-stats > .is-added { color: rgb(var(--color-green-rgb)); }\n.orbit-changes-stats > .is-removed { color: rgb(var(--color-red-rgb)); }\n.orbit-changes-stats:empty { display: none; }\n.orbit-changes-edge { fill: none; stroke: var(--background-modifier-border-hover); stroke-width: 2; stroke-linecap: round; }\n.orbit-changes-edge.is-branch { stroke: hsl(var(--orbit-person-hue, 215) 52% 58%); }\n.theme-dark .orbit-changes-edge.is-branch { stroke: hsl(var(--orbit-person-hue, 215) 45% 55%); }\n.orbit-changes-node { --orbit-changes-ink: hsl(var(--orbit-person-hue, 215) 58% 46%); transition: opacity var(--orbit-ui-fast) ease; }\n.theme-dark .orbit-changes-node { --orbit-changes-ink: hsl(var(--orbit-person-hue, 215) 62% 66%); }\n.orbit-changes-node.is-unknown { --orbit-changes-ink: var(--text-faint); }\n.orbit-changes-node.is-since { --orbit-changes-ink: var(--interactive-accent); }\n.orbit-changes-mark { fill: var(--orbit-changes-ink); stroke: var(--background-primary); stroke-width: 2; }\n.orbit-changes-node.is-seen .orbit-changes-mark { fill: var(--background-primary); stroke: var(--orbit-changes-ink); stroke-width: 2; }\n.orbit-changes-halo { fill: none; stroke: var(--interactive-accent); stroke-width: 1.5; opacity: 0; }\n.orbit-changes-node.is-selected .orbit-changes-halo { opacity: 1; }\n.orbit-changes-node.is-dimmed { opacity: .3; }\n.orbit-changes-diff { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 0 48px; color: var(--text-normal); font-family: var(--font-text); font-size: 13px; }\n.orbit-changes-caption { min-height: 32px; padding: 4px 16px 4px 18px; font-family: var(--font-interface); }\n.orbit-changes-caption-who { display: inline-flex; align-items: center; gap: 6px; }\n.orbit-changes-caption-who .orbit-person { width: 18px; height: 18px; min-width: 18px; font-size: 7.5px; }\n.orbit-changes-caption-title { color: var(--text-normal); font-weight: 500; }\n.orbit-changes-props { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 16px 10px 18px; border-bottom: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }\n.orbit-changes-props-label { margin-inline-end: 4px; color: var(--text-muted); font: 500 12px / 20px var(--font-interface); }\n.orbit-ui-chip.orbit-changes-prop { gap: 6px; max-width: 100%; font-weight: 500; }\n.orbit-changes-prop-key { color: var(--text-muted); }\n.orbit-changes-prop-value { min-width: 0; overflow: hidden; color: var(--text-normal); text-overflow: ellipsis; font-variant-numeric: tabular-nums; }\n.orbit-changes-block { margin-top: 6px; }\n.orbit-changes-block.is-pending { background: repeating-linear-gradient(transparent 0 var(--orbit-changes-line, 22px), var(--orbit-ui-well, var(--background-secondary)) var(--orbit-changes-line, 22px) calc(var(--orbit-changes-line, 22px) + 1px)); }\n.orbit-changes-context { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 16px 0 22px; color: var(--text-muted); font: 500 12px / 1 var(--font-interface); }\nbody .orbit-changes-context > svg { flex: none; width: 13px; height: 13px; color: var(--text-faint); }\n.orbit-changes-trail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-changes-context > .orbit-ui-avatars { margin-inline-start: auto; }\nbody .orbit-changes-context > .orbit-ui-avatars > .orbit-person { width: 18px; height: 18px; min-width: 18px; font-size: 7.5px; }\n.orbit-changes-line, .orbit-changes-half { display: grid; grid-template-columns: 18px 40px minmax(0, 1fr); align-items: start; min-width: 0; line-height: var(--orbit-changes-line, 22px); }\n.orbit-changes-sign, .orbit-changes-num { color: var(--text-faint); font: 500 11.5px / var(--orbit-changes-line, 22px) var(--font-interface); font-variant-numeric: tabular-nums; user-select: none; }\n.orbit-changes-sign { padding-inline-start: 4px; text-align: center; }\n.orbit-changes-num { padding-inline-end: 10px; text-align: end; }\n.orbit-changes-text { min-width: 0; padding-inline-end: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }\n.orbit-changes-text :is(ins, del) { padding: 1px 0; border-radius: 3px; color: inherit; text-decoration: none; }\n.orbit-changes-line.is-added, .orbit-changes-half.is-added { background: rgba(var(--color-green-rgb), .09); box-shadow: inset 3px 0 0 rgb(var(--color-green-rgb)); }\n.orbit-changes-line.is-removed, .orbit-changes-half.is-removed { background: rgba(var(--color-red-rgb), .08); box-shadow: inset 3px 0 0 rgb(var(--color-red-rgb)); }\n:is(.orbit-changes-line, .orbit-changes-half).is-added > .orbit-changes-sign { color: rgb(var(--color-green-rgb)); }\n:is(.orbit-changes-line, .orbit-changes-half).is-removed > .orbit-changes-sign { color: rgb(var(--color-red-rgb)); }\n.orbit-changes-text ins { background: rgba(var(--color-green-rgb), .28); }\n.orbit-changes-text del { background: rgba(var(--color-red-rgb), .24); }\n.theme-dark .orbit-changes-text ins { background: rgba(var(--color-green-rgb), .32); }\n.theme-dark .orbit-changes-text del { background: rgba(var(--color-red-rgb), .3); }\n.orbit-changes-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }\n.orbit-changes-half + .orbit-changes-half { border-inline-start: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }\n.orbit-changes-half.is-empty { background: var(--orbit-ui-well, var(--background-secondary)); }\nbody button.orbit-changes-fold {\n  display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; height: 26px; margin: 6px 0; padding: 0 16px 0 22px;\n  border: 0; border-radius: 0; background: var(--orbit-ui-well, var(--background-secondary)); box-shadow: none;\n  color: var(--text-muted); font: 500 12px / 1 var(--font-interface); cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-changes-fold:hover { background: var(--orbit-ui-hover, var(--background-modifier-hover)); color: var(--text-normal); }\nbody button.orbit-changes-fold:focus-visible { outline: 2px solid var(--orbit-ui-focus-color, var(--interactive-accent)); outline-offset: -2px; }\nbody button.orbit-changes-fold > svg { flex: none; width: 14px; height: 14px; }\n.orbit-changes-diff > :is(.orbit-ui-load-content, .orbit-ui-load-empty) > .orbit-ui-empty { padding-top: 40px; }\n@container (max-width: 760px) { .orbit-changes-body { --orbit-changes-rail: 232px; } }\n@container (max-width: 560px) {\n  .orbit-changes-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(132px, 38%) minmax(0, 1fr); }\n  .orbit-changes-rail { border-inline-end: 0; border-bottom: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }\n}\n@media (prefers-reduced-motion: reduce) { .orbit-changes-node, body button.orbit-changes-fold { transition: none; } }\nbody :is(.orbit-changes-view.view-content, .orbit-changes-body, .orbit-changes-nodes > .orbit-ui-row > .mod-detail, .orbit-changes-since-icon, .orbit-changes-stats,\n  .orbit-changes-caption-who, .orbit-changes-props, .orbit-changes-context, .orbit-changes-line, .orbit-changes-half, .orbit-changes-pair,\n  button.orbit-changes-fold)[hidden] { display: none; }\n";
+module.exports = "body .orbit-changes-view.view-content { --orbit-changes-rail: 264px; display: flex; flex-direction: column; padding: 0; overflow: hidden; container-type: inline-size; }\n.orbit-changes-head { flex: none; padding: 6px 12px; border-bottom: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }\n.orbit-ui-toolbar-title.orbit-changes-title { flex: none; max-width: 40cqi; }\n.orbit-changes-people { margin-inline-end: 6px; }\n.orbit-changes-body { flex: 1 1 auto; display: grid; grid-template-columns: var(--orbit-changes-rail) minmax(0, 1fr); min-height: 0; }\n.orbit-changes-rail { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 6px 24px; border-inline-end: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }\n.orbit-changes-rail > :is(.orbit-ui-load-content, .orbit-ui-load-empty) > .orbit-ui-empty { padding-top: 32px; }\n.orbit-changes-notes { display: grid; gap: 4px; padding: 10px 8px 0; }\n.orbit-changes-note { margin: 0; }\n.orbit-changes-nodes { position: relative; padding-inline-start: var(--orbit-changes-graph, 22px); }\n.orbit-changes-graph { position: absolute; top: 0; inset-inline-start: 0; overflow: hidden; pointer-events: none; }\n.orbit-changes-nodes > .orbit-ui-row { grid-template-rows: 18px 16px; row-gap: 3px; align-content: center; height: var(--orbit-changes-row, 44px); column-gap: 6px; padding-inline: 6px 8px; user-select: none; }\n.orbit-changes-nodes > .orbit-ui-row > .mod-icon { grid-row: 1; }\n.orbit-changes-nodes > .orbit-ui-row .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }\n.orbit-changes-nodes > .orbit-ui-row .orbit-person.orbit-person-cjk { font-size: 9.5px; }\n.orbit-changes-nodes > .orbit-ui-row > .mod-title { font-weight: 500; }\n.orbit-changes-nodes > .orbit-ui-row.is-unseen > .mod-title { font-weight: 600; }\n.orbit-changes-nodes > .orbit-ui-row > .mod-meta { font-variant-numeric: tabular-nums; }\n.orbit-changes-nodes > .orbit-ui-row > .mod-detail { grid-column: 2 / -1; display: flex; align-items: center; gap: 6px; margin: 0; padding: 0; line-height: 16px; }\n.orbit-changes-nodes > .orbit-ui-row > .mod-detail:empty { display: block; }\n.orbit-changes-nodes > .orbit-ui-row > .mod-detail .orbit-ui-avatars > .orbit-person { width: 16px; height: 16px; min-width: 16px; font-size: 7px; box-shadow: 0 0 0 1.5px var(--background-primary); }\n.orbit-changes-detail-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody .orbit-changes-nodes > .orbit-ui-row.is-dimmed > .orbit-ui-cell { opacity: .45; }\n.orbit-changes-since-icon { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: var(--orbit-ui-accent-soft, hsla(var(--interactive-accent-hsl), .12)); color: var(--text-accent); }\nbody .orbit-changes-since-icon svg { width: 12px; height: 12px; }\n.orbit-changes-stats { display: inline-flex; gap: 4px; font: 500 11.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums; }\n.orbit-changes-stats > .is-added { color: rgb(var(--color-green-rgb)); }\n.orbit-changes-stats > .is-removed { color: rgb(var(--color-red-rgb)); }\n.orbit-changes-stats:empty { display: none; }\n.orbit-changes-edge { fill: none; stroke: var(--background-modifier-border-hover); stroke-width: 2; stroke-linecap: round; }\n.orbit-changes-edge.is-branch { stroke: hsl(var(--orbit-person-hue, 215) 52% 58%); }\n.theme-dark .orbit-changes-edge.is-branch { stroke: hsl(var(--orbit-person-hue, 215) 45% 55%); }\n.orbit-changes-node { --orbit-changes-ink: hsl(var(--orbit-person-hue, 215) 58% 46%); transition: opacity var(--orbit-ui-fast) ease; }\n.theme-dark .orbit-changes-node { --orbit-changes-ink: hsl(var(--orbit-person-hue, 215) 62% 66%); }\n.orbit-changes-node.is-unknown { --orbit-changes-ink: var(--text-faint); }\n.orbit-changes-node.is-since { --orbit-changes-ink: var(--interactive-accent); }\n.orbit-changes-mark { fill: var(--orbit-changes-ink); stroke: var(--background-primary); stroke-width: 2; }\n.orbit-changes-node.is-seen .orbit-changes-mark { fill: var(--background-primary); stroke: var(--orbit-changes-ink); stroke-width: 2; }\n.orbit-changes-halo { fill: none; stroke: var(--interactive-accent); stroke-width: 1.5; opacity: 0; }\n.orbit-changes-node.is-selected .orbit-changes-halo { opacity: 1; }\n.orbit-changes-node.is-dimmed { opacity: .3; }\n.orbit-changes-diff { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 0 48px; color: var(--text-normal); font-family: var(--font-text); font-size: 13px; }\n.orbit-changes-caption { min-height: 32px; padding: 4px 16px 4px 18px; font-family: var(--font-interface); }\n.orbit-changes-caption-who { display: inline-flex; align-items: center; gap: 6px; }\n.orbit-changes-caption-who .orbit-person { width: 18px; height: 18px; min-width: 18px; font-size: 7.5px; }\n.orbit-changes-caption-title { color: var(--text-normal); font-weight: 500; }\n.orbit-changes-props { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 16px 10px 18px; border-bottom: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }\n.orbit-changes-props-label { margin-inline-end: 4px; color: var(--text-muted); font: 500 12px / 20px var(--font-interface); }\n.orbit-ui-chip.orbit-changes-prop { gap: 6px; max-width: 100%; font-weight: 500; }\n.orbit-changes-prop-key { color: var(--text-muted); }\n.orbit-changes-prop-value { min-width: 0; overflow: hidden; color: var(--text-normal); text-overflow: ellipsis; font-variant-numeric: tabular-nums; }\n.orbit-changes-block { margin-top: 6px; }\n.orbit-changes-block.is-pending { background: repeating-linear-gradient(transparent 0 var(--orbit-changes-line, 22px), var(--orbit-ui-well, var(--background-secondary)) var(--orbit-changes-line, 22px) calc(var(--orbit-changes-line, 22px) + 1px)); }\n.orbit-changes-context { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 16px 0 22px; color: var(--text-muted); font: 500 12px / 1 var(--font-interface); }\nbody .orbit-changes-context > svg { flex: none; width: 13px; height: 13px; color: var(--text-faint); }\n.orbit-changes-trail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-changes-context > .orbit-ui-avatars { margin-inline-start: auto; }\nbody .orbit-changes-context > .orbit-ui-avatars > .orbit-person { width: 18px; height: 18px; min-width: 18px; font-size: 7.5px; }\n.orbit-changes-line, .orbit-changes-half { display: grid; grid-template-columns: 18px 40px minmax(0, 1fr); align-items: start; min-width: 0; line-height: var(--orbit-changes-line, 22px); }\n.orbit-changes-sign, .orbit-changes-num { color: var(--text-faint); font: 500 11.5px / var(--orbit-changes-line, 22px) var(--font-interface); font-variant-numeric: tabular-nums; user-select: none; }\n.orbit-changes-sign { padding-inline-start: 4px; text-align: center; }\n.orbit-changes-num { padding-inline-end: 10px; text-align: end; }\n.orbit-changes-text { min-width: 0; padding-inline-end: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }\n.orbit-changes-text :is(ins, del) { padding: 1px 0; border-radius: 3px; color: inherit; text-decoration: none; }\n.orbit-changes-line.is-added, .orbit-changes-half.is-added { background: rgba(var(--color-green-rgb), .09); box-shadow: inset 3px 0 0 rgb(var(--color-green-rgb)); }\n.orbit-changes-line.is-removed, .orbit-changes-half.is-removed { background: rgba(var(--color-red-rgb), .08); box-shadow: inset 3px 0 0 rgb(var(--color-red-rgb)); }\n:is(.orbit-changes-line, .orbit-changes-half).is-added > .orbit-changes-sign { color: rgb(var(--color-green-rgb)); }\n:is(.orbit-changes-line, .orbit-changes-half).is-removed > .orbit-changes-sign { color: rgb(var(--color-red-rgb)); }\n.orbit-changes-text ins { background: rgba(var(--color-green-rgb), .28); }\n.orbit-changes-text del { background: rgba(var(--color-red-rgb), .24); }\n.theme-dark .orbit-changes-text ins { background: rgba(var(--color-green-rgb), .32); }\n.theme-dark .orbit-changes-text del { background: rgba(var(--color-red-rgb), .3); }\n.orbit-changes-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }\n.orbit-changes-half + .orbit-changes-half { border-inline-start: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }\n.orbit-changes-half.is-empty { background: var(--orbit-ui-well, var(--background-secondary)); }\nbody button.orbit-changes-fold {\n  display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; height: 26px; margin: 6px 0; padding: 0 16px 0 22px;\n  border: 0; border-radius: 0; background: var(--orbit-ui-well, var(--background-secondary)); box-shadow: none;\n  color: var(--text-muted); font: 500 12px / 1 var(--font-interface); cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-changes-fold:hover { background: var(--orbit-ui-hover, var(--background-modifier-hover)); color: var(--text-normal); }\nbody button.orbit-changes-fold:focus-visible { outline: 2px solid var(--orbit-ui-focus-color, var(--interactive-accent)); outline-offset: -2px; }\nbody button.orbit-changes-fold > svg { flex: none; width: 14px; height: 14px; }\n.orbit-changes-diff > :is(.orbit-ui-load-content, .orbit-ui-load-empty) > .orbit-ui-empty { padding-top: 40px; }\n@container (max-width: 760px) { .orbit-changes-body { --orbit-changes-rail: 232px; } }\n@container (max-width: 560px) {\n  .orbit-changes-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(132px, 38%) minmax(0, 1fr); }\n  .orbit-changes-rail { border-inline-end: 0; border-bottom: var(--orbit-ui-hairline, 1px solid var(--background-modifier-border)); }\n}\n@media (prefers-reduced-motion: reduce) { .orbit-changes-node, body button.orbit-changes-fold { transition: none; } }\nbody :is(.orbit-changes-view.view-content, .orbit-changes-body, .orbit-changes-nodes > .orbit-ui-row > .mod-detail, .orbit-changes-since-icon, .orbit-changes-stats,\n  .orbit-changes-caption-who, .orbit-changes-props, .orbit-changes-context, .orbit-changes-line, .orbit-changes-half, .orbit-changes-pair,\n  .orbit-changes-notes, button.orbit-changes-fold)[hidden] { display: none; }\n";
 },
 "orbit-core/styles/windowed-list.css": (module, exports) => {
 module.exports = ".orbit-ui-list { position: relative; display: flex; flex-direction: column; margin: 0 -6px; }\n.orbit-ui-list-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; padding: 0 6px; border-radius: var(--orbit-ui-radius-s, 6px); }\n.orbit-ui-list-row:hover, .orbit-ui-list-row:focus-within { background: var(--orbit-ui-hover, var(--background-modifier-hover)); }\n.orbit-ui-list-row.is-dragging { opacity: .4; }\n.orbit-ui-list-grip { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 14px; margin-inline-end: -4px; color: var(--text-faint); cursor: grab; opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\nbody .orbit-ui-list-grip svg { width: 14px; height: 14px; }\n.orbit-ui-list-row:is(:hover, :focus-within) > .orbit-ui-list-grip:not(.is-placeholder) { opacity: 1; }\n.orbit-ui-list-check { flex: none; margin: 0; }\n.orbit-ui-list-icon { flex: none; display: inline-flex; color: var(--text-muted); }\nbody .orbit-ui-list-icon svg { width: 16px; height: 16px; }\nbody :is(button, span).orbit-ui-list-title {\n  display: flex; flex: 1 1 auto; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; min-width: 0; height: auto; min-height: 32px;\n  margin: 0; padding: 4px 0; border: 0; background: none; box-shadow: none; color: var(--text-normal);\n  font: 400 14px / 1.45 var(--font-interface); text-align: start; white-space: normal; overflow-wrap: anywhere;\n}\nbody button.orbit-ui-list-title { cursor: pointer; }\nbody button.orbit-ui-list-title:hover { background: none; }\nbody button.orbit-ui-list-title:focus-visible { outline: none; border-radius: 4px; box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-ui-list-text { max-width: 100%; }\n.orbit-ui-list-text .markdown-rendered, .orbit-ui-list-text .markdown-rendered :is(p, h1, h2, h3, h4, h5, h6, ul, ol, li, blockquote, div) { display: inline; margin: 0; padding: 0; font: inherit; }\n.orbit-ui-list-meta { max-width: 100%; color: var(--text-muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }\n.orbit-ui-list-row:is([data-status=\"done\"], [data-status=\"canceled\"]) .orbit-ui-list-text { color: var(--text-muted); }\n.orbit-ui-list-row.is-unavailable .orbit-ui-list-text { color: var(--text-faint); font-style: italic; }\n.orbit-ui-list-chip { flex: none; }\n.orbit-ui-list-people { flex: none; display: inline-flex; align-items: center; gap: 2px; }\n.orbit-ui-list-people .orbit-person { width: 20px; height: 20px; min-width: 20px; font-size: 8px; }\n.orbit-ui-list-more { color: var(--text-muted); font-size: 11px; }\n.orbit-ui-sentinel { display: flex; justify-content: center; padding: 6px 0; }\nbody button.orbit-ui-sentinel-more {\n  height: auto; margin: 0; padding: 2px 8px; border: 0; border-radius: 4px; background: none; box-shadow: none;\n  color: var(--text-muted); font: 400 var(--orbit-ui-meta-size, 12px) / 1.4 var(--font-interface); cursor: pointer;\n}\nbody button.orbit-ui-sentinel-more:hover { background: none; color: var(--text-normal); }\nbody button.orbit-ui-sentinel-more:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-ui-list-actions { flex: none; display: inline-flex; align-items: center; gap: 2px; }\n.orbit-ui-list-actions:empty { display: none; }\n.orbit-ui-list-actions > button { opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-list-row:is(:hover, :focus-within) .orbit-ui-list-actions > button { opacity: 1; }\n@media (hover: none) { .orbit-ui-list-actions > button, .orbit-ui-list-grip:not(.is-placeholder) { opacity: 1; } }\n.orbit-ui-list-empty { margin: 0; padding: 4px 6px; color: var(--text-muted); font-size: 13px; }\n.orbit-ui-drop-line { position: absolute; z-index: 4; inset-inline: 6px; height: 2px; border-radius: 1px; background: var(--interactive-accent); pointer-events: none; }\n.orbit-ui-drop-line::before { content: \"\"; position: absolute; inset-inline-start: -3px; top: -2px; width: 6px; height: 6px; border-radius: 50%; background: var(--interactive-accent); }\n.is-drop-into { outline: 2px solid var(--interactive-accent); outline-offset: -2px; background-color: hsla(var(--interactive-accent-hsl), .06); }\n@media (prefers-reduced-motion: reduce) { .orbit-ui-list-grip, .orbit-ui-list-actions > button { transition: none; } }\nbody .orbit-ui-row-nav [data-key]:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody :is(.orbit-ui-list, .orbit-ui-list-row, .orbit-ui-list-grip, .orbit-ui-list-icon, .orbit-ui-list-title, .orbit-ui-list-text .markdown-rendered,\n  .orbit-ui-list-people, .orbit-ui-list-actions, .orbit-ui-sentinel)[hidden] { display: none; }\n";
@@ -2616,10 +2728,10 @@ module.exports = "body {\n  --orbit-ui-widget-min: 164px;\n  --orbit-ui-widget-r
 module.exports = ".orbit-ui-card-lead { display: inline-flex; flex: none; align-items: center; min-height: 20px; }\n.orbit-ui-card.mod-compact { padding: calc(var(--orbit-ui-space-4) - 1px); }\n.orbit-ui-card.mod-compact > .orbit-ui-card-header { gap: var(--orbit-ui-space-4); }\n.orbit-ui-card.mod-compact .orbit-ui-card-title { font-size: var(--orbit-ui-text-m); }\n.orbit-ui-card.mod-compact > .orbit-ui-card-body { margin-top: var(--orbit-ui-space-2); }\n.orbit-ui-card.is-toned[data-tone=\"accent\"] { --orbit-ui-card-bar: var(--interactive-accent); }\n.orbit-ui-card.is-toned[data-tone=\"gray\"] { --orbit-ui-card-bar: var(--text-faint); }\n.orbit-ui-card.is-toned[data-tone=\"blue\"] { --orbit-ui-card-bar: rgb(var(--color-blue-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"cyan\"] { --orbit-ui-card-bar: rgb(var(--color-cyan-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"green\"] { --orbit-ui-card-bar: rgb(var(--color-green-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"yellow\"] { --orbit-ui-card-bar: rgb(var(--color-yellow-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"orange\"] { --orbit-ui-card-bar: rgb(var(--color-orange-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"red\"] { --orbit-ui-card-bar: rgb(var(--color-red-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"purple\"] { --orbit-ui-card-bar: rgb(var(--color-purple-rgb)); }\n.orbit-ui-card.is-toned[data-tone=\"pink\"] { --orbit-ui-card-bar: rgb(var(--color-pink-rgb)); }\n.orbit-ui-card.is-toned[data-tone]::before {\n  content: \"\"; position: absolute; inset-block: var(--orbit-ui-space-5); inset-inline-start: -1px; width: 3px;\n  border-radius: 0 3px 3px 0; background-color: var(--orbit-ui-card-bar);\n}\n.orbit-ui-card.is-action { cursor: pointer; }\n.orbit-ui-card.is-action:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\n\n.modal.orbit-ui-modal .orbit-ui-dialog-title {\n  margin: 0; color: var(--text-normal); font: var(--orbit-ui-weight-title) var(--orbit-ui-text-2xl) / 1.3 var(--font-interface);\n  letter-spacing: -.01em; overflow-wrap: anywhere;\n}\n.modal.orbit-ui-modal.mod-narrow .orbit-ui-dialog-title { font-size: var(--orbit-ui-text-xl); }\n.modal.orbit-ui-modal .orbit-ui-dialog-lead { margin: 0; color: var(--text-muted); font-size: var(--orbit-ui-text-m); line-height: 1.5; }\n.orbit-ui-dialog-body { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-dialog-status { margin-top: var(--orbit-ui-space-7); }\n.orbit-ui-dialog-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-4); min-width: 0; }\n\n.orbit-ui-props > [hidden] { display: none; }\n.orbit-ui-field > .orbit-ui-field-help.is-error { color: var(--text-error); }\n.orbit-ui-field [aria-invalid=\"true\"]:not(:focus) { border-color: rgba(var(--color-red-rgb), .6); }\n.orbit-ui-form-grid.mod-columns { grid-template-columns: repeat(var(--orbit-ui-form-columns), minmax(0, 1fr)); }\n\n.orbit-ui-section-note {\n  min-width: 0; overflow: hidden; color: var(--text-muted); font: 400 var(--orbit-ui-meta-size) / 1.3 var(--font-interface);\n  text-overflow: ellipsis; white-space: nowrap;\n}\n.orbit-ui-section-body { min-width: 0; }\ndetails.orbit-ui-section.is-unfolding[open] > .orbit-ui-section-body { animation: orbit-ui-unfold var(--orbit-ui-fast) var(--orbit-ui-ease); }\n@keyframes orbit-ui-unfold { from { opacity: 0; transform: translateY(-4px); } }\n\n.orbit-ui-meta > .has-sep::after { content: \"\\2060\u00b7\"; margin-inline-start: var(--orbit-ui-space-4); color: var(--text-faint); font-style: normal; font-weight: 400; }\n.orbit-ui-meta > .has-sep.is-box { position: relative; margin-inline-end: calc(var(--orbit-ui-space-4) + var(--orbit-ui-meta-size) * .3); }\n.orbit-ui-meta > .has-sep.is-box::after {\n  position: absolute; top: 50%; inset-inline-start: 100%; transform: translateY(-50%);\n  font: 400 var(--orbit-ui-meta-size) / 1 var(--font-interface); letter-spacing: normal;\n}\n\n.orbit-ui-clamped { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }\n.orbit-ui-clamped > .orbit-ui-clamp { align-self: stretch; min-width: 0; }\n.orbit-ui-clamp.mod-lines { --orbit-ui-clamp-height: calc(var(--orbit-ui-clamp-lines) * 1lh); }\n.orbit-ui-clamp-ruler {\n  position: absolute; top: 0; inset-inline-start: 0; width: 0; height: var(--orbit-ui-clamp-height, 13.5em);\n  visibility: hidden; pointer-events: none;\n}\n\n.orbit-ui-list-wrap { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-list-wrap > .orbit-ui-list-empty { padding-inline: 0; }\n.orbit-ui-list-error { margin: var(--orbit-ui-space-2) 0 0; color: var(--text-error); font-size: var(--orbit-ui-text-s); line-height: 1.4; }\n.orbit-ui-list-trail { display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-1); }\n.orbit-ui-list .orbit-ui-list-grip:not(.is-placeholder) { touch-action: none; }\n.orbit-ui-list.is-sorting { cursor: grabbing; -webkit-user-select: none; user-select: none; }\n.orbit-ui-list > .orbit-ui-list-row.is-lifted {\n  position: relative; z-index: var(--orbit-ui-z-float); background-color: var(--orbit-ui-surface); box-shadow: var(--orbit-ui-elevation-2);\n  cursor: grabbing; will-change: transform;\n}\n.orbit-ui-list > .orbit-ui-drop-line { top: 0; will-change: transform; }\n.orbit-ui-list > .orbit-ui-drop-line[hidden] { display: none; }\n\n.orbit-ui-pane-bar { display: flex; flex: none; align-items: center; gap: var(--orbit-ui-space-2); min-width: 0; }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header {\n  flex: 1 1 auto; justify-content: flex-start; width: auto; height: auto; min-width: 0; margin: 0;\n  padding: var(--orbit-ui-space-2) var(--orbit-ui-space-4) var(--orbit-ui-space-2) 0; border: 0; border-radius: var(--orbit-ui-radius-s);\n  background-color: transparent; box-shadow: none; color: var(--text-muted); font: 600 var(--orbit-ui-text-s) / 1.3 var(--font-interface);\n  letter-spacing: .02em; text-align: start; cursor: pointer; transition: color var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header:hover { background-color: transparent; color: var(--text-normal); }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; box-shadow: none; }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header[aria-disabled=\"true\"] { cursor: default; opacity: .55; }\nbody .orbit-ui-pane-bar > button.orbit-ui-pane-header[aria-disabled=\"true\"]:hover { color: var(--text-muted); }\n.orbit-ui-pane-header > .orbit-ui-pane-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-pane-actions { display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-1); }\n.orbit-ui-pane-actions:empty { display: none; }\n.orbit-ui-panes > .orbit-ui-pane-divider:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; }\n\n.orbit-ui-split { display: flex; min-width: 0; min-height: 0; height: 100%; }\n.orbit-ui-split-list { flex: none; width: var(--orbit-ui-split-width, 320px); min-width: 0; min-height: 0; overflow: auto; }\n.orbit-ui-split-detail { flex: 1 1 0; min-width: 0; min-height: 0; overflow: auto; }\n.orbit-ui-split-divider {\n  position: relative; z-index: var(--orbit-ui-z-sticky); flex: none; width: 9px; margin-inline: -4px; cursor: col-resize; touch-action: none;\n}\n.orbit-ui-split-divider::after {\n  content: \"\"; position: absolute; inset-block: 0; inset-inline-start: 4px; width: 1px; background-color: var(--orbit-ui-border);\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-split-divider:hover::after, .orbit-ui-split-divider.is-dragging::after { background-color: var(--interactive-accent); }\n.orbit-ui-split-divider:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; }\n.orbit-ui-split.is-resizing { cursor: col-resize; -webkit-user-select: none; user-select: none; }\n.orbit-ui-split.is-resizing > :is(.orbit-ui-split-list, .orbit-ui-split-detail) { pointer-events: none; }\n.orbit-ui-split:not([data-mode=\"split\"]) > .orbit-ui-split-divider { display: none; }\n.orbit-ui-split[data-mode=\"list\"] > .orbit-ui-split-detail, .orbit-ui-split[data-mode=\"detail\"] > .orbit-ui-split-list { display: none; }\n.orbit-ui-split:is([data-mode=\"list\"], [data-mode=\"detail\"]) > :is(.orbit-ui-split-list, .orbit-ui-split-detail) { flex: 1 1 0; width: auto; }\n.orbit-ui-split.is-switching:is([data-mode=\"list\"], [data-mode=\"detail\"]) > :is(.orbit-ui-split-list, .orbit-ui-split-detail) {\n  animation: orbit-ui-crossfade var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n@keyframes orbit-ui-crossfade { from { opacity: 0; } }\n\n:is(.orbit-ui-card-lead, .orbit-ui-dialog-body, .orbit-ui-dialog-actions, .orbit-ui-clamped, .orbit-ui-list-wrap, .orbit-ui-list-trail,\n  .orbit-ui-pane-bar, .orbit-ui-pane-actions, .orbit-ui-split)[hidden] { display: none; }\n\n@media (prefers-reduced-motion: reduce) {\n  details.orbit-ui-section.is-unfolding[open] > .orbit-ui-section-body,\n  .orbit-ui-split.is-switching:is([data-mode=\"list\"], [data-mode=\"detail\"]) > :is(.orbit-ui-split-list, .orbit-ui-split-detail) { animation: none; }\n  body .orbit-ui-pane-bar > button.orbit-ui-pane-header, .orbit-ui-split-divider::after { transition: none; }\n}\n";
 },
 "orbit-core/styles/collab-people.css": (module, exports) => {
-module.exports = ".orbit-person {\n  --orbit-person-hue: 215;\n  display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;\n  width: 26px; height: 26px; min-width: 26px; padding: 0; border-radius: 50%;\n  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 30%);\n  background: hsl(var(--orbit-person-hue) 55% 90%); color: hsl(var(--orbit-person-hue) 65% 24%);\n  box-shadow: none; font: 600 10px / 1 var(--font-interface); letter-spacing: .02em;\n  vertical-align: middle; user-select: none; text-decoration: none;\n}\n.theme-dark .orbit-person { background: hsl(var(--orbit-person-hue) 28% 26%); color: hsl(var(--orbit-person-hue) 65% 86%); }\nbutton.orbit-person { cursor: pointer; }\nbody button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px var(--background-modifier-border-hover); }\n.orbit-person:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 3px; }\n.orbit-person.is-selected { outline: 2px solid var(--interactive-accent); outline-offset: 3px; }\n.orbit-author-control { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline: 4px; }\n.orbit-author-chip { position: relative; display: inline-flex; align-items: center; }\n.orbit-author-remove {\n  position: absolute; top: -5px; right: -5px; display: inline-flex; align-items: center; justify-content: center;\n  width: 14px; height: 14px; min-width: 0; padding: 0; border-radius: 50%; border: 1px solid var(--background-modifier-border);\n  background: var(--background-primary); color: var(--text-muted); box-shadow: none; font: 600 10px / 1 var(--font-interface);\n  cursor: pointer; opacity: 0; transition: opacity var(--orbit-ui-fast) ease;\n}\n.orbit-author-chip:hover .orbit-author-remove, .orbit-author-remove:focus-visible { opacity: 1; }\n.orbit-author-remove:hover { color: var(--text-error); border-color: var(--text-error); }\n.is-mobile .orbit-author-remove, .orbit-author-remove:focus { opacity: 1; }\n@media (hover: none) { .orbit-author-remove { opacity: 1; } }\n@media (prefers-reduced-motion: reduce) { .orbit-author-remove { transition: none; } }\n.orbit-author-control[hidden] { display: none !important; }\n.orbit-property-person .metadata-property-value > :not(.orbit-author-control) { display: none !important; }\n.orbit-property-person .metadata-property-value { min-height: 30px; }\n.orbit-mention .orbit-person-mention,\n.cm-content .orbit-mention-live {\n  display: inline; width: auto; height: auto; min-width: 0; padding: 0 6px;\n  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 35%);\n  border-radius: 999px; vertical-align: baseline; line-height: inherit;\n  background: hsl(var(--orbit-person-hue) 60% 92%);\n  color: hsl(var(--orbit-person-hue) 65% 26%);\n  font: inherit; font-weight: 500; letter-spacing: normal;\n  white-space: normal; overflow-wrap: anywhere; box-decoration-break: clone; -webkit-box-decoration-break: clone;\n}\n.theme-dark .orbit-mention .orbit-person-mention,\n.theme-dark .cm-content .orbit-mention-live {\n  background: hsl(var(--orbit-person-hue) 30% 26%);\n  color: hsl(var(--orbit-person-hue) 70% 84%);\n}\n.orbit-mention .orbit-person-mention { user-select: text; }\n.cm-content .orbit-mention-pill { cursor: pointer; user-select: none; }\n.orbit-mention .orbit-person-mention:hover,\n.cm-content .orbit-mention-pill:hover { border-color: hsl(var(--orbit-person-hue) 55% 50% / 70%); filter: none; box-shadow: none; }\n.orbit-person-cjk { font-size: 12px; letter-spacing: 0; }\n.orbit-person:where(.orbit-person-large) { width: 40px; height: 40px; min-width: 40px; font-size: 15px; }\nbody .orbit-member-option { display: flex; align-items: center; gap: 10px; padding: 8px; }\n.orbit-member-option small { color: var(--text-muted); }\n\nbody .orbit-mention .orbit-person-mention.orbit-mention-all,\nbody .cm-content .orbit-mention-live.orbit-mention-all,\nbody .orbit-person.orbit-mention-all-avatar {\n  border-color: hsla(var(--interactive-accent-hsl), .45);\n  background: hsla(var(--interactive-accent-hsl), .15);\n  color: var(--text-accent);\n}\nbody .orbit-mention .orbit-person-mention.orbit-mention-all:hover,\nbody .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var(--interactive-accent); }\nbody .orbit-mention-all-avatar svg { width: 14px; height: 14px; }\nbody .orbit-ui-entry-lead > .orbit-person { width: var(--orbit-ui-avatar-l, 24px); height: var(--orbit-ui-avatar-l, 24px); min-width: var(--orbit-ui-avatar-l, 24px); font-size: calc(var(--orbit-ui-avatar-l, 24px) * .4); }\nbody .orbit-ui-entry-lead > .orbit-person.orbit-person-cjk { font-size: calc(var(--orbit-ui-avatar-l, 24px) * .44); }\nbody .orbit-ui-composer-lead > .orbit-person { width: var(--orbit-ui-avatar-m, 20px); height: var(--orbit-ui-avatar-m, 20px); min-width: var(--orbit-ui-avatar-m, 20px); font-size: calc(var(--orbit-ui-avatar-m, 20px) * .4); }\nbody .orbit-ui-composer-lead > .orbit-person.orbit-person-cjk { font-size: calc(var(--orbit-ui-avatar-m, 20px) * .475); }\nbody :is(.orbit-person, .orbit-author-chip, .orbit-author-remove, .orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live, .orbit-member-option)[hidden] { display: none; }\n";
+module.exports = ".orbit-person {\n  --orbit-person-hue: 215;\n  display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;\n  width: 26px; height: 26px; min-width: 26px; padding: 0; border-radius: 50%;\n  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 30%);\n  background: hsl(var(--orbit-person-hue) 55% 90%); color: hsl(var(--orbit-person-hue) 65% 24%);\n  box-shadow: none; font: 600 10px / 1 var(--font-interface); letter-spacing: .02em;\n  vertical-align: middle; user-select: none; text-decoration: none;\n}\n.theme-dark .orbit-person { background: hsl(var(--orbit-person-hue) 28% 26%); color: hsl(var(--orbit-person-hue) 65% 86%); }\nbutton.orbit-person { cursor: pointer; }\nbody button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px var(--background-modifier-border-hover); }\n.orbit-person:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 3px; }\n.orbit-person.is-selected { outline: 2px solid var(--interactive-accent); outline-offset: 3px; }\n.orbit-author-control { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline: 4px; }\n.orbit-author-chip { position: relative; display: inline-flex; align-items: center; }\n.orbit-author-remove {\n  display: inline-flex; align-items: center; justify-content: center;\n  width: 24px; height: 24px; min-width: 24px; padding: 0; margin-inline-start: -1px; border-radius: 50%; border: 1px solid transparent;\n  background: transparent; color: var(--text-faint); box-shadow: none; font: 600 14px / 1 var(--font-interface);\n  cursor: pointer; transition: color var(--orbit-ui-fast) ease;\n}\n.orbit-author-chip:hover .orbit-author-remove, .orbit-author-remove:focus-visible { color: var(--text-muted); }\n.orbit-author-remove:hover { color: var(--text-error); background: var(--background-modifier-hover); }\n.orbit-author-remove:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\n@media (prefers-reduced-motion: reduce) { .orbit-author-remove { transition: none; } }\n.orbit-author-control[hidden] { display: none !important; }\n.orbit-property-person .metadata-property-value > :not(.orbit-author-control) { display: none !important; }\n.orbit-property-person .metadata-property-value { min-height: 30px; }\n.orbit-mention .orbit-person-mention,\n.cm-content .orbit-mention-live {\n  display: inline; width: auto; height: auto; min-width: 0; padding: 0 6px;\n  border: 1px solid hsl(var(--orbit-person-hue) 45% 55% / 35%);\n  border-radius: 999px; vertical-align: baseline; line-height: inherit;\n  background: hsl(var(--orbit-person-hue) 60% 92%);\n  color: hsl(var(--orbit-person-hue) 65% 26%);\n  font: inherit; font-weight: 500; letter-spacing: normal;\n  white-space: normal; overflow-wrap: anywhere; box-decoration-break: clone; -webkit-box-decoration-break: clone;\n}\n.theme-dark .orbit-mention .orbit-person-mention,\n.theme-dark .cm-content .orbit-mention-live {\n  background: hsl(var(--orbit-person-hue) 30% 26%);\n  color: hsl(var(--orbit-person-hue) 70% 84%);\n}\n.orbit-mention .orbit-person-mention { user-select: text; }\n.cm-content .orbit-mention-pill { cursor: pointer; user-select: none; }\n.orbit-mention .orbit-person-mention:hover,\n.cm-content .orbit-mention-pill:hover { border-color: hsl(var(--orbit-person-hue) 55% 50% / 70%); filter: none; box-shadow: none; }\n.orbit-person-cjk { font-size: 12px; letter-spacing: 0; }\n.orbit-person:where(.orbit-person-large) { width: 40px; height: 40px; min-width: 40px; font-size: 15px; }\nbody .orbit-member-option { display: flex; align-items: center; gap: 10px; padding: 8px; }\n.orbit-member-option small { color: var(--text-muted); }\n\nbody .orbit-mention .orbit-person-mention.orbit-mention-all,\nbody .cm-content .orbit-mention-live.orbit-mention-all,\nbody .orbit-person.orbit-mention-all-avatar {\n  border-color: hsla(var(--interactive-accent-hsl), .45);\n  background: hsla(var(--interactive-accent-hsl), .15);\n  color: var(--text-accent);\n}\nbody .orbit-mention .orbit-person-mention.orbit-mention-all:hover,\nbody .cm-content .orbit-mention-pill.orbit-mention-all:hover { border-color: var(--interactive-accent); }\nbody .orbit-mention-all-avatar svg { width: 14px; height: 14px; }\nbody .orbit-ui-entry-lead > .orbit-person { width: var(--orbit-ui-avatar-l, 24px); height: var(--orbit-ui-avatar-l, 24px); min-width: var(--orbit-ui-avatar-l, 24px); font-size: calc(var(--orbit-ui-avatar-l, 24px) * .4); }\nbody .orbit-ui-entry-lead > .orbit-person.orbit-person-cjk { font-size: calc(var(--orbit-ui-avatar-l, 24px) * .44); }\nbody .orbit-ui-composer-lead > .orbit-person { width: var(--orbit-ui-avatar-m, 20px); height: var(--orbit-ui-avatar-m, 20px); min-width: var(--orbit-ui-avatar-m, 20px); font-size: calc(var(--orbit-ui-avatar-m, 20px) * .4); }\nbody .orbit-ui-composer-lead > .orbit-person.orbit-person-cjk { font-size: calc(var(--orbit-ui-avatar-m, 20px) * .475); }\nbody :is(.orbit-person, .orbit-author-chip, .orbit-author-remove, .orbit-mention .orbit-person-mention, .cm-content .orbit-mention-live, .orbit-member-option)[hidden] { display: none; }\n";
 },
 "orbit-core/styles/controls.css": (module, exports) => {
-module.exports = "body :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon) { --orbit-ui-tone: var(--mono-rgb-100, 120, 120, 120); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"blue\"] { --orbit-ui-tone: var(--color-blue-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"cyan\"] { --orbit-ui-tone: var(--color-cyan-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"green\"] { --orbit-ui-tone: var(--color-green-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"yellow\"] { --orbit-ui-tone: var(--color-yellow-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"orange\"] { --orbit-ui-tone: var(--color-orange-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"red\"] { --orbit-ui-tone: var(--color-red-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"purple\"] { --orbit-ui-tone: var(--color-purple-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"pink\"] { --orbit-ui-tone: var(--color-pink-rgb); }\n\nbody .orbit-ui-chip {\n  --orbit-ui-chip-ink: color-mix(in srgb, rgb(var(--orbit-ui-tone)) 55%, var(--text-normal));\n  --orbit-ui-chip-edge: rgba(var(--orbit-ui-tone), .35);\n  display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-2); box-sizing: border-box;\n  min-width: 0; max-width: 100%; height: 20px; padding: 0 var(--orbit-ui-space-4); border-radius: var(--orbit-ui-radius-pill);\n  background: rgba(var(--orbit-ui-tone), .12); color: var(--orbit-ui-chip-ink);\n  font: var(--orbit-ui-weight-strong) var(--orbit-ui-text-xs) / 1 var(--font-interface); white-space: nowrap; vertical-align: middle;\n}\nbody .orbit-ui-chip:is([data-tone=\"gray\"], :not([data-tone])) { background: var(--orbit-ui-hover); color: var(--text-muted); }\nbody .orbit-ui-chip[data-tone=\"accent\"] {\n  --orbit-ui-chip-ink: var(--text-accent); --orbit-ui-chip-edge: hsla(var(--interactive-accent-hsl), .35);\n  background: hsla(var(--interactive-accent-hsl), .14); color: var(--orbit-ui-chip-ink);\n}\nbody .orbit-ui-chip[data-tone=\"hex\"] { --orbit-ui-chip-edge: color-mix(in srgb, var(--orbit-ui-chip-ink) 22%, transparent); box-shadow: inset 0 0 0 1px var(--orbit-ui-chip-edge); }\nbody .orbit-ui-chip.mod-outline[data-tone] { background: transparent; box-shadow: inset 0 0 0 1px var(--orbit-ui-chip-edge); }\nbody .orbit-ui-chip.mod-small { height: 18px; padding: 0 var(--orbit-ui-space-3); font-size: 11px; font-weight: var(--orbit-ui-weight-medium); }\nbody .orbit-ui-chip-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-chip .orbit-ui-chip-icon > svg { width: var(--orbit-ui-icon-xs); height: var(--orbit-ui-icon-xs); }\nbody .orbit-ui-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }\n@supports (color: oklch(from red l c h)) {\n  body .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) min(l, .47) c h); }\n  body.theme-dark .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) max(l, .78) c h); }\n  body .orbit-ui-chip[data-tone=\"accent\"] { --orbit-ui-chip-ink: oklch(from hsl(var(--interactive-accent-hsl)) min(l, .47) c h); }\n  body.theme-dark .orbit-ui-chip[data-tone=\"accent\"] { --orbit-ui-chip-ink: oklch(from hsl(var(--interactive-accent-hsl)) max(l, .78) c h); }\n}\n\nbody .orbit-ui-dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: rgb(var(--orbit-ui-tone)); }\nbody .orbit-ui-dot:is([data-tone=\"accent\"], :not([data-tone])) { background: var(--interactive-accent); }\nbody .orbit-ui-dot[data-tone=\"gray\"] { background: var(--text-faint); }\n\nbody .orbit-ui-kind {\n  display: inline-flex; flex: none; align-items: center; justify-content: center;\n  width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); color: rgb(var(--orbit-ui-tone));\n}\nbody .orbit-ui-kind > svg { width: 15px; height: 15px; }\nbody .orbit-ui-kind[data-tone=\"gray\"] { color: var(--text-muted); }\nbody .orbit-ui-kind[data-tone=\"accent\"] { color: var(--interactive-accent); }\nbody .orbit-ui-kind[data-tone=\"red\"] { color: var(--text-error); }\nbody .orbit-ui-rows.mod-compact .orbit-ui-kind { width: var(--orbit-ui-icon-s); height: var(--orbit-ui-icon-s); }\nbody .orbit-ui-rows.mod-compact .orbit-ui-kind > svg { width: 13px; height: 13px; }\n\nbody button.orbit-ui-btn.orbit-ui-menu-button { justify-content: flex-start; max-width: 100%; }\nbody button.orbit-ui-btn.orbit-ui-menu-button.is-placeholder > .orbit-ui-btn-label { color: var(--text-faint); }\nhtml body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button { color: var(--text-normal); font-weight: var(--orbit-ui-weight-medium); }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button > svg.orbit-ui-btn-trail { opacity: 0; transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease), opacity var(--orbit-ui-feedback) ease; }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button:is(:hover, :focus-visible, [aria-expanded=\"true\"]):not(:disabled) > svg.orbit-ui-btn-trail { opacity: 1; }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button:disabled { opacity: 1; color: var(--text-normal); cursor: default; }\nbody .orbit-ui-menu-button-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; color: var(--text-muted); }\nbody .orbit-ui-menu-button-icon > svg { width: var(--orbit-ui-icon-s); height: var(--orbit-ui-icon-s); }\nbody :is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon)[data-tone]:not([data-tone=\"gray\"]) { color: rgb(var(--orbit-ui-tone)); }\nbody :is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon)[data-tone=\"accent\"] { color: var(--interactive-accent); }\n\nbody .orbit-ui-menu { --no-tooltip: true; gap: var(--orbit-ui-space-1); min-width: max(180px, var(--orbit-ui-menu-anchor-width, 0px)); }\nbody input.orbit-ui-menu-search {\n  box-sizing: border-box; width: 100%; height: var(--orbit-ui-control); margin: 0 0 var(--orbit-ui-space-1); padding: 0 var(--orbit-ui-space-4);\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-raised); box-shadow: none;\n  color: var(--text-normal); font: 400 var(--orbit-ui-text-m) / 1 var(--font-interface);\n  transition: border-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody input.orbit-ui-menu-search::placeholder { color: var(--text-faint); }\nbody input.orbit-ui-menu-search::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }\nbody input.orbit-ui-menu-search:focus-visible { border-color: var(--orbit-ui-focus-color); outline: none; box-shadow: var(--orbit-ui-focus-ring); }\nbody .orbit-ui-menu-list { display: flex; flex-direction: column; max-height: 320px; overflow-y: auto; overscroll-behavior: contain; }\nbody .orbit-ui-menu-option {\n  display: flex; align-items: center; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0; min-height: var(--orbit-ui-control-l);\n  padding: 0 var(--orbit-ui-space-4); border-radius: var(--orbit-ui-radius-s); color: var(--text-normal);\n  font: 400 var(--orbit-ui-text-m) / 1.3 var(--font-interface); cursor: pointer; user-select: none;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-menu-option.is-active { background-color: var(--orbit-ui-hover); }\nbody .orbit-ui-menu-option:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody .orbit-ui-menu-option[aria-disabled=\"true\"] { opacity: .5; cursor: not-allowed; }\nbody .orbit-ui-menu-option-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: var(--orbit-ui-icon-m); color: var(--text-muted); }\nbody .orbit-ui-menu-option-icon > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-menu-option-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody .orbit-ui-menu-option-hint { flex: none; color: var(--text-faint); font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; }\nbody .orbit-ui-menu-option-check { display: inline-flex; flex: none; color: var(--text-accent); opacity: 0; }\nbody .orbit-ui-menu-option-check > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-menu-option[aria-selected=\"true\"] > .orbit-ui-menu-option-check { opacity: 1; }\nbody .orbit-ui-menu-empty { padding: var(--orbit-ui-space-4); color: var(--text-muted); font-size: var(--orbit-ui-text-s); }\n\nbody .orbit-ui-banner {\n  --orbit-ui-tone: var(--color-blue-rgb);\n  display: flex; align-items: flex-start; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0;\n  padding: var(--orbit-ui-space-4) var(--orbit-ui-inset); border-radius: var(--orbit-ui-radius-s);\n  background: rgba(var(--orbit-ui-tone), .08); box-shadow: inset 3px 0 0 rgba(var(--orbit-ui-tone), .7);\n  color: var(--text-normal); font-size: var(--orbit-ui-text-m); line-height: 1.45;\n}\nbody .orbit-ui-banner[data-tone=\"warning\"] { --orbit-ui-tone: var(--color-orange-rgb); }\nbody .orbit-ui-banner[data-tone=\"error\"] { --orbit-ui-tone: var(--color-red-rgb); }\nbody .orbit-ui-banner[data-tone=\"success\"] { --orbit-ui-tone: var(--color-green-rgb); }\nbody .orbit-ui-banner-icon { display: inline-flex; flex: none; margin-top: 1px; color: rgb(var(--orbit-ui-tone)); }\nbody .orbit-ui-banner-icon > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-banner-body { display: flex; flex: 1 1 auto; flex-direction: column; gap: var(--orbit-ui-space-1); min-width: 0; overflow-wrap: anywhere; }\nbody .orbit-ui-banner-line + .orbit-ui-banner-line, body .orbit-ui-banner-fix { color: var(--text-muted); font-size: var(--orbit-ui-text-s); }\nbody .orbit-ui-banner-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-3); padding-top: var(--orbit-ui-space-2); }\nbody .orbit-ui-banner > button.orbit-ui-icon-btn.orbit-ui-banner-close { margin: -3px -6px -3px 0; }\n\nbody .orbit-ui-error-state {\n  display: flex; flex-direction: column; align-items: center; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0;\n  padding: var(--orbit-ui-space-9) var(--orbit-ui-space-6); color: var(--text-muted); font-size: var(--orbit-ui-text-m); line-height: 1.5; text-align: center;\n}\nbody .orbit-ui-error-state-icon { display: inline-flex; color: var(--text-error); }\nbody .orbit-ui-error-state-icon > svg { width: 22px; height: 22px; }\nbody .orbit-ui-error-state-title { margin: 0; color: var(--text-normal); font-weight: var(--orbit-ui-weight-strong); }\nbody .orbit-ui-error-state-text { max-width: 32em; margin: 0; overflow-wrap: anywhere; }\nbody div.orbit-ui-error-state > button.orbit-ui-btn { margin-top: var(--orbit-ui-space-2); }\nbody .orbit-ui-error-state-details { max-width: min(100%, 40em); color: var(--text-muted); font-size: var(--orbit-ui-text-s); text-align: start; }\nbody summary.orbit-ui-error-state-summary {\n  display: inline-flex; align-items: center; padding: 0 var(--orbit-ui-space-2); border-radius: var(--orbit-ui-radius-xs);\n  color: var(--text-muted); font-size: var(--orbit-ui-text-s); list-style: none; cursor: pointer;\n}\nbody summary.orbit-ui-error-state-summary::-webkit-details-marker { display: none; }\nbody summary.orbit-ui-error-state-summary::after {\n  content: \"\"; box-sizing: border-box; width: 5px; height: 5px; margin-inline-start: var(--orbit-ui-space-3);\n  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1px) rotate(45deg);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody details[open] > summary.orbit-ui-error-state-summary::after { transform: translateY(1px) rotate(225deg); }\nbody summary.orbit-ui-error-state-summary:hover { color: var(--text-normal); }\nbody summary.orbit-ui-error-state-summary:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-error-state-trace { margin-top: var(--orbit-ui-space-2); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }\n\nbody button.orbit-ui-icon-btn.orbit-ui-freshness > .orbit-ui-freshness-dot {\n  position: absolute; top: 4px; inset-inline-start: 18px; width: 6px; height: 6px; border-radius: 50%;\n  background: var(--text-faint); box-shadow: 0 0 0 2px var(--orbit-ui-badge-ring, var(--background-primary)); opacity: 0; pointer-events: none;\n}\nbody button.orbit-ui-icon-btn.mod-small.orbit-ui-freshness > .orbit-ui-freshness-dot { top: 3px; inset-inline-start: 15px; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness:is([data-state=\"stale\"], [data-state=\"offline\"], [data-state=\"limited\"], [data-state=\"error\"], [data-state=\"waiting\"]) > .orbit-ui-freshness-dot { opacity: 1; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"stale\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-yellow-rgb)); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"limited\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-orange-rgb)); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"error\"] > .orbit-ui-freshness-dot { background: var(--text-error); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"waiting\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-blue-rgb)); }\nhtml body button.orbit-ui-icon-btn.mod-expand.orbit-ui-freshness[data-state=\"error\"] { color: var(--text-error); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] { cursor: progress; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] > svg { transform-origin: center; animation: orbit-ui-spin 700ms linear var(--orbit-ui-busy-delay) infinite; }\n\nbody button.orbit-ui-new-items {\n  display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-2); box-sizing: border-box; min-width: 0; height: 20px;\n  margin: 0; padding: 0 var(--orbit-ui-space-3); border: 0; border-radius: var(--orbit-ui-radius-xs);\n  background: var(--orbit-ui-accent-soft); box-shadow: none; color: var(--orbit-ui-new-items-ink, var(--text-accent));\n  font: var(--orbit-ui-weight-strong) var(--orbit-ui-text-xs) / 1 var(--font-interface); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-new-items:hover { background: var(--orbit-ui-accent-soft-hover); }\nbody button.orbit-ui-new-items:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-new-items-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-new-items-icon > svg { width: var(--orbit-ui-icon-xs); height: var(--orbit-ui-icon-xs); }\n@supports (color: oklch(from red l c h)) {\n  body button.orbit-ui-new-items { --orbit-ui-new-items-ink: oklch(from hsl(var(--interactive-accent-hsl)) min(l, .47) c h); }\n  body.theme-dark button.orbit-ui-new-items { --orbit-ui-new-items-ink: oklch(from hsl(var(--interactive-accent-hsl)) max(l, .78) c h); }\n}\n\nbody .orbit-ui-person-chip {\n  display: inline-flex; align-items: center; gap: var(--orbit-ui-space-3); box-sizing: border-box; min-width: 0; max-width: 100%;\n  color: var(--text-normal); font: var(--orbit-ui-weight-medium) var(--orbit-ui-text-m) / 1.2 var(--font-interface); vertical-align: middle;\n}\nbody .orbit-ui-person-chip:not(.mod-action) { min-height: var(--orbit-ui-control); }\nbody .orbit-ui-person-chip.mod-removable { height: var(--orbit-ui-control); padding: 0 var(--orbit-ui-space-1) 0 3px; border-radius: var(--orbit-ui-radius-pill); background: var(--orbit-ui-hover); font-weight: 400; }\nbody .orbit-ui-person-chip-avatar { display: inline-flex; flex: none; }\nbody .orbit-ui-person-chip .orbit-ui-person-chip-avatar > * { width: 22px; height: 22px; min-width: 22px; font-size: 9px; }\nbody .orbit-ui-person-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody .orbit-ui-person-chip-note { flex: none; color: var(--text-muted); font-size: var(--orbit-ui-text-s); font-weight: 400; }\nhtml body button.orbit-ui-btn.mod-quiet.orbit-ui-person-chip-open { gap: var(--orbit-ui-space-3); max-width: 100%; padding-inline: var(--orbit-ui-space-2) var(--orbit-ui-space-4); color: var(--text-normal); }\n\nbody .orbit-ui-mark {\n  display: inline-flex; flex: none; align-items: center; gap: 3px; min-width: 0; color: inherit;\n  font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; white-space: nowrap;\n}\nbody button.orbit-ui-mark {\n  height: 20px; margin: 0 -3px; padding: 0 3px; border: 0; border-radius: var(--orbit-ui-radius-xs); background: transparent; box-shadow: none;\n  font: inherit; font-size: var(--orbit-ui-text-s); cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-mark:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-mark:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\nbody .orbit-ui-mark-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-mark-icon > svg { width: 13px; height: 13px; }\nbody .orbit-ui-mark[data-tone=\"muted\"] { color: var(--text-muted); }\nbody .orbit-ui-mark[data-tone=\"accent\"] { color: var(--text-accent); }\nbody .orbit-ui-mark[data-tone=\"success\"] { color: rgb(var(--color-green-rgb)); }\nbody .orbit-ui-mark[data-tone=\"warning\"] { color: rgb(var(--color-orange-rgb)); }\nbody .orbit-ui-mark[data-tone=\"error\"] { color: var(--text-error); }\n\nbody .orbit-ui-action-bar { --no-tooltip: true; display: inline-flex; flex: none; align-items: center; gap: 1px; }\nbody .orbit-ui-action-bar > * { --no-tooltip: false; }\nbody .orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\nbody :is(:hover, :focus-within) > .orbit-ui-action-bar[data-reveal=\"hover\"], body .orbit-ui-action-bar[data-reveal=\"hover\"]:focus-within { opacity: 1; }\nbody .orbit-ui-action-host { position: relative; }\nbody .orbit-ui-action-bar.mod-float {\n  position: absolute; z-index: var(--orbit-ui-z-float); top: var(--orbit-ui-space-1); inset-inline-end: var(--orbit-ui-space-2); padding: var(--orbit-ui-space-1);\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-overlay-bg); box-shadow: var(--orbit-ui-elevation-2);\n}\n@media (hover: none) {\n  body .orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 1; }\n  body .orbit-ui-action-bar.mod-float { position: static; padding: 0; border-color: transparent; background: transparent; box-shadow: none; }\n}\n\nbody .orbit-ui-choices { --no-tooltip: true; display: flex; flex-direction: column; gap: var(--orbit-ui-space-3); min-width: 0; }\nbody button.orbit-ui-choice {\n  position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start; gap: var(--orbit-ui-space-5);\n  box-sizing: border-box; width: 100%; height: auto; min-width: 0; margin: 0; padding: var(--orbit-ui-space-4) var(--orbit-ui-space-6); overflow: hidden;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-normal); font: 400 var(--orbit-ui-text-m) / 1.45 var(--font-interface); text-align: start; white-space: normal; cursor: pointer;\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-choice:hover:not(:disabled) { border-color: var(--orbit-ui-border-strong); background: var(--orbit-ui-hover); }\nbody button.orbit-ui-choice.is-selected { border-color: hsla(var(--interactive-accent-hsl), .6); background: hsla(var(--interactive-accent-hsl), .07); }\nbody button.orbit-ui-choice.is-selected:hover:not(:disabled) { border-color: var(--interactive-accent); background: hsla(var(--interactive-accent-hsl), .1); }\nbody button.orbit-ui-choice:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody button.orbit-ui-choice:disabled { opacity: 1; cursor: default; }\nbody button.orbit-ui-choice:disabled:not(.is-selected) { opacity: .6; }\nbody .orbit-ui-choice-mark {\n  box-sizing: border-box; width: 16px; height: 16px; margin-top: 1px; border: 1.5px solid var(--text-faint); border-radius: 50%; background: var(--orbit-ui-surface);\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-choices.mod-multiple .orbit-ui-choice-mark { border-radius: var(--orbit-ui-radius-xs); }\nbody .orbit-ui-choice.is-selected > .orbit-ui-choice-mark { border-color: var(--interactive-accent); background: var(--interactive-accent); box-shadow: inset 0 0 0 3px var(--orbit-ui-surface); }\nbody .orbit-ui-choices.mod-multiple .orbit-ui-choice.is-selected > .orbit-ui-choice-mark { box-shadow: inset 0 0 0 2px var(--orbit-ui-surface); }\nbody .orbit-ui-choice:disabled:not(.is-selected) > .orbit-ui-choice-mark { border-style: dashed; }\nbody .orbit-ui-choice-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }\nbody .orbit-ui-choice-title { color: var(--text-normal); font-weight: var(--orbit-ui-weight-medium); overflow-wrap: anywhere; }\nbody .orbit-ui-choice-help { color: var(--text-muted); font-size: var(--orbit-ui-text-s); line-height: 1.4; }\nbody .orbit-ui-choice-extra { display: inline-flex; align-items: center; align-self: center; gap: var(--orbit-ui-space-4); color: var(--text-muted); font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; }\nbody .orbit-ui-choice-extra:empty { display: none; }\n\n@media (prefers-reduced-motion: reduce) {\n  body .orbit-ui-menu-option, body input.orbit-ui-menu-search, body button.orbit-ui-new-items, body button.orbit-ui-mark, body .orbit-ui-action-bar[data-reveal=\"hover\"],\n  body button.orbit-ui-choice, body .orbit-ui-choice-mark, body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button > svg.orbit-ui-btn-trail,\n  body summary.orbit-ui-error-state-summary::after { transition: none; }\n  body button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] > svg { animation-duration: 1.6s; }\n}\n\nbody :is(.orbit-ui-chip, .orbit-ui-dot, .orbit-ui-kind, .orbit-ui-menu-button-icon, .orbit-ui-menu, .orbit-ui-menu-list, .orbit-ui-menu-option, .orbit-ui-menu-option-icon,\n  .orbit-ui-menu-option-check, .orbit-ui-banner, .orbit-ui-banner-icon, .orbit-ui-banner-body, .orbit-ui-banner-actions, .orbit-ui-error-state, .orbit-ui-error-state-icon,\n  .orbit-ui-error-state-details, .orbit-ui-new-items-icon, .orbit-ui-person-chip, .orbit-ui-person-chip-avatar, .orbit-ui-mark, .orbit-ui-mark-icon, .orbit-ui-action-bar,\n  .orbit-ui-choices, .orbit-ui-choice-copy, .orbit-ui-choice-extra, .orbit-ui-chip-icon, button.orbit-ui-new-items, button.orbit-ui-choice, button.orbit-ui-mark, summary.orbit-ui-error-state-summary)[hidden] { display: none; }\n";
+module.exports = "body :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon) { --orbit-ui-tone: var(--mono-rgb-100, 120, 120, 120); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"blue\"] { --orbit-ui-tone: var(--color-blue-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"cyan\"] { --orbit-ui-tone: var(--color-cyan-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"green\"] { --orbit-ui-tone: var(--color-green-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"yellow\"] { --orbit-ui-tone: var(--color-yellow-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"orange\"] { --orbit-ui-tone: var(--color-orange-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"red\"] { --orbit-ui-tone: var(--color-red-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"purple\"] { --orbit-ui-tone: var(--color-purple-rgb); }\nbody :is(.orbit-ui-chip, .orbit-ui-kind, .orbit-ui-dot, .orbit-ui-menu-option-icon, .orbit-ui-menu-button-icon)[data-tone=\"pink\"] { --orbit-ui-tone: var(--color-pink-rgb); }\n\nbody .orbit-ui-chip {\n  --orbit-ui-chip-ink: color-mix(in srgb, rgb(var(--orbit-ui-tone)) 55%, var(--text-normal));\n  --orbit-ui-chip-edge: rgba(var(--orbit-ui-tone), .35);\n  display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-2); box-sizing: border-box;\n  min-width: 0; max-width: 100%; height: 20px; padding: 0 var(--orbit-ui-space-4); border-radius: var(--orbit-ui-radius-pill);\n  background: rgba(var(--orbit-ui-tone), .12); color: var(--orbit-ui-chip-ink);\n  font: var(--orbit-ui-weight-strong) var(--orbit-ui-text-xs) / 1 var(--font-interface); white-space: nowrap; vertical-align: middle;\n}\nbody .orbit-ui-chip:is([data-tone=\"gray\"], :not([data-tone])) { background: var(--orbit-ui-hover); color: var(--text-muted); }\nbody .orbit-ui-chip[data-tone=\"accent\"] {\n  --orbit-ui-chip-ink: var(--text-accent); --orbit-ui-chip-edge: hsla(var(--interactive-accent-hsl), .35);\n  background: hsla(var(--interactive-accent-hsl), .14); color: var(--orbit-ui-chip-ink);\n}\nbody .orbit-ui-chip[data-tone=\"hex\"] { --orbit-ui-chip-edge: color-mix(in srgb, var(--orbit-ui-chip-ink) 22%, transparent); box-shadow: inset 0 0 0 1px var(--orbit-ui-chip-edge); }\nbody .orbit-ui-chip.mod-outline[data-tone] { background: transparent; box-shadow: inset 0 0 0 1px var(--orbit-ui-chip-edge); }\nbody .orbit-ui-chip.mod-small { height: 18px; padding: 0 var(--orbit-ui-space-3); font-size: 11px; font-weight: var(--orbit-ui-weight-medium); }\nbody .orbit-ui-chip-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-chip .orbit-ui-chip-icon > svg { width: var(--orbit-ui-icon-xs); height: var(--orbit-ui-icon-xs); }\nbody .orbit-ui-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }\nbody .orbit-ui-agent-tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-2); min-width: 0; max-width: 100%; vertical-align: middle; }\n@supports (color: oklch(from red l c h)) {\n  body .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) min(l, .47) c h); }\n  body.theme-dark .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) max(l, .78) c h); }\n  body .orbit-ui-chip[data-tone=\"accent\"] { --orbit-ui-chip-ink: oklch(from hsl(var(--interactive-accent-hsl)) min(l, .47) c h); }\n  body.theme-dark .orbit-ui-chip[data-tone=\"accent\"] { --orbit-ui-chip-ink: oklch(from hsl(var(--interactive-accent-hsl)) max(l, .78) c h); }\n}\n\nbody .orbit-ui-dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: rgb(var(--orbit-ui-tone)); }\nbody .orbit-ui-dot:is([data-tone=\"accent\"], :not([data-tone])) { background: var(--interactive-accent); }\nbody .orbit-ui-dot[data-tone=\"gray\"] { background: var(--text-faint); }\n\nbody .orbit-ui-kind {\n  display: inline-flex; flex: none; align-items: center; justify-content: center;\n  width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); color: rgb(var(--orbit-ui-tone));\n}\nbody .orbit-ui-kind > svg { width: 15px; height: 15px; }\nbody .orbit-ui-kind[data-tone=\"gray\"] { color: var(--text-muted); }\nbody .orbit-ui-kind[data-tone=\"accent\"] { color: var(--interactive-accent); }\nbody .orbit-ui-kind[data-tone=\"red\"] { color: var(--text-error); }\nbody .orbit-ui-rows.mod-compact .orbit-ui-kind { width: var(--orbit-ui-icon-s); height: var(--orbit-ui-icon-s); }\nbody .orbit-ui-rows.mod-compact .orbit-ui-kind > svg { width: 13px; height: 13px; }\n\nbody button.orbit-ui-btn.orbit-ui-menu-button { justify-content: flex-start; max-width: 100%; }\nbody button.orbit-ui-btn.orbit-ui-menu-button.is-placeholder > .orbit-ui-btn-label { color: var(--text-faint); }\nhtml body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button { color: var(--text-normal); font-weight: var(--orbit-ui-weight-medium); }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button > svg.orbit-ui-btn-trail { opacity: 0; transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease), opacity var(--orbit-ui-feedback) ease; }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button:is(:hover, :focus-visible, [aria-expanded=\"true\"]):not(:disabled) > svg.orbit-ui-btn-trail { opacity: 1; }\nbody button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button:disabled { opacity: 1; color: var(--text-normal); cursor: default; }\nbody .orbit-ui-menu-button-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; color: var(--text-muted); }\nbody .orbit-ui-menu-button-icon > svg { width: var(--orbit-ui-icon-s); height: var(--orbit-ui-icon-s); }\nbody :is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon)[data-tone]:not([data-tone=\"gray\"]) { color: rgb(var(--orbit-ui-tone)); }\nbody :is(.orbit-ui-menu-button-icon, .orbit-ui-menu-option-icon)[data-tone=\"accent\"] { color: var(--interactive-accent); }\n\nbody .orbit-ui-menu { --no-tooltip: true; gap: var(--orbit-ui-space-1); min-width: max(180px, var(--orbit-ui-menu-anchor-width, 0px)); }\nbody input.orbit-ui-menu-search {\n  box-sizing: border-box; width: 100%; height: var(--orbit-ui-control); margin: 0 0 var(--orbit-ui-space-1); padding: 0 var(--orbit-ui-space-4);\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-raised); box-shadow: none;\n  color: var(--text-normal); font: 400 var(--orbit-ui-text-m) / 1 var(--font-interface);\n  transition: border-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody input.orbit-ui-menu-search::placeholder { color: var(--text-faint); }\nbody input.orbit-ui-menu-search::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }\nbody input.orbit-ui-menu-search:focus-visible { border-color: var(--orbit-ui-focus-color); outline: none; box-shadow: var(--orbit-ui-focus-ring); }\nbody .orbit-ui-menu-list { display: flex; flex-direction: column; max-height: 320px; overflow-y: auto; overscroll-behavior: contain; }\nbody .orbit-ui-menu-option {\n  display: flex; align-items: center; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0; min-height: var(--orbit-ui-control-l);\n  padding: 0 var(--orbit-ui-space-4); border-radius: var(--orbit-ui-radius-s); color: var(--text-normal);\n  font: 400 var(--orbit-ui-text-m) / 1.3 var(--font-interface); cursor: pointer; user-select: none;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-menu-option.is-active { background-color: var(--orbit-ui-hover); }\nbody .orbit-ui-menu-option:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody .orbit-ui-menu-option[aria-disabled=\"true\"] { opacity: .5; cursor: not-allowed; }\nbody .orbit-ui-menu-option-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: var(--orbit-ui-icon-m); color: var(--text-muted); }\nbody .orbit-ui-menu-option-icon > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-menu-option-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody .orbit-ui-menu-option-hint { flex: none; color: var(--text-faint); font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; }\nbody .orbit-ui-menu-option-check { display: inline-flex; flex: none; color: var(--text-accent); opacity: 0; }\nbody .orbit-ui-menu-option-check > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-menu-option[aria-selected=\"true\"] > .orbit-ui-menu-option-check { opacity: 1; }\nbody .orbit-ui-menu-empty { padding: var(--orbit-ui-space-4); color: var(--text-muted); font-size: var(--orbit-ui-text-s); }\n\nbody .orbit-ui-banner {\n  --orbit-ui-tone: var(--color-blue-rgb);\n  display: flex; align-items: flex-start; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0;\n  padding: var(--orbit-ui-space-4) var(--orbit-ui-inset); border-radius: var(--orbit-ui-radius-s);\n  background: rgba(var(--orbit-ui-tone), .08); box-shadow: inset 3px 0 0 rgba(var(--orbit-ui-tone), .7);\n  color: var(--text-normal); font-size: var(--orbit-ui-text-m); line-height: 1.45;\n}\nbody .orbit-ui-banner[data-tone=\"warning\"] { --orbit-ui-tone: var(--color-orange-rgb); }\nbody .orbit-ui-banner[data-tone=\"error\"] { --orbit-ui-tone: var(--color-red-rgb); }\nbody .orbit-ui-banner[data-tone=\"success\"] { --orbit-ui-tone: var(--color-green-rgb); }\nbody .orbit-ui-banner-icon { display: inline-flex; flex: none; margin-top: 1px; color: rgb(var(--orbit-ui-tone)); }\nbody .orbit-ui-banner-icon > svg { width: var(--orbit-ui-icon-m); height: var(--orbit-ui-icon-m); }\nbody .orbit-ui-banner-body { display: flex; flex: 1 1 auto; flex-direction: column; gap: var(--orbit-ui-space-1); min-width: 0; overflow-wrap: anywhere; }\nbody .orbit-ui-banner-line + .orbit-ui-banner-line, body .orbit-ui-banner-fix { color: var(--text-muted); font-size: var(--orbit-ui-text-s); }\nbody .orbit-ui-banner-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-3); padding-top: var(--orbit-ui-space-2); }\nbody .orbit-ui-banner > button.orbit-ui-icon-btn.orbit-ui-banner-close { margin: -3px -6px -3px 0; }\n\nbody .orbit-ui-error-state {\n  display: flex; flex-direction: column; align-items: center; gap: var(--orbit-ui-space-4); box-sizing: border-box; min-width: 0;\n  padding: var(--orbit-ui-space-9) var(--orbit-ui-space-6); color: var(--text-muted); font-size: var(--orbit-ui-text-m); line-height: 1.5; text-align: center;\n}\nbody .orbit-ui-error-state-icon { display: inline-flex; color: var(--text-error); }\nbody .orbit-ui-error-state-icon > svg { width: 22px; height: 22px; }\nbody .orbit-ui-error-state-title { margin: 0; color: var(--text-normal); font-weight: var(--orbit-ui-weight-strong); }\nbody .orbit-ui-error-state-text { max-width: 32em; margin: 0; overflow-wrap: anywhere; }\nbody div.orbit-ui-error-state > button.orbit-ui-btn { margin-top: var(--orbit-ui-space-2); }\nbody .orbit-ui-error-state-details { max-width: min(100%, 40em); color: var(--text-muted); font-size: var(--orbit-ui-text-s); text-align: start; }\nbody summary.orbit-ui-error-state-summary {\n  display: inline-flex; align-items: center; padding: 0 var(--orbit-ui-space-2); border-radius: var(--orbit-ui-radius-xs);\n  color: var(--text-muted); font-size: var(--orbit-ui-text-s); list-style: none; cursor: pointer;\n}\nbody summary.orbit-ui-error-state-summary::-webkit-details-marker { display: none; }\nbody summary.orbit-ui-error-state-summary::after {\n  content: \"\"; box-sizing: border-box; width: 5px; height: 5px; margin-inline-start: var(--orbit-ui-space-3);\n  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1px) rotate(45deg);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody details[open] > summary.orbit-ui-error-state-summary::after { transform: translateY(1px) rotate(225deg); }\nbody summary.orbit-ui-error-state-summary:hover { color: var(--text-normal); }\nbody summary.orbit-ui-error-state-summary:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-error-state-trace { margin-top: var(--orbit-ui-space-2); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }\n\nbody button.orbit-ui-icon-btn.orbit-ui-freshness > .orbit-ui-freshness-dot {\n  position: absolute; top: 4px; inset-inline-start: 18px; width: 6px; height: 6px; border-radius: 50%;\n  background: var(--text-faint); box-shadow: 0 0 0 2px var(--orbit-ui-badge-ring, var(--background-primary)); opacity: 0; pointer-events: none;\n}\nbody button.orbit-ui-icon-btn.mod-small.orbit-ui-freshness > .orbit-ui-freshness-dot { top: 3px; inset-inline-start: 15px; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness:is([data-state=\"stale\"], [data-state=\"offline\"], [data-state=\"limited\"], [data-state=\"error\"], [data-state=\"waiting\"]) > .orbit-ui-freshness-dot { opacity: 1; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"stale\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-yellow-rgb)); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"limited\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-orange-rgb)); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"error\"] > .orbit-ui-freshness-dot { background: var(--text-error); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"waiting\"] > .orbit-ui-freshness-dot { background: rgb(var(--color-blue-rgb)); }\nhtml body button.orbit-ui-icon-btn.mod-expand.orbit-ui-freshness[data-state=\"error\"] { color: var(--text-error); }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] { cursor: progress; }\nbody button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] > svg { transform-origin: center; animation: orbit-ui-spin 700ms linear var(--orbit-ui-busy-delay) infinite; }\n\nbody button.orbit-ui-new-items {\n  display: inline-flex; flex: none; align-items: center; gap: var(--orbit-ui-space-2); box-sizing: border-box; min-width: 0; height: 20px;\n  margin: 0; padding: 0 var(--orbit-ui-space-3); border: 0; border-radius: var(--orbit-ui-radius-xs);\n  background: var(--orbit-ui-accent-soft); box-shadow: none; color: var(--orbit-ui-new-items-ink, var(--text-accent));\n  font: var(--orbit-ui-weight-strong) var(--orbit-ui-text-xs) / 1 var(--font-interface); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-new-items:hover { background: var(--orbit-ui-accent-soft-hover); }\nbody button.orbit-ui-new-items:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-new-items-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-new-items-icon > svg { width: var(--orbit-ui-icon-xs); height: var(--orbit-ui-icon-xs); }\n@supports (color: oklch(from red l c h)) {\n  body button.orbit-ui-new-items { --orbit-ui-new-items-ink: oklch(from hsl(var(--interactive-accent-hsl)) min(l, .47) c h); }\n  body.theme-dark button.orbit-ui-new-items { --orbit-ui-new-items-ink: oklch(from hsl(var(--interactive-accent-hsl)) max(l, .78) c h); }\n}\n\nbody .orbit-ui-person-chip {\n  display: inline-flex; align-items: center; gap: var(--orbit-ui-space-3); box-sizing: border-box; min-width: 0; max-width: 100%;\n  color: var(--text-normal); font: var(--orbit-ui-weight-medium) var(--orbit-ui-text-m) / 1.2 var(--font-interface); vertical-align: middle;\n}\nbody .orbit-ui-person-chip:not(.mod-action) { min-height: var(--orbit-ui-control); }\nbody .orbit-ui-person-chip.mod-removable { height: var(--orbit-ui-control); padding: 0 var(--orbit-ui-space-1) 0 3px; border-radius: var(--orbit-ui-radius-pill); background: var(--orbit-ui-hover); font-weight: 400; }\nbody .orbit-ui-person-chip-avatar { display: inline-flex; flex: none; }\nbody .orbit-ui-person-chip .orbit-ui-person-chip-avatar > * { width: 22px; height: 22px; min-width: 22px; font-size: 9px; }\nbody .orbit-ui-person-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody .orbit-ui-person-chip-note { flex: none; color: var(--text-muted); font-size: var(--orbit-ui-text-s); font-weight: 400; }\nhtml body button.orbit-ui-btn.mod-quiet.orbit-ui-person-chip-open { gap: var(--orbit-ui-space-3); max-width: 100%; padding-inline: var(--orbit-ui-space-2) var(--orbit-ui-space-4); color: var(--text-normal); }\n\nbody .orbit-ui-mark {\n  display: inline-flex; flex: none; align-items: center; gap: 3px; min-width: 0; color: inherit;\n  font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; white-space: nowrap;\n}\nbody button.orbit-ui-mark {\n  height: 20px; margin: 0 -3px; padding: 0 3px; border: 0; border-radius: var(--orbit-ui-radius-xs); background: transparent; box-shadow: none;\n  font: inherit; font-size: var(--orbit-ui-text-s); cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-mark:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-mark:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\nbody .orbit-ui-mark-icon { display: inline-flex; flex: none; }\nbody .orbit-ui-mark-icon > svg { width: 13px; height: 13px; }\nbody .orbit-ui-mark[data-tone=\"muted\"] { color: var(--text-muted); }\nbody .orbit-ui-mark[data-tone=\"accent\"] { color: var(--text-accent); }\nbody .orbit-ui-mark[data-tone=\"success\"] { color: rgb(var(--color-green-rgb)); }\nbody .orbit-ui-mark[data-tone=\"warning\"] { color: rgb(var(--color-orange-rgb)); }\nbody .orbit-ui-mark[data-tone=\"error\"] { color: var(--text-error); }\n\nbody .orbit-ui-action-bar { --no-tooltip: true; display: inline-flex; flex: none; align-items: center; gap: 1px; }\nbody .orbit-ui-action-bar > * { --no-tooltip: false; }\nbody .orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\nbody :is(:hover, :focus-within) > .orbit-ui-action-bar[data-reveal=\"hover\"], body .orbit-ui-action-bar[data-reveal=\"hover\"]:focus-within { opacity: 1; }\nbody .orbit-ui-action-host { position: relative; }\nbody .orbit-ui-action-bar.mod-float {\n  position: absolute; z-index: var(--orbit-ui-z-float); top: var(--orbit-ui-space-1); inset-inline-end: var(--orbit-ui-space-2); padding: var(--orbit-ui-space-1);\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-overlay-bg); box-shadow: var(--orbit-ui-elevation-2);\n}\n@media (hover: none) {\n  body .orbit-ui-action-bar[data-reveal=\"hover\"] { opacity: 1; }\n  body .orbit-ui-action-bar.mod-float { position: static; padding: 0; border-color: transparent; background: transparent; box-shadow: none; }\n}\n\nbody .orbit-ui-choices { --no-tooltip: true; display: flex; flex-direction: column; gap: var(--orbit-ui-space-3); min-width: 0; }\nbody button.orbit-ui-choice {\n  position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start; gap: var(--orbit-ui-space-5);\n  box-sizing: border-box; width: 100%; height: auto; min-width: 0; margin: 0; padding: var(--orbit-ui-space-4) var(--orbit-ui-space-6); overflow: hidden;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-normal); font: 400 var(--orbit-ui-text-m) / 1.45 var(--font-interface); text-align: start; white-space: normal; cursor: pointer;\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-choice:hover:not(:disabled) { border-color: var(--orbit-ui-border-strong); background: var(--orbit-ui-hover); }\nbody button.orbit-ui-choice.is-selected { border-color: hsla(var(--interactive-accent-hsl), .6); background: hsla(var(--interactive-accent-hsl), .07); }\nbody button.orbit-ui-choice.is-selected:hover:not(:disabled) { border-color: var(--interactive-accent); background: hsla(var(--interactive-accent-hsl), .1); }\nbody button.orbit-ui-choice:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody button.orbit-ui-choice:disabled { opacity: 1; cursor: default; }\nbody button.orbit-ui-choice:disabled:not(.is-selected) { opacity: .6; }\nbody .orbit-ui-choice-mark {\n  box-sizing: border-box; width: 16px; height: 16px; margin-top: 1px; border: 1.5px solid var(--text-faint); border-radius: 50%; background: var(--orbit-ui-surface);\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-choices.mod-multiple .orbit-ui-choice-mark { border-radius: var(--orbit-ui-radius-xs); }\nbody .orbit-ui-choice.is-selected > .orbit-ui-choice-mark { border-color: var(--interactive-accent); background: var(--interactive-accent); box-shadow: inset 0 0 0 3px var(--orbit-ui-surface); }\nbody .orbit-ui-choices.mod-multiple .orbit-ui-choice.is-selected > .orbit-ui-choice-mark { box-shadow: inset 0 0 0 2px var(--orbit-ui-surface); }\nbody .orbit-ui-choice:disabled:not(.is-selected) > .orbit-ui-choice-mark { border-style: dashed; }\nbody .orbit-ui-choice-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }\nbody .orbit-ui-choice-title { color: var(--text-normal); font-weight: var(--orbit-ui-weight-medium); overflow-wrap: anywhere; }\nbody .orbit-ui-choice-help { color: var(--text-muted); font-size: var(--orbit-ui-text-s); line-height: 1.4; }\nbody .orbit-ui-choice-extra { display: inline-flex; align-items: center; align-self: center; gap: var(--orbit-ui-space-4); color: var(--text-muted); font-size: var(--orbit-ui-text-s); font-variant-numeric: tabular-nums; }\nbody .orbit-ui-choice-extra:empty { display: none; }\n\n@media (prefers-reduced-motion: reduce) {\n  body .orbit-ui-menu-option, body input.orbit-ui-menu-search, body button.orbit-ui-new-items, body button.orbit-ui-mark, body .orbit-ui-action-bar[data-reveal=\"hover\"],\n  body button.orbit-ui-choice, body .orbit-ui-choice-mark, body button.orbit-ui-btn.mod-quiet.orbit-ui-menu-button > svg.orbit-ui-btn-trail,\n  body summary.orbit-ui-error-state-summary::after { transition: none; }\n  body button.orbit-ui-icon-btn.orbit-ui-freshness[data-state=\"loading\"] > svg { animation-duration: 1.6s; }\n}\n\nbody :is(.orbit-ui-chip, .orbit-ui-dot, .orbit-ui-kind, .orbit-ui-menu-button-icon, .orbit-ui-menu, .orbit-ui-menu-list, .orbit-ui-menu-option, .orbit-ui-menu-option-icon,\n  .orbit-ui-menu-option-check, .orbit-ui-banner, .orbit-ui-banner-icon, .orbit-ui-banner-body, .orbit-ui-banner-actions, .orbit-ui-error-state, .orbit-ui-error-state-icon,\n  .orbit-ui-error-state-details, .orbit-ui-new-items-icon, .orbit-ui-person-chip, .orbit-ui-person-chip-avatar, .orbit-ui-mark, .orbit-ui-mark-icon, .orbit-ui-action-bar,\n  .orbit-ui-choices, .orbit-ui-choice-copy, .orbit-ui-choice-extra, .orbit-ui-chip-icon, .orbit-ui-agent-tags, button.orbit-ui-new-items, button.orbit-ui-choice, button.orbit-ui-mark, summary.orbit-ui-error-state-summary)[hidden] { display: none; }\n";
 },
 "orbit-core/styles/overlay.css": (module, exports) => {
 module.exports = ".orbit-ui-overlay {\n  position: fixed;\n  z-index: var(--orbit-ui-z-overlay, var(--layer-menu, 65));\n  display: flex;\n  flex-direction: column;\n  box-sizing: border-box;\n  min-width: 180px;\n  max-width: calc(100vw - 16px);\n  max-height: calc(100vh - 16px);\n  padding: var(--orbit-ui-space-2, 4px);\n  overflow-y: auto;\n  overscroll-behavior: contain;\n  border: 1px solid var(--orbit-ui-border, var(--background-modifier-border));\n  border-radius: var(--orbit-ui-radius-m, 10px);\n  background-color: var(--orbit-ui-overlay-bg, var(--orbit-ui-pop-bg, var(--background-primary)));\n  box-shadow: var(--orbit-ui-elevation-3, var(--orbit-ui-shadow-pop));\n  color: var(--text-normal);\n  font: 400 var(--orbit-ui-text-m, 13px) / 1.4 var(--font-interface);\n  text-align: start;\n  transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n.orbit-ui-overlay:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -2px; }\n.orbit-ui-overlay[data-kind=\"tooltip\"] {\n  z-index: var(--orbit-ui-z-tooltip, var(--layer-tooltip, 70));\n  min-width: 0;\n  max-width: 280px;\n  padding: var(--orbit-ui-space-2, 4px) var(--orbit-ui-space-4, 8px);\n  border-radius: var(--orbit-ui-radius-s, 6px);\n  font-size: var(--orbit-ui-text-s, 12px);\n  line-height: 1.3;\n  pointer-events: none;\n}\n.orbit-ui-overlay.orbit-ui-confirm {\n  gap: var(--orbit-ui-space-4, 8px);\n  min-width: 220px;\n  max-width: min(320px, calc(100vw - 16px));\n  padding: var(--orbit-ui-space-6, 12px);\n}\n.orbit-ui-confirm-title { color: var(--text-normal); font-weight: var(--orbit-ui-weight-strong, 600); }\n.orbit-ui-confirm-text { color: var(--text-muted); font-size: var(--orbit-ui-text-s, 12px); line-height: 1.45; }\n.orbit-ui-confirm-actions {\n  display: flex;\n  justify-content: flex-end;\n  gap: var(--orbit-ui-space-4, 8px);\n  margin-top: var(--orbit-ui-space-2, 4px);\n}\n.orbit-ui-toasts {\n  position: fixed;\n  inset-inline-end: var(--orbit-ui-space-7, 16px);\n  inset-block-end: var(--orbit-ui-space-10, 32px);\n  z-index: var(--layer-notice, 60);\n  display: flex;\n  flex-direction: column;\n  align-items: flex-end;\n  gap: var(--orbit-ui-space-4, 8px);\n  max-width: min(360px, calc(100vw - 32px));\n  pointer-events: none;\n}\n.orbit-ui-toast {\n  display: flex;\n  align-items: center;\n  gap: var(--orbit-ui-space-4, 8px);\n  box-sizing: border-box;\n  max-width: 100%;\n  min-height: var(--orbit-ui-control-l, 32px);\n  padding: var(--orbit-ui-space-2, 4px) var(--orbit-ui-space-2, 4px) var(--orbit-ui-space-2, 4px) var(--orbit-ui-space-6, 12px);\n  border: 1px solid var(--orbit-ui-border, var(--background-modifier-border));\n  border-radius: var(--orbit-ui-radius-m, 10px);\n  background-color: var(--orbit-ui-overlay-bg, var(--orbit-ui-pop-bg, var(--background-primary)));\n  box-shadow: var(--orbit-ui-elevation-2, var(--orbit-ui-shadow-pop));\n  color: var(--text-normal);\n  font: 400 var(--orbit-ui-text-m, 13px) / 1.4 var(--font-interface);\n  pointer-events: auto;\n  transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n.orbit-ui-toast.is-leaving { opacity: 0; transform: translateY(4px); }\n.orbit-ui-toast-icon { display: inline-flex; flex: none; color: var(--text-muted); }\nbody .orbit-ui-toast-icon > svg { width: var(--orbit-ui-icon-m, 16px); height: var(--orbit-ui-icon-m, 16px); }\n.orbit-ui-toast[data-tone=\"success\"] > .orbit-ui-toast-icon { color: var(--color-green); }\n.orbit-ui-toast[data-tone=\"warning\"] > .orbit-ui-toast-icon { color: var(--color-orange); }\n.orbit-ui-toast[data-tone=\"error\"] > .orbit-ui-toast-icon { color: var(--text-error); }\n.orbit-ui-toast-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }\n@starting-style {\n  .orbit-ui-overlay { opacity: 0; transform: translateY(4px); }\n  .orbit-ui-overlay[data-side=\"top\"] { transform: translateY(-4px); }\n  .orbit-ui-toast { opacity: 0; transform: translateY(4px); }\n}\n@media (prefers-reduced-motion: reduce) {\n  .orbit-ui-overlay, .orbit-ui-toast { transition: none; }\n}\n:is(.orbit-ui-overlay, .orbit-ui-toasts, .orbit-ui-toast, .orbit-ui-toast-icon, .orbit-ui-confirm-actions)[hidden] { display: none; }\n";
@@ -2637,7 +2749,7 @@ module.exports = ".orbit-ui-card {\n  position: relative; min-width: 0; padding:
 module.exports = "body .modal.orbit-ui-modal {\n  display: flex; flex-direction: column; width: min(var(--orbit-ui-modal-width, 760px), calc(100vw - 48px));\n  max-width: none; max-height: min(88vh, 960px); padding: 0; overflow: hidden; border-radius: var(--orbit-ui-radius-l);\n}\n.modal.orbit-ui-modal.mod-narrow { --orbit-ui-modal-width: 520px; }\n.modal.orbit-ui-modal.mod-wide { --orbit-ui-modal-width: 920px; }\n.modal.orbit-ui-modal > :is(.modal-close-button, .modal-header-button) { top: 14px; inset-inline-end: 14px; }\n.modal.orbit-ui-modal > .modal-header, .modal.orbit-ui-modal > .modal-title { padding: 20px 56px 0 24px; margin: 0; }\n.modal.orbit-ui-modal .modal-title { font: 650 18px / 1.35 var(--font-interface); letter-spacing: -.01em; overflow-wrap: anywhere; }\n.modal.orbit-ui-modal > .modal-content { flex: 1 1 auto; min-height: 0; padding: 14px 24px 20px; overflow-y: auto; }\n.orbit-ui-modal-hero { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }\n.orbit-ui-modal-section { display: flex; flex-direction: column; gap: 8px; padding-top: var(--orbit-ui-section-gap); margin-top: var(--orbit-ui-section-gap); border-top: 1px solid var(--orbit-ui-border); }\n.orbit-ui-modal-section:first-child { padding-top: 0; margin-top: 0; border-top: 0; }\n.orbit-ui-modal-section-title { margin: 0; color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; }\n.orbit-ui-modal-footer {\n  position: sticky; bottom: -20px; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;\n  margin: 20px -24px -20px; padding: 12px 24px; border-top: 1px solid var(--orbit-ui-border); background: var(--orbit-ui-surface);\n}\n.orbit-ui-modal-footer > .orbit-ui-spacer { flex: 1 1 auto; }\n.orbit-ui-modal-footer > button.orbit-ui-btn.mod-quiet:first-child,\n.orbit-ui-modal-footer > :first-child > button.orbit-ui-btn.mod-quiet:first-child { margin-inline-start: -12px; }\n.orbit-ui-modal-footer > button.orbit-ui-btn.mod-quiet.mod-small:first-child,\n.orbit-ui-modal-footer > :first-child > button.orbit-ui-btn.mod-quiet.mod-small:first-child { margin-inline-start: -9px; }\n\n.orbit-ui-props { display: grid; grid-template-columns: var(--orbit-ui-label-width) minmax(0, 1fr); gap: 8px 12px; align-items: start; margin: 0; }\n.orbit-ui-props > dt { margin: 0; padding-block: calc((var(--orbit-ui-line) - 20px) / 2); color: var(--text-muted); font-size: 12.5px; line-height: 20px; overflow-wrap: anywhere; }\n.orbit-ui-props > dd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; min-height: var(--orbit-ui-line); margin: 0; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }\n.orbit-ui-prop-text { padding-block: calc((var(--orbit-ui-line) - 20px) / 2); line-height: 20px; overflow-wrap: anywhere; }\n.orbit-ui-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; }\n.orbit-ui-field-label { color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); }\n.orbit-ui-field-help { color: var(--text-faint); font-size: 12px; line-height: 1.4; }\nbody .orbit-ui-field input:not([type=\"checkbox\"]):not([type=\"radio\"]), .orbit-ui-field select, .orbit-ui-field textarea { width: 100%; min-height: 32px; margin: 0; border-radius: var(--orbit-ui-radius-s); }\n.orbit-ui-field textarea { min-height: 88px; resize: vertical; line-height: 1.5; }\n.orbit-ui-form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px; }\n.orbit-ui-form-grid > .is-wide { grid-column: 1 / -1; }\nbody :is(.modal.orbit-ui-modal, .orbit-ui-modal-hero, .orbit-ui-modal-section, .orbit-ui-modal-footer, .orbit-ui-props, .orbit-ui-field, .orbit-ui-form-grid)[hidden] { display: none; }\n";
 },
 "orbit-core/styles/panel.css": (module, exports) => {
-module.exports = "body button.orbit-ui-btn {\n  --orbit-ui-btn-h: var(--orbit-ui-control);\n  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px;\n  height: var(--orbit-ui-btn-h); min-width: 0; padding: 0 12px; margin: 0;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s);\n  background: var(--orbit-ui-raised); color: var(--text-normal); box-shadow: var(--orbit-ui-shadow-xs);\n  font: 500 13px / 1 var(--font-interface); white-space: nowrap; cursor: pointer; -webkit-user-select: none; user-select: none;\n  transition: background-color var(--orbit-ui-feedback) ease, border-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease,\n    box-shadow var(--orbit-ui-feedback) ease, opacity var(--orbit-ui-feedback) ease, transform var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-btn:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-raised-hover); border-color: var(--orbit-ui-border-strong); }\nbody button.orbit-ui-btn:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-raised-active); box-shadow: none; transform: translateY(.5px); }\nbody button.orbit-ui-btn:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\nbody button.orbit-ui-btn:is(:disabled, [aria-disabled=\"true\"]) { opacity: .5; box-shadow: none; cursor: not-allowed; }\nbody button.orbit-ui-btn svg { flex: 0 0 auto; width: 14px; height: 14px; }\n.orbit-ui-btn-label { min-width: 0; overflow: hidden; line-height: 1.4; text-overflow: ellipsis; }\nbody button.orbit-ui-btn.mod-primary {\n  border-color: transparent; color: var(--text-on-accent); box-shadow: var(--orbit-ui-shadow-xs);\n  background: linear-gradient(color-mix(in srgb, var(--text-on-accent) 16%, transparent) 0 1px, transparent 1px) var(--interactive-accent);\n}\nbody button.orbit-ui-btn.mod-primary:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, var(--interactive-accent) 88%, var(--text-normal)); border-color: transparent; }\nbody button.orbit-ui-btn.mod-primary:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, var(--interactive-accent) 80%, var(--text-normal)); }\nbody button.orbit-ui-btn.mod-quiet { border-color: transparent; background: transparent; color: var(--text-muted); box-shadow: none; }\nbody button.orbit-ui-btn.mod-quiet:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-hover); border-color: transparent; color: var(--text-normal); }\nbody button.orbit-ui-btn.mod-quiet:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-press); }\nbody button.orbit-ui-btn.mod-danger { color: var(--text-error); }\nbody button.orbit-ui-btn.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: rgba(var(--color-red-rgb), .08); border-color: rgba(var(--color-red-rgb), .35); color: var(--text-error); }\nbody button.orbit-ui-btn.mod-danger:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: rgba(var(--color-red-rgb), .14); }\nbody button.orbit-ui-btn.mod-quiet.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { border-color: transparent; }\nbody button.orbit-ui-btn.mod-primary.mod-danger { background-color: rgb(var(--color-red-rgb)); color: var(--text-on-accent); }\nbody button.orbit-ui-btn.mod-primary.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, rgb(var(--color-red-rgb)) 88%, var(--text-normal)); border-color: transparent; color: var(--text-on-accent); }\nbody button.orbit-ui-btn.mod-primary.mod-danger:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, rgb(var(--color-red-rgb)) 80%, var(--text-normal)); }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)) { border-color: transparent; background: var(--orbit-ui-accent-soft); color: var(--text-accent); box-shadow: none; }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)):hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-accent-soft-hover); border-color: transparent; color: var(--text-accent); }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)):active:not(:disabled, [aria-disabled=\"true\"]) { background-color: hsla(var(--interactive-accent-hsl), .24); }\nbody button.orbit-ui-btn.mod-link { height: auto; padding: 0; border: 0; border-radius: 3px; background: none; box-shadow: none; color: var(--text-accent); }\nbody button.orbit-ui-btn.mod-link:hover:not(:disabled, [aria-disabled=\"true\"]) { background: none; text-decoration: underline; text-underline-offset: 2px; }\nbody button.orbit-ui-btn.mod-link:active:not(:disabled, [aria-disabled=\"true\"]) { background: none; transform: none; }\nbody button.orbit-ui-btn.mod-small { --orbit-ui-btn-h: var(--orbit-ui-control-s); gap: 5px; padding: 0 9px; font-size: 12px; }\nbody button.orbit-ui-btn.mod-large { --orbit-ui-btn-h: var(--orbit-ui-control-l); gap: 8px; padding: 0 14px; }\nbody button.orbit-ui-btn.mod-large svg { width: 16px; height: 16px; }\nbody button.orbit-ui-btn.mod-link:is(.mod-small, .mod-large) { padding: 0; }\nbody button.orbit-ui-btn.mod-icon { width: var(--orbit-ui-btn-h); padding: 0; }\nbody button.orbit-ui-btn.mod-quiet.mod-flush { margin-inline-start: -12px; }\nbody button.orbit-ui-btn.mod-quiet.mod-small.mod-flush { margin-inline-start: -9px; }\nbody button.orbit-ui-btn.is-loading { cursor: progress; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading > svg { display: none; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading::before {\n  content: \"\"; position: static; flex: 0 0 auto; box-sizing: border-box; width: 12px; height: 12px; border-radius: 50%;\n  border: 1.5px solid color-mix(in srgb, currentColor 28%, transparent); border-top-color: currentColor; background: none;\n  transform-origin: center; animation: orbit-ui-spin 700ms linear infinite;\n}\n.orbit-ui-kbd {\n  display: inline-flex; flex: none; align-items: center; justify-content: center; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 4px;\n  border: 1px solid var(--orbit-ui-border); border-radius: 4px; background: var(--orbit-ui-raised); box-shadow: 0 1px 0 var(--orbit-ui-border);\n  color: var(--text-muted); font: 500 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums; white-space: nowrap;\n}\nbody button.orbit-ui-btn > .orbit-ui-kbd { min-width: 16px; height: 16px; margin-inline: 2px -4px; border-color: transparent; background: var(--orbit-ui-well); box-shadow: none; color: var(--text-faint); }\nbody button.orbit-ui-btn.mod-primary > .orbit-ui-kbd { background: color-mix(in srgb, var(--text-on-accent) 20%, transparent); color: var(--text-on-accent); }\n.orbit-ui-btn-group { display: inline-flex; flex: none; align-items: center; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:not(:first-child) { margin-inline-start: -1px; border-start-start-radius: 0; border-end-start-radius: 0; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:not(:last-child) { border-start-end-radius: 0; border-end-end-radius: 0; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:is(:hover, :focus-visible) { z-index: 1; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn.mod-primary + button.orbit-ui-btn.mod-primary { margin-inline-start: 0; border-inline-start-color: color-mix(in srgb, var(--text-on-accent) 30%, transparent); }\n\nbody button.orbit-ui-icon-btn {\n  position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center;\n  width: var(--orbit-ui-control); height: var(--orbit-ui-control); min-width: var(--orbit-ui-control); padding: 0; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease, opacity var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-icon-btn:hover:not(:disabled) { background-color: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-icon-btn:active:not(:disabled) { background-color: var(--orbit-ui-press); }\nbody button.orbit-ui-icon-btn:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody button.orbit-ui-icon-btn:disabled { opacity: .45; cursor: not-allowed; }\nbody button.orbit-ui-icon-btn:is([aria-pressed=\"true\"], .is-active) { background-color: var(--orbit-ui-accent-soft); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn:is([aria-pressed=\"true\"], .is-active):hover:not(:disabled) { background-color: var(--orbit-ui-accent-soft-hover); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn svg { flex: 0 0 auto; width: 16px; height: 16px; }\nbody button.orbit-ui-icon-btn.mod-small { width: var(--orbit-ui-control-s); height: var(--orbit-ui-control-s); min-width: var(--orbit-ui-control-s); }\nbody button.orbit-ui-icon-btn.mod-small svg { width: 14px; height: 14px; }\nbody button.orbit-ui-icon-btn.mod-flush { margin-inline-start: -6px; }\nbody button.orbit-ui-icon-btn.mod-small.mod-flush { margin-inline-start: -5px; }\n.orbit-ui-btn-badge {\n  position: absolute; top: 1px; inset-inline-end: 1px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;\n  min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--interactive-accent); color: var(--text-on-accent);\n  box-shadow: 0 0 0 2px var(--orbit-ui-badge-ring, var(--background-primary)); font: 600 9.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums; pointer-events: none;\n}\n.orbit-ui-btn-badge:empty { display: none; }\nbody button.orbit-ui-icon-btn.mod-expand {\n  display: inline-grid; grid-template-columns: 16px 0fr; align-items: center; justify-content: start; width: auto; padding: 0 6px;\n  transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-icon-btn.mod-expand.mod-small { grid-template-columns: 14px 0fr; padding: 0 5px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label {\n  min-width: 0; overflow: hidden; color: inherit; font: 500 13px / 1.4 var(--font-interface); text-align: start; white-space: nowrap;\n  opacity: 0; transform: translateX(-4px); transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody button.orbit-ui-icon-btn.mod-expand:dir(rtl):not(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) > .orbit-ui-btn-label { transform: translateX(4px); }\nbody button.orbit-ui-icon-btn.mod-expand.mod-small > .orbit-ui-btn-label { font-size: 12px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label::before { content: \"\"; display: inline-block; width: 6px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label::after { content: \"\"; display: inline-block; width: 2px; }\nbody button.orbit-ui-icon-btn.mod-expand:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) { grid-template-columns: 16px 1fr; }\nbody button.orbit-ui-icon-btn.mod-expand.mod-small:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) { grid-template-columns: 14px 1fr; }\nbody button.orbit-ui-icon-btn.mod-expand:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) > .orbit-ui-btn-label { opacity: 1; transform: none; }\nbody button.orbit-ui-icon-btn.mod-expand.has-value { background-color: var(--orbit-ui-accent-soft); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn.mod-expand.has-value:hover:not(:disabled) { background-color: var(--orbit-ui-accent-soft-hover); color: var(--text-accent); }\n\nbody .orbit-ui-chip svg { width: 12px; height: 12px; }\n\n.orbit-ui-count {\n  display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 6px;\n  border-radius: 999px; background: var(--orbit-ui-hover); color: var(--text-muted);\n  font: 600 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums;\n}\n.orbit-ui-count.mod-accent { background: var(--interactive-accent); color: var(--text-on-accent); }\n.orbit-ui-count:empty { display: none; }\n\n.orbit-ui-segmented {\n  position: relative; isolation: isolate; display: inline-flex; flex: none; align-items: center; gap: 2px; padding: 2px;\n  border-radius: calc(var(--orbit-ui-radius-s) + 2px); background: var(--orbit-ui-well);\n}\nbody .orbit-ui-segmented > button {\n  position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px;\n  height: calc(var(--orbit-ui-control) - 4px); min-width: 0; padding: 0 10px; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); font: 500 13px / 1 var(--font-interface); white-space: nowrap; cursor: pointer;\n  transition: color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-segmented > button:hover:not(:disabled) { color: var(--text-normal); }\nbody .orbit-ui-segmented > button:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-segmented > button:disabled { opacity: .5; cursor: not-allowed; }\nbody .orbit-ui-segmented > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) {\n  background: var(--orbit-ui-thumb); color: var(--text-normal); box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px var(--orbit-ui-border);\n}\n.orbit-ui-segmented.has-thumb::before {\n  content: \"\"; position: absolute; z-index: 0; top: 2px; bottom: 2px; left: 0; width: var(--orbit-ui-thumb-w, 0); transform: translateX(var(--orbit-ui-thumb-x, 0));\n  border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-thumb); box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px var(--orbit-ui-border);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody .orbit-ui-segmented.has-thumb > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) { background: transparent; box-shadow: none; }\nbody .orbit-ui-segmented > button svg { flex: 0 0 auto; width: 14px; height: 14px; }\nbody .orbit-ui-segmented.mod-icons > button { width: var(--orbit-ui-control); padding: 0; }\nbody .orbit-ui-segmented.mod-icons > button svg { width: 16px; height: 16px; }\n.orbit-ui-toolbar:has(.orbit-ui-segmented.mod-collapse) { container: orbit-ui-toolbar / inline-size; }\n@container orbit-ui-toolbar (max-width: 440px) {\n  body .orbit-ui-segmented.mod-collapse > button > .orbit-ui-segmented-label { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }\n}\n.orbit-ui-segmented .orbit-ui-count:not(.mod-accent) { min-width: 0; height: auto; padding: 0; background: none; color: var(--text-faint); font-weight: 500; }\nbody .orbit-ui-segmented > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) .orbit-ui-count:not(.mod-accent) { color: var(--text-muted); }\n\n.orbit-ui-toolbar { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; height: 36px; }\n.orbit-ui-toolbar:not(:has(> .orbit-ui-toolbar-start, > .orbit-ui-toolbar-end)) { flex-wrap: wrap; gap: 8px; height: auto; }\n.orbit-ui-toolbar > .orbit-ui-spacer { flex: 1 1 0; min-width: 0; }\n.orbit-ui-toolbar-start, .orbit-ui-toolbar-end { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; }\n.orbit-ui-toolbar-start { flex: 0 1 auto; overflow: clip; overflow-clip-margin: 4px; }\n.orbit-ui-toolbar-end { flex: none; }\n.orbit-ui-toolbar-end > :is(button.orbit-ui-btn:not(.mod-quiet, .mod-link), .orbit-ui-btn-group) { margin-inline-start: 4px; }\n.orbit-ui-toolbar .is-folded { display: none !important; }\n.orbit-ui-toolbar-title { min-width: 0; overflow: hidden; color: var(--text-normal); font: 600 14px / 1.3 var(--font-interface); text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-toolbar.mod-sub { height: 28px; }\n.orbit-ui-toolbar.mod-sub:not(:has(> :is(.orbit-ui-toolbar-start, .orbit-ui-toolbar-end) > :not([hidden]))) { display: none; }\n.orbit-ui-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; color: var(--text-muted); font-size: var(--orbit-ui-meta-size); line-height: 1.4; }\n.orbit-ui-meta > :is(:has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])), :has(+ [hidden] + :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])))::after {\n  content: \"\\2060\u00b7\"; margin-inline-start: 8px; color: var(--text-faint); font-style: normal; font-weight: 400;\n}\n.orbit-ui-meta > :is(.orbit-ui-chip, .orbit-person, .orbit-ui-btn):is(:has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])), :has(+ [hidden] + :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden]))) {\n  position: relative; margin-inline-end: calc(8px + var(--orbit-ui-meta-size) * .3);\n}\n.orbit-ui-meta > :is(.orbit-ui-chip, .orbit-person, .orbit-ui-btn)::after {\n  position: absolute; top: 50%; inset-inline-start: 100%; transform: translateY(-50%); font: 400 var(--orbit-ui-meta-size) / 1 var(--font-interface); letter-spacing: normal;\n}\n.orbit-ui-meta > .orbit-ui-path::after { float: inline-end; }\n.orbit-ui-path { min-width: 0; overflow: hidden; color: var(--text-faint); font-size: var(--orbit-ui-meta-size); text-overflow: ellipsis; white-space: nowrap; }\n\n.orbit-ui-section { margin: 0; }\n.orbit-ui-section + .orbit-ui-section { margin-top: var(--orbit-ui-section-gap); }\n.orbit-ui-section-header {\n  display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 0; margin-bottom: 8px;\n  list-style: none; cursor: pointer; user-select: none; color: var(--text-normal);\n}\n.orbit-ui-section-header::-webkit-details-marker { display: none; }\ndetails.orbit-ui-section > .orbit-ui-section-header::before {\n  content: \"\"; box-sizing: border-box; flex: 0 0 auto; width: 6px; height: 6px; margin-inline-end: calc(var(--orbit-ui-inset) - 14px);\n  border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint);\n  transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\ndetails.orbit-ui-section[open] > .orbit-ui-section-header::before { transform: translateX(1.5px) rotate(45deg); }\n.orbit-ui-section-header:focus-visible { outline: none; border-radius: var(--orbit-ui-radius-s); box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-ui-section-title { margin: 0; font: 650 13px / 1.3 var(--font-interface); letter-spacing: .01em; color: var(--text-normal); }\n.orbit-ui-section-header .orbit-ui-count { margin-inline-start: 2px; }\n.orbit-ui-section-header > .orbit-ui-spacer { flex: 1 1 auto; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header { gap: 6px; min-height: 26px; padding: 0; margin-bottom: 0; }\n.orbit-ui-modal details.orbit-ui-section[open] > .orbit-ui-section-header { margin-bottom: 8px; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header > * { order: 2; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header > .orbit-ui-section-title { order: 0; color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header:hover > .orbit-ui-section-title { color: var(--text-normal); }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::before { content: none; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::after {\n  content: \"\"; order: 1; flex: 0 0 auto; width: 5px; height: 5px; margin: -2px 2px 0; border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint);\n  transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\n.orbit-ui-modal details.orbit-ui-section[open] > .orbit-ui-section-header::after { margin-top: -5px; transform: rotate(45deg); }\n\n.orbit-ui-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 24px 12px; color: var(--text-muted); font-size: 13px; line-height: 1.5; text-align: center; }\n.orbit-ui-empty svg:not(.orbit-ui-btn svg) { width: 22px; height: 22px; color: var(--text-faint); }\n.orbit-ui-empty-icon { display: inline-flex; }\n.orbit-ui-empty-text { max-width: 32em; margin: 0; }\nbody .orbit-ui-empty > button.orbit-ui-btn { margin-top: 4px; }\nbody .orbit-ui-banner > svg { width: 16px; height: 16px; margin-top: 1px; flex: 0 0 auto; color: rgb(var(--orbit-ui-tone)); }\n\n.orbit-ui-search { --orbit-ui-search-width: 200px; position: relative; display: inline-flex; flex: none; align-items: center; width: 100%; height: var(--orbit-ui-control); }\n.orbit-ui-search.mod-expand { width: var(--orbit-ui-control); }\n.orbit-ui-search.mod-expand:is(:focus-within, .has-value) { width: var(--orbit-ui-search-width); }\n.orbit-ui-search-icon { position: absolute; z-index: 1; top: 50%; inset-inline-start: 6px; display: inline-flex; color: var(--text-muted); transform: translateY(-50%); pointer-events: none; }\nbody .orbit-ui-search-icon svg { width: 16px; height: 16px; }\nbody .orbit-ui-search > input.orbit-ui-search-input {\n  box-sizing: border-box; width: 100%; height: 100%; min-width: 0; margin: 0; padding: 0 26px 0 28px;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-raised); box-shadow: none;\n  color: var(--text-normal); font: 400 13px / 1 var(--font-interface); cursor: text;\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-search > input.orbit-ui-search-input::placeholder { color: var(--text-faint); }\nbody .orbit-ui-search > input.orbit-ui-search-input::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }\nbody .orbit-ui-search > input.orbit-ui-search-input:hover { border-color: var(--orbit-ui-border-strong); }\nbody .orbit-ui-search > input.orbit-ui-search-input:focus { border-color: hsla(var(--interactive-accent-hsl), .7); box-shadow: 0 0 0 3px hsla(var(--interactive-accent-hsl), .16); outline: none; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value) > input.orbit-ui-search-input { padding: 0; border-color: transparent; background: transparent; color: transparent; cursor: pointer; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value) > input.orbit-ui-search-input::placeholder { color: transparent; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value):hover > input.orbit-ui-search-input { background: var(--orbit-ui-hover); }\n.orbit-ui-search.mod-expand:not(:focus-within, .has-value):hover > .orbit-ui-search-icon { color: var(--text-normal); }\nbody .orbit-ui-search > button.orbit-ui-search-clear { position: absolute; z-index: 1; top: 50%; inset-inline-end: 3px; width: 20px; height: 20px; min-width: 20px; transform: translateY(-50%); }\nbody .orbit-ui-search > button.orbit-ui-search-clear svg { width: 14px; height: 14px; }\n.orbit-ui-search:not(.has-value) > .orbit-ui-search-clear { display: none; }\n\n.orbit-ui-filter-chip {\n  display: inline-flex; flex: none; align-items: center; max-width: 280px; height: var(--orbit-ui-control-s);\n  border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-well); color: var(--text-normal);\n  font: 500 12px / 1 var(--font-interface); transition: background-color var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-filter-chip:hover { background: var(--orbit-ui-press); }\nbody button.orbit-ui-filter-chip-open {\n  display: inline-flex; align-items: center; gap: 5px; height: 100%; min-width: 0; padding: 0 2px 0 8px; margin: 0;\n  border: 0; border-radius: 0; border-start-start-radius: var(--orbit-ui-radius-s); border-end-start-radius: var(--orbit-ui-radius-s);\n  background: transparent; box-shadow: none; color: inherit; font: inherit; cursor: pointer;\n}\nbody button.orbit-ui-filter-chip-open:disabled { opacity: 1; cursor: default; }\nbody button.orbit-ui-filter-chip-open svg { flex: none; width: 13px; height: 13px; color: var(--text-muted); }\n.orbit-ui-filter-chip-field { flex: none; color: var(--text-muted); }\n.orbit-ui-filter-chip-field::after { content: \":\"; }\n.orbit-ui-filter-chip-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody button.orbit-ui-filter-chip-remove {\n  display: inline-flex; flex: none; align-items: center; justify-content: center; width: 20px; height: 20px; min-width: 0; padding: 0; margin: 0 2px 0 0;\n  border: 0; border-radius: 4px; background: transparent; box-shadow: none; color: var(--text-muted); cursor: pointer;\n}\nbody button.orbit-ui-filter-chip-remove:hover { background: var(--orbit-ui-press); color: var(--text-normal); }\nbody button.orbit-ui-filter-chip-remove svg { width: 12px; height: 12px; }\nbody :is(button.orbit-ui-filter-chip-open, button.orbit-ui-filter-chip-remove):focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n\nbody .orbit-ui-popover { min-width: 220px; }\n.orbit-ui-popover [hidden] { display: none !important; }\n.orbit-ui-pop-section { display: flex; flex-direction: column; min-width: 0; padding: 2px 0; }\n.orbit-ui-pop-section + .orbit-ui-pop-section { margin: 2px -4px 0; padding: 4px 4px 2px; border-top: var(--orbit-ui-hairline); }\n.orbit-ui-pop-title { padding: 6px 8px 4px; color: var(--text-muted); font: 500 12px / 1.3 var(--font-interface); }\n.orbit-ui-pop-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 32px; padding: 0 8px; border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); }\nbody button.orbit-ui-pop-row {\n  box-sizing: border-box; justify-content: flex-start; width: 100%; height: auto; margin: 0; border: 0; background: transparent; box-shadow: none;\n  font: inherit; text-align: start; cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-pop-row:hover:not(:disabled) { background: var(--orbit-ui-hover); }\nbody button.orbit-ui-pop-row:focus-visible { background: var(--orbit-ui-hover); outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody button.orbit-ui-pop-row:disabled { opacity: .5; cursor: not-allowed; }\n.orbit-ui-pop-row:has(.orbit-ui-switch:not(:disabled)) { cursor: pointer; }\n.orbit-ui-pop-icon { display: inline-flex; flex: none; color: var(--text-muted); }\nbody .orbit-ui-pop-icon svg { width: 16px; height: 16px; }\n.orbit-ui-pop-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-pop-hint { flex: none; color: var(--text-faint); font-size: 12px; font-variant-numeric: tabular-nums; }\n.orbit-ui-pop-control { display: inline-flex; flex: none; align-items: center; gap: 6px; margin-inline-start: auto; }\n.orbit-ui-pop-control:empty { display: none; }\n.orbit-ui-pop-check { width: 16px; height: 16px; color: var(--text-accent); opacity: 0; }\n.orbit-ui-pop-row:is([aria-pressed=\"true\"], [aria-checked=\"true\"]) .orbit-ui-pop-check { opacity: 1; }\n\nbody button.orbit-ui-switch {\n  position: relative; display: inline-block; flex: none; box-sizing: border-box; width: 28px; height: 16px; min-width: 0; padding: 0; margin: 0;\n  border: 0; border-radius: 999px; background: var(--orbit-ui-switch-off); box-shadow: none; cursor: pointer;\n  transition: background-color var(--orbit-ui-fast) ease;\n}\nbody button.orbit-ui-switch::after {\n  content: \"\"; position: absolute; top: 2px; inset-inline-start: 2px; width: 12px; height: 12px; border-radius: 50%;\n  background: var(--orbit-ui-switch-thumb); box-shadow: 0 1px 2px rgba(0, 0, 0, .2);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease), background-color var(--orbit-ui-fast) ease;\n}\nbody button.orbit-ui-switch:hover:not(:disabled) { background: color-mix(in srgb, var(--text-normal) 24%, transparent); }\nbody button.orbit-ui-switch[aria-checked=\"true\"] { background: var(--interactive-accent); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]:hover:not(:disabled) { background: color-mix(in srgb, var(--interactive-accent) 88%, var(--text-normal)); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]::after { background: var(--text-on-accent); transform: translateX(12px); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]:dir(rtl)::after { transform: translateX(-12px); }\nbody button.orbit-ui-switch:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 2px; }\nbody button.orbit-ui-switch:disabled { opacity: .5; cursor: not-allowed; }\n.orbit-ui-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }\n\n.orbit-ui-rows { --orbit-ui-cols: minmax(0, 1fr); --orbit-ui-row-h: var(--orbit-ui-row); display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-rows.mod-compact { --orbit-ui-row-h: var(--orbit-ui-row-compact); }\n.orbit-ui-rows.mod-long > .orbit-ui-row { content-visibility: auto; contain-intrinsic-size: auto var(--orbit-ui-row-h); }\n.orbit-ui-row {\n  display: grid; grid-template-columns: var(--orbit-ui-cols); grid-template-rows: var(--orbit-ui-row-h); align-items: center; column-gap: 8px;\n  min-width: 0; padding-inline: 8px; border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); font-size: 13px; line-height: 1.3;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-row:is(:hover, :focus-within) { background-color: var(--orbit-ui-hover); }\n.orbit-ui-row.is-selected { background-color: var(--orbit-ui-accent-soft); }\n.orbit-ui-row.is-selected:is(:hover, :focus-within) { background-color: var(--orbit-ui-accent-soft-hover); }\n.orbit-ui-row.is-action { cursor: pointer; }\n.orbit-ui-row:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\n.orbit-ui-cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-cell.mod-title { color: var(--text-normal); font-size: 13px; font-weight: 450; }\n.orbit-ui-cell:is(.mod-meta, .mod-num) { color: var(--text-muted); font-size: 12px; }\n.orbit-ui-cell.mod-num { font-variant-numeric: tabular-nums; text-align: end; }\n.orbit-ui-cell:is(.mod-icon, .mod-actions) { display: flex; align-items: center; gap: 2px; overflow: visible; }\n.orbit-ui-cell.mod-chips { display: flex; align-items: center; gap: 4px; }\n.orbit-ui-cell.mod-actions { justify-content: flex-end; opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-row:is(:hover, :focus-within) > .orbit-ui-cell.mod-actions { opacity: 1; }\n@media (hover: none) { .orbit-ui-cell.mod-actions { opacity: 1; } }\n.orbit-ui-cell.mod-detail { grid-column: var(--orbit-ui-detail-col, 1 / -1); align-self: start; margin-top: -5px; padding-bottom: 7px; color: var(--text-muted); font-size: 12px; }\n\n.orbit-ui-group { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-group-header { display: flex; align-items: center; gap: 4px; height: 28px; min-width: 0; border-bottom: var(--orbit-ui-hairline); }\nbody button.orbit-ui-group-toggle {\n  display: inline-flex; flex: 1 1 auto; align-items: center; justify-content: flex-start; gap: 6px; height: 24px; min-width: 0; padding: 0 6px 0 4px; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); font: 600 12px / 1 var(--font-interface); text-align: start; cursor: pointer;\n  transition: color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-group-toggle:hover { background: transparent; color: var(--text-normal); }\nbody button.orbit-ui-group-toggle:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n.orbit-ui-group-chevron { display: inline-flex; flex: none; color: var(--text-faint); transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease); }\nbody .orbit-ui-group-chevron svg, body .orbit-ui-group-icon svg { width: 14px; height: 14px; }\n.orbit-ui-group.is-open .orbit-ui-group-chevron { transform: rotate(90deg); }\n.orbit-ui-group-icon { display: inline-flex; flex: none; color: var(--text-muted); }\n.orbit-ui-group-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-group-header .orbit-ui-count { min-width: 0; height: auto; padding: 0; background: none; color: var(--text-faint); font-weight: 500; }\n.orbit-ui-group-actions { display: inline-flex; flex: none; align-items: center; gap: 2px; opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-group-header:is(:hover, :focus-within) > .orbit-ui-group-actions { opacity: 1; }\n@media (hover: none) { .orbit-ui-group-actions { opacity: 1; } }\n.orbit-ui-group-body { display: grid; grid-template-rows: 1fr; }\n.orbit-ui-group:not(.is-open) > .orbit-ui-group-body { grid-template-rows: 0fr; visibility: hidden; }\n.orbit-ui-group-inner { min-height: 0; overflow: clip; transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease); }\n.orbit-ui-group:not(.is-open) > .orbit-ui-group-body > .orbit-ui-group-inner { opacity: 0; transform: translateY(-4px); content-visibility: hidden; }\n\n.orbit-ui-thead {\n  position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: var(--orbit-ui-cols); align-items: center; column-gap: 8px;\n  height: 28px; padding-inline: 8px; border-bottom: var(--orbit-ui-hairline); background: var(--orbit-ui-thead-bg, var(--background-primary));\n  color: var(--text-muted); font: 500 12px / 1 var(--font-interface);\n}\n.orbit-ui-th { display: inline-flex; align-items: center; gap: 4px; justify-self: start; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; }\n.orbit-ui-th.mod-num { justify-self: end; }\nbody button.orbit-ui-th {\n  height: 22px; padding: 0 4px; margin: 0 -4px; border: 0; border-radius: 4px; background: transparent; box-shadow: none;\n  color: inherit; font: inherit; cursor: pointer; transition: color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-th:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-th:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n.orbit-ui-th:is([aria-sort=\"ascending\"], [aria-sort=\"descending\"]) { color: var(--text-normal); }\n.orbit-ui-th:is([aria-sort=\"ascending\"], [aria-sort=\"descending\"])::after {\n  content: \"\"; flex: none; box-sizing: border-box; width: 6px; height: 6px; margin: 0 2px;\n  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1.5px) rotate(45deg);\n}\n.orbit-ui-th[aria-sort=\"ascending\"]::after { transform: translateY(1.5px) rotate(-135deg); }\n\n.orbit-ui-status, .orbit-ui-priority { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 14px; height: 14px; color: var(--text-muted); }\nbody .orbit-ui-status svg, body .orbit-ui-priority svg { display: block; width: 14px; height: 14px; overflow: visible; }\n.orbit-ui-status:is([data-status=\"backlog\"], [data-status=\"canceled\"], [data-status=\"archived\"]), .orbit-ui-priority[data-priority=\"none\"] { color: var(--text-faint); }\n.orbit-ui-status[data-status=\"in-progress\"] { color: rgb(var(--color-yellow-rgb)); }\n.orbit-ui-status[data-status=\"in-review\"] { color: rgb(var(--color-green-rgb)); }\n.orbit-ui-status[data-status=\"done\"] { color: var(--interactive-accent); }\n.orbit-ui-priority[data-priority=\"urgent\"] { color: rgb(var(--color-orange-rgb)); }\n.orbit-ui-priority .is-off { opacity: .3; }\n:is(.orbit-ui-status, .orbit-ui-priority) .orbit-ui-icon-cut { stroke: var(--orbit-ui-icon-cut, var(--background-primary)); }\n:is(.orbit-ui-status, .orbit-ui-priority) .orbit-ui-icon-cut-fill { fill: var(--orbit-ui-icon-cut, var(--background-primary)); }\n\n.orbit-ui-avatars { display: inline-flex; flex: none; align-items: center; isolation: isolate; }\n.orbit-ui-avatars > .orbit-person { position: relative; z-index: 1; width: 20px; height: 20px; min-width: 20px; font-size: 8px; box-shadow: 0 0 0 2px var(--orbit-ui-avatar-ring, var(--background-primary)); }\n.orbit-ui-avatars > .orbit-person:nth-child(1) { z-index: 3; }\n.orbit-ui-avatars > .orbit-person:nth-child(2) { z-index: 2; }\n.orbit-ui-avatars > .orbit-person.orbit-person-cjk { font-size: 9.5px; }\n.orbit-ui-avatars > .orbit-person + .orbit-person { margin-inline-start: -6px; }\n.orbit-ui-avatars-more { margin-inline-start: 4px; color: var(--text-muted); font: 500 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums; }\n\n.orbit-ui-spinner {\n  display: inline-block; flex: none; box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%;\n  border: 1.5px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor; color: var(--text-muted);\n  animation: orbit-ui-spin 700ms linear infinite;\n}\n@keyframes orbit-ui-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }\n\nbody button.orbit-ui-btn > svg.orbit-ui-btn-trail { width: 12px; height: 12px; margin-inline-end: -2px; color: var(--text-muted); transition: transform var(--orbit-ui-fast) ease; }\nbody button.orbit-ui-btn:is(.mod-primary, .mod-soft, .mod-danger, .mod-link, [aria-pressed=\"true\"]) > svg.orbit-ui-btn-trail { color: inherit; }\nbody button.orbit-ui-btn[aria-expanded=\"true\"]:not(.mod-primary, .mod-soft, .mod-link, [aria-pressed=\"true\"]) { background-color: var(--orbit-ui-raised-active); border-color: var(--orbit-ui-border-strong); }\nbody button.orbit-ui-btn.mod-quiet[aria-expanded=\"true\"]:not([aria-pressed=\"true\"]) { background-color: var(--orbit-ui-press); border-color: transparent; color: var(--text-normal); }\nbody button.orbit-ui-btn[aria-expanded=\"true\"] > svg.orbit-ui-btn-chevron { transform: rotate(180deg); }\n.orbit-ui-link { color: var(--text-accent); font-weight: 500; cursor: pointer; border-radius: 2px; overflow-wrap: break-word; -webkit-box-decoration-break: clone; box-decoration-break: clone; }\n.orbit-ui-link:hover { text-decoration: underline; text-underline-offset: 2px; }\n.orbit-ui-link:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\n.orbit-ui-link[aria-disabled=\"true\"] { opacity: .5; cursor: not-allowed; text-decoration: none; }\n.orbit-ui-filter-chip > span.orbit-ui-filter-chip-open { display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 100%; padding: 0 2px 0 8px; }\n.orbit-ui-filter-chip > span.orbit-ui-filter-chip-open svg { flex: none; width: 13px; height: 13px; color: var(--text-muted); }\n.orbit-ui-filter-chip > .orbit-ui-filter-chip-open:last-child { padding-inline-end: 8px; }\n.orbit-ui-filter-chip.is-static:hover { background: var(--orbit-ui-well); }\n.orbit-ui-avatar-filter { display: inline-flex; flex: none; align-items: center; gap: 3px; }\nbody .orbit-ui-avatar-filter > .orbit-person { width: 24px; height: 24px; min-width: 24px; font-size: 9px; transition: opacity var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease; }\nbody .orbit-ui-avatar-filter > .orbit-person.orbit-person-cjk { font-size: 10.5px; }\n.orbit-ui-avatar-filter.is-filtered > .orbit-person:not([aria-pressed=\"true\"]) { opacity: .4; }\n.orbit-ui-avatar-filter.is-filtered > .orbit-person:not([aria-pressed=\"true\"]):hover { opacity: .75; }\nbody .orbit-ui-avatar-filter > .orbit-person[aria-pressed=\"true\"] { box-shadow: 0 0 0 2px var(--orbit-ui-avatar-ring, var(--background-primary)), 0 0 0 3.5px var(--interactive-accent); }\nbody .orbit-ui-avatar-filter > .orbit-person:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 2px; }\nbody .orbit-ui-avatar-filter > button.orbit-ui-btn { margin-inline-start: 2px; }\n\n@media (prefers-reduced-motion: reduce) {\n  body button.orbit-ui-btn, body button.orbit-ui-icon-btn, body button.orbit-ui-icon-btn.mod-expand, body button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label,\n  body .orbit-ui-segmented > button, .orbit-ui-segmented.has-thumb::before, body .orbit-ui-search > input.orbit-ui-search-input,\n  .orbit-ui-filter-chip, body button.orbit-ui-pop-row, body button.orbit-ui-switch, body button.orbit-ui-switch::after, .orbit-ui-row, .orbit-ui-cell.mod-actions,\n  body button.orbit-ui-group-toggle, .orbit-ui-group-chevron, .orbit-ui-group-actions, .orbit-ui-group-inner,\n  body button.orbit-ui-th,\n  .orbit-ui-card, details.orbit-ui-section > .orbit-ui-section-header::before, .orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::after, .orbit-ui-card-actions { transition: none; }\n  body button.orbit-ui-btn:active:not(:disabled, [aria-disabled=\"true\"]) { transform: none; }\n  .orbit-ui-spinner, body :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading::before { animation-duration: 1.6s; }\n}\n@media (prefers-reduced-motion: reduce) {\n  body button.orbit-ui-btn > svg.orbit-ui-btn-trail, body .orbit-ui-avatar-filter > .orbit-person { transition: none; }\n}\n\n.orbit-ui-panes { display: flex; flex-direction: column; min-height: 0; }\n.orbit-ui-pane { display: flex; flex: 1 1 0px; flex-direction: column; min-height: 104px; }\n.orbit-ui-pane.is-folded { flex: 0 0 auto; min-height: 0; }\n.orbit-ui-pane-header {\n  display: flex; flex: none; align-items: center; gap: 8px; min-height: 34px; padding: 4px 8px 4px 0; border-radius: var(--orbit-ui-radius-s);\n  color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; cursor: pointer; user-select: none;\n}\n.orbit-ui-pane-header::before {\n  content: \"\"; box-sizing: border-box; flex: 0 0 auto; width: 6px; height: 6px; margin-inline-end: calc(var(--orbit-ui-inset) - 14px);\n  border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint); transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\n.orbit-ui-pane-header[aria-expanded=\"true\"]::before { transform: translateX(1.5px) rotate(45deg); }\n.orbit-ui-pane-header:hover { color: var(--text-normal); }\n.orbit-ui-pane-header:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-ui-pane-header[aria-disabled=\"true\"] { cursor: default; opacity: .55; }\n.orbit-ui-pane-header[aria-disabled=\"true\"]:hover { color: var(--text-muted); }\n.orbit-ui-pane-header[aria-disabled=\"true\"]::before { opacity: .5; }\n.orbit-ui-pane-title { color: inherit; }\n.orbit-ui-pane-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }\n.orbit-ui-pane.is-folded > .orbit-ui-pane-body { display: none; }\n.orbit-ui-pane-divider { position: relative; z-index: 2; flex: none; height: 9px; margin: -4px 0; cursor: row-resize; touch-action: none; }\n.orbit-ui-pane-divider::after { content: \"\"; position: absolute; inset-inline: 0; top: 4px; height: 1px; background: var(--orbit-ui-border); transition: background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease; }\n.orbit-ui-pane-divider:not(.is-inert):hover::after, .orbit-ui-pane-divider.is-dragging::after { background: var(--interactive-accent); box-shadow: 0 0 0 .5px var(--interactive-accent); }\n.orbit-ui-pane-divider:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; }\n.orbit-ui-pane-divider.is-inert { cursor: default; }\n.orbit-ui-panes.is-resizing { cursor: row-resize; user-select: none; }\n.orbit-ui-panes.is-resizing .orbit-ui-pane-body { pointer-events: none; }\n@media (prefers-reduced-motion: reduce) { .orbit-ui-pane-header::before, .orbit-ui-pane-divider::after { transition: none; } }\n\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn, .orbit-ui-btn-badge, .orbit-ui-btn-group, .orbit-ui-kbd, .orbit-ui-count, .orbit-ui-segmented,\n  .orbit-ui-segmented > button, .orbit-ui-toolbar, .orbit-ui-toolbar-start, .orbit-ui-toolbar-end, .orbit-ui-meta, .orbit-ui-section-header,\n  .orbit-ui-empty, .orbit-ui-empty-icon, .orbit-ui-search, .orbit-ui-search-icon, .orbit-ui-filter-chip, .orbit-ui-filter-chip-open, button.orbit-ui-filter-chip-remove,\n  .orbit-ui-popover, .orbit-ui-pop-section, .orbit-ui-pop-row, .orbit-ui-pop-icon, .orbit-ui-pop-control, button.orbit-ui-switch, .orbit-ui-rows, .orbit-ui-row,\n  .orbit-ui-cell.mod-icon, .orbit-ui-cell.mod-actions, .orbit-ui-cell.mod-chips, .orbit-ui-group, .orbit-ui-group-header, button.orbit-ui-group-toggle,\n  .orbit-ui-group-chevron, .orbit-ui-group-icon, .orbit-ui-group-actions, .orbit-ui-group-body, .orbit-ui-thead, .orbit-ui-th, .orbit-ui-status,\n  .orbit-ui-priority, .orbit-ui-avatars, .orbit-ui-spinner, .orbit-ui-avatar-filter, .orbit-ui-link, .orbit-ui-panes, .orbit-ui-pane,\n  .orbit-ui-pane-header)[hidden] { display: none; }\n";
+module.exports = "body button.orbit-ui-btn {\n  --orbit-ui-btn-h: var(--orbit-ui-control);\n  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px;\n  height: var(--orbit-ui-btn-h); min-width: 0; padding: 0 12px; margin: 0;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s);\n  background: var(--orbit-ui-raised); color: var(--text-normal); box-shadow: var(--orbit-ui-shadow-xs);\n  font: 500 13px / 1 var(--font-interface); white-space: nowrap; cursor: pointer; -webkit-user-select: none; user-select: none;\n  transition: background-color var(--orbit-ui-feedback) ease, border-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease,\n    box-shadow var(--orbit-ui-feedback) ease, opacity var(--orbit-ui-feedback) ease, transform var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-btn:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-raised-hover); border-color: var(--orbit-ui-border-strong); }\nbody button.orbit-ui-btn:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-raised-active); box-shadow: none; transform: translateY(.5px); }\nbody button.orbit-ui-btn:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\nbody button.orbit-ui-btn:is(:disabled, [aria-disabled=\"true\"]) { opacity: .5; box-shadow: none; cursor: not-allowed; }\nbody button.orbit-ui-btn svg { flex: 0 0 auto; width: 14px; height: 14px; }\n.orbit-ui-btn-label { min-width: 0; overflow: hidden; line-height: 1.4; text-overflow: ellipsis; }\nbody button.orbit-ui-btn.mod-primary {\n  border-color: transparent; color: var(--text-on-accent); box-shadow: var(--orbit-ui-shadow-xs);\n  background: linear-gradient(color-mix(in srgb, var(--text-on-accent) 16%, transparent) 0 1px, transparent 1px) var(--interactive-accent);\n}\nbody button.orbit-ui-btn.mod-primary:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, var(--interactive-accent) 88%, var(--text-normal)); border-color: transparent; }\nbody button.orbit-ui-btn.mod-primary:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, var(--interactive-accent) 80%, var(--text-normal)); }\nbody button.orbit-ui-btn.mod-quiet { border-color: transparent; background: transparent; color: var(--text-muted); box-shadow: none; }\nbody button.orbit-ui-btn.mod-quiet:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-hover); border-color: transparent; color: var(--text-normal); }\nbody button.orbit-ui-btn.mod-quiet:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-press); }\nbody button.orbit-ui-btn.mod-danger { color: var(--text-error); }\nbody button.orbit-ui-btn.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: rgba(var(--color-red-rgb), .08); border-color: rgba(var(--color-red-rgb), .35); color: var(--text-error); }\nbody button.orbit-ui-btn.mod-danger:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: rgba(var(--color-red-rgb), .14); }\nbody button.orbit-ui-btn.mod-quiet.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { border-color: transparent; }\nbody button.orbit-ui-btn.mod-primary.mod-danger { background-color: rgb(var(--color-red-rgb)); color: var(--text-on-accent); }\nbody button.orbit-ui-btn.mod-primary.mod-danger:hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, rgb(var(--color-red-rgb)) 88%, var(--text-normal)); border-color: transparent; color: var(--text-on-accent); }\nbody button.orbit-ui-btn.mod-primary.mod-danger:active:not(:disabled, [aria-disabled=\"true\"]) { background-color: color-mix(in srgb, rgb(var(--color-red-rgb)) 80%, var(--text-normal)); }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)) { border-color: transparent; background: var(--orbit-ui-accent-soft); color: var(--text-accent); box-shadow: none; }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)):hover:not(:disabled, [aria-disabled=\"true\"]) { background-color: var(--orbit-ui-accent-soft-hover); border-color: transparent; color: var(--text-accent); }\nbody button.orbit-ui-btn:is(.mod-soft, [aria-pressed=\"true\"]:not(.mod-primary)):active:not(:disabled, [aria-disabled=\"true\"]) { background-color: hsla(var(--interactive-accent-hsl), .24); }\nbody button.orbit-ui-btn.mod-link { height: auto; padding: 0; border: 0; border-radius: 3px; background: none; box-shadow: none; color: var(--text-accent); }\nbody button.orbit-ui-btn.mod-link:hover:not(:disabled, [aria-disabled=\"true\"]) { background: none; text-decoration: underline; text-underline-offset: 2px; }\nbody button.orbit-ui-btn.mod-link:active:not(:disabled, [aria-disabled=\"true\"]) { background: none; transform: none; }\nbody button.orbit-ui-btn.mod-small { --orbit-ui-btn-h: var(--orbit-ui-control-s); gap: 5px; padding: 0 9px; font-size: 12px; }\nbody button.orbit-ui-btn.mod-large { --orbit-ui-btn-h: var(--orbit-ui-control-l); gap: 8px; padding: 0 14px; }\nbody button.orbit-ui-btn.mod-large svg { width: 16px; height: 16px; }\nbody button.orbit-ui-btn.mod-link:is(.mod-small, .mod-large) { padding: 0; }\nbody button.orbit-ui-btn.mod-icon { width: var(--orbit-ui-btn-h); padding: 0; }\nbody button.orbit-ui-btn.mod-quiet.mod-flush { margin-inline-start: -12px; }\nbody button.orbit-ui-btn.mod-quiet.mod-small.mod-flush { margin-inline-start: -9px; }\nbody button.orbit-ui-btn.is-loading { cursor: progress; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading > svg { display: none; }\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading::before {\n  content: \"\"; position: static; flex: 0 0 auto; box-sizing: border-box; width: 12px; height: 12px; border-radius: 50%;\n  border: 1.5px solid color-mix(in srgb, currentColor 28%, transparent); border-top-color: currentColor; background: none;\n  transform-origin: center; animation: orbit-ui-spin 700ms linear infinite;\n}\n.orbit-ui-kbd {\n  display: inline-flex; flex: none; align-items: center; justify-content: center; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 4px;\n  border: 1px solid var(--orbit-ui-border); border-radius: 4px; background: var(--orbit-ui-raised); box-shadow: 0 1px 0 var(--orbit-ui-border);\n  color: var(--text-muted); font: 500 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums; white-space: nowrap;\n}\nbody button.orbit-ui-btn > .orbit-ui-kbd { min-width: 16px; height: 16px; margin-inline: 2px -4px; border-color: transparent; background: var(--orbit-ui-well); box-shadow: none; color: var(--text-faint); }\nbody button.orbit-ui-btn.mod-primary > .orbit-ui-kbd { background: color-mix(in srgb, var(--text-on-accent) 20%, transparent); color: var(--text-on-accent); }\n.orbit-ui-btn-group { display: inline-flex; flex: none; align-items: center; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:not(:first-child) { margin-inline-start: -1px; border-start-start-radius: 0; border-end-start-radius: 0; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:not(:last-child) { border-start-end-radius: 0; border-end-end-radius: 0; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn:is(:hover, :focus-visible) { z-index: 1; }\nbody .orbit-ui-btn-group > button.orbit-ui-btn.mod-primary + button.orbit-ui-btn.mod-primary { margin-inline-start: 0; border-inline-start-color: color-mix(in srgb, var(--text-on-accent) 30%, transparent); }\n\nbody button.orbit-ui-icon-btn {\n  position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center;\n  width: var(--orbit-ui-control); height: var(--orbit-ui-control); min-width: var(--orbit-ui-control); padding: 0; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); cursor: pointer;\n  transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease, opacity var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-icon-btn:hover:not(:disabled) { background-color: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-icon-btn:active:not(:disabled) { background-color: var(--orbit-ui-press); }\nbody button.orbit-ui-icon-btn:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody button.orbit-ui-icon-btn:disabled { opacity: .45; cursor: not-allowed; }\nbody button.orbit-ui-icon-btn:is([aria-pressed=\"true\"], .is-active) { background-color: var(--orbit-ui-accent-soft); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn:is([aria-pressed=\"true\"], .is-active):hover:not(:disabled) { background-color: var(--orbit-ui-accent-soft-hover); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn svg { flex: 0 0 auto; width: 16px; height: 16px; }\nbody button.orbit-ui-icon-btn.mod-small { width: var(--orbit-ui-control-s); height: var(--orbit-ui-control-s); min-width: var(--orbit-ui-control-s); }\nbody button.orbit-ui-icon-btn.mod-small svg { width: 14px; height: 14px; }\nbody button.orbit-ui-icon-btn.mod-flush { margin-inline-start: -6px; }\nbody button.orbit-ui-icon-btn.mod-small.mod-flush { margin-inline-start: -5px; }\n.orbit-ui-btn-badge {\n  position: absolute; top: 1px; inset-inline-end: 1px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;\n  min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--interactive-accent); color: var(--text-on-accent);\n  box-shadow: 0 0 0 2px var(--orbit-ui-badge-ring, var(--background-primary)); font: 600 9.5px / 1 var(--font-interface); font-variant-numeric: tabular-nums; pointer-events: none;\n}\n.orbit-ui-btn-badge:empty { display: none; }\nbody button.orbit-ui-icon-btn.mod-expand {\n  display: inline-grid; grid-template-columns: 16px 0fr; align-items: center; justify-content: start; width: auto; padding: 0 6px;\n  transition: background-color var(--orbit-ui-feedback) ease, color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-icon-btn.mod-expand.mod-small { grid-template-columns: 14px 0fr; padding: 0 5px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label {\n  min-width: 0; overflow: hidden; color: inherit; font: 500 13px / 1.4 var(--font-interface); text-align: start; white-space: nowrap;\n  opacity: 0; transform: translateX(-4px); transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody button.orbit-ui-icon-btn.mod-expand:dir(rtl):not(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) > .orbit-ui-btn-label { transform: translateX(4px); }\nbody button.orbit-ui-icon-btn.mod-expand.mod-small > .orbit-ui-btn-label { font-size: 12px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label::before { content: \"\"; display: inline-block; width: 6px; }\nbody button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label::after { content: \"\"; display: inline-block; width: 2px; }\nbody button.orbit-ui-icon-btn.mod-expand:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) { grid-template-columns: 16px 1fr; }\nbody button.orbit-ui-icon-btn.mod-expand.mod-small:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) { grid-template-columns: 14px 1fr; }\nbody button.orbit-ui-icon-btn.mod-expand:is(:hover, :focus-visible, [aria-expanded=\"true\"], .is-open, .has-value) > .orbit-ui-btn-label { opacity: 1; transform: none; }\nbody button.orbit-ui-icon-btn.mod-expand.has-value { background-color: var(--orbit-ui-accent-soft); color: var(--text-accent); }\nbody button.orbit-ui-icon-btn.mod-expand.has-value:hover:not(:disabled) { background-color: var(--orbit-ui-accent-soft-hover); color: var(--text-accent); }\n\nbody .orbit-ui-chip svg { width: 12px; height: 12px; }\n\n.orbit-ui-count {\n  display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 6px;\n  border-radius: 999px; background: var(--orbit-ui-hover); color: var(--text-muted);\n  font: 600 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums;\n}\n.orbit-ui-count.mod-accent { background: var(--interactive-accent); color: var(--text-on-accent); }\n.orbit-ui-count:empty { display: none; }\n\n.orbit-ui-segmented {\n  position: relative; isolation: isolate; display: inline-flex; flex: none; align-items: center; gap: 2px; max-width: 100%; padding: 2px;\n  border-radius: calc(var(--orbit-ui-radius-s) + 2px); background: var(--orbit-ui-well);\n}\n.orbit-ui-toolbar-start > .orbit-ui-segmented { flex: 0 1 auto; min-width: 0; }\n.orbit-ui-segmented.is-overflowing { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; }\n.orbit-ui-segmented.is-overflowing::-webkit-scrollbar { display: none; }\n.orbit-ui-segmented-step { display: none; }\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step {\n  position: sticky; z-index: 2; display: inline-flex; flex: none; align-self: stretch; align-items: center; justify-content: center; width: 20px;\n  color: var(--text-muted); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step { background: linear-gradient(var(--orbit-ui-well), var(--orbit-ui-well)), var(--orbit-ui-step-backdrop, var(--background-primary)); }\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step.mod-start { inset-inline-start: -2px; margin-inline-end: -22px; }\n.orbit-ui-segmented.is-overflowing > .orbit-ui-segmented-step.mod-end { inset-inline-end: -2px; margin-inline-start: -22px; }\n.orbit-ui-segmented-step::before { content: \"\"; position: absolute; top: 0; bottom: 0; width: 12px; pointer-events: none; }\n.orbit-ui-segmented-step.mod-start::before { inset-inline-start: 100%; background: linear-gradient(to right, var(--orbit-ui-well), transparent), linear-gradient(to right, var(--orbit-ui-step-backdrop, var(--background-primary)), transparent); }\n.orbit-ui-segmented-step.mod-end::before { inset-inline-end: 100%; background: linear-gradient(to left, var(--orbit-ui-well), transparent), linear-gradient(to left, var(--orbit-ui-step-backdrop, var(--background-primary)), transparent); }\n.orbit-ui-segmented.can-scroll-start > .orbit-ui-segmented-step.mod-start, .orbit-ui-segmented.can-scroll-end > .orbit-ui-segmented-step.mod-end { opacity: 1; pointer-events: auto; }\n.orbit-ui-segmented-step:hover { color: var(--text-normal); }\n.orbit-ui-segmented-step svg { width: 14px; height: 14px; }\nbody .orbit-ui-segmented.is-overflowing > button:focus-visible { outline-offset: -2px; }\n@media (prefers-reduced-motion: reduce) { .orbit-ui-segmented-step { transition: none; } }\nbody .orbit-ui-segmented > button {\n  position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px;\n  flex: none; height: calc(var(--orbit-ui-control) - 4px); min-width: 0; padding: 0 10px; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); font: 500 13px / 1 var(--font-interface); white-space: nowrap; cursor: pointer;\n  transition: color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-segmented > button:hover:not(:disabled) { color: var(--text-normal); }\nbody .orbit-ui-segmented > button:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; box-shadow: none; }\nbody .orbit-ui-segmented > button:disabled { opacity: .5; cursor: not-allowed; }\nbody .orbit-ui-segmented > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) {\n  background: var(--orbit-ui-thumb); color: var(--text-normal); box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px var(--orbit-ui-border);\n}\n.orbit-ui-segmented.has-thumb::before {\n  content: \"\"; position: absolute; z-index: 0; top: 2px; bottom: 2px; left: 0; width: var(--orbit-ui-thumb-w, 0); transform: translateX(var(--orbit-ui-thumb-x, 0));\n  border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-thumb); box-shadow: var(--orbit-ui-shadow-xs), 0 0 0 1px var(--orbit-ui-border);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease);\n}\nbody .orbit-ui-segmented.has-thumb > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) { background: transparent; box-shadow: none; }\nbody .orbit-ui-segmented > button svg { flex: 0 0 auto; width: 14px; height: 14px; }\nbody .orbit-ui-segmented.mod-icons > button { width: var(--orbit-ui-control); padding: 0; }\nbody .orbit-ui-segmented.mod-icons > button svg { width: 16px; height: 16px; }\n.orbit-ui-toolbar:has(.orbit-ui-segmented.mod-collapse) { container: orbit-ui-toolbar / inline-size; }\n@container orbit-ui-toolbar (max-width: 440px) {\n  body .orbit-ui-segmented.mod-collapse > button > .orbit-ui-segmented-label { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }\n}\n.orbit-ui-segmented .orbit-ui-count:not(.mod-accent) { min-width: 0; height: auto; padding: 0; background: none; color: var(--text-faint); font-weight: 500; }\nbody .orbit-ui-segmented > button:is([aria-current=\"true\"], [aria-pressed=\"true\"], [aria-selected=\"true\"], [aria-checked=\"true\"], .is-active) .orbit-ui-count:not(.mod-accent) { color: var(--text-muted); }\n\n.orbit-ui-toolbar { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; height: 36px; }\n.orbit-ui-toolbar:not(:has(> .orbit-ui-toolbar-start, > .orbit-ui-toolbar-end)) { flex-wrap: wrap; gap: 8px; height: auto; }\n.orbit-ui-toolbar > .orbit-ui-spacer { flex: 1 1 0; min-width: 0; }\n.orbit-ui-toolbar-start, .orbit-ui-toolbar-end { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; }\n.orbit-ui-toolbar-start { flex: 0 1 auto; overflow: clip; overflow-clip-margin: 4px; }\n.orbit-ui-toolbar-end { flex: none; }\n.orbit-ui-toolbar-end > :is(button.orbit-ui-btn:not(.mod-quiet, .mod-link), .orbit-ui-btn-group) { margin-inline-start: 4px; }\n.orbit-ui-toolbar .is-folded { display: none !important; }\n.orbit-ui-toolbar-title { min-width: 0; overflow: hidden; color: var(--text-normal); font: 600 14px / 1.3 var(--font-interface); text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-toolbar.mod-sub { height: 28px; }\n.orbit-ui-toolbar.mod-sub:not(:has(> :is(.orbit-ui-toolbar-start, .orbit-ui-toolbar-end) > :not([hidden]))) { display: none; }\n.orbit-ui-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; color: var(--text-muted); font-size: var(--orbit-ui-meta-size); line-height: 1.4; }\n.orbit-ui-meta > :is(:has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])), :has(+ [hidden] + :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])))::after {\n  content: \"\\2060\u00b7\"; margin-inline-start: 8px; color: var(--text-faint); font-style: normal; font-weight: 400;\n}\n.orbit-ui-meta > :is(.orbit-ui-chip, .orbit-person, .orbit-ui-btn):is(:has(+ :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden])), :has(+ [hidden] + :not(.orbit-ui-chip, .orbit-person, .orbit-ui-meta-plain, [hidden]))) {\n  position: relative; margin-inline-end: calc(8px + var(--orbit-ui-meta-size) * .3);\n}\n.orbit-ui-meta > :is(.orbit-ui-chip, .orbit-person, .orbit-ui-btn)::after {\n  position: absolute; top: 50%; inset-inline-start: 100%; transform: translateY(-50%); font: 400 var(--orbit-ui-meta-size) / 1 var(--font-interface); letter-spacing: normal;\n}\n.orbit-ui-meta > .orbit-ui-path::after { float: inline-end; }\n.orbit-ui-path { min-width: 0; overflow: hidden; color: var(--text-faint); font-size: var(--orbit-ui-meta-size); text-overflow: ellipsis; white-space: nowrap; }\n\n.orbit-ui-section { margin: 0; }\n.orbit-ui-section + .orbit-ui-section { margin-top: var(--orbit-ui-section-gap); }\n.orbit-ui-section-header {\n  display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 0; margin-bottom: 8px;\n  list-style: none; cursor: pointer; user-select: none; color: var(--text-normal);\n}\n.orbit-ui-section-header::-webkit-details-marker { display: none; }\ndetails.orbit-ui-section > .orbit-ui-section-header::before {\n  content: \"\"; box-sizing: border-box; flex: 0 0 auto; width: 6px; height: 6px; margin-inline-end: calc(var(--orbit-ui-inset) - 14px);\n  border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint);\n  transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\ndetails.orbit-ui-section[open] > .orbit-ui-section-header::before { transform: translateX(1.5px) rotate(45deg); }\n.orbit-ui-section-header:focus-visible { outline: none; border-radius: var(--orbit-ui-radius-s); box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-ui-section-title { margin: 0; font: 650 13px / 1.3 var(--font-interface); letter-spacing: .01em; color: var(--text-normal); }\n.orbit-ui-section-header .orbit-ui-count { margin-inline-start: 2px; }\n.orbit-ui-section-header > .orbit-ui-spacer { flex: 1 1 auto; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header { gap: 6px; min-height: 26px; padding: 0; margin-bottom: 0; }\n.orbit-ui-modal details.orbit-ui-section[open] > .orbit-ui-section-header { margin-bottom: 8px; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header > * { order: 2; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header > .orbit-ui-section-title { order: 0; color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header:hover > .orbit-ui-section-title { color: var(--text-normal); }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::before { content: none; }\n.orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::after {\n  content: \"\"; order: 1; flex: 0 0 auto; width: 5px; height: 5px; margin: -2px 2px 0; border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint);\n  transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\n.orbit-ui-modal details.orbit-ui-section[open] > .orbit-ui-section-header::after { margin-top: -5px; transform: rotate(45deg); }\n\n.orbit-ui-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 24px 12px; color: var(--text-muted); font-size: 13px; line-height: 1.5; text-align: center; }\n.orbit-ui-empty svg:not(.orbit-ui-btn svg) { width: 22px; height: 22px; color: var(--text-faint); }\n.orbit-ui-empty-icon { display: inline-flex; }\n.orbit-ui-empty-text { max-width: 32em; margin: 0; }\nbody .orbit-ui-empty > button.orbit-ui-btn { margin-top: 4px; }\nbody .orbit-ui-banner > svg { width: 16px; height: 16px; margin-top: 1px; flex: 0 0 auto; color: rgb(var(--orbit-ui-tone)); }\n\n.orbit-ui-search { --orbit-ui-search-width: 200px; position: relative; display: inline-flex; flex: none; align-items: center; width: 100%; height: var(--orbit-ui-control); }\n.orbit-ui-search.mod-expand { width: var(--orbit-ui-control); }\n.orbit-ui-search.mod-expand:is(:focus-within, .has-value) { width: var(--orbit-ui-search-width); }\n.orbit-ui-search-icon { position: absolute; z-index: 1; top: 50%; inset-inline-start: 6px; display: inline-flex; color: var(--text-muted); transform: translateY(-50%); pointer-events: none; }\nbody .orbit-ui-search-icon svg { width: 16px; height: 16px; }\nbody .orbit-ui-search > input.orbit-ui-search-input {\n  box-sizing: border-box; width: 100%; height: 100%; min-width: 0; margin: 0; padding: 0 26px 0 28px;\n  border: 1px solid var(--orbit-ui-border); border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-raised); box-shadow: none;\n  color: var(--text-normal); font: 400 13px / 1 var(--font-interface); cursor: text;\n  transition: border-color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease;\n}\nbody .orbit-ui-search > input.orbit-ui-search-input::placeholder { color: var(--text-faint); }\nbody .orbit-ui-search > input.orbit-ui-search-input::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }\nbody .orbit-ui-search > input.orbit-ui-search-input:hover { border-color: var(--orbit-ui-border-strong); }\nbody .orbit-ui-search > input.orbit-ui-search-input:focus { border-color: hsla(var(--interactive-accent-hsl), .7); box-shadow: 0 0 0 3px hsla(var(--interactive-accent-hsl), .16); outline: none; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value) > input.orbit-ui-search-input { padding: 0; border-color: transparent; background: transparent; color: transparent; cursor: pointer; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value) > input.orbit-ui-search-input::placeholder { color: transparent; }\nbody .orbit-ui-search.mod-expand:not(:focus-within, .has-value):hover > input.orbit-ui-search-input { background: var(--orbit-ui-hover); }\n.orbit-ui-search.mod-expand:not(:focus-within, .has-value):hover > .orbit-ui-search-icon { color: var(--text-normal); }\nbody .orbit-ui-search > button.orbit-ui-search-clear { position: absolute; z-index: 1; top: 50%; inset-inline-end: 3px; width: 20px; height: 20px; min-width: 20px; transform: translateY(-50%); }\nbody .orbit-ui-search > button.orbit-ui-search-clear svg { width: 14px; height: 14px; }\n.orbit-ui-search:not(.has-value) > .orbit-ui-search-clear { display: none; }\n\n.orbit-ui-filter-chip {\n  display: inline-flex; flex: none; align-items: center; max-width: 280px; height: var(--orbit-ui-control-s);\n  border-radius: var(--orbit-ui-radius-s); background: var(--orbit-ui-well); color: var(--text-normal);\n  font: 500 12px / 1 var(--font-interface); transition: background-color var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-filter-chip:hover { background: var(--orbit-ui-press); }\nbody button.orbit-ui-filter-chip-open {\n  display: inline-flex; align-items: center; gap: 5px; height: 100%; min-width: 0; padding: 0 2px 0 8px; margin: 0;\n  border: 0; border-radius: 0; border-start-start-radius: var(--orbit-ui-radius-s); border-end-start-radius: var(--orbit-ui-radius-s);\n  background: transparent; box-shadow: none; color: inherit; font: inherit; cursor: pointer;\n}\nbody button.orbit-ui-filter-chip-open:disabled { opacity: 1; cursor: default; }\nbody button.orbit-ui-filter-chip-open svg { flex: none; width: 13px; height: 13px; color: var(--text-muted); }\n.orbit-ui-filter-chip-field { flex: none; color: var(--text-muted); }\n.orbit-ui-filter-chip-field::after { content: \":\"; }\n.orbit-ui-filter-chip-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\nbody button.orbit-ui-filter-chip-remove {\n  display: inline-flex; flex: none; align-items: center; justify-content: center; width: 20px; height: 20px; min-width: 0; padding: 0; margin: 0 2px 0 0;\n  border: 0; border-radius: 4px; background: transparent; box-shadow: none; color: var(--text-muted); cursor: pointer;\n}\nbody button.orbit-ui-filter-chip-remove:hover { background: var(--orbit-ui-press); color: var(--text-normal); }\nbody button.orbit-ui-filter-chip-remove svg { width: 12px; height: 12px; }\nbody :is(button.orbit-ui-filter-chip-open, button.orbit-ui-filter-chip-remove):focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n\nbody .orbit-ui-popover { min-width: 220px; }\n.orbit-ui-popover [hidden] { display: none !important; }\n.orbit-ui-pop-section { display: flex; flex-direction: column; min-width: 0; padding: 2px 0; }\n.orbit-ui-pop-section + .orbit-ui-pop-section { margin: 2px -4px 0; padding: 4px 4px 2px; border-top: var(--orbit-ui-hairline); }\n.orbit-ui-pop-title { padding: 6px 8px 4px; color: var(--text-muted); font: 500 12px / 1.3 var(--font-interface); }\n.orbit-ui-pop-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 32px; padding: 0 8px; border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); }\nbody button.orbit-ui-pop-row {\n  box-sizing: border-box; justify-content: flex-start; width: 100%; height: auto; margin: 0; border: 0; background: transparent; box-shadow: none;\n  font: inherit; text-align: start; cursor: pointer; transition: background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-pop-row:hover:not(:disabled) { background: var(--orbit-ui-hover); }\nbody button.orbit-ui-pop-row:focus-visible { background: var(--orbit-ui-hover); outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\nbody button.orbit-ui-pop-row:disabled { opacity: .5; cursor: not-allowed; }\n.orbit-ui-pop-row:has(.orbit-ui-switch:not(:disabled)) { cursor: pointer; }\n.orbit-ui-pop-icon { display: inline-flex; flex: none; color: var(--text-muted); }\nbody .orbit-ui-pop-icon svg { width: 16px; height: 16px; }\n.orbit-ui-pop-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-pop-hint { flex: none; color: var(--text-faint); font-size: 12px; font-variant-numeric: tabular-nums; }\n.orbit-ui-pop-control { display: inline-flex; flex: none; align-items: center; gap: 6px; margin-inline-start: auto; }\n.orbit-ui-pop-control:empty { display: none; }\n.orbit-ui-pop-check { width: 16px; height: 16px; color: var(--text-accent); opacity: 0; }\n.orbit-ui-pop-row:is([aria-pressed=\"true\"], [aria-checked=\"true\"]) .orbit-ui-pop-check { opacity: 1; }\n\nbody button.orbit-ui-switch {\n  position: relative; display: inline-block; flex: none; box-sizing: border-box; width: 28px; height: 16px; min-width: 0; padding: 0; margin: 0;\n  border: 0; border-radius: 999px; background: var(--orbit-ui-switch-off); box-shadow: none; cursor: pointer;\n  transition: background-color var(--orbit-ui-fast) ease;\n}\nbody button.orbit-ui-switch::after {\n  content: \"\"; position: absolute; top: 2px; inset-inline-start: 2px; width: 12px; height: 12px; border-radius: 50%;\n  background: var(--orbit-ui-switch-thumb); box-shadow: 0 1px 2px rgba(0, 0, 0, .2);\n  transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease), background-color var(--orbit-ui-fast) ease;\n}\nbody button.orbit-ui-switch:hover:not(:disabled) { background: color-mix(in srgb, var(--text-normal) 24%, transparent); }\nbody button.orbit-ui-switch[aria-checked=\"true\"] { background: var(--interactive-accent); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]:hover:not(:disabled) { background: color-mix(in srgb, var(--interactive-accent) 88%, var(--text-normal)); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]::after { background: var(--text-on-accent); transform: translateX(12px); }\nbody button.orbit-ui-switch[aria-checked=\"true\"]:dir(rtl)::after { transform: translateX(-12px); }\nbody button.orbit-ui-switch:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 2px; }\nbody button.orbit-ui-switch:disabled { opacity: .5; cursor: not-allowed; }\n.orbit-ui-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }\n\n.orbit-ui-rows { --orbit-ui-cols: minmax(0, 1fr); --orbit-ui-row-h: var(--orbit-ui-row); display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-rows.mod-compact { --orbit-ui-row-h: var(--orbit-ui-row-compact); }\n.orbit-ui-rows.mod-long > .orbit-ui-row { content-visibility: auto; contain-intrinsic-size: auto var(--orbit-ui-row-h); }\n.orbit-ui-row {\n  display: grid; grid-template-columns: var(--orbit-ui-cols); grid-template-rows: var(--orbit-ui-row-h); align-items: center; column-gap: 8px;\n  min-width: 0; padding-inline: 8px; border-radius: var(--orbit-ui-radius-s); color: var(--text-normal); font-size: 13px; line-height: 1.3;\n  transition: background-color var(--orbit-ui-feedback) ease;\n}\n.orbit-ui-row:is(:hover, :focus-within) { background-color: var(--orbit-ui-hover); }\n.orbit-ui-row.is-selected { background-color: var(--orbit-ui-accent-soft); }\n.orbit-ui-row.is-selected:is(:hover, :focus-within) { background-color: var(--orbit-ui-accent-soft-hover); }\n.orbit-ui-row.is-action { cursor: pointer; }\n.orbit-ui-row:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring-inset); }\n.orbit-ui-cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-cell.mod-title { color: var(--text-normal); font-size: 13px; font-weight: 450; }\n.orbit-ui-cell:is(.mod-meta, .mod-num) { color: var(--text-muted); font-size: 12px; }\n.orbit-ui-cell.mod-num { font-variant-numeric: tabular-nums; text-align: end; }\n.orbit-ui-cell:is(.mod-icon, .mod-actions) { display: flex; align-items: center; gap: 2px; overflow: visible; }\n.orbit-ui-cell.mod-chips { display: flex; align-items: center; gap: 4px; }\n.orbit-ui-cell.mod-end { justify-content: flex-end; }\n.orbit-ui-cell.mod-actions { justify-content: flex-end; opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-row:is(:hover, :focus-within) > .orbit-ui-cell.mod-actions { opacity: 1; }\n@media (hover: none) { .orbit-ui-cell.mod-actions { opacity: 1; } }\n.orbit-ui-cell.mod-detail { grid-column: var(--orbit-ui-detail-col, 1 / -1); align-self: start; margin-top: -5px; padding-bottom: 7px; color: var(--text-muted); font-size: 12px; }\n\n.orbit-ui-group { display: flex; flex-direction: column; min-width: 0; }\n.orbit-ui-group-header { display: flex; align-items: center; gap: 4px; height: 28px; min-width: 0; border-bottom: var(--orbit-ui-hairline); }\nbody button.orbit-ui-group-toggle {\n  display: inline-flex; flex: 1 1 auto; align-items: center; justify-content: flex-start; gap: 6px; height: 24px; min-width: 0; padding: 0 6px 0 4px; margin: 0;\n  border: 0; border-radius: var(--orbit-ui-radius-s); background: transparent; box-shadow: none;\n  color: var(--text-muted); font: 600 12px / 1 var(--font-interface); text-align: start; cursor: pointer;\n  transition: color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-group-toggle:hover { background: transparent; color: var(--text-normal); }\nbody button.orbit-ui-group-toggle:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n.orbit-ui-group-chevron { display: inline-flex; flex: none; color: var(--text-faint); transition: transform var(--orbit-ui-fast) var(--orbit-ui-ease); }\nbody .orbit-ui-group-chevron svg, body .orbit-ui-group-icon svg { width: 14px; height: 14px; }\n.orbit-ui-group.is-open .orbit-ui-group-chevron { transform: rotate(90deg); }\n.orbit-ui-group-icon { display: inline-flex; flex: none; color: var(--text-muted); }\n.orbit-ui-group-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.orbit-ui-group-header .orbit-ui-count { min-width: 0; height: auto; padding: 0; background: none; color: var(--text-faint); font-weight: 500; }\n.orbit-ui-group-actions { display: inline-flex; flex: none; align-items: center; gap: 2px; opacity: 0; transition: opacity var(--orbit-ui-fast) ease; }\n.orbit-ui-group-header:is(:hover, :focus-within) > .orbit-ui-group-actions { opacity: 1; }\n@media (hover: none) { .orbit-ui-group-actions { opacity: 1; } }\n.orbit-ui-group-body { display: grid; grid-template-rows: 1fr; }\n.orbit-ui-group.mod-sticky > .orbit-ui-group-header { position: sticky; top: -14px; z-index: 1; background: var(--orbit-ui-surface); }\n.orbit-ui-group-header > .orbit-ui-segmented { flex: none; margin-inline: auto 8px; }\n.orbit-ui-group:not(.is-open) > .orbit-ui-group-body { grid-template-rows: 0fr; visibility: hidden; }\n.orbit-ui-group-inner { min-height: 0; overflow: clip; transition: opacity var(--orbit-ui-fast) var(--orbit-ui-ease), transform var(--orbit-ui-fast) var(--orbit-ui-ease); }\n.orbit-ui-group:not(.is-open) > .orbit-ui-group-body > .orbit-ui-group-inner { opacity: 0; transform: translateY(-4px); content-visibility: hidden; }\n\n.orbit-ui-thead {\n  position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: var(--orbit-ui-cols); align-items: center; column-gap: 8px;\n  height: 28px; padding-inline: 8px; border-bottom: var(--orbit-ui-hairline); background: var(--orbit-ui-thead-bg, var(--background-primary));\n  color: var(--text-muted); font: 500 12px / 1 var(--font-interface);\n}\n.orbit-ui-th { display: inline-flex; align-items: center; gap: 4px; justify-self: start; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; }\n.orbit-ui-th.mod-num { justify-self: end; }\nbody button.orbit-ui-th {\n  height: 22px; padding: 0 4px; margin: 0 -4px; border: 0; border-radius: 4px; background: transparent; box-shadow: none;\n  color: inherit; font: inherit; cursor: pointer; transition: color var(--orbit-ui-feedback) ease, background-color var(--orbit-ui-feedback) ease;\n}\nbody button.orbit-ui-th:hover { background: var(--orbit-ui-hover); color: var(--text-normal); }\nbody button.orbit-ui-th:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 0; box-shadow: none; }\n.orbit-ui-th:is([aria-sort=\"ascending\"], [aria-sort=\"descending\"]) { color: var(--text-normal); }\n.orbit-ui-th:is([aria-sort=\"ascending\"], [aria-sort=\"descending\"])::after {\n  content: \"\"; flex: none; box-sizing: border-box; width: 6px; height: 6px; margin: 0 2px;\n  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1.5px) rotate(45deg);\n}\n.orbit-ui-th[aria-sort=\"ascending\"]::after { transform: translateY(1.5px) rotate(-135deg); }\n\n.orbit-ui-status, .orbit-ui-priority { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 14px; height: 14px; color: var(--text-muted); }\nbody .orbit-ui-status svg, body .orbit-ui-priority svg { display: block; width: 14px; height: 14px; overflow: visible; }\n.orbit-ui-status:is([data-status=\"backlog\"], [data-status=\"canceled\"], [data-status=\"archived\"]), .orbit-ui-priority[data-priority=\"none\"] { color: var(--text-faint); }\n.orbit-ui-status[data-status=\"in-progress\"] { color: rgb(var(--color-yellow-rgb)); }\n.orbit-ui-status[data-status=\"in-review\"] { color: rgb(var(--color-green-rgb)); }\n.orbit-ui-status[data-status=\"done\"] { color: var(--interactive-accent); }\n.orbit-ui-priority[data-priority=\"urgent\"] { color: rgb(var(--color-orange-rgb)); }\n.orbit-ui-priority .is-off { opacity: .3; }\n:is(.orbit-ui-status, .orbit-ui-priority) .orbit-ui-icon-cut { stroke: var(--orbit-ui-icon-cut, var(--background-primary)); }\n:is(.orbit-ui-status, .orbit-ui-priority) .orbit-ui-icon-cut-fill { fill: var(--orbit-ui-icon-cut, var(--background-primary)); }\n\n.orbit-ui-avatars { display: inline-flex; flex: none; align-items: center; isolation: isolate; }\n.orbit-ui-avatars > .orbit-person { position: relative; z-index: 1; width: 20px; height: 20px; min-width: 20px; font-size: 8px; box-shadow: 0 0 0 2px var(--orbit-ui-avatar-ring, var(--background-primary)); }\n.orbit-ui-avatars > .orbit-person:nth-child(1) { z-index: 3; }\n.orbit-ui-avatars > .orbit-person:nth-child(2) { z-index: 2; }\n.orbit-ui-avatars > .orbit-person.orbit-person-cjk { font-size: 9.5px; }\n.orbit-ui-avatars > .orbit-person + .orbit-person { margin-inline-start: -6px; }\n.orbit-ui-avatars-more { margin-inline-start: 4px; color: var(--text-muted); font: 500 11px / 1 var(--font-interface); font-variant-numeric: tabular-nums; }\n\n.orbit-ui-spinner {\n  display: inline-block; flex: none; box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%;\n  border: 1.5px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor; color: var(--text-muted);\n  animation: orbit-ui-spin 700ms linear infinite;\n}\n@keyframes orbit-ui-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }\n\nbody button.orbit-ui-btn > svg.orbit-ui-btn-trail { width: 12px; height: 12px; margin-inline-end: -2px; color: var(--text-muted); transition: transform var(--orbit-ui-fast) ease; }\nbody button.orbit-ui-btn:is(.mod-primary, .mod-soft, .mod-danger, .mod-link, [aria-pressed=\"true\"]) > svg.orbit-ui-btn-trail { color: inherit; }\nbody button.orbit-ui-btn[aria-expanded=\"true\"]:not(.mod-primary, .mod-soft, .mod-link, [aria-pressed=\"true\"]) { background-color: var(--orbit-ui-raised-active); border-color: var(--orbit-ui-border-strong); }\nbody button.orbit-ui-btn.mod-quiet[aria-expanded=\"true\"]:not([aria-pressed=\"true\"]) { background-color: var(--orbit-ui-press); border-color: transparent; color: var(--text-normal); }\nbody button.orbit-ui-btn[aria-expanded=\"true\"] > svg.orbit-ui-btn-chevron { transform: rotate(180deg); }\n.orbit-ui-link { color: var(--text-accent); font-weight: 500; cursor: pointer; border-radius: 2px; overflow-wrap: break-word; -webkit-box-decoration-break: clone; box-decoration-break: clone; }\n.orbit-ui-link:hover { text-decoration: underline; text-underline-offset: 2px; }\n.orbit-ui-link:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }\n.orbit-ui-link[aria-disabled=\"true\"] { opacity: .5; cursor: not-allowed; text-decoration: none; }\n.orbit-ui-filter-chip > span.orbit-ui-filter-chip-open { display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 100%; padding: 0 2px 0 8px; }\n.orbit-ui-filter-chip > span.orbit-ui-filter-chip-open svg { flex: none; width: 13px; height: 13px; color: var(--text-muted); }\n.orbit-ui-filter-chip > .orbit-ui-filter-chip-open:last-child { padding-inline-end: 8px; }\n.orbit-ui-filter-chip.is-static:hover { background: var(--orbit-ui-well); }\n.orbit-ui-avatar-filter { display: inline-flex; flex: none; align-items: center; gap: 3px; }\nbody .orbit-ui-avatar-filter > .orbit-person { width: 24px; height: 24px; min-width: 24px; font-size: 9px; transition: opacity var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease; }\nbody .orbit-ui-avatar-filter > .orbit-person.orbit-person-cjk { font-size: 10.5px; }\n.orbit-ui-avatar-filter.is-filtered > .orbit-person:not([aria-pressed=\"true\"]) { opacity: .4; }\n.orbit-ui-avatar-filter.is-filtered > .orbit-person:not([aria-pressed=\"true\"]):hover { opacity: .75; }\nbody .orbit-ui-avatar-filter > .orbit-person[aria-pressed=\"true\"] { box-shadow: 0 0 0 2px var(--orbit-ui-avatar-ring, var(--background-primary)), 0 0 0 3.5px var(--interactive-accent); }\nbody .orbit-ui-avatar-filter > .orbit-person:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 2px; }\nbody .orbit-ui-avatar-filter > button.orbit-ui-btn { margin-inline-start: 2px; }\n\n@media (prefers-reduced-motion: reduce) {\n  body button.orbit-ui-btn, body button.orbit-ui-icon-btn, body button.orbit-ui-icon-btn.mod-expand, body button.orbit-ui-icon-btn.mod-expand > .orbit-ui-btn-label,\n  body .orbit-ui-segmented > button, .orbit-ui-segmented.has-thumb::before, body .orbit-ui-search > input.orbit-ui-search-input,\n  .orbit-ui-filter-chip, body button.orbit-ui-pop-row, body button.orbit-ui-switch, body button.orbit-ui-switch::after, .orbit-ui-row, .orbit-ui-cell.mod-actions,\n  body button.orbit-ui-group-toggle, .orbit-ui-group-chevron, .orbit-ui-group-actions, .orbit-ui-group-inner,\n  body button.orbit-ui-th,\n  .orbit-ui-card, details.orbit-ui-section > .orbit-ui-section-header::before, .orbit-ui-modal details.orbit-ui-section > .orbit-ui-section-header::after, .orbit-ui-card-actions { transition: none; }\n  body button.orbit-ui-btn:active:not(:disabled, [aria-disabled=\"true\"]) { transform: none; }\n  .orbit-ui-spinner, body :is(button.orbit-ui-btn, button.orbit-ui-icon-btn).is-loading::before { animation-duration: 1.6s; }\n}\n@media (prefers-reduced-motion: reduce) {\n  body button.orbit-ui-btn > svg.orbit-ui-btn-trail, body .orbit-ui-avatar-filter > .orbit-person { transition: none; }\n}\n\n.orbit-ui-panes { display: flex; flex-direction: column; min-height: 0; }\n.orbit-ui-pane { display: flex; flex: 1 1 0px; flex-direction: column; min-height: 104px; }\n.orbit-ui-pane.is-folded { flex: 0 0 auto; min-height: 0; }\n.orbit-ui-pane-header {\n  display: flex; flex: none; align-items: center; gap: 8px; min-height: 34px; padding: 4px 8px 4px 0; border-radius: var(--orbit-ui-radius-s);\n  color: var(--text-muted); font: 600 12px / 1.3 var(--font-interface); letter-spacing: .02em; cursor: pointer; user-select: none;\n}\n.orbit-ui-pane-header::before {\n  content: \"\"; box-sizing: border-box; flex: 0 0 auto; width: 6px; height: 6px; margin-inline-end: calc(var(--orbit-ui-inset) - 14px);\n  border-right: 1.5px solid var(--text-faint); border-bottom: 1.5px solid var(--text-faint); transform: rotate(-45deg); transition: transform var(--orbit-ui-fast) ease;\n}\n.orbit-ui-pane-header[aria-expanded=\"true\"]::before { transform: translateX(1.5px) rotate(45deg); }\n.orbit-ui-pane-header:hover { color: var(--text-normal); }\n.orbit-ui-pane-header:focus-visible { outline: none; box-shadow: var(--orbit-ui-focus-ring); }\n.orbit-ui-pane-header[aria-disabled=\"true\"] { cursor: default; opacity: .55; }\n.orbit-ui-pane-header[aria-disabled=\"true\"]:hover { color: var(--text-muted); }\n.orbit-ui-pane-header[aria-disabled=\"true\"]::before { opacity: .5; }\n.orbit-ui-pane-title { color: inherit; }\n.orbit-ui-pane-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }\n.orbit-ui-pane.is-folded > .orbit-ui-pane-body { display: none; }\n.orbit-ui-pane-divider { position: relative; z-index: 2; flex: none; height: 9px; margin: -4px 0; cursor: row-resize; touch-action: none; }\n.orbit-ui-pane-divider::after { content: \"\"; position: absolute; inset-inline: 0; top: 4px; height: 1px; background: var(--orbit-ui-border); transition: background-color var(--orbit-ui-feedback) ease, box-shadow var(--orbit-ui-feedback) ease; }\n.orbit-ui-pane-divider:not(.is-inert):hover::after, .orbit-ui-pane-divider.is-dragging::after { background: var(--interactive-accent); box-shadow: 0 0 0 .5px var(--interactive-accent); }\n.orbit-ui-pane-divider:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: -3px; }\n.orbit-ui-pane-divider.is-inert { cursor: default; }\n.orbit-ui-panes.is-resizing { cursor: row-resize; user-select: none; }\n.orbit-ui-panes.is-resizing .orbit-ui-pane-body { pointer-events: none; }\n@media (prefers-reduced-motion: reduce) { .orbit-ui-pane-header::before, .orbit-ui-pane-divider::after { transition: none; } }\n\nbody :is(button.orbit-ui-btn, button.orbit-ui-icon-btn, .orbit-ui-btn-badge, .orbit-ui-btn-group, .orbit-ui-kbd, .orbit-ui-count, .orbit-ui-segmented,\n  .orbit-ui-segmented > button, .orbit-ui-toolbar, .orbit-ui-toolbar-start, .orbit-ui-toolbar-end, .orbit-ui-meta, .orbit-ui-section-header,\n  .orbit-ui-empty, .orbit-ui-empty-icon, .orbit-ui-search, .orbit-ui-search-icon, .orbit-ui-filter-chip, .orbit-ui-filter-chip-open, button.orbit-ui-filter-chip-remove,\n  .orbit-ui-popover, .orbit-ui-pop-section, .orbit-ui-pop-row, .orbit-ui-pop-icon, .orbit-ui-pop-control, button.orbit-ui-switch, .orbit-ui-rows, .orbit-ui-row,\n  .orbit-ui-cell.mod-icon, .orbit-ui-cell.mod-actions, .orbit-ui-cell.mod-chips, .orbit-ui-group, .orbit-ui-group-header, button.orbit-ui-group-toggle,\n  .orbit-ui-group-chevron, .orbit-ui-group-icon, .orbit-ui-group-actions, .orbit-ui-group-body, .orbit-ui-thead, .orbit-ui-th, .orbit-ui-status,\n  .orbit-ui-priority, .orbit-ui-avatars, .orbit-ui-spinner, .orbit-ui-avatar-filter, .orbit-ui-link, .orbit-ui-panes, .orbit-ui-pane,\n  .orbit-ui-pane-header, .orbit-ui-segmented-step)[hidden] { display: none; }\n";
 },
 "orbit-core/styles/tokens.css": (module, exports) => {
 module.exports = "body {\n  --orbit-ui-radius-s: 6px;\n  --orbit-ui-radius-m: 10px;\n  --orbit-ui-radius-l: 14px;\n  --orbit-ui-border: var(--background-modifier-border);\n  --orbit-ui-border-strong: var(--background-modifier-border-hover);\n  --orbit-ui-surface: var(--background-primary);\n  --orbit-ui-surface-alt: var(--background-secondary);\n  --orbit-ui-hover: var(--background-modifier-hover);\n  --orbit-ui-meta-size: 12px;\n  --orbit-ui-body-size: 14px;\n  --orbit-ui-focus: 0 0 0 2px hsla(var(--interactive-accent-hsl), .45);\n  --orbit-ui-inset: 12px;\n  --orbit-ui-section-gap: 16px;\n  --orbit-ui-label-width: 84px;\n  --orbit-ui-line: 28px;\n  --orbit-ui-avatar: 24px;\n  --orbit-ui-indent: 32px;\n  --orbit-ui-list-indent: 1.25em;\n  --orbit-ui-row: 34px;\n  --orbit-ui-row-compact: 28px;\n  --orbit-ui-control: 28px;\n  --orbit-ui-control-s: 24px;\n  --orbit-ui-control-l: 32px;\n  --orbit-ui-space-1: 2px;\n  --orbit-ui-space-2: 4px;\n  --orbit-ui-space-3: 6px;\n  --orbit-ui-space-4: 8px;\n  --orbit-ui-space-5: 10px;\n  --orbit-ui-space-6: 12px;\n  --orbit-ui-space-7: 16px;\n  --orbit-ui-space-8: 20px;\n  --orbit-ui-space-9: 24px;\n  --orbit-ui-space-10: 32px;\n  --orbit-ui-radius-xs: 4px;\n  --orbit-ui-radius-xl: 18px;\n  --orbit-ui-radius-pill: 999px;\n  --orbit-ui-text-2xs: 10.5px;\n  --orbit-ui-text-xs: 11.5px;\n  --orbit-ui-text-s: 12px;\n  --orbit-ui-text-m: 13px;\n  --orbit-ui-text-l: 14px;\n  --orbit-ui-text-xl: 17px;\n  --orbit-ui-text-2xl: 20px;\n  --orbit-ui-weight-medium: 500;\n  --orbit-ui-weight-strong: 600;\n  --orbit-ui-weight-title: 650;\n  --orbit-ui-icon-xs: 12px;\n  --orbit-ui-icon-s: 14px;\n  --orbit-ui-icon-m: 16px;\n  --orbit-ui-icon-l: 18px;\n  --orbit-ui-avatar-s: 18px;\n  --orbit-ui-avatar-m: 20px;\n  --orbit-ui-avatar-l: 24px;\n  --orbit-ui-elevation-1: 0 1px 1px rgba(0, 0, 0, .04), 0 1px 2px rgba(0, 0, 0, .06);\n  --orbit-ui-elevation-2: 0 2px 6px rgba(0, 0, 0, .08), 0 1px 2px rgba(0, 0, 0, .06);\n  --orbit-ui-elevation-3: 0 8px 24px rgba(0, 0, 0, .14), 0 2px 6px rgba(0, 0, 0, .08);\n  --orbit-ui-overlay-bg: var(--background-primary);\n  --orbit-ui-z-sticky: 3;\n  --orbit-ui-z-float: 5;\n  --orbit-ui-z-overlay: var(--layer-menu, 65);\n  --orbit-ui-z-tooltip: var(--layer-tooltip, 70);\n  --orbit-ui-feedback: 80ms;\n  --orbit-ui-fast: 100ms;\n  --orbit-ui-slow: var(--orbit-ui-fast);\n  --orbit-ui-ease: cubic-bezier(.2, .8, .2, 1);\n  --orbit-ui-ease-exit: cubic-bezier(.4, 0, 1, 1);\n  --orbit-ui-progress-delay: 120ms;\n  --orbit-ui-busy-delay: 400ms;\n  --orbit-ui-pulse: 1200ms;\n  --orbit-ui-shadow-xs: var(--orbit-ui-elevation-1);\n  --orbit-ui-shadow-pop: var(--orbit-ui-elevation-3);\n  --orbit-ui-skeleton: color-mix(in srgb, var(--text-normal) 7%, transparent);\n  --orbit-ui-hairline: 1px solid var(--orbit-ui-border);\n  --orbit-ui-accent-soft: hsla(var(--interactive-accent-hsl), .12);\n  --orbit-ui-accent-soft-hover: hsla(var(--interactive-accent-hsl), .18);\n  --orbit-ui-focus-color: hsla(var(--interactive-accent-hsl), .7);\n  --orbit-ui-focus-ring: 0 0 0 2px var(--orbit-ui-focus-color);\n  --orbit-ui-focus-ring-inset: inset 0 0 0 2px var(--orbit-ui-focus-color);\n  --orbit-ui-raised: var(--background-primary);\n  --orbit-ui-raised-hover: color-mix(in srgb, var(--background-primary) 95%, var(--text-normal));\n  --orbit-ui-raised-active: color-mix(in srgb, var(--background-primary) 90%, var(--text-normal));\n  --orbit-ui-press: color-mix(in srgb, var(--text-normal) 10%, transparent);\n  --orbit-ui-well: color-mix(in srgb, var(--text-normal) 5%, transparent);\n  --orbit-ui-thumb: var(--background-primary);\n  --orbit-ui-pop-bg: var(--orbit-ui-overlay-bg);\n  --orbit-ui-switch-off: color-mix(in srgb, var(--text-normal) 18%, transparent);\n  --orbit-ui-switch-thumb: var(--background-primary);\n}\n.theme-dark {\n  --orbit-ui-elevation-1: 0 1px 1px rgba(0, 0, 0, .18), 0 1px 2px rgba(0, 0, 0, .22);\n  --orbit-ui-elevation-2: 0 4px 12px rgba(0, 0, 0, .32), 0 1px 3px rgba(0, 0, 0, .24);\n  --orbit-ui-elevation-3: 0 12px 32px rgba(0, 0, 0, .44), 0 2px 8px rgba(0, 0, 0, .28);\n  --orbit-ui-overlay-bg: var(--background-secondary);\n  --orbit-ui-skeleton: color-mix(in srgb, var(--text-normal) 9%, transparent);\n  --orbit-ui-raised: color-mix(in srgb, var(--text-normal) 6%, transparent);\n  --orbit-ui-raised-hover: color-mix(in srgb, var(--text-normal) 10%, transparent);\n  --orbit-ui-raised-active: color-mix(in srgb, var(--text-normal) 14%, transparent);\n  --orbit-ui-thumb: color-mix(in srgb, var(--text-normal) 13%, transparent);\n  --orbit-ui-switch-thumb: var(--text-normal);\n}\n@media (prefers-reduced-motion: reduce) {\n  body {\n    --orbit-ui-feedback: 0ms;\n    --orbit-ui-fast: 0ms;\n    --orbit-ui-pulse: 0ms;\n  }\n}\n";
@@ -4320,12 +4432,18 @@ function renderPerson(parent, login, { label, onClick, size = "", emptyLabel = t
   if (onClick) node.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); onClick(login); });
   parent.appendChild(node); return node;
 }
+let pickerTitles = 0;
+
 class PickerModal extends Modal {
-  constructor(app, choose, heading) { super(app); this.choose = choose; this.heading = heading; this.busy = false; }
+  constructor(app, choose, heading, { onClosed = null } = {}) { super(app); this.choose = choose; this.heading = heading; this.busy = false; this.onClosed = onClosed; }
   onOpen() {
     ensureKitStyles(this.contentEl, "people");
     this.modalEl.addClass("orbit-ui-modal", "mod-narrow", "orbit-member-picker");
     this.titleEl.setText(this.heading);
+    if (!this.titleEl.id) this.titleEl.id = `orbit-member-picker-title-${++pickerTitles}`;
+    this.modalEl.setAttribute("role", "dialog");
+    this.modalEl.setAttribute("aria-modal", "true");
+    this.modalEl.setAttribute("aria-labelledby", this.titleEl.id);
     this.search = this.contentEl.createEl("input", { type: "search", cls: "orbit-member-search", attr: { placeholder: t("Find a member\u2026"), "aria-label": t("Find members"), autocomplete: "off", spellcheck: "false", "data-field": "search" } });
     this.list = this.contentEl.createDiv({ cls: "orbit-member-list", attr: { "aria-label": t("Members") } });
     this.error = this.contentEl.createDiv({ cls: "orbit-ui-banner orbit-member-error", attr: { "data-tone": "error", role: "alert" } });
@@ -4378,10 +4496,13 @@ class PickerModal extends Modal {
     catch (error) { this.error.setText(error?.code === LOAD_TIMEOUT_CODE ? t("Not saved.") : t(error?.message || String(error))); }
     finally { this.busy = false; }
   }
-  onClose() { this.contentEl.empty(); }
+  onClose() {
+    this.contentEl.empty();
+    if (typeof this.onClosed === "function") Promise.resolve().then(() => this.onClosed());
+  }
 }
 class MemberPicker extends PickerModal {
-  constructor(app, choose, allowEmpty = false) { super(app, choose, t("Choose member")); this.allowEmpty = allowEmpty; }
+  constructor(app, choose, allowEmpty = false, options = {}) { super(app, choose, t("Choose member"), options); this.allowEmpty = allowEmpty; }
   render() {
     this.list.empty(); this.list.setAttribute("role", "listbox");
     const members = this.members(), query = aliasKey(this.search.value.trim());
@@ -4401,9 +4522,9 @@ class MemberPicker extends PickerModal {
   }
   enter() { this.controls()[0]?.click(); }
 }
-function pickMember(app, choose, allowEmpty = false) { new MemberPicker(app, choose, allowEmpty).open(); }
+function pickMember(app, choose, allowEmpty = false, options = {}) { new MemberPicker(app, choose, allowEmpty, options).open(); }
 class MultiMemberPicker extends PickerModal {
-  constructor(app, initial, choose, { extra = [] } = {}) { super(app, choose, t("Select members")); this.selected = new Set(initial); this.extra = extra; }
+  constructor(app, initial, choose, { extra = [], onClosed = null } = {}) { super(app, choose, t("Select members"), { onClosed }); this.selected = new Set(initial); this.extra = extra; }
   build() {
     const footer = this.contentEl.createDiv({ cls: "orbit-ui-modal-footer" });
     this.count = footer.createSpan({ cls: "orbit-member-count", attr: { "aria-live": "polite" } });
@@ -5518,6 +5639,22 @@ const { ensureKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
 const TOOLBAR_SLACK_PX = 8;
 const TOOLBAR_SEARCH_WIDTH_PX = 200;
 const CONTROL_SIZE_PX = 28;
+const SEGMENTED_STEP_PX = 20;
+const alphaOf = color => {
+  const text = String(color || "").trim();
+  if (!text || text === "transparent") return 0;
+  const match = /\/\s*([\d.]+)(%?)\s*\)$/.exec(text) || /^rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)(%?)\)$/.exec(text);
+  if (!match) return 1;
+  return match[2] ? Number(match[1]) / 100 : Number(match[1]);
+};
+function backdropOf(node) {
+  const view = node.ownerDocument?.defaultView;
+  for (let at = node.parentElement; at; at = at.parentElement) {
+    const color = view?.getComputedStyle?.(at)?.backgroundColor;
+    if (color && alphaOf(color) >= 1) return color;
+  }
+  return "";
+}
 const TOOLBAR_FOLLOW_UP_LIMIT = 2;
 const STATUS_TONES = Object.freeze({ backlog: "gray", todo: "gray", "in-progress": "yellow", "in-review": "green", done: "accent", canceled: "gray", archived: "gray" });
 const PRIORITY_TONES = Object.freeze({ urgent: "red", high: "orange", medium: "yellow", low: "blue" });
@@ -5656,7 +5793,7 @@ function segmented(parent, { options = [], value, onChange, iconsOnly = false, l
   root.setAttribute("role", "radiogroup");
   if (label) root.setAttribute("aria-label", label);
   const items = new Map();
-  let current, chosen = false, pending = null, observer = null, live = true;
+  let current, chosen = false, pending = null, observer = null, live = true, reveal = false, steps = null, focused = null;
   for (const option of options) {
     const item = el(root, "button");
     item.type = "button"; item.dataset.id = String(option.id); item.setAttribute("role", "radio");
@@ -5668,25 +5805,87 @@ function segmented(parent, { options = [], value, onChange, iconsOnly = false, l
     items.set(option.id, item);
   }
   const win = root.ownerDocument.defaultView || globalThis;
+  const onScroll = () => schedulePlace();
+  const onFocus = event => {
+    if (!event.target || event.target.parentNode !== root || !root.classList.contains("is-overflowing")) return;
+    focused = event.target;
+    reveal = true;
+    schedulePlace();
+  };
+  const onWheel = event => {
+    if (!root.classList.contains("is-overflowing") || event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+    root.scrollLeft += event.deltaY;
+    event.preventDefault();
+  };
   const release = () => {
     live = false;
     pending?.();
     pending = null;
     observer?.disconnect();
     observer = null;
+    root.removeEventListener("scroll", onScroll);
+    root.removeEventListener("wheel", onWheel);
+    root.removeEventListener("focusin", onFocus);
+  };
+  const page = direction => {
+    const view = root.clientWidth, left = Number(root.scrollLeft) || 0, limit = Math.max(0, root.scrollWidth - view);
+    const boxes = [...items.values()].map(item => ({ start: item.offsetLeft, end: item.offsetLeft + item.offsetWidth })).filter(box => box.end > box.start);
+    const middle = box => (box.start + box.end) / 2;
+    const cut = direction > 0 ? boxes.find(box => middle(box) > left + view - SEGMENTED_STEP_PX) : [...boxes].reverse().find(box => middle(box) < left + SEGMENTED_STEP_PX);
+    const most = left + direction * Math.max(SEGMENTED_STEP_PX * 2, view - SEGMENTED_STEP_PX * 2);
+    let target = cut ? (direction > 0 ? cut.start - SEGMENTED_STEP_PX : cut.end + SEGMENTED_STEP_PX - view) : most;
+    target = Math.min(limit, Math.max(0, Math.round(target)));
+    if (direction * (target - left) <= 0) target = Math.min(limit, Math.max(0, Math.round(most)));
+    const still = Boolean(win.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+    if (typeof root.scrollTo === "function") root.scrollTo({ left: target, behavior: still ? "auto" : "smooth" });
+    else root.scrollLeft = target;
+  };
+  const step = (side, icon) => {
+    const node = el(root, "span", `orbit-ui-segmented-step mod-${side}`);
+    node.setAttribute("aria-hidden", "true");
+    glyph(node, icon);
+    node.addEventListener("pointerdown", event => event.preventDefault());
+    node.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); page(side === "start" ? -1 : 1); });
+    if (side === "start") root.insertBefore(node, root.firstChild);
+    return node;
   };
   const measureThumb = () => {
     if (!root.isConnected) return { gone: true };
-    const item = items.get(current);
-    return item?.offsetWidth ? { x: item.offsetLeft, width: item.offsetWidth } : null;
+    const item = items.get(current), target = focused?.parentNode === root ? focused : null;
+    focused = null;
+    const thumb = item?.offsetWidth ? { x: item.offsetLeft, width: item.offsetWidth } : null;
+    const shown = target && target !== item && target.offsetWidth ? { x: target.offsetLeft, width: target.offsetWidth } : thumb;
+    const view = root.clientWidth, content = root.scrollWidth, overflow = view > 0 && content > view + 1 ? { view, content, left: Number(root.scrollLeft) || 0 } : null;
+    return { thumb, shown, overflow, backdrop: overflow && !steps ? backdropOf(root) : "" };
   };
-  const drawThumb = geometry => {
+  const drawOverflow = (overflow, thumb) => {
+    const wanted = reveal;
+    reveal = false;
+    root.classList.toggle("is-overflowing", Boolean(overflow));
+    if (!overflow) { root.classList.remove("can-scroll-start", "can-scroll-end"); return; }
+    steps ||= { start: step("start", "chevron-left"), end: step("end", "chevron-right") };
+    const limit = overflow.content - overflow.view;
+    let left = overflow.left;
+    if (wanted && thumb) {
+      if (thumb.x - SEGMENTED_STEP_PX < left) left = Math.max(0, thumb.x - SEGMENTED_STEP_PX);
+      else if (thumb.x + thumb.width + SEGMENTED_STEP_PX > left + overflow.view) left = Math.min(limit, thumb.x + thumb.width + SEGMENTED_STEP_PX - overflow.view);
+      if (left !== overflow.left) root.scrollLeft = left;
+    }
+    root.classList.toggle("can-scroll-start", left > 1);
+    root.classList.toggle("can-scroll-end", left < limit - 1);
+  };
+  const drawThumb = measured => {
     pending = null;
-    if (geometry?.gone) { observer?.disconnect(); observer = null; return; }
-    if (!geometry) { root.classList.remove("has-thumb"); return; }
-    root.style.setProperty("--orbit-ui-thumb-x", `${geometry.x}px`);
-    root.style.setProperty("--orbit-ui-thumb-w", `${geometry.width}px`);
-    root.classList.add("has-thumb");
+    if (measured.gone) { observer?.disconnect(); observer = null; return; }
+    const geometry = measured.thumb;
+    if (!geometry) root.classList.remove("has-thumb");
+    else {
+      root.style.setProperty("--orbit-ui-thumb-x", `${geometry.x}px`);
+      root.style.setProperty("--orbit-ui-thumb-w", `${geometry.width}px`);
+      root.classList.add("has-thumb");
+    }
+    if (measured.backdrop) root.style.setProperty("--orbit-ui-step-backdrop", measured.backdrop);
+    drawOverflow(measured.overflow, measured.shown);
   };
   const schedulePlace = () => {
     if (!live || pending) return;
@@ -5696,6 +5895,7 @@ function segmented(parent, { options = [], value, onChange, iconsOnly = false, l
     if (chosen && id === current) return;
     chosen = true;
     current = id;
+    reveal = true;
     for (const [key, item] of items) {
       const on = key === id;
       item.classList.toggle("is-active", on); item.setAttribute("aria-checked", String(on)); item.tabIndex = on ? 0 : -1;
@@ -5724,8 +5924,11 @@ function segmented(parent, { options = [], value, onChange, iconsOnly = false, l
     const [id] = event.key === "Home" ? list[0] : event.key === "End" ? list.at(-1) : list[(index + step + list.length) % list.length];
     choose(id, true);
   });
+  root.addEventListener("scroll", onScroll, { passive: true });
+  root.addEventListener("focusin", onFocus);
+  root.addEventListener("wheel", onWheel, { passive: false });
   const Observer = win.ResizeObserver;
-  if (Observer) { observer = new Observer(() => schedulePlace()); observer.observe(root); }
+  if (Observer) { observer = new Observer(() => { reveal = true; schedulePlace(); }); observer.observe(root); }
   set(value);
   return { el: root, set, setCount, destroy: release };
 }
@@ -5795,30 +5998,44 @@ function toolbar(parent, { sub = false } = {}) {
       }
       let saved = 0;
       for (const [field, delta] of searchDelta) if (node === field || node.contains(field)) saved += delta;
-      return { node, folded, known: width !== undefined, foldable: node.dataset.fold !== undefined, order: Number(node.dataset.fold) || 0, savedWidth: (width ?? 0) + gapFor(node) + saved };
+      return { node, folded, known: width !== undefined, foldable: node.dataset.fold !== undefined, last: node.dataset.foldLast !== undefined, order: Number(node.dataset.fold) || 0, savedWidth: (width ?? 0) + gapFor(node) + saved };
     });
     const moreShown = Boolean(more) && !more.hidden;
     const moreWidth = moreShown ? more.getBoundingClientRect().width : (more && widths.get(more)) ?? controlSize;
     if (moreShown) widths.set(more, moreWidth);
     const labelOf = node => labelExtras.get(node) ?? 0;
     const expanding = controls().flatMap(node => (node.matches?.(".orbit-ui-icon-btn.mod-expand") ? [node] : [...node.querySelectorAll?.(".orbit-ui-icon-btn.mod-expand") || []]));
-    const unfolded = start.scrollWidth + end.scrollWidth - (moreShown ? moreWidth + endGap : 0) + hiddenWidth + TOOLBAR_SLACK_PX + grow;
-    return { room: root.clientWidth, unfolded, moreWidth: moreWidth + endGap, entries, expanding, labelOf, estimated };
+    let scrolled = 0, squeeze = 0;
+    for (const strip of start.querySelectorAll(".orbit-ui-segmented")) {
+      if (strip.closest(".is-folded")) continue;
+      const natural = strip.scrollWidth, active = [...strip.children].find(node => node.getAttribute("aria-checked") === "true");
+      if (strip.classList.contains("is-overflowing")) scrolled += Math.max(0, natural - strip.clientWidth);
+      squeeze += Math.max(0, natural - Math.min(natural, (active?.offsetWidth || 0) + SEGMENTED_STEP_PX * 2 + 4));
+    }
+    const unfolded = start.scrollWidth + end.scrollWidth - (moreShown ? moreWidth + endGap : 0) + hiddenWidth + TOOLBAR_SLACK_PX + grow + scrolled;
+    return { room: root.clientWidth, unfolded, moreWidth: moreWidth + endGap, entries, expanding, labelOf, estimated, squeeze };
   }
   function plan(measured) {
-    const { room, unfolded, moreWidth, entries, expanding, labelOf } = measured;
+    const { room, unfolded, moreWidth, entries, expanding, labelOf, squeeze = 0 } = measured;
     const unknown = entries.filter(entry => !entry.known);
     const known = entries.filter(entry => entry.known);
     const labelNeed = foldedSet => Math.max(0, ...expanding.filter(button => ![...foldedSet].some(node => node.contains(button))).map(labelOf));
     const fold = new Set(unknown.map(entry => entry.node));
     if (!unknown.length && unfolded + labelNeed(fold) <= room) return { fold, more: false };
-    const candidates = known.filter(entry => entry.foldable).sort((a, b) => a.order - b.order);
-    if (!candidates.length && !unknown.length) return { fold, more: false };
+    const candidates = known.filter(entry => entry.foldable && !entry.last).sort((a, b) => a.order - b.order);
+    const lastResort = known.filter(entry => entry.foldable && entry.last).sort((a, b) => a.order - b.order);
+    if (!candidates.length && !lastResort.length && !unknown.length) return { fold, more: false };
     let remaining = unfolded + moreWidth;
     for (const entry of candidates) {
       if (remaining + labelNeed(fold) <= room) break;
       fold.add(entry.node);
       remaining -= entry.savedWidth;
+    }
+    let tight = remaining - squeeze;
+    for (const entry of lastResort) {
+      if (tight + labelNeed(fold) <= room) break;
+      fold.add(entry.node);
+      tight -= entry.savedWidth;
     }
     return { fold, more: fold.size > 0 };
   }
@@ -6288,11 +6505,11 @@ function avatarFilter(parent, { logins = [], selected = [], onChange, renderPers
     }
     more = null;
     if (rest.length) {
-      more = button(root, { label: `+${rest.length}`, size: "small", variant: "quiet", tooltip: title || t("Members") });
+      more = button(root, { label: `+${rest.length}`, size: "small", variant: "quiet", tooltip: title });
       more.classList.add("orbit-ui-avatar-filter-more");
       const anchor = more;
       anchor.addEventListener("click", () => popover(anchor, panel => {
-        const section = popSection(panel, title || t("Members"));
+        const section = popSection(panel, title);
         for (const login of rest) {
           const item = popRow(section, { label: name(login), checked: chosen.has(login), onClick: () => { toggle(login); item.setAttribute("aria-pressed", String(chosen.has(login))); } });
           item.dataset.login = login;
@@ -6462,7 +6679,7 @@ function lineContext(text) {
 
 function isProtectedAnchorLine(line, flag) {
   if (flag?.protected) return true;
-  const stripped = flag?.stripped ?? String(line || "").replace(/^(?:\s{0,3}> ?)*\s*(?:[-*+]|\d+[.)])\s+(?:\[[^\]]\]\s+)?/, "");
+  const stripped = flag?.stripped ?? String(line || "").replace(/^(?=((?:\s{0,3}> ?)*))\1\s*(?:[-*+]|\d+[.)])\s+(?:\[[^\]]\]\s+)?/, "");
   return Boolean(parseFenceOpen(stripped) || isMathFenceLine(stripped) || /^\s*<!--/.test(stripped));
 }
 
@@ -6968,8 +7185,8 @@ function patchBlock(raw, record, patch, promote = false, members = []) {
     if (typeof patch.title !== "string" || !patch.title.trim() || /[\r\n]/.test(patch.title)) {
       throw new Error("Task titles must be one nonempty line.");
     }
-    const marker = /^((?:\s*> ?)*\s*(?:[-*+]|\d+[.)])\s+\[[^\]]\]\s+)/.exec(block)?.[1]
-      || /^(\s*#{1,6}\s+|(?:\s*> ?)+\s*\[![^\]\s]+\][+-]?\s*|(?:\s*> ?)+|\s*(?:[-*+]|\d+[.)])\s+)/.exec(block)?.[1]
+    const marker = /^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+\[[^\]]\]\s+)/.exec(block)?.[1]
+      || /^(\s*#{1,6}\s+|(?:\s*>)+\s*\[![^\]\s]+\][+-]?\s*|(?:\s*>)+ ?|\s*(?:[-*+]|\d+[.)])\s+)/.exec(block)?.[1]
       || "";
     const anchor = /\s+\^[\w-]+\s*$/.exec(block)?.[0] || "";
     const metadata = [...block.matchAll(/\s*<!--\s*orbit-(?:status:[a-z-]+|id:[0-9a-f-]{36})\s*-->/g)].map(match => match[0]).join("");
@@ -6981,9 +7198,9 @@ function patchBlock(raw, record, patch, promote = false, members = []) {
   }
   if (patch.status !== undefined) {
     if (!STATES.includes(patch.status)) throw new Error("Unknown task status.");
-    if (!/^((?:\s*> ?)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/.test(block)) throw new Error("Accept this candidate as a native task before changing status.");
+    if (!/^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/.test(block)) throw new Error("Accept this candidate as a native task before changing status.");
     block = block
-      .replace(/^((?:\s*> ?)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/, `$1[${patch.status === "done" ? "x" : " "}]`)
+      .replace(/^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/, `$1[${patch.status === "done" ? "x" : " "}]`)
       .replace(/\s*<!--\s*orbit-status:[a-z-]+\s*-->/g, "");
     if (!["todo", "done"].includes(patch.status)) {
       const anchor = /\s+\^[\w-]+\s*$/.exec(block)?.[0] || "";
@@ -7015,7 +7232,7 @@ function patchBlock(raw, record, patch, promote = false, members = []) {
     const trailing = blockLines.at(-1) || "";
     if (!STANDALONE_ANCHOR.test(trailing) && !hasOwnIdAnchor) {
       const listLead = source.structure === "list"
-        ? /^((?:\s{0,3}> ?)*)(\s*(?:[-*+]|\d+[.)])\s+)/.exec(blockLines[0] || "")
+        ? /^(?=((?:\s{0,3}> ?)*))\1(\s*(?:[-*+]|\d+[.)])\s+)/.exec(blockLines[0] || "")
         : null;
       const prefix = listLead
         ? `${listLead[1]}${" ".repeat(listLead[2].replace(/\t/g, "    ").length)}`
@@ -8020,7 +8237,7 @@ function patchBlock(raw, record, patch = {}) {
 
   const blockLines = actual.split("\n");
   const primaryIndex = Math.max(0, Math.min(blockLines.length - 1, (source.primaryLine ?? source.line) - source.line));
-  const checkbox = /^((?:\s*> ?)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/;
+  const checkbox = /^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+)\[[^\]]\]/;
   const isCheckboxLine = checkbox.test(blockLines[primaryIndex]);
 
   if (patch.title !== undefined || patch.status !== undefined) {
@@ -8033,7 +8250,7 @@ function patchBlock(raw, record, patch = {}) {
       throw new Error("Task titles must be one nonempty line.");
     }
     if (patch.title !== undefined && patch.title.trim() !== String(record.values?.title ?? "").trim()) {
-      const marker = /^((?:\s*> ?)*\s*(?:[-*+]|\d+[.)])\s+\[[^\]]\]\s+)/.exec(block)?.[1] || "";
+      const marker = /^((?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+\[[^\]]\]\s+)/.exec(block)?.[1] || "";
       const anchor = /\s+\^[\w-]+\s*$/.exec(block)?.[0] || "";
       const annotations = [...block.matchAll(/\s*<!--[\s\S]*?-->/g)];
       const visibleRaw = block
@@ -8082,7 +8299,7 @@ function patchBlock(raw, record, patch = {}) {
     const existingStandalone = /^\s*\^([\w-]+)\s*$/.exec(trailing);
     if (!existingStandalone && !hasOwnIdAnchor) {
       const listLead = (source.structure === "list" || isCheckboxLine)
-        ? /^((?:\s{0,3}> ?)*)(\s*(?:[-*+]|\d+[.)])\s+)/.exec(blockLines[0] || "")
+        ? /^(?=((?:\s{0,3}> ?)*))\1(\s*(?:[-*+]|\d+[.)])\s+)/.exec(blockLines[0] || "")
         : null;
       const prefix = listLead
         ? `${listLead[1]}${" ".repeat(listLead[2].replace(/\t/g, "    ").length)}`
@@ -8481,6 +8698,10 @@ function archivedPath(path, app = null) {
   try { return app?.metadataCache?.isUserIgnored?.(path) === true; } catch { return false; }
 }
 
+function excludedFolderPath(path) {
+  return typeof path === "string" && path.split("/").some(part => EXCLUDED_FOLDER_SEGMENT.test(part));
+}
+
 function hiddenPath(path) {
   return typeof path === "string" && path.split("/").some(part => part.startsWith("."));
 }
@@ -8491,12 +8712,13 @@ function protectedPath(path, { extraProtectedPrefixes = [] } = {}) {
   return extraProtectedPrefixes.some(prefix => within(path, prefix));
 }
 
-function safePath(path, extension = "md") {
+function safePath(path, extension = "md", { excluded } = {}) {
   return typeof path === "string" && path.length > 0 && path.length <= 1024 && path === path.trim()
     && (!extension || path.toLowerCase().endsWith(`.${extension}`))
     && !/[\\:*?"<>|\u0000-\u001f\u007f#]/.test(path)
     && path.split("/").every(part => part && part === part.trim() && !part.startsWith(".") && !part.endsWith(".")
-      && !EXCLUDED_FOLDER_SEGMENT.test(part));
+      && (excluded !== undefined || !EXCLUDED_FOLDER_SEGMENT.test(part)))
+    && !(typeof excluded === "function" && excluded(path));
 }
 
 function vaultRelative(path) {
@@ -8680,6 +8902,7 @@ module.exports = {
   normalizePath,
   within,
   archivedPath,
+  excludedFolderPath,
   hiddenPath,
   protectedPath,
   safePath,
@@ -8698,6 +8921,9 @@ const BROADCAST_TOKENS = Object.freeze(["all", "\u6240\u6709\u4eba", "everyone"]
 
 const CONTAINER_LEAD = /^(?:[ \t]{0,3}> ?)*(?:[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[[^\]]\][ \t]+)?)?/;
 const FENCE_MARK = /^[ \t]*(`{3,}|~{3,})(.*)$/;
+const VOTE_FENCE = /^(?:[ \t]{0,3}> ?)*[ \t]{0,3}(?:`{3,}|~{3,})[ \t]*orbit-decision(?![\w-])/;
+const voteFenceLine = line => VOTE_FENCE.test(String(line ?? ""));
+const ownVoteLine = text => String(text ?? "").split("\n").some((line, index) => index > 0 && voteFenceLine(line));
 const DISPLAY_MATH_OPEN = /^[ \t]*\$\$/;
 const PARAGRAPH_CHAR = "(?:(?!\\n[ \\t]*\\n|\\n[ \\t>]*(?:(?:[-*+]|\\d+[.)])[ \\t]+(?:\\[[^\\]]\\][ \\t]+)?)?(?:`{3}|~{3}))[\\s\\S])";
 const INLINE_LITERAL = new RegExp([
@@ -9052,6 +9278,8 @@ function replaceMentions(text, members, roster = []) {
 }
 
 module.exports = {
+  voteFenceLine,
+  ownVoteLine,
   BROADCAST_TOKENS,
   isBroadcastToken,
   loginList,
@@ -9250,6 +9478,8 @@ const PLACES = Object.freeze({
   decisions: ["decisions", "records/decisions"],
   canvases: ["canvases", "records/canvases"],
   releases: ["releases", "records/releases"],
+  publications: ["publications", "records/publications"],
+  notices: ["notices", "records/notices"],
   events: ["events", "log/events"],
   history: ["history", "log/history"],
   packs: ["packs", "log/packs/events"],
@@ -9268,10 +9498,12 @@ const PLACES = Object.freeze({
   catalog: ["catalog.json", "catalog.json"],
   explorer: ["explorer-history", "log/explorer"],
   boards: ["boards", "state/boards"],
+  lifecycle: ["lifecycle", "log/lifecycle"],
+  staging: ["staging", "log/staging"],
 });
 
 const GROUPS = Object.freeze(["team", "records", "log", "state", "reports"]);
-const MONTHLY = Object.freeze(["events", "history", "admin", "documents"]);
+const MONTHLY = Object.freeze(["events", "history", "admin", "documents", "lifecycle", "notices"]);
 
 function within(path, folder) {
   if (typeof path !== "string" || typeof folder !== "string") return false;
@@ -11238,7 +11470,7 @@ const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
 const { REFUSALS } = __orbitUse("orbit-collab-core/properties.js");
 const { sentinel, nextCount } = __orbitUse("orbit-collab-core/windowed-list.js");
-const { button, banner } = __orbitUse("orbit-identity/src/ui.js");
+const { button, banner, messageOf } = __orbitUse("orbit-identity/src/ui.js");
 
 const DAY = 86400000;
 const INSTALL_LEFTOVER = /^\.orbit-[a-z0-9-]+-(?:backup|install)\.[A-Za-z0-9]+$/, INSTALL_DAYS = 7;
@@ -11540,8 +11772,67 @@ class NormalizeReportModal extends ReportModal {
   }
 }
 
+const FINDING_TEXT = Object.freeze({
+  dangling: "Records that point to a document gone without a trace", "dangling-record": "Records that point to a record that no longer exists",
+  orphan: "Records whose owner is gone", "orphan-attachment": "Attachments that no note or canvas uses", cycle: "Chains of tasks that lead to no live document",
+  leak: "Items whose documents were archived or deleted elsewhere", "stale-operation": "Operations left planned for more than 7 days",
+  "partial-operation": "Operations that ended with problems", forked: "Archived copies of pages that live on under another name", "held-records": "Records this device cannot read; what they point to is unknown, so nothing is collected for them", "unreadable-operation": "Operation records that could not be read",
+});
+
 class MaintenanceModal extends ReportModal {
   constructor(plugin) { super(plugin, t("Rebuild caches and clean up")); }
+  journalSection() {
+    let held = null;
+    try { held = this.plugin.journal?.held?.() || null; } catch { held = null; }
+    if (!held) return;
+    const section = this.section(t("Shared log"));
+    section.dataset.section = "journal";
+    const total = held.records.length + held.files.length + held.ignored.length;
+    if (!total) { section.createDiv({ cls: "orbit-ui-empty", text: t("Every record and file of the shared log reads normally.") }); return; }
+    const newer = held.records.some(entry => entry.hold === "newer") || held.files.some(entry => entry.kind === "newer");
+    section.createDiv({ cls: "orbit-ui-field-help", text: t("{records} record(s) set aside, {files} file(s) that cannot be read, {ignored} stray file(s) or folder(s) ignored. Everything else keeps working.", { records: held.records.length, files: held.files.length, ignored: held.ignored.length }) });
+    section.createDiv({ cls: "orbit-ui-field-help", text: newer ? t("Some of them were written by a newer Orbit build: update Orbit on this device to read them.") : t("A maintainer can repair or remove the listed files with Git; the records come back by themselves.") });
+    const holder = section.createDiv();
+    const draw = (by = {}) => {
+      const who = path => by[path] ? " \u00b7 " + t("added by {who}", { who: by[path] }) : "";
+      const entries = [
+        ...held.records.map(entry => [t("Record {key}", { key: entry.key }), t(entry.reason)]),
+        ...held.files.map(entry => [entry.path, t(entry.reason) + who(entry.path)]),
+        ...held.ignored.map(entry => [entry.path, t("Ignored: {reason}", { reason: t(entry.reason) }) + who(entry.path)]),
+      ];
+      holder.empty();
+      this.ends.push(windowed(holder, entries, (parent, [title, meta]) => row(parent, title, meta), this.modalEl));
+    };
+    draw();
+    void this.plugin.journal.addedBy?.([...held.files, ...held.ignored].map(entry => entry.path))?.then(by => { if (!this.closed) draw(by); }).catch(() => {});
+  }
+  lifecycleSection() {
+    const service = this.plugin.referencesService?.();
+    if (!service) return;
+    const section = this.section(t("Document lifecycle"));
+    section.dataset.section = "lifecycle";
+    section.createDiv({ cls: "orbit-ui-field-help", text: t("Archives and deletions keep track of what belonged to the documents. Whatever a person wrote waits here for a decision; only derived data is collected.") });
+    const holder = section.createDiv();
+    holder.createDiv({ cls: "orbit-ui-empty", text: t("Working\u2026") });
+    void service.scan().then(report => {
+      if (this.closed) return;
+      holder.empty();
+      const entries = Object.entries(report.counts || {});
+      if (!entries.length) { holder.createDiv({ cls: "orbit-ui-empty", text: t("Nothing to review.") }); return; }
+      const list = holder.createDiv({ cls: "orbit-ui-list" });
+      for (const [type, count] of entries) row(list, t(FINDING_TEXT[type] || type), String(count));
+      const actions = holder.createDiv({ cls: "orbit-ui-list-actions" });
+      if (report.counts.leak) button(actions, t("Review {count} item(s)", { count: report.counts.leak }), async () => {
+        const impact = await service.settleImpact({});
+        const { openImpactDialog } = __orbitUse("orbit-collab-core/lifecycle-dialog.js");
+        const choices = await openImpactDialog(service, { action: "archive", paths: [], impact, mode: "settle" });
+        if (choices) await this.run(async () => { await service.settle({ choices, dryRun: false }); this.show(await status(this.plugin)); });
+      }, { primary: true });
+      const partial = (report.findings || []).filter(finding => finding.type === "partial-operation");
+      if (partial.length) button(actions, t("Try again ({count})", { count: partial.length }), () => this.run(async () => { for (const finding of partial) { try { await service.retry(finding.operation); } catch {} } this.show(await status(this.plugin)); }), { primary: !report.counts.leak });
+      button(actions, t("Collect derived data"), () => this.run(async () => { await service.collect({ dryRun: false }); this.show(await status(this.plugin)); }), { quiet: true });
+    }).catch(error => { if (!this.closed) { holder.empty(); banner(holder, "warning", messageOf(error)); } });
+  }
   load() { return this.run(async () => this.show(await status(this.plugin))); }
   show(state, result = null) {
     if (this.closed) return;
@@ -11560,6 +11851,8 @@ class MaintenanceModal extends ReportModal {
       const element = row(device, describe(item), t("Empty it yourself when you no longer need what it holds."));
       if (typeof this.app.showInFolder === "function") button(element, t("Show in folder"), () => this.app.showInFolder(item.path), { quiet: true, small: true });
     }
+    this.journalSection();
+    this.lifecycleSection();
     if (state.admin) {
       const shared = this.section(t("Shared files (maintainers)"));
       const waits = state.shared.filter(item => item.action === "wait"), removals = state.shared.filter(item => item.action === "delete");
@@ -11577,6 +11870,357 @@ class MaintenanceModal extends ReportModal {
 }
 
 module.exports = { status, clean, compareBuild, withTimeout, NormalizeReportModal, MaintenanceModal };
+
+},
+"orbit-collab-core/lifecycle-dialog.js": (module, exports) => {
+"use strict";
+
+const { Modal } = require("obsidian");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const kit = __orbitUse("orbit-collab-core/ui-kit.js");
+const { chip } = __orbitUse("orbit-core/ui/controls.js");
+const { sentinel, nextCount } = __orbitUse("orbit-collab-core/windowed-list.js");
+
+const REPLAN_DELAY_MS = 120;
+const ROW_COLUMNS = "auto minmax(0, 1fr) var(--orbit-lifecycle-people, auto) var(--orbit-lifecycle-choice, auto)";
+const CATEGORY_ORDER = Object.freeze(["tasks", "chain", "decisions", "reviews", "comments", "mentions", "notifications", "reminders", "attachments", "background"]);
+const CATEGORY_TEXT = Object.freeze({
+  tasks: "Tasks", chain: "Follows the items below it", decisions: "Decisions", reviews: "Reviews", comments: "Comment threads",
+  mentions: "Mentions", notifications: "Notifications and to-dos", reminders: "Reminders", attachments: "Attachments", background: "History and background records",
+});
+const CATEGORY_ICON = Object.freeze({
+  tasks: "square-check", chain: "git-branch", decisions: "vote", reviews: "eye", comments: "message-square", mentions: "at-sign",
+  notifications: "bell", reminders: "alarm-clock", attachments: "paperclip", background: "history", shared: "link", links: "link-2",
+});
+const CHOICE_TEXT = Object.freeze({ keep: "Keep", archive: "Archive", delete: "Delete" });
+const CHOICE_LOOK = Object.freeze({ keep: ["shield-check", "green"], archive: ["archive", "blue"], delete: ["trash-2", "red"] });
+const DEPENDENT_TEXT = Object.freeze({ comment: "{count} replies", ballot: "{count} ballots", reaction: "{count} reactions", todo: "{count} to-dos", reminder: "{count} reminders", position: "{count} whiteboard positions", anchor: "{count} anchor hints" });
+const TASK_STATUS = Object.freeze({ backlog: "Backlog", todo: "To do", "in-progress": "In progress", "in-review": "In review", done: "Done", canceled: "Canceled" });
+const RECORD_STATE = Object.freeze({
+  decision: { draft: ["Draft", "gray"], open: ["Voting", "yellow"], closed: ["Closed", "gray"] },
+  review: { requested: ["Waiting for review", "yellow"], "changes-requested": ["Changes requested", "orange"], approved: ["Approved", "green"], revised: ["Revised", "blue"], pending: ["Waiting for review", "yellow"] },
+  comment: { open: ["Open thread", "teal"], resolved: ["Resolved", "gray"] },
+  mention: { "": ["Mention", "pink"] },
+});
+
+const nameOf = path => String(path || "").split("/").at(-1) || "";
+const titleOf = path => nameOf(path).replace(/\.md$/i, "");
+
+function reasonText(item) {
+  if (item.locked) return t("Kept: only {person} may change it", { person: "@" + (item.incharge || "?") });
+  if (item.reason === "home") return item.kind === "mention" ? t("Written in this document; Keep turns it into a task first") : t("Lives in this document and goes with it");
+  if (item.reason === "chain") return item.via.length ? t("Follows {titles}", { titles: item.via.slice(0, 3).map(entry => entry.title || entry.key).join(t(", ")) }) : t("Follows the items it leads to");
+  if (item.before > 1) return t("Linked to {count} documents; none stays", { count: item.before });
+  return t("Linked only to this document");
+}
+
+function dependentsText(dependents) {
+  return Object.entries(dependents || {}).filter(([kind]) => DEPENDENT_TEXT[kind]).map(([kind, count]) => t(DEPENDENT_TEXT[kind], { count })).join(" \u00b7 ");
+}
+
+function choicesFor(action, item) {
+  const out = [];
+  if (item.may.keep || item.may.rescue) out.push("keep");
+  if (item.may.archive !== false) out.push("archive");
+  if (action === "delete" && item.may.delete) out.push("delete");
+  return out;
+}
+
+function stateMark(parent, item) {
+  if (item.kind === "task") {
+    const status = TASK_STATUS[item.status] ? item.status : "todo";
+    return kit.statusIcon(parent, status, { label: t(TASK_STATUS[status]) });
+  }
+  const states = RECORD_STATE[item.kind];
+  const [text, tone] = states?.[item.status] || states?.[""] || [CATEGORY_TEXT[item.category] || item.kind, "gray"];
+  return chip(parent, { text: t(text), tone, size: "s" });
+}
+
+function metaLine(parent, parts) {
+  const line = kit.el(parent, "div", "orbit-ui-meta");
+  for (const part of parts) if (part) kit.el(line, "span", "", part);
+  return line;
+}
+
+class ImpactModal extends Modal {
+  constructor(app, { title, onOpen, onClose }) {
+    super(app);
+    this.heading = title; this.opened = onOpen; this.closedBy = onClose; this.ends = [];
+  }
+  onOpen() {
+    this.modalEl.addClass("orbit-ui-modal", "orbit-identity-dialog", "orbit-lifecycle-dialog", "mod-wide");
+    this.titleEl.setText(this.heading);
+    if (!this.titleEl.id) this.titleEl.id = "orbit-lifecycle-title-" + Math.random().toString(36).slice(2, 10);
+    this.modalEl.setAttribute("role", "dialog");
+    this.modalEl.setAttribute("aria-modal", "true");
+    this.modalEl.setAttribute("aria-labelledby", this.titleEl.id);
+    this.opened(this);
+  }
+  onClose() {
+    for (const end of this.ends.splice(0)) end.disconnect();
+    this.contentEl.empty();
+    this.closedBy(this);
+  }
+}
+
+function openImpactDialog(service, { action, paths, impact, to = "", mode = "impact" }) {
+  const settling = mode === "settle";
+  const app = service.app;
+  const choices = new Map();
+  for (const item of impact.items) if (!item.fixed) choices.set(item.key, item.choice);
+  for (const entry of impact.attachments.collected) choices.set("attachment:" + entry.key, entry.choice);
+  let current = impact, timer = null, replanning = null, settled = false, modal = null, parts = null;
+  return new Promise(resolve => {
+    const finish = value => { if (settled) return; settled = true; clearTimeout(timer); resolve(value); };
+    const subject = paths.length === 1 ? titleOf(paths[0]) : t("{count} documents", { count: current.documents.length });
+    if (settling && !current.items.length && !current.documents.length) { finish(null); return; }
+    const choiceOf = item => item.fixed ? (item.locked ? "keep" : "archive") : choices.get(item.key) || item.choice;
+    const attachmentChoiceOf = entry => choices.get("attachment:" + entry.key) || entry.choice;
+    const replan = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const next = settling ? service.settleImpact(new Map(choices)) : service.impact({ action, paths, choices: new Map(choices) });
+        replanning = next.then(value => { current = value; draw(); }).catch(() => {}).finally(() => { replanning = null; });
+      }, REPLAN_DELAY_MS);
+    };
+    const setChoice = (key, value) => { choices.set(key, value); replan(); };
+    const setAll = (list, value, isAttachment) => {
+      for (const entry of list) {
+        if (isAttachment) { if (value !== "delete" || action === "delete") choices.set("attachment:" + entry.key, value); continue; }
+        if (!entry.fixed && choicesFor(action, entry).includes(value)) choices.set(entry.key, value);
+      }
+      draw(); replan();
+    };
+    const windowedRows = (body, list, drawRow) => {
+      const rowsEl = kit.rows(body, { cols: ROW_COLUMNS, long: list.length > 30 });
+      let drawn = 0;
+      const end = sentinel(body, { root: modal.contentEl, more: () => { const next = nextCount(drawn, list.length); for (; drawn < next; drawn++) drawRow(rowsEl, list[drawn]); end.update(list.length - drawn); fit(); }, label: left => t("Show {count} more", { count: left }) });
+      const first = nextCount(0, list.length);
+      for (; drawn < first; drawn++) drawRow(rowsEl, list[drawn]);
+      end.update(list.length - drawn);
+      modal.ends.push(end);
+    };
+    const peopleCell = (row, logins) => {
+      const people = kit.cell(row, "mod-chips");
+      people.dataset.cell = "people";
+      for (const login of logins.slice(0, 3)) {
+        try { service.plugin.api?.renderPerson?.(people, login, { size: "s" }); } catch { kit.el(people, "span", "", "@" + login); }
+      }
+      if (logins.length > 3) kit.el(people, "span", "orbit-ui-meta", "+" + (logins.length - 3));
+      return people;
+    };
+    const choiceControl = (cell, options, value, label, key, onChange) => {
+      const control = kit.segmented(cell, { options: options.map(id => ({ id, label: t(CHOICE_TEXT[id]) })), value, label, onChange });
+      control.el.dataset.field = "choice";
+      control.el.dataset.key = key;
+      return control;
+    };
+    const itemRow = (rowsEl, item) => {
+      const row = kit.row(rowsEl);
+      row.dataset.key = item.key;
+      stateMark(kit.cell(row, "mod-icon"), item);
+      kit.cell(row, "mod-title", item.title || item.id);
+      peopleCell(row, item.people?.length ? item.people : item.owner ? [item.owner] : []);
+      const actions = kit.cell(row, "mod-chips mod-end");
+      actions.dataset.cell = "choice";
+      metaLine(kit.cell(row, "mod-detail"), [reasonText(item), item.source && item.reason !== "home" ? titleOf(item.source) : "", dependentsText(item.dependents)]);
+      const options = choicesFor(action, item);
+      if (item.fixed || options.length < 2) {
+        chip(actions, { text: item.locked ? t("Kept") : item.reason === "home" ? t("Goes with the document") : t(CHOICE_TEXT[item.choice] || "Archive"), tone: item.locked ? "gray" : "blue", size: "s", title: reasonText(item) });
+        return;
+      }
+      const value = item.kept && !choices.has(item.key) ? "keep" : choiceOf(item);
+      choiceControl(actions, options, value, t("Choice for {title}", { title: item.title || item.id }), item.key, next => setChoice(item.key, next));
+    };
+    const attachmentRow = (rowsEl, entry) => {
+      const row = kit.row(rowsEl);
+      row.dataset.key = "attachment:" + entry.key;
+      chip(kit.cell(row, "mod-icon"), { text: t("Attachment"), tone: "gray", size: "s", icon: "paperclip" });
+      kit.cell(row, "mod-title", nameOf(entry.path));
+      kit.cell(row, "mod-chips").dataset.cell = "people";
+      const choiceCell = kit.cell(row, "mod-chips mod-end");
+      choiceCell.dataset.cell = "choice";
+      metaLine(kit.cell(row, "mod-detail"), [entry.path, t("Used only by {names}", { names: entry.users.map(titleOf).join(t(", ")) })]);
+      const options = action === "delete" ? ["keep", "archive", "delete"] : ["keep", "archive"];
+      choiceControl(choiceCell, options, attachmentChoiceOf(entry), t("Choice for {title}", { title: nameOf(entry.path) }), "attachment:" + entry.key, next => setChoice("attachment:" + entry.key, next));
+    };
+    const groupWith = (body, key, title, list, { isAttachment = false, open = true, count = list.length } = {}) => {
+      const group = kit.group(body, { key, title, icon: CATEGORY_ICON[key] || "circle", count, open });
+      group.el.classList.add("mod-sticky");
+      const choosable = isAttachment ? list : list.filter(item => !item.fixed && choicesFor(action, item).length > 1);
+      if (!choosable.length) return group;
+      const offered = isAttachment ? (action === "delete" ? ["keep", "archive", "delete"] : ["keep", "archive"])
+        : ["keep", "archive", "delete"].filter(value => choosable.some(item => choicesFor(action, item).includes(value)));
+      const values = new Set(choosable.map(item => isAttachment ? attachmentChoiceOf(item) : choiceOf(item)));
+      const control = kit.segmented(group.header, { options: offered.map(id => ({ id, label: t(CHOICE_TEXT[id]) })), value: values.size === 1 ? [...values][0] : undefined,
+        label: t("Choice for every item in {group}", { group: title }), onChange: value => setAll(choosable, value, isAttachment) });
+      control.el.dataset.field = "group-choice";
+      control.el.dataset.group = key;
+      return group;
+    };
+    const counts = () => {
+      const items = { keep: 0, archive: 0, delete: 0 }, files = { keep: 0, archive: 0, delete: 0 };
+      for (const item of current.items) items[choiceOf(item)]++;
+      for (const entry of current.attachments.collected) files[attachmentChoiceOf(entry)]++;
+      return { items, files };
+    };
+    const summary = (parent) => {
+      const { items, files } = counts();
+      const box = parent.createDiv({ cls: "orbit-ui-modal-hero" });
+      box.dataset.section = "summary";
+      box.setAttribute("aria-live", "polite");
+      const line = kit.el(box, "div", "orbit-ui-meta");
+      const add = (text, tone, icon, field, title = "") => { const element = chip(line, { text, tone, icon, size: "s", ...(title ? { title } : {}) }); element.dataset.summary = field; return element; };
+      if (settling) add(t("Nothing moves"), "gray", "info", "documents");
+      else add(action === "delete" ? t("Delete {count} document(s)", { count: current.documents.length }) : t("Archive {count} document(s)", { count: current.documents.length }), action === "delete" ? "red" : "blue", action === "delete" ? "trash-2" : "archive", "documents");
+      for (const value of ["keep", "archive", "delete"]) if (items[value]) add(t(value === "keep" ? "Keep {count}" : value === "archive" ? "Archive {count}" : "Delete {count}", { count: items[value] }), CHOICE_LOOK[value][1], CHOICE_LOOK[value][0], value);
+      if (current.shared.length) add(t("{count} stay linked elsewhere, each one document fewer", { count: current.shared.length }), "gray", "link", "shared");
+      if (current.links.length) add(action === "delete" ? t("{count} link(s) show Deleted", { count: current.links.length }) : t("{count} link(s) show Archive", { count: current.links.length }), action === "delete" ? "red" : "gray", "link-2", "links");
+      const attachments = current.attachments.collected.length;
+      if (attachments) add(t("Attachments: keep {keep} \u00b7 archive {archive} \u00b7 delete {delete}", files), "gray", "paperclip", "attachments");
+      add(t("Restorable"), "green", "rotate-ccw", "restore", action === "delete" ? t("Bring the page back from the trash or from Git; Orbit then brings back what went with it.") : t("Restore it from the archive with Restore; Orbit brings back what went with it."));
+      const details = box.createEl("details", { cls: "orbit-lifecycle-details" });
+      details.createEl("summary", { cls: "orbit-ui-field-help", text: t("What will happen, in detail") });
+      const detail = text => details.createDiv({ cls: "orbit-ui-field-help", text });
+      if (settling) detail(t("Nothing moves: these documents were already archived or deleted elsewhere."));
+      else detail(action === "delete" ? t("{count} document(s) go to the trash.", { count: current.documents.length }) : to ? t("{count} document(s) move to {path}.", { count: current.documents.length, path: to }) : t("{count} document(s) move into the archive.", { count: current.documents.length }));
+      detail(t("Items: keep {keep}, archive {archive}, delete {delete}.", items));
+      if (current.shared.length) detail(action === "delete" ? t("{count} item(s) stay linked to other documents; their link to this one shows Deleted.", { count: current.shared.length }) : t("{count} item(s) stay linked to other documents; their link to this one shows Archive.", { count: current.shared.length }));
+      if (attachments) detail(t("Attachments: keep {keep}, archive {archive}, delete {delete}.", files));
+      if (current.links.length) detail(action === "delete" ? t("{count} note(s) link here; their links show a Deleted chip.", { count: current.links.length }) : t("{count} note(s) link here; their links show an Archive chip.", { count: current.links.length }));
+      detail(t("Restoring the document brings back what this archives."));
+      detail(t("History, logs and diagnostics keep their retention; nothing in them is deleted."));
+    };
+    function fit() {
+      const root = modal?.contentEl;
+      if (!root) return;
+      root.style.removeProperty("--orbit-lifecycle-people");
+      root.style.removeProperty("--orbit-lifecycle-choice");
+      const widest = selector => Math.ceil(Math.max(0, ...[...root.querySelectorAll(selector)].map(node => node.getBoundingClientRect().width)));
+      const people = widest('[data-cell="people"]'), choice = widest('[data-cell="choice"]');
+      if (people) root.style.setProperty("--orbit-lifecycle-people", people + "px");
+      if (choice) root.style.setProperty("--orbit-lifecycle-choice", choice + "px");
+    }
+    function draw() {
+      if (!parts) return;
+      const { head, body } = parts;
+      const active = modal.contentEl.ownerDocument.activeElement;
+      const focusKey = modal.contentEl.contains(active) ? active.closest?.("[data-key], [data-group]")?.dataset : null;
+      const focusId = active?.dataset?.id || "";
+      const open = parts.head.querySelector("details")?.open === true;
+      for (const end of modal.ends.splice(0)) end.disconnect();
+      head.empty(); body.empty();
+      summary(head);
+      if (open) head.querySelector("details").open = true;
+      const byCategory = new Map();
+      for (const item of current.items) {
+        const list = byCategory.get(item.category);
+        if (list) list.push(item); else byCategory.set(item.category, [item]);
+      }
+      for (const category of CATEGORY_ORDER) {
+        if (category === "attachments") {
+          if (!current.attachments.collected.length) continue;
+          const group = groupWith(body, "attachments", t(CATEGORY_TEXT.attachments), current.attachments.collected, { isAttachment: true });
+          windowedRows(group.body, current.attachments.collected, attachmentRow);
+          continue;
+        }
+        if (category === "notifications") {
+          const notices = current.followers.filter(entry => entry.kind === "todo" || entry.kind === "reminder");
+          if (notices.length) {
+            const group = groupWith(body, "notifications", t(CATEGORY_TEXT.notifications), [], { count: notices.length, open: false });
+            group.body.createEl("p", { cls: "orbit-ui-meta", text: t("To-dos and reminders end with their items; a kept item keeps them.") });
+          }
+        }
+        const list = byCategory.get(category);
+        if (!list?.length) continue;
+        const group = groupWith(body, category, t(CATEGORY_TEXT[category]), list);
+        windowedRows(group.body, list, itemRow);
+      }
+      if (current.shared.length) {
+        const group = groupWith(body, "shared", t("Still linked to other documents"), [], { count: current.shared.length });
+        windowedRows(group.body, current.shared, (rowsEl, item) => {
+          const row = kit.row(rowsEl);
+          row.dataset.key = item.key;
+          stateMark(kit.cell(row, "mod-icon"), { ...item, status: item.status || "" });
+          kit.cell(row, "mod-title", item.title || item.id);
+          peopleCell(row, item.people?.length ? item.people : item.owner ? [item.owner] : []);
+          const count = kit.cell(row, "mod-chips mod-end");
+          count.dataset.cell = "choice";
+          chip(count, { text: t("{before} \u2192 {after} documents", { before: item.before, after: item.after }), tone: "gray", size: "s", icon: "link" });
+          metaLine(kit.cell(row, "mod-detail"), [action === "delete" ? t("Its link to this document shows Deleted") : t("Its link to this document shows Archive")]);
+        });
+      }
+      if (current.links.length) {
+        const group = groupWith(body, "links", t("Links from other notes"), [], { count: current.links.length, open: false });
+        windowedRows(group.body, current.links, (rowsEl, link) => {
+          const row = kit.row(rowsEl);
+          chip(kit.cell(row, "mod-icon"), { text: t("Note"), tone: "gray", size: "s", icon: "file-text" });
+          kit.cell(row, "mod-title", titleOf(link.from));
+          kit.cell(row, "mod-chips").dataset.cell = "people";
+          const state = kit.cell(row, "mod-chips mod-end");
+          state.dataset.cell = "choice";
+          chip(state, action === "delete" ? { text: t("Deleted"), tone: "red", size: "s" } : { text: t("Archive"), tone: "gray", size: "s" });
+          metaLine(kit.cell(row, "mod-detail"), [t("links {name}", { name: titleOf(link.to) })]);
+        });
+      }
+      const backgroundCount = current.followers.filter(entry => entry.category === "background").length;
+      if (backgroundCount) {
+        const background = groupWith(body, "background", t(CATEGORY_TEXT.background), [], { count: backgroundCount, open: false });
+        background.body.createEl("p", { cls: "orbit-ui-meta", text: t("History, logs and diagnostics keep their retention; nothing in them is deleted.") });
+      }
+      fit();
+      if (focusKey) {
+        const selector = focusKey.group ? "[data-group=\"" + focusKey.group + "\"]" : "[data-key=\"" + focusKey.key + "\"]";
+        const holder = modal.contentEl.querySelector(selector);
+        const target = holder?.querySelector?.(focusId ? "[data-id=\"" + focusId + "\"]" : "button") || holder?.querySelector?.("button");
+        target?.focus?.({ preventScroll: true });
+      }
+    }
+    const primaryLabel = settling ? t("Apply") : action === "delete" ? t("Delete") : t("Archive");
+    modal = new ImpactModal(app, {
+      title: settling ? t("Items whose documents are gone") : action === "delete" ? t("Delete {name}", { name: subject }) : t("Archive {name}", { name: subject }),
+      onClose: () => finish(null),
+      onOpen: shell => {
+        const content = shell.contentEl;
+        const head = content.createDiv({ cls: "orbit-lifecycle-head" });
+        const body = content.createDiv({ cls: "orbit-lifecycle-body" });
+        const footer = content.createDiv({ cls: "orbit-ui-modal-footer" });
+        const add = (value, label, icon) => {
+          const button = kit.button(footer, { label, icon, variant: "quiet" });
+          button.dataset.action = "all-" + value;
+          button.addEventListener("click", () => {
+            for (const item of current.items) if (!item.fixed && choicesFor(action, item).includes(value)) choices.set(item.key, value);
+            for (const entry of current.attachments.collected) if (value !== "delete" || action === "delete") choices.set("attachment:" + entry.key, value);
+            draw(); replan();
+          });
+        };
+        add("keep", t("Keep all"), "shield-check");
+        add("archive", t("Archive all"), "archive");
+        if (action === "delete") add("delete", t("Delete all"), "trash-2");
+        footer.createDiv({ cls: "orbit-ui-spacer" });
+        const cancel = kit.button(footer, { label: t("Cancel"), variant: "quiet", onClick: () => shell.close() });
+        cancel.dataset.action = "cancel";
+        const primary = kit.button(footer, { label: primaryLabel, icon: action === "delete" ? "trash-2" : "archive", variant: action === "delete" ? "primary danger" : "primary" });
+        primary.dataset.action = "apply";
+        const confirm = async () => {
+          if (replanning) await replanning;
+          finish(Object.fromEntries(choices));
+          shell.close();
+        };
+        primary.addEventListener("click", () => { void confirm(); });
+        content.addEventListener("keydown", event => {
+          if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.isComposing) { event.preventDefault(); void confirm(); }
+        });
+        parts = { head, body };
+        draw();
+        void Promise.resolve().then(() => primary.focus());
+      },
+    });
+    modal.open();
+  });
+}
+
+module.exports = { openImpactDialog, reasonText, choicesFor, CATEGORY_ORDER };
 
 },
 "orbit-collab-core/windowed-list.js": (module, exports) => {
@@ -11641,6 +12285,768 @@ function sentinel(parent, { root = null, margin = MARGIN, more, label } = {}) {
 }
 
 module.exports = { PAGE, MARGIN, nextCount, sentinel };
+
+},
+"orbit-core/ui/controls.js": (module, exports) => {
+"use strict";
+const { setIcon, Platform } = require("obsidian");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const kit = __orbitUse("orbit-core/ui/ui-kit.js");
+const { uiState } = __orbitUse("orbit-core/ui/state.js");
+
+const CONTROLS_LAYER = "controls";
+const LIVE_TIME_INTERVAL_MS = 60000;
+const LIVE_TIME_REGISTRY_KEY = Symbol.for("orbit.liveTime.v1");
+const MENU_SEARCH_MIN_OPTIONS = 9;
+const MENU_TYPEAHEAD_RESET_MS = 700;
+const MENU_PAGE_OPTIONS = 10;
+const CONTROL_TONES = Object.freeze(["gray", "accent", "blue", "cyan", "green", "yellow", "orange", "red", "purple", "pink"]);
+const BANNER_TONES = Object.freeze(["info", "warning", "error", "success"]);
+const MARK_TONES = Object.freeze(["muted", "accent", "success", "warning", "error"]);
+const FRESHNESS_STATES = Object.freeze(["fresh", "stale", "loading", "offline", "limited", "error", "waiting"]);
+const BANNER_ICONS = Object.freeze({ info: "info", warning: "triangle-alert", error: "circle-alert", success: "circle-check" });
+const MAC_KEYS = Object.freeze({
+  Mod: "\u2318", Meta: "\u2318", Cmd: "\u2318", Ctrl: "\u2303", Shift: "\u21e7", Alt: "\u2325", Enter: "\u21b5", Escape: "Esc", Backspace: "\u232b", Delete: "\u2326",
+  Tab: "\u21e5", Space: "Space", ArrowUp: "\u2191", ArrowDown: "\u2193", ArrowLeft: "\u2190", ArrowRight: "\u2192",
+});
+const OTHER_KEYS = Object.freeze({
+  Mod: "Ctrl", Meta: "Win", Cmd: "Ctrl", Ctrl: "Ctrl", Shift: "Shift", Alt: "Alt", Enter: "Enter", Escape: "Esc", Backspace: "Backspace",
+  Delete: "Del", Tab: "Tab", Space: "Space", ArrowUp: "\u2191", ArrowDown: "\u2193", ArrowLeft: "\u2190", ArrowRight: "\u2192",
+});
+
+function ensureControlStyles(doc) {
+  __orbitUse("orbit-core/ui/kit-styles.js").ensureKitStyles(doc, CONTROLS_LAYER);
+}
+
+function make(parent, tag, className, text) {
+  const element = parent.ownerDocument.createElement(tag);
+  if (className) element.className = className;
+  if (text !== undefined && text !== null) element.textContent = String(text);
+  parent.appendChild(element);
+  return element;
+}
+
+function drawIcon(holder, icon) {
+  if (typeof icon === "string" && icon) {
+    try { setIcon?.(holder, icon); } catch { return false; }
+    return true;
+  }
+  if (icon?.nodeType === 1) { holder.appendChild(icon); return true; }
+  return false;
+}
+
+function iconSlot(parent, icon, className) {
+  const slot = make(parent, "span", className);
+  slot.setAttribute("aria-hidden", "true");
+  drawIcon(slot, icon);
+  return slot;
+}
+
+const copyOfIcon = icon => (icon?.nodeType === 1 ? icon.cloneNode(true) : icon);
+const toneOf = (tone, fallback) => (CONTROL_TONES.includes(tone) ? tone : fallback);
+const countText = value => (value === undefined || value === null || value === false ? "" : String(value));
+const sameId = (a, b) => a !== undefined && a !== null && b !== undefined && b !== null && String(a) === String(b);
+const childWithClass = (parent, className) => [...parent.children].find(child => child.classList?.contains(className)) || null;
+const nextId = (doc, prefix) => `${prefix}-${++uiState(doc).pickerSerial}`;
+
+function toneTriple(hex) {
+  const match = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(hex ?? "").trim());
+  if (!match) return "";
+  const digits = match[1].length === 3 ? [...match[1]].map(digit => digit + digit).join("") : match[1];
+  return [0, 2, 4].map(start => parseInt(digits.slice(start, start + 2), 16)).join(", ");
+}
+
+function chip(parent, { text = "", tone = "gray", icon, size = "m", outline = false, title = "", hex } = {}) {
+  ensureControlStyles(parent.ownerDocument);
+  const element = make(parent, "span", "orbit-ui-chip");
+  const triple = toneTriple(hex);
+  if (triple) {
+    element.dataset.tone = "hex";
+    element.style.setProperty("--orbit-ui-tone", triple);
+  } else element.dataset.tone = toneOf(tone, "gray");
+  if (size === "s") element.classList.add("mod-small");
+  if (outline) element.classList.add("mod-outline");
+  if (icon) iconSlot(element, icon, "orbit-ui-chip-icon");
+  make(element, "span", "orbit-ui-chip-label", text);
+  if (title) element.title = String(title);
+  return element;
+}
+
+function count(parent, value, { accent = false } = {}) {
+  ensureControlStyles(parent.ownerDocument);
+  return make(parent, "span", accent ? "orbit-ui-count mod-accent" : "orbit-ui-count", countText(value));
+}
+
+function dot(parent, { tone = "accent", label = "" } = {}) {
+  ensureControlStyles(parent.ownerDocument);
+  const element = make(parent, "span", "orbit-ui-dot");
+  element.dataset.tone = toneOf(tone, "accent");
+  if (label) {
+    element.setAttribute("role", "img");
+    element.setAttribute("aria-label", label);
+  } else element.setAttribute("aria-hidden", "true");
+  return element;
+}
+
+function keyText(keys, mac = Boolean(Platform?.isMacOS)) {
+  if (!Array.isArray(keys)) return String(keys ?? "");
+  const names = mac ? MAC_KEYS : OTHER_KEYS;
+  return keys.map(key => names[key] ?? (String(key).length === 1 ? String(key).toUpperCase() : String(key))).join(mac ? "" : "+");
+}
+
+function kbd(parent, keys) {
+  ensureControlStyles(parent.ownerDocument);
+  return make(parent, "kbd", "orbit-ui-kbd", keyText(keys));
+}
+
+function kind(parent, { icon, label = "", tone = "gray" } = {}) {
+  ensureControlStyles(parent.ownerDocument);
+  const element = make(parent, "span", "orbit-ui-kind");
+  const shown = { icon: undefined };
+  function set(next = {}) {
+    if (Object.hasOwn(next, "icon") && next.icon !== shown.icon) {
+      element.replaceChildren();
+      drawIcon(element, next.icon);
+      shown.icon = next.icon;
+    }
+    if (Object.hasOwn(next, "tone")) element.dataset.tone = toneOf(next.tone, "gray");
+    if (Object.hasOwn(next, "label")) {
+      const name = String(next.label ?? "");
+      if (name) {
+        element.setAttribute("role", "img");
+        element.setAttribute("aria-label", name);
+        element.removeAttribute("aria-hidden");
+      } else {
+        element.removeAttribute("role");
+        element.removeAttribute("aria-label");
+        element.setAttribute("aria-hidden", "true");
+      }
+    }
+  }
+  set({ icon, label, tone });
+  return { el: element, set };
+}
+
+function liveTimeRegistry(doc) {
+  const known = doc[LIVE_TIME_REGISTRY_KEY];
+  if (known && typeof known.entries?.set === "function") return known;
+  const registry = { entries: new Map(), timer: 0 };
+  doc[LIVE_TIME_REGISTRY_KEY] = registry;
+  return registry;
+}
+
+function stopLiveTimer(win, registry) {
+  if (registry.timer) win?.clearInterval?.(registry.timer);
+  registry.timer = 0;
+}
+
+function tickLiveTimes(win, registry) {
+  for (const [element, refresh] of registry.entries) {
+    if (!element.isConnected) { registry.entries.delete(element); continue; }
+    try { refresh(); } catch { registry.entries.delete(element); }
+  }
+  if (!registry.entries.size) stopLiveTimer(win, registry);
+}
+
+function liveTime(element, at, { format, now = Date.now } = {}) {
+  const doc = element.ownerDocument, win = doc.defaultView, registry = liveTimeRegistry(doc);
+  let time = at;
+  const refresh = () => {
+    const relative = kit.relativeTime(time, now());
+    const text = relative && typeof format === "function" ? format(relative) : relative;
+    if (element.textContent !== text) element.textContent = text;
+  };
+  const stampTime = () => {
+    if (element.tagName !== "TIME") return;
+    const stamp = typeof time === "string" ? Date.parse(time) : Number(time);
+    if (Number.isFinite(stamp) && stamp > 0) element.setAttribute("datetime", new Date(stamp).toISOString());
+    else element.removeAttribute("datetime");
+  };
+  const start = () => {
+    registry.entries.set(element, refresh);
+    if (!registry.timer && typeof win?.setInterval === "function") {
+      registry.timer = win.setInterval(() => tickLiveTimes(win, registry), LIVE_TIME_INTERVAL_MS);
+    }
+  };
+  const stop = () => {
+    if (registry.entries.get(element) === refresh) registry.entries.delete(element);
+    if (!registry.entries.size) stopLiveTimer(win, registry);
+  };
+  const set = next => {
+    time = next;
+    stampTime();
+    refresh();
+    if (registry.entries.get(element) !== refresh) start();
+  };
+  stampTime();
+  refresh();
+  start();
+  return { el: element, set, stop };
+}
+
+function freshnessText(state, label) {
+  if (state === "loading") return t("Updating\u2026");
+  if (state === "offline") return t("Offline");
+  if (state === "limited") return t("Request limit reached");
+  if (state === "error") return t("Couldn't update");
+  if (state === "waiting") return t("Waiting\u2026");
+  return label || t("Refresh");
+}
+
+function freshness(parent, { state = "fresh", at, text = "", onRefresh, label = "", size, now = Date.now } = {}) {
+  ensureControlStyles(parent.ownerDocument);
+  const current = { state: "fresh", at: undefined, text: "" };
+  const button = kit.iconButton(parent, {
+    icon: "refresh-cw", label: label || t("Refresh"), expand: true, size,
+    onClick: event => { if (current.state !== "loading") onRefresh?.(event); },
+  });
+  button.classList.add("orbit-ui-freshness");
+  button.dataset.action = "refresh";
+  const labelEl = childWithClass(button, "orbit-ui-btn-label") || make(button, "span", "orbit-ui-btn-label");
+  make(button, "span", "orbit-ui-freshness-dot").setAttribute("aria-hidden", "true");
+  let clock = null;
+  function set(next = {}) {
+    if (Object.hasOwn(next, "state")) current.state = FRESHNESS_STATES.includes(next.state) ? next.state : "fresh";
+    if (Object.hasOwn(next, "at")) current.at = next.at;
+    if (Object.hasOwn(next, "text")) current.text = String(next.text ?? "");
+    else if (Object.hasOwn(next, "state")) current.text = "";
+    button.dataset.state = current.state;
+    button.classList.toggle("is-open", current.state === "offline" || current.state === "limited" || current.state === "error");
+    if (current.state === "loading") button.setAttribute("aria-busy", "true");
+    else button.removeAttribute("aria-busy");
+    const stamp = typeof current.at === "string" ? Date.parse(current.at) : Number(current.at);
+    const timed = (current.state === "fresh" || current.state === "stale") && Number.isFinite(stamp) && stamp > 0;
+    if (timed) {
+      if (clock) clock.set(current.at);
+      else clock = liveTime(labelEl, current.at, { format: time => t("Updated {time}", { time }), now });
+      return;
+    }
+    clock?.stop();
+    clock = null;
+    labelEl.textContent = current.text || freshnessText(current.state, label);
+  }
+  set({ state, at, text });
+  return { el: button, set, destroy: () => { clock?.stop(); clock = null; } };
+}
+
+function newItemsPill(parent, { count: initial = 0, onClick, text, icon = "arrow-up" } = {}) {
+  ensureControlStyles(parent.ownerDocument);
+  const element = make(parent, "button", "orbit-ui-new-items");
+  element.type = "button";
+  element.dataset.action = "new-items";
+  if (icon) iconSlot(element, icon, "orbit-ui-new-items-icon");
+  const labelEl = make(element, "span", "orbit-ui-new-items-label");
+  element.addEventListener("click", event => { event.stopPropagation(); onClick?.(event); });
+  function set(next) {
+    const value = Math.max(0, Math.floor(Number(next) || 0));
+    element.hidden = value === 0;
+    element.dataset.count = String(value);
+    labelEl.textContent = value ? (typeof text === "function" ? text(value) : t("{count} new", { count: value })) : "";
+  }
+  set(initial);
+  return { el: element, set };
+}
+
+function personChip(parent, id, { label = "", note = "", avatar, onClick, onRemove, removeLabel = "" } = {}) {
+  ensureControlStyles(parent.ownerDocument);
+  const name = String(label || id || "");
+  const element = make(parent, "span", "orbit-ui-person-chip");
+  element.dataset.id = String(id ?? "");
+  let body = element;
+  if (typeof onClick === "function") {
+    body = kit.button(element, { variant: "quiet", onClick: event => onClick(event, id) });
+    body.classList.remove("mod-icon");
+    body.classList.add("orbit-ui-person-chip-open");
+    body.dataset.action = "open";
+    element.classList.add("mod-action");
+  }
+  const face = make(body, "span", "orbit-ui-person-chip-avatar");
+  face.setAttribute("aria-hidden", "true");
+  if (typeof avatar === "function") avatar(face, id);
+  if (!face.childElementCount) face.remove();
+  make(body, "span", "orbit-ui-person-chip-name", name);
+  if (note) make(body, "span", "orbit-ui-person-chip-note", note);
+  if (typeof onRemove === "function") {
+    element.classList.add("mod-removable");
+    const remove = kit.iconButton(element, {
+      icon: "x", label: removeLabel || t("Remove {name}", { name }), size: "small",
+      onClick: event => { event.stopPropagation(); onRemove(event, id); },
+    });
+    remove.classList.add("orbit-ui-person-chip-remove");
+    remove.dataset.action = "remove";
+  }
+  return element;
+}
+
+function inlineMark(parent, { icon, text = "", label = "", tone = "", onClick, action = "" } = {}) {
+  ensureControlStyles(parent.ownerDocument);
+  const element = make(parent, typeof onClick === "function" ? "button" : "span", "orbit-ui-mark");
+  if (typeof onClick === "function") {
+    element.type = "button";
+    element.addEventListener("click", event => { event.stopPropagation(); onClick(event, element); });
+  }
+  if (icon) iconSlot(element, icon, "orbit-ui-mark-icon");
+  if (text !== "" && text !== null && text !== undefined) make(element, "span", "orbit-ui-mark-text", text);
+  if (MARK_TONES.includes(tone)) element.dataset.tone = tone;
+  if (action) element.dataset.action = action;
+  if (label) {
+    element.setAttribute("aria-label", label);
+    if (typeof onClick !== "function") element.setAttribute("role", "img");
+  }
+  return element;
+}
+
+function actionBar(parent, { actions = [], reveal = "hover", label = "", float = false } = {}) {
+  ensureControlStyles(parent.ownerDocument);
+  const element = make(parent, "div", "orbit-ui-action-bar");
+  element.setAttribute("role", "group");
+  if (label) element.setAttribute("aria-label", label);
+  element.dataset.reveal = reveal === "always" ? "always" : "hover";
+  if (float) {
+    element.classList.add("mod-float");
+    parent.classList.add("orbit-ui-action-host");
+  }
+  const buttons = new Map();
+  function add({ icon, label: name = "", action = "", onClick, disabled = false, pressed } = {}) {
+    const control = kit.iconButton(element, {
+      icon, label: name, size: "small", pressed,
+      onClick: event => { event.stopPropagation(); onClick?.(event, control); },
+    });
+    if (action) {
+      control.dataset.action = action;
+      buttons.set(action, control);
+    }
+    control.disabled = Boolean(disabled);
+    return control;
+  }
+  for (const action of actions) add(action);
+  return { el: element, add, buttons };
+}
+
+function choiceCards(parent, { options = [], multiple = false, value, onChange, label = "", labelledBy = "", field = "", disabled = false, followFocus = !multiple } = {}) {
+  const doc = parent.ownerDocument;
+  ensureControlStyles(doc);
+  const group = make(parent, "div", multiple ? "orbit-ui-choices mod-multiple" : "orbit-ui-choices");
+  group.setAttribute("role", multiple ? "group" : "radiogroup");
+  if (labelledBy) group.setAttribute("aria-labelledby", labelledBy);
+  else if (label) group.setAttribute("aria-label", label);
+  if (field) group.dataset.field = field;
+  const cards = new Map();
+  const ids = new Map();
+  let chosen = new Set();
+  let locked = Boolean(disabled);
+  const enabledCards = () => [...cards.values()].map(entry => entry.card).filter(card => !card.disabled);
+  function normalize(next) {
+    const list = multiple ? (Array.isArray(next) ? next : next === undefined || next === null ? [] : [next]) : next === undefined || next === null ? [] : [next];
+    const known = new Set();
+    for (const item of list) for (const id of cards.keys()) if (sameId(id, item)) known.add(id);
+    return multiple ? known : new Set([...known].slice(0, 1));
+  }
+  function paint() {
+    const stops = enabledCards();
+    const anchor = stops.find(card => chosen.has(ids.get(card))) || stops[0] || null;
+    for (const [id, { card }] of cards) {
+      const on = chosen.has(id);
+      card.setAttribute("aria-checked", String(on));
+      card.classList.toggle("is-selected", on);
+      card.tabIndex = multiple ? (card.disabled ? -1 : 0) : card === anchor ? 0 : -1;
+    }
+  }
+  const result = () => (multiple ? [...chosen] : [...chosen][0]);
+  function toggle(id) {
+    const entry = cards.get(id);
+    if (!entry || entry.card.disabled) return;
+    if (multiple) {
+      if (!chosen.delete(id)) chosen.add(id);
+    } else {
+      if (chosen.has(id)) return;
+      chosen = new Set([id]);
+    }
+    paint();
+    onChange?.(result());
+  }
+  for (const option of options) {
+    const card = make(group, "button", "orbit-ui-choice");
+    card.type = "button";
+    card.setAttribute("role", multiple ? "checkbox" : "radio");
+    card.dataset.id = String(option.id);
+    make(card, "span", "orbit-ui-choice-mark").setAttribute("aria-hidden", "true");
+    const copy = make(card, "span", "orbit-ui-choice-copy");
+    const title = make(copy, "span", "orbit-ui-choice-title");
+    title.id = nextId(doc, "orbit-ui-choice");
+    card.setAttribute("aria-labelledby", title.id);
+    if (typeof option.render === "function") option.render(title, card);
+    else title.textContent = String(option.title ?? option.label ?? option.id);
+    if (option.help) {
+      const help = make(copy, "span", "orbit-ui-choice-help", option.help);
+      help.id = nextId(doc, "orbit-ui-choice-help");
+      card.setAttribute("aria-describedby", help.id);
+    }
+    const extra = make(card, "span", "orbit-ui-choice-extra");
+    card.disabled = locked || Boolean(option.disabled);
+    card.addEventListener("click", () => toggle(option.id));
+    cards.set(option.id, { card, title, extra, option });
+    ids.set(card, option.id);
+  }
+  group.addEventListener("keydown", event => {
+    const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
+    if (!step && event.key !== "Home" && event.key !== "End") return;
+    const stops = enabledCards();
+    const index = stops.indexOf(event.target);
+    if (index < 0) return;
+    event.preventDefault();
+    const target = event.key === "Home" ? stops[0] : event.key === "End" ? stops.at(-1) : stops[(index + step + stops.length) % stops.length];
+    if (!multiple) {
+      for (const card of stops) card.tabIndex = card === target ? 0 : -1;
+    }
+    target.focus();
+    if (!multiple && followFocus) toggle(ids.get(target));
+  });
+  function set(next) {
+    chosen = normalize(next);
+    paint();
+  }
+  function setDisabled(on) {
+    locked = Boolean(on);
+    for (const { card, option } of cards.values()) card.disabled = locked || Boolean(option.disabled);
+    paint();
+  }
+  const cardOf = id => {
+    for (const [key, entry] of cards) if (sameId(key, id)) return { card: entry.card, title: entry.title, extra: entry.extra };
+    return null;
+  };
+  set(value);
+  return { el: group, set, get: result, setDisabled, cardOf };
+}
+
+function banner(parent, { tone = "info", icon, text = "", fix = "", actions = [], onClose, closeLabel = "", live = false } = {}) {
+  ensureControlStyles(parent.ownerDocument);
+  const element = make(parent, "div", "orbit-ui-banner");
+  const lead = make(element, "span", "orbit-ui-banner-icon");
+  lead.setAttribute("aria-hidden", "true");
+  const body = make(element, "div", "orbit-ui-banner-body");
+  const textEl = make(body, "div", "orbit-ui-banner-text");
+  const fixEl = make(body, "div", "orbit-ui-banner-fix");
+  const bar = make(body, "div", "orbit-ui-banner-actions");
+  for (const action of actions) {
+    const control = kit.button(bar, {
+      label: action.label, icon: action.icon, variant: action.variant || "", size: "small", disabled: action.disabled,
+      onClick: event => action.onClick?.(event),
+    });
+    if (action.action) control.dataset.action = action.action;
+  }
+  bar.hidden = !bar.childElementCount;
+  if (typeof onClose === "function") {
+    const close = kit.iconButton(element, { icon: "x", label: closeLabel || t("Dismiss"), size: "small", onClick: event => onClose(event) });
+    close.classList.add("orbit-ui-banner-close");
+    close.dataset.action = "dismiss";
+  }
+  let shownTone = "", chosenIcon, drawnIcon;
+  function set(next = {}) {
+    if (Object.hasOwn(next, "tone")) {
+      shownTone = BANNER_TONES.includes(next.tone) ? next.tone : "info";
+      element.dataset.tone = shownTone;
+      if (live) element.setAttribute("role", shownTone === "error" ? "alert" : "status");
+    }
+    if (Object.hasOwn(next, "icon")) chosenIcon = next.icon;
+    const wanted = chosenIcon || BANNER_ICONS[shownTone];
+    if (wanted !== drawnIcon) {
+      lead.replaceChildren();
+      drawIcon(lead, copyOfIcon(wanted));
+      drawnIcon = wanted;
+    }
+    if (Object.hasOwn(next, "text")) {
+      textEl.replaceChildren();
+      const lines = (Array.isArray(next.text) ? next.text : [next.text]).filter(line => line !== undefined && line !== null && line !== "");
+      for (const line of lines) make(textEl, "div", "orbit-ui-banner-line", line);
+    }
+    if (Object.hasOwn(next, "fix")) {
+      fixEl.textContent = String(next.fix ?? "");
+      fixEl.hidden = !fixEl.textContent;
+    }
+  }
+  set({ tone, icon, text, fix });
+  return { el: element, body, set, remove: () => element.remove() };
+}
+
+function errorState(parent, { title = "", detail = "", retry, retryLabel = "", details = "", icon = "circle-alert", announce = false } = {}) {
+  ensureControlStyles(parent.ownerDocument);
+  const element = make(parent, "div", "orbit-ui-error-state");
+  if (announce) element.setAttribute("role", "alert");
+  iconSlot(element, icon, "orbit-ui-error-state-icon");
+  const titleEl = make(element, "p", "orbit-ui-error-state-title");
+  const detailEl = make(element, "p", "orbit-ui-error-state-text");
+  if (typeof retry === "function") {
+    const control = kit.button(element, { label: retryLabel || t("Retry"), icon: "rotate-cw", size: "small", onClick: event => retry(event) });
+    control.dataset.action = "retry";
+  }
+  const box = make(element, "details", "orbit-ui-error-state-details");
+  make(box, "summary", "orbit-ui-error-state-summary", t("Details")).dataset.action = "details";
+  const detailsEl = make(box, "div", "orbit-ui-error-state-trace");
+  function set(next = {}) {
+    if (Object.hasOwn(next, "title")) { titleEl.textContent = String(next.title ?? ""); titleEl.hidden = !titleEl.textContent; }
+    if (Object.hasOwn(next, "detail")) { detailEl.textContent = String(next.detail ?? ""); detailEl.hidden = !detailEl.textContent; }
+    if (Object.hasOwn(next, "details")) { detailsEl.textContent = String(next.details ?? ""); box.hidden = !detailsEl.textContent; }
+  }
+  set({ title, detail, details });
+  return { el: element, set, remove: () => element.remove() };
+}
+
+function menuButton(parent, {
+  label = "", showLabel = false, icon, value, options = [], onChange, quiet = false, flush = false, size, placement = "bottom-start",
+  width, search, placeholder = "", field = "", disabled = false,
+} = {}) {
+  const doc = parent.ownerDocument;
+  ensureControlStyles(doc);
+  let choices = [...options];
+  let current = value;
+  let menu = null;
+  const trigger = kit.button(parent, { trailingIcon: "chevron-down", variant: quiet ? "quiet" : "", size, disabled });
+  trigger.classList.remove("mod-icon");
+  trigger.classList.add("orbit-ui-menu-button");
+  if (quiet && flush) trigger.classList.add("mod-flush");
+  trigger.setAttribute("aria-haspopup", "listbox");
+  trigger.setAttribute("aria-expanded", "false");
+  if (field) trigger.dataset.field = field;
+  const chevron = trigger.firstChild;
+  const name = label && !showLabel ? make(trigger, "span", "orbit-ui-sr", t("{field}:", { field: label })) : null;
+  const lead = make(trigger, "span", "orbit-ui-menu-button-icon");
+  lead.setAttribute("aria-hidden", "true");
+  const text = make(trigger, "span", "orbit-ui-btn-label");
+  for (const part of [name, lead, text]) if (part) trigger.insertBefore(part, chevron);
+  const selected = () => choices.find(option => sameId(option.id, current)) || null;
+  function render() {
+    const option = selected();
+    trigger.dataset.value = option ? String(option.id) : "";
+    lead.replaceChildren();
+    const leadIcon = option ? option.icon ?? icon : icon;
+    if (leadIcon) drawIcon(lead, copyOfIcon(leadIcon));
+    else if (option?.tone) make(lead, "span", "orbit-ui-dot").dataset.tone = toneOf(option.tone, "gray");
+    if (option?.tone) lead.dataset.tone = toneOf(option.tone, "gray");
+    else delete lead.dataset.tone;
+    lead.hidden = !lead.childElementCount;
+    const valueText = option ? String(option.label ?? option.id) : placeholder || t("Choose\u2026");
+    text.textContent = showLabel && label ? t("{field}: {value}", { field: label, value: valueText }) : valueText;
+    trigger.classList.toggle("is-placeholder", !option);
+  }
+  const isOpen = () => Boolean(menu?.handle?.el?.isConnected);
+  function close({ focus = true } = {}) {
+    const open = menu;
+    menu = null;
+    if (open?.handle?.el?.isConnected) open.handle.close("close");
+    trigger.setAttribute("aria-expanded", "false");
+    if (focus && trigger.isConnected) trigger.focus?.({ preventScroll: true });
+  }
+  function choose(option) {
+    if (!option || option.disabled) return;
+    const changed = !sameId(option.id, current);
+    current = option.id;
+    render();
+    close();
+    if (changed) onChange?.(option.id);
+  }
+  function open({ from = "selected" } = {}) {
+    if (isOpen() || trigger.disabled || !trigger.isConnected) return;
+    const searchable = search === true || (search !== false && choices.length >= MENU_SEARCH_MIN_OPTIONS);
+    const { floating } = __orbitUse("orbit-core/ui/floating.js");
+    const state = { handle: null, fill: null, focusTarget: null };
+    menu = state;
+    state.handle = floating(trigger, panel => Object.assign(state, buildMenu(panel, { searchable, from })), {
+      kind: searchable ? "dialog" : "listbox",
+      label: label || t("Choose\u2026"),
+      placement,
+      className: "orbit-ui-menu",
+      ...(width ? { width } : {}),
+      initialFocus: () => state.focusTarget?.() || null,
+      onClose: () => { if (menu === state) menu = null; },
+    });
+  }
+  function buildMenu(panel, { searchable, from }) {
+    if (!width && trigger.offsetWidth) panel.style.setProperty("--orbit-ui-menu-anchor-width", `${trigger.offsetWidth}px`);
+    let input = null, list = panel, empty = null, composing = false, typed = "", typedAt = -Infinity, active = null, rows = [];
+    const listId = nextId(doc, "orbit-ui-menu");
+    if (searchable) {
+      input = make(panel, "input", "orbit-ui-menu-search");
+      input.type = "search";
+      input.placeholder = t("Search\u2026");
+      input.spellcheck = false;
+      input.autocomplete = "off";
+      input.setAttribute("aria-label", t("Search\u2026"));
+      input.setAttribute("role", "combobox");
+      input.setAttribute("aria-expanded", "true");
+      input.setAttribute("aria-autocomplete", "list");
+      input.setAttribute("aria-controls", listId);
+      input.dataset.field = "search";
+      list = make(panel, "div", "orbit-ui-menu-list");
+      list.id = listId;
+      list.setAttribute("role", "listbox");
+      if (label) list.setAttribute("aria-label", label);
+      empty = make(panel, "div", "orbit-ui-menu-empty", t("No matches"));
+      empty.hidden = true;
+    }
+    const pool = () => rows.filter(row => !row.el.hidden && !row.option.disabled);
+    function activate(row, { scroll = true, focus = true } = {}) {
+      if (active) active.el.classList.remove("is-active");
+      active = row || null;
+      if (!input) for (const entry of rows) entry.el.tabIndex = entry === active ? 0 : -1;
+      if (!active) { input?.removeAttribute("aria-activedescendant"); return; }
+      active.el.classList.add("is-active");
+      if (input) input.setAttribute("aria-activedescendant", active.el.id);
+      if (scroll) active.el.scrollIntoView?.({ block: "nearest" });
+      if (focus && !input) active.el.focus?.({ preventScroll: true });
+    }
+    function move(step) {
+      const enabled = pool();
+      if (!enabled.length) return;
+      const index = enabled.indexOf(active);
+      activate(index < 0 ? (step > 0 ? enabled[0] : enabled.at(-1)) : enabled[Math.max(0, Math.min(enabled.length - 1, index + step))]);
+    }
+    function filter() {
+      const needle = (input?.value || "").trim().toLocaleLowerCase();
+      for (const row of rows) row.el.hidden = Boolean(needle) && !row.haystack.includes(needle);
+      const visible = rows.filter(row => !row.el.hidden);
+      if (empty) empty.hidden = visible.length > 0;
+      if (!active || active.el.hidden) activate(visible.find(row => !row.option.disabled) || null, { focus: false });
+    }
+    function fill() {
+      const hadFocus = !input && rows.some(row => row.el === doc.activeElement);
+      for (const row of rows) row.el.remove();
+      active = null;
+      const withIcons = choices.some(option => option.icon || option.tone);
+      rows = choices.map((option, index) => {
+        const el = make(list, "div", "orbit-ui-menu-option");
+        el.id = `${listId}-${index}`;
+        el.setAttribute("role", "option");
+        el.dataset.id = String(option.id);
+        el.tabIndex = -1;
+        el.setAttribute("aria-selected", String(sameId(option.id, current)));
+        if (option.disabled) el.setAttribute("aria-disabled", "true");
+        if (withIcons) {
+          const slot = iconSlot(el, copyOfIcon(option.icon), "orbit-ui-menu-option-icon");
+          if (option.tone) {
+            slot.dataset.tone = toneOf(option.tone, "gray");
+            if (!option.icon) make(slot, "span", "orbit-ui-dot").dataset.tone = toneOf(option.tone, "gray");
+          }
+        }
+        const words = String(option.label ?? option.id);
+        make(el, "span", "orbit-ui-menu-option-label", words);
+        if (option.hint) make(el, "span", "orbit-ui-menu-option-hint", option.hint);
+        iconSlot(el, "check", "orbit-ui-menu-option-check");
+        return { el, option, words: words.toLocaleLowerCase(), haystack: [words, option.hint || "", String(option.id)].join("\n").toLocaleLowerCase() };
+      });
+      filter();
+      const enabled = pool();
+      const start = enabled.find(row => sameId(row.option.id, current));
+      activate(from === "last" ? enabled.at(-1) : from === "first" ? enabled[0] : start || enabled[0] || null, { focus: false });
+      if (hadFocus) (active?.el || panel).focus?.({ preventScroll: true });
+    }
+    function typeahead(char, stamp) {
+      typed = stamp - typedAt > MENU_TYPEAHEAD_RESET_MS ? char : typed + char;
+      typedAt = stamp;
+      const enabled = pool();
+      const index = Math.max(0, enabled.indexOf(active));
+      const needle = typed.toLocaleLowerCase();
+      const order = typed.length === 1 ? [...enabled.slice(index + 1), ...enabled.slice(0, index + 1)] : [...enabled.slice(index), ...enabled.slice(0, index)];
+      const match = order.find(row => row.words.startsWith(needle));
+      if (match) activate(match);
+    }
+    const rowOf = target => {
+      for (let node = target; node && node !== list; node = node.parentNode) {
+        const row = rows.find(entry => entry.el === node);
+        if (row) return row;
+      }
+      return null;
+    };
+    const onKey = event => {
+      if (event.isComposing || composing) return;
+      const key = event.key;
+      if (key === "ArrowDown" || key === "ArrowUp") { event.preventDefault(); move(key === "ArrowDown" ? 1 : -1); return; }
+      if (key === "PageDown" || key === "PageUp") { event.preventDefault(); move(key === "PageDown" ? MENU_PAGE_OPTIONS : -MENU_PAGE_OPTIONS); return; }
+      if ((key === "Home" || key === "End") && !input) {
+        event.preventDefault();
+        const enabled = pool();
+        activate(key === "Home" ? enabled[0] : enabled.at(-1));
+        return;
+      }
+      const stamp = Number.isFinite(event.timeStamp) ? event.timeStamp : 0;
+      if (key === " " && !input && typed && stamp - typedAt <= MENU_TYPEAHEAD_RESET_MS) {
+        event.preventDefault();
+        typeahead(key, stamp);
+        return;
+      }
+      if (key === "Enter" || (key === " " && !input)) {
+        event.preventDefault();
+        if (active) choose(active.option);
+        return;
+      }
+      if (key === "Tab") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        close();
+        return;
+      }
+      if (!input && key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) typeahead(key, stamp);
+    };
+    list.addEventListener("keydown", onKey);
+    list.addEventListener("mousedown", event => event.preventDefault());
+    list.addEventListener("pointermove", event => {
+      const row = rowOf(event.target);
+      if (row && row !== active && !row.option.disabled) activate(row, { scroll: false, focus: false });
+    });
+    list.addEventListener("click", event => {
+      const row = rowOf(event.target);
+      if (row) choose(row.option);
+    });
+    if (input) {
+      input.addEventListener("keydown", onKey);
+      input.addEventListener("compositionstart", () => { composing = true; });
+      input.addEventListener("compositionend", () => { composing = false; filter(); });
+      input.addEventListener("input", () => { if (!composing) filter(); });
+    }
+    fill();
+    return { fill, focusTarget: () => input || active?.el || null };
+  }
+  trigger.addEventListener("click", () => (isOpen() ? close() : open()));
+  trigger.addEventListener("keydown", event => {
+    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !isOpen()) {
+      event.preventDefault();
+      open({ from: event.key === "ArrowUp" ? "last" : "selected" });
+    }
+  });
+  function set(next) {
+    current = next;
+    render();
+    if (isOpen()) menu.fill?.();
+  }
+  function setOptions(next) {
+    choices = [...(next || [])];
+    render();
+    if (isOpen()) menu.fill?.();
+  }
+  function setDisabled(on) {
+    trigger.disabled = Boolean(on);
+    if (on && menu) close({ focus: false });
+  }
+  render();
+  return {
+    el: trigger, set, setOptions, setDisabled, open, get value() { return current; },
+    close: () => { if (menu) close(); },
+    destroy: () => { if (menu) close({ focus: false }); },
+  };
+}
+
+module.exports = {
+  CONTROLS_LAYER, LIVE_TIME_INTERVAL_MS, LIVE_TIME_REGISTRY_KEY, MENU_SEARCH_MIN_OPTIONS, MENU_TYPEAHEAD_RESET_MS, MENU_PAGE_OPTIONS,
+  CONTROL_TONES, BANNER_TONES, MARK_TONES, FRESHNESS_STATES,
+  chip, count, dot, kbd, keyText, kind, menuButton, banner, errorState, freshness, liveTime, newItemsPill, personChip, inlineMark,
+  actionBar, choiceCards,
+};
+
+},
+"orbit-collab-core/ui-kit.js": (module, exports) => {
+"use strict";
+
+module.exports = __orbitUse("orbit-core/collab/ui-kit.js");
 
 },
 "orbit-collab-core/store-move.js": (module, exports) => {
@@ -11945,7 +13351,7 @@ const GROUP_TEXT = {
 function storeReadme(layout, root, folder) {
   if (layout !== 2) return folder === root ? "# Collaboration records\n\n[Tasks](tasks/README.md) \u00b7 [Decision drafts](decisions/README.md) \u00b7 [Indexes](index/README.md) \u00b7 [History](history/README.md) \u00b7 [Events](events/README.md) \u00b7 [Canvas snapshots](canvases/README.md)\n\nMarkdown task notes are editable. Index snapshots are derived. History and journal events are append-only.\n"
     : `# ${folder.split("/").at(-1)}\n\nManaged collaboration records. Keep originals and both sides of conflicts.\n\n[Collaboration index](../README.md)\n`;
-  if (folder === root) return `# Collaboration records\n\nThe Orbit collaboration suite keeps its shared records here, grouped by what they are. Markdown task notes are editable. Index snapshots are derived. History and journal events are append-only. Keep originals and both sides of conflicts.\n\n${GROUPS.map(group => `- [${group}](${group}/README.md): ${GROUP_TEXT[group]}`).join("\n")}\n- \`store.json\`: the layout marker. Its presence tells every Orbit build to read this layout.\n`;
+  if (folder === root) return `# Collaboration records\n\nThe Team edition of Orbit in Obsidian keeps its shared records here, grouped by what they are. Markdown task notes are editable. Index snapshots are derived. History and journal events are append-only. Keep originals and both sides of conflicts.\n\n${GROUPS.map(group => `- [${group}](${group}/README.md): ${GROUP_TEXT[group]}`).join("\n")}\n- \`store.json\`: the layout marker. Its presence tells every Orbit build to read this layout.\n`;
   const relative = folder.slice(root.length + 1), depth = relative.split("/").length;
   if (depth === 1) return `# ${relative}\n\n${GROUP_TEXT[relative] || "Managed collaboration records."}\n\n[Collaboration index](../README.md)\n`;
   return `# ${folder.split("/").at(-1)}\n\nManaged collaboration records. Keep originals and both sides of conflicts.\n\n[${relative.split("/")[0]}](../README.md) \u00b7 [Collaboration index](${"../".repeat(depth)}README.md)\n`;
@@ -13104,6 +14510,3938 @@ module.exports = {
 };
 
 },
+"orbit-collab-core/link-status.js": (module, exports) => {
+"use strict";
+
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { chip } = __orbitUse("orbit-core/ui/controls.js");
+const { DOCUMENT_STATE_LOOKS } = __orbitUse("orbit-core/collab/document-state.js");
+
+const CHIP_CLASS = "orbit-link-state";
+const LOOKS = Object.freeze({ archived: DOCUMENT_STATE_LOOKS.archived, deleted: DOCUMENT_STATE_LOOKS.deleted });
+const WIKI_LINK = /(!?)\[\[([^\]|#^\n]+)(?:[#^][^\]|\n]*)?(?:\|[^\]\n]*)?\]\]/g;
+const MARKDOWN_LINK = /(!?)\[[^\]\n]*\]\((<[^>\n]+>|[^)\s]+)(?:\s+"[^"\n]*")?\)/g;
+const LITERAL_NODE = /code|math|comment|frontmatter|yaml|html|hashtag/i;
+const EXTERNAL = /^[a-z][a-z0-9+.-]*:/i;
+
+function linkTarget(node) {
+  return node.getAttribute?.("data-href") || node.getAttribute?.("src") || node.getAttribute?.("href") || "";
+}
+
+function chipFor(parent, state) {
+  const look = LOOKS[state];
+  const element = chip(parent, { text: t(look.text), tone: look.tone, icon: look.icon, size: "s", title: state === "archived" ? t("This note is archived") : t("This note was deleted") });
+  element.classList.add(CHIP_CLASS);
+  element.dataset.linkState = state;
+  element.setAttribute("aria-label", state === "archived" ? t("Linked note archived") : t("Linked note deleted"));
+  return element;
+}
+
+function decorateRendered(root, sourcePath, stateOf) {
+  if (!root?.querySelectorAll) return 0;
+  for (const old of root.querySelectorAll("." + CHIP_CLASS)) old.remove();
+  let count = 0;
+  for (const node of root.querySelectorAll("a.internal-link, .internal-embed")) {
+    const target = linkTarget(node);
+    if (!target || EXTERNAL.test(target)) continue;
+    let state = "live";
+    try { state = stateOf(decodeTarget(target), sourcePath); } catch { state = "live"; }
+    if (!LOOKS[state] || !node.parentElement) continue;
+    const element = chipFor(node.parentElement, state);
+    node.after(element);
+    count++;
+  }
+  return count;
+}
+
+function decodeTarget(target) {
+  let value = String(target || "");
+  if (value.startsWith("<") && value.endsWith(">")) value = value.slice(1, -1);
+  try { value = decodeURIComponent(value); } catch {}
+  return value;
+}
+
+function refreshRendered(app, stateOf) {
+  let count = 0;
+  for (const leaf of app?.workspace?.getLeavesOfType?.("markdown") || []) {
+    const view = leaf.view, path = view?.file?.path;
+    const root = view?.previewMode?.containerEl;
+    if (!path || !root) continue;
+    count += decorateRendered(root, path, stateOf);
+  }
+  return count;
+}
+
+function linksInLine(text) {
+  const found = [];
+  for (const pattern of [WIKI_LINK, MARKDOWN_LINK]) {
+    pattern.lastIndex = 0;
+    for (let match; (match = pattern.exec(text));) {
+      const target = decodeTarget(match[2]).trim();
+      if (!target || EXTERNAL.test(target)) continue;
+      found.push({ from: match.index, to: match.index + match[0].length, target });
+    }
+  }
+  return found.sort((a, b) => a.to - b.to);
+}
+
+function liveLinkExtension(host) {
+  let ViewPlugin, Decoration, WidgetType, StateEffect, syntaxTree, editorLivePreviewField, editorInfoField;
+  try {
+    ({ ViewPlugin, Decoration, WidgetType } = require("@codemirror/view"));
+    ({ StateEffect } = require("@codemirror/state"));
+    ({ syntaxTree } = require("@codemirror/language"));
+    ({ editorLivePreviewField, editorInfoField } = require("obsidian"));
+  } catch { return null; }
+  if (!ViewPlugin || !Decoration || !WidgetType || !StateEffect || !syntaxTree || !editorInfoField) return null;
+  const refresh = StateEffect.define();
+  const views = new Set();
+  class StateChip extends WidgetType {
+    constructor(state) { super(); this.state = state; }
+    eq(other) { return other.state === this.state; }
+    toDOM(view) {
+      const holder = view.dom.ownerDocument.createElement("span");
+      const element = chipFor(holder, this.state);
+      element.remove();
+      return element;
+    }
+    ignoreEvent() { return false; }
+  }
+  const build = view => {
+    const state = view.state;
+    if (editorLivePreviewField && state.field(editorLivePreviewField, false) === false) return Decoration.none;
+    const source = state.field(editorInfoField, false)?.file?.path || "";
+    if (!source) return Decoration.none;
+    const tree = syntaxTree(state), ranges = [];
+    for (const { from, to } of view.visibleRanges) {
+      for (let line = state.doc.lineAt(from); ; line = state.doc.line(line.number + 1)) {
+        for (const link of linksInLine(line.text)) {
+          const at = line.from + link.from;
+          let literal = false;
+          try { literal = LITERAL_NODE.test(tree.resolveInner(at + 1, 1).name); } catch { literal = false; }
+          if (literal) continue;
+          let status = "live";
+          try { status = host.stateOf(link.target, source); } catch { status = "live"; }
+          if (LOOKS[status]) ranges.push(Decoration.widget({ widget: new StateChip(status), side: 1 }).range(line.from + link.to));
+        }
+        if (line.to >= to || line.number >= state.doc.lines) break;
+      }
+    }
+    return Decoration.set(ranges, true);
+  };
+  const plugin = ViewPlugin.fromClass(class {
+    constructor(view) { this.view = view; views.add(view); this.decorations = build(view); }
+    update(update) {
+      if (update.docChanged || update.viewportChanged || update.transactions.some(tr => tr.effects.some(effect => effect.is(refresh)))) this.decorations = build(update.view);
+    }
+    destroy() { views.delete(this.view); }
+  }, { decorations: value => value.decorations });
+  return {
+    extension: plugin,
+    refresh() { for (const view of views) { try { view.dispatch({ effects: refresh.of(null) }); } catch {} } },
+    views,
+  };
+}
+
+module.exports = { decorateRendered, refreshRendered, liveLinkExtension, linksInLine, CHIP_CLASS };
+
+},
+"orbit-core/collab/document-state.js": (module, exports) => {
+"use strict";
+
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { chip } = __orbitUse("orbit-core/ui/controls.js");
+const archivedNote = (path, app) => __orbitUse("orbit-core/collab/comment-anchor.js").archivedNote(path, app);
+const { documentLifecycle, deletedDocument, documentEvents } = __orbitUse("orbit-core/collab/notification-links.js");
+
+const RESTORED_SHOWN_MS = 7 * 86400000;
+const CLOCK_SKEW_MS = 60000;
+const MOVE_HOPS = 4;
+const STATE_CLASS = "orbit-document-state";
+const DOCUMENT_STATE_LOOKS = Object.freeze({
+  archived: Object.freeze({ text: "Archive", tone: "gray", icon: "archive", label: "Page archived" }),
+  deleted: Object.freeze({ text: "Deleted", tone: "red", icon: "trash-2", label: "Page deleted" }),
+  restored: Object.freeze({ text: "Restored", tone: "green", icon: "archive-restore", label: "Page restored" }),
+});
+const RANK = Object.freeze({ live: 0, restored: 1, archived: 2, deleted: 3 });
+const UNKNOWN = Object.freeze({ state: "unknown", path: "" });
+
+function referencesOf(app) {
+  try {
+    const api = app?.plugins?.plugins?.["orbit-identity"]?.api?.references;
+    return api?.version === 1 ? api : null;
+  } catch { return null; }
+}
+
+const nfc = path => (typeof path === "string" ? path.normalize("NFC") : "");
+const exists = (app, path) => { try { return Boolean(app?.vault?.getAbstractFileByPath?.(path)); } catch { return false; } };
+const leftArchive = (app, entry) => entry.event === "restored" || (entry.event === "moved" && archivedNote(entry.path, app) && !archivedNote(entry.to || "", app));
+
+function restoreIndex(references) {
+  const index = new Map();
+  let list = [];
+  try { list = references?.operations?.() || []; } catch { list = []; }
+  for (const op of Array.isArray(list) ? list : []) {
+    if (op?.action !== "restore" || !["applied", "partial"].includes(op.state)) continue;
+    const at = Date.parse(op.at);
+    if (!Number.isFinite(at)) continue;
+    for (const doc of Array.isArray(op.documents) ? op.documents : []) {
+      const key = nfc(doc?.path);
+      if (key && !(index.get(key)?.at >= at)) index.set(key, { at, by: typeof op.actor === "string" ? op.actor : "" });
+    }
+  }
+  return index;
+}
+
+function combine(list) {
+  const known = list.filter(info => Object.hasOwn(RANK, info.state));
+  if (!known.length) return list[0] || UNKNOWN;
+  return known.reduce((best, info) => (RANK[info.state] < RANK[best.state] ? info : best));
+}
+
+function documentStates(app, { now = Date.now() } = {}) {
+  const references = referencesOf(app), lifecycle = documentLifecycle(app), cache = new Map();
+  let restores = null;
+  const restoredAt = path => {
+    restores ||= restoreIndex(references);
+    let newest = restores.get(nfc(path)) || null;
+    for (const entry of documentEvents(app, path, lifecycle)) if (leftArchive(app, entry) && !(newest && newest.at >= entry.at)) newest = { at: entry.at, by: entry.by };
+    return newest && newest.at > 0 && now - newest.at <= RESTORED_SHOWN_MS && newest.at <= now + CLOCK_SKEW_MS ? newest : null;
+  };
+  const resolve = (path, hops) => {
+    if (exists(app, path)) {
+      if (archivedNote(path, app)) return { state: "archived", path };
+      const back = restoredAt(path);
+      return back ? { state: "restored", path, at: back.at, by: back.by } : { state: "live", path };
+    }
+    let linked = "live", status = null;
+    try { linked = references?.linkState?.(path, "") || "live"; } catch { linked = "live"; }
+    try { status = lifecycle?.status?.(path) || null; } catch { status = null; }
+    if (status?.state === "moved" && typeof status.path === "string" && status.path && status.path !== path && hops < MOVE_HOPS) return resolve(status.path, hops + 1);
+    if (linked === "archived" || status?.state === "archived") return { state: "archived", path: status?.state === "archived" && status.path ? status.path : path };
+    const gone = deletedDocument(app, path, lifecycle);
+    if (linked === "deleted" || gone) return { state: "deleted", path: gone?.path || path, at: gone?.at || 0, by: gone?.by || "" };
+    return { state: "unknown", path };
+  };
+  const stateOf = path => {
+    if (typeof path !== "string" || !path) return UNKNOWN;
+    if (!cache.has(path)) {
+      let info;
+      try { info = resolve(path, 0); } catch { info = { state: "unknown", path }; }
+      cache.set(path, Object.freeze(info));
+    }
+    return cache.get(path);
+  };
+  return Object.freeze({ stateOf, of: paths => combine((Array.isArray(paths) ? paths : []).map(stateOf)) });
+}
+
+function documentStateLabel(info) {
+  const look = DOCUMENT_STATE_LOOKS[info?.state];
+  if (!look) return "";
+  return info.path ? t("{state}: {path}", { state: t(look.label), path: info.path }) : t(look.label);
+}
+
+function documentStateChip(parent, info, { size = "s" } = {}) {
+  const look = DOCUMENT_STATE_LOOKS[info?.state];
+  if (!look || !parent?.ownerDocument) return null;
+  const label = documentStateLabel(info);
+  const element = chip(parent, { text: t(look.text), tone: look.tone, icon: look.icon, size, title: label });
+  element.classList.add(STATE_CLASS);
+  element.dataset.documentState = info.state;
+  element.setAttribute("role", "img");
+  element.setAttribute("aria-label", label);
+  return element;
+}
+
+const documentStateKey = info => (DOCUMENT_STATE_LOOKS[info?.state] ? `${info.state}:${info.path}` : "");
+
+module.exports = { DOCUMENT_STATE_LOOKS, RESTORED_SHOWN_MS, STATE_CLASS, documentStates, documentStateLabel, documentStateChip, documentStateKey };
+
+},
+"orbit-core/collab/notification-links.js": (module, exports) => {
+"use strict";
+
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+
+const LIFECYCLE_EVENTS = new Set(["created", "moved", "archived", "deleted", "restored"]);
+
+function identityApi(app) {
+  try { return app?.plugins?.plugins?.["orbit-identity"]?.api || null; } catch { return null; }
+}
+
+function documentLifecycle(app) {
+  let api = null;
+  try { api = identityApi(app)?.documentLifecycle || null; } catch { api = null; }
+  return api && api.version === 1 && typeof api.status === "function" ? api : null;
+}
+
+const exists = (app, path) => {
+  try { return Boolean(app?.vault?.getAbstractFileByPath?.(path)); } catch { return false; }
+};
+
+function deletedDocument(app, path, lifecycle = documentLifecycle(app)) {
+  if (!lifecycle || typeof path !== "string" || !path) return null;
+  try {
+    let current = path, status = null;
+    for (let hop = 0; hop < 4; hop++) {
+      if (exists(app, current)) return null;
+      status = lifecycle.status(current);
+      if (status?.state !== "moved" || typeof status.path !== "string" || !status.path || status.path === current) break;
+      current = status.path;
+    }
+    if (status?.state !== "deleted" || exists(app, current)) return null;
+    const at = Number(status.at);
+    return { path: current, at: Number.isFinite(at) && at > 0 ? at : 0, by: validLogin(status.by) ? status.by : "", commit: typeof status.commit === "string" ? status.commit : "" };
+  } catch { return null; }
+}
+
+function documentEvents(app, path, lifecycle = documentLifecycle(app)) {
+  if (!lifecycle || typeof lifecycle.history !== "function" || typeof path !== "string" || !path) return [];
+  try {
+    const list = lifecycle.history(path);
+    return (Array.isArray(list) ? list : [])
+      .filter(entry => entry && LIFECYCLE_EVENTS.has(entry.event) && Number.isFinite(Number(entry.at)))
+      .map(entry => ({
+        event: entry.event,
+        path: typeof entry.path === "string" ? entry.path : path,
+        to: typeof entry.to === "string" ? entry.to : "",
+        at: Number(entry.at),
+        by: validLogin(entry.by) ? entry.by : "",
+        commit: typeof entry.commit === "string" ? entry.commit : "",
+      }))
+      .sort((a, b) => a.at - b.at);
+  } catch { return []; }
+}
+
+const REVIEW_SHAPE = ["approve", "revise"].join(",");
+function reviewPagePath(values) {
+  if (!values || !String(values.title || "").startsWith("\u5ba1\u9605\uff1a")) return "";
+  if ((Array.isArray(values.options) ? values.options : []).map(option => option?.id).join(",") !== REVIEW_SHAPE) return "";
+  const match = /\[\[([^\]|#^]+)(?:[|#^][^\]]*)?\]\]/.exec(String(values.rationale || ""));
+  const target = match ? match[1].trim() : "";
+  return !target ? "" : /\.md$/i.test(target) ? target : `${target}.md`;
+}
+
+function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
+  if (!lifecycle || !record || typeof record.id !== "string" || !record.values) return null;
+  const page = reviewPagePath(record.values);
+  if (page) { const gone = deletedDocument(app, page, lifecycle); return gone ? { ...gone, reason: "review" } : null; }
+  let found = null;
+  try {
+    const api = app?.plugins?.plugins?.["orbit-decisions"]?.api;
+    found = api?.version === 1 && typeof api.documentBound === "function" ? api.documentBound(record.id) : null;
+  } catch { found = null; }
+  if (!found || typeof found.path !== "string" || !found.path) return null;
+  const at = Number(found.at);
+  return { path: found.path, at: Number.isFinite(at) && at > 0 ? at : 0, by: validLogin(found.by) ? found.by : "", commit: typeof found.commit === "string" ? found.commit : "", reason: "block" };
+}
+
+function documentArchived(record, bound) {
+  if (!record || !bound || record.archived) return record;
+  return { ...record, archived: { actor: bound.by || "", at: bound.at ? new Date(bound.at).toISOString() : "", derived: "document-deleted", path: bound.path } };
+}
+
+function movedToExisting(app, path, lifecycle) {
+  try {
+    let current = path;
+    for (let hop = 0; hop < 4; hop++) {
+      const status = lifecycle.status(current);
+      if (status?.state !== "moved" || typeof status.path !== "string" || !status.path || status.path === current) return false;
+      current = status.path;
+      if (exists(app, current)) return true;
+    }
+  } catch { return false; }
+  return false;
+}
+
+function deletedThread(app, id, lifecycle = documentLifecycle(app)) {
+  if (!lifecycle || typeof id !== "string" || !id) return null;
+  let location = null;
+  try { location = identityApi(app)?.comments?.location?.(id) || null; } catch { location = null; }
+  if (location?.status === "deleted") {
+    const at = Number(location.at), path = typeof location.path === "string" ? location.path : "";
+    if (path && (exists(app, path) || movedToExisting(app, path, lifecycle))) return null;
+    const known = path ? deletedDocument(app, path, lifecycle) : null;
+    return known || { path, at: Number.isFinite(at) && at > 0 ? at : Number.isFinite(Date.parse(location.at)) ? Date.parse(location.at) : 0, by: validLogin(location.by) ? location.by : "", commit: "" };
+  }
+  return typeof location?.path === "string" && location.path ? deletedDocument(app, location.path, lifecycle) : null;
+}
+
+module.exports = {
+  documentLifecycle,
+  deletedDocument,
+  documentEvents,
+  reviewPagePath,
+  boundDecision,
+  documentArchived,
+  deletedThread,
+};
+
+},
+"orbit-core/collab/comment-anchor.js": (module, exports) => {
+"use strict";
+
+const { digest } = __orbitUse("orbit-core/markdown/markdown.js");
+const { safePath, excludedFolderPath, archivedPath } = __orbitUse("orbit-core/storage/vault-paths.js");
+const editionRules = () => __orbitUse("orbit-core/comments/edition.js");
+const { UUID_RE: UUID } = __orbitUse("orbit-core/runtime/ids.js");
+const HASH = /^[0-9a-f]{64}$/;
+const normalized = text => (text.indexOf("\r") === -1 && text.charCodeAt(0) !== 0xfeff
+  ? text
+  : text.replace(/\r\n/g, "\n").replace(/^\uFEFF/, ""));
+
+let nextAnchorId = 1;
+const validatedAnchors = new WeakMap();
+
+function getValidatedMeta(anchor) {
+  if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)) return null;
+  const cached = validatedAnchors.get(anchor);
+  if (cached && cached.keyCount === Object.keys(anchor).length
+    && cached.kind === anchor.kind && cached.path === anchor.path
+    && cached.documentKey === anchor.documentKey && cached.documentHash === anchor.documentHash
+    && cached.textHash === anchor.textHash && cached.from === anchor.from && cached.to === anchor.to
+    && cached.quote === anchor.quote && cached.prefix === anchor.prefix && cached.suffix === anchor.suffix) {
+    return cached;
+  }
+  return null;
+}
+
+function excludedNote(path) {
+  const { edition, excludedIn } = editionRules(), installed = edition();
+  return installed ? excludedIn(path, installed) : excludedFolderPath(path);
+}
+function archivedNote(path, app = null) {
+  const { edition, archivedIn } = editionRules(), installed = edition();
+  return installed ? archivedIn(path, app, installed) : archivedPath(path, app);
+}
+function commentPath(path) { return safePath(path, "md", { excluded: excludedNote }); }
+
+function validateAnchor(anchor) {
+  if (getValidatedMeta(anchor)) return anchor;
+  if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)
+    || Object.keys(anchor).sort().join(",") !== "documentHash,documentKey,from,kind,path,prefix,quote,suffix,textHash,to"
+    || !commentPath(anchor.path) || !HASH.test(anchor.documentHash) || !HASH.test(anchor.textHash)
+    || !(anchor.documentKey === "" || UUID.test(anchor.documentKey)) || !["document", "range"].includes(anchor.kind)
+    || !Number.isInteger(anchor.from) || !Number.isInteger(anchor.to) || anchor.from < 0 || anchor.to < anchor.from || anchor.to > 1048576
+    || ["quote", "prefix", "suffix"].some(key => typeof anchor[key] !== "string" || anchor[key].includes("\0"))
+    || anchor.quote.length > 4000 || anchor.prefix.length > 64 || anchor.suffix.length > 64) throw new Error("Invalid document comment anchor.");
+  if (anchor.kind === "document" ? anchor.from !== 0 || anchor.to !== 0 || anchor.quote || anchor.prefix || anchor.suffix
+    : !anchor.quote.trim() || anchor.to - anchor.from !== anchor.quote.length) throw new Error("Invalid document comment range.");
+  validatedAnchors.set(anchor, {
+    id: nextAnchorId++,
+    keyCount: 10,
+    kind: anchor.kind,
+    path: anchor.path,
+    documentKey: anchor.documentKey,
+    documentHash: anchor.documentHash,
+    textHash: anchor.textHash,
+    from: anchor.from,
+    to: anchor.to,
+    quote: anchor.quote,
+    prefix: anchor.prefix,
+    suffix: anchor.suffix,
+    hash: "",
+  });
+  return anchor;
+}
+function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
+  const text = normalized(raw), kind = from === to ? "document" : "range";
+  if (to > text.length) throw new Error("Selection is outside the saved document.");
+  return validateAnchor({ kind, path, documentKey, documentHash: digest(raw), textHash: digest(text),
+    from: kind === "range" ? from : 0, to: kind === "range" ? to : 0,
+    quote: kind === "range" ? text.slice(from, to) : "", prefix: kind === "range" ? text.slice(Math.max(0, from - 64), from) : "",
+    suffix: kind === "range" ? text.slice(to, to + 64) : "" });
+}
+
+const MAX_HITS = 200, SHORT_QUOTE = 12, MIN_CONTEXT = 4, CLEAR_LEAD = 3, SIMILAR = 0.5, LIKENESS = 24, MAX_PAIRS = 400, STRONG = 8;
+const TAILS = [32, 24, 16, 12, 8, 6], SKIPS = [0, 8, 16];
+const HEADING_LINE = /(?:^|\n)[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/, HEADING_INSIDE = /\n[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/;
+const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
+const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u"), CJK_CHAR = new RegExp(`[${CJK}]`, "u");
+function weightedLength(text) {
+  const str = String(text || "");
+  let score = 0;
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code < 0x2e80) {
+      score++;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
+      const pair = str.slice(i, i + 2);
+      score += CJK_CHAR.test(pair) ? 3 : 1;
+      i++;
+    } else {
+      score += CJK_CHAR.test(str[i]) ? 3 : 1;
+    }
+  }
+  return score;
+}
+function cjkSimilarity(a, b) {
+  const ca = Array.from(String(a || "").replace(/\s+/g, "")), cb = Array.from(String(b || "").replace(/\s+/g, ""));
+  if (!ca.length || !cb.length) return 0;
+  const counts = new Map();
+  for (const ch of ca) counts.set(ch, (counts.get(ch) || 0) + 1);
+  let shared = 0;
+  for (const ch of cb) {
+    const left = counts.get(ch) || 0;
+    if (left > 0) { shared++; counts.set(ch, left - 1); }
+  }
+  return 2 * shared / (ca.length + cb.length);
+}
+const RANK = { selected: 3, mapped: 2, confirmed: 1 };
+const EDGE = [24, 16, 12, 8, 6, 4, 3], ALIGNED = 6, KEEP = 0.75;
+const DOC_CACHE_MAX = 32;
+const DOC_CACHE_MAX_LEN = 262144;
+const DOC_CACHE_MAX_CHARS = 4 * 1024 * 1024;
+const LARGE_DOC_CACHE_MAX = 2;
+const ANCHOR_RES_CACHE_MAX = 512;
+const docCache = new Map();
+const largeDocCache = new Map();
+const lineStartsCache = new Map();
+const cachedChars = new Map([[docCache, 0], [largeDocCache, 0], [lineStartsCache, 0]]);
+
+function touchCached(cache, key) {
+  const value = cache.get(key);
+  if (value === undefined) return undefined;
+  cache.delete(key);
+  cache.set(key, value);
+  return value;
+}
+function rememberCached(cache, key, value, maxEntries) {
+  cache.set(key, value);
+  cachedChars.set(cache, cachedChars.get(cache) + key.length);
+  for (const oldest of cache.keys()) {
+    if (cache.size <= maxEntries && cachedChars.get(cache) <= DOC_CACHE_MAX_CHARS) break;
+    if (oldest === key) break;
+    cache.delete(oldest);
+    cachedChars.set(cache, cachedChars.get(cache) - oldest.length);
+  }
+  return value;
+}
+
+function buildLineStartsArray(text) {
+  let count = 1;
+  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) count++;
+  const arr = new Int32Array(count);
+  let idx = 1;
+  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) arr[idx++] = at + 1;
+  return arr;
+}
+
+function getLineStartsFor(text) {
+  if (text.length > DOC_CACHE_MAX_LEN) return buildLineStartsArray(text);
+  return touchCached(lineStartsCache, text) ?? rememberCached(lineStartsCache, text, buildLineStartsArray(text), DOC_CACHE_MAX);
+}
+
+function docOf(raw, knownDocumentHash = "") {
+  const cache = raw.length <= DOC_CACHE_MAX_LEN ? docCache : largeDocCache;
+  const hit = touchCached(cache, raw);
+  if (hit) return hit;
+  const text = normalized(raw);
+  const hash = text === raw && HASH.test(knownDocumentHash) ? knownDocumentHash : digest(text);
+  const entry = { raw, text, hash, matterEnd: frontMatterEnd(text), lineStarts: null, resolutions: new Map() };
+  return rememberCached(cache, raw, entry, cache === docCache ? DOC_CACHE_MAX : LARGE_DOC_CACHE_MAX);
+}
+const canonical = value => value && typeof value === "object" ? Array.isArray(value) ? value.map(canonical) : Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
+function validatedMetaOf(anchor) {
+  const meta = getValidatedMeta(anchor);
+  if (meta) return meta;
+  try {
+    validateAnchor(anchor);
+  } catch {
+    return null;
+  }
+  return getValidatedMeta(anchor);
+}
+function anchorHash(anchor) {
+  const meta = validatedMetaOf(anchor);
+  if (meta) {
+    if (!meta.hash) meta.hash = digest(JSON.stringify(canonical(anchor)));
+    return meta.hash;
+  }
+  return digest(JSON.stringify(canonical(anchor)));
+}
+function lineIndexIn(starts, length, offset) {
+  if (offset <= 0 || !length) return 0;
+  if (offset >= length) return starts.length - 1;
+  let lo = 0, hi = starts.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (starts[mid] <= offset) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo - 1;
+}
+function lineAt(text, offset) {
+  if (offset <= 0 || !text) return 0;
+  return lineIndexIn(getLineStartsFor(text), text.length, offset);
+}
+function entryLineAt(entry, offset) {
+  if (offset <= 0 || !entry.text) return 0;
+  entry.lineStarts ??= getLineStartsFor(entry.text);
+  return lineIndexIn(entry.lineStarts, entry.text.length, offset);
+}
+function commonSuffix(a, b) { let n = 0; while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; }
+function commonPrefix(a, b) { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; }
+function frontMatterEnd(text) {
+  if (!text.startsWith("---\n")) return 0;
+  const close = text.indexOf("\n---", 3);
+  return close === -1 ? 0 : close + 4;
+}
+function plausibleGap(text, from, to, basis, matterEnd) {
+  if (matterEnd && from < matterEnd && to > matterEnd && !basis.quote.includes("\n---")) return false;
+  const gap = (from === 0 || text[from - 1] === "\n" ? "\n" : "") + text.slice(from, to);
+  return !HEADING_INSIDE.test(gap) || HEADING_LINE.test(basis.quote);
+}
+function lastHeadingEnd(region) {
+  let end = -1;
+  for (const match of region.matchAll(/(?:^|\n)[ \t]{0,3}#{1,6}(?:[ \t][^\n]*)?(?=\n|$)/g)) end = match.index + match[0].length;
+  return end;
+}
+function tokenList(text, base = 0) {
+  const tokens = [];
+  for (const match of text.matchAll(TOKEN)) {
+    const value = match[0], at = base + match.index;
+    if (!CJK_RUN.test(value)) { tokens.push({ value, from: at, to: at + value.length }); continue; }
+    const chars = Array.from(value);
+    let offset = at;
+    if (chars.length === 1) { tokens.push({ value, from: at, to: at + value.length }); continue; }
+    for (let i = 0; i + 1 < chars.length; i++) { tokens.push({ value: chars[i] + chars[i + 1], from: offset, to: offset + chars[i].length + chars[i + 1].length }); offset += chars[i].length; }
+  }
+  return tokens;
+}
+function bag(tokens) { const counts = new Map(); for (const token of tokens) counts.set(token.value, (counts.get(token.value) || 0) + 1); return { counts, size: tokens.length }; }
+function likeness(a, b) {
+  if (!a.size || !b.size) return 0;
+  let shared = 0;
+  for (const [value, count] of b.counts) shared += Math.min(count, a.counts.get(value) || 0);
+  return 2 * shared / (a.size + b.size);
+}
+function attached(entry, from, to, exact, strong = exact) {
+  const result = { status: "attached", from, to, line: entryLineAt(entry, from), exact, quote: entry.text.slice(from, to), strong };
+  if (to === from) result.deleted = true;
+  return result;
+}
+function validBasis(basis, hash) {
+  return Boolean(basis) && typeof basis === "object" && Number.isInteger(basis.from) && Number.isInteger(basis.to) && basis.from >= 0 && basis.to >= basis.from
+    && ["quote", "prefix", "suffix", "textHash"].every(key => typeof basis[key] === "string") && basis.to - basis.from === basis.quote.length
+    && (basis.anchorHash === undefined || basis.anchorHash === hash);
+}
+function hitsOf(text, needle, keepLast) {
+  const hits = [];
+  for (let at = text.indexOf(needle); at !== -1 && hits.length < MAX_HITS; at = text.indexOf(needle, at + 1)) hits.push(at);
+  return { hits: hits.filter((at, i) => keepLast ? hits[i + 1] !== at + 1 : hits[i - 1] !== at - 1), overflow: hits.length >= MAX_HITS };
+}
+function contextEnds(text, prefix) {
+  if (!prefix) return { list: [{ at: 0, size: 0 }], overflow: false };
+  const tails = CJK_CHAR.test(prefix) ? [...TAILS, 4] : TAILS;
+  for (const skip of SKIPS) for (const size of tails) {
+    if (size + skip > prefix.length) continue;
+    const piece = prefix.slice(prefix.length - size - skip, prefix.length - skip);
+    if (size < TAILS.at(-1) && weightedLength(piece) < SHORT_QUOTE) continue;
+    const found = hitsOf(text, piece, true);
+    if (found.overflow) return { list: [], overflow: false };
+    if (found.hits.length) return { list: found.hits.map(at => ({ at: at + size + skip, size: weightedLength(piece) })), overflow: false };
+  }
+  return { list: prefix.length < tails.at(-1) && text.startsWith(prefix) ? [{ at: prefix.length, size: weightedLength(prefix) }] : [], overflow: false };
+}
+function contextStarts(text, suffix) {
+  if (!suffix) return { list: [{ at: text.length, size: 0 }], overflow: false };
+  const tails = CJK_CHAR.test(suffix) ? [...TAILS, 4] : TAILS;
+  for (const skip of SKIPS) for (const size of tails) {
+    if (size + skip > suffix.length) continue;
+    const piece = suffix.slice(skip, skip + size);
+    if (size < TAILS.at(-1) && weightedLength(piece) < SHORT_QUOTE) continue;
+    const found = hitsOf(text, piece, false);
+    if (found.overflow) return { list: [], overflow: false };
+    if (found.hits.length) return { list: found.hits.map(at => ({ at: Math.max(0, at - skip), size: weightedLength(piece) })), overflow: false };
+  }
+  return { list: suffix.length < tails.at(-1) && text.endsWith(suffix) ? [{ at: text.length - suffix.length, size: weightedLength(suffix) }] : [], overflow: false };
+}
+function trimmed(text, from, to, quote) {
+  if (!/^\s/.test(quote)) while (from < to && /\s/.test(text[from])) from++;
+  if (!/\s$/.test(quote)) while (to > from && /\s/.test(text[to - 1])) to--;
+  return [from, to];
+}
+function aligned(text, from, to, quote) {
+  const gap = text.slice(from, to), keep = Math.ceil(quote.length * KEEP), cjkQuote = CJK_CHAR.test(quote);
+  if (gap === quote || (!cjkQuote && quote.length < ALIGNED) || quote.length < 2) return [from, to];
+  const edges = cjkQuote ? [...EDGE, 2] : EDGE;
+  let start = 0, end = gap.length;
+  if (commonPrefix(gap, quote) < (cjkQuote ? 2 : ALIGNED)) for (const size of edges) {
+    if (size > quote.length) continue;
+    const head = quote.slice(0, size);
+    if (size < 3 && !CJK_CHAR.test(head)) continue;
+    const at = gap.indexOf(head);
+    if (at === -1) continue;
+    if (at > 0 && gap.length - at >= keep) start = at;
+    break;
+  }
+  if (commonSuffix(gap, quote) < (cjkQuote ? 2 : ALIGNED)) for (const size of edges) {
+    if (size > quote.length) continue;
+    const tail = quote.slice(-size);
+    if (size < 3 && !CJK_CHAR.test(tail)) continue;
+    const at = gap.lastIndexOf(tail);
+    if (at === -1) continue;
+    if (at + size < gap.length && at + size - start >= keep) end = at + size;
+    break;
+  }
+  return start === 0 && end === gap.length ? [from, to] : trimmed(text, from + start, from + end, quote);
+}
+function approximate(text, basis, quote, edge, forward) {
+  if (!quote.size) return null;
+  const cjkShort = CJK_CHAR.test(basis.quote) && basis.quote.trim().length < SHORT_QUOTE;
+  const reach = 2 * basis.quote.length + 200;
+  let region = forward ? text.slice(edge, edge + reach) : text.slice(Math.max(0, edge - reach), edge), base = forward ? edge : edge - region.length;
+  if (!HEADING_LINE.test(basis.quote)) {
+    if (forward) { const cut = region.search(HEADING_INSIDE); if (cut !== -1) region = region.slice(0, cut); }
+    else { const cut = lastHeadingEnd(region); if (cut !== -1) { base += cut; region = region.slice(cut); } }
+  }
+  const tokens = tokenList(region, base);
+  if (!forward) tokens.reverse();
+  const seen = new Map(); let shared = 0, best = null;
+  for (let i = 0; i < tokens.length && i < 2 * quote.size + 8; i++) {
+    const value = tokens[i].value, count = seen.get(value) || 0;
+    if (count < (quote.counts.get(value) || 0)) shared++;
+    seen.set(value, count + 1);
+    let dice = 2 * shared / (quote.size + i + 1);
+    if (cjkShort) {
+      const spanFrom = forward ? edge : tokens[i].from, spanTo = forward ? tokens[i].to : edge;
+      const charSim = cjkSimilarity(basis.quote, text.slice(spanFrom, spanTo));
+      if (charSim > dice) dice = charSim;
+    }
+    if (!best || dice > best.dice) best = { dice, at: forward ? tokens[i].to : tokens[i].from };
+  }
+  if (!best || best.dice < SIMILAR) return null;
+  return forward ? { from: edge, to: best.at, dice: best.dice } : { from: best.at, to: edge, dice: best.dice };
+}
+function locateBasis(text, basis, matterEnd, memo) {
+  const once = (kind, key, run) => { const id = `${kind}\0${key}`; if (!memo.has(id)) memo.set(id, run()); return memo.get(id); };
+  let quoteBag = null;
+  const getQuoteBag = () => (quoteBag ||= bag(tokenList(basis.quote)));
+  const candidates = new Map(), short = weightedLength(basis.quote.trim()) < SHORT_QUOTE;
+  const cjkShort = CJK_CHAR.test(basis.quote) && basis.quote.trim().length < SHORT_QUOTE;
+  let overflow = false;
+  const offer = (from, to, score, strong, exact = false) => {
+    const key = `${from}:${to}`, old = candidates.get(key);
+    if (!old || old.score < score) candidates.set(key, { from, to, score, strong: strong || Boolean(old?.strong), exact: exact || Boolean(old?.exact) });
+    else if (exact) old.exact = true;
+  };
+  if (basis.quote) {
+    const found = once("quote", basis.quote, () => hitsOf(text, basis.quote, false)); overflow ||= found.overflow;
+    if (!overflow && found.hits.length === 1 && !short && basis.prefix.length >= TAILS[0] && basis.suffix.length >= TAILS[0]) {
+      const at = found.hits[0], end = at + basis.quote.length;
+      if (at >= basis.prefix.length && end + basis.suffix.length <= text.length
+        && text.startsWith(basis.prefix, at - basis.prefix.length)
+        && text.startsWith(basis.suffix, end)
+        && !CJK_CHAR.test(basis.prefix) && !CJK_CHAR.test(basis.suffix)) {
+        const pTail = basis.prefix.slice(basis.prefix.length - TAILS[0]);
+        const sHead = basis.suffix.slice(0, TAILS[0]);
+        const pPos = at - TAILS[0];
+        if (text.indexOf(pTail) === pPos && text.indexOf(pTail, pPos + 1) === -1
+          && text.indexOf(sHead) === end && text.indexOf(sHead, end + 1) === -1) {
+          const context = weightedLength(basis.prefix) + weightedLength(basis.suffix);
+          return { found: { from: at, to: end, score: context + LIKENESS, strong: context >= 2 * STRONG, exact: true } };
+        }
+      }
+    }
+    for (const at of found.hits) {
+      const end = at + basis.quote.length;
+      const rawBefore = commonSuffix(basis.prefix, text.slice(Math.max(0, at - basis.prefix.length), at));
+      const rawAfter = commonPrefix(basis.suffix, text.slice(end, end + basis.suffix.length));
+      const context = (rawBefore ? weightedLength(basis.prefix.slice(basis.prefix.length - rawBefore)) : 0) + (rawAfter ? weightedLength(basis.suffix.slice(0, rawAfter)) : 0);
+      if (!short || context >= MIN_CONTEXT) offer(at, end, context + LIKENESS, context >= 2 * STRONG, true);
+    }
+  }
+  const ends = once("ends", basis.prefix, () => contextEnds(text, basis.prefix)), starts = once("starts", basis.suffix, () => contextStarts(text, basis.suffix));
+  const maxGap = 4 * basis.quote.length + 200;
+  const sorted = [...starts.list].sort((a, b) => a.at - b.at);
+  let pairs = 0;
+  for (const end of ends.list) {
+    let low = 0, high = sorted.length;
+    while (low < high) { const mid = (low + high) >> 1; if (sorted[mid].at < end.at - 8) low = mid + 1; else high = mid; }
+    for (let i = low; i < sorted.length && sorted[i].at <= end.at + maxGap && pairs < MAX_PAIRS; i++, pairs++) {
+      const start = sorted[i];
+      let [from, to] = start.at < end.at ? [start.at, start.at] : trimmed(text, end.at, start.at, basis.quote);
+      if (to > from && basis.quote) [from, to] = aligned(text, from, to, basis.quote);
+      if (to > from && !plausibleGap(text, from, to, basis, matterEnd)) continue;
+      const rawBefore = commonSuffix(basis.prefix, text.slice(Math.max(0, end.at - basis.prefix.length), end.at));
+      const rawAfter = commonPrefix(basis.suffix, text.slice(start.at, start.at + basis.suffix.length));
+      const before = Math.max(end.size, rawBefore ? weightedLength(basis.prefix.slice(basis.prefix.length - rawBefore)) : 0);
+      const after = Math.max(start.size, rawAfter ? weightedLength(basis.suffix.slice(0, rawAfter)) : 0);
+      const gap = text.slice(from, to);
+      let like = basis.quote ? likeness(getQuoteBag(), bag(tokenList(gap))) : gap.trim() ? 0 : 1;
+      if (cjkShort && basis.quote && like < SIMILAR) like = Math.max(like, cjkSimilarity(basis.quote, gap));
+      offer(from, to, before + after + LIKENESS * like, Math.min(before, after) >= STRONG);
+    }
+  }
+  if (!candidates.size && basis.quote) {
+    const qBag = getQuoteBag();
+    for (const end of ends.list.slice(0, 20)) {
+      const found = approximate(text, basis, qBag, end.at, true);
+      if (!found) continue;
+      const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
+      if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, end.size + LIKENESS * found.dice, false);
+    }
+    for (const start of starts.list.slice(0, 20)) {
+      const found = approximate(text, basis, qBag, start.at, false);
+      if (!found) continue;
+      const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
+      if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, start.size + LIKENESS * found.dice, false);
+    }
+  }
+  if (!short && [...candidates.values()].some(item => item.exact)) for (const [key, item] of candidates) if (item.from === item.to) candidates.delete(key);
+  for (const hit of [...candidates.values()].filter(item => item.exact)) for (const [key, item] of candidates) {
+    if (item.exact || item.from > hit.from || item.to < hit.to) continue;
+    candidates.delete(key); if (item.score > hit.score) { hit.score = item.score; hit.strong ||= item.strong; }
+  }
+  const ranked = [...candidates.values()].sort((a, b) => b.score - a.score);
+  if (!ranked.length) return overflow ? { ambiguous: true } : null;
+  const [best, second] = ranked;
+  if (overflow || (second && best.score - second.score < CLEAR_LEAD)) return { ambiguous: true };
+  return { found: best };
+}
+function strictly(entry, bases) {
+  const text = entry.text;
+  let ambiguous = false;
+  for (const basis of bases) {
+    if (!basis.quote) continue;
+    const { hits, overflow } = hitsOf(text, basis.quote, false);
+    if (hits.length > 1 || overflow) { ambiguous = true; continue; }
+    const at = hits[0];
+    if (at === undefined) continue;
+    const end = at + basis.quote.length;
+    if (text.slice(Math.max(0, at - basis.prefix.length), at) === basis.prefix && text.slice(end, end + basis.suffix.length) === basis.suffix) return attached(entry, at, end, false, true);
+  }
+  return { status: ambiguous ? "ambiguous" : "detached" };
+}
+function placeOf(text, hash, basis) {
+  if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return { from: basis.from, to: basis.to };
+  return locateBasis(text, basis, frontMatterEnd(text), new Map())?.found || null;
+}
+const meets = (a, b) => a.from === a.to || b.from === b.to ? a.from <= b.to && b.from <= a.to : a.from < b.to && b.from < a.to;
+function afterChoice(text, hash, hints, chosen, order) {
+  const pick = hints.filter(hint => hint.source === "selected" && String(hint.at || "") === chosen).sort(order)[0];
+  const span = placeOf(text, hash, pick);
+  return hints.filter(hint => hint === pick || (hint.source !== "selected" && String(hint.at || "") >= chosen
+    && ((hint.writer === pick.writer && hint.device === pick.device) || (span && (place => place && meets(place, span))(placeOf(text, hash, hint))))));
+}
+function hintsCacheKey(hints) {
+  if (!Array.isArray(hints) || !hints.length) return "";
+  let out = "";
+  for (let i = 0; i < hints.length; i++) {
+    const h = hints[i];
+    if (!h || typeof h !== "object") { out += "?;"; continue; }
+    out += `${h.source || ""}:${h.at || ""}:${h.writer || ""}:${h.device || ""}:${h.anchorHash || ""}:${h.textHash || ""}:${h.from}:${h.to}:${h.quote?.length || 0};`;
+  }
+  return out;
+}
+
+function resolveAnchor(anchor, raw, hints = [], { strict = false, documentHash = "" } = {}) {
+  validateAnchor(anchor);
+  if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0, exact: true, quote: "", strong: true };
+  const docEntry = docOf(raw, documentHash);
+  const { text, hash, matterEnd, resolutions } = docEntry;
+  const meta = getValidatedMeta(anchor);
+  const hKey = hintsCacheKey(hints);
+  const resKey = meta ? `${meta.id}\0${strict ? 1 : 0}\0${hKey}` : "";
+  if (resKey) {
+    const hit = resolutions.get(resKey);
+    if (hit) return { ...hit };
+  }
+  const revision = Array.isArray(hints) && hints.length ? anchorHash(anchor) : "";
+  const order = (a, b) => (RANK[b.source] || 0) - (RANK[a.source] || 0) || String(b.at || "").localeCompare(String(a.at || ""));
+  let valid = (Array.isArray(hints) ? hints : []).filter(hint => validBasis(hint, revision));
+  const chosen = valid.filter(hint => hint.source === "selected").map(hint => String(hint.at || "")).sort().at(-1);
+  if (chosen !== undefined) valid = afterChoice(text, hash, valid, chosen, order);
+  const bases = [...valid.sort(order), ...(chosen === undefined ? [anchor] : [])];
+  for (const basis of bases) {
+    if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) {
+      const exactRes = attached(docEntry, basis.from, basis.to, true);
+      if (resKey) {
+        if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
+        resolutions.set(resKey, exactRes);
+      }
+      return { ...exactRes };
+    }
+  }
+  if (strict) {
+    const strictRes = strictly(docEntry, bases);
+    if (resKey) {
+      if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
+      resolutions.set(resKey, strictRes);
+    }
+    return { ...strictRes };
+  }
+  const memo = new Map();
+  let ambiguous = false, best = null, verbatim = null;
+  for (const basis of bases) {
+    const found = locateBasis(text, basis, matterEnd, memo);
+    if (found?.ambiguous) ambiguous = true;
+    else if (found && (!best || found.found.score > best.score)) best = found.found;
+    if (found?.found?.exact && found.found.to > found.found.from && (!verbatim || found.found.score > verbatim.score)) verbatim = found.found;
+    if (best && found?.found === best && best.to > best.from && best.score >= weightedLength(basis.prefix) + weightedLength(basis.suffix) + LIKENESS) break;
+  }
+  if (best && best.from === best.to && verbatim) best = verbatim;
+  const computed = best ? attached(docEntry, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" };
+  if (resKey) {
+    if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
+    resolutions.set(resKey, computed);
+  }
+  return { ...computed };
+}
+function commentTopic(values) {
+  return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };
+}
+module.exports = { DOC_CACHE_MAX_CHARS, captureAnchor, resolveAnchor, validateAnchor, commentPath, excludedNote, archivedNote, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix };
+
+},
+"orbit-core/comments/edition.js": (module, exports) => {
+"use strict";
+
+const DEFAULT_TEXTS = Object.freeze({
+  "owner-only-edit": "This comment cannot be edited here.",
+  "owner-only-delete": "This comment cannot be deleted here.",
+  "deleter-only-restore": "These items cannot be restored here.",
+  "purge-one": "It will not be shown any more.",
+  "purge-many": "They will not be shown any more.",
+  "admin-resolve": "",
+  "replying-to": "\u21b3 {name}",
+  "history-unseen": "Edit history of this note (new changes)",
+  "service-missing": "Comments are not available yet.",
+  "attention": "Comments need attention. Review the diagnostics.",
+  "range-denied": "The range of this comment cannot be changed here.",
+});
+const DEFAULT_EVENTS = Object.freeze({ thread: Object.freeze(["orbit-comments:changed"]), sidebar: Object.freeze(["orbit-comments:changed"]), posted: Object.freeze(["orbit-comments:changed"]) });
+const holds = new Map();
+const loadedCatalogs = new WeakMap();
+let current = null;
+
+function useEdition(adapter) {
+  if (!adapter || typeof adapter !== "object") return () => {};
+  current = adapter;
+  holds.set(adapter, (holds.get(adapter) || 0) + 1);
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    const count = (holds.get(adapter) || 1) - 1;
+    if (count > 0) { holds.set(adapter, count); return; }
+    holds.delete(adapter);
+    if (current === adapter) current = holds.size ? [...holds.keys()].pop() : null;
+  };
+}
+function edition() { return current; }
+function serviceOf(app, adapter = current) {
+  if (typeof adapter?.service !== "function") return null;
+  try { return adapter.service(app) || null; } catch { return null; }
+}
+function allows(action, record, actor, adapter = current) {
+  if (typeof adapter?.can === "function") {
+    try { return adapter.can(action, record, actor) === true; } catch { return false; }
+  }
+  return Boolean(actor && record && !Object.keys(record.conflicts || {}).length);
+}
+function wordingOf(key, adapter = current) {
+  if (typeof adapter?.text === "function") {
+    try { const value = adapter.text(key); if (typeof value === "string") return value; } catch {}
+  }
+  return Object.hasOwn(DEFAULT_TEXTS, key) ? DEFAULT_TEXTS[key] : "";
+}
+function eventsOf(view, adapter = current) {
+  const list = adapter?.events?.[view];
+  return Array.isArray(list) ? list : DEFAULT_EVENTS[view] || [];
+}
+function hostOf(adapter = current) { return typeof adapter?.host === "string" ? adapter.host : ""; }
+function catalogsOf(adapter = current) { return Array.isArray(adapter?.catalogs) ? adapter.catalogs : []; }
+function knownMessage(message, adapter = current) {
+  if (!adapter || typeof message !== "string") return false;
+  let list = loadedCatalogs.get(adapter);
+  if (!list) {
+    list = catalogsOf(adapter).map(source => { try { return typeof source === "function" ? source() : source; } catch { return null; } }).filter(catalog => catalog && typeof catalog === "object");
+    loadedCatalogs.set(adapter, list);
+  }
+  return list.some(catalog => Object.hasOwn(catalog, message));
+}
+function storeFoldersOf(adapter = current) {
+  const store = adapter?.store;
+  return (Array.isArray(store) ? store : [store]).filter(folder => typeof folder === "string" && folder);
+}
+function excludedIn(path, adapter = current) {
+  if (typeof path !== "string" || !path) return false;
+  if (typeof adapter?.excluded === "function") {
+    try { return Boolean(adapter.excluded(path)); } catch { return true; }
+  }
+  return storeFoldersOf(adapter).some(folder => path === folder || path.startsWith(folder + "/"));
+}
+function archivedIn(path, app, adapter = current) {
+  try { return Boolean(adapter?.archived?.(path, app)); } catch { return false; }
+}
+function hiddenIn(path, adapter = current) {
+  try { return Boolean(adapter?.hidden?.(path)); } catch { return false; }
+}
+
+module.exports = { DEFAULT_TEXTS, useEdition, edition, serviceOf, allows, wordingOf, eventsOf, hostOf, catalogsOf, knownMessage, storeFoldersOf, excludedIn, archivedIn, hiddenIn };
+
+},
+"orbit-collab-core/lifecycle-intercept.js": (module, exports) => {
+"use strict";
+
+const { archivedPath } = __orbitUse("orbit-collab-core/markdown.js");
+
+const PROMPTS = Object.freeze(["promptForDeletion", "promptForFileDeletion", "promptForFolderDeletion"]);
+const BATCH_MS = 5000;
+
+function installIntercept(app, { intercept, disposed = () => false } = {}) {
+  const fm = app?.fileManager;
+  const undo = [], originals = {}, passing = new Set();
+  const remove = () => { for (const step of undo.splice(0)) { try { step(); } catch {} } };
+  remove.originals = originals;
+  if (!fm || typeof intercept !== "function") return remove;
+  const wrap = (name, build) => {
+    const original = fm[name];
+    if (typeof original !== "function") return;
+    originals[name] = original;
+    const state = { inert: false };
+    const wrapper = build(original, state);
+    fm[name] = wrapper;
+    undo.push(() => { if (fm[name] === wrapper) fm[name] = original; else state.inert = true; });
+  };
+  const ask = async (action, files, options) => {
+    try { return await intercept(action, files, options); } catch { return "native"; }
+  };
+  const through = async (path, run) => {
+    passing.add(path);
+    try { return await run(); } finally { passing.delete(path); }
+  };
+  const selectionOf = file => {
+    let found = null;
+    try {
+      app.workspace?.iterateAllLeaves?.(leaf => {
+        const doms = leaf?.view?.tree?.selectedDoms;
+        if (found || !doms || doms.size < 2) return;
+        const files = [...doms].map(dom => dom?.file).filter(entry => entry && typeof entry.path === "string");
+        if (files.length > 1 && files.some(entry => entry.path === file.path)) found = files;
+      });
+    } catch {}
+    return found;
+  };
+  let batch = null;
+  for (const name of PROMPTS) {
+    wrap(name, (original, state) => async function prompt(file, ...rest) {
+      const path = file?.path;
+      if (state.inert || disposed() || typeof path !== "string" || passing.has(path)) return original.call(this, file, ...rest);
+      let outcome;
+      if (batch?.paths.has(path)) {
+        batch.paths.delete(path);
+        outcome = await batch.outcome;
+      } else {
+        const group = selectionOf(file);
+        if (group) {
+          const current = { paths: new Set(group.map(entry => entry.path).filter(entry => entry !== path)), outcome: ask("delete", group, {}) };
+          batch = current;
+          outcome = await current.outcome;
+          setTimeout(() => { if (batch === current) batch = null; }, BATCH_MS);
+        } else outcome = await ask("delete", [file], {});
+      }
+      if (outcome === "native") return through(path, () => original.call(this, file, ...rest));
+      return outcome === "applied";
+    });
+  }
+  wrap("trashFile", (original, state) => async function trashFile(file, ...rest) {
+    const path = file?.path;
+    if (state.inert || disposed() || typeof path !== "string" || passing.has(path) || archivedPath(path, app)) return original.call(this, file, ...rest);
+    const outcome = await ask("delete", [file], { quiet: true });
+    if (outcome === "native") return through(path, () => original.call(this, file, ...rest));
+    return undefined;
+  });
+  wrap("renameFile", (original, state) => async function renameFile(file, newPath, ...rest) {
+    if (state.inert || disposed()) return original.call(this, file, newPath, ...rest);
+    const from = file?.path;
+    if (typeof from === "string" && typeof newPath === "string" && !passing.has(from) && !archivedPath(from, app) && archivedPath(newPath, app)) {
+      const outcome = await ask("archive", [file], { to: newPath });
+      if (outcome !== "native") return undefined;
+    }
+    return original.call(this, file, newPath, ...rest);
+  });
+  return remove;
+}
+
+module.exports = { installIntercept, PROMPTS };
+
+},
+"orbit-collab-core/lifecycle-service.js": (module, exports) => {
+"use strict";
+
+const { archivedPath, hiddenPath } = __orbitUse("orbit-collab-core/markdown.js");
+const { place, recordAt, monthFolder, inStore, within: storeWithin } = __orbitUse("orbit-collab-core/store-layout.js");
+const { isPersonalTaskPath } = __orbitUse("orbit-collab-core/personal-tasks.js");
+const { resolveTop, rootNames } = __orbitUse("orbit-collab-core/vault-paths.js");
+const { newId } = __orbitUse("orbit-core/runtime/ids.js");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const { pathKey, plan, scan, pointersOf } = __orbitUse("orbit-collab-core/reference-graph.js");
+const { createRegistry, builtInProviders, graphOf } = __orbitUse("orbit-collab-core/reference-providers.js");
+const ops = __orbitUse("orbit-collab-core/lifecycle-ops.js");
+
+const READ_BATCH = 32;
+const SYNC_PAUSE_TIMEOUT_MS = 30000;
+const RECONCILE_DELAY_MS = 2000;
+const CANVAS_READ_MAX = 500;
+const CANVAS_MAX_BYTES = 2097152;
+const TOPIC_MAX_CHARS = 40;
+const LINK_CACHE_MAX = 5000;
+const STALE_PLANNED_MS = 7 * 86400000;
+const BACKGROUND_SCAN_MS = 86400000;
+const TMP_STALE_MS = 86400000;
+const ACTIONS = Object.freeze(["archive", "delete"]);
+const UNDO_STEPS = Object.freeze(["flag", "field", "purge"]);
+const TRASH_SETTLE_MS = 5000;
+const FORK_READ_MAX = 200;
+const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ILLEGAL_NAME = /[\\/:*?"<>|#^[\]\x00-\x1f\x7f]+/g;
+
+const text = value => typeof value === "string" ? value : "";
+const nameOf = path => text(path).split("/").at(-1) || "";
+const titleOf = path => nameOf(path).replace(/\.md$/i, "");
+const parentOf = path => { const at = text(path).lastIndexOf("/"); return at < 0 ? "" : path.slice(0, at); };
+const isFolder = file => Array.isArray(file?.children);
+const messageOf = error => String(error?.message || error || "Error");
+
+function localDay(at = Date.now()) {
+  const date = new Date(at);
+  return date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0");
+}
+
+function topicOf(paths) {
+  const first = text(paths[0]);
+  const name = titleOf(first).replace(ILLEGAL_NAME, " ").replace(/\s+/g, " ").trim().slice(0, TOPIC_MAX_CHARS).trim();
+  return name || "archive";
+}
+
+async function withTimeout(promise, ms, what) {
+  let timer = null;
+  try {
+    return await Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(what + " timed out.")), ms); })]);
+  } finally { clearTimeout(timer); }
+}
+
+class LifecycleService {
+  constructor(plugin) {
+    this.plugin = plugin;
+    this.app = plugin.app;
+    this.registry = createRegistry(builtInProviders());
+    this.records = new Map();
+    this.files = new Map();
+    this.problems = new Map();
+    this.revision = 0;
+    this.vaultTick = 0;
+    this.factsCache = null;
+    this.linkCache = new Map();
+    this.tombIndex = null;
+    this.disposed = false;
+    this.started = false;
+    this.applying = null;
+    this.refs = [];
+    this.timer = null;
+    this.summaryValue = null;
+  }
+
+  logger() { return this.plugin.logger || null; }
+  actor() { return this.plugin.getActor?.() || null; }
+  device() { try { return this.plugin.deviceId?.() || ""; } catch { return ""; } }
+  bump() { this.revision++; this.factsCache = null; this.linkCache.clear(); this.tombIndex = null; }
+
+  async start() {
+    if (this.started || this.disposed) return;
+    this.started = true;
+    const vault = this.app?.vault;
+    if (typeof vault?.on === "function") {
+      const touched = (name, file, old) => {
+        if (this.disposed) return;
+        const paths = [file?.path, old].filter(path => typeof path === "string");
+        if (paths.some(path => storeWithin(path, place("lifecycle")))) { this.schedule(); return; }
+        if (paths.some(path => inStore(path) || hiddenPath(path))) return;
+        this.vaultTick++; this.factsCache = null; this.linkCache.clear(); this.tombIndex = null;
+        if (name !== "modify") this.schedule();
+        if (name === "rename" || name === "create" || name === "delete") this.announce();
+      };
+      this.refs = ["create", "delete", "rename", "modify"].map(name => vault.on(name, (file, old) => touched(name, file, name === "rename" ? old : null)));
+    }
+    if (typeof this.app?.workspace?.on === "function") this.lifecycleRef = this.app.workspace.on("orbit-identity:lifecycle", () => { this.linkCache.clear(); this.tombIndex = null; this.announce(); });
+    await this.load();
+    await this.reconcile();
+  }
+
+  schedule(delay = RECONCILE_DELAY_MS) {
+    if (this.disposed) return;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => { this.timer = null; void this.load().then(() => this.reconcile()).catch(error => this.logger()?.warn?.("lifecycle.reconcile-failed", { error: error?.name || "Error" })); }, delay);
+  }
+
+  announce() {
+    if (this.disposed) return;
+    if (this.announceTimer) return;
+    this.announceTimer = setTimeout(() => { this.announceTimer = null; if (!this.disposed) this.app.workspace?.trigger?.("orbit-references:changed", { revision: this.revision }); }, 200);
+  }
+
+  async folderFiles(folder) {
+    const children = this.app?.vault?.getAbstractFileByPath?.(folder)?.children;
+    if (Array.isArray(children)) return children.filter(child => !isFolder(child)).map(child => ({ path: child.path, size: child.stat?.size, mtime: child.stat?.mtime }));
+    return (await this.app.vault.adapter.list(folder)).files.map(path => ({ path }));
+  }
+
+  async load() {
+    const adapter = this.app?.vault?.adapter, root = place("lifecycle");
+    if (this.disposed || typeof adapter?.list !== "function") return;
+    let folders = [];
+    try {
+      if (!await adapter.exists(root)) {
+        if (this.records.size || this.problems.size) { this.records.clear(); this.files.clear(); this.problems.clear(); this.bump(); this.notice(); }
+        return;
+      }
+      folders = (await adapter.list(root)).folders.filter(folder => monthFolder(nameOf(folder)));
+    } catch { return; }
+    const seen = new Set(), fresh = [], temporary = [];
+    for (const folder of folders) {
+      let files = [];
+      try { files = await this.folderFiles(folder); } catch { continue; }
+      for (const file of files) {
+        const name = nameOf(file.path);
+        if (/\.json\.tmp$/.test(name)) { temporary.push(file); continue; }
+        if (!/\.json$/.test(name)) continue;
+        seen.add(file.path);
+        const known = this.files.get(file.path);
+        if (known && this.stamps?.get(file.path) === file.size + ":" + file.mtime) continue;
+        fresh.push(file);
+      }
+    }
+    this.stamps ||= new Map();
+    let changed = false;
+    const read = async file => {
+      try {
+        const body = await adapter.read(file.path);
+        const op = ops.parseOperation(body, nameOf(file.path));
+        if (recordAt("lifecycle", op.id, op.at) !== file.path) throw new Error("filed under another month");
+        const before = this.records.get(op.id);
+        if (!before || ops.operationText(before) !== body) changed = true;
+        this.records.set(op.id, op); this.files.set(file.path, op.id); this.problems.delete(file.path);
+        this.stamps.set(file.path, file.size + ":" + file.mtime);
+      } catch (error) {
+        if (!this.problems.has(file.path)) changed = true;
+        this.problems.set(file.path, messageOf(error));
+      }
+    };
+    for (let at = 0; at < fresh.length && !this.disposed; at += READ_BATCH) await Promise.all(fresh.slice(at, at + READ_BATCH).map(read));
+    for (const file of temporary) await this.recoverTemporary(file);
+    for (const path of [...this.files.keys()]) if (!seen.has(path)) { this.records.delete(this.files.get(path)); this.files.delete(path); this.stamps.delete(path); changed = true; }
+    for (const path of [...this.problems.keys()]) if (!seen.has(path)) { this.problems.delete(path); changed = true; }
+    if (changed) { this.bump(); this.notice(); this.announce(); }
+    this.notePartial();
+  }
+
+  async recoverTemporary(file) {
+    const adapter = this.app.vault.adapter, target = file.path.slice(0, -".tmp".length);
+    try {
+      const body = await adapter.read(file.path);
+      const op = ops.parseOperation(body, nameOf(target));
+      if (op.device !== this.device()) return;
+      if (!await adapter.exists(target)) { await adapter.rename(file.path, target); this.records.set(op.id, op); this.files.set(target, op.id); this.bump(); return; }
+      const current = this.records.get(op.id);
+      if (current && ops.STATES.indexOf(op.state) > ops.STATES.indexOf(current.state)) { await adapter.remove(target); await adapter.rename(file.path, target); this.records.set(op.id, op); this.bump(); return; }
+      if (Date.now() - (file.mtime || 0) > TMP_STALE_MS) await adapter.remove(file.path);
+    } catch {}
+  }
+
+  notice() {
+    const problems = [...this.problems].map(([path, reason]) => ({ path, reason }));
+    try {
+      this.plugin.setIssue?.("lifecycle-operations", problems.length ? new Error(t("{count} lifecycle operation record(s) could not be read and are ignored: {files}", { count: problems.length, files: problems.slice(0, 3).map(item => item.path).join(", ") })) : null);
+    } catch {}
+  }
+
+  async writeOp(op) {
+    const adapter = this.app.vault.adapter, path = recordAt("lifecycle", op.id, op.at), body = ops.operationText(op);
+    await this.plugin.workspaceService.ensureFolder(parentOf(path));
+    if (!await adapter.exists(path)) await adapter.write(path, body);
+    else {
+      const temporary = path + ".tmp";
+      await adapter.write(temporary, body);
+      await adapter.remove(path);
+      await adapter.rename(temporary, path);
+    }
+    this.records.set(op.id, op); this.files.set(path, op.id);
+    this.stamps ||= new Map(); this.stamps.delete(path);
+    this.bump(); this.announce();
+    return op;
+  }
+
+  exists(path) {
+    if (typeof path !== "string" || !path) return false;
+    const vault = this.app?.vault;
+    try { return Boolean(vault?.getAbstractFileByPath?.(path) || vault?.getAbstractFileByPath?.(path.normalize("NFC"))); } catch { return false; }
+  }
+  fileAt(path) {
+    const vault = this.app?.vault;
+    try { return vault?.getAbstractFileByPath?.(path) || vault?.getAbstractFileByPath?.(path.normalize("NFC")) || null; } catch { return null; }
+  }
+  docLive(path) { return this.exists(path) && !archivedPath(path, this.app); }
+  documentIdAt(path) {
+    try {
+      const file = this.fileAt(path), id = file ? this.app.metadataCache?.getFileCache?.(file)?.frontmatter?.orbit_document_id : "";
+      return typeof id === "string" && UUID_TEXT.test(id) ? id.toLowerCase() : "";
+    } catch { return ""; }
+  }
+  archivedCopy(doc) {
+    if (!doc.to) return "";
+    if (this.exists(doc.to)) return this.fileAt(doc.to)?.path || doc.to;
+    const moved = this.follow(doc.to);
+    return moved && moved !== doc.to && moved.normalize("NFC") !== doc.path.normalize("NFC") && this.exists(moved) && archivedPath(moved, this.app) ? moved : "";
+  }
+  docBack(doc, op) {
+    if (!this.docLive(doc.path)) return false;
+    if (doc.documentId && this.documentIdAt(doc.path) !== doc.documentId) return false;
+    return !(op.action === "archive" && this.archivedCopy(doc));
+  }
+  restoreTarget(path) {
+    const folder = parentOf(path);
+    if (!folder || this.exists(folder)) return path;
+    const moved = this.follow(folder);
+    return moved && moved !== folder && this.exists(moved) && !archivedPath(moved, this.app) ? moved + "/" + nameOf(path) : path;
+  }
+  itemsOf(op, paths, graph) {
+    const wanted = new Set(paths.filter(Boolean).map(path => pathKey(path)));
+    const inside = ref => { const key = pathKey(graph.docs.get(ref)?.path || ref); if (wanted.has(key)) return true; for (const folder of wanted) if (key.startsWith(folder + "/")) return true; return false; };
+    const keys = new Set(), going = op.items.filter(item => item.choice === "archive" || item.choice === "delete");
+    for (const item of going) {
+      const node = graph.nodes.get(ops.itemKey(item));
+      if (node && pointersOf(node).some(inside)) keys.add(ops.itemKey(item));
+    }
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const item of going) {
+        const key = ops.itemKey(item);
+        if (keys.has(key) || ![...(graph.downstream.get(key) || [])].some(next => keys.has(next))) continue;
+        keys.add(key); changed = true;
+      }
+    }
+    return keys;
+  }
+  async reviveElsewhere(paths, except, graph) {
+    const facts = this.facts();
+    for (const other of this.operations()) {
+      if (other.action === "restore" || except.has(other.id) || facts.reverted.has(other.id) || !(other.state === "applied" || other.state === "partial")) continue;
+      const revived = facts.revived?.get(other.id) || new Set();
+      const keys = new Set([...this.itemsOf(other, paths, graph)].filter(key => !revived.has(key)));
+      if (keys.size) await this.undo(other, { documents: paths.map(path => ({ path })), keys, linked: new Set() });
+    }
+  }
+  linkedFrom(paths) {
+    const out = new Set(), resolved = this.app.metadataCache?.resolvedLinks || {};
+    for (const path of paths) for (const target of Object.keys(resolved[path] || {})) out.add(target);
+    return out;
+  }
+  partialOperations() {
+    const actor = this.actor(), admin = Boolean(actor && this.plugin.isAdmin?.(actor));
+    return this.operations().filter(op => op.state === "partial" && op.action !== "restore" && (op.actor === actor || admin));
+  }
+  notePartial() {
+    const count = this.partialOperations().length;
+    try { this.plugin.setIssue?.("lifecycle-partial", count ? new Error(t("{count} archive or delete operation(s) ended with problems. Open Rebuild caches and clean up to see them and try again.", { count })) : null); } catch {}
+    return count;
+  }
+  async retry(id) {
+    const op = this.operations().find(entry => entry.id === id);
+    if (!op || op.state !== "partial" || op.action === "restore") throw new Error(t("Only an archive or deletion that ended with problems can be tried again."));
+    if (!this.partialOperations().some(entry => entry.id === id)) throw new Error(t("Only the member who ran it or a maintainer can try it again."));
+    this.plugin.workspaceService.assertWrite();
+    if (this.applying) throw new Error(t("Orbit is already archiving or deleting documents. Please wait."));
+    this.applying = this.run(op);
+    try { return await this.applying; } finally { this.applying = null; this.notePartial(); }
+  }
+  heldRecord(kind, id) { try { return this.plugin.journal?.heldRecord?.(kind, id) || null; } catch { return null; } }
+  heldCount() { try { return this.plugin.journal?.held?.()?.records?.length || 0; } catch { return 0; } }
+  heldKey(key) { const at = typeof key === "string" ? key.indexOf(":") : -1; return at > 0 && Boolean(this.heldRecord(key.slice(0, at), key.slice(at + 1))); }
+  coldTopics() {
+    try { const listed = this.plugin.journal?.coldTopics?.({}); return Array.isArray(listed?.topics) ? listed.topics : []; } catch { return []; }
+  }
+  follow(path) {
+    try { const next = this.plugin.moves?.resolve?.(path); return typeof next === "string" && next ? next : path; } catch { return path; }
+  }
+  can(action, path, options = {}) {
+    try {
+      const verdict = this.plugin.access?.can?.(action, path, { actor: this.actor(), ...options });
+      return verdict ? verdict.ok !== false : true;
+    } catch { return false; }
+  }
+
+  facts() {
+    const key = this.revision + ":" + this.vaultTick;
+    if (this.factsCache?.key === key) return this.factsCache.value;
+    const value = ops.resolveFacts([...this.records.values()], { docLive: path => this.docLive(path), docBack: (doc, op) => this.docBack(doc, op), device: this.device() });
+    this.factsCache = { key, value };
+    return value;
+  }
+
+  operations() { return [...this.records.values()].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)); }
+
+  async canvasLinks() {
+    const out = [], vault = this.app.vault;
+    const canvases = (vault.getFiles?.() || []).filter(file => file.extension === "canvas" && !hiddenPath(file.path) && !inStore(file.path)).slice(0, CANVAS_READ_MAX);
+    for (const file of canvases) {
+      try {
+        if (file.stat?.size > CANVAS_MAX_BYTES) continue;
+        const data = JSON.parse(await vault.cachedRead(file));
+        for (const node of Array.isArray(data?.nodes) ? data.nodes : []) {
+          if (node?.type !== "file" || typeof node.file !== "string" || !node.file) continue;
+          out.push({ from: file.path, to: node.file, attachment: !/\.(md|canvas)$/i.test(node.file) });
+        }
+      } catch {}
+    }
+    return out;
+  }
+
+  async anchorTopics() {
+    const adapter = this.app.vault.adapter, root = place("anchors"), out = [];
+    try {
+      if (!await adapter.exists(root)) return out;
+      for (const path of (await adapter.list(root)).files) {
+        const match = /^(.+?)--[^/]+--[^/]+\.json$/.exec(nameOf(path));
+        if (match) out.push({ topic: match[1], file: nameOf(path), path });
+      }
+    } catch {}
+    return out;
+  }
+
+  placements() {
+    const homes = new Map();
+    try {
+      const listed = this.app.plugins?.plugins?.["orbit-decisions"]?.api?.placements?.() || {};
+      for (const [path, ids] of Object.entries(listed)) for (const id of Array.isArray(ids) ? ids : []) {
+        const entry = homes.get(id);
+        if (entry) entry.push(path); else homes.set(id, [path]);
+      }
+    } catch {}
+    return homes;
+  }
+
+  async context() {
+    const plugin = this.plugin, app = this.app, actor = this.actor(), facts = this.facts();
+    const files = [];
+    for (const file of app.vault.getFiles?.() || []) {
+      if (hiddenPath(file.path)) continue;
+      const extension = text(file.extension).toLowerCase(), store = inStore(file.path);
+      if (store && extension !== "md") continue;
+      files.push({ path: file.path, attachment: extension !== "md" && extension !== "canvas", managed: store });
+    }
+    const links = [];
+    for (const [from, targets] of Object.entries(app.metadataCache?.resolvedLinks || {})) {
+      if (hiddenPath(from) || inStore(from)) continue;
+      for (const to of Object.keys(targets || {})) {
+        if (to === from || hiddenPath(to)) continue;
+        links.push({ from, to, attachment: !/\.(md|canvas)$/i.test(to) });
+      }
+    }
+    links.push(...await this.canvasLinks());
+    const journal = {};
+    for (const kind of ["task", "decision", "comment", "ballot", "reaction"]) { try { journal[kind] = plugin.journal?.list?.(kind) || []; } catch { journal[kind] = []; } }
+    let native = [], reviews = [], boards = [];
+    try { native = plugin.workspaceService?.list?.() || []; } catch { native = []; }
+    try { reviews = plugin.reviewService?.list?.() || []; } catch { reviews = []; }
+    try { boards = (await plugin.workspaceService?.boardLayout?.())?.nodes || []; } catch { boards = []; }
+    const homes = this.placements();
+    return {
+      actor, admin: Boolean(actor && plugin.isAdmin?.(actor)), files, links, native, journal, reviews, boards, anchors: await this.anchorTopics(), cold: this.coldTopics(),
+      exists: path => this.exists(path), archived: path => archivedPath(path, app),
+      resolve: path => this.follow(path), status: path => plugin.lifecycle?.status?.(path) || null,
+      tombstone: path => facts.tombstones.get(pathKey(path)) || null,
+      canEdit: path => this.can("edit", path), personalTaskPath: isPersonalTaskPath, taskNotePath: path => storeWithin(path, place("tasks")),
+      decisionHomes: id => homes.get(id) || [],
+      onProviderError: (kind, error) => this.logger()?.warn?.("lifecycle.provider-failed", { kind, error: error?.name || "Error" }),
+    };
+  }
+
+  async graph() {
+    const context = await this.context();
+    return { context, graph: graphOf(context, this.registry) };
+  }
+
+  targets(paths) {
+    const files = [], roots = [], missing = [];
+    for (const raw of Array.isArray(paths) ? paths : []) {
+      const path = text(raw).replace(/^\/+|\/+$/g, "");
+      const file = this.fileAt(path);
+      if (!file) { missing.push(path); continue; }
+      roots.push(file);
+      if (!isFolder(file)) { files.push(file.path); continue; }
+      const stack = [file];
+      while (stack.length) {
+        const folder = stack.pop();
+        for (const child of folder.children || []) {
+          if (isFolder(child)) stack.push(child);
+          else if (!hiddenPath(child.path)) files.push(child.path);
+        }
+      }
+    }
+    return { files: [...new Set(files)], roots, missing };
+  }
+
+  describe(result, graph) {
+    const title = key => {
+      const node = graph.nodes.get(key);
+      return node ? node.title || node.id : key;
+    };
+    const following = item => Boolean(item.of) || graph.nodes.get(item.key)?.detail?.packed === true;
+    const dependents = new Map();
+    for (const item of result.items) if (item.of) {
+      const entry = dependents.get(item.of) || {};
+      entry[item.kind] = (entry[item.kind] || 0) + 1;
+      dependents.set(item.of, entry);
+    }
+    const row = item => {
+      const node = graph.nodes.get(item.key);
+      const source = node?.home?.path || "";
+      return {
+        ...item, title: node?.title || "", owner: node?.owner || "", people: [...(node?.people || [])], status: node?.status || "",
+        source, written: node?.written || "person", may: { ...(node?.may || {}) },
+        via: (item.via || []).map(key => ({ key, title: title(key) })), dependents: dependents.get(item.key) || {},
+        others: Math.max(0, (item.after || 0)),
+      };
+    };
+    return {
+      action: result.action, affected: result.affected, documents: result.documents, counts: result.counts,
+      items: result.items.filter(item => !following(item)).map(row),
+      followers: result.items.filter(following).map(item => ({ key: item.key, kind: item.kind, id: item.id, of: item.of, category: item.category })),
+      shared: result.shared.map(item => ({ ...item, title: graph.nodes.get(item.key)?.title || "", owner: graph.nodes.get(item.key)?.owner || "", status: graph.nodes.get(item.key)?.status || "", people: [...(graph.nodes.get(item.key)?.people || [])] })),
+      attachments: result.attachments, links: result.links,
+    };
+  }
+
+  checkAction(action) {
+    if (!ACTIONS.includes(action)) throw new Error(t("Choose archive or delete."));
+  }
+
+  async impact({ action = "archive", paths = [], choices = {} } = {}) {
+    this.checkAction(action);
+    if (!Array.isArray(paths) || !paths.length || paths.some(path => typeof path !== "string")) throw new Error(t("Name the documents or folders as a list of vault paths."));
+    const targets = this.targets(paths);
+    if (targets.missing.length) throw new Error(t("No file or folder at {paths}.", { paths: targets.missing.slice(0, 3).join(", ") }));
+    const { graph } = await this.graph(), facts = this.facts();
+    const result = plan(graph, { action, paths: targets.files, choices: this.choiceMap(choices), facts: { kept: facts.kept, archived: facts.archived } });
+    const described = this.describe(result, graph);
+    await this.quoteMentions(described.items, graph);
+    return { ...described, roots: targets.roots.map(file => file.path) };
+  }
+
+  async quoteMentions(items, graph) {
+    const byPath = new Map();
+    for (const item of items) {
+      const node = graph.nodes.get(item.key), line = node?.detail?.line;
+      if (item.kind !== "mention" || !node?.home?.path || !Number.isInteger(line) || line < 0) continue;
+      if (!byPath.has(node.home.path)) byPath.set(node.home.path, []);
+      byPath.get(node.home.path).push({ item, line });
+    }
+    for (const [path, list] of byPath) {
+      let lines = [];
+      try { const file = this.fileAt(path); lines = file ? (await this.app.vault.cachedRead(file)).split(/\r?\n/) : []; } catch { lines = []; }
+      for (const { item, line } of list) {
+        const raw = String(lines[line] || "").replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?/, "").replace(/\s+\^[\w-]+\s*$/, "")
+          .replace(/!?\[\[([^\]|]*)\|?([^\]]*)\]\]/g, (_, target, label) => label || target).replace(/[`*_~]+/g, "").replace(/\s+/g, " ").trim();
+        if (raw) item.title = raw.length > 80 ? raw.slice(0, 79) + "\u2026" : raw;
+      }
+    }
+  }
+
+  choiceMap(choices) {
+    if (choices instanceof Map) return choices;
+    if (!choices || typeof choices !== "object" || Array.isArray(choices)) throw new Error(t("Choices are an object of item keys and keep, archive or delete."));
+    const map = new Map();
+    for (const [key, value] of Object.entries(choices)) {
+      if (!["keep", "archive", "delete"].includes(value)) throw new Error(t("Choices are an object of item keys and keep, archive or delete."));
+      map.set(key, value);
+    }
+    return map;
+  }
+
+  archiveDestination(roots, explicit = "") {
+    if (explicit) return () => explicit;
+    const top = resolveTop(rootNames(this.app), "archive");
+    let batch = top + "/" + localDay() + "-" + topicOf(roots.map(file => file.path));
+    for (let n = 2; this.exists(batch) && n < 100; n++) batch = top + "/" + localDay() + "-" + topicOf(roots.map(file => file.path)) + "-" + n;
+    return path => batch + "/" + path;
+  }
+
+  stepOf(item, choice) {
+    if (choice === "left") return "none";
+    if (choice === "keep") return item.reason === "home" ? (item.kind === "mention" ? "promote" : "fact") : "fact";
+    if (choice === "delete") return item.kind === "decision" || item.kind === "comment" ? "purge" : "fact";
+    if (item.kind === "decision") return "flag";
+    if (item.kind === "task") return item.detailStep === "field" ? "field" : "fact";
+    if (item.reason === "home") return "none";
+    return "fact";
+  }
+
+  async prepare({ action, paths, choices = {}, to = "", agent = null }) {
+    const actor = this.actor();
+    if (!actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
+    this.plugin.workspaceService.assertWrite();
+    const impact = await this.impact({ action, paths, choices });
+    const targets = this.targets(paths);
+    const destination = action === "archive" ? this.archiveDestination(targets.roots, targets.roots.length === 1 ? to : "") : null;
+    for (const root of targets.roots) {
+      const verdict = action === "delete" ? this.can("delete", root.path) : this.can("move", root.path, { to: destination(root.path) });
+      if (!verdict) throw new Error(t("You may not {action} {path}; ask its owner.", { action: action === "delete" ? t("delete") : t("archive"), path: root.path }));
+    }
+    const { graph } = await this.graph();
+    const items = impact.items.map(item => {
+      const node = graph.nodes.get(item.key);
+      const choice = item.locked ? "left" : item.fixed && item.reason === "home" && !node?.may?.rescue ? "archive" : item.choice;
+      return { kind: item.kind, id: item.id, choice, step: this.stepOf({ ...item, detailStep: node?.detail?.step }, choice), done: false, ref: "" };
+    });
+    const documents = targets.roots.map(root => ({ path: root.path, to: destination ? destination(root.path) : "", documentId: this.documentIdAt(root.path) }));
+    const attachmentBase = destination || this.archiveDestination(targets.roots, "");
+    const attachments = impact.attachments.collected.map(entry => ({ path: entry.path, to: entry.choice === "archive" && attachmentBase ? attachmentBase(entry.path) : "", choice: entry.choice, done: false }));
+    const named = new Set(items.map(item => item.kind + ":" + item.id));
+    const supersedes = this.operations().filter(op => ops.STATES.includes(op.state) && op.state !== "rolled-back" && op.items.some(item => named.has(item.kind + ":" + item.id))).map(op => op.id);
+    const op = ops.createOperation({ id: newId(), action, actor, device: this.device(), at: new Date().toISOString(), documents, items, attachments, supersedes, agent });
+    return { op, impact };
+  }
+
+  async apply({ action, paths, choices = {}, to = "", dryRun = false, agent = null } = {}) {
+    if (typeof dryRun !== "boolean") throw new Error(t("dryRun is true or false."));
+    const prepared = await this.prepare({ action, paths, choices, to, agent });
+    if (dryRun) return { dryRun: true, operation: prepared.op, impact: prepared.impact };
+    if (this.applying) throw new Error(t("Orbit is already archiving or deleting documents. Please wait."));
+    const span = this.logger()?.span?.("lifecycle.apply", { action, documents: prepared.op.documents.length, items: prepared.op.items.length, attachments: prepared.op.attachments.length });
+    this.applying = (async () => {
+      await this.writeOp(prepared.op);
+      return this.run(prepared.op);
+    })();
+    try {
+      const done = await this.applying;
+      span?.end?.({ state: done.state, errors: done.errors.length });
+      return { dryRun: false, operation: done, impact: prepared.impact };
+    } finally { this.applying = null; }
+  }
+
+  async pauseSync() {
+    const sync = this.app.plugins?.plugins?.["orbit-sync"]?.api;
+    if (typeof sync?.pause !== "function" || typeof sync?.resume !== "function" || sync.status?.()?.paused) return null;
+    try {
+      await withTimeout(sync.pause(0), SYNC_PAUSE_TIMEOUT_MS, "Orbit Sync pause");
+      const deadline = Date.now() + SYNC_PAUSE_TIMEOUT_MS;
+      while (!sync.status?.()?.paused && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 250));
+      return async () => { try { await withTimeout(sync.resume(), SYNC_PAUSE_TIMEOUT_MS, "Orbit Sync resume"); } catch (error) { this.plugin.setIssue?.("store", new Error(t("Resume Orbit Sync by hand: {error}", { error: messageOf(error) }))); } };
+    } catch (error) {
+      this.logger()?.warn?.("lifecycle.sync-pause-failed", { error: error?.name || "Error" });
+      return null;
+    }
+  }
+
+  original(name) {
+    const fm = this.app.fileManager, inner = this.plugin.lifecycleIntercept?.originals?.[name];
+    return inner ? inner.bind(fm) : typeof fm?.[name] === "function" ? fm[name].bind(fm) : null;
+  }
+
+  async folderFor(path) {
+    const adapter = this.app.vault.adapter;
+    let prefix = "";
+    for (const part of parentOf(path).split("/").filter(Boolean)) {
+      prefix = prefix ? prefix + "/" + part : part;
+      if (await adapter.exists(prefix)) continue;
+      try { await this.app.vault.createFolder(prefix); } catch (error) { if (!await adapter.exists(prefix)) throw error; }
+    }
+  }
+
+  async move(path, to) {
+    const file = this.fileAt(path);
+    if (!file) return this.exists(to) ? "done" : "missing";
+    if (this.exists(to)) throw new Error(t("{path} exists already.", { path: to }));
+    await this.folderFor(to);
+    const rename = this.original("renameFile");
+    if (rename) await rename(file, to); else await this.app.vault.rename(file, to);
+    return "done";
+  }
+
+  async trash(path) {
+    const file = this.fileAt(path);
+    if (!file) return "done";
+    const trash = this.original("trashFile");
+    if (trash) await trash(file); else await this.app.vault.trash(file, true);
+    for (let waited = 0; this.exists(path) && waited < TRASH_SETTLE_MS; waited += 100) await new Promise(resolve => setTimeout(resolve, 100));
+    return "done";
+  }
+
+  async runItem(item) {
+    const api = this.plugin.api;
+    if (item.step === "flag") {
+      const record = api.get("decision", item.id);
+      if (!record || record.archived) return { ...item, done: true };
+      await api.archive("decision", item.id, { expectedHeads: record.heads });
+      return { ...item, done: true, ref: text(api.get("decision", item.id)?.archived?.flag) };
+    }
+    if (item.step === "field") {
+      const record = api.get("task", item.id);
+      if (!record || record.values?.archived === true) return { ...item, done: true };
+      await api.mutate("task", item.id, { archived: true }, { expectedHeads: record.heads });
+      return { ...item, done: true };
+    }
+    if (item.step === "purge") {
+      const hidden = api.hidden(item.kind, item.id);
+      if (hidden) return { ...item, done: true, ref: text(hidden.receipt) };
+      const record = api.get(item.kind, item.id);
+      if (!record) return { ...item, done: true };
+      await api.purge(item.kind, item.id, { expectedHeads: record.heads });
+      return { ...item, done: true, ref: text(api.hidden(item.kind, item.id)?.receipt) };
+    }
+    if (item.step === "promote") {
+      await this.plugin.workspaceService.promote(item.id, {});
+      return { ...item, done: true };
+    }
+    return { ...item, done: true };
+  }
+
+  async runItems(items, errors, wanted) {
+    const out = [];
+    for (const item of items) {
+      if (item.done || !wanted(item)) { out.push(item); continue; }
+      try { out.push(await this.runItem(item)); }
+      catch (error) { out.push(item); errors.push({ target: item.kind + ":" + item.id, error: messageOf(error) }); }
+    }
+    return out;
+  }
+
+  documentDone(op, doc) {
+    if (op.action === "archive" && !doc.to) return !this.docLive(doc.path);
+    return op.action === "archive" ? !this.exists(doc.path) && this.exists(doc.to) : !this.exists(doc.path);
+  }
+
+  async run(op) {
+    const errors = [...op.errors];
+    const resume = await this.pauseSync();
+    let current = op;
+    try {
+      let items = await this.runItems(current.items, errors, item => item.step === "promote");
+      let moved = true;
+      for (const doc of current.documents) {
+        if (this.documentDone(current, doc)) continue;
+        try {
+          if (current.action === "archive" && !doc.to) throw new Error(t("{path} is live again.", { path: doc.path }));
+          if (current.action === "archive") await this.move(doc.path, doc.to);
+          else await this.trash(doc.path);
+        } catch (error) { moved = false; errors.push({ target: doc.path, error: messageOf(error) }); }
+      }
+      const attachments = [];
+      if (moved) {
+        items = await this.runItems(items, errors, item => item.step !== "promote");
+        for (const entry of current.attachments) {
+          if (entry.done || entry.choice === "keep") { attachments.push({ ...entry, done: true }); continue; }
+          try {
+            if (entry.choice === "archive") await this.move(entry.path, entry.to);
+            else await this.trash(entry.path);
+            attachments.push({ ...entry, done: true });
+          } catch (error) { attachments.push(entry); errors.push({ target: entry.path, error: messageOf(error) }); }
+        }
+      } else attachments.push(...current.attachments);
+      const pending = !moved || items.some(item => !item.done) || attachments.some(entry => !entry.done) || current.documents.some(doc => !this.documentDone(current, doc));
+      current = ops.validOperation({ ...current, items, attachments });
+      current = ops.withState(current, pending || errors.length > op.errors.length ? "partial" : "applied", errors);
+      await this.writeOp(current);
+      if (errors.length > op.errors.length) this.logger()?.warn?.("lifecycle.apply-partial", { operation: current.id, failed: errors.length - op.errors.length, paths: errors.slice(op.errors.length, op.errors.length + 5).map(entry => entry.target) });
+      return current;
+    } finally {
+      await resume?.();
+    }
+  }
+
+  async reconcile() {
+    if (this.disposed || this.applying) return;
+    const actor = this.actor(), device = this.device();
+    if (!actor) return;
+    for (const op of ops.pendingOn(this.operations(), device)) {
+      if (this.disposed) return;
+      try { this.applying = this.run(op); await this.applying; } catch (error) { this.logger()?.warn?.("lifecycle.resume-failed", { operation: op.id, error: error?.name || "Error" }); } finally { this.applying = null; }
+    }
+    const facts = this.facts();
+    const admin = Boolean(this.plugin.isAdmin?.(actor)), seen = this.revertSeen(actor), now = Date.now();
+    let seenChanged = false, graph = null;
+    for (const op of this.operations()) {
+      if (op.action === "restore") continue;
+      const recorded = facts.recorded?.get(op.id) || new Set();
+      const full = facts.reverted.has(op.id);
+      const pending = full || facts.returned?.has(op.id) ? op.documents.filter(doc => !recorded.has(doc.path.normalize("NFC")) && this.docBack(doc, op)) : [];
+      if (!pending.length) { if (seen[op.id]) { delete seen[op.id]; seenChanged = true; } continue; }
+      const verdict = ops.undoDue(op, { actor, admin, now, firstSeen: seen[op.id] || 0 });
+      if (verdict.firstSeen && seen[op.id] !== verdict.firstSeen && op.actor !== actor) { seen[op.id] = verdict.firstSeen; seenChanged = true; }
+      if (!verdict.due) continue;
+      try {
+        graph ||= (await this.graph()).graph;
+        const paths = pending.map(doc => doc.path);
+        if (full) await this.undo(op, { documents: pending });
+        else await this.undo(op, { documents: pending, keys: this.itemsOf(op, paths, graph), linked: this.linkedFrom(paths) });
+        await this.reviveElsewhere(paths, new Set([op.id]), graph);
+      } catch (error) { this.logger()?.warn?.("lifecycle.restore-failed", { operation: op.id, error: error?.name || "Error" }); }
+    }
+    if (seenChanged) this.saveRevertSeen(actor, seen);
+  }
+
+  revertSeen(actor) {
+    try { const value = this.app.loadLocalStorage?.("orbit-lifecycle-reverted:" + actor); return value && typeof value === "object" && !Array.isArray(value) ? { ...value } : {}; } catch { return {}; }
+  }
+
+  saveRevertSeen(actor, seen) {
+    try { this.app.saveLocalStorage?.("orbit-lifecycle-reverted:" + actor, seen); } catch {}
+  }
+
+  async undoItem(item, op) {
+    const api = this.plugin.api;
+    if (item.step === "flag") {
+      const record = api.get("decision", item.id);
+      if (record?.archived && (record.archived.flag === item.ref || (!item.ref && record.archived.actor === op.actor))) await api.unarchive("decision", item.id);
+    } else if (item.step === "field") {
+      const record = api.get("task", item.id);
+      if (record?.values?.archived === true) await api.mutate("task", item.id, { archived: false }, { expectedHeads: record.heads });
+    } else if (item.step === "purge" && item.ref) {
+      if (api.hidden(item.kind, item.id)) await api.restore(item.ref);
+    }
+    return { ...item, choice: "restore", step: item.step, done: true };
+  }
+
+  async undo(op, { documents = null, keys = null, linked = null } = {}) {
+    const errors = [], items = [];
+    const revived = this.facts().revived?.get(op.id) || new Set();
+    const blocked = op.items.filter(item => item.done && UNDO_STEPS.includes(item.step) && !revived.has(ops.itemKey(item)) && (!keys || keys.has(ops.itemKey(item))) && this.heldRecord(item.kind, item.id));
+    if (blocked.length) throw new Error(t("{count} record(s) to bring back cannot be read on this device; Orbit tries again once they can be read.", { count: blocked.length }));
+    for (const item of op.items) {
+      const key = ops.itemKey(item);
+      if (revived.has(key) || (keys && !keys.has(key))) continue;
+      if (item.done && UNDO_STEPS.includes(item.step)) {
+        try { items.push(await this.undoItem(item, op)); } catch (error) { items.push({ ...item, choice: "restore", done: false }); errors.push({ target: key, error: messageOf(error) }); }
+      } else if (keys && (item.choice === "archive" || item.choice === "delete")) items.push({ ...item, choice: "restore", done: true });
+    }
+    const attachments = [];
+    for (const entry of op.attachments.filter(item => item.done && item.choice === "archive" && item.to && (!linked || linked.has(item.to)))) {
+      try { if (this.exists(entry.to) && !this.exists(entry.path)) await this.move(entry.to, entry.path); attachments.push({ ...entry, choice: "archive", done: true }); }
+      catch (error) { attachments.push({ ...entry, done: false }); errors.push({ target: entry.path, error: messageOf(error) }); }
+    }
+    const restore = ops.createOperation({ id: newId(), action: "restore", actor: this.actor(), device: this.device(), at: new Date().toISOString(),
+      documents: (documents || op.documents).map(doc => ({ path: doc.path, to: "", documentId: doc.documentId || "" })), items, attachments, restores: [op.id] });
+    const written = ops.withState(restore, errors.length ? "partial" : "applied", errors);
+    await this.writeOp(written);
+    this.logger()?.info?.("lifecycle.restored", { operation: op.id, items: items.length, attachments: attachments.length, failed: errors.length });
+    return written;
+  }
+
+  async restore({ path = "", operation = "", dryRun = false } = {}) {
+    const actor = this.actor();
+    if (!actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
+    const facts = this.facts(), list = this.operations().filter(op => op.action !== "restore" && !facts.reverted.has(op.id) && op.state !== "rolled-back");
+    const matches = doc => doc.path === path || doc.to === path || storeWithin(path, doc.to) || storeWithin(doc.path, path) || (doc.to && this.follow(doc.to) === path);
+    const wanted = operation ? list.filter(op => op.id === operation) : list.filter(op => op.documents.some(matches));
+    if (!wanted.length) throw new Error(t("No archive or deletion of {path} can be restored.", { path: operation || path }));
+    const moves = [], scope = new Map();
+    for (const op of wanted) {
+      const recorded = facts.recorded?.get(op.id) || new Set();
+      const docs = op.documents.filter(doc => !recorded.has(doc.path.normalize("NFC")) && (operation || matches(doc)));
+      scope.set(op.id, docs);
+      for (const doc of docs) {
+        const at = doc.to ? (this.exists(doc.to) ? doc.to : this.follow(doc.to)) : "";
+        const from = op.action === "archive" && at && at.normalize("NFC") !== doc.path.normalize("NFC") && this.exists(at) ? this.fileAt(at)?.path || at : "";
+        if (this.exists(doc.path)) {
+          if (from && (!doc.documentId || this.documentIdAt(doc.path) !== doc.documentId)) throw new Error(t("{path} is taken by another document. Rename or move that one first, then restore.", { path: doc.path }));
+          continue;
+        }
+        if (from) moves.push({ from, to: this.restoreTarget(doc.path), op: op.id, path: doc.path });
+        else moves.push({ from: "", to: doc.path, op: op.id, missing: true });
+      }
+    }
+    const missing = moves.filter(move => move.missing);
+    if (dryRun) return { dryRun: true, operations: wanted.map(op => op.id), moves, missing: missing.map(move => move.to) };
+    if (missing.length) throw new Error(t("Restore {paths} from the trash or from Git first; Orbit then brings back what was archived with it.", { paths: missing.slice(0, 3).map(move => move.to).join(", ") }));
+    this.plugin.workspaceService.assertWrite();
+    for (const move of moves) if (!this.can("move", move.from, { to: move.to })) throw new Error(t("You may not {action} {path}; ask its owner.", { action: t("restore"), path: move.from }));
+    const { graph } = await this.graph();
+    const plans = wanted.map(op => {
+      const recorded = facts.recorded?.get(op.id) || new Set(), docs = scope.get(op.id) || [];
+      if (recorded.size + docs.length >= op.documents.length) return { op, docs, keys: null, linked: null };
+      const sources = moves.filter(move => move.op === op.id);
+      const paths = docs.map(doc => doc.path).concat(sources.flatMap(move => [move.from, move.to]));
+      return { op, docs, keys: this.itemsOf(op, paths, graph), linked: this.linkedFrom(sources.map(move => move.from).concat(docs.map(doc => doc.path))) };
+    });
+    const resume = await this.pauseSync();
+    const written = [];
+    try {
+      for (const move of moves) await this.move(move.from, move.to);
+      for (const entry of plans) written.push(await this.undo(entry.op, { documents: entry.docs, keys: entry.keys, linked: entry.linked }));
+      const back = new Set(moves.flatMap(move => [move.to, move.path]).concat([...scope.values()].flat().map(doc => doc.path)));
+      try { await this.reviveElsewhere([...back], new Set(wanted.map(op => op.id)), (await this.graph()).graph); }
+      catch (error) { this.logger()?.warn?.("lifecycle.revive-failed", { error: error?.name || "Error" }); }
+    } finally { await resume?.(); }
+    return { dryRun: false, operations: written };
+  }
+
+  tombstoneIndex() {
+    if (this.tombIndex) return this.tombIndex;
+    const index = new Map();
+    const add = (path, state) => {
+      const key = titleOf(path).normalize("NFC").toLowerCase();
+      if (!key) return;
+      const list = index.get(key);
+      const entry = { path, state };
+      if (list) list.push(entry); else index.set(key, [entry]);
+    };
+    for (const [path, tomb] of this.facts().tombstones) add(path, tomb.action === "delete" ? "deleted" : "archived");
+    try { for (const path of this.plugin.lifecycle?.deletedPaths?.() || []) if (!this.exists(path)) add(path, "deleted"); } catch {}
+    this.tombIndex = index;
+    return index;
+  }
+
+  linkState(linktext, sourcePath = "") {
+    const target = text(linktext).split("#")[0].split("|")[0].trim();
+    if (!target) return "live";
+    const key = target + "\0" + sourcePath;
+    if (this.linkCache.has(key)) return this.linkCache.get(key);
+    let state = "live";
+    try {
+      const file = this.app.metadataCache?.getFirstLinkpathDest?.(target, sourcePath) || null;
+      if (file) state = archivedPath(file.path, this.app) && !archivedPath(sourcePath, this.app) ? "archived" : "live";
+      else {
+        const candidates = this.tombstoneIndex().get(titleOf(target).normalize("NFC").toLowerCase()) || [];
+        const wanted = target.includes("/") ? candidates.filter(entry => entry.path.replace(/\.md$/i, "").toLowerCase().endsWith(target.replace(/\.md$/i, "").toLowerCase())) : candidates;
+        const states = new Set(wanted.map(entry => entry.state));
+        state = states.size === 1 ? [...states][0] : states.has("deleted") ? "deleted" : "live";
+      }
+    } catch { state = "live"; }
+    if (this.linkCache.size >= LINK_CACHE_MAX) this.linkCache.clear();
+    this.linkCache.set(key, state);
+    return state;
+  }
+
+  async settleImpact(choices = {}) {
+    const explicit = this.choiceMap(choices);
+    const { graph } = await this.graph(), facts = this.facts();
+    const found = scan(graph, { facts: { kept: facts.kept, archived: facts.archived } });
+    const leaks = found.filter(finding => finding.type === "leak");
+    const gone = new Set(), items = [];
+    for (const finding of found) if (finding.type === "dangling" && finding.path && graph.nodes.get(finding.key)?.detail?.packed === true) gone.add(finding.path);
+    const deadOf = key => {
+      const node = graph.nodes.get(key), out = [];
+      if (!node) return out;
+      for (const ref of [...(node.home?.subject ? [node.home.key] : []), ...node.refs]) { const doc = graph.docs.get(ref); if (doc && doc.state !== "live") out.push(doc.path); }
+      return out;
+    };
+    for (const finding of leaks) {
+      const node = graph.nodes.get(finding.key);
+      if (!node) continue;
+      const seen = new Set([finding.key]), queue = [finding.key], docs = [];
+      while (queue.length && docs.length < 20) {
+        const key = queue.shift();
+        docs.push(...deadOf(key));
+        for (const next of graph.downstream.get(key) || []) if (!seen.has(next)) { seen.add(next); queue.push(next); }
+      }
+      if (!docs.length) continue;
+      for (const path of docs) gone.add(path);
+      const locked = !node.may.archive, value = explicit.get(finding.key);
+      const choice = locked ? "keep" : value === "keep" || value === "archive" ? value : "archive";
+      items.push({ key: finding.key, kind: node.kind, id: node.id, category: finding.reason === "chain" ? "chain" : node.category, reason: finding.reason, of: "",
+        before: 0, after: 0, via: [], documents: [...new Set(docs)], choice, kept: choice === "keep", fixed: locked, locked, incharge: locked ? node.incharge || node.owner : "",
+        title: node.title, owner: node.owner, people: [...node.people], status: node.status, source: node.home?.path || "", written: node.written, may: { ...node.may, delete: false }, dependents: {}, detailStep: node.detail?.step || "" });
+    }
+    const counts = {};
+    for (const item of items) { counts[item.category] ||= { items: 0, keep: 0, archive: 0, delete: 0 }; counts[item.category].items++; counts[item.category][item.choice]++; }
+    const documents = [...gone].map(path => {
+      if (!this.exists(path)) return { path, to: "", state: "deleted" };
+      let origin = path;
+      try { const steps = this.plugin.moves?.history?.(path) || []; const first = steps[0]?.from; if (first && !archivedPath(first, this.app)) origin = first; } catch {}
+      return { path: origin, to: origin === path ? "" : path, state: "archived" };
+    });
+    return { action: "archive", mode: "settle", affected: items.length > 0 || documents.length > 0, documents, counts,
+      items, followers: [], shared: [], attachments: { collected: [], shared: [] }, links: [], roots: [] };
+  }
+
+  async settle({ choices = {}, dryRun = true, agent = null } = {}) {
+    if (typeof dryRun !== "boolean") throw new Error(t("dryRun is true or false."));
+    const impact = await this.settleImpact(choices);
+    if (dryRun || (!impact.items.length && !impact.documents.length)) return { dryRun, impact, operation: null };
+    const actor = this.actor();
+    if (!actor) throw new Error(t("Configure a GitHub noreply Git email, then refresh Orbit Identity before writing."));
+    this.plugin.workspaceService.assertWrite();
+    const items = impact.items.map(item => {
+      const choice = item.locked ? "left" : item.choice;
+      return { kind: item.kind, id: item.id, choice, step: this.stepOf(item, choice), done: false, ref: "" };
+    });
+    const named = new Set(items.map(item => item.kind + ":" + item.id));
+    const supersedes = this.operations().filter(op => op.state !== "rolled-back" && op.items.some(item => named.has(item.kind + ":" + item.id))).map(op => op.id);
+    const op = ops.createOperation({ id: newId(), action: "archive", actor, device: this.device(), at: new Date().toISOString(),
+      documents: impact.documents.slice(0, 5000).map(doc => ({ path: doc.path, to: doc.to || "" })), items, supersedes, agent });
+    if (this.applying) throw new Error(t("Orbit is already archiving or deleting documents. Please wait."));
+    this.applying = (async () => { await this.writeOp(op); return this.run(op); })();
+    try { return { dryRun: false, impact, operation: await this.applying }; } finally { this.applying = null; }
+  }
+
+  recordState(kind, id) {
+    return this.facts().states.get(kind + ":" + id) || null;
+  }
+
+  async scan() {
+    const span = this.logger()?.span?.("lifecycle.scan");
+    const { graph } = await this.graph(), facts = this.facts();
+    const findings = scan(graph, { facts: { kept: facts.kept, archived: facts.archived } });
+    const now = Date.now();
+    for (const op of this.operations()) {
+      if (op.state === "planned" && now - Date.parse(op.at) > STALE_PLANNED_MS) findings.push({ type: "stale-operation", operation: op.id, device: op.device, at: op.at, written: "derived" });
+      if (op.state === "partial") findings.push({ type: "partial-operation", operation: op.id, device: op.device, at: op.at, errors: op.errors.length, written: "person" });
+    }
+    for (const [path, reason] of this.problems) findings.push({ type: "unreadable-operation", path, reason, written: "derived" });
+    findings.push(...await this.forkedCopies());
+    const held = this.heldCount();
+    if (held) findings.push({ type: "held-records", count: held, written: "derived" });
+    const counts = {};
+    for (const finding of findings) counts[finding.type] = (counts[finding.type] || 0) + 1;
+    span?.end?.({ findings: findings.length, ...counts });
+    const describeKey = key => { const node = graph.nodes.get(key); return node ? { title: node.title, owner: node.owner, source: node.home?.path || "", ...(node.detail?.packed === true ? { packed: true } : {}) } : {}; };
+    return { at: new Date(now).toISOString(), counts, findings: findings.map(finding => finding.key ? { ...finding, ...describeKey(finding.key) } : finding) };
+  }
+
+  async forkedCopies() {
+    const out = [], facts = this.facts(), moves = this.plugin.moves;
+    if (typeof moves?.departures !== "function") return out;
+    const read = async path => { try { const file = this.fileAt(path); return file ? (await this.app.vault.cachedRead(file)).replace(/\r\n/g, "\n").trim() : null; } catch { return null; } };
+    let reads = 0;
+    for (const op of this.operations()) {
+      if (op.action !== "archive" || facts.reverted.has(op.id) || !(op.state === "applied" || op.state === "partial")) continue;
+      for (const doc of op.documents) {
+        if (this.exists(doc.path) || reads >= FORK_READ_MAX) continue;
+        const copy = this.archivedCopy(doc);
+        if (!copy) continue;
+        let departures = [];
+        try { departures = moves.departures(doc.path) || []; } catch { departures = []; }
+        for (const move of departures) {
+          const live = typeof move?.target === "string" ? this.fileAt(move.target)?.path || "" : "";
+          if (!live || live === copy || !this.docLive(live)) continue;
+          reads += 2;
+          const [a, b] = await Promise.all([read(copy), read(live)]);
+          if (a !== null && a === b) out.push({ type: "forked", operation: op.id, path: doc.path, copy, live, written: "person" });
+        }
+      }
+    }
+    return out;
+  }
+
+  async collect({ dryRun = true } = {}) {
+    if (typeof dryRun !== "boolean") throw new Error(t("lifecycle.collect takes dryRun (true or false)."));
+    const report = await this.scan();
+    const disposable = report.findings.filter(finding => finding.written === "derived" && ["orphan", "dangling", "stale-operation"].includes(finding.type) && ["position"].includes(finding.kind || "") && !this.heldKey(finding.owner) && !this.heldKey(finding.target));
+    const temporary = [];
+    try {
+      const root = place("lifecycle"), adapter = this.app.vault.adapter;
+      if (await adapter.exists(root)) for (const folder of (await adapter.list(root)).folders) for (const path of (await adapter.list(folder)).files) {
+        if (!/\.tmp$/.test(path)) continue;
+        const stat = await adapter.stat(path);
+        if (Date.now() - (stat?.mtime || 0) > TMP_STALE_MS) temporary.push(path);
+      }
+    } catch {}
+    const plan = { positions: disposable.map(finding => finding.id), temporary, kept: report.findings.filter(finding => !disposable.includes(finding)).length };
+    if (dryRun) return { dryRun: true, ...plan, findings: report.counts };
+    let positions = 0, removed = 0;
+    if (plan.positions.length && typeof this.plugin.workspaceService?.setBoardLayout === "function") {
+      try { const result = await this.plugin.workspaceService.setBoardLayout({ nodes: [] }); positions = result?.changed ? plan.positions.length : 0; } catch {}
+    }
+    for (const path of temporary) { try { await this.app.vault.adapter.remove(path); removed++; } catch {} }
+    this.logger()?.info?.("lifecycle.collect", { positions, temporary: removed, left: plan.kept });
+    return { dryRun: false, positions, temporary: removed, left: plan.kept };
+  }
+
+  async backgroundScan() {
+    const key = "orbit-lifecycle-scan:" + (this.actor() || "");
+    let last = 0;
+    try { last = Number(this.app.loadLocalStorage?.(key)) || 0; } catch { last = 0; }
+    if (Date.now() - last < BACKGROUND_SCAN_MS) return null;
+    try { this.app.saveLocalStorage?.(key, String(Date.now())); } catch {}
+    this.summaryValue = null;
+    const summary = await this.summary();
+    const collected = await this.collect({ dryRun: false });
+    return { summary, collected };
+  }
+
+  async summary() {
+    if (this.summaryValue) return this.summaryValue;
+    const report = await this.scan();
+    this.summaryValue = { at: report.at, counts: report.counts };
+    this.logger()?.info?.("lifecycle.summary", report.counts);
+    return this.summaryValue;
+  }
+
+  async intercept(action, files, { to = "", quiet = false } = {}) {
+    if (this.disposed || !this.actor() || this.plugin.storeMoving || this.applying) return "native";
+    if (typeof this.plugin.startup?.reached === "function" && !this.plugin.startup.reached("identity:workspace")) return "native";
+    const paths = files.map(file => file?.path).filter(path => typeof path === "string" && path && !hiddenPath(path) && !inStore(path));
+    if (!paths.length) return "native";
+    let impact = null;
+    try { impact = await this.impact({ action, paths }); }
+    catch (error) { this.logger()?.warn?.("lifecycle.impact-failed", { action, documents: paths.length, error: error?.name || "Error" }); return "native"; }
+    if (!impact.affected) return "native";
+    if (quiet) {
+      const kept = Object.fromEntries(impact.attachments.collected.map(entry => ["attachment:" + entry.key, "keep"]));
+      try { await this.apply({ action, paths, choices: kept, to }); this.logger()?.info?.("lifecycle.quiet", { action, documents: paths.length, items: impact.items.length }); return "applied"; }
+      catch (error) { this.logger()?.warn?.("lifecycle.quiet-failed", { action, documents: paths.length, error: error?.name || "Error" }); return "native"; }
+    }
+    const { openImpactDialog } = __orbitUse("orbit-collab-core/lifecycle-dialog.js");
+    const choices = await openImpactDialog(this, { action, paths, impact, to });
+    if (!choices) return "cancelled";
+    try {
+      const result = await this.apply({ action, paths, choices, to });
+      if (result.operation?.state === "partial") {
+        try { const { Notice } = require("obsidian"); new Notice(t("Done with problems: {errors}. Open Rebuild caches and clean up to try again.", { errors: result.operation.errors.slice(0, 3).map(entry => entry.target + ": " + entry.error).join("; ") }), 0); } catch {}
+      }
+      return "applied";
+    } catch (error) {
+      this.logger()?.warn?.("lifecycle.apply-failed", { action, documents: paths.length, error: error?.name || "Error" });
+      try { const { Notice } = require("obsidian"); new Notice(messageOf(error)); } catch {}
+      return "cancelled";
+    }
+  }
+
+  dispose() {
+    this.disposed = true;
+    clearTimeout(this.timer); clearTimeout(this.announceTimer);
+    for (const ref of this.refs) this.app?.vault?.offref?.(ref);
+    if (this.lifecycleRef) this.app?.workspace?.offref?.(this.lifecycleRef);
+    this.refs = []; this.records.clear(); this.files.clear(); this.problems.clear(); this.linkCache.clear();
+  }
+}
+
+module.exports = { LifecycleService, topicOf, localDay };
+
+},
+"orbit-collab-core/lifecycle-ops.js": (module, exports) => {
+"use strict";
+
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+const { isUuid } = __orbitUse("orbit-core/runtime/ids.js");
+
+const SCHEMA = 1;
+const ACTIONS = Object.freeze(["archive", "delete", "restore"]);
+const STATES = Object.freeze(["planned", "applied", "partial", "rolled-back"]);
+const ITEM_CHOICES = Object.freeze(["keep", "archive", "delete", "left", "restore"]);
+const STEPS = Object.freeze(["fact", "flag", "field", "purge", "promote", "none"]);
+const ATTACHMENT_CHOICES = Object.freeze(["keep", "archive", "delete"]);
+const KEYS = Object.freeze(["schema", "id", "action", "actor", "device", "at", "state", "documents", "items", "attachments", "supersedes", "restores", "errors"]);
+const UNDO_TAKEOVER_MS = 86400000;
+const MAX_BYTES = 4194304, MAX_DOCUMENTS = 5000, MAX_ITEMS = 20000, MAX_ATTACHMENTS = 5000, MAX_LINKS = 1000, MAX_ERRORS = 200;
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
+const KIND = /^[a-z][a-z-]{0,31}$/;
+const DEVICE = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/;
+const CONTROL = /[\x00-\x1f\x7f]/;
+const CONTROL_RUNS = /[\x00-\x1f\x7f]+/g;
+
+const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const pathText = value => typeof value === "string" && value.length > 0 && value.length <= 1024 && !CONTROL.test(value) && !value.startsWith("/") && !value.split("/").includes("..");
+const shortText = (value, max) => typeof value === "string" && value.length <= max && !CONTROL.test(value);
+const itemKey = item => item.kind + ":" + item.id;
+const nfc = path => String(path).normalize("NFC");
+
+function fail(reason) { throw new Error(reason); }
+
+function exactKeys(value, keys, what) {
+  if (!plain(value) || Object.keys(value).sort().join(",") !== [...keys].sort().join(",")) fail("unexpected keys in " + what);
+}
+
+function validDocument(doc) {
+  exactKeys(doc, ["path", "to", "documentId"], "a document");
+  if (!pathText(doc.path)) fail("invalid document path");
+  if (doc.to !== "" && !pathText(doc.to)) fail("invalid document target");
+  if (doc.documentId !== "" && !isUuid(doc.documentId)) fail("invalid document ID");
+}
+
+function validItem(item) {
+  exactKeys(item, ["kind", "id", "choice", "step", "done", "ref"], "an item");
+  if (!KIND.test(item.kind)) fail("invalid item kind");
+  if (!shortText(item.id, 400) || !item.id) fail("invalid item ID");
+  if (!ITEM_CHOICES.includes(item.choice)) fail("invalid item choice");
+  if (!STEPS.includes(item.step)) fail("invalid item step");
+  if (typeof item.done !== "boolean") fail("invalid item state");
+  if (!shortText(item.ref, 400)) fail("invalid item reference");
+}
+
+function validAttachment(entry) {
+  exactKeys(entry, ["path", "to", "choice", "done"], "an attachment");
+  if (!pathText(entry.path)) fail("invalid attachment path");
+  if (entry.to !== "" && !pathText(entry.to)) fail("invalid attachment target");
+  if (!ATTACHMENT_CHOICES.includes(entry.choice)) fail("invalid attachment choice");
+  if (typeof entry.done !== "boolean") fail("invalid attachment state");
+}
+
+function validError(entry) {
+  exactKeys(entry, ["target", "error"], "an error");
+  if (!shortText(entry.target, 1100) || !shortText(entry.error, 300)) fail("invalid error entry");
+}
+
+function validAgent(agent) {
+  exactKeys(agent, ["harness", "model"], "an agent");
+  for (const key of ["harness", "model"]) {
+    const value = agent[key];
+    if (typeof value !== "string" || !value.trim() || value !== value.trim() || value.length > 40 || CONTROL.test(value) || value.includes("@")) fail("invalid agent " + key);
+  }
+}
+
+function validOperation(value, name = "") {
+  exactKeys(value, Object.hasOwn(value || {}, "agent") ? [...KEYS, "agent"] : KEYS, "an operation");
+  if (Object.hasOwn(value, "agent")) validAgent(value.agent);
+  if (value.schema !== SCHEMA) fail("unknown schema");
+  if (!isUuid(value.id)) fail("invalid ID");
+  if (name && name !== value.id + ".json") fail("file name does not match the ID");
+  if (!ACTIONS.includes(value.action)) fail("unknown action");
+  if (!validLogin(value.actor)) fail("invalid actor");
+  if (typeof value.device !== "string" || value.device.length > 64 || !DEVICE.test(value.device)) fail("invalid device");
+  if (typeof value.at !== "string" || !ISO.test(value.at) || !Number.isFinite(Date.parse(value.at))) fail("invalid time");
+  if (!STATES.includes(value.state)) fail("unknown state");
+  const list = (key, max) => { if (!Array.isArray(value[key]) || value[key].length > max) fail("invalid " + key); return value[key]; };
+  const documents = list("documents", MAX_DOCUMENTS);
+  if (!documents.length) fail("an operation names at least one document");
+  documents.forEach(validDocument);
+  list("items", MAX_ITEMS).forEach(validItem);
+  list("attachments", MAX_ATTACHMENTS).forEach(validAttachment);
+  for (const key of ["supersedes", "restores"]) if (list(key, MAX_LINKS).some(id => !isUuid(id) || id === value.id)) fail("invalid " + key);
+  if (value.action === "restore" ? !value.restores.length : value.restores.length) fail("only a restore names the operations it restores");
+  list("errors", MAX_ERRORS).forEach(validError);
+  return value;
+}
+
+function operationText(op) {
+  const keys = Object.hasOwn(op, "agent") ? [...KEYS, "agent"] : KEYS;
+  return JSON.stringify(Object.fromEntries(keys.map(key => [key, op[key]])), null, 2) + "\n";
+}
+
+function parseOperation(text, name = "") {
+  if (typeof text !== "string" || text.length > MAX_BYTES) fail("too large");
+  return validOperation(JSON.parse(text), name);
+}
+
+function createOperation({ id, action, actor, device, at, documents = [], items = [], attachments = [], supersedes = [], restores = [], agent = null }) {
+  const op = {
+    schema: SCHEMA, id, action, actor, device, at, state: "planned",
+    documents: documents.map(doc => ({ path: doc.path, to: doc.to || "", documentId: doc.documentId || "" })),
+    items: items.map(item => ({ kind: item.kind, id: item.id, choice: item.choice, step: item.step || "none", done: item.done === true, ref: item.ref || "" })),
+    attachments: attachments.map(entry => ({ path: entry.path, to: entry.to || "", choice: entry.choice, done: entry.done === true })),
+    supersedes: [...new Set(supersedes)], restores: [...new Set(restores)], errors: [],
+  };
+  if (agent) op.agent = { harness: agent.harness, model: agent.model };
+  return validOperation(op);
+}
+
+function withState(op, state, errors = op.errors) {
+  const clean = errors.slice(0, MAX_ERRORS).map(entry => ({ target: String(entry.target).slice(0, 1100), error: String(entry.error).replace(CONTROL_RUNS, " ").slice(0, 300) }));
+  return validOperation({ ...op, state, errors: clean });
+}
+
+function inForce(op, device) {
+  if (op.state === "applied" || op.state === "partial") return true;
+  return op.state === "planned" && op.device === device;
+}
+
+function newer(a, b) {
+  return a.at > b.at || (a.at === b.at && a.id > b.id);
+}
+
+function resolveFacts(ops, { docLive = () => false, docBack = null, device = "" } = {}) {
+  const valid = (Array.isArray(ops) ? ops : []).filter(op => op && inForce(op, device));
+  const isBack = typeof docBack === "function" ? docBack : doc => docLive(doc.path);
+  const recorded = new Map(), revived = new Map();
+  for (const op of valid) if (op.action === "restore") for (const id of op.restores) {
+    const docs = recorded.get(id) || new Set();
+    for (const doc of op.documents) docs.add(nfc(doc.path));
+    recorded.set(id, docs);
+    const items = revived.get(id) || new Set();
+    for (const item of op.items) items.add(itemKey(item));
+    revived.set(id, items);
+  }
+  const reverted = new Set(), returned = new Map();
+  for (const op of valid) {
+    if (op.action === "restore") continue;
+    const docs = recorded.get(op.id) || new Set();
+    const home = op.documents.filter(doc => docs.has(nfc(doc.path)) || isBack(doc, op));
+    if (home.length === op.documents.length) reverted.add(op.id);
+    else if (home.length) returned.set(op.id, Object.freeze(home.map(doc => doc.path)));
+  }
+  const byItem = new Map();
+  for (const op of valid) {
+    if (op.action === "restore" || reverted.has(op.id)) continue;
+    const back = revived.get(op.id);
+    for (const item of op.items) {
+      if (item.choice === "left" || item.choice === "restore" || back?.has(itemKey(item))) continue;
+      const key = itemKey(item), list = byItem.get(key);
+      if (list) list.push({ op, item }); else byItem.set(key, [{ op, item }]);
+    }
+  }
+  const kept = new Set(), archived = new Set(), states = new Map();
+  for (const [key, entries] of byItem) {
+    const ids = new Set(entries.map(entry => entry.op.id)), superseded = new Set();
+    for (const { op } of entries) for (const id of op.supersedes) if (ids.has(id) && id !== op.id) superseded.add(id);
+    const heads = entries.filter(entry => !superseded.has(entry.op.id));
+    const keeping = heads.filter(entry => entry.item.choice === "keep");
+    const going = heads.filter(entry => entry.item.choice === "archive" || entry.item.choice === "delete");
+    const deciding = keeping.length ? keeping : going;
+    if (!deciding.length) continue;
+    const newest = deciding.reduce((a, b) => (newer(a.op, b.op) ? a : b));
+    const state = keeping.length ? "kept" : going.some(entry => entry.item.choice === "delete") ? "deleted" : "archived";
+    if (state === "kept") kept.add(key);
+    else if (going.some(entry => entry.item.step === "fact")) archived.add(key);
+    states.set(key, Object.freeze({ state, ops: Object.freeze(deciding.map(entry => entry.op.id).sort()), at: newest.op.at, actor: newest.op.actor, concurrent: heads.length > 1 }));
+  }
+  const tombstones = new Map();
+  for (const op of valid) {
+    if (op.action === "restore" || reverted.has(op.id)) continue;
+    for (const doc of op.documents) {
+      if (docLive(doc.path) || recorded.get(op.id)?.has(nfc(doc.path))) continue;
+      const key = nfc(doc.path), previous = tombstones.get(key);
+      if (previous && !newer(op, { at: previous.at, id: previous.op })) continue;
+      tombstones.set(key, Object.freeze({ action: op.action, op: op.id, at: op.at, actor: op.actor, to: doc.to }));
+    }
+  }
+  return { kept, archived, states, tombstones, reverted, returned, recorded, revived };
+}
+
+function undoDue(op, { actor = "", admin = false, now = Date.now(), firstSeen = 0, takeoverMs = UNDO_TAKEOVER_MS } = {}) {
+  if (!op || op.action === "restore") return { due: false, firstSeen };
+  if (op.actor === actor) return { due: true, firstSeen };
+  if (!admin) return { due: false, firstSeen };
+  const seen = Number.isFinite(firstSeen) && firstSeen > 0 ? firstSeen : now;
+  return { due: now - seen >= takeoverMs, firstSeen: seen };
+}
+
+function pendingOn(ops, device) {
+  return (Array.isArray(ops) ? ops : []).filter(op => op && op.state === "planned" && op.device === device);
+}
+
+module.exports = {
+  SCHEMA, ACTIONS, STATES, ITEM_CHOICES, STEPS, ATTACHMENT_CHOICES, KEYS, MAX_BYTES,
+  validOperation, operationText, parseOperation, createOperation, withState, resolveFacts, pendingOn, itemKey, undoDue, UNDO_TAKEOVER_MS,
+};
+
+},
+"orbit-collab-core/reference-providers.js": (module, exports) => {
+"use strict";
+
+const { keyOf, pathKey, buildGraph } = __orbitUse("orbit-collab-core/reference-graph.js");
+const { isReviewDecision } = __orbitUse("orbit-core/collab/core-constants.js");
+
+const PROVIDER_KEYS = Object.freeze(["kind", "category", "written", "follows", "list"]);
+const FOLLOWS = Object.freeze(["rename", "archive", "restore", "delete"]);
+const MAX_TODOS_PER_ITEM = 50;
+const REVIEW_LINK = /\[\[([^\]|#]+)/;
+
+const text = value => typeof value === "string" ? value : "";
+const list = value => Array.isArray(value) ? value : [];
+const done = status => status === "done" || status === "canceled";
+const excerpt = (value, max = 60) => {
+  const plain = text(value).replace(/!?\[\[([^\]|]*)\|?([^\]]*)\]\]/g, (_, target, label) => label || target).replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[`*_~>#]+/g, "").replace(/\s+/g, " ").trim();
+  return plain.length > max ? plain.slice(0, max - 1) + "\u2026" : plain;
+};
+
+function validProvider(provider) {
+  if (!provider || typeof provider !== "object") throw new TypeError("A reference provider is an object.");
+  for (const key of PROVIDER_KEYS) if (!(key in provider)) throw new TypeError("A reference provider declares " + key + ".");
+  if (typeof provider.kind !== "string" || !/^[a-z][a-z-]{0,31}$/.test(provider.kind)) throw new TypeError("Invalid reference provider kind.");
+  if (typeof provider.list !== "function") throw new TypeError("A reference provider lists its records.");
+  for (const key of FOLLOWS) if (typeof provider.follows?.[key] !== "string" || !provider.follows[key]) throw new TypeError("A reference provider says how " + provider.kind + " follows a " + key + ".");
+  return Object.freeze({ ...provider, follows: Object.freeze({ ...provider.follows }) });
+}
+
+function createRegistry(initial = []) {
+  const providers = new Map();
+  const registry = {
+    register(provider) {
+      const checked = validProvider(provider);
+      if (providers.has(checked.kind)) throw new Error("A reference provider for " + checked.kind + " exists already.");
+      providers.set(checked.kind, checked);
+      return () => { if (providers.get(checked.kind) === checked) providers.delete(checked.kind); };
+    },
+    get: kind => providers.get(kind) || null,
+    kinds: () => [...providers.keys()],
+    declarations: () => [...providers.values()].map(provider => ({ kind: provider.kind, category: provider.category, written: provider.written, follows: provider.follows })),
+    records(context) {
+      const out = [];
+      for (const provider of providers.values()) {
+        let found = [];
+        try { found = provider.list(context) || []; } catch (error) { context?.onProviderError?.(provider.kind, error); continue; }
+        for (const record of found) out.push(record);
+      }
+      return out;
+    },
+  };
+  for (const provider of initial) registry.register(provider);
+  return registry;
+}
+
+function follow(context, path) {
+  if (typeof path !== "string" || !path) return "";
+  try { return context.resolve?.(path) || path; } catch { return path; }
+}
+
+function mayEdit(context, path) {
+  try { return context.canEdit ? context.canEdit(path) !== false : true; } catch { return false; }
+}
+
+function nativeRecords(context) {
+  return list(context.native).filter(record => record && typeof record.id === "string");
+}
+
+function childrenOf(records) {
+  const children = new Map();
+  for (const record of records) {
+    const parent = text(record.parentId || record.values?.parentId);
+    if (!parent) continue;
+    const entry = children.get(parent);
+    if (entry) entry.push(record.id); else children.set(parent, [record.id]);
+  }
+  return children;
+}
+
+function taskChain(record, children) {
+  const values = record.values || {};
+  const chain = [];
+  for (const id of children.get(record.id) || []) chain.push(keyOf("task", id));
+  for (const id of list(values.related)) chain.push(keyOf("task", id));
+  for (const id of list(values.blockedBy)) chain.push(keyOf("task", id));
+  if (values.decisionId) chain.push(keyOf("decision", values.decisionId));
+  for (const id of list(values.mentions)) chain.push(keyOf("mention", id));
+  return chain;
+}
+
+const nativeTasks = {
+  kind: "task", category: "tasks", written: "person",
+  follows: {
+    rename: "The task's note and links follow Path moves when they are read (workspace.follow); a task in a note moves with its note.",
+    archive: "A task in the archived note goes with it. A task elsewhere that links the note keeps a link marked Archive; when it loses its last live note it is listed in the impact dialog (keep, or archive as a lifecycle fact; task notes set orbit_archived).",
+    restore: "Bringing the note back revives what its operation archived and clears the link marks.",
+    delete: "As archive; a task is never deleted from Markdown by the lifecycle.",
+  },
+  list(context) {
+    const records = nativeRecords(context).filter(record => record.nativeKind === "task" || (!record.nativeKind && record.kind === "task"));
+    const journalTasks = list(context.journal?.task).filter(record => record && !records.some(item => item.id === record.id));
+    const all = [...records, ...journalTasks];
+    const children = childrenOf([...nativeRecords(context), ...journalTasks]);
+    return all.map(record => {
+      const values = record.values || {}, source = text(record.source?.path), native = Boolean(source);
+      const container = native && context.personalTaskPath?.(source) === true;
+      const refs = [];
+      for (const link of list(values.links)) refs.push(follow(context, link));
+      if (values.note && values.note !== source) refs.push(follow(context, values.note));
+      const taskNote = native && context.taskNotePath?.(source) === true;
+      const editable = native ? mayEdit(context, source) : true;
+      return {
+        kind: "task", id: record.id, category: "tasks", title: text(values.title),
+        owner: text(values.owner), people: list(record.assignees).length ? record.assignees : values.assignee ? [values.assignee] : [],
+        state: values.archived === true ? "archived" : "active", status: text(values.status), written: "person",
+        home: native ? { path: source, subject: !container && !taskNote } : null,
+        refs, chain: taskChain(record, children),
+        may: { keep: true, archive: editable, delete: false },
+        incharge: text(values.assignee) || text(values.owner),
+        detail: { step: native ? (taskNote ? "field" : "fact") : "field", due: text(values.due), native },
+      };
+    });
+  },
+};
+
+const mentions = {
+  kind: "mention", category: "mentions", written: "person",
+  follows: {
+    rename: "A mention is text in its note and moves with it.",
+    archive: "A mention goes with its note; the impact dialog can turn an open one into a task first (Keep).",
+    restore: "Bringing the note back brings the mention back.",
+    delete: "As archive.",
+  },
+  list(context) {
+    return nativeRecords(context).filter(record => record.nativeKind === "mention" || record.nativeKind === "request").map(record => ({
+      kind: "mention", id: record.id, category: "mentions", title: [...list(record.assignees).map(login => "@" + login), excerpt(record.values?.title, 80)].join(" ").trim(), owner: text(record.values?.owner),
+      people: list(record.assignees), state: record.values?.archived === true ? "archived" : "active", status: text(record.values?.status), written: "person",
+      home: { path: text(record.source?.path), subject: true }, refs: [], chain: [],
+      may: { keep: false, archive: true, delete: false, rescue: !done(record.values?.status) && list(record.assignees).length > 0 },
+      detail: { step: "none", request: record.nativeKind === "request", line: Number.isInteger(record.source?.line) ? record.source.line : -1 },
+    }));
+  },
+};
+
+function reviewPage(record) {
+  const values = record.values || {};
+  if (!isReviewDecision(values)) return "";
+  const link = REVIEW_LINK.exec(text(values.rationale))?.[1]?.trim();
+  return link ? (/\.md$/i.test(link) ? link : link + ".md") : "";
+}
+
+const decisions = {
+  kind: "decision", category: "decisions", written: "person",
+  follows: {
+    rename: "Page links and block placements follow Path moves when shown; under decision format 2 the owner's next edit stores the moved path.",
+    archive: "A decision placed or linked only in archived notes is listed in the impact dialog; Archive writes the existing archive flag (owner or admin).",
+    restore: "Bringing the note back removes the flag that the operation wrote.",
+    delete: "A deleted home page archives a document-bound decision by derivation (Decisions of deleted pages); Delete in the dialog purges it with a receipt (owner or admin).",
+  },
+  list(context) {
+    const actor = text(context.actor), admin = context.admin === true;
+    return list(context.journal?.decision).map(record => {
+      const values = record.values || {}, owner = text(values.owner || record.owner);
+      const refs = [];
+      const page = reviewPage(record);
+      if (page) refs.push(follow(context, page));
+      for (const link of list(values.links)) if (link?.kind === "page") refs.push(follow(context, link.target));
+      for (const home of list(context.decisionHomes?.(record.id))) refs.push(follow(context, home));
+      const chain = [];
+      if (values.taskId) chain.push(keyOf("task", values.taskId));
+      for (const link of list(values.links)) if (link?.kind === "task" || link?.kind === "decision") chain.push(keyOf(link.kind, link.target));
+      const permitted = admin || (Boolean(actor) && owner === actor);
+      return {
+        kind: "decision", id: record.id, category: page ? "reviews" : "decisions", title: text(values.title), owner,
+        people: list(values.eligible), state: record.archived ? "archived" : "active", status: text(values.status), written: "person",
+        home: null, refs, chain, may: { keep: true, archive: permitted, delete: permitted }, incharge: owner,
+        detail: { step: "flag", heads: list(record.heads), review: Boolean(page), closesAt: text(values.closesAt) },
+      };
+    });
+  },
+};
+
+const reviews = {
+  kind: "review", category: "reviews", written: "derived",
+  follows: {
+    rename: "A review is the page's front matter and its review decision; both follow the page.",
+    archive: "A review in flight settles with its page: archived pages are not reviewed and their review to-dos end.",
+    restore: "The page's review state comes back with the page.",
+    delete: "As archive.",
+  },
+  list(context) {
+    return list(context.reviews).filter(row => row && text(row.path)).map(row => ({
+      kind: "review", id: row.path, category: "reviews", title: text(row.title), owner: text(row.requester),
+      people: list(row.reviewers), state: "active", status: text(row.state), written: "derived",
+      home: { path: row.path, subject: true }, refs: [], chain: row.decisionId ? [keyOf("decision", row.decisionId)] : [],
+      may: { keep: false, archive: true, delete: false }, detail: { step: "none" },
+    }));
+  },
+};
+
+const comments = {
+  kind: "comment", category: "comments", written: "person",
+  follows: {
+    rename: "A document thread's anchor follows Path moves and the page's orbit_document_id (Anchor identity and states).",
+    archive: "A document thread goes with its page; Keep leaves an open thread listed as open.",
+    restore: "Bringing the page back brings its threads back.",
+    delete: "Threads of a deleted page are archived by derivation; Delete in the dialog purges a thread with a receipt (author or admin).",
+  },
+  list(context) {
+    const actor = text(context.actor), admin = context.admin === true;
+    return list(context.journal?.comment).map(record => {
+      const values = record.values || {}, author = text(values.owner || record.owner);
+      const root = !values.parentId;
+      const documentRoot = root && values.documentId === record.id;
+      const of = !root ? keyOf("comment", values.parentId)
+        : values.taskId ? keyOf("task", values.taskId) : values.decisionId ? keyOf("decision", values.decisionId) : "";
+      const path = documentRoot ? follow(context, text(values.anchor?.path)) : "";
+      const permitted = admin || (Boolean(actor) && author === actor);
+      return {
+        kind: "comment", id: record.id, category: "comments", title: [excerpt(values.text), documentRoot && excerpt(values.anchor?.quote || values.anchor?.exact || values.anchor?.text, 24) ? "\u00b7 \u300c" + excerpt(values.anchor?.quote || values.anchor?.exact || values.anchor?.text, 24) + "\u300d" : ""].join(" ").trim(), owner: author, people: author ? [author] : [],
+        state: values.deleted === true || record.hidden ? "hidden" : "active", status: values.resolved ? "resolved" : "open", written: "person",
+        home: documentRoot && path ? { path, subject: true } : null, refs: [], chain: [], of,
+        may: { keep: documentRoot && !values.resolved, archive: true, delete: documentRoot && permitted, rescue: documentRoot && !values.resolved },
+        incharge: author, detail: { step: documentRoot ? "none" : "none", heads: list(record.heads), thread: documentRoot },
+      };
+    });
+  },
+};
+
+const ballots = {
+  kind: "ballot", category: "decisions", written: "person",
+  follows: { rename: "A ballot names its decision only.", archive: "A ballot follows its decision.", restore: "A ballot follows its decision.", delete: "A ballot is purged with its decision." },
+  list(context) {
+    return list(context.journal?.ballot).map(record => ({
+      kind: "ballot", id: record.id, category: "decisions", owner: text(record.values?.owner), state: "active", written: "person",
+      of: keyOf("decision", text(record.values?.decisionId)), may: { keep: false, archive: true }, detail: { step: "none" },
+    }));
+  },
+};
+
+const reactions = {
+  kind: "reaction", category: "comments", written: "person",
+  follows: { rename: "A reaction names its comment only.", archive: "A reaction follows its comment.", restore: "A reaction follows its comment.", delete: "A reaction is purged with its comment." },
+  list(context) {
+    return list(context.journal?.reaction).map(record => ({
+      kind: "reaction", id: record.id, category: "comments", owner: text(record.values?.owner), state: "active", written: "person",
+      of: keyOf("comment", text(record.values?.commentId)), may: { keep: false, archive: true }, detail: { step: "none" },
+    }));
+  },
+};
+
+const positions = {
+  kind: "position", category: "background", written: "derived",
+  follows: {
+    rename: "A whiteboard position names a task ID, which a rename does not change.",
+    archive: "A position of a task that no longer exists leaves the device's file at its next write (Whiteboard positions).",
+    restore: "A position stays while its task is archived and shows again with it.",
+    delete: "As archive.",
+  },
+  list(context) {
+    return list(context.boards).filter(node => node && text(node.id)).map(node => ({
+      kind: "position", id: node.id, category: "background", state: "active", written: "derived",
+      of: keyOf("task", node.id), may: { keep: false, archive: true }, detail: { step: "none" },
+    }));
+  },
+};
+
+const anchors = {
+  kind: "anchor", category: "background", written: "derived",
+  follows: {
+    rename: "An anchor hint names a comment topic; the thread's anchor follows the page.",
+    archive: "Hints of threads that end are removed by Orbit Comments' rules (Store catalog: anchors).",
+    restore: "A hint stays while its thread is archived.",
+    delete: "As archive.",
+  },
+  list(context) {
+    return list(context.anchors).filter(entry => entry && text(entry.topic)).map(entry => ({
+      kind: "anchor", id: text(entry.file) || entry.topic, category: "background", state: "active", written: "derived",
+      of: keyOf("comment", entry.topic), may: { keep: false, archive: true }, detail: { step: "none", path: text(entry.path) },
+    }));
+  },
+};
+
+function todoRows(context) {
+  const rows = [];
+  const push = (kind, id, people, category) => {
+    for (const login of list(people).slice(0, MAX_TODOS_PER_ITEM)) {
+      if (typeof login !== "string" || !login) continue;
+      rows.push({ kind: "todo", id: keyOf(kind, id) + ">" + login, category, owner: login, people: [login], state: "active", written: "derived",
+        of: keyOf(kind, id), may: { keep: false, archive: true }, detail: { step: "none", login, item: keyOf(kind, id) } });
+    }
+  };
+  for (const record of nativeRecords(context)) {
+    if (record.values?.archived === true || done(record.values?.status)) continue;
+    if (record.nativeKind === "mention" || record.nativeKind === "request") push("mention", record.id, record.assignees, "notifications");
+    else push("task", record.id, record.assignees, "notifications");
+  }
+  for (const row of list(context.reviews)) if (row && text(row.path) && ["requested", "changes-requested"].includes(row.state)) push("review", row.path, row.reviewers, "notifications");
+  for (const record of list(context.journal?.decision)) {
+    if (record.archived || record.values?.status !== "open") continue;
+    push("decision", record.id, record.values?.eligible, "notifications");
+  }
+  return rows;
+}
+
+const todos = {
+  kind: "todo", category: "notifications", written: "derived",
+  follows: {
+    rename: "A to-do is derived from its item and shows it at its current path.",
+    archive: "A to-do ends when its item is archived; a kept item keeps its to-dos.",
+    restore: "A to-do comes back with its item.",
+    delete: "As archive.",
+  },
+  list: todoRows,
+};
+
+const reminders = {
+  kind: "reminder", category: "reminders", written: "derived",
+  follows: {
+    rename: "A reminder is derived from its item.",
+    archive: "A reminder ends with its item; the device's receipts of it expire with account state.",
+    restore: "A reminder comes back with its item.",
+    delete: "As archive.",
+  },
+  list(context) {
+    const rows = [];
+    for (const record of nativeRecords(context)) {
+      if (!record.values?.due || done(record.values?.status) || record.values?.archived === true) continue;
+      const kind = record.nativeKind === "mention" || record.nativeKind === "request" ? "mention" : "task";
+      rows.push({ kind: "reminder", id: keyOf(kind, record.id) + ">due", category: "reminders", state: "active", written: "derived",
+        of: keyOf(kind, record.id), people: list(record.assignees), may: { keep: false, archive: true }, detail: { step: "none", due: record.values.due } });
+    }
+    for (const record of list(context.journal?.decision)) {
+      if (record.archived || record.values?.status !== "open" || !record.values?.closesAt) continue;
+      rows.push({ kind: "reminder", id: keyOf("decision", record.id) + ">due", category: "reminders", state: "active", written: "derived",
+        of: keyOf("decision", record.id), people: list(record.values?.eligible), may: { keep: false, archive: true }, detail: { step: "none", due: record.values.closesAt } });
+    }
+    return rows;
+  },
+};
+
+const packed = {
+  kind: "packed", category: "background", written: "person",
+  follows: {
+    rename: "A packed thread names its page by path; Path moves resolve it.",
+    archive: "Packed records go with their page; the pack is never rewritten.",
+    restore: "Bringing the page back brings its packed records back.",
+    delete: "Packed records of a deleted page stay in their pack until the journal's retention drops the pack.",
+  },
+  list(context) {
+    const out = [], seen = new Set(list(context.journal?.comment).map(record => record.id));
+    for (const topic of list(context.cold)) {
+      if (topic?.kind !== "thread" || !text(topic.path) || !text(topic.id) || seen.has(topic.id)) continue;
+      seen.add(topic.id);
+      out.push({
+        kind: "comment", id: topic.id, category: "background", title: "", owner: "", people: [], state: "active", status: "", written: "person",
+        home: { path: follow(context, text(topic.path)), subject: true }, refs: [], chain: [], of: "",
+        may: { keep: false, archive: true, delete: false, rescue: false }, incharge: "", detail: { step: "none", packed: true },
+      });
+    }
+    return out;
+  },
+};
+
+function builtInProviders() {
+  return [nativeTasks, mentions, decisions, reviews, comments, ballots, reactions, positions, anchors, todos, reminders, packed];
+}
+
+function documentState(context, path) {
+  try {
+    const status = context.status?.(path);
+    const state = status?.state;
+    if (state === "live") return context.archived?.(path) ? "archived" : "live";
+    if (state === "archived") return "archived";
+    if (state === "deleted") return "deleted";
+    const tomb = context.tombstone?.(path);
+    if (tomb) return tomb.action === "delete" ? "deleted" : "archived";
+    return "missing";
+  } catch { return "missing"; }
+}
+
+function graphOf(context, registry) {
+  const records = registry.records(context);
+  const documents = new Map();
+  const note = (path, extra = {}) => {
+    const key = pathKey(path);
+    if (!key || documents.has(key)) return;
+    const live = context.exists?.(path) === true;
+    const state = live ? (context.archived?.(path) ? "archived" : "live") : documentState(context, path);
+    documents.set(key, { path, state, ...extra });
+  };
+  for (const file of list(context.files)) {
+    const path = text(file?.path);
+    if (!path) continue;
+    const attachment = file.attachment === true;
+    documents.set(pathKey(path), { path, state: context.archived?.(path) ? "archived" : "live", attachment, managed: file.managed === true, owner: text(file.owner) });
+  }
+  for (const record of records) {
+    if (record.home?.path) note(record.home.path);
+    for (const ref of list(record.refs)) note(ref);
+  }
+  const links = [], uses = [];
+  for (const entry of list(context.links)) {
+    if (!entry || !entry.from || !entry.to) continue;
+    note(entry.to, { attachment: entry.attachment === true });
+    if (entry.attachment) uses.push({ from: entry.from, to: entry.to });
+    else links.push({ from: entry.from, to: entry.to });
+  }
+  return buildGraph({ documents: [...documents.values()], records, links, uses });
+}
+
+module.exports = { createRegistry, builtInProviders, validProvider, graphOf, documentState, reviewPage, FOLLOWS };
+
+},
+"orbit-core/collab/core-constants.js": (module, exports) => {
+"use strict";
+
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+const { safePath, safeNotePath } = __orbitUse("orbit-core/storage/vault-paths.js");
+const { place, recordAt, monthFolder } = __orbitUse("orbit-core/collab/store-layout.js");
+const { PERMISSIONS, assertCanEdit, canEdit } = __orbitUse("orbit-core/collab/permissions.js");
+const { validateAnchor } = __orbitUse("orbit-core/collab/comment-anchor.js");
+const { OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-core/collab/review-state.js");
+const agentIdentity = () => __orbitUse("orbit-core/collab/agent-identity.js");
+const commentRecords = () => __orbitUse("orbit-core/collab/comment-records.js");
+
+const ROOT_OF = () => place("events");
+const LEGACY_ROOT = ".orbit-collab/events";
+const PURGED_OF = () => place("purged");
+const PURGEABLE = ["comment", "decision"];
+const FLAGS_OF = () => place("flags");
+const FLAGGABLE = Object.freeze({ archived: ["decision"], tiebreak: ["decision"] });
+const TEAM_OF = () => place("team");
+const DEVICES_OF = () => place("devices");
+const DECISION_FORMAT = 2;
+const EDITING_OFF = "Decision editing is not switched on for this team yet.";
+const TIEBREAK_IGNORED = "A tie-break record from someone other than the tie-breaker was ignored.";
+const ARCHIVED = "This decision is archived. Restore it before changing it, voting or commenting.";
+const ADMIN_WORDS = "Admins can change others' comments but never their words.";
+const ADMIN_OF = () => place("admin");
+const ADMIN_RECEIPT_SKIPPED = "An admin receipt was skipped; the change it names shows its owner as author.";
+const PACKS_OF = () => place("packs");
+const eventPath = (event) => recordAt("events", event.id, event.at);
+const parentOf = (path) => path.slice(0, path.lastIndexOf("/"));
+const VERSION = 1;
+const RECORD_TITLE_MAX_CHARS = 300;
+const DECISION_OPTIONS_MAX = 20;
+const OPTION_LABEL_MAX_CHARS = 200;
+const MAX_ACTIVE_EVENTS = 50000;
+const MAX_RECEIPT_ENTITIES = 10000;
+const MAX_RECORD_EVENTS = 1000, MAX_SAFE_EVENTS = 5000;
+const MAX_BYTES = 65536;
+const MAX_PACK_EVENTS = 4000, MAX_PACK_BYTES = 4 * 1048576, MAX_INDEX_BYTES = 512 * 1024;
+const DAY = 86400000;
+const PACK_MISSING = "A history pack is missing or unreadable; finish Git sync before writing.";
+const INVALID_PACK = "Invalid history pack.";
+const INVALID_REQUEST = "Invalid request for older history.";
+const ACTIVE_FULL = "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.";
+const RECORD_FULL = "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.";
+const RECORD_LEFT_OUT = "An item has more than 5,000 changes and was left out; its files stay in the vault for review.";
+const PACK_SKIPPED = "A history pack file could not be read and was skipped; it stays in the vault for review.";
+const PACKS_IGNORED = () => "Git ignores the journal's pack folder, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const isUuid = (value) => typeof value === "string" && UUID.test(value);
+const STATUSES = Object.freeze(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
+const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
+
+const FIELDS = {
+  member: ["label", "aliases"],
+  task: ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission", "editors"],
+  decision: ["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt", "status", "outcome", "rationale", "taskId", "priority", "permission", "editors", "links"],
+  ballot: ["decisionId", "choices", "otherText", "withdrawn"],
+  reaction: ["commentId", "value"],
+  comment: ["taskId", "text", "deleted", "decisionId", "parentId", "documentId", "anchor", "resolved", "authors", "agent", "origin", "range"],
+  view: ["name", "filters", "groupBy", "sortBy"],
+};
+
+const OPTIONAL = {
+  member: { aliases: [] },
+  task: { parentId: "", permission: "team", editors: [] },
+  decision: { priority: "none", permission: "team", editors: [], links: [] },
+  comment: { decisionId: "", parentId: "", documentId: "", anchor: null, resolved: false },
+};
+
+const DEFINITION = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
+const RECHECK_FIELDS = Object.freeze(["title", "options", "mode", "allowOther"]);
+const TALLY_FIELDS = Object.freeze(["options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
+const EXTENSION_DAYS = 3;
+const MAX_EXTENSIONS = 3, VOTE_GRACE_MS = 2 * 60 * 1000;
+const frozenFields = kind => kind === "ballot" ? ["decisionId"] : kind === "reaction" ? ["commentId"] : kind === "comment" ? ["taskId", "decisionId", "documentId", "parentId", "origin"] : [];
+const authorshipFields = kind => kind === "comment" ? commentRecords().AUTHORSHIP_FIELDS : [];
+const sameList = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => item === b[index]);
+const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const LINK_RELATIONS = Object.freeze({ task: ["link"], page: ["link"], decision: ["supersedes", "follows", "related"] });
+const MAX_LINKS = 50;
+
+const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+const fieldValue = (kind, values, field) => has(values, field) ? values[field] : OPTIONAL[kind]?.[field];
+const clone = (value) => JSON.parse(JSON.stringify(value));
+
+function freeze(value) {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const item of Array.isArray(value) ? value : Object.values(value)) freeze(item);
+  }
+  return value;
+}
+
+const READ_BATCH = 32, CACHE_SCHEMA = 1, CACHE_WRITE_MS = 5000, VERIFY_MS = 15000, NONE = Object.freeze([]);
+const VERIFY_SAMPLE_FILES = 8, VERIFY_SAMPLE_EVERY = 8;
+async function inBatches(items, size, work) { for (let at = 0; at < items.length; at += size) await Promise.all(items.slice(at, at + size).map(work)); }
+const plain = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
+  && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
+function ensure(condition, message) { if (!condition) throw Object.assign(new Error(message), { code: "INVALID_ARGUMENT" }); }
+
+function text(value, max, name, nonempty = false) {
+  ensure(typeof value === "string" && value.length <= max && !value.includes("\0") && (!nonempty || value.trim().length > 0), `Invalid ${name}.`);
+}
+function array(value, max, check, name) {
+  ensure(Array.isArray(value) && value.length <= max && value.every(check) && new Set(value.map(stable)).size === value.length, `Invalid ${name}.`);
+}
+function iso(value) {
+  try { return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && new Date(value).toISOString() === value; }
+  catch { return false; }
+}
+function stampAfter(...times) {
+  const now = Date.now();
+  let floor = now;
+  for (const time of times) {
+    const ms = typeof time === "number" ? time : typeof time === "string" && time ? Date.parse(time) : NaN;
+    if (Number.isFinite(ms) && ms + 1 > floor && ms <= now + DAY) floor = ms + 1;
+  }
+  return new Date(floor).toISOString();
+}
+function date(value) {
+  try { return /^\d{4}-\d\d-\d\d$/.test(value) && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value; }
+  catch { return false; }
+}
+function stable(value) {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+  if (plain(value)) return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
+  return JSON.stringify(value);
+}
+function validId(kind, id) {
+  if (kind === "member") return validLogin(id);
+  if (["ballot", "reaction"].includes(kind)) {
+    if (typeof id !== "string") return false;
+    return UUID.test(id.slice(0, 36)) && id.slice(36, 38) === "--" && validLogin(id.slice(38));
+  }
+  return typeof id === "string" && UUID.test(id);
+}
+
+function validateFields(kind, values, full = false) {
+  ensure(has(FIELDS, kind) && plain(values), "Unknown record kind or invalid fields.");
+  ensure(Object.keys(values).every((key) => key === "owner" || FIELDS[kind].includes(key)), "Unknown record field. Update the plugin instead of dropping data.");
+  if (full) ensure(["owner", ...FIELDS[kind].filter(key => !has(OPTIONAL[kind] || {}, key) && !(kind === "comment" && [...commentRecords().AUTHORSHIP_FIELDS, ...commentRecords().PLACEMENT_FIELDS].includes(key)))].every((key) => has(values, key)), `Incomplete ${kind} record.`);
+  for (const [key, value] of Object.entries(values)) {
+    if (key === "owner") ensure(validLogin(value), "Invalid owner.");
+    else if (["label", "name", "title"].includes(key)) text(value, key === "title" ? RECORD_TITLE_MAX_CHARS : 120, key, true);
+    else if (["description", "text", "rationale", "otherText"].includes(key)) text(value, 10000, key, key === "text");
+    else if (["project", "cycle"].includes(key)) text(value, 120, key);
+    else if (key === "status") ensure((kind === "task" ? STATUSES : ["draft", "open", "closed"]).includes(value), "Invalid status.");
+    else if (key === "assignee") ensure(value === "" || validLogin(value), "Use a lowercase GitHub login for assignee.");
+    else if (key === "priority") ensure(PRIORITIES.includes(value), "Invalid priority.");
+    else if (key === "permission") ensure(PERMISSIONS.includes(value), "Invalid permission.");
+    else if (key === "editors") array(value, 100, validLogin, key);
+    else if (key === "aliases") array(value, 100, item => typeof item === "string" && item.trim() === item && item.length > 0 && item.length <= 120 && !/[\u0000-\u001f\u007f{}@\\/]/.test(item), key);
+    else if (key === "parentId") ensure(value === "" || (typeof value === "string" && UUID.test(value)), "Invalid parentId.");
+    else if (key === "labels") array(value, 30, (item) => typeof item === "string" && item.trim().length > 0 && item.length <= 60, key);
+    else if (key === "due") ensure(value === "" || date(value), "Invalid due date.");
+    else if (key === "note") ensure(value === "" || safeNotePath(value), "Unsafe linked note path.");
+    else if (key === "anchor") { if (value !== null) validateAnchor(value); }
+    else if (key === "authors") ensure(sameList(agentIdentity().normalizeAuthors(value), value), "Invalid comment authors.");
+    else if (key === "agent") { const agent = agentIdentity().normalizeAgent(value); ensure(Boolean(agent) && Object.keys(value).length === 2 && agent.harness === value.harness && agent.model === value.model, "Invalid comment agent."); }
+    else if (key === "origin") commentRecords().validateOrigin(value);
+    else if (key === "range") commentRecords().validateRange(value);
+    else if (key === "commentId") ensure(typeof value === "string" && UUID.test(value), "Invalid commentId.");
+    else if (key === "value") ensure(["like", "dislike", "neutral"].includes(value), "Invalid reaction value.");
+    else if (["taskId", "decisionId", "documentId"].includes(key)) ensure((value === "" && kind !== "ballot") || (typeof value === "string" && UUID.test(value)), `Invalid ${key}.`);
+    else if (key === "blockedBy") array(value, 100, (item) => typeof item === "string" && UUID.test(item), key);
+    else if (key === "rank") ensure(typeof value === "number" && Number.isFinite(value), "Invalid rank.");
+    else if (["archived", "allowOther", "withdrawn", "deleted", "resolved"].includes(key)) ensure(typeof value === "boolean", `Invalid ${key}.`);
+    else if (key === "options") {
+      array(value, DECISION_OPTIONS_MAX, (item) => plain(item) && Object.keys(item).length === 2 && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item.id)
+        && item.id !== "other" && typeof item.label === "string" && item.label.trim().length > 0 && item.label.length <= OPTION_LABEL_MAX_CHARS, key);
+      ensure(value.length >= 2 && new Set(value.map((item) => item.id)).size === value.length, "Use 2\u201320 distinct options.");
+    } else if (key === "mode") ensure(["single", "multiple"].includes(value), "Invalid voting mode.");
+    else if (key === "eligible") array(value, 500, validLogin, key);
+    else if (key === "quorum") ensure(Number.isInteger(value) && value >= 0 && value <= 10000, "Invalid quorum.");
+    else if (key === "closesAt") ensure(value === "" || iso(value), "Use an ISO UTC deadline.");
+    else if (key === "outcome") ensure(typeof value === "string" && (value === "" || /^[a-z0-9][a-z0-9-]{0,31}$/.test(value)), "Invalid outcome.");
+    else if (key === "choices") array(value, 21, (item) => typeof item === "string" && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item), key);
+    else if (key === "links") {
+      array(value, MAX_LINKS, (link) => plain(link) && Object.keys(link).sort().join(",") === "kind,relation,target" && typeof link.kind === "string" && has(LINK_RELATIONS, link.kind)
+        && LINK_RELATIONS[link.kind].includes(link.relation) && (link.kind === "page" ? safeNotePath(link.target) : isUuid(link.target)), key);
+      ensure(new Set(value.map((link) => `${link.kind}:${link.target}`)).size === value.length, "Link each task, page or decision only once.");
+    }
+    else if (key === "groupBy") ensure(["status", "assignee"].includes(value), "Invalid grouping.");
+    else if (key === "sortBy") ensure(["rank", "priority", "due"].includes(value), "Invalid sorting.");
+    else if (key === "filters") {
+      ensure(plain(value) && Object.keys(value).every((name) => ["assignee", "status", "priority", "label", "project", "cycle", "query"].includes(name)), "Invalid filters.");
+      Object.values(value).forEach((item) => text(item, 300, "filter"));
+    }
+  }
+  if (kind === "decision" && full) ensure(!values.outcome || values.options.some((item) => item.id === values.outcome) || (values.allowOther && values.outcome === "other"), "Outcome is not an option.");
+  if (kind === "comment") {
+    ensure(!has(values, "agent") || has(values, "authors"), "An agent's comment names its authors.");
+    const writer = has(values, "authors") ? values.authors[values.authors.length - 1] : "";
+    if (has(values, "authors")) ensure(writer !== agentIdentity().AGENT_AUTHOR && sameList(values.authors, agentIdentity().authorsFor(writer, has(values, "agent") ? values.agent : null)), "Authors are the writer, with the agent first for agent content.");
+  }
+  if (kind === "comment" && full) {
+    ensure([values.taskId, values.decisionId, values.documentId].filter(Boolean).length === 1, "A comment must belong to exactly one task, decision or document.");
+    ensure(!values.parentId || (!values.anchor && !values.resolved), "Only a root comment can have an anchor or resolved state.");
+    ensure(values.documentId && !values.parentId ? Boolean(values.anchor) : !values.anchor, "Only a document root must have an anchor.");
+    if (has(values, "authors")) ensure(values.authors[values.authors.length - 1] === values.owner, "A comment's authors end with its writer.");
+    ensure(!has(values, "range") || (values.documentId && !values.parentId && values.anchor?.kind === "range"), "Only a document root with a range anchor has a range.");
+  }
+}
+
+function validateRecord(kind, id, values) {
+  if (kind === "decision") ensure(!(values.links || []).some((link) => link.kind === "decision" && link.target === id), "A decision cannot link to itself.");
+}
+
+const ADMIN_KINDS = Object.freeze(["comment", "decision", "task"]);
+
+function adminReceiptEnvelope(receipt) {
+  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "admin,at,entity,entityId,event,owner,schema", "Invalid admin receipt.");
+  ensure(receipt.schema === VERSION && UUID.test(receipt.event) && ADMIN_KINDS.includes(receipt.entity) && validId(receipt.entity, receipt.entityId)
+    && validLogin(receipt.admin) && validLogin(receipt.owner) && receipt.admin !== receipt.owner && iso(receipt.at), "Invalid admin receipt.");
+}
+
+function envelope(event) {
+  const keys = plain(event) && has(event, "admin") ? "actor,admin,at,entity,entityId,id,parents,patch,schema" : "actor,at,entity,entityId,id,parents,patch,schema";
+  ensure(plain(event) && Object.keys(event).sort().join(",") === keys && (!has(event, "admin") || event.admin === true), "Invalid event envelope.");
+  ensure(event.schema === VERSION && UUID.test(event.id) && has(FIELDS, event.entity) && validId(event.entity, event.entityId), "Unsupported schema or invalid event ID.");
+  ensure(validLogin(event.actor) && iso(event.at), "Invalid actor or event timestamp.");
+  array(event.parents, MAX_RECORD_EVENTS, (id) => UUID.test(id) && id !== event.id, "parents");
+  validateFields(event.entity, event.patch);
+  ensure(Object.keys(event.patch).length > 0, "Empty events are not allowed.");
+}
+
+function receiptEnvelope(receipt) {
+  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "actor,at,entities,id,schema", "Invalid deletion receipt.");
+  ensure(receipt.schema === VERSION && isUuid(receipt.id) && validLogin(receipt.actor) && iso(receipt.at), "Invalid deletion receipt.");
+  array(receipt.entities, MAX_RECEIPT_ENTITIES, (item) => Array.isArray(item) && item.length === 2 && has(FIELDS, item[0]) && validId(item[0], item[1]), "deleted records");
+  ensure(receipt.entities.length > 0, "A deletion receipt must name at least one record.");
+}
+
+function flagEnvelope(flag) {
+  const keys = plain(flag) && flag.flag === "tiebreak" ? "actor,at,choice,entities,flag,id,schema" : "actor,at,entities,flag,id,schema";
+  ensure(plain(flag) && Object.keys(flag).sort().join(",") === keys, "Invalid record flag.");
+  ensure(flag.schema === VERSION && isUuid(flag.id) && validLogin(flag.actor) && iso(flag.at) && typeof flag.flag === "string" && has(FLAGGABLE, flag.flag), "Invalid record flag.");
+  ensure(Array.isArray(flag.entities) && flag.entities.length === 1 && Array.isArray(flag.entities[0]) && flag.entities[0].length === 2
+    && FLAGGABLE[flag.flag].includes(flag.entities[0][0]) && validId(flag.entities[0][0], flag.entities[0][1]), "A flag must name exactly one record of a supported kind.");
+  if (flag.flag === "tiebreak") ensure(typeof flag.choice === "string" && OPTION_ID.test(flag.choice), "Invalid record flag.");
+}
+
+const TEAM_KEYS = Object.freeze(["schema", "tieBreaker", "decisionFormat", "decisionFormatBy", "decisionFormatAt", "changedBy", "changedAt"]);
+const TEAM_DEFAULTS = Object.freeze({ tieBreaker: "", decisionFormat: 1, decisionFormatBy: "", decisionFormatAt: "", changedBy: "", changedAt: "" });
+
+function validateTeam(value) {
+  ensure(plain(value) && Object.keys(value).every((key) => TEAM_KEYS.includes(key)) && ["schema", "tieBreaker", "decisionFormat"].every((key) => has(value, key)) && value.schema === VERSION,
+    "Team settings need schema 1, tieBreaker and decisionFormat, and no other keys.");
+  ensure((value.tieBreaker === "" || validLogin(value.tieBreaker)) && (value.decisionFormat === 1 || value.decisionFormat === 2),
+    "Use a lowercase GitHub login or an empty text for tieBreaker, and 1 or 2 for decisionFormat.");
+  const by = has(value, "decisionFormatBy"), at = has(value, "decisionFormatAt");
+  ensure((value.decisionFormat === 2 ? by && at : by === at) && (!by || validLogin(value.decisionFormatBy)) && (!at || iso(value.decisionFormatAt)),
+    "Decision format 2 names who switched it on and when (decisionFormatBy, decisionFormatAt).");
+  const changed = has(value, "changedBy");
+  ensure(changed === has(value, "changedAt") && (!changed || (validLogin(value.changedBy) && iso(value.changedAt))),
+    "Team settings name who changed them last and when together (changedBy, changedAt).");
+  return { tieBreaker: value.tieBreaker, decisionFormat: value.decisionFormat, decisionFormatBy: by ? value.decisionFormatBy : "", decisionFormatAt: at ? value.decisionFormatAt : "",
+    changedBy: changed ? value.changedBy : "", changedAt: changed ? value.changedAt : "" };
+}
+
+function teamOf(value) {
+  const team = plain(value) ? value : {};
+  return { tieBreaker: validLogin(team.tieBreaker) ? team.tieBreaker : "", decisionFormat: team.decisionFormat === 2 ? 2 : 1 };
+}
+
+const BUILD = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
+function validateDevice(value, file) {
+  ensure(plain(value) && Object.keys(value).sort().join(",") === "at,build,decisionFormat,device,login,schema" && value.schema === VERSION
+    && validLogin(value.login) && isUuid(value.device) && typeof value.build === "string" && BUILD.test(value.build)
+    && Number.isSafeInteger(value.decisionFormat) && value.decisionFormat >= 1 && value.decisionFormat <= 1000 && iso(value.at), "Invalid device readiness record.");
+  ensure(file === `${value.login}--${value.device}.json`, "A device readiness file must be named <login>--<device>.json.");
+  return value;
+}
+
+function project(kind, id, events) {
+  ensure(events.length <= MAX_SAFE_EVENTS, RECORD_LEFT_OUT);
+  const byId = new Map(events.map((event) => [event.id, event]));
+  const roots = events.filter((event) => !event.parents.length).sort((a, b) => a.id.localeCompare(b.id));
+  ensure(roots.length > 0 && (roots.length === 1 || ["member", "ballot", "reaction"].includes(kind)), "Missing or ambiguous record creation.");
+  const root = roots[0];
+  const owner = root.actor;
+  for (const genesis of roots) {
+    ensure(genesis.patch.owner === genesis.actor && genesis.actor === owner, "Creation owner must equal its actor and agree across devices.");
+    validateFields(kind, genesis.patch, true);
+    if (kind === "comment" && genesis.patch.documentId) ensure(genesis.patch.parentId ? genesis.patch.documentId !== id : genesis.patch.documentId === id, "Document topic identity must reference its root comment.");
+    if (kind === "ballot") ensure(genesis.patch.decisionId === root.patch.decisionId, "Concurrent ballots must reference the same decision.");
+    if (kind === "reaction") ensure(genesis.patch.commentId === root.patch.commentId, "Concurrent reactions must reference the same comment.");
+  }
+  const children = new Map(), waiting = new Map();
+  for (const event of events) {
+    for (const parentId of event.parents) {
+      ensure(byId.has(parentId), `Missing causal parent ${parentId}. Finish Git sync before writing.`);
+      if (!children.has(parentId)) children.set(parentId, []);
+      children.get(parentId).push(event);
+    }
+    waiting.set(event.id, event.parents.length);
+  }
+  const order = [], ready = events.filter((event) => !event.parents.length);
+  while (ready.length) {
+    const event = ready.pop();
+    order.push(event);
+    for (const child of children.get(event.id) || []) { waiting.set(child.id, waiting.get(child.id) - 1); if (!waiting.get(child.id)) ready.push(child); }
+  }
+  ensure(order.length === events.length, "Cyclic event history.");
+  for (const event of events) {
+    const admin = event.admin === true;
+    if (admin) ensure(event.parents.length > 0 && ADMIN_KINDS.includes(kind), "Invalid admin event.");
+    if (kind !== "task") {
+      if (kind === "decision" && event.actor !== owner && !admin) {
+        const ancestors = causalAncestors(event, byId);
+        const { values: ancestorValues, conflicts: ancestorConflicts } = ancestors.size
+          ? reduceSnapshot(kind, order.filter((item) => ancestors.has(item)), children, ancestors)
+          : { values: {}, conflicts: {} };
+        ensure(canTransitionReviewDecision(ancestorValues, event.actor, event.patch, ancestorConflicts), `Only the owner may write ${kind} history.`);
+      } else {
+        ensure(event.actor === owner || (admin && (kind !== "comment" || Object.keys(event.patch).every((field) => field === "resolved" || authorshipFields(kind).includes(field)))), `Only the owner may write ${kind} history.`);
+      }
+    }
+    if (kind === "member") ensure(id === event.actor, "Member identity mismatch.");
+    if (kind === "ballot") ensure(id === `${root.patch.decisionId}--${event.actor}`, "Ballot identity mismatch.");
+    if (kind === "reaction") ensure(id === `${root.patch.commentId}--${event.actor}`, "Reaction identity mismatch.");
+    if (event.parents.length) {
+      ensure(!has(event.patch, "owner"), "Owner is immutable.");
+      for (const field of frozenFields(kind)) if (has(event.patch, field)) ensure(stable(event.patch[field]) === stable(fieldValue(kind, root.patch, field)), `${field} is immutable.`);
+      if (kind === "task" && ["permission", "editors"].some(field => has(event.patch, field))) ensure(event.actor === owner || admin, "Only the owner can change permissions.");
+    }
+  }
+  const allParents = new Set(events.flatMap((event) => event.parents));
+  const heads = events.filter((event) => !allParents.has(event.id)).map((event) => event.id).sort();
+  const { values, conflicts } = reduceSnapshot(kind, order, children, null);
+  if (!Object.keys(conflicts).length) { validateFields(kind, values, true); validateRecord(kind, id, values); }
+  return { kind, id, values, heads, conflicts, history: [...events].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)) };
+}
+
+const REVIEW_OPTION_IDS = REVIEW_OPTIONS.map((option) => option.id).join(",");
+const REVIEW_TRANSITION_FIELDS = Object.freeze(["status", "outcome"]);
+const REVIEW_CLOSE_OUTCOMES = Object.freeze(["approve", "revise"]);
+const REVIEW_PROTECTED_METADATA = Object.freeze(["owner", "title", "options", "allowOther", "eligible", "permission", "editors"]);
+const isReviewDecision = (values) => String(values?.title || "").startsWith("\u5ba1\u9605\uff1a") && (values?.options || []).map((option) => option.id).join(",") === REVIEW_OPTION_IDS;
+
+function canTransitionReviewDecision(values, actor, patch, conflicts = {}) {
+  if (!values || !validLogin(actor) || !plain(patch)) return false;
+  if (REVIEW_PROTECTED_METADATA.some((field) => has(conflicts, field))) return false;
+  if (!isReviewDecision(values) || values.allowOther !== false) return false;
+  const keys = Object.keys(patch);
+  if (!keys.length || !keys.every((field) => REVIEW_TRANSITION_FIELDS.includes(field))) return false;
+  const eligible = Array.isArray(values.eligible) && values.eligible.includes(actor);
+  if (patch.status === "closed") return REVIEW_CLOSE_OUTCOMES.includes(patch.outcome) && eligible;
+  if (patch.status === "open") return (!has(patch, "outcome") || patch.outcome === "") && (eligible || canEdit({ values, conflicts: {} }, actor, { admin: false }));
+  return false;
+}
+
+function causalAncestors(event, byId) {
+  const seen = new Set();
+  const queue = [...event.parents];
+  while (queue.length) {
+    const parent = byId.get(queue.pop());
+    if (!parent || seen.has(parent)) continue;
+    seen.add(parent);
+    for (const parentId of parent.parents) queue.push(parentId);
+  }
+  return seen;
+}
+
+function reduceSnapshot(kind, ordered, children, include) {
+  const below = new Map();
+  for (let index = ordered.length - 1; index >= 0; index--) {
+    const current = ordered[index];
+    const fields = new Set();
+    for (const child of children.get(current.id) || []) {
+      if (include && !include.has(child)) continue;
+      for (const field of Object.keys(child.patch)) fields.add(field);
+      for (const field of below.get(child.id)) fields.add(field);
+    }
+    below.set(current.id, fields);
+  }
+  const values = {};
+  const conflicts = {};
+  for (const field of ["owner", ...FIELDS[kind]]) {
+    const latest = authorshipFields(kind).includes(field) ? ordered.filter((event) => !event.parents.length && has(event.patch, field)) : ordered.filter((event) => has(event.patch, field) && !below.get(event.id).has(field));
+    const distinct = new Set(latest.map((event) => stable(event.patch[field])));
+    if (distinct.size === 1) values[field] = clone(latest[0].patch[field]);
+    else if (distinct.size > 1) conflicts[field] = latest.sort((a, b) => a.id.localeCompare(b.id)).map((event) => ({ value: clone(event.patch[field]), event: event.id, actor: event.actor, at: event.at }));
+  }
+  for (const [field, value] of Object.entries(OPTIONAL[kind] || {})) if (!has(values, field) && !has(conflicts, field)) values[field] = clone(value);
+  return { values, conflicts };
+}
+const byId = (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+const keyOf = (event) => `${event.entity}/${event.entityId}`;
+const splitKey = (key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)];
+const namesOf = (value) => value === undefined ? [] : Array.isArray(value) ? value : [value];
+
+function causalOrder(events) {
+  const index = new Map(events.map((event) => [event.id, event])), done = new Set(), order = [];
+  for (const start of events) {
+    if (done.has(start.id)) continue;
+    done.add(start.id);
+    const stack = [{ event: start, next: 0 }];
+    while (stack.length) {
+      const top = stack[stack.length - 1];
+      if (top.next < top.event.parents.length) {
+        const parent = index.get(top.event.parents[top.next++]);
+        if (parent && !done.has(parent.id)) { done.add(parent.id); stack.push({ event: parent, next: 0 }); }
+      } else { order.push(top.event); stack.pop(); }
+    }
+  }
+  return order;
+}
+
+const retireOrder = (events) => causalOrder(events).reverse();
+
+module.exports = {
+  ROOT_OF, LEGACY_ROOT, PURGED_OF, PURGEABLE, FLAGS_OF, FLAGGABLE, TEAM_OF, DEVICES_OF, ADMIN_OF, PACKS_OF,
+  DECISION_FORMAT, EDITING_OFF, TIEBREAK_IGNORED, ARCHIVED, ADMIN_WORDS, ADMIN_RECEIPT_SKIPPED,
+  eventPath, parentOf, monthFolder, assertCanEdit, PERMISSIONS,
+  VERSION, RECORD_TITLE_MAX_CHARS, DECISION_OPTIONS_MAX, OPTION_LABEL_MAX_CHARS, MAX_ACTIVE_EVENTS, MAX_RECEIPT_ENTITIES, MAX_RECORD_EVENTS, MAX_SAFE_EVENTS, MAX_BYTES,
+  MAX_PACK_EVENTS, MAX_PACK_BYTES, MAX_INDEX_BYTES, DAY,
+  PACK_MISSING, INVALID_PACK, INVALID_REQUEST, ACTIVE_FULL, RECORD_FULL, RECORD_LEFT_OUT, PACK_SKIPPED, PACKS_IGNORED,
+  UUID, isUuid, STATUSES, PRIORITIES, FIELDS, OPTIONAL, DEFINITION, RECHECK_FIELDS, TALLY_FIELDS,
+  EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, frozenFields, OPTION_ID, LINK_RELATIONS, MAX_LINKS,
+  has, fieldValue, clone, freeze, READ_BATCH, CACHE_SCHEMA, CACHE_WRITE_MS, VERIFY_MS, VERIFY_SAMPLE_FILES, VERIFY_SAMPLE_EVERY, NONE, inBatches,
+  plain, ensure, validLogin, text, array, iso, stampAfter, date, stable, validId, safeNotePath, safePath,
+  validateFields, validateRecord, ADMIN_KINDS, adminReceiptEnvelope, envelope, receiptEnvelope, flagEnvelope,
+  TEAM_KEYS, TEAM_DEFAULTS, validateTeam, teamOf, BUILD, validateDevice, project,
+  REVIEW_OPTION_IDS, isReviewDecision, canTransitionReviewDecision, byId, keyOf, splitKey, namesOf, causalOrder, retireOrder,
+};
+
+},
+"orbit-core/collab/comment-records.js": (module, exports) => {
+"use strict";
+
+const KINDS = Object.freeze(["frontmatter", "heading", "paragraph", "list", "item", "code", "math", "table", "callout", "quote", "embed", "rule", "footnote", "html", "comment"]);
+const MAX_HEADINGS = 6, MAX_TITLE = 120, SIGNATURE_SIZE = 16;
+const QUOTE_MAX = 1000, END_TEXT = 48, MAX_OFFSET = 1048576;
+const ORIGIN_STATES = Object.freeze(["range", "document", "detached"]);
+const MODES = Object.freeze(["text", "structure"]);
+const HASH = /^[0-9a-f]{64}$/, BLOB = /^[0-9a-f]{40}$/;
+const ORIGIN_KEYS = "block,endLine,from,headings,length,line,quote,state,to,version";
+const RANGE_KEYS = "anchor,end,length,mode,start,structure";
+const END_KEYS = "block,context,inner,line,offset,quote";
+const END_BLOCK_KEYS = "headings,index,kind,ordinal";
+const STRUCTURE_KEYS = "count,head,headings,index,info,kind,level,lines,ordinal,signature,size,tail";
+const BLOCKS = new Set([...KINDS, "document"]);
+const AUTHORSHIP_FIELDS = Object.freeze(["authors", "agent"]), PLACEMENT_FIELDS = Object.freeze(["origin", "range"]);
+
+const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const keysOf = value => Object.keys(value).sort().join(",");
+const offset = value => Number.isInteger(value) && value >= 0 && value <= MAX_OFFSET;
+const shortText = (value, max) => typeof value === "string" && value.length <= max && !value.includes("\0");
+const headingList = value => Array.isArray(value) && value.length <= MAX_HEADINGS && value.every(item => shortText(item, MAX_TITLE));
+
+function validateOrigin(value) {
+  const fail = () => { throw new Error("Invalid comment origin."); };
+  if (!plain(value) || keysOf(value) !== ORIGIN_KEYS || !plain(value.version) || keysOf(value.version) !== "blob,hash") fail();
+  if (!HASH.test(value.version.hash) || !BLOB.test(value.version.blob) || !ORIGIN_STATES.includes(value.state)) fail();
+  if (!shortText(value.quote, QUOTE_MAX + 2) || ![value.length, value.from, value.to, value.line, value.endLine].every(offset) || value.to < value.from || value.endLine < value.line) fail();
+  if (!headingList(value.headings) || !BLOCKS.has(value.block)) fail();
+  if (value.state === "range" ? !value.quote || value.length < 1 : value.quote || value.length || value.from || value.to) fail();
+  return value;
+}
+
+function validEnd(value) {
+  return plain(value) && keysOf(value) === END_KEYS && offset(value.offset) && offset(value.line) && offset(value.inner) && shortText(value.quote, END_TEXT) && shortText(value.context, END_TEXT)
+    && plain(value.block) && keysOf(value.block) === END_BLOCK_KEYS && BLOCKS.has(value.block.kind) && headingList(value.block.headings) && offset(value.block.index) && offset(value.block.ordinal);
+}
+
+function validStructure(value) {
+  return plain(value) && keysOf(value) === STRUCTURE_KEYS && KINDS.includes(value.kind) && headingList(value.headings) && [value.index, value.count, value.ordinal, value.level, value.size, value.lines].every(offset)
+    && shortText(value.info, 40) && shortText(value.head, 64) && shortText(value.tail, 64) && Array.isArray(value.signature) && (value.signature.length === 0 || value.signature.length === SIGNATURE_SIZE)
+    && value.signature.every(item => Number.isInteger(item) && item >= 0 && item <= 0xffffffff);
+}
+
+function validateRange(value) {
+  if (!plain(value) || keysOf(value) !== RANGE_KEYS || !HASH.test(value.anchor) || !MODES.includes(value.mode) || !offset(value.length) || value.length < 1
+    || !validEnd(value.start) || !validEnd(value.end) || value.end.offset - value.start.offset !== value.length
+    || (value.mode === "structure" ? !validStructure(value.structure) : value.structure !== null)) throw new Error("Invalid comment range.");
+  return value;
+}
+
+module.exports = { KINDS, MAX_HEADINGS, MAX_TITLE, SIGNATURE_SIZE, QUOTE_MAX, END_TEXT, MAX_OFFSET, AUTHORSHIP_FIELDS, PLACEMENT_FIELDS, ORIGIN_STATES, MODES, validateOrigin, validateRange };
+
+},
+"orbit-core/collab/agent-identity.js": (module, exports) => {
+"use strict";
+
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+
+const AGENT_AUTHOR = "agent";
+const AGENT_TEXT_MAX = 40;
+const AGENT_KEYS = Object.freeze(["harness", "model"]);
+const REFUSED = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}@\u{FF20}\u{FE6B}]/u;
+const SPACES = /\p{Zs}+/gu;
+const INVALID_AGENT = "Name the agent as {harness, model}: two texts of 1 to 40 characters each, without line breaks, control characters or @.";
+const INVALID_AUTHORS = "Give authors as a list of member logins with at most one \"agent\" and at least one member.";
+const AUTHORS_MAX = 32;
+
+function agentText(value) {
+  if (typeof value !== "string" || REFUSED.test(value)) return null;
+  const text = value.normalize("NFC").replace(SPACES, " ").trim();
+  const length = [...text].length;
+  return length >= 1 && length <= AGENT_TEXT_MAX && !REFUSED.test(text) ? text : null;
+}
+
+function normalizeAgent(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const keys = Object.keys(value);
+  if (keys.length !== AGENT_KEYS.length || !AGENT_KEYS.every(key => Object.hasOwn(value, key))) return null;
+  const harness = agentText(value.harness), model = agentText(value.model);
+  return harness && model ? Object.freeze({ harness, model }) : null;
+}
+
+function validateAgent(value) {
+  const agent = normalizeAgent(value);
+  if (!agent) throw Object.assign(new Error(INVALID_AGENT), { code: "INVALID_ARGUMENT" });
+  return agent;
+}
+
+function agentLabel(agent) {
+  const known = normalizeAgent(agent);
+  return known ? `${known.harness}/${known.model}` : "";
+}
+
+function sameAgent(a, b) {
+  const left = normalizeAgent(a), right = normalizeAgent(b);
+  return Boolean(left && right && left.harness === right.harness && left.model === right.model);
+}
+
+function authorLogin(value) {
+  if (typeof value !== "string") return null;
+  const login = value.trim().replace(/^@/, "").toLowerCase();
+  return validLogin(login) ? login : null;
+}
+
+function normalizeAuthors(value) {
+  if (!Array.isArray(value) || !value.length || value.length > AUTHORS_MAX) return null;
+  const list = [];
+  for (const item of value) {
+    const login = authorLogin(item);
+    if (!login) return null;
+    if (!list.includes(login)) list.push(login);
+  }
+  return list.some(login => login !== AGENT_AUTHOR) ? Object.freeze(list) : null;
+}
+
+function validateAuthors(value) {
+  const authors = normalizeAuthors(value);
+  if (!authors) throw Object.assign(new Error(INVALID_AUTHORS), { code: "INVALID_ARGUMENT" });
+  return authors;
+}
+
+function authorsFor(operator, agent = null) {
+  if (!validLogin(operator) || operator === AGENT_AUTHOR) throw Object.assign(new Error("The operator must be a member's login."), { code: "INVALID_ARGUMENT" });
+  return Object.freeze(normalizeAgent(agent) ? [AGENT_AUTHOR, operator] : [operator]);
+}
+
+function authorsOf(authors, owner = "") {
+  const known = normalizeAuthors(authors);
+  if (known) return known;
+  return validLogin(owner) && owner !== AGENT_AUTHOR ? Object.freeze([owner]) : Object.freeze([]);
+}
+
+const agentAuthored = authors => Array.isArray(authors) && authors.includes(AGENT_AUTHOR);
+const memberAuthors = authors => (Array.isArray(authors) ? authors.filter(login => login !== AGENT_AUTHOR && validLogin(login)) : []);
+
+function agentTags(agent, operators = "") {
+  const known = normalizeAgent(agent);
+  if (!known && !agentAuthored(operators)) return [];
+  const tags = [...(known ? [{ kind: "model", text: `@${known.harness}/${known.model}` }] : []), { kind: "agent", text: "@Agent" }];
+  const people = Array.isArray(operators) ? memberAuthors(operators) : typeof operators === "string" && operators && validLogin(operators) && operators !== AGENT_AUTHOR ? [operators] : [];
+  for (const login of people) tags.push({ kind: "operator", text: `@${login}`, login });
+  return tags;
+}
+
+function agentLine(agent, operators = "") {
+  return agentTags(agent, operators).map(tag => tag.text).join(" ");
+}
+
+module.exports = { AGENT_AUTHOR, AGENT_TEXT_MAX, INVALID_AGENT, INVALID_AUTHORS, normalizeAgent, validateAgent, agentLabel, sameAgent, normalizeAuthors, validateAuthors, authorsFor, authorsOf, agentAuthored, memberAuthors, agentTags, agentLine };
+
+},
+"orbit-core/collab/review-state.js": (module, exports) => {
+"use strict";
+const { loginList } = __orbitUse("orbit-core/collab/mentions.js");
+const { documentAuthors } = __orbitUse("orbit-core/collab/document-metadata.js");
+const { span } = __orbitUse("orbit-core/collab/properties.js");
+
+const STATES = Object.freeze(["pending", "changes-requested", "revised", "approved"]);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const MARKER = "> [!danger] Agent \u64b0\u5199";
+const CALLOUT = /^> \[!(danger|warning|info|success)(?:\|orbit-review-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}))?\][ \t]*Agent \u64b0\u5199/;
+const CALLOUT_TYPES = Object.freeze({ pending: "danger", "changes-requested": "warning", revised: "info", approved: "success" });
+const TYPE_STATES = Object.freeze({ danger: "pending", warning: "changes-requested", info: "revised", success: "approved" });
+const BANNERS = Object.freeze({
+  pending: who => `\u5f85 ${who} \u5ba1\u9605`, "changes-requested": who => `${who} \u8981\u6c42\u4fee\u6539`,
+  revised: who => `\u5df2\u4fee\u6539\uff0c\u5f85 ${who} \u590d\u5ba1`, approved: who => `${who} \u5df2\u5ba1\u9605\u901a\u8fc7`,
+});
+const OPTIONS = Object.freeze([{ id: "approve", label: "\u901a\u8fc7" }, { id: "revise", label: "\u9700\u4fee\u6539" }]);
+const HELD_VERDICT_TEXT = "One verdict cannot be read on this device; the review waits for it.";
+const MOVES = Object.freeze({ pending: ["approved", "changes-requested"], revised: ["approved", "changes-requested"],
+  "changes-requested": ["revised", "approved"], approved: ["pending"] });
+const VERDICTS = ["approved", "changes-requested", "pending"];
+const CLOSED_STATES = Object.freeze({ approve: "approved", revise: "changes-requested" });
+
+function legacyReview(frontmatter) {
+  return Boolean(frontmatter) && frontmatter.origin === "agent" && Object.hasOwn(frontmatter, "orbit_reviewers");
+}
+function reviewersOf(frontmatter) {
+  if (!frontmatter) return [];
+  const own = Object.hasOwn(frontmatter, "Reviewer") ? loginList(frontmatter.Reviewer) : [];
+  return (own.length ? own : loginList(frontmatter.orbit_reviewers)).filter(login => login !== "agent");
+}
+function bodyStart(raw) {
+  const front = span(raw);
+  const eol = front?.eol || (raw.includes("\r\n") ? "\r\n" : "\n");
+  const afterClose = front ? (raw.slice(front.to).match(/^\r?\n/)?.[0]?.length || 0) : 0;
+  return { front, eol, afterClose, start: front ? front.to + afterClose : 0 };
+}
+function readCallout(raw) {
+  if (typeof raw !== "string") return null;
+  const { start } = bodyStart(raw), body = raw.slice(start), lead = /^(?:[ \t]*\r?\n)*/.exec(body)[0], rest = body.slice(lead.length);
+  const end = rest.search(/\r?\n/), first = end < 0 ? rest : rest.slice(0, end);
+  const match = CALLOUT.exec(first);
+  return match ? { type: match[1], state: TYPE_STATES[match[1]], decisionId: match[2] || "", line: first } : null;
+}
+function replay(decision, ballots = []) {
+  const steps = [];
+  for (const event of decision?.history || []) {
+    const patch = event.patch || {};
+    if (!event.parents?.length) steps.push({ at: event.at, kind: "created" });
+    else if (patch.status === "closed") steps.push({ at: event.at, kind: "closed", outcome: patch.outcome || "" });
+    else if (patch.status === "open") steps.push({ at: event.at, kind: "opened" });
+  }
+  for (const ballot of ballots) {
+    for (const event of ballot.history || []) {
+      if (!Object.hasOwn(event.patch || {}, "choices")) continue;
+      const choice = (event.patch.choices || [])[0] || "";
+      if (choice) steps.push({ at: event.at, kind: "ballot", choice });
+    }
+  }
+  steps.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  let state = "pending", round = 1, start = "pending";
+  for (const step of steps) {
+    if (step.kind === "ballot" && step.choice === "revise" && state !== "approved") state = "changes-requested";
+    else if (step.kind === "closed") state = CLOSED_STATES[step.outcome] || state;
+    else if (step.kind === "opened") {
+      if (state === "approved") { state = "pending"; round += 1; }
+      else if (state === "changes-requested") { state = "revised"; round += 1; }
+      start = state;
+    }
+  }
+  if (decision?.values?.status === "closed" && decision.values.outcome === "approve") state = "approved";
+  return { state, round, start };
+}
+function roundAt(decision, ballots = [], at = Infinity) {
+  const limit = typeof at === "number" ? at : Date.parse(at), early = event => !(Date.parse(event?.at) > limit);
+  return replay({ ...decision, values: {}, history: (decision?.history || []).filter(early) },
+    (ballots || []).map(ballot => ({ ...ballot, history: (ballot?.history || []).filter(early) }))).round;
+}
+function reviewState(frontmatter, { decision = null, ballots = [], callout = null, held = 0 } = {}) {
+  if (!frontmatter) return null;
+  const reviewers = reviewersOf(frontmatter);
+  if (!reviewers.length) return null;
+  if (legacyReview(frontmatter)) {
+    const declared = STATES.includes(frontmatter.orbit_review) ? frontmatter.orbit_review : "";
+    const open = frontmatter.status === "review";
+    if (!open && !declared) return null;
+    let state = "approved";
+    if (open) state = declared && declared !== "approved" ? declared : "pending";
+    const decisionId = typeof frontmatter.orbit_review_decision === "string" && UUID.test(frontmatter.orbit_review_decision) ? frontmatter.orbit_review_decision : "";
+    const round = Number.isSafeInteger(frontmatter.orbit_review_round) && frontmatter.orbit_review_round > 0 ? frontmatter.orbit_review_round : 1;
+    return { state, reviewers, decisionId, round, authors: documentAuthors(frontmatter) };
+  }
+  if (decision) {
+    const { state, round, start } = replay(decision, ballots);
+    if (held > 0) return { state: start, reviewers, decisionId: decision.id, round, authors: documentAuthors(frontmatter), incomplete: true, held };
+    return { state, reviewers, decisionId: decision.id, round, authors: documentAuthors(frontmatter) };
+  }
+  if (callout?.state) return { state: callout.state, reviewers, decisionId: callout.decisionId || "", round: 1, authors: documentAuthors(frontmatter) };
+  return null;
+}
+function reviewRequester(info, decision, ballot) {
+  if (!info || !decision?.values || decision.archived || Object.keys(decision.conflicts || {}).length) return "";
+  const owner = decision.values.owner;
+  if (typeof owner !== "string" || !owner) return "";
+  const tagged = /\s\u00b7\s@([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)$/.exec(String(decision.values.rationale || "").trim())?.[1] || "";
+  if (tagged && tagged === owner) return owner;
+  if (!info.reviewers.includes(owner)) return owner;
+  const created = Date.parse(decision.history?.[0]?.at || ""), voted = Date.parse(ballot?.history?.[0]?.at || "");
+  return Number.isFinite(created) && (!Number.isFinite(voted) || voted - created > 60000) ? owner : "";
+}
+function waitsFor(info, actor, requester = "") {
+  return __orbitUse("orbit-core/collab/review-waits.js").waitsFor(info, actor, requester);
+}
+function canStepReview(info, to, actor, { requester = "", canEditPage = false } = {}) {
+  if (!info || !actor || !MOVES[info.state]?.includes(to)) return false;
+  if (to === "pending" && info.state === "approved") {
+    return info.reviewers.includes(actor)
+      || info.authors.includes(actor)
+      || (!info.authors.length && Boolean(requester) && requester === actor)
+      || Boolean(canEditPage);
+  }
+  if (to === "revised" && info.state === "changes-requested") {
+    return info.authors.includes(actor)
+      || (!info.authors.length && (requester ? requester === actor : Boolean(canEditPage)));
+  }
+  return info.reviewers.includes(actor);
+}
+function bannerLine(state, reviewers, actor = "", decisionId = "", { legacy = false } = {}) {
+  const who = ["pending", "revised"].includes(state) || !actor ? reviewers.join("\u3001") : actor;
+  if (legacy) return `${MARKER} \u00b7 ${BANNERS[state](who)}`;
+  const hook = UUID.test(decisionId || "") ? `|orbit-review-${decisionId}` : "";
+  return `> [!${CALLOUT_TYPES[state] || "danger"}${hook}] Agent \u64b0\u5199 \u00b7 ${BANNERS[state](who)}`;
+}
+function legacyPatch(state, round, decisionId) {
+  return { orbit_review: state, ...(state === "revised" || state === "pending" ? { orbit_review_round: round + 1 } : {}),
+    ...(UUID.test(decisionId || "") ? { orbit_review_decision: decisionId } : {}), status: state === "approved" ? undefined : "review" };
+}
+function recolor(raw, state, decisionId) {
+  const callout = readCallout(raw);
+  if (!callout || !CALLOUT_TYPES[state]) return raw;
+  const hook = UUID.test(decisionId || "") ? `|orbit-review-${decisionId}` : "";
+  return withBanner(raw, callout.line.replace(/^> \[![^\]]*\]/, `> [!${CALLOUT_TYPES[state]}${hook}]`));
+}
+function withBanner(raw, line) {
+  const { front, eol, afterClose, start } = bodyStart(raw);
+  const body = raw.slice(start), lead = /^(?:[ \t]*\r?\n)*/.exec(body)[0], rest = body.slice(lead.length);
+  const end = rest.search(/\r?\n/), first = end < 0 ? rest : rest.slice(0, end);
+  if (CALLOUT.test(first)) return raw.slice(0, start) + lead + line + rest.slice(first.length);
+  const gap = front && afterClose === 0 ? eol + eol : (lead || eol);
+  return `${raw.slice(0, start)}${gap}${line}${eol}${eol}${rest}`;
+}
+
+module.exports = { HELD_VERDICT_TEXT, reviewState, reviewersOf, legacyReview, readCallout, replay, roundAt, reviewRequester, waitsFor, canStepReview, bannerLine, withBanner, legacyPatch, recolor,
+  STATES, MOVES, VERDICTS, MARKER, CALLOUT, CALLOUT_TYPES, OPTIONS };
+
+},
+"orbit-core/collab/review-waits.js": (module, exports) => {
+"use strict";
+
+function waitsFor(info, actor, requester = "") {
+  if (!info || !actor) return false;
+  if (info.state === "pending" || info.state === "revised") return info.reviewers.includes(actor);
+  return info.state === "changes-requested" && (info.authors.includes(actor) || (!info.authors.length && requester === actor));
+}
+
+module.exports = { waitsFor };
+
+},
+"orbit-collab-core/reference-graph.js": (module, exports) => {
+"use strict";
+
+const CATEGORIES = Object.freeze(["tasks", "chain", "decisions", "reviews", "comments", "mentions", "notifications", "reminders", "attachments", "background"]);
+const DOCUMENT_STATES = Object.freeze(["live", "archived", "deleted", "missing"]);
+const RECORD_STATES = Object.freeze(["active", "archived", "hidden"]);
+const CHOICES = Object.freeze(["keep", "archive", "delete"]);
+const WRITTEN = Object.freeze(["person", "derived"]);
+const MAX_RECORDS = 500000;
+
+const keyOf = (kind, id) => kind + ":" + id;
+const pathKey = path => typeof path === "string" ? path.normalize("NFC") : "";
+const within = (path, folder) => path === folder || path.startsWith(folder + "/");
+
+function add(map, key, value) {
+  const set = map.get(key);
+  if (set) set.add(value); else map.set(key, new Set([value]));
+}
+
+function uniqueKeys(list, normalize) {
+  const out = [];
+  const seen = new Set();
+  for (const item of Array.isArray(list) ? list : []) {
+    const key = normalize(item);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(key);
+  }
+  return out;
+}
+
+function documentNode(doc) {
+  const key = pathKey(doc?.path);
+  if (!key) return null;
+  return Object.freeze({
+    key, path: doc.path, state: DOCUMENT_STATES.includes(doc.state) ? doc.state : "missing",
+    attachment: doc.attachment === true, title: typeof doc.title === "string" ? doc.title : "",
+    owner: typeof doc.owner === "string" ? doc.owner : "", managed: doc.managed === true,
+  });
+}
+
+function recordNode(record) {
+  if (!record || typeof record.kind !== "string" || !record.kind || typeof record.id !== "string" || !record.id) return null;
+  const key = keyOf(record.kind, record.id);
+  const home = record.home && pathKey(record.home.path) ? Object.freeze({ key: pathKey(record.home.path), path: record.home.path, subject: record.home.subject !== false }) : null;
+  const refs = uniqueKeys(record.refs, pathKey).filter(ref => !home || ref !== home.key || !home.subject);
+  const chain = uniqueKeys(record.chain, item => typeof item === "string" ? item : item && item.kind && item.id ? keyOf(item.kind, item.id) : "").filter(item => item !== key);
+  const of = typeof record.of === "string" ? record.of : record.of && record.of.kind && record.of.id ? keyOf(record.of.kind, record.of.id) : "";
+  return Object.freeze({
+    key, kind: record.kind, id: record.id,
+    category: CATEGORIES.includes(record.category) ? record.category : "background",
+    title: typeof record.title === "string" ? record.title : "",
+    owner: typeof record.owner === "string" ? record.owner : "",
+    people: Object.freeze(uniqueKeys(record.people, item => typeof item === "string" ? item : "")),
+    state: RECORD_STATES.includes(record.state) ? record.state : "active",
+    status: typeof record.status === "string" ? record.status : "",
+    written: WRITTEN.includes(record.written) ? record.written : "person",
+    home, refs: Object.freeze(refs), chain: Object.freeze(chain), of: of && of !== key ? of : "",
+    pinned: record.pinned === true,
+    may: Object.freeze({
+      keep: record.may?.keep !== false, archive: record.may?.archive !== false, delete: record.may?.delete === true,
+      rescue: record.may?.rescue === true,
+    }),
+    incharge: typeof record.incharge === "string" ? record.incharge : "",
+    detail: record.detail && typeof record.detail === "object" ? Object.freeze({ ...record.detail }) : null,
+  });
+}
+
+function buildGraph({ documents = [], records = [], links = [], uses = [] } = {}) {
+  const docs = new Map();
+  for (const doc of documents) {
+    const node = documentNode(doc);
+    if (node) docs.set(node.key, node);
+  }
+  const nodes = new Map();
+  for (const record of records) {
+    if (nodes.size >= MAX_RECORDS) break;
+    const node = recordNode(record);
+    if (node && !nodes.has(node.key)) nodes.set(node.key, node);
+  }
+  const pointersTo = new Map(), homesOf = new Map(), downstream = new Map(), upstream = new Map(), dependents = new Map();
+  for (const node of nodes.values()) {
+    if (node.home) add(homesOf, node.home.key, node.key);
+    for (const ref of pointersOf(node)) add(pointersTo, ref, node.key);
+    for (const next of node.chain) {
+      add(downstream, node.key, next);
+      add(upstream, next, node.key);
+    }
+    if (node.of) add(dependents, node.of, node.key);
+  }
+  const linksIn = new Map(), linksOut = new Map();
+  for (const link of links) {
+    const from = pathKey(link?.from), to = pathKey(link?.to);
+    if (!from || !to || from === to) continue;
+    add(linksIn, to, from);
+    add(linksOut, from, to);
+  }
+  const usersOf = new Map(), usesOf = new Map();
+  for (const use of uses) {
+    const from = pathKey(use?.from), to = pathKey(use?.to);
+    if (!from || !to || from === to) continue;
+    add(usersOf, to, from);
+    add(usesOf, from, to);
+  }
+  return Object.freeze({ docs, nodes, pointersTo, homesOf, downstream, upstream, dependents, linksIn, linksOut, usersOf, usesOf });
+}
+
+function pointersOf(node) {
+  return node.home && node.home.subject ? [node.home.key, ...node.refs] : node.refs;
+}
+
+function expandPaths(graph, paths) {
+  const wanted = uniqueKeys(paths, pathKey);
+  const out = new Set();
+  for (const target of wanted) {
+    if (graph.docs.has(target)) { out.add(target); continue; }
+    for (const key of graph.docs.keys()) if (within(key, target)) out.add(key);
+  }
+  return out;
+}
+
+function evaluate(graph, { removed = new Set(), pins = new Set(), archived = new Set() } = {}) {
+  const docLive = key => !removed.has(key) && graph.docs.get(key)?.state === "live";
+  const live = new Map(), dead = new Map(), free = new Set();
+  const linked = key => [...(graph.downstream.get(key) || []), ...(graph.upstream.get(key) || [])].filter(next => graph.nodes.has(next) && !graph.nodes.get(next).of);
+  for (const node of graph.nodes.values()) {
+    if (node.state !== "active" || archived.has(node.key)) { dead.set(node.key, "inactive"); continue; }
+    if (node.home && !docLive(node.home.key)) { dead.set(node.key, "home"); continue; }
+    if (node.of) continue;
+    if (node.pinned || pins.has(node.key)) { live.set(node.key, "pinned"); continue; }
+    const pointers = pointersOf(node);
+    if (pointers.length) { if (pointers.some(docLive)) live.set(node.key, "document"); else dead.set(node.key, "documents"); continue; }
+    if (!linked(node.key).length) { live.set(node.key, "independent"); continue; }
+    free.add(node.key);
+  }
+  const done = new Set();
+  for (const start of free) {
+    if (done.has(start)) continue;
+    const family = [], anchors = new Set(), queue = [start];
+    done.add(start);
+    while (queue.length) {
+      const key = queue.pop();
+      family.push(key);
+      for (const next of linked(key)) {
+        if (free.has(next)) { if (!done.has(next)) { done.add(next); queue.push(next); } }
+        else anchors.add(next);
+      }
+    }
+    const reason = !anchors.size ? "independent" : [...anchors].some(key => live.has(key)) ? "downstream" : "";
+    for (const key of family) if (reason) live.set(key, reason); else dead.set(key, "chain");
+  }
+  const owners = [...graph.nodes.values()].filter(node => !node.of).map(node => node.key);
+  const seen = new Set();
+  for (let at = 0; at < owners.length; at++) {
+    const owner = owners[at];
+    for (const child of graph.dependents.get(owner) || []) {
+      if (seen.has(child)) continue;
+      seen.add(child);
+      owners.push(child);
+      if (dead.has(child)) continue;
+      if (live.has(owner)) live.set(child, "owner"); else dead.set(child, "owner");
+    }
+  }
+  for (const node of graph.nodes.values()) if (!live.has(node.key) && !dead.has(node.key)) dead.set(node.key, "owner");
+  return { live, dead, docLive, livePointers: node => pointersOf(node).filter(docLive).length };
+}
+
+function attachmentUsers(graph, key, docLive) {
+  let count = 0;
+  for (const user of graph.usersOf.get(key) || []) if (docLive(user)) count++;
+  return count;
+}
+
+function followers(graph, key, collected) {
+  const out = [];
+  for (const next of [...(graph.downstream.get(key) || []), ...(graph.upstream.get(key) || [])]) if (collected.has(next) && !out.includes(next)) out.push(next);
+  return out;
+}
+
+function choiceMap(choices) {
+  return choices instanceof Map ? choices : new Map(Object.entries(choices || {}));
+}
+
+function plan(graph, { action = "archive", paths = [], choices = new Map(), facts = {} } = {}) {
+  const removed = expandPaths(graph, paths);
+  const explicit = choiceMap(choices);
+  const pinsBefore = new Set(facts.kept || []), archivedBefore = new Set(facts.archived || []);
+  const before = evaluate(graph, { pins: pinsBefore, archived: archivedBefore });
+  const baseline = evaluate(graph, { removed, pins: pinsBefore, archived: archivedBefore });
+  const lost = new Set();
+  for (const key of before.live.keys()) if (!baseline.live.has(key)) lost.add(key);
+  const pins = new Set(pinsBefore), archivedNow = new Set(archivedBefore);
+  for (const key of lost) {
+    const node = graph.nodes.get(key), reason = baseline.dead.get(key) || "owner", value = explicit.get(key);
+    if (reason === "owner" || (reason === "home" && !node.may.rescue)) continue;
+    if (value === "keep" && node.may.keep) pins.add(key);
+    else if ((value === "archive" || value === "delete") && allowed(node, value)) archivedNow.add(key);
+    else if (!node.may.archive) pins.add(key);
+  }
+  const after = evaluate(graph, { removed, pins, archived: archivedNow });
+  const items = [], shared = [];
+  for (const key of lost) {
+    const node = graph.nodes.get(key);
+    const reason = baseline.dead.get(key) || "owner";
+    const locked = !node.may.archive && reason !== "home" && reason !== "owner";
+    items.push(Object.freeze({
+      key, kind: node.kind, id: node.id, category: categoryOf(node, reason), reason, of: node.of,
+      before: before.livePointers(node), after: baseline.livePointers(node),
+      via: reason === "chain" || reason === "documents" ? followers(graph, key, lost) : [],
+      documents: pointersOf(node).filter(ref => removed.has(ref)).map(ref => graph.docs.get(ref)?.path || ref),
+      choice: chosen(node, reason, explicit.get(key), after.live.has(key)),
+      kept: after.live.has(key), fixed: locked || !choosable(node, reason), locked, incharge: locked ? node.incharge || node.owner : "",
+    }));
+  }
+  for (const key of before.live.keys()) {
+    if (lost.has(key)) continue;
+    const node = graph.nodes.get(key);
+    const touched = pointersOf(node).filter(ref => removed.has(ref) && before.docLive(ref));
+    if (!touched.length || !baseline.livePointers(node)) continue;
+    shared.push(Object.freeze({ key, kind: node.kind, id: node.id, category: node.category, before: before.livePointers(node), after: baseline.livePointers(node), documents: touched.map(ref => graph.docs.get(ref)?.path || ref) }));
+  }
+  const attachments = { collected: [], shared: [] };
+  const touchedAttachments = new Set();
+  for (const doc of removed) for (const target of graph.usesOf.get(doc) || []) touchedAttachments.add(target);
+  for (const key of touchedAttachments) {
+    const node = graph.docs.get(key);
+    if (!node || node.state !== "live" || removed.has(key)) continue;
+    const usersBefore = attachmentUsers(graph, key, before.docLive), usersAfter = attachmentUsers(graph, key, baseline.docLive);
+    if (!usersBefore) continue;
+    const users = [...(graph.usersOf.get(key) || [])].filter(user => removed.has(user)).map(user => graph.docs.get(user)?.path || user);
+    if (usersAfter) attachments.shared.push(Object.freeze({ key, path: node.path, before: usersBefore, after: usersAfter, users }));
+    else attachments.collected.push(Object.freeze({ key, path: node.path, before: usersBefore, after: 0, users, choice: attachmentChoice(explicit, key, action) }));
+  }
+  const links = [];
+  for (const doc of removed) for (const from of graph.linksIn.get(doc) || []) {
+    if (removed.has(from) || !before.docLive(from)) continue;
+    links.push(Object.freeze({ from: graph.docs.get(from)?.path || from, to: graph.docs.get(doc)?.path || doc }));
+  }
+  const documents = [...removed].map(key => graph.docs.get(key)).filter(Boolean).map(node => Object.freeze({ path: node.path, state: node.state }));
+  return summarize({ action, documents, items, shared, attachments, links });
+}
+
+function chosen(node, reason, value, keptNow) {
+  if (reason === "owner") return keptNow ? "keep" : "archive";
+  if (reason === "home" && !node.may.rescue) return "archive";
+  if (CHOICES.includes(value) && allowed(node, value)) return value;
+  if (keptNow || !node.may.archive) return "keep";
+  return "archive";
+}
+
+function allowed(node, choice) {
+  if (choice === "keep") return node.may.keep || node.may.rescue;
+  if (choice === "delete") return node.may.delete;
+  return node.may.archive;
+}
+
+function choosable(node, reason) {
+  if (reason === "owner") return false;
+  if (reason === "home") return node.may.rescue;
+  return node.may.keep || node.may.delete;
+}
+
+function categoryOf(node, reason) {
+  if (reason === "chain") return "chain";
+  return node.category;
+}
+
+function attachmentChoice(explicit, key, action) {
+  const value = explicit.get("attachment:" + key);
+  if (value === "keep" || value === "archive" || (value === "delete" && action === "delete")) return value;
+  return "archive";
+}
+
+function summarize(result) {
+  const counts = {};
+  for (const category of CATEGORIES) counts[category] = { items: 0, keep: 0, archive: 0, delete: 0 };
+  for (const item of result.items) {
+    if (item.of) continue;
+    const entry = counts[item.category];
+    entry.items++;
+    entry[item.choice]++;
+  }
+  for (const item of result.attachments.collected) {
+    counts.attachments.items++;
+    counts.attachments[item.choice]++;
+  }
+  const affected = result.items.length > 0 || result.attachments.collected.length > 0;
+  return Object.freeze({ ...result, counts, affected });
+}
+
+function stronglyConnected(graph, keys) {
+  const index = new Map(), low = new Map(), stack = [], onStack = new Set(), out = [];
+  let counter = 0;
+  for (const root of keys) {
+    if (index.has(root)) continue;
+    const work = [[root, 0]];
+    index.set(root, counter); low.set(root, counter); counter++;
+    stack.push(root); onStack.add(root);
+    while (work.length) {
+      const frame = work[work.length - 1];
+      const [node] = frame;
+      const next = [...(graph.downstream.get(node) || [])].filter(item => keys.has(item));
+      if (frame[1] < next.length) {
+        const child = next[frame[1]++];
+        if (!index.has(child)) {
+          index.set(child, counter); low.set(child, counter); counter++;
+          stack.push(child); onStack.add(child);
+          work.push([child, 0]);
+        } else if (onStack.has(child)) low.set(node, Math.min(low.get(node), index.get(child)));
+        continue;
+      }
+      work.pop();
+      if (work.length) {
+        const parent = work[work.length - 1][0];
+        low.set(parent, Math.min(low.get(parent), low.get(node)));
+      }
+      if (low.get(node) === index.get(node)) {
+        const component = [];
+        let item;
+        do { item = stack.pop(); onStack.delete(item); component.push(item); } while (item !== node);
+        if (component.length > 1 || (graph.downstream.get(node) || new Set()).has(node)) out.push(component.sort());
+      }
+    }
+  }
+  return out;
+}
+
+function scan(graph, { facts = {} } = {}) {
+  const state = evaluate(graph, { pins: new Set(facts.kept || []), archived: new Set(facts.archived || []) });
+  const findings = [];
+  for (const node of graph.nodes.values()) {
+    if (node.state !== "active") continue;
+    for (const ref of pointersOf(node).concat(node.home && !node.home.subject ? [node.home.key] : [])) {
+      const doc = graph.docs.get(ref);
+      if (!doc || doc.state === "missing") findings.push(Object.freeze({ type: "dangling", key: node.key, kind: node.kind, id: node.id, path: doc?.path || ref, written: node.written }));
+    }
+    if (node.of && !graph.nodes.has(node.of)) findings.push(Object.freeze({ type: "orphan", key: node.key, kind: node.kind, id: node.id, owner: node.of, written: node.written }));
+    else if (node.of && graph.nodes.get(node.of).state !== "active" && node.written === "derived") findings.push(Object.freeze({ type: "orphan", key: node.key, kind: node.kind, id: node.id, owner: node.of, written: node.written }));
+    for (const next of node.chain) if (!graph.nodes.has(next)) findings.push(Object.freeze({ type: "dangling-record", key: node.key, kind: node.kind, id: node.id, target: next, written: node.written }));
+  }
+  const dependentOnChain = new Set();
+  for (const node of graph.nodes.values()) if (node.state === "active" && !node.of && !pointersOf(node).length && node.chain.length && !state.live.has(node.key)) dependentOnChain.add(node.key);
+  for (const component of stronglyConnected(graph, dependentOnChain)) findings.push(Object.freeze({ type: "cycle", keys: Object.freeze(component) }));
+  for (const [key, reason] of state.dead) {
+    const node = graph.nodes.get(key);
+    if (!node || node.state !== "active" || reason === "inactive" || reason === "owner" || reason === "home") continue;
+    const refs = pointersOf(node);
+    if (refs.length && refs.every(ref => !graph.docs.has(ref) || graph.docs.get(ref).state === "missing")) continue;
+    findings.push(Object.freeze({ type: "leak", key, kind: node.kind, id: node.id, reason, written: node.written, owner: node.owner || node.incharge }));
+  }
+  for (const doc of graph.docs.values()) {
+    if (!doc.attachment || doc.state !== "live" || doc.managed) continue;
+    if (!attachmentUsers(graph, doc.key, state.docLive)) findings.push(Object.freeze({ type: "orphan-attachment", path: doc.path, users: [...(graph.usersOf.get(doc.key) || [])].map(user => graph.docs.get(user)?.path || user) }));
+  }
+  return findings;
+}
+
+function linkState(graph, path) {
+  const node = graph.docs.get(pathKey(path));
+  return node ? node.state : "missing";
+}
+
+module.exports = { CATEGORIES, DOCUMENT_STATES, RECORD_STATES, CHOICES, keyOf, pathKey, buildGraph, evaluate, plan, scan, stronglyConnected, expandPaths, pointersOf, linkState };
+
+},
+"orbit-collab-core/vault-paths.js": (module, exports) => {
+"use strict";
+
+module.exports = __orbitUse("orbit-core/collab/vault-paths.js");
+
+},
+"orbit-core/collab/changes-people.js": (module, exports) => {
+"use strict";
+
+const kit = __orbitUse("orbit-core/collab/ui-kit.js");
+const { personColor } = __orbitUse("orbit-core/collab/person-style.js");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const agentTags = () => __orbitUse("orbit-core/collab/agent-tags.js");
+
+function identityApi(app) { const api = app?.plugins?.plugins?.["orbit-identity"]?.api; return api?.version === 1 ? api : null; }
+const membersOf = app => { try { return identityApi(app)?.getMembers?.() || []; } catch { return []; } };
+const nameOf = (members, login) => (login ? members.find(member => member?.id === login)?.label || login : t("Unknown"));
+
+function person(app, parent, login, options = {}) {
+  const unknown = login ? {} : { emptyLabel: t("Unknown"), emptyInitials: "?" };
+  try { const node = identityApi(app)?.renderPerson?.(parent, login, { ...options, ...unknown }); if (node) return node; } catch {}
+  const initials = login ? login.slice(0, 2).toUpperCase() : "?";
+  const node = options.onClick
+    ? kit.button(parent, { label: initials, variant: "quiet", onClick: event => { event.preventDefault(); event.stopPropagation(); options.onClick(login); } })
+    : kit.el(parent, "span", "", initials);
+  node.classList.add("orbit-person", "orbit-changes-unknown");
+  if (login) node.style.setProperty("--orbit-person-hue", String(personColor(login)));
+  return node;
+}
+
+function peopleLanes(app) {
+  return Object.freeze({
+    title: () => t("Members"),
+    name: login => nameOf(membersOf(app), login),
+    only: name => t("Only changes by {name}", { name }),
+    render: (parent, login, options = {}) => person(app, parent, login, { members: membersOf(app), ...options }),
+    none: () => ({ icon: "users", text: t("No changes by the chosen members here.") }),
+    author(parent, comment) {
+      const members = membersOf(app);
+      person(app, parent, comment.author, { members });
+      if (comment.agent) agentTags().renderAgentTags(parent, { agent: comment.agent, authors: comment.authors, members });
+      else kit.el(parent, "span", "orbit-changes-comment-name", nameOf(members, comment.author));
+    },
+  });
+}
+
+module.exports = { peopleLanes, person, membersOf, nameOf };
+
+},
+"orbit-core/collab/agent-tags.js": (module, exports) => {
+"use strict";
+
+const { chip } = __orbitUse("orbit-core/ui/controls.js");
+const { personColor } = __orbitUse("orbit-core/collab/person-style.js");
+const { AGENT_AUTHOR, agentTags, agentLabel, agentAuthored, memberAuthors } = __orbitUse("orbit-core/collab/agent-identity.js");
+const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+
+const TAG_TONES = Object.freeze({ model: "blue", agent: "purple" });
+const OPERATOR_SATURATION = 58, OPERATOR_LIGHTNESS = 46;
+
+function hueHex(hue) {
+  const s = OPERATOR_SATURATION / 100, l = OPERATOR_LIGHTNESS / 100, k = n => (n + hue / 30) % 12;
+  const a = s * Math.min(l, 1 - l), channel = n => Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)))));
+  return `#${[0, 8, 4].map(n => channel(n).toString(16).padStart(2, "0")).join("")}`;
+}
+
+function agentTagsLabel(agent, operators = "") {
+  const label = agentLabel(agent);
+  if (!label && !agentAuthored(operators)) return "";
+  const people = Array.isArray(operators) ? memberAuthors(operators) : validLogin(operators) && operators !== AGENT_AUTHOR ? [operators] : [];
+  const login = people.join(", @");
+  if (!label) return people.length ? t("Written by an agent for @{login}", { login }) : t("Written by an agent");
+  return people.length ? t("Written by the agent {agent} for @{login}", { agent: label, login }) : t("Written by the agent {agent}", { agent: label });
+}
+
+function renderAgentTags(parent, { agent, authors = null, operator = "", members, size = "s", className = "" } = {}) {
+  const source = Array.isArray(authors) ? authors : operator, tags = agentTags(agent, source);
+  if (!tags.length || !parent?.ownerDocument) return null;
+  const row = parent.ownerDocument.createElement("span");
+  row.className = className ? `orbit-ui-agent-tags ${className}` : "orbit-ui-agent-tags";
+  row.setAttribute("role", "group");
+  row.setAttribute("aria-label", agentTagsLabel(agent, source));
+  parent.appendChild(row);
+  for (const tag of tags) {
+    const options = tag.kind === "operator" ? { text: tag.text, size, hex: hueHex(personColor(tag.login, members)) } : { text: tag.text, size, tone: TAG_TONES[tag.kind], title: tag.kind === "model" ? tag.text : "" };
+    const element = chip(row, options);
+    element.dataset.agentTag = tag.kind;
+    if (tag.kind === "operator") element.dataset.orbitLogin = tag.login;
+  }
+  return row;
+}
+
+module.exports = { renderAgentTags, agentTagsLabel, hueHex };
+
+},
 "orbit-collab-core/changes.js": (module, exports) => {
 "use strict";
 
@@ -13125,7 +18463,7 @@ registerCatalogs([__orbitUse("orbit-core/locales/shared/loading.js")]);
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const VIEW_GAP = 30 * 60000, LIMIT = 100, HISTORY = 300, CONTEXT = 3, MIN_FOLD = 4, SEEN_KEY = "orbit-changes-seen", SEEN_MAX = 1000;
-const VIEW = "orbit-changes", HUB = "orbitChangesView", HOSTS = Object.freeze(["orbit-identity", "orbit-comments", "orbit-notify"]);
+const VIEW = "orbit-changes", HUB = "orbitChangesView", HOSTS = Object.freeze(["orbit-identity", "orbit-comments", "orbit-notify", "orbit-personal"]);
 const SEEN_REGISTRY_KEY = Symbol.for("orbit.changesSeen.v1");
 const SEEN_SAVE_DELAY_MS = 1000;
 
@@ -13652,9 +18990,10 @@ async function revealChange(app, change, options = {}) {
     catch {}
     return false;
   };
-  if (!validChange(change) || !file()) return fallback();
+  const valid = typeof options?.valid === "function" ? options.valid : validChange;
+  if (!valid(change) || !file()) return fallback();
   let texts;
-  try { texts = await readChange(app, change, { git: options?.git || null }); } catch { return fallback(); }
+  try { texts = typeof options?.read === "function" ? await options.read(change) : await readChange(app, change, { git: options?.git || null }); } catch { return fallback(); }
   if (texts.after === null) return fallback();
   const diff = lineDiff(texts.before, texts.after), found = headMarks(diff);
   if (!found.lines.length && !found.marks.length && !found.gaps.length) return fallback();
@@ -13800,7 +19139,7 @@ function viewClass() {
 module.exports = {
   revealChange, openChanges, registerChangesView, listChanges, movedPaths, readChange, lastSeen, markSeen, flushSeen, headMarks, lineMap, sizes, validChange,
   laneLayout, rangeKeys, netChange, changeSummary, propertyChanges, headingsOf, trailAt, lineOwners, hunkOwners, diffModel, VIEW_TYPE: VIEW,
-  readHistory, readTexts, startupTurn, followPath, report, actorOf, identityApi, frontmatterEnd, keyOf, timeOf, titleOf,
+  readHistory, readTexts, computeChanges, startupTurn, followPath, report, actorOf, identityApi, frontmatterEnd, keyOf, timeOf, titleOf,
   NOTE_CHANGES_LIMIT: LIMIT, VIEW_HISTORY_LIMIT: HISTORY, SEEN_SAVE_DELAY_MS, SEEN_REGISTRY_KEY,
 };
 
@@ -13813,13 +19152,15 @@ const changes = __orbitUse("orbit-core/collab/changes.js");
 const kit = __orbitUse("orbit-core/collab/ui-kit.js");
 const { lineDiff, hunkWords } = __orbitUse("orbit-core/ui/diff.js");
 const { GitHistory, gitBinary, watchHead } = __orbitUse("orbit-core/node/git-history.js");
-const { personColor } = __orbitUse("orbit-core/collab/person-style.js");
 const { sentinel, nextCount } = __orbitUse("orbit-core/ui/windowed-list.js");
 const { ensureKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
 const { createLoadState } = __orbitUse("orbit-core/ui/load-state.js");
 const { loadSurface, runBusy } = __orbitUse("orbit-core/ui/loading.js");
 const { sliceWork } = __orbitUse("orbit-core/runtime/frame.js");
 const { t, language } = __orbitUse("orbit-core/runtime/i18n.js");
+const { getCapability } = __orbitUse("orbit-core/runtime/capabilities.js");
+const { personColor } = __orbitUse("orbit-core/collab/person-style.js");
+const VERSION_COMMENTS_WAIT_MS = 150, VERSION_COMMENT_TEXT = 240, VERSION_COMMENT_QUOTE = 300;
 
 const {
   VIEW_TYPE, NOTE_CHANGES_LIMIT, VIEW_HISTORY_LIMIT, readHistory, readTexts, readChange, revealChange, startupTurn, followPath, report,
@@ -13848,8 +19189,14 @@ const UNKNOWN_EDITOR = "\u0000unknown";
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 const separator = () => (language() === "en" ? ", " : "\u3001");
-const membersOf = app => { try { return identityApi(app)?.getMembers?.() || []; } catch { return []; } };
-const nameOf = (members, login) => (login ? members.find(member => member?.id === login)?.label || login : t("Unknown"));
+const changesCapability = app => { try { const value = getCapability(app, "changes"); return value && typeof value === "object" ? value : null; } catch { return null; } };
+const PLAIN_LANES = Object.freeze({
+  title: () => "",
+  name: editor => editor || t("Unknown"),
+  only: name => t("Only changes by {name}", { name }),
+  render: (parent, editor) => kit.el(parent, "span", "orbit-person orbit-changes-unknown", editor ? editor.slice(0, 2).toUpperCase() : "?"),
+  author() {},
+});
 const displayOf = app => { try { const value = app.loadLocalStorage?.(DISPLAY_KEY); return { props: value?.props === true, split: value?.split === true }; } catch { return { props: false, split: false }; } };
 const specOf = (commit, path) => `${commit}:${path}`;
 const baseSpecOf = change => (change.base && (change.oldPath ?? change.path) ? specOf(change.base, change.oldPath ?? change.path) : "EMPTY");
@@ -13873,18 +19220,6 @@ function exactTime(at) {
   const time = timeOf(at);
   if (!time) return "";
   try { return new Date(time).toLocaleString(language() === "en" ? "en-US" : "zh-CN", { dateStyle: "medium", timeStyle: "short" }); } catch { return new Date(time).toLocaleString(); }
-}
-
-function person(app, parent, login, options = {}) {
-  const unknown = login ? {} : { emptyLabel: t("Unknown"), emptyInitials: "?" };
-  try { const node = identityApi(app)?.renderPerson?.(parent, login, { ...options, ...unknown }); if (node) return node; } catch {}
-  const initials = login ? login.slice(0, 2).toUpperCase() : "?";
-  const node = options.onClick
-    ? kit.button(parent, { label: initials, variant: "quiet", onClick: event => { event.preventDefault(); event.stopPropagation(); options.onClick(login); } })
-    : kit.el(parent, "span", "", initials);
-  node.classList.add("orbit-person", "orbit-changes-unknown");
-  if (login) node.style.setProperty("--orbit-person-hue", String(personColor(login)));
-  return node;
 }
 
 function stats(parent, size) {
@@ -13952,6 +19287,7 @@ class ChangesView extends ItemView {
     this.rowSignatures = new WeakMap();
     this.changes = []; this.offset = 0; this.drawn = 0; this.layout = null; this.nodesEl = null; this.graph = null; this.more = null;
     this.headTimer = null; this.stopHead = null; this.stopBus = null; this.git = null; this.lazy = new Map(); this.old = null;
+    this.source = null; this.session = null; this.lanes = PLAIN_LANES; this.historyState = null; this.historyNotes = []; this.notesEl = null;
   }
   getViewType() { return VIEW_TYPE; }
   getIcon() { return "git-compare"; }
@@ -13979,11 +19315,14 @@ class ChangesView extends ItemView {
     root.style.setProperty("--orbit-changes-line", `${CHANGES_DIFF_LINE_PX}px`);
     this.bar = kit.toolbar(kit.el(root, "div", "orbit-changes-head"));
     this.heading = this.bar.title("", { className: "orbit-changes-title" });
+    const capability = changesCapability(this.app);
+    this.source = typeof capability?.open === "function" ? capability : null;
+    this.lanes = capability?.lanes || PLAIN_LANES;
     const editorOf = key => (key === UNKNOWN_EDITOR ? "" : key), filterKeyOf = editor => (editor ? editor : UNKNOWN_EDITOR);
     this.peopleIds = filterKeyOf;
-    this.peopleFilter = kit.avatarFilter(this.bar.end, { title: t("Members"), max: 6,
-      renderPerson: (parent, key, options) => person(this.app, parent, editorOf(key), { members: membersOf(this.app), ...options }),
-      name: key => nameOf(membersOf(this.app), editorOf(key)), label: key => t("Only changes by {name}", { name: nameOf(membersOf(this.app), editorOf(key)) }),
+    this.peopleFilter = kit.avatarFilter(this.bar.end, { title: this.lanes.title(), max: 6,
+      renderPerson: (parent, key, options) => this.lanes.render(parent, editorOf(key), options),
+      name: key => this.lanes.name(editorOf(key)), label: key => this.lanes.only(this.lanes.name(editorOf(key))),
       onChange: chosen => { this.filter = new Set(chosen.map(editorOf)); this.applyFilter(); this.bar.fit(); } });
     this.people = this.peopleFilter.el; this.people.classList.add("orbit-changes-people");
     this.rangeControl = kit.segmented(this.bar.end, { label: t("Range"), value: this.range, onChange: id => this.setRange(id),
@@ -14028,21 +19367,26 @@ class ChangesView extends ItemView {
       }
     };
     this.registerEvent(this.app.workspace.on("orbit-moves:changed", followMoved));
+    this.registerEvent(this.app.workspace.on("orbit-comments:changed", () => this.queueComments()));
     this.registerEvent(this.app.workspace.on("orbit-identity:loaded", followMoved));
-    try { this.stopBus = __orbitUse("orbit-core/runtime/change-bus.js").changeBus(this.app).subscribe(["git.head"], detail => this.headChanged(detail)); }
-    catch (error) { this.stopBus = null; report(this.app, "info", "changes.bus-unavailable", { data: { error: error?.name || "Error" } }); }
+    if (!this.source) {
+      try { this.stopBus = __orbitUse("orbit-core/runtime/change-bus.js").changeBus(this.app).subscribe(["git.head"], detail => this.headChanged(detail)); }
+      catch (error) { this.stopBus = null; report(this.app, "info", "changes.bus-unavailable", { data: { error: error?.name || "Error" } }); }
+    }
     this.renderTitle();
   }
   async onClose() {
     this.closed = true;
     clearTimeout(this.headTimer); this.headTimer = null;
+    clearTimeout(this.commentsTimer); this.commentsTimer = null; this.versionComments = null; this.blobVersions = null;
     for (const stop of [this.stopHead, this.stopBus]) { try { stop?.(); } catch (error) { report(this.app, "info", "changes.stop-failed", { data: { error: error?.name || "Error" } }); } }
     this.stopHead = null; this.stopBus = null;
     this.historyLoad?.destroy(); this.diffLoad?.destroy();
     this.railSurface?.destroy(); this.diffSurface?.destroy();
     this.observer?.disconnect(); this.resizer?.disconnect(); this.more?.disconnect(); this.more = null;
     try { this.git?.dispose(); } catch (error) { report(this.app, "info", "changes.dispose-failed", { data: { error: error?.name || "Error" } }); }
-    this.git = null; this.model = null; this.texts.clear(); this.textCacheBytes = 0; this.facts.clear(); this.factsPending.clear(); this.lazy = new Map();
+    try { this.session?.dispose?.(); } catch (error) { report(this.app, "info", "changes.dispose-failed", { data: { error: error?.name || "Error" } }); }
+    this.git = null; this.session = null; this.notesEl = null; this.model = null; this.texts.clear(); this.textCacheBytes = 0; this.facts.clear(); this.factsPending.clear(); this.lazy = new Map();
     this.contentEl.replaceChildren();
   }
   onResize() {
@@ -14070,6 +19414,32 @@ class ChangesView extends ItemView {
     try { this.stopHead = watchHead({ root, onChange: () => this.queueHeadCheck() }); } catch { this.stopHead = null; }
     return git;
   }
+  async sourceSession() {
+    if (this.session) return this.session;
+    const session = await this.source.open(this.app, { onChange: () => this.sourceChanged() });
+    if (this.closed || this.session) {
+      try { session?.dispose?.(); } catch (error) { report(this.app, "info", "changes.dispose-failed", { data: { error: error?.name || "Error" } }); }
+      if (this.session) return this.session;
+      throw new Error(t("This change is unavailable."));
+    }
+    return (this.session = session);
+  }
+  sourceChanged() {
+    if (this.closed || !this.all) return;
+    clearTimeout(this.headTimer);
+    this.headTimer = setTimeout(() => { this.headTimer = null; void this.read({ keep: true }); }, CHANGES_HEAD_SETTLE_MS);
+  }
+  async textReader() {
+    if (this.source) { const session = await this.sourceSession(); return changes => session.texts(changes); }
+    const git = await this.reader();
+    return changes => startupTurn(this.app, () => readTexts(git, changes));
+  }
+  async changeReader() {
+    if (this.source) { const session = await this.sourceSession(); return change => session.read(change); }
+    const git = await this.reader();
+    return change => startupTurn(this.app, () => readChange(this.app, change, { git }));
+  }
+  failedText() { return this.source?.failed?.() || t("Git could not read this note's history."); }
   queueHeadCheck() {
     if (this.closed) return;
     clearTimeout(this.headTimer);
@@ -14118,6 +19488,12 @@ class ChangesView extends ItemView {
   async loadHistory({ path, limit, keep, signal }) {
     const started = Date.now();
     try {
+      if (this.source) {
+        const session = await this.sourceSession();
+        const found = await session.history(path, { limit, signal });
+        if (!signal.aborted) report(this.app, "perf", "changes.read", { ms: Date.now() - started, data: { changes: found.changes.length, limit } });
+        return { path, all: found.changes, full: Boolean(found.full), limit, head: String(found.revision || ""), keep, state: found.state ?? null, notes: Array.isArray(found.notes) ? found.notes : [] };
+      }
       const git = await this.reader();
       const [found, head] = await Promise.all([readHistory(this.app, path, { limit, git }), git.head()]);
       if (!signal.aborted) report(this.app, "perf", "changes.read", { ms: Date.now() - started, data: { changes: found.changes.length, limit } });
@@ -14125,7 +19501,7 @@ class ChangesView extends ItemView {
     } catch (error) {
       if (signal.aborted) throw error;
       report(this.app, "warn", "changes.read-failed", { data: { error: error?.name || "Error" } });
-      throw shownError(error, t("Git could not read this note's history."));
+      throw shownError(error, this.failedText());
     }
   }
   historyChanged(snapshot) {
@@ -14134,11 +19510,24 @@ class ChangesView extends ItemView {
   }
   applyHistory(value) {
     if (value === this.appliedHistory || value.path !== this.path) return;
-    this.appliedHistory = value;
+    this.appliedHistory = value; this.historyState = value.state ?? null; this.historyNotes = value.notes || [];
     let all = value.all;
     const wanted = this.wanted, same = change => change.head === wanted?.head;
     this.wanted = null;
     let pick = wanted ? all.find(change => same(change) && change.base === wanted.base) || all.find(same) : null;
+    let run = null;
+    if (wanted && pick && pick.base !== wanted.base) {
+      const byHead = new Map(all.filter(change => !change.extra).map(change => [change.head, change]));
+      const heads = new Set((Array.isArray(wanted.heads) ? wanted.heads : []).filter(head => typeof head === "string" && SHA.test(head)));
+      const covered = () => heads.size > 1 && [...heads].every(head => run.some(change => change.head === head));
+      run = [pick];
+      for (let next = byHead.get(pick.base); next && !run.includes(next) && !covered(); next = byHead.get(next.base)) { run.push(next); if (next.base === wanted.base) break; }
+      if (run.at(-1).base !== wanted.base && !covered()) {
+        const real = all.filter(change => !change.extra), from = real.indexOf(pick), first = real.findIndex(change => change.base === wanted.base);
+        const to = first >= 0 ? first + 1 : real.findIndex(change => change.head === wanted.base);
+        run = from >= 0 && to > from ? real.slice(from, to) : null;
+      }
+    }
     if (wanted && !pick) { pick = { ...wanted, oldPath: wanted.oldPath ?? wanted.path, firstAt: wanted.firstAt || wanted.at, extra: true }; all = [...all, pick].sort((a, b) => timeOf(b.at) - timeOf(a.at)); }
     const unchanged = value.keep && !pick && this.all && value.head === this.head && all.map(keyOf).join("\n") === this.all.map(keyOf).join("\n");
     this.full = value.full; this.historyLimit = value.limit;
@@ -14151,7 +19540,7 @@ class ChangesView extends ItemView {
       this.sinceChange = oldest && newest ? { path: newest.path, oldPath: oldest.oldPath ?? oldest.path, base: oldest.base, head: SHA.test(this.head) ? this.head : newest.head, editor: "", at: newest.at, firstAt: oldest.firstAt || oldest.at } : null;
       this.sinceSteps = oldest ? all.filter(change => !change.extra && timeOf(change.at) >= timeOf(oldest.at)) : [];
       const keys = new Set(all.map(keyOf)), valid = key => (key === "since" ? Boolean(this.sinceChange) : keys.has(key));
-      if (pick) { this.range = "all"; this.selected = [keyOf(pick)]; this.anchor = this.selected[0]; }
+      if (pick) { this.range = "all"; this.selected = (run || [pick]).map(keyOf); this.anchor = this.selected[0]; }
       else if (!value.keep || !this.selected.length || !this.selected.every(valid)) {
         const other = all.find(change => change.editor !== actor) || all[0];
         this.range = this.sinceChange ? "since" : "all";
@@ -14160,6 +19549,7 @@ class ChangesView extends ItemView {
       }
       this.renderTitle(); this.renderPeople();
       if (!value.keep || before !== this.selectionKey() || !this.model) this.renderSelection();
+      this.queueComments();
     }
     if (value.full && value.limit < VIEW_HISTORY_LIMIT) void Promise.resolve().then(() => this.extendHistory(value));
   }
@@ -14202,7 +19592,7 @@ class ChangesView extends ItemView {
     for (const login of [...this.filter]) if (!editors.includes(login)) this.filter.delete(login);
     this.peopleFilter.update(editors.map(this.peopleIds));
     this.peopleFilter.set([...this.filter].map(this.peopleIds));
-    this.people.hidden = editors.length < 2;
+    this.people.hidden = editors.length < 2 || !this.lanes.title();
     this.bar.fit();
   }
   dimmed(key, editor) { return this.filter.size > 0 && key !== "since" && !this.filter.has(editor); }
@@ -14241,6 +19631,14 @@ class ChangesView extends ItemView {
     this.nodesEl.style.setProperty("--orbit-changes-graph", `${width}px`);
     this.graph.setAttribute("width", String(width));
     this.syncRows(Math.max(this.drawn, nextCount(0, this.changes.length)));
+    this.renderNotes(host);
+  }
+  renderNotes(host) {
+    if (!this.historyNotes.length) { this.notesEl?.remove(); this.notesEl = null; return; }
+    if (!this.notesEl || this.notesEl.parentNode !== host) this.notesEl = kit.el(host, "div", "orbit-changes-notes");
+    else host.appendChild(this.notesEl);
+    this.notesEl.replaceChildren();
+    for (const note of this.historyNotes) kit.el(this.notesEl, "p", "orbit-ui-meta orbit-changes-note", String(note));
   }
   drawMore() {
     if (!this.nodesEl || this.closed) return;
@@ -14278,13 +19676,87 @@ class ChangesView extends ItemView {
     return row;
   }
   nodeSignature(index) {
-    const members = membersOf(this.app), since = index < 0, change = since ? this.sinceChange : this.changes[index], facts = this.facts.get(keyOf(change));
+    const lanes = this.lanes, since = index < 0, change = since ? this.sinceChange : this.changes[index], facts = this.facts.get(keyOf(change));
     const shown = facts ? [facts.added, facts.removed, summaryText(facts.summary)] : [];
-    if (since) return JSON.stringify(["since", keyOf(change), ...shown, this.unseen.map(item => [item.editor || "", nameOf(members, item.editor || "")])]);
-    return JSON.stringify([keyOf(change), ...shown, nameOf(members, change.editor || ""), kit.relativeTime(timeOf(change.at))]);
+    if (since) return JSON.stringify(["since", keyOf(change), ...shown, this.unseen.map(item => [item.editor || "", lanes.name(item.editor || "")])]);
+    return JSON.stringify([keyOf(change), ...shown, lanes.name(change.editor || ""), kit.relativeTime(timeOf(change.at)), this.versionComments?.get(keyOf(change))?.length || 0, language()]);
+  }
+  queueComments() {
+    if (this.closed) return;
+    clearTimeout(this.commentsTimer);
+    this.commentsTimer = setTimeout(() => { this.commentsTimer = null; void this.loadComments(); }, VERSION_COMMENTS_WAIT_MS);
+  }
+  async loadComments() {
+    const path = this.path, comments = this.source ? null : identityApi(this.app)?.comments;
+    let threads = [];
+    if (path && typeof this.source?.threads === "function") { try { threads = await this.source.threads(this.app, path); } catch { threads = []; } }
+    else if (path && typeof comments?.pathThreads === "function") { try { threads = await comments.pathThreads(path); } catch { threads = []; } }
+    if (this.closed || path !== this.path) return;
+    const ordered = (this.all || []).filter(change => !change.extra).sort((a, b) => timeOf(a.at) - timeOf(b.at)), byKey = new Map();
+    const recorded = threads.some(thread => (thread.comments || []).some(comment => comment.origin?.recorded && comment.origin.version?.blob));
+    const versions = recorded ? await this.versionBlobs(ordered) : null;
+    if (this.closed || path !== this.path) return;
+    for (const thread of threads) for (const comment of thread.comments || []) {
+      const at = Date.parse(comment.origin?.at || comment.createdAt || "");
+      if (!Number.isFinite(at) || comment.deleted) continue;
+      const blob = comment.origin?.recorded ? comment.origin.version?.blob || "" : "";
+      let owner = null;
+      if (blob && versions) owner = versions.get(blob) || ordered.find(change => timeOf(change.at) >= at) || null;
+      else for (const change of ordered) { if (timeOf(change.at) <= at) owner = change; else break; }
+      if (!owner) continue;
+      const key = keyOf(owner);
+      if (!byKey.has(key)) byKey.set(key, []);
+      byKey.get(key).push({ thread, comment });
+    }
+    const signature = JSON.stringify([...byKey].map(([key, list]) => [key, list.map(item => [item.comment.id, item.comment.body, item.comment.agent?.model || ""])]));
+    if (signature === this.commentsSignature) return;
+    this.commentsSignature = signature; this.versionComments = byKey;
+    if (this.nodesEl) this.syncRows(this.drawn);
+    if (this.model) this.renderDiff();
+  }
+  async versionBlobs(ordered) {
+    const key = ordered.map(change => `${change.head}:${change.path}`).join("\n");
+    if (this.blobVersions?.key === key) return this.blobVersions.map;
+    if (this.source) {
+      let mapped = null;
+      try { const session = await this.sourceSession(); mapped = typeof session.versions === "function" ? await session.versions(ordered) : null; } catch { mapped = null; }
+      if (mapped instanceof Map) this.blobVersions = { key, map: mapped };
+      return mapped instanceof Map ? mapped : null;
+    }
+    let found = null;
+    try {
+      const git = await this.reader(), specs = ordered.filter(change => SHA.test(change.head) && change.path).map(change => [`${change.head}:${change.path}`, change]);
+      const results = await git.blobs(specs.map(([spec]) => spec), { check: true });
+      found = new Map();
+      for (const [spec, change] of specs) { const id = results.get(spec)?.id; if (id && !found.has(id)) found.set(id, change); }
+    } catch { found = null; }
+    if (found) this.blobVersions = { key, map: found };
+    return found;
+  }
+  versionNotes(host) {
+    const key = this.selected.length === 1 ? this.selected[0] : "", list = key ? this.versionComments?.get(key) || [] : [];
+    if (!list.length) return;
+    const box = kit.el(host, "section", "orbit-changes-comments");
+    box.setAttribute("aria-label", t("Comments written on this version"));
+    kit.el(box, "h4", "orbit-changes-comments-title", t("Comments written on this version ({count})", { count: list.length }));
+    for (const { thread, comment } of list) {
+      const item = kit.el(box, "article", "orbit-changes-comment"), head = kit.el(item, "div", "orbit-changes-comment-head");
+      this.lanes.author(head, comment);
+      kit.el(head, "span", "orbit-changes-comment-time", kit.relativeTime(Date.parse(comment.createdAt))).title = exactTime(comment.createdAt);
+      const body = String(comment.body || "");
+      kit.el(item, "p", "orbit-changes-comment-body", body.length > VERSION_COMMENT_TEXT ? `${body.slice(0, VERSION_COMMENT_TEXT)}\u2026` : body);
+      const quote = String(comment.origin?.quote || "");
+      if (quote) kit.el(item, "blockquote", "orbit-changes-comment-quote", quote.length > VERSION_COMMENT_QUOTE ? `${quote.slice(0, VERSION_COMMENT_QUOTE)}\u2026` : quote);
+      const open = kit.button(item, { label: t("Open the thread"), icon: "message-square", variant: "link", size: "small", onClick: () => {
+        const api = this.app.plugins?.plugins?.["orbit-comments"]?.api, unavailable = error => new Notice(shownError(error, t("This change is unavailable.")));
+        if (typeof this.source?.reveal === "function") void Promise.resolve(this.source.reveal(this.app, { topicId: thread.id, commentId: comment.id })).catch(unavailable);
+        else if (typeof api?.reveal === "function") void Promise.resolve(api.reveal({ topicId: thread.id, commentId: comment.id })).catch(unavailable);
+      } });
+      open.dataset.action = "open-thread";
+    }
   }
   fillNode(row, index) {
-    const members = membersOf(this.app), since = index < 0, change = since ? this.sinceChange : this.changes[index];
+    const lanes = this.lanes, since = index < 0, change = since ? this.sinceChange : this.changes[index];
     const key = since ? "since" : keyOf(change), editor = since ? "" : change.editor || "", facts = this.facts.get(keyOf(change));
     Object.assign(row.dataset, { key, change: since ? "since" : change.head, editor, lane: String(since ? 0 : this.layout.lane[index]) });
     if (!since) { row.classList.toggle("is-unseen", this.isUnseen(change)); row.classList.toggle("is-dimmed", this.dimmed(key, editor)); }
@@ -14299,23 +19771,31 @@ class ChangesView extends ItemView {
       kit.cell(row, "mod-meta");
       stats(kit.cell(row, "mod-num"), facts);
       const detail = kit.cell(row, "mod-detail"), editors = [...new Set(this.unseen.map(item => item.editor || ""))];
-      kit.avatarStack(detail, editors, { renderPerson: (parent, login) => person(this.app, parent, login, { members }) });
-      kit.el(detail, "span", "orbit-changes-detail-text", `${t("{count} changes", { count: this.unseen.length })} \u00b7 ${editors.map(login => nameOf(members, login)).join(separator())}`);
+      kit.avatarStack(detail, editors, { renderPerson: (parent, login) => lanes.render(parent, login, {}) });
+      kit.el(detail, "span", "orbit-changes-detail-text", `${t("{count} changes", { count: this.unseen.length })} \u00b7 ${editors.map(login => lanes.name(login)).join(separator())}`);
       return row;
     }
-    person(this.app, lead, editor, { members });
-    kit.cell(row, "mod-title", nameOf(members, editor));
+    lanes.render(lead, editor, {});
+    kit.cell(row, "mod-title", lanes.name(editor));
     kit.cell(row, "mod-meta", kit.relativeTime(timeOf(change.at))).title = exactTime(change.at);
     stats(kit.cell(row, "mod-num"), facts);
     const detail = kit.cell(row, "mod-detail", facts ? summaryText(facts.summary) : "");
     detail.title = detail.textContent;
+    const notes = this.versionComments?.get(key)?.length || 0;
+    if (notes) {
+      const mark = kit.el(detail, "span", "orbit-changes-comment-mark"), label = t("{count} comments were written on this version", { count: notes });
+      mark.appendChild(this.glyph("message-square")); kit.el(mark, "span", "", String(notes));
+      mark.setAttribute("role", "img"); mark.setAttribute("aria-label", label); mark.title = label;
+      detail.prepend(mark);
+    }
     return row;
   }
   drawGraph() {
     if (!this.graph || !this.layout) return;
     const { lane, edges } = this.layout, offset = this.offset, graph = this.graph, width = Number(graph.getAttribute("width")), height = (this.drawn + offset) * CHANGES_RAIL_ROW_PX;
     const x = index => CHANGES_GRAPH_PAD_PX + (index < 0 ? 0 : lane[index]) * CHANGES_LANE_GAP_PX, y = index => (index < 0 ? 0 : index + offset) * CHANGES_RAIL_ROW_PX + CHANGES_RAIL_ROW_PX / 2;
-    const tint = (node, login) => { if (login) node.style.setProperty("--orbit-person-hue", String(personColor(login))); else node.classList.add("is-unknown"); return node; };
+    const hueOf = typeof this.lanes.hue === "function" ? this.lanes.hue : personColor;
+    const tint = (node, login) => { if (login) node.style.setProperty("--orbit-person-hue", String(hueOf(login))); else node.classList.add("is-unknown"); return node; };
     graph.replaceChildren(); graph.setAttribute("height", String(height)); graph.setAttribute("viewBox", `0 0 ${width} ${height}`);
     for (const edge of edges) {
       if (edge.to >= this.drawn || (edge.to < 0 && !offset)) continue;
@@ -14342,8 +19822,8 @@ class ChangesView extends ItemView {
     for (const change of wanted) this.factsPending.add(keyOf(change));
     let texts;
     try {
-      const git = await this.reader();
-      texts = await startupTurn(this.app, () => readTexts(git, wanted));
+      const read = await this.textReader();
+      texts = await read(wanted);
     } catch (error) {
       for (const change of wanted) this.factsPending.delete(keyOf(change));
       report(this.app, "info", "changes.facts-failed", { data: { error: error?.name || "Error" } });
@@ -14360,11 +19840,10 @@ class ChangesView extends ItemView {
   }
   paintFacts(change) {
     if (this.closed || !this.nodesEl) return;
-    const since = Boolean(this.sinceChange) && keyOf(change) === keyOf(this.sinceChange);
-    const row = this.rowOf(since ? "since" : keyOf(change));
-    if (!row) return;
-    const index = since ? -1 : this.changes.findIndex(item => keyOf(item) === keyOf(change));
-    if (since || index >= 0) this.fillNode(row, index);
+    const key = keyOf(change);
+    if (this.sinceChange && key === keyOf(this.sinceChange)) { const since = this.rowOf("since"); if (since) this.fillNode(since, -1); }
+    const index = this.changes.findIndex(item => keyOf(item) === key), row = index >= 0 ? this.rowOf(key) : null;
+    if (row) this.fillNode(row, index);
   }
   pick(key, extend = false) {
     const order = [...this.rail.querySelectorAll(".orbit-changes-node-row")].map(row => row.dataset.key).filter(item => item !== "since");
@@ -14415,20 +19894,20 @@ class ChangesView extends ItemView {
   async loadModel(chosen, { signal, progress }) {
     const started = Date.now();
     try {
-      const git = await this.reader(), editors = new Set(chosen.steps.map(step => step.editor || ""));
+      const readMany = await this.textReader(), readOne = await this.changeReader(), editors = new Set(chosen.steps.map(step => step.editor || ""));
       const needed = uniqueChanges([chosen.change, ...(editors.size > 1 ? chosen.steps : [])]), local = new Map();
       for (const change of needed) { const kept = this.texts.get(keyOf(change)); if (kept) local.set(keyOf(change), kept); }
       const missing = needed.filter(change => !local.has(keyOf(change)));
       for (let index = 0; index < missing.length; index += CHANGES_TEXT_BATCH) {
         if (signal.aborted || this.closed) return null;
         const batch = missing.slice(index, index + CHANGES_TEXT_BATCH);
-        for (const [change, pair] of await startupTurn(this.app, () => readTexts(git, batch))) { local.set(keyOf(change), pair); this.keepText(keyOf(change), pair); }
+        for (const [change, pair] of await readMany(batch)) { local.set(keyOf(change), pair); this.keepText(keyOf(change), pair); }
         if (missing.length > CHANGES_TEXT_BATCH) progress({ done: Math.min(index + CHANGES_TEXT_BATCH, missing.length), total: missing.length });
       }
       if (signal.aborted || this.closed) return null;
       let texts = local.get(keyOf(chosen.change));
       if (!texts) {
-        const single = await startupTurn(this.app, () => readChange(this.app, chosen.change, { git }));
+        const single = await readOne(chosen.change);
         texts = { before: single.before, after: single.after ?? "" };
         local.set(keyOf(chosen.change), texts); this.keepText(keyOf(chosen.change), texts);
       }
@@ -14440,7 +19919,7 @@ class ChangesView extends ItemView {
     } catch (error) {
       if (signal.aborted) throw error;
       report(this.app, "warn", "changes.diff-failed", { data: { error: error?.name || "Error" } });
-      throw shownError(error, t("Git could not read this note's history."));
+      throw shownError(error, this.failedText());
     }
   }
   async lineOwnersOf(steps, local, signal) {
@@ -14460,7 +19939,9 @@ class ChangesView extends ItemView {
     return cached;
   }
   renderPaneEmpty(host) {
-    if (this.all && !this.all.length) kit.empty(host, { icon: "git-compare", text: t("No changes to this note yet.") });
+    if (!this.all || this.all.length) return;
+    if (typeof this.source?.empty === "function") this.source.empty(host, this.historyState);
+    else kit.empty(host, { icon: "git-compare", text: t("No changes to this note yet.") });
   }
   renderDiff({ host = this.diffSurface?.content, model = this.model, top = false } = {}) {
     if (!host || !model || this.closed) return;
@@ -14469,6 +19950,7 @@ class ChangesView extends ItemView {
     this.observer.disconnect(); this.lazy = new Map();
     host.replaceChildren(); this.pane.classList.toggle("is-split", this.split);
     this.caption(host);
+    this.versionNotes(host);
     const hunks = this.filter.size ? diff.hunks.filter(h => this.ownersOf(h).some(login => this.filter.has(login))) : diff.hunks;
     let props = this.display.props;
     if (!props) {
@@ -14481,7 +19963,7 @@ class ChangesView extends ItemView {
     const shown = diffModel(diff, { hunks, props });
     this.old = shown.old;
     if (!diff.hunks.length) kit.empty(host, { icon: "git-compare", text: t("No difference: the text is as it was before this change.") });
-    else if (!shown.segments.length) kit.empty(host, this.filter.size && !hunks.length ? { icon: "users", text: t("No changes by the chosen members here.") } : { icon: "file-text", text: t("Only properties changed; the text is the same.") });
+    else if (!shown.segments.length) kit.empty(host, this.filter.size && !hunks.length ? this.lanes.none() : { icon: "file-text", text: t("Only properties changed; the text is the same.") });
     let rows = 0;
     for (const segment of shown.segments) {
       if (segment.type === "fold") { this.fold(host, segment); continue; }
@@ -14506,13 +19988,13 @@ class ChangesView extends ItemView {
     }
   }
   caption(host) {
-    const { chosen, size } = this.model, members = membersOf(this.app), line = kit.el(host, "div", "orbit-ui-meta orbit-changes-caption");
+    const { chosen, size } = this.model, lanes = this.lanes, line = kit.el(host, "div", "orbit-ui-meta orbit-changes-caption");
     if (chosen.since) kit.el(line, "span", "orbit-changes-caption-title", t("Changes since you last looked"));
     else if (chosen.steps.length === 1) {
       const who = kit.el(line, "span", "orbit-ui-meta-plain orbit-changes-caption-who");
-      person(this.app, who, chosen.change.editor || "", { members });
-      kit.el(who, "span", "orbit-changes-caption-title", nameOf(members, chosen.change.editor || ""));
-    } else kit.el(line, "span", "orbit-changes-caption-title", [...new Set(chosen.steps.map(step => nameOf(members, step.editor || "")))].join(separator()));
+      lanes.render(who, chosen.change.editor || "", {});
+      kit.el(who, "span", "orbit-changes-caption-title", lanes.name(chosen.change.editor || ""));
+    } else kit.el(line, "span", "orbit-changes-caption-title", [...new Set(chosen.steps.map(step => lanes.name(step.editor || "")))].join(separator()));
     const count = chosen.since ? this.unseen.length : chosen.steps.length, first = chosen.steps.at(-1), last = chosen.steps[0];
     if (count > 1) kit.el(line, "span", "", t("{count} changes", { count }));
     const time = kit.el(line, "time", "", count > 1 && first !== last ? `${kit.relativeTime(timeOf(first.firstAt || first.at))} \u2013 ${kit.relativeTime(timeOf(last.at))}` : kit.relativeTime(timeOf(chosen.change.at)));
@@ -14533,11 +20015,11 @@ class ChangesView extends ItemView {
     }
   }
   fillBlock(box, segment) {
-    const { diff } = this.model, members = membersOf(this.app), head = kit.el(box, "div", "orbit-changes-context"), trail = segment.trail;
+    const { diff } = this.model, lanes = this.lanes, head = kit.el(box, "div", "orbit-changes-context"), trail = segment.trail;
     head.appendChild(this.glyph("hash"));
     kit.el(head, "span", "orbit-changes-trail", trail.length ? `${trail.length > 2 ? "\u2026 \u203a " : ""}${trail.slice(-2).join(" \u203a ")}` : titleOf(this.path));
     const owners = [...new Set(segment.hunks.flatMap(h => this.ownersOf(h)))];
-    if (this.model.owners.only === undefined && owners.length) kit.avatarStack(head, owners, { renderPerson: (parent, login) => person(this.app, parent, login, { members }) });
+    if (this.model.owners.only === undefined && owners.length) kit.avatarStack(head, owners, { renderPerson: (parent, login) => lanes.render(parent, login, {}) });
     const added = new Map(), removed = new Map();
     for (const h of segment.hunks) for (const pair of hunkWords(diff, h) || []) { added.set(pair.b, pair.added); removed.set(pair.a, pair.removed); }
     for (const row of segment.rows) {
@@ -14596,7 +20078,8 @@ class ChangesView extends ItemView {
     const chosen = this.selection();
     if (!chosen) return false;
     let ok = false;
-    try { ok = await runBusy(this.highlightButton, () => revealChange(this.app, chosen.change, { path: this.path, git: this.git || null })); }
+    const read = this.source ? { read: change => this.sourceSession().then(session => session.read(change)), valid: change => this.source.valid(change) } : {};
+    try { ok = await runBusy(this.highlightButton, () => revealChange(this.app, chosen.change, { path: this.path, git: this.git || null, ...read })); }
     catch (error) { report(this.app, "info", "changes.highlight-failed", { data: { error: error?.name || "Error" } }); ok = false; }
     if (!ok && !this.closed) new Notice(t("Nothing to highlight: these changes are no longer in the note, or only properties changed."));
     return ok;
@@ -14607,762 +20090,6 @@ module.exports = {
   ChangesView, renamedPath,
   CHANGES_RAIL_ROW_PX, CHANGES_LANE_GAP_PX, CHANGES_GRAPH_PAD_PX, CHANGES_SPLIT_MIN_WIDTH_PX, CHANGES_DIFF_LINE_PX, CHANGES_EAGER_DIFF_ROWS,
   CHANGES_UNFOLD_LINES, CHANGES_TEXT_BATCH, CHANGES_TEXT_CACHE_BYTES, CHANGES_HEAD_SETTLE_MS,
-};
-
-},
-"orbit-core/ui/controls.js": (module, exports) => {
-"use strict";
-const { setIcon, Platform } = require("obsidian");
-const { t } = __orbitUse("orbit-core/runtime/i18n.js");
-const kit = __orbitUse("orbit-core/ui/ui-kit.js");
-const { uiState } = __orbitUse("orbit-core/ui/state.js");
-
-const CONTROLS_LAYER = "controls";
-const LIVE_TIME_INTERVAL_MS = 60000;
-const LIVE_TIME_REGISTRY_KEY = Symbol.for("orbit.liveTime.v1");
-const MENU_SEARCH_MIN_OPTIONS = 9;
-const MENU_TYPEAHEAD_RESET_MS = 700;
-const MENU_PAGE_OPTIONS = 10;
-const CONTROL_TONES = Object.freeze(["gray", "accent", "blue", "cyan", "green", "yellow", "orange", "red", "purple", "pink"]);
-const BANNER_TONES = Object.freeze(["info", "warning", "error", "success"]);
-const MARK_TONES = Object.freeze(["muted", "accent", "success", "warning", "error"]);
-const FRESHNESS_STATES = Object.freeze(["fresh", "stale", "loading", "offline", "limited", "error", "waiting"]);
-const BANNER_ICONS = Object.freeze({ info: "info", warning: "triangle-alert", error: "circle-alert", success: "circle-check" });
-const MAC_KEYS = Object.freeze({
-  Mod: "\u2318", Meta: "\u2318", Cmd: "\u2318", Ctrl: "\u2303", Shift: "\u21e7", Alt: "\u2325", Enter: "\u21b5", Escape: "Esc", Backspace: "\u232b", Delete: "\u2326",
-  Tab: "\u21e5", Space: "Space", ArrowUp: "\u2191", ArrowDown: "\u2193", ArrowLeft: "\u2190", ArrowRight: "\u2192",
-});
-const OTHER_KEYS = Object.freeze({
-  Mod: "Ctrl", Meta: "Win", Cmd: "Ctrl", Ctrl: "Ctrl", Shift: "Shift", Alt: "Alt", Enter: "Enter", Escape: "Esc", Backspace: "Backspace",
-  Delete: "Del", Tab: "Tab", Space: "Space", ArrowUp: "\u2191", ArrowDown: "\u2193", ArrowLeft: "\u2190", ArrowRight: "\u2192",
-});
-
-function ensureControlStyles(doc) {
-  __orbitUse("orbit-core/ui/kit-styles.js").ensureKitStyles(doc, CONTROLS_LAYER);
-}
-
-function make(parent, tag, className, text) {
-  const element = parent.ownerDocument.createElement(tag);
-  if (className) element.className = className;
-  if (text !== undefined && text !== null) element.textContent = String(text);
-  parent.appendChild(element);
-  return element;
-}
-
-function drawIcon(holder, icon) {
-  if (typeof icon === "string" && icon) {
-    try { setIcon?.(holder, icon); } catch { return false; }
-    return true;
-  }
-  if (icon?.nodeType === 1) { holder.appendChild(icon); return true; }
-  return false;
-}
-
-function iconSlot(parent, icon, className) {
-  const slot = make(parent, "span", className);
-  slot.setAttribute("aria-hidden", "true");
-  drawIcon(slot, icon);
-  return slot;
-}
-
-const copyOfIcon = icon => (icon?.nodeType === 1 ? icon.cloneNode(true) : icon);
-const toneOf = (tone, fallback) => (CONTROL_TONES.includes(tone) ? tone : fallback);
-const countText = value => (value === undefined || value === null || value === false ? "" : String(value));
-const sameId = (a, b) => a !== undefined && a !== null && b !== undefined && b !== null && String(a) === String(b);
-const childWithClass = (parent, className) => [...parent.children].find(child => child.classList?.contains(className)) || null;
-const nextId = (doc, prefix) => `${prefix}-${++uiState(doc).pickerSerial}`;
-
-function toneTriple(hex) {
-  const match = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(hex ?? "").trim());
-  if (!match) return "";
-  const digits = match[1].length === 3 ? [...match[1]].map(digit => digit + digit).join("") : match[1];
-  return [0, 2, 4].map(start => parseInt(digits.slice(start, start + 2), 16)).join(", ");
-}
-
-function chip(parent, { text = "", tone = "gray", icon, size = "m", outline = false, title = "", hex } = {}) {
-  ensureControlStyles(parent.ownerDocument);
-  const element = make(parent, "span", "orbit-ui-chip");
-  const triple = toneTriple(hex);
-  if (triple) {
-    element.dataset.tone = "hex";
-    element.style.setProperty("--orbit-ui-tone", triple);
-  } else element.dataset.tone = toneOf(tone, "gray");
-  if (size === "s") element.classList.add("mod-small");
-  if (outline) element.classList.add("mod-outline");
-  if (icon) iconSlot(element, icon, "orbit-ui-chip-icon");
-  make(element, "span", "orbit-ui-chip-label", text);
-  if (title) element.title = String(title);
-  return element;
-}
-
-function count(parent, value, { accent = false } = {}) {
-  ensureControlStyles(parent.ownerDocument);
-  return make(parent, "span", accent ? "orbit-ui-count mod-accent" : "orbit-ui-count", countText(value));
-}
-
-function dot(parent, { tone = "accent", label = "" } = {}) {
-  ensureControlStyles(parent.ownerDocument);
-  const element = make(parent, "span", "orbit-ui-dot");
-  element.dataset.tone = toneOf(tone, "accent");
-  if (label) {
-    element.setAttribute("role", "img");
-    element.setAttribute("aria-label", label);
-  } else element.setAttribute("aria-hidden", "true");
-  return element;
-}
-
-function keyText(keys, mac = Boolean(Platform?.isMacOS)) {
-  if (!Array.isArray(keys)) return String(keys ?? "");
-  const names = mac ? MAC_KEYS : OTHER_KEYS;
-  return keys.map(key => names[key] ?? (String(key).length === 1 ? String(key).toUpperCase() : String(key))).join(mac ? "" : "+");
-}
-
-function kbd(parent, keys) {
-  ensureControlStyles(parent.ownerDocument);
-  return make(parent, "kbd", "orbit-ui-kbd", keyText(keys));
-}
-
-function kind(parent, { icon, label = "", tone = "gray" } = {}) {
-  ensureControlStyles(parent.ownerDocument);
-  const element = make(parent, "span", "orbit-ui-kind");
-  const shown = { icon: undefined };
-  function set(next = {}) {
-    if (Object.hasOwn(next, "icon") && next.icon !== shown.icon) {
-      element.replaceChildren();
-      drawIcon(element, next.icon);
-      shown.icon = next.icon;
-    }
-    if (Object.hasOwn(next, "tone")) element.dataset.tone = toneOf(next.tone, "gray");
-    if (Object.hasOwn(next, "label")) {
-      const name = String(next.label ?? "");
-      if (name) {
-        element.setAttribute("role", "img");
-        element.setAttribute("aria-label", name);
-        element.removeAttribute("aria-hidden");
-      } else {
-        element.removeAttribute("role");
-        element.removeAttribute("aria-label");
-        element.setAttribute("aria-hidden", "true");
-      }
-    }
-  }
-  set({ icon, label, tone });
-  return { el: element, set };
-}
-
-function liveTimeRegistry(doc) {
-  const known = doc[LIVE_TIME_REGISTRY_KEY];
-  if (known && typeof known.entries?.set === "function") return known;
-  const registry = { entries: new Map(), timer: 0 };
-  doc[LIVE_TIME_REGISTRY_KEY] = registry;
-  return registry;
-}
-
-function stopLiveTimer(win, registry) {
-  if (registry.timer) win?.clearInterval?.(registry.timer);
-  registry.timer = 0;
-}
-
-function tickLiveTimes(win, registry) {
-  for (const [element, refresh] of registry.entries) {
-    if (!element.isConnected) { registry.entries.delete(element); continue; }
-    try { refresh(); } catch { registry.entries.delete(element); }
-  }
-  if (!registry.entries.size) stopLiveTimer(win, registry);
-}
-
-function liveTime(element, at, { format, now = Date.now } = {}) {
-  const doc = element.ownerDocument, win = doc.defaultView, registry = liveTimeRegistry(doc);
-  let time = at;
-  const refresh = () => {
-    const relative = kit.relativeTime(time, now());
-    const text = relative && typeof format === "function" ? format(relative) : relative;
-    if (element.textContent !== text) element.textContent = text;
-  };
-  const stampTime = () => {
-    if (element.tagName !== "TIME") return;
-    const stamp = typeof time === "string" ? Date.parse(time) : Number(time);
-    if (Number.isFinite(stamp) && stamp > 0) element.setAttribute("datetime", new Date(stamp).toISOString());
-    else element.removeAttribute("datetime");
-  };
-  const start = () => {
-    registry.entries.set(element, refresh);
-    if (!registry.timer && typeof win?.setInterval === "function") {
-      registry.timer = win.setInterval(() => tickLiveTimes(win, registry), LIVE_TIME_INTERVAL_MS);
-    }
-  };
-  const stop = () => {
-    if (registry.entries.get(element) === refresh) registry.entries.delete(element);
-    if (!registry.entries.size) stopLiveTimer(win, registry);
-  };
-  const set = next => {
-    time = next;
-    stampTime();
-    refresh();
-    if (registry.entries.get(element) !== refresh) start();
-  };
-  stampTime();
-  refresh();
-  start();
-  return { el: element, set, stop };
-}
-
-function freshnessText(state, label) {
-  if (state === "loading") return t("Updating\u2026");
-  if (state === "offline") return t("Offline");
-  if (state === "limited") return t("Request limit reached");
-  if (state === "error") return t("Couldn't update");
-  if (state === "waiting") return t("Waiting\u2026");
-  return label || t("Refresh");
-}
-
-function freshness(parent, { state = "fresh", at, text = "", onRefresh, label = "", size, now = Date.now } = {}) {
-  ensureControlStyles(parent.ownerDocument);
-  const current = { state: "fresh", at: undefined, text: "" };
-  const button = kit.iconButton(parent, {
-    icon: "refresh-cw", label: label || t("Refresh"), expand: true, size,
-    onClick: event => { if (current.state !== "loading") onRefresh?.(event); },
-  });
-  button.classList.add("orbit-ui-freshness");
-  button.dataset.action = "refresh";
-  const labelEl = childWithClass(button, "orbit-ui-btn-label") || make(button, "span", "orbit-ui-btn-label");
-  make(button, "span", "orbit-ui-freshness-dot").setAttribute("aria-hidden", "true");
-  let clock = null;
-  function set(next = {}) {
-    if (Object.hasOwn(next, "state")) current.state = FRESHNESS_STATES.includes(next.state) ? next.state : "fresh";
-    if (Object.hasOwn(next, "at")) current.at = next.at;
-    if (Object.hasOwn(next, "text")) current.text = String(next.text ?? "");
-    else if (Object.hasOwn(next, "state")) current.text = "";
-    button.dataset.state = current.state;
-    button.classList.toggle("is-open", current.state === "offline" || current.state === "limited" || current.state === "error");
-    if (current.state === "loading") button.setAttribute("aria-busy", "true");
-    else button.removeAttribute("aria-busy");
-    const stamp = typeof current.at === "string" ? Date.parse(current.at) : Number(current.at);
-    const timed = (current.state === "fresh" || current.state === "stale") && Number.isFinite(stamp) && stamp > 0;
-    if (timed) {
-      if (clock) clock.set(current.at);
-      else clock = liveTime(labelEl, current.at, { format: time => t("Updated {time}", { time }), now });
-      return;
-    }
-    clock?.stop();
-    clock = null;
-    labelEl.textContent = current.text || freshnessText(current.state, label);
-  }
-  set({ state, at, text });
-  return { el: button, set, destroy: () => { clock?.stop(); clock = null; } };
-}
-
-function newItemsPill(parent, { count: initial = 0, onClick, text, icon = "arrow-up" } = {}) {
-  ensureControlStyles(parent.ownerDocument);
-  const element = make(parent, "button", "orbit-ui-new-items");
-  element.type = "button";
-  element.dataset.action = "new-items";
-  if (icon) iconSlot(element, icon, "orbit-ui-new-items-icon");
-  const labelEl = make(element, "span", "orbit-ui-new-items-label");
-  element.addEventListener("click", event => { event.stopPropagation(); onClick?.(event); });
-  function set(next) {
-    const value = Math.max(0, Math.floor(Number(next) || 0));
-    element.hidden = value === 0;
-    element.dataset.count = String(value);
-    labelEl.textContent = value ? (typeof text === "function" ? text(value) : t("{count} new", { count: value })) : "";
-  }
-  set(initial);
-  return { el: element, set };
-}
-
-function personChip(parent, id, { label = "", note = "", avatar, onClick, onRemove, removeLabel = "" } = {}) {
-  ensureControlStyles(parent.ownerDocument);
-  const name = String(label || id || "");
-  const element = make(parent, "span", "orbit-ui-person-chip");
-  element.dataset.id = String(id ?? "");
-  let body = element;
-  if (typeof onClick === "function") {
-    body = kit.button(element, { variant: "quiet", onClick: event => onClick(event, id) });
-    body.classList.remove("mod-icon");
-    body.classList.add("orbit-ui-person-chip-open");
-    body.dataset.action = "open";
-    element.classList.add("mod-action");
-  }
-  const face = make(body, "span", "orbit-ui-person-chip-avatar");
-  face.setAttribute("aria-hidden", "true");
-  if (typeof avatar === "function") avatar(face, id);
-  if (!face.childElementCount) face.remove();
-  make(body, "span", "orbit-ui-person-chip-name", name);
-  if (note) make(body, "span", "orbit-ui-person-chip-note", note);
-  if (typeof onRemove === "function") {
-    element.classList.add("mod-removable");
-    const remove = kit.iconButton(element, {
-      icon: "x", label: removeLabel || t("Remove {name}", { name }), size: "small",
-      onClick: event => { event.stopPropagation(); onRemove(event, id); },
-    });
-    remove.classList.add("orbit-ui-person-chip-remove");
-    remove.dataset.action = "remove";
-  }
-  return element;
-}
-
-function inlineMark(parent, { icon, text = "", label = "", tone = "", onClick, action = "" } = {}) {
-  ensureControlStyles(parent.ownerDocument);
-  const element = make(parent, typeof onClick === "function" ? "button" : "span", "orbit-ui-mark");
-  if (typeof onClick === "function") {
-    element.type = "button";
-    element.addEventListener("click", event => { event.stopPropagation(); onClick(event, element); });
-  }
-  if (icon) iconSlot(element, icon, "orbit-ui-mark-icon");
-  if (text !== "" && text !== null && text !== undefined) make(element, "span", "orbit-ui-mark-text", text);
-  if (MARK_TONES.includes(tone)) element.dataset.tone = tone;
-  if (action) element.dataset.action = action;
-  if (label) {
-    element.setAttribute("aria-label", label);
-    if (typeof onClick !== "function") element.setAttribute("role", "img");
-  }
-  return element;
-}
-
-function actionBar(parent, { actions = [], reveal = "hover", label = "", float = false } = {}) {
-  ensureControlStyles(parent.ownerDocument);
-  const element = make(parent, "div", "orbit-ui-action-bar");
-  element.setAttribute("role", "group");
-  if (label) element.setAttribute("aria-label", label);
-  element.dataset.reveal = reveal === "always" ? "always" : "hover";
-  if (float) {
-    element.classList.add("mod-float");
-    parent.classList.add("orbit-ui-action-host");
-  }
-  const buttons = new Map();
-  function add({ icon, label: name = "", action = "", onClick, disabled = false, pressed } = {}) {
-    const control = kit.iconButton(element, {
-      icon, label: name, size: "small", pressed,
-      onClick: event => { event.stopPropagation(); onClick?.(event, control); },
-    });
-    if (action) {
-      control.dataset.action = action;
-      buttons.set(action, control);
-    }
-    control.disabled = Boolean(disabled);
-    return control;
-  }
-  for (const action of actions) add(action);
-  return { el: element, add, buttons };
-}
-
-function choiceCards(parent, { options = [], multiple = false, value, onChange, label = "", labelledBy = "", field = "", disabled = false, followFocus = !multiple } = {}) {
-  const doc = parent.ownerDocument;
-  ensureControlStyles(doc);
-  const group = make(parent, "div", multiple ? "orbit-ui-choices mod-multiple" : "orbit-ui-choices");
-  group.setAttribute("role", multiple ? "group" : "radiogroup");
-  if (labelledBy) group.setAttribute("aria-labelledby", labelledBy);
-  else if (label) group.setAttribute("aria-label", label);
-  if (field) group.dataset.field = field;
-  const cards = new Map();
-  const ids = new Map();
-  let chosen = new Set();
-  let locked = Boolean(disabled);
-  const enabledCards = () => [...cards.values()].map(entry => entry.card).filter(card => !card.disabled);
-  function normalize(next) {
-    const list = multiple ? (Array.isArray(next) ? next : next === undefined || next === null ? [] : [next]) : next === undefined || next === null ? [] : [next];
-    const known = new Set();
-    for (const item of list) for (const id of cards.keys()) if (sameId(id, item)) known.add(id);
-    return multiple ? known : new Set([...known].slice(0, 1));
-  }
-  function paint() {
-    const stops = enabledCards();
-    const anchor = stops.find(card => chosen.has(ids.get(card))) || stops[0] || null;
-    for (const [id, { card }] of cards) {
-      const on = chosen.has(id);
-      card.setAttribute("aria-checked", String(on));
-      card.classList.toggle("is-selected", on);
-      card.tabIndex = multiple ? (card.disabled ? -1 : 0) : card === anchor ? 0 : -1;
-    }
-  }
-  const result = () => (multiple ? [...chosen] : [...chosen][0]);
-  function toggle(id) {
-    const entry = cards.get(id);
-    if (!entry || entry.card.disabled) return;
-    if (multiple) {
-      if (!chosen.delete(id)) chosen.add(id);
-    } else {
-      if (chosen.has(id)) return;
-      chosen = new Set([id]);
-    }
-    paint();
-    onChange?.(result());
-  }
-  for (const option of options) {
-    const card = make(group, "button", "orbit-ui-choice");
-    card.type = "button";
-    card.setAttribute("role", multiple ? "checkbox" : "radio");
-    card.dataset.id = String(option.id);
-    make(card, "span", "orbit-ui-choice-mark").setAttribute("aria-hidden", "true");
-    const copy = make(card, "span", "orbit-ui-choice-copy");
-    const title = make(copy, "span", "orbit-ui-choice-title");
-    title.id = nextId(doc, "orbit-ui-choice");
-    card.setAttribute("aria-labelledby", title.id);
-    if (typeof option.render === "function") option.render(title, card);
-    else title.textContent = String(option.title ?? option.label ?? option.id);
-    if (option.help) {
-      const help = make(copy, "span", "orbit-ui-choice-help", option.help);
-      help.id = nextId(doc, "orbit-ui-choice-help");
-      card.setAttribute("aria-describedby", help.id);
-    }
-    const extra = make(card, "span", "orbit-ui-choice-extra");
-    card.disabled = locked || Boolean(option.disabled);
-    card.addEventListener("click", () => toggle(option.id));
-    cards.set(option.id, { card, title, extra, option });
-    ids.set(card, option.id);
-  }
-  group.addEventListener("keydown", event => {
-    const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
-    if (!step && event.key !== "Home" && event.key !== "End") return;
-    const stops = enabledCards();
-    const index = stops.indexOf(event.target);
-    if (index < 0) return;
-    event.preventDefault();
-    const target = event.key === "Home" ? stops[0] : event.key === "End" ? stops.at(-1) : stops[(index + step + stops.length) % stops.length];
-    if (!multiple) {
-      for (const card of stops) card.tabIndex = card === target ? 0 : -1;
-    }
-    target.focus();
-    if (!multiple && followFocus) toggle(ids.get(target));
-  });
-  function set(next) {
-    chosen = normalize(next);
-    paint();
-  }
-  function setDisabled(on) {
-    locked = Boolean(on);
-    for (const { card, option } of cards.values()) card.disabled = locked || Boolean(option.disabled);
-    paint();
-  }
-  const cardOf = id => {
-    for (const [key, entry] of cards) if (sameId(key, id)) return { card: entry.card, title: entry.title, extra: entry.extra };
-    return null;
-  };
-  set(value);
-  return { el: group, set, get: result, setDisabled, cardOf };
-}
-
-function banner(parent, { tone = "info", icon, text = "", fix = "", actions = [], onClose, closeLabel = "", live = false } = {}) {
-  ensureControlStyles(parent.ownerDocument);
-  const element = make(parent, "div", "orbit-ui-banner");
-  const lead = make(element, "span", "orbit-ui-banner-icon");
-  lead.setAttribute("aria-hidden", "true");
-  const body = make(element, "div", "orbit-ui-banner-body");
-  const textEl = make(body, "div", "orbit-ui-banner-text");
-  const fixEl = make(body, "div", "orbit-ui-banner-fix");
-  const bar = make(body, "div", "orbit-ui-banner-actions");
-  for (const action of actions) {
-    const control = kit.button(bar, {
-      label: action.label, icon: action.icon, variant: action.variant || "", size: "small", disabled: action.disabled,
-      onClick: event => action.onClick?.(event),
-    });
-    if (action.action) control.dataset.action = action.action;
-  }
-  bar.hidden = !bar.childElementCount;
-  if (typeof onClose === "function") {
-    const close = kit.iconButton(element, { icon: "x", label: closeLabel || t("Dismiss"), size: "small", onClick: event => onClose(event) });
-    close.classList.add("orbit-ui-banner-close");
-    close.dataset.action = "dismiss";
-  }
-  let shownTone = "", chosenIcon, drawnIcon;
-  function set(next = {}) {
-    if (Object.hasOwn(next, "tone")) {
-      shownTone = BANNER_TONES.includes(next.tone) ? next.tone : "info";
-      element.dataset.tone = shownTone;
-      if (live) element.setAttribute("role", shownTone === "error" ? "alert" : "status");
-    }
-    if (Object.hasOwn(next, "icon")) chosenIcon = next.icon;
-    const wanted = chosenIcon || BANNER_ICONS[shownTone];
-    if (wanted !== drawnIcon) {
-      lead.replaceChildren();
-      drawIcon(lead, copyOfIcon(wanted));
-      drawnIcon = wanted;
-    }
-    if (Object.hasOwn(next, "text")) {
-      textEl.replaceChildren();
-      const lines = (Array.isArray(next.text) ? next.text : [next.text]).filter(line => line !== undefined && line !== null && line !== "");
-      for (const line of lines) make(textEl, "div", "orbit-ui-banner-line", line);
-    }
-    if (Object.hasOwn(next, "fix")) {
-      fixEl.textContent = String(next.fix ?? "");
-      fixEl.hidden = !fixEl.textContent;
-    }
-  }
-  set({ tone, icon, text, fix });
-  return { el: element, body, set, remove: () => element.remove() };
-}
-
-function errorState(parent, { title = "", detail = "", retry, retryLabel = "", details = "", icon = "circle-alert", announce = false } = {}) {
-  ensureControlStyles(parent.ownerDocument);
-  const element = make(parent, "div", "orbit-ui-error-state");
-  if (announce) element.setAttribute("role", "alert");
-  iconSlot(element, icon, "orbit-ui-error-state-icon");
-  const titleEl = make(element, "p", "orbit-ui-error-state-title");
-  const detailEl = make(element, "p", "orbit-ui-error-state-text");
-  if (typeof retry === "function") {
-    const control = kit.button(element, { label: retryLabel || t("Retry"), icon: "rotate-cw", size: "small", onClick: event => retry(event) });
-    control.dataset.action = "retry";
-  }
-  const box = make(element, "details", "orbit-ui-error-state-details");
-  make(box, "summary", "orbit-ui-error-state-summary", t("Details")).dataset.action = "details";
-  const detailsEl = make(box, "div", "orbit-ui-error-state-trace");
-  function set(next = {}) {
-    if (Object.hasOwn(next, "title")) { titleEl.textContent = String(next.title ?? ""); titleEl.hidden = !titleEl.textContent; }
-    if (Object.hasOwn(next, "detail")) { detailEl.textContent = String(next.detail ?? ""); detailEl.hidden = !detailEl.textContent; }
-    if (Object.hasOwn(next, "details")) { detailsEl.textContent = String(next.details ?? ""); box.hidden = !detailsEl.textContent; }
-  }
-  set({ title, detail, details });
-  return { el: element, set, remove: () => element.remove() };
-}
-
-function menuButton(parent, {
-  label = "", showLabel = false, icon, value, options = [], onChange, quiet = false, flush = false, size, placement = "bottom-start",
-  width, search, placeholder = "", field = "", disabled = false,
-} = {}) {
-  const doc = parent.ownerDocument;
-  ensureControlStyles(doc);
-  let choices = [...options];
-  let current = value;
-  let menu = null;
-  const trigger = kit.button(parent, { trailingIcon: "chevron-down", variant: quiet ? "quiet" : "", size, disabled });
-  trigger.classList.remove("mod-icon");
-  trigger.classList.add("orbit-ui-menu-button");
-  if (quiet && flush) trigger.classList.add("mod-flush");
-  trigger.setAttribute("aria-haspopup", "listbox");
-  trigger.setAttribute("aria-expanded", "false");
-  if (field) trigger.dataset.field = field;
-  const chevron = trigger.firstChild;
-  const name = label && !showLabel ? make(trigger, "span", "orbit-ui-sr", t("{field}:", { field: label })) : null;
-  const lead = make(trigger, "span", "orbit-ui-menu-button-icon");
-  lead.setAttribute("aria-hidden", "true");
-  const text = make(trigger, "span", "orbit-ui-btn-label");
-  for (const part of [name, lead, text]) if (part) trigger.insertBefore(part, chevron);
-  const selected = () => choices.find(option => sameId(option.id, current)) || null;
-  function render() {
-    const option = selected();
-    trigger.dataset.value = option ? String(option.id) : "";
-    lead.replaceChildren();
-    const leadIcon = option ? option.icon ?? icon : icon;
-    if (leadIcon) drawIcon(lead, copyOfIcon(leadIcon));
-    else if (option?.tone) make(lead, "span", "orbit-ui-dot").dataset.tone = toneOf(option.tone, "gray");
-    if (option?.tone) lead.dataset.tone = toneOf(option.tone, "gray");
-    else delete lead.dataset.tone;
-    lead.hidden = !lead.childElementCount;
-    const valueText = option ? String(option.label ?? option.id) : placeholder || t("Choose\u2026");
-    text.textContent = showLabel && label ? t("{field}: {value}", { field: label, value: valueText }) : valueText;
-    trigger.classList.toggle("is-placeholder", !option);
-  }
-  const isOpen = () => Boolean(menu?.handle?.el?.isConnected);
-  function close({ focus = true } = {}) {
-    const open = menu;
-    menu = null;
-    if (open?.handle?.el?.isConnected) open.handle.close("close");
-    trigger.setAttribute("aria-expanded", "false");
-    if (focus && trigger.isConnected) trigger.focus?.({ preventScroll: true });
-  }
-  function choose(option) {
-    if (!option || option.disabled) return;
-    const changed = !sameId(option.id, current);
-    current = option.id;
-    render();
-    close();
-    if (changed) onChange?.(option.id);
-  }
-  function open({ from = "selected" } = {}) {
-    if (isOpen() || trigger.disabled || !trigger.isConnected) return;
-    const searchable = search === true || (search !== false && choices.length >= MENU_SEARCH_MIN_OPTIONS);
-    const { floating } = __orbitUse("orbit-core/ui/floating.js");
-    const state = { handle: null, fill: null, focusTarget: null };
-    menu = state;
-    state.handle = floating(trigger, panel => Object.assign(state, buildMenu(panel, { searchable, from })), {
-      kind: searchable ? "dialog" : "listbox",
-      label: label || t("Choose\u2026"),
-      placement,
-      className: "orbit-ui-menu",
-      ...(width ? { width } : {}),
-      initialFocus: () => state.focusTarget?.() || null,
-      onClose: () => { if (menu === state) menu = null; },
-    });
-  }
-  function buildMenu(panel, { searchable, from }) {
-    if (!width && trigger.offsetWidth) panel.style.setProperty("--orbit-ui-menu-anchor-width", `${trigger.offsetWidth}px`);
-    let input = null, list = panel, empty = null, composing = false, typed = "", typedAt = -Infinity, active = null, rows = [];
-    const listId = nextId(doc, "orbit-ui-menu");
-    if (searchable) {
-      input = make(panel, "input", "orbit-ui-menu-search");
-      input.type = "search";
-      input.placeholder = t("Search\u2026");
-      input.spellcheck = false;
-      input.autocomplete = "off";
-      input.setAttribute("aria-label", t("Search\u2026"));
-      input.setAttribute("role", "combobox");
-      input.setAttribute("aria-expanded", "true");
-      input.setAttribute("aria-autocomplete", "list");
-      input.setAttribute("aria-controls", listId);
-      input.dataset.field = "search";
-      list = make(panel, "div", "orbit-ui-menu-list");
-      list.id = listId;
-      list.setAttribute("role", "listbox");
-      if (label) list.setAttribute("aria-label", label);
-      empty = make(panel, "div", "orbit-ui-menu-empty", t("No matches"));
-      empty.hidden = true;
-    }
-    const pool = () => rows.filter(row => !row.el.hidden && !row.option.disabled);
-    function activate(row, { scroll = true, focus = true } = {}) {
-      if (active) active.el.classList.remove("is-active");
-      active = row || null;
-      if (!input) for (const entry of rows) entry.el.tabIndex = entry === active ? 0 : -1;
-      if (!active) { input?.removeAttribute("aria-activedescendant"); return; }
-      active.el.classList.add("is-active");
-      if (input) input.setAttribute("aria-activedescendant", active.el.id);
-      if (scroll) active.el.scrollIntoView?.({ block: "nearest" });
-      if (focus && !input) active.el.focus?.({ preventScroll: true });
-    }
-    function move(step) {
-      const enabled = pool();
-      if (!enabled.length) return;
-      const index = enabled.indexOf(active);
-      activate(index < 0 ? (step > 0 ? enabled[0] : enabled.at(-1)) : enabled[Math.max(0, Math.min(enabled.length - 1, index + step))]);
-    }
-    function filter() {
-      const needle = (input?.value || "").trim().toLocaleLowerCase();
-      for (const row of rows) row.el.hidden = Boolean(needle) && !row.haystack.includes(needle);
-      const visible = rows.filter(row => !row.el.hidden);
-      if (empty) empty.hidden = visible.length > 0;
-      if (!active || active.el.hidden) activate(visible.find(row => !row.option.disabled) || null, { focus: false });
-    }
-    function fill() {
-      const hadFocus = !input && rows.some(row => row.el === doc.activeElement);
-      for (const row of rows) row.el.remove();
-      active = null;
-      const withIcons = choices.some(option => option.icon || option.tone);
-      rows = choices.map((option, index) => {
-        const el = make(list, "div", "orbit-ui-menu-option");
-        el.id = `${listId}-${index}`;
-        el.setAttribute("role", "option");
-        el.dataset.id = String(option.id);
-        el.tabIndex = -1;
-        el.setAttribute("aria-selected", String(sameId(option.id, current)));
-        if (option.disabled) el.setAttribute("aria-disabled", "true");
-        if (withIcons) {
-          const slot = iconSlot(el, copyOfIcon(option.icon), "orbit-ui-menu-option-icon");
-          if (option.tone) {
-            slot.dataset.tone = toneOf(option.tone, "gray");
-            if (!option.icon) make(slot, "span", "orbit-ui-dot").dataset.tone = toneOf(option.tone, "gray");
-          }
-        }
-        const words = String(option.label ?? option.id);
-        make(el, "span", "orbit-ui-menu-option-label", words);
-        if (option.hint) make(el, "span", "orbit-ui-menu-option-hint", option.hint);
-        iconSlot(el, "check", "orbit-ui-menu-option-check");
-        return { el, option, words: words.toLocaleLowerCase(), haystack: [words, option.hint || "", String(option.id)].join("\n").toLocaleLowerCase() };
-      });
-      filter();
-      const enabled = pool();
-      const start = enabled.find(row => sameId(row.option.id, current));
-      activate(from === "last" ? enabled.at(-1) : from === "first" ? enabled[0] : start || enabled[0] || null, { focus: false });
-      if (hadFocus) (active?.el || panel).focus?.({ preventScroll: true });
-    }
-    function typeahead(char, stamp) {
-      typed = stamp - typedAt > MENU_TYPEAHEAD_RESET_MS ? char : typed + char;
-      typedAt = stamp;
-      const enabled = pool();
-      const index = Math.max(0, enabled.indexOf(active));
-      const needle = typed.toLocaleLowerCase();
-      const order = typed.length === 1 ? [...enabled.slice(index + 1), ...enabled.slice(0, index + 1)] : [...enabled.slice(index), ...enabled.slice(0, index)];
-      const match = order.find(row => row.words.startsWith(needle));
-      if (match) activate(match);
-    }
-    const rowOf = target => {
-      for (let node = target; node && node !== list; node = node.parentNode) {
-        const row = rows.find(entry => entry.el === node);
-        if (row) return row;
-      }
-      return null;
-    };
-    const onKey = event => {
-      if (event.isComposing || composing) return;
-      const key = event.key;
-      if (key === "ArrowDown" || key === "ArrowUp") { event.preventDefault(); move(key === "ArrowDown" ? 1 : -1); return; }
-      if (key === "PageDown" || key === "PageUp") { event.preventDefault(); move(key === "PageDown" ? MENU_PAGE_OPTIONS : -MENU_PAGE_OPTIONS); return; }
-      if ((key === "Home" || key === "End") && !input) {
-        event.preventDefault();
-        const enabled = pool();
-        activate(key === "Home" ? enabled[0] : enabled.at(-1));
-        return;
-      }
-      const stamp = Number.isFinite(event.timeStamp) ? event.timeStamp : 0;
-      if (key === " " && !input && typed && stamp - typedAt <= MENU_TYPEAHEAD_RESET_MS) {
-        event.preventDefault();
-        typeahead(key, stamp);
-        return;
-      }
-      if (key === "Enter" || (key === " " && !input)) {
-        event.preventDefault();
-        if (active) choose(active.option);
-        return;
-      }
-      if (key === "Tab") {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        close();
-        return;
-      }
-      if (!input && key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) typeahead(key, stamp);
-    };
-    list.addEventListener("keydown", onKey);
-    list.addEventListener("mousedown", event => event.preventDefault());
-    list.addEventListener("pointermove", event => {
-      const row = rowOf(event.target);
-      if (row && row !== active && !row.option.disabled) activate(row, { scroll: false, focus: false });
-    });
-    list.addEventListener("click", event => {
-      const row = rowOf(event.target);
-      if (row) choose(row.option);
-    });
-    if (input) {
-      input.addEventListener("keydown", onKey);
-      input.addEventListener("compositionstart", () => { composing = true; });
-      input.addEventListener("compositionend", () => { composing = false; filter(); });
-      input.addEventListener("input", () => { if (!composing) filter(); });
-    }
-    fill();
-    return { fill, focusTarget: () => input || active?.el || null };
-  }
-  trigger.addEventListener("click", () => (isOpen() ? close() : open()));
-  trigger.addEventListener("keydown", event => {
-    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !isOpen()) {
-      event.preventDefault();
-      open({ from: event.key === "ArrowUp" ? "last" : "selected" });
-    }
-  });
-  function set(next) {
-    current = next;
-    render();
-    if (isOpen()) menu.fill?.();
-  }
-  function setOptions(next) {
-    choices = [...(next || [])];
-    render();
-    if (isOpen()) menu.fill?.();
-  }
-  function setDisabled(on) {
-    trigger.disabled = Boolean(on);
-    if (on && menu) close({ focus: false });
-  }
-  render();
-  return {
-    el: trigger, set, setOptions, setDisabled, open, get value() { return current; },
-    close: () => { if (menu) close(); },
-    destroy: () => { if (menu) close({ focus: false }); },
-  };
-}
-
-module.exports = {
-  CONTROLS_LAYER, LIVE_TIME_INTERVAL_MS, LIVE_TIME_REGISTRY_KEY, MENU_SEARCH_MIN_OPTIONS, MENU_TYPEAHEAD_RESET_MS, MENU_PAGE_OPTIONS,
-  CONTROL_TONES, BANNER_TONES, MARK_TONES, FRESHNESS_STATES,
-  chip, count, dot, kbd, keyText, kind, menuButton, banner, errorState, freshness, liveTime, newItemsPill, personChip, inlineMark,
-  actionBar, choiceCards,
 };
 
 },
@@ -15664,6 +20391,148 @@ module.exports = {
   CHANGE_LISTENER_REPORT_INTERVAL_MS,
   changeBus,
   createChangeBus,
+};
+
+},
+"orbit-core/runtime/capabilities.js": (module, exports) => {
+"use strict";
+
+const MODES = Object.freeze(["collab", "standalone", "personal"]);
+const REGISTRY_KEY = Symbol.for("orbit.capabilities.registry");
+const REGISTRY = (globalThis[REGISTRY_KEY] ||= new WeakMap());
+
+function validMode(mode) {
+  return MODES.includes(mode);
+}
+
+function freezeCapabilityMap(entries) {
+  const view = {};
+  for (const [name, entry] of entries) {
+    Object.defineProperty(view, name, {
+      enumerable: true,
+      configurable: false,
+      value: entry.value,
+    });
+  }
+  return Object.freeze(view);
+}
+
+function makeOrbitHandle(state) {
+  const handle = {
+    get mode() { return state.mode; },
+    get modes() { return MODES; },
+    get capabilities() { return freezeCapabilityMap(state.entries); },
+    has(name) { return state.entries.has(String(name || "")); },
+    capability(name) { return state.entries.get(String(name || ""))?.value ?? null; },
+    ownerOf(name) { return state.entries.get(String(name || ""))?.providerId ?? ""; },
+    list() { return Object.freeze([...state.entries.keys()]); },
+    isCollab() { return state.mode === "collab"; },
+    isStandalone() { return state.mode === "standalone"; },
+    isPersonal() { return state.mode === "personal"; },
+  };
+  return Object.freeze(handle);
+}
+
+function stateFor(holder) {
+  let state = REGISTRY.get(holder);
+  if (!state) {
+    state = {
+      mode: "standalone",
+      modeOwner: null,
+      entries: new Map(),
+      handle: null,
+    };
+    state.handle = makeOrbitHandle(state);
+    REGISTRY.set(holder, state);
+    try {
+      Object.defineProperty(holder, "orbit", {
+        enumerable: true,
+        configurable: false,
+        get() { return state.handle; },
+      });
+    } catch {
+      if (!holder.orbit) holder.orbit = state.handle;
+    }
+  }
+  return state;
+}
+
+function orbitOf(app) {
+  if (!app || typeof app !== "object") {
+    const empty = { mode: "standalone", modeOwner: null, entries: new Map(), handle: null };
+    return makeOrbitHandle(empty);
+  }
+  return stateFor(app).handle;
+}
+
+function capabilityValue(rawValue) {
+  if (typeof rawValue !== "object" || Object.isFrozen(rawValue)) return rawValue;
+  const prototype = Object.getPrototypeOf(rawValue);
+  if (prototype !== Object.prototype && prototype !== null) return rawValue;
+  return Object.freeze(Object.create(prototype, Object.getOwnPropertyDescriptors(rawValue)));
+}
+
+function registerCapabilities(app, { mode = "", providerId = "", capabilities = {}, ownerToken = null } = {}) {
+  if (!app || typeof app !== "object") throw new TypeError("registerCapabilities needs the Obsidian app.");
+  const state = stateFor(app);
+  const pid = String(providerId || "").trim();
+  if (!pid) throw new Error("registerCapabilities requires a non-empty providerId.");
+  const token = ownerToken || Symbol(pid);
+
+  if (mode) {
+    if (!validMode(mode)) throw new Error(`Invalid Orbit mode: ${String(mode)}`);
+    const ownedBySameProvider = state.modeProvider?.token === state.modeOwner && state.modeProvider?.providerId === pid;
+    const heldByOther = state.modeOwner && state.modeOwner !== token && !ownedBySameProvider;
+    if (heldByOther && state.mode !== mode) {
+      throw new Error(`Orbit mode is already owned (${state.mode}); cannot switch to ${mode} from ${pid}.`);
+    }
+  }
+
+  const additions = [];
+  for (const [rawKey, rawValue] of Object.entries(capabilities || {})) {
+    const key = String(rawKey || "").trim();
+    if (!key) throw new Error("Capability name must not be empty.");
+    if (rawValue === undefined || rawValue === null) continue;
+    const existing = state.entries.get(key);
+    if (existing && existing.token !== token && existing.providerId !== pid) {
+      throw new Error(`Capability "${key}" is already registered by ${existing.providerId}.`);
+    }
+    additions.push([key, capabilityValue(rawValue)]);
+  }
+
+  if (mode) {
+    state.mode = mode;
+    state.modeOwner = token;
+    state.modeProvider = { token, providerId: pid };
+  }
+  const ownedKeys = [];
+  for (const [key, value] of additions) {
+    state.entries.set(key, { providerId: pid, token, value });
+    ownedKeys.push(key);
+  }
+
+  return function unregister() {
+    for (const key of ownedKeys) {
+      const current = state.entries.get(key);
+      if (current && current.token === token) state.entries.delete(key);
+    }
+    if (state.modeOwner === token) {
+      state.modeOwner = null;
+      state.modeProvider = null;
+      state.mode = "standalone";
+    }
+  };
+}
+
+function getCapability(app, name) {
+  return orbitOf(app).capability(name);
+}
+
+module.exports = {
+  MODES,
+  orbitOf,
+  getCapability,
+  registerCapabilities,
 };
 
 },
@@ -16380,10 +21249,10 @@ class GitHistory {
           if (index >= list.length) throw unexpected("cat-file");
           const spec = list[index];
           if (/ (?:missing|ambiguous)$/.test(header)) { results.set(spec, { missing: true }); index++; continue; }
-          const match = /^(?:[0-9a-f]{40}|[0-9a-f]{64}) (\S+) (\d+)$/.exec(header);
+          const match = /^([0-9a-f]{40}|[0-9a-f]{64}) (\S+) (\d+)$/.exec(header);
           if (!match) throw unexpected("cat-file");
-          const type = match[1], size = Number(match[2]);
-          if (check) { results.set(spec, type === "blob" ? { present: true, size } : { missing: true }); index++; continue; }
+          const type = match[2], size = Number(match[3]);
+          if (check) { results.set(spec, type === "blob" ? { present: true, size, id: match[1] } : { missing: true }); index++; continue; }
           body = { spec, type, size, remaining: size + 1, keep: type === "blob" && (size <= this.maxBlob || (head !== null && size > head)), parts: [], kept: 0 };
         }
       };
@@ -18025,148 +22894,6 @@ module.exports = {
 };
 
 },
-"orbit-core/runtime/capabilities.js": (module, exports) => {
-"use strict";
-
-const MODES = Object.freeze(["collab", "standalone", "personal"]);
-const REGISTRY_KEY = Symbol.for("orbit.capabilities.registry");
-const REGISTRY = (globalThis[REGISTRY_KEY] ||= new WeakMap());
-
-function validMode(mode) {
-  return MODES.includes(mode);
-}
-
-function freezeCapabilityMap(entries) {
-  const view = {};
-  for (const [name, entry] of entries) {
-    Object.defineProperty(view, name, {
-      enumerable: true,
-      configurable: false,
-      value: entry.value,
-    });
-  }
-  return Object.freeze(view);
-}
-
-function makeOrbitHandle(state) {
-  const handle = {
-    get mode() { return state.mode; },
-    get modes() { return MODES; },
-    get capabilities() { return freezeCapabilityMap(state.entries); },
-    has(name) { return state.entries.has(String(name || "")); },
-    capability(name) { return state.entries.get(String(name || ""))?.value ?? null; },
-    ownerOf(name) { return state.entries.get(String(name || ""))?.providerId ?? ""; },
-    list() { return Object.freeze([...state.entries.keys()]); },
-    isCollab() { return state.mode === "collab"; },
-    isStandalone() { return state.mode === "standalone"; },
-    isPersonal() { return state.mode === "personal"; },
-  };
-  return Object.freeze(handle);
-}
-
-function stateFor(holder) {
-  let state = REGISTRY.get(holder);
-  if (!state) {
-    state = {
-      mode: "standalone",
-      modeOwner: null,
-      entries: new Map(),
-      handle: null,
-    };
-    state.handle = makeOrbitHandle(state);
-    REGISTRY.set(holder, state);
-    try {
-      Object.defineProperty(holder, "orbit", {
-        enumerable: true,
-        configurable: false,
-        get() { return state.handle; },
-      });
-    } catch {
-      if (!holder.orbit) holder.orbit = state.handle;
-    }
-  }
-  return state;
-}
-
-function orbitOf(app) {
-  if (!app || typeof app !== "object") {
-    const empty = { mode: "standalone", modeOwner: null, entries: new Map(), handle: null };
-    return makeOrbitHandle(empty);
-  }
-  return stateFor(app).handle;
-}
-
-function capabilityValue(rawValue) {
-  if (typeof rawValue !== "object" || Object.isFrozen(rawValue)) return rawValue;
-  const prototype = Object.getPrototypeOf(rawValue);
-  if (prototype !== Object.prototype && prototype !== null) return rawValue;
-  return Object.freeze(Object.create(prototype, Object.getOwnPropertyDescriptors(rawValue)));
-}
-
-function registerCapabilities(app, { mode = "", providerId = "", capabilities = {}, ownerToken = null } = {}) {
-  if (!app || typeof app !== "object") throw new TypeError("registerCapabilities needs the Obsidian app.");
-  const state = stateFor(app);
-  const pid = String(providerId || "").trim();
-  if (!pid) throw new Error("registerCapabilities requires a non-empty providerId.");
-  const token = ownerToken || Symbol(pid);
-
-  if (mode) {
-    if (!validMode(mode)) throw new Error(`Invalid Orbit mode: ${String(mode)}`);
-    const ownedBySameProvider = state.modeProvider?.token === state.modeOwner && state.modeProvider?.providerId === pid;
-    const heldByOther = state.modeOwner && state.modeOwner !== token && !ownedBySameProvider;
-    if (heldByOther && state.mode !== mode) {
-      throw new Error(`Orbit mode is already owned (${state.mode}); cannot switch to ${mode} from ${pid}.`);
-    }
-  }
-
-  const additions = [];
-  for (const [rawKey, rawValue] of Object.entries(capabilities || {})) {
-    const key = String(rawKey || "").trim();
-    if (!key) throw new Error("Capability name must not be empty.");
-    if (rawValue === undefined || rawValue === null) continue;
-    const existing = state.entries.get(key);
-    if (existing && existing.token !== token && existing.providerId !== pid) {
-      throw new Error(`Capability "${key}" is already registered by ${existing.providerId}.`);
-    }
-    additions.push([key, capabilityValue(rawValue)]);
-  }
-
-  if (mode) {
-    state.mode = mode;
-    state.modeOwner = token;
-    state.modeProvider = { token, providerId: pid };
-  }
-  const ownedKeys = [];
-  for (const [key, value] of additions) {
-    state.entries.set(key, { providerId: pid, token, value });
-    ownedKeys.push(key);
-  }
-
-  return function unregister() {
-    for (const key of ownedKeys) {
-      const current = state.entries.get(key);
-      if (current && current.token === token) state.entries.delete(key);
-    }
-    if (state.modeOwner === token) {
-      state.modeOwner = null;
-      state.modeProvider = null;
-      state.mode = "standalone";
-    }
-  };
-}
-
-function getCapability(app, name) {
-  return orbitOf(app).capability(name);
-}
-
-module.exports = {
-  MODES,
-  orbitOf,
-  getCapability,
-  registerCapabilities,
-};
-
-},
 "orbit-core/collab/reveal.js": (module, exports) => {
 "use strict";
 
@@ -18641,6 +23368,59 @@ function parseTrailers(message) {
 module.exports = { TRAILER, SESSION_IDLE_MS, HOLD_MS, STALE_MS, GROUP_GAP_MS, PRESENCE_MS, newSessionId, formatTrailer, trailerBlock, parseTrailers };
 
 },
+"orbit-core/runtime/request-errors.js": (module, exports) => {
+"use strict";
+
+const REQUEST_CODES = Object.freeze({
+  INVALID_ARGUMENT: "A parameter is missing, unknown or invalid, a path among them that climbs out of the vault or starts at its root. Fix the request; do not send it unchanged again.",
+  UNKNOWN_OPERATION: "No plugin of this build answers the operation.",
+  FORBIDDEN: "The operator may not do this: the edit rules, a protected page, the page's or folder's owners, the maintainers or the tie-breaker decide.",
+  HIDDEN_PATH: "The path lies where agents do not work: a hidden, archived or private folder, or a path that the settings or the protocol exclude.",
+  NOT_FOUND: "The item does not exist, or no longer exists.",
+  CONFLICT: "The item changed during the request, or its state does not allow the action now. Read it again, then decide.",
+  NOT_READY: "The vault or the plugin is not ready: the identity, the store, the shared log or the rules are loading or need repair.",
+  PLUGIN_DISABLED: "The plugin that answers the operation is disabled, or older than the operation needs.",
+  TRANSPORT_ERROR: "The request did not reach the plugin, or its result did not come back. Do not repeat a write before you read its state.",
+  FAILED: "Any other failure. Read the message; do not repeat a write whose result is unknown.",
+});
+const DETAIL_CODES = Object.freeze({
+  INVALID_ARGUMENT: Object.freeze(["invalid", "format", "path", "choice", "choose", "other-choice", "other-choose", "deadline", "ambiguous"]),
+  UNKNOWN_OPERATION: Object.freeze(["ORBIT_REQUEST_UNKNOWN_OPERATION"]),
+  FORBIDDEN: Object.freeze(["not-owner", "owner", "not-tiebreaker", "access", "review", "not-editable", "refused"]),
+  NOT_FOUND: Object.freeze(["not-found", "deleted"]),
+  CONFLICT: Object.freeze(["stale", "conflict", "running", "counting", "decided", "not-open", "ended", "archived", "empty", "below-quorum", "tie", "not-tied"]),
+  PLUGIN_DISABLED: Object.freeze(["ORBIT_COMMENTS_OUTDATED", "ORBIT_BOARD_LAYOUT_UNSUPPORTED"]),
+  TRANSPORT_ERROR: Object.freeze(["damaged"]),
+});
+const STABLE = new Set(Object.keys(REQUEST_CODES));
+
+function requestRefusal(message, code, extra = {}) {
+  return Object.assign(new Error(message), { code: STABLE.has(code) ? code : "FAILED", ...extra });
+}
+
+function stableCode(code) {
+  if (typeof code !== "string" || !code) return "";
+  if (STABLE.has(code)) return code;
+  for (const [stable, details] of Object.entries(DETAIL_CODES)) if (details.includes(code)) return stable;
+  return "";
+}
+
+function requestError(error) {
+  const failure = error instanceof Error ? error : new Error(String(error ?? "Unknown error"));
+  const original = typeof failure.code === "string" ? failure.code : "";
+  const code = stableCode(original) || "FAILED";
+  try {
+    if (original && original !== code && failure.detail === undefined) failure.detail = original;
+    failure.code = code;
+    return failure;
+  } catch {
+    return Object.assign(new Error(failure.message), { code, ...(original && original !== code ? { detail: original } : {}) });
+  }
+}
+
+module.exports = { REQUEST_CODES, DETAIL_CODES, requestRefusal, stableCode, requestError };
+
+},
 "orbit-identity/src/request-router.js": (module, exports) => {
 "use strict";
 
@@ -18652,6 +23432,8 @@ const { LATE_CATEGORIES } = __orbitUse("orbit-collab-core/reminders.js");
 const { sinkOf, diagnosticsFile } = __orbitUse("orbit-core/runtime/diagnostics.js");
 const { catalogOf } = __orbitUse("orbit-collab-core/store-catalog.js");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const requestErrors = () => __orbitUse("orbit-core/runtime/request-errors.js");
+const operations = () => __orbitUse("orbit-identity/src/operations.js");
 
 const UNKNOWN_OPERATION_CODE = "ORBIT_REQUEST_UNKNOWN_OPERATION";
 const BOARD_LAYOUT_UNSUPPORTED_CODE = "ORBIT_BOARD_LAYOUT_UNSUPPORTED";
@@ -18690,10 +23472,24 @@ async function assertTaskWriteAccess(plugin, id) {
   return task;
 }
 
+function commentsWith(commentsProvider, plugin, method) {
+  const service = commentsProvider(plugin);
+  if (typeof service[method] !== "function") throw codedError(t("Update Orbit Comments to use this request."), "ORBIT_COMMENTS_OUTDATED");
+  return service;
+}
+
+const sameHeads = (left, right) => Array.isArray(left) && Array.isArray(right) && JSON.stringify([...left].sort()) === JSON.stringify([...right].sort());
+
 async function dispatchRequest(plugin, request, { commentsProvider, liveComments, topicSpec }) {
   plugin.assertActive();
-  if (!request || typeof request !== "object") throw new Error(t("Provide a JSON request object."));
+  if (!request || typeof request !== "object" || Array.isArray(request)) throw requestErrors().requestRefusal(t("Provide a JSON request object."), "INVALID_ARGUMENT");
   const { operation, ...args } = request;
+  const unknown = operations().unknownFields(operation, request);
+  if (unknown.length) {
+    const accepted = operations().OPERATION_FIELDS[operation];
+    throw requestErrors().requestRefusal(accepted.length ? t("{operation} does not take {fields}. It takes {accepted}.", { operation, fields: unknown.join(", "), accepted: accepted.join(", ") })
+      : t("{operation} takes no parameters; remove {fields}.", { operation, fields: unknown.join(", ") }), "INVALID_ARGUMENT");
+  }
   switch (operation) {
     case "identity.get": return { actor: plugin.getActor(), members: plugin.getMembers() };
     case "comment.query": return commentsProvider(plugin).query(args);
@@ -18705,6 +23501,12 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "comment.open": return commentsProvider(plugin).open(args.id, args);
     case "comment.react": return commentsProvider(plugin).react(args.id, args.value, args);
     case "comment.reactions": return commentsProvider(plugin).reactions(args.id);
+    case "comment.threads": return commentsWith(commentsProvider, plugin, "threads").threads(args);
+    case "comment.thread": return commentsWith(commentsProvider, plugin, "thread").thread(args.id);
+    case "comment.select": return commentsWith(commentsProvider, plugin, "select").select(args);
+    case "comment.post": return commentsWith(commentsProvider, plugin, "post").post(args);
+    case "comment.reply": return commentsWith(commentsProvider, plugin, "reply").reply(args);
+    case "comment.state": return commentsWith(commentsProvider, plugin, "setState").setState(args);
     case "reminders.list": {
       await remindersStarted(plugin);
       const accept = new Set(Array.isArray(args.accept) ? args.accept.filter(item => typeof item === "string") : []);
@@ -18725,6 +23527,7 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
       return plugin.journal.receiptList();
     case "journal.restore": return plugin.restore(args.receipt);
     case "journal.capacity": return plugin.journal.capacity();
+    case "journal.held": return plugin.heldWithAuthors();
     case "journal.cold": return plugin.journal.coldTopics(topicSpec(args));
     case "journal.thaw": return plugin.thaw(topicSpec(args));
     case "journal.compact": return plugin.compact();
@@ -18737,11 +23540,11 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "diagnostics.recent": {
       const filter = {};
       for (const key of ["level", "plugin", "event", "since"]) if (args[key] !== undefined) {
-        if (typeof args[key] !== "string" || args[key].length > 200) throw new Error(t("diagnostics.recent takes limit, level, plugin, event and since."));
+        if (typeof args[key] !== "string" || args[key].length > 200) throw requestErrors().requestRefusal(t("diagnostics.recent takes limit, level, plugin, event and since."), "INVALID_ARGUMENT");
         filter[key] = args[key];
       }
       if (args.limit !== undefined && !(Number.isInteger(args.limit) && args.limit >= 1 && args.limit <= 500)) {
-        throw new Error(t("diagnostics.recent takes limit, level, plugin, event and since."));
+        throw requestErrors().requestRefusal(t("diagnostics.recent takes limit, level, plugin, event and since."), "INVALID_ARGUMENT");
       }
       return sinkOf(plugin.app).recent(args.limit ?? 100, filter);
     }
@@ -18758,7 +23561,7 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
     case "reminders.open": {
       await remindersStarted(plugin);
       const row = plugin.reminderService.list().find(item => item.id === args.id);
-      if (!row) throw new Error(t("Reminder changed or disappeared; refresh before opening it."));
+      if (!row) throw requestErrors().requestRefusal(t("Reminder changed or disappeared; refresh before opening it."), "NOT_FOUND");
       const comments = liveComments(plugin);
       if (row.commentId && comments) return comments.open(row.commentId);
       return plugin.reminderService.open(row);
@@ -18788,11 +23591,11 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
       if (typeof plugin.workspaceService.setBoardLayout !== "function") throw codedError(t("Update Orbit Identity to save the whiteboard layout."), BOARD_LAYOUT_UNSUPPORTED_CODE);
       return plugin.workspaceService.setBoardLayout({ nodes: args.nodes });
     case "history.compact":
-      if (!plugin.isAdmin(plugin.getActor())) throw new Error(t("Only a maintainer can compact the task history."));
-      if (typeof plugin.workspaceService.compactHistory !== "function") throw new Error(t("History compaction is unavailable. Update the collaboration plugins together."));
+      if (!plugin.isAdmin(plugin.getActor())) throw requestErrors().requestRefusal(t("Only a maintainer can compact the task history."), "FORBIDDEN");
+      if (typeof plugin.workspaceService.compactHistory !== "function") throw requestErrors().requestRefusal(t("History compaction is unavailable. Update the collaboration plugins together."), "PLUGIN_DISABLED");
       return plugin.workspaceService.compactHistory({ dryRun: args.dryRun ?? true });
     case "document.update":
-      if (typeof plugin.workspaceService.updateDocument !== "function") throw new Error(t("Document updates are unavailable. Update the collaboration plugins together."));
+      if (typeof plugin.workspaceService.updateDocument !== "function") throw requestErrors().requestRefusal(t("Document updates are unavailable. Update the collaboration plugins together."), "PLUGIN_DISABLED");
       await assertWriteAccess(plugin, "edit", args.path, await docForPath(plugin.app, args.path));
       return plugin.workspaceService.updateDocument(args.path, args.patch, args.expectedHash);
     case "task.create": {
@@ -18804,14 +23607,24 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
       }
       return plugin.workspaceService.createTask(args.values);
     }
-    case "task.update":
-      if (!plugin.api.get("task", args.id)) throw new Error(t("Task no longer exists; update cannot create it."));
+    case "task.update": {
+      const task = plugin.api.get("task", args.id);
+      if (!task) throw requestErrors().requestRefusal(t("Task no longer exists; update cannot create it."), "NOT_FOUND");
       await assertTaskWriteAccess(plugin, args.id);
-      if (!Array.isArray(args.expectedHeads)) throw new Error(t("Query the task, then provide expectedHeads for a guarded update."));
+      if (!Array.isArray(args.expectedHeads)) throw requestErrors().requestRefusal(t("Query the task, then provide expectedHeads for a guarded update."), "INVALID_ARGUMENT");
+      if (!sameHeads(plugin.api.get("task", args.id)?.heads, args.expectedHeads)) throw requestErrors().requestRefusal(t("The task changed since you read it. Query it again and decide on the new state."), "CONFLICT");
       return plugin.api.mutate("task", args.id, args.patch, { expectedHeads: args.expectedHeads });
-    case "task.toggle":
+    }
+    case "task.toggle": {
       await assertTaskWriteAccess(plugin, args.id);
+      if (args.done !== undefined) {
+        if (typeof args.done !== "boolean") throw requestErrors().requestRefusal(t("done is true or false: the state the task should have."), "INVALID_ARGUMENT");
+        const task = plugin.api.get("task", args.id);
+        if (!task) throw requestErrors().requestRefusal(t("Task no longer exists; update cannot create it."), "NOT_FOUND");
+        if ((task.values?.status === "done") === args.done) return task;
+      }
       return plugin.workspaceService.toggleTask(args.id, args.expectedHeads);
+    }
     case "task.accept":
       await assertTaskWriteAccess(plugin, args.id);
       return plugin.workspaceService.promote(args.id, args.values);
@@ -18819,11 +23632,92 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
       await assertTaskWriteAccess(plugin, args.id);
       return plugin.workspaceService.linkMention(args.id, args.taskId, args.expectedHeads, operation === "task.link");
     case "history.query": return plugin.workspaceService.history(args.id, args.limit || 50);
+    case "lifecycle.impact": return plugin.referencesService().impact({ action: args.action ?? "archive", paths: args.paths, choices: args.choices ?? {} });
+    case "lifecycle.scan": return plugin.referencesService().scan();
+    case "lifecycle.collect": return plugin.referencesService().collect({ dryRun: args.dryRun ?? true });
+    case "lifecycle.retry": return plugin.referencesService().retry(args.operation);
+    case "lifecycle.settle": return plugin.referencesService().settle({ choices: args.choices ?? {}, dryRun: args.dryRun ?? true, agent: args.agent ?? null });
+    case "document.archive": return plugin.referencesService().apply({ action: "archive", paths: args.paths, choices: args.choices ?? {}, to: args.to ?? "", dryRun: args.dryRun ?? true, agent: args.agent ?? null });
+    case "document.delete": return plugin.referencesService().apply({ action: "delete", paths: args.paths, choices: args.choices ?? {}, dryRun: args.dryRun ?? true, agent: args.agent ?? null });
+    case "document.restore": return plugin.referencesService().restore({ path: args.path ?? "", operation: args.operationId ?? "", dryRun: args.dryRun ?? true });
     default: throw codedError(t("Unknown Identity request operation."), UNKNOWN_OPERATION_CODE);
   }
 }
 
 module.exports = { dispatchRequest };
+
+},
+"orbit-identity/src/operations.js": (module, exports) => {
+"use strict";
+
+const OPERATION_FIELDS = Object.freeze({
+  "identity.get": Object.freeze([]),
+  "reminders.list": Object.freeze(["accept"]),
+  "reminders.ack": Object.freeze(["id"]),
+  "reminders.open": Object.freeze(["id"]),
+  "review.list": Object.freeze([]),
+  "review.timeline": Object.freeze(["path"]),
+  "review.revised": Object.freeze(["path"]),
+  "review.request": Object.freeze(["path"]),
+  "journal.receipts": Object.freeze([]),
+  "journal.restore": Object.freeze(["receipt"]),
+  "journal.capacity": Object.freeze([]),
+  "journal.held": Object.freeze([]),
+  "journal.cold": Object.freeze(["keys", "kind", "path", "review", "hidden"]),
+  "journal.thaw": Object.freeze(["keys", "kind", "path", "review", "hidden"]),
+  "journal.compact": Object.freeze([]),
+  "team.get": Object.freeze([]),
+  "team.set": Object.freeze(["tieBreaker", "decisionFormat", "force"]),
+  "store.status": Object.freeze([]),
+  "store.catalog": Object.freeze([]),
+  "store.migrate": Object.freeze(["force"]),
+  "diagnostics.recent": Object.freeze(["limit", "level", "plugin", "event", "since"]),
+  "diagnostics.stats": Object.freeze([]),
+  "diagnostics.flush": Object.freeze([]),
+  "workspace.query": Object.freeze(["member", "status", "kind", "text", "includeArchived"]),
+  "workspace.scan": Object.freeze([]),
+  "workspace.canvas": Object.freeze(["ids", "title"]),
+  "document.create": Object.freeze(["path", "content", "authorship"]),
+  "document.update": Object.freeze(["path", "patch", "expectedHash"]),
+  "document.author": Object.freeze(["path", "member"]),
+  "document.authors": Object.freeze(["path", "add", "remove", "set"]),
+  "document.owner": Object.freeze(["path", "to"]),
+  "document.reviewers": Object.freeze(["path", "set"]),
+  "document.normalize": Object.freeze(["path", "final"]),
+  "document.normalizeAll": Object.freeze(["dryRun", "final", "folder", "limit"]),
+  "document.archive": Object.freeze(["paths", "choices", "to", "dryRun", "agent"]),
+  "document.delete": Object.freeze(["paths", "choices", "dryRun", "agent"]),
+  "document.restore": Object.freeze(["path", "operationId", "dryRun"]),
+  "maintenance.status": Object.freeze([]),
+  "maintenance.clean": Object.freeze(["dryRun", "shared"]),
+  "access.get": Object.freeze([]),
+  "access.check": Object.freeze(["action", "path", "actor", "to"]),
+  "access.set": Object.freeze(["path", "rule"]),
+  "access.remove": Object.freeze(["path"]),
+  "board.layout.get": Object.freeze([]),
+  "board.layout.set": Object.freeze(["nodes"]),
+  "history.query": Object.freeze(["id", "limit"]),
+  "history.compact": Object.freeze(["dryRun"]),
+  "task.create": Object.freeze(["values"]),
+  "task.update": Object.freeze(["id", "patch", "expectedHeads"]),
+  "task.toggle": Object.freeze(["id", "expectedHeads", "done"]),
+  "task.accept": Object.freeze(["id", "values"]),
+  "task.link": Object.freeze(["id", "taskId", "expectedHeads"]),
+  "task.unlink": Object.freeze(["id", "taskId", "expectedHeads"]),
+  "lifecycle.impact": Object.freeze(["action", "paths", "choices"]),
+  "lifecycle.scan": Object.freeze([]),
+  "lifecycle.collect": Object.freeze(["dryRun"]),
+  "lifecycle.retry": Object.freeze(["operation"]),
+  "lifecycle.settle": Object.freeze(["choices", "dryRun", "agent"]),
+});
+
+function unknownFields(operation, request) {
+  const fields = Object.hasOwn(OPERATION_FIELDS, operation) ? OPERATION_FIELDS[operation] : null;
+  if (!fields || !request || typeof request !== "object") return [];
+  return Object.keys(request).filter(key => key !== "operation" && !fields.includes(key));
+}
+
+module.exports = { OPERATION_FIELDS, unknownFields };
 
 },
 "orbit-collab-core/store-catalog.js": (module, exports) => {
@@ -18843,6 +23737,8 @@ const PLACE_INFO = Object.freeze({
   decisions: ["md", 0, "Decisions", "kept", "Reference notes of decisions <uuid>.md; the definition lives in the journal."],
   canvases: ["canvas", 0, "Board (Canvas export)", "kept", "Canvas snapshots <uuid>.canvas, one per export."],
   releases: ["json", 1, "a maintainer, by hand, when a release is installed", "kept", "Release records <tool>-v<version>.json that give every member an update to-do."],
+  publications: ["json", 1, "Orbit Projects on the publishing device, written once", "the newest record of a page is kept; the device that publishes the page again removes the earlier records", "Publication records <uuid>.json: {schema, id, at, by, page, repo, path, hash, pr}: which vault page was published to which repository path in which pull request, and the hash of the text that was sent; no page text."],
+  notices: ["json", 1, "Notify on the sender's device (the message board, notify.notice, notify.review), written once", "shown until expires (30 days by default, at most 90); the sender's devices remove a notice 30 days after it expired, and the sender removes it at once with Withdraw", "Notices <uuid>.json in month folders <YYYY-MM>/: {schema, id, at, by, authors, agent?, to, title?, body, paths?, tasks?, decisions?, key?, expires}; the text a member or an agent wrote for the team, never credentials."],
   events: ["json", 1, "every plugin through Identity's journal", "packed after they settle", "Immutable journal events <uuid>.json in month folders <YYYY-MM>/ (layout 2): comments, decisions, ballots, members, views."],
   history: ["json", 1, "Identity (index observations, action records)", "packed by the observing device after 30 days", "Append-only history records <uuid>.json in month folders: {schema, id, observedBy, at, action, actor, before, after, ids?, changes?, note}; changes: \"fields\" means before/after hold only the changed fields (0.1.0)."],
   packs: ["json", 1, "Identity (journal packing)", "kept", "Immutable packs of settled journal topics: <uuid>.json (body) and <uuid>.index.json."],
@@ -18861,7 +23757,46 @@ const PLACE_INFO = Object.freeze({
   catalog: ["json", CATALOG_SCHEMA, "Identity on the maintainers' devices, when it differs", "rewritten when the catalog changes", "This map of the store."],
   explorer: ["jsonl", 1, "Orbit Split View on each device, appended", "one file per device and month", "Orbit Split View's change history <YYYY-MM>/<device>.jsonl: one JSON object per line for a change of the shared sections, order or rules."],
   boards: ["jsonl", 1, "Board on each device, its own file", "rewritten by the device that owns it", "Whiteboard positions default/<login>--<device>.jsonl: one JSON Lines file per device; a device rewrites only its own."],
+  lifecycle: ["json", 1, "Identity (document lifecycle operations), the device that ran the operation", "kept", "Content-free lifecycle operations <uuid>.json in month folders: an archive, delete or restore of documents with the choice for every affected item and attachment, written before the operation changes anything and completed after it (Document references and lifecycle operations)."],
+  staging: ["tmp", 0, "Identity's journal, the device that writes", "renamed into its place at once; a leftover of an interrupted write is removed after a day by the journal's packing pass", "Temporary files <kind>-<uuid>.json.tmp of journal writes (events, admin receipts, flags) before they are renamed into place, so an interrupted write never leaves a partial record where builds read."],
 });
+const LIFECYCLE = Object.freeze({
+  readme: ["Identity", "nothing", "generated text, unchanged", "never archived", "unchanged", "written again when missing"],
+  scope: ["Board settings", "watched and excluded folder paths", "kept as written; a renamed folder needs a new scope", "unchanged", "unchanged", "the default scope applies"],
+  team: ["Identity's admins", "nothing", "unchanged", "unchanged", "unchanged", "defaults apply"],
+  members: ["Identity, derived", "logins", "unchanged", "unchanged", "unchanged", "derived again from the roster"],
+  memberFolders: ["Identity, one file per login", "member and weekly folder paths", "a managed folder move updates the map; the pending operation records it", "unchanged", "unchanged", "the map is written again at the next start"],
+  tasks: ["Board and agents", "related notes, parent, blocking and related tasks, decisions", "the task note moves; its links follow Path moves when read", "the impact dialog sets orbit_archived when a task note loses its last note", "the operation that archived it removes the flag", "never deleted by the lifecycle"],
+  tasksBase: ["builds before 0.1.0-dev.8", "the tasks folder", "unchanged", "unchanged", "unchanged", "no longer written"],
+  decisions: ["Decisions", "its decision", "kept with its decision", "follows its decision", "follows its decision", "trashed with a deleted decision and recreated by a restore"],
+  canvases: ["Board", "tasks and notes as file nodes", "Obsidian updates file nodes", "a snapshot is an attachment of no note: the collection scan lists it", "unchanged", "unchanged"],
+  releases: ["a maintainer", "nothing", "unchanged", "unchanged", "unchanged", "unchanged"],
+  publications: ["Orbit Projects, the publishing device", "one vault page by path; a repository path and a pull request", "the page is followed through Path moves when the record is read", "unchanged: an archived page keeps its last publication", "unchanged", "kept: a deleted page's record is listed by nothing, and Git keeps the history"],
+  events: ["every plugin through the journal", "tasks, decisions, comments, ballots, reactions, documents by path and ID", "records keep their paths; readers follow Path moves and orbit_document_id", "records of archived documents are archived by flag, by derivation or by a lifecycle fact; events are never rewritten", "flags and facts of the operation are undone", "purge receipts hide; events stay"],
+  history: ["Identity", "item IDs and source snapshots", "append-only", "a moved-to-archive observation", "a restored source becomes live again", "a source-deleted observation"],
+  packs: ["Identity", "settled journal topics", "unchanged", "unchanged", "unchanged", "unchanged"],
+  historyPacks: ["Identity", "settled history records", "unchanged", "unchanged", "unchanged", "unchanged"],
+  purged: ["Identity", "comments, decisions and what belongs to them", "unchanged", "unchanged", "a restore removes the receipt", "the receipt is the deletion"],
+  flags: ["Identity", "one record", "unchanged", "an archive writes a flag", "an unarchive removes the record's flags", "unchanged"],
+  admin: ["Identity", "journal events", "unchanged", "unchanged", "unchanged", "unchanged"],
+  documents: ["Identity (document lifecycle)", "deleted pages and the page that holds their orbit_document_id", "immutable facts", "derived from Git", "derived from Git", "derived from Git"],
+  accounts: ["each device of the account", "item and row IDs", "rows follow their items", "marks of gone items expire with their namespace", "marks come back with their items", "marks expire after 30-180 days"],
+  devices: ["Identity, one file per device", "the device and its login", "unchanged", "unchanged", "unchanged", "removed by the maintainers' clean-up after 180 days of silence"],
+  anchors: ["Comments, one file per device and topic", "one comment thread", "the thread's anchor follows its page", "removed by Comments' rules once the thread ends", "kept while the thread is archived", "removed by Comments' rules"],
+  index: ["builds before 0.1.0", "item snapshots", "unchanged", "unchanged", "unchanged", "removed by the maintainers' clean-up"],
+  conflicts: ["Orbit Sync", "the note both members changed", "kept with the old path", "unchanged", "unchanged", "removed by resolving"],
+  reports: ["agents", "anything", "unchanged", "unchanged", "unchanged", "unchanged"],
+  diagnostics: ["Identity on each device", "paths and counts only", "unchanged", "unchanged", "unchanged", "the device removes months that ended more than three months ago"],
+  catalog: ["Identity on the maintainers' devices", "the store's places", "derived", "derived", "derived", "written again when missing"],
+  explorer: ["Orbit Split View on each device", "shared section paths", "rename entries record the move", "unchanged", "unchanged", "one file per device and month"],
+  boards: ["Board on each device", "task IDs", "IDs do not change", "positions of tasks that no longer exist leave at the device's next write", "kept while the task is archived", "as archive"],
+  lifecycle: ["Identity, the device that ran the operation", "documents by path and orbit_document_id, items by kind and ID, attachments by path", "an operation keeps the paths of its time; documents are followed through Path moves", "an archive operation records the choices and is the document's archive mark", "a restore operation names the operations it undoes; an operation whose documents are all live again no longer applies", "a delete operation is the document's tombstone until Git records the deletion"],
+  notices: ["Notify on the sender's device (the message board, notify.notice, notify.review)", "documents by path, tasks and decisions by ID, as the sender named them", "kept as written: a notice keeps the paths of its time", "unchanged: a notice that names an archived document stays until it expires", "unchanged", "the sender's devices remove a notice 30 days after it expired and Withdraw removes it at once; a deleted document leaves the notice as written"],
+  staging: ["Identity's journal, the device that writes", "one journal write (an event, an admin receipt or a flag) under its temporary name", "none: the file is renamed into its place at once", "never archived", "unchanged", "a leftover of an interrupted write is removed after a day by the journal's packing pass"],
+});
+const LIFECYCLE_KEYS = Object.freeze(["owner", "references", "rename", "archive", "restore", "delete"]);
+const LOCAL_LIFECYCLE = Object.freeze(["this device", "paths and IDs of the vault", "rebuilt from the vault, Git or the store", "rebuilt", "rebuilt", "rebuilt when missing or damaged"]);
+const lifecycleOf = entry => Object.fromEntries(LIFECYCLE_KEYS.map((key, index) => [key, entry[index]]));
 const LOCAL = Object.freeze([
   { path: "<config>/plugins/orbit-identity/index/<login>.json", format: "json", schema: 1, holds: "This device's index snapshot (history baseline) of an observer, from 0.1.0: {schema, observer, observedAt, items}." },
   { path: "<config>/plugins/orbit-identity/history-entries.json", format: "json", schema: 1, holds: "This device's cache of history record entries, from 0.1.0: {schema, entries: {<file>: [id, at, action, items, taskId, observedBy]}}; rebuilt from the files when missing." },
@@ -18873,13 +23808,13 @@ const LOCAL = Object.freeze([
 function catalogOf(layout) {
   const places = Object.keys(PLACES).map(key => {
     const [format, schema, writer, retention, holds] = PLACE_INFO[key] || ["json", 0, "", "", ""];
-    return { key, path: `${canonicalRoot(layout)}/${PLACES[key][layout - 1]}`, format, schema, writer, retention, shared: true, holds };
+    return { key, path: `${canonicalRoot(layout)}/${PLACES[key][layout - 1]}`, format, schema, writer, retention, shared: true, holds, lifecycle: LIFECYCLE[key] ? lifecycleOf(LIFECYCLE[key]) : null };
   });
-  return { schema: CATALOG_SCHEMA, layout, root: canonicalRoot(layout), places, local: LOCAL.map(entry => ({ ...entry, shared: false })) };
+  return { schema: CATALOG_SCHEMA, layout, root: canonicalRoot(layout), places, local: LOCAL.map(entry => ({ ...entry, shared: false, lifecycle: lifecycleOf(LOCAL_LIFECYCLE) })) };
 }
 const catalogText = layout => `${JSON.stringify(catalogOf(layout), null, 2)}\n`;
 
-module.exports = { catalogOf, catalogText };
+module.exports = { catalogOf, catalogText, LIFECYCLE_KEYS };
 
 },
 "orbit-collab-core/reminders.js": (module, exports) => {
@@ -18898,7 +23833,7 @@ const { isReviewDecision, VOTE_GRACE_MS } = __orbitUse("orbit-core/collab/core-c
 const { dateText, ACCEPTANCE } = __orbitUse("orbit-collab-core/notifications.js");
 const { documentLifecycle, boundDecision, deletedThread } = __orbitUse("orbit-core/collab/notification-links.js");
 const { AccountState } = __orbitUse("orbit-collab-core/account-state.js");
-const { taskRelated, mentionRelated, convertedMentions, assignedDocuments: assignedDocumentsOf } = __orbitUse("orbit-collab-core/relevance.js");
+const { taskRelated, mentionRelated, convertedMentions, decisionTodos, assignedDocuments: assignedDocumentsOf } = __orbitUse("orbit-collab-core/relevance.js");
 const targets = () => __orbitUse("orbit-collab-core/reminder-targets.js");
 const RECEIPT = Object.freeze({ shown: "reminder.shown:", acknowledged: "reminder.ack:" });
 const TOUCH_AFTER = 60 * DAY, MIGRATE_MAX = 5000, LEGACY_DAYS = 90;
@@ -18912,6 +23847,20 @@ const ENDED = "Voting has ended: open it to see the result";
 const OTHER = "Other leads at the deadline: decide the outcome";
 const EDITED = "Edited after your vote: review it and vote again", VOIDED = "Your vote no longer counts after an edit: vote again";
 
+function decisionReason(todo, state, team, value) {
+  switch (todo.variant) {
+    case "other": return OTHER;
+    case "tie": return team.decisionFormat === 2 || (team.tieBreaker || value.owner) === value.owner ? TIE : TIE_LATER;
+    case "unanswered": return UNANSWERED[state.result.empty ? "empty" : "quorum"];
+    case "ended": return ENDED;
+    case "extended": return EXTENDED[state.unanswered];
+    case "close": return ALL_VOTED;
+    case "vote": return "Your vote is requested";
+    case "voided": return VOIDED;
+    case "edited": return EDITED;
+    default: return "Draft decision needs owner action";
+  }
+}
 function notReadyError() { return Object.assign(new Error(t("Local reminders are not ready.")), { notReady: true }); }
 
 function computeReminders({ actor, tasks = [], decisions = [], ballots = [], comments = [], members = [], documentTopic = () => null, pages = [], team = {}, bound = () => null, now = new Date() }) {
@@ -18963,37 +23912,13 @@ function computeReminders({ actor, tasks = [], decisions = [], ballots = [], com
   }
   for (const record of decisions) {
     if (!clean(record) || record.archived || reviewDecision(record) || bound(record)) continue;
-    const value = record.values;
-    if (value.status === "draft" && value.owner === actor) add("decision", record, "Draft decision needs owner action", [record.id, "draft"], "draft");
-    if (value.status !== "open") continue;
-    const decisionBallots = ballotsByDecision.get(record.id) || [];
-    const state = decisionState(record, decisionBallots, { team, now }), breaker = team.tieBreaker || value.owner, due = state.deadline;
-    changesAt(Date.parse(due || "") + (state.counting ? VOTE_GRACE_MS : 0));
-    const eligible = !value.eligible?.length || value.eligible.includes(actor);
-    if (state.phase === "ended") {
-      if (state.waiting === "owner" && state.result?.other) {
-        if (value.owner === actor) add("decision", record, OTHER, [record.id, "other", due], "decision-unanswered", value.title, { due });
-      } else if (state.waiting && breaker === actor) {
-        const tie = state.waiting === "tiebreak";
-        add("decision", record, tie ? (team.decisionFormat === 2 || breaker === value.owner ? TIE : TIE_LATER) : UNANSWERED[state.result.empty ? "empty" : "quorum"],
-          [record.id, tie ? "tie" : "unanswered", due], tie ? "decision-tie" : "decision-unanswered", value.title, { due });
-      } else if ((value.owner === actor || eligible) && !(state.decidedBy === "tiebreak" && record.tiebreak?.actor === actor)) {
-        add("decision", record, ENDED, [record.id, "ended", due], "decision-ended", value.title, { due });
-      }
-      continue;
+    const value = record.values, state = value.status === "open" ? decisionState(record, ballotsByDecision.get(record.id) || [], { team, now }) : null;
+    if (state) changesAt(Date.parse(state.deadline || "") + (state.counting ? VOTE_GRACE_MS : 0));
+    for (const todo of decisionTodos(record, state, actor, { team, memberIds, ballot: ballotsById.get(`${record.id}--${actor}`) || null })) {
+      const reason = decisionReason(todo, state, team, value);
+      add("decision", record, reason, [record.id, ...todo.key], todo.category, value.title, todo.category === "draft" || todo.category === "decision-close" ? {}
+        : { due: todo.due, ...(todo.category === "decision-edited" && value.owner !== actor ? { sender: value.owner } : {}) });
     }
-    if (!state.counting && state.extensions && state.unanswered && breaker === actor) add("decision", record, EXTENDED[state.unanswered], [record.id, "extended", due], "decision-unanswered", value.title, { due });
-    if (value.owner === actor && !due && state.phase === "voting") {
-      const voted = new Set(state.tally.ballots.filter(item => !item.preEdit).map(item => item.actor));
-      const everyone = value.eligible?.length ? value.eligible : memberIds;
-      if (everyone.length && everyone.every(login => voted.has(login))) add("decision", record, ALL_VOTED, [record.id, "close", state.tally.editedAt || ""], "decision-close", value.title);
-    }
-    if (!eligible) continue;
-    const ballot = ballotsById.get(`${record.id}--${actor}`);
-    if (!clean(ballot) || ballot.values.withdrawn) { add("decision", record, "Your vote is requested", [record.id, "vote"], "vote", value.title, { due }); continue; }
-    const tally = state.tally, lost = tally.void.some(item => item.actor === actor);
-    if (lost || tally.ballots.some(item => item.actor === actor && item.preEdit)) add("decision", record, lost ? VOIDED : EDITED, [record.id, "edited", tally.editedAt], "decision-edited", value.title,
-      { due, ...(value.owner !== actor ? { sender: value.owner } : {}) });
   }
   for (const record of comments) {
     const text = record?.values?.text || "";
@@ -19439,6 +24364,8 @@ const { archivedPath, protectedPath } = __orbitUse("orbit-collab-core/markdown.j
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { CALLOUT: REVIEW_CALLOUT } = __orbitUse("orbit-collab-core/review-state.js");
 const { revealInNote, lineKey, blockKey } = __orbitUse("orbit-collab-core/reveal.js");
+const { place } = __orbitUse("orbit-collab-core/store-layout.js");
+const taskPlace = record => __orbitUse("orbit-collab-core/relevance.js").taskPlace(record);
 
 const CANDIDATE_CATEGORIES = new Set(["mention-candidate", "decision-request-candidate"]);
 const pluginApi = (app, id) => { const api = app.plugins?.plugins?.[id]?.api; return api?.version === 1 ? api : null; };
@@ -19473,6 +24400,26 @@ async function revealThread(app, { topicId, commentId = "", comments = null, pat
   if (location?.status === "attached" && location.to > location.from) return revealInNote(app, { path: at, from: location.from, to: location.to, line: location.line }, options);
   return revealInNote(app, { path: at, line: Number.isInteger(location?.line) ? location.line : line }, options);
 }
+async function openTaskPlace(app, record, options) {
+  const where = taskPlace(record);
+  if (where === "source") return revealSource(app, record.source, options);
+  if (where === "note") return revealInNote(app, { path: record.values.note }, options);
+  return openDetails(app, "orbit-board", record.id, undefined);
+}
+async function openDecisionPlace(app, id, { get = () => null } = {}, options = undefined) {
+  const decisions = pluginApi(app, "orbit-decisions");
+  let found = null;
+  try { found = typeof decisions?.locate === "function" ? await decisions.locate(id) : null; } catch { found = null; }
+  if (!found) {
+    const path = `${place("decisions")}/${id}.md`;
+    if (app.vault?.getAbstractFileByPath?.(path)) found = { path, line: 0 };
+  }
+  if (found?.path && app.vault?.getAbstractFileByPath?.(found.path)) return revealInNote(app, { path: found.path, line: Number.isInteger(found.line) && found.line > 0 ? found.line : undefined }, options);
+  let decision = null, task = null;
+  try { decision = get("decision", id); task = decision?.values?.taskId ? get("task", decision.values.taskId) : null; } catch { task = null; }
+  if (task && taskPlace(task) !== "details") return openTaskPlace(app, task, options);
+  return openDetails(app, "orbit-decisions", id, undefined);
+}
 function resolveMovedPage(app, path, moves) {
   if (typeof path !== "string" || !path) return "";
   let current = path;
@@ -19490,7 +24437,7 @@ async function openReminderTarget(app, row, { get = () => null, comments = null,
     return revealPage(app, target, reveal);
   }
   if (row.kind === "document") return revealThread(app, { topicId: row.targetId, commentId: row.commentId || "", comments, path: row.sourcePath || "" }, reveal);
-  if (row.kind === "decision") return openDetails(app, "orbit-decisions", row.targetId, extra);
+  if (row.kind === "decision") return extra ? openDetails(app, "orbit-decisions", row.targetId, extra) : openDecisionPlace(app, row.targetId, { get }, reveal);
   if (row.kind === "task") {
     let record = null; try { record = get("task", row.targetId); } catch { record = null; }
     if (CANDIDATE_CATEGORIES.has(row.category)) {
@@ -19498,193 +24445,18 @@ async function openReminderTarget(app, row, { get = () => null, comments = null,
       return revealSource(app, record.source, reveal);
     }
     if (row.category === "document-review" && record?.source?.path) return revealPage(app, record.source.path, reveal);
+    if (!extra && record) return openTaskPlace(app, record, reveal);
     return openDetails(app, "orbit-board", row.targetId, extra);
   }
   throw new Error(t("Enable the matching collaboration plugin to open this reminder."));
 }
 
-module.exports = { CANDIDATE_CATEGORIES, openReminderTarget, revealPage, revealSource, revealThread, resolveMovedPage };
-
-},
-"orbit-collab-core/reveal.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/collab/reveal.js");
-
-},
-"orbit-collab-core/review-state.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/collab/review-state.js");
-
-},
-"orbit-core/collab/review-state.js": (module, exports) => {
-"use strict";
-const { loginList } = __orbitUse("orbit-core/collab/mentions.js");
-const { documentAuthors } = __orbitUse("orbit-core/collab/document-metadata.js");
-const { span } = __orbitUse("orbit-core/collab/properties.js");
-
-const STATES = Object.freeze(["pending", "changes-requested", "revised", "approved"]);
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const MARKER = "> [!danger] Agent \u64b0\u5199";
-const CALLOUT = /^> \[!(danger|warning|info|success)(?:\|orbit-review-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}))?\][ \t]*Agent \u64b0\u5199/;
-const CALLOUT_TYPES = Object.freeze({ pending: "danger", "changes-requested": "warning", revised: "info", approved: "success" });
-const TYPE_STATES = Object.freeze({ danger: "pending", warning: "changes-requested", info: "revised", success: "approved" });
-const BANNERS = Object.freeze({
-  pending: who => `\u5f85 ${who} \u5ba1\u9605`, "changes-requested": who => `${who} \u8981\u6c42\u4fee\u6539`,
-  revised: who => `\u5df2\u4fee\u6539\uff0c\u5f85 ${who} \u590d\u5ba1`, approved: who => `${who} \u5df2\u5ba1\u9605\u901a\u8fc7`,
-});
-const OPTIONS = Object.freeze([{ id: "approve", label: "\u901a\u8fc7" }, { id: "revise", label: "\u9700\u4fee\u6539" }]);
-const MOVES = Object.freeze({ pending: ["approved", "changes-requested"], revised: ["approved", "changes-requested"],
-  "changes-requested": ["revised", "approved"], approved: ["pending"] });
-const VERDICTS = ["approved", "changes-requested", "pending"];
-const CLOSED_STATES = Object.freeze({ approve: "approved", revise: "changes-requested" });
-
-function legacyReview(frontmatter) {
-  return Boolean(frontmatter) && frontmatter.origin === "agent" && Object.hasOwn(frontmatter, "orbit_reviewers");
-}
-function reviewersOf(frontmatter) {
-  if (!frontmatter) return [];
-  const own = Object.hasOwn(frontmatter, "Reviewer") ? loginList(frontmatter.Reviewer) : [];
-  return (own.length ? own : loginList(frontmatter.orbit_reviewers)).filter(login => login !== "agent");
-}
-function bodyStart(raw) {
-  const front = span(raw);
-  const eol = front?.eol || (raw.includes("\r\n") ? "\r\n" : "\n");
-  const afterClose = front ? (raw.slice(front.to).match(/^\r?\n/)?.[0]?.length || 0) : 0;
-  return { front, eol, afterClose, start: front ? front.to + afterClose : 0 };
-}
-function readCallout(raw) {
-  if (typeof raw !== "string") return null;
-  const { start } = bodyStart(raw), body = raw.slice(start), lead = /^(?:[ \t]*\r?\n)*/.exec(body)[0], rest = body.slice(lead.length);
-  const end = rest.search(/\r?\n/), first = end < 0 ? rest : rest.slice(0, end);
-  const match = CALLOUT.exec(first);
-  return match ? { type: match[1], state: TYPE_STATES[match[1]], decisionId: match[2] || "", line: first } : null;
-}
-function replay(decision, ballots = []) {
-  const steps = [];
-  for (const event of decision?.history || []) {
-    const patch = event.patch || {};
-    if (!event.parents?.length) steps.push({ at: event.at, kind: "created" });
-    else if (patch.status === "closed") steps.push({ at: event.at, kind: "closed", outcome: patch.outcome || "" });
-    else if (patch.status === "open") steps.push({ at: event.at, kind: "opened" });
-  }
-  for (const ballot of ballots) {
-    for (const event of ballot.history || []) {
-      if (!Object.hasOwn(event.patch || {}, "choices")) continue;
-      const choice = (event.patch.choices || [])[0] || "";
-      if (choice) steps.push({ at: event.at, kind: "ballot", choice });
-    }
-  }
-  steps.sort((a, b) => String(a.at).localeCompare(String(b.at)));
-  let state = "pending", round = 1;
-  for (const step of steps) {
-    if (step.kind === "ballot" && step.choice === "revise" && state !== "approved") state = "changes-requested";
-    else if (step.kind === "closed") state = CLOSED_STATES[step.outcome] || state;
-    else if (step.kind === "opened") {
-      if (state === "approved") { state = "pending"; round += 1; }
-      else if (state === "changes-requested") { state = "revised"; round += 1; }
-    }
-  }
-  if (decision?.values?.status === "closed" && decision.values.outcome === "approve") state = "approved";
-  return { state, round };
-}
-function roundAt(decision, ballots = [], at = Infinity) {
-  const limit = typeof at === "number" ? at : Date.parse(at), early = event => !(Date.parse(event?.at) > limit);
-  return replay({ ...decision, values: {}, history: (decision?.history || []).filter(early) },
-    (ballots || []).map(ballot => ({ ...ballot, history: (ballot?.history || []).filter(early) }))).round;
-}
-function reviewState(frontmatter, { decision = null, ballots = [], callout = null } = {}) {
-  if (!frontmatter) return null;
-  const reviewers = reviewersOf(frontmatter);
-  if (!reviewers.length) return null;
-  if (legacyReview(frontmatter)) {
-    const declared = STATES.includes(frontmatter.orbit_review) ? frontmatter.orbit_review : "";
-    const open = frontmatter.status === "review";
-    if (!open && !declared) return null;
-    let state = "approved";
-    if (open) state = declared && declared !== "approved" ? declared : "pending";
-    const decisionId = typeof frontmatter.orbit_review_decision === "string" && UUID.test(frontmatter.orbit_review_decision) ? frontmatter.orbit_review_decision : "";
-    const round = Number.isSafeInteger(frontmatter.orbit_review_round) && frontmatter.orbit_review_round > 0 ? frontmatter.orbit_review_round : 1;
-    return { state, reviewers, decisionId, round, authors: documentAuthors(frontmatter) };
-  }
-  if (decision) {
-    const { state, round } = replay(decision, ballots);
-    return { state, reviewers, decisionId: decision.id, round, authors: documentAuthors(frontmatter) };
-  }
-  if (callout?.state) return { state: callout.state, reviewers, decisionId: callout.decisionId || "", round: 1, authors: documentAuthors(frontmatter) };
-  return null;
-}
-function reviewRequester(info, decision, ballot) {
-  if (!info || !decision?.values || decision.archived || Object.keys(decision.conflicts || {}).length) return "";
-  const owner = decision.values.owner;
-  if (typeof owner !== "string" || !owner) return "";
-  const tagged = /\s\u00b7\s@([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)$/.exec(String(decision.values.rationale || "").trim())?.[1] || "";
-  if (tagged && tagged === owner) return owner;
-  if (!info.reviewers.includes(owner)) return owner;
-  const created = Date.parse(decision.history?.[0]?.at || ""), voted = Date.parse(ballot?.history?.[0]?.at || "");
-  return Number.isFinite(created) && (!Number.isFinite(voted) || voted - created > 60000) ? owner : "";
-}
-function waitsFor(info, actor, requester = "") {
-  return __orbitUse("orbit-core/collab/review-waits.js").waitsFor(info, actor, requester);
-}
-function canStepReview(info, to, actor, { requester = "", canEditPage = false } = {}) {
-  if (!info || !actor || !MOVES[info.state]?.includes(to)) return false;
-  if (to === "pending" && info.state === "approved") {
-    return info.reviewers.includes(actor)
-      || info.authors.includes(actor)
-      || (!info.authors.length && Boolean(requester) && requester === actor)
-      || Boolean(canEditPage);
-  }
-  if (to === "revised" && info.state === "changes-requested") {
-    return info.authors.includes(actor)
-      || (!info.authors.length && (requester ? requester === actor : Boolean(canEditPage)));
-  }
-  return info.reviewers.includes(actor);
-}
-function bannerLine(state, reviewers, actor = "", decisionId = "", { legacy = false } = {}) {
-  const who = ["pending", "revised"].includes(state) || !actor ? reviewers.join("\u3001") : actor;
-  if (legacy) return `${MARKER} \u00b7 ${BANNERS[state](who)}`;
-  const hook = UUID.test(decisionId || "") ? `|orbit-review-${decisionId}` : "";
-  return `> [!${CALLOUT_TYPES[state] || "danger"}${hook}] Agent \u64b0\u5199 \u00b7 ${BANNERS[state](who)}`;
-}
-function legacyPatch(state, round, decisionId) {
-  return { orbit_review: state, ...(state === "revised" || state === "pending" ? { orbit_review_round: round + 1 } : {}),
-    ...(UUID.test(decisionId || "") ? { orbit_review_decision: decisionId } : {}), status: state === "approved" ? undefined : "review" };
-}
-function recolor(raw, state, decisionId) {
-  const callout = readCallout(raw);
-  if (!callout || !CALLOUT_TYPES[state]) return raw;
-  const hook = UUID.test(decisionId || "") ? `|orbit-review-${decisionId}` : "";
-  return withBanner(raw, callout.line.replace(/^> \[![^\]]*\]/, `> [!${CALLOUT_TYPES[state]}${hook}]`));
-}
-function withBanner(raw, line) {
-  const { front, eol, afterClose, start } = bodyStart(raw);
-  const body = raw.slice(start), lead = /^(?:[ \t]*\r?\n)*/.exec(body)[0], rest = body.slice(lead.length);
-  const end = rest.search(/\r?\n/), first = end < 0 ? rest : rest.slice(0, end);
-  if (CALLOUT.test(first)) return raw.slice(0, start) + lead + line + rest.slice(first.length);
-  const gap = front && afterClose === 0 ? eol + eol : (lead || eol);
-  return `${raw.slice(0, start)}${gap}${line}${eol}${eol}${rest}`;
-}
-
-module.exports = { reviewState, reviewersOf, legacyReview, readCallout, replay, roundAt, reviewRequester, waitsFor, canStepReview, bannerLine, withBanner, legacyPatch, recolor,
-  STATES, MOVES, VERDICTS, MARKER, CALLOUT, CALLOUT_TYPES, OPTIONS };
-
-},
-"orbit-core/collab/review-waits.js": (module, exports) => {
-"use strict";
-
-function waitsFor(info, actor, requester = "") {
-  if (!info || !actor) return false;
-  if (info.state === "pending" || info.state === "revised") return info.reviewers.includes(actor);
-  return info.state === "changes-requested" && (info.authors.includes(actor) || (!info.authors.length && requester === actor));
-}
-
-module.exports = { waitsFor };
+module.exports = { CANDIDATE_CATEGORIES, openReminderTarget, revealPage, revealSource, revealThread, resolveMovedPage, taskPlace, openTaskPlace, openDecisionPlace };
 
 },
 "orbit-collab-core/relevance.js": (module, exports) => {
 "use strict";
+const { ownVoteLine } = __orbitUse("orbit-core/collab/mentions.js");
 const MENTION_KINDS = Object.freeze(["mention", "request"]);
 const isMention = record => record?.nativeKind === "mention" || record?.nativeKind === "request";
 function hasConflicts(record) {
@@ -19714,7 +24486,7 @@ function taskRelated(record, actor) {
   return (values.owner === actor || values.createdBy === actor) && (values.status === "in-review" || !hasAnyAssignee(record));
 }
 function mentionRelated(record, actor, { converted = null, assignedDocuments = null, broadcast = false } = {}) {
-  if (!actor || !record || !isMention(record)) return false;
+  if (!actor || !record || !isMention(record) || ownVoteLine(record.source?.text)) return false;
   const named = Array.isArray(record.ownMentions) ? record.ownMentions.includes(actor) : hasAssignee(record, actor);
   if (!named && !(record.broadcast === true && broadcast)) return false;
   if (converted?.has(record.id)) return false;
@@ -19722,6 +24494,47 @@ function mentionRelated(record, actor, { converted = null, assignedDocuments = n
 }
 function relatedTo(record, actor, context = {}) {
   return isMention(record) ? mentionRelated(record, actor, context) : taskRelated(record, actor);
+}
+function decisionTodos(record, vote, actor, { team = null, memberIds = [], ballot = null } = {}) {
+  const todos = [], value = record?.values;
+  if (!actor || !value || hasConflicts(record) || record.archived) return todos;
+  if (value.status === "draft") {
+    if (value.owner === actor) todos.push({ category: "draft", key: ["draft"], due: "" });
+    return todos;
+  }
+  if (value.status !== "open" || !vote) return todos;
+  const breaker = team?.tieBreaker || value.owner, due = vote.deadline || "", eligible = !value.eligible?.length || value.eligible.includes(actor);
+  if (vote.phase === "ended") {
+    if (vote.waiting === "owner" && vote.result?.other) {
+      if (value.owner === actor) todos.push({ category: "decision-unanswered", key: ["other", due], variant: "other", due });
+    } else if (vote.waiting && breaker === actor) {
+      const tie = vote.waiting === "tiebreak";
+      todos.push({ category: tie ? "decision-tie" : "decision-unanswered", key: [tie ? "tie" : "unanswered", due], variant: tie ? "tie" : "unanswered", due });
+    } else if ((value.owner === actor || eligible) && !(vote.decidedBy === "tiebreak" && record.tiebreak?.actor === actor)) {
+      todos.push({ category: "decision-ended", key: ["ended", due], variant: "ended", due, news: true });
+    }
+    return todos;
+  }
+  if (!vote.counting && vote.extensions && vote.unanswered && breaker === actor) todos.push({ category: "decision-unanswered", key: ["extended", due], variant: "extended", due });
+  const ballots = Array.isArray(vote.tally?.ballots) ? vote.tally.ballots : [];
+  if (value.owner === actor && !due && vote.phase === "voting") {
+    const voted = new Set(ballots.filter(item => !item.preEdit).map(item => item.actor)), everyone = value.eligible?.length ? value.eligible : memberIds;
+    if (everyone.length && everyone.every(login => voted.has(login))) todos.push({ category: "decision-close", key: ["close", vote.tally?.editedAt || ""], variant: "close", due: "" });
+  }
+  if (!eligible) return todos;
+  if (!ballot || hasConflicts(ballot) || ballot.values?.withdrawn) {
+    todos.push({ category: "vote", key: ["vote"], variant: "vote", due });
+    return todos;
+  }
+  const lost = (vote.tally?.void || []).some(item => item.actor === actor);
+  if (lost || ballots.some(item => item.actor === actor && item.preEdit)) todos.push({ category: "decision-edited", key: ["edited", vote.tally?.editedAt], variant: lost ? "voided" : "edited", due });
+  return todos;
+}
+const decisionWaitsFor = (record, vote, actor, options = {}) => decisionTodos(record, vote, actor, options).some(todo => !todo.news);
+function taskPlace(record) {
+  if (record?.source?.path && !record.source.managed) return "source";
+  if (!record?.source?.path && record?.values?.note) return "note";
+  return "details";
 }
 
 function convertedMentions(records) {
@@ -19740,7 +24553,19 @@ function assignedDocuments(records, actor) {
   for (const record of records || []) if (record?.source?.structure === "document" && typeof record.source.path === "string" && assigneesOf(record).includes(actor)) paths.add(record.source.path);
   return paths;
 }
-module.exports = { MENTION_KINDS, isMention, assigneesOf, taskRelated, mentionRelated, relatedTo, convertedMentions, assignedDocuments };
+module.exports = { MENTION_KINDS, isMention, assigneesOf, taskRelated, mentionRelated, relatedTo, decisionTodos, decisionWaitsFor, taskPlace, convertedMentions, assignedDocuments };
+
+},
+"orbit-collab-core/reveal.js": (module, exports) => {
+"use strict";
+
+module.exports = __orbitUse("orbit-core/collab/reveal.js");
+
+},
+"orbit-collab-core/review-state.js": (module, exports) => {
+"use strict";
+
+module.exports = __orbitUse("orbit-core/collab/review-state.js");
 
 },
 "orbit-collab-core/account-state.js": (module, exports) => {
@@ -20654,126 +25479,6 @@ module.exports = {
 };
 
 },
-"orbit-core/collab/notification-links.js": (module, exports) => {
-"use strict";
-
-const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-
-const LIFECYCLE_EVENTS = new Set(["created", "moved", "archived", "deleted", "restored"]);
-
-function identityApi(app) {
-  try { return app?.plugins?.plugins?.["orbit-identity"]?.api || null; } catch { return null; }
-}
-
-function documentLifecycle(app) {
-  let api = null;
-  try { api = identityApi(app)?.documentLifecycle || null; } catch { api = null; }
-  return api && api.version === 1 && typeof api.status === "function" ? api : null;
-}
-
-const exists = (app, path) => {
-  try { return Boolean(app?.vault?.getAbstractFileByPath?.(path)); } catch { return false; }
-};
-
-function deletedDocument(app, path, lifecycle = documentLifecycle(app)) {
-  if (!lifecycle || typeof path !== "string" || !path) return null;
-  try {
-    let current = path, status = null;
-    for (let hop = 0; hop < 4; hop++) {
-      if (exists(app, current)) return null;
-      status = lifecycle.status(current);
-      if (status?.state !== "moved" || typeof status.path !== "string" || !status.path || status.path === current) break;
-      current = status.path;
-    }
-    if (status?.state !== "deleted" || exists(app, current)) return null;
-    const at = Number(status.at);
-    return { path: current, at: Number.isFinite(at) && at > 0 ? at : 0, by: validLogin(status.by) ? status.by : "", commit: typeof status.commit === "string" ? status.commit : "" };
-  } catch { return null; }
-}
-
-function documentEvents(app, path, lifecycle = documentLifecycle(app)) {
-  if (!lifecycle || typeof lifecycle.history !== "function" || typeof path !== "string" || !path) return [];
-  try {
-    const list = lifecycle.history(path);
-    return (Array.isArray(list) ? list : [])
-      .filter(entry => entry && LIFECYCLE_EVENTS.has(entry.event) && Number.isFinite(Number(entry.at)))
-      .map(entry => ({
-        event: entry.event,
-        path: typeof entry.path === "string" ? entry.path : path,
-        to: typeof entry.to === "string" ? entry.to : "",
-        at: Number(entry.at),
-        by: validLogin(entry.by) ? entry.by : "",
-        commit: typeof entry.commit === "string" ? entry.commit : "",
-      }))
-      .sort((a, b) => a.at - b.at);
-  } catch { return []; }
-}
-
-const REVIEW_SHAPE = ["approve", "revise"].join(",");
-function reviewPagePath(values) {
-  if (!values || !String(values.title || "").startsWith("\u5ba1\u9605\uff1a")) return "";
-  if ((Array.isArray(values.options) ? values.options : []).map(option => option?.id).join(",") !== REVIEW_SHAPE) return "";
-  const match = /\[\[([^\]|#^]+)(?:[|#^][^\]]*)?\]\]/.exec(String(values.rationale || ""));
-  const target = match ? match[1].trim() : "";
-  return !target ? "" : /\.md$/i.test(target) ? target : `${target}.md`;
-}
-
-function boundDecision(app, record, lifecycle = documentLifecycle(app)) {
-  if (!lifecycle || !record || typeof record.id !== "string" || !record.values) return null;
-  const page = reviewPagePath(record.values);
-  if (page) { const gone = deletedDocument(app, page, lifecycle); return gone ? { ...gone, reason: "review" } : null; }
-  let found = null;
-  try {
-    const api = app?.plugins?.plugins?.["orbit-decisions"]?.api;
-    found = api?.version === 1 && typeof api.documentBound === "function" ? api.documentBound(record.id) : null;
-  } catch { found = null; }
-  if (!found || typeof found.path !== "string" || !found.path) return null;
-  const at = Number(found.at);
-  return { path: found.path, at: Number.isFinite(at) && at > 0 ? at : 0, by: validLogin(found.by) ? found.by : "", commit: typeof found.commit === "string" ? found.commit : "", reason: "block" };
-}
-
-function documentArchived(record, bound) {
-  if (!record || !bound || record.archived) return record;
-  return { ...record, archived: { actor: bound.by || "", at: bound.at ? new Date(bound.at).toISOString() : "", derived: "document-deleted", path: bound.path } };
-}
-
-function movedToExisting(app, path, lifecycle) {
-  try {
-    let current = path;
-    for (let hop = 0; hop < 4; hop++) {
-      const status = lifecycle.status(current);
-      if (status?.state !== "moved" || typeof status.path !== "string" || !status.path || status.path === current) return false;
-      current = status.path;
-      if (exists(app, current)) return true;
-    }
-  } catch { return false; }
-  return false;
-}
-
-function deletedThread(app, id, lifecycle = documentLifecycle(app)) {
-  if (!lifecycle || typeof id !== "string" || !id) return null;
-  let location = null;
-  try { location = identityApi(app)?.comments?.location?.(id) || null; } catch { location = null; }
-  if (location?.status === "deleted") {
-    const at = Number(location.at), path = typeof location.path === "string" ? location.path : "";
-    if (path && (exists(app, path) || movedToExisting(app, path, lifecycle))) return null;
-    const known = path ? deletedDocument(app, path, lifecycle) : null;
-    return known || { path, at: Number.isFinite(at) && at > 0 ? at : Number.isFinite(Date.parse(location.at)) ? Date.parse(location.at) : 0, by: validLogin(location.by) ? location.by : "", commit: "" };
-  }
-  return typeof location?.path === "string" && location.path ? deletedDocument(app, location.path, lifecycle) : null;
-}
-
-module.exports = {
-  documentLifecycle,
-  deletedDocument,
-  documentEvents,
-  reviewPagePath,
-  boundDecision,
-  documentArchived,
-  deletedThread,
-};
-
-},
 "orbit-collab-core/notifications.js": (module, exports) => {
 "use strict";
 
@@ -20792,7 +25497,7 @@ const CAP = 15000, RECENT = 300;
 const ITEM_CHARS = 40, EXCERPT_CHARS = 120;
 const KINDS = Object.freeze(["mention", "comment", "edit", "decision", "review", "agent", "task"]), LEGACY_KINDS = KINDS.slice(0, 6);
 const STATUSES = ["baseline", "pending", "submitted", "folded", "snoozed", "failed"];
-const ROW_KINDS = ["mention", "comment", "edit", "decision", "assignment", "summary", "notice", "agent", "release", "task"];
+const ROW_KINDS = ["mention", "comment", "edit", "decision", "assignment", "summary", "notice", "agent", "release", "task", "message"];
 const FEED = 2;
 const CATEGORIES = ["assignment", "mention-candidate", "decision-request-candidate", "deadline", "document-review", "vote", "draft", "expired", "comment-mention", "page-review",
   "page-rereview", "page-revise", "decision-tie", "decision-unanswered", "decision-edited", "decision-ended", "sync-conflict", "release-update", "decision-close"];
@@ -20800,7 +25505,7 @@ const REMINDER_KINDS = ["task", "decision", "document", "page", "sync", "release
 const DECISION_REASONS = new Set(["expired", "decision-tie", "decision-unanswered", "decision-edited"]);
 const TASK_REMINDERS = new Set(["assignment", "deadline"]);
 const QUIET = new Set(["mention-candidate", "decision-request-candidate", "comment-mention"]);
-const ACTIVITY_KIND = { mention: "mention", assignment: "mention", comment: "comment", edit: "edit", summary: "edit", decision: "decision", agent: "agent", release: "release", task: "task" };
+const ACTIVITY_KIND = { mention: "mention", assignment: "mention", comment: "comment", edit: "edit", summary: "edit", decision: "decision", agent: "agent", release: "release", task: "task", message: "agent" };
 const REMINDER_KIND = { "mention-candidate": "mention", "decision-request-candidate": "mention", "comment-mention": "comment", "page-review": "review", "decision-ended": "decision" };
 const ACCEPTANCE = "Waiting for your acceptance";
 const REASONS = [
@@ -20825,6 +25530,8 @@ const REASONS = [
   ["agent-finished", ["Your agent asks you to review {item}", "Your agent finished a task: please review"]],
   ["release-published", ["{name} released {item}", "{name} released {title}"]],
   ["completed-your-task", ["{name} completed your task {item}", "{name} completed your task"]],
+  ["notice-you", ["{name} left you a message: {item}", "{name} left you a message"]],
+  ["notice-everyone", ["{name} posted a notice for everyone: {item}", "{name} posted a notice for everyone"]],
 ];
 const TEMPLATES = Object.fromEntries(REASONS.flatMap(([code, pair, alias]) => [[code, pair], ...(alias ? [[alias, pair]] : [])]));
 const UPDATED = ["{name} updated {item}", "{name} updated something that concerns you"], CLOSED = ["Decision {item} closed", "Decision closed"];
@@ -21022,12 +25729,19 @@ function inboxRow(input, now) {
 }
 const UNREAD_FOLD = DAY;
 const SEPARATE = new Set(["mention", "mention-all", "decision-request", "comment-mention", "comment-mention-all", "assigned-page", "assigned-task"]);
-const lasting = row => !SEPARATE.has(row.reason) && !["notice", "release"].includes(row.kind);
+const lasting = row => !SEPARATE.has(row.reason) && !["notice", "release", "message"].includes(row.kind);
 function cluster(rows, { foldMinutes = 30, threadMinutes = 5 } = {}) {
-  const sorted = [...rows].sort((a, b) => b.at - a.at || byCodeUnits(String(a.id), String(b.id))), last = new Map(), open = new Map(), out = [];
+  const sorted = [...rows].sort((a, b) => b.at - a.at || byCodeUnits(String(a.id), String(b.id))), last = new Map(), open = new Map(), edits = new Map(), out = [];
   const join = (entry, row) => { entry.rows.push(row); entry.oldest = row.at; entry.unread &&= row.read !== true && lasting(row); };
   for (const row of sorted) {
-    const window = (String(row.group).startsWith("thread:") ? threadMinutes : foldMinutes) * MINUTE, solo = ["notice", "release"].includes(row.kind);
+    const window = (String(row.group).startsWith("thread:") ? threadMinutes : foldMinutes) * MINUTE, solo = ["notice", "release", "message"].includes(row.kind);
+    if (row.kind === "edit" && row.path) {
+      const previous = edits.get(row.path);
+      if (previous && row.sender && previous.sender === row.sender && (previous.oldest - row.at < window || previous.unread === (row.read !== true))) { join(previous, row); continue; }
+      const next = { rows: [row], oldest: row.at, newest: row.at, unread: row.read !== true && lasting(row), sender: row.sender || "" };
+      out.push(next); edits.set(row.path, next);
+      continue;
+    }
     const near = solo ? null : last.get(row.group), entry = solo ? null : open.get(row.group);
     if (near && near.oldest - row.at < window) { join(near, row); continue; }
     if (entry && row.read !== true && lasting(row) && entry.unread && entry.newest - row.at < UNREAD_FOLD) { join(entry, row); continue; }
@@ -21057,7 +25771,7 @@ function plainText(markdown, limit = 160) {
   const kept = [], keep = value => `\u0000${kept.push(String(value).trim()) - 1}\u0000`;
   let text = String(markdown ?? "").replace(/\u0000/g, "").replace(/\r\n?/g, "\n").replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/%%[\s\S]*?(?:%%|$)/g, " ")
     .replace(/(^|\n)(`{3,}|~{3,})[^\n]*\n([\s\S]*?)(?:\n\2[^\n]*(?=\n|$)|(?![\s\S]))/g, (_, lead, fence, code) => lead + keep(code))
-    .replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (_, ticks, code) => keep(code)).replace(/\\\$/g, () => keep("$"))
+    .replace(/(?<!`)(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g, (_, ticks, code) => keep(code)).replace(/\\\$/g, () => keep("$"))
     .replace(/\$\$([\s\S]+?)\$\$/g, (_, tex) => keep(tex))
     .replace(/(^|[^\\$])\$(?=\S)((?:\\.|[^$\\\n])+?)(?<!\s)\$(?!\d)/g, (_, lead, tex) => lead + keep(tex))
     .replace(/\\([\\`*_{}[\]()#+\-.!|~=<>])/g, (_, character) => keep(character));
@@ -21066,7 +25780,7 @@ function plainText(markdown, limit = 160) {
     .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2").replace(/\[\[([^\]]+)\]\]/g, (_, target) => page(target))
     .replace(/\[([^\]]+)\]\((?:[^()\s]|\([^)]*\))*(?:\s+"[^"]*")?\)/g, "$1").replace(/\[\^[^\]]+\]/g, "")
     .replace(/^[ \t]{0,3}>[ \t]?\[![^\]]*\][+-]?[ \t]*/gm, "").replace(/^[ \t]{0,3}(?:>[ \t]?)+/gm, "").replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, "")
-    .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[.\][ \t]+)?/gm, "").replace(/^[ \t]*\|?(?:[ \t]*:?-{3,}:?[ \t]*\|?)+[ \t]*$/gm, " ")
+    .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[.\][ \t]+)?/gm, "").replace(/^[ \t]*\|?[ \t]*:?-{3,}(?!-)(?:(?::[ \t]*(?:\|[ \t]*)?:?|[ \t]+(?:\|[ \t]*)?:?|\|[ \t]*:?)-{3,}(?!-))*:?[ \t]*\|?[ \t]*$/gm, " ")
     .replace(/^[ \t]*\|(.*)$/gm, (_, row) => row.replace(/\|/g, " "))
     .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, "$2").replace(/(^|[^\w*])\*(?=\S)([^*\n]*?\S)\*(?!\w)/g, "$1$2").replace(/(^|[^\w_])_(?=\S)([^_\n]*?\S)_(?!\w)/g, "$1$2")
     .replace(/~~(?=\S)([\s\S]*?\S)~~/g, "$1").replace(/==(?=\S)([\s\S]*?\S)==/g, "$1").replace(/<\/?[A-Za-z][^>]*>/g, "")
@@ -21361,926 +26075,6 @@ module.exports = { ACCEPTANCE, TEMPLATES, REMINDERS, NotificationDelivery, initi
   documentLifecycle, deletedDocument, documentEvents, reviewPagePath, boundDecision, documentArchived, deletedThread };
 
 },
-"orbit-core/collab/core-constants.js": (module, exports) => {
-"use strict";
-
-const { validLogin } = __orbitUse("orbit-core/runtime/login.js");
-const { safePath, safeNotePath } = __orbitUse("orbit-core/storage/vault-paths.js");
-const { place, recordAt, monthFolder } = __orbitUse("orbit-core/collab/store-layout.js");
-const { PERMISSIONS, assertCanEdit, canEdit } = __orbitUse("orbit-core/collab/permissions.js");
-const { validateAnchor } = __orbitUse("orbit-core/collab/comment-anchor.js");
-const { OPTIONS: REVIEW_OPTIONS } = __orbitUse("orbit-core/collab/review-state.js");
-
-const ROOT_OF = () => place("events");
-const LEGACY_ROOT = ".orbit-collab/events";
-const PURGED_OF = () => place("purged");
-const PURGEABLE = ["comment", "decision"];
-const FLAGS_OF = () => place("flags");
-const FLAGGABLE = Object.freeze({ archived: ["decision"], tiebreak: ["decision"] });
-const TEAM_OF = () => place("team");
-const DEVICES_OF = () => place("devices");
-const DECISION_FORMAT = 2;
-const EDITING_OFF = "Decision editing is not switched on for this team yet.";
-const TIEBREAK_IGNORED = "A tie-break record from someone other than the tie-breaker was ignored.";
-const ARCHIVED = "This decision is archived. Restore it before changing it, voting or commenting.";
-const ADMIN_WORDS = "Admins can change others' comments but never their words.";
-const ADMIN_OF = () => place("admin");
-const ADMIN_RECEIPT_SKIPPED = "An admin receipt was skipped; the change it names shows its owner as author.";
-const PACKS_OF = () => place("packs");
-const eventPath = (event) => recordAt("events", event.id, event.at);
-const parentOf = (path) => path.slice(0, path.lastIndexOf("/"));
-const VERSION = 1;
-const RECORD_TITLE_MAX_CHARS = 300;
-const DECISION_OPTIONS_MAX = 20;
-const OPTION_LABEL_MAX_CHARS = 200;
-const MAX_ACTIVE_EVENTS = 50000;
-const MAX_RECEIPT_ENTITIES = 10000;
-const MAX_RECORD_EVENTS = 1000, MAX_SAFE_EVENTS = 5000;
-const MAX_BYTES = 65536;
-const MAX_PACK_EVENTS = 4000, MAX_PACK_BYTES = 4 * 1048576, MAX_INDEX_BYTES = 512 * 1024;
-const DAY = 86400000;
-const PACK_MISSING = "A history pack is missing or unreadable; finish Git sync before writing.";
-const INVALID_PACK = "Invalid history pack.";
-const INVALID_REQUEST = "Invalid request for older history.";
-const ACTIVE_FULL = "The shared log has reached 50,000 active entries. Resolve finished threads, close old decisions, or delete what you no longer need; Orbit then moves settled history into packs. If this keeps happening, look for a tool writing in a loop.";
-const RECORD_FULL = "This item has reached 1,000 changes and is now read-only. Copy it into a new item to continue.";
-const RECORD_LEFT_OUT = "An item has more than 5,000 changes and was left out; its files stay in the vault for review.";
-const PACK_SKIPPED = "A history pack file could not be read and was skipped; it stays in the vault for review.";
-const PACKS_IGNORED = () => "Git ignores the journal's pack folder, so packing stopped before removing anything. Remove the ignore rule so packs reach the team.";
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const isUuid = (value) => typeof value === "string" && UUID.test(value);
-const STATUSES = Object.freeze(["backlog", "todo", "in-progress", "in-review", "done", "canceled"]);
-const PRIORITIES = Object.freeze(["none", "low", "medium", "high", "urgent"]);
-
-const FIELDS = {
-  member: ["label", "aliases"],
-  task: ["title", "description", "status", "assignee", "priority", "labels", "project", "cycle", "due", "note", "decisionId", "blockedBy", "rank", "archived", "parentId", "permission", "editors"],
-  decision: ["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt", "status", "outcome", "rationale", "taskId", "priority", "permission", "editors", "links"],
-  ballot: ["decisionId", "choices", "otherText", "withdrawn"],
-  reaction: ["commentId", "value"],
-  comment: ["taskId", "text", "deleted", "decisionId", "parentId", "documentId", "anchor", "resolved"],
-  view: ["name", "filters", "groupBy", "sortBy"],
-};
-
-const OPTIONAL = {
-  member: { aliases: [] },
-  task: { parentId: "", permission: "team", editors: [] },
-  decision: { priority: "none", permission: "team", editors: [], links: [] },
-  comment: { decisionId: "", parentId: "", documentId: "", anchor: null, resolved: false },
-};
-
-const DEFINITION = Object.freeze(["title", "options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
-const RECHECK_FIELDS = Object.freeze(["title", "options", "mode", "allowOther"]);
-const TALLY_FIELDS = Object.freeze(["options", "mode", "allowOther", "eligible", "quorum", "closesAt"]);
-const EXTENSION_DAYS = 3;
-const MAX_EXTENSIONS = 3, VOTE_GRACE_MS = 2 * 60 * 1000;
-const frozenFields = kind => kind === "ballot" ? ["decisionId"] : kind === "reaction" ? ["commentId"] : kind === "comment" ? ["taskId", "decisionId", "documentId", "parentId"] : [];
-const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
-const LINK_RELATIONS = Object.freeze({ task: ["link"], page: ["link"], decision: ["supersedes", "follows", "related"] });
-const MAX_LINKS = 50;
-
-const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
-const fieldValue = (kind, values, field) => has(values, field) ? values[field] : OPTIONAL[kind]?.[field];
-const clone = (value) => JSON.parse(JSON.stringify(value));
-
-function freeze(value) {
-  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    for (const item of Array.isArray(value) ? value : Object.values(value)) freeze(item);
-  }
-  return value;
-}
-
-const READ_BATCH = 32, CACHE_SCHEMA = 1, CACHE_WRITE_MS = 5000, VERIFY_MS = 15000, NONE = Object.freeze([]);
-const VERIFY_SAMPLE_FILES = 8, VERIFY_SAMPLE_EVERY = 8;
-async function inBatches(items, size, work) { for (let at = 0; at < items.length; at += size) await Promise.all(items.slice(at, at + size).map(work)); }
-const plain = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
-  && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-function ensure(condition, message) { if (!condition) throw new Error(message); }
-
-function text(value, max, name, nonempty = false) {
-  ensure(typeof value === "string" && value.length <= max && !value.includes("\0") && (!nonempty || value.trim().length > 0), `Invalid ${name}.`);
-}
-function array(value, max, check, name) {
-  ensure(Array.isArray(value) && value.length <= max && value.every(check) && new Set(value.map(stable)).size === value.length, `Invalid ${name}.`);
-}
-function iso(value) {
-  try { return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && new Date(value).toISOString() === value; }
-  catch { return false; }
-}
-function stampAfter(...times) {
-  const now = Date.now();
-  let floor = now;
-  for (const time of times) {
-    const ms = typeof time === "number" ? time : typeof time === "string" && time ? Date.parse(time) : NaN;
-    if (Number.isFinite(ms) && ms + 1 > floor && ms <= now + DAY) floor = ms + 1;
-  }
-  return new Date(floor).toISOString();
-}
-function date(value) {
-  try { return /^\d{4}-\d\d-\d\d$/.test(value) && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value; }
-  catch { return false; }
-}
-function stable(value) {
-  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
-  if (plain(value)) return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
-  return JSON.stringify(value);
-}
-function validId(kind, id) {
-  if (kind === "member") return validLogin(id);
-  if (["ballot", "reaction"].includes(kind)) {
-    if (typeof id !== "string") return false;
-    return UUID.test(id.slice(0, 36)) && id.slice(36, 38) === "--" && validLogin(id.slice(38));
-  }
-  return typeof id === "string" && UUID.test(id);
-}
-
-function validateFields(kind, values, full = false) {
-  ensure(has(FIELDS, kind) && plain(values), "Unknown record kind or invalid fields.");
-  ensure(Object.keys(values).every((key) => key === "owner" || FIELDS[kind].includes(key)), "Unknown record field. Update the plugin instead of dropping data.");
-  if (full) ensure(["owner", ...FIELDS[kind].filter(key => !has(OPTIONAL[kind] || {}, key))].every((key) => has(values, key)), `Incomplete ${kind} record.`);
-  for (const [key, value] of Object.entries(values)) {
-    if (key === "owner") ensure(validLogin(value), "Invalid owner.");
-    else if (["label", "name", "title"].includes(key)) text(value, key === "title" ? RECORD_TITLE_MAX_CHARS : 120, key, true);
-    else if (["description", "text", "rationale", "otherText"].includes(key)) text(value, 10000, key, key === "text");
-    else if (["project", "cycle"].includes(key)) text(value, 120, key);
-    else if (key === "status") ensure((kind === "task" ? STATUSES : ["draft", "open", "closed"]).includes(value), "Invalid status.");
-    else if (key === "assignee") ensure(value === "" || validLogin(value), "Use a lowercase GitHub login for assignee.");
-    else if (key === "priority") ensure(PRIORITIES.includes(value), "Invalid priority.");
-    else if (key === "permission") ensure(PERMISSIONS.includes(value), "Invalid permission.");
-    else if (key === "editors") array(value, 100, validLogin, key);
-    else if (key === "aliases") array(value, 100, item => typeof item === "string" && item.trim() === item && item.length > 0 && item.length <= 120 && !/[\u0000-\u001f\u007f{}@\\/]/.test(item), key);
-    else if (key === "parentId") ensure(value === "" || (typeof value === "string" && UUID.test(value)), "Invalid parentId.");
-    else if (key === "labels") array(value, 30, (item) => typeof item === "string" && item.trim().length > 0 && item.length <= 60, key);
-    else if (key === "due") ensure(value === "" || date(value), "Invalid due date.");
-    else if (key === "note") ensure(value === "" || safeNotePath(value), "Unsafe linked note path.");
-    else if (key === "anchor") { if (value !== null) validateAnchor(value); }
-    else if (key === "commentId") ensure(typeof value === "string" && UUID.test(value), "Invalid commentId.");
-    else if (key === "value") ensure(["like", "dislike", "neutral"].includes(value), "Invalid reaction value.");
-    else if (["taskId", "decisionId", "documentId"].includes(key)) ensure((value === "" && kind !== "ballot") || (typeof value === "string" && UUID.test(value)), `Invalid ${key}.`);
-    else if (key === "blockedBy") array(value, 100, (item) => typeof item === "string" && UUID.test(item), key);
-    else if (key === "rank") ensure(typeof value === "number" && Number.isFinite(value), "Invalid rank.");
-    else if (["archived", "allowOther", "withdrawn", "deleted", "resolved"].includes(key)) ensure(typeof value === "boolean", `Invalid ${key}.`);
-    else if (key === "options") {
-      array(value, DECISION_OPTIONS_MAX, (item) => plain(item) && Object.keys(item).length === 2 && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item.id)
-        && item.id !== "other" && typeof item.label === "string" && item.label.trim().length > 0 && item.label.length <= OPTION_LABEL_MAX_CHARS, key);
-      ensure(value.length >= 2 && new Set(value.map((item) => item.id)).size === value.length, "Use 2\u201320 distinct options.");
-    } else if (key === "mode") ensure(["single", "multiple"].includes(value), "Invalid voting mode.");
-    else if (key === "eligible") array(value, 500, validLogin, key);
-    else if (key === "quorum") ensure(Number.isInteger(value) && value >= 0 && value <= 10000, "Invalid quorum.");
-    else if (key === "closesAt") ensure(value === "" || iso(value), "Use an ISO UTC deadline.");
-    else if (key === "outcome") ensure(typeof value === "string" && (value === "" || /^[a-z0-9][a-z0-9-]{0,31}$/.test(value)), "Invalid outcome.");
-    else if (key === "choices") array(value, 21, (item) => typeof item === "string" && /^[a-z0-9][a-z0-9-]{0,31}$/.test(item), key);
-    else if (key === "links") {
-      array(value, MAX_LINKS, (link) => plain(link) && Object.keys(link).sort().join(",") === "kind,relation,target" && typeof link.kind === "string" && has(LINK_RELATIONS, link.kind)
-        && LINK_RELATIONS[link.kind].includes(link.relation) && (link.kind === "page" ? safeNotePath(link.target) : isUuid(link.target)), key);
-      ensure(new Set(value.map((link) => `${link.kind}:${link.target}`)).size === value.length, "Link each task, page or decision only once.");
-    }
-    else if (key === "groupBy") ensure(["status", "assignee"].includes(value), "Invalid grouping.");
-    else if (key === "sortBy") ensure(["rank", "priority", "due"].includes(value), "Invalid sorting.");
-    else if (key === "filters") {
-      ensure(plain(value) && Object.keys(value).every((name) => ["assignee", "status", "priority", "label", "project", "cycle", "query"].includes(name)), "Invalid filters.");
-      Object.values(value).forEach((item) => text(item, 300, "filter"));
-    }
-  }
-  if (kind === "decision" && full) ensure(!values.outcome || values.options.some((item) => item.id === values.outcome) || (values.allowOther && values.outcome === "other"), "Outcome is not an option.");
-  if (kind === "comment" && full) {
-    ensure([values.taskId, values.decisionId, values.documentId].filter(Boolean).length === 1, "A comment must belong to exactly one task, decision or document.");
-    ensure(!values.parentId || (!values.anchor && !values.resolved), "Only a root comment can have an anchor or resolved state.");
-    ensure(values.documentId && !values.parentId ? Boolean(values.anchor) : !values.anchor, "Only a document root must have an anchor.");
-  }
-}
-
-function validateRecord(kind, id, values) {
-  if (kind === "decision") ensure(!(values.links || []).some((link) => link.kind === "decision" && link.target === id), "A decision cannot link to itself.");
-}
-
-const ADMIN_KINDS = Object.freeze(["comment", "decision", "task"]);
-
-function adminReceiptEnvelope(receipt) {
-  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "admin,at,entity,entityId,event,owner,schema", "Invalid admin receipt.");
-  ensure(receipt.schema === VERSION && UUID.test(receipt.event) && ADMIN_KINDS.includes(receipt.entity) && validId(receipt.entity, receipt.entityId)
-    && validLogin(receipt.admin) && validLogin(receipt.owner) && receipt.admin !== receipt.owner && iso(receipt.at), "Invalid admin receipt.");
-}
-
-function envelope(event) {
-  const keys = plain(event) && has(event, "admin") ? "actor,admin,at,entity,entityId,id,parents,patch,schema" : "actor,at,entity,entityId,id,parents,patch,schema";
-  ensure(plain(event) && Object.keys(event).sort().join(",") === keys && (!has(event, "admin") || event.admin === true), "Invalid event envelope.");
-  ensure(event.schema === VERSION && UUID.test(event.id) && has(FIELDS, event.entity) && validId(event.entity, event.entityId), "Unsupported schema or invalid event ID.");
-  ensure(validLogin(event.actor) && iso(event.at), "Invalid actor or event timestamp.");
-  array(event.parents, MAX_RECORD_EVENTS, (id) => UUID.test(id) && id !== event.id, "parents");
-  validateFields(event.entity, event.patch);
-  ensure(Object.keys(event.patch).length > 0, "Empty events are not allowed.");
-}
-
-function receiptEnvelope(receipt) {
-  ensure(plain(receipt) && Object.keys(receipt).sort().join(",") === "actor,at,entities,id,schema", "Invalid deletion receipt.");
-  ensure(receipt.schema === VERSION && isUuid(receipt.id) && validLogin(receipt.actor) && iso(receipt.at), "Invalid deletion receipt.");
-  array(receipt.entities, MAX_RECEIPT_ENTITIES, (item) => Array.isArray(item) && item.length === 2 && has(FIELDS, item[0]) && validId(item[0], item[1]), "deleted records");
-  ensure(receipt.entities.length > 0, "A deletion receipt must name at least one record.");
-}
-
-function flagEnvelope(flag) {
-  const keys = plain(flag) && flag.flag === "tiebreak" ? "actor,at,choice,entities,flag,id,schema" : "actor,at,entities,flag,id,schema";
-  ensure(plain(flag) && Object.keys(flag).sort().join(",") === keys, "Invalid record flag.");
-  ensure(flag.schema === VERSION && isUuid(flag.id) && validLogin(flag.actor) && iso(flag.at) && typeof flag.flag === "string" && has(FLAGGABLE, flag.flag), "Invalid record flag.");
-  ensure(Array.isArray(flag.entities) && flag.entities.length === 1 && Array.isArray(flag.entities[0]) && flag.entities[0].length === 2
-    && FLAGGABLE[flag.flag].includes(flag.entities[0][0]) && validId(flag.entities[0][0], flag.entities[0][1]), "A flag must name exactly one record of a supported kind.");
-  if (flag.flag === "tiebreak") ensure(typeof flag.choice === "string" && OPTION_ID.test(flag.choice), "Invalid record flag.");
-}
-
-const TEAM_KEYS = Object.freeze(["schema", "tieBreaker", "decisionFormat", "decisionFormatBy", "decisionFormatAt", "changedBy", "changedAt"]);
-const TEAM_DEFAULTS = Object.freeze({ tieBreaker: "", decisionFormat: 1, decisionFormatBy: "", decisionFormatAt: "", changedBy: "", changedAt: "" });
-
-function validateTeam(value) {
-  ensure(plain(value) && Object.keys(value).every((key) => TEAM_KEYS.includes(key)) && ["schema", "tieBreaker", "decisionFormat"].every((key) => has(value, key)) && value.schema === VERSION,
-    "Team settings need schema 1, tieBreaker and decisionFormat, and no other keys.");
-  ensure((value.tieBreaker === "" || validLogin(value.tieBreaker)) && (value.decisionFormat === 1 || value.decisionFormat === 2),
-    "Use a lowercase GitHub login or an empty text for tieBreaker, and 1 or 2 for decisionFormat.");
-  const by = has(value, "decisionFormatBy"), at = has(value, "decisionFormatAt");
-  ensure((value.decisionFormat === 2 ? by && at : by === at) && (!by || validLogin(value.decisionFormatBy)) && (!at || iso(value.decisionFormatAt)),
-    "Decision format 2 names who switched it on and when (decisionFormatBy, decisionFormatAt).");
-  const changed = has(value, "changedBy");
-  ensure(changed === has(value, "changedAt") && (!changed || (validLogin(value.changedBy) && iso(value.changedAt))),
-    "Team settings name who changed them last and when together (changedBy, changedAt).");
-  return { tieBreaker: value.tieBreaker, decisionFormat: value.decisionFormat, decisionFormatBy: by ? value.decisionFormatBy : "", decisionFormatAt: at ? value.decisionFormatAt : "",
-    changedBy: changed ? value.changedBy : "", changedAt: changed ? value.changedAt : "" };
-}
-
-function teamOf(value) {
-  const team = plain(value) ? value : {};
-  return { tieBreaker: validLogin(team.tieBreaker) ? team.tieBreaker : "", decisionFormat: team.decisionFormat === 2 ? 2 : 1 };
-}
-
-const BUILD = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
-function validateDevice(value, file) {
-  ensure(plain(value) && Object.keys(value).sort().join(",") === "at,build,decisionFormat,device,login,schema" && value.schema === VERSION
-    && validLogin(value.login) && isUuid(value.device) && typeof value.build === "string" && BUILD.test(value.build)
-    && Number.isSafeInteger(value.decisionFormat) && value.decisionFormat >= 1 && value.decisionFormat <= 1000 && iso(value.at), "Invalid device readiness record.");
-  ensure(file === `${value.login}--${value.device}.json`, "A device readiness file must be named <login>--<device>.json.");
-  return value;
-}
-
-function project(kind, id, events) {
-  ensure(events.length <= MAX_SAFE_EVENTS, RECORD_LEFT_OUT);
-  const byId = new Map(events.map((event) => [event.id, event]));
-  const roots = events.filter((event) => !event.parents.length).sort((a, b) => a.id.localeCompare(b.id));
-  ensure(roots.length > 0 && (roots.length === 1 || ["member", "ballot", "reaction"].includes(kind)), "Missing or ambiguous record creation.");
-  const root = roots[0];
-  const owner = root.actor;
-  for (const genesis of roots) {
-    ensure(genesis.patch.owner === genesis.actor && genesis.actor === owner, "Creation owner must equal its actor and agree across devices.");
-    validateFields(kind, genesis.patch, true);
-    if (kind === "comment" && genesis.patch.documentId) ensure(genesis.patch.parentId ? genesis.patch.documentId !== id : genesis.patch.documentId === id, "Document topic identity must reference its root comment.");
-    if (kind === "ballot") ensure(genesis.patch.decisionId === root.patch.decisionId, "Concurrent ballots must reference the same decision.");
-    if (kind === "reaction") ensure(genesis.patch.commentId === root.patch.commentId, "Concurrent reactions must reference the same comment.");
-  }
-  const children = new Map(), waiting = new Map();
-  for (const event of events) {
-    for (const parentId of event.parents) {
-      ensure(byId.has(parentId), `Missing causal parent ${parentId}. Finish Git sync before writing.`);
-      if (!children.has(parentId)) children.set(parentId, []);
-      children.get(parentId).push(event);
-    }
-    waiting.set(event.id, event.parents.length);
-  }
-  const order = [], ready = events.filter((event) => !event.parents.length);
-  while (ready.length) {
-    const event = ready.pop();
-    order.push(event);
-    for (const child of children.get(event.id) || []) { waiting.set(child.id, waiting.get(child.id) - 1); if (!waiting.get(child.id)) ready.push(child); }
-  }
-  ensure(order.length === events.length, "Cyclic event history.");
-  for (const event of events) {
-    const admin = event.admin === true;
-    if (admin) ensure(event.parents.length > 0 && ADMIN_KINDS.includes(kind), "Invalid admin event.");
-    if (kind !== "task") {
-      if (kind === "decision" && event.actor !== owner && !admin) {
-        const ancestors = causalAncestors(event, byId);
-        const { values: ancestorValues, conflicts: ancestorConflicts } = ancestors.size
-          ? reduceSnapshot(kind, order.filter((item) => ancestors.has(item)), children, ancestors)
-          : { values: {}, conflicts: {} };
-        ensure(canTransitionReviewDecision(ancestorValues, event.actor, event.patch, ancestorConflicts), `Only the owner may write ${kind} history.`);
-      } else {
-        ensure(event.actor === owner || (admin && (kind !== "comment" || Object.keys(event.patch).every((field) => field === "resolved"))), `Only the owner may write ${kind} history.`);
-      }
-    }
-    if (kind === "member") ensure(id === event.actor, "Member identity mismatch.");
-    if (kind === "ballot") ensure(id === `${root.patch.decisionId}--${event.actor}`, "Ballot identity mismatch.");
-    if (kind === "reaction") ensure(id === `${root.patch.commentId}--${event.actor}`, "Reaction identity mismatch.");
-    if (event.parents.length) {
-      ensure(!has(event.patch, "owner"), "Owner is immutable.");
-      for (const field of frozenFields(kind)) if (has(event.patch, field)) ensure(stable(event.patch[field]) === stable(fieldValue(kind, root.patch, field)), `${field} is immutable.`);
-      if (kind === "task" && ["permission", "editors"].some(field => has(event.patch, field))) ensure(event.actor === owner || admin, "Only the owner can change permissions.");
-    }
-  }
-  const allParents = new Set(events.flatMap((event) => event.parents));
-  const heads = events.filter((event) => !allParents.has(event.id)).map((event) => event.id).sort();
-  const { values, conflicts } = reduceSnapshot(kind, order, children, null);
-  if (!Object.keys(conflicts).length) { validateFields(kind, values, true); validateRecord(kind, id, values); }
-  return { kind, id, values, heads, conflicts, history: [...events].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)) };
-}
-
-const REVIEW_OPTION_IDS = REVIEW_OPTIONS.map((option) => option.id).join(",");
-const REVIEW_TRANSITION_FIELDS = Object.freeze(["status", "outcome"]);
-const REVIEW_CLOSE_OUTCOMES = Object.freeze(["approve", "revise"]);
-const REVIEW_PROTECTED_METADATA = Object.freeze(["owner", "title", "options", "allowOther", "eligible", "permission", "editors"]);
-const isReviewDecision = (values) => String(values?.title || "").startsWith("\u5ba1\u9605\uff1a") && (values?.options || []).map((option) => option.id).join(",") === REVIEW_OPTION_IDS;
-
-function canTransitionReviewDecision(values, actor, patch, conflicts = {}) {
-  if (!values || !validLogin(actor) || !plain(patch)) return false;
-  if (REVIEW_PROTECTED_METADATA.some((field) => has(conflicts, field))) return false;
-  if (!isReviewDecision(values) || values.allowOther !== false) return false;
-  const keys = Object.keys(patch);
-  if (!keys.length || !keys.every((field) => REVIEW_TRANSITION_FIELDS.includes(field))) return false;
-  const eligible = Array.isArray(values.eligible) && values.eligible.includes(actor);
-  if (patch.status === "closed") return REVIEW_CLOSE_OUTCOMES.includes(patch.outcome) && eligible;
-  if (patch.status === "open") return (!has(patch, "outcome") || patch.outcome === "") && (eligible || canEdit({ values, conflicts: {} }, actor, { admin: false }));
-  return false;
-}
-
-function causalAncestors(event, byId) {
-  const seen = new Set();
-  const queue = [...event.parents];
-  while (queue.length) {
-    const parent = byId.get(queue.pop());
-    if (!parent || seen.has(parent)) continue;
-    seen.add(parent);
-    for (const parentId of parent.parents) queue.push(parentId);
-  }
-  return seen;
-}
-
-function reduceSnapshot(kind, ordered, children, include) {
-  const below = new Map();
-  for (let index = ordered.length - 1; index >= 0; index--) {
-    const current = ordered[index];
-    const fields = new Set();
-    for (const child of children.get(current.id) || []) {
-      if (include && !include.has(child)) continue;
-      for (const field of Object.keys(child.patch)) fields.add(field);
-      for (const field of below.get(child.id)) fields.add(field);
-    }
-    below.set(current.id, fields);
-  }
-  const values = {};
-  const conflicts = {};
-  for (const field of ["owner", ...FIELDS[kind]]) {
-    const latest = ordered.filter((event) => has(event.patch, field) && !below.get(event.id).has(field));
-    const distinct = new Set(latest.map((event) => stable(event.patch[field])));
-    if (distinct.size === 1) values[field] = clone(latest[0].patch[field]);
-    else if (distinct.size > 1) conflicts[field] = latest.sort((a, b) => a.id.localeCompare(b.id)).map((event) => ({ value: clone(event.patch[field]), event: event.id, actor: event.actor, at: event.at }));
-  }
-  for (const [field, value] of Object.entries(OPTIONAL[kind] || {})) if (!has(values, field) && !has(conflicts, field)) values[field] = clone(value);
-  return { values, conflicts };
-}
-const byId = (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-const keyOf = (event) => `${event.entity}/${event.entityId}`;
-const splitKey = (key) => [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)];
-const namesOf = (value) => value === undefined ? [] : Array.isArray(value) ? value : [value];
-
-function causalOrder(events) {
-  const index = new Map(events.map((event) => [event.id, event])), done = new Set(), order = [];
-  for (const start of events) {
-    if (done.has(start.id)) continue;
-    done.add(start.id);
-    const stack = [{ event: start, next: 0 }];
-    while (stack.length) {
-      const top = stack[stack.length - 1];
-      if (top.next < top.event.parents.length) {
-        const parent = index.get(top.event.parents[top.next++]);
-        if (parent && !done.has(parent.id)) { done.add(parent.id); stack.push({ event: parent, next: 0 }); }
-      } else { order.push(top.event); stack.pop(); }
-    }
-  }
-  return order;
-}
-
-const retireOrder = (events) => causalOrder(events).reverse();
-
-module.exports = {
-  ROOT_OF, LEGACY_ROOT, PURGED_OF, PURGEABLE, FLAGS_OF, FLAGGABLE, TEAM_OF, DEVICES_OF, ADMIN_OF, PACKS_OF,
-  DECISION_FORMAT, EDITING_OFF, TIEBREAK_IGNORED, ARCHIVED, ADMIN_WORDS, ADMIN_RECEIPT_SKIPPED,
-  eventPath, parentOf, monthFolder, assertCanEdit, PERMISSIONS,
-  VERSION, RECORD_TITLE_MAX_CHARS, DECISION_OPTIONS_MAX, OPTION_LABEL_MAX_CHARS, MAX_ACTIVE_EVENTS, MAX_RECEIPT_ENTITIES, MAX_RECORD_EVENTS, MAX_SAFE_EVENTS, MAX_BYTES,
-  MAX_PACK_EVENTS, MAX_PACK_BYTES, MAX_INDEX_BYTES, DAY,
-  PACK_MISSING, INVALID_PACK, INVALID_REQUEST, ACTIVE_FULL, RECORD_FULL, RECORD_LEFT_OUT, PACK_SKIPPED, PACKS_IGNORED,
-  UUID, isUuid, STATUSES, PRIORITIES, FIELDS, OPTIONAL, DEFINITION, RECHECK_FIELDS, TALLY_FIELDS,
-  EXTENSION_DAYS, MAX_EXTENSIONS, VOTE_GRACE_MS, frozenFields, OPTION_ID, LINK_RELATIONS, MAX_LINKS,
-  has, fieldValue, clone, freeze, READ_BATCH, CACHE_SCHEMA, CACHE_WRITE_MS, VERIFY_MS, VERIFY_SAMPLE_FILES, VERIFY_SAMPLE_EVERY, NONE, inBatches,
-  plain, ensure, validLogin, text, array, iso, stampAfter, date, stable, validId, safeNotePath, safePath,
-  validateFields, validateRecord, ADMIN_KINDS, adminReceiptEnvelope, envelope, receiptEnvelope, flagEnvelope,
-  TEAM_KEYS, TEAM_DEFAULTS, validateTeam, teamOf, BUILD, validateDevice, project,
-  REVIEW_OPTION_IDS, isReviewDecision, canTransitionReviewDecision, byId, keyOf, splitKey, namesOf, causalOrder, retireOrder,
-};
-
-},
-"orbit-core/collab/comment-anchor.js": (module, exports) => {
-"use strict";
-
-const { digest } = __orbitUse("orbit-core/markdown/markdown.js");
-const { safePath } = __orbitUse("orbit-core/storage/vault-paths.js");
-const { UUID_RE: UUID } = __orbitUse("orbit-core/runtime/ids.js");
-const HASH = /^[0-9a-f]{64}$/;
-const normalized = text => (text.indexOf("\r") === -1 && text.charCodeAt(0) !== 0xfeff
-  ? text
-  : text.replace(/\r\n/g, "\n").replace(/^\uFEFF/, ""));
-
-let nextAnchorId = 1;
-const validatedAnchors = new WeakMap();
-
-function getValidatedMeta(anchor) {
-  if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)) return null;
-  const cached = validatedAnchors.get(anchor);
-  if (cached && cached.keyCount === Object.keys(anchor).length
-    && cached.kind === anchor.kind && cached.path === anchor.path
-    && cached.documentKey === anchor.documentKey && cached.documentHash === anchor.documentHash
-    && cached.textHash === anchor.textHash && cached.from === anchor.from && cached.to === anchor.to
-    && cached.quote === anchor.quote && cached.prefix === anchor.prefix && cached.suffix === anchor.suffix) {
-    return cached;
-  }
-  return null;
-}
-
-function validateAnchor(anchor) {
-  if (getValidatedMeta(anchor)) return anchor;
-  if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)
-    || Object.keys(anchor).sort().join(",") !== "documentHash,documentKey,from,kind,path,prefix,quote,suffix,textHash,to"
-    || !safePath(anchor.path) || !HASH.test(anchor.documentHash) || !HASH.test(anchor.textHash)
-    || !(anchor.documentKey === "" || UUID.test(anchor.documentKey)) || !["document", "range"].includes(anchor.kind)
-    || !Number.isInteger(anchor.from) || !Number.isInteger(anchor.to) || anchor.from < 0 || anchor.to < anchor.from || anchor.to > 1048576
-    || ["quote", "prefix", "suffix"].some(key => typeof anchor[key] !== "string" || anchor[key].includes("\0"))
-    || anchor.quote.length > 4000 || anchor.prefix.length > 64 || anchor.suffix.length > 64) throw new Error("Invalid document comment anchor.");
-  if (anchor.kind === "document" ? anchor.from !== 0 || anchor.to !== 0 || anchor.quote || anchor.prefix || anchor.suffix
-    : !anchor.quote.trim() || anchor.to - anchor.from !== anchor.quote.length) throw new Error("Invalid document comment range.");
-  validatedAnchors.set(anchor, {
-    id: nextAnchorId++,
-    keyCount: 10,
-    kind: anchor.kind,
-    path: anchor.path,
-    documentKey: anchor.documentKey,
-    documentHash: anchor.documentHash,
-    textHash: anchor.textHash,
-    from: anchor.from,
-    to: anchor.to,
-    quote: anchor.quote,
-    prefix: anchor.prefix,
-    suffix: anchor.suffix,
-    hash: "",
-  });
-  return anchor;
-}
-function captureAnchor(path, raw, { from = 0, to = 0, documentKey = "" } = {}) {
-  const text = normalized(raw), kind = from === to ? "document" : "range";
-  if (to > text.length) throw new Error("Selection is outside the saved document.");
-  return validateAnchor({ kind, path, documentKey, documentHash: digest(raw), textHash: digest(text),
-    from: kind === "range" ? from : 0, to: kind === "range" ? to : 0,
-    quote: kind === "range" ? text.slice(from, to) : "", prefix: kind === "range" ? text.slice(Math.max(0, from - 64), from) : "",
-    suffix: kind === "range" ? text.slice(to, to + 64) : "" });
-}
-
-const MAX_HITS = 200, SHORT_QUOTE = 12, MIN_CONTEXT = 4, CLEAR_LEAD = 3, SIMILAR = 0.5, LIKENESS = 24, MAX_PAIRS = 400, STRONG = 8;
-const TAILS = [32, 24, 16, 12, 8, 6], SKIPS = [0, 8, 16];
-const HEADING_LINE = /(?:^|\n)[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/, HEADING_INSIDE = /\n[ \t]{0,3}#{1,6}(?=[ \t\n]|$)/;
-const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}";
-const TOKEN = new RegExp(`[${CJK}]+|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu"), CJK_RUN = new RegExp(`^[${CJK}]`, "u"), CJK_CHAR = new RegExp(`[${CJK}]`, "u");
-function weightedLength(text) {
-  const str = String(text || "");
-  let score = 0;
-  for (let i = 0; i < str.length; i++) {
-    const code = str.charCodeAt(i);
-    if (code < 0x2e80) {
-      score++;
-    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
-      const pair = str.slice(i, i + 2);
-      score += CJK_CHAR.test(pair) ? 3 : 1;
-      i++;
-    } else {
-      score += CJK_CHAR.test(str[i]) ? 3 : 1;
-    }
-  }
-  return score;
-}
-function cjkSimilarity(a, b) {
-  const ca = Array.from(String(a || "").replace(/\s+/g, "")), cb = Array.from(String(b || "").replace(/\s+/g, ""));
-  if (!ca.length || !cb.length) return 0;
-  const counts = new Map();
-  for (const ch of ca) counts.set(ch, (counts.get(ch) || 0) + 1);
-  let shared = 0;
-  for (const ch of cb) {
-    const left = counts.get(ch) || 0;
-    if (left > 0) { shared++; counts.set(ch, left - 1); }
-  }
-  return 2 * shared / (ca.length + cb.length);
-}
-const RANK = { selected: 3, mapped: 2, confirmed: 1 };
-const EDGE = [24, 16, 12, 8, 6, 4, 3], ALIGNED = 6, KEEP = 0.75;
-const DOC_CACHE_MAX = 32;
-const DOC_CACHE_MAX_LEN = 262144;
-const DOC_CACHE_MAX_CHARS = 4 * 1024 * 1024;
-const LARGE_DOC_CACHE_MAX = 2;
-const ANCHOR_RES_CACHE_MAX = 512;
-const docCache = new Map();
-const largeDocCache = new Map();
-const lineStartsCache = new Map();
-const cachedChars = new Map([[docCache, 0], [largeDocCache, 0], [lineStartsCache, 0]]);
-
-function touchCached(cache, key) {
-  const value = cache.get(key);
-  if (value === undefined) return undefined;
-  cache.delete(key);
-  cache.set(key, value);
-  return value;
-}
-function rememberCached(cache, key, value, maxEntries) {
-  cache.set(key, value);
-  cachedChars.set(cache, cachedChars.get(cache) + key.length);
-  for (const oldest of cache.keys()) {
-    if (cache.size <= maxEntries && cachedChars.get(cache) <= DOC_CACHE_MAX_CHARS) break;
-    if (oldest === key) break;
-    cache.delete(oldest);
-    cachedChars.set(cache, cachedChars.get(cache) - oldest.length);
-  }
-  return value;
-}
-
-function buildLineStartsArray(text) {
-  let count = 1;
-  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) count++;
-  const arr = new Int32Array(count);
-  let idx = 1;
-  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) arr[idx++] = at + 1;
-  return arr;
-}
-
-function getLineStartsFor(text) {
-  if (text.length > DOC_CACHE_MAX_LEN) return buildLineStartsArray(text);
-  return touchCached(lineStartsCache, text) ?? rememberCached(lineStartsCache, text, buildLineStartsArray(text), DOC_CACHE_MAX);
-}
-
-function docOf(raw, knownDocumentHash = "") {
-  const cache = raw.length <= DOC_CACHE_MAX_LEN ? docCache : largeDocCache;
-  const hit = touchCached(cache, raw);
-  if (hit) return hit;
-  const text = normalized(raw);
-  const hash = text === raw && HASH.test(knownDocumentHash) ? knownDocumentHash : digest(text);
-  const entry = { raw, text, hash, matterEnd: frontMatterEnd(text), lineStarts: null, resolutions: new Map() };
-  return rememberCached(cache, raw, entry, cache === docCache ? DOC_CACHE_MAX : LARGE_DOC_CACHE_MAX);
-}
-const canonical = value => value && typeof value === "object" ? Array.isArray(value) ? value.map(canonical) : Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
-function validatedMetaOf(anchor) {
-  const meta = getValidatedMeta(anchor);
-  if (meta) return meta;
-  try {
-    validateAnchor(anchor);
-  } catch {
-    return null;
-  }
-  return getValidatedMeta(anchor);
-}
-function anchorHash(anchor) {
-  const meta = validatedMetaOf(anchor);
-  if (meta) {
-    if (!meta.hash) meta.hash = digest(JSON.stringify(canonical(anchor)));
-    return meta.hash;
-  }
-  return digest(JSON.stringify(canonical(anchor)));
-}
-function lineIndexIn(starts, length, offset) {
-  if (offset <= 0 || !length) return 0;
-  if (offset >= length) return starts.length - 1;
-  let lo = 0, hi = starts.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (starts[mid] <= offset) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo - 1;
-}
-function lineAt(text, offset) {
-  if (offset <= 0 || !text) return 0;
-  return lineIndexIn(getLineStartsFor(text), text.length, offset);
-}
-function entryLineAt(entry, offset) {
-  if (offset <= 0 || !entry.text) return 0;
-  entry.lineStarts ??= getLineStartsFor(entry.text);
-  return lineIndexIn(entry.lineStarts, entry.text.length, offset);
-}
-function commonSuffix(a, b) { let n = 0; while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; }
-function commonPrefix(a, b) { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; }
-function frontMatterEnd(text) {
-  if (!text.startsWith("---\n")) return 0;
-  const close = text.indexOf("\n---", 3);
-  return close === -1 ? 0 : close + 4;
-}
-function plausibleGap(text, from, to, basis, matterEnd) {
-  if (matterEnd && from < matterEnd && to > matterEnd && !basis.quote.includes("\n---")) return false;
-  const gap = (from === 0 || text[from - 1] === "\n" ? "\n" : "") + text.slice(from, to);
-  return !HEADING_INSIDE.test(gap) || HEADING_LINE.test(basis.quote);
-}
-function lastHeadingEnd(region) {
-  let end = -1;
-  for (const match of region.matchAll(/(?:^|\n)[ \t]{0,3}#{1,6}(?:[ \t][^\n]*)?(?=\n|$)/g)) end = match.index + match[0].length;
-  return end;
-}
-function tokenList(text, base = 0) {
-  const tokens = [];
-  for (const match of text.matchAll(TOKEN)) {
-    const value = match[0], at = base + match.index;
-    if (!CJK_RUN.test(value)) { tokens.push({ value, from: at, to: at + value.length }); continue; }
-    const chars = Array.from(value);
-    let offset = at;
-    if (chars.length === 1) { tokens.push({ value, from: at, to: at + value.length }); continue; }
-    for (let i = 0; i + 1 < chars.length; i++) { tokens.push({ value: chars[i] + chars[i + 1], from: offset, to: offset + chars[i].length + chars[i + 1].length }); offset += chars[i].length; }
-  }
-  return tokens;
-}
-function bag(tokens) { const counts = new Map(); for (const token of tokens) counts.set(token.value, (counts.get(token.value) || 0) + 1); return { counts, size: tokens.length }; }
-function likeness(a, b) {
-  if (!a.size || !b.size) return 0;
-  let shared = 0;
-  for (const [value, count] of b.counts) shared += Math.min(count, a.counts.get(value) || 0);
-  return 2 * shared / (a.size + b.size);
-}
-function attached(entry, from, to, exact, strong = exact) {
-  const result = { status: "attached", from, to, line: entryLineAt(entry, from), exact, quote: entry.text.slice(from, to), strong };
-  if (to === from) result.deleted = true;
-  return result;
-}
-function validBasis(basis, hash) {
-  return Boolean(basis) && typeof basis === "object" && Number.isInteger(basis.from) && Number.isInteger(basis.to) && basis.from >= 0 && basis.to >= basis.from
-    && ["quote", "prefix", "suffix", "textHash"].every(key => typeof basis[key] === "string") && basis.to - basis.from === basis.quote.length
-    && (basis.anchorHash === undefined || basis.anchorHash === hash);
-}
-function hitsOf(text, needle, keepLast) {
-  const hits = [];
-  for (let at = text.indexOf(needle); at !== -1 && hits.length < MAX_HITS; at = text.indexOf(needle, at + 1)) hits.push(at);
-  return { hits: hits.filter((at, i) => keepLast ? hits[i + 1] !== at + 1 : hits[i - 1] !== at - 1), overflow: hits.length >= MAX_HITS };
-}
-function contextEnds(text, prefix) {
-  if (!prefix) return { list: [{ at: 0, size: 0 }], overflow: false };
-  const tails = CJK_CHAR.test(prefix) ? [...TAILS, 4] : TAILS;
-  for (const skip of SKIPS) for (const size of tails) {
-    if (size + skip > prefix.length) continue;
-    const piece = prefix.slice(prefix.length - size - skip, prefix.length - skip);
-    if (size < TAILS.at(-1) && weightedLength(piece) < SHORT_QUOTE) continue;
-    const found = hitsOf(text, piece, true);
-    if (found.overflow) return { list: [], overflow: false };
-    if (found.hits.length) return { list: found.hits.map(at => ({ at: at + size + skip, size: weightedLength(piece) })), overflow: false };
-  }
-  return { list: prefix.length < tails.at(-1) && text.startsWith(prefix) ? [{ at: prefix.length, size: weightedLength(prefix) }] : [], overflow: false };
-}
-function contextStarts(text, suffix) {
-  if (!suffix) return { list: [{ at: text.length, size: 0 }], overflow: false };
-  const tails = CJK_CHAR.test(suffix) ? [...TAILS, 4] : TAILS;
-  for (const skip of SKIPS) for (const size of tails) {
-    if (size + skip > suffix.length) continue;
-    const piece = suffix.slice(skip, skip + size);
-    if (size < TAILS.at(-1) && weightedLength(piece) < SHORT_QUOTE) continue;
-    const found = hitsOf(text, piece, false);
-    if (found.overflow) return { list: [], overflow: false };
-    if (found.hits.length) return { list: found.hits.map(at => ({ at: Math.max(0, at - skip), size: weightedLength(piece) })), overflow: false };
-  }
-  return { list: suffix.length < tails.at(-1) && text.endsWith(suffix) ? [{ at: text.length - suffix.length, size: weightedLength(suffix) }] : [], overflow: false };
-}
-function trimmed(text, from, to, quote) {
-  if (!/^\s/.test(quote)) while (from < to && /\s/.test(text[from])) from++;
-  if (!/\s$/.test(quote)) while (to > from && /\s/.test(text[to - 1])) to--;
-  return [from, to];
-}
-function aligned(text, from, to, quote) {
-  const gap = text.slice(from, to), keep = Math.ceil(quote.length * KEEP), cjkQuote = CJK_CHAR.test(quote);
-  if (gap === quote || (!cjkQuote && quote.length < ALIGNED) || quote.length < 2) return [from, to];
-  const edges = cjkQuote ? [...EDGE, 2] : EDGE;
-  let start = 0, end = gap.length;
-  if (commonPrefix(gap, quote) < (cjkQuote ? 2 : ALIGNED)) for (const size of edges) {
-    if (size > quote.length) continue;
-    const head = quote.slice(0, size);
-    if (size < 3 && !CJK_CHAR.test(head)) continue;
-    const at = gap.indexOf(head);
-    if (at === -1) continue;
-    if (at > 0 && gap.length - at >= keep) start = at;
-    break;
-  }
-  if (commonSuffix(gap, quote) < (cjkQuote ? 2 : ALIGNED)) for (const size of edges) {
-    if (size > quote.length) continue;
-    const tail = quote.slice(-size);
-    if (size < 3 && !CJK_CHAR.test(tail)) continue;
-    const at = gap.lastIndexOf(tail);
-    if (at === -1) continue;
-    if (at + size < gap.length && at + size - start >= keep) end = at + size;
-    break;
-  }
-  return start === 0 && end === gap.length ? [from, to] : trimmed(text, from + start, from + end, quote);
-}
-function approximate(text, basis, quote, edge, forward) {
-  if (!quote.size) return null;
-  const cjkShort = CJK_CHAR.test(basis.quote) && basis.quote.trim().length < SHORT_QUOTE;
-  const reach = 2 * basis.quote.length + 200;
-  let region = forward ? text.slice(edge, edge + reach) : text.slice(Math.max(0, edge - reach), edge), base = forward ? edge : edge - region.length;
-  if (!HEADING_LINE.test(basis.quote)) {
-    if (forward) { const cut = region.search(HEADING_INSIDE); if (cut !== -1) region = region.slice(0, cut); }
-    else { const cut = lastHeadingEnd(region); if (cut !== -1) { base += cut; region = region.slice(cut); } }
-  }
-  const tokens = tokenList(region, base);
-  if (!forward) tokens.reverse();
-  const seen = new Map(); let shared = 0, best = null;
-  for (let i = 0; i < tokens.length && i < 2 * quote.size + 8; i++) {
-    const value = tokens[i].value, count = seen.get(value) || 0;
-    if (count < (quote.counts.get(value) || 0)) shared++;
-    seen.set(value, count + 1);
-    let dice = 2 * shared / (quote.size + i + 1);
-    if (cjkShort) {
-      const spanFrom = forward ? edge : tokens[i].from, spanTo = forward ? tokens[i].to : edge;
-      const charSim = cjkSimilarity(basis.quote, text.slice(spanFrom, spanTo));
-      if (charSim > dice) dice = charSim;
-    }
-    if (!best || dice > best.dice) best = { dice, at: forward ? tokens[i].to : tokens[i].from };
-  }
-  if (!best || best.dice < SIMILAR) return null;
-  return forward ? { from: edge, to: best.at, dice: best.dice } : { from: best.at, to: edge, dice: best.dice };
-}
-function locateBasis(text, basis, matterEnd, memo) {
-  const once = (kind, key, run) => { const id = `${kind}\0${key}`; if (!memo.has(id)) memo.set(id, run()); return memo.get(id); };
-  let quoteBag = null;
-  const getQuoteBag = () => (quoteBag ||= bag(tokenList(basis.quote)));
-  const candidates = new Map(), short = weightedLength(basis.quote.trim()) < SHORT_QUOTE;
-  const cjkShort = CJK_CHAR.test(basis.quote) && basis.quote.trim().length < SHORT_QUOTE;
-  let overflow = false;
-  const offer = (from, to, score, strong, exact = false) => {
-    const key = `${from}:${to}`, old = candidates.get(key);
-    if (!old || old.score < score) candidates.set(key, { from, to, score, strong: strong || Boolean(old?.strong), exact: exact || Boolean(old?.exact) });
-    else if (exact) old.exact = true;
-  };
-  if (basis.quote) {
-    const found = once("quote", basis.quote, () => hitsOf(text, basis.quote, false)); overflow ||= found.overflow;
-    if (!overflow && found.hits.length === 1 && !short && basis.prefix.length >= TAILS[0] && basis.suffix.length >= TAILS[0]) {
-      const at = found.hits[0], end = at + basis.quote.length;
-      if (at >= basis.prefix.length && end + basis.suffix.length <= text.length
-        && text.startsWith(basis.prefix, at - basis.prefix.length)
-        && text.startsWith(basis.suffix, end)
-        && !CJK_CHAR.test(basis.prefix) && !CJK_CHAR.test(basis.suffix)) {
-        const pTail = basis.prefix.slice(basis.prefix.length - TAILS[0]);
-        const sHead = basis.suffix.slice(0, TAILS[0]);
-        const pPos = at - TAILS[0];
-        if (text.indexOf(pTail) === pPos && text.indexOf(pTail, pPos + 1) === -1
-          && text.indexOf(sHead) === end && text.indexOf(sHead, end + 1) === -1) {
-          const context = weightedLength(basis.prefix) + weightedLength(basis.suffix);
-          return { found: { from: at, to: end, score: context + LIKENESS, strong: context >= 2 * STRONG, exact: true } };
-        }
-      }
-    }
-    for (const at of found.hits) {
-      const end = at + basis.quote.length;
-      const rawBefore = commonSuffix(basis.prefix, text.slice(Math.max(0, at - basis.prefix.length), at));
-      const rawAfter = commonPrefix(basis.suffix, text.slice(end, end + basis.suffix.length));
-      const context = (rawBefore ? weightedLength(basis.prefix.slice(basis.prefix.length - rawBefore)) : 0) + (rawAfter ? weightedLength(basis.suffix.slice(0, rawAfter)) : 0);
-      if (!short || context >= MIN_CONTEXT) offer(at, end, context + LIKENESS, context >= 2 * STRONG, true);
-    }
-  }
-  const ends = once("ends", basis.prefix, () => contextEnds(text, basis.prefix)), starts = once("starts", basis.suffix, () => contextStarts(text, basis.suffix));
-  const maxGap = 4 * basis.quote.length + 200;
-  const sorted = [...starts.list].sort((a, b) => a.at - b.at);
-  let pairs = 0;
-  for (const end of ends.list) {
-    let low = 0, high = sorted.length;
-    while (low < high) { const mid = (low + high) >> 1; if (sorted[mid].at < end.at - 8) low = mid + 1; else high = mid; }
-    for (let i = low; i < sorted.length && sorted[i].at <= end.at + maxGap && pairs < MAX_PAIRS; i++, pairs++) {
-      const start = sorted[i];
-      let [from, to] = start.at < end.at ? [start.at, start.at] : trimmed(text, end.at, start.at, basis.quote);
-      if (to > from && basis.quote) [from, to] = aligned(text, from, to, basis.quote);
-      if (to > from && !plausibleGap(text, from, to, basis, matterEnd)) continue;
-      const rawBefore = commonSuffix(basis.prefix, text.slice(Math.max(0, end.at - basis.prefix.length), end.at));
-      const rawAfter = commonPrefix(basis.suffix, text.slice(start.at, start.at + basis.suffix.length));
-      const before = Math.max(end.size, rawBefore ? weightedLength(basis.prefix.slice(basis.prefix.length - rawBefore)) : 0);
-      const after = Math.max(start.size, rawAfter ? weightedLength(basis.suffix.slice(0, rawAfter)) : 0);
-      const gap = text.slice(from, to);
-      let like = basis.quote ? likeness(getQuoteBag(), bag(tokenList(gap))) : gap.trim() ? 0 : 1;
-      if (cjkShort && basis.quote && like < SIMILAR) like = Math.max(like, cjkSimilarity(basis.quote, gap));
-      offer(from, to, before + after + LIKENESS * like, Math.min(before, after) >= STRONG);
-    }
-  }
-  if (!candidates.size && basis.quote) {
-    const qBag = getQuoteBag();
-    for (const end of ends.list.slice(0, 20)) {
-      const found = approximate(text, basis, qBag, end.at, true);
-      if (!found) continue;
-      const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
-      if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, end.size + LIKENESS * found.dice, false);
-    }
-    for (const start of starts.list.slice(0, 20)) {
-      const found = approximate(text, basis, qBag, start.at, false);
-      if (!found) continue;
-      const [from, to] = aligned(text, ...trimmed(text, found.from, found.to, basis.quote), basis.quote);
-      if (to > from && plausibleGap(text, from, to, basis, matterEnd)) offer(from, to, start.size + LIKENESS * found.dice, false);
-    }
-  }
-  if (!short && [...candidates.values()].some(item => item.exact)) for (const [key, item] of candidates) if (item.from === item.to) candidates.delete(key);
-  for (const hit of [...candidates.values()].filter(item => item.exact)) for (const [key, item] of candidates) {
-    if (item.exact || item.from > hit.from || item.to < hit.to) continue;
-    candidates.delete(key); if (item.score > hit.score) { hit.score = item.score; hit.strong ||= item.strong; }
-  }
-  const ranked = [...candidates.values()].sort((a, b) => b.score - a.score);
-  if (!ranked.length) return overflow ? { ambiguous: true } : null;
-  const [best, second] = ranked;
-  if (overflow || (second && best.score - second.score < CLEAR_LEAD)) return { ambiguous: true };
-  return { found: best };
-}
-function strictly(entry, bases) {
-  const text = entry.text;
-  let ambiguous = false;
-  for (const basis of bases) {
-    if (!basis.quote) continue;
-    const { hits, overflow } = hitsOf(text, basis.quote, false);
-    if (hits.length > 1 || overflow) { ambiguous = true; continue; }
-    const at = hits[0];
-    if (at === undefined) continue;
-    const end = at + basis.quote.length;
-    if (text.slice(Math.max(0, at - basis.prefix.length), at) === basis.prefix && text.slice(end, end + basis.suffix.length) === basis.suffix) return attached(entry, at, end, false, true);
-  }
-  return { status: ambiguous ? "ambiguous" : "detached" };
-}
-function placeOf(text, hash, basis) {
-  if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) return { from: basis.from, to: basis.to };
-  return locateBasis(text, basis, frontMatterEnd(text), new Map())?.found || null;
-}
-const meets = (a, b) => a.from === a.to || b.from === b.to ? a.from <= b.to && b.from <= a.to : a.from < b.to && b.from < a.to;
-function afterChoice(text, hash, hints, chosen, order) {
-  const pick = hints.filter(hint => hint.source === "selected" && String(hint.at || "") === chosen).sort(order)[0];
-  const span = placeOf(text, hash, pick);
-  return hints.filter(hint => hint === pick || (hint.source !== "selected" && String(hint.at || "") >= chosen
-    && ((hint.writer === pick.writer && hint.device === pick.device) || (span && (place => place && meets(place, span))(placeOf(text, hash, hint))))));
-}
-function hintsCacheKey(hints) {
-  if (!Array.isArray(hints) || !hints.length) return "";
-  let out = "";
-  for (let i = 0; i < hints.length; i++) {
-    const h = hints[i];
-    if (!h || typeof h !== "object") { out += "?;"; continue; }
-    out += `${h.source || ""}:${h.at || ""}:${h.writer || ""}:${h.device || ""}:${h.anchorHash || ""}:${h.textHash || ""}:${h.from}:${h.to}:${h.quote?.length || 0};`;
-  }
-  return out;
-}
-
-function resolveAnchor(anchor, raw, hints = [], { strict = false, documentHash = "" } = {}) {
-  validateAnchor(anchor);
-  if (anchor.kind === "document") return { status: "attached", from: 0, to: 0, line: 0, exact: true, quote: "", strong: true };
-  const docEntry = docOf(raw, documentHash);
-  const { text, hash, matterEnd, resolutions } = docEntry;
-  const meta = getValidatedMeta(anchor);
-  const hKey = hintsCacheKey(hints);
-  const resKey = meta ? `${meta.id}\0${strict ? 1 : 0}\0${hKey}` : "";
-  if (resKey) {
-    const hit = resolutions.get(resKey);
-    if (hit) return { ...hit };
-  }
-  const revision = Array.isArray(hints) && hints.length ? anchorHash(anchor) : "";
-  const order = (a, b) => (RANK[b.source] || 0) - (RANK[a.source] || 0) || String(b.at || "").localeCompare(String(a.at || ""));
-  let valid = (Array.isArray(hints) ? hints : []).filter(hint => validBasis(hint, revision));
-  const chosen = valid.filter(hint => hint.source === "selected").map(hint => String(hint.at || "")).sort().at(-1);
-  if (chosen !== undefined) valid = afterChoice(text, hash, valid, chosen, order);
-  const bases = [...valid.sort(order), ...(chosen === undefined ? [anchor] : [])];
-  for (const basis of bases) {
-    if (basis.textHash === hash && basis.to <= text.length && text.slice(basis.from, basis.to) === basis.quote) {
-      const exactRes = attached(docEntry, basis.from, basis.to, true);
-      if (resKey) {
-        if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
-        resolutions.set(resKey, exactRes);
-      }
-      return { ...exactRes };
-    }
-  }
-  if (strict) {
-    const strictRes = strictly(docEntry, bases);
-    if (resKey) {
-      if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
-      resolutions.set(resKey, strictRes);
-    }
-    return { ...strictRes };
-  }
-  const memo = new Map();
-  let ambiguous = false, best = null, verbatim = null;
-  for (const basis of bases) {
-    const found = locateBasis(text, basis, matterEnd, memo);
-    if (found?.ambiguous) ambiguous = true;
-    else if (found && (!best || found.found.score > best.score)) best = found.found;
-    if (found?.found?.exact && found.found.to > found.found.from && (!verbatim || found.found.score > verbatim.score)) verbatim = found.found;
-    if (best && found?.found === best && best.to > best.from && best.score >= weightedLength(basis.prefix) + weightedLength(basis.suffix) + LIKENESS) break;
-  }
-  if (best && best.from === best.to && verbatim) best = verbatim;
-  const computed = best ? attached(docEntry, best.from, best.to, false, best.strong) : { status: ambiguous ? "ambiguous" : "detached" };
-  if (resKey) {
-    if (resolutions.size >= ANCHOR_RES_CACHE_MAX) resolutions.delete(resolutions.keys().next().value);
-    resolutions.set(resKey, computed);
-  }
-  return { ...computed };
-}
-function commentTopic(values) {
-  return values.documentId ? { kind: "document", id: values.documentId } : values.decisionId ? { kind: "decision", id: values.decisionId } : { kind: "task", id: values.taskId };
-}
-module.exports = { DOC_CACHE_MAX_CHARS, captureAnchor, resolveAnchor, validateAnchor, normalized, commentTopic, lineAt, anchorHash, canonical, commonPrefix, commonSuffix };
-
-},
 "orbit-core/collab/decisions-tally.js": (module, exports) => {
 "use strict";
 
@@ -22479,7 +26273,15 @@ const TALLY_CACHE_MAX = 256;
 const STATE_CACHE_MAX = 256;
 
 
-function tallyDecision(decision, ballots, now = Date.now(), { deadline, format = 1, _bucket = null, _decSig = "", _balSig = "" } = {}) {
+const HELD_VOTE_TEXT = "One vote cannot be read on this device; the result waits for it.";
+const heldOf = (settings, id) => { try { return Number(settings?.heldBallots?.(id)) || 0; } catch { return 0; } };
+
+function heldBallotsOf(held, decisionId) {
+  const records = Array.isArray(held?.records) ? held.records : [];
+  return records.filter((entry) => (entry.kind === "ballot" && String(entry.id).startsWith(`${decisionId}--`)) || (entry.kind === "decision" && entry.id === decisionId)).length;
+}
+
+function tallyDecision(decision, ballots, now = Date.now(), { deadline, format = 1, held = 0, _bucket = null, _decSig = "", _balSig = "" } = {}) {
   const values = decision.values;
   const ends = deadline === undefined ? values?.closesAt : deadline;
   const endsMs = ends ? Date.parse(ends) : NaN;
@@ -22488,7 +26290,7 @@ function tallyDecision(decision, ballots, now = Date.now(), { deadline, format =
   const closedFlag = values?.status !== "open" || deadlinePassed;
 
   const bucket = _bucket || getBallotsForDecision(ballots, decision.id);
-  const canCache = !ends || Number.isFinite(endsMs);
+  const canCache = (!ends || Number.isFinite(endsMs)) && !(held > 0);
   const cacheKey = canCache
     ? `${_decSig || decisionSignatureKey(decision)}||${_balSig || ballotBucketSignature(bucket)}||${ends || ""}||${closedFlag ? 1 : 0}||${format}`
     : "";
@@ -22558,6 +26360,12 @@ function tallyDecision(decision, ballots, now = Date.now(), { deadline, format =
       }
     } else if (leaders.length === 1) result.winner = leaders[0];
     else result.tied = leaders;
+  }
+  if (held > 0) {
+    tally.held = held;
+    tally.quorumMet = false;
+    delete result.winner; delete result.tied; delete result.other; delete result.otherText;
+    result.incomplete = true;
   }
   if (cacheKey) {
     tallyCache.set(cacheKey, tally);
@@ -22679,13 +26487,14 @@ function latestWith(history, field) {
   return latest;
 }
 
-function decisionState(record, ballots = [], { team = null, now = Date.now() } = {}) {
-  const settings = teamOf(team), time = now instanceof Date ? now.getTime() : Number(now), values = record.values;
+function decisionState(record, ballots = [], { team = null, now = Date.now(), heldBallots = null } = {}) {
+  const settings = { ...teamOf(team), heldBallots }, time = now instanceof Date ? now.getTime() : Number(now), values = record.values;
+  const held = heldOf(settings, record.id);
   const bucket = getBallotsForDecision(ballots, record.id);
   const tBucket = stateTimeBucket(record, settings, time);
   const decSig = decisionSignatureKey(record);
   const balSig = ballotBucketSignature(bucket);
-  const cacheKey = tBucket !== null ? `${decSig}||${balSig}||${settings.decisionFormat}:${settings.tieBreaker || ""}||${tBucket}` : "";
+  const cacheKey = tBucket !== null && !(held > 0) ? `${decSig}||${balSig}||${settings.decisionFormat}:${settings.tieBreaker || ""}||${tBucket}` : "";
   if (cacheKey) {
     const hit = stateCache.get(cacheKey);
     if (hit) {
@@ -22698,7 +26507,7 @@ function decisionState(record, ballots = [], { team = null, now = Date.now() } =
   const state = { phase: "voting", deadline: typeof values.closesAt === "string" ? values.closesAt : "", extensions: 0, unanswered: "", tally: null, result: null,
     outcome: "", decidedBy: "", waiting: "", counting: false, conflicted: Object.keys(record.conflicts || {}).length > 0 };
   if (state.conflicted || values.status === "draft") {
-    state.tally = tallyDecision(record, bucket, time, { _bucket: bucket, _decSig: decSig, _balSig: balSig }); state.result = state.tally.result;
+    state.tally = tallyDecision(record, bucket, time, { held, _bucket: bucket, _decSig: decSig, _balSig: balSig }); state.result = state.tally.result;
     if (values.status === "draft") state.phase = "draft";
     else if (values.status === "closed") state.phase = "closed";
     else if (state.deadline && time >= Date.parse(state.deadline)) state.phase = "ended";
@@ -22712,7 +26521,7 @@ function decisionState(record, ballots = [], { team = null, now = Date.now() } =
   }
   const closedAt = values.status === "closed" ? Date.parse(latestWith(record.history, "status")?.at || "") : NaN;
   Object.assign(state, voteDeadline(record, bucket, settings.decisionFormat, closedAt < time ? closedAt : time, bucket, decSig, balSig));
-  state.tally = tallyDecision(record, bucket, time, { deadline: state.deadline, format: settings.decisionFormat, _bucket: bucket, _decSig: decSig, _balSig: balSig });
+  state.tally = tallyDecision(record, bucket, time, { deadline: state.deadline, format: settings.decisionFormat, held, _bucket: bucket, _decSig: decSig, _balSig: balSig });
   const result = state.result = state.tally.result;
   if (values.status === "closed") Object.assign(state, { phase: "closed", outcome: values.outcome || "", decidedBy: "owner" });
   else if (settings.decisionFormat >= DECISION_FORMAT && state.deadline && time >= Date.parse(state.deadline) && time < Date.parse(state.deadline) + VOTE_GRACE_MS) state.counting = true;
@@ -22780,7 +26589,7 @@ function decisionBlocks(text) {
   return found;
 }
 
-module.exports = {
+module.exports = { HELD_VOTE_TEXT, heldBallotsOf,
   validateBallot,
   definitionChangedAt,
   tallyDecision,
@@ -22797,12 +26606,6 @@ module.exports = {
   isDecisionFence,
   decisionBlocks,
 };
-
-},
-"orbit-collab-core/ui-kit.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/collab/ui-kit.js");
 
 },
 "orbit-identity/src/store-ops.js": (module, exports) => {
@@ -23061,22 +26864,31 @@ async function writeMissingPropertyTypes(plugin) {
   const actor = plugin.getActor();
   if (plugin.typesChecked || plugin.disposed || !actor || !plugin.isAdmin(actor)) return 0;
   plugin.typesChecked = true;
+  const canonical = new Map(properties.ORDER.map(key => [key.toLowerCase(), key]));
+  const nameOf = key => canonical.get(key.toLowerCase()) ?? key;
+  const pageKeys = new Set(properties.KINDS.human.required.map(key => key.toLowerCase()));
   const manager = plugin.app.metadataTypeManager;
   if (typeof manager?.setType === "function" && manager.types && typeof manager.types === "object") {
     const known = new Set(Object.keys(manager.types).map(key => key.toLowerCase()));
     const added = Object.entries(properties.TYPES).filter(([key]) => !known.has(key.toLowerCase()));
-    for (const [key, type] of added) manager.setType(key, type);
+    for (const [key, type] of added) manager.setType(nameOf(key), type);
     return added.length;
   }
   const adapter = plugin.app.vault.adapter, path = `${plugin.app.vault.configDir}/types.json`;
   const value = await adapter.exists(path) ? JSON.parse(await adapter.read(path)) : { types: {} };
   if (!value || typeof value.types !== "object" || Array.isArray(value.types)) return 0;
-  const known = new Set(Object.keys(value.types).map(key => key.toLowerCase()));
-  const added = Object.entries(properties.TYPES).filter(([key]) => !known.has(key.toLowerCase()));
-  if (!added.length) return 0;
-  for (const [key, type] of added) value.types[key] = type;
+  const present = new Map(Object.keys(value.types).map(key => [key.toLowerCase(), key]));
+  let changed = 0;
+  for (const [key, type] of Object.entries(properties.TYPES)) {
+    const name = nameOf(key), found = present.get(key.toLowerCase());
+    if (found === name || (found !== undefined && !pageKeys.has(key.toLowerCase()))) continue;
+    if (found === undefined) value.types[name] = type;
+    else { value.types[name] = value.types[found]; delete value.types[found]; }
+    changed++;
+  }
+  if (!changed) return 0;
   await adapter.write(path, `${JSON.stringify(value, null, 2)}\n`);
-  return added.length;
+  return changed;
 }
 
 async function writeStoreCatalog(plugin) {
@@ -23110,6 +26922,7 @@ const { place } = __orbitUse("orbit-collab-core/store-layout.js");
 const { assertPhysicalPath } = __orbitUse("orbit-collab-core/markdown.js");
 const vaultPaths = __orbitUse("orbit-collab-core/vault-paths.js");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const requestErrors = () => __orbitUse("orbit-core/runtime/request-errors.js");
 const { teamSettings, messageOf } = __orbitUse("orbit-identity/src/ui.js");
 
 const TEAM_KEY = "orbit-identity-team";
@@ -23226,9 +27039,9 @@ async function saveTeamPatch(plugin, patch) {
     || (Object.hasOwn(patch, "tieBreaker") && patch.tieBreaker !== "" && !validLogin(patch.tieBreaker))
     || (Object.hasOwn(patch, "decisionFormat") && patch.decisionFormat !== 1 && patch.decisionFormat !== 2)
     || (Object.hasOwn(patch, "force") && typeof patch.force !== "boolean")) {
-    throw new Error(t("Team settings take tieBreaker (a lowercase GitHub login or an empty text), decisionFormat (1 or 2) and force (true or false)."));
+    throw requestErrors().requestRefusal(t("Team settings take tieBreaker (a lowercase GitHub login or an empty text), decisionFormat (1 or 2) and force (true or false)."), "INVALID_ARGUMENT");
   }
-  if (plugin.teamSaving) throw new Error(t("Team settings are already being saved. Please wait."));
+  if (plugin.teamSaving) throw requestErrors().requestRefusal(t("Team settings are already being saved. Please wait."), "CONFLICT");
   plugin.teamSaving = true;
   try {
     const actor = plugin.getActor(), adapter = plugin.app.vault.adapter, at = new Date().toISOString();
@@ -23240,7 +27053,7 @@ async function saveTeamPatch(plugin, patch) {
       try { current = validateTeam(JSON.parse(await adapter.read(place("team")))); }
       catch (error) { throw new Error(t("The team settings in {path} are invalid. Repair or remove the file before changing them: {error}", { path: place("team"), error: messageOf(error) })); }
     }
-    if (current.tieBreaker && actor !== current.tieBreaker) throw new Error(t("Only the tie-breaker @{login} can change the team settings.", { login: current.tieBreaker }));
+    if (current.tieBreaker && actor !== current.tieBreaker) throw requestErrors().requestRefusal(t("Only the tie-breaker @{login} can change the team settings.", { login: current.tieBreaker }), "FORBIDDEN");
     const next = { ...current };
     if (Object.hasOwn(patch, "tieBreaker")) next.tieBreaker = patch.tieBreaker;
     if (Object.hasOwn(patch, "decisionFormat") && patch.decisionFormat !== current.decisionFormat) {
@@ -23351,12 +27164,6 @@ module.exports = {
 };
 
 },
-"orbit-collab-core/vault-paths.js": (module, exports) => {
-"use strict";
-
-module.exports = __orbitUse("orbit-core/collab/vault-paths.js");
-
-},
 "orbit-identity/src/git-identity.js": (module, exports) => {
 "use strict";
 
@@ -23418,12 +27225,54 @@ const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { button } = __orbitUse("orbit-identity/src/ui.js");
 
 const KEY = "onboarding.v1", NEW_MS = 86400000;
+const PROGRESS_KEY = "orbit-guide-progress", PROGRESS_VERSION = 1, LOCAL_KEY = "orbit-guide";
 const GUIDE_CHECK_EVENTS = Object.freeze(["orbit-identity:changed", "orbit-collab:changed", "orbit-sync:changed"]);
+const PATHS = Object.freeze(["setup", "join", "tour"]);
+const ARRIVED = Object.freeze([
+  ["orbit-identity", "user-round", "Knows you by the Git identity of this vault and keeps the list of members."],
+  ["orbit-sync", "refresh-cw", "Saves and shares every change through Git, a few seconds after you make it."],
+  ["orbit-split-explorer", "panels-left-bottom", "Splits the file list into panes for people and a pane for agents."],
+  ["orbit-board", "kanban-square", "Tasks, the pages waiting for review and the team's decisions."],
+  ["orbit-notify", "bell", "Tells you what needs you and what changed."],
+  ["orbit-comments", "message-square", "Threads on any passage of a page."],
+  ["orbit-decisions", "vote", "Proposals that the team votes on."],
+  ["orbit-projects", "github", "GitHub issues and pull requests next to the notes."],
+  ["orbit-diagrams", "workflow", "Diagrams in the colors of your theme."],
+  ["orbit-tweet-card", "rectangle-horizontal", "Posts shown as cards."],
+]);
 const pluginApi = (app, id) => { const api = app.plugins?.plugins?.[id]?.api; return api?.version === 1 ? api : null; };
 const hasCommand = (app, id) => Boolean(app.commands?.commands?.[id]);
+const LOGIN = /^[a-z\d](?:[a-z\d-]{0,38})$/;
+
+function suiteName() {
+  try {
+    const name = __orbitUse("orbit-collab-core/suite.json").name;
+    return typeof name === "string" && name ? t(name) : "";
+  } catch { return ""; }
+}
+
+function inMainWindow(task) {
+  const main = typeof window === "undefined" ? null : window;
+  const active = main?.activeWindow;
+  if (!main || !active || active === main) return task();
+  const activeDoc = main.activeDocument;
+  try { main.activeWindow = main; main.activeDocument = main.document; return task(); } finally { main.activeWindow = active; main.activeDocument = activeDoc; }
+}
+
+function readProgress(raw) {
+  let value = raw;
+  if (typeof value === "string") { try { value = JSON.parse(value); } catch { return null; } }
+  if (!value || typeof value !== "object" || value.v !== PROGRESS_VERSION) return null;
+  return {
+    path: PATHS.includes(value.path) ? value.path : null,
+    seen: Array.isArray(value.seen) ? value.seen.filter(id => typeof id === "string").slice(0, 40) : [],
+    tour: value.tour === "done" ? "done" : null,
+    solo: value.solo === true,
+  };
+}
 
 class GuideService {
-  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.value = undefined; this.opened = false; this.modal = null; }
+  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.value = undefined; this.opened = false; this.modal = null; this.tour = null; }
   store() { const store = this.plugin.reminderService?.accountStore?.(); return store && typeof store === "object" && typeof store.get === "function" ? store : null; }
   start() {
     if (this.started || this.plugin.disposed) return;
@@ -23431,61 +27280,145 @@ class GuideService {
     for (const event of GUIDE_CHECK_EVENTS) this.plugin.registerEvent(this.app.workspace.on(event, () => this.check()));
     this.check();
   }
-  dispose() { this.disposed = true; this.modal?.close(); }
-  status() { return { value: this.value ?? null, opened: this.opened }; }
+  dispose() { this.disposed = true; this.tour?.end(false); this.tour = null; this.modal?.close(); }
+  status() { return { value: this.value ?? null, opened: this.opened, path: this.path(), progress: this.progress(), touring: Boolean(this.tour) }; }
+  login() { const actor = this.plugin.getActor?.(); return typeof actor === "string" && LOGIN.test(actor) ? actor : ""; }
+  progressKey() { const login = this.login(); return login ? `${PROGRESS_KEY}:${login}` : PROGRESS_KEY; }
+  progress() { return readProgress(this.app.loadLocalStorage?.(this.progressKey())) || { path: null, seen: [], tour: null, solo: false }; }
+  saveProgress(change) {
+    const next = { ...this.progress(), ...change };
+    this.app.saveLocalStorage?.(this.progressKey(), { v: PROGRESS_VERSION, path: next.path, seen: [...new Set(next.seen)], tour: next.tour, solo: next.solo });
+    this.modal?.render(true);
+    return next;
+  }
+  markSeen(id) { const progress = this.progress(); if (!progress.seen.includes(id)) this.saveProgress({ seen: [...progress.seen, id] }); }
+  members() { try { return this.plugin.api?.getMembers?.() || []; } catch { return []; } }
+  unconfigured() { return this.plugin.extension?.ready === true && Array.isArray(this.plugin.syncFileAdmins) && !(this.plugin.admins?.() || []).length; }
+  path() {
+    const saved = this.progress().path;
+    if (saved) return saved;
+    if (this.unconfigured()) return "setup";
+    const actor = this.login(), card = actor ? this.plugin.journal?.get?.("member", actor) : null;
+    const joined = Date.parse(card?.history?.[0]?.at || "");
+    if (actor && !this.plugin.isAdmin?.(actor) && Number.isFinite(joined) && Date.now() - joined <= NEW_MS) return "join";
+    return "tour";
+  }
   syncReady() {
     if (!this.app.plugins?.enabledPlugins?.has?.("orbit-sync")) return true;
     let status = null;
     try { status = this.app.plugins.plugins["orbit-sync"]?.api?.status?.() || null; } catch { status = null; }
     return Boolean(status && status.state === "synced" && status.at);
   }
+  updateWaiting() {
+    const reloads = this.app.plugins?.plugins?.["orbit-sync"]?.configSync?.reloads;
+    return reloads instanceof Map && reloads.size > 0;
+  }
   check() {
     if (this.plugin.disposed || this.disposed || this.value !== undefined) return;
+    if (this.unconfigured()) {
+      const decided = this.savedDecision();
+      if (decided && decided !== "shown") { this.value = decided; return; }
+      this.saveProgress({ path: "setup" });
+      this.record("shown"); this.open();
+      return;
+    }
     const actor = this.plugin.getActor(), store = this.store();
     if (!actor || !store || !this.syncReady()) return;
-    const saved = store.get(KEY);
-    if (typeof saved === "string") { this.value = saved; return; }
+    const saved = this.savedDecision();
+    if (saved && saved !== "shown") { this.value = saved; return; }
     const card = this.plugin.journal.get("member", actor);
     if (!card) return;
     const joined = Date.parse(card.history?.[0]?.at || "");
     if (this.plugin.isAdmin(actor) || !Number.isFinite(joined) || Date.now() - joined > NEW_MS) { this.record("existing"); return; }
+    this.saveProgress({ path: "join" });
     this.record("shown"); this.open();
+  }
+  localKeys() { const login = this.login(); return login ? [`${LOCAL_KEY}:${login}`, LOCAL_KEY] : [LOCAL_KEY]; }
+  savedDecision() {
+    const store = this.store(), saved = store ? store.get(KEY) : undefined;
+    if (typeof saved === "string") return saved;
+    for (const key of this.localKeys()) { const local = this.app.loadLocalStorage?.(key); if (typeof local === "string") return local; }
+    return null;
   }
   record(value) {
     this.value = value;
-    try { this.store()?.setMany({ [KEY]: value }); } catch (error) { this.plugin.logger?.warn?.("guide.record-failed", { error: error.message }); }
+    this.app.saveLocalStorage?.(this.localKeys()[0], value);
+    const store = this.store();
+    if (!store) return;
+    try { store.setMany({ [KEY]: value }); } catch (error) { this.plugin.logger?.warn?.("guide.record-failed", { error: error.message }); }
   }
   open() {
     if (this.plugin.disposed) return;
     this.opened = true;
     if (this.modal) return;
-    this.modal = new GuideModal(this); this.modal.open();
+    this.tour?.end(false);
+    this.modal = new GuideModal(this);
+    inMainWindow(() => this.modal.open());
+  }
+  startTour({ resume = false } = {}) {
+    if (this.plugin.disposed || this.disposed) return null;
+    this.modal?.close();
+    this.tour?.end(false);
+    const { Tour, stepsFor } = __orbitUse("orbit-identity/src/tour.js");
+    const steps = stepsFor({ team: !this.progress().solo });
+    const seen = new Set(this.progress().seen);
+    const from = resume ? Math.max(0, steps.findIndex(step => !seen.has(step.id))) : 0;
+    this.tour = new Tour(this.app, {
+      steps, from, owner: this.plugin,
+      onStep: id => this.markSeen(id),
+      onEnd: ({ finished }) => {
+        this.tour = null;
+        if (finished) this.saveProgress({ tour: "done" });
+        if (!this.disposed && !this.plugin.disposed) {
+          const { toast } = __orbitUse("orbit-core/ui/overlay.js");
+          toast(this.app.workspace.containerEl, { text: finished ? t("Tour finished. Open the getting started guide again from the command palette or Identity's settings.") : t("Tour ended. Resume it any time from the getting started guide."), owner: this.plugin });
+        }
+      },
+    }).start();
+    return this.tour;
   }
   steps() {
-    const plugin = this.plugin, app = this.app, actor = plugin.getActor(), api = plugin.api;
+    const plugin = this.plugin, app = this.app, actor = plugin.getActor(), api = plugin.api, path = this.path(), progress = this.progress();
     const list = kind => { try { return api.list(kind); } catch { return []; } };
     const run = id => () => app.commands.executeCommandById(id);
     const sync = pluginApi(app, "orbit-sync"), notify = pluginApi(app, "orbit-notify");
     let status = null;
     try { status = sync?.status?.() || null; } catch { status = null; }
+    const { stepsFor } = __orbitUse("orbit-identity/src/tour.js");
+    const tourSteps = stepsFor({ team: !progress.solo }), seen = tourSteps.filter(step => progress.seen.includes(step.id)).length;
     const steps = [
       { id: "identity", title: t("Your identity is recognized"), text: t("Orbit knows you by the GitHub login of this vault's Git email; teammates see your display name."),
         done: Boolean(actor && plugin.journal.get("member", actor)), action: () => plugin.openMemberCard(), label: t("Set display name") },
-      { id: "sync", title: t("Sync is working"), text: sync ? t("Orbit Sync saves and shares your changes every few seconds.") : t("Orbit Sync is not running on this device."),
-        done: Boolean(status && status.state === "synced" && !status.paused), action: sync && hasCommand(app, "orbit-sync:open-status") ? run("orbit-sync:open-status") : null, label: t("Open sync status") },
     ];
-    if (typeof notify?.testBanner === "function") steps.push({ id: "notify", title: t("Notifications"), text: t("Orbit tells you when someone mentions you or assigns you work."),
-      done: null, action: () => notify.testBanner(), label: t("Send a test notification") });
-    steps.push(
-      { id: "panes", title: t("Get to know the three panes"), text: t("The upper and middle panes hold the folders for people; the lower pane holds the agents' files. The switches on the right of each pane show logs, agent documents and the pages waiting for your review."), done: null },
-      { id: "task", title: t("Your first task"), text: t("Tasks live in your member folder and on the Board."),
-        done: list("task").some(record => record.values?.owner === actor || record.values?.createdBy === actor), action: hasCommand(app, "orbit-board:new-task") ? run("orbit-board:new-task") : null, label: t("New task") },
-      { id: "comment", title: t("Your first comment"), text: t("Select text in a note and press the comment button beside it to start a thread there."),
+    if (path === "setup") {
+      steps.push({ id: "sync", title: t("Share the vault, or work alone for now"), text: progress.solo ? t("You work alone for now. Orbit Sync can share the vault later; its settings tell how.")
+        : t("Orbit Sync shares the vault through a Git repository that your team can reach. You can also work alone for now and share it later."),
+      done: progress.solo || Boolean(status && status.state === "synced" && !status.paused), action: progress.solo ? null : () => this.saveProgress({ solo: true }), label: t("Work alone for now"),
+      secondary: sync && hasCommand(app, "orbit-sync:open-status") && !progress.solo ? { action: run("orbit-sync:open-status"), label: t("Open sync status"), hook: "sync-status" } : null });
+      if (!progress.solo) steps.push({ id: "invite", title: t("Invite your team"), text: t("Give your teammates access to the vault's Git repository; each of them runs the installer and opens the vault, and Orbit adds them to the team."), done: this.members().length > 1, action: null });
+    } else {
+      steps.push({ id: "sync", title: t("Sync is working"), text: sync ? t("Orbit Sync saves and shares your changes every few seconds.") : t("Orbit Sync is not running on this device."),
+        done: Boolean(status && status.state === "synced" && !status.paused), action: sync && hasCommand(app, "orbit-sync:open-status") ? run("orbit-sync:open-status") : null, label: t("Open sync status") });
+      if (typeof notify?.testBanner === "function") steps.push({ id: "notify", title: t("Notifications"), text: t("Orbit tells you when someone mentions you or assigns you work."),
+        done: null, action: () => notify.testBanner(), label: t("Send a test notification") });
+    }
+    steps.push({ id: "tour", title: t("A short tour"), text: t("{seen} of {total} stops seen. The tour points at each part of the interface; you can try it, step back or end the tour at any time.", { seen, total: tourSteps.length }),
+      done: progress.tour === "done" || seen === tourSteps.length, action: () => this.startTour({ resume: seen > 0 && seen < tourSteps.length }), label: seen > 0 && seen < tourSteps.length ? t("Resume the tour") : t("Show me around") });
+    if (path !== "setup" || !progress.solo) {
+      steps.push({ id: "task", title: t("Your first task"), text: t("Tasks live in your member folder and on the Board."),
+        done: list("task").some(record => record.values?.owner === actor || record.values?.createdBy === actor), action: hasCommand(app, "orbit-board:new-task") ? run("orbit-board:new-task") : null, label: t("New task") });
+    }
+    if (path === "tour") {
+      steps.push({ id: "comment", title: t("Your first comment"), text: t("Select text in a note and press the comment button beside it to start a thread there."),
         done: list("comment").some(record => record.values?.owner === actor), action: null },
       { id: "team", title: t("See what everyone is doing"), text: t("The team activity board lists what changed since your last visit."),
-        done: null, action: hasCommand(app, "orbit-notify:open-bulletin") ? run("orbit-notify:open-bulletin") : null, label: t("Open team activity") },
-    );
+        done: null, action: hasCommand(app, "orbit-notify:open-bulletin") ? run("orbit-notify:open-bulletin") : null, label: t("Open team activity") });
+    }
     return steps;
+  }
+  arrived() {
+    const manifests = this.app.plugins?.manifests || {}, enabled = this.app.plugins?.enabledPlugins;
+    return ARRIVED.filter(([id]) => manifests[id] && (!enabled?.has || enabled.has(id))).map(([id, icon, text]) => ({ id, icon, name: manifests[id].name || id, text: t(text) }));
   }
 }
 
@@ -23495,41 +27428,432 @@ class GuideModal extends Modal {
     this.plugin.dialogs?.add(this);
     this.modalEl.addClass("orbit-ui-modal", "orbit-identity-dialog", "orbit-guide");
     this.titleEl.setText(t("Getting started"));
+    this.titleEl.id = `orbit-guide-title-${this.plugin.manifest?.id || "identity"}`;
+    this.modalEl.setAttribute("role", "dialog");
+    this.modalEl.setAttribute("aria-modal", "true");
+    this.modalEl.setAttribute("aria-labelledby", this.titleEl.id);
     this.unsubscribe = this.plugin.subscribe(() => this.render());
     this.ref = this.app.workspace.on("orbit-collab:changed", () => this.render());
+    this.syncRef = this.app.workspace.on("orbit-sync:changed", () => this.render());
     this.render();
   }
-  render() {
-    const steps = this.service.steps(), revision = JSON.stringify(steps.map(step => [step.id, step.done]));
-    if (revision === this.revision) return;
+  render(force = false) {
+    const steps = this.service.steps(), path = this.service.path(), waiting = this.service.updateWaiting();
+    const revision = JSON.stringify([path, waiting, steps.map(step => [step.id, step.done, step.text, step.label || ""])]);
+    if (!force && revision === this.revision) return;
+    const active = this.contentEl.ownerDocument.activeElement, focused = active && this.contentEl.contains(active) ? active.dataset?.action || "" : "";
     this.revision = revision; this.steps = steps;
     this.contentEl.empty();
-    const list = this.contentEl.createEl("ol", { cls: "orbit-guide-steps" });
+    this.modalEl.dataset.path = path;
+    const intro = this.contentEl.createDiv({ cls: "orbit-guide-intro" });
+    const product = suiteName();
+    intro.createEl("p", { cls: "orbit-guide-lead", text: path === "join" ? t("Welcome to the team. {product} is already set up in this vault; these steps get you started.", { product })
+      : path === "setup" ? t("{product} turns this vault into a workspace for a team: tasks, reviews, decisions, comments and notifications that travel with the notes through Git.", { product })
+        : t("Everything {product} offers, and where to find it.", { product }) });
+    const arrived = this.service.arrived();
+    if (arrived.length && path !== "join") {
+      const section = this.contentEl.createDiv({ cls: "orbit-guide-section" });
+      section.createDiv({ cls: "orbit-guide-heading", text: t("What arrived") });
+      const listEl = section.createEl("ul", { cls: "orbit-guide-arrived" });
+      for (const item of arrived) {
+        const row = listEl.createEl("li", { cls: "orbit-guide-plugin", attr: { "data-plugin": item.id } });
+        const mark = row.createSpan({ cls: "orbit-guide-mark", attr: { "aria-hidden": "true" } }); setIcon(mark, item.icon);
+        const body = row.createDiv({ cls: "orbit-guide-body" });
+        body.createDiv({ cls: "orbit-guide-title", text: item.name });
+        body.createDiv({ cls: "orbit-ui-meta", text: item.text });
+      }
+    }
+    if (waiting) {
+      const { banner } = __orbitUse("orbit-core/ui/controls.js");
+      banner(this.contentEl, { tone: "info", live: true, text: t("An update of the plugins is waiting; it installs as soon as you close this guide.") }).el.classList.add("orbit-guide-update");
+    }
+    const heading = this.contentEl.createDiv({ cls: "orbit-guide-heading", text: t("Your first steps") });
+    heading.id = `orbit-guide-steps-${this.plugin.manifest?.id || "identity"}`;
+    const list = this.contentEl.createEl("ol", { cls: "orbit-guide-steps", attr: { "aria-labelledby": heading.id } });
     for (const step of steps) {
       const item = list.createEl("li", { cls: "orbit-guide-step", attr: { "data-done": String(step.done === true), "data-step": step.id } });
-      const mark = item.createSpan({ cls: "orbit-guide-mark" }); setIcon(mark, step.done ? "check-circle" : step.done === false ? "circle" : "info");
+      const mark = item.createSpan({ cls: "orbit-guide-mark", attr: { role: "img", "aria-label": step.done ? t("Done") : step.done === false ? t("To do") : t("Information") } });
+      setIcon(mark, step.done ? "check-circle" : step.done === false ? "circle" : "info");
       const body = item.createDiv({ cls: "orbit-guide-body" });
       body.createDiv({ cls: "orbit-guide-title", text: step.title });
       body.createDiv({ cls: "orbit-ui-meta", text: step.text });
+      const actions = body.createDiv({ cls: "orbit-guide-actions" });
       if (step.action && step.label) {
-        button(body, step.label, () => { try { void Promise.resolve(step.action()).catch(error => this.plugin.notifyError(error)); } catch (error) { this.plugin.notifyError(error); } }, { small: true, hook: step.id });
+        button(actions, step.label, () => { try { void Promise.resolve(step.action()).catch(error => this.plugin.notifyError(error)); } catch (error) { this.plugin.notifyError(error); } }, { small: true, hook: step.id });
       }
+      if (step.secondary) button(actions, step.secondary.label, () => { try { void Promise.resolve(step.secondary.action()).catch(error => this.plugin.notifyError(error)); } catch (error) { this.plugin.notifyError(error); } }, { small: true, quiet: true, hook: step.secondary.hook });
     }
     const footer = this.contentEl.createDiv({ cls: "orbit-ui-modal-footer" });
     const page = this.plugin.settings?.guidePage, file = page ? this.app.vault.getAbstractFileByPath(page) : null;
     if (file) button(footer, t("Full guide"), () => { this.close(); void this.app.workspace.getLeaf(false).openFile(file); }, { quiet: true, hook: "full-guide" });
     footer.createDiv({ cls: "orbit-ui-spacer" });
     button(footer, t("Close the guide"), () => this.close(), { primary: true, hook: "close" });
+    if (focused) this.contentEl.querySelector(`[data-action="${focused}"]`)?.focus({ preventScroll: true });
   }
   onClose() {
-    this.unsubscribe?.(); this.app.workspace.offref(this.ref); this.contentEl.empty();
+    this.unsubscribe?.(); this.app.workspace.offref(this.ref); this.app.workspace.offref(this.syncRef); this.contentEl.empty();
     this.plugin.dialogs?.delete(this); this.service.modal = null;
-    if (this.service.value === "shown") this.service.record((this.steps || []).every(step => step.done !== false) ? "done" : "dismissed");
+    if (this.service.value === "shown" && !this.service.disposed && !this.plugin.disposed) this.service.record((this.steps || []).every(step => step.done !== false) ? "done" : "dismissed");
   }
 }
 
-module.exports = { GuideService };
+module.exports = { GuideService, readProgress, suiteName };
 
+},
+"orbit-identity/src/tour.js": (module, exports) => {
+"use strict";
+const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+
+const TOUR_STEPS = Object.freeze([
+  Object.freeze({
+    id: "panes", team: false, title: "The panes of Split View",
+    text: "People's folders are in the upper and middle panes, the agents' files in the lower one. The mark at the start of a pane's row folds it; drag the line between two panes, or focus it and use the arrow keys, to change their height.",
+    anchor: app => app.workspace.getLeavesOfType("file-explorer")[0]?.view?.containerEl?.querySelector(".split-explorer-row") || null,
+    tryLabel: "Fold the Agent pane", act: app => app.commands.executeCommandById("orbit-split-explorer:toggle-section-agent"),
+  }),
+  Object.freeze({
+    id: "board", team: true, title: "The Board",
+    text: "Tasks, the pages waiting for your review and the team's decisions, in one place. Open it from this button in the ribbon.",
+    anchor: app => app.plugins?.plugins?.["orbit-board"]?.ribbon || null,
+    tryLabel: "Open the Board", act: app => app.commands.executeCommandById("orbit-board:open-board"),
+  }),
+  Object.freeze({
+    id: "notify", team: true, title: "Notifications",
+    text: "What needs you (to-dos) and what changed (activity). The bell shows how many items wait.",
+    anchor: app => app.plugins?.plugins?.["orbit-notify"]?.ribbon || null,
+    tryLabel: "Open the inbox", act: app => app.commands.executeCommandById("orbit-notify:open-inbox"),
+  }),
+  Object.freeze({
+    id: "comments", team: true, title: "Comments",
+    text: "Select a passage in a page and comment on it; the margin beside the page lists its threads.",
+    anchor: app => app.workspace.getMostRecentLeaf?.()?.view?.containerEl?.querySelector?.(".view-content") || null,
+    tryLabel: "Show the comment margin", act: app => app.commands.executeCommandById("orbit-comments:toggle-margin"),
+  }),
+  Object.freeze({
+    id: "decisions", team: true, title: "Decisions",
+    text: "Proposals that the team votes on. They are on the Board's Decisions tab, and the command Insert a decision adds one to the page you write.",
+    anchor: app => app.plugins?.plugins?.["orbit-board"]?.ribbon || null,
+    tryLabel: "Open the Board", act: app => app.commands.executeCommandById("orbit-board:open-board"),
+  }),
+]);
+
+function stepsFor({ team = true } = {}) { return TOUR_STEPS.filter(step => team || !step.team); }
+
+function hooked(kit, parent, hook, options) {
+  const node = kit.button(parent, options);
+  node.dataset.action = hook;
+  return node;
+}
+
+function shown(el) {
+  try { return Boolean(el?.isConnected) && el.getClientRects().length > 0; } catch { return false; }
+}
+
+class Tour {
+  constructor(app, { steps, from = 0, owner = null, onStep = () => {}, onEnd = () => {} }) {
+    this.app = app; this.steps = steps; this.index = from; this.owner = owner; this.onStep = onStep; this.onEnd = onEnd;
+    this.entry = null; this.ended = false;
+  }
+  start() { this.show(this.index); return this; }
+  anchorOf(step) {
+    let node = null;
+    try { node = step.anchor(this.app); } catch { node = null; }
+    return shown(node) ? node : null;
+  }
+  show(index) {
+    if (this.ended) return;
+    this.closeEntry();
+    let at = index;
+    while (at < this.steps.length && !this.anchorOf(this.steps[at])) at++;
+    if (at >= this.steps.length) { this.end(true); return; }
+    this.index = at;
+    const step = this.steps[at], anchor = this.anchorOf(step), kit = __orbitUse("orbit-core/ui/ui-kit.js");
+    const { floating } = __orbitUse("orbit-core/ui/floating.js");
+    this.onStep(step.id);
+    const total = this.steps.length;
+    let next = null;
+    this.entry = floating(anchor, el => {
+      el.addClass?.("orbit-tour");
+      el.dataset.step = step.id;
+      const head = kit.el(el, "div", "orbit-tour-head");
+      const title = kit.el(head, "div", "orbit-tour-title", t(step.title));
+      title.id = `${el.id}-title`;
+      kit.el(head, "span", "orbit-ui-meta orbit-tour-count", t("{n} of {total}", { n: at + 1, total }));
+      el.setAttribute("aria-labelledby", title.id);
+      const text = kit.el(el, "p", "orbit-tour-text", t(step.text));
+      text.id = `${el.id}-text`;
+      el.setAttribute("aria-describedby", text.id);
+      if (step.act) hooked(kit, kit.el(el, "div", "orbit-tour-try"), "try", { label: t(step.tryLabel), variant: "secondary", size: "small", onClick: () => { try { step.act(this.app); } catch { return; } } });
+      const footer = kit.el(el, "div", "orbit-tour-footer");
+      hooked(kit, footer, "end-tour", { label: t("End the tour"), variant: "quiet", size: "small", onClick: () => this.end(false) });
+      kit.el(footer, "span", "orbit-tour-gap");
+      if (at > 0) hooked(kit, footer, "back", { label: t("Back"), variant: "quiet", size: "small", onClick: () => this.show(at - 1) });
+      next = hooked(kit, footer, "next", { label: at === total - 1 ? t("Finish") : t("Next"), variant: "primary", size: "small", onClick: () => this.show(at + 1) });
+    }, { kind: "dialog", label: t(step.title), placement: "bottom-start", width: 320, dismiss: { outside: false }, className: "orbit-tour-panel", owner: this.owner, app: this.app,
+      initialFocus: () => next, onClose: reason => { if (this.entry && reason !== "replace") { this.entry = null; if (!this.ended) this.end(false); } } });
+  }
+  closeEntry() {
+    const entry = this.entry;
+    this.entry = null;
+    entry?.close?.("replace");
+  }
+  end(finished) {
+    if (this.ended) return;
+    this.ended = true;
+    this.closeEntry();
+    this.onEnd({ finished, index: this.index });
+  }
+}
+
+module.exports = { TOUR_STEPS, Tour, stepsFor };
+
+},
+"orbit-core/ui/overlay.js": (module, exports) => {
+"use strict";
+
+const { t, registerCatalogs } = __orbitUse("orbit-core/runtime/i18n.js");
+const { nextFrame } = __orbitUse("orbit-core/runtime/frame.js");
+const { ensureKitStyles } = __orbitUse("orbit-core/ui/kit-styles.js");
+const {
+  OVERLAY_OFFSET_PX,
+  OVERLAY_VIEWPORT_MARGIN_PX,
+  OVERLAY_KINDS,
+  TOASTS_KEY,
+  bundleOwner,
+  floating,
+  closeOverlays,
+  overlayPosition,
+  documentOf,
+  contains,
+  trackDocument,
+} = __orbitUse("orbit-core/ui/floating.js");
+
+registerCatalogs([__orbitUse("orbit-core/locales/shared/overlay.js")]);
+
+const TOAST_TIMEOUT_MS = 4000;
+const TOAST_EXIT_MS = 100;
+const TOAST_STACK_LIMIT = 3;
+
+function toastRegistry(doc) {
+  const existing = doc[TOASTS_KEY];
+  if (existing && Array.isArray(existing.toasts)) return existing;
+  const registry = { region: null, toasts: [] };
+  doc[TOASTS_KEY] = registry;
+  return registry;
+}
+
+function confirm(anchor, { title = "", text = "", confirmLabel = "", cancelLabel = "", tone = "", placement = "bottom-start", width, owner = bundleOwner } = {}) {
+  return new Promise(resolve => {
+    let answer = false;
+    let built = false;
+    let preferred = null;
+    floating(anchor, (panel, close) => {
+      built = true;
+      const kit = __orbitUse("orbit-core/ui/ui-kit.js");
+      panel.setAttribute("role", "alertdialog");
+      if (title) {
+        const heading = kit.el(panel, "div", "orbit-ui-confirm-title", title);
+        heading.id = `${panel.id}-title`;
+        panel.setAttribute("aria-labelledby", heading.id);
+      }
+      if (text) {
+        const body = kit.el(panel, "div", "orbit-ui-confirm-text", text);
+        body.id = `${panel.id}-text`;
+        panel.setAttribute("aria-describedby", body.id);
+      }
+      const actions = kit.el(panel, "div", "orbit-ui-confirm-actions");
+      const cancel = kit.button(actions, { label: cancelLabel || t("Cancel"), onClick: () => close("cancel") });
+      cancel.setAttribute("data-action", "cancel");
+      const accept = kit.button(actions, {
+        label: confirmLabel || t("Confirm"),
+        variant: tone === "danger" ? "primary danger" : "primary",
+        onClick: () => {
+          answer = true;
+          close("confirm");
+        },
+      });
+      accept.setAttribute("data-action", "confirm");
+      preferred = tone === "danger" ? cancel : accept;
+    }, {
+      kind: "dialog",
+      label: title ? "" : t("Confirm"),
+      placement,
+      width,
+      className: "orbit-ui-confirm",
+      initialFocus: () => preferred,
+      onClose: () => resolve(answer),
+      owner,
+    });
+    if (!built) resolve(false);
+  });
+}
+
+function prefersReducedMotion(view) {
+  try {
+    return Boolean(view?.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+  } catch {
+    return false;
+  }
+}
+
+function toast(target, { text = "", tone = "neutral", icon = "", action = null, timeoutMs = TOAST_TIMEOUT_MS, owner = bundleOwner } = {}) {
+  const doc = documentOf(target);
+  const view = doc.defaultView;
+  const kit = __orbitUse("orbit-core/ui/ui-kit.js");
+  ensureKitStyles(doc, "overlay");
+  const registry = toastRegistry(doc);
+  let region = registry.region;
+  const fresh = !region || !region.isConnected;
+  if (fresh) {
+    region = doc.createElement("div");
+    region.className = "orbit-ui-toasts";
+    region.setAttribute("aria-live", "polite");
+    region.setAttribute("aria-atomic", "false");
+    region.setAttribute("aria-relevant", "additions text");
+    doc.body.appendChild(region);
+    registry.region = region;
+  }
+  const el = doc.createElement("div");
+  el.className = "orbit-ui-toast";
+  el.setAttribute("data-tone", tone || "neutral");
+  if (icon) {
+    const mark = kit.el(el, "span", "orbit-ui-toast-icon");
+    mark.setAttribute("aria-hidden", "true");
+    try { require("obsidian").setIcon?.(mark, icon); } catch { mark.remove(); }
+  }
+  kit.el(el, "span", "orbit-ui-toast-text", text);
+  let closed = false;
+  let timer = 0;
+  let cancelEntryFrame = null;
+  const entry = { el, close, owner: owner ?? bundleOwner };
+  if (action?.label) {
+    const button = kit.button(el, {
+      label: action.label,
+      variant: "quiet",
+      size: "small",
+      onClick: event => {
+        if (closed) return;
+        try { action.onClick?.(event); } finally { close("action"); }
+      },
+    });
+    button.setAttribute("data-action", "toast-action");
+  }
+  const dismissButton = kit.iconButton(el, { icon: "x", label: t("Dismiss"), size: "small", onClick: () => close("dismiss") });
+  dismissButton.setAttribute("data-action", "dismiss");
+
+  const stopTimer = () => {
+    if (timer) view?.clearTimeout?.(timer);
+    timer = 0;
+  };
+  const startTimer = () => {
+    stopTimer();
+    if (closed || !(timeoutMs > 0) || !Number.isFinite(timeoutMs) || !view?.setTimeout) return;
+    timer = view.setTimeout(() => {
+      timer = 0;
+      close("timeout");
+    }, timeoutMs);
+  };
+  const onEnter = () => stopTimer();
+  const onLeave = event => {
+    if (event?.type === "focusout" && contains(el, event.relatedTarget)) return;
+    startTimer();
+  };
+  el.addEventListener("pointerenter", onEnter);
+  el.addEventListener("pointerleave", onLeave);
+  el.addEventListener("focusin", onEnter);
+  el.addEventListener("focusout", onLeave);
+
+  function settleRegion() {
+    if (registry.toasts.length || !region || region.children?.length) return;
+    region.remove();
+    if (registry.region === region) registry.region = null;
+  }
+
+  function finish() {
+    el.removeEventListener("pointerenter", onEnter);
+    el.removeEventListener("pointerleave", onLeave);
+    el.removeEventListener("focusin", onEnter);
+    el.removeEventListener("focusout", onLeave);
+    el.remove();
+    settleRegion();
+  }
+
+  function close(reason = "close") {
+    if (closed) return;
+    closed = true;
+    stopTimer();
+    cancelEntryFrame?.();
+    cancelEntryFrame = null;
+    const index = registry.toasts.indexOf(entry);
+    if (index >= 0) registry.toasts.splice(index, 1);
+    if (reason === "unload" || !el.isConnected || prefersReducedMotion(view) || !view?.setTimeout) {
+      finish();
+      return reason;
+    }
+    el.classList.add("is-leaving");
+    view.setTimeout(finish, TOAST_EXIT_MS);
+    return reason;
+  }
+
+  registry.toasts.push(entry);
+  trackDocument(doc);
+  while (registry.toasts.length > TOAST_STACK_LIMIT) registry.toasts[0].close("limit");
+  if (fresh && view) {
+    cancelEntryFrame = nextFrame(view, () => {
+      cancelEntryFrame = null;
+      if (!closed) region.insertBefore(el, region.firstChild || null);
+    });
+  } else {
+    region.appendChild(el);
+  }
+  startTimer();
+  return entry;
+}
+
+module.exports = {
+  OVERLAY_OFFSET_PX,
+  OVERLAY_VIEWPORT_MARGIN_PX,
+  TOAST_TIMEOUT_MS,
+  TOAST_EXIT_MS,
+  TOAST_STACK_LIMIT,
+  OVERLAY_KINDS,
+  floating,
+  confirm,
+  toast,
+  closeOverlays,
+  overlayPosition,
+};
+
+},
+"orbit-core/locales/shared/overlay.js": (module, exports) => {
+"use strict";
+
+module.exports = {
+  "Confirm": "\u786e\u8ba4",
+  "Cancel": "\u53d6\u6d88",
+  "Dismiss": "\u5173\u95ed\u63d0\u793a",
+  "Close": "\u5173\u95ed",
+};
+
+},
+"orbit-collab-core/suite.json": (module, exports) => {
+module.exports = {
+  "name": "Orbit in Obsidian Team",
+  "version": "0.0.9",
+  "date": "2026-10-29",
+  "plugins": {
+    "orbit-identity": "0.0.9",
+    "orbit-board": "0.0.9",
+    "orbit-decisions": "0.0.9",
+    "orbit-comments": "0.0.8",
+    "orbit-notify": "0.0.8",
+    "orbit-sync": "0.0.8",
+    "orbit-split-explorer": "0.0.7",
+    "orbit-diagrams": "0.0.2",
+    "orbit-tweet-card": "0.0.5",
+    "orbit-projects": "0.0.1"
+  }
+};
 },
 "orbit-identity/src/access.js": (module, exports) => {
 "use strict";
@@ -23543,11 +27867,13 @@ const { parseTrailers } = __orbitUse("orbit-collab-core/editing.js");
 const { openChanges } = __orbitUse("orbit-collab-core/changes.js");
 const { sentinel, nextCount } = __orbitUse("orbit-collab-core/windowed-list.js");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
+const requestErrors = () => __orbitUse("orbit-core/runtime/request-errors.js");
 const { getLiveEditorFacet } = __orbitUse("orbit-core/ui/live-editor.js");
 const kit = __orbitUse("orbit-collab-core/ui-kit.js");
-const { button } = __orbitUse("orbit-identity/src/ui.js");
+const { button, PERMISSION_LABELS } = __orbitUse("orbit-identity/src/ui.js");
 
 const RELOAD_MS = 300, SESSION_GAP_MS = 30 * 60000, PAGE = 20, MAX_HISTORY_ACCESS = 40;
+const REFUSAL_CODES = Object.freeze({ loading: "NOT_READY", unknown: "NOT_READY", protected: "FORBIDDEN", document: "FORBIDDEN", manage: "FORBIDDEN" });
 const MARK = "ORBIT-COMMIT";
 const REQUEST_TITLE = "\u7533\u8bf7\u7f16\u8f91\uff1a";
 const dayOf = ms => { const date = new Date(ms); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`; };
@@ -23669,7 +27995,7 @@ class AccessHost {
   assert(action, path, options = {}) {
     const verdict = this.can(action, path, options);
     const refusal = this.refusalOf(verdict) || (!verdict.ok && verdict.reason === "unknown" ? { reason: "unknown", owners: [] } : null);
-    if (refusal) throw new Error(this.refusalText(refusal, action, path));
+    if (refusal) throw requestErrors().requestRefusal(this.refusalText(refusal, action, path), REFUSAL_CODES[refusal.reason] || "FORBIDDEN");
     return verdict;
   }
   refusalOf(verdict) {
@@ -23700,7 +28026,7 @@ class AccessHost {
     const run = this.queue.then(async () => {
       await this.ready();
       const actor = this.plugin.getActor();
-      if (!access.can(this.context(), actor, "manage", "").ok) throw new Error(t("Only a maintainer can change owners and permissions."));
+      if (!access.can(this.context(), actor, "manage", "").ok) throw requestErrors().requestRefusal(t("Only a maintainer can change owners and permissions."), "FORBIDDEN");
       const currentText = await this.readText(this.file);
       const current = access.parseAccess(currentText, { privateFolder: this.state.protection?.privateFolder || "" });
       const next = await change({ enforce: current.enforce, rules: { ...current.rules } });
@@ -23729,8 +28055,8 @@ class AccessHost {
       ? ""
       : access.ruleKey(normalizedInput, this.state.protection?.privateFolder || "", { folder });
     const value = access.ruleOf(rule);
-    if (!key) return Promise.reject(new Error(t("Choose a vault folder (ending in /) or a note outside hidden, private and store folders.")));
-    if (!value) return Promise.reject(new Error(t("A rule takes owners and editors (GitHub logins; editors may be [\"*\"]) and a duty of at most 200 characters.")));
+    if (!key) return Promise.reject(requestErrors().requestRefusal(t("Choose a vault folder (ending in /) or a note outside hidden, private and store folders."), "INVALID_ARGUMENT"));
+    if (!value) return Promise.reject(requestErrors().requestRefusal(t("A rule takes owners and editors (GitHub logins; editors may be [\"*\"]) and a duty of at most 200 characters."), "INVALID_ARGUMENT"));
     return this.write(state => {
       for (const existingKey of Object.keys(state.rules)) if (fold(stripSlash(existingKey)) === fold(stripSlash(key))) delete state.rules[existingKey];
       state.rules[key] = value; return state;
@@ -23746,7 +28072,7 @@ class AccessHost {
     });
   }
   setEnforce(value) {
-    if (typeof value !== "boolean") return Promise.reject(new Error(t("enforce takes true or false.")));
+    if (typeof value !== "boolean") return Promise.reject(requestErrors().requestRefusal(t("enforce takes true or false."), "INVALID_ARGUMENT"));
     return this.write(state => ({ ...state, enforce: value }));
   }
   followRename(file, old) {
@@ -23773,12 +28099,12 @@ class AccessHost {
     await this.ready();
     if (operation === "access.get") return { file: this.file, enforce: this.state.enforce, rules: this.rules(), errors: this.state.errors.map(item => ({ ...item })) };
     if (operation === "access.check") {
-      if (!access.ACTIONS.includes(args.action) || typeof args.path !== "string" || !args.path) throw new Error(t("access.check takes action (edit, create, rename, move, delete or manage), path, and optionally actor and to."));
+      if (!access.ACTIONS.includes(args.action) || typeof args.path !== "string" || !args.path) throw requestErrors().requestRefusal(t("access.check takes action (edit, create, rename, move, delete or manage), path, and optionally actor and to."), "INVALID_ARGUMENT");
       return { ...this.can(args.action, args.path, { actor: args.actor, to: args.to }), effective: this.effective(args.path) };
     }
     if (operation === "access.set") return this.set(args.path, args.rule);
     if (operation === "access.remove") return this.remove(args.path);
-    throw new Error(t("Unknown Identity request operation."));
+    throw requestErrors().requestRefusal(t("Unknown Identity request operation."), "UNKNOWN_OPERATION");
   }
 
   isEmbeddedLiveEditor(view) {
@@ -24032,7 +28358,7 @@ class AccessModal extends Modal {
       if (doc) {
         const policy = this.contentEl.createDiv({ cls: "orbit-ui-modal-section" });
         policy.createEl("h3", { cls: "orbit-ui-modal-section-title", text: t("This note's own policy") });
-        policy.createDiv({ cls: "orbit-ui-meta", text: t("Owner: {owner} \u00b7 Permission: {permission}", { owner: doc.owner ? `@${label(doc.owner)}` : "\u2014", permission: doc.permission }) });
+        policy.createDiv({ cls: "orbit-ui-meta", text: t("Owner: {owner} \u00b7 Permission: {permission}", { owner: doc.owner ? `@${label(doc.owner)}` : "\u2014", permission: t(PERMISSION_LABELS[doc.permission] || PERMISSION_LABELS.team) }) });
         const file = this.app.vault.getAbstractFileByPath(this.key);
         if (file) button(policy, t("Set priority and permission"), () => { this.close(); this.plugin.openDocumentPolicy(file); }, { hook: "policy" });
       }
@@ -24175,6 +28501,18 @@ function container(parent, options, kind) {
   if (options.minHeight) el.style.setProperty("--orbit-live-editor-min", options.minHeight);
   parent.appendChild(el); return el;
 }
+const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]):not([type='hidden']), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1']), [contenteditable='true']";
+function moveFocus(from, backwards) {
+  const doc = from?.ownerDocument;
+  if (!doc) return false;
+  const scope = from.closest(".modal, .orbit-ui-overlay, .popover, .workspace-leaf-content") || doc.body;
+  const all = [...scope.querySelectorAll(FOCUSABLE)].filter(node => node === from || (node.getClientRects().length > 0 && !node.closest("[inert]") && !from.contains(node)));
+  const at = all.indexOf(from);
+  const next = all[at + (backwards ? -1 : 1)];
+  if (at < 0 || !next) return false;
+  next.focus();
+  return true;
+}
 function watchEscape(el) {
   let used = false;
   el.addEventListener("keydown", event => { if (event.key === "Escape") used = event.defaultPrevented; }, true);
@@ -24225,6 +28563,8 @@ function nativeEditor(app, parent, options, Base, comp) {
       extensions.push(Prec.highest(keymap.of([
         { key: "Mod-Enter", run: key(options.onSubmit), preventDefault: true, stopPropagation: true },
         { key: "Escape", run: key(options.onEscape, true), preventDefault: true, stopPropagation: true },
+        { key: "Tab", run: view => moveFocus(view.contentDOM, false), preventDefault: true },
+        { key: "Shift-Tab", run: view => moveFocus(view.contentDOM, true), preventDefault: true },
       ])));
       return extensions;
     }
@@ -25312,7 +29652,7 @@ class IdentitySettingsTab extends PluginSettingTab {
     button(identity.controlEl, t("Identity and members"), () => this.plugin.openOverview());
     const alias = new Setting(container).setName(t("My alias")).setDesc(t("The name teammates see and @-mention. Changing it keeps your Git login and earlier mentions."));
     button(alias.controlEl, t("Edit my alias"), () => this.plugin.openMemberCard());
-    new Setting(container).setName(t("Language")).setDesc(t("Language of the Orbit collaboration plugins and Orbit Split View. Member aliases and note content are not translated."))
+    new Setting(container).setName(t("Language")).setDesc(t("Language of the Orbit in Obsidian Team plugins and Orbit Split View. Member aliases and note content are not translated."))
       .addDropdown(control => lock("language", control.addOption("zh-CN", t("Simplified Chinese")).addOption("en", t("English")).setValue(draft.language).onChange(value => { draft.language = value; edited(); })));
 
     heading(t("New notes"));
@@ -25354,6 +29694,9 @@ class IdentitySettingsTab extends PluginSettingTab {
       .addText(text => lock("weeklyFolder", text.setValue(draft.weeklyFolder).setPlaceholder(DEFAULT_LAYOUT.weeklyFolder).onChange(value => { draft.weeklyFolder = value.trim(); edited(); })));
 
     heading(t("New members"));
+    const guide = new Setting(container).setName(t("Getting started")).setDesc(t("The guide and the tour that a new member sees on the first start; open them again here at any time."));
+    button(guide.controlEl, t("Open the guide"), () => { this.app.setting?.close?.(); this.plugin.guide?.open(); }, { hook: "open-guide" });
+    button(guide.controlEl, t("Show me around"), () => { this.app.setting?.close?.(); this.plugin.guide?.startTour(); }, { hook: "start-tour" });
     new Setting(container).setName(t("Full guide page"))
       .setDesc(t("The vault note that \u201cFull guide\u201d in the getting started guide opens, for example \u77e5\u8bc6\u4e0e\u6307\u5357/\u4f7f\u7528\u8bf4\u660e.md. Empty: no link."))
       .addText(text => lock("guidePage", text.setValue(draft.guidePage || "").setPlaceholder("\u77e5\u8bc6\u4e0e\u6307\u5357/\u4f7f\u7528\u8bf4\u660e.md").onChange(value => { draft.guidePage = value.trim(); edited(); })));
@@ -25927,6 +30270,7 @@ const TRACKED_MEMO_MS = 600000;
 const DOCUMENT_ID_READ_MAX_BYTES = 65536;
 const RECORDS_SINCE = Date.parse("2026-10-28T00:00:00.000Z");
 const page = path => typeof path === "string" && /\.md$/i.test(path) && !hiddenPath(path) && !inStore(path);
+const nfc = path => (typeof path === "string" ? path.normalize("NFC") : path);
 
 const recordId = (commit, event, path) => stableId(JSON.stringify([commit, event, path]));
 function recordText(record) { return `${JSON.stringify(Object.fromEntries(KEYS.map(key => [key, record[key]])), null, 2)}\n`; }
@@ -26022,7 +30366,13 @@ class DocumentLifecycle {
   }
   retry() { if (this.blocked && !this.writing) void this.persist(); }
   layoutSwitched() { this.records.clear(); this.files.clear(); this.problems.clear(); this.written.clear(); this.scheduleRecords(0); }
-  exists(path) { try { return Boolean(this.app?.vault?.getAbstractFileByPath?.(path)); } catch { return false; } }
+  exists(path) {
+    try {
+      const vault = this.app?.vault;
+      if (typeof path !== "string" || !path) return false;
+      return Boolean(vault?.getAbstractFileByPath?.(path) || vault?.getAbstractFileByPath?.(path.normalize("NFC")) || vault?.getAbstractFileByPath?.(path.normalize("NFD")));
+    } catch { return false; }
+  }
   isArchived(path) { return archivedPath(path, this.app); }
 
   ingest(commits, { full = false, head = null, git = null, moves = null } = {}) {
@@ -26042,9 +30392,9 @@ class DocumentLifecycle {
   }
   indexEvents(events) {
     for (const event of events) {
-      const own = this.byPath.get(event.path);
-      if (own) own.push(event); else this.byPath.set(event.path, [event]);
-      if (event.to) { const into = this.arrivals.get(event.to); if (into) into.push(event); else this.arrivals.set(event.to, [event]); }
+      const key = nfc(event.path), own = this.byPath.get(key);
+      if (own) own.push(event); else this.byPath.set(key, [event]);
+      if (event.to) { const target = nfc(event.to), into = this.arrivals.get(target); if (into) into.push(event); else this.arrivals.set(target, [event]); }
       if (event.event !== "created") this.factCount++;
       if (event.event === "deleted") this.deletions.push(event);
     }
@@ -26223,7 +30573,7 @@ class DocumentLifecycle {
       return path && path !== except && this.exists(path) && !this.isArchived(path) ? path : "";
     } catch { return ""; }
   }
-  latest(path, after = 0) { const list = this.byPath.get(path) || []; for (let i = list.length - 1; i >= 0; i--) if (list[i].seq > after) return list[i]; return null; }
+  latest(path, after = 0) { const list = this.byPath.get(nfc(path)) || []; for (let i = list.length - 1; i >= 0; i--) if (list[i].seq > after) return list[i]; return null; }
   fate(path) {
     let current = path, after = 0;
     const seen = new Set();
@@ -26244,7 +30594,7 @@ class DocumentLifecycle {
     try {
       if (!from || this.disposed) return this.result("unknown", from, from);
       if (this.exists(from)) return this.result("live", from, from);
-      const lastMove = target => { const into = this.arrivals.get(target) || []; return into[into.length - 1] || null; };
+      const lastMove = target => { const into = this.arrivals.get(nfc(target)) || []; return into[into.length - 1] || null; };
       let resolved = null;
       try { resolved = this.moves?.resolve?.(from) ?? null; } catch { resolved = null; }
       if (resolved && resolved !== from) {
@@ -26270,10 +30620,10 @@ class DocumentLifecycle {
       const state = this.status(path);
       let current = ["moved", "archived", "deleted"].includes(state.state) ? state.path : path, before = Infinity;
       const out = [], seen = new Set();
-      for (let step = 0; step < MAX_STEPS && !seen.has(current); step++) {
-        seen.add(current);
-        const into = (this.arrivals.get(current) || []).filter(event => event.seq < before).at(-1) || null;
-        const own = (this.byPath.get(current) || []).filter(event => event.seq < before && event.seq > (into?.seq ?? 0));
+      for (let step = 0; step < MAX_STEPS && !seen.has(nfc(current)); step++) {
+        seen.add(nfc(current));
+        const into = (this.arrivals.get(nfc(current)) || []).filter(event => event.seq < before).at(-1) || null;
+        const own = (this.byPath.get(nfc(current)) || []).filter(event => event.seq < before && event.seq > (into?.seq ?? 0));
         out.push(...own.reverse());
         if (!into) break;
         out.push(into); before = into.seq; current = into.path;
@@ -26288,7 +30638,7 @@ class DocumentLifecycle {
         for (const [path, list] of this.byPath) if (list[list.length - 1]?.event === "deleted" && !this.exists(path) && this.status(path).state === "deleted") { deleted.add(path); queue.push(path); }
         for (let at = 0; at < queue.length && at < 100000; at++) {
           const target = queue[at];
-          for (const move of this.arrivals.get(target) || []) {
+          for (const move of this.arrivals.get(nfc(target)) || []) {
             if (deleted.has(move.path) || this.exists(move.path) || this.latest(move.path)?.seq !== move.seq) continue;
             if (this.status(move.path).state === "deleted") { deleted.add(move.path); queue.push(move.path); }
           }
@@ -26333,6 +30683,8 @@ const { hiddenPath } = __orbitUse("orbit-collab-core/markdown.js");
 const MAX_STEPS = 64;
 const SESSION_SLOTS = 1e6;
 const within = (path, folder) => path === folder || path.startsWith(`${folder}/`);
+const nfc = path => (typeof path === "string" ? path.normalize("NFC") : path);
+const spellings = path => [...new Set([path, path.normalize("NFC"), path.normalize("NFD")])];
 const TEMPORARY = /\.tmp$/i;
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const MOVES_INDEX_PLUGIN = "orbit-identity";
@@ -26518,22 +30870,31 @@ class PathMoves {
     this.unsavedCommits = 0;
     return Promise.resolve(this.indexSnapshot()?.clear?.());
   }
-  exists(path) { return Boolean(this.app?.vault?.getAbstractFileByPath?.(path)); }
+  fileAt(path) {
+    if (typeof path !== "string" || !path) return null;
+    for (const spelled of spellings(path)) {
+      const file = this.app?.vault?.getAbstractFileByPath?.(spelled);
+      if (file) return file;
+    }
+    return null;
+  }
+  exists(path) { return Boolean(this.fileAt(path)); }
+  spelled(path) { const file = this.fileAt(path); return typeof file?.path === "string" ? file.path : path; }
   departures(path, { after = null, since = null } = {}) {
     return this.candidates("from", path)
       .filter(move => (after === null || move.seq > after) && (since === null || move.at >= since)).sort((a, b) => after === null ? b.seq - a.seq : a.seq - b.seq)
-      .map(move => ({ ...move, target: move.from === path ? move.to : `${move.to}${path.slice(move.from.length)}` }));
+      .map(move => ({ ...move, target: nfc(move.from) === nfc(path) ? move.to : `${move.to}${nfc(path).slice(nfc(move.from).length)}` }));
   }
   resolve(path, { since = null } = {}) {
     if (typeof path !== "string" || !path) return null;
-    if (this.exists(path)) return path;
-    const seen = new Set([path]);
+    if (this.exists(path)) return this.spelled(path);
+    const seen = new Set([nfc(path)]);
     const follow = (current, after, depth) => {
       if (depth >= MAX_STEPS) return null;
       for (const move of this.departures(current, depth ? { after } : { since })) {
-        if (seen.has(move.target)) continue;
-        if (this.exists(move.target)) return move.target;
-        seen.add(move.target);
+        if (seen.has(nfc(move.target))) continue;
+        if (this.exists(move.target)) return this.spelled(move.target);
+        seen.add(nfc(move.target));
         const found = follow(move.target, move.seq, depth + 1);
         if (found) return found;
       }
@@ -26549,7 +30910,7 @@ class PathMoves {
       const move = this.candidates("to", current).filter(item => item.seq < before).sort((a, b) => b.seq - a.seq)[0];
       if (!move) break;
       before = move.seq;
-      const from = move.to === current ? move.from : `${move.from}${current.slice(move.to.length)}`;
+      const from = nfc(move.to) === nfc(current) ? move.from : `${move.from}${nfc(current).slice(nfc(move.to).length)}`;
       chain.unshift({ from, to: current, at: move.at, login: move.login || null, sha: move.sha || null });
       current = from;
     }
@@ -26565,10 +30926,10 @@ class PathMoves {
       const move = moves[index.length];
       index.position.set(move, index.length);
       if (move.folder) { index.folders.push(move); continue; }
-      for (const key of ["from", "to"]) { const list = index[key].get(move[key]); if (list) list.push(move); else index[key].set(move[key], [move]); }
+      for (const key of ["from", "to"]) { const name = nfc(move[key]), list = index[key].get(name); if (list) list.push(move); else index[key].set(name, [move]); }
     }
-    const { position } = index, exact = (index[side].get(path) || []).filter(move => move[side] === path);
-    const folders = index.folders.filter(move => move[side] === path || within(path, move[side]));
+    const wanted = nfc(path), { position } = index, exact = index[side].get(wanted) || [];
+    const folders = index.folders.filter(move => nfc(move[side]) === wanted || within(wanted, nfc(move[side])));
     return folders.length ? [...exact, ...folders].sort((a, b) => position.get(a) - position.get(b)) : exact;
   }
   list() { return this.moves.slice().sort((a, b) => a.seq - b.seq).map(({ seq: _seq, ...move }) => move); }
@@ -26899,6 +31260,177 @@ module.exports = {
 };
 
 },
+"orbit-core/locales/collab/lifecycle.js": (module, exports) => {
+"use strict";
+
+module.exports = {
+  "{count} lifecycle operation record(s) could not be read and are ignored: {files}": "{count} \u6761\u6587\u6863\u751f\u547d\u5468\u671f\u64cd\u4f5c\u8bb0\u5f55\u65e0\u6cd5\u8bfb\u53d6\uff0c\u5df2\u5ffd\u7565\uff1a{files}",
+  "Choose archive or delete.": "\u8bf7\u9009\u62e9\u5f52\u6863\u6216\u5220\u9664\u3002",
+  "Name the documents or folders as a list of vault paths.": "\u8bf7\u4ee5\u5e93\u5185\u8def\u5f84\u5217\u8868\u7ed9\u51fa\u6587\u6863\u6216\u6587\u4ef6\u5939\u3002",
+  "No file or folder at {paths}.": "{paths} \u5904\u6ca1\u6709\u6587\u4ef6\u6216\u6587\u4ef6\u5939\u3002",
+  "Choices are an object of item keys and keep, archive or delete.": "\u9009\u62e9\u987b\u662f\u4ee5\u6761\u76ee\u952e\u4e3a\u952e\u3001\u503c\u4e3a keep\u3001archive \u6216 delete \u7684\u5bf9\u8c61\u3002",
+  "You may not {action} {path}; ask its owner.": "\u4f60\u65e0\u6743{action} {path}\uff0c\u8bf7\u8054\u7cfb\u5176\u8d1f\u8d23\u4eba\u3002",
+  "delete": "\u5220\u9664",
+  "archive": "\u5f52\u6863",
+  "restore": "\u6062\u590d",
+  "dryRun is true or false.": "dryRun \u53ea\u80fd\u662f true \u6216 false\u3002",
+  "Orbit is already archiving or deleting documents. Please wait.": "Orbit \u6b63\u5728\u5f52\u6863\u6216\u5220\u9664\u6587\u6863\uff0c\u8bf7\u7a0d\u5019\u3002",
+  "{path} exists already.": "{path} \u5df2\u5b58\u5728\u3002",
+  "No archive or deletion of {path} can be restored.": "\u6ca1\u6709\u53ef\u6062\u590d\u7684 {path} \u5f52\u6863\u6216\u5220\u9664\u3002",
+  "Restore {paths} from the trash or from Git first; Orbit then brings back what was archived with it.": "\u8bf7\u5148\u4ece\u56de\u6536\u7ad9\u6216 Git \u6062\u590d {paths}\uff1b\u4e4b\u540e Orbit \u4f1a\u6062\u590d\u968f\u5b83\u5f52\u6863\u7684\u5185\u5bb9\u3002",
+  "lifecycle.collect takes dryRun (true or false).": "lifecycle.collect \u53ea\u63a5\u53d7 dryRun\uff08true \u6216 false\uff09\u3002",
+  "Kept: only {person} may change it": "\u4fdd\u7559\uff1a\u53ea\u6709 {person} \u53ef\u4ee5\u66f4\u6539",
+  "Written in this document; Keep turns it into a task first": "\u5199\u5728\u6b64\u6587\u6863\u4e2d\uff1b\u9009\u62e9\u4fdd\u7559\u4f1a\u5148\u628a\u5b83\u8f6c\u4e3a\u4efb\u52a1",
+  "Lives in this document and goes with it": "\u4f4d\u4e8e\u6b64\u6587\u6863\u4e2d\uff0c\u968f\u6587\u6863\u4e00\u8d77\u5904\u7406",
+  "Follows {titles}": "\u968f {titles} \u4e00\u8d77\u5904\u7406",
+  ", ": "\u3001",
+  "Follows the items it leads to": "\u968f\u5176\u4e0b\u6e38\u6761\u76ee\u4e00\u8d77\u5904\u7406",
+  "Linked to {count} documents; none stays": "\u5173\u8054 {count} \u7bc7\u6587\u6863\uff0c\u5747\u4e0d\u518d\u4fdd\u7559",
+  "Linked only to this document": "\u53ea\u5173\u8054\u6b64\u6587\u6863",
+  "Cancel": "\u53d6\u6d88",
+  "Done with problems: {errors}": "\u5df2\u5b8c\u6210\uff0c\u4f46\u6709\u95ee\u9898\uff1a{errors}",
+  "Keep": "\u4fdd\u7559",
+  "{count} documents": "{count} \u7bc7\u6587\u6863",
+  "Delete {name}": "\u5220\u9664\u300c{name}\u300d",
+  "Archive {name}": "\u5f52\u6863\u300c{name}\u300d",
+  "Kept": "\u4fdd\u7559",
+  "Goes with the document": "\u968f\u6587\u6863\u5904\u7406",
+  "Choice for {title}": "\u300c{title}\u300d\u7684\u5904\u7406\u65b9\u5f0f",
+  "Attachment": "\u9644\u4ef6",
+  "Used only by {names}": "\u53ea\u88ab {names} \u4f7f\u7528",
+  "Keep all": "\u5168\u90e8\u4fdd\u7559",
+  "Archive all": "\u5168\u90e8\u5f52\u6863",
+  "Delete all": "\u5168\u90e8\u5220\u9664",
+  "What will happen": "\u5c06\u4f1a\u53d1\u751f",
+  "{count} document(s) go to the trash.": "{count} \u7bc7\u6587\u6863\u79fb\u5165\u56de\u6536\u7ad9\u3002",
+  "{count} document(s) move to {path}.": "{count} \u7bc7\u6587\u6863\u79fb\u5230 {path}\u3002",
+  "{count} document(s) move into the archive.": "{count} \u7bc7\u6587\u6863\u79fb\u5165\u5f52\u6863\u3002",
+  "Items: keep {keep}, archive {archive}, delete {delete}.": "\u6761\u76ee\uff1a\u4fdd\u7559 {keep}\uff0c\u5f52\u6863 {archive}\uff0c\u5220\u9664 {delete}\u3002",
+  "{count} item(s) stay linked to other documents; their link to this one shows Archive.": "{count} \u4e2a\u6761\u76ee\u4ecd\u5173\u8054\u5176\u4ed6\u6587\u6863\uff1b\u5b83\u4eec\u4e0e\u6b64\u6587\u6863\u7684\u5173\u8054\u6807\u8bb0\u4e3a\u300c\u5f52\u6863\u300d\u3002",
+  "Attachments: keep {keep}, archive {archive}, delete {delete}.": "\u9644\u4ef6\uff1a\u4fdd\u7559 {keep}\uff0c\u5f52\u6863 {archive}\uff0c\u5220\u9664 {delete}\u3002",
+  "{count} note(s) link here; their links show an Archive chip.": "{count} \u7bc7\u7b14\u8bb0\u94fe\u63a5\u5230\u8fd9\u91cc\uff1b\u8fd9\u4e9b\u94fe\u63a5\u4f1a\u663e\u793a\u300c\u5f52\u6863\u300d\u6807\u8bb0\u3002",
+  "Restoring the document brings back what this archives.": "\u6062\u590d\u6587\u6863\u65f6\uff0c\u4f1a\u4e00\u5e76\u6062\u590d\u8fd9\u6b21\u5f52\u6863\u7684\u5185\u5bb9\u3002",
+  "To-dos and reminders end with their items; a kept item keeps them.": "\u5f85\u529e\u4e0e\u63d0\u9192\u968f\u5176\u6761\u76ee\u7ed3\u675f\uff1b\u4fdd\u7559\u7684\u6761\u76ee\u4f1a\u4fdd\u7559\u5b83\u4eec\u3002",
+  "Still linked to other documents": "\u4ecd\u5173\u8054\u5176\u4ed6\u6587\u6863",
+  "Marked Archive": "\u6807\u8bb0\u4e3a\u5f52\u6863",
+  "{before} \u2192 {after} documents": "{before} \u2192 {after} \u7bc7\u6587\u6863",
+  "Links from other notes": "\u5176\u4ed6\u7b14\u8bb0\u4e2d\u7684\u94fe\u63a5",
+  "links {name}": "\u94fe\u63a5\u300c{name}\u300d",
+  "History, logs and diagnostics keep their retention; nothing in them is deleted.": "\u5386\u53f2\u3001\u65e5\u5fd7\u4e0e\u8bca\u65ad\u6309\u5404\u81ea\u7684\u4fdd\u7559\u89c4\u5219\u4fdd\u7559\uff0c\u4e0d\u4f1a\u5220\u9664\u5176\u4e2d\u4efb\u4f55\u5185\u5bb9\u3002",
+  "This note is archived": "\u6b64\u7b14\u8bb0\u5df2\u5f52\u6863",
+  "This note was deleted": "\u6b64\u7b14\u8bb0\u5df2\u5220\u9664",
+  "Linked note archived": "\u94fe\u63a5\u7684\u7b14\u8bb0\u5df2\u5f52\u6863",
+  "Linked note deleted": "\u94fe\u63a5\u7684\u7b14\u8bb0\u5df2\u5220\u9664",
+  "Archive with what belongs to it\u2026": "\u5f52\u6863\uff08\u8fde\u540c\u5173\u8054\u5185\u5bb9\uff09\u2026",
+  "Archive {count} items with what belongs to them\u2026": "\u5f52\u6863 {count} \u9879\uff08\u8fde\u540c\u5173\u8054\u5185\u5bb9\uff09\u2026",
+  "Archive this document with what belongs to it": "\u5f52\u6863\u6b64\u6587\u6863\uff08\u8fde\u540c\u5173\u8054\u5185\u5bb9\uff09",
+  "Tasks": "\u4efb\u52a1",
+  "Follows the items below it": "\u968f\u4e0b\u6e38\u4e00\u8d77\u5f52\u6863",
+  "Reviews": "\u5ba1\u9605",
+  "Comment threads": "\u8bc4\u8bba",
+  "Notifications and to-dos": "\u901a\u77e5\u4e0e\u5f85\u529e",
+  "Attachments": "\u9644\u4ef6",
+  "History and background records": "\u5386\u53f2\u4e0e\u540e\u53f0\u8bb0\u5f55",
+  "{count} reactions": "{count} \u4e2a\u56de\u5e94",
+  "{count} to-dos": "{count} \u6761\u5f85\u529e",
+  "{count} reminders": "{count} \u6761\u63d0\u9192",
+  "{count} whiteboard positions": "{count} \u4e2a\u767d\u677f\u4f4d\u7f6e",
+  "{count} anchor hints": "{count} \u6761\u951a\u70b9\u63d0\u793a",
+  "Items whose documents are gone": "\u5931\u53bb\u6587\u6863\u7684\u6761\u76ee",
+  "Nothing moves: these documents were already archived or deleted elsewhere.": "\u4e0d\u4f1a\u79fb\u52a8\u4efb\u4f55\u6587\u4ef6\uff1a\u8fd9\u4e9b\u6587\u6863\u5df2\u5728\u522b\u5904\u5f52\u6863\u6216\u5220\u9664\u3002",
+  "{path} is live again.": "{path} \u5df2\u6062\u590d\u3002",
+  "Document lifecycle": "\u6587\u6863\u751f\u547d\u5468\u671f",
+  "Archives and deletions keep track of what belonged to the documents. Whatever a person wrote waits here for a decision; only derived data is collected.": "\u5f52\u6863\u4e0e\u5220\u9664\u4f1a\u8bb0\u5f55\u5c5e\u4e8e\u6587\u6863\u7684\u5185\u5bb9\u3002\u6210\u5458\u5199\u4e0b\u7684\u5185\u5bb9\u4f1a\u5728\u8fd9\u91cc\u7b49\u5f85\u51b3\u5b9a\uff0c\u53ea\u6709\u6d3e\u751f\u6570\u636e\u4f1a\u88ab\u81ea\u52a8\u56de\u6536\u3002",
+  "Nothing to review.": "\u6ca1\u6709\u9700\u8981\u5904\u7406\u7684\u5185\u5bb9\u3002",
+  "Records that point to a document gone without a trace": "\u6307\u5411\u5df2\u65e0\u8bb0\u5f55\u5730\u6d88\u5931\u7684\u6587\u6863\u7684\u8bb0\u5f55",
+  "Records that point to a record that no longer exists": "\u6307\u5411\u5df2\u4e0d\u5b58\u5728\u7684\u8bb0\u5f55\u7684\u8bb0\u5f55",
+  "Records whose owner is gone": "\u6240\u5c5e\u5bf9\u8c61\u5df2\u6d88\u5931\u7684\u8bb0\u5f55",
+  "Attachments that no note or canvas uses": "\u6ca1\u6709\u4efb\u4f55\u7b14\u8bb0\u6216\u767d\u677f\u4f7f\u7528\u7684\u9644\u4ef6",
+  "Chains of tasks that lead to no live document": "\u4e0d\u518d\u901a\u5411\u4efb\u4f55\u6709\u6548\u6587\u6863\u7684\u4efb\u52a1\u94fe",
+  "Items whose documents were archived or deleted elsewhere": "\u6587\u6863\u5df2\u5728\u522b\u5904\u5f52\u6863\u6216\u5220\u9664\u7684\u6761\u76ee",
+  "Operations left planned for more than 7 days": "\u8ba1\u5212\u540e\u8d85\u8fc7 7 \u5929\u4ecd\u672a\u5b8c\u6210\u7684\u64cd\u4f5c",
+  "Operations that ended with problems": "\u5b8c\u6210\u65f6\u51fa\u73b0\u95ee\u9898\u7684\u64cd\u4f5c",
+  "Operation records that could not be read": "\u65e0\u6cd5\u8bfb\u53d6\u7684\u64cd\u4f5c\u8bb0\u5f55",
+  "Review {count} item(s)": "\u5904\u7406 {count} \u4e2a\u6761\u76ee",
+  "Collect derived data": "\u56de\u6536\u6d3e\u751f\u6570\u636e",
+  "{count} document(s)": "{count} \u7bc7\u6587\u6863",
+  "{count} item(s) lose their last document": "{count} \u4e2a\u6761\u76ee\u5931\u53bb\u6700\u540e\u4e00\u7bc7\u6587\u6863",
+  "{count} stay linked elsewhere": "{count} \u4e2a\u4ecd\u5173\u8054\u5176\u4ed6\u6587\u6863",
+  "{count} attachment(s) used only here": "{count} \u4e2a\u9644\u4ef6\u53ea\u88ab\u8fd9\u91cc\u4f7f\u7528",
+  "{records} record(s) and {files} file(s) of the shared log cannot be read on this device and are set aside; see Rebuild caches and clean up.": "\u5171\u4eab\u65e5\u5fd7\u4e2d\u6709 {records} \u6761\u8bb0\u5f55\u548c {files} \u4e2a\u6587\u4ef6\u65e0\u6cd5\u5728\u6b64\u8bbe\u5907\u4e0a\u8bfb\u53d6\uff0c\u5df2\u6682\u65f6\u6401\u7f6e\uff1b\u8be6\u89c1\u300c\u91cd\u5efa\u7f13\u5b58\u5e76\u6e05\u7406\u300d\u3002",
+  "Shared log": "\u5171\u4eab\u65e5\u5fd7",
+  "Every record and file of the shared log reads normally.": "\u5171\u4eab\u65e5\u5fd7\u7684\u6240\u6709\u8bb0\u5f55\u548c\u6587\u4ef6\u90fd\u80fd\u6b63\u5e38\u8bfb\u53d6\u3002",
+  "{records} record(s) set aside, {files} file(s) that cannot be read, {ignored} stray file(s) or folder(s) ignored. Everything else keeps working.": "\u5df2\u6401\u7f6e {records} \u6761\u8bb0\u5f55\uff0c{files} \u4e2a\u6587\u4ef6\u65e0\u6cd5\u8bfb\u53d6\uff0c\u5df2\u5ffd\u7565 {ignored} \u4e2a\u591a\u4f59\u7684\u6587\u4ef6\u6216\u6587\u4ef6\u5939\u3002\u5176\u4f59\u5185\u5bb9\u7167\u5e38\u53ef\u7528\u3002",
+  "Some of them were written by a newer Orbit build: update Orbit on this device to read them.": "\u5176\u4e2d\u4e00\u4e9b\u7531\u66f4\u65b0\u7248\u672c\u7684 Orbit \u5199\u5165\uff1a\u8bf7\u5728\u6b64\u8bbe\u5907\u4e0a\u66f4\u65b0 Orbit \u540e\u518d\u8bfb\u53d6\u3002",
+  "A maintainer can repair or remove the listed files with Git; the records come back by themselves.": "\u7ef4\u62a4\u8005\u53ef\u4ee5\u7528 Git \u4fee\u590d\u6216\u5220\u9664\u6240\u5217\u6587\u4ef6\uff1b\u4fee\u590d\u540e\u8fd9\u4e9b\u8bb0\u5f55\u4f1a\u81ea\u52a8\u6062\u590d\u3002",
+  "Record {key}": "\u8bb0\u5f55 {key}",
+  "Ignored: {reason}": "\u5df2\u5ffd\u7565\uff1a{reason}",
+  "Written by a newer Orbit build; update Orbit on this device to read it.": "\u7531\u66f4\u65b0\u7248\u672c\u7684 Orbit \u5199\u5165\uff1b\u8bf7\u5728\u6b64\u8bbe\u5907\u4e0a\u66f4\u65b0 Orbit \u540e\u518d\u8bfb\u53d6\u3002",
+  "Configure a GitHub noreply Git email, then refresh Orbit Identity before writing.": "\u8bf7\u5148\u628a Git \u90ae\u7bb1\u8bbe\u4e3a GitHub noreply \u5730\u5740\u5e76\u5237\u65b0\u8eab\u4efd\uff0c\u518d\u5199\u5165\u3002",
+  "Resume Orbit Sync by hand: {error}": "\u8bf7\u624b\u52a8\u6062\u590d Orbit Sync\uff1a{error}",
+  "Delete": "\u5220\u9664",
+  "Archive": "\u5f52\u6863",
+  "Show {count} more": "\u518d\u663e\u793a {count} \u6761",
+  "Note": "\u5173\u8054\u7b14\u8bb0",
+  "Decisions": "\u51b3\u7b56",
+  "Mentions": "\u63d0\u53ca",
+  "Reminders": "\u63d0\u9192",
+  "{count} replies": "{count} \u6761\u56de\u590d",
+  "{count} ballots": "{count} \u5f20\u9009\u7968",
+  "Deleted": "\u5df2\u5220\u9664",
+  "Apply": "\u5e94\u7528",
+  "Working\u2026": "\u5904\u7406\u4e2d\u2026",
+  "Backlog": "\u5f85\u89c4\u5212",
+  "To do": "\u5f85\u5904\u7406",
+  "In progress": "\u8fdb\u884c\u4e2d",
+  "In review": "\u5f85\u9a8c\u6536",
+  "Done": "\u5df2\u5b8c\u6210",
+  "Canceled": "\u5df2\u53d6\u6d88",
+  "Draft": "\u8349\u7a3f",
+  "Voting": "\u6295\u7968\u4e2d",
+  "Closed": "\u5df2\u7ed3\u675f",
+  "Waiting for review": "\u5f85\u5ba1\u9605",
+  "Changes requested": "\u9700\u4fee\u6539",
+  "Approved": "\u5df2\u901a\u8fc7",
+  "Revised": "\u5df2\u4fee\u6539",
+  "Open thread": "\u672a\u89e3\u51b3",
+  "Resolved": "\u5df2\u89e3\u51b3",
+  "Mention": "\u63d0\u53ca",
+  "Choice for every item in {group}": "\u300c{group}\u300d\u4e2d\u6240\u6709\u6761\u76ee\u7684\u5904\u7406\u65b9\u5f0f",
+  "Nothing moves": "\u4e0d\u79fb\u52a8\u6587\u4ef6",
+  "Delete {count} document(s)": "\u5220\u9664 {count} \u7bc7\u6587\u6863",
+  "Archive {count} document(s)": "\u5f52\u6863 {count} \u7bc7\u6587\u6863",
+  "Keep {count}": "\u4fdd\u7559 {count}",
+  "Archive {count}": "\u5f52\u6863 {count}",
+  "Delete {count}": "\u5220\u9664 {count}",
+  "{count} stay linked elsewhere, each one document fewer": "{count} \u9879\u4ecd\u5173\u8054\u5176\u4ed6\u6587\u6863\uff0c\u5404\u5c11 1 \u7bc7",
+  "{count} link(s) show Archive": "{count} \u5904\u94fe\u63a5\u663e\u793a\u300c\u5f52\u6863\u300d",
+  "Attachments: keep {keep} \u00b7 archive {archive} \u00b7 delete {delete}": "\u9644\u4ef6\uff1a\u4fdd\u7559 {keep} \u00b7 \u5f52\u6863 {archive} \u00b7 \u5220\u9664 {delete}",
+  "Restorable": "\u53ef\u6062\u590d",
+  "What will happen, in detail": "\u8be6\u7ec6\u8bf4\u660e",
+  "Its link to this document shows Archive": "\u5b83\u4e0e\u6b64\u6587\u6863\u7684\u5173\u8054\u6807\u8bb0\u4e3a\u300c\u5f52\u6863\u300d",
+  "{path} is taken by another document. Rename or move that one first, then restore.": "\u300c{path}\u300d\u5df2\u88ab\u53e6\u4e00\u7bc7\u6587\u6863\u5360\u7528\u3002\u8bf7\u5148\u91cd\u547d\u540d\u6216\u79fb\u8d70\u90a3\u4e00\u7bc7\uff0c\u518d\u6062\u590d\u3002",
+  "Archived copies of pages that live on under another name": "\u9875\u9762\u5728\u522b\u5904\u6539\u540d\u540e\u4ecd\u5728\u4f7f\u7528\uff0c\u5f52\u6863\u91cc\u7684\u526f\u672c",
+  "Written in the name of someone who may not change this record; set aside, the record stays as it was.": "\u4ee5\u65e0\u6743\u4fee\u6539\u6b64\u8bb0\u5f55\u7684\u6210\u5458\u540d\u4e49\u5199\u5165\uff1b\u5df2\u6401\u7f6e\uff0c\u8bb0\u5f55\u4fdd\u6301\u539f\u6837\u3002",
+  "added by {who}": "\u7531 {who} \u6dfb\u52a0",
+  "{count} record(s) to bring back cannot be read on this device; Orbit tries again once they can be read.": "\u6709 {count} \u6761\u8981\u6062\u590d\u7684\u8bb0\u5f55\u5728\u6b64\u8bbe\u5907\u4e0a\u65e0\u6cd5\u8bfb\u53d6\uff1b\u53ef\u4ee5\u8bfb\u53d6\u540e Orbit \u4f1a\u518d\u8bd5\u3002",
+  "Records this device cannot read; what they point to is unknown, so nothing is collected for them": "\u6b64\u8bbe\u5907\u65e0\u6cd5\u8bfb\u53d6\u7684\u8bb0\u5f55\uff1b\u4e0d\u6e05\u695a\u5b83\u4eec\u6307\u5411\u4ec0\u4e48\uff0c\u56e0\u6b64\u4e0d\u4f1a\u4e3a\u5b83\u4eec\u56de\u6536\u4efb\u4f55\u5185\u5bb9",
+  "One verdict cannot be read on this device; the review waits for it.": "\u6709\u4e00\u6761\u5ba1\u9605\u610f\u89c1\u5728\u6b64\u8bbe\u5907\u4e0a\u65e0\u6cd5\u8bfb\u53d6\uff1b\u5ba1\u9605\u4f1a\u7b49\u5f85\u5b83\u3002",
+  "One vote cannot be read on this device; the result waits for it.": "\u6709\u4e00\u5f20\u9009\u7968\u5728\u6b64\u8bbe\u5907\u4e0a\u65e0\u6cd5\u8bfb\u53d6\uff1b\u7ed3\u679c\u4f1a\u7b49\u5f85\u5b83\u3002",
+  "{count} link(s) show Deleted": "{count} \u5904\u94fe\u63a5\u663e\u793a\u300c\u5df2\u5220\u9664\u300d",
+  "Bring the page back from the trash or from Git; Orbit then brings back what went with it.": "\u5148\u4ece\u56de\u6536\u7ad9\u6216 Git \u627e\u56de\u9875\u9762\uff0cOrbit \u968f\u540e\u4f1a\u5e26\u56de\u4e0e\u5b83\u4e00\u8d77\u5904\u7406\u7684\u5185\u5bb9\u3002",
+  "Restore it from the archive with Restore; Orbit brings back what went with it.": "\u7528\u300c\u6062\u590d\u300d\u4ece\u5f52\u6863\u4e2d\u627e\u56de\uff0cOrbit \u4f1a\u5e26\u56de\u4e0e\u5b83\u4e00\u8d77\u5904\u7406\u7684\u5185\u5bb9\u3002",
+  "{count} item(s) stay linked to other documents; their link to this one shows Deleted.": "{count} \u9879\u4ecd\u5173\u8054\u5176\u4ed6\u6587\u6863\uff1b\u5b83\u4eec\u4e0e\u6b64\u6587\u6863\u7684\u5173\u8054\u663e\u793a\u300c\u5df2\u5220\u9664\u300d\u3002",
+  "{count} note(s) link here; their links show a Deleted chip.": "{count} \u7bc7\u7b14\u8bb0\u94fe\u63a5\u5230\u8fd9\u91cc\uff1b\u8fd9\u4e9b\u94fe\u63a5\u4f1a\u663e\u793a\u300c\u5df2\u5220\u9664\u300d\u6807\u8bb0\u3002",
+  "Its link to this document shows Deleted": "\u5b83\u4e0e\u6b64\u6587\u6863\u7684\u5173\u8054\u6807\u8bb0\u4e3a\u300c\u5df2\u5220\u9664\u300d",
+  "{count} archive or delete operation(s) ended with problems. Open Rebuild caches and clean up to see them and try again.": "{count} \u6b21\u5f52\u6863\u6216\u5220\u9664\u672a\u80fd\u5168\u90e8\u5b8c\u6210\u3002\u6253\u5f00\u300c\u91cd\u5efa\u7f13\u5b58\u5e76\u6e05\u7406\u300d\u67e5\u770b\u5e76\u91cd\u8bd5\u3002",
+  "Only an archive or deletion that ended with problems can be tried again.": "\u53ea\u6709\u672a\u80fd\u5168\u90e8\u5b8c\u6210\u7684\u5f52\u6863\u6216\u5220\u9664\u53ef\u4ee5\u91cd\u8bd5\u3002",
+  "Only the member who ran it or a maintainer can try it again.": "\u53ea\u6709\u6267\u884c\u5b83\u7684\u6210\u5458\u6216\u7ef4\u62a4\u8005\u53ef\u4ee5\u91cd\u8bd5\u3002",
+  "Done with problems: {errors}. Open Rebuild caches and clean up to try again.": "\u5df2\u5b8c\u6210\uff0c\u4f46\u6709\u95ee\u9898\uff1a{errors}\u3002\u6253\u5f00\u300c\u91cd\u5efa\u7f13\u5b58\u5e76\u6e05\u7406\u300d\u91cd\u8bd5\u3002",
+  "Try again ({count})": "\u91cd\u8bd5\uff08{count}\uff09",
+};
+
+},
 "orbit-core/locales/collab/ui-dialogs.js": (module, exports) => {
 "use strict";
 
@@ -27054,6 +31586,11 @@ module.exports = {
   "Reopen": "\u91cd\u65b0\u6253\u5f00",
   "Show all {count} comments": "\u5c55\u5f00\u5168\u90e8 {count} \u6761\u8bc4\u8bba",
   "Show {count} more replies": "\u5c55\u5f00\u5176\u4f59 {count} \u6761\u56de\u590d",
+  "Earlier replies: {count}": "\u8fd8\u6709 {count} \u6761\u66f4\u65e9\u7684\u56de\u590d",
+  "This comment cannot be read on this device.": "\u6b64\u8bbe\u5907\u65e0\u6cd5\u8bfb\u53d6\u8fd9\u6761\u8bc4\u8bba\u3002",
+  "Written by a newer build.": "\u5b83\u7531\u66f4\u65b0\u7684\u7248\u672c\u5199\u5165\u3002",
+  "Its file needs repair.": "\u5b83\u7684\u6587\u4ef6\u9700\u8981\u4fee\u590d\u3002",
+  "Unreadable comment": "\u65e0\u6cd5\u8bfb\u53d6\u7684\u8bc4\u8bba",
   "Send": "\u53d1\u9001",
   "Send ({shortcut})": "\u53d1\u9001\uff08{shortcut}\uff09",
   "Comment\u2026 (Markdown and math supported)": "\u5199\u8bc4\u8bba\u2026\uff08\u652f\u6301 Markdown \u548c\u516c\u5f0f\uff09",
@@ -27117,6 +31654,7 @@ module.exports = {
   "Outcome": "\u7ed3\u679c",
   "Unavailable outcome": "\u672a\u77e5\u9009\u9879",
   "Tally unavailable": "\u65e0\u6cd5\u8ba1\u7968",
+  "One vote cannot be read on this device; the result waits for it.": "\u6709\u4e00\u5f20\u9009\u7968\u5728\u6b64\u8bbe\u5907\u4e0a\u65e0\u6cd5\u8bfb\u53d6\uff1b\u7ed3\u679c\u4f1a\u7b49\u5f85\u5b83\u3002",
   "{count} voted": "{count} \u4eba\u5df2\u6295\u7968",
   "{count} of {total} voted": "{count}/{total} \u4eba\u5df2\u6295\u7968",
   "Met": "\u5df2\u8fbe\u5230",
@@ -27493,7 +32031,9 @@ module.exports = {
   "Other leads, and its answers differ. Choose the result among the options: {options}.": "\u300c\u5176\u4ed6\u300d\u9886\u5148\uff0c\u4f46\u5404\u4eba\u7684\u56de\u7b54\u4e0d\u540c\u3002\u8bf7\u4ece\u4ee5\u4e0b\u9009\u9879\u4e2d\u9009\u62e9\u7ed3\u679c\uff1a{options}\u3002",
   "Choose one of the options: {options}.": "\u8bf7\u9009\u62e9\u5176\u4e2d\u4e00\u4e2a\u9009\u9879\uff1a{options}\u3002",
   "Still saving\u2026": "\u4ecd\u5728\u4fdd\u5b58\u2026",
-  "Nothing changed.": "\u6ca1\u6709\u4efb\u4f55\u66f4\u6539\u3002"
+  "Nothing changed.": "\u6ca1\u6709\u4efb\u4f55\u66f4\u6539\u3002",
+  "A newer Orbit build changed this decision. Update Orbit to show it.": "\u66f4\u65b0\u7248\u672c\u7684 Orbit \u4fee\u6539\u4e86\u6b64\u51b3\u7b56\u3002\u8bf7\u66f4\u65b0 Orbit \u540e\u67e5\u770b\u3002",
+  "This decision cannot be read on this device. A maintainer can find it in Rebuild caches and clean up.": "\u6b64\u51b3\u7b56\u65e0\u6cd5\u5728\u6b64\u8bbe\u5907\u4e0a\u8bfb\u53d6\u3002\u7ef4\u62a4\u8005\u53ef\u5728\u300c\u91cd\u5efa\u7f13\u5b58\u5e76\u6e05\u7406\u300d\u4e2d\u627e\u5230\u5b83\u3002"
 };
 
 },
@@ -27555,7 +32095,43 @@ module.exports = {
   "All I am involved in": "\u6211\u53c2\u4e0e\u7684\u5168\u90e8",
   "Show {count} more": "\u518d\u663e\u793a {count} \u6761",
   "These notes cannot be read and are skipped until they are fixed: {names}": "\u4ee5\u4e0b\u7b14\u8bb0\u65e0\u6cd5\u8bfb\u53d6\uff0c\u4fee\u590d\u524d\u6682\u4e0d\u8ba1\u5165\uff1a{names}",
-  "Saves the current filters, grouping and sort for the whole team; @me means each reader.": "\u4e3a\u5168\u961f\u4fdd\u5b58\u5f53\u524d\u7684\u7b5b\u9009\u3001\u5206\u7ec4\u548c\u6392\u5e8f\uff1b@me \u6307\u6bcf\u4f4d\u67e5\u770b\u8005\u81ea\u5df1\u3002"
+  "Saves the current filters, grouping and sort for the whole team; @me means each reader.": "\u4e3a\u5168\u961f\u4fdd\u5b58\u5f53\u524d\u7684\u7b5b\u9009\u3001\u5206\u7ec4\u548c\u6392\u5e8f\uff1b@me \u6307\u6bcf\u4f4d\u67e5\u770b\u8005\u81ea\u5df1\u3002",
+  "Announcements": "\u516c\u544a",
+  "Messages to me": "\u7ed9\u6211\u7684\u7559\u8a00",
+  "Sent": "\u5df2\u53d1\u9001",
+  "Unread": "\u672a\u8bfb",
+  "From": "\u6765\u81ea",
+  "To {names}": "\u53d1\u7ed9 {names}",
+  "Mark as read": "\u6807\u4e3a\u5df2\u8bfb",
+  "Mark as unread": "\u6807\u4e3a\u672a\u8bfb",
+  "Withdraw": "\u64a4\u56de",
+  "Open {name}": "\u6253\u5f00 {name}",
+  "Newest first": "\u6700\u65b0\u5728\u524d",
+  "New notice": "\u65b0\u5efa\u901a\u77e5",
+  "Open message board": "\u6253\u5f00\u7559\u8a00\u677f",
+  "Search notices\u2026": "\u641c\u7d22\u901a\u77e5\u2026",
+  "No notices match these filters.": "\u6ca1\u6709\u5339\u914d\u7684\u901a\u77e5\u3002",
+  "No notices yet. Announcements to everyone, messages to you and what you or your agents sent appear here.": "\u8fd8\u6ca1\u6709\u901a\u77e5\u3002\u53d1\u7ed9\u6240\u6709\u4eba\u7684\u516c\u544a\u3001\u7ed9\u4f60\u7684\u7559\u8a00\uff0c\u4ee5\u53ca\u4f60\u6216\u4f60\u7684 Agent \u53d1\u51fa\u7684\u901a\u77e5\u4f1a\u663e\u793a\u5728\u8fd9\u91cc\u3002",
+  "Enable Orbit Notify to read and post notices.": "\u542f\u7528 Orbit Notify \u540e\u5373\u53ef\u9605\u8bfb\u548c\u53d1\u5e03\u901a\u77e5\u3002",
+  "Related to me: announcements to everyone, messages to you, and what you or your agents sent; the number counts the unread ones.": "\u4e0e\u6211\u76f8\u5173\uff1a\u53d1\u7ed9\u6240\u6709\u4eba\u7684\u516c\u544a\u3001\u7ed9\u4f60\u7684\u7559\u8a00\uff0c\u4ee5\u53ca\u4f60\u6216\u4f60\u7684 Agent \u53d1\u51fa\u7684\u901a\u77e5\uff1b\u6570\u5b57\u662f\u672a\u8bfb\u7684\u6570\u91cf\u3002",
+  "A notice reaches every member you choose in Orbit Notify, with a system banner, and stays on the message board for 30 days.": "\u901a\u77e5\u4f1a\u51fa\u73b0\u5728\u4f60\u9009\u62e9\u7684\u6bcf\u4f4d\u6210\u5458\u7684 Orbit Notify \u4e2d\u5e76\u5f39\u51fa\u7cfb\u7edf\u6a2a\u5e45\uff0c\u5728\u7559\u8a00\u677f\u4e0a\u4fdd\u7559 30 \u5929\u3002",
+  "To": "\u53d1\u7ed9",
+  "Everyone": "\u6240\u6709\u4eba",
+  "Chosen members": "\u6307\u5b9a\u6210\u5458",
+  "Title (optional)": "\u6807\u9898\uff08\u53ef\u9009\uff09",
+  "Text": "\u6b63\u6587",
+  "{count}/{max} characters": "{count}/{max} \u5b57",
+  "Choose at least one member.": "\u8bf7\u81f3\u5c11\u9009\u62e9\u4e00\u4f4d\u6210\u5458\u3002",
+  "Only the member who sent a notice can withdraw it.": "\u53ea\u6709\u53d1\u51fa\u901a\u77e5\u7684\u6210\u5458\u624d\u80fd\u64a4\u56de\u3002",
+  "This notice is no longer on the message board.": "\u8fd9\u6761\u901a\u77e5\u5df2\u4e0d\u5728\u7559\u8a00\u677f\u4e0a\u3002",
+  "Pull requests waiting for your review": "\u7b49\u4f60\u5ba1\u9605\u7684\u62c9\u53d6\u8bf7\u6c42",
+  "Open pull request": "\u6253\u5f00\u62c9\u53d6\u8bf7\u6c42",
+  "Pull request": "\u62c9\u53d6\u8bf7\u6c42",
+  "This review request is no longer waiting for you.": "\u8fd9\u4e2a\u5ba1\u9605\u8bf7\u6c42\u5df2\u4e0d\u518d\u7b49\u4f60\u5904\u7406\u3002",
+  "One verdict cannot be read on this device; the review waits for it.": "\u6709\u4e00\u6761\u5ba1\u9605\u610f\u89c1\u5728\u6b64\u8bbe\u5907\u4e0a\u65e0\u6cd5\u8bfb\u53d6\uff1b\u5ba1\u9605\u4f1a\u7b49\u5f85\u5b83\u3002",
+  "One vote cannot be read on this device; the result waits for it.": "\u6709\u4e00\u5f20\u9009\u7968\u5728\u6b64\u8bbe\u5907\u4e0a\u65e0\u6cd5\u8bfb\u53d6\uff1b\u7ed3\u679c\u4f1a\u7b49\u5f85\u5b83\u3002",
+  "{count} tasks cannot be read on this device; they show again once they can be read.": "\u6709 {count} \u4e2a\u4efb\u52a1\u5728\u6b64\u8bbe\u5907\u4e0a\u65e0\u6cd5\u8bfb\u53d6\uff1b\u53ef\u4ee5\u8bfb\u53d6\u540e\u4f1a\u91cd\u65b0\u663e\u793a\u3002",
+  "{count} decisions cannot be read on this device; they show again once they can be read.": "\u6709 {count} \u4e2a\u51b3\u7b56\u5728\u6b64\u8bbe\u5907\u4e0a\u65e0\u6cd5\u8bfb\u53d6\uff1b\u53ef\u4ee5\u8bfb\u53d6\u540e\u4f1a\u91cd\u65b0\u663e\u793a\u3002"
 };
 
 },
@@ -27955,7 +32531,9 @@ module.exports = {
   "A member task note changed; the next run moves the tasks.": "\u6210\u5458\u4efb\u52a1\u6587\u6863\u5df2\u6539\u52a8\uff0c\u4e0b\u6b21\u8fd0\u884c\u65f6\u4f1a\u79fb\u52a8\u8fd9\u4e9b\u4efb\u52a1\u3002",
   "Rolled task note changed during duplicate cleanup.": "\u6e05\u7406\u91cd\u590d\u4efb\u52a1\u65f6\uff0c\u6eda\u52a8\u540e\u7684\u4efb\u52a1\u6587\u6863\u5df2\u6539\u52a8\u3002",
   "A task is in both member task notes with different data; both are kept for review.": "\u540c\u4e00\u4efb\u52a1\u5728\u4e24\u7bc7\u6210\u5458\u4efb\u52a1\u6587\u6863\u4e2d\u7684\u5185\u5bb9\u4e0d\u540c\uff0c\u4e24\u4efd\u90fd\u5df2\u4fdd\u7559\uff0c\u8bf7\u68c0\u67e5\u3002",
-  "Collaboration data is not writable; the history flush stopped.": "\u534f\u4f5c\u6570\u636e\u5f53\u524d\u65e0\u6cd5\u5199\u5165\uff0c\u5386\u53f2\u8bb0\u5f55\u5df2\u6682\u505c\u5199\u5165\u3002"
+  "Collaboration data is not writable; the history flush stopped.": "\u534f\u4f5c\u6570\u636e\u5f53\u524d\u65e0\u6cd5\u5199\u5165\uff0c\u5386\u53f2\u8bb0\u5f55\u5df2\u6682\u505c\u5199\u5165\u3002",
+  "Supply changed fields only; owner and authors are managed by identity.": "\u53ea\u63d0\u4ea4\u6709\u53d8\u5316\u7684\u5b57\u6bb5\uff1b\u6240\u6709\u8005\u548c\u4f5c\u8005\u7531\u8eab\u4efd\u81ea\u52a8\u7ba1\u7406\u3002",
+  "Only comments record the agent that wrote them.": "\u53ea\u6709\u8bc4\u8bba\u4f1a\u8bb0\u5f55\u64b0\u5199\u5b83\u7684\u667a\u80fd\u4f53\u3002"
 };
 
 },
@@ -28006,7 +32584,11 @@ module.exports = {
   "No difference: the text is as it was before this change.": "\u6ca1\u6709\u5dee\u5f02\uff1a\u5185\u5bb9\u5df2\u4e0e\u4fee\u6539\u524d\u76f8\u540c\u3002",
   "Only properties changed; the text is the same.": "\u53ea\u6539\u4e86\u5c5e\u6027\uff0c\u6b63\u6587\u6ca1\u6709\u6539\u52a8\u3002",
   "No changes by the chosen members here.": "\u6240\u9009\u6210\u5458\u5728\u8fd9\u91cc\u6ca1\u6709\u6539\u52a8\u3002",
-  "Nothing to highlight: these changes are no longer in the note, or only properties changed.": "\u6ca1\u6709\u53ef\u9ad8\u4eae\u7684\u6bb5\u843d\uff1a\u8fd9\u4e9b\u6539\u52a8\u5df2\u4e0d\u5728\u7b14\u8bb0\u4e2d\uff0c\u6216\u53ea\u6539\u4e86\u5c5e\u6027\u3002"
+  "Nothing to highlight: these changes are no longer in the note, or only properties changed.": "\u6ca1\u6709\u53ef\u9ad8\u4eae\u7684\u6bb5\u843d\uff1a\u8fd9\u4e9b\u6539\u52a8\u5df2\u4e0d\u5728\u7b14\u8bb0\u4e2d\uff0c\u6216\u53ea\u6539\u4e86\u5c5e\u6027\u3002",
+  "{count} comments were written on this version": "\u5728\u6b64\u7248\u672c\u4e0a\u5199\u4e0b\u4e86 {count} \u6761\u8bc4\u8bba",
+  "Comments written on this version": "\u5728\u6b64\u7248\u672c\u4e0a\u5199\u4e0b\u7684\u8bc4\u8bba",
+  "Comments written on this version ({count})": "\u5728\u6b64\u7248\u672c\u4e0a\u5199\u4e0b\u7684\u8bc4\u8bba\uff08{count}\uff09",
+  "Open the thread": "\u6253\u5f00\u8ba8\u8bba"
 };
 
 },
@@ -28121,7 +32703,8 @@ module.exports = Object.assign(
     "Last run {time} \u00b7 cursor {sha}": "\u4e0a\u6b21\u8fd0\u884c {time} \u00b7 \u8bfb\u53d6\u4f4d\u7f6e {sha}",
     "Today": "\u4eca\u5929",
     "Yesterday": "\u6628\u5929",
-    "No new activity: mentions, replies and edits to your text appear here.": "\u6ca1\u6709\u65b0\u52a8\u6001\u3002\u6709\u4eba\u63d0\u5230\u4f60\u3001\u56de\u590d\u4f60\u6216\u4fee\u6539\u4f60\u5199\u7684\u5185\u5bb9\u65f6\uff0c\u4f1a\u663e\u793a\u5728\u8fd9\u91cc\u3002",
+    "No new activity: mentions, discussions, progress, edits and notices for you appear here.": "\u6ca1\u6709\u65b0\u52a8\u6001\u3002\u4e0e\u4f60\u6709\u5173\u7684\u63d0\u53ca\u3001\u8ba8\u8bba\u3001\u8fdb\u5c55\u3001\u4fee\u6539\u548c\u901a\u77e5\u4f1a\u663e\u793a\u5728\u8fd9\u91cc\u3002",
+    "Open page": "\u6253\u5f00\u9875\u9762",
     "Nothing to do: tasks assigned to you, votes and pages to review appear here.": "\u6ca1\u6709\u5f85\u529e\u3002\u6307\u6d3e\u7ed9\u4f60\u7684\u4efb\u52a1\u3001\u9080\u8bf7\u4f60\u6295\u7968\u7684\u51b3\u7b56\u548c\u5f85\u5ba1\u9605\u7684\u9875\u9762\u4f1a\u663e\u793a\u5728\u8fd9\u91cc\u3002",
     "Notifications appear here once Orbit Identity is ready.": "Orbit Identity \u5c31\u7eea\u540e\uff0c\u901a\u77e5\u4f1a\u663e\u793a\u5728\u8fd9\u91cc\u3002",
     "No unread activity.": "\u6ca1\u6709\u672a\u8bfb\u52a8\u6001\u3002",
@@ -28306,7 +32889,20 @@ module.exports = Object.assign(
     "Removed \u201c{text}\u201d": "\u5220\u9664\u300c{text}\u300d",
     "Assignee: {name}": "\u8d1f\u8d23\u4eba\uff1a{name}",
     "{owners} in charge of this page: only they can send its mentions again.": "\u6b64\u9875\u9762\u7531 {owners} \u8d1f\u8d23\uff0c\u53ea\u6709\u4ed6\u4eec\u53ef\u4ee5\u91cd\u65b0\u53d1\u9001\u63d0\u53ca\u3002",
-    "You may not edit this page, so you cannot send its mentions again.": "\u4f60\u6ca1\u6709\u8fd9\u4e2a\u9875\u9762\u7684\u7f16\u8f91\u6743\u9650\uff0c\u4e0d\u80fd\u91cd\u65b0\u53d1\u9001\u63d0\u53ca\u3002"
+    "You may not edit this page, so you cannot send its mentions again.": "\u4f60\u6ca1\u6709\u8fd9\u4e2a\u9875\u9762\u7684\u7f16\u8f91\u6743\u9650\uff0c\u4e0d\u80fd\u91cd\u65b0\u53d1\u9001\u63d0\u53ca\u3002",
+    "This review request is no longer waiting for you.": "\u8fd9\u4e2a\u5ba1\u9605\u8bf7\u6c42\u5df2\u4e0d\u518d\u7b49\u4f60\u5904\u7406\u3002",
+    "Line {line}": "\u7b2c {line} \u884c",
+    "Reply to {name}": "\u56de\u590d {name}",
+    "Send": "\u53d1\u9001",
+    "Cancel": "\u53d6\u6d88",
+    "Enable Orbit Comments to reply.": "\u542f\u7528 Orbit Comments \u540e\u624d\u80fd\u56de\u590d\u3002",
+    "This comment is no longer available.": "\u8fd9\u6761\u8bc4\u8bba\u5df2\u4e0d\u53ef\u7528\u3002",
+    "The reply was not sent. {reason}": "\u56de\u590d\u6ca1\u6709\u53d1\u51fa\u3002{reason}",
+    "This task cannot be read on this device.": "\u6b64\u8bbe\u5907\u65e0\u6cd5\u8bfb\u53d6\u6b64\u4efb\u52a1\u3002",
+    "A newer Orbit build changed this task. Update Orbit to show it.": "\u66f4\u65b0\u7248\u672c\u7684 Orbit \u4fee\u6539\u4e86\u6b64\u4efb\u52a1\u3002\u8bf7\u66f4\u65b0 Orbit \u540e\u67e5\u770b\u3002",
+    "This decision cannot be read on this device. A maintainer can find it in Rebuild caches and clean up.": "\u6b64\u51b3\u7b56\u65e0\u6cd5\u5728\u6b64\u8bbe\u5907\u4e0a\u8bfb\u53d6\u3002\u7ef4\u62a4\u8005\u53ef\u5728\u300c\u91cd\u5efa\u7f13\u5b58\u5e76\u6e05\u7406\u300d\u4e2d\u627e\u5230\u5b83\u3002",
+    "A newer Orbit build changed this decision. Update Orbit to show it.": "\u66f4\u65b0\u7248\u672c\u7684 Orbit \u4fee\u6539\u4e86\u6b64\u51b3\u7b56\u3002\u8bf7\u66f4\u65b0 Orbit \u540e\u67e5\u770b\u3002",
+    "One verdict cannot be read on this device; the review waits for it.": "\u6709\u4e00\u6761\u5ba1\u9605\u610f\u89c1\u5728\u6b64\u8bbe\u5907\u4e0a\u65e0\u6cd5\u8bfb\u53d6\uff1b\u5ba1\u9605\u4f1a\u7b49\u5f85\u5b83\u3002"
   },
 );
 
@@ -28677,6 +33273,10 @@ module.exports = {
   "Provide a JSON request object.": "\u8bf7\u63d0\u4f9b JSON \u8bf7\u6c42\u5bf9\u8c61\u3002",
   "Document updates are unavailable. Update the collaboration plugins together.": "\u65e0\u6cd5\u66f4\u65b0\u6587\u6863\u3002\u8bf7\u628a\u5404\u534f\u4f5c\u63d2\u4ef6\u4e00\u8d77\u66f4\u65b0\u5230\u6700\u65b0\u7248\u672c\u3002",
   "Task no longer exists; update cannot create it.": "\u4efb\u52a1\u5df2\u4e0d\u5b58\u5728\uff0c\u66f4\u65b0\u64cd\u4f5c\u4e0d\u4f1a\u521b\u5efa\u4efb\u52a1\u3002",
+  "The task changed since you read it. Query it again and decide on the new state.": "\u8bfb\u53d6\u540e\u4efb\u52a1\u5df2\u6709\u6539\u52a8\u3002\u8bf7\u91cd\u65b0\u67e5\u8be2\uff0c\u518d\u6309\u65b0\u72b6\u6001\u51b3\u5b9a\u3002",
+  "{operation} does not take {fields}. It takes {accepted}.": "{operation} \u4e0d\u63a5\u53d7 {fields}\uff0c\u53ea\u63a5\u53d7 {accepted}\u3002",
+  "{operation} takes no parameters; remove {fields}.": "{operation} \u4e0d\u63a5\u53d7\u4efb\u4f55\u53c2\u6570\uff0c\u8bf7\u53bb\u6389 {fields}\u3002",
+  "done is true or false: the state the task should have.": "done \u53ea\u80fd\u662f true \u6216 false\uff0c\u8868\u793a\u4efb\u52a1\u5e94\u6709\u7684\u5b8c\u6210\u72b6\u6001\u3002",
   "Query the task, then provide expectedHeads for a guarded update.": "\u8bf7\u5148\u67e5\u8be2\u4efb\u52a1\uff0c\u518d\u63d0\u4f9b expectedHeads \u8fdb\u884c\u53d7\u4fdd\u62a4\u7684\u66f4\u65b0\u3002",
   "Unknown Identity request operation.": "\u672a\u77e5\u7684 Identity \u8bf7\u6c42\u64cd\u4f5c\u3002",
   "Orbit \u00b7 Needs attention": "Orbit \u00b7 \u9700\u8981\u5904\u7406",
@@ -28945,7 +33545,7 @@ module.exports = {
   "Show reminders from the collaboration records on this device. Acknowledging a reminder archives it on all your devices; it confirms delivery to no one.": "\u6839\u636e\u672c\u673a\u5df2\u6709\u7684\u534f\u4f5c\u8bb0\u5f55\u663e\u793a\u63d0\u9192\u3002\u6807\u4e3a\u5df2\u8bfb\u4f1a\u5728\u4f60\u7684\u6240\u6709\u8bbe\u5907\u4e0a\u5f52\u6863\u8be5\u63d0\u9192\uff0c\u4f46\u4e0d\u4ee3\u8868\u4efb\u4f55\u4eba\u5df2\u6536\u5230\u3002",
   "Orbit could not read the earlier reminder receipts in {path}, so they were not moved to your account; the file is kept as it is.": "Orbit \u65e0\u6cd5\u8bfb\u53d6 {path} \u4e2d\u65e7\u7684\u63d0\u9192\u5df2\u8bfb\u8bb0\u5f55\uff0c\u56e0\u6b64\u6ca1\u6709\u8fc1\u79fb\u5230\u4f60\u7684\u8d26\u53f7\uff1b\u8be5\u6587\u4ef6\u4fdd\u6301\u539f\u6837\u3002",
   "The shared Orbit Identity settings are invalid, so this device keeps its current settings: {error}": "\u5171\u4eab\u7684 Orbit Identity \u8bbe\u7f6e\u65e0\u6548\uff0c\u672c\u673a\u7ee7\u7eed\u4f7f\u7528\u5f53\u524d\u8bbe\u7f6e\uff1a{error}",
-  "Language of the Orbit collaboration plugins and Orbit Split View. Member aliases and note content are not translated.": "Orbit \u534f\u4f5c\u63d2\u4ef6\u548c Orbit Split View \u7684\u754c\u9762\u8bed\u8a00\u3002\u6210\u5458\u522b\u540d\u548c\u7b14\u8bb0\u5185\u5bb9\u4e0d\u4f1a\u88ab\u7ffb\u8bd1\u3002",
+  "Language of the Orbit in Obsidian Team plugins and Orbit Split View. Member aliases and note content are not translated.": "Orbit in Obsidian \u56e2\u961f\u534f\u4f5c\u7248\u63d2\u4ef6\u548c Orbit Split View \u7684\u754c\u9762\u8bed\u8a00\u3002\u6210\u5458\u522b\u540d\u548c\u7b14\u8bb0\u5185\u5bb9\u4e0d\u4f1a\u88ab\u7ffb\u8bd1\u3002",
   "Saved in this plugin's data.json, never in the collaboration journal. Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own.": "\u4fdd\u5b58\u5728\u6b64\u63d2\u4ef6\u7684 data.json \u4e2d\uff0c\u4e0d\u5199\u5165\u534f\u4f5c\u65e5\u5fd7\u3002\u7531 Orbit Sync \u5171\u4eab\u56e2\u961f\u8bbe\u7f6e\u65f6\uff0c\u7ef4\u62a4\u8005\u7684\u8bbe\u7f6e\u9002\u7528\u4e8e\u6bcf\u4f4d\u6210\u5458\uff0c\u5e76\u4f1a\u81ea\u52a8\u540c\u6b65\u5230\u8fd9\u91cc\u3002",
   "Settings saved.": "\u8bbe\u7f6e\u5df2\u4fdd\u5b58\u3002",
   "The team settings changed meanwhile. Reopen the settings to see them, or save to keep your draft.": "\u56e2\u961f\u8bbe\u7f6e\u521a\u521a\u6709\u53d8\u5316\u3002\u91cd\u65b0\u6253\u5f00\u8bbe\u7f6e\u5373\u53ef\u67e5\u770b\uff0c\u6216\u4fdd\u5b58\u4ee5\u4fdd\u7559\u4f60\u7684\u8349\u7a3f\u3002",
@@ -29105,7 +33705,58 @@ module.exports = {
   "Orbit \u00b7 Reading identity\u2026": "Orbit \u00b7 \u6b63\u5728\u8bfb\u53d6\u8eab\u4efd\u2026",
   "Orbit is reading your Git identity.": "Orbit \u6b63\u5728\u8bfb\u53d6\u4f60\u7684 Git \u8eab\u4efd\u3002",
   "The last journal check failed.": "\u4e0a\u6b21\u65e5\u5fd7\u68c0\u67e5\u5931\u8d25\u3002",
-  "Orbit could not save the task history on this device and tries again: {error}": "Orbit \u672a\u80fd\u5728\u672c\u8bbe\u5907\u4fdd\u5b58\u4efb\u52a1\u5386\u53f2\uff0c\u4f1a\u81ea\u52a8\u91cd\u8bd5\uff1a{error}"
+  "Orbit could not save the task history on this device and tries again: {error}": "Orbit \u672a\u80fd\u5728\u672c\u8bbe\u5907\u4fdd\u5b58\u4efb\u52a1\u5386\u53f2\uff0c\u4f1a\u81ea\u52a8\u91cd\u8bd5\uff1a{error}",
+  "The panes of Split View": "\u5206\u680f\u89c6\u56fe\u7684\u5404\u680f",
+  "People's folders are in the upper and middle panes, the agents' files in the lower one. The mark at the start of a pane's row folds it; drag the line between two panes, or focus it and use the arrow keys, to change their height.": "\u4e0a\u680f\u548c\u4e2d\u680f\u653e\u4eba\u7684\u6587\u4ef6\u5939\uff0c\u4e0b\u680f\u653e\u667a\u80fd\u4f53\u7684\u6587\u4ef6\u3002\u70b9\u51fb\u4e00\u680f\u884c\u9996\u7684\u6807\u8bb0\u53ef\u4ee5\u6536\u8d77\u8fd9\u4e00\u680f\uff1b\u62d6\u52a8\u4e24\u680f\u4e4b\u95f4\u7684\u5206\u9694\u7ebf\uff0c\u6216\u805a\u7126\u540e\u7528\u65b9\u5411\u952e\uff0c\u53ef\u4ee5\u8c03\u6574\u5b83\u4eec\u7684\u9ad8\u5ea6\u3002",
+  "Fold the Agent pane": "\u6536\u8d77\u667a\u80fd\u4f53\u680f",
+  "The Board": "\u770b\u677f",
+  "Tasks, the pages waiting for your review and the team's decisions, in one place. Open it from this button in the ribbon.": "\u4efb\u52a1\u3001\u7b49\u4f60\u5ba1\u9605\u7684\u9875\u9762\u548c\u56e2\u961f\u7684\u51b3\u7b56\u90fd\u5728\u8fd9\u91cc\u3002\u70b9\u51fb\u529f\u80fd\u533a\u4e2d\u7684\u8fd9\u4e2a\u6309\u94ae\u6253\u5f00\u5b83\u3002",
+  "Open the Board": "\u6253\u5f00\u770b\u677f",
+  "Notifications": "\u901a\u77e5",
+  "What needs you (to-dos) and what changed (activity). The bell shows how many items wait.": "\u9700\u8981\u4f60\u5904\u7406\u7684\u4e8b\uff08\u5f85\u529e\uff09\u548c\u53d1\u751f\u7684\u53d8\u5316\uff08\u52a8\u6001\uff09\u3002\u94c3\u94db\u4e0a\u663e\u793a\u6709\u591a\u5c11\u6761\u5728\u7b49\u4f60\u3002",
+  "Open the inbox": "\u6253\u5f00\u6536\u4ef6\u7bb1",
+  "Select a passage in a page and comment on it; the margin beside the page lists its threads.": "\u5728\u9875\u9762\u4e2d\u9009\u4e2d\u4e00\u6bb5\u6587\u5b57\u5373\u53ef\u8bc4\u8bba\uff1b\u9875\u9762\u65c1\u7684\u8fb9\u680f\u5217\u51fa\u8fd9\u4e00\u9875\u7684\u6240\u6709\u8ba8\u8bba\u3002",
+  "Show the comment margin": "\u663e\u793a\u8bc4\u8bba\u8fb9\u680f",
+  "Proposals that the team votes on. They are on the Board's Decisions tab, and the command Insert a decision adds one to the page you write.": "\u7531\u56e2\u961f\u6295\u7968\u7684\u63d0\u6848\u3002\u5b83\u4eec\u5728\u770b\u677f\u7684\u201c\u51b3\u7b56\u201d\u6807\u7b7e\u9875\u91cc\uff0c\u547d\u4ee4\u201c\u63d2\u5165\u51b3\u7b56\u201d\u53ef\u4ee5\u5728\u4f60\u6b63\u5728\u5199\u7684\u9875\u9762\u4e2d\u52a0\u5165\u4e00\u4e2a\u3002",
+  "{n} of {total}": "\u7b2c {n} \u6b65\uff0c\u5171 {total} \u6b65",
+  "End the tour": "\u7ed3\u675f\u5bfc\u89c8",
+  "Back": "\u4e0a\u4e00\u6b65",
+  "Finish": "\u5b8c\u6210",
+  "Next": "\u4e0b\u4e00\u6b65",
+  "Knows you by the Git identity of this vault and keeps the list of members.": "\u6839\u636e\u8fd9\u4e2a\u5e93\u7684 Git \u8eab\u4efd\u8ba4\u51fa\u4f60\uff0c\u5e76\u7ef4\u62a4\u6210\u5458\u540d\u5355\u3002",
+  "Saves and shares every change through Git, a few seconds after you make it.": "\u6bcf\u6b21\u4fee\u6539\u51e0\u79d2\u540e\u5c31\u901a\u8fc7 Git \u4fdd\u5b58\u5e76\u5171\u4eab\u3002",
+  "Splits the file list into panes for people and a pane for agents.": "\u628a\u6587\u4ef6\u5217\u8868\u5206\u6210\u7ed9\u4eba\u7528\u7684\u680f\u548c\u7ed9\u667a\u80fd\u4f53\u7528\u7684\u680f\u3002",
+  "Tasks, the pages waiting for review and the team's decisions.": "\u4efb\u52a1\u3001\u7b49\u5f85\u5ba1\u9605\u7684\u9875\u9762\u548c\u56e2\u961f\u7684\u51b3\u7b56\u3002",
+  "Tells you what needs you and what changed.": "\u544a\u8bc9\u4f60\u54ea\u4e9b\u4e8b\u9700\u8981\u4f60\uff0c\u54ea\u4e9b\u5185\u5bb9\u53d1\u751f\u4e86\u53d8\u5316\u3002",
+  "Threads on any passage of a page.": "\u5728\u9875\u9762\u7684\u4efb\u610f\u6bb5\u843d\u4e0a\u5c55\u5f00\u8ba8\u8bba\u3002",
+  "Proposals that the team votes on.": "\u7531\u56e2\u961f\u6295\u7968\u7684\u63d0\u6848\u3002",
+  "GitHub issues and pull requests next to the notes.": "\u5728\u7b14\u8bb0\u65c1\u67e5\u770b GitHub \u7684\u8bae\u9898\u548c\u62c9\u53d6\u8bf7\u6c42\u3002",
+  "Diagrams in the colors of your theme.": "\u4e0e\u4e3b\u9898\u914d\u8272\u4e00\u81f4\u7684\u56fe\u8868\u3002",
+  "Posts shown as cards.": "\u4ee5\u5361\u7247\u663e\u793a\u7684\u5e16\u5b50\u3002",
+  "Tour finished. Open the getting started guide again from the command palette or Identity's settings.": "\u5bfc\u89c8\u5df2\u5b8c\u6210\u3002\u4e4b\u540e\u53ef\u4ee5\u4ece\u547d\u4ee4\u9762\u677f\u6216 Identity \u7684\u8bbe\u7f6e\u4e2d\u518d\u6b21\u6253\u5f00\u65b0\u624b\u6307\u5357\u3002",
+  "Tour ended. Resume it any time from the getting started guide.": "\u5bfc\u89c8\u5df2\u7ed3\u675f\u3002\u968f\u65f6\u53ef\u4ee5\u4ece\u65b0\u624b\u6307\u5357\u4e2d\u7ee7\u7eed\u3002",
+  "Share the vault, or work alone for now": "\u5171\u4eab\u8fd9\u4e2a\u5e93\uff0c\u6216\u8005\u5148\u4e00\u4e2a\u4eba\u4f7f\u7528",
+  "You work alone for now. Orbit Sync can share the vault later; its settings tell how.": "\u4f60\u76ee\u524d\u4e00\u4e2a\u4eba\u4f7f\u7528\u3002\u4ee5\u540e\u53ef\u4ee5\u7528 Orbit Sync \u5171\u4eab\u8fd9\u4e2a\u5e93\uff0c\u5b83\u7684\u8bbe\u7f6e\u4e2d\u6709\u8bf4\u660e\u3002",
+  "Orbit Sync shares the vault through a Git repository that your team can reach. You can also work alone for now and share it later.": "Orbit Sync \u901a\u8fc7\u4e00\u4e2a\u56e2\u961f\u90fd\u80fd\u8bbf\u95ee\u7684 Git \u4ed3\u5e93\u5171\u4eab\u8fd9\u4e2a\u5e93\u3002\u4f60\u4e5f\u53ef\u4ee5\u5148\u4e00\u4e2a\u4eba\u4f7f\u7528\uff0c\u4ee5\u540e\u518d\u5171\u4eab\u3002",
+  "Work alone for now": "\u5148\u4e00\u4e2a\u4eba\u4f7f\u7528",
+  "Invite your team": "\u9080\u8bf7\u4f60\u7684\u56e2\u961f",
+  "Give your teammates access to the vault's Git repository; each of them runs the installer and opens the vault, and Orbit adds them to the team.": "\u7ed9\u961f\u53cb\u5f00\u901a\u8fd9\u4e2a\u5e93\u7684 Git \u4ed3\u5e93\u7684\u8bbf\u95ee\u6743\u9650\uff1b\u4ed6\u4eec\u5404\u81ea\u8fd0\u884c\u5b89\u88c5\u7a0b\u5e8f\u5e76\u6253\u5f00\u8fd9\u4e2a\u5e93\uff0cOrbit \u5c31\u4f1a\u628a\u4ed6\u4eec\u52a0\u5165\u56e2\u961f\u3002",
+  "A short tour": "\u7b80\u77ed\u5bfc\u89c8",
+  "{seen} of {total} stops seen. The tour points at each part of the interface; you can try it, step back or end the tour at any time.": "\u5df2\u770b\u8fc7 {total} \u5904\u4e2d\u7684 {seen} \u5904\u3002\u5bfc\u89c8\u4f1a\u9010\u4e00\u6307\u51fa\u754c\u9762\u7684\u5404\u4e2a\u90e8\u5206\uff1b\u4f60\u53ef\u4ee5\u968f\u65f6\u52a8\u624b\u8bd5\u8bd5\u3001\u8fd4\u56de\u4e0a\u4e00\u6b65\u6216\u7ed3\u675f\u5bfc\u89c8\u3002",
+  "Resume the tour": "\u7ee7\u7eed\u5bfc\u89c8",
+  "Show me around": "\u5e26\u6211\u770b\u770b",
+  "Welcome to the team. {product} is already set up in this vault; these steps get you started.": "\u6b22\u8fce\u52a0\u5165\u56e2\u961f\u3002\u8fd9\u4e2a\u5e93\u5df2\u7ecf\u914d\u7f6e\u597d\u4e86 {product}\uff0c\u6309\u4e0b\u9762\u7684\u6b65\u9aa4\u5373\u53ef\u4e0a\u624b\u3002",
+  "{product} turns this vault into a workspace for a team: tasks, reviews, decisions, comments and notifications that travel with the notes through Git.": "{product} \u628a\u8fd9\u4e2a\u5e93\u53d8\u6210\u56e2\u961f\u7684\u5de5\u4f5c\u7a7a\u95f4\uff1a\u4efb\u52a1\u3001\u5ba1\u9605\u3001\u51b3\u7b56\u3001\u8bc4\u8bba\u548c\u901a\u77e5\u90fd\u968f\u7b14\u8bb0\u4e00\u8d77\u901a\u8fc7 Git \u540c\u6b65\u3002",
+  "Everything {product} offers, and where to find it.": "{product} \u63d0\u4f9b\u7684\u6240\u6709\u529f\u80fd\uff0c\u4ee5\u53ca\u5b83\u4eec\u5728\u54ea\u91cc\u3002",
+  "What arrived": "\u5df2\u5b89\u88c5\u7684\u63d2\u4ef6",
+  "An update of the plugins is waiting; it installs as soon as you close this guide.": "\u6709\u63d2\u4ef6\u66f4\u65b0\u5728\u7b49\u5f85\uff1b\u5173\u95ed\u8fd9\u4e2a\u6307\u5357\u540e\u4f1a\u7acb\u5373\u5b89\u88c5\u3002",
+  "Your first steps": "\u4f60\u7684\u7b2c\u4e00\u6b65",
+  "Done": "\u5df2\u5b8c\u6210",
+  "Information": "\u8bf4\u660e",
+  "The guide and the tour that a new member sees on the first start; open them again here at any time.": "\u65b0\u6210\u5458\u7b2c\u4e00\u6b21\u542f\u52a8\u65f6\u770b\u5230\u7684\u6307\u5357\u548c\u5bfc\u89c8\uff1b\u53ef\u4ee5\u968f\u65f6\u5728\u8fd9\u91cc\u518d\u6b21\u6253\u5f00\u3002",
+  "Open the guide": "\u6253\u5f00\u6307\u5357",
+  "Show me around: a tour of the interface": "\u5e26\u6211\u770b\u770b\uff1a\u754c\u9762\u5bfc\u89c8",
+  "Orbit in Obsidian Team": "Orbit in Obsidian \u56e2\u961f\u534f\u4f5c\u7248",
 };
 
 },
@@ -29119,6 +33770,13 @@ module.exports = Object.assign(
     "Mentions & requests": "\u63d0\u53ca",
     "Decisions": "\u51b3\u7b56",
     "Posts": "\u8ba8\u8bba",
+    "Discussions": "\u8ba8\u8bba",
+    "Message board": "\u7559\u8a00\u677f",
+    "Announcement": "\u516c\u544a",
+    "Message": "\u7559\u8a00",
+    "To everyone": "\u53d1\u7ed9\u6240\u6709\u4eba",
+    "To you": "\u53d1\u7ed9\u4f60",
+    "To you and {count} others": "\u53d1\u7ed9\u4f60\u548c\u53e6\u5916 {count} \u4eba",
     "Mentions": "\u63d0\u53ca",
     "Mention": "\u63d0\u53ca",
     "Request": "\u8bf7\u6c42",
@@ -29212,7 +33870,19 @@ module.exports = Object.assign(
     "You do not have permission to edit this item.": "\u4f60\u6ca1\u6709\u6b64\u6761\u76ee\u7684\u7f16\u8f91\u6743\u9650\u3002",
     "Only the owner can change permissions.": "\u53ea\u6709\u6240\u6709\u8005\u53ef\u4ee5\u4fee\u6539\u6743\u9650\u3002",
     "Enable Orbit Decisions to open this decision.": "\u8bf7\u542f\u7528 Orbit Decisions \u4ee5\u6253\u5f00\u8fd9\u9879\u51b3\u7b56\u3002",
-    "This item changed during your action. Review it before deleting.": "\u64cd\u4f5c\u671f\u95f4\u8be5\u5185\u5bb9\u5df2\u6709\u6539\u52a8\u3002\u8bf7\u5148\u67e5\u770b\u6700\u65b0\u5185\u5bb9\u518d\u5220\u9664\u3002"
+    "This item changed during your action. Review it before deleting.": "\u64cd\u4f5c\u671f\u95f4\u8be5\u5185\u5bb9\u5df2\u6709\u6539\u52a8\u3002\u8bf7\u5148\u67e5\u770b\u6700\u65b0\u5185\u5bb9\u518d\u5220\u9664\u3002",
+    "Written by the agent {agent} for @{login}": "\u7531\u667a\u80fd\u4f53 {agent} \u4ee3 @{login} \u64b0\u5199",
+    "Written by the agent {agent}": "\u7531\u667a\u80fd\u4f53 {agent} \u64b0\u5199",
+    "Written by an agent for @{login}": "Agent \u4ee3 @{login} \u64b0\u5199",
+    "Written by an agent": "Agent \u64b0\u5199",
+    "Archive": "\u5f52\u6863",
+    "Deleted": "\u5df2\u5220\u9664",
+    "Restored": "\u5df2\u6062\u590d",
+    "Page archived": "\u9875\u9762\u5df2\u5f52\u6863",
+    "Page deleted": "\u9875\u9762\u5df2\u5220\u9664",
+    "Page restored": "\u9875\u9762\u5df2\u6062\u590d",
+    "{state}: {path}": "{state}\uff1a{path}",
+    "Update Orbit Comments to use this request.": "\u8bf7\u5148\u66f4\u65b0 Orbit Comments\uff0c\u518d\u4f7f\u7528\u6b64\u8bf7\u6c42\u3002"
   },
 );
 
@@ -29279,7 +33949,8 @@ const props = __orbitUse("orbit-collab-core/properties.js");
 const { GitHistory, gitBinary } = __orbitUse("orbit-collab-core/git-history.js");
 const { t } = __orbitUse("orbit-core/runtime/i18n.js");
 const { isReviewDecision } = __orbitUse("orbit-core/collab/core-constants.js");
-const { reviewState, reviewersOf, legacyReview, legacyPatch, readCallout, reviewRequester, waitsFor, canStepReview, bannerLine, withBanner, MOVES, VERDICTS, OPTIONS } = __orbitUse("orbit-collab-core/review-state.js");
+const { reviewState, reviewersOf, legacyReview, legacyPatch, readCallout, reviewRequester, waitsFor, canStepReview, bannerLine, withBanner, MOVES, VERDICTS, OPTIONS, HELD_VERDICT_TEXT } = __orbitUse("orbit-collab-core/review-state.js");
+const { heldBallotsOf } = __orbitUse("orbit-core/collab/decisions-tally.js");
 
 const titleOf = path => String(path).split("/").at(-1).replace(/\.md$/i, "");
 const normalizeText = text => String(text ?? "").replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
@@ -29424,7 +34095,9 @@ class ReviewService {
     const callout = this.callouts.get(file.path);
     if (callout === null && !legacyReview(frontmatter)) return null;
     const decision = this.decisionOf(file.path, frontmatter, byPage);
-    const info = reviewState(frontmatter, { decision, ballots: decision ? this.ballotsOf(decision) : [], callout });
+    let held = 0;
+    try { held = decision ? heldBallotsOf(this.plugin.api?.held?.(), decision.id) : 0; } catch { held = 0; }
+    const info = reviewState(frontmatter, { decision, ballots: decision ? this.ballotsOf(decision) : [], callout, held });
     if (!info) return null;
     info.authors = info.authors.filter(login => login !== props.AGENT_ID);
     const actor = this.plugin.getActor();
@@ -29441,7 +34114,7 @@ class ReviewService {
     const canRevise = Boolean(actor) && !hardBlocked && canStepReview({ ...info, state: "changes-requested" }, "revised", actor, { requester, canEditPage });
     const canRequest = Boolean(actor) && !hardBlocked && (canReview || canRevise || canEditPage);
     return { path: file.path, title: titleOf(file.path), ...info, callout: callout?.type || "", updated: file.stat?.mtime || 0, canReview, canRevise, canRequest, requester,
-      waiting: waitsFor(info, actor, requester), next: MOVES[info.state].filter(to => !hardBlocked && canStepReview(info, to, actor, { requester, canEditPage })) };
+      waiting: waitsFor(info, actor, requester), next: info.incomplete ? [] : MOVES[info.state].filter(to => !hardBlocked && canStepReview(info, to, actor, { requester, canEditPage })) };
   }
   list() {
     const rows = [], byPage = this.decisionsByPage();
@@ -29487,6 +34160,7 @@ class ReviewService {
     await this.settleEditors(file, raw);
     const info = this.describe(file, parsed.frontmatter);
     if (!info) throw new Error(t("This page is not under review."));
+    if (info.incomplete) throw new Error(t(HELD_VERDICT_TEXT));
     if (expected && info.state !== expected) throw new Error(t("This review changed. Review the page again before choosing."));
     if (!MOVES[info.state].includes(to)) throw new Error(t("This review step is not available now."));
     if (!info.next.includes(to)) throw new Error(t(VERDICTS.includes(to) ? "Only the page's reviewers can approve, request changes or reopen it." : "You cannot edit this page."));
@@ -29697,6 +34371,7 @@ function refusal(path, reason) {
 }
 const CONTRIBUTION_DELAY = 1500;
 const TRACKED_TTL_MS = 5000;
+const FOCUS_RETURN_MS = 3000;
 const foldPath = value => String(value ?? "").normalize("NFC").toLowerCase();
 const accessBlocks = verdict => Boolean(verdict && !verdict.ok && (verdict.enforced || verdict.reason === "loading" || verdict.reason === "protected"));
 const accessDocOf = fm => ({ owner: documentOwner(fm) || "", permission: fm.orbit_permission || "team", editors: documentLogins(fm.orbit_editors), assignees: documentLogins(fm.orbit_assignees) });
@@ -29721,6 +34396,12 @@ function finalCallout(text, result, final) {
   const next = recolor(result.text, info.state, info.decisionId);
   if (next === result.text) return result;
   return { ...result, text: next, changed: next !== text, changes: [...result.changes, { key: null, what: "callout" }] };
+}
+function focusControl(control) {
+  const button = control.querySelector(":scope > button.orbit-person") || control.querySelector("button.orbit-person") || control.querySelector("button");
+  if (!button) return false;
+  button.focus({ preventScroll: true });
+  return button.ownerDocument.activeElement === button;
 }
 function newPage(properties, actor) {
   const page = props.pageProperties(actor);
@@ -30303,8 +34984,15 @@ class IdentityExtension {
     this.plugin.registerEvent(this.app.workspace.on("orbit-collab:changed", () => this.queueDecorate()));
     this.plugin.registerEvent(this.app.workspace.on("orbit-language:changed", () => this.queueDecorate()));
     this.observer = new MutationObserver(records => {
-      if (records.some(record => [...record.addedNodes].some(node => node.nodeType === 1 && !node.closest?.(".orbit-author-control, .orbit-person, .orbit-mention-live") && !node.classList?.contains("orbit-author-control")))) this.queueDecorate();
+      const views = new Set();
+      for (const record of records) {
+        if (![...record.addedNodes].some(node => node.nodeType === 1 && !node.closest?.(".orbit-author-control, .orbit-person, .orbit-mention-live") && !node.classList?.contains("orbit-author-control"))) continue;
+        const view = this.observedViews.get(record.target.closest?.(".metadata-container, .view-header-title-container") || record.target);
+        if (view) views.add(view);
+      }
+      for (const view of views) this.decorateView(view);
     });
+    this.observedViews = new WeakMap();
     this.observed = new WeakSet();
     this.queueDecorate();
   }
@@ -30929,79 +35617,156 @@ class IdentityExtension {
   decorate() {
     if (this.disposed) return;
     this.refreshMentions?.();
-    for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
-      const view = leaf.view;
-      if (!(view instanceof MarkdownView) || !view.file || !this.allowed(view.file.path)) {
-        view.containerEl?.querySelectorAll(".orbit-author-control").forEach(el => el.remove());
-        view.containerEl?.querySelectorAll(".orbit-property-person").forEach(el => el.classList.remove("orbit-property-person"));
-        continue;
+    for (const leaf of this.app.workspace.getLeavesOfType("markdown")) this.decorateView(leaf.view);
+  }
+  shownFrontmatter(view) {
+    const doc = view.editor?.cm?.state?.doc;
+    let text = null;
+    if (doc && typeof doc.sliceString === "function") { const end = frontmatterEnd(doc); text = end ? doc.sliceString(0, end) : ""; }
+    else if (typeof view.getViewData === "function") { const data = view.getViewData(); if (typeof data === "string") { const end = textFrontmatterEnd(data); text = end ? data.slice(0, end) : ""; } }
+    if (typeof text === "string") { const read = props.parse(text); if (!read.refused) return read.frontmatter; }
+    return this.app.metadataCache.getFileCache(view.file)?.frontmatter || {};
+  }
+  decorateView(view) {
+    if (this.disposed || !view) return;
+    if (!(view instanceof MarkdownView) || !view.file || !this.allowed(view.file.path)) {
+      view.containerEl?.querySelectorAll(".orbit-author-control").forEach(el => el.remove());
+      view.containerEl?.querySelectorAll(".orbit-property-person").forEach(el => el.classList.remove("orbit-property-person"));
+      return;
+    }
+    const path = view.file.path; const fm = this.shownFrontmatter(view);
+    const authors = documentAuthors(fm), members = this.plugin.api.getMembers();
+    const actor = this.plugin.getActor();
+    const docPolicy = documentPolicy(fm, "team");
+    const accessVerdict = this.plugin.access?.can?.("edit", path, {
+      actor,
+      doc: { ...docPolicy.values, assignees: docPolicy.assignees },
+    });
+    const blockedByAccess = Boolean(
+      accessVerdict && !accessVerdict.ok
+      && (accessVerdict.enforced || ["loading", "protected", "unknown"].includes(accessVerdict.reason)),
+    );
+    const editable = !blockedByAccess && canEdit(docPolicy, actor);
+    const failed = error => this.plugin.notifyError(error);
+    const root = view.containerEl;
+    const fields = this.personFields(path, fm, { actor, editable, authors, members, root });
+    const revision = JSON.stringify([path, fields.map(field => [field.key, field.values, field.editable]), language(), members.map(member => member.id)]);
+    const renderAuthors = parent => this.renderPeople(parent, fields[0], members, failed);
+    this.watchKeys(view.metadataEditor?.containerEl || root.querySelector(".metadata-container"));
+    for (const target of [view.metadataEditor?.containerEl || root.querySelector(".metadata-container"), root.querySelector(".view-header-title-container")]) {
+      if (!target) continue;
+      this.observedViews?.set(target, view);
+      if (!this.observer || this.observed.has(target)) continue;
+      this.observed.add(target); this.observer.observe(target, { childList: true, subtree: true });
+    }
+    for (const wrap of root.querySelectorAll(".orbit-mention[data-orbit-login]")) this.renderMention(wrap, wrap.dataset.orbitLogin);
+    for (const wrap of root.querySelectorAll(".orbit-mention[data-orbit-all]")) this.renderBroadcast(wrap);
+    const placed = fields.flatMap(field => [...root.querySelectorAll(field.rows)].map(row => ({ row, field })));
+    for (const row of root.querySelectorAll(".orbit-property-person")) {
+      if (placed.some(item => item.row === row)) continue;
+      row.classList.remove("orbit-property-person");
+      row.querySelectorAll(".orbit-author-control").forEach(el => el.remove());
+    }
+    let found = false;
+    const active = root.ownerDocument.activeElement;
+    for (const { row, field } of placed) {
+      const value = row.querySelector(".metadata-property-value"); if (!value) continue;
+      if (field.key === "Author") found = true;
+      let control = value.querySelector(":scope > .orbit-author-control");
+      const focused = Boolean(active && value.contains(active) && !control?.contains(active));
+      const inside = Boolean(active && control?.contains(active));
+      row.classList.add("orbit-property-person");
+      if (!control) { control = value.ownerDocument.createElement("span"); control.className = "orbit-author-control"; value.appendChild(control); }
+      control.setAttribute("role", "group"); control.setAttribute("aria-label", field.key);
+      if (control.dataset.member !== revision) {
+        control.replaceChildren(); control.dataset.member = revision;
+        this.renderPeople(control, field, members, failed);
+        if (inside) focusControl(control);
       }
-      const path = view.file.path; const fm = this.app.metadataCache.getFileCache(view.file)?.frontmatter || {};
-      const authors = documentAuthors(fm), members = this.plugin.api.getMembers();
-      const actor = this.plugin.getActor();
-      const docPolicy = documentPolicy(fm, "team");
-      const accessVerdict = this.plugin.access?.can?.("edit", path, {
-        actor,
-        doc: { ...docPolicy.values, assignees: docPolicy.assignees },
-      });
-      const blockedByAccess = Boolean(
-        accessVerdict && !accessVerdict.ok
-        && (accessVerdict.enforced || ["loading", "protected", "unknown"].includes(accessVerdict.reason)),
-      );
-      const editable = !blockedByAccess && canEdit(docPolicy, actor);
-      const failed = error => this.plugin.notifyError(error);
-      const fields = this.personFields(path, fm, { actor, editable, authors, members });
-      const revision = JSON.stringify([path, fields.map(field => [field.key, field.values, field.editable]), language(), members.map(member => member.id)]);
-      const renderAuthors = parent => this.renderPeople(parent, fields[0], members, failed);
-      const root = view.containerEl;
-      for (const target of [view.metadataEditor?.containerEl || root.querySelector(".metadata-container"), root.querySelector(".view-header-title-container")]) {
-        if (!target || !this.observer || this.observed.has(target)) continue;
-        this.observed.add(target); this.observer.observe(target, { childList: true, subtree: true });
-      }
-      for (const wrap of root.querySelectorAll(".orbit-mention[data-orbit-login]")) this.renderMention(wrap, wrap.dataset.orbitLogin);
-      for (const wrap of root.querySelectorAll(".orbit-mention[data-orbit-all]")) this.renderBroadcast(wrap);
-      const placed = fields.flatMap(field => [...root.querySelectorAll(field.rows)].map(row => ({ row, field })));
-      for (const row of root.querySelectorAll(".orbit-property-person")) {
-        if (placed.some(item => item.row === row)) continue;
-        row.classList.remove("orbit-property-person");
-        row.querySelectorAll(".orbit-author-control").forEach(el => el.remove());
-      }
-      let found = false;
-      for (const { row, field } of placed) {
-        const value = row.querySelector(".metadata-property-value"); if (!value) continue;
-        if (field.key === "Author") found = true;
-        row.classList.add("orbit-property-person");
-        let control = value.querySelector(":scope > .orbit-author-control");
-        if (!control) { control = value.ownerDocument.createElement("span"); control.className = "orbit-author-control"; value.appendChild(control); }
-        if (control.dataset.member !== revision) {
-          control.replaceChildren(); control.dataset.member = revision;
-          this.renderPeople(control, field, members, failed);
-        }
-      }
-      const header = root.querySelector(".view-header-title-container"); if (!header) continue;
-      let badge = header.querySelector(":scope > .orbit-author-control");
-      if (!badge) { badge = header.ownerDocument.createElement("span"); badge.className = "orbit-author-control"; header.appendChild(badge); }
-      badge.hidden = found;
-      if (badge.dataset.member !== revision) {
-        badge.replaceChildren(); badge.dataset.member = revision;
-        renderAuthors(badge);
-      }
+      if (focused) focusControl(control);
+    }
+    this.applyFocusReturn(root);
+    const header = root.querySelector(".view-header-title-container"); if (!header) return;
+    let badge = header.querySelector(":scope > .orbit-author-control");
+    if (!badge) { badge = header.ownerDocument.createElement("span"); badge.className = "orbit-author-control"; header.appendChild(badge); }
+    badge.hidden = found;
+    if (badge.dataset.member !== revision) {
+      badge.replaceChildren(); badge.dataset.member = revision;
+      renderAuthors(badge);
     }
   }
-  personFields(path, fm, { actor, editable, authors, members }) {
+  watchKeys(container) {
+    if (!container) return;
+    this.keyContainers ??= new Map();
+    for (const [el, handler] of this.keyContainers) {
+      if (el.isConnected) continue;
+      el.removeEventListener("keydown", handler, true);
+      this.keyContainers.delete(el);
+    }
+    if (this.keyContainers.has(container)) return;
+    const handler = event => {
+      if (event.isComposing || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+      const target = event.target, row = target?.closest?.(".metadata-property.orbit-property-person");
+      if (!row) return;
+      const control = row.querySelector(".metadata-property-value > .orbit-author-control");
+      if (!control) return;
+      const done = () => { event.preventDefault(); event.stopPropagation(); };
+      const into = event.key === "Enter" || (event.key === "Tab" && !event.shiftKey);
+      if (target.classList?.contains("metadata-property-key-input")) {
+        if (into && focusControl(control)) done();
+        return;
+      }
+      const buttons = [...control.querySelectorAll("button")].filter(button => !button.disabled && button.getClientRects().length > 0);
+      if (target === row) {
+        if (event.key === "Tab" && !event.shiftKey && buttons.length) { buttons[0].focus({ preventScroll: true }); done(); }
+        else if ((event.key === "Enter" || event.key === " ") && focusControl(control)) done();
+        return;
+      }
+      if (!control.contains(target)) return;
+      const at = buttons.indexOf(target);
+      if (event.key === "Escape") { row.focus({ preventScroll: true }); done(); return; }
+      if (event.key === "Tab") {
+        const next = buttons[at + (event.shiftKey ? -1 : 1)];
+        if (next) { next.focus({ preventScroll: true }); done(); }
+        else if (event.shiftKey) { row.focus({ preventScroll: true }); done(); }
+        return;
+      }
+      if ((event.key === "Enter" || event.key === " ") && at >= 0) { done(); target.click(); }
+    };
+    container.addEventListener("keydown", handler, true);
+    this.keyContainers.set(container, handler);
+  }
+  returnFocusTo(root, rows) {
+    this.focusReturn = { root, rows, until: Date.now() + FOCUS_RETURN_MS };
+    this.applyFocusReturn(root);
+  }
+  applyFocusReturn(root) {
+    const wanted = this.focusReturn;
+    if (!wanted || wanted.root !== root) return;
+    const doc = root.ownerDocument, active = doc.activeElement;
+    const waiting = !active || active === doc.body || Boolean(active.closest?.(".modal-container, .orbit-author-control"));
+    if (Date.now() > wanted.until || !waiting) { this.focusReturn = null; return; }
+    if (active && active !== doc.body) return;
+    const control = root.querySelector(wanted.rows.split(", ").map(row => `${row} .orbit-author-control`).join(", "));
+    if (control && focusControl(control)) this.focusReturn = null;
+  }
+  personFields(path, fm, { actor, editable, authors, members, root = null }) {
     const owner = documentOwner(fm), admin = Boolean(this.plugin.isAdmin?.(actor));
     const ownerEditable = editable !== false && Boolean(actor) && (admin || owner === actor || (!owner && authors.includes(actor)));
     const reviewers = reviewersOf(fm), label = login => login === props.AGENT_ID ? t("Agent") : members.find(member => member.id === login)?.label;
     const row = (...keys) => keys.map(key => `.metadata-property[data-property-key="${key}" i]`).join(", ");
+    const rows = { Author: row(has(fm, "Author") ? "Author" : "orbit_author"), Reviewer: row(has(fm, "Reviewer") || !has(fm, "orbit_reviewers") ? "Reviewer" : "orbit_reviewers"), Owner: row(has(fm, "Owner") || !has(fm, "orbit_owner") ? "Owner" : "orbit_owner") };
+    const back = key => ({ onClosed: () => { if (root) this.returnFocusTo(root, rows[key]); } });
+    const keep = key => () => { if (root) this.returnFocusTo(root, rows[key]); };
     return [
-      { key: "Author", rows: row(has(fm, "Author") ? "Author" : "orbit_author"), values: authors, label, editable, multi: true,
-        choose: () => pickMembers(this.app, authors, selected => this.setAuthors(path, { set: selected }), { extra: [{ id: props.AGENT_ID, label: t("Agent") }] }),
-        remove: login => this.setAuthors(path, { remove: [login] }), emptyLabel: t("Choose document authors"), none: t("No document authors"), removeLabel: "Remove {name} from the document authors" },
-      { key: "Reviewer", rows: row(has(fm, "Reviewer") || !has(fm, "orbit_reviewers") ? "Reviewer" : "orbit_reviewers"), values: reviewers, label, editable, multi: true,
-        choose: () => pickMembers(this.app, reviewers, selected => this.setReviewers(path, selected)),
-        remove: login => this.setReviewers(path, reviewers.filter(id => id !== login)), emptyLabel: t("Choose reviewers"), none: t("No reviewers"), removeLabel: "Remove {name} from the reviewers" },
-      { key: "Owner", rows: row(has(fm, "Owner") || !has(fm, "orbit_owner") ? "Owner" : "orbit_owner"), values: owner ? [owner] : [], label, editable: ownerEditable, multi: false,
-        choose: () => pickMember(this.app, login => this.setOwner(path, login)), remove: null, emptyLabel: t("Choose the owner"), none: t("No owner"), removeLabel: "" },
+      { key: "Author", rows: rows.Author, values: authors, label, editable, multi: true,
+        choose: () => pickMembers(this.app, authors, selected => this.setAuthors(path, { set: selected }), { extra: [{ id: props.AGENT_ID, label: t("Agent") }], ...back("Author") }),
+        remove: login => this.setAuthors(path, { remove: [login] }), keep: keep("Author"), emptyLabel: t("Choose document authors"), none: t("No document authors"), removeLabel: "Remove {name} from the document authors" },
+      { key: "Reviewer", rows: rows.Reviewer, values: reviewers, label, editable, multi: true,
+        choose: () => pickMembers(this.app, reviewers, selected => this.setReviewers(path, selected), back("Reviewer")),
+        remove: login => this.setReviewers(path, reviewers.filter(id => id !== login)), keep: keep("Reviewer"), emptyLabel: t("Choose reviewers"), none: t("No reviewers"), removeLabel: "Remove {name} from the reviewers" },
+      { key: "Owner", rows: rows.Owner, values: owner ? [owner] : [], label, editable: ownerEditable, multi: false,
+        choose: () => pickMember(this.app, login => this.setOwner(path, login), false, back("Owner")), remove: null, emptyLabel: t("Choose the owner"), none: t("No owner"), removeLabel: "" },
     ];
   }
   renderPeople(parent, field, members, failed) {
@@ -31011,7 +35776,7 @@ class IdentityExtension {
       if (!field.editable || !field.remove) continue;
       const remove = parent.ownerDocument.createElement("button"); remove.type = "button"; remove.className = "orbit-author-remove"; remove.textContent = "\u00d7";
       remove.title = t(field.removeLabel, { name: field.label(login) || login }); remove.setAttribute("aria-label", remove.title);
-      remove.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); void field.remove(login).catch(failed); });
+      remove.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); field.keep?.(); void field.remove(login).catch(failed); });
       chip.appendChild(remove);
     }
     if (field.editable) renderPerson(parent, "", { onClick: field.choose, emptyLabel: field.emptyLabel });
@@ -31084,6 +35849,8 @@ class IdentityExtension {
     this.contributions.clear(); for (const stop of [...(this.templateWatches?.values() || [])]) stop();
     if (this.app.vault.create === this.wrappedCreate) this.app.vault.create = this.originalCreate;
     this.localCreates.clear(); this.observer?.disconnect(); this.refreshMentions?.(); this.mentionViews?.clear(); this.plugin.workspaceService.dispose();
+    for (const [el, handler] of this.keyContainers || []) el.removeEventListener("keydown", handler, true);
+    this.keyContainers?.clear(); this.focusReturn = null;
     this.app.workspace.containerEl?.querySelectorAll(".orbit-author-control").forEach(el => el.remove());
     this.app.workspace.containerEl?.querySelectorAll(".orbit-property-person").forEach(el => el.classList.remove("orbit-property-person"));
   }
@@ -31261,25 +36028,26 @@ function createdKey(record) {
 }
 const TASK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const INVALID_FIELD_TEXT = Object.freeze({ title: "Invalid title.", description: "Invalid description.", project: "Invalid project.", cycle: "Invalid cycle.", due: "Invalid due.", decisionId: "Invalid decisionId.", note: "Invalid note.", labels: "Invalid labels.", blockedBy: "Invalid blockedBy." });
+const invalidPatch = message => Object.assign(new Error(message), { code: "INVALID_ARGUMENT" });
 function validateTaskPatch(patch) {
-  if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).some(k => ![...Object.keys(MAP), "assignee", "assignees", "note", "links", "mentions"].includes(k))) throw new Error("Unsupported native task field.");
-  if (patch.mentions !== undefined && (!Array.isArray(patch.mentions) || patch.mentions.length > 100 || patch.mentions.some(id => typeof id !== "string" || !TASK_ID.test(id)) || new Set(patch.mentions).size !== patch.mentions.length)) throw new Error("Link up to 100 distinct mentions.");
-  if (patch.links !== undefined && (!Array.isArray(patch.links) || patch.links.length > 20 || patch.links.some(path => !safeNotePath(path)) || new Set(patch.links).size !== patch.links.length)) throw new Error("Link up to 20 distinct Markdown notes outside private and archive folders.");
-  for (const key of ["title", "description", "project", "cycle", "due", "decisionId", "note"]) if (patch[key] !== undefined && (typeof patch[key] !== "string" || patch[key].length > (key === "description" ? 10000 : 1024) || patch[key].includes("\0"))) throw new Error(INVALID_FIELD_TEXT[key]);
-  if (patch.title !== undefined && (!patch.title.trim() || patch.title.length > 300 || /[\r\n]/.test(patch.title))) throw new Error("Enter a title of 1\u2013300 characters on one line.");
-  if (patch.status !== undefined && !STATUSES.includes(patch.status)) throw new Error("Unknown status.");
-  if (patch.priority !== undefined && !PRIORITIES.includes(patch.priority)) throw new Error("Unknown priority.");
-  if (patch.permission !== undefined && !["team", "participants", "owner"].includes(patch.permission)) throw new Error("Unknown permission.");
-  if (patch.editors !== undefined && (!Array.isArray(patch.editors) || patch.editors.length > 100 || patch.editors.some(login => !validLogin(login)))) throw new Error("Invalid editors.");
-  if (patch.parentId !== undefined && patch.parentId !== "" && !TASK_ID.test(patch.parentId)) throw new Error("Invalid parentId.");
-  if (patch.assignees !== undefined && (!Array.isArray(patch.assignees) || patch.assignees.length > 100 || patch.assignees.some(v => !validLogin(v)))) throw new Error("Invalid assignees.");
-  if (patch.assignee !== undefined && patch.assignee !== "" && !validLogin(patch.assignee)) throw new Error("Invalid assignee.");
-  if (patch.rank !== undefined && !Number.isFinite(patch.rank)) throw new Error("Invalid rank.");
-  if (patch.archived !== undefined && typeof patch.archived !== "boolean") throw new Error("Invalid archived value.");
-  if (patch.related !== undefined && (!Array.isArray(patch.related) || patch.related.length > 100 || patch.related.some(id => typeof id !== "string" || !TASK_ID.test(id)) || new Set(patch.related).size !== patch.related.length)) throw new Error("Relate up to 100 distinct tasks.");
-  for (const key of ["labels", "blockedBy"]) if (patch[key] !== undefined && (!Array.isArray(patch[key]) || patch[key].length > 100 || patch[key].some(v => typeof v !== "string" || v.length > 100))) throw new Error(INVALID_FIELD_TEXT[key]);
-  if (patch.note && !safePath(patch.note)) throw new Error("Use a safe Markdown related-note path.");
-  if (patch.due && (!/^\d{4}-\d\d-\d\d$/.test(patch.due) || Number.isNaN(Date.parse(patch.due)) || new Date(patch.due).toISOString().slice(0, 10) !== patch.due)) throw new Error("Use a valid YYYY-MM-DD due date.");
+  if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).some(k => ![...Object.keys(MAP), "assignee", "assignees", "note", "links", "mentions"].includes(k))) throw invalidPatch("Unsupported native task field.");
+  if (patch.mentions !== undefined && (!Array.isArray(patch.mentions) || patch.mentions.length > 100 || patch.mentions.some(id => typeof id !== "string" || !TASK_ID.test(id)) || new Set(patch.mentions).size !== patch.mentions.length)) throw invalidPatch("Link up to 100 distinct mentions.");
+  if (patch.links !== undefined && (!Array.isArray(patch.links) || patch.links.length > 20 || patch.links.some(path => !safeNotePath(path)) || new Set(patch.links).size !== patch.links.length)) throw invalidPatch("Link up to 20 distinct Markdown notes outside private and archive folders.");
+  for (const key of ["title", "description", "project", "cycle", "due", "decisionId", "note"]) if (patch[key] !== undefined && (typeof patch[key] !== "string" || patch[key].length > (key === "description" ? 10000 : 1024) || patch[key].includes("\0"))) throw invalidPatch(INVALID_FIELD_TEXT[key]);
+  if (patch.title !== undefined && (!patch.title.trim() || patch.title.length > 300 || /[\r\n]/.test(patch.title))) throw invalidPatch("Enter a title of 1\u2013300 characters on one line.");
+  if (patch.status !== undefined && !STATUSES.includes(patch.status)) throw invalidPatch("Unknown status.");
+  if (patch.priority !== undefined && !PRIORITIES.includes(patch.priority)) throw invalidPatch("Unknown priority.");
+  if (patch.permission !== undefined && !["team", "participants", "owner"].includes(patch.permission)) throw invalidPatch("Unknown permission.");
+  if (patch.editors !== undefined && (!Array.isArray(patch.editors) || patch.editors.length > 100 || patch.editors.some(login => !validLogin(login)))) throw invalidPatch("Invalid editors.");
+  if (patch.parentId !== undefined && patch.parentId !== "" && !TASK_ID.test(patch.parentId)) throw invalidPatch("Invalid parentId.");
+  if (patch.assignees !== undefined && (!Array.isArray(patch.assignees) || patch.assignees.length > 100 || patch.assignees.some(v => !validLogin(v)))) throw invalidPatch("Invalid assignees.");
+  if (patch.assignee !== undefined && patch.assignee !== "" && !validLogin(patch.assignee)) throw invalidPatch("Invalid assignee.");
+  if (patch.rank !== undefined && !Number.isFinite(patch.rank)) throw invalidPatch("Invalid rank.");
+  if (patch.archived !== undefined && typeof patch.archived !== "boolean") throw invalidPatch("Invalid archived value.");
+  if (patch.related !== undefined && (!Array.isArray(patch.related) || patch.related.length > 100 || patch.related.some(id => typeof id !== "string" || !TASK_ID.test(id)) || new Set(patch.related).size !== patch.related.length)) throw invalidPatch("Relate up to 100 distinct tasks.");
+  for (const key of ["labels", "blockedBy"]) if (patch[key] !== undefined && (!Array.isArray(patch[key]) || patch[key].length > 100 || patch[key].some(v => typeof v !== "string" || v.length > 100))) throw invalidPatch(INVALID_FIELD_TEXT[key]);
+  if (patch.note && !safePath(patch.note)) throw invalidPatch("Use a safe Markdown related-note path.");
+  if (patch.due && (!/^\d{4}-\d\d-\d\d$/.test(patch.due) || Number.isNaN(Date.parse(patch.due)) || new Date(patch.due).toISOString().slice(0, 10) !== patch.due)) throw invalidPatch("Use a valid YYYY-MM-DD due date.");
 }
 function propertyLines(key, value) {
   try { return serialize({ [key]: value }).split("\n").slice(1, -2); }
@@ -35155,9 +39923,9 @@ const { loginFromEmail } = __orbitUse("orbit-core/runtime/login.js");
 const { frameBatched } = __orbitUse("orbit-core/runtime/schedule.js");
 const { assertPhysicalPath } = __orbitUse("orbit-core/storage/vault-paths.js");
 const { monthFolder } = __orbitUse("orbit-core/storage/store-layout.js");
-const { currentLayout, within, recordAt, recordName } = __orbitUse("orbit-core/collab/store-layout.js");
+const { currentLayout, within, recordAt, recordName, place } = __orbitUse("orbit-core/collab/store-layout.js");
 const coreConst = __orbitUse("orbit-core/collab/core-constants.js");
-const { assertCanEdit } = __orbitUse("orbit-core/collab/permissions.js");
+const { assertCanEdit, canEdit, isAdmin } = __orbitUse("orbit-core/collab/permissions.js");
 const tallyMod = __orbitUse("orbit-core/collab/decisions-tally.js");
 const packMod = __orbitUse("orbit-core/collab/pack.js");
 const { gitIgnores } = __orbitUse("orbit-core/node/git-ignores.js");
@@ -35188,6 +39956,8 @@ const JOURNAL_OPTIONS = Object.freeze([
   "adapter", "actor", "onChange", "externalTask", "externalDocument", "fileStat", "limits", "checkIgnore", "team", "isAdmin",
   "logger", "configDir", "storeEvents", "nextFrame",
 ]);
+const agentIdentity = () => __orbitUse("orbit-core/collab/agent-identity.js");
+const AUTHORS_MANAGED = "Supply changed fields only; owner and authors are managed by identity.";
 const JOURNAL_FILE = /^[0-9a-f-]{36}\.json$/;
 const PACK_FILE = /^[0-9a-f-]{36}(?:\.index)?\.json$/;
 const PACK_TEMPORARY = /^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/;
@@ -35197,6 +39967,15 @@ const NESTED_FLAGS = "Unexpected nested flag folder. Preserve it and inspect bef
 const NESTED_PACKS = "Unexpected nested history pack folder. Preserve it and inspect before writing.";
 const NESTED_ADMIN = "Unexpected nested admin receipt folder.";
 const NESTED_EVENTS = "Unexpected nested journal folder. Preserve it and inspect before writing.";
+const UNEXPECTED_EVENT_NAME = "Unexpected journal filename; keep conflicting files for review.";
+const UNEXPECTED_FLAG_NAME = "Unexpected flag filename; keep it for review.";
+const UNEXPECTED_PACK_NAME = "Unexpected history pack filename; keep it for review.";
+const HELD_NEWER = "Written by a newer Orbit build; update Orbit on this device to read it.";
+const NOT_ENTITLED = "Written in the name of someone who may not change this record; set aside, the record stays as it was.";
+const ADDED_BY_MAX = 100;
+const HELD_REFUSAL = "This item cannot be changed on this device until Orbit is updated or its files are repaired";
+const ENVELOPE_KEYS = new Set(["schema", "id", "entity", "entityId", "actor", "at", "parents", "patch", "admin"]);
+const FLAG_KEYS = new Set(["schema", "id", "actor", "at", "flag", "entities", "choice"]);
 const LEGACY_LISTING = Object.freeze({ allowHiddenRoots: [".orbit-collab"] });
 const INVALID_REFRESH = "Invalid journal refresh: paths must be a list of store paths.";
 const UUID_COLLISION = "UUID collision: no file was overwritten. Retry the action.";
@@ -35210,6 +39989,43 @@ function extensionFlagEnvelope(flag) {
     && flag.entities[0][0] === "decision" && validId("decision", flag.entities[0][1]), "A flag must name exactly one record of a supported kind.");
   ensure(iso(flag.deadline) && Number.isInteger(flag.extensions) && flag.extensions >= 1 && flag.extensions <= MAX_EXTENSIONS, "Invalid extension flag.");
   ensure(["empty", "quorum"].includes(flag.reason) && typeof flag.since === "string" && (flag.since === "" || iso(flag.since)), "Invalid extension flag.");
+}
+
+function safeKey(entity, entityId) {
+  try { return typeof entity === "string" && typeof entityId === "string" && has(FIELDS, entity) && validId(entity, entityId) ? `${entity}/${entityId}` : ""; } catch { return ""; }
+}
+
+function newerEvent(value) {
+  if (!plain(value)) return false;
+  if (Object.keys(value).some((key) => !ENVELOPE_KEYS.has(key))) return true;
+  if (typeof value.schema === "number" && value.schema > VERSION) return true;
+  if (typeof value.entity === "string" && !has(FIELDS, value.entity)) return true;
+  return has(FIELDS, value.entity) && plain(value.patch) && Object.keys(value.patch).some((key) => key !== "owner" && !FIELDS[value.entity].includes(key));
+}
+
+function eventProblem(error, value) {
+  const newer = newerEvent(value);
+  return { kind: newer ? "newer" : "invalid", reason: newer ? HELD_NEWER : String(error?.message || error || "Invalid event."), key: plain(value) ? safeKey(value.entity, value.entityId) : "", actor: plain(value) && typeof value.actor === "string" ? value.actor : "", creation: plain(value) && Array.isArray(value.parents) && value.parents.length === 0 };
+}
+
+function flagProblem(error, value) {
+  const listed = plain(value) && Array.isArray(value.entities) && Array.isArray(value.entities[0]) ? value.entities[0] : [];
+  const newer = plain(value) && (Object.keys(value).some((key) => !FLAG_KEYS.has(key)) || (typeof value.schema === "number" && value.schema > VERSION)
+    || (typeof value.flag === "string" && !has(FLAGGABLE, value.flag)));
+  return { kind: newer ? "newer" : "invalid", reason: newer ? HELD_NEWER : String(error?.message || error || "Invalid record flag."), key: newer ? safeKey(listed[0], listed[1]) : "", actor: plain(value) && typeof value.actor === "string" ? value.actor : "" };
+}
+
+function entitledBy(kind, id, actor, record) {
+  if (kind === "ballot") return Boolean(actor) && actor === (/--([^/]+)$/.exec(id)?.[1] || "");
+  const values = record?.values || {};
+  if (typeof values.owner !== "string" || !values.owner) return true;
+  if (actor === values.owner || isAdmin(actor)) return true;
+  if (kind === "comment" || kind === "reaction") return false;
+  return canEdit({ values }, actor);
+}
+
+function heldProblem(message, kind, key = "", actor = "", creation = false) {
+  return Object.assign(new Error(message), { held: { kind, reason: message, key, actor, creation } });
 }
 
 function gitOutput(basePath, args) {
@@ -35275,6 +40091,7 @@ class Journal {
     this.groups = new Map(); this.loaded = new Map(); this.loose = new Map(); this.rootPaths = new Map(); this.legacyIds = new Set();
     this.packedEvents = new Map(); this.packedTopics = new Map(); this.listings = new WeakMap(); this.packFiles = new Map(); this.coldTopicInfo = new Map();
     this.recordTopics = new Map(); this.warm = new Set();
+    this.heldState = { files: [], records: [], ignored: [] }; this.heldKeys = new Map(); this.heldRefs = new Set(); this.heldLogged = new Set(); this.failedFiles = new Map(); this.heldSignature = "";
     this.stats = { active: 0, hidden: 0, loose: 0, packs: 0 }; this.lastLoose = null;
   }
   serialize(action) {
@@ -35283,6 +40100,12 @@ class Journal {
     return pending;
   }
   errors() { return clone(this.diagnostics); }
+  held() { return clone(this.heldState); }
+  heldRecord(kind, id) { const entry = this.heldIndex?.get(`${kind}/${id}`); return entry ? clone(entry) : null; }
+  assertNotHeld(key) {
+    const entry = this.heldKeys.get(key);
+    ensure(!entry, entry ? `${HELD_REFUSAL}: ${entry.reason}` : "");
+  }
   isAdmin(login) { try { return validLogin(login) && this.adminOf(login) === true; } catch { return false; } }
   authorOf(eventId) {
     const event = this.loaded.get(eventId);
@@ -35471,15 +40294,18 @@ class Journal {
   }
   async loadInner(request = null) {
     const errors = [], load = ++this.loads, notes = [], epoch = this.storeEpoch;
+    let held = { files: [], ignored: [], keys: new Map(), refs: new Set(), pending: [] }, readerHeld = "";
     let purged = new Set(), receipts = new Map(), hiddenBy = new Map(), flagged = new Map(), packs = new Map(), adminReceipts = new Map();
     const team = this.teamSettings(), teamKey = `${team.tieBreaker}:${team.decisionFormat}`;
-    const before = { records: this.records, hidden: this.hiddenRecords, parts: this.signatureParts };
+    const before = { records: this.records, hidden: this.hiddenRecords, parts: this.signatureParts, heldKeys: this.heldKeys };
     let loose = null, next = null, listing = null, mode = "listing";
     try {
       if (request?.reassemble && this.reassemblable()) {
         mode = "warm";
         ({ purged, receipts, hiddenBy, flagged, packs, adminReceipts } = this.listed);
         notes.push(...this.listed.notes);
+        held = this.copyHeld(this.listed.held);
+        readerHeld = this.heldText(held);
         loose = this.lastLoose;
       } else {
         const layout = this.layoutKey();
@@ -35489,21 +40315,23 @@ class Journal {
         else { this.links = new Set(); listing = await this.listStore(); }
         this.forced = listing.forced || null;
         try {
-          await this.readReceipts(errors, load, listing.purged, receipts, purged, hiddenBy, notes);
-          await this.readFlags(errors, load, listing.flags, flagged);
-          await this.readPacks(errors, load, listing.packs, packs, notes);
+          await this.readReceipts(errors, load, listing.purged, receipts, purged, hiddenBy, notes, held);
+          await this.readFlags(errors, load, listing.flags, flagged, held);
+          await this.readPacks(errors, load, listing.packs, packs, notes, held);
           await this.readAdminReceipts(load, listing, adminReceipts, notes);
           this.sweep(this.metaFiles, load, "meta");
-          loose = await this.readLoose(errors, load, [listing.legacy, listing.events]);
+          loose = await this.readLoose(errors, load, [listing.legacy, listing.events], held);
+          held.ignored.push(...(listing.ignored || []));
+          readerHeld = this.heldText(held);
           if (mode === "listing") this.cacheListed = true;
         } finally { this.releaseCache(); this.forced = null; }
         if (!errors.length) {
-          this.listed = { purged, receipts, hiddenBy, flagged, packs, adminReceipts, notes: [...notes] };
-          this.lastListing = { key: listing.key, purged: listing.purged, flags: listing.flags, packs: listing.packs, admin: listing.admin, adminError: listing.adminError, legacy: listing.legacy, events: listing.events };
+          this.listed = { purged, receipts, hiddenBy, flagged, packs, adminReceipts, notes: [...notes], held: this.copyHeld(held) };
+          this.lastListing = { key: listing.key, purged: listing.purged, flags: listing.flags, packs: listing.packs, admin: listing.admin, adminError: listing.adminError, legacy: listing.legacy, events: listing.events, ignored: listing.ignored || [] };
         }
         const snapshot = this.snapshot;
         if (!errors.length && snapshot && snapshot.meta === this.generations.meta && snapshot.loose === this.generations.loose && snapshot.thawed === this.generations.thawed
-          && snapshot.team === teamKey) {
+          && snapshot.team === teamKey && snapshot.readerHeld === readerHeld) {
           this.loadMode = mode;
           this.diagnostics = [];
           this.notes = [...notes, ...snapshot.notes];
@@ -35516,7 +40344,7 @@ class Journal {
           return;
         }
       }
-      next = await this.assemble({ purged, flagged, packs, loose, team }, errors);
+      next = await this.assemble({ purged, flagged, packs, loose, team, held }, errors);
     } catch (error) { errors.push({ path: ROOT_OF(), message: error.message }); }
     this.loadMode = mode;
     const ids = next?.events || new Map();
@@ -35532,6 +40360,7 @@ class Journal {
       warm: JSON.stringify(next ? [...next.warm].sort() : []),
       team: teamKey,
       admin: JSON.stringify([...adminReceipts.keys()].sort()),
+      held: errors.length ? this.signatureParts?.held || "" : this.heldText(held),
     };
     const signature = JSON.stringify(parts);
     this.diagnostics = errors;
@@ -35541,12 +40370,15 @@ class Journal {
       this.groups = next.groups; this.loaded = next.events; this.loose = loose.events; this.rootPaths = loose.rootPaths; this.legacyIds = loose.legacy;
       this.packedEvents = next.packed; this.packedTopics = next.packedTopics; this.packFiles = packs; this.coldTopicInfo = next.cold.topics; this.recordTopics = next.cold.byRecord;
       this.warm = next.warm; this.stats = next.stats;
-      this.snapshot = { meta: this.generations.meta, loose: this.generations.loose, thawed: this.generations.thawed, team: teamKey, signature, parts, notes: next.notes };
+      this.adoptHeld(held);
+      this.snapshot = { meta: this.generations.meta, loose: this.generations.loose, thawed: this.generations.thawed, team: teamKey, signature, parts, notes: next.notes, readerHeld };
       this.settleRead(mode, epoch, listing?.named);
     } else if (errors.length) this.listingEpoch = -1;
     if (signature !== this.signature) {
-      const errorsChanged = parts.errors !== before.parts?.errors;
-      const detail = { keys: errorsChanged || errors.length ? null : this.changedKeys(before, next), places: this.changedPlaces(before.parts, parts) };
+      const errorsChanged = parts.errors !== before.parts?.errors, heldChanged = parts.held !== before.parts?.held;
+      const keys = errorsChanged || errors.length ? null : [...new Set([...this.changedKeys(before, next), ...(heldChanged ? this.heldKeyChanges(before.heldKeys) : [])])];
+      const places = this.changedPlaces(before.parts, parts);
+      const detail = { keys, places: heldChanged && !places.includes("events") ? [...places, "events"] : places };
       this.signature = signature;
       this.signatureParts = parts;
       this.onChange(detail);
@@ -35574,17 +40406,56 @@ class Journal {
   changedPlaces(before, after) {
     return ["events", "purged", "flags", "packs", "admin"].filter((place) => !before || before[place] !== after[place]);
   }
+  heldKeyChanges(before) {
+    const keys = [];
+    for (const key of this.heldKeys.keys()) if (!before?.has(key)) keys.push(key);
+    for (const key of before?.keys() || []) if (!this.heldKeys.has(key)) keys.push(key);
+    return keys;
+  }
+  copyHeld(held) {
+    return { files: (held?.files || []).map((entry) => ({ ...entry })), ignored: (held?.ignored || []).map((entry) => ({ ...entry })),
+      keys: new Map([...(held?.keys || [])].map(([key, entry]) => [key, { ...entry, paths: [...entry.paths] }])), refs: new Set(held?.refs || []),
+      pending: (held?.pending || []).map((entry) => ({ ...entry, refs: [...(entry.refs || [])] })) };
+  }
+  heldText(held) {
+    return stable([held.files.map(({ path, kind, reason, key }) => [path, kind, reason, key]).sort(), held.ignored.map(({ path, reason }) => [path, reason]).sort(),
+      [...held.keys].map(([key, entry]) => [key, entry.kind, entry.reason, [...entry.paths].sort()]).sort(),
+      (held.pending || []).map(({ path, kind, reason, key, actor }) => [path, kind, reason, key, actor]).sort()]);
+  }
+  adoptHeld(held) {
+    const unique = (list, keyOfEntry) => [...new Map(list.map((entry) => [keyOfEntry(entry), entry])).values()].sort((a, b) => a.path.localeCompare(b.path));
+    const files = unique(held.files, (entry) => `${entry.path}\0${entry.kind}`).map(({ path, kind, reason, key }) => ({ path, kind, reason, key }));
+    const ignored = unique(held.ignored, (entry) => entry.path).map(({ path, reason }) => ({ path, reason }));
+    const records = [...held.keys].map(([key, entry]) => ({ key, kind: splitKey(key)[0], id: splitKey(key)[1], hold: entry.kind, reason: entry.reason, paths: [...entry.paths].sort() }))
+      .sort((a, b) => a.key.localeCompare(b.key));
+    const refs = new Set([...held.refs, ...held.keys.keys()]);
+    for (const key of held.keys.keys()) {
+      const [kind, id] = splitKey(key), cut = id.indexOf("--");
+      if (cut > 0 && kind === "ballot") refs.add(`decision/${id.slice(0, cut)}`);
+      if (cut > 0 && kind === "reaction") refs.add(`comment/${id.slice(0, cut)}`);
+    }
+    this.heldState = freeze({ files, records, ignored });
+    this.heldIndex = new Map(this.heldState.records.map((entry) => [entry.key, entry]));
+    this.heldKeys = new Map(held.keys); this.heldRefs = refs;
+    for (const entry of [...files, ...ignored]) {
+      const mark = `${entry.path}\0${entry.reason}`;
+      if (this.heldLogged.has(mark)) continue;
+      this.heldLogged.add(mark);
+      this.logger?.warn?.(entry.kind ? "journal.held" : "journal.ignored", { path: entry.path, kind: entry.kind || "ignored", reason: entry.reason });
+    }
+  }
   async listStore() {
-    const listing = { key: this.layoutKey(), purged: [], flags: [], packs: [], admin: null, adminError: "", legacy: [], events: [] };
-    listing.purged = (await this.listing(PURGED_OF(), NESTED_RECEIPTS)).sort();
-    listing.flags = (await this.listing(FLAGS_OF(), NESTED_FLAGS)).sort();
-    listing.packs = (await this.listing(PACKS_OF(), NESTED_PACKS)).sort();
+    const listing = { key: this.layoutKey(), purged: [], flags: [], packs: [], admin: null, adminError: "", legacy: [], events: [], ignored: [] };
+    listing.purged = (await this.listing(PURGED_OF(), NESTED_RECEIPTS, undefined, listing.ignored)).sort();
+    listing.flags = (await this.listing(FLAGS_OF(), NESTED_FLAGS, undefined, listing.ignored)).sort();
+    listing.packs = (await this.listing(PACKS_OF(), NESTED_PACKS, undefined, listing.ignored)).sort();
     try {
       const admin = currentLayout() === 2 ? await this.monthListing(ADMIN_OF(), NESTED_ADMIN) : await this.listing(ADMIN_OF(), NESTED_ADMIN);
       listing.admin = admin.filter((path) => !path.slice(path.lastIndexOf("/") + 1).startsWith(".")).sort();
     } catch (error) { listing.adminError = error.message; }
-    listing.legacy = await this.listing(LEGACY_ROOT, NESTED_EVENTS, LEGACY_LISTING);
-    listing.events = currentLayout() !== 2 ? await this.listing(ROOT_OF(), NESTED_EVENTS, LEGACY_LISTING) : await this.monthListing(ROOT_OF(), NESTED_EVENTS);
+    listing.legacy = await this.listing(LEGACY_ROOT, NESTED_EVENTS, LEGACY_LISTING, listing.ignored);
+    listing.events = currentLayout() !== 2 ? await this.listing(ROOT_OF(), NESTED_EVENTS, LEGACY_LISTING, listing.ignored) : await this.monthListing(ROOT_OF(), NESTED_EVENTS, listing.ignored);
+    listing.ignored.sort((a, b) => a.path.localeCompare(b.path));
     return listing;
   }
   async listingWith(paths) {
@@ -35604,7 +40475,7 @@ class Journal {
       const list = [...lists[place].filter((path) => !gone.has(path)), ...named.filter((file) => file.present && !known.has(file.path)).map((file) => file.path)];
       lists[place] = place === "legacy" || place === "events" ? list : list.sort();
     }
-    return { key: base.key, ...lists, adminError: base.adminError, forced, named: [...files.keys()] };
+    return { key: base.key, ...lists, adminError: base.adminError, ignored: base.ignored || [], forced, named: [...files.keys()] };
   }
   async onDisk(path) {
     const base = this.diskBase(), folder = parentOf(path);
@@ -35658,20 +40529,27 @@ class Journal {
     }
     return { files, folders };
   }
-  async monthListing(root, nested) {
+  async monthListing(root, nested, ignored = null) {
     assertPhysicalPath(this.adapter.getBasePath?.(), root);
     const listing = await this.entries(root), out = [];
     if (!listing) return out;
-    ensure(listing.folders.every((folder) => monthFolder(folder.slice(root.length + 1))), nested);
+    const months = listing.folders.filter((folder) => monthFolder(folder.slice(root.length + 1)));
+    if (months.length !== listing.folders.length) {
+      ensure(ignored, nested);
+      for (const folder of listing.folders) if (!months.includes(folder)) ignored.push({ path: folder, reason: nested });
+    }
     out.push(...listing.files.filter((path) => path !== `${root}/.DS_Store` && path !== `${root}/README.md`));
-    for (const folder of [...listing.folders].sort()) out.push(...await this.listing(folder, nested));
+    for (const folder of [...months].sort()) out.push(...await this.listing(folder, nested, undefined, ignored));
     return out;
   }
-  async listing(root, nested, options) {
+  async listing(root, nested, options, ignored = null) {
     assertPhysicalPath(this.adapter.getBasePath?.(), root, options);
     const listing = await this.entries(root);
     if (!listing) return [];
-    ensure(!listing.folders.length, nested);
+    if (listing.folders.length) {
+      ensure(ignored, nested);
+      for (const folder of listing.folders) ignored.push({ path: folder, reason: nested });
+    }
     return listing.files.filter((path) => path !== `${root}/.DS_Store` && path !== `${root}/README.md`);
   }
 
@@ -35843,7 +40721,7 @@ class Journal {
     for (const [path, entry] of cache) if (entry.load !== load) { cache.delete(path); this.touch(path); gone = true; }
     if (gone) this.generations[generation]++;
   }
-  async readReceipts(errors, load, list, receipts, purged, hiddenBy, notes = []) {
+  async readReceipts(errors, load, list, receipts, purged, hiddenBy, notes = [], held = null) {
     const root = PURGED_OF();
     if (list.length) await this.cacheGroup(root, "purged");
     const skip = (path, message) => {
@@ -35868,7 +40746,8 @@ class Journal {
       const entry = read.get(path);
       if (entry?.error) {
         const message = entry.error.message || "Malformed deletion receipt; skipped.";
-        if (/conflict/i.test(message)) errors.push({ path, message });
+        if (/conflict/i.test(message) && held) held.files.push({ path, kind: "invalid", reason: message, key: "" });
+        else if (/conflict/i.test(message)) errors.push({ path, message });
         else skip(path, message);
         continue;
       }
@@ -35885,11 +40764,12 @@ class Journal {
       }
     }
   }
-  async readFlags(errors, load, list, flagged) {
+  async readFlags(errors, load, list, flagged, held = null) {
     if (list.length) await this.cacheGroup(FLAGS_OF(), "flags");
     const read = await this.metaBatch(list, (path) => {
       const file = path.slice(FLAGS_OF().length + 1);
-      ensure(path.startsWith(`${FLAGS_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file), "Unexpected flag filename; keep it for review.");
+      if (held && !(path.startsWith(`${FLAGS_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file))) return { ignored: true };
+      ensure(path.startsWith(`${FLAGS_OF()}/`) && /^[0-9a-f-]{36}\.json$/.test(file), UNEXPECTED_FLAG_NAME);
       return this.cachedMeta(path, load, MAX_BYTES, "Flag is too large.", (value) => {
         if (value && value.flag === "extension") extensionFlagEnvelope(value);
         else flagEnvelope(value);
@@ -35899,6 +40779,15 @@ class Journal {
     });
     for (const path of list) {
       const { value: flag, error } = read.get(path);
+      if (flag?.ignored) { held.ignored.push({ path, reason: UNEXPECTED_FLAG_NAME }); continue; }
+      if (error && held) {
+        let value = null;
+        try { value = JSON.parse(await this.adapter.read(path)); } catch { value = null; }
+        const problem = flagProblem(error, value);
+        if (problem.key) held.pending.push({ path, kind: problem.kind, reason: problem.reason, key: problem.key, actor: problem.actor, refs: [] });
+        else held.files.push({ path, kind: problem.kind, reason: problem.reason, key: "" });
+        continue;
+      }
       if (error) { errors.push({ path, message: error.message }); continue; }
       const key = `${flag.entities[0][0]}/${flag.entities[0][1]}`;
       flagged.set(key, [...(flagged.get(key) || []), flag].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)));
@@ -35925,13 +40814,16 @@ class Journal {
       else if (!adminReceipts.has(receipt.event)) adminReceipts.set(receipt.event, receipt);
     }
   }
-  async readPacks(errors, load, list, packs, notes) {
+  async readPacks(errors, load, list, packs, notes, held = null) {
     const names = [];
     if (list.length) await this.cacheGroup(PACKS_OF(), "packs");
     for (const path of list) {
       const file = path.slice(PACKS_OF().length + 1), match = /^([0-9a-f-]{36})(\.index)?\.json$/.exec(file);
       if (path.startsWith(`${PACKS_OF()}/`) && /^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(file)) continue;
-      if (!path.startsWith(`${PACKS_OF()}/`) || !match) { errors.push({ path, message: "Unexpected history pack filename; keep it for review." }); continue; }
+      if (!path.startsWith(`${PACKS_OF()}/`) || !match) {
+        if (held) held.ignored.push({ path, reason: UNEXPECTED_PACK_NAME }); else errors.push({ path, message: UNEXPECTED_PACK_NAME });
+        continue;
+      }
       names.push(file);
       if (!packs.has(match[1])) packs.set(match[1], {});
       const pack = packs.get(match[1]);
@@ -35960,7 +40852,7 @@ class Journal {
     try { const value = await this.cachedMeta(path, load, limit, tooLarge, check, cacheable); this.packFailures.delete(path); return value; }
     catch (error) { this.packFailures.set(path, { size: info?.size, mtime: info?.mtime, message: error.message }); throw error; }
   }
-  async readLoose(errors, load, listed) {
+  async readLoose(errors, load, listed, held = null) {
     const failures = [], pending = [], forced = this.forced;
     let files = 0, kept = 0;
     listed.forEach((list, index) => {
@@ -35976,12 +40868,22 @@ class Journal {
     });
     for (const folder of new Set(pending.map((item) => parentOf(item.path)))) await this.cacheGroup(folder, this.eventsCacheName(folder));
     await inBatches(pending, READ_BATCH, async (item) => {
-      try { await this.readEvent(item, load); kept++; }
-      catch (error) { failures.push({ path: item.path, message: error.message }); }
+      try { await this.readEvent(item, load); kept++; this.failedFiles.delete(item.path); }
+      catch (error) {
+        if (held && error?.held) failures.push({ path: item.path, ...error.held, refs: error.refs || [] });
+        else failures.push({ path: item.path, message: error.message });
+        if (this.looseFiles.delete(item.path)) this.generations.loose++;
+      }
     });
     if (kept !== this.looseFiles.size) this.sweep(this.looseFiles, load, "loose");
-    if (!failures.length && this.lastLoose?.generation === this.generations.loose) return this.lastLoose;
-    const events = new Map(), rootPaths = new Map(), legacy = new Set();
+    for (const path of this.failedFiles.keys()) if (!listed.some((list) => list.includes(path))) this.failedFiles.delete(path);
+    failures.sort((a, b) => a.path.localeCompare(b.path));
+    const failKey = stable(failures);
+    if (this.lastLoose?.generation === this.generations.loose && this.lastLoose.failKey === failKey && (held || !failures.length)) {
+      if (held) this.noteLooseFailures(this.lastLoose, held);
+      return this.lastLoose;
+    }
+    const events = new Map(), rootPaths = new Map(), legacy = new Set(), duplicates = [];
     listed.forEach((list, index) => {
       for (const path of list) {
         const hit = this.looseFiles.get(path);
@@ -35991,14 +40893,33 @@ class Journal {
         if (!copy) events.set(event.id, event);
         else if (copy !== event && this.verified.get(copy) !== event) {
           if (stable(copy) === stable(event)) this.verified.set(copy, event);
-          else failures.push({ path, message: "Legacy and Agent event copies disagree; preserve both and review." });
+          else duplicates.push({ path, kind: "duplicate", reason: "Legacy and Agent event copies disagree; preserve both and review.", key: keyOf(event) });
         }
       }
     });
-    errors.push(...failures.sort((a, b) => a.path.localeCompare(b.path)));
-    const result = { generation: this.generations.loose, events, rootPaths, legacy, files };
-    this.lastLoose = failures.length ? null : result;
+    duplicates.sort((a, b) => a.path.localeCompare(b.path));
+    if (!held) {
+      errors.push(...failures, ...duplicates.map(({ path, reason }) => ({ path, message: reason })));
+      const plainResult = { generation: this.generations.loose, events, rootPaths, legacy, files, failKey, failures, duplicates };
+      this.lastLoose = failures.length || duplicates.length ? null : plainResult;
+      return plainResult;
+    }
+    const result = { generation: this.generations.loose, events, rootPaths, legacy, files, failKey, failures, duplicates };
+    this.lastLoose = result;
+    this.noteLooseFailures(result, held);
     return result;
+  }
+  noteLooseFailures(result, held) {
+    for (const failure of [...result.failures, ...result.duplicates]) {
+      if (failure.kind === "ignored") { held.ignored.push({ path: failure.path, reason: failure.reason }); continue; }
+      if (failure.key && failure.kind !== "duplicate") { held.pending.push({ path: failure.path, kind: failure.kind, reason: failure.reason, key: failure.key, actor: failure.actor || "", creation: failure.creation === true, refs: [...(failure.refs || [])] }); continue; }
+      held.files.push({ path: failure.path, kind: failure.kind, reason: failure.reason, key: failure.key || "" });
+      for (const ref of failure.refs || []) held.refs.add(ref);
+      if (!failure.key) continue;
+      const entry = held.keys.get(failure.key);
+      if (entry) { if (!entry.paths.includes(failure.path)) entry.paths.push(failure.path); }
+      else held.keys.set(failure.key, { kind: failure.kind, reason: failure.reason, paths: [failure.path] });
+    }
   }
   eventsCacheName(folder) { return folder === LEGACY_ROOT ? "legacy" : folder === ROOT_OF() ? "events" : folder.slice(folder.lastIndexOf("/") + 1); }
   checkEvent(event, file) {
@@ -36008,22 +40929,43 @@ class Journal {
   }
   async readEvent({ root, path, hit, info }, load) {
     const file = root === LEGACY_ROOT ? path.slice(root.length + 1) : recordName("events", path);
-    ensure(path.startsWith(`${root}/`) && /^[0-9a-f-]{36}\.json$/.test(file) && !file.includes("/"), "Unexpected journal filename; keep conflicting files for review.");
+    if (!(path.startsWith(`${root}/`) && /^[0-9a-f-]{36}\.json$/.test(file) && !file.includes("/"))) throw heldProblem(UNEXPECTED_EVENT_NAME, "ignored");
     if (this.links.has(path)) assertPhysicalPath(this.adapter.getBasePath?.(), path, { allowHiddenRoots: [".orbit-collab"] });
     const forced = Boolean(this.forced?.has(path));
     if (!info && this.adapter.stat) info = await this.adapter.stat(path) || undefined;
     if (!forced && hit && info && hit.size === info.size && hit.mtime === info.mtime) { hit.load = load; return; }
-    if (info || this.adapter.stat) ensure(info?.size <= MAX_BYTES, "Event is too large.");
-    const cached = hit || forced ? null : this.cachedValue(path, info);
-    let event = null;
-    if (cached) { try { this.checkEvent(cached[2], file); event = cached[2]; } catch { event = null; } }
-    const unverified = Boolean(event);
-    if (!event) { event = JSON.parse(await this.readFile(path, MAX_BYTES, "Event is too large.", info)); this.checkEvent(event, file); }
-    if (hit && stable(hit.event) === stable(event)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); this.touch(path); return; }
-    if (hit) this.generations.content++;
-    this.looseFiles.set(path, { size: info?.size, mtime: info?.mtime, event, load, ...(unverified ? { unverified } : {}) });
-    this.generations.loose++;
-    this.adopt(path, unverified);
+    const failed = this.failedFiles.get(path);
+    if (!forced && failed && info && failed.size === info.size && failed.mtime === info.mtime) throw failed.error;
+    try {
+      if (info || this.adapter.stat) ensure(info?.size <= MAX_BYTES, "Event is too large.");
+      const cached = hit || forced ? null : this.cachedValue(path, info);
+      let event = null;
+      if (cached) { try { this.checkEvent(cached[2], file); event = cached[2]; } catch { event = null; } }
+      const unverified = Boolean(event);
+      if (!event) {
+        let text;
+        try { text = await this.readFile(path, MAX_BYTES, "Event is too large.", info); }
+        catch (error) { throw Object.assign(heldProblem(error?.message || String(error), "invalid"), { transient: true }); }
+        let value;
+        try { value = JSON.parse(text); } catch (error) { throw heldProblem(error.message, "invalid"); }
+        try { this.checkEvent(value, file); } catch (error) {
+          const problem = eventProblem(error, value);
+          let refs = [];
+          try { refs = plain(value) && plain(value.patch) ? references(value) : []; } catch { refs = []; }
+          throw Object.assign(heldProblem(problem.reason, problem.kind, problem.key, problem.actor, problem.creation), { refs });
+        }
+        event = value;
+      }
+      if (hit && stable(hit.event) === stable(event)) { Object.assign(hit, { size: info?.size, mtime: info?.mtime, load }); this.touch(path); return; }
+      if (hit) this.generations.content++;
+      this.looseFiles.set(path, { size: info?.size, mtime: info?.mtime, event, load, ...(unverified ? { unverified } : {}) });
+      this.generations.loose++;
+      this.adopt(path, unverified);
+    } catch (error) {
+      const problem = error?.held ? error : heldProblem(error?.message || String(error), "invalid");
+      if (info && error?.held && !error.transient) this.failedFiles.set(path, { size: info.size, mtime: info.mtime, error: problem });
+      throw problem;
+    }
   }
   coldMaps(packs) {
     if (this.coldCache?.meta === this.generations.meta) return this.coldCache;
@@ -36051,7 +40993,7 @@ class Journal {
     }
     return (this.coldCache = { meta: this.generations.meta, topics, byRecord });
   }
-  async assemble({ purged, flagged, packs, loose, team = teamOf(null) }, errors) {
+  async assemble({ purged, flagged, packs, loose, team = teamOf(null), held = null }, errors) {
     const cold = this.coldMaps(packs), warm = new Set();
     for (const name of this.thawed) if (cold.topics.has(name)) warm.add(name);
     if (cold.byRecord.size) {
@@ -36083,7 +41025,11 @@ class Journal {
       }
     }
     const { out, failures } = await this.packEvents(needs, packs);
-    for (const { path, message } of failures) errors.push({ path, message });
+    for (const { id, path, message } of failures) {
+      if (!held) { errors.push({ path, message }); continue; }
+      held.files.push({ path, kind: "pack", reason: message, key: "" });
+      for (const key of needs.get(id) || []) this.holdKey(held, key, "pack", message, path);
+    }
     const events = out.size ? new Map(loose.events) : loose.events, packed = new Map(), packedTopics = new Map();
     for (const [pack, entry] of out) {
       const wanted = needs.get(pack), listing = this.listingOf(packs.get(pack)?.index);
@@ -36094,6 +41040,7 @@ class Journal {
           if (!copy) events.set(event.id, event);
           else if (copy !== event && this.verified.get(copy) !== event) {
             if (stable(copy) === stable(event)) this.verified.set(copy, event);
+            else if (held) this.holdKey(held, keyOf(event), "duplicate", "Event copies disagree; preserve both and review.", `${PACKS_OF()}/${pack}.json`);
             else errors.push({ path: `${PACKS_OF()}/${pack}.json`, message: "Event copies disagree; preserve both and review." });
           }
           if (!packed.has(event.id)) packed.set(event.id, event);
@@ -36103,9 +41050,13 @@ class Journal {
         }
       }
     }
+    const waiting = new Map();
+    for (const entry of held?.pending || []) { if (!waiting.has(entry.key)) waiting.set(entry.key, []); waiting.get(entry.key).push(entry); }
+    const listWaiting = (key, list) => { for (const entry of list) held.files.push({ path: entry.path, kind: entry.kind, reason: entry.reason, key }); };
     const groups = new Map();
     for (const event of events.values()) {
       const key = keyOf(event);
+      if (held?.keys.has(key)) { for (const ref of references(event)) held.refs.add(ref); continue; }
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(event);
     }
@@ -36115,8 +41066,41 @@ class Journal {
       if (group.length > MAX_RECORD_EVENTS && !purged.has(key)) notes.push({ path: key, message: RECORD_FULL });
       if (group.length > 1) group.sort(byId);
       const result = this.projection(key, group), target = purged.has(key) ? hidden : records;
+      const pending = held ? waiting.get(key) : null;
+      if (pending) {
+        waiting.delete(key);
+        if (result.record && target === records) {
+          const [kind, id] = splitKey(key);
+          const holding = pending.filter((entry) => entitledBy(kind, id, entry.actor, result.record));
+          for (const entry of pending) if (!holding.includes(entry)) held.ignored.push({ path: entry.path, reason: NOT_ENTITLED });
+          if (holding.length) {
+            listWaiting(key, holding);
+            for (const entry of holding) { this.holdKey(held, key, entry.kind, entry.reason, entry.path); for (const ref of entry.refs) held.refs.add(ref); }
+            for (const event of group) for (const ref of references(event)) held.refs.add(ref);
+            continue;
+          }
+        } else {
+          listWaiting(key, pending);
+          if (!result.record && target === records) for (const entry of pending) this.holdKey(held, key, "projection", result.error, entry.path);
+        }
+      }
       if (result.record) target.set(key, result.record);
-      else if (target === records) errors.push({ path: ROOT_OF(), message: `${key}: ${result.error}` });
+      else if (target === records && held) {
+        this.holdKey(held, key, "projection", result.error, "");
+        for (const event of group) for (const ref of references(event)) held.refs.add(ref);
+      } else if (target === records) errors.push({ path: ROOT_OF(), message: `${key}: ${result.error}` });
+    }
+    for (const [key, pending] of waiting) {
+      const [kind, id] = splitKey(key);
+      if (!held.keys.has(key) && (kind === "ballot" || pending.some((entry) => entry.creation))) {
+        const holding = pending.filter((entry) => kind === "ballot" ? entitledBy(kind, id, entry.actor, null) : entry.creation);
+        for (const entry of pending) if (!holding.includes(entry)) held.ignored.push({ path: entry.path, reason: NOT_ENTITLED });
+        listWaiting(key, holding);
+        for (const entry of holding) { this.holdKey(held, key, entry.kind, entry.reason, entry.path); for (const ref of entry.refs) held.refs.add(ref); }
+        continue;
+      }
+      listWaiting(key, pending);
+      if (held.keys.has(key)) for (const entry of pending) this.holdKey(held, key, entry.kind, entry.reason, entry.path);
     }
     if (this.projections.size > groups.size) for (const key of this.projections.keys()) if (!groups.has(key)) this.projections.delete(key);
     let ballots = null;
@@ -36136,6 +41120,30 @@ class Journal {
     let active = 0, hiddenEvents = 0;
     for (const event of loose.events.values()) if (purged.has(keyOf(event))) hiddenEvents++; else active++;
     return { records, hidden, groups, events, packed, packedTopics, cold, warm, notes, stats: { active, hidden: hiddenEvents, loose: loose.files, packs: packs.size } };
+  }
+  async addedBy(paths) {
+    const base = this.adapter.getBasePath?.(), out = {};
+    if (typeof base !== "string" || !base || !Array.isArray(paths)) return out;
+    this.authorCache ||= new Map();
+    for (const path of paths.slice(0, ADDED_BY_MAX)) {
+      if (typeof path !== "string" || !path) continue;
+      if (!this.authorCache.has(path)) {
+        const { error, stdout } = await gitOutput(base, ["log", "--diff-filter=A", "-1", "--format=%an%x09%ae", "--", path]);
+        const [name = "", email = ""] = error ? [] : String(stdout || "").trim().split("\t");
+        const login = /^\d+\+([^@]+)@users\.noreply\.github\.com$/i.exec(email)?.[1] || "";
+        const who = login ? "@" + login : name;
+        if (!who) { out[path] = ""; continue; }
+        if (this.authorCache.size >= ADDED_BY_MAX * 4) this.authorCache.clear();
+        this.authorCache.set(path, who);
+      }
+      out[path] = this.authorCache.get(path);
+    }
+    return out;
+  }
+  holdKey(held, key, kind, reason, path) {
+    const entry = held.keys.get(key);
+    if (entry) { if (path && !entry.paths.includes(path)) entry.paths.push(path); return; }
+    held.keys.set(key, { kind, reason, paths: path ? [path] : [] });
   }
   overlay(record, fields) {
     const signature = stable(fields), hit = this.overlays.get(record);
@@ -36345,10 +41353,11 @@ class Journal {
       return this.commitRecords([this.planRecord(kind, id, patch, options)], options);
     });
   }
-  planRecord(kind, id, patch, { resolve = false, expectedHeads, notBefore } = {}, after = null) {
+  planRecord(kind, id, patch, { resolve = false, expectedHeads, notBefore, agent = null } = {}, after = null) {
     const actor = this.actor();
     ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
     ensure(has(FIELDS, kind) && validId(kind, id), "Invalid record kind or ID.");
+    this.assertNotHeld(`${kind}/${id}`);
     validateFields(kind, patch);
     ensure(!has(patch, "owner") && Object.keys(patch).length > 0, "Supply changed fields only; owner is managed by identity.");
     const previous = after ? after.projected : this.get(kind, id);
@@ -36356,6 +41365,9 @@ class Journal {
     if (kind === "decision") patch = this.decisionPatch(patch, previous);
     ensure(Object.keys(patch).length > 0, "Supply changed fields only; owner is managed by identity.");
     if (kind === "reaction") ensure(Array.isArray(expectedHeads), "Provide expectedHeads for your reaction.");
+    ensure(!["authors", "agent"].some((field) => has(patch, field)), AUTHORS_MANAGED);
+    ensure(agent === null || agent === undefined || kind === "comment", "Only comments record the agent that wrote them.");
+    const authorship = kind === "comment" ? this.authorship(actor, agent) : null;
     if (expectedHeads !== undefined) {
       ensure(Array.isArray(expectedHeads) && stable([...expectedHeads].sort()) === stable(previous?.heads || []), "This record changed during your action. Refresh and review before saving; your draft is not discarded.");
     }
@@ -36367,7 +41379,7 @@ class Journal {
     if (previous && kind !== "task" && !(admin && ADMIN_KINDS.includes(kind)) && !reviewTransition) ensure(previous.values.owner === actor, "You can edit only your own record.");
     if (onBehalf && kind === "comment") ensure(!has(patch, "text"), ADMIN_WORDS);
     if (kind === "member") ensure(id === actor, "You can edit only your own member card.");
-    const values = { ...(previous?.values || { owner: actor }), ...clone(patch) };
+    const values = { ...(previous?.values || { owner: actor }), ...clone(patch), ...(previous ? {} : authorship || {}) };
     validateFields(kind, values, true);
     validateRecord(kind, id, values);
     ensure(!this.archived(kind, id) && !(["ballot", "comment"].includes(kind) && values.decisionId && this.archived("decision", values.decisionId)), ARCHIVED);
@@ -36479,7 +41491,7 @@ class Journal {
     };
     checkComment(); checkReaction();
     const event = { schema: VERSION, id: newId(), entity: kind, entityId: id, actor: onBehalf ? previous.values.owner : actor, at,
-      parents: previous?.heads || [], patch: previous ? clone(patch) : values };
+      parents: previous?.heads || [], patch: previous ? { ...clone(patch), ...(authorship || {}) } : values };
     envelope(event);
     const receipt = onBehalf ? { schema: VERSION, event: event.id, entity: kind, entityId: id, admin: actor, owner: event.actor, at } : null;
     if (receipt) adminReceiptEnvelope(receipt);
@@ -36492,6 +41504,11 @@ class Journal {
       checkComment(); checkReaction();
     };
     return { kind, id, values, event, receipt, extFlag, body, projected, recheck };
+  }
+  authorship(actor, agent) {
+    const known = agent === null || agent === undefined ? null : agentIdentity().normalizeAgent(agent);
+    ensure(agent === null || agent === undefined || Boolean(known), agentIdentity().INVALID_AGENT);
+    return { authors: [...agentIdentity().authorsFor(actor, known)], ...(known ? { agent: { harness: known.harness, model: known.model } } : {}) };
   }
   async commitRecords(plans, { beforeWrite, onPending } = {}) {
     const base = this.adapter.getBasePath?.(), last = plans[plans.length - 1];
@@ -36510,32 +41527,35 @@ class Journal {
     await beforeWrite?.();
     for (const plan of plans) plan.recheck(true);
     const written = await this.unpack([...new Set(plans.flatMap((plan) => touchKeys(plan.kind, plan.id, plan.values)))]);
-    for (const plan of plans) written.push(...await this.writePlan(plan, base));
+    for (const plan of plans) written.push(...await this.writePlan(plan));
     return this.settleWrite(written, () => this.get(last.kind, last.id), pending);
   }
-  async writePlan({ event, receipt, extFlag, path, body }, base) {
+  async writePlan({ event, receipt, extFlag, path, body }) {
     const written = [];
-    if (receipt) {
-      const receiptPath = recordAt("admin", event.id, event.at);
-      await this.ensureFolder(parentOf(receiptPath));
-      assertPhysicalPath(base, receiptPath);
-      ensure(!await this.adapter.exists(receiptPath), UUID_COLLISION);
-      await this.adapter.write(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
-      written.push(receiptPath);
-    }
-    if (extFlag) {
-      const extPath = `${FLAGS_OF()}/${extFlag.id}.json`;
-      await this.ensureFolder(FLAGS_OF());
-      assertPhysicalPath(base, extPath);
-      ensure(!await this.adapter.exists(extPath), UUID_COLLISION);
-      try { await this.adapter.write(extPath, `${JSON.stringify(extFlag, null, 2)}\n`); }
-      catch (error) { await this.removeQuietly(written); throw error; }
-      written.push(extPath);
-    }
-    try { await this.adapter.write(path, body); }
-    catch (error) { await this.removeQuietly(written); throw error; }
-    written.push(path);
+    try {
+      if (receipt) await this.stageWrite("receipt", recordAt("admin", event.id, event.at), `${JSON.stringify(receipt, null, 2)}\n`, written);
+      if (extFlag) await this.stageWrite("flag", `${FLAGS_OF()}/${extFlag.id}.json`, `${JSON.stringify(extFlag, null, 2)}\n`, written);
+      await this.stageWrite("event", path, body, written);
+    } catch (error) { await this.removeQuietly(written); throw error; }
     return written;
+  }
+  async stageWrite(kind, path, body, written) {
+    const base = this.adapter.getBasePath?.();
+    await this.ensureFolder(parentOf(path));
+    assertPhysicalPath(base, path);
+    ensure(!await this.adapter.exists(path), UUID_COLLISION);
+    if (typeof this.adapter.rename !== "function") {
+      try { await this.adapter.write(path, body); }
+      catch (error) { await this.removeQuietly([path]); throw error; }
+      written.push(path);
+      return;
+    }
+    const folder = place("staging"), temporary = `${folder}/${kind}-${path.slice(path.lastIndexOf("/") + 1)}.tmp`;
+    await this.ensureFolder(folder);
+    assertPhysicalPath(base, temporary);
+    try { await this.adapter.write(temporary, body); await this.adapter.rename(temporary, path); }
+    catch (error) { await this.removeQuietly([temporary]); throw error; }
+    written.push(path);
   }
   async removeQuietly(files) {
     for (const path of files) { try { await this.adapter.remove?.(path); } catch {} }
@@ -36547,7 +41567,7 @@ class Journal {
   }
   async settleWrite(files, loaded, fallback) {
     try { await this.load({ paths: files }); } catch { return fallback(); }
-    return loaded();
+    return loaded() ?? fallback();
   }
   purgeTargets(kind, id) {
     const keys = new Set([`${kind}/${id}`]), comments = this.list("comment");
@@ -36644,6 +41664,7 @@ class Journal {
       const actor = this.actor();
       ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
       ensure(FLAGGABLE.archived.includes(kind) && validId(kind, id), "Only decisions can be archived.");
+      this.assertNotHeld(`${kind}/${id}`);
       const record = this.get(kind, id);
       ensure(record, "This item no longer exists. Refresh to see the current list.");
       ensure(record.values.owner === actor || this.isAdmin(actor), "You can archive only your own decisions.");
@@ -36666,6 +41687,7 @@ class Journal {
       await this.prepare(() => refKeys(kind, id, this.records.get(`${kind}/${id}`)?.values));
       const actor = this.actor();
       ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
+      this.assertNotHeld(`${kind}/${id}`);
       const record = this.get(kind, id);
       ensure(record?.archived, "This decision is not archived. Refresh to see the current list.");
       ensure(record.values.owner === actor || this.isAdmin(actor), "You can restore only your own decisions.");
@@ -36690,6 +41712,7 @@ class Journal {
       ensure(isUuid(id) && typeof choice === "string" && OPTION_ID.test(choice), "Invalid tie-break.");
       const team = this.teamSettings();
       ensure(team.decisionFormat >= DECISION_FORMAT, EDITING_OFF);
+      this.assertNotHeld(`decision/${id}`);
       const record = this.get("decision", id);
       ensure(record, "This item no longer exists. Refresh to see the current list.");
       ensure(!record.archived, ARCHIVED);
@@ -36719,6 +41742,7 @@ class Journal {
       ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
       ensure(isUuid(id), "Invalid decision ID.");
       const team = this.teamSettings();
+      this.assertNotHeld(`decision/${id}`);
       const record = this.get("decision", id);
       ensure(record, "This item no longer exists. Refresh to see the current list.");
       if (team.decisionFormat < DECISION_FORMAT || record.values.status !== "open" || !record.values.closesAt
@@ -36761,6 +41785,7 @@ class Journal {
       const actor = this.actor();
       ensure(validLogin(actor), "Configure and refresh a GitHub noreply identity before writing.");
       ensure(PURGEABLE.includes(kind) && validId(kind, id), "Only comments and decisions can be deleted.");
+      this.assertNotHeld(`${kind}/${id}`);
       const record = this.get(kind, id);
       ensure(record, "This item no longer exists. Refresh to see the current list.");
       ensure(record.values.owner === actor || this.isAdmin(actor), "You can delete only your own comments and decisions.");
@@ -36827,6 +41852,7 @@ class Journal {
   settledTopics(now, settle) {
     const result = [], team = this.teamSettings();
     for (const [name, topic] of this.topicMap()) {
+      if (topic.keys.some((key) => this.heldRefs.has(key))) continue;
       const records = topic.keys.map((key) => this.records.get(key) || this.hiddenRecords.get(key)), events = records.flatMap((record) => record.history);
       if (events.some((event) => this.legacyIds.has(event.id))) continue;
       const last = events.reduce((latest, event) => event.at > latest ? event.at : latest, "");
@@ -36941,9 +41967,19 @@ class Journal {
     return { id, events: body.events, files: [bodyPath, indexPath] };
   }
   async removeTemporary(now) {
-    if (!await this.adapter.exists(PACKS_OF())) return 0;
-    const base = this.adapter.getBasePath?.();
+    const base = this.adapter.getBasePath?.(), staging = place("staging");
     let removed = 0;
+    if (await this.adapter.exists(staging)) {
+      for (const path of (await this.adapter.list(staging)).files) {
+        if (!/^(?:event|receipt|flag)-[0-9a-f-]{36}\.json\.tmp$/.test(path.slice(staging.length + 1))) continue;
+        const info = await this.statOf(path);
+        if (!info || !(now - info.mtime > DAY)) continue;
+        assertPhysicalPath(base, path);
+        await this.adapter.remove(path);
+        removed++;
+      }
+    }
+    if (!await this.adapter.exists(PACKS_OF())) return removed;
     for (const path of (await this.adapter.list(PACKS_OF())).files) {
       if (!/^[0-9a-f-]{36}(?:\.index)?\.json\.tmp$/.test(path.slice(PACKS_OF().length + 1))) continue;
       const info = await this.statOf(path);

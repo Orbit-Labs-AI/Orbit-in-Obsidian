@@ -7,7 +7,7 @@
 
 **用当前主题的颜色安静地绘制 Mermaid 图表，并让每张图适应它所在的空间。**
 
-Diagrams 是一个 Obsidian 插件。每个 ` ```mermaid ` 代码块都由 Obsidian 自己绘制：1.14 及以前用自带的 Mermaid（Obsidian 1.14.5 中为 Mermaid 11.13.0），从 1.15 起用 Obsidian 自己的 Mermaid 语法渲染器 Pele（Obsidian 1.15.0 中为 Pele 1.8.0，Obsidian 1.15.1 中为 Pele 1.13.0）。Diagrams 保留这个渲染器，只改变它周围的部分：颜色、每张图的尺寸、全尺寸查看，以及 Mermaid 没有的一种图表类型——热力图。插件由 `Obsidian/orbit-collab-core/build.mjs` 从 `src/` 打包成 `main.js`；`styles.css` 只含插件自己的规则。Obsidian 启动时不加载渲染器：Diagrams 等到打开第一篇含图表的笔记，或检查需要时才加载。从套件 0.0.5（Diagrams 0.0.2）起，它属于 Orbit 协作套件 [Orbit Collab](../orbit-collab-core/README.zh-CN.md)；也可以单独使用。
+Diagrams 是一个 Obsidian 插件。每个 ` ```mermaid ` 代码块都由 Obsidian 自己绘制：1.14 及以前用自带的 Mermaid（Obsidian 1.14.5 中为 Mermaid 11.13.0），从 1.15 起用 Obsidian 自己的 Mermaid 语法渲染器 Pele（Obsidian 1.15.0 中为 Pele 1.8.0，Obsidian 1.15.1 中为 Pele 1.13.0）。Diagrams 保留这个渲染器，只改变它周围的部分：颜色、每张图的尺寸、全尺寸查看，以及 Mermaid 没有的一种图表类型——热力图。插件由 `Obsidian/orbit-collab-core/build.mjs` 从 `src/` 打包成 `main.js`；`styles.css` 只含插件自己的规则。Obsidian 启动时不加载渲染器：Diagrams 等到打开第一篇含图表的笔记，或检查需要时才加载。从套件 0.0.5（Diagrams 0.0.2）起，它属于 Orbit in Obsidian 团队协作版 [Orbit in Obsidian 团队协作版](../orbit-collab-core/README.zh-CN.md)；也可以单独使用。
 
 - [功能](#功能)
 - [在 Obsidian 1.15 和 Pele 中](#在-obsidian-115-和-pele-中)
@@ -59,7 +59,7 @@ Obsidian 1.15 用 Pele 取代了 Mermaid。Pele 读取 Mermaid 语法（Mermaid 
 
 ## 安装
 
-在运行 Orbit 协作套件的团队仓库（例如 TeamHub）中，Diagrams 由套件安装：它随其他套件插件一起安装和更新（[构建、安装与分发](../orbit-collab-core/README.zh-CN.md#构建安装与分发)），Orbit Sync 把它的构建文件共享给每位成员。在其他仓库中，可以单独安装：
+在运行 Orbit in Obsidian 团队协作版的团队仓库（例如 TeamHub）中，Diagrams 由套件安装：它随其他套件插件一起安装和更新（[构建、安装与分发](../orbit-collab-core/README.zh-CN.md#构建安装与分发)），Orbit Sync 把它的构建文件共享给每位成员。在其他仓库中，可以单独安装：
 
 在仓库根目录构建并把 `main.js`、`manifest.json` 和 `styles.css` 复制到 `<库>/.obsidian/plugins/orbit-diagrams/`，或者用脚本完成：
 
@@ -179,7 +179,7 @@ agent: top
 
 命令：**重新绘制图表**会把所有已打开的图表重新绘制一遍，例如在修改 CSS 片段之后。无论使用 Mermaid 还是 Pele，屏幕上的图表都立即重新绘制，其余的在你滚动到它们时再重新绘制。
 
-**在 Orbit 协作套件中。** Diagrams 可以单独使用，其他 Orbit 插件运行时会自动适配：语言跟随 Orbit Identity（修改后立即生效）；当 Orbit Sync 与团队共享本插件的设置时（例如在 TeamHub 中），全部设置都是团队设置（团队配置也可以只共享其中一部分，或让某些设置留在各自的设备上）。设置页说明由谁管理，并用 **团队** 标出每项设置；在成员的设备上不能在这里修改，新的团队设置无需重新加载插件即可立即生效：主题或适应空间的修改会重新绘制图表，其他修改会重新排布图表。
+**在 Orbit in Obsidian 团队协作版中。** Diagrams 可以单独使用，其他 Orbit 插件运行时会自动适配：语言跟随 Orbit Identity（修改后立即生效）；当 Orbit Sync 与团队共享本插件的设置时（例如在 TeamHub 中），全部设置都是团队设置（团队配置也可以只共享其中一部分，或让某些设置留在各自的设备上）。设置页说明由谁管理，并用 **团队** 标出每项设置；在成员的设备上不能在这里修改，新的团队设置无需重新加载插件即可立即生效：主题或适应空间的修改会重新绘制图表，其他修改会重新排布图表。
 
 ### 检查图表
 
@@ -215,7 +215,7 @@ npm test
 
 Pele 版本（Obsidian 1.15）同样用两种方式检查过。一是无界面的渲染环境：它加载 Obsidian 1.15.0 的应用 CSS、Things 主题、TeamHub 的 CSS 片段和 Obsidian 的 Pele 1.8.0 包，并通过一个简化的 `obsidian` 模块替身运行 `main.js` 本身，像 Obsidian 一样挂载每张图。检查覆盖了团队语法参考中的每种类型（24 种 Mermaid 类型和热力图）的浅色和深色模式、悬停时的按钮组、缩放、放大状态下打开全尺寸查看、同一代码块在热力图和流程图之间切换、使用错误源码的检查 API、主题开关以及插件卸载。二是桌面端一个隔离的 Obsidian 1.15.0 测试库：插件包装了 Pele；阅读视图中的六张图都经由插件挂载，文字为 14 px，参与者只显示一次，热力图正常绘制；全尺寸查看可以打开；检查 API 报告了全部六个代码块；在实时预览中，全尺寸按钮和缩放按钮位于代码块编辑按钮左侧，互不重叠；深色模式生效，热力图重新绘制；关闭插件后恢复 Obsidian 自己的绘图（16 px 文字，参与者显示两次，热力图显示错误），再次开启后恢复插件的绘图。由于一个全尺寸查看窗口一直开着、挡住了画面，该测试库中没有截取实时预览和深色模式的截图；这两项在渲染环境中查看过。
 
-从套件 0.0.5 起，Diagrams 在 `orbit-collab` 分支上开发，随 Orbit Collab 一起发布，标签为 `orbit-collab-v<套件版本>`，遵循套件的[开发规范（英文）](../orbit-collab-core/docs/development.md)和[发布流程（英文）](../../docs/releases.md)。`diagrams` 分支承载了到 `diagrams-v0.0.1` 为止的版本，已于 2026-10-29 删除；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
+从套件 0.0.5 起，Diagrams 在 `orbit-collab` 分支上开发，随 Orbit in Obsidian 团队协作版一起发布，标签为 `orbit-collab-v<套件版本>`，遵循套件的[开发规范（英文）](../orbit-collab-core/docs/development.md)和[发布流程（英文）](../../docs/releases.md)。`diagrams` 分支承载了到 `diagrams-v0.0.1` 为止的版本，已于 2026-10-29 删除；详见[设计与迭代准则](../../CONTRIBUTING.md#design-and-iteration-guidelines)（英文）。
 
 ## 限制
 

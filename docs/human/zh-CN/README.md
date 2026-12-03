@@ -16,9 +16,9 @@ status: review
 
 如需阅读英文版本，请前往 [English Product Documentation](../en-US/README.md)。如需查阅底层契约与命令行桥接规范，请参阅 [Agent 与工程规范目录](../../agent/README.md)。
 
-## Orbit Collab 协作套件（`0.1.0-dev.12`）
+## Orbit in Obsidian 团队协作版团队协作版（`0.1.0-dev.12`）
 
-**Orbit Collab** 将基于 Git 的 Obsidian 知识库升级为本地优先的团队协作空间，让成员与 AI Agent 在保留纯文本文件所有权的前提下协同写作、审阅文稿、推进任务并完成投票决策。
+**Orbit in Obsidian 团队协作版** 将基于 Git 的 Obsidian 知识库升级为本地优先的团队协作空间，让成员与 AI Agent 在保留纯文本文件所有权的前提下协同写作、审阅文稿、推进任务并完成投票决策。
 
 | 指南名称 | 核心内容 |
 | --- | --- |

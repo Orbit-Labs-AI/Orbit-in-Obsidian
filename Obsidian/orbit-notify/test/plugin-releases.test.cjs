@@ -4,7 +4,7 @@ const path = require("node:path");
 const { loadLocal } = require("../../orbit-collab-core/test/load.cjs");
 const { Releases, trustedRelease, validRelease } = loadLocal(path.resolve(__dirname, "../src/releases.js"), { Modal: class {}, ButtonComponent: class {} });
 
-const record = { schema: 1, tool: "orbit-collab", version: "0.1.0", build: "0.1.0+2026.11.22", plugins: { "orbit-notify": "0.1.0" }, at: "2026-11-22T00:00:00Z", by: "yhyfhgs", title: "Orbit Collab 0.1.0", summary: "", notes: "", guide: "" };
+const record = { schema: 1, tool: "orbit-collab", version: "0.1.0", build: "0.1.0+2026.11.22", plugins: { "orbit-notify": "0.1.0" }, at: "2026-11-22T00:00:00Z", by: "yhyfhgs", title: "Orbit in Obsidian Team 0.1.0", summary: "", notes: "", guide: "" };
 
 test("a release record is trusted only when its author is a maintainer, every commit that added it is the author's and every commit that changed it is a maintainer's; no history is no trust", () => {
   const maintainers = ["yhyfhgs", "amy"];

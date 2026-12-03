@@ -217,14 +217,14 @@ describe("one-step installer for macOS and Linux", { skip: !supported && "bash i
     assert.ok(existsSync(path.join(team, ".obsidian", "plugins", "orbit-identity", "main.js")));
   });
 
-  it("refuses a vault that runs Orbit Personal, for an install, an upgrade, a dry run and an uninstall alike, and says what to do", async () => {
+  it("refuses a vault that runs Orbit in Obsidian Personal, for an install, an upgrade, a dry run and an uninstall alike, and says what to do", async () => {
     for (const id of TEAM.refuses) {
       for (const extra of [[], ["--dry-run"], ["--uninstall"]]) {
         const target = vault(`Personal ${id} ${extra.join("") || "install"}`, { plugins: ["other-plugin", id, "orbit-board"], files: { [`plugins/${id}/main.js`]: "// personal\n", "plugins/orbit-board/main.js": "// shared by both editions\n", "plugins/orbit-board/data.json": "{\"keep\":1}\n" } });
         const before = tree(target);
         const result = await install(["--offline", release, "--vault", target, "--yes", ...extra]);
         assert.equal(result.code, 1, `${id} ${extra}: ${result.out}`);
-        assert.match(result.out, new RegExp(`this vault runs Orbit Personal: it has the plugin ${id}`));
+        assert.match(result.out, new RegExp(`this vault runs Orbit in Obsidian Personal: it has the plugin ${id}`));
         assert.match(result.out, /Nothing was changed/);
         assert.match(result.out, /--edition personal --uninstall/);
         assert.deepEqual(tree(target), before, `${id} ${extra.join(" ")} left the vault as it was`);
