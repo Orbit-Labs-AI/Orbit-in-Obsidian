@@ -7,7 +7,7 @@ const { voteResult } = require("../results");
 const { historicLabel } = require("../editing");
 const { isReviewDecision } = require("../../../orbit-core/collab/core-constants");
 const { element, button, kitButton, setLabel, chip, checkbox, liveField, lazyField, fieldBlock, uniqueId, feedbackLine, report, personName, person, membersKey, clearMarkdown, renderMarkdown } = require("../ui");
-const { decisionState } = require("../../../orbit-core/collab/decisions-tally");
+const { decisionState, HELD_VOTE_TEXT } = require("../../../orbit-core/collab/decisions-tally");
 const { hasConflicts, revision, teamOf, voteState, heldBallotsFor, VOID_REASONS, plainLabel, showConflicts } = require("../vote-view");
 const { provider, requireIdentity } = require("../providers");
 
@@ -26,7 +26,7 @@ class DecisionBallot {
     this.tallyEl.hidden = values.status === "draft";
     const withdrawn = unavailable ? 0 : decisionRecords(api, "ballot", this.id).filter(ballot => ballot.values.withdrawn && !hasConflicts(ballot)).length;
     const key = JSON.stringify(unavailable ? ["unavailable", language()] : [values.status, values.eligible?.length || 0, values.quorum || 0, tally.voters, tally.quorumMet, tally.excluded, withdrawn,
-      tally.void?.length || 0, values.status === "open" && Boolean(voteResult(values, tally).tied?.length), language()]);
+      tally.void?.length || 0, values.status === "open" && Boolean(voteResult(values, tally).tied?.length), tally.held || 0, language()]);
     if (this.tallyKey === key) return;
     this.tallyKey = key;
     this.tallyEl.replaceChildren();
@@ -41,6 +41,7 @@ class DecisionBallot {
     const excluded = Math.max(0, tally.excluded - withdrawn - (tally.void?.length || 0));
     if (excluded) element(line, "span", t("{count} not counted; review More", { count: excluded }), "orbit-decisions-tally-text is-warning");
     if (values.status === "open" && voteResult(values, tally).tied?.length) chip(line, t("Tied"), "orange");
+    if (tally.held > 0) element(line, "span", t(HELD_VOTE_TEXT), "orbit-decisions-tally-text is-warning");
     const bar = element(this.tallyEl, "div", undefined, "orbit-decisions-progress");
     bar.setAttribute("aria-hidden", "true");
     const goal = Math.max(values.quorum || 0, total, 1);
