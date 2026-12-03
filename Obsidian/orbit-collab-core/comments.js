@@ -3,9 +3,9 @@
 const { validateFields } = require("../orbit-core/collab/core-constants");
 const { newId } = require("../orbit-core/runtime/ids");
 const { validLogin } = require("../orbit-core/runtime/login");
-const { digest, archivedPath } = require("./markdown");
+const { digest } = require("./markdown");
 const { canEdit, assertCanEdit } = require("./permissions");
-const { captureAnchor, resolveAnchor, validateAnchor, commentTopic, normalized, lineAt, anchorHash, canonical } = require("./comment-anchor");
+const { captureAnchor, resolveAnchor, validateAnchor, commentTopic, normalized, lineAt, anchorHash, canonical, archivedNote } = require("./comment-anchor");
 const { AnchorHints, makeHint } = require("./anchor-hints");
 const { quoteMarkdown } = require("./excerpt");
 const { reactionSummary } = require("../orbit-core/comments/comment-reactions");
@@ -700,7 +700,7 @@ class CommentsService {
     if (!root) return Boolean(this.topicHidden("document", id));
     if (!anchor?.path || this.locate(id, anchor).status !== "detached") return false;
     const bound = this.bindings.get(id)?.file, moved = this.movedPath(anchor.path);
-    return archivedPath(anchor.path, this.app) || Boolean(moved && archivedPath(moved, this.app)) || Boolean(bound && archivedPath(bound.path, this.app)) || Boolean(this.workspace.movedToArchive?.(anchor.path))
+    return archivedNote(anchor.path, this.app) || Boolean(moved && archivedNote(moved, this.app)) || Boolean(bound && archivedNote(bound.path, this.app)) || Boolean(this.workspace.movedToArchive?.(anchor.path))
       || ["archived", "deleted"].includes(this.lifecycleStatus(anchor.path)?.state) || Boolean(this.healthy() && this.documentDeleted(id, anchor));
   }
   revision(kind, id) {
@@ -1127,7 +1127,7 @@ class CommentsService {
   }
   async sourceOf(path) {
     if (typeof path !== "string" || !path) throw this.coded("Give the document's path.", "INVALID_ARGUMENT");
-    if (archivedPath(path, this.app)) throw this.coded("This document is archived; agents do not comment there.", "HIDDEN_PATH");
+    if (archivedNote(path, this.app)) throw this.coded("This document is archived; agents do not comment there.", "HIDDEN_PATH");
     const readDoc = async () => { const doc = this.workspace.documents.get(path); return doc && this.validDocument(doc) ? { doc, raw: await this.app.vault.read(doc.file) } : null; };
     let found = await readDoc();
     if (!found || digest(found.raw) !== found.doc.source.documentHash) { await this.workspace.scan(); found = await readDoc(); }

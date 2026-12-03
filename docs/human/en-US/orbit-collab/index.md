@@ -5,20 +5,20 @@ origin: agent
 status: review
 ---
 
-# Orbit Collab Overview & Quickstart
+# Orbit in Obsidian Team Overview & Quickstart
 
 English | [简体中文](../../zh-CN/orbit-collab/index.md) · [Agent specifications](../../../agent/orbit-collab/README.md)
 
 > [!CAUTION]
 > This guide was drafted by an agent from the verified Orbit Collab 0.1.0-dev.9 source code, updated for 0.1.0-dev.12, and is open for team review.
 
-**Orbit Collab** (`0.1.0-dev.12`) is a suite of ten Obsidian desktop plugins built for teams where people and AI agents share a Git-backed knowledge vault. Every note stays a plain Markdown file on your disk, every collaboration record lives in transparent Git history, and every team workflow—from inline margin comments to GitHub pull request handoffs—runs natively inside Obsidian without external SaaS lock-in.
+**Orbit in Obsidian Team** (`0.1.0-dev.12`) is a suite of ten Obsidian desktop plugins built for teams where people and AI agents share a Git-backed knowledge vault. Every note stays a plain Markdown file on your disk, every collaboration record lives in transparent Git history, and every team workflow—from inline margin comments to GitHub pull request handoffs—runs natively inside Obsidian without external SaaS lock-in.
 
-## Why Orbit Collab Exists
+## Why Orbit in Obsidian Team Exists
 
 Cloud wikis make real-time commenting and task tracking convenient, yet they trap your writing behind proprietary databases, lag on large repositories, and treat AI coding agents as second-class API scrapers. Plain Git + Obsidian gives you local speed and durable files, yet raw Git alone fails as soon as two teammates edit a note simultaneously, rename folders, or need structured review queues.
 
-Orbit Collab closes that gap without adding a central server:
+Orbit in Obsidian Team closes that gap without adding a central server:
 
 - **Local-first speed with automatic Git convergence**: Notes open instantaneously from disk while **Orbit Sync** merges prose word-by-word, reconciles YAML frontmatter and JSON records structurally, and patches open editor tabs without breaking your undo stack.
 - **Clear boundaries between human prose and agent state**: **Orbit Split View** separates human workspace areas from English agent documentation and memory folders, while **Orbit Identity** tracks authorship, review rounds, and path permissions.
@@ -29,7 +29,7 @@ Orbit Collab closes that gap without adding a central server:
 
 ### 1. Verify Local Prerequisites
 
-Orbit Collab targets **Obsidian Desktop** (`1.5.0+`; **Diagrams** and **Orbit Split View** need `1.14.0+`) on macOS, Linux, or Windows with **Git** installed locally. Clone your team vault repository and switch to the shared collaboration branch (named `collab` in standard Orbit vaults).
+Orbit in Obsidian Team targets **Obsidian Desktop** (`1.5.0+`; **Diagrams** and **Orbit Split View** need `1.14.0+`) on macOS, Linux, or Windows with **Git** installed locally. Clone your team vault repository and switch to the shared collaboration branch (named `collab` in standard Orbit vaults).
 
 ### 2. Configure Your Git Identity
 
@@ -37,7 +37,7 @@ Before launching Obsidian, verify that your vault repository sets your GitHub us
 
 ### 3. Enable the Suite Plugins
 
-The one-step installer puts the ten plugins into a vault. On the release page of Orbit Collab, download `orbit-installer-macos-linux.zip` (macOS and Linux) or `orbit-installer-windows.zip` (Windows), unpack it, and double-click **Install-Orbit.command** (macOS) or **Install-Orbit.cmd** (Windows), or run `./install.sh` (Linux). The installer lists the vaults that Obsidian knows and asks which one to use, checks every download against the release's checksums before it writes anything, keeps the plugins' settings, needs no administrator rights, and leaves the vault as it was when a step fails. Close Obsidian first, or let the installer wait until you do. In a vault that Orbit Sync shares with a team the installer changes nothing, because the team's plugins arrive through Orbit Sync. Command-line options: `--vault`, `--version`, `--pre`, `--dry-run`, `--offline`, `--uninstall`, `--yes` and `--downgrade` (on Windows `-Vault`, `-Version`, `-Pre`, `-DryRun`, `-Offline`, `-Uninstall`, `-Yes`, `-Downgrade`); a private repository needs a GitHub token (`GITHUB_TOKEN` or `GH_TOKEN`) or a signed-in GitHub CLI. The installer adds the plugins to the vault's enabled community plugins; if community plugins are still off in this vault, turn them on in **Settings → Community plugins**.
+The one-step installer puts the ten plugins into a vault. On the release page of Orbit in Obsidian Team, download `orbit-installer-macos-linux.zip` (macOS and Linux) or `orbit-installer-windows.zip` (Windows), unpack it, and double-click **Install-Orbit.command** (macOS) or **Install-Orbit.cmd** (Windows), or run `./install.sh` (Linux). The installer lists the vaults that Obsidian knows and asks which one to use, checks every download against the release's checksums before it writes anything, keeps the plugins' settings, needs no administrator rights, and leaves the vault as it was when a step fails. Close Obsidian first, or let the installer wait until you do. In a vault that Orbit Sync shares with a team the installer changes nothing, because the team's plugins arrive through Orbit Sync. Command-line options: `--vault`, `--version`, `--pre`, `--dry-run`, `--offline`, `--uninstall`, `--yes` and `--downgrade` (on Windows `-Vault`, `-Version`, `-Pre`, `-DryRun`, `-Offline`, `-Uninstall`, `-Yes`, `-Downgrade`); a private repository needs a GitHub token (`GITHUB_TOKEN` or `GH_TOKEN`) or a signed-in GitHub CLI. The installer adds the plugins to the vault's enabled community plugins; if community plugins are still off in this vault, turn them on in **Settings → Community plugins**.
 
 When the ten suite plugins are installed under `.obsidian/plugins/` and enabled in Obsidian's Community Plugins panel, the workspace organizes itself automatically:
 
@@ -77,4 +77,4 @@ Depending on what you want to accomplish today, jump straight to the matching de
 - **Navigate Human vs. Agent folders, write portable diagrams, or embed rich link cards**: Read [Navigation & Rich Content](navigation-and-content.md).
 - **Track tasks on boards, comment in page margins, run a team vote, or read activity stats**: Read [Collaboration Workflows](collaboration-workflows.md).
 - **Bind a vault folder to GitHub, review pull requests, or publish a spec note to a repo**: Read [Projects & GitHub Guide](projects-and-github.md).
-- **Automate workflows or extend plugin source code**: Switch to the [Orbit Collab Agent Specifications](../../../agent/orbit-collab/README.md).
+- **Automate workflows or extend plugin source code**: Switch to the [Orbit in Obsidian Team Agent Specifications](../../../agent/orbit-collab/README.md).

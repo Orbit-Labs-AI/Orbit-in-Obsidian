@@ -37,7 +37,6 @@
     "orbit-notify/styles.css": [
       ".orbit-notify-row",
       ".orbit-notify-row-error",
-      ".orbit-notify-row.is-leaving",
       ".orbit-notify-row:focus-visible",
       ".orbit-notify-row:hover",
       "body button.orbit-notify-topic",

@@ -16,6 +16,11 @@ const loading = () => require("../../orbit-core/ui/loading");
 const keyed = () => require("../../orbit-core/ui/keyed-list");
 const snapshots = () => require("../../orbit-core/storage/view-snapshot");
 const agentTags = () => require("../../orbit-core/collab/agent-tags");
+const documentState = () => require("../../orbit-core/collab/document-state");
+const reviewState = () => require("../../orbit-core/collab/review-state");
+const HELD_TEXTS = { task: ["This task cannot be read on this device.", "A newer Orbit build changed this task. Update Orbit to show it."],
+  decision: ["This decision cannot be read on this device. A maintainer can find it in Rebuild caches and clean up.", "A newer Orbit build changed this decision. Update Orbit to show it."] };
+const heldText = (kind, hold) => { const texts = HELD_TEXTS[kind] || HELD_TEXTS.task; return t(hold === "newer" ? texts[1] : texts[0]); };
 const controls = () => require("../../orbit-core/ui/controls");
 registerCatalogs([() => require("../../orbit-core/locales/shared/controls"), () => require("../../orbit-core/locales/shared/overlay")]);
 const { VIEW, HOUR, DAY, NAME, ITEM, SHARE_MIN, PANE_MIN, PANE_STEP, PANES, SETTINGS_URL, NEEDS, STEPS, FEED_STATUS, EPOCH_EVENTS, workspaceQuiet, node, glyph, memberList, platform, record, reviewUi, dueText } = require("./common");
@@ -76,6 +81,23 @@ function iconButton(parent, name, label, onClick, className = "") {
   const element = kit.iconButton(parent, { icon: name, label: t(label), size: classes.includes("mod-small") ? "small" : undefined, onClick: event => { event.stopPropagation(); onClick(event); } });
   element.classList.add(...classes.filter(item => item !== "mod-small"));
   return element;
+}
+const KEPT_ROW_ATTRIBUTES = new Set(["data-key", "style"]);
+function commentRef(row) {
+  if (row?.kind === "comment" && row.topicKind === "document" && row.topicId && row.commentId) return { topicId: row.topicId, commentId: row.commentId };
+  const reminder = row?.reminder;
+  return reminder?.kind === "document" && reminder.targetId && reminder.commentId ? { topicId: reminder.targetId, commentId: reminder.commentId } : null;
+}
+function glueTail(meta) {
+  const tags = [...meta.children].find(child => child.classList.contains("orbit-ui-agent-tags")), last = tags?.lastElementChild;
+  if (!last) return;
+  const after = [];
+  for (let next = tags.nextElementSibling; next; next = next.nextElementSibling) if (!next.hidden) after.push(next);
+  if (!after.length || after.length > 3) return;
+  const glue = meta.ownerDocument.createElement("span");
+  glue.className = "orbit-notify-glue";
+  tags.appendChild(glue);
+  glue.append(last, ...after);
 }
 function textButton(parent, label, onClick, className = "") {
   const classes = className.split(/\s+/).filter(Boolean), variant = VARIANTS.filter(name => classes.includes(`mod-${name}`)).join(" ");
@@ -291,6 +313,10 @@ class ReminderView extends ItemView {
     }
     const data = { actor, api, error, activity, todo: todoModel.todo, archived: lists.archived, tab: plugin.tab(), epoch: plugin.epoch, rev, now, dayStamp,
       unread: unreadModel.unread, todoUnread: todoModel.todoUnread, roster: memberList(api), failed: error ? 0 : plugin.failures(actor), generation };
+    if (!error) {
+      await plugin.warmCommentThreads(activity);
+      if (!this.alive || generation !== this.generation) return;
+    }
     this.renderHeader(shell, data); this.renderStatus(shell, data);
     if (!error) plugin.publishSections(actor, data.todo, activity);
     if (!immediate && this.busy() > 0) { this.queue(this.busy()); return; }
@@ -644,7 +670,7 @@ class ReminderView extends ItemView {
       key: item => item.key,
       sig: item => item.sig,
       create: (item, { context }) => this.createRow(pane, item, context),
-      update: (_node, item, { context }) => this.createRow(pane, item, context),
+      update: (node, item, { context }) => this.updateRow(pane, node, item, context),
       discard: (row) => this.releaseRow(pane, row),
       motion: { followers: () => this.followersOf(pane) },
       keep: INBOX_KEPT_ROWS,
@@ -686,8 +712,83 @@ class ReminderView extends ItemView {
     if (data.tab === "todo") return this.plugin.facts(row, false, data.api);
     return row.reminder ? this.plugin.facts(row.reminder, false, data.api) : this.plugin.facts(row, true, data.api);
   }
+  commentThreadOf(row) {
+    const ref = commentRef(row);
+    if (!ref) return null;
+    const thread = this.plugin.commentThread(ref.topicId);
+    return thread && !thread.deleted && thread.comments.some(item => item.id === ref.commentId && !item.deleted) ? thread : null;
+  }
+  commentCard(row, data, thread) {
+    const { actor, api } = data, plugin = this.plugin, ids = (row.rows || [row]).map(item => item.id), ref = commentRef(row);
+    const target = { ...row, topicKind: "document", topicId: ref.topicId, commentId: ref.commentId };
+    const comment = thread.comments.find(item => item.id === ref.commentId), anchor = thread.anchor || {};
+    const { item, lead, main } = this.row(row.id, `is-card is-comment ${row.read ? "is-read" : "is-unread"}`, row.read ? "read" : activitySection(row));
+    item.dataset.kind = activityKind(row); item.dataset.thread = thread.id; item.dataset.comment = comment.id;
+    if (!row.read) { const dot = node(lead, "span", undefined, "orbit-ui-dot orbit-notify-dot"); dot.setAttribute("aria-label", t("Unread")); dot.setAttribute("role", "img"); }
+    lead.classList.add("is-slim");
+    const error = node(main, "p", undefined, "orbit-notify-row-error"); error.setAttribute("role", "alert");
+    const open = this.rowAction(actor, api, error, (_control, event) => plugin.openCommentThread(actor, target, api, event));
+    const archive = this.rowAction(actor, api, error, () => plugin.markActivity(ids, true)), unread = this.rowAction(actor, api, error, () => plugin.markActivity(ids, false));
+    const top = node(main, "div", undefined, "orbit-notify-card-top"); main.insertBefore(top, error);
+    const [chip, tone] = activityChip(row);
+    controls().chip(top, { text: t(chip), tone }).classList.add("orbit-notify-kind");
+    const title = node(top, "span", (thread.document?.path || thread.path || row.path || "").split("/").at(-1).replace(/\.md$/i, "") || t("Untitled"), "orbit-notify-card-title"); this.label(item, title);
+    if (thread.path) title.title = thread.path;
+    if (thread.document && documentState().DOCUMENT_STATE_LOOKS[thread.document.state]) documentState().documentStateChip(top, thread.document);
+    const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"); main.insertBefore(meta, error);
+    if (!agentTags().renderAgentTags(meta, { agent: comment.agent, authors: comment.authors, members: data.roster })) node(meta, "strong", displayName(comment.author, data.roster), "orbit-notify-actor");
+    this.time(meta, Date.parse(comment.createdAt || "") || row.at);
+    glueTail(meta);
+    const text = node(main, "p", plainText(comment.body, 600), "orbit-notify-comment-text"); main.insertBefore(text, error);
+    const passage = anchor.quote || anchor.original || "";
+    if (passage) { const quote = node(main, "blockquote", plainText(passage, 300), "orbit-notify-excerpt orbit-notify-comment-quote"); main.insertBefore(quote, error); }
+    const headings = (anchor.headings || []).map(entry => (typeof entry === "string" ? entry : entry?.text || "")).filter(Boolean);
+    const place = [headings.join(" › "), Number.isInteger(anchor.startLine) ? t("Line {line}", { line: anchor.startLine }) : ""].filter(Boolean).join(" · ");
+    if (place) { const where = node(main, "div", place, "orbit-ui-meta orbit-notify-comment-place"); main.insertBefore(where, error); }
+    const bar = node(main, "div", undefined, "orbit-notify-todo-actions"); main.insertBefore(bar, error);
+    textButton(bar, "Reply", () => this.openComposer(target, data, main, error, comment), "mod-primary").dataset.action = "reply";
+    if (!row.read) textButton(bar, "Archive", archive).dataset.action = "archive";
+    this.overflow(main, [["Open", "arrow-up-right", () => open({}), "open"], row.read ? ["Mark as unread", "circle-dot", () => unread({}), "unread"] : ["Archive", "archive", () => archive({}), "archive"]], error);
+    item.classList.add("has-overflow");
+    this.clickable(item, open);
+    if (plugin.replyDrafts?.has(comment.id)) this.openComposer(target, data, main, error, comment, { focus: false });
+    return { node: item, fill: null };
+  }
+  openComposer(row, data, main, error, comment, { focus = true } = {}) {
+    const plugin = this.plugin, drafts = (plugin.replyDrafts ||= new Map());
+    let box = main.querySelector(".orbit-notify-composer");
+    if (!box) {
+      box = node(main, "div", undefined, "orbit-notify-composer"); main.insertBefore(box, error);
+      const field = node(box, "textarea", undefined, "orbit-notify-composer-input");
+      field.rows = 2; field.value = drafts.get(comment.id) || "";
+      field.placeholder = t("Reply to {name}", { name: displayName(comment.author, data.roster) }); field.setAttribute("aria-label", t("Reply"));
+      const close = () => { drafts.delete(comment.id); box.remove(); };
+      const send = this.rowAction(data.actor, data.api, error, async () => {
+        const text = field.value.trim();
+        if (!text) return;
+        await plugin.replyToComment(row, text);
+        close();
+      });
+      field.addEventListener("input", () => drafts.set(comment.id, field.value));
+      field.addEventListener("keydown", event => {
+        if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); event.stopPropagation(); send({}); }
+        else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); }
+      });
+      const actions = node(box, "div", undefined, "orbit-notify-todo-actions");
+      textButton(actions, "Send", send, "mod-primary").dataset.action = "send";
+      textButton(actions, "Cancel", close).dataset.action = "cancel";
+      drafts.set(comment.id, field.value);
+    }
+    if (focus) box.querySelector("textarea")?.focus();
+  }
   activitySignature(row, data, facts) {
     const { rows, reminder, ...fields } = row, plugin = this.plugin;
+    const thread = this.commentThreadOf(row);
+    if (thread) {
+      const comment = thread.comments.find(item => item.id === commentRef(row).commentId), anchor = thread.anchor || {};
+      return JSON.stringify(["c", language(), data.dayStamp, row.id, Boolean(row.read), (rows || []).map(item => item.id), thread.path, comment.body, comment.author, comment.authors, comment.agent, comment.createdAt,
+        anchor.quote || anchor.original || "", anchor.headings || [], anchor.startLine ?? null, displayName(comment.author, data.roster), thread.document?.state || "", thread.document?.path || ""]);
+    }
     const sender = reminder ? displayName(reminder.sender || facts.sender, data.roster, reminder.agent === true) : displayName(row.sender, data.roster, row.agent === true && row.kind !== "agent");
     const head = reminder ? "" : rows ? plugin.headRow(row)?.id || "" : row.id;
     const notice = row.kind === "agent" ? plugin.noticeOfAgentRow(data.actor, row)?.id || "" : row.kind === "message" ? plugin.noticeOf(row)?.record.id || "" : "";
@@ -771,7 +872,7 @@ class ReminderView extends ItemView {
     const row = active.closest?.(".orbit-notify-row");
     if (!row) return ["pane", "divider"].includes(active.dataset?.action) ? { pane: active.dataset.pane || "", action: active.dataset.action } : null;
     const rows = [...list.querySelectorAll(".orbit-notify-row")].filter(item => item.getClientRects().length), index = rows.indexOf(row);
-    return { id: row.dataset.id, section: row.dataset.section, action: active === row ? "" : active.dataset?.action || "", near: [rows[index + 1], rows[index - 1]].filter(Boolean).map(item => item.dataset.id) };
+    return { id: row.dataset.id, key: row.dataset.key || "", section: row.dataset.section, action: active === row ? "" : active.dataset?.action || "", near: [rows[index + 1], rows[index - 1]].filter(Boolean).map(item => item.dataset.id) };
   }
   refocus(list, focus) {
     const header = pane => [...list.querySelectorAll('[data-action="pane"]')].find(item => item.dataset.pane === pane && item.tabIndex >= 0);
@@ -780,7 +881,7 @@ class ReminderView extends ItemView {
       (same || header(focus.pane) || list.querySelector('[data-action="pane"][tabindex="0"]'))?.focus({ preventScroll: true }); return;
     }
     const visible = id => [...list.querySelectorAll(".orbit-notify-row")].find(item => item.dataset.id === id && item.getClientRects().length);
-    const row = visible(focus.id);
+    const row = (focus.key && [...list.querySelectorAll(".orbit-notify-row")].find(item => item.dataset.key === focus.key && item.getClientRects().length)) || visible(focus.id);
     if (row) { ((focus.action && row.querySelector(`[data-action="${focus.action}"]`)) || row).focus({ preventScroll: true }); return; }
     (focus.near.map(visible).find(Boolean) || header(focus.section) || list.querySelector('[data-action="pane"][tabindex="0"]'))?.focus({ preventScroll: true });
   }
@@ -875,14 +976,29 @@ class ReminderView extends ItemView {
     return element;
   }
   clickable(item, open) {
+    item.orbitOpen = open;
+    if (item.orbitClickable) return;
+    item.orbitClickable = true;
     const go = event => {
-      const hit = event.target.closest?.(INTERACTIVE);
-      if ((hit && hit !== item && item.contains(hit)) || (selectedIn(item) && selectionText(item) !== (this.pressSelection || ""))) return;
-      open(event);
+      const run = item.orbitOpen, hit = event.target.closest?.(INTERACTIVE);
+      if (!run || (hit && hit !== item && item.contains(hit)) || (selectedIn(item) && selectionText(item) !== (this.pressSelection || ""))) return;
+      run(event);
     };
     item.addEventListener("click", event => { if (event.button === 0) go(event); });
     item.addEventListener("auxclick", event => { if (event.button === 1) { event.preventDefault(); go(event); } });
-    item.addEventListener("keydown", event => { if (event.key === "Enter" && event.target === item) { event.preventDefault(); open(event); } });
+    item.addEventListener("keydown", event => { if (event.key === "Enter" && event.target === item && item.orbitOpen) { event.preventDefault(); item.orbitOpen(event); } });
+  }
+  updateRow(pane, node, item, data) {
+    const fresh = this.createRow(pane, item, data);
+    if (!node || !fresh || fresh === node || item.stored || node.classList.contains("is-snapshot") || fresh.classList.contains("is-snapshot") || node.classList.contains("is-leaving")) return fresh;
+    this.releaseRow(pane, node);
+    for (const name of node.getAttributeNames()) if (!KEPT_ROW_ATTRIBUTES.has(name) && !fresh.hasAttribute(name)) node.removeAttribute(name);
+    for (const name of fresh.getAttributeNames()) if (!KEPT_ROW_ATTRIBUTES.has(name)) node.setAttribute(name, fresh.getAttribute(name));
+    node.replaceChildren(...fresh.childNodes);
+    if (fresh.orbitOpen) this.clickable(node, fresh.orbitOpen); else node.orbitOpen = null;
+    const record = this.records.get(fresh);
+    if (record) { this.records.delete(fresh); record.node = node; this.records.set(node, record); }
+    return node;
   }
   context(meta, parts = []) {
     for (const part of parts) {
@@ -897,6 +1013,8 @@ class ReminderView extends ItemView {
   activityRow(row, data, facts = this.factsOf(row, { ...data, tab: "activity" })) {
     if (row.kind === PROVIDED_KIND) return this.providedRow(row, data);
     if (row.kind === "message") return this.messageRow(row, data);
+    const thread = this.commentThreadOf(row);
+    if (thread) return this.commentCard(row, data, thread);
     const { actor, api } = data, plugin = this.plugin, reminder = row.reminder || null, ids = (row.rows || [row]).map(item => item.id);
     const target = facts.target || { kind: reminder?.kind || "none" }, gone = Boolean(target.gone);
     const { item, lead, main } = this.row(row.id, `is-card ${row.read ? "is-read" : "is-unread"}${gone ? " is-gone" : ""}`, row.read ? "read" : activitySection(row));
@@ -914,6 +1032,8 @@ class ReminderView extends ItemView {
     const [chip, tone] = activityChip(row), pill = node(top, "span", t(chip), "orbit-ui-chip orbit-notify-kind"); pill.dataset.tone = tone;
     const title = node(top, "span", this.activityTitle(row, facts, target), "orbit-notify-card-title"); this.label(item, title);
     if (target.path) title.title = target.path;
+    if (target.state) documentState().documentStateChip(top, target.state);
+    if (target.held) item.classList.add("is-held");
     const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"); main.insertBefore(meta, error);
     const report = row.kind === "agent" ? plugin.noticeOfAgentRow(actor, row) : null;
     if (report) agentTags().renderAgentTags(meta, { agent: report.agent, authors: report.authors, members: data.roster });
@@ -927,6 +1047,7 @@ class ReminderView extends ItemView {
     if (row.count > 1 && row.kind !== "summary") node(meta, "span", t("+{count} more", { count: row.count - 1 }), "orbit-notify-more");
     if (gone) node(meta, "span", t("Content deleted"), "orbit-notify-gone");
     if (row.delivery === "failed") node(meta, "span", t("Banner not delivered"), "orbit-notify-warning");
+    if (report) glueTail(meta);
     const slot = node(main, "div", undefined, "orbit-notify-excerpt-slot"); main.insertBefore(slot, error);
     const bar = node(main, "div", undefined, "orbit-notify-todo-actions"); main.insertBefore(bar, error);
     if (!row.read) textButton(bar, "Archive", archive, "mod-primary").dataset.action = "archive";
@@ -982,6 +1103,7 @@ class ReminderView extends ItemView {
     const others = notice ? notice.to.filter(login => login !== actor).length : 0;
     node(meta, "span", everyone ? t("To everyone") : others ? t("To you and {count} others", { count: others }) : t("To you"), "orbit-notify-phrase");
     this.time(meta, row.at);
+    glueTail(meta);
     const slot = node(main, "div", undefined, "orbit-notify-excerpt-slot"); main.insertBefore(slot, error);
     const bar = node(main, "div", undefined, "orbit-notify-todo-actions"); main.insertBefore(bar, error);
     if (!row.read) textButton(bar, "Archive", archive, "mod-primary").dataset.action = "archive";
@@ -994,6 +1116,11 @@ class ReminderView extends ItemView {
   activityTitle(row, facts, target) {
     if (row.reminder) return plainTitle(facts.item || row.reminder.title || "", 120) || t("Untitled");
     if (row.kind === "notice") return activityText(row, "");
+    if (target.held) return heldText(target.kind, target.held);
+    if (target.unavailable && !target.gone && target.kind === "page" && (target.state?.path || target.path)) {
+      const name = plainTitle(String(target.state?.path || target.path).split("/").at(-1).replace(/\.md$/i, ""), 120);
+      return !name ? t("Page no longer available") : target.state ? name : `${name} · ${t("Page no longer available")}`;
+    }
     if (target.unavailable && !target.gone) return t(target.kind === "task" ? "Task no longer available" : target.kind === "decision" ? "Decision no longer available" : "Page no longer available");
     const name = plainTitle(facts.note || facts.item || facts.title || "", 120);
     return (facts.section ? `${name} › ${facts.section}` : name) || t("Untitled");
@@ -1050,6 +1177,8 @@ class ReminderView extends ItemView {
     this.context(meta, facts.context.filter(part => !(state && part.round)));
     if (snoozed) node(meta, "span", t("Snoozed until {time}", { time: dueText(new Date(receipt.until).toISOString()) }));
     if (archived) this.time(meta, row.archivedAt, row.settled ? "Ended {time}" : "Archived {time}");
+    if (row.held) { item.classList.add("is-held"); node(meta, "span", heldText(row.kind, row.held), "orbit-notify-warning"); }
+    if (state && facts.review?.incomplete) node(meta, "span", t(reviewState().HELD_VERDICT_TEXT), "orbit-notify-warning");
     const path = this.taskNotePath(row);
     if (path) this.pageTopic(meta, path, !plugin.allowed(path, api) || !this.app.vault.getAbstractFileByPath(path),
       this.rowAction(actor, api, error, (_control, event) => plugin.openTopic(actor, null, { kind: "page", path, line: 0 }, api, event)));
@@ -1057,7 +1186,7 @@ class ReminderView extends ItemView {
     const bar = node(main, "div", undefined, "orbit-notify-todo-actions"); main.insertBefore(bar, error);
     if (archived) {
       if (!row.acknowledged && !row.settled) textButton(bar, "Restore", () => plugin.restoreTodo(row.id), "mod-quiet").dataset.action = "restore";
-    } else this.todoActions(bar, row, data, facts, error, menu);
+    } else if (!row.held) this.todoActions(bar, row, data, facts, error, menu);
     if (!archived && !ended) menu.push(["Archive", "archive", () => this.rowAction(actor, api, error, () => plugin.archiveTodos([row.id], data.todo))({}), "archive"]);
     if (!bar.childElementCount) bar.remove();
     this.overflow(main, menu, error);

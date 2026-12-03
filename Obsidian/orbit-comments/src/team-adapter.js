@@ -2,6 +2,7 @@
 
 const { canEdit } = require("../../orbit-collab-core/permissions");
 const { archivedPath, hiddenPath } = require("../../orbit-collab-core/markdown");
+const { excludedFolderPath } = require("../../orbit-core/storage/vault-paths");
 
 const HOST = "orbit-identity";
 const TEXTS = Object.freeze({
@@ -52,6 +53,7 @@ const TEAM_ADAPTER = Object.freeze({
   touches: touchesComments,
   carriesPayload,
   warming(app) { return typeof app?.plugins?.plugins?.[HOST]?.api?.warming === "function"; },
+  excluded: path => excludedFolderPath(path),
   archived: (path, app) => archivedPath(path, app),
   hidden: path => hiddenPath(path),
 });

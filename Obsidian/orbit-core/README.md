@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Shared zero-dependency runtime, UI toolkit, storage primitives, Markdown helpers, statistics engine, modular CSS layers, CommonJS bundler, and CLI bridge transport for Orbit's Obsidian desktop suites (**[Orbit Collab](../orbit-collab-core/README.md)** and **Orbit Personal**).
+Shared zero-dependency runtime, UI toolkit, storage primitives, Markdown helpers, statistics engine, modular CSS layers, CommonJS bundler, and CLI bridge transport for Orbit's Obsidian desktop suites (**[Orbit in Obsidian Team](../orbit-collab-core/README.md)** and **Orbit in Obsidian Personal**).
 
 `Obsidian/orbit-core` is an internal foundation library, **not** an installable Obsidian plugin. For product guides and full engineering specifications, see the **[Orbit Tools Documentation Library](../../docs/README.md)**, [Architecture & Trust Model](../../docs/human/en-US/orbit-collab/architecture.md), and [Architecture and Contracts](../../docs/agent/orbit-collab/architecture-and-contracts.md).
 

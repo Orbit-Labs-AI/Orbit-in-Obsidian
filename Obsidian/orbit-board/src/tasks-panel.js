@@ -14,6 +14,7 @@ const {
 } = require("./ui");
 const { warmRecord, linkedDecisions } = require("./decisions-panel");
 const { deletedDocument } = require("../../orbit-core/collab/notification-links");
+const documentState = () => require("../../orbit-core/collab/document-state");
 const { taskPlace } = require("../../orbit-collab-core/relevance");
 const { NATURAL } = require("./view-options");
 
@@ -606,11 +607,16 @@ const tasksPanel = {
     if (model.blockers.length) mark("ban", String(model.blockers.length), t("Blocked by {count}: {titles}", { count: model.blockers.length, titles: model.blockers.join(separator) })).classList.add("is-blocked");
     if (model.related) mark("link-2", String(model.related), t("{count} related tasks", { count: model.related }));
     if (model.documents.length) {
-      mark("paperclip", String(model.documents.length), model.documents.join(separator), (event, node) => openMenu(this.plugin, documentLinks(current().record).map(path => {
-        const gone = deletedDocument(this.app || this.plugin.app, path);
-        return { title: "Open linked note", label: noteName(path) + (gone ? ` · ${t("Deleted")}` : ""), icon: gone ? "file-x" : "file-text", disabled: Boolean(gone), action: () => this.plugin.openNote(path) };
-      }), event, node, this)).dataset.action = "open-documents";
+      mark("paperclip", String(model.documents.length), model.documents.join(separator), (event, node) => {
+        const { documentStates, DOCUMENT_STATE_LOOKS } = documentState(), states = documentStates(this.app || this.plugin.app);
+        openMenu(this.plugin, documentLinks(current().record).map(path => {
+          const info = states.stateOf(path), look = DOCUMENT_STATE_LOOKS[info.state], at = info.state === "archived" && info.path ? info.path : path;
+          const gone = info.state === "deleted" || Boolean(deletedDocument(this.app || this.plugin.app, path));
+          return { title: "Open linked note", label: noteName(path) + (look ? ` · ${t(look.text)}` : ""), icon: look ? look.icon : "file-text", disabled: gone, action: () => this.plugin.openNote(at) };
+        }), event, node, this);
+      }).dataset.action = "open-documents";
     }
+    if (record.lifecycle) documentState().documentStateChip(marks, { state: record.lifecycle.state, path: record.source?.path || documentLinks(record)[0] || "" });
     this.threadMark(cell.parentNode, () => current().record, `${ctx.layout}:${item.groupKey}`, marks, model.thread);
   },
 
@@ -1069,8 +1075,8 @@ const tasksPanel = {
       ...decisions,
       !value.decisionId && { title: "Propose decision", icon: "vote", disabled: !writable, action: () => this.plugin.propose(task.id) },
       { title: "Copy link", icon: "link", action: () => this.copyTaskLink(task) },
-      (!task.source || task.source.managed) && "separator",
-      (!task.source || task.source.managed) && { title: value.archived ? "Unarchive" : "Archive", icon: value.archived ? "archive-restore" : "archive",
+      (!task.source || task.source.managed) && !task.lifecycle && "separator",
+      (!task.source || task.source.managed) && !task.lifecycle && { title: value.archived ? "Unarchive" : "Archive", icon: value.archived ? "archive-restore" : "archive",
         disabled: !writable, action: () => this.archiveTask(task, !value.archived) },
     ].filter(Boolean);
   },

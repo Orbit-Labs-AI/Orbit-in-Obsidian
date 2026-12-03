@@ -4,7 +4,7 @@ How Orbit Split View (named Split Explorer before 0.1.0) came about and how it c
 
 ## Process
 
-- From suite 0.0.3 on, Split Explorer (Orbit Split View from 0.1.0) is part of the Orbit collaboration suite, Orbit Collab: it is developed on the `orbit-collab` branch, and `main` receives it only through the suite's release pull requests, merged with a merge commit and tagged `orbit-collab-v<suite version>`. It was released on its own up to `split-explorer-v0.0.4`; its former `split-explorer` branch was deleted on 2026-10-29.
+- From suite 0.0.3 on, Split Explorer (Orbit Split View from 0.1.0) is part of the Team edition of Orbit in Obsidian, Orbit in Obsidian Team: it is developed on the `orbit-collab` branch, and `main` receives it only through the suite's release pull requests, merged with a merge commit and tagged `orbit-collab-v<suite version>`. It was released on its own up to `split-explorer-v0.0.4`; its former `split-explorer` branch was deleted on 2026-10-29.
 - A routine release raises only the last number, for example 0.0.1 → 0.0.2, and may happen often. Raising the middle number (0.x.0) is a periodic milestone that needs `yhyfhgs`'s explicit approval; 1.0.0 is never released on anyone's initiative.
 - The Orbit Labs team vault (TeamHub) carries a copy of each released version in `.obsidian/plugins/orbit-split-explorer/`, byte for byte the tagged files, and team members receive it through their Git sync on `collab`.
 
@@ -88,7 +88,7 @@ The design contract (`design/shelf.md` of the round, revised after review) keeps
 
 ### Scope
 
-Development build 0.1.0-dev.4 of Orbit Collab (commit 9ea304b): logs and agent docs named by front matter tags, a per-device unified view, **Move to…**, a guardrail that keeps top-level folders with the maintainers, drag and drop decided by the plugin, and folder-by-folder listing instead of whole-tree sorts.
+Development build 0.1.0-dev.4 of Orbit in Obsidian Team (commit 9ea304b): logs and agent docs named by front matter tags, a per-device unified view, **Move to…**, a guardrail that keeps top-level folders with the maintainers, drag and drop decided by the plugin, and folder-by-folder listing instead of whole-tree sorts.
 
 ### Decisions
 
@@ -153,7 +153,7 @@ The single list with one switcher described here was replaced by three panes the
 
 ### Request
 
-Later on 2026-11-09 `yhyfhgs` asked for the plugin to be renamed Orbit Split View as part of the Orbit collaboration suite, and for three changes. The top-level folders 公司, 团队, 知识库 and 指南 should form one level at the top, each with an icon like the Agent robot, centered, switching the folder list with one click so that first-level folders stop piling up; in 团队 the member's own folders should show by default, through Orbit Identity. The five functions 产品与研发, 市场与增长, 商务与销售, 品牌与设计 and 其他职能 form the second level, five icons side by side, "the core part". Iteration records and version logs must stay hideable, but the morning's design (clicking beside a folder, with rows jumping) was not elegant enough: two buttons after the five buttons of the New note row should switch to a records view and an AI audit and research view. Finally the view had too many layers (an Agent icon, then buttons, then the Agent label); the split should be lean and show the folder structure.
+Later on 2026-11-09 `yhyfhgs` asked for the plugin to be renamed Orbit Split View as part of the Team edition of Orbit in Obsidian, and for three changes. The top-level folders 公司, 团队, 知识库 and 指南 should form one level at the top, each with an icon like the Agent robot, centered, switching the folder list with one click so that first-level folders stop piling up; in 团队 the member's own folders should show by default, through Orbit Identity. The five functions 产品与研发, 市场与增长, 商务与销售, 品牌与设计 and 其他职能 form the second level, five icons side by side, "the core part". Iteration records and version logs must stay hideable, but the morning's design (clicking beside a folder, with rows jumping) was not elegant enough: two buttons after the five buttons of the New note row should switch to a records view and an AI audit and research view. Finally the view had too many layers (an Agent icon, then buttons, then the Agent label); the split should be lean and show the folder structure.
 
 ### Decisions
 
@@ -203,7 +203,7 @@ On 2026-11-09 `yhyfhgs` reported that development and research produce many AI-w
 
 ### Request
 
-On 2026-10-23 `yhyfhgs` asked for Split Explorer to join the Orbit collaboration suite and adapt to it, and for dragging between the Human and Agent sections to work like normal dragging: a drop into another folder moves the items there. Dropping into Archive should rebuild each item's original folder path inside Archive, reusing existing folders; every other drop lands exactly where it is dropped; no folder may ever be created twice; every move must be undoable. Dropping a project note on the Agent section used to set `workspace: agent` and make `项目` appear in the Agent section, which was wrong.
+On 2026-10-23 `yhyfhgs` asked for Split Explorer to join the Team edition of Orbit in Obsidian and adapt to it, and for dragging between the Human and Agent sections to work like normal dragging: a drop into another folder moves the items there. Dropping into Archive should rebuild each item's original folder path inside Archive, reusing existing folders; every other drop lands exactly where it is dropped; no folder may ever be created twice; every move must be undoable. Dropping a project note on the Agent section used to set `workspace: agent` and make `项目` appear in the Agent section, which was wrong.
 
 ### Decisions
 

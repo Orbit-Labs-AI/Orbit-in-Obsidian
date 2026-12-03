@@ -7,6 +7,7 @@ export const PLUGIN_STYLESHEET_FILE = "styles.css";
 export const PLUGIN_STYLE_PARTS_FOLDER = "styles";
 export const GENERATED_MIRRORS = Object.freeze([
   Object.freeze({ suite: "collab", path: "orbit-collab-core/native-notification.js", source: "Pi/pi-notify/shared/notification.js" }),
+  Object.freeze({ suite: "collab", path: "orbit-comments/styles.css", source: "Obsidian/orbit-core/comments/styles.css" }),
   Object.freeze({ suite: "personal", path: "orbit-personal/plugins/orbit-notify/src/native-notification.js", source: "Pi/pi-notify/shared/notification.js" }),
 ]);
 

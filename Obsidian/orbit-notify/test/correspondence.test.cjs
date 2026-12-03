@@ -94,6 +94,7 @@ test("a collapsed edit row opens the page's edit history from its first change t
   const rows = [editRow("a3", "alice", day + 7 * HOUR), editRow("a1", "alice", day), editRow("a2", "alice", day + 3 * HOUR)];
   Object.assign(plugin, { delivery: { inbox: () => rows }, liveRow: row => row });
   const span = plugin.editSpan(READER, { rows }, {});
-  assert.deepEqual(span, { path: "Notes/Plan.md", change: { path: "Notes/Plan.md", base: rows[1].change.base, head: rows[0].change.head, editor: "alice", at: rows[0].change.at } });
+  assert.deepEqual(span, { path: "Notes/Plan.md", change: { path: "Notes/Plan.md", base: rows[1].change.base, head: rows[0].change.head, editor: "alice", at: rows[0].change.at,
+    heads: [rows[1].change.head, rows[2].change.head, rows[0].change.head] } }, "the span names every edit's commit, oldest first, so the history finds them even when merges came between");
   assert.equal(plugin.editSpan(READER, { rows: [{ id: id("x"), kind: "edit" }] }, {}), null, "an edit row from before change records has no span and opens the note as before");
 });

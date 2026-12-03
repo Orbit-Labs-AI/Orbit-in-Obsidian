@@ -348,7 +348,7 @@ module.exports = {
   "Show reminders from the collaboration records on this device. Acknowledging a reminder archives it on all your devices; it confirms delivery to no one.": "根据本机已有的协作记录显示提醒。标为已读会在你的所有设备上归档该提醒，但不代表任何人已收到。",
   "Orbit could not read the earlier reminder receipts in {path}, so they were not moved to your account; the file is kept as it is.": "Orbit 无法读取 {path} 中旧的提醒已读记录，因此没有迁移到你的账号；该文件保持原样。",
   "The shared Orbit Identity settings are invalid, so this device keeps its current settings: {error}": "共享的 Orbit Identity 设置无效，本机继续使用当前设置：{error}",
-  "Language of the Orbit collaboration plugins and Orbit Split View. Member aliases and note content are not translated.": "Orbit 协作插件和 Orbit Split View 的界面语言。成员别名和笔记内容不会被翻译。",
+  "Language of the Orbit in Obsidian Team plugins and Orbit Split View. Member aliases and note content are not translated.": "Orbit in Obsidian 团队协作版插件和 Orbit Split View 的界面语言。成员别名和笔记内容不会被翻译。",
   "Saved in this plugin's data.json, never in the collaboration journal. Where Orbit Sync shares the team settings, the maintainers' values apply to every member and arrive here on their own.": "保存在此插件的 data.json 中，不写入协作日志。由 Orbit Sync 共享团队设置时，维护者的设置适用于每位成员，并会自动同步到这里。",
   "Settings saved.": "设置已保存。",
   "The team settings changed meanwhile. Reopen the settings to see them, or save to keep your draft.": "团队设置刚刚有变化。重新打开设置即可查看，或保存以保留你的草稿。",
@@ -559,5 +559,5 @@ module.exports = {
   "The guide and the tour that a new member sees on the first start; open them again here at any time.": "新成员第一次启动时看到的指南和导览；可以随时在这里再次打开。",
   "Open the guide": "打开指南",
   "Show me around: a tour of the interface": "带我看看：界面导览",
-  "Orbit Collab": "Orbit 协作套件",
+  "Orbit in Obsidian Team": "Orbit in Obsidian 团队协作版",
 };

@@ -20,6 +20,7 @@ const DECISION_LOCALES = [
   () => require("../../orbit-core/locales/shared/ui-widgets"),
   () => require("../../orbit-core/locales/shared/loading"),
   () => require("../../orbit-core/locales/shared/overlay"),
+  () => require("../../orbit-core/locales/shared/controls"),
   () => require("../../orbit-core/locales/collab/common"),
   () => require("../../orbit-core/locales/collab/decisions"),
   () => require("../../orbit-core/locales/collab/decision-refusals"),

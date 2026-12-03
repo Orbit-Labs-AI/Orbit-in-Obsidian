@@ -1,4 +1,4 @@
-# Orbit collaboration suite: development conventions
+# Orbit in Obsidian Team edition: development conventions
 
 How the suite is developed, debugged, fixed and upgraded. These rules apply to every agent and person who changes the
 shared core (`Obsidian/orbit-collab-core`) or one of the ten suite plugins: Orbit Identity, Board, Decisions, Comments,
@@ -75,6 +75,10 @@ shape it has.
   errors. A format that old builds would misread goes behind a team switch (like decision format 2 in `team.json`) that
   the maintainer turns on after every device record (`collaboration/state/devices/` in store layout 2,
   `Agent/collaboration/devices/` in layout 1) shows the new build.
+- An exception needs the maintainer's decision and comes first under Major changes in the changelog, with what members
+  must do. By his decision of 2026-12-03, 0.1.0-dev.18 writes every comment, reply and state change with its authors and
+  without a team switch, so a device on an earlier build stops reading the journal at the first such record until it is
+  updated.
 - Migrations run once per device and account, keep the old data in place and never notify about old items.
 - Shared state that several devices of one account write lives in per-device files (`accounts/`, `anchors/`, `devices/`,
   `log/diagnostics/` and, from 0.1.0-dev.5, `state/boards/` and `log/explorer/`), never in one file that two devices
@@ -208,7 +212,7 @@ On the maintainer's device, with the TeamHub rules (`Guides/03-git-sync.md`, the
    TeamHub's restructure). A plugin that the vault did not run before (Orbit Projects from the 0.1.0 development builds)
    also joins `community-plugins.json`, and its policy joins `sync.json` (Orbit Projects: `policy: shared` with
    `local: ["source", "openIn", "lastProject"]`, [CONTRACT](../CONTRACT.md#orbit-projects-in-the-suite)).
-4. Commit once with a maintainer as author (`feat(obsidian): install Orbit Collab <suite version>`), resume the sync
+4. Commit once with a maintainer as author (`feat(obsidian): install Orbit in Obsidian Team <suite version>`), resume the sync
    and let it push.
 5. Reload the plugins on this device, then read back: plugin versions, the device record (it must name the suite build
    `<suite version>+<YYYY.MM.DD>`, or `<suite version>+<YYYY.MM.DD>-dev.N` for a development build), Identity's journal
@@ -220,7 +224,7 @@ After the install is read back:
 
 1. Write the release record `orbit-collab-v<suite version>.json` in the store's release folder,
    `collaboration/records/releases/` in TeamHub's store layout 2 (`Agent/collaboration/releases/` in layout 1; fields in
-   [CONTRACT.md](../CONTRACT.md)): `version`, `build` and `plugins` from `suite.json`, title `Orbit Collab <suite version>`.
+   [CONTRACT.md](../CONTRACT.md)): `version`, `build` and `plugins` from `suite.json`, title `Orbit in Obsidian Team <suite version>`.
    Orbit Notify shows every member a release row, a banner and an update to-do with **复制更新提示词**, which completes
    when that device runs the record's plugin versions. A development build keeps the release's plugin versions, so its
    record takes the next patch version as a pseudo-version and its `build` names the development build (0.1.0-dev.4:

@@ -211,6 +211,13 @@ body .orbit-board .orbit-board-card.orbit-ui-card { display: flex; flex-directio
   :is(.orbit-board-row, .orbit-ui-thead) > :is(.is-labels, .is-project) { visibility: hidden; }
   .orbit-board-row > .orbit-board-discussion-slot { padding-inline-start: 8px; }
 }
+@container orbit-board (max-width: 480px) {
+  .orbit-board-rows { --orbit-board-w-priority: 0px; --orbit-board-w-due: 0px; }
+  :is(.orbit-board-row, .orbit-ui-thead) > :is(.is-priority, .is-due) { visibility: hidden; }
+  .orbit-board .orbit-board-rows .orbit-board-row { column-gap: 4px; }
+  .orbit-board-cell.is-title > .orbit-board-title { flex: 1 1 auto; min-width: min(5em, 100%); }
+  .orbit-board-cell.is-title > .orbit-board-marks { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+}
 @media (hover: none) {
   .orbit-board-marks > .orbit-discussion-toggle, .orbit-board-cell-empty, .orbit-board-card-head > .orbit-board-card-more, .orbit-board-lane-header > .orbit-ui-icon-btn { opacity: 1; }
 }

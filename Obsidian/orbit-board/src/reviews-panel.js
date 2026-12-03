@@ -2,7 +2,7 @@
 
 const kit = require("../../orbit-collab-core/ui-kit");
 const { t, language } = require("../../orbit-core/runtime/i18n");
-const { MOVES, VERDICTS, waitsFor } = require("../../orbit-collab-core/review-state");
+const { MOVES, VERDICTS, waitsFor, HELD_VERDICT_TEXT } = require("../../orbit-collab-core/review-state");
 const { openTrajectory, reviewsApi, reviewSteps, performStep, doneText, REVIEW_STATES } = require("../../orbit-collab-core/trajectory");
 const { friendly, errorText, openMenu, commentsApi, collator, kitControls } = require("./ui");
 const { itemRow, kindIcon, timeCell, syncPanelGroups } = require("./rows");
@@ -106,7 +106,7 @@ const reviewsPanel = {
         rowSig: row => {
           const note = this.reviewNotes?.get(row.path);
           return JSON.stringify([
-            row.path, row.state, row.title, row.round, row.updated, row.next,
+            row.path, row.state, row.title, row.round, row.updated, row.next, Boolean(row.incomplete),
             row.reviewers, (row.reviewers || []).map(id => memberLabels.get(id) || ""),
             row.decisionId, comments.get(row.path) || 0,
             note?.text || "", note?.tone || "", compact, lang,
@@ -178,6 +178,7 @@ const reviewsPanel = {
     kit.el(title, "span", "orbit-board-title", friendly(row.title)).title = row.path;
     const marks = kit.el(title, "span", "orbit-board-marks");
     if (row.round > 1) inlineMark(marks, { text: t("Round {n}", { n: row.round }) });
+    if (row.incomplete) inlineMark(marks, { icon: "hourglass", text: t(HELD_VERDICT_TEXT), tone: "warning" });
     if (comments) inlineMark(marks, { icon: "message-square", text: String(comments), label: t(comments === 1 ? "1 comment" : "{count} comments", { count: comments }) });
     const folder = row.path.split("/").slice(0, -1).filter(Boolean).slice(-2).map(part => friendly(part)).join(" › ");
     const where = kit.cell(node, "mod-meta orbit-board-cell is-folder", folder);
