@@ -2,9 +2,9 @@
 
 [English](CHANGELOG.md) | 简体中文
 
-协作套件（共享核心与十个插件）的变化，最新的在前。每项改动只在这里记录一次，并以粗体标出相关插件；各插件自己的更新日志只列出插件版本并指向这里。常规发布只递增最后一位版本号（[版本规则](../../docs/releases.md#orbit-collab-versions)，英文）。
+团队协作版（共享核心与十个插件）的变化，最新的在前。每项改动只在这里记录一次，并以粗体标出相关插件；各插件自己的更新日志只列出插件版本并指向这里。常规发布只递增最后一位版本号（[版本规则](../../docs/releases.md#orbit-collab-versions)，英文）。
 
-更早的版本：[0.0.1 至 0.0.9](CHANGELOG-0.0.zh-CN.md)。
+更早的版本：[0.0.1 至 0.0.9](CHANGELOG-0.0.zh-CN.md)。0.1.0 之前，本产品名为 Orbit Collab，其个人效率版名为 Orbit Personal。
 
 ## Unreleased
 
@@ -22,7 +22,7 @@
 | dev.13 | 2026-12-02 | — | 成员任务列表中的相对链接；维护者修复移动过的成员文件夹记录。 |
 | dev.12 | 2026-11-22 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.12) | 每个加载指示器都会结束，视图先绘制再读取，记录在一秒内到达团队，Orbit Projects 重绘，并首次在真实 Obsidian 实例中进行端到端测试。 |
 | dev.11 | 2026-11-22 | — | 设备把版本记录到库实际使用的存储布局中。 |
-| dev.10 | 2026-11-16 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.10) | 与 Orbit Personal 共享的 Split View 资源管理器核心、统计和任务图；换行符为 CRLF 的笔记的链接修复。 |
+| dev.10 | 2026-11-16 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.10) | 与 Orbit in Obsidian 个人效率版共享的 Split View 资源管理器核心、统计和任务图；换行符为 CRLF 的笔记的链接修复。 |
 | dev.9 | 2026-11-15 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.9) | Orbit Projects 的同步 GitHub 身份、测得 4.8 到 348 倍的提速，以及文档库。 |
 | dev.8 | 2026-11-14 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.8) | 两个版本共享的核心、Orbit Sync 的完整信任检查、安全的 Markdown、可单独工作的插件，以及十个插件的修复。 |
 | dev.7 | 2026-11-14 | [预发布](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-collab-v0.1.0-dev.7) | 统计面板；同一天的增量版本按页面统计关键词。 |
@@ -131,7 +131,7 @@
 - **套件**：有键列表（`orbit-core/ui/keyed-list.js`）新增 `motion` 选项，只用 transform 和 opacity 编排行的离开、移动和进入（dev.18）。
 - **套件**：每个被拒绝的 Agent 请求（包括通知操作）都带有十个固定代码之一（`INVALID_ARGUMENT`、`UNKNOWN_OPERATION`、`FORBIDDEN`、`HIDDEN_PATH`、`NOT_FOUND`、`CONFLICT`、`NOT_READY`、`PLUGIN_DISABLED`、`TRANSPORT_ERROR`、`FAILED`），插件自己的代码作为细节保留；未知参数会被拒绝并列出可接受的参数（`comment.query` 也是如此）；桥接参考由各插件自己的请求路由生成，并描述真实的命令行及其输出（dev.18）。
 - **套件**：`node Obsidian/installer/package-release.mjs --out <文件夹> --label <版本> [--edition team|personal]` 生成发布版的插件压缩包、安装脚本和 `SHA256SUMS`；`Obsidian/installer/editions.mjs` 按版本保存仓库、产品名称、标签前缀和插件列表这一张表，两个安装脚本各复制一份（dev.18）。
-- **套件**：改动视图从所在版本读取历史和泳道，因此 Orbit Personal 也用同一个视图显示笔记的历史；构建时对去除注释的校验还会用 V8 编译每个发布的模块，作为独立检查（dev.18）。
+- **套件**：改动视图从所在版本读取历史和泳道，因此 Orbit in Obsidian 个人效率版也用同一个视图显示笔记的历史；构建时对去除注释的校验还会用 V8 编译每个发布的模块，作为独立检查（dev.18）。
 - **套件**：端到端辅助函数 `commitOld` 在提交失败时也会恢复 Orbit Sync，一个步骤失败不会再拖住该设备上后续的所有场景（dev.18）。
 - **套件**：`docs/releases.md` 说明了更新日志的结构：每个版本把每项改动只记录在套件更新日志中一次，结束的版本系列移到 `CHANGELOG-<line>.md`，插件带日期的小节指向携带它的套件发布，最新开发版的改动保留在自己的小节中，直到下一轮开始（dev.18）。
 - **套件**：发布规则把库安装程序（`Obsidian/install.sh` 和 `Obsidian/installer/` 文件夹）归入团队协作版，修改它们的发布不再因路径未登记而被拒绝，个人效率版的发布也不能带上它们（dev.18）。

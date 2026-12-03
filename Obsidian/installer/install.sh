@@ -5,13 +5,13 @@ umask 022
 EDITIONS="team personal"
 EDITION_DEFAULT="team"
 edition_repo_team="Orbit-Labs-AI/Orbit-Tools"
-edition_name_team="Orbit Collab"
+edition_name_team="Orbit in Obsidian Team"
 edition_tag_team="orbit-collab-v"
 edition_plugins_team="orbit-identity orbit-board orbit-decisions orbit-comments orbit-notify orbit-sync orbit-projects orbit-tweet-card orbit-split-explorer orbit-diagrams"
 edition_refuses_team="orbit-personal orbit-pdf"
 edition_other_team="personal"
 edition_repo_personal="Orbit-Labs-AI/Orbit-Tools"
-edition_name_personal="Orbit Personal"
+edition_name_personal="Orbit in Obsidian Personal"
 edition_tag_personal="orbit-personal-v"
 edition_plugins_personal="orbit-personal orbit-board orbit-notify orbit-split-explorer orbit-pdf"
 edition_refuses_personal="orbit-identity orbit-sync orbit-decisions orbit-comments orbit-projects"
@@ -55,8 +55,8 @@ Usage: install.sh [--vault <folder>] [--version <version>|latest] [--pre]
                       Obsidian knows are listed to choose from
   --version <version> a release such as 0.1.0 or 0.1.0-dev.18 (default: latest)
   --pre               let "latest" also take a pre-release (development build)
-  --edition <name>    team (Orbit Collab, for a vault that a team shares) or
-                      personal (Orbit Personal, for one person's vault); the
+  --edition <name>    team (Orbit in Obsidian Team, for a vault that a team shares) or
+                      personal (Orbit in Obsidian Personal, for one person's vault); the
                       default is the edition of the release this installer
                       came with
   --offline <folder>  install from a folder that holds the release's archives
@@ -518,7 +518,7 @@ enabled_file="$config_dir/community-plugins.json"
 check_paths
 team_reason="$(team_vault_reason || true)"
 if [[ -n "$team_reason" && "$edition" != "team" ]]; then
-  die "this is a team vault ($team_reason): $PRODUCT is for one person's vault and is never mixed with Orbit Collab. Nothing was changed."
+  die "this is a team vault ($team_reason): $PRODUCT is for one person's vault and is never mixed with Orbit in Obsidian Team. Nothing was changed."
 fi
 for id in ${!refuses_var}; do
   if [[ -e "$plugins_dir/$id" || -L "$plugins_dir/$id" ]]; then

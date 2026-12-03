@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md) · [Product guide](../../docs/human/en-US/orbit-collab/collaboration-workflows.md) · [Agent specifications](../../docs/agent/orbit-collab/README.md)
 
-Native macOS/Windows notification banners and a right-sidebar notification inbox for the Orbit collaboration suite. Orbit Notify reads the vault's Git history to tell you what other members did that concerns you, and it delivers Identity's reminders and agent review requests in the same inbox. **0.0.8, released with the Orbit collaboration suite 0.0.9 (with 0.1.0-dev.10 updates toward 0.1.0).** This is the Obsidian adapter for [pi-notify](../../Pi/pi-notify/README.md), using its shared native notification implementation, not a second Python installation or shell bridge. The [notifications design](../../docs/orbit-notifications-design.md) explains the rules, and [CONTRACT.md](../orbit-collab-core/CONTRACT.md#notifications-and-git-activity) specifies them.
+Native macOS/Windows notification banners and a right-sidebar notification inbox for the Team edition of Orbit in Obsidian. Orbit Notify reads the vault's Git history to tell you what other members did that concerns you, and it delivers Identity's reminders and agent review requests in the same inbox. **0.0.8, released with the Orbit collaboration suite 0.0.9 (with 0.1.0-dev.10 updates toward 0.1.0).** This is the Obsidian adapter for [pi-notify](../../Pi/pi-notify/README.md), using its shared native notification implementation, not a second Python installation or shell bridge. The [notifications design](../../docs/orbit-notifications-design.md) explains the rules, and [CONTRACT.md](../orbit-collab-core/CONTRACT.md#notifications-and-git-activity) specifies them.
 
 ## Behavior and requirements
 
@@ -163,7 +163,7 @@ A page that an agent writes for a person's review carries `origin: agent`, `stat
 
 ## Deleted documents
 
-From Orbit Collab 0.1.0, while a page is deleted (Orbit Identity's document lifecycle), every Activity row about it (edits, mentions, page assignments, comments in its threads, its review notices, rows of a decision that belongs to it) is archived by derivation: read, out of the unread count, with "Document deleted by {name}", and never bannered. Its to-dos leave like those whose subject is gone, without losing their marks, so a restored page brings rows and to-dos back as they were. Nothing new is written and no other member's state is touched. Moved pages keep following as before. Rules: [CONTRACT.md](../orbit-collab-core/CONTRACT.md#to-do-and-activity-sections).
+From Orbit in Obsidian Team 0.1.0, while a page is deleted (Orbit Identity's document lifecycle), every Activity row about it (edits, mentions, page assignments, comments in its threads, its review notices, rows of a decision that belongs to it) is archived by derivation: read, out of the unread count, with "Document deleted by {name}", and never bannered. Its to-dos leave like those whose subject is gone, without losing their marks, so a restored page brings rows and to-dos back as they were. Nothing new is written and no other member's state is touched. Moved pages keep following as before. Rules: [CONTRACT.md](../orbit-collab-core/CONTRACT.md#to-do-and-activity-sections).
 
 ## API and storage
 

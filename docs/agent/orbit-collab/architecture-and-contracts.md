@@ -3,13 +3,13 @@ added: 2026-11-15
 updated: 2026-11-22
 ---
 
-# Orbit Collab Architecture and Runtime Contracts
+# Orbit in Obsidian Team Architecture and Runtime Contracts
 
-Domain: Orbit Collab. Type: Contract.
+Domain: Orbit in Obsidian Team. Type: Contract.
 
 ## 1. Suite Topology and Package Layers
 
-Orbit Collab (`0.1.0-dev.12`) uses a three-layer architecture inside `Obsidian/`. Each layer has strict dependency rules so shared foundations remain reusable across product lines while collaboration plugins stay loosely coupled.
+Orbit in Obsidian Team (`0.1.0-dev.12`) uses a three-layer architecture inside `Obsidian/`. Each layer has strict dependency rules so shared foundations remain reusable across product lines while collaboration plugins stay loosely coupled.
 
 ### 1.1 Layer 1: Shared Foundation (`Obsidian/orbit-core/`)
 
@@ -39,12 +39,12 @@ Orbit Collab (`0.1.0-dev.12`) uses a three-layer architecture inside `Obsidian/`
 - `orbit-collab-core` is NOT an Obsidian plugin and has no `manifest.json`.
 - `suite.json` is the single source of truth for the suite version and the 10 member plugin IDs. Every plugin `manifest.json` on the `orbit-collab` branch MUST match `suite.json.version`.
 - Compatibility re-export shims in `orbit-collab-core/` (for example `changes.js`, `comment-anchor.js`, `comment-render.js`, `personal-tasks.js`, `stats.js`, `trajectory.js`, `ui-widgets.js` and `windowed-list.js`; `ui-charts.js` and the folder `locales/` are gone, and bundles require `orbit-core` directly; most `.js` files there are three-line re-exports) forward directly to `../orbit-core/*` and MUST remain thin wrappers rather than shadowing shared implementations.
-- `orbit-collab-core/task-graph.js` is the one configuring wrapper: from 0.1.0-dev.10 it creates the team's instance with `createTaskGraph({ nonFormalKinds: ["mention", "request"], inlineReason })`. Collab code MUST import the task graph through this file. `orbit-core/tasks/task-graph.js` exports no default instance (from 0.1.0-dev.12), and `createTaskGraph` requires `inlineReason`, so no caller can get Orbit Personal's semantics by accident.
+- `orbit-collab-core/task-graph.js` is the one configuring wrapper: from 0.1.0-dev.10 it creates the team's instance with `createTaskGraph({ nonFormalKinds: ["mention", "request"], inlineReason })`. Collab code MUST import the task graph through this file. `orbit-core/tasks/task-graph.js` exports no default instance (from 0.1.0-dev.12), and `createTaskGraph` requires `inlineReason`, so no caller can get Orbit in Obsidian Personal's semantics by accident.
 - The task graph's cache sees every in-place change of `id`, `nativeKind`, `values`, `parentId`, `blockedBy`, `related` and `relatedIds` and any replaced element (0.1.0-dev.12); `prepare(records)` gives `refusal`, `edges`, `cycleKeys` and `layered` over one graph.
 
 ### 1.3 Layer 3: Suite Plugins and Product Isolation
 
-Ten Obsidian plugins form the Orbit Collab suite:
+Ten Obsidian plugins form the Orbit in Obsidian Team suite:
 
 | Plugin ID | Directory | Product Name | Primary Responsibility |
 | --- | --- | --- | --- |
@@ -62,7 +62,7 @@ Ten Obsidian plugins form the Orbit Collab suite:
 Product-line isolation rules:
 
 - Plugins MUST NOT import source files directly from another plugin's `src/` folder. Cross-plugin communication MUST go through `app.orbit`, `app.plugins.getPlugin(id)?.api`, the change bus (`orbit-core/runtime/change-bus.js`), or Obsidian workspace events (`orbit-collab:changed`, `orbit-workspace:changed`, `orbit-identity:changed`, `orbit-sync:pulling`, `orbit-sync:pulled`, `orbit-projects:changed` and the others that CONTRACT.md lists).
-- `Orbit Personal` lives on the separate `orbit-personal` branch and ships standalone editions without `Collaboration/` stores or Git roster requirements. Shared `orbit-core` changes MUST preserve both product modes.
+- `Orbit in Obsidian Personal` lives on the separate `orbit-personal` branch and ships standalone editions without `Collaboration/` stores or Git roster requirements. Shared `orbit-core` changes MUST preserve both product modes.
 
 ## 2. Capability Registry and Plugin Lifecycle
 

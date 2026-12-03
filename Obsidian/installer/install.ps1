@@ -19,7 +19,7 @@ $ProgressPreference = 'SilentlyContinue'
 $Editions = [ordered]@{
   team = [ordered]@{
     Repo = 'Orbit-Labs-AI/Orbit-Tools'
-    Product = 'Orbit Collab'
+    Product = 'Orbit in Obsidian Team'
     TagPrefix = 'orbit-collab-v'
     Plugins = @('orbit-identity', 'orbit-board', 'orbit-decisions', 'orbit-comments', 'orbit-notify', 'orbit-sync', 'orbit-projects', 'orbit-tweet-card', 'orbit-split-explorer', 'orbit-diagrams')
     Refuses = @('orbit-personal', 'orbit-pdf')
@@ -27,7 +27,7 @@ $Editions = [ordered]@{
   }
   personal = [ordered]@{
     Repo = 'Orbit-Labs-AI/Orbit-Tools'
-    Product = 'Orbit Personal'
+    Product = 'Orbit in Obsidian Personal'
     TagPrefix = 'orbit-personal-v'
     Plugins = @('orbit-personal', 'orbit-board', 'orbit-notify', 'orbit-split-explorer', 'orbit-pdf')
     Refuses = @('orbit-identity', 'orbit-sync', 'orbit-decisions', 'orbit-comments', 'orbit-projects')
@@ -301,7 +301,7 @@ try {
   $enabledFile = Join-Path $configDir 'community-plugins.json'
   Assert-VaultPaths
   $teamReason = Get-TeamVaultReason $vaultPath
-  if ($teamReason -and $Edition -ne 'team') { Stop-Install "This is a team vault ($teamReason): $Product is for one person's vault and is never mixed with Orbit Collab. Nothing was changed." }
+  if ($teamReason -and $Edition -ne 'team') { Stop-Install "This is a team vault ($teamReason): $Product is for one person's vault and is never mixed with Orbit in Obsidian Team. Nothing was changed." }
   foreach ($id in $Refuses) {
     if (Test-Path -LiteralPath (Join-Path $pluginsDir $id)) {
       $hint = ''

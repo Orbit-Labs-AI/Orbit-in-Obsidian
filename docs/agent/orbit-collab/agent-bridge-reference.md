@@ -3,13 +3,13 @@ added: 2026-11-15
 updated: 2026-12-03
 ---
 
-# Orbit Collab Agent Bridge Reference
+# Orbit in Obsidian Team Agent Bridge Reference
 
-Domain: Orbit Collab. Type: Reference.
+Domain: Orbit in Obsidian Team. Type: Reference.
 
 ## 1. CLI Invocation and Transport Architecture
 
-Agents interact with a running Orbit Collab vault through `Obsidian/orbit-collab-core/agent.mjs` (a re-export of `Obsidian/orbit-core/node/agent.mjs`). Direct edits to `Collaboration/` JSON or JSONL files are forbidden while Obsidian is running; agents MUST route structured reads and mutations through this bridge.
+Agents interact with a running Orbit in Obsidian Team vault through `Obsidian/orbit-collab-core/agent.mjs` (a re-export of `Obsidian/orbit-core/node/agent.mjs`). Direct edits to `Collaboration/` JSON or JSONL files are forbidden while Obsidian is running; agents MUST route structured reads and mutations through this bridge.
 
 ### 1.1 Command Syntax
 

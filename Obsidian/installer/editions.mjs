@@ -21,7 +21,7 @@ export const EDITIONS = Object.freeze({
   }),
   personal: Object.freeze({
     repository: "Orbit-Labs-AI/Orbit-Tools",
-    product: "Orbit Personal",
+    product: "Orbit in Obsidian Personal",
     tagPrefix: "orbit-personal-v",
     plugins: PERSONAL_PLUGINS,
     folders: Object.freeze(Object.fromEntries(PERSONAL_PLUGINS.map(id => [id, `orbit-personal/dist/${id}`]))),

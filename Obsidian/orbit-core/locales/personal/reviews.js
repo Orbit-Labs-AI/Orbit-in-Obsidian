@@ -8,7 +8,7 @@ module.exports = Object.assign(
     "Approved": "已批准",
     "Approve": "批准",
     "Now {state}.": "已改为“{state}”。",
-    "Enable Orbit Personal first.": "请先启用 Orbit Personal。",
+    "Enable Orbit in Obsidian Personal first.": "请先启用 Orbit in Obsidian 个人效率版。",
     "{count} approved earlier are not shown.": "另有 {count} 篇更早批准的页面未显示。",
     "Page waits for review": "页面待审阅",
     "Revised page waits for review": "页面已修改，待审阅",

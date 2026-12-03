@@ -17,17 +17,17 @@ Orbit Tools 是 [Orbit Labs](https://github.com/Orbit-Labs-AI) 出品的一组�
 | 工具 | 功能 | 适用于 | 文档 |
 | --- | --- | --- | --- |
 | [Translator](Hooks/translator/) | 用中文写提示词，向模型发送英文；可选地以中文阅读每个回答。原始提示词和显示用译文不进入模型上下文 | Pi、Claude Code | [简体中文](Hooks/translator/README.zh-CN.md) · [English](Hooks/translator/README.md) |
-| [Orbit Cards](Obsidian/tweet-card/) | 把链接单独粘贴成一行，即可看到卡片：带正文、完整媒体、引用帖、链接预览、投票、文章或社区笔记的 X 帖子，以及标题为 "card" 的 GitHub Issue、拉取请求、仓库、提交和其他网页。原名 Tweet Card；从 0.0.6 起属于 Orbit 协作套件 | Obsidian | [简体中文](Obsidian/tweet-card/README.zh-CN.md) · [English](Obsidian/tweet-card/README.md) |
-| [Diagrams](Obsidian/diagrams/) | 用当前主题的颜色安静地绘制 Mermaid 图表，浅色和深色模式各自原生绘制，并适应所在空间；附可缩放、拖动的全尺寸查看和热力图类型。从 0.0.5 起属于 Orbit 协作套件 | Obsidian 1.14+ | [简体中文](Obsidian/diagrams/README.zh-CN.md) · [English](Obsidian/diagrams/README.md) |
-| [Orbit Split View](Obsidian/split-explorer/) | 把文件列表分成 Human 区和 Agent 区，两区沿用同一套文件夹，不新建文件夹，分布在侧栏的三个窗格中：两层一级文件夹各用一行图标选择，下方是 Agent 区（原名 Split Explorer）；记录和 AI 审计有各自的视图，名称以日期开头的项目从新到旧排列；笔记按属性归类，其他文件和文件夹按规则归类；拖放会把条目移入指针下的文件夹，归档保留原目录结构，`.claude` 等隐藏项默认显示在 Agent 区，可由 Git 同步的历史能撤销每次拖放并保存还原点。从 0.0.3 起属于 Orbit 协作套件 | Obsidian（桌面端） | [简体中文](Obsidian/split-explorer/README.zh-CN.md) · [English](Obsidian/split-explorer/README.md) |
+| [Orbit Cards](Obsidian/tweet-card/) | 把链接单独粘贴成一行，即可看到卡片：带正文、完整媒体、引用帖、链接预览、投票、文章或社区笔记的 X 帖子，以及标题为 "card" 的 GitHub Issue、拉取请求、仓库、提交和其他网页。原名 Tweet Card；从 0.0.6 起属于 Orbit in Obsidian 团队协作版 | Obsidian | [简体中文](Obsidian/tweet-card/README.zh-CN.md) · [English](Obsidian/tweet-card/README.md) |
+| [Diagrams](Obsidian/diagrams/) | 用当前主题的颜色安静地绘制 Mermaid 图表，浅色和深色模式各自原生绘制，并适应所在空间；附可缩放、拖动的全尺寸查看和热力图类型。从 0.0.5 起属于 Orbit in Obsidian 团队协作版 | Obsidian 1.14+ | [简体中文](Obsidian/diagrams/README.zh-CN.md) · [English](Obsidian/diagrams/README.md) |
+| [Orbit Split View](Obsidian/split-explorer/) | 把文件列表分成 Human 区和 Agent 区，两区沿用同一套文件夹，不新建文件夹，分布在侧栏的三个窗格中：两层一级文件夹各用一行图标选择，下方是 Agent 区（原名 Split Explorer）；记录和 AI 审计有各自的视图，名称以日期开头的项目从新到旧排列；笔记按属性归类，其他文件和文件夹按规则归类；拖放会把条目移入指针下的文件夹，归档保留原目录结构，`.claude` 等隐藏项默认显示在 Agent 区，可由 Git 同步的历史能撤销每次拖放并保存还原点。从 0.0.3 起属于 Orbit in Obsidian 团队协作版 | Obsidian（桌面端） | [简体中文](Obsidian/split-explorer/README.zh-CN.md) · [English](Obsidian/split-explorer/README.md) |
 | [Orbit Identity](Obsidian/orbit-identity/) | Git 身份、别名与彩色提及、受管理成员文件夹、受保护的署名及结构化 Markdown 索引 | Obsidian（桌面端） | [简体中文](Obsidian/orbit-identity/README.zh-CN.md) · [English](Obsidian/orbit-identity/README.md) |
 | [Orbit Board](Obsidian/orbit-board/) | 按状态组织的个人任务与子任务、富文本提及行、分组决策及行内嵌套讨论 | Obsidian + Orbit Identity | [简体中文](Obsidian/orbit-board/README.zh-CN.md) · [English](Obsidian/orbit-board/README.md) |
 | [Orbit Decisions](Obsidian/orbit-decisions/) | Markdown／斜杠决策、成员提案、具名选票／Other 及明确确认后应用的结论 | Obsidian + Orbit Identity | [简体中文](Obsidian/orbit-decisions/README.zh-CN.md) · [English](Obsidian/orbit-decisions/README.md) |
 | [Orbit Comments](Obsidian/orbit-comments/) | 正文旁页边的便签式评论（实时 Markdown／LaTeX）、选区评论、成员色叠层下划线、赞同／不赞同，并为 Board 与 Decisions 的讨论提供评论服务 | Obsidian + Orbit Identity | [简体中文](Obsidian/orbit-comments/README.zh-CN.md) · [English](Obsidian/orbit-comments/README.md) |
 | [Orbit Notify](Obsidian/orbit-notify/) | 根据只读 Git 动态（含 `@所有人` 在内的提及、评论、编辑、决策结果）、Orbit 提醒和 Agent 审阅请求发出 macOS／Windows 原生横幅；双分区收件箱、合并、延后及本地去重 | Obsidian 桌面端 + Orbit Identity | [简体中文](Obsidian/orbit-notify/README.zh-CN.md) · [English](Obsidian/orbit-notify/README.md) |
 | [Orbit Sync](Obsidian/orbit-sync/) | 共享笔记库的桌面端 Git 同步：在一个周期内提交、拉取、不写冲突标记地合并同时进行的编辑并推送，附冲突记录及团队共享的插件设置 | Obsidian 桌面端 + Orbit Identity | [简体中文](Obsidian/orbit-sync/README.zh-CN.md) · [English](Obsidian/orbit-sync/README.md) |
-| [Orbit Projects](Obsidian/orbit-projects/) | 把团队笔记库的项目文件夹绑定到 GitHub 仓库：在 Obsidian 中查看议题和拉取请求（先显示本设备保存的列表），用自己的 GitHub 账号执行一步操作和审阅，在 Orbit Notify 中提示审阅请求，并把最终页面以拉取请求发布；GitHub 的内容不会写入笔记库。从 0.1.0 开发版起属于 Orbit 协作套件 | Obsidian 桌面端 + Orbit Identity | [简体中文](Obsidian/orbit-projects/README.zh-CN.md) · [English](Obsidian/orbit-projects/README.md) |
-| [Orbit Personal](Obsidian/orbit-personal/) | 给个人笔记库用的五个插件（含与屏幕外观一致的 PDF 导出）：任务、对 Agent 所写页面的审阅、带到期横幅的待办、库内改动的动态，以及分成 Human 和 Agent 两部分的文件列表。没有账号，没有人名，不用 Git | Obsidian 桌面版 1.14+ | [简体中文](Obsidian/orbit-personal/README.zh-CN.md) · [English](Obsidian/orbit-personal/README.md) |
+| [Orbit Projects](Obsidian/orbit-projects/) | 把团队笔记库的项目文件夹绑定到 GitHub 仓库：在 Obsidian 中查看议题和拉取请求（先显示本设备保存的列表），用自己的 GitHub 账号执行一步操作和审阅，在 Orbit Notify 中提示审阅请求，并把最终页面以拉取请求发布；GitHub 的内容不会写入笔记库。从 0.1.0 开发版起属于 Orbit in Obsidian 团队协作版 | Obsidian 桌面端 + Orbit Identity | [简体中文](Obsidian/orbit-projects/README.zh-CN.md) · [English](Obsidian/orbit-projects/README.md) |
+| [Orbit in Obsidian 个人效率版](Obsidian/orbit-personal/) | 给个人笔记库用的五个插件（含与屏幕外观一致的 PDF 导出）：任务、对 Agent 所写页面的审阅、带到期横幅的待办、库内改动的动态，以及分成 Human 和 Agent 两部分的文件列表。没有账号，没有人名，不用 Git | Obsidian 桌面版 1.14+ | [简体中文](Obsidian/orbit-personal/README.zh-CN.md) · [English](Obsidian/orbit-personal/README.md) |
 | [Pi Metrics](Pi/pi-metrics/README.zh-CN.md) | 活动 TTFT／TPS 和性能优先单行页脚；显式接入子／其他智能体观测，显示原生用量及独立的 Translator 收据小计 | Pi 1.1.0+ | [简体中文](Pi/pi-metrics/README.zh-CN.md) · [English](Pi/pi-metrics/README.md) |
 | [pi-notify](Pi/pi-notify/README.zh-CN.md) | 默认 macOS 原生横幅，可选声音／铃声、Pi 适配器及 Orbit Notify 复用的原生模块；可见性由系统权限控制 | macOS 12+、Python 3.10+；适配器 0.0.7 已验证 Pi 1.6.1；桌面 JS 适配器 | [简体中文](Pi/pi-notify/README.zh-CN.md) · [English](Pi/pi-notify/README.md) |
 | [Rich Markdown（richmd）](Pi/rich-markdown/) | 丰富 Markdown／公式、本地输入辅助与可缩放图表／图像，以及私密预览；不改写已存消息 | Pi；运行时 API／冲突检查（已验证 1.7.0） | [简体中文](Pi/rich-markdown/README.zh-CN.md) · [English](Pi/rich-markdown/README.md) |
@@ -77,7 +77,7 @@ cd "Orbit Tools/Obsidian/tweet-card"
 ./install.sh /path/to/vault
 ```
 
-然后在 **设置 → 第三方插件** 中打开 **Orbit Cards**。在运行 Orbit 协作套件的团队笔记库（例如 TeamHub）中，由套件负责安装和更新。[Orbit Cards 使用指南](Obsidian/tweet-card/README.zh-CN.md)介绍用法和设置，[更新日志](Obsidian/tweet-card/CHANGELOG.zh-CN.md)列出了各版本的变化。
+然后在 **设置 → 第三方插件** 中打开 **Orbit Cards**。在运行 Orbit in Obsidian 团队协作版的团队笔记库（例如 TeamHub）中，由套件负责安装和更新。[Orbit Cards 使用指南](Obsidian/tweet-card/README.zh-CN.md)介绍用法和设置，[更新日志](Obsidian/tweet-card/CHANGELOG.zh-CN.md)列出了各版本的变化。
 
 ### Orbit Split View
 
@@ -103,7 +103,7 @@ cd "Orbit Tools/Obsidian/split-explorer"
 
 然后在 **设置 → 第三方插件** 中打开 **Orbit Split View**。[Orbit Split View 使用指南](Obsidian/split-explorer/README.zh-CN.md)介绍规则、设置和限制，[更新日志](Obsidian/split-explorer/CHANGELOG.zh-CN.md)列出了各版本的变化。
 
-### Orbit 协作插件
+### Orbit in Obsidian 团队协作版插件
 
 十个独立插件基于 [`Obsidian/orbit-core`](Obsidian/orbit-core/README.zh-CN.md)（零依赖共享运行时、UI 组件、独立注入样式层、构建打包器与 CLI 传输层）与 [`Obsidian/orbit-collab-core`](Obsidian/orbit-collab-core/README.zh-CN.md)（版本化协作协议、构建入口与本地 Agent 路由）协同工作。Identity 提供署名、目录权限规则与提醒，Board 提供多视图任务协同，Decisions 提供去中心化投票，Comments 提供页边便签讨论与 Git 变更轨，Notify 将 Git 动态和收件箱接入系统横幅并提供经校准的团队活跃度面板，Sync 通过 Git 提交、合并并推送笔记库并共享团队配置，Orbit Split View 把文件列表分为 Human 区和 Agent 区，Diagrams 用主题的颜色绘制 Mermaid 图表并适应所在空间，Orbit Cards（原名 Tweet Card）把 X 帖子、GitHub 条目和网页显示为卡片，Orbit Projects 通过零配置 Git 身份自动匹配把项目文件夹绑定到 GitHub 仓库。Git 分发不可变事件文件及每个插件自包含 `orbit-core-styles` 样式层的三个构建文件（`main.js`、`manifest.json`、`styles.css`）。身份、设备绑定和投递回执留在各设备上；同一 GitHub 账号在各处都应一致的内容（已读、已归档的待办、提醒回执、打开的标签页）作为账号状态跟随该账号到它的每台设备。
 
@@ -113,7 +113,7 @@ Comments 以正文旁页边的便签显示讨论，无需右键即可显示选�
 
 完整产品指南与技术契约请参阅 **[Orbit Tools 文档库](docs/README.md)**：[简体中文产品指南](docs/human/zh-CN/orbit-collab/index.md)、[English Product Guides](docs/human/en-US/orbit-collab/index.md) 与 [Agent 与工程规范（英文）](docs/agent/orbit-collab/README.md)。
 
-这些插件作为套件 **Orbit Collab** 一起发布，最新正式版本为 **0.0.9**（Identity、Board、Decisions 为 0.0.9；Comments、Notify、Sync 为 0.0.8；Orbit Split View 为 0.0.7；Diagrams 为 0.0.2；Orbit Cards 为 0.0.5；`orbit-collab` 分支 **0.1.0-dev.12** 开发构建中的第十个插件 Orbit Projects 为 0.0.1）。每次发布的套件版本和各插件版本记录在 [`suite.json`](Obsidian/orbit-collab-core/suite.json)；插件只在发布的文件有变化时升版本（[版本规则（英文）](docs/releases.md#orbit-collab-versions)）。本实现借鉴 Linear／Notion 的交互方式，不是完整功能替代。Git 身份不是认证，同步不是实时的，结论须由所有者明确记录。[共享设计、参考、构建、检查和信任边界](Obsidian/orbit-collab-core/README.zh-CN.md)说明了具体限制。无需下载依赖即可构建并检查：
+这些插件作为套件 **Orbit in Obsidian 团队协作版** 一起发布，最新正式版本为 **0.0.9**（Identity、Board、Decisions 为 0.0.9；Comments、Notify、Sync 为 0.0.8；Orbit Split View 为 0.0.7；Diagrams 为 0.0.2；Orbit Cards 为 0.0.5；`orbit-collab` 分支 **0.1.0-dev.12** 开发构建中的第十个插件 Orbit Projects 为 0.0.1）。每次发布的套件版本和各插件版本记录在 [`suite.json`](Obsidian/orbit-collab-core/suite.json)；插件只在发布的文件有变化时升版本（[版本规则（英文）](docs/releases.md#orbit-collab-versions)）。本实现借鉴 Linear／Notion 的交互方式，不是完整功能替代。Git 身份不是认证，同步不是实时的，结论须由所有者明确记录。[共享设计、参考、构建、检查和信任边界](Obsidian/orbit-collab-core/README.zh-CN.md)说明了具体限制。无需下载依赖即可构建并检查：
 
 ```sh
 pnpm --dir Obsidian/orbit-collab-core run build
@@ -124,11 +124,11 @@ pnpm --dir Obsidian/orbit-collab-core test
 
 只对已授权的笔记库运行安装程序。从 0.1.0 起，发布版附带一步安装程序：在发布页下载 `orbit-installer-macos-linux.zip` 或 `orbit-installer-windows.zip`，解压后打开 **Install-Orbit.command**（macOS）、**Install-Orbit.cmd**（Windows）或 `install.sh`（Linux）。它从 Obsidian 已知的笔记库中选择目标，写入之前用发布版的 `SHA256SUMS` 核对每个下载的文件，保留各插件的 `data.json`，不需要管理员权限，任何一步失败都会把笔记库恢复原样（[详情](Obsidian/orbit-collab-core/README.zh-CN.md#构建安装与分发)）。校验和与压缩包来自同一个发布版，因此只能说明下载完整无损，不能证明发布者是谁。发布版还以 `<插件 ID>-<版本>.zip` 附带每个插件的构建文件；未上架 Community Plugins。
 
-### Orbit Personal
+### Orbit in Obsidian 个人效率版
 
-给个人笔记库用的五个插件：Orbit PDF（按屏幕上的外观导出 PDF，保留中文）、Orbit Board（任务和审阅）、Orbit Notify（待办、到期横幅、Agent 发来的通知，以及列出库内改动、带统计面板的 **个人动态**）、Orbit Split View，以及它们背后的记录服务。所有任务、审阅和通知都属于使用这个库的那一个人，所以其中不出现任何人名：没有账号，没有 `@`，没有多人共用的功能。库不必是 Git 仓库，任何插件都无法启动进程，同步继续用你现有的方案。插件在库里保存的内容都在 `Orbit/` 这一个文件夹里。一个库要么运行 Orbit Personal，要么运行 Orbit Collab，不能同时运行。
+给个人笔记库用的五个插件：Orbit PDF（按屏幕上的外观导出 PDF，保留中文）、Orbit Board（任务和审阅）、Orbit Notify（待办、到期横幅、Agent 发来的通知，以及列出库内改动、带统计面板的 **个人动态**）、Orbit Split View，以及它们背后的记录服务。所有任务、审阅和通知都属于使用这个库的那一个人，所以其中不出现任何人名：没有账号，没有 `@`，没有多人共用的功能。库不必是 Git 仓库，任何插件都无法启动进程，同步继续用你现有的方案。插件在库里保存的内容都在 `Orbit/` 这一个文件夹里。一个库要么运行 Orbit in Obsidian 个人效率版，要么运行 Orbit in Obsidian 团队协作版，不能同时运行。
 
-[**0.0.8**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.8) 是当前版本。从 0.0.2 起，Orbit Personal 有自己的源码；它源自 Orbit Collab 0.1.0-dev.6，此后不再跟随它。
+[**0.0.8**](https://github.com/Orbit-Labs-AI/Orbit-Tools/releases/tag/orbit-personal-v0.0.8) 是当前版本。从 0.0.2 起，Orbit in Obsidian 个人效率版有自己的源码；它源自 Orbit Collab 0.1.0-dev.6，此后不再跟随它。
 
 ```sh
 cd "Orbit Tools/Obsidian/orbit-personal"
@@ -136,7 +136,7 @@ node build.mjs
 node install.mjs "/path/to/your vault" --enable
 ```
 
-[Orbit Personal 说明](Obsidian/orbit-personal/README.zh-CN.md)介绍每个插件的功能、插件在库里写入的内容、设置和限制；[设计说明](Obsidian/orbit-personal/docs/design.md)（英文）记录产品和存储的规则。
+[Orbit in Obsidian 个人效率版说明](Obsidian/orbit-personal/README.zh-CN.md)介绍每个插件的功能、插件在库里写入的内容、设置和限制；[设计说明](Obsidian/orbit-personal/docs/design.md)（英文）记录产品和存储的规则。
 
 ### Pi Metrics
 
@@ -288,7 +288,7 @@ npm audit --omit=dev
 
 ## 分支与发布
 
-使用独立长期分支：`translator`、`pi-antigravity`、`pi-metrics`、`pi-notify`、`rich-markdown`、`orbit-personal`、`orbit-collab`（十个 Orbit 协作插件及其核心；Orbit Split View 从套件 0.0.3 起、Diagrams 从套件 0.0.5 起、Tweet Card（现名 Orbit Cards）从套件 0.0.6 起、Orbit Projects 从 0.1.0 开发版起在这里发布；原来的 `split-explorer`、`diagrams` 和 `tweet-card` 分支已于 2026-10-29 删除）。原 `wechat-gateway` 已于 2026-11-20 拆分迁移至独立仓库 `Orbit-Labs-AI/Orbit-Durable`。短期分支合并进 `main` 后即删除。任何发布都不得混入其他工具的未发布改动。日常改进在各自分支勤提交；只有通过测试的版本发布 PR 才进入 `main`，用 merge commit 保留记录，再创建 `<工具>-v<版本>` 标签及 GitHub Release。Agent 默认**只递增补丁位**，minor/major 必须获得对具体版本的明确授权，详见[发布检查与授权流程](docs/releases.md)（英文）。后台服务不要直接使用经常切换分支的工作目录。
+使用独立长期分支：`translator`、`pi-antigravity`、`pi-metrics`、`pi-notify`、`rich-markdown`、`orbit-personal`、`orbit-collab`（十个 Orbit in Obsidian 团队协作版插件及其核心；Orbit Split View 从套件 0.0.3 起、Diagrams 从套件 0.0.5 起、Tweet Card（现名 Orbit Cards）从套件 0.0.6 起、Orbit Projects 从 0.1.0 开发版起在这里发布；原来的 `split-explorer`、`diagrams` 和 `tweet-card` 分支已于 2026-10-29 删除）。原 `wechat-gateway` 已于 2026-11-20 拆分迁移至独立仓库 `Orbit-Labs-AI/Orbit-Durable`。短期分支合并进 `main` 后即删除。任何发布都不得混入其他工具的未发布改动。日常改进在各自分支勤提交；只有通过测试的版本发布 PR 才进入 `main`，用 merge commit 保留记录，再创建 `<工具>-v<版本>` 标签及 GitHub Release。Agent 默认**只递增补丁位**，minor/major 必须获得对具体版本的明确授权，详见[发布检查与授权流程](docs/releases.md)（英文）。后台服务不要直接使用经常切换分支的工作目录。
 
 ## 参与贡献
 

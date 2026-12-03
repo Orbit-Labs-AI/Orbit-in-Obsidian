@@ -21,7 +21,7 @@ module.exports = Object.assign(
     "{count} day of this range is estimated from file times: {days}.": "本期有 {count} 天由文件时间估算：{days}。",
     "Estimated from file times": "由文件时间估算",
     "Orbit is still reading your notes: the vault's word count and the days before the statistics began fill in when it is done.": "Orbit 还在读取你的笔记：读完后会补上仓库的字数，以及统计开始之前的日子。",
-    "These statistics were written by a later version of Orbit Personal; this version leaves them as they are.": "这些统计由更新版本的 Orbit Personal 写入，当前版本不会改动它们。",
+    "These statistics were written by a later version of Orbit in Obsidian Personal; this version leaves them as they are.": "这些统计由更新版本的 Orbit in Obsidian 个人效率版写入，当前版本不会改动它们。",
     "My words": "我写的字数",
     "Words I removed": "我删除的字数",
     "Removed": "删除",

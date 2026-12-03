@@ -47,14 +47,14 @@ function fixture(t) {
 test('extracted wechat-gateway tool is no longer registered in Orbit Tools', () => {
   assert.equal(TOOLS['wechat-gateway'], undefined);
 });
-test('Orbit Collab releases exactly the plugin folders of orbit-collab-core/plugins.mjs', () => {
+test('Orbit in Obsidian Team releases exactly the plugin folders of orbit-collab-core/plugins.mjs', () => {
   assert.deepEqual(Object.keys(TOOLS['orbit-collab'].plugins).sort(), PLUGIN_FOLDER_NAMES.map(folder => `Obsidian/${folder}`).sort());
 });
-test('Tweet Card is released with Orbit Collab from its 0.0.4 baseline, not on its own branch', () => {
+test('Tweet Card is released with Orbit in Obsidian Team from its 0.0.4 baseline, not on its own branch', () => {
   assert.equal(TOOLS['tweet-card'], undefined);
   assert.equal(TOOLS['orbit-collab'].plugins['Obsidian/tweet-card'], '0.0.4');
 });
-test('Orbit Collab has a suite version over plugin versions; Split Explorer continues from its 0.0.4 baseline', t => {
+test('Orbit in Obsidian Team has a suite version over plugin versions; Split Explorer continues from its 0.0.4 baseline', t => {
   assert.equal(TOOLS['split-explorer'], undefined);
   assert.equal(TOOLS['orbit-collab'].plugins['Obsidian/split-explorer'], '0.0.4');
   const f = fixture(t);
@@ -69,7 +69,7 @@ test('Orbit Collab has a suite version over plugin versions; Split Explorer cont
   const suite = version => {
     f.tool('orbit-collab', version);
     const plugins = Object.fromEntries(Object.entries(versions).map(([directory, value]) => [id(directory), value]));
-    f.write('Obsidian/orbit-collab-core/suite.json', JSON.stringify({ name: 'Orbit Collab', version, date: '2026-10-09', plugins }));
+    f.write('Obsidian/orbit-collab-core/suite.json', JSON.stringify({ name: 'Orbit in Obsidian Team', version, date: '2026-10-09', plugins }));
   };
   for (const [directory, version] of Object.entries(versions)) plugin(directory, version, '2026.10.01');
   suite('0.0.2');
@@ -223,7 +223,7 @@ test('Obsidian/orbit-core/ is shared across orbit-personal and orbit-collab but 
   const suite = version => {
     fCollab.tool('orbit-collab', version);
     const plugins = Object.fromEntries(Object.entries(versions).map(([directory, value]) => [id(directory), value]));
-    fCollab.write('Obsidian/orbit-collab-core/suite.json', JSON.stringify({ name: 'Orbit Collab', version, date: '2026-10-09', plugins }));
+    fCollab.write('Obsidian/orbit-collab-core/suite.json', JSON.stringify({ name: 'Orbit in Obsidian Team', version, date: '2026-10-09', plugins }));
   };
   for (const [directory, version] of Object.entries(versions)) plugin(directory, version, '2026.10.01');
   suite('0.0.2');
