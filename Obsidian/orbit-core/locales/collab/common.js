@@ -100,6 +100,8 @@ module.exports = Object.assign(
     "You do not have permission to edit this item.": "你没有此条目的编辑权限。",
     "Only the owner can change permissions.": "只有所有者可以修改权限。",
     "Enable Orbit Decisions to open this decision.": "请启用 Orbit Decisions 以打开这项决策。",
-    "This item changed during your action. Review it before deleting.": "操作期间该内容已有改动。请先查看最新内容再删除。"
+    "This item changed during your action. Review it before deleting.": "操作期间该内容已有改动。请先查看最新内容再删除。",
+    "Written by the agent {agent} for @{login}": "由智能体 {agent} 代 @{login} 撰写",
+    "Written by the agent {agent}": "由智能体 {agent} 撰写"
   },
 );

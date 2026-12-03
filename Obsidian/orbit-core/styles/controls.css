@@ -27,6 +27,7 @@ body .orbit-ui-chip.mod-small { height: 18px; padding: 0 var(--orbit-ui-space-3)
 body .orbit-ui-chip-icon { display: inline-flex; flex: none; }
 body .orbit-ui-chip .orbit-ui-chip-icon > svg { width: var(--orbit-ui-icon-xs); height: var(--orbit-ui-icon-xs); }
 body .orbit-ui-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+body .orbit-ui-agent-tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--orbit-ui-space-2); min-width: 0; max-width: 100%; vertical-align: middle; }
 @supports (color: oklch(from red l c h)) {
   body .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) min(l, .47) c h); }
   body.theme-dark .orbit-ui-chip { --orbit-ui-chip-ink: oklch(from rgb(var(--orbit-ui-tone)) max(l, .78) c h); }
