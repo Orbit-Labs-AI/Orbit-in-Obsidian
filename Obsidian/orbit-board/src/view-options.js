@@ -8,7 +8,7 @@ const { STATUSES, PRIORITIES } = require("../../orbit-core/collab/core-constants
 const { friendly, titleCase, conflicted, display, openMenu, memberEntries, MENTION_KINDS, kitLoading } = require("./ui");
 const { INVOLVED } = require("./reviews-panel");
 
-const TABS = [["tasks", "Tasks"], ["mentions", "Mentions & requests"], ["reviews", "Reviews"], ["decisions", "Decisions"], ["posts", "Posts"]];
+const TABS = [["tasks", "Tasks"], ["mentions", "Mentions & requests"], ["reviews", "Reviews"], ["decisions", "Decisions"], ["posts", "Discussions"]];
 const LAYOUTS = [["list", "List", "list"], ["table", "Table", "table-2"], ["board", "Board", "columns-3"], ["whiteboard", "Whiteboard", "waypoints"]];
 const GROUPS = [["status", "Status"], ["assignee", "Assignee"], ["priority", "Priority"], ["project", "Project"], ["none", "No grouping"]];
 const SORTS = {

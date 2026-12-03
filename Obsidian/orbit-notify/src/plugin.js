@@ -3,7 +3,7 @@ const { Plugin, PluginSettingTab, Setting, Notice, TFile, parseYaml } = require(
 const { createNotifier } = require("../../orbit-collab-core/native-notification");
 const { documentLifecycle, boundDecision } = require("../../orbit-collab-core/notifications");
 const { NotificationDelivery, initialState, validRows, quote, plainTitle, rowId, KINDS } = require("../../orbit-collab-core/notifications");
-const { todoSection, activitySection } = require("../../orbit-collab-core/notify-sections");
+const { todoSection, activitySection, legacyPaneOf, TODO_SECTIONS, ACTIVITY_SECTIONS } = require("../../orbit-collab-core/notify-sections");
 const { archivedPath, hiddenPath, protectedPath, safePath, mentionSpans, splitFrontmatter } = require("../../orbit-collab-core/markdown");
 const { mayResend, mentionText } = require("../../orbit-collab-core/activity");
 const { configurePermissions } = require("../../orbit-collab-core/permissions");
@@ -153,7 +153,7 @@ const PERMISSION = { granted: "System notifications: allowed", denied: "System n
 const KIND_SETTINGS = [
   ["mention", "Mentions and assignments", "Someone mentions you or @all, asks for your decision, or assigns a page or task to you."],
   ["task", "Task updates", "A task you created or assigned was completed."],
-  ["comment", "Comments", "Comments on your text, pages, tasks or decisions, replies to you, and replies in threads you joined."],
+  ["comment", "Discussions", "Comments on your text, pages, tasks or decisions, replies to you, and replies in threads you joined."],
   ["edit", "Edits", "Another member edits text you wrote or a page you own."],
   ["decision", "Decision results", "A decision you could vote on has an outcome."],
   ["review", "Agent page reviews", "An agent page waits for your review or re-review, or a reviewer asks for changes to your page."],
@@ -285,6 +285,7 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       markRead: (ids, read = true) => this.markReadIds(ids, read), archive: ids => this.archiveIds(ids), restore: ids => this.restoreIds(ids),
       actions: id => this.menuActions(id), runAction: (id, action) => this.runMenuAction(id, action),
       mentionTimes: ids => this.mentionTimes(ids),
+      sections: () => this.sections(),
       testBanner: () => this.sendTest(),
       provide: (id, provider) => this.provided.provide(id, provider), withdraw: id => this.provided.withdraw(id) });
     this.startCount();
@@ -697,9 +698,15 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   }
   tab() { return this.store().get("ui:tab") === "todo" ? "todo" : "activity"; }
   setTab(id) { this.store().set("ui:tab", id === "todo" ? "todo" : "activity"); this.changed(); }
-  paneOpen(tab, id, last = false) { const value = this.device.panes?.[tab]?.open?.[id]; return typeof value === "boolean" ? value : !last; }
+  paneOpen(tab, id, last = false) {
+    const open = this.device.panes?.[tab]?.open || {}, value = Object.hasOwn(open, id) ? open[id] : open[legacyPaneOf(id)];
+    return typeof value === "boolean" ? value : !last;
+  }
   setPaneOpen(tab, id, open) { this.savePanes(tab, item => ({ ...item, open: { ...item.open, [id]: Boolean(open) } })); }
-  paneShare(tab, id) { const value = this.device.panes?.[tab]?.shares?.[id]; return Number.isFinite(value) ? value : 1; }
+  paneShare(tab, id) {
+    const shares = this.device.panes?.[tab]?.shares || {}, value = Object.hasOwn(shares, id) ? shares[id] : shares[legacyPaneOf(id)];
+    return Number.isFinite(value) ? value : 1;
+  }
   setPaneShares(tab, shares) {
     const clean = Object.fromEntries(Object.entries(shares).filter(([id, value]) => PANE_ID.test(id) && Number.isFinite(value)).map(([id, value]) => [id, Math.min(Math.max(value, SHARE_MIN), SHARE_MAX)]));
     this.savePanes(tab, item => ({ ...item, shares: { ...item.shares, ...clean } }));
@@ -732,8 +739,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     let open = 0, unread = 0;
     try {
       const { rows, api, actor } = await this.snapshot();
-      const list = this.todoList(rows, api, actor, Date.now(), { record: false }).open;
+      const lists = this.todoList(rows, api, actor, Date.now(), { record: false }), list = lists.open;
       open = list.length; unread = list.filter(row => !this.todoRead(row.id)).length; this.lastCount = { actor, open, unread };
+      this.publishSections(actor, list, this.activityEntries(actor, api, rows, { record: false }));
     } catch {
       const actor = this.provider()?.getActor?.();
       if (actor && this.lastCount?.actor === actor) { ({ open, unread } = this.lastCount); } else { open = 0; unread = 0; }
@@ -743,6 +751,19 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     el.textContent = t("To-do {count}", { count: open });
     const tip = t("{open} open to-dos, {unread} unread", { open, unread });
     el.setAttribute("aria-label", tip);
+  }
+  publishSections(actor, todo, activity) {
+    const todoCounts = Object.fromEntries(TODO_SECTIONS.map(id => [id, 0])), activityCounts = Object.fromEntries(ACTIVITY_SECTIONS.map(id => [id, 0]));
+    for (const row of todo) todoCounts[todoSection(row) || "tasks"] += 1;
+    for (const entry of activity) if (!entry.read) activityCounts[activitySection(entry)] += 1;
+    const next = Object.freeze({ actor, todo: Object.freeze(todoCounts), activity: Object.freeze(activityCounts) });
+    if (JSON.stringify(next) === JSON.stringify(this.sectionCounts || null)) return;
+    this.sectionCounts = next;
+    if (this.active) this.app.workspace.trigger("orbit-notify:counts", next);
+  }
+  sections() {
+    const actor = this.provider()?.getActor?.();
+    return actor && this.sectionCounts?.actor === actor ? this.sectionCounts : null;
   }
   async refresh({ force = false, feed = true, releases = force } = {}) {
     if (!this.delivery) throw new Error(this.lastError || "Notification receipts are unavailable.");

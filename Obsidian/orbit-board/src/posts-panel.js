@@ -97,7 +97,19 @@ function revealThread(comments, topicId, commentId = "") {
   return typeof comments?.displayQuote === "function" ? comments.reveal({ topicId, commentId }) : comments.reveal(topicId);
 }
 
+const shapedTopic = topic => (topic.topicKind && topic.section ? topic
+  : { ...topic, topicKind: topic.topicKind || (["decision", "document"].includes(topic.kind) ? topic.kind : "task"), section: topic.section || sectionOf(topic) });
+
 const postsPanel = {
+  visiblePosts(topics) {
+    const filters = this.filtersOf("posts"), kinds = filters.kind || [], state = this.opt("state", "posts");
+    const here = filters.here?.length ? this.plugin.lastNote || "" : "";
+    return topics.filter(topic => {
+      const shaped = shapedTopic(topic);
+      return (state === "all" || resolvedOf(shaped) === (state === "resolved")) && (!here || documentOf(shaped) === here) && (!kinds.length || kinds.includes(shaped.section));
+    });
+  },
+
   renderPosts(snapshot) {
     const comments = commentsApi(this.app || this.plugin.app), filter = this.state.filters.assignee;
     const compact = this.opt("density", "posts") === "compact", lang = language();
@@ -115,9 +127,8 @@ const postsPanel = {
     const keys = new Set(listed.map(topic => `${topic.topicKind}:${topic.id}`));
     for (const [key, topic] of this.postsShown || []) if (!keys.has(key) && pending(topic)) listed.push({ ...topic, ghost: true });
     this.postsShown = new Map(listed.map(topic => [`${topic.topicKind}:${topic.id}`, topic.ghost && this.postsShown?.get(`${topic.topicKind}:${topic.id}`) || topic]));
-    const filters = this.filtersOf("posts"), kinds = filters.kind || [], state = this.opt("state", "posts");
-    const here = filters.here?.length ? this.plugin.lastNote || "" : "";
-    const shown = listed.filter(topic => (state === "all" || resolvedOf(topic) === (state === "resolved")) && (!here || documentOf(topic) === here) && (!kinds.length || kinds.includes(topic.section)));
+    const kinds = this.filtersOf("posts").kind || [];
+    const shown = this.visiblePosts(listed);
     const older = this.olderPosts(snapshot, kinds), narrowed = Boolean(filter || this.state.filters.query.trim());
     const olderCount = narrowed ? 0 : older;
     const app = this.app || this.plugin.app, isAdmin = adminState(app).admin;

@@ -7,6 +7,7 @@ module.exports = Object.assign(
     "Mentions & requests": "提及",
     "Decisions": "决策",
     "Posts": "讨论",
+    "Discussions": "讨论",
     "Mentions": "提及",
     "Mention": "提及",
     "Request": "请求",

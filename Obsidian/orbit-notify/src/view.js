@@ -3,7 +3,7 @@ const { ItemView, Menu, Component, MarkdownRenderer, Keymap } = require("obsidia
 const kit = require("../../orbit-collab-core/ui-kit");
 const { sanitizeRenderedDom, escapeHtmlOutsideCode } = require("../../orbit-core/markdown/safe-markdown");
 const { displayName, activityText, reminderText, quote, plainText, plainTitle } = require("../../orbit-collab-core/notifications");
-const { MENTION_CATEGORIES, MENTION_REASONS, todoSection, activitySection } = require("../../orbit-collab-core/notify-sections");
+const { MENTION_CATEGORIES, MENTION_REASONS, SECTION_INFO, todoSection, activitySection } = require("../../orbit-collab-core/notify-sections");
 const { mentionSpans } = require("../../orbit-collab-core/markdown");
 const { inStore } = require("../../orbit-collab-core/store-layout");
 const { isPersonalTaskPath } = require("../../orbit-collab-core/personal-tasks");
@@ -19,8 +19,8 @@ const controls = () => require("../../orbit-core/ui/controls");
 registerCatalogs([() => require("../../orbit-core/locales/shared/controls"), () => require("../../orbit-core/locales/shared/overlay")]);
 const { VIEW, HOUR, DAY, NAME, ITEM, SHARE_MIN, PANE_MIN, PANE_STEP, PANES, SETTINGS_URL, NEEDS, STEPS, FEED_STATUS, EPOCH_EVENTS, workspaceQuiet, node, glyph, memberList, platform, record, reviewUi, dueText } = require("./common");
 const { PROVIDED_KIND } = require("./providers");
-const PANE_LABELS = { tasks: ["Tasks", "blue"], decisions: ["Decisions", "purple"], reviews: ["Reviews", "accent"], system: ["Sync & updates", "orange"],
-  mentions: ["Mentions", "cyan"], comments: ["Comments", "pink"], edits: ["Edits", "yellow"], updates: ["Updates", "blue"], read: ["Read", ""], archived: ["Archived", ""] };
+const PANE_LABELS = { ...Object.fromEntries(Object.entries(SECTION_INFO).map(([id, info]) => [id, [info.label, info.tone, info.describe]])),
+  read: ["Read", "", "Activity you read or archived, newest first."], archived: ["Archived", "", "To-dos you archived and to-dos that settled elsewhere, kept for 30 days."] };
 const ACTIVITY_CHIPS = { comment: ["Comment", "pink"], edit: ["Changed", "yellow"], summary: ["Changed", "yellow"], assignment: ["Assigned", "blue"], task: ["Completed", "green"],
   decision: ["Decision", "purple"], agent: ["Agent", "accent"], release: ["Update", "accent"], notice: ["Notice", "gray"] };
 function activityChip(row) {
@@ -291,6 +291,7 @@ class ReminderView extends ItemView {
     const data = { actor, api, error, activity, todo: todoModel.todo, archived: lists.archived, tab: plugin.tab(), epoch: plugin.epoch, rev, now, dayStamp,
       unread: unreadModel.unread, todoUnread: todoModel.todoUnread, roster: memberList(api), failed: error ? 0 : plugin.failures(actor), generation };
     this.renderHeader(shell, data); this.renderStatus(shell, data);
+    if (!error) plugin.publishSections(actor, data.todo, activity);
     if (!immediate && this.busy() > 0) { this.queue(this.busy()); return; }
     this.renderList(shell, data);
   }
@@ -537,7 +538,7 @@ class ReminderView extends ItemView {
     if (!opened) {
       const box = node(list, "div", undefined, "orbit-notify-panes-empty"), any = [...groups.values()].some(rows => rows.length);
       if (data.tab === "todo") this.empty(box, "circle-check", any ? "Nothing to do. Archived to-dos stay below for 30 days." : "Nothing to do: tasks assigned to you, votes and pages to review appear here.");
-      else this.empty(box, "bell", any ? "No unread activity." : "No new activity: mentions, replies and edits to your text appear here.");
+      else this.empty(box, "bell", any ? "No unread activity." : "No new activity: mentions, discussions, progress, edits and notices for you appear here.");
     }
     this.inert(this.box);
     if (top && Math.abs(list.scrollTop - top) > 0.5) list.scrollTop = top;
@@ -779,8 +780,9 @@ class ReminderView extends ItemView {
   }
   empty(parent, icon, text) { const box = node(parent, "div", undefined, "orbit-ui-empty orbit-notify-empty"); glyph(box, icon, ""); node(box, "p", t(text)); }
   paneHeader(pane, tab, id) {
-    const [label, tone] = PANE_LABELS[id] || [id, ""], element = node(pane, "div", undefined, "orbit-ui-pane-header orbit-notify-pane-header");
+    const [label, tone, describe] = PANE_LABELS[id] || [id, "", ""], element = node(pane, "div", undefined, "orbit-ui-pane-header orbit-notify-pane-header");
     element.dataset.action = "pane"; element.dataset.pane = id; element.setAttribute("role", "button");
+    if (describe) element.title = t(describe);
     const title = node(element, "span", t(label), tone ? "orbit-ui-chip orbit-notify-pane-chip" : "orbit-ui-pane-title"); title.id = `${this.uid}-pane-title-${id}`;
     if (tone) title.dataset.tone = tone;
     const count = node(element, "span", "", "orbit-ui-count");
@@ -1010,16 +1012,15 @@ class ReminderView extends ItemView {
     if (state && !moved) { const chip$ = node(meta, "span", t("Round {n}", { n: round }), "orbit-ui-chip orbit-review-round"); chip$.dataset.tone = "gray"; }
     this.context(meta, facts.context.filter(part => !(state && part.round)));
     if (snoozed) node(meta, "span", t("Snoozed until {time}", { time: dueText(new Date(receipt.until).toISOString()) }));
-    if (archived) this.time(meta, row.archivedAt, "Archived {time}");
+    if (archived) this.time(meta, row.archivedAt, row.settled ? "Ended {time}" : "Archived {time}");
     const path = this.taskNotePath(row);
     if (path) this.pageTopic(meta, path, !plugin.allowed(path, api) || !this.app.vault.getAbstractFileByPath(path),
       this.rowAction(actor, api, error, (_control, event) => plugin.openTopic(actor, null, { kind: "page", path, line: 0 }, api, event)));
     const slot = node(main, "div", undefined, "orbit-notify-excerpt-slot"); main.insertBefore(slot, error);
     const bar = node(main, "div", undefined, "orbit-notify-todo-actions"); main.insertBefore(bar, error);
     if (archived) {
-      if (!row.acknowledged) textButton(bar, "Restore", () => plugin.restoreTodo(row.id), "mod-quiet").dataset.action = "restore";
-    } else if (ended) textButton(bar, "Archive", this.rowAction(actor, api, error, () => plugin.archiveTodos([row.id], data.todo)), "mod-primary").dataset.action = "archive";
-    else this.todoActions(bar, row, data, facts, error, menu);
+      if (!row.acknowledged && !row.settled) textButton(bar, "Restore", () => plugin.restoreTodo(row.id), "mod-quiet").dataset.action = "restore";
+    } else this.todoActions(bar, row, data, facts, error, menu);
     if (!archived && !ended) menu.push(["Archive", "archive", () => this.rowAction(actor, api, error, () => plugin.archiveTodos([row.id], data.todo))({}), "archive"]);
     if (!bar.childElementCount) bar.remove();
     this.overflow(main, menu, error);

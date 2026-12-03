@@ -81,15 +81,15 @@ class Navigation {
     }
     if (row.kind === "decision") {
       if (gone) throw new Error("This decision was deleted.");
-      return this.openDecision(row.decisionId || row.topicId);
+      return this.openDecisionPlace(row.decisionId || row.topicId, api, options);
     }
     if (row.kind === "agent") {
       if (row.paths?.length) return nav.revealPage(app, page(row.paths[0]), options);
-      if (row.decisions?.length) return this.openDecision(row.decisions[0]);
-      if (row.tasks?.length) return this.openTask(row.tasks[0]);
+      if (row.decisions?.length) return this.openDecisionPlace(row.decisions[0], api, options);
+      if (row.tasks?.length) return this.openTaskPlace(row.tasks[0], api, options);
       return null;
     }
-    if (row.kind === "assignment" && row.topicKind === "task") return this.openTask(row.topicId);
+    if (row.kind === "assignment" && row.topicKind === "task") return this.openTaskPlace(row.topicId, api, options);
     if (row.kind === "assignment") return nav.revealPage(app, page(row.path), options);
     const path = page(row.path);
     if (row.kind === "summary") return openPlace(app, { path }, { mode });
@@ -122,6 +122,13 @@ class Navigation {
     const file = this.app.vault.getAbstractFileByPath(path);
     if (!file || file.extension !== "md" || file.path !== path || !this.allowed(path, api)) throw new Error("This page is no longer available.");
     return openPlace(this.app, { path, ...(line > 0 ? { line: line - 1 } : {}) }, { mode: this.openMode(event) });
+  }
+  async openDecisionPlace(id, api, options) {
+    return navigation().openDecisionPlace(this.app, id, { get: (kind, key) => record(api, kind, key) }, options);
+  }
+  async openTaskPlace(id, api, options) {
+    const task = record(api, "task", id);
+    return task ? navigation().openTaskPlace(this.app, task, options) : this.openTask(id);
   }
   async openDecision(id, options = {}) {
     const api = this.provider(), decisions = this.app.plugins?.plugins?.["orbit-decisions"]?.api;
