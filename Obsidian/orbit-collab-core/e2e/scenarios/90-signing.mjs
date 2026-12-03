@@ -27,9 +27,37 @@ async function forge(ctx, name, files, { key = null } = {}) {
     else { await mkdir(path.dirname(path.join(dir, ...rel.split('/'))), { recursive: true }); await writeFile(path.join(dir, ...rel.split('/')), content); await run(['add', '--', rel]); }
   }
   await run([...(key ? ['-c', 'gpg.format=ssh', '-c', 'user.signingkey=' + key] : ['-c', 'commit.gpgsign=false']), 'commit', '-q', ...(key ? ['-S'] : []), '-m', 'forged: ' + name]);
-  await run(['push', '-q', 'origin', 'collab']);
-  return (await run(['rev-parse', 'HEAD'])).trim();
+  const sha = (await run(['rev-parse', 'HEAD'])).trim();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (await run(['push', '-q', 'origin', 'collab']).then(() => true, () => false)) return sha;
+    await run(['-c', 'commit.gpgsign=false', 'pull', '-q', '--no-rebase', '--no-edit', 'origin', 'collab']).catch(() => null);
+  }
+  throw new Error('the forged commit could not be pushed: ' + name);
 }
+async function forgeSide(ctx, name, base, files) {
+  const home = ctx.device('maint').home, dir = path.join(ctx.env.root, 'signing-' + name);
+  await rm(dir, { recursive: true, force: true });
+  await gitRaw(ctx.env.root, ['clone', '-q', '--branch', 'collab', ctx.env.remote, dir], home);
+  const run = args => gitRaw(dir, args, home, FORGED);
+  const put = async () => { for (const [rel, content] of Object.entries(files)) { await mkdir(path.dirname(path.join(dir, ...rel.split('/'))), { recursive: true }); await writeFile(path.join(dir, ...rel.split('/')), content); await run(['add', '--', rel]); } };
+  await run(['checkout', '-q', '-b', 'side', base]);
+  await put();
+  await run(['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'forged: ' + name]);
+  const sha = (await run(['rev-parse', 'HEAD'])).trim();
+  await run(['checkout', '-q', 'collab']);
+  await run(['-c', 'commit.gpgsign=false', 'merge', '-q', '--no-ff', '--no-commit', 'side']).catch(() => null);
+  await put();
+  await run(['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'merge: ' + name]);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (await run(['push', '-q', 'origin', 'collab']).then(() => true, () => false)) return sha;
+    await run(['-c', 'commit.gpgsign=false', 'pull', '-q', '--no-rebase', '--no-edit', 'origin', 'collab']).catch(() => null);
+  }
+  throw new Error('the forged side branch could not be pushed');
+}
+const signatureOf = (ctx, allowed, rev) => gitRaw(ctx.env.root, ['--git-dir', ctx.env.remote, '-c', 'gpg.ssh.allowedSignersFile=' + allowed, 'log', '-1', '--format=%G?|%GF', rev], ctx.device('maint').home).then(out => out.trim(), () => '');
+const fingerprintOf = async pub => (await exec('ssh-keygen', ['-l', '-E', 'sha256', '-f', pub])).stdout.split(' ')[1];
+const signersView = host => host.eval(async () => window.app.plugins.plugins['orbit-sync'].api.request({ operation: 'sync.signers' }));
+const pinRecords = host => host.eval(() => (window.app.orbitDiagnostics?.recent?.(500) || []).filter(entry => entry?.event === 'sync.signers-pin'));
 const verdict = (ctx, allowed, rev) => gitRaw(ctx.env.root, ['--git-dir', ctx.env.remote, '-c', 'gpg.ssh.allowedSignersFile=' + allowed, 'log', '-1', '--format=%G?', rev], ctx.device('maint').home).then(out => out.trim());
 const remoteHas = (ctx, rel) => gitRaw(ctx.env.root, ['--git-dir', ctx.env.remote, 'show', 'collab:' + rel], ctx.device('maint').home).then(text => text, () => null);
 const lastTouch = (ctx, rel) => gitRaw(ctx.env.root, ['--git-dir', ctx.env.remote, 'log', '-1', '--format=%H', 'collab', '--', rel], ctx.device('maint').home).then(out => out.trim());
@@ -59,11 +87,15 @@ export default {
     for (const [name, value] of [['gpg.format', 'ssh'], ['user.signingkey', keys.maint.key], ['commit.gpgsign', 'true']]) await git(maintDevice, ['config', name, value]);
     ctx.defer(async () => { for (const name of ['gpg.format', 'user.signingkey', 'commit.gpgsign']) await git(maintDevice, ['config', '--unset', name]).catch(() => null); return true; });
 
+    let activationSha = '';
+    const maintPrint = await fingerprintOf(keys.maint.key + '.pub');
+    const prints = [maintPrint, await fingerprintOf(keys.bob.key + '.pub')].sort();
     await ctx.step('the maintainer turns signing on with a signed commit of the signers file', async () => {
       await writeFile(path.join(maintDevice.vault, ...SIGNERS.split('/')), signersText);
       const pushed = await until(async () => { await syncNow(maint); return (await remoteHas(ctx, SIGNERS)) === signersText; });
       ctx.check('maint\'s Orbit Sync committed and pushed the signers file', Boolean(pushed));
-      ctx.check('that commit, written by Orbit Sync, is signed with maint\'s key', (await verdict(ctx, allowed, await lastTouch(ctx, SIGNERS))) === 'G');
+      activationSha = await lastTouch(ctx, SIGNERS);
+      ctx.check('that commit, written by Orbit Sync, is signed with maint\'s key', (await verdict(ctx, allowed, activationSha)) === 'G');
       ctx.check('bob1 receives the signers file', Boolean(await until(async () => { await syncNow(bob1); return (await readDisk(ctx.device('bob1'), SIGNERS)) === signersText; })));
     });
 
@@ -99,6 +131,50 @@ export default {
       for (let i = 0; i < 5; i++) { disk = await readDisk(ctx.device('bob1'), BUILD); if (disk && !disk.includes(MARKER)) break; await syncNow(bob1); await sleep(2000); }
       ctx.check('the forged build is not kept on bob1\'s disk', Boolean(disk) && !disk.includes(MARKER), { bytes: disk ? disk.length : 0, marker: Boolean(disk?.includes(MARKER)) });
       ctx.check('and never ran on bob1', (await bob1.eval(() => window.__e2eForgedBuild === true)) === false);
+    });
+
+    await ctx.step('each device pinned the activation, and the diagnostics carry the fingerprints only', async () => {
+      const mine = await signersView(maint), theirs = await signersView(bob1);
+      ctx.check('maint pinned its own activation when it committed it', mine?.state === 'pinned' && mine.pin?.how === 'activation' && mine.pin.root === activationSha, mine?.pin);
+      ctx.check('bob1 pinned it on first use', theirs?.state === 'pinned' && theirs.pin?.how === 'first-use' && theirs.pin.root === activationSha, theirs?.pin);
+      ctx.check('both read back the announced fingerprints', [mine, theirs].every(view => JSON.stringify(view?.fingerprints) === JSON.stringify(prints)), { mine: mine?.fingerprints, theirs: theirs?.fingerprints });
+      const records = [...await pinRecords(maint), ...await pinRecords(bob1)];
+      ctx.check('both pins reach the diagnostics, with fingerprints and no key or address', records.length >= 2 && records.every(entry => prints.every(print => JSON.stringify(entry).includes(print)) && !/noreply|ssh-ed25519|AAAA/.test(JSON.stringify(entry))), records.slice(0, 2));
+    });
+
+    await ctx.step('a forged signers file from a branch before the activation, merged after it, takes over nothing', async () => {
+      const attacker = await keyOf(ctx, 'attacker');
+      const sideSha = await forgeSide(ctx, 'side-root', activationSha + '^', { [SIGNERS]: noreply('maint') + ' ' + attacker.pub + '\n' });
+      ctx.check('bob1 receives the forged second root', Boolean(await arrives(ctx, bob1, ctx.device('bob1'), sideSha)));
+      ctx.check('maint receives it too', Boolean(await arrives(ctx, maint, maintDevice, sideSha)));
+      for (const [name, host] of [['maint', maint], ['bob1', bob1]]) {
+        const view = await signersView(host);
+        ctx.check(name + ' keeps the pinned keys in force and reports the forged root', view?.state === 'pinned' && JSON.stringify(view.fingerprints) === JSON.stringify(prints) && view.ignored >= 1, view);
+      }
+      const marker = 'window.__e2eAttackerBuild = true;';
+      const original = await readDisk(ctx.device('bob1'), BUILD);
+      const keySha = await forge(ctx, 'attacker-key-build', { [BUILD]: (original || '') + '\n' + marker + '\n' }, { key: attacker.key });
+      ctx.check('bob1 receives a build signed with the forged root\'s key', Boolean(await arrives(ctx, bob1, ctx.device('bob1'), keySha)));
+      const refused = await trustOf(bob1, BUILD);
+      ctx.check('bob1 does not trust it', !refused.trusted && refused.sha !== keySha, refused);
+      let disk = null;
+      for (let i = 0; i < 5; i++) { disk = await readDisk(ctx.device('bob1'), BUILD); if (disk && !disk.includes(marker)) break; await syncNow(bob1); await sleep(2000); }
+      ctx.check('the build is not kept on bob1\'s disk and never ran', Boolean(disk) && !disk.includes(marker) && (await bob1.eval(() => window.__e2eAttackerBuild === true)) === false, { marker: Boolean(disk?.includes(marker)) });
+    });
+
+    await ctx.step('a device without a pin that sees two first versions chooses neither until its member pins the announced fingerprint', async () => {
+      await bob1.eval(async () => { const cs = window.app.plugins.plugins['orbit-sync'].configSync; await cs.clearSignersPin(); cs.dropTrustAuthority(); return true; });
+      const asked = await signersView(bob1);
+      ctx.check('bob1 without a pin offers both roots and chooses neither', asked?.state === 'ambiguous' && (asked.candidates || []).length >= 2, asked);
+      const problem = await bob1.eval(() => window.app.plugins.plugins['orbit-sync'].configSync.problems.get('signers') || '');
+      ctx.check('its status asks for the key and shows the candidates\' fingerprints', problem.includes(maintPrint), problem);
+      const meanwhile = await trustOf(bob1, SETTINGS);
+      ctx.check('meanwhile it trusts no maintainer change', !meanwhile.trusted && !meanwhile.sha, meanwhile);
+      const pinned = await bob1.eval(async print => window.app.plugins.plugins['orbit-sync'].api.request({ operation: 'sync.signers', action: 'pin', fingerprint: print }), maintPrint);
+      ctx.check('pinning the announced fingerprint through the bridge picks the activation', pinned?.state === 'pinned' && pinned.pin?.root === activationSha && JSON.stringify(pinned.fingerprints) === JSON.stringify(prints), pinned);
+      const back = await trustOf(bob1, SETTINGS);
+      const signature = back.sha ? await signatureOf(ctx, allowed, back.sha) : '';
+      ctx.check('bob1 counts the maintainer\'s signed setting again', signature === 'G|' + maintPrint, { back, signature });
     });
 
     await ctx.step('removing the signers file with a forged commit changes nothing', async () => {

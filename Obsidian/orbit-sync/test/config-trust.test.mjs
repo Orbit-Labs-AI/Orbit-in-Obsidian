@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { scratch, countingGit, trust, notices, installWindow, configSyncFor, pluginManager, syncFile, sha256 } from "./config-fixtures.mjs";
 
 const SYNC = "Tools/obsidian/sync.json";
+const FORGED_AUTHOR = "maint <maint@users.noreply.github.com>";
 const chainOptions = { syncPaths: [SYNC, "tools/obsidian/sync.json"], configDir: ".obsidian", signersPaths: ["Tools/obsidian/allowed_signers"], manifestPaths: ["Tools/obsidian/collaboration-plugins.json", "Tools/obsidian/team-plugins.json"] };
 
 async function authority(s, dir, extra = {}) {
@@ -283,12 +284,31 @@ function signingScratch() {
       ...(author ? ["--author", author] : [])], { cwd: s.maint, env, stdio: "pipe" });
     return s.git(s.maint, "rev-parse", "HEAD").trim();
   };
-  const signers = async () => {
+  const signers = async (pin = null) => {
     const { git } = countingGit(s.maint, s.env);
     const first = await trust.maintainerChain(git, { ...chainOptions, context: { signatures: new Map() }, signers: null });
-    return trust.loadSigners(git, first, [], { ...chainOptions, context: { signatures: new Map() } });
+    return trust.loadSigners(git, first, [], { ...chainOptions, pin, context: { signatures: new Map() } });
   };
-  return { s, keyOf, line, commitAs, signers };
+  const fingerprint = async key => {
+    const { execFileSync } = await import("node:child_process");
+    return execFileSync("ssh-keygen", ["-l", "-E", "sha256", "-f", `${key}.pub`], { encoding: "utf8" }).split(" ")[1];
+  };
+  const asBob = ["-c", "user.name=bob", "-c", "user.email=bob@users.noreply.github.com"];
+  const mergeFrom = (branch, order, keep) => {
+    const settle = () => {
+      s.write(s.maint, "Tools/obsidian/allowed_signers", keep);
+      s.git(s.maint, "add", "-A");
+      s.git(s.maint, ...asBob, "commit", "-q", "--no-gpg-sign", "-m", "merge");
+    };
+    const mergeNoCommit = other => { try { s.git(s.maint, ...asBob, "merge", "-q", "--no-ff", "--no-commit", other); } catch {} };
+    if (order === "into-collab") { s.git(s.maint, "checkout", "-q", "collab"); mergeNoCommit(branch); settle(); return; }
+    s.git(s.maint, "checkout", "-q", branch);
+    mergeNoCommit("collab");
+    settle();
+    s.git(s.maint, "checkout", "-q", "collab");
+    s.git(s.maint, "merge", "-q", "--ff-only", branch);
+  };
+  return { s, keyOf, line, commitAs, signers, fingerprint, mergeFrom };
 }
 
 test("once signing is active, a forged unsigned commit that deletes, empties, replaces or extends allowed_signers changes nothing", async () => {
@@ -411,4 +431,223 @@ test("once allowed_signers is active, an unsigned sync.json change is no version
     const signedLater = await authority(s, s.maint);
     assert.deepEqual(signedLater.maintainers, ["maint", "dave"]);
   } finally { s.cleanup(); }
+});
+
+test("REV-1: a forged signers file on a branch from before the activation, merged after it, changes nothing where the activation is pinned and is chosen nowhere", async () => {
+  for (const order of ["into-collab", "collab-into-side"]) {
+    const { s, keyOf, line, commitAs, signers, mergeFrom } = signingScratch();
+    try {
+      const maintKey = await keyOf("maint"), bobKey = await keyOf("bob");
+      const listed = await line("maint@users.noreply.github.com", maintKey), bobLine = await line("maint@users.noreply.github.com", bobKey);
+      const before = await commitAs({ [SYNC]: syncFile(["maint"]) });
+      const activation = await commitAs({ "Tools/obsidian/allowed_signers": listed }, { key: maintKey, message: "activate" });
+      const first = await signers();
+      s.git(s.maint, "checkout", "-q", "-b", "side", before);
+      const forged = await commitAs({ "Tools/obsidian/allowed_signers": bobLine }, { author: FORGED_AUTHOR, message: "a second root" });
+      mergeFrom("side", order, bobLine);
+      const pinned = await signers(first.pin);
+      assert.notEqual(pinned.text, bobLine, `${order}: the forged root never puts its key in force`);
+      assert.equal(pinned.text, listed, `${order}: the pinned activation stays in force`);
+      assert.ok(pinned.ignored.includes(forged), `${order}: the forged root is reported`);
+      assert.equal(pinned.since, activation, `${order}: the exemption keeps following the pinned activation`);
+      await commitAs({ ".obsidian/app.json": "{\"a\":2}" }, { key: bobKey, author: FORGED_AUTHOR, message: "bob signs as maint" });
+      const { git } = countingGit(s.maint, s.env);
+      const options = { ...chainOptions, pin: first.pin };
+      assert.equal((await trust.authorship(git, ".obsidian/app.json", await authority(s, s.maint, { pin: first.pin }), [], null, options)).trusted, false, `${order}: bob's key signs nothing`);
+      const fresh = await signers();
+      assert.notEqual(fresh.text, bobLine, `${order}: a device without a pin does not take the later root either`);
+      assert.equal(fresh.ambiguous, true, `${order}: it chooses neither root`);
+      assert.equal(fresh.text, "", `${order}: no key is in force there, so no maintainer change counts`);
+      assert.deepEqual(fresh.candidates.map(item => item.commit).sort(), [activation, forged].sort(), `${order}: both roots are offered for confirmation`);
+      assert.equal(first.pin.root, activation, "a device pins the only root it sees");
+    } finally { s.cleanup(); }
+  }
+});
+
+test("REV-1: two first versions of the signers file made at the same time are chosen only by a pinned fingerprint or a confirmed commit", async () => {
+  for (const order of ["into-collab", "collab-into-side"]) {
+    const { s, keyOf, line, commitAs, signers, fingerprint, mergeFrom } = signingScratch();
+    try {
+      const maintKey = await keyOf("maint"), bobKey = await keyOf("bob");
+      const listed = await line("maint@users.noreply.github.com", maintKey), bobLine = await line("maint@users.noreply.github.com", bobKey);
+      const before = await commitAs({ [SYNC]: syncFile(["maint"]) });
+      s.git(s.maint, "checkout", "-q", "-b", "side", before);
+      const forged = await commitAs({ "Tools/obsidian/allowed_signers": bobLine }, { author: FORGED_AUTHOR, message: "a concurrent first version" });
+      s.git(s.maint, "checkout", "-q", "collab");
+      const activation = await commitAs({ "Tools/obsidian/allowed_signers": listed }, { key: maintKey, message: "activate" });
+      mergeFrom("side", order, bobLine);
+      const fresh = await signers();
+      assert.notEqual(fresh.text, bobLine, `${order}: the forged first version never puts its key in force`);
+      assert.equal(fresh.ambiguous, true, `${order}: a device without a pin chooses neither`);
+      assert.equal(fresh.text, "", order);
+      const advance = await signers({ fingerprints: [await fingerprint(maintKey)] });
+      assert.equal(advance.text, listed, `${order}: the fingerprint pinned in advance picks the activation`);
+      assert.equal(advance.pin.root, activation, order);
+      assert.deepEqual(advance.pin.fingerprints, [await fingerprint(maintKey)], order);
+      const copied = await signers({ fingerprints: [await fingerprint(bobKey)] });
+      assert.equal(copied.text, bobLine, `${order}: a member who pins bob's fingerprint gets bob's root, which is that member's choice`);
+      const confirmed = await signers({ commit: activation });
+      assert.equal(confirmed.text, listed, `${order}: a confirmed commit picks it`);
+      assert.ok(confirmed.ignored.includes(forged), order);
+    } finally { s.cleanup(); }
+  }
+});
+
+test("REV-1: the pin moves along signed changes, so a version that an older key signs on a branch from before the pinned commit changes nothing", async () => {
+  const { s, keyOf, line, commitAs, signers, mergeFrom } = signingScratch();
+  try {
+    const oldKey = await keyOf("old"), newKey = await keyOf("new"), bobKey = await keyOf("bob");
+    const oldLine = await line("maint@users.noreply.github.com", oldKey), newLine = await line("maint@users.noreply.github.com", newKey);
+    await commitAs({ [SYNC]: syncFile(["maint"]) });
+    const activation = await commitAs({ "Tools/obsidian/allowed_signers": oldLine }, { key: oldKey, message: "activate" });
+    const first = await signers();
+    const both = await commitAs({ "Tools/obsidian/allowed_signers": oldLine + newLine }, { key: oldKey, message: "admit the new key" });
+    const retired = await commitAs({ "Tools/obsidian/allowed_signers": newLine }, { key: newKey, message: "retire the old key" });
+    const moved = await signers(first.pin);
+    assert.equal(moved.text, newLine);
+    s.git(s.maint, "checkout", "-q", "-b", "side", both);
+    const replay = await commitAs({ "Tools/obsidian/allowed_signers": oldLine + await line("maint@users.noreply.github.com", bobKey) }, { key: oldKey, author: FORGED_AUTHOR, message: "the leaked old key admits bob" });
+    mergeFrom("side", "into-collab", newLine);
+    const later = await signers(moved.pin);
+    assert.equal(later.text, newLine, "the retired key admits nobody on a device whose pin moved past it");
+    assert.ok(later.ignored.includes(replay));
+    assert.deepEqual({ root: moved.pin.root, commit: moved.pin.commit }, { root: activation, commit: retired }, "the pin keeps its root and moves to the newest signed version");
+  } finally { s.cleanup(); }
+});
+
+test("REV-1: a device without a pin or a known maintainer still finds the maintainers, because an unsigned first sync.json on a side branch is no first version once signing is active", async () => {
+  const { s, keyOf, line, commitAs, fingerprint, mergeFrom } = signingScratch();
+  try {
+    const maintKey = await keyOf("maint");
+    const seed = s.git(s.maint, "rev-parse", "HEAD").trim();
+    await commitAs({ [SYNC]: syncFile(["maint"]) });
+    const activation = await commitAs({ "Tools/obsidian/allowed_signers": await line("maint@users.noreply.github.com", maintKey) }, { key: maintKey, message: "activate" });
+    s.git(s.maint, "checkout", "-q", "-b", "side", seed);
+    await commitAs({ [SYNC]: syncFile(["bob"]) }, { author: "bob <bob@users.noreply.github.com>", message: "bob's own first sync.json" });
+    s.git(s.maint, "checkout", "-q", "collab");
+    try { s.git(s.maint, "merge", "-q", "--no-ff", "--no-commit", "side"); } catch {}
+    s.write(s.maint, SYNC, syncFile(["maint"]));
+    s.git(s.maint, "add", "-A");
+    s.git(s.maint, "-c", "user.name=bob", "-c", "user.email=bob@users.noreply.github.com", "commit", "-q", "--no-gpg-sign", "-m", "merge");
+    for (const pin of [{ commit: activation }, { fingerprints: [await fingerprint(maintKey)] }]) {
+      const chain = await authority(s, s.maint, { pin });
+      assert.deepEqual(chain.maintainers, ["maint"], JSON.stringify(pin));
+    }
+  } finally { s.cleanup(); }
+});
+
+test("REV-1: a device whose pinned version is gone, whose pin cannot be read, or whose advance fingerprint no version lists trusts no maintainer change", async () => {
+  const { s, keyOf, line, commitAs, signers, fingerprint } = signingScratch();
+  try {
+    const maintKey = await keyOf("maint"), bobKey = await keyOf("bob");
+    await commitAs({ [SYNC]: syncFile(["maint"]) });
+    await commitAs({ "Tools/obsidian/allowed_signers": await line("maint@users.noreply.github.com", maintKey) }, { key: maintKey, message: "activate" });
+    await commitAs({ ".obsidian/app.json": "{\"a\":1}" }, { key: maintKey, message: "maintainer setting, signed" });
+    const { git } = countingGit(s.maint, s.env);
+    for (const [pin, state] of [[{ commit: "0123456789abcdef0123456789abcdef01234567" }, "missing"], [{ unreadable: true }, "missing"], [{ fingerprints: [await fingerprint(bobKey)] }, "unmatched"]]) {
+      const view = await signers(pin);
+      assert.equal(view.state, state, JSON.stringify(pin));
+      assert.equal(view.active, true, "signing stays required");
+      assert.equal(view.text, "", "and no key is in force");
+      const who = await trust.authorship(git, ".obsidian/app.json", await authority(s, s.maint, { pin }), [], null, { ...chainOptions, pin });
+      assert.equal(who.trusted, false, state);
+    }
+    const trusted = await trust.authorship(git, ".obsidian/app.json", await authority(s, s.maint, { pin: { fingerprints: [await fingerprint(maintKey)] } }), [], null, { ...chainOptions, pin: { fingerprints: [await fingerprint(maintKey)] } });
+    assert.equal(trusted.trusted, true, "the announced fingerprint trusts the maintainer's signed setting");
+  } finally { s.cleanup(); }
+});
+
+test("REV-1: a forged change made on a side branch before a forged root stays unexempt, because the exemption follows the pinned activation", async () => {
+  const pinnedRoots = [];
+  for (const order of ["into-collab", "collab-into-side"]) {
+    const { s, keyOf, line, commitAs, signers, mergeFrom } = signingScratch();
+    try {
+      const maintKey = await keyOf("maint"), bobKey = await keyOf("bob");
+      const before = await commitAs({ [SYNC]: syncFile(["maint"]), ".obsidian/app.json": "{\"a\":1}" });
+      const activation = await commitAs({ "Tools/obsidian/allowed_signers": await line("maint@users.noreply.github.com", maintKey) }, { key: maintKey, message: "activate" });
+      const first = await signers();
+      s.git(s.maint, "checkout", "-q", "-b", "side", before);
+      await commitAs({ ".obsidian/app.json": "{\"a\":666}" }, { author: FORGED_AUTHOR, message: "forged setting, before the forged root", date: "2001-01-01T00:00:00Z" });
+      const bobLine = await line("maint@users.noreply.github.com", bobKey);
+      await commitAs({ "Tools/obsidian/allowed_signers": bobLine }, { author: FORGED_AUTHOR, message: "forged root", date: "2001-01-02T00:00:00Z" });
+      mergeFrom("side", order, bobLine);
+      const { git } = countingGit(s.maint, s.env);
+      for (const pin of [first.pin, null]) {
+        const who = await trust.authorship(git, ".obsidian/app.json", await authority(s, s.maint, { pin }), [], null, { ...chainOptions, pin });
+        assert.equal(who.trusted, false, `${order} ${pin ? "pinned" : "no pin"}: the forged setting is not trusted`);
+      }
+      pinnedRoots.push(first.pin?.root === activation);
+    } finally { s.cleanup(); }
+  }
+  assert.deepEqual(pinnedRoots, [true, true], "each device pinned the activation");
+});
+
+test("REV-1: a device keeps its pin in its own Git folder, logs only fingerprints, keeps it when a forged root arrives, and a fresh device asks until its member pins the announced key", async () => {
+  const { s, keyOf, line, commitAs, fingerprint, mergeFrom } = signingScratch();
+  const restore = installWindow();
+  const deviceOf = (store, logged) => {
+    const { git } = countingGit(s.maint, s.env);
+    const engine = { git, locate: async () => {}, readJson: async rel => (store.has(rel) ? { value: JSON.parse(store.get(rel)) } : { missing: true }), writeJson: async (rel, value) => { store.set(rel, JSON.stringify(value)); } };
+    const { config, plugin } = configSyncFor(s.maint, { git, login: "bob", engine });
+    plugin.log = { info: (event, data) => logged.push([event, data]), warn: (event, data) => logged.push([event, data]), error() {} };
+    return config;
+  };
+  try {
+    const maintKey = await keyOf("maint"), bobKey = await keyOf("bob");
+    const listed = await line("maint@users.noreply.github.com", maintKey), bobLine = await line("maint@users.noreply.github.com", bobKey);
+    const before = await commitAs({ [SYNC]: syncFile(["maint"]) });
+    const activation = await commitAs({ "Tools/obsidian/allowed_signers": listed }, { key: maintKey, message: "activate" });
+    const store = new Map(), logged = [];
+    const device = deviceOf(store, logged);
+    const first = await device.signersStatus();
+    assert.equal(first.state, "pinned");
+    const saved = JSON.parse(store.get("orbit-sync/signers-pin.json"));
+    assert.deepEqual({ root: saved.root, commit: saved.commit, fingerprints: saved.fingerprints, how: saved.how }, { root: activation, commit: activation, fingerprints: [await fingerprint(maintKey)], how: "first-use" });
+    const pinned = logged.find(([event]) => event === "sync.signers-pin");
+    assert.deepEqual(Object.keys(pinned[1]).sort(), ["commit", "fingerprints", "how", "root"]);
+    assert.doesNotMatch(JSON.stringify(pinned[1]), /noreply|ssh-ed25519|AAAA/, "the diagnostics carry fingerprints, no key or address");
+    s.git(s.maint, "checkout", "-q", "-b", "side", before);
+    const forged = await commitAs({ "Tools/obsidian/allowed_signers": bobLine }, { author: FORGED_AUTHOR, message: "a second root" });
+    mergeFrom("side", "into-collab", bobLine);
+    const after = await device.signersStatus();
+    assert.equal(after.state, "pinned");
+    assert.deepEqual(after.fingerprints, [await fingerprint(maintKey)], "the pinned key stays in force");
+    assert.equal(after.ignored, 1);
+    assert.ok(logged.some(([event, data]) => event.startsWith("trust.signers-ignored") && data.newest === forged.slice(0, 12)), "the forged root is reported");
+    assert.equal(device.problems.has("signers"), false, "and freezes nothing");
+    const freshStore = new Map(), freshLog = [];
+    const fresh = deviceOf(freshStore, freshLog);
+    const asked = await fresh.signersStatus();
+    assert.equal(asked.state, "ambiguous");
+    assert.deepEqual(asked.candidates.map(item => item.commit).sort(), [activation, forged].sort());
+    assert.ok(asked.candidates.every(item => item.fingerprints.length === 1 && item.date && item.author), "each candidate shows its fingerprint, author and date");
+    assert.match(fresh.problems.get("signers"), /confirm the key your maintainer announced/);
+    await assert.rejects(fresh.pinSigners({ commit: "0123456789abcdef0123456789abcdef01234567" }), /not in this vault's history/);
+    await assert.rejects(fresh.pinSigners({ commit: before }), /no version of the team's signers file/);
+    assert.equal((await fresh.signersStatus()).state, "ambiguous", "a refused pin changes nothing");
+    const resolved = await fresh.pinSigners({ fingerprint: await fingerprint(maintKey) });
+    assert.equal(resolved.state, "pinned");
+    assert.deepEqual(resolved.fingerprints, [await fingerprint(maintKey)]);
+    assert.equal(JSON.parse(freshStore.get("orbit-sync/signers-pin.json")).commit, activation, "the fingerprint resolves to the activation and is kept as its commit");
+    assert.equal(fresh.problems.has("signers"), false);
+  } finally { restore(); s.cleanup(); }
+});
+
+test("REV-1: a maintainer device that cannot compute whether signatures are required holds its team changes and says why", async () => {
+  const s = scratch();
+  const restore = installWindow();
+  try {
+    s.commit(s.maint, "team", { [SYNC]: syncFile(["maint"]), ".obsidian/core-plugins.json": "[]" });
+    const { git } = countingGit(s.maint, s.env);
+    const { config } = configSyncFor(s.maint, { git, login: "maint" });
+    await config.readSync();
+    config.resolveRole();
+    assert.equal(await config.signingRequired(), false, "no signers file: nothing is required");
+    config.deviceSigners = async () => { throw new Error("history unreadable"); };
+    assert.equal(await config.signingRequired(), null, "an error is no answer, not a no");
+    const result = await config.filterCommit([".obsidian/core-plugins.json"], { signing: { required: null, usable: false, failure: "" } });
+    assert.equal(result.stage.includes(".obsidian/core-plugins.json"), false);
+    assert.ok(result.held.includes(".obsidian/core-plugins.json"));
+    assert.match(config.problems.get("signing"), /could not tell whether the team requires signed maintainer commits \(history unreadable\)/);
+  } finally { restore(); s.cleanup(); }
 });
