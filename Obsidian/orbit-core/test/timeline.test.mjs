@@ -302,7 +302,7 @@ describe("orbit-core ui/timeline: keyed updates", () => {
   });
 });
 
-describe("orbit-core ui/timeline: the layers name no class of a suite, because Orbit Personal ships them", () => {
+describe("orbit-core ui/timeline: the layers name no class of a suite, because Orbit in Obsidian Personal ships them", () => {
   it("the timeline and diff layers style kit classes only; an avatar from a suite is sized by that suite's own layer", () => {
     for (const file of ["timeline.css", "diff-view.css"]) {
       const css = readFileSync(new URL(`../styles/${file}`, import.meta.url), "utf8");
