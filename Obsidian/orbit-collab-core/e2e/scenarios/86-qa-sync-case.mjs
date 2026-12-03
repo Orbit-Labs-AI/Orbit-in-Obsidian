@@ -63,7 +63,7 @@ export default {
       const back = await maint.waitFor(() => { const status = window.app.plugins.plugins['orbit-sync'].api.status(); return status.state === 'synced' ? status : null; }, [], { timeout: 120000, interval: 3000, label: 'synced again' }).then(value => value, () => null);
       const finalText = await readDisk(device, ORIGINAL);
       const stuck = back ? null : await maint.eval(() => { const status = window.app.plugins.plugins['orbit-sync'].api.status(); return { state: status.state, message: status.message, detail: status.detail, reason: status.reason, paused: status.paused, lastCycle: status.lastCycle, next: status.next }; });
-      ctx.check('Orbit Sync is synced again by itself within two minutes after the fix arrives', Boolean(back), back ? back.state : stuck);
+      ctx.check('qa-27: Orbit Sync is synced again by itself within two minutes after the fix arrives', Boolean(back), back ? back.state : stuck);
       ctx.check('qa-sync: README.md ends with its original bytes', digest(finalText) === digest(before), { before: digest(before), after: digest(finalText) });
     });
   },
