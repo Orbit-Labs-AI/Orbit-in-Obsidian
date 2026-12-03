@@ -49,6 +49,13 @@ export default {
       const rows = await maint.eval(() => [...document.querySelectorAll('.modal.orbit-lifecycle-dialog .orbit-ui-group')].map(group => ({ key: group.dataset.key, rows: group.querySelectorAll('.orbit-ui-row').length, more: Boolean(group.querySelector('.orbit-ui-sentinel:not([hidden])')) })));
       const mentions = rows.find(group => group.key === 'mentions');
       ctx.check('the 300 mentions are drawn 30 at a time behind an end marker', mentions && mentions.rows <= 60 && mentions.more, rows);
+const edges = await maint.eval(() => {
+        const dialog = document.querySelector('.modal.orbit-lifecycle-dialog'), shown = node => node.getClientRects().length > 0;
+        const ends = [...dialog.querySelectorAll('[data-field="group-choice"], [data-cell="choice"] > *')].filter(shown).map(node => Math.round(node.getBoundingClientRect().right));
+        const people = [...dialog.querySelectorAll('[data-cell="people"]')].filter(shown).map(node => Math.round(node.getBoundingClientRect().left));
+        return { ends: [...new Set(ends)], people: [...new Set(people)] };
+      });
+      ctx.check('the controls of every group header and row end on one right edge, and the avatars stand in one column', edges.ends.length > 0 && Math.max(...edges.ends) - Math.min(...edges.ends) <= 1 && edges.people.length > 0 && Math.max(...edges.people) - Math.min(...edges.people) <= 1, edges);
       for (const theme of ['obsidian', 'moonstone']) {
         await maint.eval(theme => { document.body.classList.toggle('theme-dark', theme === 'obsidian'); document.body.classList.toggle('theme-light', theme !== 'obsidian'); }, theme);
         await sleep(400);

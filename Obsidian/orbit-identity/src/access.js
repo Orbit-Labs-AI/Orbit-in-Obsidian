@@ -9,11 +9,13 @@ const { parseTrailers } = require("../../orbit-collab-core/editing");
 const { openChanges } = require("../../orbit-collab-core/changes");
 const { sentinel, nextCount } = require("../../orbit-collab-core/windowed-list");
 const { t } = require("../../orbit-core/runtime/i18n");
+const requestErrors = () => require("../../orbit-core/runtime/request-errors");
 const { getLiveEditorFacet } = require("../../orbit-core/ui/live-editor");
 const kit = require("../../orbit-collab-core/ui-kit");
 const { button } = require("./ui");
 
 const RELOAD_MS = 300, SESSION_GAP_MS = 30 * 60000, PAGE = 20, MAX_HISTORY_ACCESS = 40;
+const REFUSAL_CODES = Object.freeze({ loading: "NOT_READY", unknown: "NOT_READY", protected: "FORBIDDEN", document: "FORBIDDEN", manage: "FORBIDDEN" });
 const MARK = "ORBIT-COMMIT";
 const REQUEST_TITLE = "申请编辑：";
 const dayOf = ms => { const date = new Date(ms); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`; };
@@ -135,7 +137,7 @@ class AccessHost {
   assert(action, path, options = {}) {
     const verdict = this.can(action, path, options);
     const refusal = this.refusalOf(verdict) || (!verdict.ok && verdict.reason === "unknown" ? { reason: "unknown", owners: [] } : null);
-    if (refusal) throw new Error(this.refusalText(refusal, action, path));
+    if (refusal) throw requestErrors().requestRefusal(this.refusalText(refusal, action, path), REFUSAL_CODES[refusal.reason] || "FORBIDDEN");
     return verdict;
   }
   refusalOf(verdict) {
@@ -166,7 +168,7 @@ class AccessHost {
     const run = this.queue.then(async () => {
       await this.ready();
       const actor = this.plugin.getActor();
-      if (!access.can(this.context(), actor, "manage", "").ok) throw new Error(t("Only a maintainer can change owners and permissions."));
+      if (!access.can(this.context(), actor, "manage", "").ok) throw requestErrors().requestRefusal(t("Only a maintainer can change owners and permissions."), "FORBIDDEN");
       const currentText = await this.readText(this.file);
       const current = access.parseAccess(currentText, { privateFolder: this.state.protection?.privateFolder || "" });
       const next = await change({ enforce: current.enforce, rules: { ...current.rules } });
@@ -195,8 +197,8 @@ class AccessHost {
       ? ""
       : access.ruleKey(normalizedInput, this.state.protection?.privateFolder || "", { folder });
     const value = access.ruleOf(rule);
-    if (!key) return Promise.reject(new Error(t("Choose a vault folder (ending in /) or a note outside hidden, private and store folders.")));
-    if (!value) return Promise.reject(new Error(t("A rule takes owners and editors (GitHub logins; editors may be [\"*\"]) and a duty of at most 200 characters.")));
+    if (!key) return Promise.reject(requestErrors().requestRefusal(t("Choose a vault folder (ending in /) or a note outside hidden, private and store folders."), "INVALID_ARGUMENT"));
+    if (!value) return Promise.reject(requestErrors().requestRefusal(t("A rule takes owners and editors (GitHub logins; editors may be [\"*\"]) and a duty of at most 200 characters."), "INVALID_ARGUMENT"));
     return this.write(state => {
       for (const existingKey of Object.keys(state.rules)) if (fold(stripSlash(existingKey)) === fold(stripSlash(key))) delete state.rules[existingKey];
       state.rules[key] = value; return state;
@@ -212,7 +214,7 @@ class AccessHost {
     });
   }
   setEnforce(value) {
-    if (typeof value !== "boolean") return Promise.reject(new Error(t("enforce takes true or false.")));
+    if (typeof value !== "boolean") return Promise.reject(requestErrors().requestRefusal(t("enforce takes true or false."), "INVALID_ARGUMENT"));
     return this.write(state => ({ ...state, enforce: value }));
   }
   followRename(file, old) {
@@ -239,12 +241,12 @@ class AccessHost {
     await this.ready();
     if (operation === "access.get") return { file: this.file, enforce: this.state.enforce, rules: this.rules(), errors: this.state.errors.map(item => ({ ...item })) };
     if (operation === "access.check") {
-      if (!access.ACTIONS.includes(args.action) || typeof args.path !== "string" || !args.path) throw new Error(t("access.check takes action (edit, create, rename, move, delete or manage), path, and optionally actor and to."));
+      if (!access.ACTIONS.includes(args.action) || typeof args.path !== "string" || !args.path) throw requestErrors().requestRefusal(t("access.check takes action (edit, create, rename, move, delete or manage), path, and optionally actor and to."), "INVALID_ARGUMENT");
       return { ...this.can(args.action, args.path, { actor: args.actor, to: args.to }), effective: this.effective(args.path) };
     }
     if (operation === "access.set") return this.set(args.path, args.rule);
     if (operation === "access.remove") return this.remove(args.path);
-    throw new Error(t("Unknown Identity request operation."));
+    throw requestErrors().requestRefusal(t("Unknown Identity request operation."), "UNKNOWN_OPERATION");
   }
 
   isEmbeddedLiveEditor(view) {

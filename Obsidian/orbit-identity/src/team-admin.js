@@ -6,6 +6,7 @@ const { place } = require("../../orbit-collab-core/store-layout");
 const { assertPhysicalPath } = require("../../orbit-collab-core/markdown");
 const vaultPaths = require("../../orbit-collab-core/vault-paths");
 const { t } = require("../../orbit-core/runtime/i18n");
+const requestErrors = () => require("../../orbit-core/runtime/request-errors");
 const { teamSettings, messageOf } = require("./ui");
 
 const TEAM_KEY = "orbit-identity-team";
@@ -122,9 +123,9 @@ async function saveTeamPatch(plugin, patch) {
     || (Object.hasOwn(patch, "tieBreaker") && patch.tieBreaker !== "" && !validLogin(patch.tieBreaker))
     || (Object.hasOwn(patch, "decisionFormat") && patch.decisionFormat !== 1 && patch.decisionFormat !== 2)
     || (Object.hasOwn(patch, "force") && typeof patch.force !== "boolean")) {
-    throw new Error(t("Team settings take tieBreaker (a lowercase GitHub login or an empty text), decisionFormat (1 or 2) and force (true or false)."));
+    throw requestErrors().requestRefusal(t("Team settings take tieBreaker (a lowercase GitHub login or an empty text), decisionFormat (1 or 2) and force (true or false)."), "INVALID_ARGUMENT");
   }
-  if (plugin.teamSaving) throw new Error(t("Team settings are already being saved. Please wait."));
+  if (plugin.teamSaving) throw requestErrors().requestRefusal(t("Team settings are already being saved. Please wait."), "CONFLICT");
   plugin.teamSaving = true;
   try {
     const actor = plugin.getActor(), adapter = plugin.app.vault.adapter, at = new Date().toISOString();
@@ -136,7 +137,7 @@ async function saveTeamPatch(plugin, patch) {
       try { current = validateTeam(JSON.parse(await adapter.read(place("team")))); }
       catch (error) { throw new Error(t("The team settings in {path} are invalid. Repair or remove the file before changing them: {error}", { path: place("team"), error: messageOf(error) })); }
     }
-    if (current.tieBreaker && actor !== current.tieBreaker) throw new Error(t("Only the tie-breaker @{login} can change the team settings.", { login: current.tieBreaker }));
+    if (current.tieBreaker && actor !== current.tieBreaker) throw requestErrors().requestRefusal(t("Only the tie-breaker @{login} can change the team settings.", { login: current.tieBreaker }), "FORBIDDEN");
     const next = { ...current };
     if (Object.hasOwn(patch, "tieBreaker")) next.tieBreaker = patch.tieBreaker;
     if (Object.hasOwn(patch, "decisionFormat") && patch.decisionFormat !== current.decisionFormat) {

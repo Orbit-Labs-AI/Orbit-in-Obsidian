@@ -18,6 +18,20 @@ function manyBallots() {
 }
 
 describe("decision tallies", () => {
+  it("a decision's state counts the held ballots it is given, keeps the result open while one waits, and never answers from a state cached without them", () => {
+    const ballots = [ballot("voter0", "a"), ballot("voter1", "a")];
+    const counted = tally.decisionState(decision, ballots, { team: TEAM });
+    assert.equal(counted.tally.result.winner, "a");
+    const waiting = tally.decisionState(decision, ballots, { team: TEAM, heldBallots: id => (id === DECISION ? 1 : 0) });
+    assert.equal(waiting.tally.held, 1);
+    assert.equal(waiting.tally.result.incomplete, true);
+    assert.equal(waiting.tally.result.winner, undefined);
+    assert.equal(tally.decisionState(decision, ballots, { team: TEAM, heldBallots: () => 0 }).tally.result.winner, "a");
+    assert.equal(tally.decisionState(decision, ballots, { team: TEAM, heldBallots: () => { throw new Error("boom"); } }).tally.result.winner, "a");
+    assert.equal(tally.heldBallotsOf({ records: [{ kind: "ballot", id: `${DECISION}--bob` }, { kind: "ballot", id: `${OTHER}--bob` }, { kind: "task", id: "t" }] }, DECISION), 1);
+    assert.equal(tally.heldBallotsOf(null, DECISION), 0);
+  });
+
   it("a cached tally follows a ballot that changed in place in a long list", () => {
     const ballots = manyBallots();
     assert.deepEqual(tally.decisionState(decision, ballots, { team: TEAM }).tally.counts, { a: 3, b: 0 });

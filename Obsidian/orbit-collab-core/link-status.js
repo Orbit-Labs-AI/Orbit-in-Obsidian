@@ -2,9 +2,10 @@
 
 const { t } = require("../orbit-core/runtime/i18n");
 const { chip } = require("../orbit-core/ui/controls");
+const { DOCUMENT_STATE_LOOKS } = require("../orbit-core/collab/document-state");
 
 const CHIP_CLASS = "orbit-link-state";
-const LOOKS = Object.freeze({ archived: Object.freeze({ text: "Archive", tone: "gray", icon: "archive" }), deleted: Object.freeze({ text: "Deleted", tone: "red", icon: "trash-2" }) });
+const LOOKS = Object.freeze({ archived: DOCUMENT_STATE_LOOKS.archived, deleted: DOCUMENT_STATE_LOOKS.deleted });
 const WIKI_LINK = /(!?)\[\[([^\]|#^\n]+)(?:[#^][^\]|\n]*)?(?:\|[^\]\n]*)?\]\]/g;
 const MARKDOWN_LINK = /(!?)\[[^\]\n]*\]\((<[^>\n]+>|[^)\s]+)(?:\s+"[^"\n]*")?\)/g;
 const LITERAL_NODE = /code|math|comment|frontmatter|yaml|html|hashtag/i;

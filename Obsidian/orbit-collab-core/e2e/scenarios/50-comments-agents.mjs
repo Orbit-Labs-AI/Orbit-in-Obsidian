@@ -32,7 +32,7 @@ export default {
   name: 'comments-agents', fixture: 'teamhub', devices: ['maint', 'bob1'], timeout: 420000,
   title: 'Agents read and write comments through the bridge: selectors, refusals with candidates, plural authors and agent tags on another device, origins of replies written versions later, structure anchors through heavy edits, and journal events that older builds still read',
   async run(ctx) {
-    const maint = ctx.hosts.maint, bob1 = ctx.hosts.bob1;
+    const maint = ctx.hosts.maint, bob1 = ctx.hosts.bob1, started = new Date(Date.now() - 1000).toISOString();
     await waitSynced(maint);
     await writeNote(maint, NOTE, RICH);
     await maint.eval(async () => { await window.app.plugins.plugins['orbit-identity'].api.request({ operation: 'workspace.scan' }); return true; });
@@ -77,18 +77,17 @@ export default {
     const resolved = replied.ok ? await request(maint, { operation: 'comment.state', id: thread.id, resolved: true, agent: AGENT, expectedHeads: replied.value.heads }) : replied;
     ctx.check('the agent resolves the thread with the operator\'s rights and the change names the agent', resolved.ok && resolved.value.state === 'resolved' && resolved.value.comments[0].changes.some(change => change.to === 'resolved' && change.agent?.model === 'Model X' && change.authors.join(',') === 'agent,maint'), resolved.ok ? resolved.value.comments[0].changes : resolved);
 
-    const disk = await maint.eval(async () => {
-      const adapter = window.app.vault.adapter, root = 'Collaboration/log', out = { events: [], provenance: [] };
-      const walk = async folder => { const listing = await adapter.list(folder); for (const file of listing.files) { if (file.endsWith('.json')) out[folder.includes('/provenance') ? 'provenance' : 'events'].push(file); } for (const sub of listing.folders) await walk(sub); };
-      for (const place of ['events', 'provenance']) if (await adapter.exists(`${root}/${place}`)) await walk(`${root}/${place}`);
+    const disk = await maint.eval(async started => {
+      const adapter = window.app.vault.adapter, root = 'Collaboration/log', files = [];
+      const walk = async folder => { const listing = await adapter.list(folder); for (const file of listing.files) if (file.endsWith('.json')) files.push(file); for (const sub of listing.folders) await walk(sub); };
+      if (await adapter.exists(`${root}/events`)) await walk(`${root}/events`);
       const events = [];
-      for (const file of out.events) { try { const value = JSON.parse(await adapter.read(file)); if (value.entity === 'comment') events.push(value); } catch {} }
-      const provenance = [];
-      for (const file of out.provenance) { try { provenance.push(JSON.parse(await adapter.read(file))); } catch {} }
-      return { commentEvents: events.length, withNewFields: events.filter(event => ['agent', 'authors', 'origin', 'range'].some(key => Object.hasOwn(event, key) || Object.hasOwn(event.patch || {}, key))).length,
-        provenance: provenance.length, agentAuthored: provenance.filter(item => item.authors?.join(',') === 'agent,maint' && item.agent?.harness === 'E2E Harness').length };
-    });
-    ctx.check('comment events keep the format of the previous build, and the agent, plural authors and origins live in provenance records', disk.commentEvents > 0 && disk.withNewFields === 0 && disk.agentAuthored >= 5, disk);
+      for (const file of files) { try { const value = JSON.parse(await adapter.read(file)); if (value.entity === 'comment' && value.at >= started) events.push(value); } catch {} }
+      return { commentEvents: events.length, withAuthors: events.filter(event => Array.isArray(event.patch?.authors) && event.patch.authors.at(-1) === 'maint').length,
+        agentAuthored: events.filter(event => event.patch?.authors?.join(',') === 'agent,maint' && event.patch?.agent?.harness === 'E2E Harness').length,
+        withOrigin: events.filter(event => !event.parents.length && event.patch?.origin?.version?.blob).length, provenanceFolder: await adapter.exists(`${root}/provenance`) };
+    }, started);
+    ctx.check('every comment event this build writes carries its authors in the record, agent content names the agent, roots carry their origin, and no provenance folder exists', disk.commentEvents > 0 && disk.withAuthors === disk.commentEvents && disk.agentAuthored >= 5 && disk.withOrigin > 0 && !disk.provenanceFolder, disk);
 
     await syncNow(maint); await waitSynced(maint);
     await syncNow(bob1); await waitSynced(bob1);

@@ -15,6 +15,8 @@ const { PRIORITY_ORDER, PRIORITY_LABELS, PRIORITY_TONES, PERMISSION_LABELS, prio
 const { provider, boardProvider, canOpenTask, openLinkedTask, COMMENTS_MISSING, commentsApi } = require("../providers");
 const { taskChooser } = require("../tasks");
 const { decisionBlock } = require("../blocks");
+const { decisionDocuments } = require("../decision-documents");
+const { documentStateChip, documentStateKey } = require("../../../orbit-core/collab/document-state");
 
 class DecisionRenderChild extends MarkdownRenderChild {
   constructor(containerEl, plugin, id, sourcePath = "", { close = null } = {}) {
@@ -49,7 +51,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.buildShell();
     const soon = this.refreshSoon = frameBatched(() => this.refresh(), () => this.root?.ownerDocument?.defaultView);
     this.register(() => soon.cancel());
-    for (const event of ["orbit-collab:changed", "orbit-identity:changed", "orbit-language:changed", "orbit-reviews:changed", "orbit-identity:lifecycle"]) {
+    for (const event of ["orbit-collab:changed", "orbit-identity:changed", "orbit-language:changed", "orbit-reviews:changed", "orbit-identity:lifecycle", "orbit-references:changed"]) {
       this.registerEvent(this.plugin.app.workspace.on(event, soon));
     }
     this.registerEvent(this.plugin.app.workspace.on("orbit-workspace:changed", detail => { if (workspaceRecordsMoved(detail)) soon(); }));
@@ -79,7 +81,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.titleInput.hidden = true;
     this.titleInput.dataset.field = "title";
     this.titleInput.addEventListener("input", () => this.renderEditEffects());
-    const chips = element(hero, "div", undefined, "orbit-decisions-chips");
+    const chips = this.chipsEl = element(hero, "div", undefined, "orbit-decisions-chips");
     this.statusEl = chip(chips, "", "gray", "orbit-decisions-status");
     this.archivedChip = chip(chips, t("Archived"), "gray", "orbit-decisions-archived-chip");
     this.reviewChip = chip(chips, t("Page review"), "cyan", "orbit-decisions-review-chip");
@@ -457,6 +459,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
       this.statusEl.textContent = t("Unavailable");
       this.statusEl.dataset.state = "unavailable";
       this.footerEl.hidden = true;
+      this.renderDocumentState(null);
       return;
     }
     this.footerEl.hidden = false;
@@ -503,6 +506,7 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.canManage = writable && this.manages && !archived;
     this.canArchive = writable && this.manages && typeof api?.archive === "function" && !this.archivedDerived;
     this.review = !stale ? reviewsByDecision(app).get(this.id) || null : null;
+    this.renderDocumentState(decision);
     this.reviewWritable = writable && !archived;
     this.renderReview(this.review);
     this.historyButton.hidden = Boolean(this.review);
@@ -532,6 +536,16 @@ class DecisionRenderChild extends MarkdownRenderChild {
     this.renderEditMode(values, decision, stale || conflict);
     this.renderAdminHint(values, api, writable);
     this.scheduleDeadline(vote?.deadline || "", vote?.phase || "");
+  }
+
+  renderDocumentState(decision) {
+    const info = decision ? decisionDocuments(this.plugin).of(decision, this.review) : null;
+    const key = `${documentStateKey(info)}|${language()}`;
+    if (this.documentStateKey === key) return;
+    this.documentStateKey = key;
+    this.documentChip?.remove();
+    this.documentChip = documentStateChip(this.chipsEl, info, { size: "m" });
+    if (this.documentChip) this.chipsEl.insertBefore(this.documentChip, this.reviewChip);
   }
 
   renderReview(review) {

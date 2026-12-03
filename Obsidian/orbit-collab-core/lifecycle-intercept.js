@@ -3,6 +3,7 @@
 const { archivedPath } = require("./markdown");
 
 const PROMPTS = Object.freeze(["promptForDeletion", "promptForFileDeletion", "promptForFolderDeletion"]);
+const BATCH_MS = 5000;
 
 function installIntercept(app, { intercept, disposed = () => false } = {}) {
   const fm = app?.fileManager;
@@ -26,11 +27,36 @@ function installIntercept(app, { intercept, disposed = () => false } = {}) {
     passing.add(path);
     try { return await run(); } finally { passing.delete(path); }
   };
+  const selectionOf = file => {
+    let found = null;
+    try {
+      app.workspace?.iterateAllLeaves?.(leaf => {
+        const doms = leaf?.view?.tree?.selectedDoms;
+        if (found || !doms || doms.size < 2) return;
+        const files = [...doms].map(dom => dom?.file).filter(entry => entry && typeof entry.path === "string");
+        if (files.length > 1 && files.some(entry => entry.path === file.path)) found = files;
+      });
+    } catch {}
+    return found;
+  };
+  let batch = null;
   for (const name of PROMPTS) {
     wrap(name, (original, state) => async function prompt(file, ...rest) {
       const path = file?.path;
       if (state.inert || disposed() || typeof path !== "string" || passing.has(path)) return original.call(this, file, ...rest);
-      const outcome = await ask("delete", [file], {});
+      let outcome;
+      if (batch?.paths.has(path)) {
+        batch.paths.delete(path);
+        outcome = await batch.outcome;
+      } else {
+        const group = selectionOf(file);
+        if (group) {
+          const current = { paths: new Set(group.map(entry => entry.path).filter(entry => entry !== path)), outcome: ask("delete", group, {}) };
+          batch = current;
+          outcome = await current.outcome;
+          setTimeout(() => { if (batch === current) batch = null; }, BATCH_MS);
+        } else outcome = await ask("delete", [file], {});
+      }
       if (outcome === "native") return through(path, () => original.call(this, file, ...rest));
       return outcome === "applied";
     });
