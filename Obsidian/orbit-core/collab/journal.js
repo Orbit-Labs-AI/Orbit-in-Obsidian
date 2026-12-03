@@ -56,6 +56,8 @@ const UNEXPECTED_EVENT_NAME = "Unexpected journal filename; keep conflicting fil
 const UNEXPECTED_FLAG_NAME = "Unexpected flag filename; keep it for review.";
 const UNEXPECTED_PACK_NAME = "Unexpected history pack filename; keep it for review.";
 const HELD_NEWER = "Written by a newer Orbit build; update Orbit on this device to read it.";
+const NOT_ENTITLED = "Written in the name of someone who may not change this record; set aside, the record stays as it was.";
+const ADDED_BY_MAX = 100;
 const HELD_REFUSAL = "This item cannot be changed on this device until Orbit is updated or its files are repaired";
 const ENVELOPE_KEYS = new Set(["schema", "id", "entity", "entityId", "actor", "at", "parents", "patch", "admin"]);
 const FLAG_KEYS = new Set(["schema", "id", "actor", "at", "flag", "entities", "choice"]);
@@ -88,7 +90,7 @@ function newerEvent(value) {
 
 function eventProblem(error, value) {
   const newer = newerEvent(value);
-  return { kind: newer ? "newer" : "invalid", reason: newer ? HELD_NEWER : String(error?.message || error || "Invalid event."), key: plain(value) ? safeKey(value.entity, value.entityId) : "" };
+  return { kind: newer ? "newer" : "invalid", reason: newer ? HELD_NEWER : String(error?.message || error || "Invalid event."), key: plain(value) ? safeKey(value.entity, value.entityId) : "", actor: plain(value) && typeof value.actor === "string" ? value.actor : "" };
 }
 
 function flagProblem(error, value) {
@@ -98,8 +100,8 @@ function flagProblem(error, value) {
   return { kind: newer ? "newer" : "invalid", reason: newer ? HELD_NEWER : String(error?.message || error || "Invalid record flag."), key: newer ? safeKey(listed[0], listed[1]) : "" };
 }
 
-function heldProblem(message, kind, key = "") {
-  return Object.assign(new Error(message), { held: { kind, reason: message, key } });
+function heldProblem(message, kind, key = "", actor = "") {
+  return Object.assign(new Error(message), { held: { kind, reason: message, key, actor } });
 }
 
 function gitOutput(basePath, args) {
@@ -986,6 +988,7 @@ class Journal {
   noteLooseFailures(result, held) {
     for (const failure of [...result.failures, ...result.duplicates]) {
       if (failure.kind === "ignored") { held.ignored.push({ path: failure.path, reason: failure.reason }); continue; }
+      if (failure.key && !this.entitled(failure.key, failure.actor || "")) { held.ignored.push({ path: failure.path, reason: NOT_ENTITLED }); continue; }
       held.files.push({ path: failure.path, kind: failure.kind, reason: failure.reason, key: failure.key || "" });
       for (const ref of failure.refs || []) held.refs.add(ref);
       if (!failure.key) continue;
@@ -1025,7 +1028,7 @@ class Journal {
           const problem = eventProblem(error, value);
           let refs = [];
           try { refs = plain(value) && plain(value.patch) ? references(value) : []; } catch { refs = []; }
-          throw Object.assign(heldProblem(problem.reason, problem.kind, problem.key), { refs });
+          throw Object.assign(heldProblem(problem.reason, problem.kind, problem.key, problem.actor), { refs });
         }
         event = value;
       }
@@ -1160,6 +1163,34 @@ class Journal {
     let active = 0, hiddenEvents = 0;
     for (const event of loose.events.values()) if (purged.has(keyOf(event))) hiddenEvents++; else active++;
     return { records, hidden, groups, events, packed, packedTopics, cold, warm, notes, stats: { active, hidden: hiddenEvents, loose: loose.files, packs: packs.size } };
+  }
+  entitled(key, actor) {
+    const [kind, id] = splitKey(key);
+    if (kind === "ballot") return Boolean(actor) && actor === (/--([^/]+)$/.exec(id)?.[1] || "");
+    const record = this.records?.get(key) || this.hiddenRecords?.get(key), values = record?.values || {};
+    const owner = typeof values.owner === "string" ? values.owner : "";
+    if (!owner || actor === owner) return true;
+    if (kind === "comment" || kind === "reaction") return false;
+    return values.permission === undefined || values.permission === "team" || (Array.isArray(values.editors) && values.editors.includes(actor));
+  }
+  async addedBy(paths) {
+    const base = this.adapter.getBasePath?.(), out = {};
+    if (typeof base !== "string" || !base || !Array.isArray(paths)) return out;
+    this.authorCache ||= new Map();
+    for (const path of paths.slice(0, ADDED_BY_MAX)) {
+      if (typeof path !== "string" || !path) continue;
+      if (!this.authorCache.has(path)) {
+        const { error, stdout } = await gitOutput(base, ["log", "--diff-filter=A", "-1", "--format=%an%x09%ae", "--", path]);
+        const [name = "", email = ""] = error ? [] : String(stdout || "").trim().split("\t");
+        const login = /^\d+\+([^@]+)@users\.noreply\.github\.com$/i.exec(email)?.[1] || "";
+        const who = login ? "@" + login : name;
+        if (!who) { out[path] = ""; continue; }
+        if (this.authorCache.size >= ADDED_BY_MAX * 4) this.authorCache.clear();
+        this.authorCache.set(path, who);
+      }
+      out[path] = this.authorCache.get(path);
+    }
+    return out;
   }
   holdKey(held, key, kind, reason, path) {
     const entry = held.keys.get(key);

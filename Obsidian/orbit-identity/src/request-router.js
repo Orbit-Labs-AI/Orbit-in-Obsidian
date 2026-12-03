@@ -95,7 +95,7 @@ async function dispatchRequest(plugin, request, { commentsProvider, liveComments
       return plugin.journal.receiptList();
     case "journal.restore": return plugin.restore(args.receipt);
     case "journal.capacity": return plugin.journal.capacity();
-    case "journal.held": return plugin.journal.held();
+    case "journal.held": return plugin.heldWithAuthors();
     case "journal.cold": return plugin.journal.coldTopics(topicSpec(args));
     case "journal.thaw": return plugin.thaw(topicSpec(args));
     case "journal.compact": return plugin.compact();

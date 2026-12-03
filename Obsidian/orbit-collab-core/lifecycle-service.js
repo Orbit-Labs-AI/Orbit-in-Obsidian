@@ -269,6 +269,9 @@ class LifecycleService {
     for (const path of paths) for (const target of Object.keys(resolved[path] || {})) out.add(target);
     return out;
   }
+  heldRecord(kind, id) { try { return this.plugin.journal?.heldRecord?.(kind, id) || null; } catch { return null; } }
+  heldCount() { try { return this.plugin.journal?.held?.()?.records?.length || 0; } catch { return 0; } }
+  heldKey(key) { const at = typeof key === "string" ? key.indexOf(":") : -1; return at > 0 && Boolean(this.heldRecord(key.slice(0, at), key.slice(at + 1))); }
   coldTopics() {
     try { const listed = this.plugin.journal?.coldTopics?.({}); return Array.isArray(listed?.topics) ? listed.topics : []; } catch { return []; }
   }
@@ -696,6 +699,8 @@ class LifecycleService {
   async undo(op, { documents = null, keys = null, linked = null } = {}) {
     const errors = [], items = [];
     const revived = this.facts().revived?.get(op.id) || new Set();
+    const blocked = op.items.filter(item => item.done && UNDO_STEPS.includes(item.step) && !revived.has(ops.itemKey(item)) && (!keys || keys.has(ops.itemKey(item))) && this.heldRecord(item.kind, item.id));
+    if (blocked.length) throw new Error(t("{count} record(s) to bring back cannot be read on this device; Orbit tries again once they can be read.", { count: blocked.length }));
     for (const item of op.items) {
       const key = ops.itemKey(item);
       if (revived.has(key) || (keys && !keys.has(key))) continue;
@@ -878,6 +883,8 @@ class LifecycleService {
     }
     for (const [path, reason] of this.problems) findings.push({ type: "unreadable-operation", path, reason, written: "derived" });
     findings.push(...await this.forkedCopies());
+    const held = this.heldCount();
+    if (held) findings.push({ type: "held-records", count: held, written: "derived" });
     findings.push(...await this.provenanceOrphans(now));
     const counts = {};
     for (const finding of findings) counts[finding.type] = (counts[finding.type] || 0) + 1;
@@ -939,8 +946,9 @@ class LifecycleService {
     if (typeof dryRun !== "boolean" || typeof shared !== "boolean") throw new Error(t("lifecycle.collect takes dryRun and shared (true or false)."));
     if (shared && !this.plugin.isAdmin?.(this.actor())) throw new Error(t("Only a maintainer can collect shared records."));
     const report = await this.scan();
-    const provenance = shared ? report.findings.filter(finding => finding.type === "orphan-provenance" && Date.now() - Date.parse(finding.at) > PROVENANCE_COLLECT_MS).map(finding => finding.path) : [];
-    const disposable = report.findings.filter(finding => finding.written === "derived" && ["orphan", "dangling", "stale-operation"].includes(finding.type) && ["position"].includes(finding.kind || "") );
+    const holding = this.heldCount() > 0;
+    const provenance = shared && !holding ? report.findings.filter(finding => finding.type === "orphan-provenance" && Date.now() - Date.parse(finding.at) > PROVENANCE_COLLECT_MS).map(finding => finding.path) : [];
+    const disposable = report.findings.filter(finding => finding.written === "derived" && ["orphan", "dangling", "stale-operation"].includes(finding.type) && ["position"].includes(finding.kind || "") && !this.heldKey(finding.owner) && !this.heldKey(finding.target));
     const temporary = [];
     try {
       const root = place("lifecycle"), adapter = this.app.vault.adapter;

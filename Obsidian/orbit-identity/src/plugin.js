@@ -274,6 +274,7 @@ class OrbitIdentityPlugin extends Plugin {
       unarchive: (kind, id) => this.flagRecord("unarchive", kind, id),
       errors: () => { this.assertActive(); return this.journal.errors(); },
       held: (kind, id) => { this.assertActive(); return kind === undefined ? this.journal.held() : this.journal.heldRecord(kind, id); },
+      heldFiles: () => { this.assertActive(); return this.heldWithAuthors(); },
       isCold: (kind, id) => { this.assertActive(); return this.journal.isCold(kind, id); },
       coldTopics: spec => { this.assertActive(); return this.journal.coldTopics(spec); },
       thaw: spec => this.thaw(spec),
@@ -1434,6 +1435,12 @@ class OrbitIdentityPlugin extends Plugin {
     return [...new Set([this.identityError, this.journalError, this.settingsError, this.folderError, this.backgroundError, ...Object.values(this.issues || {})].filter(Boolean))];
   }
 
+  async heldWithAuthors() {
+    const held = this.journal.held();
+    const by = await this.journal.addedBy?.([...held.files, ...held.ignored].map(entry => entry.path)) || {};
+    const named = entry => ({ ...entry, addedBy: by[entry.path] || "" });
+    return { ...held, files: held.files.map(named), ignored: held.ignored.map(named) };
+  }
   noteHeld() {
     let held = null;
     try { held = this.journal?.held?.() || null; } catch { held = null; }
