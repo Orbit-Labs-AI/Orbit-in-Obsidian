@@ -155,4 +155,6 @@ module.exports = {
   "added by {who}": "由 {who} 添加",
   "{count} record(s) to bring back cannot be read on this device; Orbit tries again once they can be read.": "有 {count} 条要恢复的记录在此设备上无法读取；可以读取后 Orbit 会再试。",
   "Records this device cannot read; what they point to is unknown, so nothing is collected for them": "此设备无法读取的记录；不清楚它们指向什么，因此不会为它们回收任何内容",
+  "One verdict cannot be read on this device; the review waits for it.": "有一条审阅意见在此设备上无法读取；审阅会等待它。",
+  "One vote cannot be read on this device; the result waits for it.": "有一张选票在此设备上无法读取；结果会等待它。",
 };

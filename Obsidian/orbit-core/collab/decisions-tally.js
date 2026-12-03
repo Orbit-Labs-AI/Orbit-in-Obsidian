@@ -195,6 +195,7 @@ const TALLY_CACHE_MAX = 256;
 const STATE_CACHE_MAX = 256;
 
 
+const HELD_VOTE_TEXT = "One vote cannot be read on this device; the result waits for it.";
 const heldOf = (settings, id) => { try { return Number(settings?.heldBallots?.(id)) || 0; } catch { return 0; } };
 
 function heldBallotsOf(held, decisionId) {
@@ -509,7 +510,7 @@ function decisionBlocks(text) {
   return found;
 }
 
-module.exports = { heldBallotsOf,
+module.exports = { HELD_VOTE_TEXT, heldBallotsOf,
   validateBallot,
   definitionChangedAt,
   tallyDecision,
