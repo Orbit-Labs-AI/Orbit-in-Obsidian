@@ -237,6 +237,36 @@ export default {
       ctx.check('the page is gone at once, no dialog waits, one deletion operation records it and its task went with it', done.gone && !done.dialog && op?.state === 'applied' && (await stateOf(maint, 'task', id)) !== 'active', { done, op: op && { state: op.state, items: op.items.length }, state: await stateOf(maint, 'task', id) });
     });
 
+    await ctx.step('a page archived through the dialog comes back through its Restore menu item, with what went with it', async () => {
+      const PAGE = DIR + '/菜单恢复的页.md';
+      await writeNote(maint, PAGE, '# 菜单恢复的页\n\n正文。\n');
+      const id = await task(maint, '菜单恢复 任务', [PAGE]);
+      await request(maint, { operation: 'workspace.scan' });
+      await maint.eval(path => { window.__lcArchive = window.app.fileManager.renameFile(window.app.vault.getAbstractFileByPath(path), 'Archive/' + path).then(() => 'done', error => String(error)); return true; }, PAGE);
+      const applied = await until(() => maint.eval(() => { const button = document.querySelector('.modal.orbit-lifecycle-dialog:not([data-dialog="restore"]) [data-action="apply"]'); if (!button) return null; button.click(); return true; }), 20, 500);
+      await maint.eval(() => window.__lcArchive);
+      const archived = await until(() => maint.eval(path => window.app.plugins.plugins['orbit-identity'].api.references.operations().find(op => op.action === 'archive' && op.documents.some(doc => doc.path === path))?.documents[0]?.to || null, PAGE), 20, 500);
+      ctx.check('the page is archived through the dialog with its task', Boolean(applied) && Boolean(archived) && (await stateOf(maint, 'task', id)) === 'archived', { applied, archived, state: await stateOf(maint, 'task', id) });
+      const menu = await maint.eval(async path => {
+        const leaf = window.app.workspace.getLeaf(true);
+        await leaf.openFile(window.app.vault.getAbstractFileByPath(path));
+        await new Promise(resolve => setTimeout(resolve, 400));
+        const header = leaf.tabHeaderEl || document.querySelector('.workspace-tab-header.is-active');
+        const box = header.getBoundingClientRect();
+        header.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: box.left + 10, clientY: box.top + 5 }));
+        await new Promise(resolve => setTimeout(resolve, 400));
+        const items = [...document.querySelectorAll('.menu .menu-item')];
+        const hit = items.find(item => /恢复（连同|Restore with what went/.test(item.textContent || ''));
+        const titles = items.map(item => (item.textContent || '').trim()).slice(0, 30);
+        const command = Boolean(window.app.commands.commands['orbit-identity:restore-document']) && window.app.commands.commands['orbit-identity:restore-document'].checkCallback?.(true) === true;
+        if (hit) hit.click();
+        return { clicked: Boolean(hit), titles, command };
+      }, archived);
+      const confirmed = await until(() => maint.eval(() => { const button = document.querySelector('.modal[data-dialog="restore"] [data-action="apply"]'); if (!button) return null; const summary = document.querySelector('.modal[data-dialog="restore"] [data-section="summary"]')?.textContent || ''; button.click(); return summary || 'shown'; }), 20, 500);
+      const back = await until(() => has(maint, PAGE), 20, 500);
+      ctx.check('the archived page offers Restore in its menu and as a command, the dialog says what comes back, and the page and its task are back', menu.clicked && menu.command && Boolean(confirmed) && Boolean(back) && (await stateOf(maint, 'task', id)) === 'active', { menu: menu.clicked ? 'clicked' : menu.titles, command: menu.command, confirmed, back, state: await stateOf(maint, 'task', id) });
+    });
+
     await ctx.step('archiving a page whose task another page\'s task depends on', async () => {
       const blocker = await task(maint, '被依赖 任务', [N9]);
       const waiting = await task(maint, '依赖方 任务', [M9], { blockedBy: [blocker] });

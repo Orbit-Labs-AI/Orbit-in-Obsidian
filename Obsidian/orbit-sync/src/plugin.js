@@ -133,6 +133,10 @@ function busyAction(control, action) {
   return runBusy(control, () => action(), { deadlineMs: ACTION_DEADLINE_MS });
 }
 
+function clashNames(clashes) {
+  const shown = clashes.slice(0, 3).map(item => `${item.with} ↔ ${item.path}`).join(", ");
+  return clashes.length > 3 ? `${shown}, …` : shown;
+}
 function panelSection(parent, label, count) {
   const box = kit.el(parent, "section", "orbit-sync-panel-section");
   const head = kit.el(box, "h3", "orbit-sync-panel-section-title", label);
@@ -244,6 +248,7 @@ class SyncPanel extends Modal {
     if (plugin.layoutSync?.pendingTabs) parts.push({ key: "tabs", sig: [plugin.layoutSync.pendingTabs.at], draw: box => this.drawTabs(box) });
     const config = info.config;
     if (config && (config.problems?.length || config.pending?.length)) parts.push({ key: "config", sig: [config.message, config.problems, config.pending], draw: box => this.drawConfig(box, config) });
+    if (info.state === "blocked" && info.nameClashes?.length) parts.push({ key: "clashes", sig: info.nameClashes, draw: box => this.drawClashes(box, info.nameClashes) });
     if (info.detail) parts.push({ key: "detail", sig: [info.detail], draw: box => this.drawDetail(box, info.detail) });
     parts.push({ key: "error", sig: [], draw: box => { this.errorEl = kit.el(box, "p", "orbit-sync-error"); this.errorEl.setAttribute("role", "alert"); } });
     parts.push({ key: "footer", sig: [Boolean(info.staleLock), Boolean(info.paused), ["syncing", "busy", "off", "unsupported"].includes(info.state)], draw: box => this.drawFooter(box, info) });
@@ -325,6 +330,12 @@ class SyncPanel extends Modal {
     if (config.message) kit.el(section, "p", "orbit-ui-meta", t(config.message));
     const list = kit.el(section, "ul", "orbit-sync-list");
     for (const item of [...(config.problems || []), ...(config.pending || [])]) kit.el(list, "li", "", typeof item === "string" ? t(item) : t(item?.message || String(item)));
+  }
+  drawClashes(box, clashes) {
+    const section = panelSection(box, t("Two names for one file"), clashes.length);
+    const list = kit.el(section, "ul", "orbit-sync-list");
+    for (const item of clashes) kit.el(list, "li", "", `${item.with} ↔ ${item.path}`);
+    kit.el(section, "p", "orbit-ui-meta", t("A maintainer removes one of the two names with Git; this device then syncs again by itself."));
   }
   drawDetail(box, detail) {
     const details = kit.el(box, "details", "orbit-sync-panel-detail");
@@ -1114,6 +1125,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     let text = t(label, { time: info.at ? clock(info.at) : "" });
     if (info.state === "offline" && info.unpushed) text = t("Offline · {count} unpushed", { count: info.unpushed });
     if (["blocked", "unsupported", "error", "auth"].includes(info.state) && info.message && info.message !== "Sync failed") text = t(info.message);
+    if (info.state === "blocked" && info.nameClashes?.length) text = t("Sync stopped: {names} differ only in letter case or form. A maintainer removes one of the two names with Git; this device then syncs again by itself.", { names: clashNames(info.nameClashes) });
     if (info.state === "waiting" && info.message && info.message !== "Waiting for another Git process") text = t(info.message);
     if (info.heldDeletes?.count) text += ` · ${t("{count} deletions waiting", { count: info.heldDeletes.count })}`;
     const held = info.heldAccess || [], total = info.heldTotal || held.length;

@@ -323,6 +323,48 @@ export default {
       await ctx.shot(bob, 'team-layout-bob');
     });
 
+    await ctx.step('dialogs keep the focus', async () => {
+      const behind = () => host.eval(() => [...document.querySelectorAll('.workspace-leaf-resize-handle[data-action="resize-sections"], .split-explorer-pane-mark')].map((node) => node.inert));
+      const walk = async (label) => {
+        const count = await host.eval(() => {
+          const modal = [...document.querySelectorAll('.modal-container .modal')].pop();
+          const stops = modal ? [...modal.querySelectorAll('button, input, select, textarea, summary, a[href], [tabindex]:not([tabindex="-1"]), [contenteditable="true"]')].filter((node) => node.getClientRects().length > 0) : [];
+          stops[0]?.focus();
+          return stops.length;
+        });
+        const covered = await behind();
+        const outside = [];
+        for (let press = 0; press < count + 3; press += 1) {
+          await key(host, 'Tab', 'Tab', 9);
+          const where = await host.eval(() => { const node = document.activeElement; return { inside: Boolean(node?.closest?.('.modal-container')), what: node ? node.tagName.toLowerCase() + ' ' + (node.getAttribute('aria-label') || node.className || '') : 'none' }; });
+          if (!where.inside) outside.push(where.what);
+        }
+        ctx.check(`Tab cycles inside ${label} and never reaches Split View's dividers or pane marks behind it`, count > 0 && outside.length === 0 && covered.length > 0 && covered.every(Boolean), { count, outside, covered });
+      };
+      await host.eval(() => { window.app.commands.executeCommandById('orbit-board:new-task'); return true; });
+      await sleep(1200);
+      await walk('the New task dialog');
+      for (let press = 0; press < 3 && await host.eval(() => Boolean(document.querySelector('.modal-container'))); press += 1) { await key(host, 'Escape', 'Escape', 27); await sleep(300); }
+      const page = '产品与研发/焦点测试/归档焦点.md';
+      await host.eval(async (page) => {
+        const vault = window.app.vault;
+        for (const folder of ['产品与研发/焦点测试', 'Archive/产品与研发/焦点测试']) if (!vault.getAbstractFileByPath(folder)) await vault.createFolder(folder).catch(() => {});
+        if (!vault.getAbstractFileByPath(page)) await vault.create(page, '# 归档焦点\n\n正文。\n');
+        await window.app.plugins.plugins['orbit-identity'].api.request({ operation: 'task.create', values: { title: '焦点 归档', links: [page] } }).catch(() => null);
+        return true;
+      }, page);
+      await sleep(1500);
+      await host.eval((page) => { void window.app.fileManager.renameFile(window.app.vault.getAbstractFileByPath(page), 'Archive/' + page); return true; }, page);
+      let shown = false;
+      for (let wait = 0; wait < 20 && !shown; wait += 1) { await sleep(250); shown = await host.eval(() => Boolean(document.querySelector('.modal.orbit-lifecycle-dialog'))); }
+      ctx.require(shown, 'the archive dialog did not open');
+      await walk('the archive dialog');
+      await host.eval(() => { document.querySelector('.modal.orbit-lifecycle-dialog [data-action="cancel"]')?.click(); return true; });
+      await sleep(600);
+      const back = await behind();
+      ctx.check('once the dialogs are closed the dividers and the pane marks are in the tab order again', back.length > 0 && back.every((inert) => !inert), back);
+    });
+
     await ctx.step('dark theme', async () => {
       await host.eval(() => { document.body.classList.add('theme-dark'); document.body.classList.remove('theme-light'); return true; });
       await sleep(300);
