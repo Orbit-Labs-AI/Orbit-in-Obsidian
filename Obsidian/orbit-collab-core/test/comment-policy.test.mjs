@@ -204,7 +204,8 @@ describe("comment policy of the Collab roots", () => {
     assert.deepEqual(GENERATED_MIRRORS.filter(mirror => insideCollabRoots(mirror.path)), suiteMirrors("collab"));
     for (const mirror of suiteMirrors("collab")) {
       const text = readFileSync(path.join(obsidianRoot, mirror.path), "utf8");
-      assert.ok(text.startsWith(`// Generated from ${mirror.source}. Do not edit.\n`), `${mirror.path} starts with its generated header`);
+      const header = mirror.path.endsWith(".css") ? `/* Generated from ${mirror.source}. Do not edit. */\n` : `// Generated from ${mirror.source}. Do not edit.\n`;
+      assert.ok(text.startsWith(header), `${mirror.path} starts with its generated header`);
     }
   });
 
