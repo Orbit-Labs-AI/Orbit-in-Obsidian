@@ -14,6 +14,7 @@ const { checkVote } = require("./lists");
 const { placeBlock } = require("../../orbit-core/collab/placement");
 const { DEFINITION, RELATIONS, MAX_LINKS, OPTION_ID, assignOptionIds, definitionChanges, editEffects, applyLinkChanges, linkPatch, linksTo } = require("./editing");
 const { errorMessage, coded, agentError } = require("./errors");
+const requestErrors = () => require("../../orbit-core/runtime/request-errors");
 const { PRIORITIES, priorityOf, hasConflicts, teamOf, EDITING_OFF, checkQuorum, deadlineIso, voteState, coldDecision, olderDecisions, pageDeleted, deletedPage, sameHeads } = require("./vote-view");
 const { provider, followPage, followedLinks, withMovedLinks, requireIdentity, refreshedIdentity } = require("./providers");
 const { checkTask } = require("./tasks");
@@ -154,15 +155,15 @@ function linkItems(list, name, { remove = false } = {}) {
 
 class DecisionRequests {
   async request(request) {
-    try { return await this.handle(request); } catch (error) { throw agentError(error); }
+    try { return await this.handle(request); } catch (error) { throw requestErrors().requestError(agentError(error)); }
   }
 
   async handle(request) {
-    if (!this.active || !request || typeof request !== "object") throw new Error("Provide a JSON request to an enabled Decisions plugin.");
+    if (!this.active || !request || typeof request !== "object") throw coded("invalid", "Provide a JSON request to an enabled Decisions plugin.");
     const operation = request.operation;
     if (operation === "decision.query") {
       const api = provider(this.app);
-      if (!api) throw new Error("Enable Orbit Identity with API v1, then refresh this decision.");
+      if (!api) throw Object.assign(new Error("Enable Orbit Identity with API v1, then refresh this decision."), { code: "NOT_READY" });
       return this.queryDecisions(api, request);
     }
     const api = await refreshedIdentity(this.app); const actor = api.getActor();
@@ -230,21 +231,21 @@ class DecisionRequests {
       catch (error) { throw new Error(t("The draft was saved, but its note could not be created: {message}. Find it under Browse decisions; do not create a duplicate.", { message: errorMessage(error) })); }
       return api.get("decision", id);
     }
-    if (!["decision.open", "decision.conclude", "decision.apply"].includes(operation)) throw new Error("Unknown Decisions request operation.");
+    if (!["decision.open", "decision.conclude", "decision.apply"].includes(operation)) throw Object.assign(new Error("Unknown Decisions request operation."), { code: "UNKNOWN_OPERATION" });
     const decisionId = await this.resolveDecision(api, request.id), decision = api.get("decision", decisionId);
-    if (!decision || !manages(api, decision, actor) || hasConflicts(decision)) throw new Error("Only the decision owner can perform this action on a conflict-free record.");
-    if (!sameHeads(request.expectedHeads, decision.heads)) throw new Error("Provide the current decision expectedHeads after reviewing it.");
+    if (!decision || !manages(api, decision, actor) || hasConflicts(decision)) throw coded(decision ? "not-owner" : "not-found", "Only the decision owner can perform this action on a conflict-free record.");
+    if (!sameHeads(request.expectedHeads, decision.heads)) throw coded("stale", "Provide the current decision expectedHeads after reviewing it.");
     if (operation === "decision.open") return this.reopenVote(api, decision, request);
     if (operation === "decision.conclude") return this.enqueue(() => api.mutate("decision", decisionId, { status: "closed", outcome: request.outcome, rationale: request.rationale || "" }, { expectedHeads: decision.heads }));
     const settled = vote => ["ended", "closed"].includes(vote?.phase) && Boolean(vote.outcome);
     const state = voteState(api, decision);
-    if (request.confirmed !== true || !settled(state) || !decision.values.taskId) throw new Error("Explicit confirmation, a result of an ended vote and a linked task are required.");
-    if (!request.patch || Object.keys(request.patch).some(key => !["status", "assignee", "assignees"].includes(key)) || !Array.isArray(request.expectedTaskHeads)) throw new Error("Supply only the reviewed task status/people patch and current expectedTaskHeads.");
+    if (request.confirmed !== true || !settled(state) || !decision.values.taskId) throw coded("invalid", "Explicit confirmation, a result of an ended vote and a linked task are required.");
+    if (!request.patch || Object.keys(request.patch).some(key => !["status", "assignee", "assignees"].includes(key)) || !Array.isArray(request.expectedTaskHeads)) throw coded("invalid", "Supply only the reviewed task status/people patch and current expectedTaskHeads.");
     const beforeWrite = () => {
-      if (!this.active || requireIdentity(this.app, actor) !== api) throw new Error("Decision or Identity provider changed before application.");
+      if (!this.active || requireIdentity(this.app, actor) !== api) throw coded("stale", "Decision or Identity provider changed before application.");
       const current = api.get("decision", decision.id), now = voteState(api, current);
       if (!current || hasConflicts(current) || !manages(api, current, actor) || !settled(now) || now.outcome !== state.outcome || !sameHeads(current.heads, decision.heads)) {
-        throw new Error("Decision changed before task application. Review the current outcome again.");
+        throw coded("stale", "Decision changed before task application. Review the current outcome again.");
       }
     };
     const intent = await api.workspace.audit({ action: "apply-decision-intent", actor, decisionId: decision.id, taskId: decision.values.taskId, outcome: state.outcome, patch: request.patch });

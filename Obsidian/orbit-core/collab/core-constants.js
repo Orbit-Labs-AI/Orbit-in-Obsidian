@@ -96,7 +96,7 @@ const VERIFY_SAMPLE_FILES = 8, VERIFY_SAMPLE_EVERY = 8;
 async function inBatches(items, size, work) { for (let at = 0; at < items.length; at += size) await Promise.all(items.slice(at, at + size).map(work)); }
 const plain = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
   && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-function ensure(condition, message) { if (!condition) throw new Error(message); }
+function ensure(condition, message) { if (!condition) throw Object.assign(new Error(message), { code: "INVALID_ARGUMENT" }); }
 
 function text(value, max, name, nonempty = false) {
   ensure(typeof value === "string" && value.length <= max && !value.includes("\0") && (!nonempty || value.trim().length > 0), `Invalid ${name}.`);

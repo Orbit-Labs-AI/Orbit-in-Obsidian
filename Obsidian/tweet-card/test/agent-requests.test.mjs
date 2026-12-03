@@ -43,10 +43,10 @@ test("an agent refreshes the cards of a note: their cached answers are dropped",
   assert.equal(plugin.store.entries.has("x:9"), true);
 }));
 
-test("an agent request names the problem: no link on the line, an unknown field, a member who may not edit", () => withNote(async (plugin) => {
+test("an agent request names the problem: no link on the line, an unknown field, an unknown operation, a member who may not edit", () => withNote(async (plugin) => {
   await assert.rejects(plugin.api.request({ operation: "cards.switch", path: "Note.md", line: 1, card: true }), { code: "not-found" });
   await assert.rejects(plugin.api.request({ operation: "cards.switch", path: "Note.md", line: 3, card: true, extra: 1 }), { code: "invalid" });
-  await assert.rejects(plugin.api.request({ operation: "cards.delete", path: "Note.md" }), { code: "invalid" });
+  await assert.rejects(plugin.api.request({ operation: "cards.delete", path: "Note.md" }), { code: "UNKNOWN_OPERATION" });
   plugin._managedVault = true;
   await assert.rejects(plugin.api.request({ operation: "cards.switch", path: "Note.md", line: 3, card: false }), { code: "refused" });
 }));

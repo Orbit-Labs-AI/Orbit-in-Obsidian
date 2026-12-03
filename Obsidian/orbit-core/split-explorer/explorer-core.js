@@ -4058,10 +4058,19 @@ class SplitExplorerCorePlugin extends Plugin {
       () => ({ items: items.length, target, archive })));
   }
 
+  async askLifecycle(files) {
+    try {
+      const service = this.app.plugins?.plugins?.['orbit-identity']?.referencesService?.();
+      if (typeof service?.intercept !== 'function') return 'native';
+      return (await service.intercept('archive', files)) || 'native';
+    } catch { return 'native'; }
+  }
+
   async runDrop(items, target, { section, archive, notify }) {
     const t = getT();
     const files = items.filter((item) => (item instanceof TFile || item instanceof TFolder) && !isRoot(item));
     if (files.length === 0) return null;
+    if (archive && (await this.askLifecycle(files)) !== 'native') return null;
     await Promise.all(this.writes.values());
     const plan = planDrop(files.map(describe), target, {
       archive: archive ? this.archivePath() : null,

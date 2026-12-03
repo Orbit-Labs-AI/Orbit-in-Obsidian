@@ -149,4 +149,10 @@ module.exports = {
   "Restorable": "可恢复",
   "What will happen, in detail": "详细说明",
   "Its link to this document shows Archive": "它与此文档的关联标记为「归档」",
+  "{path} is taken by another document. Rename or move that one first, then restore.": "「{path}」已被另一篇文档占用。请先重命名或移走那一篇，再恢复。",
+  "Archived copies of pages that live on under another name": "页面在别处改名后仍在使用，归档里的副本",
+  "Written in the name of someone who may not change this record; set aside, the record stays as it was.": "以无权修改此记录的成员名义写入；已搁置，记录保持原样。",
+  "added by {who}": "由 {who} 添加",
+  "{count} record(s) to bring back cannot be read on this device; Orbit tries again once they can be read.": "有 {count} 条要恢复的记录在此设备上无法读取；可以读取后 Orbit 会再试。",
+  "Records this device cannot read; what they point to is unknown, so nothing is collected for them": "此设备无法读取的记录；不清楚它们指向什么，因此不会为它们回收任何内容",
 };
