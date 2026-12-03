@@ -153,6 +153,8 @@ class OrbitBoardView extends ItemView {
     this.banner.dataset.tone = "warning"; this.banner.setAttribute("role", "status");
     this.quarantineLine = element(root, "div", "orbit-board-quarantine orbit-ui-banner");
     this.quarantineLine.dataset.tone = "warning"; this.quarantineLine.setAttribute("role", "status"); this.quarantineLine.hidden = true;
+    this.heldLine = element(root, "div", "orbit-board-held orbit-ui-banner");
+    this.heldLine.dataset.tone = "warning"; this.heldLine.setAttribute("role", "status"); this.heldLine.hidden = true;
     this.diagnostics = element(root, "details", "orbit-board-diagnostics");
     element(this.diagnostics, "summary", "", "Diagnostics · originals are never changed by the board");
     this.diagnosticBody = element(this.diagnostics, "pre", "orbit-board-plain");
@@ -518,7 +520,8 @@ class OrbitBoardView extends ItemView {
   decisionContext(snapshot) {
     const now = Date.now(), team = this.decisionTeam();
     const ballotKey = this.plugin.journalKindKey?.("ballot") ?? null;
-    const dataKey = JSON.stringify([ballotKey, this.plugin.serials?.reviews ?? null, team?.decisionFormat || 1, team?.tieBreaker || ""]);
+    const held = decisionsModule().heldBallotsFor(this.app || this.plugin.app);
+    const dataKey = JSON.stringify([ballotKey, this.plugin.serials?.reviews ?? null, team?.decisionFormat || 1, team?.tieBreaker || "", held.key]);
     const cached = this.decisionCache;
     if (cached && cached.decisionsRef === snapshot.decisions && cached.membersRef === snapshot.members && cached.dataKey === dataKey && ballotKey !== null && now < cached.validUntil) return cached;
     let ballots = [];
@@ -534,7 +537,7 @@ class OrbitBoardView extends ItemView {
     }
     const { decisionState } = decisionsModule();
     const name = login => this.memberLabel?.(login) || `@${login}`;
-    const states = new Map(snapshot.decisions.map(record => [record.id, decisionState(record, ballots, { team, now, name })]));
+    const states = new Map(snapshot.decisions.map(record => [record.id, decisionState(record, ballots, { team, now, name, heldBallots: held.of })]));
     const wakes = [...states.values()].map(VOTE_WAKE).filter(time => time > now);
     const validUntil = wakes.length ? Math.min(...wakes) : Infinity;
     this.decisionEpoch = (this.decisionEpoch || 0) + 1;
@@ -876,6 +879,7 @@ class OrbitBoardPlugin extends Plugin {
     }));
     this.registerEvent(workspace.on("orbit-moves:changed", () => this.changed("moves")));
     this.registerEvent(workspace.on("orbit-identity:lifecycle", () => this.changed("lifecycle")));
+    this.registerEvent(workspace.on("orbit-references:changed", () => this.changed("lifecycle")));
     this.registerEvent(workspace.on("orbit-reviews:changed", () => this.changed("reviews")));
     this.registerEvent(workspace.on("orbit-board-layout:changed", () => this.changed("boardLayout")));
     this.registerEvent(workspace.on("orbit-language:changed", () => this.languageChanged()));
@@ -1121,7 +1125,7 @@ class OrbitBoardPlugin extends Plugin {
     try {
       const provider = providerId(api), loading = this.isLoading(api);
       const actor = api.getActor(), journal = api.errors(), blocked = workspaceBlocks(api);
-      const tasks = this.taskPart(api, provider);
+      const tasks = this.taskPart(api, provider), taskList = this.lifecycleTasks(tasks.value);
       const decisions = this.journalPart(api, provider, "decisionRecords", "decision", [this.serials.lifecycle], () => this.liveDecisions(api.list("decision")));
       const comments = this.journalPart(api, provider, "commentRecords", "comment", [], () => api.list("comment"));
       const views = this.journalPart(api, provider, "viewRecords", "view", [], () => api.list("view"));
@@ -1131,9 +1135,9 @@ class OrbitBoardPlugin extends Plugin {
       const canWrite = !loading && Boolean(actor) && journal.length === 0 && !blocked;
       const reason = loading ? "" : journal.length || blocked ? "Journal diagnostics block all writes. Fix the original sync/corruption issue without deleting history, then Refresh. See diagnostics below."
         : !actor ? "Read-only: configure a GitHub noreply Git identity for this vault, refresh it in Orbit Identity, then Refresh this board." : "";
-      const identity = JSON.stringify([provider, tasks.gen, decisions.gen, comments.gen, views.gen, members.gen, loading, actor, canWrite, reason, errors, quarantinedPaths]);
-      if (this.assembled?.identity === identity) return this.assembled.value;
-      const value = { available: true, loading, actor, canWrite, quarantined: quarantinedPaths, tasks: tasks.value, members: members.value, views: views.value,
+      const identity = JSON.stringify([provider, tasks.gen, this.serials.lifecycle, decisions.gen, comments.gen, views.gen, members.gen, loading, actor, canWrite, reason, errors, quarantinedPaths]);
+      if (this.assembled?.identity === identity && this.assembled.value.tasks === taskList) return this.assembled.value;
+      const value = { available: true, loading, actor, canWrite, quarantined: quarantinedPaths, tasks: taskList, members: members.value, views: views.value,
         decisions: decisions.value, comments: comments.value, errors, reason };
       this.assembled = { identity, value };
       return value;
@@ -1154,6 +1158,30 @@ class OrbitBoardPlugin extends Plugin {
     const value = touched ? readModel().applyTaskDelta(previous.value, touched, read) : followTasks(api, api.list("task"));
     const recordsRevision = model.workspaceBuilt(provider, workspace);
     return model.store("taskRecords", key, value, { provider, journalKey, moves, recordsRevision });
+  }
+
+  lifecycleTasks(list) {
+    let references = null;
+    try { references = this.app.plugins?.plugins?.["orbit-identity"]?.api?.references || null; } catch { references = null; }
+    if (references?.version !== 1 || typeof references.recordState !== "function" || !Array.isArray(list)) return list;
+    const memo = this.lifecycleTaskMemo, serial = this.serials.lifecycle;
+    if (memo && memo.list === list && memo.serial === serial && memo.references === references) return memo.value;
+    let changed = false;
+    const out = [];
+    for (const task of list) {
+      let fact = null;
+      try { fact = references.recordState("task", task.id); } catch { fact = null; }
+      if (fact?.state === "deleted") { changed = true; continue; }
+      if (fact?.state === "archived") {
+        changed = true;
+        out.push({ ...task, values: { ...task.values, archived: true }, lifecycle: Object.freeze({ state: "archived", at: typeof fact.at === "string" ? fact.at : "", by: typeof fact.actor === "string" ? fact.actor : "" }) });
+        continue;
+      }
+      out.push(task);
+    }
+    const value = changed ? out : list;
+    this.lifecycleTaskMemo = { list, serial, references, value };
+    return value;
   }
 
   journalPart(api, provider, name, kind, extra, build) {

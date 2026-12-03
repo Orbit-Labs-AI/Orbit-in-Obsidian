@@ -239,6 +239,14 @@ const viewOptions = {
     return null;
   },
 
+  heldCount(mode) {
+    const kind = mode === "tasks" ? "task" : mode === "decisions" ? "decision" : "";
+    if (!kind) return 0;
+    let held = null;
+    try { const api = (this.app || this.plugin.app)?.plugins?.plugins?.["orbit-identity"]?.api; held = typeof api?.held === "function" ? api.held() : null; } catch { held = null; }
+    return (Array.isArray(held?.records) ? held.records : []).filter(entry => entry?.kind === kind).length;
+  },
+
   renderHeader(snapshot, revisions) {
     const mode = this.mode, tasksMode = mode === "tasks", scope = this.state.filters.assignee;
     if (this.shownTab !== mode) { this.tabsControl.set(mode); this.shownTab = mode; }
@@ -278,6 +286,11 @@ const viewOptions = {
     this.quarantineLine.textContent = quarantined.length ? t("These notes cannot be read and are skipped until they are fixed: {names}", {
       names: quarantined.map(path => friendly(String(path).split("/").at(-1).replace(/\.md$/i, ""))).join(language() === "en" ? ", " : "、") }) : "";
     if (quarantined.length) this.quarantineLine.title = quarantined.join("\n");
+    const heldCount = this.heldCount(mode);
+    if (this.heldLine) {
+      this.heldLine.hidden = !heldCount;
+      this.heldLine.textContent = heldCount ? t(mode === "decisions" ? "{count} decisions cannot be read on this device; they show again once they can be read." : "{count} tasks cannot be read on this device; they show again once they can be read.", { count: heldCount }) : "";
+    }
     if (this.diagnosticErrors !== snapshot.errors) {
       this.diagnosticErrors = snapshot.errors;
       this.diagnostics.hidden = snapshot.errors.length === 0;
