@@ -473,3 +473,49 @@ test("Orbit Notify's changes redraw a Board tab only when what that tab draws fr
   await idle();
   assert.equal(draws, 1, "a real change of the Tasks set redraws once");
 });
+
+test("on Related to me the Board layout marks the cards of Notify's Tasks set in every grouping, and one line above the columns counts the rows that have no card and opens the list; marked cards + that line = the tab's number", async t => {
+  const tasksEntries = [{ id: "e1", keys: ["task:t-acceptance"], kind: "task", title: "t-acceptance", text: "", sender: "", at: 1 }, { id: "e2", keys: ["task:t-open"], kind: "task", title: "t-open", text: "", sender: "", at: 2 },
+    { id: "e3", keys: ["task:t-elsewhere"], kind: "task", title: "A task the Board does not list", text: "", sender: "", at: 3 }];
+  const { f } = await realHistory(t, { ...REAL_KEYS, tasks: [...REAL_KEYS.tasks, "task:t-elsewhere"] }, { entries: { tasks: tasksEntries }, todo: { tasks: 3 } });
+  const settle = async () => { for (let round = 0; round < 20; round++) { f.flushRaf(); await new Promise(resolve => setTimeout(resolve, 0)); } };
+  const read = () => ({
+    marked: [...new Set([...f.view.board.querySelectorAll(".orbit-board-card")].filter(card => card.querySelector(".orbit-board-card-waiting")).map(card => card.dataset.taskId))].sort(),
+    unmarked: [...f.view.board.querySelectorAll(".orbit-board-card")].filter(card => !card.querySelector(".orbit-board-card-waiting")).map(card => card.dataset.taskId).sort(),
+    line: f.view.waitingLine?.isConnected ? f.view.waitingLine.textContent : "",
+    label: f.view.board.querySelector(".orbit-board-card-waiting")?.getAttribute("aria-label") || "",
+  });
+  f.view.selectTab("tasks", "@me");
+  f.view.setGroup("status");
+  f.view.setLayout("board");
+  await settle();
+  let seen = read();
+  assert.deepEqual(seen.marked, ["t-acceptance", "t-open"], "the cards of the set carry the mark");
+  assert.ok(seen.unmarked.includes("t-in-review") && !seen.unmarked.includes("t-open"), JSON.stringify(seen));
+  assert.match(seen.label, /Waiting for me/);
+  assert.match(seen.line, /1 more wait for you; see them in the list/, "one line for the row that has no card");
+  f.view.drawStaleCounts();
+  assert.equal(countOf(f, "tasks"), String(seen.marked.length + 1), "the tab's number is the marked cards plus the line");
+  f.view.setGroup("priority");
+  await settle();
+  seen = read();
+  assert.deepEqual(seen.marked, ["t-acceptance", "t-open"], "in every grouping");
+  f.view.waitingLine.querySelector('[data-action="waiting-list"]').click();
+  await settle();
+  assert.equal(f.view.layout, "list", "the line opens the list");
+  f.view.setLayout("board");
+  f.view.selectTab("tasks", "");
+  await settle();
+  seen = read();
+  assert.deepEqual([seen.marked, seen.line], [[], ""], "outside Related to me no card has the mark and there is no line");
+});
+
+test("with every row of the set on a card there is no line above the columns", async t => {
+  const tasksEntries = [{ id: "e1", keys: ["task:t-acceptance"], kind: "task", title: "t-acceptance", text: "", sender: "", at: 1 }, { id: "e2", keys: ["task:t-open"], kind: "task", title: "t-open", text: "", sender: "", at: 2 }];
+  const { f } = await realHistory(t, REAL_KEYS, { entries: { tasks: tasksEntries } });
+  f.view.selectTab("tasks", "@me");
+  f.view.setLayout("board");
+  for (let round = 0; round < 20; round++) { f.flushRaf(); await new Promise(resolve => setTimeout(resolve, 0)); }
+  assert.equal(Boolean(f.view.waitingLine?.isConnected), false);
+  assert.equal(f.view.board.querySelectorAll(".orbit-board-card-waiting").length, 2);
+});

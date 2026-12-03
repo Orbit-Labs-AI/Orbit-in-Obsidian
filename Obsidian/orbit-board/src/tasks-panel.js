@@ -198,7 +198,7 @@ const tasksPanel = {
     const layout = this.layout;
     if (layout === "whiteboard") { this.renderWhiteboard(tasks, snapshot); return; }
     const groups = this.taskGroups(tasks, snapshot, layout === "table", layout === "list");
-    if (layout === "board") this.renderLanes(groups, snapshot);
+    if (layout === "board") this.renderLanes(groups, snapshot, this.state.filters.assignee === "@me" ? this.notifyKeys?.("tasks", snapshot) || null : null);
     else this.renderTaskRows(groups, snapshot, layout);
   },
 
@@ -897,10 +897,22 @@ const tasksPanel = {
     });
   },
 
-  renderLanes(groups, snapshot) {
+  laneWaitingOf(groups, snapshot, waiting) {
+    const placed = new Map();
+    for (const group of groups) for (const item of group.items) if (item.record && waiting.has(`task:${item.record.id}`)) placed.set(item.record.id, item.record);
+    const entries = waitingModule().notifyEntries(this, "tasks", snapshot);
+    if (!entries) return { marked: new Set(placed.keys()), more: [...waiting].filter(key => !placed.has(key.slice(5))).length };
+    const joined = waitingModule().joinWaiting(entries, [...placed.values()], task => [`task:${task.id}`]);
+    return { marked: new Set(joined.items.map(task => task.id)), more: joined.entries.length };
+  },
+
+  renderLanes(groups, snapshot, waiting = null) {
     this.board.classList.remove("is-scroll", "is-whiteboard"); this.board.classList.add("is-lanes");
     const field = this.state.groupBy, doc = this.contentEl.ownerDocument;
     const ctx = this.renderContext(snapshot, { layout: "board", field, fields: this.opt("fields", "tasks") });
+    this.laneWaiting = waiting ? this.laneWaitingOf(groups, snapshot, waiting) : null;
+    ctx.waiting = this.laneWaiting?.marked || null;
+    this.showWaitingLine?.(this.laneWaiting?.more || 0);
     let board = this.boardLanesByField?.get(field) || (this.boardLanes?.field === field ? this.boardLanes : null);
     if (!board || board.el !== this.board || board.field !== field) {
       if (board && board.field === field) board.dispose?.();
@@ -1011,7 +1023,7 @@ const tasksPanel = {
       id: task.id, status: value.status || "", archived: Boolean(value.archived), priority, depth: item.depth, group: item.groupKey,
       closed: ["done", "canceled"].includes(value.status) || Boolean(value.archived),
       draggable: Boolean(ctx.writable && !lock && !inlineTask(task)), lock: lock?.text || "",
-      title: plainTitleOf(task), showStatus: field !== "status",
+      title: plainTitleOf(task), showStatus: field !== "status", waiting: Boolean(ctx.waiting?.has(task.id)),
       priorityMark: fields.includes("priority") && field !== "priority" && priority !== "none" ? priority : "",
       due: fields.includes("due") && value.due ? [value.due, dueText(value.due, ctx.days), isOverdue(value)] : null,
       progress: subtaskProgress(task, ctx.snapshot.tasks, ctx.taskIndex),
@@ -1063,6 +1075,10 @@ const tasksPanel = {
     card.head.replaceChildren();
     card.meta.replaceChildren();
     if (model.showStatus) kit.statusIcon(card.head, model.archived ? "archived" : model.status);
+    if (model.waiting) {
+      const mark = require("./rows").kindIcon(card.head, "inbox", t("Waiting for me"), "accent");
+      mark.classList.add("orbit-board-card-waiting"); mark.title = t("Waiting for me");
+    }
     kit.el(card.head, "span", "orbit-board-card-title", model.title).title = model.title;
     const more = kit.iconButton(card.head, { icon: "more-horizontal", label: t("More actions"), size: "small", onClick: event => {
       event.stopPropagation();
