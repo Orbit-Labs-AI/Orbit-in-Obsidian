@@ -18,6 +18,7 @@ const { releaseKitStyles } = require("../../../../orbit-core/ui/kit-styles");
 const changes = require("../../../../orbit-core/collab/changes");
 const { historyCapability } = require("./history-source");
 const { CommentService } = require("./comment-service");
+const { GuideService, GUIDE_VALUES } = require("./guide");
 const maintenance = () => require("./maintenance");
 
 registerCatalogs([
@@ -27,6 +28,7 @@ registerCatalogs([
   require("../../../../orbit-core/locales/personal/reviews"),
   require("../../../../orbit-core/locales/personal/ui-dialogs"),
   require("../../../../orbit-core/locales/personal/history"),
+  require("../../../../orbit-core/locales/personal/guide"),
   require("../../../../orbit-core/locales/shared/controls"),
 ]);
 
@@ -50,6 +52,7 @@ function settingsFrom(data) {
     language: LANGUAGES.includes(value.language) ? value.language : "zh-CN",
     remindersEnabled: typeof value.remindersEnabled === "boolean" ? value.remindersEnabled : true,
     ...textWidthSettingsFrom(value),
+    ...(GUIDE_VALUES.includes(value.guide) ? { guide: value.guide } : {}),
   };
 }
 function scopePatch(args) {
@@ -81,6 +84,7 @@ class OrbitPersonalPlugin extends Plugin {
     this.commentService = new CommentService(this);
     this.reminderService = new ReminderService(this);
     this.reviewService = new ReviewService(this);
+    this.guide = new GuideService(this);
     this.api = this.createApi();
     this.unregisterCapabilities = registerCapabilities(this.app, {
       mode: "personal",
@@ -147,7 +151,7 @@ class OrbitPersonalPlugin extends Plugin {
       if (!this.storeReady) {
         await settled(this.app, { first: this.localValue(STARTED_KEY) !== true, report: error => this.logger?.warn("store.sync-wait-failed", { error: messageOf(error) }) });
         if (this.disposed) return;
-        await ensureStore(this.app);
+        this.storeCreated = await ensureStore(this.app) === true;
         this.storeReady = true;
         if (this.disposed) return;
       }
@@ -160,6 +164,7 @@ class OrbitPersonalPlugin extends Plugin {
       this.setIssue("startup", null);
       this.saveLocalValue(STARTED_KEY, true);
       this.changed(true);
+      void this.guide.check({ created: this.storeCreated === true });
       await this.reminderService.start();
     } catch (error) {
       if (this.disposed) return;
@@ -414,6 +419,7 @@ class OrbitPersonalPlugin extends Plugin {
       if (!(file instanceof TFile) || file.extension !== "md") return;
       menu.addItem(item => item.setTitle(t("Show the history of this note")).setIcon("history").onClick(() => { void this.openHistory(file.path); }));
     }));
+    this.addCommand({ id: "open-guide", name: t("Open the getting started guide"), callback: () => { this.guide?.open(); } });
     this.addCommand({ id: "show-my-reminders", name: t("Show my reminders"), callback: () => { void this.showMyReminders(); } });
     this.addCommand({ id: "rebuild-caches", name: t("Rebuild caches"), callback: () => this.openStatus() });
     this.addCommand({ id: "text-width-wider", name: t("Make text wider"), callback: () => this.textWidth?.step(textWidth.STEP) });
@@ -511,6 +517,7 @@ class OrbitPersonalPlugin extends Plugin {
     this.workspaceService?.dispose();
     this.reviewService?.dispose?.();
     this.commentService?.dispose();
+    this.guide?.dispose();
     for (const dialog of [...this.dialogs]) dialog.close();
     this.listeners.clear();
     this.statusEl?.remove();
