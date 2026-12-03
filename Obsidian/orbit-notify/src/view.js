@@ -15,6 +15,7 @@ const loadState = () => require("../../orbit-core/ui/load-state");
 const loading = () => require("../../orbit-core/ui/loading");
 const keyed = () => require("../../orbit-core/ui/keyed-list");
 const snapshots = () => require("../../orbit-core/storage/view-snapshot");
+const noticeTags = () => require("../../orbit-core/collab/notice-tags");
 const controls = () => require("../../orbit-core/ui/controls");
 registerCatalogs([() => require("../../orbit-core/locales/shared/controls"), () => require("../../orbit-core/locales/shared/overlay")]);
 const { VIEW, HOUR, DAY, NAME, ITEM, SHARE_MIN, PANE_MIN, PANE_STEP, PANES, SETTINGS_URL, NEEDS, STEPS, FEED_STATUS, EPOCH_EVENTS, workspaceQuiet, node, glyph, memberList, platform, record, reviewUi, dueText } = require("./common");
@@ -679,7 +680,8 @@ class ReminderView extends ItemView {
     const { rows, reminder, ...fields } = row, plugin = this.plugin;
     const sender = reminder ? displayName(reminder.sender || facts.sender, data.roster, reminder.agent === true) : displayName(row.sender, data.roster, row.agent === true && row.kind !== "agent");
     const head = reminder ? "" : rows ? plugin.headRow(row)?.id || "" : row.id;
-    return JSON.stringify(["a", language(), data.dayStamp, fields, (rows || []).map(item => item.id), reminder || null, facts, sender, head]);
+    const notice = row.kind === "agent" ? plugin.noticeOfAgentRow(data.actor, row)?.id || "" : row.kind === "message" ? plugin.noticeOf(row)?.record.id || "" : "";
+    return JSON.stringify(["a", language(), data.dayStamp, fields, (rows || []).map(item => item.id), reminder || null, facts, sender, head, notice]);
   }
   todoSignature(row, data, facts) {
     const { api, actor } = data, plugin = this.plugin, receipt = plugin.delivery?.receipt(actor, row.id);
@@ -890,6 +892,7 @@ class ReminderView extends ItemView {
   }
   activityRow(row, data, facts = this.factsOf(row, { ...data, tab: "activity" })) {
     if (row.kind === PROVIDED_KIND) return this.providedRow(row, data);
+    if (row.kind === "message") return this.messageRow(row, data);
     const { actor, api } = data, plugin = this.plugin, reminder = row.reminder || null, ids = (row.rows || [row]).map(item => item.id);
     const target = facts.target || { kind: reminder?.kind || "none" }, gone = Boolean(target.gone);
     const { item, lead, main } = this.row(row.id, `is-card ${row.read ? "is-read" : "is-unread"}${gone ? " is-gone" : ""}`, row.read ? "read" : activitySection(row));
@@ -908,6 +911,8 @@ class ReminderView extends ItemView {
     const title = node(top, "span", this.activityTitle(row, facts, target), "orbit-notify-card-title"); this.label(item, title);
     if (target.path) title.title = target.path;
     const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"); main.insertBefore(meta, error);
+    const report = row.kind === "agent" ? plugin.noticeOfAgentRow(actor, row) : null;
+    if (report) noticeTags().agentTags(meta, report);
     if (row.kind !== "notice") {
       const phrase = node(meta, "span", undefined, "orbit-notify-phrase");
       if (reminder) headline(phrase, reminderText(reminder, NAME, "", facts), displayName(reminder.sender || facts.sender, data.roster, reminder.agent === true), "");
@@ -955,6 +960,32 @@ class ReminderView extends ItemView {
     item.classList.add("has-overflow");
     this.clickable(item, open);
     return { node: item, fill: null };
+  }
+  messageRow(row, data) {
+    const { actor, api } = data, plugin = this.plugin, notice = plugin.noticeOf(row)?.record || null, everyone = row.reason === "notice-everyone";
+    const { item, lead, main } = this.row(row.id, `is-card ${row.read ? "is-read" : "is-unread"}`, row.read ? "read" : activitySection(row));
+    item.dataset.kind = "message";
+    if (!row.read) { const dot = node(lead, "span", undefined, "orbit-ui-dot orbit-notify-dot"); dot.setAttribute("aria-label", t("Unread")); dot.setAttribute("role", "img"); }
+    lead.classList.add("is-slim");
+    const error = node(main, "p", undefined, "orbit-notify-row-error"); error.setAttribute("role", "alert");
+    const open = this.rowAction(actor, api, error, (_control, event) => plugin.openActivity(actor, row, api, event));
+    const archive = this.rowAction(actor, api, error, () => plugin.markActivity([row.id], true)), unread = this.rowAction(actor, api, error, () => plugin.markActivity([row.id], false));
+    const top = node(main, "div", undefined, "orbit-notify-card-top"); main.insertBefore(top, error);
+    controls().chip(top, { text: t(everyone ? "Announcement" : "Message"), tone: everyone ? "accent" : "blue" }).classList.add("orbit-notify-kind");
+    const title = node(top, "span", notice ? notice.title || plainTitle(notice.body, 120) : t("Notice"), "orbit-notify-card-title"); this.label(item, title);
+    const meta = node(main, "div", undefined, "orbit-ui-meta orbit-notify-meta"); main.insertBefore(meta, error);
+    if (!(notice && noticeTags().agentTags(meta, notice))) node(meta, "strong", displayName(row.sender, data.roster), "orbit-notify-actor");
+    const others = notice ? notice.to.filter(login => login !== actor).length : 0;
+    node(meta, "span", everyone ? t("To everyone") : others ? t("To you and {count} others", { count: others }) : t("To you"), "orbit-notify-phrase");
+    this.time(meta, row.at);
+    const slot = node(main, "div", undefined, "orbit-notify-excerpt-slot"); main.insertBefore(slot, error);
+    const bar = node(main, "div", undefined, "orbit-notify-todo-actions"); main.insertBefore(bar, error);
+    if (!row.read) textButton(bar, "Archive", archive, "mod-primary").dataset.action = "archive";
+    else bar.remove();
+    this.overflow(main, [["Open the message board", "messages-square", () => open({}), "open"], row.read ? ["Mark as unread", "circle-dot", () => unread({}), "unread"] : ["Archive", "archive", () => archive({}), "archive"]], error);
+    item.classList.add("has-overflow");
+    this.clickable(item, open);
+    return { node: item, fill: notice ? { row, todo: false } : null };
   }
   activityTitle(row, facts, target) {
     if (row.reminder) return plainTitle(facts.item || row.reminder.title || "", 120) || t("Untitled");

@@ -77,3 +77,51 @@ test("the Discussions count counts the discussions the tab shows: resolved ones 
   f.view.drawStaleCounts();
   assert.equal(countOf(f, "posts"), "2");
 });
+
+function noticeBoardFixture(f, { withdrawn = [], marked = [] } = {}) {
+  const at = "2026-12-03T10:00:00.000Z", expires = "2027-01-02T10:00:00.000Z";
+  const record = (id, extra = {}) => ({ schema: 1, id, at, by: "bob", authors: ["bob"], to: ["*"], body: `Body of ${id}`, expires, ...extra });
+  const items = [
+    { id: "n1", row: "r1", path: "p1", record: record("n1", { title: "Release lunch" }), mine: false, everyone: true, agent: false, read: false },
+    { id: "n2", row: "r2", path: "p2", record: record("n2", { by: "carol", authors: ["agent", "carol"], agent: { harness: "Claude Code", model: "Opus 5.5" }, to: ["alice"] }), mine: false, everyone: false, agent: true, read: true },
+    { id: "n3", row: "", path: "p3", record: record("n3", { by: "alice", authors: ["alice"], to: ["bob"] }), mine: true, everyone: false, agent: false, read: true },
+  ];
+  f.app.plugins.plugins["orbit-notify"] = { api: { version: 1, notices: () => ({ actor: "alice", items }), postNotice: async () => ({}), sections: () => null,
+    markRead: async (ids, read) => { marked.push([ids, read]); return { updated: ids.length }; }, withdrawNotice: async id => { withdrawn.push(id); return { withdrawn: id }; } } };
+  return items;
+}
+
+test("the message board lists announcements, messages to me and what I or my agents sent, an agent's notice under its three tags", async t => {
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  const withdrawn = [], marked = [];
+  noticeBoardFixture(f, { withdrawn, marked });
+  f.view.selectTab("notices", "@me");
+  const groups = [...f.view.board.querySelectorAll(".orbit-ui-group")].map(group => group.dataset.group);
+  assert.deepEqual(groups, ["everyone", "direct", "sent"]);
+  const row = id => [...f.view.board.querySelectorAll(".orbit-board-notice")].find(node => node.dataset.notice === id);
+  assert.deepEqual([...row("n2").querySelectorAll(".orbit-agent-tags .orbit-ui-chip")].map(chip => chip.textContent), ["@Claude Code/Opus 5.5", "@Agent", "@carol"]);
+  assert.equal(row("n1").classList.contains("is-unread"), true);
+  assert.equal(row("n3").querySelector('[data-action="withdraw"]') !== null, true, "the sender can withdraw");
+  assert.equal(row("n1").querySelector('[data-action="withdraw"]'), null, "nobody else can");
+  row("n3").querySelector('[data-action="withdraw"]').click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(withdrawn, ["n3"]);
+  row("n1").querySelector('[data-action="read"]').click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(marked, [[["r1"], true]]);
+});
+
+test("the message board's number on Related to me counts its unread notices, and without Orbit Notify the tab says what to enable", async t => {
+  const f = await createBoardFixture();
+  t.after(() => f.cleanup());
+  f.view.selectTab("notices", "@me");
+  assert.match(f.view.board.textContent, /Enable Orbit Notify/);
+  noticeBoardFixture(f);
+  f.app.workspace.trigger("orbit-notify:changed");
+  f.view.drawStaleCounts();
+  assert.equal(countOf(f, "notices"), "1");
+  f.view.selectTab("notices", "");
+  f.view.drawStaleCounts();
+  assert.equal(countOf(f, "notices"), "3");
+});

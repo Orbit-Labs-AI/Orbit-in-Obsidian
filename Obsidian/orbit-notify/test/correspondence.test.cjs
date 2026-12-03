@@ -2,7 +2,7 @@
 const test = require("node:test"), assert = require("node:assert/strict");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
-const { createSandbox } = require("../../orbit-collab-core/test/load.cjs");
+const loader = require("../../orbit-collab-core/test/load.cjs");
 
 const HOST = { Plugin: class {}, ItemView: class {}, PluginSettingTab: class {}, Notice: class {}, Modal: class {}, TFile: class {}, Setting: class {} };
 const src = name => path.resolve(__dirname, "../src", name);
@@ -18,7 +18,7 @@ function marksStore(initial = {}) {
 }
 
 function lists({ records = {}, store }) {
-  const sandbox = createSandbox(HOST), { Lists } = sandbox.require(src("todos.js"));
+  const sandbox = loader.createSandbox(HOST), { Lists } = sandbox.require(src("todos.js"));
   const instance = new Lists();
   Object.assign(instance, { app: { vault: { getAbstractFileByPath: () => null } }, device: { seen: {}, titles: {} }, epoch: 0, markRevision: 0,
     store: () => store, saveDevice() {}, changed() {}, gone: () => false, review: () => null, analyzed: () => true });
@@ -46,7 +46,7 @@ test("a to-do whose task went to another assignee, or was submitted for acceptan
 });
 
 test("Notify publishes one count per section for its account, the numbers Board shows on Related to me, and announces a change once", () => {
-  const sandbox = createSandbox(HOST), Notify = sandbox.require(src("plugin.js"));
+  const sandbox = loader.createSandbox(HOST), Notify = sandbox.require(src("plugin.js"));
   const plugin = new Notify(), events = [];
   Object.assign(plugin, { active: true, app: { workspace: { trigger: (name, value) => events.push([name, value]) } }, provider: () => ({ getActor: () => READER }) });
   const todo = [{ id: id("a"), kind: "task", category: "deadline" }, { id: id("b"), kind: "task", category: "document-review" }, { id: id("c"), kind: "decision", category: "vote" }];
@@ -67,7 +67,7 @@ const editRow = (key, sender, at, extra = {}) => ({ id: id(key), group: `doc:Not
 const HOUR = 3600000;
 
 test("consecutive edits by one person to one page are one row in Edits, however far apart; another member's edit in between keeps them apart", () => {
-  const { cluster } = createSandbox(HOST).require(core("notifications.js"));
+  const { cluster } = loader.createSandbox(HOST).require(core("notifications.js"));
   const day = Date.UTC(2026, 11, 1, 8);
   const together = cluster([editRow("a1", "alice", day), editRow("a2", "alice", day + 3 * HOUR), editRow("a3", "alice", day + 7 * HOUR)]);
   assert.equal(together.length, 1);
@@ -81,7 +81,7 @@ test("consecutive edits by one person to one page are one row in Edits, however 
 });
 
 test("a collapsed edit row opens the page's edit history from its first change to its last", () => {
-  const sandbox = createSandbox(HOST), Notify = sandbox.require(src("plugin.js"));
+  const sandbox = loader.createSandbox(HOST), Notify = sandbox.require(src("plugin.js"));
   const plugin = new Notify(), day = Date.UTC(2026, 11, 1, 8);
   const rows = [editRow("a3", "alice", day + 7 * HOUR), editRow("a1", "alice", day), editRow("a2", "alice", day + 3 * HOUR)];
   Object.assign(plugin, { delivery: { inbox: () => rows }, liveRow: row => row });

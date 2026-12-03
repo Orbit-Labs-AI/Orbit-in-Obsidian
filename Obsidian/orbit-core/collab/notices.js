@@ -1,0 +1,128 @@
+"use strict";
+
+const { validLogin } = require("../runtime/login");
+const { safePath } = require("../storage/vault-paths");
+
+const NOTICE_SCHEMA = 1;
+const EVERYONE = "*";
+const AGENT_AUTHOR = "agent";
+const NOTICE_TITLE_MAX = 120;
+const NOTICE_BODY_MAX = 2000;
+const NOTICE_LABEL_MAX = 40;
+const NOTICE_RECIPIENTS_MAX = 50;
+const NOTICE_REFERENCES_MAX = 20;
+const NOTICE_BYTES_MAX = 16384;
+const DAY_MS = 86400000;
+const NOTICE_SHOWN_DAYS = 30;
+const NOTICE_SHOWN_MAX_DAYS = 90;
+const NOTICE_PRUNE_AFTER_DAYS = 30;
+const NOTICE_KEY = /^[A-Za-z0-9._:-]{1,128}$/;
+const NOTICE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const NOTICE_KEYS = Object.freeze(["schema", "id", "at", "by", "authors", "agent", "to", "title", "body", "paths", "tasks", "decisions", "key", "expires"]);
+const CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/;
+const LINE_BREAK = /[\r\n\u{2028}\u{2029}]/u;
+
+const plain = value => Boolean(value) && typeof value === "object" && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
+const isoTime = value => typeof value === "string" && value.length <= 40 && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(value) && Number.isFinite(Date.parse(value));
+
+function agentLabel(value) {
+  if (!plain(value) || Object.keys(value).sort().join(",") !== "harness,model") return null;
+  const label = text => (typeof text === "string" ? text.trim() : "");
+  const harness = label(value.harness), model = label(value.model);
+  for (const part of [harness, model]) {
+    if (!part || part.length > NOTICE_LABEL_MAX || CONTROL.test(part) || LINE_BREAK.test(part) || part.includes("@")) return null;
+  }
+  return { harness, model };
+}
+
+function authorsOf(by, agent) {
+  return agent ? [AGENT_AUTHOR, by] : [by];
+}
+
+function validAuthors(authors, by, agent) {
+  if (!Array.isArray(authors)) return false;
+  const expected = authorsOf(by, agent);
+  return authors.length === expected.length && authors.every((login, index) => login === expected[index]);
+}
+
+function recipients(value) {
+  if (!Array.isArray(value) || !value.length) return null;
+  if (value.length === 1 && value[0] === EVERYONE) return [EVERYONE];
+  if (value.length > NOTICE_RECIPIENTS_MAX || value.some(login => !validLogin(login)) || new Set(value).size !== value.length) return null;
+  return [...value];
+}
+
+function references(value, max, test) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > NOTICE_REFERENCES_MAX || new Set(value).size !== value.length) return null;
+  return value.every(item => typeof item === "string" && item.length > 0 && item.length <= max && test(item)) ? [...value] : null;
+}
+
+function bodyText(value) {
+  if (typeof value !== "string") return "";
+  const text = value.replace(/\r\n?/g, "\n").trim();
+  return text.length <= NOTICE_BODY_MAX && !CONTROL.test(text) ? text : "";
+}
+
+function titleText(value) {
+  if (value === undefined || value === "") return "";
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  return text.length <= NOTICE_TITLE_MAX && !CONTROL.test(text) && !LINE_BREAK.test(text) ? text : null;
+}
+
+function validNotice(value, fileName = "") {
+  if (!plain(value) || Object.keys(value).some(key => !NOTICE_KEYS.includes(key)) || value.schema !== NOTICE_SCHEMA) return null;
+  if (typeof value.id !== "string" || !NOTICE_ID.test(value.id) || (fileName && fileName !== `${value.id}.json`)) return null;
+  if (!isoTime(value.at) || !validLogin(value.by)) return null;
+  const agent = value.agent === undefined ? null : agentLabel(value.agent);
+  if (value.agent !== undefined && !agent) return null;
+  const named = Array.isArray(value.authors) && value.authors.includes(AGENT_AUTHOR);
+  if (!validAuthors(value.authors, value.by, named) || (agent && !named)) return null;
+  const to = recipients(value.to), title = titleText(value.title), body = bodyText(value.body);
+  if (!to || title === null || !body) return null;
+  const paths = references(value.paths, 1024, path => safePath(path)), tasks = references(value.tasks, 256, () => true), decisions = references(value.decisions, 256, () => true);
+  if (!paths || !tasks || !decisions) return null;
+  if (value.key !== undefined && (typeof value.key !== "string" || !NOTICE_KEY.test(value.key))) return null;
+  const at = Date.parse(value.at);
+  if (value.expires !== undefined && (!isoTime(value.expires) || Date.parse(value.expires) < at || Date.parse(value.expires) > at + NOTICE_SHOWN_MAX_DAYS * DAY_MS)) return null;
+  return Object.freeze({
+    schema: NOTICE_SCHEMA, id: value.id, at: value.at, by: value.by, authors: Object.freeze([...value.authors]), ...(agent ? { agent: Object.freeze(agent) } : {}),
+    to: Object.freeze(to), ...(title ? { title } : {}), body, ...(paths.length ? { paths: Object.freeze(paths) } : {}), ...(tasks.length ? { tasks: Object.freeze(tasks) } : {}),
+    ...(decisions.length ? { decisions: Object.freeze(decisions) } : {}), ...(value.key ? { key: value.key } : {}), ...(value.expires ? { expires: value.expires } : {}),
+  });
+}
+
+function createNotice({ id, at, by, agent = null, byAgent = false, to, title = "", body, paths, tasks, decisions, key, days = NOTICE_SHOWN_DAYS }) {
+  if (!validLogin(by)) throw new Error("A notice needs the sender's login.");
+  const label = agent === null || agent === undefined ? null : agentLabel(agent);
+  if (agent !== null && agent !== undefined && !label) throw new Error(`agent must be { harness, model }: two short labels of at most ${NOTICE_LABEL_MAX} characters each, without line breaks or "@".`);
+  const list = recipients(to);
+  if (!list) throw new Error(`to must be ["*"] for everyone, or 1–${NOTICE_RECIPIENTS_MAX} member logins.`);
+  const cleanTitle = titleText(title);
+  if (cleanTitle === null) throw new Error(`title must be one line of at most ${NOTICE_TITLE_MAX} characters.`);
+  const text = bodyText(body);
+  if (!text) throw new Error(`body must be 1–${NOTICE_BODY_MAX} characters.`);
+  if (!Number.isSafeInteger(days) || days < 1 || days > NOTICE_SHOWN_MAX_DAYS) throw new Error(`days must be 1–${NOTICE_SHOWN_MAX_DAYS}.`);
+  const time = Date.parse(at), expires = new Date(time + days * DAY_MS).toISOString();
+  const record = { schema: NOTICE_SCHEMA, id, at, by, authors: authorsOf(by, label || byAgent), ...(label ? { agent: label } : {}), to: list, ...(cleanTitle ? { title: cleanTitle } : {}), body: text,
+    ...(paths?.length ? { paths } : {}), ...(tasks?.length ? { tasks } : {}), ...(decisions?.length ? { decisions } : {}), ...(key ? { key } : {}), expires };
+  const valid = validNotice(record, `${id}.json`);
+  if (!valid) throw new Error("The notice is invalid: check its links, its key and its time.");
+  if (JSON.stringify(record).length > NOTICE_BYTES_MAX) throw new Error("The notice is too large.");
+  return valid;
+}
+
+const shownUntil = notice => (notice.expires ? Date.parse(notice.expires) : Date.parse(notice.at) + NOTICE_SHOWN_DAYS * DAY_MS);
+const fromAgent = notice => notice.authors.includes(AGENT_AUTHOR);
+const forEveryone = notice => notice.to.length === 1 && notice.to[0] === EVERYONE;
+const addressedTo = (notice, login) => forEveryone(notice) || notice.to.includes(login);
+const sentBy = (notice, login) => notice.by === login;
+const notifies = (notice, login) => addressedTo(notice, login) && (!sentBy(notice, login) || (fromAgent(notice) && notice.to.includes(login)));
+const prunable = (notice, login, now) => sentBy(notice, login) && now - shownUntil(notice) > NOTICE_PRUNE_AFTER_DAYS * DAY_MS;
+
+module.exports = {
+  NOTICE_SCHEMA, EVERYONE, AGENT_AUTHOR, NOTICE_TITLE_MAX, NOTICE_BODY_MAX, NOTICE_LABEL_MAX, NOTICE_RECIPIENTS_MAX, NOTICE_REFERENCES_MAX, NOTICE_BYTES_MAX,
+  NOTICE_SHOWN_DAYS, NOTICE_SHOWN_MAX_DAYS, NOTICE_PRUNE_AFTER_DAYS, NOTICE_KEYS,
+  agentLabel, authorsOf, validNotice, createNotice, shownUntil, fromAgent, forEveryone, addressedTo, sentBy, notifies, prunable,
+};

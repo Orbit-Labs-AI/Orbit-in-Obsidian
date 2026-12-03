@@ -91,6 +91,7 @@ class Navigation {
       if (gone) throw new Error("This decision was deleted.");
       return this.openDecisionPlace(row.decisionId || row.topicId, api, options);
     }
+    if (row.kind === "message") return this.openNotice(row, api, options);
     if (row.kind === "agent") {
       if (row.paths?.length) return nav.revealPage(app, page(row.paths[0]), options);
       if (row.decisions?.length) return this.openDecisionPlace(row.decisions[0], api, options);
@@ -111,6 +112,14 @@ class Navigation {
     const file = app.vault.getAbstractFileByPath(path), text = await app.vault.cachedRead(file), at = await this.lineTarget(row, text, api);
     if (!at) return this.noted(await openPlace(app, { path, line }, { mode: reopen }), this.nearNote(path));
     return this.landed(await openPlace(app, at, { mode: reopen }), path);
+  }
+  async openNotice(row, api, options) {
+    const board = this.boardApi(), item = this.noticeOf(row);
+    if (!item) throw new Error("This notice was withdrawn or has expired.");
+    if (typeof board?.openNotices === "function") return board.openNotices(item.record.id);
+    const path = item.record.paths?.[0];
+    if (path && this.allowed(path, api) && this.app.vault.getAbstractFileByPath(path)) return navigation().revealPage(this.app, path, options);
+    return null;
   }
   async openEditHistory({ path, change }, api) {
     if (!path || !this.allowed(path, api) || !this.app.vault.getAbstractFileByPath(path)) throw new Error("This page is no longer available.");

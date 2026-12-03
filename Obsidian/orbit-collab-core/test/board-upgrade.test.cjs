@@ -188,7 +188,7 @@ test("the task list groups by status as Display says, rows edit in place and the
   assert.deepEqual(groups(), ["backlog", "todo", "done"]);
   f.view.setOpt("showCanceled", true, "tasks"); f.view.setOpt("showDone", false, "tasks"); f.view.renderData();
   assert.deepEqual(groups(), ["backlog", "todo", "canceled"]);
-  assert.deepEqual([...f.view.tabs.keys()], ["tasks", "mentions", "reviews", "decisions", "posts"]);
+  assert.deepEqual([...f.view.tabs.keys()], ["tasks", "mentions", "reviews", "decisions", "posts", "notices"]);
   const row = f.view.board.querySelectorAll(".orbit-board-task-row").find(node => node.dataset.taskId === f.data.task[0].id);
   assert.equal(row.querySelectorAll(".orbit-board-title")[0].textContent, "Plan $x^2$");
   for (const name of ["more-horizontal", "message-square"]) assert.ok(icon(row, name), name);

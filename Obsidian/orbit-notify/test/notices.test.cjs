@@ -1,0 +1,101 @@
+"use strict";
+const test = require("node:test"), assert = require("node:assert/strict");
+const path = require("node:path");
+const loader = require("../../orbit-collab-core/test/load.cjs");
+
+const HOST = { Plugin: class {}, ItemView: class {}, PluginSettingTab: class {}, Notice: class {}, Modal: class {}, TFile: class {}, Setting: class {} };
+const src = name => path.resolve(__dirname, "../src", name);
+const core = name => path.resolve(__dirname, "../../orbit-collab-core", name);
+const MEMBERS = [{ id: "alice", label: "Alice" }, { id: "bob", label: "Bob" }, { id: "carol", label: "Carol" }];
+
+function marksStore() {
+  const values = new Map();
+  return { values, memory: false, get: key => values.get(key), stamp: () => 1, touch: () => false, own: new Map(),
+    entries: prefix => new Map([...values].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => [key, { value, at: 1, device: "" }])),
+    set: (key, value) => { if (value === null) values.delete(key); else values.set(key, value); return true; },
+    setMany: object => { for (const [key, value] of Object.entries(object)) { if (value === null) values.delete(key); else values.set(key, value); } return true; } };
+}
+
+function memoryVault() {
+  const files = new Map(), folders = new Set();
+  const parent = file => file.slice(0, file.lastIndexOf("/"));
+  return {
+    files,
+    adapter: {
+      getBasePath: () => "/vault",
+      exists: async target => files.has(target) || folders.has(target) || [...files.keys()].some(file => file.startsWith(`${target}/`)),
+      mkdir: async target => { for (let at = target; at && !folders.has(at); at = parent(at)) folders.add(at); },
+      write: async (target, text) => { files.set(target, { text, mtime: Date.now() }); },
+      read: async target => { if (!files.has(target)) throw Object.assign(new Error("missing"), { code: "ENOENT" }); return files.get(target).text; },
+      stat: async target => (files.has(target) ? { mtime: files.get(target).mtime, size: Buffer.byteLength(files.get(target).text) } : null),
+      remove: async target => { files.delete(target); },
+      list: async target => {
+        const inside = [...files.keys()].filter(file => file.startsWith(`${target}/`)).map(file => file.slice(target.length + 1));
+        return { files: inside.filter(rest => !rest.includes("/")).map(rest => `${target}/${rest}`), folders: [...new Set(inside.filter(rest => rest.includes("/")).map(rest => `${target}/${rest.split("/")[0]}`))] };
+      },
+    },
+    getAbstractFileByPath: () => null,
+  };
+}
+
+function device(login, vault) {
+  const sandbox = loader.createSandbox(HOST), Notify = sandbox.require(src("plugin.js"));
+  const { NotificationDelivery, initialState } = sandbox.require(core("notifications.js"));
+  const state = initialState();
+  state.actors[login] = { receipts: {}, folds: {}, cursor: null, inbox: [], rebaseline: false, feed: 2, recent: [] };
+  const api = { version: 1, getActor: () => login, getMembers: () => MEMBERS, get: () => null, list: () => [] };
+  const plugin = new Notify(), store = marksStore(), banners = [];
+  Object.assign(plugin, { active: true, epoch: 0, markRevision: 0, device: { seen: {}, titles: {} }, saveDevice() {}, changed() { plugin.markRevision++; }, refresh: async () => {},
+    app: { vault, plugins: { plugins: { "orbit-identity": { api } } }, workspace: { trigger() {} } }, provider: () => api, current: () => true, store: () => store, allowed: () => true,
+    delivery: new NotificationDelivery({ state, save: async () => {}, notify: input => { banners.push(input); return { ok: true }; }, current: () => true }) });
+  return { plugin, api, store, banners, login };
+}
+
+test("a notice to chosen members reaches each of them as a Notices row with a banner, and its sender only on the message board", async () => {
+  const vault = memoryVault(), bob = device("bob", vault), alice = device("alice", vault), carol = device("carol", vault);
+  const posted = await bob.plugin.postNotice({ to: ["alice"], title: "Lunch", body: "The release lunch is at noon." });
+  assert.deepEqual([...posted.notice.authors], ["bob"]);
+  assert.ok([...vault.files.keys()].some(file => file.endsWith(`/${posted.notice.id}.json`)), "the record is one file in the store");
+  for (const member of [alice, bob, carol]) await member.plugin.ingestNotices(member.login, member.api, { force: true });
+  const rows = member => member.plugin.activity(member.login).filter(row => row.kind === "message" || row.kind === "agent");
+  assert.deepEqual(rows(alice).map(row => [row.kind, row.reason, row.sender]), [["message", "notice-you", "bob"]]);
+  assert.equal(alice.plugin.delivery.receipt("alice", rows(alice)[0].id).status, "pending", "the next refresh raises its banner");
+  assert.deepEqual(rows(bob), []);
+  assert.deepEqual(rows(carol), []);
+  const board = bob.plugin.noticeBoard("bob");
+  assert.deepEqual(board.items.map(item => [item.mine, item.read]), [[true, true]]);
+  assert.deepEqual(alice.plugin.noticeBoard("alice").items.map(item => [item.mine, item.read, item.everyone]), [[false, false, false]]);
+});
+
+test("an agent's report to its operator is one agent row on every device of the account, its banner at once on the device that sent it", async () => {
+  const vault = memoryVault(), first = device("bob", vault), second = device("bob", vault);
+  const result = await first.plugin.request({ operation: "notify.notice", agent: { harness: "Claude Code", model: "Opus 5.5" }, body: "Finished the migration; please review.", key: "session-7:done" });
+  assert.equal(result.status, "pending");
+  const notice = first.plugin.noticeOf(result.notice) || (await first.plugin.notices({ force: true })).find(item => item.record.id === result.notice);
+  assert.deepEqual([...notice.record.authors], ["agent", "bob"]);
+  assert.deepEqual({ ...notice.record.agent }, { harness: "Claude Code", model: "Opus 5.5" });
+  await first.plugin.ingestNotices("bob", first.api, { force: true });
+  assert.equal(first.plugin.activity("bob").filter(row => row.kind === "agent").length, 1, "the device that sent it records one row, not two");
+  await second.plugin.ingestNotices("bob", second.api, { force: true });
+  const other = second.plugin.activity("bob").filter(row => row.kind === "agent");
+  assert.deepEqual(other.map(row => row.id), [result.id], "every device of the account derives the same row");
+  await assert.rejects(() => first.plugin.request({ operation: "notify.notice", body: "No agent named" }), /agent is required/);
+});
+
+test("a withdrawn notice leaves the recipients' Activity and the message board; only its sender may withdraw it", async () => {
+  const vault = memoryVault(), bob = device("bob", vault), alice = device("alice", vault);
+  const { notice } = await bob.plugin.postNotice({ to: ["*"], body: "Office closed on Friday." });
+  await alice.plugin.ingestNotices("alice", alice.api, { force: true });
+  assert.equal(alice.plugin.activity("alice").filter(row => row.kind === "message").length, 1);
+  await assert.rejects(() => alice.plugin.withdrawNotice(notice.id), /Only the member who sent/);
+  await bob.plugin.withdrawNotice(notice.id);
+  await alice.plugin.notices({ force: true });
+  alice.plugin.markRevision++;
+  assert.equal(alice.plugin.activity("alice").filter(row => row.kind === "message").length, 0);
+  assert.equal(alice.plugin.noticeBoard("alice").items.length, 0);
+});
+
+test("the plugin's notice methods are the module's, loaded on first use so the bundle does not evaluate them at start", () => {
+  const sandbox = loader.createSandbox(HOST), Notify = sandbox.require(src("plugin.js")), { NOTICE_METHODS } = sandbox.require(src("notices.js"));
+  for (const name of NOTICE_METHODS) assert.equal(typeof Notify.prototype[name], "function", name);
+});
