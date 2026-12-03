@@ -25,13 +25,20 @@ export const PLUGINS = Object.freeze([
 export const PROCESS_MODULES = Object.freeze({ 'orbit-personal': Object.freeze(['orbit-core/node/git-history.js']) });
 export const SHARED_COLLAB_MODULES = Object.freeze({
   'orbit-personal': Object.freeze([
+    'orbit-core/collab/agent-identity.js',
     'orbit-core/collab/changes-view.js',
     'orbit-core/collab/changes.js',
+    'orbit-core/collab/comment-anchor.js',
+    'orbit-core/collab/comment-origin.js',
+    'orbit-core/collab/comment-read-model.js',
+    'orbit-core/collab/comment-records.js',
+    'orbit-core/collab/comment-selector.js',
     'orbit-core/collab/editing.js',
     'orbit-core/collab/excerpt.js',
     'orbit-core/collab/flash.js',
     'orbit-core/collab/person-style.js',
     'orbit-core/collab/reveal.js',
+    'orbit-core/collab/structure.js',
     'orbit-core/collab/ui-kit.js',
   ]),
 });

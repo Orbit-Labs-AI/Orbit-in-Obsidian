@@ -23,9 +23,10 @@ const PLACES = Object.freeze({
   history: `${ROOT}/data/history`,
   explorer: `${ROOT}/data/explorer`,
   state: `${ROOT}/data/state`,
+  comments: `${ROOT}/data/comments`,
 });
-const FOLDERS = Object.freeze(["root", "canvases", "data", "history", "explorer", "state"]);
-const MONTHLY = Object.freeze(["history", "explorer"]);
+const FOLDERS = Object.freeze(["root", "canvases", "data", "history", "explorer", "state", "comments"]);
+const MONTHLY = Object.freeze(["history", "explorer", "comments"]);
 const has = (object, key) => typeof key === "string" && Object.prototype.hasOwnProperty.call(object, key);
 
 function place(key) {

@@ -8,10 +8,10 @@ Orbit Personal serves one person in their own vault. Every task, every review an
 
 - **No people.** No account, login, member, author, assignee, owner, creator, editor, reviewer list, permission, admin or maintainer: not in the interface, not in a file the plugins write, not in a request an agent sends.
 - **No `@`.** An `@name` in a note is plain text. Nothing parses, highlights, completes or stores mentions.
-- **No team features.** No decisions or votes, no comments or discussion threads, no posts, no team settings, no device readiness, no folder owners, no member folders, no releases, no sync engine, no Git.
+- **No team features.** No decisions or votes, no discussion threads of a team, no posts, no team settings, no device readiness, no folder owners, no member folders, no releases, no sync engine. Comments on the person's own notes (see [Comments](#comments)) are the one exception, from 0.1.0; Git is only read, by the history page.
 - **No team wording.** No interface text, generated file or command says team, collaboration, member, assignee, owner, author, mention, permission, decision or vote (Chinese: 团队, 协作, 成员, 负责人, 所有者, 作者, 提及, 权限, 决策, 投票, 讨论, 分配, 与我相关). The one exception is the word comment (评论), which the comments on the person's own notes need (from 0.1.0); 讨论 stays banned.
 
-The code keeps no identity at all, not even a fixed one: there is no "current user" value to pass around, to write or to show.
+The code keeps no identity, with one exception: comment records name their writer as the Team's records do, with the fixed placeholder `me` for the person (the same in every vault; it names nobody and is never shown), so one read model serves both editions and records can move to a team vault later.
 
 ## Plugins
 
@@ -45,6 +45,7 @@ Orbit/
     state/<name>--<device>.json      what follows the person to their other devices: reminder receipts, read marks,
                                      snoozes, the last visit of the activity view
     state/whiteboard--<device>.jsonl whiteboard positions
+    comments/<YYYY-MM>/<event>.json  comments: one file per comment, reply or change, written once
 ```
 
 - A device writes only files that carry its own device ID, so two devices of the person never write the same file and a sync tool has nothing to merge. Readers combine the devices' files; the newest value wins.
@@ -70,6 +71,7 @@ Orbit/
 | `history` | `Orbit/data/history` |
 | `explorer` | `Orbit/data/explorer` |
 | `state` | `Orbit/data/state` |
+| `comments` | `Orbit/data/comments` |
 
 ## Tasks
 
@@ -133,7 +135,17 @@ The activity view has a second view, the statistics (动态 | 统计): a board o
 
 ## Agent requests
 
-`agent.mjs` sends one JSON request to the running plugins. Operations: `workspace.query`, `workspace.scan`, `task.create`, `task.update`, `task.toggle`, `task.link`, `task.unlink`, `scope.get`, `scope.set`, `reminders.list`, `review.list`, `review.get`, `review.request`, `review.revised`, `review.approve`, `review.changes`, `diagnostics.recent`, `diagnostics.stats`, `diagnostics.flush`, `maintenance.rebuild`, and Notify's `notify.review`, `notify.list`, `notify.read`, `notify.stats` (the statistics of 7, 30, 90 or 365 days, as the board reads them).
+`agent.mjs` sends one JSON request to the running plugins. Operations: `comment.threads`, `comment.thread`, `comment.select`, `comment.post`, `comment.reply`, `comment.state` (see [Comments](#comments)), `workspace.query`, `workspace.scan`, `task.create`, `task.update`, `task.toggle`, `task.link`, `task.unlink`, `scope.get`, `scope.set`, `reminders.list`, `review.list`, `review.get`, `review.request`, `review.revised`, `review.approve`, `review.changes`, `diagnostics.recent`, `diagnostics.stats`, `diagnostics.flush`, `maintenance.rebuild`, and Notify's `notify.review`, `notify.list`, `notify.read`, `notify.stats` (the statistics of 7, 30, 90 or 365 days, as the board reads them).
+
+## Comments
+
+The person comments on their own notes, and an agent comments, answers and resolves for the person. Each comment, reply and change is one JSON file, written once and never changed: `Orbit/data/comments/<YYYY-MM>/<event>.json` with `{schema: 1, id, entity: "comment", entityId, at, parents, patch}` (`plugins/orbit-personal/src/comment-store.js`). A device only adds files, so Obsidian Sync and Git never merge one; a temporary dot file, renamed into place, keeps a half-written file out of every reader.
+
+- **Records.** The events of a comment fold into the record that Orbit Collab's read model reads (`orbit-core/collab/comment-read-model.js`): `values` with the fields of Collab's one comment format (`documentId`, `parentId`, `anchor`, `text`, `resolved`, `deleted`, `authors`, `agent`, `origin`, `range`), `history`, `heads` and `conflicts`. A thread's first comment holds the anchor (the note and the passage), its range by both ends and, for a structure, its fingerprint; every comment and reply holds its origin (the version of the note, SHA-256 and Git blob ID, and the passage as it stood). The shared validators check every file; a file that does not validate, or one of a newer build, is set aside and the rest loads.
+- **Writers.** `authors` is `["me"]` for the person and `["agent", "me"]` with `agent: {harness, model}` for an agent; a comment keeps the writers of its creation, and each later change records its own. The person's comments show no writer; an agent's show the tags `@<Harness>/<Model>` and `@Agent`.
+- **Two devices.** Changes made at once on two devices both stay: the record has two heads, a field they set differently is a conflict, and the next change made over both heads settles it. A change whose earlier change has not arrived yet is held until it does.
+- **Notes.** A thread follows its note when Obsidian renames or moves it (one change per thread, written by the device that saw it). A note in a folder named archive, private, 归档 or 私有 takes no comments (the shared anchor's rule); a commented note moved there, deleted, or renamed outside Obsidian leaves its threads untouched at their last place, marked as a note that is gone; a note that comes back to that place has them again. Nothing removes comments by itself, and the 24-month rule of device history does not apply: comments are the person's writing.
+- **Agents** use `comment.threads`, `comment.thread`, `comment.select`, `comment.post`, `comment.reply` and `comment.state` with the parameters and answers of Orbit Collab, so one agent works in both editions. `agent` is required to write; the writers are never taken from the request; `author` is not a filter (one person).
 
 ## History of a note
 
@@ -181,4 +193,4 @@ The installer replaces the plugin folder `orbit-identity` by `orbit-personal` an
 - `onload` registers and awaits at most one batch of reads; a view paints in `onOpen` and loads afterwards; work after the layout is ready goes through the startup scheduler; a busy control goes through `runBusy`, a load through the shared load state.
 - Interface text goes through `t()` (`orbit-core/runtime/i18n.js`) with the English text as key and the Chinese text in `orbit-core/locales/personal/` (and the shared catalogs it includes). A catalog holds only keys the code uses.
 - A background failure becomes a status issue of the record service or a diagnostics record, never a popup.
-- Derived from Orbit Collab 0.1.0-dev.6 (`orbit-collab` commit `7f999be`). Shared code lives in `orbit-core/` and comes from Orbit Collab's tree with `npm run sync:core`. A bundle carries no module of `orbit-core/collab/` or `orbit-core/locales/collab/` except those that `SHARED_COLLAB_MODULES` in `build.mjs` lists for it, each free of people (today the history page of `orbit-personal`: `changes`, `changes-view`, `editing`, `excerpt`, `flash`, `person-style`, `reveal`, `ui-kit`); a change of that list is a change of this document.
+- Derived from Orbit Collab 0.1.0-dev.6 (`orbit-collab` commit `7f999be`). Shared code lives in `orbit-core/` and comes from Orbit Collab's tree with `npm run sync:core`. A bundle carries no module of `orbit-core/collab/` or `orbit-core/locales/collab/` except those that `SHARED_COLLAB_MODULES` in `build.mjs` lists for it, each free of people (today, in `orbit-personal`, the history page's `changes`, `changes-view`, `editing`, `excerpt`, `flash`, `person-style`, `reveal`, `ui-kit` and the comments' `agent-identity`, `comment-anchor`, `comment-origin`, `comment-read-model`, `comment-records`, `comment-selector`, `structure`); a change of that list is a change of this document.

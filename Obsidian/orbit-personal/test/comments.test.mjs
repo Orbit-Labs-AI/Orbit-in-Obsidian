@@ -1,0 +1,196 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { requireWithObsidian } from "./helpers/obsidian.mjs";
+import { memoryApp, recordPlugin } from "./helpers/memory-vault.mjs";
+
+const require = requireWithObsidian(import.meta.url);
+const { CommentService } = require("../plugins/orbit-personal/src/comment-service.js");
+const { CommentStore, fold, validateEvent } = require("../plugins/orbit-personal/src/comment-store.js");
+
+const AGENT = Object.freeze({ harness: "Claude Code", model: "Opus 5.5" });
+const NOTE = "Notes/Plan.md";
+const TEXT = "# Plan\n\nFirst paragraph about the budget.\n\nSecond paragraph about the timeline.\n\n## Risks\n\n- Late delivery\n- Missing data\n\n```js\nconst x = 1;\n```\n\n$$\nE = mc^2\n$$\n\n![[diagram.png]]\n";
+
+function setup({ files = { [NOTE]: TEXT }, clock = Date.UTC(2026, 11, 3, 10) } = {}) {
+  const app = memoryApp();
+  app.vault.adapter.rename = async (from, to) => { app.files.set(to, app.files.get(from)); app.files.delete(from); };
+  for (const [path, text] of Object.entries(files)) app.put(path, text);
+  const plugin = recordPlugin(app);
+  let now = clock;
+  const service = new CommentService(plugin);
+  service.store.now = () => new Date(now += 1000);
+  return { app, plugin, service, events: () => [...app.files.keys()].filter(path => path.startsWith("Orbit/data/comments/")) };
+}
+const codeOf = async promise => { try { await promise; return "resolved"; } catch (error) { return error.code || error.message; } };
+
+describe("comments in Orbit Personal: the agent interface", () => {
+  it("posts on a passage across paragraphs and headings, as the agent for the person, with the record holding the authors", async () => {
+    const { app, service, events } = setup();
+    await service.start();
+    const thread = await service.request("comment.post", { path: NOTE, selector: { start: { quote: "First paragraph" }, end: { quote: "- Late delivery" } }, text: "Is the budget final?", agent: AGENT });
+    assert.equal(thread.path, NOTE);
+    assert.equal(thread.state, "open");
+    assert.equal(thread.anchor.status, "attached");
+    assert.deepEqual([thread.anchor.startLine, thread.anchor.endLine], [3, 9]);
+    assert.ok(thread.anchor.headings.length === 0 || Array.isArray(thread.anchor.headings));
+    const [comment] = thread.comments;
+    assert.deepEqual(comment.authors, ["agent", "me"]);
+    assert.deepEqual(comment.agent, AGENT);
+    assert.equal(comment.body, "Is the budget final?");
+    assert.equal(comment.origin.recorded, true);
+    assert.match(comment.origin.version.blob, /^[0-9a-f]{40}$/);
+    assert.match(comment.origin.version.hash, /^[0-9a-f]{64}$/);
+    const written = events();
+    assert.equal(written.length, 1);
+    assert.match(written[0], /^Orbit\/data\/comments\/2026-12\/[0-9a-f-]{36}\.json$/);
+    const record = JSON.parse(app.files.get(written[0]));
+    assert.deepEqual(Object.keys(record).sort(), ["at", "entity", "entityId", "id", "parents", "patch", "schema"]);
+    assert.deepEqual(record.patch.authors, ["agent", "me"]);
+    assert.equal("actor" in record || "owner" in record.patch, false);
+    assert.equal([...app.files.keys()].some(path => path.endsWith(".part")), false);
+  });
+
+  it("comments on an image, a formula and a code block as whole structures, and on the whole note", async () => {
+    const { service } = setup();
+    await service.start();
+    for (const [kind, block] of [["code", "code"], ["math", "math"], ["embed", "embed"]]) {
+      const thread = await service.request("comment.post", { path: NOTE, selector: { block: { kind } }, text: `About the ${kind}.`, agent: AGENT });
+      assert.equal(thread.anchor.mode, "structure", kind);
+      assert.equal(thread.anchor.block, block, kind);
+    }
+    const whole = await service.request("comment.post", { path: NOTE, selector: { document: true }, text: "Overall fine.", agent: AGENT });
+    assert.equal(whole.anchor.mode, "document");
+  });
+
+  it("replies, resolves, reopens and deletes with expectedHeads, and refuses stale heads, a resolved thread and chosen authors", async () => {
+    const { service } = setup();
+    await service.start();
+    const thread = await service.request("comment.post", { path: NOTE, selector: { quote: "Second paragraph" }, text: "Timeline?", agent: AGENT });
+    const rootHeads = thread.comments[0].heads;
+    const replied = await service.request("comment.reply", { threadId: thread.id, text: "Two weeks.", agent: AGENT, expectedHeads: rootHeads });
+    assert.equal(replied.comments.length, 2);
+    assert.deepEqual(replied.comments[1].authors, ["agent", "me"]);
+    assert.equal(replied.comments[1].origin.state, "range");
+    assert.equal(await codeOf(service.request("comment.reply", { threadId: thread.id, text: "Again", agent: AGENT, expectedHeads: ["00000000-0000-4000-8000-000000000000"] })), "CONFLICT");
+    const resolved = await service.request("comment.state", { id: thread.id, resolved: true, agent: AGENT, expectedHeads: replied.comments[0].heads });
+    assert.equal(resolved.state, "resolved");
+    assert.deepEqual(resolved.comments[0].authors, ["agent", "me"]);
+    assert.deepEqual(resolved.comments[0].changes.map(change => [change.to, change.authors, change.agent]), [["resolved", ["agent", "me"], AGENT]]);
+    assert.equal(await codeOf(service.request("comment.reply", { threadId: thread.id, text: "Late", agent: AGENT, expectedHeads: resolved.comments[0].heads })), "CONFLICT");
+    const reopened = await service.request("comment.state", { id: thread.id, resolved: false, agent: AGENT, expectedHeads: resolved.comments[0].heads });
+    assert.equal(reopened.state, "open");
+    const deleted = await service.request("comment.state", { id: reopened.comments[1].id, deleted: true, agent: AGENT, expectedHeads: reopened.comments[1].heads });
+    assert.equal(deleted.comments[1].deleted, true);
+    assert.equal(deleted.comments[1].body, "");
+    for (const key of ["authors", "author", "actor", "owner"]) assert.equal(await codeOf(service.request("comment.post", { path: NOTE, selector: { quote: "Plan" }, text: "x", agent: AGENT, [key]: ["me"] })), "INVALID_ARGUMENT", key);
+    assert.equal(await codeOf(service.request("comment.post", { path: NOTE, selector: { quote: "Plan" }, text: "x" })), "INVALID_ARGUMENT");
+    assert.equal(await codeOf(service.request("comment.state", { id: thread.id, resolved: true, deleted: true, agent: AGENT, expectedHeads: [] })), "INVALID_ARGUMENT");
+    assert.equal(await codeOf(service.request("comment.post", { path: NOTE, selector: { quote: "Plan" }, text: "x", agent: AGENT, colour: "red" })), "INVALID_ARGUMENT");
+    assert.equal(await codeOf(service.request("comment.threads", { author: "me" })), "INVALID_ARGUMENT");
+    assert.equal(await codeOf(service.request("comment.post", { path: "Missing.md", selector: { document: true }, text: "x", agent: AGENT })), "NOT_FOUND");
+  });
+
+  it("selects without writing, and refuses an ambiguous selector with its candidates", async () => {
+    const { service, events } = setup({ files: { [NOTE]: "# A\n\nsame words here\n\nsame words here\n" } });
+    await service.start();
+    const picked = await service.request("comment.select", { path: NOTE, selector: { quote: "same words", occurrence: 2 } });
+    assert.deepEqual([picked.startLine, picked.endLine, picked.quote], [5, 5, "same words"]);
+    let error = null;
+    try { await service.request("comment.select", { path: NOTE, selector: { quote: "same words" } }); } catch (caught) { error = caught; }
+    assert.equal(error?.code, "ORBIT_COMMENT_SELECTOR_AMBIGUOUS");
+    assert.match(error.message, /Candidates: \[/);
+    assert.equal(events().length, 0);
+  });
+
+  it("reads threads by note, state and writer, page by page, newest activity first", async () => {
+    const { service } = setup({ files: { [NOTE]: TEXT, "Other.md": "# Other\n\nText.\n" } });
+    await service.start();
+    const first = await service.request("comment.post", { path: NOTE, selector: { quote: "budget" }, text: "1", agent: AGENT });
+    await service.request("comment.post", { path: "Other.md", selector: { quote: "Text." }, text: "2", agent: AGENT });
+    await service.request("comment.post", { path: NOTE, selector: { quote: "timeline" }, text: "3", agent: AGENT });
+    await service.request("comment.state", { id: first.id, resolved: true, agent: AGENT, expectedHeads: first.comments[0].heads });
+    const page1 = await service.request("comment.threads", { limit: 2 });
+    assert.equal(page1.total, 3);
+    assert.equal(page1.threads.length, 2);
+    const page2 = await service.request("comment.threads", { limit: 2, cursor: page1.next });
+    assert.equal(page2.threads.length, 1);
+    assert.equal(new Set([...page1.threads, ...page2.threads].map(thread => thread.id)).size, 3);
+    assert.equal((await service.request("comment.threads", { path: NOTE })).total, 2);
+    assert.equal((await service.request("comment.threads", { state: "resolved" })).total, 1);
+    assert.equal((await service.request("comment.threads", { writer: "human" })).total, 0);
+    assert.equal((await service.request("comment.threads", { writer: "agent" })).total, 3);
+    assert.equal((await service.request("comment.thread", { id: first.id })).thread.id, first.id);
+  });
+});
+
+describe("comments in Orbit Personal: the store", () => {
+  it("follows a renamed note and keeps the threads of a note that is gone", async () => {
+    const { app, service } = setup();
+    await service.start();
+    const thread = await service.request("comment.post", { path: NOTE, selector: { quote: "budget" }, text: "?", agent: AGENT });
+    app.put("Done/Plan.md", app.files.get(NOTE)); await app.vault.delete(app.vault.getAbstractFileByPath(NOTE));
+    assert.equal(await service.moved({ path: "Done/Plan.md" }, NOTE), 1);
+    const after = await service.thread(thread.id);
+    assert.equal(after.path, "Done/Plan.md");
+    assert.equal(after.anchor.status, "attached");
+    assert.deepEqual(after.comments[0].changes.map(change => change.to), ["reanchored"]);
+    app.put("Archive/Plan.md", app.files.get("Done/Plan.md")); await app.vault.delete(app.vault.getAbstractFileByPath("Done/Plan.md"));
+    assert.equal(await service.moved({ path: "Archive/Plan.md" }, "Done/Plan.md"), 0);
+    const gone = await service.thread(thread.id);
+    assert.equal(gone.path, "Done/Plan.md");
+    assert.equal(gone.document.state, "deleted");
+    assert.equal(gone.anchor.detached, true);
+    assert.equal(await codeOf(service.request("comment.post", { path: "Archive/Plan.md", selector: { quote: "budget" }, text: "x", agent: AGENT })), "HIDDEN_PATH");
+  });
+
+  it("converges when two devices write at once and exchange their files in either order", async () => {
+    const one = setup(), two = setup();
+    await one.service.start();
+    const thread = await one.service.request("comment.post", { path: NOTE, selector: { quote: "budget" }, text: "Start", agent: AGENT });
+    for (const path of one.events()) two.app.files.set(path, one.app.files.get(path));
+    await two.service.start();
+    const heads = (await two.service.thread(thread.id)).comments[0].heads;
+    await one.service.request("comment.reply", { threadId: thread.id, text: "From one", agent: AGENT, expectedHeads: heads });
+    await two.service.request("comment.state", { id: thread.id, resolved: true, agent: AGENT, expectedHeads: heads });
+    const copy = (from, to) => { for (const path of from.events()) if (!to.app.files.has(path)) to.app.files.set(path, from.app.files.get(path)); };
+    copy(one, two); copy(two, one);
+    const reread = async side => { const store = new CommentStore(side.app); await store.load(); return store; };
+    const [a, b] = await Promise.all([reread(one), reread(two)]);
+    const summary = store => store.list().map(record => [record.id, record.heads.join(","), JSON.stringify(record.values), JSON.stringify(record.conflicts)]).sort();
+    assert.deepEqual(summary(a), summary(b));
+    assert.equal(a.list().length, 2);
+    assert.equal(a.get(thread.id).values.resolved, true);
+  });
+
+  it("marks a field that two devices changed to different values as a conflict, and a change over both heads resolves it", () => {
+    const at = minute => new Date(Date.UTC(2026, 11, 3, 10, minute)).toISOString();
+    const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", anchor = { kind: "document", path: NOTE, documentKey: "", documentHash: "a".repeat(64), textHash: "a".repeat(64), from: 0, to: 0, quote: "", prefix: "", suffix: "" };
+    const origin = { version: { hash: "b".repeat(64), blob: "c".repeat(40) }, state: "document", quote: "", length: 0, from: 0, to: 0, line: 0, endLine: 0, headings: [], block: "document" };
+    const genesis = { schema: 1, id: "10000000-0000-4000-8000-000000000001", entity: "comment", entityId: id, at: at(0), parents: [], patch: { documentId: id, text: "Hello", resolved: false, deleted: false, anchor, origin, authors: ["me"] } };
+    const left = { schema: 1, id: "10000000-0000-4000-8000-000000000002", entity: "comment", entityId: id, at: at(1), parents: [genesis.id], patch: { text: "Left", authors: ["me"] } };
+    const right = { schema: 1, id: "10000000-0000-4000-8000-000000000003", entity: "comment", entityId: id, at: at(2), parents: [genesis.id], patch: { text: "Right", authors: ["me"] } };
+    for (const event of [genesis, left, right]) validateEvent(event);
+    const split = fold(id, [right, genesis, left]);
+    assert.deepEqual(split.heads, [left.id, right.id].sort());
+    assert.deepEqual(split.conflicts.text, ["Left", "Right"]);
+    const merge = { schema: 1, id: "10000000-0000-4000-8000-000000000004", entity: "comment", entityId: id, at: at(3), parents: [left.id, right.id], patch: { text: "Merged", authors: ["me"] } };
+    const joined = fold(id, [genesis, left, right, merge]);
+    assert.deepEqual(joined.heads, [merge.id]);
+    assert.deepEqual(joined.conflicts, {});
+    assert.equal(joined.values.text, "Merged");
+    assert.equal(fold(id, [genesis, merge]).held, "missing-parent");
+  });
+
+  it("sets aside a broken file or one of a newer build and loads every other record", async () => {
+    const { app, service } = setup();
+    await service.start();
+    const thread = await service.request("comment.post", { path: NOTE, selector: { quote: "budget" }, text: "Kept", agent: AGENT });
+    app.files.set("Orbit/data/comments/2026-12/20000000-0000-4000-8000-000000000001.json", "{ not json");
+    app.files.set("Orbit/data/comments/2026-12/20000000-0000-4000-8000-000000000002.json", JSON.stringify({ schema: 2, id: "20000000-0000-4000-8000-000000000002" }));
+    app.files.set("Orbit/data/comments/2026-12/notes.txt", "stray");
+    const fresh = new CommentService(recordPlugin(app));
+    await fresh.start();
+    assert.equal((await fresh.thread(thread.id)).comments[0].body, "Kept");
+    assert.deepEqual(fresh.setAside().map(item => item.reason).sort(), ["INVALID_EVENT", "NEWER_BUILD"]);
+  });
+});

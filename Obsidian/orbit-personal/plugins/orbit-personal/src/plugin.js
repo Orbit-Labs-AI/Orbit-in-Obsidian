@@ -17,6 +17,7 @@ const { PersonalSettingsTab } = require("./settings-tab");
 const { releaseKitStyles } = require("../../../../orbit-core/ui/kit-styles");
 const changes = require("../../../../orbit-core/collab/changes");
 const { historyCapability } = require("./history-source");
+const { CommentService } = require("./comment-service");
 const maintenance = () => require("./maintenance");
 
 registerCatalogs([
@@ -77,6 +78,7 @@ class OrbitPersonalPlugin extends Plugin {
     this.configureDiagnostics();
 
     this.workspaceService = new WorkspaceService(this);
+    this.commentService = new CommentService(this);
     this.reminderService = new ReminderService(this);
     this.reviewService = new ReviewService(this);
     this.api = this.createApi();
@@ -96,7 +98,7 @@ class OrbitPersonalPlugin extends Plugin {
           preferences: () => this.preferences(),
           properties: this.api.properties,
         },
-        changes: historyCapability(),
+        changes: historyCapability({ threads: path => this.commentService.pathThreads(path), reveal: request => this.commentService.reveal(request) }),
       },
     });
     changes.registerChangesView(this);
@@ -116,6 +118,14 @@ class OrbitPersonalPlugin extends Plugin {
       if (this.disposed || this.layoutReady) return;
       this.layoutReady = true;
       for (const name of ["create", "delete", "rename"]) this.registerEvent(this.app.vault.on(name, (file, oldPath) => this.forgetPathChecks(file?.path, oldPath)));
+      this.registerEvent(this.app.vault.on("create", file => { void this.commentService.store.fileChanged(file?.path); }));
+      this.registerEvent(this.app.vault.on("modify", file => { void this.commentService.store.fileChanged(file?.path, false, { reread: true }); }));
+      this.registerEvent(this.app.vault.on("delete", file => { void this.commentService.store.fileChanged(file?.path, true); }));
+      this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
+        void this.commentService.store.fileChanged(oldPath, true).then(() => this.commentService.store.fileChanged(file?.path));
+        void this.commentService.moved(file, oldPath).catch(error => this.logger?.warn?.("comments.move-failed", { error: error?.name || "Error" }));
+      }));
+      void this.commentService.start().catch(error => this.logger?.warn?.("comments.load-failed", { error: error?.name || "Error" }));
       this.registerEvent(this.app.workspace.on("orbit-workspace:changed", () => this.quarantineIssue()));
       this.textWidth?.start();
       void this.start();
@@ -235,6 +245,14 @@ class OrbitPersonalPlugin extends Plugin {
       get: (kind, id) => kind === "task" ? this.workspaceService.get(id) : undefined,
       list: kind => kind === "task" ? this.workspaceService.list() : [],
     };
+    const comments = Object.freeze({ version: 1,
+      threads: filters => this.commentService.threads(filters),
+      thread: id => this.commentService.thread(id),
+      pathThreads: path => this.commentService.pathThreads(path),
+      threadsRevision: () => this.commentService.threadsRevision(),
+      reveal: request => this.commentService.reveal(request),
+      subscribe: listener => this.commentService.subscribe(listener) });
+    Object.defineProperty(api, "comments", { enumerable: true, get: () => this.disposed ? null : comments });
     Object.defineProperty(api, "reviews", { enumerable: true, get: () => this.disposed ? null : reviews });
     return Object.freeze(api);
   }
@@ -318,6 +336,8 @@ class OrbitPersonalPlugin extends Plugin {
       }
       case "diagnostics.flush": return { written: await sinkOf(this.app).flush() };
       case "maintenance.rebuild": return maintenance().rebuild(this);
+      case "comment.threads": case "comment.thread": case "comment.select": case "comment.post": case "comment.reply": case "comment.state":
+        return this.commentService.request(operation, args);
       default: throw new Error(t("Unknown request operation."));
     }
   }
@@ -488,6 +508,7 @@ class OrbitPersonalPlugin extends Plugin {
     this.reminderService?.dispose();
     this.workspaceService?.dispose();
     this.reviewService?.dispose?.();
+    this.commentService?.dispose();
     for (const dialog of [...this.dialogs]) dialog.close();
     this.listeners.clear();
     this.statusEl?.remove();
