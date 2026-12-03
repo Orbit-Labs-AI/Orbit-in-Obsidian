@@ -745,7 +745,7 @@ function exemptOf(graph, roots) {
 }
 
 function signersResult(fields = {}) {
-  return { active: false, compromised: false, ambiguous: false, state: "inactive", text: "", path: null, since: null, roots: [], ignored: [], pin: null, how: "", fingerprints: [], candidates: [], ...fields };
+  return { active: false, compromised: false, ambiguous: false, state: "inactive", text: "", path: null, since: null, roots: [], ignored: [], pin: null, how: "", fingerprints: [], candidates: [], basis: "-", ...fields };
 }
 
 async function signerVersionTexts(git, path, ordered) {
@@ -861,19 +861,20 @@ async function loadSigners(git, maintainers, members = [], options = {}) {
   const headTree = headState ? await loadHeadTree(git, headState) : null;
   let graph = null;
   try { graph = headState ? await loadHistoryGraph(git, headState, prefixDirsForOptions(options)) : null; } catch { graph = null; }
-  let result = signersResult({ pin: pin && !pin.unreadable && !pin.commit ? { root: "", commit: "", fingerprints: [...pin.fingerprints] } : null });
+  const basis = pinKeyOf(pin);
+  let result = signersResult({ basis, pin: pin && !pin.unreadable && !pin.commit ? { root: "", commit: "", fingerprints: [...pin.fingerprints] } : null });
   for (const path of candidates) {
     let commits;
     try { commits = await historyForPath(git, path, members, headState, options); } catch { commits = []; }
     if (!commits.length) continue;
-    if (!graph) { result = signersResult({ active: true, compromised: true, state: "unreadable", path }); break; }
+    if (!graph) { result = signersResult({ basis, active: true, compromised: true, state: "unreadable", path }); break; }
     let judged;
     try { judged = await judgeSigners(git, graph, path, commits, headTree?.get(path), { authority, pin, undecided }); }
-    catch { result = signersResult({ active: true, compromised: true, state: "unreadable", path }); break; }
+    catch { result = signersResult({ basis, active: true, compromised: true, state: "unreadable", path }); break; }
     if (judged.state === "pinned") {
       const text = judged.textOf(judged.tip) || "";
       result = signersResult({
-        active: Boolean(text), state: "pinned", how: judged.how, text, path, since: judged.root, roots: judged.roots, ignored: judged.ignored,
+        basis, active: Boolean(text), state: "pinned", how: judged.how, text, path, since: judged.root, roots: judged.roots, ignored: judged.ignored,
         pin: { root: judged.root, commit: judged.tip.sha, fingerprints: signerFingerprints(text) }, fingerprints: signerFingerprints(text),
         candidates: await describeSignerCommits(git, judged.offer, judged.textOf),
       });
@@ -881,7 +882,7 @@ async function loadSigners(git, maintainers, members = [], options = {}) {
     }
     if (judged.found) {
       result = signersResult({
-        active: true, ambiguous: true, state: judged.state, path, roots: judged.roots, pin: result.pin,
+        basis, active: true, ambiguous: true, state: judged.state, path, roots: judged.roots, pin: result.pin,
         candidates: await describeSignerCommits(git, judged.choices, judged.textOf),
       });
       break;
@@ -1204,6 +1205,7 @@ module.exports = {
   verifyCommitSignature,
   signedSinceExempt,
   normalizePin,
+  pinKeyOf,
   normalizeFingerprint,
   signerFingerprints,
   principalBinds,

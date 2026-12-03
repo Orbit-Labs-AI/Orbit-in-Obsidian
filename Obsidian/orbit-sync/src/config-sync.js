@@ -285,6 +285,7 @@ class ConfigSync {
   }
   async noteSigners(signers) {
     if (!signers || typeof signers !== "object") return;
+    if (typeof signers.basis === "string" && signers.basis !== trust.pinKeyOf(trust.normalizePin(this.signersPin))) return;
     this.signersView = signers;
     const pin = signers.pin, prev = this.signersPin;
     if (signers.state === "pinned" && pin?.commit && !prev?.unreadable

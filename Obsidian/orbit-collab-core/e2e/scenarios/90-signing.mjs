@@ -185,7 +185,8 @@ export default {
       await setShowHidden(maint, start);
       const pushed = await until(async () => { await syncNow(maint); const shared = JSON.parse((await remoteHas(ctx, SETTINGS)) || 'null'); return shared?.showHidden === start && !shared.forged; });
       const info = await remoteInfo(ctx, allowed, SETTINGS);
-      ctx.check('maint still signs and pushes after the forged removal', Boolean(pushed) && info.split('|')[2] === 'G', info);
+      const status = pushed ? null : await maint.eval(() => { const s = window.app.plugins.plugins['orbit-sync'].api.status(); return { state: s.state, message: s.message, detail: s.detail, skipped: s.skipped }; });
+      ctx.check('maint still signs and pushes after the forged removal', Boolean(pushed) && info.split('|')[2] === 'G', { info, status });
       const next = await lastTouch(ctx, SETTINGS);
       await arrives(ctx, bob1, ctx.device('bob1'), next);
       const verdict = await trustOf(bob1, SETTINGS);

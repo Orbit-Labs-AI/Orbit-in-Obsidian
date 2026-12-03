@@ -630,6 +630,8 @@ test("REV-1: a device keeps its pin in its own Git folder, logs only fingerprint
     assert.deepEqual(resolved.fingerprints, [await fingerprint(maintKey)]);
     assert.equal(JSON.parse(freshStore.get("orbit-sync/signers-pin.json")).commit, activation, "the fingerprint resolves to the activation and is kept as its commit");
     assert.equal(fresh.problems.has("signers"), false);
+    await fresh.noteSigners({ ...resolved, state: "pinned", basis: "-", pin: { root: forged, commit: forged, fingerprints: [await fingerprint(bobKey)] } });
+    assert.equal(JSON.parse(freshStore.get("orbit-sync/signers-pin.json")).commit, activation, "a verdict computed under an earlier pin never overwrites the member's choice");
   } finally { restore(); s.cleanup(); }
 });
 
