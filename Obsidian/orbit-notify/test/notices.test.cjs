@@ -89,10 +89,30 @@ test("a withdrawn notice leaves the recipients' Activity and the message board; 
   assert.equal(alice.plugin.activity("alice").filter(row => row.kind === "message").length, 1);
   await assert.rejects(() => alice.plugin.withdrawNotice(notice.id), /Only the member who sent/);
   await bob.plugin.withdrawNotice(notice.id);
+  assert.equal(bob.plugin.noticeBoard("bob").items.length, 0, "the sender's own board drops it at once");
   await alice.plugin.notices({ force: true });
-  alice.plugin.markRevision++;
   assert.equal(alice.plugin.activity("alice").filter(row => row.kind === "message").length, 0);
   assert.equal(alice.plugin.noticeBoard("alice").items.length, 0);
+});
+
+test("a notice withdrawn on another device leaves the open Activity and the message board at the next read of the notices, without reopening the view (qa-26)", async () => {
+  const vault = memoryVault(), bob = device("bob", vault), alice = device("alice", vault);
+  const { notice } = await bob.plugin.postNotice({ to: ["*"], body: "Office closed on Friday." });
+  await alice.plugin.ingestNotices("alice", alice.api, { force: true });
+  const shown = () => alice.plugin.activity("alice").filter(row => row.kind === "message").length;
+  assert.equal(shown(), 1);
+  assert.equal(alice.plugin.noticeBoard("alice").items.length, 1);
+  await bob.plugin.withdrawNotice(notice.id);
+  const revision = alice.plugin.markRevision;
+  alice.plugin.invalidateNotices();
+  await alice.plugin.ingestNotices("alice", alice.api);
+  assert.ok(alice.plugin.markRevision > revision, "reading a changed list of notices announces a change, so open views draw again");
+  assert.equal(shown(), 0);
+  assert.equal(alice.plugin.noticeBoard("alice").items.length, 0);
+  const steady = alice.plugin.markRevision;
+  alice.plugin.invalidateNotices();
+  await alice.plugin.ingestNotices("alice", alice.api);
+  assert.equal(alice.plugin.markRevision, steady, "an unchanged list announces nothing");
 });
 
 test("a notice read on the message board before its row reached the inbox stays read when the row arrives", async () => {
@@ -108,7 +128,33 @@ test("a notice read on the message board before its row reached the inbox stays 
   assert.equal(alice.plugin.activity("alice").find(row => row.id === item.row)?.read, true);
 });
 
+test("Notify declares notices to the lifecycle layer once, as messages that pages, tasks and decisions leave alone", async () => {
+  const vault = memoryVault(), bob = device("bob", vault), registered = [];
+  bob.api.references = { version: 1, register: provider => { registered.push(provider); return () => { registered.splice(registered.indexOf(provider), 1); }; },
+    declarations: () => registered.map(provider => ({ kind: provider.kind, category: provider.category, written: provider.written, follows: provider.follows })) };
+  await bob.plugin.postNotice({ to: ["alice"], body: "See the plan." });
+  bob.plugin.registerNoticeReferences();
+  bob.plugin.registerNoticeReferences();
+  assert.equal(registered.length, 1, "registered once");
+  assert.equal(registered[0].kind, "notice");
+  assert.deepEqual(Object.keys(registered[0].follows).sort(), ["archive", "delete", "rename", "restore"]);
+  await bob.plugin.notices({ force: true });
+  const records = registered[0].list({});
+  assert.equal(records.length, 1, "the provider lists the notices Notify has read");
+  assert.deepEqual([records[0].kind, records[0].owner, records[0].may.archive, records[0].people], ["notice", "bob", false, ["alice"]]);
+});
+
 test("the plugin's notice methods are the module's, loaded on first use so the bundle does not evaluate them at start", () => {
   const sandbox = loader.createSandbox(HOST), Notify = sandbox.require(src("plugin.js")), { NOTICE_METHODS } = sandbox.require(src("notices.js"));
   for (const name of NOTICE_METHODS) assert.equal(typeof Notify.prototype[name], "function", name);
+});
+
+test("qa-18: the refusals of notices carry the codes that the bridge reference documents", async () => {
+  const vault = memoryVault(), bob = device("bob", vault), alice = device("alice", vault);
+  const agent = { harness: "Claude Code", model: "Opus 5.5" };
+  await assert.rejects(() => bob.plugin.request({ operation: "notify.notice", agent, body: "" }), error => error.code === "INVALID_ARGUMENT");
+  const { notice } = await bob.plugin.postNotice({ to: ["*"], body: "Office closed on Friday." });
+  await assert.rejects(() => alice.plugin.request({ operation: "notify.withdraw", notice: notice.id }), error => error.code === "FORBIDDEN");
+  await assert.rejects(() => alice.plugin.request({ operation: "notify.withdraw", notice: "0b6f3c1e-8f2a-4c3d-9e4f-5a6b7c8d9e0f" }), error => error.code === "NOT_FOUND");
+  await bob.plugin.withdrawNotice(notice.id);
 });

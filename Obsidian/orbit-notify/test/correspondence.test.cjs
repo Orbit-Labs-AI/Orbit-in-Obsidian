@@ -36,6 +36,14 @@ test("a to-do whose task was completed elsewhere settles by itself: it leaves th
   assert.deepEqual(result.archived.map(row => [row.id, row.ended, row.settled]), [[done, "completed", true]]);
 });
 
+test("a vote archived by the action that answered it ends like a to-do that settled elsewhere: nothing waits, so there is nothing to restore", () => {
+  const voted = id("voted");
+  const store = marksStore({ [`s:${voted}`]: { kind: "decision", category: "vote", targetId: "d1", reason: "Your vote is requested" }, [`a:${voted}`]: 4000 });
+  const { lists: model, api } = lists({ store, records: { "decision:d1": { id: "d1", values: { status: "open" } } } });
+  const result = model.todoList([], api, READER, 10000, { record: false });
+  assert.deepEqual(result.archived.map(row => [row.id, row.archivedAt, row.settled]), [[voted, 4000, true]]);
+});
+
 test("a to-do whose task went to another assignee, or was submitted for acceptance, settles the same way", () => {
   const moved = id("moved"), submitted = id("submitted");
   const store = marksStore({ [`s:${moved}`]: { kind: "task", category: "assignment", targetId: "t1" }, [`s:${submitted}`]: { kind: "task", category: "assignment", targetId: "t2" } });

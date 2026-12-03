@@ -5,6 +5,9 @@ const BROADCAST_TOKENS = Object.freeze(["all", "所有人", "everyone"]);
 
 const CONTAINER_LEAD = /^(?:[ \t]{0,3}> ?)*(?:[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[[^\]]\][ \t]+)?)?/;
 const FENCE_MARK = /^[ \t]*(`{3,}|~{3,})(.*)$/;
+const VOTE_FENCE = /^(?:[ \t]{0,3}> ?)*[ \t]{0,3}(?:`{3,}|~{3,})[ \t]*orbit-decision(?![\w-])/;
+const voteFenceLine = line => VOTE_FENCE.test(String(line ?? ""));
+const ownVoteLine = text => String(text ?? "").split("\n").some((line, index) => index > 0 && voteFenceLine(line));
 const DISPLAY_MATH_OPEN = /^[ \t]*\$\$/;
 const PARAGRAPH_CHAR = "(?:(?!\\n[ \\t]*\\n|\\n[ \\t>]*(?:(?:[-*+]|\\d+[.)])[ \\t]+(?:\\[[^\\]]\\][ \\t]+)?)?(?:`{3}|~{3}))[\\s\\S])";
 const INLINE_LITERAL = new RegExp([
@@ -359,6 +362,8 @@ function replaceMentions(text, members, roster = []) {
 }
 
 module.exports = {
+  voteFenceLine,
+  ownVoteLine,
   BROADCAST_TOKENS,
   isBroadcastToken,
   loginList,

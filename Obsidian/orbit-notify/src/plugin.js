@@ -145,6 +145,14 @@ registerCatalogs([
   LOCAL_CATALOG,
 ]);
 const SNAPSHOT_MS = 30000;
+const THREAD_CACHE_MAX = 200, THREAD_WARM_MAX = 40, THREAD_WARM_MS = 300, DOCUMENT_STATES_MS = 60000;
+const documentState = () => require("../../orbit-core/collab/document-state");
+const NOTICE_REFERENCES = Object.freeze({ kind: "notice", category: "notifications", written: "person", follows: Object.freeze({
+  rename: "A notice keeps the pages, tasks and decisions it was sent with; Notify and Board open each page at its current path.",
+  archive: "A notice is a message, not part of a page: it stays when a page it names is archived.",
+  restore: "A notice does not change when a page it names comes back.",
+  delete: "As archive: the notice stays until it expires or its sender withdraws it.",
+}) });
 const IDENTITY_READY = "identity:reminders";
 const RIBBON_TITLE = "Orbit Notify";
 const QUIET_STORE_PLACES = new Set(["accounts", "devices", "anchors", "index", "conflicts", "boards", "diagnostics", "explorer", "history", "historyPacks", "reports", "catalog", "staging"]);
@@ -287,7 +295,10 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       markRead: (ids, read = true) => this.markReadIds(ids, read), archive: ids => this.archiveIds(ids), restore: ids => this.restoreIds(ids),
       actions: id => this.menuActions(id), runAction: (id, action) => this.runMenuAction(id, action),
       mentionTimes: ids => this.mentionTimes(ids),
+      heldPaths: () => { const actor = this.provider()?.getActor?.(); return actor && this.feed ? this.feed.heldPaths(actor) : []; },
       sections: () => this.sections(),
+      reviewRequests: () => this.sections()?.reviewRequests || [],
+      openReviewRequest: id => this.openReviewRequest(id),
       notices: () => this.noticeBoard(),
       postNotice: input => this.postNotice({ to: input?.to, title: input?.title, body: input?.body, paths: input?.paths, days: input?.days }),
       withdrawNotice: id => this.withdrawNotice(id),
@@ -365,6 +376,8 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     this.registerEvent(workspace.on("orbit-sync:pulled", info => { void this.onSyncPulled(info); }));
     this.register(changeBus(this.app).subscribe(["git.head"], detail => { void this.noteHeadMove(headMoveOf(detail)); }));
     this.registerEvent(workspace.on("orbit-sync:team-settings", () => this.settingsTab?.refreshTeam?.()));
+    this.registerEvent(workspace.on("orbit-references:changed", () => this.registerNoticeReferences()));
+    this.registerNoticeReferences();
     this.registerEvent(this.app.metadataCache.on("changed", (file, _data, cache) => {
       if (typeof file?.path !== "string" || protectedPath(file.path) || archivedPath(file.path, this.app) || !cache?.frontmatter) return;
       if (["origin", "orbit_kind", "Author"].some(key => Object.hasOwn(cache.frontmatter, key))) this.statsVersion = (this.statsVersion || 0) + 1;
@@ -767,7 +780,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const todoCounts = Object.fromEntries(TODO_SECTIONS.map(id => [id, 0])), activityCounts = Object.fromEntries(ACTIVITY_SECTIONS.map(id => [id, 0]));
     for (const row of todo) todoCounts[todoSection(row) || "tasks"] += 1;
     for (const entry of activity) if (!entry.read) activityCounts[activitySection(entry)] += 1;
-    const next = Object.freeze({ actor, todo: Object.freeze(todoCounts), activity: Object.freeze(activityCounts) });
+    const requests = Object.freeze(todo.filter(row => row.kind === PROVIDED_KIND && row.category === "review-request")
+      .map(row => Object.freeze({ id: row.id, title: row.title || "", reason: row.reason || "", sender: row.sender || "" })));
+    const next = Object.freeze({ actor, todo: Object.freeze(todoCounts), activity: Object.freeze(activityCounts), reviewRequests: requests });
     if (JSON.stringify(next) === JSON.stringify(this.sectionCounts || null)) return;
     this.sectionCounts = next;
     if (this.active) this.app.workspace.trigger("orbit-notify:counts", next);
@@ -775,6 +790,86 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
   sections() {
     const actor = this.provider()?.getActor?.();
     return actor && this.sectionCounts?.actor === actor ? this.sectionCounts : null;
+  }
+  commentsPluginApi() {
+    const api = this.app.plugins?.plugins?.["orbit-comments"]?.api;
+    return api?.version === 1 && typeof api.thread === "function" ? api : null;
+  }
+  threadCacheFor(api) {
+    let actor = "", revision = "";
+    try { actor = this.provider()?.getActor?.() || ""; } catch { actor = ""; }
+    try { revision = String(api.threadsRevision?.() ?? ""); } catch { revision = ""; }
+    if (!this.threadCache || this.threadCache.actor !== actor || this.threadCache.api !== api) this.threadCache = { actor, api, models: new Map(), pending: new Map() };
+    return { cache: this.threadCache, revision };
+  }
+  fetchThread(api, id) {
+    const { cache, revision } = this.threadCacheFor(api), running = cache.pending.get(id);
+    if (running) return running;
+    const job = { quiet: false, done: null };
+    job.done = Promise.resolve().then(() => api.thread(id)).then(model => model || null, () => null).then(model => {
+      if (cache.pending.get(id) === job) cache.pending.delete(id);
+      if (this.threadCache !== cache) return model;
+      const before = cache.models.get(id)?.model ?? null;
+      cache.models.delete(id); cache.models.set(id, { revision, model });
+      if (cache.models.size > THREAD_CACHE_MAX) cache.models.delete(cache.models.keys().next().value);
+      if (!job.quiet && JSON.stringify(before) !== JSON.stringify(model)) this.changed();
+      return model;
+    });
+    cache.pending.set(id, job);
+    return job;
+  }
+  commentThread(id) {
+    const api = this.commentsPluginApi();
+    if (!api || typeof id !== "string" || !id) return null;
+    const { cache, revision } = this.threadCacheFor(api), entry = cache.models.get(id);
+    if (!entry || entry.revision !== revision) this.fetchThread(api, id);
+    return entry?.model || null;
+  }
+  async warmCommentThreads(rows, { limit = THREAD_WARM_MAX, waitMs = THREAD_WARM_MS } = {}) {
+    const api = this.commentsPluginApi();
+    if (!api || !Array.isArray(rows)) return;
+    const { cache, revision } = this.threadCacheFor(api), ids = new Set();
+    for (const row of rows) {
+      if (ids.size >= limit) break;
+      if (row?.kind === "comment" && row.topicKind === "document" && typeof row.topicId === "string" && row.topicId) ids.add(row.topicId);
+    }
+    const jobs = [...ids].filter(id => cache.models.get(id)?.revision !== revision).map(id => this.fetchThread(api, id));
+    if (!jobs.length) return;
+    for (const job of jobs) job.quiet = true;
+    let timer = null;
+    await Promise.race([Promise.all(jobs.map(job => job.done)), new Promise(resolve => { timer = setTimeout(resolve, waitMs); })]);
+    clearTimeout(timer);
+    for (const job of jobs) job.quiet = false;
+  }
+  async replyToComment(row, text) {
+    const api = this.commentsPluginApi();
+    if (!api || typeof api.add !== "function") throw new Error("Enable Orbit Comments to reply.");
+    const thread = await api.thread(row.topicId), comment = thread?.comments?.find(item => item.id === row.commentId);
+    if (!thread || thread.deleted || !comment || comment.deleted) throw new Error("This comment is no longer available.");
+    let revision = null;
+    try { revision = this.provider()?.comments?.revision?.("document", row.topicId) || null; } catch { revision = null; }
+    let result;
+    try {
+      result = await api.add({ topicKind: "document", topicId: row.topicId, parentId: row.commentId, text, expectedTopicHeads: [...(revision?.expectedTopicHeads || thread.heads || [])], expectedParentHeads: [...(comment.heads || [])],
+        ...(typeof revision?.expectedSourceHash === "string" ? { expectedSourceHash: revision.expectedSourceHash } : {}) });
+    }
+    catch (error) { throw new Error(t("The reply was not sent. {reason}", { reason: t(String(error?.message || "")) }).trim()); }
+    this.markActivity((row.rows || [row]).map(item => item.id), true);
+    return result;
+  }
+  async openCommentThread(actor, row, api, event = null) {
+    const comments = this.commentsPluginApi();
+    if (typeof comments?.open !== "function") return this.openActivity(actor, row, api, event);
+    try { this.app.commands?.executeCommandById?.("orbit-comments:show-sidebar"); } catch {}
+    const result = await comments.open({ topicId: row.topicId, commentId: row.commentId });
+    this.markActivity((row.rows || [row]).map(item => item.id), true);
+    return result;
+  }
+  async openReviewRequest(id) {
+    const { api, actor, rows } = await this.snapshot();
+    const entry = rows.find(row => row.id === id && row.kind === PROVIDED_KIND && row.category === "review-request");
+    if (!entry) throw new Error("This review request is no longer waiting for you.");
+    return this.openProvided(actor, entry, api);
   }
   async refresh({ force = false, feed = true, releases = force } = {}) {
     if (!this.delivery) throw new Error(this.lastError || "Notification receipts are unavailable.");
@@ -953,7 +1048,40 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
       return api ? Boolean(api?.workspace?.allowedSource?.(path)) : (!inStore(path) && !hiddenPath(path) && !isPersonalTaskPath(path));
     } catch { return false; }
   }
+  registerNoticeReferences() {
+    if (!this.active) return;
+    let references = null;
+    try { references = this.app.plugins?.plugins?.["orbit-identity"]?.api?.references || null; } catch { references = null; }
+    if (references?.version !== 1 || typeof references.register !== "function") return;
+    try { if ((references.declarations?.() || []).some(entry => entry?.kind === NOTICE_REFERENCES.kind)) return; } catch { return; }
+    try { this.noticeReferences = references.register({ ...NOTICE_REFERENCES, list: () => this.noticeReferenceRecords() }); } catch { this.noticeReferences = null; }
+  }
+  noticeReferenceRecords() {
+    return (this.noticesMemo?.list || []).map(({ record }) => ({ kind: NOTICE_REFERENCES.kind, id: record.id, category: NOTICE_REFERENCES.category, title: record.title || "", owner: record.by,
+      people: (record.to || []).filter(login => login !== "*"), state: "active", written: "person", may: { keep: true, archive: false },
+      detail: { step: "none", paths: [...(record.paths || [])], tasks: [...(record.tasks || [])], decisions: [...(record.decisions || [])] } }));
+  }
+  heldHold(api, kind, id) {
+    if (!id || typeof api?.held !== "function") return "";
+    try { const entry = api.held(kind, id); return entry ? (entry.hold === "newer" ? "newer" : "held") : ""; } catch { return ""; }
+  }
+  documentStatesNow() {
+    const now = Date.now(), key = String(this.epoch), memo = this.documentStatesMemo;
+    if (memo?.key === key && now - memo.at < DOCUMENT_STATES_MS) return memo.states;
+    let states = null;
+    try { states = documentState().documentStates(this.app, { now }); } catch { states = null; }
+    this.documentStatesMemo = { key, at: now, states };
+    return states;
+  }
+  documentStateOf(path) {
+    if (typeof path !== "string" || !path) return null;
+    try {
+      const info = this.documentStatesNow()?.stateOf(path) || null;
+      return info && documentState().DOCUMENT_STATE_LOOKS[info.state] ? info : null;
+    } catch { return null; }
+  }
   gone(api, kind, id, missing, eventId) {
+    if (this.heldHold(api, kind, id)) return false;
     try { if (id && typeof api?.hidden === "function" && api.hidden(kind, id)) return true; } catch {}
     if (missing && id) { try { if (api?.isCold?.(kind, id) === true) return false; } catch {} }
     return Boolean(missing && eventId && this.deleted(eventId));
@@ -963,9 +1091,9 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     catch { return true; }
   }
   target(row, api) {
-    const page = (path, line = 0) => ({ kind: "page", path, line, title: path ? basename(path) : "", unavailable: !path || !this.allowed(path, api) || !this.app.vault.getAbstractFileByPath(path) });
-    const task = id => { const found = record(api, "task", id); return { kind: "task", id, title: found?.values?.title || "", path: found?.source?.path || "", unavailable: !found }; };
-    const decision = id => { const found = record(api, "decision", id); return { kind: "decision", id, title: found?.values?.title || "", unavailable: !found }; };
+    const page = (path, line = 0) => ({ kind: "page", path, line, title: path ? basename(path) : "", unavailable: !path || !this.allowed(path, api) || !this.app.vault.getAbstractFileByPath(path), state: this.documentStateOf(path) });
+    const task = id => { const found = record(api, "task", id), held = found ? "" : this.heldHold(api, "task", id); return { kind: "task", id, title: found?.values?.title || "", path: found?.source?.path || "", unavailable: !found && !held, held }; };
+    const decision = id => { const found = record(api, "decision", id), held = found ? "" : this.heldHold(api, "decision", id); return { kind: "decision", id, title: found?.values?.title || "", unavailable: !found && !held, held }; };
     if (row.kind === "notice") return { kind: "none" };
     if (row.kind === "message") { const item = this.noticeOf(row); return { kind: "notice", id: item?.record.id || "", path: row.path, title: item ? item.record.title || plainTitle(item.record.body, 120) : "", unavailable: !item }; }
     if (row.kind === "release") { const record = this.releaseOf(row.path); return { kind: "release", path: row.path, title: record?.title || "", unavailable: !record }; }
@@ -1363,15 +1491,22 @@ module.exports = class OrbitNotifyPlugin extends Plugin {
     const { actor, api, rows } = await this.snapshot(), receipts = this.delivery?.state.actors[actor]?.receipts || {};
     const strip = ({ title: _title, summary: _summary, reminder: _reminder, rows: _rows, ...row }) => row;
     const status = this.feed?.status || {};
+    const stateOf = row => {
+      const thread = row.kind === "comment" && row.topicKind === "document" ? this.threadCache?.models.get(row.topicId)?.model : null;
+      const info = thread?.document && documentState().DOCUMENT_STATE_LOOKS[thread.document.state] ? thread.document : this.documentStateOf(row.path || row.sourcePath || (row.kind === "page" ? row.targetId : ""));
+      return info ? { state: info.state, ...(info.path && info.path !== row.path ? { statePath: info.path } : {}) } : {};
+    };
     const activity = [...this.activityMap(actor, api, rows).values()].map(row => {
       const extra = row.reminder ? { targetId: row.reminder.targetId, sourcePath: row.reminder.sourcePath || "", ...(row.reminder.commentId ? { commentId: row.reminder.commentId } : {}) } : {};
-      return { ...strip(row), ...extra, section: activitySection(row) };
+      return { ...strip(row), ...extra, ...stateOf(row), section: activitySection(row) };
     });
     return { actor, feed: { state: status.state || "idle", reason: status.reason || "", at: status.at || 0, cursor: this.delivery?.cursor(actor)?.head || "" },
-      activity, todo: this.todos(rows).map(row => ({ ...strip(row), section: todoSection(row) || "tasks", delivery: receipts[row.id]?.status || "", read: this.todoRead(row.id), archived: this.archivedAt(row) !== undefined })) };
+      activity, todo: this.todos(rows).map(row => ({ ...strip(row), ...stateOf(row), section: todoSection(row) || "tasks", delivery: receipts[row.id]?.status || "", read: this.todoRead(row.id), archived: this.archivedAt(row) !== undefined })) };
   }
   unload() { this.unloading = true; return super.unload(); }
   onunload() {
+    try { this.noticeReferences?.(); } catch {}
+    this.noticeReferences = null;
     void this.logger?.dispose().catch(() => {});
     this.active = false; this.edge?.dispose(); this.cycles?.dispose(); this.lifetime?.abort(); clearTimeout(this.pollTimer); clearTimeout(this.moreTimer); clearTimeout(this.countTimer); clearTimeout(this.snoozeTimer); this.countEl = null; this.stopWatch?.(); this.feed?.dispose(); this.delivery?.dispose();
     for (const notifier of this.notifiers?.values() || []) notifier.dispose();

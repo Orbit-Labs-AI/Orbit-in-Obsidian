@@ -15,15 +15,14 @@ body button.orbit-person:hover { filter: brightness(1.08); box-shadow: 0 0 0 2px
 .orbit-author-control { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline: 4px; }
 .orbit-author-chip { position: relative; display: inline-flex; align-items: center; }
 .orbit-author-remove {
-  position: absolute; top: -5px; right: -5px; display: inline-flex; align-items: center; justify-content: center;
-  width: 14px; height: 14px; min-width: 0; padding: 0; border-radius: 50%; border: 1px solid var(--background-modifier-border);
-  background: var(--background-primary); color: var(--text-muted); box-shadow: none; font: 600 10px / 1 var(--font-interface);
-  cursor: pointer; opacity: 0; transition: opacity var(--orbit-ui-fast) ease;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; min-width: 24px; padding: 0; margin-inline-start: -1px; border-radius: 50%; border: 1px solid transparent;
+  background: transparent; color: var(--text-faint); box-shadow: none; font: 600 14px / 1 var(--font-interface);
+  cursor: pointer; transition: color var(--orbit-ui-fast) ease;
 }
-.orbit-author-chip:hover .orbit-author-remove, .orbit-author-remove:focus-visible { opacity: 1; }
-.orbit-author-remove:hover { color: var(--text-error); border-color: var(--text-error); }
-.is-mobile .orbit-author-remove, .orbit-author-remove:focus { opacity: 1; }
-@media (hover: none) { .orbit-author-remove { opacity: 1; } }
+.orbit-author-chip:hover .orbit-author-remove, .orbit-author-remove:focus-visible { color: var(--text-muted); }
+.orbit-author-remove:hover { color: var(--text-error); background: var(--background-modifier-hover); }
+.orbit-author-remove:focus-visible { outline: 2px solid var(--orbit-ui-focus-color); outline-offset: 1px; }
 @media (prefers-reduced-motion: reduce) { .orbit-author-remove { transition: none; } }
 .orbit-author-control[hidden] { display: none !important; }
 .orbit-property-person .metadata-property-value > :not(.orbit-author-control) { display: none !important; }

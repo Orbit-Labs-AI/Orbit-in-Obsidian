@@ -45,7 +45,22 @@ const VEIL_MAIN = `(() => {
   globalThis.__orbitE2eVeil = true;
   return true;
 })()`;
-const VEIL = `(() => { try { return window.require('@electron/remote').require('vm').runInThisContext(${JSON.stringify(VEIL_MAIN)}) === true; } catch { return false; } })()`;
+const TRASH_MAIN = `(() => {
+  if (globalThis.__orbitE2eTrash) return true;
+  const { app, shell } = process.mainModule.require('electron');
+  const fs = process.mainModule.require('fs'), path = process.mainModule.require('path');
+  shell.trashItem = async target => {
+    const folder = path.join(app.getPath('userData'), 'e2e-system-trash');
+    fs.mkdirSync(folder, { recursive: true });
+    const kept = path.join(folder, Date.now() + '-' + path.basename(String(target)));
+    try { fs.renameSync(target, kept); }
+    catch { fs.cpSync(target, kept, { recursive: true }); fs.rmSync(target, { recursive: true, force: true }); }
+  };
+  globalThis.__orbitE2eTrash = true;
+  return true;
+})()`;
+const inMainProcess = script => `(() => { try { return window.require('@electron/remote').require('vm').runInThisContext(${JSON.stringify(script)}) === true; } catch { return false; } })()`;
+const PREPARE = [...(VISIBLE ? [] : [inMainProcess(VEIL_MAIN)]), inMainProcess(TRASH_MAIN)];
 
 const STUB = `(() => {
   if (window.__e2eStub) return;
@@ -224,16 +239,19 @@ export class Host {
     if (!this.pid) throw new Error(`${this.name}: Obsidian did not start within ${LAUNCH_WAIT_MS} ms (see ${log}).`);
     const version = await this.devtoolsVersion();
     if (earlyAttach) this.early = await this.attachEarly(version.webSocketDebuggerUrl);
-    const veiled = VISIBLE ? null : await this.veilFirstWindow();
-    this.log(`${this.name}: Obsidian pid ${this.pid} on port ${port}${earlyAttach ? ' (attached before its first window)' : ''}${VISIBLE ? ' (windows visible)' : veiled ? '' : ' (its first window could not be hidden)'}`);
+    const prepared = await this.prepareFirstWindow();
+    this.log(`${this.name}: Obsidian pid ${this.pid} on port ${port}${earlyAttach ? ' (attached before its first window)' : ''}${VISIBLE ? ' (windows visible)' : ''}${prepared ? '' : ' (its first window could not be prepared)'}`);
   }
-  async veilFirstWindow() {
+  async prepareFirstWindow() {
     for (const end = Date.now() + VEIL_WAIT_MS; Date.now() < end;) {
       const target = (await this.targets().catch(() => [])).find(item => item.type === 'page');
       const cdp = target ? await Cdp.connect(target.webSocketDebuggerUrl).catch(() => null) : null;
       if (cdp) {
-        try { if ((await cdp.send('Runtime.evaluate', { expression: VEIL, returnByValue: true }, VEIL_WAIT_MS)).result?.value === true) return true; }
-        catch {}
+        try {
+          let ready = true;
+          for (const expression of PREPARE) ready = (await cdp.send('Runtime.evaluate', { expression, returnByValue: true }, VEIL_WAIT_MS)).result?.value === true && ready;
+          if (ready) return true;
+        } catch {}
         finally { cdp.close(); }
       }
       await sleep(VEIL_POLL_MS);

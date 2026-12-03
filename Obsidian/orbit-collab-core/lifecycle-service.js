@@ -163,6 +163,7 @@ class LifecycleService {
     for (const path of [...this.files.keys()]) if (!seen.has(path)) { this.records.delete(this.files.get(path)); this.files.delete(path); this.stamps.delete(path); changed = true; }
     for (const path of [...this.problems.keys()]) if (!seen.has(path)) { this.problems.delete(path); changed = true; }
     if (changed) { this.bump(); this.notice(); this.announce(); }
+    this.notePartial();
   }
 
   async recoverTemporary(file) {
@@ -265,6 +266,24 @@ class LifecycleService {
     const out = new Set(), resolved = this.app.metadataCache?.resolvedLinks || {};
     for (const path of paths) for (const target of Object.keys(resolved[path] || {})) out.add(target);
     return out;
+  }
+  partialOperations() {
+    const actor = this.actor(), admin = Boolean(actor && this.plugin.isAdmin?.(actor));
+    return this.operations().filter(op => op.state === "partial" && op.action !== "restore" && (op.actor === actor || admin));
+  }
+  notePartial() {
+    const count = this.partialOperations().length;
+    try { this.plugin.setIssue?.("lifecycle-partial", count ? new Error(t("{count} archive or delete operation(s) ended with problems. Open Rebuild caches and clean up to see them and try again.", { count })) : null); } catch {}
+    return count;
+  }
+  async retry(id) {
+    const op = this.operations().find(entry => entry.id === id);
+    if (!op || op.state !== "partial" || op.action === "restore") throw new Error(t("Only an archive or deletion that ended with problems can be tried again."));
+    if (!this.partialOperations().some(entry => entry.id === id)) throw new Error(t("Only the member who ran it or a maintainer can try it again."));
+    this.plugin.workspaceService.assertWrite();
+    if (this.applying) throw new Error(t("Orbit is already archiving or deleting documents. Please wait."));
+    this.applying = this.run(op);
+    try { return await this.applying; } finally { this.applying = null; this.notePartial(); }
   }
   heldRecord(kind, id) { try { return this.plugin.journal?.heldRecord?.(kind, id) || null; } catch { return null; } }
   heldCount() { try { return this.plugin.journal?.held?.()?.records?.length || 0; } catch { return 0; } }
@@ -435,7 +454,28 @@ class LifecycleService {
     if (targets.missing.length) throw new Error(t("No file or folder at {paths}.", { paths: targets.missing.slice(0, 3).join(", ") }));
     const { graph } = await this.graph(), facts = this.facts();
     const result = plan(graph, { action, paths: targets.files, choices: this.choiceMap(choices), facts: { kept: facts.kept, archived: facts.archived } });
-    return { ...this.describe(result, graph), roots: targets.roots.map(file => file.path) };
+    const described = this.describe(result, graph);
+    await this.quoteMentions(described.items, graph);
+    return { ...described, roots: targets.roots.map(file => file.path) };
+  }
+
+  async quoteMentions(items, graph) {
+    const byPath = new Map();
+    for (const item of items) {
+      const node = graph.nodes.get(item.key), line = node?.detail?.line;
+      if (item.kind !== "mention" || !node?.home?.path || !Number.isInteger(line) || line < 0) continue;
+      if (!byPath.has(node.home.path)) byPath.set(node.home.path, []);
+      byPath.get(node.home.path).push({ item, line });
+    }
+    for (const [path, list] of byPath) {
+      let lines = [];
+      try { const file = this.fileAt(path); lines = file ? (await this.app.vault.cachedRead(file)).split(/\r?\n/) : []; } catch { lines = []; }
+      for (const { item, line } of list) {
+        const raw = String(lines[line] || "").replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?/, "").replace(/\s+\^[\w-]+\s*$/, "")
+          .replace(/!?\[\[([^\]|]*)\|?([^\]]*)\]\]/g, (_, target, label) => label || target).replace(/[`*_~]+/g, "").replace(/\s+/g, " ").trim();
+        if (raw) item.title = raw.length > 80 ? raw.slice(0, 79) + "…" : raw;
+      }
+    }
   }
 
   choiceMap(choices) {
@@ -485,7 +525,7 @@ class LifecycleService {
       return { kind: item.kind, id: item.id, choice, step: this.stepOf({ ...item, detailStep: node?.detail?.step }, choice), done: false, ref: "" };
     });
     const documents = targets.roots.map(root => ({ path: root.path, to: destination ? destination(root.path) : "", documentId: this.documentIdAt(root.path) }));
-    const attachmentBase = destination;
+    const attachmentBase = destination || this.archiveDestination(targets.roots, "");
     const attachments = impact.attachments.collected.map(entry => ({ path: entry.path, to: entry.choice === "archive" && attachmentBase ? attachmentBase(entry.path) : "", choice: entry.choice, done: false }));
     const named = new Set(items.map(item => item.kind + ":" + item.id));
     const supersedes = this.operations().filter(op => ops.STATES.includes(op.state) && op.state !== "rolled-back" && op.items.some(item => named.has(item.kind + ":" + item.id))).map(op => op.id);
@@ -973,7 +1013,7 @@ class LifecycleService {
     try {
       const result = await this.apply({ action, paths, choices, to });
       if (result.operation?.state === "partial") {
-        try { const { Notice } = require("obsidian"); new Notice(t("Done with problems: {errors}", { errors: result.operation.errors.slice(0, 3).map(entry => entry.target + ": " + entry.error).join("; ") })); } catch {}
+        try { const { Notice } = require("obsidian"); new Notice(t("Done with problems: {errors}. Open Rebuild caches and clean up to try again.", { errors: result.operation.errors.slice(0, 3).map(entry => entry.target + ": " + entry.error).join("; ") }), 0); } catch {}
       }
       return "applied";
     } catch (error) {
