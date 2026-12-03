@@ -6,6 +6,7 @@ import { PLUGIN_IDS, PLUGIN_FOLDERS } from "../orbit-collab-core/plugins.mjs";
 
 const installerDir = path.dirname(fileURLToPath(import.meta.url));
 const suite = JSON.parse(readFileSync(path.join(installerDir, "../orbit-collab-core/suite.json"), "utf8"));
+const PERSONAL_PLUGINS = Object.freeze(["orbit-personal", "orbit-board", "orbit-notify", "orbit-split-explorer", "orbit-pdf"]);
 
 export const EDITIONS = Object.freeze({
   team: Object.freeze({
@@ -15,6 +16,18 @@ export const EDITIONS = Object.freeze({
     plugins: PLUGIN_IDS,
     folders: PLUGIN_FOLDERS,
     version: suite.version,
+    refuses: Object.freeze(["orbit-personal", "orbit-pdf"]),
+    other: "personal",
+  }),
+  personal: Object.freeze({
+    repository: "Orbit-Labs-AI/Orbit-Tools",
+    product: "Orbit Personal",
+    tagPrefix: "orbit-personal-v",
+    plugins: PERSONAL_PLUGINS,
+    folders: Object.freeze(Object.fromEntries(PERSONAL_PLUGINS.map(id => [id, `orbit-personal/dist/${id}`]))),
+    version: "",
+    refuses: Object.freeze(["orbit-identity", "orbit-sync", "orbit-decisions", "orbit-comments", "orbit-projects"]),
+    other: "team",
   }),
 });
 
