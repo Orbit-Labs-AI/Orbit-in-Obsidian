@@ -1042,7 +1042,7 @@ class CommentsService {
   }
   heldComments() {
     let records = [];
-    try { records = (this.plugin.api?.held?.()?.records || []).filter(entry => entry.kind === "comment"); } catch { records = []; }
+    try { records = ((typeof this.journal?.held === "function" ? this.journal.held() : this.plugin.api?.held?.())?.records || []).filter(entry => entry.kind === "comment"); } catch { records = []; }
     const signature = records.map(entry => `${entry.key}:${entry.hold}:${(entry.paths || []).join(",")}`).join("|");
     if (this.heldCache?.signature === signature) return this.heldCache.list;
     const known = this.heldCache?.facts || new Map(), facts = new Map();
