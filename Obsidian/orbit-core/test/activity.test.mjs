@@ -70,6 +70,31 @@ function commentEvent({ at = "2026-10-15T08:00:00.000Z", text = "Please look @bo
   return { schema: 1, id: newId(), entity: "comment", entityId: newId(), actor: "alice", at, parents: [], patch: { owner: "alice", taskId: newId(), text, deleted: false } };
 }
 
+function pageBatch(file, before, after) {
+  const git = {
+    log: async () => [{ sha: HEAD, at: 1000, login: "alice", email: "", message: "edit", paths: [{ path: file, status: "M" }] }],
+    diff: async () => [{ path: file, status: "M", newMode: "100644", oldMode: "100644" }],
+    blobs: async specs => new Map(specs.map(spec => {
+      const at = spec.indexOf(":"), commit = spec.slice(0, at);
+      return [spec, { text: commit === HEAD ? after : before }];
+    })),
+    blame: async (_commit, _path, lines) => new Map(lines.map(line => [line, { login: "alice", email: "" }])),
+  };
+  const journal = { get: () => null, packedEvent: async () => null, thaw: async () => {}, list: () => [], hidden: () => false };
+  return { git, journal };
+}
+
+describe("page mentions in the Git feed", () => {
+  it("a vote's own @ line is no mention row: the vote is the reader's to-do; another mention in the same change is", async () => {
+    const before = "# 对照\n\n第一段。\n";
+    const after = "# 对照\n\n第一段。\n\n@bob\n```orbit-decision\n{\"id\":\"d1\"}\n```\n\n第二段 @bob 请看。\n";
+    const batch = await analyze(pageBatch("Notes/对照.md", before, after));
+    const mentions = batch.rows.filter(row => row.kind === "mention");
+    assert.equal(mentions.length, 1, JSON.stringify(batch.rows));
+    assert.equal(mentions[0].line, 10);
+  });
+});
+
 describe("activity rows from journal events", () => {
   it("an event file filed under another month folder is announced like the journal loads it, not reported unreadable", async () => {
     const event = commentEvent();
