@@ -892,8 +892,9 @@ class SyncEngine {
     const inHead = cached ? new Set(paths.filter(path => cached.has(path))) : new Set(await this.git.fields(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--", ...paths], { ok: [0, 128] }));
     const login = await this.localLogin(), now = new Date(this.clock.now()), moved = [];
     for (const path of paths) {
-      let kept = false;
-      if (inHead.has(path) && this.hooks.keepsLocal) { try { kept = (await this.hooks.keepsLocal(path)) === true; } catch { kept = false; } }
+      let kept = inHead.has(path) && this.localRolledBack.has(path);
+      if (kept) this.markSelfWrite([path], 2000);
+      else if (inHead.has(path) && this.hooks.keepsLocal) { try { kept = (await this.hooks.keepsLocal(path)) === true; } catch { kept = false; } }
       if (kept) { await this.git.run(["checkout", "HEAD", "--", path]); this.held.delete(path); continue; }
       const copy = copyPath(path, login, now), file = this.workFile(path);
       let safe = false;
