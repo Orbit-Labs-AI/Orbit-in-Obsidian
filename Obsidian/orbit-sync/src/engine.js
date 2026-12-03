@@ -151,6 +151,44 @@ function collapseSkipped(items) {
   }
   return out;
 }
+const IGNORED_IN_NAMES = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/gu;
+const SHORT_NAME = /^([^~.\s]{1,6})~\d{1,6}(?:\.[^.]{0,3})?$/u;
+const NAME_CLASH = "A pulled change has a file or folder whose name differs from another only in letter case or form, which Mac and Windows keep as one; nothing was pulled. Remove one of the two names with Git, then sync again.";
+const nameKey = name => String(name).normalize("NFC").replace(IGNORED_IN_NAMES, "").toLowerCase().replace(/[. ]+$/u, "");
+function shortNameTwin(name, siblings) {
+  const match = SHORT_NAME.exec(name);
+  if (!match) return "";
+  const head = match[1].toLowerCase().slice(0, 2);
+  for (const other of siblings || []) {
+    const stem = nameKey(other).replace(/^\.+/u, "").replace(/[\s.+,;=[\]]/gu, "");
+    if (other !== name && stem.length > 2 && stem.slice(0, 2) === head) return other;
+  }
+  return "";
+}
+function pathClashes(listed, changed, configDir = ".obsidian") {
+  const spellings = new Map(), children = new Map(), clashes = [];
+  const note = (map, key, value) => { let set = map.get(key); if (!set) map.set(key, set = new Set()); set.add(value); };
+  const walk = (path, visit) => {
+    let exact = "", key = "";
+    for (const segment of String(path).split("/")) {
+      const parent = exact;
+      exact = parent ? `${parent}/${segment}` : segment;
+      key = key ? `${key}/${nameKey(segment)}` : nameKey(segment);
+      if (visit(parent, segment, exact, key) === false) return;
+    }
+  };
+  for (const path of [configDir, ...listed, ...changed]) walk(path, (parent, segment, exact, key) => { note(spellings, key, exact); note(children, parent, segment); });
+  for (const path of changed) {
+    walk(path, (parent, segment, exact, key) => {
+      const twin = [...spellings.get(key)].find(other => other !== exact) || shortNameTwin(segment, children.get(parent));
+      if (!twin) return true;
+      clashes.push({ path, with: twin.includes("/") || !parent ? twin : `${parent}/${twin}` });
+      return false;
+    });
+  }
+  return clashes;
+}
+
 class SyncStop extends Error {
   constructor(state, message, detail = "") { super(message); this.state = state; this.detail = detail; }
 }
@@ -1193,6 +1231,12 @@ class SyncEngine {
     let delta = null;
     const pullDelta = () => (delta ||= this.git.fields(["diff", "--name-status", "--no-renames", "-z", before, target]).then(nameStatus));
     const list = async () => (await pullDelta()).paths;
+    const incoming = await pullDelta();
+    const clashes = await this.pullClashes(repo, incoming);
+    if (clashes.length) {
+      try { this.log?.warn?.("sync.pull-name-clash", { count: clashes.length, paths: clashes.slice(0, 20).map(item => item.path) }); } catch {}
+      throw new SyncStop("blocked", NAME_CLASH, clashes.slice(0, 20).map(item => `${item.path} ↔ ${item.with}`).join("\n"));
+    }
     const session = await this.openEditors(before, target, async () => { const paths = await list(); return [...paths, ...this.heldMoveTargets(new Set(paths))]; });
     const composing = this.composeWait(session);
     if (composing) {
@@ -1238,6 +1282,18 @@ class SyncEngine {
       this.announce("pulled", { before, after, target: targetCommit, added: pull.added, modified: pull.modified, deleted: pull.deleted, changed, failed: false, at: this.clock.now() });
     }
     return changed;
+  }
+  async pullClashes(repo, incoming) {
+    const changed = [...incoming.added, ...incoming.modified];
+    if (!changed.length) return [];
+    const { tracked } = await this.trackedFiles(repo);
+    const gone = new Set(incoming.deleted), tops = new Set(changed.map(path => nameKey(path.split("/")[0]))), listed = new Set();
+    for (const path of tracked) {
+      if (gone.has(path)) continue;
+      const slash = path.indexOf("/");
+      listed.add(slash < 0 || tops.has(nameKey(path.slice(0, slash))) ? path : path.slice(0, slash));
+    }
+    return pathClashes([...listed], changed, this.settings.configDir || ".obsidian");
   }
   async verifyPulledObsidian(changed, before) {
     const paths = changed.filter(path => /^\.obsidian\//i.test(path));
@@ -1668,7 +1724,7 @@ for (const part of [ProtectPart, PrivatePart, LocalPart, AccessPart]) {
   for (const name of Object.getOwnPropertyNames(part.prototype)) if (name !== "constructor") Object.defineProperty(SyncEngine.prototype, name, Object.getOwnPropertyDescriptor(part.prototype, name));
 }
 
-module.exports = { deviceFile, lazyPath, scrubText, scrubCredentials, SyncEngine, SyncStop, commitTitle, invalidName, parseStatus, overwrittenPaths, collapseSkipped, loginOf, versionAtLeast, PAUSE, HOT_MS, DERIVED, MASS_DELETE, unsharedName,
+module.exports = { pathClashes, deviceFile, lazyPath, scrubText, scrubCredentials, SyncEngine, SyncStop, commitTitle, invalidName, parseStatus, overwrittenPaths, collapseSkipped, loginOf, versionAtLeast, PAUSE, HOT_MS, DERIVED, MASS_DELETE, unsharedName,
   nameStatus, recordPath, storeStateWaitMs, RECORD_COMMIT_WINDOW_MS, FAST_COMMITS_PER_SPAN, FAST_COMMIT_SPAN_MS, ACCOUNT_STATE_MAX_WAIT_MS, DIAGNOSTICS_MAX_WAIT_MS,
   TEAM_ACTIVE_POLL_MS, TEAM_ACTIVE_WINDOW_MS, AFTER_PULL_CHECK_MS, OFFLINE_ACTIVE_MAX_RETRY_MS, OFFLINE_EDIT_RETRY_MS, NETWORK_TIMEOUT_MS, LOW_SPEED_LIMIT_BYTES_PER_SECOND, LOW_SPEED_TIME_SECONDS,
   DELIVERY_PATHS_MAX, PHASE_SLEEP_GAP_MS, BLOB_READ_BATCH_BYTES };

@@ -673,7 +673,7 @@ module.exports = class OrbitSyncPlugin extends Plugin {
     let engine = null;
     const counted = (...args) => { engine?.countGit(); return execFile(...args); };
     const git = createGit({ execFile: counted, cwd: root, binary, env: process.env });
-    engine = new SyncEngine({ git, fs, root, settings: { fetchMs: Math.max(5, Number(this.local.fetchSeconds) || 10) * 1000, conflictFolder: () => place("conflicts"), branch: this.local.branch || "", upstream: this.local.upstream || "", log: this.log },
+    engine = new SyncEngine({ git, fs, root, settings: { fetchMs: Math.max(5, Number(this.local.fetchSeconds) || 10) * 1000, configDir: this.app.vault.configDir || ".obsidian", conflictFolder: () => place("conflicts"), branch: this.local.branch || "", upstream: this.local.upstream || "", log: this.log },
       hooks: {
         active: () => document.visibilityState === "visible" && document.hasFocus() && Date.now() - (this.lastInput || 0) < ACTIVE_MS,
         protection: () => this.configSync?.protection?.() || null,
