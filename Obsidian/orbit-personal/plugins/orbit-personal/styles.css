@@ -41,3 +41,8 @@
 .orbit-text-width-value:hover, .orbit-text-width-value:focus-visible { color: var(--text-normal); background: var(--background-modifier-active-hover, var(--background-modifier-hover)); }
 .orbit-text-width-value:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
 .orbit-text-width-value[data-source="note"] { color: var(--text-accent); background: hsla(var(--interactive-accent-hsl), .15); }
+
+.orbit-history-source { display: inline-flex; align-items: center; justify-content: center; }
+.orbit-history-source svg { width: 62%; height: 62%; }
+.orbit-history-reasons { margin: 10px auto 0; padding-inline-start: 18px; max-width: 48ch; text-align: start; color: var(--text-muted); font-size: var(--font-ui-small); line-height: 1.5; }
+.orbit-history-reason + .orbit-history-reason { margin-top: 4px; }

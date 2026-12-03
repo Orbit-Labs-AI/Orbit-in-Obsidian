@@ -17,7 +17,7 @@ The code keeps no identity at all, not even a fixed one: there is no "current us
 
 | ID | Name | Holds |
 | --- | --- | --- |
-| `orbit-personal` | Orbit Personal | The record service: the store, the vault scan, tasks, reminders, reviews, settings, the agent requests, the text width slider |
+| `orbit-personal` | Orbit Personal | The record service: the store, the vault scan, tasks, reminders, reviews, settings, the agent requests, the text width slider, and the history page of a note |
 | `orbit-board` | Orbit Board | Tasks (list, table, board, whiteboard) and the Reviews tab |
 | `orbit-notify` | Orbit Notify | To-dos, notices from agents, system banners, the activity view with its change log |
 | `orbit-split-explorer` | Orbit Split View | The file explorer in a Human and an Agent section |
@@ -135,6 +135,18 @@ The activity view has a second view, the statistics (动态 | 统计): a board o
 
 `agent.mjs` sends one JSON request to the running plugins. Operations: `workspace.query`, `workspace.scan`, `task.create`, `task.update`, `task.toggle`, `task.link`, `task.unlink`, `scope.get`, `scope.set`, `reminders.list`, `review.list`, `review.get`, `review.request`, `review.revised`, `review.approve`, `review.changes`, `diagnostics.recent`, `diagnostics.stats`, `diagnostics.flush`, `maintenance.rebuild`, and Notify's `notify.review`, `notify.list`, `notify.read`, `notify.stats` (the statistics of 7, 30, 90 or 365 days, as the board reads them).
 
+## History of a note
+
+The history page shows how a note changed, with the same detailed diff as Orbit Collab's edit history: a rail of versions (newest first, a lane per source), the change of one version or of a range of versions, unified or side by side, with or without the properties, and **Highlight in the note**. It opens from the command **Show the history of this note** and from a note's file menu. The page is the shared view `orbit-core/collab/changes-view.js`; Orbit Personal registers its sources as the capability `changes` (`plugins/orbit-personal/src/history-source.js`), so the view never asks Git or Obsidian Sync itself.
+
+A note's history comes from up to three sources, merged into one timeline by time; each version shows its source as its lane and in the filter (来源):
+
+- **Git**, when the vault lies in a Git work tree (also inside a larger repository: the vault's place in it comes from `git rev-parse --show-toplevel --show-prefix`). The commits that changed the note, renames followed, grouped as Orbit Collab groups them (one entry for the commits within 30 minutes); a note that entered the vault from elsewhere in the repository starts its history there. When the saved note differs from its version in the last commit, an entry **Not committed** (未提交) shows the difference. Orbit Personal reads Git only: `rev-parse`, `log`, `cat-file`, `check-ignore`, with the reader of Orbit Collab (`orbit-core/node/git-history.js`: no shell, paths as arguments, a 15-second timeout, at most 1 MiB per version, optional locks off, no lazy fetch). It never stages, commits, fetches or pushes and never writes into `.git`.
+- **Obsidian Sync**, when the Sync core plugin is on and connected to a remote vault: the versions that Sync keeps for the note, through the core plugin's own interface (`getRemoteVaultId`, `getHistory(path, last)`, `getContentForVersion(uid)`, as Obsidian 1.15's own version history calls them). The history pages as Obsidian does, follows a rename to the earlier path, and reads a version's text only when the page shows it. Each method is detected before use; without one the page says "Sync's version history is not available in this version of Obsidian." Usernames and email addresses of Sync's records are never read.
+- **File recovery**, when that core plugin is on: the snapshots that it keeps of this device (by default every 5 minutes while a note changes, for 7 days), read with one read-only query of its database; identical snapshots in a row count once.
+
+Without any source the page says what would give the note a history. Problems are states, never error boxes: Git not installed, no repository, no commits yet, a note that Git ignores or that no commit holds, a shallow clone (the history may stop early), Sync not connected, its history unreadable (offline). The view reads again 1.5 seconds after the note is saved or Git's HEAD moves. Nothing of the history is written anywhere.
+
 ## PDF export
 
 Orbit PDF exports notes to PDF. Its rule is one sentence: the PDF looks like the note on screen.
@@ -162,11 +174,11 @@ The installer replaces the plugin folder `orbit-identity` by `orbit-personal` an
 ## Code rules
 
 - `core/` holds what two plugins share; a module only one plugin uses lives in that plugin's `src/`.
-- No module starts a process, calls Git or makes a network request. `build.mjs` refuses a bundle that names `child_process`. Two things ask the operating system for something: **Open System Settings** in Notify opens the system's notification settings page, so the person can allow banners; and Orbit PDF shows the system's save dialog and, when the person wants it, opens the PDF it has just saved. Orbit PDF reads the app's own style sheet from the app's local address (`app://`), never from the web.
+- No module starts a process or makes a network request, with one exception: the history page reads Git through `orbit-core/node/git-history.js`, the only module that may name `child_process`, and only in the bundle of `orbit-personal` (`PROCESS_MODULES` in `build.mjs`, which refuses any other module or bundle that names it). It runs `git` with read commands only. Obsidian Sync's versions are read through the Sync core plugin, which asks Obsidian's servers itself; Orbit opens no connection. Two things ask the operating system for something: **Open System Settings** in Notify opens the system's notification settings page, so the person can allow banners; and Orbit PDF shows the system's save dialog and, when the person wants it, opens the PDF it has just saved. Orbit PDF reads the app's own style sheet from the app's local address (`app://`), never from the web.
 - No file the plugins write holds a field that names a person.
 - No comments in code, tests or stylesheets, apart from a hashbang: names say what a thing is, a rule is a test, and rationale goes to the commit message or to these documents (`test/comment-policy.test.mjs`).
 - A plugin's `styles.css` holds its own rules only. The kit's layers come from `orbit-core/ui/kit-styles.js`, once per window for all plugins; each plugin calls `closeOverlays(this)` and `releaseKitStyles(this)` when it unloads, so turning the plugins off removes the kit's styles.
 - `onload` registers and awaits at most one batch of reads; a view paints in `onOpen` and loads afterwards; work after the layout is ready goes through the startup scheduler; a busy control goes through `runBusy`, a load through the shared load state.
 - Interface text goes through `t()` (`orbit-core/runtime/i18n.js`) with the English text as key and the Chinese text in `orbit-core/locales/personal/` (and the shared catalogs it includes). A catalog holds only keys the code uses.
 - A background failure becomes a status issue of the record service or a diagnostics record, never a popup.
-- Derived from Orbit Collab 0.1.0-dev.6 (`orbit-collab` commit `7f999be`). The two code bases no longer follow each other: a fix that both need is made in both.
+- Derived from Orbit Collab 0.1.0-dev.6 (`orbit-collab` commit `7f999be`). Shared code lives in `orbit-core/` and comes from Orbit Collab's tree with `npm run sync:core`. A bundle carries no module of `orbit-core/collab/` or `orbit-core/locales/collab/` except those that `SHARED_COLLAB_MODULES` in `build.mjs` lists for it, each free of people (today the history page of `orbit-personal`: `changes`, `changes-view`, `editing`, `excerpt`, `flash`, `person-style`, `reveal`, `ui-kit`); a change of that list is a change of this document.

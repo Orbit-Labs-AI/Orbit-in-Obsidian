@@ -1,5 +1,5 @@
 "use strict";
-const { Plugin, Notice, setIcon } = require("obsidian");
+const { Plugin, Notice, setIcon, TFile } = require("obsidian");
 const { newId } = require("../../../core/constants");
 const { WorkspaceService } = require("./workspace");
 const { ReminderService } = require("./reminders");
@@ -15,6 +15,8 @@ const { settled, ensureStore, ensureFolder } = require("./store-start");
 const { messageOf } = require("./ui");
 const { PersonalSettingsTab } = require("./settings-tab");
 const { releaseKitStyles } = require("../../../../orbit-core/ui/kit-styles");
+const changes = require("../../../../orbit-core/collab/changes");
+const { historyCapability } = require("./history-source");
 const maintenance = () => require("./maintenance");
 
 registerCatalogs([
@@ -23,6 +25,8 @@ registerCatalogs([
   require("../../../../orbit-core/locales/personal/tasks"),
   require("../../../../orbit-core/locales/personal/reviews"),
   require("../../../../orbit-core/locales/personal/ui-dialogs"),
+  require("../../../../orbit-core/locales/personal/history"),
+  require("../../../../orbit-core/locales/shared/controls"),
 ]);
 
 const DEVICE_KEY = "orbit-personal-device";
@@ -92,8 +96,10 @@ class OrbitPersonalPlugin extends Plugin {
           preferences: () => this.preferences(),
           properties: this.api.properties,
         },
+        changes: historyCapability(),
       },
     });
+    changes.registerChangesView(this);
 
     this.createStatus();
     if (this.localValue(textWidth.STORAGE_KEY) === null) {
@@ -376,12 +382,27 @@ class OrbitPersonalPlugin extends Plugin {
   }
 
   registerCommands() {
+    this.addCommand({ id: "show-history", name: t("Show the history of this note"), checkCallback: checking => {
+      const file = this.app.workspace.getActiveFile?.();
+      if (!(file instanceof TFile) || file.extension !== "md") return false;
+      if (!checking) void this.openHistory(file.path);
+      return true;
+    } });
+    this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
+      if (!(file instanceof TFile) || file.extension !== "md") return;
+      menu.addItem(item => item.setTitle(t("Show the history of this note")).setIcon("history").onClick(() => { void this.openHistory(file.path); }));
+    }));
     this.addCommand({ id: "show-my-reminders", name: t("Show my reminders"), callback: () => { void this.showMyReminders(); } });
     this.addCommand({ id: "rebuild-caches", name: t("Rebuild caches"), callback: () => this.openStatus() });
     this.addCommand({ id: "text-width-wider", name: t("Make text wider"), callback: () => this.textWidth?.step(textWidth.STEP) });
     this.addCommand({ id: "text-width-narrower", name: t("Make text narrower"), callback: () => this.textWidth?.step(-textWidth.STEP) });
     this.addCommand({ id: "text-width-reset", name: t("Reset text width"), callback: () => this.textWidth?.reset() });
   }
+  async openHistory(path) {
+    try { await changes.openChanges(this.app, path); }
+    catch (error) { new Notice(messageOf(error)); }
+  }
+
   async showMyReminders() {
     try { this.assertActive(); await this.reminderService.show(); }
     catch (error) { this.notifyError(error); }

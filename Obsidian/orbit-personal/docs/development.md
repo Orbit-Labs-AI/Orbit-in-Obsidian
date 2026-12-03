@@ -29,7 +29,8 @@ A module that only one plugin uses lives in that plugin's `src/`. Modules reach 
 - a plugin's `styles.css` repeats a rule of `../orbit-core/styles/` (the kit is added to each window by `orbit-core/ui/kit-styles.js`, never by a plugin stylesheet);
 - `--check` or `--out` finds the notification copy out of date (run `node build.mjs`);
 - a manifest's `id` differs from its folder, or its `version` from `suite.json`;
-- a bundle contains the text `child_process`: Orbit Personal must not be able to start a process, so Git is out of reach as well;
+- a bundle contains the text `child_process`, except the bundle of `orbit-personal` through `orbit-core/node/git-history.js` (`PROCESS_MODULES`), the reader of the history page; any other module that names it stops the build;
+- a bundle carries a module of `orbit-core/collab/` or `orbit-core/locales/collab/` that `SHARED_COLLAB_MODULES` does not list for it;
 - a text of the interface holds a word that [design.md](design.md) bans (team, member, assignee, owner, author, mention, permission, decision, vote and their Chinese forms; comment and 评论 are allowed for the comment feature, 讨论 is not), in a call of `t()`, in a catalog of `../orbit-core/locales/` that a bundle carries or in Split View's table of texts.
 
 `node build.mjs --check` does all of this in memory. `npm run check` adds a syntax check of every source file. `npm test` runs `npm run check` and `test/*.test.mjs`: besides behavior, the tests check that every bundle is ASCII, carries the kit's tokens once and has a catalog for every key it uses, that no plugin stylesheet holds a kit rule, that every name a module takes from a relative `require` exists, and that no file holds a comment. Performance tests count work (characters scanned, record reads, visits, canvases held), never time.
