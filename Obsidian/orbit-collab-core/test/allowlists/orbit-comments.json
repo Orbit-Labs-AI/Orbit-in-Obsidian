@@ -1,19 +1,4 @@
 {
-  "hand-made-button": {
-    "orbit-comments/src/margin.js": [
-      "node(…, \"button\")",
-      "node(…, \"button\")",
-      "role=\"button\""
-    ]
-  },
-  "kit-control-class": {
-    "orbit-comments/src/margin.js": [
-      "orbit-ui-btn-label",
-      "orbit-ui-chip",
-      "orbit-ui-chip",
-      "orbit-ui-chip"
-    ]
-  },
   "kit-override-specificity": {
     "orbit-comments/styles.css": [
       ".orbit-comments-note-foot .orbit-ui-chip { font-size }",
@@ -48,11 +33,6 @@
       "body button.orbit-discussion-fold:not(.is-link)",
       "body button.orbit-discussion-fold:not(.is-link):focus-visible",
       "body button.orbit-discussion-fold:not(.is-link):hover"
-    ]
-  },
-  "view-writes-data-json": {
-    "orbit-comments/src/margin.js": [
-      "plugin.updateSettings("
     ]
   }
 }
