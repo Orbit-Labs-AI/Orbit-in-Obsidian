@@ -136,7 +136,7 @@ export default {
     const actor = await bob1.eval(() => window.app.plugins.plugins['orbit-identity']?.api?.getActor?.());
     ctx.require(actor === 'bob', `bob1 runs as ${actor}`);
     const now = Date.now(), ids = Array.from({ length: ROWS }, (_, index) => sha(`e2e-read-${index}-${now}`));
-    const rows = ids.map((id, index) => ({ id, group: `e2e:read:${index}`, kind: 'edit', reason: 'edited-your-page', sender: 'maint', senders: ['maint'], path: OWNED, line: 0, at: now - (index + 1) * 60000, count: 1 }));
+    const rows = ids.map((id, index) => ({ id, group: `e2e:read:${index}`, kind: 'edit', reason: 'edited-your-page', sender: index % 2 ? 'alice' : 'maint', senders: [index % 2 ? 'alice' : 'maint'], path: OWNED, line: 0, at: now - (index + 1) * 60000, count: 1 }));
     const ingested = await bob1.eval(async rows => {
       const plugin = window.app.plugins.plugins['orbit-notify'], api = window.app.plugins.plugins['orbit-identity'].api;
       const result = await plugin.delivery.ingest(api.getActor(), { rows, quiet: true }, api);
